@@ -412,6 +412,16 @@ Validation (2026-11-20), Rust gate ticket f8e5e6a3 (renews cd5fe818):
   instance; the protected store folder and the reconcile under the installed
   service (needs a Pathweft release; no mutation of the installed service from
   here). IS10 stays ACTIVE until the Pathweft integration passes.
+- Pathweft integration (2026-11-20, reported by the Pathweft thread, Pathweft
+  c817c93): its S19b worker against a private console instance built from
+  ef02295 passed 18/18 with no protocol mismatch. Results: txt, jsonl, docx
+  (WordCraft) and PDF current, png unsupported; content: word, prefix (PDF page
+  location), phrase and ext:; edit re-queued and found after 42 s (next
+  minute reconcile); status/state in Settings; scope remove. Pathweft takes
+  index-service 5980b69 into release 1.1.84.
+- Remaining for IS10 COMPLETE: after 1.1.84 is installed, a read-only check of
+  the installed service (protocol 2, the protected content folder and its ACL,
+  content_status).
 
 ## IDX-03 record (2026-11-24): administrator view keeps folder roots (1.1.95)
 
