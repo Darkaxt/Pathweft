@@ -32,7 +32,7 @@ is recorded in SPEC.md.
 | IS8 | COMPLETE | – | – | IS8 record below |
 | FIX1 | COMPLETE | – | – | FIX1 record below |
 | IS9 | COMPLETE | – | – | IS9 record below |
-| IS10 | ACTIVE | – | – | IS10 record below |
+| IS10 | COMPLETE | – | – | IS10 record below; installed via Pathweft 1.1.84 |
 
 ## IS1 readiness record (2026-11-18)
 
@@ -423,6 +423,24 @@ Validation (2026-11-20), Rust gate ticket f8e5e6a3 (renews cd5fe818):
   the installed service (protocol 2, the protected content folder and its ACL,
   content_status).
 
+Installed (2026-11-20): the owner upgraded to Pathweft 1.1.84 (tag v1.1.84 =
+31bfba4, merging index-service 5980b69 as f0d777e). The Pathweft thread
+reported it; this thread checked it read-only:
+- `pwindex status`: pathweft-indexd 0.1.0, protocol 2.
+- `pwindex content status`: store 0.1 MB, waiting 0, no scopes yet. No content
+  ops were sent to the installed service.
+- A standard user is refused access to
+  `C:\ProgramData\Pathweft\services\file_index\content`. `icacls` through the
+  admin broker (approved by the owner) shows only `NT AUTHORITY\SYSTEM:(OI)(CI)(F)`
+  and `BUILTIN\Administrators:(OI)(CI)(F)`, with no inherited entries.
+
+Reconciliation against SPEC IDX-15..19: scopes (unit tests, e2e), change
+tracking including unavailable stores and restart (unit tests, e2e after the
+ef02295 fix), worker protocol (unit tests, e2e, Pathweft's 18/18), content
+queries with the read-access rule (unit tests, e2e), the protected store on C:
+(installed check). Blockers 0, tracked deferrals 0. Stage-closure assessment:
+the store and its rules live in one module (`content.rs`) with one state owner;
+no material design debt found. IS10 COMPLETE.
 ## IDX-03 record (2026-11-24): administrator view keeps folder roots (1.1.95)
 
 - Owner, after installing 1.1.94: switching to administrator view broke the
