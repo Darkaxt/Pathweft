@@ -67,6 +67,14 @@ internal static class FileVisibility
         return shown;
     }
 
+    /// One path, reading its attributes here (an unreadable path is judged by its name, as an offline indexed hit is).
+    internal static bool PathVisible(string path, string root, IDictionary<string, bool> parents, CancellationToken token = default)
+    {
+        token.ThrowIfCancellationRequested();
+        Probe(path, out var attributes);
+        return PathVisible(path, attributes, root, parents, token);
+    }
+
     static bool PathVisible(string path, FileAttributes attributes, string root, IDictionary<string, bool> parents, CancellationToken token)
     {
         bool Check(string item)
