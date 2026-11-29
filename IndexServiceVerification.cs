@@ -24,15 +24,18 @@ public partial class MainWindow
         internal Func<JsonObject, JsonObject> Reply = _ => new JsonObject { ["ok"] = true };
         internal bool Hold;
         readonly CancellationTokenSource stop = new();
-        internal FakeIndexService() { for (int i = 0; i < 4; i++) _ = Serve(); }
+        // Each accepted connection starts the next listener, so a client always finds a free instance: clients kept
+        // open (the pane's, the old substitute's) and a held one never use them up (a full set read as an absent service).
+        internal FakeIndexService() { _ = Serve(); }
         async Task Serve()
         {
-            while (!stop.IsCancellationRequested)
+            if (!stop.IsCancellationRequested)
             {
                 using var pipe = new NamedPipeServerStream(Name, PipeDirection.InOut, NamedPipeServerStream.MaxAllowedServerInstances, PipeTransmissionMode.Byte, PipeOptions.Asynchronous);
                 try
                 {
                     await pipe.WaitForConnectionAsync(stop.Token);
+                    _ = Serve();
                     while (true)
                     {
                         var length = new byte[4];
