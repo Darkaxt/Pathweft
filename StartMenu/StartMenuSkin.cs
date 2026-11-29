@@ -43,6 +43,8 @@ internal sealed class StartMenuSkin
 
     // ---- the layout, in the menu's units (Default measured at 100 %, the themes from their parts' geometry) ----
     internal double Width => 441;
+    /// SAB-12: how much wider StartAllBack makes the menu while a jump list fills the right column.
+    internal double JumpWiden => 49;
     internal double MinHeight => Themed ? 523 : 528;
     internal double LeftWidth => Themed ? 261 : 262;
     /// Default: the left column's separator on the All Programs row's top edge and the full-width one on the bottom

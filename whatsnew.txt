@@ -1,6 +1,13 @@
 # Every release's notes, newest first, shown by What's new (WhatsNewWindow.cs).
 # "## version | date | title", then the notes: "- " a point, a line in ** ** a heading, anything else a paragraph.
 
+## 1.1.119 | 2026-11-29 | Start menu: StartAllBack's All Programs, ready at once
+
+- All Programs opens as StartAllBack's classic menu: in columns as tall as the screen, never a scrollbar, in the menu's own glass, each folder opening its own menu beside it. Windows apps are in an "Apps" folder, as in StartAllBack.
+- The menu reads its icons, jump lists and All Programs in the background as soon as it is ready, so the first opening shows everything at once.
+- A jump list widens the menu as StartAllBack's does, in StartAllBack's row spacing with plain headings, and shows 13 items unless StartAllBack is set otherwise.
+- Pointing at a program, or opening its jump list, shows its icon in your picture's place.
+
 ## 1.1.118 | 2026-11-29 | Start menu: no more mouse freezes, accent color
 
 - The mouse no longer freezes while the Start menu opens, builds All Programs or starts something: the helper's keyboard and mouse watch now runs on its own thread.

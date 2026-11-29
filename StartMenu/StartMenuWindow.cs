@@ -97,7 +97,12 @@ internal sealed class StartMenuWindow : Window
         allContent.Children.Add(allProgramsText);
         allPrograms.Content = allContent;
         allPrograms.Click += (_, _) => AllProgramsClicked();
-        allPrograms.MouseEnter += (_, _) => WhenMoved(allPrograms, () => { if (options.Flyout && options.AutoCascade && !Searching) Hover(null, () => OpenFlyout()); });
+        allPrograms.MouseEnter += (_, _) => WhenMoved(allPrograms, () =>
+        {
+            if (Searching) return;
+            if (options.Flyout && options.AutoCascade) Hover(null, () => OpenFlyout());
+            else if (cascade != null && cascade.Anchor != allPrograms) Hover(null, CloseCascade);
+        });
 
         // the left column: the programs (or All Programs in place, or the search results) and a notice under them
         DockPanel.SetDock(notice, Dock.Bottom); leftArea.Children.Add(notice);
@@ -315,11 +320,11 @@ internal sealed class StartMenuWindow : Window
         var text = new TextBlock { Text = e.Name, TextTrimming = TextTrimming.CharacterEllipsis, VerticalAlignment = VerticalAlignment.Center };
         if (e.New) { text.FontWeight = FontWeights.SemiBold; row.Background = skin.NewFill; }
         content.Children.Add(text);
-        // a right-column item shows its large icon in the user picture's place while it is hot
-        if (area == SkinButton.Area.RightItem)
+        // a program or right-column item shows its large icon in the user picture's place while it is hot (SAB-12)
+        if (area is SkinButton.Area.RightItem or SkinButton.Area.LeftItem)
         {
             row.MouseEnter += (_, _) => ShowItemIcon(e, row);
-            row.MouseLeave += (_, _) => { if (pictureFor == row) { pictureFor = null; picture.ShowIcon(null); } };
+            row.MouseLeave += (_, _) => { if (pictureFor == row) RestorePicture(); };
         }
         row.Content = content;
         if (iconSize >= 24) row.MinHeight = iconSize + 8;
@@ -328,10 +333,12 @@ internal sealed class StartMenuWindow : Window
         row.Click += (_, _) => { if (click != null) click(); else Launch(e); };
         row.MouseEnter += (_, _) => WhenMoved(row, () =>
         {
-            if (submenu) Hover(e, () => OpenSubmenu(e, row));
-            else if (jumpOwner == e) hover.Stop();
-            else if (jumpOwner != null && IsInLeft(row)) Hover(e, HideJump);
-            else hover.Stop();
+            Action act = submenu ? () => OpenSubmenu(e, row)
+                : jumpOwner == e ? null
+                : jumpOwner != null && IsInLeft(row) ? (Action)HideJump : null;
+            // as in Windows' cascading menus, resting on another row closes an open menu
+            if (cascade != null && cascade.Anchor != row) { var then = act; act = () => { CloseCascade(); then?.Invoke(); }; }
+            if (act != null) Hover(e, act); else hover.Stop();
         });
         row.ContextMenu = ItemMenu(e);
         return row;
@@ -339,37 +346,102 @@ internal sealed class StartMenuWindow : Window
 
     bool IsInLeft(DependencyObject d) { for (; d != null; d = VisualTreeHelper.GetParent(d)) if (d == left) return true; return false; }
 
-    // the rows are made again at each opening: an icon already read is shown at once, so the icons do not blink away
+    // the rows are made again at each opening: an icon already read is shown at once, so the icons do not blink away;
+    // the warm-up (Warm) reads them in the background before the menu is first opened
     readonly Dictionary<(string, int), ImageSource> icons = [];
 
-    async void LoadIcon(Image image, Entry e, int size)
+    int Pixels(int size) => (int)Math.Round(size * VisualTreeHelper.GetDpi(this).DpiScaleX);
+
+    /// An item's icon at a size in device pixels: from the cache, else read on the Shell thread and kept.
+    async Task<ImageSource> CachedIcon(Entry e, int pixels)
     {
-        int pixels = (int)Math.Round(size * VisualTreeHelper.GetDpi(this).DpiScaleX);
         var key = (e.Icon ?? e.Target, pixels);
-        if (key.Item1 != null && icons.TryGetValue(key, out var known)) { image.Source = known; return; }
-        try
-        {
-            image.Source = await StartMenuShell.Icon(e, pixels);
-            if (key.Item1 != null && image.Source != null) { if (icons.Count > 1000) icons.Clear(); icons[key] = image.Source; }
-        }
+        if (key.Item1 != null && icons.TryGetValue(key, out var known)) return known;
+        ImageSource icon = null;
+        try { icon = await StartMenuShell.Icon(e, pixels); }
         catch (Exception ex) when (ex is COMException or IOException or UnauthorizedAccessException or ArgumentException) { }
+        if (key.Item1 != null && icon != null) { if (icons.Count > 4000) icons.Clear(); icons[key] = icon; }
+        return icon;
     }
+
+    // a cached icon completes at once, so it is set before the row is first drawn
+    internal async void LoadIcon(Image image, Entry e, int size) => image.Source = await CachedIcon(e, Pixels(size));
 
     Button pictureFor;
     async void ShowItemIcon(Entry e, Button row)
     {
         pictureFor = row;
         if (!options.UserPicture || e.Kind == EntryKind.Command) return;
-        int pixels = (int)Math.Round(48 * VisualTreeHelper.GetDpi(this).DpiScaleX);
-        ImageSource icon = null;
-        try { icon = await StartMenuShell.Icon(e, pixels); }
-        catch (Exception ex) when (ex is COMException or IOException or UnauthorizedAccessException or ArgumentException) { }
+        var icon = await CachedIcon(e, Pixels(48));
         if (pictureFor == row && row.IsMouseOver) picture.ShowIcon(icon);
+    }
+
+    /// The pointer gone from an item: the picture shows the open jump list's program, as StartAllBack's does, or the user.
+    async void RestorePicture()
+    {
+        pictureFor = null;
+        var owner = jumpOwner;
+        if (owner == null || !options.UserPicture) { picture.ShowIcon(null); return; }
+        var icon = await CachedIcon(owner, Pixels(48));
+        if (jumpOwner == owner && pictureFor == null) picture.ShowIcon(icon);
+    }
+
+    // ---- warm-up (SAB-12) ----
+
+    readonly Dictionary<Entry, List<StartMenuShell.JumpCategory>> jumpCache = [];
+    bool warming;
+    Task<List<Entry>> warmedPrograms;
+
+    /// In the background once the lists are read (at the helper's start and after each opening's refresh), one Shell job
+    /// at a time: the programs' and right column's icons at both sizes, the jump lists and their icons, and All Programs
+    /// with every folder's icons, so the next opening shows everything at once.
+    async void Warm()
+    {
+        if (warming) return;
+        warming = true;
+        try
+        {
+            var o = options;
+            var lists = pinned.Concat(recent).ToList();
+            foreach (var gone in jumpCache.Keys.Where(k => !lists.Contains(k)).ToList()) jumpCache.Remove(gone);
+            foreach (var e in lists)
+            {
+                await CachedIcon(e, Pixels(o.ProgramIcon));
+                if (o.UserPicture) await CachedIcon(e, Pixels(48));
+                if (!withJumpList.Contains(e)) continue;
+                var categories = await ShellWorker.Run(() => StartMenuShell.JumpList(e.Owner, e.Target, o.JumpListItems, o.TrackDocuments));
+                jumpCache[e] = categories;
+                foreach (var item in categories.SelectMany(c => c.Items)) await CachedIcon(item, Pixels(16));
+            }
+            foreach (var e in column.Where(e => !ReferenceEquals(e, StartMenuItems.Separator)))
+            {
+                await CachedIcon(e, Pixels(16));
+                if (o.UserPicture) await CachedIcon(e, Pixels(48));
+            }
+            // All Programs' folders are read again only when All Programs itself was
+            var all = Programs();
+            if (all != warmedPrograms)
+            {
+                await WarmFolder(await all, Pixels(o.AllProgramsIcon), 0);
+                warmedPrograms = all;
+            }
+        }
+        catch (Exception ex) when (ex is COMException or IOException or UnauthorizedAccessException or InvalidOperationException) { }
+        finally { warming = false; }
+    }
+
+    async Task WarmFolder(List<Entry> list, int pixels, int depth)
+    {
+        foreach (var e in list)
+        {
+            await CachedIcon(e, pixels);
+            if (e.Children != null && depth < 8) await WarmFolder(await ShellWorker.Run(e.Children), pixels, depth + 1);
+        }
     }
 
     /// A submenu's or jump list's arrow: the theme's arrow glyph (Plain8's images), the small solid triangle StartAllBack
     /// draws for a theme without one (Windows 7), or Default's chevron.
-    UIElement Arrow(SkinButton.Area area)
+    internal UIElement Arrow(SkinButton.Area area)
     {
         if (skin.Themed && skin.Part(StartMenuSkin.PlaceArrow) is { DpiImages.Length: > 0 } part)
             return new ThemePart(part) { Width = 12, Height = 12, HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center };
@@ -389,11 +461,11 @@ internal sealed class StartMenuWindow : Window
 
     /// A group's heading in the search results (StartAllBack's larger "Programs", "Settings"), or a jump list's.
     TextBlock Header(string text, bool rightColumn = false) =>
-        new() { Text = text, FontSize = rightColumn ? 12 : 15, FontWeight = rightColumn ? FontWeights.SemiBold : FontWeights.Normal, Margin = new Thickness(rightColumn ? 8 : 0, 6, 8, 4), Foreground = rightColumn ? skin.RightText : skin.LeftText };
+        new() { Text = text, FontSize = rightColumn ? 12 : 15, FontWeight = FontWeights.Normal, Margin = new Thickness(rightColumn ? 8 : 0, 6, 8, 4), Foreground = rightColumn ? skin.RightText : skin.LeftText };
 
     /// Windows 7's item menu, in Pathweft's style: Open, Run as administrator, Open file location (in Pathweft), Pin to
     /// or Unpin from Start menu, Remove from this list for a recent program, and Properties.
-    ContextMenu ItemMenu(Entry e)
+    internal ContextMenu ItemMenu(Entry e)
     {
         if (e.Kind == EntryKind.Command) return null;
         var menu = new ContextMenu();
@@ -503,6 +575,7 @@ internal sealed class StartMenuWindow : Window
             var all = await Programs();
             if (StartMenuItems.Flatten(all).Any(x => x.New)) allPrograms.Background = skin.NewFill; else allPrograms.ClearValue(BackgroundProperty);
             _ = StartMenuSearch.Load(o);
+            Warm();
         }
         catch (Exception ex) when (ex is COMException or IOException or UnauthorizedAccessException or InvalidOperationException)
         {
@@ -564,18 +637,57 @@ internal sealed class StartMenuWindow : Window
         if (options.Flyout) OpenFlyout(); else _ = ShowInPlace();
     }
 
-    ContextMenu flyout;
+    // ---- cascading menus (SAB-12) ----
 
-    /// StartAllBack's cascading All Programs: a menu beside the programs column, each folder a submenu.
-    async void OpenFlyout()
+    StartMenuCascade cascade;
+    int cascadeAsked; // a newer request (or a close) makes an opening still reading its list give up
+
+    internal StartMenuSkin Skin => skin;
+    internal IntPtr Handle => handle;
+
+    /// StartAllBack's cascading All Programs: a menu beside the programs column, in columns as tall as the screen, each
+    /// folder its own menu beside it.
+    async void OpenFlyout(bool selectFirst = false)
     {
-        if (flyout?.IsOpen == true) return;
+        if (cascade?.Anchor == allPrograms) { if (selectFirst) cascade.SelectFirst(); return; }
+        int ask = ++cascadeAsked;
         var list = await Programs();
-        if (!IsVisible) return;
-        flyout = new ContextMenu { PlacementTarget = allPrograms, Placement = PlacementMode.Right };
-        foreach (var e in list) flyout.Items.Add(MenuItemFor(e, openFolders: false, options.AllProgramsIcon));
-        Cascade(flyout);
-        flyout.IsOpen = true;
+        if (ask != cascadeAsked || !IsVisible || Searching) return;
+        ShowCascade(allPrograms, list, options.AllProgramsIcon, openFolders: false, selectFirst);
+    }
+
+    /// A right-column item shown as a menu (StartAllBack's "display as a menu"): its contents cascade beside it, and
+    /// a folder in it opens in Pathweft when clicked, as in Windows.
+    async void OpenSubmenu(Entry e, Button row, bool selectFirst = false)
+    {
+        if (cascade?.Anchor == row) { if (selectFirst) cascade.SelectFirst(); return; }
+        int ask = ++cascadeAsked;
+        List<Entry> children;
+        try { children = await ShellWorker.Run(e.Children); }
+        catch (Exception ex) when (ex is COMException or IOException or UnauthorizedAccessException or InvalidOperationException) { children = []; }
+        if (ask != cascadeAsked || !IsVisible || !row.IsMouseOver && !row.IsKeyboardFocusWithin) return;
+        ShowCascade(row, children, options.FlyoutIcon, openFolders: true, selectFirst);
+    }
+
+    void ShowCascade(Button anchor, List<Entry> list, int iconSize, bool openFolders, bool selectFirst)
+    {
+        CloseCascade();
+        HideJump();
+        cascade = new StartMenuCascade(this, anchor, list, iconSize, openFolders);
+        // reaching the menu keeps it open, whatever rows the pointer crossed on the way
+        cascade.MouseEnter += (_, _) => hover.Stop();
+        if (anchor is SkinButton hot) hot.Selected = true;
+        cascade.ShowBeside();
+        if (selectFirst) cascade.SelectFirst();
+    }
+
+    void CloseCascade()
+    {
+        cascadeAsked++;
+        if (cascade == null) return;
+        var c = cascade; cascade = null;
+        c.CloseAll();
+        if (c.Anchor is SkinButton b) b.Selected = false;
     }
 
     /// The in-place list: All Programs replaces the pinned and recent programs; a folder opens below itself.
@@ -617,84 +729,10 @@ internal sealed class StartMenuWindow : Window
 
     void ShowHome()
     {
+        CloseCascade();
         left.Content = home;
         ShowMode();
         HideJump();
-    }
-
-    MenuItem MenuItemFor(Entry e, bool openFolders, int iconSize)
-    {
-        var item = new MenuItem { Header = e.Name, ToolTip = e.Tip };
-        if (e.New) { item.FontWeight = FontWeights.SemiBold; item.SetResourceReference(BackgroundProperty, "AccentSoft"); }
-        var image = new Image { Width = iconSize, Height = iconSize };
-        item.Icon = image;
-        LoadIcon(image, e, iconSize);
-        AutomationProperties.SetName(item, e.Name);
-        if (e.Children == null)
-        {
-            if (e.Kind != EntryKind.Command) { item.Click += (_, _) => Launch(e); item.ContextMenu = ItemMenu(e); }
-            else item.IsEnabled = e.Invoke != null;
-            return item;
-        }
-        item.Items.Add(new MenuItem { Header = "Loading…", IsEnabled = false });
-        bool filled = false;
-        item.SubmenuOpened += async (_, args) =>
-        {
-            if (filled || args.OriginalSource != item) return;
-            filled = true;
-            var children = await ShellWorker.Run(e.Children);
-            item.Items.Clear();
-            foreach (var c in children) item.Items.Add(MenuItemFor(c, openFolders, iconSize));
-        };
-        // a folder of the right column's menus opens when clicked, as in Windows; All Programs' folders only cascade
-        if (openFolders && e.Target != null)
-            item.PreviewMouseLeftButtonUp += (_, args) => { if (args.OriginalSource is DependencyObject d && IsHeaderOf(item, d)) { args.Handled = true; Launch(e); } };
-        return item;
-    }
-
-    static bool IsHeaderOf(MenuItem item, DependencyObject d)
-    {
-        for (; d != null; d = VisualTreeHelper.GetParent(d) ?? LogicalTreeHelper.GetParent(d))
-        {
-            if (d is MenuItem m) return m == item;
-            if (d is Popup) return false;
-        }
-        return false;
-    }
-
-    ContextMenu submenu;
-
-    /// A right-column item shown as a menu (StartAllBack's "display as a menu"): its contents cascade beside it.
-    async void OpenSubmenu(Entry e, Button row)
-    {
-        if (submenu?.IsOpen == true && submenu.PlacementTarget == row) return;
-        if (submenu != null) submenu.IsOpen = false;
-        var children = await ShellWorker.Run(e.Children);
-        if (!IsVisible || !row.IsMouseOver && !row.IsKeyboardFocusWithin) return;
-        submenu = new ContextMenu { PlacementTarget = row, Placement = PlacementMode.Right };
-        foreach (var c in children) submenu.Items.Add(MenuItemFor(c, openFolders: true, options.FlyoutIcon));
-        Cascade(submenu);
-        submenu.IsOpen = true;
-    }
-
-    /// An open menu holds the mouse, so the menu's own rows see no hover while it is open. As in Windows' cascading
-    /// menus, moving onto another of them closes it, and that row's hover takes over.
-    void Cascade(ContextMenu menu)
-    {
-        // only a real move: the menu taking the mouse reports where it rests, which may be over another row
-        Point? from = Mouse.GetPosition(this);
-        bool switching = false; // closed by moving onto another row: that row's hover goes on
-        menu.Closed += (_, _) => { if (!switching) Rest(); };
-        menu.PreviewMouseMove += (_, a) =>
-        {
-            if (a.OriginalSource != menu || !IsVisible) return; // over the menu or one of its submenus
-            var at = a.GetPosition(this);
-            if (from is { } start && Math.Abs(at.X - start.X) < 2 && Math.Abs(at.Y - start.Y) < 2) return;
-            from = null;
-            if (InputHitTest(at) is not DependencyObject over) return;
-            for (; over != null && over is not Button; over = VisualTreeHelper.GetParent(over)) { }
-            if (over is Button row && row != menu.PlacementTarget && (row.Tag is Entry || row == allPrograms)) { switching = true; menu.IsOpen = false; }
-        };
     }
 
     void PowerMenu(Button from)
@@ -716,19 +754,40 @@ internal sealed class StartMenuWindow : Window
     async void ShowJump(Entry e, Button row, bool focus)
     {
         if (jumpOwner == e) { if (focus) FirstRow(jump)?.Focus(); return; }
+        CloseCascade();
         jumpOwner = e; jumpRow = row;
         var o = options;
-        var categories = await ShellWorker.Run(() => StartMenuShell.JumpList(e.Owner, e.Target, o.JumpListItems, o.TrackDocuments));
+        // the warm-up's list shows at once; read again, it replaces that one only if it changed
+        jumpCache.TryGetValue(e, out var shown);
+        if (shown != null) ShowJumpList(shown, focus);
+        List<StartMenuShell.JumpCategory> categories;
+        try { categories = await ShellWorker.Run(() => StartMenuShell.JumpList(e.Owner, e.Target, o.JumpListItems, o.TrackDocuments)); }
+        catch (Exception ex) when (ex is COMException or IOException or UnauthorizedAccessException or InvalidOperationException) { categories = shown ?? new List<StartMenuShell.JumpCategory>(); }
         if (jumpOwner != e) return;
+        jumpCache[e] = categories;
+        if (shown == null || JumpText(shown) != JumpText(categories)) ShowJumpList(categories, focus && shown == null);
+    }
+
+    static string JumpText(List<StartMenuShell.JumpCategory> list) =>
+        string.Join("
+", list.Select(c => c.Name + "	" + string.Join("	", c.Items.Select(i => i.Name + "|" + i.Target + "|" + i.Arguments))));
+
+    /// StartAllBack's jump list view: the right column holds the list in 22-pixel rows under plain headings, the menu
+    /// 49 pixels wider and the picture, centred over the wider column, showing the program's icon (SAB-12).
+    void ShowJumpList(List<StartMenuShell.JumpCategory> categories, bool focus)
+    {
         jump.Children.Clear();
         foreach (var c in categories)
         {
             jump.Children.Add(Header(c.Name, rightColumn: true));
-            foreach (var item in c.Items) jump.Children.Add(Row(item, 16, area: SkinButton.Area.RightItem));
+            foreach (var item in c.Items) { var r = Row(item, 16, area: SkinButton.Area.RightItem); r.Height = 22; jump.Children.Add(r); }
         }
         if (categories.Count == 0) jump.Children.Add(new TextBlock { Text = "Nothing here yet.", Margin = new Thickness(8), Foreground = skin.RightText });
+        bool widen = right.Content != jump;
         right.Content = jump;
         right.ScrollToTop();
+        if (widen && IsVisible) { Place(openedAt); PlacePicture(); }
+        if (pictureFor == null) RestorePicture();
         // from the keyboard (Right), into the list once it is there
         if (focus) Dispatcher.BeginInvoke(() => FirstRow(jump)?.Focus(), DispatcherPriority.Loaded);
     }
@@ -737,7 +796,10 @@ internal sealed class StartMenuWindow : Window
     {
         if (jumpOwner == null) return;
         jumpOwner = null; jumpRow = null;
+        bool narrow = right.Content == jump;
         right.Content = places;
+        if (narrow && IsVisible) { Place(openedAt); PlacePicture(); }
+        if (pictureFor == null) picture.ShowIcon(null);
     }
 
     // ---- search (SAB-03) ----
@@ -745,7 +807,7 @@ internal sealed class StartMenuWindow : Window
     async void Search()
     {
         searching?.Cancel();
-        HideJump(); Notice(null);
+        HideJump(); CloseCascade(); Notice(null);
         string text = search.Text;
         if (text.Trim().Length == 0) { ShowHome(); return; }
         var cancel = searching = new CancellationTokenSource();
@@ -821,7 +883,7 @@ internal sealed class StartMenuWindow : Window
         notice.Visibility = string.IsNullOrEmpty(text) ? Visibility.Collapsed : Visibility.Visible;
     }
 
-    async void Launch(Entry e)
+    internal async void Launch(Entry e)
     {
         if (e.Kind == EntryKind.Command && e.Invoke == null) return;
         if (e.Kind == EntryKind.Command) { e.Invoke(); return; }
@@ -835,6 +897,19 @@ internal sealed class StartMenuWindow : Window
     void Key(object sender, KeyEventArgs e)
     {
         var focused = Keyboard.FocusedElement as DependencyObject;
+        // an open cascading menu takes the keys; Left or Escape in the outermost closes it, back on its row
+        if (cascade != null)
+        {
+            if (cascade.Press(e.Key)) { e.Handled = true; return; }
+            if (e.Key is System.Windows.Input.Key.Left or System.Windows.Input.Key.Escape)
+            {
+                e.Handled = true;
+                var anchor = cascade.Anchor;
+                CloseCascade();
+                anchor.Focus();
+                return;
+            }
+        }
         switch (e.Key)
         {
             case System.Windows.Input.Key.Escape:
@@ -858,7 +933,10 @@ internal sealed class StartMenuWindow : Window
                 e.Handled = true; ShowJump(entry, row, true);
                 break;
             case System.Windows.Input.Key.Right when focused is Button { Tag: Entry entry } row && entry.Children != null && !IsInLeft(row):
-                e.Handled = true; OpenSubmenu(entry, row);
+                e.Handled = true; OpenSubmenu(entry, row, true);
+                break;
+            case System.Windows.Input.Key.Right when focused == allPrograms && options.Flyout && !Searching:
+                e.Handled = true; OpenFlyout(true);
                 break;
             case System.Windows.Input.Key.Left when jumpOwner != null && focused != null && IsIn(focused, jump):
                 e.Handled = true; var owner = jumpRow; HideJump(); owner?.Focus();
@@ -907,9 +985,10 @@ internal sealed class StartMenuWindow : Window
         if (!IsVisible) return;
         hover.Stop();
         searching?.Cancel();
-        foreach (var m in new[] { flyout, submenu }) if (m != null) m.IsOpen = false;
+        CloseCascade();
         Hide(); picture.Hide();
         HideJump();
+        pictureFor = null; picture.ShowIcon(null);
         if (restore && previous != IntPtr.Zero && IsWindow(previous)) SetForegroundWindow(previous);
         previous = IntPtr.Zero;
     }
@@ -950,7 +1029,8 @@ internal sealed class StartMenuWindow : Window
         GetWindowRect(handle, out var menu);
         double scale = VisualTreeHelper.GetDpi(this).DpiScaleX;
         int size = (int)Math.Round(skin.PictureFrame * scale);
-        int x = menu.Left + (int)Math.Round((skin.PictureCentre - skin.PictureFrame / 2) * scale), y = menu.Top - (int)Math.Round(skin.PictureRise * scale);
+        double centre = skin.PictureCentre + (right.Content == jump ? skin.JumpWiden / 2 : 0);
+        int x = menu.Left + (int)Math.Round((centre - skin.PictureFrame / 2) * scale), y = menu.Top - (int)Math.Round(skin.PictureRise * scale);
         if (!picture.IsVisible) picture.Show();
         var h = new WindowInteropHelper(picture).Handle;
         SetWindowPos(h, (IntPtr)(-1), x, y, size, size, 0x0010); // topmost, no activate
@@ -961,17 +1041,20 @@ internal sealed class StartMenuWindow : Window
     void Refit()
     {
         if (!IsVisible || handle == IntPtr.Zero) return;
-        panel.Measure(new Size(skin.Width, double.PositiveInfinity));
-        if (Width == skin.Width && Math.Abs(Height - Math.Max(skin.MinHeight, panel.DesiredSize.Height)) < 0.5) return;
+        panel.Measure(new Size(MenuWidth, double.PositiveInfinity));
+        if (Width == MenuWidth && Math.Abs(Height - Math.Max(skin.MinHeight, panel.DesiredSize.Height)) < 0.5) return;
         Place(openedAt);
         PlacePicture();
     }
 
+    /// The menu's width: the style's, wider while a jump list fills the right column, as StartAllBack's.
+    double MenuWidth => skin.Width + (right.Content == jump ? skin.JumpWiden : 0);
+
     /// As tall as the pinned and recent programs need, never less than Windows 7's menu.
     void Fit()
     {
-        Width = skin.Width;
-        panel.Measure(new Size(skin.Width, double.PositiveInfinity));
+        Width = MenuWidth;
+        panel.Measure(new Size(MenuWidth, double.PositiveInfinity));
         Height = Math.Max(skin.MinHeight, panel.DesiredSize.Height);
     }
 

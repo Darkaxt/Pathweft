@@ -38,8 +38,9 @@ internal sealed record StartMenuOptions
     /// Windows' "Store and display recently opened programs / items" (off: no recent programs, no recent items).
     internal bool TrackPrograms { get; init; } = true;
     internal bool TrackDocuments { get; init; } = true;
-    /// Recent items in jump lists and in Recent items.
-    internal int JumpListItems { get; init; } = 10;
+    /// Recent items in jump lists and in Recent items: Start_JumpListItems, else StartAllBack's default of 13 (SAB-12;
+    /// its code passes 13 and does not read the taskbar's JumpListItems_Maximum).
+    internal int JumpListItems { get; init; } = 13;
     /// SAB-07 (S6d): "Visual style" (AlterStyle: empty for Default, else a theme file in StartAllBack's Styles folder),
     /// the menu's translucency (StartMenuAlpha, 0 clear to 255 opaque) and its blur (StartMenuBlur: acrylic, or a plain
     /// blur), and Windows' dark mode for the shell (Personalize's SystemUsesLightTheme), which StartAllBack's menu follows.
@@ -87,7 +88,7 @@ internal sealed record StartMenuOptions
             SearchFiles = Math.Clamp(Advanced("Start_SearchFiles", 2), 0, 2),
             TrackPrograms = Advanced("Start_TrackProgs", 1) != 0,
             TrackDocuments = Advanced("Start_TrackDocs", 1) != 0,
-            JumpListItems = Math.Clamp(Advanced("Start_JumpListItems", Advanced("JumpListItems_Maximum", 10)), 0, 60),
+            JumpListItems = Math.Clamp(Advanced("Start_JumpListItems", 13), 0, 60),
             AlterStyle = key?.GetValue("AlterStyle") as string ?? "",
             Alpha = Math.Clamp(Get("StartMenuAlpha", 128), 0, 255),
             Blur = Get("StartMenuBlur", 1) != 0,
@@ -296,7 +297,7 @@ internal static class StartMenuItems
         var apps = Apps();
         if (apps.Count > 0)
         {
-            if (options.AppsFolder) root.Add(new Entry("Windows Apps", EntryKind.Folder, null) { Children = () => apps, Icon = "shell:AppsFolder" });
+            if (options.AppsFolder) root.Add(new Entry("Apps", EntryKind.Folder, null) { Children = () => apps, Icon = "shell:AppsFolder" });
             else root.AddRange(apps);
         }
         return Sort(root, options);
