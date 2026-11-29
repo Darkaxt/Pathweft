@@ -37,7 +37,7 @@ internal sealed class StartMenuCascade : Window
         WindowStyle = WindowStyle.None; AllowsTransparency = false; Background = Brushes.Transparent; ResizeMode = ResizeMode.NoResize;
         ShowInTaskbar = false; Topmost = true; ShowActivated = false; Focusable = false;
         FontFamily = new FontFamily("Segoe UI"); FontSize = 12;
-        AutomationProperties.SetName(this, anchor is FrameworkElement { Tag: Entry e } ? e.Name : "All Programs");
+        AutomationProperties.SetName(this, anchor is FrameworkElement { Tag: Entry named } ? named.Name : "All Programs");
         Content = rows;
         hover.Tick += (_, _) => { hover.Stop(); hoverAction?.Invoke(); };
         foreach (var e in list) rows.Children.Add(Row(e));
@@ -101,7 +101,7 @@ internal sealed class StartMenuCascade : Window
         if (child != null && childRow == row) { if (selectFirst) child.SelectFirst(); return; }
         CloseChild();
         childRow = row; row.Selected = true;
-        List<Entry> list;
+        IReadOnlyList<Entry> list;
         try { list = await ShellWorker.Run(e.Children); }
         catch (Exception ex) when (ex is COMException or IOException or UnauthorizedAccessException or InvalidOperationException) { list = []; }
         if (childRow != row || !IsVisible) return;

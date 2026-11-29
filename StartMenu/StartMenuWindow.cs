@@ -430,7 +430,7 @@ internal sealed class StartMenuWindow : Window
         finally { warming = false; }
     }
 
-    async Task WarmFolder(List<Entry> list, int pixels, int depth)
+    async Task WarmFolder(IReadOnlyList<Entry> list, int pixels, int depth)
     {
         foreach (var e in list)
         {
@@ -662,14 +662,14 @@ internal sealed class StartMenuWindow : Window
     {
         if (cascade?.Anchor == row) { if (selectFirst) cascade.SelectFirst(); return; }
         int ask = ++cascadeAsked;
-        List<Entry> children;
+        IReadOnlyList<Entry> children;
         try { children = await ShellWorker.Run(e.Children); }
         catch (Exception ex) when (ex is COMException or IOException or UnauthorizedAccessException or InvalidOperationException) { children = []; }
         if (ask != cascadeAsked || !IsVisible || !row.IsMouseOver && !row.IsKeyboardFocusWithin) return;
         ShowCascade(row, children, options.FlyoutIcon, openFolders: true, selectFirst);
     }
 
-    void ShowCascade(Button anchor, List<Entry> list, int iconSize, bool openFolders, bool selectFirst)
+    void ShowCascade(Button anchor, IReadOnlyList<Entry> list, int iconSize, bool openFolders, bool selectFirst)
     {
         CloseCascade();
         HideJump();
