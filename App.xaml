@@ -651,7 +651,11 @@
                   </Grid.ColumnDefinitions>
                   <!-- one 16-DIP slot: glyphs, Pathweft's icons and other programs' bitmaps share the same centre -->
                   <Border Width="16" HorizontalAlignment="Left" VerticalAlignment="Center">
-                    <ContentPresenter ContentSource="Icon" HorizontalAlignment="Center" VerticalAlignment="Center" TextElement.Foreground="{DynamicResource Palette.8A97AA}"/>
+                    <Grid>
+                      <ContentPresenter x:Name="IconSlot" ContentSource="Icon" HorizontalAlignment="Center" VerticalAlignment="Center" TextElement.Foreground="{DynamicResource Palette.8A97AA}"/>
+                      <!-- MENU-12: a ticked row shows its tick in the icon's place, as Windows menus do -->
+                      <TextBlock x:Name="Tick" Text="&#xE73E;" FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets" FontSize="12" Foreground="{DynamicResource Palette.8A97AA}" HorizontalAlignment="Center" VerticalAlignment="Center" Visibility="Collapsed"/>
+                    </Grid>
                   </Border>
                   <ContentPresenter Grid.Column="1" ContentSource="Header" RecognizesAccessKey="True" VerticalAlignment="Center"/>
                   <TextBlock Grid.Column="2" Text="{TemplateBinding InputGestureText}" Foreground="{DynamicResource Palette.6E7A8C}" Margin="28,0,0,0" VerticalAlignment="Center"/>
@@ -677,6 +681,10 @@
               </Trigger>
               <Trigger Property="HasItems" Value="True">
                 <Setter TargetName="Arrow" Property="Visibility" Value="Visible"/>
+              </Trigger>
+              <Trigger Property="IsChecked" Value="True">
+                <Setter TargetName="Tick" Property="Visibility" Value="Visible"/>
+                <Setter TargetName="IconSlot" Property="Visibility" Value="Collapsed"/>
               </Trigger>
             </ControlTemplate.Triggers>
           </ControlTemplate>

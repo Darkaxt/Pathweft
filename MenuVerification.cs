@@ -91,9 +91,32 @@ public partial class MainWindow
                 foreach(var child in parent.Items.OfType<MenuItem>())if(child.Items.Count>0)Separators(child);
             }
             Separators(menu);
-            File.WriteAllText(Path.Combine(root,"menu-"+context+".json"),JsonSerializer.Serialize(commands.Select(item=>new{label=item.Header.ToString(),item.InputGestureText,item.IsEnabled,children=item.Items.Count,tag=item.Tag?.ToString()})));
+            // MENU-12: as the menu opens (ContextMenu.Opened), every command gets an icon; other programs' pictures are themed
+            MenuIcons.Complete(menu);
+            var bare=MenuIcons.NeedingIcons(menu).Where(item=>MenuIcons.Missing(item.Icon)).Select(item=>item.Header?.ToString()).ToArray();
+            check(bare.Length==0,"MENU-12: every command and submenu has an icon: "+context+(bare.Length>0?" (none on: "+string.Join(", ",bare)+")":""));
+            var pictures=MenuCommands(menu).Where(item=>item.Tag is string tag&&tag.StartsWith("shell:")&&item.Icon is not TextBlock).ToArray();
+            check(pictures.All(item=>item.Icon is FrameworkElement{Tag:"menu-icon:mask" or "menu-icon:grey"}),
+                "MENU-12: each of the "+pictures.Length+" pictures other programs give their commands is drawn in the glyph color (masked) or grey: "+context);
+            File.WriteAllText(Path.Combine(root,"menu-"+context+".json"),JsonSerializer.Serialize(commands.Select(item=>new{label=item.Header.ToString(),item.InputGestureText,item.IsEnabled,children=item.Items.Count,tag=item.Tag?.ToString(),
+                icon=(item.Icon as FrameworkElement)?.Tag?.ToString()??(item.Icon is TextBlock{Text:{Length:>0} shown}?"glyph U+"+((int)shown[0]).ToString("X4"):item.Icon?.GetType().Name)})));
         }
         await Select(Left,Path.GetFileName(file));var single=Menu(Left);Inventory(single,"single");
+        {
+            var missingGlyphs=MenuIcons.AllGlyphs().Where(glyph=>!(new Typeface("Segoe Fluent Icons").TryGetGlyphTypeface(out var face)&&face.CharacterToGlyphMap.ContainsKey(glyph[0]))).ToArray();
+            check(missingGlyphs.Length==0,"MENU-12: Segoe Fluent Icons has every glyph of the menu icon table"+string.Concat(missingGlyphs.Select(glyph=>" U+"+((int)glyph[0]).ToString("X4"))));
+            static BitmapSource Picture(bool tile)
+            {
+                var pixels=new byte[16*16*4];
+                for(int y=0;y<16;y++)for(int x=0;x<16;x++){int at=(y*16+x)*4;pixels[at]=40;pixels[at+1]=90;pixels[at+2]=220;pixels[at+3]=(byte)(tile||x>=4&&x<12&&y>=4&&y<12?255:0);}
+                return BitmapSource.Create(16,16,96,96,PixelFormats.Bgra32,null,pixels,64);
+            }
+            var masked=MenuIcons.Themed(Picture(false));var greyed=MenuIcons.Themed(Picture(true));
+            var grey=new byte[16*16*4];if(greyed is Image{Source:BitmapSource greySource})greySource.CopyPixels(grey,64,0);
+            check(masked is System.Windows.Shapes.Rectangle{OpacityMask:ImageBrush,Tag:"menu-icon:mask"}&&greyed is Image{Tag:"menu-icon:grey"}&&
+                Enumerable.Range(0,256).All(at=>grey[at*4]==grey[at*4+1]&&grey[at*4+1]==grey[at*4+2]&&grey[at*4+3]==255&&grey[at*4]!=40),
+                "MENU-12: a picture with a shape becomes a mask in the glyph color; a picture filling its square becomes grey");
+        }
         await VerifyOrganizedMenu49(root,source,file,folder,move,zip,names=>Select(Left,names),()=>Menu(Left),check);await Select(Left,Path.GetFileName(file));
         string script=Path.Combine(source,"launch pilot.ps1");File.WriteAllText(script,"exit 0");await S1Verification.Navigate(Left,source);
         await Select(Left,"launch pilot.ps1");var scriptMenu=Menu(Left);

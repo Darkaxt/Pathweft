@@ -168,6 +168,28 @@ public partial class MainWindow
             check(Left.Footer.Text.Contains("2 indexed matches checked · index updating"), "SEARCH-06: the result count carries the updating hint: " + Left.Footer.Text);
             await S1Verification.Navigate(Left, root);
 
+            // SEARCH-11: a hit gone from disk is not listed and is counted; one on a drive that does not answer is kept;
+            // two paths differing only in case are both listed (a share's case-twin folders) and are not a paging change.
+            var gonePath = Path.Combine(root, "gone.txt");
+            var caseTwin = Path.Combine(root, "VISIBLE.txt");
+            char free = Enumerable.Range('D', 23).Select(c => (char)c).First(c => !Directory.Exists(c + ":\\"));
+            var offlinePath = free + @":\offline share\book.pdf";
+            fake.Reply = request => (string)request["op"] == "query"
+                ? new JsonObject { ["ok"] = true, ["total"] = 4, ["hits"] = new JsonArray(Hit(visiblePath, true), Hit(caseTwin, true), Hit(gonePath, true), Hit(offlinePath, true)) }
+                : new JsonObject { ["ok"] = true, ["sizes"] = new JsonArray() };
+            ((TextBox)Left.FindName("FilterBox")).Text = "visible";
+            Left.Search("visible");
+            await Left.SearchCompletion;
+            results = Left.IndexedResultsForVerification;
+            var listed = results.Select(r => r.Path).ToList();
+            check(listed.SequenceEqual([visiblePath, caseTwin, offlinePath]), "SEARCH-11: the pane lists what is on disk and what cannot be checked, not the gone hit: " + string.Join(";", listed));
+            check(Left.SearchCoverage.Text.Contains("1 indexed match is no longer on disk and is not listed.") && !Left.SearchCoverage.Text.Contains("Index changed"),
+                "SEARCH-11: the status counts the gone hit and a case twin is no paging change: " + Left.SearchCoverage.Text);
+            var probes = FileVisibility.ProbeAll([visiblePath, gonePath, Path.Combine(root, "no folder", "x.txt"), offlinePath], CancellationToken.None);
+            check(probes.SequenceEqual([FileVisibility.OnDisk.Present, FileVisibility.OnDisk.Missing, FileVisibility.OnDisk.Missing, FileVisibility.OnDisk.Unknown]),
+                "SEARCH-11: probes tell present, gone (file or folder) and unanswered apart (the MCP exists flag and the Start menu use them): " + string.Join(",", probes));
+            await S1Verification.Navigate(Left, root);
+
             // Settings section against the substitute.
             fake.Reply = request => (string)request["op"] == "status"
                 ? new JsonObject

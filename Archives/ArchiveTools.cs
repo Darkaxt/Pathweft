@@ -74,14 +74,14 @@ public partial class MainWindow
         var menu = Item("Checksum", "", "", () => { });
         foreach (var name in Checksums.Names)
         {
-            var item = new MenuItem { Header = name };
+            var item = new MenuItem { Header = name, Icon = MenuIcons.GlyphIcon(MenuIcons.Hash) };
             System.Windows.Automation.AutomationProperties.SetName(item, "Checksum " + name);
             if (Checksums.Unavailable(name) is { } why) { item.IsEnabled = false; item.ToolTip = why; ToolTipService.SetShowOnDisabled(item, true); }
             item.Click += (_, _) => run(new[] { name });
             menu.Items.Add(item);
         }
         menu.Items.Add(new Separator());
-        var all = new MenuItem { Header = "All of them" };
+        var all = new MenuItem { Header = "All of them", Icon = MenuIcons.GlyphIcon(MenuIcons.Hash) };
         System.Windows.Automation.AutomationProperties.SetName(all, "Checksum all of them");
         all.Click += (_, _) => run(Checksums.Names);
         menu.Items.Add(all);

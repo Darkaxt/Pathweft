@@ -20,6 +20,7 @@ public partial class PaneView
     uint indexedTotal;
     bool indexedUpdating; // SEARCH-06: the index service is still loading or scanning
     uint indexedOffset;
+    int indexedMissing; // SEARCH-11: hits of this search found gone on disk
     bool indexedShowHidden;
     Dictionary<string, bool> visibilityParents = new(StringComparer.OrdinalIgnoreCase);
     string searchNotice = "";
@@ -201,7 +202,7 @@ public partial class PaneView
             if(IsWidget)
             {
                 StopWidgetWork();LeaveSearch();searchQuery="";
-                indexedResults=new();indexedTotal=indexedOffset=0;
+                indexedResults=new();indexedTotal=indexedOffset=0;indexedMissing=0;
                 ShowItems(indexedResults,null,animate:false);
                 FilterBox.Visibility=Visibility.Visible;Crumbs.Visibility=Visibility.Collapsed;FilterHint.Visibility=Visibility.Visible;
                 SearchCompletion=Task.CompletedTask;
@@ -242,7 +243,7 @@ public partial class PaneView
         ++navVersion;
         sizing?.Cancel(); icons?.Cancel(); thumbs?.Cancel();
         StopFolderWatch();
-        indexedResults = new(); indexedTotal = indexedOffset = 0;
+        indexedResults = new(); indexedTotal = indexedOffset = 0; indexedMissing = 0;
         indexedShowHidden = ShowsHidden; visibilityParents = new(StringComparer.OrdinalIgnoreCase);
         searchNotice = "Querying the index…";indexedUpdating=false;
         SearchCoverage.Visibility = IsWidget?Visibility.Collapsed:Visibility.Visible;
@@ -271,21 +272,25 @@ public partial class PaneView
             // fully hidden page cannot repeat or make paging stop prematurely.
             string visibilityRoot = SearchScopeIndex == 0 ? Dir : null;
             var parents = visibilityParents;
-            var visibility = indexedShowHidden ? null : await Task.Run(() => page.Hits.Select(hit =>
-                FileVisibility.PathVisible(hit.Path, visibilityRoot, parents, token)).ToArray(), token);
+            // SEARCH-11: every hit is probed on disk in this session; one found gone is not listed.
+            int gone = 0;
+            var paths = page.Hits.Select(hit => hit.Path).ToArray();
+            var visibility = await Task.Run(() => FileVisibility.HitsShown(paths, indexedShowHidden, visibilityRoot, parents, out gone, token), token);
             if (token.IsCancellationRequested || generation != navVersion) return;
             indexedOffset += (uint)page.Hits.Count;
             indexedTotal = page.Total;
             indexedUpdating = page.Updating;
+            indexedMissing += gone;
             // The index can change between pages. Refresh is explicit; never
             // present a changing, deduplicated page set as a stable snapshot.
-            var known = indexedResults.Select(e => e.Path).ToHashSet(StringComparer.OrdinalIgnoreCase);
+            // Exact paths: a network share can hold two folders whose names differ only in case (SEARCH-11).
+            var known = indexedResults.Select(e => e.Path).ToHashSet(StringComparer.Ordinal);
             bool changed = false;
             for (int index = 0; index < page.Hits.Count; index++)
             {
                 var hit = page.Hits[index];
                 if (!known.Add(hit.Path)) { changed = true; continue; }
-                if (!hit.Visible || visibility != null && !visibility[index]) continue;
+                if (!hit.Visible || !visibility[index]) continue;
                 indexedResults.Add(new Entry
                 {
                     Name = System.IO.Path.GetFileName(hit.Path), Path = hit.Path, IsDir = hit.IsFolder,
@@ -295,6 +300,7 @@ public partial class PaneView
                 });
             }
             searchNotice = IndexServiceClient.Engine + (page.Updating ? " · updating; some drives or folders are still being indexed." : " · Unindexed locations may be absent.");
+            if (indexedMissing > 0) searchNotice += indexedMissing == 1 ? " 1 indexed match is no longer on disk and is not listed." : $" {indexedMissing:N0} indexed matches are no longer on disk and are not listed.";
             if (changed) searchNotice += " Index changed during paging; refresh to restart.";
             // A duplicate page must not repeatedly request the same offset.
             indexedCanLoadMore=!changed&&page.Hits.Count>0&&indexedOffset<indexedTotal;

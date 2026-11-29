@@ -169,10 +169,7 @@ internal sealed partial class PerformancePanel
         foreach(var (label,property,_) in processColumnSet)
         {
             var item=new MenuItem{Header=label,Tag=property,IsCheckable=true,IsChecked=processColumns[property],IsEnabled=property!="Process",StaysOpenOnClick=true};
-            // The application's menu template presents Icon, not the native
-            // check gutter. Supply the checked state through that same slot.
-            var mark=new TextBlock{Text="\uE73E",FontFamily=new("Segoe Fluent Icons"),FontSize=12};
-            mark.SetBinding(VisibilityProperty,new Binding(nameof(MenuItem.IsChecked)){Source=item,Converter=(BooleanToVisibilityConverter)FindResource("Vis")});item.Icon=mark;
+            // The application's menu template shows the tick in the icon's place (MENU-12).
             item.Click+=(_,_)=>
             {
                 processColumns[property]=item.IsChecked;

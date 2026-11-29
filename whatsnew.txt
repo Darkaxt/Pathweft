@@ -1,6 +1,14 @@
 # Every release's notes, newest first, shown by What's new (WhatsNewWindow.cs).
 # "## version | date | title", then the notes: "- " a point, a line in ** ** a heading, anything else a paragraph.
 
+## 1.1.120 | 2026-11-29 | Search lists only what is still there; every menu command has an icon
+
+- Each indexed search result is checked on disk as you search: a file the index still lists but that is no longer there (for example removed on a network share since the index last read it) is left out, and the search status says how many were. Results on a drive or share that does not answer stay listed.
+- Two folders whose names differ only in letter case (possible on a network share) are both listed, and no longer make the search say the index changed.
+- The Start menu's search leaves out such files too.
+- Every command in Pathweft's menus has an icon. Pictures other programs give their commands (such as Send with Tailscale) are drawn in the color of Pathweft's own icons, or in grey when the picture is a full square tile, so they follow light and dark.
+- A ticked menu row (columns, preview modules, sort order) shows its tick.
+
 ## 1.1.119 | 2026-11-29 | Start menu: StartAllBack's All Programs, ready at once
 
 - All Programs opens as StartAllBack's classic menu: in columns as tall as the screen, never a scrollbar, in the menu's own glass, each folder opening its own menu beside it. Windows apps are in an "Apps" folder, as in StartAllBack.

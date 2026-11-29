@@ -74,8 +74,11 @@ internal static class StartMenuSearch
         {
             var page = await IndexServiceClient.Shared.QueryAsync(words + " " + g.Item2, 0, PerGroup, "modified", true, null, true, token).ConfigureAwait(false);
             if (page == null) return null;
-            var items = page.Hits.Select(h => new Entry(Path.GetFileName(h.Path.TrimEnd('\\')) is { Length: > 0 } n ? n : h.Path, h.IsFolder ? EntryKind.Folder : EntryKind.Document, h.Path) { Tip = h.Path }).ToList();
-            return new Group(g.Item1, items, page.Total, g.Item2, page.Updating ? "The index is still updating: more may be found." : null);
+            // SEARCH-11: a hit found gone on disk is not offered
+            var states = FileVisibility.ProbeAll(page.Hits.Select(h => h.Path).ToArray(), token);
+            int gone = states.Count(s => s == FileVisibility.OnDisk.Missing);
+            var items = page.Hits.Where((_, i) => states[i] != FileVisibility.OnDisk.Missing).Select(h => new Entry(Path.GetFileName(h.Path.TrimEnd('\\')) is { Length: > 0 } n ? n : h.Path, h.IsFolder ? EntryKind.Folder : EntryKind.Document, h.Path) { Tip = h.Path }).ToList();
+            return new Group(g.Item1, items, page.Total - (ulong)gone, g.Item2, page.Updating ? "The index is still updating: more may be found." : null);
         }).ToList();
         var groups = await Task.WhenAll(queries).ConfigureAwait(false);
         if (groups.Any(g => g == null)) return null;

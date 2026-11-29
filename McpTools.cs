@@ -307,6 +307,8 @@ internal static class McpTools
     {
         if(switches.Regex)_=new Regex(query.StartsWith("regex:",StringComparison.OrdinalIgnoreCase)?query[6..]:query);
         var page=await IndexedSearch.SearchAsync(query,(uint)offset,(uint)limit,sort.ToLowerInvariant(),descending,switches,cancel,visibleOnly,locations);
+        // SEARCH-11: each match probed on disk in the user's session; false = gone, null = its drive or share did not answer.
+        var states=await Task.Run(()=>FileVisibility.ProbeAll(page.Hits.Select(x=>x.Path).ToArray(),cancel),cancel);
         return new
         {
             status=Paging(page.Engine+(page.Updating?" · index updating, results may be incomplete.":"."),page.Total,offset,page.Hits.Count,limit),
@@ -315,9 +317,10 @@ internal static class McpTools
             // MCP-09: the same paging fields as every other paged tool.
             total=page.Total,offset,limit,returned=page.Hits.Count,has_more=offset+page.Hits.Count<page.Total,
             next_offset=offset+page.Hits.Count<page.Total?offset+page.Hits.Count:(long?)null,
-            rows=page.Hits.Select(x=>new
+            rows=page.Hits.Select((x,i)=>new
             {
                 path=x.Path,type=x.IsFolder?"folder":"file",size_bytes=x.Size>=0?x.Size:(long?)null,created=Time(x.Created),modified=Time(x.Modified),attributes=x.Attributes is {} a?((FileAttributes)a).ToString():null,visible=x.Visible,
+                exists=states[i] switch{FileVisibility.OnDisk.Present=>true,FileVisibility.OnDisk.Missing=>false,_=>(bool?)null},
                 // Where each matching chunk starts, as the content worker stored it; never the text (IDX-18).
                 locations=locations>0&&!x.IsFolder?(x.Locations?.Select(l=>JsonSerializer.Deserialize<JsonElement>(l)).ToArray()??[]):null
             }).ToArray()
@@ -362,7 +365,7 @@ internal static class McpTools
             "list_folder"=>"Entries of one folder (name, file/folder, size, modified, attributes, link target), folders first. Metadata only.",
             "get_file_details"=>"Size, created/modified/accessed times, attributes, link target and, for executables, version, product, company and description.",
             "get_folder_size"=>"A folder's total size from the Pathweft index or Pathweft's current cached size; never starts a scan, unknown when neither has it. Give path for one folder or paths for up to 1,024 at once.",
-            "search_files"=>"Search all indexed files and folders with the Pathweft index service, in Everything-style syntax (wildcards, quotes, AND by space, | OR, ! NOT, < > groups, path:, nopath:, parent:, file:, folder:, ext:, size:, dm:, dc:, case:, ww:, wfn:, regex:). Unsupported functions are refused with a message. Paged: each answer has total, returned, has_more and next_offset (default limit 100, at most 500). updating and updating_stores tell a real no-match from a store still loading or scanning. visible_only keeps only what the signed-in user can open. locations (content: queries) returns where up to that many matching chunks start in each file (line, column and byte offset for text; page, sheet or similar for documents), never the text.",
+            "search_files"=>"Search all indexed files and folders with the Pathweft index service, in Everything-style syntax (wildcards, quotes, AND by space, | OR, ! NOT, < > groups, path:, nopath:, parent:, file:, folder:, ext:, size:, dm:, dc:, case:, ww:, wfn:, regex:). Unsupported functions are refused with a message. Paged: each answer has total, returned, has_more and next_offset (default limit 100, at most 500). updating and updating_stores tell a real no-match from a store still loading or scanning. visible_only keeps only what the signed-in user can open. Each row's exists is true when the path is on disk for the signed-in user, false when it is gone (the index is behind), null when its drive or share did not answer. locations (content: queries) returns where up to that many matching chunks start in each file (line, column and byte offset for text; page, sheet or similar for documents), never the text.",
             "get_index_status"=>"The Pathweft index service's own status: version, protocol, memory, and per store (drive or folder) its kind, state (loading, scanning, reloading, ready, offline, error, waiting-for-user), items, folders, last error and owner. Use it to tell an empty result from an offline or still-loading store.",
             "get_content_status"=>"Content index coverage: per content-indexed folder the files that are current, pending, stale, failed, unsupported or unavailable, the store size and the files waiting, with each folder's added and reconciled times. An empty list means content: queries match nothing. Read-only.",
             "get_content_state"=>"Content index state of each file directly in one folder (not subfolders): pending, current, stale, failed, unsupported or unavailable, when it was last indexed and its error. Paged: total, returned, has_more and next_offset.",

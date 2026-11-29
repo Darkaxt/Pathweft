@@ -115,7 +115,7 @@ public partial class MainWindow
         foreach (var saved in Collections.All)
         {
             var name = saved.Name;
-            menu.Items.Add(Item(name, "", "", () => { int n = Collections.Add(name, paths); Status.Text = n == 0 ? $"Already in “{name}”" : $"Added {n:N0} item(s) to “{name}”"; }));
+            menu.Items.Add(Item(name, "\uE8F1", "", () => { int n = Collections.Add(name, paths); Status.Text = n == 0 ? $"Already in “{name}”" : $"Added {n:N0} item(s) to “{name}”"; }));
         }
         if (Collections.All.Count > 0) menu.Items.Add(new Separator());
         menu.Items.Add(Item("New collection…", "", "", () => NewCollection(paths)));

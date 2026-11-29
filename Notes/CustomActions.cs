@@ -122,7 +122,7 @@ internal static class CustomActions
         {
             ItemsControl target=root;
             if(group.Key.Length>0){var sub=MainWindow.Item(group.Key,"","",()=>{});root.Items.Add(sub);target=sub;}
-            foreach(var action in group){var a=action;target.Items.Add(MainWindow.Item(a.Name,a.Glyph,"",()=>{if(a.Run(paths,folder) is {} error)report(error);}));}
+            foreach(var action in group){var a=action;target.Items.Add(MainWindow.Item(a.Name,a.Glyph is {Length:>0}?a.Glyph:MenuIcons.Generic,"",()=>{if(a.Run(paths,folder) is {} error)report(error);}));}
         }
         return root;
     }

@@ -20,7 +20,54 @@ internal static class FileVisibility
         return entries;
     }
 
-    internal static bool PathVisible(string path, string root, IDictionary<string, bool> parents, CancellationToken token = default)
+    internal enum OnDisk { Present, Missing, Unknown }
+
+    /// SEARCH-11: whether an indexed path exists for this user. Not found counts as missing only while its drive or
+    /// share answers; an offline share, a refused folder or any other error leaves it unknown (kept, as before).
+    internal static OnDisk Probe(string path, out FileAttributes attributes)
+    {
+        attributes = 0;
+        try { attributes = File.GetAttributes(path); return OnDisk.Present; }
+        catch (Exception ex) when (ex is FileNotFoundException or DirectoryNotFoundException)
+        {
+            try { return Path.GetPathRoot(path) is { Length: > 0 } root && Directory.Exists(root) ? OnDisk.Missing : OnDisk.Unknown; }
+            catch (Exception rootError) when (rootError is IOException or UnauthorizedAccessException or ArgumentException) { return OnDisk.Unknown; }
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException) { return OnDisk.Unknown; }
+    }
+
+    /// SEARCH-11 (owner, 2026-11-29: "Pathweft itself could ping each result to validate that it at least exist on each
+    /// search"): each path probed in this user's session, several at once since each probe over a network waits for
+    /// the server. The index can be behind the disk, and a network share's folders whose names differ only in case
+    /// open differently for the index service and for this user.
+    internal static OnDisk[] ProbeAll(IReadOnlyList<string> paths, CancellationToken token, FileAttributes[] attributes = null)
+    {
+        var states = new OnDisk[paths.Count];
+        Parallel.For(0, paths.Count, new ParallelOptions { MaxDegreeOfParallelism = 8, CancellationToken = token }, i =>
+        {
+            states[i] = Probe(paths[i], out var a);
+            if (attributes != null) attributes[i] = a;
+        });
+        return states;
+    }
+
+    /// The pane's indexed hits to show: those not missing on disk and, unless hidden items are shown, not hidden
+    /// themselves or below a hidden folder up to `root`. `missing` counts the hits found gone.
+    internal static bool[] HitsShown(IReadOnlyList<string> paths, bool showHidden, string root, IDictionary<string, bool> parents, out int missing, CancellationToken token = default)
+    {
+        var attributes = new FileAttributes[paths.Count];
+        var states = ProbeAll(paths, token, attributes);
+        var shown = new bool[paths.Count];
+        missing = 0;
+        for (int i = 0; i < paths.Count; i++)
+        {
+            if (states[i] == OnDisk.Missing) { missing++; continue; }
+            shown[i] = showHidden || PathVisible(paths[i], attributes[i], root, parents, token);
+        }
+        return shown;
+    }
+
+    static bool PathVisible(string path, FileAttributes attributes, string root, IDictionary<string, bool> parents, CancellationToken token)
     {
         bool Check(string item)
         {
@@ -29,7 +76,7 @@ internal static class FileVisibility
             catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
             { return Visible(Path.GetFileName(item), 0, false); } // preserve indexed offline/unknown results
         }
-        if (!Check(path)) return false;
+        if (!Visible(Path.GetFileName(path), attributes, false)) return false;
         string parent = Path.GetDirectoryName(path);
         while (parent != null && !parent.Equals(root?.TrimEnd('\\', '/'), StringComparison.OrdinalIgnoreCase) && Path.GetPathRoot(parent) != parent)
         {

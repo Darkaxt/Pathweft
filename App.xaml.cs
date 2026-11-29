@@ -220,6 +220,7 @@ public partial class App : Application
     protected override void OnStartup(StartupEventArgs e)
     {
         if (e.Args.Contains("--selftest")) { Shutdown(SelfTest()); return; }
+        MenuIcons.Register(); // MENU-12: every Pathweft menu command has an icon
 
         // Window-less Win+E catcher (see Agent.cs); never opens the main window.
         if (e.Args.Contains("--agent"))

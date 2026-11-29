@@ -137,7 +137,7 @@ public partial class MainWindow
         var mi = new MenuItem
         {
             Header = header, InputGestureText = gesture, IsEnabled = enabled,
-            Icon = new TextBlock { Text = glyph is { Length: > 0 } ? glyph : ArchiveGlyph(header) ?? "", FontFamily = new FontFamily("Segoe Fluent Icons, Segoe MDL2 Assets"), FontSize = 13 },
+            Icon = new TextBlock { Text = glyph is { Length: > 0 } ? glyph : ArchiveGlyph(header) ?? MenuIcons.Glyph(header) ?? "", FontFamily = new FontFamily("Segoe Fluent Icons, Segoe MDL2 Assets"), FontSize = 13 },
         };
         string icon=header switch{
             "Open"=>"Open","Copy"=>"Copy","Cut"=>"Cut","Paste" or "Paste into folder"=>"Paste",
@@ -313,7 +313,8 @@ public partial class MainWindow
     {
         if (n.Text == null) return new Separator();
         var mi = new MenuItem { Header = n.Text, InputGestureText = n.Gesture ?? "" };
-        if (n.Icon != null) mi.Icon = new Image { Source = n.Icon, Width = 16, Height = 16 };
+        // MENU-12: a program's picture in the menu's colors; none, a glyph.
+        mi.Icon = n.Icon != null ? MenuIcons.Themed(n.Icon) : MenuIcons.GlyphIcon(MenuIcons.Glyph(n.Text) ?? MenuIcons.Generic);
         if (n.Children != null) foreach (var c in n.Children) mi.Items.Add(ShellItem(c));
         else mi.Click += (_, _) => n.Run();
         return mi;
