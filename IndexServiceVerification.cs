@@ -232,9 +232,9 @@ public partial class MainWindow
             await IndexedSearch.Service.FolderAddAsync("H:\\", CancellationToken.None);
             await IndexedSearch.Service.FolderRemoveAsync("\\\\server\\share", CancellationToken.None);
             await IndexedSearch.Service.RescanAsync("C:", CancellationToken.None);
-            var commands = fake.Requests.Where(r => (string)r["op"] != "status").ToArray();
+            var commands = fake.Requests.Where(r => (string)r["op"] is "folder_add" or "folder_remove" or "rescan").ToArray(); // the pane's own size and status requests come in between
             check(commands.Length == 3 && (string)commands[0]["op"] == "folder_add" && (string)commands[0]["path"] == "H:\\" && (string)commands[1]["op"] == "folder_remove" && (string)commands[2]["op"] == "rescan" && (string)commands[2]["target"] == "C:",
-                "SEARCH-07: folder-root add, remove and rescan send their pipe commands");
+                "SEARCH-07: folder-root add, remove and rescan send their pipe commands: " + string.Join(", ", fake.Requests.Select(r => (string)r["op"])));
             var install = IndexServiceSetup.Command(true); var remove = IndexServiceSetup.Command(false);
             check(install.Arguments == "install" && remove.Arguments == "uninstall" && install.FileName.EndsWith(@"\services\file_index\pathweft-indexd.exe", StringComparison.OrdinalIgnoreCase) && install.CreateNoWindow && !install.UseShellExecute,
                 "SEARCH-07: the elevated commands run the shipped service binary hidden with install/uninstall");
