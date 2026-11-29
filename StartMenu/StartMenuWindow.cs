@@ -769,8 +769,7 @@ internal sealed class StartMenuWindow : Window
     }
 
     static string JumpText(List<StartMenuShell.JumpCategory> list) =>
-        string.Join("
-", list.Select(c => c.Name + "	" + string.Join("	", c.Items.Select(i => i.Name + "|" + i.Target + "|" + i.Arguments))));
+        string.Join("\n", list.Select(c => c.Name + "\t" + string.Join("\t", c.Items.Select(i => i.Name + "|" + i.Target + "|" + i.Arguments))));
 
     /// StartAllBack's jump list view: the right column holds the list in 22-pixel rows under plain headings, the menu
     /// 49 pixels wider and the picture, centred over the wider column, showing the program's icon (SAB-12).
