@@ -1,6 +1,14 @@
 # Every release's notes, newest first, shown by What's new (WhatsNewWindow.cs).
 # "## version | date | title", then the notes: "- " a point, a line in ** ** a heading, anything else a paragraph.
 
+## 1.1.118 | 2026-11-29 | Start menu: no more mouse freezes, accent color
+
+- The mouse no longer freezes while the Start menu opens, builds All Programs or starts something: the helper's keyboard and mouse watch now runs on its own thread.
+- A program's jump list opens when you click its arrow, not by itself when you point at the program.
+- The menu's icons no longer blink away and back each time it opens.
+- The menu is tinted with your accent color when Windows shows the accent on Start, as StartAllBack's is, and Sleep and Hibernate show a moon on the power button.
+- Pathweft started at sign-in no longer records its start in Settings > About as a 30-second launch.
+
 ## 1.1.117 | 2026-11-29 | Fixes: opening after sign-in, Start menu size
 
 - Pathweft started at sign-in with its window last maximized opens again from the notification-area icon and from Explorer, instead of showing an error, and the folder Explorer hands to it opens.

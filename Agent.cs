@@ -40,6 +40,8 @@ public static class Agent
     static RegisteredWaitHandle waiting;
     static IntPtr hook;
     static LowLevelKeyboardProc callback;
+    static Thread hookThread;
+    static uint hookThreadId;
     static bool swallowUp;
 
     static Process OwnedProcess()
@@ -164,21 +166,42 @@ public static class Agent
         if(!first){single.Dispose();single=null;return 0;}
         stop=new EventWaitHandle(false,EventResetMode.AutoReset,StopEventName);
         ready=new EventWaitHandle(false,EventResetMode.ManualReset,ReadyEventName);
-        callback=Hook;
-        hook=SetWindowsHookEx(13,callback,GetModuleHandle(null),0);
-        if(hook==IntPtr.Zero){ready.Dispose();stop.Dispose();single.ReleaseMutex();single.Dispose();return 1;}
-        if(Settings.OwnStartMenu)
+        bool startMenu=Settings.OwnStartMenu;
+        if(startMenu)
         {
             // the menu follows Pathweft's colours (the whole palette, as the main window has it, and its changes);
             // its window is made now so the first press only shows it
             Appearance.Initialize();
-            if(!StartMenu.StartMenuHost.Start())Log("start menu: mouse hook unavailable, Win and Ctrl+Esc only");
+            StartMenu.StartMenuHost.Start();
         }
+        // CORE-40: the low-level hooks live on a thread of their own that does nothing but answer them. Windows holds
+        // every key press and mouse move of the whole desktop until a low-level hook returns, so on the menu's UI thread
+        // each moment it spent building rows or icons froze the owner's mouse in every program.
+        bool mouse=false;
+        using(var installed=new ManualResetEventSlim())
+        {
+            hookThread=new Thread(()=>
+            {
+                hookThreadId=GetCurrentThreadId();
+                callback=Hook;
+                hook=SetWindowsHookEx(13,callback,GetModuleHandle(null),0);
+                if(hook!=IntPtr.Zero&&startMenu)mouse=StartMenu.StartMenuHost.HookMouse();
+                installed.Set();
+                if(hook==IntPtr.Zero)return;
+                while(GetMessage(out _,IntPtr.Zero,0,0)>0){ } // the hooks are called from inside this wait
+                StartMenu.StartMenuHost.UnhookMouse();UnhookWindowsHookEx(hook);
+            }){IsBackground=true,Name="Pathweft hooks"};
+            hookThread.Start();
+            installed.Wait();
+        }
+        if(hook==IntPtr.Zero){StartMenu.StartMenuHost.Stop();ready.Dispose();stop.Dispose();single.ReleaseMutex();single.Dispose();return 1;}
+        if(startMenu&&!mouse)Log("start menu: mouse hook unavailable, Win and Ctrl+Esc only");
         waiting=ThreadPool.RegisterWaitForSingleObject(stop,(_,_)=>app.Dispatcher.BeginInvoke(()=>app.Shutdown()),null,-1,true);
         app.ShutdownMode=System.Windows.ShutdownMode.OnExplicitShutdown;
         app.Exit+=(_,_)=>
         {
-            ready.Reset();UnhookWindowsHookEx(hook);StartMenu.StartMenuHost.Stop();waiting.Unregister(null);stop.Dispose();ready.Dispose();
+            ready.Reset();PostThreadMessage(hookThreadId,0x12,IntPtr.Zero,IntPtr.Zero);hookThread.Join(2000); // WM_QUIT: unhooked on their thread
+            StartMenu.StartMenuHost.Stop();waiting.Unregister(null);stop.Dispose();ready.Dispose();
             File.Delete(OwnerPath);
             single.ReleaseMutex();single.Dispose();Log("stopped");
         };
@@ -247,5 +270,9 @@ public static class Agent
     [DllImport("user32.dll")]static extern bool AllowSetForegroundWindow(int pid);
     [DllImport("user32.dll")]static extern uint SendInput(uint count,INPUT[] input,int size);
     [DllImport("kernel32.dll",CharSet=CharSet.Unicode)]static extern IntPtr GetModuleHandle(string name);
+    [StructLayout(LayoutKind.Sequential)]struct MSG{public IntPtr hwnd;public uint message;public IntPtr wParam,lParam;public uint time;public int x,y;}
+    [DllImport("user32.dll")]static extern int GetMessage(out MSG msg,IntPtr hwnd,uint min,uint max);
+    [DllImport("user32.dll")]static extern bool PostThreadMessage(uint thread,uint message,IntPtr wParam,IntPtr lParam);
+    [DllImport("kernel32.dll")]static extern uint GetCurrentThreadId();
     [DllImport("kernel32.dll",SetLastError=true)]static extern uint WaitForMultipleObjects(uint count,IntPtr[] handles,bool all,uint milliseconds);
 }

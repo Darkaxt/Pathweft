@@ -26,7 +26,7 @@ internal sealed class StartMenuSettingsWatcher : IDisposable
 
     void Watch(Action changed)
     {
-        string[] names = [StartMenuOptions.Key, StartMenuOptions.AdvancedKey, StartMenuOptions.PolicyKey, StartMenuOptions.PersonalizeKey];
+        string[] names = [StartMenuOptions.Key, StartMenuOptions.AdvancedKey, StartMenuOptions.PolicyKey, StartMenuOptions.PersonalizeKey, StartMenuOptions.AccentKey];
         var keys = new RegistryKey[names.Length];
         var events = new AutoResetEvent[names.Length];
         try

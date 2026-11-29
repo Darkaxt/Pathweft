@@ -267,6 +267,7 @@ public partial class MainWindow
         ShowActivated = true; // WPF refuses to show a maximized window that doesn't take focus: the next open threw
         WindowState = shownAt.State;
         startHidden = false;
+        filesTimed = true; // issue #18: a sign-in start is not a launch; its clock ran until the window was first used
         RequestStartupAdministrator(prompt: false); // ACCESS-04: an already approved copy starts its session now, silently
     }
 

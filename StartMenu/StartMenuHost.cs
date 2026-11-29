@@ -27,21 +27,30 @@ internal static class StartMenuHost
     internal static string StatePath => Path.Combine(Settings.Dir, "startmenu-state.json");
     internal sealed record State(bool Hooks, int Orbs, string Note, DateTime Checked);
 
-    /// On the helper's UI thread, after its keyboard hook is in place.
-    internal static bool Start()
+    /// On the helper's UI thread, before its hooks are set: the menu window, made once.
+    internal static void Start()
     {
         dispatcher = Dispatcher.CurrentDispatcher;
         menu = new StartMenuWindow();
         menu.Prepare();
+    }
+
+    /// On the helper's hook thread (Agent.cs), which only answers the hooks: the work they start runs on the UI thread.
+    internal static bool HookMouse()
+    {
         mouseCallback = MouseHook;
         mouseHook = SetWindowsHookEx(14, mouseCallback, GetModuleHandle(null), 0);
         WriteState();
         return mouseHook != IntPtr.Zero;
     }
 
-    internal static void Stop()
+    internal static void UnhookMouse()
     {
         if (mouseHook != IntPtr.Zero) { UnhookWindowsHookEx(mouseHook); mouseHook = IntPtr.Zero; }
+    }
+
+    internal static void Stop()
+    {
         Stopping = true; menu?.Close(); menu = null;
         try { File.Delete(StatePath); } catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { }
     }

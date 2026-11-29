@@ -48,15 +48,19 @@ internal sealed record StartMenuOptions
     internal bool Blur { get; init; } = true;
     internal bool Dark { get; init; }
     internal bool AppsDark { get; init; }
+    /// Windows' "Show accent color on Start and taskbar" (Personalize's ColorPrevalence, dark mode only) tints the menu's
+    /// glass with Windows' own Start shade of the accent (Explorer\Accent's StartColorMenu, ABGR), as StartAllBack's.
+    internal int? StartAccent { get; init; }
 
     internal const string Key = @"Software\StartIsBack", AdvancedKey = @"Software\Microsoft\Windows\CurrentVersion\Explorer\Advanced",
-        PersonalizeKey = @"Software\Microsoft\Windows\CurrentVersion\Themes\Personalize";
+        PersonalizeKey = @"Software\Microsoft\Windows\CurrentVersion\Themes\Personalize", AccentKey = @"Software\Microsoft\Windows\CurrentVersion\Explorer\Accent";
 
     internal static StartMenuOptions Read()
     {
         using var key = Registry.CurrentUser.OpenSubKey(Key);
         using var advanced = Registry.CurrentUser.OpenSubKey(AdvancedKey);
         using var personalize = Registry.CurrentUser.OpenSubKey(PersonalizeKey);
+        using var accent = Registry.CurrentUser.OpenSubKey(AccentKey);
         int Get(string name, int fallback) => key?.GetValue(name) is int v ? v : fallback;
         int Advanced(string name, int fallback) => advanced?.GetValue(name) is int v ? v : fallback;
         // Icon size's S, L, M are 0, 1, 2 (the Cfg combo's order)
@@ -89,6 +93,8 @@ internal sealed record StartMenuOptions
             Blur = Get("StartMenuBlur", 1) != 0,
             Dark = personalize?.GetValue("SystemUsesLightTheme") is int light && light == 0,
             AppsDark = personalize?.GetValue("AppsUseLightTheme") is int apps && apps == 0,
+            StartAccent = personalize?.GetValue("SystemUsesLightTheme") is 0 && personalize.GetValue("ColorPrevalence") is 1
+                ? accent?.GetValue("StartColorMenu") as int? : null,
         };
     }
 

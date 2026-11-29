@@ -66,8 +66,9 @@ internal sealed class StartMenuSkin
     internal double PictureCentre => 343;
 
     // ---- colours ----
-    /// The glass's tint at full strength.
-    internal Color Tint => Dark ? DarkTint : Color.FromRgb(0xF3, 0xF3, 0xF3);
+    /// The glass's tint at full strength: Windows' Start shade of the accent when it is shown on Start, else neutral.
+    internal Color Tint => Dark && Options.StartAccent is int a ? Color.FromRgb((byte)a, (byte)(a >> 8), (byte)(a >> 16))
+        : Dark ? DarkTint : Color.FromRgb(0xF3, 0xF3, 0xF3);
     internal static readonly Color DarkTint = Color.FromRgb(0x25, 0x25, 0x25);
 
     Brush Solid(Color c) { var b = new SolidColorBrush(c); b.Freeze(); return b; }

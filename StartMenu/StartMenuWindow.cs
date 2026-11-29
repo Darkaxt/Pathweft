@@ -302,7 +302,10 @@ internal sealed class StartMenuWindow : Window
         if (hasJump || submenu)
         {
             var arrow = new Border { Background = Brushes.Transparent, Width = 22, Child = Arrow(area) };
-            arrow.MouseEnter += (_, _) => WhenMoved(arrow, () => { hover.Stop(); if (hasJump) ShowJump(e, row, false); else OpenSubmenu(e, row); });
+            // a jump list opens when its arrow is clicked, as in StartAllBack (a submenu still opens on hover); the press
+            // is taken here so the row does not also start the program
+            if (hasJump) arrow.PreviewMouseLeftButtonDown += (_, a) => { a.Handled = true; hover.Stop(); if (jumpOwner == e) HideJump(); else ShowJump(e, row, false); };
+            else arrow.MouseEnter += (_, _) => WhenMoved(arrow, () => { hover.Stop(); OpenSubmenu(e, row); });
             DockPanel.SetDock(arrow, Dock.Right); content.Children.Add(arrow);
         }
         var image = new Image { Width = iconSize, Height = iconSize, Margin = new Thickness(0, 0, 8, 0), VerticalAlignment = VerticalAlignment.Center };
@@ -325,8 +328,8 @@ internal sealed class StartMenuWindow : Window
         row.Click += (_, _) => { if (click != null) click(); else Launch(e); };
         row.MouseEnter += (_, _) => WhenMoved(row, () =>
         {
-            if (hasJump) Hover(e, () => ShowJump(e, row, false));
-            else if (submenu) Hover(e, () => OpenSubmenu(e, row));
+            if (submenu) Hover(e, () => OpenSubmenu(e, row));
+            else if (jumpOwner == e) hover.Stop();
             else if (jumpOwner != null && IsInLeft(row)) Hover(e, HideJump);
             else hover.Stop();
         });
@@ -336,10 +339,19 @@ internal sealed class StartMenuWindow : Window
 
     bool IsInLeft(DependencyObject d) { for (; d != null; d = VisualTreeHelper.GetParent(d)) if (d == left) return true; return false; }
 
+    // the rows are made again at each opening: an icon already read is shown at once, so the icons do not blink away
+    readonly Dictionary<(string, int), ImageSource> icons = [];
+
     async void LoadIcon(Image image, Entry e, int size)
     {
         int pixels = (int)Math.Round(size * VisualTreeHelper.GetDpi(this).DpiScaleX);
-        try { image.Source = await StartMenuShell.Icon(e, pixels); }
+        var key = (e.Icon ?? e.Target, pixels);
+        if (key.Item1 != null && icons.TryGetValue(key, out var known)) { image.Source = known; return; }
+        try
+        {
+            image.Source = await StartMenuShell.Icon(e, pixels);
+            if (key.Item1 != null && image.Source != null) { if (icons.Count > 1000) icons.Clear(); icons[key] = image.Source; }
+        }
         catch (Exception ex) when (ex is COMException or IOException or UnauthorizedAccessException or ArgumentException) { }
     }
 
@@ -469,7 +481,7 @@ internal sealed class StartMenuWindow : Window
         {
             options = StartMenuOptions.Read();
             // a new visual style, translucency or dark mode: the panel laid out and drawn again before its rows are made
-            if (options.AlterStyle != skin.Options.AlterStyle || options.Alpha != skin.Options.Alpha || options.Blur != skin.Options.Blur || options.Dark != skin.Options.Dark || options.AppsDark != skin.Options.AppsDark
+            if (options.AlterStyle != skin.Options.AlterStyle || options.Alpha != skin.Options.Alpha || options.Blur != skin.Options.Blur || options.Dark != skin.Options.Dark || options.AppsDark != skin.Options.AppsDark || options.StartAccent != skin.Options.StartAccent
                 || StartMenuTheme.Load(StartMenuTheme.Resolve(options.AlterStyle)) != skin.Theme)
             {
                 skin = StartMenuSkin.For(options);
@@ -520,8 +532,8 @@ internal sealed class StartMenuWindow : Window
         }
         var action = StartMenuPower.Button(options.PowerAction).Name;
         powerText.Text = action;
-        // StartAllBack shows a key beside Sign out and the power symbol beside the other actions
-        ((TextBlock)((StackPanel)powerButton.Content).Children[0]).Text = action == "Sign out" ? "\uE8D7" : "\uE7E8";
+        // StartAllBack shows a key beside Sign out, a moon beside Sleep and Hibernate and the power symbol beside the rest
+        ((TextBlock)((StackPanel)powerButton.Content).Children[0]).Text = action switch { "Sign out" => "\uE8D7", "Sleep" or "Hibernate" => "\uE708", _ => "\uE7E8" };
         AutomationProperties.SetName(powerButton, action);
         userPicture = null;
         if (user != null && options.UserPicture)
