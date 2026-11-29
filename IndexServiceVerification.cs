@@ -83,8 +83,8 @@ public partial class MainWindow
                 _ => new JsonObject { ["ok"] = true },
             };
             IndexedSearch.ServiceOverride = new IndexServiceClient(fake.Name);
-            // The content coordinator checks the service's status once a minute; those requests are not the ones under test.
-            JsonObject Last() { JsonObject last = null; while (fake.Requests.TryDequeue(out var r)) if ((string)r["op"] != "status") last = r; return last; }
+            // The query under test: the content coordinator's status checks and the pane's own folder sizes come in between.
+            JsonObject Last() { JsonObject last = null; while (fake.Requests.TryDequeue(out var r)) if ((string)r["op"] == "query") last = r; return last; }
 
             // Router: pane query goes to the service with visible_only and column mapping.
             var page = await IndexedSearch.QueryAsync("visible", 0, 50, "Modified", true, CancellationToken.None);
@@ -94,7 +94,8 @@ public partial class MainWindow
             check((string)sent["op"] == "query" && (bool)sent["visible_only"] && (string)sent["sort"] == "modified" && (bool)sent["descending"] && (uint)sent["count"] == 50,
                 "SEARCH-06: pane queries ask for visible_only and map Modified to modified, descending");
             await IndexedSearch.QueryAsync("visible", 0, 1, "Type", false, CancellationToken.None);
-            check((string)Last()["sort"] == "extension", "SEARCH-06: the Type column sorts by extension");
+            var typeSort = (string)Last()?["sort"];
+            check(typeSort == "extension", "SEARCH-06: the Type column sorts by extension: " + typeSort);
             // MCP search: every match with switches and no visible_only.
             page = await IndexedSearch.SearchAsync("visible", 5, 10, "path", false, new SearchSwitches(true, true, false, true), CancellationToken.None);
             sent = Last();

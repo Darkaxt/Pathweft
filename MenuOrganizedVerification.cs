@@ -68,8 +68,11 @@ public partial class MainWindow
 
         var single=await Built("file",Path.GetFileName(file));
         Parity(single,"file",source,Path.GetFileName(file));
-        var code=Taken(single,key=>key.Contains("code"));
-        check(code!=null&&code.Tag as string=="shell:apps"&&code.Parent is MenuItem{Header:"Open with"} openWith&&openWith.Parent==single,"MENU-10: VS Code's Open with Code is in the Open with submenu for a file");
+        var code=Taken(single,key=>key.Contains("open with code"));
+        // Only where VS Code is installed: Explorer's own menu then offers Open with Code.
+        bool codeOffered=((string[])inventory["file-explorer"]).Any(verb=>verb.Contains("open with code"));
+        check(codeOffered?code!=null&&code.Tag as string=="shell:apps"&&code.Parent is MenuItem{Header:"Open with"} openWith&&openWith.Parent==single:code==null,
+            "MENU-10: VS Code's Open with Code is in the Open with submenu for a file"+(codeOffered?"":" (VS Code is not installed here: neither Explorer nor Pathweft offers it)"));
         static bool AllAppsInOpenWith(ContextMenu built)=>MenuCommands(built).Where(item=>item.Tag as string=="shell:apps").All(item=>item.Parent is MenuItem{Header:"Open with"});
         check(AllAppsInOpenWith(single),"MENU-10: every taken-in open/play/edit-with program is in the Open with submenu (file)");
         check(!MenuCommands(single).Any(item=>Label(item).Contains("zcode")),"MENU-06: the removed ZCode leftover is gone");
@@ -83,7 +86,9 @@ public partial class MainWindow
         Parity(folderMenu,"folder",source,Path.GetFileName(folder));
         var gitBash=Taken(folderMenu,key=>key.Contains("git bash"));
         var vlc=Taken(folderMenu,key=>key.Contains("vlc"));
-        check(gitBash!=null&&vlc!=null,"MENU-06: Git Bash here and VLC are taken in for a folder");
+        // VLC only where it registered its folder verbs (Explorer's own folder menu then offers them).
+        bool vlcOffered=((string[])inventory["folder-explorer"]).Any(verb=>verb.Contains("vlc"));
+        check(gitBash!=null&&(vlcOffered?vlc!=null:vlc==null),"MENU-06: Git Bash here and VLC are taken in for a folder"+(vlcOffered?"":" (VLC registers no folder verbs here: neither Explorer nor Pathweft offers it)"));
         check(AllAppsInOpenWith(folderMenu)&&gitBash?.Parent is MenuItem{Header:"Open with"},"MENU-10: a folder's taken-in programs (Git Bash, VLC) are in its Open with submenu");
         check(MenuCommands(folderMenu).Any(item=>item.Header as string=="Compress to 7z"&&item.Parent is MenuItem{Header:"Archive"}),"ARCHIVE-11: Archive offers Compress to 7z");
         check(MenuCommands(folderMenu).Any(item=>item.Header as string=="Compress…"&&item.Parent is MenuItem{Header:"Archive"}),"ARCHIVE-12: Archive offers Compress… with its settings");
@@ -116,9 +121,9 @@ public partial class MainWindow
                 string exe=command==null?null:Environment.ExpandEnvironmentVariables(command.StartsWith('"')?command[1..command.IndexOf('"',1)]:command.Split(' ')[0]);
                 check(exe!=null&&File.Exists(exe)&&Path.GetFileName(exe).Equals(program,StringComparison.OrdinalIgnoreCase),"MENU-06: "+what+" runs Explorer's verb "+verb+": "+command);
             }
-            Run(code,new[]{"*"},"Code.exe","Open with Code on a file");
+            if(codeOffered)Run(code,new[]{"*"},"Code.exe","Open with Code on a file");
             Run(gitBash,new[]{"Directory","Folder"},"git-bash.exe","Git Bash here on a folder");
-            Run(vlc,new[]{"Directory","Folder"},"vlc.exe","VLC on a folder");
+            if(vlcOffered)Run(vlc,new[]{"Directory","Folder"},"vlc.exe","VLC on a folder");
             Run(backgroundBash,new[]{@"Directory\Background"},"git-bash.exe","Git Bash here on the background");
         }finally{ShellMenu.InvokeForVerification=null;}
         check(timings.Values.All(ms=>ms<500),"MENU-08: building the menu with every registered handler stays fast: "+string.Join(", ",timings.Select(t=>$"{t.Key} {t.Value:0} ms")));
