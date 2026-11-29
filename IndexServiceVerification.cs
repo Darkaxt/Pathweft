@@ -106,10 +106,13 @@ public partial class MainWindow
             check(refusal == "unsupported search function dm:", "SEARCH-06: a service refusal is reported as is: " + refusal);
             // Folder sizes: unknown stays absent; the source names the engine.
             var sizes = await IndexedSearch.FolderSizesAsync([root + "\\", Path.Combine(root, "unindexed")], CancellationToken.None);
-            sent = Last();
+            // The pane's own size column may ask for its folders meanwhile: find this call's request among them.
+            var sizeRequests = new List<string[]>();
+            while (fake.Requests.TryDequeue(out var r)) if ((string)r["op"] == "folder_sizes") sizeRequests.Add(r["paths"].AsArray().Select(p => (string)p).ToArray());
             check(sizes.Count == 1 && sizes.TryGetValue(root, out long size) && size == 4096
-                && sent["paths"].AsArray().Select(p => (string)p).SequenceEqual([root, Path.Combine(root, "unindexed")]),
-                "SEARCH-06: folder sizes come from the service, unknown sizes stay absent and paths are normalized");
+                && sizeRequests.Any(paths => paths.SequenceEqual([root, Path.Combine(root, "unindexed")])),
+                "SEARCH-06: folder sizes come from the service, unknown sizes stay absent and paths are normalized: got "
+                + string.Join("; ", sizes.Select(s => s.Key + "=" + s.Value)) + " | sent " + string.Join(" / ", sizeRequests.Select(paths => string.Join(", ", paths))));
             // A reply missing its members is an ordinary index error (callers then measure), never an unhandled exception.
             var normal = fake.Reply; fake.Reply = _ => new JsonObject { ["ok"] = true };
             string broken = null;
