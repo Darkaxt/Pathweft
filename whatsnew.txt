@@ -1,6 +1,15 @@
 # Every release's notes, newest first, shown by What's new (WhatsNewWindow.cs).
 # "## version | date | title", then the notes: "- " a point, a line in ** ** a heading, anything else a paragraph.
 
+## 1.1.121 | 2026-11-30 | All Programs opens at once; a click outside closes the Start menu
+
+Pathweft 1.1.121: All Programs no longer waits for its list, and a click outside closes the Start menu (S88: SAB-13).
+
+- All Programs opens at once from the list already read. When that list is old or a Start menu folder changed, it is read again in the background, so a program added since is listed from the following opening.
+- A click anywhere outside the Start menu and its menus closes them, even when another window took the focus first.
+- A click in the Start menu away from All Programs closes All Programs' menus and leaves the Start menu open.
+- Help and What's new describe it.
+
 ## 1.1.120 | 2026-11-29 | Search lists only what is still there; every menu command has an icon
 
 - Each indexed search result is checked on disk as you search: a file the index still lists but that is no longer there (for example removed on a network share since the index last read it) is left out, and the search status says how many were. Results on a drive or share that does not answer stay listed.

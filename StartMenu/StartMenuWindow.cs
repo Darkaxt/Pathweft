@@ -50,7 +50,8 @@ internal sealed class StartMenuWindow : Window
     StartMenuOptions options = StartMenuOptions.Read();
     List<Entry> pinned = [], recent = [], column = [];
     HashSet<Entry> withJumpList = [];
-    Task<List<Entry>> programs;
+    Task<List<Entry>> programs, rereading;
+    volatile bool programsStale;
     DateTime programsRead;
     CancellationTokenSource searching;
     Entry jumpOwner, hovered;
@@ -127,6 +128,9 @@ internal sealed class StartMenuWindow : Window
 
         hover.Tick += (_, _) => { hover.Stop(); if (!Resting()) hoverAction?.Invoke(); };
         Deactivated += (_, _) => Dismiss(false);
+        // SAB-13: a press anywhere in the Start menu but on the row a menu opened from closes that menu, as Windows' menus close
+        PreviewMouseDown += (_, _) => { if (cascade != null && !cascade.Anchor.IsMouseOver) CloseCascade(); };
+        IsVisibleChanged += (_, _) => StartMenuHost.Shown = IsVisible;
         PreviewKeyDown += Key;
         PreviewMouseMove += (_, _) => Moved();
         PreviewTextInput += (_, e) =>
@@ -538,13 +542,15 @@ internal sealed class StartMenuWindow : Window
         {
             var was = options;
             options = StartMenuOptions.Read();
-            if (was.Flyout != options.Flyout || was.AppsFolder != options.AppsFolder || was.SortOrder != options.SortOrder || was.NotifyNewApps != options.NotifyNewApps) Forget();
+            if (was.Flyout != options.Flyout || was.AppsFolder != options.AppsFolder || was.SortOrder != options.SortOrder || was.NotifyNewApps != options.NotifyNewApps) Forget(now: true);
             if (IsVisible) { _ = Refresh(); PlacePicture(); }
         });
         _ = Refresh();
     }
 
-    void Forget() { programs = null; StartMenuSearch.Forget(); }
+    /// All Programs to be read again: at the next use, in the background while the list already read is shown (SAB-13),
+    /// or `now`, before it is next shown, when a setting changes what it lists.
+    void Forget(bool now = false) { if (now) programs = null; else programsStale = true; StartMenuSearch.Forget(); }
 
     /// At each opening: StartAllBack's settings, the pinned and recent programs and the right column, read again.
     async Task Refresh()
@@ -559,7 +565,7 @@ internal sealed class StartMenuWindow : Window
                 skin = StartMenuSkin.For(options);
                 Restyle();
             }
-            if (programs == null || DateTime.UtcNow - programsRead > TimeSpan.FromMinutes(5)) Forget(); // packaged apps have no folder to watch
+            if (DateTime.UtcNow - programsRead > TimeSpan.FromMinutes(5)) Forget(); // packaged apps have no folder to watch
             var o = options;
             var (p, r, c, jumps, user) = await ShellWorker.Run(() =>
             {
@@ -624,8 +630,20 @@ internal sealed class StartMenuWindow : Window
 
     Task<List<Entry>> Programs()
     {
-        if (programs == null) { var o = options; programs = ShellWorker.Run(() => StartMenuItems.AllPrograms(o)); programsRead = DateTime.UtcNow; }
+        if (programs == null) { programsStale = false; programs = ReadPrograms(); }
+        else if (programsStale && rereading == null) { programsStale = false; _ = Reread(programs, rereading = ReadPrograms()); }
         return programs;
+    }
+
+    Task<List<Entry>> ReadPrograms() { var o = options; programsRead = DateTime.UtcNow; return ShellWorker.Run(() => StartMenuItems.AllPrograms(o)); }
+
+    // SAB-13 (owner 2026-11-30: "All programs have a list population delay when loading"): the list read again replaces
+    // the one shown once it is complete, and its icons are read in the background, so an opening never waits for it
+    async Task Reread(Task<List<Entry>> shown, Task<List<Entry>> next)
+    {
+        try { await next; if (programs == shown) { programs = next; Warm(); } }
+        catch (Exception ex) when (ex is COMException or IOException or UnauthorizedAccessException or InvalidOperationException) { programsStale = true; }
+        finally { rereading = null; }
     }
 
     void AllProgramsClicked()
@@ -977,6 +995,18 @@ internal sealed class StartMenuWindow : Window
         _ = Refresh();
     }
 
+    /// SAB-13 (owner 2026-11-30: "it doesn't know when to autodismiss it, clicking outside still leaves it focused"): a
+    /// press outside the Start menu, its cascading menus, picture, context menus and tooltips closes them all, as a press
+    /// outside Windows' menu does, whether or not the menu still has the foreground (the mouse hook reports every press).
+    internal void PressedAt(int x, int y)
+    {
+        if (!IsVisible) return;
+        var root = GetAncestor(WindowFromPoint(new POINT { X = x, Y = y }), 2); // GA_ROOT
+        for (var w = root; w != IntPtr.Zero; w = GetWindow(w, 4)) if (w == handle) return; // the menu and the windows it owns
+        if (root != IntPtr.Zero && HwndSource.FromHwnd(root)?.RootVisual is { } visual && visual is not Window) return; // its popups
+        Dismiss(false);
+    }
+
     /// Esc and the Win key give the foreground back to the window that had it, as Windows' menu does; a click elsewhere
     /// has already moved it.
     void Dismiss(bool restore)
@@ -1117,6 +1147,9 @@ internal sealed class StartMenuWindow : Window
     [DllImport("user32.dll")] static extern bool GetCursorPos(out POINT p);
     [DllImport("user32.dll")] static extern bool SetForegroundWindow(IntPtr h);
     [DllImport("user32.dll")] static extern bool IsWindow(IntPtr h);
+    [DllImport("user32.dll")] static extern IntPtr WindowFromPoint(POINT p);
+    [DllImport("user32.dll")] static extern IntPtr GetAncestor(IntPtr h, uint flags);
+    [DllImport("user32.dll")] static extern IntPtr GetWindow(IntPtr h, uint command);
     [DllImport("user32.dll")] static extern uint GetWindowThreadProcessId(IntPtr h, IntPtr pid);
     [DllImport("kernel32.dll")] static extern uint GetCurrentThreadId();
     [DllImport("user32.dll")] static extern bool AttachThreadInput(uint a, uint b, bool attach);

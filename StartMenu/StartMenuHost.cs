@@ -24,6 +24,8 @@ internal static class StartMenuHost
     static Dispatcher dispatcher;
     /// While the helper stops, the menu window really closes; otherwise closing it only hides it.
     internal static bool Stopping { get; private set; }
+    /// Whether the menu is open, read by the mouse hook so only presses while it is open go to the UI thread.
+    internal static volatile bool Shown;
     internal static string StatePath => Path.Combine(Settings.Dir, "startmenu-state.json");
     internal sealed record State(bool Hooks, int Orbs, string Note, DateTime Checked);
 
@@ -114,6 +116,11 @@ internal static class StartMenuHost
                 }
             }
             else if (m == 0x202 && swallowOrbUp) { swallowOrbUp = false; return (IntPtr)1; }
+            if (Shown && m is 0x201 or 0x204 or 0x207) // left, right or middle press while the menu is open (SAB-13)
+            {
+                var p = Marshal.PtrToStructure<MSLLHOOKSTRUCT>(data);
+                dispatcher.BeginInvoke(() => menu?.PressedAt(p.X, p.Y));
+            }
         }
         return CallNextHookEx(mouseHook, code, message, data);
     }
