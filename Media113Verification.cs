@@ -123,6 +123,8 @@ public partial class MainWindow
                     finally{player.Changed-=Looped;}
                     sidePreview.HandleKey(System.Windows.Input.Key.Enter);
                     loopButton.RaiseEvent(new RoutedEventArgs(System.Windows.Controls.Primitives.ButtonBase.ClickEvent));
+                    // The button sends mpv its set without waiting; its reply comes back as the property's change.
+                    for(int wait=0;wait<50&&player.Property("loop-file")!="no";wait++)await Task.Delay(100);
                     check(!Settings.PreviewLoop&&player.Property("loop-file")=="no"&&loopButton.Tag==null,"The Loop button turns looping off again: "+name);
                 }
             }

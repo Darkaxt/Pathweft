@@ -167,7 +167,8 @@ public partial class MainWindow
             Left.Search("visible");
             await Left.SearchCompletion;
             var results = Left.IndexedResultsForVerification;
-            check(results.Count == 1 && results[0].Path == visiblePath, "SEARCH-06: the pane lists only hits the user can open: " + string.Join(";", results.Select(r => r.Path)));
+            check(results.Count == 1 && results[0].Path == visiblePath, "SEARCH-06: the pane lists only hits the user can open: " + string.Join(";", results.Select(r => r.Path))
+                + " | status: " + Left.SearchCoverage.Text + " | footer: " + Left.Footer.Text + " | probes: " + string.Join(",", FileVisibility.ProbeAll([visiblePath, protectedPath], CancellationToken.None)));
             check(Left.SearchCoverage.Text.StartsWith(IndexServiceClient.Engine + " · updating", StringComparison.Ordinal), "SEARCH-06: the search status names the index and says it is updating: " + Left.SearchCoverage.Text);
             check(Left.Footer.Text.Contains("2 indexed matches checked · index updating"), "SEARCH-06: the result count carries the updating hint: " + Left.Footer.Text);
             await S1Verification.Navigate(Left, root);

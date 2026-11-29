@@ -70,6 +70,8 @@ internal static class MenuIcons
         ["Saved history retention"] = "\uE81C",
         ["Trim idle tail"] = "\uE8C6",
         ["New file…"] = "\uE8A5",
+        ["Save for this folder"] = "\uE74E",
+        ["Save for this folder and its subfolders"] = "\uE792",
     };
 
     /// Headers that start alike (Undo rename, Copy CRC-32, Pin to Quick Access…), first match wins.
@@ -87,6 +89,7 @@ internal static class MenuIcons
         ("Copy MD5", "\uE8D7"),
         ("Copy SHA", "\uE8D7"),
         ("Copy ", "\uE8C8"),
+        ("Reset", "\uE777"),
     ];
 
     /// The glyph for one of Pathweft's commands, or null when its table has none.
