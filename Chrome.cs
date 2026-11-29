@@ -264,6 +264,7 @@ public partial class MainWindow
         Hide();
         ((Window)this).Left = shownAt.Left; Top = shownAt.Top;
         ShowInTaskbar = true;
+        ShowActivated = true; // WPF refuses to show a maximized window that doesn't take focus: the next open threw
         WindowState = shownAt.State;
         startHidden = false;
         RequestStartupAdministrator(prompt: false); // ACCESS-04: an already approved copy starts its session now, silently

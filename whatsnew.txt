@@ -1,6 +1,11 @@
 # Every release's notes, newest first, shown by What's new (WhatsNewWindow.cs).
 # "## version | date | title", then the notes: "- " a point, a line in ** ** a heading, anything else a paragraph.
 
+## 1.1.117 | 2026-11-29 | Fixes: opening after sign-in, Start menu size
+
+- Pathweft started at sign-in with its window last maximized opens again from the notification-area icon and from Explorer, instead of showing an error, and the folder Explorer hands to it opens.
+- The Start menu grows to fit your pinned and recent programs when they change, so the list no longer shows a scrollbar.
+
 ## 1.1.116 | 2026-11-28 | The Start menu looks like StartAllBack's
 
 - Pathweft's Start menu takes StartAllBack's Visual style: Default's rounded panel, or the Windows 7, Plain8 or another installed style, drawn from StartAllBack's own style file.

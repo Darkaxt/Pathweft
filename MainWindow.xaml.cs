@@ -1279,7 +1279,7 @@ public partial class MainWindow : Window
             UpdateTransfers();
         }
         if (transfersWindow.WindowState == WindowState.Minimized) transfersWindow.WindowState = WindowState.Normal;
-        if (!transfersWindow.IsVisible) { transfersWindow.ShowActivated = activate; transfersWindow.Show(); }
+        if (!transfersWindow.IsVisible) { transfersWindow.ShowActivated = activate || transfersWindow.WindowState == WindowState.Maximized; transfersWindow.Show(); } // WPF throws showing a maximized window without focus
         else if (activate) transfersWindow.Activate();
     }
 

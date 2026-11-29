@@ -46,6 +46,7 @@ internal sealed class StartMenuWindow : Window
     StartMenuSkin skin;
     IntPtr handle, previous;
     StartMenuHost.Trigger openedBy;
+    StartMenuHost.Orb openedAt;
     StartMenuOptions options = StartMenuOptions.Read();
     List<Entry> pinned = [], recent = [], column = [];
     HashSet<Entry> withJumpList = [];
@@ -485,6 +486,7 @@ internal sealed class StartMenuWindow : Window
             });
             pinned = p; recent = r; column = c; withJumpList = jumps;
             BuildHome(); BuildPlaces(user);
+            Refit();
             // All Programs is highlighted while it holds a new program, as Windows 7's menu does
             var all = await Programs();
             if (StartMenuItems.Flatten(all).Any(x => x.New)) allPrograms.Background = skin.NewFill; else allPrograms.ClearValue(BackgroundProperty);
@@ -871,7 +873,7 @@ internal sealed class StartMenuWindow : Window
     internal void Toggle(StartMenuHost.Trigger trigger, StartMenuHost.Orb orb)
     {
         if (IsVisible) { Dismiss(trigger != StartMenuHost.Trigger.Orb); return; }
-        openedBy = trigger;
+        openedBy = trigger; openedAt = orb;
         previous = GetForegroundWindow();
         search.Text = "";
         Notice(null); ShowHome();
@@ -940,6 +942,17 @@ internal sealed class StartMenuWindow : Window
         if (!picture.IsVisible) picture.Show();
         var h = new WindowInteropHelper(picture).Handle;
         SetWindowPos(h, (IntPtr)(-1), x, y, size, size, 0x0010); // topmost, no activate
+    }
+
+    /// The rows just read need another size than the menu was opened with (its first opening, a new recent program,
+    /// another style): placed again, so the program list never scrolls while StartAllBack's would not.
+    void Refit()
+    {
+        if (!IsVisible || handle == IntPtr.Zero) return;
+        panel.Measure(new Size(skin.Width, double.PositiveInfinity));
+        if (Width == skin.Width && Math.Abs(Height - Math.Max(skin.MinHeight, panel.DesiredSize.Height)) < 0.5) return;
+        Place(openedAt);
+        PlacePicture();
     }
 
     /// As tall as the pinned and recent programs need, never less than Windows 7's menu.
