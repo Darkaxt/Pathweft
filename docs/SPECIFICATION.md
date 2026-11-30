@@ -1,6 +1,6 @@
 # Pathweft specification
 
-Version 1.83 - 2026-11-30. Owner: Darkaxt.
+Version 1.84 - 2026-11-30. Owner: Darkaxt.
 
 ### Read-only MCP expansion (S48)
 
@@ -2626,6 +2626,7 @@ does not activate implementation or authorize changes to source/user/remote data
   value is an existing local folder, as `%NAME%` rows showing the folder. Enter
   or a click opens the folder; Tab writes `%NAME%\` so folder completion
   continues below it. Network values are not probed.
+- **BROWSE-14 back and forward history** (spec 1.84, S92; owner 2026-11-30: "Can we add right click context menu to the back and forward explorer buttons to show the history of previous and next file paths?"). Right-clicking Back lists the tab's earlier folders, nearest first; right-clicking Forward lists its later folders, nearest first, as Explorer's Back and Forward do. Each row shows the folder's icon and name, with the folder it is in muted at the right and the full path as its tooltip. A click goes to that folder in one step: the folders passed over move to the other button's list, exactly as that many single clicks would. A middle click opens it in a new tab behind the current one. With no earlier (or later) folder nothing opens. Acceptance: debug build; source inspection of the step arithmetic against single Back and Forward; existing scenario passes; owner check after install.
 
 Reference behaviors: [Dolphin filtering/saved searches](https://docs.kde.org/stable_kf6/en/dolphin/dolphin/quick-tips.html),
 [Dolphin metadata/terminal panels](https://docs.kde.org/stable_kf6/en/dolphin/dolphin/panels.html),

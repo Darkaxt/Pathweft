@@ -2111,8 +2111,16 @@ public partial class PaneView : UserControl
         return next.Length > 0 ? next : null;
     }
 
-    public void Back() { if (back.Count > 0) { fwd.Push(Dir); Navigate(back.Pop(), record: false); } }
-    public void Forward() { if (fwd.Count > 0) { back.Push(Dir); Navigate(fwd.Pop(), record: false); } }
+    public void Back(int steps = 1) => Step(back, fwd, steps);
+    public void Forward(int steps = 1) => Step(fwd, back, steps);
+    /// Goes steps folders along from, each folder passed over (and this one) moving onto to, as single steps would.
+    void Step(Stack<string> from, Stack<string> to, int steps)
+    {
+        if (steps < 1 || from.Count < steps) return;
+        to.Push(Dir);
+        for (int i = 1; i < steps; i++) to.Push(from.Pop());
+        Navigate(from.Pop(), record: false);
+    }
     public void Up()
     {
         if (RemoteAddress.TryParse(Dir, out var remote)) { if (RemoteParent(remote) is { } parent) Navigate(parent, RemotePath.Name(remote.Path)); return; }
@@ -2198,6 +2206,33 @@ public partial class PaneView : UserControl
         };
         if (target != null) OpenInBackgroundTab(target);
         e.Handled = true;
+    }
+
+    /// Right-click on Back or Forward: this tab's earlier (or later) folders, nearest first, as Explorer's. A click
+    /// goes there in one step, the folders passed over moving to the other side; a middle click opens it in a new tab.
+    void Nav_History(object s, MouseButtonEventArgs e)
+    {
+        e.Handled = true;
+        var button = (FrameworkElement)s;
+        bool backward = (string)button.Tag == "back";
+        var steps = (backward ? back : fwd).ToList(); // a Stack lists its top, the nearest folder, first
+        if (steps.Count == 0) return;
+        var menu = new ContextMenu { PlacementTarget = button, Placement = System.Windows.Controls.Primitives.PlacementMode.Bottom, MaxHeight = 480 };
+        for (int i = 0; i < steps.Count; i++)
+        {
+            int count = i + 1; string path = steps[i];
+            var item = new MenuItem
+            {
+                Header = new TextBlock { Text = NameOf(path) }, // a TextBlock: a string header would eat underscores as access keys
+                InputGestureText = MainWindow.ParentForMenu(path),
+                ToolTip = path,
+                Icon = MainWindow.ShellIcon(path, "", 16, new Thickness(0)),
+            };
+            item.Click += (_, _) => { if (backward) Back(count); else Forward(count); FocusKeepingRow(); };
+            item.PreviewMouseUp += (_, up) => { if (up.ChangedButton == MouseButton.Middle) { menu.IsOpen = false; OpenInBackgroundTab(path); up.Handled = true; } };
+            menu.Items.Add(item);
+        }
+        menu.IsOpen = true;
     }
 
     string UpTarget() =>

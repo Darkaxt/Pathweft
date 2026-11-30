@@ -1,6 +1,10 @@
 # Every release's notes, newest first, shown by What's new (WhatsNewWindow.cs).
 # "## version | date | title", then the notes: "- " a point, a line in ** ** a heading, anything else a paragraph.
 
+## 1.1.124 | 2026-11-30 | Back and Forward list where you have been
+- **Right-click Back** to see the folders you came through in this tab, nearest first; **right-click Forward** for the ones ahead, as in Explorer.
+- Each folder shows its icon and name, with the folder it is in at the right. A click goes straight there; middle-click opens it in a new tab.
+
 ## 1.1.123 | 2026-11-30 | The Start menu changes view with StartAllBack's transition
 
 Pathweft 1.1.123: the Start menu moves between its views as StartAllBack's does instead of jumping (S90: SAB-14).
