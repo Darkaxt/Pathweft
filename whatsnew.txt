@@ -1,6 +1,15 @@
 # Every release's notes, newest first, shown by What's new (WhatsNewWindow.cs).
 # "## version | date | title", then the notes: "- " a point, a line in ** ** a heading, anything else a paragraph.
 
+## 1.1.123 | 2026-11-30 | The Start menu changes view with StartAllBack's transition
+
+Pathweft 1.1.123: the Start menu moves between its views as StartAllBack's does instead of jumping (S90: SAB-14).
+
+- Opening or closing a program's jump list widens or narrows the menu over a fifth of a second, from the edge at the taskbar, while the old view fades into the new one; your picture moves with the right column.
+- Starting or ending a search and opening or closing All Programs in place fade the same way.
+- As StartAllBack's, it happens only with Windows' animations on (taskbar animations and "Animate controls and elements inside windows") and high contrast off.
+- Help and What's new describe it.
+
 ## 1.1.122 | 2026-11-30 | Folder openings never do nothing; previews let go of files
 
 Pathweft 1.1.122: a folder opened from Explorer or another program always opens, and a file you are previewing can be moved, renamed or deleted (S89: CORE-41, PREVIEW-42).

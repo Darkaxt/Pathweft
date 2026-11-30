@@ -35,6 +35,12 @@ internal sealed class StartMenuWindow : Window
     readonly ScrollViewer right = new() { VerticalScrollBarVisibility = ScrollBarVisibility.Auto, HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled, Focusable = false };
     readonly DockPanel leftArea = new();
     readonly Grid panel = new() { ClipToBounds = true };
+    /// SAB-14: the window's content, the panel with the picture of the view being left fading out over it.
+    readonly Grid root = new() { ClipToBounds = true };
+    readonly Image fading = new() { Stretch = Stretch.None, HorizontalAlignment = HorizontalAlignment.Left, VerticalAlignment = VerticalAlignment.Top, IsHitTestVisible = false, Visibility = Visibility.Collapsed };
+    readonly System.Diagnostics.Stopwatch transitionClock = new();
+    double widened, widenedFrom, widenedTo;
+    bool transitioning, transitionDrawn;
     readonly StackPanel power = new() { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Top, HorizontalAlignment = HorizontalAlignment.Left };
     SkinButton allPrograms, powerButton, powerMenu;
     readonly TextBlock allProgramsText = new() { VerticalAlignment = VerticalAlignment.Center };
@@ -123,7 +129,8 @@ internal sealed class StartMenuWindow : Window
         right.Content = places;
 
         picture.Clicked += () => Launch(new Entry("Your info", EntryKind.Shell, "ms-settings:yourinfo"));
-        Content = panel;
+        root.Children.Add(panel); root.Children.Add(fading);
+        Content = root;
         Restyle();
 
         hover.Tick += (_, _) => { hover.Stop(); if (!Resting()) hoverAction?.Invoke(); };
@@ -714,9 +721,7 @@ internal sealed class StartMenuWindow : Window
         var list = await Programs();
         inPlace.Children.Clear();
         foreach (var e in list) inPlace.Children.Add(InPlaceRow(e, 0));
-        left.Content = inPlace;
-        ShowMode();
-        left.ScrollToTop();
+        Transition(null, () => { left.Content = inPlace; ShowMode(); left.ScrollToTop(); });
     }
 
     Button InPlaceRow(Entry e, int depth)
@@ -748,8 +753,7 @@ internal sealed class StartMenuWindow : Window
     void ShowHome()
     {
         CloseCascade();
-        left.Content = home;
-        ShowMode();
+        if (left.Content != home) Transition(null, () => { left.Content = home; ShowMode(); });
         HideJump();
     }
 
@@ -800,10 +804,8 @@ internal sealed class StartMenuWindow : Window
             foreach (var item in c.Items) { var r = Row(item, 16, area: SkinButton.Area.RightItem); r.Height = 22; jump.Children.Add(r); }
         }
         if (categories.Count == 0) jump.Children.Add(new TextBlock { Text = "Nothing here yet.", Margin = new Thickness(8), Foreground = skin.RightText });
-        bool widen = right.Content != jump;
-        right.Content = jump;
-        right.ScrollToTop();
-        if (widen && IsVisible) { Place(openedAt); PlacePicture(); }
+        if (right.Content != jump) Transition(1, () => { right.Content = jump; right.ScrollToTop(); });
+        else right.ScrollToTop();
         if (pictureFor == null) RestorePicture();
         // from the keyboard (Right), into the list once it is there
         if (focus) Dispatcher.BeginInvoke(() => FirstRow(jump)?.Focus(), DispatcherPriority.Loaded);
@@ -813,9 +815,7 @@ internal sealed class StartMenuWindow : Window
     {
         if (jumpOwner == null) return;
         jumpOwner = null; jumpRow = null;
-        bool narrow = right.Content == jump;
-        right.Content = places;
-        if (narrow && IsVisible) { Place(openedAt); PlacePicture(); }
+        if (right.Content == jump) Transition(0, () => right.Content = places);
         if (pictureFor == null) picture.ShowIcon(null);
     }
 
@@ -831,9 +831,8 @@ internal sealed class StartMenuWindow : Window
         var token = cancel.Token;
         await StartMenuSearch.Load(options);
         if (token.IsCancellationRequested) return;
-        results.Children.Clear();
-        left.Content = results;
-        ShowMode();
+        if (left.Content != results) Transition(null, () => { results.Children.Clear(); left.Content = results; ShowMode(); });
+        else results.Children.Clear();
         int shown = 0;
         var o = options;
         if (o.SearchPrograms)
@@ -1024,11 +1023,11 @@ internal sealed class StartMenuWindow : Window
 
     /// Device pixels on the orb's monitor: first onto that monitor so a DPI change rescales the window, then its corner
     /// against the orb on the taskbar's side, kept inside the monitor's work area.
-    void Place(StartMenuHost.Orb orb)
+    void Place(StartMenuHost.Orb orb, bool onMonitor = false)
     {
         Fit();
         var area = WorkArea(orb);
-        SetWindowPos(handle, IntPtr.Zero, area.Left, area.Top, 0, 0, 0x0001 | 0x0004 | 0x0010); // no size, no z-order, no activate
+        if (!onMonitor) SetWindowPos(handle, IntPtr.Zero, area.Left, area.Top, 0, 0, 0x0001 | 0x0004 | 0x0010); // no size, no z-order, no activate
         GetWindowRect(handle, out var now);
         // never taller or wider than the space beside the taskbar, so it never covers the orb that closes it
         int w = Math.Min(now.Right - now.Left, area.Right - area.Left), h = Math.Min(now.Bottom - now.Top, area.Bottom - area.Top);
@@ -1058,7 +1057,7 @@ internal sealed class StartMenuWindow : Window
         GetWindowRect(handle, out var menu);
         double scale = VisualTreeHelper.GetDpi(this).DpiScaleX;
         int size = (int)Math.Round(skin.PictureFrame * scale);
-        double centre = skin.PictureCentre + (right.Content == jump ? skin.JumpWiden / 2 : 0);
+        double centre = skin.PictureCentre + skin.JumpWiden / 2 * widened;
         int x = menu.Left + (int)Math.Round((centre - skin.PictureFrame / 2) * scale), y = menu.Top - (int)Math.Round(skin.PictureRise * scale);
         if (!picture.IsVisible) picture.Show();
         var h = new WindowInteropHelper(picture).Handle;
@@ -1077,7 +1076,70 @@ internal sealed class StartMenuWindow : Window
     }
 
     /// The menu's width: the style's, wider while a jump list fills the right column, as StartAllBack's.
-    double MenuWidth => skin.Width + (right.Content == jump ? skin.JumpWiden : 0);
+    double MenuWidth => skin.Width + skin.JumpWiden * widened;
+
+    /// SAB-14 (owner 2026-11-30: "the panels in StartAllBack transition between narrow and wide views, Pathweft just
+    /// changes the value without any transtion animation"): as StartAllBack's, a change of view (a jump list, search,
+    /// the in-place All Programs) fades the old view out over the new one for 202 ms, linearly, while the menu widens
+    /// or narrows to the new width from its anchored edge, the user picture sliding with the right column. Frames
+    /// follow the display's refresh. Only with Windows' taskbar and client-area animations on and high contrast off;
+    /// otherwise the view changes at once. Changes made in the same frame share one transition; a change during one
+    /// starts from where it stands. widenTo: 1 wide, 0 narrow, null unchanged.
+    void Transition(double? widenTo, Action change)
+    {
+        if (!IsVisible || handle == IntPtr.Zero || !Animated())
+        {
+            if (transitioning) EndTransition();
+            change();
+            if (widenTo is { } to && to != widened) { widened = to; if (IsVisible) { Place(openedAt); PlacePicture(); } }
+            return;
+        }
+        if (!transitioning || transitionDrawn)
+        {
+            // the picture of the view as it stands, mid-transition included
+            var dpi = VisualTreeHelper.GetDpi(root);
+            var shot = new RenderTargetBitmap(Math.Max(1, (int)Math.Ceiling(root.ActualWidth * dpi.DpiScaleX)), Math.Max(1, (int)Math.Ceiling(root.ActualHeight * dpi.DpiScaleY)),
+                dpi.PixelsPerInchX, dpi.PixelsPerInchY, PixelFormats.Pbgra32);
+            shot.Render(root);
+            fading.Source = shot; fading.Opacity = 1; fading.Visibility = Visibility.Visible;
+            widenedFrom = widened;
+            if (!transitioning) widenedTo = widened;
+            transitionClock.Restart(); transitionDrawn = false;
+            if (!transitioning) { transitioning = true; CompositionTarget.Rendering += TransitionFrame; }
+        }
+        if (widenTo is { } target) widenedTo = target;
+        change();
+    }
+
+    static bool Animated()
+    {
+        if (SystemParameters.HighContrast || !SystemParameters.ClientAreaAnimation) return false;
+        using var advanced = Microsoft.Win32.Registry.CurrentUser.OpenSubKey(@"Software\Microsoft\Windows\CurrentVersion\Explorer\Advanced");
+        return advanced?.GetValue("TaskbarAnimations") is not int on || on != 0;
+    }
+
+    void TransitionFrame(object sender, EventArgs e)
+    {
+        if (!IsVisible) { EndTransition(); return; }
+        transitionDrawn = true;
+        // StartAllBack's step: (elapsed * 250 / 202 + 5) / 255, straight in time
+        double a = Math.Min(1, (transitionClock.Elapsed.TotalMilliseconds * 250 / 202 + 5) / 255);
+        fading.Opacity = 1 - a;
+        if (widenedFrom != widenedTo)
+        {
+            widened = widenedFrom + (widenedTo - widenedFrom) * a;
+            Place(openedAt, onMonitor: true); PlacePicture();
+        }
+        if (a >= 1) EndTransition();
+    }
+
+    void EndTransition()
+    {
+        CompositionTarget.Rendering -= TransitionFrame;
+        transitioning = false;
+        fading.Visibility = Visibility.Collapsed; fading.Source = null;
+        if (widened != widenedTo) { widened = widenedTo; if (IsVisible) { Place(openedAt); PlacePicture(); } }
+    }
 
     /// As tall as the pinned and recent programs need, never less than Windows 7's menu.
     void Fit()
