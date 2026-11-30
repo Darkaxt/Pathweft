@@ -48,9 +48,22 @@ foreach($arch in @('x64','x86')){
         $member=@($manifest.files|Where-Object path -eq $name)
         if($member.Count -ne 1 -or (Get-FileHash (Join-Path $ProductDirectory $name)).Hash -ne $member[0].sha256){throw 'Delivered native Shell identity differs.'}
         Copy-Item (Join-Path $ProductDirectory $name) -Destination (Join-Path $output 'PathweftShell.dll')
+        # CORE-42: the integration module carries the same handler and the helper.
+        foreach($moduleMember in @("services/integration/$name",'services/integration/pathweft-integration.exe')){
+            $entry=@($manifest.files|Where-Object path -eq $moduleMember)
+            if($entry.Count -ne 1 -or (Get-FileHash (Join-Path $ProductDirectory $moduleMember)).Hash -ne $entry[0].sha256){throw "Delivered integration module identity differs: $moduleMember"}
+        }
+        if((Get-FileHash (Join-Path $ProductDirectory "services/integration/$name")).Hash -ne $member[0].sha256){throw 'The integration module handler differs from Pathweft''s own copy.'}
+        if($arch -eq 'x64'){Copy-Item (Join-Path $ProductDirectory 'services/integration/pathweft-integration.exe') -Destination (Join-Path $output 'pathweft-integration.exe')}
     }else{
         & (Join-Path $vc "bin/Hostx64/$arch/cl.exe") @arguments @dll
         if($LASTEXITCODE -ne 0){throw "Native $arch compilation failed."}
+        # CORE-42: the integration helper (x64 only; the x86 handler starts the same helper).
+        if($arch -eq 'x64'){
+            $helper=@((Join-Path $root 'native/pathweft-integration/Integration.cpp'),('/Fo'+$output+'\'))+$link+@(('/OUT:'+(Join-Path $output 'pathweft-integration.exe')),'/SUBSYSTEM:WINDOWS')
+            & (Join-Path $vc "bin/Hostx64/$arch/cl.exe") @arguments @helper
+            if($LASTEXITCODE -ne 0){throw 'Native integration helper compilation failed.'}
+        }
     }
     if($Verify){
         foreach($unit in @(@{source='ShellRouterProbe';output='ShellRouterProbe';subsystem='CONSOLE'},@{source='ShellRouterReceiver';output='Pathweft';subsystem='WINDOWS'})){
@@ -60,12 +73,27 @@ foreach($arch in @('x64','x86')){
         }
         $fixture=Join-Path $output ('folder spaced '+[char]0xE9+' '+[char]0x5B50)
         [void][IO.Directory]::CreateDirectory($fixture)
-        $probe=Start-Process -FilePath (Join-Path $output 'ShellRouterProbe.exe') -ArgumentList @(('"'+(Join-Path $output 'PathweftShell.dll')+'"'),('"'+$fixture+'"')) -WindowStyle Hidden -PassThru -RedirectStandardOutput (Join-Path $output 'probe.stdout.txt') -RedirectStandardError (Join-Path $output 'probe.stderr.txt')
+        # CORE-42: Windows calls the handler in services\integration, which starts the helper, which starts Pathweft
+        # (here the receiver) two folders up. handoff.log goes to this run's own APPDATA, never the user's.
+        $module=Join-Path $output 'services\integration'
+        [void][IO.Directory]::CreateDirectory($module)
+        Copy-Item (Join-Path $output 'PathweftShell.dll') -Destination (Join-Path $module 'PathweftShell.dll')
+        Copy-Item (Join-Path $destination 'x64\pathweft-integration.exe') -Destination (Join-Path $module 'pathweft-integration.exe')
+        $appData=Join-Path $output 'appdata';[void][IO.Directory]::CreateDirectory($appData)
+        $userAppData=$env:APPDATA;$env:APPDATA=$appData
+        try{$probe=Start-Process -FilePath (Join-Path $output 'ShellRouterProbe.exe') -ArgumentList @(('"'+(Join-Path $module 'PathweftShell.dll')+'"'),('"'+$fixture+'"'),('"'+$output+'"')) -WindowStyle Hidden -PassThru -RedirectStandardOutput (Join-Path $output 'probe.stdout.txt') -RedirectStandardError (Join-Path $output 'probe.stderr.txt')}
+        finally{$env:APPDATA=$userAppData}
         $probe.WaitForExit();$probe.Refresh()
         Get-Content (Join-Path $output 'probe.stdout.txt')
         if($probe.ExitCode -ne 0){throw "Native $arch browser/launch verification failed: $($probe.ExitCode)"}
         if([IO.File]::ReadAllText((Join-Path $output 'received.txt'),[Text.Encoding]::Unicode) -ne [IO.Path]::GetPathRoot($fixture)){throw 'External drive launch lost its trailing separator.'}
         $probe.Dispose()
+        $log=Get-Content (Join-Path $appData 'Pathweft\handoff.log')
+        foreach($expected in @('handler: navigated in place in ShellRouterProbe.exe','handler: started the integration helper','integration: received a folder','integration: started Pathweft')){
+            if(!($log|Where-Object{$_ -like "* $expected*"})){throw "Native $arch handoff.log lacks: $expected"}
+        }
+        if($log|Where-Object{$_ -like '*:\*'}){throw 'handoff.log holds a path.'}
+        "PASS: $arch handler through the integration helper; handoff.log has $(@($log).Count) lines and no paths"
         if($RevealProbe){
             [IO.File]::WriteAllText((Join-Path $fixture 'selected.txt'),'Native Shell selection fixture.')
             $reveal=Start-Process -FilePath (Join-Path $output 'ShellRevealProbe.exe') -ArgumentList @(('"'+(Join-Path $output 'PathweftShell.dll')+'"'),('"'+$fixture+'"')) -WindowStyle Hidden -PassThru -RedirectStandardOutput (Join-Path $output 'reveal.stdout.txt') -RedirectStandardError (Join-Path $output 'reveal.stderr.txt')

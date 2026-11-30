@@ -12,7 +12,7 @@ internal static class WindowsIntegration
     internal static event Action Changed;
     const string Classes=@"Software\Classes\";
     const string Verb="pathweft";
-    const string RouterClsid="{CF5ABF8B-73EA-4DF9-A991-C163D76FE2A2}";
+    internal const string RouterClsid="{CF5ABF8B-73EA-4DF9-A991-C163D76FE2A2}";
     static readonly string[] Types={"Directory","Drive"};
 #if DEBUG
     internal static RegistryKey VerificationRoot;
@@ -71,7 +71,10 @@ internal static class WindowsIntegration
     }
 
     // SHELL-06: one fixed name; Setup moves a copy still loaded by a Shell caller aside.
-    static string RouterPath(string arch)=>Path.Combine(AppContext.BaseDirectory,$"PathweftShell-{arch}.dll");
+    // CORE-42: Windows calls the copy in the integration module, beside its helper; an update replaces it only
+    // when it changed. Pathweft's own copy beside the executable stays for Pathweft and Setup.
+    static string RouterPath(string arch)=>Path.Combine(AppContext.BaseDirectory,"services","integration",$"PathweftShell-{arch}.dll");
+    static string ApplicationRouterPath(string arch)=>Path.Combine(AppContext.BaseDirectory,$"PathweftShell-{arch}.dll");
 
     internal static void SetEnabled(bool enabled)
     {
@@ -199,6 +202,9 @@ internal static class WindowsIntegration
         if(version>=2&&prior.Name==""&&prior.Key.EndsWith(@"\InprocServer32",StringComparison.Ordinal))
         {
             if(prior.Written==current)return true;
+            // Before 1.1.125 (CORE-42) the registration named the copy beside the executable; it moves to the module.
+            var arch=prior.Key.Contains("WOW6432Node",StringComparison.Ordinal)?"x86":"x64";
+            if(string.Equals(prior.Written,ApplicationRouterPath(arch),StringComparison.OrdinalIgnoreCase))return true;
             // Earlier versions wrote PathweftShell-<version>-<arch>.dll beside the executable.
             var parts=Path.GetFileName(prior.Written)?.Split('-');
             return parts?.Length==3&&parts[0]=="PathweftShell"&&Version.TryParse(parts[1],out var parsed)&&parsed.Build>=0&&parsed.Revision<0&&

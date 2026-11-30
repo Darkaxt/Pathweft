@@ -10,6 +10,7 @@
 #include <atomic>
 #include <memory>
 #include "FolderView.h"
+#include "HandOffLog.h"
 #include <string>
 
 // {CF5ABF8B-73EA-4DF9-A991-C163D76FE2A2}
@@ -50,6 +51,7 @@ extern "C" HRESULT __stdcall PathweftLaunchDesktop(PCWSTR file,PCWSTR arguments,
     SysFreeString(target);VariantClear(&args);VariantClear(&dir);VariantClear(&verb);
     return hr;
 }
+static std::string Hex(HRESULT hr){char text[16];sprintf_s(text,"0x%08lX",static_cast<unsigned long>(hr));return text;}
 static std::wstring Quoted(PCWSTR value){
     std::wstring result=L"\"";size_t slashes=0;
     for(auto p=value;*p;++p){
@@ -62,8 +64,9 @@ static std::wstring Quoted(PCWSTR value){
 
 // Setup holds this mutex (SetupMutex in Pathweft.iss) while it replaces files.
 // A Pathweft started meanwhile would run a half-installed copy and hold files
-// Setup still has to replace, so folders open in Windows instead. Setup creates
-// it elevated; access denied still means it exists.
+// Setup still has to replace. The integration helper waits for it to go
+// (CORE-42); a handler without its helper opens folders in Windows instead.
+// Setup creates it elevated; access denied still means it exists.
 static bool SetupRunning(){
     HANDLE setup=OpenMutexW(SYNCHRONIZE,FALSE,L"Global\\PathweftSetup");
     if(setup){CloseHandle(setup);return true;}
@@ -171,9 +174,10 @@ public:
         command->Release();return hr;
     }
     HRESULT STDMETHODCALLTYPE Execute() override {
-        if(!selection)return E_UNEXPECTED;
+        const std::string caller=" in "+PathweftProcessName();
+        if(!selection){PathweftLog("handler: no selection"+caller);return E_UNEXPECTED;}
         DWORD count=0;HRESULT hr=selection->GetCount(&count);
-        if(FAILED(hr)||count==0)return FAILED(hr)?hr:E_INVALIDARG;
+        if(FAILED(hr)||count==0){PathweftLog("handler: empty selection"+caller);return FAILED(hr)?hr:E_INVALIDARG;}
         // The browser site, rather than the verb name, identifies in-place
         // navigation. BrowseObject cannot recursively resolve the open verb.
         IShellBrowser* browser=nullptr;
@@ -182,14 +186,28 @@ public:
             if(FAILED(hr))hr=IUnknown_QueryService(site,SID_STopLevelBrowser,IID_PPV_ARGS(&browser));
         }
         if(browser){
-            if(count!=1){browser->Release();return WindowsOpen();}
+            if(count!=1){browser->Release();PathweftLog("handler: several folders in a browser window, to Windows"+caller);return WindowsOpen();}
             IShellItem* item=nullptr;hr=selection->GetItemAt(0,&item);
             PIDLIST_ABSOLUTE pidl=nullptr;
             if(SUCCEEDED(hr)){hr=SHGetIDListFromObject(item,&pidl);item->Release();}
             if(SUCCEEDED(hr)){hr=browser->BrowseObject(pidl,SBSP_SAMEBROWSER|SBSP_ABSOLUTE);CoTaskMemFree(pidl);}
-            browser->Release();return hr;
+            browser->Release();
+            PathweftLog("handler: navigated in place"+caller+(FAILED(hr)?" failed "+Hex(hr):std::string()));
+            return hr;
         }
-        if(SetupRunning())return WindowsOpen();
+        // CORE-42: Windows' registration names the copy in services\integration, beside the integration helper. A
+        // copy without the helper (Pathweft's own, still named by a registration written before 1.1.125) starts
+        // Pathweft directly, as before.
+        wchar_t filename[32768];DWORD length=GetModuleFileNameW(module,filename,32768);
+        if(!length||length>=32768)return HRESULT_FROM_WIN32(ERROR_INSUFFICIENT_BUFFER);
+        std::wstring folder(filename,length);folder.resize(folder.find_last_of(L"\\/"));
+        std::wstring executable=folder+L"\\pathweft-integration.exe";
+        const bool helper=GetFileAttributesW(executable.c_str())!=INVALID_FILE_ATTRIBUTES;
+        if(!helper){
+            if(SetupRunning()){PathweftLog("handler: Setup is running and there is no integration helper, to Windows"+caller);return WindowsOpen();}
+            executable=folder+L"\\Pathweft.exe";
+        }
+        PathweftLog("handler: "+std::to_string(count)+(count==1?" item":" items")+caller);
         for(DWORD i=0;i<count;++i){
             IShellItem* item=nullptr;hr=selection->GetItemAt(i,&item);
             if(FAILED(hr))return hr;
@@ -199,18 +217,19 @@ public:
                 hr=item->GetDisplayName(SIGDN_FILESYSPATH,&path);
             else hr=E_INVALIDARG;
             item->Release();
-            if(FAILED(hr))return WindowsOpen(); // virtual locations stay native
-            wchar_t filename[32768];DWORD length=GetModuleFileNameW(module,filename,32768);
-            if(!length||length>=32768){CoTaskMemFree(path);return HRESULT_FROM_WIN32(ERROR_INSUFFICIENT_BUFFER);}
-            std::wstring executable(filename,length);
-            executable.resize(executable.find_last_of(L"\\/"));
-            executable+=L"\\Pathweft.exe";
+            if(FAILED(hr)){PathweftLog("handler: not a folder on disk, to Windows"+caller);return WindowsOpen();} // virtual locations stay native
             std::wstring args=Quoted(executable.c_str())+L" "+Quoted(path);
             CoTaskMemFree(path);
             STARTUPINFOW startup{sizeof(startup)};startup.dwFlags=STARTF_USESHOWWINDOW;startup.wShowWindow=static_cast<WORD>(show);
             PROCESS_INFORMATION child{};
-            if(!CreateProcessW(executable.c_str(),args.data(),nullptr,nullptr,FALSE,0,nullptr,nullptr,&startup,&child))
-                return HRESULT_FROM_WIN32(GetLastError());
+            if(!CreateProcessW(executable.c_str(),args.data(),nullptr,nullptr,FALSE,0,nullptr,nullptr,&startup,&child)){
+                const DWORD error=GetLastError();
+                PathweftLog(std::string("handler: ")+(helper?"the integration helper":"Pathweft")+" could not start, error "+std::to_string(error)+caller);
+                return HRESULT_FROM_WIN32(error);
+            }
+            // The caller's right to bring a window forward passes on to what it starts.
+            AllowSetForegroundWindow(child.dwProcessId);
+            PathweftLog(std::string("handler: started ")+(helper?"the integration helper":"Pathweft")+" pid="+std::to_string(child.dwProcessId)+caller);
             CloseHandle(child.hThread);CloseHandle(child.hProcess);
         }
         return S_OK;

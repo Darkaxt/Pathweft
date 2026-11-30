@@ -16,6 +16,10 @@ $payload=Join-Path $run 'payload';$delivery=Join-Path $run 'delivery'
 foreach($path in @($payload,$delivery)){[void][IO.Directory]::CreateDirectory($path)}
 Copy-Item (Join-Path $run 'native/x64/InstallerProgressReceiver.exe') (Join-Path $payload 'Pathweft.exe')
 foreach($arch in @('x64','x86')){Copy-Item (Join-Path $run ('native/'+$arch+'/PathweftShell.dll')) (Join-Path $payload ('PathweftShell-'+$arch+'.dll'))}
+# CORE-42: the integration module is an update module, replaced only when it changed.
+$payloadModule=Join-Path $payload 'services\integration';[void][IO.Directory]::CreateDirectory($payloadModule)
+foreach($arch in @('x64','x86')){Copy-Item (Join-Path $run ('native/'+$arch+'/PathweftShell.dll')) (Join-Path $payloadModule ('PathweftShell-'+$arch+'.dll'))}
+Copy-Item (Join-Path $run 'native/x64/pathweft-integration.exe') (Join-Path $payloadModule 'pathweft-integration.exe')
 # SHELL-06: this process holds an installed handler loaded, as Explorer or a browser would.
 Add-Type -Namespace Fixture -Name Loader -MemberDefinition '[DllImport("kernel32.dll",CharSet=CharSet.Unicode,SetLastError=true)] public static extern IntPtr LoadLibraryW(string path); [DllImport("kernel32.dll")] public static extern bool FreeLibrary(IntPtr module);'
 $bytes=New-Object byte[] (1024*1024);[Security.Cryptography.RandomNumberGenerator]::Fill($bytes)
@@ -30,8 +34,12 @@ foreach($case in @(@{name='dark100';scale=100;back=0x141414;ink=0xF6EEE8;accent=
     $folder=Join-Path $run $case.name;$destination=Join-Path $folder 'installed'
     [void][IO.Directory]::CreateDirectory($destination)
     Copy-Item (Join-Path $payload 'Pathweft.exe') (Join-Path $destination 'Pathweft.exe')
-    $held=[IntPtr]::Zero
+    $held=[IntPtr]::Zero;$heldModule=[IntPtr]::Zero
     if($case.name -eq 'dark100'){
+        # CORE-42: an unchanged integration module, its handler loaded by a caller, is left in place.
+        Copy-Item -LiteralPath (Join-Path $payload 'services') -Destination (Join-Path $destination 'services') -Recurse
+        $heldModule=[Fixture.Loader]::LoadLibraryW((Join-Path $destination 'services\integration\PathweftShell-x64.dll'))
+        Check ($heldModule -ne [IntPtr]::Zero) 'The fixture holds the installed integration module handler loaded'
         Copy-Item (Join-Path $payload 'PathweftShell-x64.dll') (Join-Path $destination 'PathweftShell-x64.dll')
         foreach($arch in @('x64','x86')){Copy-Item (Join-Path $payload ('PathweftShell-'+$arch+'.dll')) (Join-Path $destination ('PathweftShell-1.1.13-'+$arch+'.dll'))}
         $held=[Fixture.Loader]::LoadLibraryW((Join-Path $destination 'PathweftShell-x64.dll'))
@@ -78,6 +86,14 @@ foreach($case in @(@{name='dark100';scale=100;back=0x141414;ink=0xF6EEE8;accent=
             $calls=Get-Content (Join-Path $destination 'calls.txt')
             Check (@($calls|Where-Object{$_ -eq '--desktop-launch --resume-agent '}).Count -eq 1 -and @($calls|Where-Object{$_ -eq '--desktop-launch '}).Count -eq 1) ('Actual '+$case.name+' deployment invokes helper restoration and reopening once')
             foreach($arch in @('x64','x86')){Check ((Get-FileHash (Join-Path $destination ('PathweftShell-'+$arch+'.dll'))).Hash -eq (Get-FileHash (Join-Path $payload ('PathweftShell-'+$arch+'.dll'))).Hash) ('Actual '+$case.name+' deployment installs the fixed-name '+$arch+' handler')}
+            foreach($name in @('PathweftShell-x64.dll','PathweftShell-x86.dll','pathweft-integration.exe')){Check ((Get-FileHash (Join-Path $destination ('services\integration\'+$name))).Hash -eq (Get-FileHash (Join-Path $payloadModule $name)).Hash) ('Actual '+$case.name+' deployment has the integration module '+$name)}
+            $setupLog=Get-Content -LiteralPath (Join-Path $folder 'setup.log') -Raw
+            if($heldModule -ne [IntPtr]::Zero){
+                Check ($setupLog.Contains('The integration module is unchanged; it is left in place.') -and !@(Get-ChildItem -LiteralPath (Join-Path $destination 'services\integration') -Filter '*.old').Count) 'An update leaves the unchanged integration module, loaded by its caller, in place'
+                Check (@((Get-Process -Id $PID).Modules|Where-Object{$_.BaseAddress -eq $heldModule -and $_.FileName -eq (Join-Path $destination 'services\integration\PathweftShell-x64.dll')}).Count -eq 1) 'The caller keeps the integration module handler loaded under its own name'
+            }else{
+                Check ($setupLog.Contains('The integration module changed; its files are replaced.')) ('Actual '+$case.name+' deployment installs the missing integration module')
+            }
             if($held -ne [IntPtr]::Zero){
                 $aside=@(Get-ChildItem -LiteralPath $destination -Filter 'PathweftShell-x64.dll.*.old')
                 Check ($aside.Count -eq 1) 'The update moved the held handler aside instead of failing or closing its caller'
@@ -91,12 +107,14 @@ foreach($case in @(@{name='dark100';scale=100;back=0x141414;ink=0xF6EEE8;accent=
     }finally{
         $observer.Dispose()
         if($held -ne [IntPtr]::Zero){[void][Fixture.Loader]::FreeLibrary($held)}
+        if($heldModule -ne [IntPtr]::Zero){[void][Fixture.Loader]::FreeLibrary($heldModule)}
         $key=[Microsoft.Win32.Registry]::CurrentUser.OpenSubKey($registration)
         try{$installed=$null -ne $key;if($key -and $key.GetValue('InstallLocation').TrimEnd('\') -ne $destination){throw 'Test installation ownership changed; preserve it.'}}finally{if($key){$key.Dispose()}}
         if($installed){
             $uninstall=Start-Process -FilePath (Join-Path $destination 'unins000.exe') -ArgumentList @('/VERYSILENT','/SUPPRESSMSGBOXES','/NORESTART') -WindowStyle Hidden -PassThru
             $uninstall.WaitForExit();if($uninstall.ExitCode -ne 0){throw 'Owned fixture uninstall did not complete.'};$uninstall.Dispose()
             Check (!@(Get-ChildItem -LiteralPath $destination -Filter 'PathweftShell-*' -ErrorAction SilentlyContinue).Count) ('Uninstalling '+$case.name+' leaves no handler file')
+            Check (!@(Get-ChildItem -LiteralPath (Join-Path $destination 'services') -File -Recurse -ErrorAction SilentlyContinue).Count) ('Uninstalling '+$case.name+' leaves no integration module file')
         }
     }
 }

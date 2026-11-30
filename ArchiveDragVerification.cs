@@ -84,6 +84,15 @@ public partial class MainWindow
                 File.WriteAllText(WindowsIntegration.RecoveryPath,System.Text.Json.JsonSerializer.Serialize(nativePrior));
                 WindowsIntegration.UpgradeOwnedRegistration();
                 check(WindowsIntegration.Enabled,"A wholly owned versioned native registration updates both architecture paths");
+                // CORE-42: a registration naming the handler beside the executable moves once to the integration module.
+                var modulePrior=System.Text.Json.JsonSerializer.Deserialize<WindowsIntegration.Registration>(File.ReadAllText(WindowsIntegration.RecoveryPath));
+                modulePrior=modulePrior with{Values=modulePrior.Values.Select(v=>v.Name==""&&v.Key.EndsWith(@"\InprocServer32")?v with{Written=Path.Combine(AppContext.BaseDirectory,"PathweftShell-"+(v.Key.Contains("WOW6432Node")?"x86":"x64")+".dll")}:v).ToList()};
+                foreach(var value in modulePrior.Values)using(var key=isolated.OpenSubKey(value.Key,true))key.SetValue(value.Name,value.Written);
+                File.WriteAllText(WindowsIntegration.RecoveryPath,System.Text.Json.JsonSerializer.Serialize(modulePrior));
+                check(!WindowsIntegration.Enabled,"A registration naming the handler beside the executable is not current");
+                WindowsIntegration.UpgradeOwnedRegistration();
+                using(var moved=isolated.OpenSubKey(@"Software\Classes\CLSID\"+WindowsIntegration.RouterClsid+@"\InprocServer32"))
+                    check(WindowsIntegration.Enabled&&((string)moved?.GetValue(""))?.EndsWith(@"\services\integration\PathweftShell-x64.dll",StringComparison.OrdinalIgnoreCase)==true,"The update moves the registration to the integration module's handler once");
                 WindowsIntegration.SetEnabled(false);
                 using(var current=isolated.OpenSubKey(@"Software\Classes\Directory\shell"))check((string)current.GetValue("")=="previous-manager"&&!File.Exists(WindowsIntegration.RecoveryPath),"Disabling after upgrade restores the real original manager");
                 WindowsIntegration.SetEnabled(true);

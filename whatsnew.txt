@@ -1,6 +1,12 @@
 # Every release's notes, newest first, shown by What's new (WhatsNewWindow.cs).
 # "## version | date | title", then the notes: "- " a point, a line in ** ** a heading, anything else a paragraph.
 
+## 1.1.125 | 2026-12-01 | Updates leave folder openings and the index service alone
+- **Updates leave folder openings alone.** The part Windows calls when you open a folder from Explorer or Helium's Show in folder now lives in its own integration module, beside the index service. An update replaces it only when it changed, so updating Pathweft no longer replaces what Windows calls.
+- **The index service keeps running.** An update stops and reinstalls the index service only when the service itself changed, so searches keep working while Pathweft updates.
+- While an update is installing, a folder you open waits for it and then opens in the new Pathweft instead of in Windows' explorer.
+- If an opening still does nothing, handoff.log in the settings folder now also shows what the integration module did with it.
+
 ## 1.1.124 | 2026-11-30 | Back and Forward list where you have been
 - **Right-click Back** to see the folders you came through in this tab, nearest first; **right-click Forward** for the ones ahead, as in Explorer.
 - Each folder shows its icon and name, with the folder it is in at the right. A click goes straight there; middle-click opens it in a new tab.

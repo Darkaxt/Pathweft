@@ -206,8 +206,11 @@ static void NativeContextMenu(IClassFactory* factory,PCWSTR dll,PCWSTR folder){
     contextSite->Release();menu->Release();DestroyMenu(popup);CoTaskMemFree(pidl);
 }
 
+// argv: handler DLL, folder, and optionally the application folder whose Pathweft.exe (the receiver) is started
+// (CORE-42: the handler in services\integration starts the helper, which starts Pathweft two folders up).
 int wmain(int argc,wchar_t** argv){
-    if(argc!=3)return 2;
+    if(argc!=3&&argc!=4)return 2;
+    std::wstring app=argc==4?argv[3]:argv[1];if(argc==3)app.resize(app.find_last_of(L"\\/"));
     Check(CoInitializeEx(nullptr,COINIT_APARTMENTTHREADED),"COM initialization");
     auto library=LoadLibraryW(argv[1]);if(!library)return 3;
     auto get=reinterpret_cast<HRESULT(__stdcall*)(REFCLSID,REFIID,void**)>(GetProcAddress(library,"DllGetClassObject"));
@@ -251,18 +254,18 @@ int wmain(int argc,wchar_t** argv){
     if(external==2){
         auto launch=reinterpret_cast<HRESULT(__stdcall*)(PCWSTR,PCWSTR,PCWSTR,int)>(GetProcAddress(library,"PathweftLaunchDesktop"));
         if(!launch)return 22;
-        std::wstring directory=argv[1];directory.resize(directory.find_last_of(L"\\/"));
+        const std::wstring directory=app;
         const auto executable=directory+L"\\Pathweft.exe";
         const auto arguments=L"\""+std::wstring(expected)+L"\\\" \""+eventName+L"\"";
         Check(launch(executable.c_str(),arguments.c_str(),directory.c_str(),SW_HIDE),"activate hidden receiver through existing desktop");
     }else Check(command->Execute(),"route external folder");
     if(WaitForSingleObject(completed,INFINITE)!=WAIT_OBJECT_0)return 6;
-    std::wstring received=argv[1];received.resize(received.find_last_of(L"\\/"));received+=L"\\received.txt";
+    std::wstring received=app+L"\\received.txt";
     HANDLE receipt=CreateFileW(received.c_str(),GENERIC_READ,FILE_SHARE_READ,nullptr,OPEN_EXISTING,FILE_ATTRIBUTE_NORMAL,nullptr);if(receipt==INVALID_HANDLE_VALUE)return 19;
     wchar_t text[32768];DWORD bytes=0;BOOL read=ReadFile(receipt,text,sizeof(text)-sizeof(wchar_t),&bytes,nullptr);CloseHandle(receipt);
     if(!read||bytes%sizeof(wchar_t))return 20;text[bytes/sizeof(wchar_t)]=0;
     if(std::wstring(text)!=expected)return 21;
-    std::wstring pidFile=argv[1];pidFile.resize(pidFile.find_last_of(L"\\/"));pidFile+=L"\\receiver.pid";
+    std::wstring pidFile=app+L"\\receiver.pid";
     FILE* stream=nullptr;_wfopen_s(&stream,pidFile.c_str(),L"r");if(!stream)return 8;
     DWORD childId=0;if(fscanf_s(stream,"%lu",&childId)!=1)return 9;fclose(stream);
     HANDLE child=OpenProcess(SYNCHRONIZE|PROCESS_QUERY_LIMITED_INFORMATION,FALSE,childId);if(!child)return 10;

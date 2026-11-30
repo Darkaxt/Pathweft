@@ -13,6 +13,11 @@
 #ifndef DeliveryRoot
   #error DeliveryRoot is required
 #endif
+; CORE-42: the update modules this release ships, with the SHA-256 of each file.
+#define IntegrationModule PublishRoot + "\services\integration"
+#define IndexModule PublishRoot + "\services\file_index"
+#define HasIntegration FileExists(IntegrationModule + "\pathweft-integration.exe")
+#define HasIndex FileExists(IndexModule + "\pathweft-indexd.exe")
 
 [Setup]
 AppId={{#AppIdGuid}
@@ -28,8 +33,8 @@ DefaultDirName={localappdata}\Programs\Pathweft
 #else
 PrivilegesRequired=admin
 DefaultDirName={autopf}\Pathweft
-; Held while Setup runs: the shell router opens folders in Windows instead of
-; starting a half-installed Pathweft that would lock files still to be replaced.
+; Held while Setup runs: the integration helper waits for it instead of starting
+; a half-installed Pathweft that would lock files still to be replaced (CORE-42).
 SetupMutex=Global\PathweftSetup
 #endif
 UsePreviousAppDir=no
@@ -91,15 +96,26 @@ Type: files; Name: "{app}\*.xml"
 ; before the new copy is written, so no app is closed. Uninstall never
 ; force-closes that caller to remove its DLL. They are copied first, so the new
 ; Pathweft.exe never runs without its handler, even if Setup stops early.
+; CORE-42: the integration module (the handler Windows calls and its helper) and the index
+; service are update modules: each is replaced only when one of its files differs from the
+; installed copy, so an update leaves an unchanged module, and the index service, running.
 #ifdef LightBase
 Source: "{#LightRoot}\PathweftShell-*.dll"; DestDir: "{app}"; Flags: ignoreversion uninsrestartdelete skipifsourcedoesntexist; BeforeInstall: MoveHandlerAside
-Source: "{#LightRoot}\*"; DestDir: "{app}"; Excludes: "PathweftShell-*.dll"; Flags: ignoreversion recursesubdirs createallsubdirs
+Source: "{#LightRoot}\services\integration\*"; DestDir: "{app}\services\integration"; Flags: ignoreversion uninsrestartdelete skipifsourcedoesntexist; BeforeInstall: MoveHandlerAside; Check: IntegrationChanged
+Source: "{#LightRoot}\services\file_index\*"; DestDir: "{app}\services\file_index"; Flags: ignoreversion skipifsourcedoesntexist; Check: IndexChanged
+Source: "{#LightRoot}\*"; DestDir: "{app}"; Excludes: "PathweftShell-*.dll,\services\integration\*,\services\file_index\*"; Flags: ignoreversion recursesubdirs createallsubdirs
 ; LIGHT-03: the base files checked before anything changes, and the new files checked after
 Source: "{#LightCheck}"; DestName: "light-base.txt"; Flags: dontcopy
 Source: "{#LightVerify}"; DestName: "light-new.txt"; Flags: dontcopy
 #else
 Source: "{#PublishRoot}\PathweftShell-*.dll"; DestDir: "{app}"; Flags: ignoreversion uninsrestartdelete; BeforeInstall: MoveHandlerAside
-Source: "{#PublishRoot}\*"; DestDir: "{app}"; Excludes: "PathweftShell-*.dll"; Flags: ignoreversion recursesubdirs createallsubdirs
+#if HasIntegration
+Source: "{#PublishRoot}\services\integration\*"; DestDir: "{app}\services\integration"; Flags: ignoreversion uninsrestartdelete; BeforeInstall: MoveHandlerAside; Check: IntegrationChanged
+#endif
+#if HasIndex
+Source: "{#PublishRoot}\services\file_index\*"; DestDir: "{app}\services\file_index"; Flags: ignoreversion; Check: IndexChanged
+#endif
+Source: "{#PublishRoot}\*"; DestDir: "{app}"; Excludes: "PathweftShell-*.dll,\services\integration\*,\services\file_index\*"; Flags: ignoreversion recursesubdirs createallsubdirs
 #endif
 
 [Registry]
@@ -107,16 +123,20 @@ Source: "{#PublishRoot}\*"; DestDir: "{app}"; Excludes: "PathweftShell-*.dll"; F
 ; Packaged desktop callers cannot see the per-user CLSID but can see the
 ; machine class. The DLL and adjacent executable live under protected {app}.
 Root: HKLM64; Subkey: "Software\Classes\CLSID\{{CF5ABF8B-73EA-4DF9-A991-C163D76FE2A2}"
-Root: HKLM64; Subkey: "Software\Classes\CLSID\{{CF5ABF8B-73EA-4DF9-A991-C163D76FE2A2}\InprocServer32"; ValueType: string; ValueName: ""; ValueData: "{app}\PathweftShell-x64.dll"
+Root: HKLM64; Subkey: "Software\Classes\CLSID\{{CF5ABF8B-73EA-4DF9-A991-C163D76FE2A2}\InprocServer32"; ValueType: string; ValueName: ""; ValueData: "{app}\services\integration\PathweftShell-x64.dll"
 Root: HKLM64; Subkey: "Software\Classes\CLSID\{{CF5ABF8B-73EA-4DF9-A991-C163D76FE2A2}\InprocServer32"; ValueType: string; ValueName: "ThreadingModel"; ValueData: "Apartment"
 Root: HKLM32; Subkey: "Software\Classes\CLSID\{{CF5ABF8B-73EA-4DF9-A991-C163D76FE2A2}"
-Root: HKLM32; Subkey: "Software\Classes\CLSID\{{CF5ABF8B-73EA-4DF9-A991-C163D76FE2A2}\InprocServer32"; ValueType: string; ValueName: ""; ValueData: "{app}\PathweftShell-x86.dll"
+Root: HKLM32; Subkey: "Software\Classes\CLSID\{{CF5ABF8B-73EA-4DF9-A991-C163D76FE2A2}\InprocServer32"; ValueType: string; ValueName: ""; ValueData: "{app}\services\integration\PathweftShell-x86.dll"
 Root: HKLM32; Subkey: "Software\Classes\CLSID\{{CF5ABF8B-73EA-4DF9-A991-C163D76FE2A2}\InprocServer32"; ValueType: string; ValueName: "ThreadingModel"; ValueData: "Apartment"
 #endif
 
 [UninstallDelete]
 ; Copies moved aside while a Shell caller held them; still-held ones go at restart.
 Type: files; Name: "{app}\PathweftShell-*"
+; CORE-42: the integration module, also when an unchanged module was left from an earlier install.
+Type: files; Name: "{app}\services\integration\*"
+Type: dirifempty; Name: "{app}\services\integration"
+Type: dirifempty; Name: "{app}\services"
 
 [Icons]
 Name: "{group}\Pathweft"; Filename: "{app}\{#AppExe}"; AppUserModelID: "Darkaxt.Pathweft"
@@ -169,8 +189,10 @@ var
   Existing: String;
 begin
   Result := not RegQueryStringValue(Root, MachineClassKey() + '\InprocServer32', '', Existing);
+  { CORE-42: 1.1.125 moved the registration from {app} to {app}\services\integration. }
   if not Result then
-    Result := (Pos(Uppercase(Directory + '\PathweftShell-'), Uppercase(Existing)) = 1) and
+    Result := ((Pos(Uppercase(Directory + '\PathweftShell-'), Uppercase(Existing)) = 1) or
+       (Pos(Uppercase(Directory + '\services\integration\PathweftShell-'), Uppercase(Existing)) = 1)) and
       (Pos(Uppercase('-' + Architecture + '.dll'), Uppercase(Existing)) = Length(Existing) - Length(Architecture) - 4);
 end;
 
@@ -180,7 +202,8 @@ var
 begin
   Key := MachineClassKey() + '\InprocServer32';
   if RegQueryStringValue(Root, Key, '', Existing) and
-     (CompareText(Existing, ExpandConstant('{app}\PathweftShell-' + Architecture + '.dll')) = 0) then begin
+     ((CompareText(Existing, ExpandConstant('{app}\services\integration\PathweftShell-' + Architecture + '.dll')) = 0) or
+      (CompareText(Existing, ExpandConstant('{app}\PathweftShell-' + Architecture + '.dll')) = 0)) then begin
     RegDeleteValue(Root, Key, '');
     if RegQueryStringValue(Root, Key, 'ThreadingModel', Existing) and (CompareText(Existing, 'Apartment') = 0) then
       RegDeleteValue(Root, Key, 'ThreadingModel');
@@ -240,6 +263,73 @@ begin
     finally
       FindClose(Found);
     end;
+  { CORE-42: integration module files moved aside by an earlier update. }
+  Directory := ExpandConstant('{app}\services\integration');
+  if FindFirst(Directory + '\*.old', Found) then
+    try
+      repeat
+        RetireHandler(AddBackslash(Directory) + Found.Name);
+      until not FindNext(Found);
+    finally
+      FindClose(Found);
+    end;
+end;
+
+{ CORE-42: an update module is replaced only when one of its installed files is missing or
+  differs from this release's; decided once, before any file is copied. }
+var
+  IntegrationState, IndexState: Integer;
+
+function ModuleFileDiffers(const Path, Hash: String): Boolean;
+begin
+  Result := True;
+  if not FileExists(Path) then Exit;
+  try
+    Result := CompareText(GetSHA256OfFile(Path), Hash) <> 0;
+  except
+    Result := True;
+  end;
+end;
+
+function IntegrationChanged(): Boolean;
+begin
+  if IntegrationState = 0 then begin
+    IntegrationState := 2;
+#if HasIntegration
+    if ModuleFileDiffers(ExpandConstant('{app}\services\integration\pathweft-integration.exe'), '{#GetSHA256OfFile(IntegrationModule + "\pathweft-integration.exe")}') or
+       ModuleFileDiffers(ExpandConstant('{app}\services\integration\PathweftShell-x64.dll'), '{#GetSHA256OfFile(IntegrationModule + "\PathweftShell-x64.dll")}') or
+       ModuleFileDiffers(ExpandConstant('{app}\services\integration\PathweftShell-x86.dll'), '{#GetSHA256OfFile(IntegrationModule + "\PathweftShell-x86.dll")}') then
+      IntegrationState := 1;
+#endif
+    if IntegrationState = 1 then Log('The integration module changed; its files are replaced.')
+    else Log('The integration module is unchanged; it is left in place.');
+  end;
+  Result := IntegrationState = 1;
+end;
+
+function IndexChanged(): Boolean;
+begin
+  if IndexState = 0 then begin
+    IndexState := 2;
+#if HasIndex
+    if ModuleFileDiffers(ExpandConstant('{app}\services\file_index\pathweft-indexd.exe'), '{#GetSHA256OfFile(IndexModule + "\pathweft-indexd.exe")}') or
+       ModuleFileDiffers(ExpandConstant('{app}\services\file_index\pwindex.exe'), '{#GetSHA256OfFile(IndexModule + "\pwindex.exe")}') or
+       ModuleFileDiffers(ExpandConstant('{app}\services\file_index\THIRD-PARTY-LICENSES.txt'), '{#GetSHA256OfFile(IndexModule + "\THIRD-PARTY-LICENSES.txt")}') then
+      IndexState := 1;
+#endif
+    if IndexState = 1 then Log('The index service changed; it is stopped, replaced and installed again.')
+    else Log('The index service is unchanged; it keeps running.');
+  end;
+  Result := IndexState = 1;
+end;
+
+{ The service registration runs the executable of this installation. }
+function IndexServiceCurrent(): Boolean;
+var
+  Image: String;
+begin
+  Result := RegQueryStringValue(HKLM, 'SYSTEM\CurrentControlSet\Services\PathweftIndex', 'ImagePath', Image) and
+    (Pos(Uppercase(ExpandConstant('{app}\services\file_index\pathweft-indexd.exe')), Uppercase(Image)) > 0);
 end;
 
 var
@@ -449,8 +539,9 @@ begin
 #endif
   Result := PrepareExisting('--prepare-update');
 #ifndef ProgressVerification
-  { The service runs from the files this update replaces: stop it first; `install` starts it again. }
-  if (Result = '') and FileExists(ExpandConstant('{app}\services\file_index\pathweft-indexd.exe')) then begin
+  { The service runs from the files this update replaces: stop it first; `install` starts it again.
+    CORE-42 / LIGHT-03: only when its files change. Otherwise it keeps running through the update. }
+  if (Result = '') and IndexChanged() and FileExists(ExpandConstant('{app}\services\file_index\pathweft-indexd.exe')) then begin
     DeploymentPhase('Stopping the index service', 'The Pathweft index service restarts once the update is installed.');
     if not Exec(ExpandConstant('{app}\services\file_index\pathweft-indexd.exe'), 'stop', ExpandConstant('{app}\services\file_index'), SW_HIDE, ewWaitUntilTerminated, Code) or (Code <> 0) then
       Result := Format('The Pathweft index service could not be stopped for the update (exit %d). No files have been replaced.', [Code]);
@@ -493,7 +584,10 @@ begin
 #ifndef ProgressVerification
   // SEARCH-09: the index service is Pathweft's only file index. `install` is
   // idempotent: it updates a running service in place and keeps its folder roots.
-  if (CurStep = ssPostInstall) and FileExists(ExpandConstant('{app}\services\file_index\pathweft-indexd.exe')) then begin
+  // CORE-42: run only when the service's files changed or it is not registered from
+  // this installation; an unchanged, registered service is left running.
+  if (CurStep = ssPostInstall) and FileExists(ExpandConstant('{app}\services\file_index\pathweft-indexd.exe')) and
+     (IndexChanged() or not IndexServiceCurrent()) then begin
     DeploymentPhase('Updating the index service', 'Installing or updating the Pathweft index service.');
     if not Exec(ExpandConstant('{app}\services\file_index\pathweft-indexd.exe'), 'install', ExpandConstant('{app}\services\file_index'), SW_HIDE, ewWaitUntilTerminated, Code) or (Code <> 0) then begin
       Log(Format('Pathweft index service install failed (exit %d).', [Code]));

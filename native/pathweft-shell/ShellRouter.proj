@@ -1,0 +1,13 @@
+<!-- CORE-42: builds the native folder handler (x64, x86) and the integration helper through the .NET build
+     gate, so a release can point -p:ShellRouterRoot at the output. Build with:
+     dotnet build native/pathweft-shell/ShellRouter.proj -no-restore -p:ShellRouterOutput=D:\Temp\<task>\shell-router -->
+<Project>
+  <PropertyGroup>
+    <PowerShell Condition="'$(PowerShell)' == ''">C:\Program Files\PowerShell\7\pwsh.exe</PowerShell>
+  </PropertyGroup>
+  <Target Name="Build">
+    <Error Condition="'$(ShellRouterOutput)' == ''" Text="Set ShellRouterOutput to an exact D:\Temp\&lt;task&gt;\ folder." />
+    <Exec Command="&quot;$(PowerShell)&quot; -NoProfile -NonInteractive -File &quot;$(MSBuildThisFileDirectory)..\..\scripts\Build-ShellRouter.ps1&quot; -OutputRoot &quot;$(ShellRouterOutput)&quot;" />
+  </Target>
+  <Target Name="Restore" />
+</Project>

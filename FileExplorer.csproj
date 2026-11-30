@@ -9,7 +9,7 @@
     <AssemblyName>Pathweft</AssemblyName>
     <Product>Pathweft</Product>
     <Company>Darkaxt</Company>
-    <Version>1.1.124</Version>
+    <Version>1.1.125</Version>
     <!-- WPF windows without their own Icon use this one, so every window gets it -->
     <ApplicationIcon>app.ico</ApplicationIcon>
     <ApplicationManifest>app.manifest</ApplicationManifest>
@@ -38,6 +38,11 @@
     <None Update="scripts\Maintenance-Windows.ps1" Link="Maintenance-Windows.ps1" CopyToOutputDirectory="PreserveNewest" />
     <None Include="$(ShellRouterRoot)\x64\PathweftShell.dll" Link="PathweftShell-x64.dll" CopyToOutputDirectory="PreserveNewest" />
     <None Include="$(ShellRouterRoot)\x86\PathweftShell.dll" Link="PathweftShell-x86.dll" CopyToOutputDirectory="PreserveNewest" />
+    <!-- CORE-42: the integration module. Windows' folder handler is registered from here, beside its helper, so an
+         update that leaves them unchanged never replaces what Windows calls. -->
+    <None Include="$(ShellRouterRoot)\x64\PathweftShell.dll" Link="services\integration\PathweftShell-x64.dll" CopyToOutputDirectory="PreserveNewest" />
+    <None Include="$(ShellRouterRoot)\x86\PathweftShell.dll" Link="services\integration\PathweftShell-x86.dll" CopyToOutputDirectory="PreserveNewest" />
+    <None Include="$(ShellRouterRoot)\x64\pathweft-integration.exe" Link="services\integration\pathweft-integration.exe" CopyToOutputDirectory="PreserveNewest" />
     <!-- SEARCH-08: the Pathweft index service, built from native/pathweft-index through the Rust gate. -->
     <None Condition="'$(IndexServiceRoot)' != ''" Include="$(IndexServiceRoot)\pathweft-indexd.exe" Link="services\file_index\pathweft-indexd.exe" CopyToOutputDirectory="PreserveNewest" />
     <None Condition="'$(IndexServiceRoot)' != ''" Include="$(IndexServiceRoot)\pwindex.exe" Link="services\file_index\pwindex.exe" CopyToOutputDirectory="PreserveNewest" />
