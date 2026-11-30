@@ -268,7 +268,7 @@ public static class Ferry
 
     // Reserve the destination and every move-source volume through actual completion.
     // Archive cuts also edit their source container after destination verification.
-    public static Job Submit(IEnumerable<string> sources, string destination, bool move, Action<Job> operation = null, string description = null, IReadOnlyDictionary<string, string> names = null, string journal = null)
+    public static Job Submit(IEnumerable<string> sources, string destination, bool move, Action<Job> operation = null, string description = null, IReadOnlyDictionary<string, string> names = null, string journal = null, Task ready = null)
     {
         var selected = sources.Select(Path.GetFullPath).Distinct(StringComparer.Ordinal).ToList();
         selected = selected.Where(source => !selected.Any(parent => parent != source && Directory.Exists(parent)
@@ -278,7 +278,8 @@ public static class Ferry
             .Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
         lock (lanes)
         {
-            var previous = Task.WhenAll(volumes.Select(volume => lanes.TryGetValue(volume, out var task) ? task : Task.CompletedTask));
+            // PREVIEW-42: `ready` (a preview letting go of a source) comes before the job, like an earlier job on its volume
+            var previous = Task.WhenAll(volumes.Select(volume => lanes.TryGetValue(volume, out var task) ? task : Task.CompletedTask).Append(ready ?? Task.CompletedTask));
             var execution = previous.ContinueWith(_ => Run(job, operation), TaskContinuationOptions.LongRunning);
             foreach (var volume in volumes) lanes[volume] = execution;
         }

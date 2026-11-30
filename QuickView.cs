@@ -66,6 +66,7 @@ public partial class MainWindow
         {
             foreach(var card in Cards)SetPreviewVisible(card,false);
             var selected = quickExplicit??quickSource?.List.SelectedItem as Entry;
+            if (PreviewHeld(selected?.Path)) return;
             if (selected?.Path != quickShown) { quickShown = selected?.Path; quickPreview.Show(selected); }
             return;
         }
@@ -76,12 +77,36 @@ public partial class MainWindow
     void Follow(PreviewCard card)
     {
         var entry = card.Pane.List.SelectedItem as Entry;
-        if(entry?.IsUp==true)entry=null;
+        if(entry?.IsUp==true||PreviewHeld(entry?.Path))entry=null;
         if(card.Pinned&&card.Session.Entry!=null){SetPreviewVisible(card,true);return;}
         SetPreviewVisible(card,entry!=null);
         if (entry?.Path == card.Shown) return;
         card.Shown = entry?.Path; card.Session.Show(entry);UpdatePreviewModeButtons(card);
     }
+    /// PREVIEW-42: "The previewer shouldn't hold files captive" (owner, 2026-11-30). Before Pathweft moves, renames or
+    /// deletes items, every preview showing one of them (or something inside a folder among them) closes and its
+    /// renderer lets go of the file; the operation starts once that release finished (at most 5 s, so a stuck renderer
+    /// can't hold the operation forever). Until EndPreviewHold, those items aren't previewed again. Null: nothing to release.
+    readonly List<string> previewHeld = new();
+    static bool Within(string path, IEnumerable<string> roots) => path != null && roots.Any(root =>
+        string.Equals(path, root, StringComparison.OrdinalIgnoreCase) || path.StartsWith(root + "\\", StringComparison.OrdinalIgnoreCase));
+    internal Task ReleasePreviews(IEnumerable<string> paths)
+    {
+        var roots = paths.Select(p => System.IO.Path.TrimEndingDirectorySeparator(p)).ToList();
+        bool released = false;
+        foreach (var card in Cards)
+            if (Within(card.Session.Entry?.Path, roots)) { card.Pinned = false; card.Shown = null; card.Session.Clear(); UpdatePreviewModeButtons(card); released = true; }
+        if (quickPreview != null && Within(quickPreview.Entry?.Path, roots)) { quickPreview.Clear(); quickShown = null; released = true; }
+        if (!released) return null;
+        previewHeld.AddRange(roots);
+        return Task.WhenAny(PreviewSession.DrainAsync(), Task.Delay(TimeSpan.FromSeconds(5)));
+    }
+    internal void EndPreviewHold(IEnumerable<string> paths)
+    {
+        foreach (var root in paths.Select(p => System.IO.Path.TrimEndingDirectorySeparator(p))) previewHeld.Remove(root);
+        PreviewFollow();
+    }
+    bool PreviewHeld(string path) => previewHeld.Count > 0 && Within(path, previewHeld);
     void QuickView() => ToggleQuickView(active, this);
     internal void InspectShellClass(PaneView source,Entry entry,Window previewOwner=null)
     {

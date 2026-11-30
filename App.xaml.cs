@@ -158,7 +158,7 @@ static class Program
         if (!args.Any(a => a.StartsWith("--")) && Running)
         {
             AllowSetForegroundWindow(-1); // we were just launched by the user, so we may pass focus on
-            if (!HandOff(PathArg(args))) Environment.ExitCode = 1;
+            if (!HandOff(PathArg(args))) { Environment.ExitCode = 1; OpenUnanswered(PathArg(args)); }
             return; // the mutex owner stays authoritative; never create a duplicate window
         }
         App.Main();
@@ -189,24 +189,53 @@ static class Program
         return s.Length==2&&char.IsLetter(s[0])&&s[1]==':'?s+"\\":s;
     }
 
+    /// CORE-41: how long a launch waits for the running window to take its folder. The window's listener answers at
+    /// once; it is only busy for the moment it takes to read one line, so 10 s means it is not there to answer.
+    static readonly TimeSpan HandOffWait = TimeSpan.FromSeconds(10);
+
     /// Passes a folder to the running window ("" = just come to the front). False if it didn't answer.
     internal static bool HandOff(string path)
     {
+        var started = System.Diagnostics.Stopwatch.StartNew();
+        string failure;
         try
         {
             using var pipe = new NamedPipeClientStream(".", PipeName, PipeDirection.Out);
-            pipe.Connect(); // wait for the owning listener, without a timeout-driven second instance
+            // CORE-41: never an untimed wait. A window that stopped listening (the owner, 2026-11-30: "The opening action
+            // just doens't trigger") left every later launch waiting forever, unseen, and nothing opened.
+            pipe.Connect(HandOffWait);
             // The pipe name is predictable; never hand a path to a listener another
             // account created first. An elevated window of this user is owned by
             // Administrators (UAC changes the token owner, not the user).
-            if (pipe.GetAccessControl().GetOwner(typeof(System.Security.Principal.SecurityIdentifier)) is not System.Security.Principal.SecurityIdentifier owner) return false;
-            using (var identity = System.Security.Principal.WindowsIdentity.GetCurrent())
-                if (!identity.User.Equals(owner) && !owner.IsWellKnown(System.Security.Principal.WellKnownSidType.BuiltinAdministratorsSid)) return false;
-            using var w = new StreamWriter(pipe);
-            w.WriteLine(path);
-            return true;
+            if (pipe.GetAccessControl().GetOwner(typeof(System.Security.Principal.SecurityIdentifier)) is not System.Security.Principal.SecurityIdentifier owner) failure = "listener has no owner";
+            else
+            {
+                using (var identity = System.Security.Principal.WindowsIdentity.GetCurrent())
+                    if (!identity.User.Equals(owner) && !owner.IsWellKnown(System.Security.Principal.WellKnownSidType.BuiltinAdministratorsSid))
+                    { HandOffLog.Write($"hand-off refused: the listener belongs to {owner}"); return false; }
+                using var w = new StreamWriter(pipe);
+                w.WriteLine(path);
+                return true;
+            }
         }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { return false; }
+        catch (TimeoutException) { failure = $"no answer from the running window in {HandOffWait.TotalSeconds:0} s"; }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { failure = ex.GetType().Name + ": " + ex.Message; }
+        // Logged only when it fails: a working hand-off stays on the fast path, without loading the settings.
+        HandOffLog.Write($"hand-off failed after {started.ElapsedMilliseconds} ms ({failure}); request {(path.Length == 0 ? "front" : "folder")}");
+        return false;
+    }
+
+    /// CORE-41: a folder the running window didn't take still opens, in Windows' own explorer, rather than nothing at
+    /// all. explorer.exe opens it itself; it doesn't go back through the folder routes to Pathweft.
+    internal static void OpenUnanswered(string path)
+    {
+        if (path.Length == 0 || !Directory.Exists(path)) return;
+        try
+        {
+            using var explorer = System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Windows), "explorer.exe")) { ArgumentList = { path }, UseShellExecute = false });
+            HandOffLog.Write("opened in Windows' explorer instead");
+        }
+        catch (System.ComponentModel.Win32Exception ex) { HandOffLog.Write("explorer could not start: " + ex.NativeErrorCode); }
     }
 
     [System.Runtime.InteropServices.DllImport("user32.dll")] internal static extern bool AllowSetForegroundWindow(int pid);
@@ -309,7 +338,9 @@ public partial class App : Application
         if (!first)
         {
             Program.AllowSetForegroundWindow(-1); // we were just launched by the user, so we may pass focus on
-            Shutdown(Program.HandOff(Program.PathArg(e.Args)) ? 0 : 1);
+            bool handed = Program.HandOff(Program.PathArg(e.Args));
+            if (!handed) Program.OpenUnanswered(Program.PathArg(e.Args));
+            Shutdown(handed ? 0 : 1);
             return;
         }
         else
@@ -423,26 +454,39 @@ public partial class App : Application
         }
     }
 
+    /// CORE-41: the listener outlives anything one caller does. A caller that drops, or connects and sends nothing for
+    /// 5 s, is let go; any other failure is written to handoff.log and listening starts over. Every request received
+    /// is logged too, so an opening that did nothing shows whether it reached the window.
     async Task Listen()
     {
-        try
+        var token = listenCancellation.Token;
+        while (!token.IsCancellationRequested)
         {
-            while (!listenCancellation.IsCancellationRequested)
+            try
             {
                 using var server = new NamedPipeServerStream(Program.PipeName, PipeDirection.In, 1, PipeTransmissionMode.Byte, PipeOptions.Asynchronous);
+                await server.WaitForConnectionAsync(token).ConfigureAwait(false);
+                using var reading = CancellationTokenSource.CreateLinkedTokenSource(token);
+                reading.CancelAfter(TimeSpan.FromSeconds(5));
                 string path;
-                // A client that drops between connecting and writing must not end the listener: later launches
-                // wait for it in HandOff's untimed Connect.
-                try
+                try { path = await new StreamReader(server).ReadLineAsync(reading.Token).ConfigureAwait(false); }
+                catch (OperationCanceledException) when (!token.IsCancellationRequested) { HandOffLog.Write("listener: a caller connected and sent nothing in 5 s"); continue; }
+                HandOffLog.Write($"listener: received {(string.IsNullOrEmpty(path) ? "front" : "folder")}");
+                _ = Dispatcher.BeginInvoke(() =>
                 {
-                    await server.WaitForConnectionAsync(listenCancellation.Token).ConfigureAwait(false);
-                    path = await new StreamReader(server).ReadLineAsync(listenCancellation.Token).ConfigureAwait(false);
-                }
-                catch (IOException) { continue; }
-                _ = Dispatcher.BeginInvoke(() => { if (MainWindow is MainWindow w) w.OpenFromOutside(path); });
+                    // The main window by type: Application.MainWindow is only the first window this app made.
+                    if (Windows.OfType<MainWindow>().FirstOrDefault() is { } w) w.OpenFromOutside(path);
+                    else HandOffLog.Write("listener: no main window to open it in");
+                });
+            }
+            catch (OperationCanceledException) when (token.IsCancellationRequested) { break; }
+            catch (IOException) { } // the caller dropped between connecting and writing
+            catch (Exception ex)
+            {
+                HandOffLog.Write($"listener: {ex.GetType().Name}: {ex.Message}; listening again");
+                try { await Task.Delay(500, token).ConfigureAwait(false); } catch (OperationCanceledException) { break; }
             }
         }
-        catch (OperationCanceledException) when (listenCancellation.IsCancellationRequested) { }
     }
 
     static int SelfTest()

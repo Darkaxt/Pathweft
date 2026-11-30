@@ -357,11 +357,14 @@ public partial class MainWindow
         var snapshot = undo.ToList();
         var saveError = await QueueUndoSave(snapshot);
         if (saveError != null) { undo.Remove(pending); Status.Text = "Rename not started: " + saveError; return; }
+        var released = ReleasePreviews(plan.Select(p => p.Path)); // PREVIEW-42: the renames wait for the previews to let go
+        if (released != null) await released;
         var (reverse, failure) = await Task.Run(() =>
         {
             try { return (RenameAll(plan, temps), (RenameFailed)null); }
             catch (RenameFailed ex) { return (null, ex); }
         });
+        if (released != null) EndPreviewHold(plan.Select(p => p.Path));
         undo.Remove(pending);
         if (reverse != null)
         {

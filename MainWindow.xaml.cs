@@ -1192,7 +1192,9 @@ public partial class MainWindow : Window
             && PromptDialog.Choose(this, $"Move {sources.Count:N0} items from {folders:N0} folders into one folder?", "All of them go into " + dest, "Move", "Cancel") != 0) return null;
         Settings.Bump(Settings.RecentDestinations, dest, Settings.DestinationsMax); // for Copy to / Move to
         bool archive = PaneView.ArchiveOf(dest) != null || sources.Any(s => PaneView.ArchiveOf(s) is { Inner.Length: > 0 });
-        var job = Ferry.Submit(sources, dest, move, archive ? Archive.Transfer : null, archive ? (move ? "Move archive entries" : "Copy archive entries") : null, names, !archive && journal ? Path.Combine(JournalDir, $"{Guid.NewGuid():N}.txt") : null);
+        var released = move ? ReleasePreviews(sources) : null; // PREVIEW-42: a move waits for the previews to let go
+        var job = Ferry.Submit(sources, dest, move, archive ? Archive.Transfer : null, archive ? (move ? "Move archive entries" : "Copy archive entries") : null, names, !archive && journal ? Path.Combine(JournalDir, $"{Guid.NewGuid():N}.txt") : null, released);
+        if (released != null) _ = job.Completion.ContinueWith(_ => Dispatcher.BeginInvoke(() => EndPreviewHold(sources)), TaskScheduler.Default);
         return TrackSubmittedJob(job);
     }
 
@@ -1667,12 +1669,14 @@ public partial class MainWindow : Window
     {
         if (paths.Count == 0) return;
         var owner = new WindowInteropHelper(this).Handle;
+        var released = ReleasePreviews(paths); // PREVIEW-42: the delete waits for the previews to let go
         // The Windows delete/recycle dialog runs its own loop on the calling thread and doesn't return
         // until it's done, so it gets a thread of its own (STA, as the shell dialog needs); the window
         // stays responsive and refreshes when the delete finishes. The watcher shows progress meanwhile.
         var t = new Thread(() =>
         {
             string error = null;
+            released?.Wait();
             try
             {
                 if (permanent && Settings.DeleteSound) error = ShellDelete(owner, paths, FOF_NOCONFIRMATION);
@@ -1684,6 +1688,7 @@ public partial class MainWindow : Window
             catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException) { error = ex.Message; }
             Dispatcher.BeginInvoke(() =>
             {
+                if (released != null) EndPreviewHold(paths);
                 if (error != null) ShowFailure(error, paths, "Delete"); // TOOLS-02: a file in use offers What's using it?
                 Left.SpaceRemoved(paths); Right.SpaceRemoved(paths); // a space analysis drops what was deleted at once
                 Left.Refresh(); Right.Refresh();
@@ -1773,7 +1778,7 @@ public partial class MainWindow : Window
         if (active.Selected.Count > 1) RenameMany(); else active.BeginRename();
     }
 
-    void RenameCommitted(PaneView pane, Entry entry, string name)
+    async void RenameCommitted(PaneView pane, Entry entry, string name)
     {
         if (RemoteAddress.IsRemote(entry.Path)) { pane.RemoteRename(entry, name); return; }
         if (pane.ArchiveRoot is { } location)
@@ -1782,12 +1787,16 @@ public partial class MainWindow : Window
             return;
         }
         var renamed = Path.Combine(Path.GetDirectoryName(entry.Path), name);
-        if (Run(() =>
+        var released = ReleasePreviews(new[] { entry.Path }); // PREVIEW-42
+        if (released != null) await released;
+        bool done = Run(() =>
             {
                 try { RenamePath(entry.Path, name); }
                 catch (Exception ex) when (ex is IOException or UnauthorizedAccessException && CloudVolumes.IsTresor(entry.Path))
                 { throw new IOException(CloudVolumes.TresorOwnerOnly + "\n\n" + ex.Message, ex); } // TRES-06
-            })) Remember($"rename to {name}", new UndoStep("rename", renamed, entry.Name, Ferry.Stamp(renamed)));
+            });
+        if (released != null) EndPreviewHold(new[] { entry.Path });
+        if (done) Remember($"rename to {name}", new UndoStep("rename", renamed, entry.Name, Ferry.Stamp(renamed)));
         if (pane.InSearch) pane.Refresh();
         else pane.Navigate(pane.Dir, name, record: false);
     }

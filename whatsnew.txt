@@ -1,6 +1,16 @@
 # Every release's notes, newest first, shown by What's new (WhatsNewWindow.cs).
 # "## version | date | title", then the notes: "- " a point, a line in ** ** a heading, anything else a paragraph.
 
+## 1.1.122 | 2026-11-30 | Folder openings never do nothing; previews let go of files
+
+Pathweft 1.1.122: a folder opened from Explorer or another program always opens, and a file you are previewing can be moved, renamed or deleted (S89: CORE-41, PREVIEW-42).
+
+- A folder handed to the open Pathweft window waits at most 10 seconds for it. If the window doesn't take it, the folder opens in Windows' own explorer instead of nothing happening.
+- The window keeps listening for folders whatever a program does when it hands one over, and opens each in the main window.
+- handoff.log in the settings folder notes each folder the window receives and each hand-off that fails, and why, without the folders' names.
+- Moving, renaming or deleting an item that is being previewed closes its preview first and waits for the viewer to let go of the file, so it no longer fails with "being used by another process". Copying leaves the preview open.
+- Help and What's new describe it.
+
 ## 1.1.121 | 2026-11-30 | All Programs opens at once; a click outside closes the Start menu
 
 Pathweft 1.1.121: All Programs no longer waits for its list, and a click outside closes the Start menu (S88: SAB-13).
