@@ -189,7 +189,7 @@ var
   Existing: String;
 begin
   Result := not RegQueryStringValue(Root, MachineClassKey() + '\InprocServer32', '', Existing);
-  { CORE-42: 1.1.125 moved the registration from {app} to {app}\services\integration. }
+  { CORE-42: 1.1.125 moved the registration from the application folder to services\integration. }
   if not Result then
     Result := ((Pos(Uppercase(Directory + '\PathweftShell-'), Uppercase(Existing)) = 1) or
        (Pos(Uppercase(Directory + '\services\integration\PathweftShell-'), Uppercase(Existing)) = 1)) and
