@@ -32,7 +32,7 @@ internal sealed class StartMenuWindow : Window
     readonly Grid searchHost = new();
     readonly TextBlock notice = new() { TextWrapping = TextWrapping.Wrap, Margin = new Thickness(8, 4, 8, 0), Visibility = Visibility.Collapsed };
     /// SAB-09: the four match toggles over the search results, as Pathweft's search has them; kept between openings.
-    readonly StackPanel matchBar = new() { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right, Margin = new Thickness(0, 0, 2, 2), Visibility = Visibility.Collapsed };
+    readonly StackPanel matchBar = new() { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Left, Margin = new Thickness(-2, 0, 0, 2), Visibility = Visibility.Collapsed };
     static SearchMatchOptions match;
     readonly StackPanel home = new(), results = new(), inPlace = new(), places = new(), jump = new();
     readonly ScrollViewer left = new() { VerticalScrollBarVisibility = ScrollBarVisibility.Auto, HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled, Focusable = false };
@@ -121,6 +121,7 @@ internal sealed class StartMenuWindow : Window
         matchBar.Children.Add(MatchToggle(new TextBlock { Text = "Ab", TextDecorations = TextDecorations.Underline }, "Match whole word", SearchMatchOptions.WholeWord, 'W'));
         matchBar.Children.Add(MatchToggle("..\\", "Match path", SearchMatchOptions.Path, 'P'));
         matchBar.Children.Add(MatchToggle(new TextBlock { Text = ".*", FontWeight = FontWeights.Bold }, "Regular expression", SearchMatchOptions.Regex, 'R'));
+        // on the left: the user picture overhangs the top right of the results while they take both columns
         DockPanel.SetDock(matchBar, Dock.Top); leftArea.Children.Add(matchBar);
         leftArea.Children.Add(left);
         left.Content = home;
