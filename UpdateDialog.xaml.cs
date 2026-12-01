@@ -191,6 +191,7 @@ public partial class UpdateDialog : Window
     }
     void RestoreButtons()
     {
+        CheckState="available"; // offered again (UPDATE-05 checks may refresh it)
         UpdateButton.Visibility=Visibility.Visible;
         UpdateButton.IsEnabled=LaterButton.IsEnabled=true;
         LaterButton.Content="Later";

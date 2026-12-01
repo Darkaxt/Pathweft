@@ -1,6 +1,10 @@
 # Every release's notes, newest first, shown by What's new (WhatsNewWindow.cs).
 # "## version | date | title", then the notes: "- " a point, a line in ** ** a heading, anything else a paragraph.
 
+## 1.1.128 | 2026-12-01 | Update checks find the newest version
+- **The update window no longer sticks to the version it first found.** Pathweft keeps checking every hour while it is open, Check for updates asks GitHub again, and a version published meanwhile replaces the one offered.
+- Clicking the update button's dot still shows its version at once, then checks again and switches to a newer one if there is.
+
 ## 1.1.127 | 2026-12-01 | The quick search is now the Start menu's search
 - **Ctrl+Alt+Space opens the Start menu's search.** The separate quick search popup and the taskbar search box are gone; the shortcut now opens Pathweft's Start menu with the search box ready (Pathweft's Start menu must be on in Settings → Windows integration → Keyboard).
 - **What the popup had, the menu's search now has:** the Aa, Ab, ..\ and .* switches above the results (Alt+C, Alt+W, Alt+P, Alt+R), each file's size and date and each folder's date, a More row under each group that adds its next 20, and Space on a file or folder to see it in Pathweft's preview.

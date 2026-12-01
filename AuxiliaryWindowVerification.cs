@@ -276,9 +276,33 @@ public partial class MainWindow
             check(updateDialog==null&&UpdateDot.Visibility==Visibility.Visible&&System.Windows.Automation.AutomationProperties.GetName(UpdateButton).Contains("999.15.0")&&(UpdateButton.ToolTip as string??"").Contains("999.15.0"),
                 "UPDATE-03: an automatic check that finds a newer release only shows a dot on the update button, with its version in the tooltip and accessible name");
             await S1Verification.Snapshot(this,root,"update-dot");
-            UpdateButton.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
-            check(updateDialog is{CheckState:"available"}&&updateDialog.OfferedRelease.Version==new Version(999,15,0)&&updateCheck==null,"UPDATE-03: clicking the button with the dot opens that release at once, without another check");
-            updateDialog.Close();
+        }
+        // UPDATE-05: the click opens the dot's release at once and asks again quietly; a newer release replaces the offer
+        await using(var feed=new UpdateFeed14())
+        {
+            Updater.Feed=feed.Url;
+            UpdateButton.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));var work=updateCheck;var surface=updateDialog;
+            check(surface is{CheckState:"available"}&&surface.OfferedRelease.Version==new Version(999,15,0)&&work!=null,"UPDATE-03/05: clicking the button with the dot opens that release at once, and a quiet check starts behind it");
+            await feed.RequestSeen.Task;feed.Respond(200,new Version(999,16,0));await work;await feed.Completion;await Settle();
+            check(ReferenceEquals(surface,updateDialog)&&surface.CheckState=="available"&&surface.OfferedRelease.Version==new Version(999,16,0)&&(UpdateButton.ToolTip as string??"").Contains("999.16.0"),
+                "UPDATE-05: a release published since the dot appeared replaces the offer in the open window and the dot");
+        }
+        await using(var feed=new UpdateFeed14())
+        {
+            Updater.Feed=feed.Url;var surface=updateDialog;
+            var work=CheckForUpdate(true);
+            check(work!=null&&!work.IsCompleted&&ReferenceEquals(surface,updateDialog)&&surface.CheckState=="available","UPDATE-05: a manual check while the window offers a release asks GitHub again and keeps the offer shown");
+            await feed.RequestSeen.Task;feed.Respond(200,new Version(999,17,0));await work;await feed.Completion;await Settle();
+            check(ReferenceEquals(surface,updateDialog)&&surface.OfferedRelease.Version==new Version(999,17,0),"UPDATE-05: the manual check's newer release replaces the offer");
+        }
+        await using(var feed=new UpdateFeed14())
+        {
+            Updater.Feed=feed.Url;var surface=updateDialog;
+            var work=CheckForUpdate(false);
+            check(work!=null&&!work.IsCompleted,"UPDATE-05: the hourly check still runs while the window offers a release");
+            await feed.RequestSeen.Task;feed.Respond(200,new Version(999,17,0));await work;await feed.Completion;await Settle();
+            check(ReferenceEquals(surface,updateDialog)&&surface.OfferedRelease.Version==new Version(999,17,0)&&surface.CheckState=="available","UPDATE-05: the same release leaves the offer as it is");
+            surface.Close();await Settle();
         }
         await using(var feed=new UpdateFeed14())
         {

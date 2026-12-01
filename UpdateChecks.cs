@@ -26,9 +26,11 @@ public partial class MainWindow
         if(updateDialog?.OfferedRelease!=null)
         {
             if(manual)Bring(updateDialog);
-            return Task.FromResult<string>(null);
+            // UPDATE-05: a window still offering its release is checked again, and a newer release replaces the
+            // offer; one choosing, downloading or installing its package is left alone
+            if(updateDialog.CheckState!="available")return Task.FromResult<string>(null);
         }
-        if(manual)
+        else if(manual)
         {
             manualUpdateRequested=true;
             EnsureUpdateDialog().ShowChecking();
@@ -65,6 +67,8 @@ public partial class MainWindow
                 if(release!=null)
                 {
                     if(manualUpdateRequested&&updateDialog!=null)updateDialog.ShowRelease(release,continueFull:fullUpdateRequested);
+                    // UPDATE-05: an open window offering an older release now offers this one
+                    else if(updateDialog is {CheckState:"available",OfferedRelease:{} offered}&&offered.Version<release.Version)updateDialog.ShowRelease(release);
                 }
                 else if(manualUpdateRequested)
                 {

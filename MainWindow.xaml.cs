@@ -507,7 +507,8 @@ public partial class MainWindow : Window
     async void CheckUpdates_Click(object s, RoutedEventArgs e)
     {
         // UPDATE-03: the release behind the dot opens at once; otherwise this is a normal manual check
-        if (availableUpdate is { } found && updateDialog == null) { EnsureUpdateDialog().ShowRelease(found); return; }
+        // UPDATE-05: and asks again quietly, so a release published since the dot appeared replaces it in the window
+        if (availableUpdate is { } found && updateDialog == null) { EnsureUpdateDialog().ShowRelease(found); _ = CheckForUpdate(manual: false); return; }
         UpdateButton.IsEnabled = false;
         try{await CheckForUpdate(manual:true);}
         finally{UpdateButton.IsEnabled=true;}
