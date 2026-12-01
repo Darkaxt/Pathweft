@@ -79,7 +79,8 @@ foreach($arch in @('x64','x86')){
         [void][IO.Directory]::CreateDirectory($module)
         Copy-Item (Join-Path $output 'PathweftShell.dll') -Destination (Join-Path $module 'PathweftShell.dll')
         Copy-Item (Join-Path $destination 'x64\pathweft-integration.exe') -Destination (Join-Path $module 'pathweft-integration.exe')
-        $appData=Join-Path $output 'appdata';[void][IO.Directory]::CreateDirectory($appData)
+        # The settings folder exists once Pathweft has run; the native writers only append to it.
+        $appData=Join-Path $output 'appdata';[void][IO.Directory]::CreateDirectory((Join-Path $appData 'Pathweft'))
         $userAppData=$env:APPDATA;$env:APPDATA=$appData
         try{$probe=Start-Process -FilePath (Join-Path $output 'ShellRouterProbe.exe') -ArgumentList @(('"'+(Join-Path $module 'PathweftShell.dll')+'"'),('"'+$fixture+'"'),('"'+$output+'"')) -WindowStyle Hidden -PassThru -RedirectStandardOutput (Join-Path $output 'probe.stdout.txt') -RedirectStandardError (Join-Path $output 'probe.stderr.txt')}
         finally{$env:APPDATA=$userAppData}
