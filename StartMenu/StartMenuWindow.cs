@@ -981,14 +981,18 @@ internal sealed class StartMenuWindow : Window
     internal void Toggle(StartMenuHost.Trigger trigger, StartMenuHost.Orb orb)
     {
         if (IsVisible && fade >= 0) { Dismiss(trigger != StartMenuHost.Trigger.Orb); return; }
-        if (fade < 0) EndFade(); // opened again while it fades out: closed at once, then opened
+        // opened again while it fades out: the fade turns round from the alpha it reached (the window stays layered and
+        // shown; fade stays non-zero until StartFade so WPF keeps the layered style)
+        double from = 0;
+        if (fade < 0 && Animated()) { from = FadeAlpha(); CompositionTarget.Rendering -= FadeFrame; }
+        else if (fade < 0) EndFade();
         openedBy = trigger; openedAt = orb;
         previous = GetForegroundWindow();
         search.Text = "";
         Notice(null); ShowHome();
         Place(orb);
         Rest(); // before Show: showing reports the row under the pointer as entered
-        if (Animated()) StartFade(1, 0);
+        if (Animated()) StartFade(1, from);
         Show();
         PlacePicture();
         BringToFront(handle);
@@ -1042,7 +1046,7 @@ internal sealed class StartMenuWindow : Window
     void StartFade(int direction, double from)
     {
         fade = direction; fadeFrom = from;
-        SetWindowLong(handle, -20, GetWindowLong(handle, -20) | 0x80000 | (direction < 0 ? 0x20 : 0)); // layered; transparent to clicks when closing
+        SetWindowLong(handle, -20, (GetWindowLong(handle, -20) & ~0x20) | 0x80000 | (direction < 0 ? 0x20 : 0)); // layered; transparent to clicks when closing
         Alpha(from);
         InvalidateRect(handle, IntPtr.Zero, true); // WPF draws into the layered surface
         fadeClock.Restart();
