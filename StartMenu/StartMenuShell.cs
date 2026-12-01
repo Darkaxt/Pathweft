@@ -152,8 +152,42 @@ internal static class StartMenuShell
                 finally { DestroyIcon(icons[0]); }
             source = file;
         }
-        return Thumbnails.Get(source, pixels, iconOnly: true);
+        return Thumbnails.Get(source, pixels, iconOnly: true) ?? StandIn(e, pixels);
     });
+
+    /// An item the Shell makes no icon for (a folder on a share that is off, a drive without a disc, a file gone): the
+    /// stock icon Explorer's own jump list shows for it, a drive's by its type, a folder's, or its file type's.
+    static BitmapSource StandIn(Entry e, int pixels)
+    {
+        string target = e.Target;
+        if (string.IsNullOrEmpty(target) || target.StartsWith("::") || target.Contains("://")) return null;
+        string file = null; int index = 0;
+        bool drive = target.Length <= 3 && target.Length >= 2 && target[1] == ':';
+        if (!drive && e.Kind != EntryKind.Folder && Path.HasExtension(target))
+        {
+            var info = new SHFILEINFO();
+            if (SHGetFileInfo("x" + Path.GetExtension(target), 0x80, ref info, (uint)Marshal.SizeOf<SHFILEINFO>(), 0x1000 | 0x10) != IntPtr.Zero && info.szDisplayName.Length > 0) // ICONLOCATION | USEFILEATTRIBUTES
+                (file, index) = (Environment.ExpandEnvironmentVariables(info.szDisplayName), info.iIcon);
+        }
+        if (file == null)
+        {
+            // SIID_DRIVEREMOVE 7, DRIVEFIXED 8, DRIVENET 9, DRIVECD 11, FOLDER 3, DOCNOASSOC 0
+            uint siid = drive ? GetDriveType(target[..2] + "\\") switch { 2 => 7u, 4 => 9u, 5 => 11u, _ => 8u }
+                : e.Kind == EntryKind.Folder || !Path.HasExtension(target) ? 3u : 0u;
+            var stock = new SHSTOCKICONINFO { cbSize = (uint)Marshal.SizeOf<SHSTOCKICONINFO>() };
+            if (SHGetStockIconInfo(siid, 0, ref stock) != 0) return null; // SHGSI_ICONLOCATION
+            (file, index) = (stock.szPath, stock.iIcon);
+        }
+        var icons = new IntPtr[1];
+        if (PrivateExtractIcons(file, index, pixels, pixels, icons, null, 1, 0) != 1 || icons[0] == IntPtr.Zero) return null;
+        try
+        {
+            var image = Imaging.CreateBitmapSourceFromHIcon(icons[0], System.Windows.Int32Rect.Empty, BitmapSizeOptions.FromEmptyOptions());
+            image.Freeze();
+            return image;
+        }
+        finally { DestroyIcon(icons[0]); }
+    }
 
     // ---- Shell items ----
 
@@ -334,6 +368,7 @@ internal static class StartMenuShell
     internal static bool HasJumpList(string appId, string owner, int max, bool track)
     {
         if (appId == null) return false;
+        if (QuickAccess(appId, owner).Count > 0) return true;
         string hash = AppIdHash(appId);
         var auto = new FileInfo(Path.Combine(Recent, "AutomaticDestinations", hash + ".automaticDestinations-ms"));
         var custom = new FileInfo(Path.Combine(Recent, "CustomDestinations", hash + ".customDestinations-ms"));
@@ -373,6 +408,8 @@ internal static class StartMenuShell
         if (appId == null) return result;
         string hash = AppIdHash(appId);
         var (pinned, recent) = Automatic(Path.Combine(Recent, "AutomaticDestinations", hash + ".automaticDestinations-ms"), owner);
+        var quick = QuickAccess(appId, owner);
+        if (quick.Count > 0) pinned = quick.Concat(pinned.Where(p => !quick.Any(q => SameTarget(q, p)))).ToList();
         var custom = Custom(Path.Combine(Recent, "CustomDestinations", hash + ".customDestinations-ms"), owner);
         if (!track) { max = 0; recent.Clear(); }
         if (pinned.Count > 0) result.Add(new("Pinned", pinned));
@@ -397,6 +434,25 @@ internal static class StartMenuShell
         int tasks = result.FindIndex(c => c.Name == "Tasks");
         if (tasks >= 0 && tasks != result.Count - 1) { var t = result[tasks]; result.RemoveAt(tasks); result.Add(t); }
         return result;
+    }
+
+    /// SAB-17 (owner 2026-12-01: "Also, the quick access items are not showing", beside File Explorer's jump list with
+    /// its Quick access as Pinned): in Pathweft's Start menu, Pathweft's own jump list shows the Quick access list the
+    /// sidebar shows as its Pinned items, first, as File Explorer's shows its Quick access. The taskbar's native jump list
+    /// stays the Shell's (JUMP-01). Nothing on disk is touched for a folder on a share.
+    static List<Entry> QuickAccess(string appId, string owner)
+    {
+        if (!string.Equals(appId, ShellIdentity.Current, StringComparison.OrdinalIgnoreCase)) return [];
+        try
+        {
+            var file = Path.Combine(Settings.Dir, "quickaccess.txt");
+            if (!File.Exists(file)) return [];
+            var lists = MainWindow.ParseQuickLists(File.ReadAllLines(file));
+            return lists[Math.Clamp(Settings.QuickList, 0, lists.Count - 1)].Folders
+                .Select(f => new Entry(Path.GetFileName(f.TrimEnd('\\')) is { Length: > 0 } name ? name : f, EntryKind.Folder, f) { Owner = owner, Tip = f })
+                .ToList();
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { return []; }
     }
 
     static bool SameTarget(Entry a, Entry b) => a.Target != null && string.Equals(a.Target, b.Target, StringComparison.OrdinalIgnoreCase) && a.Arguments == b.Arguments;
@@ -630,6 +686,13 @@ internal static class StartMenuShell
     [DllImport("ole32.dll")] static extern int CreateILockBytesOnHGlobal(IntPtr global, bool deleteOnRelease, out ILockBytes bytes);
     [DllImport("ole32.dll")] static extern int StgOpenStorageOnILockBytes(ILockBytes bytes, IStorage priority, uint mode, IntPtr exclude, uint reserved, out IStorage storage);
     [DllImport("ole32.dll")] static extern int PropVariantClear(ref PROPVARIANT value);
+    [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
+    struct SHSTOCKICONINFO { public uint cbSize; public IntPtr hIcon; public int iSysImageIndex; public int iIcon; [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 260)] public string szPath; }
+    [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
+    struct SHFILEINFO { public IntPtr hIcon; public int iIcon; public uint dwAttributes; [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 260)] public string szDisplayName; [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 80)] public string szTypeName; }
+    [DllImport("shell32.dll", CharSet = CharSet.Unicode)] static extern int SHGetStockIconInfo(uint siid, uint flags, ref SHSTOCKICONINFO info);
+    [DllImport("shell32.dll", CharSet = CharSet.Unicode)] static extern IntPtr SHGetFileInfo(string path, uint attributes, ref SHFILEINFO info, uint size, uint flags);
+    [DllImport("kernel32.dll", CharSet = CharSet.Unicode)] static extern uint GetDriveType(string root);
     [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern uint PrivateExtractIcons(string file, int index, int cx, int cy, IntPtr[] icons, int[] ids, uint count, uint flags);
     [DllImport("user32.dll")] static extern bool DestroyIcon(IntPtr icon);
     [DllImport("user32.dll")] static extern bool AllowSetForegroundWindow(int pid);

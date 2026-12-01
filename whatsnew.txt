@@ -1,6 +1,13 @@
 # Every release's notes, newest first, shown by What's new (WhatsNewWindow.cs).
 # "## version | date | title", then the notes: "- " a point, a line in ** ** a heading, anything else a paragraph.
 
+## 1.1.129 | 2026-12-01 | Start menu jump lists, Quick access, Back and Forward
+- **Pathweft's jump list in the Start menu shows your Quick access folders** as Pinned, first, as File Explorer's shows its Quick access.
+- **A long jump list no longer makes the menu taller.** As in Windows 7 it shows what fits, keeping its pinned items and tasks, so switching back to the right column no longer leaves a stretched All Programs behind.
+- Opening another program's jump list never leaves the previous program's list showing, and folders on a share that is off, empty drives and missing files show Explorer's folder, drive or file-type icon instead of none.
+- The first opening after turning the Start menu on waits for the programs and their icons instead of showing an empty menu, and every opening has the icons before it shows the rows.
+- **Back and Forward are dimmed while there is nowhere to go.**
+
 ## 1.1.128 | 2026-12-01 | Update checks find the newest version
 - **The update window no longer sticks to the version it first found.** Pathweft keeps checking every hour while it is open, Check for updates asks GitHub again, and a version published meanwhile replaces the one offered.
 - Clicking the update button's dot still shows its version at once, then checks again and switches to a newer one if there is.

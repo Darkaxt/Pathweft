@@ -643,9 +643,14 @@ internal sealed class StartMenuWindow : Window
                 var jumps = p.Concat(r).Where(e => StartMenuShell.HasJumpList(e.Owner, e.Target, o.JumpListItems, o.TrackDocuments)).ToHashSet();
                 return (p, r, StartMenuItems.RightColumn(o), jumps, StartMenuItems.UserPicture());
             });
+            // SAB-16: the rows' icons are read before the rows are made (at once when already read), ahead of All Programs
+            // on the Shell thread, so no opening shows the programs without their icons
+            foreach (var e in p.Concat(r)) await CachedIcon(e, Pixels(o.ProgramIcon));
+            foreach (var e in c.Where(x => !ReferenceEquals(x, StartMenuItems.Separator) && !(o.RightPaneGlyphs && x.Glyph != null))) await CachedIcon(e, Pixels(16));
             pinned = p; recent = r; column = c; withJumpList = jumps;
             BuildHome(); BuildPlaces(user);
             Refit();
+            listed.TrySetResult();
             // All Programs is highlighted while it holds a new program, as Windows 7's menu does
             var all = await Programs();
             if (StartMenuItems.Flatten(all).Any(x => x.New)) allPrograms.Background = skin.NewFill; else allPrograms.ClearValue(BackgroundProperty);
@@ -655,6 +660,7 @@ internal sealed class StartMenuWindow : Window
         catch (Exception ex) when (ex is COMException or IOException or UnauthorizedAccessException or InvalidOperationException)
         {
             Notice("The menu could not be read: " + ex.Message);
+            listed.TrySetResult();
         }
     }
 
@@ -845,6 +851,8 @@ internal sealed class StartMenuWindow : Window
         // the warm-up's list shows at once; read again, it replaces that one only if it changed
         jumpCache.TryGetValue(e, out var shown);
         if (shown != null) ShowJumpList(shown, focus);
+        // SAB-16: the list shown is always this program's; another program's is not left showing while this one is read
+        else if (right.Content == jump) jump.Children.Clear();
         List<StartMenuShell.JumpCategory> categories;
         try { categories = await ShellWorker.Run(() => StartMenuShell.JumpList(e.Owner, e.Target, o.JumpListItems, o.TrackDocuments)); }
         catch (Exception ex) when (ex is COMException or IOException or UnauthorizedAccessException or InvalidOperationException) { categories = shown ?? new List<StartMenuShell.JumpCategory>(); }
@@ -861,6 +869,7 @@ internal sealed class StartMenuWindow : Window
     void ShowJumpList(List<StartMenuShell.JumpCategory> categories, bool focus)
     {
         jump.Children.Clear();
+        categories = FitJumpList(categories);
         foreach (var c in categories)
         {
             jump.Children.Add(Header(c.Name, rightColumn: true));
@@ -872,6 +881,26 @@ internal sealed class StartMenuWindow : Window
         if (pictureFor == null) RestorePicture();
         // from the keyboard (Right), into the list once it is there
         if (focus) Dispatcher.BeginInvoke(() => FirstRow(jump)?.Focus(), DispatcherPriority.Loaded);
+    }
+
+    /// SAB-16 (owner 2026-12-01: "When I click in the explorer jump list, everything gets glitched"): as Windows 7's,
+    /// a jump list takes the right column's height and never makes the menu taller: what does not fit is left out from
+    /// the end, Frequent and Recent before the pinned items and Tasks.
+    List<StartMenuShell.JumpCategory> FitJumpList(List<StartMenuShell.JumpCategory> categories)
+    {
+        double room = (double.IsNaN(Height) ? skin.MinHeight : Height) - skin.BottomVisible - right.Margin.Top - right.Margin.Bottom;
+        var heading = Header("Frequent", rightColumn: true);
+        heading.Measure(new Size(double.PositiveInfinity, double.PositiveInfinity));
+        var fitted = categories.Select(c => (c.Name, Items: c.Items.ToList())).ToList();
+        double Need() => fitted.Where(c => c.Items.Count > 0).Sum(c => heading.DesiredSize.Height + 22 * c.Items.Count);
+        while (Need() > room)
+        {
+            var with = fitted.Where(c => c.Items.Count > 0).ToList();
+            if (with.Count == 0) break;
+            var from = with.LastOrDefault(c => c.Name is not ("Pinned" or "Tasks")).Items ?? with.LastOrDefault(c => c.Name != "Tasks").Items ?? with[^1].Items;
+            from.RemoveAt(from.Count - 1);
+        }
+        return fitted.Where(c => c.Items.Count > 0).Select(c => new StartMenuShell.JumpCategory(c.Name, c.Items)).ToList();
     }
 
     void HideJump()
@@ -1106,6 +1135,15 @@ internal sealed class StartMenuWindow : Window
         // Ctrl+Alt+Space on the open menu goes to its search box rather than closing it (SAB-09)
         if (IsVisible && fade >= 0 && trigger == StartMenuHost.Trigger.Search) { BringToFront(handle); search.Focus(); Keyboard.Focus(search); search.SelectAll(); return; }
         if (IsVisible && fade >= 0) { Dismiss(trigger != StartMenuHost.Trigger.Orb); return; }
+        // SAB-16 (owner 2026-12-01: "for a second everything loaded empty"): the first opening after the helper starts
+        // waits for the lists and their icons rather than showing an empty menu; pressed again meanwhile, it stays closed
+        if (!listed.Task.IsCompleted)
+        {
+            bool first = waiting == null;
+            waiting = first ? (trigger, orb) : null;
+            if (first) OpenWhenListed();
+            return;
+        }
         // opened again while it fades out: the fade turns round from the alpha it reached (the window stays layered and
         // shown; fade stays non-zero until StartFade so WPF keeps the layered style)
         double from = 0;
@@ -1125,6 +1163,14 @@ internal sealed class StartMenuWindow : Window
         Keyboard.Focus(search);
         StartMenuHost.WriteState();
         _ = Refresh();
+    }
+
+    readonly TaskCompletionSource listed = new(TaskCreationOptions.RunContinuationsAsynchronously);
+    (StartMenuHost.Trigger Trigger, StartMenuHost.Orb Orb)? waiting;
+    async void OpenWhenListed()
+    {
+        await listed.Task;
+        if (waiting is { } w) { waiting = null; Toggle(w.Trigger, w.Orb); }
     }
 
     /// SAB-13 (owner 2026-11-30: "it doesn't know when to autodismiss it, clicking outside still leaves it focused"): a

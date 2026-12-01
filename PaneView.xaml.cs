@@ -886,6 +886,9 @@ public partial class PaneView : UserControl
         if (!Dir.Equals(path, StringComparison.OrdinalIgnoreCase) || searchQuery != null) StopFolderWatch();
         if (record && tabs[tab] != "" && !tabs[tab].Equals(path, StringComparison.OrdinalIgnoreCase)) { back.Push(tabs[tab]); fwd.Clear(); }
         tabs[tab] = path;
+        // BROWSE-15 (owner 2026-12-01: "the forward button shouldn't be enabled when there is nothing to forward to"):
+        // Back and Forward are enabled only while there is a folder to go back or forward to, as in Explorer
+        BackButton.IsEnabled = back.Count > 0; ForwardButton.IsEnabled = fwd.Count > 0;
         ArchiveRoot = null; // NavigateArchive sets it again right after
         StopHashes(); // the folder's hashes and cells belong to the folder being left
         ReadOnlyWatermark.Visibility = Visibility.Collapsed;
