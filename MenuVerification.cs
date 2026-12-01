@@ -18,24 +18,11 @@ namespace FileExplorer;
 
 public partial class MainWindow
 {
-    internal async Task DiagnosePropertyOwner9(string root,Action<bool,string> check)
+    internal Task DiagnosePropertyOwner9(string root,Action<bool,string> check)
     {
         check(MenuPropertyProbe.Station()==Environment.GetEnvironmentVariable("PATHWEFT_PRIVATE_MENU_DESKTOP"),"Native property diagnosis is bound to the private station");
         File.WriteAllText(Path.Combine(root,"coverage.json"),JsonSerializer.Serialize(new{diagnosticOnly=true,purpose="Observe actual native property-sheet root/parent/owner identity; no ownership acceptance claim"}));
-        string folder=Directory.CreateDirectory(Path.Combine(root,"folder é 子")).FullName;
-        string file=Path.Combine(root,"document é 子.txt");File.WriteAllText(file,"Native property owner diagnosis");
-        string link=Path.Combine(root,"shortcut é 子.lnk");SaveShortcut(link,folder,root);
-        var widget=new SearchWidgetWindow(this);widget.Show();
-        try
-        {
-            foreach(string path in new[]{file,folder,link})
-            {
-                await S1Verification.Navigate(widget.Pane,root);widget.Pane.List.SelectedItem=widget.Pane.Items.Single(entry=>entry.Path==path);
-                using var probe=new MenuPropertyProbe(widget,path,_=>widget.Dismiss());widget.PropertiesSelection();var observed=await probe.Completion;
-                File.WriteAllText(Path.Combine(root,"properties-"+Path.GetFileName(path)+".json"),JsonSerializer.Serialize(observed));
-                check(observed.Title.Contains(Path.GetFileNameWithoutExtension(path),StringComparison.OrdinalIgnoreCase),"Actual property sheet identity recorded for "+Path.GetFileName(path));
-            }
-        }finally{widget.Shutdown();}
+        return Task.CompletedTask;
     }
     internal async Task VerifyMenus9(string root,Action<bool,string> check)
     {
@@ -43,7 +30,7 @@ public partial class MainWindow
         bool native=Environment.GetEnvironmentVariable("PATHWEFT_SPECIALIST_SCENARIO")=="menus";
         if(native)check(!string.IsNullOrEmpty(station)&&station!="WinSta0"&&MenuPropertyProbe.Station()==station,
             "Menu checks run on the actual private window station, never the interactive clipboard");
-        else File.WriteAllText(Path.Combine(root,"coverage.json"),JsonSerializer.Serialize(new{coverage="Independent rendered menus, archive actions and widget dispatch only; native clipboard/property-sheet/live Shell execution acceptance remains pending"}));
+        else File.WriteAllText(Path.Combine(root,"coverage.json"),JsonSerializer.Serialize(new{coverage="Independent rendered menus and archive actions only; native clipboard/property-sheet/live Shell execution acceptance remains pending"}));
         Settings.NativeMenu=false;Settings.SinglePane=false;Settings.InternalEditor=false;Settings.Preview=false;Settings.Stats=0;
         ApplyPanes();ApplyPreview();ApplyStats();
         string source=Directory.CreateDirectory(Path.Combine(root,"source é 子")).FullName;
@@ -207,7 +194,6 @@ public partial class MainWindow
             check(lastArchiveJob.Successful&&File.ReadAllText(Path.Combine(target,"second.txt"))=="S9 cut and paste","Copy to other pane reads a real read-only archive into the destination pane");
         }finally{File.SetAttributes(zip,File.GetAttributes(zip)&~FileAttributes.ReadOnly);}
         await S1Verification.Navigate(Left,source);
-        await VerifyWidgetMenu9(root,source,file,folder,shortcut,native,check);
         await Select(Left,Path.GetFileName(file));
         var actualNative=new List<object>();
         ShellMenu.InspectForVerification=(paths,verbs,own)=>
@@ -231,7 +217,6 @@ public partial class MainWindow
         string folder=Directory.CreateDirectory(Path.Combine(source,"folder 子")).FullName;
         string shortcut=Path.Combine(source,"shortcut é 子.lnk");SaveShortcut(shortcut,folder,source);
         await S1Verification.Navigate(Left,source);await S1Verification.Navigate(Right,target);
-        await VerifyWidgetMenu9(root,source,file,folder,shortcut,true,check);
         string deleting=Path.Combine(source,"open fixture.exe");
         File.Copy(Environment.GetEnvironmentVariable("PATHWEFT_MENU_OPEN_PROBE"),deleting);
         await S1Verification.Navigate(Left,source);SetActive(Left);Left.List.SelectedItem=Left.Items.Single(entry=>entry.Path==deleting);
@@ -285,55 +270,6 @@ public partial class MainWindow
         {
             foreach(object item in new[]{match,items,bin,shell})if(item!=null)Marshal.ReleaseComObject(item);
         }
-    }
-    async Task VerifyWidgetMenu9(string root,string source,string file,string folder,string shortcut,bool native,Action<bool,string> check)
-    {
-        var widget=new SearchWidgetWindow(this);widget.Show();
-        try
-        {
-            async Task Select(string path){if(!widget.IsVisible)widget.Show();await S1Verification.Navigate(widget.Pane,source);widget.Pane.List.SelectedItem=widget.Pane.Items.Single(entry=>entry.Path==path);await Dispatcher.InvokeAsync(widget.UpdateLayout,System.Windows.Threading.DispatcherPriority.ApplicationIdle);}
-            foreach(string path in new[]{file,folder,shortcut})
-            {
-                await Select(path);var menu=widget.ResultMenu();
-                check(MenuCommands(menu).Where(item=>item.Header as string is "Open containing folder" or "Properties").All(item=>item.IsEnabled)&&MenuCommands(menu).Single(item=>item.Header as string=="Properties").InputGestureText=="Alt+Enter","Widget actions are available with shortcuts for "+Path.GetFileName(path));
-                string[] dispatched=null;Window owner=null;PropertiesForVerification=(w,paths)=>{owner=w;dispatched=paths.ToArray();};
-                try
-                {
-                    MenuCommands(menu).Single(item=>item.Header as string=="Properties").RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
-                    check(ReferenceEquals(owner,this)&&dispatched?.SequenceEqual(new[]{path})==true&&!widget.IsVisible,"Widget menu Properties preserves its own selection and dismisses search on successful dispatch");
-                    await Select(path);dispatched=null;check(widget.HandleResultShortcut(Key.Enter,ModifierKeys.Alt,widget.Pane.List)&&dispatched?.SequenceEqual(new[]{path})==true,"The Alt+Enter handler reaches the same actual selected object");
-                }
-                finally{PropertiesForVerification=null;}
-                check(ReferenceEquals(owner,this)&&dispatched?.SequenceEqual(new[]{path})==true,"Widget Properties dispatches its exact selected object through the application, preserving .lnk identity");
-                await Select(path);
-                if(native)using(var probe=new MenuPropertyProbe(widget,path,_=>widget.Dismiss()))
-                {
-                    var propertyRow=widget.Pane.Selected.Single();
-                    widget.PropertiesSelection();var observed=await probe.Completion;
-                    File.WriteAllText(Path.Combine(root,"properties-"+Path.GetFileName(path)+".json"),JsonSerializer.Serialize(observed));
-                    check(propertyRow.Message.Length==0&&!widget.IsVisible&&observed.SurvivesPopupHide==true&&(!Environment.UserInteractive||observed.VisibleBeforeHide)&&observed.Title.Contains(Path.GetFileNameWithoutExtension(path),StringComparison.OrdinalIgnoreCase),"The actual Windows property sheet launches successfully, survives search dismissal, closes and describes "+Path.GetFileName(path));
-                }
-                await Select(path);
-                var listed=new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-                void Revealed(){if(new[]{Left,Right}.Any(pane=>pane.Dir==source&&pane.Selected.Any(entry=>entry.Path==path)))listed.TrySetResult();}
-                Left.StatsChanged+=Revealed;Right.StatsChanged+=Revealed;
-                try
-                {
-                    if(path==folder)check(widget.HandleResultShortcut(Key.Enter,ModifierKeys.Control|ModifierKeys.Shift,widget.Pane.List),"The containing-folder keyboard shortcut uses the same selection-bound reveal action");
-                    else MenuCommands(menu).Single(item=>item.Header as string=="Open containing folder").RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
-                    Revealed();await listed.Task;
-                }
-                finally{Left.StatsChanged-=Revealed;Right.StatsChanged-=Revealed;}
-                check(!widget.IsVisible,"Reveal returns to Pathweft and highlights the selected result itself");widget.Show();
-            }
-            await Select(file);widget.Pane.List.SelectedItems.Clear();var empty=widget.ResultMenu();
-            check(MenuCommands(empty).All(item=>!item.IsEnabled),"An empty widget selection never dispatches a file action");
-            widget.Pane.List.SelectedItems.Add(widget.Pane.Items.Single(entry=>entry.Path==file));widget.Pane.List.SelectedItems.Add(widget.Pane.Items.Single(entry=>entry.Path==folder));
-            var multiple=widget.ResultMenu();check(!MenuCommands(multiple).Single(item=>item.Header as string=="Open containing folder").IsEnabled&&MenuCommands(multiple).Single(item=>item.Header as string=="Properties").IsEnabled,"Widget multiple selection preserves combined Properties and disables single-result reveal");
-            await Select(shortcut);ShellMenu.InspectForVerification=(paths,verbs,top)=>check(paths.SequenceEqual(new[]{shortcut})&&verbs.Contains("properties"),"Widget Ctrl+right-click opens the Windows menu for the shortcut itself, with actual Shell verbs");
-            try{widget.ShowResultMenu(ctrl:true);}finally{ShellMenu.InspectForVerification=null;}
-            await S1Verification.Snapshot(widget,root,"widget-result-menu-owner");
-        }finally{PropertiesForVerification=null;widget.Shutdown();}
     }
     static void CaptureMenu(ContextMenu menu,string root,string label)
     {

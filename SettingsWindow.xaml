@@ -264,13 +264,7 @@
         <Border x:Name="IntegrationCard" Style="{StaticResource Card}">
           <StackPanel>
             <TextBlock Text="Windows integration" Style="{StaticResource H}"/>
-            <TextBlock Text="Taskbar search" FontWeight="SemiBold" Margin="0,0,0,6"/>
-            <CheckBox x:Name="TaskbarSearchBox" Content="Enable Pathweft taskbar search" Click="TaskbarSearch_Click"/>
-            <CheckBox x:Name="TaskbarEmbedBox" Content="Show the search box when the taskbar has room" Style="{StaticResource ChildToggle}" Click="TaskbarSearch_Click"/>
-            <TextBlock x:Name="TaskbarSearchStatus" Style="{StaticResource Hint}" TextWrapping="Wrap"/>
-            <Button Content="Open search" Style="{StaticResource Tab}" HorizontalAlignment="Left" Click="OpenTaskbarSearch_Click"/>
-            <TextBlock Style="{StaticResource Hint}" Text="Ctrl+Alt+Space opens search while Pathweft is running."/>
-            <TextBlock Text="Folders" FontWeight="SemiBold" Margin="0,8,0,6"/>
+            <TextBlock Text="Folders" FontWeight="SemiBold" Margin="0,0,0,6"/>
             <CheckBox x:Name="DefaultBox" Content="Open filesystem folders and drives in Pathweft" Click="Default_Click"/>
             <TextBlock Style="{StaticResource Hint}">
               Opens supported folder links in Pathweft. Navigation inside Explorer stays there. Switching off restores your previous handler.
@@ -307,7 +301,7 @@
             <CheckBox x:Name="WinEBox" Content="Win+E opens Pathweft" Click="WinE_Click"/>
             <TextBlock Style="{StaticResource Hint}" Text="Works independently of folder integration. Turning it off returns Win+E to Explorer."/>
             <TextBlock x:Name="WinEStatus" Style="{StaticResource Hint}"/>
-            <CheckBox x:Name="StartMenuBox" Content="Win, Ctrl+Esc and the Start button open Pathweft's Start menu" Margin="0,8,0,0" Click="StartMenu_Click"/>
+            <CheckBox x:Name="StartMenuBox" Content="Win, Ctrl+Esc and the Start button open Pathweft's Start menu; Ctrl+Alt+Space opens its search" Margin="0,8,0,0" Click="StartMenu_Click"/>
             <TextBlock Style="{StaticResource Hint}" Text="For StartAllBack's taskbar. Pathweft's helper catches the Win key, Ctrl+Esc and a click on the Start button and opens its own menu at the button; Win key shortcuts such as Win+R keep working. Nothing of StartAllBack or Explorer is changed: turning this off, or Pathweft's helper ending, gives you StartAllBack's menu again."/>
             <TextBlock x:Name="StartMenuStatus" Style="{StaticResource Hint}"/>
             <TextBlock Text="Startup and window behavior" FontWeight="SemiBold" Margin="0,8,0,6"/>

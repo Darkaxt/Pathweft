@@ -9,7 +9,14 @@ namespace FileExplorer.StartMenu;
 /// queries, one per group so each group's count is the index's own. A newer keystroke cancels the earlier queries.
 internal static class StartMenuSearch
 {
-    internal sealed record Group(string Name, IReadOnlyList<Entry> Items, ulong Total, string Filter, string Notice = null);
+    internal sealed record Group(string Name, IReadOnlyList<Entry> Items, ulong Total, string Filter, string Notice = null)
+    {
+        /// A file group's query, and how many hits it has asked the index for so far (the next page starts there).
+        internal string Words { get; init; }
+        internal uint Asked { get; init; }
+        /// How many hits the index has past those asked for.
+        internal ulong Remaining { get; init; }
+    }
 
     /// The groups the Windows 7 menu shows, with the extensions that file each result.
     internal static readonly (string Name, string Filter)[] FileGroups =
@@ -61,27 +68,42 @@ internal static class StartMenuSearch
     internal static string Expression(string text) => string.Join(' ', text.Split(' ', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
         .Select(w => w.Replace("\"", "")).Where(w => w.Length > 0).Select(w => "\"" + w + "\""));
 
-    /// One query per file group, visible items only, newest first; without the public folders when StartAllBack's
-    /// "Search public folders" is off. Null groups: the index did not answer.
-    internal static async Task<List<Group>> FilesAsync(string text, bool publicFolders, CancellationToken token)
+    /// SAB-09: the typed text as the index is asked for it, with the match toggles (case, whole word, path, regular
+    /// expression) as Pathweft's search applies them: a regular expression is the whole text, not quoted words.
+    internal static string Words(string text, SearchMatchOptions match)
     {
         string words = Expression(text);
+        if (words.Length == 0 || match == SearchMatchOptions.None) return words;
+        return IndexedQuery.Compose(match.HasFlag(SearchMatchOptions.Regex) ? text.Trim() : words, null, match);
+    }
+
+    /// The groups of files and folders more results are asked for: a group shows PerGroup at first, then pages of Page.
+    internal const int Page = 20;
+
+    /// One query per file group, visible items only, newest first; without the public folders when StartAllBack's
+    /// "Search public folders" is off. Null groups: the index did not answer.
+    internal static async Task<List<Group>> FilesAsync(string text, bool publicFolders, SearchMatchOptions match, CancellationToken token)
+    {
+        string words = Words(text, match);
         if (words.Length == 0) return [];
         if (!publicFolders && Environment.GetEnvironmentVariable("PUBLIC") is { Length: > 2 } shared && !shared.Contains('"'))
             words += " !path:\"" + shared.TrimEnd('\\') + "\\\"";
         var other = "file: !" + string.Join(" !", FileGroups.Skip(1).Select(g => g.Filter));
-        var queries = FileGroups.Append(("Files", other)).Select(async g =>
-        {
-            var page = await IndexServiceClient.Shared.QueryAsync(words + " " + g.Item2, 0, PerGroup, "modified", true, null, true, token).ConfigureAwait(false);
-            if (page == null) return null;
-            // SEARCH-11: a hit found gone on disk is not offered
-            var states = FileVisibility.ProbeAll(page.Hits.Select(h => h.Path).ToArray(), token);
-            int gone = states.Count(s => s == FileVisibility.OnDisk.Missing);
-            var items = page.Hits.Where((_, i) => states[i] != FileVisibility.OnDisk.Missing).Select(h => new Entry(Path.GetFileName(h.Path.TrimEnd('\\')) is { Length: > 0 } n ? n : h.Path, h.IsFolder ? EntryKind.Folder : EntryKind.Document, h.Path) { Tip = h.Path }).ToList();
-            return new Group(g.Item1, items, page.Total - (ulong)gone, g.Item2, page.Updating ? "The index is still updating: more may be found." : null);
-        }).ToList();
+        var queries = FileGroups.Append(("Files", other)).Select(g => GroupAsync(g.Item1, words, g.Item2, 0, PerGroup, token)).ToList();
         var groups = await Task.WhenAll(queries).ConfigureAwait(false);
         if (groups.Any(g => g == null)) return null;
         return groups.Where(g => g.Total > 0).ToList();
+    }
+
+    /// One page of a group: the hits from offset on, those found gone on disk left out (SEARCH-11). Null: no answer.
+    internal static async Task<Group> GroupAsync(string name, string words, string filter, uint offset, uint count, CancellationToken token)
+    {
+        var page = await IndexServiceClient.Shared.QueryAsync(words + " " + filter, offset, count, "modified", true, null, true, token).ConfigureAwait(false);
+        if (page == null) return null;
+        var states = FileVisibility.ProbeAll(page.Hits.Select(h => h.Path).ToArray(), token);
+        int gone = states.Count(s => s == FileVisibility.OnDisk.Missing);
+        var items = page.Hits.Where((_, i) => states[i] != FileVisibility.OnDisk.Missing).Select(h => new Entry(Path.GetFileName(h.Path.TrimEnd('\\')) is { Length: > 0 } n ? n : h.Path, h.IsFolder ? EntryKind.Folder : EntryKind.Document, h.Path)
+        { Tip = h.Path, Size = h.IsFolder ? null : h.Size, Modified = h.Modified == default ? null : h.Modified }).ToList();
+        return new Group(name, items, page.Total - (ulong)gone, filter, page.Updating ? "The index is still updating: more may be found." : null) { Words = words, Asked = offset + count, Remaining = page.Total > offset + count ? page.Total - (offset + count) : 0 };
     }
 }

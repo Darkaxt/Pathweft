@@ -30,55 +30,13 @@ public partial class PaneView
     internal Task AddressCompletion { get; private set; } = Task.CompletedTask;
     internal uint IndexedTotal => indexedTotal;
     internal string SearchNotice => searchNotice;
-    internal bool IsWidget { get; set; }
-    internal event Action<string> WidgetLocationOpened;
-    bool widgetColumnsConfigured,indexedCanLoadMore;
-    internal void ConfigureWidgetColumns()
-    {
-        if (details is not GridView grid) return;
-        if(!widgetColumnsConfigured)
-        {
-            foreach (var column in grid.Columns.Where(c => colKey.GetValueOrDefault(c) is "Version" or "Type" or "Message").ToArray())grid.Columns.Remove(column);
-            NameColumn.CellTemplate=(DataTemplate)FindResource("WidgetNameCell");
-            var location=new GridViewColumn{Header="Location",Width=220,CellTemplate=(DataTemplate)FindResource("WidgetLocationCell")};
-            grid.Columns.Insert(1,location);colKey[location]="Location";
-            foreach(var column in grid.Columns.Where(c=>colKey.GetValueOrDefault(c) is "Size" or "Modified"))column.CellTemplate=(DataTemplate)FindResource(colKey[column]=="Size"?"WidgetSizeCell":"WidgetDateCell");
-            var header=new Style(typeof(GridViewColumnHeader));header.Setters.Add(new Setter(HeightProperty,0d));header.Setters.Add(new Setter(FocusableProperty,false));
-            grid.ColumnHeaderContainerStyle=header;
-            List.ItemContainerStyle=(Style)FindResource("WidgetResultRow");List.AllowDrop=false;
-            ((FrameworkElement)TabBand.Parent).Visibility=Visibility.Collapsed;
-            ReadOnlyWatermark.Visibility=Visibility.Collapsed;((FrameworkElement)Footer.Parent).Visibility=Visibility.Collapsed;
-            foreach(var button in PathBar.Children.OfType<Button>())button.Visibility=Visibility.Collapsed;
-            PathBar.Margin=new(0,0,0,12);
-            AddressField.ClearValue(Border.CornerRadiusProperty);AddressField.ClearValue(Border.PaddingProperty);
-            AddressField.SetResourceReference(StyleProperty,"AuxiliaryField");AddressField.MinHeight=34;
-            AddressField.ToolTip="Search files and folders with the Pathweft index";
-            var field=AddressContents;
-            var icon=new TextBlock{Text="\uE721",FontFamily=new("Segoe Fluent Icons"),VerticalAlignment=VerticalAlignment.Center,Margin=new(0,0,8,0),IsHitTestVisible=false};
-            DockPanel.SetDock(icon,Dock.Left);field.Children.Insert(0,icon);
-            Card.BorderThickness=new(0);Card.Background=System.Windows.Media.Brushes.Transparent;Glow.Visibility=Visibility.Collapsed;
-            FilterBox.Visibility=Visibility.Visible;Crumbs.Visibility=Visibility.Collapsed;
-            FilterBox.FontSize=12;FilterHint.Text="Search files and folders";
-            System.Windows.Automation.AutomationProperties.SetName(FilterBox,"Search all files and folders");
-            tabs[tab]=ThisPC;
-            widgetColumnsConfigured=true;
-            Search("");
-        }
-        FitName();
-    }
-    internal void FocusWidgetResults(){if(List.SelectedIndex<0&&List.Items.Count>0)List.SelectedIndex=0;FocusList();}
-    internal void OpenFirstWidgetResult(){if(List.SelectedIndex<0&&List.Items.Count>0)List.SelectedIndex=0;OpenSelected();}
-    void WidgetScrolled(ScrollChangedEventArgs change)
-    {
-        if(IsWidget&&indexedCanLoadMore&&!searching&&(change.VerticalChange>0||change.ExtentHeightChange>0)&&change.VerticalOffset+change.ViewportHeight>=change.ExtentHeight-change.ViewportHeight/2)
-            SearchCompletion=LoadIndexedPage(indexedCancellation.Token,navVersion);
-    }
+    bool indexedCanLoadMore;
 
     int SearchScopeIndex =>
 #if DEBUG
         VerificationSearchScope ??
 #endif
-        (IsWidget||Dir==ThisPC ? 1 : 0);
+        (Dir==ThisPC ? 1 : 0);
 #if DEBUG
     // Historical engine regression scenarios can still qualify the retired
     // filesystem backend; release UI has only location-derived index scope.
@@ -97,7 +55,6 @@ public partial class PaneView
     {
         if(MatchWord==null||MatchRegex==null||updatingSearchOptions)return;
         MatchWord.IsEnabled=MatchRegex.IsChecked!=true;
-        if(IsWidget&&!string.IsNullOrWhiteSpace(FilterBox.Text)){Search(FilterBox.Text);return;}
         if(indexedSearch&&searchQuery!=null)Search(searchQuery);
     }
     void RestoreMatchOptions(SearchMatchOptions options)
@@ -114,6 +71,26 @@ public partial class PaneView
         finally{updatingSearchOptions=false;}
     }
 
+#if DEBUG
+    /// Verification teardown: every listing, search and background read of this pane stops.
+    internal void StopWorkForVerification()
+    {
+        loadingListing=loadingSearch=-1;addressIsResolving=false;UpdateAddressLoading();
+        indexedCanLoadMore=false;
+        ++navVersion;
+        indexedCancellation?.Cancel();
+        sizing?.Cancel(); icons?.Cancel(); thumbs?.Cancel(); prefetching?.Cancel();
+        StopFolderWatch();
+    }
+#endif
+
+    /// SAB-09: the Start menu's See more results with its match toggles: those toggles on, then the search.
+    internal void SearchMatching(string query, SearchMatchOptions options)
+    {
+        RestoreMatchOptions(options);
+        Search(query);
+    }
+
     internal void ApplySearchRequest(PaneSearchRequest request)
     {
         LeaveSearch();
@@ -124,16 +101,6 @@ public partial class PaneView
         ShowSort(request.Sort, request.Descending);
         FilterBox.Text = request.Query;
         Search(request.Query);
-    }
-
-    internal void StopWidgetWork()
-    {
-        loadingListing=loadingSearch=-1;addressIsResolving=false;UpdateAddressLoading();
-        indexedCanLoadMore=false;
-        ++navVersion;
-        indexedCancellation?.Cancel();
-        sizing?.Cancel(); icons?.Cancel(); thumbs?.Cancel(); prefetching?.Cancel();
-        StopFolderWatch();
     }
 
     internal Task SubmitAddressAsync()=>AddressCompletion=ResolveAddressAsync(FilterBox.Text);
@@ -197,18 +164,7 @@ public partial class PaneView
 #if DEBUG
         VerificationQueryEvents?.Add("SEARCH " + query + "\n" + Environment.StackTrace);
 #endif
-        if (string.IsNullOrWhiteSpace(query))
-        {
-            if(IsWidget)
-            {
-                StopWidgetWork();LeaveSearch();searchQuery="";
-                indexedResults=new();indexedTotal=indexedOffset=0;indexedMissing=0;
-                ShowItems(indexedResults,null,animate:false);
-                FilterBox.Visibility=Visibility.Visible;Crumbs.Visibility=Visibility.Collapsed;FilterHint.Visibility=Visibility.Visible;
-                SearchCompletion=Task.CompletedTask;
-            }
-            return;
-        }
+        if (string.IsNullOrWhiteSpace(query)) return;
         ++navVersion;
         loadingListing=loadingSearch=-1;UpdateAddressLoading();
         searching = false;
@@ -232,7 +188,7 @@ public partial class PaneView
                 throw new ArgumentException("The index cannot search inside this virtual location. Search from its containing folder or This PC.");
             indexedExpression = IndexedQuery.Compose(query, SearchScopeIndex == 0 ? Dir : null,MatchOptions);
         }
-        catch (ArgumentException ex) { if(IsWidget){indexedSearch=false;searchQuery=query;ShowItems(new List<Entry>(),null,animate:false);} SearchCoverage.Text = ex.Message; SearchCoverage.Visibility = Visibility.Visible; return; }
+        catch (ArgumentException ex) { SearchCoverage.Text = ex.Message; SearchCoverage.Visibility = Visibility.Visible; return; }
         indexedSearch = true;
         ArchiveRoot = null; // indexed hits are real paths, even when the origin tab is inside a ZIP
         searchQuery = query;
@@ -246,7 +202,7 @@ public partial class PaneView
         indexedResults = new(); indexedTotal = indexedOffset = 0; indexedMissing = 0;
         indexedShowHidden = ShowsHidden; visibilityParents = new(StringComparer.OrdinalIgnoreCase);
         searchNotice = "Querying the index…";indexedUpdating=false;
-        SearchCoverage.Visibility = IsWidget?Visibility.Collapsed:Visibility.Visible;
+        SearchCoverage.Visibility = Visibility.Visible;
         ShowItems(indexedResults, null, animate: false);
         SearchCompletion = LoadIndexedPage(indexedCancellation.Token, navVersion);
     }
@@ -304,7 +260,7 @@ public partial class PaneView
             if (changed) searchNotice += " Index changed during paging; refresh to restart.";
             // A duplicate page must not repeatedly request the same offset.
             indexedCanLoadMore=!changed&&page.Hits.Count>0&&indexedOffset<indexedTotal;
-            MoreResults.Visibility = !IsWidget&&indexedCanLoadMore ? Visibility.Visible : Visibility.Collapsed;
+            MoreResults.Visibility = indexedCanLoadMore ? Visibility.Visible : Visibility.Collapsed;
             QueueVisibleSearchAssets();
         }
         catch (OperationCanceledException) when (token.IsCancellationRequested) { }

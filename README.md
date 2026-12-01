@@ -8,23 +8,23 @@ one shared transfer queue. It supports single and split folder views.
 
 ## Current state
 
-Version 1.1.5 combines core search, the taskbar widget, internal previews, archive
+Version 1.1.127 combines core search, a Start menu with its own search, internal previews, archive
 editing and transfers with optional native folder routing and an alternate
 Native appearance. Installer and portable packages include matching source,
 dependency notices and checksums through [Pathweft releases](https://github.com/Darkaxt/Pathweft/releases).
 Inherited File Labs releases are separate products.
 
-StartAllBack search replacement remains a later integration. Pathweft does not
+Pathweft does not
 change the Windows Search service or indexing configuration.
 
 ## Core workflows
 
-- Pane search and the compact taskbar popup share the Pathweft index service,
+- Pane search and the Start menu search share the Pathweft index service,
   which setup installs and updates. The pane's single address/search field tries
   paths first, then searches within the folder; This PC searches the full index. Ctrl+Alt+Space opens the
-  optional global live-search popup with four matching switches and a plain results
-  list. Transfers stay in the main manager.
-- Eight internal preview modules serve the side pane, Space preview and widget.
+  Start menu's search (when Pathweft's Start menu is on), with four matching switches,
+  size and date, More rows and Space preview. Transfers stay in the main manager.
+- Eight internal preview modules serve the side pane and Space preview.
   eBooks (EPUB, FB2, MOBI, AZW3) open as native pages with their contents.
   Standalone QuickLook is unnecessary. The opt-in native F3D viewer supports its
   bundled model readers, external resources, mouse/keyboard camera interaction

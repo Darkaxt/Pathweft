@@ -11,14 +11,14 @@ namespace FileExplorer;
 
 public partial class MainWindow
 {
-    // Finite hidden scenario for the actual pane/widget/archive and transfer-card
+    // Finite hidden scenario for the actual pane/archive and transfer-card
     // callers. No clipboard mutation, remote listener or Release test endpoint.
     internal async Task VerifyS5(string root)
     {
         root=Path.GetFullPath(root);
         if(!root.StartsWith(@"D:\Temp\pathweft-s5-native\ui-",StringComparison.OrdinalIgnoreCase)||!HiddenTrialPresentation.Enabled) throw new ArgumentException("Owned hidden S5 profile required.");
         string evidence=Directory.CreateDirectory(Path.Combine(root,"evidence")).FullName;
-        var checks=new List<object>(); int result=1; SearchWidgetWindow widget=null;
+        var checks=new List<object>(); int result=1;
         void Check(bool pass,string criterion)
         {
             HiddenTrialPresentation.Phase=criterion; checks.Add(new{criterion,passed=pass});
@@ -88,9 +88,6 @@ public partial class MainWindow
             await S1Verification.Snapshot(transfersWindow,evidence,"storage-policy-card");
             await S1Verification.Navigate(Left,source);
 
-            // The compact1.1.2 widget has no dedicated transfer/destination UI.
-            // Pane/archive/drop-bin callers remain qualified in this workflow.
-
             string archive=Path.Combine(root,"fixture.zip");using(var zip=ZipFile.Open(archive,ZipArchiveMode.Create)){using var writer=new StreamWriter(zip.CreateEntry("entry.txt").Open());writer.Write("archive payload");}
             await S1Verification.Navigate(Left,archive);await S1Verification.Navigate(Right,target);await Select(Left,"entry.txt");var extracted=await Action(()=>Click(CopyButton));
             Check(extracted.Successful&&extracted.ArchiveOperation&&File.ReadAllText(Path.Combine(target,"entry.txt"))=="archive payload","Real archive pane Copy reaches the same transfer owner and publishes checked content");
@@ -127,7 +124,7 @@ public partial class MainWindow
         catch(Exception ex){checks.Add(new{failure=ex.ToString()});}
         finally
         {
-            Ferry.VerificationBoundary=null;foreach(var job in jobs.Where(j=>j.Active))job.Cancel();await Task.WhenAll(jobs.Select(j=>j.Completion));widget?.Shutdown();
+            Ferry.VerificationBoundary=null;foreach(var job in jobs.Where(j=>j.Active))job.Cancel();await Task.WhenAll(jobs.Select(j=>j.Completion));
             File.WriteAllText(Path.Combine(evidence,"results.json"),JsonSerializer.Serialize(new{result,pid=Environment.ProcessId,HiddenTrialPresentation.ForegroundViolations,checks},new JsonSerializerOptions{WriteIndented=true}));Application.Current.Shutdown(result);
         }
     }

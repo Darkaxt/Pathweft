@@ -9,7 +9,7 @@ public partial class PaneView
 {
     int contentVersion;
     // A folder on a drive or share, listed in the pane (not a search, widget or virtual folder).
-    internal bool CanIndexContents => Listed && !IsWidget && !InSearch && System.IO.Path.IsPathFullyQualified(Dir) && !IsVirtual(Dir);
+    internal bool CanIndexContents => Listed && !InSearch && System.IO.Path.IsPathFullyQualified(Dir) && !IsVirtual(Dir);
 
     void ContentIndexChanged() => Dispatcher.BeginInvoke(RefreshContentStates, DispatcherPriority.Background);
 

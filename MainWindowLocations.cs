@@ -1,13 +1,12 @@
 using System.IO;
-using FileExplorer.Search;
 
 namespace FileExplorer;
 
 public partial class MainWindow
 {
-    internal TaskbarSearchHost taskbarSearch;
-    internal void ApplyTaskbarSearch() => taskbarSearch?.ApplySettings();
-    internal void OpenWidgetLocation(string path)
+    /// A folder or archive named elsewhere (a shortcut's target in the preview): opened in the active pane, the window
+    /// brought back if it was minimized.
+    internal void OpenLocation(string path)
     {
         Show();
         if(WindowState==System.Windows.WindowState.Minimized)WindowState=System.Windows.WindowState.Normal;
@@ -18,19 +17,9 @@ public partial class MainWindow
 #endif
         {Activate();active.FocusList();}
     }
-    internal void AcceptWidgetSearch(PaneSearchRequest request)
-    {
-        Show();
-        if (WindowState == System.Windows.WindowState.Minimized) WindowState = System.Windows.WindowState.Normal;
-        active.NewTab();
-        active.ApplySearchRequest(request);
-#if DEBUG
-        if (!HiddenTrialPresentation.Enabled)
-#endif
-        { Activate(); active.FocusList(); }
-    }
 
-    internal void RevealWidgetResult(string path)
+    /// An item shown selected in its folder: the tab already showing that folder, else a new one.
+    internal void RevealItem(string path)
     {
         string parent=Path.GetDirectoryName(path.TrimEnd('\\'));
         if(string.IsNullOrEmpty(parent))return;

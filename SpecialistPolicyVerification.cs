@@ -66,9 +66,9 @@ public partial class MainWindow
             foreach(var display in System.Windows.Forms.Screen.AllScreens)
             {
                 var handle=new WindowInteropHelper(window).Handle;var area=display.WorkingArea;
-                check(TaskbarSearchHost.Native.SetWindowPos(handle,IntPtr.Zero,area.Left+40,area.Top+40,680,600,0x0094),"Owned hidden preview follows a real monitor transition");
+                check(WindowNative.SetWindowPos(handle,IntPtr.Zero,area.Left+40,area.Top+40,680,600,0x0094),"Owned hidden preview follows a real monitor transition");
                 await Dispatcher.InvokeAsync(window.UpdateLayout,System.Windows.Threading.DispatcherPriority.ApplicationIdle);
-                observedDpi.Add(TaskbarSearchHost.Native.GetDpiForWindow(handle));
+                observedDpi.Add(WindowNative.GetDpiForWindow(handle));
                 check(HiddenTrialPresentation.IsNativelyHidden(window),"DPI qualification keeps the native preview hidden");
             }
             check(observedDpi.Contains(96)&&observedDpi.Contains(144),"Actual specialist HWND qualifies 100% and150% monitor DPI");
@@ -96,13 +96,6 @@ public partial class MainWindow
             Left.List.SelectedItem=Left.Items.Single(item=>item.Path.Equals(csv,StringComparison.OrdinalIgnoreCase));ApplyPreview();await sidePreview.Completion;
             check(sidePreview.ModuleId=="csv"&&sidePreview.State=="ready","Actual main-pane selection renders the specialist in the side preview");
             ToggleQuickView(Left,this);await quickPreview.Completion;check(quickPreview.ModuleId=="csv"&&quickPreview.State=="ready","Actual Space preview uses the same specialist workflow");quick.Close();await PreviewSession.DrainAsync();
-            var widget=new SearchWidgetWindow(this);
-            try
-            {
-                widget.ShowSearch("");await S1Verification.Navigate(widget.Pane,root);widget.Pane.List.SelectedItem=widget.Pane.Items.Single(item=>item.Path.Equals(csv,StringComparison.OrdinalIgnoreCase));
-                widget.Preview();await quickPreview.Completion;check(quickPreview.ModuleId=="csv"&&quickPreview.State=="ready","Actual widget Preview action renders the specialist");quick.Close();await PreviewSession.DrainAsync();
-            }
-            finally{widget.Shutdown();}
             InspectShellClass(Left,new Entry{Path="::{20D04FE0-3AEA-1069-A2D8-08002B30309D}",Name="Shell class"});await quickPreview.Completion;
             check(quickPreview.ModuleId=="clsid"&&quickPreview.State=="ready","Actual Shell namespace input opens the governed virtual preview");quick.Close();await PreviewSession.DrainAsync();
             check(HiddenTrialPresentation.ForegroundViolations==0,"All specialist policy and surface checks avoid foreground takeover");

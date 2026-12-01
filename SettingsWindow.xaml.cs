@@ -55,9 +55,6 @@ public partial class SettingsWindow : Window
         OpenSettingsFolder.ToolTip = Settings.Dir;
         RefreshStorage();
         Refresh();
-        if (main.taskbarSearch != null) main.taskbarSearch.StatusChanged += UpdateTaskbarStatus;
-        Closed += (_, _) => { if (main.taskbarSearch != null) main.taskbarSearch.StatusChanged -= UpdateTaskbarStatus; };
-        UpdateTaskbarStatus();
     }
 
     void RefreshStorage()
@@ -154,8 +151,6 @@ public partial class SettingsWindow : Window
         ScaleSidebar.Value = Settings.SidebarScale * 100; ScaleTabs.Value = Settings.TabsScale * 100;
         ScalePath.Value = Settings.PathScale * 100; ScaleList.Value = Settings.ListScale * 100;
         foreach (var toggle in previewModuleControls) toggle.IsChecked = !Settings.DisabledPreviewModules.Contains((string)toggle.Tag);
-        TaskbarSearchBox.IsChecked = Settings.TaskbarSearch;
-        TaskbarEmbedBox.IsChecked = Settings.TaskbarSearchBox;
         ItemTipsBox.IsChecked = Settings.ItemTips;
         DeleteSoundBox.IsChecked = Settings.DeleteSound;
         StrengthSlider.Value = Settings.AccentStrength * 100;
@@ -231,7 +226,7 @@ public partial class SettingsWindow : Window
     /// history retention in System analysis, and remembered state.
     internal static readonly string[] NotReset =
     {
-        "wine", "startmenu", "tray", "adminatstart", "taskbarsearch", "taskbarsearchbox", "preview", "previewwidth", "lastseen", "recent", "destinations", "sidebar", "sidebarorder", "sidebarcollapsed", "split", "maximized", "window", "quicklist",
+        "wine", "startmenu", "tray", "adminatstart", "preview", "previewwidth", "lastseen", "recent", "destinations", "sidebar", "sidebarorder", "sidebarcollapsed", "split", "maximized", "window", "quicklist",
         "performance.days", "crcfolders", "crcarchives", "hashlower", // chosen from a Details column header, like the other remembered view state
         "copydetails", // Copy…'s last choices
         "compress", // Compress…'s last choices, remembered as 7-Zip's Add to archive does
@@ -644,22 +639,6 @@ public partial class SettingsWindow : Window
         }
     }
 
-    void TaskbarSearch_Click(object sender, RoutedEventArgs e)
-    {
-        Settings.TaskbarSearch = TaskbarSearchBox.IsChecked == true;
-        Settings.TaskbarSearchBox = TaskbarEmbedBox.IsChecked == true;
-        Settings.Save(); main.ApplyTaskbarSearch(); UpdateTaskbarStatus();
-    }
-    void UpdateTaskbarStatus()
-    {
-        TaskbarEmbedBox.IsEnabled = Settings.TaskbarSearch;
-        TaskbarSearchStatus.Text = main.taskbarSearch?.Status ?? "Taskbar search is off.";
-    }
-    void OpenTaskbarSearch_Click(object sender, RoutedEventArgs e)
-    {
-        if (Settings.TaskbarSearch) main.taskbarSearch?.ShowSearch();
-        else TaskbarSearchStatus.Text = "Enable taskbar search first.";
-    }
     void ItemTips_Click(object s, RoutedEventArgs e)
     {
         Settings.ItemTips = ItemTipsBox.IsChecked == true; Settings.Save();

@@ -1,5 +1,5 @@
 [CmdletBinding()]
-param([string]$Executable='D:\Temp\pathweft-s8-delivery\artifacts\bin\FileExplorer\debug\Pathweft.exe',[switch]$CloseOnly,[switch]$SidebarOnly,[switch]$SettingsActionOnly,[switch]$WidgetOnly,[switch]$WidgetDismissOnly,[switch]$ArchiveDragOnly,[switch]$PreviewOnly,[switch]$DrivesOnly,[switch]$StatsOnly,[switch]$CloudOnly,[switch]$CrcOnly,[switch]$Round118,[switch]$OrbitOnly,[string]$Model,[string]$Archive)
+param([string]$Executable='D:\Temp\pathweft-s8-delivery\artifacts\bin\FileExplorer\debug\Pathweft.exe',[switch]$CloseOnly,[switch]$SidebarOnly,[switch]$SettingsActionOnly,[switch]$ArchiveDragOnly,[switch]$PreviewOnly,[switch]$DrivesOnly,[switch]$StatsOnly,[switch]$CloudOnly,[switch]$CrcOnly,[switch]$Round118,[switch]$OrbitOnly,[string]$Model,[string]$Archive)
 $ErrorActionPreference='Stop'
 $run=Join-Path 'D:\Temp\pathweft-s8-delivery' ('appearance-'+[guid]::NewGuid().ToString('N'))
 $profile=Join-Path $run 'profile'
@@ -13,8 +13,6 @@ $start.Environment['PATHWEFT_TEST_HIDDEN']='1'
 if($CloseOnly){$start.Environment['PATHWEFT_VERIFY_CLOSE_ONLY']='1'}
 if($SidebarOnly){$start.Environment['PATHWEFT_VERIFY_SIDEBAR_ONLY']='1'}
 if($SettingsActionOnly){$start.Environment['PATHWEFT_VERIFY_SETTINGS_ACTION_ONLY']='1'}
-if($WidgetOnly){$start.Environment['PATHWEFT_VERIFY_WIDGET_ONLY']='1'}
-if($WidgetDismissOnly){$start.Environment['PATHWEFT_VERIFY_WIDGET_DISMISS_ONLY']='1'}
 if($ArchiveDragOnly){$start.Environment['PATHWEFT_VERIFY_ARCHIVE_DRAG_ONLY']='1'}
 if($PreviewOnly){$start.Environment['PATHWEFT_VERIFY_PREVIEW_ONLY']='1'}
 if($DrivesOnly){$start.Environment['PATHWEFT_VERIFY_DRIVES_ONLY']='1'}

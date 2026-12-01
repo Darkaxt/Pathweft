@@ -20,7 +20,7 @@ public partial class PaneView
     /// Hidden files for this pane: the profile's choice, else the global setting (Ctrl+H).
     internal bool ShowsHidden => profile?.Hidden ?? ShowHidden;
     internal bool HasFolderProfile => profile != null;
-    bool ProfileEligible(string path) => !IsWidget && !string.IsNullOrEmpty(path) && path != ThisPC && ArchiveOf(path) == null && !IsServer(path) && !RemoteAddress.IsRemote(path);
+    bool ProfileEligible(string path) => !string.IsNullOrEmpty(path) && path != ThisPC && ArchiveOf(path) == null && !IsServer(path) && !RemoteAddress.IsRemote(path);
 
     /// Called by GoTo before the folder is read, so the listing uses the profile's hidden-file choice.
     void ApplyProfile(string path)
@@ -64,7 +64,7 @@ public partial class PaneView
     /// Where a view-mode change is kept: the applying profile, or the pane's default.
     void RememberMode(ViewMode mode)
     {
-        if (IsWidget || applyingProfile) return;
+        if (applyingProfile) return;
         if (profile != null) { profile.Mode = mode.ToString(); FolderProfiles.Save(notify: false); }
         else Settings.Views[Name] = mode;
     }

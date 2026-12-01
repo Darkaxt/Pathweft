@@ -104,7 +104,7 @@ public partial class MainWindow
             var about=(TextBlock)settings.FindName("AboutText");var card=(Border)settings.FindName("AboutCard");
             check(about.Text==$"Pathweft {Updater.Current} · Darkaxt"&&Descendants<TextBlock>(card).SelectMany(text=>text.Inlines.OfType<System.Windows.Documents.Hyperlink>()).All(link=>link.NavigateUri?.Host=="github.com"),"About retains Pathweft's version/project and removes upstream branding/contact/promotions");
             await S1Verification.Snapshot(settings,root,"about-"+appearance.Item1);
-            foreach(var pair in new[]{(1,"StatsBox","StatsCompactBox"),(1,"AutoscrollBox","AutoscrollUpDownBox"),(3,"TaskbarSearchBox","TaskbarEmbedBox"),(3,"TrayBox","StartupBox")})
+            foreach(var pair in new[]{(1,"StatsBox","StatsCompactBox"),(1,"AutoscrollBox","AutoscrollUpDownBox"),(3,"TrayBox","StartupBox")})
             {
                 categories.SelectedIndex=pair.Item1;await Layout();settings.UpdateLayout();
                 var parent=(CheckBox)settings.FindName(pair.Item2);var child=(CheckBox)settings.FindName(pair.Item3);
@@ -150,8 +150,8 @@ public partial class MainWindow
         foreach(var display in System.Windows.Forms.Screen.AllScreens)
         {
             var handle=new System.Windows.Interop.WindowInteropHelper(this).Handle;var area=display.WorkingArea;
-            check(TaskbarSearchHost.Native.SetWindowPos(handle,IntPtr.Zero,area.Left+40,area.Top+40,Math.Min(1600,area.Width-80),Math.Min(1000,area.Height-80),0x0094),"Compact command HWND follows a real monitor transition");
-            await Layout();dpi.Add(TaskbarSearchHost.Native.GetDpiForWindow(handle));
+            check(WindowNative.SetWindowPos(handle,IntPtr.Zero,area.Left+40,area.Top+40,Math.Min(1600,area.Width-80),Math.Min(1000,area.Height-80),0x0094),"Compact command HWND follows a real monitor transition");
+            await Layout();dpi.Add(WindowNative.GetDpiForWindow(handle));
             check(HiddenTrialPresentation.IsNativelyHidden(this),"DPI verification leaves the native app hidden");
         }
         check(dpi.Contains(96)&&dpi.Contains(144),"Compact command layout qualifies actual96/144-DPI HWND transitions");

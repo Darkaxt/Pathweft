@@ -110,27 +110,9 @@ See [Everything's native search syntax](https://www.voidtools.com/support/everyt
 
 ## S2 local scenario
 
-Use `Prepare-S2Fixtures.ps1`, a Debug build and `Invoke-S2Verification.ps1` with
-the same registered `D:\Temp\pathweft-s2-...` native/small-file I/O root. Prepare
-fixtures before repeating the complete workflow because it includes a real move.
-Normal trial windows render offscreen; native monitor measurements stay hidden.
-Each process writes a separate evidence directory and the launcher requires its
-scenario result to match the original process exit. There is no control server.
-
-`-PresentationOnly` diagnoses hidden placement. `-DpiOnly` exercises actual
-mixed-DPI monitors without file mutations. `-NativeLifecycleOnly` intentionally
-allows the search popup to receive actual shortcut/typing focus and waits for an
-actual Explorer TaskbarCreated message. That boundary requires an unlocked input
-desktop and coordinated timing with the user. `Invoke-S2ExplorerRestart.ps1`
-inspects by default; `-Restart` validates the waiting trial's process identity and
-uses graceful Restart Manager shutdown/restart, preserving a private folder
-restoration snapshot. Do not run this disruptive check as a routine build step.
-
-The selected EverythingToolbar sources can be reproduced with
-`Get-S2DonorSources.ps1` at the pinned revision. They are inspection input, not a
-runtime donor-product dependency. `Test-SearchContracts.ps1` also checks safe
-taskbar coordinates and occupied-space constraints. No packaging/release is
-performed by these development scripts.
+The S2 quick search popup and its taskbar box were retired by SAB-09 (S6f,
+1.1.127); their scenario and scripts were removed with them. The search now
+lives in the Start menu, checked by the Start menu scenarios.
 
 ## S3 local scenario
 

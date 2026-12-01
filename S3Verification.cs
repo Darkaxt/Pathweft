@@ -52,18 +52,6 @@ public partial class MainWindow
         }
         void Ready(PreviewSession session, string module) => Check(session.State == "ready" && session.ModuleId == module,
             $"PREVIEW-01/02 actual {module} content ready through the selected internal module");
-        async Task<SearchWidgetWindow> WidgetResult(string name)
-        {
-            Settings.TaskbarSearch = true; taskbarSearch.ApplySettings(); await taskbarSearch.LayoutCompletion;
-            taskbarSearch.ShowSearch();
-            var widget = taskbarSearch.Widget;
-            await S1Verification.Navigate(widget.Pane, Path.Combine(root, "files"));
-            widget.Pane.VerificationSearchScope=0;
-            ((TextBox)widget.Pane.FindName("FilterBox")).Text = name;
-            widget.Pane.Search(name); await widget.Pane.SearchCompletion;
-            widget.Pane.ListForVerification.SelectedItem = widget.Pane.Items.Single(e => e.Name == name);
-            return widget;
-        }
         try
         {
             root = Path.GetFullPath(root);
@@ -123,16 +111,10 @@ public partial class MainWindow
                 Check(!renderer.WorkerAlive, "PREVIEW-05 switching surfaces joins the previous native render thread after engine destruction");
                 await S1Verification.Snapshot(quick, evidence, "space-f3d-prototype");
                 Key(quick, System.Windows.Input.Key.Escape); await sidePreview.Completion;
-                var widget3d = await WidgetResult("pwfts3_f3d.glb");
-                widget3d.Preview(); await quickPreview.Completion; Ready(quickPreview, "f3d");
-                var widgetRenderer = (F3dViewer)quickPreview.ViewerForVerification;
-                await S1Verification.Snapshot(quick, evidence, "widget-f3d-prototype");
                 moduleSettings = new SettingsWindow(this); moduleSettings.Show();
                 toggle = moduleSettings.PreviewModulesPanel.Children.OfType<CheckBox>().Single(c => (string)c.Tag == "f3d");
                 toggle.IsChecked = false; toggle.RaiseEvent(new RoutedEventArgs(CheckBox.ClickEvent));
-                await quickPreview.Completion; await PreviewSession.DrainAsync();
-                Check(!widgetRenderer.WorkerAlive && quickPreview.ModuleId != "f3d", "PREVIEW-05 disabling an active 3D preview releases its native context and worker");
-                moduleSettings.Close(); widget3d.Dismiss();
+                moduleSettings.Close();
                 PreviewSession.ClearAll(); await PreviewSession.DrainAsync();
                 string fixture = Path.Combine(root, "files", "pwfts3_f3d.glb"), renamed = fixture + ".released";
                 File.Move(fixture, renamed); File.Delete(renamed);
@@ -242,22 +224,6 @@ public partial class MainWindow
                 Check(player.Property("pause")=="yes", "PREVIEW-04 actual media-end event resets and pauses playback without a completion timer");
             }
 
-            await Select("pwfts3_sample.md");
-            var mainSelection = Left.Selected.Single().Path;
-            var widget = await WidgetResult("pwfts3_sample.md");
-            widget.Preview(); await quickPreview.Completion; Ready(quickPreview, "markdown");
-            Check(Left.Selected.Single().Path == mainSelection && quickSource == widget.Pane, "PREVIEW-04 widget search-result preview keeps main and widget selection independent");
-            await S1Verification.Snapshot(quick, evidence, "widget-markdown-preview");
-            Settings.TextScale = 1.5; ApplyAppearance();
-            quick.Width = 700; quick.Height = 500;
-            await S1Verification.Snapshot(quick, evidence, "preview-700x500-text150");
-            Key(quick, System.Windows.Input.Key.Escape);
-            Key(widget, System.Windows.Input.Key.Space, widget.Pane.ListForVerification); await quickPreview.Completion;
-            Check(quickSource == widget.Pane && quickPreview.ModuleId == "markdown", "PREVIEW-04 widget Space uses the same governed preview path as its Preview button");
-            widget.Dismiss(); Check(quick == null, "PREVIEW-04 dismissing the widget releases its owned preview");
-            Settings.TaskbarSearch = false; taskbarSearch.ApplySettings();
-            Settings.TextScale = 1; ApplyAppearance();
-
             // Each file is actually previewed, then renamed/deleted after closing.
             string releaseFolder = Directory.CreateDirectory(Path.Combine(root, "release")).FullName;
             foreach (var sample in samples.Values.Append("pwfts3_sample.mp4")) File.Copy(Path.Combine(root, "files", sample), Path.Combine(releaseFolder, sample), true);
@@ -288,7 +254,6 @@ public partial class MainWindow
         finally
         {
             closingPreviews = true;
-            taskbarSearch?.Dispose();
             foreach (Window window in Application.Current.Windows.Cast<Window>().ToArray()) if (window != this) window.Close();
             PreviewSession.ClearAll(); await PreviewSession.DrainAsync();
             File.WriteAllText(Path.Combine(evidence, "s3-results.json"), JsonSerializer.Serialize(new { result, pid = Environment.ProcessId,

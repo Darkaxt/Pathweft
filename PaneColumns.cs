@@ -54,7 +54,7 @@ public partial class PaneView
         // a column dragged to a new place: that order is the kind's from now on, in every pane
         grid.Columns.CollectionChanged+=(_,e)=>
         {
-            if(applyingColumns||IsWidget||e.Action!=NotifyCollectionChangedAction.Move)return;
+            if(applyingColumns||e.Action!=NotifyCollectionChangedAction.Move)return;
             SetColumns(ColumnKind,grid.Columns.Where(c=>c!=NameColumn).Select(c=>colKey.GetValueOrDefault(c)).Where(k=>k is not null and not "Message").ToList());
         };
         ColumnCatalog.LayoutChanged+=kind=>
@@ -68,7 +68,7 @@ public partial class PaneView
     /// A column's width, kept for the kind on screen (not while Pathweft itself places the columns).
     void SaveWidth(GridViewColumn column)
     {
-        if(IsWidget||applyingColumns||fittingColumns||double.IsNaN(column.Width)||!colKey.TryGetValue(column,out var key))return;
+        if(applyingColumns||fittingColumns||double.IsNaN(column.Width)||!colKey.TryGetValue(column,out var key))return;
         if(ColumnKind==ColumnCatalog.Folder&&profile!=null){profile.Widths??=new();profile.Widths[key]=column.Width;FolderProfiles.SaveSoon();return;}
         Settings.ColumnWidths[WidthKey(ColumnKind,key)]=column.Width;
     }
@@ -127,7 +127,6 @@ public partial class PaneView
     {if(columnEntries.Add(entry))entry.PropertyChanged+=ColumnDataChanged;}
     void ColumnDataChanged(object sender,PropertyChangedEventArgs e)
     {
-        if(IsWidget&&e.PropertyName!=nameof(Entry.Message))return;
         if(e.PropertyName is nameof(Entry.Size) or nameof(Entry.Version) or nameof(Entry.Modified) or nameof(Entry.Message))QueueColumns();
         if(e.PropertyName is nameof(Entry.Size) or nameof(Entry.Modified))QueueHashes();
     }
@@ -186,14 +185,6 @@ public partial class PaneView
     {
         if(SpaceAnalyzing){ReconcileSpaceColumns();return;}
         if(fileColumns==null||details is not GridView grid)return;
-        if(IsWidget)
-        {
-            var message=fileColumns.Single(column=>colKey[column]=="Message");
-            bool show=items.Any(entry=>entry.Message.Length>0);
-            if(show&&!grid.Columns.Contains(message))grid.Columns.Add(message);
-            else if(!show)grid.Columns.Remove(message);
-            FitName();return;
-        }
         string kind=ColumnKind;bool drives=kind==ColumnCatalog.Drives;
         var data=items.Where(e=>!e.IsUp).ToArray();
         var keys=ProfileColumns(kind)??ColumnCatalog.Layout(kind)??AutoColumns(kind,data);
@@ -323,7 +314,7 @@ public partial class PaneView
             foreach(var column in columns)
             {
                 column.Width=Math.Ceiling(column.ActualWidth);
-                if(column==NameColumn&&!IsWidget)Settings.ColumnWidths["Name"]=column.Width; // Name's width is now the owner's, as after dragging it
+                if(column==NameColumn)Settings.ColumnWidths["Name"]=column.Width; // Name's width is now the owner's, as after dragging it
             }
             if(List.View is GridView&&!columns.Contains(NameColumn))FitName();
         },DispatcherPriority.Loaded);
@@ -411,7 +402,7 @@ public partial class PaneView
         hashLookup?.Cancel();hashLookup=null;
         StartCells();
         var names=HashNames();
-        if(names.Length==0||IsWidget||ArchiveRoot!=null&&!SpaceAnalyzing){HashQueue.Cancel(hashOwner);return;}
+        if(names.Length==0||ArchiveRoot!=null&&!SpaceAnalyzing){HashQueue.Cancel(hashOwner);return;}
         var rows=ShownRows().Where(e=>!e.IsDir&&!e.IsUp&&names.Any(n=>!e.HasCell("#"+n))).ToList();
         bool onScreen=OnScreen;
         var visible=onScreen?RealizedRows(rows):new HashSet<Entry>();
@@ -535,7 +526,7 @@ public partial class PaneView
     {
         cellFilling?.Cancel();cellFilling=null;
         string kind=ColumnKind;
-        if(IsWidget||kind is ColumnCatalog.Drives or ColumnCatalog.Archive||!OnScreen)return;
+        if(kind is ColumnCatalog.Drives or ColumnCatalog.Archive||!OnScreen)return;
         var shown=ShownColumns;
         bool owner=shown.Contains("Owner"),basics=shown.Any(k=>k is "Created" or "Accessed" or "Attributes"),versions=kind==ColumnCatalog.Space&&shown.Contains("Version");
         var properties=shown.Where(ColumnCatalog.IsProperty).Select(ShellProperties.Find).Where(d=>d!=null).ToList();

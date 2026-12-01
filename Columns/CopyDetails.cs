@@ -172,7 +172,6 @@ public partial class MainWindow
     internal void RequeueHashes()
     {
         Left.QueueHashes(); Right.QueueHashes();
-        taskbarSearch?.Widget?.Pane.QueueHashes();
     }
 
     internal Task copyDetailsWork = Task.CompletedTask; // the last one, for verification

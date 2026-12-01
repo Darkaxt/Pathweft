@@ -525,7 +525,7 @@ public partial class PaneView : UserControl
             // widths survive restarts (saved with the other settings on exit)
             if (Settings.ColumnWidths.TryGetValue(colKey[c], out var w)) c.Width = w;
             if (c == NameColumn)
-                widthProp.AddValueChanged(c, (_, _) => { if (double.IsNaN(c.Width) && !fittingColumns) { if (!IsWidget) Settings.ColumnWidths.Remove("Name"); FitName(); } });
+                widthProp.AddValueChanged(c, (_, _) => { if (double.IsNaN(c.Width) && !fittingColumns) { Settings.ColumnWidths.Remove("Name"); FitName(); } });
             else
                 widthProp.AddValueChanged(c, (_, _) => { SaveWidth(c); if (!ResizingColumn && !fittingColumns) FitName(); });
         }
@@ -537,7 +537,6 @@ public partial class PaneView : UserControl
             PlaceNameEdge();
             QueueVisibleSearchAssets();
             if (change.VerticalChange != 0 || change.ExtentHeightChange != 0 || change.ViewportHeightChange != 0) QueueHashes(); // HASH-02: the rows now in view go first
-            WidgetScrolled(change);
             if (Marqueeing) MarqueeMove(Mouse.GetPosition(List)); // a wheel or the edge moved the rows under a rectangle
         }));
         MarqueeLayer.SizeChanged += (_, _) => PlaceNameEdge();
@@ -551,7 +550,7 @@ public partial class PaneView : UserControl
                 if (Mode != ViewMode.Details) return;
                 if (e.OriginalSource is System.Windows.Controls.Primitives.Thumb { TemplatedParent: GridViewColumnHeader { Column: var col } } && col == NameColumn)
                 {   // a double-click on the edge also ends a "drag" of 0 px; that one gives Name back to the pane
-                    if (e.HorizontalChange != 0 && !IsWidget) Settings.ColumnWidths["Name"] = NameColumn.Width;
+                    if (e.HorizontalChange != 0) Settings.ColumnWidths["Name"] = NameColumn.Width;
                 }
                 else FitName();
             }), handledEventsToo: true); // the header marks it handled
@@ -622,7 +621,7 @@ public partial class PaneView : UserControl
             // view switch takes its totals like F5 instead of walking the whole tree on disk.
             current.Work=RunSpaceAsync(current,preferIndex:true);return;
         }
-        if(!IsWidget&&!InSearch&&!IsVirtual(Dir))Navigate(Dir,null,false,true);
+        if(!InSearch&&!IsVirtual(Dir))Navigate(Dir,null,false,true);
     }
 
     public void Navigate(string dir, string select = null, bool record = true)
@@ -2354,8 +2353,6 @@ public partial class PaneView : UserControl
                 return;
             }
         }
-        if(IsWidget&&(e.FolderTarget!=null||Archive.IsArchiveName(e.Path)))
-        {WidgetLocationOpened?.Invoke(e.FolderTarget??e.Path);return;}
         if (e.IsUp) Up();
         else if (RemoteAddress.IsRemote(e.Path)) { if (e.IsDir) Navigate(e.Path); else OpenRemote(e); } // BROWSE-09
         else if (ArchiveRoot != null) { if (e.IsDir || Archive.IsArchiveName(e.Name)) Navigate(e.Path); else OpenArchived?.Invoke(e); }
@@ -2401,7 +2398,6 @@ public partial class PaneView : UserControl
     void EndEditPath()
     {
         if(liveFiltering){Suggest.IsOpen=false;FilterBox.Visibility=Visibility.Visible;Crumbs.Visibility=Visibility.Hidden;FilterHint.Visibility=FilterBox.Text.Length==0?Visibility.Visible:Visibility.Collapsed;return;}
-        if(IsWidget){Suggest.IsOpen=false;FilterBox.Visibility=Visibility.Visible;Crumbs.Visibility=Visibility.Collapsed;FilterHint.Visibility=FilterBox.Text.Length==0?Visibility.Visible:Visibility.Collapsed;return;}
         Suggest.IsOpen=false;FilterHint.Visibility=Visibility.Collapsed;
         PathBox.Visibility=InSearch?Visibility.Visible:Visibility.Collapsed;
         Crumbs.Visibility=InSearch?Visibility.Hidden:Visibility.Visible;
@@ -2429,15 +2425,6 @@ public partial class PaneView : UserControl
     // Preview, not KeyDown: the text box itself handles Up/Down (caret) before KeyDown would see them.
     async void PathBox_PreviewKeyDown(object s, KeyEventArgs e)
     {
-        if(IsWidget)
-        {
-            if(e.Key is Key.Enter or Key.Down)
-            {
-                e.Handled=true;var query=FilterBox.Text;await SearchCompletion;
-                if(IsVisible&&FilterBox.Text==query){if(e.Key==Key.Enter)OpenFirstWidgetResult();else FocusWidgetResults();}
-            }
-            return;
-        }
         if(liveFiltering)
         {
             switch(e.Key)
@@ -2471,7 +2458,6 @@ public partial class PaneView : UserControl
 
     public void FocusFilter()
     {
-        if(IsWidget){FilterBox.Focus();FilterBox.SelectAll();return;}
         StopLiveFilter();
         FilterBox.Visibility=Visibility.Visible;Crumbs.Visibility=Visibility.Hidden;
         FilterBox.Text=searchQuery??"";FilterHint.Text=Dir==ThisPC?"Enter a path or search all files":"Enter a path or search this folder";
@@ -2490,7 +2476,6 @@ public partial class PaneView : UserControl
     void Filter_Changed(object s, TextChangedEventArgs e)
     {
         FilterHint.Visibility = FilterBox.Visibility==Visibility.Visible&&FilterBox.Text.Length==0 ? Visibility.Visible : Visibility.Collapsed;
-        if(IsWidget){Search(FilterBox.Text);return;}
         if(liveFiltering){liveFilterText=FilterBox.Text;ApplyFilter();UpdateFooter();return;}
         PathBox_Changed(s,e);
     }
@@ -2498,10 +2483,9 @@ public partial class PaneView : UserControl
     // (hidden-file policy and background rereads keep applying) and never runs the recursive search.
     bool liveFiltering;string liveFilterText="";
     public bool LiveFiltering=>liveFiltering;
-    bool CanLiveFilter=>!IsWidget&&!SpaceAnalyzing&&!InSearch&&Dir!=ThisPC&&Dir!="";
+    bool CanLiveFilter=>!SpaceAnalyzing&&!InSearch&&Dir!=ThisPC&&Dir!="";
     public void StartLiveFilter()
     {
-        if(IsWidget)return;
         if(!CanLiveFilter){Error?.Invoke("The live filter narrows a folder listing. Leave search, This PC or space analysis first.");return;}
         liveFiltering=true;Suggest.IsOpen=false;FilterChip.Visibility=Visibility.Visible;
         FilterBox.Visibility=Visibility.Visible;Crumbs.Visibility=Visibility.Hidden;
@@ -2644,23 +2628,10 @@ public partial class PaneView : UserControl
     void FitName()
     {
         if(SpaceAnalyzing){if(spaceNameColumn!=null)spaceNameColumn.Width=Math.Max(170,List.ActualWidth-365);return;}
-        if(IsWidget)
-        {
-            if(List.View is GridView widgetGrid)
-            {
-                double width=Math.Max(380,List.ActualWidth-42);
-                bool messages=widgetGrid.Columns.Any(c=>colKey.GetValueOrDefault(c)=="Message");
-                foreach(var column in widgetGrid.Columns)
-                    column.Width=width*(messages
-                        ? colKey.GetValueOrDefault(column) switch{"Name"=>0.25,"Location"=>0.25,"Size"=>0.08,"Modified"=>0.15,_=>0.27}
-                        : colKey.GetValueOrDefault(column) switch{"Name"=>0.34,"Location"=>0.36,"Size"=>0.10,_=>0.20});
-            }
-            return;
-        }
         // gutter: a strip of empty space kept right of the last column, to click on (see RowAt)
-        if (!IsWidget && Settings.ColumnWidths.ContainsKey("Name")) return; // dragged by the user: theirs, not the pane's
+        if (Settings.ColumnWidths.ContainsKey("Name")) return; // dragged by the user: theirs, not the pane's
         const double scrollbar = 14, padding = 14;
-        double gutter = IsWidget ? 16 : 110;
+        double gutter = 110;
         if(List.View is not GridView current)return;
         var others = current.Columns.Where(c => c != NameColumn).Sum(c => double.IsNaN(c.Width) ? c.ActualWidth : c.Width);
         NameColumn.Width = Math.Max(Dir==ThisPC?260:120, List.ActualWidth - others - scrollbar - padding - gutter);
@@ -2680,7 +2651,7 @@ public partial class PaneView : UserControl
     /// selection rectangle instead of picking up the file (Drag_Down), and the line shows where that begins.
     void PlaceNameEdge()
     {
-        bool show = Mode == ViewMode.Details&&!IsWidget&&!SpaceAnalyzing;
+        bool show = Mode == ViewMode.Details&&!SpaceAnalyzing;
         NameEdge.Visibility = show ? Visibility.Visible : Visibility.Collapsed;
         if (!show) return;
         // the same boundary Drag_Down tests, mapped through the list's text-size scale like the marquee
@@ -2691,7 +2662,6 @@ public partial class PaneView : UserControl
     public void SetView(ViewMode mode)
     {
         if(SpaceAnalyzing){AfterSpace(()=>SetView(mode));return;}
-        if(IsWidget)mode=ViewMode.Details;
         Mode = mode;
         PlaceNameEdge();
         var m = Modes.First(x => x.mode == mode);
@@ -2708,8 +2678,7 @@ public partial class PaneView : UserControl
             List.View = details;
             List.ClearValue(ItemsControl.ItemTemplateProperty);
             List.ClearValue(ItemsControl.ItemsPanelProperty);
-            if(IsWidget)List.ItemContainerStyle=(Style)FindResource("WidgetResultRow");
-            else List.ClearValue(ItemsControl.ItemContainerStyleProperty);
+            List.ClearValue(ItemsControl.ItemContainerStyleProperty);
             ScrollViewer.SetHorizontalScrollBarVisibility(List, ScrollBarVisibility.Auto); // columns wider than the pane scroll sideways
             Dispatcher.BeginInvoke(HideScrollCorner, DispatcherPriority.Loaded); // once the Details template is in
         }
@@ -2857,8 +2826,7 @@ public partial class PaneView : UserControl
             Icon = new TextBlock { Text = "\uE71C", FontFamily = new FontFamily("Segoe Fluent Icons, Segoe MDL2 Assets"), FontSize = 13 } };
         filter.Click += (_, _) => { if (liveFiltering) StopLiveFilter(); else StartLiveFilter(); };
         yield return filter;
-        if (!IsWidget) yield return FolderViewMenu();
-        if (!IsWidget)
+        yield return FolderViewMenu();
         {
             var nest = new MenuItem { Header = "Expandable folders", IsCheckable = true, IsChecked = nesting, IsEnabled = !SpaceAnalyzing,
                 ToolTip = "Details: open a folder's members below its row (Right opens, Left closes)",
@@ -2871,7 +2839,6 @@ public partial class PaneView : UserControl
             flat.Click += (_, _) => { if (FlatView) ClearFilter(); else ShowFlat(); };
             yield return flat;
         }
-        if (!IsWidget)
         {
             var term = new MenuItem { Header = "Terminal panel", InputGestureText = "Ctrl+Shift+`", IsCheckable = true, IsChecked = TerminalShown,
                 Icon = new TextBlock { Text = "\uE756", FontFamily = new FontFamily("Segoe Fluent Icons, Segoe MDL2 Assets"), FontSize = 13 } };

@@ -108,11 +108,14 @@ public partial class MainWindow
     }
     bool PreviewHeld(string path) => previewHeld.Count > 0 && Within(path, previewHeld);
     void QuickView() => ToggleQuickView(active, this);
-    internal void InspectShellClass(PaneView source,Entry entry,Window previewOwner=null)
+    /// An explicit entry in the preview window. Standalone (SAB-09, a Start menu result): without an owner when none is
+    /// given, centred on the screen and brought to the front.
+    internal void InspectShellClass(PaneView source,Entry entry,Window previewOwner=null,bool standalone=false)
     {
         if(quick!=null)quick.Close();
-        ToggleQuickView(source,previewOwner??this);
+        ToggleQuickView(source,standalone?previewOwner:previewOwner??this);
         quickExplicit=entry;quickShown=entry.Path;quickPreview.Show(entry);
+        if(standalone){quick.Topmost=true;quick.Topmost=false;quick.Activate();}
     }
     internal void ToggleQuickView(PaneView source, Window owner)
     {
@@ -124,7 +127,7 @@ public partial class MainWindow
         quick = new Window
         {
             Owner = owner, Width = 1000, Height = 720, MinWidth = 420, MinHeight = 320,
-            WindowStartupLocation = WindowStartupLocation.CenterOwner, Content = quickBody,
+            WindowStartupLocation = owner != null ? WindowStartupLocation.CenterOwner : WindowStartupLocation.CenterScreen, Content = quickBody,
             Background = Hex("#161B24"), Foreground = Foreground, FontFamily = FontFamily, FontSize = 12, ShowInTaskbar = false
         };
         AuxiliaryWindows.Prepare(quick,quickBody,scaleContent:false);
@@ -132,7 +135,6 @@ public partial class MainWindow
         HiddenTrialPresentation.Prepare(quick);
 #endif
         quick.SourceInitialized += (_, _) => ApplyAcrylic(quick);
-        if(owner is SearchWidgetWindow widget)quick.Deactivated+=(_,_)=>widget.DismissAfterDeactivation();
         quickPreview = new(this, quickBody, text => { if (quick != null){quick.Title = text;quick.Icon=PreviewControls.RendererIcon(quickPreview?.RendererId)??quickPreview?.Entry?.SmallIcon;} }, autoplay: true);
         void Follow() => PreviewFollow();
         source.StatsChanged += Follow;
@@ -175,7 +177,6 @@ public partial class MainWindow
         return false;
     }
     internal void RefreshPreviewModules() { ApplyPreviewAppearance(); PreviewSession.RefreshAll(); }
-    internal void CloseWidgetPreview(PaneView pane) { if (quickSource == pane) quick?.Close(); }
     void ApplyPreviewAppearance()
     {
         if (quickBody != null) quickBody.LayoutTransform = Settings.TextScale > 1 ? new ScaleTransform(Settings.TextScale, Settings.TextScale) : null;

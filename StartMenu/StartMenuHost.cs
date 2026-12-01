@@ -20,7 +20,7 @@ internal static class StartMenuHost
     static StartMenuWindow menu;
     static IntPtr mouseHook;
     static LowLevelProc mouseCallback;
-    static bool winDown, winCombo, swallowEscUp, swallowOrbUp;
+    static bool winDown, winCombo, swallowEscUp, swallowOrbUp, swallowSpaceUp;
     static Dispatcher dispatcher;
     /// While the helper stops, the menu window really closes; otherwise closing it only hides it.
     internal static bool Stopping { get; private set; }
@@ -97,6 +97,15 @@ internal static class StartMenuHost
             return true;
         }
         if (up && vk == 0x1B && swallowEscUp) { swallowEscUp = false; return true; }
+        // SAB-09: Ctrl+Alt+Space, the retired quick search popup's hotkey, opens the menu with its search box focused;
+        // 0xE8 after it so the Alt release that follows opens no window menu
+        if (down && vk == 0x20 && Held(0x11) && Held(0x12) && !Held(0x10))
+        {
+            swallowSpaceUp = true; Tap(0xE8, false, 0xE8, true);
+            Open(Trigger.Search, null);
+            return true;
+        }
+        if (up && vk == 0x20 && swallowSpaceUp) { swallowSpaceUp = false; return true; }
         return false;
     }
 
@@ -125,7 +134,7 @@ internal static class StartMenuHost
         return CallNextHookEx(mouseHook, code, message, data);
     }
 
-    internal enum Trigger { Win, CtrlEsc, Orb }
+    internal enum Trigger { Win, CtrlEsc, Orb, Search }
     /// The hook returns at once; the window work runs after it on the same thread.
     static void Open(Trigger trigger, Orb orb) => dispatcher.BeginInvoke(() => menu?.Toggle(trigger, orb ?? PrimaryOrb()));
 

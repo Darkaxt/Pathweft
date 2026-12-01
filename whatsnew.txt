@@ -1,6 +1,11 @@
 # Every release's notes, newest first, shown by What's new (WhatsNewWindow.cs).
 # "## version | date | title", then the notes: "- " a point, a line in ** ** a heading, anything else a paragraph.
 
+## 1.1.127 | 2026-12-01 | The quick search is now the Start menu's search
+- **Ctrl+Alt+Space opens the Start menu's search.** The separate quick search popup and the taskbar search box are gone; the shortcut now opens Pathweft's Start menu with the search box ready (Pathweft's Start menu must be on in Settings → Windows integration → Keyboard).
+- **What the popup had, the menu's search now has:** the Aa, Ab, ..\ and .* switches above the results (Alt+C, Alt+W, Alt+P, Alt+R), each file's size and date and each folder's date, a More row under each group that adds its next 20, and Space on a file or folder to see it in Pathweft's preview.
+- See more results takes the switches that are on into the This PC search tab.
+
 ## 1.1.126 | 2026-12-01 | The Start menu fades in and out
 - **The Start menu fades in and out** as StartAllBack's does: the whole menu, its glass and your picture appear over about an eighth of a second when it opens and fade away a little faster when it closes, instead of popping in and out.
 - As with its other transitions, it fades only with Windows' animations on and high contrast off.

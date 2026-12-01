@@ -57,6 +57,9 @@ internal sealed record Entry(string Name, EntryKind Kind, string Target)
     internal string Owner { get; init; }
     /// The right column's glyph (Segoe Fluent Icons), shown instead of the icon with StartAllBack's "Display glyph icons".
     internal string Glyph { get; init; }
+    /// SAB-09: a file or folder the search found, with its size (files only) and date from the index.
+    internal long? Size { get; init; }
+    internal DateTime? Modified { get; init; }
 }
 
 internal static class StartMenuShell

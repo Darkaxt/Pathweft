@@ -90,16 +90,6 @@ sealed partial class PackageProbe
             await Show(Copy(name),"office");Check(string.Equals((string)Get(preview,"RendererId"),"libreoffice",StringComparison.OrdinalIgnoreCase)&&Descendants<Image>(target).Any(image=>image.Source is BitmapSource),"Delivered fallback renders actual legacy presentation/Visio content: "+name);await Clear();
         }
         await VerifyCraftCores16(target,preview);
-        var widgetType=Type("SearchWidgetWindow");var widget=Activator.CreateInstance(widgetType,Flags,null,new object[]{owner},null);
-        try
-        {
-            var pane=(PaneView)Get(widget,"Pane");var ready=new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-            void Listed(){if(pane.Dir==work&&pane.Listed)ready.TrySetResult();}pane.StatsChanged+=Listed;
-            try{pane.Navigate(work);Listed();await ready.Task;}finally{pane.StatsChanged-=Listed;}
-            ((ListView)pane.FindName("List")).SelectedItem=pane.Items.Single(entry=>entry.Path==csv);
-            var menu=(ContextMenu)Call(widgetType,widget,"ResultMenu");
-            Check(menu.Items.OfType<MenuItem>().Any(item=>item.Header as string=="Open containing folder"&&item.IsEnabled)&&menu.Items.OfType<MenuItem>().Any(item=>item.Header as string=="Properties"&&item.InputGestureText=="Alt+Enter"&&item.IsEnabled),"Delivered widget exposes the real selection-bound reveal and native Properties menu with keyboard hints");
-        }finally{Call(widgetType,widget,"Shutdown");}
         Check(Type("Program").GetProperty("Executable",Flags).GetValue(null) as string==Path.Combine(AppContext.BaseDirectory,"Pathweft.exe"),"Delivered worker and destination links use the bundled application host, including from an independent assembly consumer");
         var identity=Type("ShellIdentity");
         Check(((string)identity.GetProperty("Current",Flags).GetValue(null)).StartsWith("Darkaxt.Pathweft.Copy.",StringComparison.Ordinal),"Delivered Shell verification is scoped to this explicit profile's separate application identity");

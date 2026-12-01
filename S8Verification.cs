@@ -20,7 +20,7 @@ public partial class MainWindow
             throw new ArgumentException("S8 isolated hidden presentation required.");
         var evidence=Directory.CreateDirectory(Path.Combine(root,"evidence")).FullName;
         var checks=new List<object>();int result=1;
-        SettingsWindow settings=null;SearchWidgetWindow widget=null;
+        SettingsWindow settings=null;
         void Check(bool success,string criterion)
         {
             checks.Add(new{criterion,passed=success});HiddenTrialPresentation.Phase=criterion;
@@ -150,7 +150,6 @@ public partial class MainWindow
             Width=1440;Height=960;await S1Verification.Snapshot(this,evidence,"native-dark-split-100");
             await S1Verification.Snapshot(settings,evidence,"native-dark-settings-100");
 
-            widget=new SearchWidgetWindow(this);widget.Show();await S1Verification.Navigate(widget.Pane,folder);
             EditorWindow.Open(Path.Combine(folder,"notes.txt"));
             await EditorWindow.CaptureForVerification(Path.Combine(evidence,"native-dark-editor"),false);
             Check(UpdateInstallationBlocker?.Contains("Close the editor")==true,"An open editor prevents updater shutdown of its work");
@@ -160,13 +159,10 @@ public partial class MainWindow
             await EditorWindow.CloseForVerification();
             Check(UpdateInstallationBlocker==null,"Closing the editor releases the updater's editor gate");
             Check(true,"The isolated editor's actual browser process exits after its controller closes");
-            Check(Appearance.Light&&((SolidColorBrush)widget.Foreground).Color==Appearance.Resolve("#E8E8E8"),"Already-open search widget changes with Native Light");
             Check(HiddenToggle.Content is Image {Source:DrawingImage}&&((string)HiddenToggle.ToolTip).Contains("Ctrl+H"),"Compact command artwork follows the light theme and retains shortcut guidance on hover");
             Check(((SolidColorBrush)Left.Items.First().AgeBrush).Color==Color.FromRgb(232,232,232),"Native file age markers use neutral metadata styling");
             await S1Verification.Snapshot(this,evidence,"native-light-split-100");
-            await S1Verification.Snapshot(widget,evidence,"native-light-widget-100");
             Invoke("ThemeDark");await Settled();
-            Check(!Appearance.Light&&((SolidColorBrush)widget.Foreground).Color==Appearance.Resolve("#E8E8E8"),"Already-open widget changes back without recreating its controls");
             Invoke("Text150");await Settled();
             await S1Verification.Snapshot(this,evidence,"native-dark-split-150");
             settings.Width=660;settings.Height=900;await S1Verification.Snapshot(settings,evidence,"native-dark-settings-150");
@@ -237,7 +233,7 @@ public partial class MainWindow
         catch(Exception error){checks.Add(new{failure=error.ToString()});}
         finally
         {
-            widget?.Shutdown();settings?.Close();
+            settings?.Close();
             File.WriteAllText(Path.Combine(evidence,"results.json"),JsonSerializer.Serialize(new{result,pid=Environment.ProcessId,runtime=Environment.Version.ToString(),checks,foreground=HiddenTrialPresentation.ForegroundEvents,limit="Offscreen WPF render and isolated real registry; live Shell/Win+E and packaged installation remain separate acceptance."},new JsonSerializerOptions{WriteIndented=true}));
             Close();Application.Current.Shutdown(result);
         }

@@ -18,7 +18,7 @@ public partial class MainWindow
     {
         if(!HiddenTrialPresentation.Enabled||!(Path.GetFullPath(root).StartsWith(@"D:\Temp\pathweft-s8-delivery\",StringComparison.OrdinalIgnoreCase)||Path.GetFullPath(root).StartsWith(@"D:\Temp\pathweft-s13-s9-s11\",StringComparison.OrdinalIgnoreCase)||Path.GetFullPath(root).StartsWith(@"D:\Temp\pathweft-s16\",StringComparison.OrdinalIgnoreCase)||Path.GetFullPath(root).StartsWith(@"D:\Temp\pathweft-s18\",StringComparison.OrdinalIgnoreCase)||Path.GetFullPath(root).StartsWith(@"D:\Temp\pathweft-s39\",StringComparison.OrdinalIgnoreCase)||Path.GetFullPath(root).StartsWith(@"D:\Temp\pathweft-s40\",StringComparison.OrdinalIgnoreCase)||Path.GetFullPath(root).StartsWith(@"D:\Temp\pathweft-s41-junction-fix\",StringComparison.OrdinalIgnoreCase)||Path.GetFullPath(root).StartsWith(@"D:\Temp\pathweft-s44-maintenance\",StringComparison.OrdinalIgnoreCase)||Path.GetFullPath(root).StartsWith(@"D:\Temp\pathweft-transfer-progress\",StringComparison.OrdinalIgnoreCase)||HiddenTrialPresentation.SandboxIndexTrial&&Path.GetFullPath(root)==@"C:\Coordinator\Work\trial"))throw new ArgumentException("Owned hidden fixture required.");
         Application.Current.ShutdownMode=ShutdownMode.OnExplicitShutdown;
-        var checks=new List<object>(); int result=1; SettingsWindow settings=null;SearchWidgetWindow widget=null;
+        var checks=new List<object>(); int result=1; SettingsWindow settings=null;
         void Check(bool passed,string criterion)
         {
             checks.Add(new{criterion,passed});
@@ -66,142 +66,6 @@ public partial class MainWindow
             {await VerifyPreviewCorrection(root,Check);result=0;return;}
             if(Environment.GetEnvironmentVariable("PATHWEFT_VERIFY_ARCHIVE_DRAG_ONLY")=="1")
             {await VerifyArchiveDragRegression(root,Check);result=0;return;}
-            if(Environment.GetEnvironmentVariable("PATHWEFT_VERIFY_WIDGET_DISMISS_ONLY")=="1")
-            {
-                widget=new SearchWidgetWindow(this);widget.ShowSearch("");await Settled();
-                var flags=System.Reflection.BindingFlags.Static|System.Reflection.BindingFlags.NonPublic;
-                var writeFlag=typeof(UIElement).GetMethod("WriteFlag",System.Reflection.BindingFlags.Instance|System.Reflection.BindingFlags.NonPublic);
-                var focusFlag=Enum.Parse(writeFlag.GetParameters()[0].ParameterType,"IsKeyboardFocusWithinCache");
-                void FocusFlag(bool value)=>writeFlag.Invoke(widget,new object[]{focusFlag,value});
-                var activeKey=(DependencyPropertyKey)typeof(Window).GetField("IsActivePropertyKey",flags).GetValue(null);
-                var deactivate=typeof(Window).GetMethod("OnDeactivated",System.Reflection.BindingFlags.Instance|System.Reflection.BindingFlags.NonPublic);
-                // Arrange the reported WPF focus state without moving native
-                // focus or synthesizing desktop input. Invoke the real event.
-                FocusFlag(true);
-                Check(widget.IsKeyboardFocusWithin,"The regression arranges retained WPF keyboard focus during deactivation");
-                deactivate.Invoke(widget,new object[]{EventArgs.Empty});await Settled();
-                Check(!widget.IsVisible,"Deactivation dismisses even while the query still reports keyboard focus");
-                FocusFlag(false);widget.ShowSearch("");await Settled();
-                widget.Preview();await Settled();
-                var preview=quick;preview.Owner=widget;preview.SetValue(activeKey,true);
-                deactivate.Invoke(widget,new object[]{EventArgs.Empty});await Settled();
-                Check(widget.IsVisible&&preview.IsVisible,"Focus moving into the owned preview keeps the popup and preview open");
-                preview.SetValue(activeKey,false);deactivate.Invoke(preview,new object[]{EventArgs.Empty});await Settled();
-                Check(!widget.IsVisible&&quick==null,"Leaving the owned preview dismisses the complete popup interaction");
-                widget.ShowSearch("");await Settled();
-                deactivate.Invoke(widget,new object[]{EventArgs.Empty});
-                widget.SetValue(activeKey,true);await Settled();
-                Check(widget.IsVisible,"A reactivated popup survives a queued prior deactivation check");
-                widget.SetValue(activeKey,false);deactivate.Invoke(widget,new object[]{EventArgs.Empty});await Settled();
-                Check(!widget.IsVisible,"The popup can dismiss normally again after reactivation");
-                widget.ShowSearch("");await Settled();
-                widget.RaiseEvent(new System.Windows.Input.KeyEventArgs(System.Windows.Input.Keyboard.PrimaryDevice,PresentationSource.FromVisual(widget),Environment.TickCount,System.Windows.Input.Key.Escape){RoutedEvent=System.Windows.Input.Keyboard.PreviewKeyDownEvent});
-                Check(!widget.IsVisible&&HiddenTrialPresentation.ForegroundViolations==0,"Escape remains available and the event regression never activates a desktop window");
-                result=0;return;
-            }
-            if(Environment.GetEnvironmentVariable("PATHWEFT_VERIFY_WIDGET_ONLY")=="1")
-            {
-                widget=new SearchWidgetWindow(this);widget.ShowSearch();await Settled();
-                var input=(TextBox)widget.Pane.FindName("FilterBox");
-                var list=widget.Pane.ListForVerification;
-                string known=@"D:\Projects\Pathweft\README.md";
-                bool Known()=>widget.Pane.Items.Any(e=>e.Path.Equals(known,StringComparison.OrdinalIgnoreCase));
-                async Task Query(string text){input.Text=text;await widget.Pane.SearchCompletion;await Settled();}
-                async Task Flip(string name)
-                {
-                    var toggle=(System.Windows.Controls.Primitives.ToggleButton)widget.Pane.FindName(name);
-                    ((IToggleProvider)new ToggleButtonAutomationPeer(toggle).GetPattern(PatternInterface.Toggle)).Toggle();
-                    await widget.Pane.SearchCompletion;await Settled();
-                }
-                Check(widget.WindowStyle==WindowStyle.None&&widget.Pane.Dir==PaneView.ThisPC&&!widget.Pane.Items.Any(),"The compact widget opens to an empty global query without a caption/header or drive listing");
-                Check(((DockPanel)widget.Content).Children.Count==2&&widget.Notice.Visibility==Visibility.Collapsed&&((DockPanel)widget.Pane.FindName("PathBar")).Children.OfType<Button>().All(b=>!b.IsVisible)&&!((FrameworkElement)((TextBlock)widget.Pane.FindName("Footer")).Parent).IsVisible,"Only search/match controls and results are visible; navigation, destination and action/view/sort bars are absent");
-                var widgetHeaders=((GridView)list.View).Columns.Select(c=>c.Header is Panel header?header.Children.OfType<TextBlock>().Last().Text:c.Header?.ToString()).ToArray();
-                Check(widgetHeaders.SequenceEqual(new[]{"Name","Location","Size","Date modified"}),"The real result view has the four restrained reference columns: "+string.Join(" | ",widgetHeaders));
-                input.Text="no_such_widget_result";input.Text="path:\"D:\\Projects\\Pathweft\" \"README.md\"";
-                await widget.Pane.SearchCompletion;await Settled();
-                File.WriteAllText(Path.Combine(root,"widget-query-state.json"),JsonSerializer.Serialize(new{known=Known(),request=widget.Pane.SearchRequest,text=input.Text,notice=widget.Pane.SearchNotice,items=widget.Pane.Items.Select(entry=>new{entry.Path,entry.Message})}));
-                Check(Known()&&widget.Pane.SearchRequest.Scope==1&&widget.Pane.SearchRequest.Query==input.Text,"Actual text changes query the global Pathweft index and a superseded query cannot overwrite newer results");
-                widget.Pane.List.SelectedItem=widget.Pane.Items.Single(entry=>entry.Path.Equals(known,StringComparison.OrdinalIgnoreCase));
-                bool originalAutoEditor=Settings.InternalEditor;Settings.InternalEditor=false;
-                var failedRow=widget.Pane.Selected.Single();var errorDelivered=new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-                void OpeningFailed(object sender,System.ComponentModel.PropertyChangedEventArgs change){if(change.PropertyName==nameof(Entry.Message)&&failedRow.Message.StartsWith("Could not open:"))errorDelivered.TrySetResult();}
-                failedRow.PropertyChanged+=OpeningFailed;
-                try
-                {
-                    widget.Pane.ExternalOpenForVerification=_=>throw new System.ComponentModel.Win32Exception(2,"Widget opening fixture failure");
-                    widget.Pane.OpenSelected();await errorDelivered.Task;await Settled();
-                    Check(((GridView)list.View).Columns.Count==5&&failedRow.Message.StartsWith("Could not open:"),"A widget file-open failure adds only its useful Message column");
-                    var retried=new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);widget.Pane.ExternalOpenForVerification=_=>retried.TrySetResult();
-                    widget.Pane.OpenSelected();await retried.Task;await Settled();
-                    Check(((GridView)list.View).Columns.Count==4,"Successful widget retry restores the compact four-column view");
-                }
-                finally{Settings.InternalEditor=originalAutoEditor;widget.Pane.ExternalOpenForVerification=null;failedRow.PropertyChanged-=OpeningFailed;}
-                Check(ReferenceEquals(list.ItemContainerStyle,widget.Pane.FindResource("WidgetResultRow")),"Live query results retain their plain popup row template without file-pane stripes or age bars");
-                FileExplorer.Search.IndexedSearch.ServiceOverride=new FileExplorer.Search.IndexServiceClient("Pathweft-missing-widget-verification-"+Guid.NewGuid().ToString("N"));
-                await Query("README");
-                Check(!widget.Pane.Items.Any()&&((FrameworkElement)widget.Pane.FindName("SearchCoverage")).IsVisible&&!string.IsNullOrWhiteSpace(widget.Pane.SearchNotice),"An unavailable index shows a concise error and clears stale results");
-                FileExplorer.Search.IndexedSearch.ServiceOverride=null;
-                await Query(@"D:\Projects\Pathweft");
-                Check(widget.Pane.Dir==PaneView.ThisPC,"Typing an existing path stays a global search rather than navigating a mini file browser");
-                await Query("path:\"D:\\Projects\\Pathweft\" readme.md");Check(Known(),"Default widget matching is case insensitive");
-                await Flip("MatchCase");Check(!Known(),"The compact Match case control changes actual indexed results");await Flip("MatchCase");
-                await Query(@"^D:\\Projects\\Pathweft\\README\.md$");await Flip("MatchPath");await Flip("MatchRegex");await Flip("MatchCase");
-                Check(Known()&&!((Control)widget.Pane.FindName("MatchWord")).IsEnabled,"Regex, path and case controls retain their actual index semantics in the compact input");
-                var options=widget.Pane.MatchOptions;widget.Handoff();await Left.SearchCompletion;await Settled();
-                Check(!widget.IsVisible&&Left.MatchOptions==options&&Left.Items.Any(e=>e.Path.Equals(known,StringComparison.OrdinalIgnoreCase)),"The Ctrl+Enter handoff command preserves the real query/options and dismisses the popup");
-                widget.ShowSearch();await widget.Pane.SearchCompletion;
-                await Flip("MatchRegex");await Flip("MatchPath");await Flip("MatchCase");
-                await Query("path:\"C:\\Windows\\System32\" ext:dll");
-                int pageCount=widget.Pane.Items.Count();Check(pageCount>0&&widget.Pane.IndexedTotal>pageCount,"The live global query has more real results than one index page");
-                list.ScrollIntoView(widget.Pane.Items.Last());await Settled();await widget.Pane.SearchCompletion;await Settled();
-                Check(widget.Pane.Items.Count()>pageCount&&!((Control)widget.Pane.FindName("MoreResults")).IsVisible,"Scrolling the actual results loads the next page without a paging action bar");
-                foreach(double scale in new[]{1.0,1.5})foreach(double width in new[]{520d,720d})
-                {
-                    Settings.TextScale=scale;widget.ApplyTextScale();widget.Width=width*scale;widget.Height=520*scale;await Settled();
-                    Check(((GridView)list.View).Columns.Sum(c=>c.Width)<=list.ActualWidth&&input.ActualWidth>160,"Query and result columns fit the compact width "+width+" at text scale "+scale);
-                    await S1Verification.Snapshot(widget,root,$"compact-widget-{scale*100:0}-{width:0}");
-                }
-                Settings.TextScale=1;widget.ApplyTextScale();
-                widget.Width=720;widget.Height=520;
-                foreach(string theme in new[]{"light","original"})
-                {
-                    Settings.NativeTheme=theme!="original";Settings.NativeMode=theme=="original"?"dark":theme;ApplyAppearance();await Settled();
-                    Check(ReferenceEquals(widget.Background,Root.Background),"The compact popup follows the main "+theme+" theme background");
-                    await S1Verification.Snapshot(widget,root,"compact-widget-theme-"+theme);
-                }
-                Settings.NativeTheme=true;Settings.NativeMode="dark";ApplyAppearance();await Settled();
-                await Query("path:\"D:\\Projects\\Pathweft\" \"README.md\"");
-                list.SelectedItem=widget.Pane.Items.First(e=>e.Path.Equals(known,StringComparison.OrdinalIgnoreCase));
-                var opened=new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-                widget.Pane.ExternalOpenForVerification=start=>{Check(start.FileName==known&&start.UseShellExecute,"Enter reaches the existing Windows file-open boundary for the selected result");opened.TrySetResult();};
-                bool editor=Settings.InternalEditor;Settings.InternalEditor=false;
-                try{input.RaiseEvent(new System.Windows.Input.KeyEventArgs(System.Windows.Input.Keyboard.PrimaryDevice,PresentationSource.FromVisual(widget),Environment.TickCount,System.Windows.Input.Key.Enter){RoutedEvent=System.Windows.Input.Keyboard.PreviewKeyDownEvent});await opened.Task;}
-                finally{Settings.InternalEditor=editor;widget.Pane.ExternalOpenForVerification=null;}
-                await Query("");Check(!widget.Pane.Items.Any()&&input.Visibility==Visibility.Visible&&((FrameworkElement)widget.Pane.FindName("Crumbs")).Visibility!=Visibility.Visible,"Clearing the input empties results without showing drives or breadcrumbs");
-                await Query("path:\"D:\\Projects\\Pathweft\" folder: docs");
-                string docs=@"D:\Projects\Pathweft\docs";list.SelectedItem=widget.Pane.Items.First(e=>e.Path.Equals(docs,StringComparison.OrdinalIgnoreCase));
-                var navigated=new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-                void FolderLocated(){if(new[]{Left,Right}.Any(p=>p.Dir==docs&&p.Listed&&!p.InSearch))navigated.TrySetResult();}
-                Left.StatsChanged+=FolderLocated;Right.StatsChanged+=FolderLocated;
-                try{widget.Pane.OpenSelected();FolderLocated();await navigated.Task;}finally{Left.StatsChanged-=FolderLocated;Right.StatsChanged-=FolderLocated;}
-                Check(!widget.IsVisible&&widget.Pane.Dir==PaneView.ThisPC,"Folder results open in the main manager and dismiss the global search popup");
-                // An owned archive (old release folders are not kept): poll the installed index, bounded, until it lists it.
-                string archive=Path.Combine(root,"widget archive.zip");
-                using(var zip=System.IO.Compression.ZipFile.Open(archive,System.IO.Compression.ZipArchiveMode.Create))using(var entry=new StreamWriter(zip.CreateEntry("inside.txt").Open()))entry.Write("indexed archive");
-                var archiveDeadline=DateTime.UtcNow.AddMinutes(2);
-                do{widget.ShowSearch("path:\""+root+"\" \"widget archive.zip\"");await widget.Pane.SearchCompletion;}
-                while(!widget.Pane.Items.Any(e=>e.Path.Equals(archive,StringComparison.OrdinalIgnoreCase))&&DateTime.UtcNow<archiveDeadline&&await Task.Delay(250).ContinueWith(_=>true));
-                list.SelectedItem=widget.Pane.Items.Single(e=>e.Path.Equals(archive,StringComparison.OrdinalIgnoreCase));
-                var archiveOpened=new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-                void ArchiveLocated(){if(new[]{Left,Right}.Any(p=>p.ArchiveRoot?.Archive==archive&&p.Listed&&p.Items.Any()))archiveOpened.TrySetResult();}
-                Left.StatsChanged+=ArchiveLocated;Right.StatsChanged+=ArchiveLocated;
-                try{widget.Pane.OpenSelected();ArchiveLocated();await archiveOpened.Task;}finally{Left.StatsChanged-=ArchiveLocated;Right.StatsChanged-=ArchiveLocated;}
-                Check(!widget.IsVisible&&widget.Pane.Dir==PaneView.ThisPC,"An indexed ZIP result opens its real contents in the main manager without turning the popup into a file browser");
-                widget.ShowSearch("README.md");await widget.Pane.SearchCompletion;
-                widget.RaiseEvent(new System.Windows.Input.KeyEventArgs(System.Windows.Input.Keyboard.PrimaryDevice,PresentationSource.FromVisual(widget),Environment.TickCount,System.Windows.Input.Key.Escape){RoutedEvent=System.Windows.Input.Keyboard.PreviewKeyDownEvent});
-                Check(!widget.IsVisible&&HiddenTrialPresentation.ForegroundViolations==0,"Escape dismisses the popup and the complete hidden workflow causes zero foreground activation");
-                result=0;return;
-            }
             if(Environment.GetEnvironmentVariable("PATHWEFT_VERIFY_SETTINGS_ACTION_ONLY")=="1")
             {
                 settings=new SettingsWindow(this);settings.Show();await Settled();
@@ -350,14 +214,6 @@ public partial class MainWindow
             await Enter("path:\"D:\\Projects\\Pathweft\" \"README.md\"");
             Check(Left.InSearch&&Left.SearchRequest.Scope==1&&Left.Items.Any(e=>e.Path.Equals(@"D:\Projects\Pathweft\README.md",StringComparison.OrdinalIgnoreCase)),"Searching from This PC queries the real global Pathweft index");
             Check(Left.FindName("SearchBar")==null&&Left.FindName("SearchScope")==null&&Left.FindName("SearchOptions")==null&&Left.FindName("SearchSubmit")==null,"The second row, mode selector, funnel and search icon are absent");
-            widget=new SearchWidgetWindow(this);
-            widget.ShowSearch(@"^D:\\Projects\\Pathweft\\README\.md$");
-            await Toggle(widget.Pane,"MatchCase");await Toggle(widget.Pane,"MatchPath");await Toggle(widget.Pane,"MatchRegex");
-            Check(HasReadme(widget.Pane),"Taskbar widget searches with its independent inline match options");
-            var match=widget.Pane.MatchOptions;
-            widget.Handoff();await Settled();await Left.SearchCompletion;
-            Check(Left.MatchOptions==match&&HasReadme(Left)&&Left.SearchRequest.Scope==1,"Actual widget-to-pane handoff preserves query, global location and all match options");
-            widget.Shutdown();widget=null;
             Check(((SolidColorBrush)Root.Background).Color==Color.FromRgb(20,20,20)&&SidebarPanel.Background==Brushes.Transparent,"Native dark outer background exactly matches the sidebar while panes retain gray surfaces");
             await S1Verification.Snapshot(this,root,"native-unified-header");
             foreach(var scale in new[]{1.0,1.5})
@@ -444,7 +300,6 @@ public partial class MainWindow
         catch(Exception error){checks.Add(new{failure=error.ToString()});}
         finally
         {
-            widget?.Shutdown();
             foreach(var help in Application.Current.Windows.OfType<HelpWindow>().ToArray())help.Close();
             settings?.Close();
             var closed=new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);

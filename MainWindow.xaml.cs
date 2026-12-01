@@ -62,11 +62,11 @@ public partial class MainWindow : Window
             folderJumpList?.Dispose();
             shellFolderViews?.Dispose();
             foreach(var pane in new[]{Left,Right})pane.CloseView();
-            taskbarSearch?.Dispose();tray?.Dispose();
+            tray?.Dispose();
             RemoteTempCopies.Cleanup(); // BROWSE-09
             AdministratorCopies.Cleanup(); // ACCESS-10
         };
-        SourceInitialized += (_, _) => { ApplyAcrylic(this); WatchShellChanges(); taskbarSearch = new(this); taskbarSearch.ApplySettings();
+        SourceInitialized += (_, _) => { ApplyAcrylic(this); WatchShellChanges();
             // Shell folder views are optional: a missing or mismatched handler DLL (an interrupted
             // Setup) must never stop the window from opening.
             try { shellFolderViews=new(this); } catch(Exception error)when(error is DllNotFoundException or EntryPointNotFoundException or BadImageFormatException) { } };
@@ -326,8 +326,6 @@ public partial class MainWindow : Window
         SidebarPanel.LayoutTransform = Settings.SidebarScale != 1 ? new ScaleTransform(Settings.SidebarScale, Settings.SidebarScale) : null;
         Left.ApplyScales(); Right.ApplyScales();
         Left.RefreshAppearance(); Right.RefreshAppearance();
-        foreach(var widget in Application.Current.Windows.OfType<SearchWidgetWindow>()) widget.Pane.RefreshAppearance();
-        taskbarSearch?.Widget?.ApplyTextScale();
         ApplyPreviewAppearance();
         UpdateCommandStates();
         ApplyArchiveAppearance();
@@ -396,7 +394,6 @@ public partial class MainWindow : Window
     {
         PaneView.ShowHidden = Settings.ShowHidden;
         Left.RefreshVisibility(); Right.RefreshVisibility();
-        taskbarSearch?.Widget?.Pane.RefreshVisibility();
         RefreshFolderTreeVisibility();
         foreach(var card in Cards)if(card.Session.ModuleId=="archive")card.Session.Refresh();
         if(quickPreview?.ModuleId=="archive")quickPreview.Refresh();
@@ -525,6 +522,8 @@ public partial class MainWindow : Window
         if(S8ShellTrial.Enabled&&path=="--s8-close"){Quit();return;}
 #endif
         if (startHidden) FinishHiddenStart(); // opened before the sign-in start finished drawing
+        // SAB-09: a Start menu result previewed with Space: the preview window alone comes to the front
+        if (path != null && path.StartsWith(PreviewRequest, StringComparison.Ordinal)) { PreviewFound(path[PreviewRequest.Length..]); return; }
         if (!IsVisible) Show(); // hidden to the notification area
         if (!string.IsNullOrEmpty(path)) OpenPath(active, path);
 #if DEBUG
@@ -543,6 +542,12 @@ public partial class MainWindow : Window
 
     /// SAB-06: "?search=<text>" opens a new This PC tab searching the index for the text.
     internal const string SearchRequest = "?search=";
+    /// SAB-09: the Start menu's See more results with its match toggles on: "?search-match=<flags>;<text>".
+    internal const string MatchedSearchRequest = "?search-match=";
+    /// SAB-09: Space on a Start menu search result: "?preview=<path>" shows it in Pathweft's preview window.
+    internal const string PreviewRequest = "?preview=";
+    internal static string SearchRequestFor(string text, FileExplorer.Search.SearchMatchOptions match) =>
+        match == FileExplorer.Search.SearchMatchOptions.None ? SearchRequest + text : MatchedSearchRequest + (int)match + ";" + text;
 
     /// A folder opens as a new tab; a file opens its folder with the file selected — what "show in
     /// folder" asks for (the agent passes those on from Explorer windows other programs open). A folder
@@ -555,6 +560,22 @@ public partial class MainWindow : Window
         {
             pane.NewStartTab(); SetActive(pane);
             if (path.Length > SearchRequest.Length) pane.Search(path[SearchRequest.Length..]);
+            return;
+        }
+        if (path.StartsWith(MatchedSearchRequest, StringComparison.Ordinal))
+        {
+            var rest = path[MatchedSearchRequest.Length..];
+            int semi = rest.IndexOf(';');
+            if (semi <= 0 || !int.TryParse(rest[..semi], out int flags)) return;
+            pane.NewStartTab(); SetActive(pane);
+            if (rest.Length > semi + 1) pane.SearchMatching(rest[(semi + 1)..], (FileExplorer.Search.SearchMatchOptions)(flags & 15));
+            return;
+        }
+        // at a first start the window is shown first, so the preview opens over it
+        if (path.StartsWith(PreviewRequest, StringComparison.Ordinal))
+        {
+            var target = path[PreviewRequest.Length..];
+            Dispatcher.BeginInvoke(() => PreviewFound(target), System.Windows.Threading.DispatcherPriority.ApplicationIdle);
             return;
         }
         string folder, select = null;
@@ -573,6 +594,16 @@ public partial class MainWindow : Window
         }
         pane.NewTab();
         pane.Navigate(folder, select);
+    }
+
+    /// SAB-09: a file or folder the Start menu's search found, in the preview window (Space or Esc closes it). Owned by
+    /// the main window only while that is on screen, so a preview from the menu shows when Pathweft is hidden or minimized.
+    void PreviewFound(string target)
+    {
+        int missing = 0;
+        var entry = PaneView.MemberEntry(target, ref missing);
+        if (missing > 0) { if (IsVisible) Status.Text = entry.Message + ": " + target; return; }
+        InspectShellClass(active, entry, IsVisible && WindowState != WindowState.Minimized ? this : null, standalone: true);
     }
 
     /// A file found elsewhere in Pathweft (Find duplicates): its folder, with it selected, in the active pane.

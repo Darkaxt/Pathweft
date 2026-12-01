@@ -237,16 +237,6 @@ public partial class MainWindow
         var spaceRenderer=(F3dViewer)quickPreview.ViewerForVerification;
         check(quickPreview.State=="ready"&&quickPreview.ModuleId=="f3d","Space preview uses the same expanded embedded model reader");
         quick.Close();await PreviewSession.DrainAsync();check(!spaceRenderer.WorkerAlive,"Closing Space preview joins the actual native worker");
-        var widget=new SearchWidgetWindow(this);
-        try
-        {
-            widget.ShowSearch();await S1Verification.Navigate(widget.Pane,root);
-            widget.Pane.List.SelectedItem=widget.Pane.Items.Single(e=>e.Path==obj);
-            widget.Preview();await quickPreview.Completion;
-            check(quickPreview.State=="ready"&&quickPreview.ModuleId=="f3d","Widget preview uses the same model reader and native lifecycle");
-            quick.Close();widget.Dismiss();await PreviewSession.DrainAsync();
-        }
-        finally{widget.Shutdown();}
         check(HiddenTrialPresentation.ForegroundViolations==0,"Preview correction checks never activate a desktop window");
     }
     static string HashFile(string path){using var stream=File.OpenRead(path);return Convert.ToHexString(SHA256.HashData(stream));}

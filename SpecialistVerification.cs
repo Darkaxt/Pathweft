@@ -330,13 +330,6 @@ public partial class MainWindow
             quickPage.RaiseEvent(new System.Windows.Input.KeyEventArgs(System.Windows.Input.Keyboard.PrimaryDevice,PresentationSource.FromVisual(quickPage),Environment.TickCount,System.Windows.Input.Key.Enter){RoutedEvent=System.Windows.Input.Keyboard.PreviewKeyDownEvent});await quickOffice.Completion;
             check(PreviewChildren<TextBlock>(quickBody).Any(text=>text.Text=="Page 64 of 64"),"The actual Space surface navigates to the native document's final page");
             quick.Close();await PreviewSession.DrainAsync();
-            var widget=new SearchWidgetWindow(this);
-            try{
-                widget.ShowSearch("");await S1Verification.Navigate(widget.Pane,root);widget.Pane.List.SelectedItem=widget.Pane.Items.Single(item=>item.Path==surface);
-                widget.Preview();await quickPreview.Completion;
-                check(quickPreview.State=="ready"&&quickPreview.RendererId=="WordCraft","Actual search-widget Preview renders the bundled Office core without an associated application");
-                quick.Close();await PreviewSession.DrainAsync();
-            }finally{widget.Shutdown();}
             Settings.Preview=false;ApplyPreview();await PreviewSession.DrainAsync();
             string officeZip=Path.Combine(root,"office.zip");using(var archive=System.IO.Compression.ZipFile.Open(officeZip,System.IO.Compression.ZipArchiveMode.Create))archive.CreateEntryFromFile(surface,"docs/surface.docx");
             await S1Verification.Navigate(Left,officeZip+"\\docs");SetActive(Left);Left.List.SelectedItem=Left.Items.Single(item=>item.Name=="surface.docx");

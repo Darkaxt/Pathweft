@@ -8,6 +8,5 @@
   </PropertyGroup>
   <ItemGroup>
     <Compile Include="../../Search/IndexedQuery.cs" Link="IndexedQuery.cs" />
-    <Compile Include="../../Search/TaskbarLayout.cs" Link="TaskbarLayout.cs" />
   </ItemGroup>
 </Project>

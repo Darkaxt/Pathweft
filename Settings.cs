@@ -38,8 +38,6 @@ public static class Settings
     public static HashSet<string> DisabledPreviewModules = new(new[] { "f3d" }, StringComparer.Ordinal);
     public static volatile int PerformanceRetention=7;
     public static string[] CpuProcessColumns, RamProcessColumns; // shown columns per analysis view; null = defaults
-    public static bool TaskbarSearch;        // explicit opt-in; lifetime belongs to the running application
-    public static bool TaskbarSearchBox = true;
     public static bool ItemTips = true;      // hovering a file shows its full name, type, size and date
     public static bool DeleteSound = true;   // Shift+Delete's warning and Windows' delete sound; off = silent
     public static string BackgroundImage = ""; // a picture behind the panes, "" = none
@@ -157,8 +155,6 @@ public static class Settings
                 case "terminal.height" when double.TryParse(v, CultureInfo.InvariantCulture, out var th) && double.IsFinite(th): TerminalHeight = Math.Clamp(th, 120, 2000); break;
                 case "scale.list" when double.TryParse(v, CultureInfo.InvariantCulture, out var s4) && double.IsFinite(s4): ListScale = Math.Clamp(s4, 0.8, 1.5); break;
                 case "preview.modules.disabled": DisabledPreviewModules = new(v.Split(',', StringSplitOptions.RemoveEmptyEntries), StringComparer.Ordinal); break;
-                case "taskbarsearch": TaskbarSearch = v == "1"; break;
-                case "taskbarsearchbox": TaskbarSearchBox = v == "1"; break;
                 case "itemtips": ItemTips = v == "1"; break;
                 case "deletesound": DeleteSound = v == "1"; break;
                 case "bgimage": BackgroundImage = v; break;
@@ -256,8 +252,6 @@ public static class Settings
             $"scale.list={ListScale.ToString(CultureInfo.InvariantCulture)}",
             $"terminal.height={TerminalHeight.ToString(CultureInfo.InvariantCulture)}",
             $"preview.modules.disabled={string.Join(",", DisabledPreviewModules.OrderBy(id => id, StringComparer.Ordinal))}",
-            $"taskbarsearch={(TaskbarSearch ? 1 : 0)}",
-            $"taskbarsearchbox={(TaskbarSearchBox ? 1 : 0)}",
             $"itemtips={(ItemTips ? 1 : 0)}",
             $"deletesound={(DeleteSound ? 1 : 0)}",
             $"bgimage={BackgroundImage}",

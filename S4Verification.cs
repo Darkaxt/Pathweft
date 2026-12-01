@@ -748,7 +748,7 @@ public partial class MainWindow
                 }
                 catch (Exception ex) { result = 1; observations.Add(new { clipboardRestorationFailure = ex.ToString() }); }
             }
-            closingPreviews = true; taskbarSearch?.Dispose();
+            closingPreviews = true;
             foreach (Window window in Application.Current.Windows.Cast<Window>().ToArray()) if (window != this) window.Close();
             PreviewSession.ClearAll(); await PreviewSession.DrainAsync();
             if (!clipboardChanged || clipboardFinished)

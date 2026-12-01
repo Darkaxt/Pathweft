@@ -160,16 +160,7 @@ public partial class MainWindow
             Check(more.Visibility == Visibility.Visible, "All-hidden indexed page retains its next-page action");
             more.RaiseEvent(new RoutedEventArgs(Button.ClickEvent)); await Left.SearchCompletion;
             Check(Left.Items.Count() == 5 && Left.Items.All(e => e.Name.StartsWith("pwfui_hit_visible")), "Real index paging advances past hidden page and prunes hidden ancestors");
-            Settings.TaskbarSearch = true; taskbarSearch.ShowSearch(); Settings.TaskbarSearch = false;
-            var widget = taskbarSearch.Widget;
-            await S1Verification.Navigate(widget.Pane, folder);
-            widget.Pane.VerificationSearchScope=0;
-            widget.Pane.Search("pwfui_hit_"); await widget.Pane.SearchCompletion;
-            Check(widget.Pane.Items.All(e => e.Name.StartsWith("pwfui_hit_visible")), "Search widget shares hidden filtering before toggle (it pages on past hidden hits by itself): " + widget.Pane.Items.Count());
             await Hidden(filter);
-            await widget.Pane.SearchCompletion;
-            Check(widget.Pane.Items.Count() == 200, "Global toggle refreshes the actual widget query without a second setting");
-            widget.Dismiss();
             more.RaiseEvent(new RoutedEventArgs(Button.ClickEvent)); await Left.SearchCompletion;
             Check(Left.Items.Count() == total, "Showing hidden restores every indexed match across pages");
             Left.Search("pwfui_hit_"); var superseded = Left.SearchCompletion;
@@ -231,10 +222,8 @@ public partial class MainWindow
         catch (Exception ex) { checks.Add(new { failure = ex.ToString() }); }
         finally
         {
-            Left.StopWidgetWork(); Right.StopWidgetWork();
-            taskbarSearch?.Widget?.Pane.StopWidgetWork();
+            Left.StopWorkForVerification(); Right.StopWorkForVerification();
             await Task.WhenAll(Left.IconTasksForVerification.Concat(Right.IconTasksForVerification));
-            if (taskbarSearch?.Widget is { } openWidget) await Task.WhenAll(openWidget.Pane.IconTasksForVerification);
             foreach (string path in Directory.EnumerateFileSystemEntries(Path.Combine(root, "fixtures"), "*", SearchOption.AllDirectories))
             { var attributes = File.GetAttributes(path); if ((attributes & FileAttributes.ReadOnly) != 0) File.SetAttributes(path, attributes & ~FileAttributes.ReadOnly); }
             File.WriteAllText(Path.Combine(evidence, "results.json"), JsonSerializer.Serialize(new { result, pid = Environment.ProcessId, HiddenTrialPresentation.ForegroundViolations, checks }, new JsonSerializerOptions { WriteIndented = true }));

@@ -69,7 +69,7 @@ internal static class HiddenTrialPresentation
          Settings.Profile?.StartsWith(@"D:\Temp\pathweft-rars-native\", StringComparison.OrdinalIgnoreCase) == true || SandboxIndexTrial);
     internal static bool PrivateSpaceTrial=>Environment.GetEnvironmentVariable("PATHWEFT_SPECIALIST_SCENARIO") is "space-ui" or "performance-native" or "browse"&&
         Environment.GetEnvironmentVariable("PATHWEFT_PRIVATE_MENU_DESKTOP")=="WinSta0"&&IsPrivateDesktop(GetCurrentThreadId());
-    internal static bool SuppressFocus(Window window) => Enabled && !PrivateSpaceTrial && !(window is SearchWidgetWindow && Environment.GetEnvironmentVariable("PATHWEFT_S2_NATIVE_ONLY") == "1");
+    internal static bool SuppressFocus(Window window) => Enabled && !PrivateSpaceTrial;
 
     internal static void Prepare(Window window)
     {
@@ -137,7 +137,7 @@ internal static class HiddenTrialPresentation
         if(!Enabled||PresentationSource.FromVisual(popup) is not HwndSource source)return;
         var handle=source.Handle;noninteractiveWindows.Add(handle);
         SetWindowLong(handle,-20,GetWindowLong(handle,-20)|0x08000080);
-        TaskbarSearchHost.Native.SetWindowPos(handle,IntPtr.Zero,GetSystemMetrics(76)+GetSystemMetrics(78)+8192,GetSystemMetrics(77),0,0,0x0015);
+        WindowNative.SetWindowPos(handle,IntPtr.Zero,GetSystemMetrics(76)+GetSystemMetrics(78)+8192,GetSystemMetrics(77),0,0,0x0015);
         source.AddHook((IntPtr h,int message,IntPtr w,IntPtr l,ref bool handled)=>
         {
             if(message==0x0046&&l!=IntPtr.Zero){var position=Marshal.PtrToStructure<WindowPosition>(l);position.X=GetSystemMetrics(76)+GetSystemMetrics(78)+8192;position.Y=GetSystemMetrics(77);position.Flags=(position.Flags&~0x0002u)|0x0014u;Marshal.StructureToPtr(position,l,false);}

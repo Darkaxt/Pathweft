@@ -130,11 +130,11 @@ internal sealed class ShortcutViewer(MainWindow owner):IViewer
         reveal.IsEnabled=details.Kind is ShortcutKind.File or ShortcutKind.Folder or ShortcutKind.Network;
         open.Click+=(_,_)=>
         {
-            if(details.Kind==ShortcutKind.Folder)owner.OpenWidgetLocation(details.Target);
+            if(details.Kind==ShortcutKind.Folder)owner.OpenLocation(details.Target);
             else try{System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(path){UseShellExecute=true});}
                 catch(System.ComponentModel.Win32Exception){} // cancelled or refused by Windows, as when opened from the list
         };
-        reveal.Click+=(_,_)=>owner.RevealWidgetResult(details.Target);
+        reveal.Click+=(_,_)=>owner.RevealItem(details.Target);
         actions.Children.Add(open);actions.Children.Add(reveal);
         panel.Children.Add(ExecutableDetails.View(details.Rows));
         context.ViewerContent=panel;

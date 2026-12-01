@@ -81,7 +81,7 @@ public partial class PaneView
     /// An analysis is on screen or still measuring in a background tab: folder sizing waits for it.
     internal bool SpaceWorking=>space!=null||parkedSpaces.Values.Any(parked=>!parked.Work.IsCompleted);
     internal bool SpaceCountsKnown=>space!=null&&!space.Nodes.Values.Any(row=>row.State==SpaceState.Indexed);
-    internal bool CanAnalyzeSpace=>space!=null||Listed&&itemsFolder==Dir&&!IsWidget&&!InSearch&&!IsVirtual(Dir)&&!IsServer(Dir)&&Path.IsPathFullyQualified(Dir);
+    internal bool CanAnalyzeSpace=>space!=null||Listed&&itemsFolder==Dir&&!InSearch&&!IsVirtual(Dir)&&!IsServer(Dir)&&Path.IsPathFullyQualified(Dir);
     internal Task SpaceCompletion=>ObserveSpaceCompletion();
     async Task ObserveSpaceCompletion()
     {

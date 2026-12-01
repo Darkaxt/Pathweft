@@ -34,7 +34,7 @@ contract are implementation targets, not claims of completed visual verification
 | What's new | Same navigation/card/heading/actions; release/month navigation retained; banner and notes share the scrollable content panel so shorter windows retain reading space. |
 | Manual update checker / offer | One themed surface immediately shows Checking, then installed-version/current, available-version/notes/action or failure/explanation/Retry. Sidebar and Settings join the same in-flight HTTP task; closing the surface does not launch another request or resurrect it on response. |
 | Download/deployment | Existing measured bytes/hash/cancel and transfer/editor protection retained in the same updater surface. Normal shutdown cancels/observes an in-flight check. Installer's native deployment popup retains the passed Pathweft palette and actual native progress; do not replace its deployment owner. |
-| Search widget | Same typography, margin and field radius/padding; intentional captionless search surface and results, shortcuts, containing-folder/Properties, focus/hide/reuse/DPI constraints retained. |
+| Search widget | Retired by SAB-09 (S6f, 1.1.127); the search lives in the Start menu. |
 | Preview sidebar / PiP / detached / quick view | Existing Pathweft preview container and renderer/session retained; shared window typography/frame for floating hosts, renderer-owned content sizing/DPI. Closing detached still restores the same preview. |
 | Transfers | Shared margins/window typography; native status/card grouping and per-job colors/speed hierarchy retained. Close hides active transfers rather than cancelling. Successful completion automatically dismisses its card and hides an empty window; failed/cancelled/partial outcomes remain for review. Undo and arrival refresh precede dismissal. |
 | New file | Shared field/actions/outer spacing/window scaling; existing file templates and create/cancel behavior. |
@@ -44,7 +44,7 @@ contract are implementation targets, not claims of completed visual verification
 | Duplicate finder | Shared panel/actions/spacing/scaling and wrapping command groups; existing matching, progress, selections and mutation owners preserved. |
 | Recycle Bin | Shared panel/actions/spacing/scaling and minimum sizes; existing enumeration, selection/restore/delete/confirmation owners retained. |
 | Editor | Shared native auxiliary frame typography; Monaco's existing full-canvas UI, editor theme, file/dirty-state lifecycle and rendering scale retained. No added form/card padding around an editor canvas. |
-| Taskbar search entry | Intentional compact taskbar host using existing field/theme/focus behavior; no navigation/card or changed placement inside the taskbar. Its full result popup uses the search-widget contract above. |
+| Taskbar search entry | Retired by SAB-09 (S6f, 1.1.127). |
 
 ## Required acceptance evidence
 

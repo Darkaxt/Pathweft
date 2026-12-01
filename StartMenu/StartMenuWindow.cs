@@ -10,6 +10,7 @@ using System.Windows.Interop;
 using System.Windows.Media;
 using System.Windows.Media.Imaging;
 using System.Windows.Threading;
+using FileExplorer.Search;
 
 namespace FileExplorer.StartMenu;
 
@@ -30,6 +31,9 @@ internal sealed class StartMenuWindow : Window
     readonly SearchFrame searchFrame = new();
     readonly Grid searchHost = new();
     readonly TextBlock notice = new() { TextWrapping = TextWrapping.Wrap, Margin = new Thickness(8, 4, 8, 0), Visibility = Visibility.Collapsed };
+    /// SAB-09: the four match toggles over the search results, as Pathweft's search has them; kept between openings.
+    readonly StackPanel matchBar = new() { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right, Margin = new Thickness(0, 0, 2, 2), Visibility = Visibility.Collapsed };
+    static SearchMatchOptions match;
     readonly StackPanel home = new(), results = new(), inPlace = new(), places = new(), jump = new();
     readonly ScrollViewer left = new() { VerticalScrollBarVisibility = ScrollBarVisibility.Auto, HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled, Focusable = false };
     readonly ScrollViewer right = new() { VerticalScrollBarVisibility = ScrollBarVisibility.Auto, HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled, Focusable = false };
@@ -113,6 +117,11 @@ internal sealed class StartMenuWindow : Window
 
         // the left column: the programs (or All Programs in place, or the search results) and a notice under them
         DockPanel.SetDock(notice, Dock.Bottom); leftArea.Children.Add(notice);
+        matchBar.Children.Add(MatchToggle("Aa", "Match case", SearchMatchOptions.Case, 'C'));
+        matchBar.Children.Add(MatchToggle(new TextBlock { Text = "Ab", TextDecorations = TextDecorations.Underline }, "Match whole word", SearchMatchOptions.WholeWord, 'W'));
+        matchBar.Children.Add(MatchToggle("..\\", "Match path", SearchMatchOptions.Path, 'P'));
+        matchBar.Children.Add(MatchToggle(new TextBlock { Text = ".*", FontWeight = FontWeights.Bold }, "Regular expression", SearchMatchOptions.Regex, 'R'));
+        DockPanel.SetDock(matchBar, Dock.Top); leftArea.Children.Add(matchBar);
         leftArea.Children.Add(left);
         left.Content = home;
 
@@ -163,6 +172,54 @@ internal sealed class StartMenuWindow : Window
     }
 
     bool Searching => left.Content == results;
+
+    /// A match toggle in the menu's own colours: its fill the menu's highlight while on, a light one under the pointer.
+    ToggleButton MatchToggle(object content, string name, SearchMatchOptions flag, char key)
+    {
+        var t = new ControlTemplate(typeof(ToggleButton));
+        var border = new FrameworkElementFactory(typeof(Border));
+        border.SetValue(Border.CornerRadiusProperty, new CornerRadius(3));
+        border.SetBinding(Border.BackgroundProperty, new System.Windows.Data.Binding("Background") { RelativeSource = System.Windows.Data.RelativeSource.TemplatedParent });
+        var presenter = new FrameworkElementFactory(typeof(ContentPresenter));
+        presenter.SetValue(HorizontalAlignmentProperty, HorizontalAlignment.Center);
+        presenter.SetValue(VerticalAlignmentProperty, VerticalAlignment.Center);
+        border.AppendChild(presenter);
+        t.VisualTree = border; t.Seal();
+        var b = new ToggleButton { Template = t, Content = content, Width = 26, Height = 22, Margin = new Thickness(2, 0, 0, 0), Focusable = false, IsTabStop = false,
+            ToolTip = $"{name} (Alt+{key})", Tag = flag, IsChecked = match.HasFlag(flag), Cursor = Cursors.Arrow };
+        AutomationProperties.SetName(b, name);
+        b.Checked += (_, _) => MatchChanged();
+        b.Unchecked += (_, _) => MatchChanged();
+        b.MouseEnter += (_, _) => PaintMatch();
+        b.MouseLeave += (_, _) => PaintMatch();
+        return b;
+    }
+
+    IEnumerable<ToggleButton> MatchToggles => matchBar.Children.OfType<ToggleButton>();
+
+    void PaintMatch()
+    {
+        foreach (var b in MatchToggles)
+        {
+            b.Foreground = skin.LeftText;
+            b.Background = b.IsChecked == true ? skin.NewFill : b.IsMouseOver ? skin.Separator : Brushes.Transparent;
+            // whole word does not apply to a regular expression, as in Pathweft's search
+            b.IsEnabled = (SearchMatchOptions)b.Tag != SearchMatchOptions.WholeWord || !match.HasFlag(SearchMatchOptions.Regex);
+            b.Opacity = b.IsEnabled ? 1 : 0.4;
+        }
+    }
+
+    void MatchChanged()
+    {
+        match = MatchToggles.Where(b => b.IsChecked == true).Aggregate(SearchMatchOptions.None, (m, b) => m | (SearchMatchOptions)b.Tag);
+        PaintMatch();
+        if (search.Text.Trim().Length > 0) Search();
+    }
+
+    void ToggleMatch(SearchMatchOptions flag)
+    {
+        if (MatchToggles.FirstOrDefault(b => (SearchMatchOptions)b.Tag == flag) is { IsEnabled: true } b) b.IsChecked = b.IsChecked != true;
+    }
 
     /// The search box's glyph: the theme's own while the box is empty, else the lens; a clear button while there is text.
     void ShowLens()
@@ -250,6 +307,7 @@ internal sealed class StartMenuWindow : Window
         Put(power, 2, 1);
         notice.Foreground = s.Muted;
         picture.Restyle(s);
+        PaintMatch();
         if (handle != IntPtr.Zero) s.ApplyGlass(handle);
         ShowMode();
     }
@@ -264,6 +322,7 @@ internal sealed class StartMenuWindow : Window
         Grid.SetColumnSpan(leftArea, searching ? 2 : 1);
         Grid.SetColumnSpan(allPrograms, searching ? 2 : 1);
         right.Visibility = searching ? Visibility.Collapsed : Visibility.Visible;
+        matchBar.Visibility = searching && options.SearchFiles != 0 ? Visibility.Visible : Visibility.Collapsed;
         leftArea.Margin = searching ? new Thickness(11, 8, 10, 4) : new Thickness(8, 8, 8, 4);
         allProgramsLens.Visibility = searching ? Visibility.Visible : Visibility.Collapsed;
         allProgramsArrow.Visibility = searching ? Visibility.Collapsed : Visibility.Visible;
@@ -659,7 +718,8 @@ internal sealed class StartMenuWindow : Window
     {
         hover.Stop();
         // "See more results": the search goes on in Pathweft's own search
-        if (Searching && search.Text.Trim().Length > 0) { var text = search.Text.Trim(); Dismiss(false); StartMenuShell.Route(MainWindow.SearchRequest + text); return; }
+        // with the match toggles that are on (SAB-09)
+        if (Searching && search.Text.Trim().Length > 0) { var text = search.Text.Trim(); Dismiss(false); StartMenuShell.Route(MainWindow.SearchRequestFor(text, match)); return; }
         if (left.Content == inPlace) { ShowHome(); return; }
         if (options.Flyout) OpenFlyout(); else _ = ShowInPlace();
     }
@@ -851,7 +911,7 @@ internal sealed class StartMenuWindow : Window
         results.Children.Add(pending);
         SelectFirst();
         List<StartMenuSearch.Group> files; string problem = null;
-        try { files = await StartMenuSearch.FilesAsync(text, o.SearchFiles == 2, token); }
+        try { files = await StartMenuSearch.FilesAsync(text, o.SearchFiles == 2, match, token); }
         catch (OperationCanceledException) { return; }
         catch (Exception ex) when (ex is InvalidOperationException or IOException or TimeoutException) { files = null; problem = ex.Message; }
         if (token.IsCancellationRequested) return;
@@ -877,22 +937,70 @@ internal sealed class StartMenuWindow : Window
         to ??= results;
         // StartAllBack heads each group with its name alone, in larger type
         to.Children.Add(Header(g.Name));
-        int n = 0;
-        foreach (var e in g.Items.Take(StartMenuSearch.PerGroup))
+        var rows = new StackPanel();
+        to.Children.Add(rows);
+        var shown = AddResults(g.Items.Take(StartMenuSearch.PerGroup), rows);
+        // SAB-09: a file group's further results, a page at a time, under its rows
+        if (g.Words != null && g.Remaining > 0) to.Children.Add(MoreRow(g, rows));
+        if (g.Notice != null) to.Children.Add(new TextBlock { Text = g.Notice, TextWrapping = TextWrapping.Wrap, Margin = new Thickness(9, 0, 8, 4), FontSize = 11, Foreground = skin.Muted });
+        return shown.Count;
+    }
+
+    List<Button> AddResults(IEnumerable<Entry> items, Panel to)
+    {
+        var added = new List<Button>();
+        foreach (var e in items)
         {
             var row = Row(e, options.SearchIcon, area: SkinButton.Area.Result);
             // StartAllBack's result rows: a 24-pixel highlight (more for large icons), indented under the heading
             row.Height = Math.Max(24, options.SearchIcon + 8); row.Margin = new Thickness(9, 2, 0, 2); row.Padding = new Thickness(4, 0, 0, 0);
-            // the result under the pointer has its name underlined
             if (row.Content is DockPanel dock && dock.Children.OfType<TextBlock>().LastOrDefault() is { } name)
             {
+                // the result under the pointer has its name underlined
                 row.MouseEnter += (_, _) => name.TextDecorations = TextDecorations.Underline;
                 row.MouseLeave += (_, _) => name.TextDecorations = null;
+                // SAB-09: a file's size and a file or folder's date, at the row's right as in Pathweft's search
+                if (e.Size != null || e.Modified != null)
+                {
+                    var details = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(8, 0, 6, 0) };
+                    details.Children.Add(new TextBlock { Text = e.Size is long size ? MainWindow.Fmt(size) : "", Width = 66, TextAlignment = TextAlignment.Right, FontSize = 11, Foreground = skin.Muted });
+                    details.Children.Add(new TextBlock { Text = e.Modified?.ToString("yyyy-MM-dd  HH:mm") ?? "", Width = 104, Margin = new Thickness(10, 0, 0, 0), FontSize = 11, Foreground = skin.Muted });
+                    DockPanel.SetDock(details, Dock.Right); dock.Children.Insert(0, details);
+                }
             }
-            to.Children.Add(row); n++;
+            to.Children.Add(row); added.Add(row);
         }
-        if (g.Notice != null) to.Children.Add(new TextBlock { Text = g.Notice, TextWrapping = TextWrapping.Wrap, Margin = new Thickness(9, 0, 8, 4), FontSize = 11, Foreground = skin.Muted });
-        return n;
+        return added;
+    }
+
+    /// "More results": the group's next page from the index, added under its rows; the row goes when none are left.
+    Button MoreRow(StartMenuSearch.Group g, StackPanel rows)
+    {
+        var text = new TextBlock { VerticalAlignment = VerticalAlignment.Center, Foreground = skin.Muted };
+        var more = new SkinButton(SkinButton.Area.Result, skin) { Content = text, Height = 22, Margin = new Thickness(9, 0, 0, 2), Padding = new Thickness(options.SearchIcon + 12, 0, 0, 0) };
+        var page = g; bool reading = false;
+        void Label() { text.Text = $"More {g.Name.ToLowerInvariant()} ({page.Remaining:N0})"; AutomationProperties.SetName(more, text.Text); }
+        Label();
+        more.Click += async (_, _) =>
+        {
+            if (reading) return;
+            var token = searching?.Token ?? CancellationToken.None;
+            bool focused = more.IsKeyboardFocused;
+            reading = true; text.Text = "Reading more…";
+            StartMenuSearch.Group next;
+            try { next = await StartMenuSearch.GroupAsync(g.Name, g.Words, g.Filter, page.Asked, StartMenuSearch.Page, token); }
+            catch (OperationCanceledException) { return; }
+            catch (Exception ex) when (ex is InvalidOperationException or IOException or TimeoutException) { next = null; }
+            reading = false;
+            if (token.IsCancellationRequested) return;
+            if (next == null) { Label(); Notice("More results were not read: the Pathweft index is not answering."); return; }
+            page = next;
+            var added = AddResults(next.Items, rows);
+            if (next.Remaining == 0 && more.Parent is Panel holder) holder.Children.Remove(more); else Label();
+            if (focused && added.Count > 0) added[0].Focus();
+            else if (focused && more.Parent == null) LastRow(rows)?.Focus();
+        };
+        return more;
     }
 
     void Notice(string text)
@@ -937,6 +1045,20 @@ internal sealed class StartMenuWindow : Window
                 else if (left.Content != home) { ShowHome(); search.Focus(); }
                 else Dismiss(true);
                 break;
+            // SAB-09: Space on a file or folder the search found shows it in Pathweft's preview (Space again closes it)
+            case System.Windows.Input.Key.Space when Searching && focused is Button { Tag: Entry { Kind: EntryKind.Document or EntryKind.Folder } found } && IsIn(focused, results)
+                && Path.IsPathFullyQualified(found.Target ?? ""):
+                e.Handled = true;
+                Dismiss(false);
+                StartMenuShell.Route(MainWindow.PreviewRequest + found.Target);
+                break;
+            // SAB-09: the match toggles from the keyboard, Alt and the letter their tooltips name
+            case System.Windows.Input.Key.System when Keyboard.Modifiers == ModifierKeys.Alt && matchBar.IsVisible
+                && e.SystemKey is System.Windows.Input.Key.C or System.Windows.Input.Key.W or System.Windows.Input.Key.P or System.Windows.Input.Key.R:
+                e.Handled = true;
+                ToggleMatch(e.SystemKey switch { System.Windows.Input.Key.C => SearchMatchOptions.Case, System.Windows.Input.Key.W => SearchMatchOptions.WholeWord,
+                    System.Windows.Input.Key.P => SearchMatchOptions.Path, _ => SearchMatchOptions.Regex });
+                break;
             case System.Windows.Input.Key.Enter when search.IsKeyboardFocusWithin:
                 e.Handled = true;
                 if (FirstRow(left.Content as Panel) is { } first) first.RaiseEvent(new RoutedEventArgs(ButtonBase.ClickEvent));
@@ -980,6 +1102,8 @@ internal sealed class StartMenuWindow : Window
 
     internal void Toggle(StartMenuHost.Trigger trigger, StartMenuHost.Orb orb)
     {
+        // Ctrl+Alt+Space on the open menu goes to its search box rather than closing it (SAB-09)
+        if (IsVisible && fade >= 0 && trigger == StartMenuHost.Trigger.Search) { BringToFront(handle); search.Focus(); Keyboard.Focus(search); search.SelectAll(); return; }
         if (IsVisible && fade >= 0) { Dismiss(trigger != StartMenuHost.Trigger.Orb); return; }
         // opened again while it fades out: the fade turns round from the alpha it reached (the window stays layered and
         // shown; fade stays non-zero until StartFade so WPF keeps the layered style)

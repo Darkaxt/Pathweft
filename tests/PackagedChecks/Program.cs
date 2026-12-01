@@ -156,12 +156,6 @@ sealed partial class PackageProbe
         {
             if(Environment.GetEnvironmentVariable("PATHWEFT_OFFICE_CORE_ONLY")=="1")
             {Settings.Load();await VerifyOfficeCore16();result=0;return;}
-            if(Environment.GetEnvironmentVariable("PATHWEFT_WIDGET_ONLY")=="1")
-            {
-                Settings.Load();Call(Type("Appearance"),null,"Initialize");owner=new MainWindow();
-                new System.Windows.Interop.WindowInteropHelper(owner).EnsureHandle();
-                await VerifyWidget(app);result=0;return;
-            }
             Check(app.Windows.Count==0,"The owned WPF startup operation was cancelled before dispatch and creates no application window");
             CheckExplicitFolderRegistration();
             Settings.Load();
@@ -339,7 +333,6 @@ sealed partial class PackageProbe
             var restore=(Button)settings.FindName("RestoreFolderHandlers");
             Check(restore.Content is TextBlock label&&label.Text=="Restore previous folder handlers"&&label.TextWrapping==TextWrapping.Wrap&&double.IsPositiveInfinity(restore.MaxWidth),"Delivered restore action has a wrapping label and no tab-width cap");
             settings.Close();
-            await VerifyWidget(app);
             var target=new ContentControl();
             var previewType=Type("Preview.PreviewSession");
             session=Activator.CreateInstance(previewType,Flags,null,new object[]{owner,target,(Action<string>)(_=>{}),false},null);

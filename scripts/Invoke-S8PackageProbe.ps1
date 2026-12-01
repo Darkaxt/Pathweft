@@ -1,5 +1,5 @@
 [CmdletBinding()]
-param([Parameter(Mandatory)][string]$ProductDirectory,[Parameter(Mandatory)][string]$RunRoot,[switch]$OfficeCoreOnly,[switch]$WidgetOnly,[string]$PrebuiltProbeRoot)
+param([Parameter(Mandatory)][string]$ProductDirectory,[Parameter(Mandatory)][string]$RunRoot,[switch]$OfficeCoreOnly,[string]$PrebuiltProbeRoot)
 $ErrorActionPreference='Stop'
 $project=Split-Path -Parent $PSScriptRoot
 $run=[IO.Path]::GetFullPath($RunRoot)
@@ -17,7 +17,6 @@ $env:PATHWEFT_PROFILE=$probeProfile
 [void][IO.Directory]::CreateDirectory($env:PATHWEFT_PROFILE)
 $env:TEMP=$env:TMP=Join-Path $run 'temp'
 if($OfficeCoreOnly){$env:PATHWEFT_OFFICE_CORE_ONLY='1'}
-if($WidgetOnly){$env:PATHWEFT_WIDGET_ONLY='1'}
 if($PrebuiltProbeRoot){
     $probeOutput=[IO.Path]::GetFullPath($PrebuiltProbeRoot)
     if($probeOutput -notmatch '^D:\\Temp\\[^\\]+\\' -or !(Test-Path -LiteralPath $probeOutput -PathType Container)){

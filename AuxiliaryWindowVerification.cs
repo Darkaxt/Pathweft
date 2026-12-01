@@ -37,8 +37,8 @@ public partial class MainWindow
                 foreach(var display in System.Windows.Forms.Screen.AllScreens)
                 {
                     var area=display.WorkingArea;
-                    check(TaskbarSearchHost.Native.SetWindowPos(handle,IntPtr.Zero,area.Left+40,area.Top+40,Math.Min(1600,area.Width-80),Math.Min(1000,area.Height-80),0x0094),"The actual auxiliary HWND follows its monitor transition: "+name);
-                    await Settle();window.UpdateLayout();dpis.Add(TaskbarSearchHost.Native.GetDpiForWindow(handle));
+                    check(WindowNative.SetWindowPos(handle,IntPtr.Zero,area.Left+40,area.Top+40,Math.Min(1600,area.Width-80),Math.Min(1000,area.Height-80),0x0094),"The actual auxiliary HWND follows its monitor transition: "+name);
+                    await Settle();window.UpdateLayout();dpis.Add(WindowNative.GetDpiForWindow(handle));
                     check(HiddenTrialPresentation.IsNativelyHidden(window),"DPI qualification leaves the native auxiliary HWND hidden: "+name);
                 }
                 check(dpis.Contains(96)&&dpis.Contains(144),"Actual auxiliary HWND qualifies96/144-DPI transitions: "+name);
@@ -159,13 +159,6 @@ public partial class MainWindow
                     }
                     await Render(duplicates,"duplicates",scale==1.5);
                 }finally{duplicates.Close();}
-                var widget=new SearchWidgetWindow(this);
-                try
-                {
-                    widget.ApplyTextScale();await Render(widget,"search",true);
-                    var field=(Border)widget.Pane.FindName("AddressField");
-                    check(field.CornerRadius.TopLeft==6&&field.MinHeight==34,"Search uses the same field radius/compact height as other auxiliary inputs: "+theme+scale);
-                }finally{widget.Shutdown();}
                 // Read-only enumeration; no restore/delete command is invoked and
                 // user recycle-bin names are not retained in screenshots.
                 var recycle=new RecycleBinWindow(this,()=>{});
