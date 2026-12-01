@@ -1,6 +1,9 @@
 # Every release's notes, newest first, shown by What's new (WhatsNewWindow.cs).
 # "## version | date | title", then the notes: "- " a point, a line in ** ** a heading, anything else a paragraph.
 
+## 1.1.130 | 2026-12-02 | The Start menu keeps its size
+- **Opening a jump list, searching or All Programs no longer makes the Start menu shorter or taller.** The menu keeps the height of its programs list; a jump list only widens it, as StartAllBack's does.
+
 ## 1.1.129 | 2026-12-01 | Start menu jump lists, Quick access, Back and Forward
 - **Pathweft's jump list in the Start menu shows your Quick access folders** as Pinned, first, as File Explorer's shows its Quick access.
 - **A long jump list no longer makes the menu taller.** As in Windows 7 it shows what fits, keeping its pinned items and tasks, so switching back to the right column no longer leaves a stretched All Programs behind.

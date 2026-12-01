@@ -44,6 +44,7 @@ internal sealed class StartMenuWindow : Window
     readonly Image fading = new() { Stretch = Stretch.None, HorizontalAlignment = HorizontalAlignment.Left, VerticalAlignment = VerticalAlignment.Top, IsHitTestVisible = false, Visibility = Visibility.Collapsed };
     readonly System.Diagnostics.Stopwatch transitionClock = new();
     double widened, widenedFrom, widenedTo;
+    double homeHeight;
     bool transitioning, transitionDrawn;
     readonly StackPanel power = new() { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Top, HorizontalAlignment = HorizontalAlignment.Left };
     SkinButton allPrograms, powerButton, powerMenu;
@@ -1307,7 +1308,7 @@ internal sealed class StartMenuWindow : Window
     {
         if (!IsVisible || handle == IntPtr.Zero) return;
         panel.Measure(new Size(MenuWidth, double.PositiveInfinity));
-        if (Width == MenuWidth && Math.Abs(Height - Math.Max(skin.MinHeight, panel.DesiredSize.Height)) < 0.5) return;
+        if (Width == MenuWidth && (left.Content != home || right.Content != places || Math.Abs(Height - Math.Max(skin.MinHeight, panel.DesiredSize.Height)) < 0.5)) return;
         Place(openedAt);
         PlacePicture();
     }
@@ -1378,12 +1379,16 @@ internal sealed class StartMenuWindow : Window
         if (widened != widenedTo) { widened = widenedTo; if (IsVisible) { Place(openedAt); PlacePicture(); } }
     }
 
-    /// As tall as the pinned and recent programs need, never less than Windows 7's menu.
+    /// As tall as the pinned and recent programs need, never less than Windows 7's menu. SAB-18 (owner 2026-12-01:
+    /// "you need to try to avoid all these resizing"): the height is the home view's; a jump list, search or the
+    /// in-place All Programs takes that height and never makes the menu shorter or taller.
     void Fit()
     {
         Width = MenuWidth;
         panel.Measure(new Size(MenuWidth, double.PositiveInfinity));
-        Height = Math.Max(skin.MinHeight, panel.DesiredSize.Height);
+        if (left.Content == home && right.Content == places || homeHeight == 0)
+            homeHeight = Math.Max(skin.MinHeight, panel.DesiredSize.Height);
+        Height = homeHeight;
     }
 
 #if DEBUG
