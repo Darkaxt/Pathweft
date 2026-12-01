@@ -66,7 +66,7 @@ internal sealed class StartMenuWindow : Window
     readonly TextBlock powerText = new() { VerticalAlignment = VerticalAlignment.Center };
     StartMenuSettingsWatcher settingsWatcher;
     BitmapSource userPicture;
-    internal bool IsOpen => IsVisible;
+    internal bool IsOpen => IsVisible && fade >= 0;
 #if DEBUG
     internal StartMenuHost.Trigger OpenedByForVerification => openedBy;
 #endif
@@ -146,7 +146,7 @@ internal sealed class StartMenuWindow : Window
             search.Focus(); search.Text += e.Text; search.CaretIndex = search.Text.Length; e.Handled = true;
         };
         Closing += (_, e) => { if (!StartMenuHost.Stopping) { e.Cancel = true; Dismiss(false); } };
-        Closed += (_, _) => { foreach (var w in watchers) w.Dispose(); settingsWatcher?.Dispose(); picture.Close(); };
+        Closed += (_, _) => { CompositionTarget.Rendering -= FadeFrame; foreach (var w in watchers) w.Dispose(); settingsWatcher?.Dispose(); picture.Close(); };
     }
 
     static ControlTemplate BareTextBox()
@@ -534,6 +534,8 @@ internal sealed class StartMenuWindow : Window
         HwndSource.FromHwnd(handle).AddHook((IntPtr h, int message, IntPtr w, IntPtr l, ref bool handled) =>
         {
             if (message == created) { Dismiss(false); StartMenuHost.WriteState(); }
+            // S91: while the menu fades, WPF would take the layered style off again (it keeps it only on transparent windows)
+            if (message == 0x007C && fade != 0 && (int)w == -20) { Marshal.WriteInt32(l, 4, Marshal.ReadInt32(l, 4) | 0x80000); handled = true; } // WM_STYLECHANGING, styleNew
             return IntPtr.Zero;
         });
         // a program installed or removed is in All Programs and in search at the next opening
@@ -978,13 +980,15 @@ internal sealed class StartMenuWindow : Window
 
     internal void Toggle(StartMenuHost.Trigger trigger, StartMenuHost.Orb orb)
     {
-        if (IsVisible) { Dismiss(trigger != StartMenuHost.Trigger.Orb); return; }
+        if (IsVisible && fade >= 0) { Dismiss(trigger != StartMenuHost.Trigger.Orb); return; }
+        if (fade < 0) EndFade(); // opened again while it fades out: closed at once, then opened
         openedBy = trigger; openedAt = orb;
         previous = GetForegroundWindow();
         search.Text = "";
         Notice(null); ShowHome();
         Place(orb);
         Rest(); // before Show: showing reports the row under the pointer as entered
+        if (Animated()) StartFade(1, 0);
         Show();
         PlacePicture();
         BringToFront(handle);
@@ -1010,15 +1014,73 @@ internal sealed class StartMenuWindow : Window
     /// has already moved it.
     void Dismiss(bool restore)
     {
-        if (!IsVisible) return;
+        if (!IsVisible || fade < 0) return;
         hover.Stop();
         searching?.Cancel();
         CloseCascade();
-        Hide(); picture.Hide();
-        HideJump();
-        pictureFor = null; picture.ShowIcon(null);
+        if (handle != IntPtr.Zero && Animated()) StartFade(-1, fade > 0 ? FadeAlpha() : 1); // hidden when the fade ends
+        else CloseNow();
         if (restore && previous != IntPtr.Zero && IsWindow(previous)) SetForegroundWindow(previous);
         previous = IntPtr.Zero;
+
+        void CloseNow() { Hide(); picture.Hide(); HideJump(); pictureFor = null; picture.ShowIcon(null); }
+    }
+
+    // ---- fading in and out (S91) ----
+
+    /// SAB-15 (found by the S90 analysis of StartAllBack): as StartAllBack's, the whole menu, glass included, fades in
+    /// over 135 ms when it opens and out over 105 ms when it closes, linearly, the user picture with it; frames follow
+    /// the display's refresh, under the same conditions as SAB-14 (Animated). StartAllBack sets its menu window's alpha
+    /// (SetLayeredWindowAttributes); so does this, the window layered only while it fades, so that otherwise it stays the
+    /// ordinary window DWM rounds and edges. A closing fade lets clicks through and leaves the menu closed (IsOpen) at
+    /// once; a fade turned round continues from the alpha it had reached.
+    int fade; // 1 fading in, -1 fading out, 0 none
+    double fadeFrom;
+    readonly System.Diagnostics.Stopwatch fadeClock = new();
+    const double FadeInMs = 135, FadeOutMs = 105;
+
+    void StartFade(int direction, double from)
+    {
+        fade = direction; fadeFrom = from;
+        SetWindowLong(handle, -20, GetWindowLong(handle, -20) | 0x80000 | (direction < 0 ? 0x20 : 0)); // layered; transparent to clicks when closing
+        Alpha(from);
+        InvalidateRect(handle, IntPtr.Zero, true); // WPF draws into the layered surface
+        fadeClock.Restart();
+        CompositionTarget.Rendering -= FadeFrame;
+        CompositionTarget.Rendering += FadeFrame;
+    }
+
+    double FadeAlpha()
+    {
+        double ms = fadeClock.Elapsed.TotalMilliseconds;
+        return fade > 0 ? Math.Min(1, fadeFrom + ms / FadeInMs) : Math.Max(0, fadeFrom - ms / FadeOutMs);
+    }
+
+    void Alpha(double a)
+    {
+        SetLayeredWindowAttributes(handle, 0, (byte)Math.Round(a * 255), 2); // LWA_ALPHA
+        picture.Opacity = a;
+    }
+
+    void FadeFrame(object sender, EventArgs e)
+    {
+        double a = FadeAlpha();
+        Alpha(a);
+        if (fade > 0 ? a >= 1 : a <= 0) EndFade();
+    }
+
+    void EndFade()
+    {
+        if (fade == 0) return;
+        CompositionTarget.Rendering -= FadeFrame;
+        bool closing = fade < 0;
+        if (closing) { Hide(); picture.Hide(); }
+        fade = 0;
+        // an ordinary window again, drawn again by WPF
+        SetWindowLong(handle, -20, GetWindowLong(handle, -20) & ~(0x80000 | 0x20));
+        InvalidateRect(handle, IntPtr.Zero, true);
+        picture.Opacity = 1;
+        if (closing) { HideJump(); pictureFor = null; picture.ShowIcon(null); }
     }
 
     /// Device pixels on the orb's monitor: first onto that monitor so a DPI change rescales the window, then its corner
@@ -1215,4 +1277,6 @@ internal sealed class StartMenuWindow : Window
     [DllImport("user32.dll")] static extern uint GetWindowThreadProcessId(IntPtr h, IntPtr pid);
     [DllImport("kernel32.dll")] static extern uint GetCurrentThreadId();
     [DllImport("user32.dll")] static extern bool AttachThreadInput(uint a, uint b, bool attach);
+    [DllImport("user32.dll")] static extern bool SetLayeredWindowAttributes(IntPtr h, uint key, byte alpha, uint flags);
+    [DllImport("user32.dll")] static extern bool InvalidateRect(IntPtr h, IntPtr rect, bool erase);
 }

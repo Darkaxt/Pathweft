@@ -1,6 +1,10 @@
 # Every release's notes, newest first, shown by What's new (WhatsNewWindow.cs).
 # "## version | date | title", then the notes: "- " a point, a line in ** ** a heading, anything else a paragraph.
 
+## 1.1.126 | 2026-12-01 | The Start menu fades in and out
+- **The Start menu fades in and out** as StartAllBack's does: the whole menu, its glass and your picture appear over about an eighth of a second when it opens and fade away a little faster when it closes, instead of popping in and out.
+- As with its other transitions, it fades only with Windows' animations on and high contrast off.
+
 ## 1.1.125 | 2026-12-01 | Updates leave folder openings and the index service alone
 - **Updates leave folder openings alone.** The part Windows calls when you open a folder from Explorer or Helium's Show in folder now lives in its own integration module, beside the index service. An update replaces it only when it changed, so updating Pathweft no longer replaces what Windows calls.
 - **The index service keeps running.** An update stops and reinstalls the index service only when the service itself changed, so searches keep working while Pathweft updates.

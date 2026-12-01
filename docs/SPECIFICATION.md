@@ -1,6 +1,6 @@
 # Pathweft specification
 
-Version 1.85 - 2026-12-01. Owner: Darkaxt.
+Version 1.86 - 2026-12-01. Owner: Darkaxt.
 
 ### Read-only MCP expansion (S48)
 
