@@ -19,6 +19,10 @@ internal sealed class IndexServiceClient(string pipeName)
     internal static IndexServiceClient Shared { get; } = new("PathweftIndex");
     internal static TimeSpan ConnectTimeout = TimeSpan.FromMilliseconds(250), ReplyTimeout = TimeSpan.FromSeconds(30), AbsentFor = TimeSpan.FromSeconds(10);
     readonly ConcurrentBag<NamedPipeClientStream> idle = new();
+    // SEARCH-12: the service admits 16 connections in all (its pipe.rs MAX_CONNECTIONS) and closes any more at once,
+    // which a client saw as a lost connection. Each process holds at most Connections; more requests wait their turn.
+    internal const int Connections = 3;
+    readonly SemaphoreSlim turns = new(Connections, Connections);
     long absentUntil;
     internal string PipeName => pipeName;
     // Why the last connection attempt failed; shown by Settings.
@@ -56,6 +60,13 @@ internal sealed class IndexServiceClient(string pipeName)
     {
         if (Environment.TickCount64 < Interlocked.Read(ref absentUntil)) return null;
         byte[] body = JsonSerializer.SerializeToUtf8Bytes(request);
+        await turns.WaitAsync(token).ConfigureAwait(false);
+        try { return await RequestAsync(body, token).ConfigureAwait(false); }
+        finally { turns.Release(); }
+    }
+
+    async Task<JsonDocument> RequestAsync(byte[] body, CancellationToken token)
+    {
         for (int attempt = 0; ; attempt++)
         {
             bool pooled = idle.TryTake(out var pipe);
