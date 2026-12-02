@@ -1,6 +1,10 @@
 # Every release's notes, newest first, shown by What's new (WhatsNewWindow.cs).
 # "## version | date | title", then the notes: "- " a point, a line in ** ** a heading, anything else a paragraph.
 
+## 1.1.136 | 2026-12-02 | Clean leftover startup records
+- **Leftover startup records can be cleaned**: Windows keeps an app's startup on/off switch after the app removes its startup entry or is uninstalled. These now show as Leftover, start nothing, and Clean removes them. Select several, or type Leftover in the filter and press Ctrl+A, to clean them together; Restore puts one back.
+- **Packaged apps show their names** in Startup, such as Intel Graphics Command Center, instead of an ms-resource reference.
+
 ## 1.1.135 | 2026-12-02 | Startup sources and Start search paths
 - **Startup shows more of what starts with Windows**: packaged apps' startup tasks (WhatsApp, Teams, Terminal and others), which Disable turns off as Task Manager does, and automatic services installed by other software, such as Logitech G HUB's updater, which starts G HUB even without a startup entry. An app Windows still lists as a startup app whose entry is gone shows as Not registered.
 - **Start menu search shows where each file and folder is**: the folder it is in appears under its name, so results with the same name are told apart at a glance.

@@ -303,7 +303,7 @@ internal sealed class MaintenancePanel : Border,IAsyncDisposable
         fullDescription=category switch
         {
             "Cleanup"=>"Categories are reviewed automatically. Select a result to clean temporary files or remove obsolete package versions. Packages in use are preserved.",
-            "Startup"=>"Run and RunOnce keys, policy Run entries, startup folders, tasks triggered at startup or logon, packaged apps' startup tasks and other software's automatic services. Not registered means Windows still lists the app but its entry is gone. Type identifies the source. Disable saves the exact original state for Restore.",
+            "Startup"=>"Run and RunOnce keys, policy Run entries, startup folders, tasks triggered at startup or logon, packaged apps' startup tasks and other software's automatic services. Leftover means Windows kept an app's startup switch after its entry was removed or the app was uninstalled; it starts nothing, and Clean removes it. Type identifies the source. Disable saves the exact original state for Restore.",
             "Services"=>"Review each service before changing it. Stop and disable saves the actual startup configuration. Restore returns that configuration without starting the service.",
             "Windows tweaks"=>"Apply individual Windows settings. Restore uses the exact saved original values. Some changes take effect after sign-out or restart.",
             "Security check"=>SecurityDescription(),
@@ -383,7 +383,32 @@ internal sealed class MaintenancePanel : Border,IAsyncDisposable
             _=>"Installed apps. Uninstall runs each app's own uninstaller."
         };
     }
-    Task Change()=>Category switch{"Cleanup"=>Clean(),"Windows apps"=>UninstallApps(),_=>Apply("apply")};
+    Task Change()=>Category switch{"Cleanup"=>Clean(),"Windows apps"=>UninstallApps(),"Startup" when table.SelectedItems.Count>1=>CleanLeftovers(),_=>Apply("apply")};
+    MaintenanceRow[] Leftovers()=>table.SelectedItems.Cast<MaintenanceRow>().Where(r=>r.Type==MaintenanceStartup.LeftoverType&&r.CanChange).ToArray();
+    /// Several leftover startup records at once, each through its own worker and journaled like a single Clean, so
+    /// Restore returns any of them. All-users records use the administrator session, which asks once.
+    async Task CleanLeftovers()
+    {
+        var chosen=Leftovers();if(chosen.Length!=table.SelectedItems.Count)return;int cleaned=0;var failures=new List<string>();bool refused=false;
+        foreach(var row in chosen.OrderBy(r=>r.Scope=="All users"))
+        {
+            bool elevated=row.Scope=="All users";
+            if(reading.IsCancellationRequested||refused&&elevated){failures.Add(row.Name+": not started");continue;}
+            status.Text=$"Cleaning {cleaned+failures.Count+1} of {chosen.Length} · {row.Name}…";
+            MaintenanceReply reply;
+            await using(var client=new MaintenanceClient())
+            {
+                try{reply=await client.Start(new("apply",row.Id,Maintenance.Journal,null),elevated,reading.Token);}
+                catch(Exception error)when(error is IOException or InvalidDataException or UnauthorizedAccessException or OperationCanceledException){reply=new(false,error.Message);}
+                // administrator permission cancelled: the other all-users records are not started
+                if(!reply.Ok&&elevated&&!client.Connected)refused=true;
+            }
+            if(reply.Ok)cleaned++;else failures.Add(row.Name+": "+reply.Message);
+        }
+        if(reading.IsCancellationRequested){reading.Dispose();reading=new();}
+        await Load();
+        status.Text=$"{cleaned:N0} of {chosen.Length:N0} leftover startup records cleaned; each can be restored."+(failures.Count>0?" Not cleaned: "+string.Join("; ",failures.Take(3))+(failures.Count>3?$" and {failures.Count-3} more":""):"");
+    }
     // Desktop programs and Chocolatey run from the approved administrator session (no further UAC); Store and Scoop
     // stay with the current user. Without an approved session the uninstaller may ask Windows for elevation itself.
     async Task<MaintenanceApps.Outcome> Uninstall(InstalledApp app,bool quiet)
@@ -535,10 +560,11 @@ internal sealed class MaintenancePanel : Border,IAsyncDisposable
         for(int i=0;i<Categories.Length;i++)if(cardButtons[i]!=null){cardButtons[i].IsEnabled=idle||inspectable&&loadedRows.ContainsKey(Categories[i]);cardButtons[i].Tag=Expanded&&i==selectedCategory?"on":null;AutomationProperties.SetItemStatus(cardButtons[i],Expanded&&i==selectedCategory?"Selected":"");}
         table.IsEnabled=inspectable;
         bool appsCategory=Category=="Windows apps";var chosen=appsCategory?table.SelectedItems.Cast<MaintenanceRow>().ToArray():[];
-        change.Content=Category switch{"Cleanup"=>"Clean reviewed","Startup"=>"Disable","Services"=>"Stop and disable","Windows apps"=>chosen.Length>1?"Uninstall selected…":"Uninstall…",_=>"Apply"};
+        var leftovers=Category=="Startup"?Leftovers():[];
+        change.Content=Category switch{"Cleanup"=>"Clean reviewed","Startup" when table.SelectedItems.Count>1=>$"Clean {leftovers.Length} leftovers","Startup" when row?.Type==MaintenanceStartup.LeftoverType=>"Clean","Startup"=>"Disable","Services"=>"Stop and disable","Windows apps"=>chosen.Length>1?"Uninstall selected…":"Uninstall…",_=>"Apply"};
         bool protectedCategory=cleanup&&row?.Id is ("windows-temp" or "error-reports");
         bool reviewed=row!=null&&(protectedCategory?elevatedReviews.ContainsKey(row.Id):reviews.ContainsKey(row.Id)||elevatedReviews.ContainsKey(row.Id));
-        change.IsEnabled=appsCategory?idle&&chosen.Length>0&&chosen.All(r=>r.CanChange):idle&&row?.CanChange==true&&(!cleanup||reviewed);
+        change.IsEnabled=appsCategory?idle&&chosen.Length>0&&chosen.All(r=>r.CanChange):Category=="Startup"&&table.SelectedItems.Count>1?idle&&leftovers.Length==table.SelectedItems.Count:idle&&row?.CanChange==true&&(!cleanup||reviewed);
         bool security=Category=="Security check";change.Visibility=security?Visibility.Collapsed:Visibility.Visible;
         openTweak.Visibility=security&&row!=null&&securityTweaks.ContainsKey(row.Id)?Visibility.Visible:Visibility.Collapsed;openTweak.IsEnabled=idle;
         findLeftovers.Visibility=appsCategory?Visibility.Visible:Visibility.Collapsed;
@@ -601,7 +627,7 @@ internal sealed class MaintenancePanel : Border,IAsyncDisposable
         goals.SelectedItem=goals.Items.Cast<string>().Contains(previousGoal)?previousGoal:"All goals";
         goals.Visibility=Category=="Windows tweaks"?Visibility.Visible:Visibility.Collapsed;updatingFilters=false;
         filters.Visibility=Category=="Cleanup"?Visibility.Collapsed:Visibility.Visible;
-        table.SelectionMode=Category=="Windows apps"?SelectionMode.Extended:SelectionMode.Single;
+        table.SelectionMode=Category is "Windows apps" or "Startup"?SelectionMode.Extended:SelectionMode.Single;
         search.Tag=Category=="Windows apps"?"Search apps and publishers":"Search settings and effects";
         table.ItemsSource=rows;SortRows();table.SelectedItem=rows.FirstOrDefault(r=>r.Id==selected&&Matches(r));Explain();
     }
@@ -623,6 +649,7 @@ internal sealed class MaintenancePanel : Border,IAsyncDisposable
             "Cleanup" when row.Id.StartsWith("manager-",StringComparison.Ordinal)=>"Clean asks this package manager to remove only the reviewed cache category. Cached downloads may be fetched again. Installed packages and manager configuration stay in place.",
             "Cleanup" when row.Id is "windows-temp" or "error-reports"=>"Use administrator access to review protected files through Maintenance's own backend. Review does not remove anything; Clean reviewed then removes only unchanged files in that review.",
             "Cleanup"=>"Clean reviewed removes only the reviewed, unchanged files. New, changed and busy files are skipped.",
+            "Startup" when row.Type==MaintenanceStartup.LeftoverType=>"Clean removes this leftover record; it starts nothing. Restore puts it back. Type Leftover in the filter and press Ctrl+A to clean them all at once.",
             "Startup"=>"Disable prevents this entry from running at startup. Restore returns its exact saved original state. Double-click to Disable or Restore.",
             "Services"=>"Stop and disable stops this service and disables automatic startup. Restore returns its saved startup configuration without starting the service.",
             "Windows tweaks"=>"Apply changes this Windows setting. Restore returns its exact saved original values.",

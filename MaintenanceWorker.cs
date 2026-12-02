@@ -18,6 +18,7 @@ internal sealed class MaintenanceClient : IAsyncDisposable
     AdministratorSession.Operation session;CancellationTokenRegistration sessionStop;
     Task disposal;
     readonly CancellationTokenSource stopped=new();
+    internal bool Connected=>writer!=null;
     internal async Task<MaintenanceReply> Start(MaintenanceRequest request,bool elevated,CancellationToken cancel=default)
     {
         string name="Pathweft-Maintenance-"+Environment.ProcessId+"-"+Guid.NewGuid().ToString("N");
@@ -284,7 +285,7 @@ internal static class MaintenanceWorker
         try
         {
             restart=restore?Maintenance.RestoreRegistry(request.Id,request.Journal)
-                :Maintenance.ApplyRegistry(request.Id,request.Id.StartsWith("startup:")?Maintenance.StartupEdits(request.Id):Maintenance.TweakEdits(request.Id),request.Journal);
+                :Maintenance.ApplyRegistry(request.Id,request.Id.StartsWith("startup:")?Maintenance.StartupEdits(request.Id,request.Journal):Maintenance.TweakEdits(request.Id),request.Journal);
         }
         catch(COMException error){throw new IOException("Windows Task Scheduler: "+error.Message,error);}
         return (restore?"Original settings restored.":"Change verified. Original settings saved for Restore.")+(restart?" Windows completes it after a restart.":"");

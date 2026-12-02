@@ -140,8 +140,10 @@ internal static class Maintenance
         }
         return found.Count==0?"":"\nOther policies at this key, not managed by this rule (read-only): "+string.Join(", ",found.Take(8))+(found.Count>8?$" and {found.Count-8} more":"");
     }
-    internal static RegistryEdit[] StartupEdits(string id)
+    internal static RegistryEdit[] StartupEdits(string id,string journal=null)
     {
+        // a leftover startup record (its entry is gone): Clean deletes the record, Restore writes the saved bytes back
+        if(MaintenanceStartup.LeftoverEdit(id,Undo(journal)) is {} leftover)return [leftover];
         // a packaged app's startup task: State 1 is "disabled by the user", what Task Manager writes
         if(MaintenanceStartup.PackagedTaskPath(id) is {} task)
             return [new RegistryEdit("HKEY_CURRENT_USER",task,"State",RegistryValueKind.DWord,JsonSerializer.SerializeToElement(1),true)];
@@ -213,7 +215,7 @@ internal static class Maintenance
         if(saved.Id.StartsWith("startup:")&&saved.Before.Length==1)
         {
             var item=saved.Before[0];
-            bool packaged=MaintenanceStartup.IsPackagedTaskPath(item.Path)&&item.Hive=="HKEY_CURRENT_USER"&&item.View==RegistryView.Registry64&&item.Name=="State";
+            bool packaged=MaintenanceStartup.IsPackagedTaskPath(item.Path)&&item.Hive=="HKEY_CURRENT_USER"&&item.View==RegistryView.Registry64&&item.Name=="State"||MaintenanceStartup.IsLeftoverTarget(item);
             if(!packaged&&!MaintenanceStartup.RegistryPaths.Contains(item.Path)||saved.Id!=MaintenanceStartup.RegistryId(item.Hive,item.View,item.Path,item.Name)||!StartupRoots.Any(s=>s.Hive.ToString()==(item.Hive=="HKEY_CURRENT_USER"?"CurrentUser":item.Hive=="HKEY_LOCAL_MACHINE"?"LocalMachine":"")&&s.View==item.View))throw new InvalidDataException("Invalid startup restore target");
             allowed=[item];
         }

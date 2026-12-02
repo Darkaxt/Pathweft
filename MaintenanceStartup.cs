@@ -36,8 +36,6 @@ internal static class MaintenanceStartup
         Interlocked.Increment(ref ReadCountForVerification);
 #endif
         var rows=new List<MaintenanceRow>();
-        // names that have an actual Run value or startup-folder file, per hive, for the approval-record check below
-        var listed=new HashSet<(string Hive,string Kind,string Name)>();
         foreach(var source in Maintenance.StartupRoots)
         foreach(string path in RegistryPaths)
         {
@@ -47,7 +45,7 @@ internal static class MaintenanceStartup
                 using var root=RegistryKey.OpenBaseKey(source.Hive,source.View);using var key=root.OpenSubKey(path);if(key==null)continue;
                 foreach(string name in key.GetValueNames())
                 {
-                    cancel.ThrowIfCancellationRequested();if(path==Maintenance.RunPath)listed.Add((root.Name,"Run",name));string state=path==Maintenance.RunPath?Approval(root,source.View==RegistryView.Registry32?"Run32":"Run",name):"Enabled";
+                    cancel.ThrowIfCancellationRequested();string state=path==Maintenance.RunPath?Approval(root,source.View==RegistryView.Registry32?"Run32":"Run",name):"Enabled";
                     rows.Add(new(RegistryId(root.Name,source.View,path,name),name,scope,state,root.Name+"\\"+path+" · "+source.View+" · "+key.GetValue(name,null,RegistryValueOptions.DoNotExpandEnvironmentNames),Type:path.EndsWith("RunOnce")?"Registry RunOnce":path.Contains("Policies")?"Registry policy Run":"Registry Run",CanChange:state=="Enabled"));
                 }
             }
@@ -62,7 +60,7 @@ internal static class MaintenanceStartup
                 using var root=RegistryKey.OpenBaseKey(folder.Scope=="Current user"?RegistryHive.CurrentUser:RegistryHive.LocalMachine,RegistryView.Registry64);
                 foreach(string file in Directory.EnumerateFiles(folder.Path))
                 {
-                    cancel.ThrowIfCancellationRequested();listed.Add((root.Name,"StartupFolder",Path.GetFileName(file)));string state=Approval(root,"StartupFolder",Path.GetFileName(file));
+                    cancel.ThrowIfCancellationRequested();string state=Approval(root,"StartupFolder",Path.GetFileName(file));
                     rows.Add(new(FileId(file),Path.GetFileName(file),folder.Scope,state,file,Type:Path.GetExtension(file).Equals(".lnk",StringComparison.OrdinalIgnoreCase)?"Startup shortcut":"Startup file",CanChange:state=="Enabled"));
                 }
             }
@@ -79,13 +77,16 @@ internal static class MaintenanceStartup
         }
         catch(Exception error)when(ReadError(error)){rows.Add(new("source:tasks","Scheduled tasks","This computer","Unavailable",error.Message,Type:"Scheduled tasks",CanChange:false));}
         PackagedTasks(rows,cancel);
-        ApprovalRecords(rows,listed,cancel);
+        LeftoverRecords(rows,undo,cancel);
         AutomaticServices(rows,undo,cancel);
         foreach(var saved in undo.Values.Where(s=>s.Id.StartsWith("startup")))
         {
             if(rows.Any(r=>r.Id==saved.Id))continue;
             if(saved.StartupFile is {} file)rows.Add(new(saved.Id,Path.GetFileName(file.Path),FolderScope(file.Path),saved.Phase=="applied"?"Disabled":"Needs review",file.Path,Type:"Startup file",CanChange:false));
             else if(saved.StartupTask is {} task)rows.Add(new(saved.Id,task.Path,"All users","Needs review","Saved task is no longer present",Type:"Scheduled task",CanChange:false));
+            else if(saved.Before.Length==1&&IsLeftoverTarget(saved.Before[0]))
+            {var item=saved.Before[0];rows.Add(new(saved.Id,item.Name,item.Hive=="HKEY_CURRENT_USER"?"Current user":"All users",saved.Phase=="applied"?"Cleaned":"Needs review",
+                "Leftover startup record removed by Pathweft from "+item.Hive+"\\"+item.Path+". Restore puts it back.",Type:LeftoverType,CanChange:false));}
             else if(saved.Before.Length==1)
             {var item=saved.Before[0];rows.Add(new(saved.Id,item.Name,item.Hive=="HKEY_CURRENT_USER"?"Current user":"All users",saved.Phase=="applied"?"Disabled":"Needs review",item.Hive+"\\"+item.Path+" · "+item.View+" · "+item.Value.ToString(),Type:item.Path.EndsWith("RunOnce")?"Registry RunOnce":item.Path.Contains("Policies")?"Registry policy Run":"Registry Run",CanChange:false));}
         }
@@ -118,12 +119,29 @@ internal static class MaintenanceStartup
                 if(name==null)
                 {
                     using var packageKey=packages.OpenSubKey(full);
-                    name=StartMenu.StartMenuShell.IndirectString(packageKey?.GetValue("DisplayName") as string);
-                    if(string.IsNullOrWhiteSpace(name)||name.StartsWith('@'))name=package[(package.IndexOf('.')+1)..];
+                    name=PackageString(full,packageKey?.GetValue("DisplayName") as string);
+                    if(string.IsNullOrWhiteSpace(name)||name.StartsWith('@')||name.StartsWith("ms-resource:",StringComparison.OrdinalIgnoreCase))name=package[(package.IndexOf('.')+1)..];
                 }
                 yield return (AppTasksPath+"\\"+family+"\\"+task,package,task,name,state);
             }
         }
+    }
+    /// A package's DisplayName is often a resource reference ("ms-resource:AppName"); Windows resolves it inside the
+    /// package's resources.pri as @{PackageFullName?ms-resource://PackageName/Resources/AppName}.
+    static string PackageString(string full,string value)
+    {
+        if(value==null||!value.StartsWith("ms-resource:",StringComparison.OrdinalIgnoreCase))return StartMenu.StartMenuShell.IndirectString(value);
+        string package=full[..full.IndexOf('_')],key=value["ms-resource:".Length..];
+        string[] references=key.StartsWith("//")?[value]
+            :key.StartsWith('/')?["ms-resource://"+package+key]
+            :key.Contains('/')?["ms-resource://"+package+"/"+key,"ms-resource://"+package+"/resources/"+key]
+            :["ms-resource://"+package+"/resources/"+key,"ms-resource://"+package+"/"+key];
+        foreach(string reference in references)
+        {
+            string text=StartMenu.StartMenuShell.IndirectString("@{"+full+"?"+reference+"}");
+            if(!string.IsNullOrWhiteSpace(text)&&!text.StartsWith('@'))return text;
+        }
+        return value;
     }
     internal static string PackagedTaskPath(string id)=>PackagedTaskList().FirstOrDefault(t=>RegistryId("HKEY_CURRENT_USER",RegistryView.Registry64,t.Path,"State")==id).Path;
     internal static bool IsPackagedTaskPath(string path)=>path.StartsWith(AppTasksPath+"\\",StringComparison.OrdinalIgnoreCase)&&path[(AppTasksPath.Length+1)..].Split('\\').Length==2;
@@ -148,30 +166,64 @@ internal static class MaintenanceStartup
         }
         catch(Exception error)when(ReadError(error)){rows.Add(new("source:packaged","Packaged app startup tasks","Current user","Unavailable",error.Message,Type:"Packaged app startup task",CanChange:false));}
     }
-    /// A startup approval record Windows keeps for an app whose Run value or startup-folder file is gone (an app such as
-    /// Logitech G HUB removes its own Run value): Task Manager still knows the app, but nothing starts it from that source.
-    static void ApprovalRecords(List<MaintenanceRow> rows,HashSet<(string Hive,string Kind,string Name)> listed,CancellationToken cancel)
+    internal const string LeftoverType="Leftover startup record";
+    static readonly string[] ApprovalGroups=["Run","Run32","StartupFolder"];
+    static bool IsApprovalPath(string path)=>ApprovalGroups.Any(g=>path.Equals(ApprovedPath+g,StringComparison.OrdinalIgnoreCase));
+    /// Windows keeps each startup app's on/off switch (Task Manager's Enabled/Disabled) in StartupApproved, apart from the
+    /// Run value or startup-folder file it switches. When an app removes its own entry or is uninstalled, the switch stays
+    /// behind and starts nothing. Entries Pathweft disabled keep theirs: Restore puts the entry back under the same switch.
+    internal static List<(string Hive,string Group,string Name,byte[] Value)> Leftovers(Dictionary<string,MaintenanceUndo> undo)
     {
-        foreach(var (hive,scope) in new[]{(RegistryHive.CurrentUser,"Current user"),(RegistryHive.LocalMachine,"All users")})
-        foreach(string group in new[]{"Run","Run32","StartupFolder"})
+        var present=new HashSet<(string Hive,string Kind,string Name)>();
+        foreach(var source in Maintenance.StartupRoots)
         {
-            cancel.ThrowIfCancellationRequested();
-            try
-            {
-                using var root=RegistryKey.OpenBaseKey(hive,RegistryView.Registry64);using var approved=root.OpenSubKey(ApprovedPath+group);if(approved==null)continue;
-                string kind=group=="StartupFolder"?"StartupFolder":"Run";
-                foreach(string name in approved.GetValueNames())
-                {
-                    if(name.Length==0||listed.Contains((root.Name,kind,name)))continue;
-                    string recorded=approved.GetValue(name) is byte[] bytes?State(bytes):"Approval unknown";
-                    rows.Add(new("startup-approval:"+Maintenance.Id(root.Name+"/"+group,name),name,scope,"Not registered",
-                        $"Windows keeps a startup approval record for this app ({recorded.ToLowerInvariant()}) in {root.Name}\\{ApprovedPath}{group}, but its "+
-                        (kind=="Run"?"Run entry":"startup folder file")+" is missing, so Windows does not start it from there. "+
-                        "If the app still starts at sign-in, something else starts it: look for its automatic service, scheduled task or packaged startup task in this list.",
-                        Type:"Approval record only",CanChange:false));
-                }
-            }
-            catch(Exception error)when(ReadError(error)){}
+            using var root=RegistryKey.OpenBaseKey(source.Hive,source.View);using var run=root.OpenSubKey(Maintenance.RunPath);
+            foreach(string name in run?.GetValueNames()??[])present.Add((root.Name,"Run",name));
+        }
+        foreach(var folder in Folders())
+        {
+            string hive=folder.Scope=="Current user"?"HKEY_CURRENT_USER":"HKEY_LOCAL_MACHINE";
+            if(Directory.Exists(folder.Path))foreach(string file in Directory.EnumerateFiles(folder.Path))present.Add((hive,"StartupFolder",Path.GetFileName(file)));
+        }
+        foreach(var saved in undo?.Values??Enumerable.Empty<MaintenanceUndo>())
+        {
+            if(saved.StartupFile is {} file)present.Add((FolderScope(file.Path)=="Current user"?"HKEY_CURRENT_USER":"HKEY_LOCAL_MACHINE","StartupFolder",Path.GetFileName(file.Path)));
+            else if(saved.Before.Length==1&&saved.Before[0].Path.Equals(Maintenance.RunPath,StringComparison.OrdinalIgnoreCase))present.Add((saved.Before[0].Hive,"Run",saved.Before[0].Name));
+        }
+        var found=new List<(string,string,string,byte[])>();
+        foreach(var hive in new[]{RegistryHive.CurrentUser,RegistryHive.LocalMachine})
+        foreach(string group in ApprovalGroups)
+        {
+            using var root=RegistryKey.OpenBaseKey(hive,RegistryView.Registry64);using var approved=root.OpenSubKey(ApprovedPath+group);if(approved==null)continue;
+            string kind=group=="StartupFolder"?"StartupFolder":"Run";
+            foreach(string name in approved.GetValueNames())
+                if(name.Length>0&&!present.Contains((root.Name,kind,name))&&approved.GetValue(name) is byte[] value)found.Add((root.Name,group,name,value));
+        }
+        return found;
+    }
+    internal static string LeftoverId(string hive,string group,string name)=>RegistryId(hive,RegistryView.Registry64,ApprovedPath+group,name);
+    internal static RegistryEdit LeftoverEdit(string id,Dictionary<string,MaintenanceUndo> undo)
+    {
+        foreach(var (hive,group,name,_) in Leftovers(undo))
+            if(LeftoverId(hive,group,name)==id)return new RegistryEdit(hive,ApprovedPath+group,name,RegistryValueKind.Binary,default,false);
+        return null;
+    }
+    internal static bool IsLeftoverTarget(RegistryEdit item)=>IsApprovalPath(item.Path)&&item.View==RegistryView.Registry64&&item.Hive is "HKEY_CURRENT_USER" or "HKEY_LOCAL_MACHINE";
+    static void LeftoverRecords(List<MaintenanceRow> rows,Dictionary<string,MaintenanceUndo> undo,CancellationToken cancel)
+    {
+        cancel.ThrowIfCancellationRequested();
+        List<(string Hive,string Group,string Name,byte[] Value)> found;
+        try{found=Leftovers(undo);}
+        catch(Exception error)when(ReadError(error)||error is InvalidDataException){rows.Add(new("source:leftovers","Leftover startup records","Current user","Unavailable",error.Message,Type:LeftoverType,CanChange:false));return;}
+        foreach(var (hive,group,name,value) in found)
+        {
+            string id=LeftoverId(hive,group,name);
+            if(undo.ContainsKey(id))continue;
+            rows.Add(new(id,name,hive=="HKEY_CURRENT_USER"?"Current user":"All users","Leftover",
+                $"Windows keeps this app's startup switch ({State(value).ToLowerInvariant()}) in {hive}\\{ApprovedPath}{group}, but the "+
+                (group=="StartupFolder"?"startup folder file":"Run entry")+" it switches is gone: the app removed it or was uninstalled. The record starts nothing. "+
+                "Clean removes it; Restore puts it back. If the app still starts at sign-in, its automatic service, scheduled task or packaged startup task in this list starts it.",
+                Type:LeftoverType,CanChange:true));
         }
     }
     /// Automatic services installed by other software (not Windows' own). A service starts with Windows and can start
