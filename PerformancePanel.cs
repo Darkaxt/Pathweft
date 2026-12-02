@@ -131,7 +131,9 @@ internal sealed partial class PerformancePanel : StackPanel,IAsyncDisposable
         var view=new GridView{AllowsColumnReorder=false};
         if(selected is Cpu or Ram&&!Historical){ConfigureProcessTable(view);table.View=view;return;}
         void Column(string title,string property,double width)=>view.Columns.Add(new GridViewColumn{Header=title,DisplayMemberBinding=new Binding(property),Width=width});
-        if(selected==Gpu)view.Columns.Add(new GridViewColumn{Header="Process",CellTemplate=ProcessCell(null),Width=200});else Column("Process","Process",145);
+        if(selected==Gpu)view.Columns.Add(new GridViewColumn{Header="Process",CellTemplate=ProcessCell(null),Width=200});
+        else if(selected>=Drive&&!Historical)view.Columns.Add(new GridViewColumn{Header=new GridViewColumnHeader{Content="Process",Tag="Process"},CellTemplate=ProcessCell("Pin"),Width=163});
+        else Column("Process","Process",145);
         Column("PID","Pid",70);
         if(selected is Cpu or Ram or Gpu){if(selected!=Ram)Column(selected==Cpu?"CPU":"GPU","Percent",100);if(selected!=Gpu)Column("Working set","MemoryText",120);}
         else
@@ -214,7 +216,7 @@ internal sealed partial class PerformancePanel : StackPanel,IAsyncDisposable
         {
             detailState.Text=traceFolder==null?"File I/O measurement unavailable for this path":io?.Latest.State??"Enable detailed I/O — Windows will ask for administrator permission";
             if(io?.Latest.Lost>0)detailState.Text+=$" · {io.Latest.Lost:N0} observations lost";
-            var latest=io?.Latest;ShowRows(latest,$"{selected}",()=>latest?.Rows.Select(x=>new{ x.Process,x.Pid,x.File,ReadText=Rate(x.Read),WriteText=Rate(x.Write),TotalText=Rate(x.Total)}).ToArray());
+            var latest=io?.Latest;ShowRows(latest,$"{selected}|{ioPinChanges}",()=>latest==null&&ioPins.Count==0?null:IoTableRows(latest?.Rows));
         }
         SortRows();
     }

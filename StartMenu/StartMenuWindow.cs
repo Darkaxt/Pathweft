@@ -69,6 +69,12 @@ internal sealed class StartMenuWindow : Window
     Button jumpRow;
     readonly List<FileSystemWatcher> watchers = [];
     readonly TextBlock powerText = new() { VerticalAlignment = VerticalAlignment.Center };
+    readonly TextBlock powerGlyph = new() { FontFamily = new FontFamily("Segoe Fluent Icons, Segoe MDL2 Assets"), FontSize = 14, VerticalAlignment = VerticalAlignment.Center };
+    readonly System.Windows.Shapes.Ellipse updateBadge = new()
+    {
+        Width = 7, Height = 7, Fill = new SolidColorBrush(Color.FromRgb(0xF7, 0x63, 0x0C)), HorizontalAlignment = HorizontalAlignment.Left,
+        VerticalAlignment = VerticalAlignment.Bottom, Margin = new Thickness(-2, 0, 0, -1), Visibility = Visibility.Collapsed, IsHitTestVisible = false,
+    };
     StartMenuSettingsWatcher settingsWatcher;
     BitmapSource userPicture;
     internal bool IsOpen => IsVisible && fade >= 0;
@@ -132,7 +138,11 @@ internal sealed class StartMenuWindow : Window
         AutomationProperties.SetName(powerMenu, "Shut down options");
         powerMenu.Click += (_, _) => PowerMenu(powerMenu);
         var powerContent = new StackPanel { Orientation = Orientation.Horizontal };
-        powerContent.Children.Add(new TextBlock { FontFamily = new FontFamily("Segoe Fluent Icons, Segoe MDL2 Assets"), FontSize = 14, Margin = new Thickness(0, 0, 6, 0), VerticalAlignment = VerticalAlignment.Center });
+        // SAB-20: StartAllBack's orange dot on the power symbol while an update waits for a restart
+        var powerIcon = new Grid { Margin = new Thickness(0, 0, 6, 0), VerticalAlignment = VerticalAlignment.Center };
+        powerIcon.Children.Add(powerGlyph);
+        powerIcon.Children.Add(updateBadge);
+        powerContent.Children.Add(powerIcon);
         powerContent.Children.Add(powerText);
         powerButton = new SkinButton(SkinButton.Area.SignOut, skin) { Content = powerContent, HorizontalContentAlignment = HorizontalAlignment.Left };
         powerButton.Click += (_, _) => { Dismiss(false); StartMenuPower.Button(options.PowerAction).Run(); };
@@ -688,8 +698,10 @@ internal sealed class StartMenuWindow : Window
         var action = StartMenuPower.Button(options.PowerAction).Name;
         powerText.Text = action;
         // StartAllBack shows a key beside Sign out, a moon beside Sleep and Hibernate and the power symbol beside the rest
-        ((TextBlock)((StackPanel)powerButton.Content).Children[0]).Text = action switch { "Sign out" => "\uE8D7", "Sleep" or "Hibernate" => "\uE708", _ => "\uE7E8" };
-        AutomationProperties.SetName(powerButton, action);
+        powerGlyph.Text = action switch { "Sign out" => "\uE8D7", "Sleep" or "Hibernate" => "\uE708", _ => "\uE7E8" };
+        bool update = StartMenuPower.UpdatePending;
+        updateBadge.Visibility = update ? Visibility.Visible : Visibility.Collapsed;
+        AutomationProperties.SetName(powerButton, update ? action + " (update pending)" : action);
         userPicture = null;
         if (user != null && options.UserPicture)
             try
@@ -829,15 +841,22 @@ internal sealed class StartMenuWindow : Window
 
     void PowerMenu(Button from)
     {
-        var menu = new ContextMenu { PlacementTarget = from, Placement = PlacementMode.Top };
-        menu.Closed += (_, _) => Rest();
-        foreach (var (name, run) in StartMenuPower.Available)
+        // SAB-20: as StartAllBack's, the menu opens right of the arrow, its bottom level with the button's
+        var menu = new ContextMenu
         {
-            var item = new MenuItem { Header = name };
+            PlacementTarget = from, Placement = PlacementMode.Custom,
+            CustomPopupPlacementCallback = (popup, target, _) => [new CustomPopupPlacement(new Point(target.Width, target.Height - popup.Height), PopupPrimaryAxis.Horizontal)],
+        };
+        menu.Closed += (_, _) => Rest();
+        foreach (var (name, glyph, run) in StartMenuPower.Menu())
+        {
+            if (name == null) { if (menu.Items.Count > 0 && menu.Items[menu.Items.Count - 1] is not Separator) menu.Items.Add(new Separator()); continue; }
+            var item = new MenuItem { Header = name, Icon = glyph == null ? null : MenuIcons.GlyphIcon(glyph) };
             AutomationProperties.SetName(item, name);
             item.Click += (_, _) => { Dismiss(false); run(); };
             menu.Items.Add(item);
         }
+        if (menu.Items.Count > 0 && menu.Items[menu.Items.Count - 1] is Separator) menu.Items.RemoveAt(menu.Items.Count - 1);
         menu.IsOpen = true;
     }
 
@@ -1313,8 +1332,7 @@ internal sealed class StartMenuWindow : Window
     void Refit()
     {
         if (!IsVisible || handle == IntPtr.Zero) return;
-        panel.Measure(new Size(MenuWidth, double.PositiveInfinity));
-        if (Width == MenuWidth && (left.Content != home || right.Content != places || Math.Abs(Height - Math.Max(skin.MinHeight, panel.DesiredSize.Height)) < 0.5)) return;
+        if (Width == MenuWidth && (left.Content != home || right.Content != places || Math.Abs(Height - Math.Max(skin.MinHeight, NaturalHeight())) < 0.5)) return;
         Place(openedAt);
         PlacePicture();
     }
@@ -1391,10 +1409,23 @@ internal sealed class StartMenuWindow : Window
     void Fit()
     {
         Width = MenuWidth;
-        panel.Measure(new Size(MenuWidth, double.PositiveInfinity));
+        double natural = NaturalHeight();
         if (left.Content == home && right.Content == places || homeHeight == 0)
-            homeHeight = Math.Max(skin.MinHeight, panel.DesiredSize.Height);
+            homeHeight = Math.Max(skin.MinHeight, natural);
         Height = homeHeight;
+    }
+
+    /// The panel's height for its contents, measured without a height limit. SAB-19 (owner 2026-12-02: "the all
+    /// programs button increases in size by close to 20% after loading"): WPF arranges a grid with the measurement it
+    /// last had, and a grid measured without a height limit gives the menu's spare height to the All Programs row (43.5
+    /// instead of 28 after the programs were read); the panel is measured again in the window's height at the next
+    /// layout pass.
+    double NaturalHeight()
+    {
+        panel.Measure(new Size(MenuWidth, double.PositiveInfinity));
+        double height = panel.DesiredSize.Height;
+        root.InvalidateMeasure(); panel.InvalidateMeasure();
+        return height;
     }
 
 #if DEBUG

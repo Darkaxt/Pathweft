@@ -15,11 +15,11 @@ internal static class ElevatedReads
     internal static async Task<bool> Ensure(CancellationToken cancel)=>
         AdministratorSession.Available||StartSilently&&await AdministratorSession.Enable(cancel,prompt:false).ConfigureAwait(false);
     // The worker's read-only result (JSON), or null when no administrator session is available.
-    internal static async Task<string> Read(string action,CancellationToken cancel)
+    internal static async Task<string> Read(string action,CancellationToken cancel,string id="")
     {
         if(!await Ensure(cancel).ConfigureAwait(false))return null;
         await using var client=new MaintenanceClient();
-        var reply=await client.Start(new(action,"",Maintenance.Journal,null),true,cancel).ConfigureAwait(false);
+        var reply=await client.Start(new(action,id,Maintenance.Journal,null),true,cancel).ConfigureAwait(false);
         if(!reply.Ok)throw new IOException(reply.Message);
         return reply.Message;
     }

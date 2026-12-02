@@ -39,6 +39,8 @@ internal sealed class PerformanceProcessRow : INotifyPropertyChanged
     public string PathTooltip=>MetadataIssue??ExecutablePath;
     public string CommandTooltip=>MetadataIssue??CommandLine;
     internal bool MetadataRequested;
+    // Only administrators may read this row's metadata; read again once administrator view is on.
+    internal bool MetadataDenied;
     public event PropertyChangedEventHandler PropertyChanged;
     // Issue #13: raise only the properties whose shown values changed. Refreshing every binding of a
     // realized row each sample re-reads unchanged cells and tooltips for a listening automation client.
@@ -65,7 +67,19 @@ internal sealed class PerformanceProcessRow : INotifyPropertyChanged
     }
 }
 
-internal sealed record PerformanceProcessMetadata(string ExecutablePath,string CommandLine,string Issue=null);
+/// MONITOR-28: a Drive or Folder I/O table row. A pinned process's rows stay above the others, and it keeps a row
+/// while it has no I/O in the sample, as a pinned process stays in the CPU and RAM tables.
+internal sealed record PerformanceIoTableRow(string Process,int Pid,long Started,string File,double Read,double Write,string ReadText,string WriteText,string TotalText,bool Pinned)
+{
+    public string Pin=>Pinned?"\uE718":"";
+    public double Total=>Read+Write;
+    public string ParentMark=>"";
+    public Visibility ParentMarkVisibility=>Visibility.Collapsed;
+}
+
+internal sealed record PerformanceProcessMetadata(string ExecutablePath,string CommandLine,string Issue=null,bool Denied=false);
+internal sealed record PerformanceProcessIdentity(int Pid,long Started);
+internal sealed record PerformanceProcessMetadataEntry(int Pid,long Started,string ExecutablePath,string CommandLine);
 internal static class PerformanceProcessMetadataReader
 {
     // Documented local Win32_Process properties, queried only for visible
@@ -98,6 +112,17 @@ internal static class PerformanceProcessMetadataReader
                 }
                 finally{if(Marshal.IsComObject(row))Marshal.FinalReleaseComObject(row);}
             }
+            // MONITOR-29: WMI withholds both values for any process of another account, even ones
+            // Windows lets this user query (such as Windows Update's SetupHost); read those from the
+            // process itself. The rest only administrators may read: say so instead of "Unavailable".
+            foreach(var identity in identities)
+            {
+                cancel.ThrowIfCancellationRequested();
+                if(result.TryGetValue(identity,out var known)&&known.ExecutablePath!="Unavailable"&&known.CommandLine!="Unavailable")continue;
+                var (value,denied)=Native(identity.Pid,identity.Started);
+                if(value!=null)result[identity]=known==null?value:new(known.ExecutablePath!="Unavailable"?known.ExecutablePath:value.ExecutablePath,known.CommandLine!="Unavailable"?known.CommandLine:value.CommandLine);
+                else if(denied)result[identity]=new(NeedsAdministrator,NeedsAdministrator,DeniedReason,true);
+            }
         }
         catch(Exception error)when(error is COMException or UnauthorizedAccessException or TypeLoadException)
         {foreach(var identity in identities)result.TryAdd(identity,new("Unavailable","Unavailable","Windows process metadata unavailable (0x"+error.HResult.ToString("X8")+"): "+error.Message));}
@@ -107,6 +132,60 @@ internal static class PerformanceProcessMetadataReader
         }
         return result;
     }
+    internal const string NeedsAdministrator="Needs administrator view";
+    internal const string DeniedReason="This process runs under another account (such as SYSTEM or a service), and Windows lets only administrators read its program file and command line. Turn on administrator view to show them.";
+    // The administrator session's read of the same values (MONITOR-29); only processes that still have
+    // the same identity are returned.
+    internal static List<PerformanceProcessMetadataEntry> ReadElevated(PerformanceProcessIdentity[] identities,CancellationToken cancel)
+    {
+        var entries=new List<PerformanceProcessMetadataEntry>();
+        foreach(var identity in identities)
+        {
+            cancel.ThrowIfCancellationRequested();
+            if(Native(identity.Pid,identity.Started).Value is {} value)entries.Add(new(identity.Pid,identity.Started,value.ExecutablePath,value.CommandLine));
+        }
+        return entries;
+    }
+    // The program file and command line read from the process with the least access Windows offers
+    // (PROCESS_QUERY_LIMITED_INFORMATION); null with Denied when Windows refuses that access.
+    internal static (PerformanceProcessMetadata Value,bool Denied) Native(int pid,long started)
+    {
+        IntPtr process=OpenProcess(0x1000,false,pid);
+        if(process==IntPtr.Zero)return (null,Marshal.GetLastWin32Error()==5);
+        try
+        {
+            if(!GetProcessTimes(process,out long created,out _,out _,out _)||DateTime.FromFileTimeUtc(created).Ticks/10!=started/10)return (null,false);
+            var name=new System.Text.StringBuilder(32768);int size=name.Capacity;
+            string path=QueryFullProcessImageName(process,0,name,ref size)?name.ToString():null;
+            string command=NativeCommandLine(process);
+            return path==null&&command==null?(null,false):(new(path??"Unavailable",command??"Unavailable"),false);
+        }
+        finally{CloseHandle(process);}
+    }
+    // ProcessCommandLineInformation (60): a UNICODE_STRING followed by its text.
+    static string NativeCommandLine(IntPtr process)
+    {
+        int length=4096;
+        for(int attempt=0;attempt<2;attempt++)
+        {
+            IntPtr buffer=Marshal.AllocHGlobal(length);
+            try
+            {
+                int status=NtQueryInformationProcess(process,60,buffer,length,out int needed);
+                if(status is unchecked((int)0xC0000004) or unchecked((int)0xC0000023)&&needed>length){length=needed;continue;}
+                if(status!=0)return null;
+                int bytes=(ushort)Marshal.ReadInt16(buffer);IntPtr text=Marshal.ReadIntPtr(buffer,IntPtr.Size);
+                return bytes==0||text==IntPtr.Zero?null:Marshal.PtrToStringUni(text,bytes/2);
+            }
+            finally{Marshal.FreeHGlobal(buffer);}
+        }
+        return null;
+    }
+    [DllImport("kernel32.dll",SetLastError=true)]static extern IntPtr OpenProcess(uint access,bool inherit,int pid);
+    [DllImport("kernel32.dll")]static extern bool CloseHandle(IntPtr handle);
+    [DllImport("kernel32.dll")]static extern bool GetProcessTimes(IntPtr process,out long created,out long exited,out long kernel,out long user);
+    [DllImport("kernel32.dll",CharSet=CharSet.Unicode,SetLastError=true)]static extern bool QueryFullProcessImageName(IntPtr process,int flags,System.Text.StringBuilder name,ref int size);
+    [DllImport("ntdll.dll")]static extern int NtQueryInformationProcess(IntPtr process,int information,IntPtr buffer,int length,out int returned);
     // WMI reports an empty property (a process that exited, or one whose path is hidden) as DBNull.
     internal static object Property(object row,string name)
     {
@@ -193,8 +272,8 @@ internal sealed partial class PerformancePanel
             if(table.SelectedItem is not PerformanceProcessRow row)return;
             appFilter.Text=row.Process;analysisKind.SelectedIndex=4;
         };
-        pin.Click+=(_,_)=>ToggleProcessPin(table.SelectedItem as PerformanceProcessRow);
-        rowMenu.Opened+=(_,_)=>pin.IsEnabled=history.IsEnabled=table.SelectedItem is PerformanceProcessRow;
+        pin.Click+=(_,_)=>{if(table.SelectedItem is PerformanceIoTableRow io)ToggleIoPin(io);else ToggleProcessPin(table.SelectedItem as PerformanceProcessRow);};
+        rowMenu.Opened+=(_,_)=>{pin.IsEnabled=table.SelectedItem is PerformanceProcessRow or PerformanceIoTableRow;history.IsEnabled=table.SelectedItem is PerformanceProcessRow;};
         table.ContextMenu=rowMenu;
         // As in Task Manager: right-clicking the header row chooses columns; blank space offers nothing.
         table.ContextMenuOpening+=(_,e)=>
@@ -212,9 +291,11 @@ internal sealed partial class PerformancePanel
         };
         table.AddHandler(Mouse.MouseUpEvent,new MouseButtonEventHandler((_,e)=>
         {
-            if(e.ChangedButton==MouseButton.Left&&ItemsControl.ContainerFromElement(table,e.OriginalSource as DependencyObject) is ListViewItem {Content:PerformanceProcessRow row})ToggleProcessPin(row);
+            if(e.ChangedButton!=MouseButton.Left)return;
+            var content=(ItemsControl.ContainerFromElement(table,e.OriginalSource as DependencyObject) as ListViewItem)?.Content;
+            if(content is PerformanceProcessRow row)ToggleProcessPin(row);else if(content is PerformanceIoTableRow io)ToggleIoPin(io);
         }),true);
-        table.PreviewKeyDown+=(_,e)=>{if(e.Key==Key.Space&&table.SelectedItem is PerformanceProcessRow row){ToggleProcessPin(row);e.Handled=true;}};
+        table.PreviewKeyDown+=(_,e)=>{if(e.Key!=Key.Space)return;if(table.SelectedItem is PerformanceProcessRow row){ToggleProcessPin(row);e.Handled=true;}else if(table.SelectedItem is PerformanceIoTableRow io){ToggleIoPin(io);e.Handled=true;}};
         table.ToolTip="Click a process or press Space to pin/unpin it above the live list.";
     }
     void BuildProcessHeader(StackPanel title)
@@ -299,6 +380,36 @@ internal sealed partial class PerformancePanel
             view.Columns.Add(column);
         }
     }
+    readonly HashSet<(int Pid,long Started)> ioPins=new();int ioPinChanges;
+    void ToggleIoPin(PerformanceIoTableRow row)
+    {
+        if(row==null)return;
+        if(ioPins.Remove((row.Pid,row.Started)))ioPinNames.Remove((row.Pid,row.Started));else{ioPins.Add((row.Pid,row.Started));ioPinNames[(row.Pid,row.Started)]=row.Process;}
+        ioPinChanges++;
+        // paused, the rows shown are pinned again; live, the next refresh shows them
+        if(paused&&rowsSource is IoReport shownReport){ShowRows(shownReport,$"{selected}|{ioPinChanges}",()=>IoTableRows(shownReport.Rows));SortRows();}else Refresh();
+        if(table.Items.Cast<object>().FirstOrDefault(x=>x is PerformanceIoTableRow r&&r.Pid==row.Pid&&r.Started==row.Started) is {} first){table.SelectedItem=first;table.ScrollIntoView(first);}
+    }
+    /// The I/O sample as table rows: pinned processes first (a row saying so while they have no I/O), then the rest.
+    PerformanceIoTableRow[] IoTableRows(IoRow[] rows)
+    {
+        rows??=[];
+        static string Rate(double bytes)=>MainWindow.Fmt((long)Math.Max(0,bytes))+"/s";
+        PerformanceIoTableRow Row(IoRow x,bool pinned)=>new(x.Process,x.Pid,x.ProcessStarted,x.File,x.Read,x.Write,Rate(x.Read),Rate(x.Write),Rate(x.Total),pinned);
+        var shown=new List<PerformanceIoTableRow>();
+        foreach(var pin in ioPins.OrderBy(x=>x.Pid))
+        {
+            var own=rows.Where(x=>x.Pid==pin.Pid&&x.ProcessStarted==pin.Started).ToArray();
+            if(own.Length>0)shown.AddRange(own.Select(x=>Row(x,true)));
+            else
+            {
+                shown.Add(new(ioPinNames.GetValueOrDefault(pin,"PID "+pin.Pid),pin.Pid,pin.Started,"No I/O in this sample",0,0,"—","—","—",true));
+            }
+        }
+        shown.AddRange(rows.Where(x=>!ioPins.Contains((x.Pid,x.ProcessStarted))).Select(x=>Row(x,false)));
+        return shown.ToArray();
+    }
+    readonly Dictionary<(int Pid,long Started),string> ioPinNames=new();
     void ToggleProcessPin(PerformanceProcessRow row)
     {
         if(row==null)return;row.Pinned=!row.Pinned;row.Notify();SortRows(true);UpdateProcessActions();
@@ -337,9 +448,10 @@ internal sealed partial class PerformancePanel
     void LoadProcessMetadata()
     {
         if(disposed||!Showing||selected is not (Cpu or Ram)||Historical||(!processColumns["ExecutablePath"]&&!processColumns["CommandLine"])||!metadataWork.IsCompleted)return;
-        var pending=processRows.Where(x=>x.Value.Observed&&!x.Value.MetadataRequested).Select(x=>x.Key).ToArray();
+        bool elevated=AdministratorSession.Available;
+        var pending=processRows.Where(x=>x.Value.Observed&&(!x.Value.MetadataRequested||elevated&&x.Value.MetadataDenied)).Select(x=>x.Key).ToArray();
         if(pending.Length==0)return;
-        foreach(var key in pending)processRows[key].MetadataRequested=true;
+        foreach(var key in pending){processRows[key].MetadataRequested=true;processRows[key].MetadataDenied=false;}
         metadataWork=ResolveProcessMetadata(pending);
     }
     async Task ResolveProcessMetadata((int Pid,long Started)[] identities)
@@ -349,10 +461,22 @@ internal sealed partial class PerformancePanel
             var read=Task.Run(()=>PerformanceProcessMetadataReader.Read(identities,metadataStopped.Token),metadataStopped.Token);metadataRead=read;
             var result=await read;
             if(disposed)return;
+            var denied=result.Where(x=>x.Value.Denied).Select(x=>new PerformanceProcessIdentity(x.Key.Pid,x.Key.Started)).ToArray();
+            if(denied.Length>0&&AdministratorSession.Available)
+            {
+                try
+                {
+                    if(await ElevatedReads.Read("process-metadata",metadataStopped.Token,System.Text.Json.JsonSerializer.Serialize(denied)) is {} json)
+                        foreach(var entry in System.Text.Json.JsonSerializer.Deserialize<List<PerformanceProcessMetadataEntry>>(json)??[])
+                            result[(entry.Pid,entry.Started)]=new(entry.ExecutablePath,entry.CommandLine);
+                }
+                catch(Exception error)when(ElevatedReads.Expected(error)){}
+                if(disposed)return;
+            }
             foreach(var key in identities)if(processRows.TryGetValue(key,out var row))
             {
                 var value=result.GetValueOrDefault(key,new("Process exited or identity unavailable","Process exited or identity unavailable"));
-                row.ExecutablePath=value.ExecutablePath;row.CommandLine=value.CommandLine;row.MetadataIssue=value.Issue;row.Notify();
+                row.ExecutablePath=value.ExecutablePath;row.CommandLine=value.CommandLine;row.MetadataIssue=value.Issue;row.MetadataDenied=value.Denied&&!AdministratorSession.Available;row.Notify();
             }
         }
         catch(OperationCanceledException)when(metadataStopped.IsCancellationRequested){}

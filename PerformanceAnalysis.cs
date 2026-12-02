@@ -128,6 +128,8 @@ internal sealed partial class PerformancePanel
             string property=header.Tag as string??(header.Column?.DisplayMemberBinding as Binding)?.Path.Path;
             if(property==null)return;
             if(ReferenceEquals(table.ItemsSource,processItems))property=property switch{"Percent"=>"SortUsage","MemoryText"=>"Memory","HandlesText"=>"Handles",_=>property};
+            // I/O rates sort by their value, not their text
+            else if(table.ItemsSource is PerformanceIoTableRow[])property=property switch{"ReadText"=>"Read","WriteText"=>"Write","TotalText"=>"Total",_=>property};
             sortDirection=sortProperty==property&&sortDirection==ListSortDirection.Descending?ListSortDirection.Ascending:ListSortDirection.Descending;sortProperty=property;SortRows();
         }));
         Grid.SetRow(table,4);grid.Children.Add(table);
@@ -177,6 +179,8 @@ internal sealed partial class PerformancePanel
         view.Filter=filter.Length==0||selected is not (Cpu or Ram)?null:processes?item=>item is PerformanceProcessRow row&&(row.Pinned||row.Process.Contains(filter,StringComparison.OrdinalIgnoreCase)||row.Pid.ToString().Contains(filter,StringComparison.OrdinalIgnoreCase)||(processColumns["ExecutablePath"]&&row.ExecutablePath.Contains(filter,StringComparison.OrdinalIgnoreCase))||(processColumns["CommandLine"]&&row.CommandLine.Contains(filter,StringComparison.OrdinalIgnoreCase)))
             // Recorded rows: process facts must match; metric/event rows without a PID stay.
             :item=>item is not PerformanceFact fact||fact.Pid==null||ProcessMatches(filter,fact.Name,fact.Pid);
+        // MONITOR-28: a pinned process's I/O rows stay above the others whatever the column sorted
+        if(!processes&&sortProperty!=null&&!Historical&&selected>=Drive)view.SortDescriptions.Add(new("Pinned",ListSortDirection.Descending));
         if(!processes&&sortProperty!=null)view.SortDescriptions.Add(new(sortProperty,sortDirection));
     }
     // Pinned first, then the chosen column (default: CPU or RAM use, descending), then name,

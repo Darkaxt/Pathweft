@@ -1,6 +1,12 @@
 # Every release's notes, newest first, shown by What's new (WhatsNewWindow.cs).
 # "## version | date | title", then the notes: "- " a point, a line in ** ** a heading, anything else a paragraph.
 
+## 1.1.134 | 2026-12-02 | Start menu power menu and process pins
+- **The Start menu's power menu matches StartAllBack's**: icons beside its items, separators between its groups, and it opens to the right of the arrow. While Windows Update waits for a restart, the power symbol shows an orange dot and the menu offers Update and shut down and Update and restart, with Windows' estimate.
+- **The All Programs button keeps its size** once the menu's programs have loaded.
+- **Processes can be pinned in the drive and folder I/O tables** too, as in the CPU and RAM tables. A pinned process stays at the top, also while it does no I/O.
+- **Command lines show for more processes.** Processes of other accounts that Windows lets you read, such as Windows Update's setup, now show their program and command line; one only administrators may read says "Needs administrator view" and shows them once administrator view is on.
+
 ## 1.1.133 | 2026-12-02 | Busy folders no longer stall Pathweft
 - **A folder that another program keeps changing, such as Windows Update's own folder, no longer stops you opening other folders.** Changes made by other programs now show at most every 5 seconds, all together, and never while the folder is still being read. F5 and Pathweft's own copies, moves, deletes and renames still show at once.
 - **Quit in the notification-area menu ends Pathweft straight away**, together with its other windows.
