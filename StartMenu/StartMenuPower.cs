@@ -28,18 +28,21 @@ internal static class StartMenuPower
 
     /// SAB-20: the options menu as StartAllBack's (owner, 2026-12-02: "Missing icons and the update pending
     /// notification"): Switch user and Sign out, then Lock and Restart, then Sleep, Hibernate and Shut down, each with
-    /// its icon (Hibernate has none in StartAllBack's either), and, while Windows Update waits for a restart, "Update
+    /// its icon, and, while Windows Update waits for a restart, "Update
     /// and shut down" before Shut down and "Update and restart" after it, with Windows' estimate and a shield. A null
     /// name is a separator.
-    internal static List<(string Name, string Glyph, Action Run)> Menu()
+    /// SAB-24 (owner 2026-12-02: "Hibernate shouldn't appear when expanded, because it doesn't appear in startallback"):
+    /// as Windows 7's and StartAllBack's, the menu leaves out the button's own action; Hibernate, when listed, has the
+    /// moon the button shows for it.
+    internal static List<(string Name, string Glyph, Action Run)> Menu(string button)
     {
-        var offered = Available.ToDictionary(a => a.Name, a => a.Run);
+        var offered = Available.Where(a => a.Name != button).ToDictionary(a => a.Name, a => a.Run);
         bool update = UpdatePending; string estimate = Estimate;
         var menu = new List<(string Name, string Glyph, Action Run)>();
         void Add(string name, string glyph) { if (offered.TryGetValue(name, out var run)) menu.Add((name, glyph, run)); }
         Add("Switch user", "\uE748"); Add("Sign out", "\uE8D7"); menu.Add(default);
         Add("Lock", "\uE72E"); Add("Restart", "\uE777"); menu.Add(default);
-        Add("Sleep", "\uE708"); Add("Hibernate", null);
+        Add("Sleep", "\uE708"); Add("Hibernate", "\uE708");
         if (update) menu.Add(("Update and shut down" + estimate, "\uEA18", () => Shutdown(0x8 /* SHUTDOWN_POWEROFF */ | 0x40 /* SHUTDOWN_INSTALL_UPDATES */)));
         Add("Shut down", "\uE7E8");
         if (update) menu.Add(("Update and restart" + estimate, "\uEA18", () => Shutdown(0x4 /* SHUTDOWN_RESTART */ | 0x40 /* SHUTDOWN_INSTALL_UPDATES */)));

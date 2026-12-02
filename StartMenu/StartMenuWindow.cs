@@ -507,6 +507,8 @@ internal sealed class StartMenuWindow : Window
                 await WarmFolder(await all, Pixels(o.AllProgramsIcon), 0);
                 warmedPrograms = all;
             }
+            // SAB-23: the All Programs menu made ahead, with its icons already read (not while it is open)
+            if (options.Flyout && allMenu?.IsVisible != true) { var list = await Programs(); if (allMenu?.IsVisible != true) AllProgramsMenu(list); }
         }
         catch (Exception ex) when (ex is COMException or IOException or UnauthorizedAccessException or InvalidOperationException) { }
         finally { warming = false; }
@@ -780,20 +782,47 @@ internal sealed class StartMenuWindow : Window
     {
         CloseCascade();
         HideJump();
-        cascade = new StartMenuCascade(this, anchor, list, iconSize, openFolders);
-        // reaching the menu keeps it open, whatever rows the pointer crossed on the way
-        cascade.MouseEnter += (_, _) => hover.Stop();
+        cascade = anchor == allPrograms ? AllProgramsMenu(list) : Cascade(anchor, list, iconSize, openFolders);
         if (anchor is SkinButton hot) hot.Selected = true;
         cascade.ShowBeside();
         if (selectFirst) cascade.SelectFirst();
     }
+
+    StartMenuCascade Cascade(Button anchor, IReadOnlyList<Entry> list, int iconSize, bool openFolders)
+    {
+        var c = new StartMenuCascade(this, anchor, list, iconSize, openFolders);
+        // reaching the menu keeps it open, whatever rows the pointer crossed on the way
+        c.MouseEnter += (_, _) => hover.Stop();
+        return c;
+    }
+
+    // SAB-23 (owner 2026-12-02: "Each time I click on All programs, I have to wait 2-3 seconds, why is the rendering not
+    // cached and refreshed only if/when the entries change?"): the All Programs menu is made once, hidden rather than
+    // closed, and shown again as it is; it is made again only when its entries, their icon size or the style change.
+    // It is made ahead in the background warm-up, so even the first opening shows it at once.
+    StartMenuCascade allMenu;
+    (string Entries, int Icon, StartMenuSkin Skin) allMenuKey;
+
+    StartMenuCascade AllProgramsMenu(IReadOnlyList<Entry> list)
+    {
+        var key = (EntriesKey(list), options.AllProgramsIcon, skin);
+        if (allMenu != null && allMenuKey == key) return allMenu;
+        allMenu?.CloseAll();
+        allMenu = Cascade(allPrograms, list, options.AllProgramsIcon, openFolders: false);
+        allMenuKey = key;
+        return allMenu;
+    }
+
+    /// What a list shows: a list read again with the same entries keeps the menu already made.
+    static string EntriesKey(IReadOnlyList<Entry> list) =>
+        string.Join("", list.Select(e => $"{e.Name}{e.Kind}{e.Target}{e.Icon}{e.New}{e.Tip}{e.Children != null}"));
 
     void CloseCascade()
     {
         cascadeAsked++;
         if (cascade == null) return;
         var c = cascade; cascade = null;
-        c.CloseAll();
+        if (c == allMenu) c.HideAll(); else c.CloseAll();
         if (c.Anchor is SkinButton b) b.Selected = false;
     }
 
@@ -848,7 +877,7 @@ internal sealed class StartMenuWindow : Window
             CustomPopupPlacementCallback = (popup, target, _) => [new CustomPopupPlacement(new Point(target.Width, target.Height - popup.Height), PopupPrimaryAxis.Horizontal)],
         };
         menu.Closed += (_, _) => Rest();
-        foreach (var (name, glyph, run) in StartMenuPower.Menu())
+        foreach (var (name, glyph, run) in StartMenuPower.Menu(StartMenuPower.Button(options.PowerAction).Name))
         {
             if (name == null) { if (menu.Items.Count > 0 && menu.Items[menu.Items.Count - 1] is not Separator) menu.Items.Add(new Separator()); continue; }
             var item = new MenuItem { Header = name, Icon = glyph == null ? null : MenuIcons.GlyphIcon(glyph) };
@@ -1334,9 +1363,16 @@ internal sealed class StartMenuWindow : Window
             var bar = orb.Taskbar; var b = orb.Rect;
             bool vertical = bar.Bottom - bar.Top > bar.Right - bar.Left;
             // StartAllBack's Default floats a little in from the screen's edge along the taskbar
-            int gap = (int)Math.Round(skin.EdgeGap * VisualTreeHelper.GetDpi(this).DpiScaleX);
-            if (!vertical && bar.Top > area.Top) { x = b.Left + gap; y = bar.Top - h; }      // bottom
-            else if (!vertical) { x = b.Left + gap; y = bar.Bottom; }                        // top
+            double scale = VisualTreeHelper.GetDpi(this).DpiScaleX;
+            int gap = (int)Math.Round(skin.EdgeGap * scale);
+            // SAB-22 (owner 2026-12-02: "the start menu is not that centered"): with the taskbar's icons centred (the orb
+            // well in from the taskbar's start), StartAllBack centres the menu on the monitor; the jump list's widening
+            // then grows it to the right from there, as it does from the orb
+            if (!vertical && b.Left - bar.Left > (bar.Right - bar.Left) / 4)
+                x = (area.Left + area.Right) / 2 - (w - (int)Math.Round(skin.JumpWiden * widened * scale)) / 2;
+            else x = b.Left + gap;
+            if (!vertical && bar.Top > area.Top) y = bar.Top - h;                            // bottom
+            else if (!vertical) y = bar.Bottom;                                               // top
             else if (bar.Left > area.Left) { x = bar.Left - w; y = b.Top + gap; }            // right
             else { x = bar.Right; y = b.Top + gap; }                                         // left
         }

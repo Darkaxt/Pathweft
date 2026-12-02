@@ -24,6 +24,7 @@ internal sealed class StartMenuCascade : Window
     readonly DispatcherTimer hover = new() { Interval = TimeSpan.FromMilliseconds(Math.Max(1, SystemParameters.MenuShowDelay)) };
     Action hoverAction;
     StartMenuCascade child, outer;
+    bool glazed;
     SkinButton childRow, selected;
 
     /// The row this menu opened from: All Programs or a right-column item in the Start menu, or a parent menu's folder.
@@ -126,6 +127,15 @@ internal sealed class StartMenuCascade : Window
         Close();
     }
 
+    /// SAB-23: the All Programs menu put away to be shown again as it is: its folders' menus closed, no row chosen.
+    internal void HideAll()
+    {
+        hover.Stop();
+        CloseChild();
+        Select(null);
+        Hide();
+    }
+
     internal void SelectFirst() => Select(Rows().FirstOrDefault());
 
     IEnumerable<SkinButton> Rows() => rows.Children.OfType<SkinButton>();
@@ -162,11 +172,15 @@ internal sealed class StartMenuCascade : Window
     internal void ShowBeside()
     {
         var handle = new WindowInteropHelper(this) { Owner = host.Handle }.EnsureHandle();
-        SetWindowLong(handle, -20, GetWindowLong(handle, -20) | 0x80 | 0x08000000); // tool window, never activated
-        HwndSource.FromHwnd(handle).CompositionTarget.BackgroundColor = Colors.Transparent;
-        var all = new MARGINS { Left = -1, Right = -1, Top = -1, Bottom = -1 };
-        DwmExtendFrameIntoClientArea(handle, ref all);
-        host.Skin.ApplyGlass(handle);
+        if (!glazed)
+        {
+            glazed = true;
+            SetWindowLong(handle, -20, GetWindowLong(handle, -20) | 0x80 | 0x08000000); // tool window, never activated
+            HwndSource.FromHwnd(handle).CompositionTarget.BackgroundColor = Colors.Transparent;
+            var all = new MARGINS { Left = -1, Right = -1, Top = -1, Bottom = -1 };
+            DwmExtendFrameIntoClientArea(handle, ref all);
+            host.Skin.ApplyGlass(handle);
+        }
 
         var dpi = VisualTreeHelper.GetDpi(Anchor);
         var a = Anchor.PointToScreen(new Point(0, 0));

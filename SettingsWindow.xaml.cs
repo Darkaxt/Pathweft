@@ -726,6 +726,17 @@ public partial class SettingsWindow : Window
         finally{ShowValues();}
     }
 
+    // SAB-25 (owner 2026-12-02: "do we have any settings page to customize like it can be done in StartAllBack?"): the
+    // menu is customized where StartAllBack's is, in StartAllBack's own settings, which Pathweft's menu follows live.
+    void StartMenuCustomize_Click(object s, RoutedEventArgs e)
+    {
+        var styles = StartMenu.StartMenuTheme.StylesFolder();
+        var config = styles == null ? null : System.IO.Path.Combine(System.IO.Path.GetDirectoryName(styles)!, "StartAllBackCfg.exe");
+        if (config == null || !System.IO.File.Exists(config)) { MessageBox.Show(this, "StartAllBack's settings were not found.", "Customize the Start menu"); return; }
+        try { System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(config) { UseShellExecute = true }); }
+        catch (System.ComponentModel.Win32Exception ex) { MessageBox.Show(this, ex.Message, "Customize the Start menu"); }
+    }
+
     async void StartMenu_Click(object s, RoutedEventArgs e)
     {
         bool previous = Settings.OwnStartMenu;

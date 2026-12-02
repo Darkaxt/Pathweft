@@ -1,6 +1,12 @@
 # Every release's notes, newest first, shown by What's new (WhatsNewWindow.cs).
 # "## version | date | title", then the notes: "- " a point, a line in ** ** a heading, anything else a paragraph.
 
+## 1.1.137 | 2026-12-02 | Centred Start menu and instant All Programs
+- **Centred like StartAllBack's**: with the taskbar's icons centred, the Start menu opens centred on the screen, as StartAllBack's does.
+- **All Programs at once**: its menu is made once in the background and kept, so it opens at once every time; it is made again only when a program is added, removed or renamed.
+- **Power menu**: the arrow's menu no longer repeats the power button's own action (Hibernate on yours), as in StartAllBack, and Hibernate has its icon when listed.
+- **Customize the Start menu**: Settings → Windows integration has a button that opens StartAllBack's settings; Pathweft's menu follows them as soon as they change.
+
 ## 1.1.136 | 2026-12-02 | Clean leftover startup records
 - **Leftover startup records can be cleaned**: Windows keeps an app's startup on/off switch after the app removes its startup entry or is uninstalled. These now show as Leftover, start nothing, and Clean removes them. Select several, or type Leftover in the filter and press Ctrl+A, to clean them together; Restore puts one back.
 - **Packaged apps show their names** in Startup, such as Intel Graphics Command Center, instead of an ms-resource reference.
