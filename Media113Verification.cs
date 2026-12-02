@@ -100,6 +100,8 @@ public partial class MainWindow
                     var loopButton=((BuiltinViewer)sidePreview.ViewerForVerification).MediaForVerification.LoopForVerification;
                     check(!Settings.PreviewLoop&&player.Property("loop-file")=="no"&&loopButton.Tag==null,"Loop starts off: "+name);
                     loopButton.RaiseEvent(new RoutedEventArgs(System.Windows.Controls.Primitives.ButtonBase.ClickEvent));
+                    // as when it is turned off below: mpv applies the set without the button waiting for it
+                    for(int wait=0;wait<50&&player.Property("loop-file")!="inf";wait++)await Task.Delay(100);
                     check(Settings.PreviewLoop&&player.Property("loop-file")=="inf"&&loopButton.Tag as string=="on","The Loop button turns native looping on and shows it: "+name);
                     double length=double.Parse(player.Property("duration"),System.Globalization.CultureInfo.InvariantCulture);
                     var nearEnd=new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
