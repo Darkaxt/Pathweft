@@ -1,6 +1,10 @@
 # Every release's notes, newest first, shown by What's new (WhatsNewWindow.cs).
 # "## version | date | title", then the notes: "- " a point, a line in ** ** a heading, anything else a paragraph.
 
+## 1.1.133 | 2026-12-02 | Busy folders no longer stall Pathweft
+- **A folder that another program keeps changing, such as Windows Update's own folder, no longer stops you opening other folders.** Changes made by other programs now show at most every 5 seconds, all together, and never while the folder is still being read. F5 and Pathweft's own copies, moves, deletes and renames still show at once.
+- **Quit in the notification-area menu ends Pathweft straight away**, together with its other windows.
+
 ## 1.1.132 | 2026-12-02 | Start menu search waits for you to stop typing
 - **The Start menu asks the index for files and folders once you stop typing for half a second.** Programs and settings still show at once; a word typed quickly sends one search instead of one per letter.
 

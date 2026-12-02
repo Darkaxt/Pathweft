@@ -170,7 +170,7 @@ public partial class HelpWindow : Window
             ("Colors by age", "The bar at the left of each row and the age badge go from red (minutes ago) through orange and yellow to blue-grey (a year): what changed lately stands out"),
             ("Sync badges", "Google Drive, Nextcloud and other apps' status icons, on the file icons as in Explorer, updated live"),
             ("Ctrl+H", "Show hidden files"),
-            ("F5 / Ctrl+R", "Refresh and measure folder sizes again (in Analyze space, F5 takes the index's sizes and Ctrl+R measures on disk)"),
+            ("F5 / Ctrl+R", "Refresh and measure folder sizes again. Changes made by other programs show by themselves at most every 5 seconds; Pathweft's own copies, moves, deletes and renames show at once (in Analyze space, F5 takes the index's sizes and Ctrl+R measures on disk)"),
             ("Expandable folders", "Right-click empty space → View → Expandable folders: in Details, folders open in place under their row (the arrow, or Right/Left), to look into several at once without leaving the folder"),
             ("Flat view", "Right-click empty space → View → Flat view: every file below this folder in one list, with a Location column, to sort or select across subfolders. Copying or moving files from subfolders asks whether to keep the folder structure or put them all side by side. Choose it again to go back"),
             ("Copy as table / Export listing…", "Right-click selected items → Copy as table puts those rows on the clipboard with the columns shown, ready to paste into a spreadsheet. Right-click empty space → Copy listing has Copy as table for every row and Export listing…, which saves the listing as CSV or TSV"),
@@ -192,7 +192,7 @@ public partial class HelpWindow : Window
             ("When a folder doesn't open", "A folder opened from Explorer or another program goes to the Pathweft window that is already open. If that window doesn't take it within 10 seconds, the folder opens in Windows' own explorer, so an opening never does nothing. Each one that reaches the window, and each that doesn't (and why), is noted in handoff.log in Pathweft's settings folder (Settings → About → Open settings folder), without the folders' names. Windows hands folders to Pathweft through its integration module, which an update replaces only when it changed; its lines in handoff.log say which program asked, that the integration helper got the folder, and whether it started Pathweft, waited for an update to finish, or used Windows' explorer"),
             ("Right-click a drive or a folder in the sidebar", "Windows' own menu for it: Properties, Eject, Format, BitLocker and what other apps add"),
             ("Ctrl+G in an Open or Save dialog", "Takes the dialog to the folder Pathweft is showing (while Pathweft is the default file manager)"),
-            ("Settings → Close to the notification area", "Closing hides Pathweft next to the clock instead of quitting, so it opens again at once. Click the icon to bring it back; right-click it → Quit to really close"),
+            ("Settings → Close to the notification area", "Closing hides Pathweft next to the clock instead of quitting, so it opens again at once. Click the icon to bring it back; right-click it → Quit to really close Pathweft and its other windows"),
         }),
         ("Settings and updates", new[]
         {

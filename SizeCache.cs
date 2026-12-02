@@ -24,7 +24,10 @@ public static class SizeCache
     static Task loading;
     public static void StartLoading(){lock(gate)loading??=Task.Run(Load);}
     static void Ready(){StartLoading();loading.GetAwaiter().GetResult();}
-    static string Key(string path)=>Path.TrimEndingDirectorySeparator(Path.GetFullPath(path)).ToUpperInvariant();
+    // CORE-43: a full path is used as it is. GetFullPath expands every '~' segment through the file system
+    // (C:\$WINDOWS.~BT): once per listed folder row, it kept 374 threads busy in a 40,814-entry folder.
+    static string Key(string path)=>Path.TrimEndingDirectorySeparator(Plain(path)?path:Path.GetFullPath(path)).ToUpperInvariant();
+    static bool Plain(string path)=>Path.IsPathFullyQualified(path)&&!path.Contains('/')&&!path.Contains(@"\.\")&&!path.Contains(@"\..\")&&!path.EndsWith(@"\.")&&!path.EndsWith(@"\..");
 
     // Listing reads only the hot cache: no WPF wait for import or database I/O.
     public static long Peek(string path,DateTime lastWriteUtc)

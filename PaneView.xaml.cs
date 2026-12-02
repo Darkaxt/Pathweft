@@ -701,8 +701,10 @@ public partial class PaneView : UserControl
 #endif
             // Always read: a folder's timestamp moves when a child is added, removed or renamed, but not
             // when a file inside is rewritten — a growing download or log kept its old size forever.
-            long stamp = Stamp(di.FullName);
-            var (list,error,concealed)=await ReadFolderAsync(di,hidden,administrator,accessToken);
+            Interlocked.Increment(ref listingReads);
+            long stamp;List<Entry> list;Exception error;int concealed;
+            try{stamp = Stamp(di.FullName);(list,error,concealed)=await ReadFolderAsync(di,hidden,administrator,accessToken);}
+            finally{Interlocked.Decrement(ref listingReads);}
 
             Dispatcher.BeginInvoke(() =>
             {
@@ -1652,7 +1654,8 @@ public partial class PaneView : UserControl
         catch (Exception ex) when (ex is IOException or ArgumentException or UnauthorizedAccessException) { watcher = null; } // some drives can't be watched; manual refresh still works
     }
 
-    internal static TimeSpan IndexSettle=TimeSpan.FromSeconds(1),IndexCatchUp=TimeSpan.FromMilliseconds(600);
+    internal static TimeSpan LiveRefresh=TimeSpan.FromSeconds(5),IndexCatchUp=TimeSpan.FromMilliseconds(600);
+    int listingReads; // folder reads of this pane still running (CORE-43)
     readonly Dictionary<string,long> changedSizes=new(StringComparer.OrdinalIgnoreCase); // changed path ("" unknown) -> tick of the change
     DispatcherTimer settleTimer;FileSystemWatcher settleOwner;
     void SizeInvalidated(string path)
@@ -1668,18 +1671,21 @@ public partial class PaneView : UserControl
             if(!SpaceAnalyzing)
             {
                 changedSizes[path??""]=at;
-                // CORE-28: a change below a row's folder changes only sizes. Such changes are taken
-                // together once per IndexSettle; a change in this folder itself lists at once.
-                if(path!=null&&Path.GetDirectoryName(path) is {} parent&&!SizeCache.Within(Dir,parent))
+                // CORE-43 (supersedes CORE-28's one-second pace): a change made outside Pathweft re-reads the
+                // folder at most once per LiveRefresh, with every change since taken together, and never while
+                // an earlier read of this pane is still running. F5 and Pathweft's own operations read at once.
+                if(settleTimer==null)
                 {
-                    if(settleTimer==null)
+                    settleTimer=new(DispatcherPriority.Background,Dispatcher){Interval=LiveRefresh};
+                    settleTimer.Tick+=(_,_)=>
                     {
-                        settleTimer=new(DispatcherPriority.Background,Dispatcher){Interval=IndexSettle};
-                        settleTimer.Tick+=(_,_)=>{settleTimer.Stop();if(watcher!=null&&watcher==settleOwner&&searchQuery==null)Refresh();};
-                    }
-                    if(!settleTimer.IsEnabled){settleOwner=owner;settleTimer.Start();}
-                    return;
+                        if(Volatile.Read(ref listingReads)>0)return; // ticks again: the change is read after the running read
+                        settleTimer.Stop();
+                        if(watcher!=null&&watcher==settleOwner&&searchQuery==null)Refresh();
+                    };
                 }
+                if(!settleTimer.IsEnabled){settleOwner=owner;settleTimer.Start();}
+                return;
             }
             if(folderRefresh is {Status:DispatcherOperationStatus.Pending})return;
             folderRefresh=Dispatcher.BeginInvoke(() =>

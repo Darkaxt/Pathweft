@@ -312,7 +312,11 @@ public partial class MainWindow
     public void Quit()
     {
         quitting = true;
-        Close();
+        bool closed = false; EventHandler done = (_, _) => closed = true;
+        Closed += done; Close(); Closed -= done;
+        // CORE-43: Quit ends the process. A hidden window of its own (Transfers, an editor) would otherwise keep
+        // it running with no window and no notification-area icon.
+        if (closed) foreach (var other in Application.Current.Windows.OfType<Window>().Where(w => w != this).ToList()) other.Close();
     }
 }
 
