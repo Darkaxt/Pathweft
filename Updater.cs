@@ -117,10 +117,10 @@ public static class Updater
             // LIGHT-05: every release the package updates; this installation's own entry when it is one of them
             if (description.TryGetProperty("bases", out var bases) && bases.ValueKind == JsonValueKind.Array)
             {
-                var listed = bases.EnumerateArray().Select(b => (Version: b.GetProperty("version").GetString(), Sha: b.GetProperty("manifestSha256").GetString())).ToList();
-                var mine = listed.FirstOrDefault(b => Version.TryParse(b.Version, out var v) && v == Current);
+                var offered = bases.EnumerateArray().Select(b => (Version: b.GetProperty("version").GetString(), Sha: b.GetProperty("manifestSha256").GetString())).ToList();
+                var mine = offered.FirstOrDefault(b => Version.TryParse(b.Version, out var v) && v == Current);
                 if (mine.Version == null)
-                    return new(release.Full, listed.Count == 1 ? $"the light update only updates {listed[0].Version}" : $"the light update updates {listed[^1].Version} to {listed[0].Version}, not {Current}");
+                    return new(release.Full, offered.Count == 1 ? $"the light update only updates {offered[0].Version}" : $"the light update updates {offered[^1].Version} to {offered[0].Version}, not {Current}");
                 baseText = mine.Version; manifestSha = mine.Sha;
             }
         }
