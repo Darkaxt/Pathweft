@@ -5,6 +5,7 @@
 - **Startup shows more of what starts with Windows**: packaged apps' startup tasks (WhatsApp, Teams, Terminal and others), which Disable turns off as Task Manager does, and automatic services installed by other software, such as Logitech G HUB's updater, which starts G HUB even without a startup entry. An app Windows still lists as a startup app whose entry is gone shows as Not registered.
 - **Start menu search shows where each file and folder is**: the folder it is in appears under its name, so results with the same name are told apart at a glance.
 - **The filter boxes in Maintenance and Performance** show what you type where the placeholder was.
+- **Maintenance guidance and Windows tweaks work on Windows build 26300** again: after Windows updated to it, every rating showed Not assessed and tweaks could not be applied.
 
 ## 1.1.134 | 2026-12-02 | Start menu power menu and process pins
 - **The Start menu's power menu matches StartAllBack's**: icons beside its items, separators between its groups, and it opens to the right of the arrow. While Windows Update waits for a restart, the power symbol shows an orange dot and the menu offers Update and shut down and Update and restart, with Windows' estimate.
