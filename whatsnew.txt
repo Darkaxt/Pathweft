@@ -1,6 +1,9 @@
 # Every release's notes, newest first, shown by What's new (WhatsNewWindow.cs).
 # "## version | date | title", then the notes: "- " a point, a line in ** ** a heading, anything else a paragraph.
 
+## 1.1.132 | 2026-12-02 | Start menu search waits for you to stop typing
+- **The Start menu asks the index for files and folders once you stop typing for half a second.** Programs and settings still show at once; a word typed quickly sends one search instead of one per letter.
+
 ## 1.1.131 | 2026-12-02 | Start menu search reaches the index
 - **Searching in the Start menu no longer says the connection to the Pathweft index was lost.** Typing a word sent more searches at once than the index accepts; each Pathweft window now uses at most three connections and the rest wait their turn.
 

@@ -914,6 +914,8 @@ internal sealed class StartMenuWindow : Window
 
     // ---- search (SAB-03) ----
 
+    static readonly TimeSpan FilesDelay = TimeSpan.FromMilliseconds(500);
+
     async void Search()
     {
         searching?.Cancel();
@@ -941,6 +943,10 @@ internal sealed class StartMenuWindow : Window
         var pending = new TextBlock { Text = "Searching files and folders…", Margin = new Thickness(8, 6, 8, 6), Foreground = skin.Muted };
         results.Children.Add(pending);
         SelectFirst();
+        // SEARCH-13 (owner 2026-12-02: "Can you not white half a second at least before sending the first connection?"):
+        // programs and settings show at once; the index is asked once typing has paused for FilesDelay
+        try { await Task.Delay(FilesDelay, token); }
+        catch (OperationCanceledException) { return; }
         List<StartMenuSearch.Group> files; string problem = null;
         try { files = await StartMenuSearch.FilesAsync(text, o.SearchFiles == 2, match, token); }
         catch (OperationCanceledException) { return; }
