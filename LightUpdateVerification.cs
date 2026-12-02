@@ -29,6 +29,8 @@ public partial class MainWindow
         string packageSha=Convert.ToHexString(SHA256.HashData(package));
         var next=new Version(Updater.Current.Major,Updater.Current.Minor,Updater.Current.Build+1);
         string Description(string baseVersion,string sha=null)=>JsonSerializer.Serialize(new{version=next.ToString(),@base=baseVersion,baseManifestSha256=(sha??manifestSha).ToLowerInvariant(),installer=$"Pathweft-{next}-update.exe",bytes=package.Length,sha256=packageSha.ToLowerInvariant()});
+        // LIGHT-05: a light update built against several earlier releases lists each, newest first
+        string Bases(params (string Version,string Sha)[] bases)=>JsonSerializer.Serialize(new{version=next.ToString(),@base=bases[0].Version,baseManifestSha256=bases[0].Sha.ToLowerInvariant(),bases=bases.Select(b=>new{version=b.Version,manifestSha256=b.Sha.ToLowerInvariant()}),installer=$"Pathweft-{next}-update.exe",bytes=package.Length,sha256=packageSha.ToLowerInvariant()});
         var responses=new Dictionary<string,byte[]>();
         var listener=new TcpListener(IPAddress.Loopback,0);listener.Start();
         string url=$"http://127.0.0.1:{((IPEndPoint)listener.LocalEndpoint).Port}";
@@ -70,6 +72,9 @@ public partial class MainWindow
             check(chosen.Package.Light&&chosen.Reason==null&&chosen.Package.FileName==$"Pathweft-{next}-update.exe","An unchanged installation of the base release gets the light package");
             await Dispatcher.InvokeAsync(()=>{},System.Windows.Threading.DispatcherPriority.ApplicationIdle);
             check(reports.Count>0&&reports.All(item=>item.Stage=="Checking installed files"),"The installed-file check reports its own named progress");
+            Serve("/info",Encoding.UTF8.GetBytes(Bases(("9.9.8",new string('d',64)),(Updater.Current.ToString(),manifestSha),("1.0.1",new string('e',64)))));
+            var skipped=await Updater.Choose(release,null,CancellationToken.None);
+            check(skipped.Package.Light&&skipped.Reason==null,"LIGHT-05: an installation of any release the light update lists, not only the newest, gets the light package");
 
             async Task Full(string because,Func<Task> arrange,Func<Task> restore=null)
             {
@@ -82,6 +87,8 @@ public partial class MainWindow
             await Full("an installed file changed",()=>{File.WriteAllBytes(nested,new byte[original.Length]);return Task.CompletedTask;},()=>{File.WriteAllBytes(nested,original);return Task.CompletedTask;});
             await Full("an installed file is missing",()=>{File.Delete(nested);return Task.CompletedTask;},()=>{File.WriteAllBytes(nested,original);return Task.CompletedTask;});
             await Full("the light update is for another version",()=>{Serve("/info",Encoding.UTF8.GetBytes(Description("1.0.1")));return Task.CompletedTask;});
+            await Full("the light update lists only other versions",()=>{Serve("/info",Encoding.UTF8.GetBytes(Bases(("9.9.8",manifestSha),("1.0.1",manifestSha))));return Task.CompletedTask;});
+            await Full("the listed release's file list is another one",()=>{Serve("/info",Encoding.UTF8.GetBytes(Bases(("9.9.8",manifestSha),(Updater.Current.ToString(),new string('c',64)))));return Task.CompletedTask;});
             await Full("the installed file list is another one",()=>{Serve("/info",Encoding.UTF8.GetBytes(Description(Updater.Current.ToString(),new string('c',64))));return Task.CompletedTask;});
             await Full("the description is missing",()=>{Serve("/info",null);return Task.CompletedTask;});
             Serve("/info",Encoding.UTF8.GetBytes(Description(Updater.Current.ToString())));

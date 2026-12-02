@@ -88,8 +88,9 @@ public static class Updater
                            Digest(asset), light);
     }
 
-    /// LIGHT-02: decide before downloading. The light package only when this installation is exactly the release
-    /// it was built from: the same version, the same release-manifest.json and every file it lists unchanged.
+    /// LIGHT-02: decide before downloading. The light package only when this installation is exactly one of the
+    /// releases it was built from (LIGHT-05: its "bases", the previous release and earlier ones, so a skipped release
+    /// still gets it): the same version, the same release-manifest.json and every file it lists unchanged.
     /// Anything else means the full installer, with the reason. Only cancellation throws.
     public static async Task<Choice> Choose(Release release, IProgress<DownloadProgress> progress, CancellationToken token)
     {
@@ -113,6 +114,15 @@ public static class Updater
             if (description.GetProperty("version").GetString() != release.Version.ToString()) return new(release.Full, "the light update describes another release");
             baseText = description.GetProperty("base").GetString(); manifestSha = description.GetProperty("baseManifestSha256").GetString();
             installer = description.GetProperty("installer").GetString(); sha = description.GetProperty("sha256").GetString(); bytes = description.GetProperty("bytes").GetInt64();
+            // LIGHT-05: every release the package updates; this installation's own entry when it is one of them
+            if (description.TryGetProperty("bases", out var bases) && bases.ValueKind == JsonValueKind.Array)
+            {
+                var listed = bases.EnumerateArray().Select(b => (Version: b.GetProperty("version").GetString(), Sha: b.GetProperty("manifestSha256").GetString())).ToList();
+                var mine = listed.FirstOrDefault(b => Version.TryParse(b.Version, out var v) && v == Current);
+                if (mine.Version == null)
+                    return new(release.Full, listed.Count == 1 ? $"the light update only updates {listed[0].Version}" : $"the light update updates {listed[^1].Version} to {listed[0].Version}, not {Current}");
+                baseText = mine.Version; manifestSha = mine.Sha;
+            }
         }
         catch (Exception error) when (error is KeyNotFoundException or InvalidOperationException)
         { return new(release.Full, "the light update's description is incomplete"); }

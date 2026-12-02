@@ -1,6 +1,9 @@
 # Every release's notes, newest first, shown by What's new (WhatsNewWindow.cs).
 # "## version | date | title", then the notes: "- " a point, a line in ** ** a heading, anything else a paragraph.
 
+## 1.1.138 | 2026-12-03 | Smaller updates after skipped releases
+- **Light updates from earlier versions**: an update now downloads only the changed files even when you skipped releases, from any of about the last twenty, instead of the full 400 MB installer. This takes effect from the update after this one; this one already arrives as a light update.
+
 ## 1.1.137 | 2026-12-02 | Centred Start menu and instant All Programs
 - **Centred like StartAllBack's**: with the taskbar's icons centred, the Start menu opens centred on the screen, as StartAllBack's does.
 - **All Programs at once**: its menu is made once in the background and kept, so it opens at once every time; it is made again only when a program is added, removed or renamed.

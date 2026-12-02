@@ -49,7 +49,7 @@ CloseApplications=no
 RestartApplications=no
 OutputDir={#DeliveryRoot}
 #ifdef LightBase
-; LIGHT-01: only the files that changed since {#LightBase}; build.ps1 supplies the lists.
+; LIGHT-01/LIGHT-05: only the files that changed since {#LightBase} or the earlier releases it updates; build.ps1 supplies the lists.
 OutputBaseFilename=Pathweft-{#AppVersion}-update
 #else
 OutputBaseFilename=Pathweft-{#AppVersion}-setup
@@ -524,16 +524,16 @@ begin
   Result := WaitForCaller();
   if Result <> '' then Exit;
 #ifdef LightBase
-  { LIGHT-03: recheck the base right before changing anything. On a difference nothing
+  { LIGHT-03/LIGHT-05: right before changing anything, every installed file the update leaves alone must already be this release's. On a difference nothing
     is changed and Pathweft reopens to install the full update. }
-  DeploymentPhase('Checking installed files', 'The light update needs the files of Pathweft {#LightBase}.');
+  DeploymentPhase('Checking installed files', 'The light update needs the files it leaves unchanged to be those of Pathweft {#AppVersion}.');
   Differs := LightFileDiffers('light-base.txt');
   if Differs <> '' then begin
-    Log('Light update not used; this installed file differs from {#LightBase}: ' + Differs);
-    DeploymentPhase('Using the full update', 'An installed file differs from Pathweft {#LightBase}, so nothing has been changed. Pathweft reopens and installs the full update.');
+    Log('Light update not used; this installed file differs from {#AppVersion}: ' + Differs);
+    DeploymentPhase('Using the full update', 'An installed file differs from Pathweft {#AppVersion}, so nothing has been changed. Pathweft reopens and installs the full update.');
     DeploymentFailure := '';
     ReopenForFullUpdate;
-    Result := 'An installed file differs from Pathweft {#LightBase} (' + Differs + '). The light update changed nothing.';
+    Result := 'An installed file differs from Pathweft {#AppVersion} (' + Differs + '). The light update changed nothing.';
     Exit;
   end;
 #endif

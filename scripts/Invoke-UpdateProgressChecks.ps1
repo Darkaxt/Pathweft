@@ -138,33 +138,42 @@ Write-FixtureManifest $lightBase '1.1.13'
 Copy-Item -LiteralPath $lightBase -Destination $lightNext -Recurse
 Write-FixtureBytes (Join-Path $lightNext 'changed.bin');Remove-Item -LiteralPath (Join-Path $lightNext 'removed.bin');Write-FixtureBytes (Join-Path $lightNext 'data\added.bin')
 Write-FixtureManifest $lightNext '1.1.14'
-& $Compiler '/DAppVersion=1.1.13' ('/DAppIdGuid='+$id) '/DProgressVerification' ('/DPublishRoot='+$lightBase) ('/DDeliveryRoot='+$baseDelivery) (Join-Path $repo 'installer/Pathweft.iss') /Q
-if($LASTEXITCODE -ne 0){throw 'The light base fixture installer did not compile.'}
-$light=& (Join-Path $PSScriptRoot 'New-LightUpdate.ps1') -BaseManifest (Join-Path $lightBase 'release-manifest.json') -PublishRoot $lightNext -DeliveryRoot $lightDelivery -Scratch (Join-Path $run 'light-stage') -Compiler $Compiler -Define @('ProgressVerification',('AppIdGuid='+$id))
-Check ($light.changed -eq 2 -and $light.removed -eq 1 -and $light.base -eq '1.1.13' -and $light.installer -eq 'Pathweft-1.1.14-update.exe') 'The light update holds only the changed and new files and the removed one'
+# LIGHT-05: an earlier release the update also covers, a skipped release away: kept.bin was different, old.bin was shipped
+$lightOld=Join-Path $run 'light-old'
+Copy-Item -LiteralPath $lightBase -Destination $lightOld -Recurse
+Write-FixtureBytes (Join-Path $lightOld 'kept.bin');Write-FixtureBytes (Join-Path $lightOld 'old.bin')
+Write-FixtureManifest $lightOld '1.1.12'
+foreach($fixture in @(@('1.1.13',$lightBase),@('1.1.12',$lightOld))){
+    & $Compiler ('/DAppVersion='+$fixture[0]) ('/DAppIdGuid='+$id) '/DProgressVerification' ('/DPublishRoot='+$fixture[1]) ('/DDeliveryRoot='+$baseDelivery) (Join-Path $repo 'installer/Pathweft.iss') /Q
+    if($LASTEXITCODE -ne 0){throw 'The light base fixture installer did not compile.'}
+}
+$light=& (Join-Path $PSScriptRoot 'New-LightUpdate.ps1') -BaseManifest @((Join-Path $lightBase 'release-manifest.json'),(Join-Path $lightOld 'release-manifest.json')) -PublishRoot $lightNext -DeliveryRoot $lightDelivery -Scratch (Join-Path $run 'light-stage') -Compiler $Compiler -Define @('ProgressVerification',('AppIdGuid='+$id))
+Check ($light.changed -eq 3 -and $light.removed -eq 2 -and $light.base -eq '1.1.13' -and $light.installer -eq 'Pathweft-1.1.14-update.exe') 'The light update holds only the files changed since either release and removes the ones either shipped'
+Check ((@($light.bases|ForEach-Object version) -join ',') -eq '1.1.13,1.1.12') 'The light update lists every release it updates, newest first'
 $lightSetup=Join-Path $lightDelivery 'Pathweft-1.1.14-update.exe'
 $described=Get-Content -LiteralPath (Join-Path $lightDelivery 'Pathweft-1.1.14-update.json') -Raw|ConvertFrom-Json
 Check ($described.sha256 -eq (Get-FileHash $lightSetup).Hash.ToLowerInvariant() -and $described.baseManifestSha256 -eq (Get-FileHash (Join-Path $lightBase 'release-manifest.json')).Hash.ToLowerInvariant()) 'The light update description names its package and base file list'
 $nextFiles=@((Get-Content -LiteralPath (Join-Path $lightNext 'release-manifest.json') -Raw|ConvertFrom-Json).files)
-foreach($case in @('light-applies','light-changed-file','light-other-base')){
+foreach($case in @('light-applies','light-earlier-base','light-changed-file')){
     $folder=Join-Path $run $case;$destination=Join-Path $folder 'installed';[void][IO.Directory]::CreateDirectory($folder)
     $installed=$false
     try{
-        $code=Invoke-FixtureSetup (Join-Path $baseDelivery 'Pathweft-1.1.13-setup.exe') $destination (Join-Path $folder 'base.log');$installed=$true
+        $baseVersion=if($case -eq 'light-earlier-base'){'1.1.12'}else{'1.1.13'}
+        $code=Invoke-FixtureSetup (Join-Path $baseDelivery "Pathweft-$baseVersion-setup.exe") $destination (Join-Path $folder 'base.log');$installed=$true
         Check ($code -eq 0) ($case+': the full base release installs')
         Remove-Item -LiteralPath (Join-Path $destination 'calls.txt')
-        if($case -eq 'light-changed-file'){Write-FixtureBytes (Join-Path $destination 'kept.bin')}
-        if($case -eq 'light-other-base'){Add-Content -LiteralPath (Join-Path $destination 'release-manifest.json') -Value ' '}
+        # LIGHT-05: the installer checks the files it leaves alone (kept.bin is in the package, since 1.1.12's differs)
+        if($case -eq 'light-changed-file'){Write-FixtureBytes (Join-Path $destination 'data\nested.bin')}
         $before=@{};foreach($name in @('changed.bin','removed.bin','release-manifest.json')){$before[$name]=(Get-FileHash (Join-Path $destination $name)).Hash}
         $code=Invoke-FixtureSetup $lightSetup $destination (Join-Path $folder 'light.log')
         $calls=@(Get-Content (Join-Path $destination 'calls.txt'))
-        if($case -eq 'light-applies'){
-            Check ($code -eq 0) 'The light update installs over its base'
-            Check (!@($nextFiles|Where-Object{(Get-FileHash -LiteralPath (Join-Path $destination $_.path)).Hash -ne $_.sha256}).Count) 'After the light update every file is the new release one'
-            Check ((Get-FileHash (Join-Path $destination 'release-manifest.json')).Hash -eq (Get-FileHash (Join-Path $lightNext 'release-manifest.json')).Hash -and !(Test-Path (Join-Path $destination 'removed.bin'))) 'The light update writes the new file list and deletes the file the release no longer ships'
+        if($case -in @('light-applies','light-earlier-base')){
+            Check ($code -eq 0) ($case+': the light update installs over '+$baseVersion)
+            Check (!@($nextFiles|Where-Object{(Get-FileHash -LiteralPath (Join-Path $destination $_.path)).Hash -ne $_.sha256}).Count) ($case+': after the light update every file is the new release one')
+            Check ((Get-FileHash (Join-Path $destination 'release-manifest.json')).Hash -eq (Get-FileHash (Join-Path $lightNext 'release-manifest.json')).Hash -and !(Test-Path (Join-Path $destination 'removed.bin')) -and !(Test-Path (Join-Path $destination 'old.bin'))) ($case+': the light update writes the new file list and deletes the files the release no longer ships')
             $key=[Microsoft.Win32.Registry]::CurrentUser.OpenSubKey($registration)
-            try{Check ($key.GetValue('DisplayVersion') -eq '1.1.14') 'The installation is registered as the new version'}finally{$key.Dispose()}
-            Check (@($calls|Where-Object{$_ -eq '--desktop-launch '}).Count -eq 1 -and !@($calls|Where-Object{$_ -like '*--full-update*'}).Count) 'The light update reopens Pathweft normally'
+            try{Check ($key.GetValue('DisplayVersion') -eq '1.1.14') ($case+': the installation is registered as the new version')}finally{$key.Dispose()}
+            Check (@($calls|Where-Object{$_ -eq '--desktop-launch '}).Count -eq 1 -and !@($calls|Where-Object{$_ -like '*--full-update*'}).Count) ($case+': the light update reopens Pathweft normally')
         }else{
             Check ($code -ne 0) ($case+': the light update refuses an installation that is not its base')
             Check (!@($before.Keys|Where-Object{(Get-FileHash (Join-Path $destination $_)).Hash -ne $before[$_]}).Count -and !(Test-Path (Join-Path $destination 'data\added.bin'))) ($case+': the refused light update changes nothing')
@@ -177,7 +186,7 @@ foreach($case in @('light-applies','light-changed-file','light-other-base')){
         if($installed){
             $uninstall=Start-Process -FilePath (Join-Path $destination 'unins000.exe') -ArgumentList @('/VERYSILENT','/SUPPRESSMSGBOXES','/NORESTART') -WindowStyle Hidden -PassThru
             $uninstall.WaitForExit();if($uninstall.ExitCode -ne 0){throw 'Owned fixture uninstall did not complete.'};$uninstall.Dispose()
-            Check (!@(@($nextFiles.path)+'removed.bin'|Where-Object{Test-Path (Join-Path $destination $_)}).Count) ($case+': uninstalling removes the files of both releases')
+            Check (!@(@($nextFiles.path)+'removed.bin'+'old.bin'|Where-Object{Test-Path (Join-Path $destination $_)}).Count) ($case+': uninstalling removes the files of every release')
         }
     }
 }
