@@ -142,6 +142,9 @@ internal static class Maintenance
     }
     internal static RegistryEdit[] StartupEdits(string id)
     {
+        // a packaged app's startup task: State 1 is "disabled by the user", what Task Manager writes
+        if(MaintenanceStartup.PackagedTaskPath(id) is {} task)
+            return [new RegistryEdit("HKEY_CURRENT_USER",task,"State",RegistryValueKind.DWord,JsonSerializer.SerializeToElement(1),true)];
         foreach(var source in StartupRoots)
         foreach(string path in MaintenanceStartup.RegistryPaths)
         {
@@ -209,7 +212,9 @@ internal static class Maintenance
         RegistryEdit[] allowed;
         if(saved.Id.StartsWith("startup:")&&saved.Before.Length==1)
         {
-            var item=saved.Before[0];if(!MaintenanceStartup.RegistryPaths.Contains(item.Path)||saved.Id!=MaintenanceStartup.RegistryId(item.Hive,item.View,item.Path,item.Name)||!StartupRoots.Any(s=>s.Hive.ToString()==(item.Hive=="HKEY_CURRENT_USER"?"CurrentUser":item.Hive=="HKEY_LOCAL_MACHINE"?"LocalMachine":"")&&s.View==item.View))throw new InvalidDataException("Invalid startup restore target");
+            var item=saved.Before[0];
+            bool packaged=MaintenanceStartup.IsPackagedTaskPath(item.Path)&&item.Hive=="HKEY_CURRENT_USER"&&item.View==RegistryView.Registry64&&item.Name=="State";
+            if(!packaged&&!MaintenanceStartup.RegistryPaths.Contains(item.Path)||saved.Id!=MaintenanceStartup.RegistryId(item.Hive,item.View,item.Path,item.Name)||!StartupRoots.Any(s=>s.Hive.ToString()==(item.Hive=="HKEY_CURRENT_USER"?"CurrentUser":item.Hive=="HKEY_LOCAL_MACHINE"?"LocalMachine":"")&&s.View==item.View))throw new InvalidDataException("Invalid startup restore target");
             allowed=[item];
         }
         else

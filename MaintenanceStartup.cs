@@ -36,6 +36,8 @@ internal static class MaintenanceStartup
         Interlocked.Increment(ref ReadCountForVerification);
 #endif
         var rows=new List<MaintenanceRow>();
+        // names that have an actual Run value or startup-folder file, per hive, for the approval-record check below
+        var listed=new HashSet<(string Hive,string Kind,string Name)>();
         foreach(var source in Maintenance.StartupRoots)
         foreach(string path in RegistryPaths)
         {
@@ -45,7 +47,7 @@ internal static class MaintenanceStartup
                 using var root=RegistryKey.OpenBaseKey(source.Hive,source.View);using var key=root.OpenSubKey(path);if(key==null)continue;
                 foreach(string name in key.GetValueNames())
                 {
-                    cancel.ThrowIfCancellationRequested();string state=path==Maintenance.RunPath?Approval(root,source.View==RegistryView.Registry32?"Run32":"Run",name):"Enabled";
+                    cancel.ThrowIfCancellationRequested();if(path==Maintenance.RunPath)listed.Add((root.Name,"Run",name));string state=path==Maintenance.RunPath?Approval(root,source.View==RegistryView.Registry32?"Run32":"Run",name):"Enabled";
                     rows.Add(new(RegistryId(root.Name,source.View,path,name),name,scope,state,root.Name+"\\"+path+" · "+source.View+" · "+key.GetValue(name,null,RegistryValueOptions.DoNotExpandEnvironmentNames),Type:path.EndsWith("RunOnce")?"Registry RunOnce":path.Contains("Policies")?"Registry policy Run":"Registry Run",CanChange:state=="Enabled"));
                 }
             }
@@ -60,7 +62,7 @@ internal static class MaintenanceStartup
                 using var root=RegistryKey.OpenBaseKey(folder.Scope=="Current user"?RegistryHive.CurrentUser:RegistryHive.LocalMachine,RegistryView.Registry64);
                 foreach(string file in Directory.EnumerateFiles(folder.Path))
                 {
-                    cancel.ThrowIfCancellationRequested();string state=Approval(root,"StartupFolder",Path.GetFileName(file));
+                    cancel.ThrowIfCancellationRequested();listed.Add((root.Name,"StartupFolder",Path.GetFileName(file)));string state=Approval(root,"StartupFolder",Path.GetFileName(file));
                     rows.Add(new(FileId(file),Path.GetFileName(file),folder.Scope,state,file,Type:Path.GetExtension(file).Equals(".lnk",StringComparison.OrdinalIgnoreCase)?"Startup shortcut":"Startup file",CanChange:state=="Enabled"));
                 }
             }
@@ -76,6 +78,9 @@ internal static class MaintenanceStartup
             },cancel,(path,error)=>rows.Add(new("source:task:"+path,path,"This computer","Unavailable",error.Message,Type:"Scheduled tasks",CanChange:false)));
         }
         catch(Exception error)when(ReadError(error)){rows.Add(new("source:tasks","Scheduled tasks","This computer","Unavailable",error.Message,Type:"Scheduled tasks",CanChange:false));}
+        PackagedTasks(rows,cancel);
+        ApprovalRecords(rows,listed,cancel);
+        AutomaticServices(rows,undo,cancel);
         foreach(var saved in undo.Values.Where(s=>s.Id.StartsWith("startup")))
         {
             if(rows.Any(r=>r.Id==saved.Id))continue;
@@ -86,10 +91,134 @@ internal static class MaintenanceStartup
         }
         return rows.OrderBy(r=>r.Name,StringComparer.CurrentCultureIgnoreCase).ThenBy(r=>r.Type).ToArray();
     }
+    internal const string AppTasksPath=@"Software\Classes\Local Settings\Software\Microsoft\Windows\CurrentVersion\AppModel\SystemAppData";
+    const string PackagesPath=@"Software\Classes\Local Settings\Software\Microsoft\Windows\CurrentVersion\AppModel\Repository\Packages";
+    const string ApprovedPath=@"Software\Microsoft\Windows\CurrentVersion\Explorer\StartupApproved\";
+    /// The installed packaged apps' startup tasks (Microsoft Store and MSIX apps such as WhatsApp, Teams or Terminal):
+    /// Windows starts an enabled one at sign-in. Each task keeps its state in the user's SystemAppData key, the value
+    /// Task Manager's Startup apps changes (2 enabled, 1 disabled by the user, 0 off, 3/4 set by policy).
+    static IEnumerable<(string Path,string Package,string Task,string Name,int State)> PackagedTaskList()
+    {
+        using var user=RegistryKey.OpenBaseKey(RegistryHive.CurrentUser,RegistryView.Registry64);
+        using var apps=user.OpenSubKey(AppTasksPath);using var packages=user.OpenSubKey(PackagesPath);
+        if(apps==null||packages==null)yield break;
+        var installed=packages.GetSubKeyNames();
+        foreach(string family in apps.GetSubKeyNames())
+        {
+            int cut=family.LastIndexOf('_');if(cut<1)continue;
+            string package=family[..cut],publisher=family[(cut+1)..];
+            // a removed package leaves its SystemAppData behind; only installed packages start
+            string full=installed.FirstOrDefault(p=>p.StartsWith(package+"_",StringComparison.OrdinalIgnoreCase)&&p.EndsWith("_"+publisher,StringComparison.OrdinalIgnoreCase));
+            if(full==null)continue;
+            using var familyKey=apps.OpenSubKey(family);if(familyKey==null)continue;
+            string name=null;
+            foreach(string task in familyKey.GetSubKeyNames())
+            {
+                using var taskKey=familyKey.OpenSubKey(task);if(taskKey?.GetValue("State") is not int state)continue;
+                if(name==null)
+                {
+                    using var packageKey=packages.OpenSubKey(full);
+                    name=StartMenu.StartMenuShell.IndirectString(packageKey?.GetValue("DisplayName") as string);
+                    if(string.IsNullOrWhiteSpace(name)||name.StartsWith('@'))name=package[(package.IndexOf('.')+1)..];
+                }
+                yield return (AppTasksPath+"\\"+family+"\\"+task,package,task,name,state);
+            }
+        }
+    }
+    internal static string PackagedTaskPath(string id)=>PackagedTaskList().FirstOrDefault(t=>RegistryId("HKEY_CURRENT_USER",RegistryView.Registry64,t.Path,"State")==id).Path;
+    internal static bool IsPackagedTaskPath(string path)=>path.StartsWith(AppTasksPath+"\\",StringComparison.OrdinalIgnoreCase)&&path[(AppTasksPath.Length+1)..].Split('\\').Length==2;
+    static void PackagedTasks(List<MaintenanceRow> rows,CancellationToken cancel)
+    {
+        try
+        {
+            foreach(var t in PackagedTaskList())
+            {
+                cancel.ThrowIfCancellationRequested();
+                string state=t.State switch{2=>"Enabled",1=>"Disabled",0=>"Off",3=>"Disabled by policy",4=>"Enabled by policy",_=>"State unknown"};
+                string note=t.State switch
+                {
+                    2=>"Windows starts this app at sign-in. Disable turns its startup task off, as Task Manager does; Restore turns it back on.",
+                    1=>"Turned off in Windows' startup settings.",
+                    0=>"Off: the app's own start-at-sign-in option is off, so Windows does not start it.",
+                    _=>"Set by a policy; Pathweft does not change it."
+                };
+                rows.Add(new(RegistryId("HKEY_CURRENT_USER",RegistryView.Registry64,t.Path,"State"),t.Name,"Current user",state,
+                    t.Package+" · startup task "+t.Task+"\n"+note,Type:"Packaged app startup task",CanChange:t.State==2));
+            }
+        }
+        catch(Exception error)when(ReadError(error)){rows.Add(new("source:packaged","Packaged app startup tasks","Current user","Unavailable",error.Message,Type:"Packaged app startup task",CanChange:false));}
+    }
+    /// A startup approval record Windows keeps for an app whose Run value or startup-folder file is gone (an app such as
+    /// Logitech G HUB removes its own Run value): Task Manager still knows the app, but nothing starts it from that source.
+    static void ApprovalRecords(List<MaintenanceRow> rows,HashSet<(string Hive,string Kind,string Name)> listed,CancellationToken cancel)
+    {
+        foreach(var (hive,scope) in new[]{(RegistryHive.CurrentUser,"Current user"),(RegistryHive.LocalMachine,"All users")})
+        foreach(string group in new[]{"Run","Run32","StartupFolder"})
+        {
+            cancel.ThrowIfCancellationRequested();
+            try
+            {
+                using var root=RegistryKey.OpenBaseKey(hive,RegistryView.Registry64);using var approved=root.OpenSubKey(ApprovedPath+group);if(approved==null)continue;
+                string kind=group=="StartupFolder"?"StartupFolder":"Run";
+                foreach(string name in approved.GetValueNames())
+                {
+                    if(name.Length==0||listed.Contains((root.Name,kind,name)))continue;
+                    string recorded=approved.GetValue(name) is byte[] bytes?State(bytes):"Approval unknown";
+                    rows.Add(new("startup-approval:"+Maintenance.Id(root.Name+"/"+group,name),name,scope,"Not registered",
+                        $"Windows keeps a startup approval record for this app ({recorded.ToLowerInvariant()}) in {root.Name}\\{ApprovedPath}{group}, but its "+
+                        (kind=="Run"?"Run entry":"startup folder file")+" is missing, so Windows does not start it from there. "+
+                        "If the app still starts at sign-in, something else starts it: look for its automatic service, scheduled task or packaged startup task in this list.",
+                        Type:"Approval record only",CanChange:false));
+                }
+            }
+            catch(Exception error)when(ReadError(error)){}
+        }
+    }
+    /// Automatic services installed by other software (not Windows' own). A service starts with Windows and can start
+    /// its app's programs in the signed-in session with no Run entry, as Logitech G HUB's updater service does. Disable
+    /// and Restore are the Services category's: stop and disable, then return the saved startup configuration.
+    static void AutomaticServices(List<MaintenanceRow> rows,Dictionary<string,MaintenanceUndo> undo,CancellationToken cancel)
+    {
+        MaintenanceRow[] services;
+        try{services=MaintenanceServices.List(undo,cancel);}
+        catch(Exception error)when(ReadError(error)){rows.Add(new("source:services","Automatic services","This computer","Unavailable",error.Message,Type:"Automatic service",CanChange:false));return;}
+        string windows=Environment.GetFolderPath(Environment.SpecialFolder.Windows).TrimEnd('\\')+"\\";
+        foreach(var row in services)
+        {
+            cancel.ThrowIfCancellationRequested();
+            bool saved=undo.ContainsKey(row.Id);
+            if(!row.StartupMode.StartsWith("Automatic")&&!saved)continue;
+            string binary;
+            try{binary=ServiceExecutable(MaintenanceServices.Read(row.Type).Binary);}
+            catch(Win32Exception){continue;}
+            if(binary.Length==0||binary.StartsWith(windows,StringComparison.OrdinalIgnoreCase))continue;
+            try{if(File.Exists(binary)&&System.Diagnostics.FileVersionInfo.GetVersionInfo(binary).CompanyName?.Contains("Microsoft",StringComparison.OrdinalIgnoreCase)==true)continue;}
+            catch(IOException){}
+            bool automatic=row.StartupMode.StartsWith("Automatic");
+            rows.Add(row with{Scope="This computer",State=automatic?"Enabled":"Disabled",Type="Automatic service",
+                Details="Starts with Windows as a service ("+row.StartupMode.ToLowerInvariant()+", now "+row.State.ToLowerInvariant()+"): "+binary+
+                    "\nA service can start its app's programs at sign-in without any Run entry. Disable stops the service and sets it to Disabled; Restore returns its saved startup configuration."+
+                    (saved?"\nOriginal startup configuration saved.":""),
+                CanChange=automatic});
+        }
+    }
+    static string ServiceExecutable(string image)
+    {
+        image=Environment.ExpandEnvironmentVariables(image?.Trim()??"");
+        if(image.StartsWith('"')){int end=image.IndexOf('"',1);return end>1?image[1..end]:"";}
+        int exe=image.IndexOf(".exe",StringComparison.OrdinalIgnoreCase);
+        string path=exe>0?image[..(exe+4)]:image;
+        if(path.StartsWith(@"\SystemRoot\",StringComparison.OrdinalIgnoreCase))path=Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Windows),path[12..]);
+        else if(path.StartsWith(@"\??\",StringComparison.Ordinal))path=path[4..];
+        return path;
+    }
     static string Approval(RegistryKey root,string group,string name)
     {
-        using var approved=root.OpenSubKey(@"Software\Microsoft\Windows\CurrentVersion\Explorer\StartupApproved\"+group);
-        if(approved?.GetValue(name) is not byte[] bytes)return "Enabled";
+        using var approved=root.OpenSubKey(ApprovedPath+group);
+        return approved?.GetValue(name) is byte[] bytes?State(bytes):"Enabled";
+    }
+    static string State(byte[] bytes)
+    {
         // StartupApproved is Windows-owned. Read its known states, never invent
         // an approval blob or overwrite one to enable an item.
         if(bytes.Length<12)return "Approval unknown";

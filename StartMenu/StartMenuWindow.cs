@@ -1012,6 +1012,18 @@ internal sealed class StartMenuWindow : Window
             row.Height = Math.Max(24, options.SearchIcon + 8); row.Margin = new Thickness(9, 2, 0, 2); row.Padding = new Thickness(4, 0, 0, 0);
             if (row.Content is DockPanel dock && dock.Children.OfType<TextBlock>().LastOrDefault() is { } name)
             {
+                // a found file or folder shows the folder it is in under its name, on every row at once, so results
+                // with the same name tell themselves apart without hovering each one
+                if (e.Kind is EntryKind.Document or EntryKind.Folder && Path.GetDirectoryName(e.Target?.TrimEnd('\\')) is { Length: > 0 } parent)
+                {
+                    int at = dock.Children.IndexOf(name); dock.Children.Remove(name);
+                    var where = new TextBlock { FontSize = 11, Foreground = skin.Muted, TextTrimming = TextTrimming.CharacterEllipsis };
+                    FitPath(where, parent);
+                    var lines = new StackPanel { VerticalAlignment = VerticalAlignment.Center };
+                    lines.Children.Add(name); lines.Children.Add(where);
+                    dock.Children.Insert(at, lines);
+                    row.Height = Math.Max(36, options.SearchIcon + 8);
+                }
                 // the result under the pointer has its name underlined
                 row.MouseEnter += (_, _) => name.TextDecorations = TextDecorations.Underline;
                 row.MouseLeave += (_, _) => name.TextDecorations = null;
@@ -1027,6 +1039,27 @@ internal sealed class StartMenuWindow : Window
             to.Children.Add(row); added.Add(row);
         }
         return added;
+    }
+
+    /// Shows a folder path in the width it has: whole when it fits, else its drive and its last folders with "…" between,
+    /// as Windows shortens a path, so the folders that tell results apart stay visible.
+    static void FitPath(TextBlock t, string full)
+    {
+        t.Text = full; t.ToolTip = full;
+        t.SizeChanged += (_, _) =>
+        {
+            double width = t.ActualWidth; if (width <= 0) return;
+            var face = new Typeface(t.FontFamily, t.FontStyle, t.FontWeight, t.FontStretch);
+            double dip = VisualTreeHelper.GetDpi(t).PixelsPerDip;
+            bool Fits(string s) => new FormattedText(s, System.Globalization.CultureInfo.CurrentCulture, FlowDirection.LeftToRight, face, t.FontSize, Brushes.Black, dip).WidthIncludingTrailingWhitespace <= width;
+            string shown = full;
+            // the root stays whole: a drive (C:\) or a network share (\\server\share\)
+            string root = Path.GetPathRoot(full) ?? "";
+            var parts = full[root.Length..].Split('\\', StringSplitOptions.RemoveEmptyEntries);
+            for (int skip = 1; !Fits(shown) && skip < parts.Length; skip++)
+                shown = root.TrimEnd('\\') + "\\…\\" + string.Join("\\", parts[skip..]);
+            if (t.Text != shown) t.Text = shown;
+        };
     }
 
     /// "More results": the group's next page from the index, added under its rows; the row goes when none are left.

@@ -303,7 +303,7 @@ internal sealed class MaintenancePanel : Border,IAsyncDisposable
         fullDescription=category switch
         {
             "Cleanup"=>"Categories are reviewed automatically. Select a result to clean temporary files or remove obsolete package versions. Packages in use are preserved.",
-            "Startup"=>"Run and RunOnce keys, policy Run entries, startup folders and tasks triggered at startup or logon. Type identifies the source. Disable saves the exact original state for Restore.",
+            "Startup"=>"Run and RunOnce keys, policy Run entries, startup folders, tasks triggered at startup or logon, packaged apps' startup tasks and other software's automatic services. Not registered means Windows still lists the app but its entry is gone. Type identifies the source. Disable saves the exact original state for Restore.",
             "Services"=>"Review each service before changing it. Stop and disable saves the actual startup configuration. Restore returns that configuration without starting the service.",
             "Windows tweaks"=>"Apply individual Windows settings. Restore uses the exact saved original values. Some changes take effect after sign-out or restart.",
             "Security check"=>SecurityDescription(),

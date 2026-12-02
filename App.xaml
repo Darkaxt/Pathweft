@@ -525,12 +525,14 @@
       <Setter Property="Padding" Value="10,6"/>
       <Setter Property="CaretBrush" Value="{DynamicResource Palette.E8EEF6}"/>
       <Setter Property="Template"><Setter.Value><ControlTemplate TargetType="TextBox">
-        <Border x:Name="Surface" Background="{DynamicResource Palette.12FFFFFF}" BorderBrush="{DynamicResource Palette.16FFFFFF}" BorderThickness="1" CornerRadius="6" Padding="{TemplateBinding Padding}">
+        <!-- TextBoxBase applies Padding inside PART_ContentHost itself, so the frame has none of its own and the hint
+             takes the same Padding plus the text view's 2-pixel inset: hint and typed text start at the same place -->
+        <Border x:Name="Surface" Background="{DynamicResource Palette.12FFFFFF}" BorderBrush="{DynamicResource Palette.16FFFFFF}" BorderThickness="1" CornerRadius="6">
           <Grid>
             <Grid.ColumnDefinitions><ColumnDefinition Width="Auto"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
-            <TextBlock Text="&#xE721;" FontFamily="Segoe Fluent Icons" FontSize="12" Foreground="{DynamicResource Muted}" Margin="0,0,8,0" VerticalAlignment="Center" IsHitTestVisible="False"/>
+            <TextBlock Text="&#xE721;" FontFamily="Segoe Fluent Icons" FontSize="12" Foreground="{DynamicResource Muted}" Margin="10,0,0,0" VerticalAlignment="Center" IsHitTestVisible="False"/>
             <ScrollViewer x:Name="PART_ContentHost" Grid.Column="1" VerticalAlignment="Center"/>
-            <TextBlock x:Name="Hint" Grid.Column="1" Text="{TemplateBinding Tag}" Foreground="{DynamicResource Muted}" VerticalAlignment="Center" IsHitTestVisible="False" Visibility="Collapsed"/>
+            <TextBlock x:Name="Hint" Grid.Column="1" Text="{TemplateBinding Tag}" Margin="{TemplateBinding Padding}" Padding="2,0,0,0" Foreground="{DynamicResource Muted}" VerticalAlignment="Center" IsHitTestVisible="False" Visibility="Collapsed"/>
           </Grid>
         </Border>
         <ControlTemplate.Triggers>
