@@ -6,6 +6,7 @@
 - **Right column**: Terminal shows only when Windows Terminal is installed; in a remote desktop session Windows Security follows Run...; the separators are StartAllBack's, shorter and closer to the rows.
 - **Recent Items**: files show their type's icon even when they are gone, and pointing at an item in the menu shows its icon in the picture's place. Moving from one item to the next no longer flashes your account picture between their icons.
 - **No account picture**: an account without a picture shows StartAllBack's grey contact symbol, light or dark.
+- **Styles**: the menu sits where StartAllBack's does (Default 8 pixels above the taskbar, a style's bottom band whole); under Plain8 your picture is a circle and the search box is square; the search box shows a magnifier until you type; the separators, edges and arrows of Windows 7 and Plain8 have StartAllBack's shades; your name is no longer bold.
 
 ## 1.1.144 | 2026-12-03 | Index service without the Visual C++ runtime
 - **Index service on any PC**: the index service no longer needs the Visual C++ runtime, so on a PC without it searches, the Start menu's file results and folder sizes work too.

@@ -151,7 +151,13 @@ internal sealed class StartMenuTheme
                 if (bytes != null)
                 {
                     var decoder = BitmapDecoder.Create(new MemoryStream(bytes), BitmapCreateOptions.PreservePixelFormat, BitmapCacheOption.OnLoad);
-                    b = new FormatConvertedBitmap(decoder.Frames[0], PixelFormats.Pbgra32, null, 0);
+                    // a style's images hold premultiplied pixels: read their bytes as they are (Bgra32) and label them
+                    // premultiplied, rather than converting, which would premultiply them a second time
+                    var frame = new FormatConvertedBitmap(decoder.Frames[0], PixelFormats.Bgra32, null, 0);
+                    int stride = frame.PixelWidth * 4;
+                    var pixels = new byte[stride * frame.PixelHeight];
+                    frame.CopyPixels(pixels, stride, 0);
+                    b = BitmapSource.Create(frame.PixelWidth, frame.PixelHeight, frame.DpiX, frame.DpiY, PixelFormats.Pbgra32, null, pixels, stride);
                     b.Freeze();
                 }
                 return images[id] = b;

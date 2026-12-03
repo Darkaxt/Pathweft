@@ -27,7 +27,7 @@ internal sealed class StartMenuWindow : Window
     readonly TextBlock hint = new() { Text = "Search programs and files", IsHitTestVisible = false, VerticalAlignment = VerticalAlignment.Center };
     readonly TextBlock lens = new() { FontFamily = new FontFamily("Segoe Fluent Icons, Segoe MDL2 Assets"), FontSize = 12, VerticalAlignment = VerticalAlignment.Center, HorizontalAlignment = HorizontalAlignment.Center };
     readonly Border lensHost = new() { Width = 24, Background = Brushes.Transparent, HorizontalAlignment = HorizontalAlignment.Left };
-    ThemePart searchGlyph; // a theme's own search glyph (Windows 7: at the box's right), else the lens glyph at its left
+    ThemePart searchGlyph; // a theme's own clear glyph (Windows 7's SearchBox part 2), shown while the box holds text
     readonly SearchFrame searchFrame = new();
     readonly Grid searchHost = new();
     readonly TextBlock notice = new() { TextWrapping = TextWrapping.Wrap, Margin = new Thickness(8, 4, 8, 0), Visibility = Visibility.Collapsed };
@@ -233,11 +233,12 @@ internal sealed class StartMenuWindow : Window
         if (MatchToggles.FirstOrDefault(b => (SearchMatchOptions)b.Tag == flag) is { IsEnabled: true } b) b.IsChecked = b.IsChecked != true;
     }
 
-    /// The search box's glyph: the theme's own while the box is empty, else the lens; a clear button while there is text.
+    /// The search box's glyph: the lens while the box is empty; while there is text a clear button, the theme's own
+    /// clear glyph when it has one (StartAllBack shows the lens in an empty box, measured in the guest).
     void ShowLens()
     {
         bool empty = search.Text.Length == 0;
-        if (empty && searchGlyph != null) lensHost.Child = searchGlyph;
+        if (!empty && searchGlyph != null) lensHost.Child = searchGlyph;
         else { lens.Text = empty ? "\uE721" : "\uE711"; lensHost.Child = lens; }
         lensHost.Cursor = empty ? null : Cursors.Arrow;
     }
@@ -303,9 +304,10 @@ internal sealed class StartMenuWindow : Window
         searchFrame.Skin = s;
         search.Foreground = s.SearchText; search.CaretBrush = s.SearchText; hint.Foreground = s.SearchHint; lens.Foreground = s.SearchHint;
         searchGlyph = s.Themed && s.SearchPart(2) is { DpiImages.Length: > 0 } glyphPart ? new ThemePart(glyphPart) : null;
-        lensHost.HorizontalAlignment = searchGlyph != null ? HorizontalAlignment.Right : HorizontalAlignment.Left;
-        search.Margin = searchGlyph != null ? new Thickness(6, 0, 24, 0) : new Thickness(26, 0, 4, 0);
-        hint.Margin = searchGlyph != null ? new Thickness(8, 0, 24, 0) : new Thickness(28, 0, 0, 0);
+        // a theme's box has its glyph at the right and the hint at the left, as StartAllBack draws them; Default's at the left
+        lensHost.HorizontalAlignment = s.Themed ? HorizontalAlignment.Right : HorizontalAlignment.Left;
+        search.Margin = s.Themed ? new Thickness(6, 0, 24, 0) : new Thickness(26, 0, 4, 0);
+        hint.Margin = s.Themed ? new Thickness(8, 0, 24, 0) : new Thickness(28, 0, 0, 0);
         ShowLens();
         Put(searchHost, 2, 0);
         var o = s.SignOutRect;
@@ -548,9 +550,18 @@ internal sealed class StartMenuWindow : Window
     /// only a few pixels between the rows.
     FrameworkElement Line(bool rightColumn = false)
     {
+        // a theme's right column: StartAllBack draws its own etched line there, not a theme part (measured in the guest
+        // over black, white and the glass, 22 pixels in from each side): a row of black at 14.5 %, and under it a row of
+        // white at 10.5 % when the column's text is light (Windows 7, Plain8 dark), none under Plain8 light's dark text
+        if (skin.Themed && rightColumn)
+        {
+            var line = new StackPanel { Margin = new Thickness(22, 3, 22, skin.RightTextLight ? -1 : 0), SnapsToDevicePixels = true };
+            line.Children.Add(new Border { Height = 1, Background = new SolidColorBrush(Color.FromArgb(0x25, 0, 0, 0)) });
+            if (skin.RightTextLight) line.Children.Add(new Border { Height = 1, Background = new SolidColorBrush(Color.FromArgb(0x1B, 0xFF, 0xFF, 0xFF)) });
+            return line;
+        }
         if (skin.Themed && skin.Part(StartMenuSkin.ProgramsSeparator) is { } part)
-            return rightColumn ? new ThemePart(part) { Height = 2, Margin = new Thickness(30, 2, 30, 0) }
-                : new ThemePart(part) { Height = 1, Margin = new Thickness(8, 5, 8, 5) };
+            return new ThemePart(part) { Height = 1, Margin = new Thickness(8, 5, 8, 5) };
         return new Border { Height = 1, Margin = rightColumn ? StartMenuSkin.DefaultPlacesLine : new Thickness(8, 5, 8, 5), Background = skin.Separator };
     }
 
@@ -705,7 +716,7 @@ internal sealed class StartMenuWindow : Window
             var row = Row(e, 16, submenu: e.Children != null, glyph: options.RightPaneGlyphs, area: SkinButton.Area.RightItem);
             // StartAllBack's rows: a 32-pixel highlight every 35
             row.Height = PlaceRow - 3; row.Margin = new Thickness(0, 3, 0, 0);
-            if (e.Tip == "Personal folder") ((TextBlock)((DockPanel)row.Content).Children[^1]).FontWeight = FontWeights.SemiBold;
+            // the account's own row is in regular type, as StartAllBack's (guest, S112), not semibold
             places.Children.Add(row);
         }
         var action = StartMenuPower.Button(options.PowerAction).Name;
@@ -1388,7 +1399,8 @@ internal sealed class StartMenuWindow : Window
             if (!vertical && b.Left - bar.Left > (bar.Right - bar.Left) / 4)
                 x = (area.Left + area.Right) / 2 - (w - (int)Math.Round(skin.JumpWiden * widened * scale)) / 2;
             else x = b.Left + gap;
-            if (!vertical && bar.Top > area.Top) y = bar.Top - h;                            // bottom
+            // ... and above a bottom taskbar by the same gap (measured beside StartAllBack in the guest, S112)
+            if (!vertical && bar.Top > area.Top) y = bar.Top - h - gap;                      // bottom
             else if (!vertical) y = bar.Bottom;                                               // top
             else if (bar.Left > area.Left) { x = bar.Left - w; y = b.Top + gap; }            // right
             else { x = bar.Right; y = b.Top + gap; }                                         // left

@@ -433,7 +433,7 @@ internal static class StartMenuItems
         if (Mode("Start_ShowRun") != 0) list.Add(new Entry("Run...", EntryKind.Shell, "shell:::{2559a1f3-21d7-11d4-bdaf-00c04f60b9f0}") { Glyph = "\uE768" });
         // like StartAllBack: in a remote session Ctrl+Alt+Del doesn't reach the session, so the column offers its screen
         if (System.Windows.SystemParameters.IsRemoteSession && !Policy("NoNTSecurity"))
-            list.Add(new Entry("Windows Security", EntryKind.Shell, "shell:::{2559a1f2-21d7-11d4-bdaf-00c04f60b9f0}") { Tip = "Change password, switch user, sign out or start Task Manager", Glyph = "\uE72E" });
+            list.Add(new Entry("Windows Security", EntryKind.Shell, "shell:::{2559a1f2-21d7-11d4-bdaf-00c04f60b9f0}") { Tip = "Change password, switch user, sign out or start Task Manager", Glyph = "\uEA18" });
         // no separator first, last or twice
         for (int i = list.Count - 1; i >= 0; i--)
             if (ReferenceEquals(list[i], Separator) && (i == 0 || i == list.Count - 1 || ReferenceEquals(list[i - 1], Separator))) list.RemoveAt(i);

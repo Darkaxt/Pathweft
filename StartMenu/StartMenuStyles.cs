@@ -79,17 +79,19 @@ internal static partial class StartMenuStyles
             i = first + 2 * stops;
             for (int column = x; column < Math.Min(w, x + count); column++)
             {
-                if (stops == 1) { pixels[(int)c[first] * w + column] = Premultiply(c[first + 1]); continue; }
+                if (stops == 1) { pixels[(int)c[first] * w + column] = c[first + 1]; continue; }
                 for (int s = 0; s + 1 < stops; s++)
                 {
                     int y0 = (int)c[first + 2 * s], y1 = (int)c[first + 2 * s + 2];
                     uint a = c[first + 2 * s + 1], b = c[first + 2 * s + 3];
                     for (int y = y0; y <= y1; y++)
-                        pixels[y * w + column] = Premultiply(Mix(a, b, y1 == y0 ? 0 : (double)(y - y0) / (y1 - y0)));
+                        pixels[y * w + column] = Mix(a, b, y1 == y0 ? 0 : (double)(y - y0) / (y1 - y0));
                 }
             }
             x += count;
         }
+        // the measured stops are already premultiplied (no colour component above its alpha in any style), as the style
+        // files' images are: stored as they are, not premultiplied again, which darkened every translucent light pixel
         var bitmap = BitmapSource.Create(w, h, 96, 96, PixelFormats.Pbgra32, null, pixels, w * 4);
         bitmap.Freeze();
         return bitmap;
@@ -104,13 +106,5 @@ internal static partial class StartMenuStyles
             result |= (uint)Math.Clamp((int)Math.Round(from + (to - from) * t), 0, 255) << shift;
         }
         return result;
-    }
-
-    static uint Premultiply(uint argb)
-    {
-        uint alpha = argb >> 24;
-        if (alpha == 255) return argb;
-        uint P(int shift) => (((argb >> shift) & 0xFF) * alpha + 127) / 255;
-        return alpha << 24 | P(16) << 16 | P(8) << 8 | P(0);
     }
 }

@@ -51,8 +51,9 @@ internal sealed class StartMenuSkin
     /// band's, each row taking its line.
     internal double AllProgramsHeight => Themed ? 30 : 28;
     internal double BottomHeight => Themed ? 54 : 48;
-    /// The bottom band's visible height: a theme's 54-pixel bottom parts reach under the taskbar by 8.
-    internal double BottomVisible => Themed ? 46 : 48;
+    /// The bottom band's visible height: a theme's 54-pixel bottom parts show whole above the taskbar, as StartAllBack's
+    /// do beside Pathweft's in the guest (S112; S6d's "8 under the taskbar" put the band and the menu 8 pixels low).
+    internal double BottomVisible => Themed ? 54 : 48;
     /// The search box in the bottom band (left, top, width, height), the Sign out button and its arrow beside it in the
     /// right column's part of the band (left, top, height).
     internal Rect SearchRect => Themed ? new Rect(21, 12, 222, 22) : new Rect(13, 12, 235, 24);
@@ -62,9 +63,12 @@ internal sealed class StartMenuSkin
     /// The menu's distance from the screen's edge beside the orb: StartAllBack's Default floats 8 pixels in.
     internal double EdgeGap => Themed ? 0 : 8;
     /// The user picture: its size, how far it rises above the menu, its centre across the menu, and its frame.
-    internal double PictureSize => Themed ? 48 : 64;
-    internal double PictureFrame => Themed ? 56 : 64;
-    internal double PictureRise => Themed ? 25 : 28;
+    /// Windows 7 puts the picture in its glass frame; Plain8 shows Default's circle (guest, S112). Of the two styles only
+    /// Windows 7 has a SearchBox class, which is what tells them apart here.
+    internal bool PictureFramed => Themed && SearchPart(SearchBox) != null;
+    internal double PictureSize => PictureFramed ? 48 : 64;
+    internal double PictureFrame => PictureFramed ? 56 : 64;
+    internal double PictureRise => PictureFramed ? 25 : 28;
     internal double PictureCentre => 343;
 
     // ---- colours ----
@@ -90,6 +94,7 @@ internal sealed class StartMenuSkin
     Color Ink => Dark ? Colors.White : Colors.Black;
     internal Brush LeftText => Themed ? PartText(ProgramsBack, Ink) : Solid(Ink);
     internal Brush RightText => Themed ? PartText(PlacesBack, Ink) : Solid(Ink);
+    internal bool RightTextLight => RightText is SolidColorBrush { Color: var c } && c.R + c.G + c.B > 384;
     internal Brush AllProgramsText => Themed ? PartText(AllProgramsBand, Ink) : Solid(Ink);
     internal Brush SignOutText => Themed ? PartText(SignOut, Ink) : Solid(Ink);
     /// A new program's row (and All Programs while it holds one): Pathweft keeps this highlight (SAB-08), drawn as the
@@ -251,8 +256,18 @@ internal sealed class SearchFrame : FrameworkElement
             ThemePart.NineGrid(dc, ThemePart.Frame(part, part.Image, focused ? 4 : hot ? 2 : 1), part.Sizing, r, part.Stretch);
             return;
         }
+        var box = new Rect(0.5, 0.5, r.Width - 1, r.Height - 1);
+        if (skin.Themed)
+        {
+            // a style without a SearchBox part (Plain8): StartAllBack's square one-pixel box, measured in the guest with
+            // the box focused: a blue edge on white (light), a white edge on near-black (dark)
+            var edge = focused ? new SolidColorBrush(skin.Dark ? Colors.White : Color.FromRgb(38, 131, 216)) : skin.SearchEdge;
+            var square = new Pen(edge, 1); square.Freeze();
+            dc.DrawRectangle(skin.SearchFill, square, box);
+            return;
+        }
         var pen = new Pen(skin.SearchEdge, 1); pen.Freeze();
-        dc.DrawRoundedRectangle(skin.SearchFill, pen, new Rect(0.5, 0.5, r.Width - 1, r.Height - 1), 3, 3);
+        dc.DrawRoundedRectangle(skin.SearchFill, pen, box, 3, 3);
     }
 }
 
@@ -303,7 +318,7 @@ internal sealed class StartMenuPicture : Window
         glyph.FontSize = inner * 36 / 64;
         glyph.Foreground = new SolidColorBrush(s.Dark ? Colors.White : Color.FromRgb(0x8F, 0x8F, 0x8F));
         noPicture.Background = new SolidColorBrush(s.Dark ? Color.FromRgb(0x66, 0x66, 0x66) : Color.FromRgb(0xE6, 0xE6, 0xE6));
-        if (s.Themed)
+        if (s.PictureFramed)
         {
             // a glass frame: a translucent white rim with a light outer edge, the picture square inside it
             clip.CornerRadius = new CornerRadius(2);
