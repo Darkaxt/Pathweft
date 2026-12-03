@@ -16,7 +16,7 @@ TOLERANCE = 3
 STYLES = [("Windows 7", "Windows 7.msstyles"), ("Plain8", "Plain8.msstyles")]
 # the StartPanelPriv parts the menu draws (StartMenuSkin's ids) and the SearchBox parts
 PANEL_PARTS = {2, 5, 6, 8, 9, 14, 15, 16, 18, 19, 20, 22, 23, 25, 28, 29, 36, 37}
-SEARCH_PARTS = {1, 2}
+SEARCH_PARTS = {1, 2, 3}
 # Windows' TMT_ property ids
 IMAGE_COUNT, MIN_DPI1, IMAGE_FILE, IMAGE_FILE1, SIZING, CONTENT, TEXT, FILL, LAYOUT, SIZING_TYPE = 2401, 2420, 3001, 3002, 3601, 3602, 3803, 3802, 4011, 4004
 

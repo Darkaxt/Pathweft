@@ -57,9 +57,11 @@ internal sealed class StartMenuSkin
     /// The search box in the bottom band (left, top, width, height), the Sign out button and its arrow beside it in the
     /// right column's part of the band (left, top, height).
     internal Rect SearchRect => Themed ? new Rect(21, 12, 222, 22) : new Rect(13, 12, 235, 24);
-    internal Rect SignOutRect => Themed ? new Rect(6, 13, 80, 22) : new Rect(3, 12, 82, 24);
+    internal Rect SignOutRect => Themed ? new Rect(6, 11, 80, 24) : new Rect(3, 12, 82, 24);
     /// Where the right column's first row starts, below the user picture.
-    internal double PlacesTop => Themed ? 42 : 49;
+    internal double PlacesTop => Themed ? 41 : 50;
+    /// The space under the right column's last row: a theme's is 8 (StartAllBack's beside Pathweft's in the guest, S112).
+    internal double PlacesBottom => Themed ? 8 : 4;
     /// The menu's distance from the screen's edge beside the orb: StartAllBack's Default floats 8 pixels in.
     internal double EdgeGap => Themed ? 0 : 8;
     /// The user picture: its size, how far it rises above the menu, its centre across the menu, and its frame.
@@ -68,8 +70,9 @@ internal sealed class StartMenuSkin
     internal bool PictureFramed => Themed && SearchPart(SearchBox) != null;
     internal double PictureSize => PictureFramed ? 48 : 64;
     internal double PictureFrame => PictureFramed ? 56 : 64;
-    internal double PictureRise => PictureFramed ? 25 : 28;
-    internal double PictureCentre => 343;
+    internal double PictureRise => PictureFramed ? 24 : 28;
+    /// Measured beside StartAllBack's in the guest (S112): 350 from the menu's left edge in every style.
+    internal double PictureCentre => 350;
 
     // ---- colours ----
     /// The glass's tint at full strength, as StartAllBack makes it (its glass routine, read in S112): Windows' Start
@@ -253,7 +256,13 @@ internal sealed class SearchFrame : FrameworkElement
         if (skin == null || r.Width <= 0) return;
         if (skin.SearchPart(StartMenuSkin.SearchBox) is { Image: not null } part)
         {
+            // on whole device pixels: the box can land half a pixel down in the band, which blurred its edge over two
+            // rows where StartAllBack's is one (guest, S112)
+            double scale = VisualTreeHelper.GetDpi(this).DpiScaleX;
+            var at = PresentationSource.FromVisual(this) is { RootVisual: { } top } ? TransformToAncestor(top).Transform(new Point()) : new Point();
+            dc.PushTransform(new TranslateTransform(Math.Round(at.X * scale) / scale - at.X, Math.Round(at.Y * scale) / scale - at.Y));
             ThemePart.NineGrid(dc, ThemePart.Frame(part, part.Image, focused ? 4 : hot ? 2 : 1), part.Sizing, r, part.Stretch);
+            dc.Pop();
             return;
         }
         var box = new Rect(0.5, 0.5, r.Width - 1, r.Height - 1);

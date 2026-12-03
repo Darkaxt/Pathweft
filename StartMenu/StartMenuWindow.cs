@@ -27,7 +27,7 @@ internal sealed class StartMenuWindow : Window
     readonly TextBlock hint = new() { Text = "Search programs and files", IsHitTestVisible = false, VerticalAlignment = VerticalAlignment.Center };
     readonly TextBlock lens = new() { FontFamily = new FontFamily("Segoe Fluent Icons, Segoe MDL2 Assets"), FontSize = 12, VerticalAlignment = VerticalAlignment.Center, HorizontalAlignment = HorizontalAlignment.Center };
     readonly Border lensHost = new() { Width = 24, Background = Brushes.Transparent, HorizontalAlignment = HorizontalAlignment.Left };
-    ThemePart searchGlyph; // a theme's own clear glyph (Windows 7's SearchBox part 2), shown while the box holds text
+    ThemePart searchGlyph, searchLens; // a theme's own clear glyph (SearchBox part 2) and lens (part 3), as Windows 7 has
     readonly SearchFrame searchFrame = new();
     readonly Grid searchHost = new();
     readonly TextBlock notice = new() { TextWrapping = TextWrapping.Wrap, Margin = new Thickness(8, 4, 8, 0), Visibility = Visibility.Collapsed };
@@ -233,12 +233,13 @@ internal sealed class StartMenuWindow : Window
         if (MatchToggles.FirstOrDefault(b => (SearchMatchOptions)b.Tag == flag) is { IsEnabled: true } b) b.IsChecked = b.IsChecked != true;
     }
 
-    /// The search box's glyph: the lens while the box is empty; while there is text a clear button, the theme's own
-    /// clear glyph when it has one (StartAllBack shows the lens in an empty box, measured in the guest).
+    /// The search box's glyph: the lens while the box is empty, a clear button while there is text; the theme's own
+    /// when it has them (StartAllBack shows Windows 7's blue lens, part 3, in an empty box, measured in the guest).
     void ShowLens()
     {
         bool empty = search.Text.Length == 0;
-        if (!empty && searchGlyph != null) lensHost.Child = searchGlyph;
+        if (empty && searchLens != null) lensHost.Child = searchLens;
+        else if (!empty && searchGlyph != null) lensHost.Child = searchGlyph;
         else { lens.Text = empty ? "\uE721" : "\uE711"; lensHost.Child = lens; }
         lensHost.Cursor = empty ? null : Cursors.Arrow;
     }
@@ -296,7 +297,7 @@ internal sealed class StartMenuWindow : Window
         allProgramsLens.Foreground = s.AllProgramsText;
         Put(leftArea, 0, 0); Put(allPrograms, 1, 0);
         leftArea.Margin = new Thickness(8, 8, 8, 4);
-        right.Margin = new Thickness(s.Themed ? 4 : 1, s.PlacesTop, 8, 4);
+        right.Margin = new Thickness(s.Themed ? 4 : 1, s.PlacesTop, 8, s.PlacesBottom);
         Put(right, 0, 1, rows: 2);
         var r = s.SearchRect;
         searchHost.Width = r.Width; searchHost.Height = r.Height; searchHost.HorizontalAlignment = HorizontalAlignment.Left; searchHost.VerticalAlignment = VerticalAlignment.Top;
@@ -304,10 +305,12 @@ internal sealed class StartMenuWindow : Window
         searchFrame.Skin = s;
         search.Foreground = s.SearchText; search.CaretBrush = s.SearchText; hint.Foreground = s.SearchHint; lens.Foreground = s.SearchHint;
         searchGlyph = s.Themed && s.SearchPart(2) is { DpiImages.Length: > 0 } glyphPart ? new ThemePart(glyphPart) : null;
+        searchLens = s.Themed && s.SearchPart(StartMenuSkin.SearchGlyph) is { DpiImages.Length: > 0 } lensPart ? new ThemePart(lensPart) : null;
         // a theme's box has its glyph at the right and the hint at the left, as StartAllBack draws them; Default's at the left
         lensHost.HorizontalAlignment = s.Themed ? HorizontalAlignment.Right : HorizontalAlignment.Left;
-        search.Margin = s.Themed ? new Thickness(6, 0, 24, 0) : new Thickness(26, 0, 4, 0);
-        hint.Margin = s.Themed ? new Thickness(8, 0, 24, 0) : new Thickness(28, 0, 0, 0);
+        // StartAllBack's caret 6 pixels in and its hint 4 beyond it (guest, S112)
+        search.Margin = s.Themed ? new Thickness(4, 0, 24, 0) : new Thickness(26, 0, 4, 0);
+        hint.Margin = s.Themed ? new Thickness(10, 0, 24, 0) : new Thickness(28, 0, 0, 0);
         ShowLens();
         Put(searchHost, 2, 0);
         var o = s.SignOutRect;
