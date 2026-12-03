@@ -61,7 +61,7 @@ internal sealed class StartMenuSkin
     /// Where the right column's first row starts, below the user picture.
     internal double PlacesTop => Themed ? 41 : 50;
     /// The space under the right column's last row: a theme's is 8 (StartAllBack's beside Pathweft's in the guest, S112).
-    internal double PlacesBottom => Themed ? 8 : 4;
+    internal double PlacesBelow => Themed ? 8 : 4;
     /// The menu's distance from the screen's edge beside the orb: StartAllBack's Default floats 8 pixels in.
     internal double EdgeGap => Themed ? 0 : 8;
     /// The user picture: its size, how far it rises above the menu, its centre across the menu, and its frame.

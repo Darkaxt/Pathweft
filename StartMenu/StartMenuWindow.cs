@@ -297,7 +297,7 @@ internal sealed class StartMenuWindow : Window
         allProgramsLens.Foreground = s.AllProgramsText;
         Put(leftArea, 0, 0); Put(allPrograms, 1, 0);
         leftArea.Margin = new Thickness(8, 8, 8, 4);
-        right.Margin = new Thickness(s.Themed ? 4 : 1, s.PlacesTop, 8, s.PlacesBottom);
+        right.Margin = new Thickness(s.Themed ? 4 : 1, s.PlacesTop, 8, s.PlacesBelow);
         Put(right, 0, 1, rows: 2);
         var r = s.SearchRect;
         searchHost.Width = r.Width; searchHost.Height = r.Height; searchHost.HorizontalAlignment = HorizontalAlignment.Left; searchHost.VerticalAlignment = VerticalAlignment.Top;
