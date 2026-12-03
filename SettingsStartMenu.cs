@@ -38,6 +38,8 @@ public partial class SettingsWindow
         Check("Highlight newly installed programs", "Start_NotifyNewApps", Get("Start_NotifyNewApps", 1) != 0, 1, 0);
         Check("Display glyph icons in the right column", "Start_RightPaneIcons", Get("Start_RightPaneIcons", 2) == 2, 2, 1);
         Check("Display user account picture", "HideUserFrame", Get("HideUserFrame", 0) == 0, 0, 1);
+        Choice("When I press the Windows key", "WinkeyFunction", Math.Clamp(Get("WinkeyFunction", 0), 0, 1), [("Open the Start menu", 0), ("Open Windows' Start", 1)]);
+        Hint("Windows' Start also takes Ctrl+Esc and the Start button; Ctrl+Alt+Space still opens the Start menu.");
 
         Heading("Right column");
         foreach (var (name, fallback) in StartMenuOptions.Items)
@@ -81,6 +83,8 @@ public partial class SettingsWindow
         Heading("Search");
         Check("Search programs and settings", "Start_SearchPrograms", Get("Start_SearchPrograms", 1) != 0, 1, 0);
         Choice("Search files", "Start_SearchFiles", Math.Clamp(Get("Start_SearchFiles", 2), 0, 2), [("Don't search", 0), ("Search without the public folders", 1), ("Search the public folders too", 2)]);
+        Check("Use search flyout for more results", "Start_AskCortana", Get("Start_AskCortana", 0) != 0, 1, 0);
+        Hint("On: \"See more results\" opens Windows' search with the text. Off: it opens a Pathweft search tab.");
 
         Heading("Privacy");
         Check("Store and display recently opened programs", "Start_TrackProgs", Get("Start_TrackProgs", 1) != 0, 1, 0);
@@ -88,6 +92,7 @@ public partial class SettingsWindow
         Choice("Recent items to display in jump lists", "Start_JumpListItems", Math.Clamp(Get("Start_JumpListItems", 13), 0, 60), Enumerable.Range(0, 61).Select(n => (n.ToString(CultureInfo.CurrentCulture), n)).ToArray());
 
         Heading("Look");
+        Presets();
         StyleChoice(values.TryGetValue("AlterStyle", out var style) ? style : "");
         AlphaSlider(Math.Clamp(Get("StartMenuAlpha", 128), 0, 255));
         Check("Blur behind the menu", "StartMenuBlur", Get("StartMenuBlur", 1) != 0, 1, 0);
@@ -141,14 +146,25 @@ public partial class SettingsWindow
 
     sealed record StartMenuChoice(string Text, int Value);
 
-    /// Default, or a theme file of StartAllBack's Styles folder (AlterStyle), as StartAllBack lists them.
+    /// Default, Pathweft's own Windows 7 and Plain8 (SAB-27, under StartAllBack's file names so its values carry over),
+    /// then any other style file in StartAllBack's Styles folder (AlterStyle).
     void StyleChoice(string current)
     {
         var names = new List<string> { "" };
+        names.AddRange(StartMenuStyles.Names.Select(n => n + ".msstyles"));
         if (StartMenuTheme.StylesFolder() is { } styles)
-            try { names.AddRange(Directory.EnumerateFiles(styles, "*.msstyles").Select(f => Path.GetFileName(f)).Order(StringComparer.OrdinalIgnoreCase)); }
+            try
+            {
+                names.AddRange(Directory.EnumerateFiles(styles, "*.msstyles").Select(f => Path.GetFileName(f))
+                    .Where(f => StartMenuStyles.Get(f) == null).Order(StringComparer.OrdinalIgnoreCase));
+            }
             catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { }
-        if (!names.Contains(current, StringComparer.OrdinalIgnoreCase)) names.Add(current);
+        // a value naming one of Pathweft's styles without the extension, or a file no longer there, is still shown
+        if (!names.Any(n => string.Equals(n, current, StringComparison.OrdinalIgnoreCase)))
+        {
+            if (StartMenuStyles.Get(current) != null) current = Path.GetFileNameWithoutExtension(current.Trim()) + ".msstyles";
+            if (!names.Contains(current, StringComparer.OrdinalIgnoreCase)) names.Add(current);
+        }
         var row = new Grid { Margin = new Thickness(0, 2, 0, 4) };
         row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
         row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(230) });
@@ -161,6 +177,32 @@ public partial class SettingsWindow
         combo.SelectionChanged += (_, _) => { if (combo.SelectedItem is ComboBoxItem i) Save("AlterStyle", (string)i.Tag); };
         Grid.SetColumn(combo, 1);
         row.Children.Add(combo);
+        StartMenuRows.Children.Add(row);
+    }
+
+    /// SAB-27 (S108): StartAllBack's Welcome presets, as far as they change the Start menu (taken from the guest's
+    /// registry after each click): Remastered 7 = Windows 7 style, Kinda 10 = Plain8 style and the search flyout,
+    /// Proper 11 = Default style. Their taskbar and Explorer values are not Start menu settings.
+    void Presets()
+    {
+        var row = new WrapPanel { Margin = new Thickness(0, 2, 0, 6) };
+        foreach (var (name, changes) in new (string, (string, string)[])[]
+        {
+            ("Remastered 7", [("AlterStyle", "Windows 7.msstyles")]),
+            ("Kinda 10", [("AlterStyle", "Plain8.msstyles"), ("Start_AskCortana", "1")]),
+            ("Proper 11", [("AlterStyle", "")]),
+        })
+        {
+            var button = new Button { Content = name, MinWidth = 110, Margin = new Thickness(0, 0, 8, 0), Padding = new Thickness(10, 3, 10, 3) };
+            System.Windows.Automation.AutomationProperties.SetName(button, "Preset " + name);
+            button.Click += (_, _) =>
+            {
+                try { StartMenuSettings.Set(changes); StartMenuPageStatus.Text = $"{name} applied."; }
+                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { StartMenuPageStatus.Text = "The Start menu settings could not be saved: " + ex.Message; return; }
+                ShowStartMenuPage();
+            };
+            row.Children.Add(button);
+        }
         StartMenuRows.Children.Add(row);
     }
 

@@ -1,6 +1,12 @@
 # Every release's notes, newest first, shown by What's new (WhatsNewWindow.cs).
 # "## version | date | title", then the notes: "- " a point, a line in ** ** a heading, anything else a paragraph.
 
+## 1.1.143 | 2026-12-03 | Pathweft's own Start menu styles
+- **Windows 7 and Plain8 drawn by Pathweft**: the Start menu's Windows 7 and Plain8 styles are now Pathweft's own, made to match StartAllBack's, so they work even without StartAllBack's style files.
+- **Presets**: Settings → Start menu → Look has Remastered 7, Kinda 10 and Proper 11, which set the menu as StartAllBack's presets do.
+- **Windows key mode**: "When I press the Windows key" can open Windows' own Start; Ctrl+Alt+Space still opens Pathweft's menu.
+- **Search flyout**: "Use search flyout for more results" makes See more results open Windows' search with your text.
+
 ## 1.1.142 | 2026-12-03 | Content column
 - **Content column**: right-click a column header and choose Content. Folders show how many folders and files they hold at any depth, and a folder tree with no file in it is marked, so nested empty folders stand out.
 - **Admin-protected files are counted**: when part of a folder is inside folders only an administrator can open, a shield shows and the tooltip says how many folders and files that is, so the branch is not shown as empty.

@@ -9,9 +9,9 @@ namespace FileExplorer.StartMenu;
 /// SAB-07 (S6d): the menu's look as StartAllBack draws it for its settings. Every style shares one window glass: the
 /// desktop behind the menu blurred (acrylic, or a plain blur with "blur" off) under a tint at the menu's translucency,
 /// light #F3F3F3 or the dark tint, as measured beside StartAllBack. Default draws its rows, bands and box in code
-/// (StartAllBack's Default has no theme file); a theme file (Plain8, Windows 7 or another in the Styles folder) draws
-/// them from its StartPanelPriv and SearchBox parts, read at run time from the installed file (StartMenuTheme), the
-/// Composited class over glass in light mode and the Dark class in dark mode when the theme has one.
+/// (StartAllBack's Default has no theme file); Windows 7 and Plain8 (Pathweft's own, SAB-27) or another style file in
+/// StartAllBack's Styles folder draw them from their StartPanelPriv and SearchBox parts (StartMenuTheme), the
+/// Composited class over glass in light mode and the Dark class in dark mode when the style has one.
 internal sealed class StartMenuSkin
 {
     internal StartMenuTheme Theme { get; }
@@ -28,7 +28,7 @@ internal sealed class StartMenuSkin
         classes = theme == null ? [] : Dark && theme.Has("StartPanelDark::StartPanelPriv") ? ["StartPanelDark::StartPanelPriv"] : ["StartPanelComposited::StartPanelPriv"];
     }
 
-    internal static StartMenuSkin For(StartMenuOptions o) => new(o, StartMenuTheme.Load(StartMenuTheme.Resolve(o.AlterStyle)));
+    internal static StartMenuSkin For(StartMenuOptions o) => new(o, StartMenuTheme.ForStyle(o.AlterStyle));
 
     internal bool Themed => Theme != null;
     internal StartMenuTheme.Part Part(int id) => Theme?.Get(id, classes);

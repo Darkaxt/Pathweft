@@ -642,7 +642,7 @@ internal sealed class StartMenuWindow : Window
             options = StartMenuOptions.Read();
             // a new visual style, translucency or dark mode: the panel laid out and drawn again before its rows are made
             if (options.AlterStyle != skin.Options.AlterStyle || options.Alpha != skin.Options.Alpha || options.Blur != skin.Options.Blur || options.Dark != skin.Options.Dark || options.AppsDark != skin.Options.AppsDark || options.StartAccent != skin.Options.StartAccent
-                || StartMenuTheme.Load(StartMenuTheme.Resolve(options.AlterStyle)) != skin.Theme)
+                || StartMenuTheme.ForStyle(options.AlterStyle) != skin.Theme)
             {
                 skin = StartMenuSkin.For(options);
                 Restyle();
@@ -740,8 +740,14 @@ internal sealed class StartMenuWindow : Window
     {
         hover.Stop();
         // "See more results": the search goes on in Pathweft's own search
-        // with the match toggles that are on (SAB-09)
-        if (Searching && search.Text.Trim().Length > 0) { var text = search.Text.Trim(); Dismiss(false); StartMenuShell.Route(MainWindow.SearchRequestFor(text, match)); return; }
+        // with the match toggles that are on (SAB-09), or in Windows' search flyout (Start_AskCortana, SAB-27)
+        if (Searching && search.Text.Trim().Length > 0)
+        {
+            var text = search.Text.Trim();
+            Dismiss(false);
+            if (options.SearchFlyout) StartMenuShell.WindowsSearch(text); else StartMenuShell.Route(MainWindow.SearchRequestFor(text, match));
+            return;
+        }
         if (left.Content == inPlace) { ShowHome(); return; }
         if (options.Flyout) OpenFlyout(); else _ = ShowInPlace();
     }

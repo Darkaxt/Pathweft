@@ -7,7 +7,7 @@ using System.Windows.Media.Imaging;
 namespace FileExplorer.StartMenu;
 
 /// SAB-07 (S6d): StartAllBack's Start-menu visual styles. "Visual style" Default is drawn by StartAllBack itself; Plain8
-/// and Windows 7 are theme files (AlterStyle, a .msstyles in StartAllBack's Styles folder) whose StartPanelPriv parts
+/// and Windows 7 are drawn by Pathweft (SAB-27, StartMenuStyles); other styles are theme files (AlterStyle, a .msstyles in StartAllBack's Styles folder) whose StartPanelPriv parts
 /// (with their Composited and Dark variants) and SearchBox parts draw the menu. The theme file is read as data
 /// (LoadLibraryEx as a data file, its CMAP, VARIANT and IMAGE resources), never applied or loaded as code: each part's
 /// images, image count and layout, sizing and content margins, text and fill colours, and the per-DPI images.
@@ -24,6 +24,13 @@ internal sealed class StartMenuTheme
     internal string File { get; }
 
     StartMenuTheme(string file) { File = file; }
+
+    /// SAB-27: one of Pathweft's own styles (StartMenuStyles), its parts drawn in code.
+    internal StartMenuTheme(string name, Dictionary<(string Class, int Part), Part> parts) { File = name; this.parts = parts; }
+
+    /// The look a visual-style value names: Pathweft's own Windows 7 or Plain8 (SAB-27), else a style file in
+    /// StartAllBack's Styles folder, else null (Default).
+    internal static StartMenuTheme ForStyle(string alterStyle) => StartMenuStyles.Get(alterStyle) ?? Load(Resolve(alterStyle));
 
     /// StartAllBack's Styles folder: its per-user installation, else the machine-wide one.
     internal static string StylesFolder()

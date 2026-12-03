@@ -20,7 +20,7 @@ internal static class StartMenuSettings
     [
         "Start_MinMFU", "Start_LargeMFUIcons", "Start_LargeAllAppsIcons", "Start_LargeSearchIcons", "Start_LargeFlyoutIcons",
         "AllProgramsFlyout", "Start_AutoCascade", "StartMetroAppsFolder", "Start_SortOverride", "Start_NotifyNewApps",
-        "Start_RightPaneIcons", "HideUserFrame", "AlterStyle", "StartMenuAlpha", "StartMenuBlur",
+        "Start_RightPaneIcons", "HideUserFrame", "AlterStyle", "StartMenuAlpha", "StartMenuBlur", "WinkeyFunction", "Start_AskCortana",
     ];
     /// Windows' Start values StartAllBack shows on the same tab (Explorer\Advanced).
     internal static readonly string[] AdvancedNames =
@@ -35,7 +35,18 @@ internal static class StartMenuSettings
     {
         lock (gate)
         {
-            if (Read() is { } values) return values;
+            if (Read() is { } values)
+            {
+                // names added after the file was made (1.1.143) are taken from StartAllBack once, as the rest were
+                if (values.Count > 0 && !values.ContainsKey("WinkeyFunction"))
+                {
+                    var from = FromStartAllBack();
+                    foreach (var name in new[] { "WinkeyFunction", "Start_AskCortana" }) values[name] = from.GetValueOrDefault(name, "0");
+                    try { Write(values); }
+                    catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { }
+                }
+                return values;
+            }
             var seeded = FromStartAllBack();
             try { Write(seeded); }
             catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { }
@@ -77,6 +88,17 @@ internal static class StartMenuSettings
         {
             var values = Values();
             if (value == null) values.Remove(name); else values[name] = value;
+            Write(values);
+        }
+    }
+
+    /// Several values changed together (a preset), written once.
+    internal static void Set(IEnumerable<(string Name, string Value)> changes)
+    {
+        lock (gate)
+        {
+            var values = Values();
+            foreach (var (name, value) in changes) if (value == null) values.Remove(name); else values[name] = value;
             Write(values);
         }
     }

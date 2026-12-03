@@ -54,6 +54,11 @@ internal sealed record StartMenuOptions
     internal int? StartAccent { get; init; }
     /// "Custom folders...": folders added to the right column after the known folders (full paths).
     internal IReadOnlyList<string> CustomFolders { get; init; } = [];
+    /// SAB-27 (S108, issue #20): StartAllBack's "Change Windows key mode" (WinkeyFunction). 0: Win, Ctrl+Esc and the
+    /// Start button open the Start menu; 1: they open Windows' own Start, as StartAllBack's in the guest.
+    internal int WinkeyFunction { get; init; }
+    /// "Use search flyout for more results" (Start_AskCortana).
+    internal bool SearchFlyout { get; init; }
 
     internal const string Key = @"Software\StartIsBack", AdvancedKey = @"Software\Microsoft\Windows\CurrentVersion\Explorer\Advanced",
         PersonalizeKey = @"Software\Microsoft\Windows\CurrentVersion\Themes\Personalize", AccentKey = @"Software\Microsoft\Windows\CurrentVersion\Explorer\Accent";
@@ -69,7 +74,7 @@ internal sealed record StartMenuOptions
         int programIcon = Get("Start_LargeMFUIcons", 1) switch { 0 => 16, 2 => 24, _ => 32 };
         var show = new Dictionary<string, int>();
         foreach (var (name, fallback) in Items) show[name] = Get(name, fallback);
-        return new StartMenuOptions
+        var read = new StartMenuOptions
         {
             RecentPrograms = Math.Clamp(Get("Start_MinMFU", 10), 0, 30),
             Flyout = Get("AllProgramsFlyout", 1) != 0,
@@ -92,6 +97,8 @@ internal sealed record StartMenuOptions
             JumpListItems = Math.Clamp(Advanced("Start_JumpListItems", 13), 0, 60),
             AlterStyle = values.TryGetValue("AlterStyle", out var style) ? style : "",
             CustomFolders = StartMenuSettings.Folders(values),
+            WinkeyFunction = Math.Clamp(Get("WinkeyFunction", 0), 0, 1),
+            SearchFlyout = Get("Start_AskCortana", 0) != 0,
             Alpha = Math.Clamp(Get("StartMenuAlpha", 128), 0, 255),
             Blur = Get("StartMenuBlur", 1) != 0,
             Dark = personalize?.GetValue("SystemUsesLightTheme") is int light && light == 0,
@@ -99,6 +106,9 @@ internal sealed record StartMenuOptions
             StartAccent = personalize?.GetValue("SystemUsesLightTheme") is 0 && personalize.GetValue("ColorPrevalence") is 1
                 ? accent?.GetValue("StartColorMenu") as int? : null,
         };
+        // the hooks follow the Windows key mode as soon as the settings are read again
+        StartMenuHost.WindowsStart = read.WinkeyFunction == 1;
+        return read;
     }
 
     internal const string PolicyKey = @"Software\Microsoft\Windows\CurrentVersion\Policies\Explorer";

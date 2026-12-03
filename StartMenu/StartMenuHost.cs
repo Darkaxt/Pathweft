@@ -26,6 +26,9 @@ internal static class StartMenuHost
     internal static bool Stopping { get; private set; }
     /// Whether the menu is open, read by the mouse hook so only presses while it is open go to the UI thread.
     internal static volatile bool Shown;
+    /// SAB-27 (S108): the Windows key mode "Windows' Start" (WinkeyFunction 1): Win, Ctrl+Esc and the Start button are
+    /// left to Windows, as StartAllBack leaves them; Ctrl+Alt+Space still opens the menu.
+    internal static volatile bool WindowsStart;
     internal static string StatePath => Path.Combine(Settings.Dir, "startmenu-state.json");
     internal sealed record State(bool Hooks, int Orbs, string Note, DateTime Checked);
 
@@ -83,14 +86,14 @@ internal static class StartMenuHost
         if (win && up)
         {
             winDown = false;
-            if (winCombo) return false;
+            if (winCombo || WindowsStart) return false;
             // a lone Win: the shell sees Win+0xE8, a combination with no action, and its Win release
             Tap(0xE8, false, 0xE8, true, (ushort)vk, true);
             Open(Trigger.Win, null);
             return true;
         }
         if (down && winDown) { winCombo = true; return false; }
-        if (down && vk == 0x1B && Held(0x11) && !Held(0x10) && !Held(0x12))
+        if (down && vk == 0x1B && !WindowsStart && Held(0x11) && !Held(0x10) && !Held(0x12))
         {
             swallowEscUp = true; Tap(0xE8, false, 0xE8, true);
             Open(Trigger.CtrlEsc, null);
@@ -114,7 +117,7 @@ internal static class StartMenuHost
         if (code >= 0)
         {
             int m = message.ToInt32();
-            if (m == 0x201) // left button down
+            if (m == 0x201 && !WindowsStart) // left button down
             {
                 var p = Marshal.PtrToStructure<MSLLHOOKSTRUCT>(data);
                 if (OrbAt(p.X, p.Y) is { } orb)

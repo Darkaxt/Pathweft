@@ -84,6 +84,13 @@ internal static class StartMenuShell
         });
     }
 
+    /// Windows' search flyout with the text ("Use search flyout for more results").
+    internal static void WindowsSearch(string text)
+    {
+        AllowSetForegroundWindow(-1);
+        _ = ShellWorker.Run(() => { Execute("search:query=" + Uri.EscapeDataString(text)); });
+    }
+
     /// Opens what an entry stands for. Returns a message when it cannot be opened (the item is gone), else null.
     internal static Task<string> Open(Entry e)
     {
