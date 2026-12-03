@@ -17,16 +17,20 @@ observations); this file records the conclusions and their limits.
 
 ## 1. GlassWire, as far as it could be observed
 
-- **Driver.** `gwdrv` is a KMDF WFP callout driver (not NDIS): connection-start callouts
-  for IPv4/IPv6 plus stream and datagram byte counting, with a mode that copies data out
-  for inspection (probably DNS). It makes no block decisions and adds no filters itself.
+- **Driver.** `gwdrv` (2.1.856) is a KMDF WFP callout driver (not NDIS) with 6 callouts:
+  connection-start callouts for IPv4/IPv6 plus stream and datagram byte counting, and a
+  mode that copies data out to the service. What the copied data is used for is not
+  known (the service code is unread). It makes no block decisions and adds no filters
+  itself; its device is accessible to SYSTEM and Administrators only.
+- **Host names** come from the service's own reverse-DNS lookups (section 4), not from
+  the driver.
   ChatGPT's earlier claim that GlassWire is driver-free was wrong.
 - **Blocking** is ordinary Windows Firewall rules created by the service: one in/out
   pair per exact executable path (1,942 rules for 971 "apps"; 268 for VLC builds alone),
   redundant inbound blocks, and an unscoped `svchost.exe` rule. Blocks persist when the
   service is down.
 - **History** is split into a catalog database and per-tier statistics files (1 s kept
-  about 2 days, 30 s, 10 min never expired), keyed by app x remote host x port with
+  2 days, 30 s kept 62 days, 600 s never expired), keyed by app x remote host x port with
   address blobs repeated per row: about 3.9 GB in total on this PC.
 - **IPC:** TLS on 127.0.0.1:20000 between the UI and the service.
 - **Cloud dependency** is limited to licensing/account, opt-in usage uploads, updates,
@@ -76,9 +80,29 @@ on purpose in this pass:
    (alert logic, "Ask to connect", hostname source, ETW use) is inferred from the driver
    interface, strings, logs, registry and firewall rules, not observed.
 
-**Status: deferred, owner wants it covered later.** Resolution options, in order of cost:
-(a) an elevated read-only schema and row-shape query of the GlassWire stores and
-`netsh wfp show filters`, run through the administrator broker with the owner's approval;
-(b) a separate decision on dynamic analysis of the packed service (running/attaching to
-it, which this pass excluded). This must be resolved before NET2 (firewall control) is
-planned. NET1 does not depend on it.
+**Follow-up 2026-12-03.**
+
+- Elevated read-only inspection (one administrator-broker approval; report
+  `glasswire-elevated.md`): GlassWire resolves host names itself by reverse DNS
+  (up to 5 resolvers, 600 s cache) into a `hostnames` table of about 825k rows; tier
+  expiry is 2 days (1 s), 62 days (30 s) and none (600 s); 31,249 alerts never pruned;
+  its WFP sublayers (weights 65535-65530) and filters are non-persistent, so monitoring
+  exists only while the service runs; blocking is about 947 Windows Firewall rules that
+  expand to about 11.4k of 19.2k host firewall filters; its configuration file is plain
+  `Key = Value` text holding secrets unencrypted (administrator-readable only). On this
+  PC Tailscale has no WFP provider or sublayer, only two Windows Firewall rules.
+- Unpacking GWCtlSrv.exe in an offline Sandbox (report `glasswire-unpacked.md`): no dump
+  was produced, so the service code is still unread. Magicmida, run with its own bundled
+  injector, stopped with "No IAT reference found via reference search". The pe-sieve
+  fallback needs a running process; the service exited (code 0) 4-6 s after start in
+  the guest, and why is not known. Plugins and the UI were not attempted.
+
+**Status.** Obstacle 1 is resolved (option (a) done). Obstacle 2 remains: the service
+code (alert logic, use of the stream/datagram callouts and the copied data) is unread.
+Resolution condition: read before NET2 (firewall control) is planned, by a new unpack
+attempt or an owner decision that NET2 proceeds from the WFP state already read. NET1
+does not depend on it.
+
+Not known: per-table sizes of the catalog database; the source of GlassWire's threat
+data; the driver's IOCTL codes; how the stream and datagram callouts are triggered when
+no filter references them.

@@ -1,9 +1,10 @@
-# Network monitor (GlassWire replacement) - DRAFT
+# Network monitor (GlassWire replacement)
 
-Draft 0.1 - 2026-12-02. Owner: Darkaxt. Status: DRAFT, not yet adopted into
-[SPECIFICATION.md](SPECIFICATION.md) or [IMPLEMENTATION-PLAN.md](IMPLEMENTATION-PLAN.md).
-Stage numbers below (NET1-NET4) are working names; adoption assigns S-numbers and
-requirement ownership in the plan without changing the requirements' meaning.
+Version 1.0 - 2026-12-03. Owner: Darkaxt. Status: ADOPTED in
+[SPECIFICATION.md](SPECIFICATION.md) 1.99 (section "Network monitor (S106)") and
+[IMPLEMENTATION-PLAN.md](IMPLEMENTATION-PLAN.md): NET1 is stage S106 and owns NET-01..13.
+NET2-NET4 receive S-numbers when each is planned. This file is the authority for the
+NET requirements, as docs/index-service/SPEC.md is for IDX.
 Research and evidence: [research/NETWORK-MONITOR-RESEARCH.md](research/NETWORK-MONITOR-RESEARCH.md).
 
 ## 1. Intent
@@ -28,9 +29,36 @@ Owner decisions recorded in the 2026-12-01/02 conversation:
   Tailscale core becomes a Pathweft service module (NET4). Android TailD stays separate.
 
 Superseded requirement: MONITOR-04 (S18) ruled out "an independently installed
-collector service". This scope change supersedes that clause; adoption revises
-MONITOR-04 in the specification to match. Whether performance sampling should later
-also move into the service is a separate question, not part of NET1.
+collector service". This scope change superseded that clause; specification 1.99
+revised MONITOR-04 to exempt the network service module. Performance sampling stays in
+the app; moving it into a service is not part of NET1.
+
+## 1a. What GlassWire showed that shapes this design
+
+Facts from the 2026-12-01/03 inspection (research doc sections 1 and 4):
+
+- **Host names.** GlassWire names remote hosts by its own reverse-DNS lookups (up to
+  5 resolvers, 600 s cache), kept in a table of about 825k names. Pathweft does not
+  issue lookups: names come from DNS-Client event 3020, the lookups the app itself
+  made (NET-05). TailD's Control D correlation matches on those forward answers.
+- **History size.** GlassWire keeps 1 s rows 2 days, 30 s rows 62 days and 600 s rows
+  with no expiry; about 3.9 GB on this PC; 31,249 alerts never pruned. NET-06 sets
+  per-tier expiry and a hard cap instead.
+- **Monitoring lifetime.** Its WFP sublayers (weights 65535-65530) and filters are
+  non-persistent: monitoring exists only while its service runs. Its blocks are
+  Windows Firewall rules (about 947, expanding to about 11.4k of 19.2k host firewall
+  filters), one in/out pair per exact path. NET-03 keys apps by publisher and product
+  so NET2 rules do not multiply per build.
+- **Tailscale.** On this PC Tailscale has no WFP provider or sublayer, only two Windows
+  Firewall rules. NET2's never-block entry for Tailscale is therefore Pathweft's own
+  permit filter for the tailscaled executable and the Tailscale interface; there is no
+  Tailscale sublayer to defer to.
+- **Configuration.** glasswire.conf holds secrets in plain text (administrator-readable
+  only). Pathweft's network settings hold no secrets.
+
+Not known: GlassWire's service code (alert logic, how its stream/datagram callouts are
+used), its threat-data source and its driver IOCTL codes. Unpacking the Themida-packed
+service produced no dump (section 6).
 
 ## 2. Architecture
 
@@ -126,6 +154,6 @@ Transport: named pipe, one JSON request per line, one JSON response per line.
 | Item | Status | Resolution condition |
 | --- | --- | --- |
 | NET-02 measurement gate | Pending (NET1) | Live capture recorded; accounting rules fixed |
-| Deep GlassWire inspection | Deferred | See research doc section 4: the study could not read GlassWire's service code (Themida) or its data (admin-only). Owner wants this covered later. Resolve by (a) an elevated read-only schema/row-shape query of the GlassWire stores and `netsh wfp show filters` through the administrator broker, and (b) a decision on dynamic analysis of the packed service. Must close before NET2 is planned, since GlassWire's exact WFP filters and alert logic inform it. |
-| MONITOR-04 revision | Pending adoption | MONITOR-04's no-service clause revised in the specification |
-| Adoption into SPECIFICATION/plan | Pending | S-numbers assigned; requirement ownership mapped in the plan |
+| Deep GlassWire inspection | Partly done; service code deferred to NET2 planning | Done 2026-12-03: elevated read-only read of the stores, configuration and WFP state (research doc section 4). Failed 2026-12-03: unpacking GWCtlSrv.exe in an offline Sandbox (Magicmida stopped with "No IAT reference found via reference search"; the pe-sieve fallback could not run because the service exited 4-6 s after start in the guest). Remaining: GlassWire's alert logic and callout use. Resolution condition: read before NET2 is planned, by a new unpack attempt or a decision that NET2 proceeds from the WFP state already read. NET1 does not depend on it. |
+| MONITOR-04 revision | Done (specification 1.99) | - |
+| Adoption into SPECIFICATION/plan | Done (specification 1.99; S106) | - |
