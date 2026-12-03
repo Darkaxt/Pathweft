@@ -456,7 +456,7 @@ internal static class StartMenuItems
     {
         foreach (var root in new[] { Registry.LocalMachine, Registry.CurrentUser })
         {
-            using var policy = root.OpenSubKey(PolicyKey);
+            using var policy = root.OpenSubKey(StartMenuOptions.PolicyKey);
             if (policy?.GetValue(name) is int v && v != 0) return true;
         }
         return false;
