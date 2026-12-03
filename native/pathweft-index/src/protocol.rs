@@ -19,6 +19,8 @@ pub const MAX_COUNT: u32 = 100_000;
 pub enum Request {
     Query(QueryRequest),
     FolderSizes { paths: Vec<String> },
+    /// COLS-07: the content kind of each file, read from its first bytes.
+    FileKinds { paths: Vec<String> },
     Status,
     FolderAdd {
         path: String,
@@ -164,6 +166,33 @@ pub struct FolderSize {
     /// COLS-06: the newest modified time of the folder and of everything below it (UTC FILETIME).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub newest: Option<u64>,
+    /// COLS-07: files and folders below it at any depth, everything indexed.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub files: Option<u32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub dirs: Option<u32>,
+    /// COLS-07: how many of those are inside folders the caller cannot list.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub hidden_files: Option<u32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub hidden_dirs: Option<u32>,
+}
+
+/// COLS-07: what a file's first bytes say it is.
+#[derive(Serialize, Deserialize, Debug, Clone, Default, PartialEq)]
+pub struct FileKind {
+    pub path: String,
+    /// Kind id (`magic:` name); absent when unknown or not read yet.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub kind: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub label: Option<String>,
+    /// What the extension names (a kind label), when the content is something else.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub mismatch: Option<String>,
+    /// Not read yet; ask again later.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub pending: bool,
 }
 
 #[derive(Serialize, Deserialize, Debug, Clone, Default)]
@@ -214,6 +243,8 @@ pub struct Response {
     pub hits: Option<Vec<Hit>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub sizes: Option<Vec<FolderSize>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub kinds: Option<Vec<FileKind>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub status: Option<Status>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -299,6 +330,14 @@ mod tests {
         }
         let sizes: Request = serde_json::from_str(r#"{"op":"folder_sizes","paths":["C:\\x"]}"#).unwrap();
         assert!(matches!(sizes, Request::FolderSizes { .. }));
+        let kinds: Request = serde_json::from_str(r#"{"op":"file_kinds","paths":["C:\\x.exe"]}"#).unwrap();
+        assert!(matches!(kinds, Request::FileKinds { paths } if paths == vec![r"C:\x.exe".to_string()]));
+        let old = serde_json::to_string(&FolderSize { path: "C:\\x".into(), size: Some(1), ..Default::default() }).unwrap();
+        assert!(!old.contains("files") && !old.contains("hidden"), "COLS-07 fields are absent when unset: {old}");
+        let k = serde_json::to_string(&FileKind { path: "a".into(), pending: true, ..Default::default() }).unwrap();
+        assert_eq!(k, r#"{"path":"a","pending":true}"#);
+        let k = serde_json::to_string(&FileKind { path: "a".into(), kind: Some("html".into()), label: Some("HTML".into()), mismatch: Some("Windows program".into()), pending: false }).unwrap();
+        assert_eq!(k, r#"{"path":"a","kind":"html","label":"HTML","mismatch":"Windows program"}"#);
         let status: Request = serde_json::from_str(r#"{"op":"status"}"#).unwrap();
         assert!(matches!(status, Request::Status));
     }

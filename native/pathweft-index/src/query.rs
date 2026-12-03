@@ -5,6 +5,7 @@
 //! which is released between chunks, so an indexer waiting to apply a batch
 //! never waits for a whole query.
 
+use crate::magic;
 use crate::protocol::{Hit, QueryRequest, SortKey, MAX_COUNT};
 use crate::store::{Rec, Store, ATTR_DIRECTORY};
 use std::cmp::Ordering;
@@ -120,9 +121,13 @@ pub enum Node {
     Content(String),
     /// Records found by a content lookup.
     InSet(HashSet<(usize, u32)>),
+    /// COLS-07: files whose content kind (`magic`) is one of these.
+    Magic(Vec<u8>),
+    /// COLS-07: files whose extension names another kind than their content.
+    Mismatch,
 }
 
-const FUNCTIONS: &str = "path:, nopath:, case:, nocase:, ww:, noww:, wfn:, nowfn:, regex:, noregex:, file:, folder:, ext:, size:, dm:, dc:, parent:, content:";
+const FUNCTIONS: &str = "path:, nopath:, case:, nocase:, ww:, noww:, wfn:, nowfn:, regex:, noregex:, file:, folder:, ext:, size:, dm:, dc:, parent:, content:, magic:, mismatch:";
 
 struct Parser {
     s: Vec<char>,
@@ -262,6 +267,22 @@ impl Parser {
                     self.i = after;
                     let arg = self.read_text(true)?;
                     return Ok(wrap(Node::Content(fts_expr(&arg)?), m));
+                }
+                "magic" => {
+                    self.i = after;
+                    let arg = self.read_text(true)?;
+                    let mut kinds = Vec::new();
+                    for a in arg.split(';').map(str::trim).filter(|a| !a.is_empty()) {
+                        kinds.extend(magic::matching(a).ok_or_else(|| format!("magic: knows no kind '{a}'. Kinds: {}.", magic::names()))?);
+                    }
+                    if kinds.is_empty() {
+                        return Err(format!("magic: needs a kind, for example magic:html. Kinds: {}.", magic::names()));
+                    }
+                    return Ok(wrap(Node::Magic(kinds), m));
+                }
+                "mismatch" => {
+                    self.i = after;
+                    return Ok(wrap(Node::Mismatch, m));
                 }
                 other => {
                     return Err(format!(
@@ -771,6 +792,8 @@ fn eval(n: &Node, c: &mut Cand) -> bool {
             list.iter().any(|x| x.len() == e.len() && (x.as_bytes().eq_ignore_ascii_case(e.as_bytes()) || *x == e.to_lowercase()))
         }
         Node::Size(range) => !c.rec.is_dir() && c.rec.size >= range.lo && c.rec.size <= range.hi,
+        Node::Magic(kinds) => !c.rec.is_dir() && kinds.contains(&c.st.kind(c.r)),
+        Node::Mismatch => !c.rec.is_dir() && magic::mismatch(c.name, c.st.kind(c.r)).is_some(),
         Node::Subtree { slot, rec } => c.slot == *slot && c.st.is_below(c.r, *rec),
         Node::Exact { slot, rec } => c.slot == *slot && c.r == *rec,
         Node::Date { created, lo, hi } => {
@@ -1273,17 +1296,103 @@ pub fn query(stores: &[StoreRef], req: &QueryRequest, access: &dyn Access, conte
 /// administrator view, for disk analysis), with each folder's newest change
 /// (COLS-06, a FILETIME, 0 unknown). `None` for a path that is not an indexed
 /// folder.
-pub fn folder_sizes(stores: &[StoreRef], paths: &[String]) -> Vec<Option<(u64, u64)>> {
-    resolve_paths(stores, paths, true)
-        .into_iter()
-        .map(|f| {
-            let (slot, r) = f?;
-            let sr = stores.iter().find(|s| s.slot == slot)?;
-            let st = sr.store.read().unwrap();
-            let rec = st.get(r)?;
-            rec.is_dir().then(|| (rec.size, st.newest(r)))
-        })
-        .collect()
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct FolderInfo {
+    pub size: u64,
+    pub newest: u64,
+    /// COLS-07: files and folders below it at any depth (everything indexed).
+    pub files: u32,
+    pub dirs: u32,
+    /// COLS-07: how many of those are inside folders the caller cannot list.
+    pub hidden_files: u32,
+    pub hidden_dirs: u32,
+}
+
+/// Hidden contents follow the caller's access: a folder the caller cannot list
+/// hides everything below it from the caller's own view, so its counts are
+/// reported as hidden in every requested folder above it. A requested folder
+/// the caller cannot list hides all of its contents.
+pub fn folder_sizes(stores: &[StoreRef], paths: &[String], access: &dyn Access) -> Outcome<Vec<Option<FolderInfo>>> {
+    let found = resolve_paths(stores, paths, true);
+    let mut out: Vec<Option<FolderInfo>> = vec![None; paths.len()];
+    let mut unknown: HashMap<(usize, u32), u32> = HashMap::new();
+    for sr in stores {
+        let mut wanted: HashMap<u32, Vec<usize>> = HashMap::new();
+        for (i, f) in found.iter().enumerate() {
+            if let Some((slot, r)) = *f {
+                if slot == sr.slot {
+                    wanted.entry(r).or_default().push(i);
+                }
+            }
+        }
+        if wanted.is_empty() {
+            continue;
+        }
+        let st = sr.store.read().unwrap();
+        let mut verdicts: HashMap<u32, Option<bool>> = HashMap::new();
+        let mut listable = |sec: u32| *verdicts.entry(sec).or_insert_with(|| access.listable(sr.slot, sec));
+        let mut hidden: HashMap<u32, (u32, u32)> = HashMap::new();
+        for &w in wanted.keys() {
+            let Some(rec) = st.get(w).filter(|r| r.is_dir()) else { continue };
+            match listable(rec.sec) {
+                Some(true) => {}
+                Some(false) => {
+                    hidden.insert(w, st.counts(w));
+                }
+                None => {
+                    unknown.entry((sr.slot, rec.sec)).or_insert(w);
+                }
+            }
+        }
+        for r in 0..st.recs.len() as u32 {
+            let rec = &st.recs[r as usize];
+            if !rec.live() || !rec.is_dir() || r == st.root {
+                continue;
+            }
+            let verdict = listable(rec.sec);
+            if verdict == Some(true) {
+                continue;
+            }
+            let (files, dirs) = st.counts(r);
+            let mut p = rec.parent;
+            for _ in 0..1024 {
+                let Some(prec) = st.get(p) else { break };
+                if verdict.is_none() {
+                    // only an undecided folder below a requested one matters
+                    if wanted.contains_key(&p) {
+                        unknown.entry((sr.slot, rec.sec)).or_insert(r);
+                        break;
+                    }
+                } else {
+                    if listable(prec.sec) == Some(false) {
+                        break;
+                    }
+                    if wanted.contains_key(&p) {
+                        let h = hidden.entry(p).or_insert((0, 0));
+                        h.0 = h.0.saturating_add(files);
+                        h.1 = h.1.saturating_add(dirs);
+                    }
+                }
+                if p == st.root || prec.parent == p {
+                    break;
+                }
+                p = prec.parent;
+            }
+        }
+        for (&w, idx) in &wanted {
+            let Some(rec) = st.get(w).filter(|r| r.is_dir()) else { continue };
+            let (files, dirs) = st.counts(w);
+            let (hidden_files, hidden_dirs) = hidden.get(&w).copied().unwrap_or((0, 0));
+            let info = FolderInfo { size: rec.size, newest: st.newest(w), files, dirs, hidden_files, hidden_dirs };
+            for &i in idx {
+                out[i] = Some(info);
+            }
+        }
+    }
+    if !unknown.is_empty() {
+        return Outcome::NeedAccess(unknown.into_iter().map(|((slot, sec), dir)| Unknown { slot, sec, dir }).collect());
+    }
+    Outcome::Done(out)
 }
 
 #[cfg(test)]
@@ -1519,8 +1628,12 @@ mod tests {
         assert_eq!(h.created, 5);
         assert_eq!(h.attributes & 0x10, 0x10);
         let paths = vec![r"C:\Projects".to_string(), r"c:\projects\pathweft\".to_string(), r"C:\Nope".into(), r"C:\".into(), r"C:\Windows\notepad.exe".into()];
-        let sizes: Vec<Option<u64>> = folder_sizes(&s, &paths).into_iter().map(|f| f.map(|f| f.0)).collect();
+        let Outcome::Done(infos) = folder_sizes(&s, &paths, &open()) else { panic!() };
+        let sizes: Vec<Option<u64>> = infos.iter().map(|f| f.map(|f| f.size)).collect();
         assert_eq!(sizes, vec![Some(560), Some(550), None, Some(4561), None]);
+        let counts: Vec<Option<(u32, u32, u32, u32)>> =
+            infos.iter().map(|f| f.map(|f| (f.files, f.dirs, f.hidden_files, f.hidden_dirs))).collect();
+        assert_eq!(counts, vec![Some((4, 3, 0, 0)), Some((3, 1, 0, 0)), None, Some((6, 6, 0, 0)), None]);
         assert!(h.visible);
     }
 
@@ -1552,7 +1665,12 @@ mod tests {
         assert_eq!(r.hits[0].path, r"C:\Projects\Pathweft\Search\EverythingSearchClient.cs");
         // Folder sizes are the full (administrator) view.
         let paths = vec![r"C:\Projects".to_string(), r"C:\Projects\Pathweft".into()];
-        assert_eq!(folder_sizes(&s, &paths).into_iter().map(|f| f.map(|f| f.0)).collect::<Vec<_>>(), vec![Some(560), Some(550)]);
+        let Outcome::Done(infos) = folder_sizes(&s, &paths, &fake) else { panic!() };
+        assert_eq!(infos.iter().map(|f| f.map(|f| f.size)).collect::<Vec<_>>(), vec![Some(560), Some(550)]);
+        // COLS-07: what the caller cannot list is counted, and reported as hidden.
+        let hidden: Vec<Option<(u32, u32, u32, u32)>> =
+            infos.iter().map(|f| f.map(|f| (f.files, f.dirs, f.hidden_files, f.hidden_dirs))).collect();
+        assert_eq!(hidden, vec![Some((4, 3, 3, 1)), Some((3, 1, 3, 1))]);
         // Unknown security IDs are reported with a sample directory.
         {
             let mut st = s[0].store.write().unwrap();

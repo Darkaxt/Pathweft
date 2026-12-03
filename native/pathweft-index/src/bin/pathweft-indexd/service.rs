@@ -3,7 +3,7 @@
 use crate::config::{self, Config, FolderRoot};
 use crate::log::{info, warning};
 use crate::state::{Kind, Options, Service, Slot};
-use crate::{content, ntfs, pipe, scan, security};
+use crate::{content, kinds, ntfs, pipe, scan, security};
 use pathweft_index::ffi::*;
 use std::ffi::c_void;
 use std::sync::atomic::{AtomicPtr, Ordering};
@@ -76,6 +76,10 @@ pub fn run(opts: Options) -> Result<Arc<Service>, String> {
             })
             .expect("spawn");
     }
+    if svc.opts.kinds_worker {
+        let svc = svc.clone();
+        std::thread::Builder::new().name("kinds".into()).spawn(move || kinds::run(svc)).expect("spawn");
+    }
     if svc.content.is_some() {
         let svc = svc.clone();
         std::thread::Builder::new().name("content".into()).spawn(move || content::run(svc)).expect("spawn");
@@ -106,6 +110,7 @@ pub fn shutdown(svc: &Service) {
             scan::save(svc, &s, root);
         }
     }
+    kinds::save_all(svc);
     svc.content_poke();
     pipe::wake(&svc.opts.pipe);
 }
@@ -120,6 +125,8 @@ pub fn service_options() -> Options {
         content_dir: Some(config::data_dir().join("content")),
         protect_content: true,
         folder_cache: Some(config::data_dir().join("folders")),
+        kinds_cache: Some(config::data_dir().join("kinds")),
+        kinds_worker: true,
     }
 }
 

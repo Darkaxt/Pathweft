@@ -39,10 +39,10 @@ impl Drop for Impersonation {
     }
 }
 
-struct Background;
+pub struct Background;
 
 impl Background {
-    fn begin() -> Background {
+    pub fn begin() -> Background {
         unsafe {
             SetThreadPriority(GetCurrentThread(), THREAD_MODE_BACKGROUND_BEGIN);
         }
@@ -249,7 +249,7 @@ pub fn saved_path(svc: &Service, root: &FolderRoot) -> Option<PathBuf> {
     Some(dir.join(format!("{h:016x}.pwfs")))
 }
 
-fn saved_dir(svc: &Service, dir: &std::path::Path) -> Result<(), String> {
+pub fn saved_dir(svc: &Service, dir: &std::path::Path) -> Result<(), String> {
     if dir.exists() {
         return Ok(());
     }

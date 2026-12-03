@@ -25,6 +25,7 @@ allow impersonation: in C# create the stream with
  "match_path":false,"match_case":false,"whole_word":false,"regex":false,
  "visible_only":false}
 {"op":"folder_sizes","paths":["D:\\Projects","C:\\Windows"]}
+{"op":"file_kinds","paths":["D:\\Downloads\\setup.exe"]}
 {"op":"status"}
 {"op":"folder_add","path":"H:\\","rescan_minutes":360}
 {"op":"folder_remove","path":"H:\\"}
@@ -40,7 +41,7 @@ The expression language is the subset of Everything's syntax Pathweft uses
 quoting, `*`/`?` wildcards, substrings, terms containing `\` match the full
 path, modifiers `path: nopath: case: nocase: ww: wfn: regex: file: folder:`,
 `ext:a;b`, `size:` comparisons, `dm:`/`datemodified:` and `dc:`/`datecreated:`
-dates, and `parent:<folder>`. `dm:`/`datemodified:` and `dc:`/`datecreated:` take `today`, `yesterday`,
+dates, `parent:<folder>`, `magic:` and `mismatch:` (content kinds, below). `dm:`/`datemodified:` and `dc:`/`datecreated:` take `today`, `yesterday`,
 `thisweek`, `lastweek`, `thismonth`, `lastmonth`, `thisyear`, `lastyear`, `YYYY`,
 `YYYY-MM` or `YYYY-MM-DD` (`/` also accepted), a range `a..b` (both ends
 inclusive) or `>`, `>=`, `<`, `<=`, `=` one of those. Days are local-time days
@@ -58,14 +59,22 @@ error, never a silently different result.
  "hits":[{"path":"D:\\Projects\\x.cs","visible":true,"folder":false,"size":2048,
           "modified":133700000000000000,"created":133600000000000000,
           "attributes":32}]}
-{"ok":true,"sizes":[{"path":"D:\\Projects","size":123456789},{"path":"X:\\nope"}]}
+{"ok":true,"sizes":[{"path":"D:\\Projects","size":123456789,"newest":133700000000000000,
+          "files":5210,"dirs":431,"hidden_files":12,"hidden_dirs":0},{"path":"X:\\nope"}]}
+{"ok":true,"kinds":[{"path":"D:\\Downloads\\setup.exe","kind":"html","label":"HTML","mismatch":"Windows program"},
+          {"path":"D:\\Downloads\\new.bin","pending":true}]}
 {"ok":false,"error":"..."}
 ```
 
 `updating` is true while any store is loading, re-reading or scanning, and
 `updating_stores` names them; the answer is what the index has at that moment.
 A folder size is absent (`size` missing) when the folder is not indexed; it is
-never reported as 0 in that case.
+never reported as 0 in that case. `newest` is the newest modified time of the
+folder and everything below it (COLS-06). `files` and `dirs` count everything
+indexed below the folder at any depth (COLS-07); `hidden_files` and
+`hidden_dirs` say how many of those are inside folders the caller cannot list
+(all of them when the caller cannot list the folder itself), so a client can
+tell an empty tree from one it is not allowed to see.
 
 `status` returns `status`: version, protocol, pid, uptime, working set and
 private bytes, the caller's SID, and per store: name, kind (`ntfs`/`folder`),
@@ -85,6 +94,29 @@ and paging, so `total` and pages stay consistent when the client filters.
 Folder sizes are always the administrator view: the recursive size of
 everything indexed below the folder, including folders the caller cannot open.
 This is what disk analysis needs to find problem folders.
+
+## Content kinds (COLS-07)
+
+The service reads the first 512 bytes of each file on NTFS volumes in the
+background (at background priority, a few hundred files a second, pausing while
+the CPU is busy; offline, cloud and reparse files are skipped) and keeps what
+the content is: `exe`, `elf`, `macho`, `zip`, `pdf`, `html`, `png`, `text` and
+so on, `binary` for data it does not recognise and `empty` for 0 bytes. A kind
+is kept while the file's size and modified time stay the same, and is saved
+per volume across restarts.
+
+`file_kinds` returns, for each path, `kind` (the id), `label` (what Pathweft
+shows) and `mismatch` (what the extension names, when the content is something
+else: an `.exe` that holds HTML has `"mismatch":"Windows program"`). Only
+files whose folder the caller may list get a kind. A file the index has no kind
+for yet is read at once, as the caller, for up to 200 ms per request; the rest
+come back `"pending":true` and can be asked for again later.
+
+In queries, `magic:html` matches files whose content is HTML; `magic:` takes a
+kind id or a family (`program`, `archive`, `document`, `image`, `video`,
+`audio`, `text`, `font`, `database`, `shortcut`, `binary`, `empty`), several
+separated by `;`. `mismatch:` matches files whose extension names another family
+than their content. Files without a kind yet match neither.
 
 ## Clients
 

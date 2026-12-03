@@ -83,6 +83,7 @@ public partial class MainWindow
         }
         finally{IndexedSearch.ServiceOverride=previous;File.WriteAllLines(Path.Combine(root,"indexed-requests.txt"),fake.Requests.Select(request=>request.ToJsonString()));}
         await VerifyMappedDrive21(root,fixture,folder,check);
+        await VerifyContentColumn110(root,check);
     }
 
     // IDX-21: a mapped network drive is answered from the store of its share. The fixture's drive letter stands in

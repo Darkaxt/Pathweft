@@ -352,10 +352,29 @@ mod cli {
     fn sizes(pipe: &str, folders: Vec<String>) -> Result<(), String> {
         let r = call(pipe, &Request::FolderSizes { paths: folders })?;
         for f in r.sizes.unwrap_or_default() {
-            match f.size {
-                Some(s) => println!("{}\t{s}", f.path),
-                None => println!("{}\t(not indexed)", f.path),
+            match (f.size, f.files, f.dirs) {
+                (Some(s), Some(files), Some(dirs)) => {
+                    let hidden = f.hidden_files.unwrap_or(0) + f.hidden_dirs.unwrap_or(0);
+                    let note = if hidden > 0 { format!(" ({} files, {} folders you cannot list)", f.hidden_files.unwrap_or(0), f.hidden_dirs.unwrap_or(0)) } else { String::new() };
+                    println!("{}\t{s}\t{files} files, {dirs} folders{note}", f.path)
+                }
+                (Some(s), _, _) => println!("{}\t{s}", f.path),
+                (None, _, _) => println!("{}\t(not indexed)", f.path),
             }
+        }
+        Ok(())
+    }
+
+    fn kinds(pipe: &str, files: Vec<String>) -> Result<(), String> {
+        let r = call(pipe, &Request::FileKinds { paths: files })?;
+        for k in r.kinds.unwrap_or_default() {
+            let what = match (&k.label, &k.mismatch) {
+                (Some(l), Some(m)) => format!("{l} (the extension says {m})"),
+                (Some(l), None) => l.clone(),
+                _ if k.pending => "(not read yet)".into(),
+                _ => "(unknown)".into(),
+            };
+            println!("{}\t{what}", k.path);
         }
         Ok(())
     }
@@ -506,7 +525,7 @@ mod cli {
         let mut a = Args { list: std::env::args().skip(1).collect() };
         let pipe = a.opt("--pipe").map(|p| if p.starts_with(r"\\") { p } else { format!(r"\\.\pipe\{p}") }).unwrap_or_else(|| PIPE_NAME.into());
         if a.list.is_empty() {
-            return Err("usage: pwindex [--pipe NAME] status|query|sizes|folder|rescan|content|bench|churn|compare|compare-sizes ...".into());
+            return Err("usage: pwindex [--pipe NAME] status|query|sizes|kinds|folder|rescan|content|bench|churn|compare|compare-sizes ...".into());
         }
         let cmd = a.list.remove(0);
         match cmd.as_str() {
@@ -516,6 +535,7 @@ mod cli {
             }
             "query" => query(&pipe, &mut a),
             "sizes" => sizes(&pipe, a.list.clone()),
+            "kinds" => kinds(&pipe, a.list.clone()),
             "folder" => {
                 let sub = if a.list.is_empty() { String::new() } else { a.list.remove(0) };
                 match sub.as_str() {

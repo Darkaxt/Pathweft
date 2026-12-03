@@ -13,6 +13,14 @@ namespace FileExplorer.Search;
 // pooled; one is used by one request at a time. A pipe that does not connect
 // within ConnectTimeout means "absent" (null result), remembered for AbsentFor;
 // searches then report it and folder sizes are measured (SEARCH-09).
+/// COLS-07: the files and folders inside a folder at any depth, and how many of them are inside folders the caller
+/// cannot list (they are counted, but the caller cannot see them).
+internal readonly record struct FolderCounts(int Files, int Dirs, int HiddenFiles, int HiddenDirs);
+
+/// COLS-07: a file's content kind (Kind is the `magic:` id, Label what Pathweft shows, Mismatch what the extension
+/// names when the content is something else). Pending: not read yet.
+internal sealed record FileKind(string Kind, string Label, string Mismatch, bool Pending);
+
 internal sealed class IndexServiceClient(string pipeName)
 {
     internal const string Engine = "Pathweft index", NotRunning = "The index service is not running.";
@@ -183,8 +191,9 @@ internal sealed class IndexServiceClient(string pipeName)
 
     // Exact indexed folders only; an absent size means unknown, never 0.
     /// COLS-06: `newest`, when given, receives each folder's newest change inside it (local time), where the service
-    /// knows one.
-    internal async Task<Dictionary<string, long>> FolderSizesAsync(IEnumerable<string> paths, CancellationToken token, Dictionary<string, DateTime> newest = null)
+    /// knows one. COLS-07: `counts`, when given, receives the files and folders inside each, at any depth, and how
+    /// many of those are inside folders the caller cannot list.
+    internal async Task<Dictionary<string, long>> FolderSizesAsync(IEnumerable<string> paths, CancellationToken token, Dictionary<string, DateTime> newest = null, Dictionary<string, FolderCounts> counts = null)
     {
         var result = new Dictionary<string, long>(StringComparer.OrdinalIgnoreCase);
         // IDX-21: a mapped network drive is asked for by its UNC path and answered under the path the caller gave.
@@ -206,7 +215,36 @@ internal sealed class IndexServiceClient(string pipeName)
                         result[key] = size.GetInt64();
                         if (newest != null && item.TryGetProperty("newest", out var changed) && changed.ValueKind == JsonValueKind.Number && changed.TryGetInt64(out long filetime) && filetime > 0)
                             newest[key] = DateTime.FromFileTimeUtc(filetime).ToLocalTime();
+                        if (counts != null && item.TryGetProperty("files", out _))
+                            counts[key] = new((int)Long(item, "files"), (int)Long(item, "dirs"), (int)Long(item, "hidden_files"), (int)Long(item, "hidden_dirs"));
                     }
+                return true;
+            });
+        }
+        return result;
+    }
+
+    /// COLS-07: what each file's first bytes say it is, for files whose folder the caller may list. A file the
+    /// service has not read yet comes back pending. Null when the service is absent.
+    internal async Task<Dictionary<string, FileKind>> FileKindsAsync(IEnumerable<string> paths, CancellationToken token)
+    {
+        var result = new Dictionary<string, FileKind>(StringComparer.OrdinalIgnoreCase);
+        var asked = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        var known = await StoresAsync(token).ConfigureAwait(false);
+        foreach (var path in paths)
+            asked.TryAdd(NetworkDrives.ToService(path, known), path);
+        foreach (var batch in asked.Keys.Chunk(512))
+        {
+            using var reply = await TryRequestAsync(new { op = "file_kinds", paths = batch }, token).ConfigureAwait(false);
+            if (reply == null) return null;
+            Parsed(() =>
+            {
+                foreach (var item in reply.RootElement.GetProperty("kinds").EnumerateArray())
+                {
+                    string path = item.GetProperty("path").GetString();
+                    string key = asked.TryGetValue(path, out var original) ? original : path;
+                    result[key] = new(Str(item, "kind"), Str(item, "label"), Str(item, "mismatch"), item.TryGetProperty("pending", out var pending) && pending.ValueKind == JsonValueKind.True);
+                }
                 return true;
             });
         }

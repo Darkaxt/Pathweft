@@ -2,6 +2,7 @@
 //! record parser and the pipe protocol (platform independent), plus the Windows
 //! pipe client and its C ABI. The service and the CLI live in `src/bin`.
 
+pub mod magic;
 pub mod mft;
 pub mod protocol;
 pub mod query;
