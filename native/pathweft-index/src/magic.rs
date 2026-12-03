@@ -92,7 +92,8 @@ pub fn matching(arg: &str) -> Option<Vec<u8>> {
 /// Every kind id and family, for messages.
 pub fn names() -> String {
     let mut v: Vec<&str> = KINDS[1..].iter().map(|k| k.0).collect();
-    v.extend(FAMILIES.iter().filter(|f| !v.contains(f)));
+    let more: Vec<&str> = FAMILIES.iter().copied().filter(|f| !v.contains(f)).collect();
+    v.extend(more);
     v.join(", ")
 }
 
