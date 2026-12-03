@@ -366,6 +366,7 @@
 
         <Border x:Name="StartMenuCard" Style="{StaticResource Card}">
           <StackPanel>
+            <TextBlock Text="Start menu" Style="{StaticResource H}"/>
             <TextBlock Style="{StaticResource Hint}" Text="Pathweft's own Start menu settings, used when Win, Ctrl+Esc and the Start button open Pathweft's Start menu (Windows integration). They were taken from StartAllBack's once; changes here apply to the menu at once and do not change StartAllBack."/>
             <Button x:Name="StartMenuCopy" Content="Copy from StartAllBack" Style="{StaticResource Ghost}" Click="StartMenuCopy_Click" HorizontalAlignment="Left" Padding="10,6" Margin="0,4,0,4"/>
             <TextBlock x:Name="StartMenuPageStatus" Style="{StaticResource Hint}"/>

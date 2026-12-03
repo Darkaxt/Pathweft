@@ -1,6 +1,9 @@
 # Every release's notes, newest first, shown by What's new (WhatsNewWindow.cs).
 # "## version | date | title", then the notes: "- " a point, a line in ** ** a heading, anything else a paragraph.
 
+## 1.1.141 | 2026-12-03 | Start menu settings page matches the others
+- **Start menu settings look like the rest of Settings**: the page has its title, its lists use the same rounded themed boxes as the other pages, and its buttons match theirs.
+
 ## 1.1.140 | 2026-12-03 | Pathweft's own Start menu settings
 - **Start menu settings in Pathweft**: Settings has a new Start menu page with everything StartAllBack's Start Menu tab offers for the menu: recent programs' icon size and count, large icons, All Programs as a flyout, submenus on hover, the Apps folder, sort order, highlighting new programs, glyph icons, your picture, each right-column item as hidden, a link or a menu, custom folders, the power button's action, search, recent items and jump-list length, and the visual style, opacity and blur. Changes apply to the menu at once.
 - The settings were taken from StartAllBack's the first time they were needed; from now on they are Pathweft's, and changing StartAllBack does not change Pathweft's menu. **Copy from StartAllBack** takes them again. Windows integration → Customize the Start menu now opens this page.

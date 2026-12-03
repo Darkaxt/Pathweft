@@ -53,7 +53,8 @@ public partial class SettingsWindow
         foreach (var folder in folders)
         {
             var row = new DockPanel { Margin = new Thickness(0, 0, 0, 4) };
-            var remove = new Button { Content = "Remove", Padding = new Thickness(8, 3, 8, 3), Margin = new Thickness(6, 0, 0, 0) };
+            // as Folder routes' remove button
+            var remove = new Button { Content = "\uE74D", FontFamily = new System.Windows.Media.FontFamily("Segoe Fluent Icons, Segoe MDL2 Assets"), Padding = new Thickness(7, 5, 7, 5), Margin = new Thickness(6, 0, 0, 0), ToolTip = "Remove folder" };
             remove.SetResourceReference(StyleProperty, "Ghost");
             System.Windows.Automation.AutomationProperties.SetName(remove, "Remove custom folder " + folder);
             string gone = folder;
@@ -63,8 +64,8 @@ public partial class SettingsWindow
             row.Children.Add(new TextBlock { Text = folder, VerticalAlignment = VerticalAlignment.Center, TextTrimming = TextTrimming.CharacterEllipsis, ToolTip = folder });
             StartMenuRows.Children.Add(row);
         }
-        var add = new Button { Content = "Add folder…", HorizontalAlignment = HorizontalAlignment.Left, Padding = new Thickness(10, 4, 10, 4) };
-        add.SetResourceReference(StyleProperty, "Ghost");
+        var add = new Button { Content = "Add folder…", HorizontalAlignment = HorizontalAlignment.Left };
+        add.SetResourceReference(StyleProperty, "Tab");
         add.Click += (_, _) =>
         {
             var pick = new Microsoft.Win32.OpenFolderDialog { Title = "Add a folder to the Start menu", Multiselect = true };
@@ -128,6 +129,7 @@ public partial class SettingsWindow
         row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(230) });
         row.Children.Add(new TextBlock { Text = label, VerticalAlignment = VerticalAlignment.Center, TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 0, 8, 0) });
         var combo = new ComboBox { DisplayMemberPath = "Text" };
+        combo.SetResourceReference(StyleProperty, "PreviewClipCombo");
         System.Windows.Automation.AutomationProperties.SetName(combo, label);
         foreach (var o in options) combo.Items.Add(new StartMenuChoice(o.Text, o.Value));
         combo.SelectedItem = combo.Items.Cast<StartMenuChoice>().FirstOrDefault(c => c.Value == value) ?? combo.Items[0];
@@ -152,6 +154,7 @@ public partial class SettingsWindow
         row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(230) });
         row.Children.Add(new TextBlock { Text = "Visual style", VerticalAlignment = VerticalAlignment.Center });
         var combo = new ComboBox();
+        combo.SetResourceReference(StyleProperty, "PreviewClipCombo");
         System.Windows.Automation.AutomationProperties.SetName(combo, "Visual style");
         foreach (var n in names) combo.Items.Add(new ComboBoxItem { Content = n.Length == 0 ? "Default" : Path.GetFileNameWithoutExtension(n), Tag = n });
         combo.SelectedItem = combo.Items.Cast<ComboBoxItem>().First(i => string.Equals((string)i.Tag, current, StringComparison.OrdinalIgnoreCase));
