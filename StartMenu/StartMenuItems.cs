@@ -5,9 +5,9 @@ using Microsoft.Win32;
 
 namespace FileExplorer.StartMenu;
 
-/// StartAllBack's Start-menu settings, read from HKCU\Software\StartIsBack (read only; licensing is never read), and
-/// the Windows 7 menu settings StartAllBack keeps in Explorer\Advanced (power button, search, recent items).
-/// A value that is absent keeps StartAllBack's default. S6c verifies each against StartAllBack side by side.
+/// The Start menu's settings: Pathweft's own (SAB-26, StartMenuSettings, taken once from StartAllBack's
+/// HKCU\Software\StartIsBack and Windows' Explorer\Advanced, read only), with Windows' dark mode, accent and the power
+/// button policy read live. A value that is absent keeps StartAllBack's default. S6c verifies each against StartAllBack.
 internal sealed record StartMenuOptions
 {
     internal int RecentPrograms { get; init; } = 10;
@@ -52,18 +52,19 @@ internal sealed record StartMenuOptions
     /// Windows' "Show accent color on Start and taskbar" (Personalize's ColorPrevalence, dark mode only) tints the menu's
     /// glass with Windows' own Start shade of the accent (Explorer\Accent's StartColorMenu, ABGR), as StartAllBack's.
     internal int? StartAccent { get; init; }
+    /// "Custom folders...": folders added to the right column after the known folders (full paths).
+    internal IReadOnlyList<string> CustomFolders { get; init; } = [];
 
     internal const string Key = @"Software\StartIsBack", AdvancedKey = @"Software\Microsoft\Windows\CurrentVersion\Explorer\Advanced",
         PersonalizeKey = @"Software\Microsoft\Windows\CurrentVersion\Themes\Personalize", AccentKey = @"Software\Microsoft\Windows\CurrentVersion\Explorer\Accent";
 
     internal static StartMenuOptions Read()
     {
-        using var key = Registry.CurrentUser.OpenSubKey(Key);
-        using var advanced = Registry.CurrentUser.OpenSubKey(AdvancedKey);
+        var values = StartMenuSettings.Values();
         using var personalize = Registry.CurrentUser.OpenSubKey(PersonalizeKey);
         using var accent = Registry.CurrentUser.OpenSubKey(AccentKey);
-        int Get(string name, int fallback) => key?.GetValue(name) is int v ? v : fallback;
-        int Advanced(string name, int fallback) => advanced?.GetValue(name) is int v ? v : fallback;
+        int Get(string name, int fallback) => StartMenuSettings.Int(values, name, fallback);
+        int Advanced(string name, int fallback) => Get(name, fallback);
         // Icon size's S, L, M are 0, 1, 2 (the Cfg combo's order)
         int programIcon = Get("Start_LargeMFUIcons", 1) switch { 0 => 16, 2 => 24, _ => 32 };
         var show = new Dictionary<string, int>();
@@ -89,7 +90,8 @@ internal sealed record StartMenuOptions
             TrackPrograms = Advanced("Start_TrackProgs", 1) != 0,
             TrackDocuments = Advanced("Start_TrackDocs", 1) != 0,
             JumpListItems = Math.Clamp(Advanced("Start_JumpListItems", 13), 0, 60),
-            AlterStyle = key?.GetValue("AlterStyle") as string ?? "",
+            AlterStyle = values.TryGetValue("AlterStyle", out var style) ? style : "",
+            CustomFolders = StartMenuSettings.Folders(values),
             Alpha = Math.Clamp(Get("StartMenuAlpha", 128), 0, 255),
             Blur = Get("StartMenuBlur", 1) != 0,
             Dark = personalize?.GetValue("SystemUsesLightTheme") is int light && light == 0,
@@ -194,11 +196,21 @@ internal static class StartMenuItems
 
     internal static bool IsPinned(Entry e) => e.Target != null && Pinned().Any(p => string.Equals(Path.GetFileName(p.Target), Path.GetFileName(e.Target), StringComparison.OrdinalIgnoreCase));
 
-    /// StartAllBack's "Custom folders...": the folders it adds to the right column, after the known folders, kept in
-    /// StartPage2's CustomFolders as item IDs, each after its 16-bit length.
-    internal static List<Entry> CustomFolders()
+    /// "Custom folders...": the folders the right column adds after the known folders (SAB-26: Pathweft's list).
+    internal static List<Entry> CustomFolders(StartMenuOptions o)
     {
         var list = new List<Entry>();
+        foreach (var path in o.CustomFolders)
+            if (Directory.Exists(path))
+                list.Add(new Entry(Path.GetFileName(Path.TrimEndingDirectorySeparator(path)) is { Length: > 0 } name ? name : path, EntryKind.Folder, path) { Glyph = "\uE90F" });
+        return list;
+    }
+
+    /// StartAllBack's custom folders, for SAB-26's initialization: kept in StartPage2's CustomFolders as item IDs, each
+    /// after its 16-bit length; folders only, as full paths.
+    internal static List<string> StartAllBackCustomFolders()
+    {
+        var list = new List<string>();
         if (Registry.GetValue(StartPage, "CustomFolders", null) is not byte[] data) return list;
         for (int at = 0; at + 2 <= data.Length;)
         {
@@ -207,8 +219,7 @@ internal static class StartMenuItems
             var ids = new byte[size + 2]; // and a terminator, in case the stored list has none
             Array.Copy(data, at + 2, ids, 0, size);
             at += 2 + size;
-            if (StartMenuShell.FolderOf(ids) is { } folder && Directory.Exists(folder.Path))
-                list.Add(new Entry(folder.Name, EntryKind.Folder, folder.Path) { Glyph = "\uE90F" });
+            if (StartMenuShell.FolderOf(ids) is { } folder && !string.IsNullOrEmpty(folder.Path)) list.Add(folder.Path);
         }
         return list;
     }
@@ -385,7 +396,7 @@ internal static class StartMenuItems
         Known("Start_ShowDownloads", "Downloads", StartMenuShell.KnownFolder(Downloads), "\uE896");
         Known("Start_ShowSkyDrive", "OneDrive", StartMenuShell.KnownFolder(OneDrive) is { } od && Directory.Exists(od) ? od : null, "\uE753");
         Known("StartMenuFavorites", "Favorites", Environment.GetFolderPath(Environment.SpecialFolder.Favorites), "\uE734");
-        list.AddRange(CustomFolders());
+        list.AddRange(CustomFolders(o));
         list.Add(Separator);
         if (Mode("Start_ShowRecentDocs") != 0)
             list.Add(new Entry("Recent Items", EntryKind.Folder, Environment.GetFolderPath(Environment.SpecialFolder.Recent)) { Children = Mode("Start_ShowRecentDocs") == 2 ? () => RecentItems(o) : null, Glyph = "\uE823" });

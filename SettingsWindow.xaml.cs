@@ -14,11 +14,12 @@ public partial class SettingsWindow : Window
         Width=Math.Min(SystemParameters.WorkArea.Width,740*Math.Max(1,Settings.TextScale));
         MinWidth=Math.Min(Width,620*Math.Max(1,Settings.TextScale));
         Height=Math.Min(SystemParameters.WorkArea.Height,640*Math.Max(1,Settings.TextScale));
-        foreach(var (title,card) in new[]{("Appearance",AppearanceCard),("Files",FilesCard),("Transfers",TransfersCard),("Windows integration",IntegrationCard),("Actions",ActionsCard),("Privacy",PrivacyCard),("Storage",StorageCard),("Defaults",DefaultsCard),("About",AboutCard)})
+        foreach(var (title,card) in new[]{("Appearance",AppearanceCard),("Files",FilesCard),("Transfers",TransfersCard),("Windows integration",IntegrationCard),("Start menu",StartMenuCard),("Actions",ActionsCard),("Privacy",PrivacyCard),("Storage",StorageCard),("Defaults",DefaultsCard),("About",AboutCard)})
             SettingsCategories.Items.Add(new System.Windows.Controls.ListBoxItem{Content=title,Tag=card});
         SettingsCategories.SelectionChanged+=(_,_)=>
         {
             var selected=(SettingsCategories.SelectedItem as System.Windows.Controls.ListBoxItem)?.Tag;
+            if(ReferenceEquals(selected,StartMenuCard))ShowStartMenuPage();
             foreach(System.Windows.UIElement card in SettingsCards.Children)card.Visibility=ReferenceEquals(card,selected)?Visibility.Visible:Visibility.Collapsed;
             CategoryScroll.ScrollToTop();
             if(IsLoaded&&selected is System.Windows.UIElement shown)Motion.Swap(shown);
@@ -726,16 +727,10 @@ public partial class SettingsWindow : Window
         finally{ShowValues();}
     }
 
-    // SAB-25 (owner 2026-12-02: "do we have any settings page to customize like it can be done in StartAllBack?"): the
-    // menu is customized where StartAllBack's is, in StartAllBack's own settings, which Pathweft's menu follows live.
+    // SAB-25 (owner 2026-12-02: "do we have any settings page to customize like it can be done in StartAllBack?"), revised
+    // by SAB-26: the menu is customized on Pathweft's own Start menu page.
     void StartMenuCustomize_Click(object s, RoutedEventArgs e)
-    {
-        var styles = StartMenu.StartMenuTheme.StylesFolder();
-        var config = styles == null ? null : System.IO.Path.Combine(System.IO.Path.GetDirectoryName(styles)!, "StartAllBackCfg.exe");
-        if (config == null || !System.IO.File.Exists(config)) { MessageBox.Show(this, "StartAllBack's settings were not found.", "Customize the Start menu"); return; }
-        try { System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(config) { UseShellExecute = true }); }
-        catch (System.ComponentModel.Win32Exception ex) { MessageBox.Show(this, ex.Message, "Customize the Start menu"); }
-    }
+        => SettingsCategories.SelectedItem = SettingsCategories.Items.Cast<System.Windows.Controls.ListBoxItem>().First(i => ReferenceEquals(i.Tag, StartMenuCard));
 
     async void StartMenu_Click(object s, RoutedEventArgs e)
     {

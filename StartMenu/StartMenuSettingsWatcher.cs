@@ -1,3 +1,4 @@
+using System.IO;
 using System.Runtime.InteropServices;
 using System.Threading;
 using Microsoft.Win32;
@@ -5,28 +6,38 @@ using Microsoft.Win32.SafeHandles;
 
 namespace FileExplorer.StartMenu;
 
-/// SAB-07 (S6c): a change to StartAllBack's Start-menu settings (HKCU\Software\StartIsBack) or to the Windows 7 menu
-/// settings in Explorer\Advanced (or the power button's policy, or Windows' dark mode for S6d's visual styles) reaches the menu at once, as it reaches StartAllBack's: both keys are watched
-/// (RegNotifyChangeKeyValue, values only, never their subkeys, so licensing is never touched) and each burst of
-/// changes is reported once, on the thread that made the watcher.
+/// SAB-07 (S6c), revised by SAB-26: a change to Pathweft's Start menu settings (startmenu.txt, StartMenuSettings), to
+/// the power button's policy or to Windows' dark mode and accent reaches the menu at once: the file is watched, and the
+/// keys (RegNotifyChangeKeyValue, values only, never their subkeys); each burst of changes is reported once, on the
+/// thread that made the watcher. StartAllBack's own settings no longer affect the menu.
 internal sealed class StartMenuSettingsWatcher : IDisposable
 {
     readonly ManualResetEvent stop = new(false);
     readonly Thread thread;
     readonly System.Windows.Threading.DispatcherTimer settle;
+    readonly FileSystemWatcher file;
 
     internal StartMenuSettingsWatcher(Action changed)
     {
         settle = new() { Interval = TimeSpan.FromMilliseconds(250) };
         settle.Tick += (_, _) => { settle.Stop(); changed(); };
         var dispatcher = System.Windows.Threading.Dispatcher.CurrentDispatcher;
-        thread = new Thread(() => Watch(() => dispatcher.BeginInvoke(() => { settle.Stop(); settle.Start(); }))) { IsBackground = true, Name = "Start menu settings" };
+        Action poke = () => dispatcher.BeginInvoke(() => { settle.Stop(); settle.Start(); });
+        thread = new Thread(() => Watch(poke)) { IsBackground = true, Name = "Start menu settings" };
         thread.Start();
+        try
+        {
+            Directory.CreateDirectory(Settings.Dir);
+            file = new FileSystemWatcher(Settings.Dir, StartMenuSettings.FileName) { NotifyFilter = NotifyFilters.LastWrite | NotifyFilters.FileName | NotifyFilters.Size };
+            file.Changed += (_, _) => poke(); file.Created += (_, _) => poke(); file.Renamed += (_, _) => poke(); file.Deleted += (_, _) => poke();
+            file.EnableRaisingEvents = true;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException) { file = null; }
     }
 
     void Watch(Action changed)
     {
-        string[] names = [StartMenuOptions.Key, StartMenuOptions.AdvancedKey, StartMenuOptions.PolicyKey, StartMenuOptions.PersonalizeKey, StartMenuOptions.AccentKey];
+        string[] names = [StartMenuOptions.PolicyKey, StartMenuOptions.PersonalizeKey, StartMenuOptions.AccentKey];
         var keys = new RegistryKey[names.Length];
         var events = new AutoResetEvent[names.Length];
         try
@@ -69,6 +80,7 @@ internal sealed class StartMenuSettingsWatcher : IDisposable
     public void Dispose()
     {
         settle.Stop();
+        file?.Dispose();
         stop.Set();
     }
 
