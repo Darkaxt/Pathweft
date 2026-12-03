@@ -444,7 +444,7 @@ mod tests {
         assert_eq!(mismatch("app.exe", kind("binary")), None, "unrecognised binary data is not judged");
         assert_eq!(mismatch("app.exe", kind("empty")), None);
         assert_eq!(mismatch("APP.EXE", kind("exe")), None);
-        assert_eq!(mismatch("archive.rar", kind("zip")), Some("archive"));
+        assert_eq!(mismatch("archive.rar", kind("zip")), Some("RAR archive"));
     }
 
     #[test]
