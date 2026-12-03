@@ -1,6 +1,9 @@
 # Every release's notes, newest first, shown by What's new (WhatsNewWindow.cs).
 # "## version | date | title", then the notes: "- " a point, a line in ** ** a heading, anything else a paragraph.
 
+## 1.1.144 | 2026-12-03 | Index service without the Visual C++ runtime
+- **Index service on any PC**: the index service no longer needs the Visual C++ runtime, so on a PC without it searches, the Start menu's file results and folder sizes work too.
+
 ## 1.1.143 | 2026-12-03 | Pathweft's own Start menu styles
 - **Windows 7 and Plain8 drawn by Pathweft**: the Start menu's Windows 7 and Plain8 styles are now Pathweft's own, made to match StartAllBack's, so they work even without StartAllBack's style files.
 - **Presets**: Settings → Start menu → Look has Remastered 7, Kinda 10 and Proper 11, which set the menu as StartAllBack's presets do.

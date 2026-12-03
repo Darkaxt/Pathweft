@@ -119,6 +119,19 @@ sealed partial class PackageProbe
         catch(TargetInvocationException error){System.Runtime.ExceptionServices.ExceptionDispatchInfo.Capture(error.InnerException).Throw();throw;}
     }
     static object Get(object target,string name)=>target.GetType().GetProperty(name,Flags).GetValue(target);
+    // DLL names a native PE file imports, read from its import directory.
+    static string[] NativeImports(string path)
+    {
+        var bytes=File.ReadAllBytes(path);
+        using var reader=new System.Reflection.PortableExecutable.PEReader(new MemoryStream(bytes));
+        var headers=reader.PEHeaders;var directory=headers.PEHeader.ImportTableDirectory;
+        int Offset(int rva){foreach(var section in headers.SectionHeaders)if(rva>=section.VirtualAddress&&rva<section.VirtualAddress+Math.Max(section.VirtualSize,section.SizeOfRawData))return rva-section.VirtualAddress+section.PointerToRawData;throw new InvalidDataException("RVA outside the sections");}
+        var names=new List<string>();
+        if(directory.Size==0)return names.ToArray();
+        for(var entry=Offset(directory.RelativeVirtualAddress);BitConverter.ToInt32(bytes,entry+12) is var name&&name!=0;entry+=20)
+        {var start=Offset(name);var end=Array.IndexOf(bytes,(byte)0,start);names.Add(Encoding.ASCII.GetString(bytes,start,end-start));}
+        return names.ToArray();
+    }
     static IEnumerable<T> Descendants<T>(DependencyObject parent) where T:DependencyObject
     {
         for(int index=0;index<System.Windows.Media.VisualTreeHelper.GetChildrenCount(parent);index++)
@@ -193,6 +206,8 @@ sealed partial class PackageProbe
                 // SEARCH-09: the package carries no Everything engine; searches go to the installed Pathweft index service (read-only).
                 var members=Directory.EnumerateFileSystemEntries(AppContext.BaseDirectory,"*",SearchOption.AllDirectories).Select(path=>Path.GetRelativePath(AppContext.BaseDirectory,path)).ToArray();
                 Check(!members.Any(path=>Path.GetFileName(path).StartsWith("Everything",StringComparison.OrdinalIgnoreCase)&&!path.Split(Path.DirectorySeparatorChar).Any(part=>part.StartsWith("EverythingToolbar",StringComparison.OrdinalIgnoreCase)))&&members.Contains(@"services\file_index\pathweft-indexd.exe",StringComparer.OrdinalIgnoreCase)&&!members.Any(path=>path.StartsWith(@"index\",StringComparison.OrdinalIgnoreCase)),"The package carries the Pathweft index service in services\\file_index and no Everything engine or SDK");
+                // DELIVERY-06 (issue #19): the index service and its CLI start on a PC without the Visual C++ runtime.
+                Check(new[]{@"services\file_index\pathweft-indexd.exe",@"services\file_index\pwindex.exe"}.All(path=>NativeImports(Path.Combine(AppContext.BaseDirectory,path)) is var imports&&imports.Contains("KERNEL32.dll",StringComparer.OrdinalIgnoreCase)&&!imports.Any(dll=>dll.StartsWith("VCRUNTIME",StringComparison.OrdinalIgnoreCase)||dll.StartsWith("MSVCP",StringComparison.OrdinalIgnoreCase))),"DELIVERY-06: the index service and pwindex link the C runtime and import no VCRUNTIME or MSVCP DLL");
                 Check(new[]{@"services\integration\PathweftShell-x64.dll",@"services\integration\PathweftShell-x86.dll",@"services\integration\pathweft-integration.exe",@"PathweftShell-x64.dll",@"PathweftShell-x86.dll"}.All(path=>members.Contains(path,StringComparer.OrdinalIgnoreCase)),"CORE-42: the package carries the integration module (handler and helper) in services\\integration and Pathweft's own handler copy");
                 // DELIVERY-05: framework-dependent; the shared .NET 10 Desktop Runtime is not carried, nor satellites or reference XML docs.
                 var runtimeConfig=File.ReadAllText(Path.Combine(AppContext.BaseDirectory,"Pathweft.runtimeconfig.json"));

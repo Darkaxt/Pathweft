@@ -1,0 +1,5 @@
+# DELIVERY-06 (issue #19): link the C runtime into the index service and its CLI, so a PC without the
+# Visual C++ 2015-2022 runtime installed can start them; setup puts no vcruntime140.dll in services\file_index.
+# Cargo reads this file when it runs from this folder: build the index from native/pathweft-index.
+[target.x86_64-pc-windows-msvc]
+rustflags = ["-C", "target-feature=+crt-static"]
