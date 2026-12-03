@@ -21,6 +21,8 @@ pub const OPEN_EXISTING: u32 = 3;
 pub const FILE_FLAG_BACKUP_SEMANTICS: u32 = 0x0200_0000;
 pub const FILE_FLAG_OPEN_REPARSE_POINT: u32 = 0x0020_0000;
 pub const FILE_FLAG_OPEN_NO_RECALL: u32 = 0x0010_0000;
+pub const FILE_READ_DATA: u32 = 1;
+pub const FILE_WRITE_ATTRIBUTES: u32 = 0x100;
 pub const FILE_FLAG_FIRST_PIPE_INSTANCE: u32 = 0x0008_0000;
 pub const SECURITY_SQOS_PRESENT: u32 = 0x0010_0000;
 pub const SECURITY_IMPERSONATION: u32 = 2 << 16;
@@ -276,6 +278,8 @@ extern "system" {
     pub fn ReadFile(h: HANDLE, buf: *mut u8, len: u32, read: *mut u32, ov: *mut OVERLAPPED) -> BOOL;
     pub fn WriteFile(h: HANDLE, buf: *const u8, len: u32, written: *mut u32, ov: *mut OVERLAPPED) -> BOOL;
     pub fn FlushFileBuffers(h: HANDLE) -> BOOL;
+    pub fn SetFileTime(h: HANDLE, created: *const FILETIME, accessed: *const FILETIME, written: *const FILETIME) -> BOOL;
+    pub fn GetSystemTimes(idle: *mut FILETIME, kernel: *mut FILETIME, user: *mut FILETIME) -> BOOL;
     pub fn DeviceIoControl(h: HANDLE, code: u32, input: *const c_void, input_len: u32, output: *mut c_void, output_len: u32, returned: *mut u32, ov: *mut OVERLAPPED) -> BOOL;
     pub fn GetLastError() -> u32;
     pub fn GetLogicalDrives() -> u32;

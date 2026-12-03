@@ -90,6 +90,7 @@ public partial class PaneView
     // Muted text like the other detail cells; a hash cell not computed by itself also offers Hash.
     DataTemplate CellFor(string key)
     {
+        if(key==ContentKey)return ContentCell();
         var text=new FrameworkElementFactory(typeof(TextBlock));
         text.SetBinding(TextBlock.TextProperty,new Binding("["+key+"]"));
         text.SetValue(OpacityProperty,0.55);
@@ -400,7 +401,7 @@ public partial class PaneView
     internal void StartHashes()
     {
         hashLookup?.Cancel();hashLookup=null;
-        StartCells();
+        StartCells();StartContent();
         var names=HashNames();
         if(names.Length==0||ArchiveRoot!=null&&!SpaceAnalyzing){HashQueue.Cancel(hashOwner);return;}
         var rows=ShownRows().Where(e=>!e.IsDir&&!e.IsUp&&names.Any(n=>!e.HasCell("#"+n))).ToList();
@@ -457,7 +458,7 @@ public partial class PaneView
     }
 
     /// Requests of this pane still queued or being read (verification).
-    internal int HashesPending=>HashQueue.Pending(hashOwner)+HashQueue.Pending(hashNowOwner)+(lookupWork.IsCompleted?0:1)+(cellWork.IsCompleted?0:1);
+    internal int HashesPending=>HashQueue.Pending(hashOwner)+HashQueue.Pending(hashNowOwner)+(lookupWork.IsCompleted?0:1)+(cellWork.IsCompleted?0:1)+(contentWork.IsCompleted?0:1);
 
     void StopHashes()
     {
@@ -465,6 +466,7 @@ public partial class PaneView
         HashQueue.Cancel(hashOwner);HashQueue.Cancel(hashNowOwner);
         hashLookup?.Cancel();hashLookup=null;
         cellFilling?.Cancel();cellFilling=null;
+        contentFilling?.Cancel();contentFilling=null;
     }
 
     /// COPY-01: the columns Copy details offers, as shown (the space analyzer's Space used first).

@@ -123,7 +123,7 @@ pub fn run(volume: &str, report_path: Option<PathBuf>) -> Result<bool, String> {
         && fs::rename(base.join("hidden-item.txt"), secret.join("hidden-item.txt")).is_ok();
 
     let pipe = format!(r"\\.\pipe\PathweftIndex-selftest-{}", std::process::id());
-    let opts = Options { pipe: pipe.clone(), config_path: base.join("no-config.json"), volumes: Some(vec![letter.clone()]), folders: false, persist_config: false, content_dir: None, protect_content: false, folder_cache: None };
+    let opts = Options { pipe: pipe.clone(), config_path: base.join("no-config.json"), volumes: Some(vec![letter.clone()]), folders: false, persist_config: false, content_dir: None, protect_content: false, folder_cache: None, kinds_cache: None, kinds_worker: false };
     let svc = service::run(opts)?;
     let mut t = T { pipe, checks: Vec::new() };
 
@@ -189,6 +189,19 @@ pub fn run(volume: &str, report_path: Option<PathBuf>) -> Result<bool, String> {
     });
     t.record("folder-sizes", s, r);
 
+    // 3b. COLS-07: file and folder counts, and what the caller cannot list
+    let s = Instant::now();
+    let r = t.until(Duration::from_secs(2), |t| {
+        let r = t.req(&Request::FolderSizes { paths: vec![b(""), b("b")] })?;
+        let got: Vec<(Option<u32>, Option<u32>, Option<u32>, Option<u32>)> =
+            r.sizes.unwrap_or_default().iter().map(|f| (f.files, f.dirs, f.hidden_files, f.hidden_dirs)).collect();
+        // pwtest: a, b, b\deep-moved, deeper, secret; renamed-alpha, created, resize-me, beta, gamma (+ hidden-item)
+        let secret = secret_file as u32;
+        let want = vec![(Some(5 + secret), Some(4 + secret_ok as u32), Some(secret), Some(0)), (Some(4), Some(2), Some(0), Some(0))];
+        expect(got == want, format!("counts {got:?}"), format!("got {got:?}, want {want:?}"))
+    });
+    t.record("folder-counts", s, r);
+
     // 4. visibility: entries of a folder the caller cannot list are flagged, and dropped with visible_only
     let s = Instant::now();
     let r = if !secret_file {
@@ -208,6 +221,24 @@ pub fn run(volume: &str, report_path: Option<PathBuf>) -> Result<bool, String> {
         })()
     };
     t.record("visibility", s, r);
+
+    // 4b. COLS-07: content kinds from the first bytes, read on request
+    let s = Instant::now();
+    let r = match fs::write(base.join(r"b\page.exe"), b"<!DOCTYPE html>\n<html><body>not a program</body></html>\n") {
+        Err(e) => Err(format!("could not write the test file: {e}")),
+        Ok(()) => t.until(Duration::from_secs(2), |t| {
+            let r = t.req(&Request::FileKinds { paths: vec![b(r"b\page.exe"), b(r"b\created.txt"), b(r"b\missing.txt"), b(r"secret\hidden-item.txt")] })?;
+            let got: Vec<(Option<String>, Option<String>, bool)> = r.kinds.unwrap_or_default().into_iter().map(|k| (k.kind, k.mismatch, k.pending)).collect();
+            let want = vec![
+                (Some("html".to_string()), Some("Windows program".to_string()), false),
+                (Some("text".to_string()), None, false),
+                (None, None, false),
+                (None, None, false),
+            ];
+            expect(got == want, "HTML in an .exe flagged, text read, missing and unlistable files without a kind".into(), format!("got {got:?}, want {want:?}"))
+        }),
+    };
+    t.record("content-kinds", s, r);
 
     // 5. bulk churn with concurrent queries
     let s = Instant::now();

@@ -126,6 +126,12 @@ pub struct Options {
     /// Where folder roots' saved indexes live (IDX-20); `None` keeps them in
     /// memory only. Protected like the content folder when `protect_content`.
     pub folder_cache: Option<PathBuf>,
+    /// Where NTFS volumes' content kinds are saved (COLS-07); `None` keeps
+    /// them in memory only. Protected like the content folder.
+    pub kinds_cache: Option<PathBuf>,
+    /// Read content kinds in the background (the service; off for tests and
+    /// console instances unless asked).
+    pub kinds_worker: bool,
 }
 
 pub struct Service {

@@ -10,6 +10,8 @@
 //! is the recursive sum of the file sizes below it, maintained incrementally.
 //! COLS-06: so is a folder's newest change, the latest modified time of the
 //! folder itself and of everything below it, kept for folders only.
+//! COLS-07: and so are a folder's file and folder counts at any depth; a
+//! file's content kind (`magic`), once read, is kept until it changes.
 
 use std::collections::HashMap;
 
@@ -21,6 +23,15 @@ const MAX_DEPTH: usize = 1024;
 const SAVED_MAGIC: &[u8] = b"PWFSTORE1\n";
 /// FILETIME of 2000-01-01 UTC: newest changes are kept as seconds after it.
 const EPOCH_2000: u64 = 125_911_584_000_000_000;
+
+/// COLS-07: what a saved content kind is checked against (size and date).
+pub fn kind_check(size: u64, mtime: u64) -> u32 {
+    let mut h: u64 = 0xcbf2_9ce4_8422_2325;
+    for b in size.to_le_bytes().into_iter().chain(mtime.to_le_bytes()) {
+        h = (h ^ b as u64).wrapping_mul(0x0000_0100_0000_01b3);
+    }
+    (h ^ (h >> 32)) as u32
+}
 
 /// A FILETIME as seconds after 2000 (0: unknown or earlier).
 fn seconds(filetime: u64) -> u32 {
@@ -101,6 +112,13 @@ pub struct Store {
     /// COLS-06: internal index of a folder -> its newest change (seconds
     /// after 2000), kept beside the records for folders only.
     newest: HashMap<u32, u32>,
+    /// COLS-07: internal index of a folder -> (files, folders) below it at
+    /// any depth, kept like `size` (a dead folder keeps what its live
+    /// children still contribute).
+    counts: HashMap<u32, (u32, u32)>,
+    /// COLS-07: content kind of each file (`magic::Kind` as u8, 0 not read),
+    /// parallel to `recs`; cleared when the file's size or date changes.
+    kinds: Vec<u8>,
     future: u32,
 }
 
@@ -119,6 +137,8 @@ impl Store {
             dirs: 0,
             dir_gen: 1,
             newest: HashMap::new(),
+            counts: HashMap::new(),
+            kinds: Vec::with_capacity(capacity.max(1)),
             future: future_limit(),
         };
         let root = store.slot(root_key);
@@ -142,6 +162,8 @@ impl Store {
         let i = self.recs.len() as u32;
         room(&mut self.recs, 1);
         self.recs.push(EMPTY);
+        room(&mut self.kinds, 1);
+        self.kinds.push(0);
         self.keys[k] = i;
         i
     }
@@ -309,19 +331,90 @@ impl Store {
         }
     }
 
-    fn add_up(&mut self, start: u32, delta: i64) {
-        if delta == 0 {
+    /// COLS-07: (files, folders) below folder `r` at any depth.
+    pub fn counts(&self, r: u32) -> (u32, u32) {
+        self.counts.get(&r).copied().unwrap_or((0, 0))
+    }
+
+    /// What record `r` adds to its ancestors' counts: (files, folders).
+    fn contribution(&self, r: u32, rec: &Rec) -> (i64, i64) {
+        if rec.is_dir() {
+            let (f, d) = self.counts(r);
+            (f as i64, d as i64 + 1)
+        } else {
+            (1, 0)
+        }
+    }
+
+    /// Adds `bytes`, `files` and `dirs` to folder `start` and its ancestors.
+    fn add_up(&mut self, start: u32, bytes: i64, files: i64, dirs: i64) {
+        if bytes == 0 && files == 0 && dirs == 0 {
             return;
         }
         let mut p = start;
         for _ in 0..MAX_DEPTH {
             let Some(rec) = self.recs.get_mut(p as usize) else { return };
-            rec.size = (rec.size as i64).wrapping_add(delta) as u64;
-            if p == self.root || !rec.live() || rec.parent == p {
+            rec.size = (rec.size as i64).wrapping_add(bytes) as u64;
+            let (live, parent) = (rec.live(), rec.parent);
+            if files != 0 || dirs != 0 {
+                let c = self.counts.entry(p).or_insert((0, 0));
+                c.0 = (c.0 as i64 + files).clamp(0, u32::MAX as i64) as u32;
+                c.1 = (c.1 as i64 + dirs).clamp(0, u32::MAX as i64) as u32;
+            }
+            if p == self.root || !live || parent == p {
                 return;
             }
-            p = rec.parent;
+            p = parent;
         }
+    }
+
+    /// COLS-07: the content kind read for file `r` (0 not read).
+    pub fn kind(&self, r: u32) -> u8 {
+        self.kinds.get(r as usize).copied().unwrap_or(0)
+    }
+
+    /// COLS-07: records the content kind read for live file `r`, if it is
+    /// still the file that was read (same size and modified time).
+    pub fn set_kind(&mut self, r: u32, size: u64, mtime: u64, kind: u8) -> bool {
+        match self.recs.get(r as usize) {
+            Some(rec) if rec.live() && !rec.is_dir() && rec.size == size && rec.mtime == mtime => {
+                self.kinds[r as usize] = kind;
+                true
+            }
+            _ => false,
+        }
+    }
+
+    /// COLS-07: (external key, check of size and date, kind) of every file
+    /// whose kind is known, for keeping them across restarts.
+    pub fn known_kinds(&self) -> Vec<(u32, u32, u8)> {
+        let mut out = Vec::new();
+        for (k, &i) in self.keys.iter().enumerate() {
+            if i == NONE {
+                continue;
+            }
+            let kind = self.kinds[i as usize];
+            let rec = &self.recs[i as usize];
+            if kind != 0 && rec.live() && !rec.is_dir() {
+                out.push((k as u32, kind_check(rec.size, rec.mtime), kind));
+            }
+        }
+        out
+    }
+
+    /// COLS-07: takes back kinds from `known_kinds` for the files that are
+    /// unchanged. Returns how many were taken.
+    pub fn restore_kinds(&mut self, known: &[(u32, u32, u8)]) -> usize {
+        let mut n = 0;
+        for &(key, check, kind) in known {
+            let Some(r) = self.index_of(key) else { continue };
+            let rec = self.recs[r as usize];
+            if rec.live() && !rec.is_dir() && kind_check(rec.size, rec.mtime) == check {
+                self.kinds[r as usize] = kind;
+                n += 1;
+            }
+        }
+        n
     }
 
     /// Sets (`Some`) or removes (`None`) the record with external key `key`
@@ -383,7 +476,8 @@ impl Store {
         let old = self.recs[r as usize];
         let was_live = old.live();
         if was_live {
-            self.add_up(old.parent, -(old.size as i64));
+            let (f, d) = self.contribution(r, &old);
+            self.add_up(old.parent, -(old.size as i64), -f, -d);
         }
         match new {
             None => {
@@ -398,6 +492,7 @@ impl Store {
                     if !old.is_dir() {
                         rec.size = 0;
                     }
+                    self.kinds[r as usize] = 0;
                     self.live -= 1;
                     if old.is_dir() {
                         // a reused record number starts afresh
@@ -434,6 +529,14 @@ impl Store {
                 if !was_live {
                     self.live += 1;
                 }
+                // COLS-07: a folder keeps its counts as it keeps its size; a
+                // record that was a live file, or becomes one, has none.
+                if (is_dir && was_live && !old.is_dir()) || !is_dir {
+                    self.counts.remove(&r);
+                }
+                if is_dir || !was_live || old.is_dir() || old.size != e.size || old.mtime != e.mtime {
+                    self.kinds[r as usize] = 0;
+                }
                 match (was_live && old.is_dir(), is_dir) {
                     (false, true) => self.dirs += 1,
                     (true, false) => self.dirs -= 1,
@@ -441,7 +544,8 @@ impl Store {
                 }
                 self.recs[r as usize] =
                     Rec { size, mtime: e.mtime, ctime: e.ctime, parent, name, attrs: e.attrs, sec: e.sec };
-                self.add_up(parent, size as i64);
+                let (f, d) = self.contribution(r, &self.recs[r as usize]);
+                self.add_up(parent, size as i64, f, d);
                 // COLS-06: a folder's own date counts, and what it already holds
                 // (children seen first, or a moved folder) reaches its new parents
                 let mut t = seconds(e.mtime);
@@ -566,7 +670,10 @@ impl Store {
     /// (records, names, key map) bytes.
     pub fn memory_parts(&self) -> (u64, u64, u64) {
         (
-            (self.recs.capacity() * std::mem::size_of::<Rec>() + self.newest.capacity() * 9) as u64,
+            (self.recs.capacity() * std::mem::size_of::<Rec>()
+                + self.newest.capacity() * 9
+                + self.counts.capacity() * 13
+                + self.kinds.capacity()) as u64,
             self.arena.capacity() as u64,
             (self.keys.capacity() * 4) as u64,
         )
@@ -657,6 +764,8 @@ impl Store {
     pub fn shrink(&mut self) {
         self.shared = None;
         self.recs.shrink_to_fit();
+        self.kinds.shrink_to_fit();
+        self.counts.shrink_to_fit();
         self.keys.shrink_to_fit();
         self.arena.shrink_to_fit();
     }
@@ -922,5 +1031,84 @@ mod tests {
         assert!(Store::import("x", &bad).is_err());
         assert!(Store::import("x", &image[..image.len() - 1]).is_err());
         assert!(Store::import("x", b"something else entirely").is_err());
+    }
+
+    fn counts_of(s: &Store, key: u32) -> (u32, u32) {
+        s.counts(ix(s, key))
+    }
+
+    #[test]
+    fn counts_reach_every_ancestor_in_any_order() {
+        // COLS-07: sample() sets children before their parents
+        let s = sample();
+        assert_eq!(counts_of(&s, 21), (1, 0));
+        assert_eq!(counts_of(&s, 20), (2, 1));
+        assert_eq!(s.counts(s.root), (3, 2));
+    }
+
+    #[test]
+    fn counts_follow_removal_move_and_kind_change() {
+        let mut s = sample();
+        // an empty folder tree: folders, no files
+        s.set(40, Some(&entry(5, "empty", 0, true)));
+        s.set(41, Some(&entry(40, "deeper", 0, true)));
+        s.set(42, Some(&entry(41, "deepest", 0, true)));
+        assert_eq!(counts_of(&s, 40), (0, 2));
+        assert_eq!(s.counts(s.root), (3, 5));
+        // a file moved into it, then removed
+        s.set(32, Some(&entry(42, "top.txt", 7, false)));
+        assert_eq!((counts_of(&s, 40), counts_of(&s, 41)), ((1, 2), (1, 1)));
+        assert_eq!(s.counts(s.root), (3, 5));
+        s.set(32, None);
+        assert_eq!(counts_of(&s, 40), (0, 2));
+        assert_eq!(s.counts(s.root), (2, 5));
+        // a folder moved with what it holds
+        s.set(21, Some(&entry(41, "sub", 0, true)));
+        assert_eq!(counts_of(&s, 20), (1, 0));
+        assert_eq!(counts_of(&s, 40), (1, 3));
+        assert_eq!(s.counts(s.root), (2, 5));
+        // a removed folder takes its tree with it; its record number reused as a file
+        s.apply_batch(&[(40, Some(entry(5, "now-a-file", 3, false)))]);
+        assert_eq!(counts_of(&s, 40), (0, 0));
+        assert_eq!(s.counts(s.root), (2, 1), "only dir is left; the file counts once");
+    }
+
+    #[test]
+    fn counts_survive_export_and_import() {
+        let mut s = Store::new(0, r"\\srv\share", 16);
+        s.set(3, Some(&entry(2, "b.txt", 100, false)));
+        s.set(2, Some(&entry(1, "sub", 0, true)));
+        s.set(1, Some(&entry(0, "dir", 0, true)));
+        s.set(4, Some(&entry(1, "empty", 0, true)));
+        let t = Store::import(r"\\srv\share", &s.export()).expect("loads");
+        for key in [1u32, 2, 4] {
+            assert_eq!(counts_of(&s, key), counts_of(&t, key), "key {key}");
+        }
+        assert_eq!(t.counts(t.root), (1, 3));
+    }
+
+    #[test]
+    fn kinds_are_kept_until_the_file_changes() {
+        let mut s = sample();
+        let r = ix(&s, 30);
+        assert_eq!(s.kind(r), 0);
+        assert!(!s.set_kind(r, 99, 1, 7), "a different size is another file");
+        assert!(s.set_kind(r, 100, 1, 7));
+        assert_eq!(s.kind(r), 7);
+        // a rename keeps it, a new size clears it
+        s.set(30, Some(&entry(20, "renamed.txt", 100, false)));
+        assert_eq!(s.kind(r), 7);
+        let known = s.known_kinds();
+        assert_eq!(known.len(), 1);
+        s.set(30, Some(&entry(20, "renamed.txt", 101, false)));
+        assert_eq!(s.kind(r), 0);
+        // restored only where size and date still match
+        assert_eq!(s.restore_kinds(&known), 0);
+        s.set(30, Some(&entry(20, "renamed.txt", 100, false)));
+        assert_eq!(s.restore_kinds(&known), 1);
+        assert_eq!(s.kind(r), 7);
+        s.set(30, None);
+        assert_eq!(s.kind(r), 0);
+        assert!(s.known_kinds().is_empty());
     }
 }

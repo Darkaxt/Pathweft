@@ -59,11 +59,15 @@ internal static class IndexedSearch
 
     // Exact folders; a missing key means unknown, and the caller measures it.
     // An absent service answers nothing, so every folder is measured.
-    internal static async Task<Dictionary<string, long>> FolderSizesAsync(IEnumerable<string> paths, CancellationToken token, Dictionary<string, DateTime> newest = null)
+    internal static async Task<Dictionary<string, long>> FolderSizesAsync(IEnumerable<string> paths, CancellationToken token, Dictionary<string, DateTime> newest = null, Dictionary<string, FolderCounts> counts = null)
     {
-        if (await Service.FolderSizesAsync(paths, token, newest).ConfigureAwait(false) is { } sizes) return sizes;
+        if (await Service.FolderSizesAsync(paths, token, newest, counts).ConfigureAwait(false) is { } sizes) return sizes;
         return new(StringComparer.OrdinalIgnoreCase);
     }
+
+    // COLS-07: content kinds; an absent service answers nothing.
+    internal static async Task<Dictionary<string, FileKind>> FileKindsAsync(IEnumerable<string> paths, CancellationToken token)
+        => await Service.FileKindsAsync(paths, token).ConfigureAwait(false) ?? new(StringComparer.OrdinalIgnoreCase);
 
     // CORE-32 (owner, 2026-11-24: "with the current index implementation there is no way this behavior makes sense"):
     // Analyze space reads its totals from the index wherever the index covers the folder. While the service is still

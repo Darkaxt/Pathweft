@@ -2,18 +2,22 @@
 
 use crate::config::FolderRoot;
 use crate::content::{self, ContentStore};
+use crate::kinds;
 use crate::log::{info, warning};
 use crate::scan;
 use crate::security::{self, CallerAccess, ClientToken, LocalSd};
 use crate::state::{Kind, Service, Slot};
 use pathweft_index::ffi::*;
 use pathweft_index::protocol::*;
-use pathweft_index::query::{self, Outcome};
+use pathweft_index::magic;
+use pathweft_index::query::{self, Outcome, Unknown};
 use std::sync::atomic::Ordering;
 use std::sync::Arc;
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 const MAX_CONNECTIONS: usize = 16;
+/// COLS-07: how long `file_kinds` may spend reading files the index has no kind for.
+const KIND_READ_BUDGET: Duration = Duration::from_millis(200);
 const ACCESS_ROUNDS: usize = 4;
 
 fn create_instance(name: &[u16], sd: &LocalSd, first: bool) -> Result<Handle, String> {
@@ -121,6 +125,76 @@ fn with_access<T>(
     Err("access evaluation did not converge".into())
 }
 
+/// COLS-07: the content kind of each file whose folder the caller may list.
+/// Kinds the index does not have yet are read now, as the caller, within
+/// `KIND_READ_BUDGET`; the rest are pending.
+fn file_kinds(svc: &Arc<Service>, client: &ClientToken, paths: Vec<String>) -> Response {
+    let (slots, refs) = svc.snapshot();
+    let access = CallerAccess::new(svc, client);
+    let found = query::resolve_paths(&refs, &paths, false);
+    let store_of = |slot: usize| refs.iter().find(|s| s.slot == slot).map(|s| s.store.clone());
+    // whether the caller may list each file's folder
+    let listable = with_access(&access, || {
+        let mut unknown = Vec::new();
+        let mut out = Vec::with_capacity(found.len());
+        for f in &found {
+            let Some((slot, r)) = *f else {
+                out.push(false);
+                continue;
+            };
+            let Some(store) = store_of(slot) else {
+                out.push(false);
+                continue;
+            };
+            let st = store.read().unwrap();
+            let Some(rec) = st.get(r) else {
+                out.push(false);
+                continue;
+            };
+            let psec = st.recs.get(rec.parent as usize).map(|p| p.sec).unwrap_or(0);
+            match access.listable(slot, psec) {
+                Some(v) => out.push(v && !rec.is_dir()),
+                None => {
+                    unknown.push(Unknown { slot, sec: psec, dir: rec.parent });
+                    out.push(false);
+                }
+            }
+        }
+        Ok(if unknown.is_empty() { Outcome::Done(out) } else { Outcome::NeedAccess(unknown) })
+    });
+    let listable = match listable {
+        Ok(v) => v,
+        Err(e) => return Response::failure(e),
+    };
+    let deadline = Instant::now() + KIND_READ_BUDGET;
+    let mut kinds = Vec::with_capacity(paths.len());
+    for ((path, f), may) in paths.into_iter().zip(found).zip(listable) {
+        let mut k = FileKind { path, ..Default::default() };
+        if let (Some((slot, r)), true) = (f, may) {
+            if let Some(store) = store_of(slot) {
+                let mut kind = store.read().unwrap().kind(r);
+                if kind == 0 {
+                    if Instant::now() >= deadline {
+                        k.pending = true;
+                    } else {
+                        kind = kinds::read_now(&client.token, &store, r, deadline).unwrap_or(0);
+                    }
+                }
+                if kind != 0 {
+                    let st = store.read().unwrap();
+                    k.kind = Some(magic::id(kind).to_string());
+                    k.label = Some(magic::label(kind).to_string());
+                    k.mismatch = magic::mismatch(st.name(r), kind).map(str::to_string);
+                }
+            }
+        }
+        kinds.push(k);
+    }
+    let mut r = Response { ok: true, kinds: Some(kinds), ..Default::default() };
+    mark_updating(&slots, &mut r);
+    r
+}
+
 pub fn handle(svc: &Arc<Service>, client: &ClientToken, req: Request) -> Response {
     match req {
         Request::Query(q) => {
@@ -138,16 +212,29 @@ pub fn handle(svc: &Arc<Service>, client: &ClientToken, req: Request) -> Respons
         }
         Request::FolderSizes { paths } => {
             let (slots, refs) = svc.snapshot();
-            let sizes = query::folder_sizes(&refs, &paths);
+            let access = CallerAccess::new(svc, client);
+            let found = match with_access(&access, || Ok(query::folder_sizes(&refs, &paths, &access))) {
+                Ok(f) => f,
+                Err(e) => return Response::failure(e),
+            };
             let sizes = paths
                 .into_iter()
-                .zip(sizes)
-                .map(|(path, found)| FolderSize { path, size: found.map(|f| f.0), newest: found.map(|f| f.1).filter(|&t| t > 0) })
+                .zip(found)
+                .map(|(path, f)| FolderSize {
+                    path,
+                    size: f.map(|f| f.size),
+                    newest: f.map(|f| f.newest).filter(|&t| t > 0),
+                    files: f.map(|f| f.files),
+                    dirs: f.map(|f| f.dirs),
+                    hidden_files: f.map(|f| f.hidden_files),
+                    hidden_dirs: f.map(|f| f.hidden_dirs),
+                })
                 .collect();
             let mut r = Response { ok: true, sizes: Some(sizes), ..Default::default() };
             mark_updating(&slots, &mut r);
             r
         }
+        Request::FileKinds { paths } => file_kinds(svc, client, paths),
         Request::Status => {
             let slots = svc.all();
             let mut r = Response { ok: true, status: Some(status(svc, client, &slots)), ..Default::default() };

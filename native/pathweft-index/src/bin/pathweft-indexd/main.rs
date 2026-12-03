@@ -25,6 +25,8 @@ mod content;
 #[cfg(windows)]
 mod install;
 #[cfg(windows)]
+mod kinds;
+#[cfg(windows)]
 mod ntfs;
 #[cfg(windows)]
 mod pipe;
@@ -77,6 +79,8 @@ fn console(args: &[String]) -> Result<(), String> {
     opts.protect_content = false;
     // Saved folder indexes (IDX-20) likewise only when asked.
     opts.folder_cache = value(args, "--folder-cache").map(PathBuf::from);
+    opts.kinds_cache = value(args, "--kinds-cache").map(PathBuf::from);
+    opts.kinds_worker = args.iter().any(|a| a == "--kinds");
     let exit_after = value(args, "--exit-after").and_then(|s| s.parse::<u64>().ok());
     let svc = service::run(opts)?;
     match exit_after {

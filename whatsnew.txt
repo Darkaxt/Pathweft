@@ -1,6 +1,11 @@
 # Every release's notes, newest first, shown by What's new (WhatsNewWindow.cs).
 # "## version | date | title", then the notes: "- " a point, a line in ** ** a heading, anything else a paragraph.
 
+## 1.1.142 | 2026-12-03 | Content column
+- **Content column**: right-click a column header and choose Content. Folders show how many folders and files they hold at any depth, and a folder tree with no file in it is marked, so nested empty folders stand out.
+- **Admin-protected files are counted**: when part of a folder is inside folders only an administrator can open, a shield shows and the tooltip says how many folders and files that is, so the branch is not shown as empty.
+- **What a file really is**: files show what their first bytes say they are, read by the Pathweft index in the background. A file whose extension says something else, such as an .exe that holds a web page, is marked.
+
 ## 1.1.141 | 2026-12-03 | Start menu settings page matches the others
 - **Start menu settings look like the rest of Settings**: the page has its title, its lists use the same rounded themed boxes as the other pages, and its buttons match theirs.
 

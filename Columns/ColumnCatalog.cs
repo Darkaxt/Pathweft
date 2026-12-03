@@ -18,7 +18,7 @@ internal static class ColumnCatalog
         Drives => new[] { "Capacity", "Free space", "Filesystem", "Connection", "Location" },
         Space => new[] { "Modified", "Created", "Type", "Version", "Files", "Folders" },
         Archive => new[] { "Modified", "Type", "Size", "Attributes" },
-        _ => new[] { "Modified", "Type", "Size", "Created", "Accessed", "Attributes", "Version", "Owner", "Tags", "Rating", "Comment", "Link target" },
+        _ => new[] { "Modified", "Type", "Size", "Content", "Created", "Accessed", "Attributes", "Version", "Owner", "Tags", "Rating", "Comment", "Link target" },
     };
 
     internal static bool IsHash(string key) => key.StartsWith('#');
@@ -37,7 +37,7 @@ internal static class ColumnCatalog
     internal static double DefaultWidth(string key) => key switch
     {
         "Modified" or "Created" or "Accessed" => 150, "Type" => 50, "Size" => 80, "Version" => 90, "Attributes" => 80, "Owner" => 160,
-        "Files" or "Folders" => 70,
+        "Files" or "Folders" => 70, "Content" => 130,
         "Tags" => 140, "Rating" => 80, "Comment" => 220, "Link target" => 260,
         "#CRC-32" => 80, "#CRC-64" or "#XXH64" or "#XXH3-64" => 140, "#MD5" => 250, "#SHA-1" => 300,
         _ when IsHash(key) => 420,
@@ -135,6 +135,10 @@ internal static class ColumnCatalog
             case "Files": return ((x as SpaceEntry)?.Files ?? -1).CompareTo((y as SpaceEntry)?.Files ?? -1);
             case "Folders": return ((x as SpaceEntry)?.Folders ?? -1).CompareTo((y as SpaceEntry)?.Folders ?? -1);
             case "Rating": return (FileNotes.Find(x.Path)?.Rating ?? 0).CompareTo(FileNotes.Find(y.Path)?.Rating ?? 0);
+            case "Content": // COLS-07: folders by files, then folders inside; files by what they are
+                if (x.IsDir != y.IsDir) return x.IsDir ? -1 : 1;
+                if (x.SortValue(key) is long m && y.SortValue(key) is long n) return m.CompareTo(n);
+                return ExplorerOrder.Instance.Compare(Value(x, key), Value(y, key));
         }
         if (IsProperty(key) && x.SortValue(key) is { } a && y.SortValue(key) is { } b && a.GetType() == b.GetType()) return a.CompareTo(b);
         if (IsProperty(key) && (x.SortValue(key) == null) != (y.SortValue(key) == null)) return x.SortValue(key) == null ? -1 : 1;
@@ -158,6 +162,7 @@ internal static class ColumnCatalog
         "Free space" => e.HasDriveCapacity ? e.DriveFree.ToString() : "",
         "Rating" => FileNotes.Find(e.Path)?.Rating is > 0 and var r ? r.ToString() : "",
         "Filesystem" => e.DriveFormat, "Connection" => e.DriveConnection, "Location" => e.DriveLocation,
+        "Content" => e.Cell(PaneView.ContentCopyKey) ?? "",
         _ when IsHash(key) => HashValue(e, key) is { } hash ? Case(hash) : "",
         _ => Text(e, key),
     };
