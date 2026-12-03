@@ -19,7 +19,7 @@ internal sealed class StartMenuSkin
     internal StartMenuOptions Options { get; }
     internal bool Dark { get; }
     internal int Alpha { get; }
-    internal bool Blur { get; }
+    internal int Blur { get; }
     readonly string[] classes;
 
     StartMenuSkin(StartMenuOptions options, StartMenuTheme theme)
@@ -68,10 +68,22 @@ internal sealed class StartMenuSkin
     internal double PictureCentre => 343;
 
     // ---- colours ----
-    /// The glass's tint at full strength: Windows' Start shade of the accent when it is shown on Start, else neutral.
-    internal Color Tint => Dark && Options.StartAccent is int a ? Color.FromRgb((byte)a, (byte)(a >> 8), (byte)(a >> 16))
-        : Dark ? DarkTint : Color.FromRgb(0xF3, 0xF3, 0xF3);
-    internal static readonly Color DarkTint = Color.FromRgb(0x25, 0x25, 0x25);
+    /// The glass's tint at full strength, as StartAllBack makes it (its glass routine, read in S112): Windows' Start
+    /// shade of the accent when it is shown on Start, else #F3F3F3 light and #202020 dark; under a visual style that
+    /// colour moves 25/255 of the way to #B0B0B0 (light, 236) or to white (dark, 53).
+    internal Color Tint
+    {
+        get
+        {
+            var c = Dark && Options.StartAccent is int a ? Color.FromRgb((byte)a, (byte)(a >> 8), (byte)(a >> 16))
+                : Dark ? DarkTint : Color.FromRgb(0xF3, 0xF3, 0xF3);
+            if (!Themed) return c;
+            byte to = Dark ? (byte)0xFF : (byte)0xB0;
+            static byte Mix(byte from, byte to) => (byte)((from * 230 + to * 25) / 255);
+            return Color.FromRgb(Mix(c.R, to), Mix(c.G, to), Mix(c.B, to));
+        }
+    }
+    internal static readonly Color DarkTint = Color.FromRgb(0x20, 0x20, 0x20);
 
     Brush Solid(Color c) { var b = new SolidColorBrush(c); b.Freeze(); return b; }
     Brush PartText(int part, Color fallback) => Solid(Part(part)?.Text ?? fallback);
@@ -85,6 +97,8 @@ internal sealed class StartMenuSkin
     internal Brush NewFill { get { var a = SystemParameters.WindowGlassColor; return Solid(Color.FromArgb(Dark ? (byte)0x66 : (byte)0x48, a.R, a.G, a.B)); } }
     internal Brush Muted => Solid(Dark ? Color.FromRgb(0xA0, 0xA0, 0xA0) : Color.FromRgb(0x60, 0x60, 0x60));
     /// Default's separators: grey at about a fifth (light) or a quarter (dark).
+    /// Default's right-column line, measured on StartAllBack's: 6 pixels in from each side, 2 below the row above.
+    internal static readonly Thickness DefaultPlacesLine = new(6, 2, 6, 0);
     internal Brush Separator => Solid(Color.FromArgb(Dark ? (byte)0x3B : (byte)0x33, 0x6E, 0x6E, 0x6E));
     /// Default's bottom band, a shade darker than the panel: #EDEDED under #F3F3F3, #1F1F1F under #252525.
     internal Brush BottomBand => Solid(Dark ? Color.FromArgb(0x29, 0, 0, 0) : Color.FromArgb(0x06, 0, 0, 0));
@@ -134,15 +148,15 @@ internal sealed class StartMenuSkin
 
     // ---- the window glass ----
 
-    /// The glass under the whole window (which is therefore exactly the panel): Windows' accent, acrylic or a plain blur,
-    /// with the tint at the menu's translucency; DWM's rounded corners and edge for Default, square for a theme, whose
-    /// parts draw their own edges.
+    /// The glass under the whole window (which is therefore exactly the panel), set as StartAllBack sets it: acrylic
+    /// when blur is on and the menu isn't opaque, else plain transparency, with the tint at the menu's translucency and
+    /// StartAllBack's accent flags (0x11 for blur 1, 0x13 otherwise, and the four edges); DWM's rounded corners for
+    /// Default, square for a theme, whose parts draw their own edges.
     internal void ApplyGlass(IntPtr handle)
     {
         var t = Tint;
-        // acrylic needs some tint to draw at all
-        int alpha = Blur ? Math.Max(1, Alpha) : Alpha;
-        var accent = new AccentPolicy { AccentState = Blur ? 4 : 3, AccentFlags = 2, GradientColor = (uint)(alpha << 24 | t.B << 16 | t.G << 8 | t.R) };
+        bool acrylic = Blur != 0 && Alpha != 255;
+        var accent = new AccentPolicy { AccentState = acrylic ? 4 : 2, AccentFlags = (acrylic && Blur == 1 ? 0x11 : 0x13) | 0x1E0, GradientColor = (uint)(Alpha << 24 | t.B << 16 | t.G << 8 | t.R) };
         int size = Marshal.SizeOf<AccentPolicy>();
         var p = Marshal.AllocHGlobal(size);
         try
@@ -252,6 +266,9 @@ internal sealed class StartMenuPicture : Window
     readonly Image image = new() { Stretch = Stretch.UniformToFill };
     readonly Image icon = new() { Stretch = Stretch.Uniform, Visibility = Visibility.Collapsed };
     readonly Border clip = new();
+    // StartAllBack's picture for an account without one: Segoe Fluent Icons' contact glyph on a grey square
+    readonly TextBlock glyph = new() { Text = "\uEA8C", FontFamily = new FontFamily("Segoe Fluent Icons, Segoe MDL2 Assets"), HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center };
+    readonly Border noPicture = new();
     readonly Border ring = new() { IsHitTestVisible = false };
     StartMenuSkin skin;
     internal event Action Clicked;
@@ -260,7 +277,8 @@ internal sealed class StartMenuPicture : Window
     {
         WindowStyle = WindowStyle.None; AllowsTransparency = true; Background = Brushes.Transparent; ResizeMode = ResizeMode.NoResize;
         ShowInTaskbar = false; Topmost = true; ShowActivated = false; Focusable = false;
-        clip.Child = image;
+        noPicture.Child = glyph;
+        clip.Child = new Grid { Children = { noPicture, image } };
         root.Children.Add(clip); root.Children.Add(icon); root.Children.Add(ring);
         Content = root;
         Cursor = System.Windows.Input.Cursors.Hand;
@@ -273,7 +291,7 @@ internal sealed class StartMenuPicture : Window
         };
     }
 
-    internal BitmapSource Picture { set => image.Source = value; }
+    internal BitmapSource Picture { set { image.Source = value; noPicture.Visibility = value == null ? Visibility.Visible : Visibility.Collapsed; } }
 
     internal void Restyle(StartMenuSkin s)
     {
@@ -281,6 +299,10 @@ internal sealed class StartMenuPicture : Window
         Width = Height = s.PictureFrame;
         double inner = s.PictureSize, pad = (s.PictureFrame - inner) / 2;
         clip.Width = clip.Height = inner; icon.Width = icon.Height = Math.Min(48, inner);
+        // measured in StartAllBack's code: the glyph at 36/64 of the picture, grey #8F8F8F on #E6E6E6, or white on #666666
+        glyph.FontSize = inner * 36 / 64;
+        glyph.Foreground = new SolidColorBrush(s.Dark ? Colors.White : Color.FromRgb(0x8F, 0x8F, 0x8F));
+        noPicture.Background = new SolidColorBrush(s.Dark ? Color.FromRgb(0x66, 0x66, 0x66) : Color.FromRgb(0xE6, 0xE6, 0xE6));
         if (s.Themed)
         {
             // a glass frame: a translucent white rim with a light outer edge, the picture square inside it

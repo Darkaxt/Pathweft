@@ -66,6 +66,9 @@ internal sealed class StartMenuCascade : Window
         AutomationProperties.SetName(row, e.Name);
         host.LoadIcon(image, e, iconSize);
         row.Click += (_, _) => Choose(row, e, keyboard: false);
+        // as in the menu itself, the hot item's large icon takes the user picture's place (SAB-12)
+        row.MouseEnter += (_, _) => host.ShowItemIcon(e, row);
+        row.MouseLeave += (_, _) => { if (host.pictureFor == row) host.RestorePicture(); };
         row.MouseEnter += (_, _) =>
         {
             Select(row);

@@ -175,6 +175,9 @@ internal static class StartMenuShell
             var info = new SHFILEINFO();
             if (SHGetFileInfo("x" + Path.GetExtension(target), 0x80, ref info, (uint)Marshal.SizeOf<SHFILEINFO>(), 0x1000 | 0x10) != IntPtr.Zero && info.szDisplayName.Length > 0) // ICONLOCATION | USEFILEATTRIBUTES
                 (file, index) = (Environment.ExpandEnvironmentVariables(info.szDisplayName), info.iIcon);
+            // a type opened by an application (ImageGlass, mpv) or a packaged app (Photos) has no icon file to name:
+            // its icon is the one the Shell's own image list holds for the type
+            else if (TypeIcon(Path.GetExtension(target), pixels) is { } typeIcon) return typeIcon;
         }
         if (file == null)
         {
@@ -194,6 +197,29 @@ internal static class StartMenuShell
             return image;
         }
         finally { DestroyIcon(icons[0]); }
+    }
+
+    /// A file type's icon from the Shell's system image list, at the smallest list size that holds the pixels.
+    static BitmapSource TypeIcon(string extension, int pixels)
+    {
+        var info = new SHFILEINFO();
+        if (SHGetFileInfo("x" + extension, 0x80, ref info, (uint)Marshal.SizeOf<SHFILEINFO>(), 0x4000 | 0x10) == IntPtr.Zero) return null; // SYSICONINDEX | USEFILEATTRIBUTES
+        int list = pixels <= 16 ? 1 : pixels <= 32 ? 0 : pixels <= 48 ? 2 : 4; // SHIL_SMALL, LARGE, EXTRALARGE, JUMBO
+        var iid = new Guid("46EB5926-582E-4017-9FDF-E8998DAA0950"); // IImageList
+        if (SHGetImageList(list, ref iid, out var images) != 0 || images == IntPtr.Zero) return null;
+        try
+        {
+            var icon = ImageList_GetIcon(images, info.iIcon, 1); // ILD_TRANSPARENT
+            if (icon == IntPtr.Zero) return null;
+            try
+            {
+                var image = Imaging.CreateBitmapSourceFromHIcon(icon, System.Windows.Int32Rect.Empty, BitmapSizeOptions.FromEmptyOptions());
+                image.Freeze();
+                return image;
+            }
+            finally { DestroyIcon(icon); }
+        }
+        finally { Marshal.Release(images); }
     }
 
     // ---- Shell items ----
@@ -702,5 +728,7 @@ internal static class StartMenuShell
     [DllImport("kernel32.dll", CharSet = CharSet.Unicode)] static extern uint GetDriveType(string root);
     [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern uint PrivateExtractIcons(string file, int index, int cx, int cy, IntPtr[] icons, int[] ids, uint count, uint flags);
     [DllImport("user32.dll")] static extern bool DestroyIcon(IntPtr icon);
+    [DllImport("shell32.dll")] static extern int SHGetImageList(int list, ref Guid iid, out IntPtr images);
+    [DllImport("comctl32.dll")] static extern IntPtr ImageList_GetIcon(IntPtr images, int index, uint flags);
     [DllImport("user32.dll")] static extern bool AllowSetForegroundWindow(int pid);
 }

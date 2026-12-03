@@ -42,11 +42,12 @@ internal sealed record StartMenuOptions
     /// its code passes 13 and does not read the taskbar's JumpListItems_Maximum).
     internal int JumpListItems { get; init; } = 13;
     /// SAB-07 (S6d): "Visual style" (AlterStyle: empty for Default, else a theme file in StartAllBack's Styles folder),
-    /// the menu's translucency (StartMenuAlpha, 0 clear to 255 opaque) and its blur (StartMenuBlur: acrylic, or a plain
-    /// blur), and Windows' dark mode for the shell (Personalize's SystemUsesLightTheme), which StartAllBack's menu follows.
+    /// the menu's translucency (StartMenuAlpha, 0 clear to 255 opaque) and its blur (StartMenuBlur: 0 none, 1 and 2
+    /// acrylic, 2 when unset, as StartAllBack reads it), and Windows' dark mode for the shell (Personalize's
+    /// SystemUsesLightTheme), which StartAllBack's menu follows.
     internal string AlterStyle { get; init; } = "";
     internal int Alpha { get; init; } = 128;
-    internal bool Blur { get; init; } = true;
+    internal int Blur { get; init; } = 2;
     internal bool Dark { get; init; }
     internal bool AppsDark { get; init; }
     /// Windows' "Show accent color on Start and taskbar" (Personalize's ColorPrevalence, dark mode only) tints the menu's
@@ -100,7 +101,7 @@ internal sealed record StartMenuOptions
             WinkeyFunction = Math.Clamp(Get("WinkeyFunction", 0), 0, 1),
             SearchFlyout = Get("Start_AskCortana", 0) != 0,
             Alpha = Math.Clamp(Get("StartMenuAlpha", 128), 0, 255),
-            Blur = Get("StartMenuBlur", 1) != 0,
+            Blur = Math.Clamp(Get("StartMenuBlur", 2), 0, 3),
             Dark = personalize?.GetValue("SystemUsesLightTheme") is int light && light == 0,
             AppsDark = personalize?.GetValue("AppsUseLightTheme") is int apps && apps == 0,
             StartAccent = personalize?.GetValue("SystemUsesLightTheme") is 0 && personalize.GetValue("ColorPrevalence") is 1
@@ -427,9 +428,12 @@ internal static class StartMenuItems
         if (Mode("Start_ShowSetProgramAccessAndDefaults") != 0) list.Add(new Entry("Default Programs", EntryKind.Shell, "ms-settings:defaultapps") { Icon = SettingsIcon, Glyph = "\uE71D" });
         if (Mode("Start_AdminToolsRoot") != 0)
             list.Add(new Entry("Windows Tools", EntryKind.Shell, "shell:::{D20EA4E1-3957-11D2-A40B-0C5020524153}") { Children = Mode("Start_AdminToolsRoot") == 2 ? () => ShellMenu("shell:::{D20EA4E1-3957-11D2-A40B-0C5020524153}") : null, Glyph = "\uE90F" });
-        if (Mode("Start_ShowTerminal") != 0) list.Add(Terminal() with { Glyph = "\uE756" });
+        if (Mode("Start_ShowTerminal") != 0 && Terminal() is { } terminal) list.Add(terminal with { Glyph = "\uE756" });
         if (Mode("Start_ShowCommandPrompt") != 0) list.Add(new Entry("Command Prompt", EntryKind.Program, Path.Combine(Environment.SystemDirectory, "cmd.exe")) { WorkingDirectory = profile, Glyph = "\uE756" });
         if (Mode("Start_ShowRun") != 0) list.Add(new Entry("Run...", EntryKind.Shell, "shell:::{2559a1f3-21d7-11d4-bdaf-00c04f60b9f0}") { Glyph = "\uE768" });
+        // like StartAllBack: in a remote session Ctrl+Alt+Del doesn't reach the session, so the column offers its screen
+        if (System.Windows.SystemParameters.IsRemoteSession && !Policy("NoNTSecurity"))
+            list.Add(new Entry("Windows Security", EntryKind.Shell, "shell:::{2559a1f2-21d7-11d4-bdaf-00c04f60b9f0}") { Tip = "Change password, switch user, sign out or start Task Manager", Glyph = "\uE72E" });
         // no separator first, last or twice
         for (int i = list.Count - 1; i >= 0; i--)
             if (ReferenceEquals(list[i], Separator) && (i == 0 || i == list.Count - 1 || ReferenceEquals(list[i - 1], Separator))) list.RemoveAt(i);
@@ -439,11 +443,23 @@ internal static class StartMenuItems
     internal const string SettingsIcon = @"shell:AppsFolder\windows.immersivecontrolpanel_cw5n1h2txyewy!microsoft.windows.immersivecontrolpanel";
     internal static readonly Entry Separator = new("", EntryKind.Command, null);
 
+    /// Windows Terminal, or its Preview; like StartAllBack, no item when neither is installed.
     static Entry Terminal()
     {
-        const string app = @"shell:AppsFolder\Microsoft.WindowsTerminal_8wekyb3d8bbwe!App";
-        if (StartMenuShell.DisplayName(app) != null) return new Entry("Terminal", EntryKind.Shell, app);
-        return new Entry("Terminal", EntryKind.Program, Path.Combine(Environment.SystemDirectory, "WindowsPowerShell\\v1.0\\powershell.exe"));
+        foreach (var app in new[] { @"shell:AppsFolder\Microsoft.WindowsTerminal_8wekyb3d8bbwe!App", @"shell:AppsFolder\Microsoft.WindowsTerminalPreview_8wekyb3d8bbwe!App" })
+            if (StartMenuShell.DisplayName(app) != null) return new Entry("Terminal", EntryKind.Shell, app);
+        return null;
+    }
+
+    /// An Explorer policy set by the machine or the user.
+    static bool Policy(string name)
+    {
+        foreach (var root in new[] { Registry.LocalMachine, Registry.CurrentUser })
+        {
+            using var policy = root.OpenSubKey(PolicyKey);
+            if (policy?.GetValue(name) is int v && v != 0) return true;
+        }
+        return false;
     }
 
     internal static string UserName()
@@ -452,7 +468,8 @@ internal static class StartMenuItems
         return GetUserNameEx(3 /* NameDisplay */, buffer, ref size) && buffer.Length > 0 ? buffer.ToString() : Environment.UserName;
     }
 
-    /// The account picture Windows shows (the per-user AccountPicture key), or Windows' default user picture.
+    /// The account picture Windows shows (the per-user AccountPicture key), or none: the picture then shows
+    /// StartAllBack's drawn stand-in, light or dark with the menu.
     internal static string UserPicture()
     {
         try
@@ -462,8 +479,7 @@ internal static class StartMenuItems
                 if (Registry.GetValue(@"HKEY_LOCAL_MACHINE\SOFTWARE\Microsoft\Windows\CurrentVersion\AccountPicture\Users\" + sid, size, null) is string p && File.Exists(p)) return p;
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or System.Security.SecurityException) { }
-        var fallback = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData), @"Microsoft\User Account Pictures\user.png");
-        return File.Exists(fallback) ? fallback : null;
+        return null;
     }
 
     /// A folder shown as a menu: its folders (each a menu again), then its files, by name.

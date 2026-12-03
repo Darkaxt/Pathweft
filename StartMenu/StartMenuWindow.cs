@@ -449,8 +449,8 @@ internal sealed class StartMenuWindow : Window
     // a cached icon completes at once, so it is set before the row is first drawn
     internal async void LoadIcon(Image image, Entry e, int size) => image.Source = await CachedIcon(e, Pixels(size));
 
-    Button pictureFor;
-    async void ShowItemIcon(Entry e, Button row)
+    internal Button pictureFor;
+    internal async void ShowItemIcon(Entry e, Button row)
     {
         pictureFor = row;
         if (!options.UserPicture || e.Kind == EntryKind.Command) return;
@@ -459,7 +459,7 @@ internal sealed class StartMenuWindow : Window
     }
 
     /// The pointer gone from an item: the picture shows the open jump list's program, as StartAllBack's does, or the user.
-    async void RestorePicture()
+    internal async void RestorePicture()
     {
         pictureFor = null;
         var owner = jumpOwner;
@@ -535,12 +535,15 @@ internal sealed class StartMenuWindow : Window
         return new TextBlock { Text = "\uE76C", FontFamily = new FontFamily("Segoe Fluent Icons, Segoe MDL2 Assets"), FontSize = 9, Foreground = ink, HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center };
     }
 
-    /// A separator: the theme's separator part, or Default's faint grey line.
-    FrameworkElement Line()
+    /// A separator: the theme's separator part, or Default's faint grey line. The right column's are StartAllBack's
+    /// (measured): a theme's two-pixel part 30 pixels in from each side, Default's line under the text, each taking
+    /// only a few pixels between the rows.
+    FrameworkElement Line(bool rightColumn = false)
     {
         if (skin.Themed && skin.Part(StartMenuSkin.ProgramsSeparator) is { } part)
-            return new ThemePart(part) { Height = 1, Margin = new Thickness(8, 5, 8, 5) };
-        return new Border { Height = 1, Margin = new Thickness(8, 5, 8, 5), Background = skin.Separator };
+            return rightColumn ? new ThemePart(part) { Height = 2, Margin = new Thickness(30, 2, 30, 0) }
+                : new ThemePart(part) { Height = 1, Margin = new Thickness(8, 5, 8, 5) };
+        return new Border { Height = 1, Margin = rightColumn ? StartMenuSkin.DefaultPlacesLine : new Thickness(8, 5, 8, 5), Background = skin.Separator };
     }
 
     /// A group's heading in the search results (StartAllBack's larger "Programs", "Settings"), or a jump list's.
@@ -690,7 +693,7 @@ internal sealed class StartMenuWindow : Window
         places.Children.Clear();
         foreach (var e in column)
         {
-            if (ReferenceEquals(e, StartMenuItems.Separator)) { places.Children.Add(Line()); continue; }
+            if (ReferenceEquals(e, StartMenuItems.Separator)) { places.Children.Add(Line(rightColumn: true)); continue; }
             var row = Row(e, 16, submenu: e.Children != null, glyph: options.RightPaneGlyphs, area: SkinButton.Area.RightItem);
             // StartAllBack's rows: a 32-pixel highlight every 35
             row.Height = PlaceRow - 3; row.Margin = new Thickness(0, 3, 0, 0);
