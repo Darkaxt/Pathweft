@@ -182,7 +182,9 @@ internal sealed class IndexServiceClient(string pipeName)
     static bool Updating(JsonElement root) => root.TryGetProperty("updating", out var u) && u.GetBoolean();
 
     // Exact indexed folders only; an absent size means unknown, never 0.
-    internal async Task<Dictionary<string, long>> FolderSizesAsync(IEnumerable<string> paths, CancellationToken token)
+    /// COLS-06: `newest`, when given, receives each folder's newest change inside it (local time), where the service
+    /// knows one.
+    internal async Task<Dictionary<string, long>> FolderSizesAsync(IEnumerable<string> paths, CancellationToken token, Dictionary<string, DateTime> newest = null)
     {
         var result = new Dictionary<string, long>(StringComparer.OrdinalIgnoreCase);
         // IDX-21: a mapped network drive is asked for by its UNC path and answered under the path the caller gave.
@@ -200,7 +202,10 @@ internal sealed class IndexServiceClient(string pipeName)
                     if (item.TryGetProperty("size", out var size) && size.ValueKind == JsonValueKind.Number)
                     {
                         string path = Path.TrimEndingDirectorySeparator(item.GetProperty("path").GetString());
-                        result[asked.TryGetValue(path, out var original) ? original : path] = size.GetInt64();
+                        string key = asked.TryGetValue(path, out var original) ? original : path;
+                        result[key] = size.GetInt64();
+                        if (newest != null && item.TryGetProperty("newest", out var changed) && changed.ValueKind == JsonValueKind.Number && changed.TryGetInt64(out long filetime) && filetime > 0)
+                            newest[key] = DateTime.FromFileTimeUtc(filetime).ToLocalTime();
                     }
                 return true;
             });

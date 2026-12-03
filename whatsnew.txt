@@ -1,6 +1,10 @@
 # Every release's notes, newest first, shown by What's new (WhatsNewWindow.cs).
 # "## version | date | title", then the notes: "- " a point, a line in ** ** a heading, anything else a paragraph.
 
+## 1.1.139 | 2026-12-03 | A folder's date is its latest change
+- **A folder's date is the latest change inside it**: a folder now shows when anything inside it last changed, at any depth, not only its own date, which Windows moves only when an entry directly inside it is added, removed or renamed. Its Date modified, age badge, date group, sorting by date and the Latest change card all use it; the tooltip also gives the folder's own date.
+- This comes from the Pathweft index, which now keeps every folder's latest change as it keeps its size, so nothing is walked. Folders the index does not cover show their own date as before.
+
 ## 1.1.138 | 2026-12-03 | Smaller updates after skipped releases
 - **Light updates from earlier versions**: an update now downloads only the changed files even when you skipped releases, from any of about the last twenty, instead of the full 400 MB installer. This takes effect from the update after this one; this one already arrives as a light update.
 

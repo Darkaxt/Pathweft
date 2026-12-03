@@ -127,7 +127,7 @@ public partial class PaneView
     {if(columnEntries.Add(entry))entry.PropertyChanged+=ColumnDataChanged;}
     void ColumnDataChanged(object sender,PropertyChangedEventArgs e)
     {
-        if(e.PropertyName is nameof(Entry.Size) or nameof(Entry.Version) or nameof(Entry.Modified) or nameof(Entry.Message))QueueColumns();
+        if(e.PropertyName is nameof(Entry.Size) or nameof(Entry.Version) or nameof(Entry.Modified) or nameof(Entry.Newest) or nameof(Entry.Message))QueueColumns();
         if(e.PropertyName is nameof(Entry.Size) or nameof(Entry.Modified))QueueHashes();
     }
     void ColumnsChanged(object sender,NotifyCollectionChangedEventArgs e)

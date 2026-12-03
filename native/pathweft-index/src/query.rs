@@ -1270,9 +1270,10 @@ pub fn query(stores: &[StoreRef], req: &QueryRequest, access: &dyn Access, conte
 // ---------------------------------------------------------------- folder sizes
 
 /// Recursive sizes of exact folder paths, counting everything indexed (the
-/// administrator view, for disk analysis). `None` for a path that is not an
-/// indexed folder.
-pub fn folder_sizes(stores: &[StoreRef], paths: &[String]) -> Vec<Option<u64>> {
+/// administrator view, for disk analysis), with each folder's newest change
+/// (COLS-06, a FILETIME, 0 unknown). `None` for a path that is not an indexed
+/// folder.
+pub fn folder_sizes(stores: &[StoreRef], paths: &[String]) -> Vec<Option<(u64, u64)>> {
     resolve_paths(stores, paths, true)
         .into_iter()
         .map(|f| {
@@ -1280,7 +1281,7 @@ pub fn folder_sizes(stores: &[StoreRef], paths: &[String]) -> Vec<Option<u64>> {
             let sr = stores.iter().find(|s| s.slot == slot)?;
             let st = sr.store.read().unwrap();
             let rec = st.get(r)?;
-            rec.is_dir().then_some(rec.size)
+            rec.is_dir().then(|| (rec.size, st.newest(r)))
         })
         .collect()
 }
@@ -1518,7 +1519,7 @@ mod tests {
         assert_eq!(h.created, 5);
         assert_eq!(h.attributes & 0x10, 0x10);
         let paths = vec![r"C:\Projects".to_string(), r"c:\projects\pathweft\".to_string(), r"C:\Nope".into(), r"C:\".into(), r"C:\Windows\notepad.exe".into()];
-        let sizes = folder_sizes(&s, &paths);
+        let sizes: Vec<Option<u64>> = folder_sizes(&s, &paths).into_iter().map(|f| f.map(|f| f.0)).collect();
         assert_eq!(sizes, vec![Some(560), Some(550), None, Some(4561), None]);
         assert!(h.visible);
     }
@@ -1551,7 +1552,7 @@ mod tests {
         assert_eq!(r.hits[0].path, r"C:\Projects\Pathweft\Search\EverythingSearchClient.cs");
         // Folder sizes are the full (administrator) view.
         let paths = vec![r"C:\Projects".to_string(), r"C:\Projects\Pathweft".into()];
-        assert_eq!(folder_sizes(&s, &paths), vec![Some(560), Some(550)]);
+        assert_eq!(folder_sizes(&s, &paths).into_iter().map(|f| f.map(|f| f.0)).collect::<Vec<_>>(), vec![Some(560), Some(550)]);
         // Unknown security IDs are reported with a sample directory.
         {
             let mut st = s[0].store.write().unwrap();

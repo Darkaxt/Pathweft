@@ -8,6 +8,8 @@
 //! arena as a 2-byte length followed by the bytes, and while a store is being
 //! built (until `shrink`) equal names share one arena copy. A folder's `size`
 //! is the recursive sum of the file sizes below it, maintained incrementally.
+//! COLS-06: so is a folder's newest change, the latest modified time of the
+//! folder itself and of everything below it, kept for folders only.
 
 use std::collections::HashMap;
 
@@ -17,6 +19,21 @@ pub const ATTR_REPARSE: u32 = 0x400;
 const MAX_DEPTH: usize = 1024;
 /// First bytes of an `export` image (format 1).
 const SAVED_MAGIC: &[u8] = b"PWFSTORE1\n";
+/// FILETIME of 2000-01-01 UTC: newest changes are kept as seconds after it.
+const EPOCH_2000: u64 = 125_911_584_000_000_000;
+
+/// A FILETIME as seconds after 2000 (0: unknown or earlier).
+fn seconds(filetime: u64) -> u32 {
+    (filetime.saturating_sub(EPOCH_2000) / 10_000_000).min(u32::MAX as u64) as u32
+}
+
+/// Now plus a day, in the same seconds: later dates (a wrong clock, a bogus
+/// file) are not a folder's newest change.
+fn future_limit() -> u32 {
+    let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0);
+    // 1970 is 946 684 800 s before 2000
+    (now.saturating_sub(946_684_800) + 86_400).min(u32::MAX as u64) as u32
+}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Rec {
@@ -81,6 +98,10 @@ pub struct Store {
     /// Changes whenever a folder is created, removed, moved, renamed or gets a
     /// different security ID. Caches of folder structure key on it.
     pub dir_gen: u64,
+    /// COLS-06: internal index of a folder -> its newest change (seconds
+    /// after 2000), kept beside the records for folders only.
+    newest: HashMap<u32, u32>,
+    future: u32,
 }
 
 impl Store {
@@ -97,6 +118,8 @@ impl Store {
             live: 0,
             dirs: 0,
             dir_gen: 1,
+            newest: HashMap::new(),
+            future: future_limit(),
         };
         let root = store.slot(root_key);
         let name = store.push_name(root_name);
@@ -255,6 +278,37 @@ impl Store {
         false
     }
 
+    /// COLS-06: the newest change below folder `r` (its own date included),
+    /// as a FILETIME; 0 when unknown.
+    pub fn newest(&self, r: u32) -> u64 {
+        match self.newest.get(&r) {
+            Some(&t) if t > 0 => EPOCH_2000 + t as u64 * 10_000_000,
+            _ => 0,
+        }
+    }
+
+    /// Raises the newest change of folder `start` and of its ancestors to `t`,
+    /// stopping at the first that already has it. A folder not yet set (MFT
+    /// order) keeps it until it is.
+    fn bump(&mut self, start: u32, t: u32) {
+        if t == 0 || t > self.future {
+            return;
+        }
+        let mut p = start;
+        for _ in 0..MAX_DEPTH {
+            let Some(rec) = self.recs.get(p as usize).copied() else { return };
+            let cur = self.newest.entry(p).or_insert(0);
+            if *cur >= t {
+                return;
+            }
+            *cur = t;
+            if p == self.root || !rec.live() || rec.parent == p || rec.parent == NONE {
+                return;
+            }
+            p = rec.parent;
+        }
+    }
+
     fn add_up(&mut self, start: u32, delta: i64) {
         if delta == 0 {
             return;
@@ -295,6 +349,7 @@ impl Store {
     /// folder. Records whose kind changes (or that are gone) are removed first,
     /// so a child seen early is kept by the dead record, as `set` already does.
     pub fn apply_batch(&mut self, changes: &[(u32, Option<Entry>)]) {
+        self.future = future_limit();
         for (key, new) in changes {
             let Some(r) = self.index_of(*key) else { continue };
             let Some(old) = self.get(r) else { continue };
@@ -321,6 +376,7 @@ impl Store {
                 rec.ctime = e.ctime;
                 rec.sec = e.sec;
                 rec.attrs = e.attrs | ATTR_DIRECTORY;
+                self.bump(r, seconds(e.mtime));
             }
             return;
         }
@@ -344,6 +400,8 @@ impl Store {
                     }
                     self.live -= 1;
                     if old.is_dir() {
+                        // a reused record number starts afresh
+                        self.newest.remove(&r);
                         self.dirs -= 1;
                         self.dir_gen += 1;
                     }
@@ -384,6 +442,24 @@ impl Store {
                 self.recs[r as usize] =
                     Rec { size, mtime: e.mtime, ctime: e.ctime, parent, name, attrs: e.attrs, sec: e.sec };
                 self.add_up(parent, size as i64);
+                // COLS-06: a folder's own date counts, and what it already holds
+                // (children seen first, or a moved folder) reaches its new parents
+                let mut t = seconds(e.mtime);
+                if t > self.future {
+                    t = 0;
+                }
+                if is_dir {
+                    if was_live && !old.is_dir() {
+                        self.newest.remove(&r);
+                    }
+                    self.bump(r, t);
+                    t = t.max(self.newest.get(&r).copied().unwrap_or(0));
+                } else {
+                    self.newest.remove(&r);
+                }
+                if parent != r {
+                    self.bump(parent, t);
+                }
             }
         }
     }
@@ -490,7 +566,7 @@ impl Store {
     /// (records, names, key map) bytes.
     pub fn memory_parts(&self) -> (u64, u64, u64) {
         (
-            (self.recs.capacity() * std::mem::size_of::<Rec>()) as u64,
+            (self.recs.capacity() * std::mem::size_of::<Rec>() + self.newest.capacity() * 9) as u64,
             self.arena.capacity() as u64,
             (self.keys.capacity() * 4) as u64,
         )
@@ -628,6 +704,63 @@ mod tests {
         s.set(10_500, Some(&entry(5, "new-name.txt", 1, false)));
         let (r1, n1, k1) = s.memory_parts();
         assert!(r1 < r0 * 2 && n1 < n0 + 4096 && k1 < k0 * 2, "{r0}->{r1} {n0}->{n1} {k0}->{k1}");
+    }
+
+    fn dated(parent: u32, name: &str, dir: bool, mtime: u64) -> Entry {
+        Entry { mtime, ..entry(parent, name, 1, dir) }
+    }
+
+    const HOUR: u64 = 3600 * 10_000_000;
+    const T0: u64 = EPOCH_2000 + 24 * 365 * 20 * HOUR; // about 2020
+
+    #[test]
+    fn newest_change_reaches_every_ancestor_in_any_order() {
+        // COLS-06: the owner's case: cutout (own date 14:12) holds a file changed at 15:48
+        let mut s = Store::new(5, "D:", 64);
+        s.set(40, Some(&dated(21, "pup.move.png", false, T0 + 3 * HOUR))); // child first, as in MFT order
+        s.set(21, Some(&dated(20, "cutout", true, T0 + HOUR)));
+        s.set(20, Some(&dated(5, "ch01", true, T0)));
+        s.set(41, Some(&dated(20, "ch01.mp4", false, T0)));
+        let (cutout, ch01, root) = (ix(&s, 21), ix(&s, 20), ix(&s, 5));
+        assert_eq!(s.newest(cutout), T0 + 3 * HOUR);
+        assert_eq!(s.newest(ch01), T0 + 3 * HOUR);
+        assert_eq!(s.newest(root), T0 + 3 * HOUR);
+        // a later change inside, and a folder's own later date
+        s.set(40, Some(&dated(21, "pup.move.png", false, T0 + 5 * HOUR)));
+        assert_eq!(s.newest(ch01), T0 + 5 * HOUR);
+        s.set(21, Some(&dated(20, "cutout", true, T0 + 6 * HOUR)));
+        assert_eq!(s.newest(cutout), T0 + 6 * HOUR);
+        assert_eq!(s.newest(root), T0 + 6 * HOUR);
+        // a file has none; a future date does not count
+        assert_eq!(s.newest(ix(&s, 40)), 0);
+        s.set(42, Some(&dated(20, "bogus", false, EPOCH_2000 + 24 * 365 * 200 * HOUR)));
+        assert_eq!(s.newest(ch01), T0 + 6 * HOUR);
+    }
+
+    #[test]
+    fn newest_change_follows_a_moved_folder_and_a_reused_record() {
+        let mut s = Store::new(5, "D:", 64);
+        s.set(20, Some(&dated(5, "a", true, T0)));
+        s.set(21, Some(&dated(5, "b", true, T0)));
+        s.set(22, Some(&dated(20, "inner", true, T0)));
+        s.set(30, Some(&dated(22, "new.txt", false, T0 + 2 * HOUR)));
+        assert_eq!(s.newest(ix(&s, 21)), T0);
+        s.set(22, Some(&dated(21, "inner", true, T0))); // moved into b
+        assert_eq!(s.newest(ix(&s, 21)), T0 + 2 * HOUR);
+        // a deleted folder's record reused for a new, older folder starts afresh
+        s.set(30, None);
+        s.set(22, None);
+        s.set(22, Some(&dated(5, "fresh", true, T0 + HOUR)));
+        assert_eq!(s.newest(ix(&s, 22)), T0 + HOUR);
+    }
+
+    #[test]
+    fn newest_change_survives_export_and_import() {
+        let mut s = Store::new(0, "D:\\x", 64);
+        s.set(20, Some(&dated(0, "a", true, T0)));
+        s.set(30, Some(&dated(20, "f.txt", false, T0 + 4 * HOUR)));
+        let back = Store::import("D:\\x", &s.export()).unwrap();
+        assert_eq!(back.newest(back.index_of(20).unwrap()), T0 + 4 * HOUR);
     }
 
     #[test]

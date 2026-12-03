@@ -139,7 +139,11 @@ pub fn handle(svc: &Arc<Service>, client: &ClientToken, req: Request) -> Respons
         Request::FolderSizes { paths } => {
             let (slots, refs) = svc.snapshot();
             let sizes = query::folder_sizes(&refs, &paths);
-            let sizes = paths.into_iter().zip(sizes).map(|(path, size)| FolderSize { path, size }).collect();
+            let sizes = paths
+                .into_iter()
+                .zip(sizes)
+                .map(|(path, found)| FolderSize { path, size: found.map(|f| f.0), newest: found.map(|f| f.1).filter(|&t| t > 0) })
+                .collect();
             let mut r = Response { ok: true, sizes: Some(sizes), ..Default::default() };
             mark_updating(&slots, &mut r);
             r

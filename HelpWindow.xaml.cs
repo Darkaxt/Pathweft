@@ -168,6 +168,7 @@ public partial class HelpWindow : Window
             ("Right-click empty space → View", "The same five views, from the menu"),
             ("Click a column header", "Sort; the selected file stays in sight. Each folder remembers its own order"),
             ("Drag a column's edge", "Widen it; once you size Name yourself it stays, and a wide list scrolls sideways. Double-click Name's edge to let it fill the pane again"),
+            ("A folder's date", "A folder shows the latest change anywhere inside it, from the Pathweft index, when that is later than the folder's own date: its Date modified, age badge, date group, sorting and the Latest change card. The tooltip also shows the folder's own date"),
             ("Colors by age", "The bar at the left of each row and the age badge go from red (minutes ago) through orange and yellow to blue-grey (a year): what changed lately stands out"),
             ("Sync badges", "Google Drive, Nextcloud and other apps' status icons, on the file icons as in Explorer, updated live"),
             ("Ctrl+H", "Show hidden files"),

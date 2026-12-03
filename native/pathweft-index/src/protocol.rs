@@ -161,6 +161,9 @@ pub struct FolderSize {
     pub path: String,
     /// Recursive size of everything indexed below it; absent when the folder is not indexed.
     pub size: Option<u64>,
+    /// COLS-06: the newest modified time of the folder and of everything below it (UTC FILETIME).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub newest: Option<u64>,
 }
 
 #[derive(Serialize, Deserialize, Debug, Clone, Default)]

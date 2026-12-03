@@ -25,8 +25,15 @@ public class Entry : INotifyPropertyChanged
     public DateTime Modified
     {
         get => modified;
-        set { modified = value; Changed(nameof(Modified)); Changed(nameof(DateText)); Changed(nameof(FullDate)); Changed(nameof(Age)); Changed(nameof(AgeBrush)); Changed(nameof(AgeTextBrush)); Changed(nameof(Tip)); Changed(nameof(DateGroup)); }
+        set { modified = value; Changed(nameof(Modified)); DateChanged(); }
     }
+    DateTime newest;
+    /// COLS-06 (owner 2026-12-03, "14:12 childs ... 15:48"): a folder's newest change inside it, at any depth, from the
+    /// index service with its size; its date, age, date group, Date modified sort and Latest change show it when it is
+    /// later than the folder's own date. Modified stays the folder's own date, which caches and Windows key on.
+    public DateTime Newest { get => newest; set { if (newest == value) return; newest = value; Changed(nameof(Newest)); DateChanged(); } }
+    public DateTime LastChange => IsDir && newest > modified ? newest : modified;
+    void DateChanged() { Changed(nameof(LastChange)); Changed(nameof(DateText)); Changed(nameof(FullDate)); Changed(nameof(Age)); Changed(nameof(AgeBrush)); Changed(nameof(AgeTextBrush)); Changed(nameof(Tip)); Changed(nameof(DateGroup)); }
     public bool IsUp => Name == "..";
     // OPUS-03: a member of an expanded folder in the Details listing, and how deep it sits.
     internal Entry NestParent { get; set; }
@@ -38,7 +45,7 @@ public class Entry : INotifyPropertyChanged
     public Visibility NestVisible => IsDir && !IsUp && (Attributes & FileAttributes.ReparsePoint) == 0 ? Visibility.Visible : Visibility.Hidden;
 
     /// Group by date (Details): Explorer's groups, newest first. ".." heads the list in a group of its own.
-    public string DateGroup => IsUp ? "" : DateGroups[DateGroupOf(Modified, DateTime.Now)];
+    public string DateGroup => IsUp ? "" : DateGroups[DateGroupOf(LastChange, DateTime.Now)];
     internal static readonly string[] DateGroups =
         { "Today", "Yesterday", "Earlier this week", "Last week", "Earlier this month", "Last month", "Earlier this year", "A long time ago" };
     internal static int DateGroupOf(DateTime t, DateTime now)
@@ -82,6 +89,7 @@ public class Entry : INotifyPropertyChanged
     {
         if(IsDir&&size==-1&&lastMeasuredSize<0&&previous.IsDir&&previous.DisplaySize>=0)
             lastMeasuredSize=previous.DisplaySize;
+        if(IsDir&&newest==default&&previous.IsDir)newest=previous.newest; // until the new sizes bring it again
     }
     ImageSource thumb;
     public ImageSource Thumb { get => thumb; set { thumb = value; grayThumb = null; Changed(nameof(Thumb)); Changed(nameof(DisplayThumb)); Changed(nameof(NoThumb)); } }
@@ -222,7 +230,7 @@ public class Entry : INotifyPropertyChanged
     {
         get
         {
-            double h = Math.Max(0, (DateTime.Now - Modified).TotalHours), x = Math.Log(h + 1);
+            double h = Math.Max(0, (DateTime.Now - LastChange).TotalHours), x = Math.Log(h + 1);
             for (int i = 1; i < Stops.Length; i++)
             {
                 double a = Math.Log(Stops[i - 1].hours + 1), b = Math.Log(Stops[i].hours + 1);
@@ -250,7 +258,7 @@ public class Entry : INotifyPropertyChanged
         get
         {
             if (NoDate) return "";
-            var d = DateTime.Now - Modified;
+            var d = DateTime.Now - LastChange;
             return d.TotalHours < 1 ? $"{Math.Max(0, (int)d.TotalMinutes)}'"
                 : d.TotalDays < 1 ? $"{(int)d.TotalHours}h {d.Minutes}'"
                 : d.TotalDays < 60 ? $"{(int)d.TotalDays}d"
@@ -258,8 +266,8 @@ public class Entry : INotifyPropertyChanged
                 : $"{(int)(d.TotalDays / 365)}y";
         }
     }
-    public string DateText => NoDate ? "" : Modified.ToString("yyyy-MM-dd  HH:mm");
-    public string FullDate => NoDate ? null : Modified.ToString("dddd, yyyy-MM-dd HH:mm:ss");
+    public string DateText => NoDate ? "" : LastChange.ToString("yyyy-MM-dd  HH:mm");
+    public string FullDate => NoDate ? null : LastChange.ToString("dddd, yyyy-MM-dd HH:mm:ss");
 
     // The hover tooltip, as Explorer's: the whole name (a long one is cut off in the row), then type, size, date.
     public string Tip => IsUp ? null : string.Join("\n", new[]
@@ -267,7 +275,7 @@ public class Entry : INotifyPropertyChanged
         Name, Message.Length>0?Message:null, IsReadOnly ? ReadOnlyReason : null, Location != "" ? "In: " + Location : null, MatchText.Length > 0 ? "Content matches: " + MatchText : null, "Type: " + Thumbnails.TypeName(Name, IsDir),
         IsDrive?CapacityText:null,DriveConnection.Length>0?DriveConnection:null,DriveRawFormat.Length>0?"Reported filesystem: "+DriveRawFormat:null,DriveLocation.Length>0?DriveLocation:null,
         IsDrive?DrivePresentation.SpaceSource(DriveConnection,DriveCloudQuota,DriveMountTotal,DriveMountFree):null,
-        DisplaySize >= 0 ? "Size: " + MainWindow.Fmt(DisplaySize) : null, SizeSource.Length>0?SizeSource:null, NoDate ? null : "Date modified: " + Modified.ToString("yyyy-MM-dd HH:mm:ss"),
+        DisplaySize >= 0 ? "Size: " + MainWindow.Fmt(DisplaySize) : null, SizeSource.Length>0?SizeSource:null, NoDate ? null : "Date modified: " + LastChange.ToString("yyyy-MM-dd HH:mm:ss") + (LastChange != Modified ? ", inside (the folder's own date: " + Modified.ToString("yyyy-MM-dd HH:mm:ss") + ")" : ""),
         content != null && !IsDir ? Search.ContentIndexing.Describe(content) : null,
     }.Where(line => line != null));
 }
@@ -304,7 +312,7 @@ class EntrySort(string key, bool desc) : IComparer
             "Location"=>ExplorerOrder.Instance.Compare(x.DriveLocation is {Length:>0} dl?dl:x.Location,y.DriveLocation is {Length:>0} dr?dr:y.Location) is var l && l != 0 ? l : ExplorerOrder.Instance.Compare(x.Name, y.Name),
             "Message"=>ExplorerOrder.Instance.Compare(x.Message,y.Message),
             "Type" => ExplorerOrder.Instance.Compare(x.Ext, y.Ext) is var t && t != 0 ? t : ExplorerOrder.Instance.Compare(x.Name, y.Name),
-            "Modified" => x.Modified.CompareTo(y.Modified),
+            "Modified" => x.LastChange.CompareTo(y.LastChange),
             "Version" => ExplorerOrder.Instance.Compare(x.Version, y.Version) is var v && v != 0 ? v : ExplorerOrder.Instance.Compare(x.Name, y.Name),
             "Name" => ExplorerOrder.Instance.Compare(x.Name, y.Name),
             _ => ColumnCatalog.Compare(x, y, key) is var o && o != 0 ? o : ExplorerOrder.Instance.Compare(x.Name, y.Name),
@@ -1515,15 +1523,16 @@ public partial class PaneView : UserControl
                 previousCancellation?.Dispose();
                 cts.Token.ThrowIfCancellationRequested();
                 var indexed=new Dictionary<string,long>(StringComparer.OrdinalIgnoreCase);
+                var newest=new Dictionary<string,DateTime>(StringComparer.OrdinalIgnoreCase); // COLS-06
                 // CORE-28: a changed row takes the index service's total too, once the service has read
                 // the change journal past the row's newest change (it reads it every 250 ms); asked
                 // sooner it could still report the old total. Measuring on disk instead never finished
                 // on C:\, where something below Users or ProgramData changes every second.
-                long newest=changed.Where(c=>todo.Any(e=>c.Key==""||SizeCache.Within(c.Key,e.Path)||SizeCache.Within(e.Path,c.Key))).Select(c=>c.Value).DefaultIfEmpty(long.MinValue).Max();
-                if(newest!=long.MinValue&&newest+(long)IndexCatchUp.TotalMilliseconds-Environment.TickCount64 is var wait and >0)await Task.Delay(TimeSpan.FromMilliseconds(wait),cts.Token);
+                long newestChange=changed.Where(c=>todo.Any(e=>c.Key==""||SizeCache.Within(c.Key,e.Path)||SizeCache.Within(e.Path,c.Key))).Select(c=>c.Value).DefaultIfEmpty(long.MinValue).Max();
+                if(newestChange!=long.MinValue&&newestChange+(long)IndexCatchUp.TotalMilliseconds-Environment.TickCount64 is var wait and >0)await Task.Delay(TimeSpan.FromMilliseconds(wait),cts.Token);
                 var candidates=todo.Select(e=>e.Path).ToArray();
                 // A slow index must not hold the row sizes: after IndexWait the folders are measured.
-                if(candidates.Length>0)try{using var indexWait=CancellationTokenSource.CreateLinkedTokenSource(cts.Token);indexWait.CancelAfter(IndexWait);indexed=await FileExplorer.Search.IndexedSearch.FolderSizesAsync(candidates,indexWait.Token);}
+                if(candidates.Length>0)try{using var indexWait=CancellationTokenSource.CreateLinkedTokenSource(cts.Token);indexWait.CancelAfter(IndexWait);indexed=await FileExplorer.Search.IndexedSearch.FolderSizesAsync(candidates,indexWait.Token,newest);}
                 catch(OperationCanceledException)when(!cts.Token.IsCancellationRequested){}
                 catch(Exception ex)when(ex is InvalidOperationException or System.ComponentModel.Win32Exception){} // unavailable metadata: actual scoped traversal below
                 await Task.Run(()=>Parallel.ForEach(todo,new ParallelOptions{MaxDegreeOfParallelism=2,CancellationToken=cts.Token},e=>
@@ -1538,7 +1547,7 @@ public partial class PaneView : UserControl
                     {
                         if(cts.IsCancellationRequested||sizing!=cts||!items.Contains(e)||publication.Invalid)return;
                         e.SizeSource=fromIndex?FileExplorer.Search.IndexedSearch.SizeSource:"Filesystem measurement";
-                        e.Size=total;StatsSoon(sizeArrival:true);
+                        e.Size=total;if(fromIndex&&newest.TryGetValue(Path.TrimEndingDirectorySeparator(e.Path),out var latest))e.Newest=latest;StatsSoon(sizeArrival:true);
                     }).Task.GetAwaiter().GetResult();
                 }),cts.Token);
             }

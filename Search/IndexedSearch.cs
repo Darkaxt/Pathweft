@@ -59,9 +59,9 @@ internal static class IndexedSearch
 
     // Exact folders; a missing key means unknown, and the caller measures it.
     // An absent service answers nothing, so every folder is measured.
-    internal static async Task<Dictionary<string, long>> FolderSizesAsync(IEnumerable<string> paths, CancellationToken token)
+    internal static async Task<Dictionary<string, long>> FolderSizesAsync(IEnumerable<string> paths, CancellationToken token, Dictionary<string, DateTime> newest = null)
     {
-        if (await Service.FolderSizesAsync(paths, token).ConfigureAwait(false) is { } sizes) return sizes;
+        if (await Service.FolderSizesAsync(paths, token, newest).ConfigureAwait(false) is { } sizes) return sizes;
         return new(StringComparer.OrdinalIgnoreCase);
     }
 

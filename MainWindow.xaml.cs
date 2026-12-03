@@ -1142,11 +1142,11 @@ public partial class MainWindow : Window
             SelSub.Text = sel.Count == 1 ? sel[0].Name : folder > 0 ? $"{100.0 * bytes / folder:0.#}% of this folder" : "";
             return;
         }
-        var newest = active.Items.Where(e => e.Modified != default).MaxBy(e => e.Modified);
+        var newest = active.Items.Where(e => e.Modified != default).MaxBy(e => e.LastChange); // COLS-06: a folder's latest change inside it
         SelectionCard.Visibility=newest!=null?Visibility.Visible:Visibility.Collapsed;
         SelIcon.Text = "\uE823"; // clock
         SelTitle.Text = "Latest change";
-        SelValue.Text = newest == null ? "—" : Ago(newest.Modified);
+        SelValue.Text = newest == null ? "—" : Ago(newest.LastChange);
         SelSub.Text = newest?.Name ?? "";
     }
 

@@ -147,7 +147,7 @@ internal static class ColumnCatalog
     {
         "Name" => e.Name,
         "Path" => e.Path,
-        "Modified" => e.Modified == default ? "" : e.Modified.ToString("yyyy-MM-dd HH:mm:ss"),
+        "Modified" => e.Modified == default ? "" : e.LastChange.ToString("yyyy-MM-dd HH:mm:ss"),
         "Created" => e.Created == default ? "" : e.Created.ToString("yyyy-MM-dd HH:mm:ss"),
         "Accessed" => e.Accessed == default ? "" : e.Accessed.ToString("yyyy-MM-dd HH:mm:ss"),
         "Size" => e.IsDir && e.DisplaySize < 0 ? "" : e.DisplaySize < 0 ? "" : e.DisplaySize.ToString(),
