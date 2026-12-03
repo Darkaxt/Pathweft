@@ -10,7 +10,7 @@ use crate::state::{Kind, Service, Slot};
 use pathweft_index::ffi::*;
 use pathweft_index::protocol::*;
 use pathweft_index::magic;
-use pathweft_index::query::{self, Outcome, Unknown};
+use pathweft_index::query::{self, Access, Outcome, Unknown};
 use std::sync::atomic::Ordering;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
