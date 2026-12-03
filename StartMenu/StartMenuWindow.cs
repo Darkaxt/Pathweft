@@ -453,19 +453,27 @@ internal sealed class StartMenuWindow : Window
     internal async void ShowItemIcon(Entry e, Button row)
     {
         pictureFor = row;
-        if (!options.UserPicture || e.Kind == EntryKind.Command) return;
+        if (!options.UserPicture) return;
+        if (e.Kind == EntryKind.Command) { RestingPicture(row); return; }
         var icon = await CachedIcon(e, Pixels(48));
         if (pictureFor == row && row.IsMouseOver) picture.ShowIcon(icon);
     }
 
     /// The pointer gone from an item: the picture shows the open jump list's program, as StartAllBack's does, or the user.
-    internal async void RestorePicture()
+    /// Deferred until the mouse move's input is handled, so moving straight onto the next item keeps the current icon until
+    /// that item's icon replaces it, instead of flashing the account picture between them (SAB-28).
+    internal void RestorePicture()
     {
         pictureFor = null;
+        Dispatcher.BeginInvoke(() => { if (pictureFor == null) RestingPicture(null); }, DispatcherPriority.Background);
+    }
+
+    async void RestingPicture(Button forRow)
+    {
         var owner = jumpOwner;
         if (owner == null || !options.UserPicture) { picture.ShowIcon(null); return; }
         var icon = await CachedIcon(owner, Pixels(48));
-        if (jumpOwner == owner && pictureFor == null) picture.ShowIcon(icon);
+        if (jumpOwner == owner && pictureFor == forRow) picture.ShowIcon(icon);
     }
 
     // ---- warm-up (SAB-12) ----

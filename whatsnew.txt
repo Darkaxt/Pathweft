@@ -4,7 +4,7 @@
 ## 1.1.145 | 2026-12-03 | Start menu glass and right column as StartAllBack's
 - **Glass**: the Start menu's glass is made exactly as StartAllBack makes it, so Windows 7 and Plain8 have its tone in light and dark, and with Blur off the menu is clear instead of dark.
 - **Right column**: Terminal shows only when Windows Terminal is installed; in a remote desktop session Windows Security follows Run...; the separators are StartAllBack's, shorter and closer to the rows.
-- **Recent Items**: files show their type's icon even when they are gone, and pointing at an item in the menu shows its icon in the picture's place.
+- **Recent Items**: files show their type's icon even when they are gone, and pointing at an item in the menu shows its icon in the picture's place. Moving from one item to the next no longer flashes your account picture between their icons.
 - **No account picture**: an account without a picture shows StartAllBack's grey contact symbol, light or dark.
 
 ## 1.1.144 | 2026-12-03 | Index service without the Visual C++ runtime
