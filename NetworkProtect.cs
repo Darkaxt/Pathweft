@@ -79,13 +79,13 @@ internal sealed partial class PerformancePanel
         protectList.SetResourceReference(Control.ForegroundProperty,"Palette.E8EEF6");AutomationProperties.SetName(protectList,"Protect apps");
         VirtualizingPanel.SetIsVirtualizing(protectList,true);VirtualizingPanel.SetVirtualizationMode(protectList,VirtualizationMode.Recycling);ScrollViewer.SetCanContentScroll(protectList,true);
         var view=new GridView{AllowsColumnReorder=false};
-        view.Columns.Add(new GridViewColumn{Header="App",CellTemplate=NetworkAppCell(),Width=210});
-        view.Columns.Add(new GridViewColumn{Header="In",CellTemplate=PillCell("In"),Width=136});
-        view.Columns.Add(new GridViewColumn{Header="Out",CellTemplate=PillCell("Out"),Width=136});
-        view.Columns.Add(new GridViewColumn{Header="Publisher · version",CellTemplate=TextCell("PublisherText"),Width=190});
-        view.Columns.Add(new GridViewColumn{Header="Hosts (24 h)",CellTemplate=TextCell("HostsText"),Width=190});
-        view.Columns.Add(new GridViewColumn{Header="↓",DisplayMemberBinding=new Binding("DownRateText"),Width=76});
-        view.Columns.Add(new GridViewColumn{Header="↑",DisplayMemberBinding=new Binding("UpRateText"),Width=76});
+        view.Columns.Add(new GridViewColumn{Header="App",CellTemplate=NetworkAppCell(),Width=200});
+        view.Columns.Add(new GridViewColumn{Header="In",CellTemplate=PillCell("In"),Width=116});
+        view.Columns.Add(new GridViewColumn{Header="Out",CellTemplate=PillCell("Out"),Width=116});
+        view.Columns.Add(new GridViewColumn{Header="Publisher · version",CellTemplate=TextCell("PublisherText"),Width=170});
+        view.Columns.Add(new GridViewColumn{Header="Hosts (24 h)",CellTemplate=TextCell("HostsText"),Width=170});
+        view.Columns.Add(new GridViewColumn{Header="↓",DisplayMemberBinding=new Binding("DownRateText"),Width=70});
+        view.Columns.Add(new GridViewColumn{Header="↑",DisplayMemberBinding=new Binding("UpRateText"),Width=70});
         view.Columns.Add(new GridViewColumn{Header="Traffic (24 h)",CellTemplate=TrafficCell(),Width=150});
         protectList.View=view;Grid.SetRow(protectList,3);protectPage.Children.Add(protectList);
     }
