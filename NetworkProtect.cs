@@ -80,8 +80,8 @@ internal sealed partial class PerformancePanel
         VirtualizingPanel.SetIsVirtualizing(protectList,true);VirtualizingPanel.SetVirtualizationMode(protectList,VirtualizationMode.Recycling);ScrollViewer.SetCanContentScroll(protectList,true);
         var view=new GridView{AllowsColumnReorder=false};
         view.Columns.Add(new GridViewColumn{Header="App",CellTemplate=NetworkAppCell(),Width=210});
-        view.Columns.Add(new GridViewColumn{Header="In",CellTemplate=PillCell("In"),Width=96});
-        view.Columns.Add(new GridViewColumn{Header="Out",CellTemplate=PillCell("Out"),Width=96});
+        view.Columns.Add(new GridViewColumn{Header="In",CellTemplate=PillCell("In"),Width=136});
+        view.Columns.Add(new GridViewColumn{Header="Out",CellTemplate=PillCell("Out"),Width=136});
         view.Columns.Add(new GridViewColumn{Header="Publisher · version",CellTemplate=TextCell("PublisherText"),Width=190});
         view.Columns.Add(new GridViewColumn{Header="Hosts (24 h)",CellTemplate=TextCell("HostsText"),Width=190});
         view.Columns.Add(new GridViewColumn{Header="↓",DisplayMemberBinding=new Binding("DownRateText"),Width=76});

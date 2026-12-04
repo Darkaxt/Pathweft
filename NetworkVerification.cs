@@ -174,6 +174,7 @@ public partial class MainWindow
     {
         var rows=performance.ProtectRowsForVerification;
         var foreign=rows.First(r=>r.Id==32);var refused=rows.First(r=>r.Id==31);var curl=rows.First(r=>r.Id==24);
+        check(!performance.NetworkStatusShownForVerification&&performance.NetworkTitleForVerification=="Network","Protect shows neither the Traffic Monitor graph note nor its selected app: "+performance.NetworkTitleForVerification);
         check(foreign.OutText=="Blocked"&&foreign.OutState=="blocked"&&foreign.OutTip.Contains("GlassWire foreign out")&&foreign.OutTip.Contains("not created by Pathweft")&&foreign.InText=="Allowed",
             "NET-22 an app another rule blocks shows Blocked and names the rule: "+foreign.OutTip);
         check(refused.InText=="Blocked: Public"&&refused.InTip.Contains("not on the current network"),"NET-22 a block on some networks only says which: "+refused.InText+" | "+refused.InTip);

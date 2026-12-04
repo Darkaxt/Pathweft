@@ -59,6 +59,8 @@ internal sealed partial class PerformancePanel
     internal Task NetworkLoadForVerification=>networkLoad;
     internal Task NetworkPollForVerification=>networkPoll;
     internal string NetworkStatusForVerification=>networkStatus.Text;
+    internal bool NetworkStatusShownForVerification=>networkStatus.Visibility==Visibility.Visible;
+    internal string NetworkTitleForVerification=>networkTitle.Text;
     internal string NetworkSplitForVerification=>networkSplit;
     internal string NetworkCardForVerification=>values[Network].Text+" | "+subtitles[Network].Text;
     internal NetworkAppRow[] NetworkAppsForVerification=>networkApps.ItemsSource as NetworkAppRow[]??[];
@@ -127,6 +129,9 @@ internal sealed partial class PerformancePanel
         networkTab=tab;
         for(int i=0;i<3;i++){networkTabs[i].Tag=i==tab?"on":null;AutomationProperties.SetItemStatus(networkTabs[i],i==tab?"Selected":"");}
         networkPage.Content=tab switch{1=>protectPage,2=>logPage,_=>trafficPage};
+        // The graph note and the selected app belong to the Traffic Monitor only.
+        networkStatus.Visibility=tab==0?Visibility.Visible:Visibility.Collapsed;
+        networkTitle.Text=tab==0&&networkAppName!=null?"Network · "+networkAppName:"Network";
         if(selected!=Network)return;
         if(tab==0)LoadNetwork();else if(tab==1)LoadProtect();else ShowNetworkLog();
     }
