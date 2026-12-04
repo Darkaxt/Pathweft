@@ -31,10 +31,11 @@ public partial class MainWindow
         File.WriteAllText(Path.Combine(root,"selection.txt"),"Maintenance must preserve this browser");await S1Verification.Navigate(active,root);
         active.ListForVerification.SelectedItem=active.Items.First(x=>!x.IsUp);string path=active.Dir;var selection=active.Selected.Select(x=>x.Path).ToArray();
         MaintenanceCommand.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));await paneModeWork;UpdateLayout();
-        check(!maintenance.IsVisible&&PaneArea.IsVisible&&!AnalysisVisible&&TerminalCommand.IsEnabled&&Equals(MaintenanceCommand.Tag,"on")&&maintenance.Cards.IsVisible,"Brush first opens only the six Maintenance cards, preserving the usable file browser");
+        check(!maintenance.IsVisible&&PaneArea.IsVisible&&!AnalysisVisible&&Equals(MaintenanceCommand.Tag,"on")&&maintenance.Cards.IsVisible,"Brush first opens only the six Maintenance cards, keeping the file browser shown");
+        check(MaintenanceCommand.IsEnabled&&!PerformanceCommand.IsEnabled&&!NetworkCommand.IsEnabled&&!TerminalCommand.IsEnabled&&!DeleteCommand.IsEnabled&&!TransfersButton.IsEnabled&&!HiddenToggle.IsEnabled&&!AdministratorCommand.IsEnabled,"TOOLBAR-02 Maintenance mode disables every command except Maintenance itself while the files show");
         string automaticState=maintenance.State;
         await maintenance.CategoryForVerification("Cleanup");UpdateLayout();
-        check(maintenance.IsVisible&&!PaneArea.IsVisible&&AnalysisVisible&&!TerminalCommand.IsEnabled&&MaintenanceCommand.IsEnabled&&!PerformanceCommand.IsEnabled&&!AdministratorCommand.IsEnabled&&!HiddenToggle.IsEnabled,
+        check(maintenance.IsVisible&&!PaneArea.IsVisible&&AnalysisVisible&&!TerminalCommand.IsEnabled&&MaintenanceCommand.IsEnabled&&!PerformanceCommand.IsEnabled&&!NetworkCommand.IsEnabled&&!AdministratorCommand.IsEnabled&&!HiddenToggle.IsEnabled,
             "Cleanup card opens the analysis section and disables every command except Maintenance itself, including Performance and the shield");
         check(!maintenance.ActionLabelsForVerification.Contains("Refresh")&&!maintenance.ActionLabelsForVerification.Contains("Analyze"),"Maintenance has no manual Refresh or generic Analyze action");
         var managerProgress=new CleanupProgressWindow(this,"Npm fixture",()=>{});
@@ -142,19 +143,21 @@ public partial class MainWindow
         check(!maintenance.IsVisible&&PaneArea.IsVisible&&maintenance.State=="All categories reviewed. Nothing has been removed.","Maintenance reopens cards-first after the original analysis and review disposal finish");
         check(maintenance.Cards.IsVisible&&!StatsRow.IsVisible&&!performance.IsVisible&&((System.Windows.Controls.Primitives.UniformGrid)maintenance.Cards).Children.Count==6,"Brush replaces the bottom statistics with exactly six maintenance summary tabs");
         check(!PerformanceMode&&PerformanceCommand.Tag==null&&System.Windows.Automation.AutomationProperties.GetItemStatus(PerformanceCommand)=="Off"&&
-            PerformanceCommand.IsEnabled&&AdministratorCommand.IsEnabled&&TerminalCommand.IsEnabled&&HiddenToggle.IsEnabled&&PerformanceCommand.Opacity==1&&
-            System.Windows.Automation.AutomationProperties.GetItemStatus(AdministratorCommand)!="Explorer only"&&!AdministratorSession.Available,
-            "Maintenance cards leave the file panes and every toolbar command, including Performance and the shield, usable without starting the Maintenance backend");
+            !PerformanceCommand.IsEnabled&&!AdministratorCommand.IsEnabled&&!TerminalCommand.IsEnabled&&!HiddenToggle.IsEnabled&&MaintenanceCommand.IsEnabled&&
+            System.Windows.Automation.AutomationProperties.GetItemStatus(AdministratorCommand)=="Explorer only"&&!AdministratorSession.Available,
+            "TOOLBAR-02 Maintenance cards leave the file panes shown and only the brush enabled, without starting the Maintenance backend");
+        MaintenanceCommand.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));await paneModeWork;UpdateLayout();
+        check(!maintenanceVisible&&StatsRow.IsVisible&&PerformanceCommand.IsEnabled&&NetworkCommand.IsEnabled&&MaintenanceCommand.IsEnabled&&TerminalCommand.IsEnabled&&HiddenToggle.IsEnabled&&AdministratorCommand.IsEnabled,"TOOLBAR-02 the brush again restores the statistics and every command");
         PerformanceCommand.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));await paneModeWork;UpdateLayout();
-        check(!maintenanceVisible&&!maintenance.IsVisible&&PerformanceMode&&MaintenanceCommand.Tag==null&&Equals(PerformanceCommand.Tag,"on")&&
-            PerformanceCommand.Opacity==1&&AdministratorCommand.IsEnabled&&AdministratorCommand.Opacity==1&&MaintenanceCommand.IsEnabled&&HiddenToggle.IsEnabled&&TerminalCommand.IsEnabled,
-            "Performance cards replace Maintenance's and leave the file panes and every toolbar command usable");
+        check(!maintenanceVisible&&!maintenance.IsVisible&&PerformanceMode&&MaintenanceCommand.Tag==null&&Equals(PerformanceCommand.Tag,"on")&&PaneArea.IsVisible&&
+            PerformanceCommand.IsEnabled&&PerformanceCommand.Opacity==1&&!AdministratorCommand.IsEnabled&&!MaintenanceCommand.IsEnabled&&!NetworkCommand.IsEnabled&&!HiddenToggle.IsEnabled&&!TerminalCommand.IsEnabled,
+            "TOOLBAR-02 Performance cards keep the file panes shown and disable every command except Performance, as Maintenance does");
         PerformanceCommand.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));await paneModeWork;UpdateLayout();
         check(!PerformanceMode&&PerformanceCommand.Tag==null&&StatsRow.IsVisible&&PaneArea.IsVisible,"Performance toolbar switches off to the standard file view");
         PerformanceCommand.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));await paneModeWork;performance.Select(PerformancePanel.Cpu);UpdateLayout();
         check(PerformanceMode&&performance.Analysis.IsVisible&&Equals(PerformanceCommand.Tag,"on"),"Performance owns the pane before switching to Maintenance");
         check(!AdministratorCommand.IsEnabled&&AdministratorCommand.Opacity==0.4&&System.Windows.Automation.AutomationProperties.GetItemStatus(AdministratorCommand)=="Explorer only"&&
-            PerformanceCommand.IsEnabled&&!MaintenanceCommand.IsEnabled&&!HiddenToggle.IsEnabled&&!PanesCommand.IsEnabled&&!TerminalCommand.IsEnabled,
+            PerformanceCommand.IsEnabled&&!MaintenanceCommand.IsEnabled&&!NetworkCommand.IsEnabled&&!HiddenToggle.IsEnabled&&!PanesCommand.IsEnabled&&!TerminalCommand.IsEnabled,
             "A Performance panel replacing the files disables every command except Performance itself, including Maintenance and the shield");
         MaintenanceCommand.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));await paneModeWork;UpdateLayout();
         check(!PerformanceMode&&!performance.IsVisible&&!performance.Analysis.IsVisible&&performance.Selected==-1&&PerformanceCommand.Tag==null,"Entering Maintenance exits the prior Performance cards and analysis");

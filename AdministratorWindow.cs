@@ -15,12 +15,12 @@ public partial class MainWindow
         Closed+=(_,_)=>AdministratorSession.Changed-=AdministratorChanged;
         UpdateAdministrator();
     }
-    // The shield manages file-browsing authority only: usable whenever the file panes show,
-    // disabled while a Performance panel or Maintenance category replaces them (see ShowAnalysis).
+    // The shield manages file-browsing authority only: usable in plain browsing, disabled while
+    // a special mode (Performance, Network, Maintenance) is on (TOOLBAR-02, see ShowAnalysis).
     // Performance and Maintenance elevated work uses the launch-time and Maintenance sessions.
     void UpdateAdministrator()
     {
-        bool admin=AdministratorSession.Browsing,ready=AdministratorSession.Available,away=AnalysisVisible;
+        bool admin=AdministratorSession.Browsing,ready=AdministratorSession.Available,away=Mode!=SpecialMode.None;
         AdministratorCommand.Tag=admin?"on":null;
         string caption=away?"Explorer administrator access is available in file mode":admin?"Administrator access — switch to standard":ready?"Standard access — administrator session ready":"Standard access — switch to administrator";
         AdministratorCommand.ToolTip=caption;AutomationProperties.SetName(AdministratorCommand,caption);
@@ -51,9 +51,9 @@ public partial class MainWindow
         FileExplorer.Preview.PreviewSession.RefreshAll(); // ACCESS-10: previews read with the new access too
     }
     async void Administrator_Click(object sender,RoutedEventArgs e)
-    {if(changingAccess||AnalysisVisible)return;accessWork=ToggleAdministrator();await accessWork;}
+    {if(changingAccess||Mode!=SpecialMode.None)return;accessWork=ToggleAdministrator();await accessWork;}
     async void RequestAdministrator()
-    {if(changingAccess||AnalysisVisible||AdministratorSession.Browsing)return;accessWork=ToggleAdministrator();await accessWork;}
+    {if(changingAccess||Mode!=SpecialMode.None||AdministratorSession.Browsing)return;accessWork=ToggleAdministrator();await accessWork;}
     async Task ToggleAdministrator()
     {
         changingAccess=true;UpdateAdministrator();

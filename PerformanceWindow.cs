@@ -16,6 +16,17 @@ public partial class MainWindow
     readonly Dictionary<PaneView,bool> performanceModes=new();
     // NET-26: the Network view is its own mode, not a Performance card.
     readonly Dictionary<PaneView,bool> networkModes=new();
+    // TOOLBAR-02: Performance, Network and Maintenance are one template of special mode, each with its
+    // own cards and view. The mode's button swaps the bottom statistics for its cards and the files
+    // stay; a card opens its view in the main pane and Back returns to the files with the cards kept;
+    // the button again leads back to the folder statistics. While a mode is on, every other toolbar
+    // command is disabled (ShowAnalysis), so a mode is always left through its own button.
+    internal enum SpecialMode{None,Performance,Network,Maintenance}
+    static readonly SpecialMode[] SpecialModes={SpecialMode.Performance,SpecialMode.Network,SpecialMode.Maintenance};
+    SpecialMode Mode=>maintenanceVisible?SpecialMode.Maintenance:active==null?SpecialMode.None
+        :performanceModes.GetValueOrDefault(active)?SpecialMode.Performance:networkModes.GetValueOrDefault(active)?SpecialMode.Network:SpecialMode.None;
+    Button ModeCommand(SpecialMode mode)=>mode switch{SpecialMode.Performance=>PerformanceCommand,SpecialMode.Network=>NetworkCommand,SpecialMode.Maintenance=>MaintenanceCommand,_=>null};
+    static string ModeLabel(SpecialMode mode)=>mode switch{SpecialMode.Performance=>"Show performance",SpecialMode.Network=>"Show network",_=>"Show maintenance"};
     void InitializePerformance()
     {
         InitializeAdministrator();
@@ -49,59 +60,46 @@ public partial class MainWindow
         Status.Text=text;
         tray?.ShowBalloonTip(10000,"Pathweft network monitor",text,System.Windows.Forms.ToolTipIcon.Info);
     }
-    async void Performance_Click(object sender,RoutedEventArgs e)
+    async void Performance_Click(object sender,RoutedEventArgs e)=>await ModeClick(SpecialMode.Performance);
+    // NET-14, NET-30: the Network button is a special mode like Performance (TOOLBAR-02).
+    async void Network_Click(object sender,RoutedEventArgs e)=>await ModeClick(SpecialMode.Network);
+    async void Maintenance_Click(object sender,RoutedEventArgs e)=>await ModeClick(SpecialMode.Maintenance);
+    async Task ModeClick(SpecialMode mode)
     {
-        if(changingPaneMode)return;paneModeWork=TogglePerformance();await paneModeWork;
+        if(changingPaneMode)return;paneModeWork=ToggleMode(mode);await paneModeWork;
     }
-    async Task TogglePerformance()
-    {
-        if(changingPaneMode)return;changingPaneMode=true;
-        Task draining=Task.CompletedTask;
-        try
-        {
-        if(maintenanceVisible)draining=CloseMaintenance();
-        if(active==null)return;
-        bool wasNetwork=NetworkMode;networkModes[active]=false;
-        performanceModes[active]=!performanceModes.GetValueOrDefault(active);
-        if(!performanceModes[active]||wasNetwork)performance.Select(-1);
-        RefreshPerformance();ArrangeStats();
-        }
-        finally{changingPaneMode=false;}
-        await draining;
-    }
-    // NET-14, NET-26, NET-30: like Performance, the Network button only swaps the bottom strip (to the
-    // three network widgets) and leads back to the folder statistics; a widget opens the Network view.
-    async void Network_Click(object sender,RoutedEventArgs e)
-    {
-        if(changingPaneMode)return;paneModeWork=ToggleNetwork();await paneModeWork;
-    }
-    bool NetworkMode=>!maintenanceVisible&&active!=null&&networkModes.GetValueOrDefault(active);
-    async Task ToggleNetwork()
+    Task TogglePerformance()=>ToggleMode(SpecialMode.Performance);
+    Task ToggleNetwork()=>ToggleMode(SpecialMode.Network);
+    Task ToggleMaintenance()=>ToggleMode(SpecialMode.Maintenance);
+    // TOOLBAR-02: the one toggle of every special mode. Its button turns it on from the folder
+    // statistics and off again; a mode that is on is left first (only reachable from code, since
+    // the toolbar disables the other modes' buttons).
+    async Task ToggleMode(SpecialMode mode)
     {
         if(changingPaneMode)return;changingPaneMode=true;
-        Task draining=Task.CompletedTask;
+        Task work=Task.CompletedTask;
         try
         {
-        if(maintenanceVisible)draining=CloseMaintenance();
-        if(active==null)return;
-        if(NetworkMode){networkModes[active]=false;performance.Select(-1);}
-        else{performanceModes[active]=false;networkModes[active]=true;performance.Select(-1);}
+        var from=Mode;bool opening=mode==SpecialMode.Maintenance&&from!=mode;
+        if(from==SpecialMode.Maintenance)work=CloseMaintenance();
+        if(active!=null){performanceModes[active]=false;networkModes[active]=false;}
+        performance.Select(-1);
+        if(opening){EnsureMaintenance();maintenanceVisible=true;}
+        else if(mode!=from&&active!=null)(mode==SpecialMode.Performance?performanceModes:networkModes)[active]=true;
         RefreshPerformance();ArrangeStats();
+        if(opening)work=OpenMaintenance();
         }
         finally{changingPaneMode=false;}
-        await draining;
+        await work;
     }
-    bool PerformanceMode=>!maintenanceVisible&&active!=null&&performanceModes.GetValueOrDefault(active);
+    bool PerformanceMode=>Mode==SpecialMode.Performance;
+    bool NetworkMode=>Mode==SpecialMode.Network;
     void RefreshPerformance()
     {
         if(performance==null)return;
         performance.SetFolder(active?.Dir);performance.NetworkOnly=NetworkMode;
         Motion.SetShown(performance,!maintenanceVisible&&(PerformanceMode||NetworkMode)&&IsVisible&&WindowState!=WindowState.Minimized);
         ShowAnalysis();
-        PerformanceCommand.Tag=PerformanceMode?"on":null;
-        AutomationProperties.SetItemStatus(PerformanceCommand,PerformanceMode?"On":"Off");
-        string label=PerformanceMode?"Show folder statistics":"Show performance";
-        PerformanceCommand.ToolTip=label;AutomationProperties.SetName(PerformanceCommand,label);
     }
     bool AnalysisVisible=>maintenanceVisible&&maintenance?.Expanded==true||performance?.Selected>=0&&(PerformanceMode||NetworkMode);
     void ShowAnalysis()
@@ -112,55 +110,28 @@ public partial class MainWindow
         PaneArea.Visibility=AnalysisVisible?Visibility.Collapsed:Visibility.Visible;
         HiddenToggle.Visibility=Visibility.Visible;
         HiddenToggle.Tag=Settings.ShowHidden?"on":null;
-        // One rule for the whole bar: it follows what is on screen. While the file panes show
-        // (the Performance or Maintenance cards only replace the bottom statistics) every
-        // command works as usual. A Performance panel or Maintenance category that replaces
-        // the panes disables everything except its own button, which leads back; Transfers is
-        // global. File actions thereby never target a selection hidden behind the view.
-        bool files=!AnalysisVisible;
-        var owner=files?null:maintenanceVisible?MaintenanceCommand:NetworkMode?NetworkCommand:PerformanceCommand;
+        // TOOLBAR-02, one rule for the whole bar: while a special mode is on (its cards, with or
+        // without its view), every command except that mode's own button is disabled, including
+        // the other modes, Transfers, the shield, Analyze space and Index contents.
+        var owner=ModeCommand(Mode);
         foreach(var button in CommandButtons.Children.OfType<Button>())
-            if(button!=TransfersButton&&button!=AdministratorCommand&&button!=AnalyzeSpaceCommand&&button!=IndexContentsCommand)button.IsEnabled=files||button==owner||(button==NetworkCommand||button==PerformanceCommand)&&!maintenanceVisible;
-        RefreshNetworkCommand();
+            if(button!=AdministratorCommand&&button!=AnalyzeSpaceCommand&&button!=IndexContentsCommand)button.IsEnabled=owner==null||button==owner;
+        foreach(var mode in SpecialModes)
+        {
+            var button=ModeCommand(mode);bool on=Mode==mode;
+            button.Tag=on?"on":null;AutomationProperties.SetItemStatus(button,on?"On":"Off");
+            string label=on?"Show folder statistics":ModeLabel(mode);button.ToolTip=label;AutomationProperties.SetName(button,label);
+        }
         UpdateSpaceCommandState();
-        MaintenanceCommand.Tag=maintenanceVisible?"on":null;
         UpdateAdministrator();
-        AutomationProperties.SetItemStatus(MaintenanceCommand,maintenanceVisible?"On":"Off");
-        MaintenanceCommand.ToolTip=maintenanceVisible?"Show folder statistics":"Show maintenance";
     }
-    void RefreshNetworkCommand()
+    void EnsureMaintenance()
     {
-        NetworkCommand.Tag=NetworkMode?"on":null;
-        AutomationProperties.SetItemStatus(NetworkCommand,NetworkMode?"On":"Off");
-        string network=NetworkMode?"Show files":"Show network";
-        NetworkCommand.ToolTip=network;AutomationProperties.SetName(NetworkCommand,network);
-    }
-    async void Maintenance_Click(object sender,RoutedEventArgs e)
-    {
-        if(changingPaneMode)return;paneModeWork=ToggleMaintenance();await paneModeWork;
-    }
-    async Task ToggleMaintenance()
-    {
-        if(changingPaneMode)return;changingPaneMode=true;
-        Task loading=Task.CompletedTask;
-        try
-        {
-        if(maintenanceVisible){loading=CloseMaintenance();}
-        else
-        {
-        if(maintenance==null)
-        {
-            maintenance=new();Grid.SetRow(maintenance,0);((Grid)StatsRow.Parent).Children.Add(maintenance);
-            Grid.SetRow(maintenance.Cards,1);((Grid)StatsRow.Parent).Children.Add(maintenance.Cards);
-            maintenance.AnalysisChanged+=ShowAnalysis;
-            maintenance.Back+=()=>{ShowAnalysis();active?.FocusList();};
-        }
-        if(active!=null){performanceModes[active]=false;networkModes[active]=false;}
-        performance.Select(-1);maintenanceVisible=true;ArrangeStats();loading=OpenMaintenance();
-        }
-        }
-        finally{changingPaneMode=false;}
-        await loading;
+        if(maintenance!=null)return;
+        maintenance=new();Grid.SetRow(maintenance,0);((Grid)StatsRow.Parent).Children.Add(maintenance);
+        Grid.SetRow(maintenance.Cards,1);((Grid)StatsRow.Parent).Children.Add(maintenance.Cards);
+        maintenance.AnalysisChanged+=ShowAnalysis;
+        maintenance.Back+=()=>{ShowAnalysis();active?.FocusList();};
     }
     async Task OpenMaintenance()
     {

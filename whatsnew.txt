@@ -3,6 +3,7 @@
 
 ## 1.1.152 | 2026-12-05 | Network button like Performance
 - **Network button like Performance**: it swaps the bottom cards to the three network widgets and keeps the files in the main pane; a widget opens the Network view, and Back to files returns to the files with the widgets kept.
+- **One behaviour for Performance, Network and Maintenance**: the three buttons now work the same way, and while one of them is on, every other toolbar button is disabled.
 - **Network widgets**: the same height and number size as the performance cards; each WAN, LAN and Tailscale bar now starts right of its figure on the same line.
 
 ## 1.1.151 | 2026-12-04 | Network view of its own
