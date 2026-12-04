@@ -452,6 +452,25 @@ pub fn run(opts: Options) -> Result<Arc<Service>, String> {
             })
             .map_err(|e| e.to_string())?;
     }
+    {
+        // Folder blocks (NET-24): new programs in a blocked folder get their rules.
+        let svc2 = svc.clone();
+        std::thread::Builder::new()
+            .name("folder-sync".into())
+            .spawn(move || {
+                let mut next = Instant::now();
+                while !svc2.stopping() {
+                    if Instant::now() >= next {
+                        next = Instant::now() + Duration::from_secs(crate::folders::SYNC_EVERY_S);
+                        if let Err(e) = crate::store::open_write(&svc2.store_path).and_then(|c| crate::folders::sync(&c, &crate::protect::SystemRunner, now_unix())) {
+                            warning!("folder sync: {e}");
+                        }
+                    }
+                    std::thread::sleep(Duration::from_millis(500));
+                }
+            })
+            .map_err(|e| e.to_string())?;
+    }
     Ok(svc)
 }
 

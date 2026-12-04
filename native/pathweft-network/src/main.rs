@@ -30,6 +30,8 @@ mod etw;
 #[cfg(windows)]
 mod ffi;
 #[cfg(windows)]
+mod folders;
+#[cfg(windows)]
 mod identity;
 #[cfg(windows)]
 mod ifaces;
@@ -37,6 +39,8 @@ mod ifaces;
 mod install;
 #[cfg(windows)]
 mod log;
+#[cfg(windows)]
+mod migrate;
 #[cfg(windows)]
 mod net;
 #[cfg(windows)]

@@ -8,8 +8,10 @@ namespace FileExplorer;
 // table shows each app's effective state (any enabled block rule, not only
 // Pathweft's) and the Rules report names duplicates, rules for missing programs,
 // allow rules a block overrides, Group Policy rules and stale Pathweft rules.
-// Pathweft changes only its own rules; it never edits or removes other rules.
-public sealed record FirewallRule(string Name,string Group,string Program,string Dir,bool Block,bool Enabled,int Profiles,bool Locked)
+// Pathweft changes only its own rules; other rules change only through the
+// owner-started GlassWire migration (NET-23, NET-25, FirewallMigration.cs).
+// AnyScope: any protocol, port, address, interface and no service (NET-25).
+public sealed record FirewallRule(string Name,string Group,string Program,string Dir,bool Block,bool Enabled,int Profiles,bool Locked,bool AnyScope=true)
 {
     public const int Domain=1,Private=2,Public=4,All=7;
     public bool Pathweft=>Name.StartsWith("Pathweft Protect ",StringComparison.Ordinal);
@@ -21,6 +23,9 @@ internal sealed class FirewallState
 {
     public FirewallRule[] Rules{get;init;}=[];
     public int CurrentProfiles{get;init;}=FirewallRule.All;
+    /// <summary>Profiles whose default action blocks incoming or outgoing traffic (Windows defaults: incoming blocked, outgoing allowed).</summary>
+    public int DefaultBlockIn{get;init;}=FirewallRule.All;
+    public int DefaultBlockOut{get;init;}
     public string Error{get;init;}
     /// <summary>Reads the rules; the network scenario substitutes fixed rules.</summary>
     internal static Func<FirewallState> Source=Read;
@@ -56,7 +61,9 @@ internal sealed class FirewallState
             current=(int)p.CurrentProfileTypes;
             foreach(dynamic r in p.Rules)
             {
-                rules.Add(new FirewallRule((string)r.Name??"",(string)r.Grouping??"",(string)r.ApplicationName??"",(int)r.Direction==1?"in":"out",(int)r.Action==0,(bool)r.Enabled,(int)r.Profiles,false));
+                bool any=(int)r.Protocol==256&&AnyText((string)r.LocalPorts)&&AnyText((string)r.RemotePorts)&&AnyText((string)r.LocalAddresses)&&AnyText((string)r.RemoteAddresses)
+                    &&string.IsNullOrEmpty((string)r.serviceName)&&((string)r.InterfaceTypes is null or "" or "All")&&!(bool)r.EdgeTraversal;
+                rules.Add(new FirewallRule((string)r.Name??"",(string)r.Grouping??"",(string)r.ApplicationName??"",(int)r.Direction==1?"in":"out",(int)r.Action==0,(bool)r.Enabled,(int)r.Profiles,false,any));
                 object item=r;if(Marshal.IsComObject(item))Marshal.ReleaseComObject(item);
             }
         }
@@ -77,13 +84,36 @@ internal sealed class FirewallState
                 }
         }
         catch(Exception error)when(error is IOException or UnauthorizedAccessException or System.Security.SecurityException){}
-        return new FirewallState{Rules=[..rules],CurrentProfiles=current};
+        var (blockIn,blockOut)=Defaults();
+        return new FirewallState{Rules=[..rules],CurrentProfiles=current,DefaultBlockIn=blockIn,DefaultBlockOut=blockOut};
+    }
+
+    static bool AnyText(string text)=>string.IsNullOrEmpty(text)||text=="*";
+
+    static int? PolicyValue(string path,string name)
+    {
+        try{using var key=Registry.LocalMachine.OpenSubKey(path);return key?.GetValue(name) is int v?v:null;}
+        catch(Exception error)when(error is IOException or UnauthorizedAccessException or System.Security.SecurityException){return null;}
+    }
+
+    // Default actions per profile (1 = block), local policy overridden by Group Policy.
+    static (int In,int Out) Defaults()
+    {
+        int blockIn=0,blockOut=0;
+        (string Local,string Policy,int Bit)[] profiles=[("DomainProfile","DomainProfile",FirewallRule.Domain),("StandardProfile","PrivateProfile",FirewallRule.Private),("PublicProfile","PublicProfile",FirewallRule.Public)];
+        foreach(var (local,policy,bit) in profiles)
+        {
+            string l=@"SYSTEM\CurrentControlSet\Services\SharedAccess\Parameters\FirewallPolicy\"+local,g=@"SOFTWARE\Policies\Microsoft\WindowsFirewall\"+policy;
+            if((PolicyValue(g,"DefaultInboundAction")??PolicyValue(l,"DefaultInboundAction")??1)==1)blockIn|=bit;
+            if((PolicyValue(g,"DefaultOutboundAction")??PolicyValue(l,"DefaultOutboundAction")??0)==1)blockOut|=bit;
+        }
+        return(blockIn,blockOut);
     }
 
     // "v2.30|Action=Block|Active=TRUE|Dir=Out|Profile=Public|App=C:\x.exe|Name=...|"
     internal static FirewallRule ParsePolicy(string text)
     {
-        string action=null,dir=null,app="",name="",group="";bool active=true;int profiles=0;
+        string action=null,dir=null,app="",name="",group="";bool active=true,any=true;int profiles=0;
         foreach(var part in text.Split('|'))
         {
             int eq=part.IndexOf('=');if(eq<=0)continue;
@@ -97,10 +127,12 @@ internal sealed class FirewallState
                 case "Name":name=v;break;
                 case "EmbedCtxt":group=v;break;
                 case "Profile":profiles|=v switch{"Domain"=>FirewallRule.Domain,"Private"=>FirewallRule.Private,"Public"=>FirewallRule.Public,_=>0};break;
+                case "Protocol" or "LA4" or "LA6" or "RA4" or "RA6" or "Svc" or "IF" or "IFType" or "Edge":any=false;break;
+                default:if(k.StartsWith("LPort",StringComparison.Ordinal)||k.StartsWith("RPort",StringComparison.Ordinal))any=false;break;
             }
         }
         if(action==null||dir==null)return null;
-        return new FirewallRule(name,group,app,dir.Equals("In",StringComparison.OrdinalIgnoreCase)?"in":"out",action.Equals("Block",StringComparison.OrdinalIgnoreCase),active,profiles==0?FirewallRule.All:profiles,true);
+        return new FirewallRule(name,group,app,dir.Equals("In",StringComparison.OrdinalIgnoreCase)?"in":"out",action.Equals("Block",StringComparison.OrdinalIgnoreCase),active,profiles==0?FirewallRule.All:profiles,true,any);
     }
 
     /// <summary>Enabled block rules for a program and direction, other than Pathweft's own.</summary>
@@ -153,7 +185,7 @@ internal sealed class FirewallReport
             $"Allow rules overridden: {N(Shadowed,"program and direction has","programs and directions have")} both an allow and a block rule; the block wins.",
             $"Group Policy: {N(Locked,"rule is","rules are")} set by policy and locked.",
             stale>0?$"Stale Pathweft rules: {N(stale,"rule names","rules name")} a program that is no longer there; Remove stale rules deletes them.":"Stale Pathweft rules: none.",
-            "Pathweft changes only its own rules. Rules of Windows, GlassWire or other programs are reported here and changed in Windows Defender Firewall."
+            "Pathweft changes only its own rules, and GlassWire's when you move them with GlassWire rules. Other rules are reported here and changed in Windows Defender Firewall."
         };
         return string.Join("\n",lines);
     }

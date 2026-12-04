@@ -1,6 +1,11 @@
 # Every release's notes, newest first, shown by What's new (WhatsNewWindow.cs).
 # "## version | date | title", then the notes: "- " a point, a line in ** ** a heading, anything else a paragraph.
 
+## 1.1.150 | 2026-12-04 | GlassWire rules and folder blocks
+- **Move GlassWire's rules**: Network → Protect → GlassWire rules shows how GlassWire's firewall rules would move to Pathweft without changing what is allowed or blocked: the blocks and allows that matter become Pathweft rules with the same programs, directions and networks, each with its reason; rules that change nothing are dropped and rules limited to ports or addresses stay. Move to Pathweft does it, then checks every result against the one before.
+- **Undo the move**: puts GlassWire's rules back exactly as they were. Pathweft saves the whole firewall policy and every rule it removes first.
+- **Block folder**: block every program in a folder (outgoing, incoming or both); new programs in it are blocked within 10 minutes. Blocked folders are listed under Rules with a Remove button.
+
 ## 1.1.149 | 2026-12-04 | Traffic Monitor and Protect
 - **Network button**: a Network button beside Performance in the toolbar opens the Network view directly; click it again for your files.
 - **Traffic Monitor**: a stacked download and upload graph over 5 minutes (5-second steps, live, with Pause), an hour, 24 hours, 7 days, 30 days or 12 months. Hover for any moment, see pins where apps first used the network, and drag on the graph or on the overview strip below it to zoom; totals, apps and columns follow the zoomed window.

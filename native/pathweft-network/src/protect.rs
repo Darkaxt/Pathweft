@@ -2,7 +2,9 @@
 //! blocks as Windows Firewall rules named `Pathweft Protect <app> <dir>`,
 //! created and removed through netsh and confirmed by readback. Pathweft's
 //! own record is the `protect` table; the `protect_on` meta key switches
-//! every stored rule on or off without forgetting it.
+//! every stored rule on or off without forgetting it. Rules kept from a
+//! GlassWire migration and folder blocks live in `rules` (migrate.rs,
+//! folders.rs); the switch covers their block rules, never an allow rule.
 
 use rusqlite::{Connection, OptionalExtension};
 use serde_json::{json, Value};
@@ -19,6 +21,10 @@ const NEVER_BLOCK: [&str; 7] = ["svchost.exe", "lsass.exe", "services.exe", "tai
 /// Tests substitute a recorder.
 pub trait Runner {
     fn run(&self, exe: &str, args: &str) -> Result<i32, String>;
+    /// Long Protect jobs (migration, folder sync) run on a thread of their own.
+    fn background(&self) -> bool {
+        false
+    }
 }
 
 /// The real runner: no console window, output discarded.
@@ -34,6 +40,9 @@ impl Runner for SystemRunner {
             .output()
             .map_err(|e| format!("{exe}: {e}"))?;
         Ok(out.status.code().unwrap_or(-1))
+    }
+    fn background(&self) -> bool {
+        true
     }
 }
 
@@ -130,7 +139,8 @@ pub fn list(conn: &Connection, runner: &dyn Runner) -> Result<Value, String> {
             json!({"app": app, "dir": dir, "path": path, "rule": rule, "present": present})
         })
         .collect();
-    Ok(json!({"on": protect_on(conn), "rules": rules}))
+    let (folders, extra) = crate::folders::list(conn)?;
+    Ok(json!({"on": protect_on(conn), "rules": rules, "extra": extra, "folders": folders}))
 }
 
 /// `protect_set(app, dir, block)` on a writable connection.
@@ -182,8 +192,9 @@ pub fn set(conn: &Connection, runner: &dyn Runner, app: i64, dir: &str, block: b
 pub fn enable(conn: &Connection, runner: &dyn Runner, on: bool) -> Result<Value, String> {
     conn.execute("INSERT OR REPLACE INTO meta(key, value) VALUES('protect_on', ?1)", [if on { "1" } else { "0" }]).map_err(err)?;
     let rules = stored(conn)?;
+    let extra = crate::folders::block_rules(conn)?;
     let mut failures = Vec::new();
-    for (app, dir, _, rule) in &rules {
+    let mut apply = |rule: &str, app: Value, dir: Value| {
         let r = runner.run(NETSH, &set_args(rule, on));
         if !matches!(r, Ok(0)) {
             let why = match r {
@@ -192,8 +203,14 @@ pub fn enable(conn: &Connection, runner: &dyn Runner, on: bool) -> Result<Value,
             };
             failures.push(json!({"app": app, "dir": dir, "rule": rule, "error": why}));
         }
+    };
+    for (app, dir, _, rule) in &rules {
+        apply(rule.as_str(), json!(app), json!(dir));
     }
-    Ok(json!({"on": on, "rules": rules.len(), "failures": failures}))
+    for rule in &extra {
+        apply(rule.as_str(), Value::Null, Value::Null);
+    }
+    Ok(json!({"on": on, "rules": rules.len() + extra.len(), "failures": failures}))
 }
 
 pub const ORPHAN_SWEEP: &str = "-NoProfile -NonInteractive -Command \"Get-NetFirewallRule -DisplayName 'Pathweft Protect *' -ErrorAction SilentlyContinue | Remove-NetFirewallRule\"";
@@ -205,9 +222,10 @@ pub fn reset(conn: Option<&Connection>, runner: &dyn Runner) -> Value {
     let mut failed = Vec::new();
     let mut table_error = None;
     if let Some(conn) = conn {
+        let extra = crate::folders::all_rules(conn).unwrap_or_default();
         match stored(conn) {
             Ok(rules) => {
-                for (_, _, _, rule) in rules {
+                for rule in rules.into_iter().map(|r| r.3).chain(extra) {
                     match runner.run(NETSH, &delete_args(&rule)) {
                         Ok(0) => deleted += 1,
                         Ok(code) => failed.push(json!({"rule": rule, "error": format!("netsh exit {code}")})),
@@ -217,6 +235,8 @@ pub fn reset(conn: Option<&Connection>, runner: &dyn Runner) -> Value {
                 if let Err(e) = conn.execute("DELETE FROM protect", []) {
                     table_error = Some(e.to_string());
                 }
+                // A store from before 1.1.150 has no such tables.
+                let _ = conn.execute_batch("DELETE FROM rules; DELETE FROM folders;");
             }
             Err(e) => table_error = Some(e),
         }

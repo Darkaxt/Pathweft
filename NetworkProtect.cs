@@ -13,7 +13,8 @@ namespace FileExplorer;
 // publisher and version, the top host over the last 24 hours, current rates and a
 // traffic bar. A block is a Windows Firewall rule the network service creates for
 // the app's program path; Pathweft sends protect_set and protect_enable only from
-// these controls, never from MCP or the command line.
+// these controls, never from MCP or the command line. Rules kept from a GlassWire
+// migration and folder blocks (NetworkMigration.cs) count as Pathweft's own.
 internal sealed partial class PerformancePanel
 {
     readonly Grid protectPage=new(){Margin=new(0,10,0,0)};
@@ -68,14 +69,16 @@ internal sealed partial class PerformancePanel
         protectFilter.SelectionChanged+=(_,_)=>ShowProtect();DockPanel.SetDock(protectFilter,Dock.Right);bar.Children.Add(protectFilter);
         protectSearch.SetResourceReference(StyleProperty,"PerformanceFilter");protectSearch.Tag="Search apps";protectSearch.Margin=new Thickness(0,0,6,6);protectSearch.HorizontalAlignment=HorizontalAlignment.Right;
         AutomationProperties.SetName(protectSearch,"Search Protect apps");protectSearch.TextChanged+=(_,_)=>ShowProtect();bar.Children.Add(protectSearch);
+        var cards=new StackPanel();Grid.SetRow(cards,2);protectPage.Children.Add(cards);
+        BuildMigration(bar,cards);
         protectStatus.SetResourceReference(TextBlock.ForegroundProperty,"Muted");Grid.SetRow(protectStatus,1);protectPage.Children.Add(protectStatus);
         protectReport.SetResourceReference(Border.BackgroundProperty,"CardBackground");protectReport.SetResourceReference(Border.BorderBrushProperty,"CardBorder");
-        var reportStack=new StackPanel();reportStack.Children.Add(protectReportText);
+        var reportStack=new StackPanel();reportStack.Children.Add(protectReportText);reportStack.Children.Add(protectFolders);
         var firewall=new Button{Content="Open Windows Defender Firewall",Margin=new Thickness(0,8,0,0),HorizontalAlignment=HorizontalAlignment.Left,Padding=new Thickness(10,4,10,4)};
         firewall.SetResourceReference(StyleProperty,"AuxiliaryAction");AutomationProperties.SetName(firewall,"Open Windows Defender Firewall with Advanced Security");
         firewall.Click+=(_,_)=>{try{System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo("mmc.exe","wf.msc"){UseShellExecute=true});}catch(System.ComponentModel.Win32Exception error){protectStatus.Text=error.Message;}};
         reportStack.Children.Add(firewall);protectReport.Child=reportStack;AutomationProperties.SetName(protectReport,"Windows Firewall rules report");
-        Grid.SetRow(protectReport,2);protectPage.Children.Add(protectReport);
+        cards.Children.Insert(0,protectReport);
         protectList.SetResourceReference(Control.ForegroundProperty,"Palette.E8EEF6");AutomationProperties.SetName(protectList,"Protect apps");
         VirtualizingPanel.SetIsVirtualizing(protectList,true);VirtualizingPanel.SetVirtualizationMode(protectList,VirtualizationMode.Recycling);ScrollViewer.SetCanContentScroll(protectList,true);
         var view=new GridView{AllowsColumnReorder=false};
@@ -166,6 +169,9 @@ internal sealed partial class PerformancePanel
             var ruleList=rules is {} rl&&rl.TryGetProperty("rules",out var rr)&&rr.ValueKind==JsonValueKind.Array
                 ?rr.EnumerateArray().Select(x=>(App:NetworkTraffic.Long(x,"app"),Dir:x.GetProperty("dir").GetString(),Path:x.TryGetProperty("path",out var p)?p.GetString():"",Present:x.TryGetProperty("present",out var pr)&&pr.ValueKind==JsonValueKind.True)).ToArray()
                 :[];
+            var extra=rules is {} el&&el.TryGetProperty("extra",out var ee)&&ee.ValueKind==JsonValueKind.Array
+                ?ee.EnumerateArray().Select(x=>(Path:x.GetProperty("path").GetString(),Dir:x.GetProperty("dir").GetString(),Rule:new ProtectExtra(x.GetProperty("rule").GetString(),x.GetProperty("origin").GetString(),x.GetProperty("action").GetString(),(int)NetworkTraffic.Long(x,"profiles")))).ToArray()
+                :[];
             var traffic=usage is {} u?NetworkAppRow.ParseUsage(u).ToDictionary(x=>x.App):new();
             var hostInfo=new Dictionary<long,(long Hosts,string Top)>();
             if(hosts is {} h&&h.TryGetProperty("apps",out var ha)&&ha.ValueKind==JsonValueKind.Array)
@@ -185,6 +191,7 @@ internal sealed partial class PerformancePanel
                     :kind!="app"?$"It is a {kind}, not an ordinary program."
                     :ProtectNeverBlock.Contains(System.IO.Path.GetFileName(path).ToLowerInvariant())?$"{System.IO.Path.GetFileName(path)} is never blocked: Windows, Tailscale or Pathweft depend on it.":null;
                 var mine=ruleList.Where(x=>ids.Contains(x.App)||path!=null&&string.Equals(x.Path,path,StringComparison.OrdinalIgnoreCase)).ToArray();
+                var kept=path==null?[]:extra.Where(x=>FirewallState.ProgramKey(x.Path)==FirewallState.ProgramKey(path)).ToArray();
                 return new ProtectRow
                 {
                     Id=NetworkTraffic.Long(newest,"id"),Ids=ids,Name=Text(newest,"name")??"?",Path=path,Kind=kind,Icon=Thumbnails.AppIcon(path),
@@ -192,7 +199,8 @@ internal sealed partial class PerformancePanel
                     Down=down,Up=up,DownRate=downRate,UpRate=upRate,Hosts=hostList.Sum(x=>x.Hosts),TopHost=hostList.OrderByDescending(x=>x.Hosts).Select(x=>x.Top).FirstOrDefault(),
                     Refusal=why,On=protectOn,
                     InRules=mine.Where(x=>x.Dir=="in").Select(x=>(x.App,x.Present)).ToArray(),OutRules=mine.Where(x=>x.Dir=="out").Select(x=>(x.App,x.Present)).ToArray(),
-                    InForeign=path==null?[]:firewall.ForeignBlocks(path,"in"),OutForeign=path==null?[]:firewall.ForeignBlocks(path,"out"),CurrentProfiles=firewall.CurrentProfiles
+                    InForeign=path==null?[]:firewall.ForeignBlocks(path,"in"),OutForeign=path==null?[]:firewall.ForeignBlocks(path,"out"),CurrentProfiles=firewall.CurrentProfiles,
+                    InExtra=kept.Where(x=>x.Dir=="in").Select(x=>x.Rule).ToArray(),OutExtra=kept.Where(x=>x.Dir=="out").Select(x=>x.Rule).ToArray()
                 };
             }).ToArray();
             long most=Math.Max(1,rows.Length==0?1:rows.Max(x=>x.Down+x.Up));
@@ -203,6 +211,8 @@ internal sealed partial class PerformancePanel
             protectStaleButton.Content=$"Remove {protectStale.Length} stale rule{(protectStale.Length==1?"":"s")}";protectStaleButton.Visibility=protectStale.Length>0?Visibility.Visible:Visibility.Collapsed;
             protectStaleButton.ToolTip="Pathweft rules for programs that are no longer on disk (old versions, uninstalled apps)";AutomationProperties.SetName(protectStaleButton,(string)protectStaleButton.Content);
             protectReportText.Text=(firewall.Error!=null?firewall.Error+"\n":"")+firewall.Report().Text(protectStale.Length);
+            await LoadMigrationAsync(rules,token);
+            if(token.IsCancellationRequested)return;
             int blocked=rows.Count(x=>x.InBlocked||x.OutBlocked),missing=rows.Sum(x=>x.InRules.Concat(x.OutRules).Count(y=>!y.Present));
             protectStatus.Text=(protectOn?"Protect is on":"Protect is off: block rules are kept but disabled")+$" · {blocked} app{(blocked==1?"":"s")} with blocks"
                 +(missing>0?$" · {missing} rule{(missing==1?" is":"s are")} missing from Windows Firewall (click Blocked, then block again to recreate)":"")
@@ -243,9 +253,16 @@ internal sealed partial class PerformancePanel
         {
             var existing=dir=="in"?row.InRules:row.OutRules;var foreign=dir=="in"?row.InForeign:row.OutForeign;
             bool block=existing.Length==0;string traffic=dir=="in"?"incoming":"outgoing";
-            if(block)await networkClient.RequestAsync("protect_set",new{app=row.Id,dir,block=true},CancellationToken.None);
+            var kept=(dir=="in"?row.InExtra:row.OutExtra).Where(x=>x.Block).ToArray();
+            if(block&&kept.Length>0)
+            {
+                foreach(var rule in kept.Where(x=>x.Migration))await networkClient.RequestAsync("protect_rule_remove",new{rule=rule.Rule},CancellationToken.None);
+                protectStatus.Text=kept.All(x=>x.Migration)?$"{row.Name}: the {traffic} block kept from GlassWire removed."
+                    :$"{row.Name}: {traffic} traffic is blocked by a folder block; remove the folder in Rules to allow it.";
+            }
+            else if(block)await networkClient.RequestAsync("protect_set",new{app=row.Id,dir,block=true},CancellationToken.None);
             else foreach(var (app,_) in existing)await networkClient.RequestAsync("protect_set",new{app,dir,block=false},CancellationToken.None);
-            protectStatus.Text=block&&foreign.Length>0?$"{row.Name}: {traffic} traffic now also blocked by Pathweft, so it stays blocked if \"{foreign[0].Name}\" is removed."
+            if(!block||kept.Length==0)protectStatus.Text=block&&foreign.Length>0?$"{row.Name}: {traffic} traffic now also blocked by Pathweft, so it stays blocked if \"{foreign[0].Name}\" is removed."
                 :!block&&foreign.Length>0?$"{row.Name}: Pathweft's {traffic} block removed; \"{foreign[0].Name}\" ({FirewallState.GroupOf(foreign[0])}) still blocks it. Change that rule in Windows Defender Firewall."
                 :$"{row.Name}: {traffic} traffic {(block?"blocked":"allowed")}.";
         }
@@ -324,27 +341,40 @@ public sealed class ProtectRow
     public (long App,bool Present)[] OutRules{get;init;}=[];
     public FirewallRule[] InForeign{get;init;}=[];
     public FirewallRule[] OutForeign{get;init;}=[];
+    public ProtectExtra[] InExtra{get;init;}=[];
+    public ProtectExtra[] OutExtra{get;init;}=[];
     public int CurrentProfiles{get;init;}=FirewallRule.All;
     public double TrafficWidth{get;set;}
     public bool Changeable=>Refusal==null;
-    public bool InBlocked=>InRules.Length>0||InForeign.Length>0;
-    public bool OutBlocked=>OutRules.Length>0||OutForeign.Length>0;
-    public string InText=>Text(InRules,InForeign);
-    public string OutText=>Text(OutRules,OutForeign);
-    // Pathweft's own rule blocks on every network; another rule may block on some networks only.
-    static string Text((long App,bool Present)[] own,FirewallRule[] foreign)
+    public bool InBlocked=>InRules.Length>0||InForeign.Length>0||InExtra.Any(x=>x.Block);
+    public bool OutBlocked=>OutRules.Length>0||OutForeign.Length>0||OutExtra.Any(x=>x.Block);
+    public string InText=>Text(InRules,InForeign,InExtra);
+    public string OutText=>Text(OutRules,OutForeign,OutExtra);
+    // Pathweft's own rule blocks on every network; another rule, or one kept from GlassWire, may block on some networks only.
+    static string Text((long App,bool Present)[] own,FirewallRule[] foreign,ProtectExtra[] extra)
     {
         if(own.Length>0)return "Blocked";
-        if(foreign.Length==0)return "Allowed";
-        int mask=foreign.Aggregate(0,(m,r)=>m|r.ProfileMask);
+        var kept=extra.Where(x=>x.Block).ToArray();
+        if(foreign.Length==0&&kept.Length==0)return "Allowed";
+        int mask=foreign.Aggregate(kept.Aggregate(0,(m,x)=>m|(x.Profiles==0?FirewallRule.All:x.Profiles&FirewallRule.All)),(m,r)=>m|r.ProfileMask);
         return mask==FirewallRule.All?"Blocked":"Blocked: "+FirewallState.ProfileText(mask);
     }
     public string InState=>Refusal!=null?"fixed":InBlocked?"blocked":"allowed";
     public string OutState=>Refusal!=null?"fixed":OutBlocked?"blocked":"allowed";
     public string InName=>$"{Name} incoming: {InText}";
     public string OutName=>$"{Name} outgoing: {OutText}";
-    public string InTip=>Tip(InRules,InForeign,"incoming");
-    public string OutTip=>Tip(OutRules,OutForeign,"outgoing");
+    public string InTip=>Full(InRules,InForeign,InExtra,"incoming");
+    public string OutTip=>Full(OutRules,OutForeign,OutExtra,"outgoing");
+    string Full((long App,bool Present)[] rules,FirewallRule[] foreign,ProtectExtra[] extra,string dir)=>
+        Refusal==null&&rules.Length==0&&foreign.Length==0&&extra.Any(x=>x.Block)?"Blocked."+Kept(extra,dir):Tip(rules,foreign,dir)+Kept(extra,dir);
+    static string Kept(ProtectExtra[] extra,string dir)
+    {
+        string text="";
+        foreach(var x in extra)
+            text+=x.Migration?$" Pathweft keeps GlassWire's {dir} {x.Action} ({FirewallState.ProfileText(x.Profiles)}) as its rule \"{x.Rule}\"."+(x.Block?" Click Blocked to remove it.":"")
+                :$" Blocked by Pathweft's folder block (\"{x.Rule}\"); remove the folder in Rules to allow it.";
+        return text;
+    }
     string Tip((long App,bool Present)[] rules,FirewallRule[] foreign,string dir)
     {
         string others=string.Join("; ",foreign.Take(4).Select(r=>$"\"{r.Name}\" ({FirewallState.GroupOf(r)}{(r.Locked?", Group Policy, locked":"")}; {FirewallState.ProfileText(r.ProfileMask)}{((r.ProfileMask&CurrentProfiles)==0?", not on the current network":"")})"))

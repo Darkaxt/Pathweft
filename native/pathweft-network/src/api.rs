@@ -1,7 +1,7 @@
 //! Pipe API (NET-07, docs/NETWORK-MONITOR.md section 5): one JSON request per
 //! line, one JSON response per line. Read-only except the Protect changes
-//! (`protect_set`, `protect_enable`), which only the installed Pathweft may
-//! make (NET-19). Every response carries `v`
+//! (`protect_set`, `protect_enable`, the GlassWire migration, folder blocks),
+//! which only the installed Pathweft may make (NET-19, NET-23, NET-24). Every response carries `v`
 //! and `ok`; row responses state truncation and coverage, and a response
 //! never mixes tiers.
 
@@ -64,7 +64,8 @@ pub fn handle(conn: &Connection, line: &[u8], ctx: &Context) -> Value {
         "ports" => ports(conn, &req, ctx),
         "app_hosts" => app_hosts(conn, &req, ctx),
         "protect_list" => protect::list(conn, ctx.runner),
-        "protect_set" | "protect_enable" => protect_change(op, &req, ctx),
+        "protect_set" | "protect_enable" | "protect_migrate_stage" | "protect_migrate_start" | "protect_migrate_status" | "protect_migrate_undo" | "protect_folder"
+        | "protect_rule_remove" => protect_change(op, &req, ctx),
         "" => Err("missing op".into()),
         other => Err(format!("unknown op {other}")),
     };
@@ -572,10 +573,25 @@ fn protect_change(op: &str, req: &Value, ctx: &Context) -> Result<Value, String>
         return Err(protect::CALLER_REFUSED.into());
     }
     let path = ctx.store_path.ok_or("the store is not writable here")?;
+    let data = path.parent().ok_or("the store has no folder")?;
+    if op == "protect_migrate_stage" {
+        return crate::migrate::stage(req);
+    }
     let conn = crate::store::open_write(path)?;
-    if op == "protect_enable" {
-        let on = req.get("on").and_then(Value::as_bool).ok_or("on: true or false is required")?;
-        return protect::enable(&conn, ctx.runner, on);
+    match op {
+        "protect_enable" => {
+            let on = req.get("on").and_then(Value::as_bool).ok_or("on: true or false is required")?;
+            return protect::enable(&conn, ctx.runner, on);
+        }
+        "protect_migrate_start" => return crate::migrate::start(&conn, data, path, ctx.runner, ctx.now),
+        "protect_migrate_status" => return crate::migrate::status(&conn, data),
+        "protect_migrate_undo" => return crate::migrate::undo(&conn, data, path, ctx.runner, req),
+        "protect_rule_remove" => return crate::folders::remove_rule(&conn, ctx.runner, req),
+        "protect_folder" => {
+            let root = std::env::current_exe().ok().and_then(|e| protect::installed_pathweft(&e)).and_then(|p| p.parent().map(|p| p.to_path_buf()));
+            return crate::folders::change(&conn, path, ctx.runner, req, root.as_deref(), ctx.now);
+        }
+        _ => {}
     }
     let app = req.get("app").and_then(Value::as_i64).ok_or("app is required")?;
     let dir = req.get("dir").and_then(Value::as_str).ok_or("dir is required")?;
@@ -766,6 +782,35 @@ mod tests {
         let r = call(&s, now, json!({"v": 1, "op": "protect_list"}));
         assert_eq!(r["ok"], true);
         assert_eq!(r["on"], false);
+    }
+
+    #[test]
+    fn migration_and_folder_ops_only_from_the_installed_pathweft() {
+        let _g = crate::migrate::tests::LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        crate::migrate::tests::reset_state();
+        let (s, _, now, path) = setup_at("migrate");
+        let fake = crate::protect::tests::Fake::default();
+        for req in [
+            json!({"v": 1, "op": "protect_migrate_stage", "reset": true, "removes": ["GlassWire.in.app_1"]}),
+            json!({"v": 1, "op": "protect_migrate_start"}),
+            json!({"v": 1, "op": "protect_migrate_status"}),
+            json!({"v": 1, "op": "protect_migrate_undo", "stamp": 1}),
+            json!({"v": 1, "op": "protect_folder", "path": "C:\\Tools", "dir": "out", "block": true}),
+            json!({"v": 1, "op": "protect_rule_remove", "rule": "Pathweft Protect m1-1 in"}),
+        ] {
+            let r = call_as(&s, now, req.clone(), false, Some(&path), &fake);
+            assert_eq!(r["error"], protect::CALLER_REFUSED, "{req}");
+        }
+        assert!(fake.calls.borrow().is_empty());
+        let r = call_as(&s, now, json!({"v": 1, "op": "protect_migrate_stage", "reset": true, "removes": ["GlassWire.in.app_1"]}), true, Some(&path), &fake);
+        assert_eq!(r["removes"], 1, "{r}");
+        let r = call_as(&s, now, json!({"v": 1, "op": "protect_migrate_status"}), true, Some(&path), &fake);
+        assert_eq!(r["job"]["state"], "idle", "{r}");
+        assert_eq!(r["staged"]["removes"], 1);
+        let r = call(&s, now, json!({"v": 1, "op": "protect_list"}));
+        assert_eq!(r["extra"], json!([]));
+        assert_eq!(r["folders"], json!([]));
+        crate::migrate::tests::reset_state();
     }
 
     #[test]

@@ -1,6 +1,6 @@
 # Pathweft specification
 
-Version 1.107 - 2026-12-04. Owner: Darkaxt.
+Version 1.108 - 2026-12-04. Owner: Darkaxt.
 
 ### Read-only MCP expansion (S48)
 
@@ -2773,6 +2773,11 @@ NETWORK-MONITOR.md section 3a) add a Network toolbar button and a Traffic Monito
 Protect and Log modelled on GlassWire's own screens; Protect blocks apps only by the
 owner's explicit action, through Windows Firewall rules the service creates; its rules
 optimizer (NET-22) shows each app's effective state from all rules and changes only Pathweft's own.
+Specification 1.108 (owner "go ahead" on GitHub issue #29, 2026-12-04): NET-23..25 (stage
+S117, NETWORK-MONITOR.md section 3b) move GlassWire's firewall rules to Pathweft under the
+owner's golden rule (no lost availability, everything else behaves as now), with preview,
+a before/after check of every affected outcome and undo; allow rules exist only as copies
+of GlassWire's allows; Protect gains folder blocks.
 
 ### Lifecycle, shell integration and final delivery
 

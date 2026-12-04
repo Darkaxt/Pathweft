@@ -92,6 +92,7 @@ public partial class MainWindow
         var hosts=performance.NetworkHostsForVerification;
         check(hosts.Length==1&&hosts[0].Host=="speed.cloudflare.com"&&hosts[0].Scope=="internet"&&hosts[0].Ports=="443","NET-10 host rows: name, address, scope, ports");
         await VerifyNetworkProtect116(fake,check,Settle);
+        await VerifyProtectMigration125(fake,check,Settle);
         stop.Cancel();await serving;
         using(var absent=new NetworkClient("Pathweft.Network.Absent."+Guid.NewGuid().ToString("N")))
         {
@@ -199,6 +200,91 @@ public partial class MainWindow
         check(gpo is {Locked:true,Block:true,Dir:"out",Profiles:FirewallRule.Public|FirewallRule.Private}&&gpo.Name=="Policy x","NET-22 Group Policy rules are read as locked");
     }
 
+    // NET-23..NET-25: the GlassWire migration against fixed rules covering every case of
+    // the golden rule, the before/after check (identical, then a mismatch), Undo, the
+    // pills of kept rules, and folder blocks.
+    async Task VerifyProtectMigration125(FakeNetworkService fake,Action<bool,string> check,Func<Task> settle)
+    {
+        var realSource=FirewallState.Source;var realExists=FirewallState.Exists;var realRunning=GlassWireRunning;var realPoll=MigrationPoll;
+        FirewallRule Gw(string name,string program,string dir,bool block,int profiles=0x7FFFFFFF,bool enabled=true,bool any=true)=>new(name,"GlassWire",program,dir,block,enabled,profiles,false,any);
+        FirewallRule[] original=[
+            Gw("GlassWire.out.app_1.profile_7.mode_0",@"C:\Apps\cr.exe","out",true),
+            Gw("GlassWire.in.app_2.profile_7.mode_0",@"C:\Apps\edge.exe","in",true),
+            new("Edge mDNS-In","@{Microsoft.Edge}",@"C:\Apps\edge.exe","in",false,true,FirewallRule.All,false,false),
+            Gw("GlassWire.in.app_3.profile_6.mode_1",@"C:\Apps\p2p.exe","in",false,FirewallRule.Private|FirewallRule.Public),
+            Gw("GlassWire.out.app_4.profile_7.mode_1",@"C:\Apps\app.exe","out",false),
+            Gw("GlassWire.in.app_5.profile_7.mode_0",@"C:\Missing\old.exe","in",true),
+            Gw("GlassWire.in.app_6.profile_7.mode_0",@"C:\Apps\quiet.exe","in",true),
+            Gw("GlassWire.in.app_7.profile_7.mode_1",@"C:\Apps\svc.exe","in",false,any:false),
+            Gw("GlassWire.in.app_8.profile_7.mode_0",@"C:\Apps\off.exe","in",true,enabled:false),
+            Gw("GlassWire.in.app_9.profile_2.mode_1",@"C:\Apps\split.exe","in",false,FirewallRule.Private),
+            Gw("GlassWire.in.app_9.profile_4.mode_0",@"C:\Apps\split.exe","in",true,FirewallRule.Public),
+            new("Photo out","",@"C:\Apps\photo.exe","out",true,true,FirewallRule.All,false)];
+        bool dropOne=false;
+        FirewallState State()
+        {
+            if(!fake.Migrated)return new FirewallState{Rules=original,CurrentProfiles=FirewallRule.Private|FirewallRule.Public};
+            var removes=new HashSet<string>(fake.StagedRemoves);int i=0;
+            var created=fake.StagedCreates.Skip(dropOne?1:0).Select(c=>new FirewallRule($"Pathweft Protect m{fake.Stamp}-{++i} {c.Dir}","Pathweft Protect",c.Path,c.Dir,c.Action=="block",true,c.Profiles,false));
+            return new FirewallState{Rules=[..original.Where(r=>!(FirewallMigration.IsGlassWire(r)&&removes.Contains(r.Name))),..created],CurrentProfiles=FirewallRule.Private|FirewallRule.Public};
+        }
+        FirewallState.Source=State;FirewallState.Exists=path=>path.IndexOf("missing",StringComparison.OrdinalIgnoreCase)<0;
+        GlassWireRunning=()=>true;MigrationPoll=TimeSpan.FromMilliseconds(10);
+        string seen=DateTimeOffset.UtcNow.AddMinutes(-5).ToString("yyyy-MM-dd'T'HH:mm:ss'Z'");
+        fake.Apps.Add(new{id=40,key=@"path:c:\apps\cr.exe",kind="app",name="Crash reporter",path=@"C:\Apps\cr.exe",publisher=(string)null,version=(string)null,signed=false,first_seen=seen,last_seen=seen});
+        try
+        {
+            var plan=FirewallMigration.Plan(State());
+            var creates=plan.Creates.Select(c=>$"{System.IO.Path.GetFileName(c.Path)} {c.Dir} {c.Action} {c.Profiles}").OrderBy(x=>x).ToArray();
+            check(string.Join(", ",creates)=="cr.exe out block 7, edge.exe in block 7, p2p.exe in allow 6, split.exe in allow 2",
+                "NET-25 golden rule plan: an outgoing block the default would allow, an incoming block overriding another allow, GlassWire-only incoming allows with their profiles: "+string.Join(", ",creates));
+            check(plan.Removes.Length==9&&plan.Left.Length==1&&plan.Left[0].Name.Contains("app_7")&&plan.Missing==1&&plan.Disabled==1&&plan.Redundant==3&&plan.GlassWire==10,
+                $"NET-25 dropped and left in place: removes {plan.Removes.Length}, left {plan.Left.Length}, missing {plan.Missing}, disabled {plan.Disabled}, redundant {plan.Redundant}");
+            check(plan.Creates.First(c=>c.Path.EndsWith("edge.exe")).Reason.Contains("overrides another rule")&&plan.Creates.First(c=>c.Path.EndsWith("cr.exe")).Reason.Contains("default would allow")
+                &&plan.Creates.First(c=>c.Path.EndsWith("p2p.exe")).Reason.Contains("no other rule allows it"),"NET-25 each kept rule says why");
+            performance.NetworkTabSelectForVerification(1);await Task.Delay(50);await performance.ProtectLoadForVerification;await settle();
+            check(performance.ProtectMigrateShownForVerification,"NET-25 the GlassWire rules button shows when GlassWire rules exist");
+            performance.ProtectOpenMigrationForVerification();await settle();
+            string preview=performance.ProtectMigrationTextForVerification;
+            check(preview.Contains("GlassWire has 10 rules")&&preview.Contains("removes 9 rules")&&preview.Contains("2 Pathweft block rules and 2 Pathweft allow rules")&&preview.Contains("Left in place: 1 rule")
+                &&preview.Contains("Kept as Pathweft allow: p2p.exe incoming (Private, Public)")&&preview.Contains("Undo the move")&&preview.Contains("GlassWire is running"),"NET-25 preview: "+preview.Replace("\n"," | ")[..Math.Min(600,preview.Length)]);
+            CaptureNetwork("4c-protect-migration");
+            int before=fake.Requests.Count;
+            await performance.ProtectMigrateForVerification();await settle();
+            var asked=fake.Requests.Skip(before).ToArray();
+            check(asked.Count(r=>r.Contains("\"op\":\"protect_migrate_stage\""))==1&&asked.Any(r=>r.Contains("\"reset\":true")&&r.Contains("GlassWire.in.app_3.profile_6.mode_1")&&r.Contains("\"action\":\"allow\"")&&r.Contains("\"profiles\":6"))
+                &&asked.Any(r=>r.Contains("\"op\":\"protect_migrate_start\""))&&asked.Any(r=>r.Contains("\"op\":\"protect_migrate_status\"")),"NET-23 the plan is staged, started and followed to the end");
+            string result=performance.ProtectMigrationResultForVerification;
+            check(result.Contains("Moved: 9 GlassWire rules removed, 4 Pathweft rules created")&&result.Contains("Check: identical")&&result.Contains("Undo the move"),"NET-25 the before/after check is identical: "+result);
+            var cr=performance.ProtectRowsForVerification.First(r=>r.Id==40);
+            check(cr.OutText=="Blocked"&&cr.OutTip.Contains("Pathweft keeps GlassWire's outgoing block")&&cr.InText=="Allowed"&&performance.ProtectUndoShownForVerification,"NET-23 a kept block counts as Pathweft's own: "+cr.OutTip);
+            before=fake.Requests.Count;
+            await performance.ProtectToggleForVerification(cr,"out");await settle();
+            check(fake.Requests.Skip(before).Any(r=>r.Contains("\"op\":\"protect_rule_remove\"")&&r.Contains("Pathweft Protect m1700-1 out"))&&!fake.Requests.Skip(before).Any(r=>r.Contains("\"op\":\"protect_set\"")),
+                "NET-23 clicking a kept block removes that rule: "+performance.ProtectStatusForVerification);
+            // Undo, then a move where one kept rule is missing afterwards: the check names it.
+            await performance.ProtectUndoForVerification();await settle();
+            check(fake.Requests.Any(r=>r.Contains("\"op\":\"protect_migrate_undo\"")&&r.Contains("\"stamp\":1700"))&&performance.ProtectMigrationResultForVerification.Contains("Undone: 9 GlassWire rules restored")
+                &&FirewallMigration.Verify(plan,State()).Differences.Length==0,"NET-23 Undo restores GlassWire's rules: "+performance.ProtectMigrationResultForVerification);
+            dropOne=true;
+            await performance.ProtectMigrateForVerification();await settle();
+            result=performance.ProtectMigrationResultForVerification;
+            check(result.Contains("Check: 3 outcomes changed")&&result.Contains("cr.exe outgoing"),"NET-25 the check names a changed outcome: "+result);
+            dropOne=false;await performance.ProtectUndoForVerification();await settle();
+            // Folder blocks.
+            before=fake.Requests.Count;
+            await performance.ProtectBlockFolderForVerification(@"C:\Blocked","out");await settle();
+            check(fake.Requests.Skip(before).Any(r=>r.Contains("\"op\":\"protect_folder\"")&&r.Contains("\"dir\":\"out\"")&&r.Contains("\"block\":true"))&&performance.ProtectFoldersShownForVerification==1
+                &&performance.ProtectStatusForVerification.Contains("every 10 minutes"),"NET-24 Block folder sends the folder and Rules lists it: "+performance.ProtectStatusForVerification);
+            performance.ProtectReportShownForVerification=true;await settle();CaptureNetwork("4d-protect-folders");performance.ProtectReportShownForVerification=false;
+            await performance.ProtectRemoveFolderForVerification(@"C:\Blocked");await settle();
+            check(fake.Requests.Any(r=>r.Contains("\"op\":\"protect_folder\"")&&r.Contains("\"block\":false"))&&performance.ProtectFoldersShownForVerification==0,"NET-24 Remove deletes the folder block");
+            var gpo=FirewallState.ParsePolicy(@"v2.30|Action=Allow|Active=TRUE|Dir=In|Protocol=17|LPort=5353|App=C:\x.exe|Name=mDNS|");
+            check(gpo is {AnyScope:false}&&FirewallState.ParsePolicy(@"v2.30|Action=Block|Active=TRUE|Dir=In|App=C:\x.exe|Name=x|") is {AnyScope:true},"NET-25 Group Policy rules limited to ports are not any-scope");
+        }
+        finally{FirewallState.Source=realSource;FirewallState.Exists=realExists;GlassWireRunning=realRunning;MigrationPoll=realPoll;}
+    }
+
     // NET-13: Help describes the Network view, what is measured, the no-blocking default and where data is kept.
     static void VerifyNetworkHelp113(Action<bool,string> check)
     {
@@ -207,6 +293,8 @@ public partial class MainWindow
         check(none.Contains("never blocks anything on its own")&&none.Contains("Windows Firewall rule")&&none.Contains("protect-reset")&&none.Contains("uninstalled")&&apps.Contains("Mute")&&apps.Contains("Snooze 7 days"),"NET-13, NET-21 Help: Protect (explicit blocks, Windows Firewall rules, reset, uninstall); Log with mute and snooze");
         check(view.Contains("Network button")&&view.Contains("Traffic Monitor")&&view.Contains("Columns")&&view.Contains("overview"),"NET-21 Help: the Network button and the Traffic Monitor");
         check((HelpWindow.TextForVerification("Agents (MCP)")??"").Contains("network usage"),"NET-13 Help: the MCP reads network usage");
+        string move=HelpWindow.TextForVerification("GlassWire rules")??"";
+        check(move.Contains("Move to Pathweft")&&move.Contains("Check: identical")&&move.Contains("Undo the move")&&move.Contains("before uninstalling")&&move.Contains("Block folder")&&move.Contains("10 minutes"),"NET-23..NET-25 Help: moving GlassWire's rules, the check, Undo, uninstall and folder blocks");
     }
 
     // NET-12: get_network_usage and get_network_connections on the --performance-mcp server, through the pipe.
@@ -408,11 +496,65 @@ internal sealed class FakeNetworkService(string name)
             "protect_list"=>ListRules(),
             "protect_enable"=>Enable((bool)request["on"]),
             "protect_set"=>Set(app??0,(string)request["dir"],(bool)request["block"]),
+            "protect_migrate_stage"=>Stage(request),
+            "protect_migrate_start"=>Migrate(true),
+            "protect_migrate_undo"=>Migrate(false),
+            "protect_migrate_status"=>Status(),
+            "protect_folder"=>Folder((string)request["path"],(string)request["dir"],(bool)request["block"]),
+            "protect_rule_remove"=>new{v=1,ok=true,rule=(string)request["rule"],removed=true},
             _=>new{v=1,ok=false,error="unknown op "+op}
         };
         return JsonSerializer.Serialize(answer);
     }
-    object ListRules(){lock(Rules)return new{v=1,ok=true,on=ProtectOn,rules=Rules.Select(r=>new{app=r.App,dir=r.Dir,path=r.Path,rule=$"Pathweft Protect {r.App} {r.Dir}",present=true}).ToArray()};}
+    object ListRules()
+    {
+        lock(Rules)
+        {
+            var extra=(Migrated?StagedCreates.Select((c,i)=>new{rule=$"Pathweft Protect m{Stamp}-{i+1} {c.Dir}",path=c.Path,dir=c.Dir,action=c.Action,profiles=c.Profiles,origin=$"migration:{Stamp}"}):[])
+                .Concat(Folders.Select(f=>new{rule=@"Pathweft Protect f1 1 out",path=f.Path+@"\a.exe",dir="out",action="block",profiles=7,origin="folder:1"})).ToArray();
+            return new{v=1,ok=true,on=ProtectOn,rules=Rules.Select(r=>new{app=r.App,dir=r.Dir,path=r.Path,rule=$"Pathweft Protect {r.App} {r.Dir}",present=true}).ToArray(),extra,
+                folders=Folders.Select((f,i)=>new{id=i+1,path=f.Path,dir=f.Dir,rules=1}).ToArray()};
+        }
+    }
+    // NET-23, NET-24 in the fake: the staged plan, a migration that finishes at once, folders.
+    internal readonly List<string> StagedRemoves=new();
+    internal readonly List<(string Path,string Dir,string Action,int Profiles)> StagedCreates=new();
+    internal readonly List<(string Path,string Dir)> Folders=new();
+    internal bool Migrated;internal long Stamp=1700;string lastJob;
+    object Stage(JsonObject request)
+    {
+        lock(Rules)
+        {
+            if(request["reset"]?.GetValue<bool>()==true){StagedRemoves.Clear();StagedCreates.Clear();}
+            foreach(var c in request["creates"]?.AsArray()??new JsonArray())StagedCreates.Add(((string)c["path"],(string)c["dir"],(string)c["action"],c["profiles"].GetValue<int>()));
+            foreach(var n in request["removes"]?.AsArray()??new JsonArray())StagedRemoves.Add((string)n);
+            return new{v=1,ok=true,creates=StagedCreates.Count,removes=StagedRemoves.Count};
+        }
+    }
+    object Migrate(bool apply){lock(Rules){Migrated=apply;lastJob=apply?"apply":"undo";return new{v=1,ok=true,started=true,mode=lastJob,stamp=Stamp};}}
+    object Status()
+    {
+        lock(Rules)
+        {
+            object job=lastJob switch
+            {
+                "apply"=>new{mode="apply",stamp=Stamp,state="done",result=new{ok=true,removed=StagedRemoves.Count,remaining=0,created=StagedCreates.Select(c=>new{path=c.Path}).ToArray()}},
+                "undo"=>new{mode="undo",stamp=Stamp,state="done",result=new{ok=true,restored=StagedRemoves.Count,removed=StagedCreates.Count}},
+                _=>new{state="idle"}
+            };
+            object[] migrations=lastJob==null?[]:[new{stamp=Stamp,removed=StagedRemoves.Count,created=StagedCreates.Count,undone=!Migrated,undo_available=Migrated}];
+            return new{v=1,ok=true,job,staged=new{creates=StagedCreates.Count,removes=StagedRemoves.Count},migrations};
+        }
+    }
+    object Folder(string path,string dir,bool block)
+    {
+        lock(Rules)
+        {
+            Folders.RemoveAll(f=>f.Path==path);
+            if(block)Folders.Add((path,dir));
+            return block?new{v=1,ok=true,folder=1L,path,dir,blocked=true,syncing=true,removed=0}:new{v=1,ok=true,folder=1L,path,dir=(string)null,blocked=false,syncing=false,removed=1};
+        }
+    }
     object Enable(bool on){lock(Rules){ProtectOn=on;return new{v=1,ok=true,on,rules=Rules.Count,failures=Array.Empty<object>()};}}
     object Set(long app,string dir,bool block)
     {
