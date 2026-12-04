@@ -20,6 +20,7 @@ public partial class MainWindow
         performance=new PerformancePanel{Visibility=Visibility.Collapsed,Margin=new Thickness(0,10,0,0)};
         Grid.SetRow(performance,1);((Grid)StatsRow.Parent).Children.Add(performance);
         Grid.SetRow(performance.Analysis,0);((Grid)StatsRow.Parent).Children.Add(performance.Analysis);
+        performance.NetworkNotice+=ShowNetworkNotice;
         performance.AnalysisChanged+=()=>{ShowAnalysis();if(performance.Selected<0&&!maintenanceVisible)active?.FocusList();};
         IsVisibleChanged+=(_,_)=>RefreshPerformance();
         StateChanged+=(_,_)=>RefreshPerformance();
@@ -35,6 +36,12 @@ public partial class MainWindow
             // Dispatch the second close after that cancelled event unwinds.
             _=Dispatcher.BeginInvoke(new Action(Close));
         };
+    }
+    // NET-11: a notable new program, in the status line and, with the notification area icon on, as a balloon.
+    void ShowNetworkNotice(string text)
+    {
+        Status.Text=text;
+        tray?.ShowBalloonTip(10000,"Pathweft network monitor",text,System.Windows.Forms.ToolTipIcon.Info);
     }
     async void Performance_Click(object sender,RoutedEventArgs e)
     {

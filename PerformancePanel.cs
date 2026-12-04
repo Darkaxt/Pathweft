@@ -13,11 +13,11 @@ internal sealed partial class PerformancePanel : StackPanel,IAsyncDisposable
 {
     readonly PerformanceMonitor monitor;
     internal const int Cpu=0,Ram=1,Gpu=2,Drive=3,Folder=4;
-    readonly UniformGrid cards=new(){Columns=5};
-    readonly TextBlock[] values=new TextBlock[5],subtitles=new TextBlock[5];
-    readonly TextBlock[] headings=new TextBlock[5];
-    readonly PerformanceGraph[] graphs=new PerformanceGraph[5];
-    readonly Button[] buttons=new Button[5];
+    readonly UniformGrid cards=new(){Columns=6};
+    readonly TextBlock[] values=new TextBlock[6],subtitles=new TextBlock[6];
+    readonly TextBlock[] headings=new TextBlock[6];
+    readonly PerformanceGraph[] graphs=new PerformanceGraph[6];
+    readonly Button[] buttons=new Button[6];
     readonly Queue<(DateTimeOffset Time,double? Value)> folderHistory=new();
     IoReport lastReport;
     readonly Border details=new(){Visibility=Visibility.Collapsed};
@@ -47,11 +47,11 @@ internal sealed partial class PerformancePanel : StackPanel,IAsyncDisposable
     internal PerformancePanel()
     {
         monitor=PerformanceMonitor.Current;Orientation=Orientation.Vertical;
-        for(int i=0;i<5;i++)
+        for(int i=0;i<6;i++)
         {
             int index=i;
             var body=new StackPanel();
-            var title=headings[i]=new TextBlock{Text=new[]{"CPU","RAM","GPU","Drive I/O","Folder I/O"}[i],FontSize=11,TextTrimming=TextTrimming.CharacterEllipsis,VerticalAlignment=VerticalAlignment.Center};title.SetResourceReference(TextBlock.ForegroundProperty,"Muted");
+            var title=headings[i]=new TextBlock{Text=new[]{"CPU","RAM","GPU","Drive I/O","Folder I/O","Network"}[i],FontSize=11,TextTrimming=TextTrimming.CharacterEllipsis,VerticalAlignment=VerticalAlignment.Center};title.SetResourceReference(TextBlock.ForegroundProperty,"Muted");
             values[i]=new TextBlock{Text="—",FontSize=20,FontWeight=FontWeights.SemiBold,TextTrimming=TextTrimming.CharacterEllipsis};
             subtitles[i]=new TextBlock{FontSize=11,Text="Waiting for a sample",TextTrimming=TextTrimming.CharacterEllipsis};subtitles[i].SetResourceReference(TextBlock.ForegroundProperty,"Muted");
             graphs[i]=new PerformanceGraph{Height=18,Margin=new(0,5,0,0)};
@@ -59,18 +59,18 @@ internal sealed partial class PerformancePanel : StackPanel,IAsyncDisposable
             values[i].Margin=new Thickness(5,0,0,0);
             header.Children.Add(title);header.Children.Add(values[i]);Grid.SetColumn(values[i],1);
             body.Children.Add(header);body.Children.Add(subtitles[i]);body.Children.Add(graphs[i]);
-            var button=buttons[i]=new Button{Content=body,Padding=new Thickness(12,9,14,9),Margin=new Thickness(0,0,i==4?0:10,0),Focusable=true,HorizontalContentAlignment=HorizontalAlignment.Stretch,VerticalContentAlignment=VerticalAlignment.Stretch};
+            var button=buttons[i]=new Button{Content=body,Padding=new Thickness(12,9,14,9),Margin=new Thickness(0,0,i==Network?0:10,0),Focusable=true,HorizontalContentAlignment=HorizontalAlignment.Stretch,VerticalContentAlignment=VerticalAlignment.Stretch};
             button.SetResourceReference(StyleProperty,"PerformanceCard");AutomationProperties.SetName(button,title.Text+" performance details");
             button.Click+=(_,_)=>Select(index);cards.Children.Add(button);
         }
         Children.Add(cards);
-        BuildAnalysis();
+        BuildAnalysis();BuildNetwork();
         int density=-1;
         SizeChanged+=(_,_)=>
         {
             // the card layout changes only at the two width thresholds, not at every resize step
             int now=ActualWidth<600?2:ActualWidth<900?1:0;
-            if(now!=density)for(int i=0;i<5;i++)
+            if(now!=density)for(int i=0;i<6;i++)
             {
                 bool compact=ActualWidth<900,tight=ActualWidth<600;
                 var header=(Grid)values[i].Parent;header.MinHeight=compact?42:27;
@@ -78,7 +78,7 @@ internal sealed partial class PerformancePanel : StackPanel,IAsyncDisposable
                 values[i].FontSize=tight?11:compact?16:20;values[i].Margin=new Thickness(compact?0:5,0,0,0);
                 subtitles[i].Visibility=compact?Visibility.Collapsed:Visibility.Visible;
                 buttons[i].Padding=tight?new Thickness(6,9,6,9):new Thickness(12,9,14,9);
-                buttons[i].Margin=new Thickness(0,0,i==4?0:tight?4:10,0);
+                buttons[i].Margin=new Thickness(0,0,i==Network?0:tight?4:10,0);
             }
             density=now;
             Refresh();
@@ -118,10 +118,11 @@ internal sealed partial class PerformancePanel : StackPanel,IAsyncDisposable
         sortProperty=null;
         cards.Visibility=Visibility.Visible;
         SetDetailKind();
-        for(int i=0;i<5;i++)buttons[i].Tag=i==index?"on":null;
+        for(int i=0;i<6;i++)buttons[i].Tag=i==index?"on":null;
+        if(index==Network)ShowNetwork();else{networkCancel?.Cancel();if(details.Child!=analysisScroll)details.Child=analysisScroll;}
         ConfigureTable();Refresh();_ = UpdateScope();
         AnalysisChanged?.Invoke();
-        if(index>=0&&Historical)_ = LoadHistory();
+        if(index>=0&&index!=Network&&Historical)_ = LoadHistory();
         if(index<0)historyCancel?.Cancel();
         if(index>=0&&index!=previous)Motion.Swap(details);
         if(hadFocus){if(index>=0)table.Focus();else if(previous>=0)buttons[previous].Focus();}
@@ -187,7 +188,8 @@ internal sealed partial class PerformancePanel : StackPanel,IAsyncDisposable
         graphs[Gpu].Set(history.Select(x=>(x.Time,x.Gpus.FirstOrDefault(g=>g.Id==gpu)?.Usage)).ToArray(),100);
         graphs[Drive].Set(history.Select(x=>{var d=WindowsPerformanceCounters.ForDisk(x,diskNumber);return(x.Time,d?.Read+d?.Write);}).ToArray());
         graphs[Folder].Set(folderHistory.ToArray());
-        if(selected<0)return;
+        RefreshNetworkCard();
+        if(selected<0||selected==Network)return;
         columnsButton.Visibility=selected is Cpu or Ram&&!Historical?Visibility.Visible:Visibility.Collapsed;
         processFilter.Visibility=selected is Cpu or Ram?Visibility.Visible:Visibility.Collapsed;
         pauseButton.Visibility=Historical?Visibility.Collapsed:Visibility.Visible;
@@ -274,7 +276,7 @@ internal sealed partial class PerformancePanel : StackPanel,IAsyncDisposable
     static async Task Retire(PerformanceIoClient client,Task previous){await previous.ConfigureAwait(false);await client.DisposeAsync().ConfigureAwait(false);}
     public async ValueTask DisposeAsync()
     {
-        disposed=true;filterDelay.Stop();historyCancel?.Cancel();hoverCancel?.Cancel();metadataStopped.Cancel();appChartCancel?.Cancel();
+        disposed=true;filterDelay.Stop();networkTimer.Stop();networkDigestTimer.Stop();networkCancel?.Cancel();historyCancel?.Cancel();hoverCancel?.Cancel();metadataStopped.Cancel();appChartCancel?.Cancel();
         // Closed can synchronously drain us on the UI thread. Wait only for
         // native/background reads, never their UI presentation continuation.
         try{await Task.WhenAll(historyWork,hoverWork,metadataRead,appChartRead,healthWork,handleWork).ConfigureAwait(false);}

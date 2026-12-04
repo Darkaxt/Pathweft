@@ -47,6 +47,9 @@
     <None Condition="'$(IndexServiceRoot)' != ''" Include="$(IndexServiceRoot)\pathweft-indexd.exe" Link="services\file_index\pathweft-indexd.exe" CopyToOutputDirectory="PreserveNewest" />
     <None Condition="'$(IndexServiceRoot)' != ''" Include="$(IndexServiceRoot)\pwindex.exe" Link="services\file_index\pwindex.exe" CopyToOutputDirectory="PreserveNewest" />
     <None Condition="'$(IndexServiceRoot)' != ''" Include="native\pathweft-index\THIRD-PARTY-LICENSES.txt" Link="services\file_index\THIRD-PARTY-LICENSES.txt" CopyToOutputDirectory="PreserveNewest" />
+    <!-- NET-01: the Pathweft network monitor service, built from native/pathweft-network through the Rust gate. -->
+    <None Condition="'$(NetworkServiceRoot)' != ''" Include="$(NetworkServiceRoot)\pathweft-netd.exe" Link="services\network\pathweft-netd.exe" CopyToOutputDirectory="PreserveNewest" />
+    <None Condition="'$(NetworkServiceRoot)' != ''" Include="native\pathweft-network\THIRD-PARTY-LICENSES.txt" Link="services\network\THIRD-PARTY-LICENSES.txt" CopyToOutputDirectory="PreserveNewest" />
     <None Include="$(F3DRuntimeRoot)\bin\*.dll" Link="F3D\bin\%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
     <None Include="$(SevenZipRuntimeRoot)\7z.dll" Link="SevenZip\7z.dll" CopyToOutputDirectory="PreserveNewest" />
     <None Include="$(RarsRuntimeRoot)\pathweft_rars.dll" Link="Rars\pathweft_rars.dll" CopyToOutputDirectory="PreserveNewest" />

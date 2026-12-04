@@ -133,6 +133,31 @@ structured errors, and paths must be absolute local or UNC.
   They take `last_minutes` (default 30 days) or `from`/`to`. Installed-app
   changes come from baselines Pathweft already saved; no new baseline is taken.
   Windows lets only administrators read the boot diagnostics log; see below.
+- Network (NET-12, S106) reads the Pathweft network monitor service through its
+  local pipe (`Pathweft.Network.v1`, docs/NETWORK-MONITOR.md section 5). When the
+  service is not running, both tools return an error that says so. Ranges take
+  `last_minutes` (default 60, at most 366 days) or `from`/`to` (ISO times with Z
+  or an offset).
+  - get_network_usage(last_minutes, from, to, app, offset, limit): per-app bytes
+    received (`in`) and sent (`out`), largest first, with `by_iface` (physical,
+    tailscale, vethernet, loopback, other). The answer also gives `tier` (minute,
+    hour, day or month, chosen by the service for the range), `coverage_from`,
+    `network_total` (without loopback and Tailscale tunnel overhead), `totals`
+    per interface class and `gaps` (`[start, end, reason]`). WSL and Hyper-V
+    guests are one row of kind `guests`, measured from the vEthernet adapter
+    counters once a minute, with no connection rows. Bytes inside a gap
+    are unknown, not zero. Paged like the other tools. `app` is an identity id
+    from these rows.
+  - get_network_connections(last_minutes, from, to, app, ip, port, iface, after,
+    limit): fine-tier rows, oldest first. Each row has `id`, `t`, `app` and
+    `app_name`, `ip`, `port`, `proto`, `iface`, `in`, `out`, `dns` and
+    `dns_match`. At most `limit` rows (500); when `has_more` is true, call again
+    with `after` = `next_after`. Fine rows are kept for a limited time;
+    `retention_from` is the oldest row kept, and `complete_coverage` is false
+    when retention has already removed rows the range asks for. Before the
+    service's first row nothing was recorded. Loopback is not recorded at
+    this tier.
+  - Nothing is blocked, allowed or changed; the tools only read.
 
 Nothing is applied, cleaned or uninstalled. Since 1.1.69, reads that Windows keeps
 for administrators use the administrator session (boot diagnostics, the Security
