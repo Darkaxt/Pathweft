@@ -22,6 +22,11 @@ internal sealed partial class PerformancePanel
     readonly TextBox protectSearch=new(){MinWidth=200};
     readonly ListView protectList=new(){BorderThickness=new Thickness(0),Background=Brushes.Transparent};
     readonly TextBlock protectStatus=new(){FontSize=12,TextWrapping=TextWrapping.Wrap,Margin=new(0,6,0,0)};
+    readonly Button protectRulesButton=new(),protectStaleButton=new();
+    readonly Border protectReport=new(){Visibility=Visibility.Collapsed,Padding=new(12,8,12,8),Margin=new(0,8,0,4),CornerRadius=new(6),BorderThickness=new(1)};
+    readonly TextBlock protectReportText=new(){FontSize=12,TextWrapping=TextWrapping.Wrap};
+    FirewallState protectFirewall=new();
+    (long App,string Dir)[] protectStale=[];
     ProtectRow[] protectRows=[];
     bool protectOn=true,protectBusy;
     CancellationTokenSource protectCancel;Task protectLoad=Task.CompletedTask,protectChange=Task.CompletedTask;
@@ -36,11 +41,15 @@ internal sealed partial class PerformancePanel
     internal void ProtectFilterForVerification(int index)=>protectFilter.SelectedIndex=index;
     internal Task ProtectToggleForVerification(ProtectRow row,string dir){ToggleProtect(row,dir);return protectChange;}
     internal Task ProtectSwitchForVerification(){SwitchProtect();return protectChange;}
+    internal string ProtectReportForVerification=>protectReportText.Text;
+    internal bool ProtectReportShownForVerification{get=>protectReport.Visibility==Visibility.Visible;set=>protectReport.Visibility=value?Visibility.Visible:Visibility.Collapsed;}
+    internal int ProtectStaleForVerification=>protectStale.Length;
+    internal Task ProtectRemoveStaleForVerification(){RemoveStale();return protectChange;}
 #endif
 
     void BuildProtect()
     {
-        protectPage.RowDefinitions.Add(new(){Height=GridLength.Auto});protectPage.RowDefinitions.Add(new(){Height=GridLength.Auto});protectPage.RowDefinitions.Add(new(){Height=new GridLength(1,GridUnitType.Star)});
+        protectPage.RowDefinitions.Add(new(){Height=GridLength.Auto});protectPage.RowDefinitions.Add(new(){Height=GridLength.Auto});protectPage.RowDefinitions.Add(new(){Height=GridLength.Auto});protectPage.RowDefinitions.Add(new(){Height=new GridLength(1,GridUnitType.Star)});
         var bar=new DockPanel();protectPage.Children.Add(bar);
         NetworkToggle(protectSwitch,"Protect: on","Turn Pathweft Protect off");protectSwitch.Click+=(_,_)=>SwitchProtect();
         DockPanel.SetDock(protectSwitch,Dock.Left);bar.Children.Add(protectSwitch);
@@ -48,12 +57,25 @@ internal sealed partial class PerformancePanel
         mode.SetResourceReference(StyleProperty,"PreviewClipCombo");AutomationProperties.SetName(mode,"Protect mode");DockPanel.SetDock(mode,Dock.Left);bar.Children.Add(mode);
         var refresh=Action("",()=>{networkClient.ForgetAbsence();LoadProtect();});refresh.FontFamily=new("Segoe Fluent Icons");refresh.FontSize=13;refresh.Width=refresh.MinWidth=32;refresh.Padding=new Thickness(0);refresh.Margin=new Thickness(0,0,0,6);
         AutomationProperties.SetName(refresh,"Refresh Protect");refresh.ToolTip="Refresh Protect";DockPanel.SetDock(refresh,Dock.Right);bar.Children.Add(refresh);
+        NetworkToggle(protectRulesButton,"Rules","Show the Windows Firewall rules report","\ue9d9");protectRulesButton.Margin=new Thickness(0,0,6,6);
+        protectRulesButton.Click+=(_,_)=>{protectReport.Visibility=protectReport.Visibility==Visibility.Visible?Visibility.Collapsed:Visibility.Visible;protectRulesButton.Tag=protectReport.Visibility==Visibility.Visible?"on":null;};
+        DockPanel.SetDock(protectRulesButton,Dock.Right);bar.Children.Add(protectRulesButton);
+        protectStaleButton.Visibility=Visibility.Collapsed;protectStaleButton.Margin=new Thickness(0,0,6,6);protectStaleButton.MinHeight=32;protectStaleButton.Padding=new Thickness(10,0,10,0);
+        protectStaleButton.SetResourceReference(StyleProperty,"AuxiliaryAction");protectStaleButton.Click+=(_,_)=>RemoveStale();
+        DockPanel.SetDock(protectStaleButton,Dock.Right);bar.Children.Add(protectStaleButton);
         protectFilter.ItemsSource=new[]{"All apps","Active apps","Blocked apps"};protectFilter.SelectedIndex=1;protectFilter.MinHeight=32;protectFilter.Margin=new Thickness(0,0,6,6);
         protectFilter.SetResourceReference(StyleProperty,"PreviewClipCombo");AutomationProperties.SetName(protectFilter,"Filter apps");protectFilter.ToolTip="Active apps: traffic in the last 24 hours";
         protectFilter.SelectionChanged+=(_,_)=>ShowProtect();DockPanel.SetDock(protectFilter,Dock.Right);bar.Children.Add(protectFilter);
         protectSearch.SetResourceReference(StyleProperty,"PerformanceFilter");protectSearch.Tag="Search apps";protectSearch.Margin=new Thickness(0,0,6,6);protectSearch.HorizontalAlignment=HorizontalAlignment.Right;
         AutomationProperties.SetName(protectSearch,"Search Protect apps");protectSearch.TextChanged+=(_,_)=>ShowProtect();bar.Children.Add(protectSearch);
         protectStatus.SetResourceReference(TextBlock.ForegroundProperty,"Muted");Grid.SetRow(protectStatus,1);protectPage.Children.Add(protectStatus);
+        protectReport.SetResourceReference(Border.BackgroundProperty,"CardBackground");protectReport.SetResourceReference(Border.BorderBrushProperty,"CardBorder");
+        var reportStack=new StackPanel();reportStack.Children.Add(protectReportText);
+        var firewall=new Button{Content="Open Windows Defender Firewall",Margin=new Thickness(0,8,0,0),HorizontalAlignment=HorizontalAlignment.Left,Padding=new Thickness(10,4,10,4)};
+        firewall.SetResourceReference(StyleProperty,"AuxiliaryAction");AutomationProperties.SetName(firewall,"Open Windows Defender Firewall with Advanced Security");
+        firewall.Click+=(_,_)=>{try{System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo("mmc.exe","wf.msc"){UseShellExecute=true});}catch(System.ComponentModel.Win32Exception error){protectStatus.Text=error.Message;}};
+        reportStack.Children.Add(firewall);protectReport.Child=reportStack;AutomationProperties.SetName(protectReport,"Windows Firewall rules report");
+        Grid.SetRow(protectReport,2);protectPage.Children.Add(protectReport);
         protectList.SetResourceReference(Control.ForegroundProperty,"Palette.E8EEF6");AutomationProperties.SetName(protectList,"Protect apps");
         VirtualizingPanel.SetIsVirtualizing(protectList,true);VirtualizingPanel.SetVirtualizationMode(protectList,VirtualizationMode.Recycling);ScrollViewer.SetCanContentScroll(protectList,true);
         var view=new GridView{AllowsColumnReorder=false};
@@ -65,7 +87,7 @@ internal sealed partial class PerformancePanel
         view.Columns.Add(new GridViewColumn{Header="↓",DisplayMemberBinding=new Binding("DownRateText"),Width=76});
         view.Columns.Add(new GridViewColumn{Header="↑",DisplayMemberBinding=new Binding("UpRateText"),Width=76});
         view.Columns.Add(new GridViewColumn{Header="Traffic (24 h)",CellTemplate=TrafficCell(),Width=150});
-        protectList.View=view;Grid.SetRow(protectList,2);protectPage.Children.Add(protectList);
+        protectList.View=view;Grid.SetRow(protectList,3);protectPage.Children.Add(protectList);
     }
 
     static DataTemplate TextCell(string property)
@@ -137,7 +159,9 @@ internal sealed partial class PerformancePanel
             var usage=await networkClient.RequestAsync("usage",new{start=f,end=t},token);
             JsonElement? hosts=null;
             try{hosts=await networkClient.RequestAsync("app_hosts",new{start=f,end=t},token);}catch(InvalidOperationException){}
+            var firewall=await Task.Run(()=>FirewallState.Source(),token);
             if(token.IsCancellationRequested)return;
+            protectFirewall=firewall;
             protectOn=rules is {} r&&r.TryGetProperty("on",out var on)?on.ValueKind!=JsonValueKind.False:true;
             var ruleList=rules is {} rl&&rl.TryGetProperty("rules",out var rr)&&rr.ValueKind==JsonValueKind.Array
                 ?rr.EnumerateArray().Select(x=>(App:NetworkTraffic.Long(x,"app"),Dir:x.GetProperty("dir").GetString(),Path:x.TryGetProperty("path",out var p)?p.GetString():"",Present:x.TryGetProperty("present",out var pr)&&pr.ValueKind==JsonValueKind.True)).ToArray()
@@ -167,17 +191,24 @@ internal sealed partial class PerformancePanel
                     Publisher=Text(newest,"publisher")??(newest.TryGetProperty("signed",out var s)&&s.ValueKind==JsonValueKind.True?"Signed":"Unsigned"),Version=Text(newest,"version"),
                     Down=down,Up=up,DownRate=downRate,UpRate=upRate,Hosts=hostList.Sum(x=>x.Hosts),TopHost=hostList.OrderByDescending(x=>x.Hosts).Select(x=>x.Top).FirstOrDefault(),
                     Refusal=why,On=protectOn,
-                    InRules=mine.Where(x=>x.Dir=="in").Select(x=>(x.App,x.Present)).ToArray(),OutRules=mine.Where(x=>x.Dir=="out").Select(x=>(x.App,x.Present)).ToArray()
+                    InRules=mine.Where(x=>x.Dir=="in").Select(x=>(x.App,x.Present)).ToArray(),OutRules=mine.Where(x=>x.Dir=="out").Select(x=>(x.App,x.Present)).ToArray(),
+                    InForeign=path==null?[]:firewall.ForeignBlocks(path,"in"),OutForeign=path==null?[]:firewall.ForeignBlocks(path,"out"),CurrentProfiles=firewall.CurrentProfiles
                 };
             }).ToArray();
             long most=Math.Max(1,rows.Length==0?1:rows.Max(x=>x.Down+x.Up));
             foreach(var row in rows)row.TrafficWidth=Math.Max(row.Down+row.Up>0?2:0,80d*(row.Down+row.Up)/most);
             protectRows=rows;
             ShowProtect();
-            int blocked=rows.Count(x=>x.InRules.Length+x.OutRules.Length>0),missing=rows.Sum(x=>x.InRules.Concat(x.OutRules).Count(y=>!y.Present));
+            protectStale=ruleList.Where(x=>!string.IsNullOrEmpty(x.Path)&&!FirewallState.Exists(x.Path)).Select(x=>(x.App,x.Dir)).ToArray();
+            protectStaleButton.Content=$"Remove {protectStale.Length} stale rule{(protectStale.Length==1?"":"s")}";protectStaleButton.Visibility=protectStale.Length>0?Visibility.Visible:Visibility.Collapsed;
+            protectStaleButton.ToolTip="Pathweft rules for programs that are no longer on disk (old versions, uninstalled apps)";AutomationProperties.SetName(protectStaleButton,(string)protectStaleButton.Content);
+            protectReportText.Text=(firewall.Error!=null?firewall.Error+"\n":"")+firewall.Report().Text(protectStale.Length);
+            int blocked=rows.Count(x=>x.InBlocked||x.OutBlocked),missing=rows.Sum(x=>x.InRules.Concat(x.OutRules).Count(y=>!y.Present));
             protectStatus.Text=(protectOn?"Protect is on":"Protect is off: block rules are kept but disabled")+$" · {blocked} app{(blocked==1?"":"s")} with blocks"
                 +(missing>0?$" · {missing} rule{(missing==1?" is":"s are")} missing from Windows Firewall (click Blocked, then block again to recreate)":"")
-                +" · Blocks are Windows Firewall rules named \"Pathweft Protect\"; Allowed means Pathweft adds no block, Windows' own rules still apply";
+                +(protectStale.Length>0?$" · {protectStale.Length} stale Pathweft rule{(protectStale.Length==1?"":"s")}":"")
+                +(firewall.Error!=null?" · "+firewall.Error:"")
+                +" · The state includes every enabled Windows Firewall block rule; Rules shows the report";
             protectSwitch.Content=protectOn?"Protect: on":"Protect: off";protectSwitch.Tag=protectOn?"on":null;
             string name=protectOn?"Turn Pathweft Protect off":"Turn Pathweft Protect on";AutomationProperties.SetName(protectSwitch,name);protectSwitch.ToolTip=name+" (all of Pathweft's block rules, without forgetting them)";
         }
@@ -192,11 +223,11 @@ internal sealed partial class PerformancePanel
         if(search.Length>0)rows=rows.Where(r=>r.Name.Contains(search,StringComparison.CurrentCultureIgnoreCase)||r.Path?.Contains(search,StringComparison.CurrentCultureIgnoreCase)==true||r.Publisher?.Contains(search,StringComparison.CurrentCultureIgnoreCase)==true);
         rows=protectFilter.SelectedIndex switch
         {
-            1=>rows.Where(r=>r.Down+r.Up>0||r.DownRate+r.UpRate>0||r.InRules.Length+r.OutRules.Length>0),
-            2=>rows.Where(r=>r.InRules.Length+r.OutRules.Length>0),
+            1=>rows.Where(r=>r.Down+r.Up>0||r.DownRate+r.UpRate>0||r.InBlocked||r.OutBlocked),
+            2=>rows.Where(r=>r.InBlocked||r.OutBlocked),
             _=>rows
         };
-        protectList.ItemsSource=rows.OrderByDescending(r=>r.InRules.Length+r.OutRules.Length>0).ThenByDescending(r=>r.Down+r.Up).ThenBy(r=>r.Name,StringComparer.CurrentCultureIgnoreCase).ToArray();
+        protectList.ItemsSource=rows.OrderByDescending(r=>r.InBlocked||r.OutBlocked).ThenByDescending(r=>r.Down+r.Up).ThenBy(r=>r.Name,StringComparer.CurrentCultureIgnoreCase).ToArray();
     }
 
     void ToggleProtect(ProtectRow row,string dir)
@@ -210,14 +241,35 @@ internal sealed partial class PerformancePanel
         protectBusy=true;protectList.IsEnabled=false;
         try
         {
-            var existing=dir=="in"?row.InRules:row.OutRules;
-            bool block=existing.Length==0;
+            var existing=dir=="in"?row.InRules:row.OutRules;var foreign=dir=="in"?row.InForeign:row.OutForeign;
+            bool block=existing.Length==0;string traffic=dir=="in"?"incoming":"outgoing";
             if(block)await networkClient.RequestAsync("protect_set",new{app=row.Id,dir,block=true},CancellationToken.None);
             else foreach(var (app,_) in existing)await networkClient.RequestAsync("protect_set",new{app,dir,block=false},CancellationToken.None);
-            protectStatus.Text=$"{row.Name}: {(dir=="in"?"incoming":"outgoing")} traffic {(block?"blocked":"allowed")}.";
+            protectStatus.Text=block&&foreign.Length>0?$"{row.Name}: {traffic} traffic now also blocked by Pathweft, so it stays blocked if \"{foreign[0].Name}\" is removed."
+                :!block&&foreign.Length>0?$"{row.Name}: Pathweft's {traffic} block removed; \"{foreign[0].Name}\" ({FirewallState.GroupOf(foreign[0])}) still blocks it. Change that rule in Windows Defender Firewall."
+                :$"{row.Name}: {traffic} traffic {(block?"blocked":"allowed")}.";
         }
         catch(InvalidOperationException error){protectStatus.Text=$"{row.Name}: {error.Message}";return;}
         finally{protectBusy=false;protectList.IsEnabled=true;}
+        await ReloadProtectKeepingStatus();
+    }
+
+    void RemoveStale()
+    {
+        if(protectBusy||protectStale.Length==0)return;
+        protectChange=RemoveStaleAsync();
+    }
+
+    async Task RemoveStaleAsync()
+    {
+        protectBusy=true;protectStaleButton.IsEnabled=false;int removed=0;
+        try
+        {
+            foreach(var (app,dir) in protectStale){await networkClient.RequestAsync("protect_set",new{app,dir,block=false},CancellationToken.None);removed++;}
+            protectStatus.Text=$"Removed {removed} stale Pathweft rule{(removed==1?"":"s")}.";
+        }
+        catch(InvalidOperationException error){protectStatus.Text=$"Removed {removed}; "+error.Message;}
+        finally{protectBusy=false;protectStaleButton.IsEnabled=true;}
         await ReloadProtectKeepingStatus();
     }
 
@@ -270,24 +322,39 @@ public sealed class ProtectRow
     public bool On{get;init;}
     public (long App,bool Present)[] InRules{get;init;}=[];
     public (long App,bool Present)[] OutRules{get;init;}=[];
+    public FirewallRule[] InForeign{get;init;}=[];
+    public FirewallRule[] OutForeign{get;init;}=[];
+    public int CurrentProfiles{get;init;}=FirewallRule.All;
     public double TrafficWidth{get;set;}
     public bool Changeable=>Refusal==null;
-    public bool InBlocked=>InRules.Length>0;
-    public bool OutBlocked=>OutRules.Length>0;
-    public string InText=>InBlocked?"Blocked":"Allowed";
-    public string OutText=>OutBlocked?"Blocked":"Allowed";
+    public bool InBlocked=>InRules.Length>0||InForeign.Length>0;
+    public bool OutBlocked=>OutRules.Length>0||OutForeign.Length>0;
+    public string InText=>Text(InRules,InForeign);
+    public string OutText=>Text(OutRules,OutForeign);
+    // Pathweft's own rule blocks on every network; another rule may block on some networks only.
+    static string Text((long App,bool Present)[] own,FirewallRule[] foreign)
+    {
+        if(own.Length>0)return "Blocked";
+        if(foreign.Length==0)return "Allowed";
+        int mask=foreign.Aggregate(0,(m,r)=>m|r.ProfileMask);
+        return mask==FirewallRule.All?"Blocked":"Blocked: "+FirewallState.ProfileText(mask);
+    }
     public string InState=>Refusal!=null?"fixed":InBlocked?"blocked":"allowed";
     public string OutState=>Refusal!=null?"fixed":OutBlocked?"blocked":"allowed";
     public string InName=>$"{Name} incoming: {InText}";
     public string OutName=>$"{Name} outgoing: {OutText}";
-    public string InTip=>Tip(InRules,"incoming");
-    public string OutTip=>Tip(OutRules,"outgoing");
-    string Tip((long App,bool Present)[] rules,string dir)
+    public string InTip=>Tip(InRules,InForeign,"incoming");
+    public string OutTip=>Tip(OutRules,OutForeign,"outgoing");
+    string Tip((long App,bool Present)[] rules,FirewallRule[] foreign,string dir)
     {
-        if(Refusal!=null)return "Cannot be blocked. "+Refusal;
-        if(rules.Length==0)return $"Allowed: Pathweft adds no block for {dir} traffic; Windows' own firewall rules still apply. Click to block.";
-        return $"Blocked: a Windows Firewall rule blocks {dir} traffic of {Path}"+(On?"":" (Protect is off, so the rule is disabled)")
-            +(rules.Any(r=>!r.Present)?". The rule is missing from Windows Firewall":"")+". Click to allow.";
+        string others=string.Join("; ",foreign.Take(4).Select(r=>$"\"{r.Name}\" ({FirewallState.GroupOf(r)}{(r.Locked?", Group Policy, locked":"")}; {FirewallState.ProfileText(r.ProfileMask)}{((r.ProfileMask&CurrentProfiles)==0?", not on the current network":"")})"))
+            +(foreign.Length>4?$"; {foreign.Length-4} more":"");
+        string by=foreign.Length==0?"":$" Also blocked by rules not created by Pathweft: {others}.";
+        if(Refusal!=null)return "Cannot be blocked. "+Refusal+by;
+        if(rules.Length==0&&foreign.Length==0)return $"Allowed: no enabled Windows Firewall rule blocks {dir} traffic of this program. Click to block.";
+        if(rules.Length==0)return $"Blocked by rules not created by Pathweft: {others}. Pathweft does not change them (use Windows Defender Firewall). Click to block it in Pathweft too, so it stays blocked if those rules are removed.";
+        return $"Blocked: Pathweft's Windows Firewall rule blocks {dir} traffic of {Path}"+(On?"":" (Protect is off, so the rule is disabled)")
+            +(rules.Any(r=>!r.Present)?". The rule is missing from Windows Firewall":"")+"."+by+" Click to remove Pathweft's block.";
     }
     public string PublisherText=>Version==null?Publisher:$"{Publisher} · {Version}";
     public string HostsText=>Hosts==0?"":Hosts==1?TopHost:$"{TopHost}  +{Hosts-1:N0} more";

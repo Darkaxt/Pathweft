@@ -44,6 +44,7 @@ sealed partial class PackageProbe
         VerifyObservedGraphs();
         await VerifyPerformance131();
         await VerifyDrive137();
+        VerifyFirewall149();
 
         var release=Type("WhatsNewWindow").GetNestedType("Release",BindingFlags.NonPublic);
         var hashes=new HashSet<string>();

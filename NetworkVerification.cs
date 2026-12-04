@@ -44,6 +44,9 @@ public partial class MainWindow
         var started=DateTimeOffset.UtcNow;string Utc(DateTimeOffset t)=>t.ToString("yyyy-MM-dd'T'HH:mm:ss'Z'");
         fake.Apps.Add(new{id=24,key="signed:curl",kind="app",name="The curl executable",path=@"C:\Windows\System32\curl.exe",publisher="Microsoft Windows",version="8.9.1",signed=true,first_seen=Utc(started.AddMinutes(-20)),last_seen=Utc(started)});
         fake.Apps.Add(new{id=30,key="signed:svchost",kind="app",name="Host Process for Windows Services",path=@"C:\Windows\System32\svchost.exe",publisher="Microsoft Windows",version="10.0",signed=true,first_seen=Utc(started.AddDays(-40)),last_seen=Utc(started)});
+        fake.Apps.Add(new{id=32,key=@"path:c:\tools\foreign.exe",kind="app",name="foreign.exe",path=@"C:\Tools\foreign.exe",publisher=(string)null,version=(string)null,signed=false,first_seen=Utc(started.AddDays(-40)),last_seen=Utc(started)});
+        fake.Apps.Add(new{id=33,key=@"path:c:\missing\old.exe",kind="app",name="old.exe",path=@"C:\Missing\old.exe",publisher=(string)null,version=(string)null,signed=false,first_seen=Utc(started.AddDays(-40)),last_seen=Utc(started.AddDays(-35))});
+        lock(fake.Rules)fake.Rules.Add((33,"out",@"C:\Missing\old.exe"));
         fake.Apps.Add(new{id=31,key=@"path:c:\tools\refused.exe",kind="app",name="refused.exe",path=@"C:\Tools\refused.exe",publisher=(string)null,version=(string)null,signed=false,first_seen=Utc(started.AddDays(-40)),last_seen=Utc(started)});
         PerformanceCommand.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));await Settle();
         await performance.NetworkPollNowForVerification();await Settle();
@@ -93,8 +96,10 @@ public partial class MainWindow
         using(var absent=new NetworkClient("Pathweft.Network.Absent."+Guid.NewGuid().ToString("N")))
         {
             performance.UseNetworkClientForVerification(absent);
+            performance.NetworkTabSelectForVerification(0);
             performance.NetworkRangeForVerification(2);await Task.Delay(50);await performance.NetworkLoadForVerification;await Settle();
             check(performance.NetworkStatusForVerification.Contains("not running"),"NET-10 an absent service is stated: "+performance.NetworkStatusForVerification);
+            performance.NetworkTabSelectForVerification(2);
             await performance.NetworkPollNowForVerification();await Settle();
             check(performance.NetworkCardForVerification.StartsWith("—"),"NET-10 card shows no rate without the service: "+performance.NetworkCardForVerification);
             performance.Select(PerformancePanel.Cpu);await Settle();
@@ -114,6 +119,22 @@ public partial class MainWindow
     // NET-19, NET-20: Protect's table and its pills against the fake service; the Log tab.
     async Task VerifyNetworkProtect116(FakeNetworkService fake,Action<bool,string> check,Func<Task> settle)
     {
+        var realSource=FirewallState.Source;var realExists=FirewallState.Exists;
+        var firewall=new FirewallState{CurrentProfiles=FirewallRule.Private,Rules=[
+            new("GlassWire foreign out","",@"C:\Tools\foreign.exe","out",true,true,0x7FFFFFFF,false),
+            new("GlassWire foreign out copy","",@"C:\Tools\foreign.exe","out",true,true,0x7FFFFFFF,false),
+            new("Foreign allow","",@"C:\Tools\foreign.exe","out",false,true,0x7FFFFFFF,false),
+            new("Public only","",@"C:\Tools\refused.exe","in",true,true,FirewallRule.Public,false),
+            new("Old tool","",@"C:\Missing\gone.exe","out",true,true,FirewallRule.All,false),
+            new("Policy rule","",@"C:\Tools\policy.exe","out",true,true,FirewallRule.All,true),
+            new("Pathweft Protect 33 out","",@"C:\Missing\old.exe","out",true,true,FirewallRule.All,false)]};
+        FirewallState.Source=()=>firewall;FirewallState.Exists=path=>path.IndexOf("missing",StringComparison.OrdinalIgnoreCase)<0;
+        try{await VerifyNetworkProtectRows116(fake,check,settle);}
+        finally{FirewallState.Source=realSource;FirewallState.Exists=realExists;}
+    }
+
+    async Task VerifyNetworkProtectRows116(FakeNetworkService fake,Action<bool,string> check,Func<Task> settle)
+    {
         performance.NetworkTabSelectForVerification(1);await Task.Delay(50);await performance.ProtectLoadForVerification;await settle();
         CaptureNetwork("4-protect");
         var rows=performance.ProtectRowsForVerification;
@@ -129,7 +150,8 @@ public partial class MainWindow
         check(fake.Requests.Skip(before).Any(r=>r.Contains("\"op\":\"protect_set\"")&&r.Contains("\"app\":24")&&r.Contains("\"dir\":\"out\"")&&r.Contains("\"block\":true"))
             &&performance.ProtectRowsForVerification.First(r=>r.Id==24).OutBlocked&&performance.ProtectStatusForVerification.Contains("outgoing traffic blocked"),"NET-19 clicking Out blocks it and the table reads the rule back: "+performance.ProtectStatusForVerification);
         performance.ProtectFilterForVerification(2);await settle();
-        check(performance.ProtectShownForVerification.Length==1&&performance.ProtectShownForVerification[0].Id==24,"NET-19 Blocked filter");
+        var blockedShown=performance.ProtectShownForVerification;
+        check(blockedShown.Length==4&&blockedShown.Any(r=>r.Id==24)&&blockedShown.All(r=>r.InBlocked||r.OutBlocked),"NET-19 Blocked filter, with apps other rules block (NET-22): "+string.Join(", ",blockedShown.Select(r=>r.Name)));
         performance.ProtectFilterForVerification(0);
         await performance.ProtectToggleForVerification(performance.ProtectRowsForVerification.First(r=>r.Id==24),"out");await settle();
         check(fake.Requests.Any(r=>r.Contains("\"op\":\"protect_set\"")&&r.Contains("\"block\":false"))&&!performance.ProtectRowsForVerification.First(r=>r.Id==24).OutBlocked,"NET-19 clicking Blocked allows it again");
@@ -139,10 +161,41 @@ public partial class MainWindow
         check(fake.Requests.Any(r=>r.Contains("\"op\":\"protect_enable\"")&&r.Contains("\"on\":false"))&&!performance.ProtectOnForVerification&&performance.ProtectStatusForVerification.Contains("Protect is off"),"NET-19 the Protect switch turns the rules off: "+performance.ProtectStatusForVerification);
         await performance.ProtectSwitchForVerification();await settle();
         check(performance.ProtectOnForVerification,"NET-19 and on again");
+        await VerifyProtectOptimizer122(fake,check,settle);
         performance.NetworkTabSelectForVerification(2);await performance.NetworkDigestCheckNowForVerification();await settle();
         CaptureNetwork("5-log");
         string log=performance.NetworkLogTextForVerification;
         check((log.Contains("Today")||log.Contains("Yesterday"))&&log.Contains("The curl executable, Microsoft Windows"),"NET-20 Log: first network activity by day: "+log.Replace("\n"," | ")[..Math.Min(300,log.Length)]);
+    }
+
+    // NET-22: the optimizer, against fixed firewall rules: effective state from any
+    // enabled block rule, intent kept by Pathweft's own rule, stale rules, the report.
+    async Task VerifyProtectOptimizer122(FakeNetworkService fake,Action<bool,string> check,Func<Task> settle)
+    {
+        var rows=performance.ProtectRowsForVerification;
+        var foreign=rows.First(r=>r.Id==32);var refused=rows.First(r=>r.Id==31);var curl=rows.First(r=>r.Id==24);
+        check(foreign.OutText=="Blocked"&&foreign.OutState=="blocked"&&foreign.OutTip.Contains("GlassWire foreign out")&&foreign.OutTip.Contains("not created by Pathweft")&&foreign.InText=="Allowed",
+            "NET-22 an app another rule blocks shows Blocked and names the rule: "+foreign.OutTip);
+        check(refused.InText=="Blocked: Public"&&refused.InTip.Contains("not on the current network"),"NET-22 a block on some networks only says which: "+refused.InText+" | "+refused.InTip);
+        check(curl.OutText=="Allowed"&&curl.OutTip.StartsWith("Allowed: no enabled Windows Firewall rule"),"NET-22 Allowed means no enabled rule blocks it");
+        int before=fake.Requests.Count;
+        await performance.ProtectToggleForVerification(foreign,"out");await settle();
+        check(fake.Requests.Skip(before).Any(r=>r.Contains("\"op\":\"protect_set\"")&&r.Contains("\"app\":32")&&r.Contains("\"block\":true"))&&performance.ProtectStatusForVerification.Contains("stays blocked if \"GlassWire foreign out\" is removed"),
+            "NET-22 blocking in Pathweft too records the owner's intent as Pathweft's own rule: "+performance.ProtectStatusForVerification);
+        await performance.ProtectToggleForVerification(performance.ProtectRowsForVerification.First(r=>r.Id==32),"out");await settle();
+        check(performance.ProtectStatusForVerification.Contains("still blocks it")&&performance.ProtectRowsForVerification.First(r=>r.Id==32).OutText=="Blocked",
+            "NET-22 removing Pathweft's block says another rule still blocks: "+performance.ProtectStatusForVerification);
+        check(performance.ProtectStaleForVerification==1,"NET-22 a Pathweft rule for a program no longer on disk is offered for removal: "+performance.ProtectStaleForVerification);
+        string report=performance.ProtectReportForVerification;
+        check(report.Contains("7 rules, 7 enabled (6 block, 1 allow)")&&report.Contains("Duplicates: 1 set")&&report.Contains("(2 rules)")&&report.Contains("Programs missing or unreadable: 2 enabled rules")
+            &&report.Contains("Allow rules overridden: 1 program and direction has")&&report.Contains("Group Policy: 1 rule is")&&report.Contains("Stale Pathweft rules: 1 rule")&&report.Contains("GlassWire 2")&&report.Contains("Pathweft changes only its own rules"),
+            "NET-22 Rules report: "+report.Replace("\n"," | "));
+        performance.ProtectReportShownForVerification=true;await settle();CaptureNetwork("4b-protect-rules");performance.ProtectReportShownForVerification=false;
+        before=fake.Requests.Count;
+        await performance.ProtectRemoveStaleForVerification();await settle();
+        check(fake.Requests.Skip(before).Any(r=>r.Contains("\"op\":\"protect_set\"")&&r.Contains("\"app\":33")&&r.Contains("\"block\":false"))&&performance.ProtectStaleForVerification==0,"NET-22 Remove stale rules deletes Pathweft's stale rule");
+        var gpo=FirewallState.ParsePolicy(@"v2.30|Action=Block|Active=TRUE|Dir=Out|Profile=Public|Profile=Private|App=C:\Tools\x.exe|Name=Policy x|");
+        check(gpo is {Locked:true,Block:true,Dir:"out",Profiles:FirewallRule.Public|FirewallRule.Private}&&gpo.Name=="Policy x","NET-22 Group Policy rules are read as locked");
     }
 
     // NET-13: Help describes the Network view, what is measured, the no-blocking default and where data is kept.
