@@ -73,8 +73,8 @@ sealed partial class PackageProbe
         Check(init.GetProperty("result").GetProperty("protocolVersion").GetString()=="2025-06-18","Delivered stdio MCP negotiates its actual supported protocol");
         await process.StandardInput.WriteLineAsync("{\"jsonrpc\":\"2.0\",\"method\":\"notifications/initialized\"}");await process.StandardInput.FlushAsync();
         var tools=(await Send("tools/list",new{})).GetProperty("result").GetProperty("tools");
-        Check(tools.GetArrayLength()==23&&tools.EnumerateArray().All(x=>x.GetProperty("annotations").GetProperty("readOnlyHint").GetBoolean()),
-            "Delivered MCP advertises exactly twenty-three read-only tools");
+        Check(tools.GetArrayLength()==25&&tools.EnumerateArray().All(x=>x.GetProperty("annotations").GetProperty("readOnlyHint").GetBoolean()),
+            "Delivered MCP advertises exactly twenty-five read-only tools");
         // MCP-08: the index and content status tools, and search_files' locations capped at 10 with visible_only.
         var searchSchema=tools.EnumerateArray().Single(x=>x.GetProperty("name").GetString()=="search_files").GetProperty("inputSchema").GetProperty("properties");
         Check(new[]{"get_index_status","get_content_status","get_content_state"}.All(n=>tools.EnumerateArray().Any(x=>x.GetProperty("name").GetString()==n))

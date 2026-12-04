@@ -1,0 +1,640 @@
+//! Pipe API (NET-07, docs/NETWORK-MONITOR.md section 5): one JSON request per
+//! line, one JSON response per line. Read-only. Every response carries `v`
+//! and `ok`; row responses state truncation and coverage, and a response
+//! never mixes tiers.
+
+use crate::collector::{match_name, IfClass};
+use crate::net;
+use crate::store::Retention;
+use crate::timeutil::{self, LocalDays};
+use rusqlite::{params_from_iter, types::Value as SqlValue, Connection, OptionalExtension};
+use serde_json::{json, Map, Value};
+use std::net::IpAddr;
+
+pub const API_VERSION: i64 = 1;
+pub const MAX_ROWS: i64 = 10_000;
+
+/// What the API needs besides the database.
+pub struct Context<'a> {
+    pub retention: &'a Retention,
+    pub now: i64,
+    /// Collector and session state for `health`.
+    pub runtime: &'a dyn Fn() -> Value,
+}
+
+fn sql(e: rusqlite::Error) -> String {
+    e.to_string()
+}
+
+pub fn failure(msg: impl Into<String>) -> Value {
+    json!({"v": API_VERSION, "ok": false, "error": msg.into()})
+}
+
+/// Handles one request line.
+pub fn handle(conn: &Connection, line: &[u8], ctx: &Context) -> Value {
+    let req: Value = match serde_json::from_slice(line) {
+        Ok(v) => v,
+        Err(e) => return failure(format!("bad request: {e}")),
+    };
+    if let Some(v) = req.get("v").and_then(Value::as_i64) {
+        if v != API_VERSION {
+            return failure(format!("unsupported version {v}; this service speaks {API_VERSION}"));
+        }
+    }
+    let op = req.get("op").and_then(Value::as_str).unwrap_or("");
+    let r = match op {
+        "rows" => rows(conn, &req),
+        "rows_range" => rows_range(conn, &req),
+        "gaps" => gaps_op(conn, &req),
+        "apps" => apps(conn, &req),
+        "usage" => usage(conn, &req, ctx),
+        "series" => series(conn, &req, ctx),
+        "hosts" => hosts(conn, &req, ctx),
+        "live" => live(conn, &req, ctx),
+        "health" => health(conn, ctx),
+        "" => Err("missing op".into()),
+        other => Err(format!("unknown op {other}")),
+    };
+    match r {
+        Ok(Value::Object(mut m)) => {
+            let mut out = Map::new();
+            out.insert("v".into(), json!(API_VERSION));
+            out.insert("ok".into(), json!(true));
+            out.append(&mut m);
+            Value::Object(out)
+        }
+        Ok(other) => other,
+        Err(e) => failure(e),
+    }
+}
+
+/// A time argument: Unix seconds or an RFC 3339 string.
+fn time_arg(req: &Value, name: &str) -> Result<Option<i64>, String> {
+    match req.get(name) {
+        None | Some(Value::Null) => Ok(None),
+        Some(Value::Number(n)) => n.as_i64().map(Some).ok_or_else(|| format!("{name}: not an integer")),
+        Some(Value::String(s)) => timeutil::parse_rfc3339(s).map(Some).ok_or_else(|| format!("{name}: not an RFC 3339 time")),
+        Some(_) => Err(format!("{name}: expected seconds or an RFC 3339 string")),
+    }
+}
+
+fn range(req: &Value) -> Result<(i64, i64), String> {
+    let start = time_arg(req, "start")?.ok_or("start is required")?;
+    let end = time_arg(req, "end")?.ok_or("end is required")?;
+    if end <= start {
+        return Err("end must be after start".into());
+    }
+    Ok((start, end))
+}
+
+fn int_arg(req: &Value, name: &str, default: i64, lo: i64, hi: i64) -> Result<i64, String> {
+    match req.get(name) {
+        None | Some(Value::Null) => Ok(default),
+        Some(v) => v.as_i64().map(|n| n.clamp(lo, hi)).ok_or_else(|| format!("{name}: not an integer")),
+    }
+}
+
+fn proto_name(p: i64) -> &'static str {
+    match p as u8 {
+        net::PROTO_TCP => "tcp",
+        net::PROTO_UDP => "udp",
+        _ => "other",
+    }
+}
+
+fn meta_i64(conn: &Connection, key: &str) -> i64 {
+    conn.query_row("SELECT value FROM meta WHERE key=?1", [key], |r| r.get::<_, String>(0)).optional().ok().flatten().and_then(|v| v.parse().ok()).unwrap_or(0)
+}
+
+fn fine_span(conn: &Connection) -> Result<(Option<i64>, Option<i64>), String> {
+    conn.query_row("SELECT MIN(t), MAX(t) FROM fine", [], |r| Ok((r.get(0)?, r.get(1)?))).map_err(sql)
+}
+
+/// The fine tier holds everything from `start` on: nothing was deleted yet,
+/// or the oldest remaining row is at or before `start`.
+fn fine_covers(conn: &Connection, start: i64, from: Option<i64>) -> bool {
+    meta_i64(conn, "deleted_through") == 0 || from.is_some_and(|f| f <= start)
+}
+
+const ROW_SELECT: &str = "SELECT f.id, f.t, f.app, h.ip, f.port, f.proto, f.iface, f.rx, f.tx, n.name, f.dns_match
+  FROM fine f JOIN hosts h ON h.id = f.host LEFT JOIN names n ON n.id = f.name";
+
+fn row_json(r: &rusqlite::Row) -> rusqlite::Result<Value> {
+    let dns: Option<String> = r.get(9)?;
+    let m: i64 = r.get(10)?;
+    Ok(json!({
+        "id": r.get::<_, i64>(0)?,
+        "t": timeutil::rfc3339(r.get(1)?),
+        "app": r.get::<_, i64>(2)?,
+        "ip": r.get::<_, String>(3)?,
+        "port": r.get::<_, i64>(4)?,
+        "proto": proto_name(r.get(5)?),
+        "iface": IfClass::from_i64(r.get(6)?).name(),
+        "in": r.get::<_, i64>(7)?,
+        "out": r.get::<_, i64>(8)?,
+        "dns": dns,
+        "dns_match": match_name(m as u8),
+    }))
+}
+
+fn query_rows(conn: &Connection, where_sql: &str, args: Vec<SqlValue>, limit: i64) -> Result<(Vec<Value>, bool, Option<i64>), String> {
+    let mut st = conn.prepare(&format!("{ROW_SELECT} WHERE {where_sql} ORDER BY f.id LIMIT {}", limit + 1)).map_err(sql)?;
+    let mut rows: Vec<Value> = st.query_map(params_from_iter(args), row_json).map_err(sql)?.collect::<Result<_, _>>().map_err(sql)?;
+    let truncated = rows.len() as i64 > limit;
+    rows.truncate(limit as usize);
+    let last = rows.last().and_then(|r| r["id"].as_i64());
+    Ok((rows, truncated, last))
+}
+
+/// `rows(cursor, limit)`: fine-tier rows after a monotonic cursor.
+fn rows(conn: &Connection, req: &Value) -> Result<Value, String> {
+    let cursor = int_arg(req, "cursor", 0, 0, i64::MAX)?;
+    let limit = int_arg(req, "limit", 1000, 1, MAX_ROWS)?;
+    let deleted = meta_i64(conn, "deleted_through");
+    let expired = cursor < deleted;
+    let after = cursor.max(deleted);
+    let (rows, truncated, last) = query_rows(conn, "f.id > ?1", vec![SqlValue::Integer(after)], limit)?;
+    let (from, _) = fine_span(conn)?;
+    let mut out = json!({
+        "rows": rows,
+        "next_cursor": last.unwrap_or(after),
+        "truncated": truncated,
+        "retention_from": from.map(timeutil::rfc3339),
+    });
+    if expired {
+        let first: Option<i64> = conn.query_row("SELECT MIN(id) FROM fine", [], |r| r.get(0)).map_err(sql)?;
+        out["cursor_expired"] = json!(true);
+        out["first_id"] = json!(first);
+        out["deleted_through"] = json!(deleted);
+    }
+    Ok(out)
+}
+
+/// `rows_range(start, end, limit)` with optional `after`, `app`, `ip`, `port`, `iface`.
+fn rows_range(conn: &Connection, req: &Value) -> Result<Value, String> {
+    let (start, end) = range(req)?;
+    let limit = int_arg(req, "limit", 1000, 1, MAX_ROWS)?;
+    let after = int_arg(req, "after", 0, 0, i64::MAX)?;
+    let mut w = vec!["f.t >= ?".to_string(), "f.t < ?".into(), "f.id > ?".into()];
+    let mut args = vec![SqlValue::Integer(start), SqlValue::Integer(end), SqlValue::Integer(after)];
+    if let Some(app) = req.get("app").and_then(Value::as_i64) {
+        w.push("f.app = ?".into());
+        args.push(SqlValue::Integer(app));
+    }
+    if let Some(ip) = req.get("ip").and_then(Value::as_str) {
+        let ip: IpAddr = ip.parse().map_err(|_| "ip: not an IP address")?;
+        w.push("h.ip = ?".into());
+        args.push(SqlValue::Text(net::canonical(ip).to_string()));
+    }
+    if let Some(port) = req.get("port").and_then(Value::as_i64) {
+        w.push("f.port = ?".into());
+        args.push(SqlValue::Integer(port));
+    }
+    if let Some(iface) = req.get("iface").and_then(Value::as_str) {
+        let c = IfClass::parse(iface).ok_or("iface: unknown class")?;
+        w.push("f.iface = ?".into());
+        args.push(SqlValue::Integer(c as i64));
+    }
+    let (rows, truncated, last) = query_rows(conn, &w.join(" AND "), args, limit)?;
+    let (from, _) = fine_span(conn)?;
+    Ok(json!({
+        "rows": rows,
+        "truncated": truncated,
+        "next_after": last,
+        "retention_from": from.map(timeutil::rfc3339),
+        "complete_coverage": fine_covers(conn, start, from),
+        "gaps": gap_list(conn, start, end)?,
+    }))
+}
+
+fn gap_list(conn: &Connection, start: i64, end: i64) -> Result<Vec<Value>, String> {
+    let mut st = conn.prepare("SELECT start, end, reason FROM gaps WHERE end > ?1 AND start < ?2 ORDER BY start LIMIT 10000").map_err(sql)?;
+    let v = st
+        .query_map([start, end], |r| Ok(json!([timeutil::rfc3339(r.get(0)?), timeutil::rfc3339(r.get(1)?), r.get::<_, String>(2)?])))
+        .map_err(sql)?
+        .collect::<Result<_, _>>()
+        .map_err(sql)?;
+    Ok(v)
+}
+
+fn gaps_op(conn: &Connection, req: &Value) -> Result<Value, String> {
+    let (start, end) = range(req)?;
+    Ok(json!({ "gaps": gap_list(conn, start, end)? }))
+}
+
+fn app_json(r: &rusqlite::Row) -> rusqlite::Result<Value> {
+    Ok(json!({
+        "id": r.get::<_, i64>(0)?,
+        "key": r.get::<_, String>(1)?,
+        "kind": r.get::<_, String>(2)?,
+        "name": r.get::<_, String>(3)?,
+        "path": r.get::<_, Option<String>>(4)?,
+        "publisher": r.get::<_, Option<String>>(5)?,
+        "product": r.get::<_, Option<String>>(6)?,
+        "version": r.get::<_, Option<String>>(7)?,
+        "sha256": r.get::<_, Option<String>>(8)?,
+        "service": r.get::<_, Option<String>>(9)?,
+        "signed": r.get::<_, bool>(10)?,
+        "first_seen": timeutil::rfc3339(r.get(11)?),
+        "last_seen": timeutil::rfc3339(r.get(12)?),
+    }))
+}
+
+const APP_SELECT: &str = "SELECT id, key, kind, name, path, publisher, product, version, sha256, service, signed, first_seen, last_seen FROM apps";
+
+/// `apps(ids)`: identities; no ids lists all (bounded).
+fn apps(conn: &Connection, req: &Value) -> Result<Value, String> {
+    let ids: Vec<i64> = req.get("ids").and_then(Value::as_array).map(|a| a.iter().filter_map(Value::as_i64).take(MAX_ROWS as usize).collect()).unwrap_or_default();
+    let (where_sql, args): (String, Vec<SqlValue>) = if ids.is_empty() {
+        (String::new(), Vec::new())
+    } else {
+        (format!(" WHERE id IN ({})", vec!["?"; ids.len()].join(",")), ids.iter().map(|&i| SqlValue::Integer(i)).collect())
+    };
+    let mut st = conn.prepare(&format!("{APP_SELECT}{where_sql} ORDER BY id LIMIT {}", MAX_ROWS + 1)).map_err(sql)?;
+    let mut list: Vec<Value> = st.query_map(params_from_iter(args), app_json).map_err(sql)?.collect::<Result<_, _>>().map_err(sql)?;
+    let truncated = list.len() as i64 > MAX_ROWS;
+    list.truncate(MAX_ROWS as usize);
+    Ok(json!({ "apps": list, "truncated": truncated }))
+}
+
+/// A tier and the keys covering [start, end).
+struct TierRange {
+    tier: &'static str,
+    lo: i64,
+    /// Inclusive for day/month keys, exclusive for minute/hour times.
+    hi: i64,
+    inclusive: bool,
+}
+
+fn pick_tier(req: &Value, start: i64, end: i64, ctx: &Context) -> Result<TierRange, String> {
+    let ret = ctx.retention;
+    let tier = match req.get("tier").and_then(Value::as_str) {
+        Some("minute") => "minute",
+        Some("hour") => "hour",
+        Some("day") => "day",
+        Some("month") => "month",
+        Some(other) => return Err(format!("tier: unknown {other}")),
+        None => {
+            let span = end - start;
+            if start >= ctx.now - ret.minute_hours * 3600 && span <= 6 * 3600 {
+                "minute"
+            } else if start >= ctx.now - ret.hour_days * 86_400 && span <= 14 * 86_400 {
+                "hour"
+            } else if start >= ctx.now - ret.day_days * 86_400 && span <= 400 * 86_400 {
+                "day"
+            } else {
+                "month"
+            }
+        }
+    };
+    let mut days = LocalDays::default();
+    Ok(match tier {
+        "minute" => TierRange { tier, lo: start.div_euclid(60) * 60, hi: end, inclusive: false },
+        "hour" => TierRange { tier, lo: start.div_euclid(3600) * 3600, hi: end, inclusive: false },
+        "day" => TierRange { tier, lo: days.day(start), hi: days.day(end - 1), inclusive: true },
+        _ => TierRange { tier, lo: days.day(start) / 100, hi: days.day(end - 1) / 100, inclusive: true },
+    })
+}
+
+fn key_label(tier: &str, k: i64) -> String {
+    match tier {
+        "day" => format!("{:04}-{:02}-{:02}", k / 10_000, k / 100 % 100, k % 100),
+        "month" => format!("{:04}-{:02}", k / 100, k % 100),
+        _ => timeutil::rfc3339(k),
+    }
+}
+
+fn tier_where(tr: &TierRange, col: &str) -> String {
+    format!("{col} >= {} AND {col} {} {}", tr.lo, if tr.inclusive { "<=" } else { "<" }, tr.hi)
+}
+
+fn tier_coverage(conn: &Connection, tier: &str) -> Result<Option<i64>, String> {
+    conn.query_row(&format!("SELECT MIN(t) FROM {tier}"), [], |r| r.get(0)).map_err(sql)
+}
+
+fn io(rx: i64, tx: i64) -> Value {
+    json!({"in": rx, "out": tx})
+}
+
+/// `usage(start, end)`: per-app totals from one tier.
+fn usage(conn: &Connection, req: &Value, ctx: &Context) -> Result<Value, String> {
+    let (start, end) = range(req)?;
+    let tr = pick_tier(req, start, end, ctx)?;
+    let mut st = conn
+        .prepare(&format!(
+            "SELECT u.app, a.name, a.kind, u.iface, SUM(u.rx), SUM(u.tx) FROM {} u JOIN apps a ON a.id = u.app WHERE {} GROUP BY u.app, u.iface",
+            tr.tier,
+            tier_where(&tr, "u.t")
+        ))
+        .map_err(sql)?;
+    let mut apps: std::collections::BTreeMap<i64, (String, String, i64, i64, Map<String, Value>)> = Default::default();
+    let mut totals = [[0i64; 2]; 5];
+    let (mut net_rx, mut net_tx) = (0i64, 0i64);
+    let rows = st.query_map([], |r| Ok((r.get::<_, i64>(0)?, r.get::<_, String>(1)?, r.get::<_, String>(2)?, r.get::<_, i64>(3)?, r.get::<_, i64>(4)?, r.get::<_, i64>(5)?))).map_err(sql)?;
+    for row in rows {
+        let (app, name, kind, iface, rx, tx) = row.map_err(sql)?;
+        let class = IfClass::from_i64(iface);
+        let e = apps.entry(app).or_insert_with(|| (name, kind.clone(), 0, 0, Map::new()));
+        e.4.insert(class.name().into(), io(rx, tx));
+        totals[class as usize][0] += rx;
+        totals[class as usize][1] += tx;
+        if class != IfClass::Loopback {
+            e.2 += rx;
+            e.3 += tx;
+            if kind != "tunnel" {
+                net_rx += rx;
+                net_tx += tx;
+            }
+        }
+    }
+    let mut list: Vec<Value> = apps
+        .into_iter()
+        .map(|(id, (name, kind, rx, tx, by))| json!({"app": id, "name": name, "kind": kind, "in": rx, "out": tx, "by_iface": by}))
+        .collect();
+    list.sort_by_key(|v| -(v["in"].as_i64().unwrap_or(0) + v["out"].as_i64().unwrap_or(0)));
+    let totals: Map<String, Value> = IfClass::ALL.iter().map(|c| (c.name().to_string(), io(totals[*c as usize][0], totals[*c as usize][1]))).collect();
+    Ok(json!({
+        "tier": tr.tier,
+        "from": key_label(tr.tier, tr.lo),
+        "to": if tr.inclusive { key_label(tr.tier, tr.hi) } else { timeutil::rfc3339(tr.hi) },
+        "coverage_from": tier_coverage(conn, tr.tier)?.map(|k| key_label(tr.tier, k)),
+        "apps": list,
+        "totals": totals,
+        "network_total": io(net_rx, net_tx),
+        "network_total_excludes": ["loopback", "tunnel overhead"],
+        "gaps": gap_list(conn, start, end)?,
+    }))
+}
+
+/// `series(start, end, app?, tier?)`: bucketed in/out from one tier, loopback
+/// excluded; without `app`, tunnel overhead is excluded too.
+fn series(conn: &Connection, req: &Value, ctx: &Context) -> Result<Value, String> {
+    let (start, end) = range(req)?;
+    let tr = pick_tier(req, start, end, ctx)?;
+    let app = req.get("app").and_then(Value::as_i64);
+    let filter = match app {
+        Some(a) => format!("u.app = {a}"),
+        None => "u.app NOT IN (SELECT id FROM apps WHERE kind = 'tunnel')".into(),
+    };
+    let mut st = conn
+        .prepare(&format!("SELECT u.t, SUM(u.rx), SUM(u.tx) FROM {} u WHERE {} AND u.iface != 3 AND {filter} GROUP BY u.t ORDER BY u.t", tr.tier, tier_where(&tr, "u.t")))
+        .map_err(sql)?;
+    let points: Vec<Value> = st
+        .query_map([], |r| Ok(json!([key_label(tr.tier, r.get(0)?), r.get::<_, i64>(1)?, r.get::<_, i64>(2)?])))
+        .map_err(sql)?
+        .collect::<Result<_, _>>()
+        .map_err(sql)?;
+    Ok(json!({
+        "tier": tr.tier,
+        "app": app,
+        "points": points,
+        "coverage_from": tier_coverage(conn, tr.tier)?.map(|k| key_label(tr.tier, k)),
+        "gaps": gap_list(conn, start, end)?,
+    }))
+}
+
+/// `hosts(start, end, app?, limit?)`: top remote hosts, from the fine tier
+/// when it covers the range, else from the daily top-hosts table.
+fn hosts(conn: &Connection, req: &Value, ctx: &Context) -> Result<Value, String> {
+    let (start, end) = range(req)?;
+    let limit = int_arg(req, "limit", 50, 1, 1000)?;
+    let app = req.get("app").and_then(Value::as_i64);
+    let (from, _) = fine_span(conn)?;
+    let use_fine = start >= ctx.now - ctx.retention.fine_days * 86_400 && fine_covers(conn, start, from);
+    let app_filter = app.map(|a| format!(" AND x.app = {a}")).unwrap_or_default();
+    let (where_text, ip_text, table) = if use_fine {
+        (format!("x.t >= {start} AND x.t < {end}{app_filter}"), "h.ip", "fine x JOIN hosts h ON h.id = x.host")
+    } else {
+        let mut days = LocalDays::default();
+        (format!("x.t >= {} AND x.t <= {}{app_filter}", days.day(start), days.day(end - 1)), "h.ip", "day_hosts x LEFT JOIN hosts h ON h.id = x.host")
+    };
+    // Per-scope totals over every host in the range, not only the listed ones.
+    let mut scopes: std::collections::BTreeMap<&'static str, (i64, i64)> = Default::default();
+    {
+        let mut st = conn.prepare(&format!("SELECT {ip_text}, SUM(x.rx), SUM(x.tx) FROM {table} WHERE {where_text} GROUP BY x.host")).map_err(sql)?;
+        let rows = st.query_map([], |r| Ok((r.get::<_, Option<String>>(0)?, r.get::<_, i64>(1)?, r.get::<_, i64>(2)?))).map_err(sql)?;
+        for row in rows {
+            let (ip, rx, tx) = row.map_err(sql)?;
+            let scope = ip.and_then(|i| i.parse::<IpAddr>().ok()).map(|a| net::scope(&a)).unwrap_or("other");
+            let e = scopes.entry(scope).or_default();
+            e.0 += rx;
+            e.1 += tx;
+        }
+    }
+    let scopes: Map<String, Value> = scopes.into_iter().map(|(k, (rx, tx))| (k.to_string(), io(rx, tx))).collect();
+    let (source, sql_text) = if use_fine {
+        (
+            "fine",
+            format!(
+                "SELECT h.ip, n.name, SUM(x.rx), SUM(x.tx), GROUP_CONCAT(DISTINCT x.port) FROM fine x JOIN hosts h ON h.id = x.host LEFT JOIN names n ON n.id = x.name
+                 WHERE x.t >= {start} AND x.t < {end}{app_filter} GROUP BY x.host ORDER BY SUM(x.rx) + SUM(x.tx) DESC LIMIT {limit}"
+            ),
+        )
+    } else {
+        let mut days = LocalDays::default();
+        let (lo, hi) = (days.day(start), days.day(end - 1));
+        (
+            "day_hosts",
+            format!(
+                "SELECT COALESCE(h.ip, 'other'), n.name, SUM(x.rx), SUM(x.tx), NULL FROM day_hosts x LEFT JOIN hosts h ON h.id = x.host LEFT JOIN names n ON n.id = x.name
+                 WHERE x.t >= {lo} AND x.t <= {hi}{app_filter} GROUP BY x.host ORDER BY SUM(x.rx) + SUM(x.tx) DESC LIMIT {limit}"
+            ),
+        )
+    };
+    let mut st = conn.prepare(&sql_text).map_err(sql)?;
+    let list: Vec<Value> = st
+        .query_map([], |r| {
+            let ip: String = r.get(0)?;
+            let scope = ip.parse::<IpAddr>().map(|a| net::scope(&a)).unwrap_or("other");
+            let ports: Option<String> = r.get(4)?;
+            Ok(json!({"ip": ip, "name": r.get::<_, Option<String>>(1)?, "scope": scope, "in": r.get::<_, i64>(2)?, "out": r.get::<_, i64>(3)?,
+                "ports": ports.map(|p| p.split(',').filter_map(|x| x.parse::<i64>().ok()).collect::<Vec<_>>())}))
+        })
+        .map_err(sql)?
+        .collect::<Result<_, _>>()
+        .map_err(sql)?;
+    Ok(json!({ "source": source, "app": app, "hosts": list, "scopes": scopes, "gaps": gap_list(conn, start, end)? }))
+}
+
+/// `live(seconds)`: per-app bytes over the last seconds written (fine tier).
+fn live(conn: &Connection, req: &Value, ctx: &Context) -> Result<Value, String> {
+    let seconds = int_arg(req, "seconds", 10, 1, 300)?;
+    let latest: Option<i64> = conn.query_row("SELECT MAX(t) FROM fine", [], |r| r.get(0)).map_err(sql)?;
+    let Some(latest) = latest else {
+        return Ok(json!({"apps": [], "window": seconds, "latest": null}));
+    };
+    let from = latest - seconds + 1;
+    let mut st = conn
+        .prepare("SELECT f.app, a.name, a.kind, SUM(f.rx), SUM(f.tx) FROM fine f JOIN apps a ON a.id = f.app WHERE f.t >= ?1 GROUP BY f.app ORDER BY SUM(f.rx) + SUM(f.tx) DESC LIMIT 200")
+        .map_err(sql)?;
+    let list: Vec<Value> = st
+        .query_map([from], |r| {
+            let (rx, tx): (i64, i64) = (r.get(3)?, r.get(4)?);
+            Ok(json!({"app": r.get::<_, i64>(0)?, "name": r.get::<_, String>(1)?, "kind": r.get::<_, String>(2)?, "in": rx, "out": tx,
+                "in_per_s": rx as f64 / seconds as f64, "out_per_s": tx as f64 / seconds as f64}))
+        })
+        .map_err(sql)?
+        .collect::<Result<_, _>>()
+        .map_err(sql)?;
+    Ok(json!({"apps": list, "window": seconds, "latest": timeutil::rfc3339(latest), "lag_s": ctx.now - latest}))
+}
+
+fn health(conn: &Connection, ctx: &Context) -> Result<Value, String> {
+    let q = |s: &str| conn.query_row(s, [], |r| r.get::<_, i64>(0)).unwrap_or(0);
+    let used = (q("PRAGMA page_count") - q("PRAGMA freelist_count")) * q("PRAGMA page_size");
+    let mut tiers = Map::new();
+    for tier in ["fine", "minute", "hour", "day", "month", "day_hosts"] {
+        let (lo, hi): (Option<i64>, Option<i64>) = conn.query_row(&format!("SELECT MIN(t), MAX(t) FROM {tier}"), [], |r| Ok((r.get(0)?, r.get(1)?))).map_err(sql)?;
+        let label = |k: i64| match tier {
+            "day" | "day_hosts" => key_label("day", k),
+            "month" => key_label("month", k),
+            _ => timeutil::rfc3339(k),
+        };
+        tiers.insert(tier.into(), json!({"from": lo.map(label), "to": hi.map(label)}));
+    }
+    let (first_id, last_id): (Option<i64>, Option<i64>) = conn.query_row("SELECT MIN(id), MAX(id) FROM fine", [], |r| Ok((r.get(0)?, r.get(1)?))).map_err(sql)?;
+    let (from, to) = fine_span(conn)?;
+    let days = match (from, to) {
+        (Some(a), Some(b)) if b > a => (b - a) as f64 / 86_400.0,
+        _ => 0.0,
+    };
+    Ok(json!({
+        "runtime": (ctx.runtime)(),
+        "store": {
+            "used_bytes": used,
+            "file_bytes": q("PRAGMA page_count") * q("PRAGMA page_size"),
+            "bytes_per_day_estimate": if days >= 0.01 { Some((used as f64 / days) as i64) } else { None },
+            "fine_ids": {"first": first_id, "last": last_id, "deleted_through": meta_i64(conn, "deleted_through")},
+            "apps": q("SELECT COUNT(*) FROM apps"),
+            "hosts": q("SELECT COUNT(*) FROM hosts"),
+            "names": q("SELECT COUNT(*) FROM names"),
+            "tiers": tiers,
+        },
+        "retention": ctx.retention,
+    }))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::store::{AppRecord, RowIn, Store};
+
+    fn setup(name: &str) -> (Store, i64, i64) {
+        let dir = std::env::temp_dir().join(format!("pathweft-network-api-{}-{name}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let mut s = Store::open(&dir.join("network.db")).unwrap();
+        let (a, _) = s.app(&AppRecord { key: "path:c:\\curl.exe".into(), kind: "app".into(), name: "curl.exe".into(), ..Default::default() }, 0).unwrap();
+        let (t, _) = s.app(&AppRecord { key: "bucket:tunnel-overhead".into(), kind: "tunnel".into(), name: "Tailscale tunnel overhead".into(), ..Default::default() }, 0).unwrap();
+        let now = 1_796_205_601;
+        let mut days = LocalDays::default();
+        let row = |t: i64, app: i64, ip: &str, iface: IfClass, rx: u64, dns: Option<&str>| RowIn {
+            t,
+            app,
+            remote: ip.parse().unwrap(),
+            port: 443,
+            proto: 6,
+            iface,
+            rx,
+            tx: 1,
+            dns: dns.map(Into::into),
+            dns_match: dns.map(|_| 1).unwrap_or(0),
+        };
+        s.write(
+            &[
+                row(now - 30, a, "198.51.100.20", IfClass::Physical, 1000, Some("speed.cloudflare.com")),
+                row(now - 20, a, "198.51.100.20", IfClass::Physical, 500, None),
+                row(now - 10, t, "203.0.113.7", IfClass::Physical, 300, None),
+                row(now - 10, a, "127.0.0.1", IfClass::Loopback, 99, None),
+            ],
+            &mut days,
+        )
+        .unwrap();
+        s.add_gap(now - 3600, now - 3000, "service_stopped").unwrap();
+        (s, a, now)
+    }
+
+    fn call(s: &Store, now: i64, req: Value) -> Value {
+        let ret = Retention::default();
+        let rt = || json!({"state": "test"});
+        let ctx = Context { retention: &ret, now, runtime: &rt };
+        handle(&s.conn, req.to_string().as_bytes(), &ctx)
+    }
+
+    #[test]
+    fn rows_cursor_pages_and_expiry() {
+        let (s, a, now) = setup("rows");
+        let r = call(&s, now, json!({"v": 1, "op": "rows", "cursor": 0, "limit": 2}));
+        assert_eq!(r["ok"], true);
+        assert_eq!(r["rows"].as_array().unwrap().len(), 2);
+        assert_eq!(r["truncated"], true);
+        assert_eq!(r["rows"][0]["dns"], "speed.cloudflare.com");
+        assert_eq!(r["rows"][0]["dns_match"], "same-pid-answer");
+        assert_eq!(r["rows"][0]["app"], a);
+        assert_eq!(r["rows"][0]["iface"], "physical");
+        let next = r["next_cursor"].as_i64().unwrap();
+        let r = call(&s, now, json!({"v": 1, "op": "rows", "cursor": next, "limit": 10}));
+        assert_eq!(r["rows"].as_array().unwrap().len(), 1, "loopback is not a fine row");
+        assert_eq!(r["truncated"], false);
+        s.set_meta("deleted_through", "2").unwrap();
+        let r = call(&s, now, json!({"v": 1, "op": "rows", "cursor": 1}));
+        assert_eq!(r["cursor_expired"], true);
+    }
+
+    #[test]
+    fn guests_count_in_usage_without_connection_rows() {
+        let (mut s, _, now) = setup("guests");
+        let (g, _) = s.app(&AppRecord { key: "bucket:vethernet-guests".into(), kind: "guests".into(), name: "vEthernet guests (WSL, Hyper-V)".into(), ..Default::default() }, 0).unwrap();
+        let mut days = LocalDays::default();
+        s.write_totals(now - 5, g, IfClass::VEthernet, 10_000_000, 4_000, &mut days).unwrap();
+        let r = call(&s, now, json!({"v": 1, "op": "usage", "start": now - 3600, "end": now}));
+        let guests = r["apps"].as_array().unwrap().iter().find(|a| a["app"] == g).unwrap().clone();
+        assert_eq!(guests["kind"], "guests");
+        assert_eq!(guests["by_iface"]["vethernet"]["in"], 10_000_000);
+        assert_eq!(r["network_total"]["in"], 1500 + 10_000_000);
+        let r = call(&s, now, json!({"v": 1, "op": "rows_range", "start": now - 60, "end": now, "app": g}));
+        assert_eq!(r["rows"].as_array().unwrap().len(), 0);
+        let r = call(&s, now, json!({"v": 1, "op": "series", "start": now - 3600, "end": now, "tier": "day"}));
+        assert_eq!(r["points"][0][1], 1500 + 10_000_000);
+    }
+
+    #[test]
+    fn usage_excludes_loopback_and_tunnel_from_network_total() {
+        let (s, _, now) = setup("usage");
+        let r = call(&s, now, json!({"v": 1, "op": "usage", "start": now - 3600, "end": now}));
+        assert_eq!(r["ok"], true, "{r}");
+        assert_eq!(r["tier"], "minute");
+        assert_eq!(r["network_total"]["in"], 1500);
+        assert_eq!(r["totals"]["loopback"]["in"], 99);
+        assert_eq!(r["totals"]["physical"]["in"], 1800);
+        assert_eq!(r["gaps"].as_array().unwrap().len(), 1);
+        let r = call(&s, now, json!({"v": 1, "op": "series", "start": now - 3600, "end": now, "tier": "hour"}));
+        assert_eq!(r["points"][0][1], 1500);
+    }
+
+    #[test]
+    fn range_filters_hosts_apps_and_errors() {
+        let (s, a, now) = setup("range");
+        let r = call(&s, now, json!({"v": 1, "op": "rows_range", "start": now - 25, "end": now, "ip": "198.51.100.20"}));
+        assert_eq!(r["rows"].as_array().unwrap().len(), 1);
+        let r = call(&s, now, json!({"v": 1, "op": "hosts", "start": now - 60, "end": now, "app": a}));
+        assert_eq!(r["source"], "fine");
+        assert_eq!(r["hosts"][0]["name"], "speed.cloudflare.com");
+        assert_eq!(r["hosts"][0]["in"], 1500);
+        assert_eq!(r["scopes"]["internet"]["in"], 1500);
+        let r = call(&s, now, json!({"v": 1, "op": "hosts", "start": now - 60, "end": now, "limit": 1}));
+        let listed: i64 = r["hosts"].as_array().unwrap().iter().map(|h| h["in"].as_i64().unwrap() + h["out"].as_i64().unwrap()).sum();
+        let scoped: i64 = r["scopes"].as_object().unwrap().values().map(|v| v["in"].as_i64().unwrap() + v["out"].as_i64().unwrap()).sum();
+        assert!(scoped >= listed);
+        let r = call(&s, now, json!({"v": 1, "op": "apps", "ids": [a]}));
+        assert_eq!(r["apps"][0]["name"], "curl.exe");
+        let r = call(&s, now, json!({"v": 1, "op": "live", "seconds": 30}));
+        assert_eq!(r["apps"].as_array().unwrap().len(), 2);
+        assert_eq!(call(&s, now, json!({"v": 2, "op": "health"}))["ok"], false);
+        assert_eq!(call(&s, now, json!({"op": "nope"}))["ok"], false);
+        assert_eq!(call(&s, now, json!({"op": "usage", "start": 5, "end": 1}))["ok"], false);
+        let h = call(&s, now, json!({"v": 1, "op": "health"}));
+        assert_eq!(h["runtime"]["state"], "test");
+        assert!(h["store"]["used_bytes"].as_i64().unwrap() > 0);
+    }
+}

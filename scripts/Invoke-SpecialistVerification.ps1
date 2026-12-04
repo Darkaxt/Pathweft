@@ -3,7 +3,7 @@
 param(
     [Parameter(Mandatory)][string]$Executable,
     [string]$ScratchRoot='D:\Temp\pathweft-s13-s9-s11',
-    [ValidateSet('full','drive','administrator','maintenance','performance-adoption','performance','performance-ui','performance-analysis','performance-native','office','office-extraction','office-reference','office-fallback','office-formats','photo-core','vector-core','fig-core','pdf-core','policies','formats','runtime','sizes','space','space-entry','space-refresh','space-ui','indexed-sizes','live-indexed-sizes','index-service','content-index','content-live','existing','pdf','ebook','modes','preview-selection','shortcuts','missing-tabs','icons','menus','menus-ui','menus-properties','menus-shell','jump-lists','windows','transfers','transfer-progress','transfer-differences','transfers-clipboard','tools','browse','workflows-22','light-update')][string]$Scenario='full',
+    [ValidateSet('full','drive','administrator','maintenance','performance-adoption','performance','performance-ui','performance-analysis','performance-native','network','office','office-extraction','office-reference','office-fallback','office-formats','photo-core','vector-core','fig-core','pdf-core','policies','formats','runtime','sizes','space','space-entry','space-refresh','space-ui','indexed-sizes','live-indexed-sizes','index-service','content-index','content-live','existing','pdf','ebook','modes','preview-selection','shortcuts','missing-tabs','icons','menus','menus-ui','menus-properties','menus-shell','jump-lists','windows','transfers','transfer-progress','transfer-differences','transfers-clipboard','tools','browse','workflows-22','light-update')][string]$Scenario='full',
     [string]$MenuDesktop,
     [string]$FixtureSource,
     [string]$MediaInputs,
@@ -15,7 +15,7 @@ $ErrorActionPreference='Stop'
 # Source-built renderer libraries run in Pathweft's own supervised worker. They
 # are not registered Craft CLI/MCP application workloads or gate dependencies.
 $scratch=[IO.Path]::GetFullPath($ScratchRoot)
-if($scratch -notin @('D:\Temp\pathweft-s13-s9-s11','D:\Temp\pathweft-s16','D:\Temp\pathweft-transfer-progress','D:\Temp\pathweft-s18','D:\Temp\pathweft-s39','D:\Temp\pathweft-s40','D:\Temp\pathweft-s41-junction-fix','D:\Temp\pathweft-s44-maintenance')){throw 'Exact registered task root required.'}
+if($scratch -notin @('D:\Temp\pathweft-s13-s9-s11','D:\Temp\pathweft-s16','D:\Temp\pathweft-transfer-progress','D:\Temp\pathweft-s18','D:\Temp\pathweft-s39','D:\Temp\pathweft-s40','D:\Temp\pathweft-s41-junction-fix','D:\Temp\pathweft-s44-maintenance','D:\Temp\pathweft-s106')){throw 'Exact registered task root required.'}
 $run=Join-Path $scratch ('specialists-'+[guid]::NewGuid().ToString('N'))
 $cleanup='C:/Users/darka/.agents/skills/transactional-cleanup/scripts/invoke_transactional_cleanup.py'
 $registration=& python $cleanup begin --workspace (Split-Path -Parent $PSScriptRoot) --scan-root $run

@@ -12,9 +12,9 @@ namespace FileExplorer;
 // S48 (MCP-01..04): read-only Maintenance, file metadata, search and boot/change tools
 // served by --performance-mcp. Nothing here applies, restores or deletes; reads only administrators may
 // make use the approved administrator session (MCP-06), never a prompt.
-internal static class McpTools
+internal static partial class McpTools
 {
-    internal static readonly string[] Tools=["get_maintenance","get_maintenance_changes","list_folder","get_file_details","get_folder_size","search_files","get_boots","get_system_changes","get_insights","get_index_status","get_content_status","get_content_state"];
+    internal static readonly string[] Tools=["get_maintenance","get_maintenance_changes","list_folder","get_file_details","get_folder_size","search_files","get_boots","get_system_changes","get_insights","get_index_status","get_content_status","get_content_state","get_network_usage","get_network_connections"];
     static readonly string[] Categories=["Cleanup","Startup","Services","Windows tweaks","Windows apps","Security check"];
     static readonly string[] Ranged=["last_minutes","from","to","limit"];
     static readonly Dictionary<string,string[]> Allowed=new()
@@ -23,7 +23,9 @@ internal static class McpTools
         ["list_folder"]=["path","offset","limit"],["get_file_details"]=["path"],["get_folder_size"]=["path","paths"],
         ["search_files"]=["query","match_path","match_case","whole_word","regex","sort","descending","visible_only","locations","offset","limit"],
         ["get_index_status"]=[],["get_content_status"]=[],["get_content_state"]=["folder","offset","limit"],
-        ["get_boots"]=Ranged,["get_system_changes"]=Ranged,["get_insights"]=Ranged
+        ["get_boots"]=Ranged,["get_system_changes"]=Ranged,["get_insights"]=Ranged,
+        ["get_network_usage"]=["last_minutes","from","to","app","offset","limit"],
+        ["get_network_connections"]=["last_minutes","from","to","app","ip","port","iface","after","limit"]
     };
     // Bounded page of rows: the total is always reported, and whether more remain.
     // MCP-09 (owner, 2026-11-24: "If you, the owner of this product, couldn't tell the pagination system in the MCP...
@@ -68,6 +70,7 @@ internal static class McpTools
             if(item.ValueKind!=JsonValueKind.Number||!item.TryGetInt32(out int number)||number<min||number>max)throw new ArgumentException($"{key} must be an integer from {min} to {max}");
             return number;
         }
+        internal bool Has(string key)=>value.TryGetProperty(key,out _);
         internal string[] Paths(string key,int max)
         {
             if(!value.TryGetProperty(key,out var item))return null;
@@ -100,6 +103,8 @@ internal static class McpTools
             case "get_index_status":return await IndexedSearch.ReadAsync(new{op="status"},"status",cancel);
             case "get_content_status":return await ContentStatus(cancel);
             case "get_content_state":return await ContentState(FullPath(arguments.Text("folder",true)),offset,limit,cancel);
+            case "get_network_usage":return await NetworkUsage(arguments,offset,limit,cancel);
+            case "get_network_connections":return await NetworkConnections(arguments,limit,cancel);
             case "search_files":
             {
                 string query=arguments.Text("query",true,8192);
@@ -370,6 +375,8 @@ internal static class McpTools
             "get_content_status"=>"Content index coverage: per content-indexed folder the files that are current, pending, stale, failed, unsupported or unavailable, the store size and the files waiting, with each folder's added and reconciled times. An empty list means content: queries match nothing. Read-only.",
             "get_content_state"=>"Content index state of each file directly in one folder (not subfolders): pending, current, stale, failed, unsupported or unavailable, when it was last indexed and its error. Paged: total, returned, has_more and next_offset.",
             "get_boots"=>"Recorded Windows starts from Windows' boot diagnostics: seconds to desktop, settled seconds, startup apps, and what slowed it. Defaults to the last 30 days.",
+            "get_network_usage"=>"Network traffic per app from the Pathweft network monitor service: bytes received and sent over a range (default the last 60 minutes, up to 366 days), split by interface class (physical, tailscale, vethernet, loopback, other), with the network total, the tier used (minute, hour, day, month), how far back that tier reaches and recorded gaps. app limits it to one identity id. Paged like the other tools. Read-only; nothing is blocked or changed.",
+            "get_network_connections"=>"Fine-tier network rows from the Pathweft network monitor service: time, app (id and name), remote address, port, protocol, interface class, bytes in and out, and the DNS name with how it was matched. Filters: app, ip, port, iface, a range (default the last 60 minutes). Oldest first; continue with after = the previous answer's next_after. Fine rows are kept for a limited time (retention_from); loopback is not recorded at this tier. Read-only.",
             "get_system_changes"=>"Windows updates and driver/feature changes from Windows' logs plus installed-app changes Pathweft already saved (no new baseline is taken). Defaults to the last 30 days.",
             _=>"Derived findings as in Pathweft's Insights view: memory pressure, large memory holders, sustained CPU, slower Windows startup. Defaults to the last 30 days."
         },
@@ -385,7 +392,12 @@ internal static class McpTools
             "match_path" or "match_case" or "whole_word" or "regex" or "descending" or "visible_only"=>new{type="boolean"},
             "offset"=>new{type="integer",minimum=0,description="Rows to skip (default 0). Continue a listing with the previous answer's next_offset"},
             "limit"=>new{type="integer",minimum=1,maximum=500,description="Rows per page (default 100, at most 500). A full page is not a cap: total, has_more and next_offset tell whether more rows follow"},
-            "last_minutes"=>new{type="integer",minimum=1,maximum=43200},
+            "last_minutes"=>new{type="integer",minimum=1,maximum=name.StartsWith("get_network_")?NetworkMaxMinutes:43200},
+            "app"=>new{type="integer",minimum=1,description="Network app identity id, as in get_network_usage rows (app)"},
+            "ip"=>new{type="string",maxLength=64,description="Remote IPv4 or IPv6 address"},
+            "port"=>new{type="integer",minimum=0,maximum=65535,description="Remote port"},
+            "iface"=>new{type="string",@enum=Interfaces},
+            "after"=>new{type="integer",minimum=0,description="Row id to continue after (the previous answer's next_after)"},
             _=>(object)new{type="string",format="date-time"}
         })),required=name switch{"get_maintenance"=>new[]{"category"},"list_folder" or "get_file_details"=>new[]{"path"},"get_content_state"=>new[]{"folder"},"search_files"=>new[]{"query"},_=>Array.Empty<string>()},additionalProperties=false},
         annotations=new{readOnlyHint=true,destructiveHint=false,idempotentHint=true,openWorldHint=false}

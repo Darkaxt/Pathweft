@@ -40,6 +40,7 @@ public partial class MainWindow
             PerformanceCommand.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
             await VerifyAnalysis28(root,check);await VerifyHandles23(root,check);await performance.VerifyAutomationLoad26(root,this,check);return;
         }
+        if(Environment.GetEnvironmentVariable("PATHWEFT_SPECIALIST_SCENARIO")=="network"){await VerifyNetwork106(root,check);return;}
         if(Environment.GetEnvironmentVariable("PATHWEFT_SPECIALIST_SCENARIO")=="performance"){await VerifyPerformance18(root,check);return;}
         if(Environment.GetEnvironmentVariable("PATHWEFT_SPECIALIST_SCENARIO")=="performance-ui"){await VerifyPerformancePresentation18(root,check);return;}
         if(Environment.GetEnvironmentVariable("PATHWEFT_SPECIALIST_SCENARIO")=="performance-native"){await VerifyPerformanceNative18(root,check);return;}

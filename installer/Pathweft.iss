@@ -18,6 +18,8 @@
 #define IndexModule PublishRoot + "\services\file_index"
 #define HasIntegration FileExists(IntegrationModule + "\pathweft-integration.exe")
 #define HasIndex FileExists(IndexModule + "\pathweft-indexd.exe")
+#define NetworkModule PublishRoot + "\services\network"
+#define HasNetwork FileExists(NetworkModule + "\pathweft-netd.exe")
 
 [Setup]
 AppId={{#AppIdGuid}
@@ -103,7 +105,8 @@ Type: files; Name: "{app}\*.xml"
 Source: "{#LightRoot}\PathweftShell-*.dll"; DestDir: "{app}"; Flags: ignoreversion uninsrestartdelete skipifsourcedoesntexist; BeforeInstall: MoveHandlerAside
 Source: "{#LightRoot}\services\integration\*"; DestDir: "{app}\services\integration"; Flags: ignoreversion uninsrestartdelete skipifsourcedoesntexist; BeforeInstall: MoveHandlerAside; Check: IntegrationChanged
 Source: "{#LightRoot}\services\file_index\*"; DestDir: "{app}\services\file_index"; Flags: ignoreversion skipifsourcedoesntexist; Check: IndexChanged
-Source: "{#LightRoot}\*"; DestDir: "{app}"; Excludes: "PathweftShell-*.dll,\services\integration\*,\services\file_index\*"; Flags: ignoreversion recursesubdirs createallsubdirs
+Source: "{#LightRoot}\services\network\*"; DestDir: "{app}\services\network"; Flags: ignoreversion skipifsourcedoesntexist; Check: NetworkChanged
+Source: "{#LightRoot}\*"; DestDir: "{app}"; Excludes: "PathweftShell-*.dll,\services\integration\*,\services\file_index\*,\services\network\*"; Flags: ignoreversion recursesubdirs createallsubdirs
 ; LIGHT-03: the base files checked before anything changes, and the new files checked after
 Source: "{#LightCheck}"; DestName: "light-base.txt"; Flags: dontcopy
 Source: "{#LightVerify}"; DestName: "light-new.txt"; Flags: dontcopy
@@ -115,7 +118,10 @@ Source: "{#PublishRoot}\services\integration\*"; DestDir: "{app}\services\integr
 #if HasIndex
 Source: "{#PublishRoot}\services\file_index\*"; DestDir: "{app}\services\file_index"; Flags: ignoreversion; Check: IndexChanged
 #endif
-Source: "{#PublishRoot}\*"; DestDir: "{app}"; Excludes: "PathweftShell-*.dll,\services\integration\*,\services\file_index\*"; Flags: ignoreversion recursesubdirs createallsubdirs
+#if HasNetwork
+Source: "{#PublishRoot}\services\network\*"; DestDir: "{app}\services\network"; Flags: ignoreversion; Check: NetworkChanged
+#endif
+Source: "{#PublishRoot}\*"; DestDir: "{app}"; Excludes: "PathweftShell-*.dll,\services\integration\*,\services\file_index\*,\services\network\*"; Flags: ignoreversion recursesubdirs createallsubdirs
 #endif
 
 [Registry]
@@ -150,6 +156,8 @@ Filename: "{app}\{#AppExe}"; Parameters: "--desktop-launch"; Description: "Launc
 ; a successful no-op.
 [UninstallRun]
 Filename: "{app}\services\file_index\pathweft-indexd.exe"; Parameters: "uninstall"; Flags: runhidden waituntilterminated skipifdoesntexist; RunOnceId: "PathweftIndexUninstall"
+; NET-01: the network monitor service likewise; its store and settings in ProgramData are kept.
+Filename: "{app}\services\network\pathweft-netd.exe"; Parameters: "uninstall"; Flags: runhidden waituntilterminated skipifdoesntexist; RunOnceId: "PathweftNetworkUninstall"
 
 ; User settings, tabs, history, caches and recovery records are never swept by
 ; the uninstaller. The executable restores only registrations it still owns.
@@ -278,7 +286,7 @@ end;
 { CORE-42: an update module is replaced only when one of its installed files is missing or
   differs from this release's; decided once, before any file is copied. }
 var
-  IntegrationState, IndexState: Integer;
+  IntegrationState, IndexState, NetworkState: Integer;
 
 function ModuleFileDiffers(const Path, Hash: String): Boolean;
 begin
@@ -330,6 +338,30 @@ var
 begin
   Result := RegQueryStringValue(HKLM, 'SYSTEM\CurrentControlSet\Services\PathweftIndex', 'ImagePath', Image) and
     (Pos(Uppercase(ExpandConstant('{app}\services\file_index\pathweft-indexd.exe')), Uppercase(Image)) > 0);
+end;
+
+{ NET-01: the network monitor service is an update module like the index service. }
+function NetworkChanged(): Boolean;
+begin
+  if NetworkState = 0 then begin
+    NetworkState := 2;
+#if HasNetwork
+    if ModuleFileDiffers(ExpandConstant('{app}\services\network\pathweft-netd.exe'), '{#GetSHA256OfFile(NetworkModule + "\pathweft-netd.exe")}') or
+       ModuleFileDiffers(ExpandConstant('{app}\services\network\THIRD-PARTY-LICENSES.txt'), '{#GetSHA256OfFile(NetworkModule + "\THIRD-PARTY-LICENSES.txt")}') then
+      NetworkState := 1;
+#endif
+    if NetworkState = 1 then Log('The network monitor service changed; it is stopped, replaced and installed again.')
+    else Log('The network monitor service is unchanged; it keeps running.');
+  end;
+  Result := NetworkState = 1;
+end;
+
+function NetworkServiceCurrent(): Boolean;
+var
+  Image: String;
+begin
+  Result := RegQueryStringValue(HKLM, 'SYSTEM\CurrentControlSet\Services\PathweftNetwork', 'ImagePath', Image) and
+    (Pos(Uppercase(ExpandConstant('{app}\services\network\pathweft-netd.exe')), Uppercase(Image)) > 0);
 end;
 
 var
@@ -546,6 +578,11 @@ begin
     if not Exec(ExpandConstant('{app}\services\file_index\pathweft-indexd.exe'), 'stop', ExpandConstant('{app}\services\file_index'), SW_HIDE, ewWaitUntilTerminated, Code) or (Code <> 0) then
       Result := Format('The Pathweft index service could not be stopped for the update (exit %d). No files have been replaced.', [Code]);
   end;
+  if (Result = '') and NetworkChanged() and FileExists(ExpandConstant('{app}\services\network\pathweft-netd.exe')) then begin
+    DeploymentPhase('Stopping the network monitor', 'The Pathweft network monitor restarts once the update is installed.');
+    if not Exec(ExpandConstant('{app}\services\network\pathweft-netd.exe'), 'stop', ExpandConstant('{app}\services\network'), SW_HIDE, ewWaitUntilTerminated, Code) or (Code <> 0) then
+      Result := Format('The Pathweft network monitor could not be stopped for the update (exit %d). No files have been replaced.', [Code]);
+  end;
 #endif
   DeploymentFailure := Result;
   if Result = '' then DeploymentPhase('Installing update', 'Replacing application files.');
@@ -592,6 +629,16 @@ begin
     if not Exec(ExpandConstant('{app}\services\file_index\pathweft-indexd.exe'), 'install', ExpandConstant('{app}\services\file_index'), SW_HIDE, ewWaitUntilTerminated, Code) or (Code <> 0) then begin
       Log(Format('Pathweft index service install failed (exit %d).', [Code]));
       SuppressibleMsgBox('Pathweft was installed, but its index service could not be installed or updated (exit ' + IntToStr(Code) + '). Searches stay unavailable until Settings > Windows integration > Pathweft index installs it.', mbError, MB_OK, IDOK);
+    end;
+  end;
+  // NET-01: the network monitor service, installed and updated like the index service.
+  // It only reads Windows' own event tracing; it changes no firewall or network setting.
+  if (CurStep = ssPostInstall) and FileExists(ExpandConstant('{app}\services\network\pathweft-netd.exe')) and
+     (NetworkChanged() or not NetworkServiceCurrent()) then begin
+    DeploymentPhase('Updating the network monitor', 'Installing or updating the Pathweft network monitor service.');
+    if not Exec(ExpandConstant('{app}\services\network\pathweft-netd.exe'), 'install', ExpandConstant('{app}\services\network'), SW_HIDE, ewWaitUntilTerminated, Code) or (Code <> 0) then begin
+      Log(Format('Pathweft network monitor install failed (exit %d).', [Code]));
+      SuppressibleMsgBox('Pathweft was installed, but its network monitor service could not be installed or updated (exit ' + IntToStr(Code) + '). The Network view stays empty until it is installed.', mbError, MB_OK, IDOK);
     end;
   end;
 #endif

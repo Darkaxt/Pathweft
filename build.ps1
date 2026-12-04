@@ -113,6 +113,7 @@ foreach($file in $mpv.runtime.PSObject.Properties){
     if((Get-FileHash -LiteralPath (Join-Path $publish ('MPV/'+$file.Name))).Hash -ne $file.Value){throw "Pinned media library differs: $($file.Name)"}
 }
 foreach($member in 'services/file_index/pathweft-indexd.exe','services/file_index/pwindex.exe','services/file_index/THIRD-PARTY-LICENSES.txt'){if(!(Test-Path -LiteralPath (Join-Path $publish $member) -PathType Leaf)){throw "The index service member is missing: $member (publish with -p:IndexServiceRoot)"}}
+foreach($member in 'services/network/pathweft-netd.exe','services/network/THIRD-PARTY-LICENSES.txt'){if(!(Test-Path -LiteralPath (Join-Path $publish $member) -PathType Leaf)){throw "The network monitor service member is missing: $member (publish with -p:NetworkServiceRoot)"}}
 # CORE-42: the integration module (the handler Windows calls and its helper) is a separate update module.
 foreach($member in 'services/integration/PathweftShell-x64.dll','services/integration/PathweftShell-x86.dll','services/integration/pathweft-integration.exe'){if(!(Test-Path -LiteralPath (Join-Path $publish $member) -PathType Leaf)){throw "The integration module member is missing: $member (publish with -p:ShellRouterRoot)"}}
 Copy-Item -LiteralPath (Join-Path $root 'docs/RELEASE-USAGE.md') -Destination (Join-Path $publish 'README.txt')
