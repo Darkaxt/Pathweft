@@ -205,7 +205,7 @@ public partial class MainWindow
     // pills of kept rules, and folder blocks.
     async Task VerifyProtectMigration125(FakeNetworkService fake,Action<bool,string> check,Func<Task> settle)
     {
-        var realSource=FirewallState.Source;var realExists=FirewallState.Exists;var realRunning=GlassWireRunning;var realPoll=MigrationPoll;
+        var realSource=FirewallState.Source;var realExists=FirewallState.Exists;var realRunning=PerformancePanel.GlassWireRunning;var realPoll=PerformancePanel.MigrationPoll;
         FirewallRule Gw(string name,string program,string dir,bool block,int profiles=0x7FFFFFFF,bool enabled=true,bool any=true)=>new(name,"GlassWire",program,dir,block,enabled,profiles,false,any);
         FirewallRule[] original=[
             Gw("GlassWire.out.app_1.profile_7.mode_0",@"C:\Apps\cr.exe","out",true),
@@ -229,7 +229,7 @@ public partial class MainWindow
             return new FirewallState{Rules=[..original.Where(r=>!(FirewallMigration.IsGlassWire(r)&&removes.Contains(r.Name))),..created],CurrentProfiles=FirewallRule.Private|FirewallRule.Public};
         }
         FirewallState.Source=State;FirewallState.Exists=path=>path.IndexOf("missing",StringComparison.OrdinalIgnoreCase)<0;
-        GlassWireRunning=()=>true;MigrationPoll=TimeSpan.FromMilliseconds(10);
+        PerformancePanel.GlassWireRunning=()=>true;PerformancePanel.MigrationPoll=TimeSpan.FromMilliseconds(10);
         string seen=DateTimeOffset.UtcNow.AddMinutes(-5).ToString("yyyy-MM-dd'T'HH:mm:ss'Z'");
         fake.Apps.Add(new{id=40,key=@"path:c:\apps\cr.exe",kind="app",name="Crash reporter",path=@"C:\Apps\cr.exe",publisher=(string)null,version=(string)null,signed=false,first_seen=seen,last_seen=seen});
         try
@@ -282,7 +282,7 @@ public partial class MainWindow
             var gpo=FirewallState.ParsePolicy(@"v2.30|Action=Allow|Active=TRUE|Dir=In|Protocol=17|LPort=5353|App=C:\x.exe|Name=mDNS|");
             check(gpo is {AnyScope:false}&&FirewallState.ParsePolicy(@"v2.30|Action=Block|Active=TRUE|Dir=In|App=C:\x.exe|Name=x|") is {AnyScope:true},"NET-25 Group Policy rules limited to ports are not any-scope");
         }
-        finally{FirewallState.Source=realSource;FirewallState.Exists=realExists;GlassWireRunning=realRunning;MigrationPoll=realPoll;}
+        finally{FirewallState.Source=realSource;FirewallState.Exists=realExists;PerformancePanel.GlassWireRunning=realRunning;PerformancePanel.MigrationPoll=realPoll;}
     }
 
     // NET-13: Help describes the Network view, what is measured, the no-blocking default and where data is kept.
