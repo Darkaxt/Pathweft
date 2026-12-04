@@ -56,7 +56,9 @@ internal sealed class StartMenuSkin
     internal double BottomVisible => Themed ? 54 : 48;
     /// The search box in the bottom band (left, top, width, height), the Sign out button and its arrow beside it in the
     /// right column's part of the band (left, top, height).
-    internal Rect SearchRect => Themed ? new Rect(21, 12, 222, 22) : new Rect(13, 12, 235, 24);
+    /// A style with a SearchBox part (Windows 7) has StartAllBack's 223 x 24 box one pixel up and left of Plain8's
+    /// (guest, S112, #22).
+    internal Rect SearchRect => PictureFramed ? new Rect(20, 11, 223, 24) : Themed ? new Rect(21, 12, 222, 22) : new Rect(13, 12, 235, 24);
     internal Rect SignOutRect => Themed ? new Rect(6, 11, 80, 24) : new Rect(3, 12, 82, 24);
     /// Where the right column's first row starts, below the user picture.
     internal double PlacesTop => Themed ? 41 : 50;
@@ -261,7 +263,11 @@ internal sealed class SearchFrame : FrameworkElement
             double scale = VisualTreeHelper.GetDpi(this).DpiScaleX;
             var at = PresentationSource.FromVisual(this) is { RootVisual: { } top } ? TransformToAncestor(top).Transform(new Point()) : new Point();
             dc.PushTransform(new TranslateTransform(Math.Round(at.X * scale) / scale - at.X, Math.Round(at.Y * scale) / scale - at.Y));
-            ThemePart.NineGrid(dc, ThemePart.Frame(part, part.Image, focused ? 4 : hot ? 2 : 1), part.Sizing, r, part.Stretch);
+            // StartAllBack composites the part twice: its edge rows (63, 173 over the white inside) are the frame's
+            // premultiplied pixels drawn over themselves (guest, S112, #22)
+            var frame = ThemePart.Frame(part, part.Image, focused ? 4 : hot ? 2 : 1);
+            ThemePart.NineGrid(dc, frame, part.Sizing, r, part.Stretch);
+            ThemePart.NineGrid(dc, frame, part.Sizing, r, part.Stretch);
             dc.Pop();
             return;
         }

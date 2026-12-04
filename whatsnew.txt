@@ -1,6 +1,10 @@
 # Every release's notes, newest first, shown by What's new (WhatsNewWindow.cs).
 # "## version | date | title", then the notes: "- " a point, a line in ** ** a heading, anything else a paragraph.
 
+## 1.1.146 | 2026-12-04 | New programs and the Windows 7 search box as StartAllBack's
+- **New programs**: a program is highlighted as new by StartAllBack's own rule: installed at least two hours after the Start menu was first set up, in the last 7 days, and not opened yet. Packaged apps from the Store are highlighted too. On a fresh account, or right after installing, the programs that came with it are no longer all marked new.
+- **Windows 7 search box**: under the Windows 7 style the search box has StartAllBack's size and its darker edge.
+
 ## 1.1.145 | 2026-12-03 | Start menu glass and right column as StartAllBack's
 - **Glass**: the Start menu's glass is made exactly as StartAllBack makes it, so Windows 7 and Plain8 have its tone in light and dark, and with Blur off the menu is clear instead of dark.
 - **Right column**: Terminal shows only when Windows Terminal is installed; in a remote desktop session Windows Security follows Run...; the separators are StartAllBack's, shorter and closer to the rows.

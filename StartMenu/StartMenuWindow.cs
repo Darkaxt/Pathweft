@@ -309,8 +309,10 @@ internal sealed class StartMenuWindow : Window
         // a theme's box has its glyph at the right and the hint at the left, as StartAllBack draws them; Default's at the left
         lensHost.HorizontalAlignment = s.Themed ? HorizontalAlignment.Right : HorizontalAlignment.Left;
         // StartAllBack's caret 6 pixels in and its hint 4 beyond it (guest, S112)
-        search.Margin = s.Themed ? new Thickness(4, 0, 24, 0) : new Thickness(26, 0, 4, 0);
-        hint.Margin = s.Themed ? new Thickness(10, 0, 24, 0) : new Thickness(28, 0, 0, 0);
+        // (Windows 7's box starts a pixel further left, so its caret and hint stay where they were)
+        int inset = s.PictureFramed ? 1 : 0;
+        search.Margin = s.Themed ? new Thickness(4 + inset, 0, 24, 0) : new Thickness(26, 0, 4, 0);
+        hint.Margin = s.Themed ? new Thickness(10 + inset, 0, 24, 0) : new Thickness(28, 0, 0, 0);
         ShowLens();
         Put(searchHost, 2, 0);
         var o = s.SignOutRect;
@@ -649,7 +651,7 @@ internal sealed class StartMenuWindow : Window
         {
             var was = options;
             options = StartMenuOptions.Read();
-            if (was.Flyout != options.Flyout || was.AppsFolder != options.AppsFolder || was.SortOrder != options.SortOrder || was.NotifyNewApps != options.NotifyNewApps) Forget(now: true);
+            if (was.Flyout != options.Flyout || was.AppsFolder != options.AppsFolder || was.SortOrder != options.SortOrder || was.NotifyNewApps != options.NotifyNewApps || was.TrackPrograms != options.TrackPrograms) Forget(now: true);
             if (IsVisible) { _ = Refresh(); PlacePicture(); }
         });
         _ = Refresh();

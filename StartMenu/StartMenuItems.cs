@@ -295,37 +295,96 @@ internal static class StartMenuItems
         return name.Length > 2 && name[1] == ':' ? name : null;
     }
 
-    /// Launch counts by shortcut path, to tell a newly installed program that was never opened.
+    /// Launch counts by shortcut path, and by app id for the packaged apps, to tell a newly installed program that was
+    /// never opened.
     static HashSet<string> Launched()
     {
         var set = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-        using var root = Registry.CurrentUser.OpenSubKey(@"Software\Microsoft\Windows\CurrentVersion\Explorer\UserAssist\{F4E57C4B-2036-45F0-A9AB-443BCFE33D9F}\Count");
-        if (root == null) return set;
-        foreach (var name in root.GetValueNames())
-            if (root.GetValue(name) is byte[] { Length: >= 8 } data && BitConverter.ToInt32(data, 4) > 0 && Expand(Rot13(name)) is { } path) set.Add(path);
+        foreach (var kind in (string[])["{F4E57C4B-2036-45F0-A9AB-443BCFE33D9F}", "{CEBFF5CD-ACE2-4F4F-9178-9926F41749EA}"])
+        {
+            using var root = Registry.CurrentUser.OpenSubKey($@"Software\Microsoft\Windows\CurrentVersion\Explorer\UserAssist\{kind}\Count");
+            if (root == null) continue;
+            foreach (var name in root.GetValueNames())
+                if (root.GetValue(name) is byte[] { Length: >= 8 } data && BitConverter.ToInt32(data, 4) > 0 && Rot13(name) is var plain)
+                {
+                    if (Expand(plain) is { } path) set.Add(path);
+                    else if (plain.Contains('!')) set.Add(plain);
+                }
+        }
         return set;
     }
+
+    const string StartPageKey = @"Software\Microsoft\Windows\CurrentVersion\Explorer\StartPage";
+
+    /// StartAllBack's rule for a new program, read from its code (S114, #23): made more than two hours after
+    /// Explorer\StartPage's StartMenu_Start_Time (when the menu was set up; the current time on a roaming profile),
+    /// made and last changed in the last 7 days, and never opened. StartAllBack writes that time when it is installed;
+    /// Pathweft writes it once where it is absent, so a fresh account's own programs aren't new.
+    sealed record NewRule(DateTime After, DateTime Since, HashSet<string> Launched)
+    {
+        internal bool Fresh(DateTime createdUtc, DateTime changedUtc, string launchKey) =>
+            createdUtc > After && createdUtc > Since && changedUtc > Since && createdUtc <= DateTime.UtcNow && !Launched.Contains(launchKey);
+    }
+
+    static NewRule NewPrograms(StartMenuOptions options)
+    {
+        if (!options.NotifyNewApps || !options.TrackPrograms) return null;
+        var now = DateTime.UtcNow;
+        var start = now;
+        try
+        {
+            using var read = Registry.CurrentUser.OpenSubKey(StartPageKey);
+            if (read?.GetValue("StartMenu_Start_Time") is byte[] { Length: 8 } stamp)
+            {
+                if (!(GetProfileType(out int type) && (type & 2) != 0)) start = DateTime.FromFileTimeUtc(BitConverter.ToInt64(stamp, 0));
+            }
+            else
+            {
+                using var key = Registry.CurrentUser.CreateSubKey(StartPageKey);
+                key.SetValue("StartMenu_Start_Time", BitConverter.GetBytes(now.ToFileTimeUtc()), RegistryValueKind.Binary);
+            }
+        }
+        catch (Exception e) when (e is UnauthorizedAccessException or IOException or System.Security.SecurityException or ArgumentOutOfRangeException) { }
+        return new NewRule(start.AddHours(2), now.AddDays(-7), Launched());
+    }
+
+    [DllImport("userenv.dll")] static extern bool GetProfileType(out int type);
 
     // ---- All Programs ----
 
     /// Both Programs folders merged (a folder of the same name in each is one folder), and the packaged apps in
-    /// their own folder or among the programs. New programs (made in the last week and never opened) are marked,
-    /// and so is each folder holding one.
+    /// their own folder or among the programs. New programs (StartAllBack's rule, NewPrograms) are marked, and so is
+    /// each folder holding one.
     internal static List<Entry> AllPrograms(StartMenuOptions options)
     {
-        var launched = Launched();
-        var since = DateTime.UtcNow.AddDays(-7);
-        var root = Folder(ProgramRoots.Where(Directory.Exists).ToList(), "", options, launched, since);
+        var rule = NewPrograms(options);
+        var root = Folder(ProgramRoots.Where(Directory.Exists).ToList(), "", options, rule);
         var apps = Apps();
+        if (rule != null) MarkNewApps(apps, rule);
         if (apps.Count > 0)
         {
-            if (options.AppsFolder) root.Add(new Entry("Apps", EntryKind.Folder, null) { Children = () => apps, Icon = "shell:AppsFolder" });
+            if (options.AppsFolder) root.Add(new Entry("Apps", EntryKind.Folder, null) { Children = () => apps, Icon = "shell:AppsFolder", New = apps.Any(a => a.New) });
             else root.AddRange(apps);
         }
         return Sort(root, options);
     }
 
-    static List<Entry> Folder(List<string> folders, string relative, StartMenuOptions options, HashSet<string> launched, DateTime since)
+    /// A packaged app is new by its package's folder under %LOCALAPPDATA%\Packages, as StartAllBack times it.
+    static void MarkNewApps(List<Entry> apps, NewRule rule)
+    {
+        var packages = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Packages");
+        for (int i = 0; i < apps.Count; i++)
+        {
+            var id = apps[i].Owner;
+            int bang = id?.IndexOf('!') ?? -1;
+            if (bang <= 0) continue;
+            var dir = new DirectoryInfo(Path.Combine(packages, id[..bang]));
+            try { if (dir.Exists && rule.Fresh(dir.CreationTimeUtc, dir.LastWriteTimeUtc, id)) apps[i] = apps[i] with { New = true }; }
+            catch (IOException) { }
+        }
+    }
+
+    static List<Entry> Folder(List<string> folders, string relative, StartMenuOptions options, NewRule rule)
     {
         var list = new List<Entry>();
         var subfolders = new Dictionary<string, List<string>>(StringComparer.OrdinalIgnoreCase);
@@ -337,7 +396,7 @@ internal static class StartMenuItems
                 {
                     if (!Launchable.Contains(Path.GetExtension(file), StringComparer.OrdinalIgnoreCase)) continue;
                     if ((File.GetAttributes(file) & FileAttributes.Hidden) != 0) continue;
-                    bool fresh = options.NotifyNewApps && File.GetCreationTimeUtc(file) > since && !launched.Contains(file);
+                    bool fresh = rule != null && rule.Fresh(File.GetCreationTimeUtc(file), File.GetLastWriteTimeUtc(file), file);
                     list.Add(new Entry(StartMenuShell.DisplayName(file) ?? Path.GetFileNameWithoutExtension(file), EntryKind.Program, file) { New = fresh });
                 }
                 foreach (var dir in Directory.EnumerateDirectories(folder))
@@ -352,7 +411,7 @@ internal static class StartMenuItems
         }
         foreach (var (name, dirs) in subfolders)
         {
-            var children = Folder(dirs, Path.Combine(relative, name), options, launched, since);
+            var children = Folder(dirs, Path.Combine(relative, name), options, rule);
             if (children.Count == 0) continue;
             var sorted = Sort(children, options);
             list.Add(new Entry(StartMenuShell.DisplayName(dirs[0]) ?? name, EntryKind.Folder, dirs[0]) { Children = () => sorted, New = sorted.Any(c => c.New) });
