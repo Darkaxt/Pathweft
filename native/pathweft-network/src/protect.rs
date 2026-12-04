@@ -274,32 +274,37 @@ pub mod tests {
         (s, a, sv, svc)
     }
 
-    const ADD_CURL_OUT: &str = r#"C:\Windows\System32\netsh.exe advfirewall firewall add rule name="Pathweft Protect 1 out" dir=out action=block program="C:\Tools\curl.exe" enable=yes description="Blocked in Pathweft Protect""#;
+    fn netsh(args: String) -> String {
+        format!("{NETSH} {args}")
+    }
+
+    fn add_curl_out(a: i64) -> String {
+        netsh(add_args(&rule_name(a, "out"), "out", r"C:\Tools\curl.exe", true))
+    }
 
     #[test]
     fn set_adds_reads_back_and_records() {
         let (s, a, _, _) = setup("set");
-        assert_eq!(a, 1);
         let f = Fake::default();
         let r = set(&s.conn, &f, a, "out", true, 100).unwrap();
         assert_eq!(r["blocked"], true);
         assert_eq!(
             *f.calls.borrow(),
             vec![
-                r#"C:\Windows\System32\netsh.exe advfirewall firewall delete rule name="Pathweft Protect 1 out""#.to_string(),
-                ADD_CURL_OUT.to_string(),
-                r#"C:\Windows\System32\netsh.exe advfirewall firewall show rule name="Pathweft Protect 1 out""#.to_string(),
+                netsh(delete_args(&rule_name(a, "out"))),
+                add_curl_out(a),
+                netsh(show_args(&rule_name(a, "out"))),
             ]
         );
         let l = list(&s.conn, &f).unwrap();
         assert_eq!(l["on"], true);
-        assert_eq!(l["rules"][0]["rule"], "Pathweft Protect 1 out");
+        assert_eq!(l["rules"][0]["rule"], rule_name(a, "out"));
         assert_eq!(l["rules"][0]["present"], true);
         f.calls.borrow_mut().clear();
         // delete ok, readback finds nothing.
         f.codes.borrow_mut().extend([0, 1]);
         set(&s.conn, &f, a, "out", false, 101).unwrap();
-        assert_eq!(f.calls.borrow()[0], r#"C:\Windows\System32\netsh.exe advfirewall firewall delete rule name="Pathweft Protect 1 out""#);
+        assert_eq!(f.calls.borrow()[0], netsh(delete_args(&rule_name(a, "out"))));
         assert_eq!(list(&s.conn, &f).unwrap()["rules"].as_array().unwrap().len(), 0);
     }
 
@@ -312,8 +317,8 @@ pub mod tests {
         assert!(set(&s.conn, &f, a, "out", true, 100).is_err());
         let calls = f.calls.borrow();
         assert_eq!(calls.len(), 4);
-        assert_eq!(calls[1], ADD_CURL_OUT);
-        assert_eq!(calls[3], r#"C:\Windows\System32\netsh.exe advfirewall firewall delete rule name="Pathweft Protect 1 out""#);
+        assert_eq!(calls[1], add_curl_out(a));
+        assert_eq!(calls[3], netsh(delete_args(&rule_name(a, "out"))));
         let n: i64 = s.conn.query_row("SELECT COUNT(*) FROM protect", [], |r| r.get(0)).unwrap();
         assert_eq!(n, 0);
     }
@@ -330,6 +335,16 @@ pub mod tests {
         assert!(never_block(r"C:\Program Files\Tailscale\TAILSCALED.EXE"));
         assert!(never_block(r"C:\Program Files\Pathweft\Pathweft.exe"));
         assert!(!never_block(r"C:\Tools\curl.exe"));
+    }
+
+    #[test]
+    fn rule_arguments_keep_netsh_syntax() {
+        assert_eq!(rule_name(7, "out"), "Pathweft Protect 7 out");
+        assert_eq!(
+            add_args("Pathweft Protect 7 out", "out", r"C:\Tools\curl.exe", true),
+            r#"advfirewall firewall add rule name="Pathweft Protect 7 out" dir=out action=block program="C:\Tools\curl.exe" enable=yes description="Blocked in Pathweft Protect""#
+        );
+        assert_eq!(set_args("Pathweft Protect 7 in", false), r#"advfirewall firewall set rule name="Pathweft Protect 7 in" new enable=no"#);
     }
 
     #[test]
@@ -351,11 +366,8 @@ pub mod tests {
         let r = enable(&s.conn, &f, false).unwrap();
         assert_eq!(r["rules"], 2);
         assert_eq!(r["failures"].as_array().unwrap().len(), 1);
-        assert_eq!(r["failures"][0]["rule"], "Pathweft Protect 1 out");
-        assert_eq!(
-            f.calls.borrow()[0],
-            r#"C:\Windows\System32\netsh.exe advfirewall firewall set rule name="Pathweft Protect 1 in" new enable=no"#
-        );
+        assert_eq!(r["failures"][0]["rule"], rule_name(a, "out"));
+        assert_eq!(f.calls.borrow()[0], netsh(set_args(&rule_name(a, "in"), false)));
         assert!(!protect_on(&s.conn));
         // New rules follow the switch.
         f.calls.borrow_mut().clear();
