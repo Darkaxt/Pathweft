@@ -129,7 +129,7 @@ Continued (same day):
   missed by 112 MB (half of Everything's 1,131 MB working set is 565 MB).
 - Owner (2026-11-18): opt in every drive on this laptop, T: included ("I want
   support for everything in my laptop. I don't find much risk in knowing the
-  file paths of my files"). H:, J:, T: and `\\100.74.127.101\flint-ssd` were
+  file paths of my files"). H:, J:, T: and a network share were
   added as folder roots (directory listing only).
 - Owner revision of IDX-08 (2026-11-18): "Just return a visibility flag so we
   can decide in the client to filter them out or not. But features like the

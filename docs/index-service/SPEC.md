@@ -13,7 +13,7 @@ something build around my setup requirements"). The setup is:
 | --- | --- | --- |
 | C:, D:, E:, F:, G:, I: | local NTFS (F: and I: are not always attached) | MFT read once, then the USN journal |
 | H:, J: | FAT32 | opt-in simple scan |
-| M: | network share `\\100.74.127.101\flint-ssd` | opt-in simple scan |
+| M: | network share | opt-in simple scan |
 | T: | Tresorit drive | excluded; opt-in only, listing only |
 
 Out of scope: ReFS, hard-link nuances (each file is indexed under one name), the

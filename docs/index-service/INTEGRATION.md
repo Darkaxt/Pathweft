@@ -16,7 +16,7 @@ has been changed; this note describes the wiring that remains.
   come from the MFT and are kept current from the USN journal. Folder roots are
   opt-in background scans, added with `folder_add` or `pwindex folder add`. On
   the owner's PC, H:, J: (Google Drive), T: (Tresorit, at the owner's request)
-  and `\\100.74.127.101\flint-ssd` (M:) are configured. Use the UNC path for
+  and a network share (M:) are configured. Use the UNC path for
   mapped network drives.
 - Queries never wait on indexing. While a store is loading or re-reading, the
   answer carries `"updating": true` and `updating_stores`, and contains what is
