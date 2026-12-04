@@ -12,7 +12,7 @@ namespace FileExplorer;
 // identities, groups the new ones (build and scratch programs, signed apps by
 // publisher) and notifies only for an unsigned program outside build and scratch
 // folders, or a program path whose publisher or signature changed. Mute and
-// snooze apply to a program path. Nothing is blocked or delayed.
+// snooze apply to a program path. New programs are never blocked or delayed automatically.
 internal sealed record NetworkIdentity(long Id,string Key,string Kind,string Name,string Path,string Publisher,bool Signed,DateTimeOffset FirstSeen)
 {
     internal string Target=>(Path??Key).ToLowerInvariant();
@@ -100,24 +100,30 @@ internal sealed partial class PerformancePanel
     NetworkDigestItem[] networkDigest=[];
     bool networkDigestTruncated;
     Task networkDigestCheck=Task.CompletedTask;bool networkDigestChecking;
-    readonly Expander networkDigestBox=new(){Margin=new(0,8,0,0)};
+    // NET-20: the Log tab, the digest's notable programs and every first network activity, by day.
+    readonly Grid logPage=new(){Margin=new(0,10,0,0)};
+    readonly TextBlock networkDigestHeader=new(){FontSize=14,FontWeight=FontWeights.SemiBold,Margin=new(0,0,0,6),TextWrapping=TextWrapping.Wrap};
     readonly StackPanel networkDigestList=new();
+    NetworkIdentity[] networkLogApps=[];
 #if DEBUG
     internal Task NetworkDigestCheckNowForVerification(){CheckNetworkDigest();return networkDigestCheck;}
     internal NetworkDigestItem[] NetworkDigestForVerification=>networkDigest;
-    internal string NetworkDigestHeaderForVerification=>networkDigestBox.Header as string;
+    internal string NetworkDigestHeaderForVerification=>networkDigestHeader.Text;
+    internal Grid NetworkLogForVerification=>logPage;
+    internal string NetworkLogTextForVerification=>string.Join("\n",networkDigestList.Children.OfType<FrameworkElement>().Select(e=>e is TextBlock t?t.Text:AutomationProperties.GetName(e)));
     internal void NetworkMuteForVerification(string target,bool mute)=>SetNetworkMute(target,mute);
     internal void NetworkSnoozeForVerification(string target)=>SnoozeNetwork(target);
     internal void ResetNetworkDigestForVerification(){networkDigestState=null;networkDigest=[];}
 #endif
 
-    void BuildNetworkDigest(int row)
+    void BuildNetworkLog()
     {
-        networkView.RowDefinitions.Add(new(){Height=GridLength.Auto});
-        networkDigestBox.Header="New apps";AutomationProperties.SetName(networkDigestBox,"New apps with network activity");
-        networkDigestBox.Content=new ScrollViewer{MaxHeight=220,VerticalScrollBarVisibility=ScrollBarVisibility.Auto,Content=networkDigestList};
-        networkDigestBox.SetResourceReference(Control.ForegroundProperty,"Palette.E8EEF6");
-        Grid.SetRow(networkDigestBox,row);networkView.Children.Add(networkDigestBox);
+        logPage.RowDefinitions.Add(new(){Height=GridLength.Auto});logPage.RowDefinitions.Add(new(){Height=new GridLength(1,GridUnitType.Star)});
+        networkDigestHeader.Text="New apps";networkDigestHeader.SetResourceReference(TextBlock.ForegroundProperty,"Palette.E8EEF6");
+        logPage.Children.Add(networkDigestHeader);
+        var scroll=new ScrollViewer{VerticalScrollBarVisibility=ScrollBarVisibility.Auto,Content=networkDigestList};
+        AutomationProperties.SetName(scroll,"New apps with network activity");networkDigestList.SetResourceReference(TextBlock.ForegroundProperty,"Palette.E8EEF6");
+        Grid.SetRow(scroll,1);logPage.Children.Add(scroll);
         networkDigestTimer.Tick+=(_,_)=>{networkDigestTimer.Interval=TimeSpan.FromMinutes(5);CheckNetworkDigest();};
         Loaded+=(_,_)=>{if(AutomaticNetworkDigest&&!disposed)networkDigestTimer.Start();};
     }
@@ -136,7 +142,7 @@ internal sealed partial class PerformancePanel
             try{answer=await networkClient.RequestAsync("apps",null,CancellationToken.None);}
             catch(InvalidOperationException){return;}
             if(disposed||answer==null)return;
-            var (all,truncated)=NetworkIdentity.Parse(answer.Value);
+            var (all,truncated)=NetworkIdentity.Parse(answer.Value);networkLogApps=all;
             var now=DateTimeOffset.UtcNow;
             var state=networkDigestState??=NetworkDigestState.Load();
             networkDigest=NetworkDigest.Classify(all,now-NetworkDigest.Window);networkDigestTruncated=truncated;
@@ -155,12 +161,14 @@ internal sealed partial class PerformancePanel
         finally{networkDigestChecking=false;}
     }
 
+    void ShowNetworkLog(){if(networkDigestState==null)CheckNetworkDigest();else ShowNetworkDigest();}
+
     void ShowNetworkDigest()
     {
         var state=networkDigestState;if(state==null)return;
         var now=DateTimeOffset.UtcNow;
         int notable=networkDigest.Count(i=>i.Reason!=null);
-        networkDigestBox.Header=networkDigest.Length==0?"New apps · none in the last 7 days":$"New apps · {networkDigest.Length} in the last 7 days"+(notable>0?$" · {notable} to review":"")+(networkDigestTruncated?" · list cut at 10,000 identities":"");
+        networkDigestHeader.Text=networkDigest.Length==0?"New apps · none in the last 7 days":$"New apps · {networkDigest.Length} in the last 7 days"+(notable>0?$" · {notable} to review":"")+(networkDigestTruncated?" · list cut at 10,000 identities":"");
         networkDigestList.Children.Clear();
         TextBlock Line(string text,bool muted=false)
         {
@@ -193,6 +201,24 @@ internal sealed partial class PerformancePanel
         foreach(var target in state.Muted.Where(t=>!networkDigest.Any(i=>i.Reason!=null&&i.App.Target==t)).OrderBy(t=>t,StringComparer.OrdinalIgnoreCase))
             Item(Path.GetFileName(target),"Muted · "+target,target);
         if(networkDigestList.Children.Count==0)networkDigestList.Children.Add(Line("No program connected for the first time in the last 7 days.",muted:true));
+        // Every first network activity of the last 30 days, newest first, by local day.
+        var since=now-TimeSpan.FromDays(30);
+        foreach(var day in networkLogApps.Where(a=>a.FirstSeen>=since).OrderByDescending(a=>a.FirstSeen).GroupBy(a=>a.FirstSeen.ToLocalTime().Date))
+        {
+            var heading=new TextBlock{Text=day.Key==DateTime.Today?"Today":day.Key==DateTime.Today.AddDays(-1)?"Yesterday":day.Key.ToString("D"),FontSize=13,FontWeight=FontWeights.SemiBold,Margin=new(0,12,0,4)};
+            networkDigestList.Children.Add(heading);
+            foreach(var app in day)
+            {
+                var row=new DockPanel{Margin=new(0,1,0,1)};
+                var time=new TextBlock{Text=app.FirstSeen.ToLocalTime().ToString("t"),FontSize=12,Width=64};time.SetResourceReference(TextBlock.ForegroundProperty,"Muted");DockPanel.SetDock(time,Dock.Left);row.Children.Add(time);
+                if(app.Path!=null){var icon=new Image{Width=16,Height=16,Margin=new(0,0,6,0),Source=Thumbnails.AppIcon(app.Path)};DockPanel.SetDock(icon,Dock.Left);row.Children.Add(icon);}
+                string origin=app.Kind=="service"?"service":app.Kind!="app"?app.Kind:app.Signed?app.Publisher??"signed":"unsigned"+(NetworkDigest.BuildOrScratch(app.Path)?" · build or scratch folder":"");
+                var detail=new TextBlock{Text=origin,FontSize=11,Margin=new(10,0,0,0),VerticalAlignment=VerticalAlignment.Center};detail.SetResourceReference(TextBlock.ForegroundProperty,"Muted");DockPanel.SetDock(detail,Dock.Right);row.Children.Add(detail);
+                row.Children.Add(new TextBlock{Text=app.Name,FontSize=12,TextTrimming=TextTrimming.CharacterEllipsis,ToolTip=app.Path??app.Key});
+                AutomationProperties.SetName(row,$"{app.FirstSeen.ToLocalTime():g} {app.Name}, {origin}");
+                networkDigestList.Children.Add(row);
+            }
+        }
     }
 
     void SetNetworkMute(string target,bool mute)

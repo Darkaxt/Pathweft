@@ -1,10 +1,13 @@
 //! Pipe API (NET-07, docs/NETWORK-MONITOR.md section 5): one JSON request per
-//! line, one JSON response per line. Read-only. Every response carries `v`
+//! line, one JSON response per line. Read-only except the Protect changes
+//! (`protect_set`, `protect_enable`), which only the installed Pathweft may
+//! make (NET-19). Every response carries `v`
 //! and `ok`; row responses state truncation and coverage, and a response
 //! never mixes tiers.
 
 use crate::collector::{match_name, IfClass};
 use crate::net;
+use crate::protect;
 use crate::store::Retention;
 use crate::timeutil::{self, LocalDays};
 use rusqlite::{params_from_iter, types::Value as SqlValue, Connection, OptionalExtension};
@@ -20,6 +23,12 @@ pub struct Context<'a> {
     pub now: i64,
     /// Collector and session state for `health`.
     pub runtime: &'a dyn Fn() -> Value,
+    /// The pipe client is the installed Pathweft.exe (Protect changes).
+    pub caller_allowed: bool,
+    /// The store, for the writable connection Protect changes open.
+    pub store_path: Option<&'a std::path::Path>,
+    /// Runs netsh for Protect.
+    pub runner: &'a dyn protect::Runner,
 }
 
 fn sql(e: rusqlite::Error) -> String {
@@ -52,6 +61,10 @@ pub fn handle(conn: &Connection, line: &[u8], ctx: &Context) -> Value {
         "hosts" => hosts(conn, &req, ctx),
         "live" => live(conn, &req, ctx),
         "health" => health(conn, ctx),
+        "ports" => ports(conn, &req, ctx),
+        "app_hosts" => app_hosts(conn, &req, ctx),
+        "protect_list" => protect::list(conn, ctx.runner),
+        "protect_set" | "protect_enable" => protect_change(op, &req, ctx),
         "" => Err("missing op".into()),
         other => Err(format!("unknown op {other}")),
     };
@@ -366,16 +379,60 @@ fn usage(conn: &Connection, req: &Value, ctx: &Context) -> Result<Value, String>
     }))
 }
 
-/// `series(start, end, app?, tier?)`: bucketed in/out from one tier, loopback
-/// excluded; without `app`, tunnel overhead is excluded too.
+/// The app filter of `series` and `ports`: one app, or every app except
+/// tunnel overhead.
+fn app_filter(alias: &str, app: Option<i64>) -> String {
+    match app {
+        Some(a) => format!("{alias}.app = {a}"),
+        None => format!("{alias}.app NOT IN (SELECT id FROM apps WHERE kind = 'tunnel')"),
+    }
+}
+
+/// The fine tier is kept for `start` (retention) and holds it (nothing older
+/// deleted); also the oldest fine row.
+fn fine_covered(conn: &Connection, start: i64, ctx: &Context) -> Result<(bool, Option<i64>), String> {
+    let (from, _) = fine_span(conn)?;
+    Ok((start >= ctx.now - ctx.retention.fine_days * 86_400 && fine_covers(conn, start, from), from))
+}
+
+/// `series(start, end, app?, tier?, step?)`: bucketed in/out from one tier,
+/// loopback excluded; without `app`, tunnel overhead is excluded too. With
+/// `step` (5-3600 s, range at most 6 h) the buckets come from the fine tier.
 fn series(conn: &Connection, req: &Value, ctx: &Context) -> Result<Value, String> {
     let (start, end) = range(req)?;
-    let tr = pick_tier(req, start, end, ctx)?;
     let app = req.get("app").and_then(Value::as_i64);
-    let filter = match app {
-        Some(a) => format!("u.app = {a}"),
-        None => "u.app NOT IN (SELECT id FROM apps WHERE kind = 'tunnel')".into(),
-    };
+    if let Some(step) = req.get("step").filter(|v| !v.is_null()) {
+        let step = step.as_i64().ok_or("step: not an integer")?;
+        if !(5..=3600).contains(&step) {
+            return Err("step: must be 5 to 3600 seconds".into());
+        }
+        if end - start > 6 * 3600 {
+            return Err("step needs a range of at most 6 hours".into());
+        }
+        let mut st = conn
+            .prepare(&format!(
+                "SELECT (f.t / {step}) * {step} AS b, SUM(f.rx), SUM(f.tx) FROM fine f WHERE f.t >= {start} AND f.t < {end} AND f.iface != 3 AND {} GROUP BY b ORDER BY b",
+                app_filter("f", app)
+            ))
+            .map_err(sql)?;
+        let points: Vec<Value> = st
+            .query_map([], |r| Ok(json!([timeutil::rfc3339(r.get(0)?), r.get::<_, i64>(1)?, r.get::<_, i64>(2)?])))
+            .map_err(sql)?
+            .collect::<Result<_, _>>()
+            .map_err(sql)?;
+        let (covered, from) = fine_covered(conn, start, ctx)?;
+        return Ok(json!({
+            "tier": "fine",
+            "step": step,
+            "app": app,
+            "points": points,
+            "coverage_from": from.map(timeutil::rfc3339),
+            "covered": covered,
+            "gaps": gap_list(conn, start, end)?,
+        }));
+    }
+    let tr = pick_tier(req, start, end, ctx)?;
+    let filter = app_filter("u", app);
     let mut st = conn
         .prepare(&format!("SELECT u.t, SUM(u.rx), SUM(u.tx) FROM {} u WHERE {} AND u.iface != 3 AND {filter} GROUP BY u.t ORDER BY u.t", tr.tier, tier_where(&tr, "u.t")))
         .map_err(sql)?;
@@ -456,6 +513,76 @@ fn hosts(conn: &Connection, req: &Value, ctx: &Context) -> Result<Value, String>
     Ok(json!({ "source": source, "app": app, "hosts": list, "scopes": scopes, "gaps": gap_list(conn, start, end)? }))
 }
 
+/// `ports(start, end, app?, limit?)`: in/out per protocol and remote port
+/// from the fine tier; `covered` is false when the range is older than it.
+fn ports(conn: &Connection, req: &Value, ctx: &Context) -> Result<Value, String> {
+    let (start, end) = range(req)?;
+    let limit = int_arg(req, "limit", 50, 1, 500)?;
+    let app = req.get("app").and_then(Value::as_i64);
+    let mut st = conn
+        .prepare(&format!(
+            "SELECT f.proto, f.port, SUM(f.rx), SUM(f.tx) FROM fine f WHERE f.t >= {start} AND f.t < {end} AND f.iface != 3 AND {}
+             GROUP BY f.proto, f.port ORDER BY SUM(f.rx) + SUM(f.tx) DESC, f.proto, f.port LIMIT {limit}",
+            app_filter("f", app)
+        ))
+        .map_err(sql)?;
+    let list: Vec<Value> = st
+        .query_map([], |r| Ok(json!({"proto": proto_name(r.get(0)?), "port": r.get::<_, i64>(1)?, "in": r.get::<_, i64>(2)?, "out": r.get::<_, i64>(3)?})))
+        .map_err(sql)?
+        .collect::<Result<_, _>>()
+        .map_err(sql)?;
+    let (covered, from) = fine_covered(conn, start, ctx)?;
+    Ok(json!({"app": app, "ports": list, "coverage_from": from.map(timeutil::rfc3339), "covered": covered}))
+}
+
+/// `app_hosts(start, end)`: per app, distinct remote hosts and the top host
+/// (DNS name, else address) by bytes, from the fine tier.
+fn app_hosts(conn: &Connection, req: &Value, ctx: &Context) -> Result<Value, String> {
+    let (start, end) = range(req)?;
+    let mut st = conn
+        .prepare(&format!(
+            "SELECT f.app, h.ip, MAX(n.name), SUM(f.rx), SUM(f.tx) FROM fine f JOIN hosts h ON h.id = f.host LEFT JOIN names n ON n.id = f.name
+             WHERE f.t >= {start} AND f.t < {end} GROUP BY f.app, f.host"
+        ))
+        .map_err(sql)?;
+    // app -> (hosts, top label, top in, top out)
+    let mut apps: std::collections::BTreeMap<i64, (i64, String, i64, i64)> = Default::default();
+    let rows = st
+        .query_map([], |r| Ok((r.get::<_, i64>(0)?, r.get::<_, String>(1)?, r.get::<_, Option<String>>(2)?, r.get::<_, i64>(3)?, r.get::<_, i64>(4)?)))
+        .map_err(sql)?;
+    for row in rows {
+        let (app, ip, name, rx, tx) = row.map_err(sql)?;
+        let e = apps.entry(app).or_insert((0, String::new(), -1, 0));
+        e.0 += 1;
+        if rx + tx > e.2 + e.3 {
+            e.1 = name.unwrap_or(ip);
+            e.2 = rx;
+            e.3 = tx;
+        }
+    }
+    let list: Vec<Value> = apps.into_iter().map(|(app, (n, top, rx, tx))| json!({"app": app, "hosts": n, "top": top, "top_in": rx, "top_out": tx})).collect();
+    let (covered, from) = fine_covered(conn, start, ctx)?;
+    Ok(json!({"apps": list, "coverage_from": from.map(timeutil::rfc3339), "covered": covered}))
+}
+
+/// `protect_set(app, dir, block)` and `protect_enable(on)`: only from the
+/// installed Pathweft, on a writable connection of their own.
+fn protect_change(op: &str, req: &Value, ctx: &Context) -> Result<Value, String> {
+    if !ctx.caller_allowed {
+        return Err(protect::CALLER_REFUSED.into());
+    }
+    let path = ctx.store_path.ok_or("the store is not writable here")?;
+    let conn = crate::store::open_write(path)?;
+    if op == "protect_enable" {
+        let on = req.get("on").and_then(Value::as_bool).ok_or("on: true or false is required")?;
+        return protect::enable(&conn, ctx.runner, on);
+    }
+    let app = req.get("app").and_then(Value::as_i64).ok_or("app is required")?;
+    let dir = req.get("dir").and_then(Value::as_str).ok_or("dir is required")?;
+    let block = req.get("block").and_then(Value::as_bool).ok_or("block: true or false is required")?;
+    protect::set(&conn, ctx.runner, app, dir, block, ctx.now)
+}
+
 /// `live(seconds)`: per-app bytes over the last seconds written (fine tier).
 fn live(conn: &Connection, req: &Value, ctx: &Context) -> Result<Value, String> {
     let seconds = int_arg(req, "seconds", 10, 1, 300)?;
@@ -520,6 +647,11 @@ mod tests {
     use crate::store::{AppRecord, RowIn, Store};
 
     fn setup(name: &str) -> (Store, i64, i64) {
+        let (s, a, now, _) = setup_at(name);
+        (s, a, now)
+    }
+
+    fn setup_at(name: &str) -> (Store, i64, i64, std::path::PathBuf) {
         let dir = std::env::temp_dir().join(format!("pathweft-network-api-{}-{name}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
@@ -551,14 +683,89 @@ mod tests {
         )
         .unwrap();
         s.add_gap(now - 3600, now - 3000, "service_stopped").unwrap();
-        (s, a, now)
+        (s, a, now, dir.join("network.db"))
     }
 
     fn call(s: &Store, now: i64, req: Value) -> Value {
+        call_as(s, now, req, false, None, &crate::protect::tests::Fake::default())
+    }
+
+    fn call_as(s: &Store, now: i64, req: Value, caller_allowed: bool, store_path: Option<&std::path::Path>, runner: &dyn protect::Runner) -> Value {
         let ret = Retention::default();
         let rt = || json!({"state": "test"});
-        let ctx = Context { retention: &ret, now, runtime: &rt };
+        let ctx = Context { retention: &ret, now, runtime: &rt, caller_allowed, store_path, runner };
         handle(&s.conn, req.to_string().as_bytes(), &ctx)
+    }
+
+    #[test]
+    fn series_step_buckets_the_fine_tier() {
+        let (s, a, now) = setup("step");
+        let r = call(&s, now, json!({"v": 1, "op": "series", "start": now - 60, "end": now, "step": 5}));
+        assert_eq!(r["ok"], true, "{r}");
+        assert_eq!(r["tier"], "fine");
+        assert_eq!(r["covered"], true);
+        // now - 30 and now - 20 fall in different 5 s buckets; tunnel and loopback are out.
+        let p = r["points"].as_array().unwrap();
+        assert_eq!(p.len(), 2);
+        assert_eq!(p[0][0], timeutil::rfc3339((now - 30) / 5 * 5));
+        assert_eq!(p[0][1], 1000);
+        assert_eq!(p[1][1], 500);
+        let r = call(&s, now, json!({"v": 1, "op": "series", "start": now - 3600, "end": now, "step": 3600, "app": a}));
+        assert_eq!(r["points"].as_array().unwrap().len(), 1);
+        assert_eq!(r["points"][0][1], 1500);
+        assert_eq!(call(&s, now, json!({"v": 1, "op": "series", "start": now - 7 * 3600, "end": now, "step": 60}))["ok"], false);
+        assert_eq!(call(&s, now, json!({"v": 1, "op": "series", "start": now - 60, "end": now, "step": 1}))["ok"], false);
+    }
+
+    #[test]
+    fn ports_group_by_protocol_and_remote_port() {
+        let (s, a, now) = setup("ports");
+        let r = call(&s, now, json!({"v": 1, "op": "ports", "start": now - 60, "end": now}));
+        assert_eq!(r["ok"], true, "{r}");
+        assert_eq!(r["covered"], true);
+        assert_eq!(r["ports"].as_array().unwrap().len(), 1);
+        assert_eq!(r["ports"][0], json!({"proto": "tcp", "port": 443, "in": 1500, "out": 2}));
+        let r = call(&s, now, json!({"v": 1, "op": "ports", "start": now - 60, "end": now, "app": a, "limit": 1}));
+        assert_eq!(r["ports"][0]["in"], 1500);
+        s.set_meta("deleted_through", "1").unwrap();
+        let r = call(&s, now, json!({"v": 1, "op": "ports", "start": now - 120, "end": now}));
+        assert_eq!(r["covered"], false);
+    }
+
+    #[test]
+    fn app_hosts_counts_hosts_and_names_the_top_one() {
+        let (s, a, now) = setup("apphosts");
+        let r = call(&s, now, json!({"v": 1, "op": "app_hosts", "start": now - 60, "end": now}));
+        assert_eq!(r["ok"], true, "{r}");
+        let apps = r["apps"].as_array().unwrap();
+        assert_eq!(apps.len(), 2);
+        let curl = apps.iter().find(|x| x["app"] == a).unwrap();
+        assert_eq!(curl["hosts"], 1);
+        assert_eq!(curl["top"], "speed.cloudflare.com");
+        assert_eq!(curl["top_in"], 1500);
+        assert_eq!(curl["top_out"], 2);
+        let other = apps.iter().find(|x| x["app"] != a).unwrap();
+        assert_eq!(other["top"], "203.0.113.7");
+    }
+
+    #[test]
+    fn protect_changes_only_from_the_installed_pathweft() {
+        let (s, a, now, path) = setup_at("protect");
+        let fake = crate::protect::tests::Fake::default();
+        let set = json!({"v": 1, "op": "protect_set", "app": a, "dir": "out", "block": true});
+        let r = call_as(&s, now, set.clone(), false, Some(&path), &fake);
+        assert_eq!(r["ok"], false);
+        assert_eq!(r["error"], protect::CALLER_REFUSED);
+        assert!(fake.calls.borrow().is_empty());
+        // curl.exe has no path in this store: refused with a reason.
+        let r = call_as(&s, now, set, true, Some(&path), &fake);
+        assert_eq!(r["ok"], false);
+        assert!(r["error"].as_str().unwrap().contains("no program path"), "{r}");
+        let r = call_as(&s, now, json!({"v": 1, "op": "protect_enable", "on": false}), true, Some(&path), &fake);
+        assert_eq!(r["ok"], true, "{r}");
+        let r = call(&s, now, json!({"v": 1, "op": "protect_list"}));
+        assert_eq!(r["ok"], true);
+        assert_eq!(r["on"], false);
     }
 
     #[test]

@@ -1,6 +1,7 @@
 //! The local named pipe (NET-07): one JSON request per line, one JSON answer
-//! per line, read-only. Each connection reads the store through its own
-//! read-only SQLite connection (WAL), so readers never block the writer.
+//! per line. Each connection reads the store through its own read-only SQLite
+//! connection (WAL), so readers never block the writer; only Protect changes
+//! write, and only for the installed Pathweft.exe (NET-19).
 
 use crate::api;
 use crate::ffi::*;
@@ -62,8 +63,24 @@ pub fn serve(svc: Arc<Service>) -> Result<(), String> {
     Ok(())
 }
 
+/// True if the pipe client's image is `<install>\Pathweft.exe` beside this service.
+fn client_is_pathweft(pipe: HANDLE) -> bool {
+    let mut pid = 0u32;
+    if unsafe { GetNamedPipeClientProcessId(pipe, &mut pid) } == 0 {
+        return false;
+    }
+    let Some(image) = crate::procs::query_image(pid) else {
+        return false;
+    };
+    let Some(want) = std::env::current_exe().ok().and_then(|me| crate::protect::installed_pathweft(&me)) else {
+        return false;
+    };
+    crate::protect::same_path(&image, &want.to_string_lossy())
+}
+
 fn connection(svc: &Arc<Service>, stream: PipeStream) {
     let raw = stream.0.raw();
+    let caller_allowed = client_is_pathweft(raw);
     let mut reader = BufReader::new(stream);
     let db = store::open_read(&svc.store_path);
     loop {
@@ -85,7 +102,14 @@ fn connection(svc: &Arc<Service>, stream: PipeStream) {
             match &db {
                 Ok(conn) => {
                     let runtime = || svc.runtime();
-                    let ctx = api::Context { retention: &svc.config.retention, now: crate::timeutil::now_unix(), runtime: &runtime };
+                    let ctx = api::Context {
+                        retention: &svc.config.retention,
+                        now: crate::timeutil::now_unix(),
+                        runtime: &runtime,
+                        caller_allowed,
+                        store_path: Some(svc.store_path.as_path()),
+                        runner: &crate::protect::SystemRunner,
+                    };
                     api::handle(conn, &line, &ctx)
                 }
                 Err(e) => api::failure(format!("the store is unavailable: {e}")),

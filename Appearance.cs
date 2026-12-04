@@ -219,6 +219,8 @@ internal static class Appearance
         // Maintenance risk markers (MAINT-26) reuse the warning and error hues; the marker symbol carries the level in high contrast.
         SetBrush("RiskCaution",SystemParameters.HighContrast?SystemColors.WindowTextColor:Light?Color.FromRgb(155,69,0):Color.FromRgb(255,180,84));
         SetBrush("RiskHigh",SystemParameters.HighContrast?SystemColors.WindowTextColor:Light?Color.FromRgb(180,35,24):Color.FromRgb(248,113,113));
+        // NET-19: Protect's "Allowed" pill; "Blocked" uses RiskHigh.
+        SetBrush("NetworkAllowed",SystemParameters.HighContrast?SystemColors.WindowTextColor:Light?Color.FromRgb(21,128,61):Color.FromRgb(74,222,128));
         ExplorerIcons.Apply();
         foreach(Window current in Application.Current.Windows)
         {

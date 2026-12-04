@@ -179,6 +179,21 @@ public static class Thumbnails
         }
         finally { DestroyIcon(info.hIcon); }
     });
+    // NET-16/19: a program's own small icon for the Network view, once per path; a missing file shows its type icon.
+    static readonly System.Collections.Concurrent.ConcurrentDictionary<string, BitmapSource> appIcons = new(StringComparer.OrdinalIgnoreCase);
+    internal static BitmapSource AppIcon(string path) => string.IsNullOrEmpty(path) ? null : appIcons.GetOrAdd(path, p =>
+    {
+        if (!System.IO.File.Exists(p)) return TypeIcon(p, false);
+        var info = new SHFILEINFO();
+        SHGetFileInfo(p, 0, ref info, (uint)Marshal.SizeOf<SHFILEINFO>(), SHGFI_ICON | SHGFI_SMALLICON);
+        if (info.hIcon == IntPtr.Zero) return TypeIcon(p, false);
+        try
+        {
+            var bitmap = System.Windows.Interop.Imaging.CreateBitmapSourceFromHIcon(info.hIcon, Int32Rect.Empty, BitmapSizeOptions.FromEmptyOptions());
+            bitmap.Freeze(); return bitmap;
+        }
+        finally { DestroyIcon(info.hIcon); }
+    });
     public static string TypeName(string name, bool dir) => typeNames.GetOrAdd(dir ? "\\" : System.IO.Path.GetExtension(name), ext =>
     {
         var fi = new SHFILEINFO();

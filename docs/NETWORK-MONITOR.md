@@ -2,7 +2,8 @@
 
 Version 1.0 - 2026-12-03. Owner: Darkaxt. Status: ADOPTED in
 [SPECIFICATION.md](SPECIFICATION.md) 1.99 (section "Network monitor (S106)") and
-[IMPLEMENTATION-PLAN.md](IMPLEMENTATION-PLAN.md): NET1 is stage S106 and owns NET-01..13.
+[IMPLEMENTATION-PLAN.md](IMPLEMENTATION-PLAN.md): NET1 is stage S106 and owns NET-01..13;
+NET2a (Traffic Monitor, Protect, Log) is stage S116 and owns NET-14..21 (section 3a).
 NET2-NET5 receive S-numbers when each is planned. This file is the authority for the
 NET requirements, as docs/index-service/SPEC.md is for IDX.
 Research and evidence: [research/NETWORK-MONITOR-RESEARCH.md](research/NETWORK-MONITOR-RESEARCH.md).
@@ -121,6 +122,44 @@ service produced no dump (section 6).
 | NET-12 | MCP. The existing read-only Pathweft MCP server (MCP-01) gains `get_network_usage` (per-app totals over a range) and `get_network_connections` (bounded fine-tier rows with filters), read through NET-07; same validation, bounds and no-write rules as MCP-01. Documented in PERFORMANCE-MCP.md. |
 | NET-13 | Help and release. HelpWindow describes the Network view, what is measured, the no-blocking default and where data is kept, in the same release. Verification uses the real built and installed service, real traffic (browser, QUIC, Tailscale, WSL), service stop/crash, sleep and an update that leaves the module unchanged. |
 
+## 3a. Requirements (NET2a: Traffic Monitor, Protect and Log, stage S116)
+
+Owner, 2026-12-04, after 1.1.148: "I would prefer if you could audit Glasswire interface and take note of how it is designed. [...] The idea is not to use the perfomance toggle, but instead have a proper: * Traffic Monitor * GlassWire Protect (per app firefall toggles and metrics). * Log analytics (maybe this is obsolete for us). * Network scanner (we can plan this for the future if it is not supported now). For what I can tell most performance tabs in Pathweft use to timecharts, and even Glasswire does that, but your integration does not. So please Traffic Monitor and GlassWire Protect replicas using Pathweft theeming and design are a must. You can decide to leave them as part of the perfomance feature, but at least improve the management & analysis capabilities."
+
+The design reference is GlassWire's own interface, from the owner's screenshots of
+2026-12-04 (kept privately under .local; they show his apps, addresses and names, so
+they are described here only generically): a top tab bar (Traffic Monitor, Protect, Log
+Analysis, Network Scanner, Hardware Resources); a Traffic Monitor with a filter panel of
+apps, a graph / columns switch, a range choice, a large stacked download/upload area
+chart with event pins, a bottom summary (down and up totals with rates, total, WAN and
+LAN with proportion bars) and an overview strip with a draggable range; a columns mode
+of ranked Apps, Hosts, Traffic Type and Countries with proportion bars and "+N more";
+and a Protect table with a firewall switch, a mode, search and filter, and per app
+icon, name, In and Out Allowed/Blocked, version, hosts, down and up rates and a traffic
+bar. Pathweft's version uses Pathweft's palette, chart geometry (PerformanceHistoryChart
+SmoothRuns, the PerformanceTimeline overview) and controls, not GlassWire's look.
+
+This stage revises NET-01 and NET-07: the service now changes firewall state, but only
+through Protect's explicit per-app actions (NET-19), and the pipe gains the Protect
+operations, accepted only from the installed Pathweft. NET2's firewall outline (section 4)
+is superseded for this stage by Windows Firewall rules (NET-19), the mechanism GlassWire
+itself uses for its blocks; a WFP sublayer stays a later option.
+
+| ID | Requirement and acceptance |
+| --- | --- |
+| NET-14 | Network surface. A Network button in the main toolbar, beside Performance, opens the Network view directly (the owner: "not to use the perfomance toggle"); the performance panel's Network card opens the same view. The view has tabs Traffic Monitor, Protect and Log, in Pathweft's style, and remembers the last tab for the session. |
+| NET-15 | Traffic Monitor graph. A stacked smooth area chart of download and upload over the chosen range (5 minutes, 1 hour, 24 hours, 7 days, 30 days, 12 months), drawn with Pathweft's history chart geometry: download in the accent colour, upload in the second transfer colour, upload stacked above download. 5 minutes uses per-5-second buckets from the fine tier (NET-07 `series` with `step`); the other ranges use the service's tiers. Recorded gaps are drawn blank. Hover shows the bucket's time, download and upload. Event pins mark apps' first network activity in the range (count badge; tooltip lists the apps). An overview strip under the chart shows the whole range; dragging on it or on the chart narrows the shown window, and the totals, apps and columns follow the narrowed window. A pause button freezes the 5-minute view; otherwise it refreshes every 5 seconds, no more often. A y-scale choice (Auto or a fixed ceiling) as GlassWire's. |
+| NET-16 | Apps filter panel. A left panel (shown by Filter, hidden by its close button) lists "All apps" and every app with traffic in the range, with icon, name and down and up totals, a search box and a sort (total, down, up, name). Choosing an app filters the chart, summary and columns to it. |
+| NET-17 | Summary. Under the chart: download total and current rate, upload total and current rate, the range total, and Internet (WAN), LAN and Tailscale totals, each with a down/up proportion bar. Loopback and Tailscale tunnel overhead are excluded and the tooltip says so. |
+| NET-18 | Columns mode. A switch beside the range shows, instead of the graph, four ranked columns for the range and app filter: Apps, Hosts (name or address, scope), Traffic type (protocol and port named by a fixed table: HTTPS, HTTP, DNS, QUIC, SSH, IMAPS, SMTP, SMB, RDP, mDNS, NTP and others; unknown ports as "TCP 1234") and Scope (Internet, LAN, Tailscale, Local). Each item shows its total and a down/up proportion bar; each column shows the top 8 and a "+N more" that expands it. Hosts and traffic types come from the fine tier and say so when the range is older than it. Countries are not available (no GeoIP data source): tracked as a GitHub issue. |
+| NET-19 | Protect. A table of apps (all apps the service knows, filter All, Active in range, Blocked): icon, name, publisher and version, In and Out pills (Allowed or Blocked; a click toggles), top host and "+N" host count over the last 24 hours, current down and up rates, and a traffic bar of the range total. Search and filter as GlassWire's. A Protect switch turns all of Pathweft's block rules on or off without forgetting them; mode "Click to Block" (others tracked as an issue). A block is a Windows Firewall rule created by the service for the app's executable path, named "Pathweft Protect" with the app id and direction, verified by reading it back; unblock removes it. Refused with a stated reason: apps without a path (System, svchost groups, guests, tunnel overhead, name-only), Windows' and Pathweft's own components that keep the network working (svchost.exe, lsass.exe, services.exe, tailscaled.exe, tailscale-ipn.exe, pathweft-netd.exe, Pathweft.exe). The rules persist when the service stops; uninstall removes them; `pathweft-netd protect-reset` (administrator) removes every Pathweft Protect rule without the UI. Protect operations are accepted only from a pipe client whose executable is the installed Pathweft.exe beside the service. Pathweft sends them only from the Protect tab's own controls (a click on a pill or the switch); no MCP tool, command-line mode or automation entry sends them. The image check proves which executable connected, not who drove it: a process of the same user that starts or injects into Pathweft could still ask for blocks. That is accepted for this stage because the operations can only add or remove Pathweft's own block rules for known app paths (never allow rules, never the never-block list), and the Glasswire thread's review of 2026-12-04 recorded it. Firewall changes are tested only in a disposable Windows Sandbox guest, never on the owner's firewall. |
+| NET-20 | Log. A day-grouped list of apps' first network activity (from `apps` first_seen; newest first): time, app, publisher or "unsigned", path origin (build and scratch, or not), with the NET-11 mute and snooze. GlassWire's version-change events are not recorded (NET-03 keeps one identity across updates); the owner called this tab "maybe obsolete", so it stays this small. |
+| NET-21 | Help and release. HelpWindow and whatsnew describe the Network button, the three tabs, how blocking works (Windows Firewall rules, explicit only, removed on uninstall) and the reset command, in the same release. Verification: Rust unit tests for the new operations and the rule commands; the network scenario extended to the new view; a Sandbox guest run of block, read back, Protect off/on, unblock and reset with the installed build; the view compared with the reference screenshots. |
+
+Tracked as GitHub issues (owner: "we can plan this for the future"): Network Scanner (#25);
+countries and the map (needs a GeoIP source, #26); VirusTotal column (cloud lookups, opt-in
+like NET5, #27); Protect modes "Block all" and "Ask to connect" and firewall profiles (#28).
+
 ## 4. Later stages (outline; requirements written when each stage is planned)
 
 - **NET2 - Firewall control and network-change alerts.** Opt-in outbound blocking per
@@ -183,6 +222,17 @@ Transport: named pipe, one JSON request per line, one JSON response per line.
   every host in the range (not only the listed ones).
 - `live(seconds)` - per-app bytes and rates over the last 1-300 s of fine-tier rows (loopback
   is not in the fine tier).
+- `series(start, end, step, app?)` with `step` (5-3600 s) and a range of at most 6 hours
+  reads the fine tier into step-second buckets (tier `"fine"`); without `step` the tiers
+  apply as before (S116).
+- `ports(start, end, app?, limit?)` - traffic per protocol and remote port from the fine
+  tier, with its coverage (S116).
+- `app_hosts(start, end)` - per app: distinct remote hosts and the top host (name or
+  address) by bytes, from the fine tier (S116).
+- `protect_list` - Pathweft's block rules (app, path, direction, rule name, present in
+  the firewall by readback) and whether Protect is on. `protect_set(app, dir, block)`
+  and `protect_enable(on)` change them; both are refused unless the pipe client is the
+  installed Pathweft.exe (S116, NET-19).
 - Every request carries `v`; an unknown `op` or version returns `ok:false` with an error.
 
 ## 6. Tracked items

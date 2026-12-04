@@ -26,6 +26,10 @@ public partial class MainWindow
         var serving=fake.Serve(stop.Token);
         using var client=new NetworkClient(fake.Name);
         performance.UseNetworkClientForVerification(client);
+        var started=DateTimeOffset.UtcNow;string Utc(DateTimeOffset t)=>t.ToString("yyyy-MM-dd'T'HH:mm:ss'Z'");
+        fake.Apps.Add(new{id=24,key="signed:curl",kind="app",name="The curl executable",path=@"C:\Windows\System32\curl.exe",publisher="Microsoft Windows",version="8.9.1",signed=true,first_seen=Utc(started.AddMinutes(-20)),last_seen=Utc(started)});
+        fake.Apps.Add(new{id=30,key="signed:svchost",kind="app",name="Host Process for Windows Services",path=@"C:\Windows\System32\svchost.exe",publisher="Microsoft Windows",version="10.0",signed=true,first_seen=Utc(started.AddDays(-40)),last_seen=Utc(started)});
+        fake.Apps.Add(new{id=31,key=@"path:c:\tools\refused.exe",kind="app",name="refused.exe",path=@"C:\Tools\refused.exe",publisher=(string)null,version=(string)null,signed=false,first_seen=Utc(started.AddDays(-40)),last_seen=Utc(started)});
         PerformanceCommand.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));await Settle();
         await performance.NetworkPollNowForVerification();await Settle();
         check(performance.NetworkCardForVerification.StartsWith("1.5 KB/s"),"NET-10 card: live rate of all apps without tunnel overhead: "+performance.NetworkCardForVerification);
@@ -34,6 +38,9 @@ public partial class MainWindow
         check(performance.Analysis.Child is Grid&&performance.Analysis.Visibility==Visibility.Visible,"NET-10 the Network card opens its own view in the analysis area");
         var live=performance.NetworkAppsForVerification;
         check(live.Length==2&&live[0].Name=="The curl executable"&&live[0].DownText.EndsWith("/s"),"NET-10 live per-app rates: "+string.Join("; ",live.Select(r=>r.Name+" "+r.DownText+" "+r.UpText)));
+        check(performance.NetworkTabForVerification==0,"NET-14 the Network view opens on Traffic Monitor");
+        var fine=performance.NetworkChartForVerification.Points;
+        check(fake.Requests.Any(r=>r.Contains("\"op\":\"series\"")&&r.Contains("\"step\":5"))&&fine.Length is >= 60 and <= 61&&fine.Any(b=>b.In==700&&b.Out==70)&&fine.Any(b=>b.In==0),"NET-15 the 5-minute view uses 5-second buckets of the fine tier: "+fine.Length);
         performance.NetworkRangeForVerification(1);await Task.Delay(50);await performance.NetworkLoadForVerification;await Settle();
         var apps=performance.NetworkAppsForVerification;
         check(apps.Length==3&&apps[0].Name=="The curl executable"&&apps[0].In==20_037_999&&apps[0].Out==5_008_208,"NET-10 per-app totals for the range: "+string.Join("; ",apps.Select(r=>r.Name+" "+r.In+"/"+r.Out)));
@@ -44,12 +51,26 @@ public partial class MainWindow
         check(buckets.Length is >= 60 and <= 61,"NET-10 graph has one bucket per minute of the hour: "+buckets.Length);
         check(buckets.Count(b=>b.In==null)>=4&&buckets.Any(b=>b.In==1000)&&buckets.Any(b=>b.In==0),"NET-10 gaps stay blank while quiet minutes are zero: nulls "+buckets.Count(b=>b.In==null));
         check(performance.NetworkStatusForVerification.Contains("service stopped"),"NET-10 status names the recorded gap: "+performance.NetworkStatusForVerification);
+        var pins=performance.NetworkChartForVerification.Pins;
+        check(pins.Length==1&&pins[0].Name=="The curl executable","NET-15 first network activity in the range is pinned: "+pins.Length);
+        check(performance.NetworkSummaryForVerification.Children.Count==4,"NET-17 summary: download, upload, total and the scopes");
+        performance.NetworkFilterPanelForVerification(true);await Settle();
+        check(performance.NetworkFilterPanelShownForVerification,"NET-16 Filter shows the apps panel");
+        int zoomFrom=fake.Requests.Count;var z0=started.AddMinutes(-40);var z1=started.AddMinutes(-20);
+        performance.NetworkZoomForVerification(z0,z1);await performance.NetworkLoadForVerification;await Settle();
+        var zoomAsked=fake.Requests.Skip(zoomFrom).ToArray();
+        check(zoomAsked.Any(r=>r.Contains("\"op\":\"usage\"")&&r.Contains("\"start\":"+z0.ToUnixTimeSeconds())&&r.Contains("\"end\":"+z1.ToUnixTimeSeconds()))&&!zoomAsked.Any(r=>r.Contains("\"op\":\"series\"")),"NET-15 a narrowed window reloads totals and apps for it, keeping the graph");
+        performance.NetworkShowColumnsForVerification(true);await Task.Delay(50);await performance.NetworkLoadForVerification;await Settle();
+        var ports=performance.NetworkPortsForVerification;
+        check(ports.Length==3&&ports[0].Name=="HTTPS"&&ports.Any(p=>p.Name=="DNS")&&ports.Any(p=>p.Name=="TCP 51234")&&performance.NetworkColumnsForVerification.Children.Count==4,"NET-18 columns: apps, hosts, traffic types named from ports, scopes: "+string.Join(", ",ports.Select(p=>p.Name)));
+        performance.NetworkShowColumnsForVerification(false);performance.NetworkZoomForVerification(null,null);await Task.Delay(50);await performance.NetworkLoadForVerification;await Settle();
         int before=fake.Requests.Count;
         performance.NetworkAppForVerification(0);await Task.Delay(50);await performance.NetworkLoadForVerification;await Settle();
         var asked=fake.Requests.Skip(before).ToArray();
         check(asked.Any(r=>r.Contains("\"op\":\"hosts\"")&&r.Contains("\"app\":24"))&&asked.Any(r=>r.Contains("\"op\":\"series\"")&&r.Contains("\"app\":24")),"NET-10 selecting an app drills down to its hosts and history");
         var hosts=performance.NetworkHostsForVerification;
         check(hosts.Length==1&&hosts[0].Host=="speed.cloudflare.com"&&hosts[0].Scope=="internet"&&hosts[0].Ports=="443","NET-10 host rows: name, address, scope, ports");
+        await VerifyNetworkProtect116(fake,check,Settle);
         stop.Cancel();await serving;
         using(var absent=new NetworkClient("Pathweft.Network.Absent."+Guid.NewGuid().ToString("N")))
         {
@@ -61,6 +82,10 @@ public partial class MainWindow
             performance.Select(PerformancePanel.Cpu);await Settle();
             check(performance.Analysis.Child is ScrollViewer,"NET-10 other cards get the analysis view back");
             performance.Select(-1);await Settle();
+            NetworkCommand.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));await paneModeWork;await Settle();
+            check(NetworkMode&&performance.Analysis.Child is Grid&&(string)NetworkCommand.Tag=="on"&&performance.NetworkTabForVerification==2,"NET-14 the Network button opens the Network view directly, on the last tab used");
+            NetworkCommand.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));await paneModeWork;await Settle();
+            check(!NetworkMode&&!PerformanceMode&&NetworkCommand.Tag==null,"NET-14 the Network button leads back to the files");
             performance.UseNetworkClientForVerification(NetworkClient.Shared);
         }
         await VerifyNetworkDigest111(check);
@@ -68,12 +93,45 @@ public partial class MainWindow
         VerifyNetworkHelp113(check);
     }
 
+    // NET-19, NET-20: Protect's table and its pills against the fake service; the Log tab.
+    async Task VerifyNetworkProtect116(FakeNetworkService fake,Action<bool,string> check,Func<Task> settle)
+    {
+        performance.NetworkTabSelectForVerification(1);await Task.Delay(50);await performance.ProtectLoadForVerification;await settle();
+        var rows=performance.ProtectRowsForVerification;
+        var curl=rows.FirstOrDefault(r=>r.Id==24);var svchost=rows.FirstOrDefault(r=>r.Id==30);var refused=rows.FirstOrDefault(r=>r.Id==31);
+        check(curl!=null&&curl.Down==20_037_999&&curl.PublisherText=="Microsoft Windows · 8.9.1"&&curl.HostsText=="speed.cloudflare.com  +2 more"&&curl.InText=="Allowed"&&curl.OutText=="Allowed"&&curl.DownRateText.EndsWith("/s"),
+            "NET-19 Protect rows: traffic, publisher and version, top host, pills, rates: "+(curl==null?"missing":curl.PublisherText+" | "+curl.HostsText+" | "+curl.DownRateText));
+        check(svchost!=null&&!svchost.Changeable&&svchost.InTip.Contains("never blocked"),"NET-19 svchost.exe cannot be blocked and says why");
+        check(refused!=null&&performance.ProtectShownForVerification.All(r=>r.Down+r.Up>0||r.DownRate+r.UpRate>0||r.InBlocked||r.OutBlocked),"NET-19 Active filter by default");
+        int before=fake.Requests.Count;
+        await performance.ProtectToggleForVerification(svchost,"out");
+        check(!fake.Requests.Skip(before).Any(r=>r.Contains("protect_set")),"NET-19 a never-block app sends no request");
+        await performance.ProtectToggleForVerification(curl,"out");await settle();
+        check(fake.Requests.Skip(before).Any(r=>r.Contains("\"op\":\"protect_set\"")&&r.Contains("\"app\":24")&&r.Contains("\"dir\":\"out\"")&&r.Contains("\"block\":true"))
+            &&performance.ProtectRowsForVerification.First(r=>r.Id==24).OutBlocked&&performance.ProtectStatusForVerification.Contains("outgoing traffic blocked"),"NET-19 clicking Out blocks it and the table reads the rule back: "+performance.ProtectStatusForVerification);
+        performance.ProtectFilterForVerification(2);await settle();
+        check(performance.ProtectShownForVerification.Length==1&&performance.ProtectShownForVerification[0].Id==24,"NET-19 Blocked filter");
+        performance.ProtectFilterForVerification(0);
+        await performance.ProtectToggleForVerification(performance.ProtectRowsForVerification.First(r=>r.Id==24),"out");await settle();
+        check(fake.Requests.Any(r=>r.Contains("\"op\":\"protect_set\"")&&r.Contains("\"block\":false"))&&!performance.ProtectRowsForVerification.First(r=>r.Id==24).OutBlocked,"NET-19 clicking Blocked allows it again");
+        await performance.ProtectToggleForVerification(refused,"in");await settle();
+        check(performance.ProtectStatusForVerification.Contains("netsh could not add"),"NET-19 a refused change states the service's reason: "+performance.ProtectStatusForVerification);
+        await performance.ProtectSwitchForVerification();await settle();
+        check(fake.Requests.Any(r=>r.Contains("\"op\":\"protect_enable\"")&&r.Contains("\"on\":false"))&&!performance.ProtectOnForVerification&&performance.ProtectStatusForVerification.Contains("Protect is off"),"NET-19 the Protect switch turns the rules off: "+performance.ProtectStatusForVerification);
+        await performance.ProtectSwitchForVerification();await settle();
+        check(performance.ProtectOnForVerification,"NET-19 and on again");
+        performance.NetworkTabSelectForVerification(2);await performance.NetworkDigestCheckNowForVerification();await settle();
+        string log=performance.NetworkLogTextForVerification;
+        check((log.Contains("Today")||log.Contains("Yesterday"))&&log.Contains("The curl executable, Microsoft Windows"),"NET-20 Log: first network activity by day: "+log.Replace("\n"," | ")[..Math.Min(300,log.Length)]);
+    }
+
     // NET-13: Help describes the Network view, what is measured, the no-blocking default and where data is kept.
     static void VerifyNetworkHelp113(Action<bool,string> check)
     {
-        string view=HelpWindow.TextForVerification("Network")??"",none=HelpWindow.TextForVerification("Nothing is blocked")??"",apps=HelpWindow.TextForVerification("New apps")??"";
+        string view=HelpWindow.TextForVerification("Network")??"",none=HelpWindow.TextForVerification("Protect")??"",apps=HelpWindow.TextForVerification("Log")??"";
         check(view.Contains("Network view")&&view.Contains("Internet, LAN, Tailscale and Local")&&view.Contains("no driver")&&view.Contains(@"C:\ProgramData\Pathweft\services\network")&&view.Contains("14 days"),"NET-13 Help: the Network view, what is measured and where data is kept");
-        check(none.Contains("never blocks")&&apps.Contains("Mute")&&apps.Contains("Snooze 7 days"),"NET-13 Help: nothing is blocked; new apps, mute and snooze");
+        check(none.Contains("never blocks anything on its own")&&none.Contains("Windows Firewall rule")&&none.Contains("protect-reset")&&none.Contains("uninstalled")&&apps.Contains("Mute")&&apps.Contains("Snooze 7 days"),"NET-13, NET-21 Help: Protect (explicit blocks, Windows Firewall rules, reset, uninstall); Log with mute and snooze");
+        check(view.Contains("Network button")&&view.Contains("Traffic Monitor")&&view.Contains("Columns")&&view.Contains("overview"),"NET-21 Help: the Network button and the Traffic Monitor");
         check((HelpWindow.TextForVerification("Agents (MCP)")??"").Contains("network usage"),"NET-13 Help: the MCP reads network usage");
     }
 
@@ -240,6 +298,8 @@ internal sealed class FakeNetworkService(string name)
             });
         }
     }
+    internal readonly List<(long App,string Dir,string Path)> Rules=new();
+    internal bool ProtectOn=true;
     static string Minute(DateTimeOffset t)=>new DateTimeOffset(t.UtcTicks-t.UtcTicks%TimeSpan.TicksPerMinute,TimeSpan.Zero).ToString("yyyy-MM-dd'T'HH:mm:ss'Z'");
     string Answer(JsonObject request)
     {
@@ -255,6 +315,9 @@ internal sealed class FakeNetworkService(string name)
                 new{app=9,name="Tailscale tunnel overhead",kind="tunnel",@in=69_088,@out=21_520,by_iface=new{physical=new{@in=69_088,@out=21_520}}},
                 new{app=7,name="Windows PowerShell 5.1",kind="app",@in=0,@out=0,by_iface=new{loopback=new{@in=6_000_000,@out=6_000_000}}}},
                 totals=new{loopback=new{@in=6_000_000,@out=6_000_000}},gaps=Array.Empty<object>()},
+            "series" when request["step"]!=null=>new{v=1,ok=true,tier="fine",step=5,app,coverage_from=Minute(now.AddHours(-2)),covered=true,
+                points=Enumerable.Range(1,24).Select(i=>new object[]{new DateTimeOffset(now.UtcTicks-now.UtcTicks%(5*TimeSpan.TicksPerSecond),TimeSpan.Zero).AddSeconds(-5*i).ToString("yyyy-MM-dd'T'HH:mm:ss'Z'"),700L,70L}).ToArray(),
+                gaps=Array.Empty<object>()},
             "series"=>new{v=1,ok=true,tier="minute",app,coverage_from=Minute(now.AddHours(-2)),
                 points=Enumerable.Range(0,10).Select(i=>new object[]{Minute(now.AddMinutes(-30+i)),1000L,100L}).ToArray(),
                 gaps=new[]{new[]{Minute(now.AddMinutes(-15)),Minute(now.AddMinutes(-10)),"service_stopped"}}},
@@ -265,9 +328,27 @@ internal sealed class FakeNetworkService(string name)
             "apps"=>new{v=1,ok=true,apps=Apps.ToArray(),truncated=false},
             "rows_range"=>new{v=1,ok=true,rows=Enumerable.Range(1,2).Select(i=>new{id=i,t=Minute(now.AddMinutes(-5)),app=24,ip="2001:db8::da",port=443,proto="tcp",iface="physical",@in=1000*i,@out=100*i,dns="speed.cloudflare.com",dns_match="same-pid-answer"}).ToArray(),
                 truncated=true,next_after=2,retention_from=Minute(now.AddHours(-2)),complete_coverage=true,gaps=Array.Empty<object>()},
+            "ports"=>new{v=1,ok=true,app,coverage_from=Minute(now.AddHours(-2)),covered=true,ports=new object[]{
+                new{proto="tcp",port=443,@in=20_000_000,@out=5_000_000},new{proto="udp",port=53,@in=1200,@out=800},new{proto="tcp",port=51234,@in=900,@out=100}}},
+            "app_hosts"=>new{v=1,ok=true,coverage_from=Minute(now.AddHours(-2)),covered=true,apps=new object[]{new{app=24,hosts=3,top="speed.cloudflare.com",top_in=20_037_999,top_out=5_008_208}}},
+            "protect_list"=>ListRules(),
+            "protect_enable"=>Enable((bool)request["on"]),
+            "protect_set"=>Set(app??0,(string)request["dir"],(bool)request["block"]),
             _=>new{v=1,ok=false,error="unknown op "+op}
         };
         return JsonSerializer.Serialize(answer);
+    }
+    object ListRules(){lock(Rules)return new{v=1,ok=true,on=ProtectOn,rules=Rules.Select(r=>new{app=r.App,dir=r.Dir,path=r.Path,rule=$"Pathweft Protect {r.App} {r.Dir}",present=true}).ToArray()};}
+    object Enable(bool on){lock(Rules){ProtectOn=on;return new{v=1,ok=true,on,rules=Rules.Count,failures=Array.Empty<object>()};}}
+    object Set(long app,string dir,bool block)
+    {
+        lock(Rules)
+        {
+            if(app==31)return new{v=1,ok=false,error=$"netsh could not add the firewall rule Pathweft Protect {app} {dir} (exit 1)"};
+            Rules.RemoveAll(r=>r.App==app&&r.Dir==dir);
+            if(block)Rules.Add((app,dir,app==24?@"C:\Windows\System32\curl.exe":@"C:\x.exe"));
+            return new{v=1,ok=true,app,dir,rule=$"Pathweft Protect {app} {dir}",blocked=block};
+        }
     }
 }
 #endif

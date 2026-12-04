@@ -119,7 +119,7 @@ internal sealed partial class PerformancePanel : StackPanel,IAsyncDisposable
         cards.Visibility=Visibility.Visible;
         SetDetailKind();
         for(int i=0;i<6;i++)buttons[i].Tag=i==index?"on":null;
-        if(index==Network)ShowNetwork();else{networkCancel?.Cancel();if(details.Child!=analysisScroll)details.Child=analysisScroll;}
+        if(index==Network)ShowNetwork();else{networkCancel?.Cancel();protectCancel?.Cancel();if(details.Child!=analysisScroll)details.Child=analysisScroll;}
         ConfigureTable();Refresh();_ = UpdateScope();
         AnalysisChanged?.Invoke();
         if(index>=0&&index!=Network&&Historical)_ = LoadHistory();

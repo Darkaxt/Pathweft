@@ -1,6 +1,6 @@
 # Pathweft specification
 
-Version 1.106 - 2026-12-04. Owner: Darkaxt.
+Version 1.107 - 2026-12-04. Owner: Darkaxt.
 
 ### Read-only MCP expansion (S48)
 
@@ -2768,6 +2768,10 @@ in its own LocalSystem service module updated like the index service (CORE-42);
 outbound traffic is never blocked by default; DNS is observed, never redirected;
 connection-level rows for TailD's Control D correlation. NET-02 (a recorded live ETW
 measurement) precedes accounting code. This revises MONITOR-04's no-service clause.
+Specification 1.107 (owner request 2026-12-04, after 1.1.148): NET-14..21 (stage S116,
+NETWORK-MONITOR.md section 3a) add a Network toolbar button and a Traffic Monitor,
+Protect and Log modelled on GlassWire's own screens; Protect blocks apps only by the
+owner's explicit action, through Windows Firewall rules the service creates.
 
 ### Lifecycle, shell integration and final delivery
 

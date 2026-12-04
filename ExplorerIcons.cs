@@ -39,6 +39,7 @@ internal static class ExplorerIcons
         var accent=Appearance.Accent;
         if(cachedAccent!=accent){cache.Clear();cachedAccent=accent;}
         Application.Current.Resources["CommandIcon.Performance"]=Performance();
+        Application.Current.Resources["CommandIcon.Network"]=Network();
         Application.Current.Resources["CommandIcon.Administrator"]=Administrator();
         string variant=SystemParameters.HighContrast
             ? (SystemColors.WindowColor.R+SystemColors.WindowColor.G+SystemColors.WindowColor.B<384?"contrast-black":"contrast-white")
@@ -190,6 +191,15 @@ internal static class ExplorerIcons
         var pen=new Pen(CommandInk,1.15){LineJoin=PenLineJoin.Round,StartLineCap=PenLineCap.Round,EndLineCap=PenLineCap.Round};
         group.Children.Add(new GeometryDrawing(null,pen,new RectangleGeometry(new Rect(1.5,1.5,13,13),2.5,2.5)));
         group.Children.Add(new GeometryDrawing(null,new Pen(CommandAccent,1.15){LineJoin=PenLineJoin.Round,StartLineCap=PenLineCap.Round,EndLineCap=PenLineCap.Round},Geometry.Parse("M2,9 L5,9 6.5,5 9,12 10.5,7 14,7")));
+        group.Freeze();var image=new DrawingImage(group);image.Freeze();return image;
+    }
+    // NET-14: download (accent) and upload arrows for the Network button.
+    internal static DrawingImage Network()
+    {
+        var group=new DrawingGroup();group.Children.Add(new GeometryDrawing(Brushes.Transparent,null,new RectangleGeometry(new Rect(0,0,16,16))));
+        Pen Line(Brush brush)=>new(brush,1.15){LineJoin=PenLineJoin.Round,StartLineCap=PenLineCap.Round,EndLineCap=PenLineCap.Round};
+        group.Children.Add(new GeometryDrawing(null,Line(CommandAccent),Geometry.Parse("M5,2 L5,13.5 M2,10.5 L5,13.5 8,10.5")));
+        group.Children.Add(new GeometryDrawing(null,Line(CommandInk),Geometry.Parse("M11,14 L11,2.5 M8,5.5 L11,2.5 14,5.5")));
         group.Freeze();var image=new DrawingImage(group);image.Freeze();return image;
     }
     internal static DrawingImage Crossed(DrawingImage source)

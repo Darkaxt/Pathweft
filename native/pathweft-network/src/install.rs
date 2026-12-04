@@ -11,7 +11,7 @@ use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
 const DISPLAY: &str = "Pathweft Network Monitor";
-const DESCRIPTION: &str = "Per-app network usage for Pathweft: counts traffic per process and connection from Windows' own event tracing (no driver) and answers local queries on \\\\.\\pipe\\Pathweft.Network.v1. Changes no firewall or network settings.";
+const DESCRIPTION: &str = "Per-app network usage for Pathweft: counts traffic per process and connection from Windows' own event tracing (no driver) and answers local queries on \\\\.\\pipe\\Pathweft.Network.v1. Changes firewall settings only for apps blocked in Pathweft Protect.";
 /// ProgramData folder: SYSTEM and Administrators only (the store lists every
 /// user's connections; users read it through the pipe).
 const DATA_SDDL: &str = "D:P(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)";
@@ -269,6 +269,8 @@ pub fn uninstall(purge: bool) -> Result<(), String> {
         }
         None => println!("service {SERVICE_NAME} is not installed"),
     }
+    // Pathweft Protect's firewall rules go with the service (NET-19); best effort.
+    println!("protect reset: {}", crate::protect::reset_installed());
     let dir = config::data_dir();
     if purge && dir.exists() {
         remove_dir_retrying(&dir)?;

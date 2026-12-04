@@ -165,6 +165,7 @@ extern "system" {
     pub fn ConnectNamedPipe(h: HANDLE, ov: *mut c_void) -> BOOL;
     pub fn DisconnectNamedPipe(h: HANDLE) -> BOOL;
     pub fn WaitNamedPipeW(name: *const u16, timeout: u32) -> BOOL;
+    pub fn GetNamedPipeClientProcessId(pipe: HANDLE, pid: *mut u32) -> BOOL;
     pub fn LocalFree(mem: *mut c_void) -> *mut c_void;
     pub fn CreateDirectoryW(path: *const u16, sa: *const SECURITY_ATTRIBUTES) -> BOOL;
     pub fn WaitForSingleObject(h: HANDLE, ms: u32) -> u32;

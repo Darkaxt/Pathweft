@@ -8,6 +8,7 @@
 //! pathweft-netd stop                             stop and wait for exit (elevated)
 //! pathweft-netd uninstall [--purge]              stop and remove (elevated)
 //! pathweft-netd query [--pipe NAME] JSON         send one request, print the answer
+//! pathweft-netd protect-reset                    remove every Pathweft Protect firewall rule (elevated)
 //! pathweft-netd probe [--seconds S] [--spawn N]  ETW diagnosis (elevated): the service session
 //!                                                and a network-only one, N known processes
 //! ```
@@ -42,6 +43,8 @@ mod net;
 mod pipe;
 #[cfg(windows)]
 mod procs;
+#[cfg(windows)]
+mod protect;
 #[cfg(windows)]
 mod service;
 #[cfg(windows)]
@@ -174,6 +177,11 @@ fn main() {
         "uninstall" => install::uninstall(rest.iter().any(|a| a == "--purge")).map(|_| 0),
         "stop" => install::stop_service().map(|_| 0),
         "probe" => probe(rest).map(|_| 0),
+        "protect-reset" => {
+            let summary = protect::reset_installed();
+            println!("{summary}");
+            Ok(if summary["failed"].as_array().is_some_and(|f| f.is_empty()) && summary["table_error"].is_null() { 0 } else { 2 })
+        }
         "query" => {
             let pipe = value(rest, "--pipe").map(pipe_name).unwrap_or_else(|| pipe::PIPE_NAME.into());
             match rest.iter().rev().find(|a| a.trim_start().starts_with('{')) {
@@ -185,7 +193,7 @@ fn main() {
             }
         }
         _ => {
-            eprintln!("usage: pathweft-netd service | console --data-dir PATH [--pipe NAME] [--exit-after S] | install [--allow SID] | stop | uninstall [--purge] | query [--pipe NAME] JSON");
+            eprintln!("usage: pathweft-netd service | console --data-dir PATH [--pipe NAME] [--exit-after S] | install [--allow SID] | stop | uninstall [--purge] | query [--pipe NAME] JSON | protect-reset");
             Ok(1)
         }
     };

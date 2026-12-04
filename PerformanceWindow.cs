@@ -62,6 +62,27 @@ public partial class MainWindow
         finally{changingPaneMode=false;}
         await draining;
     }
+    // NET-14: the Network button opens the Network view directly and leads back to the files.
+    async void Network_Click(object sender,RoutedEventArgs e)
+    {
+        if(changingPaneMode)return;paneModeWork=ToggleNetwork();await paneModeWork;
+    }
+    bool NetworkMode=>PerformanceMode&&performance?.Selected==PerformancePanel.Network;
+    async Task ToggleNetwork()
+    {
+        if(changingPaneMode)return;changingPaneMode=true;
+        Task draining=Task.CompletedTask;
+        try
+        {
+        if(maintenanceVisible)draining=CloseMaintenance();
+        if(active==null)return;
+        if(NetworkMode){performance.Select(-1);performanceModes[active]=false;}
+        else{performanceModes[active]=true;RefreshPerformance();performance.Select(PerformancePanel.Network);}
+        RefreshPerformance();ArrangeStats();
+        }
+        finally{changingPaneMode=false;}
+        await draining;
+    }
     bool PerformanceMode=>!maintenanceVisible&&active!=null&&performanceModes.GetValueOrDefault(active);
     void RefreshPerformance()
     {
@@ -91,12 +112,20 @@ public partial class MainWindow
         bool files=!AnalysisVisible;
         var owner=files?null:maintenanceVisible?MaintenanceCommand:PerformanceCommand;
         foreach(var button in CommandButtons.Children.OfType<Button>())
-            if(button!=TransfersButton&&button!=AdministratorCommand&&button!=AnalyzeSpaceCommand&&button!=IndexContentsCommand)button.IsEnabled=files||button==owner;
+            if(button!=TransfersButton&&button!=AdministratorCommand&&button!=AnalyzeSpaceCommand&&button!=IndexContentsCommand)button.IsEnabled=files||button==owner||button==NetworkCommand&&!maintenanceVisible;
+        RefreshNetworkCommand();
         UpdateSpaceCommandState();
         MaintenanceCommand.Tag=maintenanceVisible?"on":null;
         UpdateAdministrator();
         AutomationProperties.SetItemStatus(MaintenanceCommand,maintenanceVisible?"On":"Off");
         MaintenanceCommand.ToolTip=maintenanceVisible?"Show folder statistics":"Show maintenance";
+    }
+    void RefreshNetworkCommand()
+    {
+        NetworkCommand.Tag=NetworkMode?"on":null;
+        AutomationProperties.SetItemStatus(NetworkCommand,NetworkMode?"On":"Off");
+        string network=NetworkMode?"Show files":"Show network";
+        NetworkCommand.ToolTip=network;AutomationProperties.SetName(NetworkCommand,network);
     }
     async void Maintenance_Click(object sender,RoutedEventArgs e)
     {

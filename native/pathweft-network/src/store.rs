@@ -144,6 +144,8 @@ CREATE TABLE IF NOT EXISTS adapters(t INTEGER NOT NULL, luid INTEGER NOT NULL, a
   class INTEGER NOT NULL, rx INTEGER NOT NULL, tx INTEGER NOT NULL, PRIMARY KEY(t, luid)) WITHOUT ROWID;
 CREATE TABLE IF NOT EXISTS adapters_day(t INTEGER NOT NULL, luid INTEGER NOT NULL, alias TEXT NOT NULL,
   class INTEGER NOT NULL, rx INTEGER NOT NULL, tx INTEGER NOT NULL, PRIMARY KEY(t, luid)) WITHOUT ROWID;
+CREATE TABLE IF NOT EXISTS protect(app INTEGER NOT NULL, dir TEXT NOT NULL CHECK(dir IN ('in','out')), path TEXT NOT NULL,
+  rule TEXT NOT NULL, created INTEGER NOT NULL, PRIMARY KEY(app, dir));
 ";
 
 fn err(e: rusqlite::Error) -> String {
@@ -160,6 +162,14 @@ pub struct Store {
 /// Opens the database read-only (pipe requests).
 pub fn open_read(path: &Path) -> Result<Connection, String> {
     let c = Connection::open_with_flags(path, OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX).map_err(err)?;
+    c.busy_timeout(std::time::Duration::from_secs(5)).map_err(err)?;
+    Ok(c)
+}
+
+/// Opens the existing database read-write for Protect changes (pipe
+/// requests from Pathweft, `protect-reset`); never creates it.
+pub fn open_write(path: &Path) -> Result<Connection, String> {
+    let c = Connection::open_with_flags(path, OpenFlags::SQLITE_OPEN_READ_WRITE | OpenFlags::SQLITE_OPEN_NO_MUTEX).map_err(err)?;
     c.busy_timeout(std::time::Duration::from_secs(5)).map_err(err)?;
     Ok(c)
 }

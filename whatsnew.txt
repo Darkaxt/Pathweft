@@ -1,6 +1,13 @@
 # Every release's notes, newest first, shown by What's new (WhatsNewWindow.cs).
 # "## version | date | title", then the notes: "- " a point, a line in ** ** a heading, anything else a paragraph.
 
+## 1.1.149 | 2026-12-04 | Traffic Monitor and Protect
+- **Network button**: a Network button beside Performance in the toolbar opens the Network view directly; click it again for your files.
+- **Traffic Monitor**: a stacked download and upload graph over 5 minutes (5-second steps, live, with Pause), an hour, 24 hours, 7 days, 30 days or 12 months. Hover for any moment, see pins where apps first used the network, and drag on the graph or on the overview strip below it to zoom; totals, apps and columns follow the zoomed window.
+- **Filter, summary and columns**: Filter opens an apps panel with search and sorting; the summary shows download and upload totals with current rates and the Internet, LAN and Tailscale split; Columns ranks apps, hosts, traffic types (HTTPS, DNS, QUIC and more) and scopes.
+- **Protect**: every app with its In and Out state. Click Allowed to block an app's incoming or outgoing traffic and Blocked to allow it again. Blocks are Windows Firewall rules created by the Pathweft network service and checked after creation; Protect: on/off disables them all without forgetting them. Pathweft never blocks anything on its own, Windows components Tailscale and Pathweft itself cannot be blocked, and uninstalling Pathweft removes the rules.
+- **Log**: programs that used the network for the first time, by day, with Mute and Snooze 7 days.
+
 ## 1.1.148 | 2026-12-04 | Network monitor
 - **Network monitor**: Pathweft now records every app's network traffic with its own service, measured from Windows' own network events: no driver, no packet capture, and nothing is ever blocked. History is kept for up to 12 months, with periods that were not recorded shown as gaps.
 - **Network view**: the Network card in the performance panel shows the current download and upload; its view shows each app's traffic live or over an hour, a day, a week, a month or a year, split between Internet, LAN, Tailscale and Local, and the hosts an app talked to.
