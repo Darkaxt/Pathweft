@@ -1,0 +1,5 @@
+# DELIVERY-06 (issue #19), as for the index service: link the C runtime into the network monitor service, so a PC
+# without the Visual C++ 2015-2022 runtime installed can start it; setup puts no vcruntime140.dll in services\network.
+# Cargo reads this file when it runs from this folder: build the service from native/pathweft-network.
+[target.x86_64-pc-windows-msvc]
+rustflags = ["-C", "target-feature=+crt-static"]

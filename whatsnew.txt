@@ -1,6 +1,12 @@
 # Every release's notes, newest first, shown by What's new (WhatsNewWindow.cs).
 # "## version | date | title", then the notes: "- " a point, a line in ** ** a heading, anything else a paragraph.
 
+## 1.1.148 | 2026-12-04 | Network monitor
+- **Network monitor**: Pathweft now records every app's network traffic with its own service, measured from Windows' own network events: no driver, no packet capture, and nothing is ever blocked. History is kept for up to 12 months, with periods that were not recorded shown as gaps.
+- **Network view**: the Network card in the performance panel shows the current download and upload; its view shows each app's traffic live or over an hour, a day, a week, a month or a year, split between Internet, LAN, Tailscale and Local, and the hosts an app talked to.
+- **New apps**: programs that used the network for the first time are listed, grouped so builds and signed programs stay quiet; only an unsigned program, or one whose publisher or signature changed, is announced.
+- **MCP**: assistants can read network usage and connections through Pathweft's read-only MCP tools.
+
 ## 1.1.147 | 2026-12-04 | New-program dots and counters, Default dark glass as StartAllBack's
 - **New programs in All Programs**: a new program has a small dot in your accent colour after its name, and All Programs and its folders show how many new programs they hold in a small counter. No row is filled any more: All Programs was drawn grey when nothing was new.
 - **Default dark glass**: the dark Start menu's panel is a touch lighter and its bottom band clearer, matching StartAllBack's over dark and light wallpapers.
