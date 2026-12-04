@@ -23,6 +23,8 @@ public partial class MainWindow
         Grid.SetRow(performance,1);((Grid)StatsRow.Parent).Children.Add(performance);
         Grid.SetRow(performance.Analysis,0);((Grid)StatsRow.Parent).Children.Add(performance.Analysis);
         performance.NetworkNotice+=ShowNetworkNotice;
+        void Inset()=>performance.CaptionInset=CaptionButtons.ActualWidth+8;
+        CaptionButtons.SizeChanged+=(_,_)=>Inset();Inset();
         // NET-26: Back to files in the Network view leaves the Network mode for the files.
         performance.AnalysisChanged+=()=>{if(performance.Selected<0&&NetworkMode){networkModes[active]=false;ArrangeStats();}ShowAnalysis();if(performance.Selected<0&&!maintenanceVisible)active?.FocusList();};
         IsVisibleChanged+=(_,_)=>RefreshPerformance();

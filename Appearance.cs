@@ -215,6 +215,9 @@ internal static class Appearance
         SetBrush("AgeBackground",SystemParameters.HighContrast?SystemColors.WindowColor:Light?Color.FromRgb(232,232,232):Color.FromRgb(55,55,55));
         SetBrush("AgeForeground",SystemParameters.HighContrast?SystemColors.WindowTextColor:Light?Color.FromRgb(64,64,64):Color.FromRgb(232,232,232));
         SetBrush("PreviewWarning",SystemParameters.HighContrast?SystemColors.WindowTextColor:Light?Color.FromRgb(155,69,0):Color.FromRgb(255,180,84));
+        // The upload / second transfer colour and warning text (network chart, gauge and bars, drive health); found
+        // undefined by the product thread in 1.1.151, where the references fell back to grey, pink or nothing.
+        SetBrush("TransferWarn",SystemParameters.HighContrast?SystemColors.WindowTextColor:Light?Color.FromRgb(155,69,0):Color.FromRgb(255,180,84));
         SetBrush("TransferError",SystemParameters.HighContrast?SystemColors.WindowTextColor:Light?Color.FromRgb(180,35,24):Color.FromRgb(248,113,113));
         // Maintenance risk markers (MAINT-26) reuse the warning and error hues; the marker symbol carries the level in high contrast.
         SetBrush("RiskCaution",SystemParameters.HighContrast?SystemColors.WindowTextColor:Light?Color.FromRgb(155,69,0):Color.FromRgb(255,180,84));

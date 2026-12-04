@@ -46,6 +46,9 @@ internal sealed partial class PerformancePanel
     readonly StackPanel networkScopeRows=new();
     readonly TextBlock scopeCaption=new(){FontSize=11,TextTrimming=TextTrimming.CharacterEllipsis};
     Button gaugeCard,scopeCard;
+    readonly Grid networkHeading=new(){Margin=new(0,0,0,8)};
+    // NET-27: the window's caption buttons overlay the card's top-right corner; the one-row header keeps clear of them.
+    internal double CaptionInset{set=>networkHeading.Margin=new Thickness(0,0,Math.Max(0,value),8);}
     bool networkOnly;
     readonly Border networkAppsPanel=new(){Width=300,Margin=new(0,8,12,0),Padding=new(10),CornerRadius=new(8),BorderThickness=new(1),Visibility=Visibility.Collapsed};
     readonly TextBox networkAppSearch=new(){Margin=new(0,6,0,6)};
@@ -132,7 +135,7 @@ internal sealed partial class PerformancePanel
         foreach(var height in new[]{GridLength.Auto,new GridLength(1,GridUnitType.Star),GridLength.Auto})networkView.RowDefinitions.Add(new(){Height=height});
         // NET-27: one header row: the title at the left, the tabs as a pill in the centre and
         // Back to files at the right; no caption line and no separate tab row.
-        var heading=new Grid{Margin=new(0,0,0,8)};
+        var heading=networkHeading;
         foreach(var width in new[]{new GridLength(1,GridUnitType.Star),GridLength.Auto,new GridLength(1,GridUnitType.Star)})heading.ColumnDefinitions.Add(new(){Width=width});
         networkTitle.FontSize=16;networkTitle.VerticalAlignment=VerticalAlignment.Center;networkTitle.TextTrimming=TextTrimming.CharacterEllipsis;heading.Children.Add(networkTitle);
         var back=Action("Back to files",()=>Select(-1));back.HorizontalAlignment=HorizontalAlignment.Right;back.VerticalAlignment=VerticalAlignment.Center;Grid.SetColumn(back,2);heading.Children.Add(back);

@@ -54,6 +54,13 @@ public partial class MainWindow
         check(widgets.Length==3&&System.Windows.Automation.AutomationProperties.GetName(widgets[0])=="Network traffic graph"&&widgets.All(w=>ReferenceEquals(w.Style,TryFindResource("PerformanceCard"))),"NET-26 three network widgets in the performance cards' style, the Network card first");
         var header=performance.NetworkHeaderForVerification;
         check(header is Grid{ColumnDefinitions.Count:3} row&&row.Children.OfType<Border>().Count()==1&&header.ActualHeight<=40&&performance.Analysis.Padding.Top<=12,"NET-27 one compact header row: title, tabs pill, Back to files: "+header.ActualHeight);
+        {
+            var backFiles=((Grid)header).Children.OfType<FrameworkElement>().First(e=>Grid.GetColumn(e)==2);
+            Rect backRect=backFiles.TransformToAncestor(this).TransformBounds(new Rect(backFiles.RenderSize)),captionRect=CaptionButtons.TransformToAncestor(this).TransformBounds(new Rect(CaptionButtons.RenderSize));
+            check(!backRect.IntersectsWith(captionRect),$"NET-27 Back to files clears the window's caption buttons: {backRect} vs {captionRect}");
+            var upBrush=TryFindResource("TransferWarn") as SolidColorBrush;
+            check(upBrush!=null&&upBrush.Color!=((SolidColorBrush)FindResource("Accent")).Color,"NET-28 the upload colour TransferWarn is defined and differs from the download accent");
+        }
         await performance.NetworkPollNowForVerification();await Settle();
         check(performance.NetworkCardForVerification.StartsWith("1.5 KB/s"),"NET-10 card: live rate of all apps without tunnel overhead: "+performance.NetworkCardForVerification);
         check(performance.NetworkCardForVerification.Contains("↓")&&performance.NetworkCardForVerification.Contains("↑"),"NET-10 card shows download and upload");
