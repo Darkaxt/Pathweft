@@ -1,6 +1,6 @@
 # Pathweft specification
 
-Version 1.109 - 2026-12-04. Owner: Darkaxt.
+Version 1.110 - 2026-12-05. Owner: Darkaxt.
 
 ### Read-only MCP expansion (S48)
 
@@ -2782,6 +2782,10 @@ Specification 1.109 (owner request 2026-12-04 on 1.1.150): NET-26..29 (stage S11
 NETWORK-MONITOR.md section 3c) make the Network view a mode of its own, decoupled from
 Performance, with three widgets (the Network card, a usage gauge and scope bars after
 GlassWire's), a one-row header and GlassWire-style segmented pills; NET-14 revised.
+Specification 1.110 (owner on 1.1.151, 2026-12-05): NET-30 (stage S119, NETWORK-MONITOR.md
+section 3d): the Network button follows the toolbar rule and swaps the bottom strip to the
+network widgets; a widget opens the Network view; NET-31: the widgets have the performance
+cards' height and value size, and the scope bars start right of their figures; NET-14 and NET-26 revised.
 
 ### Lifecycle, shell integration and final delivery
 

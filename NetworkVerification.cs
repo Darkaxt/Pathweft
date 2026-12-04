@@ -49,8 +49,11 @@ public partial class MainWindow
         lock(fake.Rules)fake.Rules.Add((33,"out",@"C:\Missing\old.exe"));
         fake.Apps.Add(new{id=31,key=@"path:c:\tools\refused.exe",kind="app",name="refused.exe",path=@"C:\Tools\refused.exe",publisher=(string)null,version=(string)null,signed=false,first_seen=Utc(started.AddDays(-40)),last_seen=Utc(started)});
         NetworkCommand.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));await paneModeWork;await Settle();
-        check(NetworkMode&&!PerformanceMode&&performance.NetworkOnly&&performance.NetworkCardsForVerification.IsVisible&&!performance.PerformanceCardsShownForVerification,"NET-26 the Network button opens the Network view as its own mode, without the performance cards");
+        check(NetworkMode&&!PerformanceMode&&performance.NetworkOnly&&performance.NetworkCardsForVerification.IsVisible&&!performance.PerformanceCardsShownForVerification,"NET-26 the Network button shows the network widgets as its own mode, without the performance cards");
+        check(performance.Selected<0&&!performance.Analysis.IsVisible&&PaneArea.IsVisible&&performance.IsVisible,"NET-30 the Network button only swaps the bottom strip; the files stay in the main pane");
         var widgets=performance.NetworkCardsForVerification.Children.OfType<Button>().ToArray();
+        widgets[0].RaiseEvent(new RoutedEventArgs(Button.ClickEvent));await Settle();
+        check(performance.Selected==PerformancePanel.Network&&performance.Analysis.IsVisible&&performance.Analysis.Child is Grid&&!PaneArea.IsVisible,"NET-30 the Network card opens the Network view in the main pane");
         check(widgets.Length==3&&System.Windows.Automation.AutomationProperties.GetName(widgets[0])=="Network traffic graph"&&widgets.All(w=>ReferenceEquals(w.Style,TryFindResource("PerformanceCard"))),"NET-26 three network widgets in the performance cards' style, the Network card first");
         var header=performance.NetworkHeaderForVerification;
         check(header is Grid{ColumnDefinitions.Count:3} row&&row.Children.OfType<Border>().Count()==1&&header.ActualHeight<=40&&performance.Analysis.Padding.Top<=12,"NET-27 one compact header row: title, tabs pill, Back to files: "+header.ActualHeight);
@@ -122,15 +125,19 @@ public partial class MainWindow
             check(performance.NetworkCardForVerification.StartsWith("—"),"NET-10 card shows no rate without the service: "+performance.NetworkCardForVerification);
             PerformanceCommand.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));await paneModeWork;await Settle();
             check(PerformanceMode&&!NetworkMode&&!performance.NetworkOnly&&performance.PerformanceCardsShownForVerification&&!performance.NetworkCardsForVerification.IsVisible&&performance.Selected<0,"NET-26 Performance shows only its five cards, without the Network card or widgets");
+            double cardHeight=performance.PerformanceCardHeightForVerification;
             performance.Select(PerformancePanel.Cpu);await Settle();
             check(performance.Analysis.Child is ScrollViewer&&performance.Analysis.Padding.Top==48,"NET-10 other cards get the analysis view back");
             NetworkCommand.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));await paneModeWork;await Settle();
-            check(NetworkMode&&!PerformanceMode&&performance.Analysis.Child is Grid&&(string)NetworkCommand.Tag=="on"&&PerformanceCommand.Tag==null&&performance.NetworkTabForVerification==2,"NET-14, NET-26 the Network button opens the Network view from Performance, on the last tab used");
-            NetworkCommand.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));await paneModeWork;await Settle();
-            check(!NetworkMode&&!PerformanceMode&&NetworkCommand.Tag==null&&!performance.IsVisible,"NET-14 the Network button leads back to the files");
-            NetworkCommand.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));await paneModeWork;await Settle();
+            check(NetworkMode&&!PerformanceMode&&performance.Selected<0&&!performance.Analysis.IsVisible&&PaneArea.IsVisible&&performance.NetworkCardsForVerification.IsVisible&&(string)NetworkCommand.Tag=="on"&&PerformanceCommand.Tag==null,"NET-30 the Network button from Performance's analysis swaps to the network widgets and shows the files");
+            check(cardHeight>0&&widgets.All(w=>Math.Abs(w.ActualHeight-cardHeight)<0.5)&&widgets.All(w=>w.Content is FrameworkElement body&&body.ActualHeight<=w.ActualHeight-w.Padding.Top-w.Padding.Bottom+0.5),"NET-31 the three widgets are exactly the performance cards' height ("+cardHeight.ToString("0.#")+" px: "+string.Join(", ",widgets.Select(w=>w.ActualHeight.ToString("0.#")))+")");
+            check(performance.ScopeBarsBesideFiguresForVerification,"NET-31 each WAN, LAN and Tailscale bar starts right of its figure on the same line");
+            widgets[1].RaiseEvent(new RoutedEventArgs(Button.ClickEvent));await Settle();
+            check(performance.Analysis.Child is Grid&&!PaneArea.IsVisible&&performance.NetworkTabForVerification==0,"NET-30 the gauge opens the Network view on the traffic graph");
             performance.Select(-1);await Settle();
-            check(!NetworkMode&&!PerformanceMode&&!performance.IsVisible&&PaneArea.IsVisible,"NET-26 Back to files leaves the Network view for the files");
+            check(NetworkMode&&performance.NetworkCardsForVerification.IsVisible&&!performance.Analysis.IsVisible&&PaneArea.IsVisible,"NET-30 Back to files returns to the files and keeps the network widgets");
+            NetworkCommand.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));await paneModeWork;await Settle();
+            check(!NetworkMode&&!PerformanceMode&&NetworkCommand.Tag==null&&!performance.IsVisible&&PaneArea.IsVisible,"NET-14, NET-30 the Network button again leads back to the folder statistics");
             performance.UseNetworkClientForVerification(NetworkClient.Shared);
         }
         await VerifyNetworkDigest111(check);
@@ -313,7 +320,7 @@ public partial class MainWindow
         check(view.Contains("Network view")&&view.Contains("Internet, LAN, Tailscale and Local")&&view.Contains("no driver")&&view.Contains(@"C:\ProgramData\Pathweft\services\network")&&view.Contains("14 days"),"NET-13 Help: the Network view, what is measured and where data is kept");
         check(none.Contains("never blocks anything on its own")&&none.Contains("Windows Firewall rule")&&none.Contains("protect-reset")&&none.Contains("uninstalled")&&apps.Contains("Mute")&&apps.Contains("Snooze 7 days"),"NET-13, NET-21 Help: Protect (explicit blocks, Windows Firewall rules, reset, uninstall); Log with mute and snooze");
         check(view.Contains("Network button")&&view.Contains("Traffic Monitor")&&view.Contains("Columns")&&view.Contains("overview"),"NET-21 Help: the Network button and the Traffic Monitor");
-        check(view.Contains("separate from Performance")&&view.Contains("three widgets")&&view.Contains("gauge")&&view.Contains("WAN, LAN and Tailscale bars")&&!(HelpWindow.TextForVerification("Performance")??"").Contains("folder I/O and Network"),"NET-26..29 Help: the Network view's own widgets; Performance without the Network card");
+        check(view.Contains("separate from Performance")&&view.Contains("three network widgets")&&view.Contains("works like Performance")&&view.Contains("gauge")&&view.Contains("WAN, LAN and Tailscale bars")&&!(HelpWindow.TextForVerification("Performance")??"").Contains("folder I/O and Network"),"NET-26..29 Help: the Network view's own widgets; Performance without the Network card");
         check((HelpWindow.TextForVerification("Agents (MCP)")??"").Contains("network usage"),"NET-13 Help: the MCP reads network usage");
         string move=HelpWindow.TextForVerification("GlassWire rules")??"";
         check(move.Contains("Move to Pathweft")&&move.Contains("Check: identical")&&move.Contains("Undo the move")&&move.Contains("before uninstalling")&&move.Contains("Block folder")&&move.Contains("10 minutes"),"NET-23..NET-25 Help: moving GlassWire's rules, the check, Undo, uninstall and folder blocks");

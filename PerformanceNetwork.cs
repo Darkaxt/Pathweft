@@ -40,8 +40,8 @@ internal sealed partial class PerformancePanel
     // NET-26: the Network view's own bottom strip: the Network card, the usage gauge and the scope bars.
     readonly UniformGrid networkCards=new(){Columns=3,Visibility=Visibility.Collapsed};
     readonly NetworkGauge networkGauge=new(){Height=44,MinWidth=70,Margin=new(10,0,10,0)};
-    readonly TextBlock gaugeCaption=new(){FontSize=11,TextTrimming=TextTrimming.CharacterEllipsis},gaugeDown=new(){FontSize=16,FontWeight=FontWeights.SemiBold},gaugeDownRate=new(){FontSize=11},
-        gaugeUp=new(){FontSize=16,FontWeight=FontWeights.SemiBold,TextAlignment=TextAlignment.Right},gaugeUpRate=new(){FontSize=11,TextAlignment=TextAlignment.Right},
+    readonly TextBlock gaugeCaption=new(){FontSize=11,TextTrimming=TextTrimming.CharacterEllipsis},gaugeDown=new(){FontSize=20,FontWeight=FontWeights.SemiBold},gaugeDownRate=new(){FontSize=11},
+        gaugeUp=new(){FontSize=20,FontWeight=FontWeights.SemiBold,TextAlignment=TextAlignment.Right},gaugeUpRate=new(){FontSize=11,TextAlignment=TextAlignment.Right},
         gaugeTotal=new(){FontSize=13,FontWeight=FontWeights.SemiBold,HorizontalAlignment=HorizontalAlignment.Center,VerticalAlignment=VerticalAlignment.Bottom};
     readonly StackPanel networkScopeRows=new();
     readonly TextBlock scopeCaption=new(){FontSize=11,TextTrimming=TextTrimming.CharacterEllipsis};
@@ -82,6 +82,15 @@ internal sealed partial class PerformancePanel
     internal NetworkChart NetworkChartForVerification=>networkChart;
     internal Grid NetworkColumnsForVerification=>networkColumns;
     internal UniformGrid NetworkCardsForVerification=>networkCards;
+    internal double PerformanceCardHeightForVerification=>buttons[Cpu].ActualHeight;
+    // NET-31: every scope row has its bar on the same line, starting right of the figure.
+    internal bool ScopeBarsBesideFiguresForVerification=>networkScopeRows.Children.Count==3&&networkScopeRows.Children.OfType<Grid>().All(row=>
+    {
+        var value=row.Children.OfType<TextBlock>().Last();var bar=row.Children.OfType<Grid>().Single();
+        double valueRight=value.TranslatePoint(new Point(value.ActualWidth,0),row).X,barLeft=bar.TranslatePoint(new Point(0,0),row).X;
+        double barMid=bar.TranslatePoint(new Point(0,bar.ActualHeight/2),row).Y;
+        return barLeft>valueRight&&barMid>0&&barMid<row.ActualHeight;
+    });
     internal bool PerformanceCardsShownForVerification=>cards.Visibility==Visibility.Visible&&cards.Children.Count==5&&!cards.Children.Contains(buttons[Network]);
     internal string NetworkGaugeForVerification=>$"{gaugeDown.Text}|{gaugeDownRate.Text}|{gaugeTotal.Text}|{gaugeUp.Text}|{gaugeUpRate.Text}|{networkGauge.Down}/{networkGauge.Up}";
     internal string NetworkScopesForVerification=>string.Join(" · ",networkScopeRows.Children.OfType<FrameworkElement>().Select(AutomationProperties.GetName));
@@ -161,6 +170,8 @@ internal sealed partial class PerformancePanel
         {
             if(networkOnly==value)return;
             networkOnly=value;ShowCards();
+            // NET-30: the widgets show without the Network view, so they load the range's totals themselves.
+            if(value)LoadNetwork();
             if(value&&Showing){networkTimer.Start();PollNetwork();}else if(!value)networkTimer.Stop();
         }
     }
@@ -185,7 +196,7 @@ internal sealed partial class PerformancePanel
         {
             var stack=new StackPanel{VerticalAlignment=VerticalAlignment.Center};
             var line=new StackPanel{Orientation=Orientation.Horizontal,HorizontalAlignment=right?HorizontalAlignment.Right:HorizontalAlignment.Left};
-            var mark=new TextBlock{Text=arrow,FontSize=16,FontWeight=FontWeights.SemiBold,Margin=right?new Thickness(4,0,0,0):new Thickness(0,0,4,0),VerticalAlignment=VerticalAlignment.Center};mark.SetResourceReference(TextBlock.ForegroundProperty,brush);
+            var mark=new TextBlock{Text=arrow,FontSize=20,FontWeight=FontWeights.SemiBold,Margin=right?new Thickness(4,0,0,0):new Thickness(0,0,4,0),VerticalAlignment=VerticalAlignment.Center};mark.SetResourceReference(TextBlock.ForegroundProperty,brush);
             value.VerticalAlignment=VerticalAlignment.Center;
             if(right){line.Children.Add(value);line.Children.Add(mark);}else{line.Children.Add(mark);line.Children.Add(value);}
             rate.SetResourceReference(TextBlock.ForegroundProperty,"Muted");rate.HorizontalAlignment=line.HorizontalAlignment;
@@ -201,7 +212,9 @@ internal sealed partial class PerformancePanel
         gaugeCard=Widget(gauge,"Download and upload",()=>{SelectNetworkTab(0);if(networkColumnsShown)ShowNetworkColumns(false);});
         gaugeCard.Margin=new Thickness(0,0,10,0);
         var scopes=new StackPanel();
-        scopeCaption.SetResourceReference(TextBlock.ForegroundProperty,"Muted");scopeCaption.Margin=new Thickness(0,0,0,3);scopes.Children.Add(scopeCaption);scopes.Children.Add(networkScopeRows);
+        // NET-31: the label and figure columns line up across the rows; each bar starts right of its figure.
+        Grid.SetIsSharedSizeScope(networkScopeRows,true);
+        scopeCaption.SetResourceReference(TextBlock.ForegroundProperty,"Muted");scopes.Children.Add(scopeCaption);scopes.Children.Add(networkScopeRows);
         scopeCard=Widget(scopes,"Internet (WAN), LAN and Tailscale",()=>{SelectNetworkTab(0);if(!networkColumnsShown)ShowNetworkColumns(true);});
         ShowNetworkSummary();
     }
@@ -209,7 +222,8 @@ internal sealed partial class PerformancePanel
     {
         foreach(var card in new[]{gaugeCard,scopeCard})card.Padding=tight?new Thickness(6,9,6,9):new Thickness(12,9,14,9);
         gaugeCard.Margin=new Thickness(0,0,tight?4:10,0);
-        gaugeDown.FontSize=gaugeUp.FontSize=tight?12:compact?14:16;
+        // NET-31: the same number scale as the performance cards' values.
+        gaugeDown.FontSize=gaugeUp.FontSize=tight?11:compact?16:20;
         gaugeDownRate.Visibility=gaugeUpRate.Visibility=tight?Visibility.Collapsed:Visibility.Visible;
     }
 
@@ -349,7 +363,7 @@ internal sealed partial class PerformancePanel
             while(networkHistory.Count>0&&(networkHistory.Count>=1800||now-networkHistory.Peek().Time>=TimeSpan.FromHours(1)))networkHistory.Dequeue();
             networkHistory.Enqueue((now,networkRate is {} rate?rate.In+rate.Out:null));
             Refresh();
-            if(selected==Network&&networkTab==0&&NetworkLive&&!networkPaused&&networkZoom==null&&now-networkLoadedAt>=TimeSpan.FromSeconds(5)&&networkLoad.IsCompleted)LoadNetwork();
+            if(NetworkLive&&!networkPaused&&networkZoom==null&&now-networkLoadedAt>=TimeSpan.FromSeconds(5)&&networkLoad.IsCompleted)LoadNetwork();
             ShowNetworkSummary();
         }
         finally{networkPolling=false;}
@@ -373,7 +387,8 @@ internal sealed partial class PerformancePanel
 
     void LoadNetwork(bool appsToo=true,bool series=true)
     {
-        if(disposed||selected!=Network||networkTab!=0)return;
+        // NET-30: loads whenever the network widgets show (Network mode), with or without the view open.
+        if(disposed||!networkOnly)return;
         networkCancel?.Cancel();var cancel=networkCancel=new CancellationTokenSource();
         networkLoadedAt=DateTimeOffset.UtcNow;
         networkLoad=LoadNetworkAsync(appsToo,series,cancel.Token);
@@ -522,12 +537,14 @@ internal sealed partial class PerformancePanel
         foreach(var (key,label) in new[]{("internet","WAN"),("lan","LAN"),("tailscale","Tailscale")})
         {
             var s=networkScopes.TryGetValue(key,out var x)?x:new(0,0);
-            var row=new StackPanel{Margin=new(0,0,0,4)};
-            var line=new StackPanel{Orientation=Orientation.Horizontal};
-            line.Children.Add(new TextBlock{Text=label,FontSize=12,FontWeight=FontWeights.SemiBold});
-            var value=new TextBlock{Text=MainWindow.Fmt(s.Total),FontSize=12,Margin=new(6,0,0,0)};value.SetResourceReference(TextBlock.ForegroundProperty,"Muted");line.Children.Add(value);
-            row.Children.Add(line);
-            var bar=NetworkBar(s.In,s.Out,(double)s.Total/largest,6);bar.Margin=new Thickness(0,3,0,0);row.Children.Add(bar);
+            // NET-31: one line per scope, as in the reference: label, figure, then the bar to their right.
+            var row=new Grid();
+            row.ColumnDefinitions.Add(new(){Width=GridLength.Auto,SharedSizeGroup="ScopeLabel"});
+            row.ColumnDefinitions.Add(new(){Width=GridLength.Auto,SharedSizeGroup="ScopeValue"});
+            row.ColumnDefinitions.Add(new(){Width=new GridLength(1,GridUnitType.Star)});
+            row.Children.Add(new TextBlock{Text=label,FontSize=12,FontWeight=FontWeights.SemiBold,VerticalAlignment=VerticalAlignment.Center});
+            var value=new TextBlock{Text=MainWindow.Fmt(s.Total),FontSize=12,Margin=new(8,0,0,0),VerticalAlignment=VerticalAlignment.Center};value.SetResourceReference(TextBlock.ForegroundProperty,"Muted");Grid.SetColumn(value,1);row.Children.Add(value);
+            var bar=NetworkBar(s.In,s.Out,(double)s.Total/largest,6);bar.Margin=new Thickness(10,0,0,0);bar.VerticalAlignment=VerticalAlignment.Center;Grid.SetColumn(bar,2);row.Children.Add(bar);
             AutomationProperties.SetName(row,$"{label} {MainWindow.Fmt(s.Total)}: download {MainWindow.Fmt(s.In)}, upload {MainWindow.Fmt(s.Out)}");
             row.ToolTip=$"{(key=="internet"?"Internet (WAN)":label)} \u00b7 {scopeCaption.Text}\n\u2193 {MainWindow.Fmt(s.In)} \u2191 {MainWindow.Fmt(s.Out)}";
             networkScopeRows.Children.Add(row);

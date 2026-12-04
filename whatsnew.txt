@@ -1,6 +1,10 @@
 # Every release's notes, newest first, shown by What's new (WhatsNewWindow.cs).
 # "## version | date | title", then the notes: "- " a point, a line in ** ** a heading, anything else a paragraph.
 
+## 1.1.152 | 2026-12-05 | Network button like Performance
+- **Network button like Performance**: it swaps the bottom cards to the three network widgets and keeps the files in the main pane; a widget opens the Network view, and Back to files returns to the files with the widgets kept.
+- **Network widgets**: the same height and number size as the performance cards; each WAN, LAN and Tailscale bar now starts right of its figure on the same line.
+
 ## 1.1.151 | 2026-12-04 | Network view of its own
 - **Network on its own**: the Network button opens the Network view as its own mode; Performance shows only CPU, RAM, GPU, drive I/O and folder I/O.
 - **Three network widgets**: the Network view's bottom strip shows the Network card, a gauge with download and upload totals and rates around the range total, and WAN, LAN and Tailscale bars split into download and upload.

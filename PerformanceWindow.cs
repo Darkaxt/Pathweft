@@ -25,8 +25,9 @@ public partial class MainWindow
         performance.NetworkNotice+=ShowNetworkNotice;
         void Inset()=>performance.CaptionInset=CaptionButtons.ActualWidth+8;
         CaptionButtons.SizeChanged+=(_,_)=>Inset();Inset();
-        // NET-26: Back to files in the Network view leaves the Network mode for the files.
-        performance.AnalysisChanged+=()=>{if(performance.Selected<0&&NetworkMode){networkModes[active]=false;ArrangeStats();}ShowAnalysis();if(performance.Selected<0&&!maintenanceVisible)active?.FocusList();};
+        // NET-30: Back to files in the Network view returns to the files and keeps the network widgets,
+        // as the performance analysis keeps the performance cards.
+        performance.AnalysisChanged+=()=>{ShowAnalysis();if(performance.Selected<0&&!maintenanceVisible)active?.FocusList();};
         IsVisibleChanged+=(_,_)=>RefreshPerformance();
         StateChanged+=(_,_)=>RefreshPerformance();
         Activated+=(_,_)=>performance.OwnerFocusChanged();Deactivated+=(_,_)=>performance.OwnerFocusChanged();
@@ -68,8 +69,8 @@ public partial class MainWindow
         finally{changingPaneMode=false;}
         await draining;
     }
-    // NET-14, NET-26: the Network button opens the Network view, a mode of its own with its own
-    // widgets, and leads back to the files.
+    // NET-14, NET-26, NET-30: like Performance, the Network button only swaps the bottom strip (to the
+    // three network widgets) and leads back to the folder statistics; a widget opens the Network view.
     async void Network_Click(object sender,RoutedEventArgs e)
     {
         if(changingPaneMode)return;paneModeWork=ToggleNetwork();await paneModeWork;
@@ -84,7 +85,7 @@ public partial class MainWindow
         if(maintenanceVisible)draining=CloseMaintenance();
         if(active==null)return;
         if(NetworkMode){networkModes[active]=false;performance.Select(-1);}
-        else{performanceModes[active]=false;networkModes[active]=true;RefreshPerformance();performance.Select(PerformancePanel.Network);}
+        else{performanceModes[active]=false;networkModes[active]=true;performance.Select(-1);}
         RefreshPerformance();ArrangeStats();
         }
         finally{changingPaneMode=false;}
