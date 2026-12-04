@@ -9,7 +9,7 @@ namespace FileExplorer;
 // Pathweft's) and the Rules report names duplicates, rules for missing programs,
 // allow rules a block overrides, Group Policy rules and stale Pathweft rules.
 // Pathweft changes only its own rules; it never edits or removes other rules.
-internal sealed record FirewallRule(string Name,string Group,string Program,string Dir,bool Block,bool Enabled,int Profiles,bool Locked)
+public sealed record FirewallRule(string Name,string Group,string Program,string Dir,bool Block,bool Enabled,int Profiles,bool Locked)
 {
     public const int Domain=1,Private=2,Public=4,All=7;
     public bool Pathweft=>Name.StartsWith("Pathweft Protect ",StringComparison.Ordinal);
