@@ -102,16 +102,55 @@ internal sealed class StartMenuSkin
     internal bool RightTextLight => RightText is SolidColorBrush { Color: var c } && c.R + c.G + c.B > 384;
     internal Brush AllProgramsText => Themed ? PartText(AllProgramsBand, Ink) : Solid(Ink);
     internal Brush SignOutText => Themed ? PartText(SignOut, Ink) : Solid(Ink);
-    /// A new program's row in All Programs (and All Programs while it holds one): Pathweft keeps this highlight
-    /// (SAB-08), drawn as the menu's own translucent box in Windows' accent colour so the row's text stays readable.
+    /// A checked search-match toggle: the menu's own translucent box in Windows' accent colour.
     internal Brush NewFill { get { var a = SystemParameters.WindowGlassColor; return Solid(Color.FromArgb(Dark ? (byte)0x66 : (byte)0x48, a.R, a.G, a.B)); } }
+
+    /// New programs in All Programs (SAB-08, owner 2026-12-04): a program gets a small dot in Windows' accent colour at
+    /// its name's bottom right; a folder, and All Programs, the count of new programs it holds. No row fill.
+    internal FrameworkElement NewMark(int count, bool dot)
+    {
+        var a = SystemParameters.WindowGlassColor;
+        var accent = Solid(Color.FromRgb(a.R, a.G, a.B));
+        if (dot) return new System.Windows.Shapes.Ellipse { Width = 6, Height = 6, Fill = accent, Margin = new Thickness(5, 0, 0, 3), VerticalAlignment = VerticalAlignment.Bottom };
+        bool light = a.R * 299 + a.G * 587 + a.B * 114 > 150000;
+        return new Border
+        {
+            Background = accent, CornerRadius = new CornerRadius(6.5), Height = 13, MinWidth = 13, Padding = new Thickness(3.5, 0, 3.5, 0),
+            Margin = new Thickness(6, 0, 0, 1), VerticalAlignment = VerticalAlignment.Bottom,
+            Child = new TextBlock { Text = count.ToString(), FontSize = 9.5, Foreground = light ? Brushes.Black : Brushes.White, HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center },
+        };
+    }
+
+    /// An entry's new mark: the dot for a new program, the count for a folder holding new programs, else none. Only a
+    /// folder All Programs marked new is opened to count, so other menus (This PC, Recent Items) are never read for it.
+    internal FrameworkElement NewMark(Entry e)
+    {
+        if (!e.New) return null;
+        if (e.Children == null) return NewMark(0, true);
+        int n = StartMenuItems.Flatten(e.Children()).Count(x => x.New);
+        return n > 0 ? NewMark(n, false) : null;
+    }
+
+    /// The name with its mark at its bottom right, or the name alone.
+    internal static UIElement Marked(TextBlock text, FrameworkElement mark)
+    {
+        if (mark == null) return text;
+        var p = new DockPanel { HorizontalAlignment = HorizontalAlignment.Left, VerticalAlignment = VerticalAlignment.Center };
+        DockPanel.SetDock(mark, Dock.Right); p.Children.Add(mark); p.Children.Add(text);
+        return p;
+    }
     internal Brush Muted => Solid(Dark ? Color.FromRgb(0xA0, 0xA0, 0xA0) : Color.FromRgb(0x60, 0x60, 0x60));
     /// Default's separators: grey at about a fifth (light) or a quarter (dark).
     /// Default's right-column line, measured on StartAllBack's: 6 pixels in from each side, 2 below the row above.
     internal static readonly Thickness DefaultPlacesLine = new(6, 2, 6, 0);
     internal Brush Separator => Solid(Color.FromArgb(Dark ? (byte)0x3B : (byte)0x33, 0x6E, 0x6E, 0x6E));
-    /// Default's bottom band, a shade darker than the panel: #EDEDED under #F3F3F3, #1F1F1F under #252525.
-    internal Brush BottomBand => Solid(Dark ? Color.FromArgb(0x29, 0, 0, 0) : Color.FromArgb(0x06, 0, 0, 0));
+    /// Default's bottom band, a shade darker than the panel. Measured against StartAllBack's over black, grey and white
+    /// wallpapers (#24, S115): light, the band is the panel darkened by black at 0x06; dark, the band is the bare glass
+    /// and the panel above it is lighter instead (BodyLift).
+    internal Brush BottomBand => Dark ? Brushes.Transparent : Solid(Color.FromArgb(0x06, 0, 0, 0));
+    /// Default dark's panel above the bottom band: the glass lifted by white at 0x07 (StartAllBack's measured 6 levels
+    /// over black, 3 over white); none in light.
+    internal Brush BodyLift => Dark ? Solid(Color.FromArgb(0x07, 0xFF, 0xFF, 0xFF)) : Brushes.Transparent;
     /// The search box is dark only when apps are dark too: with the shell dark and apps light StartAllBack keeps it white.
     bool SearchDark => Dark && Options.AppsDark;
     internal Brush SearchFill => Solid(SearchDark ? Color.FromRgb(0x19, 0x19, 0x19) : Colors.White);
@@ -222,7 +261,7 @@ internal sealed class SkinButton : Button
     internal StartMenuSkin Skin { get => skin; set { skin = value; InvalidateVisual(); } }
     /// Shown as hot without the pointer: the search result Enter opens.
     internal bool Selected { get => selected; set { if (selected != value) { selected = value; InvalidateVisual(); } } }
-    /// A new program in the programs list: drawn new while it isn't hot or pressed.
+    /// A new program in the programs list: drawn new, as StartAllBack draws it, while it isn't hot or pressed.
     internal bool IsNew { get; set; }
 
     internal SkinButton(Area kind, StartMenuSkin skin)

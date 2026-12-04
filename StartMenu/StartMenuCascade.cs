@@ -60,8 +60,7 @@ internal sealed class StartMenuCascade : Window
         var image = new Image { Width = iconSize, Height = iconSize, Margin = new Thickness(0, 0, 8, 0), VerticalAlignment = VerticalAlignment.Center };
         content.Children.Add(image);
         var text = new TextBlock { Text = e.Name, TextTrimming = TextTrimming.CharacterEllipsis, VerticalAlignment = VerticalAlignment.Center, MaxWidth = 380 };
-        if (e.New) { text.FontWeight = FontWeights.SemiBold; row.Background = skin.NewFill; }
-        content.Children.Add(text);
+        content.Children.Add(StartMenuSkin.Marked(text, skin.NewMark(e)));
         row.Content = content;
         AutomationProperties.SetName(row, e.Name);
         host.LoadIcon(image, e, iconSize);

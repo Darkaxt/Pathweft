@@ -1,6 +1,10 @@
 # Every release's notes, newest first, shown by What's new (WhatsNewWindow.cs).
 # "## version | date | title", then the notes: "- " a point, a line in ** ** a heading, anything else a paragraph.
 
+## 1.1.147 | 2026-12-04 | New-program dots and counters, Default dark glass as StartAllBack's
+- **New programs in All Programs**: a new program has a small dot in your accent colour after its name, and All Programs and its folders show how many new programs they hold in a small counter. No row is filled any more: All Programs was drawn grey when nothing was new.
+- **Default dark glass**: the dark Start menu's panel is a touch lighter and its bottom band clearer, matching StartAllBack's over dark and light wallpapers.
+
 ## 1.1.146 | 2026-12-04 | New programs and the Windows 7 search box as StartAllBack's
 - **New programs**: a program is highlighted as new by StartAllBack's own rule: installed at least two hours after the Start menu was first set up, in the last 7 days, and not opened yet. Packaged apps from the Store are highlighted too. On a fresh account, or right after installing, the programs that came with it are no longer all marked new.
 - **New programs in the left column**: as in StartAllBack, a new program is listed in the left column after the programs you use, newest first, while there is room, drawn as StartAllBack draws it: Windows 7's orange row under the Windows 7 style, a faint warm row under Default.

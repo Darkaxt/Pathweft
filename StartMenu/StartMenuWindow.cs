@@ -49,6 +49,8 @@ internal sealed class StartMenuWindow : Window
     readonly StackPanel power = new() { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Top, HorizontalAlignment = HorizontalAlignment.Left };
     SkinButton allPrograms, powerButton, powerMenu;
     readonly TextBlock allProgramsText = new() { VerticalAlignment = VerticalAlignment.Center };
+    /// The count of new programs All Programs holds (SAB-08), beside its name.
+    readonly Border allProgramsCount = new() { VerticalAlignment = VerticalAlignment.Bottom };
     readonly ContentControl allProgramsArrow = new() { VerticalAlignment = VerticalAlignment.Center, Focusable = false, IsTabStop = false };
     readonly TextBlock allProgramsLens = new() { Text = "\uE721", FontFamily = new FontFamily("Segoe Fluent Icons, Segoe MDL2 Assets"), FontSize = 12, Margin = new Thickness(0, 0, 6, 0), VerticalAlignment = VerticalAlignment.Center, Visibility = Visibility.Collapsed };
     readonly StartMenuPicture picture = new();
@@ -112,7 +114,7 @@ internal sealed class StartMenuWindow : Window
         var allContent = new DockPanel();
         DockPanel.SetDock(allProgramsArrow, Dock.Right); allContent.Children.Add(allProgramsArrow);
         allContent.Children.Add(allProgramsLens);
-        allContent.Children.Add(allProgramsText);
+        allContent.Children.Add(StartMenuSkin.Marked(allProgramsText, allProgramsCount));
         allPrograms.Content = allContent;
         allPrograms.Click += (_, _) => AllProgramsClicked();
         allPrograms.MouseEnter += (_, _) => WhenMoved(allPrograms, () =>
@@ -286,6 +288,7 @@ internal sealed class StartMenuWindow : Window
         }
         else
         {
+            Put(new Border { Background = s.BodyLift }, 0, 0, rows: 2, cols: 2);
             var band = new Border { Background = s.BottomBand };
             Put(band, 2, 0, cols: 2);
             Put(new Border { Background = s.Separator, Height = 1, VerticalAlignment = VerticalAlignment.Top }, 2, 0, cols: 2);
@@ -346,6 +349,7 @@ internal sealed class StartMenuWindow : Window
         allProgramsLens.Visibility = searching ? Visibility.Visible : Visibility.Collapsed;
         allProgramsArrow.Visibility = searching ? Visibility.Collapsed : Visibility.Visible;
         allProgramsText.Text = searching ? "See more results" : left.Content == inPlace ? "Back" : "All Programs";
+        allProgramsCount.Visibility = !searching && left.Content != inPlace ? Visibility.Visible : Visibility.Collapsed;
         AutomationProperties.SetName(allPrograms, allProgramsText.Text);
         SelectFirst();
     }
@@ -388,7 +392,7 @@ internal sealed class StartMenuWindow : Window
 
     // ---- rows ----
 
-    Button Row(Entry e, int iconSize, bool hasJump = false, bool submenu = false, Action click = null, bool glyph = false, SkinButton.Area area = SkinButton.Area.LeftItem)
+    Button Row(Entry e, int iconSize, bool hasJump = false, bool submenu = false, Action click = null, bool glyph = false, SkinButton.Area area = SkinButton.Area.LeftItem, bool programsList = false)
     {
         var row = new SkinButton(area, skin) { Tag = e, ToolTip = e.Tip, Padding = new Thickness(6, 0, 0, 0) };
         row.Foreground = area == SkinButton.Area.RightItem ? skin.RightText : skin.LeftText;
@@ -407,10 +411,10 @@ internal sealed class StartMenuWindow : Window
             content.Children.Add(new TextBlock { Text = e.Glyph, FontFamily = new FontFamily("Segoe Fluent Icons, Segoe MDL2 Assets"), FontSize = iconSize, Width = iconSize, Margin = image.Margin, VerticalAlignment = VerticalAlignment.Center, TextAlignment = TextAlignment.Center });
         else content.Children.Add(image);
         var text = new TextBlock { Text = e.Name, TextTrimming = TextTrimming.CharacterEllipsis, VerticalAlignment = VerticalAlignment.Center };
-        // a new program in the programs list is drawn as StartAllBack draws it (S114); elsewhere Pathweft's highlight
-        if (e.New && area == SkinButton.Area.LeftItem) row.IsNew = true;
-        else if (e.New) { text.FontWeight = FontWeights.SemiBold; row.Background = skin.NewFill; }
-        content.Children.Add(text);
+        // a new program in the programs list is drawn as StartAllBack draws it (S114); elsewhere, as in All Programs, a
+        // new program has a dot and a folder the count of new programs inside (SAB-08)
+        if (programsList) { row.IsNew = e.New; content.Children.Add(text); }
+        else content.Children.Add(StartMenuSkin.Marked(text, skin.NewMark(e)));
         // a program or right-column item shows its large icon in the user picture's place while it is hot (SAB-12)
         if (area is SkinButton.Area.RightItem or SkinButton.Area.LeftItem)
         {
@@ -693,9 +697,10 @@ internal sealed class StartMenuWindow : Window
             BuildHome(); BuildPlaces(user);
             Refit();
             listed.TrySetResult();
-            // All Programs is highlighted while it holds a new program, as Windows 7's menu does (SAB-08)
+            // All Programs shows how many new programs it holds (SAB-08); its row keeps no fill
             var all = await Programs();
-            if (StartMenuItems.Flatten(all).Any(x => x.New)) allPrograms.Background = skin.NewFill; else allPrograms.ClearValue(BackgroundProperty);
+            int fresh = StartMenuItems.Flatten(all).Count(x => x.New);
+            allProgramsCount.Child = fresh > 0 ? skin.NewMark(fresh, false) : null;
             _ = StartMenuSearch.Load(o);
             Warm();
         }
@@ -709,9 +714,9 @@ internal sealed class StartMenuWindow : Window
     void BuildHome()
     {
         home.Children.Clear();
-        foreach (var e in pinned) home.Children.Add(Row(e, options.ProgramIcon, withJumpList.Contains(e)));
+        foreach (var e in pinned) home.Children.Add(Row(e, options.ProgramIcon, withJumpList.Contains(e), programsList: true));
         if (pinned.Count > 0 && recent.Count > 0) home.Children.Add(Line());
-        foreach (var e in recent) home.Children.Add(Row(e, options.ProgramIcon, withJumpList.Contains(e)));
+        foreach (var e in recent) home.Children.Add(Row(e, options.ProgramIcon, withJumpList.Contains(e), programsList: true));
     }
 
     void BuildPlaces(string user)
