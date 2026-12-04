@@ -129,11 +129,12 @@ internal sealed class StartMenuSkin
     internal void DrawState(DrawingContext dc, SkinButton.Area area, int state, Rect r)
     {
         // a new program in the programs list (state 5, S114): the theme's row part in its fourth image, Windows 7's
-        // orange, or under Default StartAllBack's faint warm fill (250,250,246 on its 249 light panel)
+        // orange, or under Default StartAllBack's faint warm fill (measured: 250,250,246 on the light panel's 249,
+        // 31,31,30 on the dark panel's 22). Frame takes the state number, so the fourth image is state 4.
         if (state == 5)
         {
-            if (Themed && Part(LeftItemHot) is { Image: not null } row) ThemePart.NineGrid(dc, ThemePart.Frame(row, row.Image, 3), row.Sizing, r, row.Stretch);
-            else if (!Themed) dc.DrawRoundedRectangle(Solid(Color.FromArgb(0x20, 0xFF, 0xFF, 0xE0)), null, r, 4, 4);
+            if (Themed && Part(LeftItemHot) is { Image: not null } row) ThemePart.NineGrid(dc, ThemePart.Frame(row, row.Image, 4), row.Sizing, r, row.Stretch);
+            else if (!Themed) dc.DrawRoundedRectangle(Solid(Color.FromArgb(Dark ? (byte)0x0A : (byte)0x20, 0xFF, 0xFF, 0xE0)), null, r, 4, 4);
             return;
         }
         if (Themed)
