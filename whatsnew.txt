@@ -3,6 +3,7 @@
 
 ## 1.1.146 | 2026-12-04 | New programs and the Windows 7 search box as StartAllBack's
 - **New programs**: a program is highlighted as new by StartAllBack's own rule: installed at least two hours after the Start menu was first set up, in the last 7 days, and not opened yet. Packaged apps from the Store are highlighted too. On a fresh account, or right after installing, the programs that came with it are no longer all marked new.
+- **New programs in the left column**: as in StartAllBack, a new program is listed in the left column after the programs you use, newest first, while there is room, drawn as StartAllBack draws it: Windows 7's orange row under the Windows 7 style, a faint warm row under Default.
 - **Windows 7 search box**: under the Windows 7 style the search box has StartAllBack's size and its darker edge.
 
 ## 1.1.145 | 2026-12-03 | Start menu glass and right column as StartAllBack's

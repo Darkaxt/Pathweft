@@ -249,18 +249,20 @@ internal static class StartMenuItems
     /// UserAssist's shortcut counts (ROT13 names, a known-folder id for the Programs folders), as the Windows 7
     /// menu ranks its frequently used programs: launches weighted by how recent the last one was. Uninstallers and
     /// the programs Windows keeps out of the list (FileAssociation\AddRemoveApps) and pinned programs are left out.
-    internal static List<Entry> Recent(int count, IReadOnlyCollection<Entry> pinned)
+    /// New programs (StartAllBack's rule, NewPrograms) follow the opened ones, newest first, marked new: StartAllBack's
+    /// list builder adds them with no launches and their creation time; it marks a new program nowhere else (S114 guest).
+    internal static List<Entry> Recent(StartMenuOptions options, IReadOnlyCollection<Entry> pinned)
     {
+        int count = options.RecentPrograms;
         var result = new List<(double Score, Entry Entry)>();
         if (count <= 0) return [];
         using var root = Registry.CurrentUser.OpenSubKey(@"Software\Microsoft\Windows\CurrentVersion\Explorer\UserAssist\{F4E57C4B-2036-45F0-A9AB-443BCFE33D9F}\Count");
-        if (root == null) return [];
         var excluded = new HashSet<string>(((Registry.GetValue(@"HKEY_LOCAL_MACHINE\SOFTWARE\Microsoft\Windows\CurrentVersion\Explorer\FileAssociation", "AddRemoveApps", "") as string) ?? "")
             .Split(';', StringSplitOptions.RemoveEmptyEntries), StringComparer.OrdinalIgnoreCase);
         var pinnedTargets = new HashSet<string>(pinned.Select(p => StartMenuShell.ReadShortcut(p.Target)?.Path).Where(p => p != null), StringComparer.OrdinalIgnoreCase);
         var pinnedNames = new HashSet<string>(pinned.Select(p => p.Name), StringComparer.CurrentCultureIgnoreCase);
         var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-        foreach (var name in root.GetValueNames())
+        foreach (var name in root?.GetValueNames() ?? [])
         {
             if (root.GetValue(name) is not byte[] data || data.Length < 68) continue;
             int runs = BitConverter.ToInt32(data, 4);
@@ -276,7 +278,45 @@ internal static class StartMenuItems
             double days = last > 0 ? Math.Max(0, (DateTime.UtcNow - DateTime.FromFileTimeUtc(last)).TotalDays) : 365;
             result.Add((runs / (1 + days / 7), entry));
         }
-        return result.OrderByDescending(x => x.Score).Take(count).Select(x => x.Entry).ToList();
+        var list = result.OrderByDescending(x => x.Score).Take(count).Select(x => x.Entry).ToList();
+        if (list.Count < count && NewPrograms(options) is { } rule)
+        {
+            var names = new HashSet<string>(list.Select(e => e.Name), StringComparer.CurrentCultureIgnoreCase);
+            var fresh = new List<(DateTime Created, Entry Entry)>();
+            foreach (var programs in ProgramRoots.Where(Directory.Exists))
+            {
+                List<string> files;
+                try { files = Directory.EnumerateFiles(programs, "*.lnk", SearchOption.AllDirectories).ToList(); }
+                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { continue; }
+                foreach (var path in files)
+                {
+                    try
+                    {
+                        var created = File.GetCreationTimeUtc(path);
+                        if ((File.GetAttributes(path) & FileAttributes.Hidden) != 0 || !rule.Fresh(created, File.GetLastWriteTimeUtc(path), path) || !seen.Add(path)) continue;
+                        var link = StartMenuShell.ReadShortcut(path);
+                        if (link?.Path is { } target && (excluded.Contains(Path.GetFileName(target)) || pinnedTargets.Contains(target))) continue;
+                        fresh.Add((created, Program(path) with { New = true }));
+                    }
+                    catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { }
+                }
+            }
+            // a packaged app is timed by its package's folder under %LOCALAPPDATA%\Packages, as StartAllBack times it
+            var packages = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Packages");
+            foreach (var app in Apps())
+            {
+                var dir = new DirectoryInfo(Path.Combine(packages, app.Owner[..app.Owner.IndexOf('!')]));
+                try { if (dir.Exists && rule.Fresh(dir.CreationTimeUtc, dir.LastWriteTimeUtc, app.Owner)) fresh.Add((dir.CreationTimeUtc, app with { New = true })); }
+                catch (IOException) { }
+            }
+            foreach (var (_, entry) in fresh.OrderByDescending(x => x.Created))
+            {
+                if (list.Count >= count) break;
+                if (pinnedNames.Contains(entry.Name) || !names.Add(entry.Name)) continue;
+                list.Add(entry);
+            }
+        }
+        return list;
     }
 
     static string Rot13(string s)

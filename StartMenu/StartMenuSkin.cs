@@ -102,8 +102,8 @@ internal sealed class StartMenuSkin
     internal bool RightTextLight => RightText is SolidColorBrush { Color: var c } && c.R + c.G + c.B > 384;
     internal Brush AllProgramsText => Themed ? PartText(AllProgramsBand, Ink) : Solid(Ink);
     internal Brush SignOutText => Themed ? PartText(SignOut, Ink) : Solid(Ink);
-    /// A new program's row (and All Programs while it holds one): Pathweft keeps this highlight (SAB-08), drawn as the
-    /// menu's own translucent box in Windows' accent colour so the row's text stays readable over the glass.
+    /// A new program's row in All Programs (and All Programs while it holds one): Pathweft keeps this highlight
+    /// (SAB-08), drawn as the menu's own translucent box in Windows' accent colour so the row's text stays readable.
     internal Brush NewFill { get { var a = SystemParameters.WindowGlassColor; return Solid(Color.FromArgb(Dark ? (byte)0x66 : (byte)0x48, a.R, a.G, a.B)); } }
     internal Brush Muted => Solid(Dark ? Color.FromRgb(0xA0, 0xA0, 0xA0) : Color.FromRgb(0x60, 0x60, 0x60));
     /// Default's separators: grey at about a fifth (light) or a quarter (dark).
@@ -128,6 +128,14 @@ internal sealed class StartMenuSkin
     /// that state, or Default's box.
     internal void DrawState(DrawingContext dc, SkinButton.Area area, int state, Rect r)
     {
+        // a new program in the programs list (state 5, S114): the theme's row part in its fourth image, Windows 7's
+        // orange, or under Default StartAllBack's faint warm fill (250,250,246 on its 249 light panel)
+        if (state == 5)
+        {
+            if (Themed && Part(LeftItemHot) is { Image: not null } row) ThemePart.NineGrid(dc, ThemePart.Frame(row, row.Image, 3), row.Sizing, r, row.Stretch);
+            else if (!Themed) dc.DrawRoundedRectangle(Solid(Color.FromArgb(0x20, 0xFF, 0xFF, 0xE0)), null, r, 4, 4);
+            return;
+        }
         if (Themed)
         {
             int id = area switch
@@ -213,6 +221,8 @@ internal sealed class SkinButton : Button
     internal StartMenuSkin Skin { get => skin; set { skin = value; InvalidateVisual(); } }
     /// Shown as hot without the pointer: the search result Enter opens.
     internal bool Selected { get => selected; set { if (selected != value) { selected = value; InvalidateVisual(); } } }
+    /// A new program in the programs list: drawn new while it isn't hot or pressed.
+    internal bool IsNew { get; set; }
 
     internal SkinButton(Area kind, StartMenuSkin skin)
     {
@@ -222,7 +232,7 @@ internal sealed class SkinButton : Button
         HorizontalContentAlignment = HorizontalAlignment.Stretch;
     }
 
-    int State => !IsEnabled ? 4 : IsPressed ? 3 : IsMouseOver || IsKeyboardFocused || selected ? 2 : 1;
+    int State => !IsEnabled ? 4 : IsPressed ? 3 : IsMouseOver || IsKeyboardFocused || selected ? 2 : IsNew ? 5 : 1;
 
     protected override void OnPropertyChanged(DependencyPropertyChangedEventArgs e)
     {

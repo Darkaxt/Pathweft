@@ -407,7 +407,9 @@ internal sealed class StartMenuWindow : Window
             content.Children.Add(new TextBlock { Text = e.Glyph, FontFamily = new FontFamily("Segoe Fluent Icons, Segoe MDL2 Assets"), FontSize = iconSize, Width = iconSize, Margin = image.Margin, VerticalAlignment = VerticalAlignment.Center, TextAlignment = TextAlignment.Center });
         else content.Children.Add(image);
         var text = new TextBlock { Text = e.Name, TextTrimming = TextTrimming.CharacterEllipsis, VerticalAlignment = VerticalAlignment.Center };
-        if (e.New) { text.FontWeight = FontWeights.SemiBold; row.Background = skin.NewFill; }
+        // a new program in the programs list is drawn as StartAllBack draws it (S114); elsewhere Pathweft's highlight
+        if (e.New && area == SkinButton.Area.LeftItem) row.IsNew = true;
+        else if (e.New) { text.FontWeight = FontWeights.SemiBold; row.Background = skin.NewFill; }
         content.Children.Add(text);
         // a program or right-column item shows its large icon in the user picture's place while it is hot (SAB-12)
         if (area is SkinButton.Area.RightItem or SkinButton.Area.LeftItem)
@@ -679,7 +681,7 @@ internal sealed class StartMenuWindow : Window
             var (p, r, c, jumps, user) = await ShellWorker.Run(() =>
             {
                 var p = StartMenuItems.Pinned();
-                var r = o.TrackPrograms ? StartMenuItems.Recent(o.RecentPrograms, p) : new List<Entry>();
+                var r = o.TrackPrograms ? StartMenuItems.Recent(o, p) : new List<Entry>();
                 var jumps = p.Concat(r).Where(e => StartMenuShell.HasJumpList(e.Owner, e.Target, o.JumpListItems, o.TrackDocuments)).ToHashSet();
                 return (p, r, StartMenuItems.RightColumn(o), jumps, StartMenuItems.UserPicture());
             });
@@ -691,7 +693,7 @@ internal sealed class StartMenuWindow : Window
             BuildHome(); BuildPlaces(user);
             Refit();
             listed.TrySetResult();
-            // All Programs is highlighted while it holds a new program, as Windows 7's menu does
+            // All Programs is highlighted while it holds a new program, as Windows 7's menu does (SAB-08)
             var all = await Programs();
             if (StartMenuItems.Flatten(all).Any(x => x.New)) allPrograms.Background = skin.NewFill; else allPrograms.ClearValue(BackgroundProperty);
             _ = StartMenuSearch.Load(o);
