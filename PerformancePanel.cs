@@ -13,7 +13,9 @@ internal sealed partial class PerformancePanel : StackPanel,IAsyncDisposable
 {
     readonly PerformanceMonitor monitor;
     internal const int Cpu=0,Ram=1,Gpu=2,Drive=3,Folder=4;
-    readonly UniformGrid cards=new(){Columns=6};
+    // NET-26: the performance strip has five cards; the Network card is the first of
+    // the Network view's own three widgets (PerformanceNetwork.cs, networkCards).
+    readonly UniformGrid cards=new(){Columns=5};
     readonly TextBlock[] values=new TextBlock[6],subtitles=new TextBlock[6];
     readonly TextBlock[] headings=new TextBlock[6];
     readonly PerformanceGraph[] graphs=new PerformanceGraph[6];
@@ -59,11 +61,11 @@ internal sealed partial class PerformancePanel : StackPanel,IAsyncDisposable
             values[i].Margin=new Thickness(5,0,0,0);
             header.Children.Add(title);header.Children.Add(values[i]);Grid.SetColumn(values[i],1);
             body.Children.Add(header);body.Children.Add(subtitles[i]);body.Children.Add(graphs[i]);
-            var button=buttons[i]=new Button{Content=body,Padding=new Thickness(12,9,14,9),Margin=new Thickness(0,0,i==Network?0:10,0),Focusable=true,HorizontalContentAlignment=HorizontalAlignment.Stretch,VerticalContentAlignment=VerticalAlignment.Stretch};
-            button.SetResourceReference(StyleProperty,"PerformanceCard");AutomationProperties.SetName(button,title.Text+" performance details");
-            button.Click+=(_,_)=>Select(index);cards.Children.Add(button);
+            var button=buttons[i]=new Button{Content=body,Padding=new Thickness(12,9,14,9),Margin=new Thickness(0,0,i==Folder?0:10,0),Focusable=true,HorizontalContentAlignment=HorizontalAlignment.Stretch,VerticalContentAlignment=VerticalAlignment.Stretch};
+            button.SetResourceReference(StyleProperty,"PerformanceCard");AutomationProperties.SetName(button,title.Text+(i==Network?" traffic graph":" performance details"));
+            button.Click+=(_,_)=>Select(index);(i==Network?networkCards:cards).Children.Add(button);
         }
-        Children.Add(cards);
+        Children.Add(cards);Children.Add(networkCards);
         BuildAnalysis();BuildNetwork();
         int density=-1;
         SizeChanged+=(_,_)=>
@@ -78,8 +80,9 @@ internal sealed partial class PerformancePanel : StackPanel,IAsyncDisposable
                 values[i].FontSize=tight?11:compact?16:20;values[i].Margin=new Thickness(compact?0:5,0,0,0);
                 subtitles[i].Visibility=compact?Visibility.Collapsed:Visibility.Visible;
                 buttons[i].Padding=tight?new Thickness(6,9,6,9):new Thickness(12,9,14,9);
-                buttons[i].Margin=new Thickness(0,0,i==Network?0:tight?4:10,0);
+                buttons[i].Margin=new Thickness(0,0,i==Folder?0:tight?4:10,0);
             }
+            if(now!=density)DensifyNetworkWidgets(ActualWidth<900,ActualWidth<600);
             density=now;
             Refresh();
         };
@@ -116,7 +119,8 @@ internal sealed partial class PerformancePanel : StackPanel,IAsyncDisposable
         if(index!=previous){hoverCancel?.Cancel();ClearInvestigation();Unpause();}
         selected=index;details.Visibility=index<0?Visibility.Collapsed:Visibility.Visible;
         sortProperty=null;
-        cards.Visibility=Visibility.Visible;
+        ShowCards();
+        details.Padding=new Thickness(16,index==Network?12:48,16,14);
         SetDetailKind();
         for(int i=0;i<6;i++)buttons[i].Tag=i==index?"on":null;
         if(index==Network)ShowNetwork();else{networkCancel?.Cancel();protectCancel?.Cancel();if(details.Child!=analysisScroll)details.Child=analysisScroll;}

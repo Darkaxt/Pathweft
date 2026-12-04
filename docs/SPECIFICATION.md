@@ -1,6 +1,6 @@
 # Pathweft specification
 
-Version 1.108 - 2026-12-04. Owner: Darkaxt.
+Version 1.109 - 2026-12-04. Owner: Darkaxt.
 
 ### Read-only MCP expansion (S48)
 
@@ -2778,6 +2778,10 @@ S117, NETWORK-MONITOR.md section 3b) move GlassWire's firewall rules to Pathweft
 owner's golden rule (no lost availability, everything else behaves as now), with preview,
 a before/after check of every affected outcome and undo; allow rules exist only as copies
 of GlassWire's allows; Protect gains folder blocks.
+Specification 1.109 (owner request 2026-12-04 on 1.1.150): NET-26..29 (stage S118,
+NETWORK-MONITOR.md section 3c) make the Network view a mode of its own, decoupled from
+Performance, with three widgets (the Network card, a usage gauge and scope bars after
+GlassWire's), a one-row header and GlassWire-style segmented pills; NET-14 revised.
 
 ### Lifecycle, shell integration and final delivery
 

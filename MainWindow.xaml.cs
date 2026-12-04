@@ -1076,7 +1076,7 @@ public partial class MainWindow : Window
         StatsRow.ColumnDefinitions[2].Width=folder?new GridLength(1,GridUnitType.Star):new GridLength(0);
         StatsRow.ColumnDefinitions[3].Width=new GridLength(folder&&selection?10:0);
         StatsRow.ColumnDefinitions[4].Width=selection?new GridLength(1,GridUnitType.Star):new GridLength(0);
-        Motion.SetShown(StatsRow,!maintenanceVisible&&!PerformanceMode&&Settings.Stats!=0&&(drive||folder||selection));
+        Motion.SetShown(StatsRow,!maintenanceVisible&&!PerformanceMode&&!NetworkMode&&Settings.Stats!=0&&(drive||folder||selection));
     }
 
     readonly System.Windows.Media.Effects.DropShadowEffect FullGlow = Frozen(new() { Color = Color.FromRgb(0xF2, 0x40, 0x52), BlurRadius = 6, ShadowDepth = 0, Opacity = 0.5 });

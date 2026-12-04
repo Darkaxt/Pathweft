@@ -11,8 +11,9 @@ using System.Windows.Threading;
 
 namespace FileExplorer;
 
-// NET-10, NET-14..18: the Network card and the Network view, fed by the network
-// monitor service (NET-07 pipe). The view has GlassWire's tabs in Pathweft's style:
+// NET-10, NET-14..18, NET-26..29: the Network view, a mode of its own beside Performance,
+// with its three widgets (the Network card, the usage gauge and the scope bars), fed by the
+// network monitor service (NET-07 pipe). The view has GlassWire's tabs in Pathweft's style:
 // Traffic Monitor (stacked download/upload chart with overview, first-activity pins,
 // an apps filter panel, a summary and a columns mode), Protect (NetworkProtect.cs)
 // and Log (NetworkDigest.cs).
@@ -36,7 +37,16 @@ internal sealed partial class PerformancePanel
     readonly Button networkGraphMode=new(),networkColumnsMode=new(),networkPause=new(),networkFilter=new();
     readonly NetworkChart networkChart=new(){MinHeight=200,Margin=new(0,8,0,4)};
     readonly Grid networkColumns=new(){Margin=new(0,8,0,4),Visibility=Visibility.Collapsed};
-    readonly Grid networkSummary=new(){Margin=new(0,6,0,0)};
+    // NET-26: the Network view's own bottom strip: the Network card, the usage gauge and the scope bars.
+    readonly UniformGrid networkCards=new(){Columns=3,Visibility=Visibility.Collapsed};
+    readonly NetworkGauge networkGauge=new(){Height=44,MinWidth=70,Margin=new(10,0,10,0)};
+    readonly TextBlock gaugeCaption=new(){FontSize=11,TextTrimming=TextTrimming.CharacterEllipsis},gaugeDown=new(){FontSize=16,FontWeight=FontWeights.SemiBold},gaugeDownRate=new(){FontSize=11},
+        gaugeUp=new(){FontSize=16,FontWeight=FontWeights.SemiBold,TextAlignment=TextAlignment.Right},gaugeUpRate=new(){FontSize=11,TextAlignment=TextAlignment.Right},
+        gaugeTotal=new(){FontSize=13,FontWeight=FontWeights.SemiBold,HorizontalAlignment=HorizontalAlignment.Center,VerticalAlignment=VerticalAlignment.Bottom};
+    readonly StackPanel networkScopeRows=new();
+    readonly TextBlock scopeCaption=new(){FontSize=11,TextTrimming=TextTrimming.CharacterEllipsis};
+    Button gaugeCard,scopeCard;
+    bool networkOnly;
     readonly Border networkAppsPanel=new(){Width=300,Margin=new(0,8,12,0),Padding=new(10),CornerRadius=new(8),BorderThickness=new(1),Visibility=Visibility.Collapsed};
     readonly TextBox networkAppSearch=new(){Margin=new(0,6,0,6)};
     readonly ComboBox networkAppSort=new(){MinWidth=100};
@@ -68,7 +78,11 @@ internal sealed partial class PerformancePanel
     internal (string Name,long In,long Out)[] NetworkPortsForVerification=>networkPortRows;
     internal NetworkChart NetworkChartForVerification=>networkChart;
     internal Grid NetworkColumnsForVerification=>networkColumns;
-    internal Grid NetworkSummaryForVerification=>networkSummary;
+    internal UniformGrid NetworkCardsForVerification=>networkCards;
+    internal bool PerformanceCardsShownForVerification=>cards.Visibility==Visibility.Visible&&cards.Children.Count==5&&!cards.Children.Contains(buttons[Network]);
+    internal string NetworkGaugeForVerification=>$"{gaugeDown.Text}|{gaugeDownRate.Text}|{gaugeTotal.Text}|{gaugeUp.Text}|{gaugeUpRate.Text}|{networkGauge.Down}/{networkGauge.Up}";
+    internal string NetworkScopesForVerification=>string.Join(" · ",networkScopeRows.Children.OfType<FrameworkElement>().Select(AutomationProperties.GetName));
+    internal FrameworkElement NetworkHeaderForVerification=>(FrameworkElement)networkView.Children[0];
     internal int NetworkTabForVerification=>networkTab;
     internal void NetworkTabSelectForVerification(int tab)=>SelectNetworkTab(tab);
     internal void NetworkShowColumnsForVerification(bool on)=>ShowNetworkColumns(on);
@@ -94,34 +108,106 @@ internal sealed partial class PerformancePanel
         return button;
     }
 
+    // NET-27: GlassWire's segmented pill (its graph/columns/map switch): NetworkSegment buttons
+    // inside one NetworkPill border; the selected segment has Tag "on".
+    static Border NetworkPill(params Button[] segments)
+    {
+        var row=new StackPanel{Orientation=Orientation.Horizontal};
+        foreach(var segment in segments){segment.SetResourceReference(StyleProperty,"NetworkSegment");row.Children.Add(segment);}
+        var pill=new Border{Child=row,VerticalAlignment=VerticalAlignment.Center,HorizontalAlignment=HorizontalAlignment.Center};pill.SetResourceReference(StyleProperty,"NetworkPill");
+        return pill;
+    }
+    static Button NetworkSegment(Button button,string glyph,string label,string name)
+    {
+        var content=new StackPanel{Orientation=Orientation.Horizontal};
+        content.Children.Add(new TextBlock{Text=glyph,FontFamily=new("Segoe Fluent Icons"),FontSize=14,VerticalAlignment=VerticalAlignment.Center});
+        if(label!=null)content.Children.Add(new TextBlock{Text=label,Margin=new(8,0,0,0),VerticalAlignment=VerticalAlignment.Center});
+        else{button.Padding=new Thickness(14,4,14,4);button.ToolTip=name;}
+        button.Content=content;AutomationProperties.SetName(button,name);
+        return button;
+    }
+
     void BuildNetwork()
     {
-        foreach(var height in new[]{GridLength.Auto,GridLength.Auto,new GridLength(1,GridUnitType.Star),GridLength.Auto})networkView.RowDefinitions.Add(new(){Height=height});
-        var heading=new DockPanel();
-        var back=Action("Back to files",()=>Select(-1));DockPanel.SetDock(back,Dock.Right);heading.Children.Add(back);
-        var title=new StackPanel();var category=new TextBlock{Text="System analysis",FontSize=11};category.SetResourceReference(TextBlock.ForegroundProperty,"Muted");
-        title.Children.Add(category);title.Children.Add(networkTitle);heading.Children.Add(title);
+        foreach(var height in new[]{GridLength.Auto,new GridLength(1,GridUnitType.Star),GridLength.Auto})networkView.RowDefinitions.Add(new(){Height=height});
+        // NET-27: one header row: the title at the left, the tabs as a pill in the centre and
+        // Back to files at the right; no caption line and no separate tab row.
+        var heading=new Grid{Margin=new(0,0,0,8)};
+        foreach(var width in new[]{new GridLength(1,GridUnitType.Star),GridLength.Auto,new GridLength(1,GridUnitType.Star)})heading.ColumnDefinitions.Add(new(){Width=width});
+        networkTitle.FontSize=16;networkTitle.VerticalAlignment=VerticalAlignment.Center;networkTitle.TextTrimming=TextTrimming.CharacterEllipsis;heading.Children.Add(networkTitle);
+        var back=Action("Back to files",()=>Select(-1));back.HorizontalAlignment=HorizontalAlignment.Right;back.VerticalAlignment=VerticalAlignment.Center;Grid.SetColumn(back,2);heading.Children.Add(back);
+        string[] names={"Traffic Monitor","Protect","Log"},glyphs={"\uE9D9","\uE72E","\uE8A5"};
+        for(int i=0;i<3;i++){int tab=i;networkTabs[i]=NetworkSegment(new Button(),glyphs[i],names[i],names[i]);networkTabs[i].Click+=(_,_)=>SelectNetworkTab(tab);}
+        var tabs=NetworkPill(networkTabs);tabs.Margin=new Thickness(12,0,12,0);Grid.SetColumn(tabs,1);heading.Children.Add(tabs);
         networkView.Children.Add(heading);
-        // NET-14: GlassWire's top tab bar, centred, in Pathweft's buttons.
-        var tabs=new StackPanel{Orientation=Orientation.Horizontal,HorizontalAlignment=HorizontalAlignment.Center,Margin=new(0,8,0,0)};
-        string[] names={"Traffic Monitor","Protect","Log"};string[] glyphs={"","",""};
-        for(int i=0;i<3;i++)
-        {
-            int tab=i;var content=new StackPanel{Orientation=Orientation.Horizontal};
-            content.Children.Add(new TextBlock{Text=glyphs[i],FontFamily=new("Segoe Fluent Icons"),FontSize=14,Margin=new(0,0,8,0),VerticalAlignment=VerticalAlignment.Center});
-            content.Children.Add(new TextBlock{Text=names[i],VerticalAlignment=VerticalAlignment.Center});
-            var button=networkTabs[i]=new Button{Content=content,MinHeight=34,Padding=new Thickness(16,6,16,6),Margin=new Thickness(2,0,2,0)};
-            button.SetResourceReference(StyleProperty,"AuxiliaryAction");AutomationProperties.SetName(button,names[i]);
-            button.Click+=(_,_)=>SelectNetworkTab(tab);tabs.Children.Add(button);
-        }
-        Grid.SetRow(tabs,1);networkView.Children.Add(tabs);
-        Grid.SetRow(networkPage,2);networkView.Children.Add(networkPage);
+        Grid.SetRow(networkPage,1);networkView.Children.Add(networkPage);
         networkStatus.SetResourceReference(TextBlock.ForegroundProperty,"Muted");networkStatus.SetBinding(ToolTipProperty,new Binding(nameof(TextBlock.Text)){Source=networkStatus});
-        Grid.SetRow(networkStatus,3);networkView.Children.Add(networkStatus);
-        BuildTraffic();BuildProtect();BuildNetworkLog();
+        Grid.SetRow(networkStatus,2);networkView.Children.Add(networkStatus);
+        BuildTraffic();BuildProtect();BuildNetworkLog();BuildNetworkWidgets();
         networkTimer.Tick+=(_,_)=>PollNetwork();
-        IsVisibleChanged+=(_,_)=>{if(Showing){networkTimer.Start();PollNetwork();}else networkTimer.Stop();};
+        IsVisibleChanged+=(_,_)=>{if(Showing&&networkOnly){networkTimer.Start();PollNetwork();}else networkTimer.Stop();};
         SelectNetworkTab(0);
+    }
+
+    // NET-26: the Network view is a mode of its own. Its three widgets replace the performance
+    // cards, and the network service is polled only while it shows.
+    internal bool NetworkOnly
+    {
+        get=>networkOnly;
+        set
+        {
+            if(networkOnly==value)return;
+            networkOnly=value;ShowCards();
+            if(value&&Showing){networkTimer.Start();PollNetwork();}else if(!value)networkTimer.Stop();
+        }
+    }
+    void ShowCards()
+    {
+        cards.Visibility=networkOnly?Visibility.Collapsed:Visibility.Visible;
+        networkCards.Visibility=networkOnly?Visibility.Visible:Visibility.Collapsed;
+    }
+
+    // NET-26: the Network card (built with the performance cards), then GlassWire's usage gauge
+    // (NET-28) and its scope bars (NET-29), in the performance cards' style.
+    void BuildNetworkWidgets()
+    {
+        Button Widget(UIElement body,string name,Action open)
+        {
+            var button=new Button{Content=body,Padding=new Thickness(12,9,14,9),Focusable=true,HorizontalContentAlignment=HorizontalAlignment.Stretch,VerticalContentAlignment=VerticalAlignment.Stretch};
+            button.SetResourceReference(StyleProperty,"PerformanceCard");AutomationProperties.SetName(button,name);
+            button.Click+=(_,_)=>{if(selected!=Network)Select(Network);open();};
+            networkCards.Children.Add(button);return button;
+        }
+        FrameworkElement Side(TextBlock value,TextBlock rate,string arrow,string brush,bool right)
+        {
+            var stack=new StackPanel{VerticalAlignment=VerticalAlignment.Center};
+            var line=new StackPanel{Orientation=Orientation.Horizontal,HorizontalAlignment=right?HorizontalAlignment.Right:HorizontalAlignment.Left};
+            var mark=new TextBlock{Text=arrow,FontSize=16,FontWeight=FontWeights.SemiBold,Margin=right?new Thickness(4,0,0,0):new Thickness(0,0,4,0),VerticalAlignment=VerticalAlignment.Center};mark.SetResourceReference(TextBlock.ForegroundProperty,brush);
+            value.VerticalAlignment=VerticalAlignment.Center;
+            if(right){line.Children.Add(value);line.Children.Add(mark);}else{line.Children.Add(mark);line.Children.Add(value);}
+            rate.SetResourceReference(TextBlock.ForegroundProperty,"Muted");rate.HorizontalAlignment=line.HorizontalAlignment;
+            stack.Children.Add(line);stack.Children.Add(rate);return stack;
+        }
+        var gauge=new Grid();
+        gauge.RowDefinitions.Add(new(){Height=GridLength.Auto});gauge.RowDefinitions.Add(new());
+        foreach(var width in new[]{GridLength.Auto,new GridLength(1,GridUnitType.Star),GridLength.Auto})gauge.ColumnDefinitions.Add(new(){Width=width});
+        gaugeCaption.SetResourceReference(TextBlock.ForegroundProperty,"Muted");Grid.SetColumnSpan(gaugeCaption,3);gauge.Children.Add(gaugeCaption);
+        var down=Side(gaugeDown,gaugeDownRate,"\u2193","Accent",false);Grid.SetRow(down,1);gauge.Children.Add(down);
+        var arc=new Grid{Margin=new(0,4,0,0)};arc.Children.Add(networkGauge);arc.Children.Add(gaugeTotal);Grid.SetRow(arc,1);Grid.SetColumn(arc,1);gauge.Children.Add(arc);
+        var up=Side(gaugeUp,gaugeUpRate,"\u2191","TransferWarn",true);Grid.SetRow(up,1);Grid.SetColumn(up,2);gauge.Children.Add(up);
+        gaugeCard=Widget(gauge,"Download and upload",()=>{SelectNetworkTab(0);if(networkColumnsShown)ShowNetworkColumns(false);});
+        gaugeCard.Margin=new Thickness(0,0,10,0);
+        var scopes=new StackPanel();
+        scopeCaption.SetResourceReference(TextBlock.ForegroundProperty,"Muted");scopeCaption.Margin=new Thickness(0,0,0,3);scopes.Children.Add(scopeCaption);scopes.Children.Add(networkScopeRows);
+        scopeCard=Widget(scopes,"Internet (WAN), LAN and Tailscale",()=>{SelectNetworkTab(0);if(!networkColumnsShown)ShowNetworkColumns(true);});
+        ShowNetworkSummary();
+    }
+    void DensifyNetworkWidgets(bool compact,bool tight)
+    {
+        foreach(var card in new[]{gaugeCard,scopeCard})card.Padding=tight?new Thickness(6,9,6,9):new Thickness(12,9,14,9);
+        gaugeCard.Margin=new Thickness(0,0,tight?4:10,0);
+        gaugeDown.FontSize=gaugeUp.FontSize=tight?12:compact?14:16;
+        gaugeDownRate.Visibility=gaugeUpRate.Visibility=tight?Visibility.Collapsed:Visibility.Visible;
     }
 
     void SelectNetworkTab(int tab)
@@ -172,9 +258,9 @@ internal sealed partial class PerformancePanel
         };
         trafficPage.Children.Add(networkAppsPanel);
         var main=new Grid();Grid.SetColumn(main,1);trafficPage.Children.Add(main);
-        foreach(var height in new[]{GridLength.Auto,new GridLength(1,GridUnitType.Star),GridLength.Auto})main.RowDefinitions.Add(new(){Height=height});
+        foreach(var height in new[]{GridLength.Auto,new GridLength(1,GridUnitType.Star)})main.RowDefinitions.Add(new(){Height=height});
         // The toolbar: Filter at the left, graph/columns in the middle, scale, pause, range and refresh at the right.
-        var bar=new DockPanel{Margin=new(0,10,0,0)};main.Children.Add(bar);
+        var bar=new DockPanel();main.Children.Add(bar);
         NetworkToggle(networkFilter,"Filter","Show the apps panel","");networkFilter.Click+=(_,_)=>networkAppsPanel.Visibility=networkAppsPanel.Visibility==Visibility.Visible?Visibility.Collapsed:Visibility.Visible;
         DockPanel.SetDock(networkFilter,Dock.Left);bar.Children.Add(networkFilter);
         var right=new StackPanel{Orientation=Orientation.Horizontal};DockPanel.SetDock(right,Dock.Right);bar.Children.Add(right);
@@ -192,16 +278,16 @@ internal sealed partial class PerformancePanel
         right.Children.Add(networkRange);
         var refresh=Action("",()=>{networkClient.ForgetAbsence();LoadNetwork();});refresh.FontFamily=new("Segoe Fluent Icons");refresh.FontSize=13;refresh.Width=refresh.MinWidth=32;refresh.Padding=new Thickness(0);refresh.Margin=new Thickness(0,0,0,6);
         AutomationProperties.SetName(refresh,"Refresh network analysis");refresh.ToolTip="Refresh network analysis";right.Children.Add(refresh);
-        var modes=new StackPanel{Orientation=Orientation.Horizontal,HorizontalAlignment=HorizontalAlignment.Center};bar.Children.Add(modes);
-        NetworkToggle(networkGraphMode,"Graph","Show the traffic graph","");networkGraphMode.Click+=(_,_)=>ShowNetworkColumns(false);modes.Children.Add(networkGraphMode);
-        NetworkToggle(networkColumnsMode,"Columns","Show apps, hosts, traffic types and scopes in columns","");networkColumnsMode.Click+=(_,_)=>ShowNetworkColumns(true);modes.Children.Add(networkColumnsMode);
+        // NET-27: Graph and Columns as GlassWire's icon pill.
+        NetworkSegment(networkGraphMode,"\uE9D9",null,"Show the traffic graph");networkGraphMode.Click+=(_,_)=>ShowNetworkColumns(false);
+        NetworkSegment(networkColumnsMode,"\uE80A",null,"Show apps, hosts, traffic types and scopes in columns");networkColumnsMode.Click+=(_,_)=>ShowNetworkColumns(true);
+        var modes=NetworkPill(networkGraphMode,networkColumnsMode);modes.Margin=new Thickness(0,0,0,6);bar.Children.Add(modes);
         networkGraphMode.Tag="on";
         Grid.SetRow(networkChart,1);main.Children.Add(networkChart);
         var columnsScroll=new ScrollViewer{VerticalScrollBarVisibility=ScrollBarVisibility.Auto,Content=networkColumns,Visibility=Visibility.Collapsed};
         Grid.SetRow(columnsScroll,1);main.Children.Add(columnsScroll);
         networkColumns.Tag=columnsScroll;networkColumns.Visibility=Visibility.Visible;
         for(int i=0;i<4;i++)networkColumns.ColumnDefinitions.Add(new(){Width=new GridLength(1,GridUnitType.Star)});
-        Grid.SetRow(networkSummary,2);main.Children.Add(networkSummary);
         networkChart.RangeSelected+=(from,to)=>ZoomNetwork(from,to);
         networkChart.RangeCleared+=()=>ZoomNetwork(null,null);
     }
@@ -236,7 +322,7 @@ internal sealed partial class PerformancePanel
     // reloads from it at most every 5 s (NET-15).
     void PollNetwork()
     {
-        if(disposed||networkPolling||!Showing)return;
+        if(disposed||networkPolling||!Showing||!networkOnly)return;
         networkPolling=true;networkPoll=PollNetworkAsync();
     }
     async Task PollNetworkAsync()
@@ -261,7 +347,7 @@ internal sealed partial class PerformancePanel
             networkHistory.Enqueue((now,networkRate is {} rate?rate.In+rate.Out:null));
             Refresh();
             if(selected==Network&&networkTab==0&&NetworkLive&&!networkPaused&&networkZoom==null&&now-networkLoadedAt>=TimeSpan.FromSeconds(5)&&networkLoad.IsCompleted)LoadNetwork();
-            if(selected==Network&&networkTab==0)ShowNetworkSummary();
+            ShowNetworkSummary();
         }
         finally{networkPolling=false;}
     }
@@ -411,45 +497,39 @@ internal sealed partial class PerformancePanel
         finally{networkChoosing=false;}
     }
 
-    // NET-17: down and up totals with rates, the range total, and Internet, LAN and Tailscale with proportion bars.
+    // NET-17, NET-28, NET-29: the gauge (download and upload totals of the range with current rates,
+    // the total in the arc) and the WAN, LAN and Tailscale bars, of the selected app if there is one.
     void ShowNetworkSummary()
     {
-        networkSummary.Children.Clear();networkSummary.ColumnDefinitions.Clear();
+        if(gaugeCard==null)return;
         double inRate,outRate;
         if(networkApp is {} app){var live=networkLive.FirstOrDefault(r=>r.App==app);inRate=live?.InRate??0;outRate=live?.OutRate??0;}
         else{inRate=networkRate?.In??0;outRate=networkRate?.Out??0;}
-        int column=0;
-        void Cell(UIElement element,double width)
-        {
-            networkSummary.ColumnDefinitions.Add(new(){Width=new GridLength(width,GridUnitType.Star)});
-            Grid.SetColumn(element,column++);networkSummary.Children.Add(element);
-        }
-        StackPanel Figure(string caption,string value,string detail,string brush)
-        {
-            var stack=new StackPanel{Margin=new(0,0,14,0)};
-            var c=new TextBlock{Text=caption,FontSize=11};c.SetResourceReference(TextBlock.ForegroundProperty,"Muted");stack.Children.Add(c);
-            var v=new TextBlock{Text=value,FontSize=20,FontWeight=FontWeights.SemiBold,TextTrimming=TextTrimming.CharacterEllipsis};v.SetResourceReference(TextBlock.ForegroundProperty,brush);stack.Children.Add(v);
-            if(detail!=null){var d=new TextBlock{Text=detail,FontSize=11};d.SetResourceReference(TextBlock.ForegroundProperty,"Muted");stack.Children.Add(d);}
-            AutomationProperties.SetName(stack,caption+" "+value+(detail==null?"":" "+detail));
-            return stack;
-        }
-        Cell(Figure("↓ Download",MainWindow.Fmt(networkTotals.In),MainWindow.Fmt((long)inRate)+"/s now","Accent"),1);
-        Cell(Figure("↑ Upload",MainWindow.Fmt(networkTotals.Out),MainWindow.Fmt((long)outRate)+"/s now","TransferWarn"),1);
-        Cell(Figure("Total",MainWindow.Fmt(networkTotals.Total),networkApp==null?"all apps":networkAppName,"Palette.E8EEF6"),1);
-        var scopes=new StackPanel();
+        string range=networkZoom is {} z?$"{z.From.ToLocalTime():g}\u2013{z.To.ToLocalTime():t}":NetworkRanges[Math.Max(0,networkRange.SelectedIndex)];
+        gaugeCaption.Text=(networkApp==null?"All apps":networkAppName)+" \u00b7 "+range;
+        gaugeDown.Text=MainWindow.Fmt(networkTotals.In);gaugeUp.Text=MainWindow.Fmt(networkTotals.Out);
+        gaugeDownRate.Text=Rate(inRate);gaugeUpRate.Text=Rate(outRate);
+        gaugeTotal.Text=MainWindow.Fmt(networkTotals.Total);networkGauge.Set(networkTotals.In,networkTotals.Out);
+        string gauge=$"{gaugeCaption.Text}: download {gaugeDown.Text}, {gaugeDownRate.Text} now; upload {gaugeUp.Text}, {gaugeUpRate.Text} now; total {gaugeTotal.Text}";
+        AutomationProperties.SetName(gaugeCard,gauge);gaugeCard.ToolTip=gauge+"\nLoopback and Tailscale tunnel overhead are not counted.";
+        bool lastMinute=NetworkLive&&networkZoom==null;
+        scopeCaption.Text=lastMinute?"Last minute":range;
+        networkScopeRows.Children.Clear();
         long largest=Math.Max(1,new[]{"internet","lan","tailscale"}.Select(n=>networkScopes.TryGetValue(n,out var s)?s.Total:0).Max());
-        foreach(var (key,label) in new[]{("internet","Internet (WAN)"),("lan","LAN"),("tailscale","Tailscale")})
+        foreach(var (key,label) in new[]{("internet","WAN"),("lan","LAN"),("tailscale","Tailscale")})
         {
             var s=networkScopes.TryGetValue(key,out var x)?x:new(0,0);
-            var line=new DockPanel{Margin=new(0,1,0,1)};
-            var name=new TextBlock{Text=label,FontSize=11,Width=96};name.SetResourceReference(TextBlock.ForegroundProperty,"Muted");DockPanel.SetDock(name,Dock.Left);line.Children.Add(name);
-            var value=new TextBlock{Text=$"↓ {MainWindow.Fmt(s.In)} ↑ {MainWindow.Fmt(s.Out)}",FontSize=11,Width=150,TextAlignment=TextAlignment.Right};DockPanel.SetDock(value,Dock.Right);line.Children.Add(value);
-            var bar=NetworkBar(s.In,s.Out,(double)s.Total/largest);bar.Margin=new Thickness(0,0,8,0);bar.VerticalAlignment=VerticalAlignment.Center;line.Children.Add(bar);
-            AutomationProperties.SetName(line,$"{label}: download {MainWindow.Fmt(s.In)}, upload {MainWindow.Fmt(s.Out)}");
-            scopes.Children.Add(line);
+            var row=new StackPanel{Margin=new(0,0,0,4)};
+            var line=new StackPanel{Orientation=Orientation.Horizontal};
+            line.Children.Add(new TextBlock{Text=label,FontSize=12,FontWeight=FontWeights.SemiBold});
+            var value=new TextBlock{Text=MainWindow.Fmt(s.Total),FontSize=12,Margin=new(6,0,0,0)};value.SetResourceReference(TextBlock.ForegroundProperty,"Muted");line.Children.Add(value);
+            row.Children.Add(line);
+            var bar=NetworkBar(s.In,s.Out,(double)s.Total/largest,6);bar.Margin=new Thickness(0,3,0,0);row.Children.Add(bar);
+            AutomationProperties.SetName(row,$"{label} {MainWindow.Fmt(s.Total)}: download {MainWindow.Fmt(s.In)}, upload {MainWindow.Fmt(s.Out)}");
+            row.ToolTip=$"{(key=="internet"?"Internet (WAN)":label)} \u00b7 {scopeCaption.Text}\n\u2193 {MainWindow.Fmt(s.In)} \u2191 {MainWindow.Fmt(s.Out)}";
+            networkScopeRows.Children.Add(row);
         }
-        scopes.ToolTip=networkSplit+"\nLoopback and Tailscale tunnel overhead are not counted.";
-        Cell(scopes,2.2);
+        scopeCard.ToolTip=networkSplit+"\nLoopback and Tailscale tunnel overhead are not counted.";
     }
 
     // A down/up proportion bar: download in the accent colour, upload in the second transfer colour.
@@ -590,6 +670,35 @@ internal static class NetworkTrafficTypes
         var rows=ports.EnumerateArray().Select(p=>(Name:Name(p.TryGetProperty("proto",out var pr)?pr.GetString():"other",NetworkTraffic.Long(p,"port")),In:NetworkTraffic.Long(p,"in"),Out:NetworkTraffic.Long(p,"out")))
             .GroupBy(p=>p.Name).Select(g=>(g.Key,g.Sum(x=>x.In),g.Sum(x=>x.Out))).OrderByDescending(p=>p.Item2+p.Item3).ToArray();
         return(rows,covered);
+    }
+}
+
+// NET-28: GlassWire's half-ring gauge: the download share from the left in the accent colour,
+// the upload share after it in the second transfer colour, on a muted track.
+internal sealed class NetworkGauge : FrameworkElement
+{
+    internal long Down{get;private set;}
+    internal long Up{get;private set;}
+    internal void Set(long down,long up){if(Down==down&&Up==up)return;Down=down;Up=up;InvalidateVisual();}
+    protected override void OnRender(DrawingContext drawing)
+    {
+        double width=ActualWidth,height=ActualHeight;if(width<=0||height<=0)return;
+        double thickness=Math.Clamp(height*0.14,3,6);
+        double radius=Math.Min(width/2-thickness/2-1,height-thickness-2);if(radius<=2)return;
+        var centre=new Point(width/2,height-thickness/2-1);
+        Point At(double fraction)=>new(centre.X-radius*Math.Cos(Math.PI*fraction),centre.Y-radius*Math.Sin(Math.PI*fraction));
+        void Arc(double from,double to,Brush brush)
+        {
+            if(to-from<0.0005)return;
+            var geometry=new StreamGeometry();
+            using(var context=geometry.Open()){context.BeginFigure(At(from),false,false);context.ArcTo(At(to),new Size(radius,radius),0,false,SweepDirection.Clockwise,true,false);}
+            geometry.Freeze();drawing.DrawGeometry(null,new Pen(brush,thickness),geometry);
+        }
+        Arc(0,1,TryFindResource("Palette.12FFFFFF") as Brush??Brushes.Gray);
+        double total=(double)Down+Up;if(total<=0)return;
+        double split=Down/total;
+        Arc(0,split,TryFindResource("Accent") as Brush??Brushes.DodgerBlue);
+        Arc(split,1,TryFindResource("TransferWarn") as Brush??Brushes.HotPink);
     }
 }
 

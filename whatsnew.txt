@@ -1,6 +1,13 @@
 # Every release's notes, newest first, shown by What's new (WhatsNewWindow.cs).
 # "## version | date | title", then the notes: "- " a point, a line in ** ** a heading, anything else a paragraph.
 
+## 1.1.151 | 2026-12-04 | Network view of its own
+- **Network on its own**: the Network button opens the Network view as its own mode; Performance shows only CPU, RAM, GPU, drive I/O and folder I/O.
+- **Three network widgets**: the Network view's bottom strip shows the Network card, a gauge with download and upload totals and rates around the range total, and WAN, LAN and Tailscale bars split into download and upload.
+- **Compact header**: the title, the Traffic Monitor, Protect and Log tabs and Back to files share one row; the graph gets the space.
+- **GlassWire-style switches**: the tabs and the graph and columns switch are segmented pills.
+- **New Network icon**: the toolbar button shows a wired-network monitor.
+
 ## 1.1.150 | 2026-12-04 | GlassWire rules and folder blocks
 - **Move GlassWire's rules**: Network → Protect → GlassWire rules shows how GlassWire's firewall rules would move to Pathweft without changing what is allowed or blocked: the blocks and allows that matter become Pathweft rules with the same programs, directions and networks, each with its reason; rules that change nothing are dropped and rules limited to ports or addresses stay. Move to Pathweft does it, then checks every result against the one before.
 - **Undo the move**: puts GlassWire's rules back exactly as they were. Pathweft saves the whole firewall policy and every rule it removes first.

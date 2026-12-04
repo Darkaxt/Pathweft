@@ -193,13 +193,15 @@ internal static class ExplorerIcons
         group.Children.Add(new GeometryDrawing(null,new Pen(CommandAccent,1.15){LineJoin=PenLineJoin.Round,StartLineCap=PenLineCap.Round,EndLineCap=PenLineCap.Round},Geometry.Parse("M2,9 L5,9 6.5,5 9,12 10.5,7 14,7")));
         group.Freeze();var image=new DrawingImage(group);image.Freeze();return image;
     }
-    // NET-14: download (accent) and upload arrows for the Network button.
+    // NET-14: the owner's chosen glyph for the Network button (Windows' wired
+    // network icon): a monitor on its stand with a network plug (accent) on its
+    // top-right corner, the cable forming the monitor's right edge.
     internal static DrawingImage Network()
     {
         var group=new DrawingGroup();group.Children.Add(new GeometryDrawing(Brushes.Transparent,null,new RectangleGeometry(new Rect(0,0,16,16))));
         Pen Line(Brush brush)=>new(brush,1.15){LineJoin=PenLineJoin.Round,StartLineCap=PenLineCap.Round,EndLineCap=PenLineCap.Round};
-        group.Children.Add(new GeometryDrawing(null,Line(CommandAccent),Geometry.Parse("M5,2 L5,13.5 M2,10.5 L5,13.5 8,10.5")));
-        group.Children.Add(new GeometryDrawing(null,Line(CommandInk),Geometry.Parse("M11,14 L11,2.5 M8,5.5 L11,2.5 14,5.5")));
+        group.Children.Add(new GeometryDrawing(null,Line(CommandInk),Geometry.Parse("M11.25,1.5 L1.5,1.5 1.5,11.75 12.75,11.75 M5.5,11.75 L5.5,14.5 M9.75,11.75 L9.75,14.5 M3.5,14.5 L11.75,14.5")));
+        group.Children.Add(new GeometryDrawing(null,Line(CommandAccent),Geometry.Parse("M11.25,1 L15,1 15,6.5 11.25,6.5 Z M11.25,3.5 L15,3.5 M13.125,6.5 L13.125,14.5")));
         group.Freeze();var image=new DrawingImage(group);image.Freeze();return image;
     }
     internal static DrawingImage Crossed(DrawingImage source)

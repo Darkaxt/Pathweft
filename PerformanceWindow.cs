@@ -14,6 +14,8 @@ public partial class MainWindow
     Task paneModeWork=Task.CompletedTask;
     Task maintenanceRetiring=Task.CompletedTask;
     readonly Dictionary<PaneView,bool> performanceModes=new();
+    // NET-26: the Network view is its own mode, not a Performance card.
+    readonly Dictionary<PaneView,bool> networkModes=new();
     void InitializePerformance()
     {
         InitializeAdministrator();
@@ -21,7 +23,8 @@ public partial class MainWindow
         Grid.SetRow(performance,1);((Grid)StatsRow.Parent).Children.Add(performance);
         Grid.SetRow(performance.Analysis,0);((Grid)StatsRow.Parent).Children.Add(performance.Analysis);
         performance.NetworkNotice+=ShowNetworkNotice;
-        performance.AnalysisChanged+=()=>{ShowAnalysis();if(performance.Selected<0&&!maintenanceVisible)active?.FocusList();};
+        // NET-26: Back to files in the Network view leaves the Network mode for the files.
+        performance.AnalysisChanged+=()=>{if(performance.Selected<0&&NetworkMode){networkModes[active]=false;ArrangeStats();}ShowAnalysis();if(performance.Selected<0&&!maintenanceVisible)active?.FocusList();};
         IsVisibleChanged+=(_,_)=>RefreshPerformance();
         StateChanged+=(_,_)=>RefreshPerformance();
         Activated+=(_,_)=>performance.OwnerFocusChanged();Deactivated+=(_,_)=>performance.OwnerFocusChanged();
@@ -55,19 +58,21 @@ public partial class MainWindow
         {
         if(maintenanceVisible)draining=CloseMaintenance();
         if(active==null)return;
+        bool wasNetwork=NetworkMode;networkModes[active]=false;
         performanceModes[active]=!performanceModes.GetValueOrDefault(active);
-        if(!performanceModes[active])performance.Select(-1);
+        if(!performanceModes[active]||wasNetwork)performance.Select(-1);
         RefreshPerformance();ArrangeStats();
         }
         finally{changingPaneMode=false;}
         await draining;
     }
-    // NET-14: the Network button opens the Network view directly and leads back to the files.
+    // NET-14, NET-26: the Network button opens the Network view, a mode of its own with its own
+    // widgets, and leads back to the files.
     async void Network_Click(object sender,RoutedEventArgs e)
     {
         if(changingPaneMode)return;paneModeWork=ToggleNetwork();await paneModeWork;
     }
-    bool NetworkMode=>PerformanceMode&&performance?.Selected==PerformancePanel.Network;
+    bool NetworkMode=>!maintenanceVisible&&active!=null&&networkModes.GetValueOrDefault(active);
     async Task ToggleNetwork()
     {
         if(changingPaneMode)return;changingPaneMode=true;
@@ -76,8 +81,8 @@ public partial class MainWindow
         {
         if(maintenanceVisible)draining=CloseMaintenance();
         if(active==null)return;
-        if(NetworkMode){performance.Select(-1);performanceModes[active]=false;}
-        else{performanceModes[active]=true;RefreshPerformance();performance.Select(PerformancePanel.Network);}
+        if(NetworkMode){networkModes[active]=false;performance.Select(-1);}
+        else{performanceModes[active]=false;networkModes[active]=true;RefreshPerformance();performance.Select(PerformancePanel.Network);}
         RefreshPerformance();ArrangeStats();
         }
         finally{changingPaneMode=false;}
@@ -87,15 +92,15 @@ public partial class MainWindow
     void RefreshPerformance()
     {
         if(performance==null)return;
-        performance.SetFolder(active?.Dir);
-        Motion.SetShown(performance,!maintenanceVisible&&PerformanceMode&&IsVisible&&WindowState!=WindowState.Minimized);
+        performance.SetFolder(active?.Dir);performance.NetworkOnly=NetworkMode;
+        Motion.SetShown(performance,!maintenanceVisible&&(PerformanceMode||NetworkMode)&&IsVisible&&WindowState!=WindowState.Minimized);
         ShowAnalysis();
         PerformanceCommand.Tag=PerformanceMode?"on":null;
         AutomationProperties.SetItemStatus(PerformanceCommand,PerformanceMode?"On":"Off");
         string label=PerformanceMode?"Show folder statistics":"Show performance";
         PerformanceCommand.ToolTip=label;AutomationProperties.SetName(PerformanceCommand,label);
     }
-    bool AnalysisVisible=>maintenanceVisible&&maintenance?.Expanded==true||performance?.Selected>=0&&PerformanceMode;
+    bool AnalysisVisible=>maintenanceVisible&&maintenance?.Expanded==true||performance?.Selected>=0&&(PerformanceMode||NetworkMode);
     void ShowAnalysis()
     {
         if(performance==null)return;
@@ -110,9 +115,9 @@ public partial class MainWindow
         // the panes disables everything except its own button, which leads back; Transfers is
         // global. File actions thereby never target a selection hidden behind the view.
         bool files=!AnalysisVisible;
-        var owner=files?null:maintenanceVisible?MaintenanceCommand:PerformanceCommand;
+        var owner=files?null:maintenanceVisible?MaintenanceCommand:NetworkMode?NetworkCommand:PerformanceCommand;
         foreach(var button in CommandButtons.Children.OfType<Button>())
-            if(button!=TransfersButton&&button!=AdministratorCommand&&button!=AnalyzeSpaceCommand&&button!=IndexContentsCommand)button.IsEnabled=files||button==owner||button==NetworkCommand&&!maintenanceVisible;
+            if(button!=TransfersButton&&button!=AdministratorCommand&&button!=AnalyzeSpaceCommand&&button!=IndexContentsCommand)button.IsEnabled=files||button==owner||(button==NetworkCommand||button==PerformanceCommand)&&!maintenanceVisible;
         RefreshNetworkCommand();
         UpdateSpaceCommandState();
         MaintenanceCommand.Tag=maintenanceVisible?"on":null;
@@ -147,7 +152,7 @@ public partial class MainWindow
             maintenance.AnalysisChanged+=ShowAnalysis;
             maintenance.Back+=()=>{ShowAnalysis();active?.FocusList();};
         }
-        if(active!=null)performanceModes[active]=false;
+        if(active!=null){performanceModes[active]=false;networkModes[active]=false;}
         performance.Select(-1);maintenanceVisible=true;ArrangeStats();loading=OpenMaintenance();
         }
         }
