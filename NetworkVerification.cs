@@ -8,6 +8,8 @@ using System.Text.Json;
 using System.Text.Json.Nodes;
 using System.Windows;
 using System.Windows.Controls;
+using System.Windows.Media;
+using System.Windows.Media.Imaging;
 using System.Windows.Threading;
 
 namespace FileExplorer;
@@ -16,6 +18,19 @@ namespace FileExplorer;
 // against a fake NET-07 pipe that answers with fixed data, then with no service.
 public partial class MainWindow
 {
+    // Design review only: with PATHWEFT_NETWORK_CAPTURE set, the scenario renders the window to PNGs there.
+    void CaptureNetwork(string name)
+    {
+        string dir=Environment.GetEnvironmentVariable("PATHWEFT_NETWORK_CAPTURE");
+        if(string.IsNullOrEmpty(dir)||Content is not FrameworkElement content||content.ActualWidth<1)return;
+        Directory.CreateDirectory(dir);
+        var dpi=VisualTreeHelper.GetDpi(content);
+        var bitmap=new RenderTargetBitmap((int)(content.ActualWidth*dpi.DpiScaleX),(int)(content.ActualHeight*dpi.DpiScaleY),dpi.PixelsPerInchX,dpi.PixelsPerInchY,PixelFormats.Pbgra32);
+        bitmap.Render(content);
+        var png=new PngBitmapEncoder();png.Frames.Add(BitmapFrame.Create(bitmap));
+        using var file=File.Create(Path.Combine(dir,name+".png"));png.Save(file);
+    }
+
     internal async Task VerifyNetwork106(string root,Action<bool,string> check)
     {
         performance.AutomaticIo=false;Settings.Stats=2;ApplyStats();SetSinglePane(true);SetActive(Left);
@@ -53,14 +68,17 @@ public partial class MainWindow
         check(performance.NetworkStatusForVerification.Contains("service stopped"),"NET-10 status names the recorded gap: "+performance.NetworkStatusForVerification);
         var pins=performance.NetworkChartForVerification.Pins;
         check(pins.Length==1&&pins[0].Name=="The curl executable","NET-15 first network activity in the range is pinned: "+pins.Length);
+        CaptureNetwork("1-traffic-hour");
         check(performance.NetworkSummaryForVerification.Children.Count==4,"NET-17 summary: download, upload, total and the scopes");
         performance.NetworkFilterPanelForVerification(true);await Settle();
         check(performance.NetworkFilterPanelShownForVerification,"NET-16 Filter shows the apps panel");
+        CaptureNetwork("2-traffic-filter-panel");
         int zoomFrom=fake.Requests.Count;var z0=started.AddMinutes(-40);var z1=started.AddMinutes(-20);
         performance.NetworkZoomForVerification(z0,z1);await performance.NetworkLoadForVerification;await Settle();
         var zoomAsked=fake.Requests.Skip(zoomFrom).ToArray();
         check(zoomAsked.Any(r=>r.Contains("\"op\":\"usage\"")&&r.Contains("\"start\":"+z0.ToUnixTimeSeconds())&&r.Contains("\"end\":"+z1.ToUnixTimeSeconds()))&&!zoomAsked.Any(r=>r.Contains("\"op\":\"series\"")),"NET-15 a narrowed window reloads totals and apps for it, keeping the graph");
         performance.NetworkShowColumnsForVerification(true);await Task.Delay(50);await performance.NetworkLoadForVerification;await Settle();
+        CaptureNetwork("3-traffic-columns");
         var ports=performance.NetworkPortsForVerification;
         check(ports.Length==3&&ports[0].Name=="HTTPS"&&ports.Any(p=>p.Name=="DNS")&&ports.Any(p=>p.Name=="TCP 51234")&&performance.NetworkColumnsForVerification.Children.Count==4,"NET-18 columns: apps, hosts, traffic types named from ports, scopes: "+string.Join(", ",ports.Select(p=>p.Name)));
         performance.NetworkShowColumnsForVerification(false);performance.NetworkZoomForVerification(null,null);await Task.Delay(50);await performance.NetworkLoadForVerification;await Settle();
@@ -97,6 +115,7 @@ public partial class MainWindow
     async Task VerifyNetworkProtect116(FakeNetworkService fake,Action<bool,string> check,Func<Task> settle)
     {
         performance.NetworkTabSelectForVerification(1);await Task.Delay(50);await performance.ProtectLoadForVerification;await settle();
+        CaptureNetwork("4-protect");
         var rows=performance.ProtectRowsForVerification;
         var curl=rows.FirstOrDefault(r=>r.Id==24);var svchost=rows.FirstOrDefault(r=>r.Id==30);var refused=rows.FirstOrDefault(r=>r.Id==31);
         check(curl!=null&&curl.Down==20_037_999&&curl.PublisherText=="Microsoft Windows · 8.9.1"&&curl.HostsText=="speed.cloudflare.com  +2 more"&&curl.InText=="Allowed"&&curl.OutText=="Allowed"&&curl.DownRateText.EndsWith("/s"),
@@ -121,6 +140,7 @@ public partial class MainWindow
         await performance.ProtectSwitchForVerification();await settle();
         check(performance.ProtectOnForVerification,"NET-19 and on again");
         performance.NetworkTabSelectForVerification(2);await performance.NetworkDigestCheckNowForVerification();await settle();
+        CaptureNetwork("5-log");
         string log=performance.NetworkLogTextForVerification;
         check((log.Contains("Today")||log.Contains("Yesterday"))&&log.Contains("The curl executable, Microsoft Windows"),"NET-20 Log: first network activity by day: "+log.Replace("\n"," | ")[..Math.Min(300,log.Length)]);
     }

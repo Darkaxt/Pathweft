@@ -832,6 +832,6 @@ internal sealed class NetworkChart : FrameworkElement
     protected override void OnKeyDown(KeyEventArgs e)
     {
         base.OnKeyDown(e);
-        if(e.Key==Key.Escape&&Zoomed){Reset();e.Handled=true;}
+        if(e.Key==System.Windows.Input.Key.Escape&&Zoomed){Reset();e.Handled=true;}
     }
 }
