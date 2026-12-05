@@ -40,8 +40,12 @@ internal sealed partial class PerformancePanel
     // NET-39: the map in the graph's place, with Live Connections and the zoom buttons on it.
     readonly NetworkMap networkMap=new(){Margin=new(0,8,0,0),ClipToBounds=true};
     readonly Grid networkMapHost=new(){Visibility=Visibility.Collapsed};
+    // NET-48: a clicked country's hosts, as GlassWire lists them.
+    readonly Popup networkCountryPopup=new(){StaysOpen=false,AllowsTransparency=true,Placement=PlacementMode.Relative,PopupAnimation=PopupAnimation.Fade};
+    readonly StackPanel networkCountryRows=new();readonly TextBlock networkCountryTitle=new(){FontSize=12,FontWeight=FontWeights.SemiBold,VerticalAlignment=VerticalAlignment.Center,TextTrimming=TextTrimming.CharacterEllipsis};
+    readonly Image networkCountryFlag=new(){Width=16,Height=11,Margin=new(0,0,8,0),VerticalAlignment=VerticalAlignment.Center};
     readonly TextBlock networkMapCaption=new(){FontSize=11,Margin=new(0,10,0,0),HorizontalAlignment=HorizontalAlignment.Center,VerticalAlignment=VerticalAlignment.Top,IsHitTestVisible=false};
-    bool networkMapShown,networkMapLive;
+    bool networkMapShown,networkMapLive;string networkMapView;
     NetworkHostRow[] networkMapHosts=[];
     // NET-41: WAN & LAN (0), WAN (1) or LAN (2), for the hosts, the countries and the map.
     int networkWanLan;
@@ -133,6 +137,10 @@ internal sealed partial class PerformancePanel
     internal Task NetworkPollNowForVerification(){PollNetwork();return networkPoll;}
     internal void NetworkPauseForVerification(bool on)=>PauseNetwork(on);
     internal NetworkMap NetworkMapForVerification=>networkMap;
+    internal Popup NetworkCountryPopupForVerification=>networkCountryPopup;
+    internal string[] NetworkCountryRowsForVerification=>networkCountryRows.Children.OfType<FrameworkElement>().Select(AutomationProperties.GetName).ToArray();
+    internal string NetworkCountryTitleForVerification=>networkCountryTitle.Text;
+    internal void NetworkReloadForVerification()=>LoadNetwork(appsToo:false,series:false);
     internal bool NetworkMapShownForVerification=>networkMapHost.Visibility==Visibility.Visible;
     internal string NetworkMapCaptionForVerification=>networkMapCaption.Text;
     internal void NetworkModeForVerification(int mode)=>ShowNetworkMode(mode);
@@ -140,6 +148,8 @@ internal sealed partial class PerformancePanel
     internal void NetworkWanLanForVerification(int index)=>SetNetworkWanLan(index);
     internal string NetworkCsvForVerification=>NetworkCsv();
     internal bool NetworkAppsCloseShownForVerification=>networkAppsClose.Visibility==Visibility.Visible;
+    internal void NetworkClickForVerification(bool close)=>(close?networkAppsClose:networkFilter).RaiseEvent(new RoutedEventArgs(System.Windows.Controls.Primitives.ButtonBase.ClickEvent));
+    internal double NetworkColumnsWidthForVerification=>((ScrollViewer)networkColumns.Tag).ActualWidth;
     internal bool NetworkExportShownForVerification=>networkExport.Visibility==Visibility.Visible;
 #endif
 
@@ -404,6 +414,7 @@ internal sealed partial class PerformancePanel
         Grid.SetRow(networkMapHost,1);main.Children.Add(networkMapHost);
         networkMapCaption.SetResourceReference(TextBlock.ForegroundProperty,"Muted");
         networkMapHost.Children.Add(networkMap);networkMapHost.Children.Add(networkMapCaption);
+        BuildCountryPopup();networkMap.CountryClicked+=ShowCountryHosts;
         NetworkToggle(networkLiveButton,"Live Connections","Show only the connections of the last 2 minutes");
         networkLiveButton.HorizontalAlignment=HorizontalAlignment.Left;networkLiveButton.VerticalAlignment=VerticalAlignment.Bottom;networkLiveButton.Margin=new Thickness(0,0,0,4);
         networkLiveButton.Click+=(_,_)=>SetNetworkMapLive(!networkMapLive);networkMapHost.Children.Add(networkLiveButton);
@@ -489,15 +500,16 @@ internal sealed partial class PerformancePanel
         ((ScrollViewer)networkColumns.Tag).Visibility=mode==1?Visibility.Visible:Visibility.Collapsed;
         networkMapHost.Visibility=mode==2?Visibility.Visible:Visibility.Collapsed;
         networkExport.Visibility=mode==1?Visibility.Visible:Visibility.Collapsed;
-        // NET-41: in Columns the apps panel is the left column and stays open.
-        networkAppsClose.Visibility=mode==1?Visibility.Collapsed:Visibility.Visible;
+        // NET-41, NET-45: opening Columns shows the apps panel as its left column; its close button collapses it
+        // and the Filter button opens it again, as on the graph and the map.
         if(mode==1)ShowAppsPanel(true);
+        networkCountryPopup.IsOpen=false;
         LoadNetwork();
     }
 
     void SetNetworkMapLive(bool on)
     {
-        networkMapLive=on;networkLiveButton.Tag=on?"on":null;AutomationProperties.SetItemStatus(networkLiveButton,on?"On":"Off");
+        networkMapLive=on;networkMap.Live=on;networkLiveButton.Tag=on?"on":null;AutomationProperties.SetItemStatus(networkLiveButton,on?"On":"Off");
         LoadNetwork(appsToo:false,series:false);
     }
 
@@ -522,10 +534,77 @@ internal sealed partial class PerformancePanel
         .Select(g=>new NetworkMap.CountryTraffic(g.Key,g.Count(),g.Sum(h=>h.In),g.Sum(h=>h.Out),g.OrderByDescending(h=>h.In+h.Out).Take(5).Select(h=>$"{h.Host} · {MainWindow.Fmt(h.In+h.Out)}").ToArray()))
         .OrderByDescending(c=>c.In+c.Out).ToArray();
 
+    // NET-48: GlassWire's country list: the flag and "Country (N hosts)", then Apps, download and upload
+    // columns, an All row and each host with its flag, its first app's icon and "+N" for the others.
+    void BuildCountryPopup()
+    {
+        var card=new Border{CornerRadius=new(8),BorderThickness=new(1),Padding=new(0,6,0,6),Width=460,Margin=new(0,0,8,8),Focusable=true};
+        card.SetResourceReference(Border.BackgroundProperty,"Palette.1C2029");card.SetResourceReference(Border.BorderBrushProperty,"Palette.2EFFFFFF");
+        card.SetResourceReference(System.Windows.Documents.TextElement.ForegroundProperty,"Palette.E8EEF6");
+        card.Effect=new System.Windows.Media.Effects.DropShadowEffect{BlurRadius=14,ShadowDepth=3,Opacity=0.45};
+        var stack=new StackPanel();card.Child=stack;
+        var head=CountryRow(networkCountryFlag,networkCountryTitle,Muted("Apps"),Muted("\u2193"),Muted("\u2191"));head.Margin=new(12,0,12,4);stack.Children.Add(head);
+        stack.Children.Add(new ScrollViewer{Content=networkCountryRows,MaxHeight=260,VerticalScrollBarVisibility=ScrollBarVisibility.Auto,HorizontalScrollBarVisibility=ScrollBarVisibility.Disabled});
+        card.KeyDown+=(_,e)=>{if(e.Key==Key.Escape){networkCountryPopup.IsOpen=false;e.Handled=true;}};
+        networkCountryPopup.Child=card;networkCountryPopup.PlacementTarget=networkMap;
+        static TextBlock Muted(string text){var t=new TextBlock{Text=text,FontSize=12,VerticalAlignment=VerticalAlignment.Center};t.SetResourceReference(TextBlock.ForegroundProperty,"Muted");return t;}
+    }
+    static Grid CountryRow(FrameworkElement icon,FrameworkElement name,FrameworkElement apps,FrameworkElement down,FrameworkElement up)
+    {
+        var row=new Grid{Margin=new(12,0,12,0),MinHeight=26};
+        foreach(var w in new[]{new GridLength(24),new GridLength(1,GridUnitType.Star),new GridLength(64),new GridLength(76),new GridLength(76)})row.ColumnDefinitions.Add(new(){Width=w});
+        int i=0;
+        foreach(var cell in new[]{icon,name,apps,down,up})
+        {
+            if(cell!=null){Grid.SetColumn(cell,i);row.Children.Add(cell);if(i>=3)cell.HorizontalAlignment=HorizontalAlignment.Right;}
+            i++;
+        }
+        return row;
+    }
+    void ShowCountryHosts(string code,Point at)
+    {
+        var hosts=NetworkScoped(networkMapHosts).Where(h=>string.Equals(h.Country,code,StringComparison.OrdinalIgnoreCase)).OrderByDescending(h=>h.In+h.Out).ToArray();
+        if(hosts.Length==0)return;
+        var apps=networkAppRows.GroupBy(a=>a.App).ToDictionary(g=>g.Key,g=>g.First());
+        var flag=NetworkGeo.Flag(code);
+        networkCountryFlag.Source=flag;
+        networkCountryTitle.Text=$"{NetworkGeo.Name(code)} ({hosts.Length} host{(hosts.Length==1?"":"s")})";
+        networkCountryRows.Children.Clear();
+        static TextBlock Text(string t)=>new(){Text=t,FontSize=12,VerticalAlignment=VerticalAlignment.Center,TextTrimming=TextTrimming.CharacterEllipsis};
+        long down=hosts.Sum(h=>h.In),up=hosts.Sum(h=>h.Out);
+        var globe=new TextBlock{Text="\uE774",FontFamily=new("Segoe Fluent Icons"),FontSize=13,VerticalAlignment=VerticalAlignment.Center};
+        var all=CountryRow(globe,Text("All"),null,Text(MainWindow.Fmt(down)),Text(MainWindow.Fmt(up)));
+        AutomationProperties.SetName(all,$"All: download {MainWindow.Fmt(down)}, upload {MainWindow.Fmt(up)}");networkCountryRows.Children.Add(all);
+        foreach(var h in hosts)
+        {
+            var known=h.Apps.Where(apps.ContainsKey).Select(a=>apps[a]).OrderByDescending(a=>a.In+a.Out).ToArray();
+            FrameworkElement appCell=null;
+            if(h.Apps.Length>0)
+            {
+                var cell=new StackPanel{Orientation=Orientation.Horizontal,VerticalAlignment=VerticalAlignment.Center};
+                if(known.Length>0&&known[0].Icon!=null)cell.Children.Add(new Image{Source=known[0].Icon,Width=16,Height=16,VerticalAlignment=VerticalAlignment.Center});
+                else cell.Children.Add(new TextBlock{Text="\uE71D",FontFamily=new("Segoe Fluent Icons"),FontSize=13,VerticalAlignment=VerticalAlignment.Center});
+                if(h.Apps.Length>1){var more=Text("+"+(h.Apps.Length-1).ToString(CultureInfo.CurrentCulture));more.Margin=new(6,0,0,0);cell.Children.Add(more);}
+                int other=h.Apps.Length-known.Length;
+                cell.ToolTip=string.Join("\n",known.Select(a=>a.Name))+(other>0?$"\n{other} other app{(other==1?"":"s")}":"");
+                appCell=cell;
+            }
+            var name=Text(h.Host);name.ToolTip=(h.Host==h.Address?h.Address:$"{h.Host}\n{h.Address}")+(string.IsNullOrEmpty(h.Ports)?"":$"\nPorts {h.Ports}");
+            var row=CountryRow(flag==null?null:new Image{Source=flag,Width=16,Height=11,VerticalAlignment=VerticalAlignment.Center},name,appCell,Text(MainWindow.Fmt(h.In)),Text(MainWindow.Fmt(h.Out)));
+            AutomationProperties.SetName(row,$"{h.Host}: {h.Apps.Length} app{(h.Apps.Length==1?"":"s")}"+(h.Apps.Length>1?$" (+{h.Apps.Length-1})":"")+$", download {MainWindow.Fmt(h.In)}, upload {MainWindow.Fmt(h.Out)}");
+            networkCountryRows.Children.Add(row);
+        }
+        networkCountryPopup.HorizontalOffset=Math.Max(0,Math.Min(at.X-40,networkMap.ActualWidth-470));networkCountryPopup.VerticalOffset=at.Y+14;
+        networkCountryPopup.IsOpen=true;
+        networkCountryPopup.Child?.Focus();
+    }
+
     void ShowNetworkMap()
     {
         networkMap.Home??=NetworkGeo.Home();
         var countries=NetworkCountries(NetworkScoped(networkMapHosts));
+        // NET-46: only a refresh of the same view pulses
+        string view=$"{networkApp}|{networkWanLan}|{networkMapLive}";if(view!=networkMapView){networkMapView=view;networkMap.Rebase();}
         networkMap.Set(countries);
         int hosts=countries.Sum(c=>c.Hosts);
         string caption=networkWanLan==2?"LAN and Tailscale hosts have no country":
@@ -938,6 +1017,8 @@ public sealed class NetworkHostRow
     public string Ports{get;init;}
     // NET-40: the address's country from the shipped table, or null.
     public string Country{get;init;}
+    // NET-48: the apps that used the host in the range (the service gives them from 1.1.156).
+    public long[] Apps{get;init;}=[];
     public long In{get;init;}
     public long Out{get;init;}
     public string DownText=>MainWindow.Fmt(In);
@@ -949,7 +1030,8 @@ public sealed class NetworkHostRow
         {
             string ip=h.TryGetProperty("ip",out var i)?i.GetString():"",name=h.TryGetProperty("name",out var n)&&n.ValueKind==JsonValueKind.String?n.GetString():null;
             string ports=h.TryGetProperty("ports",out var p)&&p.ValueKind==JsonValueKind.Array?string.Join(", ",p.EnumerateArray().Take(6).Select(x=>x.ToString()))+(p.GetArrayLength()>6?", …":""):"";
-            return new NetworkHostRow{Host=name??ip,Address=ip,Country=NetworkGeo.Country(ip),Scope=h.TryGetProperty("scope",out var s)?s.GetString():"",Ports=ports,In=NetworkTraffic.Long(h,"in"),Out=NetworkTraffic.Long(h,"out")};
+            return new NetworkHostRow{Host=name??ip,Address=ip,Country=NetworkGeo.Country(ip),Scope=h.TryGetProperty("scope",out var s)?s.GetString():"",Ports=ports,In=NetworkTraffic.Long(h,"in"),Out=NetworkTraffic.Long(h,"out"),
+                Apps=h.TryGetProperty("apps",out var a)&&a.ValueKind==JsonValueKind.Array?a.EnumerateArray().Where(x=>x.ValueKind==JsonValueKind.Number).Select(x=>x.GetInt64()).ToArray():[]};
         }).ToArray();
     }
 }

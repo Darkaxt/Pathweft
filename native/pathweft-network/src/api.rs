@@ -484,7 +484,7 @@ fn hosts(conn: &Connection, req: &Value, ctx: &Context) -> Result<Value, String>
         (
             "fine",
             format!(
-                "SELECT h.ip, n.name, SUM(x.rx), SUM(x.tx), GROUP_CONCAT(DISTINCT x.port) FROM fine x JOIN hosts h ON h.id = x.host LEFT JOIN names n ON n.id = x.name
+                "SELECT h.ip, n.name, SUM(x.rx), SUM(x.tx), GROUP_CONCAT(DISTINCT x.port), GROUP_CONCAT(DISTINCT x.app) FROM fine x JOIN hosts h ON h.id = x.host LEFT JOIN names n ON n.id = x.name
                  WHERE x.t >= {start} AND x.t < {end}{app_filter} GROUP BY x.host ORDER BY SUM(x.rx) + SUM(x.tx) DESC LIMIT {limit}"
             ),
         )
@@ -494,7 +494,7 @@ fn hosts(conn: &Connection, req: &Value, ctx: &Context) -> Result<Value, String>
         (
             "day_hosts",
             format!(
-                "SELECT COALESCE(h.ip, 'other'), n.name, SUM(x.rx), SUM(x.tx), NULL FROM day_hosts x LEFT JOIN hosts h ON h.id = x.host LEFT JOIN names n ON n.id = x.name
+                "SELECT COALESCE(h.ip, 'other'), n.name, SUM(x.rx), SUM(x.tx), NULL, GROUP_CONCAT(DISTINCT x.app) FROM day_hosts x LEFT JOIN hosts h ON h.id = x.host LEFT JOIN names n ON n.id = x.name
                  WHERE x.t >= {lo} AND x.t <= {hi}{app_filter} GROUP BY x.host ORDER BY SUM(x.rx) + SUM(x.tx) DESC LIMIT {limit}"
             ),
         )
@@ -505,8 +505,11 @@ fn hosts(conn: &Connection, req: &Value, ctx: &Context) -> Result<Value, String>
             let ip: String = r.get(0)?;
             let scope = ip.parse::<IpAddr>().map(|a| net::scope(&a)).unwrap_or("other");
             let ports: Option<String> = r.get(4)?;
+            // NET-48: the apps that used the host in the range, for the map's country list
+            let apps: Option<String> = r.get(5)?;
+            let apps: Vec<i64> = apps.map(|p| p.split(',').filter_map(|x| x.parse::<i64>().ok()).collect()).unwrap_or_default();
             Ok(json!({"ip": ip, "name": r.get::<_, Option<String>>(1)?, "scope": scope, "in": r.get::<_, i64>(2)?, "out": r.get::<_, i64>(3)?,
-                "ports": ports.map(|p| p.split(',').filter_map(|x| x.parse::<i64>().ok()).collect::<Vec<_>>())}))
+                "ports": ports.map(|p| p.split(',').filter_map(|x| x.parse::<i64>().ok()).collect::<Vec<_>>()), "apps": apps}))
         })
         .map_err(sql)?
         .collect::<Result<_, _>>()
@@ -878,6 +881,12 @@ mod tests {
         let listed: i64 = r["hosts"].as_array().unwrap().iter().map(|h| h["in"].as_i64().unwrap() + h["out"].as_i64().unwrap()).sum();
         let scoped: i64 = r["scopes"].as_object().unwrap().values().map(|v| v["in"].as_i64().unwrap() + v["out"].as_i64().unwrap()).sum();
         assert!(scoped >= listed);
+        // NET-48: each host lists the apps that used it
+        let r = call(&s, now, json!({"v": 1, "op": "hosts", "start": now - 60, "end": now}));
+        let host = |ip: &str| r["hosts"].as_array().unwrap().iter().find(|h| h["ip"] == ip).unwrap().clone();
+        assert_eq!(host("198.51.100.20")["apps"], json!([a]));
+        let other = host("203.0.113.7")["apps"].as_array().unwrap().clone();
+        assert!(other.len() == 1 && other[0] != json!(a));
         let r = call(&s, now, json!({"v": 1, "op": "apps", "ids": [a]}));
         assert_eq!(r["apps"][0]["name"], "curl.exe");
         let r = call(&s, now, json!({"v": 1, "op": "live", "seconds": 30}));

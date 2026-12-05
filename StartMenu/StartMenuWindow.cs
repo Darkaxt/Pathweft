@@ -150,6 +150,7 @@ internal sealed class StartMenuWindow : Window
         powerButton.Click += (_, _) => { Dismiss(false); StartMenuPower.Button(options.PowerAction).Run(); };
         power.Children.Add(powerButton); power.Children.Add(powerMenu);
         right.Content = places;
+        right.MouseLeave += (_, _) => { if (pictureFor != null && right.IsAncestorOf(pictureFor)) RestorePicture(); };
 
         picture.Clicked += () => Launch(new Entry("Your info", EntryKind.Shell, "ms-settings:yourinfo"));
         root.Children.Add(panel); root.Children.Add(fading);
@@ -419,7 +420,9 @@ internal sealed class StartMenuWindow : Window
         if (area is SkinButton.Area.RightItem or SkinButton.Area.LeftItem)
         {
             row.MouseEnter += (_, _) => ShowItemIcon(e, row);
-            row.MouseLeave += (_, _) => { if (pictureFor == row) RestorePicture(); };
+            // SAB-29: in the right column the gaps and separators between items keep the hot icon; the picture goes back
+            // only when the pointer leaves the column (right.MouseLeave)
+            row.MouseLeave += (_, _) => { if (pictureFor == row && !(area == SkinButton.Area.RightItem && right.IsMouseOver)) RestorePicture(); };
         }
         row.Content = content;
         if (iconSize >= 24) row.MinHeight = iconSize + 8;

@@ -19,10 +19,10 @@ namespace FileExplorer;
 public partial class MainWindow
 {
     // Design review only: with PATHWEFT_NETWORK_CAPTURE set, the scenario renders the window to PNGs there.
-    void CaptureNetwork(string name)
+    void CaptureNetwork(string name,FrameworkElement element=null)
     {
         string dir=Environment.GetEnvironmentVariable("PATHWEFT_NETWORK_CAPTURE");
-        if(string.IsNullOrEmpty(dir)||Content is not FrameworkElement content||content.ActualWidth<1)return;
+        if(string.IsNullOrEmpty(dir)||(element??Content) is not FrameworkElement content||content.ActualWidth<1)return;
         Directory.CreateDirectory(dir);
         var dpi=VisualTreeHelper.GetDpi(content);
         var bitmap=new RenderTargetBitmap((int)(content.ActualWidth*dpi.DpiScaleX),(int)(content.ActualHeight*dpi.DpiScaleY),dpi.PixelsPerInchX,dpi.PixelsPerInchY,PixelFormats.Pbgra32);
@@ -118,6 +118,7 @@ public partial class MainWindow
         check(performance.NetworkSummaryShownForVerification&&performance.ScopeBarsBesideFiguresForVerification,"NET-31, NET-35 the gauge row is under the graph; each WAN, LAN and Tailscale bar starts right of its figure");
         var pills=performance.NetworkToolbarForVerification.Children.OfType<Border>().ToArray();
         check(pills.Length==1&&ReferenceEquals(pills[0].Style,TryFindResource("NetworkPill"))&&((StackPanel)pills[0].Child).Children.OfType<Button>().Count(b=>ReferenceEquals(b.Style,TryFindResource("NetworkSegment")))==3,"NET-27, NET-39 Graph, Columns and the map are one icon pill");
+        check(pills[0].UseLayoutRounding&&((StackPanel)pills[0].Child).Children.OfType<Button>().All(b=>b.FocusVisualStyle!=null),"NET-47 the pill keeps whole-pixel edges; a click leaves no ring, the keyboard's focus has its own");
         performance.NetworkFilterPanelForVerification(true);await Settle();
         check(performance.NetworkFilterPanelShownForVerification&&!performance.NetworkFilterButtonShownForVerification,"NET-16, NET-36 Filter shows the apps panel and hides itself while it is open");
         CaptureNetwork("2-traffic-filter-panel");
@@ -131,7 +132,15 @@ public partial class MainWindow
         check(ports.Length==3&&ports[0].Name=="Hypertext Transfer Protocol over SSL/TLS (HTTPS)"&&ports.Any(p=>p.Name=="Domain Name System (DNS)")&&ports.Any(p=>p.Name=="Other")&&performance.NetworkColumnsForVerification.Children.Count==3,"NET-18, NET-41 columns: hosts, traffic types with GlassWire's long names, countries: "+string.Join(", ",ports.Select(p=>p.Name)));
         check(performance.NetworkNavigatorForVerification.IsVisible&&!performance.NetworkSummaryShownForVerification,"NET-36 Columns keeps the navigator and sets the graph and gauge row aside");
         // NET-40, NET-41: countries from the shipped table, the apps panel as the left column, WAN & LAN, export, an app's columns.
-        check(performance.NetworkFilterPanelShownForVerification&&!performance.NetworkAppsCloseShownForVerification&&performance.NetworkExportShownForVerification,"NET-41 in Columns the apps panel is the left column without its close button; Export is beside the range");
+        check(performance.NetworkFilterPanelShownForVerification&&performance.NetworkAppsCloseShownForVerification&&!performance.NetworkFilterButtonShownForVerification&&performance.NetworkExportShownForVerification,"NET-41, NET-45 in Columns the apps panel is the left column with its close button; Export is beside the range");
+        // NET-45: the panel collapses; the columns take the width and Filter brings the panel back.
+        double narrow=performance.NetworkColumnsWidthForVerification;
+        performance.NetworkClickForVerification(true);await Settle();
+        double wide=performance.NetworkColumnsWidthForVerification;
+        check(!performance.NetworkFilterPanelShownForVerification&&performance.NetworkFilterButtonShownForVerification&&wide>narrow+200&&performance.NetworkColumnsForVerification.Children.Count==3,$"NET-45 closing the apps panel in Columns shows Filter and widens the columns: {narrow:0} -> {wide:0}");
+        CaptureNetwork("3a-traffic-columns-collapsed");
+        performance.NetworkClickForVerification(false);await Settle();
+        check(performance.NetworkFilterPanelShownForVerification&&!performance.NetworkFilterButtonShownForVerification&&performance.NetworkColumnsWidthForVerification<wide-200,"NET-45 Filter opens the apps panel again in Columns");
         var located=performance.NetworkHostsForVerification;
         check(located.FirstOrDefault(h=>h.Address=="8.8.8.8")?.Country=="US"&&located.FirstOrDefault(h=>h.Address=="1.1.1.1")?.Country=="AU"&&located.Where(h=>h.Address is "2001:db8::da" or "192.168.1.1").All(h=>h.Country==null),
             "NET-40 hosts get their country from the shipped table; documentation and private addresses get none: "+string.Join(", ",located.Select(h=>h.Address+"="+h.Country)));
@@ -165,11 +174,30 @@ public partial class MainWindow
         double zoomed=map.Zoom;map.ZoomBy(2);bool zoomIn=map.Zoom==zoomed*2;map.ResetView();
         check(zoomIn&&map.Zoom==1,"NET-39 zoom in, and double-click's reset");
         CaptureNetwork("3c-traffic-map");
+        check(map.AnimatingForVerification&&map.ArrowsDrawnForVerification>=2,$"NET-46 the shown map runs its arrows along the arcs: {map.ArrowsDrawnForVerification} arrows");
         int liveFrom=fake.Requests.Count;
         performance.NetworkMapLiveForVerification(true);await Task.Delay(50);await performance.NetworkLoadForVerification;await Settle();
         bool lastTwoMinutes=fake.Requests.Skip(liveFrom).Where(r=>r.Contains("\"op\":\"hosts\"")).Select(r=>System.Text.RegularExpressions.Regex.Match(r,"\"start\":(\\d+),\"end\":(\\d+)")).Any(m=>m.Success&&long.Parse(m.Groups[2].Value)-long.Parse(m.Groups[1].Value)==120);
         check(lastTwoMinutes&&performance.NetworkMapCaptionForVerification.Contains("last 2 minutes"),"NET-39 Live Connections asks for the hosts of the last 2 minutes: "+performance.NetworkMapCaptionForVerification);
+        check(map.PulsingForVerification.Length==0,"NET-46 turning Live Connections on pulses nothing");
+        performance.NetworkReloadForVerification();await Task.Delay(50);await performance.NetworkLoadForVerification;await Settle();
+        var pulsing=map.PulsingForVerification;
+        check(pulsing.SequenceEqual(new[]{"US"}),"NET-46 a live refresh pulses the country whose traffic changed, only it: "+string.Join(",",pulsing));
+        await Task.Delay(120);await Settle();
+        CaptureNetwork("3d-traffic-map-pulse");
         performance.NetworkMapLiveForVerification(false);await Task.Delay(50);await performance.NetworkLoadForVerification;await Settle();
+        // NET-48: a click on a country lists its hosts with their apps
+        var countryPopup=performance.NetworkCountryPopupForVerification;
+        map.ClickForVerification("US");await Settle();
+        var countryRows=performance.NetworkCountryRowsForVerification;
+        check(countryPopup.IsOpen&&performance.NetworkCountryTitleForVerification==NetworkGeo.Name("US")+" (1 host)"&&countryRows.Length==2&&countryRows[0].StartsWith("All: download")&&countryRows[1].StartsWith("dns.google: 2 apps (+1), download"),
+            "NET-48 clicking a country lists All and its hosts with flag, apps and +N: "+performance.NetworkCountryTitleForVerification+" | "+string.Join(" | ",countryRows));
+        CaptureNetwork("3e-traffic-map-country",countryPopup.Child as FrameworkElement);
+        countryPopup.IsOpen=false;
+        map.ClickForVerification("AU");await Settle();
+        countryRows=performance.NetworkCountryRowsForVerification;
+        check(countryPopup.IsOpen&&countryRows.Length==2&&countryRows[1].StartsWith("one.one.one.one: 1 app, download"),"NET-48 another country lists its own hosts: "+string.Join(" | ",countryRows));
+        countryPopup.IsOpen=false;
         performance.NetworkWanLanForVerification(2);await Settle();
         check(map.Countries.Length==0&&performance.NetworkMapCaptionForVerification.Contains("no country"),"NET-41 LAN on the map: LAN and Tailscale hosts have no country");
         performance.NetworkWanLanForVerification(0);await Settle();
@@ -443,6 +471,8 @@ public partial class MainWindow
         check(view.Contains("separate from Performance")&&view.Contains("three network widgets")&&view.Contains("works like Performance")&&view.Contains("gauge")&&view.Contains("WAN, LAN and Tailscale bars")&&!(HelpWindow.TextForVerification("Performance")??"").Contains("folder I/O and Network"),"NET-26..29 Help: the Network view's own widgets; Performance without the Network card");
         check(view.Contains("world map")&&view.Contains("Live Connections")&&view.Contains("IP Geolocation by DB-IP (https://db-ip.com)")&&view.Contains("Natural Earth")&&view.Contains("WAN & LAN")&&view.Contains("Export")&&view.Contains("Countries")
             &&none.Contains("First Seen")&&none.Contains("New apps")&&!apps.Contains(" card ")&&scanner.Contains("Description")&&scanner.Contains("mDNS")&&scanner.Contains("IEEE")&&scanner.Contains("System"),"NET-39..NET-44 Help: the map and its data credit, WAN & LAN and Export, Protect's dates and New apps, the scanner's names and types");
+        check(view.Contains("close the apps panel")&&view.Contains("Filter button"),"NET-45 Help: the apps panel in Columns collapses and Filter opens it again");
+        check(view.Contains("Arrows run along the arcs")&&view.Contains("pulses")&&view.Contains("Click a country"),"NET-46, NET-48 Help: the map's arrows and pulses, a country's host list");
         check((HelpWindow.TextForVerification("Agents (MCP)")??"").Contains("network usage"),"NET-13 Help: the MCP reads network usage");
         string move=HelpWindow.TextForVerification("GlassWire rules")??"";
         check(move.Contains("Move to Pathweft")&&move.Contains("Check: identical")&&move.Contains("Undo the move")&&move.Contains("before uninstalling")&&move.Contains("Block folder")&&move.Contains("10 minutes"),"NET-23..NET-25 Help: moving GlassWire's rules, the check, Undo, uninstall and folder blocks");
@@ -664,11 +694,14 @@ internal sealed class FakeNetworkService(string name)
     }
     internal readonly List<(long App,string Dir,string Path)> Rules=new();
     internal bool ProtectOn=true;
+    long liveHosts;
     static string Minute(DateTimeOffset t)=>new DateTimeOffset(t.UtcTicks-t.UtcTicks%TimeSpan.TicksPerMinute,TimeSpan.Zero).ToString("yyyy-MM-dd'T'HH:mm:ss'Z'");
     string Answer(JsonObject request)
     {
         string op=(string)request["op"];long? app=request["app"]?.GetValue<long>();
         var now=DateTimeOffset.UtcNow;
+        // NET-46: each Live Connections load (the last 2 minutes) finds more traffic to dns.google, so a refresh changes the US
+        long liveGrow=op=="hosts"&&request["start"]!=null&&request["end"]!=null&&request["end"].GetValue<long>()-request["start"].GetValue<long>()==120?++liveHosts*100L:0;
         object answer=op switch
         {
             "live"=>new{v=1,ok=true,window=10,latest=Minute(now),lag_s=1,apps=new object[]{
@@ -688,7 +721,7 @@ internal sealed class FakeNetworkService(string name)
             "hosts"=>new{v=1,ok=true,source="fine",app,
                 hosts=app==24?new object[]{new{ip="2001:db8::da",name="speed.cloudflare.com",scope="internet",@in=20_037_999,@out=5_008_208,ports=new[]{443}}}:
                     new object[]{new{ip="2001:db8::da",name="speed.cloudflare.com",scope="internet",@in=20_037_999,@out=5_008_208,ports=new[]{443}},new{ip="192.168.1.1",name=(string)null,scope="lan",@in=1200,@out=800,ports=new[]{53}},
-                        new{ip="8.8.8.8",name="dns.google",scope="internet",@in=4000,@out=1000,ports=new[]{443}},new{ip="1.1.1.1",name="one.one.one.one",scope="internet",@in=3000,@out=900,ports=new[]{443}}},
+                        new{ip="8.8.8.8",name="dns.google",scope="internet",@in=4000+liveGrow,@out=1000,ports=new[]{443},apps=new long[]{24,7}},new{ip="1.1.1.1",name="one.one.one.one",scope="internet",@in=3000,@out=900,ports=new[]{443},apps=new long[]{24}}},
                 scopes=new{internet=new{@in=20_037_999,@out=5_008_208},lan=new{@in=1200,@out=800},tailscale=new{@in=0,@out=0}},gaps=Array.Empty<object>()},
             "apps"=>new{v=1,ok=true,apps=Apps.ToArray(),truncated=false},
             "rows_range"=>new{v=1,ok=true,rows=Enumerable.Range(1,2).Select(i=>new{id=i,t=Minute(now.AddMinutes(-5)),app=24,ip="2001:db8::da",port=443,proto="tcp",iface="physical",@in=1000*i,@out=100*i,dns="speed.cloudflare.com",dns_match="same-pid-answer"}).ToArray(),

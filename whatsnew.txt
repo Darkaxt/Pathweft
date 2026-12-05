@@ -1,6 +1,13 @@
 # Every release's notes, newest first, shown by What's new (WhatsNewWindow.cs).
 # "## version | date | title", then the notes: "- " a point, a line in ** ** a heading, anything else a paragraph.
 
+## 1.1.156 | 2026-12-05 | Map arrows, a country's hosts, collapsible app filter
+- **Columns**: the apps panel collapses with its X, giving Hosts, Traffic Type and Countries the full width; the Filter button brings it back with the chosen app kept.
+- **World map**: arrows run along the arcs (download colour coming home, upload colour going out); with Live Connections a country whose traffic changed pulses.
+- **A country's hosts**: click a country for GlassWire's list: All, then each host with its flag, the app that used it, +N other apps, download and upload. The network service is updated for it.
+- **Switch**: the graph, columns and map switch is drawn crisp, with no ring after a click.
+- **Start menu**: moving between right-column items no longer flashes your picture.
+
 ## 1.1.155 | 2026-12-05 | World map, per-app columns and device names
 - **World map**: the globe in the Traffic Monitor's pill shows the countries your internet hosts are in, with arcs from your country, host counts, Live Connections (last 2 minutes) and zoom; the gauge and the navigator stay under it.
 - **Columns as in GlassWire**: the apps list is the left column; Hosts with flags, Traffic Type and Countries for the chosen app; WAN & LAN filters the hosts, countries and map; Export saves them as CSV.
