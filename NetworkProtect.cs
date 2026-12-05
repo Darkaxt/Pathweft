@@ -11,8 +11,9 @@ namespace FileExplorer;
 // NET-19, NET-37: Protect, GlassWire's per-app firewall table in Pathweft's palette and fonts.
 // Every app the service knows, with In and Out Connections pills (Allowed or Blocked; a click
 // toggles; Blocked also when Windows Firewall's default blocks the program and no rule allows it),
-// version, hosts over the last 24 hours, current rates and a traffic bar, most hosts first; the
-// new-app digest is a card above the table. A block is a Windows Firewall rule the network service creates for
+// version, first and last seen, hosts over the last 24 hours, current rates and a traffic bar, most
+// hosts first; a new program to review is marked in First Seen, and each row's menu mutes or snoozes
+// its notices (NET-42; the digest card is gone). A block is a Windows Firewall rule the network service creates for
 // the app's program path; Pathweft sends protect_set and protect_enable only from
 // these controls, never from MCP or the command line. Rules kept from a GlassWire
 // migration and folder blocks (NetworkMigration.cs) count as Pathweft's own.
@@ -31,8 +32,6 @@ internal sealed partial class PerformancePanel
     (long App,string Dir)[] protectStale=[];
     ProtectRow[] protectRows=[];
     bool protectOn=true,protectBusy,protectLoaded;
-    // NET-37: the new-app digest as a card above the table, shown only when it has entries.
-    readonly Border protectDigest=new(){Visibility=Visibility.Collapsed,Padding=new(12,8,12,8),Margin=new(0,8,0,4),CornerRadius=new(6),BorderThickness=new(1),MaxHeight=220};
     CancellationTokenSource protectCancel;Task protectLoad=Task.CompletedTask,protectChange=Task.CompletedTask;
     static readonly string[] ProtectNeverBlock={"svchost.exe","lsass.exe","services.exe","tailscaled.exe","tailscale-ipn.exe","pathweft-netd.exe","pathweft.exe"};
 #if DEBUG
@@ -49,6 +48,10 @@ internal sealed partial class PerformancePanel
     internal bool ProtectReportShownForVerification{get=>protectReport.Visibility==Visibility.Visible;set=>protectReport.Visibility=value?Visibility.Visible:Visibility.Collapsed;}
     internal int ProtectStaleForVerification=>protectStale.Length;
     internal Task ProtectRemoveStaleForVerification(){RemoveStale();return protectChange;}
+    internal MenuItem[] ProtectMenuForVerification(ProtectRow row)=>ProtectMenu(row);
+    internal Task ProtectReloadForVerification(){LoadProtect();return protectLoad;}
+    internal string[] ProtectHeadersForVerification=>((GridView)protectList.View).Columns.Select(c=>c.Header as string).ToArray();
+    internal bool ProtectDigestCardForVerification=>logPage.Parent!=null;
 #endif
 
     void BuildProtect()
@@ -74,8 +77,8 @@ internal sealed partial class PerformancePanel
         protectSearch.SetResourceReference(StyleProperty,"PerformanceFilter");protectSearch.Tag="Search apps";protectSearch.MinHeight=32;
         AutomationProperties.SetName(protectSearch,"Search Protect apps");protectSearch.TextChanged+=(_,_)=>ShowProtect();
         Captioned("Search",protectSearch);
-        protectFilter.ItemsSource=new[]{"All apps","Active apps","Blocked apps"};protectFilter.SelectedIndex=1;protectFilter.MinHeight=32;
-        protectFilter.SetResourceReference(StyleProperty,"PreviewClipCombo");AutomationProperties.SetName(protectFilter,"Filter apps");protectFilter.ToolTip="Active apps: traffic in the last 24 hours";
+        protectFilter.ItemsSource=new[]{"All apps","Active apps","Blocked apps","New apps"};protectFilter.SelectedIndex=1;protectFilter.MinHeight=32;
+        protectFilter.SetResourceReference(StyleProperty,"PreviewClipCombo");AutomationProperties.SetName(protectFilter,"Filter apps");protectFilter.ToolTip="Active apps: traffic in the last 24 hours. New apps: first seen in the last 7 days.";
         protectFilter.SelectionChanged+=(_,_)=>ShowProtect();
         Captioned("Show",protectFilter);
         NetworkToggle(protectRulesButton,"Rules","Show the Windows Firewall rules report","\ue9d9");protectRulesButton.Margin=new Thickness(0,0,0,6);protectRulesButton.VerticalAlignment=VerticalAlignment.Bottom;
@@ -86,8 +89,6 @@ internal sealed partial class PerformancePanel
         DockPanel.SetDock(protectStaleButton,Dock.Right);bar.Children.Add(protectStaleButton);
         bar.Children.Add(new Border());
         var cards=new StackPanel();Grid.SetRow(cards,2);protectPage.Children.Add(cards);
-        protectDigest.SetResourceReference(Border.BackgroundProperty,"CardBackground");protectDigest.SetResourceReference(Border.BorderBrushProperty,"CardBorder");
-        protectDigest.Child=logPage;AutomationProperties.SetName(protectDigest,"New apps");cards.Children.Add(protectDigest);
         BuildMigration(bar,cards);
         protectStatus.SetResourceReference(TextBlock.ForegroundProperty,"Muted");Grid.SetRow(protectStatus,1);protectPage.Children.Add(protectStatus);
         protectReport.SetResourceReference(Border.BackgroundProperty,"CardBackground");protectReport.SetResourceReference(Border.BorderBrushProperty,"CardBorder");
@@ -105,11 +106,48 @@ internal sealed partial class PerformancePanel
         view.Columns.Add(new GridViewColumn{Header="In Connections",CellTemplate=PillCell("In"),Width=130});
         view.Columns.Add(new GridViewColumn{Header="Out Connections",CellTemplate=PillCell("Out"),Width=130});
         view.Columns.Add(new GridViewColumn{Header="Version",CellTemplate=VersionCell(),Width=110});
+        // NET-42: the owner's "first/last/total seen": First Seen, Last Seen and the Traffic column.
+        view.Columns.Add(new GridViewColumn{Header="First Seen",CellTemplate=FirstSeenCell(),Width=130});
+        view.Columns.Add(new GridViewColumn{Header="Last Seen",CellTemplate=TextCell("LastSeenText"),Width=120});
         view.Columns.Add(new GridViewColumn{Header="Hosts",CellTemplate=TextCell("HostsText"),Width=170});
         view.Columns.Add(new GridViewColumn{Header="↓",DisplayMemberBinding=new Binding("DownRateText"),Width=70});
         view.Columns.Add(new GridViewColumn{Header="↑",DisplayMemberBinding=new Binding("UpRateText"),Width=70});
         view.Columns.Add(new GridViewColumn{Header="Traffic",CellTemplate=TrafficCell(),Width=150});
         protectList.View=view;Grid.SetRow(protectList,3);protectPage.Children.Add(protectList);
+        // NET-42: each row's notices: snooze for 7 days, mute or unmute.
+        protectList.ContextMenu=new ContextMenu();
+        protectList.ContextMenuOpening+=(_,e)=>
+        {
+            var item=ItemsControl.ContainerFromElement(protectList,e.OriginalSource as DependencyObject) as ListViewItem;
+            if(item?.DataContext is not ProtectRow row){e.Handled=true;return;}
+            protectList.SelectedItem=row;protectList.ContextMenu.Items.Clear();
+            foreach(var menuItem in ProtectMenu(row))protectList.ContextMenu.Items.Add(menuItem);
+        };
+    }
+
+    MenuItem[] ProtectMenu(ProtectRow row)
+    {
+        var state=networkDigestState??=NetworkDigestState.Load();
+        string target=row.Target;var now=DateTimeOffset.UtcNow;
+        bool muted=state.Muted.Contains(target),snoozed=!muted&&state.Snoozed.TryGetValue(target,out var until)&&until>now.ToUnixTimeSeconds();
+        var snooze=new MenuItem{Header=snoozed?"Notices snoozed until "+DateTimeOffset.FromUnixTimeSeconds(state.Snoozed[target]).ToLocalTime().ToString("d"):"Snooze notices for 7 days",IsEnabled=!muted&&!snoozed};
+        snooze.Click+=(_,_)=>SnoozeNetwork(target);
+        var mute=new MenuItem{Header=muted?"Unmute notices":"Mute notices"};
+        mute.Click+=(_,_)=>SetNetworkMute(target,!muted);
+        return [snooze,mute];
+    }
+
+    // NET-42: the first-seen date, with a mark and its reason for a new program to review.
+    static DataTemplate FirstSeenCell()
+    {
+        var body=new FrameworkElementFactory(typeof(StackPanel));body.SetValue(StackPanel.OrientationProperty,Orientation.Horizontal);
+        body.SetBinding(FrameworkElement.ToolTipProperty,new Binding("FirstSeenTip"));body.SetBinding(AutomationProperties.NameProperty,new Binding("FirstSeenTip"));
+        var mark=new FrameworkElementFactory(typeof(TextBlock));mark.SetValue(TextBlock.TextProperty,"\uE7BA");mark.SetValue(TextBlock.FontFamilyProperty,new FontFamily("Segoe Fluent Icons"));
+        mark.SetValue(TextBlock.FontSizeProperty,12d);mark.SetValue(FrameworkElement.MarginProperty,new Thickness(0,0,6,0));mark.SetValue(FrameworkElement.VerticalAlignmentProperty,VerticalAlignment.Center);
+        mark.SetResourceReference(TextBlock.ForegroundProperty,"RiskHigh");mark.SetBinding(UIElement.VisibilityProperty,new Binding("ReviewVisibility"));body.AppendChild(mark);
+        var text=new FrameworkElementFactory(typeof(TextBlock));text.SetBinding(TextBlock.TextProperty,new Binding("FirstSeenText"));
+        text.SetValue(TextBlock.TextTrimmingProperty,TextTrimming.CharacterEllipsis);text.SetValue(FrameworkElement.VerticalAlignmentProperty,VerticalAlignment.Center);body.AppendChild(text);
+        return new DataTemplate{VisualTree=body};
     }
 
     static DataTemplate TextCell(string property)
@@ -240,9 +278,15 @@ internal sealed partial class PerformancePanel
                     :ProtectNeverBlock.Contains(System.IO.Path.GetFileName(path).ToLowerInvariant())?$"{System.IO.Path.GetFileName(path)} is never blocked: Windows, Tailscale or Pathweft depend on it.":null;
                 var mine=ruleList.Where(x=>ids.Contains(x.App)||path!=null&&string.Equals(x.Path,path,StringComparison.OrdinalIgnoreCase)).ToArray();
                 var kept=path==null?[]:extra.Where(x=>FirewallState.ProgramKey(x.Path)==FirewallState.ProgramKey(path)).ToArray();
+                DateTimeOffset? Seen(string name,bool first)
+                {
+                    var times=g.Select(a=>DateTimeOffset.TryParse(Text(a,name),System.Globalization.CultureInfo.InvariantCulture,System.Globalization.DateTimeStyles.AssumeUniversal,out var x)?x:(DateTimeOffset?)null).Where(x=>x!=null).ToArray();
+                    return times.Length==0?null:first?times.Min():times.Max();
+                }
                 return new ProtectRow
                 {
                     Id=NetworkTraffic.Long(newest,"id"),Ids=ids,Name=Text(newest,"name")??"?",Path=path,Kind=kind,Icon=Thumbnails.AppIcon(path),
+                    Target=(path??Text(newest,"key")??"").ToLowerInvariant(),FirstSeen=Seen("first_seen",true),LastSeen=Seen("last_seen",false),
                     Publisher=Text(newest,"publisher")??(newest.TryGetProperty("signed",out var s)&&s.ValueKind==JsonValueKind.True?"Signed":"Unsigned"),Version=Text(newest,"version"),
                     Down=down,Up=up,DownRate=downRate,UpRate=upRate,Hosts=hostList.Sum(x=>x.Hosts),TopHost=hostList.OrderByDescending(x=>x.Hosts).Select(x=>x.Top).FirstOrDefault(),
                     Refusal=why,On=protectOn,
@@ -284,8 +328,13 @@ internal sealed partial class PerformancePanel
         {
             1=>rows.Where(r=>r.Down+r.Up>0||r.DownRate+r.UpRate>0||r.InBlocked||r.OutBlocked),
             2=>rows.Where(r=>r.InBlocked||r.OutBlocked),
+            3=>rows.Where(r=>r.FirstSeen>=DateTimeOffset.UtcNow-NetworkDigest.Window),
             _=>rows
         };
+        // NET-42: a new program to review (NET-11) is marked in First Seen unless its notices are muted or snoozed.
+        var state=networkDigestState;var now=DateTimeOffset.UtcNow;
+        var review=networkDigest.Where(i=>i.Reason!=null&&state?.Quiet(i.App.Target,now)!=true).GroupBy(i=>i.App.Id).ToDictionary(g=>g.Key,g=>g.First().Reason);
+        foreach(var row in protectRows)row.Review=row.Ids.Select(i=>review.TryGetValue(i,out var why)?why:null).FirstOrDefault(x=>x!=null);
         // NET-37: GlassWire's order, the apps with the most hosts first.
         protectList.ItemsSource=rows.OrderByDescending(r=>r.Hosts).ThenByDescending(r=>r.Down+r.Up).ThenBy(r=>r.Name,StringComparer.CurrentCultureIgnoreCase).ToArray();
     }
@@ -391,6 +440,15 @@ public sealed class ProtectRow
     public double UpRate{get;init;}
     public long Hosts{get;init;}
     public string TopHost{get;init;}
+    // NET-42: the earliest and latest activity of the program's identities; the notices' target (NET-11).
+    public DateTimeOffset? FirstSeen{get;init;}
+    public DateTimeOffset? LastSeen{get;init;}
+    public string Target{get;init;}
+    public string Review{get;set;}
+    public string FirstSeenText=>FirstSeen?.ToLocalTime().ToString("g")??"";
+    public string LastSeenText=>LastSeen?.ToLocalTime().ToString("g")??"";
+    public Visibility ReviewVisibility=>Review==null?Visibility.Collapsed:Visibility.Visible;
+    public string FirstSeenTip=>Review==null?(FirstSeen==null?"":"First seen "+FirstSeenText):$"To review: {Review}. First seen {FirstSeenText}. Nothing was blocked.";
     public string Refusal{get;init;}
     public bool On{get;init;}
     public (long App,bool Present)[] InRules{get;init;}=[];

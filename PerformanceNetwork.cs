@@ -1,4 +1,6 @@
 using System.Globalization;
+using System.IO;
+using System.Text;
 using System.Text.Json;
 using System.Windows;
 using System.Windows.Automation;
@@ -17,7 +19,7 @@ namespace FileExplorer;
 // Network Scanner, which are also the view's tab selectors (NET-35). Traffic Monitor: overlaid
 // download/upload areas with the scale and pause on the plot, first-activity pins on the curve,
 // the gauge and WAN/LAN/Tailscale bars under the graph and the navigator below them, an apps
-// panel and a columns mode. Protect: NetworkProtect.cs with the new-app digest (NetworkDigest.cs);
+// panel, a columns mode and the world map (NET-39..41). Protect: NetworkProtect.cs with the new-app digest (NetworkDigest.cs);
 // Network Scanner: NetworkScanner.cs.
 internal sealed partial class PerformancePanel
 {
@@ -34,7 +36,16 @@ internal sealed partial class PerformancePanel
     int networkTab;
     readonly Grid trafficPage=new();
     readonly ComboBox networkRange=new(){MinWidth=120};
-    readonly Button networkScale=new(),networkGraphMode=new(),networkColumnsMode=new(),networkPause=new(),networkFilter=new();
+    readonly Button networkScale=new(),networkGraphMode=new(),networkColumnsMode=new(),networkMapMode=new(),networkPause=new(),networkFilter=new(),networkExport=new(),networkLiveButton=new();
+    // NET-39: the map in the graph's place, with Live Connections and the zoom buttons on it.
+    readonly NetworkMap networkMap=new(){Margin=new(0,8,0,0),ClipToBounds=true};
+    readonly Grid networkMapHost=new(){Visibility=Visibility.Collapsed};
+    readonly TextBlock networkMapCaption=new(){FontSize=11,Margin=new(0,10,0,0),HorizontalAlignment=HorizontalAlignment.Center,VerticalAlignment=VerticalAlignment.Top,IsHitTestVisible=false};
+    bool networkMapShown,networkMapLive;
+    NetworkHostRow[] networkMapHosts=[];
+    // NET-41: WAN & LAN (0), WAN (1) or LAN (2), for the hosts, the countries and the map.
+    int networkWanLan;
+    Button networkAppsClose;readonly TextBlock networkWanLanText=new(){Text="WAN & LAN",VerticalAlignment=VerticalAlignment.Center};readonly ContextMenu networkWanLanMenu=new();
     readonly NetworkChart networkChart=new(){MinHeight=160,Margin=new(0,8,0,0)};
     // NET-36: the navigator under the gauge row, also shown under Columns.
     readonly NetworkChart networkNavigator=new(){OverviewOnly=true,Height=46,Margin=new(0,6,0,0)};
@@ -121,7 +132,15 @@ internal sealed partial class PerformancePanel
     internal void NetworkAppForVerification(int index)=>networkApps.SelectedIndex=index+1;
     internal Task NetworkPollNowForVerification(){PollNetwork();return networkPoll;}
     internal void NetworkPauseForVerification(bool on)=>PauseNetwork(on);
-    internal bool ProtectDigestShownForVerification=>protectDigest.Visibility==Visibility.Visible;
+    internal NetworkMap NetworkMapForVerification=>networkMap;
+    internal bool NetworkMapShownForVerification=>networkMapHost.Visibility==Visibility.Visible;
+    internal string NetworkMapCaptionForVerification=>networkMapCaption.Text;
+    internal void NetworkModeForVerification(int mode)=>ShowNetworkMode(mode);
+    internal void NetworkMapLiveForVerification(bool on)=>SetNetworkMapLive(on);
+    internal void NetworkWanLanForVerification(int index)=>SetNetworkWanLan(index);
+    internal string NetworkCsvForVerification=>NetworkCsv();
+    internal bool NetworkAppsCloseShownForVerification=>networkAppsClose.Visibility==Visibility.Visible;
+    internal bool NetworkExportShownForVerification=>networkExport.Visibility==Visibility.Visible;
 #endif
 
     static Button NetworkToggle(Button button,string label,string name,string glyph=null)
@@ -186,7 +205,7 @@ internal sealed partial class PerformancePanel
             if(networkOnly==value)return;
             networkOnly=value;ShowCards();
             // NET-30, NET-35: the widgets show without the Network view, so they load their own data.
-            if(value){LoadNetwork();LoadProtect();if(networkDigestState==null)CheckNetworkDigest();ShowScannerCard();}
+            if(value){_=Task.Run(()=>{try{NetworkGeo.Country("8.8.8.8");}catch(InvalidOperationException){}});LoadNetwork();LoadProtect();if(networkDigestState==null)CheckNetworkDigest();ShowScannerCard();}
             if(value&&Showing){networkTimer.Start();PollNetwork();}else if(!value)networkTimer.Stop();
         }
     }
@@ -290,7 +309,7 @@ internal sealed partial class PerformancePanel
             var button=Action(glyph,click);button.FontFamily=new("Segoe Fluent Icons");button.FontSize=13;button.Width=button.MinWidth=30;button.MinHeight=30;button.Padding=new Thickness(0);
             AutomationProperties.SetName(button,name);button.ToolTip=name;DockPanel.SetDock(button,Dock.Right);top.Children.Add(button);return button;
         }
-        IconButton("","Close the apps panel",()=>ShowAppsPanel(false));
+        networkAppsClose=IconButton("","Close the apps panel",()=>ShowAppsPanel(false));
         IconButton("","Search apps",()=>
         {
             bool on=networkAppSearch.Visibility!=Visibility.Visible;
@@ -306,7 +325,19 @@ internal sealed partial class PerformancePanel
         }
         Button sort=null;
         sort=IconButton("","Sort apps",()=>{sortMenu.PlacementTarget=sort;sortMenu.Placement=PlacementMode.Bottom;sortMenu.IsOpen=true;});
-        top.Children.Add(new TextBlock{Text="Apps",FontSize=14,FontWeight=FontWeights.SemiBold,VerticalAlignment=VerticalAlignment.Center});
+        var appsTitle=new TextBlock{Text="Apps",FontSize=14,FontWeight=FontWeights.SemiBold,VerticalAlignment=VerticalAlignment.Center};DockPanel.SetDock(appsTitle,Dock.Left);top.Children.Add(appsTitle);
+        // NET-41: GlassWire's WAN & LAN choice beside "Apps".
+        foreach(var (label,index) in new[]{("WAN & LAN",0),("WAN",1),("LAN",2)})
+        {
+            var item=new MenuItem{Header=label,IsCheckable=true,IsChecked=index==0};item.Click+=(_,_)=>SetNetworkWanLan(index);networkWanLanMenu.Items.Add(item);
+        }
+        var wanContent=new StackPanel{Orientation=Orientation.Horizontal};wanContent.Children.Add(networkWanLanText);
+        wanContent.Children.Add(new TextBlock{Text="\uE70D",FontFamily=new("Segoe Fluent Icons"),FontSize=9,Margin=new(5,1,0,0),VerticalAlignment=VerticalAlignment.Center});
+        var wan=new Button{Content=wanContent,FontSize=11,MinHeight=26,Padding=new Thickness(6,1,6,1),Margin=new Thickness(8,0,0,0),HorizontalAlignment=HorizontalAlignment.Left,VerticalAlignment=VerticalAlignment.Center};
+        wan.SetResourceReference(StyleProperty,"AuxiliaryAction");AutomationProperties.SetName(wan,"WAN and LAN filter");
+        wan.ToolTip="Hosts, countries and the map: internet (WAN), local network and Tailscale (LAN), or both. App totals are not split.";
+        wan.Click+=(_,_)=>{networkWanLanMenu.PlacementTarget=wan;networkWanLanMenu.Placement=PlacementMode.Bottom;networkWanLanMenu.IsOpen=true;};
+        top.Children.Add(wan);
         panel.Children.Add(top);
         networkAppSearch.SetResourceReference(StyleProperty,"PerformanceFilter");networkAppSearch.Tag="Search apps";DockPanel.SetDock(networkAppSearch,Dock.Top);
         AutomationProperties.SetName(networkAppSearch,"Search apps");networkAppSearch.TextChanged+=(_,_)=>ShowNetworkApps(networkAppRows);
@@ -337,10 +368,14 @@ internal sealed partial class PerformancePanel
         networkRange.SetResourceReference(StyleProperty,"PreviewClipCombo");AutomationProperties.SetName(networkRange,"Network time range");networkRange.ToolTip="Network time range";
         networkRange.SelectionChanged+=(_,_)=>{networkApp=null;networkAppName=null;networkAppKind=null;networkZoom=null;LoadNetwork();};
         DockPanel.SetDock(networkRange,Dock.Right);bar.Children.Add(networkRange);
+        // NET-41: Export beside the range, in Columns.
+        NetworkToggle(networkExport,"\uEDE1","Export the columns as a CSV file");networkExport.FontFamily=new("Segoe Fluent Icons");networkExport.Width=networkExport.MinWidth=32;networkExport.Padding=new Thickness(0);
+        networkExport.Visibility=Visibility.Collapsed;networkExport.Click+=(_,_)=>ExportNetwork();DockPanel.SetDock(networkExport,Dock.Right);bar.Children.Add(networkExport);
         // NET-27: Graph and Columns as GlassWire's icon pill.
-        NetworkSegment(networkGraphMode,"",null,"Show the traffic graph");networkGraphMode.Click+=(_,_)=>ShowNetworkColumns(false);
-        NetworkSegment(networkColumnsMode,"",null,"Show apps, hosts, traffic types and scopes in columns");networkColumnsMode.Click+=(_,_)=>ShowNetworkColumns(true);
-        var modes=NetworkPill(networkGraphMode,networkColumnsMode);modes.Margin=new Thickness(0,0,0,6);bar.Children.Add(modes);
+        NetworkSegment(networkGraphMode,"",null,"Show the traffic graph");networkGraphMode.Click+=(_,_)=>ShowNetworkMode(0);
+        NetworkSegment(networkColumnsMode,"",null,"Show hosts, traffic types and countries in columns");networkColumnsMode.Click+=(_,_)=>ShowNetworkMode(1);
+        NetworkSegment(networkMapMode,"\uE774",null,"Show the world map");networkMapMode.Click+=(_,_)=>ShowNetworkMode(2);
+        var modes=NetworkPill(networkGraphMode,networkColumnsMode,networkMapMode);modes.Margin=new Thickness(0,0,0,6);bar.Children.Add(modes);
         networkGraphMode.Tag="on";
         // NET-36: the scale as "<top> ⌄" at the plot's top-left and Pause at its top-right.
         var chartHost=new Grid();Grid.SetRow(chartHost,1);main.Children.Add(chartHost);
@@ -365,10 +400,24 @@ internal sealed partial class PerformancePanel
         networkPause.HorizontalAlignment=HorizontalAlignment.Right;networkPause.VerticalAlignment=VerticalAlignment.Top;networkPause.Margin=new Thickness(0,8,0,0);
         networkPause.Click+=(_,_)=>PauseNetwork(!networkPaused);
         chartHost.Children.Add(networkPause);
+        // NET-39: the map in the graph's place: Live Connections at its bottom-left, zoom at its bottom-right.
+        Grid.SetRow(networkMapHost,1);main.Children.Add(networkMapHost);
+        networkMapCaption.SetResourceReference(TextBlock.ForegroundProperty,"Muted");
+        networkMapHost.Children.Add(networkMap);networkMapHost.Children.Add(networkMapCaption);
+        NetworkToggle(networkLiveButton,"Live Connections","Show only the connections of the last 2 minutes");
+        networkLiveButton.HorizontalAlignment=HorizontalAlignment.Left;networkLiveButton.VerticalAlignment=VerticalAlignment.Bottom;networkLiveButton.Margin=new Thickness(0,0,0,4);
+        networkLiveButton.Click+=(_,_)=>SetNetworkMapLive(!networkMapLive);networkMapHost.Children.Add(networkLiveButton);
+        var zoom=new StackPanel{Orientation=Orientation.Horizontal,HorizontalAlignment=HorizontalAlignment.Right,VerticalAlignment=VerticalAlignment.Bottom,Margin=new(0,0,0,4)};
+        foreach(var (glyph,name,factor) in new[]{("\uE738","Zoom out",0.8),("\uE710","Zoom in",1.25)})
+        {
+            var button=NetworkToggle(new Button(),glyph,name);button.FontFamily=new("Segoe Fluent Icons");button.Width=button.MinWidth=32;button.Padding=new Thickness(0);button.Margin=new Thickness(6,0,0,0);
+            button.Click+=(_,_)=>networkMap.ZoomBy(factor);zoom.Children.Add(button);
+        }
+        networkMapHost.Children.Add(zoom);
         var columnsScroll=new ScrollViewer{VerticalScrollBarVisibility=ScrollBarVisibility.Auto,Content=networkColumns,Visibility=Visibility.Collapsed};
         Grid.SetRow(columnsScroll,1);main.Children.Add(columnsScroll);
         networkColumns.Tag=columnsScroll;networkColumns.Visibility=Visibility.Visible;
-        for(int i=0;i<4;i++)networkColumns.ColumnDefinitions.Add(new(){Width=new GridLength(1,GridUnitType.Star)});
+        for(int i=0;i<3;i++)networkColumns.ColumnDefinitions.Add(new(){Width=new GridLength(1,GridUnitType.Star)});
         // NET-35: the gauge and the WAN, LAN and Tailscale bars under the graph, then the navigator.
         BuildNetworkSummary();Grid.SetRow(networkSummary,2);main.Children.Add(networkSummary);
         Grid.SetRow(networkNavigator,3);main.Children.Add(networkNavigator);
@@ -427,14 +476,87 @@ internal sealed partial class PerformancePanel
         return new DataTemplate{VisualTree=body};
     }
 
-    void ShowNetworkColumns(bool on)
+    void ShowNetworkColumns(bool on)=>ShowNetworkMode(on?1:0);
+    // The pill: graph (0), columns (1) or map (2).
+    void ShowNetworkMode(int mode)
     {
-        networkColumnsShown=on;networkGraphMode.Tag=on?null:"on";networkColumnsMode.Tag=on?"on":null;
+        networkColumnsShown=mode==1;networkMapShown=mode==2;
+        networkGraphMode.Tag=mode==0?"on":null;networkColumnsMode.Tag=mode==1?"on":null;networkMapMode.Tag=mode==2?"on":null;
         // NET-36: Columns keeps the navigator; the graph with its scale and pause and the gauge row step aside.
-        ((FrameworkElement)networkChart.Parent).Visibility=on?Visibility.Collapsed:Visibility.Visible;
-        networkSummary.Visibility=on?Visibility.Collapsed:Visibility.Visible;
-        ((ScrollViewer)networkColumns.Tag).Visibility=on?Visibility.Visible:Visibility.Collapsed;
+        // NET-39: the gauge row and the navigator stay under the map.
+        ((FrameworkElement)networkChart.Parent).Visibility=mode==0?Visibility.Visible:Visibility.Collapsed;
+        networkSummary.Visibility=mode==1?Visibility.Collapsed:Visibility.Visible;
+        ((ScrollViewer)networkColumns.Tag).Visibility=mode==1?Visibility.Visible:Visibility.Collapsed;
+        networkMapHost.Visibility=mode==2?Visibility.Visible:Visibility.Collapsed;
+        networkExport.Visibility=mode==1?Visibility.Visible:Visibility.Collapsed;
+        // NET-41: in Columns the apps panel is the left column and stays open.
+        networkAppsClose.Visibility=mode==1?Visibility.Collapsed:Visibility.Visible;
+        if(mode==1)ShowAppsPanel(true);
         LoadNetwork();
+    }
+
+    void SetNetworkMapLive(bool on)
+    {
+        networkMapLive=on;networkLiveButton.Tag=on?"on":null;AutomationProperties.SetItemStatus(networkLiveButton,on?"On":"Off");
+        LoadNetwork(appsToo:false,series:false);
+    }
+
+    void SetNetworkWanLan(int index)
+    {
+        networkWanLan=index;networkWanLanText.Text=new[]{"WAN & LAN","WAN","LAN"}[index];
+        for(int i=0;i<networkWanLanMenu.Items.Count;i++)((MenuItem)networkWanLanMenu.Items[i]).IsChecked=i==index;
+        if(networkColumnsShown)ShowNetworkColumnsData();
+        if(networkMapShown)ShowNetworkMap();
+    }
+
+    // NET-41: WAN is the internet; LAN is the local network, Tailscale and the rest.
+    IEnumerable<NetworkHostRow> NetworkScoped(IEnumerable<NetworkHostRow> hosts)=>networkWanLan switch
+    {
+        1=>hosts.Where(h=>h.Scope=="internet"),
+        2=>hosts.Where(h=>h.Scope!="internet"),
+        _=>hosts
+    };
+
+    // NET-39, NET-41: hosts by country from the shipped table (NET-40); hosts without a country are left out.
+    static NetworkMap.CountryTraffic[] NetworkCountries(IEnumerable<NetworkHostRow> hosts)=>hosts.Where(h=>h.Country!=null).GroupBy(h=>h.Country)
+        .Select(g=>new NetworkMap.CountryTraffic(g.Key,g.Count(),g.Sum(h=>h.In),g.Sum(h=>h.Out),g.OrderByDescending(h=>h.In+h.Out).Take(5).Select(h=>$"{h.Host} · {MainWindow.Fmt(h.In+h.Out)}").ToArray()))
+        .OrderByDescending(c=>c.In+c.Out).ToArray();
+
+    void ShowNetworkMap()
+    {
+        networkMap.Home??=NetworkGeo.Home();
+        var countries=NetworkCountries(NetworkScoped(networkMapHosts));
+        networkMap.Set(countries);
+        int hosts=countries.Sum(c=>c.Hosts);
+        string caption=networkWanLan==2?"LAN and Tailscale hosts have no country":
+            $"{countries.Length} countr{(countries.Length==1?"y":"ies")} · {hosts} host{(hosts==1?"":"s")}"+(networkMapLive?" · last 2 minutes":"");
+        // The service gives up to 1000 hosts per load, the largest first.
+        if(networkMapHosts.Length>=1000)caption+=" · the 1000 largest hosts";
+        networkMapCaption.Text=caption;AutomationProperties.SetName(networkMap,"World map: "+caption);
+    }
+
+    // NET-41: the shown columns and the app totals, as a CSV file chosen by the owner.
+    internal string NetworkCsv()
+    {
+        var csv=new StringBuilder();
+        static string Cell(string v)=>v==null?"":v.IndexOfAny(new[]{',','"','\n','\r'})>=0?"\""+v.Replace("\"","\"\"")+"\"":v;
+        void Line(params object[] cells)=>csv.Append(string.Join(",",cells.Select(c=>Cell(Convert.ToString(c,CultureInfo.InvariantCulture))))).Append("\r\n");
+        Line("Section","Name","Country","Download bytes","Upload bytes");
+        foreach(var a in networkAppRows.Where(r=>r.Kind!="tunnel"&&(networkApp==null||r.App==networkApp)).OrderByDescending(r=>r.In+r.Out))Line("App",a.Name,"",a.In,a.Out);
+        var hosts=NetworkScoped(networkHostRows).ToArray();
+        foreach(var h in hosts.OrderByDescending(h=>h.In+h.Out))Line("Host",h.Host,h.Country,h.In,h.Out);
+        foreach(var port in networkPortRows)Line("Traffic type",port.Name,"",port.In,port.Out);
+        foreach(var c in NetworkCountries(hosts))Line("Country",NetworkGeo.Name(c.Code),c.Code,c.In,c.Out);
+        return csv.ToString();
+    }
+    void ExportNetwork()
+    {
+        var dialog=new Microsoft.Win32.SaveFileDialog{Title="Export the network columns",Filter="CSV file (*.csv)|*.csv",DefaultExt=".csv",
+            FileName=$"Pathweft network {(networkAppName??"all apps")} {DateTime.Now:yyyy-MM-dd HHmm}.csv"};
+        foreach(char c in Path.GetInvalidFileNameChars())dialog.FileName=dialog.FileName.Replace(c,'_');
+        if(dialog.ShowDialog(Window.GetWindow(this))!=true)return;
+        try{File.WriteAllText(dialog.FileName,NetworkCsv(),new UTF8Encoding(true));}
+        catch(Exception error)when(error is IOException or UnauthorizedAccessException){networkStatus.Text="The export was not saved: "+error.Message;networkStatusError=true;ShowNetworkStatus();}
     }
 
     void ZoomNetwork(DateTimeOffset? from,DateTimeOffset? to)
@@ -478,7 +600,7 @@ internal sealed partial class PerformancePanel
             Refresh();
             // NET-34: the graph follows the clock, every 5 seconds on the 5-minute range and every minute on
             // the others, unless it is paused or narrowed.
-            if(!networkPaused&&networkZoom==null&&now-networkLoadedAt>=TimeSpan.FromSeconds(NetworkLive?5:60)&&networkLoad.IsCompleted)LoadNetwork();
+            if(!networkPaused&&networkZoom==null&&now-networkLoadedAt>=TimeSpan.FromSeconds(NetworkLive||networkMapShown&&networkMapLive?5:60)&&networkLoad.IsCompleted)LoadNetwork();
             ShowNetworkSummary();
         }
         finally{networkPolling=false;}
@@ -583,7 +705,7 @@ internal sealed partial class PerformancePanel
                 foreach(var chart in new[]{networkChart,networkNavigator}){chart.Set(buckets,tier,keepView:networkZoom!=null);chart.SetPins(pins);}
             }
             // NET-34: the hosts, scopes and columns cover the shown range on every range, the 5-minute one included.
-            var hosts=await networkClient.RequestAsync("hosts",new{start=f,end=t,app=networkApp,limit=200},token);
+            var hosts=await networkClient.RequestAsync("hosts",new{start=f,end=t,app=networkApp,limit=networkColumnsShown||networkMapShown?1000:200},token);
             if(token.IsCancellationRequested)return;
             if(hosts==null){ShowNetworkAbsent();return;}
             networkHostRows=NetworkHostRow.Parse(hosts.Value);
@@ -594,6 +716,20 @@ internal sealed partial class PerformancePanel
             var split=$"Internet {Pair(Scope("internet"))} · LAN {Pair(Scope("lan"))} · Tailscale {Pair(Scope("tailscale"))}";
             if(networkScopes.TryGetValue("local",out var local)&&local.Total>0&&!NetworkLive)split+=$" · Local {Pair(local)}";
             networkSplit=split;
+            if(networkMapShown)
+            {
+                var shown=networkHostRows;
+                // NET-39: Live Connections: the hosts of the last 2 minutes.
+                if(networkMapLive)
+                {
+                    long now=DateTimeOffset.UtcNow.ToUnixTimeSeconds();
+                    var recent=await networkClient.RequestAsync("hosts",new{start=now-120,end=now,app=networkApp,limit=1000},token);
+                    if(token.IsCancellationRequested)return;
+                    if(recent==null){ShowNetworkAbsent();return;}
+                    shown=NetworkHostRow.Parse(recent.Value);
+                }
+                networkMapHosts=shown;ShowNetworkMap();
+            }
             if(networkColumnsShown)
             {
                 try
@@ -628,7 +764,7 @@ internal sealed partial class PerformancePanel
     {
         networkApps.ItemsSource=null;networkAppRows=[];networkHostRows=[];networkPortRows=[];networkSplit="";networkTotals=new(0,0);networkScopes.Clear();
         foreach(var chart in new[]{networkChart,networkNavigator})chart.Set([],"minute");
-        ShowNetworkSummary();if(networkColumnsShown)ShowNetworkColumnsData();
+        networkMapHosts=[];ShowNetworkSummary();if(networkColumnsShown)ShowNetworkColumnsData();if(networkMapShown)ShowNetworkMap();
         networkStatus.Text=(networkClient.LastError??"The network monitor service is not running.")+" The Network view reads the Pathweft network monitor service installed with Pathweft.";
         networkChart.CoverageText=networkStatus.Text;networkStatusError=true;ShowNetworkStatus();
     }
@@ -704,19 +840,16 @@ internal sealed partial class PerformancePanel
         return grid;
     }
 
-    // NET-18, NET-36: GlassWire's columns, flat and separated by thin lines: Apps, Hosts, Traffic Type and
-    // Scope, each item on one line with its size and a thin download/upload bar under it; the first 34,
+    // NET-18, NET-36, NET-41: GlassWire's columns, flat and separated by thin lines, beside the apps panel:
+    // Hosts (with their country's flag), Traffic Type and Countries, each item on one line with its size and a thin download/upload bar under it; the first 34,
     // then "+N more" with the rest's total, which opens the whole list.
     void ShowNetworkColumnsData()
     {
         networkColumns.Children.Clear();
-        var apps=networkAppRows.Where(r=>r.Kind!="tunnel"&&(networkApp==null||r.App==networkApp)).Select(r=>(r.Name,r.In,r.Out,r.Icon)).Where(r=>r.In+r.Out>0);
-        var hosts=networkHostRows.Select(h=>(h.Host,h.In,h.Out,(ImageSource)null));
-        var scopes=new[]{("Internet","internet"),("LAN","lan"),("Tailscale","tailscale"),("Local (loopback)","local")}.Select(s=>(s.Item1,networkScopes.TryGetValue(s.Item2,out var v)?v.In:0,networkScopes.TryGetValue(s.Item2,out var w)?w.Out:0,(ImageSource)null)).Where(s=>s.Item2+s.Item3>0);
-        Column(0,"Apps",apps,null);
-        Column(1,"Hosts",hosts,null);
-        Column(2,"Traffic Type",networkPortRows.Select(p=>(p.Name,p.In,p.Out,(ImageSource)null)),networkPortsCovered?null:"Ports are kept with the connection rows (14 days); this range is older.");
-        Column(3,"Scope",scopes,null);
+        var hosts=NetworkScoped(networkHostRows).ToArray();
+        Column(0,"Hosts",hosts.Select(h=>(h.Host,h.In,h.Out,NetworkGeo.Flag(h.Country))),null);
+        Column(1,"Traffic Type",networkPortRows.Select(p=>(p.Name,p.In,p.Out,(ImageSource)null)),networkPortsCovered?null:"Ports are kept with the connection rows (14 days); this range is older.");
+        Column(2,"Countries",NetworkCountries(hosts).Select(c=>(NetworkGeo.Name(c.Code),c.In,c.Out,NetworkGeo.Flag(c.Code))),networkHostRows.Length>=1000?"From the 1000 largest hosts of the range.":null);
         FrameworkElement Row(string name,long down,long up,ImageSource icon,string glyph,long top)
         {
             var row=new StackPanel{Margin=new(0,0,0,7)};
@@ -803,6 +936,8 @@ public sealed class NetworkHostRow
     public string Address{get;init;}
     public string Scope{get;init;}
     public string Ports{get;init;}
+    // NET-40: the address's country from the shipped table, or null.
+    public string Country{get;init;}
     public long In{get;init;}
     public long Out{get;init;}
     public string DownText=>MainWindow.Fmt(In);
@@ -814,7 +949,7 @@ public sealed class NetworkHostRow
         {
             string ip=h.TryGetProperty("ip",out var i)?i.GetString():"",name=h.TryGetProperty("name",out var n)&&n.ValueKind==JsonValueKind.String?n.GetString():null;
             string ports=h.TryGetProperty("ports",out var p)&&p.ValueKind==JsonValueKind.Array?string.Join(", ",p.EnumerateArray().Take(6).Select(x=>x.ToString()))+(p.GetArrayLength()>6?", …":""):"";
-            return new NetworkHostRow{Host=name??ip,Address=ip,Scope=h.TryGetProperty("scope",out var s)?s.GetString():"",Ports=ports,In=NetworkTraffic.Long(h,"in"),Out=NetworkTraffic.Long(h,"out")};
+            return new NetworkHostRow{Host=name??ip,Address=ip,Country=NetworkGeo.Country(ip),Scope=h.TryGetProperty("scope",out var s)?s.GetString():"",Ports=ports,In=NetworkTraffic.Long(h,"in"),Out=NetworkTraffic.Long(h,"out")};
         }).ToArray();
     }
 }

@@ -1,6 +1,13 @@
 # Every release's notes, newest first, shown by What's new (WhatsNewWindow.cs).
 # "## version | date | title", then the notes: "- " a point, a line in ** ** a heading, anything else a paragraph.
 
+## 1.1.155 | 2026-12-05 | World map, per-app columns and device names
+- **World map**: the globe in the Traffic Monitor's pill shows the countries your internet hosts are in, with arcs from your country, host counts, Live Connections (last 2 minutes) and zoom; the gauge and the navigator stay under it.
+- **Columns as in GlassWire**: the apps list is the left column; Hosts with flags, Traffic Type and Countries for the chosen app; WAN & LAN filters the hosts, countries and map; Export saves them as CSV.
+- **Countries offline**: from tables shipped with Pathweft, nothing is looked up online. IP Geolocation by DB-IP (https://db-ip.com).
+- **Protect**: the new-apps card is gone; First Seen and Last Seen columns, Show → New apps, a mark on new programs to review, and Mute or Snooze notices from each row's right-click menu.
+- **Network Scanner**: devices get their names, makers, models, types and systems (NetBIOS, mDNS, UPnP and the IEEE registry) instead of "Generic", with a type icon, Description and System columns.
+
 ## 1.1.154 | 2026-12-05 | The preview window hides instead of closing
 - **Floating preview window**: closing it turns the preview off and hides it; Alt+P shows the same window again, where you left it and at its size.
 - **Double-clicked pictures**: closing the picture's window hides it, and the preview goes back to where it was, still on or off.

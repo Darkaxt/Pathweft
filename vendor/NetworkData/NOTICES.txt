@@ -1,0 +1,25 @@
+Pathweft Network view offline data (NET-39, NET-40, NET-43)
+
+The files in this folder are embedded in Pathweft.exe; nothing is fetched at runtime.
+Source URLs, download dates and SHA-256 hashes are in SOURCES.md in the application source.
+
+ip-country.bin.gz
+  DB-IP IP to Country Lite, December 2026.
+  IP Geolocation by DB-IP (https://db-ip.com)
+  Licensed under Creative Commons Attribution 4.0 International (CC BY 4.0),
+  https://creativecommons.org/licenses/by/4.0/
+  Changes: converted to sorted binary ranges; "ZZ" ranges stored as no country.
+
+countries.tsv.gz
+  Made with Natural Earth. Admin-0 countries 1:50m, public domain
+  (https://www.naturalearthdata.com/about/terms-of-use/).
+  Changes: projected (Miller cylindrical) and simplified.
+
+flags.zip
+  famfamfam flag icons by Mark James (npm famfamfam-flags 1.0.0), public domain:
+  "These icons are public domain, and as such are free for any use
+  (attribution appreciated but not required)."
+
+oui.tsv.gz
+  IEEE Registration Authority MA-L, MA-M and MA-S public listings
+  (https://standards-oui.ieee.org/). Vendor names shortened to brand names.

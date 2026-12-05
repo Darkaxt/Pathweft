@@ -1,0 +1,142 @@
+# pattern<TAB>brand. Case-insensitive Python regex, anchored at the start of the raw IEEE organization name
+# (also tried against the cleaned name). First match wins. Lines starting with # are comments.
+Apple\b	Apple
+Google\b	Google
+Nest Labs	Google Nest
+Amazon\b	Amazon
+Ring LLC	Ring
+eero\b	eero
+(Beijing )?Xiaomi|XIAOMI	Xiaomi
+Huawei\b|HUAWEI	Huawei
+Honor Device	Honor
+OnePlus	OnePlus
+Guangdong Oppo|OPPO\b	OPPO
+vivo Mobile	vivo
+Realme	realme
+Motorola Mobility|Motorola \(Wuhan\)	Motorola
+Motorola Solutions	Motorola Solutions
+Lenovo	Lenovo
+Dell\b	Dell
+Acer\b	Acer
+Micro-Star|MSI\b	MSI
+Giga-Byte|Gigabyte	Gigabyte
+ASUSTek|ASUS\b	Asus
+Intel Corporat	Intel
+Realtek	Realtek
+MediaTek	MediaTek
+Qualcomm	Qualcomm
+Broadcom	Broadcom
+Espressif	Espressif
+Raspberry Pi	Raspberry Pi
+TP-Link|TP-LINK	TP-Link
+Mercusys	Mercusys
+NETGEAR	Netgear
+Ubiquiti	Ubiquiti
+Routerboard|MikroTik	MikroTik
+AVM\b	AVM (FRITZ!)
+Sonos	Sonos
+Roku	Roku
+Nintendo	Nintendo
+Sony Interactive	Sony PlayStation
+Sony\b	Sony
+LG Electronics|LG ELECTRONICS	LG
+LG Innotek	LG Innotek
+Signify|Philips Lighting	Philips Hue (Signify)
+Philips	Philips
+Brother Industries	Brother
+Canon\b|CANON\b	Canon
+Seiko Epson	Epson
+Xerox	Xerox
+Kyocera	Kyocera
+Lexmark	Lexmark
+Ricoh	Ricoh
+Microsoft	Microsoft
+Nokia	Nokia
+Sagemcom	Sagemcom
+ARRIS|Arris	Arris
+Technicolor	Technicolor
+Synology	Synology
+QNAP	QNAP
+Western Digital	Western Digital
+Tuya	Tuya
+Shelly|Allterco	Shelly
+zte\b	ZTE
+HP Inc|Hewlett Packard Enterprise|Hewlett-Packard Enterprise	HP
+Hewlett[ -]Packard	HP
+Samsung Electronics	Samsung
+Samsung Electro[- ]Mechanics|SAMSUNG ELECTRO	Samsung Electro-Mechanics
+Hon Hai|Foxconn	Foxconn
+Cloud Network Technology Singapore	Foxconn
+Murata Manufacturing	Murata
+AzureWave	AzureWave
+Lite-?on	Lite-On
+Cisco[- ]Linksys|Linksys	Linksys
+Cisco Meraki	Cisco Meraki
+Cisco\b	Cisco
+Juniper	Juniper
+Aruba	Aruba
+Ruckus	Ruckus
+Fortinet	Fortinet
+Zyxel|ZyXEL	Zyxel
+D-Link	D-Link
+Tenda	Tenda
+Fiberhome	FiberHome
+Hangzhou Hikvision|Hikvision	Hikvision
+Zhejiang Dahua|Dahua	Dahua
+EZVIZ|Hangzhou Ezviz	EZVIZ
+Arcadyan	Arcadyan
+Askey	Askey
+Compal	Compal
+Pegatron	Pegatron
+Quanta	Quanta
+Wistron	Wistron
+Inventec	Inventec
+Chicony	Chicony
+Universal Global Scientific	USI
+Texas Instruments	Texas Instruments
+Silicon Laboratories	Silicon Labs
+Nordic Semiconductor	Nordic Semiconductor
+Marvell	Marvell
+NVIDIA	NVIDIA
+AMD\b|Advanced Micro Devices	AMD
+Hisense	Hisense
+TCL\b	TCL
+Vizio	Vizio
+Panasonic	Panasonic
+Sharp\b	Sharp
+Toshiba	Toshiba
+Fujitsu	Fujitsu
+NEC\b	NEC
+HTC\b	HTC
+BlackBerry	BlackBerry
+Garmin	Garmin
+Fitbit	Fitbit
+GoPro	GoPro
+Logitech	Logitech
+Razer	Razer
+Belkin	Belkin
+Valve	Valve
+Wyze	Wyze
+ecobee	ecobee
+Allwinner	Allwinner
+Rockchip|Fuzhou Rockchip	Rockchip
+Amlogic	Amlogic
+Bose\b	Bose
+Harman	Harman
+JBL\b	JBL
+Bang & Olufsen	Bang & Olufsen
+Withings	Withings
+Netatmo	Netatmo
+Tado	tado
+Eufy|Anker	Anker
+Wiz Connected	WiZ
+Yeelight|Qingdao Yeelink	Yeelight
+Meross|Chengdu Meross	Meross
+Sonoff|Shenzhen Sonoff|ITEAD	Sonoff
+Teltonika	Teltonika
+Reolink	Reolink
+Ruijie	Ruijie
+H3C|New H3C	H3C
+Vodafone	Vodafone
+Deutsche Telekom	Deutsche Telekom
+Shenzhen SEI Robotics	SEI Robotics

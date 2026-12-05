@@ -100,7 +100,7 @@ internal sealed partial class PerformancePanel
     NetworkDigestItem[] networkDigest=[];
     bool networkDigestTruncated;
     Task networkDigestCheck=Task.CompletedTask;bool networkDigestChecking;
-    // NET-20, NET-37: the new-app digest, a card in Protect (the Log tab is dropped).
+    // NET-20, NET-42: the new-app digest behind the notices and the Protect widget (the Log tab and the card are dropped).
     readonly Grid logPage=new(){Margin=new(0,10,0,0)};
     readonly TextBlock networkDigestHeader=new(){FontSize=14,FontWeight=FontWeights.SemiBold,Margin=new(0,0,0,6),TextWrapping=TextWrapping.Wrap};
     readonly StackPanel networkDigestList=new();
@@ -198,9 +198,8 @@ internal sealed partial class PerformancePanel
         foreach(var target in state.Muted.Where(t=>!networkDigest.Any(i=>i.Reason!=null&&i.App.Target==t)).OrderBy(t=>t,StringComparer.OrdinalIgnoreCase))
             Item(Path.GetFileName(target),"Muted · "+target,target);
         if(networkDigestList.Children.Count==0)networkDigestList.Children.Add(Line("No program connected for the first time in the last 7 days.",muted:true));
-        // NET-37: the digest is a card in Protect, shown only when it has entries.
-        protectDigest.Visibility=networkDigest.Length>0||state.Muted.Count>0?Visibility.Visible:Visibility.Collapsed;
-        RefreshProtectCard();
+        // NET-42: Protect has no digest card; its rows show the review marks and the mute state.
+        ShowProtect();RefreshProtectCard();
     }
 
     void SetNetworkMute(string target,bool mute)

@@ -117,7 +117,7 @@ public partial class MainWindow
         check(scopes.StartsWith("WAN ")&&scopes.Contains(": download 20 MB")&&scopes.Contains(" · LAN ")&&scopes.Contains(" · Tailscale "),"NET-29 WAN, LAN and Tailscale bars: "+scopes);
         check(performance.NetworkSummaryShownForVerification&&performance.ScopeBarsBesideFiguresForVerification,"NET-31, NET-35 the gauge row is under the graph; each WAN, LAN and Tailscale bar starts right of its figure");
         var pills=performance.NetworkToolbarForVerification.Children.OfType<Border>().ToArray();
-        check(pills.Length==1&&ReferenceEquals(pills[0].Style,TryFindResource("NetworkPill"))&&((StackPanel)pills[0].Child).Children.OfType<Button>().Count(b=>ReferenceEquals(b.Style,TryFindResource("NetworkSegment")))==2,"NET-27 Graph and Columns are one icon pill");
+        check(pills.Length==1&&ReferenceEquals(pills[0].Style,TryFindResource("NetworkPill"))&&((StackPanel)pills[0].Child).Children.OfType<Button>().Count(b=>ReferenceEquals(b.Style,TryFindResource("NetworkSegment")))==3,"NET-27, NET-39 Graph, Columns and the map are one icon pill");
         performance.NetworkFilterPanelForVerification(true);await Settle();
         check(performance.NetworkFilterPanelShownForVerification&&!performance.NetworkFilterButtonShownForVerification,"NET-16, NET-36 Filter shows the apps panel and hides itself while it is open");
         CaptureNetwork("2-traffic-filter-panel");
@@ -128,8 +128,51 @@ public partial class MainWindow
         performance.NetworkShowColumnsForVerification(true);await Task.Delay(50);await performance.NetworkLoadForVerification;await Settle();
         CaptureNetwork("3-traffic-columns");
         var ports=performance.NetworkPortsForVerification;
-        check(ports.Length==3&&ports[0].Name=="Hypertext Transfer Protocol over SSL/TLS (HTTPS)"&&ports.Any(p=>p.Name=="Domain Name System (DNS)")&&ports.Any(p=>p.Name=="Other")&&performance.NetworkColumnsForVerification.Children.Count==4,"NET-18, NET-36 columns: apps, hosts, traffic types with GlassWire's long names, scopes: "+string.Join(", ",ports.Select(p=>p.Name)));
+        check(ports.Length==3&&ports[0].Name=="Hypertext Transfer Protocol over SSL/TLS (HTTPS)"&&ports.Any(p=>p.Name=="Domain Name System (DNS)")&&ports.Any(p=>p.Name=="Other")&&performance.NetworkColumnsForVerification.Children.Count==3,"NET-18, NET-41 columns: hosts, traffic types with GlassWire's long names, countries: "+string.Join(", ",ports.Select(p=>p.Name)));
         check(performance.NetworkNavigatorForVerification.IsVisible&&!performance.NetworkSummaryShownForVerification,"NET-36 Columns keeps the navigator and sets the graph and gauge row aside");
+        // NET-40, NET-41: countries from the shipped table, the apps panel as the left column, WAN & LAN, export, an app's columns.
+        check(performance.NetworkFilterPanelShownForVerification&&!performance.NetworkAppsCloseShownForVerification&&performance.NetworkExportShownForVerification,"NET-41 in Columns the apps panel is the left column without its close button; Export is beside the range");
+        var located=performance.NetworkHostsForVerification;
+        check(located.FirstOrDefault(h=>h.Address=="8.8.8.8")?.Country=="US"&&located.FirstOrDefault(h=>h.Address=="1.1.1.1")?.Country=="AU"&&located.Where(h=>h.Address is "2001:db8::da" or "192.168.1.1").All(h=>h.Country==null),
+            "NET-40 hosts get their country from the shipped table; documentation and private addresses get none: "+string.Join(", ",located.Select(h=>h.Address+"="+h.Country)));
+        check(NetworkGeo.Country("10.1.2.3")==null&&NetworkGeo.Country("100.101.102.103")==null&&NetworkGeo.Country("fe80::1")==null&&NetworkGeo.Country("203.0.113.9")==null&&NetworkGeo.Flag("US")!=null&&NetworkGeo.Flag("AU")!=null
+            &&NetworkGeo.Shapes.Count>=200&&NetworkGeo.Shapes.ContainsKey("ES")&&NetworkGeo.Shapes.ContainsKey("US"),"NET-40 private, Tailscale, link-local and documentation addresses have no country; flags and outlines load: "+NetworkGeo.Shapes.Count);
+        string csv=performance.NetworkCsvForVerification;string[] Lines(string text,string section)=>text.Split("\r\n").Where(l=>l.StartsWith(section+",")).ToArray();
+        check(csv.StartsWith("Section,Name,Country,Download bytes,Upload bytes\r\n")&&csv.Contains("\r\nApp,The curl executable,,20037999,5008208\r\n")&&csv.Contains("\r\nHost,dns.google,US,")&&csv.Contains("\r\nHost,one.one.one.one,AU,")
+            &&Lines(csv,"Traffic type").Length==3&&csv.Contains($"\r\nCountry,{NetworkGeo.Name("US")},US,")&&Lines(csv,"Country").Length==2&&Lines(csv,"Host").Length==4,"NET-41 the export: app totals, hosts with their country, traffic types and countries: "+csv.Replace("\r\n"," | "));
+        performance.NetworkWanLanForVerification(1);await Settle();
+        string wan=performance.NetworkCsvForVerification;
+        performance.NetworkWanLanForVerification(2);await Settle();
+        string lan=performance.NetworkCsvForVerification;
+        check(Lines(wan,"Host").Length==3&&Lines(wan,"Country").Length==2&&Lines(lan,"Host").Length==1&&Lines(lan,"Host")[0].StartsWith("Host,192.168.1.1,")&&Lines(lan,"Country").Length==0&&Lines(lan,"App").SequenceEqual(Lines(wan,"App")),
+            "NET-41 WAN shows internet hosts and their countries, LAN the rest; the app totals stay the range's");
+        performance.NetworkWanLanForVerification(0);await Settle();
+        int appFrom=fake.Requests.Count;
+        performance.NetworkAppForVerification(0);await Task.Delay(50);await performance.NetworkLoadForVerification;await Settle();
+        var appAsked=fake.Requests.Skip(appFrom).ToArray();
+        check(appAsked.Any(r=>r.Contains("\"op\":\"hosts\"")&&r.Contains("\"app\":24"))&&appAsked.Any(r=>r.Contains("\"op\":\"ports\"")&&r.Contains("\"app\":24"))&&performance.NetworkHostsForVerification.Length==1,"NET-41 choosing an app in Columns shows its hosts, traffic types and countries");
+        CaptureNetwork("3b-traffic-columns-app");
+        performance.NetworkAppForVerification(-1);await Task.Delay(50);await performance.NetworkLoadForVerification;await Settle();
+        // NET-39: the world map, with the home country fixed for the check.
+        var map=performance.NetworkMapForVerification;map.Home="ES";
+        performance.NetworkModeForVerification(2);await Task.Delay(50);await performance.NetworkLoadForVerification;await Settle();
+        string caption=performance.NetworkMapCaptionForVerification;
+        check(performance.NetworkMapShownForVerification&&map.Countries.Select(c=>c.Code).OrderBy(c=>c).SequenceEqual(new[]{"AU","US"})&&map.Countries.All(c=>c.Hosts==1)&&map.Arcs==2&&caption.StartsWith("2 countries · 2 hosts"),
+            "NET-39 the map: the countries of the internet hosts, an arc from home to each, the caption: "+caption);
+        check(performance.NetworkSummaryShownForVerification&&performance.NetworkNavigatorForVerification.IsVisible&&!performance.NetworkChartForVerification.IsVisible&&!performance.NetworkExportShownForVerification&&performance.NetworkAppsCloseShownForVerification,
+            "NET-39 the gauge row and the navigator stay under the map; the graph steps aside");
+        check(map.CountryAt(new System.Windows.Point(-50,-50))==null&&map.ActualWidth>100,"NET-39 the map has room and nothing outside it is a country");
+        double zoomed=map.Zoom;map.ZoomBy(2);bool zoomIn=map.Zoom==zoomed*2;map.ResetView();
+        check(zoomIn&&map.Zoom==1,"NET-39 zoom in, and double-click's reset");
+        CaptureNetwork("3c-traffic-map");
+        int liveFrom=fake.Requests.Count;
+        performance.NetworkMapLiveForVerification(true);await Task.Delay(50);await performance.NetworkLoadForVerification;await Settle();
+        bool lastTwoMinutes=fake.Requests.Skip(liveFrom).Where(r=>r.Contains("\"op\":\"hosts\"")).Select(r=>System.Text.RegularExpressions.Regex.Match(r,"\"start\":(\\d+),\"end\":(\\d+)")).Any(m=>m.Success&&long.Parse(m.Groups[2].Value)-long.Parse(m.Groups[1].Value)==120);
+        check(lastTwoMinutes&&performance.NetworkMapCaptionForVerification.Contains("last 2 minutes"),"NET-39 Live Connections asks for the hosts of the last 2 minutes: "+performance.NetworkMapCaptionForVerification);
+        performance.NetworkMapLiveForVerification(false);await Task.Delay(50);await performance.NetworkLoadForVerification;await Settle();
+        performance.NetworkWanLanForVerification(2);await Settle();
+        check(map.Countries.Length==0&&performance.NetworkMapCaptionForVerification.Contains("no country"),"NET-41 LAN on the map: LAN and Tailscale hosts have no country");
+        performance.NetworkWanLanForVerification(0);await Settle();
         performance.NetworkShowColumnsForVerification(false);performance.NetworkZoomForVerification(null,null);await Task.Delay(50);await performance.NetworkLoadForVerification;await Settle();
         // On 5 Minutes the graph reloads every 5 seconds; paused, it holds.
         performance.NetworkRangeForVerification(0);await Task.Delay(50);await performance.NetworkLoadForVerification;await Settle();
@@ -242,9 +285,33 @@ public partial class MainWindow
         check(performance.ProtectOnForVerification,"NET-19 and on again");
         await VerifyProtectOptimizer122(fake,check,settle);
         await performance.NetworkDigestCheckNowForVerification();await settle();
-        CaptureNetwork("5-protect-new-apps");
-        string log=performance.NetworkLogTextForVerification;
-        check(performance.ProtectDigestShownForVerification&&log.Contains("Microsoft Windows: 1 · The curl executable")&&!log.Contains("Today"),"NET-37 Protect shows the new-app digest as a card, without the dropped by-day log: "+log.Replace("\n"," | ")[..Math.Min(300,log.Length)]);
+        // NET-42: no card; First Seen and Last Seen; Show New apps; the review mark; mute and snooze from the row's menu.
+        var headers=performance.ProtectHeadersForVerification;int version=Array.IndexOf(headers,"Version");
+        check(!performance.ProtectDigestCardForVerification&&version>=0&&headers.ElementAtOrDefault(version+1)=="First Seen"&&headers.ElementAtOrDefault(version+2)=="Last Seen"&&headers.Contains("Traffic"),"NET-42 Protect has no digest card; First Seen and Last Seen follow Version, Traffic is the total: "+string.Join(", ",headers));
+        var seen=performance.ProtectRowsForVerification.First(r=>r.Id==24);
+        check(seen.FirstSeen!=null&&seen.LastSeen>seen.FirstSeen&&seen.FirstSeenText.Length>0&&seen.LastSeenText.Length>0&&seen.Review==null&&seen.ReviewVisibility!=Visibility.Visible,"NET-42 the dates come from the service's apps; a signed new program is not marked: "+seen.FirstSeenText+" / "+seen.LastSeenText);
+        performance.ProtectFilterForVerification(3);await settle();
+        var newApps=performance.ProtectShownForVerification;
+        check(newApps.Length==1&&newApps[0].Id==24,"NET-42 Show New apps: programs first seen in the last 7 days: "+string.Join(", ",newApps.Select(r=>r.Name)));
+        performance.ProtectFilterForVerification(0);await settle();
+        string now=DateTimeOffset.UtcNow.ToString("yyyy-MM-dd'T'HH:mm:ss'Z'");
+        fake.Apps.Add(new{id=41,key=@"path:c:\tools\fresh.exe",kind="app",name="fresh.exe",path=@"C:\Tools\fresh.exe",publisher=(string)null,version=(string)null,signed=false,first_seen=now,last_seen=now});
+        await performance.NetworkDigestCheckNowForVerification();await performance.ProtectReloadForVerification();await settle();
+        var fresh=performance.ProtectRowsForVerification.FirstOrDefault(r=>r.Id==41);
+        check(fresh?.Review!=null&&fresh.ReviewVisibility==Visibility.Visible&&fresh.FirstSeenTip.StartsWith("To review: "),"NET-42 a new program to review is marked in First Seen with its reason: "+fresh?.FirstSeenTip);
+        CaptureNetwork("5-protect-seen");
+        string digestFile=Path.Combine(Settings.Dir,"network-digest.json");
+        bool Stored(string list)=>JsonDocument.Parse(File.ReadAllText(digestFile)).RootElement.GetProperty(list) is var e&&(e.ValueKind==JsonValueKind.Array?e.EnumerateArray().Any(m=>m.GetString()==@"c:\tools\fresh.exe"):e.EnumerateObject().Any(m=>m.Name==@"c:\tools\fresh.exe"));
+        MenuItem[] Menu()=>performance.ProtectMenuForVerification(performance.ProtectRowsForVerification.First(r=>r.Id==41));
+        var menu=Menu();
+        check(menu.Length==2&&(string)menu[0].Header=="Snooze notices for 7 days"&&menu[0].IsEnabled&&(string)menu[1].Header=="Mute notices","NET-42 the row's menu: Snooze notices for 7 days, Mute notices");
+        menu[1].RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));await settle();
+        menu=Menu();
+        check(Stored("Muted")&&performance.ProtectRowsForVerification.First(r=>r.Id==41).Review==null&&(string)menu[1].Header=="Unmute notices"&&!menu[0].IsEnabled,"NET-42 Mute notices is kept in the profile and clears the mark");
+        menu[1].RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));await settle();
+        Menu()[0].RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));await settle();
+        menu=Menu();
+        check(!Stored("Muted")&&Stored("Snoozed")&&((string)menu[0].Header).StartsWith("Notices snoozed until")&&!menu[0].IsEnabled&&(string)menu[1].Header=="Mute notices","NET-42 Unmute, then Snooze notices for 7 days, kept in the profile: "+menu[0].Header);
         check(performance.ProtectCardForVerification.StartsWith("On | ")&&performance.ProtectCardForVerification.Contains("new this week"),"NET-35 the Protect widget: state, blocked apps and new apps: "+performance.ProtectCardForVerification);
     }
 
@@ -369,11 +436,13 @@ public partial class MainWindow
     {
         string view=HelpWindow.TextForVerification("Network")??"",none=HelpWindow.TextForVerification("Protect")??"",apps=HelpWindow.TextForVerification("New apps")??"",scanner=HelpWindow.TextForVerification("Network Scanner")??"";
         check(view.Contains("Network view")&&view.Contains("Internet, LAN, Tailscale and Local")&&view.Contains("no driver")&&view.Contains(@"C:\ProgramData\Pathweft\services\network")&&view.Contains("14 days"),"NET-13 Help: the Network view, what is measured and where data is kept");
-        check(none.Contains("never blocks anything on its own")&&none.Contains("Windows Firewall rule")&&none.Contains("protect-reset")&&none.Contains("uninstalled")&&apps.Contains("Mute")&&apps.Contains("Snooze 7 days"),"NET-13, NET-21 Help: Protect (explicit blocks, Windows Firewall rules, reset, uninstall); new apps with mute and snooze");
+        check(none.Contains("never blocks anything on its own")&&none.Contains("Windows Firewall rule")&&none.Contains("protect-reset")&&none.Contains("uninstalled")&&apps.Contains("Mute notices")&&apps.Contains("Snooze notices for 7 days"),"NET-13, NET-21 Help: Protect (explicit blocks, Windows Firewall rules, reset, uninstall); new apps with mute and snooze");
         check(none.Contains("Firewall switch")&&none.Contains("In Connections")&&none.Contains("default")&&scanner.Contains("ARP")&&scanner.Contains("Auto-scan")&&scanner.Contains("First Seen")&&view.Contains("tab selectors")&&view.Contains("24 Hours")&&view.Contains("Pause"),"NET-34..38 Help: the widgets select the tabs, 24 Hours and Pause, Protect's switch, pills and default blocks, the scanner");
         check(view.Contains("Network button")&&view.Contains("Traffic Monitor")&&view.Contains("Columns")&&view.Contains("navigator"),"NET-21 Help: the Network button and the Traffic Monitor");
         check((HelpWindow.TextForVerification("Performance, Network and Maintenance")??"") is {} modes&&modes.Contains("every other toolbar button is disabled")&&modes.Contains("only the cards or widgets"),"TOOLBAR-03 Help: a mode's view disables the rest of the toolbar; with only its cards or widgets every button stays enabled");
         check(view.Contains("separate from Performance")&&view.Contains("three network widgets")&&view.Contains("works like Performance")&&view.Contains("gauge")&&view.Contains("WAN, LAN and Tailscale bars")&&!(HelpWindow.TextForVerification("Performance")??"").Contains("folder I/O and Network"),"NET-26..29 Help: the Network view's own widgets; Performance without the Network card");
+        check(view.Contains("world map")&&view.Contains("Live Connections")&&view.Contains("IP Geolocation by DB-IP (https://db-ip.com)")&&view.Contains("Natural Earth")&&view.Contains("WAN & LAN")&&view.Contains("Export")&&view.Contains("Countries")
+            &&none.Contains("First Seen")&&none.Contains("New apps")&&!apps.Contains(" card ")&&scanner.Contains("Description")&&scanner.Contains("mDNS")&&scanner.Contains("IEEE")&&scanner.Contains("System"),"NET-39..NET-44 Help: the map and its data credit, WAN & LAN and Export, Protect's dates and New apps, the scanner's names and types");
         check((HelpWindow.TextForVerification("Agents (MCP)")??"").Contains("network usage"),"NET-13 Help: the MCP reads network usage");
         string move=HelpWindow.TextForVerification("GlassWire rules")??"";
         check(move.Contains("Move to Pathweft")&&move.Contains("Check: identical")&&move.Contains("Undo the move")&&move.Contains("before uninstalling")&&move.Contains("Block folder")&&move.Contains("10 minutes"),"NET-23..NET-25 Help: moving GlassWire's rules, the check, Undo, uninstall and folder blocks");
@@ -447,33 +516,50 @@ public partial class MainWindow
     // NET-38: the Network Scanner against a fake adapter and fake scans; the owner's LAN is never scanned here.
     async Task VerifyNetworkScanner138(Action<bool,string> check,Func<Task> settle)
     {
-        var realAdapters=PerformancePanel.ScannerAdapters;var realScan=PerformancePanel.ScanSource;
-        int round=0;
+        var realAdapters=PerformancePanel.ScannerAdapters;var realScan=PerformancePanel.ScanSource;var realProbe=PerformancePanel.ScannerProbe;var realGateway=PerformancePanel.ScannerGateway;
+        int round=0;var probed=new List<string[]>();
         PerformancePanel.ScannerAdapters=()=>[("Ethernet","192.0.2.10",24)];
+        // NET-43: a Samsung TV (OUI 00-07-AB) and an Epson printer (OUI 00-26-AB) answer the fake probes; 192.0.2.1 is the gateway.
         PerformancePanel.ScanSource=(address,_)=>Task.FromResult(++round==1
-            ?new[]{("192.0.2.1","02:00:00:00:00:01","router.example"),("192.0.2.20","02:00:00:00:00:14","printer.example"),("192.0.2.30","02:00:00:00:00:1E","Generic")}
-            :new[]{("192.0.2.1","02:00:00:00:00:01","router.example"),("192.0.2.21","02:00:00:00:00:14","Generic")});
+            ?new[]{("192.0.2.1","02:00:00:00:00:01","router.example"),("192.0.2.20","02:00:00:00:00:14","printer.example"),("192.0.2.30","02:00:00:00:00:1E","Generic"),("192.0.2.40","00:07:AB:00:00:28",(string)null),("192.0.2.50","00:26:AB:00:00:32",(string)null)}
+            :new[]{("192.0.2.1","02:00:00:00:00:01","router.example"),("192.0.2.21","02:00:00:00:00:14","Generic"),("192.0.2.40","00:07:AB:00:00:28",(string)null),("192.0.2.50","00:26:AB:00:00:32",(string)null)});
+        PerformancePanel.ScannerProbe=(adapter,devices,_)=>
+        {
+            lock(probed)probed.Add(devices.Select(d=>d.Ip).ToArray());
+            return Task.FromResult<IReadOnlyDictionary<string,ScannerInfo>>(new Dictionary<string,ScannerInfo>
+            {
+                ["192.0.2.40"]=new(){FriendlyName="[TV] Living Room",Manufacturer="Samsung Electronics",Model="UE50TEST",DeviceType="urn:schemas-upnp-org:device:MediaRenderer:1",Server="Tizen/4.0 UPnP/1.0"},
+                ["192.0.2.50"]=new(){Services=["_ipp._tcp"],FriendlyName="EPSON ET-0000 Series"}
+            });
+        };
+        PerformancePanel.ScannerGateway=_=>"192.0.2.1";
         File.Delete(Path.Combine(Settings.Dir,"network-devices.json"));performance.ResetScannerForVerification();
         try
         {
             performance.NetworkTabSelectForVerification(2);await settle();
-            check(performance.ScannerRowsForVerification.Length==0&&performance.ScannerCardForVerification.Contains("Not scanned yet"),"NET-38 nothing is scanned until Scan is clicked: "+performance.ScannerCardForVerification);
+            check(performance.ScannerRowsForVerification.Length==0&&performance.ScannerCardForVerification.Contains("Not scanned yet")&&probed.Count==0,"NET-38, NET-43 nothing is scanned or asked until Scan is clicked: "+performance.ScannerCardForVerification);
             await performance.ScanForVerification();await settle();
             var rows=performance.ScannerRowsForVerification;
-            check(rows.Length==3&&rows.All(r=>r.Online)&&rows[0].Ip=="192.0.2.1"&&rows[0].Name=="router.example"&&rows[0].Mac=="02:00:00:00:00:01"&&rows.Any(r=>r.Name=="Generic"),"NET-38 a scan lists each device with name, IP and MAC: "+string.Join("; ",rows.Select(r=>r.Name+" "+r.Ip+" "+r.Mac)));
+            check(rows.Length==5&&rows.All(r=>r.Online)&&rows[0].Ip=="192.0.2.1"&&rows[0].Name=="router.example"&&rows[0].Mac=="02:00:00:00:00:01"&&!rows.Any(r=>r.Name=="Generic"),"NET-38, NET-43 a scan lists each device with name, IP and MAC, none Generic: "+string.Join("; ",rows.Select(r=>r.Name+" "+r.Ip+" "+r.Mac)));
+            check(probed.Count==1&&probed[0].OrderBy(x=>x).SequenceEqual(new[]{"192.0.2.1","192.0.2.20","192.0.2.30","192.0.2.40","192.0.2.50"}),"NET-43 only the devices that answered the scan are asked for their names: "+string.Join(" | ",probed.Select(p=>string.Join(",",p))));
+            var tv=rows.First(r=>r.Ip=="192.0.2.40");var epson=rows.First(r=>r.Ip=="192.0.2.50");var router=rows.First(r=>r.Ip=="192.0.2.1");var phone=rows.First(r=>r.Ip=="192.0.2.30");
+            check(tv.Name=="[TV] Living Room"&&tv.Type=="TV"&&tv.System=="Tizen"&&tv.Description=="Samsung, UE50TEST"&&tv.Glyph==ScannerRules.Glyph("TV"),"NET-43 a UPnP TV: its name, type, system, maker from the IEEE registry and model: "+tv.Name+" | "+tv.Type+" | "+tv.System+" | "+tv.Description);
+            check(epson.Name=="EPSON ET-0000 Series"&&epson.Type=="Printer"&&epson.Description=="Epson","NET-43 an mDNS printer with the brand name, not the registry's: "+epson.Type+" | "+epson.Description);
+            check(router.Type=="Router"&&router.Description=="Private MAC address"&&phone.Name=="Phone"&&phone.Type=="Phone"&&phone.Description=="Private MAC address"&&rows.First(r=>r.Ip=="192.0.2.20").Type=="Printer",
+                "NET-43 the gateway is the router; a private MAC with no name is named by its type and says so: "+phone.Name+" | "+phone.Description);
             string first=rows.First(r=>r.Mac.EndsWith("14")).FirstSeenText;
             await performance.ScanForVerification();await settle();
             rows=performance.ScannerRowsForVerification;
             var printer=rows.FirstOrDefault(r=>r.Mac.EndsWith("14"));var gone=rows.FirstOrDefault(r=>r.Mac.EndsWith("1E"));
-            check(rows.Length==3&&printer!=null&&printer.Online&&printer.Ip=="192.0.2.21"&&printer.Name=="printer.example"&&printer.FirstSeenText==first,"NET-38 a device is kept by MAC: new address, name and first seen kept");
+            check(rows.Length==5&&printer!=null&&printer.Online&&printer.Ip=="192.0.2.21"&&printer.Name=="printer.example"&&printer.FirstSeenText==first&&rows.First(r=>r.Ip=="192.0.2.40").Type=="TV","NET-38, NET-43 a device is kept by MAC: new address, name, type and first seen kept");
             check(gone!=null&&!gone.Online&&gone.RowOpacity<1&&rows[^1]==gone,"NET-38 a device missing from the last scan stays listed, dimmed as offline");
-            check(performance.ScannerCardForVerification.StartsWith("2 devices | 3 known · scanned"),"NET-35, NET-38 the Network Scanner widget: online devices, known devices, last scan: "+performance.ScannerCardForVerification);
+            check(performance.ScannerCardForVerification.StartsWith("4 devices | 5 known · scanned"),"NET-35, NET-38 the Network Scanner widget: online devices, known devices, last scan: "+performance.ScannerCardForVerification);
             var saved=JsonDocument.Parse(File.ReadAllText(Path.Combine(Settings.Dir,"network-devices.json"))).RootElement;
-            check(saved.GetProperty("Devices").GetArrayLength()==3&&saved.GetProperty("AutoScan").GetBoolean()==false,"NET-38 devices are kept in the profile; Auto-scan is off by default");
+            check(saved.GetProperty("Devices").GetArrayLength()==5&&saved.GetProperty("AutoScan").GetBoolean()==false&&saved.GetProperty("Devices").EnumerateArray().Any(d=>d.GetProperty("Vendor").GetString()=="Samsung"&&d.GetProperty("Model").GetString()=="UE50TEST"),"NET-38, NET-43 devices with their maker and model are kept in the profile; Auto-scan is off by default");
             check(performance.Analysis.IsVisible&&performance.NetworkTitleForVerification=="Network Scanner","NET-38 the scan shows in the open Network view on the scanner");
             CaptureNetwork("6-scanner");
         }
-        finally{PerformancePanel.ScannerAdapters=realAdapters;PerformancePanel.ScanSource=realScan;}
+        finally{PerformancePanel.ScannerAdapters=realAdapters;PerformancePanel.ScanSource=realScan;PerformancePanel.ScannerProbe=realProbe;PerformancePanel.ScannerGateway=realGateway;}
     }
 
     // NET-11: new identities grouped, notifications only for notable ones, mute and snooze per program path.
@@ -601,7 +687,8 @@ internal sealed class FakeNetworkService(string name)
                 gaps=new[]{new[]{Minute(now.AddMinutes(-15)),Minute(now.AddMinutes(-10)),"service_stopped"}}},
             "hosts"=>new{v=1,ok=true,source="fine",app,
                 hosts=app==24?new object[]{new{ip="2001:db8::da",name="speed.cloudflare.com",scope="internet",@in=20_037_999,@out=5_008_208,ports=new[]{443}}}:
-                    new object[]{new{ip="2001:db8::da",name="speed.cloudflare.com",scope="internet",@in=20_037_999,@out=5_008_208,ports=new[]{443}},new{ip="192.168.1.1",name=(string)null,scope="lan",@in=1200,@out=800,ports=new[]{53}}},
+                    new object[]{new{ip="2001:db8::da",name="speed.cloudflare.com",scope="internet",@in=20_037_999,@out=5_008_208,ports=new[]{443}},new{ip="192.168.1.1",name=(string)null,scope="lan",@in=1200,@out=800,ports=new[]{53}},
+                        new{ip="8.8.8.8",name="dns.google",scope="internet",@in=4000,@out=1000,ports=new[]{443}},new{ip="1.1.1.1",name="one.one.one.one",scope="internet",@in=3000,@out=900,ports=new[]{443}}},
                 scopes=new{internet=new{@in=20_037_999,@out=5_008_208},lan=new{@in=1200,@out=800},tailscale=new{@in=0,@out=0}},gaps=Array.Empty<object>()},
             "apps"=>new{v=1,ok=true,apps=Apps.ToArray(),truncated=false},
             "rows_range"=>new{v=1,ok=true,rows=Enumerable.Range(1,2).Select(i=>new{id=i,t=Minute(now.AddMinutes(-5)),app=24,ip="2001:db8::da",port=443,proto="tcp",iface="physical",@in=1000*i,@out=100*i,dns="speed.cloudflare.com",dns_match="same-pid-answer"}).ToArray(),

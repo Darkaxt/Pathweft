@@ -1,6 +1,6 @@
 # Pathweft specification
 
-Version 1.112 - 2026-12-05. Owner: Darkaxt.
+Version 1.113 - 2026-12-05. Owner: Darkaxt.
 
 ### Read-only MCP expansion (S48)
 
@@ -2803,6 +2803,12 @@ widget graph. TOOLBAR-03: the toolbar stays enabled while only cards or widgets 
 superseded for that phase); NET-14, 15, 17-20, 26, 28, 29 and 31 revised. CORE-44 (the shown folder moved,
 deleted or renamed outside Pathweft) and CORE-45 (type-to-find keeps typed letters as one prefix). PREVIEW-43 (a double-clicked picture opens in the
 preview's window) and PREVIEW-44 (closing that window could end Pathweft).
+Specification 1.113 (owner on 1.1.153, 2026-12-05): NET-39..44 (stage S125, NETWORK-MONITOR.md
+section 3f): GlassWire's world map as a third view, countries, flags and makers from data shipped
+with Pathweft (DB-IP, Natural Earth, famfamfam, IEEE), the per-app Columns view with WAN & LAN and
+CSV export, Protect's First Seen and Last Seen columns with New apps and a row menu instead of the
+new-apps card (NET-37 revised), and the Network Scanner's device names, makers, types and systems
+(NET-38 revised).
 
 ### Lifecycle, shell integration and final delivery
 

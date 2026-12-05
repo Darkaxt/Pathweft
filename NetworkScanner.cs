@@ -15,8 +15,9 @@ namespace FileExplorer;
 
 // NET-38: Network Scanner, GlassWire's device list in Pathweft's palette and fonts. A scan asks
 // every address of the adapter's /24 for its MAC address (ARP, the same request Windows makes
-// before talking to a LAN device) and looks up a name; nothing is installed or sent beyond that.
-// Devices are kept by MAC in the profile folder with first and last seen; a device not seen in the
+// before talking to a LAN device) and looks up a name; then the devices that answered are asked
+// for their names and descriptions (NET-43, NetworkProbe.cs), and the maker comes from the IEEE
+// registry shipped with Pathweft. Nothing is installed or sent beyond that. Devices are kept by MAC in the profile folder with first and last seen; a device not seen in the
 // last scan shows dimmed as offline. Scans run only from the Scan button or the Auto-scan toggle
 // (off by default, every 10 minutes).
 public sealed class ScannerDevice
@@ -24,6 +25,11 @@ public sealed class ScannerDevice
     public string Mac{get;set;}
     public string Ip{get;set;}
     public string Name{get;set;}
+    // NET-43: what the device once told, kept with it.
+    public string Vendor{get;set;}
+    public string Model{get;set;}
+    public string Type{get;set;}
+    public string System{get;set;}
     public DateTimeOffset FirstSeen{get;set;}
     public DateTimeOffset LastSeen{get;set;}
 }
@@ -54,6 +60,11 @@ internal sealed class ScannerState
 public sealed class ScannerRow
 {
     public string Name{get;init;}
+    public string Description{get;init;}
+    public string System{get;init;}
+    public string Type{get;init;}
+    public string Glyph{get;init;}
+    public string TypeTip=>(Type??"Device")+" · "+StateText;
     public string Ip{get;init;}
     public string Mac{get;init;}
     public bool Online{get;init;}
@@ -69,6 +80,11 @@ internal sealed partial class PerformancePanel
     // The adapters to scan and the scan itself; verification replaces both with fakes.
     internal static Func<IReadOnlyList<(string Name,string Address,int Prefix)>> ScannerAdapters=LocalAdapters;
     internal static Func<string,CancellationToken,Task<(string Ip,string Mac,string Name)[]>> ScanSource=ScanSubnet;
+    // NET-43: the name and description probes and the adapter's gateway; verification replaces them with fakes.
+    static readonly Func<string,(string Ip,string Mac)[],CancellationToken,Task<IReadOnlyDictionary<string,ScannerInfo>>> RealProbe=ScannerProbes.Probe;
+    static readonly Func<string,CancellationToken,Task<(string Ip,string Mac,string Name)[]>> RealScan=ScanSubnet;
+    internal static Func<string,(string Ip,string Mac)[],CancellationToken,Task<IReadOnlyDictionary<string,ScannerInfo>>> ScannerProbe=RealProbe;
+    internal static Func<string,string> ScannerGateway=ScannerProbes.Gateway;
     readonly Grid scannerPage=new(){Margin=new(0,10,0,0)};
     readonly ComboBox scannerAdapter=new(){MinWidth=200,MinHeight=32};
     readonly Button scannerScan=new(),scannerAuto=new();
@@ -118,12 +134,15 @@ internal sealed partial class PerformancePanel
         scannerList.SetResourceReference(Control.ForegroundProperty,"Palette.E8EEF6");AutomationProperties.SetName(scannerList,"Network devices");
         var item=new Style(typeof(ListViewItem)){BasedOn=Application.Current?.TryFindResource(typeof(ListViewItem)) as Style};
         item.Setters.Add(new Setter(UIElement.OpacityProperty,new Binding("RowOpacity")));
-        item.Setters.Add(new Setter(AutomationProperties.NameProperty,new MultiBinding{StringFormat="{0}, {1}, {2}, {3}",Bindings={new Binding("Name"),new Binding("Ip"),new Binding("Mac"),new Binding("StateText")}}));
+        item.Setters.Add(new Setter(AutomationProperties.NameProperty,new MultiBinding{StringFormat="{0}, {1}, {2}, {3}, {4}",Bindings={new Binding("Name"),new Binding("Description"),new Binding("Ip"),new Binding("Mac"),new Binding("StateText")}}));
         scannerList.ItemContainerStyle=item;
         var view=new GridView{AllowsColumnReorder=false};
-        view.Columns.Add(new GridViewColumn{Header="",CellTemplate=DotCell(),Width=34});
-        view.Columns.Add(new GridViewColumn{Header="Name",CellTemplate=TextCell("Name"),Width=240});
-        view.Columns.Add(new GridViewColumn{Header="IP",DisplayMemberBinding=new Binding("Ip"),Width=130});
+        // NET-43: GlassWire's columns: type icon, Name, Description, System, IP, MAC, Last Seen, First Seen.
+        view.Columns.Add(new GridViewColumn{Header="",CellTemplate=DeviceCell(),Width=44});
+        view.Columns.Add(new GridViewColumn{Header="Name",CellTemplate=TextCell("Name"),Width=200});
+        view.Columns.Add(new GridViewColumn{Header="Description",CellTemplate=TextCell("Description"),Width=200});
+        view.Columns.Add(new GridViewColumn{Header="System",DisplayMemberBinding=new Binding("System"),Width=90});
+        view.Columns.Add(new GridViewColumn{Header="IP",DisplayMemberBinding=new Binding("Ip"),Width=120});
         view.Columns.Add(new GridViewColumn{Header="MAC",DisplayMemberBinding=new Binding("Mac"),Width=150});
         view.Columns.Add(new GridViewColumn{Header="Last Seen",DisplayMemberBinding=new Binding("LastSeenText"),Width=150});
         view.Columns.Add(new GridViewColumn{Header="First Seen",DisplayMemberBinding=new Binding("FirstSeenText"),Width=150});
@@ -131,12 +150,17 @@ internal sealed partial class PerformancePanel
         scannerTimer.Tick+=(_,_)=>{if(scannerState?.AutoScan==true&&!disposed)Scan();};
     }
 
-    static DataTemplate DotCell()
+    // The type icon with the online dot at its corner.
+    static DataTemplate DeviceCell()
     {
-        var dot=new FrameworkElementFactory(typeof(System.Windows.Shapes.Ellipse));dot.SetValue(FrameworkElement.WidthProperty,8d);dot.SetValue(FrameworkElement.HeightProperty,8d);
-        dot.SetValue(FrameworkElement.VerticalAlignmentProperty,VerticalAlignment.Center);dot.SetBinding(System.Windows.Shapes.Shape.FillProperty,new Binding("Dot"));
-        dot.SetBinding(FrameworkElement.ToolTipProperty,new Binding("StateText"));
-        return new DataTemplate{VisualTree=dot};
+        var cell=new FrameworkElementFactory(typeof(Grid));cell.SetValue(FrameworkElement.WidthProperty,24d);cell.SetValue(FrameworkElement.HeightProperty,20d);
+        cell.SetBinding(FrameworkElement.ToolTipProperty,new Binding("TypeTip"));
+        var glyph=new FrameworkElementFactory(typeof(TextBlock));glyph.SetBinding(TextBlock.TextProperty,new Binding("Glyph"));glyph.SetValue(TextBlock.FontFamilyProperty,new FontFamily("Segoe Fluent Icons"));
+        glyph.SetValue(TextBlock.FontSizeProperty,16d);glyph.SetValue(FrameworkElement.VerticalAlignmentProperty,VerticalAlignment.Center);glyph.SetValue(FrameworkElement.HorizontalAlignmentProperty,HorizontalAlignment.Left);cell.AppendChild(glyph);
+        var dot=new FrameworkElementFactory(typeof(System.Windows.Shapes.Ellipse));dot.SetValue(FrameworkElement.WidthProperty,7d);dot.SetValue(FrameworkElement.HeightProperty,7d);
+        dot.SetValue(FrameworkElement.VerticalAlignmentProperty,VerticalAlignment.Bottom);dot.SetValue(FrameworkElement.HorizontalAlignmentProperty,HorizontalAlignment.Right);
+        dot.SetBinding(System.Windows.Shapes.Shape.FillProperty,new Binding("Dot"));cell.AppendChild(dot);
+        return new DataTemplate{VisualTree=cell};
     }
 
     // The adapters and the stored devices; a scan never starts here.
@@ -180,13 +204,33 @@ internal sealed partial class PerformancePanel
         {
             var found=await ScanSource(adapter.Address,token);
             if(token.IsCancellationRequested||disposed)return;
+            // NET-43: ask the devices that answered for their names. A fake scan is never followed by real probes.
+            IReadOnlyDictionary<string,ScannerInfo> answers=new Dictionary<string,ScannerInfo>();
+            bool realProbe=ScannerProbe==RealProbe;
+            if(found.Length>0&&(!realProbe||ScanSource==RealScan))
+            {
+                scannerStatus.Text=$"Asking {found.Length} device{(found.Length==1?"":"s")} for their names…";
+                answers=await ScannerProbe(adapter.Address,found.Select(f=>(f.Ip,f.Mac)).ToArray(),token);
+                if(token.IsCancellationRequested||disposed)return;
+            }
+            string gateway=null;
+            try{gateway=ScannerGateway(adapter.Address);}catch(NetworkInformationException){}
             var state=scannerState??=ScannerState.Load();
             var now=DateTimeOffset.UtcNow;
-            foreach(var (ip,mac,name) in found)
+            foreach(var (ip,mac,dns) in found)
             {
                 var device=state.Devices.FirstOrDefault(d=>string.Equals(d.Mac,mac,StringComparison.OrdinalIgnoreCase));
-                if(device==null)state.Devices.Add(new ScannerDevice{Mac=mac,Ip=ip,Name=name,FirstSeen=now,LastSeen=now});
-                else{device.Ip=ip;device.LastSeen=now;if(!string.IsNullOrEmpty(name)&&name!="Generic")device.Name=name;}
+                if(device==null)state.Devices.Add(device=new ScannerDevice{Mac=mac,FirstSeen=now});
+                device.Ip=ip;device.LastSeen=now;
+                var info=answers.TryGetValue(ip,out var a)?a:new ScannerInfo();
+                string name=info.FriendlyName??info.MdnsName??info.NetBios??(string.IsNullOrEmpty(dns)||dns=="Generic"?null:dns);
+                if(name!=null)device.Name=name;
+                bool isPrivate=NetworkVendors.Private(mac);
+                device.Vendor=NetworkVendors.Vendor(mac)??Clean(info.Manufacturer)??device.Vendor;
+                if(info.Model!=null)device.Model=info.Model;
+                var (type,system)=ScannerRules.Classify(device.Name,info,device.Vendor,isPrivate,ip==gateway);
+                if(type!=null&&(device.Type==null||type!="Phone"||ip==gateway))device.Type=type;
+                if(system!=null)device.System=system;
             }
             state.LastScan=now;state.Save();
             scannerOnline=new(found.Select(f=>f.Mac),StringComparer.OrdinalIgnoreCase);
@@ -198,17 +242,36 @@ internal sealed partial class PerformancePanel
         ShowScanner();
     }
 
+    // A maker's name from a device's own answer, without the legal form.
+    static string Clean(string maker)
+    {
+        if(string.IsNullOrWhiteSpace(maker))return null;
+        foreach(var tail in new[]{" Electronics"," Corporation"," Corp."," Co., Ltd."," Co.,Ltd."," Inc."," Inc"," Ltd."," Ltd"," GmbH"," Limited"})
+            if(maker.EndsWith(tail,StringComparison.OrdinalIgnoreCase)){maker=maker[..^tail.Length];break;}
+        maker=maker.Trim().TrimEnd(',');
+        return maker.Length>2&&maker==maker.ToUpperInvariant()?char.ToUpperInvariant(maker[0])+maker[1..].ToLowerInvariant():maker;
+    }
+
+    // NET-43: the name falls back to the type and then the maker; the description is "maker, model".
+    static string DeviceName(ScannerDevice d)=>!string.IsNullOrEmpty(d.Name)&&d.Name!="Generic"?d.Name:d.Type??d.Vendor??"Unknown device";
+    static string DeviceDescription(ScannerDevice d)
+    {
+        string maker=d.Vendor??(NetworkVendors.Private(d.Mac)?"Private MAC address":null);
+        string model=d.Model!=null&&maker!=null&&d.Model.StartsWith(maker,StringComparison.OrdinalIgnoreCase)?d.Model[maker.Length..].Trim():d.Model;
+        return string.Join(", ",new[]{maker,model}.Where(x=>!string.IsNullOrEmpty(x)));
+    }
+
     void ShowScanner()
     {
         var state=scannerState;
         string search=scannerSearch.Text.Trim();
         IEnumerable<ScannerDevice> devices=state?.Devices??new List<ScannerDevice>();
-        if(search.Length>0)devices=devices.Where(d=>(d.Name??"").Contains(search,StringComparison.CurrentCultureIgnoreCase)||(d.Ip??"").Contains(search)||(d.Mac??"").Contains(search,StringComparison.OrdinalIgnoreCase));
+        if(search.Length>0)devices=devices.Where(d=>DeviceName(d).Contains(search,StringComparison.CurrentCultureIgnoreCase)||DeviceDescription(d).Contains(search,StringComparison.CurrentCultureIgnoreCase)||(d.Ip??"").Contains(search)||(d.Mac??"").Contains(search,StringComparison.OrdinalIgnoreCase));
         var online=TryFindResource("NetworkAllowed") as Brush??Brushes.LimeGreen;var offline=TryFindResource("Muted") as Brush??Brushes.Gray;
         scannerList.ItemsSource=devices.Select(d=>
         {
             bool on=scannerOnline.Contains(d.Mac);
-            return new ScannerRow{Name=d.Name,Ip=d.Ip,Mac=d.Mac,Online=on,Dot=on?online:offline,LastSeenText=on?"Now":d.LastSeen.ToLocalTime().ToString("g"),FirstSeenText=d.FirstSeen.ToLocalTime().ToString("g")};
+            return new ScannerRow{Name=DeviceName(d),Description=DeviceDescription(d),System=d.System,Type=d.Type,Glyph=ScannerRules.Glyph(d.Type),Ip=d.Ip,Mac=d.Mac,Online=on,Dot=on?online:offline,LastSeenText=on?"Now":d.LastSeen.ToLocalTime().ToString("g"),FirstSeenText=d.FirstSeen.ToLocalTime().ToString("g")};
         }).OrderByDescending(r=>r.Online).ThenBy(r=>IpOrder(r.Ip)).ToArray();
         scannerAgo.Text=state?.LastScan is {} last?"Scanned "+Ago(DateTimeOffset.UtcNow-last):"Not scanned yet";
         ShowScannerCard();
@@ -259,7 +322,7 @@ internal sealed partial class PerformancePanel
                     return SendARP(BitConverter.ToUInt32(target.GetAddressBytes(),0),0,buffer,ref length)==0&&length==6?string.Join(":",buffer.Select(b=>b.ToString("X2"))):null;
                 },token);
                 if(mac==null)return;
-                string name="Generic";
+                string name=null;
                 try
                 {
                     var entry=await Dns.GetHostEntryAsync(target).WaitAsync(TimeSpan.FromSeconds(1.5),token);
