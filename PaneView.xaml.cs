@@ -1549,6 +1549,7 @@ public partial class PaneView : UserControl
         // available indexed total from becoming the preferred source.
         var todo = items.Where(e => e.IsDir && !e.IsUp).ToList();
         if (todo.Count == 0) return;
+        bool content=ShownColumns.Contains(ContentKey)&&ColumnKind is not (ColumnCatalog.Drives or ColumnCatalog.Archive);
         var previous=sizingWork;
         sizingWork=SizeRows();
         async Task SizeRows()
@@ -1560,6 +1561,8 @@ public partial class PaneView : UserControl
                 cts.Token.ThrowIfCancellationRequested();
                 var indexed=new Dictionary<string,long>(StringComparer.OrdinalIgnoreCase);
                 var newest=new Dictionary<string,DateTime>(StringComparer.OrdinalIgnoreCase); // COLS-06
+                // COLS-08: the Content column's counts come with the sizes, so a changed folder's counts follow its size
+                var counts=new Dictionary<string,FileExplorer.Search.FolderCounts>(StringComparer.OrdinalIgnoreCase);
                 // CORE-28: a changed row takes the index service's total too, once the service has read
                 // the change journal past the row's newest change (it reads it every 250 ms); asked
                 // sooner it could still report the old total. Measuring on disk instead never finished
@@ -1568,14 +1571,15 @@ public partial class PaneView : UserControl
                 if(newestChange!=long.MinValue&&newestChange+(long)IndexCatchUp.TotalMilliseconds-Environment.TickCount64 is var wait and >0)await Task.Delay(TimeSpan.FromMilliseconds(wait),cts.Token);
                 var candidates=todo.Select(e=>e.Path).ToArray();
                 // A slow index must not hold the row sizes: after IndexWait the folders are measured.
-                if(candidates.Length>0)try{using var indexWait=CancellationTokenSource.CreateLinkedTokenSource(cts.Token);indexWait.CancelAfter(IndexWait);indexed=await FileExplorer.Search.IndexedSearch.FolderSizesAsync(candidates,indexWait.Token,newest);}
+                if(candidates.Length>0)try{using var indexWait=CancellationTokenSource.CreateLinkedTokenSource(cts.Token);indexWait.CancelAfter(IndexWait);indexed=await FileExplorer.Search.IndexedSearch.FolderSizesAsync(candidates,indexWait.Token,newest,counts);}
                 catch(OperationCanceledException)when(!cts.Token.IsCancellationRequested){}
                 catch(Exception ex)when(ex is InvalidOperationException or System.ComponentModel.Win32Exception){} // unavailable metadata: actual scoped traversal below
                 await Task.Run(()=>Parallel.ForEach(todo,new ParallelOptions{MaxDegreeOfParallelism=2,CancellationToken=cts.Token},e=>
                 {
                     using var publication=new SizeCache.Measurement(e.Path);
                     long total;bool fromIndex=indexed.TryGetValue(Path.TrimEndingDirectorySeparator(e.Path),out total);
-                    try{if(!fromIndex){var directory=new DirectoryInfo(e.Path);total=SizeCache.Get(e.Path,directory.LastWriteTimeUtc);if(total<0)total=Measure(directory,cts.Token);}}
+                    (int Files,int Dirs,int Unreadable,bool Partial)? onDisk=null;
+                    try{if(!fromIndex){var directory=new DirectoryInfo(e.Path);total=SizeCache.Get(e.Path,directory.LastWriteTimeUtc);if(total<0){total=Measure(directory,cts.Token);if(content)onDisk=CountTree(e.Path,cts.Token);}}}
                     catch(Exception ex)when(ex is IOException or UnauthorizedAccessException){return;}
                     // Await dispatch so the invalidation registration survives until
                     // publication; eviction from the bounded hot cache is irrelevant.
@@ -1584,6 +1588,8 @@ public partial class PaneView : UserControl
                         if(cts.IsCancellationRequested||sizing!=cts||!items.Contains(e)||publication.Invalid)return;
                         e.SizeSource=fromIndex?FileExplorer.Search.IndexedSearch.SizeSource:"Filesystem measurement";
                         e.Size=total;if(fromIndex&&newest.TryGetValue(Path.TrimEndingDirectorySeparator(e.Path),out var latest))e.Newest=latest;StatsSoon(sizeArrival:true);
+                        if(fromIndex&&content&&counts.TryGetValue(Path.TrimEndingDirectorySeparator(e.Path),out var c))ShowFolder(e,c.Files,c.Dirs,c.HiddenFiles,c.HiddenDirs,0,false);
+                        else if(onDisk is (var files,var dirs,var unreadable,var partial))ShowFolder(e,files,dirs,0,0,unreadable,partial);
                     }).Task.GetAwaiter().GetResult();
                 }),cts.Token);
             }

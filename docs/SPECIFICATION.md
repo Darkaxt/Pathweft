@@ -1,6 +1,6 @@
 # Pathweft specification
 
-Version 1.114 - 2026-12-05. Owner: Darkaxt.
+Version 1.115 - 2026-12-05. Owner: Darkaxt.
 
 ### Read-only MCP expansion (S48)
 
@@ -2780,6 +2780,7 @@ Specification 1.107 (owner request 2026-12-04, after 1.1.148): NET-14..22 (stage
 NETWORK-MONITOR.md section 3a) add a Network toolbar button and a Traffic Monitor,
 Protect and Log modelled on GlassWire's own screens; Protect blocks apps only by the
 owner's explicit action, through Windows Firewall rules the service creates; its rules
+| COLS-08 | Owner, 2026-12-05, on 1.1.156, with a screenshot of a folder row showing 0 folders and 0 files while its preview listed its files: "more delayed update issues". A folder row's Content counts follow its size: when a shown folder's contents change, the counts are read again with the size (the index service answers both in one folder_sizes reply), and a folder outside the index that is measured again on disk is counted again. Found by the product thread: the index service held the right counts; Pathweft filled the cell once and never asked again. Acceptance: in the indexed-sizes scenario an indexed folder and a folder outside the index whose contents change show their new counts. |
 optimizer (NET-22) shows each app's effective state from all rules and changes only Pathweft's own.
 Specification 1.108 (owner "go ahead" on GitHub issue #29, 2026-12-04): NET-23..25 (stage
 S117, NETWORK-MONITOR.md section 3b) move GlassWire's firewall rules to Pathweft under the
@@ -2818,6 +2819,8 @@ built again under DELIVERY-07); NET-49: the map laid out as GlassWire's (no capt
 country names, the Live Connections switch, one + and - pill); NET-50: Protect laid out as GlassWire's (switch, Filter, one Rules menu, the hosts
 button and list, a 24-hour Traffic chart, the Active Apps group, the shield on fixed apps). SAB-29: the right column keeps the hot
 icon between items (issue #17).
+Specification 1.115 (owner on 1.1.156, 2026-12-05): COLS-08 (stage S127): a folder's Content counts
+follow its size when its contents change.
 
 ### Lifecycle, shell integration and final delivery
 

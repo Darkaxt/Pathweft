@@ -26,6 +26,7 @@ public partial class MainWindow
         File.WriteAllText(page, "<!DOCTYPE html>\n<html><body>not a program</body></html>\n", Encoding.ASCII);
         File.WriteAllText(note, "plain text", Encoding.ASCII);
 
+        int guardedFiles = 3;
         using var fake = new FakeIndexService();
         // The index knows "guarded": one file the caller sees and two inside a folder the caller cannot list.
         // The other folders are not indexed, so they are counted on disk.
@@ -33,7 +34,7 @@ public partial class MainWindow
         {
             "status" => new JsonObject { ["ok"] = true, ["status"] = new JsonObject { ["protocol"] = 2, ["stores"] = new JsonArray(new JsonObject { ["name"] = Path.GetPathRoot(fixture).TrimEnd('\\'), ["kind"] = "ntfs", ["state"] = "ready" }) } },
             "folder_sizes" => new JsonObject { ["ok"] = true, ["sizes"] = new JsonArray(request["paths"].AsArray().Select(p => (JsonNode)((string)p == guarded
-                ? new JsonObject { ["path"] = guarded, ["size"] = 4, ["files"] = 3, ["dirs"] = 1, ["hidden_files"] = 2, ["hidden_dirs"] = 0 }
+                ? new JsonObject { ["path"] = guarded, ["size"] = 4, ["files"] = guardedFiles, ["dirs"] = 1, ["hidden_files"] = 2, ["hidden_dirs"] = 0 }
                 : new JsonObject { ["path"] = (string)p })).ToArray()) },
             "file_kinds" => new JsonObject { ["ok"] = true, ["kinds"] = new JsonArray(request["paths"].AsArray().Select(p => (JsonNode)((string)p == page
                 ? new JsonObject { ["path"] = page, ["kind"] = "html", ["label"] = "HTML", ["mismatch"] = "Windows program" }
@@ -69,6 +70,14 @@ public partial class MainWindow
             check(Copy("note.txt") == "Text" && !Row("note.txt").Offered("!Content"), "COLS-07: a file whose content matches its extension shows its kind unmarked");
             var asked = fake.Requests.Where(r => (string)r["op"] == "file_kinds").SelectMany(r => r["paths"].AsArray().Select(p => (string)p)).ToList();
             check(asked.Contains(page) && asked.Contains(note) && !asked.Any(p => Directory.Exists(p)), "COLS-07: content kinds are asked of the index service for the listed files only");
+            // COLS-08 (owner on 1.1.156: "more delayed update issues"): a folder whose contents change shows its new
+            // counts with its new size, from the index and, outside it, counted on disk again
+            guardedFiles = 4;
+            File.WriteAllText(Path.Combine(guarded, "added.txt"), "added", Encoding.ASCII);
+            File.WriteAllText(Path.Combine(full, "added.txt"), "added", Encoding.ASCII);
+            for (var until = DateTime.UtcNow.AddSeconds(30); DateTime.UtcNow < until && !(Copy("guarded") == "1 folders | 4 files" && Copy("full") == "1 folders | 2 files"); await Task.Delay(100)) await Settle();
+            check(Copy("guarded") == "1 folders | 4 files", "COLS-08: an indexed folder whose contents change shows its new counts with its size (" + Copy("guarded") + ")");
+            check(Copy("full") == "1 folders | 2 files", "COLS-08: a folder outside the index whose contents change is counted again (" + Copy("full") + ")");
             Left.SetSort("Content", false); await Settle();
             var order = Left.List.Items.Cast<Entry>().Where(e => !e.IsUp).Select(e => e.Name).ToList();
             check(order.IndexOf("emptytree") < order.IndexOf("full") && order.IndexOf("full") < order.IndexOf("guarded") && order.TakeWhile(n => Directory.Exists(Path.Combine(fixture, n))).Count() == 3,

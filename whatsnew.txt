@@ -1,6 +1,9 @@
 # Every release's notes, newest first, shown by What's new (WhatsNewWindow.cs).
 # "## version | date | title", then the notes: "- " a point, a line in ** ** a heading, anything else a paragraph.
 
+## 1.1.157 | 2026-12-05 | Content counts follow changes
+- **Content column**: when files are added to or removed from a folder, its folder and file counts change with its size instead of keeping what they showed first.
+
 ## 1.1.156 | 2026-12-05 | Map arrows, a country's hosts, collapsible app filter
 - **Columns**: the apps panel collapses with its X, giving Hosts, Traffic Type and Countries the full width; the Filter button brings it back with the chosen app kept.
 - **World map**: arrows run along the arcs (download colour coming home, upload colour going out); with Live Connections a country whose traffic changed pulses.
