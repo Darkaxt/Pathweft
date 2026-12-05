@@ -46,10 +46,10 @@ sealed partial class PackageProbe
             "Delivered popup labels rejected cache cleanup as a failure without a false total");
         popup.Close();
         var performanceButton=(Button)owner.FindName("PerformanceCommand");
-        bool panesShown=((FrameworkElement)owner.FindName("PaneArea")).Visibility==Visibility.Visible;
-        Check(performanceButton.IsEnabled==panesShown&&shield.IsEnabled==panesShown&&command.IsEnabled&&
-            AutomationProperties.GetItemStatus(performanceButton)=="Off"&&(AutomationProperties.GetItemStatus(shield)=="Explorer only")==!panesShown,
-            "Delivered Maintenance toolbar follows the file panes: usable with the cards, only the Maintenance button with a category open");
+        // TOOLBAR-02: while Maintenance is on, with or without a category open, only its own button is enabled.
+        Check(!performanceButton.IsEnabled&&!shield.IsEnabled&&command.IsEnabled&&
+            AutomationProperties.GetItemStatus(performanceButton)=="Off"&&AutomationProperties.GetItemStatus(shield)=="Explorer only",
+            "Delivered Maintenance mode leaves only the Maintenance button enabled, with the shield at Explorer only");
         Check(shield.ContextMenu==null,"Delivered shield manages file browsing only, with no session-end action that would also end Performance's elevated work");
         string[] reviewedCleanup=["error-reports","scoop-cache","scoop-versions","thumbnail-cache","user-temp","windows-temp"];
         var cleanupRows=rows.Items.Cast<object>().ToArray();

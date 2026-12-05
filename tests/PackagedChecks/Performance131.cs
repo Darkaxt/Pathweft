@@ -32,8 +32,9 @@ sealed partial class PackageProbe
         var picker=Descendants<ComboBox>(analysis).Single(x=>x.DisplayMemberPath=="Name");
         Check(picker.Style!=null&&picker.Template!=null&&picker.Visibility==Visibility.Visible,"Delivered GPU adapter selector uses the themed application template");
         Call(panelType,panel,"Select",-1);Layout();
-        Check(((FrameworkElement)owner.FindName("PaneArea")).Visibility==Visibility.Visible&&((Button)owner.FindName("TerminalCommand")).IsEnabled,
-            "Delivered Back to files restores the live browser and file commands");
+        // TOOLBAR-02: Back to files shows the live browser; the mode stays on, so only its own button is enabled.
+        Check(((FrameworkElement)owner.FindName("PaneArea")).Visibility==Visibility.Visible&&!((Button)owner.FindName("TerminalCommand")).IsEnabled&&command.IsEnabled,
+            "Delivered Back to files restores the live browser with only the Performance button enabled while the mode is on");
         Check(Equals(Get(pane,"ActiveTab"),tab)&&Equals(Get(pane,"Dir"),directory)&&selected.SequenceEqual(((IEnumerable)Get(pane,"Selected")).Cast<object>().Select(x=>(string)Get(x,"Path")))&&Math.Abs((scroll?.VerticalOffset??0)-offset)<1,
             "Delivered analysis preserves the selected tab, path, selection and browser scroll");
         command.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
