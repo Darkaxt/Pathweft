@@ -262,9 +262,10 @@ public partial class MainWindow
             check(ResizedSize(first) == (640, 480) && ResizedSize(second) == (640, 480), "TOOLS-03: Fit to the Small preset (854 × 480) in a chosen folder; a taken name gets (2)");
             check(Settings.ImageResize.Contains("out:folder") && ImageResizeDialog.Parse(Settings.ImageResize).Options.FileNameFormat == "%1 %5x%6",
                 "TOOLS-03: the dialog's choices are remembered");
-            Undo(); await undoCompletion;
+            // Ctrl+Z takes back the latest operation in the tab's folder (S57); these results are in the chosen folder.
+            Undo(LatestUndo(outFolder)); await undoCompletion;
             check(!File.Exists(second) && File.Exists(first), "TOOLS-03: Undo removes the resize's own output only");
-            Undo(); await undoCompletion;
+            Undo(LatestUndo(outFolder)); await undoCompletion;
             check(!File.Exists(first) && !Directory.Exists(outFolder), "TOOLS-03: Undo removes the output and the folder it made");
 
             // cancellation: the second picture is cancelled before it is written, the first stays and nothing partial is left
