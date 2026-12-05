@@ -746,7 +746,7 @@ internal sealed partial class PerformancePanel
             {
                 var rest=all.Skip(Shown).ToArray();
                 var more=new Button{Content=Row(open?"Show fewer":$"+{rest.Length} more",open?0:rest.Sum(x=>x.In),open?0:rest.Sum(x=>x.Out),null,"",top),HorizontalContentAlignment=HorizontalAlignment.Stretch};
-                more.SetResourceReference(StyleProperty,"Ghost");more.SetResourceReference(ForegroundProperty,"Palette.E8EEF6");
+                more.SetResourceReference(StyleProperty,"Ghost");more.SetResourceReference(Control.ForegroundProperty,"Palette.E8EEF6");
                 more.Click+=(_,_)=>{if(!networkExpanded.Remove(title))networkExpanded.Add(title);ShowNetworkColumnsData();};
                 AutomationProperties.SetName(more,(open?"Show fewer ":"Show all ")+title);stack.Children.Add(more);
             }
