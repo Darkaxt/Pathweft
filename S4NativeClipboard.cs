@@ -30,7 +30,10 @@ internal static class S4NativeClipboard
         try
         {
             owner.CreateHandle(new System.Windows.Forms.CreateParams { Caption = "Pathweft clipboard snapshot", Parent = new IntPtr(-3) });
-            if (!OpenClipboard(owner.Handle)) throw new IOException("Clipboard is busy.", new Win32Exception(Marshal.GetLastWin32Error()));
+            // Another program (a clipboard manager) may hold the clipboard open for a moment; wait as Restore does.
+            bool open = false;
+            for (int attempt = 0; !(open = OpenClipboard(owner.Handle)) && attempt < 50; attempt++) Thread.Sleep(20);
+            if (!open) throw new IOException("Clipboard is busy.", new Win32Exception(Marshal.GetLastWin32Error()));
             try { return ReadOpen(); }
             finally { CloseClipboard(); }
         }
