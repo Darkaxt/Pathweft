@@ -9,6 +9,8 @@
 - **Fixed**: the Network view could open empty after a cancelled request, and the Traffic Monitor widget's graph started empty each time.
 - **Toolbar**: while only the cards or widgets show, every toolbar button works; buttons are disabled only while a Performance, Network or Maintenance view is open.
 - **Type a name**: letters typed within a second of each other make one prefix, so t then r jumps to the names starting with tr, even while a preview loads.
+- **Double-click a picture**: it opens in the preview's own window instead of the Windows app, and the arrow keys keep moving through the files while the window follows.
+- **Fixed**: Pathweft could close when the preview's floating window was closed.
 - **Folder moved or deleted elsewhere**: the pane now notices when the folder it shows is moved, deleted or sent to the Recycle Bin outside Pathweft and goes to the nearest folder that still exists; a renamed folder is followed.
 
 ## 1.1.152 | 2026-12-05 | Network button like Performance

@@ -72,6 +72,39 @@ public partial class MainWindow
         void Type(string text)=>Left.List.RaiseEvent(new System.Windows.Input.TextCompositionEventArgs(System.Windows.Input.Keyboard.PrimaryDevice,new System.Windows.Input.TextComposition(System.Windows.Input.InputManager.Current,Left.List,text)){RoutedEvent=System.Windows.Input.TextCompositionManager.TextInputEvent});
         Type("t");Type("r");
         check(Selected()=="tra.txt","CORE-45: t then r typed into the list select the first name starting with \"tr\"");
+        // PREVIEW-43: double-clicking a picture shows it in the preview's own window, which follows the selection.
+        string pictures=Directory.CreateDirectory(Path.Combine(root,"browse-120 pictures")).FullName;
+        foreach(var (name,red) in new[]{("a.png",(byte)255),("b.png",(byte)0)})
+        {
+            byte[] pixels=Enumerable.Range(0,4).SelectMany(_=>new byte[]{(byte)(255-red),0,red,255}).ToArray();
+            var encoder=new System.Windows.Media.Imaging.PngBitmapEncoder();
+            encoder.Frames.Add(System.Windows.Media.Imaging.BitmapFrame.Create(System.Windows.Media.Imaging.BitmapSource.Create(2,2,96,96,System.Windows.Media.PixelFormats.Bgra32,null,pixels,8)));
+            using var output=File.Create(Path.Combine(pictures,name));encoder.Save(output);
+        }
+        bool previewWas=Settings.Preview;Settings.Preview=false;ApplyPreview();
+        await S1Verification.Navigate(Left,pictures);
+        async Task Shown(){PreviewFollow();await Dispatcher.InvokeAsync(UpdateLayout,DispatcherPriority.ApplicationIdle);await sidePreview.Completion;await Dispatcher.InvokeAsync(UpdateLayout,DispatcherPriority.ApplicationIdle);}
+        System.Diagnostics.ProcessStartInfo launched=null;Left.ExternalOpenForVerification=start=>launched=start;
+        try
+        {
+            Left.List.SelectedItem=Left.Items.Single(x=>x.Name=="a.png");Left.OpenSelected();await Shown();
+            var window=primary.Window;
+            check(launched==null&&primary.Detached&&primary.Mode==PreviewMode.Windowed&&window!=null&&window.IsVisible&&sidePreview.Entry?.Name=="a.png","PREVIEW-43: double-clicking a picture shows it in the preview's own window, not the Windows app");
+            Left.List.SelectedItem=Left.Items.Single(x=>x.Name=="b.png");await Shown();
+            check(window!=null&&ReferenceEquals(window,primary.Window)&&window.IsVisible&&sidePreview.Entry?.Name=="b.png","PREVIEW-43: with the preview off, the window follows the next file selected in the list");
+            // PREVIEW-44: the selection follow running while the window closes (the owner window takes the keyboard back).
+            Exception thrown=null;
+            if(window!=null)
+            {
+                window.Closing+=(_,_)=>{try{SetPreviewVisible(primary,false);PreviewFollow();}catch(Exception ex){thrown=ex;}};
+                window.Close();await Dispatcher.InvokeAsync(UpdateLayout,DispatcherPriority.ApplicationIdle);
+            }
+            check(window!=null&&thrown==null,"PREVIEW-44: the selection follow while the preview window closes does not end Pathweft: "+thrown?.Message);
+            check(!primary.Detached&&primary.Mode==PreviewMode.Sidebar&&primary.Window==null&&primary.Visibility!=System.Windows.Visibility.Visible&&sidePreview.Entry==null,"PREVIEW-43: closing the window ends it; with the preview off the card goes away");
+        }
+        finally{Left.ExternalOpenForVerification=null;Settings.Preview=previewWas;ApplyPreview();}
+        string pictureHelp=HelpWindow.TextForVerification("Double-click a picture")??"";
+        check(pictureHelp.Contains("own window")&&pictureHelp.Contains("arrow"),"PREVIEW-43 Help: double-click a picture");
         string typed=HelpWindow.TextForVerification("Type a name")??"",elsewhere=HelpWindow.TextForVerification("Changes made elsewhere")??"";
         check(typed.Contains("within a second")&&typed.Contains("tr")&&typed.Contains("same letter again"),"CORE-45 Help: type a name");
         check(elsewhere.Contains("Recycle Bin")&&elsewhere.Contains("nearest folder that still exists")&&elsewhere.Contains("renamed"),"CORE-44 Help: a folder changed elsewhere");

@@ -70,8 +70,8 @@ public partial class MainWindow
             if (selected?.Path != quickShown) { quickShown = selected?.Path; quickPreview.Show(selected); }
             return;
         }
-        if (!Settings.Preview) return;
-        foreach(var card in Cards)Follow(card);
+        // PREVIEW-43: a picture's own window keeps following the selection with the preview off.
+        foreach(var card in Cards)if(Settings.Preview||card.Detached)Follow(card);
     }
     /// PREVIEW-41: each card shows its own pane's selection.
     void Follow(PreviewCard card)

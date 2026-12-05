@@ -76,11 +76,35 @@ public partial class MainWindow
 
     internal void ToggleCardWindow(PreviewCard card) => MoveHost(card, card.Mode == PreviewMode.Windowed ? PreviewMode.Sidebar : PreviewMode.Windowed);
     internal void ToggleCardPip(PreviewCard card) => MoveHost(card, card.Mode == PreviewMode.PictureInPicture ? PreviewMode.Sidebar : PreviewMode.PictureInPicture);
-    internal void ClosePreviewFrom(PreviewCard card) { TogglePreview(); card.Pane.FocusList(); }
+    internal void ClosePreviewFrom(PreviewCard card)
+    {
+        // A picture's own window (PREVIEW-43) closes by itself; it does not turn the preview on or off.
+        if (card.Detached && !Settings.Preview) { MoveHost(card, PreviewMode.Sidebar); card.Pane.FocusList(); return; }
+        TogglePreview(); card.Pane.FocusList();
+    }
+
+    /// PREVIEW-43 (owner on 1.1.152, asked whether double-clicking a picture opens Pathweft's viewer or Windows'): "I would like it to just decouple the image previewer and show it instead, so that the arrows still allow me to browse other files without having to go back and forward".
+    /// Double-clicking a picture shows it in the preview's floating window instead of the Windows app. The list keeps
+    /// the keyboard, so the arrows move on and the window follows the selection, with the preview on or off. Closing
+    /// the window ends it; with the preview off, the card goes away again.
+    internal bool OpenImageDetached(PaneView pane, Entry entry)
+    {
+        if (quick != null || PreviewModules.Candidates(entry).FirstOrDefault()?.Id != "image") return false;
+        if (Cards.FirstOrDefault(c => c.Pane == pane) is not { } card) return false;
+        card.Detached = true; card.Pinned = false;
+        if (card.Session.Entry?.Path != entry.Path) { card.Shown = entry.Path; card.Session.Show(entry); UpdatePreviewModeButtons(card); }
+        if (card.Mode != PreviewMode.Windowed) MoveHost(card, PreviewMode.Windowed);
+        else SetPreviewVisible(card, true);
+        pane.FocusList();
+        return true;
+    }
 
     void MovePreviewHost(PreviewMode destination) { if (primary != null) MoveHost(primary, destination); }
     void ResetPreviewHosts() { foreach (var card in Cards) MoveHost(card, PreviewMode.Sidebar); }
 
+    // PREVIEW-44: a floating preview window between Closing and Closed must not be shown again; a focus change while it
+    // closes (the owner window takes the keyboard back) re-runs the selection follow, and Show() then ended Pathweft.
+    readonly HashSet<Window> closingPreviewWindows = new();
     void MoveHost(PreviewCard card, PreviewMode destination)
     {
         if (changingPreviewHost || card.Mode == destination) return;
@@ -110,8 +134,10 @@ public partial class MainWindow
                 HiddenTrialPresentation.Prepare(window);
 #endif
                 window.SourceInitialized += (_, _) => ApplyAcrylic(window);
+                window.Closing += (_, change) => { if (!change.Cancel) closingPreviewWindows.Add(window); };
                 window.Closed += (_, _) =>
                 {
+                    closingPreviewWindows.Remove(window);
                     if (card.Window != window) return;
                     // Native window close restores; the header's explicit ×
                     // remains the separate close-preview action.
@@ -126,6 +152,11 @@ public partial class MainWindow
                 if (destination == PreviewMode.Sidebar) card.Shown = card.Session.Entry?.Path;
             }
             UpdatePreviewModeButtons(card); SetPreviewVisible(card, card.Session.Entry != null);
+            if (destination != PreviewMode.Windowed && card.Detached)
+            {
+                card.Detached = false;
+                if (!Settings.Preview) { card.Pinned = false; card.Shown = null; SetPreviewVisible(card, false); card.Session.Clear(); UpdatePreviewModeButtons(card); }
+            }
         }
         finally { changingPreviewHost = false; }
     }
@@ -135,7 +166,7 @@ public partial class MainWindow
         bool appearing = visible && card.Visibility != Visibility.Visible;
         card.Visibility = visible ? Visibility.Visible : Visibility.Collapsed;
         if (appearing) Motion.Enter(card, ms: 120); // a fade only: hosted viewers draw in their own windows
-        if (card.Window is { } window)
+        if (card.Window is { } window && !closingPreviewWindows.Contains(window))
         {
             if (!visible) window.Hide();
             else if (!window.IsVisible) window.Show();

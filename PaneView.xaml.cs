@@ -2442,6 +2442,7 @@ public partial class PaneView : UserControl
         else if (!e.IsDir && Archive.IsArchiveName(e.Path)) Navigate(e.Path); // a ZIP or TAR opens like a folder
         else if (e.FolderTarget is { } folder) Navigate(folder); // a shortcut to a folder opens here, as in Explorer
         // a script is run, like Explorer does; editing it is F4 / Edit in the menu
+        else if (!e.IsDir && Window.GetWindow(this) is MainWindow main && main.OpenImageDetached(this, e)) { } // PREVIEW-43: a picture opens in the preview's window
         else if (Settings.InternalEditor && !MainWindow.Runnable.Contains(Path.GetExtension(e.Path)) && EditorWindow.TryOpen(e.Path)) { }
         else
         {

@@ -173,6 +173,7 @@ public partial class MainWindow
             check(performance.Analysis.Child is Grid&&!PaneArea.IsVisible&&performance.NetworkTabForVerification==1&&performance.NetworkTitleForVerification=="Protect"&&(string)widgets[1].Tag=="on"&&widgets[0].Tag==null,"NET-35 the Protect widget opens the Network view on Protect");
             widgets[2].RaiseEvent(new RoutedEventArgs(Button.ClickEvent));await Settle();
             check(performance.NetworkTabForVerification==2&&performance.NetworkTitleForVerification=="Network Scanner"&&(string)widgets[2].Tag=="on"&&widgets[1].Tag==null,"NET-35 the Network Scanner widget switches the open view to the scanner");
+            await VerifyNetworkScanner138(check,Settle); // with the view open on the scanner, so its capture shows it
             widgets[0].RaiseEvent(new RoutedEventArgs(Button.ClickEvent));await Settle();
             check(performance.NetworkTabForVerification==0&&performance.NetworkTitleForVerification.StartsWith("Traffic Monitor"),"NET-35 and the Traffic Monitor widget back to the graph");
             performance.Select(-1);await Settle();
@@ -181,7 +182,6 @@ public partial class MainWindow
             check(!NetworkMode&&!PerformanceMode&&NetworkCommand.Tag==null&&!performance.IsVisible&&PaneArea.IsVisible,"NET-14, NET-30 the Network button again leads back to the folder statistics");
             performance.UseNetworkClientForVerification(NetworkClient.Shared);
         }
-        await VerifyNetworkScanner138(check,Settle);
         await VerifyNetworkDigest111(check);
         await VerifyNetworkMcp112(check);
         VerifyNetworkHelp113(check);
@@ -470,6 +470,7 @@ public partial class MainWindow
             check(performance.ScannerCardForVerification.StartsWith("2 devices | 3 known · scanned"),"NET-35, NET-38 the Network Scanner widget: online devices, known devices, last scan: "+performance.ScannerCardForVerification);
             var saved=JsonDocument.Parse(File.ReadAllText(Path.Combine(Settings.Dir,"network-devices.json"))).RootElement;
             check(saved.GetProperty("Devices").GetArrayLength()==3&&saved.GetProperty("AutoScan").GetBoolean()==false,"NET-38 devices are kept in the profile; Auto-scan is off by default");
+            check(performance.Analysis.IsVisible&&performance.NetworkTitleForVerification=="Network Scanner","NET-38 the scan shows in the open Network view on the scanner");
             CaptureNetwork("6-scanner");
         }
         finally{PerformancePanel.ScannerAdapters=realAdapters;PerformancePanel.ScanSource=realScan;}

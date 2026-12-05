@@ -22,7 +22,8 @@ public partial class MainWindow
         try
         {
             Left.ExternalOpenForVerification=dispatches.Add;
-            foreach(string name in new[]{"video.mp4","video.mkv","video.ts","sound.mp3","image.png","document.pdf","workbook.xlsx","unknown.pw1111","program.exe","script.cmd"})
+            // a picture opens in the preview's own window since PREVIEW-43 (browse-120 scenario), not with its Windows association
+            foreach(string name in new[]{"video.mp4","video.mkv","video.ts","sound.mp3","document.pdf","workbook.xlsx","unknown.pw1111","program.exe","script.cmd"})
                 File.WriteAllBytes(Path.Combine(folder,name),name.EndsWith(".ts")?new byte[]{0,1,2,3}:Array.Empty<byte>());
             await S1Verification.Navigate(Left,folder);
             foreach(bool enabled in new[]{false,true})
