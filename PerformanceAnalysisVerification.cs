@@ -87,7 +87,6 @@ public partial class MainWindow
         check(child.ExitCode==0&&(await errors).Length==0&&before.SequenceEqual(SHA256.HashData(File.ReadAllBytes(snapshot))),"Independent reopened history survives while collection continues; MCP exits on EOF without changing it");
         VerifyHistoryBoundaries28(root,check);
         VerifyGraphTransition28(check);
-        VerifyRollingCard30(check);
         await VerifyTimeline29(root,check);
         string invalid=Path.Combine(root,"invalid-history.sqlite");File.WriteAllText(invalid,"Invalid SQLite bytes in this isolated test profile");
         performance.SetHistorySourceForVerification(invalid);
@@ -109,7 +108,7 @@ public partial class MainWindow
     }
     // MONITOR-30 (owner on 1.1.157: "this is not a music equializer"): a card's graph is a rolling 60-second
     // window with the newest sample at the right edge, and a sample keeps its place as time moves on.
-    static void VerifyRollingCard30(Action<bool,string> check)
+    internal static void VerifyRollingCard30(Action<bool,string> check)
     {
         var start=DateTimeOffset.UtcNow;
         byte[] Render(int seconds)

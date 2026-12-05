@@ -33,6 +33,7 @@ public partial class MainWindow
 
     internal async Task VerifyNetwork106(string root,Action<bool,string> check)
     {
+        VerifyRollingCard30(check);
         performance.AutomaticIo=false;Settings.Stats=2;ApplyStats();SetSinglePane(true);SetActive(Left);
         await S1Verification.Navigate(Left,root);
         async Task Settle()=>await Dispatcher.InvokeAsync(UpdateLayout,DispatcherPriority.ApplicationIdle);
