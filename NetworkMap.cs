@@ -92,7 +92,8 @@ internal sealed class NetworkMap : FrameworkElement
             drawing.DrawEllipse(accent,null,from,4,4);
         }
         double dpi=VisualTreeHelper.GetDpi(this).PixelsPerDip;
-        var dark=Res("CardBackground",Brushes.Black);
+        // The count is dark ink on the light marker (CardBackground is a translucent tint, not a colour).
+        var dark=new SolidColorBrush(Color.FromRgb(0x1B,0x1B,0x1B));dark.Freeze();
         foreach(var c in Countries.Where(c=>shapes.ContainsKey(c.Code)))
         {
             var at=At(c.Code);
