@@ -8,6 +8,8 @@
 - **Network Scanner**: Scan lists the devices on your network with name, IP, MAC, Last Seen and First Seen; Auto-scan is off until you turn it on.
 - **Fixed**: the Network view could open empty after a cancelled request, and the Traffic Monitor widget's graph started empty each time.
 - **Toolbar**: while only the cards or widgets show, every toolbar button works; buttons are disabled only while a Performance, Network or Maintenance view is open.
+- **Type a name**: letters typed within a second of each other make one prefix, so t then r jumps to the names starting with tr, even while a preview loads.
+- **Folder moved or deleted elsewhere**: the pane now notices when the folder it shows is moved, deleted or sent to the Recycle Bin outside Pathweft and goes to the nearest folder that still exists; a renamed folder is followed.
 
 ## 1.1.152 | 2026-12-05 | Network button like Performance
 - **Network button like Performance**: it swaps the bottom cards to the three network widgets and keeps the files in the main pane; a widget opens the Network view, and Back to files returns to the files with the widgets kept.

@@ -339,8 +339,44 @@ public class FileList : ListView
     // ignores control characters: every name "started with" it, so Esc jumped to the first row.
     protected override void OnTextInput(TextCompositionEventArgs e)
     {
-        if (e.Text.Length > 0 && char.IsControl(e.Text[0])) return;
-        base.OnTextInput(e);
+        if (e.Text.Length == 0 || char.IsControl(e.Text[0])) return;
+        if (!IsTextSearchEnabled) { base.OnTextInput(e); return; }
+        if (Find(e.Text, e.Timestamp) != null) e.Handled = true;
+    }
+
+    // CORE-45 (owner on 1.1.152: "tr" should "jump to "tr" starting files"): letters typed within FindPause of
+    // each other extend one name prefix. WPF's own type-to-find reset its prefix on a timer that, after the
+    // first jump's selection work had held the UI thread, ran before the next key was read; the pause is now
+    // measured between the keys' own timestamps, so a busy UI no longer splits a word into letters.
+    internal const int FindPause = 1000;
+    string findPrefix = ""; int findAt;
+    internal string FindPrefix => findPrefix;
+
+    internal object Find(string text, int timestamp)
+    {
+        bool goOn = findPrefix.Length > 0 && unchecked(timestamp - findAt) is >= 0 and <= FindPause;
+        findPrefix = goOn ? findPrefix + text : text;
+        findAt = timestamp;
+        var rows = Items.Cast<object>().ToList();
+        if (rows.Count == 0) return null;
+        // The same letter again ("ttt") steps through the names starting with it, as in File Explorer.
+        bool repeat = findPrefix.Length > 1 && findPrefix.All(c => char.ToUpperInvariant(c) == char.ToUpperInvariant(findPrefix[0]));
+        string key = repeat ? findPrefix[..1] : findPrefix;
+        var current = (Keyboard.FocusedElement as ListViewItem)?.DataContext is { } focused && rows.Contains(focused) ? focused : SelectedItem;
+        int at = current == null ? -1 : rows.IndexOf(current);
+        // One letter moves past the current row; a longer prefix may stay on it.
+        int start = at < 0 ? 0 : key.Length == 1 ? at + 1 : at;
+        for (int i = 0; i < rows.Count; i++)
+        {
+            var row = rows[(start + i) % rows.Count];
+            string name = row is Entry entry ? entry.Name : row?.ToString();
+            if (name == null || !name.StartsWith(key, StringComparison.CurrentCultureIgnoreCase)) continue;
+            SelectedItem = row;
+            ScrollIntoView(row);
+            Dispatcher.BeginInvoke(() => { if (ItemContainerGenerator.ContainerFromItem(row) is UIElement r) r.Focus(); }, DispatcherPriority.Loaded);
+            return row;
+        }
+        return null;
     }
 
     class ListPeer(FileList owner) : System.Windows.Automation.Peers.ListViewAutomationPeer(owner)
@@ -398,7 +434,7 @@ public partial class PaneView : UserControl
     string sortKey = "Name"; bool sortDesc;
     CancellationTokenSource sizing;
     Task sizingWork=Task.CompletedTask;
-    FileSystemWatcher watcher;
+    FileSystemWatcher watcher, folderWatcher; // folderWatcher: the shown folder's own entry in its parent (CORE-44)
     DispatcherOperation folderRefresh;
 
     public PaneView()
@@ -1637,6 +1673,7 @@ public partial class PaneView : UserControl
         var previous = watcher;
         watcher = null;
         previous?.Dispose();
+        folderWatcher?.Dispose();folderWatcher=null;
     }
 
     void Watch()
@@ -1657,10 +1694,38 @@ public partial class PaneView : UserControl
             owner.Created += Changed; owner.Deleted += Changed; owner.Changed += Changed;owner.Renamed+=Changed;
             // Overflow loses the identity of changed descendants. Invalidate this observed
             // subtree, then re-read it; keeping previous totals would assert false precision.
-            owner.Error+=(_,_)=>{if(watcher==owner)SizeCache.Invalidate(owner.Path,true);};
+            // A watch on a folder that is deleted ends with an error; re-read so a missing folder shows its parent.
+            owner.Error+=(_,_)=>{if(watcher==owner){SizeCache.Invalidate(owner.Path,true);Dispatcher.BeginInvoke(()=>{if(watcher==owner&&!Directory.Exists(Dir))FolderGone(owner,null);});}};
             owner.EnableRaisingEvents = true;
+            WatchFolderEntry(owner);
         }
         catch (Exception ex) when (ex is IOException or ArgumentException or UnauthorizedAccessException) { watcher = null; } // some drives can't be watched; manual refresh still works
+    }
+
+    // CORE-44 (owner on 1.1.152: "the items were moved/deleted and the app didn't realize it"): a watch inside a
+    // folder follows the folder when it is moved (to the Recycle Bin, too) and reports nothing, so the shown
+    // folder's own name is watched in its parent. Moved away or deleted, the pane shows the nearest folder that
+    // still exists (Navigate repairs a missing path); renamed in place, the pane follows the new name.
+    void WatchFolderEntry(FileSystemWatcher owner)
+    {
+        string shown=owner.Path.TrimEnd('\\'),parent=Path.GetDirectoryName(shown);
+        if(string.IsNullOrEmpty(parent))return; // a drive root has no entry to lose
+        try
+        {
+            var entry=folderWatcher=new FileSystemWatcher(parent){IncludeSubdirectories=false,NotifyFilter=NotifyFilters.DirectoryName};
+            bool Shown(string path)=>string.Equals(path?.TrimEnd('\\'),shown,StringComparison.OrdinalIgnoreCase);
+            entry.Deleted+=(_,args)=>{if(Shown(args.FullPath))Dispatcher.BeginInvoke(()=>FolderGone(owner,null));};
+            entry.Renamed+=(_,args)=>{if(Shown(args.OldFullPath))Dispatcher.BeginInvoke(()=>FolderGone(owner,args.FullPath));};
+            entry.EnableRaisingEvents=true;
+        }
+        catch (Exception ex) when (ex is IOException or ArgumentException or UnauthorizedAccessException) { folderWatcher=null; }
+    }
+
+    void FolderGone(FileSystemWatcher owner,string renamedTo)
+    {
+        if(watcher!=owner||searchQuery!=null||SpaceAnalyzing)return;
+        if(renamedTo!=null&&Directory.Exists(renamedTo))Navigate(renamedTo,null,record:false);
+        else Refresh();
     }
 
     internal static TimeSpan LiveRefresh=TimeSpan.FromSeconds(5),IndexCatchUp=TimeSpan.FromMilliseconds(600);
