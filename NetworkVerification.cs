@@ -40,6 +40,13 @@ public partial class MainWindow
         using var stop=new CancellationTokenSource();
         var serving=fake.Serve(stop.Token);
         using var client=new NetworkClient(fake.Name);
+        // NET-32: a request cancelled while its answer is pending must not hand that answer to the next request.
+        fake.Delay=TimeSpan.FromMilliseconds(400);
+        using(var cancelled=new CancellationTokenSource(TimeSpan.FromMilliseconds(100)))
+            try{await client.RequestAsync("hosts",new{start=0,end=1},cancelled.Token);}catch(OperationCanceledException){}
+        fake.Delay=TimeSpan.Zero;
+        var afterCancel=await client.RequestAsync("live",new{seconds=10},CancellationToken.None);
+        check(afterCancel is {} answerAfterCancel&&answerAfterCancel.TryGetProperty("apps",out _)&&!answerAfterCancel.TryGetProperty("hosts",out _),"NET-32 after a cancelled request, the next request gets its own answer, not the cancelled one's");
         performance.UseNetworkClientForVerification(client);
         var started=DateTimeOffset.UtcNow;string Utc(DateTimeOffset t)=>t.ToString("yyyy-MM-dd'T'HH:mm:ss'Z'");
         fake.Apps.Add(new{id=24,key="signed:curl",kind="app",name="The curl executable",path=@"C:\Windows\System32\curl.exe",publisher="Microsoft Windows",version="8.9.1",signed=true,first_seen=Utc(started.AddMinutes(-20)),last_seen=Utc(started)});
@@ -51,13 +58,21 @@ public partial class MainWindow
         NetworkCommand.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));await paneModeWork;await Settle();
         check(NetworkMode&&!PerformanceMode&&performance.NetworkOnly&&performance.NetworkCardsForVerification.IsVisible&&!performance.PerformanceCardsShownForVerification,"NET-26 the Network button shows the network widgets as its own mode, without the performance cards");
         check(performance.Selected<0&&!performance.Analysis.IsVisible&&PaneArea.IsVisible&&performance.IsVisible,"NET-30 the Network button only swaps the bottom strip; the files stay in the main pane");
-        check(NetworkCommand.IsEnabled&&!PerformanceCommand.IsEnabled&&!MaintenanceCommand.IsEnabled&&!TerminalCommand.IsEnabled&&!DeleteCommand.IsEnabled&&!HiddenToggle.IsEnabled&&!AdministratorCommand.IsEnabled&&!TransfersButton.IsEnabled&&System.Windows.Automation.AutomationProperties.GetName(NetworkCommand)=="Show folder statistics","TOOLBAR-02 Network mode disables every command except Network itself, as Performance and Maintenance do");
+        check(NetworkCommand.IsEnabled&&PerformanceCommand.IsEnabled&&MaintenanceCommand.IsEnabled&&TerminalCommand.IsEnabled&&HiddenToggle.IsEnabled&&AdministratorCommand.IsEnabled&&TransfersButton.IsEnabled&&System.Windows.Automation.AutomationProperties.GetName(NetworkCommand)=="Show folder statistics","TOOLBAR-03 the network widgets with the files shown leave every command enabled");
+        PerformanceCommand.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));await paneModeWork;await Settle();
+        check(PerformanceMode&&!NetworkMode&&performance.PerformanceCardsShownForVerification&&PaneArea.IsVisible&&NetworkCommand.IsEnabled,"TOOLBAR-03 from the network widgets, the Performance button switches straight to the performance cards");
+        NetworkCommand.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));await paneModeWork;await Settle();
+        check(NetworkMode&&!PerformanceMode&&performance.NetworkCardsForVerification.IsVisible&&performance.Selected<0,"TOOLBAR-03 and the Network button switches back to the network widgets");
+        performance.NetworkCardsForVerification.Children.OfType<Button>().First().RaiseEvent(new RoutedEventArgs(Button.ClickEvent));await Settle();
+        check(performance.Analysis.IsVisible&&NetworkCommand.IsEnabled&&!PerformanceCommand.IsEnabled&&!MaintenanceCommand.IsEnabled&&!TerminalCommand.IsEnabled&&!HiddenToggle.IsEnabled&&!AdministratorCommand.IsEnabled&&!TransfersButton.IsEnabled,"TOOLBAR-03 with the Network view open, every command except Network is disabled");
+        performance.Select(-1);await Settle();
         var widgets=performance.NetworkCardsForVerification.Children.OfType<Button>().ToArray();
         widgets[0].RaiseEvent(new RoutedEventArgs(Button.ClickEvent));await Settle();
         check(performance.Selected==PerformancePanel.Network&&performance.Analysis.IsVisible&&performance.Analysis.Child is Grid&&!PaneArea.IsVisible,"NET-30 the Network card opens the Network view in the main pane");
-        check(widgets.Length==3&&System.Windows.Automation.AutomationProperties.GetName(widgets[0])=="Network traffic graph"&&widgets.All(w=>ReferenceEquals(w.Style,TryFindResource("PerformanceCard"))),"NET-26 three network widgets in the performance cards' style, the Network card first");
+        check(widgets.Length==3&&System.Windows.Automation.AutomationProperties.GetName(widgets[0])=="Traffic Monitor"&&widgets.All(w=>ReferenceEquals(w.Style,TryFindResource("PerformanceCard"))),"NET-26, NET-35 three network widgets in the performance cards' style: Traffic Monitor, Protect, Network Scanner");
+        check(performance.NetworkTabForVerification==0&&(string)widgets[0].Tag=="on"&&widgets[1].Tag==null&&widgets[2].Tag==null&&performance.NetworkTitleForVerification.StartsWith("Traffic Monitor"),"NET-35 the Traffic Monitor widget opens its tab and is marked as the selected one");
         var header=performance.NetworkHeaderForVerification;
-        check(header is Grid{ColumnDefinitions.Count:3} row&&row.Children.OfType<Border>().Count()==1&&header.ActualHeight<=40&&performance.Analysis.Padding.Top<=12,"NET-27 one compact header row: title, tabs pill, Back to files: "+header.ActualHeight);
+        check(header is Grid{ColumnDefinitions.Count:3} row&&!row.Children.OfType<Border>().Any()&&header.ActualHeight<=40&&performance.Analysis.Padding.Top<=12,"NET-35 one compact header row: title and Back to files, no tabs (the widgets select): "+header.ActualHeight);
         {
             var backFiles=((Grid)header).Children.OfType<FrameworkElement>().First(e=>Grid.GetColumn(e)==2);
             Rect backRect=backFiles.TransformToAncestor(this).TransformBounds(new Rect(backFiles.RenderSize)),captionRect=CaptionButtons.TransformToAncestor(this).TransformBounds(new Rect(CaptionButtons.RenderSize));
@@ -65,7 +80,15 @@ public partial class MainWindow
             var upBrush=TryFindResource("TransferWarn") as SolidColorBrush;
             check(upBrush!=null&&upBrush.Color!=((SolidColorBrush)FindResource("Accent")).Color,"NET-28 the upload colour TransferWarn is defined and differs from the download accent");
         }
+        await performance.NetworkLoadForVerification;await Settle();
+        check(performance.NetworkRangeIndexForVerification==2&&performance.NetworkRangeTextForVerification=="24 Hours"&&fake.Requests.Any(r=>r.Contains("\"op\":\"series\"")&&!r.Contains("\"step\"")),"NET-34 the Traffic Monitor opens on 24 Hours: "+performance.NetworkRangeTextForVerification);
+        CaptureNetwork("0-traffic-24-hours");
         await performance.NetworkPollNowForVerification();await Settle();
+        {
+            var history=performance.NetworkHistoryForVerification;
+            check(history.Length>=700&&history.All(h=>h.Value!=null)&&history[^1].Time-history[0].Time>=TimeSpan.FromMinutes(55),"NET-33 the card's history is seeded with the last hour of the fine tier, one continuous line: "+history.Length+" points, "+(history.Length==0?"":(history[^1].Time-history[0].Time).TotalMinutes.ToString("0")+" min"));
+        }
+        performance.NetworkRangeForVerification(0);await Task.Delay(50);await performance.NetworkLoadForVerification;await Settle();
         check(performance.NetworkCardForVerification.StartsWith("1.5 KB/s"),"NET-10 card: live rate of all apps without tunnel overhead: "+performance.NetworkCardForVerification);
         check(performance.NetworkCardForVerification.Contains("↓")&&performance.NetworkCardForVerification.Contains("↑"),"NET-10 card shows download and upload");
         await performance.NetworkLoadForVerification;await Settle();
@@ -84,7 +107,7 @@ public partial class MainWindow
         var buckets=performance.NetworkChartForVerification.Points;
         check(buckets.Length is >= 60 and <= 61,"NET-10 graph has one bucket per minute of the hour: "+buckets.Length);
         check(buckets.Count(b=>b.In==null)>=4&&buckets.Any(b=>b.In==1000)&&buckets.Any(b=>b.In==0),"NET-10 gaps stay blank while quiet minutes are zero: nulls "+buckets.Count(b=>b.In==null));
-        check(performance.NetworkStatusForVerification.Contains("service stopped"),"NET-10 status names the recorded gap: "+performance.NetworkStatusForVerification);
+        check(performance.NetworkStatusForVerification.Contains("service stopped")&&performance.NetworkChartForVerification.CoverageText.Contains("service stopped")&&!performance.NetworkStatusShownForVerification,"NET-10, NET-36 the graph's tooltip names the recorded gap; the status line stays hidden without an error: "+performance.NetworkStatusForVerification);
         var pins=performance.NetworkChartForVerification.Pins;
         check(pins.Length==1&&pins[0].Name=="The curl executable","NET-15 first network activity in the range is pinned: "+pins.Length);
         CaptureNetwork("1-traffic-hour");
@@ -92,10 +115,11 @@ public partial class MainWindow
         check(shares[0]>0&&shares[1]>0&&gauge[0]==Fmt(shares[0])&&gauge[3]==Fmt(shares[1])&&gauge[2]==Fmt(shares[0]+shares[1])&&gauge[1].EndsWith("/s")&&gauge[4].EndsWith("/s"),"NET-17, NET-28 gauge: download and upload totals with rates, the total in the arc: "+performance.NetworkGaugeForVerification);
         string scopes=performance.NetworkScopesForVerification;
         check(scopes.StartsWith("WAN ")&&scopes.Contains(": download 20 MB")&&scopes.Contains(" · LAN ")&&scopes.Contains(" · Tailscale "),"NET-29 WAN, LAN and Tailscale bars: "+scopes);
-        var pills=performance.NetworkChartForVerification.Parent is Grid main?main.Children.OfType<DockPanel>().SelectMany(d=>d.Children.OfType<Border>()).ToArray():Array.Empty<Border>();
+        check(performance.NetworkSummaryShownForVerification&&performance.ScopeBarsBesideFiguresForVerification,"NET-31, NET-35 the gauge row is under the graph; each WAN, LAN and Tailscale bar starts right of its figure");
+        var pills=performance.NetworkToolbarForVerification.Children.OfType<Border>().ToArray();
         check(pills.Length==1&&ReferenceEquals(pills[0].Style,TryFindResource("NetworkPill"))&&((StackPanel)pills[0].Child).Children.OfType<Button>().Count(b=>ReferenceEquals(b.Style,TryFindResource("NetworkSegment")))==2,"NET-27 Graph and Columns are one icon pill");
         performance.NetworkFilterPanelForVerification(true);await Settle();
-        check(performance.NetworkFilterPanelShownForVerification,"NET-16 Filter shows the apps panel");
+        check(performance.NetworkFilterPanelShownForVerification&&!performance.NetworkFilterButtonShownForVerification,"NET-16, NET-36 Filter shows the apps panel and hides itself while it is open");
         CaptureNetwork("2-traffic-filter-panel");
         int zoomFrom=fake.Requests.Count;var z0=started.AddMinutes(-40);var z1=started.AddMinutes(-20);
         performance.NetworkZoomForVerification(z0,z1);await performance.NetworkLoadForVerification;await Settle();
@@ -104,8 +128,16 @@ public partial class MainWindow
         performance.NetworkShowColumnsForVerification(true);await Task.Delay(50);await performance.NetworkLoadForVerification;await Settle();
         CaptureNetwork("3-traffic-columns");
         var ports=performance.NetworkPortsForVerification;
-        check(ports.Length==3&&ports[0].Name=="HTTPS"&&ports.Any(p=>p.Name=="DNS")&&ports.Any(p=>p.Name=="TCP 51234")&&performance.NetworkColumnsForVerification.Children.Count==4,"NET-18 columns: apps, hosts, traffic types named from ports, scopes: "+string.Join(", ",ports.Select(p=>p.Name)));
+        check(ports.Length==3&&ports[0].Name=="Hypertext Transfer Protocol over SSL/TLS (HTTPS)"&&ports.Any(p=>p.Name=="Domain Name System (DNS)")&&ports.Any(p=>p.Name=="Other")&&performance.NetworkColumnsForVerification.Children.Count==4,"NET-18, NET-36 columns: apps, hosts, traffic types with GlassWire's long names, scopes: "+string.Join(", ",ports.Select(p=>p.Name)));
+        check(performance.NetworkNavigatorForVerification.IsVisible&&!performance.NetworkSummaryShownForVerification,"NET-36 Columns keeps the navigator and sets the graph and gauge row aside");
         performance.NetworkShowColumnsForVerification(false);performance.NetworkZoomForVerification(null,null);await Task.Delay(50);await performance.NetworkLoadForVerification;await Settle();
+        // On 5 Minutes the graph reloads every 5 seconds; paused, it holds.
+        performance.NetworkRangeForVerification(0);await Task.Delay(50);await performance.NetworkLoadForVerification;await Settle();
+        performance.NetworkPauseForVerification(true);int paused=fake.Requests.Count;
+        for(int i=0;i<4;i++){await Task.Delay(2100);await performance.NetworkPollNowForVerification();}
+        check(performance.NetworkPausedForVerification&&!fake.Requests.Skip(paused).Any(r=>r.Contains("\"op\":\"hosts\"")),"NET-34 Pause holds the graph: no reloads while paused");
+        performance.NetworkPauseForVerification(false);await Task.Delay(50);await performance.NetworkLoadForVerification;await Settle();
+        check(!performance.NetworkPausedForVerification&&fake.Requests.Skip(paused).Any(r=>r.Contains("\"op\":\"hosts\"")),"NET-34 Resume reloads the graph");
         int before=fake.Requests.Count;
         performance.NetworkAppForVerification(0);await Task.Delay(50);await performance.NetworkLoadForVerification;await Settle();
         var asked=fake.Requests.Skip(before).ToArray();
@@ -121,31 +153,35 @@ public partial class MainWindow
             performance.NetworkTabSelectForVerification(0);
             performance.NetworkRangeForVerification(2);await Task.Delay(50);await performance.NetworkLoadForVerification;await Settle();
             check(performance.NetworkStatusForVerification.Contains("not running"),"NET-10 an absent service is stated: "+performance.NetworkStatusForVerification);
-            performance.NetworkTabSelectForVerification(2);
+            performance.NetworkTabSelectForVerification(1);
             await performance.NetworkPollNowForVerification();await Settle();
             check(performance.NetworkCardForVerification.StartsWith("—"),"NET-10 card shows no rate without the service: "+performance.NetworkCardForVerification);
-            check(NetworkCommand.IsEnabled&&!PerformanceCommand.IsEnabled&&!MaintenanceCommand.IsEnabled,"TOOLBAR-02 Network mode keeps only the Network button enabled on every tab");
+            check(NetworkCommand.IsEnabled&&!PerformanceCommand.IsEnabled&&!MaintenanceCommand.IsEnabled,"TOOLBAR-03 the Network view keeps only the Network button enabled on every tab");
             NetworkCommand.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));await paneModeWork;await Settle();
             PerformanceCommand.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));await paneModeWork;await Settle();
             check(PerformanceMode&&!NetworkMode&&!performance.NetworkOnly&&performance.PerformanceCardsShownForVerification&&!performance.NetworkCardsForVerification.IsVisible&&performance.Selected<0,"NET-26 Performance shows only its five cards, without the Network card or widgets");
             double cardHeight=performance.PerformanceCardHeightForVerification;
             performance.Select(PerformancePanel.Cpu);await Settle();
             check(performance.Analysis.Child is ScrollViewer&&performance.Analysis.Padding.Top==48,"NET-10 other cards get the analysis view back");
-            check(PerformanceCommand.IsEnabled&&!NetworkCommand.IsEnabled&&!MaintenanceCommand.IsEnabled,"TOOLBAR-02 a Performance view leaves only the Performance button enabled");
+            check(PerformanceCommand.IsEnabled&&!NetworkCommand.IsEnabled&&!MaintenanceCommand.IsEnabled,"TOOLBAR-03 a Performance view leaves only the Performance button enabled");
             PerformanceCommand.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));await paneModeWork;await Settle();
-            check(!PerformanceMode&&StatsRow.IsVisible&&NetworkCommand.IsEnabled,"TOOLBAR-02 Performance's button leads back to the folder statistics from its view");
+            check(!PerformanceMode&&StatsRow.IsVisible&&NetworkCommand.IsEnabled,"TOOLBAR-03 Performance's button leads back to the folder statistics from its view");
             NetworkCommand.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));await paneModeWork;await Settle();
             check(NetworkMode&&!PerformanceMode&&performance.Selected<0&&!performance.Analysis.IsVisible&&PaneArea.IsVisible&&performance.NetworkCardsForVerification.IsVisible&&(string)NetworkCommand.Tag=="on"&&PerformanceCommand.Tag==null,"NET-30 the Network button swaps the statistics for the network widgets and shows the files");
             check(cardHeight>0&&widgets.All(w=>Math.Abs(w.ActualHeight-cardHeight)<0.5)&&widgets.All(w=>w.Content is FrameworkElement body&&body.ActualHeight<=w.ActualHeight-w.Padding.Top-w.Padding.Bottom+0.5),"NET-31 the three widgets are exactly the performance cards' height ("+cardHeight.ToString("0.#")+" px: "+string.Join(", ",widgets.Select(w=>w.ActualHeight.ToString("0.#")))+")");
-            check(performance.ScopeBarsBesideFiguresForVerification,"NET-31 each WAN, LAN and Tailscale bar starts right of its figure on the same line");
             widgets[1].RaiseEvent(new RoutedEventArgs(Button.ClickEvent));await Settle();
-            check(performance.Analysis.Child is Grid&&!PaneArea.IsVisible&&performance.NetworkTabForVerification==0,"NET-30 the gauge opens the Network view on the traffic graph");
+            check(performance.Analysis.Child is Grid&&!PaneArea.IsVisible&&performance.NetworkTabForVerification==1&&performance.NetworkTitleForVerification=="Protect"&&(string)widgets[1].Tag=="on"&&widgets[0].Tag==null,"NET-35 the Protect widget opens the Network view on Protect");
+            widgets[2].RaiseEvent(new RoutedEventArgs(Button.ClickEvent));await Settle();
+            check(performance.NetworkTabForVerification==2&&performance.NetworkTitleForVerification=="Network Scanner"&&(string)widgets[2].Tag=="on"&&widgets[1].Tag==null,"NET-35 the Network Scanner widget switches the open view to the scanner");
+            widgets[0].RaiseEvent(new RoutedEventArgs(Button.ClickEvent));await Settle();
+            check(performance.NetworkTabForVerification==0&&performance.NetworkTitleForVerification.StartsWith("Traffic Monitor"),"NET-35 and the Traffic Monitor widget back to the graph");
             performance.Select(-1);await Settle();
             check(NetworkMode&&performance.NetworkCardsForVerification.IsVisible&&!performance.Analysis.IsVisible&&PaneArea.IsVisible,"NET-30 Back to files returns to the files and keeps the network widgets");
             NetworkCommand.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));await paneModeWork;await Settle();
             check(!NetworkMode&&!PerformanceMode&&NetworkCommand.Tag==null&&!performance.IsVisible&&PaneArea.IsVisible,"NET-14, NET-30 the Network button again leads back to the folder statistics");
             performance.UseNetworkClientForVerification(NetworkClient.Shared);
         }
+        await VerifyNetworkScanner138(check,Settle);
         await VerifyNetworkDigest111(check);
         await VerifyNetworkMcp112(check);
         VerifyNetworkHelp113(check);
@@ -174,10 +210,18 @@ public partial class MainWindow
         CaptureNetwork("4-protect");
         var rows=performance.ProtectRowsForVerification;
         var curl=rows.FirstOrDefault(r=>r.Id==24);var svchost=rows.FirstOrDefault(r=>r.Id==30);var refused=rows.FirstOrDefault(r=>r.Id==31);
-        check(curl!=null&&curl.Down==20_037_999&&curl.PublisherText=="Microsoft Windows · 8.9.1"&&curl.HostsText=="speed.cloudflare.com  +2 more"&&curl.InText=="Allowed"&&curl.OutText=="Allowed"&&curl.DownRateText.EndsWith("/s"),
+        check(curl!=null&&curl.Down==20_037_999&&curl.PublisherText=="Microsoft Windows · 8.9.1"&&curl.HostsText=="speed.cloudflare.com  +2 more"&&curl.InText=="Blocked"&&curl.InTip.Contains("default")&&curl.OutText=="Allowed"&&curl.DownRateText.EndsWith("/s"),
             "NET-19 Protect rows: traffic, publisher and version, top host, pills, rates: "+(curl==null?"missing":curl.PublisherText+" | "+curl.HostsText+" | "+curl.DownRateText));
         check(svchost!=null&&!svchost.Changeable&&svchost.InTip.Contains("never blocked"),"NET-19 svchost.exe cannot be blocked and says why");
         check(refused!=null&&performance.ProtectShownForVerification.All(r=>r.Down+r.Up>0||r.DownRate+r.UpRate>0||r.InBlocked||r.OutBlocked),"NET-19 Active filter by default");
+        check(performance.ProtectShownForVerification.Zip(performance.ProtectShownForVerification.Skip(1)).All(p=>p.First.Hosts>=p.Second.Hosts)&&performance.ProtectShownForVerification.FirstOrDefault()?.Id==24,"NET-37 apps with the most hosts first");
+        {
+            int asked=fake.Requests.Count;
+            await performance.ProtectToggleForVerification(curl,"in");
+            check(!fake.Requests.Skip(asked).Any(r=>r.Contains("protect_set"))&&performance.ProtectStatusForVerification.Contains("Windows Firewall's default"),"NET-37 a pill blocked only by Windows Firewall's default sends nothing and says why: "+performance.ProtectStatusForVerification);
+            var allowed=new FirewallState{CurrentProfiles=FirewallRule.Private,DefaultBlockIn=FirewallRule.All,Rules=[new("curl in","",@"C:\Windows\System32\curl.exe","in",false,true,FirewallRule.All,false)]};
+            check(!allowed.DefaultBlocks(@"C:\Windows\System32\curl.exe","in")&&allowed.DefaultBlocks(@"C:\Tools\other.exe","in"),"NET-37 an enabled allow rule on the current network lifts the default block; another program stays blocked");
+        }
         int before=fake.Requests.Count;
         await performance.ProtectToggleForVerification(svchost,"out");
         check(!fake.Requests.Skip(before).Any(r=>r.Contains("protect_set")),"NET-19 a never-block app sends no request");
@@ -197,10 +241,11 @@ public partial class MainWindow
         await performance.ProtectSwitchForVerification();await settle();
         check(performance.ProtectOnForVerification,"NET-19 and on again");
         await VerifyProtectOptimizer122(fake,check,settle);
-        performance.NetworkTabSelectForVerification(2);await performance.NetworkDigestCheckNowForVerification();await settle();
-        CaptureNetwork("5-log");
+        await performance.NetworkDigestCheckNowForVerification();await settle();
+        CaptureNetwork("5-protect-new-apps");
         string log=performance.NetworkLogTextForVerification;
-        check((log.Contains("Today")||log.Contains("Yesterday"))&&log.Contains("The curl executable, Microsoft Windows"),"NET-20 Log: first network activity by day: "+log.Replace("\n"," | ")[..Math.Min(300,log.Length)]);
+        check(performance.ProtectDigestShownForVerification&&log.Contains("Microsoft Windows: 1 · The curl executable")&&!log.Contains("Today"),"NET-37 Protect shows the new-app digest as a card, without the dropped by-day log: "+log.Replace("\n"," | ")[..Math.Min(300,log.Length)]);
+        check(performance.ProtectCardForVerification.StartsWith("On | ")&&performance.ProtectCardForVerification.Contains("new this week"),"NET-35 the Protect widget: state, blocked apps and new apps: "+performance.ProtectCardForVerification);
     }
 
     // NET-22: the optimizer, against fixed firewall rules: effective state from any
@@ -209,8 +254,8 @@ public partial class MainWindow
     {
         var rows=performance.ProtectRowsForVerification;
         var foreign=rows.First(r=>r.Id==32);var refused=rows.First(r=>r.Id==31);var curl=rows.First(r=>r.Id==24);
-        check(!performance.NetworkStatusShownForVerification&&performance.NetworkTitleForVerification=="Network","Protect shows neither the Traffic Monitor graph note nor its selected app: "+performance.NetworkTitleForVerification);
-        check(foreign.OutText=="Blocked"&&foreign.OutState=="blocked"&&foreign.OutTip.Contains("GlassWire foreign out")&&foreign.OutTip.Contains("not created by Pathweft")&&foreign.InText=="Allowed",
+        check(!performance.NetworkStatusShownForVerification&&performance.NetworkTitleForVerification=="Protect","Protect shows neither the Traffic Monitor graph note nor its selected app: "+performance.NetworkTitleForVerification);
+        check(foreign.OutText=="Blocked"&&foreign.OutState=="blocked"&&foreign.OutTip.Contains("GlassWire foreign out")&&foreign.OutTip.Contains("not created by Pathweft")&&foreign.InText=="Blocked"&&foreign.InTip.Contains("default"),
             "NET-22 an app another rule blocks shows Blocked and names the rule: "+foreign.OutTip);
         check(refused.InText=="Blocked: Public"&&refused.InTip.Contains("not on the current network"),"NET-22 a block on some networks only says which: "+refused.InText+" | "+refused.InTip);
         check(curl.OutText=="Allowed"&&curl.OutTip.StartsWith("Allowed: no enabled Windows Firewall rule"),"NET-22 Allowed means no enabled rule blocks it");
@@ -291,7 +336,7 @@ public partial class MainWindow
             string result=performance.ProtectMigrationResultForVerification;
             check(result.Contains("Moved: 9 GlassWire rules removed, 4 Pathweft rules created")&&result.Contains("Check: identical")&&result.Contains("Undo the move"),"NET-25 the before/after check is identical: "+result);
             var cr=performance.ProtectRowsForVerification.First(r=>r.Id==40);
-            check(cr.OutText=="Blocked"&&cr.OutTip.Contains("Pathweft keeps GlassWire's outgoing block")&&cr.InText=="Allowed"&&performance.ProtectUndoShownForVerification,"NET-23 a kept block counts as Pathweft's own: "+cr.OutTip);
+            check(cr.OutText=="Blocked"&&cr.OutTip.Contains("Pathweft keeps GlassWire's outgoing block")&&cr.InText=="Blocked"&&performance.ProtectUndoShownForVerification,"NET-23 a kept block counts as Pathweft's own: "+cr.OutTip);
             before=fake.Requests.Count;
             await performance.ProtectToggleForVerification(cr,"out");await settle();
             check(fake.Requests.Skip(before).Any(r=>r.Contains("\"op\":\"protect_rule_remove\"")&&r.Contains("Pathweft Protect m1700-1 out"))&&!fake.Requests.Skip(before).Any(r=>r.Contains("\"op\":\"protect_set\"")),
@@ -322,11 +367,12 @@ public partial class MainWindow
     // NET-13: Help describes the Network view, what is measured, the no-blocking default and where data is kept.
     static void VerifyNetworkHelp113(Action<bool,string> check)
     {
-        string view=HelpWindow.TextForVerification("Network")??"",none=HelpWindow.TextForVerification("Protect")??"",apps=HelpWindow.TextForVerification("Log")??"";
+        string view=HelpWindow.TextForVerification("Network")??"",none=HelpWindow.TextForVerification("Protect")??"",apps=HelpWindow.TextForVerification("New apps")??"",scanner=HelpWindow.TextForVerification("Network Scanner")??"";
         check(view.Contains("Network view")&&view.Contains("Internet, LAN, Tailscale and Local")&&view.Contains("no driver")&&view.Contains(@"C:\ProgramData\Pathweft\services\network")&&view.Contains("14 days"),"NET-13 Help: the Network view, what is measured and where data is kept");
-        check(none.Contains("never blocks anything on its own")&&none.Contains("Windows Firewall rule")&&none.Contains("protect-reset")&&none.Contains("uninstalled")&&apps.Contains("Mute")&&apps.Contains("Snooze 7 days"),"NET-13, NET-21 Help: Protect (explicit blocks, Windows Firewall rules, reset, uninstall); Log with mute and snooze");
-        check(view.Contains("Network button")&&view.Contains("Traffic Monitor")&&view.Contains("Columns")&&view.Contains("overview"),"NET-21 Help: the Network button and the Traffic Monitor");
-        check((HelpWindow.TextForVerification("Performance, Network and Maintenance")??"").Contains("every other toolbar button is disabled"),"TOOLBAR-02 Help: the three special modes share one behaviour and disable the rest of the toolbar");
+        check(none.Contains("never blocks anything on its own")&&none.Contains("Windows Firewall rule")&&none.Contains("protect-reset")&&none.Contains("uninstalled")&&apps.Contains("Mute")&&apps.Contains("Snooze 7 days"),"NET-13, NET-21 Help: Protect (explicit blocks, Windows Firewall rules, reset, uninstall); new apps with mute and snooze");
+        check(none.Contains("Firewall switch")&&none.Contains("In Connections")&&none.Contains("default")&&scanner.Contains("ARP")&&scanner.Contains("Auto-scan")&&scanner.Contains("First Seen")&&view.Contains("tab selectors")&&view.Contains("24 Hours")&&view.Contains("Pause"),"NET-34..38 Help: the widgets select the tabs, 24 Hours and Pause, Protect's switch, pills and default blocks, the scanner");
+        check(view.Contains("Network button")&&view.Contains("Traffic Monitor")&&view.Contains("Columns")&&view.Contains("navigator"),"NET-21 Help: the Network button and the Traffic Monitor");
+        check((HelpWindow.TextForVerification("Performance, Network and Maintenance")??"") is {} modes&&modes.Contains("every other toolbar button is disabled")&&modes.Contains("only the cards or widgets"),"TOOLBAR-03 Help: a mode's view disables the rest of the toolbar; with only its cards or widgets every button stays enabled");
         check(view.Contains("separate from Performance")&&view.Contains("three network widgets")&&view.Contains("works like Performance")&&view.Contains("gauge")&&view.Contains("WAN, LAN and Tailscale bars")&&!(HelpWindow.TextForVerification("Performance")??"").Contains("folder I/O and Network"),"NET-26..29 Help: the Network view's own widgets; Performance without the Network card");
         check((HelpWindow.TextForVerification("Agents (MCP)")??"").Contains("network usage"),"NET-13 Help: the MCP reads network usage");
         string move=HelpWindow.TextForVerification("GlassWire rules")??"";
@@ -396,6 +442,37 @@ public partial class MainWindow
             });
         }
         finally{stop.Cancel();await serving;}
+    }
+
+    // NET-38: the Network Scanner against a fake adapter and fake scans; the owner's LAN is never scanned here.
+    async Task VerifyNetworkScanner138(Action<bool,string> check,Func<Task> settle)
+    {
+        var realAdapters=PerformancePanel.ScannerAdapters;var realScan=PerformancePanel.ScanSource;
+        int round=0;
+        PerformancePanel.ScannerAdapters=()=>[("Ethernet","192.0.2.10",24)];
+        PerformancePanel.ScanSource=(address,_)=>Task.FromResult(++round==1
+            ?new[]{("192.0.2.1","02:00:00:00:00:01","router.example"),("192.0.2.20","02:00:00:00:00:14","printer.example"),("192.0.2.30","02:00:00:00:00:1E","Generic")}
+            :new[]{("192.0.2.1","02:00:00:00:00:01","router.example"),("192.0.2.21","02:00:00:00:00:14","Generic")});
+        File.Delete(Path.Combine(Settings.Dir,"network-devices.json"));performance.ResetScannerForVerification();
+        try
+        {
+            performance.NetworkTabSelectForVerification(2);await settle();
+            check(performance.ScannerRowsForVerification.Length==0&&performance.ScannerCardForVerification.Contains("Not scanned yet"),"NET-38 nothing is scanned until Scan is clicked: "+performance.ScannerCardForVerification);
+            await performance.ScanForVerification();await settle();
+            var rows=performance.ScannerRowsForVerification;
+            check(rows.Length==3&&rows.All(r=>r.Online)&&rows[0].Ip=="192.0.2.1"&&rows[0].Name=="router.example"&&rows[0].Mac=="02:00:00:00:00:01"&&rows.Any(r=>r.Name=="Generic"),"NET-38 a scan lists each device with name, IP and MAC: "+string.Join("; ",rows.Select(r=>r.Name+" "+r.Ip+" "+r.Mac)));
+            string first=rows.First(r=>r.Mac.EndsWith("14")).FirstSeenText;
+            await performance.ScanForVerification();await settle();
+            rows=performance.ScannerRowsForVerification;
+            var printer=rows.FirstOrDefault(r=>r.Mac.EndsWith("14"));var gone=rows.FirstOrDefault(r=>r.Mac.EndsWith("1E"));
+            check(rows.Length==3&&printer!=null&&printer.Online&&printer.Ip=="192.0.2.21"&&printer.Name=="printer.example"&&printer.FirstSeenText==first,"NET-38 a device is kept by MAC: new address, name and first seen kept");
+            check(gone!=null&&!gone.Online&&gone.RowOpacity<1&&rows[^1]==gone,"NET-38 a device missing from the last scan stays listed, dimmed as offline");
+            check(performance.ScannerCardForVerification.StartsWith("2 devices | 3 known · scanned"),"NET-35, NET-38 the Network Scanner widget: online devices, known devices, last scan: "+performance.ScannerCardForVerification);
+            var saved=JsonDocument.Parse(File.ReadAllText(Path.Combine(Settings.Dir,"network-devices.json"))).RootElement;
+            check(saved.GetProperty("Devices").GetArrayLength()==3&&saved.GetProperty("AutoScan").GetBoolean()==false,"NET-38 devices are kept in the profile; Auto-scan is off by default");
+            CaptureNetwork("6-scanner");
+        }
+        finally{PerformancePanel.ScannerAdapters=realAdapters;PerformancePanel.ScanSource=realScan;}
     }
 
     // NET-11: new identities grouped, notifications only for notable ones, mute and snooze per program path.
@@ -470,6 +547,7 @@ internal sealed class FakeNetworkService(string name)
     internal string Name=>name;
     internal readonly ConcurrentQueue<string> Requests=new();
     internal readonly List<object> Apps=new();
+    internal TimeSpan Delay;
     internal async Task Serve(CancellationToken token)
     {
         while(!token.IsCancellationRequested)
@@ -487,6 +565,7 @@ internal sealed class FakeNetworkService(string name)
                         while(await reader.ReadLineAsync(token) is {} line)
                         {
                             Requests.Enqueue(line);
+                            if(Delay>TimeSpan.Zero)await Task.Delay(Delay,token);
                             var bytes=Encoding.UTF8.GetBytes(Answer(JsonNode.Parse(line)!.AsObject())+"\n");
                             await server.WriteAsync(bytes,token);await server.FlushAsync(token);
                         }

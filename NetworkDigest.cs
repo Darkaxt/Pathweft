@@ -100,11 +100,10 @@ internal sealed partial class PerformancePanel
     NetworkDigestItem[] networkDigest=[];
     bool networkDigestTruncated;
     Task networkDigestCheck=Task.CompletedTask;bool networkDigestChecking;
-    // NET-20: the Log tab, the digest's notable programs and every first network activity, by day.
+    // NET-20, NET-37: the new-app digest, a card in Protect (the Log tab is dropped).
     readonly Grid logPage=new(){Margin=new(0,10,0,0)};
     readonly TextBlock networkDigestHeader=new(){FontSize=14,FontWeight=FontWeights.SemiBold,Margin=new(0,0,0,6),TextWrapping=TextWrapping.Wrap};
     readonly StackPanel networkDigestList=new();
-    NetworkIdentity[] networkLogApps=[];
 #if DEBUG
     internal Task NetworkDigestCheckNowForVerification(){CheckNetworkDigest();return networkDigestCheck;}
     internal NetworkDigestItem[] NetworkDigestForVerification=>networkDigest;
@@ -142,7 +141,7 @@ internal sealed partial class PerformancePanel
             try{answer=await networkClient.RequestAsync("apps",null,CancellationToken.None);}
             catch(InvalidOperationException){return;}
             if(disposed||answer==null)return;
-            var (all,truncated)=NetworkIdentity.Parse(answer.Value);networkLogApps=all;
+            var (all,truncated)=NetworkIdentity.Parse(answer.Value);
             var now=DateTimeOffset.UtcNow;
             var state=networkDigestState??=NetworkDigestState.Load();
             networkDigest=NetworkDigest.Classify(all,now-NetworkDigest.Window);networkDigestTruncated=truncated;
@@ -160,8 +159,6 @@ internal sealed partial class PerformancePanel
         }
         finally{networkDigestChecking=false;}
     }
-
-    void ShowNetworkLog(){if(networkDigestState==null)CheckNetworkDigest();else ShowNetworkDigest();}
 
     void ShowNetworkDigest()
     {
@@ -201,24 +198,9 @@ internal sealed partial class PerformancePanel
         foreach(var target in state.Muted.Where(t=>!networkDigest.Any(i=>i.Reason!=null&&i.App.Target==t)).OrderBy(t=>t,StringComparer.OrdinalIgnoreCase))
             Item(Path.GetFileName(target),"Muted · "+target,target);
         if(networkDigestList.Children.Count==0)networkDigestList.Children.Add(Line("No program connected for the first time in the last 7 days.",muted:true));
-        // Every first network activity of the last 30 days, newest first, by local day.
-        var since=now-TimeSpan.FromDays(30);
-        foreach(var day in networkLogApps.Where(a=>a.FirstSeen>=since).OrderByDescending(a=>a.FirstSeen).GroupBy(a=>a.FirstSeen.ToLocalTime().Date))
-        {
-            var heading=new TextBlock{Text=day.Key==DateTime.Today?"Today":day.Key==DateTime.Today.AddDays(-1)?"Yesterday":day.Key.ToString("D"),FontSize=13,FontWeight=FontWeights.SemiBold,Margin=new(0,12,0,4)};
-            networkDigestList.Children.Add(heading);
-            foreach(var app in day)
-            {
-                var row=new DockPanel{Margin=new(0,1,0,1)};
-                var time=new TextBlock{Text=app.FirstSeen.ToLocalTime().ToString("t"),FontSize=12,Width=64};time.SetResourceReference(TextBlock.ForegroundProperty,"Muted");DockPanel.SetDock(time,Dock.Left);row.Children.Add(time);
-                if(app.Path!=null){var icon=new Image{Width=16,Height=16,Margin=new(0,0,6,0),Source=Thumbnails.AppIcon(app.Path)};DockPanel.SetDock(icon,Dock.Left);row.Children.Add(icon);}
-                string origin=app.Kind=="service"?"service":app.Kind!="app"?app.Kind:app.Signed?app.Publisher??"signed":"unsigned"+(NetworkDigest.BuildOrScratch(app.Path)?" · build or scratch folder":"");
-                var detail=new TextBlock{Text=origin,FontSize=11,Margin=new(10,0,0,0),VerticalAlignment=VerticalAlignment.Center};detail.SetResourceReference(TextBlock.ForegroundProperty,"Muted");DockPanel.SetDock(detail,Dock.Right);row.Children.Add(detail);
-                row.Children.Add(new TextBlock{Text=app.Name,FontSize=12,TextTrimming=TextTrimming.CharacterEllipsis,ToolTip=app.Path??app.Key});
-                AutomationProperties.SetName(row,$"{app.FirstSeen.ToLocalTime():g} {app.Name}, {origin}");
-                networkDigestList.Children.Add(row);
-            }
-        }
+        // NET-37: the digest is a card in Protect, shown only when it has entries.
+        protectDigest.Visibility=networkDigest.Length>0||state.Muted.Count>0?Visibility.Visible:Visibility.Collapsed;
+        RefreshProtectCard();
     }
 
     void SetNetworkMute(string target,bool mute)

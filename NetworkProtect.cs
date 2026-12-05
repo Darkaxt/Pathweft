@@ -8,10 +8,11 @@ using System.Windows.Media;
 
 namespace FileExplorer;
 
-// NET-19: Protect, GlassWire's per-app firewall table in Pathweft's style. Every app
-// the service knows, with In and Out pills (Allowed or Blocked; a click toggles),
-// publisher and version, the top host over the last 24 hours, current rates and a
-// traffic bar. A block is a Windows Firewall rule the network service creates for
+// NET-19, NET-37: Protect, GlassWire's per-app firewall table in Pathweft's palette and fonts.
+// Every app the service knows, with In and Out Connections pills (Allowed or Blocked; a click
+// toggles; Blocked also when Windows Firewall's default blocks the program and no rule allows it),
+// version, hosts over the last 24 hours, current rates and a traffic bar, most hosts first; the
+// new-app digest is a card above the table. A block is a Windows Firewall rule the network service creates for
 // the app's program path; Pathweft sends protect_set and protect_enable only from
 // these controls, never from MCP or the command line. Rules kept from a GlassWire
 // migration and folder blocks (NetworkMigration.cs) count as Pathweft's own.
@@ -29,7 +30,9 @@ internal sealed partial class PerformancePanel
     FirewallState protectFirewall=new();
     (long App,string Dir)[] protectStale=[];
     ProtectRow[] protectRows=[];
-    bool protectOn=true,protectBusy;
+    bool protectOn=true,protectBusy,protectLoaded;
+    // NET-37: the new-app digest as a card above the table, shown only when it has entries.
+    readonly Border protectDigest=new(){Visibility=Visibility.Collapsed,Padding=new(12,8,12,8),Margin=new(0,8,0,4),CornerRadius=new(6),BorderThickness=new(1),MaxHeight=220};
     CancellationTokenSource protectCancel;Task protectLoad=Task.CompletedTask,protectChange=Task.CompletedTask;
     static readonly string[] ProtectNeverBlock={"svchost.exe","lsass.exe","services.exe","tailscaled.exe","tailscale-ipn.exe","pathweft-netd.exe","pathweft.exe"};
 #if DEBUG
@@ -51,25 +54,40 @@ internal sealed partial class PerformancePanel
     void BuildProtect()
     {
         protectPage.RowDefinitions.Add(new(){Height=GridLength.Auto});protectPage.RowDefinitions.Add(new(){Height=GridLength.Auto});protectPage.RowDefinitions.Add(new(){Height=GridLength.Auto});protectPage.RowDefinitions.Add(new(){Height=new GridLength(1,GridUnitType.Star)});
-        var bar=new DockPanel();protectPage.Children.Add(bar);
-        NetworkToggle(protectSwitch,"Protect: on","Turn Pathweft Protect off");protectSwitch.Click+=(_,_)=>SwitchProtect();
-        DockPanel.SetDock(protectSwitch,Dock.Left);bar.Children.Add(protectSwitch);
-        var mode=new ComboBox{ItemsSource=new[]{"Mode: Click to Block"},SelectedIndex=0,MinHeight=32,Margin=new(0,0,6,6),ToolTip="Click an app's In or Out to block or allow it. Other modes are planned."};
-        mode.SetResourceReference(StyleProperty,"PreviewClipCombo");AutomationProperties.SetName(mode,"Protect mode");DockPanel.SetDock(mode,Dock.Left);bar.Children.Add(mode);
-        var refresh=Action("",()=>{networkClient.ForgetAbsence();LoadProtect();});refresh.FontFamily=new("Segoe Fluent Icons");refresh.FontSize=13;refresh.Width=refresh.MinWidth=32;refresh.Padding=new Thickness(0);refresh.Margin=new Thickness(0,0,0,6);
-        AutomationProperties.SetName(refresh,"Refresh Protect");refresh.ToolTip="Refresh Protect";DockPanel.SetDock(refresh,Dock.Right);bar.Children.Add(refresh);
-        NetworkToggle(protectRulesButton,"Rules","Show the Windows Firewall rules report","\ue9d9");protectRulesButton.Margin=new Thickness(0,0,6,6);
+        // NET-37: GlassWire's Protect bar: captioned groups (Firewall with its switch, Firewall Mode,
+        // Search), the filter, then Rules and the other actions at the right. The last child is a
+        // fill spacer: the migration buttons insert before it (NetworkMigration.cs).
+        var bar=new DockPanel{LastChildFill=true};protectPage.Children.Add(bar);
+        FrameworkElement Captioned(string caption,FrameworkElement control)
+        {
+            var group=new StackPanel{Margin=new(0,0,16,6),VerticalAlignment=VerticalAlignment.Bottom};
+            var text=new TextBlock{Text=caption,FontSize=11,Margin=new(0,0,0,3)};text.SetResourceReference(TextBlock.ForegroundProperty,"Muted");
+            group.Children.Add(text);control.Margin=new Thickness(0);group.Children.Add(control);
+            DockPanel.SetDock(group,Dock.Left);bar.Children.Add(group);return group;
+        }
+        protectSwitch.SetResourceReference(StyleProperty,"Ghost");protectSwitch.Padding=new Thickness(0);protectSwitch.MinHeight=32;
+        protectSwitch.HorizontalAlignment=HorizontalAlignment.Left;protectSwitch.Click+=(_,_)=>SwitchProtect();ShowProtectSwitch();
+        Captioned("Firewall",protectSwitch);
+        var mode=new ComboBox{ItemsSource=new[]{"Click to Block"},SelectedIndex=0,MinHeight=32,MinWidth=150,ToolTip="Click an app's In or Out to block or allow it."};
+        mode.SetResourceReference(StyleProperty,"PreviewClipCombo");AutomationProperties.SetName(mode,"Firewall mode");
+        Captioned("Firewall Mode",mode);
+        protectSearch.SetResourceReference(StyleProperty,"PerformanceFilter");protectSearch.Tag="Search apps";protectSearch.MinHeight=32;
+        AutomationProperties.SetName(protectSearch,"Search Protect apps");protectSearch.TextChanged+=(_,_)=>ShowProtect();
+        Captioned("Search",protectSearch);
+        protectFilter.ItemsSource=new[]{"All apps","Active apps","Blocked apps"};protectFilter.SelectedIndex=1;protectFilter.MinHeight=32;
+        protectFilter.SetResourceReference(StyleProperty,"PreviewClipCombo");AutomationProperties.SetName(protectFilter,"Filter apps");protectFilter.ToolTip="Active apps: traffic in the last 24 hours";
+        protectFilter.SelectionChanged+=(_,_)=>ShowProtect();
+        Captioned("Show",protectFilter);
+        NetworkToggle(protectRulesButton,"Rules","Show the Windows Firewall rules report","\ue9d9");protectRulesButton.Margin=new Thickness(0,0,0,6);protectRulesButton.VerticalAlignment=VerticalAlignment.Bottom;
         protectRulesButton.Click+=(_,_)=>{protectReport.Visibility=protectReport.Visibility==Visibility.Visible?Visibility.Collapsed:Visibility.Visible;protectRulesButton.Tag=protectReport.Visibility==Visibility.Visible?"on":null;};
         DockPanel.SetDock(protectRulesButton,Dock.Right);bar.Children.Add(protectRulesButton);
         protectStaleButton.Visibility=Visibility.Collapsed;protectStaleButton.Margin=new Thickness(0,0,6,6);protectStaleButton.MinHeight=32;protectStaleButton.Padding=new Thickness(10,0,10,0);
-        protectStaleButton.SetResourceReference(StyleProperty,"AuxiliaryAction");protectStaleButton.Click+=(_,_)=>RemoveStale();
+        protectStaleButton.VerticalAlignment=VerticalAlignment.Bottom;protectStaleButton.SetResourceReference(StyleProperty,"AuxiliaryAction");protectStaleButton.Click+=(_,_)=>RemoveStale();
         DockPanel.SetDock(protectStaleButton,Dock.Right);bar.Children.Add(protectStaleButton);
-        protectFilter.ItemsSource=new[]{"All apps","Active apps","Blocked apps"};protectFilter.SelectedIndex=1;protectFilter.MinHeight=32;protectFilter.Margin=new Thickness(0,0,6,6);
-        protectFilter.SetResourceReference(StyleProperty,"PreviewClipCombo");AutomationProperties.SetName(protectFilter,"Filter apps");protectFilter.ToolTip="Active apps: traffic in the last 24 hours";
-        protectFilter.SelectionChanged+=(_,_)=>ShowProtect();DockPanel.SetDock(protectFilter,Dock.Right);bar.Children.Add(protectFilter);
-        protectSearch.SetResourceReference(StyleProperty,"PerformanceFilter");protectSearch.Tag="Search apps";protectSearch.Margin=new Thickness(0,0,6,6);protectSearch.HorizontalAlignment=HorizontalAlignment.Right;
-        AutomationProperties.SetName(protectSearch,"Search Protect apps");protectSearch.TextChanged+=(_,_)=>ShowProtect();bar.Children.Add(protectSearch);
+        bar.Children.Add(new Border());
         var cards=new StackPanel();Grid.SetRow(cards,2);protectPage.Children.Add(cards);
+        protectDigest.SetResourceReference(Border.BackgroundProperty,"CardBackground");protectDigest.SetResourceReference(Border.BorderBrushProperty,"CardBorder");
+        protectDigest.Child=logPage;AutomationProperties.SetName(protectDigest,"New apps");cards.Children.Add(protectDigest);
         BuildMigration(bar,cards);
         protectStatus.SetResourceReference(TextBlock.ForegroundProperty,"Muted");Grid.SetRow(protectStatus,1);protectPage.Children.Add(protectStatus);
         protectReport.SetResourceReference(Border.BackgroundProperty,"CardBackground");protectReport.SetResourceReference(Border.BorderBrushProperty,"CardBorder");
@@ -82,14 +100,15 @@ internal sealed partial class PerformancePanel
         protectList.SetResourceReference(Control.ForegroundProperty,"Palette.E8EEF6");AutomationProperties.SetName(protectList,"Protect apps");
         VirtualizingPanel.SetIsVirtualizing(protectList,true);VirtualizingPanel.SetVirtualizationMode(protectList,VirtualizationMode.Recycling);ScrollViewer.SetCanContentScroll(protectList,true);
         var view=new GridView{AllowsColumnReorder=false};
-        view.Columns.Add(new GridViewColumn{Header="App",CellTemplate=NetworkAppCell(),Width=200});
-        view.Columns.Add(new GridViewColumn{Header="In",CellTemplate=PillCell("In"),Width=116});
-        view.Columns.Add(new GridViewColumn{Header="Out",CellTemplate=PillCell("Out"),Width=116});
-        view.Columns.Add(new GridViewColumn{Header="Publisher · version",CellTemplate=TextCell("PublisherText"),Width=170});
-        view.Columns.Add(new GridViewColumn{Header="Hosts (24 h)",CellTemplate=TextCell("HostsText"),Width=170});
+        // NET-37: GlassWire's columns, in its order.
+        view.Columns.Add(new GridViewColumn{Header="Apps",CellTemplate=NetworkAppCell(),Width=220});
+        view.Columns.Add(new GridViewColumn{Header="In Connections",CellTemplate=PillCell("In"),Width=130});
+        view.Columns.Add(new GridViewColumn{Header="Out Connections",CellTemplate=PillCell("Out"),Width=130});
+        view.Columns.Add(new GridViewColumn{Header="Version",CellTemplate=VersionCell(),Width=110});
+        view.Columns.Add(new GridViewColumn{Header="Hosts",CellTemplate=TextCell("HostsText"),Width=170});
         view.Columns.Add(new GridViewColumn{Header="↓",DisplayMemberBinding=new Binding("DownRateText"),Width=70});
         view.Columns.Add(new GridViewColumn{Header="↑",DisplayMemberBinding=new Binding("UpRateText"),Width=70});
-        view.Columns.Add(new GridViewColumn{Header="Traffic (24 h)",CellTemplate=TrafficCell(),Width=150});
+        view.Columns.Add(new GridViewColumn{Header="Traffic",CellTemplate=TrafficCell(),Width=150});
         protectList.View=view;Grid.SetRow(protectList,3);protectPage.Children.Add(protectList);
     }
 
@@ -98,6 +117,29 @@ internal sealed partial class PerformancePanel
         var text=new FrameworkElementFactory(typeof(TextBlock));text.SetBinding(TextBlock.TextProperty,new Binding(property));text.SetBinding(FrameworkElement.ToolTipProperty,new Binding(property));
         text.SetValue(TextBlock.TextTrimmingProperty,TextTrimming.CharacterEllipsis);text.SetValue(FrameworkElement.VerticalAlignmentProperty,VerticalAlignment.Center);
         return new DataTemplate{VisualTree=text};
+    }
+
+    // The version, with the publisher as its tooltip.
+    static DataTemplate VersionCell()
+    {
+        var text=new FrameworkElementFactory(typeof(TextBlock));text.SetBinding(TextBlock.TextProperty,new Binding("VersionText"));text.SetBinding(FrameworkElement.ToolTipProperty,new Binding("PublisherText"));
+        text.SetValue(TextBlock.TextTrimmingProperty,TextTrimming.CharacterEllipsis);text.SetValue(FrameworkElement.VerticalAlignmentProperty,VerticalAlignment.Center);
+        return new DataTemplate{VisualTree=text};
+    }
+
+    // NET-37: the Firewall switch, a sliding track with ON or OFF beside it.
+    void ShowProtectSwitch()
+    {
+        var track=new Border{Width=36,Height=18,CornerRadius=new CornerRadius(9),BorderThickness=new Thickness(1),VerticalAlignment=VerticalAlignment.Center};
+        var knob=new System.Windows.Shapes.Ellipse{Width=12,Height=12,Margin=new Thickness(2,0,2,0),VerticalAlignment=VerticalAlignment.Center,HorizontalAlignment=protectOn?HorizontalAlignment.Right:HorizontalAlignment.Left};
+        if(protectOn){track.SetResourceReference(Border.BackgroundProperty,"NetworkAllowed");track.SetResourceReference(Border.BorderBrushProperty,"NetworkAllowed");knob.Fill=Brushes.White;}
+        else{track.Background=Brushes.Transparent;track.SetResourceReference(Border.BorderBrushProperty,"Muted");knob.SetResourceReference(System.Windows.Shapes.Shape.FillProperty,"Muted");}
+        track.Child=knob;
+        var label=new TextBlock{Text=protectOn?"ON":"OFF",FontSize=12,FontWeight=FontWeights.SemiBold,Margin=new Thickness(8,0,0,0),VerticalAlignment=VerticalAlignment.Center};
+        label.SetResourceReference(TextBlock.ForegroundProperty,"Palette.E8EEF6");
+        var row=new StackPanel{Orientation=Orientation.Horizontal};row.Children.Add(track);row.Children.Add(label);
+        protectSwitch.Content=row;protectSwitch.Tag=protectOn?"on":null;
+        string name=protectOn?"Turn Pathweft Protect off":"Turn Pathweft Protect on";AutomationProperties.SetName(protectSwitch,name);protectSwitch.ToolTip=name+" (all of Pathweft's block rules, without forgetting them)";
     }
 
     static DataTemplate TrafficCell()
@@ -111,25 +153,30 @@ internal sealed partial class PerformancePanel
         return new DataTemplate{VisualTree=stack};
     }
 
-    // The In or Out pill: Allowed (green) or Blocked (red), a tinted rounded button; a click toggles.
+    // NET-37: GlassWire's In or Out pill in Pathweft's palette: a filled rectangle tinted Allowed
+    // (green) or Blocked (red), light text and a chevron; a click toggles.
     DataTemplate PillCell(string dir)
     {
         var template=new ControlTemplate(typeof(Button));
         var root=new FrameworkElementFactory(typeof(Grid));
-        var tint=new FrameworkElementFactory(typeof(Border));tint.SetValue(Border.CornerRadiusProperty,new CornerRadius(10));tint.SetValue(UIElement.OpacityProperty,.18);
+        var tint=new FrameworkElementFactory(typeof(Border));tint.SetValue(Border.CornerRadiusProperty,new CornerRadius(3));tint.SetValue(UIElement.OpacityProperty,.28);
         tint.SetValue(Border.BackgroundProperty,new TemplateBindingExtension(Control.BorderBrushProperty));root.AppendChild(tint);
-        var edge=new FrameworkElementFactory(typeof(Border));edge.SetValue(Border.CornerRadiusProperty,new CornerRadius(10));edge.SetValue(Border.BorderThicknessProperty,new Thickness(1));
-        edge.SetValue(Border.BorderBrushProperty,new TemplateBindingExtension(Control.BorderBrushProperty));edge.SetValue(Border.PaddingProperty,new Thickness(10,1,10,2));
-        var content=new FrameworkElementFactory(typeof(ContentPresenter));content.SetValue(FrameworkElement.HorizontalAlignmentProperty,HorizontalAlignment.Center);
-        edge.AppendChild(content);root.AppendChild(edge);template.VisualTree=root;
+        var edge=new FrameworkElementFactory(typeof(Border));edge.SetValue(Border.CornerRadiusProperty,new CornerRadius(3));edge.SetValue(Border.BorderThicknessProperty,new TemplateBindingExtension(Control.BorderThicknessProperty));
+        edge.SetValue(Border.BorderBrushProperty,new TemplateBindingExtension(Control.BorderBrushProperty));edge.SetValue(Border.PaddingProperty,new Thickness(10,3,8,4));
+        var line=new FrameworkElementFactory(typeof(DockPanel));
+        var chevron=new FrameworkElementFactory(typeof(TextBlock));chevron.SetValue(TextBlock.TextProperty,"");chevron.SetValue(TextBlock.FontFamilyProperty,new FontFamily("Segoe Fluent Icons"));
+        chevron.SetValue(TextBlock.FontSizeProperty,9d);chevron.SetValue(FrameworkElement.MarginProperty,new Thickness(8,0,0,0));chevron.SetValue(FrameworkElement.VerticalAlignmentProperty,VerticalAlignment.Center);
+        chevron.SetValue(DockPanel.DockProperty,Dock.Right);line.AppendChild(chevron);
+        var content=new FrameworkElementFactory(typeof(ContentPresenter));content.SetValue(FrameworkElement.VerticalAlignmentProperty,VerticalAlignment.Center);line.AppendChild(content);
+        edge.AppendChild(line);root.AppendChild(edge);template.VisualTree=root;
         var disabled=new Trigger{Property=UIElement.IsEnabledProperty,Value=false};disabled.Setters.Add(new Setter(UIElement.OpacityProperty,.45));template.Triggers.Add(disabled);
         var focus=new Trigger{Property=UIElement.IsKeyboardFocusedProperty,Value=true};focus.Setters.Add(new Setter(Control.BorderThicknessProperty,new Thickness(2)));template.Triggers.Add(focus);
         var style=new Style(typeof(Button));
-        style.Setters.Add(new Setter(Control.TemplateProperty,template));style.Setters.Add(new Setter(Control.FontSizeProperty,11d));style.Setters.Add(new Setter(Control.FontWeightProperty,FontWeights.SemiBold));
-        style.Setters.Add(new Setter(FrameworkElement.CursorProperty,System.Windows.Input.Cursors.Hand));style.Setters.Add(new Setter(FrameworkElement.MinWidthProperty,74d));
-        style.Setters.Add(new Setter(Control.BorderBrushProperty,new DynamicResourceExtension("NetworkAllowed")));style.Setters.Add(new Setter(Control.ForegroundProperty,new DynamicResourceExtension("NetworkAllowed")));
+        style.Setters.Add(new Setter(Control.TemplateProperty,template));style.Setters.Add(new Setter(Control.FontSizeProperty,12d));style.Setters.Add(new Setter(Control.BorderThicknessProperty,new Thickness(0)));
+        style.Setters.Add(new Setter(FrameworkElement.CursorProperty,System.Windows.Input.Cursors.Hand));style.Setters.Add(new Setter(FrameworkElement.MinWidthProperty,104d));
+        style.Setters.Add(new Setter(Control.BorderBrushProperty,new DynamicResourceExtension("NetworkAllowed")));style.Setters.Add(new Setter(Control.ForegroundProperty,new DynamicResourceExtension("Palette.E8EEF6")));
         var blocked=new Trigger{Property=FrameworkElement.TagProperty,Value="blocked"};
-        blocked.Setters.Add(new Setter(Control.BorderBrushProperty,new DynamicResourceExtension("RiskHigh")));blocked.Setters.Add(new Setter(Control.ForegroundProperty,new DynamicResourceExtension("RiskHigh")));
+        blocked.Setters.Add(new Setter(Control.BorderBrushProperty,new DynamicResourceExtension("RiskHigh")));
         style.Triggers.Add(blocked);
         var fixedState=new Trigger{Property=FrameworkElement.TagProperty,Value="fixed"};
         fixedState.Setters.Add(new Setter(Control.BorderBrushProperty,new DynamicResourceExtension("Muted")));fixedState.Setters.Add(new Setter(Control.ForegroundProperty,new DynamicResourceExtension("Muted")));
@@ -145,7 +192,8 @@ internal sealed partial class PerformancePanel
 
     void LoadProtect()
     {
-        if(disposed||selected!=Network||networkTab!=1)return;
+        // NET-35: the Protect widget shows without the Network view, so Protect loads in Network mode.
+        if(disposed||!networkOnly)return;
         protectCancel?.Cancel();var cancel=protectCancel=new CancellationTokenSource();
         protectLoad=LoadProtectAsync(cancel.Token);
     }
@@ -157,7 +205,7 @@ internal sealed partial class PerformancePanel
             var end=DateTimeOffset.UtcNow;long t=end.ToUnixTimeSeconds(),f=t-86_400;
             var apps=await networkClient.RequestAsync("apps",null,token);
             if(token.IsCancellationRequested)return;
-            if(apps==null){protectRows=[];ShowProtect();protectStatus.Text=(networkClient.LastError??"The network monitor service is not running.")+" Protect needs the Pathweft network monitor service installed with Pathweft.";return;}
+            if(apps==null){protectRows=[];protectLoaded=false;ShowProtect();RefreshProtectCard();protectStatus.Text=(networkClient.LastError??"The network monitor service is not running.")+" Protect needs the Pathweft network monitor service installed with Pathweft.";return;}
             var rules=await networkClient.RequestAsync("protect_list",null,token);
             var usage=await networkClient.RequestAsync("usage",new{start=f,end=t},token);
             JsonElement? hosts=null;
@@ -200,6 +248,7 @@ internal sealed partial class PerformancePanel
                     Refusal=why,On=protectOn,
                     InRules=mine.Where(x=>x.Dir=="in").Select(x=>(x.App,x.Present)).ToArray(),OutRules=mine.Where(x=>x.Dir=="out").Select(x=>(x.App,x.Present)).ToArray(),
                     InForeign=path==null?[]:firewall.ForeignBlocks(path,"in"),OutForeign=path==null?[]:firewall.ForeignBlocks(path,"out"),CurrentProfiles=firewall.CurrentProfiles,
+                    InDefault=path!=null&&firewall.DefaultBlocks(path,"in"),OutDefault=path!=null&&firewall.DefaultBlocks(path,"out"),
                     InExtra=kept.Where(x=>x.Dir=="in").Select(x=>x.Rule).ToArray(),OutExtra=kept.Where(x=>x.Dir=="out").Select(x=>x.Rule).ToArray()
                 };
             }).ToArray();
@@ -219,10 +268,10 @@ internal sealed partial class PerformancePanel
                 +(protectStale.Length>0?$" · {protectStale.Length} stale Pathweft rule{(protectStale.Length==1?"":"s")}":"")
                 +(firewall.Error!=null?" · "+firewall.Error:"")
                 +" · The state includes every enabled Windows Firewall block rule; Rules shows the report";
-            protectSwitch.Content=protectOn?"Protect: on":"Protect: off";protectSwitch.Tag=protectOn?"on":null;
-            string name=protectOn?"Turn Pathweft Protect off":"Turn Pathweft Protect on";AutomationProperties.SetName(protectSwitch,name);protectSwitch.ToolTip=name+" (all of Pathweft's block rules, without forgetting them)";
+            ShowProtectSwitch();
+            protectLoaded=true;RefreshProtectCard();
         }
-        catch(InvalidOperationException error)when(!token.IsCancellationRequested){protectStatus.Text=error.Message;}
+        catch(InvalidOperationException error)when(!token.IsCancellationRequested){protectStatus.Text=error.Message;RefreshProtectCard();}
         catch(OperationCanceledException){}
     }
 
@@ -237,12 +286,19 @@ internal sealed partial class PerformancePanel
             2=>rows.Where(r=>r.InBlocked||r.OutBlocked),
             _=>rows
         };
-        protectList.ItemsSource=rows.OrderByDescending(r=>r.InBlocked||r.OutBlocked).ThenByDescending(r=>r.Down+r.Up).ThenBy(r=>r.Name,StringComparer.CurrentCultureIgnoreCase).ToArray();
+        // NET-37: GlassWire's order, the apps with the most hosts first.
+        protectList.ItemsSource=rows.OrderByDescending(r=>r.Hosts).ThenByDescending(r=>r.Down+r.Up).ThenBy(r=>r.Name,StringComparer.CurrentCultureIgnoreCase).ToArray();
     }
 
     void ToggleProtect(ProtectRow row,string dir)
     {
         if(protectBusy||row.Refusal!=null)return;
+        // Blocked only by Windows Firewall's default: Pathweft adds block rules, never allow rules.
+        if(dir=="in"?row.InDefaultOnly:row.OutDefaultOnly)
+        {
+            protectStatus.Text=$"{row.Name}: {(dir=="in"?"incoming":"outgoing")} traffic is blocked by Windows Firewall's default on this network. Pathweft only adds block rules; allow it in Windows Defender Firewall.";
+            return;
+        }
         protectChange=ToggleProtectAsync(row,dir);
     }
 
@@ -344,29 +400,35 @@ public sealed class ProtectRow
     public ProtectExtra[] InExtra{get;init;}=[];
     public ProtectExtra[] OutExtra{get;init;}=[];
     public int CurrentProfiles{get;init;}=FirewallRule.All;
+    // NET-37: Windows Firewall's default for the direction blocks this program on the current network (no enabled allow rule).
+    public bool InDefault{get;init;}
+    public bool OutDefault{get;init;}
     public double TrafficWidth{get;set;}
     public bool Changeable=>Refusal==null;
     public bool InBlocked=>InRules.Length>0||InForeign.Length>0||InExtra.Any(x=>x.Block);
     public bool OutBlocked=>OutRules.Length>0||OutForeign.Length>0||OutExtra.Any(x=>x.Block);
-    public string InText=>Text(InRules,InForeign,InExtra);
-    public string OutText=>Text(OutRules,OutForeign,OutExtra);
+    public bool InDefaultOnly=>!InBlocked&&InDefault;
+    public bool OutDefaultOnly=>!OutBlocked&&OutDefault;
+    public string InText=>Text(InRules,InForeign,InExtra,InDefault);
+    public string OutText=>Text(OutRules,OutForeign,OutExtra,OutDefault);
     // Pathweft's own rule blocks on every network; another rule, or one kept from GlassWire, may block on some networks only.
-    static string Text((long App,bool Present)[] own,FirewallRule[] foreign,ProtectExtra[] extra)
+    static string Text((long App,bool Present)[] own,FirewallRule[] foreign,ProtectExtra[] extra,bool byDefault)
     {
         if(own.Length>0)return "Blocked";
         var kept=extra.Where(x=>x.Block).ToArray();
-        if(foreign.Length==0&&kept.Length==0)return "Allowed";
+        if(foreign.Length==0&&kept.Length==0)return byDefault?"Blocked":"Allowed";
         int mask=foreign.Aggregate(kept.Aggregate(0,(m,x)=>m|(x.Profiles==0?FirewallRule.All:x.Profiles&FirewallRule.All)),(m,r)=>m|r.ProfileMask);
         return mask==FirewallRule.All?"Blocked":"Blocked: "+FirewallState.ProfileText(mask);
     }
-    public string InState=>Refusal!=null?"fixed":InBlocked?"blocked":"allowed";
-    public string OutState=>Refusal!=null?"fixed":OutBlocked?"blocked":"allowed";
+    public string InState=>Refusal!=null?"fixed":InBlocked||InDefault?"blocked":"allowed";
+    public string OutState=>Refusal!=null?"fixed":OutBlocked||OutDefault?"blocked":"allowed";
     public string InName=>$"{Name} incoming: {InText}";
     public string OutName=>$"{Name} outgoing: {OutText}";
-    public string InTip=>Full(InRules,InForeign,InExtra,"incoming");
-    public string OutTip=>Full(OutRules,OutForeign,OutExtra,"outgoing");
-    string Full((long App,bool Present)[] rules,FirewallRule[] foreign,ProtectExtra[] extra,string dir)=>
-        Refusal==null&&rules.Length==0&&foreign.Length==0&&extra.Any(x=>x.Block)?"Blocked."+Kept(extra,dir):Tip(rules,foreign,dir)+Kept(extra,dir);
+    public string InTip=>Full(InRules,InForeign,InExtra,"incoming",InDefaultOnly);
+    public string OutTip=>Full(OutRules,OutForeign,OutExtra,"outgoing",OutDefaultOnly);
+    string Full((long App,bool Present)[] rules,FirewallRule[] foreign,ProtectExtra[] extra,string dir,bool defaultOnly)=>
+        Refusal==null&&defaultOnly?$"Blocked by Windows Firewall's default for {dir} traffic on this network: no enabled rule allows this program. Pathweft only adds block rules."
+        :Refusal==null&&rules.Length==0&&foreign.Length==0&&extra.Any(x=>x.Block)?"Blocked."+Kept(extra,dir):Tip(rules,foreign,dir)+Kept(extra,dir);
     static string Kept(ProtectExtra[] extra,string dir)
     {
         string text="";
@@ -387,6 +449,7 @@ public sealed class ProtectRow
             +(rules.Any(r=>!r.Present)?". The rule is missing from Windows Firewall":"")+"."+by+" Click to remove Pathweft's block.";
     }
     public string PublisherText=>Version==null?Publisher:$"{Publisher} · {Version}";
+    public string VersionText=>Version??"";
     public string HostsText=>Hosts==0?"":Hosts==1?TopHost:$"{TopHost}  +{Hosts-1:N0} more";
     public string DownRateText=>DownRate>0?MainWindow.Fmt((long)DownRate)+"/s":"";
     public string UpRateText=>UpRate>0?MainWindow.Fmt((long)UpRate)+"/s":"";

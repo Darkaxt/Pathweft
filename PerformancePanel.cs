@@ -63,7 +63,8 @@ internal sealed partial class PerformancePanel : StackPanel,IAsyncDisposable
             body.Children.Add(header);body.Children.Add(subtitles[i]);body.Children.Add(graphs[i]);
             var button=buttons[i]=new Button{Content=body,Padding=new Thickness(12,9,14,9),Margin=new Thickness(0,0,i==Folder?0:10,0),Focusable=true,HorizontalContentAlignment=HorizontalAlignment.Stretch,VerticalContentAlignment=VerticalAlignment.Stretch};
             button.SetResourceReference(StyleProperty,"PerformanceCard");AutomationProperties.SetName(button,title.Text+(i==Network?" traffic graph":" performance details"));
-            button.Click+=(_,_)=>Select(index);(i==Network?networkCards:cards).Children.Add(button);
+            // NET-35: the Network card is the Traffic Monitor widget, the first of the Network view's tab selectors.
+            button.Click+=(_,_)=>{if(index==Network)OpenNetworkTab(0);else Select(index);};(i==Network?networkCards:cards).Children.Add(button);
         }
         Children.Add(cards);Children.Add(networkCards);
         BuildAnalysis();BuildNetwork();
@@ -123,7 +124,8 @@ internal sealed partial class PerformancePanel : StackPanel,IAsyncDisposable
         details.Padding=new Thickness(16,index==Network?12:48,16,14);
         SetDetailKind();
         for(int i=0;i<6;i++)buttons[i].Tag=i==index?"on":null;
-        if(index==Network)ShowNetwork();else{networkCancel?.Cancel();protectCancel?.Cancel();if(details.Child!=analysisScroll)details.Child=analysisScroll;}
+        if(index==Network)ShowNetwork();else{networkCancel?.Cancel();if(!networkOnly)protectCancel?.Cancel();if(details.Child!=analysisScroll)details.Child=analysisScroll;}
+        MarkNetworkWidgets();
         ConfigureTable();Refresh();_ = UpdateScope();
         AnalysisChanged?.Invoke();
         if(index>=0&&index!=Network&&Historical)_ = LoadHistory();
@@ -280,7 +282,7 @@ internal sealed partial class PerformancePanel : StackPanel,IAsyncDisposable
     static async Task Retire(PerformanceIoClient client,Task previous){await previous.ConfigureAwait(false);await client.DisposeAsync().ConfigureAwait(false);}
     public async ValueTask DisposeAsync()
     {
-        disposed=true;filterDelay.Stop();networkTimer.Stop();networkDigestTimer.Stop();networkCancel?.Cancel();historyCancel?.Cancel();hoverCancel?.Cancel();metadataStopped.Cancel();appChartCancel?.Cancel();
+        disposed=true;filterDelay.Stop();networkTimer.Stop();networkDigestTimer.Stop();scannerTimer.Stop();scannerCancel?.Cancel();networkCancel?.Cancel();historyCancel?.Cancel();hoverCancel?.Cancel();metadataStopped.Cancel();appChartCancel?.Cancel();
         // Closed can synchronously drain us on the UI thread. Wait only for
         // native/background reads, never their UI presentation continuation.
         try{await Task.WhenAll(historyWork,hoverWork,metadataRead,appChartRead,healthWork,handleWork).ConfigureAwait(false);}

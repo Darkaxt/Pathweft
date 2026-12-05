@@ -26,7 +26,7 @@ public partial class MainWindow
     {
         if(AnalyzeSpaceCommand!=null)
         {
-            AnalyzeSpaceCommand.IsEnabled=Mode==SpecialMode.None&&active?.CanAnalyzeSpace==true;
+            AnalyzeSpaceCommand.IsEnabled=!AnalysisVisible&&active?.CanAnalyzeSpace==true;
             AnalyzeSpaceCommand.Tag=active?.SpaceAnalyzing==true?"on":null;
             AnalyzeSpaceCommand.ToolTip=active?.SpaceAnalyzing==true?"Restore the previous view":"Analyze space in this folder";
             System.Windows.Automation.AutomationProperties.SetItemStatus(AnalyzeSpaceCommand,active?.SpaceAnalyzing==true?"On":"Off");
@@ -44,7 +44,7 @@ public partial class MainWindow
         string folder=active?.CanIndexContents==true?active.Dir:null;
         string scope=folder==null?null:Search.ContentIndexing.Covering(folder);
         bool exact=scope!=null&&scope.Equals(Search.ContentIndexing.Normalize(folder),StringComparison.OrdinalIgnoreCase);
-        IndexContentsCommand.IsEnabled=Mode==SpecialMode.None&&folder!=null&&(scope==null||exact);
+        IndexContentsCommand.IsEnabled=!AnalysisVisible&&folder!=null&&(scope==null||exact);
         IndexContentsCommand.Tag=scope!=null?"on":null;
         IndexContentsCommand.ToolTip=folder==null?"Index contents (open a folder on a drive)"
             :scope==null?"Index contents of this folder and its subfolders"

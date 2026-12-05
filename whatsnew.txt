@@ -1,6 +1,14 @@
 # Every release's notes, newest first, shown by What's new (WhatsNewWindow.cs).
 # "## version | date | title", then the notes: "- " a point, a line in ** ** a heading, anything else a paragraph.
 
+## 1.1.153 | 2026-12-05 | GlassWire's Network view in Pathweft's look
+- **Widgets as tabs**: the Network button shows three widgets, Traffic Monitor, Protect and Network Scanner; each opens the Network view on its tab and switches tabs while it is open. Log is gone; new apps are a card in Protect.
+- **Traffic Monitor**: opens on 24 Hours, refreshes every minute (every 5 seconds in 5 Minutes) and Pause holds it; download and upload are drawn over each other, with the gauge and the WAN, LAN and Tailscale bars under the graph and the navigator below.
+- **Protect**: GlassWire's bar (Firewall switch, Firewall Mode, Search, Show) and columns (In Connections, Out Connections, Version, Hosts); apps Windows Firewall blocks by default now show Blocked.
+- **Network Scanner**: Scan lists the devices on your network with name, IP, MAC, Last Seen and First Seen; Auto-scan is off until you turn it on.
+- **Fixed**: the Network view could open empty after a cancelled request, and the Traffic Monitor widget's graph started empty each time.
+- **Toolbar**: while only the cards or widgets show, every toolbar button works; buttons are disabled only while a Performance, Network or Maintenance view is open.
+
 ## 1.1.152 | 2026-12-05 | Network button like Performance
 - **Network button like Performance**: it swaps the bottom cards to the three network widgets and keeps the files in the main pane; a widget opens the Network view, and Back to files returns to the files with the widgets kept.
 - **One behaviour for Performance, Network and Maintenance**: the three buttons now work the same way, and while one of them is on, every other toolbar button is disabled.

@@ -36,7 +36,7 @@ public partial class MainWindow
         }
         Settings.TextScale=1;Settings.NativeMode="dark";ApplyAppearance();Width=1400;
         performance.Select(-1);UpdateLayout();
-        check(ReferenceEquals(active,pane)&&pane.Dir==dir&&pane.Selected.Select(x=>x.Path).SequenceEqual(selected)&&PaneArea.IsVisible&&!TerminalCommand.IsEnabled&&PerformanceCommand.IsEnabled,"Returning restores the same pane, path and selection through background listing refreshes; TOOLBAR-02 the commands stay disabled while Performance is on");
+        check(ReferenceEquals(active,pane)&&pane.Dir==dir&&pane.Selected.Select(x=>x.Path).SequenceEqual(selected)&&PaneArea.IsVisible&&TerminalCommand.IsEnabled&&PerformanceCommand.IsEnabled,"Returning restores the same pane, path and selection through background listing refreshes; TOOLBAR-03 the commands work again with the cards and files shown");
         var monitor=PerformanceMonitor.Current;
         async Task Next(){var ready=new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);void Updated()=>ready.TrySetResult();monitor.Changed+=Updated;try{await ready.Task;}finally{monitor.Changed-=Updated;}}
         Settings.PerformanceRetention=7;

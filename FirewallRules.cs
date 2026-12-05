@@ -142,6 +142,15 @@ internal sealed class FirewallState
         return key.Length==0?[]:Rules.Where(r=>r.Enabled&&r.Block&&!r.Pathweft&&r.Dir==dir&&r.Key==key).ToArray();
     }
 
+    /// <summary>NET-37: whether Windows Firewall's default action blocks the program on the current network:
+    /// the default blocks that direction there and no enabled allow rule names the program (or every program).</summary>
+    public bool DefaultBlocks(string program,string dir)
+    {
+        string key=ProgramKey(program);
+        int mask=(dir=="in"?DefaultBlockIn:DefaultBlockOut)&CurrentProfiles;
+        return key.Length>0&&mask!=0&&!Rules.Any(r=>r.Enabled&&!r.Block&&r.Dir==dir&&(r.Key==key||r.Key.Length==0&&r.AnyScope)&&(r.ProfileMask&mask)!=0);
+    }
+
     public static string GroupOf(FirewallRule rule)
     {
         if(rule.Pathweft)return "Pathweft";

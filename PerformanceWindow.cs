@@ -16,11 +16,12 @@ public partial class MainWindow
     readonly Dictionary<PaneView,bool> performanceModes=new();
     // NET-26: the Network view is its own mode, not a Performance card.
     readonly Dictionary<PaneView,bool> networkModes=new();
-    // TOOLBAR-02: Performance, Network and Maintenance are one template of special mode, each with its
+    // TOOLBAR-03: Performance, Network and Maintenance are one template of special mode, each with its
     // own cards and view. The mode's button swaps the bottom statistics for its cards and the files
     // stay; a card opens its view in the main pane and Back returns to the files with the cards kept;
-    // the button again leads back to the folder statistics. While a mode is on, every other toolbar
-    // command is disabled (ShowAnalysis), so a mode is always left through its own button.
+    // the button again leads back to the folder statistics. While only the cards show, the
+    // toolbar works as in plain browsing (another mode's button switches modes); while a mode's view
+    // replaces the files, every other toolbar command is disabled (ShowAnalysis).
     internal enum SpecialMode{None,Performance,Network,Maintenance}
     static readonly SpecialMode[] SpecialModes={SpecialMode.Performance,SpecialMode.Network,SpecialMode.Maintenance};
     SpecialMode Mode=>maintenanceVisible?SpecialMode.Maintenance:active==null?SpecialMode.None
@@ -61,7 +62,7 @@ public partial class MainWindow
         tray?.ShowBalloonTip(10000,"Pathweft network monitor",text,System.Windows.Forms.ToolTipIcon.Info);
     }
     async void Performance_Click(object sender,RoutedEventArgs e)=>await ModeClick(SpecialMode.Performance);
-    // NET-14, NET-30: the Network button is a special mode like Performance (TOOLBAR-02).
+    // NET-14, NET-30: the Network button is a special mode like Performance (TOOLBAR-03).
     async void Network_Click(object sender,RoutedEventArgs e)=>await ModeClick(SpecialMode.Network);
     async void Maintenance_Click(object sender,RoutedEventArgs e)=>await ModeClick(SpecialMode.Maintenance);
     async Task ModeClick(SpecialMode mode)
@@ -71,9 +72,9 @@ public partial class MainWindow
     Task TogglePerformance()=>ToggleMode(SpecialMode.Performance);
     Task ToggleNetwork()=>ToggleMode(SpecialMode.Network);
     Task ToggleMaintenance()=>ToggleMode(SpecialMode.Maintenance);
-    // TOOLBAR-02: the one toggle of every special mode. Its button turns it on from the folder
-    // statistics and off again; a mode that is on is left first (only reachable from code, since
-    // the toolbar disables the other modes' buttons).
+    // TOOLBAR-03: the one toggle of every special mode. Its button turns it on from the folder
+    // statistics and off again; a mode that is on is left first (another mode's button stays enabled
+    // while only the cards show; the toolbar disables it once a mode's view is open).
     async Task ToggleMode(SpecialMode mode)
     {
         if(changingPaneMode)return;changingPaneMode=true;
@@ -110,10 +111,10 @@ public partial class MainWindow
         PaneArea.Visibility=AnalysisVisible?Visibility.Collapsed:Visibility.Visible;
         HiddenToggle.Visibility=Visibility.Visible;
         HiddenToggle.Tag=Settings.ShowHidden?"on":null;
-        // TOOLBAR-02, one rule for the whole bar: while a special mode is on (its cards, with or
-        // without its view), every command except that mode's own button is disabled, including
-        // the other modes, Transfers, the shield, Analyze space and Index contents.
-        var owner=ModeCommand(Mode);
+        // TOOLBAR-03, one rule for the whole bar: while a special mode's view replaces the files, every
+        // command except that mode's own button is disabled, including the other modes, Transfers, the
+        // shield, Analyze space and Index contents; with only the mode's cards shown, nothing is disabled.
+        var owner=AnalysisVisible?ModeCommand(Mode):null;
         foreach(var button in CommandButtons.Children.OfType<Button>())
             if(button!=AdministratorCommand&&button!=AnalyzeSpaceCommand&&button!=IndexContentsCommand)button.IsEnabled=owner==null||button==owner;
         foreach(var mode in SpecialModes)

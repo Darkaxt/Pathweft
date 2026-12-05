@@ -62,9 +62,12 @@ internal sealed class NetworkClient(string pipeName) : IDisposable
                     LastError = null;
                     return root;
                 }
-                catch (Exception error) when (error is IOException or ObjectDisposedException or OperationCanceledException && !token.IsCancellationRequested)
+                catch (Exception error) when (error is IOException or ObjectDisposedException or OperationCanceledException)
                 {
                     Close();
+                    // NET-32: a request cancelled by its caller leaves its answer unread on the kept connection;
+                    // reusing it would hand every later request the previous request's answer.
+                    if (token.IsCancellationRequested) throw;
                     // A kept connection may have been closed by a service restart: retry once on a new one.
                     if (fresh || attempt > 0) { LastError = error is OperationCanceledException ? "The network service did not answer in time." : error.Message; throw new InvalidOperationException(LastError, error); }
                 }
