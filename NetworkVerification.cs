@@ -294,6 +294,7 @@ public partial class MainWindow
         check(curl!=null&&curl.TopFlag!=null&&curl.MoreText=="+2 more"&&curl.DownRateText is var rate&&(rate.EndsWith(" B/s")||rate.EndsWith(" KB/s")||rate.EndsWith(" MB/s")),"NET-50 the Hosts cell has the top host's flag and a +N more button; short rates: "+curl?.DownRateText);
         check(curl?.Series is {Length:>=48} series&&series.Sum(x=>x.In)==20_037_999&&series.Count(x=>x.In>0)==2,"NET-50 the Traffic column charts the app's half hours: "+(curl?.Series==null?"none":string.Join(",",curl.Series.Where(x=>x.In>0).Select(x=>x.In))));
         check(svchost!=null&&svchost.Fixed&&svchost.InState is "allowed" or "blocked","NET-50 an app Pathweft cannot block keeps its Allowed or Blocked colour with the shield");
+        check(performance.ProtectColumnsWidthForVerification<=1080,"NET-50 every Protect column fits the view as GlassWire's: "+performance.ProtectColumnsWidthForVerification);
         check(performance.ProtectGroupsForVerification.SequenceEqual(new[]{"Active Apps"}),"NET-50 the list's group header: "+string.Join(", ",performance.ProtectGroupsForVerification));
         await performance.ProtectShowHostsForVerification(curl);await settle();
         var hostRows=performance.ProtectHostRowsForVerification;

@@ -79,7 +79,7 @@ internal static class NetworkGeo
     internal static string Name(string code)
     {
         if(string.IsNullOrEmpty(code))return "Unknown";
-        try{return new RegionInfo(code).DisplayName;}catch(ArgumentException){return code;}
+        try{return new RegionInfo(code).EnglishName;}catch(ArgumentException){return code;}
     }
 
     [DllImport("kernel32.dll",CharSet=CharSet.Unicode)] static extern int GetUserDefaultGeoName(StringBuilder name,int count);

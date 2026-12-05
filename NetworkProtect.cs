@@ -51,6 +51,7 @@ internal sealed partial class PerformancePanel
     internal string[] ProtectRulesMenuForVerification=>ProtectRulesMenu().Items.OfType<MenuItem>().Select(i=>i.Header as string).ToArray();
     internal string[] ProtectGroupsForVerification=>(protectList.ItemsSource as ListCollectionView)?.Groups?.OfType<CollectionViewGroup>().Select(g=>g.Name as string).ToArray()??[];
     internal Popup ProtectHostsPopupForVerification=>protectHostsPopup;
+    internal double ProtectColumnsWidthForVerification=>((GridView)protectList.View).Columns.Sum(c=>c.Width);
     internal string[] ProtectHostRowsForVerification=>protectHostRows.Children.OfType<FrameworkElement>().Select(AutomationProperties.GetName).ToArray();
     internal Task ProtectShowHostsForVerification(ProtectRow row){ShowAppHosts(row,protectList);return protectHostsLoad;}
     internal bool ProtectOnForVerification=>protectOn;
@@ -131,17 +132,17 @@ internal sealed partial class PerformancePanel
         VirtualizingPanel.SetIsVirtualizing(protectList,true);VirtualizingPanel.SetVirtualizationMode(protectList,VirtualizationMode.Recycling);ScrollViewer.SetCanContentScroll(protectList,true);
         var view=new GridView{AllowsColumnReorder=false};
         // NET-37: GlassWire's columns, in its order.
-        view.Columns.Add(new GridViewColumn{Header="Apps",CellTemplate=NetworkAppCell(),Width=220});
-        view.Columns.Add(new GridViewColumn{Header="In Connections",CellTemplate=PillCell("In"),Width=130});
-        view.Columns.Add(new GridViewColumn{Header="Out Connections",CellTemplate=PillCell("Out"),Width=130});
-        view.Columns.Add(new GridViewColumn{Header="Version",CellTemplate=VersionCell(),Width=110});
+        view.Columns.Add(new GridViewColumn{Header="Apps",CellTemplate=NetworkAppCell(),Width=185});
+        view.Columns.Add(new GridViewColumn{Header="In Connections",CellTemplate=PillCell("In"),Width=116});
+        view.Columns.Add(new GridViewColumn{Header="Out Connections",CellTemplate=PillCell("Out"),Width=116});
+        view.Columns.Add(new GridViewColumn{Header="Version",CellTemplate=VersionCell(),Width=72});
         // NET-42: the owner's "first/last/total seen": First Seen, Last Seen and the Traffic column.
-        view.Columns.Add(new GridViewColumn{Header="First Seen",CellTemplate=FirstSeenCell(),Width=130});
-        view.Columns.Add(new GridViewColumn{Header="Last Seen",CellTemplate=TextCell("LastSeenText"),Width=120});
-        view.Columns.Add(new GridViewColumn{Header="Hosts",CellTemplate=HostsCell(),Width=210});
-        view.Columns.Add(new GridViewColumn{Header="↓",DisplayMemberBinding=new Binding("DownRateText"),Width=70});
-        view.Columns.Add(new GridViewColumn{Header="↑",DisplayMemberBinding=new Binding("UpRateText"),Width=70});
-        view.Columns.Add(new GridViewColumn{Header="Traffic",CellTemplate=TrafficCell(),Width=150});
+        view.Columns.Add(new GridViewColumn{Header="First Seen",CellTemplate=FirstSeenCell(),Width=96});
+        view.Columns.Add(new GridViewColumn{Header="Last Seen",CellTemplate=TextCell("LastSeenText"),Width=86});
+        view.Columns.Add(new GridViewColumn{Header="Hosts",CellTemplate=HostsCell(),Width=190});
+        view.Columns.Add(new GridViewColumn{Header="↓",DisplayMemberBinding=new Binding("DownRateText"),Width=62});
+        view.Columns.Add(new GridViewColumn{Header="↑",DisplayMemberBinding=new Binding("UpRateText"),Width=62});
+        view.Columns.Add(new GridViewColumn{Header="Traffic",CellTemplate=TrafficCell(),Width=116});
         protectList.View=view;
         // NET-50: GlassWire's "Active Apps" group header, collapsible.
         VirtualizingPanel.SetIsVirtualizingWhenGrouping(protectList,true);protectList.GroupStyle.Add(new GroupStyle{ContainerStyle=ProtectGroupStyle()});Grid.SetRow(protectList,3);protectPage.Children.Add(protectList);
@@ -216,7 +217,7 @@ internal sealed partial class PerformancePanel
     // (TransferWarn) stacked per half hour over the last 24 hours; the total is in the tooltip.
     static DataTemplate TrafficCell()
     {
-        var chart=new FrameworkElementFactory(typeof(ProtectSparkline));chart.SetValue(FrameworkElement.WidthProperty,130d);chart.SetValue(FrameworkElement.HeightProperty,22d);
+        var chart=new FrameworkElementFactory(typeof(ProtectSparkline));chart.SetValue(FrameworkElement.WidthProperty,100d);chart.SetValue(FrameworkElement.HeightProperty,22d);
         chart.SetValue(FrameworkElement.HorizontalAlignmentProperty,HorizontalAlignment.Left);
         chart.SetBinding(ProtectSparkline.RowProperty,new Binding());chart.SetBinding(FrameworkElement.ToolTipProperty,new Binding("TrafficTip"));chart.SetBinding(AutomationProperties.NameProperty,new Binding("TrafficTip"));
         return new DataTemplate{VisualTree=chart};
@@ -245,7 +246,7 @@ internal sealed partial class PerformancePanel
         var focus=new Trigger{Property=UIElement.IsKeyboardFocusedProperty,Value=true};focus.Setters.Add(new Setter(Control.BorderThicknessProperty,new Thickness(2)));template.Triggers.Add(focus);
         var style=new Style(typeof(Button));
         style.Setters.Add(new Setter(Control.TemplateProperty,template));style.Setters.Add(new Setter(Control.FontSizeProperty,12d));style.Setters.Add(new Setter(Control.BorderThicknessProperty,new Thickness(0)));
-        style.Setters.Add(new Setter(FrameworkElement.CursorProperty,System.Windows.Input.Cursors.Hand));style.Setters.Add(new Setter(FrameworkElement.MinWidthProperty,104d));
+        style.Setters.Add(new Setter(FrameworkElement.CursorProperty,System.Windows.Input.Cursors.Hand));style.Setters.Add(new Setter(FrameworkElement.MinWidthProperty,100d));
         style.Setters.Add(new Setter(Control.BorderBrushProperty,new DynamicResourceExtension("NetworkAllowed")));style.Setters.Add(new Setter(Control.ForegroundProperty,new DynamicResourceExtension("Palette.E8EEF6")));
         var blocked=new Trigger{Property=FrameworkElement.TagProperty,Value="blocked"};
         blocked.Setters.Add(new Setter(Control.BorderBrushProperty,new DynamicResourceExtension("RiskHigh")));
@@ -480,9 +481,15 @@ internal sealed partial class PerformancePanel
     {
         var dock=new FrameworkElementFactory(typeof(DockPanel));dock.SetValue(FrameworkElement.VerticalAlignmentProperty,VerticalAlignment.Center);
         var more=new FrameworkElementFactory(typeof(Button));more.SetValue(DockPanel.DockProperty,Dock.Right);
-        more.SetValue(Control.FontSizeProperty,11d);more.SetValue(Control.PaddingProperty,new Thickness(6,0,6,1));more.SetValue(FrameworkElement.MinHeightProperty,18d);more.SetValue(FrameworkElement.MarginProperty,new Thickness(6,0,0,0));
+        more.SetValue(Control.FontSizeProperty,11d);more.SetValue(Control.PaddingProperty,new Thickness(8,1,8,2));more.SetValue(FrameworkElement.MinHeightProperty,18d);more.SetValue(FrameworkElement.MarginProperty,new Thickness(6,0,0,0));
         more.SetBinding(ContentControl.ContentProperty,new Binding("MoreText"));more.SetBinding(AutomationProperties.NameProperty,new Binding("MoreText"));more.SetValue(FrameworkElement.ToolTipProperty,"Show the app's hosts");
-        var hideMore=new Style(typeof(Button),(Style)Application.Current.TryFindResource("AuxiliaryAction"));var noMore=new DataTrigger{Binding=new Binding("MoreText"),Value=""};noMore.Setters.Add(new Setter(VisibilityProperty,Visibility.Collapsed));hideMore.Triggers.Add(noMore);
+        var chip=new ControlTemplate(typeof(Button));var pill=new FrameworkElementFactory(typeof(Border),"pill");pill.SetValue(Border.CornerRadiusProperty,new CornerRadius(9));
+        pill.SetValue(Border.BackgroundProperty,new DynamicResourceExtension("CardBorder"));pill.SetValue(Border.PaddingProperty,new TemplateBindingExtension(Control.PaddingProperty));
+        var chipText=new FrameworkElementFactory(typeof(ContentPresenter));chipText.SetValue(FrameworkElement.VerticalAlignmentProperty,VerticalAlignment.Center);pill.AppendChild(chipText);chip.VisualTree=pill;
+        var hover=new Trigger{Property=UIElement.IsMouseOverProperty,Value=true};hover.Setters.Add(new Setter(Border.BackgroundProperty,new DynamicResourceExtension("Palette.2EFFFFFF"),"pill"));chip.Triggers.Add(hover);
+        var hideMore=new Style(typeof(Button));hideMore.Setters.Add(new Setter(Control.TemplateProperty,chip));hideMore.Setters.Add(new Setter(FrameworkElement.CursorProperty,System.Windows.Input.Cursors.Hand));
+        hideMore.Setters.Add(new Setter(Control.ForegroundProperty,new DynamicResourceExtension("Palette.E8EEF6")));
+        var noMore=new DataTrigger{Binding=new Binding("MoreText"),Value=""};noMore.Setters.Add(new Setter(VisibilityProperty,Visibility.Collapsed));hideMore.Triggers.Add(noMore);
         more.SetValue(StyleProperty,hideMore);
         more.AddHandler(ButtonBase.ClickEvent,new RoutedEventHandler((sender,_)=>{if(sender is FrameworkElement b&&b.DataContext is ProtectRow row)ShowAppHosts(row,b);}));
         dock.AppendChild(more);
@@ -615,8 +622,9 @@ public sealed class ProtectRow
     public DateTimeOffset? LastSeen{get;init;}
     public string Target{get;init;}
     public string Review{get;set;}
-    public string FirstSeenText=>FirstSeen?.ToLocalTime().ToString("g")??"";
-    public string LastSeenText=>LastSeen?.ToLocalTime().ToString("g")??"";
+    public string FirstSeenText=>Short(FirstSeen);
+    public string LastSeenText=>Short(LastSeen);
+    static string Short(DateTimeOffset? time)=>time?.ToLocalTime() is not {} t?"":t.Year==DateTime.Now.Year?t.ToString("d MMM HH:mm"):t.ToString("d MMM yyyy");
     public Visibility ReviewVisibility=>Review==null?Visibility.Collapsed:Visibility.Visible;
     public string FirstSeenTip=>Review==null?(FirstSeen==null?"":"First seen "+FirstSeenText):$"To review: {Review}. First seen {FirstSeenText}. Nothing was blocked.";
     public string Refusal{get;init;}
