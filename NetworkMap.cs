@@ -51,7 +51,8 @@ internal sealed class NetworkMap : FrameworkElement
     internal void ResetView(){Zoom=1;pan=default;InvalidateVisual();}
     void Clamp(){double x=ActualWidth*(Zoom-1)/2,y=ActualHeight*(Zoom-1)/2;pan=new(Math.Clamp(pan.X,-x,x),Math.Clamp(pan.Y,-y,y));}
 
-    Brush Res(string key,Brush fallback)=>TryFindResource(key) as Brush??fallback;
+    // A frozen copy of the theme brush: theme brushes can be animated or bound and cannot be frozen in place.
+    Brush Res(string key,Brush fallback){var b=(TryFindResource(key) as Brush??fallback).CloneCurrentValue();if(b.CanFreeze)b.Freeze();return b;}
 
     protected override void OnRender(DrawingContext drawing)
     {
