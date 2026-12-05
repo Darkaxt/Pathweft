@@ -39,7 +39,7 @@ internal sealed partial class PerformancePanel
     {
         NetworkToggle(protectMigrateButton,"GlassWire rules","Move GlassWire's firewall rules to Pathweft","");protectMigrateButton.Margin=new Thickness(0,0,6,6);
         protectMigrateButton.Visibility=Visibility.Collapsed;protectMigrateButton.Click+=(_,_)=>{if(protectMigration.Visibility==Visibility.Visible){protectMigration.Visibility=Visibility.Collapsed;protectMigrateButton.Tag=null;}else OpenMigration();};
-        DockPanel.SetDock(protectMigrateButton,Dock.Right);bar.Children.Insert(bar.Children.Count-1,protectMigrateButton);
+        // NET-50: GlassWire rules and Block folder are items of Protect's Rules menu; their buttons stay out of the bar.
         NetworkToggle(protectFolderButton,"Block folder","Block every program in a folder","");protectFolderButton.Margin=new Thickness(0,0,6,6);
         var menu=new ContextMenu();
         foreach(var (label,dir) in new[]{("Block outgoing traffic of a folder's programs…","out"),("Block incoming traffic of a folder's programs…","in"),("Block both directions…","both")})
@@ -47,7 +47,6 @@ internal sealed partial class PerformancePanel
             var item=new MenuItem{Header=label};item.Click+=(_,_)=>PickFolder(dir);menu.Items.Add(item);
         }
         protectFolderButton.ContextMenu=menu;protectFolderButton.Click+=(_,_)=>{menu.PlacementTarget=protectFolderButton;menu.IsOpen=true;};
-        DockPanel.SetDock(protectFolderButton,Dock.Right);bar.Children.Insert(bar.Children.Count-1,protectFolderButton);
         protectMigration.SetResourceReference(Border.BackgroundProperty,"CardBackground");protectMigration.SetResourceReference(Border.BorderBrushProperty,"CardBorder");
         protectMigrationDetails.SetResourceReference(Control.ForegroundProperty,"Palette.E8EEF6");
         ScrollViewer.SetHorizontalScrollBarVisibility(protectMigrationDetails,ScrollBarVisibility.Auto);ScrollViewer.SetVerticalScrollBarVisibility(protectMigrationDetails,ScrollBarVisibility.Auto);

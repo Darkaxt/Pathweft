@@ -139,8 +139,27 @@ internal sealed class NetworkMap : FrameworkElement
             drawing.DrawGeometry(fill,edge,shape.Shape);
         }
         drawing.Pop();
+        // NET-49: country names as on GlassWire's map: every country with traffic (under its marker), then the others
+        // by size where the name fits inside the country and clear of the names already drawn.
+        double dpi=VisualTreeHelper.GetDpi(this).PixelsPerDip;var muted=Res("Muted",Brushes.Gray);var face=new Typeface("Segoe UI");
+        var taken=new List<Rect>();int names=0;
+        foreach(var (code,shape) in shapes.OrderByDescending(e=>traffic.ContainsKey(e.Key)).ThenByDescending(e=>e.Value.Shape.Bounds.Width*e.Value.Shape.Bounds.Height))
+        {
+            var box=shape.Shape.Bounds;box.Transform(m);
+            bool busy=traffic.ContainsKey(code);
+            var name=new FormattedText(NetworkGeo.Name(code),CultureInfo.CurrentCulture,FlowDirection.LeftToRight,face,10.5,busy?text:muted,dpi);
+            if(!busy&&(name.Width+8>box.Width||name.Height+4>box.Height))continue;
+            var at=m.Transform(shape.Label);
+            var place=new Rect(at.X-name.Width/2,busy?at.Y+10:at.Y-name.Height/2,name.Width,name.Height);
+            if(place.Right<0||place.Left>ActualWidth||place.Bottom<0||place.Top>ActualHeight)continue;
+            var room=place;room.Inflate(3,1);
+            if(taken.Any(r=>r.IntersectsWith(room)))continue;
+            taken.Add(room);drawing.DrawText(name,place.TopLeft);names++;
+        }
+        NamesDrawnForVerification=names;
         drawing.Pop();
     }
+    internal int NamesDrawnForVerification{get;private set;}
 
     // The arcs, their arrows, the markers and the pulses, drawn again on each animation frame.
     void RenderOverlay(DrawingContext drawing)

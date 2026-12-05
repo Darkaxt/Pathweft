@@ -174,6 +174,8 @@ public partial class MainWindow
         double zoomed=map.Zoom;map.ZoomBy(2);bool zoomIn=map.Zoom==zoomed*2;map.ResetView();
         check(zoomIn&&map.Zoom==1,"NET-39 zoom in, and double-click's reset");
         CaptureNetwork("3c-traffic-map");
+        check(!performance.NetworkMapCaptionShownForVerification&&performance.NetworkMapUnderToolbarForVerification&&performance.NetworkLiveSwitchForVerification&&performance.NetworkZoomOrderForVerification.SequenceEqual(new[]{"Zoom in","Zoom out"})&&map.NamesDrawnForVerification>=2,
+            $"NET-49 the map as GlassWire's: no caption, under the toolbar, Live Connections with its switch, + then -, country names ({map.NamesDrawnForVerification})");
         check(map.AnimatingForVerification&&map.ArrowsDrawnForVerification>=2,$"NET-46 the shown map runs its arrows along the arcs: {map.ArrowsDrawnForVerification} arrows");
         int liveFrom=fake.Requests.Count;
         performance.NetworkMapLiveForVerification(true);await Task.Delay(50);await performance.NetworkLoadForVerification;await Settle();
@@ -284,6 +286,20 @@ public partial class MainWindow
         check(curl!=null&&curl.Down==20_037_999&&curl.PublisherText=="Microsoft Windows · 8.9.1"&&curl.HostsText=="speed.cloudflare.com  +2 more"&&curl.InText=="Blocked"&&curl.InTip.Contains("default")&&curl.OutText=="Allowed"&&curl.DownRateText.EndsWith("/s"),
             "NET-19 Protect rows: traffic, publisher and version, top host, pills, rates: "+(curl==null?"missing":curl.PublisherText+" | "+curl.HostsText+" | "+curl.DownRateText));
         check(svchost!=null&&!svchost.Changeable&&svchost.InTip.Contains("never blocked"),"NET-19 svchost.exe cannot be blocked and says why");
+        // NET-50: Protect as GlassWire's: the bar, the hosts button and list, the time chart, the group, the shield.
+        check(performance.ProtectSwitchInsideForVerification&&!performance.ProtectShowComboShownForVerification,"NET-50 the Firewall switch shows ON or OFF inside its track; Filter replaces the Show list");
+        var rulesMenu=performance.ProtectRulesMenuForVerification;
+        check(rulesMenu.Contains("Rules report")&&rulesMenu.Contains("Block a folder")&&rulesMenu.Contains("Open Windows Defender Firewall"),"NET-50 one Rules menu holds the report, folder blocks and Windows Defender Firewall: "+string.Join(", ",rulesMenu));
+        check(performance.ProtectStatusLineForVerification.Length==0&&performance.ProtectSwitchTipForVerification.Contains("Protect is on"),"NET-50 no status sentence after a plain load; the summary is the switch's tooltip: "+performance.ProtectStatusLineForVerification);
+        check(curl!=null&&curl.TopFlag!=null&&curl.MoreText=="+2 more"&&curl.DownRateText is var rate&&(rate.EndsWith(" B/s")||rate.EndsWith(" KB/s")||rate.EndsWith(" MB/s")),"NET-50 the Hosts cell has the top host's flag and a +N more button; short rates: "+curl?.DownRateText);
+        check(curl?.Series is {Length:>=48} series&&series.Sum(x=>x.In)==20_037_999&&series.Count(x=>x.In>0)==2,"NET-50 the Traffic column charts the app's half hours: "+(curl?.Series==null?"none":string.Join(",",curl.Series.Where(x=>x.In>0).Select(x=>x.In))));
+        check(svchost!=null&&svchost.Fixed&&svchost.InState is "allowed" or "blocked","NET-50 an app Pathweft cannot block keeps its Allowed or Blocked colour with the shield");
+        check(performance.ProtectGroupsForVerification.SequenceEqual(new[]{"Active Apps"}),"NET-50 the list's group header: "+string.Join(", ",performance.ProtectGroupsForVerification));
+        await performance.ProtectShowHostsForVerification(curl);await settle();
+        var hostRows=performance.ProtectHostRowsForVerification;
+        check(performance.ProtectHostsPopupForVerification.IsOpen&&hostRows.Length==1&&hostRows[0].StartsWith("speed.cloudflare.com:443: download"),"NET-50 +N more lists the app's hosts with port, app, download and upload: "+string.Join(" | ",hostRows));
+        CaptureNetwork("4e-protect-hosts",performance.ProtectHostsPopupForVerification.Child as FrameworkElement);
+        performance.ProtectHostsPopupForVerification.IsOpen=false;
         check(refused!=null&&performance.ProtectShownForVerification.All(r=>r.Down+r.Up>0||r.DownRate+r.UpRate>0||r.InBlocked||r.OutBlocked),"NET-19 Active filter by default");
         check(performance.ProtectShownForVerification.Zip(performance.ProtectShownForVerification.Skip(1)).All(p=>p.First.Hosts>=p.Second.Hosts)&&performance.ProtectShownForVerification.FirstOrDefault()?.Id==24,"NET-37 apps with the most hosts first");
         {
@@ -473,6 +489,8 @@ public partial class MainWindow
             &&none.Contains("First Seen")&&none.Contains("New apps")&&!apps.Contains(" card ")&&scanner.Contains("Description")&&scanner.Contains("mDNS")&&scanner.Contains("IEEE")&&scanner.Contains("System"),"NET-39..NET-44 Help: the map and its data credit, WAN & LAN and Export, Protect's dates and New apps, the scanner's names and types");
         check(view.Contains("close the apps panel")&&view.Contains("Filter button"),"NET-45 Help: the apps panel in Columns collapses and Filter opens it again");
         check(view.Contains("Arrows run along the arcs")&&view.Contains("pulses")&&view.Contains("Click a country"),"NET-46, NET-48 Help: the map's arrows and pulses, a country's host list");
+        check(none.Contains("Filter button")&&none.Contains("Rules menu")&&none.Contains("+N more")&&none.Contains("time chart")&&none.Contains("shield")&&none.Contains("Active Apps"),"NET-50 Help: Protect's Filter, Rules menu, hosts button, Traffic chart, shield and group");
+        check(view.Contains("country names")&&view.Contains("Live Connections switch"),"NET-49 Help: the map's country names and the Live Connections switch");
         check((HelpWindow.TextForVerification("Agents (MCP)")??"").Contains("network usage"),"NET-13 Help: the MCP reads network usage");
         string move=HelpWindow.TextForVerification("GlassWire rules")??"";
         check(move.Contains("Move to Pathweft")&&move.Contains("Check: identical")&&move.Contains("Undo the move")&&move.Contains("before uninstalling")&&move.Contains("Block folder")&&move.Contains("10 minutes"),"NET-23..NET-25 Help: moving GlassWire's rules, the check, Undo, uninstall and folder blocks");
@@ -728,7 +746,10 @@ internal sealed class FakeNetworkService(string name)
                 truncated=true,next_after=2,retention_from=Minute(now.AddHours(-2)),complete_coverage=true,gaps=Array.Empty<object>()},
             "ports"=>new{v=1,ok=true,app,coverage_from=Minute(now.AddHours(-2)),covered=true,ports=new object[]{
                 new{proto="tcp",port=443,@in=20_000_000,@out=5_000_000},new{proto="udp",port=53,@in=1200,@out=800},new{proto="tcp",port=51234,@in=900,@out=100}}},
-            "app_hosts"=>new{v=1,ok=true,coverage_from=Minute(now.AddHours(-2)),covered=true,apps=new object[]{new{app=24,hosts=3,top="speed.cloudflare.com",top_in=20_037_999,top_out=5_008_208}}},
+            "app_hosts"=>new{v=1,ok=true,coverage_from=Minute(now.AddHours(-2)),covered=true,apps=new object[]{new{app=24,hosts=3,top="speed.cloudflare.com",top_ip="1.1.1.1",top_in=20_037_999,top_out=5_008_208}}},
+            // NET-50: the Traffic column's chart: app 24 in two half hours of the last 24 hours.
+            "app_series"=>new{v=1,ok=true,step=1800,covered=true,coverage_from=Minute(now.AddHours(-2)),apps=new object[]{new{app=24,points=new object[]{
+                new long[]{request["start"].GetValue<long>()+1800*40,15_000_000,4_000_000},new long[]{request["start"].GetValue<long>()+1800*46,5_037_999,1_008_208}}}}},
             "protect_list"=>ListRules(),
             "protect_enable"=>Enable((bool)request["on"]),
             "protect_set"=>Set(app??0,(string)request["dir"],(bool)request["block"]),

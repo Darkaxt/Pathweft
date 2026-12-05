@@ -6,7 +6,9 @@
 - **World map**: arrows run along the arcs (download colour coming home, upload colour going out); with Live Connections a country whose traffic changed pulses.
 - **A country's hosts**: click a country for GlassWire's list: All, then each host with its flag, the app that used it, +N other apps, download and upload. The network service is updated for it.
 - **Switch**: the graph, columns and map switch is drawn crisp, with no ring after a click.
+- **Map layout as GlassWire's**: the map fills the view under the toolbar, with country names; the count line under the switch is gone; Live Connections has its switch and zoom is one + and - pill.
 - **Start menu**: moving between right-column items no longer flashes your picture.
+- **Protect as GlassWire's**: the bar with GlassWire's switch, a Filter button and one Rules menu; each app's top host with its flag and a +N more button listing its hosts; Traffic as a 24-hour time chart; short rates; Active Apps group; unblockable apps keep their colour with a shield. The network service is updated for it.
 
 ## 1.1.155 | 2026-12-05 | World map, per-app columns and device names
 - **World map**: the globe in the Traffic Monitor's pill shows the countries your internet hosts are in, with arcs from your country, host counts, Live Connections (last 2 minutes) and zoom; the gauge and the navigator stay under it.

@@ -2810,11 +2810,14 @@ with Pathweft (DB-IP, Natural Earth, famfamfam, IEEE), the per-app Columns view 
 CSV export, Protect's First Seen and Last Seen columns with New apps and a row menu instead of the
 new-apps card (NET-37 revised), and the Network Scanner's device names, makers, types and systems
 (NET-38 revised).
-Specification 1.114 (owner on 1.1.155, 2026-12-05): NET-45..NET-48 (stage S126, NETWORK-MONITOR.md
+Specification 1.114 (owner on 1.1.155, 2026-12-05): NET-45..NET-50 (stage S126, NETWORK-MONITOR.md
 section 3f): the apps panel in Columns is collapsible, with the Filter button to open it again
 (NET-41 revised); arrows along the map's arcs that pulse on a live refresh; the switch drawn crisp;
 a clicked country's hosts with their apps (the network service lists each host's apps, so it is
-built again under DELIVERY-07). SAB-29: the right column keeps the hot icon between items (issue #17).
+built again under DELIVERY-07); NET-49: the map laid out as GlassWire's (no caption, under the toolbar,
+country names, the Live Connections switch, one + and - pill); NET-50: Protect laid out as GlassWire's (switch, Filter, one Rules menu, the hosts
+button and list, a 24-hour Traffic chart, the Active Apps group, the shield on fixed apps). SAB-29: the right column keeps the hot
+icon between items (issue #17).
 
 ### Lifecycle, shell integration and final delivery
 

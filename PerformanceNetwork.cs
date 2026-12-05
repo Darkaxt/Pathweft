@@ -40,6 +40,7 @@ internal sealed partial class PerformancePanel
     // NET-39: the map in the graph's place, with Live Connections and the zoom buttons on it.
     readonly NetworkMap networkMap=new(){Margin=new(0,8,0,0),ClipToBounds=true};
     readonly Grid networkMapHost=new(){Visibility=Visibility.Collapsed};
+    Border networkZoomPill;
     // NET-48: a clicked country's hosts, as GlassWire lists them.
     readonly Popup networkCountryPopup=new(){StaysOpen=false,AllowsTransparency=true,Placement=PlacementMode.Relative,PopupAnimation=PopupAnimation.Fade};
     readonly StackPanel networkCountryRows=new();readonly TextBlock networkCountryTitle=new(){FontSize=12,FontWeight=FontWeights.SemiBold,VerticalAlignment=VerticalAlignment.Center,TextTrimming=TextTrimming.CharacterEllipsis};
@@ -143,6 +144,10 @@ internal sealed partial class PerformancePanel
     internal void NetworkReloadForVerification()=>LoadNetwork(appsToo:false,series:false);
     internal bool NetworkMapShownForVerification=>networkMapHost.Visibility==Visibility.Visible;
     internal string NetworkMapCaptionForVerification=>networkMapCaption.Text;
+    internal bool NetworkMapCaptionShownForVerification=>networkMapCaption.Parent!=null;
+    internal bool NetworkMapUnderToolbarForVerification=>Grid.GetRow(networkMapHost)==0&&Grid.GetRowSpan(networkMapHost)==2;
+    internal bool NetworkLiveSwitchForVerification=>networkLiveButton.Content is StackPanel row&&row.Children.OfType<Border>().Any(b=>b.Child is System.Windows.Shapes.Ellipse);
+    internal string[] NetworkZoomOrderForVerification=>((StackPanel)networkZoomPill.Child).Children.OfType<Button>().Select(b=>AutomationProperties.GetName(b)).ToArray();
     internal void NetworkModeForVerification(int mode)=>ShowNetworkMode(mode);
     internal void NetworkMapLiveForVerification(bool on)=>SetNetworkMapLive(on);
     internal void NetworkWanLanForVerification(int index)=>SetNetworkWanLan(index);
@@ -410,21 +415,19 @@ internal sealed partial class PerformancePanel
         networkPause.HorizontalAlignment=HorizontalAlignment.Right;networkPause.VerticalAlignment=VerticalAlignment.Top;networkPause.Margin=new Thickness(0,8,0,0);
         networkPause.Click+=(_,_)=>PauseNetwork(!networkPaused);
         chartHost.Children.Add(networkPause);
-        // NET-39: the map in the graph's place: Live Connections at its bottom-left, zoom at its bottom-right.
-        Grid.SetRow(networkMapHost,1);main.Children.Add(networkMapHost);
-        networkMapCaption.SetResourceReference(TextBlock.ForegroundProperty,"Muted");
-        networkMapHost.Children.Add(networkMap);networkMapHost.Children.Add(networkMapCaption);
+        // NET-39, NET-49: the map in the graph's place and under the toolbar, as GlassWire's: Filter, the switch and the range
+        // float on it, Live Connections at its bottom-left, zoom at its bottom-right, no caption (its text is the map's name).
+        Grid.SetRow(networkMapHost,0);Grid.SetRowSpan(networkMapHost,2);main.Children.Insert(0,networkMapHost);
+        networkMapHost.Children.Add(networkMap);
         BuildCountryPopup();networkMap.CountryClicked+=ShowCountryHosts;
-        NetworkToggle(networkLiveButton,"Live Connections","Show only the connections of the last 2 minutes");
+        NetworkToggle(networkLiveButton,"Live Connections","Show only the connections of the last 2 minutes");ShowLiveSwitch();
         networkLiveButton.HorizontalAlignment=HorizontalAlignment.Left;networkLiveButton.VerticalAlignment=VerticalAlignment.Bottom;networkLiveButton.Margin=new Thickness(0,0,0,4);
         networkLiveButton.Click+=(_,_)=>SetNetworkMapLive(!networkMapLive);networkMapHost.Children.Add(networkLiveButton);
-        var zoom=new StackPanel{Orientation=Orientation.Horizontal,HorizontalAlignment=HorizontalAlignment.Right,VerticalAlignment=VerticalAlignment.Bottom,Margin=new(0,0,0,4)};
-        foreach(var (glyph,name,factor) in new[]{("\uE738","Zoom out",0.8),("\uE710","Zoom in",1.25)})
-        {
-            var button=NetworkToggle(new Button(),glyph,name);button.FontFamily=new("Segoe Fluent Icons");button.Width=button.MinWidth=32;button.Padding=new Thickness(0);button.Margin=new Thickness(6,0,0,0);
-            button.Click+=(_,_)=>networkMap.ZoomBy(factor);zoom.Children.Add(button);
-        }
-        networkMapHost.Children.Add(zoom);
+        // NET-49: zoom as GlassWire's + and - in one pill.
+        var zoomIn=NetworkSegment(new Button(),"\uE710",null,"Zoom in");zoomIn.Click+=(_,_)=>networkMap.ZoomBy(1.25);
+        var zoomOut=NetworkSegment(new Button(),"\uE738",null,"Zoom out");zoomOut.Click+=(_,_)=>networkMap.ZoomBy(0.8);
+        var zoom=NetworkPill(zoomIn,zoomOut);zoom.HorizontalAlignment=HorizontalAlignment.Right;zoom.VerticalAlignment=VerticalAlignment.Bottom;zoom.Margin=new Thickness(0,0,0,10);
+        networkMapHost.Children.Add(zoom);networkZoomPill=zoom;
         var columnsScroll=new ScrollViewer{VerticalScrollBarVisibility=ScrollBarVisibility.Auto,Content=networkColumns,Visibility=Visibility.Collapsed};
         Grid.SetRow(columnsScroll,1);main.Children.Add(columnsScroll);
         networkColumns.Tag=columnsScroll;networkColumns.Visibility=Visibility.Visible;
@@ -507,9 +510,22 @@ internal sealed partial class PerformancePanel
         LoadNetwork();
     }
 
+    // NET-49: Live Connections as GlassWire's: its name, then a small sliding switch (the Firewall switch's look).
+    void ShowLiveSwitch()
+    {
+        bool on=networkMapLive;
+        var track=new Border{Width=28,Height=14,CornerRadius=new CornerRadius(7),BorderThickness=new Thickness(1),Margin=new Thickness(8,0,0,0),VerticalAlignment=VerticalAlignment.Center};
+        var knob=new System.Windows.Shapes.Ellipse{Width=8,Height=8,Margin=new Thickness(2,0,2,0),VerticalAlignment=VerticalAlignment.Center,HorizontalAlignment=on?HorizontalAlignment.Right:HorizontalAlignment.Left};
+        if(on){track.SetResourceReference(Border.BackgroundProperty,"Accent");track.SetResourceReference(Border.BorderBrushProperty,"Accent");knob.Fill=Brushes.White;}
+        else{track.Background=Brushes.Transparent;track.SetResourceReference(Border.BorderBrushProperty,"Muted");knob.SetResourceReference(System.Windows.Shapes.Shape.FillProperty,"Muted");}
+        track.Child=knob;
+        var row=new StackPanel{Orientation=Orientation.Horizontal};row.Children.Add(new TextBlock{Text="Live Connections",VerticalAlignment=VerticalAlignment.Center});row.Children.Add(track);
+        networkLiveButton.Content=row;networkLiveButton.Padding=new Thickness(12,4,10,4);
+    }
+
     void SetNetworkMapLive(bool on)
     {
-        networkMapLive=on;networkMap.Live=on;networkLiveButton.Tag=on?"on":null;AutomationProperties.SetItemStatus(networkLiveButton,on?"On":"Off");
+        networkMapLive=on;networkMap.Live=on;networkLiveButton.Tag=on?"on":null;AutomationProperties.SetItemStatus(networkLiveButton,on?"On":"Off");ShowLiveSwitch();
         LoadNetwork(appsToo:false,series:false);
     }
 

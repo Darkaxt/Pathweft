@@ -63,6 +63,7 @@ pub fn handle(conn: &Connection, line: &[u8], ctx: &Context) -> Value {
         "health" => health(conn, ctx),
         "ports" => ports(conn, &req, ctx),
         "app_hosts" => app_hosts(conn, &req, ctx),
+        "app_series" => app_series(conn, &req, ctx),
         "protect_list" => protect::list(conn, ctx.runner),
         "protect_set" | "protect_enable" | "protect_migrate_stage" | "protect_migrate_start" | "protect_migrate_status" | "protect_migrate_undo" | "protect_folder"
         | "protect_rule_remove" => protect_change(op, &req, ctx),
@@ -549,24 +550,53 @@ fn app_hosts(conn: &Connection, req: &Value, ctx: &Context) -> Result<Value, Str
              WHERE f.t >= {start} AND f.t < {end} GROUP BY f.app, f.host"
         ))
         .map_err(sql)?;
-    // app -> (hosts, top label, top in, top out)
-    let mut apps: std::collections::BTreeMap<i64, (i64, String, i64, i64)> = Default::default();
+    // app -> (hosts, top label, top in, top out, top address)
+    let mut apps: std::collections::BTreeMap<i64, (i64, String, i64, i64, String)> = Default::default();
     let rows = st
         .query_map([], |r| Ok((r.get::<_, i64>(0)?, r.get::<_, String>(1)?, r.get::<_, Option<String>>(2)?, r.get::<_, i64>(3)?, r.get::<_, i64>(4)?)))
         .map_err(sql)?;
     for row in rows {
         let (app, ip, name, rx, tx) = row.map_err(sql)?;
-        let e = apps.entry(app).or_insert((0, String::new(), -1, 0));
+        let e = apps.entry(app).or_insert((0, String::new(), -1, 0, String::new()));
         e.0 += 1;
         if rx + tx > e.2 + e.3 {
-            e.1 = name.unwrap_or(ip);
+            e.1 = name.unwrap_or_else(|| ip.clone());
             e.2 = rx;
             e.3 = tx;
+            e.4 = ip;
         }
     }
-    let list: Vec<Value> = apps.into_iter().map(|(app, (n, top, rx, tx))| json!({"app": app, "hosts": n, "top": top, "top_in": rx, "top_out": tx})).collect();
+    let list: Vec<Value> =
+        apps.into_iter().map(|(app, (n, top, rx, tx, ip))| json!({"app": app, "hosts": n, "top": top, "top_ip": ip, "top_in": rx, "top_out": tx})).collect();
     let (covered, from) = fine_covered(conn, start, ctx)?;
     Ok(json!({"apps": list, "coverage_from": from.map(timeutil::rfc3339), "covered": covered}))
+}
+
+/// `app_series(start, end, step)`: every app's download and upload per `step`
+/// seconds from the fine tier (Protect's traffic charts, NET-50); loopback is out.
+fn app_series(conn: &Connection, req: &Value, ctx: &Context) -> Result<Value, String> {
+    let (start, end) = range(req)?;
+    let step = req.get("step").and_then(Value::as_i64).ok_or("step: missing")?;
+    if !(60..=86_400).contains(&step) {
+        return Err("step: must be 60 to 86400 seconds".into());
+    }
+    if (end - start) / step > 500 {
+        return Err("step: at most 500 buckets".into());
+    }
+    let mut st = conn
+        .prepare(&format!(
+            "SELECT f.app, (f.t / {step}) * {step} AS b, SUM(f.rx), SUM(f.tx) FROM fine f WHERE f.t >= {start} AND f.t < {end} AND f.iface != 3 GROUP BY f.app, b ORDER BY f.app, b"
+        ))
+        .map_err(sql)?;
+    let mut apps: std::collections::BTreeMap<i64, Vec<Value>> = Default::default();
+    let rows = st.query_map([], |r| Ok((r.get::<_, i64>(0)?, r.get::<_, i64>(1)?, r.get::<_, i64>(2)?, r.get::<_, i64>(3)?))).map_err(sql)?;
+    for row in rows {
+        let (app, b, rx, tx) = row.map_err(sql)?;
+        apps.entry(app).or_default().push(json!([b, rx, tx]));
+    }
+    let list: Vec<Value> = apps.into_iter().map(|(app, points)| json!({"app": app, "points": points})).collect();
+    let (covered, from) = fine_covered(conn, start, ctx)?;
+    Ok(json!({"step": step, "apps": list, "coverage_from": from.map(timeutil::rfc3339), "covered": covered}))
 }
 
 /// `protect_set(app, dir, block)` and `protect_enable(on)`: only from the
@@ -761,10 +791,26 @@ mod tests {
         let curl = apps.iter().find(|x| x["app"] == a).unwrap();
         assert_eq!(curl["hosts"], 1);
         assert_eq!(curl["top"], "speed.cloudflare.com");
+        assert_eq!(curl["top_ip"], "198.51.100.20");
         assert_eq!(curl["top_in"], 1500);
         assert_eq!(curl["top_out"], 2);
         let other = apps.iter().find(|x| x["app"] != a).unwrap();
         assert_eq!(other["top"], "203.0.113.7");
+    }
+
+    #[test]
+    fn app_series_buckets_each_app() {
+        let (s, a, now) = setup("appseries");
+        let r = call(&s, now, json!({"v": 1, "op": "app_series", "start": now - 3600, "end": now, "step": 3600}));
+        assert_eq!(r["ok"], true, "{r}");
+        let apps = r["apps"].as_array().unwrap();
+        let curl = apps.iter().find(|x| x["app"] == a).unwrap();
+        // 1000 + 500 in, 1 + 1 out; the loopback row is out.
+        let total: i64 = curl["points"].as_array().unwrap().iter().map(|p| p[1].as_i64().unwrap()).sum();
+        assert_eq!(total, 1500);
+        assert_eq!(curl["points"].as_array().unwrap().iter().map(|p| p[2].as_i64().unwrap()).sum::<i64>(), 2);
+        assert_eq!(call(&s, now, json!({"v": 1, "op": "app_series", "start": now - 86_400, "end": now, "step": 60}))["ok"], false);
+        assert_eq!(call(&s, now, json!({"v": 1, "op": "app_series", "start": now - 60, "end": now, "step": 5}))["ok"], false);
     }
 
     #[test]
