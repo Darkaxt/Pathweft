@@ -83,7 +83,7 @@ public partial class MainWindow
                 MovePreviewHost(mode);await Select("layers.pcraft");await Select("oracle-text.psd");
                 await S1Verification.Snapshot(previewWindow??this,root,"photo-"+mode);
             }
-            previewWindow.Close();await Dispatcher.InvokeAsync(UpdateLayout,DispatcherPriority.ApplicationIdle);
+            MovePreviewHost(PreviewMode.Sidebar);await Dispatcher.InvokeAsync(UpdateLayout,DispatcherPriority.ApplicationIdle);
             check(previewMode==PreviewMode.Sidebar&&sidePreview.RendererId=="PhotoCraft","Floating close restores the same PhotoCraft preview to the sidebar");
             string archive=Path.Combine(root,"photos.zip");using(var zip=ZipFile.Open(archive,ZipArchiveMode.Create))zip.CreateEntryFromFile(Path.Combine(root,"layers.psb"),"nested/layers.psb");
             sidePreview.Show(new Entry{Path=archive+"\\nested\\layers.psb",Name="layers.psb"});await sidePreview.Completion;

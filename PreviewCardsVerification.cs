@@ -96,8 +96,8 @@ public partial class MainWindow
         Right.List.SelectedItem = Right.Items.Single(e => e.Path == other.Path); PreviewFollow(); await right.Session.Completion; await settle();
         right.PreviewWindowButton.RaiseEvent(new RoutedEventArgs(Button.ClickEvent)); await settle();
         check(right.Window != null && right.Window.Content == right && primary.Window == null && PreviewPane.Parent == Left.PipLayer, "The right card floats in its own window, the left one stays in its pane");
-        right.Window.Close(); await settle();
-        check(right.Window == null && right.Parent == Right.PipLayer && right.Mode == PreviewMode.Sidebar, "Closing that window returns the card to its pane");
+        right.PreviewWindowButton.RaiseEvent(new RoutedEventArgs(Button.ClickEvent)); await settle();
+        check(right.Window == null && right.Parent == Right.PipLayer && right.Mode == PreviewMode.Sidebar, "The window button returns the card to its pane");
         SetSinglePane(true); await settle();
         check(secondary == null && PreviewPane.Parent == Left.PreviewSlot && Right.PipLayer.Children.Count == 0, "Back to one pane: the second card is gone and the first docks again");
         Width = oldWidth; Height = oldHeight; await settle();

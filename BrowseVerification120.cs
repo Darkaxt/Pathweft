@@ -100,7 +100,14 @@ public partial class MainWindow
                 window.Close();await Dispatcher.InvokeAsync(UpdateLayout,DispatcherPriority.ApplicationIdle);
             }
             check(window!=null&&thrown==null,"PREVIEW-44: the selection follow while the preview window closes does not end Pathweft: "+thrown?.Message);
-            check(!primary.Detached&&primary.Mode==PreviewMode.Sidebar&&primary.Window==null&&primary.Visibility!=System.Windows.Visibility.Visible&&sidePreview.Entry==null,"PREVIEW-43: closing the window ends it; with the preview off the card goes away");
+            check(!primary.Detached&&primary.Mode==PreviewMode.Sidebar&&primary.Window==null&&primary.Visibility!=System.Windows.Visibility.Visible&&sidePreview.Entry==null&&!Settings.Preview,"PREVIEW-43: closing the picture's window ends it; with the preview off the card goes away and the preview stays off");
+            check(window!=null&&!window.IsVisible&&ReferenceEquals(primary.SpareWindow,window),"PREVIEW-45: the picture's window is hidden, not closed");
+            // With the preview on and docked, a double-clicked picture's window hides and the card docks again.
+            Settings.Preview=true;ApplyPreview();Left.List.SelectedItem=Left.Items.Single(x=>x.Name=="a.png");await Shown();
+            Left.OpenSelected();await Shown();
+            check(primary.Detached&&primary.Mode==PreviewMode.Windowed&&ReferenceEquals(primary.Window,window)&&window.IsVisible,"PREVIEW-45: the next double-clicked picture shows in the same window again");
+            window.Close();await Dispatcher.InvokeAsync(UpdateLayout,DispatcherPriority.ApplicationIdle);
+            check(Settings.Preview&&!primary.Detached&&primary.Mode==PreviewMode.Sidebar&&!window.IsVisible&&sidePreview.Entry?.Name=="a.png","PREVIEW-45: with the preview on, closing the picture's window hides it and the preview docks again, still on");
         }
         finally{Left.ExternalOpenForVerification=null;Settings.Preview=previewWas;ApplyPreview();}
         string pictureHelp=HelpWindow.TextForVerification("Double-click a picture")??"";

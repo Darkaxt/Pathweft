@@ -43,7 +43,9 @@ public partial class MainWindow
         if (Settings.SinglePane && secondary is { } retired)
         {
             secondary = null;
-            if (retired.Window is { } window) { retired.Window = null; window.Content = null; window.Close(); }
+            foreach (var window in new[] { retired.Window, retired.SpareWindow })
+                if (window != null) { releasingPreviewWindows.Add(window); window.Content = null; window.Close(); }
+            retired.Window = retired.SpareWindow = null;
             PaneView.Detach(retired); retired.Session.Dispose();
             Right.UpdatePreviewSlot();
         }
@@ -76,21 +78,36 @@ public partial class MainWindow
 
     internal void ToggleCardWindow(PreviewCard card) => MoveHost(card, card.Mode == PreviewMode.Windowed ? PreviewMode.Sidebar : PreviewMode.Windowed);
     internal void ToggleCardPip(PreviewCard card) => MoveHost(card, card.Mode == PreviewMode.PictureInPicture ? PreviewMode.Sidebar : PreviewMode.PictureInPicture);
+    /// The card's close button, and its floating window's own close (title bar, Alt+F4).
+    /// PREVIEW-45 (owner on 1.1.153): "why should this window close? Isn't it dependent on the preview pane toggle? It should only hide when nothing is focused, not close".
+    /// The floating window follows the preview toggle: closing it turns the preview off and hides it, and turning the
+    /// preview on shows the same window again. A picture's own window (PREVIEW-43) hides and its card returns to where
+    /// it was; the preview stays on or off as it was.
     internal void ClosePreviewFrom(PreviewCard card)
     {
-        // A picture's own window (PREVIEW-43) closes by itself; it does not turn the preview on or off.
-        if (card.Detached && !Settings.Preview) { MoveHost(card, PreviewMode.Sidebar); card.Pane.FocusList(); return; }
-        TogglePreview(); card.Pane.FocusList();
+        if (card.Detached && !(Settings.Preview && card.DetachedFrom == PreviewMode.Windowed))
+        {
+            if (card.DetachedFrom != card.Mode) MoveHost(card, card.DetachedFrom);
+            else
+            {
+                card.Detached = false;
+                if (!Settings.Preview) { card.Pinned = false; card.Shown = null; SetPreviewVisible(card, false); card.Session.Clear(); UpdatePreviewModeButtons(card); }
+            }
+        }
+        else if (Settings.Preview) TogglePreview();
+        else SetPreviewVisible(card, false);
+        card.Pane.FocusList();
     }
 
     /// PREVIEW-43 (owner on 1.1.152, asked whether double-clicking a picture opens Pathweft's viewer or Windows'): "I would like it to just decouple the image previewer and show it instead, so that the arrows still allow me to browse other files without having to go back and forward".
     /// Double-clicking a picture shows it in the preview's floating window instead of the Windows app. The list keeps
     /// the keyboard, so the arrows move on and the window follows the selection, with the preview on or off. Closing
-    /// the window ends it; with the preview off, the card goes away again.
+    /// the window hides it and the card returns to where it was (PREVIEW-45).
     internal bool OpenImageDetached(PaneView pane, Entry entry)
     {
         if (quick != null || PreviewModules.Candidates(entry).FirstOrDefault()?.Id != "image") return false;
         if (Cards.FirstOrDefault(c => c.Pane == pane) is not { } card) return false;
+        if (!card.Detached) card.DetachedFrom = card.Mode;
         card.Detached = true; card.Pinned = false;
         if (card.Session.Entry?.Path != entry.Path) { card.Shown = entry.Path; card.Session.Show(entry); UpdatePreviewModeButtons(card); }
         if (card.Mode != PreviewMode.Windowed) MoveHost(card, PreviewMode.Windowed);
@@ -102,9 +119,11 @@ public partial class MainWindow
     void MovePreviewHost(PreviewMode destination) { if (primary != null) MoveHost(primary, destination); }
     void ResetPreviewHosts() { foreach (var card in Cards) MoveHost(card, PreviewMode.Sidebar); }
 
-    // PREVIEW-44: a floating preview window between Closing and Closed must not be shown again; a focus change while it
-    // closes (the owner window takes the keyboard back) re-runs the selection follow, and Show() then ended Pathweft.
-    readonly HashSet<Window> closingPreviewWindows = new();
+    // PREVIEW-44: a floating preview window inside its Closing, or between Closing and Closed, must not be shown or
+    // hidden; a focus change while it closes (the owner window takes the keyboard back) re-runs the selection follow,
+    // and Show() then ended Pathweft. PREVIEW-45: the windows Pathweft itself closes (a retired card's, at exit);
+    // any other close of a floating preview window is turned into hiding it.
+    readonly HashSet<Window> closingPreviewWindows = new(), releasingPreviewWindows = new();
     void MoveHost(PreviewCard card, PreviewMode destination)
     {
         if (changingPreviewHost || card.Mode == destination) return;
@@ -114,7 +133,8 @@ public partial class MainWindow
         {
             // Move the whole existing card. The session, content, HWND, native document,
             // playback and archive lease keep their identities.
-            if (card.Window is { } previous) { card.Window = null; previous.Content = null; previous.Close(); }
+            // PREVIEW-45: the floating window is hidden, not closed, and shown again in its place and size.
+            if (card.Window is { } previous) { card.Window = null; previous.Content = null; previous.Hide(); card.SpareWindow = previous; }
             else PaneView.Detach(card);
             card.Mode = destination;
             card.Pane.UpdatePreviewSlot();
@@ -122,28 +142,10 @@ public partial class MainWindow
             {
                 card.Width = card.Height = double.NaN; card.Margin = new Thickness(0);
                 card.HorizontalAlignment = HorizontalAlignment.Stretch; card.VerticalAlignment = VerticalAlignment.Stretch;
-                var window = card.Window = new Window
-                {
-                    Owner = this, Content = card, Title = card.PreviewTitle.Text, Width = 840, Height = 680, MinWidth = 360, MinHeight = 260,
-                    WindowStartupLocation = WindowStartupLocation.CenterOwner, ShowInTaskbar = false, ShowActivated = false,
-                    Background = Hex("#161B24"), Foreground = Foreground, FontFamily = FontFamily, FontSize = FontSize
-                };
+                var window = card.SpareWindow ?? NewPreviewWindow(card);
+                card.SpareWindow = null; card.Window = window;
+                window.Content = card; window.Title = card.PreviewTitle.Text;
                 window.Icon = PreviewControls.RendererIcon(card.Session.RendererId) ?? card.Session.Entry.SmallIcon;
-                AuxiliaryWindows.Prepare(window, card, scaleContent: false);
-#if DEBUG
-                HiddenTrialPresentation.Prepare(window);
-#endif
-                window.SourceInitialized += (_, _) => ApplyAcrylic(window);
-                window.Closing += (_, change) => { if (!change.Cancel) closingPreviewWindows.Add(window); };
-                window.Closed += (_, _) =>
-                {
-                    closingPreviewWindows.Remove(window);
-                    if (card.Window != window) return;
-                    // Native window close restores; the header's explicit ×
-                    // remains the separate close-preview action.
-                    card.Window = null; window.Content = null;
-                    if (!closingPreviews) MoveHost(card, PreviewMode.Sidebar);
-                };
                 ApplyPreviewAppearance(); window.Show();
             }
             else
@@ -159,6 +161,48 @@ public partial class MainWindow
             }
         }
         finally { changingPreviewHost = false; }
+    }
+
+    Window NewPreviewWindow(PreviewCard card)
+    {
+        var window = new Window
+        {
+            Owner = this, Width = 840, Height = 680, MinWidth = 360, MinHeight = 260,
+            WindowStartupLocation = WindowStartupLocation.CenterOwner, ShowInTaskbar = false, ShowActivated = false,
+            Background = Hex("#161B24"), Foreground = Foreground, FontFamily = FontFamily, FontSize = FontSize
+        };
+        AuxiliaryWindows.Prepare(window, card, scaleContent: false);
+#if DEBUG
+        HiddenTrialPresentation.Prepare(window);
+#endif
+        window.SourceInitialized += (_, _) => ApplyAcrylic(window);
+        window.Closing += (_, change) =>
+        {
+            // Listed first, so a focus change or another handler inside this Closing never shows or hides it.
+            closingPreviewWindows.Add(window);
+            if (change.Cancel || closingPreviews || previewCloseAccepted || releasingPreviewWindows.Contains(window))
+            {
+                if (change.Cancel) Dispatcher.BeginInvoke(() => closingPreviewWindows.Remove(window));
+                return;
+            }
+            change.Cancel = true;
+            Dispatcher.BeginInvoke(() =>
+            {
+                closingPreviewWindows.Remove(window);
+                if (card.Window == window) ClosePreviewFrom(card);
+                else if (window.IsVisible) window.Hide();
+            });
+        };
+        window.Closed += (_, _) =>
+        {
+            closingPreviewWindows.Remove(window); releasingPreviewWindows.Remove(window);
+            if (card.SpareWindow == window) card.SpareWindow = null;
+            if (card.Window != window) return;
+            // Windows closed it anyway (session end, application shutdown).
+            card.Window = null; window.Content = null;
+            if (!closingPreviews) MoveHost(card, PreviewMode.Sidebar);
+        };
+        return window;
     }
 
     void SetPreviewVisible(PreviewCard card, bool visible)

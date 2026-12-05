@@ -16,6 +16,8 @@ public partial class PreviewCard : Border
     internal MainWindow.PreviewMode Mode;
     internal Window Window;
     internal bool Detached; // PREVIEW-43: the floating window a double-clicked picture opened
+    internal MainWindow.PreviewMode DetachedFrom; // PREVIEW-45: where the card was before the picture's window
+    internal Window SpareWindow; // PREVIEW-45: the card's floating window while hidden, shown again in place
 
     internal PreviewCard(MainWindow owner, PaneView pane, Action<PreviewCard, string> heading)
     {

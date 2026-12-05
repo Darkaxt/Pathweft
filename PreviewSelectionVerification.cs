@@ -53,9 +53,26 @@ public partial class MainWindow
             check(sidePreview.Entry==null&&PreviewBody.Content==null&&PreviewPane.Visibility==Visibility.Collapsed&&(window==null||!window.IsVisible),"Empty selection clears stale content and hides its host: "+mode);
             await Select(second);
             check(previewMode==mode&&ReferenceEquals(window,previewWindow)&&Blue()&&(window==null||window.IsVisible),"A new selection returns in the preserved host mode: "+mode);
-            if(window!=null){window.Close();await Layout();check(previewMode==PreviewMode.Sidebar&&sidePreview.Entry?.Path==second&&Blue(),"Floating close restores the current selected preview");}
+            if(window!=null)
+            {
+                bool closed=false;window.Closed+=(_,_)=>closed=true;
+                window.Close();await Layout();
+                check(!closed&&!window.IsVisible&&!Settings.Preview&&previewMode==PreviewMode.Windowed&&ReferenceEquals(window,previewWindow)&&sidePreview.Entry==null,"PREVIEW-45: the floating window's own close hides it and turns the preview off; it stays the preview's window");
+                Settings.Preview=true;ApplyPreview();await sidePreview.Completion;await Layout();
+                check(!closed&&window.IsVisible&&ReferenceEquals(window,previewWindow)&&previewMode==PreviewMode.Windowed&&sidePreview.Entry?.Path==second&&Blue(),"PREVIEW-45: turning the preview on shows the same window again with the selection");
+                Settings.Preview=false;ApplyPreview();await Layout();
+                check(!closed&&!window.IsVisible&&previewMode==PreviewMode.Windowed&&ReferenceEquals(window,previewWindow),"PREVIEW-45: the preview toggle off hides the floating window, it does not close it");
+                Settings.Preview=true;ApplyPreview();await sidePreview.Completion;await Layout();
+                MovePreviewHost(PreviewMode.Sidebar);await Layout();
+                check(!closed&&!window.IsVisible&&previewMode==PreviewMode.Sidebar&&previewWindow==null&&sidePreview.Entry?.Path==second&&Blue(),"PREVIEW-45: returning the card to the pane hides its window and keeps the current preview");
+                PreviewWindowButton.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));await Layout();
+                check(!closed&&ReferenceEquals(window,previewWindow)&&window.IsVisible,"PREVIEW-45: floating again reuses the same window, in its place and size");
+                MovePreviewHost(PreviewMode.Sidebar);await Layout();
+            }
             else MovePreviewHost(PreviewMode.Sidebar);
         }
+        string floatingHelp=HelpWindow.TextForVerification("Floating preview window")??"";
+        check(floatingHelp.Contains("hides it")&&floatingHelp.Contains("same window"),"PREVIEW-45 Help: floating preview window");
         check(PreviewWindowButton.FontSize<=PreviewCloseButton.FontSize&&((FrameworkElement)PreviewPipButton.Content).Width<=12&&PreviewPipButton.MinWidth>=32&&PreviewWindowButton.MinWidth>=32,"Small host glyphs match close proportions without shrinking accessible hit targets");
         foreach(string theme in new[]{"dark","light"})foreach(double scale in new[]{1.0,1.5})
         {

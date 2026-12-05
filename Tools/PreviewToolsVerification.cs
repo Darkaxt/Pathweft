@@ -114,8 +114,8 @@ public partial class MainWindow
             PreviewWindowButton.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));await Layout();
             check(previewMode==PreviewMode.Windowed&&previewWindow?.Content==PreviewPane&&ReferenceEquals(registry,sidePreview.ViewerForVerification)&&sidePreview.Generation==generation&&tree.IsVisible,"TOOLS-05: Windowed keeps the same registry tree and request");
             await S1Verification.Snapshot(previewWindow,root,"tools05-windowed");
-            previewWindow.Close();await Layout();
-            check(previewMode==PreviewMode.Sidebar&&sidePreview.Entry==entry&&ReferenceEquals(registry,sidePreview.ViewerForVerification),"TOOLS-05: Closing the floating window returns the same tree to the sidebar");
+            PreviewWindowButton.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));await Layout();
+            check(previewMode==PreviewMode.Sidebar&&sidePreview.Entry==entry&&ReferenceEquals(registry,sidePreview.ViewerForVerification),"TOOLS-05: The window button returns the same tree to the sidebar");
         }
 
         // selection replacement, including while a large file is still parsing
@@ -182,7 +182,7 @@ public partial class MainWindow
                 await S1Verification.Snapshot(this,root,"tools04-pip");
                 PreviewWindowButton.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));await Layout();
                 check(previewMode==PreviewMode.Windowed&&PreviewChildren<OcrOverlay>(PreviewBody).Single()==overlay,"TOOLS-04: Windowed keeps the same OCR overlay");
-                previewWindow.Close();await Layout();
+                PreviewWindowButton.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));await Layout();
                 // a recognition still running when the selection changes is abandoned quietly
                 var pending=overlay.Recognize(null);
                 await Select(other,"text");await pending;

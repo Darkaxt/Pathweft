@@ -49,8 +49,8 @@ public partial class MainWindow
             check(ReferenceEquals(viewer,sidePreview.ViewerForVerification)&&ReferenceEquals(content,PreviewBody.Content)&&sidePreview.Generation==generation,"Switching hosts retains the same renderer, content and request: "+label);state();
             check(new[]{PreviewCloseButton,PreviewWindowButton,PreviewPipButton,PreviewPinButton}.All(button=>button.IsVisible)&&PreviewHeader.Children.OfType<Button>().Where(button=>button.IsVisible).All(button=>AutomationProperties.GetName(button).Length>0),"Every actual mode/close button has an accessible name: "+label);
             await S1Verification.Snapshot(previewWindow,root,label+"-windowed");
-            previewWindow.Close();await Layout();
-            check(previewMode==PreviewMode.Sidebar&&previewWindow==null&&Math.Abs(Left.DockedPreviewWidth-Settings.PreviewWidth)<0.5&&PreviewPane.Parent==Left.PreviewSlot&&sidePreview.Entry==entry,"Closing the floating window restores the same preview to its saved sidebar: "+label);
+            PreviewWindowButton.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));await Layout();
+            check(previewMode==PreviewMode.Sidebar&&previewWindow==null&&Math.Abs(Left.DockedPreviewWidth-Settings.PreviewWidth)<0.5&&PreviewPane.Parent==Left.PreviewSlot&&sidePreview.Entry==entry,"The window button returns the same preview to its saved sidebar: "+label);
             PreviewFollow();check(sidePreview.Entry==entry&&sidePreview.Generation==generation,"Restoration is stable until the user changes selection again: "+label);state();
             if(Left.Items.FirstOrDefault(item=>item.Path==entry.Path) is {} selected)
             {Left.List.SelectedItem=selected;PreviewPinButton.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));await sidePreview.Completion;}
@@ -102,7 +102,7 @@ public partial class MainWindow
         string lease=sidePreview.ArchiveDirectoryForVerification;long archiveGeneration=sidePreview.Generation;
         PreviewPipButton.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));PreviewPinButton.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));await Layout();await S1Verification.Navigate(Left,root);PreviewFollow();
         check(lease!=null&&Directory.Exists(lease)&&sidePreview.Generation==archiveGeneration,"PiP browsing preserves its archive extraction lease");
-        PreviewWindowButton.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));await Layout();previewWindow.Close();await Layout();
+        PreviewWindowButton.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));await Layout();PreviewWindowButton.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));await Layout();
         check(Directory.Exists(lease)&&sidePreview.Generation==archiveGeneration,"Windowed restoration retains the same archive input lease");
         PreviewCloseButton.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));await PreviewSession.DrainAsync();
         check(!Directory.Exists(lease)&&!Settings.Preview&&previewMode==PreviewMode.Sidebar&&previewWindow==null&&Left.PreviewSlot.Visibility==Visibility.Collapsed,"Explicit preview close releases its lease and disables the sidebar preference");

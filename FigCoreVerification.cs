@@ -82,7 +82,7 @@ public partial class MainWindow
             {
                 MovePreviewHost(mode);await Select("frames.figcraft");await Select("frames.fig");await S1Verification.Snapshot(previewWindow??this,root,"fig-"+mode);
             }
-            previewWindow.Close();await Dispatcher.InvokeAsync(UpdateLayout,DispatcherPriority.ApplicationIdle);
+            MovePreviewHost(PreviewMode.Sidebar);await Dispatcher.InvokeAsync(UpdateLayout,DispatcherPriority.ApplicationIdle);
             check(previewMode==PreviewMode.Sidebar,"Floating close restores design preview to sidebar");
             string thumbnail=Path.Combine(root,"thumbnail.fig");using(var zip=ZipFile.Open(thumbnail,ZipArchiveMode.Create))zip.CreateEntryFromFile(Path.Combine(root,"frames.figcraft-1.png"),"thumbnail.png");
             sidePreview.Show(new Entry{Path=thumbnail,Name="thumbnail.fig"});await sidePreview.Completion;

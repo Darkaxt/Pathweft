@@ -55,7 +55,9 @@ public partial class MainWindow
         UpdateCommandStates();
         foreach(var card in Cards)if(card.Mode==PreviewMode.Sidebar&&!card.Pinned)card.Shown=null;
         if(Settings.Preview)PreviewFollow();
-        else foreach(var card in Cards){card.Pinned=false;MoveHost(card,PreviewMode.Sidebar);card.Shown=null;SetPreviewVisible(card,false);card.Session.Clear();UpdatePreviewModeButtons(card);}
+        // PREVIEW-45: off hides every card where it is; a floating window stays a window and comes back with the preview.
+        // A picture's own window (PREVIEW-43) ends and its card returns to where it was.
+        else foreach(var card in Cards){if(card.Detached){MoveHost(card,card.DetachedFrom);card.Detached=false;}card.Pinned=false;card.Shown=null;SetPreviewVisible(card,false);card.Session.Clear();UpdatePreviewModeButtons(card);}
     }
     void TogglePreview() { Settings.Preview = !Settings.Preview; Settings.Save(); ApplyPreview(); }
     void Preview_Click(object sender, RoutedEventArgs e) { TogglePreview(); active.FocusList(); }

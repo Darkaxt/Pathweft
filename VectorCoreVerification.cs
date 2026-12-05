@@ -88,7 +88,7 @@ public partial class MainWindow
                 MovePreviewHost(mode);await Select("artboards.vectorcraft");await Select("artboards.drawcraft");
                 await S1Verification.Snapshot(previewWindow??this,root,"vector-"+mode);
             }
-            previewWindow.Close();await Dispatcher.InvokeAsync(UpdateLayout,DispatcherPriority.ApplicationIdle);
+            MovePreviewHost(PreviewMode.Sidebar);await Dispatcher.InvokeAsync(UpdateLayout,DispatcherPriority.ApplicationIdle);
             check(previewMode==PreviewMode.Sidebar,"Floating close restores vector preview to sidebar");
             string archive=Path.Combine(root,"artboards.zip");using(var zip=ZipFile.Open(archive,ZipArchiveMode.Create))zip.CreateEntryFromFile(Path.Combine(root,"artboards.vectorcraft"),"nested/artboards.vectorcraft");
             sidePreview.Show(new Entry{Path=archive+"\\nested\\artboards.vectorcraft",Name="artboards.vectorcraft"});await sidePreview.Completion;

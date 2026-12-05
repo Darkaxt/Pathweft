@@ -96,7 +96,7 @@ public partial class MainWindow
                 var next=PreviewChildren<Button>(PreviewBody).Single(b=>System.Windows.Automation.AutomationProperties.GetName(b)=="Next page");next.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));await PreviewSession.DrainAsync();
                 await S1Verification.Snapshot(previewWindow??this,root,"pdf-"+mode);
             }
-            previewWindow.Close();await Dispatcher.InvokeAsync(UpdateLayout,DispatcherPriority.ApplicationIdle);check(previewMode==PreviewMode.Sidebar,"Floating PDF close restores sidebar");
+            MovePreviewHost(PreviewMode.Sidebar);await Dispatcher.InvokeAsync(UpdateLayout,DispatcherPriority.ApplicationIdle);check(previewMode==PreviewMode.Sidebar,"Returning the floating PDF preview restores the sidebar");
             string archive=Path.Combine(root,"documents.zip");using(var zip=ZipFile.Open(archive,ZipArchiveMode.Create))zip.CreateEntryFromFile(Path.Combine(root,"located.pdf"),"nested/located.pdf");
             sidePreview.Show(new Entry{Path=archive+"\\nested\\located.pdf",Name="located.pdf"},"pdfcraft");await sidePreview.Completion;
             check(sidePreview.State=="ready"&&sidePreview.ModuleId=="pdfcraft","Archive PDF uses same source core when selected");

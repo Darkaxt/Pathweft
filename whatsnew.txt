@@ -1,6 +1,11 @@
 # Every release's notes, newest first, shown by What's new (WhatsNewWindow.cs).
 # "## version | date | title", then the notes: "- " a point, a line in ** ** a heading, anything else a paragraph.
 
+## 1.1.154 | 2026-12-05 | The preview window hides instead of closing
+- **Floating preview window**: closing it turns the preview off and hides it; Alt+P shows the same window again, where you left it and at its size.
+- **Double-clicked pictures**: closing the picture's window hides it, and the preview goes back to where it was, still on or off.
+- **Network service**: an update that does not change the network service leaves it running.
+
 ## 1.1.153 | 2026-12-05 | GlassWire's Network view in Pathweft's look
 - **Widgets as tabs**: the Network button shows three widgets, Traffic Monitor, Protect and Network Scanner; each opens the Network view on its tab and switches tabs while it is open. Log is gone; new apps are a card in Protect.
 - **Traffic Monitor**: opens on 24 Hours, refreshes every minute (every 5 seconds in 5 Minutes) and Pause holds it; download and upload are drawn over each other, with the gauge and the WAN, LAN and Tailscale bars under the graph and the navigator below.
