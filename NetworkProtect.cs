@@ -52,6 +52,7 @@ internal sealed partial class PerformancePanel
     internal string[] ProtectGroupsForVerification=>(protectList.ItemsSource as ListCollectionView)?.Groups?.OfType<CollectionViewGroup>().Select(g=>g.Name as string).ToArray()??[];
     internal Popup ProtectHostsPopupForVerification=>protectHostsPopup;
     internal double ProtectColumnsWidthForVerification=>((GridView)protectList.View).Columns.Sum(c=>c.Width);
+    internal double ProtectListWidthForVerification=>protectList.ActualWidth;
     internal string[] ProtectHostRowsForVerification=>protectHostRows.Children.OfType<FrameworkElement>().Select(AutomationProperties.GetName).ToArray();
     internal Task ProtectShowHostsForVerification(ProtectRow row){ShowAppHosts(row,protectList);return protectHostsLoad;}
     internal bool ProtectOnForVerification=>protectOn;
@@ -132,18 +133,20 @@ internal sealed partial class PerformancePanel
         VirtualizingPanel.SetIsVirtualizing(protectList,true);VirtualizingPanel.SetVirtualizationMode(protectList,VirtualizationMode.Recycling);ScrollViewer.SetCanContentScroll(protectList,true);
         var view=new GridView{AllowsColumnReorder=false};
         // NET-37: GlassWire's columns, in its order.
-        view.Columns.Add(new GridViewColumn{Header="Apps",CellTemplate=NetworkAppCell(),Width=185});
-        view.Columns.Add(new GridViewColumn{Header="In Connections",CellTemplate=PillCell("In"),Width=116});
-        view.Columns.Add(new GridViewColumn{Header="Out Connections",CellTemplate=PillCell("Out"),Width=116});
-        view.Columns.Add(new GridViewColumn{Header="Version",CellTemplate=VersionCell(),Width=72});
+        view.Columns.Add(new GridViewColumn{Header="Apps",CellTemplate=NetworkAppCell(),Width=170});
+        view.Columns.Add(new GridViewColumn{Header="In Connections",CellTemplate=PillCell("In"),Width=112});
+        view.Columns.Add(new GridViewColumn{Header="Out Connections",CellTemplate=PillCell("Out"),Width=112});
+        view.Columns.Add(new GridViewColumn{Header="Version",CellTemplate=VersionCell(),Width=64});
         // NET-42: the owner's "first/last/total seen": First Seen, Last Seen and the Traffic column.
-        view.Columns.Add(new GridViewColumn{Header="First Seen",CellTemplate=FirstSeenCell(),Width=96});
-        view.Columns.Add(new GridViewColumn{Header="Last Seen",CellTemplate=TextCell("LastSeenText"),Width=86});
-        view.Columns.Add(new GridViewColumn{Header="Hosts",CellTemplate=HostsCell(),Width=190});
-        view.Columns.Add(new GridViewColumn{Header="↓",DisplayMemberBinding=new Binding("DownRateText"),Width=62});
-        view.Columns.Add(new GridViewColumn{Header="↑",DisplayMemberBinding=new Binding("UpRateText"),Width=62});
-        view.Columns.Add(new GridViewColumn{Header="Traffic",CellTemplate=TrafficCell(),Width=116});
+        view.Columns.Add(new GridViewColumn{Header="First Seen",CellTemplate=FirstSeenCell(),Width=90});
+        view.Columns.Add(new GridViewColumn{Header="Last Seen",CellTemplate=TextCell("LastSeenText"),Width=90});
+        view.Columns.Add(new GridViewColumn{Header="Hosts",CellTemplate=HostsCell(),Width=180});
+        view.Columns.Add(new GridViewColumn{Header="↓",DisplayMemberBinding=new Binding("DownRateText"),Width=58});
+        view.Columns.Add(new GridViewColumn{Header="↑",DisplayMemberBinding=new Binding("UpRateText"),Width=58});
+        view.Columns.Add(new GridViewColumn{Header="Traffic",CellTemplate=TrafficCell(),Width=110});
         protectList.View=view;
+        // NET-50: every column in view as GlassWire's: Apps takes the width the others leave.
+        protectList.SizeChanged+=(_,_)=>view.Columns[0].Width=Math.Max(150,protectList.ActualWidth-view.Columns.Skip(1).Sum(c=>c.Width)-28);
         // NET-50: GlassWire's "Active Apps" group header, collapsible.
         VirtualizingPanel.SetIsVirtualizingWhenGrouping(protectList,true);protectList.GroupStyle.Add(new GroupStyle{ContainerStyle=ProtectGroupStyle()});Grid.SetRow(protectList,3);protectPage.Children.Add(protectList);
         // NET-42: each row's notices: snooze for 7 days, mute or unmute.
