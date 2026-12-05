@@ -35,8 +35,9 @@
   <ItemGroup>
     <EmbeddedResource Include="MaintenanceGuidance.json" />
     <EmbeddedResource Include="vendor\HardeningKitty\lists\finding_list_0x6d69636b_machine.csv" LogicalName="FileExplorer.SecurityChecks.csv" />
-    <!-- NET-39, NET-40, NET-43: the offline map, country, flag and maker data (vendor/NetworkData/NOTICES.txt). -->
-    <EmbeddedResource Include="vendor\NetworkData\ip-country.bin.gz" LogicalName="FileExplorer.NetworkData.ip-country.bin.gz" />
+    <!-- NET-39, NET-40, NET-43: the offline map, country, flag and maker data (vendor/NetworkData/NOTICES.txt).
+         WithCulture="false": MSBuild would read ".bin" as a culture (Bini) and move the table to a satellite assembly. -->
+    <EmbeddedResource Include="vendor\NetworkData\ip-country.bin.gz" LogicalName="FileExplorer.NetworkData.ip-country.bin.gz" WithCulture="false" />
     <EmbeddedResource Include="vendor\NetworkData\countries.tsv.gz" LogicalName="FileExplorer.NetworkData.countries.tsv.gz" />
     <EmbeddedResource Include="vendor\NetworkData\flags.zip" LogicalName="FileExplorer.NetworkData.flags.zip" />
     <EmbeddedResource Include="vendor\NetworkData\oui.tsv.gz" LogicalName="FileExplorer.NetworkData.oui.tsv.gz" />
