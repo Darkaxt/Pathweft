@@ -493,7 +493,7 @@ public partial class MainWindow
         check(view.Contains("country names")&&view.Contains("Live Connections switch"),"NET-49 Help: the map's country names and the Live Connections switch");
         check((HelpWindow.TextForVerification("Agents (MCP)")??"").Contains("network usage"),"NET-13 Help: the MCP reads network usage");
         string move=HelpWindow.TextForVerification("GlassWire rules")??"";
-        check(move.Contains("Move to Pathweft")&&move.Contains("Check: identical")&&move.Contains("Undo the move")&&move.Contains("before uninstalling")&&move.Contains("Block folder")&&move.Contains("10 minutes"),"NET-23..NET-25 Help: moving GlassWire's rules, the check, Undo, uninstall and folder blocks");
+        check(move.Contains("Move to Pathweft")&&move.Contains("Check: identical")&&move.Contains("Undo the move")&&move.Contains("before uninstalling")&&move.Contains("Block a folder")&&move.Contains("10 minutes"),"NET-23..NET-25 Help: moving GlassWire's rules, the check, Undo, uninstall and folder blocks");
     }
 
     // NET-12: get_network_usage and get_network_connections on the --performance-mcp server, through the pipe.
