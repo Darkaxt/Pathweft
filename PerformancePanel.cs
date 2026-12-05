@@ -56,7 +56,7 @@ internal sealed partial class PerformancePanel : StackPanel,IAsyncDisposable
             var title=headings[i]=new TextBlock{Text=new[]{"CPU","RAM","GPU","Drive I/O","Folder I/O","Network"}[i],FontSize=11,TextTrimming=TextTrimming.CharacterEllipsis,VerticalAlignment=VerticalAlignment.Center};title.SetResourceReference(TextBlock.ForegroundProperty,"Muted");
             values[i]=new TextBlock{Text="—",FontSize=20,FontWeight=FontWeights.SemiBold,TextTrimming=TextTrimming.CharacterEllipsis};
             subtitles[i]=new TextBlock{FontSize=11,Text="Waiting for a sample",TextTrimming=TextTrimming.CharacterEllipsis};subtitles[i].SetResourceReference(TextBlock.ForegroundProperty,"Muted");
-            graphs[i]=new PerformanceGraph{Height=18,Margin=new(0,5,0,0)};
+            graphs[i]=new PerformanceGraph{Height=18,Margin=new(0,5,0,0),Window=PerformanceGraph.CardWindow};
             var header=new Grid{MinHeight=27};header.RowDefinitions.Add(new(){Height=GridLength.Auto});header.RowDefinitions.Add(new(){Height=GridLength.Auto});header.ColumnDefinitions.Add(new());header.ColumnDefinitions.Add(new(){Width=GridLength.Auto});
             values[i].Margin=new Thickness(5,0,0,0);
             header.Children.Add(title);header.Children.Add(values[i]);Grid.SetColumn(values[i],1);
@@ -241,7 +241,8 @@ internal sealed partial class PerformancePanel : StackPanel,IAsyncDisposable
     {
         if(history.Length<2)return "Waiting for history";
         var span=history[^1].Time-history[0].Time;
-        return span.TotalMinutes<1?$"{span.TotalSeconds:0}s observed":span.TotalMinutes<59?$"{span.TotalMinutes:0.#} min observed":"Last hour";
+        // MONITOR-30: the cards show the last 60 seconds
+        return span<PerformanceGraph.CardWindow?$"{span.TotalSeconds:0}s observed":"Last 60 seconds";
     }
     void SetDetailKind()=>monitor.DetailKind=Showing&&!Historical?selected switch{Cpu=>1,Gpu=>2,Ram=>3,_=>0}:0;
     async void MaybeEnableIo()
@@ -296,6 +297,10 @@ internal sealed partial class PerformancePanel : StackPanel,IAsyncDisposable
 
 internal sealed class PerformanceGraph : FrameworkElement
 {
+    // MONITOR-30: a card draws a rolling window at a fixed time scale, the newest sample at the right edge,
+    // so a new sample moves the line left instead of squeezing the whole history into the width again.
+    internal static readonly TimeSpan CardWindow=TimeSpan.FromSeconds(60);
+    internal TimeSpan? Window{get;init;}
     (DateTimeOffset Time,double? Value)[] points=Array.Empty<(DateTimeOffset,double?)>();double ceiling,gapSeconds=5;
     internal (DateTimeOffset Time,double? Value)[] Points=>points;
     internal double Ceiling=>ceiling;
@@ -312,18 +317,20 @@ internal sealed class PerformanceGraph : FrameworkElement
         if(points.Length<2)return;
         var end=points[^1].Time;var start=points[0].Time;
         double seconds=Math.Max(1,(end-start).TotalSeconds);
-        double max=ceiling>0?ceiling:Math.Max(1,points.Max(x=>x.Value??0));
+        var shown=points;
+        if(Window is {} window){seconds=window.TotalSeconds;start=end-window;shown=Array.FindAll(points,x=>x.Time>=start);if(shown.Length<2)return;}
+        double max=ceiling>0?ceiling:Math.Max(1,shown.Max(x=>x.Value??0));
         var geometry=new StreamGeometry();using(var context=geometry.Open())
         {
             DateTimeOffset previous=default;bool segment=false;int pixel=-1;
-            foreach(var sample in points)
+            foreach(var sample in shown)
             {
                 if(sample.Value is not {} value){segment=false;continue;}
                 double x=ActualWidth*(sample.Time-start).TotalSeconds/seconds;
                 if(x<0)continue;
                 var next=new Point(x,ActualHeight-1-Math.Clamp(value/max,0,1)*(ActualHeight-2));
                 if(!segment||sample.Time-previous>TimeSpan.FromSeconds(gapSeconds)){context.BeginFigure(next,false,false);segment=true;pixel=-1;}
-                else if((int)x!=pixel)context.LineTo(next,true,false);
+                else if(Window!=null||(int)x!=pixel)context.LineTo(next,true,false);
                 pixel=(int)x;previous=sample.Time;
             }
         }

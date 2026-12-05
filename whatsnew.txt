@@ -1,6 +1,9 @@
 # Every release's notes, newest first, shown by What's new (WhatsNewWindow.cs).
 # "## version | date | title", then the notes: "- " a point, a line in ** ** a heading, anything else a paragraph.
 
+## 1.1.158 | 2026-12-06 | Performance cards scroll
+- **Performance and Network cards**: the line shows the last 60 seconds and scrolls, with each new sample entering at the right, instead of squeezing the whole recorded hour into the card and redrawing it differently every second.
+
 ## 1.1.157 | 2026-12-05 | Content counts follow changes
 - **Content column**: when files are added to or removed from a folder, its folder and file counts change with its size instead of keeping what they showed first.
 

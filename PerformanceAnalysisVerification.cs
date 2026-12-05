@@ -87,6 +87,7 @@ public partial class MainWindow
         check(child.ExitCode==0&&(await errors).Length==0&&before.SequenceEqual(SHA256.HashData(File.ReadAllBytes(snapshot))),"Independent reopened history survives while collection continues; MCP exits on EOF without changing it");
         VerifyHistoryBoundaries28(root,check);
         VerifyGraphTransition28(check);
+        VerifyRollingCard30(check);
         await VerifyTimeline29(root,check);
         string invalid=Path.Combine(root,"invalid-history.sqlite");File.WriteAllText(invalid,"Invalid SQLite bytes in this isolated test profile");
         performance.SetHistorySourceForVerification(invalid);
@@ -105,6 +106,28 @@ public partial class MainWindow
         var pixels=new byte[400*50*4];bitmap.CopyPixels(pixels,1600,0);
         bool Ink(int x)=>Enumerable.Range(0,48).Any(y=>{int p=(y*400+x)*4;return pixels[p]>100&&pixels[p+2]<90&&pixels[p+3]>60;});
         check(Enumerable.Range(0,8).Any(Ink)&&Enumerable.Range(392,8).Any(Ink)&&!Enumerable.Range(180,40).Any(Ink),"Recorded-to-live graph transition preserves a real collection gap");
+    }
+    // MONITOR-30 (owner on 1.1.157: "this is not a music equializer"): a card's graph is a rolling 60-second
+    // window with the newest sample at the right edge, and a sample keeps its place as time moves on.
+    static void VerifyRollingCard30(Action<bool,string> check)
+    {
+        var start=DateTimeOffset.UtcNow;
+        byte[] Render(int seconds)
+        {
+            var graph=new PerformanceGraph{Window=PerformanceGraph.CardWindow};graph.Resources["Accent"]=Brushes.DodgerBlue;
+            graph.Set(Enumerable.Range(0,seconds+1).Select(i=>(start.AddSeconds(i),(double?)(i<15?10:90))).ToArray(),100);
+            graph.Measure(new Size(400,50));graph.Arrange(new Rect(0,0,400,50));graph.UpdateLayout();
+            var bitmap=new RenderTargetBitmap(400,50,96,96,PixelFormats.Pbgra32);bitmap.Render(graph);
+            var pixels=new byte[400*50*4];bitmap.CopyPixels(pixels,1600,0);return pixels;
+        }
+        static bool Ink(byte[] pixels,int x,int from,int to)=>Enumerable.Range(from,to-from).Any(y=>{int p=(y*400+x)*4;return pixels[p]>100&&pixels[p+2]<90&&pixels[p+3]>60;});
+        static int High(byte[] pixels)=>Enumerable.Range(0,400).FirstOrDefault(x=>Ink(pixels,x,0,15),-1);
+        var half=Render(30);
+        check(Enumerable.Range(392,8).Any(x=>Ink(half,x,0,48))&&!Enumerable.Range(0,180).Any(x=>Ink(half,x,0,48)),"MONITOR-30: 30 seconds of history fill the card's right half; the line is not stretched across the width");
+        var later=Render(31);int a=High(half),b=High(later);
+        check(a>=0&&b>=0&&a-b>=5&&a-b<=8,$"MONITOR-30: a sample moves left by one second's width when the next one arrives ({a} -> {b})");
+        var full=Render(90);
+        check(Enumerable.Range(0,8).Any(x=>Ink(full,x,0,48))&&Enumerable.Range(392,8).Any(x=>Ink(full,x,0,48))&&!Enumerable.Range(0,400).Any(x=>Ink(full,x,30,48)),"MONITOR-30: after a minute the card shows only the last 60 seconds, edge to edge");
     }
     static void VerifyHistoryBoundaries28(string root,Action<bool,string> check)
     {
