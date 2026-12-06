@@ -436,7 +436,7 @@ public partial class MainWindow
             "NET-22 removing Pathweft's block says another rule still blocks: "+performance.ProtectStatusForVerification);
         check(performance.ProtectStaleForVerification==1,"NET-22 a Pathweft rule for a program no longer on disk is offered for removal: "+performance.ProtectStaleForVerification);
         string report=performance.ProtectReportForVerification;
-        check(report.Contains("7 rules, 7 enabled (6 block, 1 allow)")&&report.Contains("Duplicates: 1 set")&&report.Contains("(2 rules)")&&report.Contains("Programs missing or unreadable: 2 enabled rules")
+        check(report.Contains("7 rules, 7 enabled (6 block, 1 allow)")&&report.Contains("Duplicates: 1 set")&&report.Contains("(2 rules)")&&report.Contains("Programs missing: 2 enabled rules")
             &&report.Contains("Allow rules overridden: 1 program and direction has")&&report.Contains("Group Policy: 1 rule is")&&report.Contains("Stale Pathweft rules: 1 rule")&&report.Contains("GlassWire 2")&&report.Contains("Pathweft changes only its own rules"),
             "NET-22 Rules report: "+report.Replace("\n"," | "));
         performance.ProtectReportShownForVerification=true;await settle();CaptureNetwork("4b-protect-rules");performance.ProtectReportShownForVerification=false;
@@ -453,6 +453,7 @@ public partial class MainWindow
     async Task VerifyProtectMigration125(FakeNetworkService fake,Action<bool,string> check,Func<Task> settle)
     {
         var realSource=FirewallState.Source;var realExists=FirewallState.Exists;var realRunning=PerformancePanel.GlassWireRunning;var realPoll=PerformancePanel.MigrationPoll;
+        var realAttributes=FirewallState.Attributes;var realRoot=FirewallState.RootAvailable;
         FirewallRule Gw(string name,string program,string dir,bool block,int profiles=0x7FFFFFFF,bool enabled=true,bool any=true)=>new(name,"GlassWire",program,dir,block,enabled,profiles,false,any);
         FirewallRule[] original=[
             Gw("GlassWire.out.app_1.profile_7.mode_0",@"C:\Apps\cr.exe","out",true),
@@ -473,7 +474,8 @@ public partial class MainWindow
             if(!fake.Migrated)return new FirewallState{Rules=original,CurrentProfiles=FirewallRule.Private|FirewallRule.Public};
             var removes=new HashSet<string>(fake.StagedRemoves);int i=0;
             var created=fake.StagedCreates.Skip(dropOne?1:0).Select(c=>new FirewallRule($"Pathweft Protect m{fake.Stamp}-{++i} {c.Dir}","Pathweft Protect",c.Path,c.Dir,c.Action=="block",true,c.Profiles,false));
-            return new FirewallState{Rules=[..original.Where(r=>!(FirewallMigration.IsGlassWire(r)&&removes.Contains(r.Name))),..created],CurrentProfiles=FirewallRule.Private|FirewallRule.Public};
+            var repaired=fake.Repaired.Select((c,n)=>new FirewallRule($"Pathweft Protect m{fake.Stamp}-r1-{n+1} {c.Dir}","Pathweft Protect",c.Path,c.Dir,c.Action=="block",true,c.Profiles,false));
+            return new FirewallState{Rules=[..original.Where(r=>!(FirewallMigration.IsGlassWire(r)&&removes.Contains(r.Name))),..created,..repaired],CurrentProfiles=FirewallRule.Private|FirewallRule.Public};
         }
         FirewallState.Source=State;FirewallState.Exists=path=>path.IndexOf("missing",StringComparison.OrdinalIgnoreCase)<0;
         PerformancePanel.GlassWireRunning=()=>true;PerformancePanel.MigrationPoll=TimeSpan.FromMilliseconds(10);
@@ -502,12 +504,38 @@ public partial class MainWindow
             var storeRule=FirewallState.ParsePolicy(@"v2.30|Action=Allow|Active=TRUE|Dir=In|AppPkgId=S-1-15-2-1-2-3|LUOwn=S-1-5-21-1-2-3-1001|Name=Store|");
             var listedRule=FirewallState.ParsePolicy(@"v2.30|Action=Block|Active=TRUE|Dir=Out|LUAuth=O:LSD:(A;;CC;;;S-1-5-21-1-2-3-1002)|Name=Listed|");
             check(storeRule is {AppScoped:true,AnyScope:true}&&listedRule is {AppScoped:false,AnyScope:false},"NET-55 Group Policy rules keep their app-container and user conditions");
+            // NET-60 (found by the Network Index service thread): a program under another account's profile (access denied),
+            // on a drive that is not connected or on a share that is offline is not "no longer on disk"; only one reported
+            // not found on a drive that is there is.
+            FirewallState.Exists=FirewallState.Present;
+            FirewallState.Attributes=path=>path.Contains(@"\users\other\",StringComparison.OrdinalIgnoreCase)?throw new UnauthorizedAccessException("Access to the path is denied.")
+                :path.StartsWith(@"x:\",StringComparison.OrdinalIgnoreCase)?throw new DirectoryNotFoundException("Could not find a part of the path.")
+                :path.StartsWith(@"\\nas\",StringComparison.OrdinalIgnoreCase)?throw new IOException("The network path was not found.")
+                :path.Contains("missing",StringComparison.OrdinalIgnoreCase)?throw new FileNotFoundException("Could not find file."):FileAttributes.Normal;
+            FirewallState.RootAvailable=root=>!root.StartsWith(@"x:",StringComparison.OrdinalIgnoreCase);
+            check(FirewallState.Present(@"C:\Apps\a.exe")&&FirewallState.Present(@"C:\Users\other\jdk\bin\java.exe")&&FirewallState.Present(@"X:\Tools\tool.exe")&&FirewallState.Present(@"\\nas\share\app.exe")
+                &&!FirewallState.Present(@"C:\Missing\gone.exe"),"NET-60 access denied, a drive not connected and an offline share count as present; not found on a connected drive counts as gone");
+            FirewallRule[] hidden=[
+                new("Port allow","","","in",false,true,FirewallRule.All,false,false),
+                Gw("GlassWire.in.app_30.profile_7.mode_0",@"C:\Users\other\jdk\bin\java.exe","in",true),
+                Gw("GlassWire.out.app_31.profile_7.mode_0",@"X:\Tools\tool.exe","out",true),
+                Gw("GlassWire.out.app_32.profile_7.mode_0",@"\\nas\share\app.exe","out",true),
+                Gw("GlassWire.out.app_33.profile_7.mode_0",@"C:\Missing\gone.exe","out",true)];
+            var hiddenPlan=FirewallMigration.Plan(new FirewallState{Rules=hidden,CurrentProfiles=FirewallRule.Private|FirewallRule.Public});
+            var hiddenCreates=hiddenPlan.Creates.Select(c=>$"{System.IO.Path.GetFileName(c.Path)} {c.Dir} {c.Action} {c.Profiles}").OrderBy(x=>x).ToArray();
+            check(string.Join(", ",hiddenCreates)=="app.exe out block 7, java.exe in block 7, tool.exe out block 7"&&hiddenPlan.Missing==1,
+                $"NET-60 the plan keeps the blocks of programs it cannot read or reach, drops only the one not found (missing {hiddenPlan.Missing}): "+string.Join(", ",hiddenCreates));
+            FirewallState.Exists=path=>path.IndexOf("missing",StringComparison.OrdinalIgnoreCase)<0;
             performance.NetworkTabSelectForVerification(1);await Task.Delay(50);await performance.ProtectLoadForVerification;await settle();
             check(performance.ProtectMigrateShownForVerification,"NET-25 the GlassWire rules button shows when GlassWire rules exist");
             performance.ProtectOpenMigrationForVerification();await settle();
             string preview=performance.ProtectMigrationTextForVerification;
-            check(preview.Contains("GlassWire has 10 rules")&&preview.Contains("removes 9 rules")&&preview.Contains("2 Pathweft block rules and 2 Pathweft allow rules")&&preview.Contains("Left in place: 1 rule")
-                &&preview.Contains("Kept as Pathweft allow: p2p.exe incoming (Private, Public)")&&preview.Contains("Undo the move")&&preview.Contains("GlassWire is running"),"NET-25 preview: "+preview.Replace("\n"," | ")[..Math.Min(600,preview.Length)]);
+            check(preview.Contains("GlassWire rules: 10")&&preview.Contains("Removed from Windows Firewall: 9")&&preview.Contains("Kept as Pathweft block rules: 2")&&preview.Contains("Kept as Pathweft allow rules: 2")
+                &&preview.Contains("Left in place: 1")&&preview.Contains("Kept as Pathweft allows (2) | p2p.exe | Incoming | Private, Public")&&preview.Contains("Left in place (1) | ")&&preview.Contains("Undo the move")&&preview.Contains("GlassWire is running"),
+                "NET-25 preview: "+preview.Replace("\n"," | ")[..Math.Min(900,preview.Length)]);
+            // NET-62: the card reads as a dialog: a filled primary Move to Pathweft, outlined Cancel, figures and the grouped table.
+            check(performance.ProtectMigrationButtonsForVerification=="Move to Pathweft:DialogPrimary, Cancel:DialogSecondary"&&performance.ProtectMigrationTableForVerification is >= 5,
+                "NET-62 the card's buttons and table: "+performance.ProtectMigrationButtonsForVerification+", rows "+performance.ProtectMigrationTableForVerification);
             CaptureNetwork("4c-protect-migration");
             int before=fake.Requests.Count;
             await performance.ProtectMigrateForVerification();await settle();
@@ -530,6 +558,20 @@ public partial class MainWindow
             await performance.ProtectMigrateForVerification();await settle();
             result=performance.ProtectMigrationResultForVerification;
             check(result.Contains("Check: 3 outcomes changed")&&result.Contains("cr.exe outgoing"),"NET-25 the check names a changed outcome: "+result);
+            // NET-61: the card offers the rule the move left out, from the move's backup, and adds it without Undo.
+            fake.Backup=()=>new{v=1,ok=true,stamp=fake.Stamp,
+                rules=original.Where(r=>FirewallMigration.IsGlassWire(r)&&fake.StagedRemoves.Contains(r.Name)).Select(r=>new{name=r.Name,program=r.Program,dir=r.Dir,action=r.Block?"block":"allow",profiles=r.ProfileMask,enabled=r.Enabled}).ToArray(),
+                created=fake.StagedCreates.Skip(1).Concat(fake.Repaired).Select(c=>new{path=c.Path,dir=c.Dir,action=c.Action,profiles=c.Profiles}).ToArray()};
+            performance.ProtectOpenMigrationForVerification();await performance.ProtectRepairLoadForVerification;await settle();
+            string offer=performance.ProtectRepairTextForVerification;
+            check(offer.Contains("1 rule is missing from the last move")&&offer.Contains("cr.exe outgoing block")&&performance.ProtectRepairShownForVerification,"NET-61 the card offers the rule the move left out: "+offer);
+            CaptureNetwork("4e-protect-repair");
+            before=fake.Requests.Count;
+            await performance.ProtectRepairForVerification();await settle();
+            check(fake.Requests.Skip(before).Any(r=>r.Contains("\"op\":\"protect_migrate_repair\"")&&r.Contains("\"stamp\":1700")&&r.Contains("cr.exe")&&r.Contains("\"action\":\"block\"")&&r.Contains("\"profiles\":7"))
+                &&performance.ProtectMigrationResultForVerification.Contains("Added 1 rule missing from the last move")&&!performance.ProtectRepairShownForVerification
+                &&FirewallMigration.Verify(plan,State()).Differences.Length==0,"NET-61 Add sends the left-out rule; afterwards nothing is missing and every outcome matches the plan: "+performance.ProtectMigrationResultForVerification);
+            fake.Backup=null;
             dropOne=false;await performance.ProtectUndoForVerification();await settle();
             // Folder blocks.
             before=fake.Requests.Count;
@@ -542,7 +584,7 @@ public partial class MainWindow
             var gpo=FirewallState.ParsePolicy(@"v2.30|Action=Allow|Active=TRUE|Dir=In|Protocol=17|LPort=5353|App=C:\x.exe|Name=mDNS|");
             check(gpo is {AnyScope:false}&&FirewallState.ParsePolicy(@"v2.30|Action=Block|Active=TRUE|Dir=In|App=C:\x.exe|Name=x|") is {AnyScope:true},"NET-25 Group Policy rules limited to ports are not any-scope");
         }
-        finally{FirewallState.Source=realSource;FirewallState.Exists=realExists;PerformancePanel.GlassWireRunning=realRunning;PerformancePanel.MigrationPoll=realPoll;}
+        finally{FirewallState.Source=realSource;FirewallState.Exists=realExists;FirewallState.Attributes=realAttributes;FirewallState.RootAvailable=realRoot;PerformancePanel.GlassWireRunning=realRunning;PerformancePanel.MigrationPoll=realPoll;}
     }
 
     // NET-13: Help describes the Network view, what is measured, the no-blocking default and where data is kept.
@@ -565,6 +607,7 @@ public partial class MainWindow
         check((HelpWindow.TextForVerification("Agents (MCP)")??"").Contains("network usage"),"NET-13 Help: the MCP reads network usage");
         string move=HelpWindow.TextForVerification("GlassWire rules")??"";
         check(move.Contains("Move to Pathweft")&&move.Contains("Check: identical")&&move.Contains("Undo the move")&&move.Contains("before uninstalling")&&move.Contains("Block a folder")&&move.Contains("10 minutes"),"NET-23..NET-25 Help: moving GlassWire's rules, the check, Undo, uninstall and folder blocks");
+        check(move.Contains("missing from the last move")&&move.Contains("Add button")&&move.Contains("not connected"),"NET-60, NET-61 Help: unreadable or disconnected programs count as there, the repair of the last move");
     }
 
     // NET-12: get_network_usage and get_network_connections on the --performance-mcp server, through the pipe.
@@ -835,6 +878,8 @@ internal sealed class FakeNetworkService(string name)
             "protect_migrate_start"=>Migrate(true),
             "protect_migrate_undo"=>Migrate(false),
             "protect_migrate_status"=>Status(),
+            "protect_migrate_backup"=>Backup?.Invoke()??new{v=1,ok=false,error="no backup"},
+            "protect_migrate_repair"=>Repair(request),
             "protect_folder"=>Folder((string)request["path"],(string)request["dir"],(bool)request["block"]),
             "protect_rule_remove"=>new{v=1,ok=true,rule=(string)request["rule"],removed=true},
             _=>new{v=1,ok=false,error="unknown op "+op}
@@ -856,6 +901,17 @@ internal sealed class FakeNetworkService(string name)
     internal readonly List<(string Path,string Dir,string Action,int Profiles)> StagedCreates=new();
     internal readonly List<(string Path,string Dir)> Folders=new();
     internal bool Migrated;internal long Stamp=1700;string lastJob;
+    // NET-61: the move's backup as protect_migrate_backup answers it, and the rules repairs added.
+    internal Func<object> Backup;
+    internal readonly List<(string Path,string Dir,string Action,int Profiles)> Repaired=new();
+    object Repair(JsonObject request)
+    {
+        lock(Rules)
+        {
+            foreach(var c in request["creates"]!.AsArray())Repaired.Add(((string)c["path"],(string)c["dir"],(string)c["action"],c["profiles"].GetValue<int>()));
+            lastJob="repair";return new{v=1,ok=true,started=true,mode="repair",stamp=Stamp};
+        }
+    }
     object Stage(JsonObject request)
     {
         lock(Rules)
@@ -866,7 +922,7 @@ internal sealed class FakeNetworkService(string name)
             return new{v=1,ok=true,creates=StagedCreates.Count,removes=StagedRemoves.Count};
         }
     }
-    object Migrate(bool apply){lock(Rules){Migrated=apply;lastJob=apply?"apply":"undo";return new{v=1,ok=true,started=true,mode=lastJob,stamp=Stamp};}}
+    object Migrate(bool apply){lock(Rules){Migrated=apply;lastJob=apply?"apply":"undo";Repaired.Clear();return new{v=1,ok=true,started=true,mode=lastJob,stamp=Stamp};}}
     object Status()
     {
         lock(Rules)
@@ -875,9 +931,11 @@ internal sealed class FakeNetworkService(string name)
             {
                 "apply"=>new{mode="apply",stamp=Stamp,state="done",result=new{ok=true,removed=StagedRemoves.Count,remaining=0,created=StagedCreates.Select(c=>new{path=c.Path}).ToArray()}},
                 "undo"=>new{mode="undo",stamp=Stamp,state="done",result=new{ok=true,restored=StagedRemoves.Count,removed=StagedCreates.Count}},
+                "repair"=>new{mode="repair",stamp=Stamp,state="done",result=new{ok=true,created=Repaired.Select(c=>new{path=c.Path}).ToArray()}},
                 _=>new{state="idle"}
             };
             object[] migrations=lastJob==null?[]:[new{stamp=Stamp,removed=StagedRemoves.Count,created=StagedCreates.Count,undone=!Migrated,undo_available=Migrated}];
+            if(lastJob=="repair")migrations=[new{stamp=Stamp,removed=StagedRemoves.Count,created=StagedCreates.Count+Repaired.Count,undone=false,undo_available=true}];
             return new{v=1,ok=true,job,staged=new{creates=StagedCreates.Count,removes=StagedRemoves.Count},migrations};
         }
     }

@@ -2,6 +2,7 @@ using System.Text.Json;
 using System.Windows;
 using System.Windows.Automation;
 using System.Windows.Controls;
+using System.Windows.Data;
 using System.Windows.Media;
 
 namespace FileExplorer;
@@ -9,14 +10,24 @@ namespace FileExplorer;
 // NET-24, NET-25: Protect's GlassWire rules card (preview of the plan, Move to Pathweft,
 // the before/after check and Undo) and folder blocks. The service does the changes
 // (protect_migrate_*, protect_folder); Pathweft sends them only from these controls.
+// NET-61: the card offers the rules a move left out, from the move's backup (protect_migrate_backup), and adds them
+// (protect_migrate_repair). NET-62: the card reads as a dialog: title and close, figures, a grouped table, a filled
+// primary button and outlined secondary ones.
+public sealed record MigrationRow(string Section,string Program,string Path,string Direction,string Networks,string Reason);
+
 internal sealed partial class PerformancePanel
 {
-    readonly Button protectMigrateButton=new(),protectFolderButton=new(),protectMigrateRun=new(),protectMigrateUndo=new();
-    readonly Border protectMigration=new(){Visibility=Visibility.Collapsed,Padding=new(12,8,12,8),Margin=new(0,8,0,4),CornerRadius=new(6),BorderThickness=new(1)};
-    readonly TextBlock protectMigrationText=new(){FontSize=12,TextWrapping=TextWrapping.Wrap},protectMigrationResult=new(){FontSize=12,TextWrapping=TextWrapping.Wrap,Margin=new(0,6,0,0)};
-    readonly TextBox protectMigrationDetails=new(){IsReadOnly=true,FontSize=12,MaxHeight=180,Margin=new(0,6,0,0),TextWrapping=TextWrapping.NoWrap,BorderThickness=new(0),Background=Brushes.Transparent};
+    readonly Button protectMigrateButton=new(),protectFolderButton=new(),protectMigrateRun=new(),protectMigrateUndo=new(),protectMigrateCancel=new(),protectRepairButton=new();
+    readonly Border protectMigration=new(){Visibility=Visibility.Collapsed,Padding=new(16,12,16,12),Margin=new(0,8,0,8),CornerRadius=new(8),BorderThickness=new(1)};
+    readonly TextBlock protectMigrationText=new(){FontSize=12,TextWrapping=TextWrapping.Wrap,Margin=new(0,0,0,8)},protectMigrationWarning=new(){FontSize=12,TextWrapping=TextWrapping.Wrap,Margin=new(0,0,0,8)},
+        protectMigrationResult=new(){FontSize=12,TextWrapping=TextWrapping.Wrap,Margin=new(0,8,0,0)},protectRepairText=new(){FontSize=12,TextWrapping=TextWrapping.Wrap,VerticalAlignment=VerticalAlignment.Center};
+    readonly Grid protectMigrationFigures=new(){Margin=new(0,0,0,10)};
+    readonly ListView protectMigrationTable=new(){MaxHeight=260,Margin=new(0,0,0,4),BorderThickness=new(0),Background=Brushes.Transparent};
+    readonly Border protectRepair=new(){Visibility=Visibility.Collapsed,Padding=new(12,8,8,8),Margin=new(0,0,0,10),CornerRadius=new(6),BorderThickness=new(1)};
     readonly StackPanel protectFolders=new(){Margin=new(0,8,0,0)};
     MigrationPlan protectPlan;
+    MigrationCreate[] protectLeftOut=[];
+    Task protectRepairLoad=Task.CompletedTask;
     long protectUndoStamp;
     bool protectMigrations;
     internal static TimeSpan MigrationPoll=TimeSpan.FromSeconds(1);
@@ -25,9 +36,19 @@ internal sealed partial class PerformancePanel
     internal MigrationPlan ProtectPlanForVerification=>protectPlan;
     internal bool ProtectMigrateShownForVerification=>protectMigrateButton.Visibility==Visibility.Visible;
     internal void ProtectOpenMigrationForVerification()=>OpenMigration();
-    internal string ProtectMigrationTextForVerification=>protectMigrationText.Text+"\n"+protectMigrationDetails.Text;
+    // The card as shown: intro, warning, the figures and the table rows.
+    internal string ProtectMigrationTextForVerification=>string.Join("\n",new[]{protectMigrationText.Text,protectMigrationWarning.Visibility==Visibility.Visible?protectMigrationWarning.Text:""}
+        .Concat(protectMigrationFigures.Children.OfType<TextBlock>().Where(t=>Grid.GetColumn(t)%2==0).Select(t=>t.Text+": "+protectMigrationFigures.Children.OfType<TextBlock>().First(v=>Grid.GetRow(v)==Grid.GetRow(t)&&Grid.GetColumn(v)==Grid.GetColumn(t)+1).Text))
+        .Concat((protectMigrationTable.ItemsSource as ListCollectionView)?.Groups?.OfType<CollectionViewGroup>().SelectMany(g=>g.Items.OfType<MigrationRow>().Select(r=>$"{g.Name} | {r.Program} | {r.Direction} | {r.Networks} | {r.Reason}"))??[])
+        .Append(protectMigrateUndo.Visibility==Visibility.Visible||protectMigrationText.Text.Contains("Undo the move")?"Undo the move":""));
+    internal string ProtectMigrationButtonsForVerification=>string.Join(", ",new[]{protectMigrateRun,protectMigrateCancel}.Where(b=>b.Visibility==Visibility.Visible).Select(b=>$"{b.Content}:{(b.Style==TryFindResource("DialogPrimary")?"DialogPrimary":b.Style==TryFindResource("DialogSecondary")?"DialogSecondary":"other")}"));
+    internal int ProtectMigrationTableForVerification=>protectMigrationTable.Items.Count;
     internal string ProtectMigrationResultForVerification=>protectMigrationResult.Text;
     internal bool ProtectUndoShownForVerification=>protectMigrateUndo.Visibility==Visibility.Visible;
+    internal Task ProtectRepairLoadForVerification=>protectRepairLoad;
+    internal string ProtectRepairTextForVerification=>protectRepairText.Text;
+    internal bool ProtectRepairShownForVerification=>protectRepair.Visibility==Visibility.Visible;
+    internal Task ProtectRepairForVerification(){RepairMigration();return protectChange;}
     internal Task ProtectMigrateForVerification(){RunMigration();return protectChange;}
     internal Task ProtectUndoForVerification(){UndoMigration();return protectChange;}
     internal Task ProtectBlockFolderForVerification(string path,string dir){protectChange=BlockFolderAsync(path,dir);return protectChange;}
@@ -37,10 +58,10 @@ internal sealed partial class PerformancePanel
 
     void BuildMigration(Panel bar,StackPanel cards)
     {
-        NetworkToggle(protectMigrateButton,"GlassWire rules","Move GlassWire's firewall rules to Pathweft","");protectMigrateButton.Margin=new Thickness(0,0,6,6);
-        protectMigrateButton.Visibility=Visibility.Collapsed;protectMigrateButton.Click+=(_,_)=>{if(protectMigration.Visibility==Visibility.Visible){protectMigration.Visibility=Visibility.Collapsed;protectMigrateButton.Tag=null;}else OpenMigration();};
+        NetworkToggle(protectMigrateButton,"GlassWire rules","Move GlassWire's firewall rules to Pathweft","");protectMigrateButton.Margin=new Thickness(0,0,6,6);
+        protectMigrateButton.Visibility=Visibility.Collapsed;protectMigrateButton.Click+=(_,_)=>{if(protectMigration.Visibility==Visibility.Visible)CloseMigration();else OpenMigration();};
         // NET-50: GlassWire rules and Block folder are items of Protect's Rules menu; their buttons stay out of the bar.
-        NetworkToggle(protectFolderButton,"Block folder","Block every program in a folder","");protectFolderButton.Margin=new Thickness(0,0,6,6);
+        NetworkToggle(protectFolderButton,"Block folder","Block every program in a folder","");protectFolderButton.Margin=new Thickness(0,0,6,6);
         var menu=new ContextMenu();
         foreach(var (label,dir) in new[]{("Block outgoing traffic of a folder's programs…","out"),("Block incoming traffic of a folder's programs…","in"),("Block both directions…","both")})
         {
@@ -48,22 +69,59 @@ internal sealed partial class PerformancePanel
         }
         protectFolderButton.ContextMenu=menu;protectFolderButton.Click+=(_,_)=>{menu.PlacementTarget=protectFolderButton;menu.IsOpen=true;};
         protectMigration.SetResourceReference(Border.BackgroundProperty,"CardBackground");protectMigration.SetResourceReference(Border.BorderBrushProperty,"CardBorder");
-        protectMigrationDetails.SetResourceReference(Control.ForegroundProperty,"Palette.E8EEF6");
-        ScrollViewer.SetHorizontalScrollBarVisibility(protectMigrationDetails,ScrollBarVisibility.Auto);ScrollViewer.SetVerticalScrollBarVisibility(protectMigrationDetails,ScrollBarVisibility.Auto);
-        AutomationProperties.SetName(protectMigrationDetails,"GlassWire migration plan");
         var stack=new StackPanel();
-        stack.Children.Add(new TextBlock{Text="Move GlassWire's rules to Pathweft",FontWeight=FontWeights.SemiBold,Margin=new Thickness(0,0,0,4)});
-        stack.Children.Add(protectMigrationText);stack.Children.Add(protectMigrationDetails);
-        var buttons=new StackPanel{Orientation=Orientation.Horizontal,Margin=new Thickness(0,8,0,0)};
-        protectMigrateRun.Content="Move to Pathweft";protectMigrateRun.Padding=new Thickness(10,4,10,4);protectMigrateRun.SetResourceReference(StyleProperty,"AuxiliaryAction");
-        AutomationProperties.SetName(protectMigrateRun,"Move GlassWire's rules to Pathweft");protectMigrateRun.Click+=(_,_)=>RunMigration();buttons.Children.Add(protectMigrateRun);
-        protectMigrateUndo.Content="Undo the move";protectMigrateUndo.Padding=new Thickness(10,4,10,4);protectMigrateUndo.Margin=new Thickness(6,0,0,0);protectMigrateUndo.SetResourceReference(StyleProperty,"AuxiliaryAction");
-        protectMigrateUndo.Visibility=Visibility.Collapsed;AutomationProperties.SetName(protectMigrateUndo,"Undo the GlassWire move");protectMigrateUndo.Click+=(_,_)=>UndoMigration();buttons.Children.Add(protectMigrateUndo);
-        stack.Children.Add(buttons);
+        // Title row with a close button, as a dialog's caption.
+        var title=new DockPanel{Margin=new Thickness(0,0,0,6)};
+        var close=new Button{Content=new TextBlock{Text="\uE711",FontFamily=new FontFamily("Segoe Fluent Icons"),FontSize=11},Padding=new Thickness(8,4,8,4),ToolTip="Close"};
+        close.SetResourceReference(StyleProperty,"Ghost");AutomationProperties.SetName(close,"Close the GlassWire rules card");close.Click+=(_,_)=>CloseMigration();
+        DockPanel.SetDock(close,Dock.Right);title.Children.Add(close);
+        title.Children.Add(new TextBlock{Text="Move GlassWire's rules to Pathweft",FontSize=14,FontWeight=FontWeights.SemiBold,VerticalAlignment=VerticalAlignment.Center});
+        stack.Children.Add(title);
+        protectMigrationText.SetResourceReference(TextBlock.ForegroundProperty,"Muted");stack.Children.Add(protectMigrationText);
+        protectMigrationWarning.SetResourceReference(TextBlock.ForegroundProperty,"RiskHigh");stack.Children.Add(protectMigrationWarning);
+        // NET-61: the rules the last move left out, with their Add button.
+        protectRepair.SetResourceReference(Border.BackgroundProperty,"AccentSoft");protectRepair.SetResourceReference(Border.BorderBrushProperty,"AccentEdge");
+        var repairRow=new DockPanel();
+        protectRepairButton.Content="Add it";protectRepairButton.Margin=new Thickness(12,0,0,0);protectRepairButton.VerticalAlignment=VerticalAlignment.Center;protectRepairButton.SetResourceReference(StyleProperty,"DialogPrimary");
+        AutomationProperties.SetName(protectRepairButton,"Add the rules missing from the last move");protectRepairButton.Click+=(_,_)=>RepairMigration();
+        DockPanel.SetDock(protectRepairButton,Dock.Right);repairRow.Children.Add(protectRepairButton);
+        protectRepairText.SetResourceReference(TextBlock.ForegroundProperty,"Palette.E8EEF6");repairRow.Children.Add(protectRepairText);
+        protectRepair.Child=repairRow;AutomationProperties.SetName(protectRepair,"Rules missing from the last move");stack.Children.Add(protectRepair);
+        // Figures: label and value pairs in two columns.
+        foreach(var width in new[]{new GridLength(1,GridUnitType.Auto),new GridLength(1,GridUnitType.Star),new GridLength(1,GridUnitType.Auto),new GridLength(1,GridUnitType.Star)})
+            protectMigrationFigures.ColumnDefinitions.Add(new ColumnDefinition{Width=width});
+        stack.Children.Add(protectMigrationFigures);
+        // The plan's rules, grouped by what happens to them (NetworkScanner's GridView, Protect's group headers).
+        protectMigrationTable.SetResourceReference(Control.ForegroundProperty,"Palette.E8EEF6");AutomationProperties.SetName(protectMigrationTable,"GlassWire migration plan");
+        VirtualizingPanel.SetIsVirtualizingWhenGrouping(protectMigrationTable,true);protectMigrationTable.GroupStyle.Add(new GroupStyle{ContainerStyle=ProtectGroupStyle()});
+        var rowStyle=new Style(typeof(ListViewItem)){BasedOn=Application.Current?.TryFindResource(typeof(ListViewItem)) as Style};
+        rowStyle.Setters.Add(new Setter(ToolTipProperty,new Binding(nameof(MigrationRow.Path))));
+        rowStyle.Setters.Add(new Setter(AutomationProperties.NameProperty,new MultiBinding{StringFormat="{0}, {1}, {2}, {3}",Bindings={new Binding(nameof(MigrationRow.Program)),new Binding(nameof(MigrationRow.Direction)),new Binding(nameof(MigrationRow.Networks)),new Binding(nameof(MigrationRow.Reason))}}));
+        protectMigrationTable.ItemContainerStyle=rowStyle;
+        var view=new GridView{AllowsColumnReorder=false};
+        view.Columns.Add(new GridViewColumn{Header="Program",DisplayMemberBinding=new Binding(nameof(MigrationRow.Program)),Width=240});
+        view.Columns.Add(new GridViewColumn{Header="Direction",DisplayMemberBinding=new Binding(nameof(MigrationRow.Direction)),Width=90});
+        view.Columns.Add(new GridViewColumn{Header="Networks",DisplayMemberBinding=new Binding(nameof(MigrationRow.Networks)),Width=150});
+        view.Columns.Add(new GridViewColumn{Header="Reason",DisplayMemberBinding=new Binding(nameof(MigrationRow.Reason)),Width=520});
+        protectMigrationTable.View=view;stack.Children.Add(protectMigrationTable);
+        // Footer: Undo at the left; the primary Move to Pathweft and Cancel at the right.
+        var footer=new DockPanel{Margin=new Thickness(0,10,0,0),LastChildFill=false};
+        protectMigrateUndo.Content="Undo the move";protectMigrateUndo.SetResourceReference(StyleProperty,"DialogSecondary");
+        protectMigrateUndo.Visibility=Visibility.Collapsed;AutomationProperties.SetName(protectMigrateUndo,"Undo the GlassWire move");protectMigrateUndo.Click+=(_,_)=>UndoMigration();
+        DockPanel.SetDock(protectMigrateUndo,Dock.Left);footer.Children.Add(protectMigrateUndo);
+        protectMigrateCancel.Content="Cancel";protectMigrateCancel.Margin=new Thickness(8,0,0,0);protectMigrateCancel.SetResourceReference(StyleProperty,"DialogSecondary");
+        AutomationProperties.SetName(protectMigrateCancel,"Close without moving");protectMigrateCancel.Click+=(_,_)=>CloseMigration();
+        DockPanel.SetDock(protectMigrateCancel,Dock.Right);footer.Children.Add(protectMigrateCancel);
+        protectMigrateRun.Content="Move to Pathweft";protectMigrateRun.SetResourceReference(StyleProperty,"DialogPrimary");
+        AutomationProperties.SetName(protectMigrateRun,"Move GlassWire's rules to Pathweft");protectMigrateRun.Click+=(_,_)=>RunMigration();
+        DockPanel.SetDock(protectMigrateRun,Dock.Right);footer.Children.Add(protectMigrateRun);
+        stack.Children.Add(footer);
         protectMigrationResult.SetResourceReference(TextBlock.ForegroundProperty,"Muted");stack.Children.Add(protectMigrationResult);
         protectMigration.Child=stack;AutomationProperties.SetName(protectMigration,"GlassWire rules");
         cards.Children.Add(protectMigration);
     }
+
+    void CloseMigration(){protectMigration.Visibility=Visibility.Collapsed;protectMigrateButton.Tag=null;}
 
     // After protect_list: migrations known to the service, the button, the folder list.
     async Task LoadMigrationAsync(JsonElement? rules,CancellationToken token)
@@ -100,14 +158,109 @@ internal sealed partial class PerformancePanel
 
     void OpenMigration()
     {
-        protectPlan=FirewallMigration.Plan(protectFirewall);
-        protectMigrationText.Text=protectPlan.Summary()
-            +" Pathweft keeps a backup of the whole firewall policy and of every rule it removes; Undo the move puts GlassWire's rules back."
-            +(GlassWireRunning()?" GlassWire is running: its service would add its rules again. Close GlassWire and stop its service first, then move, then uninstall GlassWire.":"");
-        protectMigrationDetails.Text=protectPlan.Details();
-        protectMigrationDetails.Visibility=protectMigrationDetails.Text.Length>0?Visibility.Visible:Visibility.Collapsed;
-        protectMigrateRun.IsEnabled=protectPlan.Removes.Length>0;
+        var plan=protectPlan=FirewallMigration.Plan(protectFirewall);
+        bool moved=plan.GlassWire==0&&protectUndoStamp>0;
+        protectMigrationText.Text=moved
+            ?"GlassWire's rules were moved to Pathweft. Pathweft keeps the backup of the whole firewall policy and of every rule it removed; Undo the move puts GlassWire's rules back."
+            :plan.GlassWire==0?"There are no GlassWire rules in Windows Firewall."
+            :"Pathweft replaces GlassWire's rules with its own where removing them would change what is allowed or blocked, and removes the rest. It keeps a backup of the whole firewall policy and of every rule it removes; Undo the move puts GlassWire's rules back.";
+        bool running=GlassWireRunning();
+        protectMigrationWarning.Text=running?"GlassWire is running: its service would add its rules again. Close GlassWire and stop its service first, then move, then uninstall GlassWire.":"";
+        protectMigrationWarning.Visibility=running&&plan.GlassWire>0?Visibility.Visible:Visibility.Collapsed;
+        ShowFigures(plan);
+        var rows=plan.Creates.OrderBy(c=>c.Action).ThenBy(c=>System.IO.Path.GetFileName(c.Path),StringComparer.OrdinalIgnoreCase)
+            .Select(c=>new MigrationRow(c.Action=="block"?$"Kept as Pathweft blocks ({plan.KeptBlocks:N0})":$"Kept as Pathweft allows ({plan.KeptAllows:N0})",
+                System.IO.Path.GetFileName(c.Path),c.Path,c.Dir=="in"?"Incoming":"Outgoing",FirewallState.ProfileText(c.Profiles),Capital(c.Reason)))
+            .Concat(plan.Left.Select(r=>new MigrationRow($"Left in place ({plan.Left.Length:N0})",r.Name,r.Program,r.Dir=="in"?"Incoming":"Outgoing",FirewallState.ProfileText(r.Profiles),
+                (r.Block?"Block":"Allow")+(r.Locked?", set by Group Policy":", limited to ports, addresses, services or interfaces"))))
+            .ToList();
+        var grouped=new ListCollectionView(rows);grouped.GroupDescriptions.Add(new PropertyGroupDescription(nameof(MigrationRow.Section)));
+        protectMigrationTable.ItemsSource=grouped;
+        protectMigrationTable.Visibility=rows.Count>0?Visibility.Visible:Visibility.Collapsed;
+        protectMigrationFigures.Visibility=plan.GlassWire>0?Visibility.Visible:Visibility.Collapsed;
+        protectMigrateRun.Visibility=plan.Removes.Length>0?Visibility.Visible:Visibility.Collapsed;
+        protectMigrateRun.IsEnabled=plan.Removes.Length>0;
+        protectMigrateCancel.Content=plan.Removes.Length>0?"Cancel":"Close";
         protectMigration.Visibility=Visibility.Visible;protectMigrateButton.Tag="on";
+        protectRepairLoad=LoadRepairAsync();
+    }
+
+    static string Capital(string text)=>text.Length==0?text:char.ToUpperInvariant(text[0])+text[1..];
+
+    void ShowFigures(MigrationPlan plan)
+    {
+        protectMigrationFigures.Children.Clear();protectMigrationFigures.RowDefinitions.Clear();
+        (string Label,int Value)[] figures=[("GlassWire rules",plan.GlassWire),("Removed from Windows Firewall",plan.Removes.Length),("Kept as Pathweft block rules",plan.KeptBlocks),("Kept as Pathweft allow rules",plan.KeptAllows),
+            ("Dropped, program no longer on disk",plan.Missing),("Dropped, rule disabled",plan.Disabled),("Dropped, already decided by Windows or other rules",plan.Redundant),("Left in place",plan.Left.Length)];
+        int half=(figures.Length+1)/2;
+        for(int r=0;r<half;r++)protectMigrationFigures.RowDefinitions.Add(new RowDefinition{Height=GridLength.Auto});
+        for(int i=0;i<figures.Length;i++)
+        {
+            int row=i%half,col=i/half*2;
+            var label=new TextBlock{Text=figures[i].Label,FontSize=12,Margin=new Thickness(0,2,16,2)};label.SetResourceReference(TextBlock.ForegroundProperty,"Muted");
+            var value=new TextBlock{Text=figures[i].Value.ToString("N0"),FontSize=12,FontWeight=FontWeights.SemiBold,Margin=new Thickness(0,2,32,2)};value.SetResourceReference(TextBlock.ForegroundProperty,"Palette.E8EEF6");
+            Grid.SetRow(label,row);Grid.SetColumn(label,col);Grid.SetRow(value,row);Grid.SetColumn(value,col+1);
+            protectMigrationFigures.Children.Add(label);protectMigrationFigures.Children.Add(value);
+        }
+    }
+
+    // NET-61: the last move's backup gives the GlassWire rules it removed; the plan of the state before it, with
+    // today's presence test, against what the move and repairs created gives the rules it left out.
+    async Task LoadRepairAsync()
+    {
+        protectLeftOut=[];protectRepair.Visibility=Visibility.Collapsed;
+        long stamp=protectUndoStamp;
+        if(stamp==0)return;
+        try
+        {
+            if(await networkClient.RequestAsync("protect_migrate_backup",new{stamp},CancellationToken.None) is not {} backup)return;
+            var removed=backup.GetProperty("rules").EnumerateArray().Select(r=>new FirewallRule(r.GetProperty("name").GetString(),"GlassWire",r.GetProperty("program").GetString(),r.GetProperty("dir").GetString(),
+                r.GetProperty("action").GetString()=="block",r.GetProperty("enabled").GetBoolean(),r.GetProperty("profiles").GetInt32(),false)).ToArray();
+            var created=backup.GetProperty("created").EnumerateArray().Select(c=>(c.GetProperty("path").GetString(),c.GetProperty("dir").GetString(),c.GetProperty("action").GetString(),c.GetProperty("profiles").GetInt32())).ToArray();
+            var now=protectFirewall;
+            var missing=await Task.Run(()=>FirewallMigration.LeftOut(now,stamp,removed,created));
+            if(stamp!=protectUndoStamp)return;
+            protectLeftOut=missing;
+            if(missing.Length==0)return;
+            string Rule(MigrationCreate c)=>$"{System.IO.Path.GetFileName(c.Path)} {(c.Dir=="in"?"incoming":"outgoing")} {c.Action} on {FirewallState.ProfileText(c.Profiles)}";
+            protectRepairText.Text=(missing.Length==1?"1 rule is missing from the last move: ":$"{missing.Length:N0} rules are missing from the last move: ")
+                +string.Join("; ",missing.Take(3).Select(Rule))+(missing.Length>3?$"; {missing.Length-3:N0} more":"")
+                +". Pathweft 1.1.162 and earlier counted a program it could not read, or one on a drive that was not connected, as no longer on disk.";
+            protectRepair.ToolTip=string.Join("\n",missing.Select(c=>Rule(c)+" - "+c.Path));
+            protectRepairButton.Content=missing.Length==1?"Add it":"Add them";
+            protectRepair.Visibility=Visibility.Visible;
+        }
+        catch(Exception error)when(error is InvalidOperationException or KeyNotFoundException or FormatException){}
+    }
+
+    void RepairMigration()
+    {
+        if(protectBusy||protectLeftOut.Length==0||protectUndoStamp==0)return;
+        protectChange=RepairMigrationAsync();
+    }
+
+    async Task RepairMigrationAsync()
+    {
+        protectBusy=true;protectMigrateRun.IsEnabled=protectMigrateUndo.IsEnabled=protectRepairButton.IsEnabled=false;
+        try
+        {
+            long stamp=protectUndoStamp;var missing=protectLeftOut;
+            protectMigrationResult.Text="Adding the rules missing from the last move…";
+            var creates=missing.Select(c=>new{path=c.Path,dir=c.Dir,action=c.Action,profiles=c.Profiles}).ToArray();
+            if(await networkClient.RequestAsync("protect_migrate_repair",new{stamp,creates},CancellationToken.None)==null){protectMigrationResult.Text=networkClient.LastError??"The network monitor service is not running.";return;}
+            var job=await WaitMigrationAsync(stamp);
+            var result=job.TryGetProperty("result",out var rr)?rr:default;
+            int added=result.ValueKind==JsonValueKind.Object&&result.TryGetProperty("created",out var cr)&&cr.ValueKind==JsonValueKind.Array?cr.GetArrayLength():0;
+            protectMigrationResult.Text=job.GetProperty("state").GetString()=="done"
+                ?$"Added {added:N0} rule{(added==1?"":"s")} missing from the last move. Undo the move removes them with the others."
+                :"Adding the missing rules did not finish: "+(result.ValueKind==JsonValueKind.Object&&result.TryGetProperty("error",out var e)&&e.ValueKind==JsonValueKind.String?e.GetString():"see the service log");
+        }
+        catch(InvalidOperationException error){protectMigrationResult.Text=error.Message;}
+        finally{protectBusy=false;protectMigrateRun.IsEnabled=protectPlan is {Removes.Length:>0};protectMigrateUndo.IsEnabled=protectRepairButton.IsEnabled=true;}
+        string said=protectMigrationResult.Text;
+        await ReloadProtectKeepingStatus();
+        if(protectMigration.Visibility==Visibility.Visible)await (protectRepairLoad=LoadRepairAsync());
+        protectMigrationResult.Text=said;
     }
 
     void RunMigration()

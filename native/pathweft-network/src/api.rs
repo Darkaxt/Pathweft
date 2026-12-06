@@ -66,7 +66,7 @@ pub fn handle(conn: &Connection, line: &[u8], ctx: &Context) -> Value {
         "app_series" => app_series(conn, &req, ctx),
         "protect_list" => protect::list(conn, ctx.runner),
         "protect_set" | "protect_enable" | "protect_migrate_stage" | "protect_migrate_start" | "protect_migrate_status" | "protect_migrate_undo" | "protect_folder"
-        | "protect_rule_remove" => protect_change(op, &req, ctx),
+        | "protect_rule_remove" | "protect_migrate_backup" | "protect_migrate_repair" => protect_change(op, &req, ctx),
         "" => Err("missing op".into()),
         other => Err(format!("unknown op {other}")),
     };
@@ -619,6 +619,8 @@ fn protect_change(op: &str, req: &Value, ctx: &Context) -> Result<Value, String>
         "protect_migrate_start" => return crate::migrate::start(&conn, data, path, ctx.runner, ctx.now),
         "protect_migrate_status" => return crate::migrate::status(&conn, data),
         "protect_migrate_undo" => return crate::migrate::undo(&conn, data, path, ctx.runner, req),
+        "protect_migrate_backup" => return crate::migrate::backup(&conn, data, req),
+        "protect_migrate_repair" => return crate::migrate::repair(&conn, data, path, ctx.runner, req, ctx.now),
         "protect_rule_remove" => return crate::folders::remove_rule(&conn, ctx.runner, req),
         "protect_folder" => {
             let root = std::env::current_exe().ok().and_then(|e| protect::installed_pathweft(&e)).and_then(|p| p.parent().map(|p| p.to_path_buf()));
@@ -844,6 +846,8 @@ mod tests {
             json!({"v": 1, "op": "protect_migrate_start"}),
             json!({"v": 1, "op": "protect_migrate_status"}),
             json!({"v": 1, "op": "protect_migrate_undo", "stamp": 1}),
+            json!({"v": 1, "op": "protect_migrate_backup", "stamp": 1}),
+            json!({"v": 1, "op": "protect_migrate_repair", "stamp": 1, "creates": []}),
             json!({"v": 1, "op": "protect_folder", "path": "C:\\Tools", "dir": "out", "block": true}),
             json!({"v": 1, "op": "protect_rule_remove", "rule": "Pathweft Protect m1-1 in"}),
         ] {

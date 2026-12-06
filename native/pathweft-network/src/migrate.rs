@@ -7,6 +7,9 @@
 //! every one of its profiles (so a plan can never open anything new), reads it
 //! back, and removes the GlassWire rules only after every create succeeded.
 //! Undo recreates the backed-up rules and removes the migration's rules.
+//! Repair (NET-61) adds rules a move left out: each one must be covered by a
+//! backed-up GlassWire rule with the same program, direction, action and
+//! profiles; they get the migration's name prefix, so Undo removes them too.
 
 use crate::protect::{self, Runner};
 use rusqlite::Connection;
@@ -16,6 +19,7 @@ use std::sync::Mutex;
 
 const MAX_CREATES: usize = 5_000;
 const MAX_REMOVES: usize = 20_000;
+const MAX_REPAIRS: usize = 300;
 pub const SCRIPT_NAME: &str = "migrate.ps1";
 
 /// The job script. `-JobPath` names the job JSON in the service's data
@@ -85,6 +89,40 @@ try {
     $now = Names
     $res.remaining = @($backup | Where-Object { $now.ContainsKey($_.Name) }).Count
     $res.ok = ($res.failed.Count -eq 0 -and $res.remaining -eq 0)
+  } elseif ($job.mode -eq 'repair') {
+    $parsed = Get-Content -Raw -Encoding UTF8 -LiteralPath $job.backup | ConvertFrom-Json
+    $backup = @($parsed | ForEach-Object { $_ })
+    $i = 0
+    foreach ($c in @($job.creates)) {
+      $i++
+      $dir = if ($c.dir -eq 'in') { 1 } else { 2 }
+      $act = if ($c.action -eq 'allow') { 1 } else { 0 }
+      $mask = 0
+      foreach ($b in $backup) { if ($b.ApplicationName -eq $c.path -and $b.Direction -eq $dir -and $b.Action -eq $act) { $mask = $mask -bor ($b.Profiles -band 7) } }
+      if (($mask -band $c.profiles) -ne $c.profiles) { throw "rule $i ($($c.dir) $($c.action)) has no GlassWire rule with the same program, direction, action and profiles in the backup" }
+    }
+    $now = Names
+    $made = @()
+    try {
+      $i = 0
+      foreach ($c in @($job.creates)) {
+        $i++
+        $n = "Pathweft Protect m$($job.stamp)-r$($job.repair)-$i $($c.dir)"
+        if ($now.ContainsKey($n)) { throw "a rule named $n already exists" }
+        $r = New-Object -ComObject HNetCfg.FWRule
+        $r.Name = $n; $r.Description = 'Kept from GlassWire by Pathweft'; $r.ApplicationName = $c.path; $r.Grouping = 'Pathweft Protect'
+        $r.Direction = if ($c.dir -eq 'in') { 1 } else { 2 }; $r.Action = if ($c.action -eq 'allow') { 1 } else { 0 }
+        $r.Profiles = $c.profiles; $r.Enabled = $true
+        $fw.Rules.Add($r)
+        $made += [ordered]@{ name = $n; path = $c.path; dir = $c.dir; action = $c.action; profiles = $c.profiles }
+        $null = (New-Object -ComObject HNetCfg.FwPolicy2).Rules.Item($n)
+      }
+    } catch {
+      foreach ($m in $made) { try { $fw.Rules.Remove($m.name) } catch {} }
+      throw "adding the missing rules failed, nothing was added: $_"
+    }
+    $res.created = $made
+    $res.ok = $true
   } else {
     $parsed = Get-Content -Raw -Encoding UTF8 -LiteralPath $job.backup | ConvertFrom-Json
     $backup = @($parsed | ForEach-Object { $_ })
@@ -190,8 +228,18 @@ fn job_files(data: &Path, stamp: i64) -> (PathBuf, PathBuf, PathBuf, PathBuf) {
     (f("job.json"), f("result.json"), f("backup.json"), f("wfw"))
 }
 
+/// The job and result files of one run: a repair keeps its own, so the move's result stays.
+fn run_files(data: &Path, stamp: i64, mode: &str) -> (PathBuf, PathBuf) {
+    let (job, result, ..) = job_files(data, stamp);
+    if mode == "repair" {
+        (data.join(format!("migration-{stamp}.repair-job.json")), data.join(format!("migration-{stamp}.repair-result.json")))
+    } else {
+        (job, result)
+    }
+}
+
 fn launch(data: &Path, store: &Path, runner: &dyn Runner, mode: &'static str, stamp: i64, job: Value) -> Result<Value, String> {
-    let (job_path, result, _, _) = job_files(data, stamp);
+    let (job_path, result) = run_files(data, stamp, mode);
     let _ = std::fs::remove_file(&result);
     std::fs::write(data.join(SCRIPT_NAME), SCRIPT).map_err(|e| format!("{SCRIPT_NAME}: {e}"))?;
     std::fs::write(&job_path, serde_json::to_vec(&job).map_err(|e| e.to_string())?).map_err(|e| format!("{}: {e}", job_path.display()))?;
@@ -208,14 +256,14 @@ fn launch(data: &Path, store: &Path, runner: &dyn Runner, mode: &'static str, st
     Ok(json!({"started": true, "mode": mode, "stamp": stamp}))
 }
 
-fn script_args(data: &Path, stamp: i64) -> String {
-    let (job, ..) = job_files(data, stamp);
+fn script_args(data: &Path, stamp: i64, mode: &str) -> String {
+    let (job, _) = run_files(data, stamp, mode);
     format!(r#"-NoProfile -NonInteractive -ExecutionPolicy Bypass -File "{}" -JobPath "{}""#, data.join(SCRIPT_NAME).display(), job.display())
 }
 
 /// Runs the script and records its result; the job state ends done or failed.
 fn run_job(data: &Path, store: &Path, runner: &dyn Runner, mode: &'static str, stamp: i64) {
-    let outcome = runner.run(protect::POWERSHELL, &script_args(data, stamp)).and_then(|code| {
+    let outcome = runner.run(protect::POWERSHELL, &script_args(data, stamp, mode)).and_then(|code| {
         let r = finish(data, store, mode, stamp, crate::timeutil::now_unix());
         if code != 0 && r.is_ok() {
             crate::log::warning!("migration script exit {code}");
@@ -240,23 +288,31 @@ fn read_json(path: &Path) -> Result<Value, String> {
 }
 
 /// Reads the script's result and records it in the store: the created rules
-/// (origin `migration:<stamp>`) and the migration itself, or the undo.
+/// (origin `migration:<stamp>`) and the migration itself, the undo, or the repair's rules.
 pub fn finish(data: &Path, store: &Path, mode: &str, stamp: i64, now: i64) -> Result<Value, String> {
-    let (_, result, ..) = job_files(data, stamp);
+    let (_, result) = run_files(data, stamp, mode);
     let r = read_json(&result)?;
     let conn = crate::store::open_write(store)?;
     let origin = format!("migration:{stamp}");
-    if mode == "apply" {
+    let record = |created: &[Value]| -> Result<(), String> {
+        for c in created {
+            conn.execute(
+                "INSERT OR REPLACE INTO rules(rule, path, dir, action, profiles, origin, created) VALUES(?1, ?2, ?3, ?4, ?5, ?6, ?7)",
+                rusqlite::params![c["name"].as_str(), c["path"].as_str(), c["dir"].as_str(), c["action"].as_str(), c["profiles"].as_i64(), origin, now],
+            )
+            .map_err(err)?;
+        }
+        Ok(())
+    };
+    if mode == "repair" {
+        let created = r["created"].as_array().cloned().unwrap_or_default();
+        record(&created)?;
+        conn.execute("UPDATE migrations SET created=created+?1 WHERE stamp=?2", rusqlite::params![created.len() as i64, stamp]).map_err(err)?;
+    } else if mode == "apply" {
         let created = r["created"].as_array().cloned().unwrap_or_default();
         let removed = r["removed"].as_i64().unwrap_or(0);
         if !created.is_empty() || removed > 0 {
-            for c in &created {
-                conn.execute(
-                    "INSERT OR REPLACE INTO rules(rule, path, dir, action, profiles, origin, created) VALUES(?1, ?2, ?3, ?4, ?5, ?6, ?7)",
-                    rusqlite::params![c["name"].as_str(), c["path"].as_str(), c["dir"].as_str(), c["action"].as_str(), c["profiles"].as_i64(), origin, now],
-                )
-                .map_err(err)?;
-            }
+            record(&created)?;
             conn.execute(
                 "INSERT OR REPLACE INTO migrations(stamp, at, removed, created, undone) VALUES(?1, ?2, ?3, ?4, 0)",
                 rusqlite::params![stamp, now, removed, created.len() as i64],
@@ -311,6 +367,78 @@ pub fn undo(conn: &Connection, data: &Path, store: &Path, runner: &dyn Runner, r
     }
     let job = json!({"mode": "undo", "stamp": stamp, "result": result.display().to_string(), "backup": backup.display().to_string()});
     launch(data, store, runner, "undo", stamp, job)
+}
+
+/// A migration that is recorded, not undone and has its backup.
+fn live_migration(conn: &Connection, data: &Path, req: &Value) -> Result<(i64, PathBuf), String> {
+    let stamp = req.get("stamp").and_then(Value::as_i64).ok_or("stamp is required")?;
+    let undone: i64 = conn.query_row("SELECT undone FROM migrations WHERE stamp=?1", [stamp], |r| r.get(0)).map_err(|_| format!("no migration {stamp}"))?;
+    if undone != 0 {
+        return Err(format!("migration {stamp} was undone"));
+    }
+    let backup = job_files(data, stamp).2;
+    if !backup.exists() {
+        return Err(format!("the backup of migration {stamp} is missing"));
+    }
+    Ok((stamp, backup))
+}
+
+/// `protect_migrate_backup {stamp}` (NET-61, read-only): the GlassWire rules the
+/// move removed, and every rule it or a repair created (also ones removed since,
+/// so a kept rule the owner deleted is not offered again).
+pub fn backup(conn: &Connection, data: &Path, req: &Value) -> Result<Value, String> {
+    let (stamp, path) = live_migration(conn, data, req)?;
+    let items: Vec<Value> = match read_json(&path)? {
+        Value::Array(a) => a,
+        Value::Null => Vec::new(),
+        one => vec![one],
+    };
+    let rules: Vec<Value> = items
+        .iter()
+        .map(|b| {
+            json!({"name": b["Name"].as_str().unwrap_or(""), "program": b["ApplicationName"].as_str().unwrap_or(""),
+                "dir": if b["Direction"].as_i64() == Some(1) { "in" } else { "out" },
+                "action": if b["Action"].as_i64() == Some(1) { "allow" } else { "block" },
+                "profiles": b["Profiles"].as_i64().unwrap_or(0) & 7, "enabled": b["Enabled"].as_bool().unwrap_or(true)})
+        })
+        .collect();
+    let mut created: Vec<Value> = Vec::new();
+    let mut add = |c: &Value| {
+        let v = json!({"path": c["path"], "dir": c["dir"], "action": c["action"], "profiles": c["profiles"]});
+        if !created.contains(&v) {
+            created.push(v);
+        }
+    };
+    if let Ok(r) = read_json(&run_files(data, stamp, "apply").1) {
+        r["created"].as_array().into_iter().flatten().for_each(&mut add);
+    }
+    let mut q = conn.prepare("SELECT path, dir, action, profiles FROM rules WHERE origin=?1").map_err(err)?;
+    let stored: Vec<Value> = q
+        .query_map([format!("migration:{stamp}")], |r| Ok(json!({"path": r.get::<_, String>(0)?, "dir": r.get::<_, String>(1)?, "action": r.get::<_, String>(2)?, "profiles": r.get::<_, i64>(3)?})))
+        .map_err(err)?
+        .collect::<Result<_, _>>()
+        .map_err(err)?;
+    stored.iter().for_each(&mut add);
+    Ok(json!({"stamp": stamp, "rules": rules, "created": created}))
+}
+
+/// `protect_migrate_repair {stamp, creates}` (NET-61): adds the rules a move left out.
+pub fn repair(conn: &Connection, data: &Path, store: &Path, runner: &dyn Runner, req: &Value, now: i64) -> Result<Value, String> {
+    if running() {
+        return Err("a migration is running".into());
+    }
+    let (stamp, backup) = live_migration(conn, data, req)?;
+    let creates: Vec<Value> = req.get("creates").and_then(Value::as_array).ok_or("creates is required")?.iter().map(check_create).collect::<Result<_, _>>()?;
+    if creates.is_empty() || creates.len() > MAX_REPAIRS {
+        return Err(format!("a repair adds 1 to {MAX_REPAIRS} rules"));
+    }
+    if !protect::protect_on(conn) {
+        return Err("turn Protect on before adding the missing rules, so they are active".into());
+    }
+    let (_, result) = run_files(data, stamp, "repair");
+    let job = json!({"mode": "repair", "stamp": stamp, "repair": now, "creates": creates,
+        "result": result.display().to_string(), "backup": backup.display().to_string()});
+    launch(data, store, runner, "repair", stamp, job)
 }
 
 /// `protect_migrate_status`: the job, the staged plan and the migrations.
@@ -393,8 +521,8 @@ pub mod tests {
         s.conn.execute("DELETE FROM meta WHERE key='protect_on'", []).unwrap();
         let r = start(&s.conn, &dir, &store, &f, 1000).unwrap();
         assert_eq!(r["stamp"], 1000);
-        assert_eq!(*f.calls.borrow(), vec![format!("{} {}", protect::POWERSHELL, script_args(&dir, 1000))]);
-        assert!(script_args(&dir, 1000).starts_with("-NoProfile -NonInteractive -ExecutionPolicy Bypass -File \""));
+        assert_eq!(*f.calls.borrow(), vec![format!("{} {}", protect::POWERSHELL, script_args(&dir, 1000, "apply"))]);
+        assert!(script_args(&dir, 1000, "apply").starts_with("-NoProfile -NonInteractive -ExecutionPolicy Bypass -File \""));
         assert_eq!(std::fs::read_to_string(dir.join(SCRIPT_NAME)).unwrap(), SCRIPT);
         let job = read_json(&dir.join("migration-1000.job.json")).unwrap();
         assert_eq!(job["mode"], "apply");
@@ -454,5 +582,66 @@ pub mod tests {
         assert!(SCRIPT.contains("advfirewall export"));
         assert!(SCRIPT.contains("$r.Grouping -ne 'GlassWire'"));
         assert!(SCRIPT.contains("Pathweft Protect m$($job.stamp)-$i $($c.dir)"));
+    }
+
+    #[test]
+    fn backup_lists_the_removed_rules_and_every_created_rule() {
+        let _g = LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        reset_state();
+        let (s, dir, _) = setup("backup");
+        assert!(backup(&s.conn, &dir, &json!({"stamp": 7})).unwrap_err().contains("no migration"));
+        s.conn.execute("INSERT INTO migrations(stamp, at, removed, created, undone) VALUES(7, 7, 2, 1, 0)", []).unwrap();
+        assert!(backup(&s.conn, &dir, &json!({"stamp": 7})).unwrap_err().contains("backup"));
+        let rules = "\u{feff}[{\"Name\":\"GlassWire.in.app_1\",\"ApplicationName\":\"C:\\\\Users\\\\other\\\\java.exe\",\"Grouping\":\"GlassWire\",\"Direction\":1,\"Action\":0,\"Enabled\":true,\"Profiles\":2147483647},\
+            {\"Name\":\"GlassWire.out.app_2\",\"ApplicationName\":\"C:\\\\Tools\\\\a.exe\",\"Grouping\":\"GlassWire\",\"Direction\":2,\"Action\":1,\"Enabled\":false,\"Profiles\":6}]";
+        std::fs::write(dir.join("migration-7.backup.json"), rules).unwrap();
+        // The move created one rule that the owner later removed (not in the store), a repair added another.
+        std::fs::write(dir.join("migration-7.result.json"), r#"{"created":[{"name":"Pathweft Protect m7-1 out","path":"C:\\Tools\\a.exe","dir":"out","action":"allow","profiles":6}]}"#).unwrap();
+        s.conn.execute("INSERT INTO rules(rule, path, dir, action, profiles, origin, created) VALUES('Pathweft Protect m7-r9-1 in', 'C:\\Users\\other\\java.exe', 'in', 'block', 7, 'migration:7', 9)", []).unwrap();
+        let r = backup(&s.conn, &dir, &json!({"stamp": 7})).unwrap();
+        assert_eq!(r["rules"][0], json!({"name": "GlassWire.in.app_1", "program": "C:\\Users\\other\\java.exe", "dir": "in", "action": "block", "profiles": 7, "enabled": true}));
+        assert_eq!(r["rules"][1]["action"], "allow");
+        assert_eq!(r["rules"][1]["enabled"], false);
+        assert_eq!(r["created"].as_array().unwrap().len(), 2, "{r}");
+        s.conn.execute("UPDATE migrations SET undone=1 WHERE stamp=7", []).unwrap();
+        assert!(backup(&s.conn, &dir, &json!({"stamp": 7})).unwrap_err().contains("undone"));
+    }
+
+    #[test]
+    fn repair_runs_the_script_and_records_the_added_rules_with_the_migration() {
+        let _g = LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        reset_state();
+        let (s, dir, store) = setup("repair");
+        let f = Fake::default();
+        s.conn.execute("INSERT INTO migrations(stamp, at, removed, created, undone) VALUES(8, 8, 3, 1, 0)", []).unwrap();
+        std::fs::write(dir.join("migration-8.backup.json"), "[]").unwrap();
+        std::fs::write(dir.join("migration-8.result.json"), r#"{"ok":true,"created":[]}"#).unwrap();
+        let c = json!({"path": r"C:\Users\other\java.exe", "dir": "in", "action": "block", "profiles": 7});
+        assert!(repair(&s.conn, &dir, &store, &f, &json!({"stamp": 8, "creates": []}), 100).is_err());
+        assert!(repair(&s.conn, &dir, &store, &f, &json!({"stamp": 8, "creates": [{"path": r"C:\a.exe", "dir": "in", "action": "block", "profiles": 9}]}), 100).is_err());
+        let r = repair(&s.conn, &dir, &store, &f, &json!({"stamp": 8, "creates": [c]}), 100).unwrap();
+        assert_eq!(r["mode"], "repair");
+        assert_eq!(*f.calls.borrow(), vec![format!("{} {}", protect::POWERSHELL, script_args(&dir, 8, "repair"))]);
+        assert!(script_args(&dir, 8, "repair").contains("migration-8.repair-job.json"));
+        let job = read_json(&dir.join("migration-8.repair-job.json")).unwrap();
+        assert_eq!((job["mode"].as_str(), job["repair"].as_i64(), job["creates"][0]["profiles"].as_i64()), (Some("repair"), Some(100), Some(7)));
+        std::fs::write(dir.join("migration-8.repair-result.json"), r#"{"mode":"repair","stamp":8,"ok":true,"created":[{"name":"Pathweft Protect m8-r100-1 in","path":"C:\\Users\\other\\java.exe","dir":"in","action":"block","profiles":7}]}"#).unwrap();
+        finish(&dir, &store, "repair", 8, 101).unwrap();
+        let (rule, origin): (String, String) = s.conn.query_row("SELECT rule, origin FROM rules", [], |r| Ok((r.get(0)?, r.get(1)?))).unwrap();
+        assert_eq!((rule.as_str(), origin.as_str()), ("Pathweft Protect m8-r100-1 in", "migration:8"));
+        let created: i64 = s.conn.query_row("SELECT created FROM migrations WHERE stamp=8", [], |r| r.get(0)).unwrap();
+        assert_eq!(created, 2);
+        // The move's own result is untouched.
+        assert_eq!(read_json(&dir.join("migration-8.result.json")).unwrap()["created"], json!([]));
+    }
+
+    #[test]
+    fn the_repair_script_checks_the_backup_before_adding_and_keeps_the_undo_prefix() {
+        let start = SCRIPT.find("$job.mode -eq 'repair'").unwrap();
+        let check = SCRIPT[start..].find("in the backup\"").unwrap();
+        let add = SCRIPT[start..].find("$fw.Rules.Add($r)").unwrap();
+        assert!(check < add);
+        assert!(SCRIPT.contains("Pathweft Protect m$($job.stamp)-r$($job.repair)-$i $($c.dir)"));
+        assert!(SCRIPT.contains("$prefix = \"Pathweft Protect m$($job.stamp)-\""));
     }
 }

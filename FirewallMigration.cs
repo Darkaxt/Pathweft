@@ -21,24 +21,6 @@ internal sealed class MigrationPlan
     public Dictionary<(string Key,string Dir,int Bit),string> Before=new();
     public int KeptBlocks=>Creates.Count(c=>c.Action=="block");
     public int KeptAllows=>Creates.Count(c=>c.Action=="allow");
-
-    public string Summary()
-    {
-        string N(int n,string one,string many)=>$"{n:N0} {(n==1?one:many)}";
-        if(GlassWire==0)return "No GlassWire rules in Windows Firewall.";
-        return $"GlassWire has {N(GlassWire,"rule","rules")}. Moving them removes {N(Removes.Length,"rule","rules")} and keeps their effect with {N(KeptBlocks,"Pathweft block rule","Pathweft block rules")} and {N(KeptAllows,"Pathweft allow rule","Pathweft allow rules")}."
-            +$" Dropped because they change nothing: {N(Missing,"rule","rules")} for programs no longer on disk, {N(Disabled,"disabled rule","disabled rules")}, {N(Redundant,"rule","rules")} the Windows defaults or other rules already decide."
-            +(Left.Length>0?$" Left in place: {N(Left.Length,"rule","rules")} limited to ports, addresses, services or interfaces, or set by Group Policy.":"");
-    }
-
-    public string Details()
-    {
-        var lines=new List<string>();
-        foreach(var c in Creates.OrderBy(c=>c.Action).ThenBy(c=>Path.GetFileName(c.Path),StringComparer.OrdinalIgnoreCase))
-            lines.Add($"Kept as Pathweft {c.Action}: {Path.GetFileName(c.Path)} {(c.Dir=="in"?"incoming":"outgoing")} ({FirewallState.ProfileText(c.Profiles)}) - {c.Reason}. {c.Path}");
-        foreach(var r in Left)lines.Add($"Left in place: \"{r.Name}\" {(r.Dir=="in"?"incoming":"outgoing")} {(r.Block?"block":"allow")}{(r.Locked?" (Group Policy)":"")}");
-        return string.Join("\n",lines);
-    }
 }
 
 internal static class FirewallMigration
@@ -116,6 +98,24 @@ internal static class FirewallMigration
         plan.Missing=removable.Count(r=>r.Enabled&&!Present(r.Key));
         plan.Redundant=removable.Count(r=>r.Enabled&&Present(r.Key)&&!effective.Contains(r));
         return plan;
+    }
+
+    /// <summary>NET-61: the rules a move left out. The state before the move is rebuilt from the rules now without the
+    /// move's own rules plus the GlassWire rules it removed (its backup); that state's plan, with today's presence test,
+    /// is compared with every rule the move or a repair created (also ones removed since, which stay removed).</summary>
+    public static MigrationCreate[] LeftOut(FirewallState now,long stamp,IEnumerable<FirewallRule> removed,IEnumerable<(string Path,string Dir,string Action,int Profiles)> created)
+    {
+        string prefix=$"Pathweft Protect m{stamp}-";
+        var before=new FirewallState{Rules=[..now.Rules.Where(r=>!r.Name.StartsWith(prefix,StringComparison.Ordinal)),..removed],
+            CurrentProfiles=now.CurrentProfiles,DefaultBlockIn=now.DefaultBlockIn,DefaultBlockOut=now.DefaultBlockOut};
+        var covered=new Dictionary<(string,string,string),int>();
+        foreach(var c in created)
+        {
+            var k=(FirewallState.ProgramKey(c.Path),c.Dir,c.Action);
+            covered[k]=covered.GetValueOrDefault(k)|(c.Profiles==0?FirewallRule.All:c.Profiles&FirewallRule.All);
+        }
+        return Plan(before).Creates.Select(c=>c with{Profiles=c.Profiles&~covered.GetValueOrDefault((FirewallState.ProgramKey(c.Path),c.Dir,c.Action))})
+            .Where(c=>c.Profiles!=0).ToArray();
     }
 
     /// <summary>Recomputes every outcome the plan recorded from the rules now; lists the ones that changed.</summary>

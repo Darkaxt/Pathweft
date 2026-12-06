@@ -31,8 +31,27 @@ internal sealed class FirewallState
     public string Error{get;init;}
     /// <summary>Reads the rules; the network scenario substitutes fixed rules.</summary>
     internal static Func<FirewallState> Source=Read;
-    /// <summary>Whether a program file exists; files other users' profiles hide count as missing.</summary>
-    internal static Func<string,bool> Exists=File.Exists;
+    /// <summary>Whether a program file is there (NET-60, Present); the network scenario substitutes it.</summary>
+    internal static Func<string,bool> Exists=Present;
+    /// <summary>The file probe and the drive or share probe behind Present; the network scenario substitutes them.</summary>
+    internal static Func<string,FileAttributes> Attributes=File.GetAttributes;
+    internal static Func<string,bool> RootAvailable=Directory.Exists;
+
+    /// <summary>NET-60 (found by the Network Index service thread): a program counts as gone only when Windows reports it
+    /// not found on a drive or share that is there. A file Windows refuses to show (another account's profile), a drive
+    /// or share that is unplugged or offline, or any other read error counts as present, so its rules are kept.</summary>
+    public static bool Present(string path)
+    {
+        try{Attributes(path);return true;}
+        catch(Exception e)when(e is FileNotFoundException or DirectoryNotFoundException)
+        {
+            string root;
+            try{root=Path.GetPathRoot(path);}catch(ArgumentException){return false;}
+            return !string.IsNullOrEmpty(root)&&!RootAvailable(root);
+        }
+        catch(ArgumentException){return false;}
+        catch(Exception e)when(e is UnauthorizedAccessException or IOException or NotSupportedException or System.Security.SecurityException){return true;}
+    }
 
     public static string ProgramKey(string program)
     {
@@ -199,7 +218,7 @@ internal sealed class FirewallReport
             $"Windows Firewall: {N(Total,"rule","rules")}, {Enabled:N0} enabled ({Blocks:N0} block, {Allows:N0} allow).",
             "By owner: "+string.Join(" · ",Groups.Take(6).Select(g=>$"{g.Group} {g.Rules:N0} ({g.Blocks:N0} blocking)"))+(Groups.Length>6?$" · {Groups.Length-6} more groups":"")+".",
             $"Duplicates: {N(DuplicateSets,"set","sets")} of enabled rules for the same program, direction and action ({N(DuplicateRules,"rule","rules")}).",
-            $"Programs missing or unreadable: {N(MissingPrograms,"enabled rule names","enabled rules name")} a program file that is not there for you.",
+            $"Programs missing: {N(MissingPrograms,"enabled rule names","enabled rules name")} a program file that is not there (files Windows does not show you and drives not connected count as there).",
             $"Allow rules overridden: {N(Shadowed,"program and direction has","programs and directions have")} both an allow and a block rule; the block wins.",
             $"Group Policy: {N(Locked,"rule is","rules are")} set by policy and locked.",
             stale>0?$"Stale Pathweft rules: {N(stale,"rule names","rules name")} a program that is no longer there; Remove stale rules deletes them.":"Stale Pathweft rules: none.",

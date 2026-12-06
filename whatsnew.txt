@@ -1,6 +1,11 @@
 # Every release's notes, newest first, shown by What's new (WhatsNewWindow.cs).
 # "## version | date | title", then the notes: "- " a point, a line in ** ** a heading, anything else a paragraph.
 
+## 1.1.163 | 2026-12-07 | GlassWire move repair
+- **GlassWire rules**: a program Windows does not let you read, or one on a drive or share that is not connected, no longer counts as gone, so its GlassWire rule is kept as a Pathweft rule.
+- **Repair**: if your last move left out such a rule, the card lists it as missing from the last move; Add puts it back as part of that move, and Undo the move still removes everything.
+- **Move card**: shown as a dialog, with the figures as rows, the kept and left rules in a table grouped by section, and real Move to Pathweft, Cancel and Undo buttons.
+
 ## 1.1.162 | 2026-12-06 | Start menu search by use
 - **Start menu search**: the programs you open most come first, by the same count as the menu's recent programs; programs you never opened follow in name order.
 

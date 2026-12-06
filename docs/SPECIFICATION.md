@@ -1,6 +1,6 @@
 # Pathweft specification
 
-Version 1.120 - 2026-12-06. Owner: Darkaxt.
+Version 1.121 - 2026-12-07. Owner: Darkaxt.
 
 ### Read-only MCP expansion (S48)
 
@@ -2833,6 +2833,9 @@ Specification 1.119 (owner on 1.1.160, 2026-12-06): NET-57..NET-59 (docs/NETWORK
 widgets are usable at once, the scanner's palette and online state as GlassWire's, the review mark in the Apps cell.
 Specification 1.120 (owner on 1.1.161, 2026-12-06): SAB-30 (stage S132): the Start menu search lists the programs opened
 most first.
+Specification 1.121 (owner on 1.1.162, 2026-12-07): NET-60..NET-62 (docs/NETWORK-MONITOR.md, stage S133): a program the
+user cannot read or on a drive that is not connected stays in the GlassWire move, a repair adds the rules the last move
+missed, the move card as a dialog with styled buttons and a grouped table.
 
 ### Lifecycle, shell integration and final delivery
 
