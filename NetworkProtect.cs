@@ -5,6 +5,7 @@ using System.Windows.Controls;
 using System.Windows.Controls.Primitives;
 using System.Windows.Data;
 using System.Windows.Media;
+using System.Windows.Threading;
 
 namespace FileExplorer;
 
@@ -66,7 +67,7 @@ internal sealed partial class PerformancePanel
     internal MenuItem[] ProtectMenuForVerification(ProtectRow row)=>ProtectMenu(row);
     internal Task ProtectReloadForVerification(){LoadProtect();return protectLoad;}
     // NET-59: whether the review mark shows in the Apps cell and in the First Seen cell of a row.
-    internal (bool Apps,bool FirstSeen) ProtectReviewMarkForVerification(ProtectRow row)
+    internal async Task<(bool Apps,bool FirstSeen)> ProtectReviewMarkForVerification(ProtectRow row)
     {
         var columns=((GridView)protectList.View).Columns;
         static bool Find(DependencyObject node)
@@ -75,8 +76,9 @@ internal sealed partial class PerformancePanel
             for(int i=0;i<VisualTreeHelper.GetChildrenCount(node);i++)if(Find(VisualTreeHelper.GetChild(node,i)))return true;
             return false;
         }
-        bool Marked(string header){var root=(FrameworkElement)columns.First(c=>c.Header as string==header).CellTemplate.LoadContent();root.DataContext=row;return Find(root);}
-        return (Marked("Apps"),Marked("First Seen"));
+        // A template loaded outside the list attaches its bindings later on the dispatcher: let them run before reading.
+        async Task<bool> Marked(string header){var root=(FrameworkElement)columns.First(c=>c.Header as string==header).CellTemplate.LoadContent();root.DataContext=row;await Dispatcher.Yield(DispatcherPriority.Background);return Find(root);}
+        return (await Marked("Apps"),await Marked("First Seen"));
     }
     internal string[] ProtectHeadersForVerification=>((GridView)protectList.View).Columns.Select(c=>c.Header as string).ToArray();
     internal bool ProtectDigestCardForVerification=>logPage.Parent!=null;

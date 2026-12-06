@@ -397,7 +397,7 @@ public partial class MainWindow
         await performance.NetworkDigestCheckNowForVerification();await performance.ProtectReloadForVerification();await settle();
         var fresh=performance.ProtectRowsForVerification.FirstOrDefault(r=>r.Id==41);
         check(fresh?.Review!=null&&fresh.ReviewVisibility==Visibility.Visible&&fresh.ReviewTip.StartsWith("To review: ")&&fresh.FirstSeenTip.StartsWith("First seen "),"NET-42 a new program to review is marked with its reason: "+fresh?.ReviewTip);
-        var marks=fresh==null?default:performance.ProtectReviewMarkForVerification(fresh);var unmarked=performance.ProtectReviewMarkForVerification(seen);
+        var marks=fresh==null?default:await performance.ProtectReviewMarkForVerification(fresh);var unmarked=await performance.ProtectReviewMarkForVerification(seen);
         check(marks.Apps&&!marks.FirstSeen&&!unmarked.Apps&&!unmarked.FirstSeen,"NET-59 the review mark is at the end of the app's row header (Apps), not in First Seen: "+marks);
         CaptureNetwork("5-protect-seen");
         string digestFile=Path.Combine(Settings.Dir,"network-digest.json");
