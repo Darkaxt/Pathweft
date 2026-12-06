@@ -705,6 +705,7 @@ internal sealed class StartMenuWindow : Window
             int fresh = StartMenuItems.Flatten(all).Count(x => x.New);
             allProgramsCount.Child = fresh > 0 ? skin.NewMark(fresh, false) : null;
             _ = StartMenuSearch.Load(o);
+            _ = StartMenuSearch.RefreshUsage(o);
             Warm();
         }
         catch (Exception ex) when (ex is COMException or IOException or UnauthorizedAccessException or InvalidOperationException)

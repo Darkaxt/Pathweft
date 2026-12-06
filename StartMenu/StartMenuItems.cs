@@ -274,9 +274,7 @@ internal static class StartMenuItems
             if (link?.Path is { } target && (excluded.Contains(Path.GetFileName(target)) || pinnedTargets.Contains(target))) continue;
             var entry = Program(path);
             if (pinnedNames.Contains(entry.Name)) continue;
-            long last = BitConverter.ToInt64(data, 60);
-            double days = last > 0 ? Math.Max(0, (DateTime.UtcNow - DateTime.FromFileTimeUtc(last)).TotalDays) : 365;
-            result.Add((runs / (1 + days / 7), entry));
+            result.Add((Score(data), entry));
         }
         var list = result.OrderByDescending(x => x.Score).Take(count).Select(x => x.Entry).ToList();
         if (list.Count < count && NewPrograms(options) is { } rule)
@@ -317,6 +315,39 @@ internal static class StartMenuItems
             }
         }
         return list;
+    }
+
+    /// Windows 7's weight of a UserAssist count: launches divided by one plus the weeks since the last one.
+    static double Score(byte[] data)
+    {
+        int runs = BitConverter.ToInt32(data, 4);
+        if (runs <= 0) return 0;
+        long last = data.Length >= 68 ? BitConverter.ToInt64(data, 60) : 0;
+        double days = last > 0 ? Math.Max(0, (DateTime.UtcNow - DateTime.FromFileTimeUtc(last)).TotalDays) : 365;
+        return runs / (1 + days / 7);
+    }
+
+    /// SAB-30: how much each program is used, by shortcut path and by packaged app id (UserAssist, as Recent weighs
+    /// it), for the search to list the programs opened most first. Empty when Windows keeps no record of opened programs.
+    internal static Dictionary<string, double> Usage(StartMenuOptions options)
+    {
+        var usage = new Dictionary<string, double>(StringComparer.OrdinalIgnoreCase);
+        if (!options.TrackPrograms) return usage;
+        foreach (var kind in (string[])["{F4E57C4B-2036-45F0-A9AB-443BCFE33D9F}", "{CEBFF5CD-ACE2-4F4F-9178-9926F41749EA}"])
+        {
+            using var root = Registry.CurrentUser.OpenSubKey($@"Software\Microsoft\Windows\CurrentVersion\Explorer\UserAssist\{kind}\Count");
+            if (root == null) continue;
+            foreach (var name in root.GetValueNames())
+            {
+                if (root.GetValue(name) is not byte[] { Length: >= 8 } data) continue;
+                double score = Score(data);
+                if (score <= 0) continue;
+                string plain = Rot13(name);
+                string key = Expand(plain) ?? plain;
+                usage[key] = usage.TryGetValue(key, out var had) ? had + score : score;
+            }
+        }
+        return usage;
     }
 
     static string Rot13(string s)

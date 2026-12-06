@@ -1,6 +1,9 @@
 # Every release's notes, newest first, shown by What's new (WhatsNewWindow.cs).
 # "## version | date | title", then the notes: "- " a point, a line in ** ** a heading, anything else a paragraph.
 
+## 1.1.162 | 2026-12-06 | Start menu search by use
+- **Start menu search**: the programs you open most come first, by the same count as the menu's recent programs; programs you never opened follow in name order.
+
 ## 1.1.161 | 2026-12-06 | Faster network widgets and a clearer scanner
 - **Network widgets**: the Network button no longer freezes Pathweft while the widgets load the first time; a widget opens its tab at once and fills in when its data arrives.
 - **Network Scanner**: GlassWire's palette: a green dot for devices that answered the last scan and a ring for the others, online devices in bright text, offline ones muted. Devices stay online after Pathweft restarts.

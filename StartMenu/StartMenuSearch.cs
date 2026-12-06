@@ -30,20 +30,45 @@ internal static class StartMenuSearch
     internal const int PerGroup = 4;
 
     static List<Entry> programs, settings;
+    static Dictionary<Entry, string[]> programKeys;
+    static Dictionary<string, double> usage = new();
     static Task loading;
 
     /// Programs and Settings are gathered once on the Shell thread, again when the Programs folders change.
     internal static Task Load(StartMenuOptions options) => loading ??= ShellWorker.Run(() =>
     {
         programs = StartMenuItems.Flatten(StartMenuItems.AllPrograms(options)).GroupBy(p => p.Name, StringComparer.CurrentCultureIgnoreCase).Select(g => g.First()).ToList();
+        programKeys = programs.ToDictionary(p => p, UsageKeys, ReferenceEqualityComparer.Instance);
+        usage = StartMenuItems.Usage(options);
         var panel = StartMenuItems.ShellMenu(@"::{26EE0668-A00A-44D7-9371-BEB064C98683}\0").Where(e => e.Kind != EntryKind.Command);
         settings = StartMenuItems.SettingsPages.Select(p => p.Entry).Concat(panel).GroupBy(e => e.Name, StringComparer.CurrentCultureIgnoreCase).Select(g => g.First()).ToList();
     });
 
     internal static void Forget() => loading = null;
 
-    /// Each typed word must start a word of the name (Windows 7's rule); names starting with the whole text first.
-    internal static List<Entry> Match(IEnumerable<Entry> list, string text)
+    /// SAB-30: Windows' launch counts read again as the menu opens, so a program just opened moves up in the search.
+    internal static Task RefreshUsage(StartMenuOptions options) => ShellWorker.Run(() => { usage = StartMenuItems.Usage(options); });
+
+    /// The names UserAssist may count a program under: its shortcut, the program the shortcut starts and its app id
+    /// (a launch from the taskbar), or a packaged app's id.
+    static string[] UsageKeys(Entry e)
+    {
+        var keys = new List<string> { e.Target, e.Owner };
+        if (e.Target?.EndsWith(".lnk", StringComparison.OrdinalIgnoreCase) == true && StartMenuShell.ReadShortcut(e.Target) is { } link)
+        {
+            keys.Add(link.Path);
+            keys.Add(StartMenuShell.AppIdOf(link));
+        }
+        return keys.Where(k => !string.IsNullOrEmpty(k)).Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
+    }
+
+    /// How much a program is used (0 when never opened or not a program).
+    internal static double Weight(Entry e, IReadOnlyDictionary<string, double> counts) =>
+        programKeys != null && programKeys.TryGetValue(e, out var keys) ? keys.Sum(k => counts.TryGetValue(k, out var w) ? w : 0) : 0;
+
+    /// Each typed word must start a word of the name (Windows 7's rule). SAB-30: the programs opened most first (by
+    /// weight), then names starting with the whole text, then shorter names.
+    internal static List<Entry> Match(IEnumerable<Entry> list, string text, Func<Entry, double> weight = null)
     {
         var words = text.Split(' ', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
         if (words.Length == 0) return [];
@@ -55,11 +80,17 @@ internal static class StartMenuSearch
                 if ((at == 0 || !char.IsLetterOrDigit(name[at - 1])) && compare.IsPrefix(name.AsSpan(at), word, ignore)) return true;
             return false;
         }
+        weight ??= _ => 0;
         return list.Where(e => words.All(w => Starts(e.Name, w)))
-            .OrderBy(e => compare.IsPrefix(e.Name, text.Trim(), ignore) ? 0 : 1).ThenBy(e => e.Name.Length).ThenBy(e => e.Name, StringComparer.CurrentCultureIgnoreCase).ToList();
+            .OrderByDescending(weight).ThenBy(e => compare.IsPrefix(e.Name, text.Trim(), ignore) ? 0 : 1).ThenBy(e => e.Name.Length).ThenBy(e => e.Name, StringComparer.CurrentCultureIgnoreCase).ToList();
     }
 
-    internal static Group Programs(string text) => programs == null ? null : Total("Programs", Match(programs, text));
+    internal static Group Programs(string text)
+    {
+        if (programs == null) return null;
+        var counts = usage;
+        return Total("Programs", Match(programs, text, e => Weight(e, counts)));
+    }
     internal static Group Settings(string text) => settings == null ? null : Total("Settings", Match(settings, text));
 
     static Group Total(string name, List<Entry> all) => new(name, all.Take(PerGroup + 1).ToList(), (ulong)all.Count, null);
