@@ -9,9 +9,10 @@ namespace FileExplorer;
 // countries with traffic lighter by their share, arcs in the accent colour from the home country,
 // a marker with the host count at each country; wheel, drag and the zoom buttons zoom and pan,
 // double-click resets.
-// NET-46: arrows run along the arcs (towards home while the country mostly downloads, in the
-// download colour; outwards in the upload colour); with Live Connections a country whose traffic a
-// refresh changed pulses: its arrows grow and a ring spreads from its marker.
+// NET-46: arrows on the arcs point home while the country mostly downloads, in the download colour,
+// and outwards in the upload colour; with Live Connections a country whose traffic a refresh changed
+// pulses: its arrows grow and a ring spreads from its marker. NET-52: the arrows run along the arcs
+// only with Live Connections (live activity); with it off they stand still and show the direction.
 // NET-48: a click on a country (not a drag) raises CountryClicked.
 internal sealed class NetworkMap : FrameworkElement
 {
@@ -37,7 +38,7 @@ internal sealed class NetworkMap : FrameworkElement
     }
 
     /// NET-46: Live Connections on: a later refresh that changes a country's traffic pulses it.
-    internal bool Live{get=>live;set{if(live==value)return;live=value;baseline=true;pulses.Clear();}}
+    internal bool Live{get=>live;set{if(live==value)return;live=value;baseline=true;pulses.Clear();overlay.InvalidateVisual();Animate();}}
 
     /// The next Set is a new view (another app or WAN & LAN), not a refresh: nothing pulses.
     internal void Rebase()=>baseline=true;
@@ -67,7 +68,7 @@ internal sealed class NetworkMap : FrameworkElement
     // The arcs move only while the map is shown; a hidden map costs no frames.
     void Animate()
     {
-        bool want=IsVisible&&IsLoaded&&(Arcs>0||pulses.Count>0);
+        bool want=IsVisible&&IsLoaded&&(live&&Arcs>0||pulses.Count>0);
         if(want==animating)return;
         animating=want;
         if(want)CompositionTarget.Rendering+=Frame;else CompositionTarget.Rendering-=Frame;
@@ -82,7 +83,7 @@ internal sealed class NetworkMap : FrameworkElement
         var now=DateTime.UtcNow;
         foreach(var old in pulses.Where(p=>now-p.Value>=PulseTime).Select(p=>p.Key).ToArray())pulses.Remove(old);
         overlay.InvalidateVisual();
-        if(Arcs==0&&pulses.Count==0)Animate();
+        if(!(live&&Arcs>0)&&pulses.Count==0)Animate();
     }
 
     static Rect bounds=Rect.Empty;
@@ -169,7 +170,7 @@ internal sealed class NetworkMap : FrameworkElement
         var accent=Res("Accent",Brushes.SteelBlue);var up=Res("TransferWarn",Brushes.Orange);var text=Res("Palette.E8EEF6",Brushes.White);
         var now=DateTime.UtcNow;
         double Pulse(string code)=>pulses.TryGetValue(code,out var at)&&now-at<PulseTime?1-(now-at).TotalMilliseconds/PulseTime.TotalMilliseconds:0;
-        double phase=((now-started).TotalMilliseconds%Trip.TotalMilliseconds)/Trip.TotalMilliseconds;
+        double phase=live?((now-started).TotalMilliseconds%Trip.TotalMilliseconds)/Trip.TotalMilliseconds:0.5;
         drawing.PushClip(new RectangleGeometry(new Rect(0,0,ActualWidth,ActualHeight)));
         Point At(string code)=>m.Transform(shapes[code].Label);
         int arrows=0;

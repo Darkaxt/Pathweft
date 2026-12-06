@@ -1,6 +1,10 @@
 # Every release's notes, newest first, shown by What's new (WhatsNewWindow.cs).
 # "## version | date | title", then the notes: "- " a point, a line in ** ** a heading, anything else a paragraph.
 
+## 1.1.159 | 2026-12-06 | Traffic Monitor fixes
+- **Apps panel**: once closed, it stays closed when you switch to the map and back to Columns; the Filter button opens it again.
+- **Map**: the arrows move along the arcs only with Live Connections on, so movement means live traffic; with it off they stand still and show the direction.
+
 ## 1.1.158 | 2026-12-06 | Performance cards scroll
 - **Performance and Network cards**: the line shows the last 60 seconds and scrolls, with each new sample entering at the right, instead of squeezing the whole recorded hour into the card and redrawing it differently every second.
 

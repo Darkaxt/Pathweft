@@ -46,7 +46,7 @@ internal sealed partial class PerformancePanel
     readonly StackPanel networkCountryRows=new();readonly TextBlock networkCountryTitle=new(){FontSize=12,FontWeight=FontWeights.SemiBold,VerticalAlignment=VerticalAlignment.Center,TextTrimming=TextTrimming.CharacterEllipsis};
     readonly Image networkCountryFlag=new(){Width=16,Height=11,Margin=new(0,0,8,0),VerticalAlignment=VerticalAlignment.Center};
     readonly TextBlock networkMapCaption=new(){FontSize=11,Margin=new(0,10,0,0),HorizontalAlignment=HorizontalAlignment.Center,VerticalAlignment=VerticalAlignment.Top,IsHitTestVisible=false};
-    bool networkMapShown,networkMapLive;string networkMapView;
+    bool networkMapShown,networkMapLive,appsPanelClosed;string networkMapView;
     NetworkHostRow[] networkMapHosts=[];
     // NET-41: WAN & LAN (0), WAN (1) or LAN (2), for the hosts, the countries and the map.
     int networkWanLan;
@@ -324,7 +324,7 @@ internal sealed partial class PerformancePanel
             var button=Action(glyph,click);button.FontFamily=new("Segoe Fluent Icons");button.FontSize=13;button.Width=button.MinWidth=30;button.MinHeight=30;button.Padding=new Thickness(0);
             AutomationProperties.SetName(button,name);button.ToolTip=name;DockPanel.SetDock(button,Dock.Right);top.Children.Add(button);return button;
         }
-        networkAppsClose=IconButton("","Close the apps panel",()=>ShowAppsPanel(false));
+        networkAppsClose=IconButton("","Close the apps panel",()=>{appsPanelClosed=true;ShowAppsPanel(false);});
         IconButton("","Search apps",()=>
         {
             bool on=networkAppSearch.Visibility!=Visibility.Visible;
@@ -377,7 +377,7 @@ internal sealed partial class PerformancePanel
         foreach(var height in new[]{GridLength.Auto,new GridLength(1,GridUnitType.Star),GridLength.Auto,GridLength.Auto})main.RowDefinitions.Add(new(){Height=height});
         // The toolbar: Filter at the left, graph/columns in the middle, the range at the right (NET-34).
         var bar=new DockPanel();main.Children.Add(bar);
-        NetworkToggle(networkFilter,"Filter","Show the apps panel","");networkFilter.Click+=(_,_)=>ShowAppsPanel(true);
+        NetworkToggle(networkFilter,"Filter","Show the apps panel","");networkFilter.Click+=(_,_)=>{appsPanelClosed=false;ShowAppsPanel(true);};
         DockPanel.SetDock(networkFilter,Dock.Left);bar.Children.Add(networkFilter);
         networkRange.ItemsSource=NetworkRanges;networkRange.SelectedIndex=2;networkRange.MinHeight=32;networkRange.Margin=new Thickness(6,0,0,6);
         networkRange.SetResourceReference(StyleProperty,"PreviewClipCombo");AutomationProperties.SetName(networkRange,"Network time range");networkRange.ToolTip="Network time range";
@@ -504,8 +504,9 @@ internal sealed partial class PerformancePanel
         networkMapHost.Visibility=mode==2?Visibility.Visible:Visibility.Collapsed;
         networkExport.Visibility=mode==1?Visibility.Visible:Visibility.Collapsed;
         // NET-41, NET-45: opening Columns shows the apps panel as its left column; its close button collapses it
-        // and the Filter button opens it again, as on the graph and the map.
-        if(mode==1)ShowAppsPanel(true);
+        // and the Filter button opens it again, as on the graph and the map. NET-51: once closed it stays closed
+        // when Columns is shown again, until Filter opens it.
+        if(mode==1&&!appsPanelClosed)ShowAppsPanel(true);
         networkCountryPopup.IsOpen=false;
         LoadNetwork();
     }

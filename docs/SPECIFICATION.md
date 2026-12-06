@@ -1,6 +1,6 @@
 # Pathweft specification
 
-Version 1.116 - 2026-12-06. Owner: Darkaxt.
+Version 1.117 - 2026-12-06. Owner: Darkaxt.
 
 ### Read-only MCP expansion (S48)
 
@@ -2824,6 +2824,8 @@ Specification 1.115 (owner on 1.1.156, 2026-12-05): COLS-08 (stage S127): a fold
 follow its size when its contents change.
 Specification 1.116 (owner on 1.1.157, 2026-12-06): MONITOR-30 (stage S128): the bottom cards draw a
 rolling 60-second window, newest at the right, instead of the whole recorded hour.
+Specification 1.117 (owner on 1.1.158, 2026-12-06): NET-51 and NET-52 (docs/NETWORK-MONITOR.md, stage S129): a closed
+apps panel stays closed; the map's arrows move only with Live Connections.
 
 ### Lifecycle, shell integration and final delivery
 

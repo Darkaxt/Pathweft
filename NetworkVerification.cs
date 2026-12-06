@@ -140,6 +140,10 @@ public partial class MainWindow
         double wide=performance.NetworkColumnsWidthForVerification;
         check(!performance.NetworkFilterPanelShownForVerification&&performance.NetworkFilterButtonShownForVerification&&wide>narrow+200&&performance.NetworkColumnsForVerification.Children.Count==3,$"NET-45 closing the apps panel in Columns shows Filter and widens the columns: {narrow:0} -> {wide:0}");
         CaptureNetwork("3a-traffic-columns-collapsed");
+        // NET-51 (owner on 1.1.158: the filter "seems to reopen itself when I switch to the global view a few time"):
+        // the closed panel stays closed when the map and then Columns are shown again
+        for(int i=0;i<2;i++){performance.NetworkModeForVerification(2);await performance.NetworkLoadForVerification;await Settle();performance.NetworkModeForVerification(1);await performance.NetworkLoadForVerification;await Settle();}
+        check(!performance.NetworkFilterPanelShownForVerification&&performance.NetworkFilterButtonShownForVerification,"NET-51 the closed apps panel stays closed after switching to the map and back to Columns twice");
         performance.NetworkClickForVerification(false);await Settle();
         check(performance.NetworkFilterPanelShownForVerification&&!performance.NetworkFilterButtonShownForVerification&&performance.NetworkColumnsWidthForVerification<wide-200,"NET-45 Filter opens the apps panel again in Columns");
         var located=performance.NetworkHostsForVerification;
@@ -177,12 +181,15 @@ public partial class MainWindow
         CaptureNetwork("3c-traffic-map");
         check(!performance.NetworkMapCaptionShownForVerification&&performance.NetworkMapUnderToolbarForVerification&&performance.NetworkLiveSwitchForVerification&&performance.NetworkZoomOrderForVerification.SequenceEqual(new[]{"Zoom in","Zoom out"})&&map.NamesDrawnForVerification>=2,
             $"NET-49 the map as GlassWire's: no caption, under the toolbar, Live Connections with its switch, + then -, country names ({map.NamesDrawnForVerification})");
-        check(map.AnimatingForVerification&&map.ArrowsDrawnForVerification>=2,$"NET-46 the shown map runs its arrows along the arcs: {map.ArrowsDrawnForVerification} arrows");
+        // NET-52 (owner on 1.1.158: the animations "should reflect live activity, not history"): with Live Connections off
+        // the arrows stand still and show the direction; with it on they run along the arcs
+        check(!map.AnimatingForVerification&&map.ArrowsDrawnForVerification>=2,$"NET-46, NET-52 with Live Connections off the map shows still arrows and runs no animation: {map.ArrowsDrawnForVerification} arrows");
         int liveFrom=fake.Requests.Count;
         performance.NetworkMapLiveForVerification(true);await Task.Delay(50);await performance.NetworkLoadForVerification;await Settle();
         bool lastTwoMinutes=fake.Requests.Skip(liveFrom).Where(r=>r.Contains("\"op\":\"hosts\"")).Select(r=>System.Text.RegularExpressions.Regex.Match(r,"\"start\":(\\d+),\"end\":(\\d+)")).Any(m=>m.Success&&long.Parse(m.Groups[2].Value)-long.Parse(m.Groups[1].Value)==120);
         check(lastTwoMinutes&&performance.NetworkMapCaptionForVerification.Contains("last 2 minutes"),"NET-39 Live Connections asks for the hosts of the last 2 minutes: "+performance.NetworkMapCaptionForVerification);
         check(map.PulsingForVerification.Length==0,"NET-46 turning Live Connections on pulses nothing");
+        check(map.AnimatingForVerification&&map.ArrowsDrawnForVerification>=2,"NET-52 with Live Connections on the arrows run along the arcs");
         performance.NetworkReloadForVerification();await Task.Delay(50);await performance.NetworkLoadForVerification;await Settle();
         var pulsing=map.PulsingForVerification;
         check(pulsing.SequenceEqual(new[]{"US"}),"NET-46 a live refresh pulses the country whose traffic changed, only it: "+string.Join(",",pulsing));
