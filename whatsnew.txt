@@ -3,7 +3,7 @@
 
 ## 1.1.159 | 2026-12-06 | Traffic Monitor fixes
 - **Apps panel**: once closed, it stays closed when you switch to the map and back to Columns; the Filter button opens it again.
-- **Map**: the arrows move along the arcs only with Live Connections on, so movement means live traffic; with it off they stand still and show the direction.
+- **Map**: arrows show only while a line is drawn in (when the map shows or a country appears), on its growing tip; after that the lines stand still, and with Live Connections a country with new traffic pulses its line.
 
 ## 1.1.158 | 2026-12-06 | Performance cards scroll
 - **Performance and Network cards**: the line shows the last 60 seconds and scrolls, with each new sample entering at the right, instead of squeezing the whole recorded hour into the card and redrawing it differently every second.

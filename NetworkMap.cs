@@ -9,10 +9,10 @@ namespace FileExplorer;
 // countries with traffic lighter by their share, arcs in the accent colour from the home country,
 // a marker with the host count at each country; wheel, drag and the zoom buttons zoom and pan,
 // double-click resets.
-// NET-46: arrows on the arcs point home while the country mostly downloads, in the download colour,
-// and outwards in the upload colour; with Live Connections a country whose traffic a refresh changed
-// pulses: its arrows grow and a ring spreads from its marker. NET-52: the arrows run along the arcs
-// only with Live Connections (live activity); with it off they stand still and show the direction.
+// NET-52 (NET-46 revised): an arc is drawn in when it appears (the map shown, another view, a new
+// country), growing towards home while the country mostly downloads and outwards otherwise, with an
+// arrow head on its growing tip in the download or upload colour; once drawn it is a plain line. With
+// Live Connections a country whose traffic a refresh changed pulses its line; nothing else moves.
 // NET-48: a click on a country (not a drag) raises CountryClicked.
 internal sealed class NetworkMap : FrameworkElement
 {
@@ -23,17 +23,18 @@ internal sealed class NetworkMap : FrameworkElement
     internal event Action<string,Point> CountryClicked;
     Vector pan;Point? dragFrom;Vector dragPan;string hovered;bool dragged;
     const double MaxZoom=12;
-    // NET-46: one trip along an arc takes this long; a pulse lasts PulseTime.
-    static readonly TimeSpan Trip=TimeSpan.FromSeconds(2.4),PulseTime=TimeSpan.FromSeconds(1.4);
+    // NET-52: an arc takes Grow to draw in; a pulse lasts PulseTime.
+    static readonly TimeSpan Grow=TimeSpan.FromSeconds(0.9),PulseTime=TimeSpan.FromSeconds(1.4);
     readonly Overlay overlay;
     readonly Dictionary<string,DateTime> pulses=new(StringComparer.OrdinalIgnoreCase);
-    readonly DateTime started=DateTime.UtcNow;
+    readonly Dictionary<string,DateTime> appeared=new(StringComparer.OrdinalIgnoreCase);
     TimeSpan lastFrame;bool animating,live,baseline;
 
     internal NetworkMap()
     {
         overlay=new Overlay(this){IsHitTestVisible=false};AddVisualChild(overlay);
-        IsVisibleChanged+=(_,_)=>Animate();
+        // NET-52: showing the map draws its arcs in again
+        IsVisibleChanged+=(_,_)=>{if(IsVisible)DrawIn(Countries.Select(c=>c.Code));Animate();};
         Unloaded+=(_,_)=>Animate();Loaded+=(_,_)=>Animate();
     }
 
@@ -51,11 +52,17 @@ internal sealed class NetworkMap : FrameworkElement
             var now=DateTime.UtcNow;
             foreach(var c in countries)if(!before.TryGetValue(c.Code,out var old)||old.In!=c.In||old.Out!=c.Out)pulses[c.Code]=now;
         }
+        // NET-52: a new view draws every arc in; a refresh only the countries it brings
+        var known=Countries.Select(c=>c.Code).ToHashSet(StringComparer.OrdinalIgnoreCase);
+        DrawIn(countries.Select(c=>c.Code).Where(code=>baseline||!known.Contains(code)));
         baseline=false;
         Countries=countries;InvalidateVisual();overlay.InvalidateVisual();ShowTip(hovered);Animate();
     }
     internal int Arcs=>Home==null?0:Countries.Count(c=>c.Code!=Home&&NetworkGeo.Shapes.ContainsKey(c.Code)&&NetworkGeo.Shapes.ContainsKey(Home));
+    void DrawIn(IEnumerable<string> codes){var now=DateTime.UtcNow;foreach(var code in codes)appeared[code]=now;}
+    bool Growing(DateTime now)=>appeared.Values.Any(at=>now-at<Grow);
     internal bool AnimatingForVerification=>animating;
+    internal int GrowingForVerification=>appeared.Values.Count(at=>DateTime.UtcNow-at<Grow);
     internal string[] PulsingForVerification=>pulses.Where(p=>DateTime.UtcNow-p.Value<PulseTime).Select(p=>p.Key).ToArray();
     internal int ArrowsDrawnForVerification{get;private set;}
     internal void ClickForVerification(string code){if(NetworkGeo.Shapes.TryGetValue(code,out var s))CountryClicked?.Invoke(code,Transform().Transform(s.Label));}
@@ -68,7 +75,7 @@ internal sealed class NetworkMap : FrameworkElement
     // The arcs move only while the map is shown; a hidden map costs no frames.
     void Animate()
     {
-        bool want=IsVisible&&IsLoaded&&(live&&Arcs>0||pulses.Count>0);
+        bool want=IsVisible&&IsLoaded&&Arcs>0&&(Growing(DateTime.UtcNow)||pulses.Count>0);
         if(want==animating)return;
         animating=want;
         if(want)CompositionTarget.Rendering+=Frame;else CompositionTarget.Rendering-=Frame;
@@ -83,7 +90,7 @@ internal sealed class NetworkMap : FrameworkElement
         var now=DateTime.UtcNow;
         foreach(var old in pulses.Where(p=>now-p.Value>=PulseTime).Select(p=>p.Key).ToArray())pulses.Remove(old);
         overlay.InvalidateVisual();
-        if(!(live&&Arcs>0)&&pulses.Count==0)Animate();
+        if(!Growing(now)&&pulses.Count==0)Animate();
     }
 
     static Rect bounds=Rect.Empty;
@@ -170,40 +177,35 @@ internal sealed class NetworkMap : FrameworkElement
         var accent=Res("Accent",Brushes.SteelBlue);var up=Res("TransferWarn",Brushes.Orange);var text=Res("Palette.E8EEF6",Brushes.White);
         var now=DateTime.UtcNow;
         double Pulse(string code)=>pulses.TryGetValue(code,out var at)&&now-at<PulseTime?1-(now-at).TotalMilliseconds/PulseTime.TotalMilliseconds:0;
-        double phase=live?((now-started).TotalMilliseconds%Trip.TotalMilliseconds)/Trip.TotalMilliseconds:0.5;
         drawing.PushClip(new RectangleGeometry(new Rect(0,0,ActualWidth,ActualHeight)));
         Point At(string code)=>m.Transform(shapes[code].Label);
         int arrows=0;
         if(Home!=null&&shapes.ContainsKey(Home))
         {
-            var from=At(Home);
+            var home=At(Home);
             foreach(var c in Countries.Where(c=>c.Code!=Home&&shapes.ContainsKey(c.Code)))
             {
-                var to=At(c.Code);var mid=new Point((from.X+to.X)/2,(from.Y+to.Y)/2);double length=(to-from).Length;
+                var there=At(c.Code);var mid=new Point((home.X+there.X)/2,(home.Y+there.Y)/2);double length=(there-home).Length;
                 var control=new Point(mid.X,mid.Y-length*0.25);
                 double pulse=Pulse(c.Code);
+                // downloads come home; uploads go out: the arc grows from where the traffic starts
+                bool inward=c.In>=c.Out;var start=inward?there:home;var end=inward?home:there;
+                double grown=appeared.TryGetValue(c.Code,out var since)?Math.Clamp((now-since).TotalMilliseconds/Grow.TotalMilliseconds,0,1):1;
+                grown=1-(1-grown)*(1-grown);
+                // the part of the quadratic Bezier up to grown (de Casteljau)
+                var c1=start+(control-start)*grown;var c2=control+(end-control)*grown;var tip=c1+(c2-c1)*grown;
                 var arc=new Pen(Faded(accent,0.55+0.45*pulse),1.4+1.6*pulse);arc.Freeze();
                 var geometry=new StreamGeometry();
-                using(var g=geometry.Open()){g.BeginFigure(from,false,false);g.QuadraticBezierTo(control,to,true,true);}
+                using(var g=geometry.Open()){g.BeginFigure(start,false,false);g.QuadraticBezierTo(c1,tip,true,true);}
                 geometry.Freeze();drawing.DrawGeometry(null,arc,geometry);
-                // downloads come home; uploads go out
-                bool inward=c.In>=c.Out;var ink=inward?accent:up;
-                int count=Math.Clamp((int)(length/90),1,4);double size=5+4*pulse;
-                for(int k=0;k<count;k++)
-                {
-                    double t=(phase+(double)k/count)%1;if(inward)t=1-t;
-                    // the quadratic Bezier and its direction at t
-                    double u=1-t;
-                    var p=new Point(u*u*from.X+2*u*t*control.X+t*t*to.X,u*u*from.Y+2*u*t*control.Y+t*t*to.Y);
-                    var d=new Vector(2*u*(control.X-from.X)+2*t*(to.X-control.X),2*u*(control.Y-from.Y)+2*t*(to.Y-control.Y));
-                    if(d.Length<0.001)continue;d.Normalize();if(inward)d=-d;
-                    var side=new Vector(-d.Y,d.X);
-                    var head=new StreamGeometry();
-                    using(var g=head.Open()){g.BeginFigure(p+d*size,true,true);g.LineTo(p-d*size*0.8+side*size*0.75,true,true);g.LineTo(p-d*size*0.4,true,true);g.LineTo(p-d*size*0.8-side*size*0.75,true,true);}
-                    head.Freeze();drawing.DrawGeometry(ink,null,head);arrows++;
-                }
+                if(grown>=1)continue;
+                var d=c2-c1;if(d.Length<0.001)continue;d.Normalize();
+                var side=new Vector(-d.Y,d.X);double size=6;
+                var head=new StreamGeometry();
+                using(var g=head.Open()){g.BeginFigure(tip+d*size,true,true);g.LineTo(tip-d*size*0.8+side*size*0.75,true,true);g.LineTo(tip-d*size*0.4,true,true);g.LineTo(tip-d*size*0.8-side*size*0.75,true,true);}
+                head.Freeze();drawing.DrawGeometry(inward?accent:up,null,head);arrows++;
             }
-            drawing.DrawEllipse(accent,null,from,4,4);
+            drawing.DrawEllipse(accent,null,home,4,4);
         }
         ArrowsDrawnForVerification=arrows;
         double dpi=VisualTreeHelper.GetDpi(this).PixelsPerDip;
@@ -214,8 +216,6 @@ internal sealed class NetworkMap : FrameworkElement
             var at=At(c.Code);
             var label=new FormattedText(c.Hosts.ToString(CultureInfo.CurrentCulture),CultureInfo.CurrentCulture,FlowDirection.LeftToRight,new Typeface("Segoe UI Semibold"),11,dark,dpi);
             double r=Math.Max(9,label.Width/2+5);
-            double pulse=Pulse(c.Code);
-            if(pulse>0){var ring=new Pen(Faded(accent,pulse),2);ring.Freeze();drawing.DrawEllipse(null,ring,at,r+(1-pulse)*16,r+(1-pulse)*16);}
             drawing.DrawEllipse(text,null,at,r,r);
             drawing.DrawText(label,new Point(at.X-label.Width/2,at.Y-label.Height/2));
         }
