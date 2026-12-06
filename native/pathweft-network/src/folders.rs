@@ -262,9 +262,10 @@ pub fn remove_rule(conn: &Connection, runner: &dyn Runner, req: &Value) -> Resul
     Ok(json!({"rule": rule, "removed": true}))
 }
 
-/// Block rules of `rules` (`protect_enable`): their names.
+/// Block rules of `rules` (`protect_enable`): their names. NET-56: the rules kept from GlassWire's
+/// (origin `migration:<stamp>`) are not Protect's switch: they keep GlassWire's behaviour.
 pub fn block_rules(conn: &Connection) -> Result<Vec<String>, String> {
-    let mut q = conn.prepare("SELECT rule FROM rules WHERE action='block' AND rule LIKE 'Pathweft Protect %' ORDER BY id").map_err(err)?;
+    let mut q = conn.prepare("SELECT rule FROM rules WHERE action='block' AND rule LIKE 'Pathweft Protect %' AND origin NOT LIKE 'migration:%' ORDER BY id").map_err(err)?;
     let v = q.query_map([], |r| r.get(0)).map_err(err)?.collect::<Result<Vec<String>, _>>().map_err(err)?;
     Ok(v)
 }
@@ -295,6 +296,15 @@ mod tests {
 
     fn count(s: &Store, origin: &str) -> i64 {
         s.conn.query_row("SELECT COUNT(*) FROM rules WHERE origin=?1", [origin], |r| r.get(0)).unwrap()
+    }
+
+    #[test]
+    fn the_protect_switch_leaves_the_kept_glasswire_rules_alone() {
+        let (s, _) = setup("switch");
+        s.conn.execute("INSERT INTO rules(rule, path, dir, action, profiles, origin, created) VALUES('Pathweft Protect f1 1 out', 'C:\\a.exe', 'out', 'block', 7, 'folder:1', 1)", []).unwrap();
+        s.conn.execute("INSERT INTO rules(rule, path, dir, action, profiles, origin, created) VALUES('Pathweft Protect m5-1 out', 'C:\\b.exe', 'out', 'block', 7, 'migration:5', 5)", []).unwrap();
+        assert_eq!(block_rules(&s.conn).unwrap(), vec!["Pathweft Protect f1 1 out".to_string()]);
+        assert_eq!(all_rules(&s.conn).unwrap().len(), 2);
     }
 
     #[test]

@@ -10,8 +10,10 @@ namespace FileExplorer;
 // allow rules a block overrides, Group Policy rules and stale Pathweft rules.
 // Pathweft changes only its own rules; other rules change only through the
 // owner-started GlassWire migration (NET-23, NET-25, FirewallMigration.cs).
-// AnyScope: any protocol, port, address, interface and no service (NET-25).
-public sealed record FirewallRule(string Name,string Group,string Program,string Dir,bool Block,bool Enabled,int Profiles,bool Locked,bool AnyScope=true)
+// AnyScope: any protocol, port, address, interface and no service (NET-25), and no list of authorized users (NET-55).
+// AppScoped: limited to an app container (a package or its owner, NET-55): a program-less rule then applies to that
+// app only, not to every program.
+public sealed record FirewallRule(string Name,string Group,string Program,string Dir,bool Block,bool Enabled,int Profiles,bool Locked,bool AnyScope=true,bool AppScoped=false)
 {
     public const int Domain=1,Private=2,Public=4,All=7;
     public bool Pathweft=>Name.StartsWith("Pathweft Protect ",StringComparison.Ordinal);
@@ -63,7 +65,13 @@ internal sealed class FirewallState
             {
                 bool any=(int)r.Protocol==256&&AnyText((string)r.LocalPorts)&&AnyText((string)r.RemotePorts)&&AnyText((string)r.LocalAddresses)&&AnyText((string)r.RemoteAddresses)
                     &&string.IsNullOrEmpty((string)r.serviceName)&&((string)r.InterfaceTypes is null or "" or "All")&&!(bool)r.EdgeTraversal;
-                rules.Add(new FirewallRule((string)r.Name??"",(string)r.Grouping??"",(string)r.ApplicationName??"",(int)r.Direction==1?"in":"out",(int)r.Action==0,(bool)r.Enabled,(int)r.Profiles,false,any));
+                // NET-55: the app-container and user conditions (INetFwRule3)
+                string package=null,owner=null,users=null;
+                try{package=(string)r.LocalAppPackageId;owner=(string)r.LocalUserOwner;users=(string)r.LocalUserAuthorizedList;}
+                catch(Exception error)when(error is COMException or Microsoft.CSharp.RuntimeBinder.RuntimeBinderException){}
+                any&=string.IsNullOrEmpty(users);
+                rules.Add(new FirewallRule((string)r.Name??"",(string)r.Grouping??"",(string)r.ApplicationName??"",(int)r.Direction==1?"in":"out",(int)r.Action==0,(bool)r.Enabled,(int)r.Profiles,false,any,
+                    !string.IsNullOrEmpty(package)||!string.IsNullOrEmpty(owner)));
                 object item=r;if(Marshal.IsComObject(item))Marshal.ReleaseComObject(item);
             }
         }
@@ -113,7 +121,7 @@ internal sealed class FirewallState
     // "v2.30|Action=Block|Active=TRUE|Dir=Out|Profile=Public|App=C:\x.exe|Name=...|"
     internal static FirewallRule ParsePolicy(string text)
     {
-        string action=null,dir=null,app="",name="",group="";bool active=true,any=true;int profiles=0;
+        string action=null,dir=null,app="",name="",group="";bool active=true,any=true,appScoped=false;int profiles=0;
         foreach(var part in text.Split('|'))
         {
             int eq=part.IndexOf('=');if(eq<=0)continue;
@@ -127,12 +135,13 @@ internal sealed class FirewallState
                 case "Name":name=v;break;
                 case "EmbedCtxt":group=v;break;
                 case "Profile":profiles|=v switch{"Domain"=>FirewallRule.Domain,"Private"=>FirewallRule.Private,"Public"=>FirewallRule.Public,_=>0};break;
-                case "Protocol" or "LA4" or "LA6" or "RA4" or "RA6" or "Svc" or "IF" or "IFType" or "Edge":any=false;break;
+                case "Protocol" or "LA4" or "LA6" or "RA4" or "RA6" or "Svc" or "IF" or "IFType" or "Edge" or "LUAuth":any=false;break;
+                case "AppPkgId" or "LUOwn":appScoped=true;break;
                 default:if(k.StartsWith("LPort",StringComparison.Ordinal)||k.StartsWith("RPort",StringComparison.Ordinal))any=false;break;
             }
         }
         if(action==null||dir==null)return null;
-        return new FirewallRule(name,group,app,dir.Equals("In",StringComparison.OrdinalIgnoreCase)?"in":"out",action.Equals("Block",StringComparison.OrdinalIgnoreCase),active,profiles==0?FirewallRule.All:profiles,true,any);
+        return new FirewallRule(name,group,app,dir.Equals("In",StringComparison.OrdinalIgnoreCase)?"in":"out",action.Equals("Block",StringComparison.OrdinalIgnoreCase),active,profiles==0?FirewallRule.All:profiles,true,any,appScoped);
     }
 
     /// <summary>Enabled block rules for a program and direction, other than Pathweft's own.</summary>
@@ -148,7 +157,7 @@ internal sealed class FirewallState
     {
         string key=ProgramKey(program);
         int mask=(dir=="in"?DefaultBlockIn:DefaultBlockOut)&CurrentProfiles;
-        return key.Length>0&&mask!=0&&!Rules.Any(r=>r.Enabled&&!r.Block&&r.Dir==dir&&(r.Key==key||r.Key.Length==0&&r.AnyScope)&&(r.ProfileMask&mask)!=0);
+        return key.Length>0&&mask!=0&&!Rules.Any(r=>r.Enabled&&!r.Block&&r.Dir==dir&&(r.Key==key||r.Key.Length==0&&r.AnyScope&&!r.AppScoped)&&(r.ProfileMask&mask)!=0);
     }
 
     public static string GroupOf(FirewallRule rule)

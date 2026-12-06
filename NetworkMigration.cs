@@ -103,7 +103,7 @@ internal sealed partial class PerformancePanel
         protectPlan=FirewallMigration.Plan(protectFirewall);
         protectMigrationText.Text=protectPlan.Summary()
             +" Pathweft keeps a backup of the whole firewall policy and of every rule it removes; Undo the move puts GlassWire's rules back."
-            +(GlassWireRunning()?" GlassWire is running: its service may add its rules again, so turn off GlassWire's firewall or uninstall it after the move.":"");
+            +(GlassWireRunning()?" GlassWire is running: its service would add its rules again. Close GlassWire and stop its service first, then move, then uninstall GlassWire.":"");
         protectMigrationDetails.Text=protectPlan.Details();
         protectMigrationDetails.Visibility=protectMigrationDetails.Text.Length>0?Visibility.Visible:Visibility.Collapsed;
         protectMigrateRun.IsEnabled=protectPlan.Removes.Length>0;

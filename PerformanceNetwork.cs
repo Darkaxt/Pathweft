@@ -45,6 +45,14 @@ internal sealed partial class PerformancePanel
     readonly Popup networkCountryPopup=new(){StaysOpen=false,AllowsTransparency=true,Placement=PlacementMode.Relative,PopupAnimation=PopupAnimation.Fade};
     readonly StackPanel networkCountryRows=new();readonly TextBlock networkCountryTitle=new(){FontSize=12,FontWeight=FontWeights.SemiBold,VerticalAlignment=VerticalAlignment.Center,TextTrimming=TextTrimming.CharacterEllipsis};
     readonly Image networkCountryFlag=new(){Width=16,Height=11,Margin=new(0,0,8,0),VerticalAlignment=VerticalAlignment.Center};
+    // NET-53: the card a graph pin opens, after GlassWire's event card; grouped pins page through a strip of markers.
+    readonly Popup networkPinPopup=new(){StaysOpen=false,AllowsTransparency=true,Placement=PlacementMode.Relative,PopupAnimation=PopupAnimation.Fade};
+    readonly StackPanel networkPinStrip=new(){Orientation=Orientation.Horizontal,HorizontalAlignment=HorizontalAlignment.Center};
+    readonly Grid networkPinPager=new(){Margin=new(0,0,0,8)};
+    readonly TextBlock networkPinWhen=new(){FontSize=12},networkPinTitle=new(){FontSize=14,FontWeight=FontWeights.SemiBold,Margin=new(0,1,0,8),TextWrapping=TextWrapping.Wrap},
+        networkPinText=new(){FontSize=12,TextWrapping=TextWrapping.Wrap,Margin=new(0,0,0,10)},networkPinName=new(){FontSize=12,VerticalAlignment=VerticalAlignment.Center,TextTrimming=TextTrimming.CharacterEllipsis};
+    readonly Image networkPinIcon=new(){Width=16,Height=16,Margin=new(0,0,8,0),VerticalAlignment=VerticalAlignment.Center};
+    Button networkPinPrevious,networkPinNext;NetworkChart.Pin[] networkPinItems=[];int networkPinIndex;
     readonly TextBlock networkMapCaption=new(){FontSize=11,Margin=new(0,10,0,0),HorizontalAlignment=HorizontalAlignment.Center,VerticalAlignment=VerticalAlignment.Top,IsHitTestVisible=false};
     bool networkMapShown,networkMapLive,appsPanelClosed;string networkMapView;
     NetworkHostRow[] networkMapHosts=[];
@@ -139,6 +147,10 @@ internal sealed partial class PerformancePanel
     internal void NetworkPauseForVerification(bool on)=>PauseNetwork(on);
     internal NetworkMap NetworkMapForVerification=>networkMap;
     internal Popup NetworkCountryPopupForVerification=>networkCountryPopup;
+    internal Popup NetworkPinPopupForVerification=>networkPinPopup;
+    internal string NetworkPinCardForVerification=>$"{networkPinWhen.Text}|{networkPinTitle.Text}|{networkPinText.Text}|{networkPinName.Text}|{networkPinStrip.Children.Count}|{networkPinPager.Visibility==Visibility.Visible}";
+    internal int NetworkPinIndexForVerification=>networkPinIndex;
+    internal void NetworkPinStepForVerification(int delta)=>ShowPin(networkPinIndex+delta);
     internal string[] NetworkCountryRowsForVerification=>networkCountryRows.Children.OfType<FrameworkElement>().Select(AutomationProperties.GetName).ToArray();
     internal string NetworkCountryTitleForVerification=>networkCountryTitle.Text;
     internal void NetworkReloadForVerification()=>LoadNetwork(appsToo:false,series:false);
@@ -419,7 +431,7 @@ internal sealed partial class PerformancePanel
         // float on it, Live Connections at its bottom-left, zoom at its bottom-right, no caption (its text is the map's name).
         Grid.SetRow(networkMapHost,0);Grid.SetRowSpan(networkMapHost,2);main.Children.Insert(0,networkMapHost);
         networkMapHost.Children.Add(networkMap);
-        BuildCountryPopup();networkMap.CountryClicked+=ShowCountryHosts;
+        BuildCountryPopup();networkMap.CountryClicked+=ShowCountryHosts;BuildPinPopup();networkChart.PinsClicked+=ShowPins;
         NetworkToggle(networkLiveButton,"Live Connections","Show only the connections of the last 2 minutes");ShowLiveSwitch();
         networkLiveButton.HorizontalAlignment=HorizontalAlignment.Left;networkLiveButton.VerticalAlignment=VerticalAlignment.Bottom;networkLiveButton.Margin=new Thickness(0,0,0,4);
         networkLiveButton.Click+=(_,_)=>SetNetworkMapLive(!networkMapLive);networkMapHost.Children.Add(networkLiveButton);
@@ -507,7 +519,7 @@ internal sealed partial class PerformancePanel
         // and the Filter button opens it again, as on the graph and the map. NET-51: once closed it stays closed
         // when Columns is shown again, until Filter opens it.
         if(mode==1&&!appsPanelClosed)ShowAppsPanel(true);
-        networkCountryPopup.IsOpen=false;
+        networkCountryPopup.IsOpen=false;networkPinPopup.IsOpen=false;
         LoadNetwork();
     }
 
@@ -614,6 +626,76 @@ internal sealed partial class PerformancePanel
         networkCountryPopup.HorizontalOffset=Math.Max(0,Math.Min(at.X-40,networkMap.ActualWidth-470));networkCountryPopup.VerticalOffset=at.Y+14;
         networkCountryPopup.IsOpen=true;
         networkCountryPopup.Child?.Focus();
+    }
+
+    void BuildPinPopup()
+    {
+        var card=new Border{CornerRadius=new(8),BorderThickness=new(1),Padding=new(14,8,8,12),Width=320,Margin=new(0,0,8,8),Focusable=true};
+        card.SetResourceReference(Border.BackgroundProperty,"Palette.1C2029");card.SetResourceReference(Border.BorderBrushProperty,"Palette.2EFFFFFF");
+        card.SetResourceReference(System.Windows.Documents.TextElement.ForegroundProperty,"Palette.E8EEF6");
+        card.Effect=new System.Windows.Media.Effects.DropShadowEffect{BlurRadius=14,ShadowDepth=3,Opacity=0.45};
+        Button Small(string glyph,string name,Action click)
+        {
+            var button=Action(glyph,click);button.FontFamily=new("Segoe Fluent Icons");button.FontSize=11;button.Width=button.MinWidth=26;button.MinHeight=26;button.Padding=new Thickness(0);
+            AutomationProperties.SetName(button,name);button.ToolTip=name;return button;
+        }
+        var top=new DockPanel();
+        var close=Small("\uE711","Close",()=>networkPinPopup.IsOpen=false);close.VerticalAlignment=VerticalAlignment.Top;DockPanel.SetDock(close,Dock.Right);top.Children.Add(close);
+        var head=new StackPanel{Margin=new(0,6,6,0)};top.Children.Add(head);
+        foreach(var w in new[]{GridLength.Auto,new GridLength(1,GridUnitType.Star),GridLength.Auto})networkPinPager.ColumnDefinitions.Add(new(){Width=w});
+        networkPinPrevious=Small("\uE76B","Previous event",()=>ShowPin(networkPinIndex-1));networkPinNext=Small("\uE76C","Next event",()=>ShowPin(networkPinIndex+1));
+        Grid.SetColumn(networkPinStrip,1);Grid.SetColumn(networkPinNext,2);
+        networkPinPager.Children.Add(networkPinPrevious);networkPinPager.Children.Add(networkPinStrip);networkPinPager.Children.Add(networkPinNext);
+        head.Children.Add(networkPinPager);
+        networkPinWhen.SetResourceReference(TextBlock.ForegroundProperty,"Muted");head.Children.Add(networkPinWhen);head.Children.Add(networkPinTitle);
+        networkPinText.SetResourceReference(TextBlock.ForegroundProperty,"Muted");networkPinText.Margin=new(0,0,6,10);
+        var app=new DockPanel();app.Children.Add(networkPinIcon);app.Children.Add(networkPinName);
+        var stack=new StackPanel();stack.Children.Add(top);stack.Children.Add(networkPinText);stack.Children.Add(app);card.Child=stack;
+        card.KeyDown+=(_,e)=>
+        {
+            if(e.Key==Key.Escape)networkPinPopup.IsOpen=false;
+            else if(e.Key==Key.Left)ShowPin(networkPinIndex-1);
+            else if(e.Key==Key.Right)ShowPin(networkPinIndex+1);
+            else return;
+            e.Handled=true;
+        };
+        networkPinPopup.Child=card;networkPinPopup.PlacementTarget=networkChart;
+    }
+    void ShowPins(NetworkChart.Pin[] items,Rect at)
+    {
+        if(items.Length==0)return;
+        networkPinItems=items;ShowPin(0);
+        var card=(FrameworkElement)networkPinPopup.Child;card.Measure(new Size(double.PositiveInfinity,double.PositiveInfinity));
+        networkPinPopup.HorizontalOffset=Math.Max(0,Math.Min(at.X+at.Width/2-card.DesiredSize.Width/2,networkChart.ActualWidth-card.DesiredSize.Width));
+        networkPinPopup.VerticalOffset=at.Top-card.DesiredSize.Height+6;
+        networkPinPopup.IsOpen=true;card.Focus();
+    }
+    // One event of the open card: its time, what happened and the app; the strip shows up to 7 markers around it.
+    void ShowPin(int index)
+    {
+        if(networkPinItems.Length==0)return;
+        networkPinIndex=Math.Clamp(index,0,networkPinItems.Length-1);var pin=networkPinItems[networkPinIndex];int count=networkPinItems.Length;
+        networkPinPager.Visibility=count>1?Visibility.Visible:Visibility.Collapsed;
+        networkPinPrevious.IsEnabled=networkPinIndex>0;networkPinNext.IsEnabled=networkPinIndex<count-1;
+        networkPinStrip.Children.Clear();
+        int first=Math.Clamp(networkPinIndex-3,0,Math.Max(0,count-7));
+        for(int k=first;k<Math.Min(count,first+7);k++)
+        {
+            int at=k;
+            var dot=new Border{Width=24,Height=24,CornerRadius=new(12),Margin=new(2,0,2,0)};dot.SetResourceReference(Border.BackgroundProperty,"RiskCaution");
+            var glyph=new TextBlock{Text="i",FontSize=13,FontWeight=FontWeights.Bold,HorizontalAlignment=HorizontalAlignment.Center,VerticalAlignment=VerticalAlignment.Center};
+            glyph.SetResourceReference(TextBlock.ForegroundProperty,"Palette.20242A");dot.Child=glyph;
+            var line=new Border{Height=2,Margin=new(5,4,5,0),CornerRadius=new(1)};if(at==networkPinIndex)line.SetResourceReference(Border.BackgroundProperty,"Accent");
+            var marker=new StackPanel{Cursor=Cursors.Hand,Background=Brushes.Transparent};marker.Children.Add(dot);marker.Children.Add(line);
+            marker.MouseLeftButtonUp+=(_,e)=>{ShowPin(at);e.Handled=true;};
+            AutomationProperties.SetName(marker,$"{networkPinItems[at].Name}, {networkPinItems[at].Time.ToLocalTime():g}");
+            networkPinStrip.Children.Add(marker);
+        }
+        networkPinWhen.Text=pin.Time.ToLocalTime().ToString("g",CultureInfo.CurrentCulture)+(count>1?$" · {networkPinIndex+1} of {count}":"");
+        networkPinTitle.Text="New app on the network";
+        networkPinText.Text="First network activity of this app."+(!string.IsNullOrEmpty(pin.Publisher)?$" Publisher: {pin.Publisher}.":pin.Signed?"":" Unsigned.");
+        var icon=Thumbnails.AppIcon(pin.Path);networkPinIcon.Source=icon;networkPinIcon.Visibility=icon==null?Visibility.Collapsed:Visibility.Visible;
+        networkPinName.Text=pin.Name;networkPinName.ToolTip=pin.Path;
     }
 
     void ShowNetworkMap()
@@ -797,7 +879,7 @@ internal sealed partial class PerformancePanel
                 tier=seriesAnswer.Value.TryGetProperty("tier",out var tr)?tr.GetString():"minute";
                 // NET-36: the graph and the navigator under it show the same buckets.
                 var buckets=NetworkChart.Buckets(seriesAnswer.Value,tier,start,end,gaps,5);
-                var pins=identities.Where(i=>i.FirstSeen>=start&&i.FirstSeen<=end&&(networkApp==null||i.Id==networkApp)).Select(i=>new NetworkChart.Pin(i.FirstSeen,i.Name)).ToArray();
+                var pins=identities.Where(i=>i.FirstSeen>=start&&i.FirstSeen<=end&&(networkApp==null||i.Id==networkApp)).Select(i=>new NetworkChart.Pin(i.FirstSeen,i.Name,i.Path,i.Publisher,i.Signed)).ToArray();
                 foreach(var chart in new[]{networkChart,networkNavigator}){chart.Set(buckets,tier,keepView:networkZoom!=null);chart.SetPins(pins);}
             }
             // NET-34: the hosts, scopes and columns cover the shown range on every range, the 5-minute one included.
@@ -1109,15 +1191,15 @@ internal sealed class NetworkGauge : FrameworkElement
 }
 
 // NET-15, NET-36: GlassWire's traffic graph in Pathweft's palette: download and upload per bucket as
-// overlaid areas, download in the accent colour over upload in the second transfer colour, drawn with
-// Pathweft's history chart geometry (PerformanceHistoryChart.SmoothRuns). A bucket with no rows is zero
+// overlaid areas, download in the accent colour over upload in the second transfer colour, drawn as
+// smooth curves through the bucket centres (NET-54, Curve). A bucket with no rows is zero
 // traffic, except inside a recorded gap, where it is unknown and drawn blank. First-activity pins sit
-// on the curve. The navigator (OverviewOnly) shows the whole range with the shown window between two
+// on the curve; a click opens the pin's card (NET-53). The navigator (OverviewOnly) shows the whole range with the shown window between two
 // handles; dragging on either narrows the window, double-click or Escape returns to the whole range.
 internal sealed class NetworkChart : FrameworkElement
 {
     internal readonly record struct Bucket(DateTimeOffset Start,double? In,double? Out);
-    internal readonly record struct Pin(DateTimeOffset Time,string Name);
+    internal readonly record struct Pin(DateTimeOffset Time,string Name,string Path=null,string Publisher=null,bool Signed=false);
     Bucket[] buckets=[];string tier="minute";Pin[] pins=[];
     double a,b,shownTop=-1;double? hover;Point? pressed;bool overviewDrag,moving,overviewOnly;double grab,dragFrom,dragTo;string coverage;
     readonly List<(Rect Bounds,Pin[] Items)> groups=[];
@@ -1128,9 +1210,13 @@ internal sealed class NetworkChart : FrameworkElement
     internal event Action RangeCleared;
     // The graph's top in bytes per bucket, for the scale button.
     internal event Action<double> TopShown;
+    // NET-53: a click on a pin (or a group of pins) opens its card.
+    internal event Action<Pin[],Rect> PinsClicked;
     internal Bucket[] Points=>buckets;
     internal bool Zoomed=>buckets.Length>0&&(a>0.001||b<buckets.Length-0.001);
     internal Pin[] Pins=>pins;
+    internal int PinGroupsForVerification=>groups.Count;
+    internal void ClickPinForVerification(int index){var g=groups[index];PinsClicked?.Invoke(g.Items,g.Bounds);}
     internal bool OverviewOnly
     {
         get=>overviewOnly;
@@ -1240,6 +1326,47 @@ internal sealed class NetworkChart : FrameworkElement
         return(downs,ups);
     }
 
+    // NET-54: GlassWire's soft curves. A monotone cubic (Fritsch-Carlson) through the bucket centres: peaks are
+    // round, the curve never overshoots a bucket's value or dips below zero, and a gap (NaN) breaks it; each run
+    // runs flat for half a bucket at both ends.
+    internal static StreamGeometry Curve(float[] values,Func<int,double> x,double step,Func<double,double> y,double baseline)
+    {
+        var geometry=new StreamGeometry();int n=values.Length;
+        using(var c=geometry.Open())
+        {
+            int i=0;
+            while(i<n)
+            {
+                if(float.IsNaN(values[i])){i++;continue;}
+                int j=i;while(j<n&&!float.IsNaN(values[j]))j++;
+                int m=j-i;var px=new double[m];var py=new double[m];
+                for(int k=0;k<m;k++){px[k]=x(i+k);py[k]=y(values[i+k]);}
+                var t=Tangents(py,step);
+                c.BeginFigure(new Point(px[0]-step/2,baseline),true,true);
+                c.LineTo(new Point(px[0]-step/2,py[0]),false,true);
+                c.LineTo(new Point(px[0],py[0]),true,true);
+                for(int k=0;k<m-1;k++)c.BezierTo(new Point(px[k]+step/3,py[k]+t[k]*step/3),new Point(px[k+1]-step/3,py[k+1]-t[k+1]*step/3),new Point(px[k+1],py[k+1]),true,true);
+                c.LineTo(new Point(px[m-1]+step/2,py[m-1]),true,true);
+                c.LineTo(new Point(px[m-1]+step/2,baseline),false,true);
+                i=j;
+            }
+        }
+        geometry.Freeze();return geometry;
+    }
+    static double[] Tangents(double[] y,double h)
+    {
+        int n=y.Length;var m=new double[n];if(n<2||h<=0)return m;
+        var d=new double[n-1];for(int k=0;k<n-1;k++)d[k]=(y[k+1]-y[k])/h;
+        for(int k=1;k<n-1;k++)m[k]=d[k-1]*d[k]<=0?0:(d[k-1]+d[k])/2;
+        for(int k=0;k<n-1;k++)
+        {
+            if(d[k]==0){m[k]=m[k+1]=0;continue;}
+            double a=m[k]/d[k],b=m[k+1]/d[k],r=a*a+b*b;
+            if(r>9){double tau=3/Math.Sqrt(r);m[k]=tau*a*d[k];m[k+1]=tau*b*d[k];}
+        }
+        return m;
+    }
+
     // The time axis: ticks at a round interval with at most one label per 90 px.
     static readonly TimeSpan[] Steps=[TimeSpan.FromSeconds(5),TimeSpan.FromSeconds(10),TimeSpan.FromSeconds(15),TimeSpan.FromSeconds(30),TimeSpan.FromMinutes(1),TimeSpan.FromMinutes(2),
         TimeSpan.FromMinutes(5),TimeSpan.FromMinutes(10),TimeSpan.FromMinutes(15),TimeSpan.FromMinutes(30),TimeSpan.FromHours(1),TimeSpan.FromHours(2),TimeSpan.FromHours(3),
@@ -1291,12 +1418,12 @@ internal sealed class NetworkChart : FrameworkElement
         }
         var (downs,ups)=Series();
         double Y(double v)=>plot.Bottom-Math.Clamp(v/max,0,1)*plot.Height;
-        var cols=new PerformanceHistoryChart.Columns(default,0,plot.Width/Span,-a*plot.Width/Span,buckets.Length);
+        double step=plot.Width/Span;
         dc.PushClip(new RectangleGeometry(plot));
         for(int i=first;i<last;i++)
             if(buckets[i].In==null){dc.PushOpacity(.10);dc.DrawRectangle(muted,null,new Rect(X(i),plot.Top,Math.Max(1,X(i+1)-X(i)),plot.Height));dc.Pop();}
-        dc.DrawGeometry(Tint(up,0x78),null,PerformanceHistoryChart.SmoothRuns(ups,cols,Y,plot.Bottom));
-        dc.DrawGeometry(Tint(down,0x8C),null,PerformanceHistoryChart.SmoothRuns(downs,cols,Y,plot.Bottom));
+        dc.DrawGeometry(Tint(up,0x78),null,Curve(ups,k=>X(k+0.5),step,Y,plot.Bottom));
+        dc.DrawGeometry(Tint(down,0x8C),null,Curve(downs,k=>X(k+0.5),step,Y,plot.Bottom));
         if(pressed!=null&&!overviewDrag&&Math.Abs(dragTo-dragFrom)>0)
         {
             double l=X(Math.Min(dragFrom,dragTo)),r=X(Math.Max(dragFrom,dragTo));
@@ -1318,7 +1445,7 @@ internal sealed class NetworkChart : FrameworkElement
             var tip=new StreamGeometry();
             using(var context=tip.Open()){context.BeginFigure(new(px-5,cy+5.5),true,true);context.LineTo(new(px,Math.Max(cy+10,py)),true,false);context.LineTo(new(px+5,cy+5.5),true,false);}
             tip.Freeze();dc.DrawGeometry(caution,null,tip);dc.DrawEllipse(caution,null,new(px,cy),9,9);
-            string count=group.Count.ToString(CultureInfo.CurrentCulture);Text(dc,count,new(px-TextWidth(count,10)/2,cy-7),back,10);
+            string count=group.Count==1?"i":group.Count.ToString(CultureInfo.CurrentCulture);Text(dc,count,new(px-TextWidth(count,10)/2,cy-7),back,10);
         }
         // The hovered bucket's time and figures at the top centre.
         if(hover is {} h)
@@ -1345,10 +1472,10 @@ internal sealed class NetworkChart : FrameworkElement
         var (downs,ups)=Series();
         double top=Math.Max(1,buckets.Max(x=>Math.Max(x.In??0,x.Out??0)));
         double NY(double v)=>nav.Bottom-Math.Clamp(v/top,0,1)*(nav.Height-2);
-        var whole=new PerformanceHistoryChart.Columns(default,0,nav.Width/buckets.Length,0,buckets.Length);
+        double navStep=nav.Width/buckets.Length;
         dc.PushClip(new RectangleGeometry(nav));
-        dc.DrawGeometry(Tint(up,0x60),null,PerformanceHistoryChart.SmoothRuns(ups,whole,NY,nav.Bottom));
-        dc.DrawGeometry(Tint(down,0x80),null,PerformanceHistoryChart.SmoothRuns(downs,whole,NY,nav.Bottom));
+        dc.DrawGeometry(Tint(up,0x60),null,Curve(ups,k=>NavX(k+0.5),navStep,NY,nav.Bottom));
+        dc.DrawGeometry(Tint(down,0x80),null,Curve(downs,k=>NavX(k+0.5),navStep,NY,nav.Bottom));
         var caution=Find("RiskCaution",Brushes.Orange);
         foreach(var pin in pins)dc.DrawEllipse(caution,null,new(NavX(IndexOf(pin.Time)),nav.Top+4),2.5,2.5);
         double l=NavX(a),r=NavX(b);var outside=Tint(muted,0x40);
@@ -1390,13 +1517,15 @@ internal sealed class NetworkChart : FrameworkElement
         if(overviewOnly)return;
         hover=Plot.Contains(p)?F(p.X):null;
         var group=groups.FirstOrDefault(g=>g.Bounds.Contains(p));
-        ToolTip=group.Items==null?coverage:"First network activity\n"+string.Join("\n",group.Items.Take(10).Select(x=>$"{x.Time.ToLocalTime():g} · {x.Name}"))+(group.Items.Length>10?$"\n{group.Items.Length:N0} apps in this group":"");
+        ToolTip=group.Items==null?coverage:null;Cursor=group.Items==null?Cursors.Cross:Cursors.Hand;
         InvalidateVisual();
     }
     protected override void OnMouseLeave(MouseEventArgs e){base.OnMouseLeave(e);hover=null;InvalidateVisual();}
     protected override void OnMouseLeftButtonDown(MouseButtonEventArgs e)
     {
         base.OnMouseLeftButtonDown(e);Focus();if(buckets.Length==0)return;var p=e.GetPosition(this);
+        var hit=groups.FirstOrDefault(g=>g.Bounds.Contains(p));
+        if(!overviewOnly&&hit.Items!=null){PinsClicked?.Invoke(hit.Items,hit.Bounds);e.Handled=true;return;}
         if(e.ClickCount>=2){Reset();e.Handled=true;return;}
         if(overviewOnly){overviewDrag=true;moving=Zoomed&&NavF(p.X)>=a&&NavF(p.X)<=b;grab=NavF(p.X)-a;}
         else if(Plot.Contains(p)){overviewDrag=false;dragFrom=dragTo=F(p.X);}

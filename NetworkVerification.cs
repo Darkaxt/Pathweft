@@ -112,6 +112,30 @@ public partial class MainWindow
         var pins=performance.NetworkChartForVerification.Pins;
         check(pins.Length==1&&pins[0].Name=="The curl executable","NET-15 first network activity in the range is pinned: "+pins.Length);
         CaptureNetwork("1-traffic-hour");
+        // NET-53 (owner on 1.1.158: "interaction is missing in the traffic graph", with GlassWire's pin event cards): a click
+        // on a pin opens its card; grouped pins page through a strip of markers.
+        var trafficChart=performance.NetworkChartForVerification;
+        check(trafficChart.PinGroupsForVerification==1,"NET-53 the pin is drawn: "+trafficChart.PinGroupsForVerification);
+        trafficChart.ClickPinForVerification(0);await Settle();
+        string pinCard=performance.NetworkPinCardForVerification;
+        check(performance.NetworkPinPopupForVerification.IsOpen&&pinCard.Contains("|New app on the network|")&&pinCard.Contains("Publisher: Microsoft Windows.")&&pinCard.Contains("|The curl executable|")&&pinCard.EndsWith("|False"),
+            "NET-53 a click on a pin opens its card: the time, what happened, the app: "+pinCard);
+        CaptureNetwork("1b-traffic-pin",performance.NetworkPinPopupForVerification.Child as FrameworkElement);
+        performance.NetworkPinPopupForVerification.IsOpen=false;
+        var pinAt=pins[0].Time;
+        trafficChart.SetPins([pins[0],new(pinAt.AddSeconds(20),"foreign.exe",@"C:\Tools\foreign.exe",null,false),new(pinAt.AddSeconds(40),"refused.exe",@"C:\Tools\refused.exe",null,false)]);await Settle();
+        trafficChart.ClickPinForVerification(0);await Settle();
+        performance.NetworkPinStepForVerification(1);await Settle();
+        pinCard=performance.NetworkPinCardForVerification;
+        check(trafficChart.PinGroupsForVerification==1&&performance.NetworkPinIndexForVerification==1&&pinCard.Contains("2 of 3")&&pinCard.Contains("|foreign.exe|")&&pinCard.Contains("Unsigned.")&&pinCard.EndsWith("|3|True"),
+            "NET-53 grouped pins page through a strip of markers: "+pinCard);
+        CaptureNetwork("1c-traffic-pins-group",performance.NetworkPinPopupForVerification.Child as FrameworkElement);
+        performance.NetworkPinPopupForVerification.IsOpen=false;trafficChart.SetPins(pins);await Settle();
+        // NET-54 (owner: the graph "looks very squared compared to the softer curves in glasswire"): a lone peak is round,
+        // reaches its value exactly and does not sit on a plateau as wide as its bucket
+        var peak=NetworkChart.Curve([0f,10f,0f],k=>10+k*20,20,v=>100-v*5,100).GetFlattenedPathGeometry(0.05,ToleranceType.Absolute);
+        var top=peak.Figures.SelectMany(f=>f.Segments).SelectMany(g=>g is PolyLineSegment line?line.Points.ToArray():g is LineSegment one?new[]{one.Point}:Array.Empty<System.Windows.Point>()).Where(q=>q.Y<peak.Bounds.Top+0.5).ToArray();
+        check(Math.Abs(peak.Bounds.Top-50)<0.01&&top.Length>0&&top.Max(q=>q.X)-top.Min(q=>q.X)<6,$"NET-54 the graph draws soft curves through the bucket centres: top {peak.Bounds.Top:0.##}, flat {top.Max(q=>q.X)-top.Min(q=>q.X):0.#} px of a 20 px bucket");
         var gauge=performance.NetworkGaugeForVerification.Split('|');var shares=gauge[5].Split('/').Select(long.Parse).ToArray();
         check(shares[0]>0&&shares[1]>0&&gauge[0]==Fmt(shares[0])&&gauge[3]==Fmt(shares[1])&&gauge[2]==Fmt(shares[0]+shares[1])&&gauge[1].EndsWith("/s")&&gauge[4].EndsWith("/s"),"NET-17, NET-28 gauge: download and upload totals with rates, the total in the arc: "+performance.NetworkGaugeForVerification);
         string scopes=performance.NetworkScopesForVerification;
@@ -447,6 +471,19 @@ public partial class MainWindow
                 $"NET-25 dropped and left in place: removes {plan.Removes.Length}, left {plan.Left.Length}, missing {plan.Missing}, disabled {plan.Disabled}, redundant {plan.Redundant}");
             check(plan.Creates.First(c=>c.Path.EndsWith("edge.exe")).Reason.Contains("overrides another rule")&&plan.Creates.First(c=>c.Path.EndsWith("cr.exe")).Reason.Contains("default would allow")
                 &&plan.Creates.First(c=>c.Path.EndsWith("p2p.exe")).Reason.Contains("no other rule allows it"),"NET-25 each kept rule says why");
+            // NET-55 (found by the Network Index service thread's review): a program-less rule limited to a Store app or to
+            // listed users is not a rule for every program, so GlassWire's own allow and block stay kept
+            FirewallRule[] scoped=[
+                new("Store app in","@{Store}","","in",false,true,FirewallRule.Domain|FirewallRule.Private,false,true,AppScoped:true),
+                Gw("GlassWire.in.app_20.profile_7.mode_1",@"C:\Apps\share.exe","in",false),
+                new("Listed users block","","","out",true,true,FirewallRule.All,false,false),
+                Gw("GlassWire.out.app_21.profile_7.mode_0",@"C:\Apps\service.exe","out",true)];
+            var scopedPlan=FirewallMigration.Plan(new FirewallState{Rules=scoped,CurrentProfiles=FirewallRule.Private|FirewallRule.Public});
+            var scopedCreates=scopedPlan.Creates.Select(c=>$"{System.IO.Path.GetFileName(c.Path)} {c.Dir} {c.Action} {c.Profiles}").OrderBy(x=>x).ToArray();
+            check(string.Join(", ",scopedCreates)=="service.exe out block 7, share.exe in allow 7","NET-55 a Store app's allow and a listed users' block do not stand in for GlassWire's rules: "+string.Join(", ",scopedCreates));
+            var storeRule=FirewallState.ParsePolicy(@"v2.30|Action=Allow|Active=TRUE|Dir=In|AppPkgId=S-1-15-2-1-2-3|LUOwn=S-1-5-21-1-2-3-1001|Name=Store|");
+            var listedRule=FirewallState.ParsePolicy(@"v2.30|Action=Block|Active=TRUE|Dir=Out|LUAuth=O:LSD:(A;;CC;;;S-1-5-21-1-2-3-1002)|Name=Listed|");
+            check(storeRule is {AppScoped:true,AnyScope:true}&&listedRule is {AppScoped:false,AnyScope:false},"NET-55 Group Policy rules keep their app-container and user conditions");
             performance.NetworkTabSelectForVerification(1);await Task.Delay(50);await performance.ProtectLoadForVerification;await settle();
             check(performance.ProtectMigrateShownForVerification,"NET-25 the GlassWire rules button shows when GlassWire rules exist");
             performance.ProtectOpenMigrationForVerification();await settle();

@@ -47,7 +47,8 @@ internal static class FirewallMigration
 
     public static bool IsGlassWire(FirewallRule rule)=>rule.Group.Equals("GlassWire",StringComparison.OrdinalIgnoreCase);
 
-    // The rules that apply to one program and direction: its own and program-less ones.
+    // The rules that apply to one program and direction: its own and program-less ones, except those limited to an
+    // app container (NET-55: a Store app's rule is not a rule for every program).
     sealed class Index
     {
         readonly Dictionary<(string,string),List<FirewallRule>> byKey=new();
@@ -56,7 +57,7 @@ internal static class FirewallMigration
         {
             foreach(var r in rules.Where(r=>r.Enabled))
             {
-                if(r.Key.Length==0){anyProgram[r.Dir].Add(r);continue;}
+                if(r.Key.Length==0){if(!r.AppScoped)anyProgram[r.Dir].Add(r);continue;}
                 if(!byKey.TryGetValue((r.Key,r.Dir),out var list))byKey[(r.Key,r.Dir)]=list=[];
                 list.Add(r);
             }

@@ -1,6 +1,6 @@
 # Pathweft specification
 
-Version 1.117 - 2026-12-06. Owner: Darkaxt.
+Version 1.118 - 2026-12-06. Owner: Darkaxt.
 
 ### Read-only MCP expansion (S48)
 
@@ -2826,6 +2826,8 @@ Specification 1.116 (owner on 1.1.157, 2026-12-06): MONITOR-30 (stage S128): the
 rolling 60-second window, newest at the right, instead of the whole recorded hour.
 Specification 1.117 (owner on 1.1.158, 2026-12-06): NET-51 and NET-52 (docs/NETWORK-MONITOR.md, stage S129): a closed
 apps panel stays closed; the map's arrows show only while an arc draws in, live activity pulses the line.
+Specification 1.118 (owner on 1.1.158, 2026-12-06, and the move review): NET-53..NET-56 (docs/NETWORK-MONITOR.md, stage
+S130): pin cards, soft graph curves, rule conditions in the GlassWire move, kept rules outside the Firewall switch.
 
 ### Lifecycle, shell integration and final delivery
 
