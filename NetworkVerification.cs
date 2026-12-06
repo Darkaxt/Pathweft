@@ -76,7 +76,8 @@ public partial class MainWindow
             bool opened=performance.Selected==PerformancePanel.Network&&performance.NetworkTabForVerification==1&&performance.Analysis.IsVisible;
             bool kept=ReferenceEquals(loading,performance.ProtectLoadForVerification);
             await loading;await performance.NetworkLoadForVerification;fake.Delay=TimeSpan.Zero;await Settle();
-            check(pending&&opened&&kept&&clickMs<500&&performance.ProtectRowsForVerification.Length>0,$"NET-57 the Protect widget opens its tab at once ({clickMs} ms) while its first load runs (running: {pending}), and that load is kept, not restarted (kept: {kept})");
+            int filled=performance.ProtectRowsForVerification.Length;
+            check(pending&&opened&&kept&&clickMs<500&&filled>0,$"NET-57 the Protect widget opens its tab at once ({clickMs} ms, opened: {opened}) while its first load runs (running: {pending}), and that load is kept, not restarted (kept: {kept}), filling {filled} rows");
             performance.Select(-1);await Settle();
         }
         performance.NetworkCardsForVerification.Children.OfType<Button>().First().RaiseEvent(new RoutedEventArgs(Button.ClickEvent));await Settle();
@@ -762,7 +763,9 @@ internal sealed class FakeNetworkService(string name)
     {
         while(!token.IsCancellationRequested)
         {
-            var server=new NamedPipeServerStream(name,PipeDirection.InOut,4,PipeTransmissionMode.Byte,PipeOptions.Asynchronous);
+            // Unlimited instances, as the network service: Traffic Monitor and Protect keep a connection each (NET-57),
+            // and connections closed by a cancelled request stay open on this side until their delayed answer.
+            var server=new NamedPipeServerStream(name,PipeDirection.InOut,NamedPipeServerStream.MaxAllowedServerInstances,PipeTransmissionMode.Byte,PipeOptions.Asynchronous);
             try{await server.WaitForConnectionAsync(token);}
             catch(OperationCanceledException){server.Dispose();return;}
             _=Task.Run(async()=>
