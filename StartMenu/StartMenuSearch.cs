@@ -38,7 +38,7 @@ internal static class StartMenuSearch
     internal static Task Load(StartMenuOptions options) => loading ??= ShellWorker.Run(() =>
     {
         programs = StartMenuItems.Flatten(StartMenuItems.AllPrograms(options)).GroupBy(p => p.Name, StringComparer.CurrentCultureIgnoreCase).Select(g => g.First()).ToList();
-        programKeys = programs.ToDictionary(p => p, UsageKeys, ReferenceEqualityComparer.Instance);
+        programKeys = programs.ToDictionary<Entry, Entry, string[]>(p => p, UsageKeys, ReferenceEqualityComparer.Instance);
         usage = StartMenuItems.Usage(options);
         var panel = StartMenuItems.ShellMenu(@"::{26EE0668-A00A-44D7-9371-BEB064C98683}\0").Where(e => e.Kind != EntryKind.Command);
         settings = StartMenuItems.SettingsPages.Select(p => p.Entry).Concat(panel).GroupBy(e => e.Name, StringComparer.CurrentCultureIgnoreCase).Select(g => g.First()).ToList();
