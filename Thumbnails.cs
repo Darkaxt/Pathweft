@@ -181,6 +181,7 @@ public static class Thumbnails
     });
     // NET-16/19: a program's own small icon for the Network view, once per path; a missing file shows its type icon.
     static readonly System.Collections.Concurrent.ConcurrentDictionary<string, BitmapSource> appIcons = new(StringComparer.OrdinalIgnoreCase);
+    internal static bool AppIconRead(string path) => string.IsNullOrEmpty(path) || appIcons.ContainsKey(path);
     internal static BitmapSource AppIcon(string path) => string.IsNullOrEmpty(path) ? null : appIcons.GetOrAdd(path, p =>
     {
         if (!System.IO.File.Exists(p)) return TypeIcon(p, false);

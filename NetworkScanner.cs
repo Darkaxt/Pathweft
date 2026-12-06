@@ -68,10 +68,12 @@ public sealed class ScannerRow
     public string Ip{get;init;}
     public string Mac{get;init;}
     public bool Online{get;init;}
+    // NET-58: GlassWire's status column, a filled dot when online and a ring when offline.
     public Brush Dot{get;init;}
+    public Brush Ring{get;init;}
+    public FontWeight NameWeight=>Online?FontWeights.SemiBold:FontWeights.Normal;
     public string LastSeenText{get;init;}
     public string FirstSeenText{get;init;}
-    public double RowOpacity=>Online?1:.5;
     public string StateText=>Online?"Online":"Offline";
 }
 
@@ -96,13 +98,14 @@ internal sealed partial class PerformancePanel
     (string Name,string Address,int Prefix)[] scannerAdapters=[];
     ScannerState scannerState;
     CancellationTokenSource scannerCancel;Task scannerWork=Task.CompletedTask;bool scanning;
-    HashSet<string> scannerOnline=new(StringComparer.OrdinalIgnoreCase);
 #if DEBUG
     internal Task ScanForVerification(){Scan();return scannerWork;}
     internal ScannerRow[] ScannerRowsForVerification=>scannerList.ItemsSource as ScannerRow[]??[];
     internal string ScannerStatusForVerification=>scannerStatus.Text;
     internal Grid ScannerPageForVerification=>scannerPage;
-    internal void ResetScannerForVerification(){scannerState=null;scannerOnline.Clear();}
+    internal void ResetScannerForVerification(){scannerState=null;}
+    internal void ReloadScannerForVerification(){scannerState=ScannerState.Load();ShowScanner();}
+    internal Brush ScannerForegroundForVerification(ScannerRow row)=>(scannerList.ItemContainerGenerator.ContainerFromItem(row) as Control)?.Foreground;
 #endif
 
     void BuildScanner()
@@ -133,13 +136,15 @@ internal sealed partial class PerformancePanel
         scannerStatus.SetResourceReference(TextBlock.ForegroundProperty,"Muted");Grid.SetRow(scannerStatus,1);scannerPage.Children.Add(scannerStatus);
         scannerList.SetResourceReference(Control.ForegroundProperty,"Palette.E8EEF6");AutomationProperties.SetName(scannerList,"Network devices");
         var item=new Style(typeof(ListViewItem)){BasedOn=Application.Current?.TryFindResource(typeof(ListViewItem)) as Style};
-        item.Setters.Add(new Setter(UIElement.OpacityProperty,new Binding("RowOpacity")));
+        // NET-58: online devices in the list's bright text, offline ones in the muted text (GlassWire's palette).
+        var offline=new DataTrigger{Binding=new Binding("Online"),Value=false};offline.Setters.Add(new Setter(Control.ForegroundProperty,new DynamicResourceExtension("Muted")));item.Triggers.Add(offline);
         item.Setters.Add(new Setter(AutomationProperties.NameProperty,new MultiBinding{StringFormat="{0}, {1}, {2}, {3}, {4}",Bindings={new Binding("Name"),new Binding("Description"),new Binding("Ip"),new Binding("Mac"),new Binding("StateText")}}));
         scannerList.ItemContainerStyle=item;
         var view=new GridView{AllowsColumnReorder=false};
-        // NET-43: GlassWire's columns: type icon, Name, Description, System, IP, MAC, Last Seen, First Seen.
-        view.Columns.Add(new GridViewColumn{Header="",CellTemplate=DeviceCell(),Width=44});
-        view.Columns.Add(new GridViewColumn{Header="Name",CellTemplate=TextCell("Name"),Width=200});
+        // NET-43, NET-58: GlassWire's columns: status, type icon, Name, Description, System, IP, MAC, Last Seen, First Seen.
+        view.Columns.Add(new GridViewColumn{Header="",CellTemplate=StatusCell(),Width=26});
+        view.Columns.Add(new GridViewColumn{Header="Type",CellTemplate=DeviceCell(),Width=48});
+        view.Columns.Add(new GridViewColumn{Header="Name",CellTemplate=NameCell(),Width=200});
         view.Columns.Add(new GridViewColumn{Header="Description",CellTemplate=TextCell("Description"),Width=200});
         view.Columns.Add(new GridViewColumn{Header="System",DisplayMemberBinding=new Binding("System"),Width=90});
         view.Columns.Add(new GridViewColumn{Header="IP",DisplayMemberBinding=new Binding("Ip"),Width=120});
@@ -150,18 +155,37 @@ internal sealed partial class PerformancePanel
         scannerTimer.Tick+=(_,_)=>{if(scannerState?.AutoScan==true&&!disposed)Scan();};
     }
 
-    // The type icon with the online dot at its corner.
+    // NET-58: the status dot, filled when the device answered the last scan, a ring when it did not.
+    static DataTemplate StatusCell()
+    {
+        var dot=new FrameworkElementFactory(typeof(System.Windows.Shapes.Ellipse));dot.SetValue(FrameworkElement.WidthProperty,7d);dot.SetValue(FrameworkElement.HeightProperty,7d);
+        dot.SetValue(FrameworkElement.VerticalAlignmentProperty,VerticalAlignment.Center);dot.SetValue(FrameworkElement.HorizontalAlignmentProperty,HorizontalAlignment.Center);
+        dot.SetBinding(System.Windows.Shapes.Shape.FillProperty,new Binding("Dot"));dot.SetBinding(System.Windows.Shapes.Shape.StrokeProperty,new Binding("Ring"));dot.SetValue(System.Windows.Shapes.Shape.StrokeThicknessProperty,1.2d);
+        dot.SetBinding(FrameworkElement.ToolTipProperty,new Binding("StateText"));
+        return new DataTemplate{VisualTree=dot};
+    }
+
+    // The device type's icon.
     static DataTemplate DeviceCell()
     {
-        var cell=new FrameworkElementFactory(typeof(Grid));cell.SetValue(FrameworkElement.WidthProperty,24d);cell.SetValue(FrameworkElement.HeightProperty,20d);
-        cell.SetBinding(FrameworkElement.ToolTipProperty,new Binding("TypeTip"));
         var glyph=new FrameworkElementFactory(typeof(TextBlock));glyph.SetBinding(TextBlock.TextProperty,new Binding("Glyph"));glyph.SetValue(TextBlock.FontFamilyProperty,new FontFamily("Segoe Fluent Icons"));
-        glyph.SetValue(TextBlock.FontSizeProperty,16d);glyph.SetValue(FrameworkElement.VerticalAlignmentProperty,VerticalAlignment.Center);glyph.SetValue(FrameworkElement.HorizontalAlignmentProperty,HorizontalAlignment.Left);cell.AppendChild(glyph);
-        var dot=new FrameworkElementFactory(typeof(System.Windows.Shapes.Ellipse));dot.SetValue(FrameworkElement.WidthProperty,7d);dot.SetValue(FrameworkElement.HeightProperty,7d);
-        dot.SetValue(FrameworkElement.VerticalAlignmentProperty,VerticalAlignment.Bottom);dot.SetValue(FrameworkElement.HorizontalAlignmentProperty,HorizontalAlignment.Right);
-        dot.SetBinding(System.Windows.Shapes.Shape.FillProperty,new Binding("Dot"));cell.AppendChild(dot);
-        return new DataTemplate{VisualTree=cell};
+        glyph.SetValue(TextBlock.FontSizeProperty,18d);glyph.SetValue(FrameworkElement.VerticalAlignmentProperty,VerticalAlignment.Center);glyph.SetValue(FrameworkElement.HorizontalAlignmentProperty,HorizontalAlignment.Center);
+        glyph.SetBinding(FrameworkElement.ToolTipProperty,new Binding("TypeTip"));
+        return new DataTemplate{VisualTree=glyph};
     }
+
+    // NET-58: the name, semibold while the device is online.
+    static DataTemplate NameCell()
+    {
+        var text=new FrameworkElementFactory(typeof(TextBlock));text.SetBinding(TextBlock.TextProperty,new Binding("Name"));text.SetBinding(FrameworkElement.ToolTipProperty,new Binding("Name"));
+        text.SetBinding(TextBlock.FontWeightProperty,new Binding("NameWeight"));
+        text.SetValue(TextBlock.TextTrimmingProperty,TextTrimming.CharacterEllipsis);text.SetValue(FrameworkElement.VerticalAlignmentProperty,VerticalAlignment.Center);
+        return new DataTemplate{VisualTree=text};
+    }
+
+    // NET-58: a device is online when it answered the last scan (a scan sets its LastSeen to the scan's
+    // time), so the state survives a restart of Pathweft.
+    static bool Online(ScannerState state,ScannerDevice d)=>state?.LastScan is {} last&&d.LastSeen>=last;
 
     // The adapters and the stored devices; a scan never starts here.
     void LoadScanner()
@@ -233,7 +257,6 @@ internal sealed partial class PerformancePanel
                 if(system!=null)device.System=system;
             }
             state.LastScan=now;state.Save();
-            scannerOnline=new(found.Select(f=>f.Mac),StringComparer.OrdinalIgnoreCase);
             scannerStatus.Text=$"{found.Length} device{(found.Length==1?"":"s")} answered on {adapter.Name}.";
         }
         catch(Exception error)when(error is SocketException or NetworkInformationException or InvalidOperationException){scannerStatus.Text=error.Message;}
@@ -270,8 +293,8 @@ internal sealed partial class PerformancePanel
         var online=TryFindResource("NetworkAllowed") as Brush??Brushes.LimeGreen;var offline=TryFindResource("Muted") as Brush??Brushes.Gray;
         scannerList.ItemsSource=devices.Select(d=>
         {
-            bool on=scannerOnline.Contains(d.Mac);
-            return new ScannerRow{Name=DeviceName(d),Description=DeviceDescription(d),System=d.System,Type=d.Type,Glyph=ScannerRules.Glyph(d.Type),Ip=d.Ip,Mac=d.Mac,Online=on,Dot=on?online:offline,LastSeenText=on?"Now":d.LastSeen.ToLocalTime().ToString("g"),FirstSeenText=d.FirstSeen.ToLocalTime().ToString("g")};
+            bool on=Online(state,d);
+            return new ScannerRow{Name=DeviceName(d),Description=DeviceDescription(d),System=d.System,Type=d.Type,Glyph=ScannerRules.Glyph(d.Type),Ip=d.Ip,Mac=d.Mac,Online=on,Dot=on?online:Brushes.Transparent,Ring=on?online:offline,LastSeenText=d.LastSeen.ToLocalTime().ToString("g"),FirstSeenText=d.FirstSeen.ToLocalTime().ToString("g")};
         }).OrderByDescending(r=>r.Online).ThenBy(r=>IpOrder(r.Ip)).ToArray();
         scannerAgo.Text=state?.LastScan is {} last?"Scanned "+Ago(DateTimeOffset.UtcNow-last):"Not scanned yet";
         ShowScannerCard();
@@ -285,7 +308,7 @@ internal sealed partial class PerformancePanel
     {
         if(scannerCard==null)return;
         var state=scannerState??=ScannerState.Load();
-        int known=state.Devices.Count,online=state.Devices.Count(d=>scannerOnline.Contains(d.Mac));
+        int known=state.Devices.Count,online=state.Devices.Count(d=>Online(state,d));
         scannerCardValue.Text=state.LastScan==null?"—":$"{online} device{(online==1?"":"s")}";
         scannerCardText.Text=state.LastScan is {} last?$"{known} known · scanned {Ago(DateTimeOffset.UtcNow-last)}":"Not scanned yet";
         int index=scannerAdapter.SelectedIndex;

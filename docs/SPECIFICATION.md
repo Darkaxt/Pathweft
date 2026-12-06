@@ -1,6 +1,6 @@
 # Pathweft specification
 
-Version 1.118 - 2026-12-06. Owner: Darkaxt.
+Version 1.119 - 2026-12-06. Owner: Darkaxt.
 
 ### Read-only MCP expansion (S48)
 
@@ -2828,6 +2828,8 @@ Specification 1.117 (owner on 1.1.158, 2026-12-06): NET-51 and NET-52 (docs/NETW
 apps panel stays closed; the map's arrows show only while an arc draws in, live activity pulses the line.
 Specification 1.118 (owner on 1.1.158, 2026-12-06, and the move review): NET-53..NET-56 (docs/NETWORK-MONITOR.md, stage
 S130): pin cards, soft graph curves, rule conditions in the GlassWire move, kept rules outside the Firewall switch.
+Specification 1.119 (owner on 1.1.160, 2026-12-06): NET-57..NET-59 (docs/NETWORK-MONITOR.md, stage S131): the network
+widgets are usable at once, the scanner's palette and online state as GlassWire's, the review mark in the Apps cell.
 
 ### Lifecycle, shell integration and final delivery
 

@@ -1,6 +1,11 @@
 # Every release's notes, newest first, shown by What's new (WhatsNewWindow.cs).
 # "## version | date | title", then the notes: "- " a point, a line in ** ** a heading, anything else a paragraph.
 
+## 1.1.161 | 2026-12-06 | Faster network widgets and a clearer scanner
+- **Network widgets**: the Network button no longer freezes Pathweft while the widgets load the first time; a widget opens its tab at once and fills in when its data arrives.
+- **Network Scanner**: GlassWire's palette: a green dot for devices that answered the last scan and a ring for the others, online devices in bright text, offline ones muted. Devices stay online after Pathweft restarts.
+- **Protect**: the mark of a new program to review moved from First Seen to the end of the program's name.
+
 ## 1.1.160 | 2026-12-06 | Graph events and GlassWire move fixes
 - **Graph pins**: click a pin for its card: when, what happened and the app; pins that sit together page through a strip of markers.
 - **Graph curves**: download and upload are drawn as soft curves through each time slice, as in GlassWire, instead of flat steps.

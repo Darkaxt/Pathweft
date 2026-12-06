@@ -24,7 +24,17 @@ namespace FileExplorer;
 internal sealed partial class PerformancePanel
 {
     internal const int Network=5;
-    NetworkClient networkClient=NetworkClient.Shared;
+    NetworkClient networkClient=NetworkClient.Shared,protectReader;
+    // NET-57: Protect's loads read on a connection of their own (the service serves each connection on
+    // its own thread), so its slow 24-hour queries do not hold up the Traffic Monitor's requests.
+    NetworkClient ProtectReader
+    {
+        get
+        {
+            if(protectReader?.PipeName==networkClient.PipeName)return protectReader;
+            protectReader?.Dispose();return protectReader=new(networkClient.PipeName);
+        }
+    }
     readonly DispatcherTimer networkTimer=new(){Interval=TimeSpan.FromSeconds(2)};
     readonly Queue<(DateTimeOffset Time,double? Value)> networkHistory=new();
     (double In,double Out)? networkRate;string networkIssue="Connecting to the network service";
@@ -295,7 +305,9 @@ internal sealed partial class PerformancePanel
         networkPage.Content=tab switch{1=>protectPage,2=>scannerPage,_=>trafficPage};
         ShowNetworkStatus();ShowNetworkTitle();MarkNetworkWidgets();
         if(selected!=Network)return;
-        if(tab==0)LoadNetwork();else if(tab==1)LoadProtect();else LoadScanner();
+        // NET-57: the tab opens at once with what the widgets already loaded; a load still running
+        // finishes into it instead of being cancelled and started again.
+        if(tab==0){if(networkLoad.IsCompleted)LoadNetwork();}else if(tab==1){if(protectLoad.IsCompleted)LoadProtect();}else LoadScanner();
     }
     void ShowNetworkTitle()=>networkTitle.Text=networkTab switch{1=>"Protect",2=>"Network Scanner",_=>networkAppName==null?"Traffic Monitor":"Traffic Monitor · "+networkAppName};
     // The status line belongs to the Traffic Monitor and shows only an error or an absent service.
@@ -758,21 +770,15 @@ internal sealed partial class PerformancePanel
             // NET-33: the card is continuous like the CPU card. The service records all the time, so on
             // entering Network mode, and after the panel was hidden or minimized, the last hour is seeded
             // from its 5-second fine tier; the live polls continue it every 2 s.
-            if(networkHistory.Count==0||DateTimeOffset.UtcNow-networkHistory.Last().Time>TimeSpan.FromSeconds(10))await SeedNetworkHistoryAsync();
+            // NET-57: the live rate first, so the Traffic Monitor widget shows a value before the hour is seeded.
+            bool seed=networkHistory.Count==0||DateTimeOffset.UtcNow-networkHistory.Last().Time>TimeSpan.FromSeconds(10);
             JsonElement? live=null;string issue=null;
             try{live=await networkClient.RequestAsync("live",new{seconds=10},CancellationToken.None);}
             catch(InvalidOperationException error){issue=error.Message;}
+            if(seed&&!disposed){ShowLiveRate(live,issue);RefreshNetworkCard();await SeedNetworkHistoryAsync();}
             if(disposed)return;
             var now=DateTimeOffset.UtcNow;
-            if(live is {} answer)
-            {
-                var rows=networkLive=NetworkAppRow.ParseLive(answer);
-                double rx=rows.Where(r=>r.Kind!="tunnel").Sum(r=>r.InRate),tx=rows.Where(r=>r.Kind!="tunnel").Sum(r=>r.OutRate);
-                networkRate=(rx,tx);
-                long lag=answer.TryGetProperty("lag_s",out var l)&&l.ValueKind==JsonValueKind.Number?l.GetInt64():0;
-                networkIssue=answer.TryGetProperty("latest",out var latest)&&latest.ValueKind==JsonValueKind.Null?"No traffic recorded yet":lag>30?$"Last record {lag:N0} s ago":null;
-            }
-            else{networkRate=null;networkLive=[];networkIssue=issue??networkClient.LastError??"The network monitor service is not running.";}
+            ShowLiveRate(live,issue);
             while(networkHistory.Count>0&&(networkHistory.Count>=4000||now-networkHistory.Peek().Time>=TimeSpan.FromHours(1)))networkHistory.Dequeue();
             networkHistory.Enqueue((now,networkRate is {} rate?rate.In+rate.Out:null));
             Refresh();
@@ -782,6 +788,19 @@ internal sealed partial class PerformancePanel
             ShowNetworkSummary();
         }
         finally{networkPolling=false;}
+    }
+
+    void ShowLiveRate(JsonElement? live,string issue)
+    {
+        if(live is {} answer)
+        {
+            var rows=networkLive=NetworkAppRow.ParseLive(answer);
+            double rx=rows.Where(r=>r.Kind!="tunnel").Sum(r=>r.InRate),tx=rows.Where(r=>r.Kind!="tunnel").Sum(r=>r.OutRate);
+            networkRate=(rx,tx);
+            long lag=answer.TryGetProperty("lag_s",out var l)&&l.ValueKind==JsonValueKind.Number?l.GetInt64():0;
+            networkIssue=answer.TryGetProperty("latest",out var latest)&&latest.ValueKind==JsonValueKind.Null?"No traffic recorded yet":lag>30?$"Last record {lag:N0} s ago":null;
+        }
+        else{networkRate=null;networkLive=[];networkIssue=issue??networkClient.LastError??"The network monitor service is not running.";}
     }
 
     // NET-33: the last hour of the fine tier as rates (bucket bytes / 5 s); a recorded gap stays a gap.
@@ -859,7 +878,10 @@ internal sealed partial class PerformancePanel
                 if(token.IsCancellationRequested)return;
                 if(usage==null){ShowNetworkAbsent();return;}
                 var rows=live?NetworkAppRow.ParseLive(usage.Value):NetworkAppRow.ParseUsage(usage.Value);
-                foreach(var row in rows)row.Icon=paths.TryGetValue(row.App,out var p)?Thumbnails.AppIcon(p):null;
+                // NET-57: the shell icons are read off the UI thread (the first load reads one per app).
+                int SetIcons(){foreach(var row in rows)row.Icon=paths.TryGetValue(row.App,out var p)?Thumbnails.AppIcon(p):null;return 0;}
+                if(rows.All(r=>!paths.TryGetValue(r.App,out var p)||Thumbnails.AppIconRead(p)))SetIcons();else await PaneView.RunSta(SetIcons);
+                if(token.IsCancellationRequested)return;
                 networkAppRows=rows;ShowNetworkApps(rows);
                 var loop=!live&&usage.Value.TryGetProperty("totals",out var totals)&&totals.TryGetProperty("loopback",out var l)?NetworkTraffic.Of(l):new(0,0);
                 networkScopes["local"]=loop;
@@ -886,7 +908,9 @@ internal sealed partial class PerformancePanel
             var hosts=await networkClient.RequestAsync("hosts",new{start=f,end=t,app=networkApp,limit=networkColumnsShown||networkMapShown?1000:200},token);
             if(token.IsCancellationRequested)return;
             if(hosts==null){ShowNetworkAbsent();return;}
-            networkHostRows=NetworkHostRow.Parse(hosts.Value);
+            // NET-57: the country lookups wait for the country table, so the hosts are parsed off the UI thread.
+            networkHostRows=await Task.Run(()=>NetworkHostRow.Parse(hosts.Value));
+            if(token.IsCancellationRequested)return;
             var scopes=hosts.Value.TryGetProperty("scopes",out var sc)?sc:default;
             NetworkTraffic Scope(string name)=>scopes.ValueKind==JsonValueKind.Object&&scopes.TryGetProperty(name,out var v)?NetworkTraffic.Of(v):new(0,0);
             foreach(var name in new[]{"internet","lan","tailscale"})networkScopes[name]=Scope(name);
@@ -904,7 +928,8 @@ internal sealed partial class PerformancePanel
                     var recent=await networkClient.RequestAsync("hosts",new{start=now-120,end=now,app=networkApp,limit=1000},token);
                     if(token.IsCancellationRequested)return;
                     if(recent==null){ShowNetworkAbsent();return;}
-                    shown=NetworkHostRow.Parse(recent.Value);
+                    shown=await Task.Run(()=>NetworkHostRow.Parse(recent.Value));
+                    if(token.IsCancellationRequested)return;
                 }
                 networkMapHosts=shown;ShowNetworkMap();
             }

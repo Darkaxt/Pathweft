@@ -65,6 +65,19 @@ internal sealed partial class PerformancePanel
     internal Task ProtectRemoveStaleForVerification(){RemoveStale();return protectChange;}
     internal MenuItem[] ProtectMenuForVerification(ProtectRow row)=>ProtectMenu(row);
     internal Task ProtectReloadForVerification(){LoadProtect();return protectLoad;}
+    // NET-59: whether the review mark shows in the Apps cell and in the First Seen cell of a row.
+    internal (bool Apps,bool FirstSeen) ProtectReviewMarkForVerification(ProtectRow row)
+    {
+        var columns=((GridView)protectList.View).Columns;
+        static bool Find(DependencyObject node)
+        {
+            if(node is TextBlock{Text:"\uE7BA"} mark&&mark.Visibility==Visibility.Visible)return true;
+            for(int i=0;i<VisualTreeHelper.GetChildrenCount(node);i++)if(Find(VisualTreeHelper.GetChild(node,i)))return true;
+            return false;
+        }
+        bool Marked(string header){var root=(FrameworkElement)columns.First(c=>c.Header as string==header).CellTemplate.LoadContent();root.DataContext=row;return Find(root);}
+        return (Marked("Apps"),Marked("First Seen"));
+    }
     internal string[] ProtectHeadersForVerification=>((GridView)protectList.View).Columns.Select(c=>c.Header as string).ToArray();
     internal bool ProtectDigestCardForVerification=>logPage.Parent!=null;
 #endif
@@ -133,7 +146,7 @@ internal sealed partial class PerformancePanel
         VirtualizingPanel.SetIsVirtualizing(protectList,true);VirtualizingPanel.SetVirtualizationMode(protectList,VirtualizationMode.Recycling);ScrollViewer.SetCanContentScroll(protectList,true);
         var view=new GridView{AllowsColumnReorder=false};
         // NET-37: GlassWire's columns, in its order.
-        view.Columns.Add(new GridViewColumn{Header="Apps",CellTemplate=NetworkAppCell(),Width=170});
+        view.Columns.Add(new GridViewColumn{Header="Apps",CellTemplate=ProtectAppCell(),Width=170});
         view.Columns.Add(new GridViewColumn{Header="In Connections",CellTemplate=PillCell("In"),Width=112});
         view.Columns.Add(new GridViewColumn{Header="Out Connections",CellTemplate=PillCell("Out"),Width=112});
         view.Columns.Add(new GridViewColumn{Header="Version",CellTemplate=VersionCell(),Width=64});
@@ -172,17 +185,29 @@ internal sealed partial class PerformancePanel
         return [snooze,mute];
     }
 
-    // NET-42: the first-seen date, with a mark and its reason for a new program to review.
+    // NET-59: the app's icon and name, with the mark of a new program to review (NET-42) at the end of
+    // the row's header; its tooltip gives the reason.
+    static DataTemplate ProtectAppCell()
+    {
+        var body=new FrameworkElementFactory(typeof(DockPanel));
+        var icon=new FrameworkElementFactory(typeof(Image));icon.SetValue(FrameworkElement.WidthProperty,16d);icon.SetValue(FrameworkElement.HeightProperty,16d);icon.SetValue(FrameworkElement.MarginProperty,new Thickness(0,0,6,0));
+        icon.SetBinding(Image.SourceProperty,new Binding("Icon"));icon.SetValue(DockPanel.DockProperty,Dock.Left);body.AppendChild(icon);
+        var mark=new FrameworkElementFactory(typeof(TextBlock));mark.SetValue(TextBlock.TextProperty,"\uE7BA");mark.SetValue(TextBlock.FontFamilyProperty,new FontFamily("Segoe Fluent Icons"));
+        mark.SetValue(TextBlock.FontSizeProperty,12d);mark.SetValue(FrameworkElement.MarginProperty,new Thickness(6,0,0,0));mark.SetValue(FrameworkElement.VerticalAlignmentProperty,VerticalAlignment.Center);mark.SetValue(DockPanel.DockProperty,Dock.Right);
+        mark.SetResourceReference(TextBlock.ForegroundProperty,"RiskHigh");mark.SetBinding(UIElement.VisibilityProperty,new Binding("ReviewVisibility"));
+        mark.SetBinding(FrameworkElement.ToolTipProperty,new Binding("ReviewTip"));mark.SetBinding(AutomationProperties.NameProperty,new Binding("ReviewTip"));body.AppendChild(mark);
+        var text=new FrameworkElementFactory(typeof(TextBlock));text.SetBinding(TextBlock.TextProperty,new Binding("Name"));text.SetValue(TextBlock.TextTrimmingProperty,TextTrimming.CharacterEllipsis);text.SetValue(FrameworkElement.VerticalAlignmentProperty,VerticalAlignment.Center);
+        text.SetBinding(FrameworkElement.ToolTipProperty,new Binding("Name"));body.AppendChild(text);
+        return new DataTemplate{VisualTree=body};
+    }
+
+    // NET-42: the first-seen date.
     static DataTemplate FirstSeenCell()
     {
-        var body=new FrameworkElementFactory(typeof(StackPanel));body.SetValue(StackPanel.OrientationProperty,Orientation.Horizontal);
-        body.SetBinding(FrameworkElement.ToolTipProperty,new Binding("FirstSeenTip"));body.SetBinding(AutomationProperties.NameProperty,new Binding("FirstSeenTip"));
-        var mark=new FrameworkElementFactory(typeof(TextBlock));mark.SetValue(TextBlock.TextProperty,"\uE7BA");mark.SetValue(TextBlock.FontFamilyProperty,new FontFamily("Segoe Fluent Icons"));
-        mark.SetValue(TextBlock.FontSizeProperty,12d);mark.SetValue(FrameworkElement.MarginProperty,new Thickness(0,0,6,0));mark.SetValue(FrameworkElement.VerticalAlignmentProperty,VerticalAlignment.Center);
-        mark.SetResourceReference(TextBlock.ForegroundProperty,"RiskHigh");mark.SetBinding(UIElement.VisibilityProperty,new Binding("ReviewVisibility"));body.AppendChild(mark);
         var text=new FrameworkElementFactory(typeof(TextBlock));text.SetBinding(TextBlock.TextProperty,new Binding("FirstSeenText"));
-        text.SetValue(TextBlock.TextTrimmingProperty,TextTrimming.CharacterEllipsis);text.SetValue(FrameworkElement.VerticalAlignmentProperty,VerticalAlignment.Center);body.AppendChild(text);
-        return new DataTemplate{VisualTree=body};
+        text.SetBinding(FrameworkElement.ToolTipProperty,new Binding("FirstSeenTip"));
+        text.SetValue(TextBlock.TextTrimmingProperty,TextTrimming.CharacterEllipsis);text.SetValue(FrameworkElement.VerticalAlignmentProperty,VerticalAlignment.Center);
+        return new DataTemplate{VisualTree=text};
     }
 
     static DataTemplate TextCell(string property)
@@ -276,16 +301,16 @@ internal sealed partial class PerformancePanel
         {
             var end=DateTimeOffset.UtcNow;long t=end.ToUnixTimeSeconds(),f=t-86_400;
             protectStatus.Text="";
-            var apps=await networkClient.RequestAsync("apps",null,token);
+            var apps=await ProtectReader.RequestAsync("apps",null,token);
             if(token.IsCancellationRequested)return;
-            if(apps==null){protectRows=[];protectLoaded=false;ShowProtect();RefreshProtectCard();protectStatus.Text=(networkClient.LastError??"The network monitor service is not running.")+" Protect needs the Pathweft network monitor service installed with Pathweft.";return;}
-            var rules=await networkClient.RequestAsync("protect_list",null,token);
-            var usage=await networkClient.RequestAsync("usage",new{start=f,end=t},token);
+            if(apps==null){protectRows=[];protectLoaded=false;ShowProtect();RefreshProtectCard();protectStatus.Text=(ProtectReader.LastError??"The network monitor service is not running.")+" Protect needs the Pathweft network monitor service installed with Pathweft.";return;}
+            var rules=await ProtectReader.RequestAsync("protect_list",null,token);
+            var usage=await ProtectReader.RequestAsync("usage",new{start=f,end=t},token);
             JsonElement? hosts=null;
-            try{hosts=await networkClient.RequestAsync("app_hosts",new{start=f,end=t},token);}catch(InvalidOperationException){}
+            try{hosts=await ProtectReader.RequestAsync("app_hosts",new{start=f,end=t},token);}catch(InvalidOperationException){}
             // NET-50: the Traffic column's 24-hour charts, 48 half hours per app (from 1.1.156's service).
             JsonElement? series=null;long step=1800,first=(f/step)*step;
-            try{series=await networkClient.RequestAsync("app_series",new{start=first,end=t,step},token);}catch(InvalidOperationException){}
+            try{series=await ProtectReader.RequestAsync("app_series",new{start=first,end=t,step},token);}catch(InvalidOperationException){}
             var points=new Dictionary<long,(long In,long Out)[]>();
             if(series is {} sr&&sr.TryGetProperty("apps",out var sa)&&sa.ValueKind==JsonValueKind.Array)
                 foreach(var x in sa.EnumerateArray())
@@ -299,6 +324,10 @@ internal sealed partial class PerformancePanel
             if(token.IsCancellationRequested)return;
             protectFirewall=firewall;
             protectOn=rules is {} r&&r.TryGetProperty("on",out var on)?on.ValueKind!=JsonValueKind.False:true;
+            // NET-57: the rows (icons, countries and every firewall rule checked per program) are built off the UI thread.
+            bool isOn=protectOn;var live=networkLive.ToDictionary(x=>x.App);
+            var (rows,stale,report)=await PaneView.RunSta(()=>
+            {
             var ruleList=rules is {} rl&&rl.TryGetProperty("rules",out var rr)&&rr.ValueKind==JsonValueKind.Array
                 ?rr.EnumerateArray().Select(x=>(App:NetworkTraffic.Long(x,"app"),Dir:x.GetProperty("dir").GetString(),Path:x.TryGetProperty("path",out var p)?p.GetString():"",Present:x.TryGetProperty("present",out var pr)&&pr.ValueKind==JsonValueKind.True)).ToArray()
                 :[];
@@ -309,11 +338,10 @@ internal sealed partial class PerformancePanel
             var hostInfo=new Dictionary<long,(long Hosts,string Top,string TopIp)>();
             if(hosts is {} h&&h.TryGetProperty("apps",out var ha)&&ha.ValueKind==JsonValueKind.Array)
                 foreach(var x in ha.EnumerateArray())hostInfo[NetworkTraffic.Long(x,"app")]=(NetworkTraffic.Long(x,"hosts"),x.TryGetProperty("top",out var top)?top.GetString():"",x.TryGetProperty("top_ip",out var ti)&&ti.ValueKind==JsonValueKind.String?ti.GetString():null);
-            var live=networkLive.ToDictionary(x=>x.App);
             var identities=apps.Value.TryGetProperty("apps",out var list)&&list.ValueKind==JsonValueKind.Array?list.EnumerateArray().ToArray():[];
             string Text(JsonElement a,string name)=>a.TryGetProperty(name,out var v)&&v.ValueKind==JsonValueKind.String?v.GetString():null;
             // One row per program path (identities of one path over time), else per identity.
-            var rows=identities.Where(a=>Text(a,"kind")!="tunnel").GroupBy(a=>Text(a,"path")?.ToLowerInvariant()??"id:"+NetworkTraffic.Long(a,"id")).Select(g=>
+            var built=identities.Where(a=>Text(a,"kind")!="tunnel").GroupBy(a=>Text(a,"path")?.ToLowerInvariant()??"id:"+NetworkTraffic.Long(a,"id")).Select(g=>
             {
                 var ids=g.Select(a=>NetworkTraffic.Long(a,"id")).ToArray();var newest=g.OrderByDescending(a=>NetworkTraffic.Long(a,"id")).First();
                 string path=Text(newest,"path"),kind=Text(newest,"kind")??"";
@@ -338,21 +366,25 @@ internal sealed partial class PerformancePanel
                     Down=down,Up=up,DownRate=downRate,UpRate=upRate,Hosts=hostList.Sum(x=>x.Hosts),TopHost=hostList.OrderByDescending(x=>x.Hosts).Select(x=>x.Top).FirstOrDefault(),
                     TopCountry=hostList.OrderByDescending(x=>x.Hosts).Select(x=>x.TopIp).FirstOrDefault() is {} topIp?NetworkGeo.Country(topIp):null,
                     Series=Merge(ids.Where(points.ContainsKey).Select(i=>points[i]).ToArray()),
-                    Refusal=why,On=protectOn,
+                    Refusal=why,On=isOn,
                     InRules=mine.Where(x=>x.Dir=="in").Select(x=>(x.App,x.Present)).ToArray(),OutRules=mine.Where(x=>x.Dir=="out").Select(x=>(x.App,x.Present)).ToArray(),
                     InForeign=path==null?[]:firewall.ForeignBlocks(path,"in"),OutForeign=path==null?[]:firewall.ForeignBlocks(path,"out"),CurrentProfiles=firewall.CurrentProfiles,
                     InDefault=path!=null&&firewall.DefaultBlocks(path,"in"),OutDefault=path!=null&&firewall.DefaultBlocks(path,"out"),
                     InExtra=kept.Where(x=>x.Dir=="in").Select(x=>x.Rule).ToArray(),OutExtra=kept.Where(x=>x.Dir=="out").Select(x=>x.Rule).ToArray()
                 };
             }).ToArray();
-            long most=Math.Max(1,rows.Length==0?1:rows.Max(x=>x.Down+x.Up));
-            foreach(var row in rows)row.TrafficWidth=Math.Max(row.Down+row.Up>0?2:0,80d*(row.Down+row.Up)/most);
+            long most=Math.Max(1,built.Length==0?1:built.Max(x=>x.Down+x.Up));
+            foreach(var row in built)row.TrafficWidth=Math.Max(row.Down+row.Up>0?2:0,80d*(row.Down+row.Up)/most);
+            var gone=ruleList.Where(x=>!string.IsNullOrEmpty(x.Path)&&!FirewallState.Exists(x.Path)).Select(x=>(x.App,x.Dir)).ToArray();
+            return (built,gone,firewall.Report().Text(gone.Length));
+            });
+            if(token.IsCancellationRequested)return;
             protectRows=rows;
             ShowProtect();
-            protectStale=ruleList.Where(x=>!string.IsNullOrEmpty(x.Path)&&!FirewallState.Exists(x.Path)).Select(x=>(x.App,x.Dir)).ToArray();
+            protectStale=stale;
             protectStaleButton.Content=$"Remove {protectStale.Length} stale rule{(protectStale.Length==1?"":"s")}";protectStaleButton.Visibility=protectStale.Length>0?Visibility.Visible:Visibility.Collapsed;
             protectStaleButton.ToolTip="Pathweft rules for programs that are no longer on disk (old versions, uninstalled apps)";AutomationProperties.SetName(protectStaleButton,(string)protectStaleButton.Content);
-            protectReportText.Text=(firewall.Error!=null?firewall.Error+"\n":"")+firewall.Report().Text(protectStale.Length);
+            protectReportText.Text=(firewall.Error!=null?firewall.Error+"\n":"")+report;
             await LoadMigrationAsync(rules,token);
             if(token.IsCancellationRequested)return;
             int blocked=rows.Count(x=>x.InBlocked||x.OutBlocked),missing=rows.Sum(x=>x.InRules.Concat(x.OutRules).Count(y=>!y.Present));
@@ -381,7 +413,7 @@ internal sealed partial class PerformancePanel
             3=>rows.Where(r=>r.FirstSeen>=DateTimeOffset.UtcNow-NetworkDigest.Window),
             _=>rows
         };
-        // NET-42: a new program to review (NET-11) is marked in First Seen unless its notices are muted or snoozed.
+        // NET-42, NET-59: a new program to review (NET-11) is marked in its Apps cell unless its notices are muted or snoozed.
         var state=networkDigestState;var now=DateTimeOffset.UtcNow;
         var review=networkDigest.Where(i=>i.Reason!=null&&state?.Quiet(i.App.Target,now)!=true).GroupBy(i=>i.App.Id).ToDictionary(g=>g.Key,g=>g.First().Reason);
         foreach(var row in protectRows)row.Review=row.Ids.Select(i=>review.TryGetValue(i,out var why)?why:null).FirstOrDefault(x=>x!=null);
@@ -629,7 +661,8 @@ public sealed class ProtectRow
     public string LastSeenText=>Short(LastSeen);
     static string Short(DateTimeOffset? time)=>time?.ToLocalTime() is not {} t?"":t.Year==DateTime.Now.Year?t.ToString("d MMM HH:mm"):t.ToString("d MMM yyyy");
     public Visibility ReviewVisibility=>Review==null?Visibility.Collapsed:Visibility.Visible;
-    public string FirstSeenTip=>Review==null?(FirstSeen==null?"":"First seen "+FirstSeenText):$"To review: {Review}. First seen {FirstSeenText}. Nothing was blocked.";
+    public string FirstSeenTip=>FirstSeen==null?"":"First seen "+FirstSeenText;
+    public string ReviewTip=>Review==null?null:$"To review: {Review}. First seen {FirstSeenText}. Nothing was blocked.";
     public string Refusal{get;init;}
     public bool On{get;init;}
     public (long App,bool Present)[] InRules{get;init;}=[];

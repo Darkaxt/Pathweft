@@ -64,6 +64,21 @@ public partial class MainWindow
         check(PerformanceMode&&!NetworkMode&&performance.PerformanceCardsShownForVerification&&PaneArea.IsVisible&&NetworkCommand.IsEnabled,"TOOLBAR-03 from the network widgets, the Performance button switches straight to the performance cards");
         NetworkCommand.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));await paneModeWork;await Settle();
         check(NetworkMode&&!PerformanceMode&&performance.NetworkCardsForVerification.IsVisible&&performance.Selected<0,"TOOLBAR-03 and the Network button switches back to the network widgets");
+        {
+            // NET-57: a widget opens its tab at once while the widgets' first loads still run, and those loads finish into it.
+            fake.Delay=TimeSpan.FromMilliseconds(150);
+            NetworkCommand.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));await paneModeWork;await Settle();
+            NetworkCommand.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));await paneModeWork;
+            var loading=performance.ProtectLoadForVerification;bool pending=!loading.IsCompleted;
+            var clock=Stopwatch.StartNew();
+            performance.NetworkCardsForVerification.Children.OfType<Button>().ElementAt(1).RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            long clickMs=clock.ElapsedMilliseconds;
+            bool opened=performance.Selected==PerformancePanel.Network&&performance.NetworkTabForVerification==1&&performance.Analysis.IsVisible;
+            bool kept=ReferenceEquals(loading,performance.ProtectLoadForVerification);
+            await loading;await performance.NetworkLoadForVerification;fake.Delay=TimeSpan.Zero;await Settle();
+            check(pending&&opened&&kept&&clickMs<500&&performance.ProtectRowsForVerification.Length>0,$"NET-57 the Protect widget opens its tab at once ({clickMs} ms) while its first load runs (running: {pending}), and that load is kept, not restarted (kept: {kept})");
+            performance.Select(-1);await Settle();
+        }
         performance.NetworkCardsForVerification.Children.OfType<Button>().First().RaiseEvent(new RoutedEventArgs(Button.ClickEvent));await Settle();
         check(performance.Analysis.IsVisible&&NetworkCommand.IsEnabled&&!PerformanceCommand.IsEnabled&&!MaintenanceCommand.IsEnabled&&!TerminalCommand.IsEnabled&&!HiddenToggle.IsEnabled&&!AdministratorCommand.IsEnabled&&!TransfersButton.IsEnabled,"TOOLBAR-03 with the Network view open, every command except Network is disabled");
         performance.Select(-1);await Settle();
@@ -381,7 +396,9 @@ public partial class MainWindow
         fake.Apps.Add(new{id=41,key=@"path:c:\tools\fresh.exe",kind="app",name="fresh.exe",path=@"C:\Tools\fresh.exe",publisher=(string)null,version=(string)null,signed=false,first_seen=now,last_seen=now});
         await performance.NetworkDigestCheckNowForVerification();await performance.ProtectReloadForVerification();await settle();
         var fresh=performance.ProtectRowsForVerification.FirstOrDefault(r=>r.Id==41);
-        check(fresh?.Review!=null&&fresh.ReviewVisibility==Visibility.Visible&&fresh.FirstSeenTip.StartsWith("To review: "),"NET-42 a new program to review is marked in First Seen with its reason: "+fresh?.FirstSeenTip);
+        check(fresh?.Review!=null&&fresh.ReviewVisibility==Visibility.Visible&&fresh.ReviewTip.StartsWith("To review: ")&&fresh.FirstSeenTip.StartsWith("First seen "),"NET-42 a new program to review is marked with its reason: "+fresh?.ReviewTip);
+        var marks=fresh==null?default:performance.ProtectReviewMarkForVerification(fresh);var unmarked=performance.ProtectReviewMarkForVerification(seen);
+        check(marks.Apps&&!marks.FirstSeen&&!unmarked.Apps&&!unmarked.FirstSeen,"NET-59 the review mark is at the end of the app's row header (Apps), not in First Seen: "+marks);
         CaptureNetwork("5-protect-seen");
         string digestFile=Path.Combine(Settings.Dir,"network-digest.json");
         bool Stored(string list)=>JsonDocument.Parse(File.ReadAllText(digestFile)).RootElement.GetProperty(list) is var e&&(e.ValueKind==JsonValueKind.Array?e.EnumerateArray().Any(m=>m.GetString()==@"c:\tools\fresh.exe"):e.EnumerateObject().Any(m=>m.Name==@"c:\tools\fresh.exe"));
@@ -533,6 +550,7 @@ public partial class MainWindow
         string view=HelpWindow.TextForVerification("Network")??"",none=HelpWindow.TextForVerification("Protect")??"",apps=HelpWindow.TextForVerification("New apps")??"",scanner=HelpWindow.TextForVerification("Network Scanner")??"";
         check(view.Contains("Network view")&&view.Contains("Internet, LAN, Tailscale and Local")&&view.Contains("no driver")&&view.Contains(@"C:\ProgramData\Pathweft\services\network")&&view.Contains("14 days"),"NET-13 Help: the Network view, what is measured and where data is kept");
         check(none.Contains("never blocks anything on its own")&&none.Contains("Windows Firewall rule")&&none.Contains("protect-reset")&&none.Contains("uninstalled")&&apps.Contains("Mute notices")&&apps.Contains("Snooze notices for 7 days"),"NET-13, NET-21 Help: Protect (explicit blocks, Windows Firewall rules, reset, uninstall); new apps with mute and snooze");
+        check(apps.Contains("end of its Apps cell")&&!apps.Contains("First Seen column")&&scanner.Contains("a ring when it did not")&&scanner.Contains("also after Pathweft restarts")&&view.Contains("while the widgets are still loading"),"NET-57..NET-59 Help: the review mark in the Apps cell, the scanner's status dot and online state after a restart, widgets usable while loading");
         check(none.Contains("Firewall switch")&&none.Contains("In Connections")&&none.Contains("default")&&scanner.Contains("ARP")&&scanner.Contains("Auto-scan")&&scanner.Contains("First Seen")&&view.Contains("tab selectors")&&view.Contains("24 Hours")&&view.Contains("Pause"),"NET-34..38 Help: the widgets select the tabs, 24 Hours and Pause, Protect's switch, pills and default blocks, the scanner");
         check(view.Contains("Network button")&&view.Contains("Traffic Monitor")&&view.Contains("Columns")&&view.Contains("navigator"),"NET-21 Help: the Network button and the Traffic Monitor");
         check((HelpWindow.TextForVerification("Performance, Network and Maintenance")??"") is {} modes&&modes.Contains("every other toolbar button is disabled")&&modes.Contains("only the cards or widgets"),"TOOLBAR-03 Help: a mode's view disables the rest of the toolbar; with only its cards or widgets every button stays enabled");
@@ -652,8 +670,13 @@ public partial class MainWindow
             rows=performance.ScannerRowsForVerification;
             var printer=rows.FirstOrDefault(r=>r.Mac.EndsWith("14"));var gone=rows.FirstOrDefault(r=>r.Mac.EndsWith("1E"));
             check(rows.Length==5&&printer!=null&&printer.Online&&printer.Ip=="192.0.2.21"&&printer.Name=="printer.example"&&printer.FirstSeenText==first&&rows.First(r=>r.Ip=="192.0.2.40").Type=="TV","NET-38, NET-43 a device is kept by MAC: new address, name, type and first seen kept");
-            check(gone!=null&&!gone.Online&&gone.RowOpacity<1&&rows[^1]==gone,"NET-38 a device missing from the last scan stays listed, dimmed as offline");
+            var muted=TryFindResource("Muted");var printerFore=performance.ScannerForegroundForVerification(printer);var goneFore=performance.ScannerForegroundForVerification(gone);
+            check(gone!=null&&!gone.Online&&rows[^1]==gone&&gone.Dot==Brushes.Transparent&&gone.Ring==muted&&gone.NameWeight==FontWeights.Normal&&ReferenceEquals(goneFore,muted),"NET-38, NET-58 a device missing from the last scan stays listed as offline: a ring for its status and the muted text");
+            check(printer.Dot==TryFindResource("NetworkAllowed")&&printer.Ring==printer.Dot&&printer.NameWeight==FontWeights.SemiBold&&printerFore!=null&&!ReferenceEquals(printerFore,muted),"NET-58 an online device has a filled green dot, a semibold name and the list's bright text, not the muted text");
             check(performance.ScannerCardForVerification.StartsWith("4 devices | 5 known · scanned"),"NET-35, NET-38 the Network Scanner widget: online devices, known devices, last scan: "+performance.ScannerCardForVerification);
+            performance.ReloadScannerForVerification();await settle();
+            rows=performance.ScannerRowsForVerification;
+            check(rows.Length==5&&rows.Count(r=>r.Online)==4&&!rows.First(r=>r.Mac.EndsWith("1E")).Online&&performance.ScannerCardForVerification.StartsWith("4 devices"),"NET-58 read again from the profile without a scan (as after a restart), the devices of the last scan stay online: "+performance.ScannerCardForVerification);
             var saved=JsonDocument.Parse(File.ReadAllText(Path.Combine(Settings.Dir,"network-devices.json"))).RootElement;
             check(saved.GetProperty("Devices").GetArrayLength()==5&&saved.GetProperty("AutoScan").GetBoolean()==false&&saved.GetProperty("Devices").EnumerateArray().Any(d=>d.GetProperty("Vendor").GetString()=="Samsung"&&d.GetProperty("Model").GetString()=="UE50TEST"),"NET-38, NET-43 devices with their maker and model are kept in the profile; Auto-scan is off by default");
             check(performance.Analysis.IsVisible&&performance.NetworkTitleForVerification=="Network Scanner","NET-38 the scan shows in the open Network view on the scanner");
