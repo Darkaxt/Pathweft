@@ -252,7 +252,7 @@ internal sealed partial class PerformancePanel
             var result=job.TryGetProperty("result",out var rr)?rr:default;
             int added=result.ValueKind==JsonValueKind.Object&&result.TryGetProperty("created",out var cr)&&cr.ValueKind==JsonValueKind.Array?cr.GetArrayLength():0;
             protectMigrationResult.Text=job.GetProperty("state").GetString()=="done"
-                ?$"Added {added:N0} rule{(added==1?"":"s")} missing from the last move. Undo the move removes them with the others."
+                ?$"Added {added:N0} rule{(added==1?"":"s")} missing from the last move. Undo the move removes {(added==1?"it":"them")} with the others."
                 :"Adding the missing rules did not finish: "+(result.ValueKind==JsonValueKind.Object&&result.TryGetProperty("error",out var e)&&e.ValueKind==JsonValueKind.String?e.GetString():"see the service log");
         }
         catch(InvalidOperationException error){protectMigrationResult.Text=error.Message;}
