@@ -204,7 +204,7 @@ public partial class MainWindow
             PackageEntry[] fakeUpdates = [Upd("Contoso.VPN", "Contoso VPN", "1.0.0"), Upd("Fabrikam.Agent", "Fabrikam Agent", "2.0.0"), Upd("Northwind.Suite", "Northwind Suite", "3.0.0")];
             var savedMsi = PackageForkDetector.MsiKeyFiles;
             var savedVersion = PackageForkDetector.FileVersionOf;
-            PackageForkDetector.MsiKeyFiles = code => code.StartsWith("{1111", StringComparison.Ordinal) ? [(agentExe, "2.0.0.0")] : [(okExe, "3.0.0.0")];
+            PackageForkDetector.MsiKeyFiles = code => code.StartsWith("{1111", StringComparison.Ordinal) ? new (string, string)[] { (agentExe, "2.0.0.0") } : new (string, string)[] { (okExe, "3.0.0.0") };
             PackageForkDetector.FileVersionOf = path => path == okExe ? "3.0.0.0" : "";
             PackageForkDetector.Finding[] findings;
             try { findings = PackageForkDetector.Detect(fakeUpdates, [], fakeApps); }
@@ -388,7 +388,7 @@ public partial class MainWindow
             var checkColumn = ((GridView)maintenance.TableForVerification.View).Columns[0];
             var checkHeaderEl = (GridViewColumnHeader)checkColumn.Header;
             var selectAll = (CheckBox)checkHeaderEl.Content;
-            selectAll.Measure(new Size(double.PositiveInfinity, double.PositiveInfinity));
+            selectAll.Measure(new System.Windows.Size(double.PositiveInfinity, double.PositiveInfinity));
             check(selectAll.IsVisible && checkHeaderEl.Padding.Left + selectAll.DesiredSize.Width + checkHeaderEl.Padding.Right <= checkColumn.ActualWidth,
                 $"MAINT-65 the select-all toggle fits its header ({checkHeaderEl.Padding.Left + selectAll.DesiredSize.Width + checkHeaderEl.Padding.Right:0} of {checkColumn.ActualWidth:0} px)");
 
