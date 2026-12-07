@@ -204,7 +204,7 @@ or results arrive, retaining widths. This PC uses populated drive columns.
 Search uses the Pathweft index service (`services\file_index\pathweft-indexd.exe`, registered where it is installed). Setup
 installs or updates it silently; uninstalling Pathweft removes it and keeps its
 folder-root settings. It indexes the NTFS drives through their change journals and
-any folder roots added in Settings > Windows integration > Pathweft index, where
+any folder roots added in Settings > Services > Pathweft index, where
 Install, Update and Remove remain available as repair. When the service is not
 running, searches say so and folder sizes are measured on disk. Pathweft does not
 use Everything; an Everything installation of your own keeps running untouched.

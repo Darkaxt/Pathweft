@@ -94,7 +94,7 @@ public partial class MainWindow
         await work;
     }
     bool PerformanceMode=>Mode==SpecialMode.Performance;
-    bool NetworkMode=>Mode==SpecialMode.Network;
+    internal bool NetworkMode=>Mode==SpecialMode.Network;
     void RefreshPerformance()
     {
         if(performance==null)return;

@@ -14,12 +14,13 @@ public partial class SettingsWindow : Window
         Width=Math.Min(SystemParameters.WorkArea.Width,740*Math.Max(1,Settings.TextScale));
         MinWidth=Math.Min(Width,620*Math.Max(1,Settings.TextScale));
         Height=Math.Min(SystemParameters.WorkArea.Height,640*Math.Max(1,Settings.TextScale));
-        foreach(var (title,card) in new[]{("Appearance",AppearanceCard),("Files",FilesCard),("Transfers",TransfersCard),("Windows integration",IntegrationCard),("Start menu",StartMenuCard),("Actions",ActionsCard),("Privacy",PrivacyCard),("Storage",StorageCard),("Defaults",DefaultsCard),("About",AboutCard)})
+        foreach(var (title,card) in new[]{("Appearance",AppearanceCard),("Files",FilesCard),("Transfers",TransfersCard),("Windows integration",IntegrationCard),("Services",ServicesCard),("Start menu",StartMenuCard),("Actions",ActionsCard),("Privacy",PrivacyCard),("Storage",StorageCard),("Defaults",DefaultsCard),("About",AboutCard)})
             SettingsCategories.Items.Add(new System.Windows.Controls.ListBoxItem{Content=title,Tag=card});
         SettingsCategories.SelectionChanged+=(_,_)=>
         {
             var selected=(SettingsCategories.SelectedItem as System.Windows.Controls.ListBoxItem)?.Tag;
             if(ReferenceEquals(selected,StartMenuCard))ShowStartMenuPage();
+            if(ReferenceEquals(selected,ServicesCard)&&IsLoaded)_=RefreshServices();
             foreach(System.Windows.UIElement card in SettingsCards.Children)card.Visibility=ReferenceEquals(card,selected)?Visibility.Visible:Visibility.Collapsed;
             CategoryScroll.ScrollToTop();
             if(IsLoaded&&selected is System.Windows.UIElement shown)Motion.Swap(shown);

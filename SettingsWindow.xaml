@@ -318,7 +318,18 @@
             <CheckBox x:Name="ActivityBox" Content="Record app activity" Click="Activity_Click" Margin="0,8,0,0"/>
             <TextBlock Style="{StaticResource Hint}" Text="Records which programs run, from sign-in to sign-out, with their CPU, memory and disk use, for performance history and its MCP tools. Runs as an elevated sign-in task, approved with administrator access. Keeps each program's path, command line (passwords, tokens and keys masked) and starting folder; no file contents or network."/>
             <TextBlock x:Name="ActivityStatus" Style="{StaticResource Hint}" AutomationProperties.LiveSetting="Polite"/>
-            <TextBlock Text="Pathweft index" FontWeight="SemiBold" Margin="0,12,0,6"/>
+            <TextBlock Text="Services" FontWeight="SemiBold" Margin="0,12,0,6"/>
+            <TextBlock Style="{StaticResource Hint}" Text="The Pathweft index (searches, folder sizes and indexed contents) and the network monitor (the Network view and Protect) are on the Services page, with their state, figures and settings."/>
+            <Button x:Name="IntegrationServices" Content="Open Services" Style="{StaticResource Ghost}" Click="OpenServices_Click" HorizontalAlignment="Left" Padding="10,6" Margin="0,0,0,4"/>
+          </StackPanel>
+        </Border>
+
+        <Border x:Name="ServicesCard" Style="{StaticResource Card}">
+          <StackPanel>
+            <TextBlock Text="Services" Style="{StaticResource H}"/>
+            <TextBlock Style="{StaticResource Hint}" Text="Pathweft's background services: the index answers searches, folder sizes and searches inside files; the network monitor records which programs use the network for the Network view and applies Protect's firewall rules. Their state, figures and settings, in one place."/>
+            <Button x:Name="ServicesRefresh" Content="Refresh" Style="{StaticResource Tab}" Click="ServicesRefresh_Click" HorizontalAlignment="Left" Margin="0,0,0,8"/>
+            <TextBlock Text="Pathweft index" FontWeight="SemiBold" Margin="0,4,0,6"/>
             <TextBlock Style="{StaticResource Hint}" Text="Pathweft's own file index answers searches and folder sizes. NTFS drives are indexed completely and kept current; other drives, network shares and folders are added as folder roots and checked again as often as they change, at least every 6 hours. Setup installs and updates the service."/>
             <TextBlock x:Name="IndexStatus" TextWrapping="Wrap" Margin="0,6,0,4" AutomationProperties.Name="Pathweft index status" AutomationProperties.LiveSetting="Polite"/>
             <ItemsControl x:Name="IndexStores" AutomationProperties.Name="Indexed drives and folders">
@@ -346,7 +357,7 @@
             <TextBlock x:Name="IndexActionStatus" Style="{StaticResource Hint}" Margin="0,6,0,0" TextWrapping="Wrap" AutomationProperties.LiveSetting="Polite"/>
             <StackPanel x:Name="ContentIndexPanel" Visibility="Collapsed">
               <TextBlock Text="Indexed contents" FontWeight="SemiBold" Margin="0,12,0,6"/>
-              <TextBlock Style="{StaticResource Hint}" Text="Folders whose file contents are searchable with content:word in the address bar. Turn a folder on or off with the Index contents button. Pathweft reads the files in the background, fetching cloud files once; the index keeps words and their locations, not the text."/>
+              <TextBlock Style="{StaticResource Hint}" Text="Folders whose file contents are searchable with content:word in the address bar. Add a folder here or with the Index contents button on the bottom bar; the button beside a folder stops indexing it. Pathweft reads the files in the background, fetching cloud files once; the index keeps words and their locations, not the text."/>
               <TextBlock x:Name="ContentIndexStatus" TextWrapping="Wrap" Margin="0,6,0,4" AutomationProperties.Name="Content index status" AutomationProperties.LiveSetting="Polite"/>
               <ItemsControl x:Name="ContentScopes" AutomationProperties.Name="Folders with indexed contents">
                 <ItemsControl.ItemTemplate><DataTemplate>
@@ -360,7 +371,27 @@
                   </Grid>
                 </DataTemplate></ItemsControl.ItemTemplate>
               </ItemsControl>
+              <WrapPanel Margin="0,2,0,0">
+                <Button x:Name="ContentScopeAdd" Content="Add folder…" Style="{StaticResource Tab}" Click="ContentScopeAdd_Click"/>
+              </WrapPanel>
             </StackPanel>
+            <TextBlock Text="Network monitor" FontWeight="SemiBold" Margin="0,16,0,6"/>
+            <TextBlock Style="{StaticResource Hint}" Text="The Windows service (PathweftNetwork) that records which programs use the network, how much and with which hosts, for the Network view, its widgets and the MCP tools, and that creates and removes Protect's firewall rules. Setup installs and updates it."/>
+            <TextBlock x:Name="NetworkServiceStatus" TextWrapping="Wrap" Margin="0,6,0,4" AutomationProperties.Name="Network monitor status" AutomationProperties.LiveSetting="Polite"/>
+            <ItemsControl x:Name="NetworkServiceFacts" AutomationProperties.Name="Network monitor figures">
+              <ItemsControl.ItemTemplate><DataTemplate>
+                <Grid Margin="0,0,0,4">
+                  <Grid.ColumnDefinitions><ColumnDefinition Width="120"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
+                  <TextBlock Text="{Binding Label}" Foreground="{DynamicResource Palette.8A97AA}"/>
+                  <TextBlock Grid.Column="1" Text="{Binding Value}" TextWrapping="Wrap"/>
+                </Grid>
+              </DataTemplate></ItemsControl.ItemTemplate>
+            </ItemsControl>
+            <WrapPanel Margin="0,2,0,0">
+              <Button x:Name="NetworkServiceRefresh" Content="Refresh" Style="{StaticResource Tab}" Click="NetworkServiceRefresh_Click"/>
+              <Button x:Name="NetworkServiceOpen" Content="Open the Network view" Style="{StaticResource Tab}" Click="NetworkServiceOpen_Click"/>
+            </WrapPanel>
+            <TextBlock x:Name="NetworkServiceActionStatus" Style="{StaticResource Hint}" Margin="0,6,0,0" TextWrapping="Wrap" AutomationProperties.LiveSetting="Polite"/>
           </StackPanel>
         </Border>
 

@@ -8,7 +8,7 @@ using FileExplorer.Search;
 
 namespace FileExplorer;
 
-// SEARCH-07: Settings > Windows integration > Pathweft index.
+// SEARCH-07: Settings > Services > Pathweft index (SERVICES-01 moved it from Windows integration).
 public partial class SettingsWindow
 {
     internal sealed record IndexStoreRow(string Name, string Title, string Detail, string State, Brush StateBrush, bool Folder, bool CanRescan)
@@ -33,7 +33,7 @@ public partial class SettingsWindow
         if (status != null)
         {
             var updating = status.Stores.Where(s => s.State is not ("ready" or "offline" or "error")).ToList();
-            IndexStatus.Text = $"Running · version {status.Version} · {status.Stores.Sum(s => (double)s.Items):N0} entries · {MainWindow.Fmt((long)status.PrivateBytes)} memory"
+            IndexStatus.Text = $"Running · version {status.Version} · up {Uptime(status.UptimeSeconds)} · {status.Stores.Sum(s => (double)s.Items):N0} entries · {MainWindow.Fmt((long)status.PrivateBytes)} memory"
                 + (updating.Count > 0 ? $" · updating {string.Join(", ", updating.Select(s => s.Name))}" : "");
             IndexStores.ItemsSource = status.Stores.OrderBy(s => s.Kind == "folder").ThenBy(s => s.Name, StringComparer.OrdinalIgnoreCase).Select(Row).ToList();
         }

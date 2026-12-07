@@ -18,6 +18,31 @@ namespace FileExplorer;
 // against a fake NET-07 pipe that answers with fixed data, then with no service.
 public partial class MainWindow
 {
+    // SERVICES-01: Settings > Services shows both services; the network section from the fake service's health and Protect answers.
+    async Task VerifyServicesPage134(FakeNetworkService fake,Action<bool,string> check,Func<Task> settle)
+    {
+        var settings=new SettingsWindow(this);HiddenTrialPresentation.Prepare(settings);
+        using var client=new NetworkClient(fake.Name);
+        settings.ServicesNetwork=client;
+        try
+        {
+            settings.Show();settings.Body.Visibility=Visibility.Visible;settings.ShowServices();await settle();
+            await settings.RefreshServices();await settle();
+            check(settings.ServicesCard.IsVisible&&!settings.IntegrationCard.IsVisible&&settings.IndexStatus.IsDescendantOf(settings.ServicesCard)&&settings.ContentIndexPanel.IsDescendantOf(settings.ServicesCard)
+                &&!settings.IndexStatus.IsDescendantOf(settings.IntegrationCard)&&settings.IntegrationServices.IsDescendantOf(settings.IntegrationCard),
+                "SERVICES-01 Settings has a Services page holding the index and its indexed contents; Windows integration links to it");
+            string text=settings.ServicesTextForVerification();
+            check(text.Contains("Running · recording")&&text.Contains($"Capture: Recording · {123456:N0} events · slowest 850 µs · delivery lag up to 40 ms · nothing lost")
+                &&text.Contains("Writing: last write")&&text.Contains($"{4321:N0} rows since the service started")&&text.Contains("12 waiting")&&text.Contains("no errors")
+                &&text.Contains("Database: "+MainWindow.Fmt(52_428_800)+" used")&&text.Contains("limit "+MainWindow.Fmt(1024L*1024*1024))&&text.Contains("History: each connection since")&&text.Contains("(kept 14 days)")&&text.Contains("per month since")
+                &&text.Contains("Seen: ")&&text.Contains("812 hosts")&&text.Contains("Protect: ")&&text.Contains("GlassWire move: "),
+                "SERVICES-01 the network monitor's state, capture, writing, database, history, Protect and last move: "+text.Replace("\n"," | "));
+            check(fake.Requests.Any(r=>r.Contains("\"op\":\"health\"")),"SERVICES-01 the figures come from the service's health answer");
+            CaptureNetwork("9-services",settings.Content as FrameworkElement);
+        }
+        finally{settings.Close();}
+    }
+
     // Design review only: with PATHWEFT_NETWORK_CAPTURE set, the scenario renders the window to PNGs there.
     void CaptureNetwork(string name,FrameworkElement element=null)
     {
@@ -273,6 +298,7 @@ public partial class MainWindow
         check(hosts.Length==1&&hosts[0].Host=="speed.cloudflare.com"&&hosts[0].Scope=="internet"&&hosts[0].Ports=="443","NET-10 host rows: name, address, scope, ports");
         await VerifyNetworkProtect116(fake,check,Settle);
         await VerifyProtectMigration125(fake,check,Settle);
+        await VerifyServicesPage134(fake,check,Settle);
         stop.Cancel();await serving;
         using(var absent=new NetworkClient("Pathweft.Network.Absent."+Guid.NewGuid().ToString("N")))
         {
@@ -608,6 +634,8 @@ public partial class MainWindow
         string move=HelpWindow.TextForVerification("GlassWire rules")??"";
         check(move.Contains("Move to Pathweft")&&move.Contains("Check: identical")&&move.Contains("Undo the move")&&move.Contains("before uninstalling")&&move.Contains("Block a folder")&&move.Contains("10 minutes"),"NET-23..NET-25 Help: moving GlassWire's rules, the check, Undo, uninstall and folder blocks");
         check(move.Contains("missing from the last move")&&move.Contains("Add button")&&move.Contains("not connected"),"NET-60, NET-61 Help: unreadable or disconnected programs count as there, the repair of the last move");
+        string services=HelpWindow.TextForVerification("Settings → Services")??"";
+        check(services.Contains("Pathweft index")&&services.Contains("Indexed contents")&&services.Contains("Network monitor")&&services.Contains("Capture")&&services.Contains("GlassWire move"),"SERVICES-01 Help: the Services page");
     }
 
     // NET-12: get_network_usage and get_network_connections on the --performance-mcp server, through the pipe.
@@ -871,6 +899,11 @@ internal sealed class FakeNetworkService(string name)
             // NET-50: the Traffic column's chart: app 24 in two half hours of the last 24 hours.
             "app_series"=>new{v=1,ok=true,step=1800,covered=true,coverage_from=Minute(now.AddHours(-2)),apps=new object[]{new{app=24,points=new object[]{
                 new long[]{request["start"].GetValue<long>()+1800*40,15_000_000,4_000_000},new long[]{request["start"].GetValue<long>()+1800*46,5_037_999,1_008_208}}}}},
+            "health"=>new{v=1,ok=true,runtime=new{session=new{running=true,callbacks=123456L,callback_max_us=850L,delivery_lag_max_ms=40L,losses=new{events=0L,realtime_buffers=0L,log_buffers=0L}},pending_rows=12L,
+                writer=new{last_write=Minute(now),rows_written=4321L,new_apps=3L,errors=0L,last_error=(string)null}},
+                store=new{used_bytes=52_428_800L,file_bytes=60_817_408L,bytes_per_day_estimate=3_500_000L,apps=(long)Apps.Count,hosts=812L,names=640L,
+                    tiers=new{fine=new{from=Minute(now.AddDays(-14)),to=Minute(now)},minute=new{from=Minute(now.AddHours(-48)),to=Minute(now)},hour=new{from=Minute(now.AddDays(-90)),to=Minute(now)},day=new{from="20260101",to="20261207"},month=new{from="202601",to="202612"},day_hosts=new{from=(string)null,to=(string)null}}},
+                retention=new{fine_days=14,minute_hours=48,hour_days=90,day_days=730,top_hosts_days=90,top_hosts_per_app=20,size_cap_mb=1024}},
             "protect_list"=>ListRules(),
             "protect_enable"=>Enable((bool)request["on"]),
             "protect_set"=>Set(app??0,(string)request["dir"],(bool)request["block"]),
