@@ -117,6 +117,10 @@ internal sealed class ProtectRowDetails:Border
         Margin=new Thickness(26,2,8,8);Padding=new Thickness(14,10,14,12);CornerRadius=new CornerRadius(6);BorderThickness=new Thickness(1);
         SetResourceReference(BackgroundProperty,"CardBackground");SetResourceReference(BorderBrushProperty,"CardBorder");SetResourceReference(TextElement.ForegroundProperty,"Palette.E8EEF6");
         AutomationProperties.SetName(this,"App details");
+        // The row is as wide as all of Protect's columns, wider than the window: the details take the visible width,
+        // so the hosts column and the firewall's reasons are not cut off on the right.
+        HorizontalAlignment=HorizontalAlignment.Left;
+        SetBinding(WidthProperty,new System.Windows.Data.Binding(nameof(ScrollViewer.ViewportWidth)){RelativeSource=new System.Windows.Data.RelativeSource(System.Windows.Data.RelativeSourceMode.FindAncestor,typeof(ScrollViewer),1),Converter=new VisibleWidth()});
         DataContextChanged+=(_,_)=>Fill();IsVisibleChanged+=(_,_)=>Fill();
     }
 
@@ -218,5 +222,15 @@ internal sealed class ProtectRowDetails:Border
         }
     }
     internal bool PanelFoundForVerification=>Panel!=null;
+    // The details' right edge against the list's visible area.
+    internal (double Right,double Viewport) FitForVerification=>FindAncestor<ScrollViewer>(this) is {} v?(TranslatePoint(new Point(ActualWidth,0),v).X,v.ViewportWidth):(double.NaN,double.NaN);
+    static T FindAncestor<T>(DependencyObject d) where T:DependencyObject{for(d=VisualTreeHelper.GetParent(d);d!=null&&d is not T;d=VisualTreeHelper.GetParent(d)){}return d as T;}
+
+    sealed class VisibleWidth:System.Windows.Data.IValueConverter
+    {
+        // The details' margins (26 + 8) and the group's indent.
+        public object Convert(object value,Type t,object p,System.Globalization.CultureInfo c)=>value is double w&&w>0?Math.Max(240,w-50):DependencyProperty.UnsetValue;
+        public object ConvertBack(object value,Type t,object p,System.Globalization.CultureInfo c)=>throw new NotSupportedException();
+    }
     internal int HostRowsForVerification=>hostRows.Children.OfType<Grid>().Count();
 }
