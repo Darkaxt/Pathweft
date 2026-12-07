@@ -1,6 +1,11 @@
 # Every release's notes, newest first, shown by What's new (WhatsNewWindow.cs).
 # "## version | date | title", then the notes: "- " a point, a line in ** ** a heading, anything else a paragraph.
 
+## 1.1.164 | 2026-12-07 | Services page
+- **Services**: Settings has a Services page for Pathweft's index and network monitor services, in one place.
+- **Pathweft index**: its state, version, uptime, entries and memory, every drive and folder it indexes with Rescan and Remove, Add folder, Install, Update and Remove, and the folders whose contents are indexed, with Add folder.
+- **Network monitor**: the service's state and memory, how it is recording, writing and growing, how far back its history goes, what it has seen, and Protect's state with the last GlassWire move; Open the Network view takes you there.
+
 ## 1.1.163 | 2026-12-07 | GlassWire move repair
 - **GlassWire rules**: a program Windows does not let you read, or one on a drive or share that is not connected, no longer counts as gone, so its GlassWire rule is kept as a Pathweft rule.
 - **Repair**: if your last move left out such a rule, the card lists it as missing from the last move; Add puts it back as part of that move, and Undo the move still removes everything.
