@@ -222,7 +222,7 @@ public partial class SettingsWindow : Window
         "scale.sidebar", "scale.tabs", "scale.path", "scale.list", "singlepane", "closeemptypane", "stats", "animations", "smoothscroll",
         "autoscroll", "autoscrollx", "theme.native", "theme.mode", "theme.windowsaccent",
     };
-    internal static readonly string[] FilesKeys = { "hidden", "shortcutfolders", "internaleditor", "preview.modules.disabled", "itemtips", "tipdelay", "deletesound", "nativemenu", "newplus.folder", "newplus.hideext", "newplus.hidedigits", "newplus.variables", "hashlimit", "hashcache" };
+    internal static readonly string[] FilesKeys = { "hidden", "shortcutfolders", "internaleditor", "preview.modules.disabled", "itemtips", "tipdelay", "deletesound", "nativemenu", "newplus.folder", "newplus.hideext", "newplus.hidedigits", "newplus.variables", "hashlimit", "hashcache", "packages.filterpane", "packages.disabled", "packages.sort" };
     internal static readonly string[] TransfersKeys = { "verify", "parallel" };
     /// Choices outside these cards retain their own controls: Windows integration,
     /// history retention in System analysis, and remembered state.

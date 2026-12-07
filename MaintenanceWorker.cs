@@ -269,6 +269,13 @@ internal static class MaintenanceWorker
             if(!request.Id.StartsWith("app:reg:",StringComparison.Ordinal)&&!request.Id.StartsWith("app:choco:",StringComparison.Ordinal))throw new ArgumentException("Only desktop programs and Chocolatey packages uninstall through the administrator session");
             return JsonSerializer.Serialize(await MaintenanceApps.Uninstall(request.Id,request.Cache=="quiet",cancel));
         }
+        // MAINT-57: Typed package-manager operation inside the approved administrator session.
+        // Validates every field, resolves the manager itself and re-applies the fork/ignore gate.
+        if(request.Action=="package-operation")
+        {
+            string profileDir=string.IsNullOrWhiteSpace(request.Journal)?Settings.Dir:request.Journal;
+            return JsonSerializer.Serialize(await PackageOperationWorker.ExecuteAsync(request.Id,profileDir,cancel));
+        }
         if(request.Action is not ("apply" or "restore" or "reset-default"))throw new ArgumentException("Unknown maintenance action");
         bool restore=request.Action=="restore";
         RequireOwnedPaths(request);

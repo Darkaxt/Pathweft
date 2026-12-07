@@ -65,6 +65,9 @@ public static class Settings
     public static int QuickList;                // which Quick access list the sidebar shows (MainWindow.QuickLists)
     public static bool NetworkAppsPanel;        // NET-63: the Traffic Monitor's apps panel (Filter) is open; closed by default
     public static bool NetworkMapLive = true;   // NET-64: the map's Live Connections switch; on by default
+    public static bool PackagesFilterPane = true; // MAINT-51: Windows apps collapsible filter pane
+    public static HashSet<string> PackagesDisabledManagers = new(StringComparer.OrdinalIgnoreCase); // MAINT-53: disabled package managers
+    public static string PackagesViewSorts = ""; // MAINT-51: remembered sort per Windows apps view (Discover/Updates/Installed)
 
     // Started at sign-in, hidden in the notification area (needs CloseToTray). The logon task (installed copy) or the
     // Run value (other copies) is the truth; a test copy (PATHWEFT_PROFILE) never writes either.
@@ -177,6 +180,9 @@ public static class Settings
                 case "previewloop": PreviewLoop = v == "1"; break;
                 case "networkappspanel": NetworkAppsPanel = v == "1"; break;
                 case "networkmaplive": NetworkMapLive = v != "0"; break;
+                case "packages.filterpane": PackagesFilterPane = v != "0"; break;
+                case "packages.disabled": PackagesDisabledManagers = new(v.Split(',', StringSplitOptions.RemoveEmptyEntries), StringComparer.OrdinalIgnoreCase); break;
+                case "packages.sort": PackagesViewSorts = v; break;
                 case "adminatstart": AdminAtStart = v != "0"; break;
                 case "closeemptypane": CloseEmptyPane = v == "1"; break;
                 case "newplus.folder": NewPlusFolder = v; break;
@@ -276,6 +282,9 @@ public static class Settings
             $"previewloop={(PreviewLoop ? 1 : 0)}",
             $"networkappspanel={(NetworkAppsPanel ? 1 : 0)}",
             $"networkmaplive={(NetworkMapLive ? 1 : 0)}",
+            $"packages.filterpane={(PackagesFilterPane ? 1 : 0)}",
+            $"packages.disabled={string.Join(",", PackagesDisabledManagers.OrderBy(id => id, StringComparer.OrdinalIgnoreCase))}",
+            $"packages.sort={PackagesViewSorts}",
             $"adminatstart={(AdminAtStart ? 1 : 0)}",
             $"closeemptypane={(CloseEmptyPane ? 1 : 0)}",
             $"newplus.folder={NewPlusFolder}",
