@@ -1,7 +1,8 @@
 # Every release's notes, newest first, shown by What's new (WhatsNewWindow.cs).
 # "## version | date | title", then the notes: "- " a point, a line in ** ** a heading, anything else a paragraph.
 
-## 1.1.172 | 2026-12-07 | Windows apps loading state
+## 1.1.172 | 2026-12-07 | Windows apps loading state and a preview crash fix
+- **Fix**: double-clicking a picture no longer ends Pathweft when its preview window was last left maximized.
 - **Windows apps**: while the package managers are still listing, the Updates tab says Checking for updates instead of Everything is up to date, and the status line says what is being checked.
 
 ## 1.1.171 | 2026-12-07 | Operation queue, admin session and update fixes

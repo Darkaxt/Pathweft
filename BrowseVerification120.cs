@@ -104,8 +104,12 @@ public partial class MainWindow
             check(window!=null&&!window.IsVisible&&ReferenceEquals(primary.SpareWindow,window),"PREVIEW-45: the picture's window is hidden, not closed");
             // With the preview on and docked, a double-clicked picture's window hides and the card docks again.
             Settings.Preview=true;ApplyPreview();Left.List.SelectedItem=Left.Items.Single(x=>x.Name=="a.png");await Shown();
+            // PREVIEW-50 (owner on 1.1.171, "Pathweft just crashed"): the window was left maximized when it was hidden; showing it again must not throw.
+            window.WindowState=System.Windows.WindowState.Maximized;
             Left.OpenSelected();await Shown();
             check(primary.Detached&&primary.Mode==PreviewMode.Windowed&&ReferenceEquals(primary.Window,window)&&window.IsVisible,"PREVIEW-45: the next double-clicked picture shows in the same window again");
+            check(window.WindowState==System.Windows.WindowState.Maximized&&!window.ShowActivated,"PREVIEW-50: a picture's window hidden while maximized shows again maximized without ending Pathweft");
+            window.WindowState=System.Windows.WindowState.Normal;
             window.Close();await Dispatcher.InvokeAsync(UpdateLayout,DispatcherPriority.ApplicationIdle);
             check(Settings.Preview&&!primary.Detached&&primary.Mode==PreviewMode.Sidebar&&!window.IsVisible&&sidePreview.Entry?.Name=="a.png","PREVIEW-45: with the preview on, closing the picture's window hides it and the preview docks again, still on");
         }

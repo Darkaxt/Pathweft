@@ -146,7 +146,7 @@ public partial class MainWindow
                 card.SpareWindow = null; card.Window = window;
                 window.Content = card; window.Title = card.PreviewTitle.Text;
                 window.Icon = PreviewControls.RendererIcon(card.Session.RendererId) ?? card.Session.Entry.SmallIcon;
-                ApplyPreviewAppearance(); window.Show();
+                ApplyPreviewAppearance(); ShowPreviewWindow(window);
             }
             else
             {
@@ -213,9 +213,21 @@ public partial class MainWindow
         if (card.Window is { } window && !closingPreviewWindows.Contains(window))
         {
             if (!visible) window.Hide();
-            else if (!window.IsVisible) window.Show();
+            else if (!window.IsVisible) ShowPreviewWindow(window);
         }
         card.Pane.UpdatePreviewSlot();
+    }
+
+    // PREVIEW-50 (owner on 1.1.171, "Pathweft just crashed"): WPF throws when a window with ShowActivated = false is shown
+    // maximized, and a floating preview window hidden while maximized keeps that state. Show it activated, then give the
+    // keyboard back to Pathweft's window (the preview window is owned, so it stays above) so the arrows keep browsing.
+    void ShowPreviewWindow(Window window)
+    {
+        if (window.WindowState != WindowState.Maximized) { window.Show(); return; }
+        window.ShowActivated = true;
+        try { window.Show(); }
+        finally { window.ShowActivated = false; }
+        Activate();
     }
 
     void UpdatePreviewModeButtons() { foreach (var card in Cards) UpdatePreviewModeButtons(card); }
