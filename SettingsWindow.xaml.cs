@@ -228,7 +228,7 @@ public partial class SettingsWindow : Window
     /// history retention in System analysis, and remembered state.
     internal static readonly string[] NotReset =
     {
-        "wine", "startmenu", "tray", "adminatstart", "preview", "previewwidth", "lastseen", "recent", "destinations", "sidebar", "sidebarorder", "sidebarcollapsed", "split", "maximized", "window", "quicklist",
+        "wine", "startmenu", "tray", "adminatstart", "preview", "previewwidth", "pipwidth", "pipheight", "lastseen", "recent", "destinations", "sidebar", "sidebarorder", "sidebarcollapsed", "split", "maximized", "window", "quicklist",
         "performance.days", "crcfolders", "crcarchives", "hashlower", // chosen from a Details column header, like the other remembered view state
         "copydetails", // Copy…'s last choices
         "compress", // Compress…'s last choices, remembered as 7-Zip's Add to archive does

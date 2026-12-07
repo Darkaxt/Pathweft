@@ -1,5 +1,6 @@
 using System.Windows;
 using System.Windows.Controls;
+using System.Windows.Controls.Primitives;
 using FileExplorer.Preview;
 
 namespace FileExplorer;
@@ -34,4 +35,16 @@ public partial class PreviewCard : Border
     void Mark_Click(object sender, RoutedEventArgs e) => owner.ToggleMark(this);
     void MarkPrev_Click(object sender, RoutedEventArgs e) => owner.StepMarked(Pane, -1);
     void MarkNext_Click(object sender, RoutedEventArgs e) => owner.StepMarked(Pane, 1);
+
+    // PREVIEW-47: picture in picture can be sized from its free corner and edges (it sits in the pane's bottom right).
+    internal void ShowPipGrips(bool show)
+    {
+        var visibility = show ? Visibility.Visible : Visibility.Collapsed;
+        PipCornerGrip.Visibility = PipLeftGrip.Visibility = PipTopGrip.Visibility = visibility;
+    }
+    void PipCorner_DragDelta(object sender, DragDeltaEventArgs e) => Pane.ResizePip(this, e.HorizontalChange, e.VerticalChange);
+    void PipLeft_DragDelta(object sender, DragDeltaEventArgs e) => Pane.ResizePip(this, e.HorizontalChange, 0);
+    void PipTop_DragDelta(object sender, DragDeltaEventArgs e) => Pane.ResizePip(this, 0, e.VerticalChange);
+    void PipGrip_DragCompleted(object sender, DragCompletedEventArgs e) => Pane.SavePipSize(this);
+    void PipGrip_DoubleClick(object sender, System.Windows.Input.MouseButtonEventArgs e) { Pane.ResetPipSize(this); e.Handled = true; }
 }

@@ -5,6 +5,7 @@
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         Visibility="Collapsed" Background="{DynamicResource Palette.0DFFFFFF}" CornerRadius="10"
         BorderThickness="1" BorderBrush="{DynamicResource Palette.1AFFFFFF}" ClipToBounds="True">
+  <Grid>
   <DockPanel>
     <DockPanel x:Name="PreviewHeader" DockPanel.Dock="Top" Margin="12,6,6,4">
       <Button DockPanel.Dock="Right" Style="{StaticResource Ghost}" Content="&#xE711;" FontFamily="Segoe Fluent Icons" FontSize="10"
@@ -40,4 +41,18 @@
     </DockPanel>
     <ContentControl x:Name="PreviewBody" Focusable="False" HorizontalContentAlignment="Stretch" VerticalContentAlignment="Stretch"/>
   </DockPanel>
+  <!-- PREVIEW-47: in picture in picture the card is sized from its free top-left corner and its top and left edges; double-click goes back to the automatic size -->
+  <Thumb x:Name="PipTopGrip" Visibility="Collapsed" Height="5" VerticalAlignment="Top" Margin="14,0,0,0" Cursor="SizeNS" ToolTip="Drag to size the preview; double-click for the automatic size"
+         DragDelta="PipTop_DragDelta" DragCompleted="PipGrip_DragCompleted" MouseDoubleClick="PipGrip_DoubleClick" AutomationProperties.Name="Resize the preview from its top edge">
+    <Thumb.Template><ControlTemplate TargetType="Thumb"><Border Background="Transparent"/></ControlTemplate></Thumb.Template>
+  </Thumb>
+  <Thumb x:Name="PipLeftGrip" Visibility="Collapsed" Width="5" HorizontalAlignment="Left" Margin="0,14,0,0" Cursor="SizeWE" ToolTip="Drag to size the preview; double-click for the automatic size"
+         DragDelta="PipLeft_DragDelta" DragCompleted="PipGrip_DragCompleted" MouseDoubleClick="PipGrip_DoubleClick" AutomationProperties.Name="Resize the preview from its left edge">
+    <Thumb.Template><ControlTemplate TargetType="Thumb"><Border Background="Transparent"/></ControlTemplate></Thumb.Template>
+  </Thumb>
+  <Thumb x:Name="PipCornerGrip" Visibility="Collapsed" Width="14" Height="14" HorizontalAlignment="Left" VerticalAlignment="Top" Cursor="SizeNWSE" ToolTip="Drag to size the preview; double-click for the automatic size"
+         DragDelta="PipCorner_DragDelta" DragCompleted="PipGrip_DragCompleted" MouseDoubleClick="PipGrip_DoubleClick" AutomationProperties.Name="Resize the preview">
+    <Thumb.Template><ControlTemplate TargetType="Thumb"><Border Background="Transparent"><Path Margin="3,3,0,0" Data="M0,7 L7,0 M0,3.5 L3.5,0" Stroke="{DynamicResource Muted}" StrokeThickness="1.2"/></Border></ControlTemplate></Thumb.Template>
+  </Thumb>
+  </Grid>
 </Border>

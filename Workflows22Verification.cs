@@ -268,6 +268,24 @@ public partial class MainWindow
             MovePreviewHost(PreviewMode.Sidebar); await Settled();
             Collections.Store.Reload();
             check(Collections.Contains(Collections.Marked, img1) && !Collections.Contains(Collections.Marked, img2) && File.Exists(img2), "Unmarking takes the image out; marks persist; files are untouched");
+
+            // ---- PREVIEW-48: with nothing marked in the listing, the preview's arrows browse its files ----
+            await Show(img1); ToggleMark();
+            MovePreviewHost(PreviewMode.Windowed); await Settled();
+            var files = Left.ListingRows.Where(e => !e.IsDir).ToList();
+            async Task Arrow(Button button) { button.RaiseEvent(new RoutedEventArgs(Button.ClickEvent)); await sidePreview.Completion; await Settled(); }
+            Left.List.SelectedItems.Clear(); Left.List.SelectedItem = files[0]; PreviewFollow(); await sidePreview.Completion; await Settled();
+            check(files.Count >= 2 && PreviewMarkNextButton.Visibility == Visibility.Visible && PreviewMarkNextButton.ToolTip as string == "Next file" && PreviewMarkPrevButton.ToolTip as string == "Previous file",
+                "With nothing marked, the windowed preview offers Previous file and Next file");
+            await Arrow(PreviewMarkNextButton);
+            check((Left.List.SelectedItem as Entry)?.Path == files[1].Path && sidePreview.Entry?.Path == files[1].Path, "Next file selects the next file and the windowed preview shows it");
+            await Arrow(PreviewMarkPrevButton); await Arrow(PreviewMarkPrevButton);
+            check((Left.List.SelectedItem as Entry)?.Path == files[0].Path && sidePreview.Entry?.Path == files[0].Path, "Previous file goes back and stops at the first file");
+            Left.List.SelectedItems.Clear(); Left.List.SelectedItem = Left.Items.Single(e => e.Path == img1); PreviewFollow(); await sidePreview.Completion; await Settled();
+            ToggleMark(); await Settled();
+            check(PreviewMarkNextButton.ToolTip as string == "Next marked image", "With an image marked, the arrows go back to the marked images");
+            ToggleMark();
+            MovePreviewHost(PreviewMode.Sidebar); await Settled();
         }
         finally { Settings.Preview = preview; ApplyPreview(); }
 

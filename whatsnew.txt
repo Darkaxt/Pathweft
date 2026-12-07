@@ -1,6 +1,10 @@
 # Every release's notes, newest first, shown by What's new (WhatsNewWindow.cs).
 # "## version | date | title", then the notes: "- " a point, a line in ** ** a heading, anything else a paragraph.
 
+## 1.1.170 | 2026-12-07 | Resizable picture in picture and browsing arrows
+- **Picture in picture** can be sized: drag its top-left corner or its top or left edge. The size is kept, and a double-click on the edge goes back to the automatic size.
+- **Preview arrows**: while nothing in the folder is marked, the arrows in the preview's header go to the previous or next file, also in the floating window. With marked images they step through those, as before.
+
 ## 1.1.169 | 2026-12-07 | Windows apps fixes and fork detection
 - **Forks found automatically**: an update that would overwrite a fork is held. Pathweft looks for another publisher's app installed inside the app's folder, or an installer's own program replaced by a build without its version stamp, adds the app to My forks once with a "Found automatically" note and says so above the list. Remove the entry to get the update back.
 - **Faster Windows apps**: the package managers' lists start with the Windows apps scan, and installed and update lists are read at the same time.

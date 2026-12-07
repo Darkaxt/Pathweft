@@ -140,7 +140,7 @@ public partial class MainWindow
             card.Pane.UpdatePreviewSlot();
             if (destination == PreviewMode.Windowed)
             {
-                card.Width = card.Height = double.NaN; card.Margin = new Thickness(0);
+                card.Width = card.Height = double.NaN; card.Margin = new Thickness(0); card.ShowPipGrips(false);
                 card.HorizontalAlignment = HorizontalAlignment.Stretch; card.VerticalAlignment = VerticalAlignment.Stretch;
                 var window = card.SpareWindow ?? NewPreviewWindow(card);
                 card.SpareWindow = null; card.Window = window;

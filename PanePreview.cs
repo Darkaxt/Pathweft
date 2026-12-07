@@ -12,7 +12,7 @@ namespace FileExplorer;
 /// when the list's layout moved in between.
 public partial class PaneView
 {
-    internal const double PreviewListMin = 250, PreviewCardMin = 200;
+    internal const double PreviewListMin = 250, PreviewCardMin = 200, PipMinWidth = 220, PipMinHeight = 160;
     const double SlotChrome = 16; // the divider strip on the left and the card's inset on the right
     internal Entry pressed; // internal for the CORE-36 check
     internal long pressedAt, listMovedAt;
@@ -53,6 +53,7 @@ public partial class PaneView
         Detach(card);
         card.Width = card.Height = double.NaN;
         card.LayoutTransform = null;
+        card.ShowPipGrips(!docked);
         if (docked)
         {
             Grid.SetColumn(card, 1);
@@ -102,12 +103,35 @@ public partial class PaneView
 
     void FitPips() { foreach (var card in PipLayer.Children.OfType<PreviewCard>()) FitPip(card); }
 
-    /// Compact and inside this pane's list, however narrow the pane is.
+    /// Compact and inside this pane's list, however narrow the pane is. PREVIEW-47: the size the owner dragged it to,
+    /// when there is one, still clamped to the list.
     void FitPip(PreviewCard card)
     {
         double width = Math.Max(0, PipLayer.ActualWidth - 24), height = Math.Max(0, PipLayer.ActualHeight - 24);
         if (width <= 0 || height <= 0) return; // measured on the next size change
-        card.Width = Math.Min(width, Math.Min(400, Math.Max(280, width * .45)));
-        card.Height = Math.Min(height, Math.Min(320, Math.Max(220, height * .55)));
+        card.Width = Math.Min(width, Settings.PipWidth > 0 ? Settings.PipWidth : Math.Min(400, Math.Max(280, width * .45)));
+        card.Height = Math.Min(height, Settings.PipHeight > 0 ? Settings.PipHeight : Math.Min(320, Math.Max(220, height * .55)));
+    }
+
+    /// PREVIEW-47: the card is anchored bottom right, so its top and left edges size it: dragging left or up grows it.
+    internal void ResizePip(PreviewCard card, double left, double up)
+    {
+        double width = Math.Max(0, PipLayer.ActualWidth - 24), height = Math.Max(0, PipLayer.ActualHeight - 24);
+        if (width <= 0 || height <= 0) return;
+        if (left != 0) card.Width = Math.Clamp(card.ActualWidth - left, Math.Min(PipMinWidth, width), width);
+        if (up != 0) card.Height = Math.Clamp(card.ActualHeight - up, Math.Min(PipMinHeight, height), height);
+    }
+
+    internal void SavePipSize(PreviewCard card)
+    {
+        Settings.PipWidth = double.IsNaN(card.Width) ? 0 : card.Width; Settings.PipHeight = double.IsNaN(card.Height) ? 0 : card.Height;
+        Settings.Save();
+    }
+
+    /// A double-click on a grip goes back to the automatic size.
+    internal void ResetPipSize(PreviewCard card)
+    {
+        Settings.PipWidth = Settings.PipHeight = 0; Settings.Save();
+        FitPips();
     }
 }

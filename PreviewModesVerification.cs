@@ -110,10 +110,23 @@ public partial class MainWindow
         PreviewPipButton.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));await Layout();
         double oldWidth=Width;Width=860;await Layout();
         check(PreviewPane.ActualWidth<=Left.PipLayer.ActualWidth-23&&PreviewPane.ActualHeight<=Left.PipLayer.ActualHeight-23,"PiP stays within the actual narrow pane");Width=oldWidth;
+        // PREVIEW-47: the PiP card is sized from its free top-left corner and its top and left edges; the size is kept
+        await Layout();var pip=PreviewPane;double w0=pip.ActualWidth,h0=pip.ActualHeight,availW=Left.PipLayer.ActualWidth-24,availH=Left.PipLayer.ActualHeight-24;
+        check(pip.PipCornerGrip.Visibility==Visibility.Visible&&pip.PipLeftGrip.Visibility==Visibility.Visible&&pip.PipTopGrip.Visibility==Visibility.Visible,"PiP offers its resize grips");
+        pip.PipCornerGrip.RaiseEvent(new System.Windows.Controls.Primitives.DragDeltaEventArgs(-60,-40));pip.PipCornerGrip.RaiseEvent(new System.Windows.Controls.Primitives.DragCompletedEventArgs(0,0,false));await Layout();
+        check(Math.Abs(pip.ActualWidth-Math.Min(w0+60,availW))<1&&Math.Abs(pip.ActualHeight-Math.Min(h0+40,availH))<1&&Settings.PipWidth==pip.Width&&Settings.PipHeight==pip.Height,"Dragging the PiP corner up and left grows it and saves the size");
+        pip.PipLeftGrip.RaiseEvent(new System.Windows.Controls.Primitives.DragDeltaEventArgs(5000,0));pip.PipLeftGrip.RaiseEvent(new System.Windows.Controls.Primitives.DragCompletedEventArgs(0,0,false));await Layout();
+        check(Math.Abs(pip.ActualWidth-Math.Min(PaneView.PipMinWidth,availW))<1,"The PiP left edge stops at the smallest size");
+        double kept=Settings.PipWidth;Width=860;await Layout();
+        check(pip.ActualWidth<=Left.PipLayer.ActualWidth-23&&pip.ActualHeight<=Left.PipLayer.ActualHeight-23,"A dragged PiP size still stays within a narrower pane");Width=oldWidth;await Layout();
+        check(Math.Abs(pip.ActualWidth-kept)<1,"The dragged PiP size comes back when the pane is wide again");
+        pip.PipCornerGrip.RaiseEvent(new System.Windows.Input.MouseButtonEventArgs(System.Windows.Input.Mouse.PrimaryDevice,0,System.Windows.Input.MouseButton.Left){RoutedEvent=Control.MouseDoubleClickEvent});await Layout();
+        check(Settings.PipWidth==0&&Settings.PipHeight==0&&Math.Abs(pip.ActualWidth-w0)<1&&Math.Abs(pip.ActualHeight-h0)<1,"Double-clicking a PiP grip returns to the automatic size");
         Settings.DisabledPreviewModules.Add("media");RefreshPreviewModules();await sidePreview.Completion;await PreviewSession.DrainAsync();
         check(player.Completion.IsCompletedSuccessfully&&sidePreview.ModuleId!="media","Disabling the active PiP module tears down its actual native player");Settings.DisabledPreviewModules.Remove("media");
         MovePreviewHost(PreviewMode.Sidebar);await Select(Path.Combine(root,"sdr.mp4"));player=((BuiltinViewer)sidePreview.ViewerForVerification).MediaForVerification.Player;
         PreviewWindowButton.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));await Layout();var finalWindow=previewWindow;
+        check(PreviewPane.PipCornerGrip.Visibility==Visibility.Collapsed&&PreviewPane.PipLeftGrip.Visibility==Visibility.Collapsed,"The floating window has no PiP grips");
         Closed+=(_,_)=>check(player.Completion.IsCompletedSuccessfully&&!finalWindow.IsVisible,"App exit drains the detached renderer and closes its floating window");
         check(HiddenTrialPresentation.ForegroundViolations==0,"All preview-mode workflows avoid foreground takeover");
     }

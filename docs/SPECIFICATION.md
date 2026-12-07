@@ -1,6 +1,20 @@
 # Pathweft specification
 
-Version 1.127 - 2026-12-07. Owner: Darkaxt.
+Version 1.128 - 2026-12-07. Owner: Darkaxt.
+
+### Resizable picture in picture and browsing arrows (S140)
+
+Owner on 1.1.168 (2026-12-07, verbatim):
+1. "When the previewer is in PiP mode, can we make that window resizable?"
+2. With a screenshot of the floating preview window: "I am clicking on the back and forward buttons in the image previewer and it is not moving on to the next file"
+
+Product thread findings: the picture-in-picture card's size is computed from its pane (at most 400 by 320) and cannot be changed. The header arrows beside Mark are OPUS-08's previous and next *marked* image; with nothing marked they only report "No marked images", and they are hidden for files that are not images. The owner's earlier direction for the preview window still applies: "so that the arrows still allow me to browse other files without having to go back and forward".
+
+| ID | Required behavior and acceptance |
+| --- | --- |
+| PREVIEW-47 | The picture-in-picture card can be resized: it stays anchored to the pane's bottom right, and its top-left corner, top edge and left edge are drag grips (shown only in picture in picture). The size is at least 220 by 160 and never larger than the list, is saved (`pipwidth`, `pipheight`; 0 = automatic) and used for every picture-in-picture card, and comes back when the pane is wide enough again. A double-click on a grip returns to the automatic size. Docked and floating-window modes are unchanged. Acceptance: the `modes` scenario drags the corner and an edge, checks growth, the smallest size, the saved values, clamping in a narrow pane, restoration, the double-click reset and no grips in the floating window. |
+| PREVIEW-48 | The preview's arrows browse files: while no file of the listing is marked, they select the previous or next file of the listing (folders skipped, stopping at the first and last file; tooltips `Previous file` / `Next file`), and the preview follows in every mode, including the floating window. They are offered for any file, not only images. With marked images in the listing they keep OPUS-08's behaviour (`Previous marked image` / `Next marked image`). Acceptance: `workflows-22` clicks the arrows in the floating window with nothing marked and checks the selection, the preview, the stop at the first file and the switch back to marked images. |
+| PREVIEW-49 | Help (Preview and Mark images entries) and `whatsnew.txt` (CRLF) top entry `## 1.1.170 | 2026-12-07 | Resizable picture in picture and browsing arrows`; release notes `docs/releases/1.1.170.md`; plan S140 row. Acceptance: repo inspection and the release checks. |
 
 ### Windows apps fixes and automatic fork detection (S139)
 
@@ -2888,6 +2902,7 @@ Specification 1.124 (owner on 1.1.165, 2026-12-07): NET-63..NET-66 (docs/NETWORK
 Specification 1.125 (owner on 1.1.165 and 1.1.166, 2026-12-07): PREVIEW-46, COLS-09 and MAINT-80 (stage S137): .blend preview through a bundled converter from blend-viewer's Rust crates, column headers that can be dragged, and Maintenance cards that load together and can be clicked once loaded.
 Specification 1.126 (2026-12-07): MAINT-50..MAINT-63 (stage S138): Windows apps becomes a multi-source package manager (Discover / Updates / Installed) covering WinGet CLI, Scoop, Chocolatey, npm, pip, Cargo (crates.io source builds), .NET Tool, PowerShell 5 and PowerShell 7; collapsible filter pane with Sources tree and search options; per-package options dialog; serialized operation queue with live output, Windows Installer wait and retry variants; typed `package-operation` elevation through Pathweft's administrator session; minimal editable My forks list and ignore/skip/pause hard gate enforced at list building, queue submission and operation start including the elevated worker; Help, whatsnew, notices and DEBUG fixture-driven verification (`MaintenancePackagesVerification.cs`).
 Specification 1.127 (owner on 1.1.168, 2026-12-07): MAINT-64..MAINT-68 (stage S139): Windows apps filter pane closed by default, whole select-all toggle, manager lists alongside the Windows scan, automatic fork detection (another publisher installed inside the app folder, or an installer program replaced by an unstamped build) added once to My forks. P1b moves to a later stage.
+Specification 1.128 (owner on 1.1.168, 2026-12-07): PREVIEW-47..PREVIEW-49 (stage S140): picture in picture resizable from its free corner and edges with a saved size, and the preview's arrows browse files while nothing is marked.
 
 Specification 1.122 (owner on 1.1.162, 2026-12-07): SERVICES-01 (stage S134): a Services page in Settings with the index and
 network monitor services' state, figures and settings; SEARCH-07 moved there.

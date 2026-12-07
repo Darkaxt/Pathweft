@@ -32,6 +32,7 @@ public static class Settings
     public static bool SinglePane;           // the right pane is hidden
     public static bool Preview;              // the preview pane right of the panes (Alt+P)
     public static double PreviewWidth = 380;
+    public static double PipWidth, PipHeight; // PREVIEW-47: the picture-in-picture card's size as dragged; 0 = automatic
     public static int Stats = 2;             // the cards below the panes: 2 full, 1 compact (one line each), 0 hidden
     public static double TerminalHeight = 220; // BROWSE-08: the panes' terminal panel
     public static double SidebarScale = 1, TabsScale = 1, PathScale = 1, ListScale = 1; // per area, on top of TextScale: 0.8–1.5
@@ -149,6 +150,8 @@ public static class Settings
                 case "textscale" when double.TryParse(v, CultureInfo.InvariantCulture, out var ts) && double.IsFinite(ts): TextScale = Math.Clamp(ts, 1, 1.6); break;
                 case "singlepane": SinglePane = v == "1"; break;
                 case "preview": Preview = v == "1"; break;
+                case "pipwidth" when double.TryParse(v, CultureInfo.InvariantCulture, out var pipw) && double.IsFinite(pipw): PipWidth = pipw <= 0 ? 0 : Math.Clamp(pipw, PaneView.PipMinWidth, 4000); break;
+                case "pipheight" when double.TryParse(v, CultureInfo.InvariantCulture, out var piph) && double.IsFinite(piph): PipHeight = piph <= 0 ? 0 : Math.Clamp(piph, PaneView.PipMinHeight, 4000); break;
                 case "previewwidth" when double.TryParse(v, CultureInfo.InvariantCulture, out var pw) && double.IsFinite(pw): PreviewWidth = Math.Clamp(pw, 200, 1600); break;
                 case "stats" when int.TryParse(v, out var st) && st is >= 0 and <= 2: Stats = st; break;
                 case "performance.days" when int.TryParse(v,out var days)&&days is 1 or 7 or 30: PerformanceRetention=days; break;
@@ -254,6 +257,8 @@ public static class Settings
             $"singlepane={(SinglePane ? 1 : 0)}",
             $"preview={(Preview ? 1 : 0)}",
             $"previewwidth={PreviewWidth.ToString(CultureInfo.InvariantCulture)}",
+            $"pipwidth={PipWidth.ToString(CultureInfo.InvariantCulture)}",
+            $"pipheight={PipHeight.ToString(CultureInfo.InvariantCulture)}",
             $"stats={Stats}",
             $"performance.days={PerformanceRetention}",
             $"scale.sidebar={SidebarScale.ToString(CultureInfo.InvariantCulture)}",
