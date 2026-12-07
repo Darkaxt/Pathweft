@@ -20,6 +20,10 @@ public partial class MainWindow
         PackageRunner.FixtureDirectoryForVerification = fixtureDir;
         Environment.SetEnvironmentVariable("PATHWEFT_PACKAGES_FIXTURE", fixtureDir);
         PackageRunner.RecordedMutationsForVerification.Clear();
+        // MAINT-75: no test looks at, closes or opens real apps.
+        var savedRunningApps = RunningApps.Current;
+        var fakeApps = new FakeRunningApps();
+        RunningApps.Current = fakeApps;
 
         try
         {
@@ -418,6 +422,68 @@ public partial class MainWindow
             check(inUseItem.State == PackageQueueState.Failed && inUseResult.Message.Contains("in use") && inUseItem.CanRetry,
                 $"MAINT-71 a file in use says to close the app, then retry ({inUseResult.Message})");
 
+            // MAINT-74: an update that failed after WinGet removed the old version offers Install instead of Retry
+            var goneItem = queue.Enqueue(new(PackageManagerId.WinGet, "Gone.App", "Gone App", "1.0.0", NewVersion: "2.0.0"), PackageOperationKind.Update, new(), testProfile);
+            await goneItem.Completion.Task;
+            bool goneOffered = goneItem.Resolution == PackageResolution.InstallMissing && goneItem.Message.Contains("did not install");
+            int mutBeforeGone = PackageRunner.RecordedMutationsForVerification.Count;
+            var goneInstall = queue.InstallMissing(goneItem, testProfile);
+            await goneInstall.Completion.Task;
+            var goneOps = PackageRunner.RecordedMutationsForVerification.Skip(mutBeforeGone).Select(m => m.Action).ToArray();
+            check(goneOffered && goneOps.SequenceEqual(["install"]) && goneInstall.State == PackageQueueState.Succeeded && goneItem.Resolution == PackageResolution.None,
+                $"MAINT-74 an update that left the app uninstalled offers Install, which installs it ({goneItem.Message}; {string.Join(",", goneOps)})");
+
+            // MAINT-77: WinGet cannot find the installed app by its ID, so the update is retried once by its exact name
+            int mutBeforeName = PackageRunner.RecordedMutationsForVerification.Count;
+            var nameItem = queue.Enqueue(new(PackageManagerId.WinGet, "Named.App", "Long Name App", "3.1.0"), PackageOperationKind.Update, new(), testProfile);
+            await nameItem.Completion.Task;
+            var nameRuns = PackageRunner.RecordedMutationsForVerification.Skip(mutBeforeName).ToArray();
+            check(nameRuns.Length == 2 && nameRuns[0].Arguments.Contains("--id") && nameRuns[1].Arguments.Contains("--name") && nameRuns[1].Arguments.Contains("Long Name App")
+                && !nameRuns[1].Arguments.Contains("--id") && nameItem.Resolution == PackageResolution.None,
+                $"MAINT-77 an app WinGet cannot find by ID is updated by its name ({string.Join(" | ", nameRuns.Select(r => string.Join(" ", r.Arguments)))})");
+
+            // MAINT-76: an update that needs an install folder goes into the app's current folder without asking
+            string currentFolder = Path.Combine(root, "current-folder");
+            int mutBeforeFolder = PackageRunner.RecordedMutationsForVerification.Count;
+            var folderItem = queue.Enqueue(new(PackageManagerId.WinGet, "Folder.App", "Folder App", "1.0.0", NewVersion: "2.0.0", InstallLocation: currentFolder), PackageOperationKind.Update, new(), testProfile);
+            await folderItem.Completion.Task;
+            var folderRuns = PackageRunner.RecordedMutationsForVerification.Skip(mutBeforeFolder).ToArray();
+            int folderAt = folderRuns.Length == 2 ? Array.IndexOf(folderRuns[1].Arguments.ToArray(), "--location") : -1;
+            check(folderRuns.Length == 2 && !folderRuns[0].Arguments.Contains("--location") && folderAt >= 0 && folderRuns[1].Arguments.ElementAt(folderAt + 1) == currentFolder
+                && folderItem.Resolution == PackageResolution.ChooseLocation,
+                $"MAINT-76 an update that needs a folder retries in the app's current folder ({string.Join(" | ", folderRuns.Select(r => string.Join(" ", r.Arguments)))})");
+
+            // MAINT-75: a running app. WinGet reports success while the running app keeps the old version (Store apps),
+            // or fails as in use; the card offers Close, update and reopen, or Update when it closes.
+            var appQueue = new PackageQueue(id => detected.FirstOrDefault(s => s.Id == id), maxConcurrent: 1, probeInstallerBusy: () => false, runningApps: fakeApps, appPollInterval: TimeSpan.FromMilliseconds(50));
+            var runningApp = new RunningApp(4242, "Fabrikam", @"C:\Fixture\Fabrikam\Fabrikam.exe", "", true);
+            fakeApps.Open = [runningApp];
+            var silentItem = appQueue.Enqueue(new(PackageManagerId.WinGet, "Fabrikam.Editor", "Fabrikam Editor", "1.0.0", NewVersion: "1.1.0"), PackageOperationKind.Update, new(), testProfile);
+            await silentItem.Completion.Task;
+            bool silentCaught = silentItem.State == PackageQueueState.Failed && silentItem.Resolution == PackageResolution.AppInUse && silentItem.Message.Contains("Fabrikam");
+            var closeItem = appQueue.UpdateWithApp(silentItem, PackageAppAction.CloseAndReopen, testProfile);
+            await closeItem.Completion.Task;
+            for (int i = 0; i < 40 && fakeApps.Reopened.Count == 0; i++) await Task.Delay(25); // reopening follows the result
+            check(silentCaught && fakeApps.Closed == 1 && fakeApps.Reopened.SequenceEqual([runningApp]) && closeItem.State == PackageQueueState.Succeeded,
+                $"MAINT-75 a running app that kept its old version is closed, updated and reopened ({silentItem.Message}; closed {fakeApps.Closed}, reopened {fakeApps.Reopened.Count})");
+
+            fakeApps.Open = [runningApp];
+            var inUseUpdate = appQueue.Enqueue(new(PackageManagerId.WinGet, "Running.App", "Running App", "1.0.0", NewVersion: "2.0.0"), PackageOperationKind.Update, new(), testProfile);
+            await inUseUpdate.Completion.Task;
+            bool inUseOffered = inUseUpdate.Resolution == PackageResolution.AppInUse;
+            var waitApp = appQueue.UpdateWithApp(inUseUpdate, PackageAppAction.WaitForClose, testProfile);
+            for (int i = 0; i < 40 && waitApp.State != PackageQueueState.WaitingForApp; i++) await Task.Delay(25);
+            bool waited = waitApp.State == PackageQueueState.WaitingForApp;
+            var meanwhile = appQueue.Enqueue(new(PackageManagerId.WinGet, "Slow.A", "Slow A", ""), PackageOperationKind.Install, new(), testProfile);
+            await meanwhile.Completion.Task;
+            bool stillWaiting = waitApp.State == PackageQueueState.WaitingForApp;
+            int mutBeforeClose = PackageRunner.RecordedMutationsForVerification.Count;
+            fakeApps.Open = [];
+            await waitApp.Completion.Task;
+            bool ranAfterClose = PackageRunner.RecordedMutationsForVerification.Skip(mutBeforeClose).Any(m => m.PackageId == "Running.App");
+            check(inUseOffered && waited && meanwhile.State == PackageQueueState.Succeeded && stillWaiting && ranAfterClose,
+                $"MAINT-75 Update when it closes waits without holding the queue and runs once the app closed (offered {inUseOffered}, waited {waited}, next ran {meanwhile.State}, ran after close {ranAfterClose})");
+
             // 9. MAINT-63 UI & Screenshots (dark/light, 100%/150%, narrow width, Options + My forks dark/light)
             SetSinglePane(true);
             SetActive(Left);
@@ -632,6 +698,7 @@ public partial class MainWindow
         }
         finally
         {
+            RunningApps.Current = savedRunningApps;
             PackageRunner.FixtureDirectoryForVerification = null;
             Environment.SetEnvironmentVariable("PATHWEFT_PACKAGES_FIXTURE", prevEnv);
         }
@@ -718,6 +785,10 @@ public partial class MainWindow
                         ["update:Tech.App"] = new { ExitCode = unchecked((int)0x8A15008E), Stdout = "A newer version was found, but the install technology is different from the current version installed. Please uninstall the package and install the newer version.\n" },
                         ["install:Loc.App"] = new { ExitCode = unchecked((int)0x8A15005F), Stdout = "Install location is required but was not provided.\n" },
                         ["install:InUse.App"] = new { ExitCode = unchecked((int)0x8A150052), Stdout = "Portable install failed.\n" },
+                        ["update:Gone.App"] = new { ExitCode = unchecked((int)0x8A150006), Stdout = "Installer failed with exit code: 2\n" },
+                        ["update:Named.App"] = new { ExitCode = unchecked((int)0x8A150014), Stdout = "No installed package found matching input criteria.\n" },
+                        ["update:Folder.App"] = new { ExitCode = unchecked((int)0x8A15005F), Stdout = "Install location is required but was not provided.\n" },
+                        ["update:Running.App"] = new { ExitCode = unchecked((int)0x80073D02), Stdout = "Unable to install because the following apps need to be closed.\n" },
                     },
                     DefaultMutation = new { ExitCode = 0, Stdout = "Successfully completed.\n" },
                 },
@@ -839,5 +910,16 @@ public partial class MainWindow
         };
         File.WriteAllText(Path.Combine(dir, "packages-fixture.json"), JsonSerializer.Serialize(manifest, new JsonSerializerOptions { WriteIndented = true }));
     }
+}
+
+// MAINT-75: a stand-in for the running-app finder; never touches real processes.
+internal sealed class FakeRunningApps : IRunningApps
+{
+    internal volatile IReadOnlyList<RunningApp> Open = [];
+    internal int Closed;
+    internal readonly List<RunningApp> Reopened = [];
+    public IReadOnlyList<RunningApp> Find(PackageEntry entry, string installedVersion) => Open;
+    public Task<bool> CloseAsync(IReadOnlyList<RunningApp> apps, CancellationToken cancel) { Interlocked.Increment(ref Closed); Open = []; return Task.FromResult(true); }
+    public void Reopen(IReadOnlyList<RunningApp> apps) { lock (Reopened) Reopened.AddRange(apps); }
 }
 #endif

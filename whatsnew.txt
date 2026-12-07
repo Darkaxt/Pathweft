@@ -1,6 +1,11 @@
 # Every release's notes, newest first, shown by What's new (WhatsNewWindow.cs).
 # "## version | date | title", then the notes: "- " a point, a line in ** ** a heading, anything else a paragraph.
 
+## 1.1.173 | 2026-12-07 | Update fixes for running and removed apps
+- **Running apps**: when an app is running, its update card offers Close, update and reopen, or Update when it closes, which waits while the next updates go on. Updates that WinGet reported as done while the app kept running, and so kept its old version, now show as not updated.
+- **Removed apps**: when an update removed the old version but the new one failed to install, the card says so and offers Install.
+- **Fewer failed updates**: an update that needs an install folder goes into the app's current folder, and an app WinGet cannot find by its ID is updated by its name.
+
 ## 1.1.172 | 2026-12-07 | Windows apps loading state and a preview crash fix
 - **Fix**: double-clicking a picture no longer ends Pathweft when its preview window was last left maximized.
 - **Windows apps**: while the package managers are still listing, the Updates tab says Checking for updates instead of Everything is up to date, and the status line says what is being checked.

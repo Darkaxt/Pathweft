@@ -155,7 +155,9 @@ internal sealed record PackageOperationOptions(
     bool SkipHashCheck = false,
     bool IncludePrerelease = false,
     string Source = "",
-    string Location = ""
+    string Location = "",
+    // MAINT-77: WinGet finds the installed app by its exact name when it cannot by its ID.
+    string MatchName = ""
 );
 
 internal sealed record PackageListResult(
@@ -195,6 +197,20 @@ internal enum PackageResolution
     None,
     Reinstall,
     ChooseLocation,
+    // MAINT-74: a failed update left the app uninstalled; install the new version.
+    InstallMissing,
+    // MAINT-75: the app is running; close it, update and reopen it, or update when it closes.
+    AppInUse,
+    // MAINT-77: WinGet could not find the installed app by its ID; the queue retries by its name.
+    MatchByName,
+}
+
+// MAINT-75: what an update does about the package's running app.
+internal enum PackageAppAction
+{
+    None,
+    CloseAndReopen,
+    WaitForClose,
 }
 
 internal static class PackageManagerNames

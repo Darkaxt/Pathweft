@@ -289,9 +289,11 @@ internal sealed partial class WinGetAdapter : IPackageManagerAdapter
                 PackageOperationKind.Uninstall => "uninstall",
                 _ => throw new ArgumentOutOfRangeException(nameof(operation)),
             },
-            "--id", packageId, "--exact",
             "--accept-source-agreements", "--disable-interactivity",
         ];
+        // MAINT-77: by exact name when WinGet could not find the installed app by its ID.
+        if (operation != PackageOperationKind.Install && !string.IsNullOrWhiteSpace(options.MatchName)) args.InsertRange(1, ["--name", options.MatchName.Trim(), "--exact"]);
+        else args.InsertRange(1, ["--id", packageId, "--exact"]);
         if (!string.IsNullOrWhiteSpace(options.Source) && !options.Source.Equals("WinGet", StringComparison.OrdinalIgnoreCase))
         { args.Add("--source"); args.Add(options.Source); }
         if (options.Scope == PackageScope.User) { args.Add("--scope"); args.Add("user"); }
@@ -340,9 +342,12 @@ internal sealed partial class WinGetAdapter : IPackageManagerAdapter
         // MAINT-71: the package needs an install folder (--location).
         if (code == 0x8A15005F || combined.Contains("Install location is required", StringComparison.OrdinalIgnoreCase))
             return new(PackageOperationOutcome.Failed, response.ExitCode, "This package needs an install folder. Choose one, then install.", combined, Resolution: PackageResolution.ChooseLocation);
-        // MAINT-71: the app or one of its files is in use (a running portable app cannot be replaced).
-        if (code is 0x8A150101 or 0x8A150103 or 0x8A150111 or 0x8A150052)
-            return new(PackageOperationOutcome.Failed, response.ExitCode, "The app or one of its files is in use. Close the app, then retry.", combined);
+        // MAINT-71, MAINT-75: the app or one of its files is in use (a running portable app cannot be replaced, a running Store app blocks its update).
+        if (code is 0x8A150101 or 0x8A150103 or 0x8A150111 or 0x8A150052 or 0x80073D02 || combined.Contains("need to be closed", StringComparison.OrdinalIgnoreCase))
+            return new(PackageOperationOutcome.Failed, response.ExitCode, "The app or one of its files is in use. Close the app, then retry.", combined, Resolution: PackageResolution.AppInUse);
+        // MAINT-77: WinGet could not find the installed app by its ID (it still lists it by name).
+        if (code == 0x8A150014 && operation != PackageOperationKind.Install)
+            return new(PackageOperationOutcome.Failed, response.ExitCode, "WinGet could not find the installed app by its ID.", combined, RetryAsAdmin: true, RetryInteractive: true, Resolution: PackageResolution.MatchByName);
         if (code is 0x8A150019 or 0x80073D28)
             return new(PackageOperationOutcome.NeedsAdmin, response.ExitCode, "Administrator permission required.", combined, RetryAsAdmin: true);
         return new(PackageOperationOutcome.Failed, response.ExitCode, $"WinGet exited with code 0x{code:X8}.", combined, RetryAsAdmin: true, RetryInteractive: true);

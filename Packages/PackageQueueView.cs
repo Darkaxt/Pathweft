@@ -83,14 +83,14 @@ internal sealed class PackageQueueView
         scroll.Visibility = collapsed ? Visibility.Collapsed : Visibility.Visible;
         collapse.Content = collapsed ? "Show" : "Hide";
         UpdateSummary(items);
-        bool active = items.Any(i => i.State is PackageQueueState.Running or PackageQueueState.WaitingForInstaller);
+        bool active = items.Any(i => i.State is PackageQueueState.Running or PackageQueueState.WaitingForInstaller or PackageQueueState.WaitingForApp);
         if (active) timer.Start(); else timer.Stop();
     }
 
     void Tick()
     {
         foreach (var (item, row) in rows)
-            if (item.State is PackageQueueState.Running or PackageQueueState.WaitingForInstaller) row.Update();
+            if (item.State is PackageQueueState.Running or PackageQueueState.WaitingForInstaller or PackageQueueState.WaitingForApp) row.Update();
         UpdateSummary(queue.Items.ToArray());
     }
 
@@ -98,27 +98,29 @@ internal sealed class PackageQueueView
     {
         int running = items.Count(i => i.State is PackageQueueState.Running or PackageQueueState.WaitingForInstaller);
         int queued = items.Count(i => i.State == PackageQueueState.Queued);
+        int waiting = items.Count(i => i.State == PackageQueueState.WaitingForApp);
         int done = items.Count(i => i.State is PackageQueueState.Succeeded or PackageQueueState.RestartRequired);
         int failed = items.Count(i => i.State == PackageQueueState.Failed);
-        int other = items.Length - running - queued - done - failed;
+        int other = items.Length - running - queued - waiting - done - failed;
         var parts = new List<string>();
         if (running > 0) parts.Add($"{running} running");
         if (queued > 0) parts.Add($"{queued} queued");
+        if (waiting > 0) parts.Add($"{waiting} waiting for an app to close");
         if (done > 0) parts.Add($"{done} done");
         if (failed > 0) parts.Add($"{failed} failed");
         if (other > 0) parts.Add($"{other} skipped or cancelled");
         summary.Text = string.Join(" · ", parts);
         double finished = items.Count(i => !i.CanCancel) + items.Where(i => i.State == PackageQueueState.Running).Sum(i => i.Progress ?? 0);
         overall.Value = items.Length == 0 ? 0 : finished / items.Length;
-        overall.SetResourceReference(Control.ForegroundProperty, failed > 0 ? "TransferError" : running + queued == 0 ? "NetworkAllowed" : "Accent");
-        cancelAll.Visibility = running + queued > 0 ? Visibility.Visible : Visibility.Collapsed;
-        clearFinished.Visibility = items.Length > running + queued ? Visibility.Visible : Visibility.Collapsed;
+        overall.SetResourceReference(Control.ForegroundProperty, failed > 0 ? "TransferError" : running + queued + waiting == 0 ? "NetworkAllowed" : "Accent");
+        cancelAll.Visibility = running + queued + waiting > 0 ? Visibility.Visible : Visibility.Collapsed;
+        clearFinished.Visibility = items.Length > running + queued + waiting ? Visibility.Visible : Visibility.Collapsed;
     }
 
     static (string Brush, string Glyph) Look(PackageQueueState state) => state switch
     {
         PackageQueueState.Running => ("Accent", "\uE895"),
-        PackageQueueState.WaitingForInstaller => ("TransferWarn", "\uE916"),
+        PackageQueueState.WaitingForInstaller or PackageQueueState.WaitingForApp => ("TransferWarn", "\uE916"),
         PackageQueueState.Succeeded => ("NetworkAllowed", "\uE73E"),
         PackageQueueState.RestartRequired => ("TransferWarn", "\uE72C"),
         PackageQueueState.Failed => ("TransferError", "\uE783"),
@@ -232,7 +234,7 @@ internal sealed class PackageQueueView
                 PackageQueueState.Failed or PackageQueueState.Cancelled => item.Progress ?? 0,
                 _ => 0,
             };
-            bool indeterminate = running && value == null || state == PackageQueueState.WaitingForInstaller;
+            bool indeterminate = running && value == null || state is PackageQueueState.WaitingForInstaller or PackageQueueState.WaitingForApp;
             bar.Value = indeterminate ? 1 : value ?? 0;
             percent.Text = running && value is { } v ? $"{v * 100:0}%" : "";
             // indeterminate progress pulses the bar; BeginAnimation(null) hands Opacity back to the local value
@@ -265,8 +267,17 @@ internal sealed class PackageQueueView
                 actions.Children.Add(Small("Uninstall, then install", () => owner.reinstall(item)));
             if (item.Resolution == PackageResolution.ChooseLocation)
                 actions.Children.Add(Small("Choose folder, then install", ChooseLocation));
+            // MAINT-74: the failed update left the app uninstalled.
+            if (item.Resolution == PackageResolution.InstallMissing)
+                actions.Children.Add(Small(item.Entry.NewVersion.Length > 0 ? "Install " + item.Entry.NewVersion : "Install", () => owner.queue.InstallMissing(item)));
+            // MAINT-75: the app is running.
+            if (item.Resolution == PackageResolution.AppInUse)
+            {
+                actions.Children.Add(Small("Close, update and reopen", () => owner.queue.UpdateWithApp(item, PackageAppAction.CloseAndReopen)));
+                actions.Children.Add(Small("Update when it closes", () => owner.queue.UpdateWithApp(item, PackageAppAction.WaitForClose)));
+            }
             if (item.CanCancel) actions.Children.Add(Small("Cancel", () => owner.queue.Cancel(item)));
-            if (item.CanRetry)
+            if (item.CanRetry && item.Resolution is not (PackageResolution.InstallMissing or PackageResolution.AppInUse))
             {
                 actions.Children.Add(Small("Retry", () => owner.queue.Retry(item)));
                 if (item.RetryAsAdmin) actions.Children.Add(Small("Retry as administrator", () => owner.queue.Retry(item, asAdmin: true)));

@@ -10,6 +10,8 @@ internal enum PackageQueueState
 {
     Queued,
     WaitingForInstaller,
+    // MAINT-75: waiting for the package's app to close; holds no queue slot.
+    WaitingForApp,
     Running,
     Succeeded,
     Failed,
@@ -31,7 +33,7 @@ internal sealed class PackageQueueItem : INotifyPropertyChanged
     public string PackageName { get; }
     public PackageOperationKind Operation { get; }
     public string ActionLabel => Operation.ToString();
-    public PackageOperationOptions Options { get; }
+    public PackageOperationOptions Options { get; internal set; }
     public string InstalledVersion { get; }
     public string InstallLocation { get; }
     internal PackageEntry Entry { get; }
@@ -42,6 +44,7 @@ internal sealed class PackageQueueItem : INotifyPropertyChanged
     {
         PackageQueueState.Queued => "Queued",
         PackageQueueState.WaitingForInstaller => "Waiting for Windows Installer",
+        PackageQueueState.WaitingForApp => "Waiting for the app to close",
         PackageQueueState.Running => "Running",
         PackageQueueState.Succeeded => "Succeeded",
         PackageQueueState.Failed => "Failed",
@@ -116,12 +119,16 @@ internal sealed class PackageQueueItem : INotifyPropertyChanged
         _ => 1d,
     };
 
-    public bool CanCancel => State is PackageQueueState.Queued or PackageQueueState.WaitingForInstaller or PackageQueueState.Running;
+    public bool CanCancel => State is PackageQueueState.Queued or PackageQueueState.WaitingForInstaller or PackageQueueState.WaitingForApp or PackageQueueState.Running;
     public bool CanRetry => State is PackageQueueState.Failed or PackageQueueState.Cancelled;
     public bool RetryAsAdmin { get; internal set; }
     public bool RetryInteractive { get; internal set; }
     public bool RetrySkipHash { get; internal set; }
     public PackageResolution Resolution { get; internal set; }
+    // MAINT-75: the running app found when the update failed, and what the next attempt does about it.
+    internal IReadOnlyList<RunningApp> RunningApps { get; set; } = [];
+    internal PackageAppAction AppAction { get; set; }
+    internal string AppNames => string.Join(", ", RunningApps.Where(a => a.HasWindow).Concat(RunningApps).Select(a => a.Name).Distinct(StringComparer.OrdinalIgnoreCase).Take(3));
 
     internal CancellationTokenSource CancelSource { get; } = new();
     internal TaskCompletionSource<PackageOperationResult> Completion { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -150,6 +157,8 @@ internal sealed class PackageQueue
     readonly Func<bool> probeInstallerBusy;
     readonly TimeSpan installerWaitLimit;
     readonly TimeSpan installerPollInterval;
+    readonly IRunningApps runningApps;
+    readonly TimeSpan appPollInterval;
 
     internal ObservableCollection<PackageQueueItem> Items { get; } = [];
 #if DEBUG
@@ -163,7 +172,9 @@ internal sealed class PackageQueue
         int maxConcurrent = 1,
         Func<bool> probeInstallerBusy = null,
         TimeSpan? installerWaitLimit = null,
-        TimeSpan? installerPollInterval = null)
+        TimeSpan? installerPollInterval = null,
+        IRunningApps runningApps = null,
+        TimeSpan? appPollInterval = null)
     {
         this.statusLookup = statusLookup;
         this.onManagerCompleted = onManagerCompleted;
@@ -172,12 +183,14 @@ internal sealed class PackageQueue
         this.probeInstallerBusy = probeInstallerBusy ?? MaintenanceApps.InstallerBusy;
         this.installerWaitLimit = installerWaitLimit ?? TimeSpan.FromMinutes(10);
         this.installerPollInterval = installerPollInterval ?? TimeSpan.FromSeconds(2);
+        this.runningApps = runningApps ?? RunningApps.Current;
+        this.appPollInterval = appPollInterval ?? TimeSpan.FromSeconds(2);
         foreach (var id in PackageManagerNames.All) managerGates[id] = new(1, 1);
     }
 
-    internal PackageQueueItem Enqueue(PackageEntry entry, PackageOperationKind operation, PackageOperationOptions options, string profileDir = null)
+    internal PackageQueueItem Enqueue(PackageEntry entry, PackageOperationKind operation, PackageOperationOptions options, string profileDir = null, PackageAppAction appAction = PackageAppAction.None)
     {
-        var item = new PackageQueueItem(entry, operation, options);
+        var item = new PackageQueueItem(entry, operation, options) { AppAction = appAction };
         Items.Add(item);
 
         // MAINT-59 point (2): Hard gate at queue time.
@@ -238,6 +251,25 @@ internal sealed class PackageQueue
             await Enqueue(item.Entry, PackageOperationKind.Install, item.Options, profileDir).Completion.Task;
     }
 
+    // MAINT-74: the failed update left the app uninstalled; install the new version with the same options.
+    internal PackageQueueItem InstallMissing(PackageQueueItem item, string profileDir = null)
+    {
+        if (item == null || item.Resolution != PackageResolution.InstallMissing) return null;
+        item.Resolution = PackageResolution.None;
+        Changed?.Invoke();
+        return Enqueue(item.Entry, PackageOperationKind.Install, item.Options with { MatchName = "" }, profileDir);
+    }
+
+    // MAINT-75: update again, closing the app first and reopening it after, or once the owner has closed it
+    // (waiting holds no queue slot, so the next updates go on meanwhile).
+    internal PackageQueueItem UpdateWithApp(PackageQueueItem item, PackageAppAction action, string profileDir = null)
+    {
+        if (item == null || item.Resolution != PackageResolution.AppInUse || action == PackageAppAction.None) return null;
+        item.Resolution = PackageResolution.None;
+        Changed?.Invoke();
+        return Enqueue(item.Entry, item.Operation, item.Options, profileDir, action);
+    }
+
     internal PackageQueueItem Retry(PackageQueueItem item, bool? asAdmin = null, bool? interactive = null, bool? skipHash = null, string profileDir = null, string location = null)
     {
         if (location != null) item.Resolution = PackageResolution.None;
@@ -255,8 +287,26 @@ internal sealed class PackageQueue
     {
         var cancel = item.CancelSource.Token;
         bool globalHeld = false, mgrHeld = false;
+        IReadOnlyList<RunningApp> closed = [];
         try
         {
+            // MAINT-75: wait for the app to close before taking a queue slot.
+            if (item.AppAction == PackageAppAction.WaitForClose)
+            {
+                var open = runningApps.Find(item.Entry, item.InstalledVersion);
+                if (open.Count > 0)
+                {
+                    item.RunningApps = open;
+                    item.State = PackageQueueState.WaitingForApp;
+                    item.Message = $"Waiting for {item.AppNames} to close…";
+                    Changed?.Invoke();
+                    while (runningApps.Find(item.Entry, item.InstalledVersion).Count > 0)
+                        await Task.Delay(appPollInterval, cancel).ConfigureAwait(false);
+                    item.State = PackageQueueState.Queued;
+                    item.Message = "";
+                    Changed?.Invoke();
+                }
+            }
             await globalGate.WaitAsync(cancel).ConfigureAwait(false);
             globalHeld = true;
             await managerGates[item.Manager].WaitAsync(cancel).ConfigureAwait(false);
@@ -291,6 +341,26 @@ internal sealed class PackageQueue
                 }
             }
 
+            // MAINT-75: close the app (as its close button would) and reopen it after the update.
+            if (item.AppAction == PackageAppAction.CloseAndReopen)
+            {
+                var open = runningApps.Find(item.Entry, item.InstalledVersion);
+                if (open.Count > 0)
+                {
+                    item.RunningApps = open;
+                    item.Message = $"Closing {item.AppNames}…";
+                    Changed?.Invoke();
+                    closed = open;
+                    if (!await runningApps.CloseAsync(open, cancel).ConfigureAwait(false))
+                    {
+                        item.RunningApps = runningApps.Find(item.Entry, item.InstalledVersion);
+                        closed = [.. open.Where(a => item.RunningApps.All(r => r.Pid != a.Pid))]; // reopen only what did close
+                        Finish(item, new(PackageOperationOutcome.Failed, -1, $"{item.AppNames} did not close. Close it, or update when it closes.", Resolution: PackageResolution.AppInUse));
+                        return;
+                    }
+                }
+            }
+
             item.State = PackageQueueState.Running;
             item.Message = $"{item.ActionLabel} running…";
             Changed?.Invoke();
@@ -303,6 +373,55 @@ internal sealed class PackageQueue
                 return;
             }
 
+            var result = await ExecuteAsync(item, adapter, status, targetVer, profileDir, cancel).ConfigureAwait(false);
+
+            // MAINT-76, MAINT-77: known WinGet failures retried once without asking: an update that needs an install
+            // folder goes into the folder the app is installed in; an app WinGet cannot find by ID is found by its name.
+            if (item.Operation == PackageOperationKind.Update && item.Manager == PackageManagerId.WinGet)
+            {
+                string folder = item.InstallLocation.Length > 0 ? item.InstallLocation : item.Entry.DesktopApp?.Location ?? "";
+                if (result.Resolution == PackageResolution.MatchByName && string.IsNullOrEmpty(item.Options.MatchName) && item.PackageName.Length > 0)
+                {
+                    item.AppendOutput($"WinGet could not find the app by its ID; retrying by its name ({item.PackageName}).");
+                    item.Options = item.Options with { MatchName = item.PackageName };
+                    result = await ExecuteAsync(item, adapter, status, targetVer, profileDir, cancel).ConfigureAwait(false);
+                }
+                if (result.Resolution == PackageResolution.ChooseLocation && string.IsNullOrEmpty(item.Options.Location) && folder.Length is > 0 and <= 248 && Path.IsPathFullyQualified(folder))
+                {
+                    item.AppendOutput($"WinGet needs an install folder; retrying in the app's current folder ({folder}).");
+                    item.Options = item.Options with { Location = folder };
+                    result = await ExecuteAsync(item, adapter, status, targetVer, profileDir, cancel).ConfigureAwait(false);
+                }
+            }
+            if (result.Resolution == PackageResolution.MatchByName) result = result with { Resolution = PackageResolution.None };
+            result = await CheckAfterUpdateAsync(item, adapter, status, result, cancel).ConfigureAwait(false);
+
+            Finish(item, result);
+            if ((result.Outcome is PackageOperationOutcome.Succeeded or PackageOperationOutcome.RestartRequired || result.Resolution == PackageResolution.InstallMissing) && onManagerCompleted != null)
+            {
+                try { await onManagerCompleted(item.Manager).ConfigureAwait(false); }
+                catch (Exception ex) when (ex is not OperationCanceledException) { }
+            }
+        }
+        catch (OperationCanceledException)
+        {
+            Finish(item, new(PackageOperationOutcome.Cancelled, -1, "Cancelled."));
+        }
+        catch (Exception ex) when (ex is IOException or InvalidDataException or UnauthorizedAccessException or InvalidOperationException or ArgumentException or JsonException or System.ComponentModel.Win32Exception)
+        {
+            Finish(item, new(PackageOperationOutcome.Failed, -1, ex.Message));
+        }
+        finally
+        {
+            if (mgrHeld) managerGates[item.Manager].Release();
+            if (globalHeld) globalGate.Release();
+            // MAINT-75: reopen what the update closed, whatever its outcome.
+            if (closed.Count > 0) runningApps.Reopen(closed);
+        }
+    }
+
+    async Task<PackageOperationResult> ExecuteAsync(PackageQueueItem item, IPackageManagerAdapter adapter, PackageManagerStatus status, string targetVer, string profileDir, CancellationToken cancel)
+    {
             bool elevated = adapter.NeedsElevation(item.Operation, item.Options, item.Entry);
             PackageOperationResult result;
             if (elevated)
@@ -326,27 +445,55 @@ internal sealed class PackageQueue
                 var response = await PackageRunner.Current.RunAsync(procReq, cancel, line => item.AppendOutput(line)).ConfigureAwait(false);
                 result = adapter.ClassifyOperationResult(item.Operation, response);
             }
+            return result;
+    }
 
-            Finish(item, result);
-            if (result.Outcome is PackageOperationOutcome.Succeeded or PackageOperationOutcome.RestartRequired && onManagerCompleted != null)
-            {
-                try { await onManagerCompleted(item.Manager).ConfigureAwait(false); }
-                catch (Exception ex) when (ex is not OperationCanceledException) { }
-            }
-        }
-        catch (OperationCanceledException)
+    // MAINT-74, MAINT-75: after an update, check what is really installed when it matters:
+    // - a failed update whose app is gone (WinGet removed the old version first) offers Install;
+    // - an update reported as done while the app runs, with the old version still installed, is a running-app failure
+    //   (WinGet reports success when a running Store app blocks its update);
+    // - a running-app failure offers closing the app or waiting for it when Pathweft finds it running.
+    async Task<PackageOperationResult> CheckAfterUpdateAsync(PackageQueueItem item, IPackageManagerAdapter adapter, PackageManagerStatus status, PackageOperationResult result, CancellationToken cancel)
+    {
+        // a running-app failure of an install or uninstall keeps the plain Retry
+        if (item.Operation != PackageOperationKind.Update) return result.Resolution == PackageResolution.AppInUse ? result with { Resolution = PackageResolution.None } : result;
+        bool failed = result.Outcome == PackageOperationOutcome.Failed && result.Resolution is PackageResolution.None or PackageResolution.AppInUse;
+        IReadOnlyList<RunningApp> open = [];
+        if (result.Outcome == PackageOperationOutcome.Succeeded || result.Resolution == PackageResolution.AppInUse)
+            open = runningApps.Find(item.Entry, item.InstalledVersion);
+        bool knownChange = !PackageVersionComparer.IsUnknown(item.InstalledVersion) && item.Entry.NewVersion.Length > 0 && !PackageVersionComparer.IsUnknown(item.Entry.NewVersion);
+        bool checkSuccess = result.Outcome == PackageOperationOutcome.Succeeded && open.Count > 0 && knownChange;
+        if (failed && result.Resolution == PackageResolution.None || checkSuccess)
         {
-            Finish(item, new(PackageOperationOutcome.Cancelled, -1, "Cancelled."));
+            var (complete, installed) = await InstalledEntryAsync(item, adapter, status, cancel).ConfigureAwait(false);
+            if (complete && installed == null && failed && result.Resolution == PackageResolution.None)
+                return result with
+                {
+                    Message = "The old version was removed, but the new version did not install. Install it to restore the app.",
+                    Resolution = PackageResolution.InstallMissing, RetryAsAdmin = false, RetryInteractive = false, RetrySkipHash = false,
+                };
+            if (checkSuccess && complete && installed != null && SameVersion(installed.Version, item.InstalledVersion) && !SameVersion(installed.Version, item.Entry.NewVersion))
+                result = new(PackageOperationOutcome.Failed, result.ExitCode, $"WinGet reported success, but {item.PackageName} is still {item.InstalledVersion} because it is running.", result.Output, Resolution: PackageResolution.AppInUse);
         }
-        catch (Exception ex) when (ex is IOException or InvalidDataException or UnauthorizedAccessException or InvalidOperationException or ArgumentException or JsonException or System.ComponentModel.Win32Exception)
-        {
-            Finish(item, new(PackageOperationOutcome.Failed, -1, ex.Message));
-        }
-        finally
-        {
-            if (mgrHeld) managerGates[item.Manager].Release();
-            if (globalHeld) globalGate.Release();
-        }
+        if (result.Resolution != PackageResolution.AppInUse) return result;
+        item.RunningApps = open;
+        return open.Count > 0
+            ? result with { Message = $"{item.AppNames} is running. Close it and update, or update when it closes.", RetryAsAdmin = false, RetryInteractive = false }
+            : result with { Resolution = PackageResolution.None };
+    }
+
+    static bool SameVersion(string a, string b) => string.Equals((a ?? "").Trim(), (b ?? "").Trim(), StringComparison.OrdinalIgnoreCase);
+
+    static async Task<(bool Complete, PackageEntry Entry)> InstalledEntryAsync(PackageQueueItem item, IPackageManagerAdapter adapter, PackageManagerStatus status, CancellationToken cancel)
+    {
+        PackageListResult listed;
+        try { listed = await adapter.ListInstalledAsync(PackageRunner.Current, status, cancel).ConfigureAwait(false); }
+        catch (Exception ex) when (ex is IOException or InvalidOperationException or System.ComponentModel.Win32Exception or JsonException) { return (false, null); }
+        if (listed == null || listed.Incomplete || listed.Entries.Length == 0) return (false, null);
+        var entry = listed.Entries.FirstOrDefault(e => e.Id.Equals(item.PackageId, StringComparison.OrdinalIgnoreCase)
+            || e.IsTruncatedId && item.PackageId.StartsWith(e.Id.TrimEnd('…'), StringComparison.OrdinalIgnoreCase)
+            || e.Name.Equals(item.PackageName, StringComparison.OrdinalIgnoreCase));
+        return (true, entry);
     }
 
     // MAINT-57/70: the typed request runs in Pathweft's approved administrator session.
