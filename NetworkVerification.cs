@@ -417,7 +417,7 @@ public partial class MainWindow
         if(details!=null)await details.HostsLoad;await settle();
         string detailText=details?.TextForVerification??"";
         check(details!=null&&details.IsVisible&&detailText.Contains("PROGRAM")&&detailText.Contains("FIREWALL")&&detailText.Contains("HOSTS, LAST 24 HOURS")&&detailText.Contains("Open file location")&&detailText.Contains("Show in Traffic Monitor")&&details.HostRowsForVerification>=1,
-            $"NET-66 the expanded row: program, firewall and its hosts ({details?.HostRowsForVerification})");
+            $"NET-66 the expanded row: program, firewall and its hosts ({details?.HostRowsForVerification} rows, visible {details?.IsVisible}, panel {details?.PanelFoundForVerification}): {detailText}");
         CaptureNetwork("4f-protect-expanded");
         performance.ProtectRefreshForVerification();await settle();
         check(performance.ProtectExpandedForVerification==24&&performance.ProtectDetailsForVerification?.IsVisible==true,"NET-66 the row stays expanded across a refresh");

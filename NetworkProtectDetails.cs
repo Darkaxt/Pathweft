@@ -19,7 +19,7 @@ internal sealed partial class PerformancePanel
 
     void SetupProtectDetails()
     {
-        protectList.ItemContainerStyle=ProtectRowStyle();
+        protectList.Tag=this;protectList.ItemContainerStyle=ProtectRowStyle();
         protectList.SelectionChanged+=(_,_)=>{if(!protectRefreshing)protectExpanded=(protectList.SelectedItem as ProtectRow)?.Id;};
         protectList.PreviewMouseLeftButtonDown+=(_,e)=>
         {
@@ -105,11 +105,9 @@ internal sealed partial class PerformancePanel
 
 internal sealed class ProtectRowDetails:Border
 {
-    // The Protect page that holds the row (a template factory cannot take the panel itself as a value).
-    PerformancePanel Panel
-    {
-        get{for(DependencyObject d=this;d!=null;d=VisualTreeHelper.GetParent(d))if(d is PerformancePanel p)return p;return null;}
-    }
+    // The panel that owns the list (a template factory cannot take it as a value, and the Network view is shown
+    // outside the panel's own tree): the row's list carries it in its Tag.
+    PerformancePanel Panel=>TemplatedParent is ListViewItem item&&ItemsControl.ItemsControlFromItemContainer(item)?.Tag is PerformancePanel p?p:null;
     ProtectRow shown;
     readonly StackPanel hostRows=new();
     internal Task HostsLoad{get;private set;}=Task.CompletedTask;
@@ -219,5 +217,6 @@ internal sealed class ProtectRowDetails:Border
             Walk(this);return string.Join(" | ",parts);
         }
     }
+    internal bool PanelFoundForVerification=>Panel!=null;
     internal int HostRowsForVerification=>hostRows.Children.OfType<Grid>().Count();
 }
