@@ -4,6 +4,7 @@ using System.Globalization;
 using System.IO;
 using System.Text.Json;
 using System.Windows;
+using System.Windows.Media;
 using FileExplorer.Search;
 
 namespace FileExplorer;
@@ -11,7 +12,17 @@ namespace FileExplorer;
 // SERVICES-01: Settings > Services, the index and network monitor services' state, metrics and settings in one place.
 public partial class SettingsWindow
 {
-    internal sealed record ServiceFact(string Label, string Value);
+    // SERVICES-02: the network monitor's figures as chips, tiles, a size bar and a history table.
+    internal sealed record ServiceChip(string Text, Brush Dot)
+    {
+        public Visibility DotVisible => Dot == null ? Visibility.Collapsed : Visibility.Visible;
+    }
+    internal sealed record ServiceTile(string Value, string Label, string Detail = null, Brush ValueBrush = null)
+    {
+        public Visibility DetailVisible => string.IsNullOrEmpty(Detail) ? Visibility.Collapsed : Visibility.Visible;
+        public string Tip => string.IsNullOrEmpty(Detail) ? $"{Label}: {Value}" : $"{Label}: {Value} ({Detail})";
+    }
+    internal sealed record ServiceHistoryRow(string Level, string Since, string Kept);
     internal const string NetworkServiceName = "PathweftNetwork";
     internal NetworkClient ServicesNetwork = NetworkClient.Shared;
     int networkServiceRefresh;
@@ -81,10 +92,16 @@ public partial class SettingsWindow
         catch (Exception ex) when (ex is InvalidOperationException or Win32Exception) { return null; }
     }
 
+    Brush ServiceBrush(string key) => TryFindResource(key) as Brush;
+    Brush Plain => ServiceBrush("Palette.E8EEF6") ?? Brushes.White;
+    ServiceTile Tile(string value, string label, string detail = null, Brush brush = null) => new(value, label, detail, brush ?? Plain);
+    static string Millis(long micros) => micros >= 1000 ? $"{micros / 1000.0:N1} ms" : $"{micros:N0} µs";
+
     internal async Task RefreshNetworkService(string action = null)
     {
         int generation = ++networkServiceRefresh;
         NetworkServiceStatus.Text = "Reading the network monitor's status…";
+        NetworkServiceStatus.Visibility = Visibility.Visible;
         string state = ServicesNetwork == NetworkClient.Shared ? ServiceState(NetworkServiceName, out _) : "Running";
         JsonElement? health = null, protect = null, moves = null; string failure = null, protectFailure = null;
         try { health = await ServicesNetwork.RequestAsync("health", null, CancellationToken.None); }
@@ -95,83 +112,107 @@ public partial class SettingsWindow
             catch (Exception ex) when (ex is InvalidOperationException or IOException) { protectFailure = ex.Message; }
         }
         if (generation != networkServiceRefresh) return;
-        var facts = new List<ServiceFact>();
+        Brush accent = ServiceBrush("Accent"), high = ServiceBrush("RiskHigh"), caution = ServiceBrush("RiskCaution");
         if (health is not { } h)
         {
             NetworkServiceStatus.Text = state switch
             {
-                "Not installed" => "Not installed. The Network view, its widgets and Protect need it; Pathweft's setup installs it.",
-                "Running" => "Running, but not answering" + ((failure ?? ServicesNetwork.LastError) is { Length: > 0 } why ? ": " + why : "."),
-                _ => state + ". The Network view shows no traffic until it runs again.",
+                "Not installed" => "The Network view, its widgets and Protect need it; Pathweft's setup installs it.",
+                "Running" => "The service runs but does not answer" + ((failure ?? ServicesNetwork.LastError) is { Length: > 0 } why ? ": " + why : "."),
+                _ => "The Network view shows no traffic until it runs again.",
             };
-            NetworkServiceFacts.ItemsSource = null;
+            NetworkServiceChips.ItemsSource = new[] { new ServiceChip(state == "Running" ? "Not answering" : state, state == "Not installed" ? caution : high) };
+            NetworkServiceDetails.Visibility = Visibility.Collapsed;
             NetworkServiceActionStatus.Text = action ?? "";
             return;
         }
+        NetworkServiceStatus.Visibility = Visibility.Collapsed;
         var memory = ServicesNetwork == NetworkClient.Shared ? ProcessMemory("pathweft-netd") : null;
         var runtime = Child(h, "runtime"); var session = Child(runtime, "session"); var writer = Child(runtime, "writer");
         bool capturing = Child(session, "running").ValueKind == JsonValueKind.True;
-        NetworkServiceStatus.Text = $"Running · {(capturing ? "recording" : "not recording")}" + (memory != null ? " · " + memory : "");
+        var chips = new List<ServiceChip> { new("Running", accent), new(capturing ? "Recording" : "Not recording", capturing ? accent : high) };
+        if (memory != null) chips.Add(new(memory, null));
+        NetworkServiceChips.ItemsSource = chips;
 
-        var capture = new List<string> { capturing ? "Recording" : "Not recording" };
-        if (Long(session, "callbacks") is long events) capture.Add($"{events:N0} events");
-        if (Long(session, "callback_max_us") is long slowest) capture.Add($"slowest {slowest:N0} µs");
-        if (Long(session, "delivery_lag_max_ms") is long lag) capture.Add($"delivery lag up to {lag:N0} ms");
         var losses = Child(session, "losses");
         long lost = (Long(losses, "events") ?? 0) + (Long(losses, "realtime_buffers") ?? 0) + (Long(losses, "log_buffers") ?? 0);
-        capture.Add(lost == 0 ? "nothing lost" : $"{lost:N0} lost");
-        facts.Add(new("Capture", string.Join(" · ", capture)));
+        NetworkCaptureTiles.ItemsSource = new[]
+        {
+            Tile($"{Long(session, "callbacks") ?? 0:N0}", "events recorded"),
+            Tile($"{lost:N0}", "events lost", null, lost == 0 ? Plain : high),
+            Tile(Long(session, "delivery_lag_max_ms") is long lag ? $"{lag:N0} ms" : "–", "longest delivery lag",
+                Long(session, "callback_max_us") is long slowest ? "slowest event " + Millis(slowest) : null),
+        };
 
-        var write = new List<string>();
-        write.Add(Time(writer, "last_write") is { } last ? "last write " + Ago(last) : "nothing written yet");
-        if (Long(writer, "rows_written") is long rows) write.Add($"{rows:N0} rows since the service started");
-        if (Long(runtime, "pending_rows") is long pending) write.Add($"{pending:N0} waiting");
         long errors = Long(writer, "errors") ?? 0;
-        write.Add(errors == 0 ? "no errors" : $"{errors:N0} errors, last: {Text(writer, "last_error")}");
-        facts.Add(new("Writing", string.Join(" · ", write)));
+        long pending = Long(runtime, "pending_rows") ?? 0;
+        NetworkWritingHeading.Text = Time(writer, "last_write") is { } last ? "Writing · last write " + Ago(last) : "Writing · nothing written yet";
+        NetworkWritingTiles.ItemsSource = new[]
+        {
+            Tile($"{Long(writer, "rows_written") ?? 0:N0}", "rows written since the service started"),
+            Tile($"{pending:N0}", "rows waiting", null, pending > 10_000 ? caution : Plain),
+            Tile($"{errors:N0}", "write errors", errors == 0 ? null : Text(writer, "last_error"), errors == 0 ? Plain : high),
+        };
 
         var store = Child(h, "store"); var retention = Child(h, "retention");
-        var size = new List<string>();
-        if (Long(store, "used_bytes") is long used) size.Add(MainWindow.Fmt(used) + " used");
-        if (Long(store, "file_bytes") is long file) size.Add(MainWindow.Fmt(file) + " on disk");
-        if (Long(store, "bytes_per_day_estimate") is long perDay) size.Add("about " + MainWindow.Fmt(perDay) + " a day");
-        if (Long(retention, "size_cap_mb") is long cap) size.Add($"limit {MainWindow.Fmt(cap * 1024 * 1024)}");
-        facts.Add(new("Database", string.Join(" · ", size)));
+        long used = Long(store, "used_bytes") ?? 0;
+        long? cap = Long(retention, "size_cap_mb") is long mb ? mb * 1024 * 1024 : null;
+        NetworkDatabaseUsed.Text = MainWindow.Fmt(used) + " used";
+        NetworkDatabaseLimit.Text = cap is long c ? "of " + MainWindow.Fmt(c) + $" ({Math.Min(100, used * 100.0 / Math.Max(1, c)):N0}%)" : "no size limit";
+        NetworkDatabaseBar.Value = cap is long limit ? Math.Min(1, used / (double)Math.Max(1, limit)) : 0;
+        NetworkDatabaseBar.Foreground = cap is long l2 && used > l2 * 0.9 ? caution : accent;
+        var dbDetail = new List<string>();
+        if (Long(store, "file_bytes") is long file) dbDetail.Add(MainWindow.Fmt(file) + " on disk");
+        if (Long(store, "bytes_per_day_estimate") is long perDay) dbDetail.Add("grows about " + MainWindow.Fmt(perDay) + " a day");
+        NetworkDatabaseDetail.Text = string.Join(" · ", dbDetail);
 
         var tiers = Child(store, "tiers");
-        string Tier(string tier, string label, string kept)
+        ServiceHistoryRow Tier(string tier, string label, string kept) => new(label, Text(Child(tiers, tier), "from") is string from ? Short(from) : "none yet", kept);
+        NetworkHistoryRows.ItemsSource = new[]
         {
-            var t = Child(tiers, tier); string from = Text(t, "from");
-            return from == null ? $"{label}: none yet ({kept})" : $"{label} since {Short(from)} ({kept})";
-        }
-        facts.Add(new("History", string.Join(" · ", new[]
+            Tier("fine", "Each connection", $"{Long(retention, "fine_days") ?? 14} days"),
+            Tier("minute", "Per minute", $"{Long(retention, "minute_hours") ?? 48} hours"),
+            Tier("hour", "Per hour", $"{Long(retention, "hour_days") ?? 90} days"),
+            Tier("day", "Per day", $"{Long(retention, "day_days") ?? 730} days"),
+            Tier("month", "Per month", "always"),
+        };
+        NetworkSeenTiles.ItemsSource = new[]
         {
-            Tier("fine", "each connection", $"kept {Long(retention, "fine_days") ?? 14} days"),
-            Tier("minute", "per minute", $"kept {Long(retention, "minute_hours") ?? 48} hours"),
-            Tier("hour", "per hour", $"kept {Long(retention, "hour_days") ?? 90} days"),
-            Tier("day", "per day", $"kept {Long(retention, "day_days") ?? 730} days"),
-            Tier("month", "per month", "kept"),
-        })));
-        facts.Add(new("Seen", $"{Long(store, "apps") ?? 0:N0} programs · {Long(store, "hosts") ?? 0:N0} hosts · {Long(store, "names") ?? 0:N0} host names"));
+            Tile($"{Long(store, "apps") ?? 0:N0}", "programs"),
+            Tile($"{Long(store, "hosts") ?? 0:N0}", "hosts"),
+            Tile($"{Long(store, "names") ?? 0:N0}", "host names"),
+        };
 
+        NetworkProtectMessage.Visibility = Visibility.Collapsed;
         if (protect is { } p)
         {
             int Count(string name) => p.TryGetProperty(name, out var a) && a.ValueKind == JsonValueKind.Array ? a.GetArrayLength() : 0;
             int kept = p.TryGetProperty("extra", out var extra) && extra.ValueKind == JsonValueKind.Array ? extra.EnumerateArray().Count(r => Text(r, "origin")?.StartsWith("migration:", StringComparison.Ordinal) == true) : 0;
             bool on = Child(p, "on").ValueKind == JsonValueKind.True;
-            facts.Add(new("Protect", $"{(on ? "On" : "Off")} · {Count("rules"):N0} programs blocked · {kept:N0} rules kept from GlassWire · {Count("folders"):N0} blocked folders"));
+            NetworkProtectChips.ItemsSource = new[] { new ServiceChip(on ? "On" : "Off", on ? accent : null) };
+            NetworkProtectTiles.ItemsSource = new[]
+            {
+                Tile($"{Count("rules"):N0}", "programs blocked"),
+                Tile($"{kept:N0}", "rules kept from GlassWire"),
+                Tile($"{Count("folders"):N0}", "blocked folders"),
+            };
         }
-        else if (protectFailure != null) facts.Add(new("Protect", protectFailure));
+        else
+        {
+            NetworkProtectChips.ItemsSource = null; NetworkProtectTiles.ItemsSource = null;
+            if (protectFailure != null) { NetworkProtectMessage.Text = protectFailure; NetworkProtectMessage.Visibility = Visibility.Visible; }
+        }
+        NetworkMovePanel.Visibility = Visibility.Collapsed;
         if (moves is { } m && m.TryGetProperty("migrations", out var list) && list.ValueKind == JsonValueKind.Array && list.GetArrayLength() > 0)
         {
             var move = list[0];
-            var parts = new List<string>();
-            parts.Add(Time(move, "at") is { } at ? at.ToLocalTime().ToString("g", CultureInfo.CurrentCulture) : "the last move");
-            parts.Add($"{Long(move, "removed") ?? 0:N0} removed, {Long(move, "created") ?? 0:N0} created");
-            parts.Add(Child(move, "undone").ValueKind == JsonValueKind.True ? "undone" : Child(move, "undo_available").ValueKind == JsonValueKind.True ? "Undo available" : "no Undo");
-            facts.Add(new("GlassWire move", string.Join(" · ", parts)));
+            NetworkMoveWhen.Text = Time(move, "at") is { } at ? at.ToLocalTime().ToString("g", CultureInfo.CurrentCulture) : "The last move";
+            NetworkMoveCounts.Text = $"{Long(move, "removed") ?? 0:N0} Windows Firewall rules removed · {Long(move, "created") ?? 0:N0} Pathweft rules created";
+            bool undone = Child(move, "undone").ValueKind == JsonValueKind.True, undo = Child(move, "undo_available").ValueKind == JsonValueKind.True;
+            NetworkMoveChips.ItemsSource = new[] { new ServiceChip(undone ? "Undone" : undo ? "Undo available" : "No Undo", undone || undo ? null : caution) };
+            NetworkMovePanel.Visibility = Visibility.Visible;
         }
-        NetworkServiceFacts.ItemsSource = facts;
+        NetworkServiceDetails.Visibility = Visibility.Visible;
         NetworkServiceActionStatus.Text = action ?? "";
     }
 
@@ -204,7 +245,23 @@ public partial class SettingsWindow
         catch (InvalidOperationException ex) { IndexActionStatus.Text = ex.Message; }
     }
 
-    internal string ServicesTextForVerification() =>
-        string.Join("\n", new[] { IndexStatus.Text, NetworkServiceStatus.Text }
-            .Concat((NetworkServiceFacts.ItemsSource as IEnumerable<ServiceFact> ?? []).Select(f => f.Label + ": " + f.Value)));
+    // The page as shown, one line per section: chips, tiles as "value label (detail)", the database, history rows and the last move.
+    internal string ServicesTextForVerification()
+    {
+        static string Chips(System.Windows.Controls.ItemsControl c) => string.Join(" · ", (c.ItemsSource as IEnumerable<ServiceChip> ?? Array.Empty<ServiceChip>()).Select(x => x.Text));
+        static string Tiles(System.Windows.Controls.ItemsControl c) => string.Join(" · ", (c.ItemsSource as IEnumerable<ServiceTile> ?? Array.Empty<ServiceTile>()).Select(t => t.Value + " " + t.Label + (string.IsNullOrEmpty(t.Detail) ? "" : " (" + t.Detail + ")")));
+        var lines = new List<string> { IndexStatus.Text, "Network monitor: " + Chips(NetworkServiceChips) };
+        if (NetworkServiceStatus.Visibility == Visibility.Visible) lines.Add(NetworkServiceStatus.Text);
+        if (NetworkServiceDetails.Visibility == Visibility.Visible)
+        {
+            lines.Add("Capture: " + Tiles(NetworkCaptureTiles));
+            lines.Add(NetworkWritingHeading.Text + ": " + Tiles(NetworkWritingTiles));
+            lines.Add($"Database: {NetworkDatabaseUsed.Text} {NetworkDatabaseLimit.Text} · bar {NetworkDatabaseBar.Value:0.###} · {NetworkDatabaseDetail.Text}");
+            lines.Add("History: " + string.Join(" · ", (NetworkHistoryRows.ItemsSource as IEnumerable<ServiceHistoryRow> ?? Array.Empty<ServiceHistoryRow>()).Select(r => $"{r.Level} since {r.Since} kept {r.Kept}")));
+            lines.Add("Seen: " + Tiles(NetworkSeenTiles));
+            lines.Add("Protect: " + Chips(NetworkProtectChips) + " · " + Tiles(NetworkProtectTiles) + (NetworkProtectMessage.Visibility == Visibility.Visible ? NetworkProtectMessage.Text : ""));
+            if (NetworkMovePanel.Visibility == Visibility.Visible) lines.Add($"GlassWire move: {NetworkMoveWhen.Text} · {NetworkMoveCounts.Text} · {Chips(NetworkMoveChips)}");
+        }
+        return string.Join("\n", lines);
+    }
 }

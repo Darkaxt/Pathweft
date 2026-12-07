@@ -19,6 +19,37 @@
     <Style x:Key="ChildToggle" TargetType="CheckBox" BasedOn="{StaticResource {x:Type CheckBox}}">
       <Setter Property="Margin" Value="22,6,0,0"/>
     </Style>
+    <!-- SERVICES-02: the network monitor's figures as chips, tiles, a size bar and tables. -->
+    <Style x:Key="ServiceGroup" TargetType="TextBlock">
+      <Setter Property="Foreground" Value="{DynamicResource Palette.8A97AA}"/>
+      <Setter Property="FontSize" Value="12"/>
+      <Setter Property="FontWeight" Value="SemiBold"/>
+      <Setter Property="Margin" Value="0,10,0,6"/>
+    </Style>
+    <Style x:Key="ServicePanel" TargetType="Border">
+      <Setter Property="Background" Value="{DynamicResource Palette.12FFFFFF}"/>
+      <Setter Property="CornerRadius" Value="8"/>
+      <Setter Property="Padding" Value="12,8"/>
+    </Style>
+    <DataTemplate x:Key="ServiceChipTemplate">
+      <Border CornerRadius="4" Padding="7,2" Margin="0,0,6,4" Background="{DynamicResource Palette.14FFFFFF}">
+        <StackPanel Orientation="Horizontal">
+          <Ellipse Width="7" Height="7" Margin="0,0,6,0" VerticalAlignment="Center" Fill="{Binding Dot}" Visibility="{Binding DotVisible}"/>
+          <TextBlock Text="{Binding Text}" FontSize="11" Foreground="{DynamicResource Palette.E8EEF6}"/>
+        </StackPanel>
+      </Border>
+    </DataTemplate>
+    <ItemsPanelTemplate x:Key="ServiceChipPanel"><WrapPanel/></ItemsPanelTemplate>
+    <DataTemplate x:Key="ServiceTileTemplate">
+      <Border Style="{StaticResource ServicePanel}" Margin="0,0,8,8" ToolTip="{Binding Tip}">
+        <StackPanel>
+          <TextBlock Text="{Binding Value}" FontSize="20" FontWeight="SemiBold" Foreground="{Binding ValueBrush}" TextTrimming="CharacterEllipsis"/>
+          <TextBlock Text="{Binding Label}" FontSize="11" Foreground="{DynamicResource Palette.8A97AA}" TextWrapping="Wrap"/>
+          <TextBlock Text="{Binding Detail}" FontSize="11" Foreground="{DynamicResource Palette.8A97AA}" TextWrapping="Wrap" Margin="0,2,0,0" Visibility="{Binding DetailVisible}"/>
+        </StackPanel>
+      </Border>
+    </DataTemplate>
+    <ItemsPanelTemplate x:Key="ServiceTilePanel"><UniformGrid Columns="3"/></ItemsPanelTemplate>
   </Window.Resources>
 
   <Grid x:Name="Root" Background="{DynamicResource Palette.B30A0D13}">
@@ -378,15 +409,65 @@
             <TextBlock Text="Network monitor" FontWeight="SemiBold" Margin="0,16,0,6"/>
             <TextBlock Style="{StaticResource Hint}" Text="The Windows service (PathweftNetwork) that records which programs use the network, how much and with which hosts, for the Network view, its widgets and the MCP tools, and that creates and removes Protect's firewall rules. Setup installs and updates it."/>
             <TextBlock x:Name="NetworkServiceStatus" TextWrapping="Wrap" Margin="0,6,0,4" AutomationProperties.Name="Network monitor status" AutomationProperties.LiveSetting="Polite"/>
-            <ItemsControl x:Name="NetworkServiceFacts" AutomationProperties.Name="Network monitor figures">
-              <ItemsControl.ItemTemplate><DataTemplate>
-                <Grid Margin="0,0,0,4">
-                  <Grid.ColumnDefinitions><ColumnDefinition Width="120"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
-                  <TextBlock Text="{Binding Label}" Foreground="{DynamicResource Palette.8A97AA}"/>
-                  <TextBlock Grid.Column="1" Text="{Binding Value}" TextWrapping="Wrap"/>
-                </Grid>
-              </DataTemplate></ItemsControl.ItemTemplate>
-            </ItemsControl>
+            <ItemsControl x:Name="NetworkServiceChips" ItemTemplate="{StaticResource ServiceChipTemplate}" ItemsPanel="{StaticResource ServiceChipPanel}" Margin="0,0,0,2" AutomationProperties.Name="Network monitor state"/>
+            <StackPanel x:Name="NetworkServiceDetails" Visibility="Collapsed" Margin="0,0,-8,0">
+              <TextBlock Text="Capture" Style="{StaticResource ServiceGroup}"/>
+              <ItemsControl x:Name="NetworkCaptureTiles" ItemTemplate="{StaticResource ServiceTileTemplate}" ItemsPanel="{StaticResource ServiceTilePanel}" AutomationProperties.Name="Capture"/>
+              <TextBlock x:Name="NetworkWritingHeading" Text="Writing" Style="{StaticResource ServiceGroup}"/>
+              <ItemsControl x:Name="NetworkWritingTiles" ItemTemplate="{StaticResource ServiceTileTemplate}" ItemsPanel="{StaticResource ServiceTilePanel}" AutomationProperties.Name="Writing"/>
+              <TextBlock Text="Database" Style="{StaticResource ServiceGroup}"/>
+              <Border Style="{StaticResource ServicePanel}" Margin="0,0,8,8" AutomationProperties.Name="Database">
+                <StackPanel>
+                  <DockPanel>
+                    <TextBlock x:Name="NetworkDatabaseLimit" DockPanel.Dock="Right" FontSize="11" Foreground="{DynamicResource Palette.8A97AA}" VerticalAlignment="Bottom" Margin="8,0,0,3"/>
+                    <TextBlock x:Name="NetworkDatabaseUsed" FontSize="20" FontWeight="SemiBold" Foreground="{DynamicResource Palette.E8EEF6}"/>
+                  </DockPanel>
+                  <ProgressBar x:Name="NetworkDatabaseBar" Height="5" Minimum="0" Maximum="1" Margin="0,6,0,6" AutomationProperties.Name="Database size against its limit"/>
+                  <TextBlock x:Name="NetworkDatabaseDetail" FontSize="11" Foreground="{DynamicResource Palette.8A97AA}" TextWrapping="Wrap"/>
+                </StackPanel>
+              </Border>
+              <TextBlock Text="History" Style="{StaticResource ServiceGroup}"/>
+              <Border Style="{StaticResource ServicePanel}" Margin="0,0,8,8">
+                <StackPanel>
+                  <Grid Margin="0,0,0,4">
+                    <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="*"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
+                    <TextBlock Text="Detail" FontSize="11" Foreground="{DynamicResource Palette.8A97AA}"/>
+                    <TextBlock Grid.Column="1" Text="Recorded since" FontSize="11" Foreground="{DynamicResource Palette.8A97AA}"/>
+                    <TextBlock Grid.Column="2" Text="Kept for" FontSize="11" Foreground="{DynamicResource Palette.8A97AA}"/>
+                  </Grid>
+                  <ItemsControl x:Name="NetworkHistoryRows" AutomationProperties.Name="History">
+                    <ItemsControl.ItemTemplate><DataTemplate>
+                      <Grid Margin="0,2">
+                        <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="*"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
+                        <TextBlock Text="{Binding Level}" Foreground="{DynamicResource Palette.E8EEF6}"/>
+                        <TextBlock Grid.Column="1" Text="{Binding Since}" Foreground="{DynamicResource Palette.E8EEF6}"/>
+                        <TextBlock Grid.Column="2" Text="{Binding Kept}" Foreground="{DynamicResource Palette.E8EEF6}"/>
+                      </Grid>
+                    </DataTemplate></ItemsControl.ItemTemplate>
+                  </ItemsControl>
+                </StackPanel>
+              </Border>
+              <TextBlock Text="Seen" Style="{StaticResource ServiceGroup}"/>
+              <ItemsControl x:Name="NetworkSeenTiles" ItemTemplate="{StaticResource ServiceTileTemplate}" ItemsPanel="{StaticResource ServiceTilePanel}" AutomationProperties.Name="Seen"/>
+              <StackPanel x:Name="NetworkProtectPanel">
+                <DockPanel Margin="0,10,0,6">
+                  <TextBlock Text="Protect" Style="{StaticResource ServiceGroup}" Margin="0,0,8,0" VerticalAlignment="Center"/>
+                  <ItemsControl x:Name="NetworkProtectChips" ItemTemplate="{StaticResource ServiceChipTemplate}" ItemsPanel="{StaticResource ServiceChipPanel}" Margin="0,4,0,0" VerticalAlignment="Center"/>
+                </DockPanel>
+                <TextBlock x:Name="NetworkProtectMessage" Style="{StaticResource Hint}" Visibility="Collapsed"/>
+                <ItemsControl x:Name="NetworkProtectTiles" ItemTemplate="{StaticResource ServiceTileTemplate}" ItemsPanel="{StaticResource ServiceTilePanel}" AutomationProperties.Name="Protect"/>
+                <Border x:Name="NetworkMovePanel" Style="{StaticResource ServicePanel}" Margin="0,0,8,8" Visibility="Collapsed" AutomationProperties.Name="Last GlassWire move">
+                  <DockPanel>
+                    <ItemsControl x:Name="NetworkMoveChips" DockPanel.Dock="Right" ItemTemplate="{StaticResource ServiceChipTemplate}" ItemsPanel="{StaticResource ServiceChipPanel}" VerticalAlignment="Center" Margin="8,4,0,0"/>
+                    <StackPanel>
+                      <TextBlock Text="Last GlassWire move" FontSize="11" Foreground="{DynamicResource Palette.8A97AA}"/>
+                      <TextBlock x:Name="NetworkMoveWhen" FontWeight="SemiBold" Foreground="{DynamicResource Palette.E8EEF6}"/>
+                      <TextBlock x:Name="NetworkMoveCounts" FontSize="11" Foreground="{DynamicResource Palette.8A97AA}"/>
+                    </StackPanel>
+                  </DockPanel>
+                </Border>
+              </StackPanel>
+            </StackPanel>
             <WrapPanel Margin="0,2,0,0">
               <Button x:Name="NetworkServiceRefresh" Content="Refresh" Style="{StaticResource Tab}" Click="NetworkServiceRefresh_Click"/>
               <Button x:Name="NetworkServiceOpen" Content="Open the Network view" Style="{StaticResource Tab}" Click="NetworkServiceOpen_Click"/>

@@ -1,6 +1,9 @@
 # Every release's notes, newest first, shown by What's new (WhatsNewWindow.cs).
 # "## version | date | title", then the notes: "- " a point, a line in ** ** a heading, anything else a paragraph.
 
+## 1.1.165 | 2026-12-07 | Services page redesign
+- **Network monitor**: the Services page shows the network monitor as chips and tiles: big figures for capture, writing, what it has seen and Protect, a bar for the database against its size limit, a table for how far back the history goes, and the last GlassWire move as a row with its Undo state.
+
 ## 1.1.164 | 2026-12-07 | Services page
 - **Services**: Settings has a Services page for Pathweft's index and network monitor services, in one place.
 - **Pathweft index**: its state, version, uptime, entries and memory, every drive and folder it indexes with Rescan and Remove, Add folder, Install, Update and Remove, and the folders whose contents are indexed, with Add folder.

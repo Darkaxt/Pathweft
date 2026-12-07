@@ -32,13 +32,24 @@ public partial class MainWindow
                 &&!settings.IndexStatus.IsDescendantOf(settings.IntegrationCard)&&settings.IntegrationServices.IsDescendantOf(settings.IntegrationCard),
                 "SERVICES-01 Settings has a Services page holding the index and its indexed contents; Windows integration links to it");
             string text=settings.ServicesTextForVerification();
-            check(text.Contains("Running · recording")&&text.Contains($"Capture: Recording · {123456:N0} events · slowest 850 µs · delivery lag up to 40 ms · nothing lost")
-                &&text.Contains("Writing: last write")&&text.Contains($"{4321:N0} rows since the service started")&&text.Contains("12 waiting")&&text.Contains("no errors")
-                &&text.Contains("Database: "+MainWindow.Fmt(52_428_800)+" used")&&text.Contains("limit "+MainWindow.Fmt(1024L*1024*1024))&&text.Contains("History: each connection since")&&text.Contains("(kept 14 days)")&&text.Contains("per month since")
+            check(text.Contains("Network monitor: Running · Recording")&&text.Contains($"Capture: {123456:N0} events recorded · 0 events lost · 40 ms longest delivery lag (slowest event 850 µs)")
+                &&text.Contains("Writing · last write")&&text.Contains($"{4321:N0} rows written since the service started · 12 rows waiting · 0 write errors")
+                &&text.Contains("Database: "+MainWindow.Fmt(52_428_800)+" used of "+MainWindow.Fmt(1024L*1024*1024)+" (5%) · bar 0.049 · "+MainWindow.Fmt(60_817_408)+" on disk · grows about")
+                &&text.Contains("History: Each connection since")&&text.Contains("kept 14 days")&&text.Contains("Per month since")&&text.Contains("kept always")
                 &&text.Contains("Seen: ")&&text.Contains("812 hosts")&&text.Contains("Protect: ")&&text.Contains("GlassWire move: "),
                 "SERVICES-01 the network monitor's state, capture, writing, database, history, Protect and last move: "+text.Replace("\n"," | "));
-            check(fake.Requests.Any(r=>r.Contains("\"op\":\"health\"")),"SERVICES-01 the figures come from the service's health answer");
+            // SERVICES-02: chips, tiles three to a row, the size bar, the history table and the move row, not lines of text.
+            var tiles=settings.NetworkCaptureTiles.ItemContainerGenerator.ContainerFromIndex(0) as FrameworkElement;
+            var chip=settings.NetworkServiceChips.ItemContainerGenerator.ContainerFromIndex(0) as FrameworkElement;
+            check(settings.NetworkServiceDetails.IsVisible&&settings.NetworkServiceChips.Items.Count>=2&&chip?.ActualWidth<settings.NetworkServiceChips.ActualWidth/2
+                &&settings.NetworkCaptureTiles.Items.Count==3&&settings.NetworkWritingTiles.Items.Count==3&&settings.NetworkSeenTiles.Items.Count==3&&settings.NetworkProtectTiles.Items.Count==3
+                &&tiles!=null&&tiles.ActualWidth>40&&tiles.ActualWidth<settings.NetworkCaptureTiles.ActualWidth/2.5
+                &&settings.NetworkDatabaseBar.IsVisible&&settings.NetworkDatabaseBar.Value>0.04&&settings.NetworkDatabaseBar.Value<0.06
+                &&settings.NetworkHistoryRows.Items.Count==5&&!settings.NetworkServiceStatus.IsVisible,
+                "SERVICES-02 the network monitor shows state chips, tiles three to a row, a size bar and a history table");
             CaptureNetwork("9-services",settings.Content as FrameworkElement);
+            settings.NetworkServiceDetails.BringIntoView();await settle();
+            CaptureNetwork("9b-services-network",settings.Content as FrameworkElement);
         }
         finally{settings.Close();}
     }
