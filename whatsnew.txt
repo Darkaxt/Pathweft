@@ -1,6 +1,12 @@
 # Every release's notes, newest first, shown by What's new (WhatsNewWindow.cs).
 # "## version | date | title", then the notes: "- " a point, a line in ** ** a heading, anything else a paragraph.
 
+## 1.1.168 | 2026-12-07 | Windows apps package manager
+- **Windows apps**: Discover, Updates (with a count badge) and Installed views across WinGet, Scoop, Chocolatey, npm, pip, Cargo, .NET Tool, PowerShell 5 and PowerShell 7, alongside desktop programs and Store apps.
+- **Filters and options**: collapsible Sources tree with per-manager enable switches, search modes (Name or ID, Name, ID, Exact, case and special-character handling), numeric version sorting and per-package install/update options.
+- **Queue and elevation**: serialized operation queue with live output, Cancel, Retry variants, Windows Installer wait handling and typed elevation through Pathweft's administrator session.
+- **My forks and ignored updates**: mark custom forks by manager/ID or install folder so they are never offered or updated; ignore, skip a version or pause updates per package. Nothing updates by itself.
+
 ## 1.1.167 | 2026-12-07 | Blender previews and column drag
 - **Blender files**: with 3D models on, a .blend file is previewed like a GLB. A small converter bundled with Pathweft turns its scene into a model F3D shows; when it has no meshes, the preview image saved in the file is shown with the reason.
 - **Columns**: drag a column header in Details to move the column. Name stays first, and the order is kept.

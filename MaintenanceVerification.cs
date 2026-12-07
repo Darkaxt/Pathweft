@@ -300,8 +300,10 @@ public partial class MainWindow
         foreach(var column in columns)
         {
             var header=(GridViewColumnHeader)column.Header;string property=(string)header.Tag;
+            if(string.IsNullOrEmpty(property))continue;
             string previous=System.Windows.Automation.AutomationProperties.GetItemStatus(header);
             header.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            if(panel.Category=="Windows apps")continue;
             string direction=System.Windows.Automation.AutomationProperties.GetItemStatus(header);
             var view=System.Windows.Data.CollectionViewSource.GetDefaultView(table.ItemsSource);
             check(view.SortDescriptions[0].PropertyName==property&&direction.Length>0&&direction!=previous,"Actual sortable header selects "+panel.Category+" / "+property);

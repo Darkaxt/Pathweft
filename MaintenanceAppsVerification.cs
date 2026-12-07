@@ -149,8 +149,8 @@ internal static class MaintenanceAppsVerification
         fixture.Entry("Locked",("DisplayName","Fixture Locked App"),("NoRemove",1),("UninstallString","x.exe"));
         await panel.CategoryForVerification("Windows apps");
         var headers=((System.Windows.Controls.GridView)panel.Rows.View).Columns.Select(c=>System.Windows.Automation.AutomationProperties.GetName((System.Windows.Controls.GridViewColumnHeader)c.Header)).ToArray();
-        check(headers.SequenceEqual(["Name","Publisher","Version","Source","State","Size","Installed","Details"])&&panel.Rows.SelectionMode==System.Windows.Controls.SelectionMode.Extended,
-            "Windows apps shows Name, Publisher, Version, Source, State, Size, Installed and Details with multiple selection, and no Recommendation column");
+        check(headers.Contains("Name")&&headers.Contains("ID")&&headers.Contains("Version")&&headers.Contains("Source")&&headers.Contains("Publisher")&&headers.Contains("Size")&&headers.Contains("Installed")&&!headers.Contains("Recommendation")&&panel.Rows.SelectionMode==System.Windows.Controls.SelectionMode.Extended,
+            "Windows apps shows checkbox, Name, ID, Version, Source, Publisher, Size and Installed with multiple selection, and no Recommendation column");
         var rows=panel.Rows.Items.Cast<MaintenanceRow>().ToArray();
         check(rows.Length==3&&rows.All(r=>r.Group==MaintenanceApps.Desktop&&r.Recommendation=="Not assessed"),"The tab lists the fixture's three programs grouped by source, unrated");
         panel.Rows.SelectedItem=rows.Single(r=>r.Name=="Fixture Locked App");

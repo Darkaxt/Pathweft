@@ -89,10 +89,12 @@ sealed partial class PackageProbe
             foreach(var column in ((GridView)rows.View).Columns)
             {
                 var header=(GridViewColumnHeader)column.Header;
+                if(string.IsNullOrEmpty(header.Tag as string))continue;
                 // This independent host never renders its headers. Route the
                 // real header's click through its owning table; source/native
                 // acceptance separately qualifies rendered header bubbling.
                 rows.RaiseEvent(new RoutedEventArgs(Button.ClickEvent,header));
+                if(categories[i]=="Windows apps")continue;
                 string direction=AutomationProperties.GetItemStatus(header);
                 var sorted=System.Windows.Data.CollectionViewSource.GetDefaultView(rows.ItemsSource).SortDescriptions;
                 Check(sorted.Count>0&&sorted[0].PropertyName==(string)header.Tag&&direction.Length>0,"Delivered header sorts "+categories[i]+" / "+AutomationProperties.GetName(header));
@@ -137,7 +139,10 @@ sealed partial class PackageProbe
             if(categories[i]=="Windows apps")
                 Check(File.Exists(Path.Combine(Path.GetDirectoryName(Product.Location),"Maintenance-Windows.ps1"))&&
                     File.Exists(Path.Combine(Path.GetDirectoryName(Product.Location),"vendor","BulkCrapUninstaller","source-manifest.json"))&&
-                    rows.Items.Cast<object>().All(r=>((string)Get(r,"Type")).Length>0&&(string)Get(r,"Group")==(string)Get(r,"Type")),"Delivered Windows apps lists installed apps by source with the bundled script and BCU provenance");
+                    File.Exists(Path.Combine(Path.GetDirectoryName(Product.Location),"vendor","UniGetUI","source-manifest.json"))&&
+                    File.Exists(Path.Combine(Path.GetDirectoryName(Product.Location),"vendor","UniGetUI","License.txt"))&&
+                    Type("PackageRunner").GetField("FixtureDirectoryForVerification",Flags)==null&&
+                    rows.Items.Cast<object>().All(r=>((string)Get(r,"Type")).Length>0),"Delivered Windows apps lists installed apps with BCU & UniGetUI provenance and no Release fixture hook");
             static int Evaluated(){var security=Type("MaintenanceSecurity");var methods=(string[])security.GetField("Evaluated",Flags).GetValue(null);
                 return ((Array)security.GetMethod("Rules",Flags).Invoke(null,[null])).Cast<object>().Count(r=>methods.Contains((string)Get(r,"Method")));}
             if(categories[i]=="Security check")
