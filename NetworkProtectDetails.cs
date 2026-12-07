@@ -48,7 +48,7 @@ internal sealed partial class PerformancePanel
         row.SetValue(GridViewRowPresenter.ColumnsProperty,new TemplateBindingExtension(GridView.ColumnCollectionProperty));
         row.SetValue(GridViewRowPresenter.ContentProperty,new TemplateBindingExtension(ContentControl.ContentProperty));
         bd.AppendChild(row);root.AppendChild(bd);
-        var details=new FrameworkElementFactory(typeof(ProtectRowDetails),"Details");details.SetValue(ProtectRowDetails.PanelProperty,this);details.SetValue(VisibilityProperty,Visibility.Collapsed);
+        var details=new FrameworkElementFactory(typeof(ProtectRowDetails),"Details");details.SetValue(VisibilityProperty,Visibility.Collapsed);
         root.AppendChild(details);
         template.VisualTree=root;
         var over=new Trigger{Property=IsMouseOverProperty,Value=true};over.Setters.Add(new Setter(Border.BackgroundProperty,new DynamicResourceExtension("Palette.10FFFFFF"),"Bd"));template.Triggers.Add(over);
@@ -105,8 +105,11 @@ internal sealed partial class PerformancePanel
 
 internal sealed class ProtectRowDetails:Border
 {
-    public static readonly DependencyProperty PanelProperty=DependencyProperty.Register(nameof(Panel),typeof(PerformancePanel),typeof(ProtectRowDetails));
-    public PerformancePanel Panel{get=>(PerformancePanel)GetValue(PanelProperty);set=>SetValue(PanelProperty,value);}
+    // The Protect page that holds the row (a template factory cannot take the panel itself as a value).
+    PerformancePanel Panel
+    {
+        get{for(DependencyObject d=this;d!=null;d=VisualTreeHelper.GetParent(d))if(d is PerformancePanel p)return p;return null;}
+    }
     ProtectRow shown;
     readonly StackPanel hostRows=new();
     internal Task HostsLoad{get;private set;}=Task.CompletedTask;
