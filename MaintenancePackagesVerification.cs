@@ -22,8 +22,8 @@ public partial class MainWindow
         PackageRunner.RecordedMutationsForVerification.Clear();
         // MAINT-75: no test looks at, closes or opens real apps.
         var savedRunningApps = RunningApps.Current;
-        var fakeApps = new FakeRunningApps();
-        RunningApps.Current = fakeApps;
+        var runningStandIn = new FakeRunningApps();
+        RunningApps.Current = runningStandIn;
 
         try
         {
@@ -455,19 +455,19 @@ public partial class MainWindow
 
             // MAINT-75: a running app. WinGet reports success while the running app keeps the old version (Store apps),
             // or fails as in use; the card offers Close, update and reopen, or Update when it closes.
-            var appQueue = new PackageQueue(id => detected.FirstOrDefault(s => s.Id == id), maxConcurrent: 1, probeInstallerBusy: () => false, runningApps: fakeApps, appPollInterval: TimeSpan.FromMilliseconds(50));
+            var appQueue = new PackageQueue(id => detected.FirstOrDefault(s => s.Id == id), maxConcurrent: 1, probeInstallerBusy: () => false, runningApps: runningStandIn, appPollInterval: TimeSpan.FromMilliseconds(50));
             var runningApp = new RunningApp(4242, "Fabrikam", @"C:\Fixture\Fabrikam\Fabrikam.exe", "", true);
-            fakeApps.Open = [runningApp];
+            runningStandIn.Open = [runningApp];
             var silentItem = appQueue.Enqueue(new(PackageManagerId.WinGet, "Fabrikam.Editor", "Fabrikam Editor", "1.0.0", NewVersion: "1.1.0"), PackageOperationKind.Update, new(), testProfile);
             await silentItem.Completion.Task;
             bool silentCaught = silentItem.State == PackageQueueState.Failed && silentItem.Resolution == PackageResolution.AppInUse && silentItem.Message.Contains("Fabrikam");
             var closeItem = appQueue.UpdateWithApp(silentItem, PackageAppAction.CloseAndReopen, testProfile);
             await closeItem.Completion.Task;
-            for (int i = 0; i < 40 && fakeApps.Reopened.Count == 0; i++) await Task.Delay(25); // reopening follows the result
-            check(silentCaught && fakeApps.Closed == 1 && fakeApps.Reopened.SequenceEqual([runningApp]) && closeItem.State == PackageQueueState.Succeeded,
-                $"MAINT-75 a running app that kept its old version is closed, updated and reopened ({silentItem.Message}; closed {fakeApps.Closed}, reopened {fakeApps.Reopened.Count})");
+            for (int i = 0; i < 40 && runningStandIn.Reopened.Count == 0; i++) await Task.Delay(25); // reopening follows the result
+            check(silentCaught && runningStandIn.Closed == 1 && runningStandIn.Reopened.SequenceEqual([runningApp]) && closeItem.State == PackageQueueState.Succeeded,
+                $"MAINT-75 a running app that kept its old version is closed, updated and reopened ({silentItem.Message}; closed {runningStandIn.Closed}, reopened {runningStandIn.Reopened.Count})");
 
-            fakeApps.Open = [runningApp];
+            runningStandIn.Open = [runningApp];
             var inUseUpdate = appQueue.Enqueue(new(PackageManagerId.WinGet, "Running.App", "Running App", "1.0.0", NewVersion: "2.0.0"), PackageOperationKind.Update, new(), testProfile);
             await inUseUpdate.Completion.Task;
             bool inUseOffered = inUseUpdate.Resolution == PackageResolution.AppInUse;
@@ -478,7 +478,7 @@ public partial class MainWindow
             await meanwhile.Completion.Task;
             bool stillWaiting = waitApp.State == PackageQueueState.WaitingForApp;
             int mutBeforeClose = PackageRunner.RecordedMutationsForVerification.Count;
-            fakeApps.Open = [];
+            runningStandIn.Open = [];
             await waitApp.Completion.Task;
             bool ranAfterClose = PackageRunner.RecordedMutationsForVerification.Skip(mutBeforeClose).Any(m => m.PackageId == "Running.App");
             check(inUseOffered && waited && meanwhile.State == PackageQueueState.Succeeded && stillWaiting && ranAfterClose,
