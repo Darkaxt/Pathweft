@@ -155,12 +155,13 @@
     <Style TargetType="GridViewColumnHeader">
       <Setter Property="Foreground" Value="{DynamicResource Palette.9AA6B8}"/>
       <Setter Property="FontSize" Value="12"/>
+      <Setter Property="Padding" Value="10,6,12,6"/>
       <Setter Property="Template">
         <Setter.Value>
           <ControlTemplate TargetType="GridViewColumnHeader">
             <!-- flat header row: bottom rule, a thin separator on each column's right edge (also the resize grip) -->
             <Grid>
-              <Border x:Name="Bd" Background="Transparent" BorderBrush="{DynamicResource Palette.1FFFFFFF}" BorderThickness="0,0,0,1" Padding="10,6,12,6" Cursor="Hand">
+              <Border x:Name="Bd" Background="Transparent" BorderBrush="{DynamicResource Palette.1FFFFFFF}" BorderThickness="0,0,0,1" Padding="{TemplateBinding Padding}" Cursor="Hand">
                 <ContentPresenter HorizontalAlignment="Stretch"/>
               </Border>
               <Thumb x:Name="PART_HeaderGripper" HorizontalAlignment="Right" Width="9" Margin="0,0,-5,1" Cursor="SizeWE">

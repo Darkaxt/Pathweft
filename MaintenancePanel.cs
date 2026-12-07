@@ -59,6 +59,7 @@ internal sealed class MaintenancePanel : Border,IAsyncDisposable
     internal string State=>status.Text;
 #if DEBUG
     internal WindowsAppsController PackagesForVerification=>packages;
+    internal ListView TableForVerification=>table;
     internal string CleanupSummaryForVerification=>cardValues[0].Text;
     internal Func<int,Task> AnalyzeStepForVerification;
     internal bool CleanEnabledForVerification=>change.IsEnabled;
@@ -245,6 +246,7 @@ internal sealed class MaintenancePanel : Border,IAsyncDisposable
     {
         reading.Token.ThrowIfCancellationRequested();string category=Category;
         status.Text="Reading Windows state…";
+        if(category=="Windows apps")packages.StartPrefetch(reading.Token); // MAINT-66: managers list alongside the Windows scan
         MaintenanceRow[] rows=overviewSelection;overviewSelection=null;
         if(rows!=null){}
         else if(category=="Windows apps")rows=await ReadApps();

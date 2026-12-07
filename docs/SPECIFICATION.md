@@ -1,6 +1,22 @@
 # Pathweft specification
 
-Version 1.126 - 2026-12-07. Owner: Darkaxt.
+Version 1.127 - 2026-12-07. Owner: Darkaxt.
+
+### Windows apps fixes and automatic fork detection (S139)
+
+Owner on 1.1.168 (2026-12-07, verbatim; private names redacted), with two screenshots of Windows apps:
+1. "Windows App took a while to load, and this time as well the Filters panel was enabled from the start."
+2. "The top left toggle is rendering cut off. Also [a VPN client] appears as an available update which likely will conflict with [the owner's fork of it], can you verify that and think of a way to autodetect this type of situation?"
+
+Product thread findings on the owner's PC (read-only; names kept private): the fork installs inside the VPN client's folder under another publisher, and it has replaced the client's own service and command-line programs with builds that carry no version stamp, while the client's Windows Installer registration still records its own version. A package-manager update would reinstall the client's files over the fork. The filter pane opened because its default was open; the owner's "closed" choice was saved 27 seconds after the screenshot. The header toggle is 40 px wide in a 52 px column whose header padding left 30 px. The load runs the Windows apps scan, then manager detection and installed lists, then the update lists, one after another.
+
+| ID | Required behavior and acceptance |
+| --- | --- |
+| MAINT-64 | The Windows apps filter pane is closed until the owner opens it; the saved choice is kept. Acceptance: `maintenance-packages` checks a profile that never opened it shows the pane closed. |
+| MAINT-65 | The Updates and Discover select-all toggle is shown whole in its header column (header padding follows the column's own padding; the select column is wide enough for the toggle). Acceptance: `maintenance-packages` measures padding plus toggle within the column width. |
+| MAINT-66 | Windows apps loads faster: manager detection and the managers' installed and update lists start when the category opens, alongside the Windows apps scan, and the installed and update lists run at the same time; the merge with the scan, the fork and ignore gate and the details are unchanged. Acceptance: `maintenance-packages` checks a load that used the early work gives the same Installed and Updates lists as one that did not. |
+| MAINT-67 | Automatic fork detection for every offered update attached to a desktop app: (A) another publisher's app is installed inside the app's folder (its install location, or for Windows Installer apps the folders of its components' key files, never shared Windows or Common Files folders or a drive or Program Files root); or (B) a Windows Installer app's own `.exe` key file on disk has no version stamp although the installer recorded one. A finding is added once to My forks (manager and exact package ID, note starting `Found automatically:` with the reason), the update is held from Updates and the badge, and a warning names it. The existing gate then refuses it at queue, start and in the elevated worker. Removing the entry in My forks keeps it removed (`packages-forks-detected.json`). The installer database is only read. Acceptance: `maintenance-packages` with owned fake apps and files covers both rules, a same-publisher add-on and a stamped file not flagged, the gate and elevated worker refusal, and removal staying removed. |
+| MAINT-68 | Help (Windows apps section) and `whatsnew.txt` (CRLF) top entry `## 1.1.169 | 2026-12-07 | Windows apps fixes and fork detection`; release notes `docs/releases/1.1.169.md`; plan S139 row. Acceptance: repo inspection and the release checks. |
 
 ### Windows apps package manager (S138)
 
@@ -9,7 +25,7 @@ Owner direction (2026-12-07, verbatim; private names redacted):
 2. "do you realize that UniGet UI is a package manager that supports around 8 different sournces? How are you suggesting only to uspport WinGet?"
 3. "I agree on the Pathweft own page, but I think the UniGetUI layout search/updates/isntalled/bundles (I don't need bundles) and settings structure make it a good candidate not just an inpiration source. I would like you to test the craft anything skill to integrate it following our standard procedure to overhaul `Maintenance - Windows apps` and the settings page."
 
-Owner decisions (2026-12-07): legal "Clear; reuse adapters" (UniGetUI MIT adapters only; UI and settings are Pathweft's own WPF); scope "Accept as proposed"; two releases: **P1a (S138)** covers the Discover / Updates / Installed views, nine package managers, operations queue, typed administrator-session elevation, and a minimal editable fork list with hard gate; **P1b (S139)** covers full fork recognition, native pins, fork release notifications, Settings "Packages" group, and scheduled checks.
+Owner decisions (2026-12-07): legal "Clear; reuse adapters" (UniGetUI MIT adapters only; UI and settings are Pathweft's own WPF); scope "Accept as proposed"; two releases: **P1a (S138)** covers the Discover / Updates / Installed views, nine package managers, operations queue, typed administrator-session elevation, and a minimal editable fork list with hard gate; **P1b (a later stage; S139 became the 1.1.169 fixes)** covers full fork recognition, native pins, fork release notifications, Settings "Packages" group, and scheduled checks.
 
 | ID | Required behavior and acceptance |
 | --- | --- |
@@ -2871,6 +2887,7 @@ Specification 1.123 (owner on 1.1.164, 2026-12-07): SERVICES-02 (stage S135): th
 Specification 1.124 (owner on 1.1.165, 2026-12-07): NET-63..NET-66 (docs/NETWORK-MONITOR.md, stage S136): the Traffic Monitor's apps panel closed by default and remembered (revising NET-41 and NET-45), Live Connections on by default and remembered, faster Columns (one-pass hosts in the service, traffic types on their own connection, progressive columns) and the expanded app row in Protect.
 Specification 1.125 (owner on 1.1.165 and 1.1.166, 2026-12-07): PREVIEW-46, COLS-09 and MAINT-80 (stage S137): .blend preview through a bundled converter from blend-viewer's Rust crates, column headers that can be dragged, and Maintenance cards that load together and can be clicked once loaded.
 Specification 1.126 (2026-12-07): MAINT-50..MAINT-63 (stage S138): Windows apps becomes a multi-source package manager (Discover / Updates / Installed) covering WinGet CLI, Scoop, Chocolatey, npm, pip, Cargo (crates.io source builds), .NET Tool, PowerShell 5 and PowerShell 7; collapsible filter pane with Sources tree and search options; per-package options dialog; serialized operation queue with live output, Windows Installer wait and retry variants; typed `package-operation` elevation through Pathweft's administrator session; minimal editable My forks list and ignore/skip/pause hard gate enforced at list building, queue submission and operation start including the elevated worker; Help, whatsnew, notices and DEBUG fixture-driven verification (`MaintenancePackagesVerification.cs`).
+Specification 1.127 (owner on 1.1.168, 2026-12-07): MAINT-64..MAINT-68 (stage S139): Windows apps filter pane closed by default, whole select-all toggle, manager lists alongside the Windows scan, automatic fork detection (another publisher installed inside the app folder, or an installer program replaced by an unstamped build) added once to My forks. P1b moves to a later stage.
 
 Specification 1.122 (owner on 1.1.162, 2026-12-07): SERVICES-01 (stage S134): a Services page in Settings with the index and
 network monitor services' state, figures and settings; SEARCH-07 moved there.

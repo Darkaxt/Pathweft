@@ -1,6 +1,11 @@
 # Every release's notes, newest first, shown by What's new (WhatsNewWindow.cs).
 # "## version | date | title", then the notes: "- " a point, a line in ** ** a heading, anything else a paragraph.
 
+## 1.1.169 | 2026-12-07 | Windows apps fixes and fork detection
+- **Forks found automatically**: an update that would overwrite a fork is held. Pathweft looks for another publisher's app installed inside the app's folder, or an installer's own program replaced by a build without its version stamp, adds the app to My forks once with a "Found automatically" note and says so above the list. Remove the entry to get the update back.
+- **Faster Windows apps**: the package managers' lists start with the Windows apps scan, and installed and update lists are read at the same time.
+- **Filters** starts closed until you open it, and the select-all switch above Updates is no longer cut off.
+
 ## 1.1.168 | 2026-12-07 | Windows apps package manager
 - **Windows apps**: Discover, Updates (with a count badge) and Installed views across WinGet, Scoop, Chocolatey, npm, pip, Cargo, .NET Tool, PowerShell 5 and PowerShell 7, alongside desktop programs and Store apps.
 - **Filters and options**: collapsible Sources tree with per-manager enable switches, search modes (Name or ID, Name, ID, Exact, case and special-character handling), numeric version sorting and per-package install/update options.

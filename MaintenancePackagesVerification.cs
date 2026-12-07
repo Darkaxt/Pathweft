@@ -181,6 +181,57 @@ public partial class MainWindow
             check(workerSkipResult.Outcome == PackageOperationOutcome.BlockedIgnored,
                 "MAINT-59 elevated worker refuses a latest-version update whose offered version is skipped");
 
+            // MAINT-67: automatic fork detection (owned fake apps and files under the scenario root; no real installer is read)
+            string detectRoot = Path.Combine(root, "fork-detect");
+            string vpnFolder = Path.Combine(detectRoot, "ContosoVPN"), agentFolder = Path.Combine(detectRoot, "Fabrikam Agent"), okFolder = Path.Combine(detectRoot, "Northwind");
+            Directory.CreateDirectory(Path.Combine(vpnFolder, "Fork"));
+            Directory.CreateDirectory(agentFolder);
+            Directory.CreateDirectory(Path.Combine(okFolder, "Plugin"));
+            string agentExe = Path.Combine(agentFolder, "agent.exe"), okExe = Path.Combine(okFolder, "north.exe");
+            File.WriteAllBytes(agentExe, []);
+            File.WriteAllBytes(okExe, []);
+            InstalledApp App(string id, string name, string publisher, string version, string location, string code = "") =>
+                new(id, name, publisher, version, MaintenanceApps.Desktop, "This computer", null, "", "u", "q", location, "k-" + id, code.Length > 0 ? "Windows Installer" : "Other installer", ProductCode: code);
+            InstalledApp[] fakeApps =
+            [
+                App("app:vpn", "Contoso VPN", "Contoso Inc.", "1.0.0", vpnFolder),
+                App("app:vpnfork", "Contoso VPN fork", "Owner", "1.0.0+1", Path.Combine(vpnFolder, "Fork")),
+                App("app:agent", "Fabrikam Agent", "Fabrikam", "2.0.0", "", "{11111111-2222-3333-4444-555555555555}"),
+                App("app:north", "Northwind Suite", "Northwind", "3.0.0", "", "{66666666-7777-8888-9999-000000000000}"),
+                App("app:northplugin", "Northwind Plugin", "Northwind", "3.0.0", Path.Combine(okFolder, "Plugin")),
+            ];
+            PackageEntry Upd(string id, string name, string version) => new(PackageManagerId.WinGet, id, name, version, NewVersion: "9.0.0", Source: "winget");
+            PackageEntry[] fakeUpdates = [Upd("Contoso.VPN", "Contoso VPN", "1.0.0"), Upd("Fabrikam.Agent", "Fabrikam Agent", "2.0.0"), Upd("Northwind.Suite", "Northwind Suite", "3.0.0")];
+            var savedMsi = PackageForkDetector.MsiKeyFiles;
+            var savedVersion = PackageForkDetector.FileVersionOf;
+            PackageForkDetector.MsiKeyFiles = code => code.StartsWith("{1111", StringComparison.Ordinal) ? [(agentExe, "2.0.0.0")] : [(okExe, "3.0.0.0")];
+            PackageForkDetector.FileVersionOf = path => path == okExe ? "3.0.0.0" : "";
+            PackageForkDetector.Finding[] findings;
+            try { findings = PackageForkDetector.Detect(fakeUpdates, [], fakeApps); }
+            finally { PackageForkDetector.MsiKeyFiles = savedMsi; PackageForkDetector.FileVersionOf = savedVersion; }
+            var foundIds = findings.Select(f => f.Entry.Id).Order().ToArray();
+            check(foundIds.SequenceEqual(["Contoso.VPN", "Fabrikam.Agent"])
+                && findings.Single(f => f.Entry.Id == "Contoso.VPN").Reason.Contains("Contoso VPN fork (Owner) is installed inside")
+                && findings.Single(f => f.Entry.Id == "Fabrikam.Agent").Reason.Contains("agent.exe was replaced"),
+                "MAINT-67 detects another publisher's app inside the app's folder and an installer program replaced by an unstamped build; same-publisher add-ons and stamped files are not flagged");
+
+            var heldNow = PackageForkDetector.Apply(findings, testProfile);
+            var forksAfter = PackagePolicyStore.LoadForks(testProfile);
+            var detectedGate = PackageGate.Check(PackageManagerId.WinGet, "Contoso.VPN", "9.0.0", "", PackageOperationKind.Update, forksAfter, []);
+            var detectedWorker = await PackageOperationWorker.ExecuteAsync(
+                PackageOperationWorker.SerializeRequest(PackageManagerId.WinGet, "Fabrikam.Agent", PackageOperationKind.Update, new(), "2.0.0", "", "9.0.0"),
+                testProfile, default);
+            check(heldNow.Length == 2
+                && forksAfter.Count(f => f.Note.StartsWith("Found automatically:", StringComparison.Ordinal)) == 2
+                && !detectedGate.Allowed && detectedWorker.Outcome == PackageOperationOutcome.BlockedFork,
+                "MAINT-67 a detected fork is added to My forks once and every gate, including the elevated worker, refuses its update");
+
+            PackagePolicyStore.SaveForks(forksAfter.Where(f => f.PackageId != "Contoso.VPN"), testProfile);
+            var heldAgain = PackageForkDetector.Apply(findings, testProfile);
+            check(heldAgain.Length == 1 && heldAgain[0].Entry.Id == "Fabrikam.Agent"
+                && !PackagePolicyStore.LoadForks(testProfile).Any(f => f.PackageId == "Contoso.VPN"),
+                "MAINT-67 a detected fork removed in My forks stays removed");
+
             // 6. Elevated request validation (malformed manager, quotes/&, path-like id, unknown field, unknown source)
             string[] badRequests =
             [
@@ -326,6 +377,30 @@ public partial class MainWindow
             var ctrl = maintenance.PackagesForVerification;
             check(ctrl.IsLoaded && ctrl.InstalledEntries.Length > 0 && ctrl.UpdateEntries.Length > 0,
                 "MAINT-50/51 Windows apps loads Installed and Updates tabs from fixture");
+
+            // MAINT-64: the filter pane starts closed in a profile that never opened it
+            check(!ctrl.FilterPaneOpen && ctrl.FilterPane.Visibility != Visibility.Visible,
+                "MAINT-64 the Windows apps filter pane is closed until it is opened");
+
+            // MAINT-65: the select-all toggle fits its header column
+            ctrl.SwitchTab(WindowsAppsTab.Updates);
+            UpdateLayout();
+            var checkColumn = ((GridView)maintenance.TableForVerification.View).Columns[0];
+            var checkHeaderEl = (GridViewColumnHeader)checkColumn.Header;
+            var selectAll = (CheckBox)checkHeaderEl.Content;
+            selectAll.Measure(new Size(double.PositiveInfinity, double.PositiveInfinity));
+            check(selectAll.IsVisible && checkHeaderEl.Padding.Left + selectAll.DesiredSize.Width + checkHeaderEl.Padding.Right <= checkColumn.ActualWidth,
+                $"MAINT-65 the select-all toggle fits its header ({checkHeaderEl.Padding.Left + selectAll.DesiredSize.Width + checkHeaderEl.Padding.Right:0} of {checkColumn.ActualWidth:0} px)");
+
+            // MAINT-66: a load that used the early manager work gives the same lists as one that did not
+            await ctrl.LoadAllAsync([], default);
+            var plainInstalled = ctrl.InstalledEntries.Select(e => e.Key).Order().ToArray();
+            var plainUpdates = ctrl.UpdateEntries.Select(e => e.Key).Order().ToArray();
+            ctrl.StartPrefetch(default);
+            await ctrl.LoadAllAsync([], default);
+            check(plainUpdates.Length > 0 && ctrl.InstalledEntries.Select(e => e.Key).Order().SequenceEqual(plainInstalled)
+                && ctrl.UpdateEntries.Select(e => e.Key).Order().SequenceEqual(plainUpdates),
+                "MAINT-66 the manager lists started alongside the Windows scan give the same Installed and Updates lists");
 
             // C5: verify S47b-only actions (Uninstall…, Find leftovers…) are hidden on Discover and Updates, shown on Installed
             ctrl.SwitchTab(WindowsAppsTab.Installed);

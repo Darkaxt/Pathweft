@@ -65,7 +65,7 @@ public static class Settings
     public static int QuickList;                // which Quick access list the sidebar shows (MainWindow.QuickLists)
     public static bool NetworkAppsPanel;        // NET-63: the Traffic Monitor's apps panel (Filter) is open; closed by default
     public static bool NetworkMapLive = true;   // NET-64: the map's Live Connections switch; on by default
-    public static bool PackagesFilterPane = true; // MAINT-51: Windows apps collapsible filter pane
+    public static bool PackagesFilterPane = false; // MAINT-51, MAINT-64: Windows apps collapsible filter pane, closed until opened
     public static HashSet<string> PackagesDisabledManagers = new(StringComparer.OrdinalIgnoreCase); // MAINT-53: disabled package managers
     public static string PackagesViewSorts = ""; // MAINT-51: remembered sort per Windows apps view (Discover/Updates/Installed)
 

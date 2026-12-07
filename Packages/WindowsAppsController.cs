@@ -280,6 +280,27 @@ internal sealed class WindowsAppsController
         AutomationProperties.SetItemStatus(installedTab, ActiveTab == WindowsAppsTab.Installed ? "Selected" : "");
     }
 
+    Task<(PackageManagerStatus[], PackageEntry[], string[], PackageListResult[])> prefetch;
+
+    // MAINT-66: called before the Windows apps scan so the managers' lists run alongside it.
+    internal void StartPrefetch(CancellationToken cancel)
+    {
+#if DEBUG
+        if (MaintenanceApps.FixtureRootForVerification != null && string.IsNullOrWhiteSpace(PackageRunner.ActiveFixtureDirectory)) return;
+#endif
+        prefetch = StartManagerWork(cancel);
+    }
+
+    static Task<(PackageManagerStatus[], PackageEntry[], string[], PackageListResult[])> StartManagerWork(CancellationToken cancel) => Task.Run(async () =>
+    {
+        var runner = PackageRunner.Current;
+        var statuses = await PackageEngine.DetectAllAsync(runner, cancel).ConfigureAwait(false);
+        var installedTask = PackageEngine.ListInstalledRawAsync(runner, statuses, cancel);
+        var updatesTask = PackageEngine.ListUpdatesRawAsync(runner, statuses, cancel);
+        var (installed, warnings) = await installedTask.ConfigureAwait(false);
+        return (statuses, installed, warnings, await updatesTask.ConfigureAwait(false));
+    }, cancel);
+
     internal async Task LoadAllAsync(InstalledApp[] s47bApps, CancellationToken cancel)
     {
         loadCts.Cancel();
@@ -306,17 +327,28 @@ internal sealed class WindowsAppsController
         }
 #endif
 
-        var runner = PackageRunner.Current;
-        Statuses = await PackageEngine.DetectAllAsync(runner, token);
+        // MAINT-66: the managers' work started with the Windows apps scan (StartPrefetch); a refresh starts it here.
+        var work = prefetch ?? StartManagerWork(token);
+        prefetch = null;
+        var (statuses, rawInstalled, instWarn, rawUpdates) = await work;
+        token.ThrowIfCancellationRequested();
+        Statuses = statuses;
         BuildSourcesTree();
 
-        var (installed, instWarn) = await PackageEngine.ListInstalledAsync(runner, Statuses, s47bApps, token);
-        InstalledEntries = installed;
+        InstalledEntries = PackageEngine.MergeInstalled(s47bApps ?? [], rawInstalled);
         installedLoadedAt = DateTime.Now;
 
-        var forks = PackagePolicyStore.LoadForks();
         var ignores = PackagePolicyStore.LoadIgnores();
-        var (updates, updWarn) = await PackageEngine.ListUpdatesAsync(runner, Statuses, InstalledEntries, forks, ignores, token);
+        var (updates, updWarn) = PackageEngine.FilterUpdates(rawUpdates, InstalledEntries, PackagePolicyStore.LoadForks(), ignores);
+        // MAINT-67: an update that would overwrite a fork of the app is added to My forks and held.
+        var installedNow = InstalledEntries;
+        var held = await Task.Run(() => PackageForkDetector.Apply(PackageForkDetector.Detect(updates, installedNow, s47bApps ?? [])), token);
+        if (held.Length > 0)
+        {
+            var heldKeys = held.Select(f => f.Entry.Key).ToHashSet(StringComparer.OrdinalIgnoreCase);
+            updates = updates.Where(u => !heldKeys.Contains(u.Key)).ToArray();
+            updWarn = [.. updWarn, .. held.Select(f => $"{f.Entry.Name} update held as your fork. {f.Reason}. Change it in My forks.")];
+        }
         UpdateEntries = updates;
         updatesLoadedAt = DateTime.Now;
         currentWarnings = instWarn.Concat(updWarn).Distinct().ToArray();
@@ -598,12 +630,13 @@ internal sealed class WindowsAppsController
     void BuildColumns()
     {
         var gv = new GridView();
-        var checkHeader = new GridViewColumnHeader { Content = selectAllCheck, Tag = "", Focusable = false };
+        // MAINT-65: the toggle is 40 px wide; the header's own padding left it cut off in a 52 px column.
+        var checkHeader = new GridViewColumnHeader { Content = selectAllCheck, Tag = "", Focusable = false, Padding = new(10, 6, 4, 6) };
         AutomationProperties.SetName(checkHeader, "Select all");
         var checkFactory = new FrameworkElementFactory(typeof(CheckBox));
         checkFactory.SetBinding(ToggleButton.IsCheckedProperty, new Binding("Checked") { Mode = BindingMode.TwoWay, UpdateSourceTrigger = UpdateSourceTrigger.PropertyChanged });
         checkFactory.AddHandler(ButtonBase.ClickEvent, new RoutedEventHandler((_, _) => { UpdateSelectAllState(); RebuildActionBar(); }));
-        gv.Columns.Add(new GridViewColumn { Header = checkHeader, CellTemplate = new DataTemplate { VisualTree = checkFactory }, Width = 52 });
+        gv.Columns.Add(new GridViewColumn { Header = checkHeader, CellTemplate = new DataTemplate { VisualTree = checkFactory }, Width = 58 });
 
         List<(string Header, string Prop, double Width)> cols =
         [

@@ -99,6 +99,17 @@ internal sealed class PackageEngine
         CancellationToken cancel,
         Action<PackageListResult> onPartial = null)
     {
+        var (managerEntries, warnings) = await ListInstalledRawAsync(runner, statuses, cancel, onPartial).ConfigureAwait(false);
+        return (MergeInstalled(s47bApps ?? [], managerEntries), warnings);
+    }
+
+    // MAINT-66: the managers' own lists, before the merge with the Windows apps scan, so they can run alongside it.
+    internal static async Task<(PackageEntry[] Entries, string[] Warnings)> ListInstalledRawAsync(
+        IPackageProcessRunner runner,
+        IReadOnlyList<PackageManagerStatus> statuses,
+        CancellationToken cancel,
+        Action<PackageListResult> onPartial = null)
+    {
         var ready = statuses.Where(s => s.State == PackageManagerState.Ready).ToArray();
         List<PackageEntry> managerEntries = [];
         List<string> warnings = [];
@@ -117,7 +128,7 @@ internal sealed class PackageEngine
             managerEntries.AddRange(res.Entries);
             if (res.Incomplete) warnings.Add(string.IsNullOrWhiteSpace(res.Warning) ? $"{PackageManagerNames.Display(res.Manager)} list incomplete." : res.Warning);
         }
-        return (MergeInstalled(s47bApps ?? [], managerEntries), [.. warnings]);
+        return ([.. managerEntries], [.. warnings]);
     }
 
     // MAINT-53: Attach WinGet ID/source to matching desktop/Store rows (no duplicates);
@@ -224,11 +235,18 @@ internal sealed class PackageEngine
         Action<PackageListResult> onPartial = null,
         DateTime? utcNow = null)
     {
-        var ready = statuses.Where(s => s.State == PackageManagerState.Ready).ToArray();
-        var installedByKey = (installed ?? []).GroupBy(e => e.Key, StringComparer.OrdinalIgnoreCase).ToDictionary(g => g.Key, g => g.First(), StringComparer.OrdinalIgnoreCase);
-        List<PackageEntry> offered = [];
-        List<string> warnings = [];
+        var raw = await ListUpdatesRawAsync(runner, statuses, cancel, onPartial).ConfigureAwait(false);
+        return FilterUpdates(raw, installed, forks, ignores, utcNow);
+    }
 
+    // MAINT-66: the managers' update lists; runs at the same time as the installed lists.
+    internal static async Task<PackageListResult[]> ListUpdatesRawAsync(
+        IPackageProcessRunner runner,
+        IReadOnlyList<PackageManagerStatus> statuses,
+        CancellationToken cancel,
+        Action<PackageListResult> onPartial = null)
+    {
+        var ready = statuses.Where(s => s.State == PackageManagerState.Ready).ToArray();
         var tasks = ready.Select(async st =>
         {
             var adapter = GetAdapter(st.Id);
@@ -239,15 +257,27 @@ internal sealed class PackageEngine
             onPartial?.Invoke(res);
             return res;
         });
+        return await Task.WhenAll(tasks).ConfigureAwait(false);
+    }
 
+    internal static (PackageEntry[] Entries, string[] Warnings) FilterUpdates(
+        IReadOnlyList<PackageListResult> raw,
+        IReadOnlyList<PackageEntry> installed,
+        IReadOnlyList<ForkEntry> forks,
+        IReadOnlyList<IgnoreEntry> ignores,
+        DateTime? utcNow = null)
+    {
+        var installedByKey = (installed ?? []).GroupBy(e => e.Key, StringComparer.OrdinalIgnoreCase).ToDictionary(g => g.Key, g => g.First(), StringComparer.OrdinalIgnoreCase);
+        List<PackageEntry> offered = [];
+        List<string> warnings = [];
         var now = utcNow ?? DateTime.UtcNow;
-        foreach (var res in await Task.WhenAll(tasks).ConfigureAwait(false))
+        foreach (var res in raw)
         {
             if (res.Incomplete) warnings.Add(string.IsNullOrWhiteSpace(res.Warning) ? $"{PackageManagerNames.Display(res.Manager)} updates incomplete." : res.Warning);
-            foreach (var raw in res.Entries)
+            foreach (var raw1 in res.Entries)
             {
-                var entry = raw;
-                if (installedByKey.TryGetValue(raw.Key, out var inst))
+                var entry = raw1;
+                if (installedByKey.TryGetValue(raw1.Key, out var inst))
                     entry = entry with
                     {
                         InstallLocation = inst.InstallLocation,
