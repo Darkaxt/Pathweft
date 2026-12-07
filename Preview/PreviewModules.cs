@@ -37,7 +37,7 @@ internal static class PreviewModules
         new("shortcut", "Shortcuts", "What a .lnk or .url shortcut points to, read from the shortcut; nothing is launched or repaired.",95,ShortcutInspection.Extensions),
         new("clsid", "Shell class details", "Read-only ::{GUID} registration inspection without activating the inspected class.",110,Array.Empty<string>()),
         new("office", "Office documents", "Read-only document pages, workbook sheets and presentation slides, with embedded navigation.",95,new[]{".doc",".docx",".docm",".odt",".xls",".xlsx",".xlsm",".xlsb",".ods",".ppt",".pptx",".odp",".vsd",".vsdx"}),
-        new("f3d", "3D models (F3D)", "Interactive model preview: drag to rotate, right-drag to pan, wheel to zoom. Uses the bundled F3D readers.", 80, Array.Empty<string>()),
+        new("f3d", "3D models (F3D)", "Interactive model preview: drag to rotate, right-drag to pan, wheel to zoom. Uses the bundled F3D readers; Blender .blend scenes are converted first, or show the preview image saved in the file.", 80, Array.Empty<string>()),
         new("markdown", "Markdown", "Read-only formatted Markdown; scripts and remote resources stay inactive.", 100,
             new[] { ".md", ".markdown", ".mdx", ".mmd", ".mkd", ".mdwn", ".mdown", ".mdc", ".qmd", ".rmd", ".rmarkdown", ".apib", ".mdtxt", ".mdtext" }),
         new("image", "Images", "WIC images, decoded to fit the preview without retaining the source file.", 90,

@@ -383,6 +383,8 @@ sealed partial class PackageProbe
             Check(alpha[3]==0,"Delivered model renderer composites transparently into the themed preview");
             File.WriteAllBytes(Path.Combine(root,"packaged-f3d.png"),png);
             Check(((string[])Type("Preview.F3dViewer").GetProperty("SupportedExtensions",Flags).GetValue(null)).Contains(".obj"),"Delivered F3D selection discovers its actual bundled model readers");
+            var blendExe=(string)Type("Preview.BlendConverter").GetProperty("Executable",Flags).GetValue(null);
+            Check(File.Exists(blendExe)&&File.Exists(Path.Combine(Path.GetDirectoryName(blendExe),"LICENSE-MIT.txt"))&&File.Exists(Path.Combine(Path.GetDirectoryName(blendExe),"LICENSE-APACHE.txt"))&&((string[])Type("Preview.F3dViewer").GetProperty("SupportedExtensions",Flags).GetValue(null)).Contains(".blend"),"Delivered package carries the Blender converter and its licences, and the 3D module offers .blend (PREVIEW-46)");
             Call(viewer.GetType(),viewer,"HandleKey",System.Windows.Input.Key.Right);await (Task)Get(viewer,"RenderCompletion");
             var moved=(byte[])Get(Get(viewer,"LastFrame"),"Png");
             Check(!png.SequenceEqual(moved),"Delivered native keyboard camera interaction changes the rendered model");

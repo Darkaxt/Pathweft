@@ -367,7 +367,7 @@ internal sealed class MaintenancePanel : Border,IAsyncDisposable
     void PublishReview(MaintenanceRow result)
     {
         analyzedRows[result.Id]=result;
-        if(Category=="Cleanup")SetRows(((IEnumerable<MaintenanceRow>)table.ItemsSource).Select(r=>r.Id==result.Id?result:r).ToArray());
+        if(Category=="Cleanup"&&table.ItemsSource is IEnumerable<MaintenanceRow> shown)SetRows(shown.Select(r=>r.Id==result.Id?result:r).ToArray());
         Summary("Cleanup",Maintenance.Read("Cleanup",reading.Token).Select(r=>analyzedRows.GetValueOrDefault(r.Id,r)));
     }
     void Presentation()
@@ -594,9 +594,21 @@ internal sealed class MaintenancePanel : Border,IAsyncDisposable
         var rows=await Task.Run(()=>new[]{"Cleanup","Startup","Services","Windows tweaks"}.Select(category=>(category,rows:Maintenance.Read(category,reading.Token))).ToArray(),reading.Token);
         foreach(var item in rows){loadedRows[item.category]=item.rows;Summary(item.category,item.category=="Cleanup"?item.rows.Select(r=>analyzedRows.GetValueOrDefault(r.Id,r)):item.rows);}
         UpdateActions();
-        var appRows=await ReadApps();loadedRows["Windows apps"]=appRows;Summary("Windows apps",appRows);
-        var securityRows=await ReadSecurity();loadedRows["Security check"]=securityRows;Summary("Security check",securityRows);overviewSelection=loadedRows[Category];
+        // Owner on 1.1.165: the Cleanup card "takes a long wile to load" and Windows apps "is not clickable": the Cleanup
+        // sizes now come in while the apps and the security check are read, and each card is enabled as its rows arrive.
+        var sizing=AnalyzeAll();
+        overviewReads=ReadRest();
+        await Task.WhenAll(sizing,overviewReads);
+        async Task ReadRest()
+        {
+            var appRows=await ReadApps();loadedRows["Windows apps"]=appRows;Summary("Windows apps",appRows);UpdateActions();
+            var securityRows=await ReadSecurity();loadedRows["Security check"]=securityRows;Summary("Security check",securityRows);UpdateActions();
+            overviewSelection=loadedRows[Category];
+        }
     }
+    Task overviewReads=Task.CompletedTask;
+    internal Task OverviewReadsForVerification=>overviewReads;
+    internal bool CardEnabledForVerification(string category)=>cardButtons[Array.IndexOf(Categories,category)].IsEnabled;
     void Summary(string category,IEnumerable<MaintenanceRow> items)
     {
         int index=Array.IndexOf(Categories,category);var rows=items.ToArray();string value,sub;
@@ -614,7 +626,7 @@ internal sealed class MaintenancePanel : Border,IAsyncDisposable
         else{value=rows.Select(x=>MaintenanceGuidance.Describe(category,x)).Count(x=>x.Recommendation=="Optional"&&x.CanChange).ToString("N0");sub=$"optional · {rows.Count(x=>x.State=="Installed"):N0} installed apps";}
         cardValues[index].Text=value;cardSubtitles[index].Text=sub;cardButtons[index].ToolTip=category+" · "+value+" · "+sub;
     }
-    internal Task Show(){hiding=null;Collapse();visitedCategories.Clear();Motion.SetShown(cards,true);Queue(async()=>{await Overview();await Load();await AnalyzeAll();},true);return work;}
+    internal Task Show(){hiding=null;Collapse();visitedCategories.Clear();Motion.SetShown(cards,true);Queue(async()=>{await Overview();await Load();status.Text="All categories reviewed. Nothing has been removed.";},true);return work;}
     void SetRows(MaintenanceRow[] rows)
     {
         string selected=selections.GetValueOrDefault(Category);

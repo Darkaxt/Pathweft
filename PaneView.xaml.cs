@@ -3118,15 +3118,9 @@ public partial class PaneView : UserControl
         foreach (var c in grid.Columns)
         {
             if (!colKey.TryGetValue(c, out var key)) colKey[c] = key = (string)c.Header;
-            var row = new DockPanel { LastChildFill = true };
-            if (key == sortKey)
-            {
-                var arrow = new TextBlock { Text = sortDesc ? "\uE74B" : "\uE74A", FontFamily = new FontFamily("Segoe Fluent Icons, Segoe MDL2 Assets"), FontSize = 10, Margin = new(6, 2, 0, 0) };
-                DockPanel.SetDock(arrow, Dock.Right);
-                row.Children.Add(arrow);
-            }
-            row.Children.Add(new TextBlock { Text = ColumnCatalog.Header(key), TextTrimming = TextTrimming.CharacterEllipsis });
-            c.Header = row;
+            // Data, not an element: WPF starts a column drag only when the press comes from the header itself,
+            // and an element as the header's content took the press, so columns could not be dragged (COLS-09).
+            c.Header = new ColumnHeading(ColumnCatalog.Header(key), key == sortKey ? (sortDesc ? "\uE74B" : "\uE74A") : null);
         }
     }
 

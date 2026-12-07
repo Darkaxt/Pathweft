@@ -51,6 +51,7 @@ public partial class PaneView
         }
         driveColumns=new[]{NameColumn,Column("Capacity",nameof(Entry.TotalText),115),Column("Free space",nameof(Entry.FreeText),115),Column("Filesystem",nameof(Entry.DriveFormat),90),Column("Connection",nameof(Entry.DriveConnection),160),Column("Location",nameof(Entry.DriveLocation),220)};
         grid.ColumnHeaderContextMenu=HeaderMenu();
+        List.Resources[new DataTemplateKey(typeof(ColumnHeading))]=HeadingTemplate();
         // a column dragged to a new place: that order is the kind's from now on, in every pane
         grid.Columns.CollectionChanged+=(_,e)=>
         {
@@ -63,6 +64,21 @@ public partial class PaneView
             if(kind==ColumnKind){QueueColumns();QueueHashes();}
         };
         IsVisibleChanged+=(_,_)=>QueueHashes();
+    }
+
+    // A header: its caption and, on the sorted column, the direction arrow.
+    static DataTemplate HeadingTemplate()
+    {
+        var row=new FrameworkElementFactory(typeof(DockPanel));row.SetValue(DockPanel.LastChildFillProperty,true);
+        var arrow=new FrameworkElementFactory(typeof(TextBlock));
+        arrow.SetBinding(TextBlock.TextProperty,new Binding(nameof(ColumnHeading.Arrow)));
+        arrow.SetBinding(UIElement.VisibilityProperty,new Binding(nameof(ColumnHeading.ArrowVisibility)));
+        arrow.SetValue(DockPanel.DockProperty,Dock.Right);arrow.SetValue(TextBlock.FontSizeProperty,10.0);
+        arrow.SetValue(TextBlock.FontFamilyProperty,new FontFamily("Segoe Fluent Icons, Segoe MDL2 Assets"));arrow.SetValue(FrameworkElement.MarginProperty,new Thickness(6,2,0,0));
+        var text=new FrameworkElementFactory(typeof(TextBlock));
+        text.SetBinding(TextBlock.TextProperty,new Binding(nameof(ColumnHeading.Text)));text.SetValue(TextBlock.TextTrimmingProperty,TextTrimming.CharacterEllipsis);
+        row.AppendChild(arrow);row.AppendChild(text);
+        return new DataTemplate(typeof(ColumnHeading)){VisualTree=row};
     }
 
     /// A column's width, kept for the kind on screen (not while Pathweft itself places the columns).
@@ -564,4 +580,11 @@ public partial class PaneView
         if(columnCollection!=null)columnCollection.CollectionChanged-=ColumnsChanged;columnCollection=null;
         foreach(var entry in columnEntries)entry.PropertyChanged-=ColumnDataChanged;columnEntries.Clear();
     }
+}
+
+/// A details-view column header: plain data, so the header itself receives the press that starts a column drag (COLS-09).
+internal sealed record ColumnHeading(string Text,string Arrow)
+{
+    public Visibility ArrowVisibility=>Arrow==null?Visibility.Collapsed:Visibility.Visible;
+    public override string ToString()=>Text;
 }

@@ -110,7 +110,12 @@ public partial class MainWindow
         VerifyMaintenanceSorting(maintenance,check);
         var reached=new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);var resume=new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         maintenance.AnalyzeStepForVerification=async index=>{if(index==1){reached.TrySetResult();await resume.Task;}};
-        var originalWork=maintenance.Show();await reached.Task;maintenance.SelectCategoryForVerification("Cleanup");
+        var originalWork=maintenance.Show();await reached.Task;
+        // Owner on 1.1.165: the Cleanup card was slow and the Windows apps card could not be clicked while Cleanup was sized.
+        await maintenance.OverviewReadsForVerification;
+        check(!originalWork.IsCompleted&&maintenance.CardEnabledForVerification("Windows apps")&&maintenance.CardEnabledForVerification("Security check"),
+            "Windows apps and Security check are read while Cleanup is sized, and their cards can be clicked as soon as they are loaded");
+        maintenance.SelectCategoryForVerification("Cleanup");
         check(maintenance.State.Contains("2 of "+CleanupReview.Targets.Length)&&maintenance.Rows.Items.Cast<MaintenanceRow>().Single(x=>x.Id=="user-temp").Bytes.HasValue,"Automatic Cleanup publishes completed category estimates before the queue finishes");
         check(maintenance.Rows.IsEnabled&&!maintenance.CleanEnabledForVerification,"Cleanup leaves inspection enabled while gating duplicate analysis and mutations");
         maintenance.Rows.SelectedItem=maintenance.Rows.Items.Cast<MaintenanceRow>().First();

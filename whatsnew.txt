@@ -1,6 +1,11 @@
 # Every release's notes, newest first, shown by What's new (WhatsNewWindow.cs).
 # "## version | date | title", then the notes: "- " a point, a line in ** ** a heading, anything else a paragraph.
 
+## 1.1.167 | 2026-12-07 | Blender previews and column drag
+- **Blender files**: with 3D models on, a .blend file is previewed like a GLB. A small converter bundled with Pathweft turns its scene into a model F3D shows; when it has no meshes, the preview image saved in the file is shown with the reason.
+- **Columns**: drag a column header in Details to move the column. Name stays first, and the order is kept.
+- **Maintenance**: the Cleanup card is sized while Windows apps and Security check load, and each card can be clicked as soon as it is loaded.
+
 ## 1.1.166 | 2026-12-07 | Traffic Monitor and Protect details
 - **Traffic Monitor**: the apps panel (Filter) starts closed, Columns too, and Pathweft remembers whether you opened it.
 - **Faster Columns**: the network service finds the hosts in one pass instead of two, the traffic types load at the same time, and each column shows as soon as its answer arrives.

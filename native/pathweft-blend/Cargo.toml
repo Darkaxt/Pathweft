@@ -1,0 +1,37 @@
+[workspace]
+resolver = "2"
+members = [".", "vendor/blend-dna", "vendor/blend-scene", "vendor/blend-eval"]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2021"
+license = "MIT OR Apache-2.0"
+
+[workspace.dependencies]
+blend-dna = { path = "vendor/blend-dna" }
+blend-scene = { path = "vendor/blend-scene" }
+blend-eval = { path = "vendor/blend-eval" }
+miniz_oxide = { version = "0.8", default-features = false, features = ["with-alloc"] }
+ruzstd = { version = "0.7", default-features = false, features = ["std"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+
+[package]
+name = "pathweft-blend"
+version = "0.1.0"
+edition = "2021"
+rust-version = "1.89"
+license = "GPL-3.0-or-later"
+publish = false
+description = "Pathweft's .blend preview converter: Blender scene to GLB, or the file's embedded thumbnail to PNG"
+
+[dependencies]
+blend-dna.workspace = true
+blend-scene.workspace = true
+blend-eval.workspace = true
+miniz_oxide.workspace = true
+
+[profile.release]
+codegen-units = 2
+lto = "thin"
+debug = "line-tables-only"

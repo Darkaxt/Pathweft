@@ -34,6 +34,7 @@
   </PropertyGroup>
   <ItemGroup>
     <EmbeddedResource Include="MaintenanceGuidance.json" />
+    <EmbeddedResource Condition="'$(Configuration)' == 'Debug'" Include="tests\Fixtures\blend\*.blend" LogicalName="FileExplorer.Fixtures.%(Filename)%(Extension)" />
     <EmbeddedResource Include="vendor\HardeningKitty\lists\finding_list_0x6d69636b_machine.csv" LogicalName="FileExplorer.SecurityChecks.csv" />
     <!-- NET-39, NET-40, NET-43: the offline map, country, flag and maker data (vendor/NetworkData/NOTICES.txt).
          WithCulture="false": MSBuild would read ".bin" as a culture (Bini) and move the table to a satellite assembly. -->
@@ -56,6 +57,10 @@
     <!-- NET-01: the Pathweft network monitor service, built from native/pathweft-network through the Rust gate. -->
     <None Condition="'$(NetworkServiceRoot)' != ''" Include="$(NetworkServiceRoot)\pathweft-netd.exe" Link="services\network\pathweft-netd.exe" CopyToOutputDirectory="PreserveNewest" />
     <None Condition="'$(NetworkServiceRoot)' != ''" Include="native\pathweft-network\THIRD-PARTY-LICENSES.txt" Link="services\network\THIRD-PARTY-LICENSES.txt" CopyToOutputDirectory="PreserveNewest" />
+    <!-- PREVIEW-BLEND: the .blend preview converter, built from native/pathweft-blend through the Rust gate. -->
+    <None Condition="'$(BlendConverterRoot)' != ''" Include="$(BlendConverterRoot)\pathweft-blend.exe" Link="Blend\pathweft-blend.exe" CopyToOutputDirectory="PreserveNewest" />
+    <None Condition="'$(BlendConverterRoot)' != ''" Include="native\pathweft-blend\vendor\LICENSE-MIT" Link="Blend\LICENSE-MIT.txt" CopyToOutputDirectory="PreserveNewest" />
+    <None Condition="'$(BlendConverterRoot)' != ''" Include="native\pathweft-blend\vendor\LICENSE-APACHE" Link="Blend\LICENSE-APACHE.txt" CopyToOutputDirectory="PreserveNewest" />
     <None Include="$(F3DRuntimeRoot)\bin\*.dll" Link="F3D\bin\%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
     <None Include="$(SevenZipRuntimeRoot)\7z.dll" Link="SevenZip\7z.dll" CopyToOutputDirectory="PreserveNewest" />
     <None Include="$(RarsRuntimeRoot)\pathweft_rars.dll" Link="Rars\pathweft_rars.dll" CopyToOutputDirectory="PreserveNewest" />

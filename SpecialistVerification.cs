@@ -72,6 +72,8 @@ public partial class MainWindow
         if(Environment.GetEnvironmentVariable("PATHWEFT_SPECIALIST_SCENARIO")=="existing")
         {
             await VerifyPreview115(root,check);
+            await VerifyBlendPreview(root,check);
+            await VerifyColumnDrag(root,check);
             Settings.NativeMode="dark";Appearance.Apply();
             await VerifyMedia113(root,check,qualifyFolderRouting:false);return;
         }

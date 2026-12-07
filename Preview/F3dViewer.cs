@@ -25,7 +25,7 @@ internal sealed class F3dViewer(MainWindow owner) : IViewer
     BlockingCollection<Request> requests;
     Thread worker;
     ContextObject context;
-    string path;
+    string path,model;
     volatile bool stopped;
     long renderedSequence,presentedSequence;
     int renderWidth=960,renderHeight=720;
@@ -50,8 +50,9 @@ internal sealed class F3dViewer(MainWindow owner) : IViewer
     internal volatile bool NativeInputForVerification;
 #endif
 
-    internal static bool Supports(string input) => extensions.Value.Contains(Path.GetExtension(input));
-    internal static string[] SupportedExtensions => extensions.Value.Order().ToArray();
+    // PREVIEW-BLEND: .blend files are converted to GLB by the bundled converter first.
+    internal static bool Supports(string input) => extensions.Value.Contains(Path.GetExtension(input))||(BlendConverter.IsBlend(input)&&BlendConverter.Available);
+    internal static string[] SupportedExtensions => extensions.Value.Concat(BlendConverter.Available?new[]{".blend"}:Array.Empty<string>()).Distinct(StringComparer.OrdinalIgnoreCase).Order().ToArray();
     static HashSet<string> LoadReaders()
     {
         lock (pluginLock)
@@ -84,9 +85,17 @@ internal sealed class F3dViewer(MainWindow owner) : IViewer
         worker.SetApartmentState(ApartmentState.STA);
         worker.Start();
     }
-    public void Prepare(string input, ContextObject value) { path = input; context = value; context.Title = Path.GetFileName(input) + " · 3D preview (F3D)"; }
+    public void Prepare(string input, ContextObject value) { path = model = input; context = value; context.Title = Path.GetFileName(input) + " · 3D preview (F3D)"; }
     public async Task View(string input, ContextObject value)
     {
+        if(BlendConverter.IsBlend(path))
+        {
+            context.ViewerContent=BuiltinViewer.Message("Converting the Blender scene…");
+            var converted=await BlendConverter.Convert(path,context.Token);
+            if(!context.IsCurrent)return;
+            if(converted.Glb==null){ShowBlendThumbnail(converted);return;}
+            model=converted.Glb;
+        }
         // Native alpha frames composite onto the preview's own themed surface.
         var image = new Image { Stretch = Stretch.Uniform };
         var notice = BuiltinViewer.Message("Loading model…"); notice.Margin = new(10, 3, 10, 5);
@@ -205,6 +214,25 @@ internal sealed class F3dViewer(MainWindow owner) : IViewer
         RenderCompletion = Update("load", failLoad: true);
         await RenderCompletion;
     }
+    // The scene could not be converted: show the preview image Blender saved in the file, with the reason.
+    internal bool ShowingBlendThumbnail {get;private set;}
+    void ShowBlendThumbnail(BlendConverter.Result converted)
+    {
+        var root=new DockPanel();
+        string why=converted.Reason.TrimEnd('.');
+        var notice=BuiltinViewer.Message(converted.Thumbnail!=null?$"Showing the preview image saved in the file. The 3D scene cannot be shown: {why}.":$"This Blender file cannot be previewed: {why}. It was saved without a preview image.");
+        notice.Margin=new(10,3,10,5);notice.TextWrapping=TextWrapping.Wrap;notice.SetResourceReference(TextBlock.ForegroundProperty,"Palette.8A97AA");
+        DockPanel.SetDock(notice,Dock.Bottom);root.Children.Add(notice);
+        if(converted.Thumbnail!=null)
+        {
+            var bitmap=new BitmapImage();bitmap.BeginInit();bitmap.CacheOption=BitmapCacheOption.OnLoad;bitmap.UriSource=new Uri(converted.Thumbnail);bitmap.EndInit();bitmap.Freeze();
+            var image=new Image{Source=bitmap,Stretch=Stretch.Uniform,MaxWidth=bitmap.PixelWidth*2,MaxHeight=bitmap.PixelHeight*2,Margin=new(10)};
+            RenderOptions.SetBitmapScalingMode(image,BitmapScalingMode.HighQuality);
+            AutomationProperties.SetName(image,"Preview image saved in the Blender file");
+            root.Children.Add(image);
+        }
+        ShowingBlendThumbnail=true;context.ViewerContent=root;
+    }
     internal void ApplyDrag(Vector delta, bool pan)
     {
         if (LastFrame == null || delta.LengthSquared == 0) return;
@@ -268,13 +296,13 @@ internal sealed class F3dViewer(MainWindow owner) : IViewer
                         F3dNative.f3d_options_set_as_double_vector(options,"render.grid.color",light?new[]{0.4,0.4,0.4}:new[]{0.12,0.12,0.12},3);
                         F3dNative.f3d_options_set_as_double(options,"render.grid.reflection",0.2);
                         F3dNative.f3d_options_set_as_double(options, "render.light.intensity", 1.2);
-                        if (F3dNative.f3d_scene_add(F3dNative.f3d_engine_get_scene(engine), path) == 0) throw new InvalidDataException("F3D could not read this model. Check its format and referenced resources.");
+                        if (F3dNative.f3d_scene_add(F3dNative.f3d_engine_get_scene(engine), model) == 0) throw new InvalidDataException("F3D could not read this model. Check its format and referenced resources.");
                         var modelUp=new double[3];F3dNative.f3d_camera_get_view_up(camera,modelUp);orbit=new(modelUp);
                         F3dNative.f3d_camera_azimuth(camera,20);F3dNative.f3d_camera_elevation(camera,15);
                         F3dNative.f3d_camera_reset_to_bounds(camera, 0.9);
                         F3dNative.f3d_camera_set_current_as_default(camera);
                         animation = F3dNative.f3d_scene_get_animation(F3dNative.f3d_engine_get_scene(engine));
-                        ranges=GltfTimeline.Read(path);
+                        ranges=GltfTimeline.Read(model);
                     }
                     var inputClock=System.Diagnostics.Stopwatch.StartNew();int inputSamples=0,inputRenderCalls=0;
                     foreach (var request in batch) switch (request.Operation)
