@@ -339,6 +339,24 @@ public partial class MainWindow
         }
         return null;
     }
+    // MAINT-80, run in the existing scenario: it only opens Maintenance, whose reads and Cleanup sizing change nothing.
+    internal async Task VerifyMaintenanceCards(Action<bool,string> check)
+    {
+        EnsureMaintenance();
+        var reached=new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);var resume=new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        maintenance.AnalyzeStepForVerification=async index=>{if(index==1){reached.TrySetResult();await resume.Task;}};
+        try
+        {
+            MaintenanceCommand.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            await reached.Task;await maintenance.OverviewReadsForVerification;
+            check(maintenance.CardEnabledForVerification("Windows apps")&&maintenance.CardEnabledForVerification("Security check")&&!paneModeWork.IsCompleted,
+                "Windows apps and Security check are read while Cleanup is sized, and their cards can be clicked as soon as they are loaded");
+        }
+        finally{resume.TrySetResult();}
+        await paneModeWork;maintenance.AnalyzeStepForVerification=null;
+        MaintenanceCommand.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));await paneModeWork;
+        check(!maintenanceVisible&&PaneArea.IsVisible,"Maintenance closes again after the card check");
+    }
     [DllImport("kernel32.dll",EntryPoint="CreateHardLinkW",CharSet=CharSet.Unicode,SetLastError=true)]
     static extern bool MaintenanceFixtureLink(string alias,string existing,IntPtr security);
 }
