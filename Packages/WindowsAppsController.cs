@@ -525,7 +525,13 @@ internal sealed class WindowsAppsController
                 Package: e.Id,
                 PackageId: e.Id,
                 NewVersion: e.NewVersion,
-                IsFork: isFork
+                IsFork: isFork,
+                // Package-manager apps carry no rating; say so like unrated desktop programs do.
+                Guidance: isFork
+                    ? $"Marked as your fork. Pathweft never offers or runs an install or update of it through {e.ManagerName}."
+                    : ActiveTab == WindowsAppsTab.Discover
+                        ? $"Available from {e.ManagerName}. Package-manager apps are not rated. Nothing is installed until you choose Install."
+                        : $"Installed with {e.ManagerName}. Package-manager apps are not rated. Decide from whether you still use it; nothing updates by itself."
             )
             { Checked = defaultChecked, Entry = e };
         }).ToArray();
