@@ -234,6 +234,7 @@ public partial class SettingsWindow : Window
         "compress", // Compress…'s last choices, remembered as 7-Zip's Add to archive does
         "terminal.height", // the terminal panel's remembered height, like the preview width
         "previewloop", // the media preview's Loop button, remembered like the preview width
+        "networkappspanel", "networkmaplive", // the Traffic Monitor's apps panel and the map's Live Connections switch, remembered view state (NET-63, NET-64)
         "imageresize", "renameoptions", // Resize images' and Rename all's last choices, remembered as PowerToys does
     };
 
