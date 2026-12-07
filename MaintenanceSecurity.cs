@@ -35,6 +35,8 @@ internal static class MaintenanceSecurity
     }
     // Methods that need tools Pathweft does not run (audit/security policy export, user rights, firewall, mitigations, CIM, bcdedit).
     internal static Dictionary<string,int> NotEvaluated(SecurityRule[] rules)=>rules.Where(r=>!Evaluated.Contains(r.Method)).GroupBy(r=>r.Method).ToDictionary(g=>g.Key,g=>g.Count());
+    // The embedded list never changes while Pathweft runs, so the description counts it once.
+    internal static readonly Lazy<int> NotEvaluatedCount=new(()=>NotEvaluated(Rules()).Values.Sum());
 
     internal static SecurityFinding[] Check(CancellationToken cancel=default)
     {

@@ -75,6 +75,7 @@ public partial class MainWindow
         }
 #endif
         var password = new PasswordBox { Name = "ArchivePassword", Margin = new(0, 12, 0, 12) };
+        password.SetResourceReference(Control.BackgroundProperty, "Palette.08FFFFFF"); password.SetResourceReference(Control.ForegroundProperty, "Palette.E8EEF6"); password.SetResourceReference(PasswordBox.CaretBrushProperty, "Palette.E8EEF6");
         var open = new Button { Name = "ArchivePasswordOpen", Content = "OK", Style = (Style)FindResource("Ghost"), IsDefault = true, Padding = new(12, 6, 12, 6) };
         var panel = new StackPanel { Margin = new(20), LayoutTransform = ArchiveTextScale() };
         panel.Children.Add(new TextBlock { Text = "Password for " + Path.GetFileName(archive), TextWrapping = TextWrapping.Wrap });

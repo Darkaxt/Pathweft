@@ -128,7 +128,7 @@
           <Button Content="Cancel" Style="{StaticResource AuxiliaryAction}" Margin="0,0,6,0" Click="Cancel_Click"/>
           <Button x:Name="OkButton" Content="Rename" Style="{StaticResource AuxiliaryAction}" Tag="on" Click="Ok_Click"/>
         </StackPanel>
-        <TextBlock x:Name="Problem" Foreground="{DynamicResource Palette.F87171}" VerticalAlignment="Center" TextTrimming="CharacterEllipsis"/>
+        <TextBlock x:Name="Problem" Foreground="{DynamicResource TransferError}" VerticalAlignment="Center" TextTrimming="CharacterEllipsis"/>
       </DockPanel>
     </StackPanel>
   </Grid>

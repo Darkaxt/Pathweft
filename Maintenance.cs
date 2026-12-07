@@ -98,8 +98,8 @@ internal static class Maintenance
     }
     internal static MaintenanceRow[] Read(string category,CancellationToken cancel)
     {
-        var undo=Undo();cancel.ThrowIfCancellationRequested();
         if(category=="Cleanup")return CleanupReview.Targets.Select(t=>new MaintenanceRow(t.Id,t.Name,"This computer","Not analyzed",t.Description)).ToArray();
+        var undo=Undo();cancel.ThrowIfCancellationRequested();
         if(category=="Startup")return MaintenanceStartup.Read(undo,cancel);
         if(category=="Services")return MaintenanceServices.List(undo,cancel);
         if(category=="Windows tweaks")return Tweaks.Select(t=>

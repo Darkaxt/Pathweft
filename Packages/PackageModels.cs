@@ -154,7 +154,8 @@ internal sealed record PackageOperationOptions(
     bool Interactive = false,
     bool SkipHashCheck = false,
     bool IncludePrerelease = false,
-    string Source = ""
+    string Source = "",
+    string Location = ""
 );
 
 internal sealed record PackageListResult(
@@ -184,8 +185,17 @@ internal sealed record PackageOperationResult(
     string Output = "",
     bool RetryAsAdmin = false,
     bool RetryInteractive = false,
-    bool RetrySkipHash = false
+    bool RetrySkipHash = false,
+    PackageResolution Resolution = PackageResolution.None
 );
+
+// MAINT-71: a fix the queue can offer for a known failure.
+internal enum PackageResolution
+{
+    None,
+    Reinstall,
+    ChooseLocation,
+}
 
 internal static class PackageManagerNames
 {

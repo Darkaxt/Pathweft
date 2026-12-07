@@ -60,7 +60,7 @@ internal sealed class WindowsAppsController
     readonly Button searchGoBtn;
 
     internal readonly Border QueuePanel = new() { Padding = new(10), Margin = new(0, 10, 0, 0), CornerRadius = new(8), Visibility = Visibility.Collapsed };
-    readonly StackPanel queueRows = new();
+    readonly PackageQueueView queueView;
 
     internal readonly WrapPanel ActionBar = new() { Margin = new(0, 10, 0, 0), Visibility = Visibility.Collapsed };
     readonly CheckBox selectAllCheck = new() { IsThreeState = true, VerticalAlignment = VerticalAlignment.Center };
@@ -90,6 +90,7 @@ internal sealed class WindowsAppsController
             id => Statuses.FirstOrDefault(s => s.Id == id),
             async mgr => await host.Dispatcher.InvokeAsync(async () => await RefreshAfterMutationAsync(mgr))
         );
+        queueView = new PackageQueueView(Queue, item => _ = Queue.Reinstall(item));
         Queue.Changed += () => host.Dispatcher.InvokeAsync(RenderQueue);
 
         // Top tab strip (MAINT-50)
@@ -206,10 +207,7 @@ internal sealed class WindowsAppsController
 
         // Queue panel (MAINT-56)
         QueuePanel.SetResourceReference(Border.BackgroundProperty, "Palette.0AFFFFFF");
-        var qWrap = new StackPanel();
-        qWrap.Children.Add(new TextBlock { Text = "Operation queue", FontWeight = FontWeights.SemiBold, Margin = new(0, 0, 0, 6) });
-        qWrap.Children.Add(queueRows);
-        QueuePanel.Child = qWrap;
+        QueuePanel.Child = queueView.Root;
 
         // Tri-state select-all checkbox
         selectAllCheck.Click += (_, _) =>
@@ -307,6 +305,7 @@ internal sealed class WindowsAppsController
         loadCts.Dispose();
         loadCts = CancellationTokenSource.CreateLinkedTokenSource(cancel);
         var token = loadCts.Token;
+        if (cancel.CanBeCanceled) hostToken = cancel;
 
 #if DEBUG
         // When only PATHWEFT_APPS_FIXTURE is set (S47b verification) and PATHWEFT_PACKAGES_FIXTURE is not set,
@@ -333,7 +332,6 @@ internal sealed class WindowsAppsController
         var (statuses, rawInstalled, instWarn, rawUpdates) = await work;
         token.ThrowIfCancellationRequested();
         Statuses = statuses;
-        BuildSourcesTree();
 
         InstalledEntries = PackageEngine.MergeInstalled(s47bApps ?? [], rawInstalled);
         installedLoadedAt = DateTime.Now;
@@ -370,10 +368,18 @@ internal sealed class WindowsAppsController
         RenderCurrentTab();
     }
 
+    // Audit M3: reloads after a change follow the panel's own load token, so hiding the panel cancels them.
+    CancellationToken hostToken;
+
     async Task RefreshAfterMutationAsync(PackageManagerId manager)
     {
-        var s47b = await Task.Run(() => MaintenanceApps.Read(CancellationToken.None));
-        await LoadAllAsync(s47b, CancellationToken.None);
+        try
+        {
+            var token = hostToken;
+            var s47b = await Task.Run(() => MaintenanceApps.Read(token), token);
+            await LoadAllAsync(s47b, token);
+        }
+        catch (OperationCanceledException) { }
     }
 
     void UpdateBadge()
@@ -498,8 +504,13 @@ internal sealed class WindowsAppsController
 
     async Task ReloadAfterEnableToggleAsync()
     {
-        var s47b = await Task.Run(() => MaintenanceApps.Read(CancellationToken.None));
-        await LoadAllAsync(s47b, CancellationToken.None);
+        try
+        {
+            var token = hostToken;
+            var s47b = await Task.Run(() => MaintenanceApps.Read(token), token);
+            await LoadAllAsync(s47b, token);
+        }
+        catch (OperationCanceledException) { }
     }
 
     void SetAllSourcesChecked(bool value)
@@ -700,7 +711,9 @@ internal sealed class WindowsAppsController
         var sort = viewSorts[ActiveTab];
         using (view.DeferRefresh())
         {
-            view.Filter = obj => obj is MaintenanceRow r && (r.Entry == null || PackageEngine.MatchesFilter(r.Entry, criteria));
+            // Audit M11: the query is normalized once per filter, not once per row.
+            string normalized = string.IsNullOrWhiteSpace(criteria.Query) ? null : PackageEngine.NormalizeForSearch(criteria.Query, criteria.CaseSensitive, criteria.IgnoreSpecialChars);
+            view.Filter = obj => obj is MaintenanceRow r && (r.Entry == null || PackageEngine.MatchesFilter(r.Entry, criteria, normalized));
             view.GroupDescriptions.Clear();
             view.SortDescriptions.Clear();
             view.CustomSort = new PackageRowComparer(sort.Property, sort.Direction == ListSortDirection.Descending);
@@ -800,8 +813,9 @@ internal sealed class WindowsAppsController
             Btn("Ignore updates", () => AddIgnore(focused, IgnoreKind.Permanent), focused?.Entry != null);
             Btn(focused?.IsFork == true ? "Unmark fork" : "Mark as my fork", () => ToggleFork(focused), focused?.Entry != null);
             Btn("My forks…", () => OpenForksDialog(null));
-            if (!string.IsNullOrWhiteSpace(focused?.Entry?.InstallLocation) && Directory.Exists(focused.Entry.InstallLocation))
-                Btn("Open install location", () => Process.Start(new ProcessStartInfo("explorer.exe", focused.Entry.InstallLocation) { UseShellExecute = true }));
+            // Audit M10: no disk check on every selection; the folder is checked when the button is used.
+            if (!string.IsNullOrWhiteSpace(focused?.Entry?.InstallLocation) && Path.IsPathFullyQualified(focused.Entry.InstallLocation))
+                Btn("Open install location", () => { if (Directory.Exists(focused.Entry.InstallLocation)) Process.Start(new ProcessStartInfo("explorer.exe", focused.Entry.InstallLocation) { UseShellExecute = true }); });
         }
     }
 
@@ -984,66 +998,8 @@ internal sealed class WindowsAppsController
 
     void RenderQueue()
     {
-        queueRows.Children.Clear();
         QueuePanel.Visibility = host.Category == "Windows apps" && Queue.Items.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
-        foreach (var item in Queue.Items)
-        {
-            var container = new StackPanel { Margin = new(0, 0, 0, 6) };
-            var row = new DockPanel();
-            var right = new StackPanel { Orientation = Orientation.Horizontal };
-            if (item.CanCancel)
-            {
-                var c = new Button { Content = "Cancel", MinHeight = 24, Padding = new(8, 1, 8, 1), Margin = new(4, 0, 0, 0) };
-                c.SetResourceReference(FrameworkElement.StyleProperty, "AuxiliaryAction");
-                c.Click += (_, _) => Queue.Cancel(item);
-                right.Children.Add(c);
-            }
-            if (item.CanRetry)
-            {
-                var r = new Button { Content = "Retry", MinHeight = 24, Padding = new(8, 1, 8, 1), Margin = new(4, 0, 0, 0) };
-                r.SetResourceReference(FrameworkElement.StyleProperty, "AuxiliaryAction");
-                r.Click += (_, _) => Queue.Retry(item);
-                right.Children.Add(r);
-                if (item.RetryAsAdmin)
-                {
-                    var ra = new Button { Content = "Retry as administrator", MinHeight = 24, Padding = new(8, 1, 8, 1), Margin = new(4, 0, 0, 0) };
-                    ra.SetResourceReference(FrameworkElement.StyleProperty, "AuxiliaryAction");
-                    ra.Click += (_, _) => Queue.Retry(item, asAdmin: true);
-                    right.Children.Add(ra);
-                }
-                if (item.RetryInteractive)
-                {
-                    var ri = new Button { Content = "Retry interactive", MinHeight = 24, Padding = new(8, 1, 8, 1), Margin = new(4, 0, 0, 0) };
-                    ri.SetResourceReference(FrameworkElement.StyleProperty, "AuxiliaryAction");
-                    ri.Click += (_, _) => Queue.Retry(item, interactive: true);
-                    right.Children.Add(ri);
-                }
-                if (item.RetrySkipHash)
-                {
-                    var rs = new Button { Content = "Retry skipping hash", MinHeight = 24, Padding = new(8, 1, 8, 1), Margin = new(4, 0, 0, 0) };
-                    rs.SetResourceReference(FrameworkElement.StyleProperty, "AuxiliaryAction");
-                    rs.Click += (_, _) => Queue.Retry(item, skipHash: true);
-                    right.Children.Add(rs);
-                }
-            }
-            DockPanel.SetDock(right, Dock.Right);
-            row.Children.Add(right);
-            string msgSuffix = item.Message.Length > 0 && !item.Message.Equals(item.StateLabel, StringComparison.OrdinalIgnoreCase)
-                && !(item.State is PackageQueueState.BlockedFork or PackageQueueState.BlockedIgnored && item.Message.StartsWith("Blocked:", StringComparison.OrdinalIgnoreCase))
-                ? $" — {item.Message}"
-                : "";
-            row.Children.Add(new TextBlock { Text = $"{item.PackageName} ({item.ManagerName}) · {item.ActionLabel} · {item.StateLabel}{msgSuffix}", VerticalAlignment = VerticalAlignment.Center, TextWrapping = TextWrapping.Wrap });
-            container.Children.Add(row);
-
-            if (!string.IsNullOrWhiteSpace(item.Output))
-            {
-                var exp = new Expander { Header = "Output", Margin = new(0, 2, 0, 0) };
-                var logBox = new TextBox { Text = item.Output, IsReadOnly = true, MaxHeight = 110, VerticalScrollBarVisibility = ScrollBarVisibility.Auto, TextWrapping = TextWrapping.Wrap, Background = Brushes.Transparent, BorderThickness = new(0) };
-                exp.Content = logBox;
-                container.Children.Add(exp);
-            }
-            queueRows.Children.Add(container);
-        }
+        queueView.Sync();
     }
 
     void LoadSavedSorts()

@@ -314,6 +314,7 @@ internal sealed partial class WinGetAdapter : IPackageManagerAdapter
             if (options.SkipHashCheck) args.Add("--ignore-security-hash");
             string arch = options.Architecture switch { PackageArch.X86 => "x86", PackageArch.X64 => "x64", PackageArch.Arm64 => "arm64", _ => "" };
             if (arch.Length > 0) { args.Add("--architecture"); args.Add(arch); }
+            if (!string.IsNullOrWhiteSpace(options.Location)) { args.Add("--location"); args.Add(options.Location.Trim()); }
         }
 
         return new(Id, operation.ToString().ToLowerInvariant(), status.ExecutablePath, args, OutputEncoding: Encoding.UTF8, IsMutation: true, PackageId: packageId);
@@ -333,11 +334,31 @@ internal sealed partial class WinGetAdapter : IPackageManagerAdapter
             return new(PackageOperationOutcome.InstallerBusy, response.ExitCode, "Another installation is running.", combined);
         if (code == 0x8A150011)
             return new(PackageOperationOutcome.Failed, response.ExitCode, "Installer hash mismatch.", combined, RetrySkipHash: true);
+        // MAINT-71: the newer version uses another installer technology; WinGet asks for uninstall then install.
+        if (code == 0x8A15008E || combined.Contains("install technology is different", StringComparison.OrdinalIgnoreCase))
+            return new(PackageOperationOutcome.Failed, response.ExitCode, "The new version uses a different installer. Uninstall it, then install the new version.", combined, Resolution: PackageResolution.Reinstall);
+        // MAINT-71: the package needs an install folder (--location).
+        if (code == 0x8A15005F || combined.Contains("Install location is required", StringComparison.OrdinalIgnoreCase))
+            return new(PackageOperationOutcome.Failed, response.ExitCode, "This package needs an install folder. Choose one, then install.", combined, Resolution: PackageResolution.ChooseLocation);
+        // MAINT-71: the app or one of its files is in use (a running portable app cannot be replaced).
+        if (code is 0x8A150101 or 0x8A150103 or 0x8A150111 or 0x8A150052)
+            return new(PackageOperationOutcome.Failed, response.ExitCode, "The app or one of its files is in use. Close the app, then retry.", combined);
         if (code is 0x8A150019 or 0x80073D28)
             return new(PackageOperationOutcome.NeedsAdmin, response.ExitCode, "Administrator permission required.", combined, RetryAsAdmin: true);
         return new(PackageOperationOutcome.Failed, response.ExitCode, $"WinGet exited with code 0x{code:X8}.", combined, RetryAsAdmin: true, RetryInteractive: true);
     }
 
+    // MAINT-70: WinGet changes go through Pathweft's administrator session unless the package is known to be
+    // installed for the current user only, so installers never raise their own UAC prompts.
     public bool NeedsElevation(PackageOperationKind operation, PackageOperationOptions options, PackageEntry entry = null) =>
-        options.RunAsAdministrator || options.Scope == PackageScope.Machine;
+        options.RunAsAdministrator || options.Scope == PackageScope.Machine || options.Scope != PackageScope.User && !UserOnly(entry);
+
+    internal static bool UserOnly(PackageEntry entry)
+    {
+        if (entry == null) return false;
+        if (entry.Scope.Equals("User", StringComparison.OrdinalIgnoreCase) || entry.DesktopApp?.Scope == "Current user") return true;
+        string location = entry.InstallLocation.Length > 0 ? entry.InstallLocation : entry.DesktopApp?.Location ?? "";
+        string profile = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
+        return location.Length > 0 && profile.Length > 0 && MaintenanceApps.Inside(location, profile);
+    }
 }

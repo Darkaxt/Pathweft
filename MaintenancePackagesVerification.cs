@@ -366,6 +366,58 @@ public partial class MainWindow
                 && !afterResetOpts.ContainsKey(optKey),
                 "MAINT-55 package options persist per package, are reused on later updates and clear on Reset");
 
+            // MAINT-69: progress read from manager output; progress-only lines stay out of the log; the queue panel shows each operation
+            check(PackageQueueItem.ParseProgress("  ██████████▒▒▒▒▒▒▒▒▒▒  45%") is { } p45 && Math.Abs(p45 - 0.45) < 0.001
+                && PackageQueueItem.ParseProgress("12.0 MB / 48.0 MB") is { } pSize && Math.Abs(pSize - 0.25) < 0.001
+                && PackageQueueItem.ParseProgress("Found Contoso Tool [Contoso.Tool] Version 2.0") == null,
+                "MAINT-69 queue reads progress from percentages and transferred sizes");
+            var progressItem = queue.Enqueue(new(PackageManagerId.WinGet, "Progress.App", "Progress App", "1.0.0"), PackageOperationKind.Install, new(), testProfile);
+            await progressItem.Completion.Task;
+            check(progressItem.Progress is { } pDone && pDone >= 0.99 && !progressItem.Output.Contains("%") && progressItem.Output.Contains("Successfully installed"),
+                $"MAINT-69 queue item keeps the last progress and leaves progress lines out of its output ({progressItem.Progress})");
+            var queueView = new PackageQueueView(queue, _ => { });
+            queueView.Sync();
+            check(queueView.CardCountForVerification == queue.Items.Count && queueView.SummaryForVerification.Contains("done") && queueView.SummaryForVerification.Contains("failed"),
+                $"MAINT-69 queue panel shows one card per operation and a summary ({queueView.SummaryForVerification})");
+
+            // MAINT-70: WinGet changes use the administrator session unless the package is the current user's own
+            var defaultEntry = new PackageEntry(PackageManagerId.WinGet, "Contoso.Machine", "Contoso Machine", "1.0.0");
+            var userEntry = defaultEntry with { Scope = "User" };
+            var profileEntry = defaultEntry with { InstallLocation = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), "AppData", "Local", "Programs", "Contoso") };
+            check(winget.NeedsElevation(PackageOperationKind.Update, new(), defaultEntry)
+                && !winget.NeedsElevation(PackageOperationKind.Update, new(), userEntry)
+                && !winget.NeedsElevation(PackageOperationKind.Update, new(), profileEntry)
+                && winget.NeedsElevation(PackageOperationKind.Update, new(Scope: PackageScope.Machine), userEntry)
+                && PackageQueue.ElevatedRunsForVerification > 0,
+                $"MAINT-70 WinGet changes go through the administrator session except current-user packages ({PackageQueue.ElevatedRunsForVerification} elevated runs)");
+
+            // MAINT-71: a newer version with another installer technology offers uninstall, then install
+            var techItem = queue.Enqueue(new(PackageManagerId.WinGet, "Tech.App", "Tech App", "1.0.0", NewVersion: "2.0.0"), PackageOperationKind.Update, new(), testProfile);
+            await techItem.Completion.Task;
+            int mutBeforeReinstall = PackageRunner.RecordedMutationsForVerification.Count;
+            await queue.Reinstall(techItem, testProfile);
+            var reinstallOps = PackageRunner.RecordedMutationsForVerification.Skip(mutBeforeReinstall).Select(m => m.Action).ToArray();
+            check(techItem.State == PackageQueueState.Failed && reinstallOps.SequenceEqual(["uninstall", "install"])
+                && queue.Items.Count(i => i.PackageId == "Tech.App" && i.State == PackageQueueState.Succeeded) == 2,
+                $"MAINT-71 a different installer technology offers uninstall, then install ({string.Join(",", reinstallOps)})");
+
+            // MAINT-71: a package that needs an install folder retries with the chosen folder (--location)
+            var locItem = queue.Enqueue(new(PackageManagerId.WinGet, "Loc.App", "Loc App", ""), PackageOperationKind.Install, new(), testProfile);
+            await locItem.Completion.Task;
+            bool locOffered = locItem.Resolution == PackageResolution.ChooseLocation;
+            int mutBeforeLoc = PackageRunner.RecordedMutationsForVerification.Count;
+            await queue.Retry(locItem, location: @"C:\Fixture\Loc", profileDir: testProfile).Completion.Task;
+            var locArgs = PackageRunner.RecordedMutationsForVerification.Skip(mutBeforeLoc).SelectMany(m => m.Arguments).ToArray();
+            int locAt = Array.IndexOf(locArgs, "--location");
+            check(locOffered && locItem.Resolution == PackageResolution.None && locAt >= 0 && locAt + 1 < locArgs.Length && locArgs[locAt + 1] == @"C:\Fixture\Loc",
+                $"MAINT-71 an install that needs a folder offers Choose folder and retries with --location ({string.Join(" ", locArgs)})");
+
+            // MAINT-71: a running app whose files cannot be replaced says to close it
+            var inUseItem = queue.Enqueue(new(PackageManagerId.WinGet, "InUse.App", "InUse App", ""), PackageOperationKind.Install, new(), testProfile);
+            var inUseResult = await inUseItem.Completion.Task;
+            check(inUseItem.State == PackageQueueState.Failed && inUseResult.Message.Contains("in use") && inUseItem.CanRetry,
+                $"MAINT-71 a file in use says to close the app, then retry ({inUseResult.Message})");
+
             // 9. MAINT-63 UI & Screenshots (dark/light, 100%/150%, narrow width, Options + My forks dark/light)
             SetSinglePane(true);
             SetActive(Left);
@@ -656,6 +708,10 @@ public partial class MainWindow
                         ["install:Slow.B"] = new { ExitCode = 0, Stdout = "Slow B done\n", DelayMs = 200 },
                         ["install:Slow.CancelRun"] = new { ExitCode = 0, Stdout = "Slow run\n", DelayMs = 2000 },
                         ["install:Slow.CancelQueued"] = new { ExitCode = 0, Stdout = "Slow queued\n", DelayMs = 2000 },
+                        ["install:Progress.App"] = new { ExitCode = 0, Stdout = "Downloading\n  ██████▒▒▒▒  12.0 MB / 48.0 MB\n  ██████████  48.0 MB / 48.0 MB\n  ████▒▒▒▒▒▒  40%\n  ██████████  100%\nSuccessfully installed\n" },
+                        ["update:Tech.App"] = new { ExitCode = unchecked((int)0x8A15008E), Stdout = "A newer version was found, but the install technology is different from the current version installed. Please uninstall the package and install the newer version.\n" },
+                        ["install:Loc.App"] = new { ExitCode = unchecked((int)0x8A15005F), Stdout = "Install location is required but was not provided.\n" },
+                        ["install:InUse.App"] = new { ExitCode = unchecked((int)0x8A150052), Stdout = "Portable install failed.\n" },
                     },
                     DefaultMutation = new { ExitCode = 0, Stdout = "Successfully completed.\n" },
                 },

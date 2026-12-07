@@ -277,10 +277,11 @@
       <Setter Property="Cursor" Value="Hand"/>
       <!-- transparent unless a button marks itself (the Start menu's new programs) -->
       <Setter Property="Background" Value="Transparent"/>
+      <Setter Property="Padding" Value="6,3"/>
       <Setter Property="Template">
         <Setter.Value>
           <ControlTemplate TargetType="Button">
-            <Border x:Name="Bd" Background="{TemplateBinding Background}" CornerRadius="5" Padding="6,3" BorderThickness="1" BorderBrush="Transparent">
+            <Border x:Name="Bd" Background="{TemplateBinding Background}" CornerRadius="5" Padding="{TemplateBinding Padding}" BorderThickness="1" BorderBrush="Transparent">
               <ContentPresenter VerticalAlignment="Center" HorizontalAlignment="{TemplateBinding HorizontalContentAlignment}"/>
             </Border>
             <ControlTemplate.Triggers>
@@ -359,10 +360,11 @@
       <Setter Property="Foreground" Value="{DynamicResource Palette.80FFFFFF}"/>
       <Setter Property="FontSize" Value="11"/>
       <Setter Property="MaxWidth" Value="140"/>
+      <Setter Property="Padding" Value="8,2"/>
       <Setter Property="Template">
         <Setter.Value>
           <ControlTemplate TargetType="Button">
-            <Border x:Name="Bd" Background="Transparent" CornerRadius="5" Padding="8,2" Margin="0,0,2,0" BorderThickness="1" BorderBrush="Transparent">
+            <Border x:Name="Bd" Background="Transparent" CornerRadius="5" Padding="{TemplateBinding Padding}" Margin="0,0,2,0" BorderThickness="1" BorderBrush="Transparent">
               <ContentPresenter/>
             </Border>
             <ControlTemplate.Triggers>
@@ -566,7 +568,7 @@
             <ControlTemplate.Triggers>
               <Trigger Property="IsMouseOver" Value="True">
                 <Setter TargetName="Bd" Property="Background" Value="{DynamicResource Palette.26FFFFFF}"/>
-                <Setter Property="Foreground" Value="White"/>
+                <Setter Property="Foreground" Value="{DynamicResource Palette.F0FFFFFF}"/>
               </Trigger>
             </ControlTemplate.Triggers>
           </ControlTemplate>
@@ -585,7 +587,7 @@
     <Style x:Key="Bare" TargetType="TextBox">
       <Setter Property="Background" Value="Transparent"/>
       <Setter Property="Foreground" Value="{DynamicResource Palette.F0FFFFFF}"/>
-      <Setter Property="CaretBrush" Value="White"/>
+      <Setter Property="CaretBrush" Value="{DynamicResource Palette.F0FFFFFF}"/>
       <Setter Property="BorderThickness" Value="0"/>
       <Setter Property="VerticalAlignment" Value="Center"/>
     </Style>
@@ -680,7 +682,7 @@
                 <Setter TargetName="Knob" Property="HorizontalAlignment" Value="Right"/>
               </Trigger>
               <Trigger Property="IsKeyboardFocused" Value="True">
-                <Setter TargetName="Track" Property="BorderBrush" Value="{DynamicResource Palette.994C8DFF}"/>
+                <Setter TargetName="Track" Property="BorderBrush" Value="{DynamicResource AccentEdge}"/>
                 <Setter TargetName="Track" Property="BorderThickness" Value="1"/>
               </Trigger>
             </ControlTemplate.Triggers>

@@ -352,7 +352,7 @@ internal sealed class MaintenancePanel : Border,IAsyncDisposable
     };
     static string SecurityDescription()
     {
-        int skipped;try{skipped=MaintenanceSecurity.NotEvaluated(MaintenanceSecurity.Rules()).Values.Sum();}catch(FileNotFoundException){skipped=0;}
+        int skipped;try{skipped=MaintenanceSecurity.NotEvaluatedCount.Value;}catch(FileNotFoundException){skipped=0;}
         return "Compares this PC with the HardeningKitty machine list (scip ag). The check only reads settings and changes nothing; turn on individual hardening in Windows tweaks under Security. "+
             $"{skipped:N0} list checks need audit or security policy export, user rights, firewall rules, process mitigations or boot configuration tools that Pathweft does not run, so they are not listed.";
     }
@@ -623,7 +623,7 @@ internal sealed class MaintenancePanel : Border,IAsyncDisposable
         protectedReview.Visibility=protectedCategory&&!elevatedReviews.ContainsKey(row.Id)?Visibility.Visible:Visibility.Collapsed;
         protectedReview.IsEnabled=idle&&protectedCategory;
         restore.Visibility=Category is "Startup" or "Services" or "Windows tweaks"?Visibility.Visible:Visibility.Collapsed;
-        try{restore.IsEnabled=idle&&row!=null&&Maintenance.Undo().ContainsKey(row.Id);}catch(Exception error)when(error is IOException or JsonException or UnauthorizedAccessException){restore.IsEnabled=false;status.Text="Saved maintenance state unavailable: "+error.Message;}
+        try{restore.IsEnabled=restore.Visibility==Visibility.Visible&&idle&&row!=null&&Maintenance.Undo().ContainsKey(row.Id);}catch(Exception error)when(error is IOException or JsonException or UnauthorizedAccessException){restore.IsEnabled=false;status.Text="Saved maintenance state unavailable: "+error.Message;}
         resetDefault.Visibility=tweaks&&row?.State==Maintenance.OutsideState?Visibility.Visible:Visibility.Collapsed;
         restorePoint.Visibility=export.Visibility=import.Visibility=tweaks?Visibility.Visible:Visibility.Collapsed;
         export.IsEnabled=idle&&row!=null;cancel.Visibility=busy?Visibility.Visible:Visibility.Collapsed;

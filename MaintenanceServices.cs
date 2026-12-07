@@ -15,7 +15,8 @@ internal static class MaintenanceServices
 {
     internal static MaintenanceRow[] List(Dictionary<string,MaintenanceUndo> undo,CancellationToken cancel)
     {
-        IntPtr manager=OpenSCManager(null,null,4);if(manager==IntPtr.Zero)throw new Win32Exception();
+        // One SCM handle serves the enumeration and every service read.
+        IntPtr manager=OpenSCManager(null,null,1|4);if(manager==IntPtr.Zero)throw new Win32Exception();
         const int capacity=256*1024;IntPtr buffer=Marshal.AllocHGlobal(capacity);uint resume=0;var rows=new List<MaintenanceRow>();
         try
         {
@@ -30,7 +31,7 @@ internal static class MaintenanceServices
                     cancel.ThrowIfCancellationRequested();var entry=Marshal.PtrToStructure<ServiceEntry>(buffer+i*stride);string name=Marshal.PtrToStringUni(entry.Name),display=Marshal.PtrToStringUni(entry.Display);
                     try
                     {
-                        var state=Read(name);rows.Add(new("service:"+name,display,"This computer",state.Label,
+                        var state=Read(name,manager);rows.Add(new("service:"+name,display,"This computer",state.Label,
                             state.Description+"\nRequires: "+(string.IsNullOrEmpty(state.Dependencies)?"No declared service dependencies":state.Dependencies)+
                             "\nAccount: "+state.Account+"\nExecutable: "+state.Binary+
                             (undo.ContainsKey("service:"+name)?"\nOriginal startup configuration saved; Restore uses that state, not a Windows default.":""),Type:name,StartupMode:state.StartLabel));
@@ -45,6 +46,10 @@ internal static class MaintenanceServices
     internal static MaintenanceServiceState Read(string name)
     {
         IntPtr manager=OpenSCManager(null,null,1);if(manager==IntPtr.Zero)throw new Win32Exception();
+        try{return Read(name,manager);}finally{CloseServiceHandle(manager);}
+    }
+    static MaintenanceServiceState Read(string name,IntPtr manager)
+    {
         IntPtr service=IntPtr.Zero,config=IntPtr.Zero;
         try
         {
@@ -66,7 +71,7 @@ internal static class MaintenanceServices
             {dependencies.Add(value);item+=2*(value.Length+1);}
             return new(status.State,start,delayed,status.Type,description,string.Join(", ",dependencies),Marshal.PtrToStringUni(configuration.Account)??"",Marshal.PtrToStringUni(configuration.Binary)??"");
         }
-        finally{if(config!=IntPtr.Zero)Marshal.FreeHGlobal(config);if(service!=IntPtr.Zero)CloseServiceHandle(service);CloseServiceHandle(manager);}
+        finally{if(config!=IntPtr.Zero)Marshal.FreeHGlobal(config);if(service!=IntPtr.Zero)CloseServiceHandle(service);}
     }
     internal static string Change(string name,bool restore,string journal=null)
     {

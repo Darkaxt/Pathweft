@@ -51,7 +51,7 @@ internal sealed class InspectionViewer(string id):IViewer
         var rows=new List<(string,string)>{("Format version",data.Header.Version.ToString()),("Executable",data.Header.ExecutableFilename),
             ("Hash",data.Header.Hash),("Recorded size",data.Header.FileSize.ToString()),("Run count",data.RunCount.ToString())};
         foreach(var time in data.LastRunTimes)rows.Add(("Last run",time.ToString("g")));
-        foreach(var file in data.Filenames.Take(10_000)){token.ThrowIfCancellationRequested();rows.Add(("Referenced file",file));}
+        if(data.Filenames.Count>0)rows.Add(("Referenced files",string.Join("\n",data.Filenames.Take(10_000))));
         if(data.Filenames.Count>10_000)rows.Add(("Preview limit","First10,000 referenced files"));
         return rows;
     }

@@ -53,7 +53,7 @@ internal sealed class OcrOverlay : Grid
         toggle.Click+=(_,_)=>SetActive(!active);
         Children.Add(toggle);
 
-        languages=SafeLanguages();
+        languages=cachedLanguages.Value;
         language=new ComboBox{Style=(Style)owner.FindResource("PreviewClipCombo"),MinWidth=140,Margin=new(2),VerticalAlignment=VerticalAlignment.Center,
             Visibility=languages.Count>1?Visibility.Visible:Visibility.Collapsed,ToolTip="OCR language"};
         AutomationProperties.SetName(language,"OCR language");
@@ -103,6 +103,7 @@ internal sealed class OcrOverlay : Grid
         };
     }
 
+    static readonly Lazy<IReadOnlyList<(string Tag,string Name)>> cachedLanguages=new(SafeLanguages);
     static IReadOnlyList<(string Tag,string Name)> SafeLanguages()
     {
         try{return TextExtractor.Languages();}
@@ -143,7 +144,7 @@ internal sealed class OcrOverlay : Grid
     internal async Task Recognize(Rect? region)
     {
         if(!active)SetActive(true);
-        request?.Cancel();
+        request?.Cancel();request?.Dispose();
         var mine=request=CancellationTokenSource.CreateLinkedTokenSource(context.Token);
         var token=mine.Token;
         copy.IsEnabled=false;result.Text="";result.Visibility=Visibility.Collapsed;

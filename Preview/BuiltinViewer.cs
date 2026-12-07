@@ -17,6 +17,8 @@ internal sealed class BuiltinViewer(PreviewModule module, MainWindow owner, Entr
 {
     MpvViewer media;
     byte[] pdfBytes;
+    // The parsed document is loaded once per pdfBytes and reused for every page.
+    byte[] pdfLoaded;Task<PdfDocument> pdfDocument;
     int pageRevision;
     bool cleaned;
     internal Task Ready { get; private set; } = Task.CompletedTask;
@@ -65,7 +67,7 @@ internal sealed class BuiltinViewer(PreviewModule module, MainWindow owner, Entr
         if (cleaned) return;
         cleaned = true; ++pageRevision;
         media?.Cleanup();media=null;
-        pdfBytes = null;
+        pdfBytes = null;pdfLoaded=null;pdfDocument=null;
     }
 
     internal static TextBlock Message(string text)
@@ -168,13 +170,12 @@ internal sealed class BuiltinViewer(PreviewModule module, MainWindow owner, Entr
             previous.IsEnabled = next.IsEnabled = false;
             try
             {
-                using var source = new MemoryStream(bytes);
-                using var random = source.AsRandomAccessStream();
-                var document = await PdfDocument.LoadFromStreamAsync(random);
+                if (pdfDocument == null || !ReferenceEquals(pdfLoaded, bytes)) { pdfLoaded = bytes; pdfDocument = PdfDocument.LoadFromStreamAsync(new MemoryStream(bytes).AsRandomAccessStream()).AsTask(); }
+                var document = await pdfDocument.WaitAsync(context.Token);
                 context.Token.ThrowIfCancellationRequested();
                 using var page = document.GetPage(index);
                 using var stream = new InMemoryRandomAccessStream();
-                await page.RenderToStreamAsync(stream, new PdfPageRenderOptions { DestinationWidth = 1400 });
+                await page.RenderToStreamAsync(stream, new PdfPageRenderOptions { DestinationWidth = 1400 }).AsTask(context.Token);
                 context.Token.ThrowIfCancellationRequested();
                 using var rendered = stream.AsStreamForRead();
                 var bitmap = new BitmapImage(); bitmap.BeginInit(); bitmap.CacheOption = BitmapCacheOption.OnLoad;

@@ -1,6 +1,12 @@
 # Every release's notes, newest first, shown by What's new (WhatsNewWindow.cs).
 # "## version | date | title", then the notes: "- " a point, a line in ** ** a heading, anything else a paragraph.
 
+## 1.1.171 | 2026-12-07 | Operation queue, admin session and update fixes
+- **Operation queue**: Windows apps shows each install, update and uninstall as a card with its state colour and icon, the version change, a progress bar and percentage, and the output on demand; the header counts running, queued, done and failed operations, with overall progress, Cancel all and Clear finished.
+- **No more installer UAC prompts**: WinGet changes go through Pathweft's administrator session by default; only apps installed for your account alone run without it.
+- **Update fixes**: an update with a different installer type offers Uninstall, then install; a package that needs an install folder offers Choose folder, then install; an app in use asks you to close it and retry.
+- **Faster and more consistent**: an audit's fixes for previews (PDF, database, Office, HTML, 3D, OCR, Markdown), the Performance and Network views, the file list footer and folder loads, plus theme colours, focus colours and accessible names across the app.
+
 ## 1.1.170 | 2026-12-07 | Resizable picture in picture and browsing arrows
 - **Picture in picture** can be sized: drag its top-left corner or its top or left edge. The size is kept, and a double-click on the edge goes back to the automatic size.
 - **Preview arrows**: while nothing in the folder is marked, the arrows in the preview's header go to the previous or next file, also in the floating window. With marked images they step through those, as before.

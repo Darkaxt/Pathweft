@@ -22,6 +22,7 @@ internal sealed class BinaryViewer(MainWindow owner):IViewer
         previous=PreviewControls.Icon(owner,"Previous bytes","\uE76B");next=PreviewControls.Icon(owner,"Next bytes","\uE76C");
         var go=PreviewControls.Icon(owner,"Go to hexadecimal byte offset","\uE72A");actions.Children.Add(previous);actions.Children.Add(next);actions.Children.Add(go);
         input=new TextBox{Text="0",MinWidth=70,ToolTip="Hexadecimal byte offset",VerticalContentAlignment=VerticalAlignment.Center};
+        input.SetResourceReference(Control.BackgroundProperty,"Palette.08FFFFFF");input.SetResourceReference(Control.ForegroundProperty,"Palette.E8EEF6");input.SetResourceReference(TextBox.CaretBrushProperty,"Palette.E8EEF6");
         System.Windows.Automation.AutomationProperties.SetName(input,"Hexadecimal byte offset");controls.Children.Add(input);
         position=new TextBlock{TextWrapping=TextWrapping.Wrap,Margin=new Thickness(0,6,0,0)};DockPanel.SetDock(position,Dock.Bottom);panel.Children.Add(position);
         content=BuiltinViewer.Text("");System.Windows.Automation.AutomationProperties.SetName(content,"Read-only hexadecimal and ASCII bytes");panel.Children.Add(content);

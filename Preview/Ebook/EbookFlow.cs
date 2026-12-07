@@ -121,7 +121,7 @@ internal sealed class EbookFlow
             case "blockquote":
                 block.Margin = new(18, 6, 12, 10); block.Padding = new(12, 0, 0, 0); block.BorderThickness = new(3, 0, 0, 0);
                 block.SetResourceReference(TextElement.ForegroundProperty, "Palette.C9D3E0");
-                block.BorderBrush = MainWindow.Hex("#4C8DFF");
+                block.SetResourceReference(System.Windows.Documents.Block.BorderBrushProperty, "Accent");
                 break;
             case "center": case "figcaption": block.TextAlignment = TextAlignment.Center; break;
             case "dt": block.FontWeight = FontWeights.SemiBold; break;

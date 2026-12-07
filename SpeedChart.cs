@@ -21,8 +21,9 @@ public class SpeedChart : FrameworkElement
     public double Ceiling { get => (double)GetValue(CeilingProperty); set => SetValue(CeilingProperty, value); }
 
     const double PadL = 58, PadR = 6, PadT = 6, PadB = 16;
-    static readonly Brush Axis = Frozen(new SolidColorBrush(Color.FromRgb(0x8A, 0x97, 0xAA)));
-    internal static readonly Pen Grid = FrozenPen(new SolidColorBrush(Color.FromArgb(0x1C, 0xFF, 0xFF, 0xFF)), 1);
+    // Resolved on each render so the axis text and grid follow the current theme.
+    static Brush Axis => Frozen(new SolidColorBrush(Appearance.Resolve("#8A97AA")));
+    internal static Pen Grid => FrozenPen(new SolidColorBrush(Appearance.Resolve("#1CFFFFFF")), 1);
     static readonly Typeface Face = new("Segoe UI");
 
     protected override void OnRender(DrawingContext dc)
@@ -32,11 +33,12 @@ public class SpeedChart : FrameworkElement
         if (s == null || s.Length < 2 || w < PadL + 20 || Ceiling <= 0) return;
         var accent = (Color)((SolidColorBrush)FindResource("Accent")).Color;
         double dpi = VisualTreeHelper.GetDpi(this).PixelsPerDip;
+        var grid = Grid;
 
         foreach (var frac in new[] { 0.0, 0.5, 1.0 })
         {
             double y = Math.Round(PadT + (floor - PadT) * frac) + 0.5;
-            dc.DrawLine(Grid, new Point(PadL, y), new Point(w, y));
+            dc.DrawLine(grid, new Point(PadL, y), new Point(w, y));
             Label(dc, frac == 1 ? "0" : AxisSpeed(Ceiling * (1 - frac)), PadL - 8, y - 7, dpi, alignRight: true);
         }
 

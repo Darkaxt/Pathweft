@@ -27,6 +27,7 @@ internal sealed class CertificateViewer(MainWindow owner):IViewer
         unlock.Visibility=store?Visibility.Visible:Visibility.Collapsed;
         var button=PreviewControls.Icon(owner,"Unlock certificate details","\uE72E");DockPanel.SetDock(button,Dock.Right);unlock.Children.Add(button);
         password=new PasswordBox{MinWidth=100,ToolTip="Certificate password; not saved"};
+        password.SetResourceReference(Control.BackgroundProperty,"Palette.08FFFFFF");password.SetResourceReference(Control.ForegroundProperty,"Palette.E8EEF6");password.SetResourceReference(PasswordBox.CaretBrushProperty,"Palette.E8EEF6");
         System.Windows.Automation.AutomationProperties.SetName(password,"Certificate password; not saved");unlock.Children.Add(password);
         content=new ContentControl();panel.Children.Add(content);current.ViewerContent=panel;
         button.Click+=async(_,_)=>{loading=Load(password.Password,true);password.Clear();current.Track(loading);await loading;};

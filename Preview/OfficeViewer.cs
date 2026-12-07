@@ -86,9 +86,13 @@ internal sealed class OfficeViewer(MainWindow owner,Entry entry,string nativeCor
             var result=await document.RenderPage(part,page,token);
             if(disposed||current!=revision||!context.IsCurrent)return;
             var raster=result.Raster;
-            // WPF Pbgra32 and the cores' premultiplied RGBA differ only in R/B.
-            for(int i=0;i<raster.Pixels.Length;i+=4)(raster.Pixels[i],raster.Pixels[i+2])=(raster.Pixels[i+2],raster.Pixels[i]);
-            var bitmap=BitmapSource.Create(raster.Width,raster.Height,96,96,PixelFormats.Pbgra32,null,raster.Pixels,raster.Width*4);bitmap.Freeze();
+            var bitmap=await Task.Run(()=>
+            {
+                // WPF Pbgra32 and the cores' premultiplied RGBA differ only in R/B.
+                for(int i=0;i<raster.Pixels.Length;i+=4)(raster.Pixels[i],raster.Pixels[i+2])=(raster.Pixels[i+2],raster.Pixels[i]);
+                var created=BitmapSource.Create(raster.Width,raster.Height,96,96,PixelFormats.Pbgra32,null,raster.Pixels,raster.Width*4);created.Freeze();return created;
+            },token);
+            if(disposed||current!=revision||!context.IsCurrent)return;
             image.Source=bitmap;currentPart=result.Part;currentPage=result.Page;
             int count=document.Info.Parts[currentPart].Pages;
             label.Text=$"Page {currentPage+1} of {count}";number.Text=(currentPage+1).ToString(System.Globalization.CultureInfo.InvariantCulture);

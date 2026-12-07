@@ -16,9 +16,10 @@ namespace FileExplorer.Preview;
 
 internal static class MarkdownContent
 {
+    static readonly MarkdownPipeline pipeline = new MarkdownPipelineBuilder().DisableHtml().Build();
     internal static FlowDocumentScrollViewer Render(string text)
     {
-        var parsed = Markdown.Parse(text, new MarkdownPipelineBuilder().DisableHtml().Build());
+        var parsed = Markdown.Parse(text, pipeline);
         var document = new FlowDocument { PagePadding = new(18), FontFamily = new("Segoe UI"), FontSize = 14,
             Background = Brushes.Transparent, Foreground = MainWindow.Hex("#E8EEF6") };
         foreach (var block in parsed) document.Blocks.Add(Block(block));
@@ -40,7 +41,8 @@ internal static class MarkdownContent
         }
         if (block is QuoteBlock quote)
         {
-            var section = new Section { BorderBrush = MainWindow.Hex("#4C8DFF"), BorderThickness = new(3, 0, 0, 0), Padding = new(12, 2, 0, 2), Margin = new(0, 8, 0, 8) };
+            var section = new Section { BorderThickness = new(3, 0, 0, 0), Padding = new(12, 2, 0, 2), Margin = new(0, 8, 0, 8) };
+            section.SetResourceReference(WpfBlock.BorderBrushProperty, "Accent");
             foreach (var child in quote) section.Blocks.Add(Block(child)); return section;
         }
         if (block is ThematicBreakBlock) return new Paragraph(new Run("────────")) { Foreground = MainWindow.Hex("#8A97AA") };
@@ -62,7 +64,7 @@ internal static class MarkdownContent
                 foreach (var child in emphasis) Add(span.Inlines, child); target.Add(span); break;
             case LinkInline link:
                 // Text only: no URI navigation, script execution or image/network fetch.
-                var label = new Span { Foreground = MainWindow.Hex("#8DB6FF") };
+                var label = new Span(); label.SetResourceReference(TextElement.ForegroundProperty, "Accent");
                 foreach (var child in link) Add(label.Inlines, child);
                 if (link.IsImage) label.Inlines.Add(new Run(" [image]"));
                 label.ToolTip = link.Url; target.Add(label); break;

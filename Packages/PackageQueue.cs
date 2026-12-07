@@ -57,13 +57,71 @@ internal sealed class PackageQueueItem : INotifyPropertyChanged
 
     readonly StringBuilder outputLog = new();
     public string Output { get { lock (outputLog) return outputLog.ToString(); } }
-    internal void AppendOutput(string line) { lock (outputLog) outputLog.AppendLine(line); Notify(nameof(Output)); }
+    const int OutputLimit = 64 * 1024;
+
+    // MAINT-69: progress read from the manager's output (percentages or "x MB / y MB"); null while unknown.
+    double? progress;
+    public double? Progress { get => progress; internal set { if (progress != value) { progress = value; Notify(nameof(Progress)); } } }
+    internal int OutputVersion { get; private set; }
+
+    internal void AppendOutput(string line)
+    {
+        string text = (line ?? "").Trim();
+        if (ParseProgress(text) is { } value)
+        {
+            Progress = value;
+            if (ProgressOnly(text)) return;
+        }
+        if (text is "-" or "\\" or "|" or "/") return;
+        lock (outputLog)
+        {
+            outputLog.AppendLine(line);
+            if (outputLog.Length > OutputLimit) outputLog.Remove(0, outputLog.Length - OutputLimit * 3 / 4);
+            OutputVersion++;
+        }
+        Notify(nameof(Output));
+    }
+
+    static readonly System.Text.RegularExpressions.Regex PercentPattern = new(@"(\d{1,3}(?:[.,]\d+)?)\s*%");
+    static readonly System.Text.RegularExpressions.Regex SizePattern = new(@"([\d.,]+)\s*(B|KB|MB|GB|KiB|MiB|GiB)\s*/\s*([\d.,]+)\s*(B|KB|MB|GB|KiB|MiB|GiB)", System.Text.RegularExpressions.RegexOptions.IgnoreCase);
+
+    internal static double? ParseProgress(string text)
+    {
+        if (text.Length == 0 || text.Length > 200) return null;
+        var size = SizePattern.Match(text);
+        if (size.Success && Number(size.Groups[1].Value) is { } done && Number(size.Groups[3].Value) is { } total && total > 0)
+        {
+            double a = done * Unit(size.Groups[2].Value), b = total * Unit(size.Groups[4].Value);
+            if (b > 0 && a <= b) return a / b;
+        }
+        var matches = PercentPattern.Matches(text);
+        if (matches.Count > 0 && Number(matches[^1].Groups[1].Value) is { } percent && percent <= 100) return percent / 100;
+        return null;
+    }
+
+    static bool ProgressOnly(string text)
+    {
+        string rest = SizePattern.Replace(PercentPattern.Replace(text, ""), "");
+        return rest.All(c => char.IsWhiteSpace(c) || c is '█' or '▒' or '▓' or '░' or '#' or '=' or '-' or '>' or '[' or ']' or '|' or '\\' or '/' or '.');
+    }
+
+    static double? Number(string text) =>
+        double.TryParse(text.Replace(',', '.'), System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out double v) ? v : null;
+
+    static double Unit(string unit) => unit.ToUpperInvariant() switch
+    {
+        "KB" or "KIB" => 1024d,
+        "MB" or "MIB" => 1024d * 1024,
+        "GB" or "GIB" => 1024d * 1024 * 1024,
+        _ => 1d,
+    };
 
     public bool CanCancel => State is PackageQueueState.Queued or PackageQueueState.WaitingForInstaller or PackageQueueState.Running;
     public bool CanRetry => State is PackageQueueState.Failed or PackageQueueState.Cancelled;
     public bool RetryAsAdmin { get; internal set; }
     public bool RetryInteractive { get; internal set; }
     public bool RetrySkipHash { get; internal set; }
+    public PackageResolution Resolution { get; internal set; }
 
     internal CancellationTokenSource CancelSource { get; } = new();
     internal TaskCompletionSource<PackageOperationResult> Completion { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -94,6 +152,9 @@ internal sealed class PackageQueue
     readonly TimeSpan installerPollInterval;
 
     internal ObservableCollection<PackageQueueItem> Items { get; } = [];
+#if DEBUG
+    internal static int ElevatedRunsForVerification;
+#endif
     internal event Action Changed;
 
     internal PackageQueue(
@@ -153,10 +214,36 @@ internal sealed class PackageQueue
         }
     }
 
-    internal PackageQueueItem Retry(PackageQueueItem item, bool? asAdmin = null, bool? interactive = null, bool? skipHash = null, string profileDir = null)
+    // MAINT-69: queue header actions.
+    internal void CancelAll()
     {
+        foreach (var item in Items.Where(i => i.CanCancel).ToArray()) Cancel(item);
+    }
+
+    internal void ClearFinished()
+    {
+        foreach (var item in Items.Where(i => !i.CanCancel).ToArray()) Items.Remove(item);
+        Changed?.Invoke();
+    }
+
+    // MAINT-71: uninstall, and only when that succeeded install the new version (same options, source and scope).
+    internal async Task Reinstall(PackageQueueItem item, string profileDir = null)
+    {
+        if (item == null || item.Resolution != PackageResolution.Reinstall) return;
+        item.Resolution = PackageResolution.None;
+        Changed?.Invoke();
+        var removal = Enqueue(item.Entry, PackageOperationKind.Uninstall, item.Options with { Version = "" }, profileDir);
+        var removed = await removal.Completion.Task; // stays on the caller's (UI) thread: Items is changed there
+        if (removed.Outcome is PackageOperationOutcome.Succeeded or PackageOperationOutcome.RestartRequired)
+            await Enqueue(item.Entry, PackageOperationKind.Install, item.Options, profileDir).Completion.Task;
+    }
+
+    internal PackageQueueItem Retry(PackageQueueItem item, bool? asAdmin = null, bool? interactive = null, bool? skipHash = null, string profileDir = null, string location = null)
+    {
+        if (location != null) item.Resolution = PackageResolution.None;
         var opts = item.Options with
         {
+            Location = location ?? item.Options.Location,
             RunAsAdministrator = asAdmin ?? item.Options.RunAsAdministrator,
             Interactive = interactive ?? item.Options.Interactive,
             SkipHashCheck = skipHash ?? item.Options.SkipHashCheck,
@@ -221,19 +308,17 @@ internal sealed class PackageQueue
             if (elevated)
             {
                 string payload = PackageOperationWorker.SerializeRequest(item.Manager, item.PackageId, item.Operation, item.Options, item.InstalledVersion, item.InstallLocation, targetVer);
-                await using var client = new MaintenanceClient();
-                var reply = await client.Start(new("package-operation", payload, profileDir ?? Settings.Dir, null), elevated: true, cancel).ConfigureAwait(false);
-                if (!reply.Ok)
+#if DEBUG
+                // Under the package fixture the administrator session is simulated in-process with the elevated worker's own code.
+                if (!string.IsNullOrWhiteSpace(PackageRunner.ActiveFixtureDirectory))
                 {
-                    bool adminCancelled = reply.Message.Contains("Administrator permission cancelled", StringComparison.OrdinalIgnoreCase);
-                    result = new(adminCancelled ? PackageOperationOutcome.AdminCancelled : PackageOperationOutcome.Failed, -1, reply.Message);
+                    Interlocked.Increment(ref ElevatedRunsForVerification);
+                    result = await PackageOperationWorker.ExecuteAsync(payload, profileDir ?? Settings.Dir, cancel).ConfigureAwait(false);
                 }
                 else
-                {
-                    result = JsonSerializer.Deserialize<PackageOperationResult>(reply.Message)
-                        ?? new(PackageOperationOutcome.Failed, -1, "Invalid package operation response.");
-                }
-                if (!string.IsNullOrEmpty(result.Output)) item.AppendOutput(result.Output);
+#endif
+                result = await RunElevated(payload, profileDir, cancel).ConfigureAwait(false);
+                foreach (string line in (result.Output ?? "").Split('\n')) item.AppendOutput(line.TrimEnd('\r'));
             }
             else
             {
@@ -264,11 +349,26 @@ internal sealed class PackageQueue
         }
     }
 
+    // MAINT-57/70: the typed request runs in Pathweft's approved administrator session.
+    static async Task<PackageOperationResult> RunElevated(string payload, string profileDir, CancellationToken cancel)
+    {
+        await using var client = new MaintenanceClient();
+        var reply = await client.Start(new("package-operation", payload, profileDir ?? Settings.Dir, null), elevated: true, cancel).ConfigureAwait(false);
+        if (!reply.Ok)
+        {
+            bool adminCancelled = reply.Message.Contains("Administrator permission cancelled", StringComparison.OrdinalIgnoreCase);
+            return new(adminCancelled ? PackageOperationOutcome.AdminCancelled : PackageOperationOutcome.Failed, -1, reply.Message);
+        }
+        return JsonSerializer.Deserialize<PackageOperationResult>(reply.Message)
+            ?? new(PackageOperationOutcome.Failed, -1, "Invalid package operation response.");
+    }
+
     void Finish(PackageQueueItem item, PackageOperationResult result)
     {
         item.RetryAsAdmin = result.RetryAsAdmin;
         item.RetryInteractive = result.RetryInteractive;
         item.RetrySkipHash = result.RetrySkipHash;
+        item.Resolution = result.Resolution;
         item.Message = result.Message;
         item.State = result.Outcome switch
         {

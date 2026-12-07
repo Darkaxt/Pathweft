@@ -21,6 +21,8 @@ internal sealed partial class PackageOperationWorker
         public bool SkipHashCheck { get; set; }
         public bool IncludePrerelease { get; set; }
         public string Source { get; set; } = "";
+        // MAINT-71: the folder WinGet installs into (--location), chosen by the owner.
+        public string Location { get; set; } = "";
         public string InstalledVersion { get; set; } = "";
         public string InstallLocation { get; set; } = "";
         // The version the update resolves to when Version is blank (the offered new version), so the
@@ -83,7 +85,11 @@ internal sealed partial class PackageOperationWorker
                 throw new ArgumentException($"Unknown source '{source}' for {adapter.DisplayName}.");
         }
 
-        options = new(scope, version, arch, RunAsAdministrator: true, req.Interactive, req.SkipHashCheck, req.IncludePrerelease, source);
+        string location = (req.Location ?? "").Trim();
+        if (location.Length > 0 && (location.Length > 248 || !Path.IsPathFullyQualified(location) || location.IndexOfAny(['"', '\r', '\n', '\0']) >= 0))
+            throw new ArgumentException("Invalid install folder: " + location);
+
+        options = new(scope, version, arch, RunAsAdministrator: true, req.Interactive, req.SkipHashCheck, req.IncludePrerelease, source, location);
         return req;
     }
 
@@ -122,6 +128,7 @@ internal sealed partial class PackageOperationWorker
             SkipHashCheck = options.SkipHashCheck,
             IncludePrerelease = options.IncludePrerelease,
             Source = options.Source ?? "",
+            Location = options.Location ?? "",
             InstalledVersion = installedVersion ?? "",
             InstallLocation = installLocation ?? "",
             TargetVersion = targetVersion ?? "",

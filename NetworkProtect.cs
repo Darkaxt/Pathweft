@@ -231,12 +231,12 @@ internal sealed partial class PerformancePanel
     // NET-37: the Firewall switch, a sliding track with ON or OFF beside it.
     void ShowProtectSwitch()
     {
-        // NET-50: GlassWire's switch: ON or OFF inside the track, the knob at the other end.
+        // NET-50: GlassWire's switch: ON or OFF inside the track, the knob at the other end (right when on, like the other switches).
         var track=new Border{Width=64,Height=26,CornerRadius=new CornerRadius(13),BorderThickness=new Thickness(1),VerticalAlignment=VerticalAlignment.Center,UseLayoutRounding=true};
         var inside=new Grid();
-        var knob=new System.Windows.Shapes.Ellipse{Width=18,Height=18,Margin=new Thickness(3,0,3,0),VerticalAlignment=VerticalAlignment.Center,HorizontalAlignment=protectOn?HorizontalAlignment.Left:HorizontalAlignment.Right};
-        var label=new TextBlock{Text=protectOn?"ON":"OFF",FontSize=11,FontWeight=FontWeights.SemiBold,Margin=protectOn?new Thickness(0,0,11,0):new Thickness(9,0,0,0),VerticalAlignment=VerticalAlignment.Center,HorizontalAlignment=protectOn?HorizontalAlignment.Right:HorizontalAlignment.Left};
-        if(protectOn){track.SetResourceReference(Border.BackgroundProperty,"NetworkAllowed");track.SetResourceReference(Border.BorderBrushProperty,"NetworkAllowed");knob.Fill=Brushes.White;label.Foreground=Brushes.White;}
+        var knob=new System.Windows.Shapes.Ellipse{Width=18,Height=18,Margin=new Thickness(3,0,3,0),VerticalAlignment=VerticalAlignment.Center,HorizontalAlignment=protectOn?HorizontalAlignment.Right:HorizontalAlignment.Left};
+        var label=new TextBlock{Text=protectOn?"ON":"OFF",FontSize=11,FontWeight=FontWeights.SemiBold,Margin=protectOn?new Thickness(11,0,0,0):new Thickness(0,0,9,0),VerticalAlignment=VerticalAlignment.Center,HorizontalAlignment=protectOn?HorizontalAlignment.Left:HorizontalAlignment.Right};
+        if(protectOn){track.SetResourceReference(Border.BackgroundProperty,"NetworkAllowed");track.SetResourceReference(Border.BorderBrushProperty,"NetworkAllowed");var ink=SystemParameters.HighContrast?SystemColors.WindowBrush:Brushes.White;knob.Fill=ink;label.Foreground=ink;}
         else{track.Background=Brushes.Transparent;track.SetResourceReference(Border.BorderBrushProperty,"Muted");knob.SetResourceReference(System.Windows.Shapes.Shape.FillProperty,"Muted");label.SetResourceReference(TextBlock.ForegroundProperty,"Muted");}
         inside.Children.Add(label);inside.Children.Add(knob);track.Child=inside;
         protectSwitch.Content=track;protectSwitch.Tag=protectOn?"on":null;

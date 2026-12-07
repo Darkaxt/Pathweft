@@ -259,7 +259,7 @@
         <UniformGrid x:Name="TabStrip" DockPanel.Dock="Left" Rows="1"/>
         <Border x:Name="NewTabBox" DockPanel.Dock="Left" Padding="4,4,4,2" VerticalAlignment="Top">
           <Button x:Name="NewTabButton" Style="{StaticResource Ghost}" Content="&#xE710;" FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets" FontSize="11"
-                  ToolTip="New tab at This PC (Ctrl+T)" Click="NewTab_Click" VerticalAlignment="Center"/>
+                  ToolTip="New tab at This PC (Ctrl+T)" AutomationProperties.Name="New tab" Click="NewTab_Click" VerticalAlignment="Center"/>
         </Border>
         <!-- under the window's buttons, when this pane is the one at the top right (MainWindow.PlaceCaption) -->
         <Border x:Name="CaptionSpace" DockPanel.Dock="Right" Width="0" Background="Transparent"/>
@@ -286,9 +286,9 @@
 
       <!-- Path: breadcrumbs, editable on click in empty area / Ctrl+L -->
       <DockPanel x:Name="PathBar" DockPanel.Dock="Top" Margin="8,4,8,0">
-        <Button x:Name="BackButton" IsEnabled="False" DockPanel.Dock="Left" Style="{StaticResource Ghost}" Content="&#xE72B;" FontFamily="Segoe Fluent Icons" FontSize="10" ToolTip="Back (Alt+Left) · right-click: earlier folders · middle-click: in a new tab" Click="Back_Click" Tag="back" PreviewMouseDown="Nav_MiddleClick" MouseRightButtonUp="Nav_History"/>
-        <Button x:Name="ForwardButton" IsEnabled="False" DockPanel.Dock="Left" Style="{StaticResource Ghost}" Content="&#xE72A;" FontFamily="Segoe Fluent Icons" FontSize="10" ToolTip="Forward (Alt+Right) · right-click: later folders · middle-click: in a new tab" Click="Fwd_Click" Tag="fwd" PreviewMouseDown="Nav_MiddleClick" MouseRightButtonUp="Nav_History"/>
-        <Button DockPanel.Dock="Left" Style="{StaticResource Ghost}" Content="&#xE74A;" FontFamily="Segoe Fluent Icons" FontSize="10" ToolTip="Up (Backspace) · middle-click: in a new tab" Click="Up_Click" Tag="up" PreviewMouseDown="Nav_MiddleClick"/>
+        <Button x:Name="BackButton" IsEnabled="False" DockPanel.Dock="Left" Style="{StaticResource Ghost}" Content="&#xE72B;" FontFamily="Segoe Fluent Icons" FontSize="10" AutomationProperties.Name="Back" ToolTip="Back (Alt+Left) · right-click: earlier folders · middle-click: in a new tab" Click="Back_Click" Tag="back" PreviewMouseDown="Nav_MiddleClick" MouseRightButtonUp="Nav_History"/>
+        <Button x:Name="ForwardButton" IsEnabled="False" DockPanel.Dock="Left" Style="{StaticResource Ghost}" Content="&#xE72A;" FontFamily="Segoe Fluent Icons" FontSize="10" AutomationProperties.Name="Forward" ToolTip="Forward (Alt+Right) · right-click: later folders · middle-click: in a new tab" Click="Fwd_Click" Tag="fwd" PreviewMouseDown="Nav_MiddleClick" MouseRightButtonUp="Nav_History"/>
+        <Button DockPanel.Dock="Left" Style="{StaticResource Ghost}" Content="&#xE74A;" FontFamily="Segoe Fluent Icons" FontSize="10" AutomationProperties.Name="Up" ToolTip="Up (Backspace) · middle-click: in a new tab" Click="Up_Click" Tag="up" PreviewMouseDown="Nav_MiddleClick"/>
         <Border x:Name="AddressField" Background="{DynamicResource Palette.12FFFFFF}" CornerRadius="5" Padding="6,2" MinHeight="30"
                 ToolTip="Enter a path or search the Pathweft index. This PC searches all indexed files." MouseLeftButtonDown="Crumbs_Click">
         <Grid>

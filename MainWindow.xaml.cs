@@ -244,8 +244,10 @@ public partial class MainWindow : Window
         HwndSource.FromHwnd(hwnd).AddHook(ClipboardRender);
         SHGetSpecialFolderLocation(IntPtr.Zero, 0 /* CSIDL_DESKTOP: everything below it */, out var desktop);
         var entry = new SHChangeNotifyEntry { pidl = desktop, fRecursive = true };
-        SHChangeNotifyRegister(hwnd, 0x1000 | 0x8000 /* SHCNRF_ShellLevel | SHCNRF_NewDelivery */,
+        uint shellNotifyId = SHChangeNotifyRegister(hwnd, 0x1000 | 0x8000 /* SHCNRF_ShellLevel | SHCNRF_NewDelivery */,
             SHCNE_ATTRIBUTES | SHCNE_UPDATEDIR | SHCNE_UPDATEITEM, WM_SHELLNOTIFY, 1, ref entry);
+        Marshal.FreeCoTaskMem(desktop); // the registration keeps its own copy of the PIDL
+        if (shellNotifyId != 0) Closed += (_, _) => SHChangeNotifyDeregister(shellNotifyId);
     }
 
     IntPtr ShellNotify(IntPtr hwnd, int msg, IntPtr wParam, IntPtr lParam, ref bool handled)
@@ -265,6 +267,7 @@ public partial class MainWindow : Window
 
     [StructLayout(LayoutKind.Sequential)] struct SHChangeNotifyEntry { public IntPtr pidl; [MarshalAs(UnmanagedType.Bool)] public bool fRecursive; }
     [DllImport("shell32.dll")] static extern uint SHChangeNotifyRegister(IntPtr hwnd, int sources, int events, int msg, int count, ref SHChangeNotifyEntry entry);
+    [DllImport("shell32.dll")] static extern bool SHChangeNotifyDeregister(uint id);
     [DllImport("shell32.dll")] static extern IntPtr SHChangeNotification_Lock(IntPtr change, int processId, out IntPtr pidls, out int eventId);
     [DllImport("shell32.dll")] static extern bool SHChangeNotification_Unlock(IntPtr lk);
     [DllImport("shell32.dll", CharSet = CharSet.Unicode)] static extern bool SHGetPathFromIDListEx(IntPtr pidl, System.Text.StringBuilder path, int cch, int flags);
@@ -1037,8 +1040,8 @@ public partial class MainWindow : Window
             key.SetValue("CurrentFolder", dir);
         }
         bool content=active.InSearch||dir!=PaneView.ThisPC&&!(dir.StartsWith(@"\\")&&!dir.Trim('\\').Contains('\\'));
-        ShowFolderStats(content);
-        ShowSelectionStats(content);
+        // Hidden cards need no folder or selection figures; ApplyStats runs this again when they return.
+        if (Settings.Stats != 0) { ShowFolderStats(content); ShowSelectionStats(content); }
         if (bin.Count > 0) ShowBinTarget();
 
         // The figures come from the drive rows, read off the UI thread every 10 s and after every copy or

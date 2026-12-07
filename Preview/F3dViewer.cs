@@ -35,7 +35,7 @@ internal sealed class F3dViewer(MainWindow owner) : IViewer
     MouseButton? dragging;
     Action<string, double, double> queue;
     EventHandler animationTick;
-    EventHandler resizeHandler;
+    SizeChangedEventHandler resizeHandler;
     bool playing;
     double animationTime;
     readonly System.Diagnostics.Stopwatch animationClock = new();
@@ -210,7 +210,7 @@ internal sealed class F3dViewer(MainWindow owner) : IViewer
             if(width==renderWidth&&height==renderHeight)return;
             renderWidth=width;renderHeight=height;queue("resize",width,height);
         }
-        resizeHandler=(_,_)=>Resize();viewport.LayoutUpdated+=resizeHandler;
+        resizeHandler=(_,_)=>Resize();viewport.SizeChanged+=resizeHandler;image.DpiChanged+=(_,_)=>Resize();
         RenderCompletion = Update("load", failLoad: true);
         await RenderCompletion;
     }
@@ -402,7 +402,7 @@ internal sealed class F3dViewer(MainWindow owner) : IViewer
         if (stopped) return;
         stopped = true;
         playing=false;animationClock.Stop();if(animationTick!=null)CompositionTarget.Rendering-=animationTick;
-        if(viewport!=null&&resizeHandler!=null)viewport.LayoutUpdated-=resizeHandler;
+        if(viewport!=null&&resizeHandler!=null)viewport.SizeChanged-=resizeHandler;
         if (viewport?.IsMouseCaptured == true) viewport.ReleaseMouseCapture();
         requests?.CompleteAdding();
         if (worker != null) context?.Track(Task.Run(() => { worker.Join(); requests.Dispose(); }));

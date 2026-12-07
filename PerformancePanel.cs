@@ -189,10 +189,12 @@ internal sealed partial class PerformancePanel : StackPanel,IAsyncDisposable
         buttons[Gpu].ToolTip=(adapter?.Name??"GPU unavailable")+" · "+subtitles[Gpu].Text;
         buttons[Drive].ToolTip=(disk is {Read:{} rd,Write:{} wr}?Rate(rd+wr)+" · ":"")+"Physical device I/O; other partitions on this unit may contribute. File details show logical requests. "+subtitles[Drive].Text;
         buttons[Folder].ToolTip=folder+" · "+(report is {Running:true}?Rate(report.Rows.Sum(x=>x.Total))+" · ":"")+subtitles[Folder].Text+(report is {Lost:>0}?" · Displayed throughput is a lower bound: some Windows file events could not be attributed. Open analysis for details.":"");
-        graphs[0].Set(history.Select(x=>(x.Time,x.Cpu)).ToArray(),100);
-        graphs[Ram].Set(history.Select(x=>(x.Time,x.Ram?.Usage)).ToArray(),100);
-        graphs[Gpu].Set(history.Select(x=>(x.Time,x.Gpus.FirstOrDefault(g=>g.Id==gpu)?.Usage)).ToArray(),100);
-        graphs[Drive].Set(history.Select(x=>{var d=WindowsPerformanceCounters.ForDisk(x,diskNumber);return(x.Time,d?.Read+d?.Write);}).ToArray());
+        // The cards draw only their last minute, so only that part of the history is turned into points.
+        var recent=history.Length==0?history:Array.FindAll(history,x=>x.Time>=history[^1].Time-PerformanceGraph.CardWindow);
+        graphs[0].Set(recent.Select(x=>(x.Time,x.Cpu)).ToArray(),100);
+        graphs[Ram].Set(recent.Select(x=>(x.Time,x.Ram?.Usage)).ToArray(),100);
+        graphs[Gpu].Set(recent.Select(x=>(x.Time,x.Gpus.FirstOrDefault(g=>g.Id==gpu)?.Usage)).ToArray(),100);
+        graphs[Drive].Set(recent.Select(x=>{var d=WindowsPerformanceCounters.ForDisk(x,diskNumber);return(x.Time,d?.Read+d?.Write);}).ToArray());
         graphs[Folder].Set(folderHistory.ToArray());
         RefreshNetworkCard();
         if(selected<0||selected==Network)return;
@@ -290,6 +292,7 @@ internal sealed partial class PerformancePanel : StackPanel,IAsyncDisposable
         // These query failures already have a visible unavailable state. They
         // must not prevent retirement of an independent native I/O worker.
         catch(Exception error)when(error is OperationCanceledException or ArgumentException or IOException or UnauthorizedAccessException or Microsoft.Data.Sqlite.SqliteException or System.Runtime.InteropServices.COMException or System.ComponentModel.Win32Exception or TypeLoadException){}
+        protectCancel?.Cancel();protectReader?.Dispose();columnsReader?.Dispose();
         monitor.Changed-=Updated;monitor.DetailKind=0;appChartCancel?.Dispose();
         await ReleaseIo().ConfigureAwait(false);await mapping.ConfigureAwait(false);historyCancel?.Dispose();hoverCancel?.Dispose();metadataStopped.Dispose();
     }

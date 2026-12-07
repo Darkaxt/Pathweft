@@ -170,12 +170,12 @@ public partial class MultiRenameDialog : Window
                 : ExistsElsewhere(Path.Combine(Path.GetDirectoryName(e.Path), name), ours) ? $"“{name}” already exists"
                 : null;
             problem ??= bad;
-            rows.Add(new Row(e.Name, name, MainWindow.Hex(bad != null ? "#F87171" : name == e.Name ? "#8A97AA" : "#E8EEF6"), bad != null));
+            rows.Add(new Row(e.Name, name, bad != null ? (Brush)FindResource("TransferError") : MainWindow.Hex(name == e.Name ? "#8A97AA" : "#E8EEF6"), bad != null));
             if (name != e.Name) plan.Add((e.Path, name));
         }
         Preview.ItemsSource = rows;
         Problem.Text = problem ?? (plan.Count == 0 ? "Nothing changes yet" : $"{plan.Count} of {items.Count} will be renamed");
-        Problem.Foreground = MainWindow.Hex(problem != null ? "#F87171" : "#8A97AA");
+        Problem.Foreground = problem != null ? (Brush)FindResource("TransferError") : MainWindow.Hex("#8A97AA");
         OkButton.IsEnabled = problem == null && plan.Count > 0;
     }
 

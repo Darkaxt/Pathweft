@@ -195,8 +195,8 @@ public class Entry : INotifyPropertyChanged
     public Brush ContentBrush => content?.State switch
     {
         Search.ContentState.Current => Application.Current?.TryFindResource("Accent") as Brush ?? MainWindow.Hex("#4CA6FF"),
-        Search.ContentState.Pending or Search.ContentState.Stale => MainWindow.Hex("#E6BE2A"),
-        Search.ContentState.Failed => MainWindow.Hex("#EF7777"),
+        Search.ContentState.Pending or Search.ContentState.Stale => Application.Current?.TryFindResource("TransferWarn") as Brush ?? MainWindow.Hex("#E6BE2A"),
+        Search.ContentState.Failed => Application.Current?.TryFindResource("TransferError") as Brush ?? MainWindow.Hex("#EF7777"),
         _ => MainWindow.Hex("#9CA3AF"),
     };
 
@@ -622,7 +622,7 @@ public partial class PaneView : UserControl
         if (Card.Background != cardFill) { Card.Background = cardFill; Card.BorderBrush = cardEdge; Glow.BorderBrush = glowColor; }
         var accent = ((SolidColorBrush)Application.Current.Resources["AccentEdge"]).Color;
         Animate(cardFill, Appearance.Native ? Appearance.Light ? Color.FromRgb(249,249,249) : Color.FromRgb(32,32,32) : ((SolidColorBrush)MainWindow.Hex(on ? "#12FFFFFF" : "#0A000000")).Color);
-        Animate(cardEdge, on ? accent : Color.FromArgb(0x0F, 255, 255, 255));
+        Animate(cardEdge, on ? accent : Appearance.Resolve("#0FFFFFFF"));
         glowColor.Color = Color.FromRgb(accent.R, accent.G, accent.B); // a discreet glow around the active pane only
         var glowTo = on && !Appearance.Native ? 0.7 : 0;
         if (Motion.On) Glow.BeginAnimation(OpacityProperty, new DoubleAnimation(glowTo, Quick) { EasingFunction = Ease });
@@ -855,7 +855,7 @@ public partial class PaneView : UserControl
             {
                 if (!FileVisibility.Visible(fsi.Name, fsi.Attributes, hidden)) { concealed++; continue; }
                 bool isDir = fsi is DirectoryInfo;
-                var e = new Entry { Name = fsi.Name, Path = fsi.FullName, IsDir = isDir, Modified = fsi.LastWriteTime, Created = fsi.CreationTime, Accessed = fsi.LastAccessTime, IsCut = CutPaths.Contains(fsi.FullName), Attributes = fsi.Attributes, ReadOnlyReason = ReadOnlyIcons.AttributeReason(isDir, fsi.Attributes) };
+                var e = new Entry { Name = fsi.Name, Path = fsi.FullName, IsDir = isDir, Modified = fsi.LastWriteTime, Created = fsi.CreationTime, Accessed = fsi.LastAccessTime, IsCut = CutPaths.Contains(fsi.FullName), Attributes = fsi.Attributes, ReadOnlyReason = ReadOnlyIcons.AttributeReason(isDir, fsi.Attributes), RestrictionChecked = isDir || !Archive.IsArchiveName(fsi.FullName) }; // archives still need the icon thread's archive check
                 e.Size = isDir ? SizeCache.Peek(fsi.FullName, fsi.LastWriteTimeUtc) : ((FileInfo)fsi).Length; // never waits for the cache
                 list.Add(e);
             }
@@ -989,10 +989,14 @@ public partial class PaneView : UserControl
         items = list;
         itemsFolder=Dir;
         TrackColumns();
-        view = new ListCollectionView((IList)items) { CustomSort = indexedSearch ? null : SortFor(sortKey, sortDesc) };
+        view = new ListCollectionView((IList)items);
         if (!list.Any(e => e.NestDepth > 0)) RestoreNesting();
-        ApplyGrouping();
-        ApplyFilter();
+        using (view.DeferRefresh()) // sort, groups and filter cost one refresh, not one each
+        {
+            view.CustomSort = indexedSearch ? null : SortFor(sortKey, sortDesc);
+            ApplyGrouping();
+            ApplyFilter();
+        }
         List.ItemsSource = view;
         // The rows just left stay in the folder cache; their thumbnails don't. Kept there, every photo
         // folder ever opened stayed in memory; coming back takes them from the thumbnail cache instead.
@@ -1641,6 +1645,10 @@ public partial class PaneView : UserControl
         var token = sizing.Token; // same lifetime as the folder listing
         Task.Run(() =>
         {
+            var ui = new UiBatch(Dispatcher); // a few dispatches per folder instead of one per file
+            try { Read(); } finally { ui.Flush(); }
+            void Read()
+            {
             foreach (var e in todo)
             {
                 if (token.IsCancellationRequested) return;
@@ -1651,7 +1659,8 @@ public partial class PaneView : UserControl
                     v = (fvi.FileVersion ?? fvi.ProductVersion ?? "").Split(' ')[0]; // some add " (build info)"
                 }
                 catch (FileNotFoundException) { continue; }
-                if (v != "") Dispatcher.BeginInvoke(() => e.Version = v);
+                if (v != "") ui.Add(() => e.Version = v);
+            }
             }
         }, token);
     }
@@ -1807,6 +1816,13 @@ public partial class PaneView : UserControl
             return;
         }
         var sel = Selected;
+        // A selection's footer needs no folder totals, so the rows are not counted for it.
+        if(sel.Count>0)
+        {
+            Footer.Text=$"{sel.Count} selected  ·  {(sel.Any(e=>e.DisplaySize<0)?sel.Count==1?"measuring…":MainWindow.Fmt(sel.Sum(e=>Math.Max(0,e.DisplaySize)))+"+":MainWindow.Fmt(sel.Sum(e=>e.DisplaySize)))}";
+            if(items.Any(e=>!e.IsUp&&FileExplorer.Search.IndexedSearch.IsIndexSource(e.SizeSource)))Footer.Text+=" · indexed sizes";
+            return;
+        }
         int folders=0,files=0,left=0,cached=0;long total=0;bool indexed=false;
         foreach(var e in items)
         {
@@ -1817,9 +1833,7 @@ public partial class PaneView : UserControl
             total+=Math.Max(0,size);
             indexed|=FileExplorer.Search.IndexedSearch.IsIndexSource(e.SizeSource);
         }
-        Footer.Text = sel.Count > 0
-            ? $"{sel.Count} selected  ·  {(sel.Any(e=>e.DisplaySize<0)?sel.Count==1?"measuring…":MainWindow.Fmt(sel.Sum(e=>Math.Max(0,e.DisplaySize)))+"+":MainWindow.Fmt(sel.Sum(e=>e.DisplaySize)))}"
-            : listMode != null
+        Footer.Text = listMode != null
                 ? $"{items.Count:N0} {(FlatView ? "files" : "items")}{(searching ? "  ·  listing…" : FlatView && items.Count >= MaxResults ? $"  ·  stopped at {MaxResults:N0}" : "")}  ·  Esc goes back"
             : searchQuery != null
                 ? $"{items.Count} found for “{searchQuery}”{(searching ? "  ·  searching…" : items.Count >= MaxResults ? $"  ·  stopped at {MaxResults}" : "")}  ·  Esc goes back"
@@ -1862,6 +1876,7 @@ public partial class PaneView : UserControl
                 Content = new TextBlock { Text = "", FontFamily = new FontFamily("Segoe Fluent Icons, Segoe MDL2 Assets"), FontSize = 8, Foreground = MainWindow.Hex("#80FFFFFF") },
                 Style = (Style)FindResource("Chevron"), ToolTip = "Folders in " + parts[i].Name,
             };
+            System.Windows.Automation.AutomationProperties.SetName(chevron, "Folders in " + parts[i].Name);
             chevron.Click += (_, _) => ShowSubfolders(chevron, path, next);
             Crumbs.Children.Add(chevron);
         }
@@ -1912,6 +1927,7 @@ public partial class PaneView : UserControl
             int idx = i;
             var name = NameOf(tabs[i]);
             var close = new Button { Style = (Style)FindResource("TabClose"), ToolTip = "Close tab (Ctrl+W)" };
+            System.Windows.Automation.AutomationProperties.SetName(close, "Close tab");
             if (tabs.Count == 1 && closeLast == null || pins[i]) close.Visibility = Visibility.Collapsed; // the last tab can't be closed (unless it closes the pane), nor a pinned one
             close.Click += (_, e) => { CloseTab(idx); e.Handled = true; };
             var row = new DockPanel();

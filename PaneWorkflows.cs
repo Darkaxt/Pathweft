@@ -239,7 +239,7 @@ public partial class PaneView
         if (row.NestOpen)
         {
             row.NestOpen = false;
-            var gone = items.Where(e => IsBelow(e, row)).ToList();
+            var gone = items.Where(e => IsBelow(e, row)).ToHashSet();
             foreach (var e in gone) if (e.IsDir) nestOpen.Remove(e.Path);
             nestOpen.Remove(row.Path);
             ShowItems(items.Where(e => !gone.Contains(e)).ToList(), null, animate: false, keep: true);

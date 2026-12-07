@@ -64,7 +64,7 @@ public partial class ToolReport : Window
         Summary.Text = summary ?? "";
         var mono = new FontFamily("Cascadia Mono, Consolas");
         Rows.ItemsSource = rows.Select(r => new Shown(r.Name, r.Value, r.Detail,
-            MainWindow.Hex(r.State > 0 ? "#64C3A3" : r.State < 0 ? "#F87171" : "#E8EEF6"), r.Code ? mono : FontFamily, new GridLength(nameWidth))).ToList();
+            r.State > 0 ? (Brush)FindResource("NetworkAllowed") : r.State < 0 ? (Brush)FindResource("TransferError") : MainWindow.Hex("#E8EEF6"), r.Code ? mono : FontFamily, new GridLength(nameWidth))).ToList();
         CopyButton.IsEnabled = rows.Count > 0;
     }
 

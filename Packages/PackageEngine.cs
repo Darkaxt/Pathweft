@@ -295,7 +295,7 @@ internal sealed class PackageEngine
     }
 
     // MAINT-51: Search modes (Name or ID, Name, ID, Exact), Case sensitive, Ignore special characters (accents + punctuation + whitespace).
-    internal static bool MatchesFilter(PackageEntry entry, PackageFilterCriteria criteria)
+    internal static bool MatchesFilter(PackageEntry entry, PackageFilterCriteria criteria, string normalizedQuery = null)
     {
         if (criteria.AllowedSources != null)
         {
@@ -305,7 +305,7 @@ internal sealed class PackageEngine
         }
         if (string.IsNullOrWhiteSpace(criteria.Query)) return true;
 
-        string q = NormalizeForSearch(criteria.Query, criteria.CaseSensitive, criteria.IgnoreSpecialChars);
+        string q = normalizedQuery ?? NormalizeForSearch(criteria.Query, criteria.CaseSensitive, criteria.IgnoreSpecialChars);
         string name = NormalizeForSearch(entry.Name, criteria.CaseSensitive, criteria.IgnoreSpecialChars);
         string id = NormalizeForSearch(entry.Id, criteria.CaseSensitive, criteria.IgnoreSpecialChars);
         var comp = criteria.CaseSensitive ? StringComparison.Ordinal : StringComparison.OrdinalIgnoreCase;

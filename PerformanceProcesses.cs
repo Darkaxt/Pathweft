@@ -440,7 +440,7 @@ internal sealed partial class PerformancePanel
         // SysOptimizer UpdateProcessRows: preserve containers while membership
         // changes instead of replacing the entire ItemsSource every tick.
         for(int i=processItems.Count-1;i>=0;i--)if(!wanted.Contains(processItems[i]))processItems.RemoveAt(i);
-        foreach(var row in rows)if(!processItems.Contains(row))processItems.Add(row);
+        var present=processItems.ToHashSet();foreach(var row in rows)if(present.Add(row))processItems.Add(row);
         if(!ReferenceEquals(table.ItemsSource,processItems))table.ItemsSource=processItems;
         if(selection!=null&&wanted.Contains(selection))table.SelectedItem=selection;
         SortRows();OrderProcessItems();LoadProcessMetadata();

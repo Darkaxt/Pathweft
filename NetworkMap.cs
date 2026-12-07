@@ -209,8 +209,8 @@ internal sealed class NetworkMap : FrameworkElement
         }
         ArrowsDrawnForVerification=arrows;
         double dpi=VisualTreeHelper.GetDpi(this).PixelsPerDip;
-        // The count is dark ink on the light marker (CardBackground is a translucent tint, not a colour).
-        var dark=new SolidColorBrush(Color.FromRgb(0x1B,0x1B,0x1B));dark.Freeze();
+        // The count contrasts with the marker: Palette.20242A is a dark surface where Palette.E8EEF6 is light ink, and the other way round in Light.
+        var dark=Res("Palette.20242A",Brushes.Black);
         foreach(var c in Countries.Where(c=>shapes.ContainsKey(c.Code)))
         {
             var at=At(c.Code);

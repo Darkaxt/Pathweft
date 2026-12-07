@@ -79,7 +79,9 @@ internal sealed class PreviewSession : IDisposable
                 if (!Current() || token.IsCancellationRequested) { AdministratorCopies.Release(copy); return; }
                 administratorCopy = copy; path = copy;
             }
-            var candidates=PreviewModules.Candidates(entry).Where(m=>preferredModule==null||m.Id==preferredModule).ToArray();
+            var preferred=preferredModule;
+            var candidates=await Task.Run(()=>PreviewModules.Candidates(entry).Where(m=>preferred==null||m.Id==preferred).ToArray(),token);
+            if (!Current() || token.IsCancellationRequested) return;
             bool scopedHtml=candidates.FirstOrDefault()?.Id=="html";
             if (!scopedHtml && !entry.IsDir && PaneView.ArchiveOf(path) is { Inner.Length: > 0 })
             {

@@ -108,7 +108,7 @@ internal sealed partial class PerformancePanel
     NetworkHostRow[] networkHostRows=[];
     (string Name,long In,long Out)[] networkPortRows=[];bool networkPortsCovered=true;
     NetworkTraffic networkTotals=new(0,0);
-    readonly Dictionary<string,NetworkTraffic> networkScopes=new();
+    readonly Dictionary<string,NetworkTraffic> networkScopes=new();string shownScopes;
     readonly HashSet<string> networkExpanded=new();
     NetworkIdentity[] networkIdentities=[];DateTimeOffset networkIdentitiesAt;
     CancellationTokenSource networkCancel;Task networkLoad=Task.CompletedTask;
@@ -802,7 +802,7 @@ internal sealed partial class PerformancePanel
             ShowLiveRate(live,issue);
             while(networkHistory.Count>0&&(networkHistory.Count>=4000||now-networkHistory.Peek().Time>=TimeSpan.FromHours(1)))networkHistory.Dequeue();
             networkHistory.Enqueue((now,networkRate is {} rate?rate.In+rate.Out:null));
-            Refresh();
+            if(networkOnly)RefreshNetworkCard();else Refresh();
             // NET-34: the graph follows the clock, every 5 seconds on the 5-minute range and every minute on
             // the others, unless it is paused or narrowed.
             if(!networkPaused&&networkZoom==null&&now-networkLoadedAt>=TimeSpan.FromSeconds(NetworkLive||networkMapShown&&networkMapLive?5:60)&&networkLoad.IsCompleted)LoadNetwork();
@@ -959,7 +959,8 @@ internal sealed partial class PerformancePanel
             }
             if(networkColumnsShown)
             {
-                ShowNetworkColumnsData();
+                // A pending ports load draws the columns when it completes, so they are built once per load.
+                if(portsLoad==null||portsLoad.IsCompleted)ShowNetworkColumnsData();
                 if(portsLoad!=null)await portsLoad;
                 if(token.IsCancellationRequested)return;
             }
@@ -1042,7 +1043,10 @@ internal sealed partial class PerformancePanel
         gaugeTotal.Text=MainWindow.Fmt(networkTotals.Total);networkGauge.Set(networkTotals.In,networkTotals.Out);
         string gauge=$"{gaugeCaption.Text}: download {gaugeDown.Text}, {gaugeDownRate.Text} now; upload {gaugeUp.Text}, {gaugeUpRate.Text} now; total {gaugeTotal.Text}";
         AutomationProperties.SetName(networkSummary,gauge);networkSummary.ToolTip=gauge+"\n"+networkSplit+"\nLoopback and Tailscale tunnel overhead are not counted.";
-        networkScopeRows.Children.Clear();
+        // The scope rows change only with a load or the range, not with the 2-second polls.
+        string scopes=range+"|"+string.Join("|",new[]{"internet","lan","tailscale"}.Select(n=>networkScopes.TryGetValue(n,out var s)?$"{s.In},{s.Out}":"-"));
+        if(scopes==shownScopes&&networkScopeRows.Children.Count>0)return;
+        shownScopes=scopes;networkScopeRows.Children.Clear();
         long largest=Math.Max(1,new[]{"internet","lan","tailscale"}.Select(n=>networkScopes.TryGetValue(n,out var s)?s.Total:0).Max());
         foreach(var (key,label) in new[]{("internet","WAN"),("lan","LAN"),("tailscale","Tailscale")})
         {

@@ -12,13 +12,14 @@ internal sealed class DatabaseViewer(MainWindow owner):IViewer
     internal sealed record Catalog(bool Sqlite,string[] Tables);
     ContextObject context;string path;ComboBox tables;ContentControl body;long revision;
     CancellationTokenSource reading;bool disposed;Task loading=Task.CompletedTask;
+    Snapshot snapshot;readonly List<Snapshot> snapshots=new();
     static DatabaseViewer()=>SqliteRuntime.Ensure();
     public bool CanHandle(string value)=>true;
     public void Init(){}
     public void Prepare(string value,ContextObject current){path=value;context=current;current.Title=Path.GetFileName(value)+" · Database";}
     public async Task View(string value,ContextObject current)
     {
-        var catalog=await Task.Run(()=>ReadCatalog(path,current.Token),current.Token);current.Token.ThrowIfCancellationRequested();
+        var catalogRead=Task.Run(()=>ReadCatalog(Take(new Snapshot(path,current.Token)),current.Token),current.Token);loading=catalogRead;var catalog=await catalogRead;current.Token.ThrowIfCancellationRequested();
         var panel=new DockPanel();var controls=new DockPanel{Margin=new Thickness(12,8,12,8)};DockPanel.SetDock(controls,Dock.Top);panel.Children.Add(controls);
         var refresh=PreviewControls.Icon(owner,"Refresh database preview","\uE72C");DockPanel.SetDock(refresh,Dock.Right);controls.Children.Add(refresh);
         tables=new ComboBox{ItemsSource=catalog.Tables,Style=(Style)owner.FindResource("PreviewClipCombo"),MaxDropDownHeight=300};
@@ -26,27 +27,33 @@ internal sealed class DatabaseViewer(MainWindow owner):IViewer
         body=new ContentControl();panel.Children.Add(body);current.ViewerContent=panel;
         if(catalog.Tables.Length==0){body.Content=BuiltinViewer.Message("No user tables or collections.");return;}
         tables.SelectedIndex=0;
-        void Load(){loading=LoadTable(catalog.Sqlite);current.Track(loading);}
-        tables.SelectionChanged+=(_,_)=>Load();refresh.Click+=(_,_)=>Load();
-        loading=LoadTable(catalog.Sqlite);await loading;
+        void Load(bool renew){loading=LoadTable(catalog.Sqlite,renew);current.Track(loading);}
+        tables.SelectionChanged+=(_,_)=>Load(false);refresh.Click+=(_,_)=>Load(true);
+        loading=LoadTable(catalog.Sqlite,false);await loading;
     }
-    async Task LoadTable(bool sqlite)
+    async Task LoadTable(bool sqlite,bool renew)
     {
         if(disposed||tables.SelectedItem is not string table)return;
         long generation=++revision;reading?.Cancel();reading?.Dispose();reading=CancellationTokenSource.CreateLinkedTokenSource(context.Token);var token=reading.Token;
         body.Content=BuiltinViewer.Message("Reading table…");
         try
         {
-            var data=await Task.Run(()=>ReadTable(path,table,sqlite,token),token);
+            var data=await Task.Run(()=>ReadTable(renew||snapshot==null?Take(new Snapshot(path,token)):snapshot,table,sqlite,token),token);
             if(!disposed&&generation==revision&&context.IsCurrent)body.Content=new TabularPreview(owner,data);
         }
         catch(OperationCanceledException)when(token.IsCancellationRequested){}
         catch(Exception error)when(error is IOException or UnauthorizedAccessException or SqliteException or LiteException or InvalidOperationException)
         {if(!disposed&&generation==revision&&context.IsCurrent)body.Content=BuiltinViewer.Message("Database table unavailable\n"+error.Message);}
     }
-    internal static Catalog ReadCatalog(string path,CancellationToken token)
+    // One snapshot copy serves every table read; Refresh takes a new one and Cleanup deletes them all.
+    Snapshot Take(Snapshot taken)
     {
-        using var snapshot=new Snapshot(path,token);
+        lock(snapshots){if(!disposed){snapshots.Add(taken);return snapshot=taken;}}
+        taken.Dispose();throw new OperationCanceledException();
+    }
+    internal static Catalog ReadCatalog(string path,CancellationToken token){using var snapshot=new Snapshot(path,token);return ReadCatalog(snapshot,token);}
+    static Catalog ReadCatalog(Snapshot snapshot,CancellationToken token)
+    {
         if(snapshot.Sqlite)
         {
             using var connection=OpenSqlite(snapshot.File);
@@ -58,9 +65,9 @@ internal sealed class DatabaseViewer(MainWindow owner):IViewer
         using var database=OpenLite(snapshot.File);var collections=database.GetCollectionNames().Order().Take(1001).ToArray();
         if(collections.Length>1000)throw new IOException("Database exceeds1,000 preview collections.");return new(false,collections);
     }
-    internal static PreviewTable ReadTable(string path,string name,bool sqlite,CancellationToken token)
+    internal static PreviewTable ReadTable(string path,string name,bool sqlite,CancellationToken token){using var snapshot=new Snapshot(path,token);return ReadTable(snapshot,name,sqlite,token);}
+    static PreviewTable ReadTable(Snapshot snapshot,string name,bool sqlite,CancellationToken token)
     {
-        using var snapshot=new Snapshot(path,token);
         if(sqlite!=snapshot.Sqlite)throw new IOException("The database format changed during preview.");
         var rows=new List<string[]>();string[] columns;long characters=0;bool limited=false;
         bool Add(string[] row)
@@ -148,5 +155,15 @@ internal sealed class DatabaseViewer(MainWindow owner):IViewer
         }
         public void Dispose(){if(System.IO.Directory.Exists(folder))System.IO.Directory.Delete(folder,true);}
     }
-    public void Cleanup(){if(disposed)return;disposed=true;++revision;reading?.Cancel();context?.Track(loading);reading?.Dispose();}
+    public void Cleanup()
+    {
+        if(disposed)return;lock(snapshots)disposed=true;++revision;reading?.Cancel();
+        Snapshot[] taken;lock(snapshots){taken=snapshots.ToArray();snapshots.Clear();}snapshot=null;
+        var pending=loading;var release=Task.Run(async()=>
+        {
+            try{await pending;}catch{}
+            foreach(var item in taken)try{item.Dispose();}catch(Exception error)when(error is IOException or UnauthorizedAccessException){}
+        });
+        context?.Track(release);reading?.Dispose();
+    }
 }
