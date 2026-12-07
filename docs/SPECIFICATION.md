@@ -1,6 +1,6 @@
 # Pathweft specification
 
-Version 1.128 - 2026-12-07. Owner: Darkaxt.
+Version 1.129 - 2026-12-07. Owner: Darkaxt.
 
 ### Resizable picture in picture and browsing arrows (S140)
 
@@ -1910,6 +1910,13 @@ and its final delivered recovery belong to the existing S8 SHELL-01 scope. The
 conditional discussion of WSearch being disabled does not authorize disabling the
 host service or remove the retained Outlook requirement.
 
+Owner decision, 2026-12-07 (specification 1.129): "Looking at the task manager I think we forgot to disable the windows
+indexer". The product thread disabled and stopped the host's Windows Search service the same day, through the
+administrator broker (previous start type Automatic, Delayed Start; reverting means setting that start type again
+and starting the service). This supersedes the retain-WSearch-for-Outlook target: Outlook Classic is now only a
+fallback mail client, and its search runs without the index. EVERYWHERE-04 (reduce WSearch's scope) and the Outlook
+part of EVERYWHERE-05 no longer apply. Pathweft itself never depends on Windows Search.
+
 The user's subsequent update clarification makes current-version qualification
 the S6 test direction. Do not downgrade Windows or StartAllBack merely to retain
 an earlier test baseline. Keep earlier-build findings as comparison evidence and
@@ -2903,6 +2910,7 @@ Specification 1.125 (owner on 1.1.165 and 1.1.166, 2026-12-07): PREVIEW-46, COLS
 Specification 1.126 (2026-12-07): MAINT-50..MAINT-63 (stage S138): Windows apps becomes a multi-source package manager (Discover / Updates / Installed) covering WinGet CLI, Scoop, Chocolatey, npm, pip, Cargo (crates.io source builds), .NET Tool, PowerShell 5 and PowerShell 7; collapsible filter pane with Sources tree and search options; per-package options dialog; serialized operation queue with live output, Windows Installer wait and retry variants; typed `package-operation` elevation through Pathweft's administrator session; minimal editable My forks list and ignore/skip/pause hard gate enforced at list building, queue submission and operation start including the elevated worker; Help, whatsnew, notices and DEBUG fixture-driven verification (`MaintenancePackagesVerification.cs`).
 Specification 1.127 (owner on 1.1.168, 2026-12-07): MAINT-64..MAINT-68 (stage S139): Windows apps filter pane closed by default, whole select-all toggle, manager lists alongside the Windows scan, automatic fork detection (another publisher installed inside the app folder, or an installer program replaced by an unstamped build) added once to My forks. P1b moves to a later stage.
 Specification 1.128 (owner on 1.1.168, 2026-12-07): PREVIEW-47..PREVIEW-49 (stage S140): picture in picture resizable from its free corner and edges with a saved size, and the preview's arrows browse files while nothing is marked.
+Specification 1.129 (owner, 2026-12-07): the host's Windows Search service is disabled at the owner's request, superseding the retain-for-Outlook target; EVERYWHERE-04 and the Outlook part of EVERYWHERE-05 no longer apply.
 
 Specification 1.122 (owner on 1.1.162, 2026-12-07): SERVICES-01 (stage S134): a Services page in Settings with the index and
 network monitor services' state, figures and settings; SEARCH-07 moved there.
