@@ -205,9 +205,11 @@ internal sealed class MaintenancePanel : Border,IAsyncDisposable
         };
         void Fit()
         {
-            body.Height=Math.Max(scroll.ActualHeight,intro.ActualHeight+explanation.ActualHeight+actions.ActualHeight+packages.ActionBar.ActualHeight+packages.QueuePanel.ActualHeight+status.ActualHeight+220);
+            double minTable = Category == "Windows apps" ? 340 : 220;
+            body.Height=Math.Max(scroll.ActualHeight,intro.ActualHeight+explanation.ActualHeight+actions.ActualHeight+packages.ActionBar.ActualHeight+packages.QueuePanel.ActualHeight+status.ActualHeight+minTable);
         }
         SizeChanged+=(_,_)=>{Presentation();Fit();};scroll.SizeChanged+=(_,_)=>Fit();actions.SizeChanged+=(_,_)=>Fit();explanation.SizeChanged+=(_,_)=>Fit();
+        packages.TopBar.SizeChanged+=(_,_)=>Fit();packages.ActionBar.SizeChanged+=(_,_)=>Fit();packages.QueuePanel.SizeChanged+=(_,_)=>Fit();
         UpdateActions();
     }
     Button Button(string label,Func<Task> action,bool inspect=false)
@@ -325,7 +327,7 @@ internal sealed class MaintenancePanel : Border,IAsyncDisposable
             "Services"=>"Review each service before changing it. Stop and disable saves the actual startup configuration. Restore returns that configuration without starting the service.",
             "Windows tweaks"=>"Apply individual Windows settings. Restore uses the exact saved original values. Some changes take effect after sign-out or restart.",
             "Security check"=>SecurityDescription(),
-            _=>"Programs, Store apps and package-manager apps installed on this PC. Uninstall runs each app's own uninstaller; select several to uninstall them one after another. Find leftovers checks what a removed app left behind."
+            _=>WindowsAppsDescription(packages.ActiveTab)
         };
         Presentation();
         packages.SetVisible(category=="Windows apps");
@@ -333,6 +335,19 @@ internal sealed class MaintenancePanel : Border,IAsyncDisposable
         SetRows(rows);if(updateSummary)Summary(category,rows);
         if(category=="Windows apps"&&packages.IsLoaded)packages.RenderCurrentTab();
     }
+    internal void RefreshWindowsAppsChrome()
+    {
+        if(Category!="Windows apps")return;
+        fullDescription=WindowsAppsDescription(packages.ActiveTab);
+        Presentation();
+        UpdateActions();
+    }
+    static string WindowsAppsDescription(WindowsAppsTab tab)=>tab switch
+    {
+        WindowsAppsTab.Discover=>"Search and install packages across detected package managers. Review options before installing.",
+        WindowsAppsTab.Updates=>"Available package updates across detected managers. Forked and ignored packages are excluded automatically.",
+        _=>"Discover, update and uninstall programs, Store apps and package-manager apps on this PC. Uninstall runs each app's own uninstaller; Find leftovers checks what a removed app left behind."
+    };
     static string SecurityDescription()
     {
         int skipped;try{skipped=MaintenanceSecurity.NotEvaluated(MaintenanceSecurity.Rules()).Values.Sum();}catch(FileNotFoundException){skipped=0;}
@@ -400,7 +415,12 @@ internal sealed class MaintenancePanel : Border,IAsyncDisposable
             "Startup"=>"Windows startup entries by source. Disable saves their original state for Restore.",
             "Services"=>"Stop and disable a reviewed service; Restore returns its startup settings.",
             "Windows tweaks"=>"Review each setting before applying. Restore returns saved values.",
-            _=>"Installed apps. Uninstall runs each app's own uninstaller."
+            _=>packages.ActiveTab switch
+            {
+                WindowsAppsTab.Discover=>"Search and install packages across detected managers.",
+                WindowsAppsTab.Updates=>"Available package updates. Forked and ignored packages are excluded.",
+                _=>"Discover, update and uninstall installed apps and packages."
+            }
         };
     }
     Task Change()=>Category switch{"Cleanup"=>Clean(),"Windows apps"=>UninstallApps(),"Startup" when table.SelectedItems.Count>1=>CleanLeftovers(),_=>Apply("apply")};
@@ -585,15 +605,18 @@ internal sealed class MaintenancePanel : Border,IAsyncDisposable
         foreach(var button in new[]{change,protectedReview,restore,resetDefault,restorePoint,export,import,findLeftovers})button.IsEnabled=idle;
         for(int i=0;i<Categories.Length;i++)if(cardButtons[i]!=null){cardButtons[i].IsEnabled=idle||inspectable&&loadedRows.ContainsKey(Categories[i]);cardButtons[i].Tag=Expanded&&i==selectedCategory?"on":null;AutomationProperties.SetItemStatus(cardButtons[i],Expanded&&i==selectedCategory?"Selected":"");}
         table.IsEnabled=inspectable;
-        bool appsCategory=Category=="Windows apps";var chosen=appsCategory?table.SelectedItems.Cast<MaintenanceRow>().ToArray():[];
+        bool appsCategory=Category=="Windows apps";
+        bool appsInstalledTab=appsCategory&&packages.ActiveTab==WindowsAppsTab.Installed;
+        var chosen=appsInstalledTab?table.SelectedItems.Cast<MaintenanceRow>().ToArray():[];
         var leftovers=Category=="Startup"?Leftovers():[];
         change.Content=Category switch{"Cleanup"=>"Clean reviewed","Startup" when table.SelectedItems.Count>1=>$"Clean {leftovers.Length} leftovers","Startup" when row?.Type==MaintenanceStartup.LeftoverType=>"Clean","Startup"=>"Disable","Services"=>"Stop and disable","Windows apps"=>chosen.Length>1?"Uninstall selected…":"Uninstall…",_=>"Apply"};
         bool protectedCategory=cleanup&&row?.Id is ("windows-temp" or "error-reports");
         bool reviewed=row!=null&&(protectedCategory?elevatedReviews.ContainsKey(row.Id):reviews.ContainsKey(row.Id)||elevatedReviews.ContainsKey(row.Id));
-        change.IsEnabled=appsCategory?idle&&chosen.Length>0&&chosen.All(r=>r.CanChange):Category=="Startup"&&table.SelectedItems.Count>1?idle&&leftovers.Length==table.SelectedItems.Count:idle&&row?.CanChange==true&&(!cleanup||reviewed);
-        bool security=Category=="Security check";change.Visibility=security?Visibility.Collapsed:Visibility.Visible;
+        change.IsEnabled=appsInstalledTab?idle&&chosen.Length>0&&chosen.All(r=>r.CanChange):Category=="Startup"&&table.SelectedItems.Count>1?idle&&leftovers.Length==table.SelectedItems.Count:idle&&row?.CanChange==true&&(!cleanup||reviewed);
+        bool security=Category=="Security check";
+        change.Visibility=security||(appsCategory&&!appsInstalledTab)?Visibility.Collapsed:Visibility.Visible;
         openTweak.Visibility=security&&row!=null&&securityTweaks.ContainsKey(row.Id)?Visibility.Visible:Visibility.Collapsed;openTweak.IsEnabled=idle;
-        findLeftovers.Visibility=appsCategory?Visibility.Visible:Visibility.Collapsed;
+        findLeftovers.Visibility=appsInstalledTab?Visibility.Visible:Visibility.Collapsed;
         findLeftovers.IsEnabled=idle&&chosen.Length==1&&removedApps.ContainsKey(chosen[0].Id);
         protectedReview.Visibility=protectedCategory&&!elevatedReviews.ContainsKey(row.Id)?Visibility.Visible:Visibility.Collapsed;
         protectedReview.IsEnabled=idle&&protectedCategory;

@@ -32,11 +32,11 @@ internal sealed class WindowsAppsController
     internal PackageEntry[] InstalledEntries { get; private set; } = [];
     internal PackageQueue Queue { get; }
 
-    internal readonly DockPanel TopBar = new() { Margin = new(0, 0, 0, 8), Visibility = Visibility.Collapsed };
+    internal readonly WrapPanel TopBar = new() { Margin = new(0, 0, 0, 8), Visibility = Visibility.Collapsed };
     readonly Button discoverTab, updatesTab, installedTab, toggleFilterBtn;
     readonly Border updatesBadge;
     readonly TextBlock updatesBadgeText;
-    readonly TextBlock lastLoadedText = new() { VerticalAlignment = VerticalAlignment.Center, Margin = new(10, 0, 0, 0) };
+    readonly TextBlock lastLoadedText = new() { VerticalAlignment = VerticalAlignment.Center, Margin = new(8, 0, 0, 0) };
 
     internal readonly Border WarningBanner = new() { Padding = new(10, 6, 10, 6), Margin = new(0, 0, 0, 8), CornerRadius = new(6), Visibility = Visibility.Collapsed };
     readonly TextBlock warningText = new() { TextWrapping = TextWrapping.Wrap };
@@ -45,7 +45,7 @@ internal sealed class WindowsAppsController
     readonly TextBlock emptyTitle = new() { FontWeight = FontWeights.SemiBold, FontSize = 14 };
     readonly TextBlock emptyDetail = new() { TextWrapping = TextWrapping.Wrap, Margin = new(0, 4, 0, 0) };
 
-    internal readonly Border FilterPane = new() { Width = 240, Padding = new(10), Margin = new(0, 0, 10, 0), CornerRadius = new(8), Visibility = Visibility.Collapsed };
+    internal readonly Border FilterPane = new() { Width = 256, Padding = new(12, 10, 12, 10), Margin = new(0, 0, 10, 0), VerticalAlignment = VerticalAlignment.Stretch, Visibility = Visibility.Collapsed };
     readonly StackPanel sourcesPanel = new();
     readonly ComboBox searchFieldCombo = new() { Margin = new(0, 4, 0, 6) };
     readonly CheckBox caseSensitiveBox = new() { Content = "Case sensitive", Margin = new(0, 2, 0, 2) };
@@ -56,7 +56,7 @@ internal sealed class WindowsAppsController
     readonly Dictionary<PackageManagerId, CheckBox> searchInBoxes = [];
     readonly Dictionary<string, CheckBox> sourceTreeBoxes = new(StringComparer.OrdinalIgnoreCase);
 
-    internal readonly TextBox SearchBox = new() { Tag = "Search packages…", Width = 240, MinHeight = 32, Margin = new(0, 0, 8, 0), Padding = new(10, 5, 10, 5) };
+    internal readonly TextBox SearchBox = new() { Tag = "Search packages…", Width = 210, MinHeight = 32, Margin = new(0, 0, 6, 0), Padding = new(10, 5, 10, 5) };
     readonly Button searchGoBtn;
 
     internal readonly Border QueuePanel = new() { Padding = new(10), Margin = new(0, 10, 0, 0), CornerRadius = new(8), Visibility = Visibility.Collapsed };
@@ -139,13 +139,13 @@ internal sealed class WindowsAppsController
             else ApplyViewFilter();
         };
 
-        var searchWrap = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right };
+        var searchWrap = new StackPanel { Orientation = Orientation.Horizontal, Margin = new(0, 2, 0, 2), VerticalAlignment = VerticalAlignment.Center };
         searchWrap.Children.Add(SearchBox);
         searchWrap.Children.Add(searchGoBtn);
         lastLoadedText.SetResourceReference(TextBlock.ForegroundProperty, "Muted");
         searchWrap.Children.Add(lastLoadedText);
 
-        DockPanel.SetDock(tabRow, Dock.Left);
+        tabRow.Margin = new(0, 2, 8, 2);
         TopBar.Children.Add(tabRow);
         TopBar.Children.Add(searchWrap);
 
@@ -161,12 +161,14 @@ internal sealed class WindowsAppsController
         emptyStack.Children.Add(emptyDetail);
         EmptyStateBanner.Child = emptyStack;
 
-        // Collapsible left filter pane (MAINT-51, MAINT-53)
-        FilterPane.SetResourceReference(Border.BackgroundProperty, "Palette.0AFFFFFF");
-        var filterScroll = new ScrollViewer { VerticalScrollBarVisibility = ScrollBarVisibility.Auto };
+        // Collapsible left filter pane (MAINT-51, MAINT-53) — styled as Pathweft AuxiliaryCard.
+        FilterPane.SetResourceReference(FrameworkElement.StyleProperty, "AuxiliaryCard");
+        FilterPane.Padding = new(12, 10, 12, 10);
+        var filterScroll = new ScrollViewer { VerticalScrollBarVisibility = ScrollBarVisibility.Auto, HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled, VerticalAlignment = VerticalAlignment.Stretch };
         var filterBody = new StackPanel();
 
-        filterBody.Children.Add(new TextBlock { Text = "Search options", FontWeight = FontWeights.SemiBold, Margin = new(0, 0, 0, 4) });
+        var searchOptsHeading = new TextBlock { Text = "Search options", FontWeight = FontWeights.SemiBold, Margin = new(0, 0, 0, 4) };
+        filterBody.Children.Add(searchOptsHeading);
         searchFieldCombo.SetResourceReference(FrameworkElement.StyleProperty, "PreviewClipCombo");
         searchFieldCombo.ItemsSource = new[] { "Name or ID", "Name", "ID", "Exact" };
         searchFieldCombo.SelectedIndex = 0;
@@ -182,7 +184,7 @@ internal sealed class WindowsAppsController
         searchInPanel.Children.Add(searchInChecks);
         filterBody.Children.Add(searchInPanel);
 
-        var srcHeader = new DockPanel { Margin = new(0, 10, 0, 4) };
+        var srcHeader = new DockPanel { Margin = new(0, 8, 0, 4) };
         var srcTitle = new TextBlock { Text = "Sources", FontWeight = FontWeights.SemiBold, VerticalAlignment = VerticalAlignment.Center };
         var srcBtns = new StackPanel { Orientation = Orientation.Horizontal };
         var allBtn = new Button { Content = "All", MinHeight = 24, Padding = new(6, 1, 6, 1), Margin = new(0, 0, 4, 0) };
@@ -265,6 +267,7 @@ internal sealed class WindowsAppsController
         searchInPanel.Visibility = tab == WindowsAppsTab.Discover ? Visibility.Visible : Visibility.Collapsed;
         searchGoBtn.Visibility = tab == WindowsAppsTab.Discover || searchAsTypeBox.IsChecked != true ? Visibility.Visible : Visibility.Collapsed;
         RenderCurrentTab();
+        host.RefreshWindowsAppsChrome();
     }
 
     void UpdateTabStyles()
@@ -358,14 +361,53 @@ internal sealed class WindowsAppsController
 
         foreach (var status in Statuses)
         {
-            var mgrRow = new DockPanel { Margin = new(0, 4, 0, 2) };
+            string stateText = status.State switch
+            {
+                PackageManagerState.Ready => string.IsNullOrWhiteSpace(status.Version) ? "Ready" : $"Ready · {status.Version}",
+                PackageManagerState.Disabled => "Disabled",
+                _ => "Not found",
+            };
+
+            // Two-column row: column 0 has manager name + muted state/version line; column 1 has the Settings-style enable toggle.
+            var mgrRow = new Grid { Margin = new(0, 5, 0, 2) };
+            mgrRow.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+            mgrRow.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+
+            var labelStack = new StackPanel { VerticalAlignment = VerticalAlignment.Center };
+            labelStack.Children.Add(new TextBlock
+            {
+                Text = status.DisplayName,
+                FontWeight = FontWeights.SemiBold,
+                TextTrimming = TextTrimming.CharacterEllipsis,
+            });
+            var stateLine = new TextBlock
+            {
+                Text = stateText,
+                FontSize = 11,
+                TextTrimming = TextTrimming.CharacterEllipsis,
+                Margin = new(0, 1, 0, 0),
+            };
+            stateLine.SetResourceReference(TextBlock.ForegroundProperty, "Palette.8A97AA");
+            labelStack.Children.Add(stateLine);
+
+            var parentCheck = new CheckBox
+            {
+                Content = labelStack,
+                IsChecked = true,
+                IsThreeState = true,
+                VerticalAlignment = VerticalAlignment.Center,
+                ToolTip = $"{status.DisplayName} — {stateText}",
+            };
+            sourceTreeBoxes[status.Id.ToString()] = parentCheck;
+
             var enableToggle = new CheckBox
             {
                 IsChecked = status.State != PackageManagerState.Disabled,
-                ToolTip = $"Enable {status.DisplayName}",
-                VerticalAlignment = VerticalAlignment.Center,
-                Margin = new(0, 0, 4, 0),
+                ToolTip = $"Enable {status.DisplayName} ({stateText})",
+                VerticalAlignment = VerticalAlignment.Top,
+                Margin = new(8, 2, 0, 0),
             };
+            AutomationProperties.SetName(enableToggle, $"Enable {status.DisplayName}");
             var stCapture = status;
             enableToggle.Click += (_, _) =>
             {
@@ -373,23 +415,7 @@ internal sealed class WindowsAppsController
                 _ = ReloadAfterEnableToggleAsync();
             };
 
-            string stateText = status.State switch
-            {
-                PackageManagerState.Ready => $"Ready · {status.Version}",
-                PackageManagerState.Disabled => "Disabled",
-                _ => "Not found",
-            };
-            var parentCheck = new CheckBox
-            {
-                Content = $"{status.DisplayName} ({stateText})",
-                IsChecked = true,
-                IsThreeState = true,
-                FontWeight = FontWeights.SemiBold,
-                VerticalAlignment = VerticalAlignment.Center,
-            };
-            sourceTreeBoxes[status.Id.ToString()] = parentCheck;
-
-            var childPanel = new StackPanel { Margin = new(20, 0, 0, 4) };
+            var childPanel = new StackPanel { Margin = new(22, 0, 0, 4) };
             var childChecks = new List<CheckBox>();
             var sources = status.SourceList.Concat(InstalledEntries.Concat(UpdateEntries).Concat(DiscoverEntries).Where(e => e.Manager == status.Id && e.Source.Length > 0).Select(e => e.Source))
                 .Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
@@ -422,9 +448,10 @@ internal sealed class WindowsAppsController
                 ApplyViewFilter();
             };
 
-            DockPanel.SetDock(enableToggle, Dock.Right);
-            mgrRow.Children.Add(enableToggle);
+            Grid.SetColumn(parentCheck, 0);
+            Grid.SetColumn(enableToggle, 1);
             mgrRow.Children.Add(parentCheck);
+            mgrRow.Children.Add(enableToggle);
             sourcesPanel.Children.Add(mgrRow);
             if (childChecks.Count > 0) sourcesPanel.Children.Add(childPanel);
 
@@ -570,21 +597,21 @@ internal sealed class WindowsAppsController
         var checkFactory = new FrameworkElementFactory(typeof(CheckBox));
         checkFactory.SetBinding(ToggleButton.IsCheckedProperty, new Binding("Checked") { Mode = BindingMode.TwoWay, UpdateSourceTrigger = UpdateSourceTrigger.PropertyChanged });
         checkFactory.AddHandler(ButtonBase.ClickEvent, new RoutedEventHandler((_, _) => { UpdateSelectAllState(); RebuildActionBar(); }));
-        gv.Columns.Add(new GridViewColumn { Header = checkHeader, CellTemplate = new DataTemplate { VisualTree = checkFactory }, Width = 48 });
+        gv.Columns.Add(new GridViewColumn { Header = checkHeader, CellTemplate = new DataTemplate { VisualTree = checkFactory }, Width = 52 });
 
         List<(string Header, string Prop, double Width)> cols =
         [
-            ("Name", "Name", 210),
-            ("ID", "PackageId", 170),
-            ("Version", "Version", 100),
+            ("Name", "Name", 175),
+            ("ID", "PackageId", 135),
+            ("Version", "Version", 88),
         ];
-        if (ActiveTab == WindowsAppsTab.Updates) cols.Add(("New version", "NewVersion", 100));
-        cols.Add(("Source", "Type", 140));
+        if (ActiveTab == WindowsAppsTab.Updates) cols.Add(("New version", "NewVersion", 95));
+        cols.Add(("Source", "Type", 120));
         if (ActiveTab == WindowsAppsTab.Installed)
         {
-            cols.Add(("Publisher", "Publisher", 150));
-            cols.Add(("Size", "Bytes", 85));
-            cols.Add(("Installed", "Installed", 95));
+            cols.Add(("Publisher", "Publisher", 140));
+            cols.Add(("Size", "Bytes", 80));
+            cols.Add(("Installed", "Installed", 90));
         }
 
         var activeSort = viewSorts[ActiveTab];
@@ -629,7 +656,7 @@ internal sealed class WindowsAppsController
             field,
             caseSensitiveBox.IsChecked == true,
             ignoreSpecialBox.IsChecked == true,
-            allowed.Count > 0 ? allowed : null);
+            sourceTreeBoxes.Count > 0 ? allowed : null);
 
         var sort = viewSorts[ActiveTab];
         using (view.DeferRefresh())
@@ -727,12 +754,8 @@ internal sealed class WindowsAppsController
             Btn("Mark as my fork", () => ToggleFork(focused), focused?.Entry != null);
             Btn("My forks…", () => OpenForksDialog(null));
         }
-        else // Installed
+        else // Installed — S47b Uninstall… / Find leftovers… stay in host's action row to avoid duplicating Uninstall….
         {
-            bool canUninstallFocused = focused != null && focused.CanChange;
-            bool canUninstallChecked = checkedRows.Length > 0 && checkedRows.All(r => r.CanChange);
-            Btn("Uninstall…", () => RunUninstall([focused]), canUninstallFocused);
-            Btn($"Uninstall selected ({checkedRows.Length})…", () => RunUninstall(checkedRows), canUninstallChecked);
             var updateMatch = focused?.Entry != null ? UpdateEntries.FirstOrDefault(u => u.Key == focused.Entry.Key) : null;
             if (updateMatch != null) Btn("Update", () => RunOperation([focused with { NewVersion = updateMatch.NewVersion, Entry = updateMatch }], PackageOperationKind.Update, new()));
             Btn("Ignore updates", () => AddIgnore(focused, IgnoreKind.Permanent), focused?.Entry != null);
@@ -771,7 +794,7 @@ internal sealed class WindowsAppsController
         }
     }
 
-    void RunUninstall(MaintenanceRow[] rows)
+    internal void RunUninstall(MaintenanceRow[] rows)
     {
         var valid = rows.Where(r => r != null && r.CanChange).ToArray();
         if (valid.Length == 0) return;
@@ -815,7 +838,28 @@ internal sealed class WindowsAppsController
         }
     }
 
-    void AddIgnore(MaintenanceRow row, IgnoreKind kind, TimeSpan? pauseDuration = null)
+    internal void ApplyPolicyFiltersNow()
+    {
+        var forks = PackagePolicyStore.LoadForks();
+        var ignores = PackagePolicyStore.LoadIgnores();
+        UpdateEntries = UpdateEntries.Where(u => !PackageGate.IsUpdateHidden(u, forks, ignores)).ToArray();
+        UpdateBadge();
+        RenderCurrentTab();
+    }
+
+    internal void MarkForkNow(MaintenanceRow row, string note = "")
+    {
+        if (row?.Entry == null) return;
+        var e = row.Entry;
+        var forks = PackagePolicyStore.LoadForks().ToList();
+        forks.RemoveAll(f => f.Manager.Equals(e.Manager.ToString(), StringComparison.OrdinalIgnoreCase)
+            && f.PackageId.Equals(e.Id, StringComparison.OrdinalIgnoreCase));
+        forks.Add(new ForkEntry(e.Manager.ToString(), e.Id, e.InstallLocation, note));
+        PackagePolicyStore.SaveForks(forks);
+        ApplyPolicyFiltersNow();
+    }
+
+    internal void AddIgnore(MaintenanceRow row, IgnoreKind kind, TimeSpan? pauseDuration = null)
     {
         if (row?.Entry == null) return;
         var e = row.Entry;
@@ -823,9 +867,7 @@ internal sealed class WindowsAppsController
         ignores.RemoveAll(i => i.Manager == e.Manager && i.PackageId.Equals(e.Id, StringComparison.OrdinalIgnoreCase));
         ignores.Add(new(e.Manager, e.Id, kind, kind == IgnoreKind.SkipVersion ? e.NewVersion : "", pauseDuration.HasValue ? DateTime.UtcNow + pauseDuration.Value : null));
         PackagePolicyStore.SaveIgnores(ignores);
-        UpdateEntries = UpdateEntries.Where(u => !PackageGate.IsUpdateHidden(u, PackagePolicyStore.LoadForks(), ignores)).ToArray();
-        UpdateBadge();
-        RenderCurrentTab();
+        ApplyPolicyFiltersNow();
     }
 
     void ShowPauseMenu(MaintenanceRow row)
@@ -868,7 +910,7 @@ internal sealed class WindowsAppsController
             forks.RemoveAll(f => (f.Manager.Equals("Any", StringComparison.OrdinalIgnoreCase) || f.Manager.Equals(e.Manager.ToString(), StringComparison.OrdinalIgnoreCase))
                 && (f.PackageId.Equals(e.Id, StringComparison.OrdinalIgnoreCase) || (!string.IsNullOrWhiteSpace(f.InstallFolder) && !string.IsNullOrWhiteSpace(e.InstallLocation) && MaintenanceApps.Inside(e.InstallLocation, f.InstallFolder))));
             PackagePolicyStore.SaveForks(forks);
-            RenderCurrentTab();
+            ApplyPolicyFiltersNow();
         }
         else
         {
@@ -879,11 +921,7 @@ internal sealed class WindowsAppsController
     void OpenForksDialog(ForkEntry prefill)
     {
         new MyForksWindow(Window.GetWindow(host), prefill).ShowDialog();
-        var forks = PackagePolicyStore.LoadForks();
-        var ignores = PackagePolicyStore.LoadIgnores();
-        UpdateEntries = UpdateEntries.Where(u => !PackageGate.IsUpdateHidden(u, forks, ignores)).ToArray();
-        UpdateBadge();
-        RenderCurrentTab();
+        ApplyPolicyFiltersNow();
     }
 
     internal async Task<string> LoadDetailsTextAsync(MaintenanceRow row)
@@ -951,7 +989,11 @@ internal sealed class WindowsAppsController
             }
             DockPanel.SetDock(right, Dock.Right);
             row.Children.Add(right);
-            row.Children.Add(new TextBlock { Text = $"{item.PackageName} ({item.ManagerName}) · {item.ActionLabel} · {item.StateLabel}" + (item.Message.Length > 0 ? $" — {item.Message}" : ""), VerticalAlignment = VerticalAlignment.Center, TextWrapping = TextWrapping.Wrap });
+            string msgSuffix = item.Message.Length > 0 && !item.Message.Equals(item.StateLabel, StringComparison.OrdinalIgnoreCase)
+                && !(item.State is PackageQueueState.BlockedFork or PackageQueueState.BlockedIgnored && item.Message.StartsWith("Blocked:", StringComparison.OrdinalIgnoreCase))
+                ? $" — {item.Message}"
+                : "";
+            row.Children.Add(new TextBlock { Text = $"{item.PackageName} ({item.ManagerName}) · {item.ActionLabel} · {item.StateLabel}{msgSuffix}", VerticalAlignment = VerticalAlignment.Center, TextWrapping = TextWrapping.Wrap });
             container.Children.Add(row);
 
             if (!string.IsNullOrWhiteSpace(item.Output))
@@ -981,4 +1023,38 @@ internal sealed class WindowsAppsController
         Settings.PackagesViewSorts = string.Join("|", viewSorts.Select(kv => $"{kv.Key}:{kv.Value.Property}:{(kv.Value.Direction == ListSortDirection.Descending ? 1 : 0)}"));
         Settings.Save();
     }
+
+#if DEBUG
+    internal int BadgeCountForVerification => updatesBadge.Visibility == Visibility.Visible && int.TryParse(updatesBadgeText.Text.TrimEnd('+'), out int n) ? n : 0;
+    internal string EmptyTitleForVerification => EmptyStateBanner.Visibility == Visibility.Visible ? emptyTitle.Text : "";
+    internal string EmptyDetailForVerification => EmptyStateBanner.Visibility == Visibility.Visible ? emptyDetail.Text : "";
+    internal string WarningTextForVerification => WarningBanner.Visibility == Visibility.Visible ? warningText.Text : "";
+    internal void SetSourceCheckedForVerification(string key, bool isChecked)
+    {
+        if (sourceTreeBoxes.TryGetValue(key, out var cb))
+        {
+            cb.IsChecked = isChecked;
+            // If it's a manager key, also propagate to children as clicking does
+            string prefix = key + ":";
+            foreach (var kv in sourceTreeBoxes)
+                if (kv.Key.StartsWith(prefix, StringComparison.OrdinalIgnoreCase)) kv.Value.IsChecked = isChecked;
+            ApplyViewFilter();
+        }
+    }
+    internal void SetAllSourcesCheckedForVerification(bool value) => SetAllSourcesChecked(value);
+    internal void SetSearchInForVerification(PackageManagerId id, bool isChecked)
+    {
+        if (searchInBoxes.TryGetValue(id, out var cb)) cb.IsChecked = isChecked;
+    }
+    internal void SetStatesForVerification(PackageManagerStatus[] statuses, PackageEntry[] installed, PackageEntry[] updates, string[] warnings)
+    {
+        Statuses = statuses;
+        InstalledEntries = installed;
+        UpdateEntries = updates;
+        currentWarnings = warnings ?? [];
+        BuildSourcesTree();
+        UpdateBadge();
+        RenderCurrentTab();
+    }
+#endif
 }

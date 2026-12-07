@@ -15,6 +15,8 @@ internal enum PackageQueueState
     Failed,
     Cancelled,
     RestartRequired,
+    BlockedFork,
+    BlockedIgnored,
 }
 
 internal sealed class PackageQueueItem : INotifyPropertyChanged
@@ -45,6 +47,8 @@ internal sealed class PackageQueueItem : INotifyPropertyChanged
         PackageQueueState.Failed => "Failed",
         PackageQueueState.Cancelled => "Cancelled",
         PackageQueueState.RestartRequired => "Restart required",
+        PackageQueueState.BlockedFork => "Not run: marked as your fork",
+        PackageQueueState.BlockedIgnored => "Not run: updates ignored",
         _ => State.ToString(),
     };
 
@@ -122,7 +126,9 @@ internal sealed class PackageQueue
         var decision = PackageGate.Check(entry.Manager, entry.Id, targetVer, entry.InstallLocation, operation, forks, ignores);
         if (!decision.Allowed)
         {
-            item.State = PackageQueueState.Failed;
+            item.State = decision.Outcome == PackageOperationOutcome.BlockedFork
+                ? PackageQueueState.BlockedFork
+                : PackageQueueState.BlockedIgnored;
             item.Message = decision.Reason;
             item.Completion.TrySetResult(new(decision.Outcome, -1, decision.Reason));
             Changed?.Invoke();
@@ -269,6 +275,8 @@ internal sealed class PackageQueue
             PackageOperationOutcome.Succeeded => PackageQueueState.Succeeded,
             PackageOperationOutcome.RestartRequired => PackageQueueState.RestartRequired,
             PackageOperationOutcome.Cancelled or PackageOperationOutcome.AdminCancelled => PackageQueueState.Cancelled,
+            PackageOperationOutcome.BlockedFork => PackageQueueState.BlockedFork,
+            PackageOperationOutcome.BlockedIgnored => PackageQueueState.BlockedIgnored,
             _ => PackageQueueState.Failed,
         };
         item.Completion.TrySetResult(result);

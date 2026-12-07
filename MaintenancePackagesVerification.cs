@@ -111,6 +111,17 @@ public partial class MainWindow
                 && pwsh7Inst.Entries.Any(e => e.Id == "UserModule" && e.Scope == "Current user"),
                 "MAINT-52 PowerShell 7 parses scoped TSV rows");
 
+            // Windows PowerShell 5 parsing (installed TSV, updates, details, versions, command building)
+            var ps5 = PackageEngine.GetAdapter(PackageManagerId.PowerShell5);
+            var ps5ReadyStatus = new PackageManagerStatus(PackageManagerId.PowerShell5, "Windows PowerShell 5", PackageManagerState.Ready, "5.1.26100", @"C:\Fixture\powershell.exe", ["PSGallery"]);
+            var ps5Inst = await ps5.ListInstalledAsync(runner, ps5ReadyStatus, default);
+            var ps5Upd = await ps5.ListUpdatesAsync(runner, ps5ReadyStatus, default);
+            var ps5Req = ps5.BuildOperationRequest(ps5ReadyStatus, "LegacyModule", PackageOperationKind.Update, new(Version: "2.0.0"));
+            check(!ps5Inst.Incomplete && ps5Inst.Entries.Any(e => e.Id == "LegacyModule" && e.Version == "1.0.0" && e.Source == "PSGallery")
+                && ps5Upd.Entries.Any(e => e.Id == "LegacyModule" && e.NewVersion == "2.0.0")
+                && ps5Req.Arguments.Any(a => a.Contains("Install-Module", StringComparison.Ordinal) || a.Contains("Update-Module", StringComparison.Ordinal)),
+                "MAINT-52 Windows PowerShell 5 parses TSV rows, updates and builds module commands");
+
             // 3. WinGet <-> desktop row attachment (no duplicates)
             var desktopApp = new InstalledApp("app:reg:contoso", "Contoso Tool", "Contoso Ltd", "1.2.0", MaintenanceApps.Desktop, "This computer", 4096, "2026-01-01", "u.exe", "", @"C:\Apps\Contoso", "HKLM\\...\\Contoso", "Other installer");
             var merged = PackageEngine.MergeInstalled([desktopApp], wgInstalled.Entries);
@@ -197,7 +208,7 @@ public partial class MainWindow
             }
             check(noAllForm, "MAINT-52 no manager ever produces an 'all' update form");
 
-            // 8. Queue: per-manager serialization, cancel, installer-busy wait state, fork refusal
+            // 8. Queue: per-manager serialization, cancel queued/running, retry variants, restart-required, installer-busy wait state, fork/ignore refusal
             bool msiBusy = true;
             var queue = new PackageQueue(
                 id => detected.FirstOrDefault(s => s.Id == id),
@@ -208,8 +219,19 @@ public partial class MainWindow
 
             var blockedItem = queue.Enqueue(new(PackageManagerId.WinGet, "Contoso.Tool", "Contoso Tool", "1.2.0", NewVersion: "2.0.0"), PackageOperationKind.Update, new(), testProfile);
             var blockedRes = await blockedItem.Completion.Task;
-            check(blockedRes.Outcome == PackageOperationOutcome.BlockedFork && blockedItem.State == PackageQueueState.Failed,
-                "MAINT-56/59 queue refuses forked update immediately at queue time");
+            check(blockedRes.Outcome == PackageOperationOutcome.BlockedFork
+                && blockedItem.State == PackageQueueState.BlockedFork
+                && blockedItem.StateLabel == "Not run: marked as your fork"
+                && !blockedItem.CanRetry,
+                "MAINT-56/59 queue refuses forked update as BlockedFork ('Not run: marked as your fork') with no Retry");
+
+            var ignoredItem = queue.Enqueue(new(PackageManagerId.Chocolatey, "fabrikam-cli", "Fabrikam CLI", "2.0.0", NewVersion: "3.0.0"), PackageOperationKind.Update, new(), testProfile);
+            var ignoredRes = await ignoredItem.Completion.Task;
+            check(ignoredRes.Outcome == PackageOperationOutcome.BlockedIgnored
+                && ignoredItem.State == PackageQueueState.BlockedIgnored
+                && ignoredItem.StateLabel == "Not run: updates ignored"
+                && !ignoredItem.CanRetry,
+                "MAINT-56/59 queue refuses ignored update as BlockedIgnored ('Not run: updates ignored') with no Retry");
 
             var waitItem = queue.Enqueue(new(PackageManagerId.WinGet, "Fabrikam.Editor", "Fabrikam Editor", "1.0.0", NewVersion: "1.1.0"), PackageOperationKind.Update, new(), testProfile);
             await Task.Delay(120);
@@ -221,10 +243,73 @@ public partial class MainWindow
 
             var busyItem = queue.Enqueue(new(PackageManagerId.WinGet, "Busy.App", "Busy App", "1.0.0"), PackageOperationKind.Install, new(), testProfile);
             var busyRes = await busyItem.Completion.Task;
-            check(busyRes.Outcome == PackageOperationOutcome.InstallerBusy && busyItem.Message.Contains("Another installation is running"),
-                "MAINT-56 queue reports installer-busy result cleanly");
+            check(busyRes.Outcome == PackageOperationOutcome.InstallerBusy && busyItem.Message.Contains("Another installation is running") && busyItem.CanRetry,
+                "MAINT-56 queue reports installer-busy result cleanly with Retry");
 
-            // 9. MAINT-63 UI & Screenshots (dark/light, 100%/150%, narrow width)
+            var restartItem = queue.Enqueue(new(PackageManagerId.WinGet, "Restart.App", "Restart App", "1.0.0"), PackageOperationKind.Install, new(), testProfile);
+            var restartRes = await restartItem.Completion.Task;
+            check(restartRes.Outcome == PackageOperationOutcome.RestartRequired
+                && restartItem.State == PackageQueueState.RestartRequired
+                && restartItem.StateLabel == "Restart required",
+                "MAINT-56 queue shows Restart required state without restarting Windows");
+
+            // Retry variants: hash mismatch -> RetrySkipHash; admin failure -> RetryAsAdmin / RetryInteractive
+            var hashFailItem = queue.Enqueue(new(PackageManagerId.WinGet, "HashFail.App", "Hash Fail App", "1.0.0"), PackageOperationKind.Install, new(), testProfile);
+            await hashFailItem.Completion.Task;
+            var adminFailItem = queue.Enqueue(new(PackageManagerId.WinGet, "AdminFail.App", "Admin Fail App", "1.0.0"), PackageOperationKind.Install, new(), testProfile);
+            await adminFailItem.Completion.Task;
+            int mutCountBeforeRetry = PackageRunner.RecordedMutationsForVerification.Count;
+            var hashRetry = queue.Retry(hashFailItem, skipHash: true, profileDir: testProfile);
+            await hashRetry.Completion.Task;
+            var retryRec = PackageRunner.RecordedMutationsForVerification.Skip(mutCountBeforeRetry).LastOrDefault();
+            check(hashFailItem.CanRetry && hashFailItem.RetrySkipHash
+                && adminFailItem.CanRetry && adminFailItem.RetryAsAdmin
+                && retryRec != null && retryRec.Arguments.Contains("--ignore-security-hash"),
+                "MAINT-56 queue exposes Retry variants (as administrator, interactive, skipping hash) and applies retry options");
+
+            // Per-manager serialisation (even with maxConcurrent: 2, two WinGet items do not overlap)
+            var serialQueue = new PackageQueue(id => detected.FirstOrDefault(s => s.Id == id), maxConcurrent: 2, probeInstallerBusy: () => false);
+            bool overlapDetected = false;
+            var ser1 = serialQueue.Enqueue(new(PackageManagerId.WinGet, "Slow.A", "Slow A", "1.0.0"), PackageOperationKind.Install, new(), testProfile);
+            var ser2 = serialQueue.Enqueue(new(PackageManagerId.WinGet, "Slow.B", "Slow B", "1.0.0"), PackageOperationKind.Install, new(), testProfile);
+            while (!ser1.Completion.Task.IsCompleted || !ser2.Completion.Task.IsCompleted)
+            {
+                if (ser1.State == PackageQueueState.Running && ser2.State == PackageQueueState.Running) overlapDetected = true;
+                await Task.Delay(25);
+            }
+            check(!overlapDetected && ser1.State == PackageQueueState.Succeeded && ser2.State == PackageQueueState.Succeeded,
+                "MAINT-56 queue serialises operations per manager with zero overlap");
+
+            // Cancel queued item AND cancel running item
+            var cancelQueue = new PackageQueue(id => detected.FirstOrDefault(s => s.Id == id), maxConcurrent: 1, probeInstallerBusy: () => false);
+            var runCancelItem = cancelQueue.Enqueue(new(PackageManagerId.WinGet, "Slow.CancelRun", "Slow Cancel Run", "1.0.0"), PackageOperationKind.Install, new(), testProfile);
+            var queuedCancelItem = cancelQueue.Enqueue(new(PackageManagerId.WinGet, "Slow.CancelQueued", "Slow Cancel Queued", "1.0.0"), PackageOperationKind.Install, new(), testProfile);
+            for (int i = 0; i < 40 && runCancelItem.State != PackageQueueState.Running; i++) await Task.Delay(25);
+            bool wasQueued = queuedCancelItem.State == PackageQueueState.Queued;
+            cancelQueue.Cancel(queuedCancelItem);
+            cancelQueue.Cancel(runCancelItem);
+            await Task.WhenAll(queuedCancelItem.Completion.Task, runCancelItem.Completion.Task);
+            check(wasQueued && queuedCancelItem.State == PackageQueueState.Cancelled && runCancelItem.State == PackageQueueState.Cancelled,
+                "MAINT-56 queue cancels both a queued item and a running item");
+
+            // Options remembered per package, reused for a later update, and cleared by Reset
+            var savedOptsMap = PackagePolicyStore.LoadOptions(testProfile);
+            string optKey = PackagePolicyStore.OptionKey(PackageManagerId.WinGet, "Fabrikam.Editor");
+            savedOptsMap[optKey] = new PackageOperationOptions(PackageScope.Machine, "1.1.0", PackageArch.X64, RunAsAdministrator: true, Interactive: true, SkipHashCheck: true, IncludePrerelease: false, Source: "winget");
+            PackagePolicyStore.SaveOptions(savedOptsMap, testProfile);
+            var reloadedOpts = PackagePolicyStore.LoadOptions(testProfile);
+            bool hasSaved = reloadedOpts.TryGetValue(optKey, out var persistedOpt);
+            var optUpdateReq = winget.BuildOperationRequest(wgStatus, "Fabrikam.Editor", PackageOperationKind.Update, persistedOpt ?? new());
+            reloadedOpts.Remove(optKey);
+            PackagePolicyStore.SaveOptions(reloadedOpts, testProfile);
+            var afterResetOpts = PackagePolicyStore.LoadOptions(testProfile);
+            check(hasSaved && persistedOpt.Scope == PackageScope.Machine && persistedOpt.Interactive && persistedOpt.SkipHashCheck
+                && optUpdateReq.Arguments.Contains("--scope") && optUpdateReq.Arguments.Contains("machine")
+                && optUpdateReq.Arguments.Contains("--interactive") && optUpdateReq.Arguments.Contains("--ignore-security-hash")
+                && !afterResetOpts.ContainsKey(optKey),
+                "MAINT-55 package options persist per package, are reused on later updates and clear on Reset");
+
+            // 9. MAINT-63 UI & Screenshots (dark/light, 100%/150%, narrow width, Options + My forks dark/light)
             SetSinglePane(true);
             SetActive(Left);
             MaintenanceCommand.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
@@ -236,9 +321,108 @@ public partial class MainWindow
             check(ctrl.IsLoaded && ctrl.InstalledEntries.Length > 0 && ctrl.UpdateEntries.Length > 0,
                 "MAINT-50/51 Windows apps loads Installed and Updates tabs from fixture");
 
-            // Enqueue one fixture update so the queue panel is visibly rendered in screenshots (MAINT-63)
-            var qItem = ctrl.Queue.Enqueue(ctrl.UpdateEntries[0], PackageOperationKind.Update, new(), testProfile);
-            await qItem.Completion.Task;
+            // C5: verify S47b-only actions (Uninstall…, Find leftovers…) are hidden on Discover and Updates, shown on Installed
+            ctrl.SwitchTab(WindowsAppsTab.Installed);
+            UpdateLayout();
+            var instActions = maintenance.VisibleActionsForVerification;
+            ctrl.SwitchTab(WindowsAppsTab.Updates);
+            UpdateLayout();
+            var updActions = maintenance.VisibleActionsForVerification;
+            ctrl.SwitchTab(WindowsAppsTab.Discover);
+            UpdateLayout();
+            var discActions = maintenance.VisibleActionsForVerification;
+            check(instActions.Contains("Find leftovers…")
+                && !updActions.Contains("Uninstall…") && !updActions.Contains("Find leftovers…")
+                && !discActions.Contains("Uninstall…") && !discActions.Contains("Find leftovers…"),
+                "MAINT-54 each Windows apps view shows only its own actions (no S47b Uninstall/Find leftovers on Discover or Updates)");
+
+            // C7: Partial-failure warning banner in UI
+            ctrl.SwitchTab(WindowsAppsTab.Updates);
+            UpdateLayout();
+            check(ctrl.WarningTextForVerification.Contains("Partial results", StringComparison.OrdinalIgnoreCase)
+                && ctrl.WarningTextForVerification.Contains("msstore", StringComparison.OrdinalIgnoreCase),
+                "MAINT-51 UI displays partial-failure warning banner naming failing sources while keeping other rows");
+
+            // C7: Details-well fields (including "Not available" for missing fields)
+            var contosoUpdRow = maintenance.Rows.Items.Cast<MaintenanceRow>().FirstOrDefault(r => r.PackageId == "Contoso.Tool");
+            string detailsText = contosoUpdRow != null ? await ctrl.LoadDetailsTextAsync(contosoUpdRow) : "";
+            check(detailsText.Contains("Contoso Ltd") && detailsText.Contains("https://example.com/contoso-tool")
+                && detailsText.Contains("MIT") && detailsText.Contains("ABCDEF123456")
+                && detailsText.Contains("Not available"),
+                "MAINT-51 details well displays reported metadata fields and 'Not available' for missing fields");
+
+            // C7: Sources-tree filtering in UI (uncheck WinGet, Clear all, Select all)
+            int allUpdVisible = maintenance.Rows.Items.Count;
+            ctrl.SetSourceCheckedForVerification("WinGet", false);
+            int withoutWinGet = maintenance.Rows.Items.Count;
+            ctrl.SetAllSourcesCheckedForVerification(false);
+            int clearedCount = maintenance.Rows.Items.Count;
+            string filterEmptyTitle = ctrl.EmptyTitleForVerification;
+            ctrl.SetAllSourcesCheckedForVerification(true);
+            int restoredVisible = maintenance.Rows.Items.Count;
+            check(withoutWinGet < allUpdVisible && clearedCount == 0 && filterEmptyTitle == "No package matches the filter" && restoredVisible == allUpdVisible,
+                "MAINT-51/53 Sources tree filters visible rows, Clear shows empty-filter message and All restores rows");
+
+            // C1 UI-level check: marking fork, ignore, skip, pause drops row from Updates and recounts badge immediately
+            int badgeStart = ctrl.BadgeCountForVerification;
+            var forkRow = maintenance.Rows.Items.Cast<MaintenanceRow>().First(r => r.PackageId == "Contoso.Tool");
+            ctrl.MarkForkNow(forkRow, "My custom fork");
+            int badgeAfterFork = ctrl.BadgeCountForVerification;
+            bool forkDropped = !ctrl.UpdateEntries.Any(u => u.Id == "Contoso.Tool") && !maintenance.Rows.Items.Cast<MaintenanceRow>().Any(r => r.PackageId == "Contoso.Tool");
+
+            var permIgnoreRow = maintenance.Rows.Items.Cast<MaintenanceRow>().First(r => r.PackageId == "Fabrikam.Editor");
+            ctrl.AddIgnore(permIgnoreRow, IgnoreKind.Permanent);
+            int badgeAfterIgnore = ctrl.BadgeCountForVerification;
+
+            var skipRow = maintenance.Rows.Items.Cast<MaintenanceRow>().First(r => r.PackageId == "fabrikam-cli");
+            ctrl.AddIgnore(skipRow, IgnoreKind.SkipVersion);
+            int badgeAfterSkip = ctrl.BadgeCountForVerification;
+
+            var pauseRow = maintenance.Rows.Items.Cast<MaintenanceRow>().First(r => r.PackageId == "crates-tool");
+            ctrl.AddIgnore(pauseRow, IgnoreKind.PauseUntil, TimeSpan.FromDays(7));
+            int badgeAfterPause = ctrl.BadgeCountForVerification;
+
+            check(forkDropped && badgeAfterFork == badgeStart - 1
+                && badgeAfterIgnore == badgeAfterFork - 1
+                && badgeAfterSkip == badgeAfterIgnore - 1
+                && badgeAfterPause == badgeAfterSkip - 1,
+                "MAINT-59 marking a fork, ignore, skip or pause immediately drops the row from Updates and decrements the badge");
+
+            // C7: Discover search across multiple managers + Search in filtering
+            ctrl.SwitchTab(WindowsAppsTab.Discover);
+            ctrl.SearchBox.Text = "example";
+            await ctrl.RunDiscoverSearchAsync();
+            var multiMgrs = ctrl.DiscoverEntries.Select(e => e.Manager).Distinct().ToArray();
+            ctrl.SetSearchInForVerification(PackageManagerId.Scoop, false);
+            await ctrl.RunDiscoverSearchAsync();
+            bool scoopFilteredOut = ctrl.DiscoverEntries.All(e => e.Manager != PackageManagerId.Scoop);
+            ctrl.SetSearchInForVerification(PackageManagerId.Scoop, true);
+            await ctrl.RunDiscoverSearchAsync();
+            check(multiMgrs.Length >= 4 && scoopFilteredOut,
+                "MAINT-53 Discover searches across multiple managers and honours the Search in selector");
+
+            // C7: No-manager-ready state in UI
+            var savedStatuses = ctrl.Statuses;
+            var savedInst = ctrl.InstalledEntries;
+            var savedUpd = ctrl.UpdateEntries;
+            var allMissing = PackageEngine.AllAdapters.Select(a => new PackageManagerStatus(a.Id, a.DisplayName, PackageManagerState.NotFound, Sources: a.DefaultSources)).ToArray();
+            ctrl.SwitchTab(WindowsAppsTab.Updates);
+            ctrl.SetStatesForVerification(allMissing, [], [], []);
+            check(ctrl.EmptyTitleForVerification == "No package managers were found"
+                && ctrl.EmptyDetailForVerification.Contains("WinGet") && ctrl.EmptyDetailForVerification.Contains("Scoop"),
+                "MAINT-51 UI displays 'No package managers were found' with supported managers when none are ready");
+
+            // Restore clean fixture policy for screenshots: keep Contoso.Tool forked (so Updates excludes it while queue shows refusal), clear temporary ignores
+            PackagePolicyStore.SaveIgnores([]);
+            PackagePolicyStore.SaveForks([new("WinGet", "Contoso.Tool", "", "My custom fork")]);
+            await ctrl.LoadAllAsync([], default);
+            UpdateLayout();
+
+            // Enqueue one forked refusal (shows "Not run: marked as your fork", no Retry) and one succeeding update for queue screenshot
+            var qFork = ctrl.Queue.Enqueue(new(PackageManagerId.WinGet, "Contoso.Tool", "Contoso Tool", "1.2.0", NewVersion: "2.0.0"), PackageOperationKind.Update, new());
+            await qFork.Completion.Task;
+            var qRestart = ctrl.Queue.Enqueue(new(PackageManagerId.WinGet, "Restart.App", "Restart App", "1.0.0"), PackageOperationKind.Install, new());
+            await qRestart.Completion.Task;
 
             foreach (string theme in new[] { "dark", "light" })
             foreach (double scale in new[] { 1d, 1.5 })
@@ -250,10 +434,12 @@ public partial class MainWindow
                 Width = 1400;
                 Height = 850;
 
+                ctrl.SearchBox.Text = "";
                 ctrl.SwitchTab(WindowsAppsTab.Installed);
                 UpdateLayout();
                 await S1Verification.Snapshot(this, root, $"packages-installed-{theme}-{scale:0.0}");
 
+                ctrl.SearchBox.Text = "";
                 ctrl.SwitchTab(WindowsAppsTab.Updates);
                 UpdateLayout();
                 await S1Verification.Snapshot(this, root, $"packages-updates-{theme}-{scale:0.0}");
@@ -265,30 +451,41 @@ public partial class MainWindow
                 await S1Verification.Snapshot(this, root, $"packages-discover-{theme}-{scale:0.0}");
             }
 
-            // Narrow width screenshot
+            // Narrow width screenshot (820px)
+            Settings.NativeTheme = true;
             Settings.NativeMode = "dark";
             Settings.TextScale = 1d;
             ApplyAppearance();
             Width = 820;
             Height = 760;
+            ctrl.SearchBox.Text = "";
+            ctrl.FilterPaneOpen = false;
             ctrl.SwitchTab(WindowsAppsTab.Updates);
             UpdateLayout();
             await S1Verification.Snapshot(this, root, "packages-narrow");
+            ctrl.FilterPaneOpen = true;
 
-            // Dialogs screenshots (Options + My forks), kept offscreen via HiddenTrialPresentation
-            var optDlg = new PackageOptionsWindow(this, ctrl.UpdateEntries[0], PackageEngine.GetAdapter(ctrl.UpdateEntries[0].Manager).Capabilities, new(), ["2.0.0", "1.2.0"], "Update options");
-            HiddenTrialPresentation.Prepare(optDlg);
-            optDlg.Show();
-            optDlg.UpdateLayout();
-            await S1Verification.Snapshot(optDlg, root, "packages-options-dialog");
-            optDlg.Close();
+            // C3: Options and My forks dialogs in BOTH dark and light themes
+            var sampleEntry = ctrl.UpdateEntries.FirstOrDefault() ?? new PackageEntry(PackageManagerId.WinGet, "Fabrikam.Editor", "Fabrikam Editor", "1.0.0", NewVersion: "1.1.0", Source: "winget");
+            foreach (string theme in new[] { "dark", "light" })
+            {
+                Settings.NativeTheme = true;
+                Settings.NativeMode = theme;
+                Settings.TextScale = 1d;
+                ApplyAppearance();
 
-            var forksDlg = new MyForksWindow(this, new("WinGet", "Contoso.Tool", "", "Custom build"), testProfile);
-            HiddenTrialPresentation.Prepare(forksDlg);
-            forksDlg.Show();
-            forksDlg.UpdateLayout();
-            await S1Verification.Snapshot(forksDlg, root, "packages-my-forks-dialog");
-            forksDlg.Close();
+                var optDlg = new PackageOptionsWindow(this, sampleEntry, PackageEngine.GetAdapter(sampleEntry.Manager).Capabilities, new(), ["2.0.0", "1.2.0"], "Update options");
+                optDlg.Show();
+                optDlg.UpdateLayout();
+                await S1Verification.Snapshot(optDlg, root, $"packages-options-{theme}");
+                optDlg.Close();
+
+                var forksDlg = new MyForksWindow(this, new("WinGet", "Contoso.Tool", "", "Custom build"));
+                forksDlg.Show();
+                forksDlg.UpdateLayout();
+                await S1Verification.Snapshot(forksDlg, root, $"packages-my-forks-{theme}");
+                forksDlg.Close();
+            }
 
             Width = 1400;
             Height = 850;
@@ -371,6 +568,13 @@ public partial class MainWindow
                     Mutations = new Dictionary<string, object>
                     {
                         ["install:Busy.App"] = new { ExitCode = unchecked((int)0x8A150102), Stdout = "Installer busy\n" },
+                        ["install:Restart.App"] = new { ExitCode = unchecked((int)0x8A150109), Stdout = "Reboot required\n" },
+                        ["install:HashFail.App"] = new { ExitCode = unchecked((int)0x8A150011), Stdout = "Installer hash does not match\n" },
+                        ["install:AdminFail.App"] = new { ExitCode = unchecked((int)0x8A150019), Stdout = "Elevation required\n" },
+                        ["install:Slow.A"] = new { ExitCode = 0, Stdout = "Slow A done\n", DelayMs = 200 },
+                        ["install:Slow.B"] = new { ExitCode = 0, Stdout = "Slow B done\n", DelayMs = 200 },
+                        ["install:Slow.CancelRun"] = new { ExitCode = 0, Stdout = "Slow run\n", DelayMs = 2000 },
+                        ["install:Slow.CancelQueued"] = new { ExitCode = 0, Stdout = "Slow queued\n", DelayMs = 2000 },
                     },
                     DefaultMutation = new { ExitCode = 0, Stdout = "Successfully completed.\n" },
                 },
@@ -461,6 +665,11 @@ public partial class MainWindow
                     Executable = "",
                     VersionOutput = "",
                     VersionExitCode = 1,
+                    Installed = new
+                    {
+                        ExitCode = 0,
+                        Stdout = "##SCOPE:CurrentUser##\nLegacyModule\t1.0.0\tPSGallery\n",
+                    },
                 },
                 ["PowerShell7"] = new
                 {
@@ -481,7 +690,7 @@ public partial class MainWindow
                 ["https://crates.io/api/v1/crates/crates-tool"] = """{"crate":{"description":"Example crate","max_stable_version":"2.1.0"},"versions":[{"num":"2.1.0","yanked":false,"license":"MIT"},{"num":"1.0.0","yanked":false,"license":"MIT"}]}""",
                 ["https://azuresearch-usnc.nuget.org/query*"] = """{"data":[{"id":"example-dotnet","version":"1.2.0","description":"Example .NET tool"}]}""",
                 ["https://api.nuget.org/v3-flatcontainer/example-dotnet/index.json"] = """{"versions":["1.0.0","1.2.0"]}""",
-                ["https://www.powershellgallery.com/api/v2/FindPackagesById()*"] = """<feed xmlns="http://www.w3.org/2005/Atom" xmlns:d="http://schemas.microsoft.com/ado/2007/08/dataservices" xmlns:m="http://schemas.microsoft.com/ado/2007/08/dataservices/metadata"><entry><m:properties><d:Version>1.0.0</d:Version></m:properties></entry></feed>""",
+                ["https://www.powershellgallery.com/api/v2/FindPackagesById()*"] = """<feed xmlns="http://www.w3.org/2005/Atom" xmlns:d="http://schemas.microsoft.com/ado/2007/08/dataservices" xmlns:m="http://schemas.microsoft.com/ado/2007/08/dataservices/metadata"><entry><m:properties><d:Version>2.0.0</d:Version></m:properties></entry></feed>""",
                 ["https://www.powershellgallery.com/api/v2/Packages()*"] = """<feed xmlns="http://www.w3.org/2005/Atom" xmlns:d="http://schemas.microsoft.com/ado/2007/08/dataservices" xmlns:m="http://schemas.microsoft.com/ado/2007/08/dataservices/metadata"><entry><m:properties><d:Id>ExampleModule</d:Id><d:Version>1.0.0</d:Version><d:Description>Example PS module</d:Description></m:properties></entry></feed>""",
             },
         };

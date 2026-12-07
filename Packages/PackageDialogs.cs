@@ -3,19 +3,156 @@ using System.Text.RegularExpressions;
 using System.Windows;
 using System.Windows.Automation;
 using System.Windows.Controls;
+using System.Windows.Data;
+using System.Windows.Media;
 using Microsoft.Win32;
 
 namespace FileExplorer;
 
-// MAINT-55: Package install/update options dialog (native Pathweft WPF).
+// Shared Pathweft dialog chrome cloning SettingsWindow.xaml and NetworkMigration.cs (App.xaml styles only).
+internal static class PackageDialogChrome
+{
+    internal static (Grid Root, StackPanel Body) BuildShell(Window window, Window owner, string title, double width, double minWidth, bool resizable = false)
+    {
+        window.Owner = owner;
+        window.Title = title;
+        window.Width = width;
+        window.MinWidth = minWidth;
+        window.SizeToContent = SizeToContent.Height;
+        window.ResizeMode = resizable ? ResizeMode.CanResize : ResizeMode.NoResize;
+        window.WindowStartupLocation = owner != null ? WindowStartupLocation.CenterOwner : WindowStartupLocation.CenterScreen;
+        window.ShowInTaskbar = false;
+
+        var root = new Grid();
+        root.SetResourceReference(Panel.BackgroundProperty, "Palette.B30A0D13");
+
+        var body = new StackPanel();
+        var card = new Border { Margin = new(16), Child = body };
+        card.SetResourceReference(FrameworkElement.StyleProperty, "AuxiliaryCard");
+        root.Children.Add(card);
+        window.Content = root;
+
+        AuxiliaryWindows.Prepare(window, root, scaleContent: true);
+        window.SourceInitialized += (_, _) => MainWindow.ApplyAcrylic(window);
+#if DEBUG
+        HiddenTrialPresentation.Prepare(window);
+#endif
+        return (root, body);
+    }
+
+    internal static TextBlock Heading(string text)
+    {
+        var tb = new TextBlock { Text = text };
+        tb.SetResourceReference(FrameworkElement.StyleProperty, "AuxiliaryHeading");
+        return tb;
+    }
+
+    internal static TextBlock Hint(string text, Thickness? margin = null)
+    {
+        var tb = new TextBlock
+        {
+            Text = text,
+            FontSize = 11,
+            TextWrapping = TextWrapping.Wrap,
+            Margin = margin ?? new(0, 0, 0, 10),
+        };
+        tb.SetResourceReference(TextBlock.ForegroundProperty, "Palette.8A97AA");
+        return tb;
+    }
+
+    internal static TextBlock FieldLabel(string text, Thickness? margin = null)
+    {
+        var tb = new TextBlock
+        {
+            Text = text,
+            FontSize = 12,
+            Margin = margin ?? new(0, 6, 0, 4),
+        };
+        tb.SetResourceReference(TextBlock.ForegroundProperty, "Palette.E8EEF6");
+        return tb;
+    }
+
+    // AuxiliaryField + Bare TextBox with hint overlay: matches Pathweft dark and light themes without white Win32 boxes.
+    internal static (Border Frame, TextBox Box) FieldInput(string placeholder, string initialText = "", double minWidth = 160, string automationName = null)
+    {
+        var frame = new Border { MinWidth = minWidth, MinHeight = 32 };
+        frame.SetResourceReference(FrameworkElement.StyleProperty, "AuxiliaryField");
+
+        var grid = new Grid();
+        var box = new TextBox
+        {
+            Text = initialText ?? "",
+            FontSize = 12,
+            VerticalAlignment = VerticalAlignment.Center,
+            Background = Brushes.Transparent,
+            BorderThickness = new(0),
+        };
+        box.SetResourceReference(FrameworkElement.StyleProperty, "Bare");
+        box.SetResourceReference(Control.ForegroundProperty, "Palette.E8EEF6");
+        box.SetResourceReference(System.Windows.Controls.Primitives.TextBoxBase.CaretBrushProperty, "Palette.E8EEF6");
+        if (!string.IsNullOrEmpty(automationName)) AutomationProperties.SetName(box, automationName);
+
+        var hint = new TextBlock
+        {
+            Text = placeholder,
+            FontSize = 12,
+            VerticalAlignment = VerticalAlignment.Center,
+            IsHitTestVisible = false,
+            Visibility = string.IsNullOrEmpty(box.Text) ? Visibility.Visible : Visibility.Collapsed,
+        };
+        hint.SetResourceReference(TextBlock.ForegroundProperty, "Palette.8A97AA");
+
+        box.TextChanged += (_, _) => hint.Visibility = string.IsNullOrEmpty(box.Text) ? Visibility.Visible : Visibility.Collapsed;
+        box.GotKeyboardFocus += (_, _) => frame.SetResourceReference(Border.BorderBrushProperty, "AccentEdge");
+        box.LostKeyboardFocus += (_, _) => frame.SetResourceReference(Border.BorderBrushProperty, "Palette.16FFFFFF");
+
+        grid.Children.Add(box);
+        grid.Children.Add(hint);
+        frame.Child = grid;
+        return (frame, box);
+    }
+
+    internal static Button PrimaryButton(string content, Action onClick, bool isDefault = false)
+    {
+        var btn = new Button { Content = content, IsDefault = isDefault };
+        btn.SetResourceReference(FrameworkElement.StyleProperty, "DialogPrimary");
+        btn.Click += (_, _) => onClick();
+        return btn;
+    }
+
+    internal static Button SecondaryButton(string content, Action onClick, bool isCancel = false, bool isDefault = false)
+    {
+        var btn = new Button { Content = content, IsCancel = isCancel, IsDefault = isDefault };
+        btn.SetResourceReference(FrameworkElement.StyleProperty, "DialogSecondary");
+        btn.Click += (_, _) => onClick();
+        return btn;
+    }
+
+    internal static ListView DialogTable(double height, string automationName)
+    {
+        var lv = new ListView
+        {
+            Height = height,
+            Margin = new(0, 4, 0, 10),
+            BorderThickness = new(0),
+            Background = Brushes.Transparent,
+        };
+        lv.SetResourceReference(Control.ForegroundProperty, "Palette.E8EEF6");
+        AutomationProperties.SetName(lv, automationName);
+        return lv;
+    }
+}
+
+// MAINT-55: Package install/update options dialog (cloned from SettingsWindow / NetworkMigration styles).
 internal sealed partial class PackageOptionsWindow : Window
 {
     [GeneratedRegex(@"^[A-Za-z0-9][A-Za-z0-9._+\-]{0,79}$")]
     private static partial Regex VersionRegex();
 
-    readonly ComboBox scopeCombo = new() { MinWidth = 180, Margin = new(0, 4, 0, 10) };
-    readonly ComboBox versionCombo = new() { IsEditable = true, MinWidth = 180, Margin = new(0, 4, 0, 10) };
-    readonly ComboBox archCombo = new() { MinWidth = 180, Margin = new(0, 4, 0, 10) };
+    readonly ComboBox scopeCombo = new() { MinWidth = 200, Margin = new(0, 0, 0, 8) };
+    readonly ComboBox versionCombo = new() { MinWidth = 200, Margin = new(0, 0, 0, 6) };
+    readonly TextBox customVersionBox;
+    readonly ComboBox archCombo = new() { MinWidth = 200, Margin = new(0, 0, 0, 8) };
     readonly CheckBox runAdmin = new() { Content = "Run as administrator", Margin = new(0, 4, 0, 4) };
     readonly CheckBox interactive = new() { Content = "Interactive installer", Margin = new(0, 4, 0, 4) };
     readonly CheckBox skipHash = new() { Content = "Skip hash check", Margin = new(0, 4, 0, 4) };
@@ -28,27 +165,14 @@ internal sealed partial class PackageOptionsWindow : Window
     internal PackageOptionsWindow(Window owner, PackageEntry entry, PackageCapabilities caps, PackageOperationOptions current, string[] versions, string actionTitle)
     {
         this.entry = entry;
-        Owner = owner;
-        Title = $"{actionTitle} — {entry.Name}";
-        Width = 460;
-        MinWidth = 340;
-        SizeToContent = SizeToContent.Height;
-        ResizeMode = ResizeMode.NoResize;
-        WindowStartupLocation = WindowStartupLocation.CenterOwner;
-        ShowInTaskbar = false;
+        var (_, body) = PackageDialogChrome.BuildShell(this, owner, $"{actionTitle} — {entry.Name}", width: 480, minWidth: 360);
 
-        var body = new StackPanel();
-        var surface = new Border { Background = MainWindow.Tint(), Padding = new(20), Child = body };
-        Content = surface;
-
-        body.Children.Add(new TextBlock { Text = $"{actionTitle} · {entry.Name}", FontSize = 18, FontWeight = FontWeights.SemiBold, TextWrapping = TextWrapping.Wrap });
-        var sub = new TextBlock { Text = $"{entry.ManagerName} · {entry.Id}", Margin = new(0, 4, 0, 12), TextWrapping = TextWrapping.Wrap };
-        sub.SetResourceReference(TextBlock.ForegroundProperty, "Muted");
-        body.Children.Add(sub);
+        body.Children.Add(PackageDialogChrome.Heading($"{actionTitle} · {entry.Name}"));
+        body.Children.Add(PackageDialogChrome.Hint($"{entry.ManagerName} · {entry.Id}"));
 
         if (caps.SupportsScope)
         {
-            body.Children.Add(new TextBlock { Text = "Scope" });
+            body.Children.Add(PackageDialogChrome.FieldLabel("Scope", new(0, 2, 0, 4)));
             scopeCombo.SetResourceReference(StyleProperty, "PreviewClipCombo");
             scopeCombo.ItemsSource = new[] { "Default", "User", "Machine" };
             scopeCombo.SelectedItem = current.Scope.ToString();
@@ -56,18 +180,32 @@ internal sealed partial class PackageOptionsWindow : Window
             body.Children.Add(scopeCombo);
         }
 
+        var (customVerFrame, customVerInput) = PackageDialogChrome.FieldInput("Custom version (blank for latest)", current.Version ?? "", minWidth: 200, automationName: "Target version");
+        customVersionBox = customVerInput;
         if (caps.SupportsCustomVersion)
         {
-            body.Children.Add(new TextBlock { Text = "Version (blank for latest)" });
-            versionCombo.ItemsSource = versions is { Length: > 0 } ? new[] { "" }.Concat(versions).ToArray() : new[] { "" };
-            versionCombo.Text = current.Version ?? "";
-            AutomationProperties.SetName(versionCombo, "Target version");
-            body.Children.Add(versionCombo);
+            body.Children.Add(PackageDialogChrome.FieldLabel("Version"));
+            if (versions is { Length: > 0 })
+            {
+                versionCombo.SetResourceReference(StyleProperty, "PreviewClipCombo");
+                var choices = new[] { "Latest (default)" }.Concat(versions).ToArray();
+                versionCombo.ItemsSource = choices;
+                versionCombo.SelectedItem = !string.IsNullOrWhiteSpace(current.Version) && versions.Contains(current.Version) ? current.Version : "Latest (default)";
+                versionCombo.SelectionChanged += (_, _) =>
+                {
+                    if (versionCombo.SelectedItem is string s)
+                        customVersionBox.Text = s == "Latest (default)" ? "" : s;
+                };
+                AutomationProperties.SetName(versionCombo, "Available versions");
+                body.Children.Add(versionCombo);
+            }
+            customVerFrame.Margin = new(0, 0, 0, 8);
+            body.Children.Add(customVerFrame);
         }
 
         if (caps.SupportsArch)
         {
-            body.Children.Add(new TextBlock { Text = "Architecture" });
+            body.Children.Add(PackageDialogChrome.FieldLabel("Architecture"));
             archCombo.SetResourceReference(StyleProperty, "PreviewClipCombo");
             var arches = new List<string> { "Default" };
             foreach (var a in caps.SupportedArches ?? [PackageArch.X64, PackageArch.X86, PackageArch.Arm64])
@@ -86,31 +224,30 @@ internal sealed partial class PackageOptionsWindow : Window
         errorText.SetResourceReference(TextBlock.ForegroundProperty, "RiskHigh");
         body.Children.Add(errorText);
 
-        var buttons = new DockPanel { Margin = new(0, 16, 0, 0) };
-        var reset = new Button { Content = "Reset", MinHeight = 32, MinWidth = 84 };
-        reset.SetResourceReference(StyleProperty, "AuxiliaryAction");
-        reset.Click += (_, _) =>
+        var footer = new DockPanel { Margin = new(0, 14, 0, 0), LastChildFill = false };
+        var reset = PackageDialogChrome.SecondaryButton("Reset", () =>
         {
             scopeCombo.SelectedIndex = 0;
-            versionCombo.Text = "";
+            if (versionCombo.Items.Count > 0) versionCombo.SelectedIndex = 0;
+            customVersionBox.Text = "";
             if (archCombo.Items.Count > 0) archCombo.SelectedIndex = 0;
             runAdmin.IsChecked = false;
             interactive.IsChecked = false;
             skipHash.IsChecked = false;
             prerelease.IsChecked = false;
             WasReset = true;
-        };
+        });
         DockPanel.SetDock(reset, Dock.Left);
-        buttons.Children.Add(reset);
+        footer.Children.Add(reset);
 
-        var right = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right };
-        var ok = new Button { Content = "Run", MinHeight = 32, MinWidth = 92, Margin = new(0, 0, 8, 0), IsDefault = true };
-        var cancel = new Button { Content = "Cancel", MinHeight = 32, MinWidth = 92, IsCancel = true };
-        ok.SetResourceReference(StyleProperty, "JobAction");
-        cancel.SetResourceReference(StyleProperty, "JobAction");
-        ok.Click += (_, _) =>
+        var cancel = PackageDialogChrome.SecondaryButton("Cancel", () => DialogResult = false, isCancel: true);
+        cancel.Margin = new(8, 0, 0, 0);
+        DockPanel.SetDock(cancel, Dock.Right);
+        footer.Children.Add(cancel);
+
+        var ok = PackageDialogChrome.PrimaryButton("Run", () =>
         {
-            string ver = (versionCombo.Text ?? "").Trim();
+            string ver = (customVersionBox.Text ?? "").Trim();
             if (ver.Length > 0 && !VersionRegex().IsMatch(ver))
             {
                 errorText.Text = "Version contains unsupported characters.";
@@ -121,25 +258,21 @@ internal sealed partial class PackageOptionsWindow : Window
             Enum.TryParse<PackageArch>(archCombo.SelectedItem as string, out var ar);
             Result = new(sc, ver, ar, runAdmin.IsChecked == true, interactive.IsChecked == true, skipHash.IsChecked == true, prerelease.IsChecked == true, current.Source);
             DialogResult = true;
-        };
-        right.Children.Add(ok);
-        right.Children.Add(cancel);
-        buttons.Children.Add(right);
-        body.Children.Add(buttons);
+        }, isDefault: true);
+        DockPanel.SetDock(ok, Dock.Right);
+        footer.Children.Add(ok);
 
-        AuxiliaryWindows.Prepare(this, surface);
+        body.Children.Add(footer);
     }
 }
 
-// MAINT-58: Minimal editable "My forks" dialog.
+// MAINT-58: Editable "My forks" dialog (cloned from SettingsWindow / NetworkMigration styles).
 internal sealed class MyForksWindow : Window
 {
     readonly List<ForkEntry> entries;
-    readonly ListView list = new() { Height = 220, Margin = new(0, 8, 0, 10) };
-    readonly ComboBox managerBox = new() { MinWidth = 140, Margin = new(0, 4, 8, 6) };
-    readonly TextBox idBox = new() { MinWidth = 180, Margin = new(0, 4, 8, 6) };
-    readonly TextBox folderBox = new() { MinWidth = 220, Margin = new(0, 4, 8, 6) };
-    readonly TextBox noteBox = new() { MinWidth = 200, Margin = new(0, 4, 8, 6) };
+    readonly ListView list;
+    readonly ComboBox managerBox = new() { MinWidth = 130, Margin = new(0, 0, 8, 8) };
+    readonly TextBox idBox, folderBox, noteBox;
     readonly string profileDir;
 
     internal MyForksWindow(Window owner, ForkEntry prefill = null, string profileDir = null)
@@ -147,62 +280,50 @@ internal sealed class MyForksWindow : Window
         this.profileDir = profileDir;
         entries = [.. PackagePolicyStore.LoadForks(profileDir)];
 
-        Owner = owner;
-        Title = "My forks — Pathweft";
-        Width = 760;
-        MinWidth = 440;
-        SizeToContent = SizeToContent.Height;
-        WindowStartupLocation = WindowStartupLocation.CenterOwner;
-        ShowInTaskbar = false;
+        var (_, body) = PackageDialogChrome.BuildShell(this, owner, "My forks — Pathweft", width: 760, minWidth: 460);
 
-        var body = new StackPanel();
-        var surface = new Border { Background = MainWindow.Tint(), Padding = new(20), Child = body };
-        Content = surface;
+        body.Children.Add(PackageDialogChrome.Heading("My forks"));
+        body.Children.Add(PackageDialogChrome.Hint(
+            "Packages matching an entry here are never offered on Updates and Pathweft refuses to install or update them. Stored in your Pathweft profile only."));
 
-        body.Children.Add(new TextBlock { Text = "My forks", FontSize = 18, FontWeight = FontWeights.SemiBold });
-        var desc = new TextBlock
-        {
-            Text = "Packages matching an entry here are never offered on Updates and Pathweft refuses to install or update them. Stored in your Pathweft profile only.",
-            TextWrapping = TextWrapping.Wrap,
-            Margin = new(0, 6, 0, 8),
-        };
-        desc.SetResourceReference(TextBlock.ForegroundProperty, "Muted");
-        body.Children.Add(desc);
-
-        var gv = new GridView();
-        gv.Columns.Add(new GridViewColumn { Header = "Manager", DisplayMemberBinding = new System.Windows.Data.Binding("Manager"), Width = 110 });
-        gv.Columns.Add(new GridViewColumn { Header = "Package ID", DisplayMemberBinding = new System.Windows.Data.Binding("PackageId"), Width = 180 });
-        gv.Columns.Add(new GridViewColumn { Header = "Install folder", DisplayMemberBinding = new System.Windows.Data.Binding("InstallFolder"), Width = 220 });
-        gv.Columns.Add(new GridViewColumn { Header = "Note", DisplayMemberBinding = new System.Windows.Data.Binding("Note"), Width = 180 });
+        list = PackageDialogChrome.DialogTable(200, "My forks list");
+        var gv = new GridView { AllowsColumnReorder = false };
+        gv.Columns.Add(new GridViewColumn { Header = "Manager", DisplayMemberBinding = new Binding("Manager"), Width = 110 });
+        gv.Columns.Add(new GridViewColumn { Header = "Package ID", DisplayMemberBinding = new Binding("PackageId"), Width = 180 });
+        gv.Columns.Add(new GridViewColumn { Header = "Install folder", DisplayMemberBinding = new Binding("InstallFolder"), Width = 220 });
+        gv.Columns.Add(new GridViewColumn { Header = "Note", DisplayMemberBinding = new Binding("Note"), Width = 160 });
         list.View = gv;
-        list.Background = System.Windows.Media.Brushes.Transparent;
-        list.SetResourceReference(Control.ForegroundProperty, "Palette.E8EEF6");
-        AutomationProperties.SetName(list, "My forks list");
         RefreshList();
         body.Children.Add(list);
 
-        var form = new WrapPanel { Margin = new(0, 4, 0, 8) };
+        var form = new WrapPanel { Margin = new(0, 4, 0, 4) };
         managerBox.SetResourceReference(StyleProperty, "PreviewClipCombo");
         managerBox.ItemsSource = new[] { "Any" }.Concat(PackageManagerNames.All.Select(m => m.ToString())).ToArray();
         managerBox.SelectedItem = prefill?.Manager is { Length: > 0 } pm ? pm : "Any";
-        idBox.Tag = "Exact package ID";
-        idBox.Text = prefill?.PackageId ?? "";
-        folderBox.Tag = "Install folder (optional)";
-        folderBox.Text = prefill?.InstallFolder ?? "";
-        noteBox.Tag = "Note (optional)";
-        noteBox.Text = prefill?.Note ?? "";
+        AutomationProperties.SetName(managerBox, "Fork manager");
 
-        var browse = new Button { Content = "Browse…", MinHeight = 28, Margin = new(0, 4, 8, 6) };
-        browse.SetResourceReference(StyleProperty, "AuxiliaryAction");
+        var (idFrame, idInput) = PackageDialogChrome.FieldInput("Exact package ID", prefill?.PackageId ?? "", minWidth: 180, automationName: "Exact package ID");
+        idBox = idInput;
+        idFrame.Margin = new(0, 0, 8, 8);
+
+        var (folderFrame, folderInput) = PackageDialogChrome.FieldInput("Install folder (optional)", prefill?.InstallFolder ?? "", minWidth: 210, automationName: "Install folder");
+        folderBox = folderInput;
+        folderFrame.Margin = new(0, 0, 8, 8);
+
+        var browse = new Button { Content = "Browse…", MinHeight = 32, Margin = new(0, 0, 8, 8) };
+        browse.SetResourceReference(StyleProperty, "DialogSecondary");
+        browse.MinWidth = 84;
         browse.Click += (_, _) =>
         {
             var dlg = new OpenFolderDialog { Title = "Select fork install folder" };
             if (dlg.ShowDialog(this) == true) folderBox.Text = dlg.FolderName;
         };
 
-        var add = new Button { Content = "Add", MinHeight = 28, MinWidth = 72, Margin = new(0, 4, 8, 6) };
-        add.SetResourceReference(StyleProperty, "AuxiliaryAction");
-        add.Click += (_, _) =>
+        var (noteFrame, noteInput) = PackageDialogChrome.FieldInput("Note (optional)", prefill?.Note ?? "", minWidth: 180, automationName: "Note");
+        noteBox = noteInput;
+        noteFrame.Margin = new(0, 0, 8, 8);
+
+        var add = PackageDialogChrome.PrimaryButton("Add", () =>
         {
             string id = idBox.Text.Trim(), folder = folderBox.Text.Trim(), note = noteBox.Text.Trim();
             if (id.Length == 0 && folder.Length == 0) return;
@@ -212,45 +333,43 @@ internal sealed class MyForksWindow : Window
             PackagePolicyStore.SaveForks(entries, profileDir);
             idBox.Clear(); folderBox.Clear(); noteBox.Clear();
             RefreshList();
-        };
+        });
+        add.MinWidth = 76;
+        add.Margin = new(0, 0, 8, 8);
 
-        var remove = new Button { Content = "Remove selected", MinHeight = 28, Margin = new(0, 4, 0, 6) };
-        remove.SetResourceReference(StyleProperty, "AuxiliaryAction");
-        remove.Click += (_, _) =>
+        var remove = PackageDialogChrome.SecondaryButton("Remove selected", () =>
         {
             if (list.SelectedItem is not ForkEntry selected) return;
             entries.Remove(selected);
             PackagePolicyStore.SaveForks(entries, profileDir);
             RefreshList();
-        };
+        });
+        remove.Margin = new(0, 0, 0, 8);
 
         form.Children.Add(managerBox);
-        form.Children.Add(idBox);
-        form.Children.Add(folderBox);
+        form.Children.Add(idFrame);
+        form.Children.Add(folderFrame);
         form.Children.Add(browse);
-        form.Children.Add(noteBox);
+        form.Children.Add(noteFrame);
         form.Children.Add(add);
         form.Children.Add(remove);
         body.Children.Add(form);
 
-        var closeRow = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right, Margin = new(0, 12, 0, 0) };
-        var close = new Button { Content = "Close", MinHeight = 32, MinWidth = 92, IsCancel = true, IsDefault = true };
-        close.SetResourceReference(StyleProperty, "JobAction");
-        close.Click += (_, _) => Close();
-        closeRow.Children.Add(close);
-        body.Children.Add(closeRow);
-
-        AuxiliaryWindows.Prepare(this, surface);
+        var footer = new DockPanel { Margin = new(0, 10, 0, 0), LastChildFill = false };
+        var close = PackageDialogChrome.SecondaryButton("Close", Close, isCancel: true, isDefault: true);
+        DockPanel.SetDock(close, Dock.Right);
+        footer.Children.Add(close);
+        body.Children.Add(footer);
     }
 
     void RefreshList() => list.ItemsSource = entries.ToArray();
 }
 
-// MAINT-59: Manage ignored updates dialog.
+// MAINT-59: Manage ignored updates dialog (cloned from SettingsWindow / NetworkMigration styles).
 internal sealed class IgnoredUpdatesWindow : Window
 {
     readonly List<IgnoreEntry> entries;
-    readonly ListView list = new() { Height = 240, Margin = new(0, 8, 0, 10) };
+    readonly ListView list;
     readonly string profileDir;
 
     internal IgnoredUpdatesWindow(Window owner, string profileDir = null)
@@ -258,51 +377,35 @@ internal sealed class IgnoredUpdatesWindow : Window
         this.profileDir = profileDir;
         entries = [.. PackagePolicyStore.LoadIgnores(profileDir)];
 
-        Owner = owner;
-        Title = "Ignored updates — Pathweft";
-        Width = 620;
-        MinWidth = 380;
-        SizeToContent = SizeToContent.Height;
-        WindowStartupLocation = WindowStartupLocation.CenterOwner;
-        ShowInTaskbar = false;
+        var (_, body) = PackageDialogChrome.BuildShell(this, owner, "Ignored updates — Pathweft", width: 640, minWidth: 400);
 
-        var body = new StackPanel();
-        var surface = new Border { Background = MainWindow.Tint(), Padding = new(20), Child = body };
-        Content = surface;
+        body.Children.Add(PackageDialogChrome.Heading("Ignored updates"));
+        body.Children.Add(PackageDialogChrome.Hint("Updates covered by these rules are hidden and refused. Paused and skipped versions expire automatically."));
 
-        body.Children.Add(new TextBlock { Text = "Ignored updates", FontSize = 18, FontWeight = FontWeights.SemiBold });
-        var desc = new TextBlock { Text = "Updates covered by these rules are hidden and refused. Paused and skipped versions expire automatically.", TextWrapping = TextWrapping.Wrap, Margin = new(0, 6, 0, 8) };
-        desc.SetResourceReference(TextBlock.ForegroundProperty, "Muted");
-        body.Children.Add(desc);
-
-        var gv = new GridView();
-        gv.Columns.Add(new GridViewColumn { Header = "Manager", DisplayMemberBinding = new System.Windows.Data.Binding("Manager"), Width = 110 });
-        gv.Columns.Add(new GridViewColumn { Header = "Package ID", DisplayMemberBinding = new System.Windows.Data.Binding("PackageId"), Width = 220 });
-        gv.Columns.Add(new GridViewColumn { Header = "Rule", DisplayMemberBinding = new System.Windows.Data.Binding("Summary"), Width = 220 });
+        list = PackageDialogChrome.DialogTable(220, "Ignored updates list");
+        var gv = new GridView { AllowsColumnReorder = false };
+        gv.Columns.Add(new GridViewColumn { Header = "Manager", DisplayMemberBinding = new Binding("Manager"), Width = 110 });
+        gv.Columns.Add(new GridViewColumn { Header = "Package ID", DisplayMemberBinding = new Binding("PackageId"), Width = 220 });
+        gv.Columns.Add(new GridViewColumn { Header = "Rule", DisplayMemberBinding = new Binding("Summary"), Width = 220 });
         list.View = gv;
-        list.Background = System.Windows.Media.Brushes.Transparent;
-        list.SetResourceReference(Control.ForegroundProperty, "Palette.E8EEF6");
         list.ItemsSource = entries.ToArray();
         body.Children.Add(list);
 
-        var buttons = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right, Margin = new(0, 12, 0, 0) };
-        var remove = new Button { Content = "Remove", MinHeight = 32, MinWidth = 92, Margin = new(0, 0, 8, 0) };
-        var close = new Button { Content = "Close", MinHeight = 32, MinWidth = 92, IsCancel = true, IsDefault = true };
-        remove.SetResourceReference(StyleProperty, "JobAction");
-        close.SetResourceReference(StyleProperty, "JobAction");
-        remove.Click += (_, _) =>
+        var footer = new DockPanel { Margin = new(0, 10, 0, 0), LastChildFill = false };
+        var remove = PackageDialogChrome.SecondaryButton("Remove", () =>
         {
             if (list.SelectedItem is not IgnoreEntry sel) return;
             entries.Remove(sel);
             PackagePolicyStore.SaveIgnores(entries, profileDir);
             list.ItemsSource = entries.ToArray();
-        };
-        close.Click += (_, _) => Close();
-        buttons.Children.Add(remove);
-        buttons.Children.Add(close);
-        body.Children.Add(buttons);
+        });
+        DockPanel.SetDock(remove, Dock.Left);
+        footer.Children.Add(remove);
 
-        AuxiliaryWindows.Prepare(this, surface);
+        var close = PackageDialogChrome.SecondaryButton("Close", Close, isCancel: true, isDefault: true);
+        DockPanel.SetDock(close, Dock.Right);
+        footer.Children.Add(close);
+        body.Children.Add(footer);
     }
 }
 
@@ -324,36 +427,18 @@ internal sealed class PackageConfirmWindow : Window
 
     PackageConfirmWindow(Window owner, PackageOperationKind operation, IReadOnlyList<(PackageEntry Entry, string TargetVersion, bool IsFork)> items)
     {
-        Owner = owner;
         string verb = operation.ToString();
-        Title = $"{verb} — Pathweft";
-        Width = 520;
-        MinWidth = 360;
-        SizeToContent = SizeToContent.Height;
-        ResizeMode = ResizeMode.NoResize;
-        WindowStartupLocation = WindowStartupLocation.CenterOwner;
-        ShowInTaskbar = false;
+        var (_, body) = PackageDialogChrome.BuildShell(this, owner, $"{verb} — Pathweft", width: 520, minWidth: 360);
 
-        var body = new StackPanel();
-        var surface = new Border { Background = MainWindow.Tint(), Padding = new(20), Child = body };
-        Content = surface;
-
-        body.Children.Add(new TextBlock
-        {
-            Text = items.Count == 1 ? $"{verb} {items[0].Entry.Name}?" : $"{verb} {items.Count} packages?",
-            FontSize = 18,
-            FontWeight = FontWeights.SemiBold,
-            TextWrapping = TextWrapping.Wrap,
-        });
+        body.Children.Add(PackageDialogChrome.Heading(
+            items.Count == 1 ? $"{verb} {items[0].Entry.Name}?" : $"{verb} {items.Count} packages?"));
 
         string noteText = operation == PackageOperationKind.Uninstall
             ? "Each package's own uninstaller runs one at a time. Pathweft cannot undo an uninstall (there is no Restore); reinstall from the package's source if you need it again."
             : "Operations run in the queue one at a time. Nothing updates by itself.";
         if (items.Any(i => i.IsFork))
             noteText += "\nWarning: one or more selected packages are marked as your fork.";
-        var note = new TextBlock { Text = noteText, TextWrapping = TextWrapping.Wrap, Margin = new(0, 8, 0, 10) };
-        note.SetResourceReference(TextBlock.ForegroundProperty, "Muted");
-        body.Children.Add(note);
+        body.Children.Add(PackageDialogChrome.Hint(noteText));
 
         var list = new StackPanel();
         foreach (var (entry, ver, isFork) in items)
@@ -365,17 +450,17 @@ internal sealed class PackageConfirmWindow : Window
         }
         body.Children.Add(new ScrollViewer { Content = list, MaxHeight = 220, VerticalScrollBarVisibility = ScrollBarVisibility.Auto });
 
-        var buttons = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right, Margin = new(0, 16, 0, 0) };
-        var ok = new Button { Content = verb, MinHeight = 34, MinWidth = 100, Margin = new(0, 0, 8, 0) };
-        var cancel = new Button { Content = "Cancel", MinHeight = 34, MinWidth = 92, IsCancel = true, IsDefault = true };
-        ok.SetResourceReference(StyleProperty, "JobAction");
-        cancel.SetResourceReference(StyleProperty, "JobAction");
-        ok.Click += (_, _) => DialogResult = true;
-        buttons.Children.Add(ok);
-        buttons.Children.Add(cancel);
-        body.Children.Add(buttons);
+        var footer = new DockPanel { Margin = new(0, 14, 0, 0), LastChildFill = false };
+        var cancel = PackageDialogChrome.SecondaryButton("Cancel", () => DialogResult = false, isCancel: true, isDefault: true);
+        cancel.Margin = new(8, 0, 0, 0);
+        DockPanel.SetDock(cancel, Dock.Right);
+        footer.Children.Add(cancel);
 
-        AuxiliaryWindows.Prepare(this, surface);
+        var ok = PackageDialogChrome.PrimaryButton(verb, () => DialogResult = true);
+        DockPanel.SetDock(ok, Dock.Right);
+        footer.Children.Add(ok);
+        body.Children.Add(footer);
+
         Loaded += (_, _) => cancel.Focus();
     }
 }
