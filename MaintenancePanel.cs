@@ -25,8 +25,9 @@ internal sealed class MaintenancePanel : Border,IAsyncDisposable
     readonly TextBlock title=new(){Text="Maintenance",FontSize=18,FontWeight=FontWeights.SemiBold,TextTrimming=TextTrimming.CharacterEllipsis},status=new(){TextWrapping=TextWrapping.Wrap,Margin=new(0,8,0,0)},description=new(){TextWrapping=TextWrapping.Wrap,Margin=new(0,8,0,12)};
     readonly WrapPanel actions=new();
     readonly Button change,protectedReview,restore,resetDefault,restorePoint,export,import,findLeftovers,openTweak,cancel;
-    // Windows apps (MAINT-32..36): the current inventory by identity, apps removed in this session (for leftovers) and uninstaller signatures.
+    // Windows apps (MAINT-32..36, MAINT-50..59): S47b inventory + package manager controller.
     readonly Dictionary<string,InstalledApp> apps=new();readonly Dictionary<string,(InstalledApp App,string State)> removedApps=new();readonly Dictionary<string,string> signatures=new();
+    readonly WindowsAppsController packages;
     // Security check (MAINT-40/41): finding row -> Windows tweak changing the same value, and how the list was read.
     readonly Dictionary<string,string> securityTweaks=new();string securityAccess="";
     readonly Dictionary<string,CleanupReview> reviews=new();
@@ -57,6 +58,7 @@ internal sealed class MaintenancePanel : Border,IAsyncDisposable
     internal ListView Rows=>table;
     internal string State=>status.Text;
 #if DEBUG
+    internal WindowsAppsController PackagesForVerification=>packages;
     internal string CleanupSummaryForVerification=>cardValues[0].Text;
     internal Func<int,Task> AnalyzeStepForVerification;
     internal bool CleanEnabledForVerification=>change.IsEnabled;
@@ -101,9 +103,12 @@ internal sealed class MaintenancePanel : Border,IAsyncDisposable
         var grid=new Grid();grid.RowDefinitions.Add(new(){Height=GridLength.Auto});grid.RowDefinitions.Add(new());
         var heading=new DockPanel();var back=new Button{Content="Back to files",MinHeight=32};back.SetResourceReference(StyleProperty,"AuxiliaryAction");back.Click+=(_,_)=>{Collapse();Back?.Invoke();};DockPanel.SetDock(back,Dock.Right);heading.Children.Add(back);heading.Children.Add(title);grid.Children.Add(heading);
         var content=new Grid{Margin=new(0,14,0,0)};Grid.SetRow(content,1);grid.Children.Add(content);
-        var body=new Grid();foreach(var height in new[]{GridLength.Auto,new GridLength(1,GridUnitType.Star),GridLength.Auto,GridLength.Auto,GridLength.Auto})body.RowDefinitions.Add(new(){Height=height});
+        var body=new Grid();foreach(var height in new[]{GridLength.Auto,new GridLength(1,GridUnitType.Star),GridLength.Auto,GridLength.Auto,GridLength.Auto,GridLength.Auto})body.RowDefinitions.Add(new(){Height=height});
         var scroll=new ScrollViewer{VerticalScrollBarVisibility=ScrollBarVisibility.Auto,HorizontalScrollBarVisibility=ScrollBarVisibility.Disabled,Content=body};content.Children.Add(scroll);
-        var intro=new StackPanel();description.SetResourceReference(TextBlock.ForegroundProperty,"Muted");intro.Children.Add(description);body.Children.Add(intro);
+        packages=new WindowsAppsController(this,table);
+        var intro=new StackPanel();description.SetResourceReference(TextBlock.ForegroundProperty,"Muted");intro.Children.Add(description);
+        intro.Children.Add(packages.TopBar);intro.Children.Add(packages.WarningBanner);intro.Children.Add(packages.EmptyStateBanner);
+        body.Children.Add(intro);
         groups.SetResourceReference(StyleProperty,"PreviewClipCombo");AutomationProperties.SetName(groups,"Maintenance category filter");
         goals.SetResourceReference(StyleProperty,"PreviewClipCombo");AutomationProperties.SetName(goals,"Windows tweak goal filter");
         search.SetResourceReference(StyleProperty,"PerformanceFilter");
@@ -117,21 +122,31 @@ internal sealed class MaintenancePanel : Border,IAsyncDisposable
         closeExplanation.SetResourceReference(StyleProperty,"IconButton");AutomationProperties.SetName(closeExplanation,"Close details");
         // Dismissing hides only the details; the selection and its actions stay. Selecting another row shows them again.
         closeExplanation.Click+=(_,_)=>{dismissedExplanation=(table.SelectedItem as MaintenanceRow)?.Id;Explain();table.Focus();};
-        table.PreviewKeyDown+=(_,e)=>{if(e.Key==Key.Escape&&explanation.Visibility==Visibility.Visible){closeExplanation.RaiseEvent(new RoutedEventArgs(System.Windows.Controls.Primitives.ButtonBase.ClickEvent));e.Handled=true;}};
+        table.PreviewKeyDown+=(_,e)=>{
+            if(e.Key==Key.Escape&&explanation.Visibility==Visibility.Visible){closeExplanation.RaiseEvent(new RoutedEventArgs(System.Windows.Controls.Primitives.ButtonBase.ClickEvent));e.Handled=true;}
+            else if(e.Key==Key.Enter&&Category=="Windows apps"&&table.SelectedItem is MaintenanceRow){dismissedExplanation=null;Explain();e.Handled=true;}
+        };
         explanationText.SetResourceReference(Control.ForegroundProperty,"Muted");AutomationProperties.SetName(explanationText,"Selected maintenance assessment");
         var well=new DockPanel();DockPanel.SetDock(titleRow,Dock.Top);well.Children.Add(titleRow);
         well.Children.Add(new ScrollViewer{Content=detail,MaxHeight=124,VerticalScrollBarVisibility=ScrollBarVisibility.Auto});explanation.Child=well;Grid.SetRow(explanation,2);body.Children.Add(explanation);
         table.SetResourceReference(Control.ForegroundProperty,"Palette.E8EEF6");VirtualizingPanel.SetIsVirtualizing(table,true);VirtualizingPanel.SetIsVirtualizingWhenGrouping(table,true);VirtualizingPanel.SetVirtualizationMode(table,VirtualizationMode.Recycling);ScrollViewer.SetCanContentScroll(table,true);
         VirtualizingPanel.SetScrollUnit(table,ScrollUnit.Pixel);VirtualizingPanel.SetCacheLengthUnit(table,VirtualizationCacheLengthUnit.Page);VirtualizingPanel.SetCacheLength(table,new VirtualizationCacheLength(1));
-        Columns();Grid.SetRow(table,1);body.Children.Add(table);AutomationProperties.SetName(table,"Maintenance items");
+        Columns();
+        var tableArea=new Grid();tableArea.ColumnDefinitions.Add(new(){Width=GridLength.Auto});tableArea.ColumnDefinitions.Add(new(){Width=new GridLength(1,GridUnitType.Star)});
+        Grid.SetColumn(packages.FilterPane,0);Grid.SetColumn(table,1);tableArea.Children.Add(packages.FilterPane);tableArea.Children.Add(table);
+        Grid.SetRow(tableArea,1);body.Children.Add(tableArea);AutomationProperties.SetName(table,"Maintenance items");
         table.AddHandler(GridViewColumnHeader.ClickEvent,new RoutedEventHandler((_,e)=>
         {
-            if(e.OriginalSource is not GridViewColumnHeader {Tag:string property})return;
+            if(e.OriginalSource is not GridViewColumnHeader {Tag:string property}||property.Length==0)return;
+            if(Category=="Windows apps"&&packages.IsLoaded&&packages.HandleHeaderSort(property))return;
             var current=sorts.GetValueOrDefault(Category,("Name",ListSortDirection.Ascending));
             sorts[Category]=(property,current.Item1==property&&current.Item2==ListSortDirection.Ascending?ListSortDirection.Descending:ListSortDirection.Ascending);
             SortRows();
         }));
-        actions.Margin=new Thickness(0,12,0,0);Grid.SetRow(actions,3);body.Children.Add(actions);
+        var actionContainer=new StackPanel{Margin=new Thickness(0,12,0,0)};
+        actionContainer.Children.Add(packages.ActionBar);actionContainer.Children.Add(actions);
+        Grid.SetRow(actionContainer,3);body.Children.Add(actionContainer);
+        Grid.SetRow(packages.QueuePanel,4);body.Children.Add(packages.QueuePanel);
         change=Button("Apply",Change);protectedReview=Button("Use administrator access",ReviewProtected);restore=Button("Restore",()=>Apply("restore"));
         resetDefault=Button("Restore Windows default",()=>Apply("reset-default"));
         resetDefault.ToolTip="Remove the policy values this rule manages so Windows uses its default. The previous values are saved for Restore.";
@@ -151,8 +166,8 @@ internal sealed class MaintenancePanel : Border,IAsyncDisposable
         cancel=new Button{Content="Cancel",MinHeight=32,Margin=new(0,0,8,6)};cancel.SetResourceReference(StyleProperty,"AuxiliaryAction");
         cancel.Click+=(_,_)=>{reading.Cancel();status.Text="Cancelling…";};
         foreach(var button in new[]{change,protectedReview,restore,resetDefault,restorePoint,export,import,findLeftovers,openTweak,cancel})actions.Children.Add(button);
-        status.SetResourceReference(TextBlock.ForegroundProperty,"Muted");Grid.SetRow(status,4);body.Children.Add(status);
-        Child=grid;table.SelectionChanged+=(_,_)=>{if(table.SelectedItem is MaintenanceRow row)selections[Category]=row.Id;Explain();UpdateActions();};
+        status.SetResourceReference(TextBlock.ForegroundProperty,"Muted");Grid.SetRow(status,5);body.Children.Add(status);
+        Child=grid;table.SelectionChanged+=(_,_)=>{if(table.SelectedItem is MaintenanceRow row)selections[Category]=row.Id;Explain();UpdateActions();if(Category=="Windows apps")packages.RebuildActionBar();};
         var groupCaption=new FrameworkElementFactory(typeof(TextBlock));groupCaption.SetBinding(TextBlock.TextProperty,new Binding("Name"));groupCaption.SetValue(TextBlock.FontWeightProperty,FontWeights.SemiBold);groupCaption.SetValue(MarginProperty,new Thickness(8,12,0,6));groupCaption.SetResourceReference(TextBlock.ForegroundProperty,"Muted");
         table.GroupStyle.Add(new GroupStyle{HeaderTemplate=new DataTemplate{VisualTree=groupCaption}});
         for(int i=0;i<Categories.Length;i++)
@@ -172,7 +187,9 @@ internal sealed class MaintenancePanel : Border,IAsyncDisposable
                 bool revisiting=!visitedCategories.Add(Category);
                 if(loadedRows.TryGetValue(Category,out var cached))
                 {
-                    Present(cached);if(!busy){ShowRowCount(Category,cached);if(revisiting)Queue(RefreshVisible,true);}else if(revisiting)refreshPending=true;
+                    Present(cached);
+                    if(Category=="Windows apps"&&!packages.IsLoaded){if(!busy)Queue(Load,true);else refreshPending=true;}
+                    else if(!busy){ShowRowCount(Category,cached);if(revisiting)Queue(RefreshVisible,true);}else if(revisiting)refreshPending=true;
                     UpdateActions();
                 }
                 else
@@ -188,7 +205,7 @@ internal sealed class MaintenancePanel : Border,IAsyncDisposable
         };
         void Fit()
         {
-            body.Height=Math.Max(scroll.ActualHeight,intro.ActualHeight+explanation.ActualHeight+actions.ActualHeight+status.ActualHeight+170);
+            body.Height=Math.Max(scroll.ActualHeight,intro.ActualHeight+explanation.ActualHeight+actions.ActualHeight+packages.ActionBar.ActualHeight+packages.QueuePanel.ActualHeight+status.ActualHeight+220);
         }
         SizeChanged+=(_,_)=>{Presentation();Fit();};scroll.SizeChanged+=(_,_)=>Fit();actions.SizeChanged+=(_,_)=>Fit();explanation.SizeChanged+=(_,_)=>Fit();
         UpdateActions();
@@ -235,6 +252,7 @@ internal sealed class MaintenancePanel : Border,IAsyncDisposable
         loadedRows[category]=rows;
         if(category!=Category)return;
         Present(rows);
+        if(category=="Windows apps"){await packages.LoadAllAsync(apps.Values.ToArray(),reading.Token);}
         ShowRowCount(category,rows);
     }
     async Task<MaintenanceRow[]> ReadApps()
@@ -310,8 +328,10 @@ internal sealed class MaintenancePanel : Border,IAsyncDisposable
             _=>"Programs, Store apps and package-manager apps installed on this PC. Uninstall runs each app's own uninstaller; select several to uninstall them one after another. Find leftovers checks what a removed app left behind."
         };
         Presentation();
+        packages.SetVisible(category=="Windows apps");
         if(category=="Cleanup")rows=rows.Select(r=>analyzedRows.GetValueOrDefault(r.Id,r)).ToArray();
         SetRows(rows);if(updateSummary)Summary(category,rows);
+        if(category=="Windows apps"&&packages.IsLoaded)packages.RenderCurrentTab();
     }
     static string SecurityDescription()
     {
@@ -419,6 +439,12 @@ internal sealed class MaintenancePanel : Border,IAsyncDisposable
         catch(OperationCanceledException){return new("Not waited","Pathweft stopped waiting; the uninstaller may still be open.");}
         if(!reply.Ok)throw new IOException(reply.Message);
         return JsonSerializer.Deserialize<MaintenanceApps.Outcome>(reply.Message)??throw new InvalidDataException("Invalid uninstall result");
+    }
+    internal void TriggerS47bUninstall(MaintenanceRow[] rows)
+    {
+        table.SelectedItems.Clear();
+        foreach(var r in rows)table.SelectedItems.Add(r);
+        Queue(UninstallApps);
     }
     // MAINT-34/35: confirmation names every app; one uninstaller at a time in BCU order; Cancel stops between apps.
     async Task UninstallApps()
@@ -638,7 +664,7 @@ internal sealed class MaintenancePanel : Border,IAsyncDisposable
         goals.ItemsSource=new[]{"All goals"}.Concat(rows.Select(r=>r.Goal).Where(g=>g.Length>0).Distinct().Order(StringComparer.CurrentCultureIgnoreCase)).ToArray();
         goals.SelectedItem=goals.Items.Cast<string>().Contains(previousGoal)?previousGoal:"All goals";
         goals.Visibility=Category=="Windows tweaks"?Visibility.Visible:Visibility.Collapsed;updatingFilters=false;
-        filters.Visibility=Category=="Cleanup"?Visibility.Collapsed:Visibility.Visible;
+        filters.Visibility=Category is "Cleanup" or "Windows apps"?Visibility.Collapsed:Visibility.Visible;
         table.SelectionMode=Category is "Windows apps" or "Startup"?SelectionMode.Extended:SelectionMode.Single;
         search.Tag=Category=="Windows apps"?"Search apps and publishers":"Search settings and effects";
         table.ItemsSource=rows;SortRows();table.SelectedItem=rows.FirstOrDefault(r=>r.Id==selected&&Matches(r));Explain();
@@ -676,6 +702,11 @@ internal sealed class MaintenancePanel : Border,IAsyncDisposable
         };
         string signature="";
         if(Category=="Windows apps"&&apps.TryGetValue(row.Id,out var app)&&!signatures.TryGetValue(row.Id,out signature)){signature=signatures[row.Id]="Checking the uninstaller's signature…";_=Sign(app);}
+        if(Category=="Windows apps"&&row.Entry!=null&&!apps.ContainsKey(row.Id))
+        {
+            var captured=row;
+            _=LoadPackageDetails(captured);
+        }
         // A protected app's guidance already says why, and a Store app's effect line says how it is removed; those detail lines would repeat them.
         string details=Category!="Windows apps"?row.Details:string.Join("\n",row.Details.Split('\n').Where(line=>!line.StartsWith("Protected · ",StringComparison.Ordinal)&&
             !(row.Type==MaintenanceApps.Store&&line.StartsWith("Uninstall: ",StringComparison.Ordinal))));
@@ -687,6 +718,11 @@ internal sealed class MaintenancePanel : Border,IAsyncDisposable
             link.RequestNavigate+=(_,e)=>{System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(e.Uri.AbsoluteUri){UseShellExecute=true});e.Handled=true;};
             sourceText.Inlines.Add(link);
         }
+    }
+    async Task LoadPackageDetails(MaintenanceRow row)
+    {
+        string text=await packages.LoadDetailsTextAsync(row);
+        if(!disposed&&Category=="Windows apps"&&(table.SelectedItem as MaintenanceRow)?.Id==row.Id)explanationText.Text=text;
     }
     async Task Sign(InstalledApp app)
     {

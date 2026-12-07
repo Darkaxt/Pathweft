@@ -1,0 +1,984 @@
+using System.ComponentModel;
+using System.Diagnostics;
+using System.IO;
+using System.Windows;
+using System.Windows.Automation;
+using System.Windows.Controls;
+using System.Windows.Controls.Primitives;
+using System.Windows.Data;
+using System.Windows.Input;
+using System.Windows.Media;
+
+namespace FileExplorer;
+
+internal enum WindowsAppsTab
+{
+    Discover,
+    Updates,
+    Installed,
+}
+
+// MAINT-50..MAINT-59: Controls the Discover / Updates / Installed views, collapsible filter pane,
+// Sources tree, search options, queue panel, and actions inside MaintenancePanel's Windows apps category.
+internal sealed class WindowsAppsController
+{
+    readonly MaintenancePanel host;
+    readonly ListView table;
+
+    internal WindowsAppsTab ActiveTab { get; private set; } = WindowsAppsTab.Installed;
+    internal PackageManagerStatus[] Statuses { get; private set; } = [];
+    internal PackageEntry[] DiscoverEntries { get; private set; } = [];
+    internal PackageEntry[] UpdateEntries { get; private set; } = [];
+    internal PackageEntry[] InstalledEntries { get; private set; } = [];
+    internal PackageQueue Queue { get; }
+
+    internal readonly DockPanel TopBar = new() { Margin = new(0, 0, 0, 8), Visibility = Visibility.Collapsed };
+    readonly Button discoverTab, updatesTab, installedTab, toggleFilterBtn;
+    readonly Border updatesBadge;
+    readonly TextBlock updatesBadgeText;
+    readonly TextBlock lastLoadedText = new() { VerticalAlignment = VerticalAlignment.Center, Margin = new(10, 0, 0, 0) };
+
+    internal readonly Border WarningBanner = new() { Padding = new(10, 6, 10, 6), Margin = new(0, 0, 0, 8), CornerRadius = new(6), Visibility = Visibility.Collapsed };
+    readonly TextBlock warningText = new() { TextWrapping = TextWrapping.Wrap };
+
+    internal readonly Border EmptyStateBanner = new() { Padding = new(14), Margin = new(0, 0, 0, 8), CornerRadius = new(8), Visibility = Visibility.Collapsed };
+    readonly TextBlock emptyTitle = new() { FontWeight = FontWeights.SemiBold, FontSize = 14 };
+    readonly TextBlock emptyDetail = new() { TextWrapping = TextWrapping.Wrap, Margin = new(0, 4, 0, 0) };
+
+    internal readonly Border FilterPane = new() { Width = 240, Padding = new(10), Margin = new(0, 0, 10, 0), CornerRadius = new(8), Visibility = Visibility.Collapsed };
+    readonly StackPanel sourcesPanel = new();
+    readonly ComboBox searchFieldCombo = new() { Margin = new(0, 4, 0, 6) };
+    readonly CheckBox caseSensitiveBox = new() { Content = "Case sensitive", Margin = new(0, 2, 0, 2) };
+    readonly CheckBox ignoreSpecialBox = new() { Content = "Ignore special characters", IsChecked = true, Margin = new(0, 2, 0, 2) };
+    readonly CheckBox searchAsTypeBox = new() { Content = "Search as I type", IsChecked = true, Margin = new(0, 2, 0, 6) };
+    readonly StackPanel searchInPanel = new() { Visibility = Visibility.Collapsed, Margin = new(0, 6, 0, 0) };
+    readonly WrapPanel searchInChecks = new();
+    readonly Dictionary<PackageManagerId, CheckBox> searchInBoxes = [];
+    readonly Dictionary<string, CheckBox> sourceTreeBoxes = new(StringComparer.OrdinalIgnoreCase);
+
+    internal readonly TextBox SearchBox = new() { Tag = "Search packages…", Width = 240, MinHeight = 32, Margin = new(0, 0, 8, 0), Padding = new(10, 5, 10, 5) };
+    readonly Button searchGoBtn;
+
+    internal readonly Border QueuePanel = new() { Padding = new(10), Margin = new(0, 10, 0, 0), CornerRadius = new(8), Visibility = Visibility.Collapsed };
+    readonly StackPanel queueRows = new();
+
+    internal readonly WrapPanel ActionBar = new() { Margin = new(0, 10, 0, 0), Visibility = Visibility.Collapsed };
+    readonly CheckBox selectAllCheck = new() { IsThreeState = true, VerticalAlignment = VerticalAlignment.Center };
+
+    readonly Dictionary<WindowsAppsTab, (string Property, ListSortDirection Direction)> viewSorts = new()
+    {
+        [WindowsAppsTab.Discover] = ("Name", ListSortDirection.Ascending),
+        [WindowsAppsTab.Updates] = ("Name", ListSortDirection.Ascending),
+        [WindowsAppsTab.Installed] = ("Name", ListSortDirection.Ascending),
+    };
+
+    readonly Dictionary<string, PackageDetails> detailsCache = new(StringComparer.OrdinalIgnoreCase);
+    DateTime? updatesLoadedAt, installedLoadedAt;
+    string[] currentWarnings = [];
+    bool updatingChecks;
+    CancellationTokenSource loadCts = new();
+    internal bool IsLoaded { get; private set; }
+    internal bool FilterPaneOpen { get => Settings.PackagesFilterPane; set { Settings.PackagesFilterPane = value; Settings.Save(); UpdateFilterPaneVisibility(); } }
+
+    internal WindowsAppsController(MaintenancePanel host, ListView table)
+    {
+        this.host = host;
+        this.table = table;
+        LoadSavedSorts();
+
+        Queue = new PackageQueue(
+            id => Statuses.FirstOrDefault(s => s.Id == id),
+            async mgr => await host.Dispatcher.InvokeAsync(async () => await RefreshAfterMutationAsync(mgr))
+        );
+        Queue.Changed += () => host.Dispatcher.InvokeAsync(RenderQueue);
+
+        // Top tab strip (MAINT-50)
+        var tabRow = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
+        discoverTab = MakeTabButton("Discover", WindowsAppsTab.Discover);
+
+        var updatesContent = new StackPanel { Orientation = Orientation.Horizontal };
+        updatesContent.Children.Add(new TextBlock { Text = "Updates", VerticalAlignment = VerticalAlignment.Center });
+        updatesBadgeText = new TextBlock { FontSize = 11, FontWeight = FontWeights.SemiBold, Foreground = Brushes.White };
+        updatesBadge = new Border { CornerRadius = new(9), Padding = new(6, 1, 6, 1), Margin = new(6, 0, 0, 0), Visibility = Visibility.Collapsed, Child = updatesBadgeText };
+        updatesBadge.SetResourceReference(Border.BackgroundProperty, "Accent");
+        updatesContent.Children.Add(updatesBadge);
+        updatesTab = MakeTabButton(updatesContent, WindowsAppsTab.Updates, "Updates");
+
+        installedTab = MakeTabButton("Installed", WindowsAppsTab.Installed);
+        tabRow.Children.Add(discoverTab);
+        tabRow.Children.Add(updatesTab);
+        tabRow.Children.Add(installedTab);
+
+        toggleFilterBtn = new Button { Content = "Filters", MinHeight = 30, Margin = new(12, 0, 8, 0) };
+        toggleFilterBtn.SetResourceReference(FrameworkElement.StyleProperty, "AuxiliaryAction");
+        toggleFilterBtn.Click += (_, _) => FilterPaneOpen = !FilterPaneOpen;
+        tabRow.Children.Add(toggleFilterBtn);
+
+        SearchBox.SetResourceReference(FrameworkElement.StyleProperty, "PerformanceFilter");
+        AutomationProperties.SetName(SearchBox, "Search packages");
+        SearchBox.TextChanged += (_, _) =>
+        {
+            if (ActiveTab != WindowsAppsTab.Discover && searchAsTypeBox.IsChecked == true)
+                ApplyViewFilter();
+        };
+        SearchBox.KeyDown += (_, e) =>
+        {
+            if (e.Key == Key.Enter)
+            {
+                e.Handled = true;
+                if (ActiveTab == WindowsAppsTab.Discover) _ = RunDiscoverSearchAsync();
+                else ApplyViewFilter();
+            }
+        };
+
+        searchGoBtn = new Button { Content = "Search", MinHeight = 30, Margin = new(0, 0, 8, 0) };
+        searchGoBtn.SetResourceReference(FrameworkElement.StyleProperty, "AuxiliaryAction");
+        searchGoBtn.Click += (_, _) =>
+        {
+            if (ActiveTab == WindowsAppsTab.Discover) _ = RunDiscoverSearchAsync();
+            else ApplyViewFilter();
+        };
+
+        var searchWrap = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right };
+        searchWrap.Children.Add(SearchBox);
+        searchWrap.Children.Add(searchGoBtn);
+        lastLoadedText.SetResourceReference(TextBlock.ForegroundProperty, "Muted");
+        searchWrap.Children.Add(lastLoadedText);
+
+        DockPanel.SetDock(tabRow, Dock.Left);
+        TopBar.Children.Add(tabRow);
+        TopBar.Children.Add(searchWrap);
+
+        // Warning & empty banners
+        WarningBanner.SetResourceReference(Border.BackgroundProperty, "Palette.0AFFFFFF");
+        warningText.SetResourceReference(TextBlock.ForegroundProperty, "RiskCaution");
+        WarningBanner.Child = warningText;
+
+        EmptyStateBanner.SetResourceReference(Border.BackgroundProperty, "Palette.0AFFFFFF");
+        emptyDetail.SetResourceReference(TextBlock.ForegroundProperty, "Muted");
+        var emptyStack = new StackPanel();
+        emptyStack.Children.Add(emptyTitle);
+        emptyStack.Children.Add(emptyDetail);
+        EmptyStateBanner.Child = emptyStack;
+
+        // Collapsible left filter pane (MAINT-51, MAINT-53)
+        FilterPane.SetResourceReference(Border.BackgroundProperty, "Palette.0AFFFFFF");
+        var filterScroll = new ScrollViewer { VerticalScrollBarVisibility = ScrollBarVisibility.Auto };
+        var filterBody = new StackPanel();
+
+        filterBody.Children.Add(new TextBlock { Text = "Search options", FontWeight = FontWeights.SemiBold, Margin = new(0, 0, 0, 4) });
+        searchFieldCombo.SetResourceReference(FrameworkElement.StyleProperty, "PreviewClipCombo");
+        searchFieldCombo.ItemsSource = new[] { "Name or ID", "Name", "ID", "Exact" };
+        searchFieldCombo.SelectedIndex = 0;
+        searchFieldCombo.SelectionChanged += (_, _) => ApplyViewFilter();
+        caseSensitiveBox.Click += (_, _) => ApplyViewFilter();
+        ignoreSpecialBox.Click += (_, _) => ApplyViewFilter();
+        filterBody.Children.Add(searchFieldCombo);
+        filterBody.Children.Add(caseSensitiveBox);
+        filterBody.Children.Add(ignoreSpecialBox);
+        filterBody.Children.Add(searchAsTypeBox);
+
+        searchInPanel.Children.Add(new TextBlock { Text = "Search in", FontWeight = FontWeights.SemiBold, Margin = new(0, 4, 0, 4) });
+        searchInPanel.Children.Add(searchInChecks);
+        filterBody.Children.Add(searchInPanel);
+
+        var srcHeader = new DockPanel { Margin = new(0, 10, 0, 4) };
+        var srcTitle = new TextBlock { Text = "Sources", FontWeight = FontWeights.SemiBold, VerticalAlignment = VerticalAlignment.Center };
+        var srcBtns = new StackPanel { Orientation = Orientation.Horizontal };
+        var allBtn = new Button { Content = "All", MinHeight = 24, Padding = new(6, 1, 6, 1), Margin = new(0, 0, 4, 0) };
+        var clearBtn = new Button { Content = "Clear", MinHeight = 24, Padding = new(6, 1, 6, 1) };
+        allBtn.SetResourceReference(FrameworkElement.StyleProperty, "AuxiliaryAction");
+        clearBtn.SetResourceReference(FrameworkElement.StyleProperty, "AuxiliaryAction");
+        allBtn.Click += (_, _) => SetAllSourcesChecked(true);
+        clearBtn.Click += (_, _) => SetAllSourcesChecked(false);
+        srcBtns.Children.Add(allBtn);
+        srcBtns.Children.Add(clearBtn);
+        DockPanel.SetDock(srcBtns, Dock.Right);
+        srcHeader.Children.Add(srcBtns);
+        srcHeader.Children.Add(srcTitle);
+        filterBody.Children.Add(srcHeader);
+        filterBody.Children.Add(sourcesPanel);
+
+        filterScroll.Content = filterBody;
+        FilterPane.Child = filterScroll;
+
+        // Queue panel (MAINT-56)
+        QueuePanel.SetResourceReference(Border.BackgroundProperty, "Palette.0AFFFFFF");
+        var qWrap = new StackPanel();
+        qWrap.Children.Add(new TextBlock { Text = "Operation queue", FontWeight = FontWeights.SemiBold, Margin = new(0, 0, 0, 6) });
+        qWrap.Children.Add(queueRows);
+        QueuePanel.Child = qWrap;
+
+        // Tri-state select-all checkbox
+        selectAllCheck.Click += (_, _) =>
+        {
+            bool target = selectAllCheck.IsChecked == true;
+            updatingChecks = true;
+            foreach (MaintenanceRow row in table.Items) row.Checked = target;
+            updatingChecks = false;
+            table.Items.Refresh();
+            UpdateSelectAllState();
+            RebuildActionBar();
+        };
+
+        UpdateTabStyles();
+    }
+
+    Button MakeTabButton(object content, WindowsAppsTab tab, string autoName = null)
+    {
+        var btn = new Button { Content = content, MinHeight = 32, Margin = new(0, 0, 6, 0), Padding = new(12, 4, 12, 4) };
+        btn.SetResourceReference(FrameworkElement.StyleProperty, "AuxiliaryAction");
+        AutomationProperties.SetName(btn, autoName ?? content.ToString());
+        btn.Click += (_, _) => SwitchTab(tab);
+        return btn;
+    }
+
+    internal void SetVisible(bool visible)
+    {
+        var v = visible ? Visibility.Visible : Visibility.Collapsed;
+        TopBar.Visibility = v;
+        ActionBar.Visibility = v;
+        if (!visible)
+        {
+            FilterPane.Visibility = Visibility.Collapsed;
+            WarningBanner.Visibility = Visibility.Collapsed;
+            EmptyStateBanner.Visibility = Visibility.Collapsed;
+            QueuePanel.Visibility = Visibility.Collapsed;
+        }
+        else
+        {
+            UpdateFilterPaneVisibility();
+            QueuePanel.Visibility = Queue.Items.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
+        }
+    }
+
+    void UpdateFilterPaneVisibility()
+    {
+        FilterPane.Visibility = host.Category == "Windows apps" && Settings.PackagesFilterPane ? Visibility.Visible : Visibility.Collapsed;
+        toggleFilterBtn.Tag = Settings.PackagesFilterPane ? "on" : null;
+    }
+
+    internal void SwitchTab(WindowsAppsTab tab)
+    {
+        ActiveTab = tab;
+        UpdateTabStyles();
+        searchInPanel.Visibility = tab == WindowsAppsTab.Discover ? Visibility.Visible : Visibility.Collapsed;
+        searchGoBtn.Visibility = tab == WindowsAppsTab.Discover || searchAsTypeBox.IsChecked != true ? Visibility.Visible : Visibility.Collapsed;
+        RenderCurrentTab();
+    }
+
+    void UpdateTabStyles()
+    {
+        discoverTab.Tag = ActiveTab == WindowsAppsTab.Discover ? "on" : null;
+        updatesTab.Tag = ActiveTab == WindowsAppsTab.Updates ? "on" : null;
+        installedTab.Tag = ActiveTab == WindowsAppsTab.Installed ? "on" : null;
+        AutomationProperties.SetItemStatus(discoverTab, ActiveTab == WindowsAppsTab.Discover ? "Selected" : "");
+        AutomationProperties.SetItemStatus(updatesTab, ActiveTab == WindowsAppsTab.Updates ? "Selected" : "");
+        AutomationProperties.SetItemStatus(installedTab, ActiveTab == WindowsAppsTab.Installed ? "Selected" : "");
+    }
+
+    internal async Task LoadAllAsync(InstalledApp[] s47bApps, CancellationToken cancel)
+    {
+        loadCts.Cancel();
+        loadCts.Dispose();
+        loadCts = CancellationTokenSource.CreateLinkedTokenSource(cancel);
+        var token = loadCts.Token;
+
+#if DEBUG
+        // When only PATHWEFT_APPS_FIXTURE is set (S47b verification) and PATHWEFT_PACKAGES_FIXTURE is not set,
+        // do not launch real package managers on the host.
+        if (MaintenanceApps.FixtureRootForVerification != null && string.IsNullOrWhiteSpace(PackageRunner.ActiveFixtureDirectory))
+        {
+            Statuses = PackageEngine.AllAdapters.Select(a => new PackageManagerStatus(a.Id, a.DisplayName, PackageManagerState.NotFound, Sources: a.DefaultSources)).ToArray();
+            InstalledEntries = PackageEngine.MergeInstalled(s47bApps ?? [], []);
+            UpdateEntries = [];
+            currentWarnings = [];
+            installedLoadedAt = DateTime.Now;
+            updatesLoadedAt = DateTime.Now;
+            IsLoaded = true;
+            BuildSourcesTree();
+            UpdateBadge();
+            RenderCurrentTab();
+            return;
+        }
+#endif
+
+        var runner = PackageRunner.Current;
+        Statuses = await PackageEngine.DetectAllAsync(runner, token);
+        BuildSourcesTree();
+
+        var (installed, instWarn) = await PackageEngine.ListInstalledAsync(runner, Statuses, s47bApps, token);
+        InstalledEntries = installed;
+        installedLoadedAt = DateTime.Now;
+
+        var forks = PackagePolicyStore.LoadForks();
+        var ignores = PackagePolicyStore.LoadIgnores();
+        var (updates, updWarn) = await PackageEngine.ListUpdatesAsync(runner, Statuses, InstalledEntries, forks, ignores, token);
+        UpdateEntries = updates;
+        updatesLoadedAt = DateTime.Now;
+        currentWarnings = instWarn.Concat(updWarn).Distinct().ToArray();
+        IsLoaded = true;
+
+        BuildSourcesTree();
+        UpdateBadge();
+        RenderCurrentTab();
+    }
+
+    internal async Task RunDiscoverSearchAsync()
+    {
+        string q = SearchBox.Text.Trim();
+        if (q.Length == 0) { DiscoverEntries = []; RenderCurrentTab(); return; }
+        var selectedManagers = searchInBoxes.Where(kv => kv.Value.IsChecked == true).Select(kv => kv.Key).ToArray();
+        var (entries, warnings) = await PackageEngine.SearchAsync(PackageRunner.Current, Statuses, q, selectedManagers, loadCts.Token);
+        DiscoverEntries = entries;
+        currentWarnings = warnings;
+        RenderCurrentTab();
+    }
+
+    async Task RefreshAfterMutationAsync(PackageManagerId manager)
+    {
+        var s47b = await Task.Run(() => MaintenanceApps.Read(CancellationToken.None));
+        await LoadAllAsync(s47b, CancellationToken.None);
+    }
+
+    void UpdateBadge()
+    {
+        int count = UpdateEntries.Length;
+        if (count <= 0) { updatesBadge.Visibility = Visibility.Collapsed; return; }
+        updatesBadgeText.Text = count > 99 ? "99+" : count.ToString();
+        updatesBadge.Visibility = Visibility.Visible;
+    }
+
+    void BuildSourcesTree()
+    {
+        sourcesPanel.Children.Clear();
+        sourceTreeBoxes.Clear();
+        searchInChecks.Children.Clear();
+        searchInBoxes.Clear();
+
+        foreach (var status in Statuses)
+        {
+            var mgrRow = new DockPanel { Margin = new(0, 4, 0, 2) };
+            var enableToggle = new CheckBox
+            {
+                IsChecked = status.State != PackageManagerState.Disabled,
+                ToolTip = $"Enable {status.DisplayName}",
+                VerticalAlignment = VerticalAlignment.Center,
+                Margin = new(0, 0, 4, 0),
+            };
+            var stCapture = status;
+            enableToggle.Click += (_, _) =>
+            {
+                PackageEngine.SetManagerEnabled(stCapture.Id, enableToggle.IsChecked == true);
+                _ = ReloadAfterEnableToggleAsync();
+            };
+
+            string stateText = status.State switch
+            {
+                PackageManagerState.Ready => $"Ready · {status.Version}",
+                PackageManagerState.Disabled => "Disabled",
+                _ => "Not found",
+            };
+            var parentCheck = new CheckBox
+            {
+                Content = $"{status.DisplayName} ({stateText})",
+                IsChecked = true,
+                IsThreeState = true,
+                FontWeight = FontWeights.SemiBold,
+                VerticalAlignment = VerticalAlignment.Center,
+            };
+            sourceTreeBoxes[status.Id.ToString()] = parentCheck;
+
+            var childPanel = new StackPanel { Margin = new(20, 0, 0, 4) };
+            var childChecks = new List<CheckBox>();
+            var sources = status.SourceList.Concat(InstalledEntries.Concat(UpdateEntries).Concat(DiscoverEntries).Where(e => e.Manager == status.Id && e.Source.Length > 0).Select(e => e.Source))
+                .Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
+            foreach (string src in sources)
+            {
+                var cb = new CheckBox { Content = src, IsChecked = true, Margin = new(0, 1, 0, 1) };
+                string key = $"{status.Id}:{src}";
+                sourceTreeBoxes[key] = cb;
+                childChecks.Add(cb);
+                cb.Click += (_, _) =>
+                {
+                    if (updatingChecks) return;
+                    updatingChecks = true;
+                    bool allOn = childChecks.All(c => c.IsChecked == true);
+                    bool allOff = childChecks.All(c => c.IsChecked == false);
+                    parentCheck.IsChecked = allOn ? true : allOff ? false : null;
+                    updatingChecks = false;
+                    ApplyViewFilter();
+                };
+                childPanel.Children.Add(cb);
+            }
+
+            parentCheck.Click += (_, _) =>
+            {
+                if (updatingChecks) return;
+                bool target = parentCheck.IsChecked == true;
+                updatingChecks = true;
+                foreach (var cb in childChecks) cb.IsChecked = target;
+                updatingChecks = false;
+                ApplyViewFilter();
+            };
+
+            DockPanel.SetDock(enableToggle, Dock.Right);
+            mgrRow.Children.Add(enableToggle);
+            mgrRow.Children.Add(parentCheck);
+            sourcesPanel.Children.Add(mgrRow);
+            if (childChecks.Count > 0) sourcesPanel.Children.Add(childPanel);
+
+            if (status.State == PackageManagerState.Ready)
+            {
+                var si = new CheckBox { Content = status.DisplayName, IsChecked = true, Margin = new(0, 2, 8, 2) };
+                searchInBoxes[status.Id] = si;
+                searchInChecks.Children.Add(si);
+            }
+        }
+    }
+
+    async Task ReloadAfterEnableToggleAsync()
+    {
+        var s47b = await Task.Run(() => MaintenanceApps.Read(CancellationToken.None));
+        await LoadAllAsync(s47b, CancellationToken.None);
+    }
+
+    void SetAllSourcesChecked(bool value)
+    {
+        updatingChecks = true;
+        foreach (var cb in sourceTreeBoxes.Values) cb.IsChecked = value;
+        updatingChecks = false;
+        ApplyViewFilter();
+    }
+
+    internal void RenderCurrentTab()
+    {
+        if (host.Category != "Windows apps") return;
+        BuildColumns();
+
+        var forks = PackagePolicyStore.LoadForks();
+        PackageEntry[] sourceEntries = ActiveTab switch
+        {
+            WindowsAppsTab.Discover => DiscoverEntries,
+            WindowsAppsTab.Updates => UpdateEntries,
+            _ => InstalledEntries,
+        };
+
+        bool defaultChecked = ActiveTab == WindowsAppsTab.Updates;
+        var rows = sourceEntries.Select(e =>
+        {
+            bool isFork = PackageGate.MatchesFork(e.Manager, e.Id, e.InstallLocation, forks);
+            if (e.DesktopApp != null && ActiveTab == WindowsAppsTab.Installed)
+            {
+                var r = MaintenanceGuidance.Describe("Windows apps", e.DesktopApp.Row());
+                return r with
+                {
+                    PackageId = e.Id,
+                    NewVersion = e.NewVersion,
+                    IsFork = isFork,
+                    Type = e.SourceDisplay,
+                    Group = e.DesktopApp.Source,
+                    Checked = defaultChecked,
+                    Entry = e,
+                };
+            }
+            return new MaintenanceRow(
+                Id: e.Key,
+                Name: e.Name,
+                Scope: e.Scope,
+                State: ActiveTab == WindowsAppsTab.Updates ? "Update available" : ActiveTab == WindowsAppsTab.Discover ? "Available" : "Installed",
+                Details: e.Description.Length > 0 ? e.Description : $"{e.ManagerName} · {e.Id}",
+                Bytes: e.Bytes,
+                Type: e.SourceDisplay,
+                CanChange: e.DesktopApp == null || e.DesktopApp.Protection.Length == 0,
+                Group: e.ManagerName,
+                Publisher: e.Publisher,
+                Version: e.Version,
+                Installed: e.InstalledDate,
+                Package: e.Id,
+                PackageId: e.Id,
+                NewVersion: e.NewVersion,
+                IsFork: isFork
+            )
+            { Checked = defaultChecked, Entry = e };
+        }).ToArray();
+
+        table.ItemsSource = rows;
+        ApplyViewFilter();
+        UpdateBanners(rows);
+        UpdateSelectAllState();
+        RebuildActionBar();
+    }
+
+    void UpdateBanners(MaintenanceRow[] allRows)
+    {
+        bool noManagers = Statuses.Length > 0 && Statuses.All(s => s.State != PackageManagerState.Ready);
+        if (currentWarnings.Length > 0)
+        {
+            warningText.Text = "Partial results — " + string.Join("; ", currentWarnings);
+            WarningBanner.Visibility = Visibility.Visible;
+        }
+        else WarningBanner.Visibility = Visibility.Collapsed;
+
+        int visibleCount = table.Items.Count;
+        if (noManagers && allRows.Length == 0)
+        {
+            emptyTitle.Text = "No package managers were found";
+            emptyDetail.Text = "Supported managers: " + string.Join(", ", PackageManagerNames.All.Select(PackageManagerNames.Display));
+            EmptyStateBanner.Visibility = Visibility.Visible;
+        }
+        else if (allRows.Length == 0)
+        {
+            if (ActiveTab == WindowsAppsTab.Updates)
+            {
+                emptyTitle.Text = "No updates";
+                emptyDetail.Text = "Everything is up to date.";
+            }
+            else if (ActiveTab == WindowsAppsTab.Discover)
+            {
+                emptyTitle.Text = "No packages found";
+                emptyDetail.Text = "Type a package name or ID and press Enter to search.";
+            }
+            else
+            {
+                emptyTitle.Text = "No packages found";
+                emptyDetail.Text = "No installed packages were reported.";
+            }
+            EmptyStateBanner.Visibility = Visibility.Visible;
+        }
+        else if (visibleCount == 0)
+        {
+            emptyTitle.Text = "No package matches the filter";
+            emptyDetail.Text = "Clear the search text or select more sources.";
+            EmptyStateBanner.Visibility = Visibility.Visible;
+        }
+        else EmptyStateBanner.Visibility = Visibility.Collapsed;
+
+        lastLoadedText.Text = ActiveTab switch
+        {
+            WindowsAppsTab.Updates when updatesLoadedAt.HasValue => $"Last checked {updatesLoadedAt.Value:HH:mm:ss}",
+            WindowsAppsTab.Installed when installedLoadedAt.HasValue => $"Last loaded {installedLoadedAt.Value:HH:mm:ss}",
+            _ => "",
+        };
+    }
+
+    void BuildColumns()
+    {
+        var gv = new GridView();
+        var checkHeader = new GridViewColumnHeader { Content = selectAllCheck, Tag = "", Focusable = false };
+        AutomationProperties.SetName(checkHeader, "Select all");
+        var checkFactory = new FrameworkElementFactory(typeof(CheckBox));
+        checkFactory.SetBinding(ToggleButton.IsCheckedProperty, new Binding("Checked") { Mode = BindingMode.TwoWay, UpdateSourceTrigger = UpdateSourceTrigger.PropertyChanged });
+        checkFactory.AddHandler(ButtonBase.ClickEvent, new RoutedEventHandler((_, _) => { UpdateSelectAllState(); RebuildActionBar(); }));
+        gv.Columns.Add(new GridViewColumn { Header = checkHeader, CellTemplate = new DataTemplate { VisualTree = checkFactory }, Width = 48 });
+
+        List<(string Header, string Prop, double Width)> cols =
+        [
+            ("Name", "Name", 210),
+            ("ID", "PackageId", 170),
+            ("Version", "Version", 100),
+        ];
+        if (ActiveTab == WindowsAppsTab.Updates) cols.Add(("New version", "NewVersion", 100));
+        cols.Add(("Source", "Type", 140));
+        if (ActiveTab == WindowsAppsTab.Installed)
+        {
+            cols.Add(("Publisher", "Publisher", 150));
+            cols.Add(("Size", "Bytes", 85));
+            cols.Add(("Installed", "Installed", 95));
+        }
+
+        var activeSort = viewSorts[ActiveTab];
+        foreach (var (header, prop, width) in cols)
+        {
+            bool active = prop == activeSort.Property;
+            string dirText = active ? (activeSort.Direction == ListSortDirection.Ascending ? "Ascending" : "Descending") : "";
+            var arrow = new TextBlock { Text = active ? (activeSort.Direction == ListSortDirection.Ascending ? "⌃" : "⌄") : "", Width = 14, Margin = new(6, 0, 0, 0) };
+            var caption = new StackPanel { Orientation = Orientation.Horizontal };
+            caption.Children.Add(new TextBlock { Text = header });
+            caption.Children.Add(arrow);
+            var h = new GridViewColumnHeader { Content = caption, Tag = prop, Focusable = true };
+            AutomationProperties.SetName(h, header);
+            AutomationProperties.SetItemStatus(h, dirText);
+            string displayProp = prop switch { "Bytes" => "Size", "Name" => "DisplayName", _ => prop };
+            gv.Columns.Add(new GridViewColumn { Header = h, DisplayMemberBinding = new Binding(displayProp), Width = width });
+        }
+        table.View = gv;
+    }
+
+    internal bool HandleHeaderSort(string property)
+    {
+        if (host.Category != "Windows apps" || string.IsNullOrEmpty(property)) return false;
+        var cur = viewSorts[ActiveTab];
+        viewSorts[ActiveTab] = (property, cur.Property == property && cur.Direction == ListSortDirection.Ascending ? ListSortDirection.Descending : ListSortDirection.Ascending);
+        SaveSorts();
+        BuildColumns();
+        ApplyViewFilter();
+        return true;
+    }
+
+    internal void ApplyViewFilter()
+    {
+        if (table.ItemsSource is not MaintenanceRow[] rows) return;
+        var view = CollectionViewSource.GetDefaultView(rows) as ListCollectionView;
+        if (view == null) return;
+
+        var allowed = sourceTreeBoxes.Where(kv => kv.Value.IsChecked == true).Select(kv => kv.Key).ToHashSet(StringComparer.OrdinalIgnoreCase);
+        var field = searchFieldCombo.SelectedIndex switch { 1 => PackageSearchField.Name, 2 => PackageSearchField.Id, 3 => PackageSearchField.Exact, _ => PackageSearchField.NameOrId };
+        var criteria = new PackageFilterCriteria(
+            ActiveTab == WindowsAppsTab.Discover ? "" : SearchBox.Text,
+            field,
+            caseSensitiveBox.IsChecked == true,
+            ignoreSpecialBox.IsChecked == true,
+            allowed.Count > 0 ? allowed : null);
+
+        var sort = viewSorts[ActiveTab];
+        using (view.DeferRefresh())
+        {
+            view.Filter = obj => obj is MaintenanceRow r && (r.Entry == null || PackageEngine.MatchesFilter(r.Entry, criteria));
+            view.GroupDescriptions.Clear();
+            view.SortDescriptions.Clear();
+            view.CustomSort = new PackageRowComparer(sort.Property, sort.Direction == ListSortDirection.Descending);
+        }
+        UpdateBanners(rows);
+        UpdateSelectAllState();
+    }
+
+    sealed class PackageRowComparer(string property, bool descending) : System.Collections.IComparer
+    {
+        public int Compare(object x, object y)
+        {
+            if (x is not MaintenanceRow a || y is not MaintenanceRow b) return 0;
+            int cmp = property switch
+            {
+                "Version" => PackageVersionComparer.Compare(a.Version, b.Version, descending),
+                "NewVersion" => PackageVersionComparer.Compare(a.NewVersion, b.NewVersion, descending),
+                "Bytes" => PackageVersionComparer.CompareBytes(a.Bytes, b.Bytes, descending),
+                "PackageId" => CompareText(a.PackageId, b.PackageId, descending),
+                "Type" => CompareText(a.Type, b.Type, descending),
+                "Publisher" => CompareText(a.Publisher, b.Publisher, descending),
+                "Installed" => CompareText(a.Installed, b.Installed, descending),
+                _ => CompareText(a.Name, b.Name, descending),
+            };
+            return cmp != 0 ? cmp : string.Compare(a.Name, b.Name, StringComparison.CurrentCultureIgnoreCase);
+        }
+
+        static int CompareText(string a, string b, bool desc)
+        {
+            bool ea = string.IsNullOrWhiteSpace(a), eb = string.IsNullOrWhiteSpace(b);
+            if (ea && eb) return 0;
+            if (ea) return 1; // unknowns last
+            if (eb) return -1;
+            int c = string.Compare(a, b, StringComparison.CurrentCultureIgnoreCase);
+            return desc ? -c : c;
+        }
+    }
+
+    void UpdateSelectAllState()
+    {
+        if (updatingChecks) return;
+        var items = table.Items.Cast<MaintenanceRow>().ToArray();
+        if (items.Length == 0) { selectAllCheck.IsChecked = false; return; }
+        int checkedCount = items.Count(r => r.Checked);
+        selectAllCheck.IsChecked = checkedCount == 0 ? false : checkedCount == items.Length ? true : null;
+    }
+
+    MaintenanceRow[] CheckedRows() => table.Items.Cast<MaintenanceRow>().Where(r => r.Checked && r.Entry != null).ToArray();
+    MaintenanceRow FocusedRow() => table.SelectedItem as MaintenanceRow;
+
+    internal void RebuildActionBar()
+    {
+        ActionBar.Children.Clear();
+        if (host.Category != "Windows apps") return;
+        var focused = FocusedRow();
+        var checkedRows = CheckedRows();
+        var caps = focused?.Entry != null ? PackageEngine.GetAdapter(focused.Entry.Manager).Capabilities : new PackageCapabilities();
+
+        Button Btn(string label, Action click, bool enabled = true)
+        {
+            var b = new Button { Content = label, MinHeight = 32, Margin = new(0, 0, 8, 6), IsEnabled = enabled };
+            b.SetResourceReference(FrameworkElement.StyleProperty, "AuxiliaryAction");
+            AutomationProperties.SetName(b, label);
+            b.Click += (_, _) => click();
+            ActionBar.Children.Add(b);
+            return b;
+        }
+
+        if (ActiveTab == WindowsAppsTab.Discover)
+        {
+            Btn("Install", () => RunOperation([focused], PackageOperationKind.Install, new()), focused?.Entry != null);
+            Btn($"Install selected ({checkedRows.Length})", () => RunOperation(checkedRows, PackageOperationKind.Install, new()), checkedRows.Length > 0);
+            if (caps.SupportsAdmin) Btn("Install as administrator", () => RunOperation([focused], PackageOperationKind.Install, new(RunAsAdministrator: true)), focused?.Entry != null);
+            if (caps.SupportsInteractive) Btn("Install interactive", () => RunOperation([focused], PackageOperationKind.Install, new(Interactive: true)), focused?.Entry != null);
+            if (caps.SupportsSkipHash) Btn("Install skipping hash", () => RunOperation([focused], PackageOperationKind.Install, new(SkipHashCheck: true)), focused?.Entry != null);
+            Btn("Install options…", () => _ = OpenOptionsAsync(focused, PackageOperationKind.Install), focused?.Entry != null);
+        }
+        else if (ActiveTab == WindowsAppsTab.Updates)
+        {
+            Btn("Update", () => RunOperation([focused], PackageOperationKind.Update, new()), focused?.Entry != null);
+            Btn($"Update selected ({checkedRows.Length})", () => RunOperation(checkedRows, PackageOperationKind.Update, new()), checkedRows.Length > 0);
+            if (caps.SupportsAdmin) Btn("Update as administrator", () => RunOperation([focused], PackageOperationKind.Update, new(RunAsAdministrator: true)), focused?.Entry != null);
+            if (caps.SupportsInteractive) Btn("Update interactive", () => RunOperation([focused], PackageOperationKind.Update, new(Interactive: true)), focused?.Entry != null);
+            if (caps.SupportsSkipHash) Btn("Update skipping hash", () => RunOperation([focused], PackageOperationKind.Update, new(SkipHashCheck: true)), focused?.Entry != null);
+            Btn("Update options…", () => _ = OpenOptionsAsync(focused, PackageOperationKind.Update), focused?.Entry != null);
+            Btn("Ignore updates", () => AddIgnore(focused, IgnoreKind.Permanent), focused?.Entry != null);
+            Btn("Skip this version", () => AddIgnore(focused, IgnoreKind.SkipVersion), focused?.Entry != null && !string.IsNullOrWhiteSpace(focused.NewVersion));
+            Btn("Pause updates…", () => ShowPauseMenu(focused), focused?.Entry != null);
+            Btn("Manage ignored updates…", () => OpenIgnoredDialog());
+            Btn("Mark as my fork", () => ToggleFork(focused), focused?.Entry != null);
+            Btn("My forks…", () => OpenForksDialog(null));
+        }
+        else // Installed
+        {
+            bool canUninstallFocused = focused != null && focused.CanChange;
+            bool canUninstallChecked = checkedRows.Length > 0 && checkedRows.All(r => r.CanChange);
+            Btn("Uninstall…", () => RunUninstall([focused]), canUninstallFocused);
+            Btn($"Uninstall selected ({checkedRows.Length})…", () => RunUninstall(checkedRows), canUninstallChecked);
+            var updateMatch = focused?.Entry != null ? UpdateEntries.FirstOrDefault(u => u.Key == focused.Entry.Key) : null;
+            if (updateMatch != null) Btn("Update", () => RunOperation([focused with { NewVersion = updateMatch.NewVersion, Entry = updateMatch }], PackageOperationKind.Update, new()));
+            Btn("Ignore updates", () => AddIgnore(focused, IgnoreKind.Permanent), focused?.Entry != null);
+            Btn(focused?.IsFork == true ? "Unmark fork" : "Mark as my fork", () => ToggleFork(focused), focused?.Entry != null);
+            Btn("My forks…", () => OpenForksDialog(null));
+            if (!string.IsNullOrWhiteSpace(focused?.Entry?.InstallLocation) && Directory.Exists(focused.Entry.InstallLocation))
+                Btn("Open install location", () => Process.Start(new ProcessStartInfo("explorer.exe", focused.Entry.InstallLocation) { UseShellExecute = true }));
+        }
+    }
+
+    void RunOperation(MaintenanceRow[] rows, PackageOperationKind op, PackageOperationOptions baseOptions)
+    {
+        var entries = rows.Where(r => r?.Entry != null).Select(r => r.Entry).ToArray();
+        if (entries.Length == 0) return;
+        var forks = PackagePolicyStore.LoadForks();
+        var savedOpts = PackagePolicyStore.LoadOptions();
+
+        var confirmList = entries.Select(e =>
+        {
+            string key = PackagePolicyStore.OptionKey(e.Manager, e.Id);
+            var opts = savedOpts.TryGetValue(key, out var s) ? MergeOptions(s, baseOptions) : baseOptions;
+            string ver = !string.IsNullOrWhiteSpace(opts.Version) ? opts.Version : e.NewVersion;
+            bool isFork = PackageGate.MatchesFork(e.Manager, e.Id, e.InstallLocation, forks);
+            return (e, ver, isFork);
+        }).ToArray();
+
+        if (!PackageConfirmWindow.Ask(Window.GetWindow(host), op, confirmList)) return;
+
+        foreach (var (entry, _, _) in confirmList)
+        {
+            string key = PackagePolicyStore.OptionKey(entry.Manager, entry.Id);
+            var opts = savedOpts.TryGetValue(key, out var s) ? MergeOptions(s, baseOptions) : baseOptions;
+            if (string.IsNullOrWhiteSpace(opts.Source) && !string.IsNullOrWhiteSpace(entry.Source))
+                opts = opts with { Source = entry.Source };
+            Queue.Enqueue(entry, op, opts);
+        }
+    }
+
+    void RunUninstall(MaintenanceRow[] rows)
+    {
+        var valid = rows.Where(r => r != null && r.CanChange).ToArray();
+        if (valid.Length == 0) return;
+        // S47b flow for desktop programs, Store and Chocolatey stays as is; other managers use their adapter in the queue.
+        var s47bRows = valid.Where(r => r.Entry?.DesktopApp != null && r.Entry.DesktopApp.Source is MaintenanceApps.Desktop or MaintenanceApps.Store or MaintenanceApps.Chocolatey).ToArray();
+        var pkgRows = valid.Except(s47bRows).ToArray();
+        if (s47bRows.Length > 0) host.TriggerS47bUninstall(s47bRows);
+        if (pkgRows.Length > 0) RunOperation(pkgRows, PackageOperationKind.Uninstall, new());
+    }
+
+    static PackageOperationOptions MergeOptions(PackageOperationOptions saved, PackageOperationOptions overrideOpts) =>
+        saved with
+        {
+            RunAsAdministrator = saved.RunAsAdministrator || overrideOpts.RunAsAdministrator,
+            Interactive = saved.Interactive || overrideOpts.Interactive,
+            SkipHashCheck = saved.SkipHashCheck || overrideOpts.SkipHashCheck,
+        };
+
+    async Task OpenOptionsAsync(MaintenanceRow row, PackageOperationKind op)
+    {
+        if (row?.Entry == null) return;
+        var entry = row.Entry;
+        var adapter = PackageEngine.GetAdapter(entry.Manager);
+        var status = Statuses.FirstOrDefault(s => s.Id == entry.Manager);
+        string[] versions = [];
+        if (adapter.Capabilities.SupportsVersions && status?.State == PackageManagerState.Ready)
+        {
+            try { versions = await adapter.GetVersionsAsync(PackageRunner.Current, status, entry, loadCts.Token); }
+            catch (Exception ex) when (ex is not OperationCanceledException) { }
+        }
+        var saved = PackagePolicyStore.LoadOptions();
+        string key = PackagePolicyStore.OptionKey(entry.Manager, entry.Id);
+        var current = saved.GetValueOrDefault(key, new PackageOperationOptions(Source: entry.Source));
+        var dlg = new PackageOptionsWindow(Window.GetWindow(host), entry, adapter.Capabilities, current, versions, op == PackageOperationKind.Install ? "Install options" : "Update options");
+        if (dlg.ShowDialog() == true && dlg.Result != null)
+        {
+            if (dlg.WasReset) saved.Remove(key);
+            else saved[key] = dlg.Result;
+            PackagePolicyStore.SaveOptions(saved);
+            RunOperation([row], op, dlg.Result);
+        }
+    }
+
+    void AddIgnore(MaintenanceRow row, IgnoreKind kind, TimeSpan? pauseDuration = null)
+    {
+        if (row?.Entry == null) return;
+        var e = row.Entry;
+        var ignores = PackagePolicyStore.LoadIgnores().ToList();
+        ignores.RemoveAll(i => i.Manager == e.Manager && i.PackageId.Equals(e.Id, StringComparison.OrdinalIgnoreCase));
+        ignores.Add(new(e.Manager, e.Id, kind, kind == IgnoreKind.SkipVersion ? e.NewVersion : "", pauseDuration.HasValue ? DateTime.UtcNow + pauseDuration.Value : null));
+        PackagePolicyStore.SaveIgnores(ignores);
+        UpdateEntries = UpdateEntries.Where(u => !PackageGate.IsUpdateHidden(u, PackagePolicyStore.LoadForks(), ignores)).ToArray();
+        UpdateBadge();
+        RenderCurrentTab();
+    }
+
+    void ShowPauseMenu(MaintenanceRow row)
+    {
+        if (row?.Entry == null) return;
+        var menu = new ContextMenu();
+        (string Label, TimeSpan Span)[] durations =
+        [
+            ("1 day", TimeSpan.FromDays(1)),
+            ("3 days", TimeSpan.FromDays(3)),
+            ("1 week", TimeSpan.FromDays(7)),
+            ("2 weeks", TimeSpan.FromDays(14)),
+            ("1 month", TimeSpan.FromDays(30)),
+            ("3 months", TimeSpan.FromDays(90)),
+            ("6 months", TimeSpan.FromDays(180)),
+            ("12 months", TimeSpan.FromDays(365)),
+        ];
+        foreach (var (label, span) in durations)
+        {
+            var mi = new MenuItem { Header = "Pause updates for " + label };
+            mi.Click += (_, _) => AddIgnore(row, IgnoreKind.PauseUntil, span);
+            menu.Items.Add(mi);
+        }
+        menu.IsOpen = true;
+    }
+
+    void OpenIgnoredDialog()
+    {
+        new IgnoredUpdatesWindow(Window.GetWindow(host)).ShowDialog();
+        _ = ReloadAfterEnableToggleAsync();
+    }
+
+    void ToggleFork(MaintenanceRow row)
+    {
+        if (row?.Entry == null) return;
+        var e = row.Entry;
+        var forks = PackagePolicyStore.LoadForks().ToList();
+        if (row.IsFork)
+        {
+            forks.RemoveAll(f => (f.Manager.Equals("Any", StringComparison.OrdinalIgnoreCase) || f.Manager.Equals(e.Manager.ToString(), StringComparison.OrdinalIgnoreCase))
+                && (f.PackageId.Equals(e.Id, StringComparison.OrdinalIgnoreCase) || (!string.IsNullOrWhiteSpace(f.InstallFolder) && !string.IsNullOrWhiteSpace(e.InstallLocation) && MaintenanceApps.Inside(e.InstallLocation, f.InstallFolder))));
+            PackagePolicyStore.SaveForks(forks);
+            RenderCurrentTab();
+        }
+        else
+        {
+            OpenForksDialog(new ForkEntry(e.Manager.ToString(), e.Id, e.InstallLocation, ""));
+        }
+    }
+
+    void OpenForksDialog(ForkEntry prefill)
+    {
+        new MyForksWindow(Window.GetWindow(host), prefill).ShowDialog();
+        var forks = PackagePolicyStore.LoadForks();
+        var ignores = PackagePolicyStore.LoadIgnores();
+        UpdateEntries = UpdateEntries.Where(u => !PackageGate.IsUpdateHidden(u, forks, ignores)).ToArray();
+        UpdateBadge();
+        RenderCurrentTab();
+    }
+
+    internal async Task<string> LoadDetailsTextAsync(MaintenanceRow row)
+    {
+        if (row?.Entry == null) return row?.Details ?? "";
+        var entry = row.Entry;
+        string desktopExtra = entry.DesktopApp != null ? entry.DesktopApp.Row().Details : "";
+        if (!detailsCache.TryGetValue(entry.Key, out var details))
+        {
+            var status = Statuses.FirstOrDefault(s => s.Id == entry.Manager);
+            if (status?.State == PackageManagerState.Ready)
+            {
+                try { details = await PackageEngine.GetAdapter(entry.Manager).GetDetailsAsync(PackageRunner.Current, status, entry, loadCts.Token); }
+                catch (Exception ex) when (ex is not OperationCanceledException) { }
+            }
+            details ??= new PackageDetails(entry.Id, entry.Manager, entry.Source, entry.Name, entry.Description, Publisher: entry.Publisher, InstalledVersion: entry.Version, AvailableVersion: entry.NewVersion);
+            detailsCache[entry.Key] = details;
+        }
+        return details.FormatText(desktopExtra);
+    }
+
+    void RenderQueue()
+    {
+        queueRows.Children.Clear();
+        QueuePanel.Visibility = host.Category == "Windows apps" && Queue.Items.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
+        foreach (var item in Queue.Items)
+        {
+            var container = new StackPanel { Margin = new(0, 0, 0, 6) };
+            var row = new DockPanel();
+            var right = new StackPanel { Orientation = Orientation.Horizontal };
+            if (item.CanCancel)
+            {
+                var c = new Button { Content = "Cancel", MinHeight = 24, Padding = new(8, 1, 8, 1), Margin = new(4, 0, 0, 0) };
+                c.SetResourceReference(FrameworkElement.StyleProperty, "AuxiliaryAction");
+                c.Click += (_, _) => Queue.Cancel(item);
+                right.Children.Add(c);
+            }
+            if (item.CanRetry)
+            {
+                var r = new Button { Content = "Retry", MinHeight = 24, Padding = new(8, 1, 8, 1), Margin = new(4, 0, 0, 0) };
+                r.SetResourceReference(FrameworkElement.StyleProperty, "AuxiliaryAction");
+                r.Click += (_, _) => Queue.Retry(item);
+                right.Children.Add(r);
+                if (item.RetryAsAdmin)
+                {
+                    var ra = new Button { Content = "Retry as administrator", MinHeight = 24, Padding = new(8, 1, 8, 1), Margin = new(4, 0, 0, 0) };
+                    ra.SetResourceReference(FrameworkElement.StyleProperty, "AuxiliaryAction");
+                    ra.Click += (_, _) => Queue.Retry(item, asAdmin: true);
+                    right.Children.Add(ra);
+                }
+                if (item.RetryInteractive)
+                {
+                    var ri = new Button { Content = "Retry interactive", MinHeight = 24, Padding = new(8, 1, 8, 1), Margin = new(4, 0, 0, 0) };
+                    ri.SetResourceReference(FrameworkElement.StyleProperty, "AuxiliaryAction");
+                    ri.Click += (_, _) => Queue.Retry(item, interactive: true);
+                    right.Children.Add(ri);
+                }
+                if (item.RetrySkipHash)
+                {
+                    var rs = new Button { Content = "Retry skipping hash", MinHeight = 24, Padding = new(8, 1, 8, 1), Margin = new(4, 0, 0, 0) };
+                    rs.SetResourceReference(FrameworkElement.StyleProperty, "AuxiliaryAction");
+                    rs.Click += (_, _) => Queue.Retry(item, skipHash: true);
+                    right.Children.Add(rs);
+                }
+            }
+            DockPanel.SetDock(right, Dock.Right);
+            row.Children.Add(right);
+            row.Children.Add(new TextBlock { Text = $"{item.PackageName} ({item.ManagerName}) · {item.ActionLabel} · {item.StateLabel}" + (item.Message.Length > 0 ? $" — {item.Message}" : ""), VerticalAlignment = VerticalAlignment.Center, TextWrapping = TextWrapping.Wrap });
+            container.Children.Add(row);
+
+            if (!string.IsNullOrWhiteSpace(item.Output))
+            {
+                var exp = new Expander { Header = "Output", Margin = new(0, 2, 0, 0) };
+                var logBox = new TextBox { Text = item.Output, IsReadOnly = true, MaxHeight = 110, VerticalScrollBarVisibility = ScrollBarVisibility.Auto, TextWrapping = TextWrapping.Wrap, Background = Brushes.Transparent, BorderThickness = new(0) };
+                exp.Content = logBox;
+                container.Children.Add(exp);
+            }
+            queueRows.Children.Add(container);
+        }
+    }
+
+    void LoadSavedSorts()
+    {
+        if (string.IsNullOrWhiteSpace(Settings.PackagesViewSorts)) return;
+        foreach (string part in Settings.PackagesViewSorts.Split('|', StringSplitOptions.RemoveEmptyEntries))
+        {
+            string[] bits = part.Split(':');
+            if (bits.Length == 3 && Enum.TryParse<WindowsAppsTab>(bits[0], out var tab))
+                viewSorts[tab] = (bits[1], bits[2] == "1" ? ListSortDirection.Descending : ListSortDirection.Ascending);
+        }
+    }
+
+    void SaveSorts()
+    {
+        Settings.PackagesViewSorts = string.Join("|", viewSorts.Select(kv => $"{kv.Key}:{kv.Value.Property}:{(kv.Value.Direction == ListSortDirection.Descending ? 1 : 0)}"));
+        Settings.Save();
+    }
+}

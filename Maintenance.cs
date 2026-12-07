@@ -8,12 +8,16 @@ namespace FileExplorer;
 
 internal sealed record MaintenanceRow(string Id,string Name,string Scope,string State,string Details,long? Bytes=null,string Type="",string StartupMode="",bool CanChange=true,
     string Group="",string Recommendation="Not assessed",string Guidance="",string Source="",string RuleId="",string Goal="",string Risk="",
-    string Publisher="",string Version="",string Installed="",string Package="",string Current="",string Expected="")
+    string Publisher="",string Version="",string Installed="",string Package="",string Current="",string Expected="",
+    string PackageId="",string NewVersion="",bool IsFork=false)
 {
     public string RiskLabel=>Risk switch{"Caution"=>"▲ Caution","High"=>"◆ High",_=>""};
     public string Size=>Bytes is {} size?MainWindow.Fmt(size):"";
     public string Summary=>Details?.Split(['\r','\n'],2)[0]??"";
     public string RecommendationLabel=>(Recommendation switch{"Keep enabled"=>"● ","Optional"=>"◇ ","Advanced"=>"△ ",_=>"○ "})+Recommendation;
+    public string DisplayName=>IsFork?Name+" · My fork":Name;
+    public bool Checked{get;set;}
+    internal PackageEntry Entry{get;init;}
 }
 internal sealed record RegistryEdit(string Hive,string Path,string Name,RegistryValueKind Kind,[property:System.Text.Json.Serialization.JsonIgnore(Condition=System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingDefault)]JsonElement Value,bool Exists,RegistryView View=RegistryView.Registry64)
 {
