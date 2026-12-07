@@ -256,7 +256,7 @@ internal sealed class MaintenancePanel : Border,IAsyncDisposable
         loadedRows[category]=rows;
         if(category!=Category)return;
         Present(rows);
-        if(category=="Windows apps"){await packages.LoadAllAsync(apps.Values.ToArray(),reading.Token);}
+        if(category=="Windows apps"){status.Text="Checking package managers for updates…";await packages.LoadAllAsync(apps.Values.ToArray(),reading.Token);}
         ShowRowCount(category,rows);
     }
     async Task<MaintenanceRow[]> ReadApps()

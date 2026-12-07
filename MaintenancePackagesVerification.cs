@@ -454,6 +454,12 @@ public partial class MainWindow
                 && ctrl.UpdateEntries.Select(e => e.Key).Order().SequenceEqual(plainUpdates),
                 "MAINT-66 the manager lists started alongside the Windows scan give the same Installed and Updates lists");
 
+            // MAINT-73: an empty Updates list while the managers are still listing is not "up to date"
+            ctrl.SwitchTab(WindowsAppsTab.Updates);
+            var (loadingTitle, loadedTitle) = ctrl.EmptyUpdatesBannersForVerification();
+            check(loadingTitle == "Checking for updates…" && loadedTitle == "No updates" && ctrl.UpdateEntries.Length == plainUpdates.Length,
+                $"MAINT-73 the Updates tab says Checking for updates while the managers list, No updates only after ({loadingTitle} / {loadedTitle})");
+
             // C5: verify S47b-only actions (Uninstall…, Find leftovers…) are hidden on Discover and Updates, shown on Installed
             ctrl.SwitchTab(WindowsAppsTab.Installed);
             UpdateLayout();

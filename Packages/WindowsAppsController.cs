@@ -287,7 +287,11 @@ internal sealed class WindowsAppsController
         if (MaintenanceApps.FixtureRootForVerification != null && string.IsNullOrWhiteSpace(PackageRunner.ActiveFixtureDirectory)) return;
 #endif
         prefetch = StartManagerWork(cancel);
+        managersLoading = true;
     }
+
+    // MAINT-73: true from the start of the managers' work until LoadAllAsync has their lists.
+    bool managersLoading;
 
     static Task<(PackageManagerStatus[], PackageEntry[], string[], PackageListResult[])> StartManagerWork(CancellationToken cancel) => Task.Run(async () =>
     {
@@ -306,6 +310,13 @@ internal sealed class WindowsAppsController
         loadCts = CancellationTokenSource.CreateLinkedTokenSource(cancel);
         var token = loadCts.Token;
         if (cancel.CanBeCanceled) hostToken = cancel;
+        managersLoading = true;
+        try { await LoadManagersAsync(s47bApps, token); }
+        finally { managersLoading = false; }
+    }
+
+    async Task LoadManagersAsync(InstalledApp[] s47bApps, CancellationToken token)
+    {
 
 #if DEBUG
         // When only PATHWEFT_APPS_FIXTURE is set (S47b verification) and PATHWEFT_PACKAGES_FIXTURE is not set,
@@ -318,6 +329,7 @@ internal sealed class WindowsAppsController
             currentWarnings = [];
             installedLoadedAt = DateTime.Now;
             updatesLoadedAt = DateTime.Now;
+            managersLoading = false;
             IsLoaded = true;
             BuildSourcesTree();
             UpdateBadge();
@@ -350,6 +362,7 @@ internal sealed class WindowsAppsController
         UpdateEntries = updates;
         updatesLoadedAt = DateTime.Now;
         currentWarnings = instWarn.Concat(updWarn).Distinct().ToArray();
+        managersLoading = false;
         IsLoaded = true;
 
         BuildSourcesTree();
@@ -601,6 +614,13 @@ internal sealed class WindowsAppsController
         {
             emptyTitle.Text = "No package managers were found";
             emptyDetail.Text = "Supported managers: " + string.Join(", ", PackageManagerNames.All.Select(PackageManagerNames.Display));
+            EmptyStateBanner.Visibility = Visibility.Visible;
+        }
+        else if (allRows.Length == 0 && ActiveTab != WindowsAppsTab.Discover && (managersLoading || !IsLoaded))
+        {
+            // MAINT-73: the table shows before the managers' lists arrive; an empty list then means still loading, not up to date.
+            emptyTitle.Text = ActiveTab == WindowsAppsTab.Updates ? "Checking for updates…" : "Reading installed packages…";
+            emptyDetail.Text = "The package managers are still listing; this fills in when they finish.";
             EmptyStateBanner.Visibility = Visibility.Visible;
         }
         else if (allRows.Length == 0)
@@ -1024,6 +1044,16 @@ internal sealed class WindowsAppsController
     internal string EmptyTitleForVerification => EmptyStateBanner.Visibility == Visibility.Visible ? emptyTitle.Text : "";
     internal string EmptyDetailForVerification => EmptyStateBanner.Visibility == Visibility.Visible ? emptyDetail.Text : "";
     internal string WarningTextForVerification => WarningBanner.Visibility == Visibility.Visible ? warningText.Text : "";
+    // MAINT-73: the Updates banner with an empty list while the managers are listing, then after they finished with none.
+    internal (string Loading, string Loaded) EmptyUpdatesBannersForVerification()
+    {
+        var saved = UpdateEntries; bool wasLoading = managersLoading;
+        UpdateEntries = [];
+        managersLoading = true; RenderCurrentTab(); string loading = EmptyTitleForVerification;
+        managersLoading = false; RenderCurrentTab(); string loaded = EmptyTitleForVerification;
+        UpdateEntries = saved; managersLoading = wasLoading; RenderCurrentTab();
+        return (loading, loaded);
+    }
     internal void SetSourceCheckedForVerification(string key, bool isChecked)
     {
         if (sourceTreeBoxes.TryGetValue(key, out var cb))

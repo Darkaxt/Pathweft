@@ -1,6 +1,16 @@
 # Pathweft specification
 
-Version 1.130 - 2026-12-07. Owner: Darkaxt.
+Version 1.131 - 2026-12-07. Owner: Darkaxt.
+
+### Windows apps says it is checking while the managers list (S142)
+
+Owner on 1.1.171 (2026-12-07, verbatim), with a screenshot of the Updates tab: "Everything is up to date while also saying the it is loading the data"
+
+Product thread finding: the Maintenance panel shows the Windows apps table as soon as the Windows scan finishes, while the package managers' lists are still running; the empty Updates list was then reported as "No updates / Everything is up to date".
+
+| ID | Required behavior and acceptance |
+| --- | --- |
+| MAINT-73 | While the package managers' lists are loading (from the start of the managers' work until their lists arrive), an empty Updates tab says "Checking for updates…" and an empty Installed tab "Reading installed packages…", never "No updates" or "No packages found"; the status line says "Checking package managers for updates…". "No updates" appears only after the lists arrived empty. Help, `whatsnew.txt` (CRLF) top entry `## 1.1.172 | 2026-12-07 | Windows apps loading state`, release notes `docs/releases/1.1.172.md`, plan S142 row. Acceptance: `maintenance-packages` checks the Updates banner while loading and after an empty result. |
 
 ### Operation queue, administrator session, update resolvers and the audit fixes (S141)
 
@@ -2929,6 +2939,7 @@ Specification 1.125 (owner on 1.1.165 and 1.1.166, 2026-12-07): PREVIEW-46, COLS
 Specification 1.126 (2026-12-07): MAINT-50..MAINT-63 (stage S138): Windows apps becomes a multi-source package manager (Discover / Updates / Installed) covering WinGet CLI, Scoop, Chocolatey, npm, pip, Cargo (crates.io source builds), .NET Tool, PowerShell 5 and PowerShell 7; collapsible filter pane with Sources tree and search options; per-package options dialog; serialized operation queue with live output, Windows Installer wait and retry variants; typed `package-operation` elevation through Pathweft's administrator session; minimal editable My forks list and ignore/skip/pause hard gate enforced at list building, queue submission and operation start including the elevated worker; Help, whatsnew, notices and DEBUG fixture-driven verification (`MaintenancePackagesVerification.cs`).
 Specification 1.127 (owner on 1.1.168, 2026-12-07): MAINT-64..MAINT-68 (stage S139): Windows apps filter pane closed by default, whole select-all toggle, manager lists alongside the Windows scan, automatic fork detection (another publisher installed inside the app folder, or an installer program replaced by an unstamped build) added once to My forks. P1b moves to a later stage.
 Specification 1.128 (owner on 1.1.168, 2026-12-07): PREVIEW-47..PREVIEW-49 (stage S140): picture in picture resizable from its free corner and edges with a saved size, and the preview's arrows browse files while nothing is marked.
+Specification 1.131 (owner on 1.1.171, 2026-12-07): MAINT-73 (stage S142): Windows apps says it is checking while the package managers list, instead of "Everything is up to date".
 Specification 1.130 (owner on 1.1.169 and 1.1.170, 2026-12-07): MAINT-69..MAINT-72, AUDIT-01, AUDIT-02 (stage S141): the operation queue as a panel with progress bars and state colours, WinGet through the administrator session by default, resolvers for known WinGet failures, the audit's confirmed performance and style fixes (the rest in issues #41-#45).
 Specification 1.129 (owner, 2026-12-07): the host's Windows Search service is disabled at the owner's request, superseding the retain-for-Outlook target; EVERYWHERE-04 and the Outlook part of EVERYWHERE-05 no longer apply.
 
