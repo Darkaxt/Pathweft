@@ -23,6 +23,9 @@ internal sealed partial class PackageOperationWorker
         public string Source { get; set; } = "";
         public string InstalledVersion { get; set; } = "";
         public string InstallLocation { get; set; } = "";
+        // The version the update resolves to when Version is blank (the offered new version), so the
+        // worker's ignore gate sees skip-version entries too. Gate input only; never put on the command line.
+        public string TargetVersion { get; set; } = "";
     }
 
     static readonly JsonSerializerOptions StrictJson = new()
@@ -67,6 +70,10 @@ internal sealed partial class PackageOperationWorker
         if (installedVersion.Length > 0 && !PackageVersionComparer.IsUnknown(installedVersion) && !VersionRegex().IsMatch(installedVersion))
             throw new ArgumentException("Invalid installed version syntax: " + installedVersion);
 
+        string targetVersion = (req.TargetVersion ?? "").Trim();
+        if (targetVersion.Length > 0 && !PackageVersionComparer.IsUnknown(targetVersion) && !VersionRegex().IsMatch(targetVersion))
+            throw new ArgumentException("Invalid target version syntax: " + targetVersion);
+
         string source = (req.Source ?? "").Trim();
         if (source.Length > 0)
         {
@@ -87,7 +94,8 @@ internal sealed partial class PackageOperationWorker
         // MAINT-57 & MAINT-59: Re-apply the fork and ignore hard gate in the worker from the profile's own files.
         var forks = PackagePolicyStore.LoadForks(profileDir);
         var ignores = PackagePolicyStore.LoadIgnores(profileDir);
-        var gate = PackageGate.Check(adapter.Id, req.PackageId, options.Version, req.InstallLocation, operation, forks, ignores);
+        string gateVersion = !string.IsNullOrWhiteSpace(options.Version) ? options.Version : (req.TargetVersion ?? "").Trim();
+        var gate = PackageGate.Check(adapter.Id, req.PackageId, gateVersion, req.InstallLocation, operation, forks, ignores);
         if (!gate.Allowed)
             return new(gate.Outcome, -1, gate.Reason);
 
@@ -101,7 +109,7 @@ internal sealed partial class PackageOperationWorker
         return adapter.ClassifyOperationResult(operation, response);
     }
 
-    internal static string SerializeRequest(PackageManagerId manager, string packageId, PackageOperationKind operation, PackageOperationOptions options, string installedVersion = "", string installLocation = "") =>
+    internal static string SerializeRequest(PackageManagerId manager, string packageId, PackageOperationKind operation, PackageOperationOptions options, string installedVersion = "", string installLocation = "", string targetVersion = "") =>
         JsonSerializer.Serialize(new Request
         {
             Manager = manager.ToString(),
@@ -116,5 +124,6 @@ internal sealed partial class PackageOperationWorker
             Source = options.Source ?? "",
             InstalledVersion = installedVersion ?? "",
             InstallLocation = installLocation ?? "",
+            TargetVersion = targetVersion ?? "",
         });
 }

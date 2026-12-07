@@ -220,7 +220,7 @@ internal sealed class PackageQueue
             PackageOperationResult result;
             if (elevated)
             {
-                string payload = PackageOperationWorker.SerializeRequest(item.Manager, item.PackageId, item.Operation, item.Options, item.InstalledVersion, item.InstallLocation);
+                string payload = PackageOperationWorker.SerializeRequest(item.Manager, item.PackageId, item.Operation, item.Options, item.InstalledVersion, item.InstallLocation, targetVer);
                 await using var client = new MaintenanceClient();
                 var reply = await client.Start(new("package-operation", payload, profileDir ?? Settings.Dir, null), elevated: true, cancel).ConfigureAwait(false);
                 if (!reply.Ok)
@@ -253,7 +253,7 @@ internal sealed class PackageQueue
         {
             Finish(item, new(PackageOperationOutcome.Cancelled, -1, "Cancelled."));
         }
-        catch (Exception ex) when (ex is IOException or InvalidDataException or UnauthorizedAccessException or InvalidOperationException or ArgumentException or System.ComponentModel.Win32Exception)
+        catch (Exception ex) when (ex is IOException or InvalidDataException or UnauthorizedAccessException or InvalidOperationException or ArgumentException or JsonException or System.ComponentModel.Win32Exception)
         {
             Finish(item, new(PackageOperationOutcome.Failed, -1, ex.Message));
         }

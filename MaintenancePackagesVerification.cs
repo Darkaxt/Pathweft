@@ -175,6 +175,12 @@ public partial class MainWindow
             check(workerForkResult.Outcome == PackageOperationOutcome.BlockedFork && workerForkResult.Message == "Not run: marked as your fork",
                 "MAINT-57/59 elevated worker re-applies fork gate from profile and refuses forked update");
 
+            var workerSkipResult = await PackageOperationWorker.ExecuteAsync(
+                PackageOperationWorker.SerializeRequest(PackageManagerId.Chocolatey, "fabrikam-cli", PackageOperationKind.Update, new(), "2.0.0", "", "3.0.0"),
+                testProfile, default);
+            check(workerSkipResult.Outcome == PackageOperationOutcome.BlockedIgnored,
+                "MAINT-59 elevated worker refuses a latest-version update whose offered version is skipped");
+
             // 6. Elevated request validation (malformed manager, quotes/&, path-like id, unknown field, unknown source)
             string[] badRequests =
             [
