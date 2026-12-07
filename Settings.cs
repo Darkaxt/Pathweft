@@ -63,6 +63,8 @@ public static class Settings
     public static bool Autoscroll;              // a middle click on the list's empty space scrolls it by moving the mouse, as in a browser
     public static bool AutoscrollSideways = true; // ... sideways too; off: up and down only
     public static int QuickList;                // which Quick access list the sidebar shows (MainWindow.QuickLists)
+    public static bool NetworkAppsPanel;        // NET-63: the Traffic Monitor's apps panel (Filter) is open; closed by default
+    public static bool NetworkMapLive = true;   // NET-64: the map's Live Connections switch; on by default
 
     // Started at sign-in, hidden in the notification area (needs CloseToTray). The logon task (installed copy) or the
     // Run value (other copies) is the truth; a test copy (PATHWEFT_PROFILE) never writes either.
@@ -173,6 +175,8 @@ public static class Settings
                 case "lastseen": LastSeenVersion = v; break;
                 case "tray": CloseToTray = v == "1"; break;
                 case "previewloop": PreviewLoop = v == "1"; break;
+                case "networkappspanel": NetworkAppsPanel = v == "1"; break;
+                case "networkmaplive": NetworkMapLive = v != "0"; break;
                 case "adminatstart": AdminAtStart = v != "0"; break;
                 case "closeemptypane": CloseEmptyPane = v == "1"; break;
                 case "newplus.folder": NewPlusFolder = v; break;
@@ -270,6 +274,8 @@ public static class Settings
             $"lastseen={LastSeenVersion}",
             $"tray={(CloseToTray ? 1 : 0)}",
             $"previewloop={(PreviewLoop ? 1 : 0)}",
+            $"networkappspanel={(NetworkAppsPanel ? 1 : 0)}",
+            $"networkmaplive={(NetworkMapLive ? 1 : 0)}",
             $"adminatstart={(AdminAtStart ? 1 : 0)}",
             $"closeemptypane={(CloseEmptyPane ? 1 : 0)}",
             $"newplus.folder={NewPlusFolder}",

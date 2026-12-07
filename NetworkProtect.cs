@@ -164,13 +164,14 @@ internal sealed partial class PerformancePanel
         protectList.SizeChanged+=(_,_)=>view.Columns[0].Width=Math.Max(150,protectList.ActualWidth-view.Columns.Skip(1).Sum(c=>c.Width)-28);
         // NET-50: GlassWire's "Active Apps" group header, collapsible.
         VirtualizingPanel.SetIsVirtualizingWhenGrouping(protectList,true);protectList.GroupStyle.Add(new GroupStyle{ContainerStyle=ProtectGroupStyle()});Grid.SetRow(protectList,3);protectPage.Children.Add(protectList);
+        SetupProtectDetails();
         // NET-42: each row's notices: snooze for 7 days, mute or unmute.
         protectList.ContextMenu=new ContextMenu();
         protectList.ContextMenuOpening+=(_,e)=>
         {
             var item=ItemsControl.ContainerFromElement(protectList,e.OriginalSource as DependencyObject) as ListViewItem;
             if(item?.DataContext is not ProtectRow row){e.Handled=true;return;}
-            protectList.SelectedItem=row;protectList.ContextMenu.Items.Clear();
+            protectList.ContextMenu.Items.Clear();
             foreach(var menuItem in ProtectMenu(row))protectList.ContextMenu.Items.Add(menuItem);
         };
     }
@@ -426,7 +427,7 @@ internal sealed partial class PerformancePanel
         foreach(var row in shown)row.Group=protectFilter.SelectedIndex==0&&!(row.Down+row.Up>0||row.DownRate+row.UpRate>0||row.InBlocked||row.OutBlocked)?"Inactive Apps":chosen;
         var ordered=shown.OrderBy(r=>r.Group=="Inactive Apps").ThenByDescending(r=>r.Hosts).ThenByDescending(r=>r.Down+r.Up).ThenBy(r=>r.Name,StringComparer.CurrentCultureIgnoreCase).ToArray();
         var grouped=new ListCollectionView(ordered);grouped.GroupDescriptions.Add(new PropertyGroupDescription(nameof(ProtectRow.Group)));
-        protectList.ItemsSource=grouped;
+        protectRefreshing=true;protectList.ItemsSource=grouped;RestoreProtectExpanded(ordered);
     }
 
     void ToggleProtect(ProtectRow row,string dir)
@@ -559,13 +560,9 @@ internal sealed partial class PerformancePanel
 
     async Task LoadAppHostsAsync(ProtectRow row)
     {
-        long t=DateTimeOffset.UtcNow.ToUnixTimeSeconds(),f=t-86_400;
-        var all=new List<NetworkHostRow>();
-        try{foreach(var id in row.Ids??[row.Id])if(await networkClient.RequestAsync("hosts",new{start=f,end=t,app=id,limit=1000},CancellationToken.None) is {} answer)all.AddRange(NetworkHostRow.Parse(answer));}
+        NetworkHostRow[] hosts;
+        try{hosts=await ProtectHostsAsync(row);}
         catch(InvalidOperationException error){protectStatus.Text=$"{row.Name}: {error.Message}";return;}
-        // One row per host; its port when it used one (GlassWire lists host:port).
-        var hosts=all.GroupBy(h=>h.Address).Select(g=>new NetworkHostRow{Host=g.First().Host,Address=g.Key,Country=g.First().Country,Scope=g.First().Scope,
-            Ports=string.Join(", ",g.SelectMany(x=>x.Ports.Split(", ",StringSplitOptions.RemoveEmptyEntries)).Distinct()),In=g.Sum(x=>x.In),Out=g.Sum(x=>x.Out)}).OrderByDescending(h=>h.In+h.Out).ToArray();
         static TextBlock Text(string t)=>new(){Text=t,FontSize=12,VerticalAlignment=VerticalAlignment.Center,TextTrimming=TextTrimming.CharacterEllipsis};
         foreach(var h in hosts)
         {

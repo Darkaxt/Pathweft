@@ -1,6 +1,6 @@
 # Pathweft specification
 
-Version 1.123 - 2026-12-07. Owner: Darkaxt.
+Version 1.124 - 2026-12-07. Owner: Darkaxt.
 
 ### Read-only MCP expansion (S48)
 
@@ -2839,6 +2839,7 @@ Specification 1.121 (owner on 1.1.162, 2026-12-07): NET-60..NET-62 (docs/NETWORK
 user cannot read or on a drive that is not connected stays in the GlassWire move, a repair adds the rules the last move
 missed, the move card as a dialog with styled buttons and a grouped table.
 Specification 1.123 (owner on 1.1.164, 2026-12-07): SERVICES-02 (stage S135): the network monitor's figures on the Services page as chips, tiles, a size bar and tables.
+Specification 1.124 (owner on 1.1.165, 2026-12-07): NET-63..NET-66 (docs/NETWORK-MONITOR.md, stage S136): the Traffic Monitor's apps panel closed by default and remembered (revising NET-41 and NET-45), Live Connections on by default and remembered, faster Columns (one-pass hosts in the service, traffic types on their own connection, progressive columns) and the expanded app row in Protect.
 
 Specification 1.122 (owner on 1.1.162, 2026-12-07): SERVICES-01 (stage S134): a Services page in Settings with the index and
 network monitor services' state, figures and settings; SEARCH-07 moved there.

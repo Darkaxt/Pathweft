@@ -1,6 +1,13 @@
 # Every release's notes, newest first, shown by What's new (WhatsNewWindow.cs).
 # "## version | date | title", then the notes: "- " a point, a line in ** ** a heading, anything else a paragraph.
 
+## 1.1.166 | 2026-12-07 | Traffic Monitor and Protect details
+- **Traffic Monitor**: the apps panel (Filter) starts closed, Columns too, and Pathweft remembers whether you opened it.
+- **Faster Columns**: the network service finds the hosts in one pass instead of two, the traffic types load at the same time, and each column shows as soon as its answer arrives.
+- **World map**: Live Connections is on by default and remembered.
+- **Protect**: click an app's row to expand it: the program (path, publisher, version, first and last seen, Open file location, Show in Traffic Monitor), its firewall state and its hosts of the last 24 hours. Click again to fold it.
+- After adding one missing GlassWire rule, the move card says Undo the move removes it.
+
 ## 1.1.165 | 2026-12-07 | Services page redesign
 - **Network monitor**: the Services page shows the network monitor as chips and tiles: big figures for capture, writing, what it has seen and Protect, a bar for the database against its size limit, a table for how far back the history goes, and the last GlassWire move as a row with its Undo state.
 

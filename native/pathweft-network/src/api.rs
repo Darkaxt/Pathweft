@@ -461,32 +461,13 @@ fn hosts(conn: &Connection, req: &Value, ctx: &Context) -> Result<Value, String>
     let (from, _) = fine_span(conn)?;
     let use_fine = start >= ctx.now - ctx.retention.fine_days * 86_400 && fine_covers(conn, start, from);
     let app_filter = app.map(|a| format!(" AND x.app = {a}")).unwrap_or_default();
-    let (where_text, ip_text, table) = if use_fine {
-        (format!("x.t >= {start} AND x.t < {end}{app_filter}"), "h.ip", "fine x JOIN hosts h ON h.id = x.host")
-    } else {
-        let mut days = LocalDays::default();
-        (format!("x.t >= {} AND x.t <= {}{app_filter}", days.day(start), days.day(end - 1)), "h.ip", "day_hosts x LEFT JOIN hosts h ON h.id = x.host")
-    };
-    // Per-scope totals over every host in the range, not only the listed ones.
-    let mut scopes: std::collections::BTreeMap<&'static str, (i64, i64)> = Default::default();
-    {
-        let mut st = conn.prepare(&format!("SELECT {ip_text}, SUM(x.rx), SUM(x.tx) FROM {table} WHERE {where_text} GROUP BY x.host")).map_err(sql)?;
-        let rows = st.query_map([], |r| Ok((r.get::<_, Option<String>>(0)?, r.get::<_, i64>(1)?, r.get::<_, i64>(2)?))).map_err(sql)?;
-        for row in rows {
-            let (ip, rx, tx) = row.map_err(sql)?;
-            let scope = ip.and_then(|i| i.parse::<IpAddr>().ok()).map(|a| net::scope(&a)).unwrap_or("other");
-            let e = scopes.entry(scope).or_default();
-            e.0 += rx;
-            e.1 += tx;
-        }
-    }
-    let scopes: Map<String, Value> = scopes.into_iter().map(|(k, (rx, tx))| (k.to_string(), io(rx, tx))).collect();
+    // One pass over the range: every host's totals feed the per-scope totals, the largest `limit` are listed.
     let (source, sql_text) = if use_fine {
         (
             "fine",
             format!(
                 "SELECT h.ip, n.name, SUM(x.rx), SUM(x.tx), GROUP_CONCAT(DISTINCT x.port), GROUP_CONCAT(DISTINCT x.app) FROM fine x JOIN hosts h ON h.id = x.host LEFT JOIN names n ON n.id = x.name
-                 WHERE x.t >= {start} AND x.t < {end}{app_filter} GROUP BY x.host ORDER BY SUM(x.rx) + SUM(x.tx) DESC LIMIT {limit}"
+                 WHERE x.t >= {start} AND x.t < {end}{app_filter} GROUP BY x.host ORDER BY SUM(x.rx) + SUM(x.tx) DESC"
             ),
         )
     } else {
@@ -496,25 +477,33 @@ fn hosts(conn: &Connection, req: &Value, ctx: &Context) -> Result<Value, String>
             "day_hosts",
             format!(
                 "SELECT COALESCE(h.ip, 'other'), n.name, SUM(x.rx), SUM(x.tx), NULL, GROUP_CONCAT(DISTINCT x.app) FROM day_hosts x LEFT JOIN hosts h ON h.id = x.host LEFT JOIN names n ON n.id = x.name
-                 WHERE x.t >= {lo} AND x.t <= {hi}{app_filter} GROUP BY x.host ORDER BY SUM(x.rx) + SUM(x.tx) DESC LIMIT {limit}"
+                 WHERE x.t >= {lo} AND x.t <= {hi}{app_filter} GROUP BY x.host ORDER BY SUM(x.rx) + SUM(x.tx) DESC"
             ),
         )
     };
+    let mut scopes: std::collections::BTreeMap<&'static str, (i64, i64)> = Default::default();
+    let mut list: Vec<Value> = Vec::new();
     let mut st = conn.prepare(&sql_text).map_err(sql)?;
-    let list: Vec<Value> = st
-        .query_map([], |r| {
-            let ip: String = r.get(0)?;
-            let scope = ip.parse::<IpAddr>().map(|a| net::scope(&a)).unwrap_or("other");
-            let ports: Option<String> = r.get(4)?;
-            // NET-48: the apps that used the host in the range, for the map's country list
-            let apps: Option<String> = r.get(5)?;
-            let apps: Vec<i64> = apps.map(|p| p.split(',').filter_map(|x| x.parse::<i64>().ok()).collect()).unwrap_or_default();
-            Ok(json!({"ip": ip, "name": r.get::<_, Option<String>>(1)?, "scope": scope, "in": r.get::<_, i64>(2)?, "out": r.get::<_, i64>(3)?,
-                "ports": ports.map(|p| p.split(',').filter_map(|x| x.parse::<i64>().ok()).collect::<Vec<_>>()), "apps": apps}))
-        })
-        .map_err(sql)?
-        .collect::<Result<_, _>>()
-        .map_err(sql)?;
+    let mut rows = st.query([]).map_err(sql)?;
+    while let Some(r) = rows.next().map_err(sql)? {
+        let ip: String = r.get(0).map_err(sql)?;
+        let scope = ip.parse::<IpAddr>().map(|a| net::scope(&a)).unwrap_or("other");
+        let (rx, tx): (i64, i64) = (r.get(2).map_err(sql)?, r.get(3).map_err(sql)?);
+        let e = scopes.entry(scope).or_default();
+        e.0 += rx;
+        e.1 += tx;
+        if list.len() as i64 >= limit {
+            continue;
+        }
+        let ports: Option<String> = r.get(4).map_err(sql)?;
+        // NET-48: the apps that used the host in the range, for the map's country list
+        let apps: Option<String> = r.get(5).map_err(sql)?;
+        let apps: Vec<i64> = apps.map(|p| p.split(',').filter_map(|x| x.parse::<i64>().ok()).collect()).unwrap_or_default();
+        list.push(json!({"ip": ip, "name": r.get::<_, Option<String>>(1).map_err(sql)?, "scope": scope, "in": rx, "out": tx,
+            "ports": ports.map(|p| p.split(',').filter_map(|x| x.parse::<i64>().ok()).collect::<Vec<_>>()), "apps": apps}));
+    }
+    drop(rows);
+    let scopes: Map<String, Value> = scopes.into_iter().map(|(k, (rx, tx))| (k.to_string(), io(rx, tx))).collect();
     Ok(json!({ "source": source, "app": app, "hosts": list, "scopes": scopes, "gaps": gap_list(conn, start, end)? }))
 }
 
@@ -931,6 +920,12 @@ mod tests {
         let listed: i64 = r["hosts"].as_array().unwrap().iter().map(|h| h["in"].as_i64().unwrap() + h["out"].as_i64().unwrap()).sum();
         let scoped: i64 = r["scopes"].as_object().unwrap().values().map(|v| v["in"].as_i64().unwrap() + v["out"].as_i64().unwrap()).sum();
         assert!(scoped >= listed);
+        // NET-65: the one-pass query lists `limit` hosts and still sums every host into the scopes
+        let full = call(&s, now, json!({"v": 1, "op": "hosts", "start": now - 60, "end": now}));
+        assert_eq!(r["hosts"].as_array().unwrap().len(), 1);
+        assert!(full["hosts"].as_array().unwrap().len() > 1);
+        assert_eq!(r["scopes"], full["scopes"]);
+        assert_eq!(r["hosts"][0], full["hosts"][0]);
         // NET-48: each host lists the apps that used it
         let r = call(&s, now, json!({"v": 1, "op": "hosts", "start": now - 60, "end": now}));
         let host = |ip: &str| r["hosts"].as_array().unwrap().iter().find(|h| h["ip"] == ip).unwrap().clone();

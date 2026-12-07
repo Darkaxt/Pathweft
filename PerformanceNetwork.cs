@@ -24,7 +24,7 @@ namespace FileExplorer;
 internal sealed partial class PerformancePanel
 {
     internal const int Network=5;
-    NetworkClient networkClient=NetworkClient.Shared,protectReader;
+    NetworkClient networkClient=NetworkClient.Shared,protectReader,columnsReader;
     // NET-57: Protect's loads read on a connection of their own (the service serves each connection on
     // its own thread), so its slow 24-hour queries do not hold up the Traffic Monitor's requests.
     NetworkClient ProtectReader
@@ -33,6 +33,15 @@ internal sealed partial class PerformancePanel
         {
             if(protectReader?.PipeName==networkClient.PipeName)return protectReader;
             protectReader?.Dispose();return protectReader=new(networkClient.PipeName);
+        }
+    }
+    // NET-65: Columns asks for the traffic types on a connection of its own, at the same time as the hosts.
+    NetworkClient ColumnsReader
+    {
+        get
+        {
+            if(columnsReader?.PipeName==networkClient.PipeName)return columnsReader;
+            columnsReader?.Dispose();return columnsReader=new(networkClient.PipeName);
         }
     }
     readonly DispatcherTimer networkTimer=new(){Interval=TimeSpan.FromSeconds(2)};
@@ -64,7 +73,7 @@ internal sealed partial class PerformancePanel
     readonly Image networkPinIcon=new(){Width=16,Height=16,Margin=new(0,0,8,0),VerticalAlignment=VerticalAlignment.Center};
     Button networkPinPrevious,networkPinNext;NetworkChart.Pin[] networkPinItems=[];int networkPinIndex;
     readonly TextBlock networkMapCaption=new(){FontSize=11,Margin=new(0,10,0,0),HorizontalAlignment=HorizontalAlignment.Center,VerticalAlignment=VerticalAlignment.Top,IsHitTestVisible=false};
-    bool networkMapShown,networkMapLive,appsPanelClosed;string networkMapView;
+    bool networkMapShown,networkMapLive=Settings.NetworkMapLive;string networkMapView;
     NetworkHostRow[] networkMapHosts=[];
     // NET-41: WAN & LAN (0), WAN (1) or LAN (2), for the hosts, the countries and the map.
     int networkWanLan;
@@ -148,7 +157,8 @@ internal sealed partial class PerformancePanel
     internal void NetworkTabSelectForVerification(int tab)=>SelectNetworkTab(tab);
     internal void NetworkShowColumnsForVerification(bool on)=>ShowNetworkColumns(on);
     internal void NetworkZoomForVerification(DateTimeOffset? from,DateTimeOffset? to)=>ZoomNetwork(from,to);
-    internal void NetworkFilterPanelForVerification(bool on)=>ShowAppsPanel(on);
+    internal void NetworkFilterPanelForVerification(bool on)=>ShowAppsPanel(on,remember:true);
+    internal bool NetworkMapLiveOnForVerification=>networkMapLive&&networkMap.Live;
     internal bool NetworkFilterButtonShownForVerification=>networkFilter.Visibility==Visibility.Visible;
     internal bool NetworkFilterPanelShownForVerification=>networkAppsPanel.Visibility==Visibility.Visible;
     internal void NetworkRangeForVerification(int index)=>networkRange.SelectedIndex=index;
@@ -348,7 +358,7 @@ internal sealed partial class PerformancePanel
             var button=Action(glyph,click);button.FontFamily=new("Segoe Fluent Icons");button.FontSize=13;button.Width=button.MinWidth=30;button.MinHeight=30;button.Padding=new Thickness(0);
             AutomationProperties.SetName(button,name);button.ToolTip=name;DockPanel.SetDock(button,Dock.Right);top.Children.Add(button);return button;
         }
-        networkAppsClose=IconButton("","Close the apps panel",()=>{appsPanelClosed=true;ShowAppsPanel(false);});
+        networkAppsClose=IconButton("","Close the apps panel",()=>ShowAppsPanel(false,remember:true));
         IconButton("","Search apps",()=>
         {
             bool on=networkAppSearch.Visibility!=Visibility.Visible;
@@ -401,8 +411,8 @@ internal sealed partial class PerformancePanel
         foreach(var height in new[]{GridLength.Auto,new GridLength(1,GridUnitType.Star),GridLength.Auto,GridLength.Auto})main.RowDefinitions.Add(new(){Height=height});
         // The toolbar: Filter at the left, graph/columns in the middle, the range at the right (NET-34).
         var bar=new DockPanel();main.Children.Add(bar);
-        NetworkToggle(networkFilter,"Filter","Show the apps panel","");networkFilter.Click+=(_,_)=>{appsPanelClosed=false;ShowAppsPanel(true);};
-        DockPanel.SetDock(networkFilter,Dock.Left);bar.Children.Add(networkFilter);
+        NetworkToggle(networkFilter,"Filter","Show the apps panel","");networkFilter.Click+=(_,_)=>ShowAppsPanel(true,remember:true);
+        DockPanel.SetDock(networkFilter,Dock.Left);bar.Children.Add(networkFilter);ShowAppsPanel(Settings.NetworkAppsPanel);
         networkRange.ItemsSource=NetworkRanges;networkRange.SelectedIndex=2;networkRange.MinHeight=32;networkRange.Margin=new Thickness(6,0,0,6);
         networkRange.SetResourceReference(StyleProperty,"PreviewClipCombo");AutomationProperties.SetName(networkRange,"Network time range");networkRange.ToolTip="Network time range";
         networkRange.SelectionChanged+=(_,_)=>{networkApp=null;networkAppName=null;networkAppKind=null;networkZoom=null;LoadNetwork();};
@@ -444,7 +454,7 @@ internal sealed partial class PerformancePanel
         Grid.SetRow(networkMapHost,0);Grid.SetRowSpan(networkMapHost,2);main.Children.Insert(0,networkMapHost);
         networkMapHost.Children.Add(networkMap);
         BuildCountryPopup();networkMap.CountryClicked+=ShowCountryHosts;BuildPinPopup();networkChart.PinsClicked+=ShowPins;
-        NetworkToggle(networkLiveButton,"Live Connections","Show only the connections of the last 2 minutes");ShowLiveSwitch();
+        NetworkToggle(networkLiveButton,"Live Connections","Show only the connections of the last 2 minutes");ApplyNetworkMapLive();
         networkLiveButton.HorizontalAlignment=HorizontalAlignment.Left;networkLiveButton.VerticalAlignment=VerticalAlignment.Bottom;networkLiveButton.Margin=new Thickness(0,0,0,4);
         networkLiveButton.Click+=(_,_)=>SetNetworkMapLive(!networkMapLive);networkMapHost.Children.Add(networkLiveButton);
         // NET-49: zoom as GlassWire's + and - in one pill.
@@ -489,11 +499,14 @@ internal sealed partial class PerformancePanel
         Grid.SetIsSharedSizeScope(networkScopeRows,true);networkScopeRows.VerticalAlignment=VerticalAlignment.Center;Grid.SetColumn(networkScopeRows,4);row.Children.Add(networkScopeRows);
     }
 
-    void ShowAppsPanel(bool on)
+    // NET-63 (owner on 1.1.165: "the filter should be disabled by default"): the apps panel starts closed in every
+    // view, Columns included; Filter and its close button are remembered.
+    void ShowAppsPanel(bool on,bool remember=false)
     {
         networkAppsPanel.Visibility=on?Visibility.Visible:Visibility.Collapsed;
         // NET-36: the Filter button shows only while the panel is closed.
         networkFilter.Visibility=on?Visibility.Collapsed:Visibility.Visible;
+        if(remember&&Settings.NetworkAppsPanel!=on){Settings.NetworkAppsPanel=on;Settings.Save();}
     }
 
     // NET-34: Pause holds the graph on every range; Resume reloads it.
@@ -527,10 +540,9 @@ internal sealed partial class PerformancePanel
         ((ScrollViewer)networkColumns.Tag).Visibility=mode==1?Visibility.Visible:Visibility.Collapsed;
         networkMapHost.Visibility=mode==2?Visibility.Visible:Visibility.Collapsed;
         networkExport.Visibility=mode==1?Visibility.Visible:Visibility.Collapsed;
-        // NET-41, NET-45: opening Columns shows the apps panel as its left column; its close button collapses it
-        // and the Filter button opens it again, as on the graph and the map. NET-51: once closed it stays closed
-        // when Columns is shown again, until Filter opens it.
-        if(mode==1&&!appsPanelClosed)ShowAppsPanel(true);
+        // NET-41, NET-45: in Columns the apps panel is the left column; its close button collapses it and the Filter
+        // button opens it again, as on the graph and the map. NET-51, NET-63: it keeps the remembered state.
+        ShowAppsPanel(Settings.NetworkAppsPanel);
         networkCountryPopup.IsOpen=false;networkPinPopup.IsOpen=false;
         LoadNetwork();
     }
@@ -548,10 +560,19 @@ internal sealed partial class PerformancePanel
         networkLiveButton.Content=row;networkLiveButton.Padding=new Thickness(12,4,10,4);
     }
 
+    // NET-64 (owner on 1.1.165: "It doesn't remember the Live Connections togle, by default it should be enabled"):
+    // the switch starts on and is remembered.
     void SetNetworkMapLive(bool on)
     {
-        networkMapLive=on;networkMap.Live=on;networkLiveButton.Tag=on?"on":null;AutomationProperties.SetItemStatus(networkLiveButton,on?"On":"Off");ShowLiveSwitch();
+        networkMapLive=on;ApplyNetworkMapLive();
+        if(Settings.NetworkMapLive!=on){Settings.NetworkMapLive=on;Settings.Save();}
         LoadNetwork(appsToo:false,series:false);
+    }
+
+    void ApplyNetworkMapLive()
+    {
+        bool on=networkMapLive;
+        networkMap.Live=on;networkLiveButton.Tag=on?"on":null;AutomationProperties.SetItemStatus(networkLiveButton,on?"On":"Off");ShowLiveSwitch();
     }
 
     void SetNetworkWanLan(int index)
@@ -871,6 +892,9 @@ internal sealed partial class PerformancePanel
             var identities=await NetworkIdentitiesAsync(token);
             if(token.IsCancellationRequested)return;
             var paths=identities.Where(i=>i.Path!=null).GroupBy(i=>i.Id).ToDictionary(g=>g.Key,g=>g.First().Path);
+            // NET-65: Columns' traffic types are asked for at once on their own connection; the service answers them
+            // while it reads the hosts, and the column shows as soon as they are in.
+            var portsLoad=networkColumnsShown?LoadNetworkPortsAsync(f,t,networkApp,token):null;
             if(appsToo||networkZoom!=null)
             {
                 bool live=NetworkLive&&networkZoom==null;
@@ -935,14 +959,9 @@ internal sealed partial class PerformancePanel
             }
             if(networkColumnsShown)
             {
-                try
-                {
-                    var ports=await networkClient.RequestAsync("ports",new{start=f,end=t,app=networkApp,limit=200},token);
-                    if(token.IsCancellationRequested)return;
-                    if(ports is {} p)(networkPortRows,networkPortsCovered)=NetworkTrafficTypes.Parse(p);
-                }
-                catch(InvalidOperationException){networkPortRows=[];networkPortsCovered=false;}
                 ShowNetworkColumnsData();
+                if(portsLoad!=null)await portsLoad;
+                if(token.IsCancellationRequested)return;
             }
             ShowNetworkSummary();
             if(seriesAnswer is {} sa)
@@ -959,6 +978,19 @@ internal sealed partial class PerformancePanel
         }
         catch(InvalidOperationException error)when(!token.IsCancellationRequested){networkStatus.Text=error.Message;networkStatusError=true;ShowNetworkStatus();}
         catch(OperationCanceledException){}
+    }
+
+    async Task LoadNetworkPortsAsync(long f,long t,long? app,CancellationToken token)
+    {
+        try
+        {
+            var ports=await ColumnsReader.RequestAsync("ports",new{start=f,end=t,app,limit=200},token);
+            if(token.IsCancellationRequested)return;
+            if(ports is {} p)(networkPortRows,networkPortsCovered)=NetworkTrafficTypes.Parse(p);
+        }
+        catch(InvalidOperationException){networkPortRows=[];networkPortsCovered=false;}
+        catch(OperationCanceledException){return;}
+        if(!token.IsCancellationRequested&&networkColumnsShown)ShowNetworkColumnsData();
     }
 
     static string Label(string key,string tier)=>tier is "minute" or "hour" or "fine"&&DateTimeOffset.TryParse(key,CultureInfo.InvariantCulture,DateTimeStyles.AssumeUniversal,out var time)?time.ToLocalTime().ToString("g"):key;

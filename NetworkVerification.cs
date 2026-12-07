@@ -196,8 +196,21 @@ public partial class MainWindow
         var pills=performance.NetworkToolbarForVerification.Children.OfType<Border>().ToArray();
         check(pills.Length==1&&ReferenceEquals(pills[0].Style,TryFindResource("NetworkPill"))&&((StackPanel)pills[0].Child).Children.OfType<Button>().Count(b=>ReferenceEquals(b.Style,TryFindResource("NetworkSegment")))==3,"NET-27, NET-39 Graph, Columns and the map are one icon pill");
         check(pills[0].UseLayoutRounding&&((StackPanel)pills[0].Child).Children.OfType<Button>().All(b=>b.FocusVisualStyle!=null),"NET-47 the pill keeps whole-pixel edges; a click leaves no ring, the keyboard's focus has its own");
+        // NET-63 (owner on 1.1.165: "the filter should be disabled by default"): the apps panel starts closed, Columns too.
+        check(!Settings.NetworkAppsPanel&&!performance.NetworkFilterPanelShownForVerification&&performance.NetworkFilterButtonShownForVerification,"NET-63 the apps panel starts closed with Filter shown");
+        int columnsFrom=fake.Connections.Count;
+        performance.NetworkShowColumnsForVerification(true);await Task.Delay(50);await performance.NetworkLoadForVerification;await Settle();
+        check(!performance.NetworkFilterPanelShownForVerification&&performance.NetworkFilterButtonShownForVerification&&performance.NetworkColumnsForVerification.Children.Count==3,"NET-63 Columns opens without the apps panel by default");
+        // NET-65 (owner on 1.1.165: "the 3 columns take a while to load"): the traffic types are asked for on a connection
+        // of their own, beside the hosts, and the columns show them.
+        var columnsAsked=fake.Connections.Skip(columnsFrom).ToArray();
+        var hostsOn=columnsAsked.Where(c=>c.Line.Contains("\"op\":\"hosts\"")).Select(c=>c.Connection).ToArray();
+        var portsOn=columnsAsked.Where(c=>c.Line.Contains("\"op\":\"ports\"")).Select(c=>c.Connection).ToArray();
+        check(hostsOn.Length>0&&portsOn.Length>0&&!portsOn.Intersect(hostsOn).Any()&&performance.NetworkPortsForVerification.Length==3&&performance.NetworkHostsForVerification.Length>0,
+            $"NET-65 Columns asks for the traffic types on their own connection beside the hosts: hosts on {string.Join(",",hostsOn.Distinct())}, ports on {string.Join(",",portsOn.Distinct())}");
+        performance.NetworkShowColumnsForVerification(false);await Task.Delay(50);await performance.NetworkLoadForVerification;await Settle();
         performance.NetworkFilterPanelForVerification(true);await Settle();
-        check(performance.NetworkFilterPanelShownForVerification&&!performance.NetworkFilterButtonShownForVerification,"NET-16, NET-36 Filter shows the apps panel and hides itself while it is open");
+        check(performance.NetworkFilterPanelShownForVerification&&!performance.NetworkFilterButtonShownForVerification&&Settings.NetworkAppsPanel,"NET-16, NET-36, NET-63 Filter shows the apps panel, hides itself while it is open and is remembered");
         CaptureNetwork("2-traffic-filter-panel");
         int zoomFrom=fake.Requests.Count;var z0=started.AddMinutes(-40);var z1=started.AddMinutes(-20);
         performance.NetworkZoomForVerification(z0,z1);await performance.NetworkLoadForVerification;await Settle();
@@ -214,7 +227,7 @@ public partial class MainWindow
         double narrow=performance.NetworkColumnsWidthForVerification;
         performance.NetworkClickForVerification(true);await Settle();
         double wide=performance.NetworkColumnsWidthForVerification;
-        check(!performance.NetworkFilterPanelShownForVerification&&performance.NetworkFilterButtonShownForVerification&&wide>narrow+200&&performance.NetworkColumnsForVerification.Children.Count==3,$"NET-45 closing the apps panel in Columns shows Filter and widens the columns: {narrow:0} -> {wide:0}");
+        check(!performance.NetworkFilterPanelShownForVerification&&performance.NetworkFilterButtonShownForVerification&&!Settings.NetworkAppsPanel&&wide>narrow+200&&performance.NetworkColumnsForVerification.Children.Count==3,$"NET-45, NET-63 closing the apps panel in Columns shows Filter and widens the columns: {narrow:0} -> {wide:0}");
         CaptureNetwork("3a-traffic-columns-collapsed");
         // NET-51 (owner on 1.1.158: the filter "seems to reopen itself when I switch to the global view a few time"):
         // the closed panel stays closed when the map and then Columns are shown again
@@ -245,6 +258,10 @@ public partial class MainWindow
         performance.NetworkAppForVerification(-1);await Task.Delay(50);await performance.NetworkLoadForVerification;await Settle();
         // NET-39: the world map, with the home country fixed for the check.
         var map=performance.NetworkMapForVerification;map.Home="ES";
+        // NET-64 (owner on 1.1.165: "It doesn't remember the Live Connections togle, by default it should be enabled").
+        check(Settings.NetworkMapLive&&performance.NetworkMapLiveOnForVerification,"NET-64 Live Connections is on by default");
+        performance.NetworkMapLiveForVerification(false);await Task.Delay(50);await performance.NetworkLoadForVerification;await Settle();
+        check(!Settings.NetworkMapLive&&!performance.NetworkMapLiveOnForVerification,"NET-64 turning Live Connections off is remembered");
         performance.NetworkModeForVerification(2);await Task.Delay(50);await performance.NetworkLoadForVerification;await Settle();
         string caption=performance.NetworkMapCaptionForVerification;
         check(performance.NetworkMapShownForVerification&&map.Countries.Select(c=>c.Code).OrderBy(c=>c).SequenceEqual(new[]{"AU","US"})&&map.Countries.All(c=>c.Hosts==1)&&map.Arcs==2&&caption.StartsWith("2 countries · 2 hosts"),
@@ -268,6 +285,7 @@ public partial class MainWindow
         int liveFrom=fake.Requests.Count;
         performance.NetworkMapLiveForVerification(true);await Task.Delay(50);await performance.NetworkLoadForVerification;await Settle();
         bool lastTwoMinutes=fake.Requests.Skip(liveFrom).Where(r=>r.Contains("\"op\":\"hosts\"")).Select(r=>System.Text.RegularExpressions.Regex.Match(r,"\"start\":(\\d+),\"end\":(\\d+)")).Any(m=>m.Success&&long.Parse(m.Groups[2].Value)-long.Parse(m.Groups[1].Value)==120);
+        check(Settings.NetworkMapLive,"NET-64 turning Live Connections on is remembered");
         check(lastTwoMinutes&&performance.NetworkMapCaptionForVerification.Contains("last 2 minutes"),"NET-39 Live Connections asks for the hosts of the last 2 minutes: "+performance.NetworkMapCaptionForVerification);
         check(map.PulsingForVerification.Length==0,"NET-46 turning Live Connections on pulses nothing");
         await Task.Delay(1200);await Settle();
@@ -392,6 +410,19 @@ public partial class MainWindow
         check(performance.ProtectHostsPopupForVerification.IsOpen&&hostRows.Length==1&&hostRows[0].StartsWith("speed.cloudflare.com:443: download"),"NET-50 +N more lists the app's hosts with port, app, download and upload: "+string.Join(" | ",hostRows));
         CaptureNetwork("4e-protect-hosts",performance.ProtectHostsPopupForVerification.Child as FrameworkElement);
         performance.ProtectHostsPopupForVerification.IsOpen=false;
+        // NET-66 (owner on 1.1.165: "for the epxanded app row you can use your guts on what could be useful"): a click
+        // opens the row's details under it: the program, its firewall state and its hosts of the last 24 hours.
+        performance.ProtectExpandForVerification(curl);await settle();
+        var details=performance.ProtectDetailsForVerification;
+        if(details!=null)await details.HostsLoad;await settle();
+        string detailText=details?.TextForVerification??"";
+        check(details!=null&&details.IsVisible&&detailText.Contains("PROGRAM")&&detailText.Contains("FIREWALL")&&detailText.Contains("HOSTS, LAST 24 HOURS")&&detailText.Contains("Open file location")&&detailText.Contains("Show in Traffic Monitor")&&details.HostRowsForVerification>=1,
+            $"NET-66 the expanded row: program, firewall and its hosts ({details?.HostRowsForVerification})");
+        CaptureNetwork("4f-protect-expanded");
+        performance.ProtectRefreshForVerification();await settle();
+        check(performance.ProtectExpandedForVerification==24&&performance.ProtectDetailsForVerification?.IsVisible==true,"NET-66 the row stays expanded across a refresh");
+        performance.ProtectExpandForVerification(null);await settle();
+        check(performance.ProtectExpandedForVerification==null,"NET-66 the row folds away again");
         check(refused!=null&&performance.ProtectShownForVerification.All(r=>r.Down+r.Up>0||r.DownRate+r.UpRate>0||r.InBlocked||r.OutBlocked),"NET-19 Active filter by default");
         check(performance.ProtectShownForVerification.Zip(performance.ProtectShownForVerification.Skip(1)).All(p=>p.First.Hosts>=p.Second.Hosts)&&performance.ProtectShownForVerification.FirstOrDefault()?.Id==24,"NET-37 apps with the most hosts first");
         {
@@ -641,6 +672,7 @@ public partial class MainWindow
         check(view.Contains("Arrows run along the arcs")&&view.Contains("pulses")&&view.Contains("Click a country"),"NET-46, NET-48 Help: the map's arrows and pulses, a country's host list");
         check(none.Contains("Filter button")&&none.Contains("Rules menu")&&none.Contains("+N more")&&none.Contains("time chart")&&none.Contains("shield")&&none.Contains("Active Apps"),"NET-50 Help: Protect's Filter, Rules menu, hosts button, Traffic chart, shield and group");
         check(view.Contains("country names")&&view.Contains("Live Connections switch"),"NET-49 Help: the map's country names and the Live Connections switch");
+        check(view.Contains("apps panel starts closed")&&view.Contains("remembers whether it is open")&&view.Contains("on by default and remembered")&&none.Contains("expand it under the row")&&none.Contains("Hosts, last 24 hours")&&none.Contains("Show in Traffic Monitor"),"NET-63..NET-66 Help: the apps panel closed by default, Live Connections remembered, Protect's expanded row");
         check((HelpWindow.TextForVerification("Agents (MCP)")??"").Contains("network usage"),"NET-13 Help: the MCP reads network usage");
         string move=HelpWindow.TextForVerification("GlassWire rules")??"";
         check(move.Contains("Move to Pathweft")&&move.Contains("Check: identical")&&move.Contains("Undo the move")&&move.Contains("before uninstalling")&&move.Contains("Block a folder")&&move.Contains("10 minutes"),"NET-23..NET-25 Help: moving GlassWire's rules, the check, Undo, uninstall and folder blocks");
@@ -840,6 +872,8 @@ internal sealed class FakeNetworkService(string name)
     internal string Name=>name;
     internal readonly ConcurrentQueue<string> Requests=new();
     internal readonly List<object> Apps=new();
+    internal readonly ConcurrentQueue<(int Connection,string Line)> Connections=new();
+    int connections;
     internal TimeSpan Delay;
     internal async Task Serve(CancellationToken token)
     {
@@ -850,6 +884,7 @@ internal sealed class FakeNetworkService(string name)
             var server=new NamedPipeServerStream(name,PipeDirection.InOut,NamedPipeServerStream.MaxAllowedServerInstances,PipeTransmissionMode.Byte,PipeOptions.Asynchronous);
             try{await server.WaitForConnectionAsync(token);}
             catch(OperationCanceledException){server.Dispose();return;}
+            int connection=Interlocked.Increment(ref connections);
             _=Task.Run(async()=>
             {
                 using(server)
@@ -859,7 +894,7 @@ internal sealed class FakeNetworkService(string name)
                     {
                         while(await reader.ReadLineAsync(token) is {} line)
                         {
-                            Requests.Enqueue(line);
+                            Requests.Enqueue(line);Connections.Enqueue((connection,line));
                             if(Delay>TimeSpan.Zero)await Task.Delay(Delay,token);
                             var bytes=Encoding.UTF8.GetBytes(Answer(JsonNode.Parse(line)!.AsObject())+"\n");
                             await server.WriteAsync(bytes,token);await server.FlushAsync(token);
