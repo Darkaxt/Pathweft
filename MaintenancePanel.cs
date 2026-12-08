@@ -21,7 +21,11 @@ internal sealed class MaintenancePanel : Border,IAsyncDisposable
     readonly Button[] cardButtons=new Button[6];readonly TextBlock[] cardValues=new TextBlock[6],cardSubtitles=new TextBlock[6];int selectedCategory;
     readonly TextBlock[] cardLabels=new TextBlock[6];
     // MAINT-85: the Windows apps card's installed apps per package manager.
+    // MAINT-87: a bar of proportional segments in accent shades and a legend of as many managers as fit, then "+N more".
     readonly TextBlock appsBreakdown=new(){FontSize=11,TextTrimming=TextTrimming.CharacterEllipsis};string appsOptional="";string fullDescription="";
+    readonly Grid appsBar=new(){Height=4,Margin=new(0,6,0,4),Visibility=Visibility.Collapsed};(string Label,int Count)[] appsCounts=[];
+    internal static readonly double[] AppShades=[1,.72,.52,.38,.27,.19];
+    internal static string ShortSource(string label)=>label switch{MaintenanceApps.Desktop=>"Desktop",MaintenanceApps.Store=>"Store",_=>label};
     internal FrameworkElement Cards=>cards;
     readonly ListView table=new(){SelectionMode=SelectionMode.Single,Background=Brushes.Transparent,BorderThickness=new(0)};
     readonly TextBlock title=new(){Text="Maintenance",FontSize=18,FontWeight=FontWeights.SemiBold,TextTrimming=TextTrimming.CharacterEllipsis},status=new(){TextWrapping=TextWrapping.Wrap,Margin=new(0,8,0,0)},description=new(){TextWrapping=TextWrapping.Wrap,Margin=new(0,8,0,12)};
@@ -50,6 +54,10 @@ internal sealed class MaintenancePanel : Border,IAsyncDisposable
     readonly TextBlock explanationTitle=new(){FontWeight=FontWeights.SemiBold,TextWrapping=TextWrapping.Wrap};
     readonly TextBox explanationText=new(){IsReadOnly=true,TextWrapping=TextWrapping.Wrap,Margin=new(0,6,0,0),Background=Brushes.Transparent,BorderThickness=new(0),Padding=new(0),IsReadOnlyCaretVisible=true};
     readonly TextBlock sourceText=new(){Margin=new(0,6,0,0),TextWrapping=TextWrapping.Wrap};
+    // MAINT-86: a Security check row's details as labelled fields with a coloured result, instead of one paragraph.
+    readonly Grid securityDetail=new(){Margin=new(0,8,0,0),Visibility=Visibility.Collapsed};
+    internal (string Label,string Text)[] SecurityDetailForVerification=>securityDetail.Children.OfType<TextBlock>().Where(t=>Grid.GetColumn(t)==0)
+        .Select(t=>(t.Text,securityDetail.Children.OfType<FrameworkElement>().Where(v=>Grid.GetColumn(v)==1&&Grid.GetRow(v)==Grid.GetRow(t)).Select(v=>v is TextBox box?box.Text:v is Border b&&b.Child is TextBlock chip?chip.Text:v is StackPanel row?string.Join(" ",row.Children.OfType<FrameworkElement>().Select(c=>c is TextBlock x?x.Text:c is Border bb&&bb.Child is TextBlock y?y.Text:"")):"").FirstOrDefault()??"")).ToArray();
     readonly Button closeExplanation=new(){Content="\uE711",Width=28,Height=28,ToolTip="Close details (Esc)",VerticalAlignment=VerticalAlignment.Top,Margin=new(8,-6,-6,0)};
     string dismissedExplanation;
     bool updatingFilters;
@@ -123,7 +131,8 @@ internal sealed class MaintenancePanel : Border,IAsyncDisposable
         explanation.SetResourceReference(BackgroundProperty,"Palette.0AFFFFFF");explanation.CornerRadius=new(8);
         // The title row with its close button stays fixed; only the text below scrolls, so the scrollbar never runs beside the button.
         var detail=new StackPanel();var titleRow=new DockPanel();DockPanel.SetDock(closeExplanation,Dock.Right);titleRow.Children.Add(closeExplanation);titleRow.Children.Add(explanationTitle);
-        detail.Children.Add(explanationText);detail.Children.Add(sourceText);
+        detail.Children.Add(explanationText);detail.Children.Add(securityDetail);detail.Children.Add(sourceText);
+        securityDetail.ColumnDefinitions.Add(new ColumnDefinition{Width=GridLength.Auto});securityDetail.ColumnDefinitions.Add(new ColumnDefinition());
         closeExplanation.SetResourceReference(StyleProperty,"IconButton");AutomationProperties.SetName(closeExplanation,"Close details");
         // Dismissing hides only the details; the selection and its actions stay. Selecting another row shows them again.
         closeExplanation.Click+=(_,_)=>{dismissedExplanation=(table.SelectedItem as MaintenanceRow)?.Id;Explain();table.Focus();};
@@ -181,7 +190,7 @@ internal sealed class MaintenancePanel : Border,IAsyncDisposable
             cardValues[i]=new TextBlock{Text="—",FontSize=20,FontWeight=FontWeights.SemiBold,TextTrimming=TextTrimming.CharacterEllipsis,MinHeight=27};
             cardSubtitles[i]=new TextBlock{Text=i==0?"Review pending":"Not checked",FontSize=11,TextTrimming=TextTrimming.CharacterEllipsis};cardSubtitles[i].SetResourceReference(TextBlock.ForegroundProperty,"Muted");
             stack.Children.Add(label);stack.Children.Add(cardValues[i]);stack.Children.Add(cardSubtitles[i]);
-            if(Categories[i]=="Windows apps"){appsBreakdown.SetResourceReference(TextBlock.ForegroundProperty,"Muted");stack.Children.Add(appsBreakdown);}
+            if(Categories[i]=="Windows apps"){appsBreakdown.SetResourceReference(TextBlock.ForegroundProperty,"Muted");stack.Children.Add(appsBar);stack.Children.Add(appsBreakdown);appsBreakdown.SizeChanged+=(_,e)=>{if(e.WidthChanged)Legend();};}
             var button=cardButtons[i]=new Button{Content=stack,MinHeight=84,Padding=new Thickness(12,9,14,9),Margin=new Thickness(0,0,i==Categories.Length-1?0:10,0),HorizontalContentAlignment=HorizontalAlignment.Stretch,VerticalContentAlignment=VerticalAlignment.Stretch};button.SetResourceReference(StyleProperty,"PerformanceCard");AutomationProperties.SetName(button,Categories[i]+" maintenance");
             button.Click+=(_,_)=>
             {
@@ -208,7 +217,7 @@ internal sealed class MaintenancePanel : Border,IAsyncDisposable
         {
             bool tight=cards.ActualWidth<600,compact=cards.ActualWidth<900;
             for(int i=0;i<Categories.Length;i++){cardLabels[i].Text=tight?new[]{"Clean","Start","Services","Tweaks","Apps","Security"}[i]:Categories[i];cardValues[i].FontSize=tight?11:compact?16:20;cardValues[i].MinHeight=compact?42:27;cardSubtitles[i].Visibility=compact?Visibility.Collapsed:Visibility.Visible;cardButtons[i].Padding=tight?new Thickness(6,9,6,9):new Thickness(12,9,14,9);cardButtons[i].Margin=new(0,0,i==Categories.Length-1?0:tight?4:10,0);}
-            appsBreakdown.Visibility=compact?Visibility.Collapsed:Visibility.Visible;
+            appsBreakdown.Visibility=compact?Visibility.Collapsed:Visibility.Visible;appsBar.Visibility=compact||appsCounts.Length==0?Visibility.Collapsed:Visibility.Visible;
         };
         void Fit()
         {
@@ -288,6 +297,7 @@ internal sealed class MaintenancePanel : Border,IAsyncDisposable
             {securityAccess="The administrator session could not read the list ("+error.Message+"); read as the signed-in user instead.";}
         }
         findings??=await Task.Run(()=>MaintenanceSecurity.Check(reading.Token),reading.Token);
+        await Task.Run(MaintenanceSecurity.LoadDescriptions,reading.Token);
         var tweakRows=loadedRows.GetValueOrDefault("Windows tweaks")??await Task.Run(()=>Maintenance.Read("Windows tweaks",reading.Token),reading.Token);
         var values=new Dictionary<string,string>(StringComparer.OrdinalIgnoreCase);
         foreach(var tweak in tweakRows)foreach(var edit in Maintenance.TweakEdits(tweak.Id))
@@ -301,7 +311,7 @@ internal sealed class MaintenancePanel : Border,IAsyncDisposable
         string current=f.WindowsDefault?f.Current+" (Windows default)":f.Current,expected=f.Operator=="="?f.Recommended:f.Operator+" "+f.Recommended;
         string group=f.Result==MaintenanceSecurity.NotMet?f.Severity+" · not met":f.Result==MaintenanceSecurity.Met?"Met":"Not checked";
         return new("security:"+f.Line,f.Name,"Machine",f.Result,$"{f.Target}\nRecommended {f.Operator} {f.Recommended} · current {current} · severity {f.Severity} · HardeningKitty {f.Id}",
-            Type:f.Category,CanChange:false,Group:group,Current:current,Expected:expected);
+            Type:f.Category,CanChange:false,Group:group,Guidance:MaintenanceSecurity.Reason(f.Id),Source:"https://github.com/scipag/HardeningKitty",RuleId:f.Id,Current:current,Expected:expected);
     }
     // High, Medium and Low not met, then Met, then Not checked (MAINT-41).
     sealed class SecurityGroups : System.Collections.IComparer
@@ -681,7 +691,7 @@ internal sealed class MaintenancePanel : Border,IAsyncDisposable
         async Task ReadRest()
         {
             var appRows=await ReadApps();loadedRows["Windows apps"]=appRows;Summary("Windows apps",appRows);UpdateActions();
-            if(!packages.IsLoaded&&packages.StartPrefetch(reading.Token)){appsBreakdown.Text="Reading package managers…";_=CountApps(apps.Values.ToArray());}
+            if(!packages.IsLoaded&&packages.StartPrefetch(reading.Token)){appsCounts=[];appsBar.Visibility=Visibility.Collapsed;appsBreakdown.Text="Reading package managers…";_=CountApps(apps.Values.ToArray());}
             var securityRows=await ReadSecurity();loadedRows["Security check"]=securityRows;Summary("Security check",securityRows);UpdateActions();
             overviewSelection=loadedRows[Category];
         }
@@ -691,17 +701,50 @@ internal sealed class MaintenancePanel : Border,IAsyncDisposable
     {
         try{var installed=await packages.PrefetchedInstalledAsync(found);if(installed!=null&&!packages.IsLoaded)ShowAppCounts(installed);}
         catch(OperationCanceledException){}
-        catch(Exception error){if(!disposed&&!packages.IsLoaded)appsBreakdown.Text="Package managers not read: "+error.Message;}
+        catch(Exception error){if(!disposed&&!packages.IsLoaded){appsCounts=[];appsBar.Visibility=Visibility.Collapsed;appsBreakdown.Text="Package managers not read: "+error.Message;}}
     }
     void ShowAppCounts(PackageEntry[] installed)
     {
         if(disposed||installed==null)return;
         var counts=PackageEngine.CountBySource(installed);int index=Array.IndexOf(Categories,"Windows apps");
-        appsBreakdown.Text=counts.Length==0?"No apps found":string.Join(" · ",counts.Select(c=>$"{c.Label} {c.Count:N0}"));
+        appsCounts=counts;appsBar.Children.Clear();appsBar.ColumnDefinitions.Clear();
+        for(int i=0;i<counts.Length;i++)
+        {
+            appsBar.ColumnDefinitions.Add(new ColumnDefinition{Width=new GridLength(counts[i].Count,GridUnitType.Star)});
+            var segment=new Border{CornerRadius=new CornerRadius(2),Margin=new(0,0,i==counts.Length-1?0:2,0),Opacity=AppShades[Math.Min(i,AppShades.Length-1)],ToolTip=$"{counts[i].Label}: {counts[i].Count:N0}"};
+            segment.SetResourceReference(Border.BackgroundProperty,"Accent");Grid.SetColumn(segment,i);appsBar.Children.Add(segment);
+        }
+        appsBar.Visibility=counts.Length>0&&appsBreakdown.Visibility==Visibility.Visible?Visibility.Visible:Visibility.Collapsed;
+        if(counts.Length==0)appsBreakdown.Text="No apps found";else Legend();
         string sub=$"optional · {installed.Length:N0} installed apps";cardSubtitles[index].Text=sub;
         cardButtons[index].ToolTip="Windows apps · "+(appsOptional.Length>0?appsOptional+" ":"")+sub+"\n"+string.Join("\n",counts.Select(c=>$"{c.Label}: {c.Count:N0}"));
     }
-    internal string AppsBreakdownForVerification=>appsBreakdown.Text;
+    internal string AppsBreakdownForVerification=>string.Concat(appsBreakdown.Inlines.OfType<System.Windows.Documents.Run>().Select(r=>r.Text));
+    internal int AppsBarSegmentsForVerification=>appsBar.Children.Count;
+    internal double AppsLegendOverflowForVerification=>appsBreakdown.DesiredSize.Width-appsBreakdown.ActualWidth;
+    // The legend shows the largest managers that fit the card's width, each after a swatch of its bar shade, then "+N more".
+    void Legend()
+    {
+        if(appsCounts.Length==0)return;
+        double width=appsBreakdown.ActualWidth;if(width<=0)width=double.MaxValue;
+        var typeface=new Typeface(appsBreakdown.FontFamily,appsBreakdown.FontStyle,appsBreakdown.FontWeight,appsBreakdown.FontStretch);
+        double dpi=VisualTreeHelper.GetDpi(this).PixelsPerDip;
+        double Measure(string text)=>new FormattedText(text,System.Globalization.CultureInfo.CurrentUICulture,FlowDirection,typeface,appsBreakdown.FontSize,Brushes.Black,dpi).WidthIncludingTrailingWhitespace;
+        string Entry(int i)=>$"{ShortSource(appsCounts[i].Label)} {appsCounts[i].Count:N0}";
+        int shown=appsCounts.Length;
+        // Swatch 7 plus its 4 right margin, and 8 before every swatch after the first.
+        double Needed(int k)=>Enumerable.Range(0,k).Sum(i=>Measure(Entry(i))+11+(i==0?0:8))+(k<appsCounts.Length?Measure($"  +{appsCounts.Length-k} more"):0);
+        while(shown>1&&Needed(shown)>width)shown--;
+        appsBreakdown.Inlines.Clear();
+        for(int i=0;i<shown;i++)
+        {
+            var swatch=new Border{Width=7,Height=7,CornerRadius=new CornerRadius(1.5),Margin=new(i==0?0:8,0,4,0),Opacity=AppShades[Math.Min(i,AppShades.Length-1)]};
+            swatch.SetResourceReference(Border.BackgroundProperty,"Accent");
+            appsBreakdown.Inlines.Add(new System.Windows.Documents.InlineUIContainer(swatch){BaselineAlignment=BaselineAlignment.Center});
+            appsBreakdown.Inlines.Add(new System.Windows.Documents.Run(Entry(i)));
+        }
+        if(shown<appsCounts.Length)appsBreakdown.Inlines.Add(new System.Windows.Documents.Run($"  +{appsCounts.Length-shown} more"));
+    }
     Task overviewReads=Task.CompletedTask;
     internal Task OverviewReadsForVerification=>overviewReads;
     internal bool CardEnabledForVerification(string category)=>cardButtons[Array.IndexOf(Categories,category)].IsEnabled;
@@ -782,6 +825,8 @@ internal sealed class MaintenancePanel : Border,IAsyncDisposable
         string details=Category!="Windows apps"?row.Details:string.Join("\n",row.Details.Split('\n').Where(line=>!line.StartsWith("Protected · ",StringComparison.Ordinal)&&
             !(row.Type==MaintenanceApps.Store&&line.StartsWith("Uninstall: ",StringComparison.Ordinal))));
         explanationText.Text=string.Join("\n",new[]{effect,Category=="Cleanup"?"":row.Guidance,details,signature??""}.Where(x=>x.Length>0));sourceText.Inlines.Clear();
+        bool security=Category=="Security check";explanationText.Visibility=security?Visibility.Collapsed:Visibility.Visible;securityDetail.Visibility=security?Visibility.Visible:Visibility.Collapsed;
+        if(security)SecurityDetail(row,effect);
         if(!string.IsNullOrEmpty(row.Source))
         {
             var uri=new Uri(row.Source);var link=new System.Windows.Documents.Hyperlink(new System.Windows.Documents.Run("Source · "+uri.Host)){NavigateUri=uri};
@@ -789,6 +834,39 @@ internal sealed class MaintenancePanel : Border,IAsyncDisposable
             link.RequestNavigate+=(_,e)=>{System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(e.Uri.AbsoluteUri){UseShellExecute=true});e.Handled=true;};
             sourceText.Inlines.Add(link);
         }
+    }
+    void SecurityDetail(MaintenanceRow row,string access)
+    {
+        securityDetail.Children.Clear();securityDetail.RowDefinitions.Clear();
+        string target=row.Details.Split('\n')[0];var windows=MaintenanceSecurity.WindowsDescription(target);
+        void Field(string label,UIElement value)
+        {
+            int index=securityDetail.RowDefinitions.Count;securityDetail.RowDefinitions.Add(new RowDefinition{Height=GridLength.Auto});
+            var caption=new TextBlock{Text=label,Margin=new(0,3,16,3),FontWeight=FontWeights.SemiBold};caption.SetResourceReference(TextBlock.ForegroundProperty,"Muted");
+            Grid.SetRow(caption,index);Grid.SetRow(value,index);Grid.SetColumn(value,1);securityDetail.Children.Add(caption);securityDetail.Children.Add(value);
+        }
+        TextBox Text(string text,bool muted=false)
+        {
+            var box=new TextBox{Text=text,IsReadOnly=true,TextWrapping=TextWrapping.Wrap,Background=Brushes.Transparent,BorderThickness=new(0),Padding=new(0),Margin=new(0,3,0,3),IsReadOnlyCaretVisible=true};
+            if(muted)box.SetResourceReference(Control.ForegroundProperty,"Muted");return box;
+        }
+        Border Chip(string text,string brush,bool filled)
+        {
+            var label=new TextBlock{Text=text,FontSize=11,FontWeight=FontWeights.SemiBold};var chip=new Border{Child=label,CornerRadius=new(9),Padding=new(8,1,8,2),Margin=new(0,0,8,0),BorderThickness=new(1),VerticalAlignment=VerticalAlignment.Center};
+            chip.SetResourceReference(Border.BorderBrushProperty,brush);label.SetResourceReference(TextBlock.ForegroundProperty,filled?"AccentSelectText":brush);
+            if(filled)chip.SetResourceReference(Border.BackgroundProperty,brush);return chip;
+        }
+        string reason=MaintenanceSecurity.Reason(row.RuleId);
+        if(reason.Length>0)Field("Why",Text(reason));
+        if(windows is {} policy)Field("Windows",Text((policy.Name.Length>0?policy.Name+": ":"")+policy.Text,true));
+        string severity=row.Details.Split(" · ").Select(p=>p.Trim()).FirstOrDefault(p=>p.StartsWith("severity ",StringComparison.Ordinal))??"";if(severity.Length>0)severity=severity[9..];
+        var result=new StackPanel{Orientation=Orientation.Horizontal,Margin=new(0,3,0,3)};
+        result.Children.Add(Chip(row.State,row.State==MaintenanceSecurity.NotMet?"TransferWarn":row.State==MaintenanceSecurity.Met?"Accent":"Muted",false));
+        if(severity.Length>0)result.Children.Add(Chip(severity+" severity","Muted",false));
+        var values=new TextBlock{Text=$"Current {row.Current} · recommended {row.Expected}",VerticalAlignment=VerticalAlignment.Center,TextWrapping=TextWrapping.Wrap};result.Children.Add(values);
+        Field("Result",result);
+        Field("Checks",Text(target,true));
+        Field("Notes",Text(access,true));
     }
     async Task LoadPackageDetails(MaintenanceRow row)
     {

@@ -1,0 +1,337 @@
+# Why each evaluated HardeningKitty machine-list setting is recommended (MAINT-86): the list ID, a tab, then the text.
+# Written for Pathweft from the reasons Microsoft documentation, the Microsoft security baseline and the CIS benchmark give; not part of the HardeningKitty list.
+1000	SMBv1 is an obsolete file-sharing protocol exploited by WannaCry and NotPetya ransomware; removing it closes that attack path. Very old NAS boxes or devices that only speak SMBv1 stop working.
+1300	Stops Microsoft accounts from being added or used to sign in, keeping sign-in to local accounts that are not synced to the cloud. You can no longer sign in with a Microsoft account on this PC.
+1301	Makes Windows apply the detailed audit subcategories instead of the coarse legacy categories, so security events are recorded as configured and are not silently overridden.
+1328	Stops standard users from installing printer drivers, which run with system privileges and are a known route for malware to gain administrator rights.
+1302	Requiring Ctrl+Alt+Del before signing in ensures you type your password into the real Windows sign-in screen, not a fake one built by a password-stealing program.
+1303	Hides the last signed-in account name on the sign-in screen, so someone at the machine does not learn a valid username to guess passwords against.
+1304	Keeps the account name from being shown during sign-in, so a valid username is not revealed to someone watching the screen or at the console.
+1305	Requires file-sharing traffic from this PC to be signed, which blocks man-in-the-middle and NTLM relay attacks that tamper with or hijack SMB sessions. Servers that cannot sign refuse the connection.
+1306	Lets this PC sign file-sharing traffic whenever the server supports it, protecting those sessions against tampering and relay attacks.
+1329	Stops Windows from sending your password in clear text to SMB servers that do not support encrypted authentication, where anyone on the network could read it.
+1307	Requires signing on connections to this PC's shared folders, blocking man-in-the-middle and NTLM relay attacks against them. Clients that cannot sign cannot connect.
+1308	Has this PC sign file-sharing sessions with clients that support it, protecting its shares against tampering and relay attacks.
+1309	Stops anonymous network users from listing the accounts on this PC, which attackers use to find usernames for password guessing.
+1310	Stops anonymous network users from listing this PC's accounts and shared folders, denying attackers a map of usernames and shares to target.
+1311	Stops Windows from saving network passwords and credentials, so malware or an attacker with access to this PC cannot extract them. You must re-enter passwords for network resources each time.
+1324	Blocks anonymous (null session) access to named pipes and shared folders, which attackers use to gather information or reach services without credentials.
+1325	Lets only administrators query account and group information over the network, blocking the remote reconnaissance attackers use to find accounts and admins.
+1312	Prevents system services from falling back to anonymous NULL sessions when authenticating, which leave traffic without proper protection.
+1326	Stops Windows from storing the LAN Manager password hash, an old weak format that attackers can crack in minutes after stealing it.
+1313	Makes Windows send only NTLMv2 and refuse the old LM and NTLMv1 protocols, whose captured responses are easy to crack or relay. Very old devices that only support LM or NTLMv1 cannot authenticate.
+1330	Requires LDAP directory traffic from this PC to be encrypted, so credentials and directory data cannot be read on the network. Matters mainly on domain-joined PCs.
+1314	Has LDAP directory requests signed, preventing attackers from tampering with or relaying directory traffic. Matters mainly on domain-joined PCs.
+1315	Requires NTLMv2 session security and 128-bit encryption for outgoing NTLM sessions, so they cannot be downgraded to weak protection and read or altered. Old systems without support fail to connect.
+1316	Requires NTLMv2 session security and 128-bit encryption for incoming NTLM sessions, so clients cannot downgrade them to weak protection. Old clients without support fail to connect.
+1317	Logs incoming NTLM authentication, showing where the weaker NTLM protocol is still used so it can be phased out and abuse can be spotted.
+1318	Logs NTLM authentication in the domain, showing where the weaker protocol is still used so it can be restricted. Applies only to domain controllers.
+1319	Audits or blocks NTLM sign-ins sent to remote servers, limiting exposure of your credentials to relay and hash-capture attacks. Blocking breaks access to servers that only accept NTLM.
+1320	Removes the Shut down button from the sign-in screen, so someone without an account cannot power off the PC and interrupt it.
+1321	Makes the built-in Administrator account run with standard rights and ask for consent before elevating, so malware it runs cannot silently gain full control.
+1322	Requires administrators to confirm elevation on the secure desktop, which other programs cannot read or click, so malware cannot approve its own elevation.
+1323	Shows standard users a credential prompt when a program needs administrator rights, instead of silently denying it, so elevation always requires an administrator's password.
+1400	Turns the firewall on for the domain network profile through policy, blocking unsolicited incoming connections that worms and attackers use.
+1418	Keeps the firewall on for the domain network profile, blocking unsolicited incoming connections that worms and attackers use.
+1401	Blocks incoming connections that no rule allows on domain networks, so services listening on this PC are not exposed unless explicitly permitted.
+1419	Blocks incoming connections that no rule allows on domain networks, so services listening on this PC are not exposed unless explicitly permitted.
+1402	Lets outbound connections proceed by default on domain networks, which Microsoft and CIS recommend so normal apps keep working; blocking would require a rule for every program.
+1420	Lets outbound connections proceed by default on domain networks, which Microsoft and CIS recommend so normal apps keep working; blocking would require a rule for every program.
+1403	A larger firewall log keeps more history before old entries are overwritten, so evidence of attacks or blocked connections is still there when you investigate. Uses up to 16 MB of disk.
+1421	A larger firewall log keeps more history before old entries are overwritten, so evidence of attacks or blocked connections is still there when you investigate. Uses up to 16 MB of disk.
+1404	Records connections the firewall blocked on domain networks, giving a trail of scans and intrusion attempts to investigate.
+1422	Records connections the firewall blocked on domain networks, giving a trail of scans and intrusion attempts to investigate.
+1405	Records allowed connections on domain networks, so you can trace what a compromised program connected to. The log fills faster.
+1423	Records allowed connections on domain networks, so you can trace what a compromised program connected to. The log fills faster.
+1406	Turns the firewall on for private networks through policy, blocking unsolicited incoming connections from other devices on your home network.
+1424	Keeps the firewall on for private networks, blocking unsolicited incoming connections from other devices on your home network.
+1407	Blocks incoming connections that no rule allows on private networks, so services on this PC are not exposed to other home devices unless permitted.
+1425	Blocks incoming connections that no rule allows on private networks, so services on this PC are not exposed to other home devices unless permitted.
+1408	Lets outbound connections proceed by default on private networks, which Microsoft and CIS recommend so normal apps keep working; blocking would require a rule for every program.
+1426	Lets outbound connections proceed by default on private networks, which Microsoft and CIS recommend so normal apps keep working; blocking would require a rule for every program.
+1409	A larger firewall log keeps more history before old entries are overwritten, so evidence of attacks or blocked connections is still there when you investigate. Uses up to 16 MB of disk.
+1427	A larger firewall log keeps more history before old entries are overwritten, so evidence of attacks or blocked connections is still there when you investigate. Uses up to 16 MB of disk.
+1410	Records connections the firewall blocked on private networks, giving a trail of scans and intrusion attempts to investigate.
+1428	Records connections the firewall blocked on private networks, giving a trail of scans and intrusion attempts to investigate.
+1411	Records allowed connections on private networks, so you can trace what a compromised program connected to. The log fills faster.
+1429	Records allowed connections on private networks, so you can trace what a compromised program connected to. The log fills faster.
+1412	Turns the firewall on for public networks such as cafe or hotel Wi-Fi through policy, blocking unsolicited connections from strangers on the same network.
+1430	Keeps the firewall on for public networks such as cafe or hotel Wi-Fi, blocking unsolicited connections from strangers on the same network.
+1413	Blocks incoming connections that no rule allows on public networks, so strangers on shared Wi-Fi cannot reach services on this PC.
+1431	Blocks incoming connections that no rule allows on public networks, so strangers on shared Wi-Fi cannot reach services on this PC.
+1414	Lets outbound connections proceed by default on public networks, which Microsoft and CIS recommend so normal apps keep working; blocking would require a rule for every program.
+1432	Lets outbound connections proceed by default on public networks, which Microsoft and CIS recommend so normal apps keep working; blocking would require a rule for every program.
+1415	A larger firewall log keeps more history before old entries are overwritten, so evidence of attacks or blocked connections is still there when you investigate. Uses up to 16 MB of disk.
+1433	A larger firewall log keeps more history before old entries are overwritten, so evidence of attacks or blocked connections is still there when you investigate. Uses up to 16 MB of disk.
+1416	Records connections the firewall blocked on public networks, giving a trail of scans and intrusion attempts to investigate.
+1434	Records connections the firewall blocked on public networks, giving a trail of scans and intrusion attempts to investigate.
+1417	Records allowed connections on public networks, so you can trace what a compromised program connected to. The log fills faster.
+1435	Records allowed connections on public networks, so you can trace what a compromised program connected to. The log fills faster.
+1828	Stops Settings from fetching online tips and help content from Microsoft, reducing data sent to Microsoft. Settings pages no longer show those tips.
+1600	Stops the camera from being used on the lock screen, so someone without your password cannot use it from a locked PC.
+1829	Stops voice and typing data being sent to Microsoft's cloud speech services, keeping what you say and type on this PC. Cloud dictation and online speech recognition stop working.
+1830	Turns off NetBIOS name resolution, whose broadcast name lookups attackers on the local network can answer to capture password hashes. Old devices found only by NetBIOS name are no longer found.
+1601	Turns off LLMNR, a local broadcast name lookup that attackers on the same network answer with tools like Responder to capture password hashes.
+1831	Logs clients that connect to this PC's shares without SMB encryption, showing which devices would break before encryption is required.
+1832	Logs clients that connect to this PC's shares without SMB signing, showing which devices would break before signing is required.
+1833	Logs insecure guest logons to this PC's shares, revealing unauthenticated access that should be removed.
+1834	Slows down repeated failed sign-ins to this PC's shared folders, making password-guessing attacks over the network much slower.
+1835	Turns off remote mailslots, an outdated unauthenticated SMB messaging feature that has been used in attacks. Very old software that relies on mailslots stops working.
+1836	Refuses SMB connections older than SMB 3.0, so clients cannot downgrade to protocol versions without modern encryption and integrity protection. Devices supporting only SMB 2.x or older cannot connect.
+1837	Sets a 2-second delay after each failed sign-in to shared folders, so password-guessing attacks against this PC take far longer.
+1838	Logs connections this PC makes as an unauthenticated guest to other servers, revealing insecure shares in use before guest access is blocked.
+1839	Logs servers this PC connects to that do not support SMB encryption, showing which would break before encryption is required.
+1840	Logs servers this PC connects to that do not support SMB signing, showing which would break before signing is required.
+1602	Stops this PC from connecting to shares as an unauthenticated guest, which lets a malicious server feed you files without any identity check. Some old NAS devices with guest-only shares stop working.
+1841	Turns off remote mailslots, an outdated unauthenticated SMB messaging feature that has been used in attacks. Very old software that relies on mailslots stops working.
+1842	Makes this PC use at least SMB 3.0 when connecting to shares, so a server cannot downgrade the session to weaker protection. Servers supporting only SMB 2.x or older become unreachable.
+1843	Requires all file-sharing connections from this PC to be encrypted, so file contents cannot be read or altered on the network. Servers without SMB 3 encryption cannot be reached.
+1604	Stops Windows from automatically joining open hotspots and shared networks, where attackers can run fake access points to intercept your traffic.
+2108	Logs which PowerShell 7 module commands run, so malicious script activity leaves a record for investigation. Increases event log volume.
+2109	Makes PowerShell 7 follow the same module logging policy as Windows PowerShell, so attackers cannot dodge logging by switching PowerShell versions.
+2110	Logs commands from every PowerShell 7 module, so malicious activity is recorded whichever module it uses. Increases event log volume.
+2111	Records the full content of PowerShell 7 code as it runs, including decoded obfuscated scripts, exposing malicious scripts that would otherwise leave no trace.
+2112	Also logs when each PowerShell 7 script block starts and stops, giving a fuller timeline for investigation. Generates a large number of events.
+2113	Makes PowerShell 7 follow the same script block logging policy as Windows PowerShell, so attackers cannot dodge logging by switching PowerShell versions.
+2116	Saves a transcript of every PowerShell 7 session's input and output to a file, keeping a record of what attackers or scripts did. Transcripts can contain sensitive data typed in sessions.
+2114	Adds a header with a timestamp to each command in PowerShell 7 transcripts, making it possible to reconstruct when each action happened.
+2115	Makes PowerShell 7 follow the same transcription policy as Windows PowerShell, so attackers cannot dodge transcripts by switching PowerShell versions.
+1844	Stops the Print Spooler from accepting connections from other computers, closing the remote attack surface exploited by PrintNightmare. Others can no longer print to printers shared from this PC.
+1772	Turns on Redirection Guard, which stops the print spooler from following file redirections that attackers use to escalate privileges.
+1845	Makes outgoing printer connections use RPC over TCP instead of named pipes, the more secure transport Microsoft now recommends for print traffic.
+1846	Requires authentication on outgoing printer RPC connections, so print traffic cannot be sent or abused anonymously.
+1847	Has the print spooler accept incoming RPC only over TCP, dropping the named-pipe transport that has been abused in print spooler attacks.
+1848	Requires Negotiate (Kerberos or NTLM) authentication for incoming print RPC connections, so the spooler does not accept unauthenticated remote calls.
+1849	Lets the print spooler's RPC over TCP use a dynamic port, the Microsoft-recommended default, so printing works without opening a fixed port.
+1850	Requires incoming print RPC connections to be encrypted at packet privacy level, a fix Microsoft added against print spooler relay and tampering attacks (CVE-2021-1678). Old clients that cannot encrypt fail to print.
+1851	Turns on Windows protected print, which uses only Microsoft's modern print drivers and blocks third-party drivers, a common spooler attack route. Printers that need vendor drivers lose those extra features.
+1852	Lets only administrators install printer drivers through Point and Print, closing the PrintNightmare route where any user could install a malicious driver running as SYSTEM.
+1853	Restricts queue-specific files that printers copy to the PC to Microsoft-signed ones, blocking a spooler route for loading malicious code. Some vendor printer extras stop working.
+1768	Allows only signed package-aware print drivers to be installed via Point and Print, blocking unsigned drivers used to exploit CVE-2021-36958.
+1769	Lets Point and Print install packages only from approved print servers, so a rogue print server cannot push a malicious driver (CVE-2021-36958).
+1764	Shows a warning and admin prompt when installing a driver for a new printer connection, so PrintNightmare (CVE-2021-34527) cannot silently install a malicious driver.
+1765	Shows a warning and admin prompt when updating a printer's driver, so PrintNightmare (CVE-2021-34527) cannot silently swap in a malicious driver.
+1771	Stops apps from receiving notifications through Microsoft's cloud push service, reducing network traffic and data sent to Microsoft. Live tiles and cloud-delivered app notifications stop updating.
+1854	Stops Start from showing website suggestions based on your browsing, so less of your activity is profiled and fewer promoted links appear on screen.
+1855	Turns off Windows sudo, so a program or script running as you cannot raise itself to administrator from a console without the normal elevation prompt; you lose the sudo command.
+1856	Records the full command line of every new process in the security log, so investigators can see what a malicious script or tool actually ran; command lines can contain secrets, so protect the log.
+1605	Stops Windows from automatically handing your signed-in password to remote servers, so a compromised or spoofed server cannot capture reusable credentials; single sign-on to such servers stops working.
+1606	Only connects to remote desktop servers that carry the CredSSP fix, blocking a man-in-the-middle attack that can run code on the server; connections to unpatched servers fail.
+1699	Lets remote hosts accept Restricted Admin or Remote Credential Guard logons, so your reusable credentials never sit on the remote machine where an attacker there could steal them.
+1623	Enables memory integrity only on firmware that reports memory protection attributes, closing a gap where firmware memory could be used to attack the hypervisor; older firmware without the table cannot use the feature.
+1621	Uses System Guard Secure Launch to measure and protect the boot from a trusted state, defeating firmware-level rootkits that tamper with startup; requires supported processor and firmware.
+1622	Lets Windows enforce an application control policy so only approved code runs, which stops unknown malware from executing; unlisted programs are blocked until added to the policy.
+1607	Allows Windows to block specific device types by hardware ID, so dangerous hardware such as DMA-capable ports cannot be installed; listed devices stop working.
+1608	Applies the device ID block to devices that were already installed, not only new ones, so an existing risky device is removed too.
+1609	Blocks FireWire controllers, whose direct memory access lets an attacker with physical access read memory and steal keys; FireWire devices stop working.
+1610	Blocks Thunderbolt controllers, whose direct memory access a plugged-in device can abuse to read memory or bypass the lock screen; Thunderbolt docks and devices stop working.
+1611	Allows Windows to block whole device driver classes, so dangerous hardware categories cannot be installed; devices in listed classes stop working.
+1612	Applies the device class block to devices that were already installed, so an existing device in a blocked class is removed too.
+1613	Blocks SBP-2 FireWire storage drivers, which give attached devices direct memory access usable to steal keys or memory contents; those drives stop working.
+1630	Lets Early Launch Antimalware stop boot drivers it identifies as bad, so known rootkit drivers cannot load before antivirus starts, while unknown drivers still load to keep the system bootable.
+1631	Reapplies registry policy even when nothing changed, so a malicious or accidental local change to a policy-controlled setting is overwritten at the next refresh.
+1632	Keeps registry policy applying during background refresh, so security settings are enforced while the machine runs instead of waiting for a restart or sign-in.
+1640	Stops the old Windows Messenger client from sending usage data to Microsoft, reducing data leaving the machine.
+1641	Stops Windows from downloading printer drivers over HTTP, closing a path attackers have used to install malicious drivers; new printers need drivers installed manually.
+1642	Stops Windows Error Reporting from sending crash reports, which can contain memory contents and document data, to Microsoft; you lose online solutions for crashes.
+1643	Turns off Windows Error Reporting so crash data, which can include sensitive memory contents, is not collected or sent to Microsoft.
+1644	Stops Explorer wizards from fetching provider lists from the internet, removing an unneeded outbound connection and the data it reveals.
+1645	Turns off the Customer Experience Improvement Program, so usage information is not sent to Microsoft.
+1650	Blocks external devices whose drivers do not support DMA remapping until you sign in, so a plugged-in device cannot read memory while the PC is locked; such devices stay disabled.
+1857	Stops custom security packages from loading into LSASS, closing a common way for attackers to plant code that captures every password entered on the machine.
+1858	Runs LSASS as a protected process, so malware, even with administrator rights, cannot read its memory to dump passwords and hashes; some older smart card or security plugins fail to load.
+1660	Disables convenience PIN sign-in for domain accounts, which stores the password reversibly; Windows Hello for Business is the protected alternative.
+1661	Hides app notifications on the lock screen, so messages and other private content cannot be read by someone looking at a locked PC.
+1662	Removes the network picker from the sign-in screen, so someone without an account cannot change the PC's network connection while it is locked.
+1670	Blocks loading of untrusted fonts from outside the Windows fonts folder, cutting off font parsing exploits delivered by documents or web pages; apps using such fonts fall back to defaults.
+1680	Stops clipboard contents syncing to your other devices through the cloud, so copied passwords and data do not leave the machine.
+1859	Stops your activity history (apps, files and sites used) being uploaded to Microsoft, reducing what is stored about you in the cloud; cross-device activity resume stops working.
+1685	Requires a password when the PC wakes from sleep on mains power, so someone at the machine cannot use your unlocked session.
+1686	Requires a password when the PC wakes from sleep on battery, so a lost or stolen laptop cannot be used in your session.
+1687	Disables sleep states that keep memory powered when plugged in, so encryption keys are not left in RAM for a cold-boot or DMA attack; the PC hibernates instead of sleeping.
+1688	Disables sleep states that keep memory powered on battery, so a stolen sleeping laptop does not hold encryption keys in RAM; resume is slower because hibernation is used.
+1690	Stops helpers from offering unsolicited Remote Assistance, removing a way for someone to request control of your desktop without you asking.
+1691	Turns off solicited Remote Assistance, so invitations cannot be abused by scammers to take control of your PC; you cannot ask for help this way.
+1692	Makes RPC clients authenticate to the endpoint mapper, which blocks some spoofing and relay attacks against RPC services.
+1693	Rejects unauthenticated RPC connections, reducing exposure of RPC services to anonymous remote attackers; legacy applications needing anonymous RPC fail.
+1694	Applies code-integrity protections to svchost service processes, so only Microsoft-signed code loads into them and injected malicious DLLs are blocked; some third-party service plugins stop working.
+1696	Disables the advertising ID, so apps cannot use it to track you across apps for targeted ads.
+1697	Keeps the Windows time client on, so the clock stays accurate; Kerberos sign-in, certificate checks and log timestamps depend on correct time.
+1698	Keeps the PC from acting as a network time server, removing an unneeded listening service that could be abused.
+1860	Stops the inventory collector sampling which system APIs apps call, reducing data sent to Microsoft.
+1861	Stops collection of data about application file and registry footprints, reducing data sent to Microsoft.
+1862	Stops tracing of app installs for the inventory collector, reducing data sent to Microsoft.
+1700	Stops Store apps sharing data between user accounts, so one user's app data cannot leak to or be tampered with by another user.
+1701	Stops voice-activated apps working while the PC is locked, so someone at a locked PC cannot use voice commands to reach apps or data.
+1702	Stops web content hosted in apps from launching with Windows Runtime API access, limiting what malicious web content can do on the system.
+1703	Turns off Application Telemetry, which tracks app usage and sends it to Microsoft, reducing data collection.
+1704	Turns off AutoPlay on all drives, so inserting a USB stick or disc cannot automatically start malware; you open media manually.
+1705	Disables AutoPlay for phones, cameras and other non-volume devices, so connecting them cannot start actions automatically.
+1706	Stops AutoRun commands from running when media is inserted, blocking a classic way USB and CD malware infects machines.
+1707	Disables fingerprint and face sign-in where biometric readers are not trusted; Windows Hello biometrics stop working.
+1773	Requires anti-spoofing for Windows Hello face sign-in, so a photo or video of your face cannot unlock the PC; some older cameras no longer work for face sign-in.
+1708	Encrypts the system drive, so a stolen or lost PC's files cannot be read by removing the disk or booting another system.
+1761	Sets BitLocker to XTS-AES for the system drive, the mode Microsoft recommends because it better resists tampering with encrypted data.
+1762	Uses XTS-AES encryption on the system drive, the mode Microsoft recommends because it better resists tampering with encrypted data.
+1709	Blocks newly plugged DMA devices while the PC is locked, so a Thunderbolt or similar device cannot read memory and BitLocker keys; new devices work after you sign in.
+1710	Lets BitLocker rely on Secure Boot to verify boot integrity, so tampered boot components are detected and the drive key is not released.
+1711	Enables pre-boot authentication options, so BitLocker can require a PIN or key at startup and a stolen PC does not unlock itself.
+1715	Prevents BitLocker running without a TPM, where only a password or USB key protects the drive and boot integrity is not checked.
+1716	Disallows TPM-only unlock, where the disk unlocks automatically at power-on and attackers with physical access can exploit that; a startup PIN is required instead.
+1717	Requires a TPM plus a PIN at startup, so a stolen PC cannot decrypt its drive without the PIN; you type the PIN at every boot.
+1718	Disallows the TPM plus USB key protector, which offers no protection if the key is carried with the PC, so the PIN method is used.
+1719	Disallows the TPM plus USB key plus PIN protector, keeping the single TPM plus PIN method in use.
+1712	Allows letters and symbols in the BitLocker startup PIN, making it much harder to guess.
+1713	Stops BitLocker relying on the drive's own hardware encryption, which has had serious flaws in some SSD firmware; software encryption is used instead.
+1763	Requires a startup PIN of at least eight characters, so it resists guessing by someone holding the stolen PC.
+1720	Turns off Windows tips, reducing promotional content and background connections.
+1863	Hides cloud account status content in Settings, reducing promotional content and data exchanged with Microsoft.
+1721	Stops Windows installing suggested third-party apps and promotions automatically, so unwanted software does not appear on the PC.
+1722	Removes the password reveal button, so someone watching or a remote viewer cannot display a typed password.
+1724	Stops elevation prompts listing administrator accounts, so an attacker does not learn which account names to target; you type the admin name yourself.
+1864	Disables security questions for local accounts, whose answers are easy to guess or research and can be used to reset passwords.
+1725	Limits diagnostic data to the required level, reducing personal and usage information sent to Microsoft.
+1726	Stops your device name being included in diagnostic data, reducing identifying information sent to Microsoft.
+1865	Stops Windows downloading configuration changes from Microsoft's OneSettings service, so diagnostic behaviour is not changed remotely.
+1866	Stops feedback request notifications, reducing interruptions and data shared through Feedback Hub prompts.
+1867	Limits extra diagnostic logs sent to Microsoft, which can contain detailed system information.
+1868	Limits crash dump collection sent to Microsoft, as dumps can contain memory contents such as document data or credentials.
+1727	Uses simple download mode so updates are not shared peer-to-peer with other PCs, reducing exposure and outbound traffic; updates still download directly from Microsoft.
+1728	Enlarges the Application log so older events are not overwritten quickly, keeping evidence to investigate a problem or attack; uses more disk space.
+1729	Enlarges the Security log so sign-in and audit events are kept long enough to investigate an attack instead of being overwritten; uses more disk space.
+1730	Enlarges the System log so events are retained long enough for troubleshooting and incident investigation; uses more disk space.
+1774	Enlarges the PowerShell log, so records of scripts run, a favourite attacker tool, are kept longer for investigation; uses more disk space.
+1775	Enlarges the PowerShell 7 log, so records of scripts run are kept longer for investigation; uses more disk space.
+1731	Stops shortcut icons loading from remote paths, so a malicious shortcut cannot make Explorer connect to an attacker's server and leak your credentials.
+1869	Stops Explorer showing cloud-based recent and recommended files, reducing account data pulled into and shown on the PC.
+1732	Prevents joining a HomeGroup, a legacy sharing feature that exposes files to other PCs on the network.
+1870	Stops programs launching Internet Explorer 11 through COM automation, closing a path attackers use to reach the outdated IE engine.
+1874	Turns off location services, so Windows and apps cannot track your physical location; maps, weather and Find my device lose location.
+1800	Keeps Microsoft Defender Antivirus from being switched off by policy, so the PC is not left without malware protection.
+1826	Tamper Protection stops malware and unauthorised changes from disabling Defender's protection features.
+1801	Blocks potentially unwanted applications such as adware and bundled toolbars on download and install.
+1806	Avoids Defender file extension exclusions set by policy, which malware uses to hide files that are never scanned.
+1807	Avoids Defender file extension exclusions, since excluded file types are never scanned and attackers deliberately use them to hide malware.
+1808	Avoids Defender folder exclusions set by policy, since malware placed in an excluded folder is never scanned.
+1809	Avoids Defender folder exclusions, since attackers look for excluded folders to drop malware that is never scanned.
+1810	Avoids Defender process exclusions set by policy, since files opened by an excluded process are not scanned.
+1811	Avoids Defender process exclusions, since anything an excluded process opens is skipped and can carry malware past scanning.
+1816	Joins Microsoft's cloud protection service with advanced reporting, so new threats are identified from cloud data within seconds; file metadata is sent to Microsoft.
+1817	Keeps Block at First Sight on, so new unknown files are checked in the cloud and blocked before they can run.
+1818	Sends safe file samples to Microsoft automatically for analysis, letting cloud protection detect new malware; files likely to hold personal data still need your approval.
+1819	Computes hashes of scanned files, so indicators of compromise based on file hashes can be matched and blocked.
+1820	Raises cloud protection to high, so Defender blocks unknown suspicious files more aggressively; occasionally safe files are flagged.
+1821	Keeps scanning of downloaded files and email attachments on, catching malware at the point it arrives.
+1822	Keeps real-time protection on, so files are scanned as they are opened and malware is stopped before it runs.
+1823	Keeps behaviour monitoring on, so Defender detects malicious activity such as ransomware even from files that look clean.
+1824	Lets Defender scan scripts such as PowerShell and JavaScript as they run, catching malicious scripts that hide from file-based scans.
+1825	Makes full scans check USB drives and other removable media, so malware carried in on them is found before it spreads.
+1812	Runs Defender's scanning engine in a restricted sandbox, so an attacker who exploits a bug in the scanner cannot take over the system with its high privileges.
+1900	Turns on Attack Surface Reduction, which blocks common malware behaviours such as Office macros launching programs or scripts running downloaded files; some legitimate tools that behave this way can also be blocked.
+1901	Stops programs and scripts received in Outlook or webmail attachments from being launched, a common way malware is delivered by email.
+1916	Stops programs and scripts received in Outlook or webmail attachments from being launched, a common way malware is delivered by email.
+1902	Stops Word, Excel and other Office apps from starting other programs, which malicious macros and documents use to run malware; some add-ins that launch helpers can break.
+1917	Stops Word, Excel and other Office apps from starting other programs, which malicious macros and documents use to run malware; some add-ins that launch helpers can break.
+1903	Stops Office apps from writing executable files to disk, blocking malicious documents that drop malware to run later.
+1918	Stops Office apps from writing executable files to disk, blocking malicious documents that drop malware to run later.
+1904	Stops Office apps from injecting code into other running programs, a technique malicious documents use to hide their activity.
+1919	Stops Office apps from injecting code into other running programs, a technique malicious documents use to hide their activity.
+1905	Stops JavaScript and VBScript files from launching programs they downloaded from the internet, a common malware dropper technique.
+1920	Stops JavaScript and VBScript files from launching programs they downloaded from the internet, a common malware dropper technique.
+1906	Blocks scripts whose code is deliberately scrambled to hide what they do, a typical trait of malicious scripts.
+1921	Blocks scripts whose code is deliberately scrambled to hide what they do, a typical trait of malicious scripts.
+1907	Stops Office macros from calling Windows system functions directly, which malicious macros use to download and run malware; a few legitimate advanced macros can stop working.
+1922	Stops Office macros from calling Windows system functions directly, which malicious macros use to download and run malware; a few legitimate advanced macros can stop working.
+1908	Blocks programs that Microsoft's cloud has not seen widely or long enough to trust, stopping new malware; the recommended value only warns, and rare legitimate tools can trigger it.
+1923	Blocks programs that Microsoft's cloud has not seen widely or long enough to trust, stopping new malware; the recommended value only warns, and rare legitimate tools can trigger it.
+1909	Applies extra cloud-based checks to files that look like ransomware and blocks them before they can encrypt your data.
+1924	Applies extra cloud-based checks to files that look like ransomware and blocks them before they can encrypt your data.
+1910	Blocks programs from reading the memory of the Windows login process (LSASS), where attackers steal saved passwords and hashes with tools such as Mimikatz.
+1925	Blocks programs from reading the memory of the Windows login process (LSASS), where attackers steal saved passwords and hashes with tools such as Mimikatz.
+1911	Blocks programs started through PsExec or WMI, which attackers use to run malware remotely and move between machines; remote admin tools that rely on them stop working.
+1926	Blocks programs started through PsExec or WMI, which attackers use to run malware remotely and move between machines; remote admin tools that rely on them stop working.
+1912	Stops unsigned or unknown programs from running directly off USB drives, a common way malware enters a PC.
+1927	Stops unsigned or unknown programs from running directly off USB drives, a common way malware enters a PC.
+1913	Stops Outlook from starting other programs, blocking attacks that exploit the mail client to run malware.
+1928	Stops Outlook from starting other programs, blocking attacks that exploit the mail client to run malware.
+1914	Stops Adobe Reader from starting other programs, blocking malicious PDFs that exploit the reader to run malware.
+1929	Stops Adobe Reader from starting other programs, blocking malicious PDFs that exploit the reader to run malware.
+1915	Blocks malware from using WMI event subscriptions to restart itself silently after reboots.
+1930	Blocks malware from using WMI event subscriptions to restart itself silently after reboots.
+1931	Stops known vulnerable signed drivers from being loaded, which attackers use to gain kernel access and switch off security software.
+1932	Stops known vulnerable signed drivers from being loaded, which attackers use to gain kernel access and switch off security software.
+1933	Blocks programs from forcing a restart into Safe Mode, which ransomware uses to run while security software is not loaded.
+1934	Blocks programs from forcing a restart into Safe Mode, which ransomware uses to run while security software is not loaded.
+1935	Blocks copies of Windows system tools run from other locations or under other names, a trick attackers use to evade detection.
+1936	Blocks copies of Windows system tools run from other locations or under other names, a trick attackers use to evade detection.
+1966	Keeps files and folders from being exempted from Attack Surface Reduction rules, because any exempt path is a place malware can run unchecked.
+1967	Keeps files and folders from being exempted from Attack Surface Reduction rules, because any exempt path is a place malware can run unchecked.
+1965	Blocks connections from any app to phishing, scam and malware-hosting sites known to Microsoft, not only in the browser.
+1733	Prevents files from being synced to OneDrive cloud storage, so data cannot leak to a personal cloud account; OneDrive sync stops working.
+1734	Stops Remote Desktop from saving passwords on this PC, so malware or another user cannot reuse them to reach your remote machines; you must type the password each time.
+1871	Stops clipboard contents from a remote session flowing into your cloud clipboard and synced devices, limiting data leaks from remote machines.
+1735	Turns off incoming Remote Desktop connections, removing a service that attackers brute-force and exploit over the network; you can no longer connect to this PC remotely.
+1736	Stops remote sessions from accessing your local drives, so a compromised remote server cannot read or plant files on them; drive sharing over RDP stops working.
+1872	Blocks copying data from a remote session's clipboard to your PC, preventing data leaking or malicious content arriving that way; copy and paste out of RDP sessions stops working.
+1737	Forces a password prompt on every Remote Desktop connection instead of accepting saved credentials, so a stolen saved login cannot open a session.
+1738	Requires encrypted, authenticated RPC for Remote Desktop, preventing interception or tampering by others on the network.
+1739	Forces strong encryption for Remote Desktop traffic so keystrokes and screen contents cannot be read on the network; very old clients can fail to connect.
+1740	Stops Windows Search from pulling in content from your cloud accounts, keeping cloud data out of local search results and limiting exposure.
+1741	Turns off Cortana, which sends voice, search and personal data to Microsoft and adds attack surface.
+1742	Stops Cortana answering from the lock screen, where someone at the locked PC could use it to reach information or actions.
+1743	Keeps encrypted files out of the search index, so their contents are not stored in plain form where others could read them.
+1744	Stops search and Cortana from using your location, reducing location data sent to Microsoft.
+1745	Limits what search data is sent to Microsoft and Bing, so your queries and personal information are not shared online.
+2000	Keeps SmartScreen checking downloaded programs against Microsoft's reputation service, warning about known malware and phishing files.
+1873	Prevents Recall from being turned on, which would store periodic snapshots of everything on screen, including sensitive data, where malware could read them.
+2001	Makes SmartScreen block flagged programs outright instead of letting you click past the warning, so a malicious download cannot be run by mistake.
+1746	Stops crash reports, which can contain document contents and memory data, being sent to Microsoft; Microsoft can no longer use them to offer fixes.
+1747	Turns off Game Bar recording and broadcasting, which can capture screen contents unnoticed; game clips and streaming through it stop working.
+1748	Turns off Windows Ink Workspace, which can be opened from the lock screen and expose apps to someone at the locked PC.
+1749	Stops all installer packages from running with full admin rights, which lets any user or malware gain administrator access by installing a crafted MSI.
+1750	Stops users changing installation options normally reserved for administrators, which can be abused to bypass install restrictions.
+1751	Keeps the security warning when web pages try to install software through Windows Installer scripts, so sites cannot install silently.
+1770	Stops plugged-in devices from automatically installing their vendor helper software with system rights, which a malicious USB device could abuse to gain control.
+1752	Stops Windows from signing you in automatically after an update restart, which caches your credentials and briefly leaves the session open; pending updates can finish more slowly.
+1776	Stops Windows sending your password in plain text to third-party network providers at sign-in, where a malicious one could capture it.
+2105	Records which PowerShell commands run, giving evidence to detect and investigate malicious use of PowerShell; it adds log volume.
+2106	Applies module logging to all PowerShell modules, so attackers cannot avoid the logs by using an unlisted module.
+2100	Records the full code of PowerShell scripts as they run, even when obfuscated, so malicious scripts can be detected and investigated; logs can capture secrets typed into scripts.
+2101	Adds start and stop records for every PowerShell script block, giving more detail for investigations at the cost of very large logs.
+2102	Saves a full text transcript of PowerShell sessions, preserving what attackers did for later review; transcripts can contain sensitive data and use disk space.
+2107	Adds a header with the time of each command to PowerShell transcripts, making attacker activity easier to trace.
+1753	Stops the WinRM client sending passwords with Basic authentication, which exposes them in easily reversible form.
+1754	Stops the WinRM client sending remote management traffic unencrypted, where it could be read or altered on the network.
+1755	Stops the WinRM client using Digest authentication, a weak method open to credential theft and relay.
+1756	Keeps the WinRM remote management service from listening for connections, removing a remote entry point attackers can use; remote PowerShell to this PC stops working.
+1757	Stops the WinRM service accepting Basic authentication, which sends passwords in easily reversible form.
+1758	Stops the WinRM service accepting unencrypted traffic, which could be read or altered on the network.
+1759	Stops WinRM storing credentials for plug-ins, so they cannot be stolen from this PC and reused.
+1760	Blocks remote command shells through Windows Remote Shell, a way attackers run commands on a PC over the network; remote shell administration stops working.
+2201	Logs programs that would be blocked from loading into the login process (LSASS) if LSA protection were on, so you can check compatibility before enabling that credential-theft defence.
+2202	Makes NetBIOS name lookups go only to a name server instead of broadcasting, stopping attackers on the network from answering with spoofed names to capture credentials.
+2203	Stops Windows keeping plain-text passwords in memory for WDigest, which tools such as Mimikatz read directly.
+2209	Keeps SEHOP exception chain checks on, blocking a common technique for exploiting memory corruption bugs in programs.
+2213	Disables the SMBv1 client, an obsolete file-sharing protocol exploited by WannaCry and similar worms; very old NAS devices that only speak SMBv1 become unreachable.
+2214	Disables the SMBv1 server, an obsolete file-sharing protocol exploited by WannaCry and similar worms; very old devices that only speak SMBv1 cannot reach shares on this PC.
+2215	Rejects signed programs with extra data padded into the signature, closing a flaw (CVE-2013-3900) that lets attackers hide malware in validly signed files; a few badly signed installers fail.
+2216	Applies the same signature padding check to 32-bit programs, closing the CVE-2013-3900 flaw that lets attackers hide malware in validly signed files.
+2204	Makes Windows look for DLLs in system folders before the current folder, so a planted DLL in a document folder cannot be loaded by a program.
+2205	Drops IPv6 packets that dictate their own route, which attackers use to spoof traffic and bypass network controls.
+2206	Drops IPv4 packets that dictate their own route, which attackers use to spoof traffic and bypass network controls.
+2207	Ignores ICMP redirect messages, so an attacker on the network cannot reroute your traffic through a machine they control.
+2208	Ignores NetBIOS name release requests, stopping attackers from knocking this PC's name off the network to impersonate it.
+2400	Disables the Xbox game save sync task, removing an unneeded background job on PCs that do not use Xbox cloud saves; Xbox cloud saves stop syncing.
+2411	Turns off multicast DNS, which answers name queries on the local network and can be spoofed to capture credentials or reveal the PC; some local device discovery stops working.
+2401	Disables the Print Spooler, which has had serious remote code execution flaws such as PrintNightmare; printing from this PC stops working.
+2402	Disables the Print Spooler, which has had serious remote code execution flaws such as PrintNightmare; printing from this PC stops working.
+2412	Disables the WebClient (WebDAV) service, which attackers use to trigger credential relay attacks and fetch remote files; mapping WebDAV folders stops working.
+2413	Disables the WebClient (WebDAV) service, which attackers use to trigger credential relay attacks and fetch remote files; mapping WebDAV folders stops working.
+2403	Disables an unneeded Xbox accessory service, reducing attack surface; Xbox controller features that rely on it stop working.
+2404	Disables an unneeded Xbox accessory service, reducing attack surface; Xbox controller features that rely on it stop working.
+2405	Disables the Xbox Live sign-in service, reducing attack surface on PCs that do not play Xbox games; Xbox app sign-in stops working.
+2406	Disables the Xbox Live sign-in service, reducing attack surface on PCs that do not play Xbox games; Xbox app sign-in stops working.
+2407	Disables Xbox Live game save sync, reducing attack surface on PCs that do not play Xbox games; cloud saves for those games stop syncing.
+2408	Disables Xbox Live game save sync, reducing attack surface on PCs that do not play Xbox games; cloud saves for those games stop syncing.
+2409	Disables the Xbox Live networking service, reducing attack surface on PCs that do not play Xbox games; Xbox multiplayer features stop working.
+2410	Disables the Xbox Live networking service, reducing attack surface on PCs that do not play Xbox games; Xbox multiplayer features stop working.

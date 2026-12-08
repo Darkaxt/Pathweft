@@ -9,7 +9,7 @@
     <AssemblyName>Pathweft</AssemblyName>
     <Product>Pathweft</Product>
     <Company>Darkaxt</Company>
-    <Version>1.1.178</Version>
+    <Version>1.1.179</Version>
     <!-- WPF windows without their own Icon use this one, so every window gets it -->
     <ApplicationIcon>app.ico</ApplicationIcon>
     <ApplicationManifest>app.manifest</ApplicationManifest>
@@ -36,6 +36,7 @@
     <EmbeddedResource Include="MaintenanceGuidance.json" />
     <EmbeddedResource Condition="'$(Configuration)' == 'Debug'" Include="tests\Fixtures\blend\*.blend" LogicalName="FileExplorer.Fixtures.%(Filename)%(Extension)" />
     <EmbeddedResource Include="vendor\HardeningKitty\lists\finding_list_0x6d69636b_machine.csv" LogicalName="FileExplorer.SecurityChecks.csv" />
+    <EmbeddedResource Include="SecurityRationale.tsv" LogicalName="FileExplorer.SecurityRationale.tsv" />
     <!-- NET-39, NET-40, NET-43: the offline map, country, flag and maker data (vendor/NetworkData/NOTICES.txt).
          WithCulture="false": MSBuild would read ".bin" as a culture (Bini) and move the table to a satellite assembly. -->
     <EmbeddedResource Include="vendor\NetworkData\ip-country.bin.gz" LogicalName="FileExplorer.NetworkData.ip-country.bin.gz" WithCulture="false" />

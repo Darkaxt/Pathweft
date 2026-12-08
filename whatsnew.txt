@@ -1,6 +1,10 @@
 # Every release's notes, newest first, shown by What's new (WhatsNewWindow.cs).
 # "## version | date | title", then the notes: "- " a point, a line in ** ** a heading, anything else a paragraph.
 
+## 1.1.179 | 2026-12-08 | Why each security setting
+- **Security check**: select a setting to see why it is recommended, Windows' own description of the policy, and the result and severity as coloured chips.
+- **Windows apps card**: the apps per package manager are a bar with a legend that fits the card, instead of a line that was cut off.
+
 ## 1.1.178 | 2026-12-08 | Folder preview actions
 - **Folder preview**: right-click a file or folder for Windows' menu, with Show in folder and Copy path; right-click empty space for the folder's menu.
 - **Folder preview**: Enter or a double-click opens a file, Ctrl+C copies it, and you can drag it out to another folder or app.

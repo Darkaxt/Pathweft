@@ -1,6 +1,25 @@
 # Pathweft specification
 
-Version 1.137 - 2026-12-08. Owner: Darkaxt.
+Version 1.138 - 2026-12-08. Owner: Darkaxt.
+
+### Security check reasons and the Windows apps card's managers (S149)
+
+Owner on 1.1.178 (2026-12-08, verbatim), with a screenshot of Maintenance > Security check:
+
+- "where does this library comes from and why don't we have a description of why each setting is recommended?"
+
+With a screenshot of the Windows apps card, whose managers line ends in "Store app 13...":
+
+- "you can do much better than this"
+
+Product thread findings: the list is HardeningKitty's machine list (scip ag, MIT, vendor/HardeningKitty); its CSV has an ID, name, method, target, default, recommended value and severity, but no reason, so the details under a selected row showed only how the values were read. The card's line joined every manager into one text line, which the card's width cuts off.
+
+| ID | Required behavior and acceptance |
+| --- | --- |
+| MAINT-86 | Every Security check row the check evaluates has a short reason why its recommended value is recommended: Pathweft's own text (SecurityRationale.tsv, written from the reasons Microsoft's documentation, the Microsoft security baseline and the CIS benchmark give), by list ID. A registry row whose value a Group Policy template installed with Windows describes (%windir%\PolicyDefinitions, read only, in the display language or English) also shows that policy's name and the opening of its explanation. The selected row's details are fields, not a paragraph: Why, Windows (when there is one), Result (the state as a coloured chip: not met in TransferWarn, met in Accent, other states muted, then the severity as a chip and the current and recommended values), Checks (the registry value, service, task or Defender setting read) and Notes (how it was read and the Windows tweak that changes it); the source link opens the HardeningKitty project. Acceptance: `maintenance-packages` checks that all evaluated rows have a reason, that at least 100 registry rows get Windows' description on the test PC, that a row carries its reason, list ID and source, and that the selected row shows the five fields in order with its reason and severity. |
+| MAINT-87 | The Windows apps card shows the installed apps per package manager (MAINT-85) as a thin bar with one segment per manager, sized by its count, in accent shades from the largest down, and under it a legend of the largest managers that fit the card's width, each after a swatch of its shade, with short names (Desktop for Windows programs, Store for Store apps) and "+N more" for the rest; nothing is cut off mid-word, and each segment and the card's tooltip list every manager. Bar and legend are hidden when the cards are compact. Acceptance: `maintenance-packages` checks one bar segment per manager, the short names, a legend that starts with the largest manager and fits its width. Revises MAINT-85's single text line. |
+
+Help, `whatsnew.txt` (CRLF) top entry `## 1.1.179 | 2026-12-08 | Why each security setting`, release notes `docs/releases/1.1.179.md` and plan S149 row cover MAINT-86 and MAINT-87.
 
 ### Folder preview: Windows' menu, opening, copying and dragging files (S148)
 
@@ -3030,6 +3049,7 @@ Specification 1.125 (owner on 1.1.165 and 1.1.166, 2026-12-07): PREVIEW-46, COLS
 Specification 1.126 (2026-12-07): MAINT-50..MAINT-63 (stage S138): Windows apps becomes a multi-source package manager (Discover / Updates / Installed) covering WinGet CLI, Scoop, Chocolatey, npm, pip, Cargo (crates.io source builds), .NET Tool, PowerShell 5 and PowerShell 7; collapsible filter pane with Sources tree and search options; per-package options dialog; serialized operation queue with live output, Windows Installer wait and retry variants; typed `package-operation` elevation through Pathweft's administrator session; minimal editable My forks list and ignore/skip/pause hard gate enforced at list building, queue submission and operation start including the elevated worker; Help, whatsnew, notices and DEBUG fixture-driven verification (`MaintenancePackagesVerification.cs`).
 Specification 1.127 (owner on 1.1.168, 2026-12-07): MAINT-64..MAINT-68 (stage S139): Windows apps filter pane closed by default, whole select-all toggle, manager lists alongside the Windows scan, automatic fork detection (another publisher installed inside the app folder, or an installer program replaced by an unstamped build) added once to My forks. P1b moves to a later stage.
 Specification 1.128 (owner on 1.1.168, 2026-12-07): PREVIEW-47..PREVIEW-49 (stage S140): picture in picture resizable from its free corner and edges with a saved size, and the preview's arrows browse files while nothing is marked.
+Specification 1.138 (owner on 1.1.178, 2026-12-08): MAINT-86 and MAINT-87 (stage S149): a reason and Windows' description for every Security check row, shown as fields, and the Windows apps card's managers as a bar and a legend that fits.
 Specification 1.137 (owner on 1.1.177, 2026-12-08): PREVIEW-52 (stage S148): the folder preview's rows get Windows' menu, opening, copying and dragging.
 Specification 1.136 (owner on 1.1.176, 2026-12-08): MAINT-83, MAINT-84 and MAINT-85 (stage S147): Installed toggles and highlights survive a rebuild, one row for a program with an unknown version, and the Windows apps card counts apps per package manager.
 Specification 1.135 (owner on 1.1.174, 2026-12-08): MAINT-81, MAINT-82 and PREVIEW-51 (stage S146): one queue card per operation, unknown-version WinGet updates left out by default, Discover details say Version, and the media seek crash.

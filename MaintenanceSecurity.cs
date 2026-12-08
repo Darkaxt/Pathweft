@@ -172,6 +172,83 @@ internal static class MaintenanceSecurity
             :number switch{0=>"None",1=>"Aes128Diffuser",2=>"Aes256Diffuser",3=>"Aes128",4=>"Aes256",5=>"Hardware",6=>"XtsAes128",7=>"XtsAes256",_=>"Unknown"});
     }
 
+    // MAINT-86: why each evaluated setting is recommended (Pathweft's own text, SecurityRationale.tsv), by list ID.
+    internal const string RationaleResource="FileExplorer.SecurityRationale.tsv";
+    internal static readonly Lazy<Dictionary<string,string>> Why=new(()=>
+    {
+        using var stream=Assembly.GetExecutingAssembly().GetManifestResourceStream(RationaleResource)??throw new FileNotFoundException("The security check reasons are missing from this build");
+        using var reader=new StreamReader(stream);var result=new Dictionary<string,string>(StringComparer.Ordinal);
+        for(string line;(line=reader.ReadLine())!=null;)
+        {
+            int tab=line.IndexOf('\t');
+            if(line.StartsWith('#')||tab<1)continue;
+            result[line[..tab]]=line[(tab+1)..].Trim();
+        }
+        return result;
+    });
+    internal static string Reason(string id)=>Why.Value.GetValueOrDefault(id)??"";
+
+    // MAINT-86: Windows' own description of a policy value, from the Group Policy templates installed with Windows
+    // (%windir%\PolicyDefinitions, read only). The templates are indexed once; a template's strings load when first needed.
+    static readonly Lazy<Dictionary<string,(string File,string Name,string Explain)>> Policies=new(IndexPolicies);
+    static readonly System.Collections.Concurrent.ConcurrentDictionary<string,Dictionary<string,string>> policyStrings=new(StringComparer.OrdinalIgnoreCase);
+    internal static string PolicyRoot=Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Windows),"PolicyDefinitions");
+    static Dictionary<string,(string,string,string)> IndexPolicies()
+    {
+        var result=new Dictionary<string,(string,string,string)>(StringComparer.OrdinalIgnoreCase);
+        if(!Directory.Exists(PolicyRoot))return result;
+        foreach(string file in Directory.EnumerateFiles(PolicyRoot,"*.admx"))
+        {
+            try
+            {
+                var document=System.Xml.Linq.XDocument.Load(file);
+                foreach(var policy in document.Descendants().Where(e=>e.Name.LocalName=="policy"))
+                {
+                    string key=(string)policy.Attribute("key")??"",name=Reference((string)policy.Attribute("displayName")),explain=Reference((string)policy.Attribute("explainText"));
+                    if(explain==null)continue;
+                    foreach(var element in policy.DescendantsAndSelf().Where(e=>e.Attribute("valueName")!=null))
+                        result.TryAdd(((string)element.Attribute("key")??key)+"\\"+(string)element.Attribute("valueName"),(Path.GetFileNameWithoutExtension(file),name,explain));
+                }
+            }
+            catch(Exception error)when(error is IOException or UnauthorizedAccessException or System.Xml.XmlException or ArgumentException){}
+        }
+        return result;
+        static string Reference(string text)=>text!=null&&text.StartsWith("$(string.",StringComparison.Ordinal)&&text.EndsWith(')')?text[9..^1]:null;
+    }
+    static Dictionary<string,string> Strings(string template)=>policyStrings.GetOrAdd(template,name=>
+    {
+        foreach(string culture in new[]{CultureInfo.CurrentUICulture.Name,"en-US"})
+        {
+            string path=Path.Combine(PolicyRoot,culture,name+".adml");
+            try
+            {
+                if(!File.Exists(path))continue;
+                var strings=new Dictionary<string,string>(StringComparer.Ordinal);
+                foreach(var item in System.Xml.Linq.XDocument.Load(path).Descendants().Where(e=>e.Name.LocalName=="string"))strings.TryAdd((string)item.Attribute("id")??"",item.Value);
+                return strings;
+            }
+            catch(Exception error)when(error is IOException or UnauthorizedAccessException or System.Xml.XmlException){}
+        }
+        return new();
+    });
+    // The policy's name in Group Policy and the opening paragraphs of its explanation, for a "HKLM:\path\value" target; null when no template describes it.
+    internal static (string Name,string Text)? WindowsDescription(string target)
+    {
+        int colon=target.IndexOf(":\\",StringComparison.Ordinal);
+        if(colon<0||!Policies.Value.TryGetValue(target[(colon+2)..],out var policy))return null;
+        var strings=Strings(policy.File);
+        if(!strings.TryGetValue(policy.Explain,out var explain)||string.IsNullOrWhiteSpace(explain))return null;
+        var text=new System.Text.StringBuilder();
+        foreach(string paragraph in explain.Replace("\r\n","\n").Split('\n',StringSplitOptions.RemoveEmptyEntries|StringSplitOptions.TrimEntries))
+        {
+            if(text.Length>0&&text.Length+paragraph.Length>520)break;
+            if(text.Length>0)text.Append(' ');
+            text.Append(paragraph);
+        }
+        return (strings.GetValueOrDefault(policy.Name??"")??"",text.ToString());
+    }
+    internal static void LoadDescriptions(){_=Why.Value;_=Policies.Value;}
+
     // Late-bound WMI scripting objects, like the Task Scheduler session; no WMI package is shipped.
     internal sealed class Wmi
     {

@@ -613,10 +613,17 @@ public partial class MainWindow
             var counted = PackageEngine.CountBySource(ctrl.InstalledEntries);
             string breakdown = maintenance.AppsBreakdownForVerification;
             check(counted.Length > 0 && counted.Sum(c => c.Count) == ctrl.InstalledEntries.Length
-                && breakdown == string.Join(" · ", counted.Select(c => $"{c.Label} {c.Count:N0}"))
+                && maintenance.AppsBarSegmentsForVerification == counted.Length
+                && breakdown.StartsWith($"{MaintenancePanel.ShortSource(counted[0].Label)} {counted[0].Count:N0}", StringComparison.Ordinal)
                 && PackageEngine.CountBySource(mergedUnknown).SequenceEqual([("WinGet", 1)])
                 && PackageEngine.CountBySource(PackageEngine.MergeInstalled([noVersionApp], [])).SequenceEqual([(MaintenanceApps.Desktop, 1)]),
                 $"MAINT-85 the Windows apps card counts installed apps per package manager ({breakdown})");
+
+            // MAINT-87: the legend shows the largest managers that fit, in order, then "+N more"; nothing is cut off
+            check(MaintenancePanel.ShortSource(MaintenanceApps.Desktop) == "Desktop" && MaintenancePanel.ShortSource(MaintenanceApps.Store) == "Store" && MaintenancePanel.ShortSource("pip") == "pip"
+                && maintenance.AppsLegendOverflowForVerification <= 0.5
+                && (breakdown.Contains(" more", StringComparison.Ordinal) || breakdown.Length == string.Concat(counted.Select(c => $"{MaintenancePanel.ShortSource(c.Label)} {c.Count:N0}")).Length),
+                $"MAINT-87 the card's legend uses short names and fits its width, with one bar segment per manager ({breakdown})");
 
             // C7: Partial-failure warning banner in UI
             ctrl.SwitchTab(WindowsAppsTab.Updates);
@@ -781,6 +788,22 @@ public partial class MainWindow
                 await S1Verification.Snapshot(forksDlg, root, $"packages-my-forks-{theme}");
                 forksDlg.Close();
             }
+
+            // MAINT-86: every evaluated Security check row says why it is recommended, and Windows' own description where a template has one
+            var evaluated = MaintenanceSecurity.Rules().Where(r => MaintenanceSecurity.Evaluated.Contains(r.Method)).ToArray();
+            var described = evaluated.Where(r => r.Method == "Registry" && MaintenanceSecurity.WindowsDescription(r.Path + "\\" + r.Item) is { Text.Length: > 0 }).ToArray();
+            check(evaluated.All(r => MaintenanceSecurity.Reason(r.Id).Length is > 20 and < 300) && described.Length >= 100,
+                $"MAINT-86 all {evaluated.Length} evaluated rows have a reason; {described.Length} registry rows have Windows' description");
+            var fixtureRow = MaintenancePanel.SecurityRow(new SecurityFinding(described[0].Id, described[0].Category, described[0].Name, "High", described[0].Path + "\\" + described[0].Item, "=", "1", "0", false, MaintenanceSecurity.NotMet, described[0].Line));
+            check(fixtureRow.Guidance == MaintenanceSecurity.Reason(described[0].Id) && fixtureRow.RuleId == described[0].Id && fixtureRow.Source == "https://github.com/scipag/HardeningKitty",
+                "MAINT-86 a Security check row carries its reason, list ID and the list's source");
+            await maintenance.CategoryForVerification("Security check");
+            maintenance.Rows.SelectedItem = maintenance.Rows.Items.Cast<MaintenanceRow>().FirstOrDefault(r => r.RuleId == described[0].Id);
+            UpdateLayout();
+            var fields = maintenance.SecurityDetailForVerification;
+            check(fields.Select(f => f.Label).SequenceEqual(new[] { "Why", "Windows", "Result", "Checks", "Notes" })
+                && fields[0].Text == MaintenanceSecurity.Reason(described[0].Id) && fields[2].Text.Contains("severity", StringComparison.Ordinal) && fields[3].Text.EndsWith(described[0].Item, StringComparison.Ordinal),
+                "MAINT-86 the selected Security check row shows Why, Windows, Result (state and severity chips), Checks and Notes as fields: " + string.Join(" | ", fields.Select(f => f.Label + "=" + (f.Text.Length > 40 ? f.Text[..40] : f.Text))));
 
             Width = 1400;
             Height = 850;
