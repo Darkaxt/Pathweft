@@ -1903,6 +1903,8 @@ public partial class MainWindow : Window
         // BROWSE-08: Ctrl+Shift+` shows or hides the active pane's terminal; while it has the keyboard, every other key is the shell's
         if ((e.Key == Key.System ? e.SystemKey : e.Key) == Key.Oem3 && Keyboard.Modifiers == (ModifierKeys.Control | ModifierKeys.Shift)) { active.ToggleTerminal(); e.Handled = true; return; }
         if (e.OriginalSource is DependencyObject source && PaneView.InTerminal(source)) { base.OnPreviewKeyDown(e); return; }
+        // PREVIEW-52: Enter, Ctrl+C and the menu keys in a folder preview act on its rows, not on the pane's selection
+        if (e.OriginalSource is DependencyObject folderPreviewSource && global::FileExplorer.Preview.ArchiveTree.OwnsKey(folderPreviewSource, e.Key == Key.System ? e.SystemKey : e.Key, Keyboard.Modifiers)) { base.OnPreviewKeyDown(e); return; }
         if (HandleHiddenShortcut(e.Key, e.KeyboardDevice.Modifiers, e.IsRepeat, e.OriginalSource)) { e.Handled = true; return; }
         // Scope selection owns its Enter/arrows/Escape; global file commands
         // must not open a selected file while this control has the keyboard.

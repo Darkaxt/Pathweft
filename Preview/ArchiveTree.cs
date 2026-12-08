@@ -1,7 +1,11 @@
+using System.Collections.Specialized;
+using System.ComponentModel;
+using System.Diagnostics;
 using System.IO;
 using System.Windows;
 using System.Windows.Automation;
 using System.Windows.Controls;
+using System.Windows.Input;
 using System.Windows.Media;
 
 namespace FileExplorer.Preview;
@@ -146,6 +150,108 @@ internal static class ArchiveTree
         }
         Fill(tree, root);
         if (tree.Items.Count == 0) tree.Items.Add(new TextBlock { Text = root.PhysicalPath==null?"Empty archive folder":"Empty folder", Margin = new(8) });
+        if (root.PhysicalPath != null) FileActions(tree, root.PhysicalPath);
         return tree;
+    }
+
+    const string NativeName = "FolderPreview";
+#if DEBUG
+    internal static Action<ProcessStartInfo> OpenForVerification;
+#endif
+
+    static DependencyObject Up(DependencyObject d) => d is Visual or System.Windows.Media.Media3D.Visual3D ? VisualTreeHelper.GetParent(d) : LogicalTreeHelper.GetParent(d);
+
+    static bool MenuKey(Key key, ModifierKeys modifiers) => key == Key.Apps && modifiers == ModifierKeys.None || key == Key.F10 && modifiers == ModifierKeys.Shift;
+
+    /// PREVIEW-52: the keys a native folder preview handles itself, which the main window's file shortcuts leave to it.
+    internal static bool OwnsKey(DependencyObject source, Key key, ModifierKeys modifiers)
+    {
+        if (!(key == Key.Enter && modifiers == ModifierKeys.None || key == Key.C && modifiers == ModifierKeys.Control || MenuKey(key, modifiers))) return false;
+        for (var d = source; d != null; d = Up(d)) if (d is TreeView { Name: NativeName }) return true;
+        return false;
+    }
+
+    // PREVIEW-52: a native folder's rows act as files: Windows' menu (with Show in folder and Copy path), the folder's
+    // background menu, Enter or a double-click opens a file, Ctrl+C copies it and it can be dragged out. Archive rows
+    // have no file on disk, so they keep their read-only tree.
+    static void FileActions(TreeView tree, string folder)
+    {
+        tree.Name = NativeName;
+        TreeViewItem RowAt(object source)
+        {
+            for (var d = source as DependencyObject; d != null && d != tree; d = Up(d)) if (d is TreeViewItem row) return row;
+            return null;
+        }
+        static string PathOf(TreeViewItem row) => row?.Tag is Node node ? node.Path : null;
+        // after a menu command or a drag the file may be gone (deleted, moved); its row goes with it
+        static void Prune(TreeViewItem row, string path)
+        {
+            if (!File.Exists(path) && !System.IO.Directory.Exists(path)) (row.Parent as ItemsControl)?.Items.Remove(row);
+        }
+        void Menu(TreeViewItem row, (int X, int Y)? at)
+        {
+            var owner = Window.GetWindow(tree) ?? Application.Current.MainWindow;
+            if (owner == null) return;
+            if (PathOf(row) is { } path)
+            {
+                ShellMenu.Show(owner, System.IO.Path.GetDirectoryName(path.TrimEnd('\\')), new[] { path }, rename: false,
+                    top: new (string, Action)[] { ("&Show in folder", () => (Application.Current.MainWindow as MainWindow)?.RevealItem(path)), ("Copy &path", () => Clipboard.SetText(path)) }, at: at);
+                Prune(row, path);
+            }
+            else ShellMenu.Show(owner, folder, Array.Empty<string>(), rename: false, at: at);
+        }
+        void Open(TreeViewItem row)
+        {
+            if (row?.Tag is not Node { Directory: false } node) return;
+            var start = new ProcessStartInfo(node.Path) { UseShellExecute = true, WorkingDirectory = System.IO.Path.GetDirectoryName(node.Path) ?? "" };
+#if DEBUG
+            if (OpenForVerification != null) { OpenForVerification(start); return; }
+#endif
+            try { Process.Start(start); }
+            catch (Win32Exception error) when (error.NativeErrorCode == 1223) { } // cancelled in Windows' own dialog
+            catch (Win32Exception error) { MessageBox.Show(Window.GetWindow(tree), "Could not open: " + error.Message, "Pathweft", MessageBoxButton.OK, MessageBoxImage.Warning); }
+        }
+        tree.MouseRightButtonUp += (_, e) =>
+        {
+            var row = RowAt(e.OriginalSource);
+            if (row != null) row.IsSelected = true;
+            Menu(row, null); e.Handled = true;
+        };
+        tree.MouseDoubleClick += (_, e) =>
+        {
+            if (e.ChangedButton == MouseButton.Left && RowAt(e.OriginalSource) is { Tag: Node { Directory: false } } row) { Open(row); e.Handled = true; }
+        };
+        tree.PreviewKeyDown += (_, e) =>
+        {
+            var key = e.Key == Key.System ? e.SystemKey : e.Key;
+            var row = tree.SelectedItem as TreeViewItem;
+            if (MenuKey(key, Keyboard.Modifiers))
+            {
+                var point = (row ?? (FrameworkElement)tree).PointToScreen(new Point(32, 22));
+                Menu(row, ((int)point.X, (int)point.Y)); e.Handled = true;
+            }
+            else if (key == Key.Enter && Keyboard.Modifiers == ModifierKeys.None && row?.Tag is Node node)
+            {
+                if (node.Directory) row.IsExpanded = !row.IsExpanded; else Open(row);
+                e.Handled = true;
+            }
+            else if (key == Key.C && Keyboard.Modifiers == ModifierKeys.Control && PathOf(row) is { } path)
+            {
+                Clipboard.SetFileDropList(new StringCollection { path }); e.Handled = true;
+            }
+        };
+        TreeViewItem pressed = null; Point pressedAt = default;
+        tree.PreviewMouseLeftButtonDown += (_, e) => { pressed = RowAt(e.OriginalSource); pressedAt = e.GetPosition(tree); };
+        tree.PreviewMouseMove += (_, e) =>
+        {
+            if (pressed == null) return;
+            if (e.LeftButton != MouseButtonState.Pressed) { pressed = null; return; }
+            var now = e.GetPosition(tree);
+            if (Math.Abs(now.X - pressedAt.X) < SystemParameters.MinimumHorizontalDragDistance && Math.Abs(now.Y - pressedAt.Y) < SystemParameters.MinimumVerticalDragDistance) return;
+            var row = pressed; pressed = null;
+            if (PathOf(row) is not { } path) return;
+            DragDrop.DoDragDrop(row, new DataObject(DataFormats.FileDrop, new[] { path }), DragDropEffects.Copy | DragDropEffects.Move | DragDropEffects.Link);
+            Prune(row, path);
+        };
     }
 }

@@ -1,6 +1,20 @@
 # Pathweft specification
 
-Version 1.136 - 2026-12-08. Owner: Darkaxt.
+Version 1.137 - 2026-12-08. Owner: Darkaxt.
+
+### Folder preview: Windows' menu, opening, copying and dragging files (S148)
+
+Owner on 1.1.177 (2026-12-08, verbatim):
+
+- "For the folder previewer, could we enable context menus and other features?"
+
+Product thread findings: the preview of a folder is a tree of its files and folders that only expands and shows tooltips; right-click, Enter, Ctrl+C and dragging do nothing there, and in the docked preview the window's own Enter and Ctrl+C acted on the pane's selection instead. The preview of an archive's contents uses the same tree, but its rows have no file on disk.
+
+| ID | Required behavior and acceptance |
+| --- | --- |
+| PREVIEW-52 | In the preview of a folder (not an archive), a row acts as its file or folder: right-click, the Menu key or Shift+F10 opens Windows' menu for it, with Pathweft's Show in folder (the item selected in its folder, as from search) and Copy path above Windows' commands, and selects the row; right-click on empty space opens the folder's background menu (New, Paste and the rest). Enter or a double-click opens a file with Windows, started in its own folder; Enter on a folder expands or collapses it. Ctrl+C copies the row's file for pasting, and a row can be dragged out to another folder or app (copy, move or link). A row whose file is gone after a menu command or a drag leaves the tree. In the docked preview the window's own Enter, Ctrl+C and menu keys leave these keys to the tree. Archive previews keep their read-only tree. Acceptance: `existing` right-clicks a nested file's row and the tree's empty space and checks Windows' menu for that file with Show in folder and Copy path and the folder's background menu, checks that the window's shortcuts leave Enter, Ctrl+C and Shift+F10 to the tree and only there, and that Enter opens the file in its own folder through a test hook (no program is started). |
+
+Help, `whatsnew.txt` (CRLF) top entry `## 1.1.178 | 2026-12-08 | Folder preview actions`, release notes `docs/releases/1.1.178.md` and plan S148 row cover PREVIEW-52.
 
 ### Windows apps: toggles that survive a refresh, one row per program, and counts per package manager (S147)
 
@@ -3016,6 +3030,7 @@ Specification 1.125 (owner on 1.1.165 and 1.1.166, 2026-12-07): PREVIEW-46, COLS
 Specification 1.126 (2026-12-07): MAINT-50..MAINT-63 (stage S138): Windows apps becomes a multi-source package manager (Discover / Updates / Installed) covering WinGet CLI, Scoop, Chocolatey, npm, pip, Cargo (crates.io source builds), .NET Tool, PowerShell 5 and PowerShell 7; collapsible filter pane with Sources tree and search options; per-package options dialog; serialized operation queue with live output, Windows Installer wait and retry variants; typed `package-operation` elevation through Pathweft's administrator session; minimal editable My forks list and ignore/skip/pause hard gate enforced at list building, queue submission and operation start including the elevated worker; Help, whatsnew, notices and DEBUG fixture-driven verification (`MaintenancePackagesVerification.cs`).
 Specification 1.127 (owner on 1.1.168, 2026-12-07): MAINT-64..MAINT-68 (stage S139): Windows apps filter pane closed by default, whole select-all toggle, manager lists alongside the Windows scan, automatic fork detection (another publisher installed inside the app folder, or an installer program replaced by an unstamped build) added once to My forks. P1b moves to a later stage.
 Specification 1.128 (owner on 1.1.168, 2026-12-07): PREVIEW-47..PREVIEW-49 (stage S140): picture in picture resizable from its free corner and edges with a saved size, and the preview's arrows browse files while nothing is marked.
+Specification 1.137 (owner on 1.1.177, 2026-12-08): PREVIEW-52 (stage S148): the folder preview's rows get Windows' menu, opening, copying and dragging.
 Specification 1.136 (owner on 1.1.176, 2026-12-08): MAINT-83, MAINT-84 and MAINT-85 (stage S147): Installed toggles and highlights survive a rebuild, one row for a program with an unknown version, and the Windows apps card counts apps per package manager.
 Specification 1.135 (owner on 1.1.174, 2026-12-08): MAINT-81, MAINT-82 and PREVIEW-51 (stage S146): one queue card per operation, unknown-version WinGet updates left out by default, Discover details say Version, and the media seek crash.
 Specification 1.134 (owner on 1.1.174, 2026-12-08): MAINT-79 (stage S145): Installed actions follow the toggled rows and package-manager-only apps uninstall through their manager.

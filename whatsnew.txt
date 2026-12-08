@@ -1,6 +1,10 @@
 # Every release's notes, newest first, shown by What's new (WhatsNewWindow.cs).
 # "## version | date | title", then the notes: "- " a point, a line in ** ** a heading, anything else a paragraph.
 
+## 1.1.178 | 2026-12-08 | Folder preview actions
+- **Folder preview**: right-click a file or folder for Windows' menu, with Show in folder and Copy path; right-click empty space for the folder's menu.
+- **Folder preview**: Enter or a double-click opens a file, Ctrl+C copies it, and you can drag it out to another folder or app.
+
 ## 1.1.177 | 2026-12-08 | Toggles that stay
 - **Windows apps**: your toggles and highlighted rows stay when the package managers' lists arrive and after each operation, so Uninstall acts on them.
 - **Windows apps**: a program WinGet lists with an unknown version is one row, not two.
