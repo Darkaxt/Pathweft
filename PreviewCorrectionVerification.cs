@@ -47,9 +47,10 @@ public partial class MainWindow
         ShellMenu.InspectForVerification=(items,verbs,own)=>menus.Add((items.ToArray(),own.ToArray(),verbs.Count));ArchiveTree.OpenForVerification=opened.Add;
         try
         {
-            leafRow.RaiseEvent(new MouseButtonEventArgs(Mouse.PrimaryDevice,0,MouseButton.Right){RoutedEvent=UIElement.MouseRightButtonUpEvent});
-            folderTree.RaiseEvent(new MouseButtonEventArgs(Mouse.PrimaryDevice,0,MouseButton.Right){RoutedEvent=UIElement.MouseRightButtonUpEvent});
-            check(menus.Count==2&&menus[0].Items.SequenceEqual(new[]{leafPath})&&menus[0].Own.SequenceEqual(new[]{"&Show in folder","Copy &path"})&&menus[0].Verbs>0&&leafRow.IsSelected,
+            leafRow.RaiseEvent(new MouseButtonEventArgs(Mouse.PrimaryDevice,0,MouseButton.Right){RoutedEvent=Mouse.MouseUpEvent});
+            folderTree.RaiseEvent(new MouseButtonEventArgs(Mouse.PrimaryDevice,0,MouseButton.Right){RoutedEvent=Mouse.MouseUpEvent});
+            check(menus.Count==2,"PREVIEW-52: a right-click on a folder preview row and one on its empty space each open a menu (opened "+menus.Count+")");
+            check(menus[0].Items.SequenceEqual(new[]{leafPath})&&menus[0].Own.SequenceEqual(new[]{"&Show in folder","Copy &path"})&&menus[0].Verbs>0&&leafRow.IsSelected,
                 "PREVIEW-52: right-clicking a folder preview row opens Windows' menu for that file with Show in folder and Copy path, and selects the row");
             check(menus.Count==2&&menus[1].Items.Length==0&&menus[1].Own.Length==0,"PREVIEW-52: right-clicking the folder preview's empty space opens the folder's background menu");
             check(ArchiveTree.OwnsKey(leafRow,Key.Enter,ModifierKeys.None)&&ArchiveTree.OwnsKey(leafRow,Key.C,ModifierKeys.Control)&&ArchiveTree.OwnsKey(leafRow,Key.F10,ModifierKeys.Shift)&&!ArchiveTree.OwnsKey(leafRow,Key.W,ModifierKeys.Control)&&!ArchiveTree.OwnsKey(Left.List,Key.Enter,ModifierKeys.None),
