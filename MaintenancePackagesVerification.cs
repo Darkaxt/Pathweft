@@ -606,6 +606,19 @@ public partial class MainWindow
             check(multiMgrs.Length >= 4 && scoopFilteredOut,
                 "MAINT-53 Discover searches across multiple managers and honours the Search in selector");
 
+            // MAINT-78: a hyphenated query is retried without separators; an installed result is marked; the card and status line do not misreport
+            ctrl.SearchBox.Text = "contoso-tool";
+            await ctrl.RunDiscoverSearchAsync();
+            var joinedRow = ctrl.RowsForVerification.FirstOrDefault(r => r.PackageId == "Contoso.Tool");
+            check(joinedRow != null && joinedRow.State == "Installed 1.2.0",
+                $"MAINT-78 a search WinGet does not match with separators is retried without them, and an installed result shows as installed in Discover ({joinedRow?.State ?? "not found"})");
+            check(PackageQueueView.StatusLine(PackageQueueState.Succeeded, "Succeeded", "Succeeded.") == "Succeeded"
+                && PackageQueueView.StatusLine(PackageQueueState.Failed, "Failed", "WinGet exited with 0x1.") == "Failed — WinGet exited with 0x1."
+                && MaintenancePanel.WindowsAppsStatus(456, 0, 0) == "456 items · no changes made"
+                && MaintenancePanel.WindowsAppsStatus(456, 1, 0) == "456 items · 1 change made"
+                && MaintenancePanel.WindowsAppsStatus(3, 2, 1) == "3 items · 2 changes made · 1 failed",
+                "MAINT-78 the queue card does not repeat its state and the Windows apps status line counts the queue's changes");
+
             // C7: No-manager-ready state in UI
             var savedStatuses = ctrl.Statuses;
             var savedInst = ctrl.InstalledEntries;
@@ -745,7 +758,17 @@ public partial class MainWindow
                                 "Name                   Id                         Version    Source\n" +
                                 "-------------------------------------------------------------------\n" +
                                 "Example CLI            Contoso.ExampleCli         2.4.0      winget\n",
-                        }
+                        },
+                        // MAINT-78: WinGet matches literally; the hyphenated query finds nothing, the joined one does.
+                        ["contoso-tool"] = new { ExitCode = unchecked((int)0x8A150014), Stdout = "No package found matching input criteria.\n" },
+                        ["contosotool"] = new
+                        {
+                            ExitCode = 0,
+                            Stdout =
+                                "Name                   Id                         Version    Source\n" +
+                                "-------------------------------------------------------------------\n" +
+                                "Contoso Tool           Contoso.Tool               2.0.0      winget\n",
+                        },
                     },
                     Details = new Dictionary<string, object>
                     {

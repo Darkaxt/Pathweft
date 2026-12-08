@@ -1,6 +1,16 @@
 # Pathweft specification
 
-Version 1.132 - 2026-12-07. Owner: Darkaxt.
+Version 1.133 - 2026-12-08. Owner: Darkaxt.
+
+### Discover after an install, separator searches and the status line (S144)
+
+Owner on 1.1.173 (2026-12-08, verbatim), with screenshots of Discover after searching a hyphenated name and installing a result: "why after a few seconds it updated and now it appears as \"not updated\" or something similar?"; then "I mean, the result I installed still apears in Discover".
+
+Product thread findings from the screenshots: the installed result stays in Discover with nothing saying it is installed; the status line under the table still says "no changes made" after the install; the card reads "Succeeded — Succeeded."; and WinGet matches the query literally, so the hyphenated name found nothing there while the joined name finds the package that had been removed, leaving only npm's loose matches.
+
+| ID | Required behavior and acceptance |
+| --- | --- |
+| MAINT-78 | Discover has a Status column: a result whose manager and ID are in the installed list shows "Installed <version>" (its details say it is already installed and where to update or uninstall it), others "Available"; it follows the installed list as operations refresh it. A search that a manager answers with no results and no failure is retried once with the query's separators (hyphen, underscore, dot, space) removed. The Windows apps status line counts the operation queue's changes ("N items · 1 change made", with failures) instead of always "no changes made", and updates as operations finish. A queue card does not repeat its state when the message only restates it. Acceptance: `maintenance-packages` searches a hyphenated name WinGet does not match, gets the joined name's result and sees it marked "Installed <version>"; checks the card line and the status line texts. Help, `whatsnew.txt` (CRLF) top entry `## 1.1.174 | 2026-12-08 | Discover shows what is installed`, release notes `docs/releases/1.1.174.md` and plan S144 row cover MAINT-78. |
 
 ### Updates that leave the app removed, running apps and WinGet's other update failures (S143)
 
@@ -2958,6 +2968,7 @@ Specification 1.125 (owner on 1.1.165 and 1.1.166, 2026-12-07): PREVIEW-46, COLS
 Specification 1.126 (2026-12-07): MAINT-50..MAINT-63 (stage S138): Windows apps becomes a multi-source package manager (Discover / Updates / Installed) covering WinGet CLI, Scoop, Chocolatey, npm, pip, Cargo (crates.io source builds), .NET Tool, PowerShell 5 and PowerShell 7; collapsible filter pane with Sources tree and search options; per-package options dialog; serialized operation queue with live output, Windows Installer wait and retry variants; typed `package-operation` elevation through Pathweft's administrator session; minimal editable My forks list and ignore/skip/pause hard gate enforced at list building, queue submission and operation start including the elevated worker; Help, whatsnew, notices and DEBUG fixture-driven verification (`MaintenancePackagesVerification.cs`).
 Specification 1.127 (owner on 1.1.168, 2026-12-07): MAINT-64..MAINT-68 (stage S139): Windows apps filter pane closed by default, whole select-all toggle, manager lists alongside the Windows scan, automatic fork detection (another publisher installed inside the app folder, or an installer program replaced by an unstamped build) added once to My forks. P1b moves to a later stage.
 Specification 1.128 (owner on 1.1.168, 2026-12-07): PREVIEW-47..PREVIEW-49 (stage S140): picture in picture resizable from its free corner and edges with a saved size, and the preview's arrows browse files while nothing is marked.
+Specification 1.133 (owner on 1.1.173, 2026-12-08): MAINT-78 (stage S144): Discover marks installed results, searches retry without separators, the Windows apps status line counts the queue's changes and cards do not repeat their state.
 Specification 1.132 (owner on 1.1.172, 2026-12-07): MAINT-74..MAINT-77 (stage S143): a failed update that left the app removed offers Install; a running app is closed, updated and reopened, or updated when it closes; an update that needs a folder uses the app's folder; an app WinGet cannot find by ID is updated by its name.
 Specification 1.131 (owner on 1.1.171, 2026-12-07): MAINT-73 and PREVIEW-50 (stage S142): Windows apps says it is checking while the package managers list, instead of "Everything is up to date"; a picture window hidden while maximized no longer ends Pathweft when shown again.
 Specification 1.130 (owner on 1.1.169 and 1.1.170, 2026-12-07): MAINT-69..MAINT-72, AUDIT-01, AUDIT-02 (stage S141): the operation queue as a panel with progress bars and state colours, WinGet through the administrator session by default, resolvers for known WinGet failures, the audit's confirmed performance and style fixes (the rest in issues #41-#45).

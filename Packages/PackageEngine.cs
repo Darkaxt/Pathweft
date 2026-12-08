@@ -78,7 +78,14 @@ internal sealed class PackageEngine
         {
             var adapter = GetAdapter(st.Id);
             PackageListResult res;
-            try { res = await adapter.SearchAsync(runner, st, query, cancel).ConfigureAwait(false); }
+            try
+            {
+                res = await adapter.SearchAsync(runner, st, query, cancel).ConfigureAwait(false);
+                // MAINT-78: some managers match the text literally, so "note-pad" misses "notepad"; retry once without separators.
+                string joined = JoinedQuery(query);
+                if (res.Entries.Length == 0 && !res.Incomplete && joined.Length >= 2 && joined != query.Trim())
+                    res = await adapter.SearchAsync(runner, st, joined, cancel).ConfigureAwait(false);
+            }
             catch (Exception ex) when (ex is not OperationCanceledException)
             { res = new(st.Id, [], true, $"{st.DisplayName}: {ex.Message}"); }
             onPartial?.Invoke(res);
@@ -91,6 +98,8 @@ internal sealed class PackageEngine
         }
         return ([.. all], [.. warnings]);
     }
+
+    internal static string JoinedQuery(string query) => new((query ?? "").Trim().Where(c => c is not ('-' or '_' or '.' or ' ')).ToArray());
 
     internal static async Task<(PackageEntry[] Entries, string[] Warnings)> ListInstalledAsync(
         IPackageProcessRunner runner,

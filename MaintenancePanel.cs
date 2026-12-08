@@ -107,6 +107,7 @@ internal sealed class MaintenancePanel : Border,IAsyncDisposable
         var body=new Grid();foreach(var height in new[]{GridLength.Auto,new GridLength(1,GridUnitType.Star),GridLength.Auto,GridLength.Auto,GridLength.Auto,GridLength.Auto})body.RowDefinitions.Add(new(){Height=height});
         var scroll=new ScrollViewer{VerticalScrollBarVisibility=ScrollBarVisibility.Auto,HorizontalScrollBarVisibility=ScrollBarVisibility.Disabled,Content=body};content.Children.Add(scroll);
         packages=new WindowsAppsController(this,table);
+        packages.Queue.Changed+=()=>Dispatcher.InvokeAsync(()=>{if(!disposed&&!busy&&Category=="Windows apps"&&packages.IsLoaded&&loadedRows.TryGetValue(Category,out var shown))ShowRowCount(Category,shown);});
         var intro=new StackPanel();description.SetResourceReference(TextBlock.ForegroundProperty,"Muted");intro.Children.Add(description);
         intro.Children.Add(packages.TopBar);intro.Children.Add(packages.WarningBanner);intro.Children.Add(packages.EmptyStateBanner);
         body.Children.Add(intro);
@@ -311,9 +312,16 @@ internal sealed class MaintenancePanel : Border,IAsyncDisposable
         cardButtons[index].RaiseEvent(new RoutedEventArgs(System.Windows.Controls.Primitives.ButtonBase.ClickEvent));
         if(table.SelectedItem!=null)table.ScrollIntoView(table.SelectedItem);
     }
+    internal static string WindowsAppsStatus(int count,int done,int failed)=>
+        $"{count:N0} items · "+(done==0?"no changes made":$"{done:N0} change{(done==1?"":"s")} made")+(failed>0?$" · {failed:N0} failed":"");
     void ShowRowCount(string category,MaintenanceRow[] rows)
     {
         if(category=="Security check"){status.Text=$"{rows.Length:N0} items · no changes made · {rows.Count(r=>r.State==MaintenanceSecurity.NotMet):N0} not met";return;}
+        if(category=="Windows apps"&&rows.Length>0)
+        {
+            var items=packages.Queue.Items;
+            status.Text=WindowsAppsStatus(rows.Length,items.Count(i=>i.State is PackageQueueState.Succeeded or PackageQueueState.RestartRequired),items.Count(i=>i.State==PackageQueueState.Failed));return;
+        }
         int assessed=rows.Count(r=>MaintenanceGuidance.Describe(category,r).Recommendation!="Not assessed");
         status.Text=rows.Length==0?"No items found.":$"{rows.Length:N0} items · no changes made"+(category=="Windows tweaks"?$" · {assessed:N0} with guidance":"");
     }

@@ -1,6 +1,11 @@
 # Every release's notes, newest first, shown by What's new (WhatsNewWindow.cs).
 # "## version | date | title", then the notes: "- " a point, a line in ** ** a heading, anything else a paragraph.
 
+## 1.1.174 | 2026-12-08 | Discover shows what is installed
+- **Discover**: a new Status column says which results are already installed, and with which version.
+- **Search**: when a package manager finds nothing, the search is tried again without hyphens, dots or spaces, so "note-pad" also finds "notepad".
+- **Status line**: Windows apps counts the changes you made instead of always saying "no changes made", and a finished card no longer says "Succeeded — Succeeded.".
+
 ## 1.1.173 | 2026-12-07 | Update fixes for running and removed apps
 - **Running apps**: when an app is running, its update card offers Close, update and reopen, or Update when it closes, which waits while the next updates go on. Updates that WinGet reported as done while the app kept running, and so kept its old version, now show as not updated.
 - **Removed apps**: when an update removed the old version but the new one failed to install, the card says so and offers Install.

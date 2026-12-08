@@ -548,8 +548,13 @@ internal sealed class WindowsAppsController
         };
 
         bool defaultChecked = ActiveTab == WindowsAppsTab.Updates;
+        var installedByKey = ActiveTab == WindowsAppsTab.Discover
+            ? InstalledEntries.GroupBy(i => (i.Manager, i.Id.ToLowerInvariant())).ToDictionary(g => g.Key, g => g.First())
+            : null;
         var rows = sourceEntries.Select(e =>
         {
+            PackageEntry installed = null;
+            installedByKey?.TryGetValue((e.Manager, e.Id.ToLowerInvariant()), out installed);
             bool isFork = PackageGate.MatchesFork(e.Manager, e.Id, e.InstallLocation, forks);
             if (e.DesktopApp != null && ActiveTab == WindowsAppsTab.Installed)
             {
@@ -569,7 +574,10 @@ internal sealed class WindowsAppsController
                 Id: e.Key,
                 Name: e.Name,
                 Scope: e.Scope,
-                State: ActiveTab == WindowsAppsTab.Updates ? "Update available" : ActiveTab == WindowsAppsTab.Discover ? "Available" : "Installed",
+                State: ActiveTab == WindowsAppsTab.Updates ? "Update available"
+                    : ActiveTab != WindowsAppsTab.Discover ? "Installed"
+                    : installed == null ? "Available"
+                    : installed.Version.Length > 0 ? $"Installed {installed.Version}" : "Installed",
                 Details: e.Description.Length > 0 ? e.Description : $"{e.ManagerName} · {e.Id}",
                 Bytes: e.Bytes,
                 Type: e.SourceDisplay,
@@ -585,6 +593,8 @@ internal sealed class WindowsAppsController
                 // Package-manager apps carry no rating; say so like unrated desktop programs do.
                 Guidance: isFork
                     ? $"Marked as your fork. Pathweft never offers or runs an install or update of it through {e.ManagerName}."
+                    : installed != null
+                        ? $"Already installed with {e.ManagerName}{(installed.Version.Length > 0 ? " (" + installed.Version + ")" : "")}. Update or uninstall it from Updates or Installed."
                     : ActiveTab == WindowsAppsTab.Discover
                         ? $"Available from {e.ManagerName}. Package-manager apps are not rated. Nothing is installed until you choose Install."
                         : $"Installed with {e.ManagerName}. Package-manager apps are not rated. Decide from whether you still use it; nothing updates by itself."
@@ -677,6 +687,7 @@ internal sealed class WindowsAppsController
         ];
         if (ActiveTab == WindowsAppsTab.Updates) cols.Add(("New version", "NewVersion", 95));
         cols.Add(("Source", "Type", 120));
+        if (ActiveTab == WindowsAppsTab.Discover) cols.Add(("Status", "State", 120));
         if (ActiveTab == WindowsAppsTab.Installed)
         {
             cols.Add(("Publisher", "Publisher", 140));
@@ -1041,6 +1052,7 @@ internal sealed class WindowsAppsController
 
 #if DEBUG
     internal int BadgeCountForVerification => updatesBadge.Visibility == Visibility.Visible && int.TryParse(updatesBadgeText.Text.TrimEnd('+'), out int n) ? n : 0;
+    internal MaintenanceRow[] RowsForVerification => table.ItemsSource as MaintenanceRow[] ?? [];
     internal string EmptyTitleForVerification => EmptyStateBanner.Visibility == Visibility.Visible ? emptyTitle.Text : "";
     internal string EmptyDetailForVerification => EmptyStateBanner.Visibility == Visibility.Visible ? emptyDetail.Text : "";
     internal string WarningTextForVerification => WarningBanner.Visibility == Visibility.Visible ? warningText.Text : "";

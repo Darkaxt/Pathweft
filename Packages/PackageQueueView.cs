@@ -12,6 +12,15 @@ namespace FileExplorer;
 // updated in place; a 250 ms timer refreshes running rows instead of one UI dispatch per output line.
 internal sealed class PackageQueueView
 {
+    // The card's state line: the state, then the message unless it only repeats the state (MAINT-78).
+    internal static string StatusLine(PackageQueueState state, string label, string message)
+    {
+        message ??= "";
+        bool repeats = message.Trim().TrimEnd('.').Equals(label, StringComparison.OrdinalIgnoreCase);
+        bool blocked = state is PackageQueueState.BlockedFork or PackageQueueState.BlockedIgnored && message.StartsWith("Blocked:", StringComparison.OrdinalIgnoreCase);
+        return message.Length > 0 && !repeats && !blocked ? $"{label} — {message}" : label;
+    }
+
     readonly PackageQueue queue;
     readonly Action<PackageQueueItem> reinstall;
     readonly Dictionary<PackageQueueItem, Row> rows = [];
@@ -221,10 +230,7 @@ internal sealed class PackageQueueView
                 shownResolution = item.Resolution;
             }
 
-            string message = item.Message;
-            status.Text = message.Length > 0 && !message.Equals(item.StateLabel, StringComparison.OrdinalIgnoreCase)
-                && !(state is PackageQueueState.BlockedFork or PackageQueueState.BlockedIgnored && message.StartsWith("Blocked:", StringComparison.OrdinalIgnoreCase))
-                ? $"{item.StateLabel} — {message}" : item.StateLabel;
+            status.Text = StatusLine(state, item.StateLabel, item.Message);
 
             bool running = state == PackageQueueState.Running;
             double? value = state switch
