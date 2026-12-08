@@ -60,7 +60,7 @@ internal sealed class MaintenancePanel : Border,IAsyncDisposable
     readonly Grid detailFields=new(){Margin=new(0,8,0,0)};
     static string FieldText(FrameworkElement value)=>value switch
     {
-        TextBox box=>box.Text,TextBlock text=>text.Text,Border{Child:TextBlock chip}=>chip.Text,
+        TextBox box=>box.Text,TextBlock text=>new System.Windows.Documents.TextRange(text.ContentStart,text.ContentEnd).Text,Border{Child:TextBlock chip}=>chip.Text,
         Panel panel=>string.Join(" ",panel.Children.OfType<FrameworkElement>().Select(FieldText).Where(x=>x.Length>0)),_=>""
     };
     internal (string Label,string Text)[] DetailFieldsForVerification=>detailFields.Children.OfType<TextBlock>().Where(t=>Grid.GetColumn(t)==0)
