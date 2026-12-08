@@ -231,8 +231,26 @@ internal sealed class PackageEngine
                 && wg.Version.Equals(app.Version, StringComparison.OrdinalIgnoreCase))
                 return i;
         }
+        // MAINT-84: WinGet lists some programs with an unknown version while Windows reports none (or the reverse);
+        // the same name is still the same program, so it stays one row.
+        for (int i = 0; i < wingetRows.Count; i++)
+        {
+            if (used.Contains(i)) continue;
+            var wg = wingetRows[i];
+            if (wg.Name.Equals(app.Name, StringComparison.OrdinalIgnoreCase)
+                && (PackageVersionComparer.IsUnknown(wg.Version) || PackageVersionComparer.IsUnknown(app.Version)))
+                return i;
+        }
         return -1;
     }
+
+    // MAINT-85: installed apps per package manager for the Windows apps card. Windows programs and Store apps that
+    // no package manager handles count under their own kind.
+    internal static (string Label, int Count)[] CountBySource(IEnumerable<PackageEntry> installed) =>
+        installed.GroupBy(e => e.Manager == PackageManagerId.WinGet && e.DesktopApp != null && e.Source == e.DesktopApp.Source ? e.DesktopApp.Source : e.ManagerName)
+            .Select(g => (g.Key, g.Count()))
+            .OrderByDescending(c => c.Item2).ThenBy(c => c.Item1, StringComparer.CurrentCultureIgnoreCase)
+            .ToArray();
 
     internal static async Task<(PackageEntry[] Entries, string[] Warnings)> ListUpdatesAsync(
         IPackageProcessRunner runner,

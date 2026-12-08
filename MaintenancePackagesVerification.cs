@@ -578,6 +578,46 @@ public partial class MainWindow
                 && discoverText.Contains("Version: 3.2.1") && !discoverText.Contains("Installed version") && installedText.Contains("Installed version: 3.2.1"),
                 $"MAINT-82 unknown-version updates are left out unless included, and Discover details say Version ({withoutUnknown.Length}/{withUnknown.Length})");
 
+            // MAINT-83: rebuilding the Installed rows (managers loaded, refresh after an operation) keeps the toggles and the highlighted rows
+            ctrl.SwitchTab(WindowsAppsTab.Installed);
+            UpdateLayout();
+            var listed = maintenance.TableForVerification.Items.Cast<MaintenanceRow>().ToArray();
+            var toggledRow = listed.FirstOrDefault(r => r.Entry?.Manager == PackageManagerId.Npm && r.Entry.DesktopApp == null);
+            var highlightedRow = listed.FirstOrDefault(r => r != toggledRow && r.Entry != null);
+            bool keptToggle = false, keptHighlight = false, stillEnabled = false;
+            if (toggledRow != null && highlightedRow != null)
+            {
+                maintenance.TableForVerification.SelectedItems.Clear();
+                toggledRow.Checked = true;
+                maintenance.TableForVerification.SelectedItems.Add(highlightedRow);
+                ctrl.RenderCurrentTab();
+                UpdateLayout();
+                var rebuilt = ctrl.RowsForVerification;
+                keptToggle = rebuilt.Any(r => r.Id == toggledRow.Id && r.Checked && !ReferenceEquals(r, toggledRow)) && rebuilt.Count(r => r.Checked) == 1;
+                keptHighlight = maintenance.TableForVerification.SelectedItems.Cast<MaintenanceRow>().Any(r => r.Id == highlightedRow.Id && !ReferenceEquals(r, highlightedRow));
+                stillEnabled = maintenance.UninstallEnabledForVerification;
+                foreach (var r in rebuilt) r.Checked = false;
+                maintenance.TableForVerification.SelectedItems.Clear();
+                ctrl.RenderCurrentTab();
+            }
+            check(keptToggle && keptHighlight && stillEnabled,
+                $"MAINT-83 the Installed toggles and highlighted rows survive the list being rebuilt, and Uninstall stays on (toggle {keptToggle}, highlight {keptHighlight}, enabled {stillEnabled})");
+
+            // MAINT-84: a WinGet entry with an unknown version and the Windows program of the same name stay one row
+            var noVersionApp = new InstalledApp("app:reg:plain-sdk", "Plain SDK 64-bit", "", "", MaintenanceApps.Desktop, "This computer", null, "", "u.exe", "", "", "HKLM\Software\PlainSdk", "Other installer");
+            var mergedUnknown = PackageEngine.MergeInstalled([noVersionApp], [new(PackageManagerId.WinGet, "Plain.Sdk", "Plain SDK 64-bit", "Unknown", Source: "winget")]);
+            check(mergedUnknown.Length == 1 && mergedUnknown[0].Id == "Plain.Sdk" && mergedUnknown[0].DesktopApp == noVersionApp,
+                $"MAINT-84 a WinGet entry with an unknown version attaches to the Windows program of the same name ({mergedUnknown.Length} rows)");
+
+            // MAINT-85: the Windows apps card lists the installed apps per package manager, as the Installed view counts them
+            var counted = PackageEngine.CountBySource(ctrl.InstalledEntries);
+            string breakdown = maintenance.AppsBreakdownForVerification;
+            check(counted.Length > 0 && counted.Sum(c => c.Count) == ctrl.InstalledEntries.Length
+                && breakdown == string.Join(" · ", counted.Select(c => $"{c.Label} {c.Count:N0}"))
+                && PackageEngine.CountBySource(mergedUnknown).SequenceEqual([("WinGet", 1)])
+                && PackageEngine.CountBySource(PackageEngine.MergeInstalled([noVersionApp], [])).SequenceEqual([(MaintenanceApps.Desktop, 1)]),
+                $"MAINT-85 the Windows apps card counts installed apps per package manager ({breakdown})");
+
             // C7: Partial-failure warning banner in UI
             ctrl.SwitchTab(WindowsAppsTab.Updates);
             UpdateLayout();

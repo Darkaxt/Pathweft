@@ -78,6 +78,9 @@ internal sealed class WindowsAppsController
     DateTime? updatesLoadedAt, installedLoadedAt;
     string[] currentWarnings = [];
     bool updatingChecks;
+    WindowsAppsTab? renderedTab;
+    // MAINT-85: raised when the merged Installed list changes (managers loaded, refresh after an operation).
+    internal event Action InstalledChanged;
     CancellationTokenSource loadCts = new();
     internal bool IsLoaded { get; private set; }
     internal bool FilterPaneOpen { get => Settings.PackagesFilterPane; set { Settings.PackagesFilterPane = value; Settings.Save(); UpdateFilterPaneVisibility(); } }
@@ -289,13 +292,25 @@ internal sealed class WindowsAppsController
     Task<(PackageManagerStatus[], PackageEntry[], string[], PackageListResult[])> prefetch;
 
     // MAINT-66: called before the Windows apps scan so the managers' lists run alongside it.
-    internal void StartPrefetch(CancellationToken cancel)
+    // MAINT-85: the overview starts it for the card's counts; opening Windows apps then uses the same work.
+    internal bool StartPrefetch(CancellationToken cancel)
     {
 #if DEBUG
-        if (MaintenanceApps.FixtureRootForVerification != null && string.IsNullOrWhiteSpace(PackageRunner.ActiveFixtureDirectory)) return;
+        if (MaintenanceApps.FixtureRootForVerification != null && string.IsNullOrWhiteSpace(PackageRunner.ActiveFixtureDirectory)) return false;
 #endif
+        if (prefetch is { IsCanceled: false, IsFaulted: false }) return true;
         prefetch = StartManagerWork(cancel);
         managersLoading = true;
+        return true;
+    }
+
+    // MAINT-85: the merged Installed list from the started managers' work, without taking it from Windows apps.
+    internal async Task<PackageEntry[]> PrefetchedInstalledAsync(InstalledApp[] s47bApps)
+    {
+        var work = prefetch;
+        if (work == null) return null;
+        var (_, rawInstalled, _, _) = await work;
+        return PackageEngine.MergeInstalled(s47bApps ?? [], rawInstalled);
     }
 
     // MAINT-73: true from the start of the managers' work until LoadAllAsync has their lists.
@@ -342,6 +357,7 @@ internal sealed class WindowsAppsController
             BuildSourcesTree();
             UpdateBadge();
             RenderCurrentTab();
+            InstalledChanged?.Invoke();
             return;
         }
 #endif
@@ -376,6 +392,7 @@ internal sealed class WindowsAppsController
         BuildSourcesTree();
         UpdateBadge();
         RenderCurrentTab();
+        InstalledChanged?.Invoke();
     }
 
     internal async Task RunDiscoverSearchAsync()
@@ -556,6 +573,14 @@ internal sealed class WindowsAppsController
         };
 
         bool defaultChecked = ActiveTab == WindowsAppsTab.Updates;
+        // MAINT-83: the managers' lists arriving and the refresh after each operation rebuild the rows; the toggles and
+        // the highlighted rows of the same view carry over (the Windows scan's rows are the Installed view's).
+        var shown = (table.ItemsSource as System.Collections.IEnumerable)?.OfType<MaintenanceRow>().ToArray() ?? [];
+        bool sameView = renderedTab == ActiveTab || renderedTab == null && ActiveTab == WindowsAppsTab.Installed;
+        var shownIds = sameView ? shown.Select(r => r.Id).ToHashSet(StringComparer.OrdinalIgnoreCase) : [];
+        var keptChecks = sameView ? shown.Where(r => r.Checked).Select(r => r.Id).ToHashSet(StringComparer.OrdinalIgnoreCase) : [];
+        var keptSelection = sameView ? table.SelectedItems.Cast<MaintenanceRow>().Select(r => r.Id).ToHashSet(StringComparer.OrdinalIgnoreCase) : [];
+        bool Toggle(string id) => shownIds.Contains(id) ? keptChecks.Contains(id) : defaultChecked;
         var installedByKey = ActiveTab == WindowsAppsTab.Discover
             ? InstalledEntries.GroupBy(i => (i.Manager, i.Id.ToLowerInvariant())).ToDictionary(g => g.Key, g => g.First())
             : null;
@@ -574,7 +599,7 @@ internal sealed class WindowsAppsController
                     IsFork = isFork,
                     Type = e.SourceDisplay,
                     Group = e.DesktopApp.Source,
-                    Checked = defaultChecked,
+                    Checked = Toggle(r.Id),
                     Entry = e,
                 };
             }
@@ -607,11 +632,14 @@ internal sealed class WindowsAppsController
                         ? $"Available from {e.ManagerName}. Package-manager apps are not rated. Nothing is installed until you choose Install."
                         : $"Installed with {e.ManagerName}. Package-manager apps are not rated. Decide from whether you still use it; nothing updates by itself."
             )
-            { Checked = defaultChecked, Entry = e };
+            { Checked = Toggle(e.Key), Entry = e };
         }).ToArray();
 
         table.ItemsSource = rows;
+        renderedTab = ActiveTab;
         ApplyViewFilter();
+        foreach (var row in rows)
+            if (keptSelection.Contains(row.Id) && table.Items.Contains(row)) table.SelectedItems.Add(row);
         UpdateBanners(rows);
         UpdateSelectAllState();
         RebuildActionBar();

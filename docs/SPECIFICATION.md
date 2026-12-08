@@ -1,6 +1,26 @@
 # Pathweft specification
 
-Version 1.135 - 2026-12-08. Owner: Darkaxt.
+Version 1.136 - 2026-12-08. Owner: Darkaxt.
+
+### Windows apps: toggles that survive a refresh, one row per program, and counts per package manager (S147)
+
+Owner on 1.1.176 (2026-12-08, verbatim):
+
+- "The Windows App widget should likely be updated to show how many binaraies  of each package are installed"
+- "not only the toggle still doesn't work for uninstall, the selection gets reset on its own"
+- "after the rest the uninstall button got enabled"
+- "so something in the refreshing pipeline is interfering with the already installed packages"
+- With a screenshot of Installed searched for [a package]: one program listed twice, once as a desktop program with no version and once as its WinGet package with version Unknown.
+
+Product thread findings: the Installed view first shows the Windows scan's rows, and when the package managers' lists arrive (and again after every queue operation) it rebuilds every row with its toggle off, so the toggles and the highlighted rows were lost; while that reading runs, Uninstall is disabled, so it only came on after the reset. WinGet entries attach to a Windows program by product code, registry key, package ID or the same name and version; a program Windows reports without a version, listed by WinGet with an unknown version, matched none of them and showed twice, which also counted it twice. The Windows apps card showed only optional preinstalled apps and the Windows scan's count.
+
+| ID | Required behavior and acceptance |
+| --- | --- |
+| MAINT-83 | When the Installed, Updates or Discover rows are rebuilt in the same view (the managers' lists arriving, the refresh after a queue operation), every row keeps its toggle and the highlighted rows stay highlighted; rows that were not shown before take the view's default. Uninstall acts on them as soon as the reading is done. Acceptance: `maintenance-packages` toggles an npm app and highlights another row, rebuilds the Installed rows, and checks that the new rows carry the toggle and the highlight and that Uninstall stays on. |
+| MAINT-84 | A WinGet entry with an unknown version attaches to the Windows program with the same name (and a Windows program with no version to the WinGet entry with the same name), after the existing product code, registry key, package ID and name-and-version matches, so the program is one row. Acceptance: `maintenance-packages` merges a no-version Windows program with a same-named WinGet entry of version Unknown into one row carrying the WinGet ID. |
+| MAINT-85 | The Windows apps card adds a line with how many installed apps each package manager has, largest first (for example "WinGet 120 · Desktop program 80 · npm 14"); Windows programs and Store apps that no manager handles count under their own kind, and the card's installed count and tooltip use the same list as the Installed view. The overview starts the managers' reading for it and opening Windows apps reuses that reading; the line updates after every queue operation and is hidden when the cards are compact. Acceptance: `maintenance-packages` checks that the card's line equals the per-source counts of the Installed list and that they add up to it, and the counting of attached and unattached programs. |
+
+Help, `whatsnew.txt` (CRLF) top entry `## 1.1.177 | 2026-12-08 | Toggles that stay`, release notes `docs/releases/1.1.177.md` and plan S147 row cover MAINT-83, MAINT-84 and MAINT-85.
 
 ### One queue card per operation, unknown-version updates, and the media seek crash (S146)
 
@@ -2996,6 +3016,7 @@ Specification 1.125 (owner on 1.1.165 and 1.1.166, 2026-12-07): PREVIEW-46, COLS
 Specification 1.126 (2026-12-07): MAINT-50..MAINT-63 (stage S138): Windows apps becomes a multi-source package manager (Discover / Updates / Installed) covering WinGet CLI, Scoop, Chocolatey, npm, pip, Cargo (crates.io source builds), .NET Tool, PowerShell 5 and PowerShell 7; collapsible filter pane with Sources tree and search options; per-package options dialog; serialized operation queue with live output, Windows Installer wait and retry variants; typed `package-operation` elevation through Pathweft's administrator session; minimal editable My forks list and ignore/skip/pause hard gate enforced at list building, queue submission and operation start including the elevated worker; Help, whatsnew, notices and DEBUG fixture-driven verification (`MaintenancePackagesVerification.cs`).
 Specification 1.127 (owner on 1.1.168, 2026-12-07): MAINT-64..MAINT-68 (stage S139): Windows apps filter pane closed by default, whole select-all toggle, manager lists alongside the Windows scan, automatic fork detection (another publisher installed inside the app folder, or an installer program replaced by an unstamped build) added once to My forks. P1b moves to a later stage.
 Specification 1.128 (owner on 1.1.168, 2026-12-07): PREVIEW-47..PREVIEW-49 (stage S140): picture in picture resizable from its free corner and edges with a saved size, and the preview's arrows browse files while nothing is marked.
+Specification 1.136 (owner on 1.1.176, 2026-12-08): MAINT-83, MAINT-84 and MAINT-85 (stage S147): Installed toggles and highlights survive a rebuild, one row for a program with an unknown version, and the Windows apps card counts apps per package manager.
 Specification 1.135 (owner on 1.1.174, 2026-12-08): MAINT-81, MAINT-82 and PREVIEW-51 (stage S146): one queue card per operation, unknown-version WinGet updates left out by default, Discover details say Version, and the media seek crash.
 Specification 1.134 (owner on 1.1.174, 2026-12-08): MAINT-79 (stage S145): Installed actions follow the toggled rows and package-manager-only apps uninstall through their manager.
 Specification 1.133 (owner on 1.1.173, 2026-12-08): MAINT-78 (stage S144): Discover marks installed results, searches retry without separators, the Windows apps status line counts the queue's changes and cards do not repeat their state.

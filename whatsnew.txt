@@ -1,6 +1,11 @@
 # Every release's notes, newest first, shown by What's new (WhatsNewWindow.cs).
 # "## version | date | title", then the notes: "- " a point, a line in ** ** a heading, anything else a paragraph.
 
+## 1.1.177 | 2026-12-08 | Toggles that stay
+- **Windows apps**: your toggles and highlighted rows stay when the package managers' lists arrive and after each operation, so Uninstall acts on them.
+- **Windows apps**: a program WinGet lists with an unknown version is one row, not two.
+- **Windows apps card**: a new line shows how many apps each package manager installed.
+
 ## 1.1.176 | 2026-12-08 | One card per update
 - **Operation queue**: an update that has to uninstall and install again, a retry, or Install after a failed update stays on one card, which shows each step and keeps all their output.
 - **Updates**: WinGet apps whose installed version is unknown are left out, because WinGet offers them every time and updating them reinstalls them. "Include apps whose installed version is unknown" in the filter pane lists them again.

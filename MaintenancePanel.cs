@@ -19,7 +19,9 @@ internal sealed class MaintenancePanel : Border,IAsyncDisposable
     internal static readonly string[] Categories=["Cleanup","Startup","Services","Windows tweaks","Windows apps","Security check"];
     readonly System.Windows.Controls.Primitives.UniformGrid cards=new(){Columns=6,Visibility=Visibility.Collapsed,Margin=new(0,10,0,0)};
     readonly Button[] cardButtons=new Button[6];readonly TextBlock[] cardValues=new TextBlock[6],cardSubtitles=new TextBlock[6];int selectedCategory;
-    readonly TextBlock[] cardLabels=new TextBlock[6];string fullDescription="";
+    readonly TextBlock[] cardLabels=new TextBlock[6];
+    // MAINT-85: the Windows apps card's installed apps per package manager.
+    readonly TextBlock appsBreakdown=new(){FontSize=11,TextTrimming=TextTrimming.CharacterEllipsis};string appsOptional="";string fullDescription="";
     internal FrameworkElement Cards=>cards;
     readonly ListView table=new(){SelectionMode=SelectionMode.Single,Background=Brushes.Transparent,BorderThickness=new(0)};
     readonly TextBlock title=new(){Text="Maintenance",FontSize=18,FontWeight=FontWeights.SemiBold,TextTrimming=TextTrimming.CharacterEllipsis},status=new(){TextWrapping=TextWrapping.Wrap,Margin=new(0,8,0,0)},description=new(){TextWrapping=TextWrapping.Wrap,Margin=new(0,8,0,12)};
@@ -107,6 +109,7 @@ internal sealed class MaintenancePanel : Border,IAsyncDisposable
         var body=new Grid();foreach(var height in new[]{GridLength.Auto,new GridLength(1,GridUnitType.Star),GridLength.Auto,GridLength.Auto,GridLength.Auto,GridLength.Auto})body.RowDefinitions.Add(new(){Height=height});
         var scroll=new ScrollViewer{VerticalScrollBarVisibility=ScrollBarVisibility.Auto,HorizontalScrollBarVisibility=ScrollBarVisibility.Disabled,Content=body};content.Children.Add(scroll);
         packages=new WindowsAppsController(this,table);
+        packages.InstalledChanged+=()=>ShowAppCounts(packages.InstalledEntries);
         packages.Queue.Changed+=()=>Dispatcher.InvokeAsync(()=>{if(!disposed&&!busy&&Category=="Windows apps"&&packages.IsLoaded&&loadedRows.TryGetValue(Category,out var shown))ShowRowCount(Category,shown);});
         var intro=new StackPanel();description.SetResourceReference(TextBlock.ForegroundProperty,"Muted");intro.Children.Add(description);
         intro.Children.Add(packages.TopBar);intro.Children.Add(packages.WarningBanner);intro.Children.Add(packages.EmptyStateBanner);
@@ -178,6 +181,7 @@ internal sealed class MaintenancePanel : Border,IAsyncDisposable
             cardValues[i]=new TextBlock{Text="—",FontSize=20,FontWeight=FontWeights.SemiBold,TextTrimming=TextTrimming.CharacterEllipsis,MinHeight=27};
             cardSubtitles[i]=new TextBlock{Text=i==0?"Review pending":"Not checked",FontSize=11,TextTrimming=TextTrimming.CharacterEllipsis};cardSubtitles[i].SetResourceReference(TextBlock.ForegroundProperty,"Muted");
             stack.Children.Add(label);stack.Children.Add(cardValues[i]);stack.Children.Add(cardSubtitles[i]);
+            if(Categories[i]=="Windows apps"){appsBreakdown.SetResourceReference(TextBlock.ForegroundProperty,"Muted");stack.Children.Add(appsBreakdown);}
             var button=cardButtons[i]=new Button{Content=stack,MinHeight=84,Padding=new Thickness(12,9,14,9),Margin=new Thickness(0,0,i==Categories.Length-1?0:10,0),HorizontalContentAlignment=HorizontalAlignment.Stretch,VerticalContentAlignment=VerticalAlignment.Stretch};button.SetResourceReference(StyleProperty,"PerformanceCard");AutomationProperties.SetName(button,Categories[i]+" maintenance");
             button.Click+=(_,_)=>
             {
@@ -204,6 +208,7 @@ internal sealed class MaintenancePanel : Border,IAsyncDisposable
         {
             bool tight=cards.ActualWidth<600,compact=cards.ActualWidth<900;
             for(int i=0;i<Categories.Length;i++){cardLabels[i].Text=tight?new[]{"Clean","Start","Services","Tweaks","Apps","Security"}[i]:Categories[i];cardValues[i].FontSize=tight?11:compact?16:20;cardValues[i].MinHeight=compact?42:27;cardSubtitles[i].Visibility=compact?Visibility.Collapsed:Visibility.Visible;cardButtons[i].Padding=tight?new Thickness(6,9,6,9):new Thickness(12,9,14,9);cardButtons[i].Margin=new(0,0,i==Categories.Length-1?0:tight?4:10,0);}
+            appsBreakdown.Visibility=compact?Visibility.Collapsed:Visibility.Visible;
         };
         void Fit()
         {
@@ -676,10 +681,27 @@ internal sealed class MaintenancePanel : Border,IAsyncDisposable
         async Task ReadRest()
         {
             var appRows=await ReadApps();loadedRows["Windows apps"]=appRows;Summary("Windows apps",appRows);UpdateActions();
+            if(!packages.IsLoaded&&packages.StartPrefetch(reading.Token)){appsBreakdown.Text="Reading package managers…";_=CountApps(apps.Values.ToArray());}
             var securityRows=await ReadSecurity();loadedRows["Security check"]=securityRows;Summary("Security check",securityRows);UpdateActions();
             overviewSelection=loadedRows[Category];
         }
     }
+    // MAINT-85: the card counts what the Installed view lists, per package manager, once the managers' lists are read.
+    async Task CountApps(InstalledApp[] found)
+    {
+        try{var installed=await packages.PrefetchedInstalledAsync(found);if(installed!=null&&!packages.IsLoaded)ShowAppCounts(installed);}
+        catch(OperationCanceledException){}
+        catch(Exception error){if(!disposed&&!packages.IsLoaded)appsBreakdown.Text="Package managers not read: "+error.Message;}
+    }
+    void ShowAppCounts(PackageEntry[] installed)
+    {
+        if(disposed||installed==null)return;
+        var counts=PackageEngine.CountBySource(installed);int index=Array.IndexOf(Categories,"Windows apps");
+        appsBreakdown.Text=counts.Length==0?"No apps found":string.Join(" · ",counts.Select(c=>$"{c.Label} {c.Count:N0}"));
+        string sub=$"optional · {installed.Length:N0} installed apps";cardSubtitles[index].Text=sub;
+        cardButtons[index].ToolTip="Windows apps · "+(appsOptional.Length>0?appsOptional+" ":"")+sub+"\n"+string.Join("\n",counts.Select(c=>$"{c.Label}: {c.Count:N0}"));
+    }
+    internal string AppsBreakdownForVerification=>appsBreakdown.Text;
     Task overviewReads=Task.CompletedTask;
     internal Task OverviewReadsForVerification=>overviewReads;
     internal bool CardEnabledForVerification(string category)=>cardButtons[Array.IndexOf(Categories,category)].IsEnabled;
@@ -697,8 +719,9 @@ internal sealed class MaintenancePanel : Border,IAsyncDisposable
         else if(index==2){value=rows.Count(x=>x.StartupMode.StartsWith("Automatic")).ToString("N0");sub=$"automatic · {rows.Length} installed services";}
         else if(index==3){value=rows.Select(x=>MaintenanceGuidance.Describe(category,x)).Count(MaintenanceGuidance.PendingRecommendation).ToString("N0");sub="recommended actions pending";}
         else if(index==5){value=rows.Count(x=>x.State==MaintenanceSecurity.NotMet).ToString("N0");sub=$"not met · {rows.Count(x=>x.Group=="High · not met"):N0} high";}
-        else{value=rows.Select(x=>MaintenanceGuidance.Describe(category,x)).Count(x=>x.Recommendation=="Optional"&&x.CanChange).ToString("N0");sub=$"optional · {rows.Count(x=>x.State=="Installed"):N0} installed apps";}
+        else{value=appsOptional=rows.Select(x=>MaintenanceGuidance.Describe(category,x)).Count(x=>x.Recommendation=="Optional"&&x.CanChange).ToString("N0");sub=$"optional · {rows.Count(x=>x.State=="Installed"):N0} installed apps";}
         cardValues[index].Text=value;cardSubtitles[index].Text=sub;cardButtons[index].ToolTip=category+" · "+value+" · "+sub;
+        if(category=="Windows apps"&&packages.IsLoaded)ShowAppCounts(packages.InstalledEntries);
     }
     internal Task Show(){hiding=null;Collapse();visitedCategories.Clear();Motion.SetShown(cards,true);Queue(async()=>{await Overview();await Load();status.Text="All categories reviewed. Nothing has been removed.";},true);return work;}
     void SetRows(MaintenanceRow[] rows)
