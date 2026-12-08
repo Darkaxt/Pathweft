@@ -794,13 +794,22 @@ internal sealed class WindowsAppsController
 
     MaintenanceRow[] CheckedRows() => table.Items.Cast<MaintenanceRow>().Where(r => r.Checked && r.Entry != null).ToArray();
     MaintenanceRow FocusedRow() => table.SelectedItem as MaintenanceRow;
+    // MAINT-79: the Installed actions act on the toggled rows; without toggles, on the highlighted ones.
+    internal MaintenanceRow[] ChosenInstalledRows()
+    {
+        var checkedRows = CheckedRows();
+        return checkedRows.Length > 0 ? checkedRows : table.SelectedItems.Cast<MaintenanceRow>().ToArray();
+    }
+    // MAINT-79: package-manager apps that are not in the Windows apps list (npm, pip, Cargo...) uninstall through their manager in the queue.
+    internal void UninstallPackages(MaintenanceRow[] rows) => RunOperation(rows, PackageOperationKind.Uninstall, new());
 
     internal void RebuildActionBar()
     {
+        host.RefreshActions();
         ActionBar.Children.Clear();
         if (host.Category != "Windows apps") return;
-        var focused = FocusedRow();
         var checkedRows = CheckedRows();
+        var focused = FocusedRow() ?? (checkedRows.Length == 1 ? checkedRows[0] : null);
         var caps = focused?.Entry != null ? PackageEngine.GetAdapter(focused.Entry.Manager).Capabilities : new PackageCapabilities();
 
         Button Btn(string label, Action click, bool enabled = true)

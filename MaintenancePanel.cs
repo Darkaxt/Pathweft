@@ -433,7 +433,7 @@ internal sealed class MaintenancePanel : Border,IAsyncDisposable
             }
         };
     }
-    Task Change()=>Category switch{"Cleanup"=>Clean(),"Windows apps"=>UninstallApps(),"Startup" when table.SelectedItems.Count>1=>CleanLeftovers(),_=>Apply("apply")};
+    Task Change()=>Category switch{"Cleanup"=>Clean(),"Windows apps"=>UninstallChosen(),"Startup" when table.SelectedItems.Count>1=>CleanLeftovers(),_=>Apply("apply")};
     MaintenanceRow[] Leftovers()=>table.SelectedItems.Cast<MaintenanceRow>().Where(r=>r.Type==MaintenanceStartup.LeftoverType&&r.CanChange).ToArray();
     /// Several leftover startup records at once, each through its own worker and journaled like a single Clean, so
     /// Restore returns any of them. All-users records use the administrator session, which asks once.
@@ -476,10 +476,25 @@ internal sealed class MaintenancePanel : Border,IAsyncDisposable
         foreach(var r in rows)table.SelectedItems.Add(r);
         Queue(UninstallApps);
     }
-    // MAINT-34/35: confirmation names every app; one uninstaller at a time in BCU order; Cancel stops between apps.
-    async Task UninstallApps()
+    // MAINT-79: toggled (or highlighted) Installed rows; Windows apps entries use their uninstallers, package-manager-only apps their manager.
+    internal (MaintenanceRow[] Apps,MaintenanceRow[] Packages) SplitUninstall(MaintenanceRow[] rows)
     {
-        var chosen=table.SelectedItems.Cast<MaintenanceRow>().Where(r=>r.CanChange&&apps.ContainsKey(r.Id)).Select(r=>apps[r.Id]).ToArray();if(chosen.Length==0)return;
+        var valid=rows.Where(r=>r!=null&&r.CanChange).ToArray();
+        return (valid.Where(r=>apps.ContainsKey(r.Id)).ToArray(),valid.Where(r=>!apps.ContainsKey(r.Id)&&r.Entry!=null).ToArray());
+    }
+    Task UninstallChosen()
+    {
+        var (appRows,packageRows)=SplitUninstall(packages.ChosenInstalledRows());
+        if(packageRows.Length>0)packages.UninstallPackages(packageRows);
+        return appRows.Length>0?UninstallApps(appRows):Task.CompletedTask;
+    }
+    internal void RefreshActions()=>UpdateActions();
+    internal bool UninstallEnabledForVerification=>change.IsEnabled;
+    // MAINT-34/35: confirmation names every app; one uninstaller at a time in BCU order; Cancel stops between apps.
+    Task UninstallApps()=>UninstallApps(table.SelectedItems.Cast<MaintenanceRow>().ToArray());
+    async Task UninstallApps(MaintenanceRow[] rows)
+    {
+        var chosen=rows.Where(r=>r.CanChange&&apps.ContainsKey(r.Id)).Select(r=>apps[r.Id]).ToArray();if(chosen.Length==0)return;
         var answer=UninstallConfirmWindow.Ask(Window.GetWindow(this),MaintenanceApps.Order(chosen,true));if(!answer.Accept)return;
         var ordered=MaintenanceApps.Order(chosen,answer.Quiet);
         bool verifying=false;
@@ -617,7 +632,7 @@ internal sealed class MaintenancePanel : Border,IAsyncDisposable
         table.IsEnabled=inspectable;
         bool appsCategory=Category=="Windows apps";
         bool appsInstalledTab=appsCategory&&packages.ActiveTab==WindowsAppsTab.Installed;
-        var chosen=appsInstalledTab?table.SelectedItems.Cast<MaintenanceRow>().ToArray():[];
+        var chosen=appsInstalledTab?packages.ChosenInstalledRows():[];
         var leftovers=Category=="Startup"?Leftovers():[];
         change.Content=Category switch{"Cleanup"=>"Clean reviewed","Startup" when table.SelectedItems.Count>1=>$"Clean {leftovers.Length} leftovers","Startup" when row?.Type==MaintenanceStartup.LeftoverType=>"Clean","Startup"=>"Disable","Services"=>"Stop and disable","Windows apps"=>chosen.Length>1?"Uninstall selected…":"Uninstall…",_=>"Apply"};
         bool protectedCategory=cleanup&&row?.Id is ("windows-temp" or "error-reports");

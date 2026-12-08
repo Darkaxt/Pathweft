@@ -541,6 +541,27 @@ public partial class MainWindow
                 && !discActions.Contains("Uninstall…") && !discActions.Contains("Find leftovers…"),
                 "MAINT-54 each Windows apps view shows only its own actions (no S47b Uninstall/Find leftovers on Discover or Updates)");
 
+            // MAINT-79: a toggled package-manager-only row (npm) enables Uninstall and goes to its manager, not the Windows uninstallers
+            ctrl.SwitchTab(WindowsAppsTab.Installed);
+            UpdateLayout();
+            var npmRow = ctrl.RowsForVerification.FirstOrDefault(r => r.Entry?.Manager == PackageManagerId.Npm && r.Entry.DesktopApp == null);
+            bool npmEnabled = false, npmRouted = false, offWhenNone = false;
+            if (npmRow != null)
+            {
+                maintenance.TableForVerification.SelectedItems.Clear();
+                ctrl.RebuildActionBar();
+                offWhenNone = !maintenance.UninstallEnabledForVerification;
+                npmRow.Checked = true;
+                ctrl.RebuildActionBar();
+                npmEnabled = maintenance.UninstallEnabledForVerification;
+                var (appPart, packagePart) = maintenance.SplitUninstall(ctrl.ChosenInstalledRows());
+                npmRouted = appPart.Length == 0 && packagePart.SequenceEqual([npmRow]);
+                npmRow.Checked = false;
+                ctrl.RebuildActionBar();
+            }
+            check(npmRow != null && offWhenNone && npmEnabled && npmRouted,
+                $"MAINT-79 toggling an npm app on Installed enables Uninstall and routes it to npm (row {npmRow != null}, off with none {offWhenNone}, enabled {npmEnabled}, routed {npmRouted})");
+
             // C7: Partial-failure warning banner in UI
             ctrl.SwitchTab(WindowsAppsTab.Updates);
             UpdateLayout();

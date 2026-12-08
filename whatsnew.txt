@@ -1,6 +1,10 @@
 # Every release's notes, newest first, shown by What's new (WhatsNewWindow.cs).
 # "## version | date | title", then the notes: "- " a point, a line in ** ** a heading, anything else a paragraph.
 
+## 1.1.175 | 2026-12-08 | Uninstall what you toggle
+- **Installed**: Uninstall, Ignore updates and Mark as my fork follow the apps you toggle, not only the highlighted row.
+- **Package-manager apps**: apps known only to npm, pip, Cargo, .NET tools or PowerShell can now be uninstalled; their manager removes them in the operation queue.
+
 ## 1.1.174 | 2026-12-08 | Discover shows what is installed
 - **Discover**: a new Status column says which results are already installed, and with which version.
 - **Search**: when a package manager finds nothing, the search is tried again without hyphens, dots or spaces, so "note-pad" also finds "notepad".

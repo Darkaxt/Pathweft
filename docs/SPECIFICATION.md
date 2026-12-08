@@ -1,6 +1,16 @@
 # Pathweft specification
 
-Version 1.133 - 2026-12-08. Owner: Darkaxt.
+Version 1.134 - 2026-12-08. Owner: Darkaxt.
+
+### Uninstalling toggled and package-manager-only apps (S145)
+
+Owner on 1.1.174 (2026-12-08, verbatim), with a screenshot of Installed showing one npm package toggled on and Uninstall greyed out: "uninstall not available? Winget sync issue".
+
+Product thread findings: not a WinGet issue. Installed's Uninstall followed only the highlighted rows, not the toggles the owner uses to choose them, so a toggled row left it disabled (Ignore updates and Mark as my fork likewise); and Uninstall ran only Windows' uninstallers, so an app known only to a package manager (npm, pip, Cargo, .NET tools, PowerShell modules) had no way to be uninstalled from Pathweft even when highlighted.
+
+| ID | Required behavior and acceptance |
+| --- | --- |
+| MAINT-79 | On Installed, Uninstall and the row actions follow the toggled rows, or the highlighted rows when none is toggled, and update as toggles change. Uninstall sends apps that are in the Windows apps list to their own uninstallers as before (MAINT-34/35) and apps known only to a package manager to that manager's uninstall in the operation queue. Acceptance: `maintenance-packages` checks that with nothing chosen Uninstall is off, toggling an npm app turns it on, and the npm app is routed to the package-manager uninstall, not the Windows uninstallers. Help, `whatsnew.txt` (CRLF) top entry `## 1.1.175 | 2026-12-08 | Uninstall what you toggle`, release notes `docs/releases/1.1.175.md` and plan S145 row cover MAINT-79. |
 
 ### Discover after an install, separator searches and the status line (S144)
 
@@ -2968,6 +2978,7 @@ Specification 1.125 (owner on 1.1.165 and 1.1.166, 2026-12-07): PREVIEW-46, COLS
 Specification 1.126 (2026-12-07): MAINT-50..MAINT-63 (stage S138): Windows apps becomes a multi-source package manager (Discover / Updates / Installed) covering WinGet CLI, Scoop, Chocolatey, npm, pip, Cargo (crates.io source builds), .NET Tool, PowerShell 5 and PowerShell 7; collapsible filter pane with Sources tree and search options; per-package options dialog; serialized operation queue with live output, Windows Installer wait and retry variants; typed `package-operation` elevation through Pathweft's administrator session; minimal editable My forks list and ignore/skip/pause hard gate enforced at list building, queue submission and operation start including the elevated worker; Help, whatsnew, notices and DEBUG fixture-driven verification (`MaintenancePackagesVerification.cs`).
 Specification 1.127 (owner on 1.1.168, 2026-12-07): MAINT-64..MAINT-68 (stage S139): Windows apps filter pane closed by default, whole select-all toggle, manager lists alongside the Windows scan, automatic fork detection (another publisher installed inside the app folder, or an installer program replaced by an unstamped build) added once to My forks. P1b moves to a later stage.
 Specification 1.128 (owner on 1.1.168, 2026-12-07): PREVIEW-47..PREVIEW-49 (stage S140): picture in picture resizable from its free corner and edges with a saved size, and the preview's arrows browse files while nothing is marked.
+Specification 1.134 (owner on 1.1.174, 2026-12-08): MAINT-79 (stage S145): Installed actions follow the toggled rows and package-manager-only apps uninstall through their manager.
 Specification 1.133 (owner on 1.1.173, 2026-12-08): MAINT-78 (stage S144): Discover marks installed results, searches retry without separators, the Windows apps status line counts the queue's changes and cards do not repeat their state.
 Specification 1.132 (owner on 1.1.172, 2026-12-07): MAINT-74..MAINT-77 (stage S143): a failed update that left the app removed offers Install; a running app is closed, updated and reopened, or updated when it closes; an update that needs a folder uses the app's folder; an app WinGet cannot find by ID is updated by its name.
 Specification 1.131 (owner on 1.1.171, 2026-12-07): MAINT-73 and PREVIEW-50 (stage S142): Windows apps says it is checking while the package managers list, instead of "Everything is up to date"; a picture window hidden while maximized no longer ends Pathweft when shown again.
