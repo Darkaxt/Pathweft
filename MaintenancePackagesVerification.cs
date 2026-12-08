@@ -805,6 +805,82 @@ public partial class MainWindow
                 && fields[0].Text == MaintenanceSecurity.Reason(described[0].Id) && fields[2].Text.Contains("severity", StringComparison.Ordinal) && fields[3].Text.EndsWith(described[0].Item, StringComparison.Ordinal),
                 "MAINT-86 the selected Security check row shows Why, Windows, Result (state and severity chips), Checks and Notes as fields: " + string.Join(" | ", fields.Select(f => f.Label + "=" + (f.Text.Length > 40 ? f.Text[..40] : f.Text))));
 
+            // MAINT-88: every category's selected row shows labelled fields with coloured chips instead of one paragraph
+            string[] Labels((string Label, string Text)[] f) => f.Select(x => x.Label).ToArray();
+            string Value((string Label, string Text)[] f, string label) => f.FirstOrDefault(x => x.Label == label).Text ?? "";
+            string Show((string Label, string Text)[] f) => string.Join(" | ", f.Select(x => x.Label + "=" + (x.Text.Length > 30 ? x.Text[..30] : x.Text)));
+            var startupRow = new MaintenanceRow("fixture:run", "Fixture tool", "Current user", "Enabled",
+                @"HKEY_CURRENT_USER\Software\Microsoft\Windows\CurrentVersion\Run · Registry32 · ""C:\Fixture\tool.exe"" --tray", Type: "Registry Run");
+            maintenance.ExplainForVerification("Startup", startupRow);
+            UpdateLayout();
+            var detail = maintenance.DetailFieldsForVerification;
+            check(Labels(detail).SequenceEqual(new[] { "Status", "Registry", "Command", "Action" }) && maintenance.ExplanationTitleForVerification == "Fixture tool"
+                && Value(detail, "Status") == "Enabled Registry Run Current user" && Value(detail, "Registry").EndsWith(@"\Run (32-bit view)", StringComparison.Ordinal)
+                && Value(detail, "Command") == @"""C:\Fixture\tool.exe"" --tray" && Value(detail, "Action").StartsWith("Disable prevents", StringComparison.Ordinal),
+                "MAINT-88 a Startup row shows Status chips, Registry, Command and Action fields: " + Show(detail));
+            var serviceRow = new MaintenanceRow("service:fixture", "Fixture service", "This computer", "Running",
+                "Keeps the fixture running.\nRequires: RpcSs\nAccount: LocalSystem\nExecutable: C:\\Fixture\\svc.exe\nOriginal startup configuration saved; Restore uses that state, not a Windows default.",
+                Type: "FixtureSvc", StartupMode: "Manual", Recommendation: "Optional", Risk: "Caution", Guidance: "Fixture guidance.");
+            maintenance.ExplainForVerification("Services", serviceRow);
+            UpdateLayout();
+            detail = maintenance.DetailFieldsForVerification;
+            check(Labels(detail).SequenceEqual(new[] { "Status", "Why", "About", "Requires", "Account", "Executable", "Notes", "Action" })
+                && Value(detail, "Status") == "Running Manual ◇ Optional ▲ Caution" && Value(detail, "About") == "Keeps the fixture running." && Value(detail, "Account") == "LocalSystem"
+                && maintenance.ExplanationForVerification.Contains(serviceRow.Details, StringComparison.Ordinal),
+                "MAINT-88 a Services row shows its recommendation and risk as chips and Requires, Account and Executable as fields: " + Show(detail));
+            var tweakRow = new MaintenanceRow("tweak:fixture", "Fixture tweak", "Current user", "Not applied", "Turns off the fixture · original settings saved",
+                Recommendation: "Optional", Goal: "Privacy", Guidance: "Fixture reason.");
+            maintenance.ExplainForVerification("Windows tweaks", tweakRow);
+            UpdateLayout();
+            detail = maintenance.DetailFieldsForVerification;
+            check(Labels(detail).SequenceEqual(new[] { "Status", "Why", "Changes", "Action" }) && Value(detail, "Status") == "Not applied ◇ Optional Privacy Current user"
+                && Value(detail, "Changes") == tweakRow.Details && maintenance.ExplanationTitleForVerification == "Fixture tweak",
+                "MAINT-88 a Windows tweaks row shows Status chips, Why, Changes and Action, and its title is only the name: " + Show(detail));
+            var cleanupRow = new MaintenanceRow("fixture-temp", "Fixture files", "This computer", "12 reviewed files",
+                "Temporary fixture files\n2 entries could not be reviewed.\nC:\\Fixture\\a.tmp", Bytes: 3 * 1048576L);
+            maintenance.ExplainForVerification("Cleanup", cleanupRow);
+            UpdateLayout();
+            detail = maintenance.DetailFieldsForVerification;
+            check(Labels(detail).SequenceEqual(new[] { "Status", "What", "Found", "Notes", "Action" }) && Value(detail, "Status").Contains(cleanupRow.Size, StringComparison.Ordinal)
+                && Value(detail, "Status").Contains("of the total found", StringComparison.Ordinal) && Value(detail, "Found") == "C:\\Fixture\\a.tmp" && Value(detail, "Notes") == "2 entries could not be reviewed.",
+                "MAINT-88 a Cleanup row shows its size with a share meter, What, Found and Notes: " + Show(detail));
+            var appRow = new MaintenanceRow("app:fixture", "Fixture app", "This computer", "Installed",
+                "Fixture summary\nUninstall: \"C:\\Fixture\\unins.exe\"\nLocation: C:\\Fixture\nHomepage: https://example.com/fixture\nLicence: Not available",
+                Type: MaintenanceApps.Desktop, Publisher: "Contoso", Version: "1.0", NewVersion: "1.1");
+            maintenance.ExplainForVerification("Windows apps", appRow);
+            UpdateLayout();
+            detail = maintenance.DetailFieldsForVerification;
+            check(Labels(detail).SequenceEqual(new[] { "Status", "Publisher", "About", "Uninstall", "Location", "Homepage", "Action" })
+                && Value(detail, "Status") == "Installed Desktop 1.0 → 1.1" && Value(detail, "Homepage") == "https://example.com/fixture" && maintenance.DetailLinksForVerification == 1,
+                "MAINT-88 a Windows apps row shows its source and version as chips, Key: value lines as fields, a clickable homepage and no empty fields: " + Show(detail));
+
+            // MAINT-89: the other five cards show a bar and a legend that fits, with a short subtitle and the full wording in the tooltip
+            MaintenanceRow Fixture(string id, string state, string group = "", string mode = "", long? bytes = null) => new(id, id, "This computer", state, "", Bytes: bytes, Group: group, StartupMode: mode);
+            maintenance.SummaryForVerification("Startup", [Fixture("a", "Enabled"), Fixture("b", "Enabled"), Fixture("c", "Enabled"), Fixture("d", "Disabled"), Fixture("e", "Cleaned"), Fixture("f", "Needs review")]);
+            maintenance.SummaryForVerification("Services", [Fixture("a", "Running", mode: "Automatic"), Fixture("b", "Running", mode: "Automatic (delayed)"), Fixture("c", "Stopped", mode: "Manual"), Fixture("d", "Stopped", mode: "Disabled")]);
+            maintenance.SummaryForVerification("Security check", [Fixture("a", MaintenanceSecurity.NotMet, "High · not met"), Fixture("b", MaintenanceSecurity.NotMet, "High · not met"),
+                Fixture("c", MaintenanceSecurity.NotMet, "Medium · not met"), Fixture("d", MaintenanceSecurity.Met), Fixture("e", MaintenanceSecurity.Met), Fixture("f", MaintenanceSecurity.NeedsAdmin)]);
+            maintenance.SummaryForVerification("Cleanup", [Fixture("Big", "9 reviewed files", bytes: 3L << 30), Fixture("Small", "2 reviewed files", bytes: 1L << 30), Fixture("Empty", "0 reviewed files", bytes: 0), Fixture("Later", "Not analyzed")]);
+            UpdateLayout();
+            var startupCard = maintenance.CardForVerification("Startup");
+            var servicesCard = maintenance.CardForVerification("Services");
+            var securityCard = maintenance.CardForVerification("Security check");
+            var cleanupCard = maintenance.CardForVerification("Cleanup");
+            check(startupCard.Value == "3" && startupCard.Subtitle == "enabled at startup" && startupCard.Segments == 3 && startupCard.Legend.StartsWith("Enabled 3", StringComparison.Ordinal)
+                && startupCard.ToolTip.Contains("startup entries enabled", StringComparison.Ordinal) && startupCard.ToolTip.Contains("Needs review: 1", StringComparison.Ordinal) && startupCard.Overflow <= 0.5,
+                $"MAINT-89 the Startup card shows enabled, disabled and needs review as a bar and legend ({startupCard.Legend})");
+            check(servicesCard.Value == "2" && servicesCard.Subtitle == "start automatically" && servicesCard.Segments == 3 && servicesCard.Legend.StartsWith("Automatic 2", StringComparison.Ordinal) && servicesCard.Overflow <= 0.5,
+                $"MAINT-89 the Services card shows the startup types as a bar and legend ({servicesCard.Legend})");
+            check(securityCard.Value == "3" && securityCard.Subtitle == "not met" && securityCard.Segments == 4 && securityCard.Legend.StartsWith("High 2", StringComparison.Ordinal)
+                && securityCard.ToolTip.Contains("not met · 2 high", StringComparison.Ordinal) && securityCard.Overflow <= 0.5,
+                $"MAINT-89 the Security check card shows high, medium/low, met and not read as a bar and legend ({securityCard.Legend})");
+            check(cleanupCard.Subtitle == "3 of 4 reviewed" && cleanupCard.Segments == 2 && cleanupCard.Legend.StartsWith("Big ", StringComparison.Ordinal) && cleanupCard.Overflow <= 0.5,
+                $"MAINT-89 the Cleanup card shows the largest findings as a bar and legend ({cleanupCard.Legend})");
+            Width = 820;
+            UpdateLayout();
+            var compactCard = maintenance.CardForVerification("Startup");
+            check(compactCard.BarShown && !compactCard.LegendShown, "MAINT-89 compact cards keep the bar and hide only the legend");
+
             Width = 1400;
             Height = 850;
             await CloseMaintenance();

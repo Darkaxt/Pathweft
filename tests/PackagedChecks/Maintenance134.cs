@@ -129,8 +129,8 @@ sealed partial class PackageProbe
                 Check(rows.Items.Count==1&&(string)Get(rows.Items[0],"Recommendation")=="Keep enabled","Delivered search and exact guidance match the bundled catalog");
                 rows.SelectedIndex=0;
                 Check(((Border)type.GetField("explanation",Flags).GetValue(panel)).Visibility==Visibility.Visible,"Delivered selected setting exposes effect/source details");
-                var assessment=(TextBox)type.GetField("explanationText",Flags).GetValue(panel);
-                Check(assessment.IsReadOnly&&assessment.Text.Contains((string)Get(rows.Items[0],"Details")),"Delivered assessment retains selectable complete source details");
+                var assessment=(Grid)type.GetField("detailFields",Flags).GetValue(panel);
+                Check(assessment.Children.OfType<TextBox>().Any(box=>box.IsReadOnly&&box.Text.Contains((string)Get(rows.Items[0],"Details"))),"Delivered assessment retains selectable complete source details");
                 search.Clear();filter.SelectedItem="File Explorer";
                 Check(rows.Items.Count>0&&rows.Items.Cast<object>().All(row=>(string)Get(row,"Group")=="File Explorer"),"Delivered category selector narrows existing settings");
                 Check(((StackPanel)card.Content).Children.OfType<TextBlock>().ElementAt(1).Text==pending.ToString("N0"),"Delivered filtering preserves the whole-category recommendation count");
