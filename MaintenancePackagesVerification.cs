@@ -604,7 +604,7 @@ public partial class MainWindow
                 $"MAINT-83 the Installed toggles and highlighted rows survive the list being rebuilt, and Uninstall stays on (toggle {keptToggle}, highlight {keptHighlight}, enabled {stillEnabled})");
 
             // MAINT-84: a WinGet entry with an unknown version and the Windows program of the same name stay one row
-            var noVersionApp = new InstalledApp("app:reg:plain-sdk", "Plain SDK 64-bit", "", "", MaintenanceApps.Desktop, "This computer", null, "", "u.exe", "", "", "HKLM\Software\PlainSdk", "Other installer");
+            var noVersionApp = new InstalledApp("app:reg:plain-sdk", "Plain SDK 64-bit", "", "", MaintenanceApps.Desktop, "This computer", null, "", "u.exe", "", "", "PlainSdk", "Other installer");
             var mergedUnknown = PackageEngine.MergeInstalled([noVersionApp], [new(PackageManagerId.WinGet, "Plain.Sdk", "Plain SDK 64-bit", "Unknown", Source: "winget")]);
             check(mergedUnknown.Length == 1 && mergedUnknown[0].Id == "Plain.Sdk" && mergedUnknown[0].DesktopApp == noVersionApp,
                 $"MAINT-84 a WinGet entry with an unknown version attaches to the Windows program of the same name ({mergedUnknown.Length} rows)");
