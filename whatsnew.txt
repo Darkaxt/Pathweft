@@ -1,6 +1,12 @@
 # Every release's notes, newest first, shown by What's new (WhatsNewWindow.cs).
 # "## version | date | title", then the notes: "- " a point, a line in ** ** a heading, anything else a paragraph.
 
+## 1.1.176 | 2026-12-08 | One card per update
+- **Operation queue**: an update that has to uninstall and install again, a retry, or Install after a failed update stays on one card, which shows each step and keeps all their output.
+- **Updates**: WinGet apps whose installed version is unknown are left out, because WinGet offers them every time and updating them reinstalls them. "Include apps whose installed version is unknown" in the filter pane lists them again.
+- **Discover**: a result's details say Version, not Installed version.
+- **Media preview**: dragging the seek bar to the very start no longer closes Pathweft.
+
 ## 1.1.175 | 2026-12-08 | Uninstall what you toggle
 - **Installed**: Uninstall, Ignore updates and Mark as my fork follow the apps you toggle, not only the highlighted row.
 - **Package-manager apps**: apps known only to npm, pip, Cargo, .NET tools or PowerShell can now be uninstalled; their manager removes them in the operation queue.

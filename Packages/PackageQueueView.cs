@@ -178,15 +178,17 @@ internal sealed class PackageQueueView
             AutomationProperties.SetName(output, item.PackageName + " output");
             outputToggle = Small("Output", () => { showOutput = !showOutput; shownOutput = -1; Update(); });
 
-            string target = !string.IsNullOrWhiteSpace(item.Options.Version) ? item.Options.Version : item.Entry.NewVersion;
-            string versions = item.Operation switch
+            // MAINT-81: the card describes the operation the owner started, through its follow-up steps.
+            var shown = item.Shown;
+            string target = !string.IsNullOrWhiteSpace(shown.Options.Version) ? shown.Options.Version : shown.Entry.NewVersion ?? "";
+            string versions = shown.Operation switch
             {
-                PackageOperationKind.Update when target.Length > 0 => $"{Or(item.InstalledVersion)} → {target}",
+                PackageOperationKind.Update when target.Length > 0 => $"{Or(shown.InstalledVersion)} → {target}",
                 PackageOperationKind.Install when target.Length > 0 => target,
-                _ => item.InstalledVersion,
+                _ => shown.InstalledVersion,
             };
             name.Text = item.PackageName;
-            detail.Text = string.Join(" · ", new[] { item.ManagerName, item.ActionLabel, versions }.Where(s => !string.IsNullOrWhiteSpace(s)));
+            detail.Text = string.Join(" · ", new[] { item.ManagerName, shown.ActionLabel, versions }.Where(s => !string.IsNullOrWhiteSpace(s)));
 
             var text = new StackPanel { VerticalAlignment = VerticalAlignment.Center };
             text.Children.Add(name);
@@ -230,7 +232,8 @@ internal sealed class PackageQueueView
                 shownResolution = item.Resolution;
             }
 
-            status.Text = StatusLine(state, item.StateLabel, item.Message);
+            string line = StatusLine(state, item.StateLabel, item.Message);
+            status.Text = item.Step.Length > 0 && state is not (PackageQueueState.Succeeded or PackageQueueState.RestartRequired) ? item.Step + " · " + line : line;
 
             bool running = state == PackageQueueState.Running;
             double? value = state switch

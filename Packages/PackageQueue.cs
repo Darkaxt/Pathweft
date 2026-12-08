@@ -133,6 +133,16 @@ internal sealed class PackageQueueItem : INotifyPropertyChanged
     internal CancellationTokenSource CancelSource { get; } = new();
     internal TaskCompletionSource<PackageOperationResult> Completion { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
 
+    // MAINT-81: the operation the owner started; its follow-up steps, retries and resolutions replace its card.
+    internal PackageQueueItem Origin { get; init; }
+    internal PackageQueueItem Shown => Origin ?? this;
+    public string Step { get; internal set; } = "";
+    internal void SeedOutput(string earlier)
+    {
+        if (string.IsNullOrWhiteSpace(earlier)) return;
+        lock (outputLog) { outputLog.AppendLine(earlier.TrimEnd()).AppendLine("――――"); OutputVersion++; }
+    }
+
     internal PackageQueueItem(PackageEntry entry, PackageOperationKind operation, PackageOperationOptions options)
     {
         Entry = entry;
@@ -188,10 +198,13 @@ internal sealed class PackageQueue
         foreach (var id in PackageManagerNames.All) managerGates[id] = new(1, 1);
     }
 
-    internal PackageQueueItem Enqueue(PackageEntry entry, PackageOperationKind operation, PackageOperationOptions options, string profileDir = null, PackageAppAction appAction = PackageAppAction.None)
+    internal PackageQueueItem Enqueue(PackageEntry entry, PackageOperationKind operation, PackageOperationOptions options, string profileDir = null, PackageAppAction appAction = PackageAppAction.None,
+        PackageQueueItem replaces = null, string step = "")
     {
-        var item = new PackageQueueItem(entry, operation, options) { AppAction = appAction };
-        Items.Add(item);
+        var item = new PackageQueueItem(entry, operation, options) { AppAction = appAction, Origin = replaces?.Shown, Step = step ?? "" };
+        int at = replaces != null ? Items.IndexOf(replaces) : -1;
+        if (at >= 0) { item.SeedOutput(replaces.Output); Items[at] = item; }
+        else Items.Add(item);
 
         // MAINT-59 point (2): Hard gate at queue time.
         var forks = PackagePolicyStore.LoadForks(profileDir);
@@ -245,10 +258,20 @@ internal sealed class PackageQueue
         if (item == null || item.Resolution != PackageResolution.Reinstall) return;
         item.Resolution = PackageResolution.None;
         Changed?.Invoke();
-        var removal = Enqueue(item.Entry, PackageOperationKind.Uninstall, item.Options with { Version = "" }, profileDir);
+        // MAINT-81: both steps take the card of the update the owner started; a failed removal offers this again.
+        var origin = item.Shown;
+        var opts = origin.Options with { RunAsAdministrator = origin.Options.RunAsAdministrator || item.Options.RunAsAdministrator };
+        string target = !string.IsNullOrWhiteSpace(opts.Version) ? opts.Version : origin.Entry.NewVersion ?? "";
+        string old = string.IsNullOrWhiteSpace(origin.InstalledVersion) ? "the installed version" : origin.InstalledVersion;
+        var removal = Enqueue(origin.Entry, PackageOperationKind.Uninstall, opts with { Version = "" }, profileDir, replaces: item, step: "Step 1 of 2: removing " + old);
         var removed = await removal.Completion.Task; // stays on the caller's (UI) thread: Items is changed there
         if (removed.Outcome is PackageOperationOutcome.Succeeded or PackageOperationOutcome.RestartRequired)
-            await Enqueue(item.Entry, PackageOperationKind.Install, item.Options, profileDir).Completion.Task;
+            await Enqueue(origin.Entry, PackageOperationKind.Install, opts, profileDir, replaces: removal, step: "Step 2 of 2: installing " + (target.Length > 0 ? target : "the new version")).Completion.Task;
+        else if (removed.Outcome == PackageOperationOutcome.Failed)
+        {
+            removal.Resolution = PackageResolution.Reinstall;
+            Changed?.Invoke();
+        }
     }
 
     // MAINT-74: the failed update left the app uninstalled; install the new version with the same options.
@@ -257,7 +280,7 @@ internal sealed class PackageQueue
         if (item == null || item.Resolution != PackageResolution.InstallMissing) return null;
         item.Resolution = PackageResolution.None;
         Changed?.Invoke();
-        return Enqueue(item.Entry, PackageOperationKind.Install, item.Options with { MatchName = "" }, profileDir);
+        return Enqueue(item.Entry, PackageOperationKind.Install, item.Options with { MatchName = "" }, profileDir, replaces: item);
     }
 
     // MAINT-75: update again, closing the app first and reopening it after, or once the owner has closed it
@@ -267,7 +290,7 @@ internal sealed class PackageQueue
         if (item == null || item.Resolution != PackageResolution.AppInUse || action == PackageAppAction.None) return null;
         item.Resolution = PackageResolution.None;
         Changed?.Invoke();
-        return Enqueue(item.Entry, item.Operation, item.Options, profileDir, action);
+        return Enqueue(item.Entry, item.Operation, item.Options, profileDir, action, replaces: item);
     }
 
     internal PackageQueueItem Retry(PackageQueueItem item, bool? asAdmin = null, bool? interactive = null, bool? skipHash = null, string profileDir = null, string location = null)
@@ -280,7 +303,7 @@ internal sealed class PackageQueue
             Interactive = interactive ?? item.Options.Interactive,
             SkipHashCheck = skipHash ?? item.Options.SkipHashCheck,
         };
-        return Enqueue(item.Entry, item.Operation, opts, profileDir);
+        return Enqueue(item.Entry, item.Operation, opts, profileDir, replaces: item, step: item.Step);
     }
 
     async Task RunItemAsync(PackageQueueItem item, string profileDir)

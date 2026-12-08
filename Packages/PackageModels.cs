@@ -119,7 +119,8 @@ internal sealed record PackageDetails(
 {
     internal static string OrMissing(string value) => string.IsNullOrWhiteSpace(value) ? "Not available" : value.Trim();
 
-    internal string FormatText(string desktopExtra = "")
+    // MAINT-82: a Discover result's version is the package's version, not an installed one.
+    internal string FormatText(string desktopExtra = "", bool installed = true)
     {
         var sb = new StringBuilder();
         sb.AppendLine($"Description: {OrMissing(Description)}");
@@ -130,7 +131,7 @@ internal sealed record PackageDetails(
         sb.AppendLine($"ID: {OrMissing(Id)}");
         sb.AppendLine($"Manager: {PackageManagerNames.Display(Manager)}");
         sb.AppendLine($"Source: {OrMissing(Source)}");
-        sb.AppendLine($"Installed version: {OrMissing(InstalledVersion)}");
+        sb.AppendLine($"{(installed ? "Installed version" : "Version")}: {OrMissing(InstalledVersion)}");
         sb.AppendLine($"Available version: {OrMissing(AvailableVersion)}");
         sb.AppendLine($"Installer type: {OrMissing(InstallerType)}");
         sb.AppendLine($"Installer URL: {OrMissing(InstallerUrl)}");

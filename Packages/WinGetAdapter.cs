@@ -135,7 +135,7 @@ internal sealed partial class WinGetAdapter : IPackageManagerAdapter
     {
         var res = await runner.RunAsync(new(Id, "updates", status.ExecutablePath, ["update", "--include-unknown", "--accept-source-agreements"], OutputEncoding: Encoding.UTF8, Timeout: ListTimeout), cancel).ConfigureAwait(false);
         var lines = (res.Output ?? "").Split('\n');
-        var entries = ParseUpdates(lines);
+        var entries = WithoutUnknown(ParseUpdates(lines), Settings.PackagesUnknownUpdates);
         string srcFail = DetectSourceFailure(lines, res.Error);
         bool incomplete = res.TimedOut || IsListingFailure(res.ExitCode) || srcFail != null;
         string warn = res.TimedOut ? "WinGet updates timed out." : srcFail ?? (IsListingFailure(res.ExitCode) ? $"WinGet exited with 0x{res.ExitCode:X8}: {res.Error.Trim()}" : "");
@@ -179,6 +179,11 @@ internal sealed partial class WinGetAdapter : IPackageManagerAdapter
         }
         return [.. list];
     }
+
+    // MAINT-82: an app whose installed version WinGet cannot read is offered as an update every time, and updating it
+    // reinstalls it; it is listed only when the owner turns on "Include apps whose installed version is unknown".
+    internal static PackageEntry[] WithoutUnknown(PackageEntry[] entries, bool include) =>
+        include ? entries : entries.Where(e => !PackageVersionComparer.IsUnknown(e.Version)).ToArray();
 
     internal static PackageEntry[] ParseUpdates(IEnumerable<string> lines)
     {

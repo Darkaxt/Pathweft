@@ -77,6 +77,9 @@ public partial class MainWindow
             var player=await Show(path);
             check(player.Property("pause")=="yes","Side-pane media remains paused until Play: "+name);
             check(player.Property("current-vo")=="gpu-next","Media uses the native gpu-next output: "+name);
+            bool seekAccepted;try{player.Command("seek",MpvViewer.SeekArgument(0.00001),"absolute+exact");seekAccepted=true;}catch(InvalidOperationException){seekAccepted=false;}
+            check(seekAccepted&&MpvViewer.SeekArgument(0.00001)=="0.00001"&&MpvViewer.SeekArgument(1e-9)=="0"&&MpvViewer.SeekArgument(12.5)=="12.5",
+                "PREVIEW-51 dragging the seek bar to the very start sends a position native playback accepts: "+name);
             metadata.Add(new{name,path,parameters=player.Property("video-params"),output=player.Property("video-out-params"),target=player.Property("video-target-params"),hardware=player.Property("hwdec-current"),duration=player.Property("duration")});
             if(name!="audio")
             {

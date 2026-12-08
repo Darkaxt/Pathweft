@@ -401,9 +401,13 @@ public partial class MainWindow
             int mutBeforeReinstall = PackageRunner.RecordedMutationsForVerification.Count;
             await queue.Reinstall(techItem, testProfile);
             var reinstallOps = PackageRunner.RecordedMutationsForVerification.Skip(mutBeforeReinstall).Select(m => m.Action).ToArray();
+            var techCards = queue.Items.Where(i => i.PackageId == "Tech.App").ToArray();
             check(techItem.State == PackageQueueState.Failed && reinstallOps.SequenceEqual(["uninstall", "install"])
-                && queue.Items.Count(i => i.PackageId == "Tech.App" && i.State == PackageQueueState.Succeeded) == 2,
+                && techCards.Length == 1 && techCards[0].State == PackageQueueState.Succeeded && techCards[0].Operation == PackageOperationKind.Install,
                 $"MAINT-71 a different installer technology offers uninstall, then install ({string.Join(",", reinstallOps)})");
+            check(techCards.Length == 1 && techCards[0].Shown == techItem && techCards[0].Step.StartsWith("Step 2 of 2") && !queue.Items.Contains(techItem)
+                && techCards[0].Output.Contains("――――"),
+                $"MAINT-81 uninstall, then install stays on the update's one card, with every step's output ({techCards.Length} cards; {techCards.FirstOrDefault()?.Step})");
 
             // MAINT-71: a package that needs an install folder retries with the chosen folder (--location)
             var locItem = queue.Enqueue(new(PackageManagerId.WinGet, "Loc.App", "Loc App", ""), PackageOperationKind.Install, new(), testProfile);
@@ -432,6 +436,8 @@ public partial class MainWindow
             var goneOps = PackageRunner.RecordedMutationsForVerification.Skip(mutBeforeGone).Select(m => m.Action).ToArray();
             check(goneOffered && goneOps.SequenceEqual(["install"]) && goneInstall.State == PackageQueueState.Succeeded && goneItem.Resolution == PackageResolution.None,
                 $"MAINT-74 an update that left the app uninstalled offers Install, which installs it ({goneItem.Message}; {string.Join(",", goneOps)})");
+            check(!queue.Items.Contains(goneItem) && queue.Items.Count(i => i.PackageId == "Gone.App") == 1 && goneInstall.Shown == goneItem,
+                "MAINT-81 Install after a failed update takes the update's card instead of adding one");
 
             // MAINT-77: WinGet cannot find the installed app by its ID, so the update is retried once by its exact name
             int mutBeforeName = PackageRunner.RecordedMutationsForVerification.Count;
@@ -561,6 +567,16 @@ public partial class MainWindow
             }
             check(npmRow != null && offWhenNone && npmEnabled && npmRouted,
                 $"MAINT-79 toggling an npm app on Installed enables Uninstall and routes it to npm (row {npmRow != null}, off with none {offWhenNone}, enabled {npmEnabled}, routed {npmRouted})");
+
+            // MAINT-82: unknown installed versions stay out of Updates by default; Discover details do not call a result's version installed
+            PackageEntry[] unknownMix = [new(PackageManagerId.WinGet, "Old.App", "Old App", "Unknown", NewVersion: "2.0.0"), new(PackageManagerId.WinGet, "Known.App", "Known App", "1.0.0", NewVersion: "2.0.0")];
+            var withoutUnknown = WinGetAdapter.WithoutUnknown(unknownMix, Settings.PackagesUnknownUpdates);
+            var withUnknown = WinGetAdapter.WithoutUnknown(unknownMix, true);
+            string discoverText = new PackageDetails("Scoop.App", PackageManagerId.Scoop, "main", "Scoop App", InstalledVersion: "3.2.1").FormatText(installed: false);
+            string installedText = new PackageDetails("Scoop.App", PackageManagerId.Scoop, "main", "Scoop App", InstalledVersion: "3.2.1").FormatText();
+            check(!Settings.PackagesUnknownUpdates && withoutUnknown.Select(e => e.Id).SequenceEqual(["Known.App"]) && withUnknown.Length == 2
+                && discoverText.Contains("Version: 3.2.1") && !discoverText.Contains("Installed version") && installedText.Contains("Installed version: 3.2.1"),
+                $"MAINT-82 unknown-version updates are left out unless included, and Discover details say Version ({withoutUnknown.Length}/{withUnknown.Length})");
 
             // C7: Partial-failure warning banner in UI
             ctrl.SwitchTab(WindowsAppsTab.Updates);

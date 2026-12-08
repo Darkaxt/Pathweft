@@ -51,6 +51,8 @@ internal sealed class WindowsAppsController
     readonly CheckBox caseSensitiveBox = new() { Content = "Case sensitive", Margin = new(0, 2, 0, 2) };
     readonly CheckBox ignoreSpecialBox = new() { Content = "Ignore special characters", IsChecked = true, Margin = new(0, 2, 0, 2) };
     readonly CheckBox searchAsTypeBox = new() { Content = "Search as I type", IsChecked = true, Margin = new(0, 2, 0, 6) };
+    readonly CheckBox unknownUpdatesBox = new() { Content = "Include apps whose installed version is unknown", Margin = new(0, 2, 0, 6),
+        ToolTip = "WinGet cannot read these apps' installed version, so it offers them as an update every time, and updating them reinstalls them." };
     readonly StackPanel searchInPanel = new() { Visibility = Visibility.Collapsed, Margin = new(0, 6, 0, 0) };
     readonly WrapPanel searchInChecks = new();
     readonly Dictionary<PackageManagerId, CheckBox> searchInBoxes = [];
@@ -201,6 +203,12 @@ internal sealed class WindowsAppsController
         srcHeader.Children.Add(srcTitle);
         filterBody.Children.Add(srcHeader);
         filterBody.Children.Add(sourcesPanel);
+
+        // MAINT-82: off by default
+        filterBody.Children.Add(new TextBlock { Text = "Updates", FontWeight = FontWeights.SemiBold, Margin = new(0, 8, 0, 4) });
+        unknownUpdatesBox.IsChecked = Settings.PackagesUnknownUpdates;
+        unknownUpdatesBox.Click += (_, _) => { Settings.PackagesUnknownUpdates = unknownUpdatesBox.IsChecked == true; Settings.Save(); _ = ReloadAfterEnableToggleAsync(); };
+        filterBody.Children.Add(unknownUpdatesBox);
 
         filterScroll.Content = filterBody;
         FilterPane.Child = filterScroll;
@@ -1033,7 +1041,7 @@ internal sealed class WindowsAppsController
             details ??= new PackageDetails(entry.Id, entry.Manager, entry.Source, entry.Name, entry.Description, Publisher: entry.Publisher, InstalledVersion: entry.Version, AvailableVersion: entry.NewVersion);
             detailsCache[entry.Key] = details;
         }
-        return details.FormatText(desktopExtra);
+        return details.FormatText(desktopExtra, installed: ActiveTab != WindowsAppsTab.Discover);
     }
 
     void RenderQueue()

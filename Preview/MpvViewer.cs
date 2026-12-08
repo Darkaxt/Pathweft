@@ -80,7 +80,9 @@ internal sealed class MpvViewer(MainWindow owner)
     }
     void UpdatePlay()=>PreviewControls.SetIcon(play,paused?"Play":"Pause",paused?"\uE768":"\uE769");
     void Toggle(){if(player==null)return;paused=!paused;player.Command("set","pause",paused?"yes":"no");UpdatePlay();}
-    void Seek(double value)=>player?.Command("seek",value.ToString("R",CultureInfo.InvariantCulture),"absolute+exact");
+    void Seek(double value)=>player?.Command("seek",SeekArgument(value),"absolute+exact");
+    // PREVIEW-51: plain decimals; mpv refuses a position with a '-' or '+' after the sign, such as 1E-05 near the start.
+    internal static string SeekArgument(double value)=>Math.Max(0,double.IsFinite(value)?value:0).ToString("0.######",CultureInfo.InvariantCulture);
     internal bool HandleKey(Key key)
     {
         if(player==null||!Ready.IsCompletedSuccessfully||cleaned)return false;

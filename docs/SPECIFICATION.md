@@ -1,6 +1,24 @@
 # Pathweft specification
 
-Version 1.134 - 2026-12-08. Owner: Darkaxt.
+Version 1.135 - 2026-12-08. Owner: Darkaxt.
+
+### One queue card per operation, unknown-version updates, and the media seek crash (S146)
+
+Owner on 1.1.174 (2026-12-08, verbatim):
+
+- With a screenshot of the operation queue showing three cards for one package (a failed update, its uninstall and its install): "do we really need multiple lines instead of a single one for [a package]?"
+- After a crash while previewing media: "Crash"
+- With a screenshot of Discover search results: "which of these packages?"
+
+Product thread findings: the queue gave every follow-up step, retry and resolution its own card, so one update that needed uninstall-then-install showed as three operations and one failure, and the Windows apps status line counted them that way. The crash was the media preview's seek: dragging the seek bar to the very start sent a position such as `1E-05`, which the player refuses (a minus sign after the sign), and the refusal ended Pathweft. In Discover, a result's details called its version "Installed version" although it was not installed. WinGet updates were listed including apps whose installed version WinGet cannot read ("Unknown"), so those apps are offered as an update every time and updating them reinstalls them; one such update left a package uninstalled on 1.1.172.
+
+| ID | Required behavior and acceptance |
+| --- | --- |
+| MAINT-81 | An operation the owner starts keeps one card in the operation queue. Uninstall-then-install, Install after a failed update, the running-app choices and Retry replace that card instead of adding cards; the card keeps the started operation's description (for example "WinGet · Update · 1.0 → 2.0"), shows the current step ("Step 1 of 2: removing 1.0", "Step 2 of 2: installing 2.0") while it runs, and keeps every step's output. A failed removal offers uninstall-then-install again. Acceptance: `maintenance-packages` checks that uninstall-then-install ends as one succeeded card carrying the update and both steps' output, and that Install after a failed update takes the update's card. |
+| MAINT-82 | Updates leaves out WinGet apps whose installed version is unknown unless the owner turns on "Include apps whose installed version is unknown" in the Windows apps filter pane (off by default). Discover's details call a result's version "Version", not "Installed version". Acceptance: `maintenance-packages` checks the default setting, the filter with the setting off and on, and both detail labels. |
+| PREVIEW-51 | The media preview sends seek positions as plain decimals, so dragging the seek bar to the very start no longer ends Pathweft. Acceptance: the `existing` suite sends the near-zero position to the real player for every playback input without an error, and checks the formatting. |
+
+Help, `whatsnew.txt` (CRLF) top entry `## 1.1.176 | 2026-12-08 | One card per update`, release notes `docs/releases/1.1.176.md` and plan S146 row cover MAINT-81, MAINT-82 and PREVIEW-51.
 
 ### Uninstalling toggled and package-manager-only apps (S145)
 
@@ -2978,6 +2996,7 @@ Specification 1.125 (owner on 1.1.165 and 1.1.166, 2026-12-07): PREVIEW-46, COLS
 Specification 1.126 (2026-12-07): MAINT-50..MAINT-63 (stage S138): Windows apps becomes a multi-source package manager (Discover / Updates / Installed) covering WinGet CLI, Scoop, Chocolatey, npm, pip, Cargo (crates.io source builds), .NET Tool, PowerShell 5 and PowerShell 7; collapsible filter pane with Sources tree and search options; per-package options dialog; serialized operation queue with live output, Windows Installer wait and retry variants; typed `package-operation` elevation through Pathweft's administrator session; minimal editable My forks list and ignore/skip/pause hard gate enforced at list building, queue submission and operation start including the elevated worker; Help, whatsnew, notices and DEBUG fixture-driven verification (`MaintenancePackagesVerification.cs`).
 Specification 1.127 (owner on 1.1.168, 2026-12-07): MAINT-64..MAINT-68 (stage S139): Windows apps filter pane closed by default, whole select-all toggle, manager lists alongside the Windows scan, automatic fork detection (another publisher installed inside the app folder, or an installer program replaced by an unstamped build) added once to My forks. P1b moves to a later stage.
 Specification 1.128 (owner on 1.1.168, 2026-12-07): PREVIEW-47..PREVIEW-49 (stage S140): picture in picture resizable from its free corner and edges with a saved size, and the preview's arrows browse files while nothing is marked.
+Specification 1.135 (owner on 1.1.174, 2026-12-08): MAINT-81, MAINT-82 and PREVIEW-51 (stage S146): one queue card per operation, unknown-version WinGet updates left out by default, Discover details say Version, and the media seek crash.
 Specification 1.134 (owner on 1.1.174, 2026-12-08): MAINT-79 (stage S145): Installed actions follow the toggled rows and package-manager-only apps uninstall through their manager.
 Specification 1.133 (owner on 1.1.173, 2026-12-08): MAINT-78 (stage S144): Discover marks installed results, searches retry without separators, the Windows apps status line counts the queue's changes and cards do not repeat their state.
 Specification 1.132 (owner on 1.1.172, 2026-12-07): MAINT-74..MAINT-77 (stage S143): a failed update that left the app removed offers Install; a running app is closed, updated and reopened, or updated when it closes; an update that needs a folder uses the app's folder; an app WinGet cannot find by ID is updated by its name.
