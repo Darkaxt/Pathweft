@@ -4,9 +4,9 @@ $ErrorActionPreference='Stop'
 $root=Split-Path $PSScriptRoot -Parent
 $vendor=Join-Path $root 'vendor/HTML';[void][IO.Directory]::CreateDirectory($vendor)
 $pins=@(
- @{id='HtmlSanitizer';version='9.2.1039';repo='mganss/HtmlSanitizer';revision='0417018d81765e3e15126a65f5a49d71e55f0920';dll='HtmlSanitizer.dll'},
- @{id='AngleSharp';version='1.7.2';repo='AngleSharp/AngleSharp';revision='3718d6804dd3a3781efcd1ccd7bdcb10a4352edd';dll='AngleSharp.dll'},
- @{id='AngleSharp.Css';version='1.0.2';repo='AngleSharp/AngleSharp.Css';revision='d158478f58882dad1d595dc7bb2286f3da4bf6ea';dll='AngleSharp.Css.dll'}
+ @{id='HtmlSanitizer';version='11.0.88';repo='mganss/HtmlSanitizer';revision='0a45dcb0575da83b51e1feb2d84dcb0d68316592';dll='HtmlSanitizer.dll'},
+ @{id='AngleSharp';version='1.11.1';repo='AngleSharp/AngleSharp';revision='268dc077bf8a2aa435c2373a40b452c446e24109';dll='AngleSharp.dll'},
+ @{id='AngleSharp.Css';version='1.6.0';repo='AngleSharp/AngleSharp.Css';revision='f8ed67b8ce17cf9c50302a5b383e7b2070a4667f';dll='AngleSharp.Css.dll'}
 )
 $records=@(Get-Content (Join-Path $Sources 'source-manifest.json') -Raw|ConvertFrom-Json)
 $runtime=foreach($pin in $pins){

@@ -9,7 +9,7 @@
     <AssemblyName>Pathweft</AssemblyName>
     <Product>Pathweft</Product>
     <Company>Darkaxt</Company>
-    <Version>1.1.184</Version>
+    <Version>1.1.185</Version>
     <!-- WPF windows without their own Icon use this one, so every window gets it -->
     <ApplicationIcon>app.ico</ApplicationIcon>
     <ApplicationManifest>app.manifest</ApplicationManifest>
@@ -133,9 +133,9 @@
       <HintPath>$(PkgQuickLook_ApkReader)\lib\net462\QuickLook.ApkReader.dll</HintPath>
       <Private>true</Private>
     </Reference>
-    <PackageReference Include="HtmlSanitizer" Version="9.2.1039" />
-    <PackageReference Include="AngleSharp" Version="1.7.2" />
-    <PackageReference Include="AngleSharp.Css" Version="1.0.2" />
+    <PackageReference Include="HtmlSanitizer" Version="11.0.88" />
+    <PackageReference Include="AngleSharp" Version="1.11.1" />
+    <PackageReference Include="AngleSharp.Css" Version="1.6.0" />
     <Reference Include="SharpSevenZip">
       <HintPath>$(SharpSevenZipRuntimeRoot)\SharpSevenZip.dll</HintPath>
       <Private>true</Private>

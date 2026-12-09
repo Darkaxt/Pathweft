@@ -1,6 +1,16 @@
 # Pathweft specification
 
-Version 1.143 - 2026-12-09. Owner: Darkaxt.
+Version 1.144 - 2026-12-09. Owner: Darkaxt.
+
+### HTML parser security advisory (S155)
+
+Owner on 1.1.184 (2026-12-09, verbatim): "Feel free to fix the security advisory". The advisory is AngleSharp's GHSA-h5fx-ppwm-hhh5, "Quadratic duplicate-attribute scan enables CPU denial of service" (high; AngleSharp 1.0.0 to 1.8.1, fixed in 1.8.2): a start tag with many unique attributes makes the tokenizer's duplicate check quadratic, about 3 s of CPU per parse at 32,000 attributes. Pathweft parsed untrusted HTML with AngleSharp 1.7.2 in the HTML preview (through HtmlSanitizer 9.2.1039) and in the ebook reader.
+
+| ID | Required behavior and acceptance |
+| --- | --- |
+| PREVIEW-54 | Pathweft ships AngleSharp 1.11.1, AngleSharp.Css 1.6.0 and HtmlSanitizer 11.0.88 (the sanitizer release built against those parsers), with their pinned source archives, licences, runtime hashes and notices updated. A page whose tag carries the advisory's 32,000 unique attributes no longer stalls the HTML preview or the ebook reader. Acceptance: `existing` checks the loaded parser is AngleSharp 1.8.2 or later with AngleSharp.Css 1.6.0 and HtmlSanitizer 11, that the ebook reader's parser reads the advisory's tag with all 32,000 attributes in under 1 s, and that the HTML preview's sanitizer parser reads it in under 1 s and removes its attributes, all in under 5 s; the release's packaged checks pass with the new parser hashes. |
+
+Help, `whatsnew.txt` (CRLF) top entry `## 1.1.185 | 2026-12-09 | HTML parser security fix`, release notes `docs/releases/1.1.185.md` and plan S155 row cover PREVIEW-54. Help is unchanged: no feature or setting changes.
 
 ### Security check settings applied from the list (S154)
 
@@ -3103,6 +3113,7 @@ Specification 1.125 (owner on 1.1.165 and 1.1.166, 2026-12-07): PREVIEW-46, COLS
 Specification 1.126 (2026-12-07): MAINT-50..MAINT-63 (stage S138): Windows apps becomes a multi-source package manager (Discover / Updates / Installed) covering WinGet CLI, Scoop, Chocolatey, npm, pip, Cargo (crates.io source builds), .NET Tool, PowerShell 5 and PowerShell 7; collapsible filter pane with Sources tree and search options; per-package options dialog; serialized operation queue with live output, Windows Installer wait and retry variants; typed `package-operation` elevation through Pathweft's administrator session; minimal editable My forks list and ignore/skip/pause hard gate enforced at list building, queue submission and operation start including the elevated worker; Help, whatsnew, notices and DEBUG fixture-driven verification (`MaintenancePackagesVerification.cs`).
 Specification 1.127 (owner on 1.1.168, 2026-12-07): MAINT-64..MAINT-68 (stage S139): Windows apps filter pane closed by default, whole select-all toggle, manager lists alongside the Windows scan, automatic fork detection (another publisher installed inside the app folder, or an installer program replaced by an unstamped build) added once to My forks. P1b moves to a later stage.
 Specification 1.128 (owner on 1.1.168, 2026-12-07): PREVIEW-47..PREVIEW-49 (stage S140): picture in picture resizable from its free corner and edges with a saved size, and the preview's arrows browse files while nothing is marked.
+Specification 1.144 (owner on 1.1.184, 2026-12-09): PREVIEW-54 (stage S155): AngleSharp 1.11.1, AngleSharp.Css 1.6.0 and HtmlSanitizer 11.0.88 for the AngleSharp advisory GHSA-h5fx-ppwm-hhh5.
 Specification 1.143 (owner on 1.1.183, 2026-12-09): MAINT-90 and MAINT-91 (stage S154): Security check rows with one registry value can be applied and restored, one or several at a time, and the table has a Why column.
 Specification 1.142 (owner on 1.1.182, 2026-12-09): PREVIEW-53 (stage S153): a preview still loading after 3 s says which step it waits on, offers Try again, and slow loads are logged with their steps and the worker threads.
 Specification 1.141 (owner on 1.1.181, 2026-12-09): BROWSE-16 (stage S152): a folder without its own sort takes the nearest sorted folder's above it.

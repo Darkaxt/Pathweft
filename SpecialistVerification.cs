@@ -79,6 +79,7 @@ public partial class MainWindow
             await VerifyPreviewTiming153(root,check);
             await VerifyMaintenanceCards(check);
             await VerifySecurityApply154(root,check);
+            VerifyHtmlParserAdvisory155(check);
             Settings.NativeMode="dark";Appearance.Apply();
             await VerifyMedia113(root,check,qualifyFolderRouting:false);return;
         }

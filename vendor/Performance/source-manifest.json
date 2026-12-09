@@ -1,7 +1,7 @@
 {
   "graph": {
     "net10.0-windows10.0.19041.0": {
-      "AngleSharp/1.7.2": {
+      "AngleSharp/1.11.1": {
         "type": "package",
         "compile": {
           "lib/net10.0/AngleSharp.dll": {
@@ -14,10 +14,10 @@
           }
         }
       },
-      "AngleSharp.Css/1.0.2": {
+      "AngleSharp.Css/1.6.0": {
         "type": "package",
         "dependencies": {
-          "AngleSharp": "[1.5.0, 2.0.0)"
+          "AngleSharp": "[1.11.0, 2.0.0)"
         },
         "compile": {
           "lib/net10.0/AngleSharp.Css.dll": {
@@ -65,11 +65,11 @@
           "lib/netstandard2.0/ELFSharp.dll": {}
         }
       },
-      "HtmlSanitizer/9.2.1039": {
+      "HtmlSanitizer/11.0.88": {
         "type": "package",
         "dependencies": {
-          "AngleSharp": "1.7.2",
-          "AngleSharp.Css": "1.0.2"
+          "AngleSharp": "1.11.1",
+          "AngleSharp.Css": "1.6.0"
         },
         "compile": {
           "lib/net8.0/HtmlSanitizer.dll": {

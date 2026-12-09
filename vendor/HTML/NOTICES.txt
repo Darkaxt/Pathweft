@@ -1,5 +1,5 @@
-Static HTML preview uses HtmlSanitizer 9.2.1039 by Michael Ganss,
-AngleSharp 1.7.2 and AngleSharp.Css 1.0.2 by the AngleSharp contributors.
+Static HTML preview uses HtmlSanitizer 11.0.88 by Michael Ganss,
+AngleSharp 1.11.1 and AngleSharp.Css 1.6.0 by the AngleSharp contributors.
 All three are MIT licensed; complete licenses accompany this notice.
 Exact source revisions and runtime/source hashes are in runtime-manifest.json.
 The release dependency-source archive includes each complete pinned source tree.
