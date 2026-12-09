@@ -1,6 +1,16 @@
 # Pathweft specification
 
-Version 1.147 - 2026-12-09. Owner: Darkaxt.
+Version 1.148 - 2026-12-09. Owner: Darkaxt.
+
+### Memory bar and handle types panel (S159)
+
+Owner (2026-12-09, verbatim): "launch a gemini neon medium agent and identify how many areas in the app are still using blurbs of text instead of proper UIs". The audit is issue #46; the owner on 1.1.184 (verbatim): "Start working on #46". Item 6 of the audit: Performance > RAM's memory summary was one muted line, and Handle types wrote the pinned process's types as a line of text.
+
+| ID | Required behavior and acceptance |
+| --- | --- |
+| MONITOR-31 | Live Performance > RAM shows the memory summary (MONITOR-23) as interface: a headline of the memory in use of the total; a slim bar in proportion of programs and Windows (used minus the kernel pools, Accent), the kernel paged and non-paged pools (TransferWarn) and free memory (Palette.0AFFFFFF); a legend of each part with its size (the pools with paged and non-paged); "Kernel pools unavailable" when the counters are absent; and a badge of the system's open handles when known. Handle types for the pinned process shows a panel: the process and PID, a total badge, the eight largest handle types as rows of name, proportional bar (Accent) and tabular count, More types / Fewer types for the rest, the read issue as text when there is one, and Hide. The total badge and the largest type's bar take TransferWarn over 125,000 handles and RiskHigh from 250,000 (the Handle growth level). Pinning another process, unpinning or leaving RAM closes the panel. Acceptance: the `drive` scenario checks the bar's parts, colours and proportions and the legend against a given reading, the two-part bar without pool counters, a real Handle types read of Pathweft's own pinned process, red and amber totals and More types against given breakdowns, and the panel closing on unpin; capture ram-summary-handle-types is inspected. |
+
+Help (RAM summary and handle types), `whatsnew.txt` (CRLF) top entry `## 1.1.189 | 2026-12-09 | Memory bar and handle types panel`, release notes `docs/releases/1.1.189.md` and plan S159 row cover MONITOR-31.
 
 ### Firewall rules report as a card (S158)
 
@@ -3143,6 +3153,7 @@ Specification 1.125 (owner on 1.1.165 and 1.1.166, 2026-12-07): PREVIEW-46, COLS
 Specification 1.126 (2026-12-07): MAINT-50..MAINT-63 (stage S138): Windows apps becomes a multi-source package manager (Discover / Updates / Installed) covering WinGet CLI, Scoop, Chocolatey, npm, pip, Cargo (crates.io source builds), .NET Tool, PowerShell 5 and PowerShell 7; collapsible filter pane with Sources tree and search options; per-package options dialog; serialized operation queue with live output, Windows Installer wait and retry variants; typed `package-operation` elevation through Pathweft's administrator session; minimal editable My forks list and ignore/skip/pause hard gate enforced at list building, queue submission and operation start including the elevated worker; Help, whatsnew, notices and DEBUG fixture-driven verification (`MaintenancePackagesVerification.cs`).
 Specification 1.127 (owner on 1.1.168, 2026-12-07): MAINT-64..MAINT-68 (stage S139): Windows apps filter pane closed by default, whole select-all toggle, manager lists alongside the Windows scan, automatic fork detection (another publisher installed inside the app folder, or an installer program replaced by an unstamped build) added once to My forks. P1b moves to a later stage.
 Specification 1.128 (owner on 1.1.168, 2026-12-07): PREVIEW-47..PREVIEW-49 (stage S140): picture in picture resizable from its free corner and edges with a saved size, and the preview's arrows browse files while nothing is marked.
+Specification 1.148 (owner, 2026-12-09, #46 item 6): MONITOR-31 (stage S159): the RAM summary as a bar with a legend and a handle badge, and Handle types as a panel of bars.
 Specification 1.147 (owner, 2026-12-09, #46 item 5): NET-67 (stage S158): the Rules report as tiles, an owner bar with a legend and a checklist with count badges.
 Specification 1.146 (owner, 2026-12-09, #46 item 4): DRIVE-03 (stage S157): the physical drive's health in Performance > Drive I/O as a strip with a health pill, life and temperature bars and tiles.
 Specification 1.145 (owner, 2026-12-09, #46 item 3): SERVICES-03 (stage S156): the Pathweft index and Indexed contents on the Services page as chips, tiles, panels and progress bars.

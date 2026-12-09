@@ -111,6 +111,46 @@ public partial class MainWindow
         double use=(self.TotalProcessorTime-cpu).TotalSeconds/clock.Elapsed.TotalSeconds/Environment.ProcessorCount*100;
         File.WriteAllText(Path.Combine(root,"drive-cost.json"),JsonSerializer.Serialize(new{seconds=clock.Elapsed.TotalSeconds,cpuPercent=use,privateBytes=self.PrivateMemorySize64,privateChange=self.PrivateMemorySize64-before}));
         check(use<=2&&self.PrivateMemorySize64-before<32L*1024*1024,"Expanded dual-track drive view remains within measured CPU and memory growth budgets");
+        // MONITOR-31 (#46 item 6): the RAM summary bar and the pinned process's handle types panel.
+        performance.Select(PerformancePanel.Ram);await Next();await Next();
+        performance.RamForVerification=new((long)(18.4*(1L<<30)),32L<<30){KernelPaged=1200L<<20,KernelNonpaged=420L<<20,Handles=142_300};
+        performance.RefreshRamSummaryForVerification();await Settle();
+        var ramView=performance.RamSummaryForVerification;
+        check(ramView.Headline.Contains("in use",StringComparison.Ordinal)&&ramView.Segments.Length==3&&ramView.Segments[0].Fill==Key("Accent")&&ramView.Segments[1].Fill==Key("TransferWarn")&&ramView.Segments[2].Fill==Key("Palette.0AFFFFFF")
+            &&ramView.Segments[1].Weight==(1620L<<20)&&ramView.Segments[0].Weight==(long)(18.4*(1L<<30))-(1620L<<20)&&ramView.Segments[2].Weight==(32L<<30)-(long)(18.4*(1L<<30)),
+            "MONITOR-31 RAM summary: programs in the accent colour, kernel pools in the warning colour and free memory as a bar in proportion: "+ramView.Headline);
+        check(ramView.Legend.Length==4&&ramView.Legend[0].StartsWith("Programs and Windows: ",StringComparison.Ordinal)&&ramView.Legend[1].StartsWith("Kernel pools: ",StringComparison.Ordinal)&&ramView.Legend[1].Contains("non-paged",StringComparison.Ordinal)
+            &&ramView.Legend[2].StartsWith("Free: ",StringComparison.Ordinal)&&ramView.Legend[3]=="System handles: "+142_300.ToString("N0"),
+            "MONITOR-31 the legend names each part with its size and the system handle badge: "+string.Join(" | ",ramView.Legend));
+        var own=performance.PinOwnProcessForVerification();await Settle();
+        check(own!=null,"Pathweft's own process is in the live RAM table to pin");
+        if(own!=null)
+        {
+            await performance.ReadHandleTypesForVerification();await Settle();
+            var panel=performance.HandlePanelForVerification;
+            check(panel.Shown&&panel.Title.Contains($"(PID {own.Pid})",StringComparison.Ordinal)&&panel.Rows.Length>=3&&panel.Rows.Length<=8&&panel.Rows.Any(x=>x.StartsWith("File: ",StringComparison.Ordinal))
+                &&panel.Fills.All(x=>x==Key("Accent"))&&panel.TotalBrush==Key("Muted"),
+                "MONITOR-31 Handle types for the pinned process shows a panel of up to eight types with accent bars and a plain total: "+panel.Total+" "+string.Join(", ",panel.Rows));
+            (string,int)[] many=[("Event",180_000),("File",60_000),("Key",20_000),("Thread",12_000),("Section",9_000),("Semaphore",7_000),("Mutant",5_000),("Token",3_000),("ALPC Port",2_000),("Timer",1_200),("Desktop",500),("WindowStation",300)];
+            performance.ShowHandleTypesForVerification(own.Process,new(own.Pid,own.Started,many,300_000,null));await Settle();
+            panel=performance.HandlePanelForVerification;
+            check(panel.Total==300_000.ToString("N0")+" handles"&&panel.TotalBrush==Key("RiskHigh")&&panel.Rows.Length==8&&panel.Fills[0]==Key("RiskHigh")&&panel.Fills.Skip(1).All(x=>x==Key("Accent"))&&panel.More=="More types (4)",
+                "MONITOR-31 at 250,000 handles the total and the largest type turn red and four further types wait behind More types: "+panel.Total+" "+panel.More);
+            await S1Verification.Snapshot(this,root,"ram-summary-handle-types");
+            performance.ClickHandleMoreForVerification();await Settle();
+            panel=performance.HandlePanelForVerification;
+            check(panel.Rows.Length==12&&panel.More=="Fewer types"&&panel.Rows[11]=="WindowStation: 300","MONITOR-31 More types lists every type: "+panel.Rows.Length);
+            performance.ShowHandleTypesForVerification(own.Process,new(own.Pid,own.Started,[("Event",100_000),("File",30_000)],130_000,null));await Settle();
+            panel=performance.HandlePanelForVerification;
+            check(panel.TotalBrush==Key("TransferWarn")&&panel.Fills[0]==Key("TransferWarn")&&panel.More==null,"MONITOR-31 past 125,000 handles the total and the largest type take the warning colour");
+            performance.UnpinForVerification(own);await Settle();
+            check(!performance.HandlePanelForVerification.Shown,"MONITOR-31 unpinning the process closes its handle types panel");
+        }
+        performance.RamForVerification=new(8L<<30,16L<<30);performance.RefreshRamSummaryForVerification();await Settle();
+        ramView=performance.RamSummaryForVerification;
+        check(ramView.Segments.Length==2&&ramView.Legend.Contains("Kernel pools unavailable")&&!ramView.Legend.Any(x=>x.StartsWith("System handles",StringComparison.Ordinal)),
+            "MONITOR-31 without kernel pool or handle counters the bar has two parts and says the pools are unavailable: "+string.Join(" | ",ramView.Legend));
+        performance.RamForVerification=null;
         performance.Select(-1);check(HiddenTrialPresentation.ForegroundViolations==0,"Drive diagnostics never take over the user's desktop");
     }
 }

@@ -177,8 +177,8 @@ internal sealed partial class PerformancePanel
         Select(Ram);handles.IsChecked=false;handles.RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
         check(!Shown("HandlesText")&&!processColumns["HandlesText"],"Handles can be hidden again from the Columns chooser");
         table.SelectedItem=null;UpdateProcessActions();
-        check(handleTypesButton.Visibility==Visibility.Visible&&endProcessButton.Visibility==Visibility.Visible&&!endProcessButton.IsEnabled&&ramFacts.Text.Contains("kernel paged pool",StringComparison.Ordinal),
-            "RAM details show kernel paged/non-paged pool; Handle types and End process wait for an explicit pinned process: "+ramFacts.Text);
+        check(handleTypesButton.Visibility==Visibility.Visible&&endProcessButton.Visibility==Visibility.Visible&&!endProcessButton.IsEnabled&&RamSummaryForVerification.Legend.Any(x=>x.StartsWith("Kernel pools",StringComparison.Ordinal)),
+            "RAM details show the kernel pools; Handle types and End process wait for an explicit pinned process: "+string.Join(", ",RamSummaryForVerification.Legend));
     }
 }
 #endif

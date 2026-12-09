@@ -219,7 +219,7 @@ internal sealed partial class PerformancePanel
     bool Offered(string property)=>property switch{"Percent"=>selected!=Ram,"HandlesText"=>selected==Ram,_=>true};
     readonly Button handleTypesButton=new(){Content="Handle types",MinHeight=32,Visibility=Visibility.Collapsed},endProcessButton=new(){Content="End process…",MinHeight=32,Visibility=Visibility.Collapsed},openDriveButton=new(){Content="Open drive I/O",Visibility=Visibility.Collapsed,HorizontalAlignment=HorizontalAlignment.Left};
     readonly StackPanel processPanel=new(){Visibility=Visibility.Collapsed,Margin=new(0,9,0,1)};
-    readonly TextBlock ramFacts=new(){TextWrapping=TextWrapping.Wrap,FontSize=11},processActionText=new(){TextWrapping=TextWrapping.Wrap,FontSize=11,Margin=new(0,3,0,0)};
+    readonly TextBlock processActionText=new(){TextWrapping=TextWrapping.Wrap,FontSize=11,Margin=new(0,3,0,0)};
     PerformanceHandleTypes handleTypes;bool handleReading;Task handleWork=Task.CompletedTask;
     PerformanceProcessRow PinnedTarget=>ReferenceEquals(table.ItemsSource,processItems)&&table.SelectedItem is PerformanceProcessRow {Pinned:true,Observed:true} row?row:null;
     readonly Dictionary<(int Pid,long Started),PerformanceProcessRow> processRows=new();
@@ -300,40 +300,37 @@ internal sealed partial class PerformancePanel
     }
     void BuildProcessHeader(StackPanel title)
     {
-        ramFacts.SetResourceReference(TextBlock.ForegroundProperty,"Muted");processActionText.SetResourceReference(TextBlock.ForegroundProperty,"Muted");
+        processActionText.SetResourceReference(TextBlock.ForegroundProperty,"Muted");
         AutomationProperties.SetName(processPanel,"Memory and process action details");
-        processPanel.Children.Add(ramFacts);processPanel.Children.Add(processActionText);processPanel.Children.Add(openDriveButton);title.Children.Add(processPanel);
+        BuildRamSummary(processPanel);processPanel.Children.Add(processActionText);BuildHandlePanel(processPanel);processPanel.Children.Add(openDriveButton);title.Children.Add(processPanel);
     }
     void UpdateProcessActions()
     {
         bool live=!Historical&&selected is Cpu or Ram;var target=PinnedTarget;
         processPanel.Visibility=endProcessButton.Visibility=live?Visibility.Visible:Visibility.Collapsed;
         handleTypesButton.Visibility=live&&selected==Ram?Visibility.Visible:Visibility.Collapsed;
-        ramFacts.Visibility=selected==Ram?Visibility.Visible:Visibility.Collapsed;
+        ramSummary.Visibility=selected==Ram?Visibility.Visible:Visibility.Collapsed;
         handleTypesButton.IsEnabled=endProcessButton.IsEnabled=target!=null&&!handleReading;
         // The breakdown belongs to one exact identity; drop it once another process is pinned.
-        if(handleTypes!=null&&!handleReading&&(target==null||target.Pid!=handleTypes.Pid||target.Started!=handleTypes.Started))
-        {handleTypes=null;openDriveButton.Visibility=Visibility.Collapsed;}
+        if(handleTypes!=null&&!handleReading&&(selected!=Ram||target==null||target.Pid!=handleTypes.Pid||target.Started!=handleTypes.Started))
+        {handleTypes=null;openDriveButton.Visibility=handlePanel.Visibility=Visibility.Collapsed;}
         string actions=selected==Ram?"inspect its handle types or end it":"end it";
-        if(!handleReading&&handleTypes==null)processActionText.Text=target==null?$"Click a process to pin it, then {actions}.":$"Pinned {target.Process} (PID {target.Pid}) · actions apply to this exact process start.";
-        var ram=monitor.Latest?.Ram;
-        ramFacts.Text=ram==null?"Memory counters unavailable":$"Physical {MainWindow.Fmt(ram.Used)} of {MainWindow.Fmt(ram.Total)}"+
-            (ram is {KernelPaged:{} paged,KernelNonpaged:{} nonpaged}?$" · kernel paged pool {MainWindow.Fmt(paged)} · non-paged pool {MainWindow.Fmt(nonpaged)}":" · kernel pool unavailable")+
-            (ram.Handles is {} handles?$" · {handles:N0} handles system-wide":"");
+        if(!handleReading)processActionText.Text=target==null?$"Click a process to pin it, then {actions}.":$"Pinned {target.Process} (PID {target.Pid}) · actions apply to this exact process start.";
+        if(selected==Ram)ShowRamSummary(RamForVerification??monitor.Latest?.Ram);
     }
     async void ShowHandleTypes()
     {
         if(PinnedTarget is not {} row||handleReading)return;
-        handleReading=true;openDriveButton.Visibility=Visibility.Collapsed;processActionText.Text=$"Reading handle types for {row.Process} (PID {row.Pid})…";UpdateProcessActions();
+        handleReading=true;openDriveButton.Visibility=handlePanel.Visibility=Visibility.Collapsed;processActionText.Text=$"Reading handle types for {row.Process} (PID {row.Pid})…";UpdateProcessActions();
         try
         {
             var work=Task.Run(()=>PerformanceProcessControl.HandleTypes(row.Pid,row.Started,metadataStopped.Token),metadataStopped.Token);handleWork=work;
             var types=await work;if(disposed)return;
-            handleTypes=types;processActionText.Text=$"{row.Process} (PID {row.Pid}) · {types}";
+            handleTypes=types;handleMoreOpen=false;ShowHandlePanel(row.Process,types);
             openDriveButton.Visibility=types.Dominant=="File"?Visibility.Visible:Visibility.Collapsed;
         }
         catch(OperationCanceledException)when(metadataStopped.IsCancellationRequested){}
-        catch(OutOfMemoryException){handleTypes=new(row.Pid,row.Started,[],0,"Not enough memory to read the system handle table");if(!disposed)processActionText.Text=$"{row.Process} (PID {row.Pid}) · {handleTypes}";}
+        catch(OutOfMemoryException){handleTypes=new(row.Pid,row.Started,[],0,"Not enough memory to read the system handle table");if(!disposed)ShowHandlePanel(row.Process,handleTypes);}
         finally{handleReading=false;if(!disposed)UpdateProcessActions();}
     }
     void EndPinnedProcess()
