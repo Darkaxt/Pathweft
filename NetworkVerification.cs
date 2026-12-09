@@ -506,13 +506,21 @@ public partial class MainWindow
             "NET-22 removing Pathweft's block says another rule still blocks: "+performance.ProtectStatusForVerification);
         check(performance.ProtectStaleForVerification==1,"NET-22 a Pathweft rule for a program no longer on disk is offered for removal: "+performance.ProtectStaleForVerification);
         string report=performance.ProtectReportForVerification;
-        check(report.Contains("7 rules, 7 enabled (6 block, 1 allow)")&&report.Contains("Duplicates: 1 set")&&report.Contains("(2 rules)")&&report.Contains("Programs missing: 2 enabled rules")
-            &&report.Contains("Allow rules overridden: 1 program and direction has")&&report.Contains("Group Policy: 1 rule is")&&report.Contains("Stale Pathweft rules: 1 rule")&&report.Contains("GlassWire 2")&&report.Contains("Pathweft changes only its own rules"),
-            "NET-22 Rules report: "+report.Replace("\n"," | "));
+        System.Windows.Media.Brush Key(string key)=>(System.Windows.Media.Brush)FindResource(key);
+        var tileBrushes=performance.ProtectReportTileBrushesForVerification;var reportChecks=performance.ProtectReportChecksForVerification;
+        check(report.Contains("rules: 7")&&report.Contains("enabled: 7")&&report.Contains("block: 6")&&report.Contains("allow: 1")&&report.Contains("GlassWire: 2 rules")
+            &&report.Contains("Duplicates: 1")&&report.Contains("Missing programs: 2")&&report.Contains("Overridden allows: 1")&&report.Contains("Group Policy locked: 1")&&report.Contains("Stale Pathweft rules: 1"),
+            "NET-22, NET-67 Rules report as tiles, owners and checks: "+report);
+        check(tileBrushes.Length==4&&tileBrushes[2]==Key("RiskHigh")&&tileBrushes[3]==Key("NetworkAllowed")&&performance.ProtectReportOwnerSegmentsForVerification>=2
+            &&reportChecks.Length==5&&reportChecks.All(c=>c.Badge==Key("RiskCaution"))&&performance.ProtectReportRemoveShownForVerification,
+            "NET-67 block tile red, allow tile green, an owner bar of segments, five checks with caution badges and Remove stale on the stale row: "+string.Join(", ",reportChecks.Select(c=>c.Name)));
         performance.ProtectReportShownForVerification=true;await settle();CaptureNetwork("4b-protect-rules");performance.ProtectReportShownForVerification=false;
         before=fake.Requests.Count;
         await performance.ProtectRemoveStaleForVerification();await settle();
         check(fake.Requests.Skip(before).Any(r=>r.Contains("\"op\":\"protect_set\"")&&r.Contains("\"app\":33")&&r.Contains("\"block\":false"))&&performance.ProtectStaleForVerification==0,"NET-22 Remove stale rules deletes Pathweft's stale rule");
+        var staleCheck=performance.ProtectReportChecksForVerification.FirstOrDefault(c=>c.Name.StartsWith("Stale Pathweft rules"));
+        check(staleCheck.Name=="Stale Pathweft rules: 0"&&staleCheck.Badge==Key("NetworkAllowed")&&!performance.ProtectReportRemoveShownForVerification,
+            "NET-67 with no stale rules left the check's badge is green and Remove stale is gone: "+staleCheck.Name);
         var gpo=FirewallState.ParsePolicy(@"v2.30|Action=Block|Active=TRUE|Dir=Out|Profile=Public|Profile=Private|App=C:\Tools\x.exe|Name=Policy x|");
         check(gpo is {Locked:true,Block:true,Dir:"out",Profiles:FirewallRule.Public|FirewallRule.Private}&&gpo.Name=="Policy x","NET-22 Group Policy rules are read as locked");
     }

@@ -1,6 +1,9 @@
 # Every release's notes, newest first, shown by What's new (WhatsNewWindow.cs).
 # "## version | date | title", then the notes: "- " a point, a line in ** ** a heading, anything else a paragraph.
 
+## 1.1.188 | 2026-12-09 | Firewall rules report as a card
+- **Network > Protect > Rules > Rules report**: the report is now a card instead of a wall of text: tiles for all rules, enabled, block and allow, a bar of who owns the rules with a legend, and five checks (duplicates, missing programs, overridden allows, Group Policy, stale Pathweft rules) with amber or green count badges. Remove stale sits on its check.
+
 ## 1.1.187 | 2026-12-09 | Drive health at a glance
 - **Performance > Drive I/O**: the physical drive's health is now a card: its name with a coloured health pill (Healthy, Wear warning, Running hot or Back up this drive), a bar for the life remaining, a temperature bar against the drive's own warning limit, and tiles for hours powered on, data written and Windows Storage's status.
 

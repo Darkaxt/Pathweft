@@ -91,16 +91,17 @@ internal sealed partial class PerformancePanel
             else driveTemp.Value.Text=$"{value:0.#}°C";
         }
         driveTiles.Children.Clear();
-        if(health?.PowerOnHours is {} hours)driveTiles.Children.Add(DriveTile($"{hours:N0} h","powered on",null));
-        if(health?.WrittenTB is {} written)driveTiles.Children.Add(DriveTile($"{written:0.##} TB","written",null));
-        if(health?.WindowsHealth is {} windows)driveTiles.Children.Add(DriveTile(windows,"Windows Storage",windows switch{"Healthy"=>"NetworkAllowed","Warning"=>"TransferWarn","Unhealthy"=>"TransferError",_=>null}));
+        if(health?.PowerOnHours is {} hours)driveTiles.Children.Add(StatTile($"{hours:N0} h","powered on",null));
+        if(health?.WrittenTB is {} written)driveTiles.Children.Add(StatTile($"{written:0.##} TB","written",null));
+        if(health?.WindowsHealth is {} windows)driveTiles.Children.Add(StatTile(windows,"Windows Storage",windows switch{"Healthy"=>"NetworkAllowed","Warning"=>"TransferWarn","Unhealthy"=>"TransferError",_=>null}));
         driveTiles.Visibility=driveTiles.Children.Count>0?Visibility.Visible:Visibility.Collapsed;
         bool details=life||temp||driveTiles.Children.Count>0;
         driveFacts.Text=health==null||details?"":health.PermissionRequired?"Additional health details require administrator access.":health.Issue??"This device does not expose additional health details through Windows.";
         driveFacts.Visibility=driveFacts.Text.Length>0?Visibility.Visible:Visibility.Collapsed;
         driveHealthPanel.ToolTip=health==null?null:$"Physical drive {health.Disk} · {health.Source??"Windows Storage"} · {health.Observed.ToLocalTime():G}"+(health.Issue==null?"":"\n"+health.Issue)+"\nCurrent health; independent of the activity timeline. TB uses decimal bytes. All partitions on this physical unit contribute to I/O.";
     }
-    static Border DriveTile(string value,string label,string brush)
+    // A figure over its caption, used by the drive strip and the firewall rules report.
+    static Border StatTile(string value,string label,string brush)
     {
         var figure=new TextBlock{Text=value,FontSize=15,FontWeight=FontWeights.SemiBold,TextTrimming=TextTrimming.CharacterEllipsis};
         figure.SetResourceReference(TextBlock.ForegroundProperty,brush??"Palette.E8EEF6");Typography.SetNumeralAlignment(figure,FontNumeralAlignment.Tabular);

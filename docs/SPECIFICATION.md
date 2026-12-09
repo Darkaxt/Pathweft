@@ -1,6 +1,16 @@
 # Pathweft specification
 
-Version 1.146 - 2026-12-09. Owner: Darkaxt.
+Version 1.147 - 2026-12-09. Owner: Darkaxt.
+
+### Firewall rules report as a card (S158)
+
+Owner (2026-12-09, verbatim): "launch a gemini neon medium agent and identify how many areas in the app are still using blurbs of text instead of proper UIs". The audit is issue #46; the owner on 1.1.184 (verbatim): "Start working on #46". Item 5 of the audit: Network > Protect's Rules report was eight lines of text.
+
+| ID | Required behavior and acceptance |
+| --- | --- |
+| NET-67 | The Rules report (Network > Protect > Rules > Rules report, NET-22) shows the Windows Firewall rules as interface on the card background: tiles for rules, enabled, block (red, RiskHigh) and allow (green, NetworkAllowed); "Rules by owner" as a stacked horizontal bar, the six largest owners in accent shades and the rest together in the muted colour, with a legend of each owner's rules and blocking rules; the five checks (Duplicates, Missing programs, Overridden allows, Group Policy locked, Stale Pathweft rules) as a two-column checklist, each with a count badge (RiskCaution when above zero, NetworkAllowed at zero) and a line saying what was found or that it is clear, and a Remove stale button on the stale rules check while any exist. A firewall read error shows in red above the tiles. The note that Pathweft changes only its own rules stays below. Acceptance: the `network` scenario checks the tile figures and colours, the owner bar and legend, the five checks with caution badges and Remove stale against its fixture rules, and after Remove stale the stale check at 0 with a green badge and no button; capture 4b-protect-rules is inspected. |
+
+Help (Network > Protect), `whatsnew.txt` (CRLF) top entry `## 1.1.188 | 2026-12-09 | Firewall rules report as a card`, release notes `docs/releases/1.1.188.md` and plan S158 row cover NET-67.
 
 ### Drive health strip (S157)
 
@@ -3133,6 +3143,7 @@ Specification 1.125 (owner on 1.1.165 and 1.1.166, 2026-12-07): PREVIEW-46, COLS
 Specification 1.126 (2026-12-07): MAINT-50..MAINT-63 (stage S138): Windows apps becomes a multi-source package manager (Discover / Updates / Installed) covering WinGet CLI, Scoop, Chocolatey, npm, pip, Cargo (crates.io source builds), .NET Tool, PowerShell 5 and PowerShell 7; collapsible filter pane with Sources tree and search options; per-package options dialog; serialized operation queue with live output, Windows Installer wait and retry variants; typed `package-operation` elevation through Pathweft's administrator session; minimal editable My forks list and ignore/skip/pause hard gate enforced at list building, queue submission and operation start including the elevated worker; Help, whatsnew, notices and DEBUG fixture-driven verification (`MaintenancePackagesVerification.cs`).
 Specification 1.127 (owner on 1.1.168, 2026-12-07): MAINT-64..MAINT-68 (stage S139): Windows apps filter pane closed by default, whole select-all toggle, manager lists alongside the Windows scan, automatic fork detection (another publisher installed inside the app folder, or an installer program replaced by an unstamped build) added once to My forks. P1b moves to a later stage.
 Specification 1.128 (owner on 1.1.168, 2026-12-07): PREVIEW-47..PREVIEW-49 (stage S140): picture in picture resizable from its free corner and edges with a saved size, and the preview's arrows browse files while nothing is marked.
+Specification 1.147 (owner, 2026-12-09, #46 item 5): NET-67 (stage S158): the Rules report as tiles, an owner bar with a legend and a checklist with count badges.
 Specification 1.146 (owner, 2026-12-09, #46 item 4): DRIVE-03 (stage S157): the physical drive's health in Performance > Drive I/O as a strip with a health pill, life and temperature bars and tiles.
 Specification 1.145 (owner, 2026-12-09, #46 item 3): SERVICES-03 (stage S156): the Pathweft index and Indexed contents on the Services page as chips, tiles, panels and progress bars.
 Specification 1.144 (owner on 1.1.184, 2026-12-09): PREVIEW-54 (stage S155): AngleSharp 1.11.1, AngleSharp.Css 1.6.0 and HtmlSanitizer 11.0.88 for the AngleSharp advisory GHSA-h5fx-ppwm-hhh5.

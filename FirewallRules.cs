@@ -210,20 +210,4 @@ internal sealed class FirewallReport
 {
     public int Total,Enabled,Blocks,Allows,Locked,DuplicateSets,DuplicateRules,MissingPrograms,Shadowed;
     public (string Group,int Rules,int Blocks)[] Groups=[];
-    public string Text(int stale)
-    {
-        string N(int n,string one,string many)=>$"{n:N0} {(n==1?one:many)}";
-        var lines=new List<string>
-        {
-            $"Windows Firewall: {N(Total,"rule","rules")}, {Enabled:N0} enabled ({Blocks:N0} block, {Allows:N0} allow).",
-            "By owner: "+string.Join(" · ",Groups.Take(6).Select(g=>$"{g.Group} {g.Rules:N0} ({g.Blocks:N0} blocking)"))+(Groups.Length>6?$" · {Groups.Length-6} more groups":"")+".",
-            $"Duplicates: {N(DuplicateSets,"set","sets")} of enabled rules for the same program, direction and action ({N(DuplicateRules,"rule","rules")}).",
-            $"Programs missing: {N(MissingPrograms,"enabled rule names","enabled rules name")} a program file that is not there (files Windows does not show you and drives not connected count as there).",
-            $"Allow rules overridden: {N(Shadowed,"program and direction has","programs and directions have")} both an allow and a block rule; the block wins.",
-            $"Group Policy: {N(Locked,"rule is","rules are")} set by policy and locked.",
-            stale>0?$"Stale Pathweft rules: {N(stale,"rule names","rules name")} a program that is no longer there; Remove stale rules deletes them.":"Stale Pathweft rules: none.",
-            "Pathweft changes only its own rules, and GlassWire's when you move them with GlassWire rules. Other rules are reported here and changed in Windows Defender Firewall."
-        };
-        return string.Join("\n",lines);
-    }
 }

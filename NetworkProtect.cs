@@ -6,6 +6,7 @@ using System.Windows.Controls.Primitives;
 using System.Windows.Data;
 using System.Windows.Media;
 using System.Windows.Threading;
+using Typography = System.Windows.Documents.Typography;
 
 namespace FileExplorer;
 
@@ -32,7 +33,13 @@ internal sealed partial class PerformancePanel
     readonly StackPanel protectHostRows=new();
     string protectSummary="";Task protectHostsLoad=Task.CompletedTask;
     readonly Border protectReport=new(){Visibility=Visibility.Collapsed,Padding=new(12,8,12,8),Margin=new(0,8,0,4),CornerRadius=new(6),BorderThickness=new(1)};
-    readonly TextBlock protectReportText=new(){FontSize=12,TextWrapping=TextWrapping.Wrap};
+    readonly TextBlock protectReportError=new(){FontSize=12,TextWrapping=TextWrapping.Wrap,Margin=new(0,0,0,6),Visibility=Visibility.Collapsed};
+    readonly UniformGrid protectReportTiles=new(){Rows=1,Margin=new(0,0,-6,0)};
+    readonly TextBlock protectOwnersCaption=new(){Text="Rules by owner",FontSize=11,Margin=new(0,10,0,4)};
+    readonly Grid protectOwnerBar=new(){Height=8,Margin=new(0,0,0,6)};
+    readonly WrapPanel protectOwnerLegend=new();
+    readonly Grid protectChecks=new(){Margin=new(0,2,0,0)};
+    FirewallReport protectReportData;Button protectReportRemove;
     FirewallState protectFirewall=new();
     (long App,string Dir)[] protectStale=[];
     ProtectRow[] protectRows=[];
@@ -60,7 +67,12 @@ internal sealed partial class PerformancePanel
     internal void ProtectFilterForVerification(int index)=>protectFilter.SelectedIndex=index;
     internal Task ProtectToggleForVerification(ProtectRow row,string dir){ToggleProtect(row,dir);return protectChange;}
     internal Task ProtectSwitchForVerification(){SwitchProtect();return protectChange;}
-    internal string ProtectReportForVerification=>protectReportText.Text;
+    // #46 item 5: what the Rules report shows: its tiles, owner legend and checks, by their accessible names.
+    internal string ProtectReportForVerification=>string.Join(" | ",protectReportTiles.Children.Cast<FrameworkElement>().Concat(protectOwnerLegend.Children.Cast<FrameworkElement>()).Concat(protectChecks.Children.Cast<FrameworkElement>()).Select(AutomationProperties.GetName));
+    internal (string Name,Brush Badge)[] ProtectReportChecksForVerification=>protectChecks.Children.OfType<DockPanel>().Select(r=>(AutomationProperties.GetName(r),((Border)r.Children[0]).BorderBrush)).ToArray();
+    internal Brush[] ProtectReportTileBrushesForVerification=>protectReportTiles.Children.OfType<Border>().Select(t=>((TextBlock)((StackPanel)t.Child).Children[0]).Foreground).ToArray();
+    internal int ProtectReportOwnerSegmentsForVerification=>protectOwnerBar.Children.Count;
+    internal bool ProtectReportRemoveShownForVerification=>protectReportRemove?.Parent is Panel p&&protectChecks.Children.OfType<DockPanel>().Any(r=>r.Children.Contains(p));
     internal bool ProtectReportShownForVerification{get=>protectReport.Visibility==Visibility.Visible;set=>protectReport.Visibility=value?Visibility.Visible:Visibility.Collapsed;}
     internal int ProtectStaleForVerification=>protectStale.Length;
     internal Task ProtectRemoveStaleForVerification(){RemoveStale();return protectChange;}
@@ -138,7 +150,7 @@ internal sealed partial class PerformancePanel
         protectStatus.SetResourceReference(TextBlock.ForegroundProperty,"Muted");Grid.SetRow(protectStatus,1);protectPage.Children.Add(protectStatus);
         BuildAppHostsPopup();
         protectReport.SetResourceReference(Border.BackgroundProperty,"CardBackground");protectReport.SetResourceReference(Border.BorderBrushProperty,"CardBorder");
-        var reportStack=new StackPanel();reportStack.Children.Add(protectReportText);reportStack.Children.Add(protectFolders);
+        var reportStack=new StackPanel();BuildFirewallReport(reportStack);reportStack.Children.Add(protectFolders);
         var firewall=new Button{Content="Open Windows Defender Firewall",Margin=new Thickness(0,8,0,0),HorizontalAlignment=HorizontalAlignment.Left,Padding=new Thickness(10,4,10,4)};
         firewall.SetResourceReference(StyleProperty,"AuxiliaryAction");AutomationProperties.SetName(firewall,"Open Windows Defender Firewall with Advanced Security");
         firewall.Click+=(_,_)=>{try{System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo("mmc.exe","wf.msc"){UseShellExecute=true});}catch(System.ComponentModel.Win32Exception error){protectStatus.Text=error.Message;}};
@@ -379,7 +391,7 @@ internal sealed partial class PerformancePanel
             long most=Math.Max(1,built.Length==0?1:built.Max(x=>x.Down+x.Up));
             foreach(var row in built)row.TrafficWidth=Math.Max(row.Down+row.Up>0?2:0,80d*(row.Down+row.Up)/most);
             var gone=ruleList.Where(x=>!string.IsNullOrEmpty(x.Path)&&!FirewallState.Exists(x.Path)).Select(x=>(x.App,x.Dir)).ToArray();
-            return (built,gone,firewall.Report().Text(gone.Length));
+            return (built,gone,firewall.Report());
             });
             if(token.IsCancellationRequested)return;
             protectRows=rows;
@@ -387,7 +399,7 @@ internal sealed partial class PerformancePanel
             protectStale=stale;
             protectStaleButton.Content=$"Remove {protectStale.Length} stale rule{(protectStale.Length==1?"":"s")}";protectStaleButton.Visibility=protectStale.Length>0?Visibility.Visible:Visibility.Collapsed;
             protectStaleButton.ToolTip="Pathweft rules for programs that are no longer on disk (old versions, uninstalled apps)";AutomationProperties.SetName(protectStaleButton,(string)protectStaleButton.Content);
-            protectReportText.Text=(firewall.Error!=null?firewall.Error+"\n":"")+report;
+            ShowFirewallReport(report,stale.Length,firewall.Error);
             await LoadMigrationAsync(rules,token);
             if(token.IsCancellationRequested)return;
             int blocked=rows.Count(x=>x.InBlocked||x.OutBlocked),missing=rows.Sum(x=>x.InRules.Concat(x.OutRules).Count(y=>!y.Present));
@@ -467,6 +479,78 @@ internal sealed partial class PerformancePanel
         await ReloadProtectKeepingStatus();
     }
 
+    // #46 item 5: the Rules report as interface: count tiles, the rules' owners as a stacked bar with a legend,
+    // and the five checks as a two-column checklist with count badges (Remove stale on its row).
+    void BuildFirewallReport(StackPanel stack)
+    {
+        protectReportError.SetResourceReference(TextBlock.ForegroundProperty,"RiskHigh");
+        protectOwnersCaption.SetResourceReference(TextBlock.ForegroundProperty,"Muted");
+        protectChecks.ColumnDefinitions.Add(new ColumnDefinition());protectChecks.ColumnDefinitions.Add(new ColumnDefinition());
+        var note=new TextBlock{Text="Pathweft changes only its own rules, and GlassWire's when you move them with GlassWire rules. Other rules change in Windows Defender Firewall.",FontSize=11,TextWrapping=TextWrapping.Wrap,Margin=new(0,8,0,0)};
+        note.SetResourceReference(TextBlock.ForegroundProperty,"Muted");
+        AutomationProperties.SetName(protectOwnerBar,"Rules by owner");AutomationProperties.SetName(protectChecks,"Rule checks");
+        foreach(var part in new UIElement[]{protectReportError,protectReportTiles,protectOwnersCaption,protectOwnerBar,protectOwnerLegend,protectChecks,note})stack.Children.Add(part);
+    }
+    void ShowFirewallReport(FirewallReport report,int stale,string error)
+    {
+        protectReportData=report;
+        protectReportError.Text=error??"";protectReportError.Visibility=error==null?Visibility.Collapsed:Visibility.Visible;
+        protectReportTiles.Children.Clear();
+        protectReportTiles.Children.Add(StatTile($"{report.Total:N0}","rules",null));
+        protectReportTiles.Children.Add(StatTile($"{report.Enabled:N0}","enabled",null));
+        protectReportTiles.Children.Add(StatTile($"{report.Blocks:N0}","block","RiskHigh"));
+        protectReportTiles.Children.Add(StatTile($"{report.Allows:N0}","allow","NetworkAllowed"));
+        // The owners: the six largest in accent shades, the rest together in the muted colour.
+        protectOwnerBar.Children.Clear();protectOwnerBar.ColumnDefinitions.Clear();protectOwnerLegend.Children.Clear();
+        var owners=report.Groups.Take(6).Select((g,i)=>(Name:g.Group,g.Rules,g.Blocks,Shade:OwnerShades[i],Brush:"Accent")).ToList();
+        if(report.Groups.Length>6)owners.Add(($"{report.Groups.Length-6} more groups",report.Groups.Skip(6).Sum(g=>g.Rules),report.Groups.Skip(6).Sum(g=>g.Blocks),1,"Muted"));
+        foreach(var owner in owners.Where(o=>o.Rules>0))
+        {
+            protectOwnerBar.ColumnDefinitions.Add(new ColumnDefinition{Width=new GridLength(owner.Rules,GridUnitType.Star)});
+            var segment=new Border{Opacity=owner.Shade,Margin=new(0,0,protectOwnerBar.ColumnDefinitions.Count<owners.Count?2:0,0),CornerRadius=new(2),ToolTip=$"{owner.Name}: {owner.Rules:N0} rules, {owner.Blocks:N0} blocking"};
+            segment.SetResourceReference(Border.BackgroundProperty,owner.Brush);Grid.SetColumn(segment,protectOwnerBar.ColumnDefinitions.Count-1);protectOwnerBar.Children.Add(segment);
+            var swatch=new Border{Width=9,Height=9,CornerRadius=new(2),Opacity=owner.Shade,Margin=new(0,0,6,0),VerticalAlignment=VerticalAlignment.Center};swatch.SetResourceReference(Border.BackgroundProperty,owner.Brush);
+            var name=new TextBlock{Text=owner.Name,FontSize=11,Margin=new(0,0,5,0),VerticalAlignment=VerticalAlignment.Center};name.SetResourceReference(TextBlock.ForegroundProperty,"Palette.E8EEF6");
+            var count=new TextBlock{Text=$"{owner.Rules:N0}"+(owner.Blocks>0?$" · {owner.Blocks:N0} blocking":""),FontSize=11,VerticalAlignment=VerticalAlignment.Center};count.SetResourceReference(TextBlock.ForegroundProperty,"Muted");
+            Typography.SetNumeralAlignment(count,FontNumeralAlignment.Tabular);
+            var item=new StackPanel{Orientation=Orientation.Horizontal,Margin=new(0,0,14,4),Children={swatch,name,count}};
+            AutomationProperties.SetName(item,$"{owner.Name}: {owner.Rules:N0} rules, {owner.Blocks:N0} blocking");protectOwnerLegend.Children.Add(item);
+        }
+        protectOwnerBar.Visibility=protectOwnersCaption.Visibility=protectOwnerBar.ColumnDefinitions.Count>0?Visibility.Visible:Visibility.Collapsed;
+        // The checks, two per row.
+        protectChecks.Children.Clear();protectChecks.RowDefinitions.Clear();protectReportRemove=null;
+        var checks=new (string Name,int Count,string Found,string Clear)[]
+        {
+            ("Duplicates",report.DuplicateSets,$"{report.DuplicateRules:N0} enabled rules repeat the same program, direction and action","No enabled rule repeats another"),
+            ("Missing programs",report.MissingPrograms,"Enabled rules name a program file that is not there","Every enabled rule's program is there"),
+            ("Overridden allows",report.Shadowed,"Programs and directions with an allow and a block rule; the block wins","No allow rule is beaten by a block"),
+            ("Group Policy locked",report.Locked,"Rules set by policy; change them in Group Policy","No rule is set by policy"),
+            ("Stale Pathweft rules",stale,"Pathweft rules for programs no longer on disk","No stale Pathweft rules"),
+        };
+        for(int i=0;i<checks.Length;i++)
+        {
+            if(i%2==0)protectChecks.RowDefinitions.Add(new RowDefinition{Height=GridLength.Auto});
+            var (title,found,yes,no)=checks[i];string brush=found>0?"RiskCaution":"NetworkAllowed";
+            var badgeText=new TextBlock{Text=$"{found:N0}",FontSize=11,FontWeight=FontWeights.SemiBold,HorizontalAlignment=HorizontalAlignment.Center};badgeText.SetResourceReference(TextBlock.ForegroundProperty,brush);
+            Typography.SetNumeralAlignment(badgeText,FontNumeralAlignment.Tabular);
+            var badge=new Border{MinWidth=26,CornerRadius=new(9),BorderThickness=new(1),Padding=new(6,1,6,1),Margin=new(0,1,8,0),VerticalAlignment=VerticalAlignment.Top,Child=badgeText};
+            badge.SetResourceReference(Border.BorderBrushProperty,brush);badge.SetResourceReference(Border.BackgroundProperty,"Palette.14FFFFFF");
+            var heading=new TextBlock{Text=title,FontSize=12,FontWeight=FontWeights.SemiBold};heading.SetResourceReference(TextBlock.ForegroundProperty,"Palette.E8EEF6");
+            var detail=new TextBlock{Text=found>0?yes:no,FontSize=11,TextWrapping=TextWrapping.Wrap};detail.SetResourceReference(TextBlock.ForegroundProperty,"Muted");
+            var text=new StackPanel{Children={heading,detail}};
+            if(title=="Stale Pathweft rules"&&found>0)
+            {
+                var remove=new Button{Content="Remove stale",Margin=new(0,4,0,0),HorizontalAlignment=HorizontalAlignment.Left,Padding=new(8,2,8,2),IsEnabled=!protectBusy};
+                remove.SetResourceReference(StyleProperty,"AuxiliaryAction");AutomationProperties.SetName(remove,$"Remove {found} stale Pathweft rule{(found==1?"":"s")}");
+                remove.Click+=(_,_)=>RemoveStale();text.Children.Add(remove);protectReportRemove=remove;
+            }
+            var row=new DockPanel{Margin=new(0,8,12,0)};DockPanel.SetDock(badge,Dock.Left);row.Children.Add(badge);row.Children.Add(text);
+            AutomationProperties.SetName(row,$"{title}: {found:N0}");
+            Grid.SetRow(row,i/2);Grid.SetColumn(row,i%2);protectChecks.Children.Add(row);
+        }
+    }
+    static readonly double[] OwnerShades={1,.78,.6,.46,.34,.24};
+
     void RemoveStale()
     {
         if(protectBusy||protectStale.Length==0)return;
@@ -475,7 +559,7 @@ internal sealed partial class PerformancePanel
 
     async Task RemoveStaleAsync()
     {
-        protectBusy=true;protectStaleButton.IsEnabled=false;int removed=0;
+        protectBusy=true;protectStaleButton.IsEnabled=false;if(protectReportRemove!=null)protectReportRemove.IsEnabled=false;int removed=0;
         try
         {
             foreach(var (app,dir) in protectStale){await networkClient.RequestAsync("protect_set",new{app,dir,block=false},CancellationToken.None);removed++;}
