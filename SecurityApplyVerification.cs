@@ -66,6 +66,8 @@ public partial class MainWindow
             await maintenance.CategoryForVerification("Security check");UpdateLayout();
             var headers=((GridView)maintenance.Rows.View).Columns.Select(x=>System.Windows.Automation.AutomationProperties.GetName((GridViewColumnHeader)x.Header)).ToArray();
             check(headers.SequenceEqual(new[]{"Setting","Category","Current","Recommended","Result","Why"}),"MAINT-91 Security check shows a Why column: "+string.Join(", ",headers));
+            var columns=((GridView)maintenance.Rows.View).Columns;double used=columns.Sum(c=>c.ActualWidth);
+            check(columns[^1].ActualWidth>=220&&used<=maintenance.Rows.ActualWidth,$"MAINT-91 the Why column fills the rest of the table and is visible without scrolling: Why {columns[^1].ActualWidth:0} px, columns {used:0} of {maintenance.Rows.ActualWidth:0} px");
             var rows=maintenance.Rows.Items.Cast<MaintenanceRow>().ToArray();
             var open=rows.Where(r=>r.CanChange).Take(2).ToArray();var met=rows.FirstOrDefault(r=>r.State==MaintenanceSecurity.Met);
             check(open.Length==2&&met!=null&&rows.Where(r=>r.CanChange).All(r=>r.State==MaintenanceSecurity.NotMet),$"MAINT-90 {rows.Count(r=>r.CanChange)} not-met rows on this PC can be applied");

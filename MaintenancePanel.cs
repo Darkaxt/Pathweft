@@ -251,6 +251,7 @@ internal sealed class MaintenancePanel : Border,IAsyncDisposable
             double minTable = Category == "Windows apps" ? 340 : 220;
             body.Height=Math.Max(scroll.ActualHeight,intro.ActualHeight+explanation.ActualHeight+actions.ActualHeight+packages.ActionBar.ActualHeight+packages.QueuePanel.ActualHeight+status.ActualHeight+minTable);
         }
+        table.SizeChanged+=(_,e)=>{if(e.WidthChanged)FitWhy();};
         SizeChanged+=(_,_)=>{Presentation();Fit();};scroll.SizeChanged+=(_,_)=>Fit();actions.SizeChanged+=(_,_)=>Fit();explanation.SizeChanged+=(_,_)=>Fit();
         packages.TopBar.SizeChanged+=(_,_)=>Fit();packages.ActionBar.SizeChanged+=(_,_)=>Fit();packages.QueuePanel.SizeChanged+=(_,_)=>Fit();
         UpdateActions();
@@ -1117,7 +1118,7 @@ internal sealed class MaintenancePanel : Border,IAsyncDisposable
         headers.Clear();
         var view=new GridView();var columns=new List<(string Header,string Property,double Width)>{("Name","Name",230)};
         if(Category=="Windows apps")columns.AddRange([("Publisher","Publisher",170),("Version","Version",110),("Source","Type",130),("State","State",100),("Size","Size",90),("Installed","Installed",100)]);
-        else if(Category=="Security check"){columns[0]=("Setting","Name",320);columns.AddRange([("Category","Type",170),("Current","Current",150),("Recommended","Expected",130),("Result","State",150),("Why","Guidance",420)]);}
+        else if(Category=="Security check"){columns[0]=("Setting","Name",270);columns.AddRange([("Category","Type",130),("Current","Current",140),("Recommended","Expected",110),("Result","State",100),("Why","Guidance",WhyMinimum)]);}
         else
         {
             if(Category=="Startup")columns.Add(("Type","Type",150));
@@ -1136,10 +1137,18 @@ internal sealed class MaintenancePanel : Border,IAsyncDisposable
             // All categories use the same compact rows and selected detail well.
             // Service dependencies/account/path are multiline secondary content.
             if(column.Property=="RecommendationLabel"){view.Columns.Add(new(){Header=header,CellTemplate=RecommendationCell(),Width=column.Width});continue;}
-            if(column.Property=="Guidance"){view.Columns.Add(new(){Header=header,CellTemplate=TrimmedCell("Guidance"),Width=column.Width});continue;}
+            if(column.Property=="Guidance"||Category=="Security check"&&column.Property=="Name"){view.Columns.Add(new(){Header=header,CellTemplate=TrimmedCell(column.Property),Width=column.Width});continue;}
             view.Columns.Add(new(){Header=header,DisplayMemberBinding=new Binding(column.Property=="Details"?"Summary":column.Property),Width=column.Width});
         }
-        table.View=view;SortRows();
+        table.View=view;SortRows();FitWhy();
+    }
+    // MAINT-91: the Why column takes the table width the other columns leave, so it is visible without scrolling.
+    const double WhyMinimum=220;
+    void FitWhy()
+    {
+        if(Category!="Security check"||table.View is not GridView view||view.Columns.Count==0||table.ActualWidth<=0)return;
+        double others=view.Columns.Take(view.Columns.Count-1).Sum(c=>double.IsNaN(c.Width)?c.ActualWidth:c.Width);
+        view.Columns[^1].Width=Math.Max(WhyMinimum,Math.Floor(table.ActualWidth-others-SystemParameters.VerticalScrollBarWidth-12));
     }
     // MAINT-91: long text on one line, cut with an ellipsis; the whole text is the tooltip and the detail field.
     static DataTemplate TrimmedCell(string property)
