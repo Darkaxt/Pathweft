@@ -489,7 +489,7 @@ public partial class MainWindow
         var protectExpected=new[]{("NetworkAllowed",(double)(protectTotal-protectBlocked)),("RiskHigh",(double)protectBlocked)}.Where(p=>p.Item2>0).ToArray();
         check(protectTotal>0&&protectBar.SequenceEqual(protectExpected),"NET-68 the Protect widget's bar: allowed apps green, blocked apps red, in proportion: "+string.Join(", ",protectBar.Select(p=>p.Brush+" "+p.Share)));
         check(weekApps>0&&performance.ProtectBadgeForVerification==$"{weekApps:N0} new"&&performance.ProtectBadgeWarnForVerification&&performance.ProtectBadgeTipForVerification.StartsWith($"{weekApps:N0} app"),"NET-68 the Protect widget's badge: the apps new this week, amber (TransferWarn): "+performance.ProtectBadgeForVerification+" / "+performance.ProtectBadgeTipForVerification);
-        CaptureNetwork("7-network-widgets-protect",performance.NetworkCardsForVerification);
+        CaptureNetwork("7-network-widgets-protect");
     }
 
     // NET-22: the optimizer, against fixed firewall rules: effective state from any
@@ -808,7 +808,7 @@ public partial class MainWindow
             check(performance.ScannerCardForVerification.StartsWith("4 devices | 5 known · scanned"),"NET-35, NET-38 the Network Scanner widget: online devices, known devices, last scan: "+performance.ScannerCardForVerification);
             var scannerBar=performance.ScannerBarForVerification;
             check(scannerBar.SequenceEqual(new[]{("NetworkAllowed",4d),("Muted",1d)}),"NET-68 the Network Scanner widget's bar: 4 online green, 1 offline muted: "+string.Join(", ",scannerBar.Select(p=>p.Brush+" "+p.Share)));
-            CaptureNetwork("7b-network-widgets-scanner",performance.NetworkCardsForVerification);
+            CaptureNetwork("7b-network-widgets-scanner");
             performance.ReloadScannerForVerification();await settle();
             rows=performance.ScannerRowsForVerification;
             check(rows.Length==5&&rows.Count(r=>r.Online)==4&&!rows.First(r=>r.Mac.EndsWith("1E")).Online&&performance.ScannerCardForVerification.StartsWith("4 devices"),"NET-58 read again from the profile without a scan (as after a restart), the devices of the last scan stay online: "+performance.ScannerCardForVerification);
