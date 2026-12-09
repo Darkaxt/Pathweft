@@ -1,6 +1,10 @@
 # Every release's notes, newest first, shown by What's new (WhatsNewWindow.cs).
 # "## version | date | title", then the notes: "- " a point, a line in ** ** a heading, anything else a paragraph.
 
+## 1.1.192 | 2026-12-09 | Maintenance status bar
+- **Maintenance**: the line under the table is a status bar. Analyze all, Clean leftovers, Apply and Restore in Security check, and Uninstall show a progress bar with the step count (3 / 10); summaries show their counts as coloured pills (green done, amber skipped, red failed or not met) instead of one grey line.
+- **Fix**: during Analyze all, the step count was replaced at once by the name of the category being analysed; it now stays.
+
 ## 1.1.191 | 2026-12-09 | Coloured state and size cells in Maintenance
 - **Maintenance table**: the State, Result and Status cells start with a coloured dot (green running, enabled, applied, installed or met; red not met; amber needs attention; grey off or not checked), and the Size cells in Cleanup and Windows apps sit on a bar as long as their share of the largest row.
 

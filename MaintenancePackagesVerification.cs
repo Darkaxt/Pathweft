@@ -764,6 +764,8 @@ public partial class MainWindow
             var installedFills = MaintenanceCells.FillsForVerification(maintenance.TableForVerification);
             check(installedFills.Length > 0 && installedFills.All(f => f.Row != null && f.Inner > 0 && Math.Abs(f.Width - MaintenanceCells.ExpectedFill(f.Row, f.Inner, installedLargest)) < .5),
                 $"MAINT-92 Installed's Size bars are in proportion to the largest app ({installedFills.Length} rows, {installedFills.Count(f => f.Width > 0)} with a bar)");
+            // The themed Installed captures are taken before the fixture sizes load; this one shows the bars.
+            await S1Verification.Snapshot(this, root, "packages-installed-sizes");
 
             // Narrow width screenshot (820px)
             Settings.NativeTheme = true;
@@ -826,6 +828,50 @@ public partial class MainWindow
             Height = 850;
             UpdateLayout();
             await S1Verification.Snapshot(this, root, "maintenance-security-result");
+
+            // MAINT-93: the footer is a status bar, a step bar during batches and pills for summaries
+            var statusBar = maintenance.StatusBarForVerification;
+            string securityState = maintenance.State;
+            var securityExpected = MaintenanceStatusBar.Parse(securityState).Pills;
+            var securityShown = statusBar.ForVerification();
+            check(securityExpected.Length > 1 && securityShown.Pills.SequenceEqual(securityExpected.Select(p => p.Text)) && securityShown.Tones.SequenceEqual(securityExpected.Select(p => p.Tone))
+                    && securityShown.Brushes.Zip(securityShown.Tones).All(b => ReferenceEquals(b.First, TryFindResource(b.Second))) && !securityShown.TextShown && !securityShown.Progress,
+                "MAINT-93 the Security check summary shows one pill per count in its tone: " + string.Join(", ", securityShown.Pills.Zip(securityShown.Tones).Select(p => p.First + "=" + p.Second)));
+            (string Text, string[] Tones)[] samples =
+            [
+                ("120 items · 14 not met · 5 can be applied here · 3 applied, can be restored", new[] { "Muted", "RiskHigh", "Accent", "NetworkAllowed" }),
+                ("42 removed · 1.2 GB · 3 skipped · cancelled", new[] { "NetworkAllowed", "Muted", "TransferWarn", "TransferWarn" }),
+                ("9 items · 2 changes made · 1 failed", new[] { "Muted", "NetworkAllowed", "RiskHigh" }),
+                ("9 items · no changes made", new[] { "Muted", "Muted" }),
+                ("40 items · 0 not met · 2 can be applied here", new[] { "Muted", "Muted", "Accent" }),
+                ("Analyzing 3 of 10 · Temporary files…", Array.Empty<string>()),
+                ("All categories reviewed. Nothing has been removed.", Array.Empty<string>()),
+            ];
+            var wrongSamples = samples.Where(s => !MaintenanceStatusBar.Parse(s.Text).Pills.Select(p => p.Tone).SequenceEqual(s.Tones)).Select(s => s.Text).ToArray();
+            check(wrongSamples.Length == 0, "MAINT-93 summaries split into pills: green done, amber skipped or cancelled, red failed or not met, accent can be applied, grey the rest; steps and sentences stay text" + (wrongSamples.Length == 0 ? "" : ": " + string.Join(" | ", wrongSamples)));
+            maintenance.StatusForVerification("Cleaning 2 of 6 · Fixture startup record…");
+            UpdateLayout();
+            var stepShown = statusBar.ForVerification();
+            check(stepShown.Progress && stepShown.Value == 2 && stepShown.Maximum == 6 && stepShown.Step == "2 / 6" && stepShown.Pills.Length == 0 && stepShown.TextShown,
+                $"MAINT-93 a batch step shows the bar at 2 of 6 with the label 2 / 6 and keeps its text (bar {stepShown.Value}/{stepShown.Maximum}, label {stepShown.Step})");
+            await S1Verification.Snapshot(this, root, "maintenance-status-step");
+            var applied = MaintenanceStatusBar.Security(true, 3, 5, ["Fixture A: Access denied", "Fixture B: not started"]);
+            statusBar.Show(applied);
+            UpdateLayout();
+            var appliedShown = statusBar.ForVerification();
+            check(!appliedShown.Progress && appliedShown.Pills.SequenceEqual(["3 set to the recommended value", "2 not changed"]) && appliedShown.Tones.SequenceEqual(["NetworkAllowed", "RiskHigh"])
+                    && appliedShown.Note.Contains("Not changed: Fixture A: Access denied; Fixture B: not started") && !appliedShown.TextShown && maintenance.State == applied.Text && applied.Text.StartsWith("3 of 5 settings set to the recommended value"),
+                "MAINT-93 an Apply summary ends the bar and shows a green and a red pill with the failures after them; State keeps the sentence: " + maintenance.State);
+            await S1Verification.Snapshot(this, root, "maintenance-status-summary");
+            var uninstalled = MaintenanceStatusBar.Uninstalled(2, 1, 4);
+            var leftovers = MaintenanceStatusBar.Leftovers(0, 2, ["Fixture C: not started", "Fixture D: Access denied"]);
+            check(uninstalled.Pills.Select(p => p.Tone).SequenceEqual(["NetworkAllowed", "RiskHigh", "TransferWarn"]) && uninstalled.Text == "2 of 4 apps uninstalled. Select a removed app to find its leftovers."
+                    && leftovers.Pills.Select(p => p.Tone).SequenceEqual(["Muted", "RiskHigh"]) && leftovers.Text.StartsWith("0 of 2 leftover startup records cleaned; each can be restored. Not cleaned: "),
+                "MAINT-93 Uninstall and Clean leftovers summaries: " + string.Join(", ", uninstalled.Pills.Concat(leftovers.Pills).Select(p => p.Text + "=" + p.Tone)));
+            maintenance.StatusForVerification("Reading Windows state…");
+            var plainShown = statusBar.ForVerification();
+            check(!plainShown.Progress && plainShown.Pills.Length == 0 && plainShown.TextShown, "MAINT-93 a plain message clears the bar and the pills");
+            maintenance.StatusForVerification(securityState);
 
             // MAINT-88: every category's selected row shows labelled fields with coloured chips instead of one paragraph
             string[] Labels((string Label, string Text)[] f) => f.Select(x => x.Label).ToArray();

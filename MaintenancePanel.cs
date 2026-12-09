@@ -30,7 +30,7 @@ internal sealed class MaintenancePanel : Border,IAsyncDisposable
     internal FrameworkElement Cards=>cards;
     readonly ListView table=new(){SelectionMode=SelectionMode.Single,Background=Brushes.Transparent,BorderThickness=new(0)};
     readonly TextBlock title=new(){Text="Maintenance",FontSize=18,FontWeight=FontWeights.SemiBold,TextTrimming=TextTrimming.CharacterEllipsis},status=new(){TextWrapping=TextWrapping.Wrap,Margin=new(0,8,0,0)},description=new(){TextWrapping=TextWrapping.Wrap,Margin=new(0,8,0,12)};
-    readonly WrapPanel actions=new();
+    readonly WrapPanel actions=new();readonly MaintenanceStatusBar statusBar;
     readonly Button change,protectedReview,restore,resetDefault,restorePoint,export,import,findLeftovers,openTweak,cancel;
     // Windows apps (MAINT-32..36, MAINT-50..59): S47b inventory + package manager controller.
     readonly Dictionary<string,InstalledApp> apps=new();readonly Dictionary<string,(InstalledApp App,string State)> removedApps=new();readonly Dictionary<string,string> signatures=new();
@@ -86,7 +86,7 @@ internal sealed class MaintenancePanel : Border,IAsyncDisposable
     string dismissedExplanation;
     bool updatingFilters;
     MaintenanceRow[] overviewSelection;
-    CancellationTokenSource reading=new();Task work=Task.CompletedTask,hiding;bool busy,inspecting,cleaning,disposed,refreshPending;
+    CancellationTokenSource reading=new();Task work=Task.CompletedTask,hiding;bool busy,inspecting,cleaning,disposed,refreshPending,analyzingAll;
     internal Task Ready=>work;
     internal string Category=>Categories[selectedCategory];
     internal ListView Rows=>table;
@@ -94,6 +94,8 @@ internal sealed class MaintenancePanel : Border,IAsyncDisposable
 #if DEBUG
     internal WindowsAppsController PackagesForVerification=>packages;
     internal ListView TableForVerification=>table;
+    internal MaintenanceStatusBar StatusBarForVerification=>statusBar;
+    internal void StatusForVerification(string text)=>status.Text=text;
     internal string CleanupSummaryForVerification=>cardValues[0].Text;
     internal Func<int,Task> AnalyzeStepForVerification;
     internal bool CleanEnabledForVerification=>change.IsEnabled;
@@ -204,7 +206,7 @@ internal sealed class MaintenancePanel : Border,IAsyncDisposable
         cancel=new Button{Content="Cancel",MinHeight=32,Margin=new(0,0,8,6)};cancel.SetResourceReference(StyleProperty,"AuxiliaryAction");
         cancel.Click+=(_,_)=>{reading.Cancel();status.Text="Cancelling…";};
         foreach(var button in new[]{change,protectedReview,restore,resetDefault,restorePoint,export,import,findLeftovers,openTweak,cancel})actions.Children.Add(button);
-        status.SetResourceReference(TextBlock.ForegroundProperty,"Muted");Grid.SetRow(status,5);body.Children.Add(status);
+        status.SetResourceReference(TextBlock.ForegroundProperty,"Muted");statusBar=new(status,(text,tone)=>{var pill=Chip(text,tone);pill.Tag=tone;return pill;});Grid.SetRow(statusBar.Root,5);body.Children.Add(statusBar.Root);
         Child=grid;table.SelectionChanged+=(_,_)=>{if(table.SelectedItem is MaintenanceRow row)selections[Category]=row.Id;Explain();UpdateActions();if(Category=="Windows apps")packages.RebuildActionBar();};
         var groupCaption=new FrameworkElementFactory(typeof(TextBlock));groupCaption.SetBinding(TextBlock.TextProperty,new Binding("Name"));groupCaption.SetValue(TextBlock.FontWeightProperty,FontWeights.SemiBold);groupCaption.SetValue(MarginProperty,new Thickness(8,12,0,6));groupCaption.SetResourceReference(TextBlock.ForegroundProperty,"Muted");
         table.GroupStyle.Add(new GroupStyle{HeaderTemplate=new DataTemplate{VisualTree=groupCaption}});
@@ -417,6 +419,8 @@ internal sealed class MaintenancePanel : Border,IAsyncDisposable
     async Task AnalyzeAll()
     {
         var rows=Maintenance.Read("Cleanup",reading.Token);
+        // MAINT-93: the batch keeps its "i of N" step on the status bar while each row is analysed
+        analyzingAll=true;try{
         for(int i=0;i<rows.Length;i++)
         {
             reading.Token.ThrowIfCancellationRequested();
@@ -429,6 +433,7 @@ internal sealed class MaintenancePanel : Border,IAsyncDisposable
             catch(Exception error)when(error is IOException or InvalidDataException or UnauthorizedAccessException or System.ComponentModel.Win32Exception)
             {PublishReview(rows[i] with{State="Unavailable",Details="Could not review this category.\n"+error.Message,Bytes=null,CanChange=false});}
         }
+        }finally{analyzingAll=false;}
         status.Text="All categories reviewed. Nothing has been removed.";
     }
     async Task AnalyzeRow(MaintenanceRow row,bool allowElevation)
@@ -436,7 +441,7 @@ internal sealed class MaintenancePanel : Border,IAsyncDisposable
         analyzedRows.Remove(row.Id);
         if(reviews.Remove(row.Id,out var previous))previous.Dispose();
         if(elevatedReviews.Remove(row.Id,out var old))await old.DisposeAsync();
-        var target=CleanupReview.Targets.Single(t=>t.Id==row.Id);status.Text="Analyzing "+row.Name+"…";
+        var target=CleanupReview.Targets.Single(t=>t.Id==row.Id);if(!analyzingAll)status.Text="Analyzing "+row.Name+"…";
         PublishReview(row with{State="Analyzing…",CanChange=false});
         MaintenanceRow result;
         if(allowElevation&&row.Id is ("windows-temp" or "error-reports"))
@@ -507,7 +512,7 @@ internal sealed class MaintenancePanel : Border,IAsyncDisposable
         }
         if(reading.IsCancellationRequested){reading.Dispose();reading=new();}
         await Load();
-        status.Text=$"{cleaned:N0} of {chosen.Length:N0} leftover startup records cleaned; each can be restored."+(failures.Count>0?" Not cleaned: "+string.Join("; ",failures.Take(3))+(failures.Count>3?$" and {failures.Count-3} more":""):"");
+        statusBar.Show(MaintenanceStatusBar.Leftovers(cleaned,chosen.Length,failures));
     }
     /// MAINT-90: the selected Security check rows, each through its own worker and journaled like a Windows tweak, so
     /// Restore returns any of them. Machine settings use the administrator session, which asks once.
@@ -539,8 +544,7 @@ internal sealed class MaintenancePanel : Border,IAsyncDisposable
         }
         if(reading.IsCancellationRequested){reading.Dispose();reading=new();}
         await Load();
-        status.Text=$"{done:N0} of {chosen.Length:N0} setting{(chosen.Length==1?"":"s")} "+(apply?"set to the recommended value; each can be restored.":"restored to the original value.")+
-            (failures.Count>0?" Not changed: "+string.Join("; ",failures.Take(3))+(failures.Count>3?$" and {failures.Count-3} more":""):"");
+        statusBar.Show(MaintenanceStatusBar.Security(apply,done,chosen.Length,failures));
     }
     // Desktop programs and Chocolatey run from the approved administrator session (no further UAC); Store and Scoop
     // stay with the current user. Without an approved session the uninstaller may ask Windows for elevation itself.
@@ -595,7 +599,7 @@ internal sealed class MaintenancePanel : Border,IAsyncDisposable
             if(!proceed)proceed=MessageBox.Show(Window.GetWindow(this),"The restore point was not created:\n"+point.Message+"\n\nUninstall anyway?","Restore point",MessageBoxButton.YesNo,MessageBoxImage.Warning,MessageBoxResult.No)==MessageBoxResult.Yes;
             if(!proceed){status.Text="Uninstall not started. "+point.Message;return;}
         }
-        var results=new List<string>();int removed=0;
+        var results=new List<string>();int removed=0,failed=0;
         foreach(var app in ordered)
         {
             if(reading.IsCancellationRequested){results.Add(app.Name+": Not started (cancelled)");continue;}
@@ -604,12 +608,12 @@ internal sealed class MaintenancePanel : Border,IAsyncDisposable
             try{outcome=await Uninstall(app,answer.Quiet);}
             catch(Exception error)when(error is IOException or InvalidOperationException or UnauthorizedAccessException or System.ComponentModel.Win32Exception or System.Runtime.InteropServices.COMException)
             {outcome=new("Failed",error.Message);}
-            if(outcome.State=="Removed"){removed++;removedApps[app.Id]=(app,"Removed");}
+            if(outcome.State=="Removed"){removed++;removedApps[app.Id]=(app,"Removed");}else if(outcome.State=="Failed")failed++;
             results.Add(app.Name+": "+outcome.State+(outcome.Message.Length>0?" — "+outcome.Message:""));status.Text=results[^1];
         }
         if(reading.IsCancellationRequested){reading.Dispose();reading=new();}
         await Load();
-        status.Text=ordered.Length==1?results[0]:$"{removed:N0} of {ordered.Length:N0} apps uninstalled. Select a removed app to find its leftovers.";
+        if(ordered.Length==1)status.Text=results[0];else statusBar.Show(MaintenanceStatusBar.Uninstalled(removed,failed,ordered.Length));
 #if DEBUG
         UninstallResultsForVerification=results.ToArray();
 #endif
