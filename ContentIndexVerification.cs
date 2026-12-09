@@ -260,11 +260,20 @@ public partial class MainWindow
             settings = new SettingsWindow(this);
             try
             {
+                settings.ShowServices();
+                settings.Show();
+                await Until(() => settings.Body.IsVisible, 5);
                 await settings.RefreshIndex();
                 var scopeRows = settings.ContentScopes.Items.Cast<SettingsWindow.ContentScopeRow>().ToList();
-                check(settings.ContentIndexPanel.Visibility == System.Windows.Visibility.Visible && settings.ContentIndexStatus.Text.StartsWith("4 files indexed · 3", StringComparison.Ordinal)
+                var contentTiles = (settings.ContentTiles.ItemsSource as IEnumerable<SettingsWindow.ServiceTile>)?.ToList() ?? [];
+                check(settings.ContentIndexPanel.Visibility == System.Windows.Visibility.Visible && contentTiles.Count == 3 && contentTiles[0].Value == "4" && contentTiles[0].Label == "files indexed"
+                    && contentTiles[1].Label == "index size" && contentTiles[2].Label == "waiting" && settings.ContentIndexStatus.Visibility == System.Windows.Visibility.Collapsed
                     && scopeRows.Count == 1 && scopeRows[0].Path == docs && scopeRows[0].Detail.StartsWith("4 of 7 files indexed · 1 waiting", StringComparison.Ordinal) && scopeRows[0].Detail.Contains("2 not indexable"),
-                    "CONTENT-03: Settings lists the indexed folder with its counts and the index size: " + settings.ContentIndexStatus.Text + " | " + string.Join(" | ", scopeRows.Select(r => r.Path + ": " + r.Detail)));
+                    "CONTENT-03: Settings lists the indexed folder with its counts and the index size: " + string.Join(", ", contentTiles.Select(t => t.Value + " " + t.Label)) + " | " + string.Join(" | ", scopeRows.Select(r => r.Path + ": " + r.Detail)));
+                var counts = scopeRows.FirstOrDefault()?.Counts.Select(c => c.Text).ToList() ?? [];
+                check(scopeRows.Count == 1 && Math.Abs(scopeRows[0].Progress - 4.0 / 7) < 0.001 && scopeRows[0].Indexed == "4 of 7 files indexed" && counts.Contains("1 waiting") && counts.Contains("2 not indexable"),
+                    "SERVICES-03: the folder is a progress bar of files read with coloured count chips: " + (scopeRows.FirstOrDefault()?.Progress ?? -1).ToString("0.000") + " " + string.Join(", ", counts));
+                await S1Verification.Snapshot(settings, root, "services-content-index");
             }
             finally { settings.Close(); }
 

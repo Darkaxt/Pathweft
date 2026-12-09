@@ -1,6 +1,16 @@
 # Pathweft specification
 
-Version 1.144 - 2026-12-09. Owner: Darkaxt.
+Version 1.145 - 2026-12-09. Owner: Darkaxt.
+
+### Services index as proper UI (S156)
+
+Owner (2026-12-09, verbatim): "launch a gemini neon medium agent and identify how many areas in the app are still using blurbs of text instead of proper UIs". The audit is issue #46; the owner on 1.1.184 (verbatim): "Start working on #46". Item 3 of the audit: Settings > Services > Pathweft index and Indexed contents were status sentences joined with dots, and each root and folder a two-line text.
+
+| ID | Required behavior and acceptance |
+| --- | --- |
+| SERVICES-03 | Settings > Services shows the Pathweft index as the network monitor section does (SERVICES-02): chips for its state (Running in the allowed green, Updating with the roots being read in the caution colour, roots unavailable in red; Not answering in red, Not installed in the caution colour with the reason below) and tiles for entries (with how many drives and folders), memory and running time (with the version). The drives and folder roots sit in a panel, each row with its name, kind and entry count apart, a state pill with a coloured dot, and its error in red on a line of its own. Indexed contents shows tiles for files indexed (of how many in how many folders), index size and files waiting (the transfer-warning colour while any wait, saying whether they are being read now or when Pathweft is idle); each folder is a panel with its path, when it was last checked, a progress bar of files indexed (accent while files remain, the allowed green when complete), the count, chips for waiting and changed (transfer-warning), failed (red), not indexable and unavailable (muted), and its error in red. Acceptance: the `index-service` scenario checks the chips, tiles and root rows against the substitute service and saves a capture of the page; the `content-index` scenario checks the content tiles, the folder's progress (4 of 7) and its count chips and saves a capture; the captures are inspected. |
+
+Help (Settings > Services), `whatsnew.txt` (CRLF) top entry `## 1.1.186 | 2026-12-09 | Index services as cards`, release notes `docs/releases/1.1.186.md` and plan S156 row cover SERVICES-03.
 
 ### HTML parser security advisory (S155)
 
@@ -3113,6 +3123,7 @@ Specification 1.125 (owner on 1.1.165 and 1.1.166, 2026-12-07): PREVIEW-46, COLS
 Specification 1.126 (2026-12-07): MAINT-50..MAINT-63 (stage S138): Windows apps becomes a multi-source package manager (Discover / Updates / Installed) covering WinGet CLI, Scoop, Chocolatey, npm, pip, Cargo (crates.io source builds), .NET Tool, PowerShell 5 and PowerShell 7; collapsible filter pane with Sources tree and search options; per-package options dialog; serialized operation queue with live output, Windows Installer wait and retry variants; typed `package-operation` elevation through Pathweft's administrator session; minimal editable My forks list and ignore/skip/pause hard gate enforced at list building, queue submission and operation start including the elevated worker; Help, whatsnew, notices and DEBUG fixture-driven verification (`MaintenancePackagesVerification.cs`).
 Specification 1.127 (owner on 1.1.168, 2026-12-07): MAINT-64..MAINT-68 (stage S139): Windows apps filter pane closed by default, whole select-all toggle, manager lists alongside the Windows scan, automatic fork detection (another publisher installed inside the app folder, or an installer program replaced by an unstamped build) added once to My forks. P1b moves to a later stage.
 Specification 1.128 (owner on 1.1.168, 2026-12-07): PREVIEW-47..PREVIEW-49 (stage S140): picture in picture resizable from its free corner and edges with a saved size, and the preview's arrows browse files while nothing is marked.
+Specification 1.145 (owner, 2026-12-09, #46 item 3): SERVICES-03 (stage S156): the Pathweft index and Indexed contents on the Services page as chips, tiles, panels and progress bars.
 Specification 1.144 (owner on 1.1.184, 2026-12-09): PREVIEW-54 (stage S155): AngleSharp 1.11.1, AngleSharp.Css 1.6.0 and HtmlSanitizer 11.0.88 for the AngleSharp advisory GHSA-h5fx-ppwm-hhh5.
 Specification 1.143 (owner on 1.1.183, 2026-12-09): MAINT-90 and MAINT-91 (stage S154): Security check rows with one registry value can be applied and restored, one or several at a time, and the table has a Why column.
 Specification 1.142 (owner on 1.1.182, 2026-12-09): PREVIEW-53 (stage S153): a preview still loading after 3 s says which step it waits on, offers Try again, and slow loads are logged with their steps and the worker threads.

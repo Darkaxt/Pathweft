@@ -250,7 +250,7 @@ public partial class SettingsWindow
     {
         static string Chips(System.Windows.Controls.ItemsControl c) => string.Join(" · ", (c.ItemsSource as IEnumerable<ServiceChip> ?? Array.Empty<ServiceChip>()).Select(x => x.Text));
         static string Tiles(System.Windows.Controls.ItemsControl c) => string.Join(" · ", (c.ItemsSource as IEnumerable<ServiceTile> ?? Array.Empty<ServiceTile>()).Select(t => t.Value + " " + t.Label + (string.IsNullOrEmpty(t.Detail) ? "" : " (" + t.Detail + ")")));
-        var lines = new List<string> { IndexStatus.Text, "Network monitor: " + Chips(NetworkServiceChips) };
+        var lines = new List<string> { "Index: " + Chips(IndexChips) + (IndexTiles.Visibility == Visibility.Visible ? " · " + Tiles(IndexTiles) : " · " + IndexStatus.Text), "Network monitor: " + Chips(NetworkServiceChips) };
         if (NetworkServiceStatus.Visibility == Visibility.Visible) lines.Add(NetworkServiceStatus.Text);
         if (NetworkServiceDetails.Visibility == Visibility.Visible)
         {

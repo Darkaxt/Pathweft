@@ -362,23 +362,32 @@
             <Button x:Name="ServicesRefresh" Content="Refresh" Style="{StaticResource Tab}" Click="ServicesRefresh_Click" HorizontalAlignment="Left" Margin="0,0,0,8"/>
             <TextBlock Text="Pathweft index" FontWeight="SemiBold" Margin="0,4,0,6"/>
             <TextBlock Style="{StaticResource Hint}" Text="Pathweft's own file index answers searches and folder sizes. NTFS drives are indexed completely and kept current; other drives, network shares and folders are added as folder roots and checked again as often as they change, at least every 6 hours. Setup installs and updates the service."/>
-            <TextBlock x:Name="IndexStatus" TextWrapping="Wrap" Margin="0,6,0,4" AutomationProperties.Name="Pathweft index status" AutomationProperties.LiveSetting="Polite"/>
+            <ItemsControl x:Name="IndexChips" ItemTemplate="{StaticResource ServiceChipTemplate}" ItemsPanel="{StaticResource ServiceChipPanel}" Margin="0,6,0,2" AutomationProperties.Name="Pathweft index state"/>
+            <TextBlock x:Name="IndexStatus" TextWrapping="Wrap" Margin="0,2,0,4" AutomationProperties.Name="Pathweft index status" AutomationProperties.LiveSetting="Polite"/>
+            <ItemsControl x:Name="IndexTiles" ItemTemplate="{StaticResource ServiceTileTemplate}" ItemsPanel="{StaticResource ServiceTilePanel}" Margin="0,4,-8,0" Visibility="Collapsed" AutomationProperties.Name="Pathweft index figures"/>
+            <Border Style="{StaticResource ServicePanel}" Margin="0,0,0,8">
             <ItemsControl x:Name="IndexStores" AutomationProperties.Name="Indexed drives and folders">
               <ItemsControl.ItemTemplate><DataTemplate>
-                <Grid Margin="0,0,0,4">
-                  <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/><ColumnDefinition Width="34"/><ColumnDefinition Width="34"/></Grid.ColumnDefinitions>
+                <Grid Margin="0,3">
+                  <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/><ColumnDefinition Width="Auto"/><ColumnDefinition Width="34"/><ColumnDefinition Width="34"/></Grid.ColumnDefinitions>
                   <StackPanel VerticalAlignment="Center">
-                    <TextBlock Text="{Binding Title}" TextTrimming="CharacterEllipsis" ToolTip="{Binding Title}"/>
-                    <TextBlock Text="{Binding Detail}" Style="{StaticResource Hint}" TextWrapping="Wrap"/>
+                    <TextBlock Text="{Binding Title}" TextTrimming="CharacterEllipsis" ToolTip="{Binding Title}" Foreground="{DynamicResource Palette.E8EEF6}"/>
+                    <TextBlock Text="{Binding Kind}" FontSize="11" Foreground="{DynamicResource Palette.8A97AA}"/>
+                    <TextBlock Text="{Binding Error}" FontSize="11" Foreground="{DynamicResource RiskHigh}" TextWrapping="Wrap" Visibility="{Binding ErrorVisible}"/>
                   </StackPanel>
-                  <Border Grid.Column="1" CornerRadius="4" Padding="7,2" Margin="8,0,6,0" VerticalAlignment="Center" Background="{DynamicResource Palette.14FFFFFF}">
-                    <TextBlock Text="{Binding State}" FontSize="11" Foreground="{Binding StateBrush}"/>
+                  <TextBlock Grid.Column="1" Text="{Binding Entries}" FontSize="11" Foreground="{DynamicResource Palette.8A97AA}" VerticalAlignment="Center" Margin="8,0,0,0" Typography.NumeralAlignment="Tabular"/>
+                  <Border Grid.Column="2" CornerRadius="4" Padding="7,2" Margin="10,0,6,0" VerticalAlignment="Center" Background="{DynamicResource Palette.14FFFFFF}">
+                    <StackPanel Orientation="Horizontal">
+                      <Ellipse Width="7" Height="7" Margin="0,0,6,0" VerticalAlignment="Center" Fill="{Binding StateBrush}"/>
+                      <TextBlock Text="{Binding State}" FontSize="11" Foreground="{DynamicResource Palette.E8EEF6}"/>
+                    </StackPanel>
                   </Border>
-                  <Button Grid.Column="2" Style="{StaticResource Ghost}" Padding="7,5" Content="&#xE72C;" FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets" ToolTip="Rescan" AutomationProperties.Name="Rescan" Visibility="{Binding RescanVisible}" Click="IndexRescan_Click"/>
-                  <Button Grid.Column="3" Style="{StaticResource Ghost}" Padding="7,5" Content="&#xE74D;" FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets" ToolTip="Remove folder root" AutomationProperties.Name="Remove folder root" Visibility="{Binding RemoveVisible}" Click="IndexRemove_Click"/>
+                  <Button Grid.Column="3" Style="{StaticResource Ghost}" Padding="7,5" Content="&#xE72C;" FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets" ToolTip="Rescan" AutomationProperties.Name="Rescan" Visibility="{Binding RescanVisible}" Click="IndexRescan_Click"/>
+                  <Button Grid.Column="4" Style="{StaticResource Ghost}" Padding="7,5" Content="&#xE74D;" FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets" ToolTip="Remove folder root" AutomationProperties.Name="Remove folder root" Visibility="{Binding RemoveVisible}" Click="IndexRemove_Click"/>
                 </Grid>
               </DataTemplate></ItemsControl.ItemTemplate>
             </ItemsControl>
+            </Border>
             <WrapPanel Margin="0,2,0,0">
               <Button x:Name="IndexAddFolder" Content="Add folder…" Style="{StaticResource Tab}" Click="IndexAddFolder_Click"/>
               <Button x:Name="IndexRefresh" Content="Refresh" Style="{StaticResource Tab}" Click="IndexRefresh_Click"/>
@@ -390,16 +399,25 @@
               <TextBlock Text="Indexed contents" FontWeight="SemiBold" Margin="0,12,0,6"/>
               <TextBlock Style="{StaticResource Hint}" Text="Folders whose file contents are searchable with content:word in the address bar. Add a folder here or with the Index contents button on the bottom bar; the button beside a folder stops indexing it. Pathweft reads the files in the background, fetching cloud files once; the index keeps words and their locations, not the text."/>
               <TextBlock x:Name="ContentIndexStatus" TextWrapping="Wrap" Margin="0,6,0,4" AutomationProperties.Name="Content index status" AutomationProperties.LiveSetting="Polite"/>
+              <ItemsControl x:Name="ContentTiles" ItemTemplate="{StaticResource ServiceTileTemplate}" ItemsPanel="{StaticResource ServiceTilePanel}" Margin="0,6,-8,0" Visibility="Collapsed" AutomationProperties.Name="Content index figures"/>
               <ItemsControl x:Name="ContentScopes" AutomationProperties.Name="Folders with indexed contents">
                 <ItemsControl.ItemTemplate><DataTemplate>
-                  <Grid Margin="0,0,0,4">
-                    <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="34"/></Grid.ColumnDefinitions>
-                    <StackPanel VerticalAlignment="Center">
-                      <TextBlock Text="{Binding Path}" TextTrimming="CharacterEllipsis" ToolTip="{Binding Path}"/>
-                      <TextBlock Text="{Binding Detail}" Style="{StaticResource Hint}" TextWrapping="Wrap"/>
-                    </StackPanel>
-                    <Button Grid.Column="1" Style="{StaticResource Ghost}" Padding="7,5" Content="&#xE74D;" FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets" ToolTip="Stop indexing contents" AutomationProperties.Name="Stop indexing contents" Click="ContentScopeRemove_Click"/>
-                  </Grid>
+                  <Border Style="{StaticResource ServicePanel}" Margin="0,0,0,8" AutomationProperties.Name="{Binding Path}" AutomationProperties.HelpText="{Binding Detail}">
+                    <Grid>
+                      <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="34"/></Grid.ColumnDefinitions>
+                      <StackPanel VerticalAlignment="Center">
+                        <DockPanel>
+                          <TextBlock DockPanel.Dock="Right" Text="{Binding Checked}" FontSize="11" Foreground="{DynamicResource Palette.8A97AA}" VerticalAlignment="Center" Margin="8,0,0,0"/>
+                          <TextBlock Text="{Binding Path}" TextTrimming="CharacterEllipsis" ToolTip="{Binding Path}" Foreground="{DynamicResource Palette.E8EEF6}"/>
+                        </DockPanel>
+                        <ProgressBar Height="5" Minimum="0" Maximum="1" Value="{Binding Progress, Mode=OneWay}" Foreground="{Binding BarBrush}" Margin="0,6,0,4" AutomationProperties.Name="Files indexed"/>
+                        <TextBlock Text="{Binding Indexed}" FontSize="11" Foreground="{DynamicResource Palette.8A97AA}"/>
+                        <ItemsControl ItemsSource="{Binding Counts}" ItemTemplate="{StaticResource ServiceChipTemplate}" ItemsPanel="{StaticResource ServiceChipPanel}" Margin="0,4,0,0" Visibility="{Binding CountsVisible}"/>
+                        <TextBlock Text="{Binding Error}" FontSize="11" Foreground="{DynamicResource RiskHigh}" TextWrapping="Wrap" Margin="0,2,0,0" Visibility="{Binding ErrorVisible}"/>
+                      </StackPanel>
+                      <Button Grid.Column="1" Style="{StaticResource Ghost}" Padding="7,5" VerticalAlignment="Top" Content="&#xE74D;" FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets" ToolTip="Stop indexing contents" AutomationProperties.Name="Stop indexing contents" Click="ContentScopeRemove_Click"/>
+                    </Grid>
+                  </Border>
                 </DataTemplate></ItemsControl.ItemTemplate>
               </ItemsControl>
               <WrapPanel Margin="0,2,0,0">

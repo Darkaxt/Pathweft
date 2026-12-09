@@ -1,6 +1,10 @@
 # Every release's notes, newest first, shown by What's new (WhatsNewWindow.cs).
 # "## version | date | title", then the notes: "- " a point, a line in ** ** a heading, anything else a paragraph.
 
+## 1.1.186 | 2026-12-09 | Index services as cards
+- **Settings > Services**: the Pathweft index now shows its state as coloured chips (running, updating, roots that cannot be read) and its entries, memory and running time as tiles, like the network monitor. Each drive and folder root shows its kind, entries and a coloured state dot, with any error in red on its own line.
+- **Settings > Services > Indexed contents**: files indexed, the index size and files waiting are tiles, and each folder is a card with a progress bar of its files, coloured counts of waiting, changed, failed and not indexable files, and when it was last checked.
+
 ## 1.1.185 | 2026-12-09 | HTML parser security fix
 - **HTML preview and ebook reader**: a crafted page with a tag carrying tens of thousands of attributes no longer keeps the preview busy for seconds. Pathweft now uses AngleSharp 1.11.1 and HtmlSanitizer 11.0.88, which fix AngleSharp security advisory GHSA-h5fx-ppwm-hhh5.
 

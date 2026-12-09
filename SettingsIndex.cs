@@ -11,10 +11,13 @@ namespace FileExplorer;
 // SEARCH-07: Settings > Services > Pathweft index (SERVICES-01 moved it from Windows integration).
 public partial class SettingsWindow
 {
-    internal sealed record IndexStoreRow(string Name, string Title, string Detail, string State, Brush StateBrush, bool Folder, bool CanRescan)
+    // #46 item 3: a drive or folder root as its own row: kind, entry count, state pill and its error on a line of its own.
+    internal sealed record IndexStoreRow(string Name, string Title, string Kind, string Entries, string Error, string State, Brush StateBrush, bool Folder, bool CanRescan)
     {
         public Visibility RescanVisible => CanRescan ? Visibility.Visible : Visibility.Collapsed;
         public Visibility RemoveVisible => Folder ? Visibility.Visible : Visibility.Collapsed;
+        public Visibility ErrorVisible => string.IsNullOrEmpty(Error) ? Visibility.Collapsed : Visibility.Visible;
+        public string Detail => $"{Kind} · {Entries}" + (string.IsNullOrEmpty(Error) ? "" : " · " + Error);
     }
     internal IndexServiceStatus IndexServiceState { get; private set; }
     int indexRefresh;
@@ -23,6 +26,7 @@ public partial class SettingsWindow
     {
         int generation = ++indexRefresh;
         IndexStatus.Text = "Reading the index status…";
+        IndexStatus.Visibility = Visibility.Visible;
         IndexServiceStatus status = null; string failure = null;
         var service = IndexedSearch.Service;
         try { status = await service.StatusAsync(CancellationToken.None); }
@@ -33,13 +37,26 @@ public partial class SettingsWindow
         if (status != null)
         {
             var updating = status.Stores.Where(s => s.State is not ("ready" or "offline" or "error")).ToList();
-            IndexStatus.Text = $"Running · version {status.Version} · up {Uptime(status.UptimeSeconds)} · {status.Stores.Sum(s => (double)s.Items):N0} entries · {MainWindow.Fmt((long)status.PrivateBytes)} memory"
-                + (updating.Count > 0 ? $" · updating {string.Join(", ", updating.Select(s => s.Name))}" : "");
+            int failing = status.Stores.Count(s => s.State is "offline" or "error");
+            IndexStatus.Visibility = Visibility.Collapsed;
+            var chips = new List<ServiceChip> { new("Running", ServiceBrush("NetworkAllowed")) };
+            if (updating.Count > 0) chips.Add(new("Updating " + string.Join(", ", updating.Select(s => s.Name)), ServiceBrush("RiskCaution")));
+            if (failing > 0) chips.Add(new(failing == 1 ? "1 root unavailable" : $"{failing} roots unavailable", ServiceBrush("RiskHigh")));
+            IndexChips.ItemsSource = chips;
+            IndexTiles.ItemsSource = new[]
+            {
+                Tile($"{status.Stores.Sum(s => (double)s.Items):N0}", "entries", $"{status.Stores.Count} drives and folders"),
+                Tile(MainWindow.Fmt((long)status.PrivateBytes), "memory"),
+                Tile(Uptime(status.UptimeSeconds), "running for", "version " + status.Version),
+            };
+            IndexTiles.Visibility = Visibility.Visible;
             IndexStores.ItemsSource = status.Stores.OrderBy(s => s.Kind == "folder").ThenBy(s => s.Name, StringComparer.OrdinalIgnoreCase).Select(Row).ToList();
         }
         else
         {
-            IndexStatus.Text = failure ?? (IndexServiceSetup.Installed ? service.LastConnectError ?? "Installed, but not answering." : "Not installed. Searches are unavailable and folder sizes are measured on disk.");
+            IndexStatus.Text = failure ?? (IndexServiceSetup.Installed ? service.LastConnectError ?? "Installed, but not answering." : "Searches are unavailable and folder sizes are measured on disk.");
+            IndexChips.ItemsSource = new[] { IndexServiceSetup.Installed ? new ServiceChip("Not answering", ServiceBrush("RiskHigh")) : new ServiceChip("Not installed", ServiceBrush("RiskCaution")) };
+            IndexTiles.ItemsSource = null; IndexTiles.Visibility = Visibility.Collapsed;
             IndexStores.ItemsSource = null;
         }
         IndexAddFolder.IsEnabled = status != null;
@@ -52,7 +69,12 @@ public partial class SettingsWindow
     }
 
     // CONTENT-01/03: the content scopes, their per-state counts and the store size, from the service.
-    internal sealed record ContentScopeRow(string Path, string Detail);
+    // #46 item 3: each folder as a progress bar of files read, coloured count chips, its last check and its error.
+    internal sealed record ContentScopeRow(string Path, string Detail, double Progress, string Indexed, Brush BarBrush, IReadOnlyList<ServiceChip> Counts, string Checked, string Error)
+    {
+        public Visibility CountsVisible => Counts.Count == 0 ? Visibility.Collapsed : Visibility.Visible;
+        public Visibility ErrorVisible => string.IsNullOrEmpty(Error) ? Visibility.Collapsed : Visibility.Visible;
+    }
     async Task RefreshContentScopes(IndexServiceStatus status, int generation)
     {
         if (status?.HasContentIndex != true) { ContentIndexPanel.Visibility = Visibility.Collapsed; return; }
@@ -61,10 +83,36 @@ public partial class SettingsWindow
         catch (InvalidOperationException ex) { failure = ex.Message; }
         if (generation != indexRefresh) return;
         ContentIndexPanel.Visibility = Visibility.Visible;
-        if (content == null) { ContentIndexStatus.Text = failure ?? IndexServiceClient.NotRunning; ContentScopes.ItemsSource = null; return; }
-        ContentIndexStatus.Text = content.Scopes.Count == 0 ? "No folder's contents are indexed."
-            : $"{content.Scopes.Sum(s => s.Current):N0} files indexed · {MainWindow.Fmt(content.StoreBytes)} index" + (content.Waiting > 0 ? $" · {content.Waiting:N0} waiting" + (ContentIndexing.Running ? ", indexing" : "") : "");
-        ContentScopes.ItemsSource = content.Scopes.OrderBy(s => s.Path, StringComparer.OrdinalIgnoreCase).Select(s => new ContentScopeRow(s.Path, ScopeDetail(s))).ToList();
+        if (content == null || content.Scopes.Count == 0)
+        {
+            ContentIndexStatus.Text = content == null ? failure ?? IndexServiceClient.NotRunning : "No folder's contents are indexed.";
+            ContentIndexStatus.Visibility = Visibility.Visible;
+            ContentTiles.ItemsSource = null; ContentTiles.Visibility = Visibility.Collapsed;
+            ContentScopes.ItemsSource = null; return;
+        }
+        ContentIndexStatus.Visibility = Visibility.Collapsed;
+        ContentTiles.ItemsSource = new[]
+        {
+            Tile($"{content.Scopes.Sum(s => s.Current):N0}", "files indexed", $"of {content.Scopes.Sum(s => s.Files):N0} in {content.Scopes.Count} " + (content.Scopes.Count == 1 ? "folder" : "folders")),
+            Tile(MainWindow.Fmt(content.StoreBytes), "index size"),
+            Tile($"{content.Waiting:N0}", "waiting", content.Waiting > 0 ? ContentIndexing.Running ? "being read now" : "read when Pathweft is idle" : null, content.Waiting > 0 ? ServiceBrush("TransferWarn") : null),
+        };
+        ContentTiles.Visibility = Visibility.Visible;
+        ContentScopes.ItemsSource = content.Scopes.OrderBy(s => s.Path, StringComparer.OrdinalIgnoreCase).Select(ScopeRow).ToList();
+    }
+
+    ContentScopeRow ScopeRow(ContentScopeStatus s)
+    {
+        Brush warn = ServiceBrush("TransferWarn"), high = ServiceBrush("RiskHigh"), muted = ServiceBrush("Muted");
+        var counts = new List<ServiceChip>();
+        if (s.Pending > 0) counts.Add(new($"{s.Pending:N0} waiting", warn));
+        if (s.Stale > 0) counts.Add(new($"{s.Stale:N0} changed", warn));
+        if (s.Failed > 0) counts.Add(new($"{s.Failed:N0} failed", high));
+        if (s.Unsupported > 0) counts.Add(new($"{s.Unsupported:N0} not indexable", muted));
+        if (s.Unavailable > 0) counts.Add(new($"{s.Unavailable:N0} unavailable", muted));
+        bool complete = s.Files > 0 && s.Current + s.Unsupported + s.Unavailable >= s.Files && s.Pending == 0 && s.Stale == 0;
+        return new(s.Path, ScopeDetail(s), s.Files > 0 ? Math.Clamp((double)s.Current / s.Files, 0, 1) : 0, $"{s.Current:N0} of {s.Files:N0} files indexed",
+            ServiceBrush(complete ? "NetworkAllowed" : "Accent"), counts, s.Reconciled > 0 ? "checked " + ContentIndexing.When(s.Reconciled) : "not checked yet", s.Error);
     }
 
     static string ScopeDetail(ContentScopeStatus s)
@@ -99,9 +147,7 @@ public partial class SettingsWindow
         };
         string resource = store.State switch { "ready" => null, "offline" or "error" => "RiskHigh", _ => "RiskCaution" };
         var brush = resource != null && TryFindResource(resource) is Brush risk ? risk : TryFindResource("Palette.E8EEF6") as Brush ?? Brushes.White;
-        string detail = $"{(folder ? "Folder root" : "NTFS drive")} · {store.Items:N0} entries";
-        if (store.Error is { Length: > 0 } error) detail += " · " + error;
-        return new(store.Name, folder ? store.Name : store.Name + "\\", detail, state, brush, folder, store.State is "ready" or "error" or "offline");
+        return new(store.Name, folder ? store.Name : store.Name + "\\", folder ? "Folder root" : "NTFS drive", $"{store.Items:N0} entries", store.Error, state, brush, folder, store.State is "ready" or "error" or "offline");
     }
 
     async void IndexRefresh_Click(object sender, RoutedEventArgs e) => await RefreshIndex();

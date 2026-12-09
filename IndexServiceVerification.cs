@@ -216,10 +216,22 @@ public partial class MainWindow
             var settings = new SettingsWindow(this);
             try
             {
+                settings.ShowServices();
+                settings.Show();
+                for (int i = 0; i < 100 && !settings.Body.IsVisible; i++) await Task.Delay(50);
                 await settings.RefreshIndex();
                 var rows = settings.IndexStores.Items.Cast<SettingsWindow.IndexStoreRow>().ToList();
-                check(settings.IndexStatus.Text.StartsWith("Running · version 0.1.0 · 3,000,010 entries", StringComparison.Ordinal) && settings.IndexStatus.Text.Contains("updating H:\\"),
-                    "SEARCH-07: the status line shows version, entries, memory and updating stores: " + settings.IndexStatus.Text);
+                var chips = (settings.IndexChips.ItemsSource as IEnumerable<SettingsWindow.ServiceChip>)?.Select(c => c.Text).ToList() ?? [];
+                var tiles = (settings.IndexTiles.ItemsSource as IEnumerable<SettingsWindow.ServiceTile>)?.ToList() ?? [];
+                check(chips.SequenceEqual(["Running", "Updating H:\\", "1 root unavailable"]) && settings.IndexStatus.Visibility == System.Windows.Visibility.Collapsed,
+                    "SERVICES-03: the index state is coloured chips (running, updating, unavailable roots), not a status line: " + string.Join(", ", chips));
+                check(tiles.Count == 3 && tiles[0].Value == "3,000,010" && tiles[0].Label == "entries" && tiles[1].Label == "memory" && tiles[2].Label == "running for" && tiles[2].Detail == "version 0.1.0"
+                    && settings.IndexTiles.IsVisible,
+                    "SERVICES-03: entries, memory and running time are figure tiles: " + string.Join(", ", tiles.Select(t => t.Value + " " + t.Label + " " + t.Detail)));
+                check(rows.Count == 3 && rows[0].Kind == "NTFS drive" && rows[0].Entries == "3,000,000 entries" && rows[0].ErrorVisible != System.Windows.Visibility.Visible
+                    && rows[2].Error == "The network path was not found." && rows[2].ErrorVisible == System.Windows.Visibility.Visible,
+                    "SERVICES-03: each root row shows its kind and entries apart and its error on a line of its own: " + string.Join(" | ", rows.Select(r => $"{r.Kind}/{r.Entries}/{r.Error}")));
+                await S1Verification.Snapshot(settings, root, "services-index");
                 check(rows.Count == 3 && rows[0].Title == "C:\\" && rows[0].State == "Ready" && rows[0].RemoveVisible != System.Windows.Visibility.Visible
                     && rows[1].State == "Scanning" && rows[1].RescanVisible != System.Windows.Visibility.Visible && rows[1].RemoveVisible == System.Windows.Visibility.Visible
                     && rows[2].State == "Error" && rows[2].Detail.Contains("network path was not found"),
