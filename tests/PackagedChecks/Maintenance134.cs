@@ -83,7 +83,9 @@ sealed partial class PackageProbe
                 AutomationProperties.GetItemStatus(card)=="Selected"&&card.ToolTip!=null,
                 "Delivered Maintenance card selects its real category and summary: "+categories[i]);
             string state=(string)type.GetProperty("State",Flags).GetValue(panel);
-            Check(state=="No items found."||state.Contains("items · no changes made",StringComparison.Ordinal),
+            // MAINT-90: Security check rows can be applied, so its status counts not-met and applicable rows instead.
+            Check(state=="No items found."||state.Contains("items · no changes made",StringComparison.Ordinal)||
+                categories[i]=="Security check"&&state.Contains(" not met · ",StringComparison.Ordinal)&&state.Contains("can be applied here",StringComparison.Ordinal),
                 "Delivered category completes its actual read-only Windows query: "+categories[i]);
             var headers=((GridView)rows.View).Columns.Select(x=>AutomationProperties.GetName((GridViewColumnHeader)x.Header)).ToArray();
             foreach(var column in ((GridView)rows.View).Columns)
