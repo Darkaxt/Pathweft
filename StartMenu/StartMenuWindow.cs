@@ -5,6 +5,7 @@ using System.Windows;
 using System.Windows.Automation;
 using System.Windows.Controls;
 using System.Windows.Controls.Primitives;
+using System.Windows.Documents;
 using System.Windows.Input;
 using System.Windows.Interop;
 using System.Windows.Media;
@@ -134,6 +135,7 @@ internal sealed class StartMenuWindow : Window
         DockPanel.SetDock(matchBar, Dock.Top); leftArea.Children.Add(matchBar);
         leftArea.Children.Add(left);
         left.Content = home;
+        AcceptDrops();
 
         // StartAllBack's power button: its action, the options arrow right beside it
         powerMenu = new SkinButton(SkinButton.Area.SplitArrow, skin) { Width = 22, Padding = new Thickness(0), HorizontalContentAlignment = HorizontalAlignment.Center };
@@ -718,9 +720,138 @@ internal sealed class StartMenuWindow : Window
     void BuildHome()
     {
         home.Children.Clear();
-        foreach (var e in pinned) home.Children.Add(Row(e, options.ProgramIcon, withJumpList.Contains(e), programsList: true));
+        foreach (var e in pinned) home.Children.Add(Draggable(Row(e, options.ProgramIcon, withJumpList.Contains(e), programsList: true), e));
         if (pinned.Count > 0 && recent.Count > 0) home.Children.Add(Line());
-        foreach (var e in recent) home.Children.Add(Row(e, options.ProgramIcon, withJumpList.Contains(e), programsList: true));
+        foreach (var e in recent) home.Children.Add(Draggable(Row(e, options.ProgramIcon, withJumpList.Contains(e), programsList: true), e));
+    }
+
+    // ---- SAB-31: programs dragged onto the pinned list ----
+
+    const string DragFormat = "Pathweft.StartMenu.Entry";
+    Point? pressAt; Entry dragged; InsertionLine insertion;
+    readonly DispatcherTimer backTimer = new() { Interval = TimeSpan.FromMilliseconds(600) };
+
+    /// A program row can be dragged: onto the pinned list to pin it there or move it, or out as its shortcut file
+    /// (copied or linked, never moved, so its pinned or All Programs shortcut stays where it is).
+    internal T Draggable<T>(T row, Entry e) where T : ButtonBase
+    {
+        if (!StartMenuItems.CanPin(e)) return row;
+        row.PreviewMouseLeftButtonDown += (_, a) => pressAt = a.GetPosition(row);
+        row.PreviewMouseLeftButtonUp += (_, _) => pressAt = null;
+        row.PreviewMouseMove += (_, a) =>
+        {
+            if (a.LeftButton != MouseButtonState.Pressed || pressAt is not { } start) return;
+            var now = a.GetPosition(row);
+            if (Math.Abs(now.X - start.X) < SystemParameters.MinimumHorizontalDragDistance && Math.Abs(now.Y - start.Y) < SystemParameters.MinimumVerticalDragDistance) return;
+            pressAt = null; hover.Stop();
+            row.ReleaseMouseCapture(); // the press ends with the drag: the row does not also start the program
+            var data = new DataObject(DragFormat, e.Target);
+            data.SetFileDropList([e.Target]);
+            dragged = e;
+            try { DragDrop.DoDragDrop(row, data, DragDropEffects.Copy | DragDropEffects.Link); }
+            finally { dragged = null; backTimer.Stop(); HideInsertion(); }
+        };
+        return row;
+    }
+
+    /// The program a drag carries: a row of this menu, or one launchable file dragged in from a folder.
+    Entry DraggedEntry(IDataObject data)
+    {
+        if (dragged != null) return dragged;
+        if (data.GetDataPresent(DataFormats.FileDrop) && data.GetData(DataFormats.FileDrop) is string[] { Length: 1 } files
+            && StartMenuItems.IsLaunchable(files[0]) && File.Exists(files[0])) return StartMenuItems.Program(files[0]);
+        return null;
+    }
+
+    List<(double Top, double Height)> PinnedBounds() => home.Children.OfType<FrameworkElement>().Take(pinned.Count)
+        .Select(r => (r.TranslatePoint(new Point(), home).Y, r.ActualHeight)).ToList();
+
+    /// Where a drop lands among the pinned programs: before the first row whose middle is below the pointer.
+    internal static int InsertionIndex(IReadOnlyList<(double Top, double Height)> rows, double y)
+    {
+        for (int i = 0; i < rows.Count; i++) if (y < rows[i].Top + rows[i].Height / 2) return i;
+        return rows.Count;
+    }
+
+    /// A program that is not pinned yet drops on the pinned rows or just below them; a pinned one anywhere in the list.
+    internal static bool InPinnedArea(IReadOnlyList<(double Top, double Height)> rows, double y, double rowHeight) =>
+        rows.Count == 0 ? y < rowHeight : y < rows[^1].Top + rows[^1].Height + rowHeight / 2;
+
+    (Entry Entry, int To, double LineY) DropTarget(DragEventArgs a)
+    {
+        var entry = DraggedEntry(a.Data);
+        if (entry == null || left.Content != home) return (null, -1, 0);
+        var rows = PinnedBounds();
+        double y = a.GetPosition(home).Y;
+        if (!pinned.Contains(entry) && !InPinnedArea(rows, y, options.ProgramIcon + 8)) return (null, -1, 0);
+        int to = InsertionIndex(rows, y);
+        double line = to < rows.Count ? rows[to].Top : rows.Count > 0 ? rows[^1].Top + rows[^1].Height : 0;
+        return (entry, to, line);
+    }
+
+    void AcceptDrops()
+    {
+        home.AllowDrop = true;
+        void Over(object sender, DragEventArgs a)
+        {
+            var (entry, _, line) = DropTarget(a);
+            a.Effects = entry != null && a.AllowedEffects.HasFlag(DragDropEffects.Copy) ? DragDropEffects.Copy : DragDropEffects.None;
+            if (a.Effects == DragDropEffects.None) HideInsertion(); else ShowInsertion(line);
+            a.Handled = true;
+        }
+        home.DragEnter += Over; home.DragOver += Over;
+        home.DragLeave += (_, _) => HideInsertion();
+        home.Drop += (sender, a) =>
+        {
+            var (entry, to, _) = DropTarget(a);
+            HideInsertion(); a.Handled = true;
+            if (entry == null) return;
+            bool move = pinned.Contains(entry);
+            try
+            {
+                if (move) { if (!StartMenuItems.MovePinned(entry, to)) Notice("Windows' pin list could not be read, so the pinned programs keep their order."); }
+                else StartMenuItems.PinAt(entry, to);
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or System.Security.SecurityException) { Notice(ex.Message); }
+            _ = Refresh();
+        };
+        // as in Windows 7, a program dragged from All Programs onto Back goes back to the pinned list
+        allPrograms.AllowDrop = true;
+        allPrograms.DragEnter += (_, a) => { if (left.Content == inPlace && DraggedEntry(a.Data) != null) backTimer.Start(); a.Effects = DragDropEffects.None; a.Handled = true; };
+        allPrograms.DragOver += (_, a) => { a.Effects = DragDropEffects.None; a.Handled = true; };
+        allPrograms.DragLeave += (_, _) => backTimer.Stop();
+        backTimer.Tick += (_, _) => { backTimer.Stop(); if (left.Content == inPlace) ShowHome(); };
+    }
+
+    void ShowInsertion(double y)
+    {
+        if (insertion == null)
+        {
+            if (AdornerLayer.GetAdornerLayer(home) is not { } layer) return;
+            insertion = new InsertionLine(home, skin.LeftText);
+            layer.Add(insertion);
+        }
+        insertion.Y = y; insertion.InvalidateVisual();
+    }
+
+    void HideInsertion()
+    {
+        if (insertion == null) return;
+        AdornerLayer.GetAdornerLayer(home)?.Remove(insertion);
+        insertion = null;
+    }
+
+    /// The line a dragged program would be dropped at, across the programs list.
+    sealed class InsertionLine : Adorner
+    {
+        readonly Brush brush;
+        internal double Y;
+        internal InsertionLine(UIElement on, Brush brush) : base(on) { this.brush = brush; IsHitTestVisible = false; }
+        protected override void OnRender(DrawingContext dc)
+        {
+            double width = ((FrameworkElement)AdornedElement).ActualWidth;
+            dc.DrawRectangle(brush, null, new Rect(4, Math.Max(0, Y - 1), Math.Max(0, width - 8), 2));
+        }
     }
 
     void BuildPlaces(string user)
@@ -883,7 +1014,7 @@ internal sealed class StartMenuWindow : Window
     {
         bool open = false;
         Button row = null;
-        row = Row(e, options.AllProgramsIcon, click: e.Children == null ? null : Toggle);
+        row = Draggable(Row(e, options.AllProgramsIcon, click: e.Children == null ? null : Toggle), e);
         row.Margin = new Thickness(depth * 14, 0, 0, 0);
         if (e.Children == null) return row;
         async void Toggle()

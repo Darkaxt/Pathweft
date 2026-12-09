@@ -76,7 +76,7 @@ internal sealed class StartMenuCascade : Window
             else hover.Stop();
         };
         if (e.Kind != EntryKind.Command) row.ContextMenu = host.ItemMenu(e);
-        return row;
+        return host.Draggable(row, e); // SAB-31: onto the pinned list
     }
 
     void Hover(Action action) { hoverAction = action; hover.Stop(); hover.Start(); }

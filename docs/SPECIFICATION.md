@@ -1,6 +1,16 @@
 # Pathweft specification
 
-Version 1.139 - 2026-12-09. Owner: Darkaxt.
+Version 1.140 - 2026-12-09. Owner: Darkaxt.
+
+### Start menu: pinned programs sorted by dragging (S151)
+
+Owner on 1.1.180 (2026-12-09, verbatim): "I cannot drag&sort start menu pinned items?" The menu showed the pinned programs in the order of Windows' pin list but had no way to change it: Pin added at the end, and nothing moved.
+
+| ID | Required behavior and acceptance |
+| --- | --- |
+| SAB-31 | A pinned program in Pathweft's Start menu is dragged up or down the pinned list to a new place, with a line showing where it lands; a program dragged from the recent programs, All Programs (in place or the flyout) or a folder (one shortcut or program file) and dropped on the pinned list or just below it is pinned at that place (one already pinned only moves). Resting a drag on Back in the in-place All Programs goes back to the pinned list. The order is written where Windows and StartAllBack keep it: StartPage2's Favorites records and their FavoritesResolve slots move together, byte for byte, and FavoritesChanges counts the change. A pin list in another shape is left alone and a notice says the order is kept. Dragged out of the menu, a program's shortcut is copied or linked, never moved. Store apps and documents cannot be dropped on the pinned list. Acceptance: `light-update` checks on a fixture pin list (a scratch registry key and folder, never Windows' own) that the list is read record by record with names at either byte alignment, a move to the top, to the end and onto its own place, the resolve data moving with its record and the change count, a program pinned between two pinned ones, a pinned one dropped again only moving, the insertion index and drop area, what can be dropped, and a list in another shape left unchanged. |
+
+Help, `whatsnew.txt` (CRLF) top entry `## 1.1.181 | 2026-12-09 | Sort pinned Start menu programs`, release notes `docs/releases/1.1.181.md` and plan S151 row cover SAB-31.
 
 ### Maintenance details and cards as proper UI (S150)
 
@@ -3060,6 +3070,7 @@ Specification 1.125 (owner on 1.1.165 and 1.1.166, 2026-12-07): PREVIEW-46, COLS
 Specification 1.126 (2026-12-07): MAINT-50..MAINT-63 (stage S138): Windows apps becomes a multi-source package manager (Discover / Updates / Installed) covering WinGet CLI, Scoop, Chocolatey, npm, pip, Cargo (crates.io source builds), .NET Tool, PowerShell 5 and PowerShell 7; collapsible filter pane with Sources tree and search options; per-package options dialog; serialized operation queue with live output, Windows Installer wait and retry variants; typed `package-operation` elevation through Pathweft's administrator session; minimal editable My forks list and ignore/skip/pause hard gate enforced at list building, queue submission and operation start including the elevated worker; Help, whatsnew, notices and DEBUG fixture-driven verification (`MaintenancePackagesVerification.cs`).
 Specification 1.127 (owner on 1.1.168, 2026-12-07): MAINT-64..MAINT-68 (stage S139): Windows apps filter pane closed by default, whole select-all toggle, manager lists alongside the Windows scan, automatic fork detection (another publisher installed inside the app folder, or an installer program replaced by an unstamped build) added once to My forks. P1b moves to a later stage.
 Specification 1.128 (owner on 1.1.168, 2026-12-07): PREVIEW-47..PREVIEW-49 (stage S140): picture in picture resizable from its free corner and edges with a saved size, and the preview's arrows browse files while nothing is marked.
+Specification 1.140 (owner on 1.1.180, 2026-12-09): SAB-31 (stage S151): pinned Start menu programs sorted by dragging, and programs dropped on the pinned list pinned there.
 Specification 1.139 (owner's audit request, 2026-12-09): MAINT-88 and MAINT-89 (stage S150): every Maintenance category's details as labelled fields with chips, and the other five cards' breakdowns as bars and legends.
 Specification 1.138 (owner on 1.1.178, 2026-12-08): MAINT-86 and MAINT-87 (stage S149): a reason and Windows' description for every Security check row, shown as fields, and the Windows apps card's managers as a bar and a legend that fits.
 Specification 1.137 (owner on 1.1.177, 2026-12-08): PREVIEW-52 (stage S148): the folder preview's rows get Windows' menu, opening, copying and dragging.

@@ -138,7 +138,7 @@ internal sealed record StartMenuOptions
 }
 
 /// SAB-02 (S6b): the menu's contents, read where Windows and StartAllBack keep them: the pinned programs in
-/// User Pinned\StartMenu that Windows' pin list (StartPage2's Favorites) holds, in its order, the recent programs from UserAssist, All Programs
+/// User Pinned\StartMenu that Windows' pin list (StartPage2's Favorites) holds, in its order (SAB-31: reordered by dragging), the recent programs from UserAssist, All Programs
 /// from both Start Menu\Programs folders and shell:AppsFolder, and the right column's known folders and commands.
 internal static class StartMenuItems
 {
@@ -153,25 +153,122 @@ internal static class StartMenuItems
 
     // ---- pinned ----
 
-    const string StartPage = @"HKEY_CURRENT_USER\Software\Microsoft\Windows\CurrentVersion\Explorer\StartPage2";
+    internal const string StartPage = @"HKEY_CURRENT_USER\Software\Microsoft\Windows\CurrentVersion\Explorer\StartPage2";
 
     /// The pinned programs StartAllBack shows: the shortcuts in User Pinned\StartMenu that Windows' pin list
-    /// (StartPage2's Favorites, a list of item IDs whose names are UTF-16 at either byte alignment) holds, in its order.
-    /// A shortcut left in the folder but not in the list is not pinned. Without the list, every shortcut by name.
-    internal static List<Entry> Pinned()
+    /// (StartPage2's Favorites) holds, in its order. A shortcut left in the folder but not in the list is not pinned.
+    /// Without the list, every shortcut by name.
+    internal static List<Entry> Pinned() => PinnedRecords().Select(p => p.Entry).ToList();
+
+    /// SAB-31: each pinned program with the index of its record in Windows' pin list (-1 when the list is absent or
+    /// could not be read as records, so it cannot be reordered).
+    internal static List<(Entry Entry, int Record)> PinnedRecords(string key = StartPage, string folder = null)
     {
-        if (!Directory.Exists(PinnedFolder)) return [];
-        var files = Directory.EnumerateFiles(PinnedFolder).Where(f => Launchable.Contains(Path.GetExtension(f), StringComparer.OrdinalIgnoreCase)).ToList();
-        if (Registry.GetValue(StartPage, "Favorites", null) is not byte[] favorites)
-            return files.Select(Program).OrderBy(e => e.Name, StringComparer.CurrentCultureIgnoreCase).ToList();
+        folder ??= PinnedFolder;
+        if (!Directory.Exists(folder)) return [];
+        var files = Directory.EnumerateFiles(folder).Where(f => Launchable.Contains(Path.GetExtension(f), StringComparer.OrdinalIgnoreCase)).ToList();
+        if (Registry.GetValue(key, "Favorites", null) is not byte[] favorites)
+            return files.Select(f => (Program(f), -1)).OrderBy(e => e.Item1.Name, StringComparer.CurrentCultureIgnoreCase).ToList();
+        if (FavoriteRecords(favorites) is { } records)
+        {
+            // a record holds its shortcut's file name, UTF-16 at either byte alignment, ended by a NUL
+            var list = new List<(Entry, int)>();
+            var left = files.ToList();
+            for (int i = 0; i < records.Count; i++)
+                if (left.FirstOrDefault(f => Holds(records[i], Path.GetFileName(f))) is { } file) { list.Add((Program(file), i)); left.Remove(file); }
+            return list;
+        }
         string even = Encoding.Unicode.GetString(favorites, 0, favorites.Length & ~1), odd = favorites.Length > 1 ? Encoding.Unicode.GetString(favorites, 1, (favorites.Length - 1) & ~1) : "";
         int At(string name)
         {
-            // the name ends where the item's string does: a NUL after it
             int Find(string s, int shift) { int i = s.IndexOf(name + "\0", StringComparison.OrdinalIgnoreCase); return i < 0 ? int.MaxValue : i * 2 + shift; }
             return Math.Min(Find(even, 0), Find(odd, 1));
         }
-        return files.Select(f => (At: At(Path.GetFileName(f)), File: f)).Where(x => x.At != int.MaxValue).OrderBy(x => x.At).Select(x => Program(x.File)).ToList();
+        return files.Select(f => (At: At(Path.GetFileName(f)), File: f)).Where(x => x.At != int.MaxValue).OrderBy(x => x.At).Select(x => (Program(x.File), -1)).ToList();
+    }
+
+    static bool Holds(byte[] record, string name)
+    {
+        for (int shift = 0; shift < 2 && shift < record.Length; shift++)
+            if (Encoding.Unicode.GetString(record, shift, (record.Length - shift) & ~1).Contains(name + "\0", StringComparison.OrdinalIgnoreCase)) return true;
+        return false;
+    }
+
+    /// Windows' pin list, as Windows 7 writes it: per pinned item a 0 byte, the size of its item ID list (4 bytes) and the
+    /// list; 0xFF after the last. Null when the value is not in that shape.
+    internal static List<byte[]> FavoriteRecords(byte[] value)
+    {
+        var records = new List<byte[]>(); int pos = 0;
+        while (pos < value.Length && value[pos] == 0)
+        {
+            if (pos + 5 > value.Length) return null;
+            int size = BitConverter.ToInt32(value, pos + 1);
+            if (size < 2 || pos + 5 + size > value.Length) return null;
+            records.Add(value[pos..(pos + 5 + size)]); pos += 5 + size;
+        }
+        return pos == value.Length - 1 && value[pos] == 0xFF ? records : null;
+    }
+
+    /// FavoritesResolve: one slot per record of the pin list, in its order: its size (4 bytes), then the shortcut
+    /// Windows resolves the item with (empty for most). Null when not in that shape.
+    internal static List<byte[]> ResolveSlots(byte[] value, int count)
+    {
+        var slots = new List<byte[]>(); int pos = 0;
+        for (int i = 0; i < count; i++)
+        {
+            if (pos + 4 > value.Length) return null;
+            int size = BitConverter.ToInt32(value, pos);
+            if (size < 0 || pos + 4 + size > value.Length) return null;
+            slots.Add(value[pos..(pos + 4 + size)]); pos += 4 + size;
+        }
+        return value[pos..].All(b => b == 0) ? slots : null;
+    }
+
+    /// SAB-31: a pinned program dragged to another place in the pinned list. `to` is the place among the pinned programs
+    /// shown (0 = first, Count = after the last). Windows' pin list and its resolve slots move together, the records
+    /// kept byte for byte, and FavoritesChanges counts the change, so StartAllBack shows the same order.
+    internal static bool MovePinned(Entry e, int to, string key = StartPage, string folder = null)
+    {
+        var shown = PinnedRecords(key, folder);
+        int from = shown.FindIndex(p => p.Entry == e);
+        if (from < 0 || shown[from].Record < 0) return false;
+        to = Math.Clamp(to, 0, shown.Count);
+        if (to == from || to == from + 1) return true;
+        if (Registry.GetValue(key, "Favorites", null) is not byte[] favorites || FavoriteRecords(favorites) is not { } records) return false;
+        var resolve = Registry.GetValue(key, "FavoritesResolve", null) as byte[];
+        var slots = resolve == null ? null : ResolveSlots(resolve, records.Count);
+        if (resolve != null && slots == null) throw new IOException("Windows' pin list could not be reordered: its resolve data is not in the expected shape.");
+        var order = Enumerable.Range(0, records.Count).ToList();
+        int moving = shown[from].Record;
+        order.Remove(moving);
+        int at = to < shown.Count ? order.IndexOf(shown[to].Record) : order.IndexOf(shown[^1].Record) + 1;
+        order.Insert(at, moving);
+        Registry.SetValue(key, "Favorites", order.SelectMany(i => records[i]).Append((byte)0xFF).ToArray(), RegistryValueKind.Binary);
+        if (slots != null)
+        {
+            int length = resolve.Length;
+            var moved = order.SelectMany(i => slots[i]).ToList();
+            while (moved.Count < length) moved.Add(0);
+            Registry.SetValue(key, "FavoritesResolve", moved.ToArray(), RegistryValueKind.Binary);
+        }
+        if (Registry.GetValue(key, "FavoritesChanges", null) is int changes) Registry.SetValue(key, "FavoritesChanges", changes + 1, RegistryValueKind.DWord);
+        return true;
+    }
+
+    /// SAB-31: a program dropped on the pinned list is pinned (Windows' pin handler adds it last) and moved to the place
+    /// it was dropped. A pinned program dropped is moved instead.
+    internal static void PinAt(Entry e, int to, Action<Entry> pin = null, string key = StartPage, string folder = null)
+    {
+        var name = e.Target == null ? null : Path.GetFileName(e.Target);
+        var shown = PinnedRecords(key, folder);
+        if (shown.FirstOrDefault(p => p.Entry == e || name != null && string.Equals(Path.GetFileName(p.Entry.Target), name, StringComparison.OrdinalIgnoreCase)) is { Entry: { } already })
+        {
+            MovePinned(already, to, key, folder);
+            return;
+        }
+        (pin ?? Pin)(e);
+        if (PinnedRecords(key, folder).FirstOrDefault(p => string.Equals(Path.GetFileName(p.Entry.Target), name, StringComparison.OrdinalIgnoreCase)) is { Entry: { } added })
+            MovePinned(added, to, key, folder);
     }
 
     /// Windows' Start-menu pin handler (shell32's "Start Menu Pin", verbs startpin and startunpin): what StartAllBack
@@ -204,6 +301,11 @@ internal static class StartMenuItems
         if (e.Target != null && File.Exists(e.Target) && FileExplorer.ShellMenu.RunHandler(StartMenuPin, e.Target, "startunpin")) return;
         if (e.Target != null && string.Equals(Path.GetDirectoryName(e.Target), PinnedFolder, StringComparison.OrdinalIgnoreCase) && File.Exists(e.Target)) File.Delete(e.Target);
     }
+
+    internal static bool IsLaunchable(string path) => path != null && Launchable.Contains(Path.GetExtension(path), StringComparer.OrdinalIgnoreCase);
+
+    /// SAB-31: what can be dragged onto the pinned list: a program's shortcut or file on a drive or share.
+    internal static bool CanPin(Entry e) => e is { Kind: EntryKind.Program, Target: { Length: > 2 } t } && (t[1] == ':' || t.StartsWith(@"\\", StringComparison.Ordinal)) && IsLaunchable(t);
 
     internal static bool IsPinned(Entry e) => e.Target != null && Pinned().Any(p => string.Equals(Path.GetFileName(p.Target), Path.GetFileName(e.Target), StringComparison.OrdinalIgnoreCase));
 

@@ -1,6 +1,9 @@
 # Every release's notes, newest first, shown by What's new (WhatsNewWindow.cs).
 # "## version | date | title", then the notes: "- " a point, a line in ** ** a heading, anything else a paragraph.
 
+## 1.1.181 | 2026-12-09 | Sort pinned Start menu programs
+- **Start menu**: drag a pinned program up or down to sort the pinned list, with a line showing where it lands. Drag a program from the recent programs, All Programs or a folder onto the pinned list to pin it right there. StartAllBack shows the same order.
+
 ## 1.1.180 | 2026-12-09 | Maintenance details as fields
 - **Maintenance details**: a selected row in Cleanup, Startup, Services, Windows tweaks or Windows apps shows its state and facts as coloured chips and its details as labelled fields, with clickable homepages, instead of one block of text.
 - **Maintenance cards**: Cleanup, Startup, Services, Windows tweaks and Security check show their breakdown as a bar with a legend, like Windows apps, instead of a line that was cut off.
