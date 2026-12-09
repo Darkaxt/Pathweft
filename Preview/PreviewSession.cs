@@ -1,7 +1,11 @@
 // QuickLook's prepare/view/cleanup ownership adapted to independent WPF surfaces.
 // Copyright (c) 2017-2026 QL-Win Contributors. GPL-3.0-or-later.
+using System.Collections.Concurrent;
+using System.Diagnostics;
+using System.IO;
 using System.Windows;
 using System.Windows.Controls;
+using System.Windows.Threading;
 
 namespace FileExplorer.Preview;
 
@@ -27,6 +31,66 @@ internal sealed class PreviewSession : IDisposable
     internal string RendererDescription {get;private set;}
     string preferredModule;
     internal ContextMenu Menu {get;}=new();
+
+    // PREVIEW-53 (owner on 1.1.182: "normally it is instantaneous, but some times it just gets stuck... maybe system
+    // overload"): each load notes its steps and when they began. After SlowAfterMs the loading text says which step it
+    // waits on, with Try again, and the load is logged (steps, worker threads busy and queued) to preview-timing.log
+    // in the settings folder; a load over a second is logged when it ends.
+    internal const int SlowAfterMs = 3000;
+    internal static string TimingLog => Path.Combine(Settings.Dir, "preview-timing.log");
+    readonly Stopwatch clock = new();
+    readonly ConcurrentQueue<(string Step, long At)> steps = new();
+    volatile string step;
+    FrameworkElement loadingMessage;
+    StackPanel slowPanel;
+    TextBlock slowText;
+    Button tryAgain;
+    readonly DispatcherTimer slowTimer = new() { Interval = TimeSpan.FromSeconds(1) };
+    bool slowLogged;
+#if DEBUG
+    internal static Func<Task> StepDelayForVerification;
+    internal string SlowTextForVerification => ReferenceEquals(target.Content, slowPanel) ? slowText?.Text : null;
+    internal Button TryAgainForVerification => ReferenceEquals(target.Content, slowPanel) ? tryAgain : null;
+#endif
+    void Step(string name) { step = name; steps.Enqueue((name, clock.ElapsedMilliseconds)); }
+    /// Work on a worker thread; the time it waited for one shows as its own step.
+    Task<T> Run<T>(string name, Func<T> work, CancellationToken token)
+    {
+        Step(name + " (waiting for a worker thread)");
+        return Task.Run(() => { Step(name); return work(); }, token);
+    }
+    void SlowTick()
+    {
+        if (disposed || State != "loading") { slowTimer.Stop(); return; }
+        if (clock.ElapsedMilliseconds < SlowAfterMs) return;
+        if (!slowLogged) { slowLogged = true; LogTiming("still loading"); }
+        if (!ReferenceEquals(target.Content, loadingMessage) && !ReferenceEquals(target.Content, slowPanel)) return;
+        if (slowPanel == null)
+        {
+            slowText = BuiltinViewer.Message("");
+            tryAgain = new Button { Content = "Try again", HorizontalAlignment = HorizontalAlignment.Center, Margin = new(0, 10, 0, 0), Padding = new(14, 4, 14, 4) };
+            tryAgain.Click += (_, _) => Refresh();
+            slowPanel = new StackPanel { VerticalAlignment = VerticalAlignment.Center };
+            slowPanel.Children.Add(slowText); slowPanel.Children.Add(tryAgain);
+        }
+        slowText.Text = $"Still loading… {clock.ElapsedMilliseconds / 1000} s\nWaiting for: {step}";
+        target.Content = slowPanel;
+    }
+    void LogTiming(string outcome)
+    {
+        ThreadPool.GetAvailableThreads(out int free, out _);
+        var line = $"{DateTime.Now:yyyy-MM-dd HH:mm:ss} {outcome} after {clock.ElapsedMilliseconds} ms: {Entry?.Name} [{ModuleId ?? "-"}]; steps: "
+            + string.Join(", ", steps.Select(s => $"{s.Step} at {s.At} ms"))
+            + $"; worker threads: {ThreadPool.ThreadCount}, {ThreadPool.PendingWorkItemCount} queued, {free} free\r\n";
+        try
+        {
+            var log = TimingLog;
+            if (new FileInfo(log) is { Exists: true, Length: > 256 * 1024 }) File.WriteAllLines(log, File.ReadAllLines(log).TakeLast(500));
+            File.AppendAllText(log, line);
+        }
+        catch (IOException) { }
+        catch (UnauthorizedAccessException) { }
+    }
     internal string State { get; private set; } = "empty";
     internal Task Completion { get; private set; } = Task.CompletedTask;
     internal long Generation => generation;
@@ -37,7 +101,7 @@ internal sealed class PreviewSession : IDisposable
     internal Dictionary<string, int> Initializations { get; } = new();
 
     internal PreviewSession(MainWindow owner, ContentControl target, Action<string> title, bool autoplay = false)
-    { this.owner = owner; this.target = target; this.title = title; this.autoplay = autoplay; sessions.Add(this); target.ContextMenu=Menu;Menu.Opened+=(_,_)=>FillMenu(); }
+    { this.owner = owner; this.target = target; this.title = title; this.autoplay = autoplay; sessions.Add(this); target.ContextMenu=Menu;Menu.Opened+=(_,_)=>FillMenu(); slowTimer.Tick+=(_,_)=>SlowTick(); }
 
     internal void Show(Entry entry,string moduleId=null)
     {
@@ -52,7 +116,9 @@ internal sealed class PreviewSession : IDisposable
         var work = requestWork = new();
         title(entry.Name);
         State = "loading";
-        target.Content = BuiltinViewer.Message("Loading preview…");
+        clock.Restart(); steps.Clear(); slowLogged = false; Step("starting");
+        target.Content = loadingMessage = BuiltinViewer.Message("Loading preview…");
+        slowTimer.Stop(); slowTimer.Start();
         Completion = Load(entry, revision, token, work);
         Track(Completion);
     }
@@ -63,29 +129,34 @@ internal sealed class PreviewSession : IDisposable
         bool Current() => !disposed && generation == revision;
         try
         {
+#if DEBUG
+            if (StepDelayForVerification is { } delay) await delay();
+#endif
             string path = entry.Path;
             // BROWSE-09: a remote file is previewed from a copy downloaded into this run's temp folder
             if (RemoteAddress.IsRemote(path))
             {
                 if (entry.IsDir) { State = "unsupported"; target.Content = BuiltinViewer.Message("A folder on the server.\nOpen it to see what it holds."); return; }
                 if (entry.Size > MainWindow.RemotePreviewLimit) { State = "unsupported"; target.Content = BuiltinViewer.Message("Too large to preview from the server.\nOpen downloads a copy and opens it."); return; }
+                Step("downloading from the server");
                 path = await owner.RemotePreviewCopy(entry, token);
                 if (!Current() || token.IsCancellationRequested) return;
             }
             // ACCESS-10: administrator browsing previews a file the user may not read from the approved session's copy
-            if (!entry.IsDir && !RemoteAddress.IsRemote(entry.Path) && await Task.Run(() => AdministratorCopies.Needed(path), token))
+            if (!entry.IsDir && !RemoteAddress.IsRemote(entry.Path) && await Run("checking access", () => AdministratorCopies.Needed(path), token))
             {
+                Step("copying through the administrator session");
                 string copy = await AdministratorCopies.Copy(path, MainWindow.RemotePreviewLimit, token);
                 if (!Current() || token.IsCancellationRequested) { AdministratorCopies.Release(copy); return; }
                 administratorCopy = copy; path = copy;
             }
             var preferred=preferredModule;
-            var candidates=await Task.Run(()=>PreviewModules.Candidates(entry).Where(m=>preferred==null||m.Id==preferred).ToArray(),token);
+            var candidates=await Run("choosing a viewer",()=>PreviewModules.Candidates(entry).Where(m=>preferred==null||m.Id==preferred).ToArray(),token);
             if (!Current() || token.IsCancellationRequested) return;
             bool scopedHtml=candidates.FirstOrDefault()?.Id=="html";
             if (!scopedHtml && !entry.IsDir && PaneView.ArchiveOf(path) is { Inner.Length: > 0 })
             {
-                var extracted = await Task.Run(() => ArchiveContent.Preview(path), token);
+                var extracted = await Run("extracting from the archive", () => ArchiveContent.Preview(path), token);
                 if (!Current() || token.IsCancellationRequested) { extracted.Dispose(); return; }
                 archiveContent = extracted; path = extracted.File;
             }
@@ -100,7 +171,7 @@ internal sealed class PreviewSession : IDisposable
                     "app" or "elf" or "dump" or "prefetch" or "clsid" or "mediainfo"=>new InspectionViewer(module.Id),
                     _=>new BuiltinViewer(module, owner, entry)
                 };
-                if (!await Task.Run(() => candidate.CanHandle(path), token)) { candidate.Cleanup(); continue; }
+                if (!await Run("checking " + module.Name, () => candidate.CanHandle(path), token)) { candidate.Cleanup(); continue; }
                 if (!Current() || token.IsCancellationRequested) { candidate.Cleanup(); return; }
                 selected = viewer = candidate;
                 ModuleId = module.Id;
@@ -109,6 +180,7 @@ internal sealed class PreviewSession : IDisposable
                 candidate.Init();
                 var context = new ContextObject(token, Current, content => target.Content = content, task => { work.Add(task); Track(task); }, autoplay,
                     (name,details)=>{RendererId=name;RendererDescription=string.IsNullOrWhiteSpace(details)?name:name+"\n"+details;title(entry.Name);});
+                Step("rendering (" + module.Name + ")");
                 candidate.Prepare(path, context);
                 await candidate.View(path, context);
                 if (Current() && !token.IsCancellationRequested)
@@ -131,12 +203,18 @@ internal sealed class PreviewSession : IDisposable
         finally
         {
             if (!Current() || token.IsCancellationRequested) selected?.Cleanup();
+            else
+            {
+                slowTimer.Stop();
+                if (slowLogged || clock.ElapsedMilliseconds >= 1000) LogTiming(State);
+            }
         }
     }
 
     internal void Clear()
     {
         ++generation;
+        slowTimer.Stop();
         cancellation?.Cancel(); cancellation?.Dispose(); cancellation = null;
         viewer?.Cleanup(); viewer = null;
         if (archiveContent is { } extracted)

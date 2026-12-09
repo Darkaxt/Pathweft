@@ -1,6 +1,16 @@
 # Pathweft specification
 
-Version 1.141 - 2026-12-09. Owner: Darkaxt.
+Version 1.142 - 2026-12-09. Owner: Darkaxt.
+
+### Preview loads that take long say what they wait on (S153)
+
+Owner on 1.1.182 (2026-12-09, verbatim), about a picture on a local drive that showed Loading preview: "how come it needs time to render a png file in D:?", then "normally it is instantaneous, but some times it just gets stuck... maybe system overload". Measured by the product thread: such a picture reads in a few milliseconds and decodes in about a tenth of a second, and the 3D module's reader list loads in under 0.3 s the first time; the stuck case was not reproduced, so its cause is not known.
+
+| ID | Required behavior and acceptance |
+| --- | --- |
+| PREVIEW-53 | Each preview load notes its steps and when each began (starting, downloading from the server, checking access, copying through the administrator session, choosing a viewer, extracting from the archive, checking a module, rendering), with the time a step waited for a worker thread noted as its own step. When a load is still running after 3 s, the preview replaces Loading preview with "Still loading... N s", the step it waits on and a Try again button that starts the preview over; the load is then logged once to `preview-timing.log` in the settings folder with the file name, the steps with their times and the worker threads (count, queued work, free). A load that ends after more than a second logs its outcome and steps too; quicker loads are not logged. The log keeps its last 500 lines once it passes 256 KB. Acceptance: `existing` checks on a fixture picture held at its first step that after 3 s the preview says how long and "Waiting for: starting" with Try again, that the log line names the file, the steps and the worker threads, that Try again starts the load over, that the finished slow load logs every step including the wait for a worker thread and the Images module, and that a quick load adds no line. |
+
+Help, `whatsnew.txt` (CRLF) top entry `## 1.1.183 | 2026-12-09 | Slow previews say what they wait for`, release notes `docs/releases/1.1.183.md` and plan S153 row cover PREVIEW-53.
 
 ### Folder sort carried down to subfolders (S152)
 
@@ -3080,6 +3090,7 @@ Specification 1.125 (owner on 1.1.165 and 1.1.166, 2026-12-07): PREVIEW-46, COLS
 Specification 1.126 (2026-12-07): MAINT-50..MAINT-63 (stage S138): Windows apps becomes a multi-source package manager (Discover / Updates / Installed) covering WinGet CLI, Scoop, Chocolatey, npm, pip, Cargo (crates.io source builds), .NET Tool, PowerShell 5 and PowerShell 7; collapsible filter pane with Sources tree and search options; per-package options dialog; serialized operation queue with live output, Windows Installer wait and retry variants; typed `package-operation` elevation through Pathweft's administrator session; minimal editable My forks list and ignore/skip/pause hard gate enforced at list building, queue submission and operation start including the elevated worker; Help, whatsnew, notices and DEBUG fixture-driven verification (`MaintenancePackagesVerification.cs`).
 Specification 1.127 (owner on 1.1.168, 2026-12-07): MAINT-64..MAINT-68 (stage S139): Windows apps filter pane closed by default, whole select-all toggle, manager lists alongside the Windows scan, automatic fork detection (another publisher installed inside the app folder, or an installer program replaced by an unstamped build) added once to My forks. P1b moves to a later stage.
 Specification 1.128 (owner on 1.1.168, 2026-12-07): PREVIEW-47..PREVIEW-49 (stage S140): picture in picture resizable from its free corner and edges with a saved size, and the preview's arrows browse files while nothing is marked.
+Specification 1.142 (owner on 1.1.182, 2026-12-09): PREVIEW-53 (stage S153): a preview still loading after 3 s says which step it waits on, offers Try again, and slow loads are logged with their steps and the worker threads.
 Specification 1.141 (owner on 1.1.181, 2026-12-09): BROWSE-16 (stage S152): a folder without its own sort takes the nearest sorted folder's above it.
 Specification 1.140 (owner on 1.1.180, 2026-12-09): SAB-31 (stage S151): pinned Start menu programs sorted by dragging, and programs dropped on the pinned list pinned there.
 Specification 1.139 (owner's audit request, 2026-12-09): MAINT-88 and MAINT-89 (stage S150): every Maintenance category's details as labelled fields with chips, and the other five cards' breakdowns as bars and legends.

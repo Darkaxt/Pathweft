@@ -1,6 +1,9 @@
 # Every release's notes, newest first, shown by What's new (WhatsNewWindow.cs).
 # "## version | date | title", then the notes: "- " a point, a line in ** ** a heading, anything else a paragraph.
 
+## 1.1.183 | 2026-12-09 | Slow previews say what they wait for
+- **Preview**: a preview still loading after 3 seconds now shows for how long and which step it is waiting for, with a Try again button. Slow previews are written, step by step, to preview-timing.log in the settings folder, so the next one that gets stuck shows where.
+
 ## 1.1.182 | 2026-12-09 | Sort order carried into subfolders
 - **Folders**: the order you choose for a folder (say Modified, newest first) is now kept as you open the folders below it, at any depth. Sort a subfolder differently and that one, and the folders below it, keep its own order.
 
