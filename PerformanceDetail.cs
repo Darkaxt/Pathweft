@@ -113,7 +113,7 @@ sealed class PerformanceDetailBar
     {
         var chips = pills.Children.OfType<Border>().ToArray();
         return new(chips.Select(c => ((TextBlock)c.Child).Text).ToArray(), chips.Select(c => (string)c.Tag).ToArray(), chips.Select(c => c.BorderBrush).ToArray(),
-            note.Text, note.TextTrimming != TextTrimming.None, chips.Any(c => ((TextBlock)c.Child).TextTrimming != TextTrimming.None || c.DesiredSize.Width > c.ActualWidth + 0.5));
+            note.Text, note.TextTrimming != TextTrimming.None, chips.Any(c => ((TextBlock)c.Child).TextTrimming != TextTrimming.None || c.DesiredSize.Width - c.Margin.Left - c.Margin.Right > c.ActualWidth + 0.5));
     }
 #endif
 }
