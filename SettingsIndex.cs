@@ -45,7 +45,7 @@ public partial class SettingsWindow
             IndexChips.ItemsSource = chips;
             IndexTiles.ItemsSource = new[]
             {
-                Tile($"{status.Stores.Sum(s => (double)s.Items):N0}", "entries", $"{status.Stores.Count} drives and folders"),
+                Tile($"{status.Stores.Sum(s => (double)s.Items):N0}", "entries", status.Stores.Count == 1 ? "1 drive or folder" : $"{status.Stores.Count} drives and folders"),
                 Tile(MainWindow.Fmt((long)status.PrivateBytes), "memory"),
                 Tile(Uptime(status.UptimeSeconds), "running for", "version " + status.Version),
             };
@@ -145,7 +145,7 @@ public partial class SettingsWindow
             "ready" => "Ready", "loading" => "Loading", "reloading" => "Re-reading", "scanning" => "Scanning",
             "waiting-for-user" => "Waiting for sign-in", "offline" => "Offline", "error" => "Error", var other => other,
         };
-        string resource = store.State switch { "ready" => null, "offline" or "error" => "RiskHigh", _ => "RiskCaution" };
+        string resource = store.State switch { "ready" => "NetworkAllowed", "offline" or "error" => "RiskHigh", _ => "RiskCaution" };
         var brush = resource != null && TryFindResource(resource) is Brush risk ? risk : TryFindResource("Palette.E8EEF6") as Brush ?? Brushes.White;
         return new(store.Name, folder ? store.Name : store.Name + "\\", folder ? "Folder root" : "NTFS drive", $"{store.Items:N0} entries", store.Error, state, brush, folder, store.State is "ready" or "error" or "offline");
     }

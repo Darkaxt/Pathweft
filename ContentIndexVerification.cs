@@ -273,6 +273,8 @@ public partial class MainWindow
                 var counts = scopeRows.FirstOrDefault()?.Counts.Select(c => c.Text).ToList() ?? [];
                 check(scopeRows.Count == 1 && Math.Abs(scopeRows[0].Progress - 4.0 / 7) < 0.001 && scopeRows[0].Indexed == "4 of 7 files indexed" && counts.Contains("1 waiting") && counts.Contains("2 not indexable"),
                     "SERVICES-03: the folder is a progress bar of files read with coloured count chips: " + (scopeRows.FirstOrDefault()?.Progress ?? -1).ToString("0.000") + " " + string.Join(", ", counts));
+                settings.ContentIndexPanel.BringIntoView();
+                settings.UpdateLayout();
                 await S1Verification.Snapshot(settings, root, "services-content-index");
             }
             finally { settings.Close(); }

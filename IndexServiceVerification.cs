@@ -231,6 +231,8 @@ public partial class MainWindow
                 check(rows.Count == 3 && rows[0].Kind == "NTFS drive" && rows[0].Entries == "3,000,000 entries" && rows[0].ErrorVisible != System.Windows.Visibility.Visible
                     && rows[2].Error == "The network path was not found." && rows[2].ErrorVisible == System.Windows.Visibility.Visible,
                     "SERVICES-03: each root row shows its kind and entries apart and its error on a line of its own: " + string.Join(" | ", rows.Select(r => $"{r.Kind}/{r.Entries}/{r.Error}")));
+                check(rows[0].StateBrush == settings.TryFindResource("NetworkAllowed") && rows[1].StateBrush == settings.TryFindResource("RiskCaution") && rows[2].StateBrush == settings.TryFindResource("RiskHigh"),
+                    "SERVICES-03: the state dot is green when ready, amber while reading and red on an error");
                 await S1Verification.Snapshot(settings, root, "services-index");
                 check(rows.Count == 3 && rows[0].Title == "C:\\" && rows[0].State == "Ready" && rows[0].RemoveVisible != System.Windows.Visibility.Visible
                     && rows[1].State == "Scanning" && rows[1].RescanVisible != System.Windows.Visibility.Visible && rows[1].RemoveVisible == System.Windows.Visibility.Visible
