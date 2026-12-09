@@ -59,7 +59,7 @@ internal sealed partial class PerformancePanel
         var grid=new Grid();
         foreach(var height in new[]{GridLength.Auto,GridLength.Auto,new GridLength(3,GridUnitType.Star),GridLength.Auto,new GridLength(2,GridUnitType.Star),GridLength.Auto})grid.RowDefinitions.Add(new(){Height=height});
         var heading=new DockPanel();
-        var back=Action("Back to files",()=>Select(-1));DockPanel.SetDock(back,Dock.Right);heading.Children.Add(back);
+        var back=Action("Back to files",()=>Select(-1));DockPanel.SetDock(back,Dock.Right);back.VerticalAlignment=VerticalAlignment.Top;heading.Children.Add(back);
         detailTitle.FontSize=18;detailTitle.VerticalAlignment=VerticalAlignment.Center;
         var title=new StackPanel();var category=new TextBlock{Text="System analysis",FontSize=11};category.SetResourceReference(TextBlock.ForegroundProperty,"Muted");title.Children.Add(category);title.Children.Add(detailTitle);BuildDriveHeader(title);BuildProcessHeader(title);heading.Children.Add(title);
         // MONITOR-25: one process filter, top centre, narrows both the graph and the table.
