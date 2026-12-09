@@ -18,7 +18,9 @@ public partial class MainWindow
         var pixels=BitmapSource.Create(4,4,96,96,PixelFormats.Bgra32,null,new byte[4*4*4],16);
         using(var file=File.Create(png)){var encoder=new PngBitmapEncoder();encoder.Frames.Add(BitmapFrame.Create(pixels));encoder.Save(file);}
         if(File.Exists(PreviewSession.TimingLog))File.Delete(PreviewSession.TimingLog);
-        string LastLog()=>File.Exists(PreviewSession.TimingLog)?File.ReadAllLines(PreviewSession.TimingLog).LastOrDefault()??"":"";
+        // The verification hook holds every preview, the other pane's too, so only the fixture's own lines count.
+        string[] Lines()=>File.Exists(PreviewSession.TimingLog)?File.ReadAllLines(PreviewSession.TimingLog).Where(l=>l.Contains(": timing153.png [")).ToArray():[];
+        string LastLog()=>Lines().LastOrDefault()??"";
         var gate=new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         try
         {
@@ -41,10 +43,10 @@ public partial class MainWindow
             var done=LastLog();
             check(sidePreview.State=="ready"&&sidePreview.ModuleId=="image"&&done.Contains("ready after ")&&done.Contains("choosing a viewer (waiting for a worker thread) at ")&&done.Contains("checking Images at ")&&done.Contains("rendering (Images) at ")&&done.Contains("[image]"),
                 "PREVIEW-53 the load that finishes after more than a second logs every step, the wait for a worker thread included: "+done);
-            int lines=File.ReadAllLines(PreviewSession.TimingLog).Length;
+            int lines=Lines().Length;
             Left.List.SelectedItem=null;ApplyPreview();Left.List.SelectedItem=Left.Items.Single(e=>e.Path.Equals(png,StringComparison.OrdinalIgnoreCase));ApplyPreview();
             await sidePreview.Completion;
-            check(sidePreview.State=="ready"&&File.ReadAllLines(PreviewSession.TimingLog).Length==lines,"PREVIEW-53 a quick preview is not logged");
+            check(sidePreview.State=="ready"&&Lines().Length==lines,"PREVIEW-53 a quick preview is not logged");
         }
         finally
         {
