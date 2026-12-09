@@ -87,7 +87,7 @@ public partial class PaneView
         static string Parent(string p)
         {
             if (string.IsNullOrEmpty(p) || p.StartsWith("::", StringComparison.Ordinal) || p.Contains("://", StringComparison.Ordinal)) return null;
-            try { var parent = Path.GetDirectoryName(p); return string.IsNullOrEmpty(parent) ? null : parent; }
+            try { var parent = System.IO.Path.GetDirectoryName(p); return string.IsNullOrEmpty(parent) ? null : parent; }
             catch (ArgumentException) { return null; }
         }
     }
