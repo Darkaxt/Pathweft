@@ -6,6 +6,7 @@ using System.Windows.Media;
 using Ellipse = System.Windows.Shapes.Ellipse;
 using Shape = System.Windows.Shapes.Shape;
 using UniformGrid = System.Windows.Controls.Primitives.UniformGrid;
+using Typography = System.Windows.Documents.Typography;
 
 namespace FileExplorer;
 
