@@ -395,7 +395,9 @@ internal sealed class F3dViewer(MainWindow owner) : IViewer
                 catch (Exception ex) { foreach (var r in batch) r.Result.TrySetException(ex); }
             }
         }
-        finally { if (engine != IntPtr.Zero) F3dNative.f3d_engine_destroy(engine); }
+        // Issue #47: engines are created under pluginLock; tearing one down while another viewer's worker
+        // creates its engine (or loads the plugins) crashed in f3d_engine_destroy, so destroy holds it too.
+        finally { if (engine != IntPtr.Zero) lock (pluginLock) F3dNative.f3d_engine_destroy(engine); }
     }
     public void Cleanup()
     {

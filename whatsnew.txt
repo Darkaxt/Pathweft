@@ -3,6 +3,7 @@
 
 ## 1.1.189 | 2026-12-09 | Memory bar and handle types panel
 - **Performance > RAM**: the memory line is now a bar of programs, kernel pools and free memory with a legend and a system handles badge. **Handle types** for a pinned process opens a panel of bars per handle type with counts, More types for the rest, and amber or red when the total nears a leak.
+- **3D preview**: closing a 3D preview while another one opens no longer crashes Pathweft (#47).
 
 ## 1.1.188 | 2026-12-09 | Firewall rules report as a card
 - **Network > Protect > Rules > Rules report**: the report is now a card instead of a wall of text: tiles for all rules, enabled, block and allow, a bar of who owns the rules with a legend, and five checks (duplicates, missing programs, overridden allows, Group Policy, stale Pathweft rules) with amber or green count badges. Remove stale sits on its check.
