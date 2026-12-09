@@ -276,12 +276,16 @@ internal sealed class F3dViewer(MainWindow owner) : IViewer
                 if (stopped || context.Token.IsCancellationRequested) { foreach (var r in batch) r.Result.TrySetCanceled(); continue; }
                 try
                 {
+                    // Issue #47: every viewer has its own engine on its own worker, but VTK's offscreen rendering
+                    // is not safe across threads: a render crashed while another viewer created or tore down its
+                    // engine. All native F3D work (creation, input, render, readback, teardown) holds pluginLock;
+                    // the waiting requests are completed after it is released.
+                    Frame frame;
+                    lock (pluginLock)
+                    {
                     if (engine == IntPtr.Zero)
                     {
-                        lock (pluginLock)
-                        {
-                            engine = F3dNative.f3d_engine_create(1);
-                        }
+                        engine = F3dNative.f3d_engine_create(1);
                         if (engine == IntPtr.Zero) throw new InvalidOperationException("F3D could not create an offscreen renderer.");
                         string cache = Path.Combine(DataFolder.Cache, "preview-f3d-cache"); Directory.CreateDirectory(cache);
                         if (F3dNative.f3d_engine_set_cache_path(engine, cache) == 0) throw new IOException("F3D cache could not use the application profile.");
@@ -386,7 +390,8 @@ internal sealed class F3dViewer(MainWindow owner) : IViewer
                     uint count=F3dNative.f3d_animation_count(animation);
                     double start=0,end=0;if(count>0)F3dNative.f3d_animation_get_time_range(animation,out start,out end);
                     var up=new double[3];var target=new double[3];F3dNative.f3d_camera_get_view_up(camera,up);F3dNative.f3d_camera_get_focal_point(camera,target);
-                    var frame = new Frame(bitmap,pixels,position,true,count,start,end,++renderedSequence,renderMs,clock.Elapsed.TotalMilliseconds,up,target,inputMs,inputSamples,inputRenderCalls,ranges.EndFor(clipIndex,start,end));
+                    frame = new Frame(bitmap,pixels,position,true,count,start,end,++renderedSequence,renderMs,clock.Elapsed.TotalMilliseconds,up,target,inputMs,inputSamples,inputRenderCalls,ranges.EndFor(clipIndex,start,end));
+                    }
 #if DEBUG
                     BeforeFrameCompletionForVerification?.Invoke(frame);
 #endif
@@ -395,8 +400,7 @@ internal sealed class F3dViewer(MainWindow owner) : IViewer
                 catch (Exception ex) { foreach (var r in batch) r.Result.TrySetException(ex); }
             }
         }
-        // Issue #47: engines are created under pluginLock; tearing one down while another viewer's worker
-        // creates its engine (or loads the plugins) crashed in f3d_engine_destroy, so destroy holds it too.
+        // Issue #47: teardown holds pluginLock like all other native F3D work (see the render batch above).
         finally { if (engine != IntPtr.Zero) lock (pluginLock) F3dNative.f3d_engine_destroy(engine); }
     }
     public void Cleanup()
