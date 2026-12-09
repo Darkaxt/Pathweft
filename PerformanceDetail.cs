@@ -134,18 +134,18 @@ internal static class PerformanceCells
     internal static GridView HistoryView(bool moment, string metric)
     {
         var view = new GridView { AllowsColumnReorder = false };
-        view.Columns.Add(new() { Header = Header("Signal", SignalTag), Width = 92, CellTemplate = SignalCell() });
-        foreach (var (title, property, width) in new[] { ("Observed / peak time", "When", 135d), ("Metric / app / event", "Name", 200d), ("PID", "Pid", 65d) })
+        view.Columns.Add(new() { Header = Header("Signal", SignalTag), Width = 80, CellTemplate = SignalCell() });
+        foreach (var (title, property, width) in new[] { ("Observed / peak time", "When", 130d), ("Metric / app / event", "Name", 170d), ("PID", "Pid", 58d) })
             view.Columns.Add(new() { Header = title, Width = width, DisplayMemberBinding = new Binding(property) });
         bool workingSet = moment && metric == "ram";
-        view.Columns.Add(new() { Header = Header(moment ? workingSet ? "Working set" : "Usage (%)" : "Average", "Average"), Width = 105,
+        view.Columns.Add(new() { Header = Header(moment ? workingSet ? "Working set" : "Usage (%)" : "Average", "Average"), Width = 92,
             DisplayMemberBinding = workingSet ? new Binding("Average") { Converter = new Bytes() } : new Binding("Average") { StringFormat = "{0:0.##}" } });
-        view.Columns.Add(new() { Header = "Peak", Width = 85, DisplayMemberBinding = new Binding("Peak") { StringFormat = "{0:0.##}" } });
-        view.Columns.Add(new() { Header = "Samples", Width = 75, DisplayMemberBinding = new Binding("Observations") });
-        view.Columns.Add(new() { Header = Header("Started", "Started"), Width = 140, DisplayMemberBinding = new Binding(nameof(PerformanceFact.StartedText)) });
-        view.Columns.Add(new() { Header = Header("Handles", "Handles"), Width = 78, DisplayMemberBinding = new Binding(nameof(PerformanceFact.HandlesText)) });
-        view.Columns.Add(new() { Header = Header("Parent", "ParentEnded"), Width = 68, DisplayMemberBinding = new Binding(nameof(PerformanceFact.ParentText)) });
-        view.Columns.Add(new() { Header = Header("Details", "Details"), Width = 420, CellTemplate = DetailsCell() });
+        view.Columns.Add(new() { Header = "Peak", Width = 72, DisplayMemberBinding = new Binding("Peak") { StringFormat = "{0:0.##}" } });
+        view.Columns.Add(new() { Header = "Samples", Width = 68, DisplayMemberBinding = new Binding("Observations") });
+        view.Columns.Add(new() { Header = Header("Started", "Started"), Width = 130, DisplayMemberBinding = new Binding(nameof(PerformanceFact.StartedText)) });
+        view.Columns.Add(new() { Header = Header("Handles", "Handles"), Width = 70, DisplayMemberBinding = new Binding(nameof(PerformanceFact.HandlesText)) });
+        view.Columns.Add(new() { Header = Header("Parent", "ParentEnded"), Width = 60, DisplayMemberBinding = new Binding(nameof(PerformanceFact.ParentText)) });
+        view.Columns.Add(new() { Header = Header("Details", "Details"), Width = 380, CellTemplate = DetailsCell() });
         return view;
     }
 

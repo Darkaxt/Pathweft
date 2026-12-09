@@ -63,7 +63,7 @@ public partial class MainWindow
             &&bootChipBorders.Select(b=>((TextBlock)b.Child).Text).SequenceEqual(boot.SlowedBy),"MONITOR-32 a boot row lists its slow starters as amber chips after the note: "+string.Join(", ",bootChipBorders.Select(b=>((TextBlock)b.Child).Text)));
         var bar=performance.DetailBarForVerification(text);
         check(bar.Pills.Length==3&&bar.Tones.SequenceEqual(new[]{"Muted","TransferWarn","Accent"})&&!bar.PillsTrim&&bar.NoteTrims,"MONITOR-32 with fixture rows the bar shows the range, Showing 4 of 950 rows and 4 of 31 markers without trimming them: "+Show(bar));
-        CaptureNetwork("performance-detail-bar",performance.Analysis);
+        CaptureNetwork("performance-detail-bar");
 
         // A RAM moment: working set in KB/MB/GB, Started, Handles and Parent split out of Details.
         var app=new PerformanceFact(now,"fixture-browser",5120,3.5*1024*1024*1024,null,1,$"Started {new DateTime(start,DateTimeKind.Utc):O} · 3.5 GB working set · 41,200 handles · parent ended"){Started=start,Handles=41200,ParentEnded=true};
@@ -74,7 +74,7 @@ public partial class MainWindow
             "MONITOR-32 a RAM moment shows the working set in KB/MB/GB, not raw bytes: "+string.Join(" | ",Texts(app)));
         check(Texts(app).Contains("Ended")&&!Texts(small).Contains("Ended")&&app.Note=="3.5 GB working set"&&Texts(app).Contains(41200.ToString("N0")),
             "MONITOR-32 the moment's Details keeps only what has no column; start, handles and parent ended have their own: "+app.Note);
-        CaptureNetwork("performance-moment-ram",performance.Analysis);
+        CaptureNetwork("performance-moment-ram");
         var paused=performance.DetailBarForVerification("Paused at 10:20:30 · cards keep updating; Resume or Now returns to live");
         check(paused.Pills.SequenceEqual(new[]{"Paused at 10:20:30"})&&!paused.PillsTrim,"MONITOR-32 Paused stays an amber chip: "+Show(paused));
         performance.EndFactsForVerification();await settle();
