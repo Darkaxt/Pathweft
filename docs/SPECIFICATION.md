@@ -1,6 +1,16 @@
 # Pathweft specification
 
-Version 1.145 - 2026-12-09. Owner: Darkaxt.
+Version 1.146 - 2026-12-09. Owner: Darkaxt.
+
+### Drive health strip (S157)
+
+Owner (2026-12-09, verbatim): "launch a gemini neon medium agent and identify how many areas in the app are still using blurbs of text instead of proper UIs". The audit is issue #46; the owner on 1.1.184 (verbatim): "Start working on #46". Item 4 of the audit: Performance > Drive I/O showed the physical drive's health as a line of facts joined with dots.
+
+| ID | Required behavior and acceptance |
+| --- | --- |
+| DRIVE-03 | Performance > Drive I/O shows the physical drive's health as a strip on the card background and border: the drive's name with a health pill whose dot is coloured by the health level (Healthy in the allowed green; Wear warning and Running hot in the transfer-warning colour; Back up this drive in the transfer-error red; Health unavailable and Reading health muted); a Life remaining bar (0-100%) coloured by the life left (above 10% green, 10% or less warning, 5% or less red) with the percentage; a Temperature bar scaled against the drive's warning temperature (green below 10 degrees under it, warning within 10 degrees, red at or above it) with the reading and the limit; tiles with tabular figures for hours powered on, terabytes written and Windows Storage's status (that tile coloured by the status). Figures the drive does not report have no bar or tile; a drive with none shows why (administrator access needed, the read's issue, or no further details exposed). Acceptance: the `drive` scenario shows four given readings (healthy, worn and warm, failing, no figures with administrator access needed) and checks the pill text and dot, bar values and colours, temperature text and tiles of each, saves the captures drive-health-strip-healthy and drive-health-strip-warning, then returns to the real drive's reading; the captures are inspected. |
+
+Help (Performance), `whatsnew.txt` (CRLF) top entry `## 1.1.187 | 2026-12-09 | Drive health at a glance`, release notes `docs/releases/1.1.187.md` and plan S157 row cover DRIVE-03.
 
 ### Services index as proper UI (S156)
 
@@ -3123,6 +3133,7 @@ Specification 1.125 (owner on 1.1.165 and 1.1.166, 2026-12-07): PREVIEW-46, COLS
 Specification 1.126 (2026-12-07): MAINT-50..MAINT-63 (stage S138): Windows apps becomes a multi-source package manager (Discover / Updates / Installed) covering WinGet CLI, Scoop, Chocolatey, npm, pip, Cargo (crates.io source builds), .NET Tool, PowerShell 5 and PowerShell 7; collapsible filter pane with Sources tree and search options; per-package options dialog; serialized operation queue with live output, Windows Installer wait and retry variants; typed `package-operation` elevation through Pathweft's administrator session; minimal editable My forks list and ignore/skip/pause hard gate enforced at list building, queue submission and operation start including the elevated worker; Help, whatsnew, notices and DEBUG fixture-driven verification (`MaintenancePackagesVerification.cs`).
 Specification 1.127 (owner on 1.1.168, 2026-12-07): MAINT-64..MAINT-68 (stage S139): Windows apps filter pane closed by default, whole select-all toggle, manager lists alongside the Windows scan, automatic fork detection (another publisher installed inside the app folder, or an installer program replaced by an unstamped build) added once to My forks. P1b moves to a later stage.
 Specification 1.128 (owner on 1.1.168, 2026-12-07): PREVIEW-47..PREVIEW-49 (stage S140): picture in picture resizable from its free corner and edges with a saved size, and the preview's arrows browse files while nothing is marked.
+Specification 1.146 (owner, 2026-12-09, #46 item 4): DRIVE-03 (stage S157): the physical drive's health in Performance > Drive I/O as a strip with a health pill, life and temperature bars and tiles.
 Specification 1.145 (owner, 2026-12-09, #46 item 3): SERVICES-03 (stage S156): the Pathweft index and Indexed contents on the Services page as chips, tiles, panels and progress bars.
 Specification 1.144 (owner on 1.1.184, 2026-12-09): PREVIEW-54 (stage S155): AngleSharp 1.11.1, AngleSharp.Css 1.6.0 and HtmlSanitizer 11.0.88 for the AngleSharp advisory GHSA-h5fx-ppwm-hhh5.
 Specification 1.143 (owner on 1.1.183, 2026-12-09): MAINT-90 and MAINT-91 (stage S154): Security check rows with one registry value can be applied and restored, one or several at a time, and the table has a Why column.

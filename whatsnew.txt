@@ -1,6 +1,9 @@
 # Every release's notes, newest first, shown by What's new (WhatsNewWindow.cs).
 # "## version | date | title", then the notes: "- " a point, a line in ** ** a heading, anything else a paragraph.
 
+## 1.1.187 | 2026-12-09 | Drive health at a glance
+- **Performance > Drive I/O**: the physical drive's health is now a card: its name with a coloured health pill (Healthy, Wear warning, Running hot or Back up this drive), a bar for the life remaining, a temperature bar against the drive's own warning limit, and tiles for hours powered on, data written and Windows Storage's status.
+
 ## 1.1.186 | 2026-12-09 | Index services as cards
 - **Settings > Services**: the Pathweft index now shows its state as coloured chips (running, updating, roots that cannot be read) and its entries, memory and running time as tiles, like the network monitor. Each drive and folder root shows its kind, entries and a coloured state dot, with any error in red on its own line.
 - **Settings > Services > Indexed contents**: files indexed, the index size and files waiting are tiles, and each folder is a card with a progress bar of its files, coloured counts of waiting, changed, failed and not indexable files, and when it was last checked.

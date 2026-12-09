@@ -29,6 +29,28 @@ public partial class MainWindow
         var health=performance.DriveHealthForVerification;
         check(health?.Disk==mapped.Disk&&health.Name.Length>0,"Native health identity belongs to the exact mapped physical drive");
         File.WriteAllText(Path.Combine(root,"drive-native.json"),JsonSerializer.Serialize(new{mapped,native,health},new JsonSerializerOptions{WriteIndented=true,IncludeFields=true}));
+        // DRIVE-03 (#46 item 4): the health strip, from given readings (the real drive's values are whatever it reports).
+        System.Windows.Media.Brush Key(string key)=>(System.Windows.Media.Brush)FindResource(key);
+        performance.ShowDriveHealthForVerification(new(mapped.Disk.Value,"Verification NVMe SSD",DateTimeOffset.UtcNow,TempC:42,WarnTempC:80,LifePercent:98,PowerOnHours:4120,WrittenTB:28.4,WindowsHealth:"Healthy",CriticalWarning:0,Source:"NVMe health log"));await Settle();
+        var strip=performance.DriveStripForVerification;
+        check(strip.Pill=="Healthy"&&strip.Dot==Key("NetworkAllowed")&&Math.Abs(strip.Life-.98)<.001&&strip.LifeBar==Key("NetworkAllowed")&&Math.Abs(strip.Temp-42d/80)<.001&&strip.TempBar==Key("NetworkAllowed")
+            &&strip.TempText=="42°C · warns at 80°C"&&strip.Tiles.SequenceEqual(["powered on: 4,120 h","written: 28.4 TB","Windows Storage: Healthy"]),
+            "DRIVE-03: a healthy drive shows a green Healthy pill, a 98% life bar, a temperature bar against its 80°C warning and tiles for hours, writes and Windows status: "+strip.Pill+" "+strip.TempText+" "+string.Join(", ",strip.Tiles));
+        await S1Verification.Snapshot(this,root,"drive-health-strip-healthy");
+        performance.ShowDriveHealthForVerification(new(mapped.Disk.Value,"Verification NVMe SSD",DateTimeOffset.UtcNow,TempC:74,WarnTempC:80,LifePercent:8,PowerOnHours:41200,WrittenTB:612,WindowsHealth:"Warning",CriticalWarning:0));await Settle();
+        strip=performance.DriveStripForVerification;
+        check(strip.Pill=="Wear warning"&&strip.Dot==Key("TransferWarn")&&strip.LifeBar==Key("TransferWarn")&&strip.TempBar==Key("TransferWarn")&&strip.Tiles.Contains("Windows Storage: Warning"),
+            "DRIVE-03: a worn drive near its temperature limit shows the warning colour on the pill and both bars: "+strip.Pill);
+        await S1Verification.Snapshot(this,root,"drive-health-strip-warning");
+        performance.ShowDriveHealthForVerification(new(mapped.Disk.Value,"Verification NVMe SSD",DateTimeOffset.UtcNow,TempC:83,WarnTempC:80,LifePercent:3,SpareBelowThreshold:true));await Settle();
+        strip=performance.DriveStripForVerification;
+        check(strip.Pill=="Back up this drive"&&strip.Dot==Key("TransferError")&&strip.LifeBar==Key("TransferError")&&strip.TempBar==Key("TransferError")&&strip.Temp==1&&strip.Tiles.Length==0,
+            "DRIVE-03: a failing drive shows Back up this drive in red with red bars and no tiles for figures it lacks: "+strip.Pill);
+        performance.ShowDriveHealthForVerification(new(mapped.Disk.Value,"Verification USB disk",DateTimeOffset.UtcNow,PermissionRequired:true));await Settle();
+        strip=performance.DriveStripForVerification;
+        check(strip.Pill=="Health unavailable"&&strip.Dot==Key("Muted")&&!strip.Meters&&strip.Tiles.Length==0&&performance.DriveFactsForVerification.Contains("require administrator access"),
+            "DRIVE-03: a drive without figures shows Health unavailable in muted colour and says why: "+performance.DriveFactsForVerification);
+        performance.ShowDriveHealthForVerification(null);await performance.DriveReadyForVerification;await Settle();
         check(WindowsPerformanceCounters.MapPath(@"\\server\share").Disk==null&&CloudVolumes.GoogleRoots().All(path=>WindowsPerformanceCounters.MapPath(path).Disk==null),"Remote and registered virtual drives never borrow cache-disk health or throughput");
 
         var smart=new byte[512];var identify=new byte[4096];
