@@ -764,8 +764,14 @@ public partial class MainWindow
             var installedFills = MaintenanceCells.FillsForVerification(maintenance.TableForVerification);
             check(installedFills.Length > 0 && installedFills.All(f => f.Row != null && f.Inner > 0 && Math.Abs(f.Width - MaintenanceCells.ExpectedFill(f.Row, f.Inner, installedLargest)) < .5),
                 $"MAINT-92 Installed's Size bars are in proportion to the largest app ({installedFills.Length} rows, {installedFills.Count(f => f.Width > 0)} with a bar)");
-            // The themed Installed captures are taken before the fixture sizes load; this one shows the bars.
+            // The themed Installed captures are taken before the sizes load; this one shows the bars, at 1.0 so Size is in view.
+            Settings.TextScale = 1;
+            ApplyAppearance();
+            UpdateLayout();
             await S1Verification.Snapshot(this, root, "packages-installed-sizes");
+            Settings.TextScale = 1.5;
+            ApplyAppearance();
+            UpdateLayout();
 
             // Narrow width screenshot (820px)
             Settings.NativeTheme = true;
@@ -851,12 +857,17 @@ public partial class MainWindow
             check(wrongSamples.Length == 0, "MAINT-93 summaries split into pills: green done, amber skipped or cancelled, red failed or not met, accent can be applied, grey the rest; steps and sentences stay text" + (wrongSamples.Length == 0 ? "" : ": " + string.Join(" | ", wrongSamples)));
             maintenance.StatusForVerification("Cleaning 2 of 6 · Fixture startup record…");
             UpdateLayout();
+            // The status bar is the last row of the panel's scrolling body; bring it into view for the captures.
+            statusBar.Root.BringIntoView();
+            UpdateLayout();
             var stepShown = statusBar.ForVerification();
             check(stepShown.Progress && stepShown.Value == 2 && stepShown.Maximum == 6 && stepShown.Step == "2 / 6" && stepShown.Pills.Length == 0 && stepShown.TextShown,
                 $"MAINT-93 a batch step shows the bar at 2 of 6 with the label 2 / 6 and keeps its text (bar {stepShown.Value}/{stepShown.Maximum}, label {stepShown.Step})");
             await S1Verification.Snapshot(this, root, "maintenance-status-step");
             var applied = MaintenanceStatusBar.Security(true, 3, 5, ["Fixture A: Access denied", "Fixture B: not started"]);
             statusBar.Show(applied);
+            UpdateLayout();
+            statusBar.Root.BringIntoView();
             UpdateLayout();
             var appliedShown = statusBar.ForVerification();
             check(!appliedShown.Progress && appliedShown.Pills.SequenceEqual(["3 set to the recommended value", "2 not changed"]) && appliedShown.Tones.SequenceEqual(["NetworkAllowed", "RiskHigh"])
