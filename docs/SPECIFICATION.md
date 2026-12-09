@@ -1,6 +1,16 @@
 # Pathweft specification
 
-Version 1.149 - 2026-12-09. Owner: Darkaxt.
+Version 1.150 - 2026-12-09. Owner: Darkaxt.
+
+### Coloured state and size cells in Maintenance (S161)
+
+Owner (2026-12-09, verbatim): "launch a gemini neon medium agent and identify how many areas in the app are still using blurbs of text instead of proper UIs". The audit is issue #46; the owner on 1.1.184 (verbatim): "Start working on #46". Item 8 of the audit: in the Maintenance table only the Windows tweaks Recommendation column had a styled cell; State, Result (Not met, Met, Needs administrator access), Status and Size were plain uncoloured text in every other category.
+
+| ID | Required behavior and acceptance |
+| --- | --- |
+| MAINT-92 | The State cells (Cleanup, Startup, Services, Windows tweaks), the Security check Result cells and the Windows apps Discover Status cells show an 8-pixel dot before their word, in one of five tones: NetworkAllowed for Enabled, Running, Applied, Installed (with or without a version) and Met; RiskHigh for Not met; RiskCaution for Needs administrator access, a leftover startup record, Set outside Pathweft, Needs review, Access denied, Unavailable, Still installed and pending states, and for Cleanup locations that could not be read or were cancelled; Accent for Cleanup findings with a size and Update available; Muted for the rest (Disabled, Stopped, Not applied, Removed, Available, not checked). The word stays, so colour never carries the meaning alone. The Size cells of Cleanup and of the Windows apps Installed tab show the size right-aligned in tabular figures over a soft Accent bar whose width is the row's share of the largest size in the list (at least 2 pixels when the size is above zero, none without a size), and the bar follows the column's width. Acceptance: the `maintenance-packages` scenario checks each category's states against their tones, a fixture Cleanup table's dots and bar widths (full, one third, none, none), the dots of the real Discover and Security check tables against their rows and the theme's brushes, and the real Installed bars against their rows' shares; captures packages-installed, packages-discover and maintenance-security-result are inspected. The Cleanup table itself is not opened by a host scenario (it reads the real drives); it uses the same cells as the fixture table. |
+
+Help (Maintenance), `whatsnew.txt` (CRLF) top entry `## 1.1.191 | 2026-12-09 | Coloured state and size cells in Maintenance`, release notes `docs/releases/1.1.191.md` and plan S161 row cover MAINT-92.
 
 ### Network widgets with bars (S160)
 
@@ -3163,6 +3173,8 @@ Specification 1.125 (owner on 1.1.165 and 1.1.166, 2026-12-07): PREVIEW-46, COLS
 Specification 1.126 (2026-12-07): MAINT-50..MAINT-63 (stage S138): Windows apps becomes a multi-source package manager (Discover / Updates / Installed) covering WinGet CLI, Scoop, Chocolatey, npm, pip, Cargo (crates.io source builds), .NET Tool, PowerShell 5 and PowerShell 7; collapsible filter pane with Sources tree and search options; per-package options dialog; serialized operation queue with live output, Windows Installer wait and retry variants; typed `package-operation` elevation through Pathweft's administrator session; minimal editable My forks list and ignore/skip/pause hard gate enforced at list building, queue submission and operation start including the elevated worker; Help, whatsnew, notices and DEBUG fixture-driven verification (`MaintenancePackagesVerification.cs`).
 Specification 1.127 (owner on 1.1.168, 2026-12-07): MAINT-64..MAINT-68 (stage S139): Windows apps filter pane closed by default, whole select-all toggle, manager lists alongside the Windows scan, automatic fork detection (another publisher installed inside the app folder, or an installer program replaced by an unstamped build) added once to My forks. P1b moves to a later stage.
 Specification 1.128 (owner on 1.1.168, 2026-12-07): PREVIEW-47..PREVIEW-49 (stage S140): picture in picture resizable from its free corner and edges with a saved size, and the preview's arrows browse files while nothing is marked.
+Specification 1.150 (owner, 2026-12-09, #46 item 8): MAINT-92 (stage S161): semantic dots in the Maintenance State, Result and Status cells and proportional bars behind Size.
+Specification 1.149 (owner, 2026-12-09, #46 items 15 and 7): NET-68 (stage S160): bars on the Protect and Network Scanner widgets, the new-apps badge, and the unshown New apps panel removed.
 Specification 1.148 (owner, 2026-12-09, #46 item 6): MONITOR-31 (stage S159): the RAM summary as a bar with a legend and a handle badge, and Handle types as a panel of bars.
 Specification 1.147 (owner, 2026-12-09, #46 item 5): NET-67 (stage S158): the Rules report as tiles, an owner bar with a legend and a checklist with count badges.
 Specification 1.146 (owner, 2026-12-09, #46 item 4): DRIVE-03 (stage S157): the physical drive's health in Performance > Drive I/O as a strip with a health pill, life and temperature bars and tiles.

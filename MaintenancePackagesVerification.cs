@@ -753,6 +753,18 @@ public partial class MainWindow
                 await S1Verification.Snapshot(this, root, $"packages-discover-{theme}-{scale:0.0}");
             }
 
+            // MAINT-92: Discover's Status and Installed's Size cells in the real table
+            var discoverDots = MaintenanceCells.DotsForVerification(maintenance.TableForVerification);
+            check(discoverDots.Length > 0 && discoverDots.All(d => d.Row != null && d.Tone == MaintenanceCells.Tone("Windows apps", d.Row) && ReferenceEquals(d.Fill, TryFindResource(d.Tone))),
+                "MAINT-92 Discover's Status cells show dots in the rows' tones: " + string.Join(", ", discoverDots.Select(d => d.Row?.State + "=" + d.Tone)));
+            ctrl.SearchBox.Text = "";
+            ctrl.SwitchTab(WindowsAppsTab.Installed);
+            UpdateLayout();
+            long installedLargest = MaintenanceCells.Largest(maintenance.TableForVerification);
+            var installedFills = MaintenanceCells.FillsForVerification(maintenance.TableForVerification);
+            check(installedFills.Length > 0 && installedFills.All(f => f.Row != null && f.Inner > 0 && Math.Abs(f.Width - MaintenanceCells.ExpectedFill(f.Row, f.Inner, installedLargest)) < .5),
+                $"MAINT-92 Installed's Size bars are in proportion to the largest app ({installedFills.Length} rows, {installedFills.Count(f => f.Width > 0)} with a bar)");
+
             // Narrow width screenshot (820px)
             Settings.NativeTheme = true;
             Settings.NativeMode = "dark";
@@ -804,6 +816,12 @@ public partial class MainWindow
             check(fields.Select(f => f.Label).SequenceEqual(new[] { "Why", "Windows", "Result", "Checks", "Notes" })
                 && fields[0].Text == MaintenanceSecurity.Reason(described[0].Id) && fields[2].Text.Contains("severity", StringComparison.Ordinal) && fields[3].Text.EndsWith(described[0].Item, StringComparison.Ordinal),
                 "MAINT-86 the selected Security check row shows Why, Windows, Result (state and severity chips), Checks and Notes as fields: " + string.Join(" | ", fields.Select(f => f.Label + "=" + (f.Text.Length > 40 ? f.Text[..40] : f.Text))));
+
+            // MAINT-92: the Result cells carry a dot in the row's tone
+            var securityDots = MaintenanceCells.DotsForVerification(maintenance.TableForVerification);
+            check(securityDots.Length > 0 && securityDots.All(d => d.Row != null && d.Tone == MaintenanceCells.Tone("Security check", d.Row) && ReferenceEquals(d.Fill, TryFindResource(d.Tone))),
+                "MAINT-92 every shown Security check Result has a dot in its tone: " + string.Join(", ", securityDots.GroupBy(d => d.Tone).Select(g => g.Key + " " + g.Count())));
+            await S1Verification.Snapshot(this, root, "maintenance-security-result");
 
             // MAINT-88: every category's selected row shows labelled fields with coloured chips instead of one paragraph
             string[] Labels((string Label, string Text)[] f) => f.Select(x => x.Label).ToArray();
@@ -880,6 +898,42 @@ public partial class MainWindow
             UpdateLayout();
             var compactCard = maintenance.CardForVerification("Startup");
             check(compactCard.BarShown && !compactCard.LegendShown, "MAINT-89 compact cards keep the bar and hide only the legend");
+
+            // MAINT-92: each category's states in their tone, and the cells on a fixture Cleanup table
+            (string Category, MaintenanceRow Row, string Tone)[] tones =
+            [
+                ("Security check", Fixture("a", MaintenanceSecurity.Met), "NetworkAllowed"), ("Security check", Fixture("b", MaintenanceSecurity.NotMet), "RiskHigh"),
+                ("Security check", Fixture("c", MaintenanceSecurity.NeedsAdmin), "RiskCaution"), ("Security check", Fixture("d", MaintenanceSecurity.Unavailable), "Muted"),
+                ("Startup", Fixture("e", "Enabled"), "NetworkAllowed"), ("Startup", Fixture("f", "Disabled"), "Muted"),
+                ("Startup", new MaintenanceRow("g", "g", "This computer", "Enabled", "", Type: MaintenanceStartup.LeftoverType), "RiskCaution"),
+                ("Services", Fixture("h", "Running"), "NetworkAllowed"), ("Services", Fixture("i", "Stopped"), "Muted"),
+                ("Windows tweaks", Fixture("j", "Applied"), "NetworkAllowed"), ("Windows tweaks", Fixture("k", "Not applied"), "Muted"), ("Windows tweaks", Fixture("l", Maintenance.OutsideState), "RiskCaution"),
+                ("Cleanup", Fixture("m", "9 reviewed files", bytes: 5), "Accent"), ("Cleanup", Fixture("n", "0 reviewed files", bytes: 0), "Muted"), ("Cleanup", Fixture("o", "Unavailable"), "RiskCaution"),
+                ("Windows apps", Fixture("p", "Installed"), "NetworkAllowed"), ("Windows apps", Fixture("q", "Installed 1.2.0"), "NetworkAllowed"), ("Windows apps", Fixture("r", "Available"), "Muted"),
+                ("Windows apps", Fixture("s", "Still installed"), "RiskCaution"), ("Windows apps", Fixture("t", "Removed"), "Muted"), ("Windows apps", Fixture("u", "Update available"), "Accent"),
+            ];
+            var wrongTones = tones.Where(t => MaintenanceCells.Tone(t.Category, t.Row) != t.Tone).Select(t => $"{t.Category}/{t.Row.State}={MaintenanceCells.Tone(t.Category, t.Row)}").ToArray();
+            check(wrongTones.Length == 0, "MAINT-92 each category's states map to green, red, amber, accent or grey: " + (wrongTones.Length == 0 ? $"{tones.Length} states" : string.Join(", ", wrongTones)));
+            var cellsTable = new ListView();
+            var cellsView = new GridView();
+            cellsView.Columns.Add(new GridViewColumn { Header = "Name", DisplayMemberBinding = new System.Windows.Data.Binding("Name"), Width = 160 });
+            cellsView.Columns.Add(new GridViewColumn { Header = "State", CellTemplate = MaintenanceCells.StatusCell("Cleanup", "State"), Width = 180 });
+            var cellsSize = new GridViewColumn { Header = "Size", Width = 120 };
+            cellsSize.CellTemplate = MaintenanceCells.SizeCell(cellsSize, () => MaintenanceCells.Largest(cellsTable));
+            cellsView.Columns.Add(cellsSize);
+            cellsTable.View = cellsView;
+            cellsTable.ItemsSource = new[] { Fixture("Big", "9 reviewed files", bytes: 3L << 30), Fixture("Small", "2 reviewed files", bytes: 1L << 30), Fixture("Empty", "0 reviewed files", bytes: 0), Fixture("Locked", "Unavailable") };
+            var cellsWindow = new Window { Owner = this, Content = cellsTable, Width = 520, Height = 240, ShowActivated = false, ShowInTaskbar = false, WindowStyle = WindowStyle.ToolWindow,
+                WindowStartupLocation = WindowStartupLocation.Manual, Left = -4000, Top = -4000, Title = "MAINT-92 cells" };
+            cellsWindow.Show();
+            cellsWindow.UpdateLayout();
+            var cellDots = MaintenanceCells.DotsForVerification(cellsTable);
+            var cellFills = MaintenanceCells.FillsForVerification(cellsTable);
+            check(cellDots.Select(d => d.Tone).SequenceEqual(new[] { "Accent", "Accent", "Muted", "RiskCaution" }) && cellDots.All(d => ReferenceEquals(d.Fill, cellsWindow.TryFindResource(d.Tone))),
+                "MAINT-92 a fixture Cleanup table's State cells show dots in the rows' tones: " + string.Join(", ", cellDots.Select(d => d.Tone)));
+            check(cellFills.Length == 4 && cellFills.All(f => Math.Abs(f.Inner - 108) < .5) && Math.Abs(cellFills[0].Width - 108) < .5 && Math.Abs(cellFills[1].Width - 36) < .5 && cellFills[2].Width == 0 && cellFills[3].Width == 0,
+                "MAINT-92 a fixture Cleanup table's Size bars are in proportion to the largest row: " + string.Join(", ", cellFills.Select(f => $"{f.Width:0.#}/{f.Inner:0.#}")));
+            cellsWindow.Close();
 
             Width = 1400;
             Height = 850;

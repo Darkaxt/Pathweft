@@ -743,7 +743,10 @@ internal sealed class WindowsAppsController
             var h = new GridViewColumnHeader { Content = caption, Tag = prop, Focusable = true };
             AutomationProperties.SetName(h, header);
             AutomationProperties.SetItemStatus(h, dirText);
-            string displayProp = prop switch { "Bytes" => "Size", "Name" => "DisplayName", _ => prop };
+            // MAINT-92: Discover's Status with a semantic dot, Installed's Size over a bar in proportion to the largest app.
+            if (prop == "State") { gv.Columns.Add(new GridViewColumn { Header = h, CellTemplate = MaintenanceCells.StatusCell("Windows apps", "State"), Width = width }); continue; }
+            if (prop == "Bytes") { var sized = new GridViewColumn { Header = h, Width = width }; sized.CellTemplate = MaintenanceCells.SizeCell(sized, () => MaintenanceCells.Largest(table)); gv.Columns.Add(sized); continue; }
+            string displayProp = prop switch { "Name" => "DisplayName", _ => prop };
             gv.Columns.Add(new GridViewColumn { Header = h, DisplayMemberBinding = new Binding(displayProp), Width = width });
         }
         table.View = gv;

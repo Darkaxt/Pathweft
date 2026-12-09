@@ -1137,6 +1137,9 @@ internal sealed class MaintenancePanel : Border,IAsyncDisposable
             // All categories use the same compact rows and selected detail well.
             // Service dependencies/account/path are multiline secondary content.
             if(column.Property=="RecommendationLabel"){view.Columns.Add(new(){Header=header,CellTemplate=RecommendationCell(),Width=column.Width});continue;}
+            // MAINT-92: State and Result with a semantic dot, Size over a bar in proportion to the largest row.
+            if(column.Property=="State"){view.Columns.Add(new(){Header=header,CellTemplate=MaintenanceCells.StatusCell(Category,"State"),Width=column.Width});continue;}
+            if(column.Property=="Size"){var sized=new GridViewColumn{Header=header,Width=column.Width};sized.CellTemplate=MaintenanceCells.SizeCell(sized,()=>MaintenanceCells.Largest(table));view.Columns.Add(sized);continue;}
             if(column.Property=="Guidance"||Category=="Security check"&&column.Property=="Name"){view.Columns.Add(new(){Header=header,CellTemplate=TrimmedCell(column.Property),Width=column.Width});continue;}
             view.Columns.Add(new(){Header=header,DisplayMemberBinding=new Binding(column.Property=="Details"?"Summary":column.Property),Width=column.Width});
         }

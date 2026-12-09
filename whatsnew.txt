@@ -1,6 +1,9 @@
 # Every release's notes, newest first, shown by What's new (WhatsNewWindow.cs).
 # "## version | date | title", then the notes: "- " a point, a line in ** ** a heading, anything else a paragraph.
 
+## 1.1.191 | 2026-12-09 | Coloured state and size cells in Maintenance
+- **Maintenance table**: the State, Result and Status cells start with a coloured dot (green running, enabled, applied, installed or met; red not met; amber needs attention; grey off or not checked), and the Size cells in Cleanup and Windows apps sit on a bar as long as their share of the largest row.
+
 ## 1.1.190 | 2026-12-09 | Network widgets with bars
 - **Network widgets**: the Protect widget now shows a bar of allowed apps (green) against blocked apps (red) and an amber badge of the apps new this week; the Network Scanner widget shows a bar of online devices against offline ones. The plain text lines at the bottom of both widgets are gone.
 - **3D preview**: two 3D previews open at the same time no longer crash Pathweft while one renders and the other starts or closes (#47).
