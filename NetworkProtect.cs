@@ -72,6 +72,7 @@ internal sealed partial class PerformancePanel
     internal (string Name,Brush Badge)[] ProtectReportChecksForVerification=>protectChecks.Children.OfType<DockPanel>().Select(r=>(AutomationProperties.GetName(r),((Border)r.Children[0]).BorderBrush)).ToArray();
     internal Brush[] ProtectReportTileBrushesForVerification=>protectReportTiles.Children.OfType<Border>().Select(t=>((TextBlock)((StackPanel)t.Child).Children[0]).Foreground).ToArray();
     internal int ProtectReportOwnerSegmentsForVerification=>protectOwnerBar.Children.Count;
+    internal double[] ProtectReportOwnerShadesForVerification=>protectOwnerBar.Children.OfType<Border>().Select(b=>b.Opacity).ToArray();
     internal bool ProtectReportRemoveShownForVerification=>protectReportRemove?.Parent is Panel p&&protectChecks.Children.OfType<DockPanel>().Any(r=>r.Children.Contains(p));
     internal bool ProtectReportShownForVerification{get=>protectReport.Visibility==Visibility.Visible;set=>protectReport.Visibility=value?Visibility.Visible:Visibility.Collapsed;}
     internal int ProtectStaleForVerification=>protectStale.Length;
@@ -549,7 +550,7 @@ internal sealed partial class PerformancePanel
             Grid.SetRow(row,i/2);Grid.SetColumn(row,i%2);protectChecks.Children.Add(row);
         }
     }
-    static readonly double[] OwnerShades={1,.78,.6,.46,.34,.24};
+    static readonly double[] OwnerShades={1,.66,.42,.28,.19,.13};
 
     void RemoveStale()
     {

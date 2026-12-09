@@ -512,7 +512,8 @@ public partial class MainWindow
             &&report.Contains("Duplicates: 1")&&report.Contains("Missing programs: 2")&&report.Contains("Overridden allows: 1")&&report.Contains("Group Policy locked: 1")&&report.Contains("Stale Pathweft rules: 1"),
             "NET-22, NET-67 Rules report as tiles, owners and checks: "+report);
         check(tileBrushes.Length==4&&tileBrushes[2]==Key("RiskHigh")&&tileBrushes[3]==Key("NetworkAllowed")&&performance.ProtectReportOwnerSegmentsForVerification>=2
-            &&reportChecks.Length==5&&reportChecks.All(c=>c.Badge==Key("RiskCaution"))&&performance.ProtectReportRemoveShownForVerification,
+            &&reportChecks.Length==5&&reportChecks.All(c=>c.Badge==Key("RiskCaution"))&&performance.ProtectReportRemoveShownForVerification
+            &&performance.ProtectReportOwnerShadesForVerification.Zip(performance.ProtectReportOwnerShadesForVerification.Skip(1)).All(p=>p.First-p.Second>=.2),
             "NET-67 block tile red, allow tile green, an owner bar of segments, five checks with caution badges and Remove stale on the stale row: "+string.Join(", ",reportChecks.Select(c=>c.Name)));
         performance.ProtectReportShownForVerification=true;await settle();CaptureNetwork("4b-protect-rules");performance.ProtectReportShownForVerification=false;
         before=fake.Requests.Count;
