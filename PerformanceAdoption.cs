@@ -138,7 +138,7 @@ internal static class PerformanceAdoptionFacts
             if(kind==6)
             {
                 foreach(var boot in Boots().Where(x=>x.StartUtc>=query.From.Value.UtcDateTime&&x.StartUtc<=query.To.Value.UtcDateTime))
-                    rows.Add(new(new DateTimeOffset(DateTime.SpecifyKind(boot.StartUtc,DateTimeKind.Utc)),"Windows boot",null,boot.DesktopSeconds,boot.Seconds,boot.StartupApps,"Seconds to desktop / settled boot · "+string.Join("; ",boot.SlowedBy.Select(x=>$"{x.Name}: +{x.ExtraSeconds:0.#}s"))));
+                    rows.Add(new(new DateTimeOffset(DateTime.SpecifyKind(boot.StartUtc,DateTimeKind.Utc)),"Windows boot",null,boot.DesktopSeconds,boot.Seconds,boot.StartupApps,"Seconds to desktop / settled boot · "+string.Join("; ",boot.SlowedBy.Select(x=>$"{x.Name}: +{x.ExtraSeconds:0.#}s"))){SlowedBy=boot.SlowedBy.Select(x=>$"{x.Name}: +{x.ExtraSeconds:0.#}s").ToArray()});
             }
             else if(kind==7)
             {

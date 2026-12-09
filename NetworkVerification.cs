@@ -346,6 +346,7 @@ public partial class MainWindow
             performance.Select(PerformancePanel.Cpu);await Settle();
             check(performance.Analysis.Child is ScrollViewer&&performance.Analysis.Padding.Top==48,"NET-10 other cards get the analysis view back");
             check(PerformanceCommand.IsEnabled&&!NetworkCommand.IsEnabled&&!MaintenanceCommand.IsEnabled,"TOOLBAR-03 a Performance view leaves only the Performance button enabled");
+            await VerifyPerformanceDetail163(check,Settle); // MONITOR-32, with the CPU card's analysis open
             PerformanceCommand.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));await paneModeWork;await Settle();
             check(!PerformanceMode&&StatsRow.IsVisible&&NetworkCommand.IsEnabled,"TOOLBAR-03 Performance's button leads back to the folder statistics from its view");
             NetworkCommand.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));await paneModeWork;await Settle();

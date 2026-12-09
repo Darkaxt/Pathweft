@@ -1,6 +1,10 @@
 # Every release's notes, newest first, shown by What's new (WhatsNewWindow.cs).
 # "## version | date | title", then the notes: "- " a point, a line in ** ** a heading, anything else a paragraph.
 
+## 1.1.193 | 2026-12-10 | Performance detail bar and investigation table
+- **System analysis**: the line under the graph shows the time range as a pill and the states as coloured chips (amber Paused, rows cut short and lost observations, red errors, accent marker count) that never shorten to "…".
+- **Investigation table**: a red Spike or amber Growing chip marks spikes and steady growth; the process start time, handle count and an ended parent have their own columns; a RAM moment shows working sets in KB, MB and GB instead of bytes; a boot row lists its slow starters as chips.
+
 ## 1.1.192 | 2026-12-09 | Maintenance status bar
 - **Maintenance**: the line under the table is a status bar. Analyze all, Clean leftovers, Apply and Restore in Security check, and Uninstall show a progress bar with the step count (3 / 10); summaries show their counts as coloured pills (green done, amber skipped, red failed or not met) instead of one grey line.
 - **Fix**: during Analyze all, the step count was replaced at once by the name of the category being analysed; it now stays.

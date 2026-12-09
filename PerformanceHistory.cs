@@ -19,6 +19,16 @@ internal sealed record PerformanceFact(DateTimeOffset Time,string Name,int? Pid,
     // MONITOR-23: peak handle count and parent-ended state of a process row; omitted when unknown.
     [System.Text.Json.Serialization.JsonIgnore(Condition=System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]public long? Handles {get;init;}
     [System.Text.Json.Serialization.JsonIgnore(Condition=System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]public bool? ParentEnded {get;init;}
+    // MONITOR-32: table-only fields of the investigation table, kept out of the MCP payload.
+    [System.Text.Json.Serialization.JsonIgnore]public string[] SlowedBy {get;init;}=[];
+    [System.Text.Json.Serialization.JsonIgnore]public string Signal=>Name switch{"Usage spike"=>"Spike","Memory growth" or "Handle growth"=>"Growing",_=>""};
+    [System.Text.Json.Serialization.JsonIgnore]public string StartedText=>Started>0&&Started<DateTime.MaxValue.Ticks?new DateTime(Started,DateTimeKind.Utc).ToLocalTime().ToString("G",CultureInfo.CurrentCulture):"";
+    [System.Text.Json.Serialization.JsonIgnore]public string HandlesText=>Handles?.ToString("N0",CultureInfo.CurrentCulture)??"";
+    [System.Text.Json.Serialization.JsonIgnore]public string ParentText=>ParentEnded==true?"Ended":"";
+    // Details without the facts that have their own columns or chips.
+    [System.Text.Json.Serialization.JsonIgnore]public string Note=>string.Join(" · ",(Details??"").Split(" · ").Where(part=>part.Length>0
+        &&!(Started>0&&part.StartsWith("Started ",StringComparison.Ordinal))&&!(Handles!=null&&part.EndsWith(" handles",StringComparison.Ordinal)&&!part.Contains(" at ",StringComparison.Ordinal))
+        &&!(ParentEnded==true&&part=="parent ended")&&!(SlowedBy.Length>0&&part==string.Join("; ",SlowedBy))));
 }
 internal sealed record PerformancePoint(DateTimeOffset Time,double? Value,double? Peak=null);
 internal sealed record DrivePoint(DateTimeOffset Time,double? Read,double? Write,double? LatencyMs,double? Busy);

@@ -170,7 +170,7 @@ internal static class PerformanceInvestigation
             if(Math.Abs((snapshot.Time-time).TotalSeconds)>10)continue;
             var apps=(query.Metric=="gpu"?snapshot.GpuApps.Where(x=>query.Device==null||x.Adapter==query.Device):snapshot.Apps).ToArray();
             if(apps.Length==0||recent!=null&&Math.Abs((recent.Observed.Value-time).Ticks)<=Math.Abs((snapshot.Time-time).Ticks))continue;
-            recent=new(time,snapshot.Time,apps.OrderByDescending(x=>query.Metric=="ram"?x.Memory:x.Usage).Select(x=>new PerformanceFact(snapshot.Time,x.Process,x.Pid,query.Metric=="ram"?x.Memory:x.Usage,null,1,$"Started {new DateTime(x.Started,DateTimeKind.Utc):O}"+(query.Metric=="gpu"?" · "+x.Adapter:" · "+MainWindow.Fmt(x.Memory)+" working set")+Marks(x.Handles,x.ParentEnded)){Handles=x.Handles,ParentEnded=x.ParentEnded}).ToArray(),$"Observed {snapshot.Time.ToLocalTime():G} · automatic recent snapshot; selected heavy apps, not proof of cause.");
+            recent=new(time,snapshot.Time,apps.OrderByDescending(x=>query.Metric=="ram"?x.Memory:x.Usage).Select(x=>new PerformanceFact(snapshot.Time,x.Process,x.Pid,query.Metric=="ram"?x.Memory:x.Usage,null,1,$"Started {new DateTime(x.Started,DateTimeKind.Utc):O}"+(query.Metric=="gpu"?" · "+x.Adapter:" · "+MainWindow.Fmt(x.Memory)+" working set")+Marks(x.Handles,x.ParentEnded)){Started=x.Started,Handles=x.Handles,ParentEnded=x.ParentEnded}).ToArray(),$"Observed {snapshot.Time.ToLocalTime():G} · automatic recent snapshot; selected heavy apps, not proof of cause.");
         }
         string path=source??PerformanceHistory.FilePath;
         if(!File.Exists(path))return recent??new(time,null,[],"No process observations near this moment. Recent snapshots are collected automatically while Pathweft runs; missing intervals are not zero activity.");
@@ -196,7 +196,7 @@ internal static class PerformanceInvestigation
             cancel.ThrowIfCancellationRequested();
             long? handles=reader.IsDBNull(5)?null:reader.GetInt64(5);bool? ended=reader.IsDBNull(6)?null:reader.GetInt64(6)!=0;
             rows.Add(new(observed,reader.GetString(0),reader.GetInt32(1),reader.IsDBNull(3)?null:reader.GetDouble(3),null,1,
-                $"Started {new DateTime(reader.GetInt64(2),DateTimeKind.Utc):O}"+(reader.IsDBNull(4)?"":" · "+MainWindow.Fmt(reader.GetInt64(4))+" working set")+Marks(handles,ended)){Handles=handles,ParentEnded=ended});
+                $"Started {new DateTime(reader.GetInt64(2),DateTimeKind.Utc):O}"+(reader.IsDBNull(4)?"":" · "+MainWindow.Fmt(reader.GetInt64(4))+" working set")+Marks(handles,ended)){Started=reader.GetInt64(2),Handles=handles,ParentEnded=ended});
         }
         return new(time,observed,rows.ToArray(),$"Observed {observed.ToLocalTime():G} · selected heavy apps; incomplete coverage, not proof of cause.");
     }

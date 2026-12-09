@@ -17,7 +17,7 @@ internal sealed partial class PerformancePanel
     readonly PerformanceTimeline analysisGraph=new(){MinHeight=180,Margin=new(0,12,0,12)};
     readonly ComboBox range=new(){MinWidth=130},analysisKind=new(){MinWidth=145};
     readonly TextBox appFilter=new(){MinWidth=130,MaxWidth=200,ToolTip="Observed process name"},threshold=new(){Width=65,Text="80",ToolTip="Spike threshold: percent, or bytes/s for drive I/O"};
-    DockPanel detailBar;
+    DockPanel detailBar;PerformanceDetailBar detailView;
     readonly TextBlock historyStatus=new(){TextWrapping=TextWrapping.Wrap,FontSize=11,Margin=new(0,8,0,0)};
     CancellationTokenSource historyCancel;Task historyQuery=Task.CompletedTask,historyWork=Task.CompletedTask;
     CancellationTokenSource hoverCancel;Task hoverQuery=Task.CompletedTask,hoverWork=Task.CompletedTask;
@@ -36,6 +36,10 @@ internal sealed partial class PerformancePanel
     internal void RefreshForVerification()=>Refresh();
     internal async Task HistoryForVerification(int kind){range.SelectedIndex=2;analysisKind.SelectedIndex=kind;await historyQuery;}
     internal string HistoryTextForVerification=>detailState.Text;
+    internal PerformanceDetailBar.Shown DetailBarForVerification(string text){detailState.Text=text;UpdateLayout();return detailView.ForVerification();}
+    // MONITOR-32: fixture rows in the real investigation table, frozen as history so live refreshes leave them.
+    internal ListView FactsForVerification(PerformanceFact[] rows,bool moment,string metric,string text){historyEnd??=DateTimeOffset.Now;table.View=PerformanceCells.HistoryView(moment,metric);table.ItemsSource=rows;detailState.Text=text;return table;}
+    internal void EndFactsForVerification(){historyEnd=null;table.ItemsSource=null;detailState.Text="";Refresh();}
     internal int HistoryRowsForVerification=>table.Items.Count;
     internal void LiveForVerification(){range.SelectedIndex=0;analysisKind.SelectedIndex=0;}
     internal bool AnalysisLayoutForVerification=>analysisGraph.ActualHeight>=60&&table.ActualHeight>=80&&table.ActualHeight<details.ActualHeight;
@@ -112,13 +116,14 @@ internal sealed partial class PerformancePanel
         analysisGraph.MomentHovered+=time=>{hoverCancel?.Cancel();var previous=hoverQuery;var cancellation=new CancellationTokenSource();hoverCancel=cancellation;hoverQuery=ReadHover(previous,time,cancellation);};
         analysisGraph.SelectionCleared+=ResetInvestigation;
         var plots=new Grid();plots.Children.Add(analysisGraph);plots.Children.Add(appCharts);Grid.SetRow(plots,2);grid.Children.Add(plots);
-        detailState.TextWrapping=TextWrapping.NoWrap;detailState.TextTrimming=TextTrimming.CharacterEllipsis;detailState.SetBinding(ToolTipProperty,new Binding(nameof(TextBlock.Text)){Source=detailState});detailState.SetResourceReference(TextBlock.ForegroundProperty,"Muted");detailState.VerticalAlignment=VerticalAlignment.Center;
+        // MONITOR-32: the detail line is a bar of a range pill and state chips; detailState keeps the whole sentence.
+        detailView=new PerformanceDetailBar(detailState);
         // Pinned-process actions and the column chooser act on the table, so they sit on its own bar.
         var tableTools=new StackPanel{Orientation=Orientation.Horizontal};DockPanel.SetDock(tableTools,Dock.Right);
         void Tool(Control control,string name){control.Margin=new Thickness(8,0,0,4);control.MinHeight=32;AutomationProperties.SetName(control,name);control.ToolTip??=name;tableTools.Children.Add(control);}
         Tool(handleTypesButton,"Show handle types of the pinned process");Tool(endProcessButton,"End the pinned process");
         columnsButton.Content="";columnsButton.FontFamily=new("Segoe Fluent Icons");columnsButton.FontSize=13;columnsButton.Width=columnsButton.MinWidth=32;columnsButton.Padding=new Thickness(0);Tool(columnsButton,"Choose columns");
-        detailBar=new DockPanel{Margin=new(0,4,0,0)};detailBar.Children.Add(tableTools);detailBar.Children.Add(detailState);Grid.SetRow(detailBar,3);grid.Children.Add(detailBar);
+        detailBar=new DockPanel{Margin=new(0,4,0,0)};detailBar.Children.Add(tableTools);detailBar.Children.Add(detailView.Root);Grid.SetRow(detailBar,3);grid.Children.Add(detailBar);
         table.SetResourceReference(Control.ForegroundProperty,"Palette.E8EEF6");AutomationProperties.SetName(table,"Performance activity");
         VirtualizingPanel.SetIsVirtualizing(table,true);VirtualizingPanel.SetVirtualizationMode(table,VirtualizationMode.Recycling);
         ScrollViewer.SetCanContentScroll(table,true);
@@ -354,10 +359,7 @@ internal sealed partial class PerformancePanel
             },cancellation.Token);historyWork=work;var loaded=await work;var result=loaded.Result;
             if(cancellation.IsCancellationRequested||disposed)return;
             displayedQuery=query;displayedResult=result;displayedApp=null;
-            var view=new GridView{AllowsColumnReorder=false};
-            foreach(var column in new[]{("Observed / peak time","When",135d),("Metric / app / event","Name",210d),("PID","Pid",65d),(moment.HasValue?metric=="ram"?"Working set (bytes)":"Usage (%)":"Average","Average",115d),("Peak","Peak",95d),("Samples","Observations",80d),("Details","Details",460d)})
-                view.Columns.Add(new(){Header=column.Item1,Width=column.Item3,DisplayMemberBinding=new Binding(column.Item2){StringFormat=column.Item2 is "Average" or "Peak"?"{0:0.##}":null}});
-            table.View=view;table.ItemsSource=result.Rows;sortProperty=null;SortRows();
+            table.View=PerformanceCells.HistoryView(moment.HasValue,metric);table.ItemsSource=result.Rows;sortProperty=null;SortRows();
             if(kind==4&&result.Rows.Length>0)table.SelectedIndex=0;
             if(loaded.Moment is {} snapshot)analysisGraph.SetMoment(snapshot,metric);
             if(loaded.Timeline is {} timeline)
@@ -373,7 +375,6 @@ internal sealed partial class PerformancePanel
             }
             string status=loaded.Timeline is {}?$"{query.From.Value.ToLocalTime():g} – {query.To.Value.ToLocalTime():g} · "+(loaded.Filtered!=null?$"graph sums recorded processes matching “{filter}”":"observed peaks")+"; gaps retained":result.Status;
             detailState.Text=(selectedRange?$"Selected {query.From.Value.ToLocalTime():g} – {query.To.Value.ToLocalTime():g} · ":"")+status+(result.Truncated?$" Showing {result.Rows.Length:N0} of {result.Total:N0} rows; refine the range.":"")+(loaded.Timeline is {EventCount:>0} rail?$" · {rail.Events.Length:N0} of {rail.EventCount:N0} markers":"");
-            detailState.ToolTip=result.Status;
         }
         catch(OperationCanceledException)when(cancellation.IsCancellationRequested){}
         catch(Exception ex)when(ex is ArgumentException or IOException or UnauthorizedAccessException or Microsoft.Data.Sqlite.SqliteException)

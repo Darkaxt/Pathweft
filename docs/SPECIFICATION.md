@@ -1,6 +1,16 @@
 # Pathweft specification
 
-Version 1.151 - 2026-12-09. Owner: Darkaxt.
+Version 1.152 - 2026-12-10. Owner: Darkaxt.
+
+### Performance detail bar and investigation table (S163)
+
+Owner (2026-12-09, verbatim): "launch a gemini neon medium agent and identify how many areas in the app are still using blurbs of text instead of proper UIs". The audit is issue #46; the owner on 1.1.184 (verbatim): "Start working on #46". Item 10 of the audit: the System analysis detail line was one muted, ellipsised TextBlock combining the time range, Paused, lost observations, truncated rows and the marker count, so warnings could disappear behind "…"; the investigation table packed start time, handle count, parent-ended and slow-boot contributors into one Details string, and a RAM moment printed working sets as raw bytes.
+
+| ID | Required behavior and acceptance |
+| --- | --- |
+| MONITOR-32 | The line under the System analysis graph is a detail bar. A leading time range ("A – B", or "Selected A – B") is an outlined Muted pill. Paused ("Paused at T"), truncated rows ("Showing N of M rows") and lost observations ("N observations lost") are TransferWarn chips, an error (History unavailable, App charts unavailable, Export failed, unavailable drive history or file I/O measurement) a RiskHigh chip, and the marker count ("N of M markers") an Accent chip. Chips never trim; only the Muted note after them trims with "…", and the whole sentence is the bar's tooltip and stays the panel's status text. A line without these parts stays a plain note. The investigation table has a Signal column (a RiskHigh "Spike" chip on usage spikes, a TransferWarn "Growing" chip on memory and handle growth, nothing on other rows) and Started (local time), Handles (grouped) and Parent ("Ended") columns, sortable by their values; Details shows the rest of the row's text without those facts, its full text in the tooltip. A RAM moment's value column is "Working set" in KB/MB/GB (MainWindow.Fmt), not raw bytes. A Windows boot row shows its slow starters as TransferWarn chips after the note. The MCP payload is unchanged apart from a moment row's start time. Verification: the network scenario with the CPU card's analysis open: six detail sentences against their pills, tones, theme brushes and notes; fixture spike, growth, handle-growth and boot rows against the Signal chips, the Started and Handles cells and the boot chips; a RAM moment against the KB/MB/GB cell, Parent and the reduced Details; Paused stays a chip; captures performance-detail-bar and performance-moment-ram. |
+
+Help (Performance), `whatsnew.txt` (CRLF) top entry `## 1.1.193 | 2026-12-10 | Performance detail bar and investigation table`, release notes `docs/releases/1.1.193.md` and plan S163 row cover MONITOR-32.
 
 ### Maintenance status bar (S162)
 
@@ -3183,6 +3193,7 @@ Specification 1.125 (owner on 1.1.165 and 1.1.166, 2026-12-07): PREVIEW-46, COLS
 Specification 1.126 (2026-12-07): MAINT-50..MAINT-63 (stage S138): Windows apps becomes a multi-source package manager (Discover / Updates / Installed) covering WinGet CLI, Scoop, Chocolatey, npm, pip, Cargo (crates.io source builds), .NET Tool, PowerShell 5 and PowerShell 7; collapsible filter pane with Sources tree and search options; per-package options dialog; serialized operation queue with live output, Windows Installer wait and retry variants; typed `package-operation` elevation through Pathweft's administrator session; minimal editable My forks list and ignore/skip/pause hard gate enforced at list building, queue submission and operation start including the elevated worker; Help, whatsnew, notices and DEBUG fixture-driven verification (`MaintenancePackagesVerification.cs`).
 Specification 1.127 (owner on 1.1.168, 2026-12-07): MAINT-64..MAINT-68 (stage S139): Windows apps filter pane closed by default, whole select-all toggle, manager lists alongside the Windows scan, automatic fork detection (another publisher installed inside the app folder, or an installer program replaced by an unstamped build) added once to My forks. P1b moves to a later stage.
 Specification 1.128 (owner on 1.1.168, 2026-12-07): PREVIEW-47..PREVIEW-49 (stage S140): picture in picture resizable from its free corner and edges with a saved size, and the preview's arrows browse files while nothing is marked.
+Specification 1.152 (owner, 2026-12-10, #46 item 10): MONITOR-32 (stage S163): the System analysis detail bar with a range pill and state chips, and the investigation table's Signal, Started, Handles and Parent columns, KB/MB/GB working sets and slow-boot chips.
 Specification 1.151 (owner, 2026-12-09, #46 item 9): MAINT-93 (stage S162): the Maintenance status bar with a step bar during batches and coloured pills for summaries; the Analyze all step count stays.
 Specification 1.150 (owner, 2026-12-09, #46 item 8): MAINT-92 (stage S161): semantic dots in the Maintenance State, Result and Status cells and proportional bars behind Size.
 Specification 1.149 (owner, 2026-12-09, #46 items 15 and 7): NET-68 (stage S160): bars on the Protect and Network Scanner widgets, the new-apps badge, and the unshown New apps panel removed.
