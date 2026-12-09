@@ -1,6 +1,10 @@
 # Every release's notes, newest first, shown by What's new (WhatsNewWindow.cs).
 # "## version | date | title", then the notes: "- " a point, a line in ** ** a heading, anything else a paragraph.
 
+## 1.1.184 | 2026-12-09 | Apply security check settings
+- **Security check**: select a setting that is not met (Ctrl or Shift selects several) and click Apply recommended to set it to the recommended value. Pathweft saves the original value, so Restore puts it back. Services, scheduled tasks, Defender and BitLocker findings are still only reported.
+- **Security check**: the reason for each setting is now a Why column in the table, and the Why text in the details is as easy to read as the rest.
+
 ## 1.1.183 | 2026-12-09 | Slow previews say what they wait for
 - **Preview**: a preview still loading after 3 seconds now shows for how long and which step it is waiting for, with a Try again button. Slow previews are written, step by step, to preview-timing.log in the settings folder, so the next one that gets stuck shows where.
 

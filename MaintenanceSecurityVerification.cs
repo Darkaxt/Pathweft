@@ -56,9 +56,9 @@ public partial class MainWindow
     {
         await maintenance.CategoryForVerification("Security check");UpdateLayout();
         var rows=maintenance.Rows.Items.Cast<MaintenanceRow>().ToArray();
-        check(rows.Length==335&&rows.Length==MaintenanceSecurity.Rules().Count(r=>MaintenanceSecurity.Evaluated.Contains(r.Method))&&!maintenance.VisibleActionsForVerification.Any(a=>a is "Apply" or "Restore" or "Restore Windows default"),"Security check lists the evaluated rows and offers no Apply or Restore");
+        check(rows.Length==335&&rows.Length==MaintenanceSecurity.Rules().Count(r=>MaintenanceSecurity.Evaluated.Contains(r.Method))&&!maintenance.VisibleActionsForVerification.Contains("Restore Windows default"),"Security check lists the evaluated rows; Apply and Restore are the MAINT-90 ones");
         var headers=((GridView)maintenance.Rows.View).Columns.Select(x=>System.Windows.Automation.AutomationProperties.GetName((GridViewColumnHeader)x.Header)).ToArray();
-        check(headers.SequenceEqual(new[]{"Setting","Category","Current","Recommended","Result"}),"Security check shows Setting, Category, Current, Recommended and Result");
+        check(headers.SequenceEqual(new[]{"Setting","Category","Current","Recommended","Result","Why"}),"Security check shows Setting, Category, Current, Recommended, Result and Why");
         var groups=CollectionViewSource.GetDefaultView(maintenance.Rows.ItemsSource).Groups.Cast<CollectionViewGroup>().Select(g=>(string)g.Name).ToArray();
         string[] order=["High · not met","Medium · not met","Low · not met","Met","Not checked"];
         check(groups.Length>=2&&groups.SequenceEqual(order.Where(groups.Contains)),"Groups read High, Medium and Low not met, then Met, then Not checked");

@@ -146,10 +146,10 @@ sealed partial class PackageProbe
             static int Evaluated(){var security=Type("MaintenanceSecurity");var methods=(string[])security.GetField("Evaluated",Flags).GetValue(null);
                 return ((Array)security.GetMethod("Rules",Flags).Invoke(null,[null])).Cast<object>().Count(r=>methods.Contains((string)Get(r,"Method")));}
             if(categories[i]=="Security check")
-                Check(rows.Items.Count==Evaluated()&&rows.Items.Cast<object>().All(r=>!(bool)Get(r,"CanChange")&&
+                Check(rows.Items.Count==Evaluated()&&rows.Items.Cast<object>().All(r=>(!(bool)Get(r,"CanChange")||(string)Get(r,"State")=="Not met")&&
                     (string)Get(r,"Group") is "High · not met" or "Medium · not met" or "Low · not met" or "Met" or "Not checked")&&
                     File.Exists(Path.Combine(Path.GetDirectoryName(Product.Location),"vendor","HardeningKitty","source-manifest.json")),
-                    "Delivered Security check evaluates the bundled HardeningKitty list read-only with its provenance (MAINT-40/41)");
+                    "Delivered Security check evaluates the bundled HardeningKitty list with its provenance; only not-met rows can be applied (MAINT-40/41/90)");
         }
         await (Task)Call(owner.GetType(),owner,"CloseMaintenance");
         Check(cards.Visibility==Visibility.Collapsed&&!(bool)owner.GetType().GetField("maintenanceVisible",Flags).GetValue(owner),

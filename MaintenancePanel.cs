@@ -66,6 +66,9 @@ internal sealed class MaintenancePanel : Border,IAsyncDisposable
     internal (string Label,string Text)[] DetailFieldsForVerification=>detailFields.Children.OfType<TextBlock>().Where(t=>Grid.GetColumn(t)==0)
         .Select(t=>(t.Text,detailFields.Children.OfType<FrameworkElement>().Where(v=>Grid.GetColumn(v)==1&&Grid.GetRow(v)==Grid.GetRow(t)).Select(FieldText).FirstOrDefault()??"")).ToArray();
     internal (string Label,string Text)[] SecurityDetailForVerification=>DetailFieldsForVerification;
+    internal Brush FieldForegroundForVerification(string label)=>detailFields.Children.OfType<TextBlock>().Where(t=>Grid.GetColumn(t)==0&&t.Text==label)
+        .Select(t=>detailFields.Children.OfType<Control>().FirstOrDefault(v=>Grid.GetColumn(v)==1&&Grid.GetRow(v)==Grid.GetRow(t))?.Foreground).FirstOrDefault();
+    internal bool RestoreEnabledForVerification=>restore.IsEnabled;
     internal string ExplanationTitleForVerification=>explanationTitle.Text;
     internal void ExplainForVerification(string category,MaintenanceRow row)
     {
@@ -182,7 +185,7 @@ internal sealed class MaintenancePanel : Border,IAsyncDisposable
         actionContainer.Children.Add(packages.ActionBar);actionContainer.Children.Add(actions);
         Grid.SetRow(actionContainer,3);body.Children.Add(actionContainer);
         Grid.SetRow(packages.QueuePanel,4);body.Children.Add(packages.QueuePanel);
-        change=Button("Apply",Change);protectedReview=Button("Use administrator access",ReviewProtected);restore=Button("Restore",()=>Apply("restore"));
+        change=Button("Apply",Change);protectedReview=Button("Use administrator access",ReviewProtected);restore=Button("Restore",()=>Category=="Security check"?ApplySecurity("restore"):Apply("restore"));
         resetDefault=Button("Restore Windows default",()=>Apply("reset-default"));
         resetDefault.ToolTip="Remove the policy values this rule manages so Windows uses its default. The previous values are saved for Restore.";
         restorePoint=Button("Create restore point",()=>Apply("restore-point"));export=Button("Export selection…",Export);import=Button("Import selection…",Import);
@@ -334,8 +337,10 @@ internal sealed class MaintenancePanel : Border,IAsyncDisposable
     {
         string current=f.WindowsDefault?f.Current+" (Windows default)":f.Current,expected=f.Operator=="="?f.Recommended:f.Operator+" "+f.Recommended;
         string group=f.Result==MaintenanceSecurity.NotMet?f.Severity+" · not met":f.Result==MaintenanceSecurity.Met?"Met":"Not checked";
+        // MAINT-90: a not-met registry recommendation can be applied; services, tasks, Defender and BitLocker stay read-only.
+        bool applicable;try{applicable=f.Result==MaintenanceSecurity.NotMet&&MaintenanceSecurity.Applicable(MaintenanceSecurity.RuleAt(f.Line));}catch(Exception error)when(error is ArgumentException or IOException){applicable=false;}
         return new("security:"+f.Line,f.Name,"Machine",f.Result,$"{f.Target}\nRecommended {f.Operator} {f.Recommended} · current {current} · severity {f.Severity} · HardeningKitty {f.Id}",
-            Type:f.Category,CanChange:false,Group:group,Guidance:MaintenanceSecurity.Reason(f.Id),Source:"https://github.com/scipag/HardeningKitty",RuleId:f.Id,Current:current,Expected:expected);
+            Type:f.Category,CanChange:applicable,Group:group,Guidance:MaintenanceSecurity.Reason(f.Id),Source:"https://github.com/scipag/HardeningKitty",RuleId:f.Id,Current:current,Expected:expected);
     }
     // High, Medium and Low not met, then Met, then Not checked (MAINT-41).
     sealed class SecurityGroups : System.Collections.IComparer
@@ -355,7 +360,11 @@ internal sealed class MaintenancePanel : Border,IAsyncDisposable
         $"{count:N0} items · "+(done==0?"no changes made":$"{done:N0} change{(done==1?"":"s")} made")+(failed>0?$" · {failed:N0} failed":"");
     void ShowRowCount(string category,MaintenanceRow[] rows)
     {
-        if(category=="Security check"){status.Text=$"{rows.Length:N0} items · no changes made · {rows.Count(r=>r.State==MaintenanceSecurity.NotMet):N0} not met";return;}
+        if(category=="Security check")
+        {
+            int saved;try{saved=Maintenance.Undo().Keys.Count(k=>k.StartsWith("security:",StringComparison.Ordinal));}catch(Exception error)when(error is IOException or JsonException or UnauthorizedAccessException){saved=0;}
+            status.Text=$"{rows.Length:N0} items · {rows.Count(r=>r.State==MaintenanceSecurity.NotMet):N0} not met · {rows.Count(r=>r.CanChange):N0} can be applied here"+(saved>0?$" · {saved:N0} applied, can be restored":"");return;
+        }
         if(category=="Windows apps"&&rows.Length>0)
         {
             var items=packages.Queue.Items;
@@ -400,7 +409,8 @@ internal sealed class MaintenancePanel : Border,IAsyncDisposable
     static string SecurityDescription()
     {
         int skipped;try{skipped=MaintenanceSecurity.NotEvaluatedCount.Value;}catch(FileNotFoundException){skipped=0;}
-        return "Compares this PC with the HardeningKitty machine list (scip ag). The check only reads settings and changes nothing; turn on individual hardening in Windows tweaks under Security. "+
+        return "Compares this PC with the HardeningKitty machine list (scip ag). Select one or more not-met registry settings and Apply recommended to set the recommended value; "+
+            "Pathweft saves each original value, so Restore puts it back. Services, scheduled tasks, Microsoft Defender and BitLocker findings are not changed here. "+
             $"{skipped:N0} list checks need audit or security policy export, user rights, firewall rules, process mitigations or boot configuration tools that Pathweft does not run, so they are not listed.";
     }
     async Task AnalyzeAll()
@@ -472,7 +482,7 @@ internal sealed class MaintenancePanel : Border,IAsyncDisposable
             }
         };
     }
-    Task Change()=>Category switch{"Cleanup"=>Clean(),"Windows apps"=>UninstallChosen(),"Startup" when table.SelectedItems.Count>1=>CleanLeftovers(),_=>Apply("apply")};
+    Task Change()=>Category switch{"Cleanup"=>Clean(),"Windows apps"=>UninstallChosen(),"Security check"=>ApplySecurity("apply"),"Startup" when table.SelectedItems.Count>1=>CleanLeftovers(),_=>Apply("apply")};
     MaintenanceRow[] Leftovers()=>table.SelectedItems.Cast<MaintenanceRow>().Where(r=>r.Type==MaintenanceStartup.LeftoverType&&r.CanChange).ToArray();
     /// Several leftover startup records at once, each through its own worker and journaled like a single Clean, so
     /// Restore returns any of them. All-users records use the administrator session, which asks once.
@@ -497,6 +507,39 @@ internal sealed class MaintenancePanel : Border,IAsyncDisposable
         if(reading.IsCancellationRequested){reading.Dispose();reading=new();}
         await Load();
         status.Text=$"{cleaned:N0} of {chosen.Length:N0} leftover startup records cleaned; each can be restored."+(failures.Count>0?" Not cleaned: "+string.Join("; ",failures.Take(3))+(failures.Count>3?$" and {failures.Count-3} more":""):"");
+    }
+    /// MAINT-90: the selected Security check rows, each through its own worker and journaled like a Windows tweak, so
+    /// Restore returns any of them. Machine settings use the administrator session, which asks once.
+    async Task ApplySecurity(string action)
+    {
+        bool apply=action=="apply";Dictionary<string,MaintenanceUndo> saved;
+        try{saved=Maintenance.Undo();}catch(Exception error)when(error is IOException or JsonException or UnauthorizedAccessException){status.Text="Saved maintenance state unavailable: "+error.Message;return;}
+        var chosen=table.SelectedItems.Cast<MaintenanceRow>().Where(r=>apply?r.CanChange:saved.ContainsKey(r.Id)).ToArray();if(chosen.Length==0)return;
+        string names=string.Join("\n",chosen.Take(8).Select(r=>"• "+r.Name))+(chosen.Length>8?$"\n… and {chosen.Length-8} more":"");
+        if(MessageBox.Show(Window.GetWindow(this),apply
+                ?$"Apply the recommended value for {chosen.Length:N0} setting{(chosen.Length==1?"":"s")}?\n\n{names}\n\nSome hardening turns off features older programs or devices still use. Pathweft saves each original value; Restore puts it back."
+                :$"Restore the original value for {chosen.Length:N0} setting{(chosen.Length==1?"":"s")}?\n\n{names}",
+            apply?"Apply recommended security settings":"Restore security settings",MessageBoxButton.YesNo,MessageBoxImage.Question,MessageBoxResult.No)!=MessageBoxResult.Yes)return;
+        int done=0;var failures=new List<string>();bool refused=false;
+        foreach(var row in chosen)
+        {
+            bool elevated;try{elevated=Maintenance.TweakEdits(row.Id).Any(e=>e.Hive=="HKEY_LOCAL_MACHINE");}catch(Exception error)when(error is ArgumentException or InvalidOperationException or IOException){failures.Add(row.Name+": "+error.Message);continue;}
+            if(reading.IsCancellationRequested||refused&&elevated){failures.Add(row.Name+": not started");continue;}
+            status.Text=$"{(apply?"Applying":"Restoring")} {done+failures.Count+1} of {chosen.Length} · {row.Name}…";
+            MaintenanceReply reply;
+            await using(var client=new MaintenanceClient())
+            {
+                try{reply=await client.Start(new(action,row.Id,Maintenance.Journal,null),elevated,reading.Token);}
+                catch(Exception error)when(error is IOException or InvalidDataException or UnauthorizedAccessException or OperationCanceledException){reply=new(false,error.Message);}
+                // administrator permission cancelled: the remaining machine settings are not started
+                if(!reply.Ok&&elevated&&!client.Connected)refused=true;
+            }
+            if(reply.Ok)done++;else failures.Add(row.Name+": "+reply.Message);
+        }
+        if(reading.IsCancellationRequested){reading.Dispose();reading=new();}
+        await Load();
+        status.Text=$"{done:N0} of {chosen.Length:N0} setting{(chosen.Length==1?"":"s")} "+(apply?"set to the recommended value; each can be restored.":"restored to the original value.")+
+            (failures.Count>0?" Not changed: "+string.Join("; ",failures.Take(3))+(failures.Count>3?$" and {failures.Count-3} more":""):"");
     }
     // Desktop programs and Chocolatey run from the approved administrator session (no further UAC); Store and Scoop
     // stay with the current user. Without an approved session the uninstaller may ask Windows for elevation itself.
@@ -673,19 +716,22 @@ internal sealed class MaintenancePanel : Border,IAsyncDisposable
         bool appsInstalledTab=appsCategory&&packages.ActiveTab==WindowsAppsTab.Installed;
         var chosen=appsInstalledTab?packages.ChosenInstalledRows():[];
         var leftovers=Category=="Startup"?Leftovers():[];
-        change.Content=Category switch{"Cleanup"=>"Clean reviewed","Startup" when table.SelectedItems.Count>1=>$"Clean {leftovers.Length} leftovers","Startup" when row?.Type==MaintenanceStartup.LeftoverType=>"Clean","Startup"=>"Disable","Services"=>"Stop and disable","Windows apps"=>chosen.Length>1?"Uninstall selected…":"Uninstall…",_=>"Apply"};
+        change.Content=Category switch{"Cleanup"=>"Clean reviewed","Startup" when table.SelectedItems.Count>1=>$"Clean {leftovers.Length} leftovers","Startup" when row?.Type==MaintenanceStartup.LeftoverType=>"Clean","Startup"=>"Disable","Services"=>"Stop and disable","Windows apps"=>chosen.Length>1?"Uninstall selected…":"Uninstall…",
+            "Security check"=>table.SelectedItems.Count>1?$"Apply {table.SelectedItems.Count:N0} recommended":"Apply recommended",_=>"Apply"};
         bool protectedCategory=cleanup&&row?.Id is ("windows-temp" or "error-reports");
         bool reviewed=row!=null&&(protectedCategory?elevatedReviews.ContainsKey(row.Id):reviews.ContainsKey(row.Id)||elevatedReviews.ContainsKey(row.Id));
         change.IsEnabled=appsInstalledTab?idle&&chosen.Length>0&&chosen.All(r=>r.CanChange):Category=="Startup"&&table.SelectedItems.Count>1?idle&&leftovers.Length==table.SelectedItems.Count:idle&&row?.CanChange==true&&(!cleanup||reviewed);
-        bool security=Category=="Security check";
-        change.Visibility=security||(appsCategory&&!appsInstalledTab)?Visibility.Collapsed:Visibility.Visible;
+        bool security=Category=="Security check";var selectedRows=table.SelectedItems.Cast<MaintenanceRow>().ToArray();
+        if(security)change.IsEnabled=idle&&selectedRows.Length>0&&selectedRows.All(r=>r.CanChange);
+        change.ToolTip=security?"Set the recommended registry value. Pathweft saves the original value for Restore.":null;
+        change.Visibility=appsCategory&&!appsInstalledTab?Visibility.Collapsed:Visibility.Visible;
         openTweak.Visibility=security&&row!=null&&securityTweaks.ContainsKey(row.Id)?Visibility.Visible:Visibility.Collapsed;openTweak.IsEnabled=idle;
         findLeftovers.Visibility=appsInstalledTab?Visibility.Visible:Visibility.Collapsed;
         findLeftovers.IsEnabled=idle&&chosen.Length==1&&removedApps.ContainsKey(chosen[0].Id);
         protectedReview.Visibility=protectedCategory&&!elevatedReviews.ContainsKey(row.Id)?Visibility.Visible:Visibility.Collapsed;
         protectedReview.IsEnabled=idle&&protectedCategory;
-        restore.Visibility=Category is "Startup" or "Services" or "Windows tweaks"?Visibility.Visible:Visibility.Collapsed;
-        try{restore.IsEnabled=restore.Visibility==Visibility.Visible&&idle&&row!=null&&Maintenance.Undo().ContainsKey(row.Id);}catch(Exception error)when(error is IOException or JsonException or UnauthorizedAccessException){restore.IsEnabled=false;status.Text="Saved maintenance state unavailable: "+error.Message;}
+        restore.Visibility=Category is "Startup" or "Services" or "Windows tweaks" or "Security check"?Visibility.Visible:Visibility.Collapsed;
+        try{var undo=Maintenance.Undo();restore.IsEnabled=restore.Visibility==Visibility.Visible&&idle&&(security?selectedRows.Any(r=>undo.ContainsKey(r.Id)):row!=null&&undo.ContainsKey(row.Id));}catch(Exception error)when(error is IOException or JsonException or UnauthorizedAccessException){restore.IsEnabled=false;status.Text="Saved maintenance state unavailable: "+error.Message;}
         resetDefault.Visibility=tweaks&&row?.State==Maintenance.OutsideState?Visibility.Visible:Visibility.Collapsed;
         restorePoint.Visibility=export.Visibility=import.Visibility=tweaks?Visibility.Visible:Visibility.Collapsed;
         export.IsEnabled=idle&&row!=null;cancel.Visibility=busy?Visibility.Visible:Visibility.Collapsed;
@@ -840,7 +886,7 @@ internal sealed class MaintenancePanel : Border,IAsyncDisposable
         goals.SelectedItem=goals.Items.Cast<string>().Contains(previousGoal)?previousGoal:"All goals";
         goals.Visibility=Category=="Windows tweaks"?Visibility.Visible:Visibility.Collapsed;updatingFilters=false;
         filters.Visibility=Category is "Cleanup" or "Windows apps"?Visibility.Collapsed:Visibility.Visible;
-        table.SelectionMode=Category is "Windows apps" or "Startup"?SelectionMode.Extended:SelectionMode.Single;
+        table.SelectionMode=Category is "Windows apps" or "Startup" or "Security check"?SelectionMode.Extended:SelectionMode.Single;
         search.Tag=Category=="Windows apps"?"Search apps and publishers":"Search settings and effects";
         table.ItemsSource=rows;SortRows();table.SelectedItem=rows.FirstOrDefault(r=>r.Id==selected&&Matches(r));Explain();
     }
@@ -903,7 +949,7 @@ internal sealed class MaintenancePanel : Border,IAsyncDisposable
     static TextBox FieldBox(string text,bool muted=false)
     {
         var box=new TextBox{Text=text,IsReadOnly=true,TextWrapping=TextWrapping.Wrap,Background=Brushes.Transparent,BorderThickness=new(0),Padding=new(0),Margin=new(0,3,0,3),IsReadOnlyCaretVisible=true};
-        if(muted)box.SetResourceReference(Control.ForegroundProperty,"Muted");return box;
+        box.SetResourceReference(Control.ForegroundProperty,muted?"Muted":"Palette.E8EEF6");return box;
     }
     // A web address opens in the browser; anything else stays selectable text.
     static FrameworkElement FieldValue(string text,bool muted)
@@ -1071,7 +1117,7 @@ internal sealed class MaintenancePanel : Border,IAsyncDisposable
         headers.Clear();
         var view=new GridView();var columns=new List<(string Header,string Property,double Width)>{("Name","Name",230)};
         if(Category=="Windows apps")columns.AddRange([("Publisher","Publisher",170),("Version","Version",110),("Source","Type",130),("State","State",100),("Size","Size",90),("Installed","Installed",100)]);
-        else if(Category=="Security check"){columns[0]=("Setting","Name",320);columns.AddRange([("Category","Type",190),("Current","Current",170),("Recommended","Expected",150),("Result","State",170)]);}
+        else if(Category=="Security check"){columns[0]=("Setting","Name",320);columns.AddRange([("Category","Type",170),("Current","Current",150),("Recommended","Expected",130),("Result","State",150),("Why","Guidance",420)]);}
         else
         {
             if(Category=="Startup")columns.Add(("Type","Type",150));
@@ -1090,9 +1136,17 @@ internal sealed class MaintenancePanel : Border,IAsyncDisposable
             // All categories use the same compact rows and selected detail well.
             // Service dependencies/account/path are multiline secondary content.
             if(column.Property=="RecommendationLabel"){view.Columns.Add(new(){Header=header,CellTemplate=RecommendationCell(),Width=column.Width});continue;}
+            if(column.Property=="Guidance"){view.Columns.Add(new(){Header=header,CellTemplate=TrimmedCell("Guidance"),Width=column.Width});continue;}
             view.Columns.Add(new(){Header=header,DisplayMemberBinding=new Binding(column.Property=="Details"?"Summary":column.Property),Width=column.Width});
         }
         table.View=view;SortRows();
+    }
+    // MAINT-91: long text on one line, cut with an ellipsis; the whole text is the tooltip and the detail field.
+    static DataTemplate TrimmedCell(string property)
+    {
+        var text=new FrameworkElementFactory(typeof(TextBlock));text.SetBinding(TextBlock.TextProperty,new Binding(property));text.SetBinding(ToolTipProperty,new Binding(property));
+        text.SetValue(TextBlock.TextTrimmingProperty,TextTrimming.CharacterEllipsis);
+        return new DataTemplate{VisualTree=text};
     }
     // Recommendation plus a coloured risk marker; the symbol and word carry the level without colour (MAINT-26).
     static DataTemplate RecommendationCell()

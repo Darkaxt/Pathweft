@@ -13,7 +13,8 @@ internal sealed record SecurityFinding(string Id,string Category,string Name,str
     bool WindowsDefault,string Result,int Line);
 
 // Security check (MAINT-40): HardeningKitty's main machine list (scip ag, MIT, vendor/HardeningKitty) is
-// evaluated read-only. Nothing here writes; values the caller cannot read are reported, never guessed.
+// evaluated read-only; values the caller cannot read are reported, never guessed. Applying a recommended registry
+// value (MAINT-90) goes through Maintenance.ApplyRegistry and its journal, never from here.
 internal static class MaintenanceSecurity
 {
     internal const string Met="Met",NotMet="Not met",NeedsAdmin="Needs administrator access",Unavailable="Not available";
@@ -34,6 +35,39 @@ internal static class MaintenanceSecurity
         return rules.ToArray();
     }
     // Methods that need tools Pathweft does not run (audit/security policy export, user rights, firewall, mitigations, CIM, bcdedit).
+    // MAINT-90: the embedded list, read once; a row is addressed by its line ("security:<line>").
+    internal static readonly Lazy<SecurityRule[]> List=new(()=>Rules());
+#if DEBUG
+    internal static SecurityRule FixtureForVerification;
+#endif
+    internal static SecurityRule RuleAt(int line)
+    {
+#if DEBUG
+        if(FixtureForVerification is {} fixture&&fixture.Line==line)return fixture;
+#endif
+        return List.Value.FirstOrDefault(r=>r.Line==line)??throw new ArgumentException("Unknown security check row");
+    }
+    // Pathweft applies a recommendation only where it is one registry value with an exact target (=, >=, <= or "= or 0").
+    internal static bool Applicable(SecurityRule rule)=>rule.Method=="Registry"&&rule.Item.Length>0&&rule.Item!="*"&&rule.Recommended.Trim().Length>0&&rule.Recommended!="*"&&
+        (rule.Path.StartsWith("HKLM:\\",StringComparison.OrdinalIgnoreCase)||rule.Path.StartsWith("HKCU:\\",StringComparison.OrdinalIgnoreCase))&&rule.Operator is "=" or ">=" or "<=" or "=|0";
+    internal static RegistryEdit[] Edits(SecurityRule rule)
+    {
+        if(!Applicable(rule))throw new InvalidOperationException("Pathweft does not apply this check; change it in Windows");
+        string hive=rule.Path.StartsWith("HKLM:",StringComparison.OrdinalIgnoreCase)?"HKEY_LOCAL_MACHINE":"HKEY_CURRENT_USER",sub=rule.Path[(rule.Path.IndexOf(":\\",StringComparison.Ordinal)+2)..];
+        var existing=new RegistryEdit(hive,sub,rule.Item,RegistryValueKind.DWord,default,true).Read();
+        string value=rule.Recommended.Trim();bool number=long.TryParse(value,NumberStyles.Integer,CultureInfo.InvariantCulture,out long n)&&n>=0;
+        var kind=existing.Exists&&existing.Kind is RegistryValueKind.DWord or RegistryValueKind.QWord or RegistryValueKind.String or RegistryValueKind.ExpandString?existing.Kind
+            :number?(n>uint.MaxValue?RegistryValueKind.QWord:RegistryValueKind.DWord):RegistryValueKind.String;
+        if(kind==RegistryValueKind.DWord&&(!number||n>uint.MaxValue))kind=number?RegistryValueKind.QWord:RegistryValueKind.String;
+        if(kind==RegistryValueKind.QWord&&!number)kind=RegistryValueKind.String;
+        var element=kind switch
+        {
+            RegistryValueKind.DWord=>System.Text.Json.JsonSerializer.SerializeToElement((int)(uint)n),
+            RegistryValueKind.QWord=>System.Text.Json.JsonSerializer.SerializeToElement(n),
+            _=>System.Text.Json.JsonSerializer.SerializeToElement(value)
+        };
+        return [new RegistryEdit(hive,sub,rule.Item,kind,element,true)];
+    }
     internal static Dictionary<string,int> NotEvaluated(SecurityRule[] rules)=>rules.Where(r=>!Evaluated.Contains(r.Method)).GroupBy(r=>r.Method).ToDictionary(g=>g.Key,g=>g.Count());
     // The embedded list never changes while Pathweft runs, so the description counts it once.
     internal static readonly Lazy<int> NotEvaluatedCount=new(()=>NotEvaluated(Rules()).Values.Sum());

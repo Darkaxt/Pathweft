@@ -164,6 +164,8 @@ internal static class Maintenance
     internal static MaintenanceTweak Tweak(string id)=>Tweaks.SingleOrDefault(t=>id=="tweak:"+Id("tweak",t.Name))??throw new ArgumentException("Unknown Windows tweak");
     internal static RegistryEdit[] TweakEdits(string id)
     {
+        // MAINT-90: a Security check row applies its recommended registry value.
+        if(id.StartsWith("security:",StringComparison.Ordinal))return MaintenanceSecurity.Edits(MaintenanceSecurity.RuleAt(int.Parse(id[9..],System.Globalization.CultureInfo.InvariantCulture)));
         var edits=new List<RegistryEdit>();Tweak(id).Apply(edits);return edits.ToArray();
     }
     // Returns true when Windows completes a component change after a restart.
@@ -222,6 +224,11 @@ internal static class Maintenance
             bool packaged=MaintenanceStartup.IsPackagedTaskPath(item.Path)&&item.Hive=="HKEY_CURRENT_USER"&&item.View==RegistryView.Registry64&&item.Name=="State"||MaintenanceStartup.IsLeftoverTarget(item);
             if(!packaged&&!MaintenanceStartup.RegistryPaths.Contains(item.Path)||saved.Id!=MaintenanceStartup.RegistryId(item.Hive,item.View,item.Path,item.Name)||!StartupRoots.Any(s=>s.Hive.ToString()==(item.Hive=="HKEY_CURRENT_USER"?"CurrentUser":item.Hive=="HKEY_LOCAL_MACHINE"?"LocalMachine":"")&&s.View==item.View))throw new InvalidDataException("Invalid startup restore target");
             allowed=[item];
+        }
+        else if(saved.Id.StartsWith("security:",StringComparison.Ordinal))
+        {
+            allowed=TweakEdits(saved.Id);
+            if(saved.Tasks is {Length:>0}||saved.Components is {Length:>0})throw new InvalidDataException("Saved state differs from this security check");
         }
         else
         {
