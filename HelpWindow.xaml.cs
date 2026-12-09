@@ -182,7 +182,7 @@ public partial class HelpWindow : Window
             ("Ctrl+Shift+1…5", "Details, List, icons M, L, XL"),
             ("Ctrl+wheel", "Zoom through the views"),
             ("Right-click empty space → View", "The same five views, from the menu"),
-            ("Click a column header", "Sort; the selected file stays in sight. Each folder remembers its own order"),
+            ("Click a column header", "Sort; the selected file stays in sight. Each folder remembers its own order, and the folders below it open in that order too until you sort one of them differently"),
             ("Drag a column header", "Move the column to a new place in Details. Name stays first; the new order is kept for that kind of view in every pane"),
             ("Drag a column's edge", "Widen it; once you size Name yourself it stays, and a wide list scrolls sideways. Double-click Name's edge to let it fill the pane again"),
             ("A folder's date", "A folder shows the latest change anywhere inside it, from the Pathweft index, when that is later than the folder's own date: its Date modified, age badge, date group, sorting and the Latest change card. The tooltip also shows the folder's own date"),

@@ -68,11 +68,28 @@ public partial class PaneView
         if (profile != null) { profile.Mode = mode.ToString(); FolderProfiles.Save(notify: false); }
         else Settings.Views[Name] = mode;
     }
-    /// The sort a folder opens with: its profile's, else its own remembered order, else by name.
+    /// The sort a folder opens with: its profile's, else its own remembered order, else the nearest sorted
+    /// folder above it (BROWSE-16), else by name.
     (string Key, bool Desc) FolderSort(string path)
     {
         if (profile?.Sort is { } key && SortKeys.Contains(key)) return (key, profile.Descending);
-        return Settings.FolderSorts.TryGetValue(path, out var sort) ? sort : ("Name", false);
+        return Settings.FolderSorts.TryGetValue(path, out var sort) ? sort : InheritedSort(path);
+    }
+
+    /// BROWSE-16 (owner on 1.1.181: "why do I contantly have to sort each folder I go to? even when browsing down the
+    /// same window... if I chose sort by modified time it should remember it"): the order remembered for the nearest
+    /// folder above `path`, or by name when none above it was sorted.
+    internal static (string Key, bool Desc) InheritedSort(string path)
+    {
+        for (var up = Parent(path); up != null; up = Parent(up))
+            if (Settings.FolderSorts.TryGetValue(up, out var sort)) return sort;
+        return ("Name", false);
+        static string Parent(string p)
+        {
+            if (string.IsNullOrEmpty(p) || p.StartsWith("::", StringComparison.Ordinal) || p.Contains("://", StringComparison.Ordinal)) return null;
+            try { var parent = Path.GetDirectoryName(p); return string.IsNullOrEmpty(parent) ? null : parent; }
+            catch (ArgumentException) { return null; }
+        }
     }
     /// A sort chosen in a profiled folder goes into the profile; true when it did.
     bool RememberSortInProfile(string key, bool desc)

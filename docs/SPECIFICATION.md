@@ -1,6 +1,16 @@
 # Pathweft specification
 
-Version 1.140 - 2026-12-09. Owner: Darkaxt.
+Version 1.141 - 2026-12-09. Owner: Darkaxt.
+
+### Folder sort carried down to subfolders (S152)
+
+Owner on 1.1.181 (2026-12-09, verbatim): "why do I contantly have to sort each folder I go to? even when browsing down the same window... if I chose sort by modified time it should remember it". The pane remembered a sort only for the exact folder it was chosen in, so every subfolder opened by name again.
+
+| ID | Required behavior and acceptance |
+| --- | --- |
+| BROWSE-16 | A folder without its own sort (and without a view profile, BROWSE-05) opens in the order remembered for the nearest folder above it, at any depth; with none above it, by name. A sort chosen in a folder is remembered for it only when it differs from the order it would take from above, so choosing a different order in a subfolder sets that subfolder (and the folders below it), and choosing the inherited order again drops its own. Folders above or beside the sorted one are unchanged. Acceptance: `existing` checks on fixture folders that a subfolder two levels down opens newest first after Modified is chosen above it, rows in that order, without a remembered sort of its own; that by name chosen in a subfolder is remembered and reaches the folder below it; that choosing the inherited order again keeps nothing; that the folder above stays by name; and that a path with nothing sorted above it and a shell place open by name. |
+
+Help, `whatsnew.txt` (CRLF) top entry `## 1.1.182 | 2026-12-09 | Sort order carried into subfolders`, release notes `docs/releases/1.1.182.md` and plan S152 row cover BROWSE-16.
 
 ### Start menu: pinned programs sorted by dragging (S151)
 
@@ -3070,6 +3080,7 @@ Specification 1.125 (owner on 1.1.165 and 1.1.166, 2026-12-07): PREVIEW-46, COLS
 Specification 1.126 (2026-12-07): MAINT-50..MAINT-63 (stage S138): Windows apps becomes a multi-source package manager (Discover / Updates / Installed) covering WinGet CLI, Scoop, Chocolatey, npm, pip, Cargo (crates.io source builds), .NET Tool, PowerShell 5 and PowerShell 7; collapsible filter pane with Sources tree and search options; per-package options dialog; serialized operation queue with live output, Windows Installer wait and retry variants; typed `package-operation` elevation through Pathweft's administrator session; minimal editable My forks list and ignore/skip/pause hard gate enforced at list building, queue submission and operation start including the elevated worker; Help, whatsnew, notices and DEBUG fixture-driven verification (`MaintenancePackagesVerification.cs`).
 Specification 1.127 (owner on 1.1.168, 2026-12-07): MAINT-64..MAINT-68 (stage S139): Windows apps filter pane closed by default, whole select-all toggle, manager lists alongside the Windows scan, automatic fork detection (another publisher installed inside the app folder, or an installer program replaced by an unstamped build) added once to My forks. P1b moves to a later stage.
 Specification 1.128 (owner on 1.1.168, 2026-12-07): PREVIEW-47..PREVIEW-49 (stage S140): picture in picture resizable from its free corner and edges with a saved size, and the preview's arrows browse files while nothing is marked.
+Specification 1.141 (owner on 1.1.181, 2026-12-09): BROWSE-16 (stage S152): a folder without its own sort takes the nearest sorted folder's above it.
 Specification 1.140 (owner on 1.1.180, 2026-12-09): SAB-31 (stage S151): pinned Start menu programs sorted by dragging, and programs dropped on the pinned list pinned there.
 Specification 1.139 (owner's audit request, 2026-12-09): MAINT-88 and MAINT-89 (stage S150): every Maintenance category's details as labelled fields with chips, and the other five cards' breakdowns as bars and legends.
 Specification 1.138 (owner on 1.1.178, 2026-12-08): MAINT-86 and MAINT-87 (stage S149): a reason and Windows' description for every Security check row, shown as fields, and the Windows apps card's managers as a bar and a legend that fits.

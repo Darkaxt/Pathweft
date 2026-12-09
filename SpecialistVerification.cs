@@ -75,6 +75,7 @@ public partial class MainWindow
             await VerifyPreview115(root,check);
             await VerifyBlendPreview(root,check);
             await VerifyColumnDrag(root,check);
+            await VerifyFolderSortInheritance152(root,check);
             await VerifyMaintenanceCards(check);
             Settings.NativeMode="dark";Appearance.Apply();
             await VerifyMedia113(root,check,qualifyFolderRouting:false);return;

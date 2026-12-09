@@ -100,7 +100,7 @@ public static class Settings
     public static readonly Dictionary<string, List<string>> Tabs = new();   // "Left" → folders open in that pane
     public static readonly Dictionary<string, int> ActiveTab = new(); // "Left" → Details
     public static readonly Dictionary<string, List<int>> Pins = new(); // "Left" → indexes of pinned tabs
-    public static readonly Dictionary<string, (string Key, bool Desc)> FolderSorts = new(StringComparer.OrdinalIgnoreCase); // folder → its own order; absent = by name
+    public static readonly Dictionary<string, (string Key, bool Desc)> FolderSorts = new(StringComparer.OrdinalIgnoreCase); // folder → its own order; absent = the nearest sorted folder above it, else by name (BROWSE-16)
     public static readonly HashSet<string> DateGroupFolders = new(StringComparer.OrdinalIgnoreCase); // folders shown grouped by date (Details)
 
     // Every setting as it comes, in the file's own form, taken before Load from the initial values above (it must stay

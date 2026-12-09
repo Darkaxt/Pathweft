@@ -943,7 +943,8 @@ public partial class PaneView : UserControl
         if(terminal!=null)Dispatcher.BeginInvoke(SyncTerminal); // BROWSE-08: after an archive root is known
         if(!string.Equals(lastVisitedFolder,path,StringComparison.OrdinalIgnoreCase))
         {lastVisitedFolder=path;FolderVisited?.Invoke(path);}
-        // each folder keeps the order it was last sorted in; the rest are by name. Set before its rows are shown.
+        // each folder keeps the order it was last sorted in; the rest take the nearest sorted folder's above them,
+        // else by name (BROWSE-16). Set before its rows are shown.
         ApplyProfile(path); // BROWSE-05: before the folder is read (hidden files) and sorted
         var (key, desc) = FolderSort(path);
         if (key != sortKey || desc != sortDesc) ShowSort(key, desc);
@@ -2646,7 +2647,8 @@ public partial class PaneView : UserControl
         if (Dir != "")
         {
             if (RememberSortInProfile(key, desc)) { }
-            else if (key == "Name" && !desc) Settings.FolderSorts.Remove(Dir);
+            // BROWSE-16: kept only where it differs from what the folder would take from above
+            else if (InheritedSort(Dir) == (key, desc)) Settings.FolderSorts.Remove(Dir);
             else Settings.FolderSorts[Dir] = (key, desc);
         }
         ShowSort(key, desc);
