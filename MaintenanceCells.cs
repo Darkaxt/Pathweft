@@ -77,7 +77,7 @@ internal static class MaintenanceCells
         grid.SetBinding(FrameworkElement.WidthProperty,new Binding("ActualWidth"){Source=column,Converter=new Inner()});
         var fill=new FrameworkElementFactory(typeof(Border));
         fill.SetValue(FrameworkElement.HorizontalAlignmentProperty,HorizontalAlignment.Left);fill.SetValue(Border.CornerRadiusProperty,new CornerRadius(2));
-        fill.SetValue(FrameworkElement.MarginProperty,new Thickness(0,1,0,1));fill.SetValue(UIElement.OpacityProperty,.28);
+        fill.SetValue(FrameworkElement.MarginProperty,new Thickness(0,1,0,1));fill.SetValue(UIElement.OpacityProperty,.4);
         fill.SetValue(FrameworkElement.TagProperty,SizeFillTag);fill.SetResourceReference(Border.BackgroundProperty,"Accent");
         var width=new MultiBinding{Converter=new Share(largest)};width.Bindings.Add(new Binding("Bytes"){TargetNullValue=0L});width.Bindings.Add(new Binding("ActualWidth"){Source=column});
         fill.SetBinding(FrameworkElement.WidthProperty,width);grid.AppendChild(fill);

@@ -821,6 +821,10 @@ public partial class MainWindow
             var securityDots = MaintenanceCells.DotsForVerification(maintenance.TableForVerification);
             check(securityDots.Length > 0 && securityDots.All(d => d.Row != null && d.Tone == MaintenanceCells.Tone("Security check", d.Row) && ReferenceEquals(d.Fill, TryFindResource(d.Tone))),
                 "MAINT-92 every shown Security check Result has a dot in its tone: " + string.Join(", ", securityDots.GroupBy(d => d.Tone).Select(g => g.Key + " " + g.Count())));
+            // The narrow capture above left the window at 820 px, where the Result column is out of view.
+            Width = 1400;
+            Height = 850;
+            UpdateLayout();
             await S1Verification.Snapshot(this, root, "maintenance-security-result");
 
             // MAINT-88: every category's selected row shows labelled fields with coloured chips instead of one paragraph
