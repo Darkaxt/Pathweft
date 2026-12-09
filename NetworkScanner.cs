@@ -312,9 +312,12 @@ internal sealed partial class PerformancePanel
         scannerCardValue.Text=state.LastScan==null?"—":$"{online} device{(online==1?"":"s")}";
         scannerCardText.Text=state.LastScan is {} last?$"{known} known · scanned {Ago(DateTimeOffset.UtcNow-last)}":"Not scanned yet";
         int index=scannerAdapter.SelectedIndex;
-        scannerCardFoot.Text=index>=0&&index<scannerAdapters.Length?scannerAdapters[index].Name:"Devices on your network";
+        // NET-68: online against offline devices as a bar; the adapter moves to the tooltip.
+        ShowScannerWidgetBar(online,known,state.LastScan!=null);
         string text=$"Network Scanner {scannerCardValue.Text} · {scannerCardText.Text}";
-        AutomationProperties.SetName(scannerCard,text);scannerCard.ToolTip=text+"\nThe devices on your local network, with first and last seen.";
+        string adapter=index>=0&&index<scannerAdapters.Length?scannerAdapters[index].Name:null;
+        AutomationProperties.SetName(scannerCard,text);
+        scannerCard.ToolTip=text+(state.LastScan!=null?$"\n{online:N0} online, {known-online:N0} offline":"")+(adapter!=null?"\nAdapter: "+adapter:"")+"\nThe devices on your local network, with first and last seen.";
     }
 
     // Connected adapters with an IPv4 unicast address, not loopback or tunnels.

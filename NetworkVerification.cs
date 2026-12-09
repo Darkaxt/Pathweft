@@ -456,7 +456,7 @@ public partial class MainWindow
         await performance.NetworkDigestCheckNowForVerification();await settle();
         // NET-42: no card; First Seen and Last Seen; Show New apps; the review mark; mute and snooze from the row's menu.
         var headers=performance.ProtectHeadersForVerification;int version=Array.IndexOf(headers,"Version");
-        check(!performance.ProtectDigestCardForVerification&&version>=0&&headers.ElementAtOrDefault(version+1)=="First Seen"&&headers.ElementAtOrDefault(version+2)=="Last Seen"&&headers.Contains("Traffic"),"NET-42 Protect has no digest card; First Seen and Last Seen follow Version, Traffic is the total: "+string.Join(", ",headers));
+        check(version>=0&&headers.ElementAtOrDefault(version+1)=="First Seen"&&headers.ElementAtOrDefault(version+2)=="Last Seen"&&headers.Contains("Traffic"),"NET-42 Protect has no digest card; First Seen and Last Seen follow Version, Traffic is the total: "+string.Join(", ",headers));
         var seen=performance.ProtectRowsForVerification.First(r=>r.Id==24);
         check(seen.FirstSeen!=null&&seen.LastSeen>seen.FirstSeen&&seen.FirstSeenText.Length>0&&seen.LastSeenText.Length>0&&seen.Review==null&&seen.ReviewVisibility!=Visibility.Visible,"NET-42 the dates come from the service's apps; a signed new program is not marked: "+seen.FirstSeenText+" / "+seen.LastSeenText);
         performance.ProtectFilterForVerification(3);await settle();
@@ -483,7 +483,13 @@ public partial class MainWindow
         Menu()[0].RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));await settle();
         menu=Menu();
         check(!Stored("Muted")&&Stored("Snoozed")&&((string)menu[0].Header).StartsWith("Notices snoozed until")&&!menu[0].IsEnabled&&(string)menu[1].Header=="Mute notices","NET-42 Unmute, then Snooze notices for 7 days, kept in the profile: "+menu[0].Header);
-        check(performance.ProtectCardForVerification.StartsWith("On | ")&&performance.ProtectCardForVerification.Contains("new this week"),"NET-35 the Protect widget: state, blocked apps and new apps: "+performance.ProtectCardForVerification);
+        var protectRowsNow=performance.ProtectRowsForVerification;int protectBlocked=protectRowsNow.Count(x=>x.InBlocked||x.OutBlocked),protectTotal=protectRowsNow.Count(),weekApps=performance.NetworkDigestForVerification.Length;
+        check(performance.ProtectCardForVerification==$"On | {protectBlocked:N0} of {protectTotal:N0} app{(protectTotal==1?"":"s")} blocked","NET-35, NET-68 the Protect widget: state and blocked apps of all apps: "+performance.ProtectCardForVerification);
+        var protectBar=performance.ProtectBarForVerification;
+        var protectExpected=new[]{("NetworkAllowed",(double)(protectTotal-protectBlocked)),("RiskHigh",(double)protectBlocked)}.Where(p=>p.Item2>0).ToArray();
+        check(protectTotal>0&&protectBar.SequenceEqual(protectExpected),"NET-68 the Protect widget's bar: allowed apps green, blocked apps red, in proportion: "+string.Join(", ",protectBar.Select(p=>p.Brush+" "+p.Share)));
+        check(weekApps>0&&performance.ProtectBadgeForVerification==$"{weekApps:N0} new"&&performance.ProtectBadgeWarnForVerification&&performance.ProtectBadgeTipForVerification.StartsWith($"{weekApps:N0} app"),"NET-68 the Protect widget's badge: the apps new this week, amber (TransferWarn): "+performance.ProtectBadgeForVerification+" / "+performance.ProtectBadgeTipForVerification);
+        CaptureNetwork("7-network-widgets-protect",performance.NetworkCardsForVerification);
     }
 
     // NET-22: the optimizer, against fixed firewall rules: effective state from any
@@ -781,7 +787,7 @@ public partial class MainWindow
         try
         {
             performance.NetworkTabSelectForVerification(2);await settle();
-            check(performance.ScannerRowsForVerification.Length==0&&performance.ScannerCardForVerification.Contains("Not scanned yet")&&probed.Count==0,"NET-38, NET-43 nothing is scanned or asked until Scan is clicked: "+performance.ScannerCardForVerification);
+            check(performance.ScannerRowsForVerification.Length==0&&performance.ScannerCardForVerification.Contains("Not scanned yet")&&performance.ScannerBarForVerification.Length==0&&probed.Count==0,"NET-38, NET-43 nothing is scanned or asked until Scan is clicked: "+performance.ScannerCardForVerification);
             await performance.ScanForVerification();await settle();
             var rows=performance.ScannerRowsForVerification;
             check(rows.Length==5&&rows.All(r=>r.Online)&&rows[0].Ip=="192.0.2.1"&&rows[0].Name=="router.example"&&rows[0].Mac=="02:00:00:00:00:01"&&!rows.Any(r=>r.Name=="Generic"),"NET-38, NET-43 a scan lists each device with name, IP and MAC, none Generic: "+string.Join("; ",rows.Select(r=>r.Name+" "+r.Ip+" "+r.Mac)));
@@ -800,6 +806,9 @@ public partial class MainWindow
             check(gone!=null&&!gone.Online&&rows[^1]==gone&&gone.Dot==Brushes.Transparent&&gone.Ring==muted&&gone.NameWeight==FontWeights.Normal&&ReferenceEquals(goneFore,muted),"NET-38, NET-58 a device missing from the last scan stays listed as offline: a ring for its status and the muted text");
             check(printer.Dot==TryFindResource("NetworkAllowed")&&printer.Ring==printer.Dot&&printer.NameWeight==FontWeights.SemiBold&&printerFore!=null&&!ReferenceEquals(printerFore,muted),"NET-58 an online device has a filled green dot, a semibold name and the list's bright text, not the muted text");
             check(performance.ScannerCardForVerification.StartsWith("4 devices | 5 known · scanned"),"NET-35, NET-38 the Network Scanner widget: online devices, known devices, last scan: "+performance.ScannerCardForVerification);
+            var scannerBar=performance.ScannerBarForVerification;
+            check(scannerBar.SequenceEqual(new[]{("NetworkAllowed",4d),("Muted",1d)}),"NET-68 the Network Scanner widget's bar: 4 online green, 1 offline muted: "+string.Join(", ",scannerBar.Select(p=>p.Brush+" "+p.Share)));
+            CaptureNetwork("7b-network-widgets-scanner",performance.NetworkCardsForVerification);
             performance.ReloadScannerForVerification();await settle();
             rows=performance.ScannerRowsForVerification;
             check(rows.Length==5&&rows.Count(r=>r.Online)==4&&!rows.First(r=>r.Mac.EndsWith("1E")).Online&&performance.ScannerCardForVerification.StartsWith("4 devices"),"NET-58 read again from the profile without a scan (as after a restart), the devices of the last scan stay online: "+performance.ScannerCardForVerification);
@@ -846,7 +855,7 @@ public partial class MainWindow
             digest=performance.NetworkDigestForVerification;
             check(notices.Count==1&&notices[0].Contains("2 programs")&&notices[0].Contains("Nothing was blocked"),"NET-11 one notification for the notable new programs: "+string.Join(" | ",notices));
             check(digest.Any(i=>i.App.Id==6&&i.Reason!=null&&i.Reason.StartsWith("Unsigned"))&&digest.Any(i=>i.App.Id==7&&i.Reason=="Publisher changed: was VideoLAN, now unsigned"),"NET-11 notable: unsigned outside build folders, and a changed publisher at a known path");
-            check(performance.NetworkDigestHeaderForVerification.Contains("2 to review"),"NET-11 the Network view lists them: "+performance.NetworkDigestHeaderForVerification);
+            check(performance.ProtectBadgeForVerification==$"{digest.Length:N0} new"&&performance.ProtectBadgeTipForVerification.EndsWith(", 2 to review"),"NET-11, NET-68 the Protect widget's badge counts the new apps and its tooltip the 2 to review: "+performance.ProtectBadgeForVerification+" / "+performance.ProtectBadgeTipForVerification);
             performance.NetworkMuteForVerification(@"c:\users\u\downloads\odd.exe",true);
             performance.NetworkSnoozeForVerification(@"c:\program files\videolan\vlc\vlc.exe");
             App(8,"app","Odd tool",@"C:\Users\u\Downloads\odd.exe","Odd Corp",0);

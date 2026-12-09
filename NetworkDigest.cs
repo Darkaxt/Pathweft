@@ -98,31 +98,19 @@ internal sealed partial class PerformancePanel
     readonly DispatcherTimer networkDigestTimer=new(){Interval=TimeSpan.FromSeconds(30)};
     NetworkDigestState networkDigestState;
     NetworkDigestItem[] networkDigest=[];
-    bool networkDigestTruncated;
     Task networkDigestCheck=Task.CompletedTask;bool networkDigestChecking;
-    // NET-20, NET-42: the new-app digest behind the notices and the Protect widget (the Log tab and the card are dropped).
-    readonly Grid logPage=new(){Margin=new(0,10,0,0)};
-    readonly TextBlock networkDigestHeader=new(){FontSize=14,FontWeight=FontWeights.SemiBold,Margin=new(0,0,0,6),TextWrapping=TextWrapping.Wrap};
-    readonly StackPanel networkDigestList=new();
+    // NET-20, NET-42, NET-68: the new-app digest behind the notices, the Protect rows' review marks and the
+    // Protect widget's new-apps badge. It has no panel of its own: the Log tab and the Protect card are dropped.
 #if DEBUG
     internal Task NetworkDigestCheckNowForVerification(){CheckNetworkDigest();return networkDigestCheck;}
     internal NetworkDigestItem[] NetworkDigestForVerification=>networkDigest;
-    internal string NetworkDigestHeaderForVerification=>networkDigestHeader.Text;
-    internal Grid NetworkLogForVerification=>logPage;
-    internal string NetworkLogTextForVerification=>string.Join("\n",networkDigestList.Children.OfType<FrameworkElement>().Select(e=>e is TextBlock t?t.Text:AutomationProperties.GetName(e)));
     internal void NetworkMuteForVerification(string target,bool mute)=>SetNetworkMute(target,mute);
     internal void NetworkSnoozeForVerification(string target)=>SnoozeNetwork(target);
     internal void ResetNetworkDigestForVerification(){networkDigestState=null;networkDigest=[];}
 #endif
 
-    void BuildNetworkLog()
+    void BuildNetworkDigest()
     {
-        logPage.RowDefinitions.Add(new(){Height=GridLength.Auto});logPage.RowDefinitions.Add(new(){Height=new GridLength(1,GridUnitType.Star)});
-        networkDigestHeader.Text="New apps";networkDigestHeader.SetResourceReference(TextBlock.ForegroundProperty,"Palette.E8EEF6");
-        logPage.Children.Add(networkDigestHeader);
-        var scroll=new ScrollViewer{VerticalScrollBarVisibility=ScrollBarVisibility.Auto,Content=networkDigestList};
-        AutomationProperties.SetName(scroll,"New apps with network activity");networkDigestList.SetResourceReference(TextBlock.ForegroundProperty,"Palette.E8EEF6");
-        Grid.SetRow(scroll,1);logPage.Children.Add(scroll);
         networkDigestTimer.Tick+=(_,_)=>{networkDigestTimer.Interval=TimeSpan.FromMinutes(5);CheckNetworkDigest();};
         Loaded+=(_,_)=>{if(AutomaticNetworkDigest&&!disposed)networkDigestTimer.Start();};
     }
@@ -141,10 +129,10 @@ internal sealed partial class PerformancePanel
             try{answer=await networkClient.RequestAsync("apps",null,CancellationToken.None);}
             catch(InvalidOperationException){return;}
             if(disposed||answer==null)return;
-            var (all,truncated)=NetworkIdentity.Parse(answer.Value);
+            var (all,_)=NetworkIdentity.Parse(answer.Value);
             var now=DateTimeOffset.UtcNow;
             var state=networkDigestState??=NetworkDigestState.Load();
-            networkDigest=NetworkDigest.Classify(all,now-NetworkDigest.Window);networkDigestTruncated=truncated;
+            networkDigest=NetworkDigest.Classify(all,now-NetworkDigest.Window);
             long newest=all.Length==0?0:all.Max(a=>a.Id);
             // The first check records a baseline: identities seen before Pathweft looked are listed, not announced.
             if(state.After>=0)
@@ -162,43 +150,8 @@ internal sealed partial class PerformancePanel
 
     void ShowNetworkDigest()
     {
-        var state=networkDigestState;if(state==null)return;
-        var now=DateTimeOffset.UtcNow;
-        int notable=networkDigest.Count(i=>i.Reason!=null);
-        networkDigestHeader.Text=networkDigest.Length==0?"New apps · none in the last 7 days":$"New apps · {networkDigest.Length} in the last 7 days"+(notable>0?$" · {notable} to review":"")+(networkDigestTruncated?" · list cut at 10,000 identities":"");
-        networkDigestList.Children.Clear();
-        TextBlock Line(string text,bool muted=false)
-        {
-            var line=new TextBlock{Text=text,FontSize=12,TextWrapping=TextWrapping.Wrap,Margin=new(0,2,0,2)};
-            if(muted)line.SetResourceReference(TextBlock.ForegroundProperty,"Muted");
-            return line;
-        }
-        void Item(string name,string detail,string target)
-        {
-            var row=new DockPanel{Margin=new(0,2,0,4)};
-            bool isMuted=state.Muted.Contains(target);
-            var mute=Action(isMuted?"Unmute":"Mute",()=>SetNetworkMute(target,!isMuted));mute.Margin=new(6,0,0,0);
-            AutomationProperties.SetName(mute,(isMuted?"Unmute ":"Mute ")+name);DockPanel.SetDock(mute,Dock.Right);row.Children.Add(mute);
-            if(!isMuted)
-            {
-                bool snoozed=state.Snoozed.TryGetValue(target,out var until)&&until>now.ToUnixTimeSeconds();
-                var snooze=Action(snoozed?"Snoozed until "+DateTimeOffset.FromUnixTimeSeconds(until).ToLocalTime().ToString("d"):"Snooze 7 days",()=>SnoozeNetwork(target));
-                snooze.IsEnabled=!snoozed;snooze.Margin=new(6,0,0,0);AutomationProperties.SetName(snooze,"Snooze "+name);DockPanel.SetDock(snooze,Dock.Right);row.Children.Add(snooze);
-            }
-            var text=new StackPanel();text.Children.Add(Line(name));text.Children.Add(Line(detail,muted:true));row.Children.Add(text);
-            networkDigestList.Children.Add(row);
-        }
-        foreach(var i in networkDigest.Where(i=>i.Reason!=null))
-            Item(i.App.Name,$"{i.Reason} · {i.App.Path} · first seen {i.App.FirstSeen.ToLocalTime():g}",i.App.Target);
-        foreach(var group in networkDigest.Where(i=>i.Reason==null).GroupBy(i=>i.Group).OrderBy(g=>g.Key==NetworkDigest.BuildGroup).ThenBy(g=>g.Key,StringComparer.CurrentCultureIgnoreCase))
-        {
-            var names=group.Select(i=>i.App.Name).Distinct(StringComparer.CurrentCultureIgnoreCase).ToArray();
-            networkDigestList.Children.Add(Line($"{group.Key}: {names.Length} · {string.Join(", ",names.Take(8))}{(names.Length>8?", …":"")}"));
-        }
-        foreach(var target in state.Muted.Where(t=>!networkDigest.Any(i=>i.Reason!=null&&i.App.Target==t)).OrderBy(t=>t,StringComparer.OrdinalIgnoreCase))
-            Item(Path.GetFileName(target),"Muted · "+target,target);
-        if(networkDigestList.Children.Count==0)networkDigestList.Children.Add(Line("No program connected for the first time in the last 7 days.",muted:true));
-        // NET-42: Protect has no digest card; its rows show the review marks and the mute state.
+        if(networkDigestState==null)return;
+        // NET-42: the Protect rows show the review marks and the mute state; NET-68: the widget's badge the new apps.
         ShowProtect();RefreshProtectCard();
     }
 

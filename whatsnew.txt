@@ -1,6 +1,9 @@
 # Every release's notes, newest first, shown by What's new (WhatsNewWindow.cs).
 # "## version | date | title", then the notes: "- " a point, a line in ** ** a heading, anything else a paragraph.
 
+## 1.1.190 | 2026-12-09 | Network widgets with bars
+- **Network widgets**: the Protect widget now shows a bar of allowed apps (green) against blocked apps (red) and an amber badge of the apps new this week; the Network Scanner widget shows a bar of online devices against offline ones. The plain text lines at the bottom of both widgets are gone.
+
 ## 1.1.189 | 2026-12-09 | Memory bar and handle types panel
 - **Performance > RAM**: the memory line is now a bar of programs, kernel pools and free memory with a legend and a system handles badge. **Handle types** for a pinned process opens a panel of bars per handle type with counts, More types for the rest, and amber or red when the total nears a leak.
 - **3D preview**: closing a 3D preview while another one opens no longer crashes Pathweft (#47).

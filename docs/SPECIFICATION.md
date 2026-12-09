@@ -1,6 +1,16 @@
 # Pathweft specification
 
-Version 1.148 - 2026-12-09. Owner: Darkaxt.
+Version 1.149 - 2026-12-09. Owner: Darkaxt.
+
+### Network widgets with bars (S160)
+
+Owner (2026-12-09, verbatim): "launch a gemini neon medium agent and identify how many areas in the app are still using blurbs of text instead of proper UIs". The audit is issue #46; the owner on 1.1.184 (verbatim): "Start working on #46". Item 15 of the audit: the Protect and Network Scanner widgets filled the slot of the Traffic Monitor widget's graph with a fixed muted line ("Windows Firewall · Click to Block", the adapter name) and packed their counts into a subtitle. Item 7 of the audit: the New apps panel (NetworkDigest.cs) joined its counts and listed routine apps as comma-separated text; found by the product thread, that panel has had no place in the Network view since the Log tab was dropped (NET-37, NET-42), so it is removed and its count moves to the Protect widget's badge.
+
+| ID | Required behavior and acceptance |
+| --- | --- |
+| NET-68 | The Protect widget shows the firewall switch state and "N of M apps blocked", and in the graph slot (18 pixels, NET-31) a slim bar of the allowed apps (NetworkAllowed) against the apps blocked in either direction (RiskHigh), in proportion, with each part's count in its tooltip, and at its right an amber (TransferWarn) badge "N new" of the apps first seen this week, absent when there are none; the badge's tooltip gives how many of them are to review (NET-11 notable, not muted or snoozed). The Network Scanner widget shows in the same slot a bar of the online devices (NetworkAllowed) against the known devices that are offline (Muted), absent before the first scan; the adapter name moves to its tooltip. The unshown New apps panel (header, list, routine app text) is removed; the new-app digest keeps its notices, the Protect rows' review marks and mute and snooze. Acceptance: the `network` scenario checks the Protect widget's text, bar parts, colours and proportions against the fixture apps, the badge's count, colour and tooltip (including 2 to review in the NET-11 digest check), no scanner bar before a scan, and the scanner bar of 4 online and 1 offline; captures 7-network-widgets-protect and 7b-network-widgets-scanner are inspected. |
+
+Help (Network, New apps), `whatsnew.txt` (CRLF) top entry `## 1.1.190 | 2026-12-09 | Network widgets with bars`, release notes `docs/releases/1.1.190.md` and plan S160 row cover NET-68.
 
 ### Memory bar and handle types panel (S159)
 

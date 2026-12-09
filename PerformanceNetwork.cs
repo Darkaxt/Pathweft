@@ -91,7 +91,7 @@ internal sealed partial class PerformancePanel
         gaugeTotal=new(){FontSize=13,FontWeight=FontWeights.SemiBold,HorizontalAlignment=HorizontalAlignment.Center,VerticalAlignment=VerticalAlignment.Bottom};
     readonly StackPanel networkScopeRows=new();
     Button protectCard,scannerCard;
-    readonly TextBlock protectCardValue=new(),protectCardText=new(),protectCardFoot=new(),scannerCardValue=new(),scannerCardText=new(),scannerCardFoot=new();
+    readonly TextBlock protectCardValue=new(),protectCardText=new(),scannerCardValue=new(),scannerCardText=new();
     readonly Grid networkHeading=new(){Margin=new(0,0,0,8)};
     // NET-27: the window's caption buttons overlay the card's top-right corner; the one-row header keeps clear of them.
     internal double CaptionInset{set=>networkHeading.Margin=new Thickness(0,0,Math.Max(0,value),8);}
@@ -236,7 +236,7 @@ internal sealed partial class PerformancePanel
         Grid.SetRow(networkPage,1);networkView.Children.Add(networkPage);
         networkStatus.SetResourceReference(TextBlock.ForegroundProperty,"Muted");networkStatus.SetBinding(ToolTipProperty,new Binding(nameof(TextBlock.Text)){Source=networkStatus});
         Grid.SetRow(networkStatus,2);networkView.Children.Add(networkStatus);
-        BuildTraffic();BuildProtect();BuildNetworkLog();BuildScanner();BuildNetworkWidgets();
+        BuildTraffic();BuildProtect();BuildNetworkDigest();BuildScanner();BuildNetworkWidgets();
         networkTimer.Tick+=(_,_)=>PollNetwork();
         IsVisibleChanged+=(_,_)=>{if(Showing&&networkOnly){networkTimer.Start();PollNetwork();}else networkTimer.Stop();};
         SelectNetworkTab(0);
@@ -268,23 +268,22 @@ internal sealed partial class PerformancePanel
     void BuildNetworkWidgets()
     {
         headings[Network].Text="Traffic Monitor";AutomationProperties.SetName(buttons[Network],"Traffic Monitor");
-        Button Widget(string title,TextBlock value,TextBlock text,TextBlock foot,int tab)
+        Button Widget(string title,TextBlock value,TextBlock text,FrameworkElement foot,int tab)
         {
             var heading=new TextBlock{Text=title,FontSize=11,TextTrimming=TextTrimming.CharacterEllipsis,VerticalAlignment=VerticalAlignment.Center};heading.SetResourceReference(TextBlock.ForegroundProperty,"Muted");
             value.Text="—";value.FontSize=20;value.FontWeight=FontWeights.SemiBold;value.TextTrimming=TextTrimming.CharacterEllipsis;value.Margin=new Thickness(5,0,0,0);
             var header=new Grid{MinHeight=27};header.RowDefinitions.Add(new(){Height=GridLength.Auto});header.RowDefinitions.Add(new(){Height=GridLength.Auto});header.ColumnDefinitions.Add(new());header.ColumnDefinitions.Add(new(){Width=GridLength.Auto});
             header.Children.Add(heading);header.Children.Add(value);Grid.SetColumn(value,1);
-            foreach(var line in new[]{text,foot}){line.FontSize=11;line.TextTrimming=TextTrimming.CharacterEllipsis;line.SetResourceReference(TextBlock.ForegroundProperty,"Muted");}
-            // The foot line takes the place of the performance cards' graph, so the widgets keep their height (NET-31).
-            foot.Height=18;foot.Margin=new Thickness(0,5,0,0);
+            text.FontSize=11;text.TextTrimming=TextTrimming.CharacterEllipsis;text.SetResourceReference(TextBlock.ForegroundProperty,"Muted");
+            // The foot row (NET-68: a bar) takes the place of the performance cards' graph, so the widgets keep their height (NET-31).
             var body=new StackPanel();body.Children.Add(header);body.Children.Add(text);body.Children.Add(foot);
             var button=new Button{Content=body,Padding=new Thickness(12,9,14,9),Margin=new Thickness(0,0,tab==2?0:10,0),Focusable=true,HorizontalContentAlignment=HorizontalAlignment.Stretch,VerticalContentAlignment=VerticalAlignment.Stretch};
             button.SetResourceReference(StyleProperty,"PerformanceCard");AutomationProperties.SetName(button,title);
             button.Click+=(_,_)=>OpenNetworkTab(tab);
             networkCards.Children.Add(button);return button;
         }
-        protectCard=Widget("Protect",protectCardValue,protectCardText,protectCardFoot,1);
-        scannerCard=Widget("Network Scanner",scannerCardValue,scannerCardText,scannerCardFoot,2);
+        protectCard=Widget("Protect",protectCardValue,protectCardText,WidgetFoot(protectCardBar,protectCardBadge),1);
+        scannerCard=Widget("Network Scanner",scannerCardValue,scannerCardText,WidgetFoot(scannerCardBar,null),2);
         RefreshProtectCard();ShowScannerCard();ShowScannerAuto(); // NET-38: a saved Auto-scan resumes when Pathweft starts.
         ShowNetworkSummary();
     }
@@ -332,17 +331,19 @@ internal sealed partial class PerformancePanel
         }
     }
 
-    // NET-35: the Protect widget, from the last Protect load and the new-app digest.
+    // NET-35, NET-68: the Protect widget, from the last Protect load and the new-app digest.
     void RefreshProtectCard()
     {
         if(protectCard==null)return;
         int blocked=protectRows.Count(x=>x.InBlocked||x.OutBlocked),fresh=networkDigest.Length;
+        var digestState=networkDigestState;var now=DateTimeOffset.UtcNow;
+        int review=networkDigest.Count(i=>i.Reason!=null&&digestState?.Quiet(i.App.Target,now)!=true);
         protectCardValue.Text=protectLoaded?(protectOn?"On":"Off"):"—";
         if(protectLoaded)protectCardValue.SetResourceReference(TextBlock.ForegroundProperty,protectOn?"NetworkAllowed":"RiskHigh");else protectCardValue.ClearValue(TextBlock.ForegroundProperty);
-        protectCardText.Text=protectLoaded?$"{blocked} app{(blocked==1?"":"s")} blocked · {fresh} new this week":"Waiting for the network service";
-        protectCardFoot.Text="Windows Firewall · Click to Block";
-        string text=$"Protect {protectCardValue.Text} · {protectCardText.Text}";
-        AutomationProperties.SetName(protectCard,text);protectCard.ToolTip=text+"\nPathweft's firewall table: block or allow each app's incoming and outgoing traffic.";
+        protectCardText.Text=protectLoaded?$"{blocked:N0} of {protectRows.Length:N0} app{(protectRows.Length==1?"":"s")} blocked":"Waiting for the network service";
+        ShowProtectWidgetBar(protectRows.Length-blocked,blocked,fresh,review);
+        string text=$"Protect {protectCardValue.Text} · {protectCardText.Text} · {fresh:N0} new this week";
+        AutomationProperties.SetName(protectCard,text);protectCard.ToolTip=text+(review>0?$", {review:N0} to review":"")+"\nPathweft's firewall table: block or allow each app's incoming and outgoing traffic.";
     }
 
     void BuildTraffic()

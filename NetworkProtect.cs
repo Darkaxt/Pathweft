@@ -94,7 +94,6 @@ internal sealed partial class PerformancePanel
         return (await Marked("Apps"),await Marked("First Seen"));
     }
     internal string[] ProtectHeadersForVerification=>((GridView)protectList.View).Columns.Select(c=>c.Header as string).ToArray();
-    internal bool ProtectDigestCardForVerification=>logPage.Parent!=null;
 #endif
 
     void BuildProtect()
