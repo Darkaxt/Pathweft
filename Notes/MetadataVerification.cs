@@ -83,6 +83,18 @@ public partial class MainWindow
             check(dialog.Phase == 1 && summary.Contains("Title → " + title) && summary.Contains("Tags → one; two") && summary.Contains("Rating → ★★★★") && summary.Contains("shifted by +0.01:00") && summary.Contains("Left as they are (3)"),
                   "OPUS-09: Review lists each change, the date shift and what is left alone before anything is written: " + summary.Replace(Environment.NewLine, " / "));
             check(files.All(f => File.GetLastWriteTimeUtc(f) == modifiedBefore[f]), "OPUS-09: nothing is written before Apply");
+            // OPUS-12: the review is a table with the files left alone, each with its reason, in an expander.
+            var review = dialog.ReviewForVerification();
+            check(review.Any(r => r.StartsWith($"Title | {title} | ")) && review.Any(r => r.StartsWith("Rating | ★★★★ | ")) && review.Any(r => r.StartsWith("Dates (modified, date taken) | Shifted by +0.01:00 | "))
+                && review.Contains("Left as they are (3) (open)") && review.Count(r => r.StartsWith("  ")) == 3 && review.Any(r => r.StartsWith("  ") && r.Contains("(read-only)")),
+                "OPUS-12: the review is a table of field, new value and files, with each file left alone and its reason listed: " + string.Join(" / ", review));
+            var look = new MetadataDialog(this, await M.InspectAsync(files.Concat(new[] { readOnly, text, folder }).ToList()), null);
+            look.Boxes[M.Title].Text = ""; look.Press();
+            var lookReview = look.ReviewForVerification();
+            check(look.Phase == 1 && lookReview.Any(r => r.StartsWith("Title | [Removed=RiskHigh] | ")), "OPUS-12: an emptied field shows a red Removed pill in the review: " + string.Join(" / ", lookReview));
+            look.ShowOffscreenForVerification();
+            await S1Verification.Snapshot(look, Path.GetDirectoryName(Path.TrimEndingDirectorySeparator(root)), "metadata-review");
+            look.Close();
             var clock = Stopwatch.StartNew(); long peakBefore = Process.GetCurrentProcess().PeakWorkingSet64;
             dialog.Press(); await dialog.Writing;
             long ms = clock.ElapsedMilliseconds;

@@ -410,10 +410,16 @@ internal sealed class IgnoredUpdatesWindow : Window
 }
 
 // MAINT-54 & MAINT-59: Confirmation dialog naming each package, manager, target version and fork/no-Restore wording.
+// MAINT-94: each package is a row (name, a manager badge, the version as "installed → target", a "Your fork" pill and
+// the Id muted under it); the fork warning is an amber callout.
 internal sealed class PackageConfirmWindow : Window
 {
+    readonly StackPanel list = new();
 #if DEBUG
     internal static Func<PackageOperationKind, IReadOnlyList<(PackageEntry Entry, string TargetVersion, bool IsFork)>, bool> AnswerForVerification;
+    internal static PackageConfirmWindow BuildForVerification(Window owner, PackageOperationKind operation, IReadOnlyList<(PackageEntry Entry, string TargetVersion, bool IsFork)> items) => new(owner, operation, items);
+    internal string[] RowsForVerification => MaintenanceDialogParts.Rows(list);
+    internal string CalloutForVerification { get; private set; }
 #endif
 
     internal static bool Ask(Window owner, PackageOperationKind operation, IReadOnlyList<(PackageEntry Entry, string TargetVersion, bool IsFork)> items)
@@ -428,7 +434,7 @@ internal sealed class PackageConfirmWindow : Window
     PackageConfirmWindow(Window owner, PackageOperationKind operation, IReadOnlyList<(PackageEntry Entry, string TargetVersion, bool IsFork)> items)
     {
         string verb = operation.ToString();
-        var (_, body) = PackageDialogChrome.BuildShell(this, owner, $"{verb} — Pathweft", width: 520, minWidth: 360);
+        var (_, body) = PackageDialogChrome.BuildShell(this, owner, $"{verb} — Pathweft", width: 560, minWidth: 380);
 
         body.Children.Add(PackageDialogChrome.Heading(
             items.Count == 1 ? $"{verb} {items[0].Entry.Name}?" : $"{verb} {items.Count} packages?"));
@@ -436,19 +442,31 @@ internal sealed class PackageConfirmWindow : Window
         string noteText = operation == PackageOperationKind.Uninstall
             ? "Each package's own uninstaller runs one at a time. Pathweft cannot undo an uninstall (there is no Restore); reinstall from the package's source if you need it again."
             : "Operations run in the queue one at a time. Nothing updates by itself.";
-        if (items.Any(i => i.IsFork))
-            noteText += "\nWarning: one or more selected packages are marked as your fork.";
         body.Children.Add(PackageDialogChrome.Hint(noteText));
+        int forks = items.Count(i => i.IsFork);
+        if (forks > 0)
+        {
+            string warning = items.Count == 1 ? "This package is marked as your fork." : forks == 1 ? "1 selected package is marked as your fork." : $"{forks} of the selected packages are marked as your fork.";
+            warning += operation == PackageOperationKind.Uninstall ? " Uninstalling removes your build."
+                : forks == 1 ? " Pathweft does not run it; the queue shows it as not run." : " Pathweft does not run them; the queue shows them as not run.";
+            body.Children.Add(MaintenanceDialogParts.Callout(warning, "RiskCaution"));
+#if DEBUG
+            CalloutForVerification = warning;
+#endif
+        }
 
-        var list = new StackPanel();
         foreach (var (entry, ver, isFork) in items)
         {
-            string verPart = !string.IsNullOrWhiteSpace(ver) ? $" → {ver}" : (entry.Version.Length > 0 ? $" ({entry.Version})" : "");
-            string forkPart = isFork ? " · Marked as your fork" : "";
-            var line = new TextBlock { Text = $"{entry.Name} [{entry.Id}] · {entry.ManagerName}{verPart}{forkPart}", TextWrapping = TextWrapping.Wrap, Margin = new(0, 2, 0, 2) };
-            list.Children.Add(line);
+            var chips = new List<Border> { MaintenanceDialogParts.Pill(entry.ManagerName, "Muted") };
+            string version = !string.IsNullOrWhiteSpace(ver) ? (entry.Version.Length > 0 ? $"{entry.Version} → {ver}" : $"→ {ver}") : entry.Version;
+            if (version.Length > 0) chips.Add(MaintenanceDialogParts.Pill(version, "Accent"));
+            if (isFork) chips.Add(MaintenanceDialogParts.Pill("Your fork", "RiskCaution"));
+            list.Children.Add(MaintenanceDialogParts.Row(entry.Name, entry.Id,
+                $"{entry.Name} [{entry.Id}] · {entry.ManagerName}" + (version.Length > 0 ? " · " + version : "") + (isFork ? " · Marked as your fork" : ""), [.. chips]));
         }
-        body.Children.Add(new ScrollViewer { Content = list, MaxHeight = 220, VerticalScrollBarVisibility = ScrollBarVisibility.Auto });
+        var scroll = new ScrollViewer { Content = list, MaxHeight = 280, VerticalScrollBarVisibility = ScrollBarVisibility.Auto };
+        AutomationProperties.SetName(scroll, "Packages");
+        body.Children.Add(scroll);
 
         var footer = new DockPanel { Margin = new(0, 14, 0, 0), LastChildFill = false };
         var cancel = PackageDialogChrome.SecondaryButton("Cancel", () => DialogResult = false, isCancel: true, isDefault: true);

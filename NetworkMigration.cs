@@ -20,7 +20,15 @@ internal sealed partial class PerformancePanel
     readonly Button protectMigrateButton=new(),protectFolderButton=new(),protectMigrateRun=new(),protectMigrateUndo=new(),protectMigrateCancel=new(),protectRepairButton=new();
     readonly Border protectMigration=new(){Visibility=Visibility.Collapsed,Padding=new(16,12,16,12),Margin=new(0,8,0,8),CornerRadius=new(8),BorderThickness=new(1)};
     readonly TextBlock protectMigrationText=new(){FontSize=12,TextWrapping=TextWrapping.Wrap,Margin=new(0,0,0,8)},protectMigrationWarning=new(){FontSize=12,TextWrapping=TextWrapping.Wrap,Margin=new(0,0,0,8)},
-        protectMigrationResult=new(){FontSize=12,TextWrapping=TextWrapping.Wrap,Margin=new(0,8,0,0)},protectRepairText=new(){FontSize=12,TextWrapping=TextWrapping.Wrap,VerticalAlignment=VerticalAlignment.Center};
+        protectRepairText=new(){FontSize=12,FontWeight=FontWeights.SemiBold,TextWrapping=TextWrapping.Wrap},protectRepairNote=new(){FontSize=11,TextWrapping=TextWrapping.Wrap,Margin=new(0,2,0,0)},
+        protectMigrationStep=new(){FontSize=11,Margin=new(10,0,0,0),VerticalAlignment=VerticalAlignment.Center};
+    // NET-69: the running step as a progress strip, and the result as a state pill with count tiles, callouts and the
+    // changed outcomes in an expander, instead of one paragraph.
+    readonly Grid protectMigrationProgress=new(){Margin=new(0,10,0,0),Visibility=Visibility.Collapsed};
+    readonly ProgressBar protectMigrationBar=new(){Minimum=0,VerticalAlignment=VerticalAlignment.Center};
+    readonly StackPanel protectMigrationOutcome=new(){Margin=new(0,10,0,0),Visibility=Visibility.Collapsed};
+    readonly Expander protectRepairList=new(){Margin=new(0,6,0,0)};
+    string protectMigrationShown="";
     readonly Grid protectMigrationFigures=new(){Margin=new(0,0,0,10)};
     readonly ListView protectMigrationTable=new(){MaxHeight=260,Margin=new(0,0,0,4),BorderThickness=new(0),Background=Brushes.Transparent};
     readonly Border protectRepair=new(){Visibility=Visibility.Collapsed,Padding=new(12,8,8,8),Margin=new(0,0,0,10),CornerRadius=new(6),BorderThickness=new(1)};
@@ -43,10 +51,19 @@ internal sealed partial class PerformancePanel
         .Append(protectMigrateUndo.Visibility==Visibility.Visible||protectMigrationText.Text.Contains("Undo the move")?"Undo the move":""));
     internal string ProtectMigrationButtonsForVerification=>string.Join(", ",new[]{protectMigrateRun,protectMigrateCancel}.Where(b=>b.Visibility==Visibility.Visible).Select(b=>$"{b.Content}:{(b.Style==TryFindResource("DialogPrimary")?"DialogPrimary":b.Style==TryFindResource("DialogSecondary")?"DialogSecondary":"other")}"));
     internal int ProtectMigrationTableForVerification=>protectMigrationTable.Items.Count;
-    internal string ProtectMigrationResultForVerification=>protectMigrationResult.Text;
+    // The result strip as shown: the pill, each tile as "label: value", the callouts, the note and the expander's rows.
+    internal string ProtectMigrationResultForVerification=>protectMigrationShown;
+    internal (bool Shown,bool Indeterminate,double Value,double Maximum,string Step) ProtectMigrationProgressForVerification=>
+        (protectMigrationProgress.Visibility==Visibility.Visible,protectMigrationBar.IsIndeterminate,protectMigrationBar.Value,protectMigrationBar.Maximum,protectMigrationStep.Text);
+    // Each element of the result strip with the resource that colours it: "pill:Moved=NetworkAllowed", "tile:Check=TransferWarn".
+    internal string[] ProtectMigrationTonesForVerification=>protectMigrationOutcome.Children.OfType<WrapPanel>().SelectMany(w=>w.Children.OfType<Border>())
+        .Select(b=>b.Tag as string).Where(t=>t!=null).ToArray();
+    internal string ProtectMigrationChangesForVerification=>protectMigrationOutcome.Children.OfType<Expander>().FirstOrDefault() is {} e?e.Header+": "+string.Join("; ",((StackPanel)((ScrollViewer)e.Content).Content).Children.OfType<TextBlock>().Select(t=>t.Text)):"";
+    internal (bool Shown,bool Open,string Header,int Rows,bool Tooltip) ProtectRepairListForVerification=>
+        (protectRepairList.Visibility==Visibility.Visible,protectRepairList.IsExpanded,protectRepairList.Header as string,(protectRepairList.Content as StackPanel)?.Children.Count??0,protectRepair.ToolTip!=null);
     internal bool ProtectUndoShownForVerification=>protectMigrateUndo.Visibility==Visibility.Visible;
     internal Task ProtectRepairLoadForVerification=>protectRepairLoad;
-    internal string ProtectRepairTextForVerification=>protectRepairText.Text;
+    internal string ProtectRepairTextForVerification=>protectRepairText.Text+" "+protectRepairNote.Text+" | "+string.Join("; ",(protectRepairList.Content as StackPanel)?.Children.OfType<FrameworkElement>().Select(r=>AutomationProperties.GetName(r))??[]);
     internal bool ProtectRepairShownForVerification=>protectRepair.Visibility==Visibility.Visible;
     internal Task ProtectRepairForVerification(){RepairMigration();return protectChange;}
     internal Task ProtectMigrateForVerification(){RunMigration();return protectChange;}
@@ -84,8 +101,10 @@ internal sealed partial class PerformancePanel
         var repairRow=new DockPanel();
         protectRepairButton.Content="Add it";protectRepairButton.Margin=new Thickness(12,0,0,0);protectRepairButton.VerticalAlignment=VerticalAlignment.Center;protectRepairButton.SetResourceReference(StyleProperty,"DialogPrimary");
         AutomationProperties.SetName(protectRepairButton,"Add the rules missing from the last move");protectRepairButton.Click+=(_,_)=>RepairMigration();
-        DockPanel.SetDock(protectRepairButton,Dock.Right);repairRow.Children.Add(protectRepairButton);
-        protectRepairText.SetResourceReference(TextBlock.ForegroundProperty,"Palette.E8EEF6");repairRow.Children.Add(protectRepairText);
+        DockPanel.SetDock(protectRepairButton,Dock.Right);protectRepairButton.VerticalAlignment=VerticalAlignment.Top;repairRow.Children.Add(protectRepairButton);
+        protectRepairText.SetResourceReference(TextBlock.ForegroundProperty,"Palette.E8EEF6");protectRepairNote.SetResourceReference(TextBlock.ForegroundProperty,"Muted");
+        protectRepairList.SetResourceReference(ForegroundProperty,"Palette.E8EEF6");AutomationProperties.SetName(protectRepairList,"The missing rules");
+        repairRow.Children.Add(new StackPanel{Children={protectRepairText,protectRepairNote,protectRepairList}});
         protectRepair.Child=repairRow;AutomationProperties.SetName(protectRepair,"Rules missing from the last move");stack.Children.Add(protectRepair);
         // Figures: label and value pairs in two columns.
         foreach(var width in new[]{new GridLength(1,GridUnitType.Auto),new GridLength(1,GridUnitType.Star),new GridLength(1,GridUnitType.Auto),new GridLength(1,GridUnitType.Star)})
@@ -116,7 +135,12 @@ internal sealed partial class PerformancePanel
         AutomationProperties.SetName(protectMigrateRun,"Move GlassWire's rules to Pathweft");protectMigrateRun.Click+=(_,_)=>RunMigration();
         DockPanel.SetDock(protectMigrateRun,Dock.Right);footer.Children.Add(protectMigrateRun);
         stack.Children.Add(footer);
-        protectMigrationResult.SetResourceReference(TextBlock.ForegroundProperty,"Muted");stack.Children.Add(protectMigrationResult);
+        protectMigrationProgress.ColumnDefinitions.Add(new ColumnDefinition{Width=new GridLength(1,GridUnitType.Star)});protectMigrationProgress.ColumnDefinitions.Add(new ColumnDefinition{Width=GridLength.Auto});
+        protectMigrationStep.SetResourceReference(TextBlock.ForegroundProperty,"Muted");System.Windows.Documents.Typography.SetNumeralAlignment(protectMigrationStep,FontNumeralAlignment.Tabular);
+        Grid.SetColumn(protectMigrationStep,1);protectMigrationProgress.Children.Add(protectMigrationBar);protectMigrationProgress.Children.Add(protectMigrationStep);
+        AutomationProperties.SetName(protectMigrationBar,"GlassWire rules progress");
+        stack.Children.Add(protectMigrationProgress);
+        AutomationProperties.SetName(protectMigrationOutcome,"GlassWire rules result");stack.Children.Add(protectMigrationOutcome);
         protectMigration.Child=stack;AutomationProperties.SetName(protectMigration,"GlassWire rules");
         cards.Children.Add(protectMigration);
     }
@@ -206,6 +230,7 @@ internal sealed partial class PerformancePanel
 
     // NET-61: the last move's backup gives the GlassWire rules it removed; the plan of the state before it, with
     // today's presence test, against what the move and repairs created gives the rules it left out.
+    // NET-69: the banner states the count and lists every missing rule in an expander, not in a tooltip.
     async Task LoadRepairAsync()
     {
         protectLeftOut=[];protectRepair.Visibility=Visibility.Collapsed;
@@ -222,16 +247,93 @@ internal sealed partial class PerformancePanel
             if(stamp!=protectUndoStamp)return;
             protectLeftOut=missing;
             if(missing.Length==0)return;
-            string Rule(MigrationCreate c)=>$"{System.IO.Path.GetFileName(c.Path)} {(c.Dir=="in"?"incoming":"outgoing")} {c.Action} on {FirewallState.ProfileText(c.Profiles)}";
-            protectRepairText.Text=(missing.Length==1?"1 rule is missing from the last move: ":$"{missing.Length:N0} rules are missing from the last move: ")
-                +string.Join("; ",missing.Take(3).Select(Rule))+(missing.Length>3?$"; {missing.Length-3:N0} more":"")
-                +". Pathweft 1.1.162 and earlier counted a program it could not read, or one on a drive that was not connected, as no longer on disk.";
-            protectRepair.ToolTip=string.Join("\n",missing.Select(c=>Rule(c)+" - "+c.Path));
+            protectRepairText.Text=missing.Length==1?"1 rule is missing from the last move.":$"{missing.Length:N0} rules are missing from the last move.";
+            protectRepairNote.Text="Pathweft 1.1.162 and earlier counted a program it could not read, or one on a drive that was not connected, as no longer on disk.";
+            var rows=new StackPanel{Margin=new(18,4,0,0)};
+            foreach(var c in missing)rows.Children.Add(MissingRuleRow(c));
+            protectRepairList.Header=missing.Length==1?"The missing rule":$"The missing rules ({missing.Length:N0})";
+            protectRepairList.Content=rows;protectRepairList.IsExpanded=missing.Length<=5;
+            protectRepair.ToolTip=null;
             protectRepairButton.Content=missing.Length==1?"Add it":"Add them";
             protectRepair.Visibility=Visibility.Visible;
         }
         catch(Exception error)when(error is InvalidOperationException or KeyNotFoundException or FormatException){}
     }
+
+    // One missing rule: the program, its direction and action as chips, the networks, and the path under them.
+    static FrameworkElement MissingRuleRow(MigrationCreate c)
+    {
+        string program=System.IO.Path.GetFileName(c.Path),dir=c.Dir=="in"?"incoming":"outgoing",networks=FirewallState.ProfileText(c.Profiles);
+        var name=new TextBlock{Text=program,FontSize=12,FontWeight=FontWeights.SemiBold,Margin=new(0,0,8,4),VerticalAlignment=VerticalAlignment.Center};
+        name.SetResourceReference(TextBlock.ForegroundProperty,"Palette.E8EEF6");
+        var where=new TextBlock{Text=networks,FontSize=11,Margin=new(0,0,0,4),VerticalAlignment=VerticalAlignment.Center};where.SetResourceReference(TextBlock.ForegroundProperty,"Muted");
+        var head=new WrapPanel{Children={name,PerformanceDetailBar.Chip(c.Dir=="in"?"Incoming":"Outgoing","Accent"),PerformanceDetailBar.Chip(c.Action=="block"?"Block":"Allow",c.Action=="block"?"RiskHigh":"NetworkAllowed"),where}};
+        var path=new TextBlock{Text=c.Path,FontSize=11,TextTrimming=TextTrimming.CharacterEllipsis,ToolTip=c.Path};path.SetResourceReference(TextBlock.ForegroundProperty,"Muted");
+        var row=new StackPanel{Margin=new(0,2,0,6),Children={head,path}};
+        AutomationProperties.SetName(row,$"{program} {dir} {c.Action} on {networks} - {c.Path}");
+        return row;
+    }
+
+    // NET-69: the step while a job runs. With a total it is a determinate bar with "i / N"; otherwise it pulses.
+    void MigrationStep(string text,int index=0,int total=0)
+    {
+        protectMigrationOutcome.Visibility=Visibility.Collapsed;protectMigrationShown="";
+        protectMigrationProgress.Visibility=Visibility.Visible;
+        bool counted=total>0;
+        protectMigrationBar.IsIndeterminate=!counted;protectMigrationBar.Maximum=Math.Max(1,total);protectMigrationBar.Value=counted?index:0;
+        protectMigrationBar.BeginAnimation(OpacityProperty,!counted&&Motion.On?new System.Windows.Media.Animation.DoubleAnimation(.35,1,TimeSpan.FromSeconds(.7)){AutoReverse=true,RepeatBehavior=System.Windows.Media.Animation.RepeatBehavior.Forever}:null);
+        protectMigrationStep.Text=counted?$"{text} · {index:N0} / {total:N0}":text;
+        AutomationProperties.SetItemStatus(protectMigrationBar,protectMigrationStep.Text);
+    }
+
+    // NET-69: the result: a state pill, count tiles, an error callout, a warning, a note and, when outcomes changed,
+    // every changed outcome in an expander.
+    void MigrationOutcome(string state,string tone,(string Label,string Value,string Brush)[] tiles,string error=null,string warning=null,string note=null,string changesHeader=null,string[] changes=null)
+    {
+        protectMigrationProgress.Visibility=Visibility.Collapsed;protectMigrationBar.BeginAnimation(OpacityProperty,null);
+        protectMigrationOutcome.Children.Clear();
+        var strip=new WrapPanel();
+        var pill=PerformanceDetailBar.Chip(state,tone);pill.Tag=$"pill:{state}={tone}";pill.Margin=new(0,0,10,6);strip.Children.Add(pill);
+        var shown=new List<string>{state};
+        foreach(var (label,value,brush) in tiles)
+        {
+            var tile=StatTile(value,label,brush);tile.Tag=$"tile:{label}={brush??"Palette.E8EEF6"}";tile.Margin=new(0,0,6,6);strip.Children.Add(tile);
+            shown.Add($"{label}: {value}");
+        }
+        protectMigrationOutcome.Children.Add(strip);
+        if(!string.IsNullOrEmpty(error))
+        {
+            var text=new TextBlock{Text=error,FontSize=12,TextWrapping=TextWrapping.Wrap};text.SetResourceReference(TextBlock.ForegroundProperty,"Palette.E8EEF6");
+            var callout=new Border{BorderThickness=new(1),CornerRadius=new(6),Padding=new(10,6,10,6),Margin=new(0,2,0,6),Child=text};
+            callout.SetResourceReference(Border.BorderBrushProperty,"TransferError");callout.SetResourceReference(Border.BackgroundProperty,"Palette.14FFFFFF");
+            AutomationProperties.SetName(callout,"Error: "+error);protectMigrationOutcome.Children.Add(callout);shown.Add("Error: "+error);
+        }
+        if(!string.IsNullOrEmpty(warning))
+        {
+            var text=new TextBlock{Text=warning,FontSize=12,TextWrapping=TextWrapping.Wrap,Margin=new(0,0,0,4)};text.SetResourceReference(TextBlock.ForegroundProperty,"TransferWarn");
+            protectMigrationOutcome.Children.Add(text);shown.Add(warning);
+        }
+        if(!string.IsNullOrEmpty(note))
+        {
+            var text=new TextBlock{Text=note,FontSize=11,TextWrapping=TextWrapping.Wrap,Margin=new(0,0,0,4)};text.SetResourceReference(TextBlock.ForegroundProperty,"Muted");
+            protectMigrationOutcome.Children.Add(text);shown.Add(note);
+        }
+        if(changes is {Length:>0})
+        {
+            var list=new StackPanel();
+            foreach(string change in changes)list.Children.Add(new TextBlock{Text=change,FontSize=11,TextWrapping=TextWrapping.Wrap,Margin=new(0,1,0,1)});
+            var expander=new Expander{Header=changesHeader,IsExpanded=changes.Length<=5,Margin=new(0,2,0,0),
+                Content=new ScrollViewer{Content=list,MaxHeight=160,VerticalScrollBarVisibility=ScrollBarVisibility.Auto,HorizontalScrollBarVisibility=ScrollBarVisibility.Disabled,Margin=new(18,4,0,0)}};
+            expander.SetResourceReference(ForegroundProperty,"Palette.E8EEF6");protectMigrationOutcome.Children.Add(expander);
+            shown.Add(changesHeader+": "+string.Join("; ",changes));
+        }
+        protectMigrationOutcome.Visibility=Visibility.Visible;
+        protectMigrationShown=string.Join(" | ",shown);
+    }
+
+    void MigrationNotStarted(string error)=>MigrationOutcome("Not started","TransferError",[],error??"The network monitor service is not running.");
+
+    static string JobError(JsonElement result)=>result.ValueKind==JsonValueKind.Object&&result.TryGetProperty("error",out var e)&&e.ValueKind==JsonValueKind.String?e.GetString():"See the service log.";
 
     void RepairMigration()
     {
@@ -245,22 +347,20 @@ internal sealed partial class PerformancePanel
         try
         {
             long stamp=protectUndoStamp;var missing=protectLeftOut;
-            protectMigrationResult.Text="Adding the rules missing from the last move…";
+            MigrationStep("Adding the rules missing from the last move…");
             var creates=missing.Select(c=>new{path=c.Path,dir=c.Dir,action=c.Action,profiles=c.Profiles}).ToArray();
-            if(await networkClient.RequestAsync("protect_migrate_repair",new{stamp,creates},CancellationToken.None)==null){protectMigrationResult.Text=networkClient.LastError??"The network monitor service is not running.";return;}
+            if(await networkClient.RequestAsync("protect_migrate_repair",new{stamp,creates},CancellationToken.None)==null){MigrationNotStarted(networkClient.LastError);return;}
             var job=await WaitMigrationAsync(stamp);
             var result=job.TryGetProperty("result",out var rr)?rr:default;
             int added=result.ValueKind==JsonValueKind.Object&&result.TryGetProperty("created",out var cr)&&cr.ValueKind==JsonValueKind.Array?cr.GetArrayLength():0;
-            protectMigrationResult.Text=job.GetProperty("state").GetString()=="done"
-                ?$"Added {added:N0} rule{(added==1?"":"s")} missing from the last move. Undo the move removes {(added==1?"it":"them")} with the others."
-                :"Adding the missing rules did not finish: "+(result.ValueKind==JsonValueKind.Object&&result.TryGetProperty("error",out var e)&&e.ValueKind==JsonValueKind.String?e.GetString():"see the service log");
+            if(job.GetProperty("state").GetString()=="done")
+                MigrationOutcome("Added","NetworkAllowed",[("Rules added",$"{added:N0}",null)],note:$"Undo the move removes {(added==1?"it":"them")} with the others.");
+            else MigrationOutcome("Did not finish","TransferError",[("Rules added",$"{added:N0}",null)],JobError(result));
         }
-        catch(InvalidOperationException error){protectMigrationResult.Text=error.Message;}
+        catch(InvalidOperationException error){MigrationOutcome("Did not finish","TransferError",[],error.Message);}
         finally{protectBusy=false;protectMigrateRun.IsEnabled=protectPlan is {Removes.Length:>0};protectMigrateUndo.IsEnabled=protectRepairButton.IsEnabled=true;}
-        string said=protectMigrationResult.Text;
         await ReloadProtectKeepingStatus();
         if(protectMigration.Visibility==Visibility.Visible)await (protectRepairLoad=LoadRepairAsync());
-        protectMigrationResult.Text=said;
     }
 
     void RunMigration()
@@ -274,42 +374,43 @@ internal sealed partial class PerformancePanel
         protectBusy=true;protectMigrateRun.IsEnabled=protectMigrateUndo.IsEnabled=false;
         try
         {
-            protectMigrationResult.Text="Reading Windows Firewall rules…";
+            MigrationStep("Reading Windows Firewall rules…");
             var before=await Task.Run(()=>FirewallState.Source());
             var plan=protectPlan=FirewallMigration.Plan(before);
-            if(plan.Removes.Length==0){protectMigrationResult.Text="There are no GlassWire rules to move.";return;}
+            if(plan.Removes.Length==0){MigrationOutcome("Nothing to move","Muted",[],note:"There are no GlassWire rules to move.");return;}
             const int CreateChunk=100,RemoveChunk=400;
             int chunks=Math.Max((plan.Creates.Length+CreateChunk-1)/CreateChunk,(plan.Removes.Length+RemoveChunk-1)/RemoveChunk);
             for(int i=0;i<chunks;i++)
             {
+                MigrationStep("Sending the plan to the network monitor service",i+1,chunks);
                 var creates=plan.Creates.Skip(i*CreateChunk).Take(CreateChunk).Select(c=>new{path=c.Path,dir=c.Dir,action=c.Action,profiles=c.Profiles}).ToArray();
                 var removes=plan.Removes.Skip(i*RemoveChunk).Take(RemoveChunk).ToArray();
-                if(await networkClient.RequestAsync("protect_migrate_stage",new{reset=i==0,creates,removes},CancellationToken.None)==null){protectMigrationResult.Text=networkClient.LastError??"The network monitor service is not running.";return;}
+                if(await networkClient.RequestAsync("protect_migrate_stage",new{reset=i==0,creates,removes},CancellationToken.None)==null){MigrationNotStarted(networkClient.LastError);return;}
             }
             var started=await networkClient.RequestAsync("protect_migrate_start",null,CancellationToken.None);
-            if(started==null){protectMigrationResult.Text=networkClient.LastError??"The network monitor service is not running.";return;}
+            if(started==null){MigrationNotStarted(networkClient.LastError);return;}
             long stamp=NetworkTraffic.Long(started.Value,"stamp");
-            protectMigrationResult.Text=$"Moving {plan.Removes.Length:N0} GlassWire rules; this can take a few minutes…";
+            MigrationStep($"Moving {plan.Removes.Length:N0} GlassWire rules; this can take a few minutes…");
             var job=await WaitMigrationAsync(stamp);
             var result=job.TryGetProperty("result",out var rr)?rr:default;
             long removed=result.ValueKind==JsonValueKind.Object?NetworkTraffic.Long(result,"removed"):0;
             int created=result.ValueKind==JsonValueKind.Object&&result.TryGetProperty("created",out var cr)&&cr.ValueKind==JsonValueKind.Array?cr.GetArrayLength():0;
-            string error=result.ValueKind==JsonValueKind.Object&&result.TryGetProperty("error",out var e)&&e.ValueKind==JsonValueKind.String?e.GetString():null;
+            bool done=job.GetProperty("state").GetString()=="done";
+            MigrationStep("Checking every outcome against the plan…");
             var after=await Task.Run(()=>FirewallState.Source());
             var (differences,remaining)=FirewallMigration.Verify(plan,after);
-            string check=differences.Length==0&&remaining==0
-                ?$"Check: identical. All {plan.Before.Count:N0} program, direction and network outcomes GlassWire's rules touched are the same as before."
-                :$"Check: {differences.Length:N0} outcome{(differences.Length==1?"":"s")} changed"+(differences.Length>0?" ("+string.Join("; ",differences.Take(5))+(differences.Length>5?$"; {differences.Length-5} more":"")+")":"")
-                    +(remaining>0?$"; {remaining:N0} GlassWire rule{(remaining==1?" is":"s are")} still there":"")+".";
-            protectMigrationResult.Text=(job.GetProperty("state").GetString()=="done"?$"Moved: {removed:N0} GlassWire rules removed, {created:N0} Pathweft rules created. ":$"The move did not finish: {error??"see the service log"}. {removed:N0} GlassWire rules removed, {created:N0} Pathweft rules created. ")
-                +check+(removed>0?" Undo the move puts GlassWire's rules back.":"")
-                +(GlassWireRunning()?" GlassWire is still running and may add its rules again.":"");
+            var tiles=new List<(string,string,string)>{("GlassWire rules removed",$"{removed:N0}",null),("Pathweft rules created",$"{created:N0}",null),
+                ("Check",differences.Length==0?"Identical":$"{differences.Length:N0} changed",differences.Length==0?"NetworkAllowed":"TransferWarn")};
+            if(remaining>0)tiles.Add(("GlassWire rules still there",$"{remaining:N0}","RiskHigh"));
+            string note=(differences.Length==0&&remaining==0?$"All {plan.Before.Count:N0} program, direction and network outcomes GlassWire's rules touched are the same as before. ":"")
+                +(removed>0?"Undo the move puts GlassWire's rules back.":"");
+            MigrationOutcome(done?"Moved":"Did not finish",done?"NetworkAllowed":"TransferError",[..tiles],done?null:JobError(result),
+                GlassWireRunning()?"GlassWire is still running and may add its rules again.":null,note.Trim(),
+                differences.Length==1?"Changed outcome":$"Changed outcomes ({differences.Length:N0})",differences);
         }
-        catch(InvalidOperationException error){protectMigrationResult.Text=error.Message;}
+        catch(InvalidOperationException error){MigrationOutcome("Did not finish","TransferError",[],error.Message);}
         finally{protectBusy=false;protectMigrateRun.IsEnabled=protectMigrateUndo.IsEnabled=true;}
-        string said=protectMigrationResult.Text;
         await ReloadProtectKeepingStatus();
-        protectMigrationResult.Text=said;
     }
 
     async Task<JsonElement> WaitMigrationAsync(long stamp)
@@ -336,19 +437,17 @@ internal sealed partial class PerformancePanel
         try
         {
             long stamp=protectUndoStamp;
-            protectMigrationResult.Text="Putting GlassWire's rules back…";
-            if(await networkClient.RequestAsync("protect_migrate_undo",new{stamp},CancellationToken.None)==null){protectMigrationResult.Text=networkClient.LastError??"The network monitor service is not running.";return;}
+            MigrationStep("Putting GlassWire's rules back…");
+            if(await networkClient.RequestAsync("protect_migrate_undo",new{stamp},CancellationToken.None)==null){MigrationNotStarted(networkClient.LastError);return;}
             var job=await WaitMigrationAsync(stamp);
             var result=job.GetProperty("result");
-            protectMigrationResult.Text=job.GetProperty("state").GetString()=="done"
-                ?$"Undone: {NetworkTraffic.Long(result,"restored"):N0} GlassWire rules restored, {NetworkTraffic.Long(result,"removed"):N0} Pathweft rules from the move removed."
-                :"The undo did not finish: "+(result.TryGetProperty("error",out var e)&&e.ValueKind==JsonValueKind.String?e.GetString():"see the service log");
+            (string,string,string)[] tiles=[("GlassWire rules restored",$"{NetworkTraffic.Long(result,"restored"):N0}",null),("Pathweft rules from the move removed",$"{NetworkTraffic.Long(result,"removed"):N0}",null)];
+            if(job.GetProperty("state").GetString()=="done")MigrationOutcome("Undone","NetworkAllowed",tiles);
+            else MigrationOutcome("Did not finish","TransferError",tiles,JobError(result));
         }
-        catch(InvalidOperationException error){protectMigrationResult.Text=error.Message;}
+        catch(InvalidOperationException error){MigrationOutcome("Did not finish","TransferError",[],error.Message);}
         finally{protectBusy=false;protectMigrateRun.IsEnabled=protectMigrateUndo.IsEnabled=true;}
-        string said=protectMigrationResult.Text;
         await ReloadProtectKeepingStatus();
-        protectMigrationResult.Text=said;
     }
 
     void PickFolder(string dir)

@@ -1,6 +1,7 @@
 using System.Globalization;
 using System.IO;
 using System.Windows;
+using System.Windows.Automation;
 using System.Windows.Controls;
 using static FileExplorer.EmbeddedMetadata;
 
@@ -9,6 +10,8 @@ namespace FileExplorer;
 /// OPUS-09: Edit metadata… for one or many files. A field showing "(multiple values)" keeps each file's own
 /// value unless it is edited; an emptied field removes that detail. Apply shows what will change first, then
 /// writes file by file (Stop takes effect between files) and lists what happened to each.
+/// OPUS-12: the review is a table (field, new value or a red Removed pill or stars, how many files), with the files
+/// left as they are in an amber expander that names each one and why.
 internal sealed class MetadataDialog : AuxDialog
 {
     internal const string Mixed = "(multiple values)";
@@ -21,7 +24,8 @@ internal sealed class MetadataDialog : AuxDialog
     internal readonly TextBox When;
     internal readonly CheckBox Modified, Created, Taken, KeepModified;
     readonly StackPanel edit = new(), review = new(), work = new();
-    readonly TextBlock error = Note(""), summary = new() { TextWrapping = TextWrapping.Wrap, Margin = new Thickness(2, 0, 0, 0) };
+    readonly TextBlock error = Note("");
+    readonly StackPanel summary = new() { Margin = new Thickness(2, 0, 0, 0) };
     readonly ProgressBar bar = new() { Height = 4, Margin = new Thickness(2, 10, 2, 4) };
     readonly TextBlock current = Note("");
     readonly ListBox results = new() { MaxHeight = 300, Margin = new Thickness(0, 8, 0, 0), HorizontalContentAlignment = HorizontalAlignment.Stretch };
@@ -45,7 +49,7 @@ internal sealed class MetadataDialog : AuxDialog
 
         var kinds = Editable.GroupBy(i => i.Family).Select(g => $"{g.Count():N0} {FamilyName(g.Key.Value)}{(g.Count() == 1 ? "" : "s")}");
         edit.Children.Add(Note(Editable.Count == 0 ? "None of these files can be changed." : string.Join(", ", kinds) + ". The details are written into the files themselves."));
-        if (items.Count > Editable.Count) edit.Children.Add(Note(Unchanged(items.Where(i => i.Problem != null).ToList())));
+        if (items.Count > Editable.Count) edit.Children.Add(LeftAlone(items.Where(i => i.Problem != null).ToList()));
         var fields = new StackPanel();
         foreach (var field in All)
         {
@@ -111,6 +115,28 @@ internal sealed class MetadataDialog : AuxDialog
 
     void ShowStars() { for (int i = 0; i < 5; i++) if (stars[i] != null) stars[i].Content = i < rating ? "★" : "☆"; }
 
+    // OPUS-12: every file left as it is, with its reason, in an amber expander.
+    static Expander LeftAlone(List<Item> left)
+    {
+        var rows = new StackPanel();
+        foreach (var item in left)
+        {
+            var name = new TextBlock { Text = Path.GetFileName(item.Path.TrimEnd('\\')), FontSize = 12, Margin = new Thickness(0, 0, 8, 0), TextTrimming = TextTrimming.CharacterEllipsis, ToolTip = item.Path };
+            name.SetResourceReference(TextBlock.ForegroundProperty, "Palette.E8EEF6");
+            var why = new TextBlock { Text = item.Problem, FontSize = 11, TextWrapping = TextWrapping.Wrap, VerticalAlignment = VerticalAlignment.Center };
+            why.SetResourceReference(TextBlock.ForegroundProperty, "Muted");
+            var row = new DockPanel { Margin = new Thickness(0, 1, 0, 2) }; DockPanel.SetDock(name, Dock.Left); row.Children.Add(name); row.Children.Add(why);
+            AutomationProperties.SetName(row, Path.GetFileName(item.Path.TrimEnd('\\')) + " (" + item.Problem + ")");
+            rows.Children.Add(row);
+        }
+        var header = new TextBlock { Text = $"Left as they are ({left.Count:N0})", FontWeight = FontWeights.SemiBold };
+        header.SetResourceReference(TextBlock.ForegroundProperty, "TransferWarn");
+        var expander = new Expander { Header = header, IsExpanded = left.Count <= 5, Margin = new Thickness(0, 10, 0, 0), Tag = "left",
+            Content = new ScrollViewer { Content = rows, MaxHeight = 150, VerticalScrollBarVisibility = ScrollBarVisibility.Auto, HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled, Margin = new Thickness(18, 4, 0, 0) } };
+        expander.SetResourceReference(ForegroundProperty, "Palette.E8EEF6");
+        return expander;
+    }
+
     static string Unchanged(List<Item> left)
     {
         var named = left.Take(4).Select(i => $"{Path.GetFileName(i.Path.TrimEnd('\\'))} ({i.Problem})");
@@ -173,6 +199,76 @@ internal sealed class MetadataDialog : AuxDialog
         return string.Join(Environment.NewLine, lines);
     }
 
+    // OPUS-12: the review as a table: field, new value (a red Removed pill, stars or the text), and how many files.
+    void ShowReview(Change change)
+    {
+        summary.Children.Clear();
+        var heading = new TextBlock { Text = $"{Editable.Count:N0} file{(Editable.Count == 1 ? "" : "s")} will be changed", FontSize = 13, FontWeight = FontWeights.SemiBold, Margin = new Thickness(0, 0, 0, 8) };
+        summary.Children.Add(heading);
+        var grid = new Grid { Tag = "review" };
+        grid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        grid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        void Add(string label, FrameworkElement value, string files)
+        {
+            int row = grid.RowDefinitions.Count; grid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+            var name = new TextBlock { Text = label, FontSize = 12, Margin = new Thickness(0, 3, 14, 3), VerticalAlignment = VerticalAlignment.Center };
+            name.SetResourceReference(TextBlock.ForegroundProperty, "Muted");
+            var count = new TextBlock { Text = files, FontSize = 11, Margin = new Thickness(14, 3, 0, 3), VerticalAlignment = VerticalAlignment.Center, HorizontalAlignment = HorizontalAlignment.Right };
+            count.SetResourceReference(TextBlock.ForegroundProperty, "Muted");
+            value.Margin = new Thickness(0, 3, 0, 3); value.VerticalAlignment = VerticalAlignment.Center;
+            Grid.SetRow(name, row); Grid.SetRow(value, row); Grid.SetColumn(value, 1); Grid.SetRow(count, row); Grid.SetColumn(count, 2);
+            grid.Children.Add(name); grid.Children.Add(value); grid.Children.Add(count);
+        }
+        TextBlock Text(string text, double size = 12)
+        {
+            var block = new TextBlock { Text = text, FontSize = size, TextWrapping = TextWrapping.Wrap };
+            block.SetResourceReference(TextBlock.ForegroundProperty, "Palette.E8EEF6"); return block;
+        }
+        string Files(int count) => $"{count:N0} file{(count == 1 ? "" : "s")}";
+        foreach (var field in All.Where(f => change.Fields.ContainsKey(f.Name)))
+        {
+            var value = change.Fields[field.Name];
+            FrameworkElement shown = value.Length == 0 ? PerformanceDetailBar.Chip("Removed", "RiskHigh")
+                : field.Kind == Kind.Rating ? Text(new string('★', Stars(uint.Parse(value[0], CultureInfo.InvariantCulture))), 15)
+                : Text(string.Join("; ", value));
+            if (shown is Border pill) pill.HorizontalAlignment = HorizontalAlignment.Left;
+            Add(field.Label, shown, Files(Editable.Count(i => i.Fields.Contains(field))));
+        }
+        if (change.Dates != DateMode.Keep)
+        {
+            var which = new[] { change.Modified ? "modified" : null, change.Created ? "created" : null, change.Taken ? "date taken" : null }.Where(w => w != null);
+            string how = change.Dates == DateMode.Set ? "Set to " + change.Set.ToString("g", CultureInfo.CurrentCulture) : "Shifted by " + (change.Shift < TimeSpan.Zero ? "-" : "+") + change.Shift.Duration().ToString(@"d\.hh\:mm", CultureInfo.InvariantCulture);
+            Add("Dates (" + string.Join(", ", which) + ")", Text(how), Files(Editable.Count));
+        }
+        else if (change.KeepModified) Add("Modified dates", Text("Kept"), Files(Editable.Count));
+        summary.Children.Add(grid);
+        if (Items.Count > Editable.Count) summary.Children.Add(LeftAlone(Items.Where(i => i.Problem != null).ToList()));
+        summary.Children.Add(Note("Undo (Ctrl+Z, or History → Operation history) puts the earlier details and dates back."));
+    }
+
+#if DEBUG
+    // The review as shown: "label | value | files" per row (a pill as "[Removed=RiskHigh]"), then the expander and its rows.
+    internal string[] ReviewForVerification()
+    {
+        var lines = new List<string>();
+        if (summary.Children.OfType<Grid>().FirstOrDefault() is { } grid)
+            for (int r = 0; r < grid.RowDefinitions.Count; r++)
+            {
+                var cells = grid.Children.OfType<FrameworkElement>().Where(e => Grid.GetRow(e) == r).OrderBy(Grid.GetColumn)
+                    .Select(e => e is TextBlock t ? t.Text : e is Border b ? $"[{((TextBlock)b.Child).Text}={b.Tag}]" : "?");
+                lines.Add(string.Join(" | ", cells));
+            }
+        foreach (var x in summary.Children.OfType<Expander>())
+        {
+            lines.Add(((TextBlock)x.Header).Text + (x.IsExpanded ? " (open)" : ""));
+            lines.AddRange(((StackPanel)((ScrollViewer)x.Content).Content).Children.OfType<FrameworkElement>().Select(e => "  " + AutomationProperties.GetName(e)));
+        }
+        return lines.ToArray();
+    }
+    internal void ShowOffscreenForVerification() { WindowStartupLocation = WindowStartupLocation.Manual; Left = -4000; Top = -4000; ShowActivated = false; Show(); UpdateLayout(); }
+#endif
+
     void Go(int phase)
     {
         Phase = phase;
@@ -192,7 +288,7 @@ internal sealed class MetadataDialog : AuxDialog
         {
             case 0:
                 if (Build() is not { } change) return false;
-                Planned = change; summary.Text = Describe(change); Go(1); return false;
+                Planned = change; ShowReview(change); Go(1); return false;
             case 1: Writing = Write(); return false;
             case 3: return true;
             default: return false;

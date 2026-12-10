@@ -996,6 +996,9 @@ public partial class MainWindow
                 "MAINT-92 a fixture Cleanup table's Size bars are in proportion to the largest row: " + string.Join(", ", cellFills.Select(f => $"{f.Width:0.#}/{f.Inner:0.#}")));
             cellsWindow.Close();
 
+            // MAINT-94 the uninstall, results, package and leftovers windows from fixtures
+            await VerifyMaintenanceDialogs94(root, check);
+
             // #48 WU-01..WU-06 against the fake Windows Update agent
             await VerifyWindowsUpdate(root, check);
 

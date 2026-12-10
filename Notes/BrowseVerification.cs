@@ -217,6 +217,22 @@ public partial class MainWindow
         check(FileNotes.Find(moved)?.Rating == 4 && FileNotes.Find(red) == null, "BROWSE-07: a note follows its file through a rename (NTFS file ID)");
         check(FileNotes.Stale().Contains(gone), "BROWSE-07: a record whose file is gone is listed as stale");
         check(FileNotes.Prune() == 1 && FileNotes.Find(gone) == null && FileNotes.Find(moved) != null, "BROWSE-07: Prune forgets only the missing records");
+        // BROWSE-17: the tags in use are chips; a click removes or adds the tag in the field, and the chips follow the field.
+        var notes = NotesDialog.BuildForVerification(this, [moved]);
+        var chipsBefore = notes.ChipsForVerification;
+        notes.ClickTagForVerification("work");
+        string afterRemove = notes.TagsForVerification; var chipsAfterRemove = notes.ChipsForVerification;
+        notes.ClickTagForVerification("work");
+        string afterAdd = notes.TagsForVerification;
+        notes.TagsForVerification = "Red";
+        var chipsTyped = notes.ChipsForVerification;
+        check(chipsBefore.SequenceEqual(["red (on)", "work (on)"]) && afterRemove == "red" && chipsAfterRemove.SequenceEqual(["red (on)", "work"]) && afterAdd == "red, work"
+            && chipsTyped.SequenceEqual(["red (on)", "work"]),
+            $"BROWSE-17: the tags in use are chips that add and remove the tag and follow the field: {string.Join(", ", chipsBefore)} / {afterRemove} / {string.Join(", ", chipsAfterRemove)} / {afterAdd} / {string.Join(", ", chipsTyped)}");
+        notes.TagsForVerification = "red, work";
+        notes.WindowStartupLocation = WindowStartupLocation.Manual; notes.Left = -4000; notes.Top = -4000; notes.ShowActivated = false; notes.Show(); notes.UpdateLayout();
+        await S1Verification.Snapshot(notes, Path.GetDirectoryName(dir.TrimEnd('\\')), "notes-tag-chips");
+        notes.Close();
         await S1Verification.Navigate(Left, dir);
         Left.StartLiveFilter();
         Left.FilterBox.Text = "tag:work";

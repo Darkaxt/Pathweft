@@ -630,7 +630,10 @@ public partial class MainWindow
             check(asked.Count(r=>r.Contains("\"op\":\"protect_migrate_stage\""))==1&&asked.Any(r=>r.Contains("\"reset\":true")&&r.Contains("GlassWire.in.app_3.profile_6.mode_1")&&r.Contains("\"action\":\"allow\"")&&r.Contains("\"profiles\":6"))
                 &&asked.Any(r=>r.Contains("\"op\":\"protect_migrate_start\""))&&asked.Any(r=>r.Contains("\"op\":\"protect_migrate_status\"")),"NET-23 the plan is staged, started and followed to the end");
             string result=performance.ProtectMigrationResultForVerification;
-            check(result.Contains("Moved: 9 GlassWire rules removed, 4 Pathweft rules created")&&result.Contains("Check: identical")&&result.Contains("Undo the move"),"NET-25 the before/after check is identical: "+result);
+            check(result.StartsWith("Moved")&&result.Contains("GlassWire rules removed: 9")&&result.Contains("Pathweft rules created: 4")&&result.Contains("Check: Identical")&&result.Contains("Undo the move"),"NET-25 the before/after check is identical: "+result);
+            var tones=performance.ProtectMigrationTonesForVerification;var progress=performance.ProtectMigrationProgressForVerification;
+            check(tones.Contains("pill:Moved=NetworkAllowed")&&tones.Contains("tile:Check=NetworkAllowed")&&!progress.Shown&&performance.ProtectMigrationChangesForVerification=="","NET-69 the result is a green Moved pill with count tiles and no changed-outcome list; the progress strip is gone: "+string.Join(", ",tones)+$", progress {progress.Shown}");
+            CaptureNetwork("4f-protect-moved");
             var cr=performance.ProtectRowsForVerification.First(r=>r.Id==40);
             check(cr.OutText=="Blocked"&&cr.OutTip.Contains("Pathweft keeps GlassWire's outgoing block")&&cr.InText=="Blocked"&&performance.ProtectUndoShownForVerification,"NET-23 a kept block counts as Pathweft's own: "+cr.OutTip);
             before=fake.Requests.Count;
@@ -639,12 +642,13 @@ public partial class MainWindow
                 "NET-23 clicking a kept block removes that rule: "+performance.ProtectStatusForVerification);
             // Undo, then a move where one kept rule is missing afterwards: the check names it.
             await performance.ProtectUndoForVerification();await settle();
-            check(fake.Requests.Any(r=>r.Contains("\"op\":\"protect_migrate_undo\"")&&r.Contains("\"stamp\":1700"))&&performance.ProtectMigrationResultForVerification.Contains("Undone: 9 GlassWire rules restored")
+            check(fake.Requests.Any(r=>r.Contains("\"op\":\"protect_migrate_undo\"")&&r.Contains("\"stamp\":1700"))&&performance.ProtectMigrationResultForVerification.StartsWith("Undone")&&performance.ProtectMigrationResultForVerification.Contains("GlassWire rules restored: 9")
                 &&FirewallMigration.Verify(plan,State()).Differences.Length==0,"NET-23 Undo restores GlassWire's rules: "+performance.ProtectMigrationResultForVerification);
             dropOne=true;
             await performance.ProtectMigrateForVerification();await settle();
             result=performance.ProtectMigrationResultForVerification;
-            check(result.Contains("Check: 3 outcomes changed")&&result.Contains("cr.exe outgoing"),"NET-25 the check names a changed outcome: "+result);
+            string changes=performance.ProtectMigrationChangesForVerification;tones=performance.ProtectMigrationTonesForVerification;
+            check(result.Contains("Check: 3 changed")&&changes.StartsWith("Changed outcomes (3)")&&changes.Contains("cr.exe outgoing")&&tones.Contains("tile:Check=TransferWarn"),"NET-25, NET-69 the check names every changed outcome in its list: "+result+" / "+changes);
             // NET-61: the card offers the rule the move left out, from the move's backup, and adds it without Undo.
             fake.Backup=()=>new{v=1,ok=true,stamp=fake.Stamp,
                 rules=original.Where(r=>FirewallMigration.IsGlassWire(r)&&fake.StagedRemoves.Contains(r.Name)).Select(r=>new{name=r.Name,program=r.Program,dir=r.Dir,action=r.Block?"block":"allow",profiles=r.ProfileMask,enabled=r.Enabled}).ToArray(),
@@ -652,11 +656,13 @@ public partial class MainWindow
             performance.ProtectOpenMigrationForVerification();await performance.ProtectRepairLoadForVerification;await settle();
             string offer=performance.ProtectRepairTextForVerification;
             check(offer.Contains("1 rule is missing from the last move")&&offer.Contains("cr.exe outgoing block")&&performance.ProtectRepairShownForVerification,"NET-61 the card offers the rule the move left out: "+offer);
+            var list=performance.ProtectRepairListForVerification;
+            check(list.Shown&&list.Open&&list.Header=="The missing rule"&&list.Rows==1&&!list.Tooltip,$"NET-69 the missing rule is listed in an open expander, not a tooltip: {list}");
             CaptureNetwork("4e-protect-repair");
             before=fake.Requests.Count;
             await performance.ProtectRepairForVerification();await settle();
             check(fake.Requests.Skip(before).Any(r=>r.Contains("\"op\":\"protect_migrate_repair\"")&&r.Contains("\"stamp\":1700")&&r.Contains("cr.exe")&&r.Contains("\"action\":\"block\"")&&r.Contains("\"profiles\":7"))
-                &&performance.ProtectMigrationResultForVerification.Contains("Added 1 rule missing from the last move")&&!performance.ProtectRepairShownForVerification
+                &&performance.ProtectMigrationResultForVerification.StartsWith("Added")&&performance.ProtectMigrationResultForVerification.Contains("Rules added: 1")&&!performance.ProtectRepairShownForVerification
                 &&FirewallMigration.Verify(plan,State()).Differences.Length==0,"NET-61 Add sends the left-out rule; afterwards nothing is missing and every outcome matches the plan: "+performance.ProtectMigrationResultForVerification);
             fake.Backup=null;
             dropOne=false;await performance.ProtectUndoForVerification();await settle();

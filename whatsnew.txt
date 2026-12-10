@@ -1,6 +1,14 @@
 # Every release's notes, newest first, shown by What's new (WhatsNewWindow.cs).
 # "## version | date | title", then the notes: "- " a point, a line in ** ** a heading, anything else a paragraph.
 
+## 1.1.197 | 2026-12-10 | Firewall move, uninstall and metadata dialogs
+- **GlassWire rules**: moving, undoing or adding rules shows a progress bar with the step, and the result shows as a pill with count tiles and a Check tile; changed outcomes and the rules the last move left out are listed in full under expanders, one row per rule.
+- **Uninstalling apps**: the confirmation lists each app with its source and a Quiet available chip, and uninstalling several apps ends in an Uninstall results window with a coloured pill per app instead of a message box.
+- **Package confirmations**: each package shows its manager, the version change and a Your fork pill; selected forks get a callout.
+- **Leftovers**: the confidence is a pill; after Remove, removed and skipped are pills and the skipped items are listed.
+- **Edit metadata**: the review is a table of field, new value and files, with every file left alone and why.
+- **Tags and notes**: the tags in use are chips; click one to add or remove it.
+
 ## 1.1.196 | 2026-12-10 | Windows Update policies, offline scan, manual download
 - **Windows Update → Policies**: a card each for automatic updates, drivers from Windows Update and the Windows Update page in Settings, with the current state, the recommended state and why, Apply and Restore. The original values are saved before the first change. Windows 11 Home is told that it ignores them. The Windows tweak "Drivers in Windows Update" moves here.
 - **Offline scan**: a third source that searches with Microsoft's offline scan file, downloaded with a progress bar only when a newer one is published.

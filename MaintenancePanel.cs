@@ -606,25 +606,28 @@ internal sealed class MaintenancePanel : Border,IAsyncDisposable
             if(!proceed)proceed=MessageBox.Show(Window.GetWindow(this),"The restore point was not created:\n"+point.Message+"\n\nUninstall anyway?","Restore point",MessageBoxButton.YesNo,MessageBoxImage.Warning,MessageBoxResult.No)==MessageBoxResult.Yes;
             if(!proceed){status.Text="Uninstall not started. "+point.Message;return;}
         }
-        var results=new List<string>();int removed=0,failed=0;
+        var results=new List<(InstalledApp App,MaintenanceApps.Outcome Outcome)>();int removed=0,failed=0;
         foreach(var app in ordered)
         {
-            if(reading.IsCancellationRequested){results.Add(app.Name+": Not started (cancelled)");continue;}
+            if(reading.IsCancellationRequested){results.Add((app,new("Not started","Cancelled before it started.")));continue;}
             status.Text=$"Uninstalling {results.Count+1} of {ordered.Length} · {app.Name}…";
             MaintenanceApps.Outcome outcome;
             try{outcome=await Uninstall(app,answer.Quiet);}
             catch(Exception error)when(error is IOException or InvalidOperationException or UnauthorizedAccessException or System.ComponentModel.Win32Exception or System.Runtime.InteropServices.COMException)
             {outcome=new("Failed",error.Message);}
             if(outcome.State=="Removed"){removed++;removedApps[app.Id]=(app,"Removed");}else if(outcome.State=="Failed")failed++;
-            results.Add(app.Name+": "+outcome.State+(outcome.Message.Length>0?" — "+outcome.Message:""));status.Text=results[^1];
+            results.Add((app,outcome));status.Text=Said(results[^1]);
         }
         if(reading.IsCancellationRequested){reading.Dispose();reading=new();}
         await Load();
-        if(ordered.Length==1)status.Text=results[0];else statusBar.Show(MaintenanceStatusBar.Uninstalled(removed,failed,ordered.Length));
+        if(ordered.Length==1)status.Text=Said(results[0]);else statusBar.Show(MaintenanceStatusBar.Uninstalled(removed,failed,ordered.Length));
 #if DEBUG
-        UninstallResultsForVerification=results.ToArray();
+        UninstallResultsForVerification=results.Select(Said).ToArray();
+        if(UninstallResultsWindow.ShownForVerification!=null)verifying=false;
 #endif
-        if(ordered.Length>1&&!verifying)MessageBox.Show(Window.GetWindow(this),string.Join("\n",results),"Uninstall results",MessageBoxButton.OK,MessageBoxImage.Information);
+        // MAINT-94: several apps end in a results window with a pill per outcome, not a message box of text lines.
+        if(ordered.Length>1&&!verifying)UninstallResultsWindow.Show(Window.GetWindow(this),results);
+        static string Said((InstalledApp App,MaintenanceApps.Outcome Outcome) r)=>r.App.Name+": "+r.Outcome.State+(r.Outcome.Message.Length>0?" — "+r.Outcome.Message:"");
     }
     async Task FindLeftovers()
     {
