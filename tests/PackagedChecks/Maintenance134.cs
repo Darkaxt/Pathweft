@@ -26,8 +26,8 @@ sealed partial class PackageProbe
         // The independent consumer never shows its host window. Rendered
         // visibility is qualified by the source UI scenario; here inspect
         // the delivered layout state and real navigation/readers.
-        Check(cards.Columns==6&&cards.Children.Count==6&&cards.Visibility==Visibility.Visible,
-            "Delivered brush opens six bottom Maintenance summary tabs");
+        Check(cards.Columns==7&&cards.Children.Count==7&&cards.Visibility==Visibility.Visible,
+            "Delivered brush opens seven bottom Maintenance summary tabs");
         var actions=(WrapPanel)type.GetField("actions",Flags).GetValue(panel);
         Check(actions.Children.OfType<Button>().All(button=>!Equals(button.Content,"Refresh")&&!Equals(button.Content,"Analyze")),
             "Delivered Maintenance has no manual Refresh or generic Analyze button");
