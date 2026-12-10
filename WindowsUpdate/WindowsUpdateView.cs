@@ -64,8 +64,8 @@ internal sealed class WindowsUpdateView : Grid
     readonly MaintenanceStatusBar statusBar;
     readonly Dictionary<string,Row> rows=new();readonly HashSet<string> chosen=new();readonly Dictionary<string,WuItemResult> results=new();
     WuSearchResult found;WuHistoryEntry[] history=[];bool registered;string tab="Available",historyError;
-    CancellationTokenSource searchStop,operationStop;Task searchTask,operationTask=Task.CompletedTask;bool searched,operating,disposed;string pendingReview;
-    internal bool Busy=>searchTask is {IsCompleted:false}||operating;
+    CancellationTokenSource searchStop,operationStop;Task searchTask,operationTask=Task.CompletedTask;bool searched,searchingNow,operating,disposed;string pendingReview;
+    internal bool Busy=>searchingNow||operating;
     internal int AvailableCount=>found?.Available.Length??0;
     internal (string Group,int Count)[] GroupCounts=>found==null?[]:WindowsUpdate.Groups.Select(g=>(g,found.Available.Count(u=>u.Group==g))).Where(x=>x.Item2>0).ToArray();
     internal bool Searched=>searched;
@@ -195,17 +195,18 @@ internal sealed class WindowsUpdateView : Grid
         unregister.Visibility=microsoft&&registered?Visibility.Visible:Visibility.Collapsed;
     }
 
-    void StartSearch()
+    // After an operation the search refreshes the tabs but keeps the operation's summary in the status bar.
+    void StartSearch(bool keepSummary=false)
     {
         if(disposed||operating)return;
         searchStop?.Cancel();var stop=searchStop=new CancellationTokenSource();
-        searchTask=Search(stop);
+        searchTask=Search(stop,keepSummary);
     }
-    async Task Search(CancellationTokenSource stop)
+    async Task Search(CancellationTokenSource stop,bool keepSummary)
     {
-        var agent=WindowsUpdate.Current;bool microsoft=Settings.WindowsUpdateSource=="mu";
+        var agent=WindowsUpdate.Current;bool microsoft=Settings.WindowsUpdateSource=="mu";searchingNow=true;
         searching.Visibility=Visibility.Visible;Pulse(searchBar,true);error.Visibility=Visibility.Collapsed;SearchError=null;
-        searchText.Text=microsoft?"Searching Microsoft Update…":"Searching Windows Update…";status.Text=searchText.Text;UpdateActions();Changed?.Invoke();
+        searchText.Text=microsoft?"Searching Microsoft Update…":"Searching Windows Update…";if(!keepSummary)status.Text=searchText.Text;UpdateActions();Changed?.Invoke();
         try
         {
             registered=await agent.MicrosoftUpdateRegistered(stop.Token);
@@ -218,9 +219,9 @@ internal sealed class WindowsUpdateView : Grid
             try{history=await agent.History(stop.Token);historyError=null;}
             catch(Exception failure)when(failure is IOException or UnauthorizedAccessException or InvalidOperationException){history=[];historyError=failure.Message;}
             if(stop!=searchStop||disposed)return;
-            status.Text=$"{result.Available.Length:N0} available · {result.Installed.Length:N0} installed · {result.Hidden.Length:N0} hidden · searched {DateTime.Now:t}"+(microsoft&&!registered?" · Microsoft Update is not registered, Windows Update searched":"");
+            if(!keepSummary)status.Text=$"{result.Available.Length:N0} available · {result.Installed.Length:N0} installed · {result.Hidden.Length:N0} hidden · searched {DateTime.Now:t}"+(microsoft&&!registered?" · Microsoft Update is not registered, Windows Update searched":"");
         }
-        catch(OperationCanceledException){if(stop==searchStop)status.Text=searched?"Search stopped. The previous results stay listed.":"Search stopped.";}
+        catch(OperationCanceledException){if(stop==searchStop&&!keepSummary)status.Text=searched?"Search stopped. The previous results stay listed.":"Search stopped.";}
         catch(Exception failure)when(failure is IOException or UnauthorizedAccessException or InvalidOperationException or System.Runtime.InteropServices.COMException or TypeLoadException)
         {
             if(stop!=searchStop)return;
@@ -230,7 +231,7 @@ internal sealed class WindowsUpdateView : Grid
         }
         finally
         {
-            if(stop==searchStop){searching.Visibility=Visibility.Collapsed;Pulse(searchBar,false);}
+            if(stop==searchStop){searchingNow=false;searching.Visibility=Visibility.Collapsed;Pulse(searchBar,false);}
             if(!disposed){UpdateSource();Render();Changed?.Invoke();}
         }
     }
@@ -503,7 +504,7 @@ internal sealed class WindowsUpdateView : Grid
             UpdateActions();Changed?.Invoke();
         }
         // Installs, removals and hiding move updates between the tabs: search again, keeping the result pills.
-        if(result!=null&&op is not ("register" or "unregister")&&!disposed)StartSearch();
+        if(result!=null&&op is not ("register" or "unregister")&&!disposed)StartSearch(keepSummary:true);
         return result;
     }
     void Summarize(string op,WuOperationResult result)
