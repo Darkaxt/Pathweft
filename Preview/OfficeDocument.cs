@@ -163,7 +163,7 @@ internal sealed class OfficeDocument : IAsyncDisposable
             // scratch file after the worker has exited. Closing never fails for that;
             // the folder is retried when a later preview closes.
             foreach(string owned in new[]{folder,profile})if(owned!=null)lock(leftovers)leftovers.Add(owned);
-            await Task.Run(RemoveLeftovers);
+            await PreviewThread.Run(RemoveLeftovers);
         }
         finally{serial.Release();serial.Dispose();}
     }

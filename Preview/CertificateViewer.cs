@@ -38,7 +38,7 @@ internal sealed class CertificateViewer(MainWindow owner):IViewer
         long request=++revision;
         try
         {
-            var rows=await Task.Run(()=>Read(path,secret,context.Token),context.Token);
+            var rows=await PreviewThread.Run(()=>Read(path,secret,context.Token),context.Token);
             if(!disposed&&request==revision&&context.IsCurrent)content.Content=ExecutableDetails.View(rows);
         }
         catch(OperationCanceledException)when(context.Token.IsCancellationRequested){}

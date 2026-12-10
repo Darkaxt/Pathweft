@@ -35,7 +35,7 @@ internal sealed class DesignThumbnailViewer:IViewer
     public void Prepare(string path,ContextObject context)=>context.Title=Path.GetFileName(path)+" · Design preview";
     public async Task View(string path,ContextObject context)
     {
-        var bitmap=await Task.Run(()=>Decode(Read(path,context.Token),context.Token),context.Token);
+        var bitmap=await PreviewThread.Run(()=>Decode(Read(path,context.Token),context.Token),context.Token);
         context.Token.ThrowIfCancellationRequested();
         var image=new Image{Source=bitmap,Stretch=Stretch.Uniform,StretchDirection=StretchDirection.DownOnly,Margin=new Thickness(12)};
         System.Windows.Automation.AutomationProperties.SetName(image,"Embedded design preview");context.ViewerContent=image;

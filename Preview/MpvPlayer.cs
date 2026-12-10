@@ -18,7 +18,7 @@ internal sealed class MpvPlayer
     internal Task Completion {get;}
     internal event Action<string,object> Changed;
     internal MpvPlayer(IntPtr window,string path,bool autoplay,bool muted,bool loop,Action<string,object> changed)
-    {Changed+=changed;Completion=Task.Run(()=>Run(window,path,autoplay,muted,loop));}
+    {Changed+=changed;Completion=PreviewThread.Run(()=>Run(window,path,autoplay,muted,loop));}
     void Run(IntPtr window,string path,bool autoplay,bool muted,bool loop)
     {
         IntPtr client=IntPtr.Zero;

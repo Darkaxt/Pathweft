@@ -60,7 +60,7 @@ internal sealed class OfficeWorkerProcess:IAsyncDisposable
                 int code=Marshal.GetLastWin32Error();process.StandardInput.Close();process.WaitForExit();process.Dispose();
                 throw new System.ComponentModel.Win32Exception(code,"Office preview worker ownership failed.");
             }
-            empty=Task.Run(ObserveEmpty);
+            empty=PreviewThread.Run(ObserveEmpty);
             cancellation=lifetime.Register(Stop);
         }
         catch{job.Dispose();completionPort.Dispose();throw;}

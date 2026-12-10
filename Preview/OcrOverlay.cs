@@ -160,7 +160,7 @@ internal sealed class OcrOverlay : Grid
         Report("Recognizing text…",false);
         try
         {
-            string text=await Task.Run(()=>TextExtractor.RecognizeAsync(bitmap,pixels,tag,token),token);
+            string text=await PreviewThread.Run(()=>TextExtractor.RecognizeAsync(bitmap,pixels,tag,token),token);
             if(!context.IsCurrent||request!=mine)return;
             if(string.IsNullOrWhiteSpace(text)){Report("No text was recognized"+(pixels==null?" in this image.":" in the selected region."),false);return;}
             result.Text=text.Trim();result.Visibility=Visibility.Visible;copy.IsEnabled=true;

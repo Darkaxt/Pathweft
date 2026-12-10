@@ -119,7 +119,7 @@ internal sealed class ShortcutViewer(MainWindow owner):IViewer
     public void Prepare(string path,ContextObject context)=>context.Title=Path.GetFileName(path)+" · Shortcut";
     public async Task View(string path,ContextObject context)
     {
-        var details=await Task.Run(()=>ShortcutInspection.Read(path,context.Token),context.Token);
+        var details=await PreviewThread.Run(()=>ShortcutInspection.Read(path,context.Token),context.Token);
         context.Token.ThrowIfCancellationRequested();
         var panel=new DockPanel();
         var actions=new StackPanel{Orientation=Orientation.Horizontal,HorizontalAlignment=HorizontalAlignment.Right,Margin=new Thickness(12,8,12,0)};

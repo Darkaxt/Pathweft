@@ -17,7 +17,7 @@ internal sealed class CsvViewer(MainWindow owner):IViewer
     public void Prepare(string path,ContextObject context)=>context.Title=Path.GetFileName(path)+" · Delimited table";
     public async Task View(string path,ContextObject context)
     {
-        var table=await Task.Run(()=>Read(path,context.Token),context.Token);
+        var table=await PreviewThread.Run(()=>Read(path,context.Token),context.Token);
         context.Token.ThrowIfCancellationRequested();context.ViewerContent=new TabularPreview(owner,table,true);
     }
     public void Cleanup(){}

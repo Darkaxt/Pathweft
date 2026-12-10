@@ -67,7 +67,7 @@ internal sealed class HtmlResources
         await reading.WaitAsync(token);
         try
         {
-            return await Task.Run(()=>
+            return await PreviewThread.Run(()=>
             {
                 token.ThrowIfCancellationRequested();long limit=Math.Min(mime=="text/html"?DocumentLimit:ResourceLimit,Budget-consumed);
                 byte[] bytes;

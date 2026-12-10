@@ -23,7 +23,7 @@ internal sealed class MailViewer(Entry entry):IViewer
     public void Prepare(string path,ContextObject context)=>context.Title=entry.Name+" · Mail";
     public async Task View(string path,ContextObject context)
     {
-        var mail=await Task.Run(()=>Read(path,context.Token),context.Token);context.Token.ThrowIfCancellationRequested();
+        var mail=await PreviewThread.Run(()=>Read(path,context.Token),context.Token);context.Token.ThrowIfCancellationRequested();
         var panel=new DockPanel();var header=new StackPanel{Margin=new Thickness(12)};DockPanel.SetDock(header,Dock.Top);panel.Children.Add(header);
         foreach(var (label,value) in new[]{("Subject",mail.Subject),("From",mail.From),("To",mail.To),("Date",mail.Date),("Attachments",string.Join(" · ",mail.Attachments))})
         {

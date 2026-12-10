@@ -411,7 +411,7 @@ internal sealed class F3dViewer(MainWindow owner) : IViewer
         if(viewport!=null&&resizeHandler!=null)viewport.SizeChanged-=resizeHandler;
         if (viewport?.IsMouseCaptured == true) viewport.ReleaseMouseCapture();
         requests?.CompleteAdding();
-        if (worker != null) context?.Track(Task.Run(() => { worker.Join(); requests.Dispose(); }));
+        if (worker != null) context?.Track(PreviewThread.Run(() => { worker.Join(); requests.Dispose(); }));
         LastFrame = null;
     }
     internal static byte[] TopDownBgra(byte[] rgba,int width,int height)

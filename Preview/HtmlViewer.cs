@@ -114,7 +114,7 @@ internal sealed class HtmlViewer(Entry entry,HtmlResources suppliedResources=nul
         try{await initialization;}catch(Exception error)when(error is IOException or COMException or InvalidOperationException or OperationCanceledException){}
         if(browserStarted)await exited.Task;
         foreach(var response in responses)response.Dispose();responses.Clear();
-        await Task.Run(()=>{try{if(profile!=null&&Directory.Exists(profile))Directory.Delete(profile,true);}catch(Exception error)when(error is IOException or UnauthorizedAccessException){}});
+        await PreviewThread.Run(()=>{try{if(profile!=null&&Directory.Exists(profile))Directory.Delete(profile,true);}catch(Exception error)when(error is IOException or UnauthorizedAccessException){}});
     }
 #if DEBUG
     internal CoreWebView2 CoreForVerification=>web?.CoreWebView2;

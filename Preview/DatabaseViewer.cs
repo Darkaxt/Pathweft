@@ -19,7 +19,7 @@ internal sealed class DatabaseViewer(MainWindow owner):IViewer
     public void Prepare(string value,ContextObject current){path=value;context=current;current.Title=Path.GetFileName(value)+" · Database";}
     public async Task View(string value,ContextObject current)
     {
-        var catalogRead=Task.Run(()=>ReadCatalog(Take(new Snapshot(path,current.Token)),current.Token),current.Token);loading=catalogRead;var catalog=await catalogRead;current.Token.ThrowIfCancellationRequested();
+        var catalogRead=PreviewThread.Run(()=>ReadCatalog(Take(new Snapshot(path,current.Token)),current.Token),current.Token);loading=catalogRead;var catalog=await catalogRead;current.Token.ThrowIfCancellationRequested();
         var panel=new DockPanel();var controls=new DockPanel{Margin=new Thickness(12,8,12,8)};DockPanel.SetDock(controls,Dock.Top);panel.Children.Add(controls);
         var refresh=PreviewControls.Icon(owner,"Refresh database preview","\uE72C");DockPanel.SetDock(refresh,Dock.Right);controls.Children.Add(refresh);
         tables=new ComboBox{ItemsSource=catalog.Tables,Style=(Style)owner.FindResource("PreviewClipCombo"),MaxDropDownHeight=300};
@@ -38,7 +38,7 @@ internal sealed class DatabaseViewer(MainWindow owner):IViewer
         body.Content=BuiltinViewer.Message("Reading table…");
         try
         {
-            var data=await Task.Run(()=>ReadTable(renew||snapshot==null?Take(new Snapshot(path,token)):snapshot,table,sqlite,token),token);
+            var data=await PreviewThread.Run(()=>ReadTable(renew||snapshot==null?Take(new Snapshot(path,token)):snapshot,table,sqlite,token),token);
             if(!disposed&&generation==revision&&context.IsCurrent)body.Content=new TabularPreview(owner,data);
         }
         catch(OperationCanceledException)when(token.IsCancellationRequested){}
@@ -159,7 +159,7 @@ internal sealed class DatabaseViewer(MainWindow owner):IViewer
     {
         if(disposed)return;lock(snapshots)disposed=true;++revision;reading?.Cancel();
         Snapshot[] taken;lock(snapshots){taken=snapshots.ToArray();snapshots.Clear();}snapshot=null;
-        var pending=loading;var release=Task.Run(async()=>
+        var pending=loading;var release=PreviewThread.Run(async()=>
         {
             try{await pending;}catch{}
             foreach(var item in taken)try{item.Dispose();}catch(Exception error)when(error is IOException or UnauthorizedAccessException){}

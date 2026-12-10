@@ -45,15 +45,15 @@ internal sealed class BuiltinViewer(PreviewModule module, MainWindow owner, Entr
             case "markdown": content = MarkdownContent.Render(await ReadText(path, 1024 * 1024, context.Token)); break;
             case "image": content = new OcrOverlay(owner, (System.Windows.Controls.Image)await Image(path, context.Token), context); break;
             case "pdf": await Pdf(path, context); return;
-            case "executable": content = ExecutableDetails.View(await Task.Run(()=>ExecutableDetails.Read(path,context.Token),context.Token)); break;
+            case "executable": content = ExecutableDetails.View(await PreviewThread.Run(()=>ExecutableDetails.Read(path,context.Token),context.Token)); break;
             case "archive":
                 if (entry.IsDir && PaneView.ArchiveOf(entry.Path) is { } location)
                 {
-                    content = ArchiveTree.View(await Task.Run(() => ArchiveTree.Read(location.Archive, location.Inner, context.Token), context.Token), context);
+                    content = ArchiveTree.View(await PreviewThread.Run(() => ArchiveTree.Read(location.Archive, location.Inner, context.Token), context.Token), context);
                     break;
                 }
-                if (!entry.IsDir) content = ArchiveTree.View(await Task.Run(() => ArchiveTree.Read(path, "", context.Token), context.Token), context);
-                else content = ArchiveTree.View(await Task.Run(() => ArchiveTree.ReadDirectory(path, context.Token, PaneView.ShowHidden), context.Token), context);
+                if (!entry.IsDir) content = ArchiveTree.View(await PreviewThread.Run(() => ArchiveTree.Read(path, "", context.Token), context.Token), context);
+                else content = ArchiveTree.View(await PreviewThread.Run(() => ArchiveTree.ReadDirectory(path, context.Token, PaneView.ShowHidden), context.Token), context);
                 break;
             case "font": content = Font(path); break;
             case "media": media=new MpvViewer(owner);Ready=media.View(path,context);await Ready;return;
@@ -81,39 +81,42 @@ internal sealed class BuiltinViewer(PreviewModule module, MainWindow owner, Entr
             VerticalScrollBarVisibility=ScrollBarVisibility.Auto,HorizontalScrollBarVisibility=ScrollBarVisibility.Auto};
         content.SetResourceReference(Control.BackgroundProperty,"Palette.08FFFFFF");content.SetResourceReference(Control.ForegroundProperty,"Palette.E8EEF6");return content;
     }
-    internal static async Task<string> ReadText(string path, int limit, CancellationToken token)
+    // PREVIEW-54: read on a preview thread; asynchronous file reads complete through the shared worker pool.
+    internal static Task<string> ReadText(string path, int limit, CancellationToken token) => PreviewThread.Run(() =>
     {
-        await using var file = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete, 4096, true);
+        using var file = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete, 4096);
         var bytes = new byte[(int)Math.Min(file.Length, limit)];
         int read = 0;
         while (read < bytes.Length)
         {
-            int count = await file.ReadAsync(bytes.AsMemory(read), token);
+            token.ThrowIfCancellationRequested();
+            int count = file.Read(bytes, read, bytes.Length - read);
             if (count == 0) break;
             read += count;
         }
         using var reader = new StreamReader(new MemoryStream(bytes, 0, read), Encoding.UTF8, true);
-        string text = await reader.ReadToEndAsync(token);
+        string text = reader.ReadToEnd();
         return file.Length > read ? text + $"\n\n… Preview truncated at {limit / 1024} KiB." : text;
-    }
-    static async Task<byte[]> ReadBytes(string path, long maximum, CancellationToken token)
+    }, token);
+    static Task<byte[]> ReadBytes(string path, long maximum, CancellationToken token) => PreviewThread.Run(() =>
     {
-        await using var file = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete, 4096, true);
+        using var file = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete, 4096);
         if (file.Length > maximum) throw new NotSupportedException($"This preview supports files up to {maximum / (1024 * 1024)} MiB.");
         using var memory = new MemoryStream();
         var buffer = new byte[64 * 1024];
         int count;
-        while ((count = await file.ReadAsync(buffer, token)) > 0)
+        while ((count = file.Read(buffer, 0, buffer.Length)) > 0)
         {
+            token.ThrowIfCancellationRequested();
             if (memory.Length + count > maximum) throw new NotSupportedException("The file grew beyond this preview's size limit.");
             memory.Write(buffer, 0, count);
         }
         return memory.ToArray();
-    }
+    }, token);
     static async Task<UIElement> Image(string path, CancellationToken token)
     {
         byte[] bytes = await ReadBytes(path, 64L << 20, token);
-        var bitmap = await Task.Run(() =>
+        var bitmap = await PreviewThread.Run(() =>
         {
             token.ThrowIfCancellationRequested();
             using var stream = new MemoryStream(bytes);

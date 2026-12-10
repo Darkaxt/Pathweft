@@ -40,7 +40,7 @@ internal sealed class BinaryViewer(MainWindow owner):IViewer
         long requested=offset;
         try
         {
-            var page=await Task.Run(()=>ReadPage(path,requested,context.Token),context.Token);
+            var page=await PreviewThread.Run(()=>ReadPage(path,requested,context.Token),context.Token);
             if(!context.IsCurrent||offset!=requested)return;
             content.Text=page.Text;position.Text=$"{page.Offset:X}–{page.Offset+page.Count:X} · {MainWindow.Fmt(page.Length)}";
             input.Text=page.Offset.ToString("X");offset=page.Offset;previous.IsEnabled=offset>0;next.IsEnabled=offset+page.Count<page.Length;

@@ -33,8 +33,8 @@ internal sealed class RegistryViewer(MainWindow owner) : IViewer
     public async Task View(string path, ContextObject current)
     {
         var token = current.Token;
-        text = await Task.Run(() => RegistryFile.ReadText(path, MaxBytes), token);
-        parse = await Task.Run(() => RegistryFile.Parse(text, token), token);
+        text = await PreviewThread.Run(() => RegistryFile.ReadText(path, MaxBytes), token);
+        parse = await PreviewThread.Run(() => RegistryFile.Parse(text, token), token);
         token.ThrowIfCancellationRequested();
 
         var root = new DockPanel();

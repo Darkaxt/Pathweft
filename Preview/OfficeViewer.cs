@@ -86,7 +86,7 @@ internal sealed class OfficeViewer(MainWindow owner,Entry entry,string nativeCor
             var result=await document.RenderPage(part,page,token);
             if(disposed||current!=revision||!context.IsCurrent)return;
             var raster=result.Raster;
-            var bitmap=await Task.Run(()=>
+            var bitmap=await PreviewThread.Run(()=>
             {
                 // WPF Pbgra32 and the cores' premultiplied RGBA differ only in R/B.
                 for(int i=0;i<raster.Pixels.Length;i+=4)(raster.Pixels[i],raster.Pixels[i+2])=(raster.Pixels[i+2],raster.Pixels[i]);

@@ -131,7 +131,7 @@ internal static class ArchiveTree
                     row.Items.Clear();row.Items.Add(BuiltinViewer.Message("Loading…"));
                     try
                     {
-                        var loaded=await Task.Run(()=>ReadDirectory(item.PhysicalPath,context.Token,hidden),context.Token);
+                        var loaded=await PreviewThread.Run(()=>ReadDirectory(item.PhysicalPath,context.Token,hidden),context.Token);
                         if(!context.IsCurrent)return;
                         row.Items.Clear();Fill(row,loaded);
                         if(row.Items.Count==0)row.Items.Add(BuiltinViewer.Message("Empty folder"));

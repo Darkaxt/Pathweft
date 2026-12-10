@@ -58,7 +58,7 @@ internal sealed class EbookViewer(MainWindow owner, Entry entry) : IViewer
     {
         context = current;
         string extension = Path.GetExtension(path).ToLowerInvariant();
-        book = await Task.Run(() =>
+        book = await PreviewThread.Run(() =>
         {
             if (extension == ".epub") return EpubReader.Read(path, current.Token);
             var info = new FileInfo(path);

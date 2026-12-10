@@ -23,10 +23,10 @@ internal sealed class InspectionViewer(string id):IViewer
     public void Prepare(string path,ContextObject context)=>context.Title=(ShellClassInspection.IsInput(path)?path:Path.GetFileName(path))+" · "+PreviewModules.All.Single(m=>m.Id==id).Name;
     public async Task View(string path,ContextObject context)
     {
-        var rows=await Task.Run(()=>Read(id,path,context.Token),context.Token);
+        var rows=await PreviewThread.Run(()=>Read(id,path,context.Token),context.Token);
         context.Token.ThrowIfCancellationRequested();
         var report=ExecutableDetails.View(rows);
-        if(id=="app"&&await Task.Run(()=>PackageInspection.Icon(path,rows,context.Token),context.Token) is {} icon)
+        if(id=="app"&&await PreviewThread.Run(()=>PackageInspection.Icon(path,rows,context.Token),context.Token) is {} icon)
         {
             var image=DesignThumbnailViewer.Decode(icon,context.Token);
             var panel=new DockPanel();var picture=new Image{Source=image,Width=72,Height=72,Stretch=Stretch.Uniform,Margin=new Thickness(12)};

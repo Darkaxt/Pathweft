@@ -18,7 +18,7 @@ internal sealed class CompiledHelpViewer(MainWindow owner,Entry entry):IViewer
     public void Prepare(string value,ContextObject current){path=value;context=current;current.Title=entry.Name+" · Compiled help";}
     public async Task View(string value,ContextObject current)
     {
-        var entries=await Task.Run(()=>Archive.Read(path),current.Token);current.Token.ThrowIfCancellationRequested();
+        var entries=await PreviewThread.Run(()=>Archive.Read(path),current.Token);current.Token.ThrowIfCancellationRequested();
         var pages=entries.Where(e=>!e.IsDir&&Path.GetExtension(e.Path).ToLowerInvariant() is ".htm" or ".html").Select(e=>e.Path).Take(10_001).ToArray();
         if(pages.Length==0)throw new IOException("No supported HTML topics were found in this CHM file.");
         if(pages.Length>10_000)throw new IOException("Help file exceeds10,000 preview topics.");
