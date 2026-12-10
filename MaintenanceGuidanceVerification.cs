@@ -19,7 +19,7 @@ public partial class MainWindow
         string ownCommand="HKEY_CURRENT_USER\\"+Maintenance.RunPath+" · Registry64 · \""+Program.Executable+"\" --agent";
         check(MaintenanceGuidance.Describe("Startup",new("own","Pathweft Agent","Current user","Enabled",ownCommand,Type:"Registry Run"),26100).Recommendation=="Keep enabled"&&
             MaintenanceGuidance.Describe("Startup",new("fake","Pathweft Agent","Current user","Enabled",ownCommand+"-fake",Type:"Registry Run"),26100).Recommendation=="Not assessed","Complete source/view/raw command matches app-owned startup without accepting a similar suffix");
-        check(MaintenanceDonorTweaks.All().Length==24&&Maintenance.Tweaks.Count()==129&&MaintenanceS47Tweaks.All().Length==89&&rules.Count(r=>r.Kind=="service"&&r.ReadOnlyEvidence)>=24,"Expanded catalog contains real typed donor actions and documented native service dependencies");
+        check(MaintenanceDonorTweaks.All().Length==24&&Maintenance.Tweaks.Count()==128&&MaintenanceS47Tweaks.All().Length==88&&rules.Count(r=>r.Kind=="service"&&r.ReadOnlyEvidence)>=24,"Expanded catalog contains real typed donor actions and documented native service dependencies");
         check(rules.All(r=>r.MinBuild<=r.MaxBuild&&r.Source.StartsWith("https://")&&!string.IsNullOrWhiteSpace(r.FeatureLoss)),"Every bundled rule has bounded applicability, effect and source");
         check(rules.All(r=>r.Qualified.Length==0||DateOnly.TryParseExact(r.Qualified,"yyyy-MM-dd",out _)&&r.Supports(r.QualifiedBuild)),"Configuration qualification has an explicit date and actual guest build");
         var rated=rules.First(r=>r.Kind=="app");
@@ -64,7 +64,7 @@ public partial class MainWindow
             "Exact service advice remains in the selected assessment without a sparse Recommendation column");
         await S1Verification.Snapshot(this,root,"services-compact");
         await maintenance.CategoryForVerification("Windows tweaks");int all=maintenance.Rows.Items.Count;
-        check(all==129&&maintenance.Rows.Items.Cast<MaintenanceRow>().Count(r=>r.RuleId.StartsWith("donor."))==24,"Actual searchable grouped table contains all newly adopted donor actions");
+        check(all==128&&maintenance.Rows.Items.Cast<MaintenanceRow>().Count(r=>r.RuleId.StartsWith("donor."))==24,"Actual searchable grouped table contains all newly adopted donor actions");
         // the package checks count from these catalogs; they must agree with the table
         check(all==Maintenance.Tweaks.Length&&maintenance.Rows.Items.Cast<MaintenanceRow>().Count(r=>r.RuleId.StartsWith("donor."))==MaintenanceDonorTweaks.All().Length&&
             maintenance.Rows.Items.Cast<MaintenanceRow>().Count(r=>r.RuleId.StartsWith("s47.")||r.RuleId.StartsWith("s47c."))==MaintenanceS47Tweaks.All().Length,

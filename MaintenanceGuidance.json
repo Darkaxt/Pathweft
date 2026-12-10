@@ -2754,24 +2754,6 @@
       "qualifiedBuild": 26100
     },
     {
-      "id": "s47.exclude-driver-updates",
-      "kind": "tweak",
-      "target": "Drivers in Windows Update",
-      "category": "Updates",
-      "recommendation": "Advanced",
-      "action": "Exclude drivers from quality updates",
-      "reason": "Sets the policy that stops Windows Update installing driver updates together with quality updates.",
-      "featureLoss": "You must update device drivers yourself; fixes for hardware problems and some security fixes in drivers arrive only when you install them.",
-      "source": "https://learn.microsoft.com/en-us/windows/client-management/mdm/policy-csp-update#excludewudriversinqualityupdate",
-      "minBuild": 19045,
-      "maxBuild": 26300,
-      "reviewed": "2026-11-13",
-      "goal": "Performance",
-      "risk": "Caution",
-      "qualified": "2026-11-13",
-      "qualifiedBuild": 26100
-    },
-    {
       "id": "s47.no-auto-restart",
       "kind": "tweak",
       "target": "Automatic restart while signed in",

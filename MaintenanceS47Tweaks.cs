@@ -168,8 +168,6 @@ internal static class MaintenanceS47Tweaks
         Setting("Hardware-accelerated GPU scheduling","Turn on hardware-accelerated GPU scheduling",[],D("HKEY_LOCAL_MACHINE","SYSTEM\\CurrentControlSet\\Control\\GraphicsDrivers","HwSchMode",2)),
         // bloatynosy 489a9de3 Data/WinRules.ini:432-433
         Setting("Edge Startup Boost","Turn off Edge Startup Boost",[],D("HKEY_LOCAL_MACHINE","SOFTWARE\\Policies\\Microsoft\\Edge","StartupBoostEnabled",0)),
-        // win11debloat 516fe42d Regfiles/Disable_Driver_Updates.reg:3-4
-        Setting("Drivers in Windows Update","Exclude drivers from quality updates",[],D("HKEY_LOCAL_MACHINE","SOFTWARE\\Policies\\Microsoft\\Windows\\WindowsUpdate","ExcludeWUDriversInQualityUpdate",1)),
         // win11debloat 516fe42d Regfiles/Prevent_Auto_Reboot.reg:4-5
         Setting("Automatic restart while signed in","Do not restart automatically while someone is signed in",[],D("HKEY_LOCAL_MACHINE","SOFTWARE\\Policies\\Microsoft\\Windows\\WindowsUpdate\\AU","NoAutoRebootWithLoggedOnUsers",1)),
         // sophia b9010fce src/Sophia_Script_for_Windows_11/Module/Sophia.psm1:5258-5258

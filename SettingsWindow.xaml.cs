@@ -236,7 +236,7 @@ public partial class SettingsWindow : Window
         "previewloop", // the media preview's Loop button, remembered like the preview width
         "networkappspanel", "networkmaplive", // the Traffic Monitor's apps panel and the map's Live Connections switch, remembered view state (NET-63, NET-64)
         "imageresize", "renameoptions", // Resize images' and Rename all's last choices, remembered as PowerToys does
-        "wu.source", "wu.superseded", // Windows Update's source and superseded choice, remembered on its page (WU-02)
+        "wu.source", "wu.superseded", "wu.manual", "wu.folder", // Windows Update's page choices: source, superseded, manual download and its folder (WU-02, WU-09)
     };
 
     void ResetAll_Click(object s, RoutedEventArgs e) =>

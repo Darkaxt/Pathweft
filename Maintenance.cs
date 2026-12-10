@@ -230,6 +230,12 @@ internal static class Maintenance
             allowed=TweakEdits(saved.Id);
             if(saved.Tasks is {Length:>0}||saved.Components is {Length:>0})throw new InvalidDataException("Saved state differs from this security check");
         }
+        // WU-07: a Windows Update policy row, including the former Windows tweak "Drivers in Windows Update".
+        else if(WindowsUpdatePolicies.KeyOf(saved.Id) is {} policy)
+        {
+            allowed=WindowsUpdatePolicies.Targets(policy);
+            if(saved.Tasks is {Length:>0}||saved.Components is {Length:>0})throw new InvalidDataException("Saved state differs from this Windows Update policy");
+        }
         else
         {
             allowed=TweakEdits(saved.Id);var paths=Tweak(saved.Id).TaskPaths;

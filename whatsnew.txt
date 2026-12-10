@@ -1,6 +1,11 @@
 # Every release's notes, newest first, shown by What's new (WhatsNewWindow.cs).
 # "## version | date | title", then the notes: "- " a point, a line in ** ** a heading, anything else a paragraph.
 
+## 1.1.196 | 2026-12-10 | Windows Update policies, offline scan, manual download
+- **Windows Update → Policies**: a card each for automatic updates, drivers from Windows Update and the Windows Update page in Settings, with the current state, the recommended state and why, Apply and Restore. The original values are saved before the first change. Windows 11 Home is told that it ignores them. The Windows tweak "Drivers in Windows Update" moves here.
+- **Offline scan**: a third source that searches with Microsoft's offline scan file, downloaded with a progress bar only when a newer one is published.
+- **Manual download**: an option that downloads the chosen updates' files into a folder, one per KB, and installs update files from a folder after a review, with a result for each file. A folder with skipped or failed downloads is refused.
+
 ## 1.1.195 | 2026-12-10 | Windows Update
 - **Maintenance → Windows Update**: a seventh card. Available, Installed, Hidden and History tabs from one search, the updates grouped as Security, Cumulative, Drivers, Definitions, Optional and preview, and Other, each with its KB, category, maximum download size, date and coloured state pills. Install or download the ones you choose after a review card (size, license terms, restart), with an overall bar and a bar per update, and Stop. Hide and unhide updates, uninstall the ones Windows allows to be removed, read the history with coloured results and the reason for each failure, and switch to Microsoft Update to include other Microsoft products. Changes run in Pathweft's administrator session. Rebuilt from the WuMgr fork.
 

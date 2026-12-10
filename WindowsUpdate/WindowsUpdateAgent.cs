@@ -1,5 +1,7 @@
 using System.Diagnostics;
 using System.IO;
+using System.Net;
+using System.Net.Http;
 using System.Runtime.InteropServices;
 using System.Text.Json;
 using System.Text.RegularExpressions;
@@ -10,10 +12,10 @@ namespace FileExplorer;
 // fork (DavidXanatos, Darkaxt fork; GPLv3): its explicit search criteria, re-finding updates by UpdateID before acting,
 // wusa uninstall only for uninstallable updates, and its HRESULT table. Searching and the history are read as the
 // signed-in user; every change runs in the administrator session's maintenance worker ("windows-update").
-internal enum WuSource{WindowsUpdate,MicrosoftUpdate}
+internal enum WuSource{WindowsUpdate,MicrosoftUpdate,Offline}
 
 internal sealed record WuUpdate(string Id,string Title,string Kb,string Group,string Classification,string Product,long MaxSize,DateTime? Date,
-    bool Downloaded,bool Mandatory,bool Reboot,bool Beta,bool Installed,bool Hidden,bool Uninstallable,bool EulaRequired,string Description="",string SupportUrl="");
+    bool Downloaded,bool Mandatory,bool Reboot,bool Beta,bool Installed,bool Hidden,bool Uninstallable,bool EulaRequired,string Description="",string SupportUrl="",string[] Files=null);
 
 internal sealed record WuHistoryEntry(DateTime Date,string Title,string Kb,string Operation,string Result,int HResult);
 
@@ -25,10 +27,15 @@ internal sealed record WuProgress(int Index,int Count,string Id,string Phase,int
 // Result: Installed, InstalledRestart, Downloaded, Hidden, Shown, Removed, RemovedRestart, Failed, NotStarted, Registered, Unregistered.
 internal sealed record WuItemResult(string Id,string Title,string Result,int HResult,string Message);
 
-internal sealed record WuOperationResult(WuItemResult[] Items,bool RestartNeeded,bool Cancelled);
+// Search: the offline scan's result (op offline-search).
+internal sealed record WuOperationResult(WuItemResult[] Items,bool RestartNeeded,bool Cancelled,WuSearchResult Search=null);
 
-// Op: install, download, hide, unhide, uninstall, register, unregister. Ids are WUA UpdateIDs (GUIDs).
-internal sealed record WuOperation(string Op,string[] Ids);
+// Op: install, download, hide, unhide, uninstall, register, unregister (Ids are WUA UpdateIDs, GUIDs); offline-search (no Ids;
+// the worker finds the cab in this profile's cache itself); install-folder (Ids holds the one folder).
+internal sealed record WuOperation(string Op,string[] Ids,bool Superseded=false);
+
+// The offline scan file in the cache: Downloaded is false when the copy there was already the newest.
+internal sealed record WuCab(string Path,long Size,DateTime Published,bool Downloaded);
 
 internal interface IWindowsUpdateAgent
 {
@@ -37,6 +44,10 @@ internal interface IWindowsUpdateAgent
     Task<bool> MicrosoftUpdateRegistered(CancellationToken cancel);
     // Changes run in the administrator session; progress arrives on a worker thread.
     Task<WuOperationResult> Run(WuOperation operation,Action<WuProgress> progress,CancellationToken cancel);
+    // WU-08: fetches wsusscn2.cab into the cache when the server copy is newer; progress is (received, total or -1).
+    Task<WuCab> UpdateOfflineCab(Action<long,long> progress,CancellationToken cancel);
+    // WU-09: one update file into the chosen folder, as the signed-in user.
+    Task DownloadFile(string url,string path,Action<long,long> progress,CancellationToken cancel);
 }
 
 internal sealed class WindowsUpdateException(int hresult,string message,Exception inner=null):IOException(message,inner)
@@ -55,6 +66,22 @@ internal static class WindowsUpdate
         "(IsInstalled = 1 and IsHidden = 0 and DeploymentAction='OptionalInstallation') or "+
         "(IsHidden = 1 and DeploymentAction='OptionalInstallation')";
     internal static readonly string[] Groups=["Security","Cumulative","Drivers","Definitions","Optional and preview","Other"];
+    internal const string OfflineCabUrl="https://catalog.s.download.windowsupdate.com/microsoftupdate/v6/wsusscan/wsusscn2.cab";
+    internal static string OfflineCab=>Path.Combine(DataFolder.Cache,"WindowsUpdate","wsusscn2.cab");
+    internal static readonly string[] InstallableTypes=[".msu",".cab",".msi",".exe"];
+    // WU-09: the update files Install from folder installs, in a stable order (KB folders, then KBUnknown).
+    internal static string[] FolderFiles(string folder)=>Directory.EnumerateFiles(folder,"*",new EnumerationOptions{RecurseSubdirectories=true,MaxRecursionDepth=3,IgnoreInaccessible=true})
+        .Where(f=>InstallableTypes.Contains(Path.GetExtension(f),StringComparer.OrdinalIgnoreCase)).Order(StringComparer.OrdinalIgnoreCase).ToArray();
+    // The folder an update's files go to: its KB, or KBUnknown\<title> with characters Windows refuses replaced.
+    internal static string FolderFor(WuUpdate update)
+    {
+        if(update.Kb.StartsWith("KB",StringComparison.OrdinalIgnoreCase)&&update.Kb.Length>2)return update.Kb;
+        var name=new string(update.Title.Select(c=>Path.GetInvalidFileNameChars().Contains(c)?'_':c).ToArray()).Trim().TrimEnd('.');
+        return Path.Combine("KBUnknown",name.Length==0?update.Id:name.Length>80?name[..80].TrimEnd():name);
+    }
+    // The file name from an update's download address; only http and https addresses are fetched.
+    internal static string FileFor(string url)=>Uri.TryCreate(url,UriKind.Absolute,out var uri)&&uri.Scheme is "http" or "https"&&Path.GetFileName(uri.AbsolutePath) is {Length:>0} name
+        &&name.IndexOfAny(Path.GetInvalidFileNameChars())<0?name:null;
     // DEBUG scenarios replace the agent with a fake one; nothing else changes it.
     internal static IWindowsUpdateAgent Current{get;set;}=new WindowsUpdateAgent();
 
@@ -140,6 +167,50 @@ internal sealed class WindowsUpdateAgent:IWindowsUpdateAgent
         return result??throw new InvalidDataException("The administrator session returned no Windows Update result");
     }
 
+    public async Task<WuCab> UpdateOfflineCab(Action<long,long> progress,CancellationToken cancel)
+    {
+        string path=WindowsUpdate.OfflineCab;var local=new FileInfo(path);
+        var (downloaded,published)=await Fetch(WindowsUpdate.OfflineCabUrl,path,local.Exists?local.LastWriteTimeUtc:null,progress,cancel).ConfigureAwait(false);
+        local.Refresh();
+        return new(path,local.Length,downloaded?published:local.LastWriteTimeUtc,downloaded);
+    }
+    public Task DownloadFile(string url,string path,Action<long,long> progress,CancellationToken cancel)=>Fetch(url,path,null,progress,cancel);
+
+    static readonly HttpClient http=CreateHttp();
+    static HttpClient CreateHttp(){var client=new HttpClient{Timeout=Timeout.InfiniteTimeSpan};client.DefaultRequestHeaders.UserAgent.ParseAdd("Pathweft");return client;}
+    // Into a .part file, then moved into place; with ifNewer a 304 keeps the local copy. The file takes the server's Last-Modified.
+    static async Task<(bool Downloaded,DateTime Published)> Fetch(string url,string path,DateTime? ifNewer,Action<long,long> progress,CancellationToken cancel)
+    {
+        if(WindowsUpdate.FileFor(url)==null)throw new IOException("The update has no usable download address.");
+        Directory.CreateDirectory(Path.GetDirectoryName(path));
+        using var request=new HttpRequestMessage(HttpMethod.Get,url);
+        if(ifNewer is DateTime since)request.Headers.IfModifiedSince=new DateTimeOffset(DateTime.SpecifyKind(since,DateTimeKind.Utc));
+        using var response=await http.SendAsync(request,HttpCompletionOption.ResponseHeadersRead,cancel).ConfigureAwait(false);
+        if(response.StatusCode==HttpStatusCode.NotModified)return (false,ifNewer??DateTime.UtcNow);
+        if(!response.IsSuccessStatusCode)throw new IOException($"The server answered {(int)response.StatusCode} {response.ReasonPhrase}.");
+        long total=response.Content.Headers.ContentLength??-1,received=0,shown=0;string part=path+".part";
+        try
+        {
+            await using(var source=await response.Content.ReadAsStreamAsync(cancel).ConfigureAwait(false))
+            await using(var target=new FileStream(part,FileMode.Create,FileAccess.Write,FileShare.None,1<<20,true))
+            {
+                var buffer=new byte[1<<20];int read;progress?.Invoke(0,total);
+                while((read=await source.ReadAsync(buffer,cancel).ConfigureAwait(false))>0)
+                {
+                    await target.WriteAsync(buffer.AsMemory(0,read),cancel).ConfigureAwait(false);received+=read;
+                    long now=Environment.TickCount64;if(now-shown>=100){shown=now;progress?.Invoke(received,total);}
+                }
+            }
+            if(total>=0&&received!=total)throw new IOException($"The download ended after {MainWindow.Fmt(received)} of {MainWindow.Fmt(total)}.");
+            File.Move(part,path,true);
+        }
+        catch{try{File.Delete(part);}catch(Exception error)when(error is IOException or UnauthorizedAccessException){}throw;}
+        progress?.Invoke(received,total);
+        var published=response.Content.Headers.LastModified?.UtcDateTime??DateTime.UtcNow;
+        File.SetLastWriteTimeUtc(path,published);
+        return (true,published);
+    }
+
     internal static string ResultName(int code)=>code switch{2=>"Succeeded",3=>"Succeeded with errors",4=>"Failed",5=>"Aborted",1=>"In progress",_=>"Not started"};
 
     static WuUpdate Read(dynamic update)
@@ -157,7 +228,27 @@ internal sealed class WindowsUpdateAgent:IWindowsUpdateAgent
         int reboot=0;try{reboot=(int)update.InstallationBehavior.RebootBehavior;}catch(Exception error)when(error is COMException or Microsoft.CSharp.RuntimeBinder.RuntimeBinderException){}
         return new WuUpdate((string)update.Identity.UpdateID,title,kb,WindowsUpdate.Group(title,classification,optional,type2),classification,product,
             Convert.ToInt64(update.MaxDownloadSize),date,(bool)update.IsDownloaded,(bool)update.IsMandatory,reboot==1,(bool)update.IsBeta,(bool)update.IsInstalled,(bool)update.IsHidden,
-            (bool)update.IsUninstallable,!(bool)update.EulaAccepted,(string)update.Description??"",(string)update.SupportUrl??"");
+            (bool)update.IsUninstallable,!(bool)update.EulaAccepted,(string)update.Description??"",(string)update.SupportUrl??"",(bool)update.IsInstalled?[]:Files(update));
+    }
+    // WU-09: the update's own download files, or its bundled updates' when it has none; delta content is skipped (the fork's MsUpdate).
+    static string[] Files(dynamic update)
+    {
+        var files=new List<string>();
+        void Add(dynamic contents)
+        {
+            foreach(dynamic content in contents)
+            {
+                try{if((bool)content.IsDeltaCompressedContent)continue;}catch(Exception error)when(error is COMException or Microsoft.CSharp.RuntimeBinder.RuntimeBinderException){}
+                string url=(string)content.DownloadUrl;if(!string.IsNullOrEmpty(url)&&!files.Contains(url))files.Add(url);
+            }
+        }
+        try
+        {
+            Add(update.DownloadContents);
+            if(files.Count==0)foreach(dynamic bundle in update.BundledUpdates)Add(bundle.DownloadContents);
+        }
+        catch(Exception error)when(error is COMException or Microsoft.CSharp.RuntimeBinder.RuntimeBinderException){}
+        return [..files];
     }
 
     static T Wrap<T>(Func<T> read)
@@ -183,7 +274,9 @@ internal sealed class WindowsUpdateAgent:IWindowsUpdateAgent
     }
     static WuOperationResult ExecuteCore(WuOperation operation,Action<WuProgress> report,CancellationToken cancel)
     {
-        if(operation?.Ids==null||operation.Op is not ("install" or "download" or "hide" or "unhide" or "uninstall" or "register" or "unregister"))throw new ArgumentException("Unknown Windows Update action");
+        if(operation?.Ids==null||operation.Op is not ("install" or "download" or "hide" or "unhide" or "uninstall" or "register" or "unregister" or "offline-search" or "install-folder"))throw new ArgumentException("Unknown Windows Update action");
+        if(operation.Op=="offline-search"){try{return new([],false,false,OfflineSearch(operation.Superseded,cancel));}catch(OperationCanceledException){return new([],false,true);}}
+        if(operation.Op=="install-folder")return InstallFolder(operation.Ids.Length==1?operation.Ids[0]:null,report,cancel);
         if(operation.Op is "register" or "unregister")
         {
             try
@@ -281,6 +374,97 @@ internal sealed class WindowsUpdateAgent:IWindowsUpdateAgent
 
         WuOperationResult Failed(int hr)=>new([..Order(operation.Ids,results.Concat(found.Select(f=>new WuItemResult(f.Id,f.Title,"Failed",hr,WindowsUpdateErrors.Describe(hr)))).ToList())],false,false);
     }
+
+    // WU-08: registers the cab for this search only (AddScanPackageService), releases every update object read from it and
+    // removes the service again, even after a failure or Stop.
+    static WuSearchResult OfflineSearch(bool superseded,CancellationToken cancel)
+    {
+        string cab=WindowsUpdate.OfflineCab;
+        if(!File.Exists(cab))throw new FileNotFoundException("The offline scan file is not downloaded yet.",cab);
+        dynamic manager=Create("Microsoft.Update.ServiceManager");manager.ClientApplicationID="Pathweft";
+        dynamic service=manager.AddScanPackageService("Pathweft offline scan",cab,0);string serviceId=(string)service.ServiceID;
+        var held=new List<object>();
+        try
+        {
+            dynamic searcher=Session().CreateUpdateSearcher();held.Add(searcher);
+            searcher.ServerSelection=3;searcher.ServiceID=serviceId;searcher.IncludePotentiallySupersededUpdates=superseded;
+            var callback=new WuCallback();
+            dynamic job=searcher.BeginSearch(WindowsUpdate.Criteria,callback,null);
+            Await(job,callback,cancel);
+            if(cancel.IsCancellationRequested){try{searcher.EndSearch(job);}catch(COMException){}try{job.CleanUp();}catch(COMException){}throw new OperationCanceledException(cancel);}
+            dynamic result=searcher.EndSearch(job);held.Add(result);
+            try{job.CleanUp();}catch(COMException){}
+            int code=(int)result.ResultCode;
+            if(code is not (2 or 3))throw new WindowsUpdateException(unchecked((int)0x80240022),"The offline scan did not complete (result "+code+").");
+            var available=new List<WuUpdate>();var installed=new List<WuUpdate>();var hidden=new List<WuUpdate>();var seen=new HashSet<string>();
+            foreach(dynamic update in result.Updates)
+            {
+                held.Add(update);WuUpdate item=Read(update);if(!seen.Add(item.Id))continue;
+                (item.Hidden?hidden:item.Installed?installed:available).Add(item);
+            }
+            return new([..available],[..installed],[..hidden]);
+        }
+        finally
+        {
+            // The fork's note: a removed service with live update objects crashes WUA.
+            foreach(object item in held)try{if(Marshal.IsComObject(item))Marshal.FinalReleaseComObject(item);}catch(ArgumentException){}
+            GC.Collect();GC.WaitForPendingFinalizers();
+            try{manager.RemoveService(serviceId);}catch(COMException){}
+        }
+    }
+
+    // WU-09: installs every update file in the chosen folder with Windows' own installers; refused while the folder's
+    // download left anything skipped or failed. A started installer finishes; Stop takes effect before the next file.
+    static WuOperationResult InstallFolder(string folder,Action<WuProgress> report,CancellationToken cancel)
+    {
+        if(folder==null||!Path.IsPathFullyQualified(folder)||!Directory.Exists(folder))throw new ArgumentException("The update folder does not exist");
+        folder=Path.GetFullPath(folder);
+        if(WindowsUpdateFolder.Incomplete(folder) is {} reason)throw new IOException(reason);
+        var files=WindowsUpdate.FolderFiles(folder);if(files.Length==0)throw new IOException("The folder holds no update files (.msu, .cab, .msi or .exe).");
+        var results=new List<WuItemResult>();bool restart=false;
+        for(int i=0;i<files.Length;i++)
+        {
+            string file=files[i],id=Path.GetRelativePath(folder,file),name=Path.GetFileName(file);
+            if(cancel.IsCancellationRequested){results.Add(new(id,name,"NotStarted",0,"Stopped before it started."));continue;}
+            report(new(i,files.Length,id,"Installing",0,i*100/files.Length));
+            var (state,message)=InstallFile(file);restart|=state=="InstalledRestart";
+            results.Add(new(id,name,state,0,message));
+        }
+        return new([..results],restart,cancel.IsCancellationRequested);
+    }
+    // The fork's ManualInstallArguments: wusa for .msu, DISM for .cab, msiexec for .msi, the update's own silent switches for .exe.
+    internal static (string Program,string[] Arguments) InstallCommand(string file)
+    {
+        string system=Environment.GetFolderPath(Environment.SpecialFolder.System),name=Path.GetFileName(file).ToLowerInvariant();
+        string[] exe=name.StartsWith("scepinstall",StringComparison.Ordinal)?["/s","/q"]
+            :name.StartsWith("ndp",StringComparison.Ordinal)||name.StartsWith("ofv",StringComparison.Ordinal)||name.StartsWith("2553065",StringComparison.Ordinal)?["/q","/norestart"]:["/q","/z"];
+        return Path.GetExtension(file).ToLowerInvariant() switch
+        {
+            ".msu"=>(Path.Combine(system,"wusa.exe"),[file,"/quiet","/norestart"]),
+            ".cab"=>(Path.Combine(system,"dism.exe"),["/Online","/Quiet","/NoRestart","/Add-Package","/PackagePath:"+file]),
+            ".msi"=>(Path.Combine(system,"msiexec.exe"),["/i",file,"/qn","/norestart"]),
+            ".exe"=>(file,exe),
+            _=>throw new ArgumentException("Not an update file")
+        };
+    }
+    static (string State,string Message) InstallFile(string file)
+    {
+        var (program,arguments)=InstallCommand(file);
+        var launch=new ProcessStartInfo(program){UseShellExecute=false,CreateNoWindow=true,WindowStyle=ProcessWindowStyle.Hidden,RedirectStandardOutput=true,RedirectStandardError=true,RedirectStandardInput=true};
+        foreach(string arg in arguments)launch.ArgumentList.Add(arg);
+        int code;
+        try{code=MaintenanceProcess.Run(launch,CancellationToken.None).GetAwaiter().GetResult().ExitCode;}
+        catch(System.ComponentModel.Win32Exception error){return ("Failed",error.Message);}
+        return Outcome(Path.GetFileName(program),code);
+    }
+    internal static (string State,string Message) Outcome(string program,int code)=>code switch
+    {
+        0=>("Installed",""),
+        3010 or 1641=>("InstalledRestart",""),
+        0x00240006=>("Installed","Already installed."),
+        unchecked((int)0x80240017)=>("Failed","This update does not apply to this PC."),
+        _=>("Failed",$"{program} exited with {code} (0x{unchecked((uint)code):X8}): {WindowsUpdateErrors.Message(code)}")
+    };
 
     static IEnumerable<WuItemResult> Order(string[] ids,List<WuItemResult> results)=>ids.Select(id=>results.FirstOrDefault(r=>r.Id==id)).Where(r=>r!=null);
 

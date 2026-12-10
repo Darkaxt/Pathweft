@@ -1,22 +1,29 @@
 #if DEBUG
+using System.IO;
 using System.Windows;
 using System.Windows.Threading;
+using Microsoft.Win32;
 
 namespace FileExplorer;
 
 // #48 WU-10: the Windows Update page against a fake agent. Nothing searches, installs, hides, removes or registers
 // anything on this PC: WindowsUpdate.Current is the fake for the whole block and the real agent comes back afterwards.
+// S166: the policies write only a test-owned HKEY_CURRENT_USER key with a scratch journal (WindowsUpdatePolicies.UseFixture);
+// the offline scan file, manual downloads and installs from a folder are the fake's, inside the scenario's scratch folder.
 public partial class MainWindow
 {
     internal async Task VerifyWindowsUpdate(string root, Action<bool, string> check)
     {
         var saved = WindowsUpdate.Current;
-        var fake = new FakeWindowsUpdateAgent();
+        var fake = new FakeWindowsUpdateAgent { Root = root };
         WindowsUpdate.Current = fake;
         string savedSource = Settings.WindowsUpdateSource;
-        bool savedSuperseded = Settings.WindowsUpdateSuperseded;
+        bool savedSuperseded = Settings.WindowsUpdateSuperseded, savedManual = Settings.WindowsUpdateManual;
+        string savedFolder = Settings.WindowsUpdateFolder;
+        string fixtureKey = @"Software\PathweftTests\WindowsUpdatePolicies-" + Guid.NewGuid().ToString("N");
         Settings.WindowsUpdateSource = "wu";
         Settings.WindowsUpdateSuperseded = false;
+        Settings.WindowsUpdateManual = false;
         var view = maintenance.UpdateViewForVerification;
         var asked = new List<string>();
         try
@@ -40,7 +47,7 @@ public partial class MainWindow
             UpdateLayout();
             check(fake.Searches == 1 && fake.LastSource == WuSource.WindowsUpdate && !fake.LastSuperseded && !view.SearchingForVerification.Shown,
                 $"WU-01 one search of Windows Update without superseded updates (option off by default): {fake.Searches} searches, {fake.LastSource}, superseded {fake.LastSuperseded}");
-            check(view.TabCountsForVerification.SequenceEqual(["6", "2", "1", "4"]) && view.ActiveTabForVerification == "Available",
+            check(view.TabCountsForVerification.SequenceEqual(["6", "2", "1", "4", ""]) && view.ActiveTabForVerification == "Available",
                 "WU-01 the Available, Installed, Hidden and History tabs show their counts: " + string.Join(", ", view.TabCountsForVerification));
             check(view.GroupHeadersForVerification.SequenceEqual(["Security: 1", "Cumulative: 1", "Drivers: 1", "Definitions: 1", "Optional and preview: 1", "Other: 1"]),
                 "WU-01 Available groups the updates under Security, Cumulative, Drivers, Definitions, Optional and preview, and Other with counts: " + string.Join(", ", view.GroupHeadersForVerification));
@@ -91,7 +98,7 @@ public partial class MainWindow
                     && summary.Brushes.Zip(summary.Tones).All(b => ReferenceEquals(b.First, TryFindResource(b.Second))) && summary.Note.Contains("0x80070643"),
                 "WU-03 the summary shows MAINT-93 pills in their tones and the first failure: " + string.Join(", ", summary.Pills.Zip(summary.Tones).Select(p => p.First + "=" + p.Second)) + " | " + summary.Note);
             var failed = view.PillsForVerification(FakeWindowsUpdateAgent.Driver);
-            check(failed.Contains(("Failed", "TransferError")) && view.TabCountsForVerification.SequenceEqual(["4", "4", "1", "4"]),
+            check(failed.Contains(("Failed", "TransferError")) && view.TabCountsForVerification.SequenceEqual(["4", "4", "1", "4", ""]),
                 "WU-03 the failed update stays in Available with a red Failed pill, the installed ones move to Installed: " + string.Join(", ", view.TabCountsForVerification));
             var banner = view.RestartBannerForVerification;
             check(banner.Shown && banner.Text == "Windows needs a restart to finish 1 update." && ReferenceEquals(banner.Border, TryFindResource("TransferWarn")),
@@ -164,14 +171,188 @@ public partial class MainWindow
             await view.SearchTaskForVerification;
             check(fake.Operations.Count == operations + 1 && fake.Operations.Last().Op == "register" && fake.Registered && fake.LastSource == WuSource.MicrosoftUpdate && !view.RegistrationShownForVerification && !view.ErrorForVerification.Shown,
                 $"WU-02 Register Microsoft Update runs elevated, then searches Microsoft Update ({fake.LastSource})");
-            check(ReferenceEquals(WindowsUpdate.Current, fake) && fake.Searches == 6, $"WU-10 every search and change went to the fake agent ({fake.Searches} searches, {fake.Operations.Count} operations)");
+
+            // WU-07: the Policies tab against the test-owned key.
+            string journal = Path.Combine(root, "wu-policies", "changes.json");
+            Directory.CreateDirectory(Path.GetDirectoryName(journal));
+            using (WindowsUpdatePolicies.UseFixture(fixtureKey, journal))
+            {
+                string Under(string path) => fixtureKey + "\\" + path;
+                object Value(string path, string name) { using var key = Registry.CurrentUser.OpenSubKey(Under(path)); return key?.GetValue(name); }
+                void Write(string path, string name, object value) { using var key = Registry.CurrentUser.CreateSubKey(Under(path)); key.SetValue(name, value); }
+                const string Au = @"SOFTWARE\Policies\Microsoft\Windows\WindowsUpdate\AU", Update = @"SOFTWARE\Policies\Microsoft\Windows\WindowsUpdate", Explorer = @"SOFTWARE\Microsoft\Windows\CurrentVersion\Policies\Explorer";
+                view.EditionForVerification = ("Professional", 26300, false);
+                view.TabForVerification("Policies");
+                UpdateLayout();
+                var au = view.PolicyCardForVerification("au");
+                var tabActions = view.ManualActionsForVerification;
+                check(au.Now == "Now: Windows default" && au.NowTone == "Muted" && au.Saved == "" && au.Pending == "Windows default" && !au.Apply && !au.Restore
+                        && au.Recommended == "Recommended: Download, notify before install" && !tabActions.Install && !tabActions.DownloadFilesShown && !tabActions.InstallFolderShown
+                        && !view.PolicyNotesForVerification.Any(n => n.Contains("Home")),
+                    $"WU-07 the Policies tab shows each policy's state, the recommended state and no update actions ({au.Now}, {au.NowTone}, {au.Recommended}, apply {au.Apply}, restore {au.Restore})");
+                view.PolicyChooseForVerification("au", "Download, notify before install");
+                var pending = view.PolicyCardForVerification("au");
+                check(pending.Pending == "Download, notify before install" && pending.Apply && Value(Au, "AUOptions") == null,
+                    "WU-07 choosing a state only marks it; nothing is written before Apply");
+                await view.PolicyApplyForVerification("au");
+                UpdateLayout();
+                au = view.PolicyCardForVerification("au");
+                var setSummary = view.SummaryForVerification;
+                check(au.Now == "Now: Download, notify before install" && au.NowTone == "NetworkAllowed" && au.Saved == "Original saved" && au.SavedTone == "Accent" && au.Restore && !au.Apply
+                        && Value(Au, "NoAutoUpdate") is 0 && Value(Au, "AUOptions") is 3 && setSummary.Pills.SequenceEqual(["Policy set"]) && setSummary.Tones.SequenceEqual(["NetworkAllowed"]),
+                    $"WU-07 Apply sets the policy through the administrator path, saves the original and shows the recommended state in green ({au.Now}, {au.Saved}, {string.Join(", ", setSummary.Pills)})");
+                // A value set outside Pathweft: custom, amber, with what is set.
+                Write(Update, "ExcludeWUDriversInQualityUpdate", 5);
+                Write(Explorer, "SettingsPageVisibility", "hide:bluetooth");
+                view.TabForVerification("Policies");
+                UpdateLayout();
+                var drivers = view.PolicyCardForVerification("drivers");
+                var settingsPage = view.PolicyCardForVerification("settings");
+                check(drivers.Now == "Now: Custom value" && drivers.NowTone == "TransferWarn" && drivers.Saved == Maintenance.OutsideState && drivers.SavedTone == "TransferWarn"
+                        && drivers.Detail.Contains("ExcludeWUDriversInQualityUpdate = 5") && drivers.Pending == "" && !drivers.Apply
+                        && settingsPage.Now == "Now: Shown" && settingsPage.Saved == Maintenance.OutsideState && settingsPage.Detail.Contains("hide:bluetooth"),
+                    $"WU-07 a policy set outside Pathweft reads as a custom value in amber with what is set ({drivers.Now}, {drivers.Saved}, {drivers.Detail}; {settingsPage.Now}, {settingsPage.Detail})");
+                await S1Verification.Snapshot(this, root, "windows-update-policies");
+                // Another state keeps the first original; a change outside Pathweft since then is refused.
+                view.PolicyChooseForVerification("au", "Off");
+                await view.PolicyApplyForVerification("au");
+                var auRecord = Maintenance.Undo(journal).GetValueOrDefault(WindowsUpdatePolicies.IdOf("au"));
+                check(Value(Au, "NoAutoUpdate") is 1 && Value(Au, "AUOptions") == null && auRecord != null && auRecord.Before.All(b => !b.Exists),
+                    "WU-07 choosing another state later keeps the values from before Pathweft's first change");
+                Write(Au, "AUOptions", 4);
+                view.PolicyChooseForVerification("au", "Notify before download");
+                await view.PolicyApplyForVerification("au");
+                var refused = view.ErrorForVerification;
+                check(refused.Shown && refused.Title == "Automatic updates not changed" && refused.Text.Contains("changed outside Pathweft") && view.SummaryForVerification.Pills.SequenceEqual(["Failed"])
+                        && Value(Au, "AUOptions") is 4 && view.SearchError == null,
+                    "WU-07 a policy changed outside Pathweft since Pathweft set it is not overwritten: " + refused.Text);
+                using (var key = Registry.CurrentUser.OpenSubKey(Under(Au), true)) key.DeleteValue("AUOptions");
+                await view.PolicyRestoreForVerification("au");
+                au = view.PolicyCardForVerification("au");
+                check(au.Now == "Now: Windows default" && au.Saved == "" && Value(Au, "NoAutoUpdate") == null && !Maintenance.Undo(journal).ContainsKey(WindowsUpdatePolicies.IdOf("au"))
+                        && view.SummaryForVerification.Pills.SequenceEqual(["Original restored"]),
+                    $"WU-07 Restore puts back the values from before Pathweft and forgets the saved state ({au.Now})");
+                // The drivers row keeps the old Windows tweak's journal identity.
+                view.PolicyChooseForVerification("drivers", "Exclude");
+                await view.PolicyApplyForVerification("drivers");
+                bool driversSaved = Maintenance.Undo(journal).ContainsKey("tweak:" + Maintenance.Id("tweak", "Drivers in Windows Update"));
+                bool excluded = Value(Update, "ExcludeWUDriversInQualityUpdate") is 1;
+                await view.PolicyRestoreForVerification("drivers");
+                check(driversSaved && excluded && Value(Update, "ExcludeWUDriversInQualityUpdate") is 5,
+                    "WU-07 the drivers policy is journaled under the former Windows tweak's identity and Restore puts back the value set outside Pathweft");
+                // Hiding the Settings page keeps the other hidden pages.
+                view.PolicyChooseForVerification("settings", "Hidden");
+                await view.PolicyApplyForVerification("settings");
+                object hiddenList = Value(Explorer, "SettingsPageVisibility");
+                settingsPage = view.PolicyCardForVerification("settings");
+                await view.PolicyRestoreForVerification("settings");
+                check(hiddenList as string == "hide:bluetooth;windowsupdate" && settingsPage.Now == "Now: Hidden" && Value(Explorer, "SettingsPageVisibility") as string == "hide:bluetooth",
+                    $"WU-07 hiding the Windows Update page keeps the other hidden pages, and Restore returns the list ({hiddenList})");
+                check(WindowsUpdatePolicies.SetHidden("showonly:display;windowsupdate", "windowsupdate", true) == "showonly:display" && WindowsUpdatePolicies.IsHidden("showonly:display", "windowsupdate")
+                        && WindowsUpdatePolicies.SetHidden("showonly:display", "windowsupdate", false) == "showonly:display;windowsupdate" && WindowsUpdatePolicies.SetHidden("hide:windowsupdate", "windowsupdate", false) == ""
+                        && !WindowsUpdatePolicies.IsHidden("", "windowsupdate"),
+                    "WU-07 the Settings page list follows the fork's hide: and showonly: forms");
+                view.EditionForVerification = ("Core", 26300, true);
+                view.TabForVerification("Policies");
+                check(view.PolicyNotesForVerification.Any(n => n.StartsWith("Windows 11 Home ignores these policies")), "WU-07 on Windows 11 Home the tab says these policies are ignored");
+                view.EditionForVerification = null;
+            }
+
+            // WU-08: the offline scan file downloads with a determinate bar, then the administrator session scans with it.
+            view.TabForVerification("Available");
+            var cabHold = fake.CabHold = new TaskCompletionSource();
+            int searches = fake.Searches;
+            view.SourceForVerification("offline");
+            await Dispatcher.InvokeAsync(() => { }, DispatcherPriority.Background);
+            UpdateLayout();
+            var cabBar = view.SearchBarForVerification;
+            check(cabBar.Shown && !cabBar.Indeterminate && cabBar.Value == 50 && cabBar.Text.StartsWith("Downloading the offline scan file… ") && cabBar.Text.Contains(" of ") && view.SourceTagForVerification == "offline",
+                $"WU-08 the offline scan file downloads with a determinate bar ({cabBar.Indeterminate}, {cabBar.Value}, {cabBar.Text})");
+            await S1Verification.Snapshot(this, root, "windows-update-offline");
+            cabHold.SetResult();
+            await view.SearchTaskForVerification;
+            UpdateLayout();
+            var offlineActions = view.ManualActionsForVerification;
+            check(fake.CabUpdates == 1 && fake.Operations.Last().Op == "offline-search" && fake.Searches == searches && Settings.WindowsUpdateSource == "offline"
+                    && view.StatusForVerification.Contains("offline scan file of ") && view.StatusForVerification.Contains("turn on Manual download") && !offlineActions.Install && !offlineActions.Hide && !offlineActions.DownloadFilesShown
+                    && !view.SearchBarForVerification.Shown && view.SearchBarForVerification.Indeterminate,
+                "WU-08 the scan runs in the administrator session; what it finds is listed without Install or Hide: " + view.StatusForVerification);
+
+            // WU-09: manual download into a folder, then install from that folder.
+            view.ManualForVerification(true);
+            var manualActions = view.ManualActionsForVerification;
+            check(Settings.WindowsUpdateManual && manualActions.DownloadFilesShown && !manualActions.DownloadFiles && manualActions.InstallFolderShown && manualActions.InstallFolder,
+                "WU-09 Manual download shows Download files (waiting for a choice) and Install from folder");
+            string incomplete = Path.Combine(root, "wu-manual-incomplete"), complete = Path.Combine(root, "wu-manual-complete");
+            Directory.CreateDirectory(incomplete);
+            Directory.CreateDirectory(complete);
+            string folderAnswer = incomplete;
+            view.FolderForVerification = _ => folderAnswer;
+            fake.FailUrl = "kb890830";
+            view.ChooseForVerification(FakeWindowsUpdateAgent.Driver, FakeWindowsUpdateAgent.Preview, FakeWindowsUpdateAgent.Tool);
+            view.ActionForVerification("Download files…");
+            await view.OperationTaskForVerification;
+            UpdateLayout();
+            var manifest = WindowsUpdateFolder.Read(incomplete);
+            var manualSummary = view.SummaryForVerification;
+            check(view.PillsForVerification(FakeWindowsUpdateAgent.Preview).Contains(("Files downloaded", "Accent")) && view.PillsForVerification(FakeWindowsUpdateAgent.Driver).Contains(("Skipped", "TransferWarn"))
+                    && view.PillsForVerification(FakeWindowsUpdateAgent.Tool).Contains(("Failed", "TransferError")) && File.Exists(Path.Combine(incomplete, "KB5070003", "windows11.0-kb5070003-x64.msu"))
+                    && manualSummary.Pills.SequenceEqual(["1 downloaded", "1 skipped", "1 failed"]) && manualSummary.Tones.SequenceEqual(["Accent", "TransferWarn", "TransferError"])
+                    && manualSummary.Note.Contains("Install from folder stays refused") && manifest != null && manifest.Downloaded.Length == 1 && manifest.Skipped.Length == 1 && manifest.Failed.Length == 1
+                    && Settings.WindowsUpdateFolder == incomplete,
+                "WU-09 Download files fetches each update's files into a KB folder and records what was skipped or failed: " + string.Join(", ", manualSummary.Pills) + " | " + manualSummary.Note);
+            await S1Verification.Snapshot(this, root, "windows-update-manual");
+            int beforeFolder = fake.Operations.Count;
+            view.ActionForVerification("Install from folder…");
+            var refusedFolder = view.ErrorForVerification;
+            check(refusedFolder.Shown && refusedFolder.Title == "Install from folder refused" && refusedFolder.Text.Contains("1 update was skipped") && refusedFolder.Text.Contains("1 failed")
+                    && !view.ReviewCardForVerification.Shown && fake.Operations.Count == beforeFolder && view.SearchError == null,
+                "WU-09 Install from folder is refused while the folder's download skipped or failed an update: " + refusedFolder.Text);
+            folderAnswer = complete;
+            fake.FailUrl = null;
+            view.ChooseForVerification(FakeWindowsUpdateAgent.Preview, FakeWindowsUpdateAgent.Tool);
+            view.ActionForVerification("Download files…");
+            await view.OperationTaskForVerification;
+            view.ActionForVerification("Install from folder…");
+            UpdateLayout();
+            var folderReview = view.ReviewCardForVerification;
+            check(folderReview.Shown && folderReview.Title == "Install 2 update files from " + complete && folderReview.Lines.Length == 2
+                    && folderReview.Lines.Any(l => l.StartsWith(Path.Combine("KB5070003", "windows11.0-kb5070003-x64.msu")) && l.Contains("[Update package · wusa]"))
+                    && folderReview.Lines.Any(l => l.Contains("[Program]")) && folderReview.Go == "Install 2 files" && fake.Operations.Count == beforeFolder && !view.ErrorForVerification.Shown,
+                $"WU-09 a complete folder is reviewed first: each file, its kind and size ({folderReview.Title} | {string.Join(" / ", folderReview.Lines)} | {folderReview.Total})");
+            await S1Verification.Snapshot(this, root, "windows-update-folder-review");
+            view.ConfirmReviewForVerification();
+            await view.OperationTaskForVerification;
+            await view.SearchTaskForVerification;
+            UpdateLayout();
+            var folderRun = fake.Operations.LastOrDefault(o => o.Op == "install-folder");
+            var folderResults = view.ReviewCardForVerification;
+            var folderButtons = view.ReviewButtonsForVerification;
+            var folderSummary = view.SummaryForVerification;
+            check(folderRun != null && folderRun.Ids.SequenceEqual([complete]) && folderResults.Shown && folderResults.Title == "Installed from " + complete
+                    && folderResults.Lines.Any(l => l.Contains("[Installed, restart needed]")) && folderResults.Lines.Any(l => l.Contains("[Failed]") && l.Contains("does not apply"))
+                    && !folderButtons.Go && folderButtons.Cancel == "Close" && view.RestartBannerForVerification.Shown && folderSummary.Pills.SequenceEqual(["1 need a restart", "1 failed"]),
+                $"WU-09 Install from folder runs elevated and lists each file's result in the card, with the restart banner: {string.Join(" / ", folderResults.Lines)} | {string.Join(", ", folderSummary.Pills)}");
+            await S1Verification.Snapshot(this, root, "windows-update-folder-results");
+            view.ManualForVerification(false);
+            view.SourceForVerification("wu");
+            await view.SearchTaskForVerification;
+            check(!view.ManualActionsForVerification.DownloadFilesShown && view.ManualActionsForVerification.Install && view.SourceTagForVerification == "wu" && !Settings.WindowsUpdateManual,
+                "WU-09 turning Manual download off and choosing Windows Update again restores the usual actions");
+            check(ReferenceEquals(WindowsUpdate.Current, fake) && fake.Searches == 7 && fake.Downloads.All(d => d.StartsWith(root, StringComparison.OrdinalIgnoreCase)),
+                $"WU-10 every search, download and change went to the fake agent inside the scenario's folder ({fake.Searches} searches, {fake.Operations.Count} operations, {fake.Downloads.Count} downloads)");
         }
         finally
         {
             view.ConfirmForVerification = null;
+            view.FolderForVerification = null;
+            view.EditionForVerification = null;
             WindowsUpdate.Current = saved;
             Settings.WindowsUpdateSource = savedSource;
             Settings.WindowsUpdateSuperseded = savedSuperseded;
+            Settings.WindowsUpdateManual = savedManual;
+            Settings.WindowsUpdateFolder = savedFolder;
+            Registry.CurrentUser.DeleteSubKeyTree(fixtureKey, false);
         }
     }
 }
@@ -185,24 +366,28 @@ internal sealed class FakeWindowsUpdateAgent : IWindowsUpdateAgent
     internal int Searches;
     internal WuSource LastSource;
     internal bool LastSuperseded, SearchError, RunCancelled, Registered;
-    internal TaskCompletionSource SearchHold, RunHold;
+    internal TaskCompletionSource SearchHold, RunHold, CabHold;
     internal readonly List<WuOperation> Operations = [];
+    internal readonly List<string> Downloads = [];
+    internal string Root, FailUrl;
+    internal int CabUpdates;
     readonly List<WuUpdate> available, installed, hidden;
 
     internal FakeWindowsUpdateAgent()
     {
         static WuUpdate U(string id, string title, string group, string classification, long size, int day, bool downloaded = false, bool mandatory = false, bool reboot = false,
-            bool beta = false, bool installed = false, bool hidden = false, bool uninstallable = false, bool eula = false) =>
+            bool beta = false, bool installed = false, bool hidden = false, bool uninstallable = false, bool eula = false, string[] files = null) =>
             new(id, title, WindowsUpdate.Kb(title), group, classification, "Windows 11", size, new DateTime(2026, 12, day), downloaded, mandatory, reboot, beta, installed, hidden, uninstallable, eula,
-                "Fixture update for the scenario.");
+                "Fixture update for the scenario.", "", files ?? []);
         available =
         [
             U(Security, "2026-12 Security Update for Windows 11 (KB5070001)", "Security", "Security Updates", 48L << 20, 9, reboot: true),
             U(Cumulative, "2026-12 Cumulative Update for Windows 11 for x64-based Systems (KB5070002)", "Cumulative", "Security Updates", 812L << 20, 9, downloaded: true, mandatory: true, reboot: true, eula: true),
             U(Driver, "Fixture Display Adapter - 31.0.101.5", "Drivers", "Drivers", 410L << 20, 2),
             U(Definitions, "Security Intelligence Update for Microsoft Defender Antivirus - KB2267602 (Version 1.441.12.0)", "Definitions", "Definition Updates", 92L << 20, 10),
-            U(Preview, "2026-11 Cumulative Update Preview for .NET Framework for Windows 11 (KB5070003)", "Optional and preview", "Updates", 71L << 20, 25),
-            U(Tool, "Windows Malicious Software Removal Tool x64 - v5.137 (KB890830)", "Other", "Update Rollups", 76L << 20, 9),
+            U(Preview, "2026-11 Cumulative Update Preview for .NET Framework for Windows 11 (KB5070003)", "Optional and preview", "Updates", 71L << 20, 25,
+                files: ["https://fixture.invalid/d/windows11.0-kb5070003-x64.msu"]),
+            U(Tool, "Windows Malicious Software Removal Tool x64 - v5.137 (KB890830)", "Other", "Update Rollups", 76L << 20, 9, files: ["https://fixture.invalid/d/windows-kb890830-x64-v5.137.exe"]),
         ];
         installed =
         [
@@ -232,6 +417,28 @@ internal sealed class FakeWindowsUpdateAgent : IWindowsUpdateAgent
     ]);
 
     public Task<bool> MicrosoftUpdateRegistered(CancellationToken cancel) => Task.FromResult(Registered);
+
+    // The offline scan file: reports half of 700 MB, waits when held, and never touches the real cache.
+    public async Task<WuCab> UpdateOfflineCab(Action<long, long> progress, CancellationToken cancel)
+    {
+        CabUpdates++;
+        progress(350L << 20, 700L << 20);
+        if (CabHold != null) { var hold = CabHold; CabHold = null; await hold.Task.WaitAsync(cancel); }
+        await Task.Yield();
+        return new(Path.Combine(Root, "fixture-wsusscn2.cab"), 700L << 20, new DateTime(2026, 12, 9, 0, 0, 0, DateTimeKind.Utc), CabUpdates == 1);
+    }
+
+    // A manual download writes a few fixture bytes, only inside the scenario's folder; FailUrl fails matching addresses.
+    public async Task DownloadFile(string url, string path, Action<long, long> progress, CancellationToken cancel)
+    {
+        if (Root == null || !Path.GetFullPath(path).StartsWith(Path.GetFullPath(Root), StringComparison.OrdinalIgnoreCase)) throw new UnauthorizedAccessException("The fake agent writes only inside the scenario's folder");
+        Downloads.Add(path);
+        progress(512, 1024);
+        await Task.Yield();
+        if (FailUrl != null && url.Contains(FailUrl, StringComparison.OrdinalIgnoreCase)) throw new IOException("Fixture download failed (HTTP 404)");
+        await File.WriteAllTextAsync(path, "Pathweft fixture update file", cancel);
+        progress(1024, 1024);
+    }
 
     public async Task<WuOperationResult> Run(WuOperation operation, Action<WuProgress> progress, CancellationToken cancel)
     {
@@ -285,6 +492,25 @@ internal sealed class FakeWindowsUpdateAgent : IWindowsUpdateAgent
             case "unregister":
                 Registered = false;
                 return new([new(WindowsUpdate.MicrosoftUpdateService, "Microsoft Update", "Unregistered", 0, "")], false, false);
+            case "offline-search":
+                await Task.Yield();
+                return new([], false, false, new([.. available], [.. installed], [.. hidden]));
+            case "install-folder":
+                {
+                    // .msu installs and needs a restart; anything else does not apply.
+                    string folder = ids[0];
+                    var files = WindowsUpdate.FolderFiles(folder);
+                    for (int i = 0; i < files.Length; i++)
+                    {
+                        string id = Path.GetRelativePath(folder, files[i]);
+                        progress(new(i, files.Length, id, "Installing", 0, i * 100 / files.Length));
+                        items.Add(files[i].EndsWith(".msu", StringComparison.OrdinalIgnoreCase)
+                            ? new WuItemResult(id, Path.GetFileName(files[i]), "InstalledRestart", 0, "Installed; Windows needs a restart to finish.")
+                            : new WuItemResult(id, Path.GetFileName(files[i]), "Failed", unchecked((int)0x80240017), "The update does not apply to this PC."));
+                    }
+                    await Task.Yield();
+                    return new([.. items], items.Any(i => i.Result == "InstalledRestart"), false);
+                }
             default:
                 throw new InvalidOperationException("Unknown Windows Update operation " + operation.Op);
         }
