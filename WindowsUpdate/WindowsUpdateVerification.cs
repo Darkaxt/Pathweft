@@ -280,9 +280,11 @@ public partial class MainWindow
 
             // WU-09: manual download into a folder, then install from that folder.
             view.ManualForVerification(true);
+            // Ticks from the earlier install checks stay on updates the offline scan lists again; start with none ticked.
+            view.ActionForVerification("Clear selection");
             var manualActions = view.ManualActionsForVerification;
             check(Settings.WindowsUpdateManual && manualActions.DownloadFilesShown && !manualActions.DownloadFiles && manualActions.InstallFolderShown && manualActions.InstallFolder,
-                "WU-09 Manual download shows Download files (waiting for a choice) and Install from folder");
+                $"WU-09 Manual download shows Download files (waiting for a choice) and Install from folder {manualActions}");
             string incomplete = Path.Combine(root, "wu-manual-incomplete"), complete = Path.Combine(root, "wu-manual-complete");
             Directory.CreateDirectory(incomplete);
             Directory.CreateDirectory(complete);
