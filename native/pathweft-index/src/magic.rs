@@ -64,7 +64,7 @@ const KINDS: &[(&str, &str, &str)] = &[
 pub const FAMILIES: &[&str] =
     &["program", "archive", "document", "image", "video", "audio", "text", "font", "database", "shortcut", "binary", "empty"];
 
-fn kind(id: &str) -> u8 {
+pub fn kind(id: &str) -> u8 {
     KINDS.iter().position(|k| k.0 == id).expect("known kind") as u8
 }
 
@@ -183,7 +183,7 @@ pub fn detect(head: &[u8], size: u64) -> u8 {
         "flac"
     } else if starts(b"OggS") {
         "ogg"
-    } else if starts(b"ID3") || mp3_frame(b) {
+    } else if starts(b"ID3") || (mp3_frame(b) && !utf16_text(b)) {
         "mp3"
     } else if starts(&[0, 1, 0, 0, 0]) || starts(b"OTTO") || starts(b"true") || starts(b"wOFF") || starts(b"wOF2") || starts(b"ttcf") {
         "font"
@@ -220,6 +220,13 @@ fn zip_kind(b: &[u8]) -> &'static str {
 fn mp3_frame(b: &[u8]) -> bool {
     let [a, c, d] = [b.first(), b.get(1), b.get(2)].map(|x| x.copied().unwrap_or(0));
     a == 0xFF && c & 0xE0 == 0xE0 && c & 0x06 != 0 && c & 0x18 != 0x08 && d & 0xF0 != 0xF0 && d & 0x0C != 0x0C
+}
+
+/// UTF-16 little-endian text: its byte-order mark FF FE also reads as an
+/// MPEG audio frame header (MPEG-1 Layer I), so a text file saved as UTF-16
+/// was taken for MP3 audio. Audio data after FF FE is not text.
+fn utf16_text(b: &[u8]) -> bool {
+    b.starts_with(&[0xFF, 0xFE]) && text_kind(b) != "binary"
 }
 
 /// Text kinds, or binary data.
@@ -426,6 +433,15 @@ mod tests {
         assert_eq!(d("Ünïcödé text — fine".as_bytes()), "text");
         let utf16: Vec<u8> = [0xFF, 0xFE].into_iter().chain("<html><body>".encode_utf16().flat_map(|u| u.to_le_bytes())).collect();
         assert_eq!(d(&utf16), "html");
+        // the owner's case: a UTF-16 .ini (FF FE 5B 00 ...) showed as MP3 audio
+        let ini: Vec<u8> = [0xFF, 0xFE].into_iter().chain("[en]
+cap_chk_upd=Please Check For Updates
+".encode_utf16().flat_map(|u| u.to_le_bytes())).collect();
+        assert_eq!(d(&ini), "text");
+        assert_eq!(mismatch("Translation.ini", detect(&ini, ini.len() as u64)), None);
+        let mut layer1: Vec<u8> = vec![0xFF, 0xFE, 0x90, 0x00];
+        layer1.extend((0..200u32).map(|i| (i * 37 % 251) as u8));
+        assert_eq!(d(&layer1), "mp3", "MPEG-1 Layer I audio with CRC still reads as MP3");
         assert_eq!(d(b"text\0with\0nulls\0and\x01\x02\x03"), "binary");
     }
 

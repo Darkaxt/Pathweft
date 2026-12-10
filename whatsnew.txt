@@ -1,6 +1,10 @@
 # Every release's notes, newest first, shown by What's new (WhatsNewWindow.cs).
 # "## version | date | title", then the notes: "- " a point, a line in ** ** a heading, anything else a paragraph.
 
+## 1.1.198 | 2026-12-10 | Content column fix
+- **Content column**: a text file saved as UTF-16, such as a program's .ini, showed as MP3 audio; it shows as Text. Files the index already took for MP3 are read again.
+- **Leftovers**: the table fits the window without a horizontal scrollbar.
+
 ## 1.1.197 | 2026-12-10 | Firewall move, uninstall and metadata dialogs
 - **GlassWire rules**: moving, undoing or adding rules shows a progress bar with the step, and the result shows as a pill with count tiles and a Check tile; changed outcomes and the rules the last move left out are listed in full under expanders, one row per rule.
 - **Uninstalling apps**: the confirmation lists each app with its source and a Quiet available chip, and uninstalling several apps ends in an Uninstall results window with a coloured pill per app instead of a message box.

@@ -29,7 +29,10 @@ const SAVE_EVERY: Duration = Duration::from_secs(15 * 60);
 /// Reparse points, offline, recall on open, recall on data access: reading
 /// them could follow a link or download a cloud file.
 const SKIP_ATTRS: u32 = 0x400 | 0x1000 | 0x40000 | 0x400000;
-const SAVED_MAGIC: &[u8] = b"PWKINDS1";
+const SAVED_MAGIC: &[u8] = b"PWKINDS2";
+/// Kinds saved before 1.1.198, when UTF-16 text was taken for MP3 audio:
+/// their MP3 kinds are read again.
+const SAVED_MAGIC_1: &[u8] = b"PWKINDS1";
 
 /// Stores whose saved kinds were taken back, by slot name (`Arc` address):
 /// only those are saved, so an early stop never overwrites a saved file
@@ -99,9 +102,16 @@ fn saved_path(svc: &Service, name: &str) -> Option<PathBuf> {
 
 fn load(path: &PathBuf) -> Vec<(u32, u32, u8)> {
     let Ok(bytes) = std::fs::read(path) else { return Vec::new() };
-    let Some(body) = bytes.strip_prefix(SAVED_MAGIC) else { return Vec::new() };
+    let (body, stale) = if let Some(body) = bytes.strip_prefix(SAVED_MAGIC) {
+        (body, 0)
+    } else if let Some(body) = bytes.strip_prefix(SAVED_MAGIC_1) {
+        (body, magic::kind("mp3"))
+    } else {
+        return Vec::new();
+    };
     body.chunks_exact(9)
         .map(|c| (u32::from_le_bytes(c[0..4].try_into().unwrap()), u32::from_le_bytes(c[4..8].try_into().unwrap()), c[8]))
+        .filter(|e| stale == 0 || e.2 != stale)
         .collect()
 }
 
@@ -297,4 +307,34 @@ pub fn read_now(token: &Handle, store: &Arc<RwLock<Store>>, r: u32, deadline: In
     };
     store.write().unwrap().set_kind(r, size, mtime, kind);
     Some(kind)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn saved(magic_bytes: &[u8], entries: &[(u32, u32, u8)]) -> PathBuf {
+        let path = std::env::temp_dir().join(format!("pathweft-kinds-test-{}-{}.pwkinds", std::process::id(), magic_bytes[7]));
+        let mut image = magic_bytes.to_vec();
+        for (key, check, kind) in entries {
+            image.extend_from_slice(&key.to_le_bytes());
+            image.extend_from_slice(&check.to_le_bytes());
+            image.push(*kind);
+        }
+        std::fs::write(&path, image).unwrap();
+        path
+    }
+
+    #[test]
+    fn kinds_saved_before_the_utf16_fix_lose_their_mp3_kinds() {
+        let (mp3, text) = (magic::kind("mp3"), magic::kind("text"));
+        let entries = [(1, 10, mp3), (2, 20, text)];
+        let old = saved(SAVED_MAGIC_1, &entries);
+        assert_eq!(load(&old), vec![(2, 20, text)], "MP3 kinds from PWKINDS1 are read again");
+        let new = saved(SAVED_MAGIC, &entries);
+        assert_eq!(load(&new), entries.to_vec(), "PWKINDS2 keeps every kind");
+        assert!(load(&PathBuf::from("Z:/no/such/file.pwkinds")).is_empty());
+        let _ = std::fs::remove_file(old);
+        let _ = std::fs::remove_file(new);
+    }
 }

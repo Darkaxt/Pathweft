@@ -192,9 +192,9 @@ internal sealed class LeftoversWindow : Window
         var check=new FrameworkElementFactory(typeof(CheckBox));check.SetBinding(System.Windows.Controls.Primitives.ToggleButton.IsCheckedProperty,new Binding("Selected"){Mode=BindingMode.TwoWay});
         view.Columns.Add(new GridViewColumn{Header="",CellTemplate=new DataTemplate{VisualTree=check},Width=56});
         view.Columns.Add(new GridViewColumn{Header="Confidence",CellTemplate=ConfidencePill(),Width=95});
-        foreach(var (header,property,width) in new[]{("Kind","Kind",110d),("Location","Location",320d),("Why","Reason",220d)})
+        foreach(var (header,property,width) in new[]{("Kind","Kind",110d),("Location","Location",290d),("Why","Reason",220d)})
             view.Columns.Add(new GridViewColumn{Header=header,DisplayMemberBinding=new Binding(property),Width=width});
-        list.View=view;list.ItemsSource=items;list.Background=System.Windows.Media.Brushes.Transparent;list.SetResourceReference(Control.ForegroundProperty,"Palette.E8EEF6");
+        list.View=view;list.ItemsSource=items;ScrollViewer.SetHorizontalScrollBarVisibility(list,ScrollBarVisibility.Disabled);list.Background=System.Windows.Media.Brushes.Transparent;list.SetResourceReference(Control.ForegroundProperty,"Palette.E8EEF6");
         AutomationProperties.SetName(list,"Leftover findings");if(items.Length>0)body.Children.Add(list);
         status.SetResourceReference(TextBlock.ForegroundProperty,"Muted");body.Children.Add(status);body.Children.Add(outcome);
         var buttons=new StackPanel{Orientation=Orientation.Horizontal,HorizontalAlignment=HorizontalAlignment.Right,Margin=new(0,16,0,0)};

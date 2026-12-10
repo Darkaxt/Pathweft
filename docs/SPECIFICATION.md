@@ -1,6 +1,17 @@
 # Pathweft specification
 
-Version 1.156 - 2026-12-10. Owner: Darkaxt.
+Version 1.157 - 2026-12-10. Owner: Darkaxt.
+
+### Content of UTF-16 text, Leftovers table width (S168)
+
+Owner (2026-12-10, on 1.1.197, verbatim): "Content detection issue", with a screenshot of a translation .ini file whose Content cell read "MP3 audio". The file is UTF-16 little-endian text: its byte-order mark FF FE also passes the MPEG audio frame-header test, which ran before the text test. Found by the product thread in the 1.1.197 captures: the Leftovers table showed a horizontal scrollbar with nothing to scroll.
+
+| ID | Required behavior and acceptance |
+| --- | --- |
+| COLS-10 | A file that starts with FF FE is MP3 audio only when the rest is not UTF-16 text; UTF-16 text is a text kind (Text, HTML, XML, JSON and so on), and a .ini holding it is not marked as mismatched. Real MPEG-1 Layer I audio with a CRC (FF FE then audio data) still reads as MP3. Kinds the index service saved before (file magic PWKINDS1) are taken back without their MP3 kinds, so those files are read again; the service saves PWKINDS2. Acceptance: the index service's magic tests detect the owner's UTF-16 .ini bytes as text with no mismatch and an FF FE Layer I frame with audio data as MP3; the index service release build is packaged. |
+| MAINT-95 | The Leftovers table (toggle, Confidence, Kind, Location, Why) fits the window's width with no horizontal scrollbar: the Location column is 290 px and the list never scrolls sideways. Acceptance: the maintenance-packages scenario's maintenance-leftovers capture shows no horizontal scrollbar. |
+
+Help (Content column), `whatsnew.txt` (CRLF) top entry `## 1.1.198 | 2026-12-10 | Content column fix`, release notes `docs/releases/1.1.198.md` and plan S168 row cover COLS-10 and MAINT-95.
 
 ### Firewall rules move, uninstall and package dialogs, metadata review and tag chips (S167)
 
@@ -3239,6 +3250,8 @@ Specification 1.125 (owner on 1.1.165 and 1.1.166, 2026-12-07): PREVIEW-46, COLS
 Specification 1.126 (2026-12-07): MAINT-50..MAINT-63 (stage S138): Windows apps becomes a multi-source package manager (Discover / Updates / Installed) covering WinGet CLI, Scoop, Chocolatey, npm, pip, Cargo (crates.io source builds), .NET Tool, PowerShell 5 and PowerShell 7; collapsible filter pane with Sources tree and search options; per-package options dialog; serialized operation queue with live output, Windows Installer wait and retry variants; typed `package-operation` elevation through Pathweft's administrator session; minimal editable My forks list and ignore/skip/pause hard gate enforced at list building, queue submission and operation start including the elevated worker; Help, whatsnew, notices and DEBUG fixture-driven verification (`MaintenancePackagesVerification.cs`).
 Specification 1.127 (owner on 1.1.168, 2026-12-07): MAINT-64..MAINT-68 (stage S139): Windows apps filter pane closed by default, whole select-all toggle, manager lists alongside the Windows scan, automatic fork detection (another publisher installed inside the app folder, or an installer program replaced by an unstamped build) added once to My forks. P1b moves to a later stage.
 Specification 1.128 (owner on 1.1.168, 2026-12-07): PREVIEW-47..PREVIEW-49 (stage S140): picture in picture resizable from its free corner and edges with a saved size, and the preview's arrows browse files while nothing is marked.
+Specification 1.157 (2026-12-10, owner on 1.1.197): COLS-10 and MAINT-95 (stage S168): UTF-16 text no longer reads as MP3 audio and saved MP3 kinds are read again; the Leftovers table fits without a horizontal scrollbar.
+
 Specification 1.156 (2026-12-10, #46 items 12 to 14): NET-69, MAINT-94, OPUS-12 and BROWSE-17 (stage S167): the GlassWire rules move with a progress strip, a result pill, count tiles and the changed outcomes and missing rules in expanders; the uninstall and package confirmations as rows with chips, the Uninstall results window and the Leftovers pills and skipped-items expander; the Edit metadata review as a table with the files left alone in an expander; the tags in use as chips in Tags and notes.
 Specification 1.155 (2026-12-10, #48): WU-07..WU-09 (stage S166): the Policies tab with a card per policy, the offline scan source and manual download with install from folder; the Windows tweak "Drivers in Windows Update" moves to the Policies tab with its journal.
 Specification 1.154 (owner, 2026-12-10, #48): WU-01..WU-10 (stages S165 and S166): Maintenance → Windows Update rebuilt from the owner's WuMgr fork: search, install and download, hide and unhide, installed updates and uninstall, history, then policies, offline scan and manual download.
