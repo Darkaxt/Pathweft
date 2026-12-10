@@ -228,7 +228,7 @@ internal sealed class WindowsUpdateAgent:IWindowsUpdateAgent
         int reboot=0;try{reboot=(int)update.InstallationBehavior.RebootBehavior;}catch(Exception error)when(error is COMException or Microsoft.CSharp.RuntimeBinder.RuntimeBinderException){}
         return new WuUpdate((string)update.Identity.UpdateID,title,kb,WindowsUpdate.Group(title,classification,optional,type2),classification,product,
             Convert.ToInt64(update.MaxDownloadSize),date,(bool)update.IsDownloaded,(bool)update.IsMandatory,reboot==1,(bool)update.IsBeta,(bool)update.IsInstalled,(bool)update.IsHidden,
-            (bool)update.IsUninstallable,!(bool)update.EulaAccepted,(string)update.Description??"",(string)update.SupportUrl??"",(bool)update.IsInstalled?[]:Files(update));
+            (bool)update.IsUninstallable,!(bool)update.EulaAccepted,(string)update.Description??"",(string)update.SupportUrl??"",(bool)update.IsInstalled?Array.Empty<string>():(string[])Files(update));
     }
     // WU-09: the update's own download files, or its bundled updates' when it has none; delta content is skipped (the fork's MsUpdate).
     static string[] Files(dynamic update)

@@ -64,6 +64,8 @@ static class Program
         {Environment.ExitCode=MaintenanceNativeVerification.Run(args[1]).GetAwaiter().GetResult();return;}
         if(args.Length==2&&args[0]=="--verify-performance-bridge")
         {Environment.ExitCode=PerformanceBridgeVerification.Run(args[1]).GetAwaiter().GetResult();return;}
+        if(args.Length==2&&args[0]=="--verify-windows-update-guest")
+        {Environment.ExitCode=WindowsUpdateGuestVerification.Run(args[1]).GetAwaiter().GetResult();return;}
         if(args.Length==2&&args[0]=="--verify-performance-budget")
         {Environment.ExitCode=PerformanceBudgetVerification.Run(args[1]).GetAwaiter().GetResult();return;}
         if(args.Contains("--verify-jump-cleanup"))
