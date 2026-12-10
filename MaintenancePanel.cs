@@ -408,7 +408,7 @@ internal sealed class MaintenancePanel : Border,IAsyncDisposable
         fullDescription=category switch
         {
             "Cleanup"=>"Categories are reviewed automatically. Select a result to clean temporary files or remove obsolete package versions. Packages in use are preserved.",
-            "Startup"=>"Run and RunOnce keys, policy Run entries, startup folders, tasks triggered at startup or logon, packaged apps' startup tasks and other software's automatic services. Leftover means Windows kept an app's startup switch after its entry was removed or the app was uninstalled; it starts nothing, and Clean or Clean all removes it from Windows and from this list. Target missing means the entry's program is gone; Clean all disables those too. Type identifies the source. Disable saves the exact original state for Restore.",
+            "Startup"=>"Run keys, startup folders, startup and logon tasks, packaged apps and automatic services. Leftover and Target missing entries start nothing: Clean all removes or disables them. Disable and Clean save the original state for Restore.",
             "Services"=>"Review each service before changing it. Stop and disable saves the actual startup configuration. Restore returns that configuration without starting the service.",
             "Windows tweaks"=>"Apply individual Windows settings. Restore uses the exact saved original values. Some changes take effect after sign-out or restart.",
             "Security check"=>SecurityDescription(),
@@ -1181,7 +1181,8 @@ internal sealed class MaintenancePanel : Border,IAsyncDisposable
         }
         Field("Status",status);
         if(Category=="Windows apps"&&row.Publisher.Length>0)Field("Publisher",FieldBox(row.Publisher));
-        if(Category!="Cleanup"&&row.Guidance.Length>0)Field(Category=="Windows apps"?"Note":"Why",FieldBox(row.Guidance));
+        // MAINT-99: a dead entry's problem is its missing program, said by Missing and Action; its rule match adds nothing.
+        if(Category!="Cleanup"&&row.Guidance.Length>0&&!(Category=="Startup"&&row.Missing.Length>0))Field(Category=="Windows apps"?"Note":"Why",FieldBox(row.Guidance));
         foreach(var (label,value) in DetailLines(Category,row,details))
             if(!(label=="Publisher"&&value==row.Publisher))Field(label,FieldValue(value,label is not ("What" or "About" or "Description")));
         if(signature.Length>0)Field("Signature",Chip(signature,SignatureBrush(signature)));
