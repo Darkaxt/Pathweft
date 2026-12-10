@@ -103,7 +103,7 @@ internal sealed partial class PerformancePanel
         AutomationProperties.SetName(protectRepairButton,"Add the rules missing from the last move");protectRepairButton.Click+=(_,_)=>RepairMigration();
         DockPanel.SetDock(protectRepairButton,Dock.Right);protectRepairButton.VerticalAlignment=VerticalAlignment.Top;repairRow.Children.Add(protectRepairButton);
         protectRepairText.SetResourceReference(TextBlock.ForegroundProperty,"Palette.E8EEF6");protectRepairNote.SetResourceReference(TextBlock.ForegroundProperty,"Muted");
-        protectRepairList.SetResourceReference(ForegroundProperty,"Palette.E8EEF6");AutomationProperties.SetName(protectRepairList,"The missing rules");
+        protectRepairList.SetResourceReference(Control.ForegroundProperty,"Palette.E8EEF6");AutomationProperties.SetName(protectRepairList,"The missing rules");
         repairRow.Children.Add(new StackPanel{Children={protectRepairText,protectRepairNote,protectRepairList}});
         protectRepair.Child=repairRow;AutomationProperties.SetName(protectRepair,"Rules missing from the last move");stack.Children.Add(protectRepair);
         // Figures: label and value pairs in two columns.
@@ -324,7 +324,7 @@ internal sealed partial class PerformancePanel
             foreach(string change in changes)list.Children.Add(new TextBlock{Text=change,FontSize=11,TextWrapping=TextWrapping.Wrap,Margin=new(0,1,0,1)});
             var expander=new Expander{Header=changesHeader,IsExpanded=changes.Length<=5,Margin=new(0,2,0,0),
                 Content=new ScrollViewer{Content=list,MaxHeight=160,VerticalScrollBarVisibility=ScrollBarVisibility.Auto,HorizontalScrollBarVisibility=ScrollBarVisibility.Disabled,Margin=new(18,4,0,0)}};
-            expander.SetResourceReference(ForegroundProperty,"Palette.E8EEF6");protectMigrationOutcome.Children.Add(expander);
+            expander.SetResourceReference(Control.ForegroundProperty,"Palette.E8EEF6");protectMigrationOutcome.Children.Add(expander);
             shown.Add(changesHeader+": "+string.Join("; ",changes));
         }
         protectMigrationOutcome.Visibility=Visibility.Visible;
