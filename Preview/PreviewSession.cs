@@ -54,10 +54,12 @@ internal sealed class PreviewSession : IDisposable
 #endif
     void Step(string name) { step = name; steps.Enqueue((name, clock.ElapsedMilliseconds)); }
     /// Work on a worker thread; the time it waited for one shows as its own step.
+    /// PREVIEW-54 (#49): a thread of its own, not the shared worker pool. When other work fills the pool, the pool adds
+    /// threads only about one or two a second, and a preview queued behind it waited seconds before its first step.
     Task<T> Run<T>(string name, Func<T> work, CancellationToken token)
     {
         Step(name + " (waiting for a worker thread)");
-        return Task.Run(() => { Step(name); return work(); }, token);
+        return Task.Factory.StartNew(() => { Step(name); return work(); }, token, TaskCreationOptions.LongRunning, TaskScheduler.Default);
     }
     void SlowTick()
     {

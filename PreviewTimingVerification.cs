@@ -22,6 +22,7 @@ public partial class MainWindow
         string[] Lines()=>File.Exists(PreviewSession.TimingLog)?File.ReadAllLines(PreviewSession.TimingLog).Where(l=>l.Contains(": timing153.png [")).ToArray():[];
         string LastLog()=>Lines().LastOrDefault()??"";
         var gate=new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        using var saturate=new ManualResetEventSlim();
         try
         {
             await S1Verification.Navigate(Left,root);SetActive(Left);Settings.Preview=true;ApplyPreview();
@@ -47,9 +48,26 @@ public partial class MainWindow
             Left.List.SelectedItem=null;ApplyPreview();Left.List.SelectedItem=Left.Items.Single(e=>e.Path.Equals(png,StringComparison.OrdinalIgnoreCase));ApplyPreview();
             await sidePreview.Completion;
             check(sidePreview.State=="ready"&&Lines().Length==lines,"PREVIEW-53 a quick preview is not logged");
+
+            // PREVIEW-54 (#49): the shared worker pool filled with blocked work (more items than it runs at once, so the
+            // rest queue while it adds threads slowly); the preview still loads at once.
+            int blocked=Environment.ProcessorCount*4+64;
+            for(int i=0;i<blocked;i++)ThreadPool.UnsafeQueueUserWorkItem(_=>saturate.Wait(),null);
+            int queued=(int)ThreadPool.PendingWorkItemCount;
+            var watch=System.Diagnostics.Stopwatch.StartNew();
+            Left.List.SelectedItem=null;ApplyPreview();Left.List.SelectedItem=Left.Items.Single(e=>e.Path.Equals(png,StringComparison.OrdinalIgnoreCase));ApplyPreview();
+            var loaded=sidePreview.Completion;
+            // the timer behind Task.Delay also needs a pool thread, so the measured time decides, not the delay
+            await Task.WhenAny(loaded,Task.Delay(5000));
+            long ms=watch.ElapsedMilliseconds;
+            saturate.Set();
+            await loaded;
+            check(queued>0&&ms<1000&&sidePreview.State=="ready"&&sidePreview.ModuleId=="image",
+                $"PREVIEW-54 with the shared worker pool full ({queued} work items queued behind blocked threads) a picture preview is ready in {ms} ms, within a second");
         }
         finally
         {
+            saturate.Set();
             PreviewSession.StepDelayForVerification=null;gate.TrySetResult();
             Left.List.SelectedItem=null;ApplyPreview();
         }

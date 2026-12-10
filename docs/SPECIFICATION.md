@@ -1,6 +1,16 @@
 # Pathweft specification
 
-Version 1.161 - 2026-12-10. Owner: Darkaxt.
+Version 1.162 - 2026-12-10. Owner: Darkaxt.
+
+### Previews independent of other background work (S173)
+
+Owner (2026-12-10, verbatim): "Continue fixing the bugs". Earlier report on 1.1.182 (verbatim): "normally it is instantaneous, but some times it just gets stuck... maybe system overload". The defect was found by the product thread in `preview-timing.log` (PREVIEW-53): issue #49 (a video preview waited 2.4 s for a worker thread before its first step, with 55 worker threads busy and 13 work items queued).
+
+| ID | Required behavior and acceptance |
+| --- | --- |
+| PREVIEW-54 | Each preview step that runs off the UI thread (checking access, choosing a viewer, extracting from the archive, checking a module) runs on a thread of its own, not on the shared .NET worker pool, so other background work that fills the pool cannot delay a preview. The steps and their logging stay as PREVIEW-53 describes. Acceptance: in the `existing` scenario, with the worker pool filled by blocked work items (some still queued), a picture fixture's preview is ready within a second; the PREVIEW-53 checks still pass. |
+
+Help ("A preview that takes long"), `whatsnew.txt` (CRLF) top entry `## 1.1.202 | 2026-12-10 | Previews: no waiting behind background work`, release notes `docs/releases/1.1.202.md` and plan S173 row cover PREVIEW-54.
 
 ### Paste as file checks in a Sandbox guest (S172)
 
@@ -3296,6 +3306,7 @@ Specification 1.158 (2026-12-10, "Continue fixing the bugs"): CORE-46 and MENU-1
 Specification 1.159 (2026-12-10, "Continue fixing the bugs"): NET-70 (stage S170): a short network service stop is recorded as a gap from the session stop to the next session start (#30).
 Specification 1.160 (2026-12-10, "Continue fixing the bugs"): ACTIVITY-08 (stage S171): short recorded runs keep their command line (#12).
 Specification 1.161 (2026-12-10, "Continue fixing the bugs"): TOOLS-12 (stage S172): the Paste as file checks run only in a Windows Sandbox guest, never on the owner's clipboard (#32).
+Specification 1.162 (2026-12-10, "Continue fixing the bugs"): PREVIEW-54 (stage S173): preview steps run on threads of their own, not the shared worker pool (#49).
 
 Specification 1.156 (2026-12-10, #46 items 12 to 14): NET-69, MAINT-94, OPUS-12 and BROWSE-17 (stage S167): the GlassWire rules move with a progress strip, a result pill, count tiles and the changed outcomes and missing rules in expanders; the uninstall and package confirmations as rows with chips, the Uninstall results window and the Leftovers pills and skipped-items expander; the Edit metadata review as a table with the files left alone in an expander; the tags in use as chips in Tags and notes.
 Specification 1.155 (2026-12-10, #48): WU-07..WU-09 (stage S166): the Policies tab with a card per policy, the offline scan source and manual download with install from folder; the Windows tweak "Drivers in Windows Update" moves to the Policies tab with its journal.

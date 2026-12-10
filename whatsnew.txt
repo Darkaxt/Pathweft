@@ -1,6 +1,9 @@
 # Every release's notes, newest first, shown by What's new (WhatsNewWindow.cs).
 # "## version | date | title", then the notes: "- " a point, a line in ** ** a heading, anything else a paragraph.
 
+## 1.1.202 | 2026-12-10 | Previews: no waiting behind background work
+- **Preview**: a preview could take a few seconds to start while Pathweft was busy with other work in the background, because it waited in the same queue. Each preview now works on threads of its own and starts at once.
+
 ## 1.1.201 | 2026-12-10 | Activity: command lines of short runs
 - **Record app activity**: a program that ran for about a second could be recorded without its command line, about once in fifty runs. Its command line is kept now.
 
