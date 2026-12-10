@@ -208,7 +208,7 @@ public partial class MainWindow
                 au = view.PolicyCardForVerification("au");
                 var setSummary = view.SummaryForVerification;
                 check(au.Now == "Now: Download, notify before install" && au.NowTone == "NetworkAllowed" && au.Saved == "Original saved" && au.SavedTone == "Accent" && au.Restore && !au.Apply
-                        && Value(Au, "NoAutoUpdate") is 0 && Value(Au, "AUOptions") is 3 && setSummary.Pills.SequenceEqual(["Policy set"]) && setSummary.Tones.SequenceEqual(["NetworkAllowed"]),
+                        && Value(Au, "NoAutoUpdate") is 0 && Value(Au, "AUOptions") is 3 && setSummary.Pills.SequenceEqual(["Automatic updates", "Policy set"]) && setSummary.Tones.SequenceEqual(["Muted", "NetworkAllowed"]),
                     $"WU-07 Apply sets the policy through the administrator path, saves the original and shows the recommended state in green ({au.Now}, {au.Saved}, {string.Join(", ", setSummary.Pills)})");
                 // A value set outside Pathweft: custom, amber, with what is set.
                 Write(Update, "ExcludeWUDriversInQualityUpdate", 5);
@@ -239,7 +239,7 @@ public partial class MainWindow
                 await view.PolicyRestoreForVerification("au");
                 au = view.PolicyCardForVerification("au");
                 check(au.Now == "Now: Windows default" && au.Saved == "" && Value(Au, "NoAutoUpdate") == null && !Maintenance.Undo(journal).ContainsKey(WindowsUpdatePolicies.IdOf("au"))
-                        && view.SummaryForVerification.Pills.SequenceEqual(["Original restored"]),
+                        && view.SummaryForVerification.Pills.SequenceEqual(["Automatic updates", "Original restored"]),
                     $"WU-07 Restore puts back the values from before Pathweft and forgets the saved state ({au.Now})");
                 // The drivers row keeps the old Windows tweak's journal identity.
                 view.PolicyChooseForVerification("drivers", "Exclude");
