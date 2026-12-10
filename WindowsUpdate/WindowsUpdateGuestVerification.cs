@@ -22,7 +22,7 @@ internal static class WindowsUpdateGuestVerification
         try
         {
             var search=await agent.Search(WuSource.WindowsUpdate,false,cancel);
-            Step("search-windows-update",search.Available.Length+search.Installed.Length>0,$"available {search.Available.Length}, installed {search.Installed.Length}, hidden {search.Hidden.Length}");
+            Step("search-windows-update",search.Available.Length+search.Installed.Length>0,$"available {search.Available.Length}, installed {search.Installed.Length}, hidden {search.Hidden.Length}: "+string.Join(" | ",search.Available.Select(u=>u.Group+": "+u.Title)));
 
             bool before=await agent.MicrosoftUpdateRegistered(cancel);
             var register=WindowsUpdateAgent.Execute(new("register",[]),_=>{},cancel);
@@ -31,8 +31,10 @@ internal static class WindowsUpdateGuestVerification
             var microsoft=await agent.Search(WuSource.MicrosoftUpdate,false,cancel);
             Step("search-microsoft-update",microsoft.Available.Length+microsoft.Installed.Length>0,$"available {microsoft.Available.Length}, installed {microsoft.Installed.Length}, hidden {microsoft.Hidden.Length}");
 
-            var definitions=search.Available.FirstOrDefault(u=>u.Group=="Definitions");
-            var target=search.Available.FirstOrDefault(u=>u.Group!="Definitions")??definitions;
+            // The Defender definitions (Security Intelligence) update; a Defender platform update shares its classification.
+            var definitions=search.Available.FirstOrDefault(u=>u.Group=="Definitions"&&u.Title.Contains("Security Intelligence",StringComparison.OrdinalIgnoreCase))
+                ??search.Available.FirstOrDefault(u=>u.Group=="Definitions");
+            var target=search.Available.FirstOrDefault(u=>u.Group!="Definitions"&&u.Id!=definitions?.Id)??definitions;
             if(target==null)Step("hide-unhide",false,"Windows Update offered no update to hide");
             else
             {
@@ -53,8 +55,9 @@ internal static class WindowsUpdateGuestVerification
                 var install=WindowsUpdateAgent.Execute(new("install",[definitions.Id]),p=>{lock(phases)phases.Add(p.Phase);},cancel);
                 var item=install.Items.Single();
                 var recheck=await agent.Search(WuSource.WindowsUpdate,false,cancel);
-                bool installed=recheck.Installed.Any(u=>u.Id==definitions.Id)||!recheck.Available.Any(u=>u.Id==definitions.Id);
-                Step("install-definitions",item.Result is "Installed" or "InstalledRestart"&&installed,$"{Items(install)}; phases {string.Join(", ",phases.Order())}; no longer available {installed}");
+                bool offered=recheck.Available.Any(u=>u.Id==definitions.Id);
+                var recorded=(await agent.History(cancel)).Any(h=>h.Operation=="Install"&&h.Result=="Succeeded"&&h.Title==definitions.Title);
+                Step("install-definitions",item.Result is "Installed" or "InstalledRestart"&&recorded,$"{Items(install)}; phases {string.Join(", ",phases.Order())}; history Succeeded {recorded}; offered again by the next search {offered}");
             }
 
             var history=await agent.History(cancel);
