@@ -777,9 +777,7 @@ internal sealed class MaintenancePanel : Border,IAsyncDisposable
             SetParts(index,groups.Select((g,i)=>new CardPart(g.Group,g.Count,g.Group switch{"Optional and preview"=>"Optional","Definitions"=>"Defs",_=>g.Group},g.Count.ToString("N0"),"Accent",AppShades[Math.Min(i,AppShades.Length-1)])).ToArray());
             if(groups.Length==0)cardLegends[index].Text="Up to date";
         }
-        cardButtons[index].ToolTip="Windows Update · "+cardValues[index].Text+" · "+cardSubtitles[index].Text+(groups.Length>0?"
-"+string.Join("
-",groups.Select(g=>g.Group+": "+g.Count.ToString("N0"))):"");
+        cardButtons[index].ToolTip="Windows Update · "+cardValues[index].Text+" · "+cardSubtitles[index].Text+(groups.Length>0?"\n"+string.Join("\n",groups.Select(g=>g.Group+": "+g.Count.ToString("N0"))):"");
     }
     internal Task Hide()=>hiding??=Retire();
     async Task Retire()
