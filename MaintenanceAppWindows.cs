@@ -190,9 +190,9 @@ internal sealed class LeftoversWindow : Window
         note.SetResourceReference(TextBlock.ForegroundProperty,"Muted");body.Children.Add(note);
         var view=new GridView();
         var check=new FrameworkElementFactory(typeof(CheckBox));check.SetBinding(System.Windows.Controls.Primitives.ToggleButton.IsCheckedProperty,new Binding("Selected"){Mode=BindingMode.TwoWay});
-        view.Columns.Add(new GridViewColumn{Header="",CellTemplate=new DataTemplate{VisualTree=check},Width=36});
+        view.Columns.Add(new GridViewColumn{Header="",CellTemplate=new DataTemplate{VisualTree=check},Width=56});
         view.Columns.Add(new GridViewColumn{Header="Confidence",CellTemplate=ConfidencePill(),Width=95});
-        foreach(var (header,property,width) in new[]{("Kind","Kind",130d),("Location","Location",360d),("Why","Reason",240d)})
+        foreach(var (header,property,width) in new[]{("Kind","Kind",110d),("Location","Location",320d),("Why","Reason",220d)})
             view.Columns.Add(new GridViewColumn{Header=header,DisplayMemberBinding=new Binding(property),Width=width});
         list.View=view;list.ItemsSource=items;list.Background=System.Windows.Media.Brushes.Transparent;list.SetResourceReference(Control.ForegroundProperty,"Palette.E8EEF6");
         AutomationProperties.SetName(list,"Leftover findings");if(items.Length>0)body.Children.Add(list);
