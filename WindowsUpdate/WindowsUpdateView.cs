@@ -476,7 +476,7 @@ internal sealed class WindowsUpdateView : Grid
             if(row!=null&&progress.Phase is "Downloading" or "Installing" or "Removing")
             {
                 row.Progress.Visibility=Visibility.Visible;row.Bar.IsIndeterminate=progress.Phase=="Removing";row.Bar.Value=progress.Percent;
-                row.Bar.SetResourceReference(ForegroundProperty,progress.Phase=="Installing"?"NetworkAllowed":"Accent");
+                row.Bar.SetResourceReference(Control.ForegroundProperty,progress.Phase=="Installing"?"NetworkAllowed":"Accent");
                 row.Phase.Text=progress.Phase=="Removing"?"Removing…":$"{progress.Phase} {progress.Percent}%";
             }
         }
