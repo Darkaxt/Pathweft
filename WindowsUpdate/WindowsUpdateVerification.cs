@@ -188,8 +188,8 @@ public partial class MainWindow
                 var tabActions = view.ManualActionsForVerification;
                 check(au.Now == "Now: Windows default" && au.NowTone == "Muted" && au.Saved == "" && au.Pending == "Windows default" && !au.Apply && !au.Restore
                         && au.Recommended == "Recommended: Download, notify before install" && !tabActions.Install && !tabActions.DownloadFilesShown && !tabActions.InstallFolderShown
-                        && !view.PolicyNotesForVerification.Any(n => n.Contains("Home")),
-                    $"WU-07 the Policies tab shows each policy's state, the recommended state and no update actions ({au.Now}, {au.NowTone}, {au.Recommended}, apply {au.Apply}, restore {au.Restore})");
+                        && !view.PolicyNotesForVerification.Any(n => n.Contains("Home")) && view.TabsFitForVerification,
+                    $"WU-07 the Policies tab (shown whole in the tab strip: {view.TabsFitForVerification}) shows each policy's state, the recommended state and no update actions ({au.Now}, {au.NowTone}, {au.Recommended}, apply {au.Apply}, restore {au.Restore})");
                 view.PolicyChooseForVerification("au", "Download, notify before install");
                 var pending = view.PolicyCardForVerification("au");
                 check(pending.Pending == "Download, notify before install" && pending.Apply && Value(Au, "AUOptions") == null,
@@ -301,8 +301,9 @@ public partial class MainWindow
                     && view.PillsForVerification(FakeWindowsUpdateAgent.Tool).Contains(("Failed", "TransferError")) && File.Exists(Path.Combine(incomplete, "KB5070003", "windows11.0-kb5070003-x64.msu"))
                     && manualSummary.Pills.SequenceEqual(["1 downloaded", "1 skipped", "1 failed"]) && manualSummary.Tones.SequenceEqual(["Accent", "TransferWarn", "TransferError"])
                     && manualSummary.Note.Contains("Install from folder stays refused") && manifest != null && manifest.Downloaded.Length == 1 && manifest.Skipped.Length == 1 && manifest.Failed.Length == 1
-                    && Settings.WindowsUpdateFolder == incomplete,
-                "WU-09 Download files fetches each update's files into a KB folder and records what was skipped or failed: " + string.Join(", ", manualSummary.Pills) + " | " + manualSummary.Note);
+                    && Settings.WindowsUpdateFolder == incomplete && manualSummary.Note.Contains("). Install from folder")
+                    && view.RowReasonForVerification(FakeWindowsUpdateAgent.Driver).StartsWith("Windows Update gives no download address"),
+                "WU-09 Download files fetches each update's files into a KB folder and records what was skipped or failed, each row showing why: " + string.Join(", ", manualSummary.Pills) + " | " + manualSummary.Note + " | " + view.RowReasonForVerification(FakeWindowsUpdateAgent.Driver));
             await S1Verification.Snapshot(this, root, "windows-update-manual");
             int beforeFolder = fake.Operations.Count;
             view.ActionForVerification("Install from folder…");

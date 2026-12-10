@@ -18,10 +18,10 @@ internal sealed class WindowsUpdateView : Grid
     sealed class Row
     {
         internal WuUpdate Update;internal Border Root;internal CheckBox Box;internal WrapPanel Pills;internal Grid Progress;internal ProgressBar Bar;internal TextBlock Phase;
-        internal Border Result;internal string ResultTone="";
+        internal Border Result;internal TextBlock Reason;internal string ResultTone="";
     }
     sealed class PolicyParts{internal Border Now,Saved,Recommended;internal Button[] Choices;internal Button Apply,Restore;internal TextBlock Detail;}
-    readonly Button[] tabButtons=new Button[Tabs.Length];readonly TextBlock[] tabCounts=new TextBlock[Tabs.Length];
+    Border tabStrip;readonly Button[] tabButtons=new Button[Tabs.Length];readonly TextBlock[] tabCounts=new TextBlock[Tabs.Length];
     readonly Button windowsSource=new(){Content="Windows Update"},microsoftSource=new(){Content="Microsoft Update"},offlineSource=new(){Content="Offline scan"};
     readonly Button searchAgain=new(){Content="Search again",MinHeight=30,Margin=new(8,0,0,0)};
     readonly CheckBox superseded=new(){Content="Include superseded updates",VerticalAlignment=VerticalAlignment.Center,Margin=new(10,0,0,0)};
@@ -82,10 +82,12 @@ internal sealed class WindowsUpdateView : Grid
     {
         RowDefinitions.Add(new(){Height=GridLength.Auto});RowDefinitions.Add(new(){Height=GridLength.Auto});RowDefinitions.Add(new(){Height=new GridLength(1,GridUnitType.Star)});
         RowDefinitions.Add(new(){Height=GridLength.Auto});RowDefinitions.Add(new(){Height=GridLength.Auto});RowDefinitions.Add(new(){Height=GridLength.Auto});RowDefinitions.Add(new(){Height=GridLength.Auto});
-        // Row 0: tabs left; source, Search again and the superseded option right.
-        var top=new DockPanel();
-        var right=new StackPanel{Orientation=Orientation.Horizontal,VerticalAlignment=VerticalAlignment.Center};DockPanel.SetDock(right,Dock.Right);
-        right.Children.Add(Pill(windowsSource,microsoftSource,offlineSource));right.Children.Add(searchAgain);right.Children.Add(superseded);right.Children.Add(manual);
+        // Row 0: the tabs, then the sources with Search again, then the two options; a narrow page wraps them rather than cutting the tabs off.
+        var top=new WrapPanel();
+        var sources=new StackPanel{Orientation=Orientation.Horizontal,VerticalAlignment=VerticalAlignment.Center,Margin=new(12,0,0,6)};
+        sources.Children.Add(Pill(windowsSource,microsoftSource,offlineSource));sources.Children.Add(searchAgain);
+        var options=new StackPanel{Orientation=Orientation.Horizontal,VerticalAlignment=VerticalAlignment.Center,Margin=new(12,0,0,6)};
+        options.Children.Add(superseded);options.Children.Add(manual);
         AutomationProperties.SetName(windowsSource,"Search Windows Update");AutomationProperties.SetName(microsoftSource,"Search Microsoft Update");AutomationProperties.SetName(offlineSource,"Search with the offline scan file");
         windowsSource.ToolTip="Updates for Windows, its drivers and Microsoft Defender";
         microsoftSource.ToolTip="Windows Update and updates for other Microsoft products, such as Office";
@@ -106,7 +108,7 @@ internal sealed class WindowsUpdateView : Grid
             tabCounts[i]=new TextBlock{Margin=new(6,0,0,0),VerticalAlignment=VerticalAlignment.Center,Opacity=.8};content.Children.Add(tabCounts[i]);
             tabs[i]=tabButtons[i]=new Button{Content=content};AutomationProperties.SetName(tabButtons[i],name=="Policies"?"Update policies":name+" updates");tabButtons[i].Click+=(_,_)=>ShowTab(name);
         }
-        top.Children.Add(right);var tabPill=Pill(tabs);tabPill.HorizontalAlignment=HorizontalAlignment.Left;top.Children.Add(tabPill);
+        tabStrip=Pill(tabs);tabStrip.Margin=new(0,0,0,6);top.Children.Add(tabStrip);top.Children.Add(sources);top.Children.Add(options);
         var head=new StackPanel();head.Children.Add(top);head.Children.Add(intro);intro.SetResourceReference(TextBlock.ForegroundProperty,"Muted");
         intro.Text="Windows Update as Windows sees it, without its Settings page: install, download only, hide or uninstall updates, read the history and set the update policies. "+
             "Searching and the history are read as you; every change runs in Pathweft's administrator session.";
@@ -384,10 +386,12 @@ internal sealed class WindowsUpdateView : Grid
         if(row.Result!=null)row.Pills.Children.Remove(row.Result);
         var (text,tone)=ResultPill(result);row.Result=Chip(text,tone);row.ResultTone=tone;
         row.Result.ToolTip=result.Message.Length>0?result.Message:null;row.Pills.Children.Add(row.Result);
-        if(result.Result=="Failed"&&result.Message.Length>0)
+        var body=row.Root?.Child is Grid g?g.Children.OfType<StackPanel>().FirstOrDefault():null;
+        if(row.Reason!=null){body?.Children.Remove(row.Reason);row.Reason=null;}
+        if(result.Result is "Failed" or "Skipped"&&result.Message.Length>0&&body!=null)
         {
-            var reason=new TextBlock{Text=result.Message,FontSize=11,TextWrapping=TextWrapping.Wrap,Margin=new(0,4,0,0)};reason.SetResourceReference(TextBlock.ForegroundProperty,"TransferError");
-            if(row.Root?.Child is Grid g&&g.Children.OfType<StackPanel>().FirstOrDefault() is StackPanel body)body.Children.Add(reason);
+            row.Reason=new TextBlock{Text=result.Message,FontSize=11,TextWrapping=TextWrapping.Wrap,Margin=new(0,4,0,0)};
+            row.Reason.SetResourceReference(TextBlock.ForegroundProperty,result.Result=="Failed"?"TransferError":"TransferWarn");body.Children.Add(row.Reason);
         }
     }
 
@@ -569,7 +573,7 @@ internal sealed class WindowsUpdateView : Grid
         string text=string.Join(" · ",pills.Select(p=>p.Text))+(result.Cancelled?" · stopped":"");
         string note=items.FirstOrDefault(i=>i.Result=="Failed") is {} first?"First failure: "+(first.Title.Length>0?first.Title+": ":"")+first.Message:result.Cancelled?"Stopped; what finished stays done.":"";
         // WU-09: a folder with skipped or failed downloads is refused by Install from folder until they are downloaded again.
-        if(op=="manual"&&items.Any(i=>i.Result is "Skipped" or "Failed" or "NotStarted"))note=(note.Length>0?note+" ":"")+"Install from folder stays refused for this folder until those updates are downloaded into it.";
+        if(op=="manual"&&items.Any(i=>i.Result is "Skipped" or "Failed" or "NotStarted"))note=(note.Length>0?note.TrimEnd('.')+". ":"")+"Install from folder stays refused for this folder until those updates are downloaded into it.";
         if(!string.IsNullOrEmpty(extra))note=(note.Length>0?note+" ":"")+extra;
         statusBar.Show(new(text.Length>0?text:"Nothing changed.",[..pills],note));
     }
@@ -839,6 +843,10 @@ internal sealed class WindowsUpdateView : Grid
     internal void HistorySortForVerification(string column){historyDescending=historySort==column?!historyDescending:column=="Date";historySort=column;RenderHistory();}
     internal string[] GroupHeadersForVerification=>list.Children.OfType<StackPanel>().Select(h=>AutomationProperties.GetName(h)).ToArray();
     internal string[] TabCountsForVerification=>tabCounts.Select(t=>t.Text).ToArray();
+    // Every tab is shown whole: the strip got the width it asked for and no tab ends outside it.
+    internal bool TabsFitForVerification=>System.Windows.Controls.Primitives.LayoutInformation.GetLayoutSlot(tabStrip).Width>=tabStrip.DesiredSize.Width-.5
+        &&tabButtons.All(b=>b.IsVisible&&b.ActualWidth>0&&b.TransformToAncestor(tabStrip).Transform(new Point(b.ActualWidth,0)).X<=tabStrip.ActualWidth+.5);
+    internal string RowReasonForVerification(string id)=>rows.TryGetValue(id,out var row)?row.Reason?.Text??"":"";
     internal string ActiveTabForVerification=>tab;
     internal string SourceTagForVerification=>windowsSource.Tag as string=="on"?"wu":microsoftSource.Tag as string=="on"?"mu":offlineSource.Tag as string=="on"?"offline":"";
     internal Func<string,string> FolderForVerification;
