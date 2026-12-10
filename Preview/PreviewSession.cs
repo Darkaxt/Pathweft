@@ -54,7 +54,7 @@ internal sealed class PreviewSession : IDisposable
 #endif
     void Step(string name) { step = name; steps.Enqueue((name, clock.ElapsedMilliseconds)); }
     /// Work on a worker thread; the time it waited for one shows as its own step.
-    /// PREVIEW-54 (#49): a thread of its own (PreviewThread), not the shared worker pool.
+    /// PREVIEW-55 (#49): a thread of its own (PreviewThread), not the shared worker pool.
     Task<T> Run<T>(string name, Func<T> work, CancellationToken token)
     {
         Step(name + " (waiting for a worker thread)");

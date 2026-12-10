@@ -81,7 +81,7 @@ internal sealed class BuiltinViewer(PreviewModule module, MainWindow owner, Entr
             VerticalScrollBarVisibility=ScrollBarVisibility.Auto,HorizontalScrollBarVisibility=ScrollBarVisibility.Auto};
         content.SetResourceReference(Control.BackgroundProperty,"Palette.08FFFFFF");content.SetResourceReference(Control.ForegroundProperty,"Palette.E8EEF6");return content;
     }
-    // PREVIEW-54: read on a preview thread; asynchronous file reads complete through the shared worker pool.
+    // PREVIEW-55: read on a preview thread; asynchronous file reads complete through the shared worker pool.
     internal static Task<string> ReadText(string path, int limit, CancellationToken token) => PreviewThread.Run(() =>
     {
         using var file = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete, 4096);

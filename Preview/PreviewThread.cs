@@ -1,6 +1,6 @@
 namespace FileExplorer.Preview;
 
-/// PREVIEW-54 (#49): off-UI preview work on a thread of its own instead of the shared .NET worker pool. When other work
+/// PREVIEW-55 (#49): off-UI preview work on a thread of its own instead of the shared .NET worker pool. When other work
 /// fills the pool, it adds threads only about one or two a second, and a preview queued behind it waited seconds.
 /// Same overloads as Task.Run, so call sites read the same.
 internal static class PreviewThread

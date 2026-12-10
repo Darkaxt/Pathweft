@@ -49,7 +49,7 @@ public partial class MainWindow
             await sidePreview.Completion;
             check(sidePreview.State=="ready"&&Lines().Length==lines,"PREVIEW-53 a quick preview is not logged");
 
-            // PREVIEW-54 (#49): the shared worker pool filled with blocked work (more items than it runs at once, so the
+            // PREVIEW-55 (#49): the shared worker pool filled with blocked work (more items than it runs at once, so the
             // rest queue while it adds threads slowly); the preview still loads at once.
             int blocked=Environment.ProcessorCount*4+64;
             for(int i=0;i<blocked;i++)ThreadPool.UnsafeQueueUserWorkItem(_=>saturate.Wait(),null);
@@ -63,7 +63,7 @@ public partial class MainWindow
             saturate.Set();
             await loaded;
             check(queued>0&&ms<1000&&sidePreview.State=="ready"&&sidePreview.ModuleId=="image",
-                $"PREVIEW-54 with the shared worker pool full ({queued} work items queued behind blocked threads) a picture preview is ready in {ms} ms, within a second");
+                $"PREVIEW-55 with the shared worker pool full ({queued} work items queued behind blocked threads) a picture preview is ready in {ms} ms, within a second");
         }
         finally
         {
