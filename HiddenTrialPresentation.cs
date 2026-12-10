@@ -51,7 +51,7 @@ internal static class HiddenTrialPresentation
         var display = new System.Drawing.Rectangle(GetSystemMetrics(76), GetSystemMetrics(77), GetSystemMetrics(78), GetSystemMetrics(79));
         return !display.IntersectsWith(System.Drawing.Rectangle.FromLTRB(rect.Left, rect.Top, rect.Right, rect.Bottom));
     }
-    internal static bool SandboxIndexTrial => Environment.GetEnvironmentVariable("PATHWEFT_VERIFY_SANDBOX")=="1"&&Environment.GetEnvironmentVariable("PATHWEFT_SPECIALIST_SCENARIO")=="indexed-sizes"&&Settings.Profile?.StartsWith(@"C:\Coordinator\Work\trial\",StringComparison.OrdinalIgnoreCase)==true;
+    internal static bool SandboxIndexTrial => Environment.GetEnvironmentVariable("PATHWEFT_VERIFY_SANDBOX")=="1"&&Environment.GetEnvironmentVariable("PATHWEFT_SPECIALIST_SCENARIO") is "indexed-sizes" or "tools-paste"&&Settings.Profile?.StartsWith(@"C:\Coordinator\Work\trial\",StringComparison.OrdinalIgnoreCase)==true;
     internal static bool Enabled => S8ShellTrial.Enabled || Environment.GetEnvironmentVariable("PATHWEFT_TEST_HIDDEN") == "1" &&
         (Settings.Profile?.StartsWith(@"D:\Temp\pathweft-s2-", StringComparison.OrdinalIgnoreCase) == true ||
          Settings.Profile?.StartsWith(@"D:\Temp\pathweft-s3-", StringComparison.OrdinalIgnoreCase) == true ||

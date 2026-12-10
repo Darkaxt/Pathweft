@@ -62,6 +62,12 @@ public partial class MainWindow
         if(Environment.GetEnvironmentVariable("PATHWEFT_SPECIALIST_SCENARIO")=="jump-lists"){await VerifyJumpLists11(root,check);return;}
         if(Environment.GetEnvironmentVariable("PATHWEFT_SPECIALIST_SCENARIO")=="windows"){await VerifyAuxiliaryWindows14(root,check);return;}
         if(Environment.GetEnvironmentVariable("PATHWEFT_SPECIALIST_SCENARIO")=="tools"){await VerifyTools20(root,check);return;}
+        // TOOLS-12 (issue #32): the Paste as file checks write to the clipboard, so they run only in a Windows Sandbox guest.
+        if(Environment.GetEnvironmentVariable("PATHWEFT_SPECIALIST_SCENARIO")=="tools-paste")
+        {
+            check(HiddenTrialPresentation.SandboxIndexTrial,"TOOLS-12: tools-paste runs only in a Windows Sandbox guest (tests/Verify-PasteAsFileGuest.ps1)");
+            await VerifyPasteNew20(Path.Combine(root,"paste-new"),check);return;
+        }
         if(Environment.GetEnvironmentVariable("PATHWEFT_SPECIALIST_SCENARIO")=="browse"){await VerifyBrowse21(root,check);return;}
         if(Environment.GetEnvironmentVariable("PATHWEFT_SPECIALIST_SCENARIO")=="transfers"){await VerifyTransferDismiss14(root,check);return;}
         if(Environment.GetEnvironmentVariable("PATHWEFT_SPECIALIST_SCENARIO")=="transfers-clipboard"){await VerifyTransferClipboard15(root,check);return;}

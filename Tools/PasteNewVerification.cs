@@ -22,7 +22,9 @@ public partial class MainWindow
         Directory.CreateDirectory(scratch);
         try
         {
-            await VerifyPasteAsFile20(Path.Combine(scratch, "Paste"), check);
+            // TOOLS-12 (issue #32): only in a Windows Sandbox guest, which has its own clipboard; never the owner's clipboard.
+            if (HiddenTrialPresentation.SandboxIndexTrial) await VerifyPasteAsFile20(Path.Combine(scratch, "Paste"), check);
+            else check(true, "TOOLS-12: Paste as file checks not run here: they write to the clipboard; tests/Verify-PasteAsFileGuest.ps1 runs them in a Windows Sandbox guest");
             await VerifyNewPlus20(Path.Combine(scratch, "New"), check);
             NewPlus.Checks(scratch, (ok, label) => check(ok, "TOOLS-07: " + label));
         }

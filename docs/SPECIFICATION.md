@@ -1,6 +1,16 @@
 # Pathweft specification
 
-Version 1.160 - 2026-12-10. Owner: Darkaxt.
+Version 1.161 - 2026-12-10. Owner: Darkaxt.
+
+### Paste as file checks in a Sandbox guest (S172)
+
+Owner (2026-12-10, verbatim): "Continue fixing the bugs". The defect was found by the product thread: issue #32 (the tools scenario's Paste as file checks write test items to the real clipboard, where a clipboard sync app sends them to other devices before they are restored, and fail while the session is locked).
+
+| ID | Required behavior and acceptance |
+| --- | --- |
+| TOOLS-12 | The TOOLS-06 Paste as file checks never write to the owner's clipboard. They run only in a disposable Windows Sandbox guest, which has its own clipboard: tests/Verify-PasteAsFileGuest.ps1 starts the Debug build there with the tools-paste scenario, which runs the Paste as file and New+ checks. The tools scenario on the owner's PC does not run them and records that it did not; tools-paste refuses to run outside the guest (the Sandbox trial profile under C:\Coordinator\Work	rial and PATHWEFT_VERIFY_SANDBOX). Acceptance: the guest run passes every TOOLS-06 and TOOLS-07 check; the tools scenario on the gated Debug build records the TOOLS-12 line and passes without writing to the clipboard. |
+
+No user-facing change: Help, What's new and the version are unchanged; plan S172 row covers TOOLS-12.
 
 ### Command lines of short recorded runs (S171)
 
@@ -3285,6 +3295,7 @@ Specification 1.157 (2026-12-10, owner on 1.1.197): COLS-10 and MAINT-95 (stage 
 Specification 1.158 (2026-12-10, "Continue fixing the bugs"): CORE-46 and MENU-13 (stage S169): the folder-size cache failure no longer ends Pathweft (#40); cold right-click submenus are kept and filled when opened (#11). MENU-13 acceptance revised in 30ad89e: the cold build time is a 5-second hang guard.
 Specification 1.159 (2026-12-10, "Continue fixing the bugs"): NET-70 (stage S170): a short network service stop is recorded as a gap from the session stop to the next session start (#30).
 Specification 1.160 (2026-12-10, "Continue fixing the bugs"): ACTIVITY-08 (stage S171): short recorded runs keep their command line (#12).
+Specification 1.161 (2026-12-10, "Continue fixing the bugs"): TOOLS-12 (stage S172): the Paste as file checks run only in a Windows Sandbox guest, never on the owner's clipboard (#32).
 
 Specification 1.156 (2026-12-10, #46 items 12 to 14): NET-69, MAINT-94, OPUS-12 and BROWSE-17 (stage S167): the GlassWire rules move with a progress strip, a result pill, count tiles and the changed outcomes and missing rules in expanders; the uninstall and package confirmations as rows with chips, the Uninstall results window and the Leftovers pills and skipped-items expander; the Edit metadata review as a table with the files left alone in an expander; the tags in use as chips in Tags and notes.
 Specification 1.155 (2026-12-10, #48): WU-07..WU-09 (stage S166): the Policies tab with a card per policy, the offline scan source and manual download with install from folder; the Windows tweak "Drivers in Windows Update" moves to the Policies tab with its journal.
