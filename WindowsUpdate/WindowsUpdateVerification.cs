@@ -26,6 +26,7 @@ public partial class MainWindow
         Settings.WindowsUpdateManual = false;
         var view = maintenance.UpdateViewForVerification;
         var asked = new List<string>();
+        view.DownloadsSizeForVerification = 3L << 30;
         try
         {
             Width = 1400;
@@ -60,6 +61,9 @@ public partial class MainWindow
             var card = maintenance.CardForVerification("Windows Update");
             check(card.Value == "6" && card.Subtitle == "available updates" && card.Segments == 6,
                 $"WU-01 the card shows the available updates with a bar of their groups ({card.Value}, {card.Subtitle}, {card.Segments} segments)");
+            var free = view.FreeDownloadsForVerification;
+            check(free.Shown && free.Text == $"Free {MainWindow.Fmt(3L << 30)} of update downloads…",
+                $"MAINT-96 after a search the page offers to free Windows Update's downloaded files with their size ({free.Shown}, {free.Text})");
             var none = view.ActionsForVerification;
             check(!none.Install && !none.Download && !none.Hide, "WU-03 nothing is selected on its own: Install, Download only and Hide wait for a choice");
             await S1Verification.Snapshot(this, root, "windows-update-available");
@@ -72,7 +76,7 @@ public partial class MainWindow
             UpdateLayout();
             var review = view.ReviewCardForVerification;
             check(review.Shown && review.Title == "Install 3 updates" && review.Lines.Length == 3 && review.Lines.Any(l => l.Contains("[License terms]")) && review.Lines.Count(l => l.Contains("[Restart needed]")) == 2
-                    && review.Total.StartsWith("Up to ") && review.Total.Contains("1 with license terms") && review.Go == "Install 3 updates" && fake.Operations.Count == 0,
+                    && review.Total.StartsWith("Up to ") && review.Total.Contains(" to download · 1 with license terms · Restart needed") && review.Go == "Install 3 updates" && fake.Operations.Count == 0,
                 $"WU-03 the review card lists each update's KB, size, license terms and restart before anything runs: {review.Title} | {string.Join(" / ", review.Lines)} | {review.Total}");
             await S1Verification.Snapshot(this, root, "windows-update-review");
             var runHold = fake.RunHold = new TaskCompletionSource();
@@ -82,8 +86,8 @@ public partial class MainWindow
             UpdateLayout();
             var overall = view.OverallForVerification;
             var downloading = view.RowProgressForVerification(FakeWindowsUpdateAgent.Cumulative);
-            check(overall.Shown && overall.Value == 47 && overall.Step == "2 / 3" && overall.Text.StartsWith("Downloading ") && downloading.Shown && downloading.Value == 42 && downloading.Phase == "Downloading 42%" && downloading.Tone == "Accent",
-                $"WU-03 an install shows the overall bar with i / N and the row's Downloading n% bar ({overall.Value}, {overall.Step}, {overall.Text}; row {downloading.Value} {downloading.Phase} {downloading.Tone})");
+            check(overall.Shown && overall.Value == 47 && overall.Step == "2 / 3" && overall.Phase == "Downloading" && overall.Percent == "47%" && overall.Text.Length > 0 && downloading.Shown && downloading.Value == 42 && downloading.Phase == "Downloading 42%" && downloading.Tone == "Accent",
+                $"WU-03/WU-15 an install shows the overall bar with i / N, a phase chip and its percent, and the row's Downloading n% bar ({overall.Value}, {overall.Step}, {overall.Phase} {overall.Percent}, {overall.Text}; row {downloading.Value} {downloading.Phase} {downloading.Tone})");
             check(fake.Operations.Count == 1 && fake.Operations[0].Op == "install" && fake.Operations[0].Ids.SequenceEqual(picked),
                 "WU-03 Install runs one install operation for exactly the chosen updates");
             await S1Verification.Snapshot(this, root, "windows-update-progress");
@@ -94,9 +98,11 @@ public partial class MainWindow
             await view.SearchTaskForVerification;
             UpdateLayout();
             var summary = view.SummaryForVerification;
+            var failedCallout = view.ErrorForVerification;
             check(summary.Pills.SequenceEqual(["1 installed", "1 need a restart", "1 failed"]) && summary.Tones.SequenceEqual(["NetworkAllowed", "TransferWarn", "TransferError"])
-                    && summary.Brushes.Zip(summary.Tones).All(b => ReferenceEquals(b.First, TryFindResource(b.Second))) && summary.Note.Contains("0x80070643"),
-                "WU-03 the summary shows MAINT-93 pills in their tones and the first failure: " + string.Join(", ", summary.Pills.Zip(summary.Tones).Select(p => p.First + "=" + p.Second)) + " | " + summary.Note);
+                    && summary.Brushes.Zip(summary.Tones).All(b => ReferenceEquals(b.First, TryFindResource(b.Second))) && summary.Note == ""
+                    && failedCallout.Shown && failedCallout.Title == "Fixture Display Adapter - 31.0.101.5" && failedCallout.Text.StartsWith("0x80070643:") && ReferenceEquals(failedCallout.Border, TryFindResource("TransferError")),
+                "WU-03/WU-15 the summary shows MAINT-93 pills in their tones; the first failure is a red callout titled with the update, kept after the search that follows: " + string.Join(", ", summary.Pills.Zip(summary.Tones).Select(p => p.First + "=" + p.Second)) + " | " + failedCallout.Title + ": " + failedCallout.Text);
             var failed = view.PillsForVerification(FakeWindowsUpdateAgent.Driver);
             check(failed.Contains(("Failed", "TransferError")) && view.TabCountsForVerification.SequenceEqual(["4", "4", "1", "4", ""]),
                 "WU-03 the failed update stays in Available with a red Failed pill, the installed ones move to Installed: " + string.Join(", ", view.TabCountsForVerification));
@@ -182,6 +188,9 @@ public partial class MainWindow
                 void Write(string path, string name, object value) { using var key = Registry.CurrentUser.CreateSubKey(Under(path)); key.SetValue(name, value); }
                 const string Au = @"SOFTWARE\Policies\Microsoft\Windows\WindowsUpdate\AU", Update = @"SOFTWARE\Policies\Microsoft\Windows\WindowsUpdate", Explorer = @"SOFTWARE\Microsoft\Windows\CurrentVersion\Policies\Explorer";
                 view.EditionForVerification = ("Professional", 26300, false);
+                // The facilitator services' keys as Windows sets them, so that row reads Windows default.
+                Write(@"SYSTEM\CurrentControlSet\Services\UsoSvc", "Start", 2);
+                Write(@"SYSTEM\CurrentControlSet\Services\WaaSMedicSvc", "Start", 3);
                 view.TabForVerification("Policies");
                 UpdateLayout();
                 var au = view.PolicyCardForVerification("au");
@@ -252,6 +261,73 @@ public partial class MainWindow
                         && WindowsUpdatePolicies.SetHidden("showonly:display", "windowsupdate", false) == "showonly:display;windowsupdate" && WindowsUpdatePolicies.SetHidden("hide:windowsupdate", "windowsupdate", false) == ""
                         && !WindowsUpdatePolicies.IsHidden("", "windowsupdate"),
                     "WU-07 the Settings page list follows the fork's hide: and showonly: forms");
+                // WU-11: Install on a schedule, from a journal record saved before the row managed the day and hour.
+                check(WindowsUpdatePolicies.Schedule("scheduled:7:23") == (7, 23) && WindowsUpdatePolicies.Schedule("scheduled") == (0, 3) && WindowsUpdatePolicies.ScheduleText(0, 3) == "Every day at 03:00"
+                        && WindowsUpdatePolicies.ScheduleText(2, 14) == "Every Monday at 14:00" && Throws(() => WindowsUpdatePolicies.Schedule("scheduled:8:0")) && Throws(() => WindowsUpdatePolicies.Edits("drivers", "exclude:1:2")),
+                    "WU-11 a schedule is a day (every day or Sunday to Saturday) and an hour; anything else is refused");
+                static bool Throws(Action action) { try { action(); return false; } catch (ArgumentException) { return true; } }
+                string auId = WindowsUpdatePolicies.IdOf("au");
+                var oldAfter = WindowsUpdatePolicies.Edits("au", "download").Take(2).ToArray();
+                var oldBefore = WindowsUpdatePolicies.Targets("au").Take(2).Select(t => t.Read()).ToArray();
+                foreach (var edit in oldAfter) edit.Write();
+                var records = Maintenance.Undo(journal);
+                records[auId] = new MaintenanceUndo(auId, oldBefore, oldAfter, Phase: "applied");
+                Maintenance.Save(records, journal);
+                view.TabForVerification("Policies");
+                UpdateLayout();
+                au = view.PolicyCardForVerification("au");
+                bool pickersBefore = view.ScheduleShownForVerification("au");
+                view.PolicyChooseForVerification("au", "Install on a schedule");
+                bool pickers = view.ScheduleShownForVerification("au");
+                view.ScheduleForVerification("au", 2, 4);
+                string applyLabel = view.ApplyLabelForVerification("au");
+                check(au.Now == "Now: Download, notify before install" && au.Saved == "Original saved" && !pickersBefore && pickers && applyLabel == "Apply: Install on a schedule, every monday at 04:00",
+                    $"WU-11 Automatic updates offers Install on a schedule with day and hour pickers, and Apply names the schedule ({applyLabel})");
+                await view.PolicyApplyForVerification("au");
+                au = view.PolicyCardForVerification("au");
+                var migrated = Maintenance.Undo(journal).GetValueOrDefault(auId);
+                check(Value(Au, "NoAutoUpdate") is 0 && Value(Au, "AUOptions") is 4 && Value(Au, "ScheduledInstallDay") is 2 && Value(Au, "ScheduledInstallTime") is 4
+                        && au.Now == "Now: Install on a schedule" && au.NowTone == "Muted" && au.Detail == "Every Monday at 04:00"
+                        && migrated != null && migrated.Before.Length == 4 && migrated.After.Length == 4 && migrated.Before.All(b => !b.Exists),
+                    $"WU-11 Apply writes AUOptions 4 with the day and hour; a record saved before the schedule existed keeps its original values ({au.Now}, {au.Detail}, {migrated?.Before.Length} saved)");
+                // WU-12: the facilitator services, on fixture service keys under the test-owned key.
+                const string Uso = @"SYSTEM\CurrentControlSet\Services\UsoSvc", Medic = @"SYSTEM\CurrentControlSet\Services\WaaSMedicSvc";
+                Write(Uso, "Start", 2);
+                Write(Medic, "Start", 3);
+                view.TabForVerification("Policies");
+                var facilitators = view.PolicyCardForVerification("facilitators");
+                view.PolicyChooseForVerification("facilitators", "Disabled");
+                await view.PolicyApplyForVerification("facilitators");
+                bool denied = WindowsUpdatePolicies.SystemDenied("facilitators");
+                var disabledCard = view.PolicyCardForVerification("facilitators");
+                check(facilitators.Now == "Now: Windows default" && facilitators.NowTone == "NetworkAllowed" && Value(Uso, "Start") is 4 && Value(Medic, "Start") is 4 && denied
+                        && disabledCard.Now == "Now: Disabled" && disabledCard.Saved == "Original saved",
+                    $"WU-12 disabling the update facilitators sets both services to Disabled and denies SYSTEM their keys, with the original saved ({facilitators.Now} -> {disabledCard.Now}, denied {denied})");
+                // WU-13: blocking the Windows Update servers.
+                view.PolicyChooseForVerification("block", "Blocked");
+                await view.PolicyApplyForVerification("block");
+                check(Value(Update, "DoNotConnectToWindowsUpdateInternetLocations") is 1 && Value(Update, "WUServer") as string == "\" \"" && Value(Update, "WUStatusServer") as string == "\" \""
+                        && Value(Update, "UpdateServiceUrlAlternate") as string == "\" \"" && Value(Au, "UseWUServer") is 1 && view.PolicyCardForVerification("block").Now == "Now: Blocked",
+                    "WU-13 blocking the servers points Windows Update at an empty server and stops it reaching Microsoft");
+                // WU-14: outside Policies the mode pill shows the three; clicking it opens Policies.
+                view.TabForVerification("Available");
+                UpdateLayout();
+                var mode = view.ModeForVerification;
+                view.ModeClickForVerification();
+                check(mode.SequenceEqual([("Updates: Install on a schedule", "Muted"), ("Facilitators disabled", "TransferWarn"), ("Servers blocked", "TransferError")])
+                        && view.ActiveTabForVerification == "Policies" && view.ModeForVerification.Length == 0,
+                    "WU-14 the mode pill shows how updates are managed and opens Policies: " + string.Join(", ", mode.Select(m => m.Text + "=" + m.Tone)));
+                await S1Verification.Snapshot(this, root, "windows-update-schedule");
+                await view.PolicyRestoreForVerification("block");
+                await view.PolicyRestoreForVerification("facilitators");
+                await view.PolicyRestoreForVerification("au");
+                check(Value(Update, "WUServer") == null && Value(Au, "UseWUServer") == null && Value(Update, "DoNotConnectToWindowsUpdateInternetLocations") == null
+                        && Value(Uso, "Start") is 2 && Value(Medic, "Start") is 3 && !WindowsUpdatePolicies.SystemDenied("facilitators")
+                        && Value(Au, "AUOptions") == null && Value(Au, "ScheduledInstallDay") == null && !Maintenance.Undo(journal).ContainsKey(auId),
+                    "WU-11..WU-13 Restore puts back the original values and the services' original permissions");
+                view.TabForVerification("Available");
+                UpdateLayout();
+                check(view.ModeForVerification.SequenceEqual([("Updates: Windows default", "Muted")]), "WU-14 with nothing set the mode pill shows Windows default alone: " + string.Join(", ", view.ModeForVerification.Select(m => m.Text)));
                 view.EditionForVerification = ("Core", 26300, true);
                 view.TabForVerification("Policies");
                 check(view.PolicyNotesForVerification.Any(n => n.StartsWith("Windows 11 Home ignores these policies")), "WU-07 on Windows 11 Home the tab says these policies are ignored");
@@ -274,9 +350,10 @@ public partial class MainWindow
             UpdateLayout();
             var offlineActions = view.ManualActionsForVerification;
             check(fake.CabUpdates == 1 && fake.Operations.Last().Op == "offline-search" && fake.Searches == searches && Settings.WindowsUpdateSource == "offline"
-                    && view.StatusForVerification.Contains("offline scan file of ") && view.StatusForVerification.Contains("turn on Manual download") && !offlineActions.Install && !offlineActions.Hide && !offlineActions.DownloadFilesShown
+                    && view.SummaryForVerification.Pills.First().StartsWith("Offline scan file of ") && view.SummaryForVerification.Pills.Last().StartsWith("Searched ")
+                    && view.SummaryForVerification.Note.Contains("Turn on Manual download") && !offlineActions.Install && !offlineActions.Hide && !offlineActions.DownloadFilesShown
                     && !view.SearchBarForVerification.Shown && view.SearchBarForVerification.Indeterminate,
-                "WU-08 the scan runs in the administrator session; what it finds is listed without Install or Hide: " + view.StatusForVerification);
+                "WU-08/WU-15 the scan runs in the administrator session; what it finds is listed without Install or Hide, the footer naming the scan file: " + string.Join(", ", view.SummaryForVerification.Pills) + " | " + view.SummaryForVerification.Note);
 
             // WU-09: manual download into a folder, then install from that folder.
             view.ManualForVerification(true);
@@ -299,9 +376,9 @@ public partial class MainWindow
             var manualSummary = view.SummaryForVerification;
             check(view.PillsForVerification(FakeWindowsUpdateAgent.Preview).Contains(("Files downloaded", "Accent")) && view.PillsForVerification(FakeWindowsUpdateAgent.Driver).Contains(("Skipped", "TransferWarn"))
                     && view.PillsForVerification(FakeWindowsUpdateAgent.Tool).Contains(("Failed", "TransferError")) && File.Exists(Path.Combine(incomplete, "KB5070003", "windows11.0-kb5070003-x64.msu"))
-                    && manualSummary.Pills.SequenceEqual(["1 downloaded", "1 skipped", "1 failed"]) && manualSummary.Tones.SequenceEqual(["Accent", "TransferWarn", "TransferError"])
-                    && manualSummary.Note.Contains("Install from folder stays refused") && manifest != null && manifest.Downloaded.Length == 1 && manifest.Skipped.Length == 1 && manifest.Failed.Length == 1
-                    && Settings.WindowsUpdateFolder == incomplete && manualSummary.Note.Contains("). Install from folder")
+                    && manualSummary.Pills.SequenceEqual(["1 downloaded", "1 skipped", "1 failed", "Install from folder refused for this folder"]) && manualSummary.Tones.SequenceEqual(["Accent", "TransferWarn", "TransferError", "TransferWarn"])
+                    && manifest != null && manifest.Downloaded.Length == 1 && manifest.Skipped.Length == 1 && manifest.Failed.Length == 1
+                    && Settings.WindowsUpdateFolder == incomplete && view.ErrorForVerification.Shown && view.ErrorForVerification.Title.Contains("KB890830")
                     && view.RowReasonForVerification(FakeWindowsUpdateAgent.Driver).StartsWith("Windows Update gives no download address"),
                 "WU-09 Download files fetches each update's files into a KB folder and records what was skipped or failed, each row showing why: " + string.Join(", ", manualSummary.Pills) + " | " + manualSummary.Note + " | " + view.RowReasonForVerification(FakeWindowsUpdateAgent.Driver));
             await S1Verification.Snapshot(this, root, "windows-update-manual");
@@ -319,9 +396,9 @@ public partial class MainWindow
             view.ActionForVerification("Install from folder…");
             UpdateLayout();
             var folderReview = view.ReviewCardForVerification;
-            check(folderReview.Shown && folderReview.Title == "Install 2 update files from " + complete && folderReview.Lines.Length == 2
+            check(folderReview.Shown && folderReview.Title == "Install 2 update files" && view.FolderFieldForVerification == complete && folderReview.Lines.Length == 2
                     && folderReview.Lines.Any(l => l.StartsWith(Path.Combine("KB5070003", "windows11.0-kb5070003-x64.msu")) && l.Contains("[Update package · wusa]"))
-                    && folderReview.Lines.Any(l => l.Contains("[Program]")) && folderReview.Go == "Install 2 files" && fake.Operations.Count == beforeFolder && !view.ErrorForVerification.Shown,
+                    && folderReview.Lines.Any(l => l.Contains("[Program]")) && folderReview.Go == "Install 2 files" && folderReview.Total.EndsWith(" in 2 files · Silent, in this order · Restart may be needed") && fake.Operations.Count == beforeFolder && !view.ErrorForVerification.Shown,
                 $"WU-09 a complete folder is reviewed first: each file, its kind and size ({folderReview.Title} | {string.Join(" / ", folderReview.Lines)} | {folderReview.Total})");
             await S1Verification.Snapshot(this, root, "windows-update-folder-review");
             view.ConfirmReviewForVerification();
@@ -332,14 +409,16 @@ public partial class MainWindow
             var folderResults = view.ReviewCardForVerification;
             var folderButtons = view.ReviewButtonsForVerification;
             var folderSummary = view.SummaryForVerification;
-            check(folderRun != null && folderRun.Ids.SequenceEqual([complete]) && folderResults.Shown && folderResults.Title == "Installed from " + complete
+            check(folderRun != null && folderRun.Ids.SequenceEqual([complete]) && folderResults.Shown && folderResults.Title == "Installed from folder" && folderResults.Total == "1 installed · 1 failed · Restart needed" 
                     && folderResults.Lines.Any(l => l.Contains("[Installed, restart needed]")) && folderResults.Lines.Any(l => l.Contains("[Failed]") && l.Contains("does not apply"))
                     && !folderButtons.Go && folderButtons.Cancel == "Close" && view.RestartBannerForVerification.Shown && folderSummary.Pills.SequenceEqual(["1 need a restart", "1 failed"]),
                 $"WU-09 Install from folder runs elevated and lists each file's result in the card, with the restart banner: {string.Join(" / ", folderResults.Lines)} | {string.Join(", ", folderSummary.Pills)}");
             await S1Verification.Snapshot(this, root, "windows-update-folder-results");
             view.ManualForVerification(false);
+            view.DownloadsSizeForVerification = 0;
             view.SourceForVerification("wu");
             await view.SearchTaskForVerification;
+            check(!view.FreeDownloadsForVerification.Shown, "MAINT-96 with no update downloads the free button is hidden");
             check(!view.ManualActionsForVerification.DownloadFilesShown && view.ManualActionsForVerification.Install && view.SourceTagForVerification == "wu" && !Settings.WindowsUpdateManual,
                 "WU-09 turning Manual download off and choosing Windows Update again restores the usual actions");
             check(ReferenceEquals(WindowsUpdate.Current, fake) && fake.Searches == 7 && fake.Downloads.All(d => d.StartsWith(root, StringComparison.OrdinalIgnoreCase)),
@@ -350,6 +429,7 @@ public partial class MainWindow
             view.ConfirmForVerification = null;
             view.FolderForVerification = null;
             view.EditionForVerification = null;
+            view.DownloadsSizeForVerification = null;
             WindowsUpdate.Current = saved;
             Settings.WindowsUpdateSource = savedSource;
             Settings.WindowsUpdateSuperseded = savedSuperseded;

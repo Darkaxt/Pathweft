@@ -24,6 +24,8 @@ internal static class MaintenanceCells
         if(category=="Cleanup")
             return state is "Unavailable" or "Cancelled" or "Access denied" or "Administrator review unavailable"?"RiskCaution":row.Bytes>0?"Accent":"Muted";
         if(category=="Startup"&&row.Type==MaintenanceStartup.LeftoverType)return "RiskCaution";
+        // MAINT-99: an entry whose program is gone is red in the table, as in its explanation.
+        if(category=="Startup"&&state==MaintenanceStartup.MissingState)return "RiskHigh";
         if(state is "Enabled" or "Running" or "Applied" or "Installed"||state.StartsWith("Installed ",StringComparison.Ordinal))return "NetworkAllowed";
         if(state=="Update available")return "Accent";
         if(state is "Needs review" or "Access denied" or "Unavailable" or "Still installed"||state==Maintenance.OutsideState||state.EndsWith(" pending",StringComparison.Ordinal))return "RiskCaution";

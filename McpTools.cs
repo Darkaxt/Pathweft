@@ -183,7 +183,7 @@ internal static partial class McpTools
     static async Task<object> CleanupSize(CleanupTarget target,CancellationToken cancel)
     {
         object Row(long? bytes,long? files,string method,string issue=null)=>new{id=target.Id,name=target.Name,description=target.Description,location=Empty(target.Root),size_bytes=bytes,files,method,issue};
-        if(target.Id is "user-temp" or "windows-temp" or "error-reports" or "thumbnail-cache")
+        if(target.Id is "user-temp" or "thumbnail-cache"||CleanupReview.Protected(target.Id))
         {
             if(!Directory.Exists(target.Root))return Row(0,0,"Folder does not exist");
             string root=Path.TrimEndingDirectorySeparator(Path.GetFullPath(target.Root));

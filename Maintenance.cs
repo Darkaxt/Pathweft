@@ -9,7 +9,7 @@ namespace FileExplorer;
 internal sealed record MaintenanceRow(string Id,string Name,string Scope,string State,string Details,long? Bytes=null,string Type="",string StartupMode="",bool CanChange=true,
     string Group="",string Recommendation="Not assessed",string Guidance="",string Source="",string RuleId="",string Goal="",string Risk="",
     string Publisher="",string Version="",string Installed="",string Package="",string Current="",string Expected="",
-    string PackageId="",string NewVersion="",bool IsFork=false)
+    string PackageId="",string NewVersion="",bool IsFork=false,string Location="",string LocationKind="",string Missing="")
 {
     public string RiskLabel=>Risk switch{"Caution"=>"▲ Caution","High"=>"◆ High",_=>""};
     public string Size=>Bytes is {} size?MainWindow.Fmt(size):"";
@@ -43,7 +43,7 @@ internal sealed record RegistryEdit(string Hive,string Path,string Name,Registry
     }
     internal bool Same(RegistryEdit other)=>Exists==other.Exists&&(!Exists||Kind==other.Kind&&Value.GetRawText()==other.Value.GetRawText());
 }
-internal sealed record MaintenanceUndo(string Id,RegistryEdit[] Before,RegistryEdit[] After,string Service=null,uint ServiceStart=0,bool ServiceDelayed=false,string Phase="prepared",StartupFileState StartupFile=null,StartupTaskState StartupTask=null,StartupTaskState[] Tasks=null,ComponentState[] Components=null);
+internal sealed record MaintenanceUndo(string Id,RegistryEdit[] Before,RegistryEdit[] After,string Service=null,uint ServiceStart=0,bool ServiceDelayed=false,string Phase="prepared",StartupFileState StartupFile=null,StartupTaskState StartupTask=null,StartupTaskState[] Tasks=null,ComponentState[] Components=null,string[] Security=null);
 
 // Catalogue/Run enumeration adapted from SysOptimizer StartupService, ServiceManager
 // and TweakService (6ddd104, MIT). No donor automatic optimization is imported.
@@ -211,6 +211,7 @@ internal static class Maintenance
         foreach(var task in saved.Tasks??[])MaintenanceTweakTasks.Set(task,task.Enabled,missingAllowed:true);
         bool restart=saved.Components is {Length:>0}&&MaintenanceFeatures.Set(saved.Components);
         foreach(var before in saved.Before)before.Write();
+        WindowsUpdatePolicies.RestoreSecurity(saved);
         if(saved.Before.Any(x=>!x.Same(x.Read())))throw new IOException("Windows did not restore all original values; the saved state is retained");
         records.Remove(id);Save(records,journal);
         return restart;
@@ -233,11 +234,14 @@ internal static class Maintenance
         // WU-07: a Windows Update policy row, including the former Windows tweak "Drivers in Windows Update".
         else if(WindowsUpdatePolicies.KeyOf(saved.Id) is {} policy)
         {
-            allowed=WindowsUpdatePolicies.Targets(policy);
+            // A record from before a row managed more values (Automatic updates before its schedule) restores its own values.
+            allowed=WindowsUpdatePolicies.Targets(policy);if(saved.Before.Length<allowed.Length)allowed=allowed[..saved.Before.Length];
             if(saved.Tasks is {Length:>0}||saved.Components is {Length:>0})throw new InvalidDataException("Saved state differs from this Windows Update policy");
+            if(saved.Security!=null&&(policy!="facilitators"||saved.Security.Length!=allowed.Length))throw new InvalidDataException("Saved permissions differ from this Windows Update policy");
         }
         else
         {
+            if(saved.Security!=null)throw new InvalidDataException("Saved permissions differ from this maintenance action");
             allowed=TweakEdits(saved.Id);var paths=Tweak(saved.Id).TaskPaths;
             if(saved.Tasks?.Any(t=>!paths.Contains(t.Path,StringComparer.OrdinalIgnoreCase))==true)throw new InvalidDataException("Saved tasks differ from this maintenance action");
             var declared=Tweak(saved.Id).Components;

@@ -1,6 +1,14 @@
 # Every release's notes, newest first, shown by What's new (WhatsNewWindow.cs).
 # "## version | date | title", then the notes: "- " a point, a line in ** ** a heading, anything else a paragraph.
 
+## 1.1.204 | 2026-12-11 | Startup clean-up, Windows Update modes
+- **Startup**: Clean all cleans every leftover startup switch at once, and cleaned ones leave the list; Restore cleaned brings them back.
+- **Startup**: shortcuts, Run entries, scheduled tasks and services whose program was deleted now show Target missing in red, with the missing file. Clean all disables them too, and Restore puts each back.
+- **Startup**: the Details column is now Location, showing where each entry lives, and Open location shows it: a file in Pathweft, a registry value in Registry Editor, a task in Task Scheduler.
+- **Windows Update**: Automatic updates can install on a schedule you pick; Update facilitators can be disabled so Windows stops installing and restarting by itself; the Windows Update servers can be blocked. A pill beside the options shows the current mode and opens Policies.
+- **Windows Update**: progress, results, failures and the folder installs show as chips, bars and fields instead of sentences.
+- **Cleanup**: Windows Update downloads and the Delivery Optimization cache are new rows, and the Windows Update page offers Free update downloads after a search.
+
 ## 1.1.203 | 2026-12-10 | Previews: a responsive window while long files open
 - **Preview**: a long Markdown file or an ebook chapter with many pictures was read and prepared on the window's own thread, so Pathweft stopped responding for a moment while it opened. That work now happens in the background and the window stays responsive; the next ebook part opens the same way.
 - **Preview from archives**: moving on from a file inside an archive before it was unpacked for the preview now stops the unpacking, and the unpacked copy is deleted in the background.

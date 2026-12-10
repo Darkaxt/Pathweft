@@ -20,7 +20,7 @@ internal sealed class WindowsUpdateView : Grid
         internal WuUpdate Update;internal Border Root;internal CheckBox Box;internal WrapPanel Pills;internal Grid Progress;internal ProgressBar Bar;internal TextBlock Phase;
         internal Border Result;internal TextBlock Reason;internal string ResultTone="";
     }
-    sealed class PolicyParts{internal Border Now,Saved,Recommended;internal Button[] Choices;internal Button Apply,Restore;internal TextBlock Detail;}
+    sealed class PolicyParts{internal Border Now,Saved,Recommended;internal Button[] Choices;internal Button Apply,Restore;internal TextBlock Detail;internal ComboBox Day,Hour;}
     Border tabStrip;readonly Button[] tabButtons=new Button[Tabs.Length];readonly TextBlock[] tabCounts=new TextBlock[Tabs.Length];
     readonly Button windowsSource=new(){Content="Windows Update"},microsoftSource=new(){Content="Microsoft Update"},offlineSource=new(){Content="Offline scan"};
     readonly Button searchAgain=new(){Content="Search again",MinHeight=30,Margin=new(8,0,0,0)};
@@ -52,12 +52,22 @@ internal sealed class WindowsUpdateView : Grid
     readonly Border review=new(){CornerRadius=new(8),BorderThickness=new(1),Padding=new(12,10,12,10),Margin=new(0,8,0,0),Visibility=Visibility.Collapsed};
     readonly TextBlock reviewTitle=new(){FontWeight=FontWeights.SemiBold,FontSize=14};
     readonly StackPanel reviewRows=new(){Margin=new(0,6,0,6)};
-    readonly TextBlock reviewTotal=new(){VerticalAlignment=VerticalAlignment.Center,TextWrapping=TextWrapping.Wrap};
+    // WU-15: the review card's totals are chips (size, licence terms, restart; for a folder, its results bar and legend).
+    readonly WrapPanel reviewFacts=new(){VerticalAlignment=VerticalAlignment.Center};
     readonly Button reviewGo=new(){MinHeight=32,Margin=new(10,0,0,0)},reviewCancel=new(){Content="Cancel",MinHeight=32,Margin=new(8,0,0,0)};
     // The running operation: a determinate overall bar with "i / N" and Stop.
     readonly Grid operation=new(){Margin=new(0,8,0,0),Visibility=Visibility.Collapsed};
     readonly ProgressBar overall=new(){Maximum=100,Height=6,VerticalAlignment=VerticalAlignment.Center};
     readonly TextBlock overallStep=new(){Margin=new(10,0,0,0),VerticalAlignment=VerticalAlignment.Center,FontSize=11};
+    // WU-15: the phase as a chip before the bar, the percent right-aligned after it.
+    readonly Decorator phaseHost=new(){Margin=new(0,0,10,0),VerticalAlignment=VerticalAlignment.Center};
+    readonly TextBlock overallPercent=new(){Margin=new(10,0,0,0),VerticalAlignment=VerticalAlignment.Center,FontSize=11,MinWidth=34,TextAlignment=TextAlignment.Right};
+    // WU-14: the update policies in effect, as chips; a click opens the Policies tab.
+    readonly Button modePill=new(){MinHeight=28,Margin=new(10,0,0,0),VerticalAlignment=VerticalAlignment.Center};readonly WrapPanel modeChips=new();
+    internal event Action<string> OpenFolder;
+    // MAINT-96: Windows Update's downloaded files, measured after each search; the button opens their Cleanup row.
+    internal event Action FreeDownloads;
+    readonly Button freeDownloads=new(){Content="Free update downloads…"};long? downloadsSize=0;
     readonly TextBlock overallText=new(){Margin=new(0,4,0,0),TextTrimming=TextTrimming.CharacterEllipsis};
     readonly Button stopOperation=new(){Content="Stop",MinHeight=28,Margin=new(10,0,0,0)};
     readonly WrapPanel actions=new(){Margin=new(0,10,0,0)};
@@ -71,7 +81,7 @@ internal sealed class WindowsUpdateView : Grid
     CancellationTokenSource searchStop,operationStop;Task searchTask,operationTask=Task.CompletedTask;bool searched,searchingNow,operating,disposed;string pendingReview;
     // WU-07: the state chosen on each policy card before Apply; WU-09: the folder the review card installs from.
     readonly Dictionary<string,string> policyChoice=new();readonly Dictionary<string,PolicyParts> policyCards=new();
-    bool policyBusy;Task policyTask=Task.CompletedTask;string pendingFolder,offlineNote="";
+    bool policyBusy;Task policyTask=Task.CompletedTask;string pendingFolder;
     internal bool Busy=>searchingNow||operating||policyBusy;
     internal int AvailableCount=>found?.Available.Length??0;
     internal (string Group,int Count)[] GroupCounts=>found==null?[]:WindowsUpdate.Groups.Select(g=>(g,found.Available.Count(u=>u.Group==g))).Where(x=>x.Item2>0).ToArray();
@@ -87,7 +97,9 @@ internal sealed class WindowsUpdateView : Grid
         var sources=new StackPanel{Orientation=Orientation.Horizontal,VerticalAlignment=VerticalAlignment.Center,Margin=new(12,0,0,6)};
         sources.Children.Add(Pill(windowsSource,microsoftSource,offlineSource));sources.Children.Add(searchAgain);
         var options=new StackPanel{Orientation=Orientation.Horizontal,VerticalAlignment=VerticalAlignment.Center,Margin=new(12,0,0,6)};
-        options.Children.Add(superseded);options.Children.Add(manual);
+        options.Children.Add(superseded);options.Children.Add(manual);options.Children.Add(modePill);
+        modePill.Content=modeChips;modePill.SetResourceReference(StyleProperty,"AuxiliaryAction");AutomationProperties.SetName(modePill,"Update policies now in effect");
+        modePill.ToolTip="The update policies now in effect. Click to change them on the Policies tab.";modePill.Click+=(_,_)=>ShowTab("Policies");
         AutomationProperties.SetName(windowsSource,"Search Windows Update");AutomationProperties.SetName(microsoftSource,"Search Microsoft Update");AutomationProperties.SetName(offlineSource,"Search with the offline scan file");
         windowsSource.ToolTip="Updates for Windows, its drivers and Microsoft Defender";
         microsoftSource.ToolTip="Windows Update and updates for other Microsoft products, such as Office";
@@ -143,9 +155,8 @@ internal sealed class WindowsUpdateView : Grid
         // Row 3: the review card.
         var reviewBody=new StackPanel();reviewBody.Children.Add(reviewTitle);reviewBody.Children.Add(reviewRows);
         var reviewFoot=new DockPanel();var reviewButtons=new StackPanel{Orientation=Orientation.Horizontal};reviewButtons.Children.Add(reviewGo);reviewButtons.Children.Add(reviewCancel);
-        DockPanel.SetDock(reviewButtons,Dock.Right);reviewFoot.Children.Add(reviewButtons);reviewFoot.Children.Add(reviewTotal);reviewBody.Children.Add(reviewFoot);
+        DockPanel.SetDock(reviewButtons,Dock.Right);reviewFoot.Children.Add(reviewButtons);reviewFoot.Children.Add(reviewFacts);reviewBody.Children.Add(reviewFoot);
         review.Child=reviewBody;review.SetResourceReference(Border.BackgroundProperty,"Palette.0AFFFFFF");review.SetResourceReference(Border.BorderBrushProperty,"CardBorder");
-        reviewTotal.SetResourceReference(TextBlock.ForegroundProperty,"Muted");
         reviewGo.SetResourceReference(StyleProperty,"DialogPrimary");reviewCancel.SetResourceReference(StyleProperty,"AuxiliaryAction");
         reviewGo.Click+=(_,_)=>
         {
@@ -155,16 +166,19 @@ internal sealed class WindowsUpdateView : Grid
         reviewCancel.Click+=(_,_)=>HideReview();
         SetRow(review,3);Children.Add(review);
         // Row 4: the running operation.
-        operation.ColumnDefinitions.Add(new(){Width=new GridLength(1,GridUnitType.Star)});operation.ColumnDefinitions.Add(new(){Width=GridLength.Auto});operation.ColumnDefinitions.Add(new(){Width=GridLength.Auto});
+        operation.ColumnDefinitions.Add(new(){Width=GridLength.Auto});operation.ColumnDefinitions.Add(new(){Width=new GridLength(1,GridUnitType.Star)});
+        operation.ColumnDefinitions.Add(new(){Width=GridLength.Auto});operation.ColumnDefinitions.Add(new(){Width=GridLength.Auto});operation.ColumnDefinitions.Add(new(){Width=GridLength.Auto});
         operation.RowDefinitions.Add(new(){Height=GridLength.Auto});operation.RowDefinitions.Add(new(){Height=GridLength.Auto});
-        SetColumn(overallStep,1);SetColumn(stopOperation,2);SetRow(overallText,1);SetColumnSpan(overallText,3);
-        overallStep.SetResourceReference(TextBlock.ForegroundProperty,"Muted");overallText.SetResourceReference(TextBlock.ForegroundProperty,"Muted");
-        System.Windows.Documents.Typography.SetNumeralAlignment(overallStep,FontNumeralAlignment.Tabular);
-        operation.Children.Add(overall);operation.Children.Add(overallStep);operation.Children.Add(stopOperation);operation.Children.Add(overallText);
+        SetColumn(overall,1);SetColumn(overallPercent,2);SetColumn(overallStep,3);SetColumn(stopOperation,4);SetRow(overallText,1);SetColumnSpan(overallText,5);
+        overallStep.SetResourceReference(TextBlock.ForegroundProperty,"Muted");overallText.SetResourceReference(TextBlock.ForegroundProperty,"Muted");overallPercent.SetResourceReference(TextBlock.ForegroundProperty,"Palette.E8EEF6");
+        System.Windows.Documents.Typography.SetNumeralAlignment(overallStep,FontNumeralAlignment.Tabular);System.Windows.Documents.Typography.SetNumeralAlignment(overallPercent,FontNumeralAlignment.Tabular);
+        operation.Children.Add(phaseHost);operation.Children.Add(overall);operation.Children.Add(overallPercent);operation.Children.Add(overallStep);operation.Children.Add(stopOperation);operation.Children.Add(overallText);
         stopOperation.SetResourceReference(StyleProperty,"AuxiliaryAction");stopOperation.Click+=(_,_)=>StopOperation();AutomationProperties.SetName(stopOperation,"Stop the Windows Update operation");
         SetRow(operation,4);Children.Add(operation);
         // Row 5: actions; row 6: the status bar with its result pills.
-        foreach(var button in new[]{install,download,hide,downloadFiles,installFolder,unhide,uninstall,selectAll,clear,unregister})
+        freeDownloads.ToolTip="Open Cleanup at Windows Update downloads: the files Windows Update keeps after installing. Review and clean them there.";
+        freeDownloads.Click+=(_,_)=>FreeDownloads?.Invoke();
+        foreach(var button in new[]{install,download,hide,downloadFiles,installFolder,unhide,uninstall,selectAll,clear,unregister,freeDownloads})
         {button.MinHeight=32;button.Margin=new(0,0,8,6);button.SetResourceReference(StyleProperty,"AuxiliaryAction");AutomationProperties.SetName(button,(string)button.Content);actions.Children.Add(button);}
         install.ToolTip="Review the selected updates, then download and install them in the administrator session";
         download.ToolTip="Download the selected updates without installing them";
@@ -191,6 +205,25 @@ internal sealed class WindowsUpdateView : Grid
         var pill=new Border{Child=row,VerticalAlignment=VerticalAlignment.Center};pill.SetResourceReference(StyleProperty,"NetworkPill");return pill;
     }
     static void Callout(Border border,string tone){border.SetResourceReference(Border.BorderBrushProperty,tone);border.SetResourceReference(Border.BackgroundProperty,"Palette.0AFFFFFF");}
+    void SetPhase(string phase,double? percent=null)
+    {
+        phaseHost.Child=Chip(phase,phase switch{"Downloading" or "Removing"=>"Accent","Installing"=>"NetworkAllowed",_=>"Muted"});
+        overallPercent.Text=percent is {} p?$"{p:0}%":"";
+    }
+    void RenderMode()
+    {
+        modeChips.Children.Clear();modePill.Visibility=tab=="Policies"?Visibility.Collapsed:Visibility.Visible;
+        static string Read(string key)
+        {
+            try{return WindowsUpdatePolicies.Read(key,null).State;}
+            catch(Exception failure)when(failure is IOException or UnauthorizedAccessException or System.Security.SecurityException or InvalidOperationException){return "unreadable";}
+        }
+        var au=WindowsUpdatePolicies.Find("au");string state=Read("au");
+        string label=au.Choices.FirstOrDefault(c=>c.Key==state)?.Label??(state=="custom"?"Custom value":"Cannot be read");
+        modeChips.Children.Add(Chip("Updates: "+label,state==au.Recommended?"NetworkAllowed":state is "custom" or "unreadable"?"TransferWarn":"Muted"));
+        if(Read("facilitators")=="disabled")modeChips.Children.Add(Chip("Facilitators disabled","TransferWarn"));
+        if(Read("block")=="blocked")modeChips.Children.Add(Chip("Servers blocked","TransferError"));
+    }
     // Outlined, as the Maintenance chips: a filled chip in the warning colour leaves too little contrast for its label.
     internal static Border Chip(string text,string tone)
     {
@@ -226,8 +259,8 @@ internal sealed class WindowsUpdateView : Grid
     }
     async Task Search(CancellationTokenSource stop,bool keepSummary)
     {
-        var agent=WindowsUpdate.Current;bool microsoft=Settings.WindowsUpdateSource=="mu",offline=Settings.WindowsUpdateSource=="offline";searchingNow=true;
-        searching.Visibility=Visibility.Visible;searchBar.IsIndeterminate=true;Pulse(searchBar,true);error.Visibility=Visibility.Collapsed;SearchError=null;
+        var agent=WindowsUpdate.Current;bool microsoft=Settings.WindowsUpdateSource=="mu",offline=Settings.WindowsUpdateSource=="offline";searchingNow=true;string scanFile="";bool scanDownloaded=false;
+        searching.Visibility=Visibility.Visible;searchBar.IsIndeterminate=true;Pulse(searchBar,true);if(!keepSummary)error.Visibility=Visibility.Collapsed;SearchError=null;
         searchText.Text=offline?"Checking the offline scan file…":microsoft?"Searching Microsoft Update…":"Searching Windows Update…";if(!keepSummary)status.Text=searchText.Text;UpdateActions();Changed?.Invoke();
         try
         {
@@ -245,7 +278,7 @@ internal sealed class WindowsUpdateView : Grid
                 searchBar.IsIndeterminate=true;Pulse(searchBar,true);searchText.Text="Scanning with the offline file in the administrator session…";if(!keepSummary)status.Text=searchText.Text;
                 var scan=await agent.Run(new WuOperation("offline-search",[],Settings.WindowsUpdateSuperseded),null,stop.Token);
                 if(scan.Cancelled||scan.Search==null)throw new OperationCanceledException();
-                result=scan.Search;offlineNote=$" · offline scan file of {cab.Published.ToLocalTime():d}"+(cab.Downloaded?", downloaded now":"");
+                result=scan.Search;scanFile=$"Offline scan file of {cab.Published.ToLocalTime():d}";scanDownloaded=cab.Downloaded;
             }
             else
             {
@@ -260,8 +293,15 @@ internal sealed class WindowsUpdateView : Grid
             try{history=await agent.History(stop.Token);historyError=null;}
             catch(Exception failure)when(failure is IOException or UnauthorizedAccessException or InvalidOperationException){history=[];historyError=failure.Message;}
             if(stop!=searchStop||disposed)return;
-            if(!keepSummary)status.Text=$"{result.Available.Length:N0} available · {result.Installed.Length:N0} installed · {result.Hidden.Length:N0} hidden · searched {DateTime.Now:t}"+
-                (offline?offlineNote+(Settings.WindowsUpdateManual?"":" · turn on Manual download to fetch and install what it found"):microsoft&&!registered?" · Microsoft Update is not registered, Windows Update searched":"");
+            // WU-15: the tabs carry the counts; the footer keeps the source, when it searched and a short hint.
+            if(!keepSummary)
+            {
+                var pills=new List<MaintenanceStatusBar.Pill>{new(offline?scanFile:microsoft&&registered?"Microsoft Update":"Windows Update","Accent")};
+                if(scanDownloaded)pills.Add(new("Scan file downloaded now","Muted"));
+                string searchedAt=$"Searched {DateTime.Now:t}";pills.Add(new(searchedAt,"Muted"));
+                statusBar.Show(new(searchedAt,[..pills],offline&&!Settings.WindowsUpdateManual?"Turn on Manual download to fetch and install what the offline scan found.":
+                    microsoft&&!registered?"Microsoft Update is not registered, so Windows Update was searched.":""));
+            }
         }
         catch(OperationCanceledException){if(stop==searchStop&&!keepSummary)status.Text=searched?"Search stopped. The previous results stay listed.":"Search stopped.";}
         catch(Exception failure)when(failure is IOException or UnauthorizedAccessException or InvalidOperationException or System.Runtime.InteropServices.COMException or TypeLoadException or System.Net.Http.HttpRequestException)
@@ -276,6 +316,14 @@ internal sealed class WindowsUpdateView : Grid
             if(stop==searchStop){searchingNow=false;searching.Visibility=Visibility.Collapsed;Pulse(searchBar,false);searchBar.IsIndeterminate=true;}
             if(!disposed){UpdateSource();Render();Changed?.Invoke();}
         }
+        if(!disposed)await MeasureDownloads();
+    }
+    async Task MeasureDownloads()
+    {
+#if DEBUG
+        if(DownloadsSizeForVerification is {} forced){downloadsSize=forced;UpdateActions();return;}
+#endif
+        downloadsSize=await Task.Run(CleanupReview.UpdateDownloadsSize);if(!disposed)UpdateActions();
     }
     // Only a failed search feeds the Maintenance card's error state; operation and policy errors stay on the page.
     void ShowError(string title,string text,bool search=true){if(search)SearchError=text;errorTitle.Text=title;errorText.Text=text;error.Visibility=Visibility.Visible;}
@@ -300,7 +348,7 @@ internal sealed class WindowsUpdateView : Grid
         tabCounts[3].Text=searched?history.Length.ToString("N0"):"";
         historyBar.Visibility=tab=="History"?Visibility.Visible:Visibility.Collapsed;
         list.Children.Clear();rows.Clear();policyCards.Clear();
-        UpdateSource();
+        UpdateSource();RenderMode();
         if(tab=="History"){RenderHistory();return;}
         if(tab=="Policies"){RenderPolicies();return;}
         var shown=Shown;
@@ -462,6 +510,8 @@ internal sealed class WindowsUpdateView : Grid
         uninstall.ToolTip=picked.Length>0&&!picked.All(u=>u.Uninstallable)?"Some selected updates cannot be uninstalled":"Remove the selected updates with Windows' own wusa";
         selectAll.IsEnabled=clear.IsEnabled=idle;searchAgain.IsEnabled=windowsSource.IsEnabled=microsoftSource.IsEnabled=offlineSource.IsEnabled=superseded.IsEnabled=manual.IsEnabled=!operating&&!policyBusy&&!disposed;
         register.IsEnabled=unregister.IsEnabled=idle;restartNow.IsEnabled=!operating;
+        freeDownloads.Visibility=!policies&&!historyTab&&downloadsSize!=0?Visibility.Visible:Visibility.Collapsed;freeDownloads.IsEnabled=idle;
+        freeDownloads.Content=downloadsSize is >0?$"Free {MainWindow.Fmt(downloadsSize.Value)} of update downloads…":"Free update downloads…";
     }
 
     void ShowReview(string op)
@@ -482,7 +532,9 @@ internal sealed class WindowsUpdateView : Grid
             reviewRows.Children.Add(line);
         }
         long total=picked.Sum(u=>Math.Max(0,u.MaxSize));int eulas=picked.Count(u=>u.EulaRequired);
-        reviewTotal.Text=$"Up to {MainWindow.Fmt(total)} to download"+(eulas>0?$" · {eulas:N0} with license terms to accept":"")+(op=="install"&&picked.Any(u=>u.Reboot)?" · Windows will need a restart":"");
+        reviewFacts.Children.Clear();reviewFacts.Children.Add(Chip($"Up to {MainWindow.Fmt(total)} to download","Accent"));
+        if(eulas>0)reviewFacts.Children.Add(Chip($"{eulas:N0} with license terms","TransferWarn"));
+        if(op=="install"&&picked.Any(u=>u.Reboot))reviewFacts.Children.Add(Chip("Restart needed","TransferWarn"));
         reviewGo.Content=op=="install"?(picked.Length==1?"Install 1 update":$"Install {picked.Length:N0} updates"):(picked.Length==1?"Download 1 update":$"Download {picked.Length:N0} updates");
         AutomationProperties.SetName(reviewGo,(string)reviewGo.Content);
         review.Visibility=Visibility.Visible;Changed?.Invoke();
@@ -514,7 +566,7 @@ internal sealed class WindowsUpdateView : Grid
         var targets=ids.Select(id=>rows.GetValueOrDefault(id)).Where(r=>r!=null).ToArray();
         foreach(var row in targets){results.Remove(row.Update.Id);if(row.Result!=null){row.Pills.Children.Remove(row.Result);row.Result=null;}}
         string verb=op switch{"install"=>"Installing","install-folder"=>"Installing from the folder","download"=>"Downloading","hide"=>"Hiding","unhide"=>"Unhiding","uninstall"=>"Removing","register"=>"Registering Microsoft Update","unregister"=>"Unregistering Microsoft Update",_=>op};
-        operation.Visibility=Visibility.Visible;overall.Value=0;overall.IsIndeterminate=true;Pulse(overall,true);overallStep.Text=$"0 / {ids.Length}";
+        operation.Visibility=Visibility.Visible;overall.Value=0;overall.IsIndeterminate=true;Pulse(overall,true);overallStep.Text=$"0 / {ids.Length}";SetPhase("Waiting");error.Visibility=Visibility.Collapsed;
         overallText.Text="Waiting for the administrator session…";status.Text=verb+"…";UpdateActions();Changed?.Invoke();
         Row current=null;WuOperationResult result=null;
         void Report(WuProgress progress)
@@ -525,7 +577,7 @@ internal sealed class WindowsUpdateView : Grid
             if(current!=null&&current!=row&&current.Progress.Visibility==Visibility.Visible&&current.Bar.Value>=100)current.Progress.Visibility=Visibility.Collapsed;
             current=row;
             string title=row?.Update.Title??progress.Id??"";
-            overallText.Text=progress.Phase switch{"Finding"=>"Finding "+title,"Downloading"=>$"Downloading {title}",_=>$"{progress.Phase} {title}"};
+            SetPhase(progress.Phase,progress.Overall);overallText.Text=title;
             if(row!=null&&progress.Phase is "Downloading" or "Installing" or "Removing")
             {
                 row.Progress.Visibility=Visibility.Visible;row.Bar.IsIndeterminate=progress.Phase=="Removing";row.Bar.Value=progress.Percent;
@@ -570,12 +622,13 @@ internal sealed class WindowsUpdateView : Grid
         Add(items.Count(i=>i.Result=="Skipped"),"skipped","TransferWarn");
         Add(items.Count(i=>i.Result=="Failed"),"failed","TransferError");
         Add(items.Count(i=>i.Result=="NotStarted"),"not started","Muted");
-        string text=string.Join(" · ",pills.Select(p=>p.Text))+(result.Cancelled?" · stopped":"");
-        string note=items.FirstOrDefault(i=>i.Result=="Failed") is {} first?"First failure: "+(first.Title.Length>0?first.Title+": ":"")+first.Message:result.Cancelled?"Stopped; what finished stays done.":"";
+        // WU-15: pills only; Stopped is its own pill, the first failure an error callout titled with the update, the refusal its own chip.
+        if(result.Cancelled)pills.Add(new("Stopped","Muted"));
         // WU-09: a folder with skipped or failed downloads is refused by Install from folder until they are downloaded again.
-        if(op=="manual"&&items.Any(i=>i.Result is "Skipped" or "Failed" or "NotStarted"))note=(note.Length>0?note.TrimEnd('.')+". ":"")+"Install from folder stays refused for this folder until those updates are downloaded into it.";
-        if(!string.IsNullOrEmpty(extra))note=(note.Length>0?note+" ":"")+extra;
-        statusBar.Show(new(text.Length>0?text:"Nothing changed.",[..pills],note));
+        if(op=="manual"&&items.Any(i=>i.Result is "Skipped" or "Failed" or "NotStarted"))pills.Add(new("Install from folder refused for this folder","TransferWarn"));
+        if(items.FirstOrDefault(i=>i.Result=="Failed") is {} first)ShowError(first.Title.Length>0?first.Title:"An update failed",first.Message.Length>0?first.Message:"Windows Update reported a failure without a reason.",false);
+        string text=string.Join(" · ",pills.Select(p=>p.Text));
+        statusBar.Show(new(text.Length>0?text:"Nothing changed.",[..pills],extra??""));
     }
     void StopOperation()
     {
@@ -612,9 +665,9 @@ internal sealed class WindowsUpdateView : Grid
     {
         empty.Visibility=Visibility.Collapsed;
         var (edition,build,home)=Edition();
-        var head=new TextBlock{TextWrapping=TextWrapping.Wrap,Margin=new(2,0,0,8),
-            Text=$"Windows Update policies of {(edition.Length>0?"Windows "+edition:"this Windows")}, build {build}. Pathweft saves the original values before its first change, so Restore puts back exactly what was there before."};
-        head.SetResourceReference(TextBlock.ForegroundProperty,"Muted");list.Children.Add(head);
+        // WU-15: edition and build as chips; each card's Original saved chip says what Restore returns.
+        var head=new WrapPanel{Margin=new(2,0,0,8)};head.Children.Add(Chip(edition.Length>0?"Windows "+edition:"Windows","Muted"));head.Children.Add(Chip($"Build {build}","Muted"));
+        AutomationProperties.SetName(head,$"Windows {edition} build {build}");list.Children.Add(head);
         Border Note(string text,string tone)
         {
             var body=new TextBlock{Text=text,TextWrapping=TextWrapping.Wrap};body.SetResourceReference(TextBlock.ForegroundProperty,tone);
@@ -636,7 +689,9 @@ internal sealed class WindowsUpdateView : Grid
         catch(Exception failure)when(failure is IOException or UnauthorizedAccessException or System.Security.SecurityException or InvalidOperationException)
         {state=new(policy.Key,"unreadable",failure.Message,journal?.ContainsKey(WindowsUpdatePolicies.IdOf(policy.Key))==true);}
         string Label(string key)=>policy.Choices.FirstOrDefault(c=>c.Key==key)?.Label??(key=="custom"?"Custom value":"Cannot be read");
-        string pending=policyChoice.GetValueOrDefault(policy.Key)??state.State;
+        // WU-11: a schedule is "scheduled:day:hour"; the buttons compare its first part.
+        string current=state.State=="scheduled"?$"scheduled:{state.Day}:{state.Hour}":state.State;
+        string pending=policyChoice.GetValueOrDefault(policy.Key)??current,pendingBase=pending.Split(':')[0];
         var body=new StackPanel();
         var top=new WrapPanel();body.Children.Add(top);
         var title=new TextBlock{Text=policy.Title,FontWeight=FontWeights.SemiBold,FontSize=14,VerticalAlignment=VerticalAlignment.Center,Margin=new(0,0,10,2)};
@@ -650,24 +705,32 @@ internal sealed class WindowsUpdateView : Grid
         var description=new TextBlock{Text=policy.Description,TextWrapping=TextWrapping.Wrap,Margin=new(0,4,0,8)};description.SetResourceReference(TextBlock.ForegroundProperty,"Muted");body.Children.Add(description);
         parts.Choices=policy.Choices.Select(choice=>
         {
-            var button=new Button{Content=choice.Label,ToolTip=choice.Tip,Tag=choice.Key==pending?"on":null,IsEnabled=!Busy&&!disposed};
+            var button=new Button{Content=choice.Label,ToolTip=choice.Tip,Tag=choice.Key==pendingBase?"on":null,IsEnabled=!Busy&&!disposed};
             AutomationProperties.SetName(button,policy.Title+": "+choice.Label);
-            button.Click+=(_,_)=>{policyChoice[policy.Key]=choice.Key;Render();};
+            button.Click+=(_,_)=>{policyChoice[policy.Key]=choice.Key!="scheduled"?choice.Key:state.State=="scheduled"?current:"scheduled:0:3";Render();};
             return button;
         }).ToArray();
         var pill=Pill(parts.Choices);pill.HorizontalAlignment=HorizontalAlignment.Left;body.Children.Add(pill);
+        if(policy.Key=="au"&&pendingBase=="scheduled")body.Children.Add(ScheduleRow(policy,pending,parts));
         var recommendation=new DockPanel{Margin=new(0,8,0,0)};
         parts.Recommended=Chip("Recommended: "+Label(policy.Recommended),"NetworkAllowed");parts.Recommended.VerticalAlignment=VerticalAlignment.Top;DockPanel.SetDock(parts.Recommended,Dock.Left);
         var reason=new TextBlock{Text=policy.Reason,TextWrapping=TextWrapping.Wrap,Margin=new(4,1,0,0)};reason.SetResourceReference(TextBlock.ForegroundProperty,"Palette.E8EEF6");
         recommendation.Children.Add(parts.Recommended);recommendation.Children.Add(reason);body.Children.Add(recommendation);
-        parts.Detail=new TextBlock{FontSize=11,TextWrapping=TextWrapping.Wrap,Margin=new(0,6,0,0),Text=state.Detail.Length>0?(state.State=="unreadable"?"":"Set now: ")+state.Detail:""};
-        parts.Detail.SetResourceReference(TextBlock.ForegroundProperty,state.State=="unreadable"?"TransferError":"Muted");if(parts.Detail.Text.Length>0)body.Children.Add(parts.Detail);
+        // WU-15: what is set now is a labelled field.
+        parts.Detail=new TextBlock{FontSize=11,TextWrapping=TextWrapping.Wrap,Text=state.Detail};
+        parts.Detail.SetResourceReference(TextBlock.ForegroundProperty,state.State=="unreadable"?"TransferError":"Palette.E8EEF6");
+        if(state.Detail.Length>0)
+        {
+            var field=new DockPanel{Margin=new(0,6,0,0)};var name=new TextBlock{Text=state.State=="unreadable"?"Cannot be read":state.State=="scheduled"?"Schedule":"Registry value",FontSize=11,Width=110};
+            name.SetResourceReference(TextBlock.ForegroundProperty,"Muted");DockPanel.SetDock(name,Dock.Left);field.Children.Add(name);field.Children.Add(parts.Detail);body.Children.Add(field);
+        }
         var buttons=new StackPanel{Orientation=Orientation.Horizontal,Margin=new(0,10,0,0)};
-        parts.Apply=new Button{Content=pending!=state.State&&policy.Choices.Any(c=>c.Key==pending)?"Apply: "+Label(pending):"Apply",MinHeight=30};
+        bool valid=policy.Choices.Any(c=>c.Key==pendingBase);var (day,hour)=pendingBase=="scheduled"?WindowsUpdatePolicies.Schedule(pending):(0,3);
+        parts.Apply=new Button{Content=pending!=current&&valid?"Apply: "+Label(pendingBase)+(pendingBase=="scheduled"?", "+WindowsUpdatePolicies.ScheduleText(day,hour).ToLowerInvariant():""):"Apply",MinHeight=30};
         parts.Restore=new Button{Content="Restore original",MinHeight=30,Margin=new(8,0,0,0)};
         parts.Apply.SetResourceReference(StyleProperty,"AuxiliaryAction");parts.Restore.SetResourceReference(StyleProperty,"AuxiliaryAction");
         AutomationProperties.SetName(parts.Apply,"Apply "+policy.Title);AutomationProperties.SetName(parts.Restore,"Restore "+policy.Title);
-        parts.Apply.IsEnabled=!Busy&&!disposed&&state.State!="unreadable"&&pending!=state.State&&policy.Choices.Any(c=>c.Key==pending);
+        parts.Apply.IsEnabled=!Busy&&!disposed&&state.State!="unreadable"&&pending!=current&&valid;
         parts.Restore.IsEnabled=!Busy&&!disposed&&state.Saved;
         parts.Apply.ToolTip="Set this policy in the administrator session; the first change saves the original values";
         parts.Restore.ToolTip=state.Saved?"Put back the values from before Pathweft's first change":"Nothing to restore: Pathweft has not changed this policy";
@@ -678,6 +741,20 @@ internal sealed class WindowsUpdateView : Grid
         card.SetResourceReference(Border.BackgroundProperty,"Palette.0AFFFFFF");card.SetResourceReference(Border.BorderBrushProperty,"CardBorder");
         AutomationProperties.SetName(card,policy.Title+" policy");
         return card;
+    }
+    // WU-11: the day and hour pickers of Install on a schedule.
+    FrameworkElement ScheduleRow(WuPolicy policy,string pending,PolicyParts parts)
+    {
+        var (day,hour)=WindowsUpdatePolicies.Schedule(pending);
+        var row=new StackPanel{Orientation=Orientation.Horizontal,Margin=new(0,8,0,0)};
+        TextBlock Caption(string text){var t=new TextBlock{Text=text,VerticalAlignment=VerticalAlignment.Center,Margin=new(0,0,8,0)};t.SetResourceReference(TextBlock.ForegroundProperty,"Muted");return t;}
+        parts.Day=new ComboBox{ItemsSource=WindowsUpdatePolicies.Days,SelectedIndex=day,MinWidth=130,IsEnabled=!Busy&&!disposed};
+        parts.Hour=new ComboBox{ItemsSource=Enumerable.Range(0,24).Select(h=>$"{h:00}:00").ToArray(),SelectedIndex=hour,MinWidth=90,IsEnabled=!Busy&&!disposed};
+        AutomationProperties.SetName(parts.Day,"Install day");AutomationProperties.SetName(parts.Hour,"Install hour");
+        void Pick(){if(parts.Day.SelectedIndex<0||parts.Hour.SelectedIndex<0)return;policyChoice[policy.Key]=$"scheduled:{parts.Day.SelectedIndex}:{parts.Hour.SelectedIndex}";Render();}
+        parts.Day.SelectionChanged+=(_,_)=>Pick();parts.Hour.SelectionChanged+=(_,_)=>Pick();
+        row.Children.Add(Caption("Install on"));row.Children.Add(parts.Day);var at=Caption("at");at.Margin=new(10,0,8,0);row.Children.Add(at);row.Children.Add(parts.Hour);
+        return row;
     }
     async Task ChangePolicy(WuPolicy policy,string action,string id)
     {
@@ -691,7 +768,7 @@ internal sealed class WindowsUpdateView : Grid
             else
             {
                 policyChoice.Remove(policy.Key);string done=action=="restore"?"Original restored":"Policy set";
-                statusBar.Show(new(policy.Title+": "+done.ToLowerInvariant(),[new(done,"NetworkAllowed")],reply.Message));
+                statusBar.Show(new(policy.Title+": "+done.ToLowerInvariant(),[new(policy.Title,"Muted"),new(done,"NetworkAllowed")],""));
             }
         }
         catch(Exception failure)when(failure is IOException or UnauthorizedAccessException or InvalidOperationException or InvalidDataException or System.Text.Json.JsonException or System.ComponentModel.Win32Exception or ArgumentException or OperationCanceledException)
@@ -717,8 +794,8 @@ internal sealed class WindowsUpdateView : Grid
         Settings.WindowsUpdateFolder=folder;Settings.Save();
         operating=true;var stop=operationStop=new CancellationTokenSource();error.Visibility=Visibility.Collapsed;
         foreach(var update in picked){results.Remove(update.Id);if(rows.TryGetValue(update.Id,out var old)&&old.Result!=null){old.Pills.Children.Remove(old.Result);old.Result=null;}}
-        operation.Visibility=Visibility.Visible;overall.IsIndeterminate=false;Pulse(overall,false);overall.Value=0;overallStep.Text=$"0 / {picked.Length}";
-        overallText.Text="Downloading update files…";status.Text="Downloading update files…";UpdateActions();Changed?.Invoke();
+        operation.Visibility=Visibility.Visible;overall.IsIndeterminate=false;Pulse(overall,false);overall.Value=0;overallStep.Text=$"0 / {picked.Length}";SetPhase("Downloading",0);
+        overallText.Text="Update files";status.Text="Downloading update files…";UpdateActions();Changed?.Invoke();
         var items=new List<WuItemResult>();var downloaded=new List<string>();var skipped=new List<string>();var failed=new List<string>();string recordError=null;
         var agent=WindowsUpdate.Current;
         try
@@ -726,7 +803,7 @@ internal sealed class WindowsUpdateView : Grid
             for(int i=0;i<picked.Length;i++)
             {
                 var update=picked[i];var row=rows.GetValueOrDefault(update.Id);
-                overallStep.Text=$"{i+1} / {picked.Length}";overall.Value=i*100.0/picked.Length;overallText.Text="Downloading "+update.Title;
+                overallStep.Text=$"{i+1} / {picked.Length}";overall.Value=i*100.0/picked.Length;SetPhase("Downloading",overall.Value);overallText.Text=update.Title;
                 if(stop.IsCancellationRequested){items.Add(new(update.Id,update.Title,"NotStarted",0,"Stopped before it started."));failed.Add(update.Title);continue;}
                 var urls=(update.Files??[]).Where(url=>WindowsUpdate.FileFor(url)!=null).Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
                 if(urls.Length==0){items.Add(new(update.Id,update.Title,"Skipped",0,"Windows Update gives no download address for this update; it installs only through Windows Update."));skipped.Add(update.Title);continue;}
@@ -778,6 +855,15 @@ internal sealed class WindowsUpdateView : Grid
         if(files.Length==0){ShowError("No update files in the folder","The folder holds no .msu, .cab, .msi or .exe update files.",false);status.Text="No update files in the folder.";return;}
         ShowFolderReview(folder,files);
     }
+    // WU-15: the folder as a labelled path with Open folder, instead of a title cut off at its end.
+    FrameworkElement FolderField(string folder)
+    {
+        var field=new DockPanel{Margin=new(0,0,0,6)};var name=new TextBlock{Text="Folder",Width=60,VerticalAlignment=VerticalAlignment.Center};name.SetResourceReference(TextBlock.ForegroundProperty,"Muted");
+        var open=new Button{Content="Open folder",MinHeight=28,Margin=new(10,0,0,0)};open.SetResourceReference(StyleProperty,"AuxiliaryAction");AutomationProperties.SetName(open,"Open the update folder");
+        open.Click+=(_,_)=>OpenFolder?.Invoke(folder);
+        var path=new TextBlock{Text=folder,TextTrimming=TextTrimming.CharacterEllipsis,VerticalAlignment=VerticalAlignment.Center,ToolTip=folder};path.SetResourceReference(TextBlock.ForegroundProperty,"Palette.E8EEF6");
+        DockPanel.SetDock(name,Dock.Left);DockPanel.SetDock(open,Dock.Right);field.Children.Add(name);field.Children.Add(open);field.Children.Add(path);return field;
+    }
     static string FileKind(string file)=>Path.GetExtension(file).ToLowerInvariant() switch{".msu"=>"Update package · wusa",".cab"=>"Package · DISM",".msi"=>"Installer · msiexec",_=>"Program"};
     Grid ReviewLine(string name,out WrapPanel facts)
     {
@@ -789,8 +875,8 @@ internal sealed class WindowsUpdateView : Grid
     void ShowFolderReview(string folder,string[] files)
     {
         pendingReview="install-folder";pendingFolder=folder;
-        reviewTitle.Text=$"Install {files.Length:N0} update file{(files.Length==1?"":"s")} from {folder}";
-        reviewRows.Children.Clear();long total=0;
+        reviewTitle.Text=$"Install {files.Length:N0} update file{(files.Length==1?"":"s")}";
+        reviewRows.Children.Clear();reviewRows.Children.Add(FolderField(folder));long total=0;
         foreach(string file in files)
         {
             var line=ReviewLine(Path.GetRelativePath(folder,file),out var facts);
@@ -798,7 +884,9 @@ internal sealed class WindowsUpdateView : Grid
             total+=size;facts.Children.Add(Chip(FileKind(file),"Muted"));facts.Children.Add(ReviewFact(MainWindow.Fmt(size)));
             reviewRows.Children.Add(line);
         }
-        reviewTotal.Text=$"{MainWindow.Fmt(total)} in {files.Length:N0} file{(files.Length==1?"":"s")} · each installs silently in the administrator session, in this order · Windows may need a restart";
+        reviewFacts.Children.Clear();reviewFacts.Children.Add(Chip($"{MainWindow.Fmt(total)} in {files.Length:N0} file{(files.Length==1?"":"s")}","Accent"));
+        var order=Chip("Silent, in this order","Muted");order.ToolTip="Each file installs silently in the administrator session, in the order listed";reviewFacts.Children.Add(order);
+        reviewFacts.Children.Add(Chip("Restart may be needed","TransferWarn"));
         reviewGo.Content=files.Length==1?"Install 1 file":$"Install {files.Length:N0} files";AutomationProperties.SetName(reviewGo,(string)reviewGo.Content);
         reviewGo.Visibility=Visibility.Visible;reviewCancel.Content="Cancel";review.Visibility=Visibility.Visible;Changed?.Invoke();
     }
@@ -810,7 +898,7 @@ internal sealed class WindowsUpdateView : Grid
     // After the run the review card lists each file's result and stays until Close.
     void ShowFolderResults(string folder,WuOperationResult result)
     {
-        pendingReview=null;pendingFolder=null;reviewTitle.Text="Installed from "+folder;reviewRows.Children.Clear();
+        pendingReview=null;pendingFolder=null;reviewTitle.Text="Installed from folder";reviewRows.Children.Clear();reviewRows.Children.Add(FolderField(folder));
         foreach(var item in result.Items)
         {
             var line=ReviewLine(item.Id,out var facts);var (text,tone)=ResultPill(item);var pill=Chip(text,tone);pill.ToolTip=item.Message.Length>0?item.Message:null;facts.Children.Add(pill);
@@ -818,7 +906,17 @@ internal sealed class WindowsUpdateView : Grid
             reviewRows.Children.Add(line);
         }
         int failedCount=result.Items.Count(i=>i.Result=="Failed");
-        reviewTotal.Text=$"{result.Items.Length-failedCount:N0} of {result.Items.Length:N0} file{(result.Items.Length==1?"":"s")} installed"+(failedCount>0?$" · {failedCount:N0} failed":"")+(result.RestartNeeded?" · Windows needs a restart":"");
+        int installedCount=result.Items.Length-failedCount;reviewFacts.Children.Clear();
+        // A results bar: installed in green, failed in red, with the legend as chips.
+        var bar=new Grid{Width=160,Height=6,Margin=new(0,0,10,2),VerticalAlignment=VerticalAlignment.Center,ToolTip=$"{installedCount:N0} of {result.Items.Length:N0} installed"};
+        foreach(var (count,tone) in new[]{(installedCount,"NetworkAllowed"),(failedCount,"TransferError")})
+        {
+            if(count==0)continue;bar.ColumnDefinitions.Add(new(){Width=new GridLength(count,GridUnitType.Star)});
+            var part=new Border{CornerRadius=new(3),Margin=new(0,0,bar.ColumnDefinitions.Count==1&&failedCount>0&&installedCount>0?2:0,0)};part.SetResourceReference(Border.BackgroundProperty,tone);SetColumn(part,bar.ColumnDefinitions.Count-1);bar.Children.Add(part);
+        }
+        if(result.Items.Length>0)reviewFacts.Children.Add(bar);
+        reviewFacts.Children.Add(Chip($"{installedCount:N0} installed","NetworkAllowed"));if(failedCount>0)reviewFacts.Children.Add(Chip($"{failedCount:N0} failed","TransferError"));
+        if(result.RestartNeeded)reviewFacts.Children.Add(Chip("Restart needed","TransferWarn"));
         reviewGo.Visibility=Visibility.Collapsed;reviewCancel.Content="Close";review.Visibility=Visibility.Visible;Changed?.Invoke();
     }
 
@@ -871,9 +969,19 @@ internal sealed class WindowsUpdateView : Grid
     internal (string Text,string Tone)[] PillsForVerification(string id)=>rows.TryGetValue(id,out var row)?row.Pills.Children.OfType<Border>().Select(b=>(((TextBlock)b.Child).Text,b.Tag as string)).ToArray():[];
     internal string FactsForVerification(string id)=>rows.TryGetValue(id,out var row)?string.Join(" | ",row.Pills.Children.OfType<TextBlock>().Select(t=>t.Text)):"";
     internal (bool Shown,double Value,string Phase,string Tone) RowProgressForVerification(string id)=>rows.TryGetValue(id,out var row)?(row.Progress.Visibility==Visibility.Visible,row.Bar.Value,row.Phase.Text,row.Bar.Foreground==TryFindResource("NetworkAllowed")?"NetworkAllowed":row.Bar.Foreground==TryFindResource("Accent")?"Accent":""):(false,0,"","");
-    internal (bool Shown,double Value,string Step,string Text) OverallForVerification=>(operation.Visibility==Visibility.Visible,overall.Value,overallStep.Text,overallText.Text);
+    internal (bool Shown,double Value,string Step,string Text,string Phase,string Percent) OverallForVerification=>(operation.Visibility==Visibility.Visible,overall.Value,overallStep.Text,overallText.Text,
+        phaseHost.Child is Border{Child:TextBlock phase}?phase.Text:"",overallPercent.Text);
+    internal (string Text,string Tone)[] ModeForVerification=>modePill.Visibility!=Visibility.Visible?[]:modeChips.Children.OfType<Border>().Select(b=>(((TextBlock)b.Child).Text,b.Tag as string)).ToArray();
+    internal void ModeClickForVerification()=>Click(modePill);
+    internal long? DownloadsSizeForVerification;
+    internal (bool Shown,string Text) FreeDownloadsForVerification=>(freeDownloads.Visibility==Visibility.Visible,freeDownloads.Content as string);
+    internal void ScheduleForVerification(string key,int day,int hour){var parts=policyCards[key];parts.Day.SelectedIndex=day;policyCards[key].Hour.SelectedIndex=hour;}
+    internal bool ScheduleShownForVerification(string key)=>policyCards[key].Day!=null;
+    internal string ApplyLabelForVerification(string key)=>policyCards[key].Apply.Content as string;
+    internal string FolderFieldForVerification=>reviewRows.Children.OfType<DockPanel>().Select(d=>d.Children.OfType<TextBlock>().Last().Text).FirstOrDefault()??"";
     internal (bool Shown,string Title,string[] Lines,string Total,string Go) ReviewCardForVerification=>(review.Visibility==Visibility.Visible,reviewTitle.Text,
-        reviewRows.Children.OfType<Grid>().Select(g=>string.Join(" | ",new[]{((TextBlock)g.Children[0]).Text}.Concat(((WrapPanel)g.Children[1]).Children.OfType<FrameworkElement>().Select(e=>e is TextBlock t?t.Text:e is Border{Child:TextBlock c}?"["+c.Text+"]":"")))).ToArray(),reviewTotal.Text,reviewGo.Content as string);
+        reviewRows.Children.OfType<Grid>().Select(g=>string.Join(" | ",new[]{((TextBlock)g.Children[0]).Text}.Concat(((WrapPanel)g.Children[1]).Children.OfType<FrameworkElement>().Select(e=>e is TextBlock t?t.Text:e is Border{Child:TextBlock c}?"["+c.Text+"]":"")))).ToArray(),
+        string.Join(" · ",reviewFacts.Children.OfType<Border>().Select(b=>((TextBlock)b.Child).Text)),reviewGo.Content as string);
     internal (bool Shown,string Text,Brush Border) RestartBannerForVerification=>(restart.Visibility==Visibility.Visible,restartText.Text,restart.BorderBrush);
     internal (bool Shown,string Title,string Text,Brush Border) ErrorForVerification=>(error.Visibility==Visibility.Visible,errorTitle.Text,errorText.Text,error.BorderBrush);
     internal (bool Shown,string Text) SearchingForVerification=>(searching.Visibility==Visibility.Visible,searchText.Text);

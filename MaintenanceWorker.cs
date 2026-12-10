@@ -303,6 +303,8 @@ internal static class MaintenanceWorker
         }
         // WU-07: a Windows Update policy row, journaled like a Windows tweak; Restore is the ordinary "restore".
         if(request.Action=="wu-policy"){RequireOwnedPaths(request);return WindowsUpdatePolicies.Apply(request.Id,request.Journal);}
+        // MAINT-98: Registry Editor opens at a startup entry's key; Registry Editor reads the key it shows first from LastKey.
+        if(request.Action=="open-regedit")return OpenRegistryEditor(request.Id);
         if(request.Action is not ("apply" or "restore" or "reset-default"))throw new ArgumentException("Unknown maintenance action");
         bool restore=request.Action=="restore";
         RequireOwnedPaths(request);
@@ -323,6 +325,20 @@ internal static class MaintenanceWorker
         }
         catch(COMException error){throw new IOException("Windows Task Scheduler: "+error.Message,error);}
         return (restore?"Original settings restored.":"Change verified. Original settings saved for Restore.")+(restart?" Windows completes it after a restart.":"");
+    }
+    internal static string RegistryEditorKey(string location)
+    {
+        if(string.IsNullOrWhiteSpace(location)||location.Any(char.IsControl)||!(location.StartsWith("HKEY_CURRENT_USER\\",StringComparison.Ordinal)||location.StartsWith("HKEY_LOCAL_MACHINE\\",StringComparison.Ordinal)))
+            throw new ArgumentException("Only HKEY_CURRENT_USER and HKEY_LOCAL_MACHINE locations open in Registry Editor");
+        // The value is the last part; Registry Editor opens its key.
+        return "Computer\\"+location[..location.LastIndexOf('\\')];
+    }
+    static string OpenRegistryEditor(string location)
+    {
+        string key=RegistryEditorKey(location);
+        using(var applet=Microsoft.Win32.Registry.CurrentUser.CreateSubKey(@"Software\Microsoft\Windows\CurrentVersion\Applets\Regedit"))applet.SetValue("LastKey",key);
+        using var editor=Process.Start(new ProcessStartInfo(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Windows),"regedit.exe"),"-m"){UseShellExecute=true});
+        return "Registry Editor opened.";
     }
     // The elevated worker writes journals and review manifests only to this
     // profile's Maintenance locations (DEBUG verification uses owned fixture roots).

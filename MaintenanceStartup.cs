@@ -46,7 +46,8 @@ internal static class MaintenanceStartup
                 foreach(string name in key.GetValueNames())
                 {
                     cancel.ThrowIfCancellationRequested();string state=path==Maintenance.RunPath?Approval(root,source.View==RegistryView.Registry32?"Run32":"Run",name):"Enabled";
-                    rows.Add(new(RegistryId(root.Name,source.View,path,name),name,scope,state,root.Name+"\\"+path+" · "+source.View+" · "+key.GetValue(name,null,RegistryValueOptions.DoNotExpandEnvironmentNames),Type:path.EndsWith("RunOnce")?"Registry RunOnce":path.Contains("Policies")?"Registry policy Run":"Registry Run",CanChange:state=="Enabled"));
+                    rows.Add(Broken(new(RegistryId(root.Name,source.View,path,name),name,scope,state,root.Name+"\\"+path+" · "+source.View+" · "+key.GetValue(name,null,RegistryValueOptions.DoNotExpandEnvironmentNames),Type:path.EndsWith("RunOnce")?"Registry RunOnce":path.Contains("Policies")?"Registry policy Run":"Registry Run",CanChange:state=="Enabled",
+                        Location:RegistryLocation(root.Name,source.View,path,name),LocationKind:"registry"),MissingTarget(key.GetValue(name,null,RegistryValueOptions.DoNotExpandEnvironmentNames)?.ToString())));
                 }
             }
             catch(Exception error)when(ReadError(error)){rows.Add(new("source:"+source.Hive+source.View+path,path,scope,"Unavailable",error.Message,Type:"Registry",CanChange:false));}
@@ -61,7 +62,7 @@ internal static class MaintenanceStartup
                 foreach(string file in Directory.EnumerateFiles(folder.Path))
                 {
                     cancel.ThrowIfCancellationRequested();string state=Approval(root,"StartupFolder",Path.GetFileName(file));
-                    rows.Add(new(FileId(file),Path.GetFileName(file),folder.Scope,state,file,Type:Path.GetExtension(file).Equals(".lnk",StringComparison.OrdinalIgnoreCase)?"Startup shortcut":"Startup file",CanChange:state=="Enabled"));
+                    rows.Add(Broken(new(FileId(file),Path.GetFileName(file),folder.Scope,state,file,Type:Path.GetExtension(file).Equals(".lnk",StringComparison.OrdinalIgnoreCase)?"Startup shortcut":"Startup file",CanChange:state=="Enabled",Location:file,LocationKind:"file"),ShortcutMissing(file)));
                 }
             }
             catch(Exception error)when(ReadError(error)){rows.Add(new("source:"+folder.Path,"Startup folder",folder.Scope,"Unavailable",error.Message,Type:"Startup folder",CanChange:false));}
@@ -72,7 +73,7 @@ internal static class MaintenanceStartup
             {
                 if(!Relevant(task,com,out string triggers))return;
                 string path=task.Path;bool enabled=task.Enabled;
-                rows.Add(new(TaskId(path),(string)task.Name,"All users",enabled?"Enabled":"Disabled",path+" · "+triggers+" · "+Actions(task,com),Type:"Scheduled task",CanChange:enabled));
+                rows.Add(Broken(new(TaskId(path),(string)task.Name,"All users",enabled?"Enabled":"Disabled",path+" · "+triggers+" · "+Actions(task,com),Type:"Scheduled task",CanChange:enabled,Location:path,LocationKind:"task"),TaskMissing(task,com)));
             },cancel,(path,error)=>rows.Add(new("source:task:"+path,path,"This computer","Unavailable",error.Message,Type:"Scheduled tasks",CanChange:false)));
         }
         catch(Exception error)when(ReadError(error)){rows.Add(new("source:tasks","Scheduled tasks","This computer","Unavailable",error.Message,Type:"Scheduled tasks",CanChange:false));}
@@ -82,13 +83,14 @@ internal static class MaintenanceStartup
         foreach(var saved in undo.Values.Where(s=>s.Id.StartsWith("startup")))
         {
             if(rows.Any(r=>r.Id==saved.Id))continue;
-            if(saved.StartupFile is {} file)rows.Add(new(saved.Id,Path.GetFileName(file.Path),FolderScope(file.Path),saved.Phase=="applied"?"Disabled":"Needs review",file.Path,Type:"Startup file",CanChange:false));
-            else if(saved.StartupTask is {} task)rows.Add(new(saved.Id,task.Path,"All users","Needs review","Saved task is no longer present",Type:"Scheduled task",CanChange:false));
+            if(saved.StartupFile is {} file)rows.Add(new(saved.Id,Path.GetFileName(file.Path),FolderScope(file.Path),saved.Phase=="applied"?"Disabled":"Needs review",file.Path,Type:"Startup file",CanChange:false,Location:file.Path,LocationKind:"file"));
+            else if(saved.StartupTask is {} task)rows.Add(new(saved.Id,task.Path,"All users","Needs review","Saved task is no longer present",Type:"Scheduled task",CanChange:false,Location:task.Path,LocationKind:"task"));
             else if(saved.Before.Length==1&&IsLeftoverTarget(saved.Before[0]))
             {var item=saved.Before[0];rows.Add(new(saved.Id,item.Name,item.Hive=="HKEY_CURRENT_USER"?"Current user":"All users",saved.Phase=="applied"?"Cleaned":"Needs review",
-                "Leftover startup record removed by Pathweft from "+item.Hive+"\\"+item.Path+". Restore puts it back.",Type:LeftoverType,CanChange:false));}
+                "Leftover startup record removed by Pathweft from "+item.Hive+"\\"+item.Path+". Restore puts it back.",Type:LeftoverType,CanChange:false,Location:item.Hive+"\\"+item.Path+"\\"+item.Name,LocationKind:"registry"));}
             else if(saved.Before.Length==1)
-            {var item=saved.Before[0];rows.Add(new(saved.Id,item.Name,item.Hive=="HKEY_CURRENT_USER"?"Current user":"All users",saved.Phase=="applied"?"Disabled":"Needs review",item.Hive+"\\"+item.Path+" · "+item.View+" · "+item.Value.ToString(),Type:item.Path.EndsWith("RunOnce")?"Registry RunOnce":item.Path.Contains("Policies")?"Registry policy Run":"Registry Run",CanChange:false));}
+            {var item=saved.Before[0];rows.Add(new(saved.Id,item.Name,item.Hive=="HKEY_CURRENT_USER"?"Current user":"All users",saved.Phase=="applied"?"Disabled":"Needs review",item.Hive+"\\"+item.Path+" · "+item.View+" · "+item.Value.ToString(),Type:item.Path.EndsWith("RunOnce")?"Registry RunOnce":item.Path.Contains("Policies")?"Registry policy Run":"Registry Run",CanChange:false,
+                Location:RegistryLocation(item.Hive,item.View,item.Path,item.Name),LocationKind:"registry"));}
         }
         return rows.OrderBy(r=>r.Name,StringComparer.CurrentCultureIgnoreCase).ThenBy(r=>r.Type).ToArray();
     }
@@ -161,12 +163,56 @@ internal static class MaintenanceStartup
                     _=>"Set by a policy; Pathweft does not change it."
                 };
                 rows.Add(new(RegistryId("HKEY_CURRENT_USER",RegistryView.Registry64,t.Path,"State"),t.Name,"Current user",state,
-                    t.Package+" · startup task "+t.Task+"\n"+note,Type:"Packaged app startup task",CanChange:t.State==2));
+                    t.Package+" · startup task "+t.Task+"\n"+note,Type:"Packaged app startup task",CanChange:t.State==2,Location:t.Package+" · "+t.Task,LocationKind:"packaged"));
             }
         }
         catch(Exception error)when(ReadError(error)){rows.Add(new("source:packaged","Packaged app startup tasks","Current user","Unavailable",error.Message,Type:"Packaged app startup task",CanChange:false));}
     }
     internal const string LeftoverType="Leftover startup record";
+    // MAINT-99: an enabled entry whose program is gone starts nothing; it is marked so Clean all can disable it (Restore puts it back).
+    internal const string MissingState="Target missing";
+    static MaintenanceRow Broken(MaintenanceRow row,string missing)=>missing==null||row.State!="Enabled"?row:row with{State=MissingState,Missing=missing};
+    /// The program a command line starts, when it is a local file that is gone. Null when it is there or cannot be told:
+    /// a bare name found on PATH, a network path or mapped drive, a drive that is not ready, or no file at all.
+    internal static string MissingTarget(string command)
+    {
+        if(string.IsNullOrWhiteSpace(command))return null;
+        string text=Environment.ExpandEnvironmentVariables(command.Trim()),file;
+        if(text.StartsWith('"')){int end=text.IndexOf('"',1);if(end<0)return null;file=text[1..end];}
+        else
+        {
+            var match=System.Text.RegularExpressions.Regex.Match(text,@"^.*?\.(exe|com|bat|cmd|lnk|vbs|js|ps1|msc|cpl|scr)(?=\s|,|$)",System.Text.RegularExpressions.RegexOptions.IgnoreCase);
+            file=match.Success?match.Value:text.Split(' ')[0];
+        }
+        return Missing(file);
+    }
+    internal static string Missing(string file)
+    {
+        file=Environment.ExpandEnvironmentVariables(file?.Trim().Trim('"')??"");
+        if(file.Length<4||file.Contains('%')||file.StartsWith(@"\\")||!Path.IsPathFullyQualified(file))return null;
+        if(Environment.Is64BitProcess)file=System.Text.RegularExpressions.Regex.Replace(file,@"\\Sysnative\\",@"\System32\",System.Text.RegularExpressions.RegexOptions.IgnoreCase);
+        try{var drive=new DriveInfo(Path.GetPathRoot(file));if(drive.DriveType is DriveType.Network or DriveType.NoRootDirectory||!drive.IsReady)return null;}
+        catch(ArgumentException){return null;}
+        return File.Exists(file)||Directory.Exists(file)?null:file;
+    }
+    /// A startup shortcut's target as the shortcut stores it, checked like a command; a shortcut to something that is not
+    /// a file (an app in the Apps folder, a Control Panel item) has no path and is not marked.
+    internal static string ShortcutMissing(string lnk)
+    {
+        if(!lnk.EndsWith(".lnk",StringComparison.OrdinalIgnoreCase))return null;
+        var link=(MainWindow.IShellLinkW)new MainWindow.ShellLink();var buffer=Marshal.AllocHGlobal(2*1024);
+        try
+        {
+            Marshal.WriteInt16(buffer,0);((System.Runtime.InteropServices.ComTypes.IPersistFile)link).Load(lnk,0);
+            link.GetPath(buffer,1024,IntPtr.Zero,4);// SLGP_RAWPATH: the stored path, environment variables unexpanded
+            return Missing(Marshal.PtrToStringUni(buffer));
+        }
+        catch(Exception error)when(error is COMException or UnauthorizedAccessException or IOException){return null;}
+        finally{Marshal.FreeHGlobal(buffer);Marshal.ReleaseComObject(link);}
+    }
+    // MAINT-98: where an entry lives, as Registry Editor shows it (the 32-bit view of HKLM under WOW6432Node).
+    internal static string RegistryLocation(string hive,RegistryView view,string path,string name)=>
+        hive+"\\"+(view==RegistryView.Registry32&&hive=="HKEY_LOCAL_MACHINE"&&path.StartsWith("Software\\",StringComparison.OrdinalIgnoreCase)?"SOFTWARE\\WOW6432Node\\"+path[9..]:path)+"\\"+name;
     static readonly string[] ApprovalGroups=["Run","Run32","StartupFolder"];
     static bool IsApprovalPath(string path)=>ApprovalGroups.Any(g=>path.Equals(ApprovedPath+g,StringComparison.OrdinalIgnoreCase));
     /// Windows keeps each startup app's on/off switch (Task Manager's Enabled/Disabled) in StartupApproved, apart from the
@@ -223,7 +269,7 @@ internal static class MaintenanceStartup
                 $"Windows keeps this app's startup switch ({State(value).ToLowerInvariant()}) in {hive}\\{ApprovedPath}{group}, but the "+
                 (group=="StartupFolder"?"startup folder file":"Run entry")+" it switches is gone: the app removed it or was uninstalled. The record starts nothing. "+
                 "Clean removes it; Restore puts it back. If the app still starts at sign-in, its automatic service, scheduled task or packaged startup task in this list starts it.",
-                Type:LeftoverType,CanChange:true));
+                Type:LeftoverType,CanChange:true,Location:$"{hive}\\{ApprovedPath}{group}\\{name}",LocationKind:"registry"));
         }
     }
     /// Automatic services installed by other software (not Windows' own). A service starts with Windows and can start
@@ -247,11 +293,11 @@ internal static class MaintenanceStartup
             try{if(File.Exists(binary)&&System.Diagnostics.FileVersionInfo.GetVersionInfo(binary).CompanyName?.Contains("Microsoft",StringComparison.OrdinalIgnoreCase)==true)continue;}
             catch(IOException){}
             bool automatic=row.StartupMode.StartsWith("Automatic");
-            rows.Add(row with{Scope="This computer",State=automatic?"Enabled":"Disabled",Type="Automatic service",
+            rows.Add(Broken(row with{Scope="This computer",State=automatic?"Enabled":"Disabled",Type="Automatic service",
                 Details="Starts with Windows as a service ("+row.StartupMode.ToLowerInvariant()+", now "+row.State.ToLowerInvariant()+"): "+binary+
                     "\nA service can start its app's programs at sign-in without any Run entry. Disable stops the service and sets it to Disabled; Restore returns its saved startup configuration."+
                     (saved?"\nOriginal startup configuration saved.":""),
-                CanChange=automatic});
+                CanChange=automatic,Location=binary,LocationKind="file"},Missing(binary)));
         }
     }
     static string ServiceExecutable(string image)
@@ -385,6 +431,12 @@ internal static class MaintenanceStartup
         dynamic definition=com.Own(task.Definition),triggers=com.Own(definition.Triggers);var kinds=new HashSet<string>();
         for(int i=1;i<=(int)triggers.Count;i++){dynamic trigger=com.Own(triggers[i]);int type=trigger.Type;if(type==8)kinds.Add("At startup");if(type==9)kinds.Add("At logon");}
         label=string.Join(", ",kinds);return kinds.Count>0;
+    }
+    static string TaskMissing(dynamic task,TaskSession com)
+    {
+        dynamic definition=com.Own(task.Definition),actions=com.Own(definition.Actions);
+        for(int i=1;i<=(int)actions.Count;i++){dynamic action=com.Own(actions[i]);if((int)action.Type==0&&Missing((string)action.Path) is {} gone)return gone;}
+        return null;
     }
     static string Actions(dynamic task,TaskSession com)
     {

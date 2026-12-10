@@ -34,7 +34,7 @@ internal sealed class MaintenancePanel : Border,IAsyncDisposable
     readonly ListView table=new(){SelectionMode=SelectionMode.Single,Background=Brushes.Transparent,BorderThickness=new(0)};
     readonly TextBlock title=new(){Text="Maintenance",FontSize=18,FontWeight=FontWeights.SemiBold,TextTrimming=TextTrimming.CharacterEllipsis},status=new(){TextWrapping=TextWrapping.Wrap,Margin=new(0,8,0,0)},description=new(){TextWrapping=TextWrapping.Wrap,Margin=new(0,8,0,12)};
     readonly WrapPanel actions=new();readonly MaintenanceStatusBar statusBar;
-    readonly Button change,protectedReview,restore,resetDefault,restorePoint,export,import,findLeftovers,openTweak,cancel;
+    readonly Button change,protectedReview,restore,resetDefault,restorePoint,export,import,findLeftovers,openTweak,cancel,cleanAll,restoreCleaned,openLocation;
     // Windows apps (MAINT-32..36, MAINT-50..59): S47b inventory + package manager controller.
     readonly Dictionary<string,InstalledApp> apps=new();readonly Dictionary<string,(InstalledApp App,string State)> removedApps=new();readonly Dictionary<string,string> signatures=new();
     readonly WindowsAppsController packages;
@@ -78,6 +78,17 @@ internal sealed class MaintenancePanel : Border,IAsyncDisposable
         selectedCategory=Array.IndexOf(Categories,category);dismissedExplanation=null;table.ItemsSource=new[]{row};table.SelectedItem=row;Explain();
     }
     internal void SummaryForVerification(string category,MaintenanceRow[] rows)=>Summary(category,rows);
+    // MAINT-97..99: Startup shows fixture rows; disposing puts back the category and rows that were there. Nothing is changed.
+    internal IDisposable StartupRowsForVerification(MaintenanceRow[] rows)
+    {
+        int previous=selectedCategory;bool had=loadedRows.TryGetValue("Startup",out var old);
+        selectedCategory=Array.IndexOf(Categories,"Startup");loadedRows["Startup"]=rows;Present(rows,false);UpdateActions();
+        return new RestoreRows(()=>{if(had)loadedRows["Startup"]=old;else loadedRows.Remove("Startup");selectedCategory=previous;});
+    }
+    sealed class RestoreRows(Action undo):IDisposable{public void Dispose()=>undo();}
+    internal void SelectForVerification(MaintenanceRow row){table.SelectedItem=table.Items.Cast<MaintenanceRow>().First(r=>r.Id==row.Id);UpdateActions();}
+    internal string[] HeadersForVerification=>((GridView)table.View).Columns.Select(c=>AutomationProperties.GetName((DependencyObject)c.Header)).ToArray();
+    internal int RowCountForVerification=>table.Items.Count;
     internal (string Value,string Subtitle,string Legend,int Segments,double Overflow,string ToolTip,bool BarShown,bool LegendShown) CardForVerification(string category)
     {
         int i=Array.IndexOf(Categories,category);
@@ -145,7 +156,8 @@ internal sealed class MaintenancePanel : Border,IAsyncDisposable
         var content=new Grid{Margin=new(0,14,0,0)};Grid.SetRow(content,1);grid.Children.Add(content);
         var body=new Grid();foreach(var height in new[]{GridLength.Auto,new GridLength(1,GridUnitType.Star),GridLength.Auto,GridLength.Auto,GridLength.Auto,GridLength.Auto})body.RowDefinitions.Add(new(){Height=height});
         var scroll=pageScroll=new ScrollViewer{VerticalScrollBarVisibility=ScrollBarVisibility.Auto,HorizontalScrollBarVisibility=ScrollBarVisibility.Disabled,Content=body};content.Children.Add(scroll);
-        content.Children.Add(updateView);updateView.Changed+=UpdateCard;
+        content.Children.Add(updateView);updateView.Changed+=UpdateCard;updateView.OpenFolder+=path=>{Collapse();Back?.Invoke();OpenInFiles?.Invoke(path);};
+        updateView.FreeDownloads+=()=>{selections["Cleanup"]="wu-downloads";cardButtons[0].RaiseEvent(new RoutedEventArgs(System.Windows.Controls.Primitives.ButtonBase.ClickEvent));};
         packages=new WindowsAppsController(this,table);
         packages.InstalledChanged+=()=>ShowAppCounts(packages.InstalledEntries);
         packages.Queue.Changed+=()=>Dispatcher.InvokeAsync(()=>{if(!disposed&&!busy&&Category=="Windows apps"&&packages.IsLoaded&&loadedRows.TryGetValue(Category,out var shown))ShowRowCount(Category,shown);});
@@ -196,6 +208,11 @@ internal sealed class MaintenancePanel : Border,IAsyncDisposable
         resetDefault.ToolTip="Remove the policy values this rule manages so Windows uses its default. The previous values are saved for Restore.";
         restorePoint=Button("Create restore point",()=>Apply("restore-point"));export=Button("Export selection…",Export);import=Button("Import selection…",Import);
         restorePoint.ToolTip="Create a Windows restore point. Administrator permission is required.";
+        // MAINT-97: every leftover startup record at once; the cleaned ones leave the list and come back only through Restore cleaned.
+        openLocation=new Button{Content="Open location",MinHeight=32,Margin=new(0,0,8,6),ToolTip="Show where this entry lives: the file in Pathweft, the key in Registry Editor, Task Scheduler or Startup apps"};
+        openLocation.SetResourceReference(StyleProperty,"AuxiliaryAction");AutomationProperties.SetName(openLocation,"Open location");openLocation.Click+=(_,_)=>_=OpenLocation();
+        cleanAll=Button("Clean all leftovers",()=>CleanLeftovers(AllLeftovers()));cleanAll.ToolTip="Remove every leftover startup record in the list. Each starts nothing; each is saved for Restore cleaned.";
+        restoreCleaned=Button("Restore cleaned",RestoreLeftovers);restoreCleaned.ToolTip="Put back every leftover startup record Pathweft cleaned";
         findLeftovers=Button("Find leftovers…",FindLeftovers);findLeftovers.ToolTip="Look for folders, shortcuts and registry entries a removed app left behind";
         openTweak=new Button{Content="Open in Windows tweaks",MinHeight=32,Margin=new(0,0,8,6),ToolTip="Show the Pathweft Windows tweak that changes this setting"};
         openTweak.SetResourceReference(StyleProperty,"AuxiliaryAction");AutomationProperties.SetName(openTweak,"Open in Windows tweaks");openTweak.Click+=(_,_)=>OpenTweak();
@@ -209,7 +226,7 @@ internal sealed class MaintenancePanel : Border,IAsyncDisposable
         };
         cancel=new Button{Content="Cancel",MinHeight=32,Margin=new(0,0,8,6)};cancel.SetResourceReference(StyleProperty,"AuxiliaryAction");
         cancel.Click+=(_,_)=>{reading.Cancel();status.Text="Cancelling…";};
-        foreach(var button in new[]{change,protectedReview,restore,resetDefault,restorePoint,export,import,findLeftovers,openTweak,cancel})actions.Children.Add(button);
+        foreach(var button in new[]{change,cleanAll,restoreCleaned,openLocation,protectedReview,restore,resetDefault,restorePoint,export,import,findLeftovers,openTweak,cancel})actions.Children.Add(button);
         status.SetResourceReference(TextBlock.ForegroundProperty,"Muted");statusBar=new(status,(text,tone)=>{var pill=Chip(text,tone);pill.Tag=tone;return pill;});Grid.SetRow(statusBar.Root,5);body.Children.Add(statusBar.Root);
         Child=grid;table.SelectionChanged+=(_,_)=>{if(table.SelectedItem is MaintenanceRow row)selections[Category]=row.Id;Explain();UpdateActions();if(Category=="Windows apps")packages.RebuildActionBar();};
         var groupCaption=new FrameworkElementFactory(typeof(TextBlock));groupCaption.SetBinding(TextBlock.TextProperty,new Binding("Name"));groupCaption.SetValue(TextBlock.FontWeightProperty,FontWeights.SemiBold);groupCaption.SetValue(MarginProperty,new Thickness(8,12,0,6));groupCaption.SetResourceReference(TextBlock.ForegroundProperty,"Muted");
@@ -391,7 +408,7 @@ internal sealed class MaintenancePanel : Border,IAsyncDisposable
         fullDescription=category switch
         {
             "Cleanup"=>"Categories are reviewed automatically. Select a result to clean temporary files or remove obsolete package versions. Packages in use are preserved.",
-            "Startup"=>"Run and RunOnce keys, policy Run entries, startup folders, tasks triggered at startup or logon, packaged apps' startup tasks and other software's automatic services. Leftover means Windows kept an app's startup switch after its entry was removed or the app was uninstalled; it starts nothing, and Clean removes it. Type identifies the source. Disable saves the exact original state for Restore.",
+            "Startup"=>"Run and RunOnce keys, policy Run entries, startup folders, tasks triggered at startup or logon, packaged apps' startup tasks and other software's automatic services. Leftover means Windows kept an app's startup switch after its entry was removed or the app was uninstalled; it starts nothing, and Clean or Clean all removes it from Windows and from this list. Target missing means the entry's program is gone; Clean all disables those too. Type identifies the source. Disable saves the exact original state for Restore.",
             "Services"=>"Review each service before changing it. Stop and disable saves the actual startup configuration. Restore returns that configuration without starting the service.",
             "Windows tweaks"=>"Apply individual Windows settings. Restore uses the exact saved original values. Some changes take effect after sign-out or restart.",
             "Security check"=>SecurityDescription(),
@@ -451,7 +468,7 @@ internal sealed class MaintenancePanel : Border,IAsyncDisposable
         var target=CleanupReview.Targets.Single(t=>t.Id==row.Id);if(!analyzingAll)status.Text="Analyzing "+row.Name+"…";
         PublishReview(row with{State="Analyzing…",CanChange=false});
         MaintenanceRow result;
-        if(allowElevation&&row.Id is ("windows-temp" or "error-reports"))
+        if(allowElevation&&CleanupReview.Protected(row.Id))
         {
             var client=new MaintenanceClient();
             try
@@ -496,15 +513,70 @@ internal sealed class MaintenancePanel : Border,IAsyncDisposable
         };
     }
     Task Change()=>Category switch{"Cleanup"=>Clean(),"Windows apps"=>UninstallChosen(),"Security check"=>ApplySecurity("apply"),"Startup" when table.SelectedItems.Count>1=>CleanLeftovers(),_=>Apply("apply")};
-    MaintenanceRow[] Leftovers()=>table.SelectedItems.Cast<MaintenanceRow>().Where(r=>r.Type==MaintenanceStartup.LeftoverType&&r.CanChange).ToArray();
-    /// Several leftover startup records at once, each through its own worker and journaled like a single Clean, so
-    /// Restore returns any of them. All-users records use the administrator session, which asks once.
-    async Task CleanLeftovers()
+    MaintenanceRow[] Leftovers()=>table.SelectedItems.Cast<MaintenanceRow>().Where(Dead).ToArray();
+    // MAINT-97/99: leftover records and entries whose program is gone; neither starts anything.
+    static bool Dead(MaintenanceRow r)=>r.CanChange&&(r.Type==MaintenanceStartup.LeftoverType||r.State==MaintenanceStartup.MissingState);
+    /// MAINT-98: a file opens selected in Pathweft; a registry entry opens in Registry Editor at its key, started by the
+    /// administrator session so it asks no second permission; a task opens Task Scheduler and a packaged task Startup apps.
+    internal event Action<string> OpenInFiles;
+    async Task OpenLocation()
     {
-        var chosen=Leftovers();if(chosen.Length!=table.SelectedItems.Count)return;int cleaned=0;var failures=new List<string>();bool refused=false;
+        if(table.SelectedItem is not MaintenanceRow{Location.Length:>0} row)return;
+        try
+        {
+            switch(row.LocationKind)
+            {
+                case "file":
+                    if(!File.Exists(row.Location)&&!Directory.Exists(row.Location)){status.Text="The file is no longer there: "+row.Location;return;}
+                    Collapse();Back?.Invoke();OpenInFiles?.Invoke(row.Location);return;
+                case "registry":
+                    status.Text="Opening Registry Editor at "+row.Location+"…";
+                    await using(var client=new MaintenanceClient())
+                    {
+                        var reply=await client.Start(new("open-regedit",row.Location,null,null),true,CancellationToken.None);
+                        status.Text=reply.Ok?"Registry Editor shows "+row.Location+".":"Registry Editor did not open: "+reply.Message;
+                    }
+                    return;
+                case "task":Shell("taskschd.msc");status.Text="Task Scheduler opened; the task is "+row.Location+".";return;
+                case "packaged":Shell("ms-settings:startupapps");return;
+            }
+        }
+        catch(Exception error)when(error is IOException or InvalidDataException or UnauthorizedAccessException or System.ComponentModel.Win32Exception or OperationCanceledException){status.Text="The location did not open: "+error.Message;}
+        static void Shell(string target)=>System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(target){UseShellExecute=true});
+    }
+    MaintenanceRow[] AllLeftovers()=>loadedRows.GetValueOrDefault("Startup")?.Where(Dead).ToArray()??[];
+    MaintenanceRow[] CleanedLeftovers()=>loadedRows.GetValueOrDefault("Startup")?.Where(r=>r.Type==MaintenanceStartup.LeftoverType&&r.State=="Cleaned").ToArray()??[];
+    /// MAINT-97: Restore cleaned puts back every leftover record Pathweft removed, through the same journal as Restore.
+    async Task RestoreLeftovers()
+    {
+        var chosen=CleanedLeftovers();if(chosen.Length==0)return;int done=0;var failures=new List<string>();bool refused=false;
         foreach(var row in chosen.OrderBy(r=>r.Scope=="All users"))
         {
             bool elevated=row.Scope=="All users";
+            if(reading.IsCancellationRequested||refused&&elevated){failures.Add(row.Name+": not started");continue;}
+            status.Text=$"Restoring {done+failures.Count+1} of {chosen.Length} · {row.Name}…";
+            MaintenanceReply reply;
+            await using(var client=new MaintenanceClient())
+            {
+                try{reply=await client.Start(new("restore",row.Id,Maintenance.Journal,null),elevated,reading.Token);}
+                catch(Exception error)when(error is IOException or InvalidDataException or UnauthorizedAccessException or OperationCanceledException){reply=new(false,error.Message);}
+                if(!reply.Ok&&elevated&&!client.Connected)refused=true;
+            }
+            if(reply.Ok)done++;else failures.Add(row.Name+": "+reply.Message);
+        }
+        if(reading.IsCancellationRequested){reading.Dispose();reading=new();}
+        await Load();
+        statusBar.Show(MaintenanceStatusBar.LeftoversRestored(done,chosen.Length,failures));
+    }
+    /// Several leftover startup records at once, each through its own worker and journaled like a single Clean, so
+    /// Restore returns any of them. All-users records use the administrator session, which asks once.
+    async Task CleanLeftovers()=>await CleanLeftovers(null);
+    async Task CleanLeftovers(MaintenanceRow[] all)
+    {
+        var chosen=all??Leftovers();if(all==null&&chosen.Length!=table.SelectedItems.Count||chosen.Length==0)return;int cleaned=0;var failures=new List<string>();bool refused=false;
+        foreach(var row in chosen.OrderBy(r=>r.Scope=="All users"||r.Id.StartsWith("service:")))
+        {
+            bool elevated=row.Scope=="All users"||row.Id.StartsWith("service:");
             if(reading.IsCancellationRequested||refused&&elevated){failures.Add(row.Name+": not started");continue;}
             status.Text=$"Cleaning {cleaned+failures.Count+1} of {chosen.Length} · {row.Name}…";
             MaintenanceReply reply;
@@ -640,13 +712,15 @@ internal sealed class MaintenancePanel : Border,IAsyncDisposable
     }
     async Task ReviewProtected()
     {
-        if(Category!="Cleanup"||table.SelectedItem is not MaintenanceRow row||row.Id is not ("windows-temp" or "error-reports"))return;
+        if(Category!="Cleanup"||table.SelectedItem is not MaintenanceRow row||!CleanupReview.Protected(row.Id))return;
         await AnalyzeRow(row,true);
         status.Text="Administrator review ready. Select Clean reviewed to remove unchanged files.";
     }
     async Task Clean()
     {
         if(table.SelectedItem is not MaintenanceRow row)return;
+        // MAINT-96: update files are not removed while this page's Windows Update operation may still use them.
+        if(row.Id=="wu-downloads"&&updateView.Busy){status.Text="Windows Update is busy on its page. Clean its downloads after it finishes.";return;}
         cleaning=true;UpdateActions();string category=Category;status.Text="Preparing cleanup…";
         var progress=new CleanupProgressWindow(Window.GetWindow(this),row.Name,()=>reading.Cancel());
         progress.Show();bool completed=false;
@@ -733,7 +807,7 @@ internal sealed class MaintenancePanel : Border,IAsyncDisposable
         var leftovers=Category=="Startup"?Leftovers():[];
         change.Content=Category switch{"Cleanup"=>"Clean reviewed","Startup" when table.SelectedItems.Count>1=>$"Clean {leftovers.Length} leftovers","Startup" when row?.Type==MaintenanceStartup.LeftoverType=>"Clean","Startup"=>"Disable","Services"=>"Stop and disable","Windows apps"=>chosen.Length>1?"Uninstall selected…":"Uninstall…",
             "Security check"=>table.SelectedItems.Count>1?$"Apply {table.SelectedItems.Count:N0} recommended":"Apply recommended",_=>"Apply"};
-        bool protectedCategory=cleanup&&row?.Id is ("windows-temp" or "error-reports");
+        bool protectedCategory=cleanup&&row!=null&&CleanupReview.Protected(row.Id);
         bool reviewed=row!=null&&(protectedCategory?elevatedReviews.ContainsKey(row.Id):reviews.ContainsKey(row.Id)||elevatedReviews.ContainsKey(row.Id));
         change.IsEnabled=appsInstalledTab?idle&&chosen.Length>0&&chosen.All(r=>r.CanChange):Category=="Startup"&&table.SelectedItems.Count>1?idle&&leftovers.Length==table.SelectedItems.Count:idle&&row?.CanChange==true&&(!cleanup||reviewed);
         bool security=Category=="Security check";var selectedRows=table.SelectedItems.Cast<MaintenanceRow>().ToArray();
@@ -742,6 +816,11 @@ internal sealed class MaintenancePanel : Border,IAsyncDisposable
         change.Visibility=appsCategory&&!appsInstalledTab?Visibility.Collapsed:Visibility.Visible;
         openTweak.Visibility=security&&row!=null&&securityTweaks.ContainsKey(row.Id)?Visibility.Visible:Visibility.Collapsed;openTweak.IsEnabled=idle;
         findLeftovers.Visibility=appsInstalledTab?Visibility.Visible:Visibility.Collapsed;
+        openLocation.Visibility=Category=="Startup"&&row?.LocationKind is {Length:>0}?Visibility.Visible:Visibility.Collapsed;openLocation.IsEnabled=!disposed&&table.SelectedItems.Count<=1;
+        int allLeftovers=Category=="Startup"?AllLeftovers().Length:0,cleanedLeftovers=Category=="Startup"?CleanedLeftovers().Length:0;
+        cleanAll.Visibility=allLeftovers>0?Visibility.Visible:Visibility.Collapsed;cleanAll.IsEnabled=idle;
+        cleanAll.Content=AllLeftovers().Any(r=>r.State==MaintenanceStartup.MissingState)?$"Clean all {allLeftovers:N0} dead entries":$"Clean all {allLeftovers:N0} leftovers";
+        restoreCleaned.Visibility=cleanedLeftovers>0?Visibility.Visible:Visibility.Collapsed;restoreCleaned.Content=$"Restore {cleanedLeftovers:N0} cleaned";restoreCleaned.IsEnabled=idle;
         findLeftovers.IsEnabled=idle&&chosen.Length==1&&removedApps.ContainsKey(chosen[0].Id);
         protectedReview.Visibility=protectedCategory&&!elevatedReviews.ContainsKey(row.Id)?Visibility.Visible:Visibility.Collapsed;
         protectedReview.IsEnabled=idle&&protectedCategory;
@@ -887,7 +966,8 @@ internal sealed class MaintenancePanel : Border,IAsyncDisposable
         {
             int enabled=rows.Count(x=>x.State=="Enabled"),off=rows.Count(x=>x.State is "Disabled" or "Cleaned");
             value=enabled.ToString("N0");sub="enabled at startup";full="startup entries enabled";
-            parts=[Part("Enabled",enabled,"Accent"),Part("Disabled",off,"Muted",.45),Part("Needs review",rows.Length-enabled-off,"TransferWarn")];
+            int missing=rows.Count(x=>x.State==MaintenanceStartup.MissingState);
+            parts=[Part("Enabled",enabled,"Accent"),Part("Disabled",off,"Muted",.45),Part("Target missing",missing,"TransferError"),Part("Needs review",rows.Length-enabled-off-missing,"TransferWarn")];
         }
         else if(index==2)
         {
@@ -924,6 +1004,8 @@ internal sealed class MaintenancePanel : Border,IAsyncDisposable
     {
         string selected=selections.GetValueOrDefault(Category);
         rows=Category is "Cleanup" or "Security check"?rows:rows.Select(r=>MaintenanceGuidance.Describe(Category,r)).ToArray();
+        // MAINT-97: a cleaned leftover starts nothing and points at nothing, so it leaves the list; Restore cleaned brings it back.
+        if(Category=="Startup")rows=rows.Where(r=>!(r.Type==MaintenanceStartup.LeftoverType&&r.State=="Cleaned")).ToArray();
         updatingFilters=true;string previous=filterStates.GetValueOrDefault(Category).Group;
         groups.ItemsSource=new[]{"All categories"}.Concat(rows.Select(r=>r.Group).Distinct().Order(StringComparer.CurrentCultureIgnoreCase)).ToArray();
         groups.SelectedItem=groups.Items.Cast<string>().Contains(previous)?previous:"All categories";
@@ -950,9 +1032,10 @@ internal sealed class MaintenancePanel : Border,IAsyncDisposable
         {
             "Cleanup" when row.Id=="scoop-versions"=>"Clean removes each obsolete version folder and all its contents. Current versions, packages in use and external persistent data are preserved.",
             "Cleanup" when row.Id.StartsWith("manager-",StringComparison.Ordinal)=>"Clean asks this package manager to remove only the reviewed cache category. Cached downloads may be fetched again. Installed packages and manager configuration stay in place.",
-            "Cleanup" when row.Id is "windows-temp" or "error-reports"=>"Use administrator access to review protected files through Maintenance's own backend. Review does not remove anything; Clean reviewed then removes only unchanged files in that review.",
+            "Cleanup" when CleanupReview.Protected(row.Id)=>"Use administrator access to review protected files through Maintenance's own backend. Review does not remove anything; Clean reviewed then removes only unchanged files in that review.",
             "Cleanup"=>"Clean reviewed removes only the reviewed, unchanged files. New, changed and busy files are skipped.",
-            "Startup" when row.Type==MaintenanceStartup.LeftoverType=>"Clean removes this leftover record; it starts nothing. Restore puts it back. Type Leftover in the filter and press Ctrl+A to clean them all at once.",
+            "Startup" when row.State==MaintenanceStartup.MissingState=>"The program this entry starts is gone, so it starts nothing. Disable (or Clean all) takes it out of startup and saves it; Restore puts it back.",
+            "Startup" when row.Type==MaintenanceStartup.LeftoverType=>"Clean removes this leftover record; it starts nothing and points at nothing. Clean all leftovers removes every one at once; Restore cleaned puts them back.",
             "Startup"=>"Disable prevents this entry from running at startup. Restore returns its exact saved original state. Double-click to Disable or Restore.",
             "Services"=>"Stop and disable stops this service and disables automatic startup. Restore returns its saved startup configuration without starting the service.",
             "Windows tweaks"=>"Apply changes this Windows setting. Restore returns its exact saved original values.",
@@ -1016,6 +1099,7 @@ internal sealed class MaintenancePanel : Border,IAsyncDisposable
     internal static string StateBrush(string category,MaintenanceRow row)=>category switch
     {
         "Cleanup"=>row.Bytes>0?"Accent":row.State is "Unavailable" or "Cancelled" or "Administrator review unavailable"?"TransferWarn":"Muted",
+        _ when row.State==MaintenanceStartup.MissingState=>"TransferError",
         _ when row.State is "Enabled" or "Running" or "Applied" or "Installed" or MaintenanceSecurity.Met=>"Accent",
         _ when row.State is "Needs review" or "Access denied" or "Unavailable" or MaintenanceSecurity.NotMet||row.State==Maintenance.OutsideState=>"TransferWarn",
         _=>"Muted"
@@ -1039,6 +1123,7 @@ internal sealed class MaintenancePanel : Border,IAsyncDisposable
         if(category=="Windows tweaks"){fields.Add(("Changes",details));return fields;}
         if(category=="Startup")
         {
+            if(row.Missing.Length>0)fields.Add(("Missing",row.Missing));
             var parts=details.Split(" · ",3);
             if(row.Type.StartsWith("Registry",StringComparison.Ordinal)&&parts.Length==3){fields.Add(("Registry",parts[0]+(parts[1]=="Registry32"?" (32-bit view)":"")));fields.Add(("Command",parts[2]));}
             else if(row.Type=="Scheduled task"&&parts.Length==3){fields.Add(("Task",parts[0]));fields.Add(("Triggers",parts[1]));fields.Add(("Actions",parts[2]));}
@@ -1172,7 +1257,8 @@ internal sealed class MaintenancePanel : Border,IAsyncDisposable
             if(Category=="Windows tweaks")columns.Add(("Recommendation","RecommendationLabel",210));
             if(Category=="Services")columns.Add(("Startup type","StartupMode",160));else if(Category=="Cleanup")columns.Add(("Size","Size",95));
         }
-        if(Category!="Security check")columns.Add(("Details","Details",600));
+        // MAINT-98: Startup shows where each entry lives; the explanation below the table keeps the details.
+        if(Category=="Startup")columns.Add(("Location","Location",600));else if(Category!="Security check")columns.Add(("Details","Details",600));
         foreach(var column in columns)
         {
             string property=column.Property=="Size"?"Bytes":column.Property;

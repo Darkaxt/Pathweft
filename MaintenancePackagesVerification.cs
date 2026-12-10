@@ -933,6 +933,71 @@ public partial class MainWindow
                 && Value(detail, "Status") == "Installed Desktop 1.0 → 1.1" && Value(detail, "Homepage") == "https://example.com/fixture" && maintenance.DetailLinksForVerification == 1,
                 "MAINT-88 a Windows apps row shows its source and version as chips, Key: value lines as fields, a clickable homepage and no empty fields: " + Show(detail));
 
+            // MAINT-97..99: Startup on fixture rows and scratch files. Nothing is cleaned, disabled or opened.
+            string brokenRoot = Path.Combine(root, "startup-broken");
+            Directory.CreateDirectory(brokenRoot);
+            string present = Path.Combine(brokenRoot, "present.exe"), gone = Path.Combine(brokenRoot, "gone.exe"), removed = Path.Combine(brokenRoot, "removed tool.exe");
+            File.WriteAllBytes(present, []);
+            File.WriteAllBytes(removed, []);
+            string goodLink = Path.Combine(brokenRoot, "present.lnk"), deadLink = Path.Combine(brokenRoot, "removed.lnk");
+            void Link(string link, string target)
+            {
+                var shell = (IShellLinkW)new ShellLink();
+                try { shell.SetPath(target); ((System.Runtime.InteropServices.ComTypes.IPersistFile)shell).Save(link, true); }
+                finally { System.Runtime.InteropServices.Marshal.ReleaseComObject(shell); }
+            }
+            Link(goodLink, present);
+            Link(deadLink, removed);
+            File.Delete(removed);
+            check(MaintenanceStartup.Missing(present) == null && MaintenanceStartup.Missing(gone) == gone
+                    && MaintenanceStartup.MissingTarget($"\"{gone}\" --tray") == gone && MaintenanceStartup.MissingTarget(removed + " /min") == removed && MaintenanceStartup.MissingTarget($"\"{present}\" -x") == null
+                    && MaintenanceStartup.MissingTarget("notepad.exe /a") == null && MaintenanceStartup.MissingTarget(@"%PATHWEFT_UNSET_FIXTURE%\x.exe") == null
+                    && MaintenanceStartup.MissingTarget(@"\\fixture-server\share\x.exe") == null && MaintenanceStartup.MissingTarget("") == null
+                    && MaintenanceStartup.ShortcutMissing(goodLink) == null && MaintenanceStartup.ShortcutMissing(deadLink) == removed && MaintenanceStartup.ShortcutMissing(present) == null,
+                "MAINT-99 a command or shortcut whose local program is gone is found; bare names, variables, network paths and present files are not");
+            check(MaintenanceStartup.RegistryLocation("HKEY_LOCAL_MACHINE", Microsoft.Win32.RegistryView.Registry32, @"Software\Microsoft\Windows\CurrentVersion\Run", "Fixture") == @"HKEY_LOCAL_MACHINE\SOFTWARE\WOW6432Node\Microsoft\Windows\CurrentVersion\Run\Fixture"
+                    && MaintenanceStartup.RegistryLocation("HKEY_CURRENT_USER", Microsoft.Win32.RegistryView.Registry64, @"Software\Microsoft\Windows\CurrentVersion\Run", "Fixture") == @"HKEY_CURRENT_USER\Software\Microsoft\Windows\CurrentVersion\Run\Fixture"
+                    && MaintenanceWorker.RegistryEditorKey(@"HKEY_CURRENT_USER\Software\Microsoft\Windows\CurrentVersion\Run\Fixture") == @"Computer\HKEY_CURRENT_USER\Software\Microsoft\Windows\CurrentVersion\Run"
+                    && RefusedKey(@"HKEY_CLASSES_ROOT\Fixture\Value") && RefusedKey("HKEY_CURRENT_USER\\Fixture\nValue") && RefusedKey(""),
+                "MAINT-98 a Run entry's location is its key as Registry Editor shows it (32-bit HKLM under WOW6432Node); Registry Editor opens only HKCU and HKLM keys");
+            static bool RefusedKey(string location) { try { MaintenanceWorker.RegistryEditorKey(location); return false; } catch (ArgumentException) { return true; } }
+            var runEntry = new MaintenanceRow("fixture:run-ok", "Fixture tool", "Current user", "Enabled", "HKEY_CURRENT_USER\\Software\\Microsoft\\Windows\\CurrentVersion\\Run · Registry64 · \"" + present + "\"",
+                Type: "Registry Run", CanChange: true, Location: @"HKEY_CURRENT_USER\Software\Microsoft\Windows\CurrentVersion\Run\Fixture tool", LocationKind: "registry");
+            var deadEntry = new MaintenanceRow("fixture:dead-link", "removed.lnk", "Current user", MaintenanceStartup.MissingState, deadLink, Type: "Startup shortcut", CanChange: true,
+                Location: deadLink, LocationKind: "file", Missing: removed);
+            var leftoverEntry = new MaintenanceRow("fixture:leftover", "Fixture leftover", "Current user", "Enabled", "Leftover fixture record", Type: MaintenanceStartup.LeftoverType, CanChange: true,
+                Location: @"HKEY_CURRENT_USER\Fixture\Run\Fixture leftover", LocationKind: "registry");
+            var cleanedEntry = new MaintenanceRow("fixture:cleaned", "Fixture cleaned", "Current user", "Cleaned", "Leftover fixture record removed", Type: MaintenanceStartup.LeftoverType, CanChange: false,
+                Location: @"HKEY_CURRENT_USER\Fixture\Run\Fixture cleaned", LocationKind: "registry");
+            using (maintenance.StartupRowsForVerification([runEntry, deadEntry, leftoverEntry, cleanedEntry]))
+            {
+                UpdateLayout();
+                var headers = maintenance.HeadersForVerification;
+                var startupActions = maintenance.VisibleActionsForVerification;
+                check(headers.Contains("Location") && !headers.Contains("Details") && maintenance.RowCountForVerification == 3
+                        && startupActions.Contains("Clean all 2 dead entries") && startupActions.Contains("Restore 1 cleaned"),
+                    $"MAINT-97/98/99 Startup shows a Location column, hides the cleaned leftover, and offers Clean all for the leftover and the dead entry and Restore cleaned ({string.Join(", ", headers)}; {maintenance.RowCountForVerification} rows; {string.Join(", ", startupActions)})");
+                maintenance.SelectForVerification(deadEntry);
+                bool openShown = maintenance.VisibleActionsForVerification.Contains("Open location");
+                await S1Verification.Snapshot(this, root, "maintenance-startup-broken");
+                maintenance.ExplainForVerification("Startup", maintenance.TableForVerification.Items.Cast<MaintenanceRow>().First(r => r.Id == deadEntry.Id));
+                UpdateLayout();
+                var deadDetail = maintenance.DetailFieldsForVerification;
+                check(openShown && MaintenanceCells.Tone("Startup", deadEntry) == "RiskHigh" && Labels(deadDetail).Take(2).SequenceEqual(new[] { "Status", "Missing" }) && Value(deadDetail, "Missing") == removed
+                        && Value(deadDetail, "Action").StartsWith("The program this entry starts is gone", StringComparison.Ordinal),
+                    "MAINT-99 a shortcut whose program is gone is red, says what is missing and offers Open location: " + Show(deadDetail));
+            }
+            maintenance.SummaryForVerification("Startup", [runEntry, deadEntry, leftoverEntry]);
+            var brokenCard = maintenance.CardForVerification("Startup");
+            check(brokenCard.ToolTip.Contains("Target missing: 1", StringComparison.Ordinal) || brokenCard.Legend.Contains("Target missing 1", StringComparison.Ordinal),
+                $"MAINT-99 the Startup card counts entries whose program is gone ({brokenCard.Legend} | {brokenCard.ToolTip})");
+
+            // MAINT-96: the update download and Delivery Optimization rows are administrator-only Cleanup categories.
+            var updateTargets = CleanupReview.Targets.Where(t => t.Id is "wu-downloads" or "delivery-optimization").ToArray();
+            check(updateTargets.Length == 2 && updateTargets.All(t => CleanupReview.Protected(t.Id)) && updateTargets[0].Root.EndsWith(@"SoftwareDistribution\Download", StringComparison.OrdinalIgnoreCase)
+                    && updateTargets[1].Root.EndsWith(@"DeliveryOptimization\Cache", StringComparison.OrdinalIgnoreCase) && !CleanupReview.Protected("user-temp"),
+                "MAINT-96 Cleanup lists Windows Update downloads and the Delivery Optimization cache, read and cleaned through the administrator session");
+
             // MAINT-89: the other five cards show a bar and a legend that fits, with a short subtitle and the full wording in the tooltip
             MaintenanceRow Fixture(string id, string state, string group = "", string mode = "", long? bytes = null) => new(id, id, "This computer", state, "", Bytes: bytes, Group: group, StartupMode: mode);
             maintenance.SummaryForVerification("Startup", [Fixture("a", "Enabled"), Fixture("b", "Enabled"), Fixture("c", "Enabled"), Fixture("d", "Disabled"), Fixture("e", "Cleaned"), Fixture("f", "Needs review")]);

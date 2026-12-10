@@ -107,6 +107,13 @@ sealed class MaintenanceStatusBar
         return new(text, parts, (cleaned > 0 ? "Each can be restored." : "") + Failures("Not cleaned", failures));
     }
 
+    internal static Summary LeftoversRestored(int restored, int total, List<string> failures)
+    {
+        string text = $"{restored:N0} of {total:N0} leftover startup records restored." + Failures("Not restored", failures);
+        Pill[] parts = failures.Count > 0 ? [Count(restored, "restored", "NetworkAllowed"), Count(failures.Count, "not restored", "RiskHigh")] : [Count(restored, "restored", "NetworkAllowed")];
+        return new(text, parts, Failures("Not restored", failures));
+    }
+
     internal static Summary Security(bool apply, int done, int total, List<string> failures)
     {
         string text = $"{done:N0} of {total:N0} setting{(total == 1 ? "" : "s")} " + (apply ? "set to the recommended value; each can be restored." : "restored to the original value.") + Failures("Not changed", failures);

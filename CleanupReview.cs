@@ -26,11 +26,28 @@ internal sealed class CleanupReview : IDisposable
                 new("windows-temp","Windows temporary files","Windows temporary files; administrator access required",Path.Combine(windows,"Temp")),
                 new("error-reports","Error reports","Saved Windows Error Reporting files",Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData),"Microsoft","Windows","WER")),
                 new("thumbnail-cache","Thumbnail cache","Explorer thumbnail cache only; thumbnails will be rebuilt",Path.Combine(local,"Microsoft","Windows","Explorer"),"thumbcache_*.db"),
+                // MAINT-96: what Windows Update keeps after installing, read and cleaned through the administrator session.
+                new("wu-downloads","Windows Update downloads","Update files Windows Update already downloaded; it downloads again what it still needs. Administrator access required",Path.Combine(windows,"SoftwareDistribution","Download")),
+                new("delivery-optimization","Delivery Optimization cache","Update pieces Windows keeps to share with other PCs; administrator access required",
+                    Path.Combine(windows,"ServiceProfiles","NetworkService","AppData","Local","Microsoft","Windows","DeliveryOptimization","Cache")),
                 new("scoop-versions","Scoop obsolete versions","Old installed versions; current, persistent data and packages in use are preserved",Path.Combine(scoop.Root,"apps")),
                 new("scoop-cache","Scoop download cache","Completed downloads for older installed versions; current and partial downloads are preserved",scoop.Cache)
             ];
             return basic.Concat(ManagerCleanup.AvailableActions().Select(m=>new CleanupTarget("manager-"+m.Id,m.Name,m.Description,""))).ToArray();
         }
+    }
+    // Categories only the administrator session can read and clean.
+    internal static bool Protected(string id)=>id is "windows-temp" or "error-reports" or "wu-downloads" or "delivery-optimization";
+    /// MAINT-96: the size of Windows Update's download folder as the user can read it, or null when it cannot be read.
+    internal static long? UpdateDownloadsSize()
+    {
+        try
+        {
+            var root=new DirectoryInfo(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Windows),"SoftwareDistribution","Download"));
+            if(!root.Exists)return 0;
+            return root.EnumerateFiles("*",new EnumerationOptions{RecurseSubdirectories=true,IgnoreInaccessible=true,AttributesToSkip=FileAttributes.ReparsePoint}).Sum(f=>f.Length);
+        }
+        catch(Exception ex)when(ex is IOException or UnauthorizedAccessException or System.Security.SecurityException){return null;}
     }
     internal string Token {get;}
     internal CleanupTarget Target {get;}
