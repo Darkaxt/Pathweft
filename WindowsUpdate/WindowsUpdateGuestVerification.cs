@@ -56,8 +56,8 @@ internal static class WindowsUpdateGuestVerification
                 var item=install.Items.Single();
                 var recheck=await agent.Search(WuSource.WindowsUpdate,false,cancel);
                 bool offered=recheck.Available.Any(u=>u.Id==definitions.Id);
-                var recorded=(await agent.History(cancel)).Any(h=>h.Operation=="Install"&&h.Result=="Succeeded"&&h.Title==definitions.Title);
-                Step("install-definitions",item.Result is "Installed" or "InstalledRestart"&&recorded,$"{Items(install)}; phases {string.Join(", ",phases.Order())}; history Succeeded {recorded}; offered again by the next search {offered}");
+                var succeeded=(await agent.History(cancel)).Any(h=>h.Operation=="Install"&&h.Result=="Succeeded"&&h.Title==definitions.Title);
+                Step("install-definitions",item.Result is "Installed" or "InstalledRestart"&&succeeded,$"{Items(install)}; phases {string.Join(", ",phases.Order())}; history Succeeded {succeeded}; offered again by the next search {offered}");
             }
 
             var history=await agent.History(cancel);
