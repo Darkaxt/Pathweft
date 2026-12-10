@@ -1,6 +1,16 @@
 # Pathweft specification
 
-Version 1.159 - 2026-12-10. Owner: Darkaxt.
+Version 1.160 - 2026-12-10. Owner: Darkaxt.
+
+### Command lines of short recorded runs (S171)
+
+Owner (2026-12-10, verbatim): "Continue fixing the bugs". The defect was found by the product thread: issue #12 (3 of 124 short runs in the Activity store had no command line). In a Windows Sandbox guest, 6 of 300 runs of about one second were stored without their command line, at the 30-second writes.
+
+| ID | Required behavior and acceptance |
+| --- | --- |
+| ACTIVITY-08 | A recorded run keeps its command line however short it was (ACTIVITY-07). The kernel session that delivers command lines is flushed every 100 ms like the process session, and a finished run still without its command line that ended less than 5 seconds before a write waits for the next write, where its late command line is matched; the write when recording stops keeps nothing back. Acceptance: in a Windows Sandbox guest only, scripts/activity/Activity12-CommandCheck.ps1 starts the recorder of the built application with a guest scratch profile, runs 300 tagged PowerShell processes of about one second one after another and copies the store: all 300 runs are stored and every one has its tagged command line. |
+
+Help ("Record app activity"), `whatsnew.txt` (CRLF) top entry `## 1.1.201 | 2026-12-10 | Activity: command lines of short runs`, release notes `docs/releases/1.1.201.md` and plan S171 row cover ACTIVITY-08.
 
 ### Network service stop gaps (S170)
 
@@ -3274,6 +3284,7 @@ Specification 1.128 (owner on 1.1.168, 2026-12-07): PREVIEW-47..PREVIEW-49 (stag
 Specification 1.157 (2026-12-10, owner on 1.1.197): COLS-10 and MAINT-95 (stage S168): UTF-16 text no longer reads as MP3 audio and saved MP3 kinds are read again; the Leftovers table fits without a horizontal scrollbar.
 Specification 1.158 (2026-12-10, "Continue fixing the bugs"): CORE-46 and MENU-13 (stage S169): the folder-size cache failure no longer ends Pathweft (#40); cold right-click submenus are kept and filled when opened (#11). MENU-13 acceptance revised in 30ad89e: the cold build time is a 5-second hang guard.
 Specification 1.159 (2026-12-10, "Continue fixing the bugs"): NET-70 (stage S170): a short network service stop is recorded as a gap from the session stop to the next session start (#30).
+Specification 1.160 (2026-12-10, "Continue fixing the bugs"): ACTIVITY-08 (stage S171): short recorded runs keep their command line (#12).
 
 Specification 1.156 (2026-12-10, #46 items 12 to 14): NET-69, MAINT-94, OPUS-12 and BROWSE-17 (stage S167): the GlassWire rules move with a progress strip, a result pill, count tiles and the changed outcomes and missing rules in expanders; the uninstall and package confirmations as rows with chips, the Uninstall results window and the Leftovers pills and skipped-items expander; the Edit metadata review as a table with the files left alone in an expander; the tags in use as chips in Tags and notes.
 Specification 1.155 (2026-12-10, #48): WU-07..WU-09 (stage S166): the Policies tab with a card per policy, the offline scan source and manual download with install from folder; the Windows tweak "Drivers in Windows Update" moves to the Policies tab with its journal.

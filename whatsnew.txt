@@ -1,6 +1,9 @@
 # Every release's notes, newest first, shown by What's new (WhatsNewWindow.cs).
 # "## version | date | title", then the notes: "- " a point, a line in ** ** a heading, anything else a paragraph.
 
+## 1.1.201 | 2026-12-10 | Activity: command lines of short runs
+- **Record app activity**: a program that ran for about a second could be recorded without its command line, about once in fifty runs. Its command line is kept now.
+
 ## 1.1.200 | 2026-12-10 | Network monitor: short stops recorded
 - **Network monitor**: when the network service stopped for a few seconds, for example while Pathweft updated, the graphs could show no break for it. Such a stop is left blank from the moment recording stopped until it started again.
 

@@ -29,6 +29,7 @@ internal sealed class ActivityRecorder
     internal const long StorageLimit=1024L*1024*1024;
     const string KernelProcess="Microsoft-Windows-Kernel-Process";
     static readonly TimeSpan FlushInterval=TimeSpan.FromSeconds(30);
+    const long HoldBack=5000;
 
     sealed class Node
     {
@@ -88,8 +89,13 @@ internal sealed class ActivityRecorder
         var commandLines=StartCommands();
         // ACTIVITY-07: ETW delivers real-time buffers about once a second, after most short processes have
         // exited; flushing the process session every 100 ms lets the starting folder be read while they run.
-        var events=session;
-        var prompt=new System.Threading.Timer(_=>{try{events.Flush();}catch(Exception error)when(error is ObjectDisposedException or InvalidOperationException or COMException or System.ComponentModel.Win32Exception){}},null,100,100);
+        // ACTIVITY-08: the command-line session is flushed too, so a short run's command line arrives before it is written.
+        var events=session;var commandEvents=kernel;
+        var prompt=new System.Threading.Timer(_=>
+        {
+            try{events.Flush();}catch(Exception error)when(error is ObjectDisposedException or InvalidOperationException or COMException or System.ComponentModel.Win32Exception){}
+            try{commandEvents?.Flush();}catch(Exception error)when(error is ObjectDisposedException or InvalidOperationException or COMException or System.ComponentModel.Win32Exception){}
+        },null,100,100);
         lastFlush=Now();
         while(!stop.WaitOne(FlushInterval))
         {
@@ -100,7 +106,7 @@ internal sealed class ActivityRecorder
         session.Dispose();session=null;processing.Wait(5000);
         kernel?.Dispose();kernel=null;commandLines?.Wait(5000);
         lock(gate)Observe(initial:false);
-        Flush();
+        Flush(final:true);
     }
     void Close()
     {
@@ -392,7 +398,7 @@ internal sealed class ActivityRecorder
         command.ExecuteNonQuery();
     }
     long Scalar(string sql){using var command=db.CreateCommand();command.CommandText=sql;return Convert.ToInt64(command.ExecuteScalar());}
-    void Flush()
+    void Flush(bool final=false)
     {
         long now=Now();
         string current=Session();
@@ -403,6 +409,13 @@ internal sealed class ActivityRecorder
             rows=[..finished];finished.Clear();
             for(int i=0;i<rows.Count;i++)
                 if(rows[i].Command==null&&commands.Remove(rows[i].Pid,out var late)&&Math.Abs(late.Time-rows[i].Start)<5000)rows[i]=rows[i] with{Command=late.Text};
+            // ACTIVITY-08: a run that ended in the last HoldBack without its command line waits for the next write, where
+            // its late command line can still be matched; the last write when recording stops keeps nothing back.
+            if(!final)
+            {
+                finished.AddRange(rows.Where(r=>r.Command==null&&now-r.Exit<HoldBack));
+                rows.RemoveAll(r=>r.Command==null&&now-r.Exit<HoldBack);
+            }
             foreach(int pid in commands.Where(c=>now-c.Value.Time>120_000).Select(c=>c.Key).ToList())commands.Remove(pid);
             uses=[..usage];usage.Clear();
             works=changed.Select(w=>(w,w.Cycles+w.Members.Sum(m=>m.Cycles-m.BaseCycles),w.Read+w.Members.Sum(m=>m.Read-m.BaseRead),w.Write+w.Members.Sum(m=>m.Write-m.BaseWrite),Math.Max(w.Peak,w.Members.Select(m=>m.Peak).DefaultIfEmpty().Max()),w.Members.Count>0)).ToList();
