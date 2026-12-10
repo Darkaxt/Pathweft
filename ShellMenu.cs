@@ -168,8 +168,10 @@ public static class ShellMenu
     // one runs the extension's own InvokeCommand, through the same path as the Windows menu, so it behaves exactly as
     // in Explorer and follows the program's own settings. The extensions are found where their installers register them.
 
-    /// A command of an extension: Text null is a separator; Run null with Children is a submenu.
-    public sealed record Node(string Text, string Gesture, ImageSource Icon, IReadOnlyList<Node> Children, Action Run);
+    /// A command of an extension: Text null is a separator; Run null with Children is a submenu. MENU-13 (#11): a
+    /// submenu the shell had not filled yet when the menu was built (Send to, a packaged app's commands on a cold
+    /// start) has no Children and a Fill, which asks the shell again when the submenu opens, as Explorer does.
+    public sealed record Node(string Text, string Gesture, ImageSource Icon, IReadOnlyList<Node> Children, Action Run, Func<IReadOnlyList<Node>> Fill = null);
 
     /// What each extension added for the selection, by name ("openwith", "7-zip", "winrar", "drive", "tresorit"); an extension that is
     /// not installed, failed, or had nothing for these items is absent. Holds the extensions until disposed, which the menu
@@ -422,9 +424,20 @@ public static class ShellMenu
                 var icon = MenuIcon(menu, i);
                 if (info.hSubMenu != IntPtr.Zero)
                 {
-                    if (ctx is IContextMenu3 c3) c3.HandleMenuMsg2((uint)WM_INITMENUPOPUP, info.hSubMenu, (IntPtr)i, out _);
-                    else if (ctx is IContextMenu2 c2) c2.HandleMenuMsg((uint)WM_INITMENUPOPUP, info.hSubMenu, (IntPtr)i);
-                    if (Nodes(owner, ctx, info.hSubMenu, folder, items, found) is { Count: > 0 } sub) nodes.Add(new Node(label, gesture, icon, sub, null));
+                    IntPtr submenu = info.hSubMenu; int position = i;
+                    List<Node> Read()
+                    {
+                        if (ctx is IContextMenu3 c3) c3.HandleMenuMsg2((uint)WM_INITMENUPOPUP, submenu, (IntPtr)position, out _);
+                        else if (ctx is IContextMenu2 c2) c2.HandleMenuMsg((uint)WM_INITMENUPOPUP, submenu, (IntPtr)position);
+                        return Nodes(owner, ctx, submenu, folder, items, found);
+                    }
+                    if (Read() is { Count: > 0 } sub) nodes.Add(new Node(label, gesture, icon, sub, null));
+                    else nodes.Add(new Node(label, gesture, icon, null, null, () =>
+                    {
+                        List<Node> late = null;
+                        found.Run(() => late = Read());
+                        return late ?? new List<Node>();
+                    }));
                     continue;
                 }
                 if (info.wID < FirstId || info.wID > LastId) continue;

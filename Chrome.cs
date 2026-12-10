@@ -336,14 +336,33 @@ static class StartupClock
     {
         var line = string.Create(System.Globalization.CultureInfo.InvariantCulture,
             $"{DateTime.Now:yyyy-MM-dd HH:mm}  window {windowMs:0} ms  files {Since():0} ms  {(SystemParameters.PowerLineStatus == PowerLineStatus.Offline ? "on battery" : "plugged in")}  {Updater.Current}");
+        Append(line);
+    }
+
+    /// CORE-46: something that went wrong without stopping Pathweft (the folder size cache kept in memory, a folder
+    /// watcher failure), kept in startup.log among the starts. Each message is written once per run.
+    static readonly HashSet<string> noted = new();
+    internal const string NoteMark = "  note: ";
+    internal static void Note(string message)
+    {
+        lock (noted) if (!noted.Add(message)) return;
+        Append(string.Create(System.Globalization.CultureInfo.InvariantCulture, $"{DateTime.Now:yyyy-MM-dd HH:mm}{NoteMark}{message}"));
+    }
+
+    static readonly object writing = new();
+    static void Append(string line)
+    {
         Task.Run(() =>
         {
             try
             {
-                var lines = File.Exists(Log) ? File.ReadAllLines(Log).TakeLast(29).ToList() : new List<string>();
-                lines.Add(line);
-                Directory.CreateDirectory(Settings.Dir);
-                Settings.WriteAllLines(Log, lines);
+                lock (writing)
+                {
+                    var lines = File.Exists(Log) ? File.ReadAllLines(Log).TakeLast(29).ToList() : new List<string>();
+                    lines.Add(line);
+                    Directory.CreateDirectory(Settings.Dir);
+                    Settings.WriteAllLines(Log, lines);
+                }
             }
             catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { } // only a record
         });
@@ -354,7 +373,7 @@ static class StartupClock
     {
         get
         {
-            try { return File.Exists(Log) && File.ReadLines(Log).LastOrDefault() is { Length: > 0 } l ? "Last start: " + l : ""; }
+            try { return File.Exists(Log) && File.ReadLines(Log).LastOrDefault(l => l.Length > 0 && !l.Contains(NoteMark)) is { } l ? "Last start: " + l : ""; }
             catch (IOException) { return ""; }
         }
     }

@@ -22,6 +22,20 @@ public static class SizeCache
     internal static bool OwnPersistence(string path)=>path.Equals(FilePath,StringComparison.OrdinalIgnoreCase)||path.Equals(FilePath+"-wal",StringComparison.OrdinalIgnoreCase)||path.Equals(FilePath+"-shm",StringComparison.OrdinalIgnoreCase);
     static SqliteConnection database;
     static Task loading;
+    // CORE-46 (#40): a cache that cannot be opened or used degrades to the hot records in memory; folder sizes
+    // are measured as before, the reason is kept in startup.log and nothing reaches a watcher thread.
+    static string unavailable;
+    internal static string Unavailable=>unavailable;
+    // Verification only: makes an open attempt fail as the mapped profile folder did (null in normal use).
+    internal static Func<bool,Exception> OpenFailure;
+    internal static void ResetForVerification(){lock(opening)lock(state){try{database?.Dispose();}catch(Exception){}database=null;unavailable=null;hot.Clear();recent.Clear();cleared.Clear();lock(gate)loading=null;}}
+    static void Degrade(string what,Exception ex)
+    {
+        lock(state){if(unavailable!=null)return;unavailable=$"{what}: {ex.GetType().Name}: {ex.Message}";try{database?.Dispose();}catch(Exception){}database=null;}
+        StartupClock.Note("folder size cache kept in memory only ("+unavailable+")");
+    }
+    // Failures of the cache itself (SQLite, the disk, the profile folder); anything else is a defect and still surfaces.
+    static bool Usable(Exception ex)=>ex is SqliteException or IOException or UnauthorizedAccessException or InvalidOperationException or DllNotFoundException or TypeInitializationException;
     public static void StartLoading(){lock(gate)loading??=Task.Run(Load);}
     static void Ready(){StartLoading();loading.GetAwaiter().GetResult();}
     // CORE-43: a full path is used as it is. GetFullPath expands every '~' segment through the file system
@@ -46,15 +60,19 @@ public static class SizeCache
                 if(node.Value.Stamp==lastWriteUtc.Ticks){recent.Remove(node);recent.AddFirst(node);return node.Value.Size;}
                 stale=true;
             }
-            else
+            else if(database!=null)
             {
-                using var command=database.CreateCommand();command.CommandText="SELECT bytes,stamp FROM sizes WHERE path=$path";
-                command.Parameters.AddWithValue("$path",key);using var row=command.ExecuteReader();
-                if(row.Read())
+                try
                 {
-                    if(row.GetInt64(1)==lastWriteUtc.Ticks){long size=row.GetInt64(0);Remember(new(key,size,lastWriteUtc.Ticks));return size;}
-                    stale=true;
+                    using var command=database.CreateCommand();command.CommandText="SELECT bytes,stamp FROM sizes WHERE path=$path";
+                    command.Parameters.AddWithValue("$path",key);using var row=command.ExecuteReader();
+                    if(row.Read())
+                    {
+                        if(row.GetInt64(1)==lastWriteUtc.Ticks){long size=row.GetInt64(0);Remember(new(key,size,lastWriteUtc.Ticks));return size;}
+                        stale=true;
+                    }
                 }
+                catch(Exception ex)when(Usable(ex)){Degrade("read",ex);}
             }
         }
         if(stale)Invalidate(path);return -1;
@@ -83,19 +101,24 @@ public static class SizeCache
             if(subtree||cleared.Add(key))
             {
                 if(cleared.Count>4096){cleared.Clear();cleared.Add(key);}
-                using var transaction=database.BeginTransaction();using var command=database.CreateCommand();command.Transaction=transaction;
-                // The separator range uses the BINARY primary-key index. No map.Keys
-                // snapshot or prefix reconstruction per record during watcher events.
-                if(subtree)
+                if(subtree)foreach(var entry in recent.Where(e=>Within(e.Key,key)).ToArray())RemoveHot(entry.Key);
+                for(string p=key;p!=null;p=Path.GetDirectoryName(p))RemoveHot(Key(p));
+                if(database!=null)try
                 {
-                    command.CommandText="DELETE FROM sizes WHERE path >= $lo AND path < $hi";
-                    command.Parameters.AddWithValue("$lo",prefix);command.Parameters.AddWithValue("$hi",prefix[..^1]+"]");
-                    command.ExecuteNonQuery();command.Parameters.Clear();
-                    foreach(var entry in recent.Where(e=>Within(e.Key,key)).ToArray())RemoveHot(entry.Key);
+                    using var transaction=database.BeginTransaction();using var command=database.CreateCommand();command.Transaction=transaction;
+                    // The separator range uses the BINARY primary-key index. No map.Keys
+                    // snapshot or prefix reconstruction per record during watcher events.
+                    if(subtree)
+                    {
+                        command.CommandText="DELETE FROM sizes WHERE path >= $lo AND path < $hi";
+                        command.Parameters.AddWithValue("$lo",prefix);command.Parameters.AddWithValue("$hi",prefix[..^1]+"]");
+                        command.ExecuteNonQuery();command.Parameters.Clear();
+                    }
+                    command.CommandText="DELETE FROM sizes WHERE path=$path";var parameter=command.Parameters.Add("$path",SqliteType.Text);
+                    for(string p=key;p!=null;p=Path.GetDirectoryName(p)){parameter.Value=Key(p);command.ExecuteNonQuery();}
+                    transaction.Commit();
                 }
-                command.CommandText="DELETE FROM sizes WHERE path=$path";var parameter=command.Parameters.Add("$path",SqliteType.Text);
-                for(string p=key;p!=null;p=Path.GetDirectoryName(p)){string ancestor=Key(p);parameter.Value=ancestor;command.ExecuteNonQuery();RemoveHot(ancestor);}
-                transaction.Commit();
+                catch(Exception ex)when(Usable(ex)){Degrade("invalidate",ex);}
             }
             foreach(var scan in measuring)if(Within(path,scan.Path)||subtree&&Within(scan.Path,path))scan.Invalid=true;
         }
@@ -105,16 +128,22 @@ public static class SizeCache
     static void Put(string key,DateTime stamp,long bytes)
     {
         cleared.Clear();
-        using var command=database.CreateCommand();command.CommandText="INSERT OR REPLACE INTO sizes(path,bytes,stamp) VALUES($path,$bytes,$stamp)";
-        command.Parameters.AddWithValue("$path",key);command.Parameters.AddWithValue("$bytes",bytes);command.Parameters.AddWithValue("$stamp",stamp.Ticks);
-        command.ExecuteNonQuery();Remember(new(key,bytes,stamp.Ticks));
+        if(database!=null)try
+        {
+            using var command=database.CreateCommand();command.CommandText="INSERT OR REPLACE INTO sizes(path,bytes,stamp) VALUES($path,$bytes,$stamp)";
+            command.Parameters.AddWithValue("$path",key);command.Parameters.AddWithValue("$bytes",bytes);command.Parameters.AddWithValue("$stamp",stamp.Ticks);
+            command.ExecuteNonQuery();
+        }
+        catch(Exception ex)when(Usable(ex)){Degrade("store",ex);}
+        Remember(new(key,bytes,stamp.Ticks));
     }
     public static void Set(string path,DateTime lastWriteUtc,long size){Ready();lock(state)Put(Key(path),lastWriteUtc,size);}
     public static void Clear()
     {
         Ready();lock(state)
         {
-            using var command=database.CreateCommand();command.CommandText="DELETE FROM sizes";command.ExecuteNonQuery();
+            if(database!=null)try{using var command=database.CreateCommand();command.CommandText="DELETE FROM sizes";command.ExecuteNonQuery();}
+            catch(Exception ex)when(Usable(ex)){Degrade("clear",ex);}
             hot.Clear();recent.Clear();foreach(var scan in measuring)scan.Invalid=true;
         }
         Invalidated?.Invoke(null);
@@ -131,8 +160,9 @@ public static class SizeCache
             // old validity without starting an endless denied-folder rescan.
             lock(state)
             {
-                Invalid=true;string key=Key(Path);using var command=database.CreateCommand();
-                command.CommandText="DELETE FROM sizes WHERE path=$path";command.Parameters.AddWithValue("$path",key);command.ExecuteNonQuery();RemoveHot(key);
+                Invalid=true;string key=Key(Path);RemoveHot(key);
+                if(database!=null)try{using var command=database.CreateCommand();command.CommandText="DELETE FROM sizes WHERE path=$path";command.Parameters.AddWithValue("$path",key);command.ExecuteNonQuery();}
+                catch(Exception ex)when(Usable(ex)){Degrade("discard",ex);}
             }
         }
         public void Dispose(){lock(state)measuring.Remove(this);}
@@ -141,13 +171,28 @@ public static class SizeCache
     {
         lock(opening)
         {
-            if(database!=null)return;
+            if(database!=null||unavailable!=null)return;
+            // SQLite's WAL needs shared memory, which a network or mapped folder may not give; the cache then
+            // uses a rollback journal, and if that fails as well it stays in memory.
+            Exception first=null;
+            foreach(bool wal in new[]{true,false})
+            {
+                try{Open(wal);return;}
+                catch(Exception ex)when(Usable(ex)){first??=ex;if(!wal)Degrade("open",first);}
+            }
+        }
+    }
+    static void Open(bool wal)
+    {
+        {
+            if(OpenFailure?.Invoke(wal) is {} failure)throw failure;
             SqliteRuntime.Ensure();Directory.CreateDirectory(DataFolder.Cache);
-            var connection=new SqliteConnection(new SqliteConnectionStringBuilder{DataSource=FilePath,Pooling=false}.ToString());connection.Open();
+            var connection=new SqliteConnection(new SqliteConnectionStringBuilder{DataSource=FilePath,Pooling=false}.ToString());
             try
             {
+                connection.Open();
                 using var command=connection.CreateCommand();
-                command.CommandText="PRAGMA journal_mode=WAL; PRAGMA synchronous=NORMAL; PRAGMA cache_size=-4096; CREATE TABLE IF NOT EXISTS sizes(path TEXT PRIMARY KEY COLLATE BINARY,bytes INTEGER NOT NULL,stamp INTEGER NOT NULL) WITHOUT ROWID; CREATE TABLE IF NOT EXISTS metadata(name TEXT PRIMARY KEY,value TEXT NOT NULL) WITHOUT ROWID;";command.ExecuteNonQuery();
+                command.CommandText=(wal?"PRAGMA journal_mode=WAL;":"PRAGMA journal_mode=DELETE;")+" PRAGMA synchronous=NORMAL; PRAGMA cache_size=-4096; CREATE TABLE IF NOT EXISTS sizes(path TEXT PRIMARY KEY COLLATE BINARY,bytes INTEGER NOT NULL,stamp INTEGER NOT NULL) WITHOUT ROWID; CREATE TABLE IF NOT EXISTS metadata(name TEXT PRIMARY KEY,value TEXT NOT NULL) WITHOUT ROWID;";command.ExecuteNonQuery();
                 command.CommandText="SELECT value FROM metadata WHERE name='legacy-import'";bool imported=command.ExecuteScalar()!=null;
                 string source=File.Exists(LegacyPath)?LegacyPath:Path.Combine(Settings.Dir,"folder-sizes.txt");
                 if(!imported)
@@ -183,6 +228,10 @@ public static class SizeCache
     public static void Save()
     {
         if(loading==null)return;Ready();lock(state)
-        {using var command=database.CreateCommand();command.CommandText="PRAGMA wal_checkpoint(PASSIVE)";command.ExecuteNonQuery();}
+        {
+            if(database==null)return;
+            try{using var command=database.CreateCommand();command.CommandText="PRAGMA wal_checkpoint(PASSIVE)";command.ExecuteNonQuery();}
+            catch(Exception ex)when(Usable(ex)){Degrade("save",ex);}
+        }
     }
 }

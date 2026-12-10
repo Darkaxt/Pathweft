@@ -1704,14 +1704,24 @@ public partial class PaneView : UserControl
                 // A view containing Pathweft's cache must not start another
                 // sizing pass because that pass committed its own measurements.
                 if(SizeCache.OwnPersistence(args.FullPath))return;
-                SizeCache.Invalidate(args.FullPath,args.ChangeType==WatcherChangeTypes.Deleted||args is RenamedEventArgs);
-                if(args is RenamedEventArgs renamed)SizeCache.Invalidate(renamed.OldFullPath,true);
+                // CORE-46 (#40): these run on a thread-pool thread, where an exception ends Pathweft.
+                try
+                {
+                    SizeCache.Invalidate(args.FullPath,args.ChangeType==WatcherChangeTypes.Deleted||args is RenamedEventArgs);
+                    if(args is RenamedEventArgs renamed)SizeCache.Invalidate(renamed.OldFullPath,true);
+                }
+                catch(Exception ex){StartupClock.Note("folder watcher: "+ex.GetType().Name+": "+ex.Message);}
             }
             owner.Created += Changed; owner.Deleted += Changed; owner.Changed += Changed;owner.Renamed+=Changed;
             // Overflow loses the identity of changed descendants. Invalidate this observed
             // subtree, then re-read it; keeping previous totals would assert false precision.
             // A watch on a folder that is deleted ends with an error; re-read so a missing folder shows its parent.
-            owner.Error+=(_,_)=>{if(watcher==owner){SizeCache.Invalidate(owner.Path,true);Dispatcher.BeginInvoke(()=>{if(watcher==owner&&!Directory.Exists(Dir))FolderGone(owner,null);});}};
+            owner.Error+=(_,_)=>
+            {
+                if(watcher!=owner)return;
+                try{SizeCache.Invalidate(owner.Path,true);}catch(Exception ex){StartupClock.Note("folder watcher: "+ex.GetType().Name+": "+ex.Message);}
+                Dispatcher.BeginInvoke(()=>{if(watcher==owner&&!Directory.Exists(Dir))FolderGone(owner,null);});
+            };
             owner.EnableRaisingEvents = true;
             WatchFolderEntry(owner);
         }

@@ -207,6 +207,26 @@ public partial class MainWindow
         check(!ArchiveContent.Retained().Any(entry=>entry.Purpose=="preview"),"Menu preview lifecycle releases the actual archive working copy");
         check(HiddenTrialPresentation.ForegroundObserverActive&&HiddenTrialPresentation.ForegroundViolations==0,"The complete independent menu workflow never activates a host-desktop window");
     }
+    // MENU-13 (#11): the first menu built in a fresh process keeps Send to. Read-only: the shell menu is built and its
+    // submenu opened as the real right-click does, and nothing in it is run.
+    internal async Task VerifyColdShellMenu11(string root,Action<bool,string> check)
+    {
+        string folder=Directory.CreateDirectory(Path.Combine(root,"cold-menu")).FullName;
+        string file=Path.Combine(folder,"cold menu.txt");File.WriteAllText(file,"cold");
+        await Dispatcher.InvokeAsync(()=>{},System.Windows.Threading.DispatcherPriority.ApplicationIdle);
+        var watch=Stopwatch.StartNew();
+        using var shell=ShellMenu.LoadExtensions(this,new[]{file});
+        watch.Stop();
+        var sendTo=shell.Others.FirstOrDefault(n=>ShellMenu.Comparable(n.Text??"")=="send to");
+        check(sendTo!=null&&(sendTo.Children is {Count:>0}||sendTo.Fill!=null),"The first shell menu built in a fresh process keeps Send to, filled now or when it opens");
+        if(sendTo!=null&&ShellItem(sendTo) is MenuItem item)
+        {
+            item.RaiseEvent(new RoutedEventArgs(MenuItem.SubmenuOpenedEvent,item));
+            check(item.Items.OfType<MenuItem>().Count(i=>i.IsEnabled)>0,"Opening Send to shows its targets: "+string.Join(", ",item.Items.OfType<MenuItem>().Select(i=>i.Header as string).Take(3)));
+        }
+        check(watch.Elapsed.TotalMilliseconds<1500,$"The cold shell menu is built in {watch.Elapsed.TotalMilliseconds:0} ms");
+    }
+
     internal async Task VerifyShellMenus9(string root,Action<bool,string> check)
     {
         check(Environment.UserInteractive&&MenuPropertyProbe.Station()=="WinSta0"&&Environment.GetEnvironmentVariable("PATHWEFT_PRIVATE_MENU_DESKTOP")=="WinSta0","Recycle checks use the normal Windows station on an exact never-switched private desktop; no clipboard operations");

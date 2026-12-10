@@ -1,6 +1,15 @@
 # Pathweft specification
 
-Version 1.157 - 2026-12-10. Owner: Darkaxt.
+Version 1.158 - 2026-12-10. Owner: Darkaxt.
+
+### Folder-size cache failure, cold right-click submenus (S169)
+
+Owner (2026-12-10, verbatim): "Continue fixing the bugs". Both defects were found by the product thread: issue #40 (S138 Windows Sandbox run, the profile on a folder mapped from the host) and issue #11 (1.1.74 release verification, the cold menu without Send to).
+
+| ID | Required behavior and acceptance |
+| --- | --- |
+| CORE-46 | The folder-size cache never ends Pathweft. When its SQLite file cannot be opened in WAL mode it opens with a rollback journal; when that fails too, or a later read or write fails, sizes are kept in memory only (the 2,048 recent records) until Pathweft closes, and the reason is written once to startup.log as a note line that About's Last start skips. Folder-watcher callbacks catch every exception and note it in startup.log. Acceptance: the sizes scenario makes the WAL open fail and the cache reopens with its records; makes every open fail and a thread-pool invalidation does not throw, measured sizes are kept in memory, the watched folder's sizes keep updating and startup.log holds the note; the cache opens normally once the failure is gone. |
+| MENU-13 | A submenu of the Windows menu (Send to, a packaged app's commands) that is empty when Pathweft builds the menu is kept and filled when it opens, with WM_INITMENUPOPUP as Explorer does; if it is still empty it shows a disabled (Empty) row. Acceptance: in a fresh process, the sizes scenario's first shell menu for a file keeps Send to, opening it shows its targets, and the menu is built in under 1.5 s; nothing in the menu is run. |
 
 ### Content of UTF-16 text, Leftovers table width (S168)
 

@@ -144,6 +144,37 @@ public partial class MainWindow
         }
         finally{Left.StatsChanged-=ObserveSelection;}
         await VerifyBusySizes28(root,check);
+        // CORE-46 (#40): in the S138 guest the cache on a mapped profile folder failed right after CREATE TABLE
+        // ("no such table: metadata") and the watcher thread that first reached it ended Pathweft.
+        string log=Path.Combine(Settings.Dir,"startup.log");
+        string kept=Directory.CreateDirectory(Path.Combine(root,"cache-degrade")).FullName;DateTime keptStamp=Directory.GetLastWriteTimeUtc(kept);
+        try
+        {
+            SizeCache.ResetForVerification();
+            SizeCache.OpenFailure=wal=>wal?new Microsoft.Data.Sqlite.SqliteException("no such table: metadata",1):null;
+            SizeCache.Set(kept,keptStamp,41);
+            SizeCache.ResetForVerification();
+            SizeCache.OpenFailure=wal=>wal?new Microsoft.Data.Sqlite.SqliteException("no such table: metadata",1):null;
+            check(SizeCache.Unavailable==null&&SizeCache.Get(kept,keptStamp)==41,"A cache whose WAL fails opens with a rollback journal and keeps its records across a reopen");
+            SizeCache.ResetForVerification();
+            SizeCache.OpenFailure=_=>new Microsoft.Data.Sqlite.SqliteException("no such table: metadata",1);
+            Exception escaped=null;
+            try{await Task.Run(()=>SizeCache.Invalidate(Path.Combine(package,"releases"),true));}catch(Exception ex){escaped=ex;}
+            check(escaped==null&&SizeCache.Unavailable?.Contains("no such table: metadata")==true,"A cache that cannot be opened at all does not throw on a thread-pool invalidation and records why");
+            SizeCache.Set(kept,keptStamp,43);
+            check(SizeCache.Get(kept,keptStamp)==43,"Without the database, measured sizes are still kept in memory");
+            var grew=Sizes(Left,()=>Left.Items.Single(e=>e.Name=="DeckCraft").Size==11);
+            await Task.Run(()=>File.WriteAllBytes(Path.Combine(package,"after-degrade.bin"),new byte[11]));
+            check(await CompletesWithin(grew,TimeSpan.FromSeconds(30)),"Folder sizes keep updating from the watcher while the cache is in memory only");
+            bool noted=false;
+            for(int i=0;i<50&&!noted;i++){await Task.Delay(100);try{noted=File.Exists(log)&&File.ReadAllText(log).Contains(StartupClock.NoteMark+"folder size cache kept in memory only");}catch(IOException){}}
+            check(noted&&!StartupClock.Last.Contains(StartupClock.NoteMark),"startup.log records why the cache is in memory only, and Last start still shows a start");
+        }
+        finally
+        {
+            SizeCache.OpenFailure=null;SizeCache.ResetForVerification();SizeCache.StartLoading();
+        }
+        check(SizeCache.Get(kept,keptStamp)==41&&SizeCache.Unavailable==null,"The cache opens normally again once the failure is gone");
         check(HiddenTrialPresentation.ForegroundViolations==0,"Live folder-size qualification caused no foreground activation");
     }
 

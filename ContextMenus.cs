@@ -316,6 +316,22 @@ public partial class MainWindow
         // MENU-12: a program's picture in the menu's colors; none, a glyph.
         mi.Icon = n.Icon != null ? MenuIcons.Themed(n.Icon) : MenuIcons.GlyphIcon(MenuIcons.Glyph(n.Text) ?? MenuIcons.Generic);
         if (n.Children != null) foreach (var c in n.Children) mi.Items.Add(ShellItem(c));
+        else if (n.Fill != null)
+        {
+            // MENU-13 (#11): filled when it opens. Until then it holds one disabled row so WPF shows it as a submenu;
+            // a submenu the shell leaves empty says so, as Explorer's "(Empty)" does.
+            mi.Items.Add(new MenuItem { Header = "(Empty)", IsEnabled = false });
+            bool filled = false;
+            mi.SubmenuOpened += (_, e) =>
+            {
+                if (filled || e.OriginalSource != mi) return;
+                filled = true;
+                var children = n.Fill();
+                if (children.Count == 0) return;
+                mi.Items.Clear();
+                foreach (var c in children) mi.Items.Add(ShellItem(c));
+            };
+        }
         else mi.Click += (_, _) => n.Run();
         return mi;
     }
