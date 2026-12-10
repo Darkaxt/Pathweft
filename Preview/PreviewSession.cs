@@ -148,7 +148,7 @@ internal sealed class PreviewSession : IDisposable
             {
                 Step("copying through the administrator session");
                 string copy = await AdministratorCopies.Copy(path, MainWindow.RemotePreviewLimit, token);
-                if (!Current() || token.IsCancellationRequested) { AdministratorCopies.Release(copy); return; }
+                if (!Current() || token.IsCancellationRequested) { Track(PreviewThread.Run(() => AdministratorCopies.Release(copy))); return; }
                 administratorCopy = copy; path = copy;
             }
             var preferred=preferredModule;
@@ -157,8 +157,8 @@ internal sealed class PreviewSession : IDisposable
             bool scopedHtml=candidates.FirstOrDefault()?.Id=="html";
             if (!scopedHtml && !entry.IsDir && PaneView.ArchiveOf(path) is { Inner.Length: > 0 })
             {
-                var extracted = await Run("extracting from the archive", () => ArchiveContent.Preview(path), token);
-                if (!Current() || token.IsCancellationRequested) { extracted.Dispose(); return; }
+                var extracted = await Run("extracting from the archive", () => ArchiveContent.Preview(path, token), token);
+                if (!Current() || token.IsCancellationRequested) { Track(PreviewThread.Run(extracted.Dispose)); return; }
                 archiveContent = extracted; path = extracted.File;
             }
             foreach (var module in candidates)
@@ -251,7 +251,8 @@ internal sealed class PreviewSession : IDisposable
             while (observed < work.Count)
             { var pendingWork = work.Skip(observed).ToArray(); observed = work.Count; await Task.WhenAll(pendingWork); }
         }
-        finally { release(); }
+        // PREVIEW-56: the copy's files are deleted off the UI thread.
+        finally { await PreviewThread.Run(release); }
     }
     internal bool HandleKey(System.Windows.Input.Key key) => viewer is F3dViewer model ? model.HandleKey(key) : viewer is BuiltinViewer builtin && builtin.HandleKey(key);
     internal static void RefreshAll() { foreach (var session in sessions.ToArray()) session.Refresh(); }

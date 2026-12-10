@@ -85,6 +85,7 @@ public partial class MainWindow
             await VerifyColumnDrag(root,check);
             await VerifyFolderSortInheritance152(root,check);
             await VerifyPreviewTiming153(root,check);
+            await VerifyPreviewThreads156(root,check);
             await VerifyMaintenanceCards(check);
             await VerifySecurityApply154(root,check);
             VerifyHtmlParserAdvisory155(check);

@@ -303,12 +303,12 @@ internal static partial class Archive
     internal static string Version(string path) { var info = new FileInfo(path); return info.Length + ":" + info.LastWriteTimeUtc.Ticks; }
     /// Bounded to the entry's declared size. `progress`: counted in the job's bytes as written, as Ferry
     /// does; `hash`: computed while writing, for the read-back check when the job verifies.
-    sealed class CheckedOutput(Stream output, long maximum, Job job, bool progress = false, System.IO.Hashing.XxHash3 hash = null) : Stream
+    sealed class CheckedOutput(Stream output, long maximum, Job job, bool progress = false, System.IO.Hashing.XxHash3 hash = null, CancellationToken token = default) : Stream
     {
         long written;
         public override void Write(byte[] buffer, int offset, int count)
         {
-            Check(job); if (count > maximum - written) throw new IOException("Entry exceeds its declared size.");
+            token.ThrowIfCancellationRequested(); Check(job); if (count > maximum - written) throw new IOException("Entry exceeds its declared size.");
             output.Write(buffer, offset, count); written += count;
             hash?.Append(buffer.AsSpan(offset, count));
             if (progress) job.AddBytes(count);
@@ -340,8 +340,8 @@ internal static partial class Archive
         using var sink = new CryptoStream(Stream.Null, hash, CryptoStreamMode.Write);
         CopyEntry(archive, entry, sink, job); sink.FlushFinalBlock(); return Convert.ToHexString(hash.Hash);
     }
-    public static (int Written, int Skipped) Extract(string archive, IReadOnlyCollection<string> names, string inner, string dest) => ExtractTo(archive, names, inner, dest, Choice.Skip, null);
-    internal static (int Written, int Skipped) ExtractTo(string archive, IReadOnlyCollection<string> names, string inner, string dest, Choice choice, Job job)
+    public static (int Written, int Skipped) Extract(string archive, IReadOnlyCollection<string> names, string inner, string dest, CancellationToken token = default) => ExtractTo(archive, names, inner, dest, Choice.Skip, null, token);
+    internal static (int Written, int Skipped) ExtractTo(string archive, IReadOnlyCollection<string> names, string inner, string dest, Choice choice, Job job, CancellationToken token = default)
     {
         string prefix = Prefix(inner); var picked = names.Select(n => prefix + Clean(n)).ToArray();
         var entries = Read(archive).Where(e => picked.Any(p => Under(e.Path, p))).ToArray();
@@ -369,7 +369,7 @@ internal static partial class Archive
                 File.Move(landed, targets[entry.Index], choice != Choice.Rename && choice != Choice.Skip);
                 File.SetLastWriteTime(targets[entry.Index], entry.Modified); written++;
                 if (job != null) job.DoneFiles++;
-            });
+            }, token);
         return (written, skipped);
     }
 
@@ -381,8 +381,10 @@ internal static partial class Archive
     /// back: against the hash taken while writing, or against the stored CRC for a solid pass.
     /// `publish` then moves the temporary file into place; a failed or cancelled entry leaves nothing behind.
     internal static void Pass(string archive, IReadOnlyCollection<Raw> entries, Job job, Func<Raw, string, string> prepare,
-        IReadOnlyDictionary<int, string> targets, Action<Raw, string> publish)
+        IReadOnlyDictionary<int, string> targets, Action<Raw, string> publish, CancellationToken token = default)
     {
+        // PREVIEW-56: a preview's extraction stops when the preview is left, as a job's does when it is cancelled.
+        void Stop() { token.ThrowIfCancellationRequested(); Check(job); }
         var wanted = entries.Where(e => !e.IsDir).ToDictionary(e => e.Index);
         if (wanted.Count == 0) return;
         Raw current = null; string temporary = null; FileStream file = null; CheckedOutput output = null; System.IO.Hashing.XxHash3 hash = null;
@@ -390,13 +392,13 @@ internal static partial class Archive
         bool verify = job?.Verify == true;
         void Begin(Raw entry)
         {
-            Check(job);
+            Stop();
             current = entry;
             temporary = prepare(entry, targets[entry.Index] + ".pathweft-" + Guid.NewGuid().ToString("N"));
             if (job != null) { job.Current = entry.Path; job.CurrentSize = entry.Size * (verify ? 2 : 1); job.CurrentDone = 0; }
             file = new FileStream(temporary, FileMode.CreateNew, FileAccess.Write, FileShare.None, 1 << 20);
             hash = verify ? new System.IO.Hashing.XxHash3() : null;
-            output = new CheckedOutput(file, entry.Size, job, progress: job != null, hash);
+            output = new CheckedOutput(file, entry.Size, job, progress: job != null, hash, token);
         }
         void Finish()
         {
@@ -411,7 +413,7 @@ internal static partial class Archive
                     if (ReadBack(landed, job) != hash.GetCurrentHashAsUInt64()) throw new IOException("Extracted content verification failed: " + entry.Path);
                     if (job != null) job.Phase = Phase.Copying;
                 }
-                Check(job);
+                Stop();
                 publish(entry, landed);
             }
             finally { if (File.Exists(landed)) File.Delete(landed); temporary = null; }
@@ -450,7 +452,7 @@ internal static partial class Archive
                     {
                         try
                         {
-                            Check(job);
+                            Stop();
                             if (failure != null) { e.Cancel = true; return; }
                             if (job != null && wanted.TryGetValue(e.FileInfo.Index, out var entry))
                             { job.Current = entry.Path; job.CurrentSize = entry.Size * (verify ? 2 : 1); job.CurrentDone = 0; }
@@ -478,7 +480,7 @@ internal static partial class Archive
                                     job?.AddVerificationBytes(entry.Size);
                                     if (job != null) job.Phase = Phase.Copying;
                                 }
-                                Check(job);
+                                Stop();
                                 publish(entry, landed);
                                 published++;
                             }
@@ -488,7 +490,7 @@ internal static partial class Archive
                     };
                     try { reader.ExtractFiles(staging, wanted.Keys.OrderBy(i => i).ToArray()); }
                     catch (SharpSevenZipException ex) { failure ??= ex; }
-                    if (failure == null && job?.IsCancelled != true && published != wanted.Count)
+                    if (failure == null && job?.IsCancelled != true && !token.IsCancellationRequested && published != wanted.Count)
                         failure = new IOException("Cannot extract the selected entries; check the password and the archive's integrity.");
                 }
                 finally { if (staging != null && Directory.Exists(staging)) Directory.Delete(staging, recursive: true); }
@@ -503,7 +505,7 @@ internal static partial class Archive
                     Finish();
                 }
             }
-            Check(job);
+            Stop();
             if (failure is OperationCanceledException) throw failure;
             if (failure is IOException or UnauthorizedAccessException) throw failure;
             if (failure != null) throw new IOException("Cannot extract the selected entries; check the password and the archive's integrity.", failure);

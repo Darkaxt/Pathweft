@@ -1,6 +1,11 @@
 # Every release's notes, newest first, shown by What's new (WhatsNewWindow.cs).
 # "## version | date | title", then the notes: "- " a point, a line in ** ** a heading, anything else a paragraph.
 
+## 1.1.203 | 2026-12-10 | Previews: a responsive window while long files open
+- **Preview**: a long Markdown file or an ebook chapter with many pictures was read and prepared on the window's own thread, so Pathweft stopped responding for a moment while it opened. That work now happens in the background and the window stays responsive; the next ebook part opens the same way.
+- **Preview from archives**: moving on from a file inside an archive before it was unpacked for the preview now stops the unpacking, and the unpacked copy is deleted in the background.
+- **3D preview**: each frame of a model is copied once instead of twice.
+
 ## 1.1.202 | 2026-12-10 | Previews: no waiting behind background work
 - **Preview**: a preview could take a few seconds to start while Pathweft was busy with other work in the background, because it waited in the same queue. Each preview now works on threads of its own and starts at once.
 

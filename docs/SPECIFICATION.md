@@ -1,6 +1,16 @@
 # Pathweft specification
 
-Version 1.162 - 2026-12-10. Owner: Darkaxt.
+Version 1.163 - 2026-12-10. Owner: Darkaxt.
+
+### Preview work off the UI thread (S174)
+
+Owner (2026-12-10, verbatim): "Continue fixing the bugs". The findings P2, P10, P13 and P14 of issue #43 (follow-up from the S141 performance and style audit, found by the product thread): ebook chapters are parsed and their images decoded on the UI thread; the 3D viewer allocates a new RGBA buffer per frame; Markdown is parsed on the UI thread; archive preview content is released on the UI thread, and extraction takes no cancellation token.
+
+| ID | Required behavior and acceptance |
+| --- | --- |
+| PREVIEW-56 | Markdown is parsed on a preview thread (PREVIEW-55); the UI thread only builds the flow document. An ebook part (the first one and each one opened later by the page buttons, the contents or a link) is parsed and its pictures decoded (frozen, at most 400) on a preview thread, and the cover is decoded with the book; the UI thread only lays out the part. While a part loads, the page buttons do nothing; a newer navigation supersedes a part still loading; a later part that cannot be read says so in the page label. Extracting a file from an archive for its preview takes the preview's cancellation token: leaving the preview stops it between entries and between writes, and a stopped extraction leaves no working copy. The preview copy (and an administrator-session copy) is deleted on a preview thread. The 3D viewer copies each rendered frame row by row from the native image into the frame's own buffer, with no second whole-frame buffer. Acceptance: in the `existing` scenario, a Markdown fixture inside a ZIP is shown and was parsed off the UI thread, and its preview copy is deleted off the UI thread when the preview is left; an EPUB fixture's first part and the next part are prepared off the UI thread and laid out; an extraction with a cancelled token throws and leaves no working copy; the existing RGBA-to-BGRA check still passes. |
+
+Help ("A preview that takes long"), `whatsnew.txt` (CRLF) top entry `## 1.1.203 | 2026-12-10 | Previews: a responsive window while long files open`, release notes `docs/releases/1.1.203.md` and plan S174 row cover PREVIEW-56. #43 keeps P5, P9, P18 and P20 (P12 and P19 were already in place).
 
 ### Previews independent of other background work (S173)
 
@@ -3307,6 +3317,7 @@ Specification 1.159 (2026-12-10, "Continue fixing the bugs"): NET-70 (stage S170
 Specification 1.160 (2026-12-10, "Continue fixing the bugs"): ACTIVITY-08 (stage S171): short recorded runs keep their command line (#12).
 Specification 1.161 (2026-12-10, "Continue fixing the bugs"): TOOLS-12 (stage S172): the Paste as file checks run only in a Windows Sandbox guest, never on the owner's clipboard (#32).
 Specification 1.162 (2026-12-10, "Continue fixing the bugs"): PREVIEW-55 (stage S173): preview steps run on threads of their own, not the shared worker pool (#49). The ID PREVIEW-54 was first given here by mistake; it already names the S155 parser requirement, so this one is PREVIEW-55.
+Specification 1.163 (2026-12-10, "Continue fixing the bugs"): PREVIEW-56 (stage S174): Markdown, ebook parts and their pictures prepared off the UI thread, archive preview extraction cancellable and its copy deleted off the UI thread, one buffer per 3D frame (#43 P2, P10, P13, P14).
 
 Specification 1.156 (2026-12-10, #46 items 12 to 14): NET-69, MAINT-94, OPUS-12 and BROWSE-17 (stage S167): the GlassWire rules move with a progress strip, a result pill, count tiles and the changed outcomes and missing rules in expanders; the uninstall and package confirmations as rows with chips, the Uninstall results window and the Leftovers pills and skipped-items expander; the Edit metadata review as a table with the files left alone in an expander; the tags in use as chips in Tags and notes.
 Specification 1.155 (2026-12-10, #48): WU-07..WU-09 (stage S166): the Policies tab with a card per policy, the offline scan source and manual download with install from folder; the Windows tweak "Drivers in Windows Update" moves to the Policies tab with its journal.

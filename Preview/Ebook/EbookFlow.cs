@@ -21,24 +21,74 @@ internal static class Markup
     internal static string PlainText(string html) => EpubReader.Clean(Parse("<body>" + html + "</body>").Body?.TextContent ?? html);
 }
 
+/// PREVIEW-56: a chapter parsed and its pictures decoded off the UI thread; Build then only lays out WPF content.
+internal sealed record EbookPreparedChapter(IDocument Markup, Dictionary<string, BitmapSource> Pictures);
+
 internal sealed class EbookFlow
 {
-    readonly EbookBook book;
+    const int MaxPictures = 400;
     readonly string href;
     readonly Action<string> navigate;
+    readonly Dictionary<string, BitmapSource> pictures;
     internal readonly Dictionary<string, TextElement> Anchors = new(StringComparer.Ordinal);
     TextElement pendingAnchor;
     int images;
 
-    EbookFlow(EbookBook book, string href, Action<string> navigate) { this.book = book; this.href = href; this.navigate = navigate; }
+    EbookFlow(string href, Action<string> navigate, Dictionary<string, BitmapSource> pictures) { this.href = href; this.navigate = navigate; this.pictures = pictures; }
 
-    internal static (FlowDocument Document, Dictionary<string, TextElement> Anchors) Build(EbookBook book, EbookChapter chapter, Action<string> navigate)
+    /// Off the UI thread: parses the chapter and decodes (frozen) every picture it shows, at most MaxPictures.
+    internal static EbookPreparedChapter Prepare(EbookBook book, EbookChapter chapter, CancellationToken token)
     {
-        var flow = new EbookFlow(book, chapter.Href, navigate);
+#if DEBUG
+        PrepareThreadForVerification = Environment.CurrentManagedThreadId;
+#endif
+        var markup = Markup.Parse(chapter.Html);
+        var pictures = new Dictionary<string, BitmapSource>(StringComparer.Ordinal);
+        if (markup.Body != null)
+            foreach (var element in markup.Body.Descendants<IElement>())
+            {
+                if (element.LocalName is not ("img" or "image")) continue;
+                token.ThrowIfCancellationRequested();
+                string source = Source(element);
+                if (source == null || pictures.ContainsKey(source)) continue;
+                if (pictures.Count >= MaxPictures) break;
+                pictures[source] = Decode(book, chapter.Href, source);
+            }
+        return new(markup, pictures);
+    }
+
+#if DEBUG
+    internal static int PrepareThreadForVerification;
+#endif
+    static string Source(IElement element) => element.LocalName == "img"
+        ? element.GetAttribute("src") ?? element.Attributes.FirstOrDefault(a => a.LocalName == "href")?.Value
+        : element.Attributes.FirstOrDefault(a => a.LocalName == "href")?.Value;
+
+    static BitmapSource Decode(EbookBook book, string href, string source)
+    {
+        if (!book.Resources.TryGetValue(EbookBook.Resolve(href, source), out var bytes) && !book.Resources.TryGetValue(source.TrimStart('#'), out bytes)) return null;
+        try
+        {
+            // Large scans are decoded at most 1200 pixels wide; smaller images keep their own size.
+            int width = BitmapFrame.Create(new MemoryStream(bytes), BitmapCreateOptions.DelayCreation, BitmapCacheOption.None).PixelWidth;
+            var bitmap = new BitmapImage(); bitmap.BeginInit(); bitmap.CacheOption = BitmapCacheOption.OnLoad; bitmap.CreateOptions = BitmapCreateOptions.IgnoreColorProfile;
+            if (width > 1200) bitmap.DecodePixelWidth = 1200;
+            bitmap.StreamSource = new MemoryStream(bytes); bitmap.EndInit(); bitmap.Freeze();
+            return bitmap;
+        }
+        catch (Exception ex) when (ex is NotSupportedException or FileFormatException or ArgumentException or InvalidOperationException) { return null; }
+    }
+
+    internal static (FlowDocument Document, Dictionary<string, TextElement> Anchors) Build(EbookBook book, EbookChapter chapter, Action<string> navigate) =>
+        Build(book, chapter, Prepare(book, chapter, CancellationToken.None), navigate);
+
+    internal static (FlowDocument Document, Dictionary<string, TextElement> Anchors) Build(EbookBook book, EbookChapter chapter, EbookPreparedChapter prepared, Action<string> navigate)
+    {
+        var flow = new EbookFlow(chapter.Href, navigate, prepared.Pictures);
         var document = new FlowDocument { FontFamily = new("Georgia, Cambria, Segoe UI"), FontSize = 16, LineHeight = 25, PagePadding = new(28, 20, 28, 20),
             ColumnWidth = 620, ColumnGap = 48, IsColumnWidthFlexible = true, IsOptimalParagraphEnabled = true, IsHyphenationEnabled = true, Background = Brushes.Transparent, TextAlignment = TextAlignment.Left };
         document.SetResourceReference(FlowDocument.ForegroundProperty, "Palette.E8EEF6");
-        var body = Markup.Parse(chapter.Html).Body;
+        var body = prepared.Markup.Body;
         if (body != null) flow.Blocks(body, document.Blocks);
         if (document.Blocks.Count == 0) document.Blocks.Add(new Paragraph(new Run("(This chapter has no text.)")) { FontStyle = FontStyles.Italic });
         return (document, flow.Anchors);
@@ -221,19 +271,11 @@ internal sealed class EbookFlow
 
     FrameworkElement Picture(string source, bool page)
     {
-        if (++images > 400 || !book.Resources.TryGetValue(EbookBook.Resolve(href, source), out var bytes) && !book.Resources.TryGetValue(source.TrimStart('#'), out bytes)) return null;
-        try
-        {
-            // Large scans are decoded at most 1200 pixels wide; smaller images keep their own size.
-            int width = BitmapFrame.Create(new MemoryStream(bytes), BitmapCreateOptions.DelayCreation, BitmapCacheOption.None).PixelWidth;
-            var bitmap = new BitmapImage(); bitmap.BeginInit(); bitmap.CacheOption = BitmapCacheOption.OnLoad; bitmap.CreateOptions = BitmapCreateOptions.IgnoreColorProfile;
-            if (width > 1200) bitmap.DecodePixelWidth = 1200;
-            bitmap.StreamSource = new MemoryStream(bytes); bitmap.EndInit(); bitmap.Freeze();
-            // Images fit the column; small inline images (drop caps, symbols) keep their size.
-            var picture = new Image { Source = bitmap, Stretch = Stretch.Uniform, StretchDirection = StretchDirection.DownOnly, MaxWidth = 600, MaxHeight = page ? 760 : 640, Margin = new(0, 6, 0, 6) };
-            if (!page && bitmap.PixelHeight < 64) { picture.MaxHeight = bitmap.PixelHeight; picture.Margin = default; }
-            return picture;
-        }
-        catch (Exception ex) when (ex is NotSupportedException or FileFormatException or ArgumentException or InvalidOperationException) { return null; }
+        // Decoded by Prepare off the UI thread; a missing or undecodable picture is null there.
+        if (++images > MaxPictures || !pictures.TryGetValue(source, out var bitmap) || bitmap == null) return null;
+        // Images fit the column; small inline images (drop caps, symbols) keep their size.
+        var picture = new Image { Source = bitmap, Stretch = Stretch.Uniform, StretchDirection = StretchDirection.DownOnly, MaxWidth = 600, MaxHeight = page ? 760 : 640, Margin = new(0, 6, 0, 6) };
+        if (!page && bitmap.PixelHeight < 64) { picture.MaxHeight = bitmap.PixelHeight; picture.Margin = default; }
+        return picture;
     }
 }

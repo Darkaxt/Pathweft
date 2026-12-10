@@ -381,8 +381,7 @@ internal sealed class F3dViewer(MainWindow owner) : IViewer
                         if(width<=0||height<=0||F3dNative.f3d_image_get_channel_count(image)!=4||F3dNative.f3d_image_get_channel_type(image)!=0)throw new InvalidDataException("F3D did not return an RGBA byte frame.");
                         var content=F3dNative.f3d_image_get_content(image);
                         if(content==IntPtr.Zero)throw new InvalidDataException("F3D returned no pixel content.");
-                        var rgba=new byte[checked(width*height*4)];Marshal.Copy(content,rgba,0,rgba.Length);
-                        pixels=TopDownBgra(rgba,width,height);
+                        pixels=TopDownBgra(content,width,height);
                         bitmap=BitmapSource.Create(width,height,96,96,PixelFormats.Bgra32,null,pixels,width*4);bitmap.Freeze();
                     }
                     finally { F3dNative.f3d_image_destroy(image); }
@@ -416,13 +415,20 @@ internal sealed class F3dViewer(MainWindow owner) : IViewer
     }
     internal static byte[] TopDownBgra(byte[] rgba,int width,int height)
     {
-        // libf3d exports lower-left RGBA; WPF expects top-left BGRA.
+        if(rgba.Length!=checked(width*height*4))throw new ArgumentException("Unexpected RGBA dimensions.");
+        var pin=GCHandle.Alloc(rgba,GCHandleType.Pinned);
+        try{return TopDownBgra(pin.AddrOfPinnedObject(),width,height);}finally{pin.Free();}
+    }
+    // libf3d exports lower-left RGBA; WPF expects top-left BGRA. PREVIEW-56 (#43 P10): each row is copied straight
+    // from the native frame into the frame's own buffer and swizzled there, with no second whole-frame buffer.
+    internal static byte[] TopDownBgra(IntPtr rgba,int width,int height)
+    {
         int stride=checked(width*4);var pixels=new byte[checked(stride*height)];
-        if(rgba.Length!=pixels.Length)throw new ArgumentException("Unexpected RGBA dimensions.");
-        for(int y=0;y<height;y++)for(int x=0;x<stride;x+=4)
+        for(int y=0;y<height;y++)
         {
-            int source=(height-y-1)*stride+x,target=y*stride+x;
-            pixels[target]=rgba[source+2];pixels[target+1]=rgba[source+1];pixels[target+2]=rgba[source];pixels[target+3]=rgba[source+3];
+            int target=y*stride;
+            Marshal.Copy(rgba+(height-y-1)*stride,pixels,target,stride);
+            for(int x=target;x<target+stride;x+=4)(pixels[x],pixels[x+2])=(pixels[x+2],pixels[x]);
         }
         return pixels;
     }

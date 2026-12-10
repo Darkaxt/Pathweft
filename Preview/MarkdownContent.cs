@@ -17,9 +17,19 @@ namespace FileExplorer.Preview;
 internal static class MarkdownContent
 {
     static readonly MarkdownPipeline pipeline = new MarkdownPipelineBuilder().DisableHtml().Build();
-    internal static FlowDocumentScrollViewer Render(string text)
+    // PREVIEW-56: parsed off the UI thread (the caller runs Parse on a preview thread); only Render builds WPF content.
+    internal static MarkdownDocument Parse(string text)
     {
-        var parsed = Markdown.Parse(text, pipeline);
+#if DEBUG
+        ParseThreadForVerification = Environment.CurrentManagedThreadId;
+#endif
+        return Markdown.Parse(text, pipeline);
+    }
+#if DEBUG
+    internal static int ParseThreadForVerification;
+#endif
+    internal static FlowDocumentScrollViewer Render(MarkdownDocument parsed)
+    {
         var document = new FlowDocument { PagePadding = new(18), FontFamily = new("Segoe UI"), FontSize = 14,
             Background = Brushes.Transparent, Foreground = MainWindow.Hex("#E8EEF6") };
         foreach (var block in parsed) document.Blocks.Add(Block(block));

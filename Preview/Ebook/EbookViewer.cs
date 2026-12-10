@@ -25,7 +25,9 @@ internal sealed class EbookViewer(MainWindow owner, Entry entry) : IViewer
     Button previous, next;
     ComboBox contents;
     Dictionary<string, TextElement> anchors = new();
-    int chapter = -1;
+    int chapter = -1, loads;
+    Task loading;
+    BitmapSource cover;
     bool cleaned, choosing;
     readonly List<(DependencyPropertyDescriptor Property, EventHandler Handler)> watchers = new();
 #if DEBUG
@@ -58,13 +60,18 @@ internal sealed class EbookViewer(MainWindow owner, Entry entry) : IViewer
     {
         context = current;
         string extension = Path.GetExtension(path).ToLowerInvariant();
-        book = await PreviewThread.Run(() =>
+        (book, cover) = await PreviewThread.Run(() =>
         {
-            if (extension == ".epub") return EpubReader.Read(path, current.Token);
-            var info = new FileInfo(path);
-            if (info.Length > 256L << 20) throw new InvalidDataException("The book is larger than the preview reads (256 MiB).");
-            var data = File.ReadAllBytes(path);
-            return extension == ".fb2" ? Fb2Reader.Read(data, current.Token) : MobiReader.Read(data, current.Token);
+            EbookBook read;
+            if (extension == ".epub") read = EpubReader.Read(path, current.Token);
+            else
+            {
+                var info = new FileInfo(path);
+                if (info.Length > 256L << 20) throw new InvalidDataException("The book is larger than the preview reads (256 MiB).");
+                var data = File.ReadAllBytes(path);
+                read = extension == ".fb2" ? Fb2Reader.Read(data, current.Token) : MobiReader.Read(data, current.Token);
+            }
+            return (read, Cover(read.Cover));
         }, current.Token);
         current.Token.ThrowIfCancellationRequested();
         current.SetRenderer("eBook (" + book.Format + ")", "Read without scripts, web content or downloads.");
@@ -117,21 +124,30 @@ internal sealed class EbookViewer(MainWindow owner, Entry entry) : IViewer
             else if (args.Key is Key.Left or Key.PageUp) { Previous(); args.Handled = true; }
         };
         current.ViewerContent = root;
-        Show(0, null, false);
+        await Show(0, null, false);
+    }
+
+    // PREVIEW-56: decoded with the book, off the UI thread.
+    static BitmapSource Cover(byte[] bytes)
+    {
+        if (bytes == null) return null;
+        try
+        {
+            var bitmap = new BitmapImage(); bitmap.BeginInit(); bitmap.CacheOption = BitmapCacheOption.OnLoad; bitmap.DecodePixelHeight = 240;
+            bitmap.StreamSource = new MemoryStream(bytes); bitmap.EndInit(); bitmap.Freeze();
+            return bitmap;
+        }
+        catch (Exception ex) when (ex is NotSupportedException or FileFormatException or ArgumentException or InvalidOperationException) { return null; }
     }
 
     FrameworkElement Header()
     {
         var header = new DockPanel { Margin = new(12, 10, 12, 8), LastChildFill = true };
-        if (book.Cover is { } cover)
-            try
-            {
-                var bitmap = new BitmapImage(); bitmap.BeginInit(); bitmap.CacheOption = BitmapCacheOption.OnLoad; bitmap.DecodePixelHeight = 240;
-                bitmap.StreamSource = new MemoryStream(cover); bitmap.EndInit(); bitmap.Freeze();
-                var image = new Image { Source = bitmap, Height = 110, MaxWidth = 90, Stretch = Stretch.Uniform, Margin = new(0, 0, 12, 0), VerticalAlignment = VerticalAlignment.Top };
-                System.Windows.Automation.AutomationProperties.SetName(image, "Cover"); DockPanel.SetDock(image, Dock.Left); header.Children.Add(image);
-            }
-            catch (Exception ex) when (ex is NotSupportedException or FileFormatException or ArgumentException) { }
+        if (cover != null)
+        {
+            var image = new Image { Source = cover, Height = 110, MaxWidth = 90, Stretch = Stretch.Uniform, Margin = new(0, 0, 12, 0), VerticalAlignment = VerticalAlignment.Top };
+            System.Windows.Automation.AutomationProperties.SetName(image, "Cover"); DockPanel.SetDock(image, Dock.Left); header.Children.Add(image);
+        }
         var text = new StackPanel { VerticalAlignment = VerticalAlignment.Top };
         var title = new TextBlock { Text = book.Title ?? Path.GetFileNameWithoutExtension(entry.Name), FontSize = 18, FontWeight = FontWeights.SemiBold, TextWrapping = TextWrapping.Wrap };
         title.SetResourceReference(TextBlock.ForegroundProperty, "Palette.E8EEF6"); text.Children.Add(title);
@@ -161,11 +177,38 @@ internal sealed class EbookViewer(MainWindow owner, Entry entry) : IViewer
         return template;
     }
 
-    void Show(int index, string anchor, bool lastPage)
+    // PREVIEW-56: the chapter is parsed and its pictures decoded on a preview thread; only the layout runs here.
+    // A later Show supersedes one still loading; the first part's failure fails the preview, a later part's is shown in the label.
+    Task Show(int index, string anchor, bool lastPage)
     {
-        if (cleaned || index < 0 || index >= book.Chapters.Count) return;
+        if (cleaned || index < 0 || index >= book.Chapters.Count) return Task.CompletedTask;
+        int load = ++loads;
+        var source = book; var part = source.Chapters[index];
+        if (chapter >= 0) label.Text = $"Opening part {index + 1} of {source.Chapters.Count}…";
+        var task = Load();
+        loading = task;
+        if (chapter >= 0) context.Track(task);
+        return task;
+
+        async Task Load()
+        {
+            EbookPreparedChapter prepared;
+            try { prepared = await PreviewThread.Run(() => EbookFlow.Prepare(source, part, context.Token), context.Token); }
+            catch (OperationCanceledException) when (context.Token.IsCancellationRequested) { return; }
+            catch (Exception ex) when (chapter >= 0)
+            {
+                if (!cleaned && load == loads) { label.Text = "This part could not be read: " + ex.Message; previous.IsEnabled = next.IsEnabled = true; }
+                return;
+            }
+            if (cleaned || load != loads) return;
+            Present(index, part, prepared, anchor, lastPage);
+        }
+    }
+
+    void Present(int index, EbookChapter part, EbookPreparedChapter prepared, string anchor, bool lastPage)
+    {
         chapter = index;
-        var (document, found) = EbookFlow.Build(book, book.Chapters[index], Navigate);
+        var (document, found) = EbookFlow.Build(book, part, prepared, Navigate);
         anchors = found;
         pages.Document = document;
         var paginator = (DynamicDocumentPaginator)((IDocumentPaginatorSource)document).DocumentPaginator;
@@ -207,19 +250,19 @@ internal sealed class EbookViewer(MainWindow owner, Entry entry) : IViewer
         if (index < 0) return;
         if (index == chapter && fragment != null && anchors.TryGetValue(fragment, out var element)) { element.BringIntoView(); return; }
         if (index == chapter && fragment == null) { pages.GoToPage(1); return; }
-        Show(index, fragment, false);
+        _ = Show(index, fragment, false);
         pages.Focus();
     }
 
     void Next()
     {
-        if (pages == null) return;
-        if (pages.CanGoToNextPage) pages.NextPage(); else if (chapter + 1 < book.Chapters.Count) Show(chapter + 1, null, false);
+        if (pages == null || loading is { IsCompleted: false }) return;
+        if (pages.CanGoToNextPage) pages.NextPage(); else if (chapter + 1 < book.Chapters.Count) _ = Show(chapter + 1, null, false);
     }
     void Previous()
     {
-        if (pages == null) return;
-        if (pages.CanGoToPreviousPage) pages.PreviousPage(); else if (chapter > 0) Show(chapter - 1, null, true);
+        if (pages == null || loading is { IsCompleted: false }) return;
+        if (pages.CanGoToPreviousPage) pages.PreviousPage(); else if (chapter > 0) _ = Show(chapter - 1, null, true);
     }
 
     void Update()
@@ -238,6 +281,6 @@ internal sealed class EbookViewer(MainWindow owner, Entry entry) : IViewer
         foreach (var (property, handler) in watchers) property.RemoveValueChanged(pages, handler);
         watchers.Clear();
         if (pages != null) pages.Document = null;
-        book = null; anchors = new();
+        book = null; cover = null; anchors = new();
     }
 }

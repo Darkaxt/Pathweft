@@ -25,15 +25,21 @@ internal static class ArchiveContent
         {
             if (Interlocked.Exchange(ref disposed, 1) != 0) return;
             activePreviews.TryRemove(record.Id, out _);
+#if DEBUG
+            ReleaseThreadForVerification = Environment.CurrentManagedThreadId;
+#endif
             Release(record);
         }
     }
-    internal static Lease Extract(string archive, IReadOnlyCollection<string> names, string inner, string purpose, string source = null)
+#if DEBUG
+    internal static int ReleaseThreadForVerification;
+#endif
+    internal static Lease Extract(string archive, IReadOnlyCollection<string> names, string inner, string purpose, string source = null, CancellationToken token = default)
     {
         string id = Reserve(out string directory);
         try
         {
-            Archive.Extract(archive, names, inner, Path.Combine(directory, "data"));
+            Archive.Extract(archive, names, inner, Path.Combine(directory, "data"), token);
             return Seal(id, source ?? archive + (inner == "" ? "" : "\\" + inner.Replace('/', '\\')), purpose);
         }
         catch { Directory.Delete(directory, recursive: true); throw; }
@@ -67,11 +73,11 @@ internal static class ArchiveContent
         if (purpose == "preview") activePreviews.TryAdd(id, 0);
         return new(record);
     }
-    internal static Lease Preview(string path)
+    internal static Lease Preview(string path, CancellationToken token = default)
     {
         var at = PaneView.ArchiveOf(path) ?? throw new IOException("Not an archive entry.");
         string inner = at.Inner.Contains('/') ? at.Inner[..at.Inner.LastIndexOf('/')] : "";
-        return Extract(at.Archive, new[] { Path.GetFileName(path) }, inner, "preview");
+        return Extract(at.Archive, new[] { Path.GetFileName(path) }, inner, "preview", token: token);
     }
     internal static IEnumerable<Record> Retained()
     {
