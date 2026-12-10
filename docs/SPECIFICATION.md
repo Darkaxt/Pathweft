@@ -1,6 +1,16 @@
 # Pathweft specification
 
-Version 1.152 - 2026-12-10. Owner: Darkaxt.
+Version 1.153 - 2026-12-10. Owner: Darkaxt.
+
+### Operation history window (S164)
+
+Owner (2026-12-09, verbatim): "launch a gemini neon medium agent and identify how many areas in the app are still using blurbs of text instead of proper UIs". The audit is issue #46; the owner on 1.1.184 (verbatim): "Start working on #46". Item 11 of the audit: the Operation history dialog kept the sources, destination, full time and error in a hover tooltip, the area below the list was one muted sentence, and the state column used the accent colour for every state that was not done.
+
+| ID | Required behavior and acceptance |
+| --- | --- |
+| OPUS-11 | History → Operation history shows each row's state as an outlined pill in its left column: NetworkAllowed "Done", TransferError "Failed", TransferWarn "Partly done" and "Cancelled", Muted "Undone". Below the list, a card shows the selected operation: the same pill with what it was, then label and value rows: When (the full date and time), From (the one item, the folder the items share, or "N folders"), To (the destination, when there is one), Items, and Undo (available, "No longer available: newer operations replaced it", "Undone" with its time, or "Nothing to undo"). The first problem, when there is one, is a callout with a TransferError border and a "First problem" title. The affected items are a collapsed expander, "Affected items (N)", listing the kept paths (at most 50) and "…and N more, not kept in the history". None of these facts is left only in a row's tooltip. When Undo puts an operation back completely, its history records are marked Undone with the time; a partial undo keeps them as they were. Open folder, Undo… and Clear history are unchanged. |
+
+Help (Operation history), `whatsnew.txt` (CRLF) top entry `## 1.1.194 | 2026-12-10 | Operation history card`, release notes `docs/releases/1.1.194.md` and plan S164 row cover OPUS-11.
 
 ### Performance detail bar and investigation table (S163)
 
@@ -3193,6 +3203,7 @@ Specification 1.125 (owner on 1.1.165 and 1.1.166, 2026-12-07): PREVIEW-46, COLS
 Specification 1.126 (2026-12-07): MAINT-50..MAINT-63 (stage S138): Windows apps becomes a multi-source package manager (Discover / Updates / Installed) covering WinGet CLI, Scoop, Chocolatey, npm, pip, Cargo (crates.io source builds), .NET Tool, PowerShell 5 and PowerShell 7; collapsible filter pane with Sources tree and search options; per-package options dialog; serialized operation queue with live output, Windows Installer wait and retry variants; typed `package-operation` elevation through Pathweft's administrator session; minimal editable My forks list and ignore/skip/pause hard gate enforced at list building, queue submission and operation start including the elevated worker; Help, whatsnew, notices and DEBUG fixture-driven verification (`MaintenancePackagesVerification.cs`).
 Specification 1.127 (owner on 1.1.168, 2026-12-07): MAINT-64..MAINT-68 (stage S139): Windows apps filter pane closed by default, whole select-all toggle, manager lists alongside the Windows scan, automatic fork detection (another publisher installed inside the app folder, or an installer program replaced by an unstamped build) added once to My forks. P1b moves to a later stage.
 Specification 1.128 (owner on 1.1.168, 2026-12-07): PREVIEW-47..PREVIEW-49 (stage S140): picture in picture resizable from its free corner and edges with a saved size, and the preview's arrows browse files while nothing is marked.
+Specification 1.153 (owner, 2026-12-10, #46 item 11): OPUS-11 (stage S164): the Operation history window with state pills and a detail card (time, From, To, Items, Undo, a first-problem callout and the affected items).
 Specification 1.152 (owner, 2026-12-10, #46 item 10): MONITOR-32 (stage S163): the System analysis detail bar with a range pill and state chips, and the investigation table's Signal, Started, Handles and Parent columns, KB/MB/GB working sets and slow-boot chips.
 Specification 1.151 (owner, 2026-12-09, #46 item 9): MAINT-93 (stage S162): the Maintenance status bar with a step bar during batches and coloured pills for summaries; the Analyze all step count stays.
 Specification 1.150 (owner, 2026-12-09, #46 item 8): MAINT-92 (stage S161): semantic dots in the Maintenance State, Result and Status cells and proportional bars behind Size.

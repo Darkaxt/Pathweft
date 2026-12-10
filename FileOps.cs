@@ -232,6 +232,7 @@ public partial class MainWindow
             left.AddRange(rest);
             undo.Remove(entry);
             if (left.Count > 0) undo.Add(entry with { Steps = left });
+            else OperationHistory.MarkUndone(entry.When, entry.What); // #46 item 11: the history shows it Undone
             SaveUndo();
             foreach (var (job, e) in jobUndo.Where(x => x.Value == entry).ToList()) { job.CanUndo = false; job.Refresh(); jobUndo.Remove(job); }
             undoing = null;

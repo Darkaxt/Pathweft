@@ -1,6 +1,9 @@
 # Every release's notes, newest first, shown by What's new (WhatsNewWindow.cs).
 # "## version | date | title", then the notes: "- " a point, a line in ** ** a heading, anything else a paragraph.
 
+## 1.1.194 | 2026-12-10 | Operation history card
+- **Operation history**: each operation's state is a coloured pill (green done, red failed, amber partly done or cancelled, grey undone). Below the list, a card shows the selected one: when it ran, where it came from and went to, how many items, whether Undo can still take it back, the first problem in a red box, and the affected items in a list you can open, instead of a tooltip.
+
 ## 1.1.193 | 2026-12-10 | Performance detail bar and investigation table
 - **System analysis**: the line under the graph shows the time range as a pill and the states as coloured chips (amber Paused, rows cut short and lost observations, red errors, accent marker count) that never shorten to "…".
 - **Investigation table**: a red Spike or amber Growing chip marks spikes and steady growth; the process start time, handle count and an ended parent have their own columns; a RAM moment shows working sets in KB, MB and GB instead of bytes; a boot row lists its slow starters as chips.
