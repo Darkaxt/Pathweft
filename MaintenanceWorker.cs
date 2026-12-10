@@ -80,6 +80,12 @@ internal sealed class MaintenanceClient : IAsyncDisposable
         }
         catch(Exception)when(cancel.IsCancellationRequested){throw new OperationCanceledException(cancel);}
     }
+    // Asks the running worker to stop (it reads any line as cancellation) while keeping the pipe for its final result.
+    internal async Task Signal()
+    {
+        try{if(writer!=null)await writer.WriteLineAsync(JsonSerializer.Serialize(new MaintenanceRequest("stop","",null,null))).ConfigureAwait(false);}
+        catch(Exception error)when(error is IOException or ObjectDisposedException or InvalidOperationException){}
+    }
     internal static async Task<List<AccessEntry>> ReadFolder(string path,CancellationToken cancel)
     {
         var rows=new List<AccessEntry>();await using var client=new MaintenanceClient();
@@ -210,6 +216,25 @@ internal static class MaintenanceWorker
                     writer.WriteLine(JsonSerializer.Serialize(new MaintenanceReply(true,progress.Phase,More:true,Progress:progress)));
                 }),lost.Token);
                 await writer.WriteLineAsync(JsonSerializer.Serialize(new MaintenanceReply(true,$"{result.Deleted:N0} removed · {MainWindow.Fmt(result.Bytes)} · {result.Skipped:N0} skipped",Outcome:result)));
+            }
+            else if(request.Action=="windows-update")
+            {
+                // #48 WU-03..WU-05: install, download, hide, unhide, uninstall or Microsoft Update registration, streaming
+                // progress; any line from the owner (Stop) or its disconnection aborts the WUA job, and the result still follows.
+                var operation=JsonSerializer.Deserialize<WuOperation>(request.Id)??throw new InvalidDataException("Missing Windows Update request");
+                var disconnected=Read();_=disconnected.ContinueWith(_=>lost.Cancel(),TaskScheduler.Default);
+                long shown=0;var gate=new object();
+                var result=await Task.Run(()=>WindowsUpdateAgent.Execute(operation,progress=>
+                {
+                    lock(gate)
+                    {
+                        long now=Environment.TickCount64;
+                        // Rendering/IPC cadence only, never operation synchronization.
+                        if(now-shown<100&&progress.Percent is not (0 or 100))return;shown=now;
+                        writer.WriteLine(JsonSerializer.Serialize(new MaintenanceReply(true,JsonSerializer.Serialize(progress),More:true)));
+                    }
+                },lost.Token)).ConfigureAwait(false);
+                lock(gate)writer.WriteLine(JsonSerializer.Serialize(new MaintenanceReply(true,JsonSerializer.Serialize(result))));
             }
             else
             {

@@ -16,14 +16,17 @@ internal sealed class MaintenancePanel : Border,IAsyncDisposable
     internal event Action Back;
     internal event Action AnalysisChanged;
     internal bool Expanded {get;private set;}
-    internal static readonly string[] Categories=["Cleanup","Startup","Services","Windows tweaks","Windows apps","Security check"];
-    readonly System.Windows.Controls.Primitives.UniformGrid cards=new(){Columns=6,Visibility=Visibility.Collapsed,Margin=new(0,10,0,0)};
-    readonly Button[] cardButtons=new Button[6];readonly TextBlock[] cardValues=new TextBlock[6],cardSubtitles=new TextBlock[6];int selectedCategory;
-    readonly TextBlock[] cardLabels=new TextBlock[6];
+    internal static readonly string[] Categories=["Cleanup","Startup","Services","Windows tweaks","Windows apps","Security check","Windows Update"];
+    readonly System.Windows.Controls.Primitives.UniformGrid cards=new(){Columns=7,Visibility=Visibility.Collapsed,Margin=new(0,10,0,0)};
+    readonly Button[] cardButtons=new Button[Categories.Length];readonly TextBlock[] cardValues=new TextBlock[Categories.Length],cardSubtitles=new TextBlock[Categories.Length];int selectedCategory;
+    readonly TextBlock[] cardLabels=new TextBlock[Categories.Length];
     // MAINT-85: the Windows apps card's installed apps per package manager.
     // MAINT-87/MAINT-89: every card's breakdown is a bar of proportional segments and a legend of as many parts as fit, then "+N more".
     internal readonly record struct CardPart(string Label,double Weight,string Short,string Value,string Brush,double Opacity);
-    readonly Grid[] cardBars=new Grid[6];readonly TextBlock[] cardLegends=new TextBlock[6];readonly CardPart[][] cardParts=[[],[],[],[],[],[]];
+    readonly Grid[] cardBars=new Grid[Categories.Length];readonly TextBlock[] cardLegends=new TextBlock[Categories.Length];readonly CardPart[][] cardParts=Enumerable.Range(0,Categories.Length).Select(_=>Array.Empty<CardPart>()).ToArray();
+    // #48 WU-01: Windows Update is its own page in place of the table.
+    readonly WindowsUpdateView updateView=new(){Visibility=Visibility.Collapsed};ScrollViewer pageScroll;
+    internal WindowsUpdateView UpdateViewForVerification=>updateView;
     TextBlock appsBreakdown=>cardLegends[4];Grid appsBar=>cardBars[4];string appsOptional="";string fullDescription="";
     internal static readonly double[] AppShades=[1,.72,.52,.38,.27,.19];
     internal static string ShortSource(string label)=>label switch{MaintenanceApps.Desktop=>"Desktop",MaintenanceApps.Store=>"Store",_=>label};
@@ -141,7 +144,8 @@ internal sealed class MaintenancePanel : Border,IAsyncDisposable
         var heading=new DockPanel();var back=new Button{Content="Back to files",MinHeight=32};back.SetResourceReference(StyleProperty,"AuxiliaryAction");back.Click+=(_,_)=>{Collapse();Back?.Invoke();};DockPanel.SetDock(back,Dock.Right);heading.Children.Add(back);heading.Children.Add(title);grid.Children.Add(heading);
         var content=new Grid{Margin=new(0,14,0,0)};Grid.SetRow(content,1);grid.Children.Add(content);
         var body=new Grid();foreach(var height in new[]{GridLength.Auto,new GridLength(1,GridUnitType.Star),GridLength.Auto,GridLength.Auto,GridLength.Auto,GridLength.Auto})body.RowDefinitions.Add(new(){Height=height});
-        var scroll=new ScrollViewer{VerticalScrollBarVisibility=ScrollBarVisibility.Auto,HorizontalScrollBarVisibility=ScrollBarVisibility.Disabled,Content=body};content.Children.Add(scroll);
+        var scroll=pageScroll=new ScrollViewer{VerticalScrollBarVisibility=ScrollBarVisibility.Auto,HorizontalScrollBarVisibility=ScrollBarVisibility.Disabled,Content=body};content.Children.Add(scroll);
+        content.Children.Add(updateView);updateView.Changed+=UpdateCard;
         packages=new WindowsAppsController(this,table);
         packages.InstalledChanged+=()=>ShowAppCounts(packages.InstalledEntries);
         packages.Queue.Changed+=()=>Dispatcher.InvokeAsync(()=>{if(!disposed&&!busy&&Category=="Windows apps"&&packages.IsLoaded&&loadedRows.TryGetValue(Category,out var shown))ShowRowCount(Category,shown);});
@@ -214,7 +218,7 @@ internal sealed class MaintenancePanel : Border,IAsyncDisposable
         {
             int index=i;var stack=new StackPanel();var label=cardLabels[i]=new TextBlock{Text=Categories[i],FontSize=11,TextTrimming=TextTrimming.CharacterEllipsis};label.SetResourceReference(TextBlock.ForegroundProperty,"Muted");
             cardValues[i]=new TextBlock{Text="—",FontSize=20,FontWeight=FontWeights.SemiBold,TextTrimming=TextTrimming.CharacterEllipsis,MinHeight=27};
-            cardSubtitles[i]=new TextBlock{Text=i==0?"Review pending":"Not checked",FontSize=11,TextTrimming=TextTrimming.CharacterEllipsis};cardSubtitles[i].SetResourceReference(TextBlock.ForegroundProperty,"Muted");
+            cardSubtitles[i]=new TextBlock{Text=i==0?"Review pending":Categories[i]=="Windows Update"?"Open to check":"Not checked",FontSize=11,TextTrimming=TextTrimming.CharacterEllipsis};cardSubtitles[i].SetResourceReference(TextBlock.ForegroundProperty,"Muted");
             stack.Children.Add(label);stack.Children.Add(cardValues[i]);stack.Children.Add(cardSubtitles[i]);
             cardBars[i]=new Grid{Height=4,Margin=new(0,6,0,4),Visibility=Visibility.Collapsed};
             cardLegends[i]=new TextBlock{FontSize=11,TextTrimming=TextTrimming.CharacterEllipsis};cardLegends[i].SetResourceReference(TextBlock.ForegroundProperty,"Muted");
@@ -222,11 +226,13 @@ internal sealed class MaintenancePanel : Border,IAsyncDisposable
             var button=cardButtons[i]=new Button{Content=stack,MinHeight=84,Padding=new Thickness(12,9,14,9),Margin=new Thickness(0,0,i==Categories.Length-1?0:10,0),HorizontalContentAlignment=HorizontalAlignment.Stretch,VerticalContentAlignment=VerticalAlignment.Stretch};button.SetResourceReference(StyleProperty,"PerformanceCard");AutomationProperties.SetName(button,Categories[i]+" maintenance");
             button.Click+=(_,_)=>
             {
+                if(Categories[index]=="Windows Update"){OpenUpdates(index);return;}
                 if(disposed||busy&&(!(inspecting||cleaning)||!loadedRows.ContainsKey(Categories[index])))return;
                 if(Expanded)filterStates[Category]=(search.Text,groups.SelectedItem as string);
                 bool switched=!Expanded||selectedCategory!=index;
                 selectedCategory=index;Expanded=true;Visibility=Visibility.Visible;AnalysisChanged?.Invoke();
                 if(switched)Motion.Swap(this);
+                ShowPage(false);
                 bool revisiting=!visitedCategories.Add(Category);
                 if(loadedRows.TryGetValue(Category,out var cached))
                 {
@@ -244,7 +250,7 @@ internal sealed class MaintenancePanel : Border,IAsyncDisposable
         cards.SizeChanged+=(_,_)=>
         {
             bool tight=cards.ActualWidth<600,compact=cards.ActualWidth<900;
-            for(int i=0;i<Categories.Length;i++){cardLabels[i].Text=tight?new[]{"Clean","Start","Services","Tweaks","Apps","Security"}[i]:Categories[i];cardValues[i].FontSize=tight?11:compact?16:20;cardValues[i].MinHeight=compact?42:27;cardSubtitles[i].Visibility=compact?Visibility.Collapsed:Visibility.Visible;cardButtons[i].Padding=tight?new Thickness(6,9,6,9):new Thickness(12,9,14,9);cardButtons[i].Margin=new(0,0,i==Categories.Length-1?0:tight?4:10,0);}
+            for(int i=0;i<Categories.Length;i++){cardLabels[i].Text=tight?new[]{"Clean","Start","Services","Tweaks","Apps","Security","Update"}[i]:Categories[i];cardValues[i].FontSize=tight?11:compact?16:20;cardValues[i].MinHeight=compact?42:27;cardSubtitles[i].Visibility=compact?Visibility.Collapsed:Visibility.Visible;cardButtons[i].Padding=tight?new Thickness(6,9,6,9):new Thickness(12,9,14,9);cardButtons[i].Margin=new(0,0,i==Categories.Length-1?0:tight?4:10,0);}
             // The bar stays when the cards are compact; only the legend gives way.
             for(int i=0;i<Categories.Length;i++){cardLegends[i].Visibility=compact?Visibility.Collapsed:Visibility.Visible;cardBars[i].Visibility=cardParts[i].Length==0?Visibility.Collapsed:Visibility.Visible;}
         };
@@ -290,6 +296,7 @@ internal sealed class MaintenancePanel : Border,IAsyncDisposable
     async Task Load()
     {
         reading.Token.ThrowIfCancellationRequested();string category=Category;
+        if(category=="Windows Update")return;
         status.Text="Reading Windows state…";
         if(category=="Windows apps")packages.StartPrefetch(reading.Token); // MAINT-66: managers list alongside the Windows scan
         MaintenanceRow[] rows=overviewSelection;overviewSelection=null;
@@ -715,7 +722,7 @@ internal sealed class MaintenancePanel : Border,IAsyncDisposable
         bool idle=!busy;
         bool inspectable=idle||inspecting||cleaning;filters.IsEnabled=inspectable;
         foreach(var button in new[]{change,protectedReview,restore,resetDefault,restorePoint,export,import,findLeftovers})button.IsEnabled=idle;
-        for(int i=0;i<Categories.Length;i++)if(cardButtons[i]!=null){cardButtons[i].IsEnabled=idle||inspectable&&loadedRows.ContainsKey(Categories[i]);cardButtons[i].Tag=Expanded&&i==selectedCategory?"on":null;AutomationProperties.SetItemStatus(cardButtons[i],Expanded&&i==selectedCategory?"Selected":"");}
+        for(int i=0;i<Categories.Length;i++)if(cardButtons[i]!=null){cardButtons[i].IsEnabled=Categories[i]=="Windows Update"?!disposed:idle||inspectable&&loadedRows.ContainsKey(Categories[i]);cardButtons[i].Tag=Expanded&&i==selectedCategory?"on":null;AutomationProperties.SetItemStatus(cardButtons[i],Expanded&&i==selectedCategory?"Selected":"");}
         table.IsEnabled=inspectable;
         bool appsCategory=Category=="Windows apps";
         bool appsInstalledTab=appsCategory&&packages.ActiveTab==WindowsAppsTab.Installed;
@@ -741,10 +748,43 @@ internal sealed class MaintenancePanel : Border,IAsyncDisposable
         restorePoint.Visibility=export.Visibility=import.Visibility=tweaks?Visibility.Visible:Visibility.Collapsed;
         export.IsEnabled=idle&&row!=null;cancel.Visibility=busy?Visibility.Visible:Visibility.Collapsed;
     }
+    // #48: the Windows Update page replaces the table area; it is not part of the panel's busy queue, so it opens while other categories load.
+    void OpenUpdates(int index)
+    {
+        if(disposed)return;
+        if(Expanded&&Category!="Windows Update")filterStates[Category]=(search.Text,groups.SelectedItem as string);
+        bool switched=!Expanded||selectedCategory!=index;
+        selectedCategory=index;Expanded=true;Visibility=Visibility.Visible;AnalysisChanged?.Invoke();
+        if(switched)Motion.Swap(this);
+        ShowPage(true);fullDescription="";Presentation();UpdateActions();
+        updateView.EnsureSearched();
+    }
+    void ShowPage(bool updates)
+    {
+        pageScroll.Visibility=updates?Visibility.Collapsed:Visibility.Visible;updateView.Visibility=updates?Visibility.Visible:Visibility.Collapsed;
+        if(!updates)packages.SetVisible(Category=="Windows apps");
+    }
+    // The card: available updates, with a bar of the groups.
+    void UpdateCard()
+    {
+        if(disposed)return;int index=Array.IndexOf(Categories,"Windows Update");
+        var groups=updateView.GroupCounts;
+        if(updateView.SearchError!=null&&!updateView.Searched){cardValues[index].Text="—";cardSubtitles[index].Text="Search failed";SetParts(index,[]);cardLegends[index].Text="";}
+        else if(!updateView.Searched){cardValues[index].Text="—";cardSubtitles[index].Text=updateView.Busy?"Searching…":"Open to check";}
+        else
+        {
+            cardValues[index].Text=updateView.AvailableCount.ToString("N0");cardSubtitles[index].Text=updateView.AvailableCount==1?"available update":"available updates";
+            SetParts(index,groups.Select((g,i)=>new CardPart(g.Group,g.Count,g.Group switch{"Optional and preview"=>"Optional","Definitions"=>"Defs",_=>g.Group},g.Count.ToString("N0"),"Accent",AppShades[Math.Min(i,AppShades.Length-1)])).ToArray());
+            if(groups.Length==0)cardLegends[index].Text="Up to date";
+        }
+        cardButtons[index].ToolTip="Windows Update · "+cardValues[index].Text+" · "+cardSubtitles[index].Text+(groups.Length>0?"
+"+string.Join("
+",groups.Select(g=>g.Group+": "+g.Count.ToString("N0"))):"");
+    }
     internal Task Hide()=>hiding??=Retire();
     async Task Retire()
     {
-        Collapse();Motion.SetShown(cards,false);reading.Cancel();await work;
+        Collapse();Motion.SetShown(cards,false);reading.Cancel();updateView.StopSearch();await work;
         foreach(var review in reviews.Values)review.Dispose();reviews.Clear();
         foreach(var client in elevatedReviews.Values)await client.DisposeAsync();elevatedReviews.Clear();
         analyzedRows.Clear();loadedRows.Clear();filterStates.Clear();visitedCategories.Clear();refreshPending=false;
@@ -768,7 +808,7 @@ internal sealed class MaintenancePanel : Border,IAsyncDisposable
             var appRows=await ReadApps();loadedRows["Windows apps"]=appRows;Summary("Windows apps",appRows);UpdateActions();
             if(!packages.IsLoaded&&packages.StartPrefetch(reading.Token)){SetParts(4,[]);appsBreakdown.Text="Reading package managers…";_=CountApps(apps.Values.ToArray());}
             var securityRows=await ReadSecurity();loadedRows["Security check"]=securityRows;Summary("Security check",securityRows);UpdateActions();
-            overviewSelection=loadedRows[Category];
+            overviewSelection=loadedRows.GetValueOrDefault(Category);
         }
     }
     // MAINT-85: the card counts what the Installed view lists, per package manager, once the managers' lists are read.
@@ -1177,5 +1217,5 @@ internal sealed class MaintenancePanel : Border,IAsyncDisposable
         risk.SetValue(StyleProperty,style);panel.AppendChild(risk);
         return new DataTemplate{VisualTree=panel};
     }
-    public async ValueTask DisposeAsync(){disposed=true;await Hide();reading.Dispose();}
+    public async ValueTask DisposeAsync(){disposed=true;updateView.Retire();await Hide();reading.Dispose();}
 }

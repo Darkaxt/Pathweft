@@ -1,0 +1,32 @@
+[
+  {
+    "file": "wumgr/UpdateErrors.cs",
+    "commit": "9817508de95dca55f1c442676741a69dcbf27552",
+    "url": "https://raw.githubusercontent.com/Darkaxt/wumgr/9817508de95dca55f1c442676741a69dcbf27552/wumgr/UpdateErrors.cs",
+    "sha256": "B437EA6ED3CBB711766779D5E91EDC40FE7D2CFE252EE11A0F76438254A07FC2"
+  },
+  {
+    "file": "wumgr/WuAgent.cs",
+    "commit": "9817508de95dca55f1c442676741a69dcbf27552",
+    "url": "https://raw.githubusercontent.com/Darkaxt/wumgr/9817508de95dca55f1c442676741a69dcbf27552/wumgr/WuAgent.cs",
+    "sha256": "35BEEF224A18C6CB5F2F0D08F18190CE8D3B9BAF56EAE65AE775C2CE16098001"
+  },
+  {
+    "file": "wumgr/WuaSearchCriteria.cs",
+    "commit": "9817508de95dca55f1c442676741a69dcbf27552",
+    "url": "https://raw.githubusercontent.com/Darkaxt/wumgr/9817508de95dca55f1c442676741a69dcbf27552/wumgr/WuaSearchCriteria.cs",
+    "sha256": "EA975A5275FCC548A4971E01C27131979689D9444F4F5CED7E2B1C016BBC6147"
+  },
+  {
+    "file": "wumgr/MsUpdate.cs",
+    "commit": "9817508de95dca55f1c442676741a69dcbf27552",
+    "url": "https://raw.githubusercontent.com/Darkaxt/wumgr/9817508de95dca55f1c442676741a69dcbf27552/wumgr/MsUpdate.cs",
+    "sha256": "933BBC1033B0726A725F7D2D0A48289BA61C707DED0642B9F9546BDDF47DAD57"
+  },
+  {
+    "file": "wumgr/UpdateInstaller.cs",
+    "commit": "9817508de95dca55f1c442676741a69dcbf27552",
+    "url": "https://raw.githubusercontent.com/Darkaxt/wumgr/9817508de95dca55f1c442676741a69dcbf27552/wumgr/UpdateInstaller.cs",
+    "sha256": "59C7861CF7F2DEA7961F75A43755F4354EA063EC39B17145BCDF89E3CA3DD14C"
+  }
+]

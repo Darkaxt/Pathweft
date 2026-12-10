@@ -48,6 +48,8 @@ public static class Settings
     public static double AccentStrength = 1.0; // how opaque the accent tints are, 1 = as designed
     public static bool InternalEditor = true; // Enter on a code/text file opens the F4 editor, not its app
     public static bool Verify;               // xxHash3 after native copying; copied moves always verify before source removal
+    public static string WindowsUpdateSource = "wu"; // #48 WU-02: "wu" Windows Update, "mu" Microsoft Update
+    public static bool WindowsUpdateSuperseded;      // #48 WU-01: include potentially superseded updates (off)
     public static bool ParallelCopy = true;  // small files several at once on SSDs and network shares (Ferry.Fast)
     public static bool ShowHidden;
     public static bool ShortcutsWithFolders;     // shortcuts to folders sort among the folders, not the files
@@ -173,6 +175,8 @@ public static class Settings
                 case "accentstrength" when double.TryParse(v, CultureInfo.InvariantCulture, out var ast) && double.IsFinite(ast): AccentStrength = Math.Clamp(ast, 0.3, 2.5); break;
                 case "verify": Verify = v == "1"; break;
                 case "parallel": ParallelCopy = v != "0"; break;
+                case "wu.source": WindowsUpdateSource = v == "mu" ? "mu" : "wu"; break;
+                case "wu.superseded": WindowsUpdateSuperseded = v == "1"; break;
                 case "internaleditor": InternalEditor = v == "1"; break;
                 case "hidden": ShowHidden = v == "1"; break;
                 case "shortcutfolders": ShortcutsWithFolders = v == "1"; break;
@@ -278,6 +282,8 @@ public static class Settings
             $"accentstrength={AccentStrength.ToString(CultureInfo.InvariantCulture)}",
             $"verify={(Verify ? 1 : 0)}",
             $"parallel={(ParallelCopy ? 1 : 0)}",
+            $"wu.source={WindowsUpdateSource}",
+            $"wu.superseded={(WindowsUpdateSuperseded ? 1 : 0)}",
             $"internaleditor={(InternalEditor ? 1 : 0)}",
             $"hidden={(ShowHidden ? 1 : 0)}",
             $"shortcutfolders={(ShortcutsWithFolders ? 1 : 0)}",

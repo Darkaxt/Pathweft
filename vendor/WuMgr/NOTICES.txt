@@ -1,0 +1,9 @@
+WuMgr (https://github.com/Darkaxt/wumgr, the maintained fork of DavidXanatos/wumgr), commit 9817508de95dca55f1c442676741a69dcbf27552
+Copyright (C) David Xanatos and WuMgr contributors. GNU General Public License version 3 (LICENSE).
+
+Pathweft's Maintenance -> Windows Update (WindowsUpdate/*.cs) is rebuilt from WuMgr: its Windows Update Agent
+search criteria, re-finding updates by UpdateID before acting, Microsoft Update service registration, wusa
+removal of uninstallable updates, the update history reading and its HRESULT message table
+(WindowsUpdate/WindowsUpdateErrors.cs is generated from UpdateErrors.cs). The user interface is Pathweft code.
+The original files are under original/ with their SHA-256 in source-manifest.json. WuMgr itself does not ship
+or run with Pathweft. Pathweft as a whole is GPL-3.0-or-later.

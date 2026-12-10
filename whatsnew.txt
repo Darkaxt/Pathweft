@@ -1,6 +1,9 @@
 # Every release's notes, newest first, shown by What's new (WhatsNewWindow.cs).
 # "## version | date | title", then the notes: "- " a point, a line in ** ** a heading, anything else a paragraph.
 
+## 1.1.195 | 2026-12-10 | Windows Update
+- **Maintenance → Windows Update**: a seventh card. Available, Installed, Hidden and History tabs from one search, the updates grouped as Security, Cumulative, Drivers, Definitions, Optional and preview, and Other, each with its KB, category, maximum download size, date and coloured state pills. Install or download the ones you choose after a review card (size, license terms, restart), with an overall bar and a bar per update, and Stop. Hide and unhide updates, uninstall the ones Windows allows to be removed, read the history with coloured results and the reason for each failure, and switch to Microsoft Update to include other Microsoft products. Changes run in Pathweft's administrator session. Rebuilt from the WuMgr fork.
+
 ## 1.1.194 | 2026-12-10 | Operation history card
 - **Operation history**: each operation's state is a coloured pill (green done, red failed, amber partly done or cancelled, grey undone). Below the list, a card shows the selected one: when it ran, where it came from and went to, how many items, whether Undo can still take it back, the first problem in a red box, and the affected items in a list you can open, instead of a tooltip.
 
