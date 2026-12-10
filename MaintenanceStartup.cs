@@ -73,7 +73,7 @@ internal static class MaintenanceStartup
             {
                 if(!Relevant(task,com,out string triggers))return;
                 string path=task.Path;bool enabled=task.Enabled;
-                rows.Add(Broken(new(TaskId(path),(string)task.Name,"All users",enabled?"Enabled":"Disabled",path+" · "+triggers+" · "+Actions(task,com),Type:"Scheduled task",CanChange:enabled,Location:path,LocationKind:"task"),TaskMissing(task,com)));
+                rows.Add(Broken(new MaintenanceRow(TaskId(path),(string)task.Name,"All users",enabled?"Enabled":"Disabled",path+" · "+triggers+" · "+Actions(task,com),Type:"Scheduled task",CanChange:enabled,Location:path,LocationKind:"task"),(string)TaskMissing(task,com)));
             },cancel,(path,error)=>rows.Add(new("source:task:"+path,path,"This computer","Unavailable",error.Message,Type:"Scheduled tasks",CanChange:false)));
         }
         catch(Exception error)when(ReadError(error)){rows.Add(new("source:tasks","Scheduled tasks","This computer","Unavailable",error.Message,Type:"Scheduled tasks",CanChange:false));}

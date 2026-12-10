@@ -133,7 +133,7 @@ public partial class MainWindow
         Grid.SetRow(maintenance.Cards,1);((Grid)StatsRow.Parent).Children.Add(maintenance.Cards);
         maintenance.AnalysisChanged+=ShowAnalysis;
         maintenance.Back+=()=>{ShowAnalysis();active?.FocusList();};
-        maintenance.OpenInFiles+=path=>{if(Directory.Exists(path))OpenLocation(path);else RevealItem(path);};
+        maintenance.OpenInFiles+=path=>{if(System.IO.Directory.Exists(path))OpenLocation(path);else RevealItem(path);};
     }
     async Task OpenMaintenance()
     {
