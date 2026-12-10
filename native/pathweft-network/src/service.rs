@@ -58,6 +58,8 @@ pub struct Service {
     session: Mutex<Option<Session>>,
     collector: Arc<Mutex<Collector>>,
     writer: Mutex<Option<std::thread::JoinHandle<()>>>,
+    /// NET-70: when shutdown began stopping the session (0 while running). A clean stop's last_alive.
+    stopped_at: std::sync::atomic::AtomicI64,
 }
 
 impl Service {
@@ -357,10 +359,20 @@ impl Writer {
             Ok(n) => info!("final flush: {n} rows"),
             Err(e) => warning!("final flush: {e}"),
         }
-        let _ = self.store.set_meta("last_alive", &now_unix().to_string());
+        // NET-70 (#30): collection ended when the session stopped, not after this flush.
+        let stopped = self.svc.stopped_at.load(Ordering::Relaxed);
+        let _ = self.store.set_meta("last_alive", &(if stopped > 0 { stopped } else { now_unix() }).to_string());
         let _ = self.store.set_meta("stopped_clean", "1");
         let _ = self.store.conn.execute_batch("PRAGMA wal_checkpoint(TRUNCATE)");
     }
+}
+
+/// The time collection was off between the previous run and this one, if it is worth a gap: from the previous
+/// run's last_alive (a clean stop: when its session stopped; a crash: SETTLE_S earlier, the rows still in memory)
+/// to `resumed`, when this run's session started.
+fn stopped_gap(last_alive: i64, clean: bool, resumed: i64) -> Option<(i64, i64)> {
+    let from = if clean { last_alive } else { last_alive - SETTLE_S };
+    (resumed - from > STOPPED_GAP_S).then_some((from, resumed))
 }
 
 /// Starts collection, the writer and the pipe.
@@ -370,20 +382,8 @@ pub fn run(opts: Options) -> Result<Arc<Service>, String> {
     let store_path = config::store_path(&opts.data_dir);
     let store = Store::open(&store_path)?;
     let now = now_unix();
-    if let Some(last) = store.meta("last_alive").and_then(|s| s.parse::<i64>().ok()) {
-        // After a crash the rows of the last SETTLE_S seconds before last_alive were still in memory.
-        let clean = store.meta("stopped_clean").as_deref() == Some("1");
-        let from = if clean { last } else { last - SETTLE_S };
-        if now - from > STOPPED_GAP_S {
-            store.add_gap(from, now, "service_stopped")?;
-            info!(
-                "not running from {} to {}{}",
-                timeutil::rfc3339(from),
-                timeutil::rfc3339(now),
-                if clean { "" } else { " (previous run ended without stopping)" }
-            );
-        }
-    }
+    let previous = store.meta("last_alive").and_then(|s| s.parse::<i64>().ok());
+    let clean = store.meta("stopped_clean").as_deref() == Some("1");
     store.set_meta("stopped_clean", "0")?;
     let mut days = LocalDays::default();
     if let Err(e) = store.retain(&config.retention, now, &mut days) {
@@ -402,6 +402,16 @@ pub fn run(opts: Options) -> Result<Arc<Service>, String> {
         info!("{n} running processes, {} adapters", adapters.len());
     }
     let session = Session::start(&opts.session, Arc::new(Consumer::new(collector.clone())))?;
+    // NET-70 (#30): the gap ends when collection resumes, after the process rundown and the session start.
+    if let Some((from, to)) = previous.and_then(|last| stopped_gap(last, clean, now_unix())) {
+        store.add_gap(from, to, "service_stopped")?;
+        info!(
+            "not running from {} to {}{}",
+            timeutil::rfc3339(from),
+            timeutil::rfc3339(to),
+            if clean { "" } else { " (previous run ended without stopping)" }
+        );
+    }
     let svc = Arc::new(Service {
         store_path,
         config,
@@ -414,6 +424,7 @@ pub fn run(opts: Options) -> Result<Arc<Service>, String> {
         session: Mutex::new(Some(session)),
         collector,
         writer: Mutex::new(None),
+        stopped_at: std::sync::atomic::AtomicI64::new(0),
     });
     let writer = Writer {
         svc: svc.clone(),
@@ -476,6 +487,7 @@ pub fn run(opts: Options) -> Result<Arc<Service>, String> {
 
 /// Stops the session, lets the writer flush what was collected, closes the pipe.
 pub fn shutdown(svc: &Service) {
+    svc.stopped_at.store(now_unix(), Ordering::Relaxed);
     if let Some(mut s) = svc.session.lock().unwrap().take() {
         s.stop();
     }
@@ -564,4 +576,22 @@ pub fn dispatch() -> Result<(), String> {
         return Err(format!("StartServiceCtrlDispatcher failed: error {} (run `console` to start in a terminal)", last_error()));
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_short_clean_stop_is_measured_from_the_session_stop_to_the_session_start() {
+        // The 1.1.152 update: the session stopped at 19, the new run's session started at 23.
+        assert_eq!(stopped_gap(19, true, 23), Some((19, 23)));
+        // Within STOPPED_GAP_S: no gap.
+        assert_eq!(stopped_gap(19, true, 21), None);
+    }
+
+    #[test]
+    fn a_crash_keeps_its_unwritten_seconds() {
+        assert_eq!(stopped_gap(100, false, 102), Some((100 - SETTLE_S, 102)));
+    }
 }

@@ -1,6 +1,16 @@
 # Pathweft specification
 
-Version 1.158 - 2026-12-10. Owner: Darkaxt.
+Version 1.159 - 2026-12-10. Owner: Darkaxt.
+
+### Network service stop gaps (S170)
+
+Owner (2026-12-10, verbatim): "Continue fixing the bugs". The defect was found by the product thread: issue #30 (the NET-09 daily check, the 1.1.152 update).
+
+| ID | Required behavior and acceptance |
+| --- | --- |
+| NET-70 | A stop of the network service is recorded as a service_stopped gap from the moment its collection stopped to the moment the next run's collection started. On a clean stop the service keeps the time just before its event session stops and writes it as last_alive; the next run records the gap after its session has started, ending then. The 2-second threshold (no gap for a shorter span) and the crash rule (a run that ended without stopping: the gap starts 3 seconds before its last_alive) stay. Acceptance: unit tests of the gap rule (a 4-second clean stop gives a gap from the stop to the start, 2 seconds gives none, a crash starts 3 seconds earlier); in a Windows Sandbox guest, the service installed from the build, stopped with the service control manager for about 4 seconds and started again records exactly one service_stopped gap that starts no later than a second after the stop request and ends no earlier than the start request. The installed service on the owner's PC is never stopped or restarted by verification. |
+
+Help (Network), `whatsnew.txt` (CRLF) top entry `## 1.1.200 | 2026-12-10 | Network monitor: short stops recorded`, release notes `docs/releases/1.1.200.md` and plan S170 row cover NET-70.
 
 ### Folder-size cache failure, cold right-click submenus (S169)
 
@@ -10,6 +20,8 @@ Owner (2026-12-10, verbatim): "Continue fixing the bugs". Both defects were foun
 | --- | --- |
 | CORE-46 | The folder-size cache never ends Pathweft. When its SQLite file cannot be opened in WAL mode it opens with a rollback journal; when that fails too, or a later read or write fails, sizes are kept in memory only (the 2,048 recent records) until Pathweft closes, and the reason is written once to startup.log as a note line that About's Last start skips. Folder-watcher callbacks catch every exception and note it in startup.log. Acceptance: the sizes scenario makes the WAL open fail and the cache reopens with its records; makes every open fail and a thread-pool invalidation does not throw, measured sizes are kept in memory, the watched folder's sizes keep updating and startup.log holds the note; the cache opens normally once the failure is gone. |
 | MENU-13 | A submenu of the Windows menu (Send to, a packaged app's commands) that is empty when Pathweft builds the menu is kept and filled when it opens, with WM_INITMENUPOPUP as Explorer does; if it is still empty it shows a disabled (Empty) row. Acceptance: in a fresh process, the sizes scenario's first shell menu for a file keeps Send to, opening it shows its targets, and building the menu does not wait for submenus to fill (under 5 s, a hang guard: a cold build loads every installed shell handler, and the time is reported); nothing in the menu is run. |
+
+Help ("Other apps' commands", "Folder sizes"), `whatsnew.txt` (CRLF) top entry `## 1.1.199 | 2026-12-10 | Two fixes: folder sizes, Send to`, release notes `docs/releases/1.1.199.md` and plan S169 row cover CORE-46 and MENU-13.
 
 ### Content of UTF-16 text, Leftovers table width (S168)
 
@@ -3260,6 +3272,8 @@ Specification 1.126 (2026-12-07): MAINT-50..MAINT-63 (stage S138): Windows apps 
 Specification 1.127 (owner on 1.1.168, 2026-12-07): MAINT-64..MAINT-68 (stage S139): Windows apps filter pane closed by default, whole select-all toggle, manager lists alongside the Windows scan, automatic fork detection (another publisher installed inside the app folder, or an installer program replaced by an unstamped build) added once to My forks. P1b moves to a later stage.
 Specification 1.128 (owner on 1.1.168, 2026-12-07): PREVIEW-47..PREVIEW-49 (stage S140): picture in picture resizable from its free corner and edges with a saved size, and the preview's arrows browse files while nothing is marked.
 Specification 1.157 (2026-12-10, owner on 1.1.197): COLS-10 and MAINT-95 (stage S168): UTF-16 text no longer reads as MP3 audio and saved MP3 kinds are read again; the Leftovers table fits without a horizontal scrollbar.
+Specification 1.158 (2026-12-10, "Continue fixing the bugs"): CORE-46 and MENU-13 (stage S169): the folder-size cache failure no longer ends Pathweft (#40); cold right-click submenus are kept and filled when opened (#11). MENU-13 acceptance revised in 30ad89e: the cold build time is a 5-second hang guard.
+Specification 1.159 (2026-12-10, "Continue fixing the bugs"): NET-70 (stage S170): a short network service stop is recorded as a gap from the session stop to the next session start (#30).
 
 Specification 1.156 (2026-12-10, #46 items 12 to 14): NET-69, MAINT-94, OPUS-12 and BROWSE-17 (stage S167): the GlassWire rules move with a progress strip, a result pill, count tiles and the changed outcomes and missing rules in expanders; the uninstall and package confirmations as rows with chips, the Uninstall results window and the Leftovers pills and skipped-items expander; the Edit metadata review as a table with the files left alone in an expander; the tags in use as chips in Tags and notes.
 Specification 1.155 (2026-12-10, #48): WU-07..WU-09 (stage S166): the Policies tab with a card per policy, the offline scan source and manual download with install from folder; the Windows tweak "Drivers in Windows Update" moves to the Policies tab with its journal.

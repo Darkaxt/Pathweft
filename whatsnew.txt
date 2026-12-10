@@ -1,6 +1,9 @@
 # Every release's notes, newest first, shown by What's new (WhatsNewWindow.cs).
 # "## version | date | title", then the notes: "- " a point, a line in ** ** a heading, anything else a paragraph.
 
+## 1.1.200 | 2026-12-10 | Network monitor: short stops recorded
+- **Network monitor**: when the network service stopped for a few seconds, for example while Pathweft updated, the graphs could show no break for it. Such a stop is left blank from the moment recording stopped until it started again.
+
 ## 1.1.199 | 2026-12-10 | Two fixes: folder sizes, Send to
 - **Folder sizes**: when the folder-size cache could not be opened, for example with the profile on a mapped folder, Pathweft closed on the next change in the shown folder. It keeps running: sizes are remembered until it closes, and startup.log says why.
 - **Right-click menu**: Send to and other programs' submenus could be missing from the first right-click after starting Pathweft. They are always there and are filled when you open them, as in Explorer.
