@@ -66,7 +66,9 @@ public partial class MainWindow
         if(Environment.GetEnvironmentVariable("PATHWEFT_SPECIALIST_SCENARIO")=="tools-paste")
         {
             check(HiddenTrialPresentation.SandboxIndexTrial,"TOOLS-12: tools-paste runs only in a Windows Sandbox guest (tests/Verify-PasteAsFileGuest.ps1)");
-            await VerifyPasteNew20(Path.Combine(root,"paste-new"),check);return;
+            // On the guest's own disk: the Work folder is a host mapping without a Recycle Bin, where the TOOLS-07 Undo of a
+            // created folder (sent to the Recycle Bin) raises Windows' delete-permanently warning, unseen in the headless guest.
+            await VerifyPasteNew20(@"C:\PathweftTrial\paste-new",check);return;
         }
         if(Environment.GetEnvironmentVariable("PATHWEFT_SPECIALIST_SCENARIO")=="browse"){await VerifyBrowse21(root,check);return;}
         if(Environment.GetEnvironmentVariable("PATHWEFT_SPECIALIST_SCENARIO")=="transfers"){await VerifyTransferDismiss14(root,check);return;}

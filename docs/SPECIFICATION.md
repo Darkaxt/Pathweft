@@ -8,7 +8,7 @@ Owner (2026-12-10, verbatim): "Continue fixing the bugs". The defect was found b
 
 | ID | Required behavior and acceptance |
 | --- | --- |
-| TOOLS-12 | The TOOLS-06 Paste as file checks never write to the owner's clipboard. They run only in a disposable Windows Sandbox guest, which has its own clipboard: tests/Verify-PasteAsFileGuest.ps1 starts the Debug build there with the tools-paste scenario, which runs the Paste as file and New+ checks. The tools scenario on the owner's PC does not run them and records that it did not; tools-paste refuses to run outside the guest (the Sandbox trial profile under C:\Coordinator\Work	rial and PATHWEFT_VERIFY_SANDBOX). Acceptance: the guest run passes every TOOLS-06 and TOOLS-07 check; the tools scenario on the gated Debug build records the TOOLS-12 line and passes without writing to the clipboard. |
+| TOOLS-12 | The TOOLS-06 Paste as file checks never write to the owner's clipboard. They run only in a disposable Windows Sandbox guest, which has its own clipboard: tests/Verify-PasteAsFileGuest.ps1 starts the Debug build there with the tools-paste scenario, which runs the Paste as file and New+ checks. The tools scenario on the owner's PC does not run them and records that it did not; tools-paste refuses to run outside the guest (the Sandbox trial profile under C:\Coordinator\Work\trial and PATHWEFT_VERIFY_SANDBOX). Acceptance: the guest run passes every TOOLS-06 and TOOLS-07 check; the tools scenario on the gated Debug build records the TOOLS-12 line and passes without writing to the clipboard. |
 
 No user-facing change: Help, What's new and the version are unchanged; plan S172 row covers TOOLS-12.
 
