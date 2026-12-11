@@ -194,7 +194,7 @@ public partial class MainWindow
             var hoverTop=trafficChart.HoverAppsForVerification;
             var hoverAsked=fake.Connections.Skip(hoverFrom).Where(c=>c.Line.Contains("\"op\":\"usage\"")).ToArray();
             check(slice>=0&&hoverTop is [{Name:"The curl executable",In:20_037_999,Out:5_008_208}]&&hoverAsked.Length==1,
-                "NET-73 hovering a slice of the traffic graph lists its hoverTop apps, without tunnel overhead or idle apps: "+(hoverTop==null?"none":string.Join("; ",hoverTop.Select(a=>a.Name+" "+a.In+"/"+a.Out))));
+                "NET-73 hovering a slice of the traffic graph lists its top apps, without tunnel overhead or idle apps: "+(hoverTop==null?"none":string.Join("; ",hoverTop.Select(a=>a.Name+" "+a.In+"/"+a.Out))));
             CaptureNetwork("1d-traffic-hover");
             trafficChart.LeaveForVerification();trafficChart.HoverForVerification(slice);await Settle();
             check(trafficChart.HoverAppsForVerification is {Length:1}&&fake.Connections.Skip(hoverFrom).Count(c=>c.Line.Contains("\"op\":\"usage\""))==1,"NET-73 a slice already read is shown again without another request once it is old enough");
