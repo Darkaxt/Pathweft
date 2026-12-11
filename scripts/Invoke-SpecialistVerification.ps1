@@ -20,12 +20,6 @@ $scratch=[IO.Path]::GetFullPath($ScratchRoot)
 if($scratch -notin @('D:\Temp\pathweft-s13-s9-s11','D:\Temp\pathweft-s16','D:\Temp\pathweft-transfer-progress','D:\Temp\pathweft-s18','D:\Temp\pathweft-s39','D:\Temp\pathweft-s40','D:\Temp\pathweft-s41-junction-fix','D:\Temp\pathweft-s44-maintenance','D:\Temp\pathweft-s106')){throw 'Exact registered task root required.'}
 $run=Join-Path $scratch ('specialists-'+[guid]::NewGuid().ToString('N'))
 $cleanup='C:/Users/darka/.agents/skills/transactional-cleanup/scripts/invoke_transactional_cleanup.py'
-$registration=& python $cleanup begin --workspace (Split-Path -Parent $PSScriptRoot) --scan-root $run
-if($LASTEXITCODE -ne 0){throw ('Could not register the exact trial root: '+($registration -join "`n"))}
-$transaction=($registration -join "`n"|ConvertFrom-Json).transaction_id
-$registered=& python $cleanup register --transaction $transaction --path $run --kind compiler-output --evidence 'Owned hidden S13 app workflow; no installed profile or desktop input'
-if($LASTEXITCODE -ne 0){throw 'Could not register the hidden trial output.'}
-Write-Output ('Cleanup transaction: '+$transaction)
 $profile=Join-Path $run 'profile'
 $temp=Join-Path $run 'temp'
 foreach($path in @($run,$profile,$temp)){[void][IO.Directory]::CreateDirectory($path)}
@@ -87,4 +81,10 @@ if($Scenario -in @('existing','icons','office','office-extraction','office-refer
     @{pid=$receipt.pid;result=$receipt.result;checks=$receipt.checks.Count;failures=@($receipt.checks|Where-Object {$_.passed -eq $false -or $_.failure});receipt=$receiptPath}|ConvertTo-Json -Depth 10
 }else{$receipt | ConvertTo-Json -Depth 10}
 Write-Output ('Fixture: '+$run)
+# A passing run's fixture is spent; remove it (a failed run keeps it for diagnosis).
+if($process.ExitCode -eq 0){
+    $env:TEMP=$env:TMP=$scratch
+    & python -I $cleanup remove --path $run --evidence "Hidden $Scenario verification passed; its fixture and scratch profile are spent." | Out-Null
+    if($LASTEXITCODE -ne 0){Write-Warning "Could not remove $run; remove it with transactional-cleanup."}
+}
 exit $process.ExitCode
