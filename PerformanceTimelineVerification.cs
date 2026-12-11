@@ -170,7 +170,11 @@ public partial class MainWindow
         for(int i=0;i<35;i++)monitor.Record(new(at.AddTicks(i),i<5?95:20,[],[],null,new(40,100)));
         performance.RefreshForVerification();UpdateLayout();
         performance.TimelineForVerification.SelectRangeForVerification(at.AddSeconds(-40),at.AddSeconds(1));await performance.InvestigationReadyForVerification;
-        check(performance.HistoryRowsForVerification>0,"Automatic range inspects already-visible aggregate observations without a database");
+        {
+            var snapshots=monitor.ProcessHistory();var samples=monitor.History();
+            string state=$" (app snapshots {snapshots.Length}, newest {(snapshots.Length==0?"none":(DateTimeOffset.UtcNow-snapshots[^1].Time).TotalSeconds.ToString("0")+" s ago with "+snapshots[^1].Apps.Length+" apps")}; in range {snapshots.Count(x=>x.Time>=at.AddSeconds(-40)&&x.Time<=at.AddSeconds(1))}; samples {samples.Length}, newest real {samples.Where(x=>x.Time.Ticks%TimeSpan.TicksPerMillisecond!=0||x.Cpu is not (95 or 20)).Select(x=>(DateTimeOffset.UtcNow-x.Time).TotalSeconds.ToString("0")+" s ago").LastOrDefault()??"none"}; table: {performance.HistoryTextForVerification})";
+            check(performance.HistoryRowsForVerification>0,"Automatic range inspects already-visible aggregate observations without a database"+(performance.HistoryRowsForVerification>0?"":state));
+        }
         performance.ResetInvestigationForVerification();await performance.InvestigationReadyForVerification;
         check(performance.TimelineForVerification.PointCountForVerification>0&&performance.TimelineForVerification.EventCountForVerification>0,"Now recovers the automatic graph and sampled events after range selection");
         await performance.HistoryForVerification(0);
