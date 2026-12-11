@@ -60,6 +60,14 @@ public partial class MainWindow
                 "PREVIEW-52: Enter on a file row opens it with Windows, started in its own folder");
         }
         finally{ShellMenu.InspectForVerification=null;ArchiveTree.OpenForVerification=null;}
+        // PREVIEW-58: a folder with thousands of items previews at once with RowLimit rows (folders first) and a "+N more" chip
+        string many=Path.Combine(root,"many-items");Directory.CreateDirectory(Path.Combine(many,"zz-folder"));
+        for(int i=0;i<3000;i++)File.WriteAllText(Path.Combine(many,$"item{i:D4}.txt"),"");
+        var manyClock=System.Diagnostics.Stopwatch.StartNew();await Show(many,true);manyClock.Stop();
+        var manyTree=(TreeView)body.Content;var manyRows=manyTree.Items.OfType<TreeViewItem>().ToArray();var moreChip=manyTree.Items.OfType<Border>().SingleOrDefault();
+        string moreText=(moreChip?.Child as TextBlock)?.Text;
+        check(manyRows.Length==ArchiveTree.RowLimit&&((ArchiveTree.Node)manyRows[0].Tag).Name=="zz-folder"&&moreText==$"+{3001-ArchiveTree.RowLimit:N0} more"&&manyTree.Items[^1]==moreChip&&manyClock.ElapsedMilliseconds<5000,
+            $"PREVIEW-58: a folder of 3,001 items previews {ArchiveTree.RowLimit} rows, folders first, then a +N more chip ({manyRows.Length} rows; {moreText}; {manyClock.ElapsedMilliseconds} ms)");
         PaneView.ShowHidden=true;await Show(folder,true);check(((TreeView)body.Content).Items.OfType<TreeViewItem>().Count()==3,"Native folder tree honors enabled hidden-file visibility");PaneView.ShowHidden=false;
         Settings.Preview=true;await S1Verification.Navigate(Left,root);SetActive(Left);
         Left.List.SelectedItem=Left.Items.Single(e=>e.Path==folder);PreviewFollow();await sidePreview.Completion;await Settle();

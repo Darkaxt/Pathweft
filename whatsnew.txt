@@ -1,6 +1,9 @@
 # Every release's notes, newest first, shown by What's new (WhatsNewWindow.cs).
 # "## version | date | title", then the notes: "- " a point, a line in ** ** a heading, anything else a paragraph.
 
+## 1.1.206 | 2026-12-11 | Folder preview no longer freezes on huge folders
+- **Preview**: previewing a folder with tens of thousands of items no longer freezes Pathweft. Each level lists its first 500 items, folders first, and a +N more chip; open the folder to see them all.
+
 ## 1.1.205 | 2026-12-11 | Chips instead of sentences: queue, Traffic Monitor, Protect
 - **Windows apps**: the operation queue's header shows coloured count chips over a bar split into done, failed, skipped and running; each card shows its manager, action, versions and current step as chips.
 - **Windows apps**: an update waiting for a running app shows a pulsing dot and the apps as chips, with Close and update and Update later. Partial results show one amber chip per source instead of a long sentence.

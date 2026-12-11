@@ -88,6 +88,10 @@ internal static class ArchiveTree
         return root;
     }
 
+    // PREVIEW-58: each level lists at most this many rows, then a "+N more" chip. Building one row per item on the UI
+    // thread froze the window for minutes on a folder of 30,000 files; a preview is a glance, the folder shows them all.
+    internal const int RowLimit = 500;
+
     internal static TreeView View(Node root, ContextObject context)
     {
         var tree = new TreeView { Background = Brushes.Transparent, BorderThickness = new(0), Padding = new(6) };
@@ -145,8 +149,16 @@ internal static class ArchiveTree
         }
         void Fill(ItemsControl parent, Node node)
         {
-            foreach (var child in node.Children.Values.Where(n=>FileVisibility.Visible(n.Name,n.Attributes,hidden)).OrderByDescending(n => n.Directory).ThenBy(n => n.Name, ExplorerOrder.Instance))
+            var shown = node.Children.Values.Where(n=>FileVisibility.Visible(n.Name,n.Attributes,hidden)).OrderByDescending(n => n.Directory).ThenBy(n => n.Name, ExplorerOrder.Instance).ToList();
+            foreach (var child in shown.Take(RowLimit))
                 parent.Items.Add(Row(child));
+            if (shown.Count > RowLimit)
+            {
+                var more = PerformanceDetailBar.Chip($"+{shown.Count - RowLimit:N0} more", "Muted");
+                more.HorizontalAlignment = HorizontalAlignment.Left; more.Margin = new(24, 4, 0, 4);
+                more.ToolTip = $"The preview lists the first {RowLimit:N0} of {shown.Count:N0} items. Open the folder to see all of them.";
+                parent.Items.Add(more);
+            }
         }
         Fill(tree, root);
         if (tree.Items.Count == 0) tree.Items.Add(new TextBlock { Text = root.PhysicalPath==null?"Empty archive folder":"Empty folder", Margin = new(8) });

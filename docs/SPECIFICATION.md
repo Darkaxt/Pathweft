@@ -1,6 +1,17 @@
 # Pathweft specification
 
-Version 1.165 - 2026-12-11. Owner: Darkaxt.
+Version 1.166 - 2026-12-11. Owner: Darkaxt.
+
+### Folder preview on huge folders (S177)
+
+Owner (2026-12-11): a screenshot of Pathweft 1.1.205 "Not Responding" while a folder with tens of thousands of items (30,085) was selected with the preview open, captioned "freeze". A dump of the hung process showed the UI thread adding one tree row per item to the folder preview.
+
+| ID | Required behavior and acceptance |
+| --- | --- |
+| PREVIEW-58 | The folder and archive preview tree lists at most 500 rows per level, folders first in Explorer order, followed by a muted "+N more" chip whose tooltip gives the total and says to open the folder; expanding a branch applies the same limit. Acceptance: a fixture folder of 3,000 files and one folder previews in under 5 s with 500 rows, the folder first, and a final "+2,501 more" chip. |
+
+Help (Space, the built-in preview), `whatsnew.txt` (CRLF) top entry `## 1.1.206 | 2026-12-11 | Folder preview no longer freezes on huge folders`, release notes `docs/releases/1.1.206.md` and plan S177 row cover PREVIEW-58.
+
 
 ### Chips instead of sentences: queue, Traffic Monitor, Protect, and Startup fixes (S176)
 
