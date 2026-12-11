@@ -51,7 +51,7 @@ sealed partial class PackageProbe
             AutomationProperties.GetItemStatus(performanceButton)=="Off"&&(AutomationProperties.GetItemStatus(shield)=="Explorer only")==!panesShown,
             "Delivered Maintenance toolbar follows the file panes: usable with the cards, only the Maintenance button with a category open");
         Check(shield.ContextMenu==null,"Delivered shield manages file browsing only, with no session-end action that would also end Performance's elevated work");
-        string[] reviewedCleanup=["error-reports","scoop-cache","scoop-versions","thumbnail-cache","user-temp","windows-temp"];
+        string[] reviewedCleanup=["delivery-optimization","error-reports","scoop-cache","scoop-versions","thumbnail-cache","user-temp","windows-temp","wu-downloads"];
         var cleanupRows=rows.Items.Cast<object>().ToArray();
         string[] actionableManagers=["manager-chocolatey","manager-npm","manager-pip","manager-dotnet-tool"];
         Check(cleanupRows.Length==reviewedCleanup.Length+actionableManagers.Length&&
