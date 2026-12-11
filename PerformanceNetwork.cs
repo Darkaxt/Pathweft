@@ -24,7 +24,21 @@ namespace FileExplorer;
 internal sealed partial class PerformancePanel
 {
     internal const int Network=5;
-    NetworkClient networkClient=NetworkClient.Shared,protectReader,columnsReader;
+    NetworkClient networkClient=NetworkClient.Shared,protectReader,columnsReader,hoverReader;
+    // NET-73: the hovered slice's top apps are asked for on a connection of their own, so a slow hosts query
+    // never holds them up; answers are kept per slice while the range shows.
+    NetworkClient HoverReader
+    {
+        get
+        {
+            if(hoverReader?.PipeName==networkClient.PipeName)return hoverReader;
+            hoverReader?.Dispose();return hoverReader=new(networkClient.PipeName);
+        }
+    }
+    readonly DispatcherTimer networkHoverDelay=new(){Interval=TimeSpan.FromMilliseconds(150)};
+    readonly Dictionary<(long,long),NetworkChart.HoverApp[]> networkHoverCache=new();
+    (int Index,DateTimeOffset Start,DateTimeOffset End) networkHoverAt=(-1,default,default);
+    CancellationTokenSource networkHoverCancel;Task networkHoverLoad=Task.CompletedTask;
     // NET-57: Protect's loads read on a connection of their own (the service serves each connection on
     // its own thread), so its slow 24-hour queries do not hold up the Traffic Monitor's requests.
     NetworkClient ProtectReader
@@ -122,6 +136,7 @@ internal sealed partial class PerformancePanel
     NetworkGap[] networkLegendGaps=[];
 #if DEBUG
     internal Task NetworkLoadForVerification=>networkLoad;
+    internal Task NetworkHoverReadyForVerification=>networkHoverLoad;
     internal Task NetworkPollForVerification=>networkPoll;
     internal string NetworkStatusForVerification=>networkStatus.Text;
     internal string[] NetworkLegendForVerification=>networkLegend.Children.OfType<FrameworkElement>().Select(e=>e switch{Border{Child:TextBlock t}=>t.Text,TextBlock t=>t.Text,_=>""}).ToArray();
@@ -460,7 +475,7 @@ internal sealed partial class PerformancePanel
         // float on it, Live Connections at its bottom-left, zoom at its bottom-right, no caption (its text is the map's name).
         Grid.SetRow(networkMapHost,0);Grid.SetRowSpan(networkMapHost,2);main.Children.Insert(0,networkMapHost);
         networkMapHost.Children.Add(networkMap);
-        BuildCountryPopup();networkMap.CountryClicked+=ShowCountryHosts;BuildPinPopup();networkChart.PinsClicked+=ShowPins;
+        BuildCountryPopup();networkMap.CountryClicked+=ShowCountryHosts;BuildPinPopup();networkChart.PinsClicked+=ShowPins;BuildNetworkHover();
         NetworkToggle(networkLiveButton,"Live Connections","Show only the connections of the last 2 minutes");ApplyNetworkMapLive();
         networkLiveButton.HorizontalAlignment=HorizontalAlignment.Left;networkLiveButton.VerticalAlignment=VerticalAlignment.Bottom;networkLiveButton.Margin=new Thickness(0,0,0,4);
         networkLiveButton.Click+=(_,_)=>SetNetworkMapLive(!networkMapLive);networkMapHost.Children.Add(networkLiveButton);
@@ -669,6 +684,47 @@ internal sealed partial class PerformancePanel
         networkCountryPopup.Child?.Focus();
     }
 
+    void BuildNetworkHover()
+    {
+        networkChart.BucketHovered+=(index,start,end)=>
+        {
+            networkHoverDelay.Stop();networkHoverCancel?.Cancel();networkHoverAt=(index,start,end);
+            if(index<0)return;
+            if(networkHoverCache.TryGetValue(NetworkHoverKey(start,end),out var known)){networkChart.SetHoverApps(index,known);return;}
+            networkHoverDelay.Start();
+        };
+        networkHoverDelay.Tick+=(_,_)=>{networkHoverDelay.Stop();if(networkHoverAt.Index>=0)networkHoverLoad=LoadNetworkHover(networkHoverAt.Index,networkHoverAt.Start,networkHoverAt.End);};
+    }
+    // The service keeps whole minutes, so a finer live slice asks for its minute.
+    static (long,long) NetworkHoverKey(DateTimeOffset start,DateTimeOffset end)
+    {
+        long f=start.ToUnixTimeSeconds(),t=end.ToUnixTimeSeconds();
+        if(t-f<60){f-=f%60;t=f+60;}
+        return(f,t);
+    }
+    async Task LoadNetworkHover(int index,DateTimeOffset start,DateTimeOffset end)
+    {
+        var cancel=networkHoverCancel=new CancellationTokenSource();var token=cancel.Token;var key=NetworkHoverKey(start,end);
+        try
+        {
+            var identities=await NetworkIdentitiesAsync(token);
+            var answer=await HoverReader.RequestAsync("usage",new{start=key.Item1,end=key.Item2},token);
+            if(token.IsCancellationRequested||disposed||answer==null)return;
+            var rows=NetworkAppRow.ParseUsage(answer.Value).Where(r=>r.Kind!="tunnel"&&r.In+r.Out>0).OrderByDescending(r=>r.In+r.Out).Take(5).ToArray();
+            var paths=identities.Where(i=>i.Path!=null).GroupBy(i=>i.Id).ToDictionary(g=>g.Key,g=>g.First().Path);
+            System.Windows.Media.ImageSource[] icons=new System.Windows.Media.ImageSource[rows.Length];
+            int Icons(){for(int n=0;n<rows.Length;n++)icons[n]=paths.TryGetValue(rows[n].App,out var p)?Thumbnails.AppIcon(p):null;return 0;}
+            if(rows.All(r=>!paths.TryGetValue(r.App,out var p)||Thumbnails.AppIconRead(p)))Icons();else await PaneView.RunSta(Icons);
+            if(token.IsCancellationRequested||disposed)return;
+            var apps=rows.Select((r,n)=>new NetworkChart.HoverApp(r.Name,icons[n],r.In,r.Out)).ToArray();
+            if(networkHoverCache.Count>=240)networkHoverCache.Clear();
+            // A slice still filling (the last two minutes) is asked again next time.
+            if(key.Item2<DateTimeOffset.UtcNow.ToUnixTimeSeconds()-120)networkHoverCache[key]=apps;
+            networkChart.SetHoverApps(index,apps);
+        }
+        catch(OperationCanceledException)when(token.IsCancellationRequested){}
+        catch(Exception ex)when(ex is IOException or TimeoutException or System.Text.Json.JsonException or InvalidOperationException){}
+    }
     void BuildPinPopup()
     {
         var card=new Border{CornerRadius=new(8),BorderThickness=new(1),Padding=new(14,8,8,12),Width=320,Margin=new(0,0,8,8),Focusable=true};
@@ -1322,6 +1378,21 @@ internal sealed class NetworkChart : FrameworkElement
     internal event Action<double> TopShown;
     // NET-53: a click on a pin (or a group of pins) opens its card.
     internal event Action<Pin[],Rect> PinsClicked;
+    // NET-73: the hovered slice (index, start, end), or -1 when the pointer leaves; the panel answers with SetHoverApps.
+    internal readonly record struct HoverApp(string Name,ImageSource Icon,long In,long Out);
+    internal event Action<int,DateTimeOffset,DateTimeOffset> BucketHovered;
+    int hoverIndex=-1;HoverApp[] hoverApps;
+    internal void SetHoverApps(int index,HoverApp[] apps){if(index!=hoverIndex)return;hoverApps=apps;InvalidateVisual();}
+    internal HoverApp[] HoverAppsForVerification=>hoverApps;
+    internal void HoverForVerification(int index){hover=index+0.5;Hovered(index);InvalidateVisual();}
+    internal void LeaveForVerification(){hover=null;Hovered(-1);InvalidateVisual();}
+    void Hovered(int index)
+    {
+        if(index==hoverIndex)return;
+        hoverIndex=index;hoverApps=null;
+        if(index<0||index>=buckets.Length)BucketHovered?.Invoke(-1,default,default);
+        else BucketHovered?.Invoke(index,buckets[index].Start,buckets[index].Start+Width(index));
+    }
     internal Bucket[] Points=>buckets;
     internal bool Zoomed=>buckets.Length>0&&(a>0.001||b<buckets.Length-0.001);
     internal Pin[] Pins=>pins;
@@ -1346,7 +1417,7 @@ internal sealed class NetworkChart : FrameworkElement
     internal void Set(Bucket[] values,string unit,bool keepView=false)
     {
         bool keep=keepView&&Zoomed&&values.Length==buckets.Length;
-        buckets=values;tier=unit;hover=null;
+        buckets=values;tier=unit;hover=null;hoverIndex=-1;hoverApps=null;
         if(!keep){a=0;b=values.Length;}
         InvalidateVisual();
     }
@@ -1566,9 +1637,32 @@ internal sealed class NetworkChart : FrameworkElement
             double x0=Math.Max(0,plot.Width/2-(ww+dw+uw)/2);
             Text(dc,when,new(x0,5),ink,11);Text(dc,downText,new(x0+ww,4),down,12);Text(dc,upText,new(x0+ww+dw,4),up,12);
             double hx=X(h);dc.DrawLine(new Pen(Tint(ink,0x90),1){DashStyle=DashStyles.Dash},new(hx,plot.Top),new(hx,plot.Bottom));
+            if(hoverApps is {Length:>0} apps&&pressed==null)HoverCard(dc,apps,hx,plot,ink,muted,down,up);
         }
         Ticks(dc,TimeOf(a),TimeOf(b),t=>X(IndexOf(t)),plot.Width,plot.Bottom,muted);
         if(IsKeyboardFocused)dc.DrawRectangle(null,new Pen(down,1){DashStyle=DashStyles.Dot},new Rect(1,0,Math.Max(0,ActualWidth-2),Math.Max(0,ActualHeight-1)));
+    }
+
+    // NET-73: the hovered slice's top apps beside the cursor line: icon, name, download and upload, share bar.
+    void HoverCard(DrawingContext dc,HoverApp[] apps,double hx,Rect plot,Brush ink,Brush muted,Brush down,Brush up)
+    {
+        const double W=250,Row=22;double h=24+apps.Length*Row;
+        double x=hx+12+W<=plot.Right?hx+12:Math.Max(plot.Left,hx-12-W),y=plot.Top+4;
+        if(plot.Width<W+24||plot.Height<h)return;
+        dc.DrawRoundedRectangle(Find("Palette.1C2029",Brushes.Black),new Pen(Find("Palette.2EFFFFFF",Brushes.Gray),1),new Rect(x,y,W,h),8,8);
+        Text(dc,"Top apps in this slice",new(x+10,y+5),muted,11,W-20);
+        long most=Math.Max(1,apps.Max(a=>a.In+a.Out));
+        for(int n=0;n<apps.Length;n++)
+        {
+            var app=apps[n];double ry=y+22+n*Row;
+            if(app.Icon!=null)dc.DrawImage(app.Icon,new Rect(x+10,ry+1,14,14));
+            string d="↓ "+MainWindow.Fmt(app.In),u="↑ "+MainWindow.Fmt(app.Out);
+            double uw=TextWidth(u,11),dw=TextWidth(d,11);
+            Text(dc,u,new(x+W-10-uw,ry),up,11);Text(dc,d,new(x+W-16-uw-dw,ry),down,11);
+            Text(dc,app.Name??"Unknown app",new(x+30,ry),ink,11.5,Math.Max(20,W-56-uw-dw));
+            double bar=(W-40)*(app.In+app.Out)/(double)most;
+            dc.DrawRectangle(Tint(down,0x30),null,new Rect(x+30,ry+16,W-40,2));dc.DrawRectangle(down,null,new Rect(x+30,ry+16,Math.Max(2,bar),2));
+        }
     }
 
     // The navigator: the whole range, the shown window between two round handles.
@@ -1626,11 +1720,12 @@ internal sealed class NetworkChart : FrameworkElement
         }
         if(overviewOnly)return;
         hover=Plot.Contains(p)?F(p.X):null;
+        Hovered(hover is {} at?Math.Clamp((int)Math.Floor(at),0,buckets.Length-1):-1);
         var group=groups.FirstOrDefault(g=>g.Bounds.Contains(p));
         ToolTip=group.Items==null?coverage:null;Cursor=group.Items==null?Cursors.Cross:Cursors.Hand;
         InvalidateVisual();
     }
-    protected override void OnMouseLeave(MouseEventArgs e){base.OnMouseLeave(e);hover=null;InvalidateVisual();}
+    protected override void OnMouseLeave(MouseEventArgs e){base.OnMouseLeave(e);hover=null;Hovered(-1);InvalidateVisual();}
     protected override void OnMouseLeftButtonDown(MouseButtonEventArgs e)
     {
         base.OnMouseLeftButtonDown(e);Focus();if(buckets.Length==0)return;var p=e.GetPosition(this);

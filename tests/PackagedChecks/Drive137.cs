@@ -44,7 +44,7 @@ sealed partial class PackageProbe
         var chart=(FrameworkElement)panelType.GetField("analysisGraph",Flags).GetValue(panel);
         Check(((Array)chart.GetType().GetField("drive",Flags).GetValue(chart)).Length>0,
             "Delivered Drive I/O selection wires the current device channels into its existing investigation");
-        range.SelectedIndex=2;
+        range.SelectedIndex=3;
         await(Task)panelType.GetField("historyQuery",Flags).GetValue(panel);
         var moment=(DateTimeOffset)Get(channels.GetValue(channels.Length-1),"Time");
         Call(chart.GetType(),chart,"ChooseMoment",moment);

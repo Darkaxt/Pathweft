@@ -9,7 +9,7 @@ sealed partial class PackageProbe
     {
         var panel=owner.GetType().GetField("performance",Flags).GetValue(owner);var type=panel.GetType();
         Call(type,panel,"Select",0);
-        var range=(ComboBox)type.GetField("range",Flags).GetValue(panel);range.SelectedIndex=2;
+        var range=(ComboBox)type.GetField("range",Flags).GetValue(panel);range.SelectedIndex=3;
         var kind=(ComboBox)type.GetField("analysisKind",Flags).GetValue(panel);kind.SelectedIndex=1;
         async Task Ready()=>await(Task)type.GetField("historyQuery",Flags).GetValue(panel);
         await Ready();

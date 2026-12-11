@@ -23,6 +23,8 @@ internal sealed class PerformanceTimeline : FrameworkElement
     internal event Action<DateTimeOffset> MomentSelected;
     internal event Action<DateTimeOffset,DateTimeOffset> RangeSelected;
     internal event Action<PerformanceFact[]> EventsSelected;
+    // MONITOR-34: a marker click (or Up/Down) opens the marker card; the card's Show in table raises EventsSelected.
+    internal event Action<PerformanceFact[],Rect> MarkersOpened;
     internal event Action<DateTimeOffset> MomentHovered;
     internal event Action SelectionCleared;
     internal DateTimeOffset? From=>viewFrom??(points.Length==0?null:points[0].Time);
@@ -59,6 +61,9 @@ internal sealed class PerformanceTimeline : FrameworkElement
     internal void SelectMomentForVerification(DateTimeOffset time){ChooseMoment(time);}
     internal void SelectRangeForVerification(DateTimeOffset from,DateTimeOffset to){ChooseRange(from,to);}
     internal void SelectEventsForVerification(){var item=events.FirstOrDefault(e=>e.Time>=From&&e.Time<=To);if(item!=null){cursor=item.Time;EventsSelected?.Invoke([item]);InvalidateVisual();}}
+    internal int MarkerGroupsForVerification=>groups.Count;
+    internal PerformanceFact[] MarkerGroupEventsForVerification(int index)=>groups[index].Events;
+    internal void OpenMarkersForVerification(int index){var g=groups[index];cursor=g.Events[0].Time;MarkersOpened?.Invoke(g.Events,g.Bounds);InvalidateVisual();}
     internal int EventCountForVerification=>events.Length;
     internal int PointCountForVerification=>points.Length;
     internal void HoverForVerification(DateTimeOffset time){hover=time;MomentHovered?.Invoke(time);}
@@ -328,14 +333,15 @@ internal sealed class PerformanceTimeline : FrameworkElement
         }
         else if(hover!=null){hover=null;InvalidateVisual();}
         var group=groups.FirstOrDefault(g=>g.Bounds.Contains(position));
-        ToolTip=group.Events==null?"Click a moment to investigate recorded apps. Drag the overview to select a range.":string.Join("\n",group.Events.Take(8).Select(x=>$"{x.Time.ToLocalTime():T} · {x.Name}"))+(group.Events.Length>8?$"\n{group.Events.Length:N0} events in this group":"");
+        ToolTip=group.Events==null?"Click a moment to investigate recorded apps. Drag the overview to select a range.":string.Join("\n",group.Events.Take(8).Select(x=>$"{x.Time.ToLocalTime():T} · {x.Name}"))+(group.Events.Length>8?$"\n{group.Events.Length:N0} events in this group":"")+"\nClick for details";
+        Cursor=group.Events==null?Cursors.Cross:Cursors.Hand;
     }
     protected override void OnMouseLeave(MouseEventArgs e){base.OnMouseLeave(e);hover=null;InvalidateVisual();}
     protected override void OnMouseLeftButtonDown(MouseButtonEventArgs e)
     {
         base.OnMouseLeftButtonDown(e);Focus();if(points.Length==0)return;
         var position=e.GetPosition(this);var group=groups.FirstOrDefault(g=>g.Bounds.Contains(position));
-        if(group.Events!=null){cursor=group.Events[0].Time;EventsSelected?.Invoke(group.Events);InvalidateVisual();e.Handled=true;return;}
+        if(group.Events!=null){cursor=group.Events[0].Time;MarkersOpened?.Invoke(group.Events,group.Bounds);InvalidateVisual();e.Handled=true;return;}
         if(e.ClickCount>=2&&Plot.Contains(position))
         {
             double seconds=Math.Min(3600,Math.Max(60,(To.Value-From.Value).TotalSeconds/2));
@@ -389,7 +395,8 @@ internal sealed class PerformanceTimeline : FrameworkElement
         if(e.Key is Key.Up or Key.Down&&events.Length>0)
         {
             var current=cursor??From.Value;var visible=events.Where(x=>x.Time>=From&&x.Time<=To);var candidates=e.Key==Key.Down?visible.Where(x=>x.Time>current):visible.Reverse().Where(x=>x.Time<current);
-            var item=candidates.FirstOrDefault();if(item!=null){cursor=item.Time;EventsSelected?.Invoke([item]);InvalidateVisual();}e.Handled=true;
+            var item=candidates.FirstOrDefault();
+            if(item!=null){cursor=item.Time;double x=Math.Clamp(X(item.Time),14,Math.Max(14,Plot.Right-14));MarkersOpened?.Invoke([item],new Rect(x-13,1,26,24));InvalidateVisual();}e.Handled=true;
         }
         if(e.Key==Key.Escape){SelectionCleared?.Invoke();e.Handled=true;}
     }

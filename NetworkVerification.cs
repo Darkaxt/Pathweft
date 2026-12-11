@@ -186,6 +186,20 @@ public partial class MainWindow
             "NET-53 grouped pins page through a strip of markers: "+pinCard);
         CaptureNetwork("1c-traffic-pins-group",performance.NetworkPinPopupForVerification.Child as FrameworkElement);
         performance.NetworkPinPopupForVerification.IsOpen=false;trafficChart.SetPins(pins);await Settle();
+        // NET-73 (owner on 1.1.206: "do in the network graph what we do already in the cpu graph? Showing which process was
+        // triggering most of the acitivty at a given time"): hovering a slice lists its top apps, asked on a connection of its own.
+        {
+            int slice=Array.FindIndex(trafficChart.Points,b=>b.In>0);int hoverFrom=fake.Connections.Count;
+            trafficChart.HoverForVerification(slice);await Task.Delay(400);await performance.NetworkHoverReadyForVerification;await Settle();
+            var top=trafficChart.HoverAppsForVerification;
+            var asked=fake.Connections.Skip(hoverFrom).Where(c=>c.Line.Contains("\"op\":\"usage\"")).ToArray();
+            check(slice>=0&&top is [{Name:"The curl executable",In:20_037_999,Out:5_008_208}]&&asked.Length==1,
+                "NET-73 hovering a slice of the traffic graph lists its top apps, without tunnel overhead or idle apps: "+(top==null?"none":string.Join("; ",top.Select(a=>a.Name+" "+a.In+"/"+a.Out))));
+            CaptureNetwork("1d-traffic-hover");
+            trafficChart.LeaveForVerification();trafficChart.HoverForVerification(slice);await Settle();
+            check(trafficChart.HoverAppsForVerification is {Length:1}&&fake.Connections.Skip(hoverFrom).Count(c=>c.Line.Contains("\"op\":\"usage\""))==1,"NET-73 a slice already read is shown again without another request once it is old enough");
+            trafficChart.LeaveForVerification();await Settle();
+        }
         // NET-54 (owner: the graph "looks very squared compared to the softer curves in glasswire"): a lone peak is round,
         // reaches its value exactly and does not sit on a plateau as wide as its bucket
         var peak=NetworkChart.Curve([0f,10f,0f],k=>10+k*20,20,v=>100-v*5,100).GetFlattenedPathGeometry(0.05,ToleranceType.Absolute);

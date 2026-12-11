@@ -22,7 +22,7 @@ internal sealed partial class PerformancePanel
     internal async Task AdoptionForVerification(int kind,string name=null,long start=0)
     {
         if(name!=null)appFilter.Text=name;
-        range.SelectedIndex=2;analysisKind.SelectedIndex=kind;await historyQuery;
+        range.SelectedIndex=LastHourRange;analysisKind.SelectedIndex=kind;await historyQuery;
         if(start!=0)table.SelectedItem=table.Items.Cast<PerformanceFact>().Single(x=>x.Started==start);
         await appChartWork;UpdateLayout();
     }

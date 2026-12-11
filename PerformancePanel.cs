@@ -292,7 +292,7 @@ internal sealed partial class PerformancePanel : StackPanel,IAsyncDisposable
         // These query failures already have a visible unavailable state. They
         // must not prevent retirement of an independent native I/O worker.
         catch(Exception error)when(error is OperationCanceledException or ArgumentException or IOException or UnauthorizedAccessException or Microsoft.Data.Sqlite.SqliteException or System.Runtime.InteropServices.COMException or System.ComponentModel.Win32Exception or TypeLoadException){}
-        protectCancel?.Cancel();protectReader?.Dispose();columnsReader?.Dispose();
+        protectCancel?.Cancel();protectReader?.Dispose();columnsReader?.Dispose();hoverReader?.Dispose();networkHoverDelay.Stop();networkHoverCancel?.Cancel();
         monitor.Changed-=Updated;monitor.DetailKind=0;appChartCancel?.Dispose();
         await ReleaseIo().ConfigureAwait(false);await mapping.ConfigureAwait(false);historyCancel?.Dispose();hoverCancel?.Dispose();metadataStopped.Dispose();
     }

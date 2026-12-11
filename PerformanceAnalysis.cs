@@ -34,7 +34,7 @@ internal sealed partial class PerformancePanel
     internal bool Historical=>range.SelectedIndex>0||analysisKind.SelectedIndex>0||investigationMoment.HasValue||investigationFrom.HasValue||selectedEvents!=null||historyEnd.HasValue;
 #if DEBUG
     internal void RefreshForVerification()=>Refresh();
-    internal async Task HistoryForVerification(int kind){range.SelectedIndex=2;analysisKind.SelectedIndex=kind;await historyQuery;}
+    internal async Task HistoryForVerification(int kind){range.SelectedIndex=LastHourRange;analysisKind.SelectedIndex=kind;await historyQuery;}
     internal string HistoryTextForVerification=>detailState.Text;
     internal PerformanceDetailBar.Shown DetailBarForVerification(string text){detailState.Text=text;UpdateLayout();return detailView.ForVerification();}
     // MONITOR-32: fixture rows in the real investigation table, frozen as history so live refreshes leave them.
@@ -42,6 +42,8 @@ internal sealed partial class PerformancePanel
     internal void EndFactsForVerification(){historyEnd=null;table.ItemsSource=null;detailState.Text="";Refresh();}
     internal int HistoryRowsForVerification=>table.Items.Count;
     internal void LiveForVerification(){range.SelectedIndex=0;analysisKind.SelectedIndex=0;}
+    internal string[] RangesForVerification=>((string[])range.ItemsSource).ToArray();
+    internal int RangeMinutesForVerification(int index){range.SelectedIndex=index;return RangeMinutes();}
     internal bool AnalysisLayoutForVerification=>analysisGraph.ActualHeight>=60&&table.ActualHeight>=80&&table.ActualHeight<details.ActualHeight;
     internal PerformanceTimeline TimelineForVerification=>analysisGraph;
     internal void SetHistorySourceForVerification(string source,bool live=false){historySource=source;includeLiveHistory=source==null||live;}
@@ -79,7 +81,7 @@ internal sealed partial class PerformancePanel
             if(control is ComboBox)control.SetResourceReference(StyleProperty,"PreviewClipCombo");controls.Children.Add(control);
             if(control is TextBox)control.SetResourceReference(StyleProperty,"PerformanceFilter");
         }
-        range.ItemsSource=new[]{"Rolling hour","Last 15 minutes","Last hour","Last 24 hours","Last 7 days","Last 30 days","Selected interval"};range.SelectedIndex=0;
+        range.ItemsSource=Ranges;range.SelectedIndex=0;
         analysisKind.ItemsSource=new[]{"Activity","Summary","Top apps","Spikes","App history","Events","Boot diagnostics","System changes","Insights"};analysisKind.SelectedIndex=0;
         Add(range,"Performance time range");Add(analysisKind,"Analysis section");
         BuildProcessControls();
@@ -109,8 +111,9 @@ internal sealed partial class PerformancePanel
         appFilter.KeyDown+=(_,e)=>{if(e.Key==Key.Enter){_ = LoadHistory();e.Handled=true;}};
         threshold.KeyDown+=(_,e)=>{if(e.Key==Key.Enter){_ = LoadHistory();e.Handled=true;}};
         analysisGraph.MomentSelected+=time=>{investigationFrom=investigationTo=null;investigationMoment=time;selectedEvents=null;SetDetailKind();_ = LoadHistory();};
-        analysisGraph.RangeSelected+=(from,to)=>{investigationMoment=null;selectedEvents=null;investigationFrom=from;investigationTo=to;historyWindow=to-from;historyEnd=to;changingRange=true;try{range.SelectedIndex=6;}finally{changingRange=false;}SetDetailKind();_ = LoadHistory();};
-        analysisGraph.EventsSelected+=events=>{investigationFrom=investigationTo=null;selectedEvents=events;investigationMoment=null;SetDetailKind();_ = LoadHistory();};
+        analysisGraph.RangeSelected+=(from,to)=>{investigationMoment=null;selectedEvents=null;investigationFrom=from;investigationTo=to;historyWindow=to-from;historyEnd=to;changingRange=true;try{range.SelectedIndex=SelectedRange;}finally{changingRange=false;}SetDetailKind();_ = LoadHistory();};
+        analysisGraph.EventsSelected+=ShowEventsInTable;
+        BuildMarkerCard();
         // Selecting a spike or growth row investigates the apps recorded at its peak.
         table.SelectionChanged+=(_,_)=>{if(selectedEvents!=null&&table.SelectedItem is PerformanceFact fact&&PerformanceTimeline.Alerting(fact)&&fact.PeakAt!=default)analysisGraph.Investigate(fact.PeakAt);};
         analysisGraph.MomentHovered+=time=>{hoverCancel?.Cancel();var previous=hoverQuery;var cancellation=new CancellationTokenSource();hoverCancel=cancellation;hoverQuery=ReadHover(previous,time,cancellation);};
@@ -313,7 +316,12 @@ internal sealed partial class PerformancePanel
         historyEnd=end+span*direction;if(historyEnd>DateTimeOffset.UtcNow)historyEnd=DateTimeOffset.UtcNow;
         ClearInvestigation();SetDetailKind();_ = LoadHistory();
     }
-    int RangeMinutes()=>range.SelectedIndex==6?Math.Clamp((int)Math.Ceiling((historyWindow??TimeSpan.FromHours(1)).TotalMinutes),1,43200):new[]{60,15,60,1440,10080,43200}[Math.Max(0,range.SelectedIndex)];
+    // MONITOR-35: the steps between 15 minutes and 24 hours. Index 0 follows the live hour; the last is a graph selection.
+    static readonly string[] Ranges=["Rolling hour","Last 15 minutes","Last 30 minutes","Last hour","Last 3 hours","Last 8 hours","Last 24 hours","Last 7 days","Last 30 days","Selected interval"];
+    static readonly int[] Minutes=[60,15,30,60,180,480,1440,10080,43200];
+    internal const int LastHourRange=3,SelectedRange=9;
+    int RangeMinutes()=>range.SelectedIndex==SelectedRange?Math.Clamp((int)Math.Ceiling((historyWindow??TimeSpan.FromHours(1)).TotalMinutes),1,43200):Minutes[Math.Clamp(range.SelectedIndex,0,Minutes.Length-1)];
+    void ShowEventsInTable(PerformanceFact[] events){investigationFrom=investigationTo=null;selectedEvents=events;investigationMoment=null;SetDetailKind();_ = LoadHistory();}
     Task LoadHistory()
     {
         historyCancel?.Cancel();var previous=historyQuery;var cancellation=new CancellationTokenSource();historyCancel=cancellation;

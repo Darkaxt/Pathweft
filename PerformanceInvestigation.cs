@@ -5,6 +5,9 @@ namespace FileExplorer;
 
 internal sealed record PerformanceTimelineData(PerformanceResult Activity,PerformanceFact[] Events,long EventCount);
 internal sealed record PerformanceMoment(DateTimeOffset Requested,DateTimeOffset? Observed,PerformanceFact[] Apps,string Status);
+// MONITOR-34: one bar of a marker card. Value is percent of the PC, or bytes on the RAM graph; Muted rows are not single processes.
+internal sealed record SpikeShare(string Name,int? Pid,double Value,string Note,bool Muted=false);
+internal sealed record PerformanceSpikeDetail(DateTimeOffset Time,string Metric,double? Total,SpikeShare[] Shares,string Note,SpikeShare[] Ended,string EndedNote);
 
 // Read-only investigation over the automatic recent hour and saved history.
 internal static class PerformanceInvestigation
@@ -16,7 +19,7 @@ internal static class PerformanceInvestigation
         var spikes=PerformanceHistory.Query(query with{Tool="find_spikes"},cancel,source,live,liveApps);
         // Markers sit at a spike's peak and name the apps recorded there (MONITOR-22).
         var spikeRows=spikes.Rows.Select((x,i)=>x with{Time=x.PeakAt==default?x.Time:x.PeakAt,Name="Usage spike",
-            Details=i<20?Attribute(query,x,cancel,source,liveApps):x.Name+" · "+x.Details}).ToArray();
+            Details=i<20?Attribute(query,x,cancel,source,live,liveApps):x.Name+" · "+x.Details}).ToArray();
         var growth=query.Metric=="ram"?Growth(query.From??DateTimeOffset.UtcNow.AddMinutes(-query.LastMinutes),query.To??DateTimeOffset.UtcNow,InstalledMemory,cancel,source,liveApps):[];
         // Handle growth (part of the event query for MCP) belongs to the RAM graph only.
         var eventRows=query.Metric=="ram"?events.Rows:events.Rows.Where(x=>x.Name!="Handle growth").ToArray();
@@ -84,10 +87,14 @@ internal static class PerformanceInvestigation
     }
     internal static long InstalledMemory=>GC.GetGCMemoryInfo().TotalAvailableMemoryBytes;
     // Names the app with the largest share at the peak and, for RAM, the one that grew most since the spike began.
-    static string Attribute(PerformanceQuery query,PerformanceFact spike,CancellationToken cancel,string source,PerformanceProcessSnapshot[] liveApps)
+    static string Attribute(PerformanceQuery query,PerformanceFact spike,CancellationToken cancel,string source,PerformanceSample[] live,PerformanceProcessSnapshot[] liveApps)
     {
         if(query.Metric=="disk"||spike.PeakAt==default)return spike.Name+" · "+spike.Details;
         string head=$"{spike.Name.Split(" · ")[0].TrimEnd(' ','%')} {spike.Peak:0.#}%";
+        // MONITOR-33: a CPU spike names the processes measured over that same second.
+        if(query.Metric=="cpu"&&SampleAt(spike.PeakAt,cancel,source,live) is {CpuApps:{} measured} exact)
+            return measured.Length==0?head+" · no single process used 1% or more in that second":
+                head+" · "+string.Join(", ",measured.Take(3).Select(x=>$"{x.Name} {x.Usage:0.#}%"))+(exact.CpuDrivers>=5?$" · drivers {exact.CpuDrivers:0.#}%":"")+" · measured in the same second";
         var peak=Moment(query,spike.PeakAt,cancel,source,liveApps).Apps;
         if(peak.Length==0)return head+" · no app snapshot near the peak";
         var top=peak[0];string text=head+" · largest "+top.Name+" "+(query.Metric=="ram"?MainWindow.Fmt((long)(top.Average??0)):$"{top.Average:0.#}%");
@@ -199,6 +206,74 @@ internal static class PerformanceInvestigation
                 $"Started {new DateTime(reader.GetInt64(2),DateTimeKind.Utc):O}"+(reader.IsDBNull(4)?"":" · "+MainWindow.Fmt(reader.GetInt64(4))+" working set")+Marks(handles,ended)){Started=reader.GetInt64(2),Handles=handles,ParentEnded=ended});
         }
         return new(time,observed,rows.ToArray(),$"Observed {observed.ToLocalTime():G} · selected heavy apps; incomplete coverage, not proof of cause.");
+    }
+    // The recorded sample nearest a moment (within 3 s): the recent hour first, then saved history.
+    internal static PerformanceSample SampleAt(DateTimeOffset time,CancellationToken cancel=default,string source=null,PerformanceSample[] live=null)
+    {
+        var recent=(live??[]).Where(x=>Math.Abs((x.Time-time).TotalSeconds)<=3).MinBy(x=>Math.Abs((x.Time-time).Ticks));
+        if(recent!=null)return recent;
+        string path=source??PerformanceHistory.FilePath;
+        if(!File.Exists(path))return null;
+        cancel.ThrowIfCancellationRequested();
+        SqliteRuntime.Ensure();using var db=new SqliteConnection(new SqliteConnectionStringBuilder{DataSource=path,Mode=SqliteOpenMode.ReadOnly,Pooling=false}.ToString());db.Open();
+        using var command=db.CreateCommand();command.CommandText="PRAGMA query_only=ON;";command.ExecuteNonQuery();
+        long at=time.ToUnixTimeMilliseconds();
+        command.CommandText="SELECT data FROM samples WHERE t BETWEEN $from AND $to ORDER BY abs(t-$at) LIMIT 1";
+        command.Parameters.AddWithValue("$from",at-3000);command.Parameters.AddWithValue("$to",at+3000);command.Parameters.AddWithValue("$at",at);
+        return command.ExecuteScalar() is string data?System.Text.Json.JsonSerializer.Deserialize<PerformanceSample>(data):null;
+    }
+    // MONITOR-34: the contents of a marker's card. A CPU spike lists what was measured in that same second;
+    // older history and the other graphs fall back to the nearest app snapshot, labelled as such.
+    internal static PerformanceSpikeDetail Detail(PerformanceQuery query,PerformanceFact marker,CancellationToken cancel=default,string source=null,PerformanceSample[] live=null,PerformanceProcessSnapshot[] liveApps=null,string activitySource=null)
+    {
+        var time=marker.PeakAt==default?marker.Time:marker.PeakAt;
+        if(marker.Name!="Usage spike"||query.Metric=="disk")return new(time,query.Metric,marker.Peak,[],null,[],null);
+        var sample=query.Metric=="cpu"?SampleAt(time,cancel,source,live):null;
+        var shares=new List<SpikeShare>();string note;
+        if(sample is {CpuApps:{} measured,Cpu:{} total})
+        {
+            shares.AddRange(measured.Select(x=>new SpikeShare(x.Name,x.Pid,x.Usage,null)));
+            double processes=sample.CpuProcesses??measured.Sum(x=>x.Usage),drivers=sample.CpuDrivers??0;
+            double other=processes-measured.Sum(x=>x.Usage),missing=total-processes-drivers;
+            if(other>=0.5)shares.Add(new("Other processes",null,Math.Round(other,1),"Each under 1% or below the top five",true));
+            if(drivers>=0.5)shares.Add(new("Drivers and interrupts",null,Math.Round(drivers,1),"Deferred procedure calls and interrupts: hardware and driver work",true));
+            if(missing>=1)shares.Add(new("Not attributed",null,Math.Round(missing,1),"Processes that started and ended within that second, or a timing difference between the two readings",true));
+            note="Measured over the same second as the total.";
+        }
+        else
+        {
+            var moment=Moment(query,time,cancel,source,liveApps);
+            shares.AddRange(moment.Apps.Take(6).Select(x=>new SpikeShare(x.Name,x.Pid,x.Average??0,null)));
+            note=(query.Metric=="cpu"?"Recorded before per-second attribution: the nearest app snapshot, which averages up to 10 seconds and lists only the heaviest apps. ":"")+moment.Status;
+        }
+        var (ended,endedNote)=query.Metric=="cpu"?Ended(time,cancel,activitySource):([],null);
+        return new(time,query.Metric,marker.Peak??sample?.Cpu,shares.ToArray(),note,ended,endedNote);
+    }
+    // Programs the app activity recorder saw end around a moment (ACTIVITY-03 store, read only).
+    static (SpikeShare[] Rows,string Note) Ended(DateTimeOffset time,CancellationToken cancel,string activitySource)
+    {
+        string path=activitySource??ActivityRecorder.FilePath;
+        if(!File.Exists(path))return([],"Turn on Record app activity (Settings > Startup) to also list programs that ended around a spike.");
+        try
+        {
+            using var db=ActivityRecorder.Open(path,true);
+            double mhz=1000;
+            using(var meta=db.CreateCommand()){meta.CommandText="SELECT value FROM meta WHERE key='tsc_mhz'";if(meta.ExecuteScalar() is {} v and not DBNull)mhz=Convert.ToDouble(v,System.Globalization.CultureInfo.InvariantCulture);}
+            using var command=db.CreateCommand();long at=time.ToUnixTimeMilliseconds();
+            command.CommandText="SELECT path,pid,start,exit,cycles FROM processes WHERE exit BETWEEN $from AND $to AND start<=$at ORDER BY cycles DESC LIMIT 5";
+            command.Parameters.AddWithValue("$from",at-5000);command.Parameters.AddWithValue("$to",at+60000);command.Parameters.AddWithValue("$at",at+1000);
+            using var reader=command.ExecuteReader();var rows=new List<SpikeShare>();
+            while(reader.Read())
+            {
+                cancel.ThrowIfCancellationRequested();
+                double seconds=reader.GetInt64(4)/(mhz*1e6),lived=Math.Max(0.001,(reader.GetInt64(3)-reader.GetInt64(2))/1000d);
+                double share=Math.Min(100,seconds/lived/Environment.ProcessorCount*100);
+                rows.Add(new(Path.GetFileNameWithoutExtension(reader.GetString(0)),reader.GetInt32(1),Math.Round(share,1),$"Ran {lived:0.#} s, used {seconds:0.##} s of CPU time; ended {DateTimeOffset.FromUnixTimeMilliseconds(reader.GetInt64(3)).ToLocalTime():T}"));
+            }
+            return(rows.ToArray(),rows.Count==0?"The app activity recorder saw no program end around this moment.":null);
+        }
+        catch(Exception ex)when(ex is IOException or UnauthorizedAccessException or SqliteException or FormatException or InvalidCastException)
+        {return([],"App activity history unavailable: "+ex.Message);}
     }
     static string Marks(long? handles,bool? ended)=>(handles is {} held?$" · {held:N0} handles":"")+(ended==true?" · parent ended":"");
 }

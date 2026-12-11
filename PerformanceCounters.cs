@@ -17,7 +17,16 @@ internal sealed record RamReading(long Used,long Total)
     public long? KernelNonpaged {get;init;}
     public long? Handles {get;init;}
 }
-internal sealed record PerformanceSample(DateTimeOffset Time,double? Cpu,GpuReading[] Gpus,DiskReading[] Disks,string Issue,RamReading Ram=null);
+internal sealed record PerformanceSample(DateTimeOffset Time,double? Cpu,GpuReading[] Gpus,DiskReading[] Disks,string Issue,RamReading Ram=null)
+{
+    // MONITOR-33: what used the CPU in the same second as Cpu. Absent in samples saved before 1.1.207.
+    [System.Text.Json.Serialization.JsonIgnore(Condition=System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]public CpuShare[] CpuApps {get;init;}
+    // Sum over every process, and deferred-procedure plus interrupt time (drivers), as percent of the whole PC.
+    [System.Text.Json.Serialization.JsonIgnore(Condition=System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]public double? CpuProcesses {get;init;}
+    [System.Text.Json.Serialization.JsonIgnore(Condition=System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]public double? CpuDrivers {get;init;}
+}
+// Short JSON names: every saved sample carries up to five of these.
+internal sealed record CpuShare([property:System.Text.Json.Serialization.JsonPropertyName("n")]string Name,[property:System.Text.Json.Serialization.JsonPropertyName("p")]int Pid,[property:System.Text.Json.Serialization.JsonPropertyName("u")]double Usage);
 internal sealed record PerformanceProcessSnapshot(DateTimeOffset Time,ProcessMetric[] Apps,ProcessMetric[] GpuApps);
 
 // One process-wide sampler. The recent hour includes automatic app snapshots;
@@ -135,16 +144,18 @@ internal sealed class WindowsPerformanceCounters : IDisposable
     {
         var now=DateTimeOffset.UtcNow;
         bool continuous=previousTime!=default&&now-previousTime<TimeSpan.FromSeconds(5);
-        double? cpu=null;
+        double? cpu=null;ulong window=0;
         if(GetSystemTimes(out ulong i,out ulong k,out ulong u))
         {
             if(continuous&&k>=previousKernel&&u>=previousUser&&i>=previousIdle)
             {
                 var total=(k-previousKernel)+(u-previousUser);
-                if(total>0)cpu=Math.Clamp(100d*(1-(double)(i-previousIdle)/total),0,100);
+                if(total>0){cpu=Math.Clamp(100d*(1-(double)(i-previousIdle)/total),0,100);window=total;}
             }
             previousIdle=i;previousKernel=k;previousUser=u;
         }
+        // MONITOR-33: the processes' share of this same window, read right after the total.
+        var (cpuApps,cpuProcesses,cpuDrivers)=cpuTracker.Read(window);
         previousTime=now;
         uint status=query==IntPtr.Zero?0xC0000BBD:PdhCollectQueryData(query);
         var gpuValues=lastEngines=Values(engines);var mem=Values(memory);
@@ -173,7 +184,8 @@ internal sealed class WindowsPerformanceCounters : IDisposable
             long page=(long)kernel.PageSize.ToUInt64();
             ram=ram with{KernelPaged=(long)kernel.KernelPaged.ToUInt64()*page,KernelNonpaged=(long)kernel.KernelNonpaged.ToUInt64()*page,Handles=kernel.HandleCount};
         }
-        return new(now,cpu,gpus,disks,status==0?null:$"Windows counters unavailable (0x{status:X8})",ram);
+        var sample=new PerformanceSample(now,cpu,gpus,disks,status==0?null:$"Windows counters unavailable (0x{status:X8})",ram);
+        return cpu==null||cpuApps==null?sample:sample with{CpuApps=cpuApps,CpuProcesses=Math.Round(Math.Min(cpuProcesses,cpu.Value),1),CpuDrivers=cpuDrivers is {} d?Math.Round(d,1):null};
     }
     static string Id(string instance){var match=gpuId.Match(instance);return match.Success?match.Value.ToLowerInvariant():null;}
     internal ProcessMetric[] GpuProcesses()
@@ -267,7 +279,80 @@ internal sealed class WindowsPerformanceCounters : IDisposable
     [DllImport("kernel32.dll",CharSet=CharSet.Unicode,EntryPoint="GetVolumeNameForVolumeMountPointW")]static extern bool GetVolumeNameForVolumeMountPoint(string mount,StringBuilder name,uint length);
     [DllImport("kernel32.dll",CharSet=CharSet.Unicode,EntryPoint="CreateFileW",SetLastError=true)]static extern SafeFileHandle CreateFile(string path,uint access,uint share,IntPtr security,uint creation,uint flags,IntPtr template);
     [DllImport("kernel32.dll",SetLastError=true)]static extern bool DeviceIoControl(SafeFileHandle file,uint code,IntPtr input,uint inputLength,byte[] output,uint outputLength,out uint returned,IntPtr overlapped);
-    public void Dispose(){if(query!=IntPtr.Zero)PdhCloseQuery(query);}
+    readonly CpuTracker cpuTracker=new();
+    public void Dispose(){if(query!=IntPtr.Zero)PdhCloseQuery(query);cpuTracker.Dispose();}
+}
+
+// MONITOR-33: every process's CPU time over the same one-second window as the total, from one
+// SystemProcessInformation read. It opens no process, so services and protected processes count too.
+// A process that starts and ends inside one second is never seen here; its time stays in the remainder.
+internal sealed class CpuTracker : IDisposable
+{
+    internal const int Kept=5;internal const double Least=1;
+    IntPtr buffer;int size=1<<20;IntPtr processors;int processorBytes;
+    Dictionary<(int Pid,long Created),(long Time,string Name)> previous=new();
+    long previousDrivers=-1;
+    // window: kernel+user time of all processors since the last read (100 ns units); 0 when there is no window.
+    internal (CpuShare[] Top,double Processes,double? Drivers) Read(ulong window)
+    {
+        int length=Query();
+        if(length==0){previous.Clear();previousDrivers=-1;return (null,0,null);}
+        var next=new Dictionary<(int,long),(long,string)>(previous.Count+16);var shares=new List<CpuShare>();double sum=0;
+        for(int offset=0;;)
+        {
+            IntPtr entry=buffer+offset;
+            int pid=(int)Marshal.ReadInt64(entry,80);
+            if(pid!=0)
+            {
+                long created=Marshal.ReadInt64(entry,32),time=Marshal.ReadInt64(entry,40)+Marshal.ReadInt64(entry,48);
+                bool known=previous.TryGetValue((pid,created),out var old);string name=known?old.Name:Image(entry);
+                next[(pid,created)]=(time,name);
+                if(window>0&&known&&time>=old.Time)
+                {
+                    double share=100d*(time-old.Time)/window;sum+=share;
+                    if(share>=Least)shares.Add(new(name,pid,Math.Round(Math.Min(100,share),1)));
+                }
+            }
+            int step=Marshal.ReadInt32(entry);if(step==0||offset+step>=length)break;offset+=step;
+        }
+        previous=next;
+        long drivers=Drivers();double? driverShare=window>0&&previousDrivers>=0&&drivers>=previousDrivers?Math.Min(100,100d*(drivers-previousDrivers)/window):null;
+        previousDrivers=drivers;
+        return window==0?(null,0,null):(shares.OrderByDescending(x=>x.Usage).Take(Kept).ToArray(),Math.Min(100,sum),driverShare);
+    }
+    int Query()
+    {
+        while(true)
+        {
+            if(buffer==IntPtr.Zero)buffer=Marshal.AllocHGlobal(size);
+            int status=NtQuerySystemInformation(5,buffer,size,out int needed);
+            if(status==0)return needed;
+            if(status!=unchecked((int)0xC0000004)||size>=64<<20)return 0;
+            Marshal.FreeHGlobal(buffer);buffer=IntPtr.Zero;size=Math.Max(size*2,needed+(256<<10));
+        }
+    }
+    // SystemProcessorPerformanceInformation: per processor idle, kernel, user, DPC and interrupt time (48 bytes each).
+    long Drivers()
+    {
+        if(processors==IntPtr.Zero){processorBytes=Math.Max(1,Environment.ProcessorCount)*48;processors=Marshal.AllocHGlobal(processorBytes);}
+        if(NtQuerySystemInformation(8,processors,processorBytes,out int returned)!=0)return -1;
+        long total=0;for(int n=0;n+48<=returned;n+=48)total+=Marshal.ReadInt64(processors,n+24)+Marshal.ReadInt64(processors,n+32);
+        return total;
+    }
+    static string Image(IntPtr entry)
+    {
+        int bytes=(ushort)Marshal.ReadInt16(entry,56);IntPtr text=Marshal.ReadIntPtr(entry,64);
+        if(bytes==0||text==IntPtr.Zero)return "System";
+        string name=Marshal.PtrToStringUni(text,bytes/2);
+        // The same naming as the app snapshots (Process.ProcessName): no .exe.
+        return name.EndsWith(".exe",StringComparison.OrdinalIgnoreCase)?name[..^4]:name;
+    }
+    [DllImport("ntdll.dll")]static extern int NtQuerySystemInformation(int kind,IntPtr buffer,int length,out int needed);
+    public void Dispose()
+    {
+        if(buffer!=IntPtr.Zero){Marshal.FreeHGlobal(buffer);buffer=IntPtr.Zero;}
+        if(processors!=IntPtr.Zero){Marshal.FreeHGlobal(processors);processors=IntPtr.Zero;}
+    }
 }
 
 internal sealed record ProcessMetric(int Pid,long Started,string Process,double Usage,long Memory,string Adapter=null)

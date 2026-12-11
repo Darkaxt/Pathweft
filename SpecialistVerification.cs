@@ -41,6 +41,14 @@ public partial class MainWindow
             PerformanceCommand.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
             await VerifyAnalysis28(root,check);await VerifyHandles23(root,check);await performance.VerifyAutomationLoad26(root,this,check);return;
         }
+        // S178: the analysis timeline, its marker card and ranges without the elevated reads of performance-analysis (host-safe).
+        if(Environment.GetEnvironmentVariable("PATHWEFT_SPECIALIST_SCENARIO")=="performance-timeline")
+        {
+            performance.AutomaticIo=false;Settings.Stats=2;ApplyStats();SetSinglePane(true);SetActive(Left);
+            await S1Verification.Navigate(Left,root);
+            PerformanceCommand.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            await VerifyTimeline29(root,check);await VerifyMarkers178(root,check);return;
+        }
         if(Environment.GetEnvironmentVariable("PATHWEFT_SPECIALIST_SCENARIO")=="network"){await VerifyNetwork106(root,check);return;}
         if(Environment.GetEnvironmentVariable("PATHWEFT_SPECIALIST_SCENARIO")=="performance"){await VerifyPerformance18(root,check);return;}
         if(Environment.GetEnvironmentVariable("PATHWEFT_SPECIALIST_SCENARIO")=="performance-ui"){await VerifyPerformancePresentation18(root,check);return;}

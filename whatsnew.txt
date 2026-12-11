@@ -1,6 +1,12 @@
 # Every release's notes, newest first, shown by What's new (WhatsNewWindow.cs).
 # "## version | date | title", then the notes: "- " a point, a line in ** ** a heading, anything else a paragraph.
 
+## 1.1.207 | 2026-12-12 | What caused a CPU spike, and top apps in the traffic graph
+- **System analysis**: a click on a numbered marker opens a card instead of changing the table. For a CPU spike it shows as bars the processes that used the CPU in that same second, plus other processes, drivers and interrupts and what was not attributed; with Record app activity on, also the programs that ended around then. Show in table keeps the old table view.
+- **System analysis**: Pathweft now measures every process each second, so a spike names what caused it. Spikes recorded before this version show the nearest app snapshot and say so.
+- **System analysis**: the range list gains Last 30 minutes, Last 3 hours and Last 8 hours.
+- **Traffic Monitor**: hovering the graph lists the top apps of that slice with their download and upload.
+
 ## 1.1.206 | 2026-12-11 | Folder preview no longer freezes on huge folders
 - **Preview**: previewing a folder with tens of thousands of items no longer freezes Pathweft. Each level lists its first 500 items, folders first, and a +N more chip; open the folder to see them all.
 

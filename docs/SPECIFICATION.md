@@ -1,6 +1,22 @@
 # Pathweft specification
 
-Version 1.166 - 2026-12-11. Owner: Darkaxt.
+Version 1.167 - 2026-12-12. Owner: Darkaxt.
+
+### What caused a spike, in-between ranges and top apps in the traffic graph (S178)
+
+Owner (2026-12-12, verbatim, with a screenshot of the CPU graph over 24 hours whose spike row read only a total and a small share of one process with "sampled; not proof of cause"): "Would it be possible to do in the network graph what we do already in the cpu graph? Showing which process was triggering most of the acitivty at a given time? Also the CPU graph is a bit aggresive, it goes as: 15m. 1h, 24h ... No 30m or 3h 8h... nothing in between? And in the cpu graph when I click on a info bullet, instead of having the network style popup, it just reroutes the process table. With the adition of being quite useless ... ok, I have an spike but I cannot see what caused it."
+
+Cause found in the code and a copy of the owner's history: the saved CPU total is a one-second reading, while process usage was read every 10 seconds as an average, only for processes Pathweft could open, and only the heaviest were kept, so a spike's processes added up to a small part of it.
+
+| ID | Required behavior and acceptance |
+| --- | --- |
+| MONITOR-33 | Each second the sampler reads every process's CPU time from one system process list (no process is opened, so services and protected processes count) over the same window as the CPU total, and saves with that sample the top five processes using 1% or more, the sum over all processes and the drivers and interrupts share. A spike's description names the top processes of that second and says "measured in the same second"; samples saved earlier keep the snapshot estimate. Acceptance: busy threads in the test process appear under its own process ID in a live sample; shares never exceed the total; a fixture spike names its measured processes and an older one does not. |
+| MONITOR-34 | A click on a numbered marker of the analysis graph (or Up or Down on the graph) opens a card in the network pin card's style instead of changing the table: when, what happened, and for a CPU spike the processes of that second as bars with Other processes, Drivers and interrupts and Not attributed as muted rows; with the app activity recorder's store present (read only), up to five programs that ended between 5 s before and 60 s after the spike. Markers that sit together page with numbered dots and arrows; Show in table keeps the earlier table view. Spikes saved before MONITOR-33 show the nearest app snapshot and say so; without the recorder the card says how to turn it on. Acceptance: on fixture history and a fixture recorder store the card shows six bars including Not attributed and the ended program, and Show in table closes it and lists the marker. |
+| MONITOR-35 | The analysis range list is Rolling hour, Last 15 minutes, Last 30 minutes, Last hour, Last 3 hours, Last 8 hours, Last 24 hours, Last 7 days, Last 30 days and Selected interval. Acceptance: the list and the minutes of 30 minutes, 1, 3, 8 and 24 hours. |
+| NET-73 | Hovering a slice of the Traffic Monitor graph shows a card beside the cursor line with the slice's top five apps (icon, name, download in the accent colour, upload in the upload colour and a share bar), from the network service's usage totals for that slice (a slice under a minute uses its minute), asked on a connection of its own after 150 ms; tunnel overhead and apps with no traffic are left out, and finished slices are remembered. Acceptance: on the fake service the hovered slice lists the app with traffic only, and hovering it again asks nothing more. |
+
+Help (Performance and Network entries), `whatsnew.txt` (CRLF) top entry `## 1.1.207 | 2026-12-12 | What caused a CPU spike, and top apps in the traffic graph`, release notes `docs/releases/1.1.207.md` and plan S178 row cover these. Tests run in the host-safe `performance-timeline` scenario (the analysis timeline without the elevated reads of `performance-analysis`) and the `network` scenario.
+
 
 ### Folder preview on huge folders (S177)
 
