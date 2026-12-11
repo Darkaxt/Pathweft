@@ -384,7 +384,7 @@ public partial class MainWindow
             check(queueView.CardCountForVerification == queue.Items.Count && queueView.SummaryForVerification.Contains("done") && queueView.SummaryForVerification.Contains("failed"),
                 $"MAINT-69 queue panel shows one card per operation and a summary ({queueView.SummaryForVerification})");
             var progressRow = queueView.RowForVerification(progressItem);
-            check(queueView.SummaryTonesForVerification.Contains("NetworkAllowed") && queueView.SummaryTonesForVerification.Contains("TransferError")
+            check(queueView.SummaryTonesForVerification.Any(t => t.EndsWith("=NetworkAllowed")) && queueView.SummaryTonesForVerification.Any(t => t.EndsWith("=TransferError"))
                     && queueView.BarSegmentsForVerification.Contains("NetworkAllowed") && queueView.BarSegmentsForVerification.Contains("TransferError")
                     && progressRow != null && progressRow.DetailChipsForVerification.FirstOrDefault() == progressItem.ManagerName && !progressRow.StatusForVerification.Contains(" · "),
                 $"MAINT-101 the queue summary is count chips in their colours over a segmented bar, and a card's manager and action are chips ({string.Join(", ", queueView.SummaryTonesForVerification)}; bar {string.Join(", ", queueView.BarSegmentsForVerification)}; row {string.Join(", ", progressRow?.DetailChipsForVerification ?? [])})");
