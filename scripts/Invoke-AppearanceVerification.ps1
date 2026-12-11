@@ -44,4 +44,10 @@ $receipt=Get-Content -LiteralPath (Join-Path $run 'results.json') -Raw | Convert
 if($receipt.pid -ne $process.Id -or $receipt.result -ne $process.ExitCode){throw 'Original appearance verification process differs from its receipt.'}
 $receipt | ConvertTo-Json -Depth 8
 Write-Output ('Fixture: '+$run)
+# A passing run's fixture is spent; remove it (a failed run keeps it for diagnosis).
+if($process.ExitCode -eq 0){
+    $env:TEMP=$env:TMP='D:\Temp\pathweft-s8-delivery'
+    & python -I 'C:/Users/darka/.agents/skills/transactional-cleanup/scripts/invoke_transactional_cleanup.py' remove --path $run --evidence "Appearance verification for $version passed; its fixture and scratch profile are spent." | Out-Null
+    if($LASTEXITCODE -ne 0){Write-Warning "Could not remove $run; remove it with transactional-cleanup."}
+}
 exit $process.ExitCode
