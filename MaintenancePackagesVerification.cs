@@ -499,7 +499,7 @@ public partial class MainWindow
             RunningApp[] fourApps = [runningApp, new(4243, "Northwind", @"C:\Fixture\Northwind.exe", "", true), new(4244, "Tailspin", @"C:\Fixture\Tailspin.exe", "", false), new(4245, "Wingtip", @"C:\Fixture\Wingtip.exe", "", false)];
             runningStandIn.Open = fourApps;
             int closedBefore = runningStandIn.Closed;
-            var inUseAgain = appQueue.Enqueue(new(PackageManagerId.WinGet, "Running.App", "Running App", "1.0.0", NewVersion: "2.0.0"), PackageOperationKind.Update, new(), testProfile);
+            var inUseAgain = appQueue.Enqueue(new(PackageManagerId.WinGet, "Fabrikam.Editor", "Fabrikam Editor", "1.0.0", NewVersion: "1.1.0"), PackageOperationKind.Update, new(), testProfile); // kept its old version while running; updates once closed
             await inUseAgain.Completion.Task;
             var waitMany = appQueue.UpdateWithApp(inUseAgain, PackageAppAction.WaitForClose, testProfile);
             for (int i = 0; i < 40 && waitMany?.State != PackageQueueState.WaitingForApp; i++) await Task.Delay(25);
