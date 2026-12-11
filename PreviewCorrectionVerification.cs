@@ -143,7 +143,7 @@ public partial class MainWindow
         var nested=Rows(top)[0]; nested.IsExpanded=true;
         check(Rows(nested).Single().ToolTip.ToString()=="Top/Nested/readme.txt" && Rows(tree).Single(r=>((ArchiveTree.Node)r.Tag).Name=="Empty").Items.Count==0, "Nested paths and explicit empty directories survive metadata-only tree construction");
         var wide=Rows(tree).Single(r=>((ArchiveTree.Node)r.Tag).Name=="Wide"); wide.IsExpanded=true;
-        check(Rows(wide).Length==1200 && VirtualizingPanel.GetIsVirtualizing(tree), "Large branches retain every entry with tree virtualization");
+        check(Rows(wide).Length==ArchiveTree.RowLimit && (wide.Items[^1] as Border)?.Child is TextBlock{Text:var wideMore} && wideMore==$"+{1200-ArchiveTree.RowLimit:N0} more" && VirtualizingPanel.GetIsVirtualizing(tree), "PREVIEW-58: a large archive branch lists its first rows and a +N more chip, with tree virtualization");
         check(!Directory.Exists(Path.Combine(root,"Top"))&&!Directory.Exists(Path.Combine(root,"Wide")), "Tree inspection does not extract entries");
         await Show(Path.Combine(zip,"Top"),true);
         check(Rows((TreeView)body.Content).Length==2,"Archive-subfolder preview uses the same relative tree");
