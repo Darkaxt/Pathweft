@@ -85,6 +85,15 @@ public partial class MainWindow
         await performance.HistoryForVerification(0);
         performance.SetHistorySourceForVerification(null);performance.SetActivitySourceForVerification(null);performance.LiveForVerification();performance.Select(-1);
     }
+    // The sampler starts on first use; the live checks of the timeline need some of its app snapshots, as after the
+    // sampled-history part of performance-analysis.
+    static async Task WarmSampler178()
+    {
+        var monitor=PerformanceMonitor.Current;
+        var ready=new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        void Changed(){if(monitor.ProcessHistory().Count(x=>x.Apps.Length>0)>=3)ready.TrySetResult();}
+        monitor.Changed+=Changed;try{Changed();await ready.Task;}finally{monitor.Changed-=Changed;}
+    }
     // MONITOR-33: the real sampler measures every process over the same second as the total. Busy threads in this
     // process must show up under its own process ID, and the shares can never add up to more than the total.
     async Task VerifyCpuAttribution33(Action<bool,string> check)
