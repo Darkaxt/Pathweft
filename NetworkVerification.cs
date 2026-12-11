@@ -446,7 +446,7 @@ public partial class MainWindow
         await performance.ProtectToggleForVerification(curl,"out");await settle();
         check(fake.Requests.Skip(before).Any(r=>r.Contains("\"op\":\"protect_set\"")&&r.Contains("\"app\":24")&&r.Contains("\"dir\":\"out\"")&&r.Contains("\"block\":true"))
             &&performance.ProtectRowsForVerification.First(r=>r.Id==24).OutBlocked&&performance.ProtectStatusForVerification.Contains("outgoing traffic blocked"),"NET-19 clicking Out blocks it and the table reads the rule back: "+performance.ProtectStatusForVerification);
-        var protectShown=performance.ProtectBarForVerification;
+        var protectShown=performance.ProtectStatusBarForVerification;
         check(protectShown.Pills.Contains(curl?.Name)&&protectShown.Pills.Contains("Outgoing blocked")&&protectShown.Tones.Contains("TransferError")&&!protectShown.TextShown,
             "NET-72 Protect's result is the app as a chip and the result as a coloured pill, not a sentence: "+string.Join(", ",protectShown.Pills)+" / "+string.Join(", ",protectShown.Tones));
         performance.ProtectFilterForVerification(2);await settle();

@@ -56,11 +56,10 @@ internal sealed partial class PerformancePanel
     // #50 item 9 (NET-72): Protect's status is the Maintenance status bar: the app as a chip, the result as a pill, the explanation as the note.
     MaintenanceStatusBar protectBar;MaintenanceStatusBar.Summary? protectSaid;
 #if DEBUG
-    internal MaintenanceStatusBar.Shown ProtectBarForVerification=>protectBar.ForVerification();
+    internal MaintenanceStatusBar.Shown ProtectStatusBarForVerification=>protectBar.ForVerification();
 #endif
     static MaintenanceStatusBar.Pill Said(string text,string tone)=>new(text,tone);
     void ProtectSay(string text,string note,params MaintenanceStatusBar.Pill[] pills){var summary=new MaintenanceStatusBar.Summary(text,pills,note);protectSaid=summary;protectBar.Show(summary);}
-    static string Capital(string text)=>text.Length==0?text:char.ToUpperInvariant(text[0])+text[1..];
     internal string ProtectSwitchTipForVerification=>protectSwitch.ToolTip as string;
     internal bool ProtectSwitchInsideForVerification=>protectSwitch.Content is Border track&&track.Child is Grid g&&g.Children.OfType<TextBlock>().Any(t=>t.Text is "ON" or "OFF");
     internal bool ProtectShowComboShownForVerification=>protectFilter.Parent!=null;
