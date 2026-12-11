@@ -46,12 +46,12 @@ internal sealed class PreviewSession : IDisposable
     Button tryAgain;
     readonly DispatcherTimer slowTimer = new() { Interval = TimeSpan.FromSeconds(1) };
     bool slowLogged;
+    TextBlock slowStep;
+    System.Windows.Controls.Border slowChip;
 #if DEBUG
     internal static Func<Task> StepDelayForVerification;
-    TextBlock slowStep;
     internal string SlowTextForVerification => ReferenceEquals(target.Content, slowPanel) ? ((TextBlock)slowChip.Child).Text + "\nWaiting for: " + slowStep.Text : null;
     internal bool SlowChipShownForVerification => ReferenceEquals(target.Content, slowPanel) && slowChip.IsVisible && (string)slowChip.Tag == "Accent";
-    System.Windows.Controls.Border slowChip;
     internal Button TryAgainForVerification => ReferenceEquals(target.Content, slowPanel) ? tryAgain : null;
 #endif
     void Step(string name) { step = name; steps.Enqueue((name, clock.ElapsedMilliseconds)); }

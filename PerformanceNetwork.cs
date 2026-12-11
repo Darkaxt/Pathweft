@@ -117,13 +117,13 @@ internal sealed partial class PerformancePanel
     // NET-34: GlassWire's ranges; the view opens on 24 Hours.
     internal static readonly string[] NetworkRanges={"5 Minutes","1 Hour","24 Hours","7 Days","30 Days","12 Months"};
     static readonly (string Label,double Bytes)[] NetworkScales={("Auto",0),("1 MB",1e6),("10 MB",1e7),("100 MB",1e8),("1 GB",1e9),("10 GB",1e10)};
+    // #50 item 8 (NET-71): the graph's legend row: resolution, gaps (a list on click), Recorded since and the zoom with its clear.
+    readonly WrapPanel networkLegend=new(){Margin=new(0,6,0,0)};
+    NetworkGap[] networkLegendGaps=[];
 #if DEBUG
     internal Task NetworkLoadForVerification=>networkLoad;
     internal Task NetworkPollForVerification=>networkPoll;
     internal string NetworkStatusForVerification=>networkStatus.Text;
-    // #50 item 8 (NET-71): the graph's legend row: resolution, gaps (a list on click), Recorded since and the zoom with its clear.
-    readonly WrapPanel networkLegend=new(){Margin=new(0,6,0,0)};
-    NetworkGap[] networkLegendGaps=[];
     internal string[] NetworkLegendForVerification=>networkLegend.Children.OfType<FrameworkElement>().Select(e=>e switch{Border{Child:TextBlock t}=>t.Text,TextBlock t=>t.Text,_=>""}).ToArray();
     internal string[] NetworkGapListForVerification=>networkLegendGaps.Select(GapLine).ToArray();
     internal void ClearNetworkZoomFromLegendForVerification()=>networkLegend.Children.OfType<Border>().First(b=>b.Tag as string=="zoom").RaiseEvent(new System.Windows.Input.MouseButtonEventArgs(System.Windows.Input.Mouse.PrimaryDevice,0,System.Windows.Input.MouseButton.Left){RoutedEvent=UIElement.MouseLeftButtonUpEvent});

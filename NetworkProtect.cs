@@ -46,6 +46,10 @@ internal sealed partial class PerformancePanel
     bool protectOn=true,protectBusy,protectLoaded;
     CancellationTokenSource protectCancel;Task protectLoad=Task.CompletedTask,protectChange=Task.CompletedTask;
     static readonly string[] ProtectNeverBlock={"svchost.exe","lsass.exe","services.exe","tailscaled.exe","tailscale-ipn.exe","pathweft-netd.exe","pathweft.exe"};
+    // #50 item 9 (NET-72): Protect's status is the Maintenance status bar: the app as a chip, the result as a pill, the explanation as the note.
+    MaintenanceStatusBar protectBar;MaintenanceStatusBar.Summary? protectSaid;
+    static MaintenanceStatusBar.Pill Said(string text,string tone)=>new(text,tone);
+    void ProtectSay(string text,string note,params MaintenanceStatusBar.Pill[] pills){var summary=new MaintenanceStatusBar.Summary(text,pills,note);protectSaid=summary;protectBar.Show(summary);}
 #if DEBUG
     internal Grid ProtectPageForVerification=>protectPage;
     internal Task ProtectLoadForVerification=>protectLoad;
@@ -53,13 +57,7 @@ internal sealed partial class PerformancePanel
     internal ProtectRow[] ProtectShownForVerification=>(protectList.ItemsSource as ListCollectionView)?.SourceCollection as ProtectRow[]??[];
     internal string ProtectStatusForVerification=>protectStatus.Text+" "+protectSummary;
     internal string ProtectStatusLineForVerification=>protectStatus.Text;
-    // #50 item 9 (NET-72): Protect's status is the Maintenance status bar: the app as a chip, the result as a pill, the explanation as the note.
-    MaintenanceStatusBar protectBar;MaintenanceStatusBar.Summary? protectSaid;
-#if DEBUG
     internal MaintenanceStatusBar.Shown ProtectStatusBarForVerification=>protectBar.ForVerification();
-#endif
-    static MaintenanceStatusBar.Pill Said(string text,string tone)=>new(text,tone);
-    void ProtectSay(string text,string note,params MaintenanceStatusBar.Pill[] pills){var summary=new MaintenanceStatusBar.Summary(text,pills,note);protectSaid=summary;protectBar.Show(summary);}
     internal string ProtectSwitchTipForVerification=>protectSwitch.ToolTip as string;
     internal bool ProtectSwitchInsideForVerification=>protectSwitch.Content is Border track&&track.Child is Grid g&&g.Children.OfType<TextBlock>().Any(t=>t.Text is "ON" or "OFF");
     internal bool ProtectShowComboShownForVerification=>protectFilter.Parent!=null;
