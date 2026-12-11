@@ -74,7 +74,8 @@ sealed class MaintenanceStatusBar
         if (summary.Note.Length > 0) pills.Children.Add(note);
         bool shown = summary.Pills.Length > 0;
         pills.Visibility = shown ? Visibility.Visible : Visibility.Collapsed;
-        status.Visibility = shown ? Visibility.Collapsed : Visibility.Visible;
+        // ClearValue rather than Visible keeps a style that hides an empty status (Protect's).
+        if (shown) status.Visibility = Visibility.Collapsed; else status.ClearValue(UIElement.VisibilityProperty);
     }
 
     /// A " · "-separated summary becomes one pill per part; a step, a sentence or a message stays text.

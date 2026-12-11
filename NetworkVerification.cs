@@ -34,10 +34,11 @@ public partial class MainWindow
             string text=settings.ServicesTextForVerification();
             check(text.Contains("Network monitor: Running · Recording")&&text.Contains($"Capture: {123456:N0} events recorded · 0 events lost · 40 ms longest delivery lag (slowest event 850 µs)")
                 &&text.Contains("Writing · last write")&&text.Contains($"{4321:N0} rows written since the service started · 12 rows waiting · 0 write errors")
-                &&text.Contains("Database: "+MainWindow.Fmt(52_428_800)+" used of "+MainWindow.Fmt(1024L*1024*1024)+" (5%) · bar 0.049 · "+MainWindow.Fmt(60_817_408)+" on disk · grows about")
+                &&text.Contains("Database: "+MainWindow.Fmt(52_428_800)+" used of "+MainWindow.Fmt(1024L*1024*1024)+" (5%) · bar 0.049 · "+MainWindow.Fmt(60_817_408)+" on disk · ")&&text.Contains(" added a day, about")
                 &&text.Contains("History: Each connection since")&&text.Contains("kept 14 days")&&text.Contains("Per month since")&&text.Contains("kept always")
                 &&text.Contains("Seen: ")&&text.Contains("812 hosts")&&text.Contains("Protect: ")&&text.Contains("GlassWire move: "),
                 "SERVICES-01 the network monitor's state, capture, writing, database, history, Protect and last move: "+text.Replace("\n"," | "));
+            check((settings.NetworkDatabaseTiles.ItemsSource as System.Collections.ICollection)?.Count==2&&settings.NetworkDatabaseTiles.IsVisible,"SERVICES-04 the database's size on disk and daily growth are two tiles under its usage bar");
             // SERVICES-02: chips, tiles three to a row, the size bar, the history table and the move row, not lines of text.
             var tiles=settings.NetworkCaptureTiles.ItemContainerGenerator.ContainerFromIndex(0) as FrameworkElement;
             var chip=settings.NetworkServiceChips.ItemContainerGenerator.ContainerFromIndex(0) as FrameworkElement;
@@ -160,7 +161,9 @@ public partial class MainWindow
         var buckets=performance.NetworkChartForVerification.Points;
         check(buckets.Length is >= 60 and <= 61,"NET-10 graph has one bucket per minute of the hour: "+buckets.Length);
         check(buckets.Count(b=>b.In==null)>=4&&buckets.Any(b=>b.In==1000)&&buckets.Any(b=>b.In==0),"NET-10 gaps stay blank while quiet minutes are zero: nulls "+buckets.Count(b=>b.In==null));
-        check(performance.NetworkStatusForVerification.Contains("service stopped")&&performance.NetworkChartForVerification.CoverageText.Contains("service stopped")&&!performance.NetworkStatusShownForVerification,"NET-10, NET-36 the graph's tooltip names the recorded gap; the status line stays hidden without an error: "+performance.NetworkStatusForVerification);
+        var legend=performance.NetworkLegendForVerification;var gapList=performance.NetworkGapListForVerification;
+        check(legend.Contains("Per minute")&&legend.Any(t=>t.EndsWith(" gap")||t.EndsWith(" gaps"))&&gapList.Any(g=>g.Contains("service stopped"))&&performance.NetworkChartForVerification.CoverageText==null&&!performance.NetworkStatusShownForVerification,
+            "NET-10, NET-71 the legend under the graph shows its resolution and gaps, the gap list names the recorded gap; the status line stays hidden without an error: "+string.Join(" | ",legend)+" / "+string.Join(" | ",gapList));
         var pins=performance.NetworkChartForVerification.Pins;
         check(pins.Length==1&&pins[0].Name=="The curl executable","NET-15 first network activity in the range is pinned: "+pins.Length);
         CaptureNetwork("1-traffic-hour");
@@ -216,6 +219,7 @@ public partial class MainWindow
         performance.NetworkZoomForVerification(z0,z1);await performance.NetworkLoadForVerification;await Settle();
         var zoomAsked=fake.Requests.Skip(zoomFrom).ToArray();
         check(zoomAsked.Any(r=>r.Contains("\"op\":\"usage\"")&&r.Contains("\"start\":"+z0.ToUnixTimeSeconds())&&r.Contains("\"end\":"+z1.ToUnixTimeSeconds()))&&!zoomAsked.Any(r=>r.Contains("\"op\":\"series\"")),"NET-15 a narrowed window reloads totals and apps for it, keeping the graph");
+        check(performance.NetworkLegendForVerification.Count(t=>t.StartsWith("Zoomed "))==1&&performance.NetworkLegendForVerification.Contains("Per minute"),"NET-71 the legend shows the zoomed period with its clear: "+string.Join(" | ",performance.NetworkLegendForVerification));
         performance.NetworkShowColumnsForVerification(true);await Task.Delay(50);await performance.NetworkLoadForVerification;await Settle();
         CaptureNetwork("3-traffic-columns");
         var ports=performance.NetworkPortsForVerification;
@@ -442,6 +446,9 @@ public partial class MainWindow
         await performance.ProtectToggleForVerification(curl,"out");await settle();
         check(fake.Requests.Skip(before).Any(r=>r.Contains("\"op\":\"protect_set\"")&&r.Contains("\"app\":24")&&r.Contains("\"dir\":\"out\"")&&r.Contains("\"block\":true"))
             &&performance.ProtectRowsForVerification.First(r=>r.Id==24).OutBlocked&&performance.ProtectStatusForVerification.Contains("outgoing traffic blocked"),"NET-19 clicking Out blocks it and the table reads the rule back: "+performance.ProtectStatusForVerification);
+        var protectShown=performance.ProtectBarForVerification;
+        check(protectShown.Pills.Contains(curl?.Name)&&protectShown.Pills.Contains("Outgoing blocked")&&protectShown.Tones.Contains("TransferError")&&!protectShown.TextShown,
+            "NET-72 Protect's result is the app as a chip and the result as a coloured pill, not a sentence: "+string.Join(", ",protectShown.Pills)+" / "+string.Join(", ",protectShown.Tones));
         performance.ProtectFilterForVerification(2);await settle();
         var blockedShown=performance.ProtectShownForVerification;
         check(blockedShown.Length==4&&blockedShown.Any(r=>r.Id==24)&&blockedShown.All(r=>r.InBlocked||r.OutBlocked),"NET-19 Blocked filter, with apps other rules block (NET-22): "+string.Join(", ",blockedShown.Select(r=>r.Name)));

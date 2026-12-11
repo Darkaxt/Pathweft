@@ -1,6 +1,14 @@
 # Every release's notes, newest first, shown by What's new (WhatsNewWindow.cs).
 # "## version | date | title", then the notes: "- " a point, a line in ** ** a heading, anything else a paragraph.
 
+## 1.1.205 | 2026-12-11 | Chips instead of sentences: queue, Traffic Monitor, Protect
+- **Windows apps**: the operation queue's header shows coloured count chips over a bar split into done, failed, skipped and running; each card shows its manager, action, versions and current step as chips.
+- **Windows apps**: an update waiting for a running app shows a pulsing dot and the apps as chips, with Close and update and Update later. Partial results show one amber chip per source instead of a long sentence.
+- **Traffic Monitor**: under the graph a row of chips shows the resolution, recording gaps (click for the list), Recorded since and the zoomed period, which you can click to return to the whole range.
+- **Protect**: the result of a click shows as the app and a coloured result chip with a short note, and the Rules report legend shows blocking rules as a red chip.
+- **Startup**: the Startup folder's desktop.ini is no longer listed, and a shortcut to a Store app that is no longer installed shows Target missing.
+- **Preview** and **Settings**: a slow preview shows a timer chip and the step it waits for; the network database's size on disk and daily growth are tiles.
+
 ## 1.1.204 | 2026-12-11 | Startup clean-up, Windows Update modes
 - **Startup**: Clean all cleans every leftover startup switch at once, and cleaned ones leave the list; Restore cleaned brings them back.
 - **Startup**: shortcuts, Run entries, scheduled tasks and services whose program was deleted now show Target missing in red, with the missing file. Clean all disables them too, and Restore puts each back.

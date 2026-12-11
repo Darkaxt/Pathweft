@@ -121,6 +121,12 @@ internal sealed partial class PerformancePanel
     internal Task NetworkLoadForVerification=>networkLoad;
     internal Task NetworkPollForVerification=>networkPoll;
     internal string NetworkStatusForVerification=>networkStatus.Text;
+    // #50 item 8 (NET-71): the graph's legend row: resolution, gaps (a list on click), Recorded since and the zoom with its clear.
+    readonly WrapPanel networkLegend=new(){Margin=new(0,6,0,0)};
+    NetworkGap[] networkLegendGaps=[];
+    internal string[] NetworkLegendForVerification=>networkLegend.Children.OfType<FrameworkElement>().Select(e=>e switch{Border{Child:TextBlock t}=>t.Text,TextBlock t=>t.Text,_=>""}).ToArray();
+    internal string[] NetworkGapListForVerification=>networkLegendGaps.Select(GapLine).ToArray();
+    internal void ClearNetworkZoomFromLegendForVerification()=>networkLegend.Children.OfType<Border>().First(b=>b.Tag as string=="zoom").RaiseEvent(new System.Windows.Input.MouseButtonEventArgs(System.Windows.Input.Mouse.PrimaryDevice,0,System.Windows.Input.MouseButton.Left){RoutedEvent=UIElement.MouseLeftButtonUpEvent});
     internal bool NetworkStatusShownForVerification=>networkStatus.Visibility==Visibility.Visible;
     internal string NetworkTitleForVerification=>networkTitle.Text;
     internal string NetworkSplitForVerification=>networkSplit;
@@ -409,7 +415,7 @@ internal sealed partial class PerformancePanel
         };
         trafficPage.Children.Add(networkAppsPanel);
         var main=new Grid();Grid.SetColumn(main,1);trafficPage.Children.Add(main);
-        foreach(var height in new[]{GridLength.Auto,new GridLength(1,GridUnitType.Star),GridLength.Auto,GridLength.Auto})main.RowDefinitions.Add(new(){Height=height});
+        foreach(var height in new[]{GridLength.Auto,new GridLength(1,GridUnitType.Star),GridLength.Auto,GridLength.Auto,GridLength.Auto})main.RowDefinitions.Add(new(){Height=height});
         // The toolbar: Filter at the left, graph/columns in the middle, the range at the right (NET-34).
         var bar=new DockPanel();main.Children.Add(bar);
         NetworkToggle(networkFilter,"Filter","Show the apps panel","");networkFilter.Click+=(_,_)=>ShowAppsPanel(true,remember:true);
@@ -470,6 +476,7 @@ internal sealed partial class PerformancePanel
         // NET-35: the gauge and the WAN, LAN and Tailscale bars under the graph, then the navigator.
         BuildNetworkSummary();Grid.SetRow(networkSummary,2);main.Children.Add(networkSummary);
         Grid.SetRow(networkNavigator,3);main.Children.Add(networkNavigator);
+        Grid.SetRow(networkLegend,4);main.Children.Add(networkLegend);
         networkChart.Linked=networkNavigator;networkNavigator.Linked=networkChart;
         foreach(var chart in new[]{networkChart,networkNavigator}){chart.RangeSelected+=(from,to)=>ZoomNetwork(from,to);chart.RangeCleared+=()=>ZoomNetwork(null,null);}
     }
@@ -771,6 +778,44 @@ internal sealed partial class PerformancePanel
         catch(Exception error)when(error is IOException or UnauthorizedAccessException){networkStatus.Text="The export was not saved: "+error.Message;networkStatusError=true;ShowNetworkStatus();}
     }
 
+    static string GapLine(NetworkGap gap)=>$"{NetworkGap.Describe(gap.Reason)} · {gap.Start.ToLocalTime():g}–{(gap.End.ToLocalTime().Date==gap.Start.ToLocalTime().Date?gap.End.ToLocalTime().ToString("t"):gap.End.ToLocalTime().ToString("g"))}";
+    static Border LegendChip(string text,string tone,string tip){var chip=PerformanceDetailBar.Chip(text,tone);chip.ToolTip=tip;return chip;}
+    void ShowNetworkLegend(string unit,NetworkGap[] gaps,string since)
+    {
+        networkLegend.Children.Clear();networkLegendGaps=gaps;
+        networkLegend.Children.Add(LegendChip("Per "+unit,"Muted",$"Each point of the graph is the traffic of {unit}"));
+        if(gaps.Length==0)networkLegend.Children.Add(LegendChip("No gaps","NetworkAllowed","The service recorded the whole range"));
+        else
+        {
+            var gapChip=LegendChip($"{gaps.Length:N0} gap{(gaps.Length==1?"":"s")}","TransferWarn","Show when the service did not record");gapChip.Cursor=System.Windows.Input.Cursors.Hand;
+            AutomationProperties.SetName(gapChip,"Recording gaps");
+            gapChip.MouseLeftButtonUp+=(_,_)=>
+            {
+                var menu=new ContextMenu{PlacementTarget=gapChip,Placement=PlacementMode.Bottom};
+                foreach(var gap in networkLegendGaps)menu.Items.Add(new MenuItem{Header=GapLine(gap),StaysOpenOnClick=true});
+                menu.IsOpen=true;
+            };
+            networkLegend.Children.Add(gapChip);
+        }
+        if(since!=null)
+        {
+            var field=new TextBlock{Text="Recorded since "+since,FontSize=11,Margin=new(2,0,10,4),VerticalAlignment=VerticalAlignment.Center};field.SetResourceReference(TextBlock.ForegroundProperty,"Muted");
+            networkLegend.Children.Add(field);
+        }
+        var note=new TextBlock{Text="\uE946",FontFamily=new("Segoe Fluent Icons"),FontSize=12,Margin=new(0,0,10,4),VerticalAlignment=VerticalAlignment.Center,ToolTip="Loopback and Tailscale tunnel overhead are not in the graph"};
+        note.SetResourceReference(TextBlock.ForegroundProperty,"Muted");AutomationProperties.SetName(note,"Not in the graph");networkLegend.Children.Add(note);
+        UpdateNetworkLegendZoom();
+    }
+    void UpdateNetworkLegendZoom()
+    {
+        foreach(var old in networkLegend.Children.OfType<Border>().Where(b=>b.Tag as string=="zoom").ToArray())networkLegend.Children.Remove(old);
+        if(networkZoom is not {} z)return;
+        var chip=PerformanceDetailBar.Chip($"Zoomed {z.From.ToLocalTime():g}–{z.To.ToLocalTime():t}  \u2715","Accent");chip.Tag="zoom";chip.Cursor=System.Windows.Input.Cursors.Hand;
+        chip.ToolTip="Totals, apps and columns are for this period. Click, or double-click the graph, for the whole range.";AutomationProperties.SetName(chip,"Clear zoom");
+        chip.MouseLeftButtonUp+=(_,_)=>{networkChart.Reset();if(networkZoom!=null)ZoomNetwork(null,null);};
+        networkLegend.Children.Add(chip);
+    }
+
     void ZoomNetwork(DateTimeOffset? from,DateTimeOffset? to)
     {
         networkZoom=from is {} f&&to is {} t&&t>f?(f,t):null;
@@ -968,14 +1013,17 @@ internal sealed partial class PerformancePanel
             ShowNetworkSummary();
             if(seriesAnswer is {} sa)
             {
-                string coverage=sa.TryGetProperty("coverage_from",out var c)&&c.ValueKind==JsonValueKind.String?$" · recorded since {Label(c.GetString(),tier)}":"";
+                string since=sa.TryGetProperty("coverage_from",out var c)&&c.ValueKind==JsonValueKind.String?Label(c.GetString(),tier):null;
+                string coverage=since!=null?$" · recorded since {since}":"";
                 string gapText=gaps.Length==0?"no gaps":$"{gaps.Length} gap{(gaps.Length==1?"":"s")}: "+string.Join(", ",gaps.Take(4).Select(g=>$"{NetworkGap.Describe(g.Reason)} {g.Start.ToLocalTime():g}–{g.End.ToLocalTime():t}"))+(gaps.Length>4?", …":"");
                 string unit=tier=="fine"?"5 seconds":tier;
                 networkStatus.Text=$"Graph: bytes per {unit} · {gapText}{coverage} · loopback and Tailscale tunnel overhead are not in the graph"+(networkZoom is {} z?$" · totals for {z.From.ToLocalTime():g}–{z.To.ToLocalTime():t}":"");
             }
             else if(networkZoom is {} z)networkStatus.Text=$"Totals, apps and columns for {z.From.ToLocalTime():g}–{z.To.ToLocalTime():t} · double-click the graph for the whole range";
-            // NET-36: the graph's coverage note is its tooltip; the status line is kept for errors.
-            networkChart.CoverageText=networkStatus.Text;
+            // NET-71: the coverage is the legend row under the graph; the status line is kept for errors.
+            networkChart.CoverageText=null;
+            if(seriesAnswer is {} legendAnswer)ShowNetworkLegend(tier=="fine"?"5 seconds":tier,gaps,legendAnswer.TryGetProperty("coverage_from",out var lc)&&lc.ValueKind==JsonValueKind.String?Label(lc.GetString(),tier):null);
+            else UpdateNetworkLegendZoom();
             networkStatusError=false;ShowNetworkStatus();
         }
         catch(InvalidOperationException error)when(!token.IsCancellationRequested){networkStatus.Text=error.Message;networkStatusError=true;ShowNetworkStatus();}

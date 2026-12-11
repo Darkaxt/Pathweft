@@ -30,8 +30,8 @@ public partial class MainWindow
             Left.List.SelectedItem=Left.Items.Single(e=>e.Path.Equals(png,StringComparison.OrdinalIgnoreCase));ApplyPreview();
             await Task.Delay(PreviewSession.SlowAfterMs+1500);
             var text=sidePreview.SlowTextForVerification;
-            check(sidePreview.State=="loading"&&text!=null&&text.StartsWith("Still loading… ")&&text.Contains("Waiting for: starting")&&sidePreview.TryAgainForVerification is {IsVisible:true},
-                "PREVIEW-53 a preview still loading after 3 s says for how long and which step it waits on, with Try again: "+text);
+            check(sidePreview.State=="loading"&&text!=null&&text.StartsWith("Still loading… ")&&text.Contains("Waiting for: starting")&&sidePreview.SlowChipShownForVerification&&sidePreview.TryAgainForVerification is {IsVisible:true},
+                "PREVIEW-53, PREVIEW-57 a preview still loading after 3 s shows a timer chip and the step it waits on, with Try again: "+text);
             var still=LastLog();
             check(still.Contains("still loading after ")&&still.Contains("timing153.png")&&still.Contains("steps: starting at ")&&still.Contains("worker threads: "),
                 "PREVIEW-53 the slow load is logged once with its steps and the worker threads: "+still);

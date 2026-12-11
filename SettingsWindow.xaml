@@ -441,9 +441,9 @@
                     <TextBlock x:Name="NetworkDatabaseUsed" FontSize="20" FontWeight="SemiBold" Foreground="{DynamicResource Palette.E8EEF6}"/>
                   </DockPanel>
                   <ProgressBar x:Name="NetworkDatabaseBar" Height="5" Minimum="0" Maximum="1" Margin="0,6,0,6" AutomationProperties.Name="Database size against its limit"/>
-                  <TextBlock x:Name="NetworkDatabaseDetail" FontSize="11" Foreground="{DynamicResource Palette.8A97AA}" TextWrapping="Wrap"/>
                 </StackPanel>
               </Border>
+              <ItemsControl x:Name="NetworkDatabaseTiles" ItemTemplate="{StaticResource ServiceTileTemplate}" ItemsPanel="{StaticResource ServiceTilePanel}" AutomationProperties.Name="Database on disk"/>
               <TextBlock Text="History" Style="{StaticResource ServiceGroup}"/>
               <Border Style="{StaticResource ServicePanel}" Margin="0,0,8,8">
                 <StackPanel>

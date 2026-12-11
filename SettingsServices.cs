@@ -161,10 +161,11 @@ public partial class SettingsWindow
         NetworkDatabaseLimit.Text = cap is long c ? "of " + MainWindow.Fmt(c) + $" ({Math.Min(100, used * 100.0 / Math.Max(1, c)):N0}%)" : "no size limit";
         NetworkDatabaseBar.Value = cap is long limit ? Math.Min(1, used / (double)Math.Max(1, limit)) : 0;
         NetworkDatabaseBar.Foreground = cap is long l2 && used > l2 * 0.9 ? caution : accent;
-        var dbDetail = new List<string>();
-        if (Long(store, "file_bytes") is long file) dbDetail.Add(MainWindow.Fmt(file) + " on disk");
-        if (Long(store, "bytes_per_day_estimate") is long perDay) dbDetail.Add("grows about " + MainWindow.Fmt(perDay) + " a day");
-        NetworkDatabaseDetail.Text = string.Join(" · ", dbDetail);
+        var dbTiles = new List<ServiceTile>();
+        if (Long(store, "file_bytes") is long file) dbTiles.Add(Tile(MainWindow.Fmt(file), "on disk"));
+        if (Long(store, "bytes_per_day_estimate") is long perDay) dbTiles.Add(Tile(MainWindow.Fmt(perDay), "added a day, about"));
+        NetworkDatabaseTiles.ItemsSource = dbTiles;
+        NetworkDatabaseTiles.Visibility = dbTiles.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
 
         var tiers = Child(store, "tiers");
         ServiceHistoryRow Tier(string tier, string label, string kept) => new(label, Text(Child(tiers, tier), "from") is string from ? Short(from) : "none yet", kept);
@@ -256,7 +257,7 @@ public partial class SettingsWindow
         {
             lines.Add("Capture: " + Tiles(NetworkCaptureTiles));
             lines.Add(NetworkWritingHeading.Text + ": " + Tiles(NetworkWritingTiles));
-            lines.Add($"Database: {NetworkDatabaseUsed.Text} {NetworkDatabaseLimit.Text} · bar {NetworkDatabaseBar.Value:0.###} · {NetworkDatabaseDetail.Text}");
+            lines.Add($"Database: {NetworkDatabaseUsed.Text} {NetworkDatabaseLimit.Text} · bar {NetworkDatabaseBar.Value:0.###} · {Tiles(NetworkDatabaseTiles)}");
             lines.Add("History: " + string.Join(" · ", (NetworkHistoryRows.ItemsSource as IEnumerable<ServiceHistoryRow> ?? Array.Empty<ServiceHistoryRow>()).Select(r => $"{r.Level} since {r.Since} kept {r.Kept}")));
             lines.Add("Seen: " + Tiles(NetworkSeenTiles));
             lines.Add("Protect: " + Chips(NetworkProtectChips) + " · " + Tiles(NetworkProtectTiles) + (NetworkProtectMessage.Visibility == Visibility.Visible ? NetworkProtectMessage.Text : ""));

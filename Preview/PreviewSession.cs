@@ -43,13 +43,15 @@ internal sealed class PreviewSession : IDisposable
     volatile string step;
     FrameworkElement loadingMessage;
     StackPanel slowPanel;
-    TextBlock slowText;
     Button tryAgain;
     readonly DispatcherTimer slowTimer = new() { Interval = TimeSpan.FromSeconds(1) };
     bool slowLogged;
 #if DEBUG
     internal static Func<Task> StepDelayForVerification;
-    internal string SlowTextForVerification => ReferenceEquals(target.Content, slowPanel) ? slowText?.Text : null;
+    TextBlock slowStep;
+    internal string SlowTextForVerification => ReferenceEquals(target.Content, slowPanel) ? ((TextBlock)slowChip.Child).Text + "\nWaiting for: " + slowStep.Text : null;
+    internal bool SlowChipShownForVerification => ReferenceEquals(target.Content, slowPanel) && slowChip.IsVisible && (string)slowChip.Tag == "Accent";
+    System.Windows.Controls.Border slowChip;
     internal Button TryAgainForVerification => ReferenceEquals(target.Content, slowPanel) ? tryAgain : null;
 #endif
     void Step(string name) { step = name; steps.Enqueue((name, clock.ElapsedMilliseconds)); }
@@ -68,13 +70,19 @@ internal sealed class PreviewSession : IDisposable
         if (!ReferenceEquals(target.Content, loadingMessage) && !ReferenceEquals(target.Content, slowPanel)) return;
         if (slowPanel == null)
         {
-            slowText = BuiltinViewer.Message("");
-            tryAgain = new Button { Content = "Try again", HorizontalAlignment = HorizontalAlignment.Center, Margin = new(0, 10, 0, 0), Padding = new(14, 4, 14, 4) };
+            slowChip = PerformanceDetailBar.Chip("", "Accent"); slowChip.HorizontalAlignment = HorizontalAlignment.Center; slowChip.Margin = new(0, 0, 0, 10);
+            System.Windows.Documents.Typography.SetNumeralAlignment(slowChip.Child, System.Windows.FontNumeralAlignment.Tabular);
+            var waitingLabel = new TextBlock { Text = "Waiting for", FontSize = 11, HorizontalAlignment = HorizontalAlignment.Center };
+            waitingLabel.SetResourceReference(TextBlock.ForegroundProperty, "Muted");
+            slowStep = new TextBlock { FontSize = 12, HorizontalAlignment = HorizontalAlignment.Center, TextAlignment = TextAlignment.Center, TextWrapping = TextWrapping.Wrap, Margin = new(20, 2, 20, 0) };
+            slowStep.SetResourceReference(TextBlock.ForegroundProperty, "Palette.E8EEF6");
+            tryAgain = new Button { Content = "Try again", HorizontalAlignment = HorizontalAlignment.Center, Margin = new(0, 12, 0, 0), Padding = new(14, 4, 14, 4) };
             tryAgain.Click += (_, _) => Refresh();
             slowPanel = new StackPanel { VerticalAlignment = VerticalAlignment.Center };
-            slowPanel.Children.Add(slowText); slowPanel.Children.Add(tryAgain);
+            slowPanel.Children.Add(slowChip); slowPanel.Children.Add(waitingLabel); slowPanel.Children.Add(slowStep); slowPanel.Children.Add(tryAgain);
         }
-        slowText.Text = $"Still loading… {clock.ElapsedMilliseconds / 1000} s\nWaiting for: {step}";
+        ((TextBlock)slowChip.Child).Text = $"Still loading… {clock.ElapsedMilliseconds / 1000} s";
+        slowStep.Text = step;
         target.Content = slowPanel;
     }
     void LogTiming(string outcome)

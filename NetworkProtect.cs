@@ -53,6 +53,14 @@ internal sealed partial class PerformancePanel
     internal ProtectRow[] ProtectShownForVerification=>(protectList.ItemsSource as ListCollectionView)?.SourceCollection as ProtectRow[]??[];
     internal string ProtectStatusForVerification=>protectStatus.Text+" "+protectSummary;
     internal string ProtectStatusLineForVerification=>protectStatus.Text;
+    // #50 item 9 (NET-72): Protect's status is the Maintenance status bar: the app as a chip, the result as a pill, the explanation as the note.
+    MaintenanceStatusBar protectBar;MaintenanceStatusBar.Summary? protectSaid;
+#if DEBUG
+    internal MaintenanceStatusBar.Shown ProtectBarForVerification=>protectBar.ForVerification();
+#endif
+    static MaintenanceStatusBar.Pill Said(string text,string tone)=>new(text,tone);
+    void ProtectSay(string text,string note,params MaintenanceStatusBar.Pill[] pills){var summary=new MaintenanceStatusBar.Summary(text,pills,note);protectSaid=summary;protectBar.Show(summary);}
+    static string Capital(string text)=>text.Length==0?text:char.ToUpperInvariant(text[0])+text[1..];
     internal string ProtectSwitchTipForVerification=>protectSwitch.ToolTip as string;
     internal bool ProtectSwitchInsideForVerification=>protectSwitch.Content is Border track&&track.Child is Grid g&&g.Children.OfType<TextBlock>().Any(t=>t.Text is "ON" or "OFF");
     internal bool ProtectShowComboShownForVerification=>protectFilter.Parent!=null;
@@ -147,7 +155,8 @@ internal sealed partial class PerformancePanel
         // NET-50: the line shows only results and warnings; the summary is the Firewall switch's tooltip.
         var hideEmpty=new Style(typeof(TextBlock));var empty=new Trigger{Property=TextBlock.TextProperty,Value=""};empty.Setters.Add(new Setter(VisibilityProperty,Visibility.Collapsed));hideEmpty.Triggers.Add(empty);
         protectStatus.Style=hideEmpty;
-        protectStatus.SetResourceReference(TextBlock.ForegroundProperty,"Muted");Grid.SetRow(protectStatus,1);protectPage.Children.Add(protectStatus);
+        protectStatus.SetResourceReference(TextBlock.ForegroundProperty,"Muted");
+        protectBar=new(protectStatus,(text,tone)=>PerformanceDetailBar.Chip(text,tone));Grid.SetRow(protectBar.Root,1);protectPage.Children.Add(protectBar.Root);
         BuildAppHostsPopup();
         protectReport.SetResourceReference(Border.BackgroundProperty,"CardBackground");protectReport.SetResourceReference(Border.BorderBrushProperty,"CardBorder");
         var reportStack=new StackPanel();BuildFirewallReport(reportStack);reportStack.Children.Add(protectFolders);
@@ -408,7 +417,8 @@ internal sealed partial class PerformancePanel
             protectSummary=(protectOn?"Protect is on":"Protect is off: block rules are kept but disabled")+$" · {blocked} app{(blocked==1?"":"s")} with blocks"
                 +(protectStale.Length>0?$" · {protectStale.Length} stale Pathweft rule{(protectStale.Length==1?"":"s")} (Rules menu)":"")
                 +" · The state includes every enabled Windows Firewall block rule; Rules shows the report";
-            if(warnings.Length>0)protectStatus.Text=warnings;
+            if(missing>0)ProtectSay(warnings,"Click Blocked, then block again to recreate."+(firewall.Error!=null?" "+firewall.Error:""),Said($"{missing:N0} rule{(missing==1?"":"s")} missing","TransferWarn"));
+            else if(warnings.Length>0)protectStatus.Text=warnings;
             ShowProtectSwitch();
             protectLoaded=true;RefreshProtectCard();
         }
@@ -448,7 +458,8 @@ internal sealed partial class PerformancePanel
         // Blocked only by Windows Firewall's default: Pathweft adds block rules, never allow rules.
         if(dir=="in"?row.InDefaultOnly:row.OutDefaultOnly)
         {
-            protectStatus.Text=$"{row.Name}: {(dir=="in"?"incoming":"outgoing")} traffic is blocked by Windows Firewall's default on this network. Pathweft only adds block rules; allow it in Windows Defender Firewall.";
+            ProtectSay($"{row.Name}: {(dir=="in"?"incoming":"outgoing")} traffic is blocked by Windows Firewall's default on this network. Pathweft only adds block rules; allow it in Windows Defender Firewall.",
+                "Pathweft only adds block rules; allow it in Windows Defender Firewall.",Said(row.Name,"Muted"),Said((dir=="in"?"Incoming":"Outgoing")+" blocked by the Windows default","TransferWarn"));
             return;
         }
         protectChange=ToggleProtectAsync(row,dir);
@@ -465,16 +476,21 @@ internal sealed partial class PerformancePanel
             if(block&&kept.Length>0)
             {
                 foreach(var rule in kept.Where(x=>x.Migration))await networkClient.RequestAsync("protect_rule_remove",new{rule=rule.Rule},CancellationToken.None);
-                protectStatus.Text=kept.All(x=>x.Migration)?$"{row.Name}: the {traffic} block kept from GlassWire removed."
-                    :$"{row.Name}: {traffic} traffic is blocked by a folder block; remove the folder in Rules to allow it.";
+                if(kept.All(x=>x.Migration))ProtectSay($"{row.Name}: the {traffic} block kept from GlassWire removed.","",Said(row.Name,"Muted"),Said($"GlassWire {traffic} block removed","NetworkAllowed"));
+                else ProtectSay($"{row.Name}: {traffic} traffic is blocked by a folder block; remove the folder in Rules to allow it.","Remove the folder in Rules to allow it.",Said(row.Name,"Muted"),Said("Blocked by a folder block","TransferWarn"));
             }
             else if(block)await networkClient.RequestAsync("protect_set",new{app=row.Id,dir,block=true},CancellationToken.None);
             else foreach(var (app,_) in existing)await networkClient.RequestAsync("protect_set",new{app,dir,block=false},CancellationToken.None);
-            if(!block||kept.Length==0)protectStatus.Text=block&&foreign.Length>0?$"{row.Name}: {traffic} traffic now also blocked by Pathweft, so it stays blocked if \"{foreign[0].Name}\" is removed."
-                :!block&&foreign.Length>0?$"{row.Name}: Pathweft's {traffic} block removed; \"{foreign[0].Name}\" ({FirewallState.GroupOf(foreign[0])}) still blocks it. Change that rule in Windows Defender Firewall."
-                :$"{row.Name}: {traffic} traffic {(block?"blocked":"allowed")}.";
+            if(!block||kept.Length==0)
+            {
+                if(block&&foreign.Length>0)ProtectSay($"{row.Name}: {traffic} traffic now also blocked by Pathweft, so it stays blocked if \"{foreign[0].Name}\" is removed.",
+                    $"It stays blocked if \"{foreign[0].Name}\" is removed.",Said(row.Name,"Muted"),Said(Capital(traffic)+" blocked","TransferError"));
+                else if(!block&&foreign.Length>0)ProtectSay($"{row.Name}: Pathweft's {traffic} block removed; \"{foreign[0].Name}\" ({FirewallState.GroupOf(foreign[0])}) still blocks it. Change that rule in Windows Defender Firewall.",
+                    $"\"{foreign[0].Name}\" ({FirewallState.GroupOf(foreign[0])}) still blocks it. Change that rule in Windows Defender Firewall.",Said(row.Name,"Muted"),Said("Pathweft block removed","NetworkAllowed"),Said("Still blocked by another rule","TransferWarn"));
+                else ProtectSay($"{row.Name}: {traffic} traffic {(block?"blocked":"allowed")}.","",Said(row.Name,"Muted"),Said(Capital(traffic)+(block?" blocked":" allowed"),block?"TransferError":"NetworkAllowed"));
+            }
         }
-        catch(InvalidOperationException error){protectStatus.Text=$"{row.Name}: {error.Message}";return;}
+        catch(InvalidOperationException error){ProtectSay($"{row.Name}: {error.Message}",error.Message,Said(row.Name,"Muted"),Said("Failed","RiskHigh"));return;}
         finally{protectBusy=false;protectList.IsEnabled=true;}
         await ReloadProtectKeepingStatus();
     }
@@ -511,9 +527,11 @@ internal sealed partial class PerformancePanel
             segment.SetResourceReference(Border.BackgroundProperty,owner.Brush);Grid.SetColumn(segment,protectOwnerBar.ColumnDefinitions.Count-1);protectOwnerBar.Children.Add(segment);
             var swatch=new Border{Width=9,Height=9,CornerRadius=new(2),Opacity=owner.Shade,Margin=new(0,0,6,0),VerticalAlignment=VerticalAlignment.Center};swatch.SetResourceReference(Border.BackgroundProperty,owner.Brush);
             var name=new TextBlock{Text=owner.Name,FontSize=11,Margin=new(0,0,5,0),VerticalAlignment=VerticalAlignment.Center};name.SetResourceReference(TextBlock.ForegroundProperty,"Palette.E8EEF6");
-            var count=new TextBlock{Text=$"{owner.Rules:N0}"+(owner.Blocks>0?$" · {owner.Blocks:N0} blocking":""),FontSize=11,VerticalAlignment=VerticalAlignment.Center};count.SetResourceReference(TextBlock.ForegroundProperty,"Muted");
+            var count=new TextBlock{Text=$"{owner.Rules:N0}",FontSize=11,Margin=new(0,0,6,0),VerticalAlignment=VerticalAlignment.Center};count.SetResourceReference(TextBlock.ForegroundProperty,"Muted");
             Typography.SetNumeralAlignment(count,FontNumeralAlignment.Tabular);
             var item=new StackPanel{Orientation=Orientation.Horizontal,Margin=new(0,0,14,4),Children={swatch,name,count}};
+            // NET-72: the blocking count as a chip.
+            if(owner.Blocks>0){var blocking=PerformanceDetailBar.Chip($"{owner.Blocks:N0} blocking","TransferError");blocking.Margin=new(0,0,0,0);item.Children.Add(blocking);}
             AutomationProperties.SetName(item,$"{owner.Name}: {owner.Rules:N0} rules, {owner.Blocks:N0} blocking");protectOwnerLegend.Children.Add(item);
         }
         protectOwnerBar.Visibility=protectOwnersCaption.Visibility=protectOwnerBar.ColumnDefinitions.Count>0?Visibility.Visible:Visibility.Collapsed;
@@ -563,9 +581,9 @@ internal sealed partial class PerformancePanel
         try
         {
             foreach(var (app,dir) in protectStale){await networkClient.RequestAsync("protect_set",new{app,dir,block=false},CancellationToken.None);removed++;}
-            protectStatus.Text=$"Removed {removed} stale Pathweft rule{(removed==1?"":"s")}.";
+            ProtectSay($"Removed {removed} stale Pathweft rule{(removed==1?"":"s")}.","",Said($"{removed:N0} stale rule{(removed==1?"":"s")} removed","NetworkAllowed"));
         }
-        catch(InvalidOperationException error){protectStatus.Text=$"Removed {removed}; "+error.Message;}
+        catch(InvalidOperationException error){ProtectSay($"Removed {removed}; "+error.Message,error.Message,Said($"{removed:N0} removed",removed>0?"NetworkAllowed":"Muted"),Said("Failed","RiskHigh"));}
         finally{protectBusy=false;protectStaleButton.IsEnabled=true;}
         await ReloadProtectKeepingStatus();
     }
@@ -583,7 +601,10 @@ internal sealed partial class PerformancePanel
         {
             var answer=await networkClient.RequestAsync("protect_enable",new{on=!protectOn},CancellationToken.None);
             int failures=answer is {} a&&a.TryGetProperty("failures",out var f)&&f.ValueKind==JsonValueKind.Array?f.GetArrayLength():0;
-            protectStatus.Text=answer==null?(networkClient.LastError??"The network monitor service is not running."):$"Protect turned {(protectOn?"off":"on")}"+(failures>0?$"; {failures} rule{(failures==1?"":"s")} could not be changed":"")+".";
+            if(answer==null)protectStatus.Text=networkClient.LastError??"The network monitor service is not running.";
+            else ProtectSay($"Protect turned {(protectOn?"off":"on")}"+(failures>0?$"; {failures} rule{(failures==1?"":"s")} could not be changed":"")+".","",
+                failures>0?new[]{Said(protectOn?"Protect off":"Protect on",protectOn?"Muted":"NetworkAllowed"),Said($"{failures:N0} rule{(failures==1?"":"s")} not changed","RiskHigh")}
+                    :new[]{Said(protectOn?"Protect off":"Protect on",protectOn?"Muted":"NetworkAllowed")});
         }
         catch(InvalidOperationException error){protectStatus.Text=error.Message;return;}
         finally{protectBusy=false;protectSwitch.IsEnabled=true;}
@@ -646,7 +667,7 @@ internal sealed partial class PerformancePanel
     {
         NetworkHostRow[] hosts;
         try{hosts=await ProtectHostsAsync(row);}
-        catch(InvalidOperationException error){protectStatus.Text=$"{row.Name}: {error.Message}";return;}
+        catch(InvalidOperationException error){ProtectSay($"{row.Name}: {error.Message}",error.Message,Said(row.Name,"Muted"),Said("Failed","RiskHigh"));return;}
         static TextBlock Text(string t)=>new(){Text=t,FontSize=12,VerticalAlignment=VerticalAlignment.Center,TextTrimming=TextTrimming.CharacterEllipsis};
         foreach(var h in hosts)
         {
@@ -712,10 +733,15 @@ internal sealed partial class PerformancePanel
 
     async Task ReloadProtectKeepingStatus()
     {
-        string said=protectStatus.Text;
+        string said=protectStatus.Text;var saidSummary=protectSaid is {} before&&before.Text==said?before:(MaintenanceStatusBar.Summary?)null;
         protectCancel?.Cancel();var cancel=protectCancel=new CancellationTokenSource();
         await (protectLoad=LoadProtectAsync(cancel.Token));
-        protectStatus.Text=protectStatus.Text.Length==0?said:said+" "+protectStatus.Text;
+        string now=protectStatus.Text;var nowSummary=protectSaid is {} after&&after.Text==now&&now.Length>0?after:(MaintenanceStatusBar.Summary?)null;
+        if(said.Length==0)return;
+        // The action's result stays; a load warning joins it.
+        if(saidSummary is {} first)
+            ProtectSay(now.Length==0?said:said+" "+now,string.Join(" ",new[]{first.Note,now.Length==0?"":nowSummary?.Note??now}.Where(x=>x.Length>0)),[..first.Pills,..(nowSummary?.Pills??[])]);
+        else protectStatus.Text=now.Length==0?said:said+" "+now;
     }
 }
 

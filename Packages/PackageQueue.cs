@@ -128,7 +128,8 @@ internal sealed class PackageQueueItem : INotifyPropertyChanged
     // MAINT-75: the running app found when the update failed, and what the next attempt does about it.
     internal IReadOnlyList<RunningApp> RunningApps { get; set; } = [];
     internal PackageAppAction AppAction { get; set; }
-    internal string AppNames => string.Join(", ", RunningApps.Where(a => a.HasWindow).Concat(RunningApps).Select(a => a.Name).Distinct(StringComparer.OrdinalIgnoreCase).Take(3));
+    // MAINT-102: every running app's name once, windowed apps first; the card shows them as chips.
+    internal IReadOnlyList<string> AppList => RunningApps.Where(a => a.HasWindow).Concat(RunningApps).Select(a => a.Name).Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
 
     internal CancellationTokenSource CancelSource { get; } = new();
     internal TaskCompletionSource<PackageOperationResult> Completion { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -293,6 +294,15 @@ internal sealed class PackageQueue
         return Enqueue(item.Entry, item.Operation, item.Options, profileDir, action, replaces: item);
     }
 
+    // MAINT-102: stop waiting for the app to close and close it now (it is reopened after the update).
+    internal void CloseNow(PackageQueueItem item)
+    {
+        if (item?.State != PackageQueueState.WaitingForApp) return;
+        item.AppAction = PackageAppAction.CloseAndReopen;
+        item.Message = "Closing the app…";
+        Changed?.Invoke();
+    }
+
     internal PackageQueueItem Retry(PackageQueueItem item, bool? asAdmin = null, bool? interactive = null, bool? skipHash = null, string profileDir = null, string location = null)
     {
         if (location != null) item.Resolution = PackageResolution.None;
@@ -321,10 +331,12 @@ internal sealed class PackageQueue
                 {
                     item.RunningApps = open;
                     item.State = PackageQueueState.WaitingForApp;
-                    item.Message = $"Waiting for {item.AppNames} to close…";
+                    item.Message = "";
                     Changed?.Invoke();
-                    while (runningApps.Find(item.Entry, item.InstalledVersion).Count > 0)
+                    // MAINT-102: Close and update switches the wait to closing the app.
+                    while (item.AppAction == PackageAppAction.WaitForClose && (item.RunningApps = runningApps.Find(item.Entry, item.InstalledVersion)).Count > 0)
                         await Task.Delay(appPollInterval, cancel).ConfigureAwait(false);
+                    if (item.AppAction == PackageAppAction.WaitForClose) item.RunningApps = [];
                     item.State = PackageQueueState.Queued;
                     item.Message = "";
                     Changed?.Invoke();
@@ -371,14 +383,14 @@ internal sealed class PackageQueue
                 if (open.Count > 0)
                 {
                     item.RunningApps = open;
-                    item.Message = $"Closing {item.AppNames}…";
+                    item.Message = "Closing the app…";
                     Changed?.Invoke();
                     closed = open;
                     if (!await runningApps.CloseAsync(open, cancel).ConfigureAwait(false))
                     {
                         item.RunningApps = runningApps.Find(item.Entry, item.InstalledVersion);
                         closed = [.. open.Where(a => item.RunningApps.All(r => r.Pid != a.Pid))]; // reopen only what did close
-                        Finish(item, new(PackageOperationOutcome.Failed, -1, $"{item.AppNames} did not close. Close it, or update when it closes.", Resolution: PackageResolution.AppInUse));
+                        Finish(item, new(PackageOperationOutcome.Failed, -1, "The app did not close. Close it, or update when it closes.", Resolution: PackageResolution.AppInUse));
                         return;
                     }
                 }
@@ -501,7 +513,7 @@ internal sealed class PackageQueue
         if (result.Resolution != PackageResolution.AppInUse) return result;
         item.RunningApps = open;
         return open.Count > 0
-            ? result with { Message = $"{item.AppNames} is running. Close it and update, or update when it closes.", RetryAsAdmin = false, RetryInteractive = false }
+            ? result with { Message = "The app is running. Close it and update, or update when it closes.", RetryAsAdmin = false, RetryInteractive = false }
             : result with { Resolution = PackageResolution.None };
     }
 

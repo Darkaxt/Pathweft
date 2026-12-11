@@ -26,21 +26,25 @@ internal sealed class PackageQueueView
     readonly Dictionary<PackageQueueItem, Row> rows = [];
     readonly StackPanel list = new();
     readonly ScrollViewer scroll;
-    readonly TextBlock summary = new() { VerticalAlignment = VerticalAlignment.Center, Margin = new(10, 0, 0, 0) };
-    readonly ProgressBar overall = new() { Maximum = 1, Height = 5, Margin = new(0, 8, 0, 8) };
+    // #50 item 6 (MAINT-101): the summary is count chips in their state colours over a bar with one segment per state.
+    readonly WrapPanel summary = new() { VerticalAlignment = VerticalAlignment.Center, Margin = new(10, 2, 0, 0) };
+    readonly Grid overall = new() { Height = 5, Margin = new(0, 8, 0, 8) };
     readonly Button cancelAll, clearFinished, collapse;
     readonly DispatcherTimer timer = new() { Interval = TimeSpan.FromMilliseconds(250) };
     bool collapsed;
+    string shownCounts;
 
     internal UIElement Root { get; }
     internal int CardCountForVerification => list.Children.Count;
-    internal string SummaryForVerification => summary.Text;
+    internal string SummaryForVerification => string.Join(" · ", summary.Children.OfType<Border>().Select(c => ((TextBlock)c.Child).Text));
+    internal string[] SummaryTonesForVerification => summary.Children.OfType<Border>().Select(c => (string)c.Tag).ToArray();
+    internal string[] BarSegmentsForVerification => overall.Children.OfType<Border>().Select(b => (string)b.Tag).ToArray();
+    internal Row RowForVerification(PackageQueueItem item) => rows.TryGetValue(item, out var row) ? row : null;
 
     internal PackageQueueView(PackageQueue queue, Action<PackageQueueItem> reinstall)
     {
         this.queue = queue;
         this.reinstall = reinstall;
-        summary.SetResourceReference(TextBlock.ForegroundProperty, "Muted");
         AutomationProperties.SetName(overall, "Overall queue progress");
 
         var header = new DockPanel();
@@ -111,17 +115,38 @@ internal sealed class PackageQueueView
         int done = items.Count(i => i.State is PackageQueueState.Succeeded or PackageQueueState.RestartRequired);
         int failed = items.Count(i => i.State == PackageQueueState.Failed);
         int other = items.Length - running - queued - waiting - done - failed;
-        var parts = new List<string>();
-        if (running > 0) parts.Add($"{running} running");
-        if (queued > 0) parts.Add($"{queued} queued");
-        if (waiting > 0) parts.Add($"{waiting} waiting for an app to close");
-        if (done > 0) parts.Add($"{done} done");
-        if (failed > 0) parts.Add($"{failed} failed");
-        if (other > 0) parts.Add($"{other} skipped or cancelled");
-        summary.Text = string.Join(" · ", parts);
-        double finished = items.Count(i => !i.CanCancel) + items.Where(i => i.State == PackageQueueState.Running).Sum(i => i.Progress ?? 0);
-        overall.Value = items.Length == 0 ? 0 : finished / items.Length;
-        overall.SetResourceReference(Control.ForegroundProperty, failed > 0 ? "TransferError" : running + queued + waiting == 0 ? "NetworkAllowed" : "Accent");
+        var counts = new (int Count, string Text, string Tone)[]
+        {
+            (running, "running", "Accent"), (queued, "queued", "Muted"), (waiting, "waiting for an app", "TransferWarn"),
+            (done, "done", "NetworkAllowed"), (failed, "failed", "TransferError"), (other, "skipped or cancelled", "Muted"),
+        };
+        string key = string.Join("|", counts.Select(c => c.Count));
+        if (key != shownCounts)
+        {
+            shownCounts = key;
+            summary.Children.Clear();
+            foreach (var (count, text, tone) in counts)
+                if (count > 0) summary.Children.Add(MaintenanceDialogParts.Pill($"{count:N0} {text}", tone));
+        }
+        // Finished operations fill their state's segment, running ones the blue segment by their progress; the rest is the track.
+        double runningDone = items.Where(i => i.State == PackageQueueState.Running).Sum(i => i.Progress ?? 0);
+        var segments = new (double Weight, string Tone)[]
+        {
+            (done, "NetworkAllowed"), (failed, "TransferError"), (other, "Muted"), (runningDone, "Accent"),
+            (items.Length - done - failed - other - runningDone, "Palette.14FFFFFF"),
+        };
+        overall.Children.Clear();
+        overall.ColumnDefinitions.Clear();
+        foreach (var (weight, tone) in segments)
+        {
+            if (weight <= 0) continue;
+            overall.ColumnDefinitions.Add(new() { Width = new GridLength(weight, GridUnitType.Star) });
+            var part = new Border { CornerRadius = new(2.5), Margin = new(0, 0, 1, 0), Tag = tone };
+            part.SetResourceReference(Border.BackgroundProperty, tone);
+            Grid.SetColumn(part, overall.ColumnDefinitions.Count - 1);
+            overall.Children.Add(part);
+        }
+        overall.ToolTip = items.Length == 0 ? null : $"{items.Length - running - queued - waiting:N0} of {items.Length:N0} finished";
         cancelAll.Visibility = running + queued + waiting > 0 ? Visibility.Visible : Visibility.Collapsed;
         clearFinished.Visibility = items.Length > running + queued + waiting ? Visibility.Visible : Visibility.Collapsed;
     }
@@ -138,14 +163,21 @@ internal sealed class PackageQueueView
         _ => ("Muted", "\uE823"),
     };
 
-    sealed class Row
+    internal sealed class Row
     {
         readonly PackageQueueView owner;
         readonly PackageQueueItem item;
         readonly Border stripe = new() { Width = 3, CornerRadius = new(1.5), Margin = new(0, 0, 10, 0) };
         readonly TextBlock icon = new() { FontFamily = new("Segoe Fluent Icons, Segoe MDL2 Assets"), FontSize = 16, Width = 22, VerticalAlignment = VerticalAlignment.Center };
         readonly TextBlock name = new() { FontWeight = FontWeights.SemiBold, TextTrimming = TextTrimming.CharacterEllipsis };
-        readonly TextBlock detail = new() { FontSize = 12, TextTrimming = TextTrimming.CharacterEllipsis };
+        // #50 item 6: manager, action and version change as chips, as the confirm dialog shows them; the follow-up step as its own chip.
+        readonly WrapPanel detail = new() { Margin = new(0, 3, 0, 0) };
+        readonly Border stepChip = MaintenanceDialogParts.Pill("", "Accent");
+        // #50 item 7 (MAINT-102): the running apps as chips with +N, and a pulsing dot while the update waits for them to close.
+        readonly WrapPanel apps = new() { Margin = new(0, 3, 0, 0), Visibility = Visibility.Collapsed };
+        readonly System.Windows.Shapes.Ellipse waitDot = new() { Width = 8, Height = 8, Margin = new(0, 0, 8, 4), VerticalAlignment = VerticalAlignment.Center };
+        readonly DoubleAnimation dotPulse = new(0.3, 1, TimeSpan.FromMilliseconds(800)) { AutoReverse = true, RepeatBehavior = RepeatBehavior.Forever };
+        string shownApps;
         readonly TextBlock status = new() { FontSize = 12, TextWrapping = TextWrapping.Wrap };
         readonly ProgressBar bar = new() { Maximum = 1, Height = 5, Width = 180, VerticalAlignment = VerticalAlignment.Center };
         readonly TextBlock percent = new() { Width = 42, FontSize = 12, TextAlignment = TextAlignment.Right, VerticalAlignment = VerticalAlignment.Center, Margin = new(0, 0, 8, 0) };
@@ -170,7 +202,7 @@ internal sealed class PackageQueueView
         {
             this.owner = owner;
             this.item = item;
-            detail.SetResourceReference(TextBlock.ForegroundProperty, "Muted");
+            waitDot.SetResourceReference(System.Windows.Shapes.Shape.FillProperty, "TransferWarn");
             percent.SetResourceReference(TextBlock.ForegroundProperty, "Muted");
             output.SetResourceReference(Control.BackgroundProperty, "Palette.0AFFFFFF");
             output.SetResourceReference(Control.ForegroundProperty, "Palette.E8EEF6");
@@ -188,11 +220,14 @@ internal sealed class PackageQueueView
                 _ => shown.InstalledVersion,
             };
             name.Text = item.PackageName;
-            detail.Text = string.Join(" · ", new[] { item.ManagerName, shown.ActionLabel, versions }.Where(s => !string.IsNullOrWhiteSpace(s)));
+            foreach (var (chip, tone) in new[] { (item.ManagerName, "Muted"), (shown.ActionLabel, "Muted"), (versions, "Accent") })
+                if (!string.IsNullOrWhiteSpace(chip)) detail.Children.Add(MaintenanceDialogParts.Pill(chip, tone));
+            detail.Children.Add(stepChip);
 
             var text = new StackPanel { VerticalAlignment = VerticalAlignment.Center };
             text.Children.Add(name);
             text.Children.Add(detail);
+            text.Children.Add(apps);
             text.Children.Add(status);
             var progress = new StackPanel { Orientation = Orientation.Horizontal, Margin = new(12, 0, 0, 0), VerticalAlignment = VerticalAlignment.Center };
             progress.Children.Add(percent);
@@ -232,8 +267,11 @@ internal sealed class PackageQueueView
                 shownResolution = item.Resolution;
             }
 
-            string line = StatusLine(state, item.StateLabel, item.Message);
-            status.Text = item.Step.Length > 0 && state is not (PackageQueueState.Succeeded or PackageQueueState.RestartRequired) ? item.Step + " · " + line : line;
+            status.Text = StatusLine(state, item.StateLabel, item.Message);
+            bool stepShown = item.Step.Length > 0 && state is not (PackageQueueState.Succeeded or PackageQueueState.RestartRequired);
+            stepChip.Visibility = stepShown ? Visibility.Visible : Visibility.Collapsed;
+            if (stepShown) ((TextBlock)stepChip.Child).Text = item.Step;
+            UpdateApps(state);
 
             bool running = state == PackageQueueState.Running;
             double? value = state switch
@@ -261,6 +299,34 @@ internal sealed class PackageQueueView
             }
         }
 
+        internal string[] DetailChipsForVerification => detail.Children.OfType<Border>().Where(c => c.Visibility == Visibility.Visible).Select(c => ((TextBlock)c.Child).Text).ToArray();
+        internal string[] AppChipsForVerification => apps.Visibility == Visibility.Visible ? apps.Children.OfType<Border>().Select(c => ((TextBlock)c.Child).Text).ToArray() : [];
+        internal bool WaitDotForVerification => apps.Visibility == Visibility.Visible && waitDot.Visibility == Visibility.Visible;
+        internal string[] ActionsForVerification => actions.Children.OfType<Button>().Where(b => b.Visibility == Visibility.Visible).Select(b => b.Content as string).ToArray();
+        internal string StatusForVerification => status.Text;
+
+        void UpdateApps(PackageQueueState state)
+        {
+            bool waiting = state == PackageQueueState.WaitingForApp;
+            IReadOnlyList<string> names = state is PackageQueueState.Succeeded or PackageQueueState.RestartRequired or PackageQueueState.Cancelled ? [] : item.AppList;
+            string key = waiting + "|" + string.Join("|", names);
+            if (key == shownApps) return;
+            shownApps = key;
+            apps.Children.Clear();
+            apps.Visibility = names.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
+            if (names.Count == 0) { waitDot.BeginAnimation(UIElement.OpacityProperty, null); return; }
+            apps.Children.Add(waitDot);
+            waitDot.Visibility = waiting ? Visibility.Visible : Visibility.Collapsed;
+            waitDot.BeginAnimation(UIElement.OpacityProperty, waiting ? dotPulse : null);
+            foreach (string app in names.Take(3)) apps.Children.Add(MaintenanceDialogParts.Pill(app, "TransferWarn"));
+            if (names.Count > 3)
+            {
+                var more = MaintenanceDialogParts.Pill($"+{names.Count - 3}", "Muted");
+                more.ToolTip = string.Join(", ", names.Skip(3));
+                apps.Children.Add(more);
+            }
+        }
+
         // MAINT-71: the package needs an install folder; retry with the folder the owner picks.
         void ChooseLocation()
         {
@@ -285,7 +351,13 @@ internal sealed class PackageQueueView
                 actions.Children.Add(Small("Close, update and reopen", () => owner.queue.UpdateWithApp(item, PackageAppAction.CloseAndReopen)));
                 actions.Children.Add(Small("Update when it closes", () => owner.queue.UpdateWithApp(item, PackageAppAction.WaitForClose)));
             }
-            if (item.CanCancel) actions.Children.Add(Small("Cancel", () => owner.queue.Cancel(item)));
+            // MAINT-102: while waiting for the app, close it now or leave the update for later.
+            if (item.State == PackageQueueState.WaitingForApp)
+            {
+                actions.Children.Add(Small("Close and update", () => owner.queue.CloseNow(item)));
+                actions.Children.Add(Small("Update later", () => owner.queue.Cancel(item)));
+            }
+            else if (item.CanCancel) actions.Children.Add(Small("Cancel", () => owner.queue.Cancel(item)));
             if (item.CanRetry && item.Resolution is not (PackageResolution.InstallMissing or PackageResolution.AppInUse))
             {
                 actions.Children.Add(Small("Retry", () => owner.queue.Retry(item)));

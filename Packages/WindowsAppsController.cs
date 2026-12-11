@@ -77,6 +77,8 @@ internal sealed class WindowsAppsController
     readonly Dictionary<string, PackageDetails> detailsCache = new(StringComparer.OrdinalIgnoreCase);
     DateTime? updatesLoadedAt, installedLoadedAt;
     string[] currentWarnings = [];
+    readonly WrapPanel warningChips = new();
+    string warningJoined = "";
     bool updatingChecks;
     WindowsAppsTab? renderedTab;
     // MAINT-85: raised when the merged Installed list changes (managers loaded, refresh after an operation).
@@ -158,7 +160,9 @@ internal sealed class WindowsAppsController
         // Warning & empty banners
         WarningBanner.SetResourceReference(Border.BackgroundProperty, "Palette.0AFFFFFF");
         warningText.SetResourceReference(TextBlock.ForegroundProperty, "RiskCaution");
-        WarningBanner.Child = warningText;
+        warningText.Text = "Partial results";
+        warningText.Margin = new(0, 0, 8, 4); warningText.VerticalAlignment = VerticalAlignment.Center; warningText.FontWeight = FontWeights.SemiBold;
+        WarningBanner.Child = warningChips;
 
         EmptyStateBanner.SetResourceReference(Border.BackgroundProperty, "Palette.0AFFFFFF");
         emptyDetail.SetResourceReference(TextBlock.ForegroundProperty, "Muted");
@@ -650,7 +654,15 @@ internal sealed class WindowsAppsController
         bool noManagers = Statuses.Length > 0 && Statuses.All(s => s.State != PackageManagerState.Ready);
         if (currentWarnings.Length > 0)
         {
-            warningText.Text = "Partial results — " + string.Join("; ", currentWarnings);
+            warningJoined = "Partial results — " + string.Join("; ", currentWarnings);
+            warningChips.Children.Clear(); warningChips.Children.Add(warningText);
+            foreach (var warning in currentWarnings)
+            {
+                string first = warning.Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries).FirstOrDefault() ?? warning;
+                var chip = PerformanceDetailBar.Chip(first.Length > 60 ? first[..57] + "…" : first.TrimEnd('.'), "TransferWarn");
+                chip.ToolTip = warning.Trim(); AutomationProperties.SetName(chip, warning.Trim());
+                warningChips.Children.Add(chip);
+            }
             WarningBanner.Visibility = Visibility.Visible;
         }
         else WarningBanner.Visibility = Visibility.Collapsed;
@@ -1103,7 +1115,8 @@ internal sealed class WindowsAppsController
     internal MaintenanceRow[] RowsForVerification => table.ItemsSource as MaintenanceRow[] ?? [];
     internal string EmptyTitleForVerification => EmptyStateBanner.Visibility == Visibility.Visible ? emptyTitle.Text : "";
     internal string EmptyDetailForVerification => EmptyStateBanner.Visibility == Visibility.Visible ? emptyDetail.Text : "";
-    internal string WarningTextForVerification => WarningBanner.Visibility == Visibility.Visible ? warningText.Text : "";
+    internal string WarningTextForVerification => WarningBanner.Visibility == Visibility.Visible ? warningJoined : "";
+    internal string[] WarningChipsForVerification => WarningBanner.Visibility == Visibility.Visible ? warningChips.Children.OfType<Border>().Select(b => ((TextBlock)b.Child).Text).ToArray() : [];
     // MAINT-73: the Updates banner with an empty list while the managers are listing, then after they finished with none.
     internal (string Loading, string Loaded) EmptyUpdatesBannersForVerification()
     {

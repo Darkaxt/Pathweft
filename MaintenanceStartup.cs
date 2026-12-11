@@ -59,7 +59,7 @@ internal static class MaintenanceStartup
             {
                 if(!Directory.Exists(folder.Path))continue;
                 using var root=RegistryKey.OpenBaseKey(folder.Scope=="Current user"?RegistryHive.CurrentUser:RegistryHive.LocalMachine,RegistryView.Registry64);
-                foreach(string file in Directory.EnumerateFiles(folder.Path))
+                foreach(string file in Directory.EnumerateFiles(folder.Path).Where(StartsWithWindows))
                 {
                     cancel.ThrowIfCancellationRequested();string state=Approval(root,"StartupFolder",Path.GetFileName(file));
                     rows.Add(Broken(new(FileId(file),Path.GetFileName(file),folder.Scope,state,file,Type:Path.GetExtension(file).Equals(".lnk",StringComparison.OrdinalIgnoreCase)?"Startup shortcut":"Startup file",CanChange:state=="Enabled",Location:file,LocationKind:"file"),ShortcutMissing(file)));
@@ -205,10 +205,61 @@ internal static class MaintenanceStartup
         {
             Marshal.WriteInt16(buffer,0);((System.Runtime.InteropServices.ComTypes.IPersistFile)link).Load(lnk,0);
             link.GetPath(buffer,1024,IntPtr.Zero,4);// SLGP_RAWPATH: the stored path, environment variables unexpanded
-            return Missing(Marshal.PtrToStringUni(buffer));
+            string path=Marshal.PtrToStringUni(buffer);
+            // MAINT-100: a shortcut to a Store app holds the app's ID instead of a path; the app may be gone.
+            return string.IsNullOrWhiteSpace(path)?MissingApp(LinkAppId(link)):Missing(path);
         }
         catch(Exception error)when(error is COMException or UnauthorizedAccessException or IOException){return null;}
         finally{Marshal.FreeHGlobal(buffer);Marshal.ReleaseComObject(link);}
+    }
+    // The app ID of a shortcut to a packaged app: from the item's parsing name, or, when the shell can no longer name it
+    // (the app is not installed), from the app ID the item ID list stores.
+    static string LinkAppId(MainWindow.IShellLinkW link)
+    {
+        link.GetIDList(out IntPtr item);if(item==IntPtr.Zero)return "";
+        try
+        {
+            if(SHGetNameFromIDList(item,unchecked((int)0x80028000),out IntPtr name)==0)// SIGDN_DESKTOPABSOLUTEPARSING
+            {
+                string parsing;try{parsing=Marshal.PtrToStringUni(name)??"";}finally{Marshal.FreeCoTaskMem(name);}
+                if(AppId(parsing) is {Length:>0} named)return named;
+            }
+            var bytes=new byte[Math.Min(ILGetSize(item),65536)];Marshal.Copy(item,bytes,0,bytes.Length);
+            return AppIdIn(bytes);
+        }
+        finally{Marshal.FreeCoTaskMem(item);}
+    }
+    [DllImport("shell32.dll")]static extern int SHGetNameFromIDList(IntPtr item,int form,out IntPtr name);
+    [DllImport("shell32.dll")]static extern int ILGetSize(IntPtr item);
+    static readonly System.Text.RegularExpressions.Regex StoredAppId=new(@"[A-Za-z0-9][A-Za-z0-9.\-]*_[a-z0-9]{13}![A-Za-z][A-Za-z0-9.\-_]*",System.Text.RegularExpressions.RegexOptions.CultureInvariant);
+    // An app ID (Name_publisherhash!App) stored as UTF-16 in an item ID list; "" when there is none.
+    internal static string AppIdIn(byte[] bytes)
+    {
+        foreach(int offset in new[]{0,1})
+        {
+            if(bytes.Length<=offset+1)continue;
+            var match=StoredAppId.Match(System.Text.Encoding.Unicode.GetString(bytes,offset,(bytes.Length-offset)&~1));
+            // The ID follows its 16-bit size (its UTF-16 bytes with the terminator, plus 2), which can read as a letter.
+            if(match.Success)return match.Value[0]==2*match.Value.Length+2?match.Value[1..]:match.Value;
+        }
+        return "";
+    }
+    // The app ID (PackageFamily!App) at the end of an Apps folder item's parsing name; "" for anything else.
+    internal static string AppId(string parsingName)
+    {
+        string last=parsingName[(parsingName.LastIndexOf('\\')+1)..];int bang=last.IndexOf('!');
+        return bang>0&&last[..bang].Contains('_')&&bang<last.Length-1?last:"";
+    }
+    // The app ID when its package is not installed for this user; null when it is, or when that cannot be read.
+    internal static string MissingApp(string appId,Func<string,bool> installed=null)
+    {
+        if(string.IsNullOrEmpty(appId))return null;
+        return (installed??FamilyInstalled)(appId[..appId.IndexOf('!')])?null:appId;
+    }
+    static bool FamilyInstalled(string family)
+    {
+        try{return new Windows.Management.Deployment.PackageManager().FindPackagesForUser("",family).Any();}
+        catch(Exception error)when(error is COMException or UnauthorizedAccessException or ArgumentException){return true;}
     }
     // MAINT-98: where an entry lives, as Registry Editor shows it (the 32-bit view of HKLM under WOW6432Node).
     internal static string RegistryLocation(string hive,RegistryView view,string path,string name)=>
@@ -322,6 +373,8 @@ internal static class MaintenanceStartup
         if(bytes.Length<12)return "Approval unknown";
         return BitConverter.ToUInt32(bytes) switch{2 or 6=>"Enabled",3 or 7=>"Disabled",_=>"Approval unknown"};
     }
+    // MAINT-100: desktop.ini holds the folder's Explorer settings; Windows does not start it, so it is not a Startup entry.
+    internal static bool StartsWithWindows(string file)=>!Path.GetFileName(file).Equals("desktop.ini",StringComparison.OrdinalIgnoreCase);
     static string FolderScope(string path)=>Folders().FirstOrDefault(f=>string.Equals(Path.GetDirectoryName(path),f.Path,StringComparison.OrdinalIgnoreCase)).Scope??throw new InvalidDataException("Startup file is outside the Windows startup folders");
     static string DisabledPath(string path)
     {

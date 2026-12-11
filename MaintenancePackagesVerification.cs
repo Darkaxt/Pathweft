@@ -383,6 +383,11 @@ public partial class MainWindow
             queueView.Sync();
             check(queueView.CardCountForVerification == queue.Items.Count && queueView.SummaryForVerification.Contains("done") && queueView.SummaryForVerification.Contains("failed"),
                 $"MAINT-69 queue panel shows one card per operation and a summary ({queueView.SummaryForVerification})");
+            var progressRow = queueView.RowForVerification(progressItem);
+            check(queueView.SummaryTonesForVerification.Contains("NetworkAllowed") && queueView.SummaryTonesForVerification.Contains("TransferError")
+                    && queueView.BarSegmentsForVerification.Contains("NetworkAllowed") && queueView.BarSegmentsForVerification.Contains("TransferError")
+                    && progressRow != null && progressRow.DetailChipsForVerification.FirstOrDefault() == progressItem.ManagerName && !progressRow.StatusForVerification.Contains(" · "),
+                $"MAINT-101 the queue summary is count chips in their colours over a segmented bar, and a card's manager and action are chips ({string.Join(", ", queueView.SummaryTonesForVerification)}; bar {string.Join(", ", queueView.BarSegmentsForVerification)}; row {string.Join(", ", progressRow?.DetailChipsForVerification ?? [])})");
 
             // MAINT-70: WinGet changes use the administrator session unless the package is the current user's own
             var defaultEntry = new PackageEntry(PackageManagerId.WinGet, "Contoso.Machine", "Contoso Machine", "1.0.0");
@@ -466,7 +471,7 @@ public partial class MainWindow
             runningStandIn.Open = [runningApp];
             var silentItem = appQueue.Enqueue(new(PackageManagerId.WinGet, "Fabrikam.Editor", "Fabrikam Editor", "1.0.0", NewVersion: "1.1.0"), PackageOperationKind.Update, new(), testProfile);
             await silentItem.Completion.Task;
-            bool silentCaught = silentItem.State == PackageQueueState.Failed && silentItem.Resolution == PackageResolution.AppInUse && silentItem.Message.Contains("Fabrikam");
+            bool silentCaught = silentItem.State == PackageQueueState.Failed && silentItem.Resolution == PackageResolution.AppInUse && silentItem.AppList.Contains("Fabrikam");
             var closeItem = appQueue.UpdateWithApp(silentItem, PackageAppAction.CloseAndReopen, testProfile);
             await closeItem.Completion.Task;
             for (int i = 0; i < 40 && runningStandIn.Reopened.Count == 0; i++) await Task.Delay(25); // reopening follows the result
@@ -489,6 +494,25 @@ public partial class MainWindow
             bool ranAfterClose = PackageRunner.RecordedMutationsForVerification.Skip(mutBeforeClose).Any(m => m.PackageId == "Running.App");
             check(inUseOffered && waited && meanwhile.State == PackageQueueState.Succeeded && stillWaiting && ranAfterClose,
                 $"MAINT-75 Update when it closes waits without holding the queue and runs once the app closed (offered {inUseOffered}, waited {waited}, next ran {meanwhile.State}, ran after close {ranAfterClose})");
+
+            // MAINT-102: the waiting card lists the apps as chips (three and +N) with a waiting dot, and Close and update closes them now.
+            RunningApp[] fourApps = [runningApp, new(4243, "Northwind", @"C:\Fixture\Northwind.exe", "", true), new(4244, "Tailspin", @"C:\Fixture\Tailspin.exe", "", false), new(4245, "Wingtip", @"C:\Fixture\Wingtip.exe", "", false)];
+            runningStandIn.Open = fourApps;
+            int closedBefore = runningStandIn.Closed;
+            var inUseAgain = appQueue.Enqueue(new(PackageManagerId.WinGet, "Running.App", "Running App", "1.0.0", NewVersion: "2.0.0"), PackageOperationKind.Update, new(), testProfile);
+            await inUseAgain.Completion.Task;
+            var waitMany = appQueue.UpdateWithApp(inUseAgain, PackageAppAction.WaitForClose, testProfile);
+            for (int i = 0; i < 40 && waitMany?.State != PackageQueueState.WaitingForApp; i++) await Task.Delay(25);
+            var appView = new PackageQueueView(appQueue, _ => { });
+            appView.Sync();
+            var waitRow = waitMany == null ? null : appView.RowForVerification(waitMany);
+            string[] appChips = waitRow?.AppChipsForVerification ?? [], waitActions = waitRow?.ActionsForVerification ?? [];
+            bool dot = waitRow?.WaitDotForVerification == true;
+            string waitStatus = waitRow?.StatusForVerification ?? "";
+            if (waitMany != null) { appQueue.CloseNow(waitMany); await waitMany.Completion.Task; }
+            check(appChips.SequenceEqual(["Fabrikam", "Northwind", "Tailspin", "+1"]) && dot && waitActions.Contains("Close and update") && waitActions.Contains("Update later") && !waitActions.Contains("Cancel")
+                    && !waitStatus.Contains("Fabrikam") && waitMany?.State == PackageQueueState.Succeeded && runningStandIn.Closed == closedBefore + 1,
+                $"MAINT-102 the waiting card shows app chips with +N, a waiting dot, Close and update and Update later, and Close and update closes the apps and updates ({string.Join(", ", appChips)}; dot {dot}; {string.Join(", ", waitActions)}; {waitStatus}; {waitMany?.State}; closed {runningStandIn.Closed - closedBefore})");
 
             // 9. MAINT-63 UI & Screenshots (dark/light, 100%/150%, narrow width, Options + My forks dark/light)
             SetSinglePane(true);
@@ -631,6 +655,8 @@ public partial class MainWindow
             check(ctrl.WarningTextForVerification.Contains("Partial results", StringComparison.OrdinalIgnoreCase)
                 && ctrl.WarningTextForVerification.Contains("msstore", StringComparison.OrdinalIgnoreCase),
                 "MAINT-51 UI displays partial-failure warning banner naming failing sources while keeping other rows");
+            check(ctrl.WarningChipsForVerification.Length > 0 && ctrl.WarningChipsForVerification.Any(c => c.Contains("msstore", StringComparison.OrdinalIgnoreCase)) && ctrl.WarningChipsForVerification.All(c => !c.Contains('\n')),
+                "MAINT-103 partial results are one warning chip per incomplete source: " + string.Join(" | ", ctrl.WarningChipsForVerification));
 
             // C7: Details-well fields (including "Not available" for missing fields)
             var contosoUpdRow = maintenance.Rows.Items.Cast<MaintenanceRow>().FirstOrDefault(r => r.PackageId == "Contoso.Tool");
@@ -960,6 +986,16 @@ public partial class MainWindow
                     && MaintenanceWorker.RegistryEditorKey(@"HKEY_CURRENT_USER\Software\Microsoft\Windows\CurrentVersion\Run\Fixture") == @"Computer\HKEY_CURRENT_USER\Software\Microsoft\Windows\CurrentVersion\Run"
                     && RefusedKey(@"HKEY_CLASSES_ROOT\Fixture\Value") && RefusedKey("HKEY_CURRENT_USER\\Fixture\nValue") && RefusedKey(""),
                 "MAINT-98 a Run entry's location is its key as Registry Editor shows it (32-bit HKLM under WOW6432Node); Registry Editor opens only HKCU and HKLM keys");
+            check(!MaintenanceStartup.StartsWithWindows(Path.Combine(brokenRoot, "desktop.ini")) && !MaintenanceStartup.StartsWithWindows(Path.Combine(brokenRoot, "Desktop.INI")) && MaintenanceStartup.StartsWithWindows(goodLink)
+                    && MaintenanceStartup.AppId(@"::{4234D49B-0245-4DF3-B780-3893943456E1}\Fixture.Tray_8wekyb3d8bbwe!App") == "Fixture.Tray_8wekyb3d8bbwe!App"
+                    && MaintenanceStartup.AppId(@"::{4234D49B-0245-4DF3-B780-3893943456E1}\Microsoft.Windows.Explorer") == "" && MaintenanceStartup.AppId(@"C:\Fixture\a!b") == ""
+                    && MaintenanceStartup.AppIdIn([0x14, 0x00, 0x1F, 0x80, .. System.Text.Encoding.Unicode.GetBytes("Fixture.Tray_8wekyb3d8bbwe!App"), 0x00, 0x00, 0x31]) == "Fixture.Tray_8wekyb3d8bbwe!App"
+                    && MaintenanceStartup.AppIdIn([0x15, .. System.Text.Encoding.Unicode.GetBytes("Fixture.Tray_8wekyb3d8bbwe!App"), 0x00, 0x00]) == "Fixture.Tray_8wekyb3d8bbwe!App"
+                    && MaintenanceStartup.AppIdIn([0x21, 0x00, 0x50, 0x00, .. System.Text.Encoding.Unicode.GetBytes("Fixture.Tray.Startup_8wekyb3d8bbwe!App"), 0x00, 0x00]) == "Fixture.Tray.Startup_8wekyb3d8bbwe!App"
+                    && MaintenanceStartup.AppIdIn(System.Text.Encoding.Unicode.GetBytes(@"C:\Fixture\tool.exe")) == ""
+                    && MaintenanceStartup.MissingApp("Fixture.Tray_8wekyb3d8bbwe!App", _ => false) == "Fixture.Tray_8wekyb3d8bbwe!App"
+                    && MaintenanceStartup.MissingApp("Fixture.Tray_8wekyb3d8bbwe!App", f => f == "Fixture.Tray_8wekyb3d8bbwe") == null && MaintenanceStartup.MissingApp("", _ => false) == null,
+                "MAINT-100 desktop.ini is not a Startup entry; a shortcut to a Store app whose package is not installed is Target missing");
             static bool RefusedKey(string location) { try { MaintenanceWorker.RegistryEditorKey(location); return false; } catch (ArgumentException) { return true; } }
             var runEntry = new MaintenanceRow("fixture:run-ok", "Fixture tool", "Current user", "Enabled", "HKEY_CURRENT_USER\\Software\\Microsoft\\Windows\\CurrentVersion\\Run · Registry64 · \"" + present + "\"",
                 Type: "Registry Run", CanChange: true, Location: @"HKEY_CURRENT_USER\Software\Microsoft\Windows\CurrentVersion\Run\Fixture tool", LocationKind: "registry");
