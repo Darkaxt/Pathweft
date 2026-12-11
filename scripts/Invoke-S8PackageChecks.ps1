@@ -5,12 +5,6 @@ $project=Split-Path -Parent $PSScriptRoot
 $scratch='D:\Temp\pathweft-s8-delivery'
 $run=Join-Path $scratch ('verification-'+[guid]::NewGuid().ToString('N'))
 $cleanup='C:/Users/darka/.agents/skills/transactional-cleanup/scripts/invoke_transactional_cleanup.py'
-$registered=& python $cleanup begin --workspace $project --scan-root $run
-if($LASTEXITCODE -ne 0){throw 'Could not inventory package verification scratch.'}
-$transaction=($registered -join "`n"|ConvertFrom-Json).transaction_id
-$registered=& python $cleanup register --transaction $transaction --path $run --kind compiler-output --evidence 'Independently extracted Pathweft package, native checks and hidden app-owned integration fixtures'
-if($LASTEXITCODE -ne 0){throw 'Could not register package verification output.'}
-Write-Output ('Cleanup transaction: '+$transaction)
 [void][IO.Directory]::CreateDirectory($run)
 $env:TEMP=$env:TMP=Join-Path $run 'temp'
 [void][IO.Directory]::CreateDirectory($env:TEMP)
@@ -53,5 +47,7 @@ if($InstallTrial){
     & (Join-Path $PSScriptRoot 'Invoke-S8InstallChecks.ps1') -DeliveryRoot $DeliveryRoot -RunRoot $run -WaitOwnerDirectory $product
     if($LASTEXITCODE -ne 0){throw 'Installer lifecycle check failed.'}
 }
-[ordered]@{run=$run;product=$product;delivery=$DeliveryRoot;version=$manifest.version;sourceCommit=$manifest.sourceCommit;installed=[bool]$InstallTrial} | ConvertTo-Json | Set-Content -LiteralPath (Join-Path $scratch 'active-package-verification.json')
-Get-Content -LiteralPath (Join-Path $scratch 'active-package-verification.json')
+# Each run extracts a 1.5 GB package copy; once the checks pass it is spent, so remove it (a failed run keeps it for diagnosis).
+$env:TEMP=$env:TMP=$scratch
+& python -I $cleanup remove --path $run --evidence "Package checks for $($manifest.version) ($($manifest.sourceCommit)) passed; the extracted package, native checks and fixtures are spent." | Out-Null
+if($LASTEXITCODE -ne 0){Write-Warning "Could not remove $run; remove it with transactional-cleanup."}
