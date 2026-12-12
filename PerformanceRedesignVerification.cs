@@ -20,7 +20,7 @@ public partial class MainWindow
             {
                 var at=start.AddSeconds(i*10);double cpu=at==peakAt?96:20;
                 var busy=new ProcessMetric(4321,started,"redesign-busy",at==peakAt?70:10,512L*1024*1024);
-                var quiet=new ProcessMetric(4322,started,"redesign-quiet",2,64L*1024*1024);
+                var quiet=new ProcessMetric(4322,started+1,"redesign-quiet",2,64L*1024*1024);
                 store.Record(new PerformanceSample(at,cpu,[],[],null,new(40,100)),[busy,quiet],null);
             }
             check(store.Issue==null,"S179 fixture history records two processes for 28 minutes");

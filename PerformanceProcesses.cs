@@ -315,7 +315,12 @@ internal sealed partial class PerformancePanel
         if(handleTypes!=null&&!handleReading&&(selected!=Ram||target==null||target.Pid!=handleTypes.Pid||target.Started!=handleTypes.Started))
         {handleTypes=null;openDriveButton.Visibility=handlePanel.Visibility=Visibility.Collapsed;}
         string actions=selected==Ram?"inspect its handle types or end it":"end it";
-        if(!handleReading)processActionText.Text=target==null?$"Click a process to pin it, then {actions}.":$"Pinned {target.Process} (PID {target.Pid}) · actions apply to this exact process start.";
+        // The how-to is a tooltip, not a line that pushes the page down when Right now opens (owner: no blurbs of text).
+        if(!handleReading)processActionText.Text=target==null?"":$"Pinned {target.Process} (PID {target.Pid}) · actions apply to this exact process start.";
+        processActionText.Visibility=string.IsNullOrEmpty(processActionText.Text)?Visibility.Collapsed:Visibility.Visible;
+        endProcessButton.ToolTip=target==null?"Click a process to pin it, then end it.":"End the pinned process after confirmation; its PID and start time are rechecked first";
+        handleTypesButton.ToolTip=target==null?"Click a process to pin it, then inspect its handle types.":"Count the pinned process's handles by type (read once, on demand)";
+        ToolTipService.SetShowOnDisabled(endProcessButton,true);ToolTipService.SetShowOnDisabled(handleTypesButton,true);
         if(selected==Ram)ShowRamSummary(RamForVerification??monitor.Latest?.Ram);
     }
     async void ShowHandleTypes()
