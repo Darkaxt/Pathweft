@@ -20,19 +20,24 @@ sealed class PerformanceDetailBar
     static readonly Regex Paused = new(@"^Paused at (?<at>[^·]+?) · (?<rest>.*)$", RegexOptions.CultureInvariant);
     static readonly Regex Failure = new(@"^(?<what>History unavailable|App charts unavailable|Export failed|Physical-drive history is unavailable for this path|File I/O measurement unavailable for this path)(?:: (?<rest>.*)|\.?)$", RegexOptions.CultureInvariant);
     static readonly Regex Range = new(@"^(?<selected>Selected )?(?<range>[^·–]+? – [^·]+?) · ", RegexOptions.CultureInvariant);
+    // MONITOR-36/37: a window held still away from now, and the window's average and peak.
+    static readonly Regex Frozen = new(@"^Frozen at (?<at>[^·]+?) · ", RegexOptions.CultureInvariant);
+    static readonly Regex Summary = new(@"^Average (?<avg>[^·]+?) · peak (?<peak>[^·]+?) · ", RegexOptions.CultureInvariant);
     static readonly Regex Truncated = new(@" Showing (?<shown>[\d\p{Zs},.']+) of (?<total>[\d\p{Zs},.']+) rows; refine the range\.", RegexOptions.CultureInvariant);
     static readonly Regex Lost = new(@" · (?<lost>[\d\p{Zs},.']+) observations lost$", RegexOptions.CultureInvariant);
     static readonly Regex Markers = new(@" · (?<shown>[\d\p{Zs},.']+) of (?<total>[\d\p{Zs},.']+) markers$", RegexOptions.CultureInvariant);
 
     readonly TextBlock status;
+    readonly Action clearSelection;
     readonly StackPanel pills = new() { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
     readonly TextBlock note = new() { FontSize = 11, TextWrapping = TextWrapping.NoWrap, TextTrimming = TextTrimming.CharacterEllipsis, VerticalAlignment = VerticalAlignment.Center, Margin = new(0, 0, 0, 4) };
 
     internal FrameworkElement Root { get; }
 
-    internal PerformanceDetailBar(TextBlock status)
+    internal PerformanceDetailBar(TextBlock status, Action clearSelection = null)
     {
         this.status = status;
+        this.clearSelection = clearSelection;
         status.Visibility = Visibility.Collapsed;
         note.SetResourceReference(TextBlock.ForegroundProperty, "Muted");
         var root = new DockPanel { LastChildFill = true, VerticalAlignment = VerticalAlignment.Center };
@@ -50,7 +55,24 @@ sealed class PerformanceDetailBar
         string text = status.Text ?? "";
         var parsed = Parse(text);
         pills.Children.Clear();
-        foreach (var pill in parsed.Pills) pills.Children.Add(Chip(pill.Text, pill.Tone));
+        foreach (var pill in parsed.Pills)
+        {
+            var chip = Chip(pill.Text, pill.Tone);
+            // MONITOR-36: the Selected pill clears the selection.
+            if (clearSelection != null && pill.Text.StartsWith("Selected ", StringComparison.Ordinal))
+            {
+                var label = (TextBlock)chip.Child;
+                chip.Child = null;
+                var cross = new TextBlock { Text = "✕", FontSize = 10, Margin = new(6, 0, 0, 0), VerticalAlignment = VerticalAlignment.Center };
+                cross.SetResourceReference(TextBlock.ForegroundProperty, pill.Tone);
+                chip.Child = new StackPanel { Orientation = Orientation.Horizontal, Children = { label, cross } };
+                chip.Cursor = System.Windows.Input.Cursors.Hand;
+                chip.ToolTip = "Clear the selection";
+                System.Windows.Automation.AutomationProperties.SetName(chip, "Clear the selection");
+                chip.MouseLeftButtonUp += (_, e) => { e.Handled = true; clearSelection(); };
+            }
+            pills.Children.Add(chip);
+        }
         note.Text = parsed.Note;
         // The whole sentence stays one hover away; the chips themselves never trim.
         Root.ToolTip = text.Length > 0 ? text : null;
@@ -94,6 +116,17 @@ sealed class PerformanceDetailBar
             pills.Add(new((range.Groups["selected"].Success ? "Selected " : "") + range.Groups["range"].Value, "Muted"));
             rest = rest[range.Length..];
         }
+        if (Frozen.Match(rest) is { Success: true } frozen)
+        {
+            pills.Add(new("Frozen at " + frozen.Groups["at"].Value.Trim(), "TransferWarn"));
+            rest = rest[frozen.Length..];
+        }
+        if (Summary.Match(rest) is { Success: true } summary)
+        {
+            pills.Add(new("Average " + summary.Groups["avg"].Value.Trim(), "Accent"));
+            pills.Add(new("Peak " + summary.Groups["peak"].Value.Trim(), "Accent"));
+            rest = rest[summary.Length..];
+        }
         pills.AddRange(chips);
         return new(pills.ToArray(), pills.Count == 0 ? text : rest.Trim().Trim('·').Trim());
     }
@@ -112,8 +145,9 @@ sealed class PerformanceDetailBar
     internal Shown ForVerification()
     {
         var chips = pills.Children.OfType<Border>().ToArray();
-        return new(chips.Select(c => ((TextBlock)c.Child).Text).ToArray(), chips.Select(c => (string)c.Tag).ToArray(), chips.Select(c => c.BorderBrush).ToArray(),
-            note.Text, note.TextTrimming != TextTrimming.None, chips.Any(c => ((TextBlock)c.Child).TextTrimming != TextTrimming.None || c.DesiredSize.Width - c.Margin.Left - c.Margin.Right > c.ActualWidth + 0.5));
+        static TextBlock Label(Border chip) => chip.Child as TextBlock ?? ((Panel)chip.Child).Children.OfType<TextBlock>().First();
+        return new(chips.Select(c => Label(c).Text).ToArray(), chips.Select(c => (string)c.Tag).ToArray(), chips.Select(c => c.BorderBrush).ToArray(),
+            note.Text, note.TextTrimming != TextTrimming.None, chips.Any(c => Label(c).TextTrimming != TextTrimming.None || c.DesiredSize.Width - c.Margin.Left - c.Margin.Right > c.ActualWidth + 0.5));
     }
 #endif
 }

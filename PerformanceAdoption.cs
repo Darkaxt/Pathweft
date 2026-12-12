@@ -19,10 +19,12 @@ internal sealed partial class PerformancePanel
     PerformanceAppSeries displayedApp;
     CancellationTokenSource appChartCancel;Task appChartWork=Task.CompletedTask,appChartRead=Task.CompletedTask;
 #if DEBUG
-    internal async Task AdoptionForVerification(int kind,string name=null,long start=0)
+    // MONITOR-38: view 1 is Events, view 2 is App (the process filter names the app).
+    internal async Task AdoptionForVerification(int view,string name=null,long start=0)
     {
-        if(name!=null)appFilter.Text=name;
-        range.SelectedIndex=LastHourRange;analysisKind.SelectedIndex=kind;await historyQuery;
+        processFilter.Text=name??"";filterDelay.Stop();rightNow=false;MarkTableMode();
+        changingRange=true;try{range.SelectedIndex=LastHourRange;}finally{changingRange=false;}
+        ClearInvestigation();historyEnd=null;SetView(view);await historyQuery;
         if(start!=0)table.SelectedItem=table.Items.Cast<PerformanceFact>().Single(x=>x.Started==start);
         await appChartWork;UpdateLayout();
     }
@@ -36,12 +38,8 @@ internal sealed partial class PerformancePanel
         return !appChartWork.IsCompleted;
     }
 #endif
-    void BuildAdoptionControls(WrapPanel controls)
+    void BuildAdoptionControls()
     {
-        foreach(string format in new[]{"CSV","JSON","HTML"})
-        {
-            var button=Action("Export "+format,()=>ExportAnalysis(format));button.Margin=new(0,0,8,6);controls.Children.Add(button);
-        }
         for(int i=0;i<3;i++)
         {
             appLabels[i].SetResourceReference(TextBlock.ForegroundProperty,"Muted");appCharts.Children.Add(appLabels[i]);
@@ -49,7 +47,7 @@ internal sealed partial class PerformancePanel
         }
         table.SelectionChanged+=(_,_)=>
         {
-            if(analysisKind.SelectedIndex==4&&table.SelectedItem is PerformanceFact {Pid:{} pid,Started:>0} fact)
+            if(analysisView==2&&!restoringRows&&table.SelectedItem is PerformanceFact {Pid:{} pid,Started:>0} fact)
             {
                 appChartCancel?.Cancel();var previous=appChartWork;var cancellation=new CancellationTokenSource();appChartCancel=cancellation;
                 appChartWork=Next();
@@ -65,7 +63,7 @@ internal sealed partial class PerformancePanel
             var live=includeLiveHistory?monitor.ProcessHistory():null;
             var read=Task.Run(()=>PerformanceHistory.AppSeries(query,pid,fact.Started,cancellation.Token,historySource,live),cancellation.Token);appChartRead=read;
             var charts=await read;
-            if(cancellation.IsCancellationRequested||disposed||analysisKind.SelectedIndex!=4)return;
+            if(cancellation.IsCancellationRequested||disposed||analysisView!=2)return;
             displayedApp=charts;var series=new[]{charts.Cpu,charts.Ram,charts.Gpu};
             for(int i=0;i<3;i++)
             {
@@ -74,18 +72,12 @@ internal sealed partial class PerformancePanel
                 appPlots[i].SetHistory(series[i].Select(x=>(x.Time,x.Value)).ToArray(),i==1?0:100,Math.Max(20,(query.To.Value-query.From.Value).TotalSeconds/300));
             }
             analysisGraph.Visibility=Visibility.Collapsed;appCharts.Visibility=Visibility.Visible;
-            detailState.Text="Observed app snapshots · exact PID/start identity · gaps retained; unobserved intervals are not zero.";
+            const string note="Observed app snapshots · exact PID/start identity · gaps retained; unobserved intervals are not zero.";
+            if(!historyText.Contains(note))historyText+=(historyText.Length>0?" · ":"")+note;ShowDetail();
         }
         catch(OperationCanceledException)when(cancellation.IsCancellationRequested){}
         catch(Exception ex)when(ex is IOException or UnauthorizedAccessException or Microsoft.Data.Sqlite.SqliteException){if(!cancellation.IsCancellationRequested)detailState.Text="App charts unavailable: "+ex.Message;}
         finally{if(!ReferenceEquals(appChartCancel,cancellation))cancellation.Dispose();}
-    }
-    async Task<PerformanceResult> ReadAdoption(int kind,PerformanceQuery query,CancellationToken cancel,PerformanceSample[] live,PerformanceProcessSnapshot[] apps)
-    {
-        string changed=null;
-        if(kind==7&&historySource==null)changed=await PerformanceChanges.Check(monitor,cancel);
-        var notes=new List<string>();var boots=kind is 6 or 8?await ElevatedReads.Boots(notes,cancel):null;
-        return await Task.Run(()=>PerformanceAdoptionFacts.Read(kind,query,cancel,historySource,live,apps,changed,boots,notes),cancel);
     }
     void ExportAnalysis(string format)
     {

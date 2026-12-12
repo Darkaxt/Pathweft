@@ -270,7 +270,7 @@ internal sealed partial class PerformancePanel
         history.Click+=(_,_)=>
         {
             if(table.SelectedItem is not PerformanceProcessRow row)return;
-            appFilter.Text=row.Process;analysisKind.SelectedIndex=4;
+            processFilter.Text=row.Process;filterDelay.Stop();SetView(2);
         };
         pin.Click+=(_,_)=>{if(table.SelectedItem is PerformanceIoTableRow io)ToggleIoPin(io);else ToggleProcessPin(table.SelectedItem as PerformanceProcessRow);};
         rowMenu.Opened+=(_,_)=>{pin.IsEnabled=table.SelectedItem is PerformanceProcessRow or PerformanceIoTableRow;history.IsEnabled=table.SelectedItem is PerformanceProcessRow;};

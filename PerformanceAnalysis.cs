@@ -6,6 +6,8 @@ using System.Windows.Controls;
 using System.Windows.Controls.Primitives;
 using System.Windows.Data;
 using System.Windows.Input;
+using System.Windows.Media;
+using System.Windows.Threading;
 
 namespace FileExplorer;
 
@@ -15,8 +17,8 @@ internal sealed partial class PerformancePanel
     readonly ScrollViewer analysisScroll=new(){VerticalScrollBarVisibility=ScrollBarVisibility.Auto,HorizontalScrollBarVisibility=ScrollBarVisibility.Disabled};
     internal event Action AnalysisChanged;
     readonly PerformanceTimeline analysisGraph=new(){MinHeight=180,Margin=new(0,12,0,12)};
-    readonly ComboBox range=new(){MinWidth=130},analysisKind=new(){MinWidth=145};
-    readonly TextBox appFilter=new(){MinWidth=130,MaxWidth=200,ToolTip="Observed process name"},threshold=new(){Width=65,Text="80",ToolTip="Spike threshold: percent, or bytes/s for drive I/O"};
+    readonly ComboBox range=new(){MinWidth=130};
+    readonly TextBox threshold=new(){Width=65,Text="80",ToolTip="Spike threshold: percent, or bytes/s for drive I/O"};
     DockPanel detailBar;PerformanceDetailBar detailView;
     readonly TextBlock historyStatus=new(){TextWrapping=TextWrapping.Wrap,FontSize=11,Margin=new(0,8,0,0)};
     CancellationTokenSource historyCancel;Task historyQuery=Task.CompletedTask,historyWork=Task.CompletedTask;
@@ -24,29 +26,52 @@ internal sealed partial class PerformancePanel
     bool ready;string sortProperty;ListSortDirection sortDirection;
     string historySource;bool includeLiveHistory=true;
     DateTimeOffset? investigationMoment,investigationFrom,investigationTo,historyEnd;
-    TimeSpan? historyWindow;bool changingRange;
+    bool changingRange,selectionFollows,restoringRows;
     PerformanceFact[] selectedEvents;
-    // MONITOR-25: Pause freezes the live analysis graph and table (cards keep updating).
-    Button pauseButton;bool paused;DateTimeOffset pausedAt;PerformanceGraph frozenGraph;PerformanceProcessSnapshot[] frozenApps;
-    readonly System.Windows.Threading.DispatcherTimer filterDelay=new(){Interval=TimeSpan.FromMilliseconds(350)};
+    // MONITOR-38: Graph, Events and App are a segmented pill like the network view's; the table bar's
+    // Window / Right now pill switches the Graph view's table between the window and the live second.
+    readonly Button[] viewButtons=[new(),new(),new()];int analysisView;
+    readonly Button windowButton=new(),rightNowButton=new();bool rightNow;Border tableModes;
+    Button nowButton,exportButton;
+    // MONITOR-36: every range follows now; Previous, a selection away from now or Pause freezes it.
+    readonly DispatcherTimer followTimer=new();DateTimeOffset? shownTo;
+    string historyText="",liveNote="",tableShape;
+    (DateTimeOffset At,string Source,List<Boot> Boots,string Changed) eventsContext;
+    // MONITOR-25: Pause freezes the analysis graph and table (cards keep updating).
+    Button pauseButton;bool paused;DateTimeOffset pausedAt;PerformanceGraph frozenGraph;
+    readonly DispatcherTimer filterDelay=new(){Interval=TimeSpan.FromMilliseconds(350)};
     string GraphFilter=>selected is Cpu or Ram?processFilter.Text.Trim():"";
     static bool ProcessMatches(string filter,string name,int? pid)=>name?.Contains(filter,StringComparison.OrdinalIgnoreCase)==true||pid?.ToString(System.Globalization.CultureInfo.InvariantCulture)==filter;
-    internal bool Historical=>range.SelectedIndex>0||analysisKind.SelectedIndex>0||investigationMoment.HasValue||investigationFrom.HasValue||selectedEvents!=null||historyEnd.HasValue;
+    // The table shows live rows (the Right now list, drive and folder file I/O); otherwise it comes from history.
+    internal bool TableLive=>selected==Folder||analysisView==0&&investigationMoment==null&&selectedEvents==null&&(selected==Drive||rightNow&&investigationFrom==null&&selected is Cpu or Ram or Gpu);
+    internal bool Historical=>!TableLive;
+    bool Following=>historyEnd==null&&!paused;
 #if DEBUG
     internal void RefreshForVerification()=>Refresh();
-    internal async Task HistoryForVerification(int kind){range.SelectedIndex=LastHourRange;analysisKind.SelectedIndex=kind;await historyQuery;}
+    internal async Task HistoryForVerification(int view)
+    {
+        ClearInvestigation();historyEnd=null;Unpause();rightNow=false;MarkTableMode();
+        changingRange=true;try{range.SelectedIndex=LastHourRange;}finally{changingRange=false;}
+        SetView(view);await historyQuery;
+    }
     internal string HistoryTextForVerification=>detailState.Text;
     internal PerformanceDetailBar.Shown DetailBarForVerification(string text){detailState.Text=text;UpdateLayout();return detailView.ForVerification();}
     // MONITOR-32: fixture rows in the real investigation table, frozen as history so live refreshes leave them.
-    internal ListView FactsForVerification(PerformanceFact[] rows,bool moment,string metric,string text){historyEnd??=DateTimeOffset.Now;table.View=PerformanceCells.HistoryView(moment,metric);table.ItemsSource=rows;detailState.Text=text;return table;}
-    internal void EndFactsForVerification(){historyEnd=null;table.ItemsSource=null;detailState.Text="";Refresh();}
+    internal ListView FactsForVerification(PerformanceFact[] rows,bool moment,string metric,string text){followTimer.Stop();historyEnd??=DateTimeOffset.Now;selectedEvents??=rows;table.View=PerformanceCells.HistoryView(moment,metric);table.ItemsSource=rows;detailState.Text=text;return table;}
+    internal void EndFactsForVerification(){historyEnd=null;selectedEvents=null;table.ItemsSource=null;detailState.Text="";ConfigureTable();Refresh();}
     internal int HistoryRowsForVerification=>table.Items.Count;
-    internal void LiveForVerification(){range.SelectedIndex=0;analysisKind.SelectedIndex=0;}
+    // The Right now table and the last hour, as the live analysis was before MONITOR-36.
+    internal void LiveForVerification()
+    {
+        ClearInvestigation();historyEnd=null;Unpause();
+        changingRange=true;try{range.SelectedIndex=LastHourRange;}finally{changingRange=false;}
+        rightNow=true;MarkTableMode();SetView(0);
+    }
     internal string[] RangesForVerification=>((string[])range.ItemsSource).ToArray();
-    internal int RangeMinutesForVerification(int index){range.SelectedIndex=index;return RangeMinutes();}
+    internal int RangeMinutesForVerification(int index){changingRange=true;try{range.SelectedIndex=index;}finally{changingRange=false;}return RangeMinutes();}
     internal bool AnalysisLayoutForVerification=>analysisGraph.ActualHeight>=60&&table.ActualHeight>=80&&table.ActualHeight<details.ActualHeight;
     internal PerformanceTimeline TimelineForVerification=>analysisGraph;
-    internal void SetHistorySourceForVerification(string source,bool live=false){historySource=source;includeLiveHistory=source==null||live;}
+    internal void SetHistorySourceForVerification(string source,bool live=false){historySource=source;includeLiveHistory=source==null||live;eventsContext=default;}
     internal Task InvestigationReadyForVerification=>historyQuery;
     internal Task HoverReadyForVerification=>hoverQuery;
     internal void ResetInvestigationForVerification()=>ResetInvestigation();
@@ -58,6 +83,27 @@ internal sealed partial class PerformancePanel
         var bounds=analysisGraph.TransformToAncestor(analysisScroll).TransformBounds(new Rect(analysisGraph.RenderSize));
         return bounds.Top>=-1&&bounds.Bottom<=analysisScroll.ActualHeight+1;
     }
+    // MONITOR-36..38
+    internal bool FollowingForVerification=>Following&&followTimer.IsEnabled;
+    internal TimeSpan FollowIntervalForVerification=>followTimer.Interval;
+    internal Task FollowTickForVerification(){followTimer.Stop();_ = LoadHistory(true);return historyQuery;}
+    internal string[] ViewsForVerification=>viewButtons.Where(x=>x.Visibility==Visibility.Visible).Select(x=>AutomationProperties.GetName(x)).ToArray();
+    internal int ViewForVerification=>analysisView;
+    internal Task ViewSetForVerification(int view){SetView(view);return historyQuery;}
+    internal string[] ExportFormatsForVerification=>exportButton.ContextMenu.Items.Cast<MenuItem>().Select(x=>(string)x.Header).ToArray();
+    internal int AnalysisButtonsForVerification(string name)=>Buttons(details).Count(x=>AutomationProperties.GetName(x)==name);
+    static IEnumerable<Button> Buttons(DependencyObject parent)
+    {
+        if(parent is ContentControl {Content:DependencyObject content}&&parent is not Button)foreach(var nested in Buttons(content))yield return nested;
+        if(parent is Decorator {Child:{} child}&&parent is not Button){if(child is Button button)yield return button;foreach(var nested in Buttons(child))yield return nested;}
+        if(parent is Panel panel)foreach(UIElement item in panel.Children){if(item is Button button)yield return button;foreach(var nested in Buttons(item))yield return nested;}
+    }
+    internal Task RightNowForVerification(bool on){SetRightNow(on);return historyQuery;}
+    internal bool LiveTableForVerification=>ReferenceEquals(table.ItemsSource,processItems)||selected==Gpu&&TableLive;
+    internal object SelectedRowForVerification{get=>table.SelectedItem;set=>table.SelectedItem=value;}
+    internal object[] RowsForVerification=>table.Items.Cast<object>().ToArray();
+    internal bool NowShownForVerification=>nowButton.Visibility==Visibility.Visible;
+    internal void SetProcessFilterForVerification(string text){processFilter.Text=text;filterDelay.Stop();}
 #endif
     void BuildAnalysis()
     {
@@ -68,34 +114,45 @@ internal sealed partial class PerformancePanel
         var back=Action("Back to files",()=>Select(-1));DockPanel.SetDock(back,Dock.Right);back.VerticalAlignment=VerticalAlignment.Top;heading.Children.Add(back);
         detailTitle.FontSize=18;detailTitle.VerticalAlignment=VerticalAlignment.Center;
         var title=new StackPanel();var category=new TextBlock{Text="System analysis",FontSize=11};category.SetResourceReference(TextBlock.ForegroundProperty,"Muted");title.Children.Add(category);title.Children.Add(detailTitle);BuildDriveHeader(title);BuildProcessHeader(title);heading.Children.Add(title);
-        // MONITOR-25: one process filter, top centre, narrows both the graph and the table.
-        var top=new Grid();top.Children.Add(heading);
-        processFilter.HorizontalAlignment=HorizontalAlignment.Center;processFilter.VerticalAlignment=VerticalAlignment.Top;processFilter.Margin=new Thickness(0,4,0,0);top.Children.Add(processFilter);
-        top.SizeChanged+=(_,_)=>processFilter.Width=Math.Clamp(top.ActualWidth-2*170,120,300);
-        filterDelay.Tick+=(_,_)=>{filterDelay.Stop();if(Historical&&selected>=0)_ = LoadHistory();};
-        grid.Children.Add(top);
-        var controls=new WrapPanel{Margin=new(0,10,0,0)};Grid.SetRow(controls,1);grid.Children.Add(controls);
-        void Add(Control control,string name)
+        grid.Children.Add(heading);
+        filterDelay.Tick+=(_,_)=>{filterDelay.Stop();if(selected>=0&&selected<Folder)_ = LoadHistory();};
+        // MONITOR-38: the network view's bar. The process filter and the drive's choices at the left,
+        // the views in the middle, the range, Export and the history settings at the right.
+        var bar=new Grid{Margin=new(0,10,0,0)};
+        bar.ColumnDefinitions.Add(new(){Width=new GridLength(1,GridUnitType.Star)});bar.ColumnDefinitions.Add(new(){Width=GridLength.Auto});bar.ColumnDefinitions.Add(new(){Width=new GridLength(1,GridUnitType.Star)});
+        var left=new WrapPanel{VerticalAlignment=VerticalAlignment.Top};var right=new WrapPanel{HorizontalAlignment=HorizontalAlignment.Right,VerticalAlignment=VerticalAlignment.Top};
+        Grid.SetColumn(right,2);bar.Children.Add(left);bar.Children.Add(right);
+        Grid.SetRow(bar,1);grid.Children.Add(bar);
+        void Add(Panel panel,Control control,string name)
         {
-            control.Margin=new Thickness(0,0,10,6);control.MinHeight=32;AutomationProperties.SetName(control,name);control.ToolTip??=name;
-            if(control is ComboBox)control.SetResourceReference(StyleProperty,"PreviewClipCombo");controls.Children.Add(control);
+            control.Margin=new Thickness(0,0,8,6);control.MinHeight=32;AutomationProperties.SetName(control,name);control.ToolTip??=name;
+            if(control is ComboBox)control.SetResourceReference(StyleProperty,"PreviewClipCombo");
             if(control is TextBox)control.SetResourceReference(StyleProperty,"PerformanceFilter");
+            panel.Children.Add(control);
         }
-        range.ItemsSource=Ranges;range.SelectedIndex=0;
-        analysisKind.ItemsSource=new[]{"Activity","Summary","Top apps","Spikes","App history","Events","Boot diagnostics","System changes","Insights"};analysisKind.SelectedIndex=0;
-        Add(range,"Performance time range");Add(analysisKind,"Analysis section");
         BuildProcessControls();
-        gpuPicker.Visibility=Visibility.Collapsed;Add(gpuPicker,"GPU adapter");
-        gpuPicker.SelectionChanged+=(_,_)=>{gpu=(gpuPicker.SelectedItem as GpuReading)?.Id;Refresh();if(ready&&Historical)_ = LoadHistory();};
-        Add(appFilter,"App history name");Add(threshold,"Spike threshold");
+        processFilter.Width=200;left.Children.Add(processFilter);processFilter.Margin=new Thickness(0,0,8,6);processFilter.MinHeight=32;
+        gpuPicker.Visibility=Visibility.Collapsed;Add(left,gpuPicker,"GPU adapter");
+        gpuPicker.SelectionChanged+=(_,_)=>{gpu=(gpuPicker.SelectedItem as GpuReading)?.Id;Refresh();if(ready&&selected==Gpu)_ = LoadHistory();};
+        Add(left,threshold,"Spike threshold");
+        enable.SetResourceReference(StyleProperty,"AuxiliaryAction");enable.Click+=async(_,_)=>await EnableIo();Add(left,enable,"Enable detailed I/O");
+        // The views.
+        string[] names=["Graph","Events","App"];string[] glyphs=["","",""];
+        string[] tips=["The graph, and the processes over the window","Usage spikes, recorded events, Windows changes and insights over the window","One app's CPU, RAM and GPU over the window"];
+        for(int i=0;i<3;i++){int view=i;NetworkSegment(viewButtons[i],glyphs[i],names[i],names[i]);viewButtons[i].ToolTip=tips[i];viewButtons[i].Click+=(_,_)=>SetView(view);}
+        var views=NetworkPill(viewButtons);views.Margin=new Thickness(8,0,8,6);views.VerticalAlignment=VerticalAlignment.Top;Grid.SetColumn(views,1);bar.Children.Add(views);
         Button Glyph(string glyph,Action action){var button=Action(glyph,action);button.FontFamily=new("Segoe Fluent Icons");button.FontSize=13;button.Width=button.MinWidth=32;button.Padding=new Thickness(0);return button;}
-        Add(Glyph("\uE72C",()=>{if(Historical)_ = LoadHistory();else Refresh();}),"Refresh analysis");
-        Add(Glyph("\uE76B",()=>MoveHistory(-1)),"Previous time range");
-        Add(Glyph("\uE76C",()=>MoveHistory(1)),"Next time range");
-        Add(Action("Now",ResetInvestigation),"Clear selection and return to now");
-        pauseButton=Glyph("",()=>{if(paused)Unpause();else Pause();Refresh();});Add(pauseButton,"Pause live analysis");
-        BuildAdoptionControls(controls);
-        enable.SetResourceReference(StyleProperty,"AuxiliaryAction");enable.Click+=async(_,_)=>await EnableIo();Add(enable,"Enable detailed I/O");
+        Add(right,Glyph("",()=>MoveHistory(-1)),"Previous time range");
+        Add(right,Glyph("",()=>MoveHistory(1)),"Next time range");
+        nowButton=Action("Now",ResetInvestigation);Add(right,nowButton,"Clear the selection and follow now");
+        pauseButton=Glyph("",()=>{if(paused)Unpause();else Pause();if(selected==Folder)Refresh();else _ = LoadHistory();});Add(right,pauseButton,"Pause the analysis");
+        range.ItemsSource=Ranges;range.SelectedIndex=LastHourRange;Add(right,range,"Performance time range");
+        // One Export menu instead of three buttons.
+        exportButton=Glyph("",()=>{});var exportMenu=new ContextMenu();
+        foreach(string format in new[]{"CSV","JSON","HTML"}){var item=new MenuItem{Header=format};item.Click+=(_,_)=>ExportAnalysis(format);exportMenu.Items.Add(item);}
+        exportButton.ContextMenu=exportMenu;exportButton.Click+=(_,_)=>{exportMenu.PlacementTarget=exportButton;exportMenu.Placement=PlacementMode.Bottom;exportMenu.IsOpen=true;};
+        Add(right,exportButton,"Export what is shown: CSV, JSON or HTML");
+        BuildAdoptionControls();
         var historyMenu=new ContextMenu();
         var keep=new MenuItem{Header="Saved history retention"};historyMenu.Items.Add(keep);
         foreach(int days in new[]{1,7,30})
@@ -103,29 +160,40 @@ internal sealed partial class PerformancePanel
             var item=new MenuItem{Header=days==1?"1 day":days+" days",IsCheckable=true,IsChecked=Settings.PerformanceRetention==days};keep.Items.Add(item);
             item.Click+=(_,_)=>{Settings.PerformanceRetention=days;foreach(MenuItem sibling in keep.Items)sibling.IsChecked=ReferenceEquals(sibling,item);Settings.Save();UpdateHistoryStatus();};
         }
-        var settings=Glyph("\uE713",()=>{});settings.ToolTip="History settings";
-        settings.Click+=(_,_)=>{historyMenu.PlacementTarget=settings;historyMenu.IsOpen=true;};Add(settings,"History retention; collection and saving are automatic");
-        controls.SizeChanged+=(_,_)=>{bool narrow=controls.ActualWidth<420;range.MinWidth=narrow?100:130;analysisKind.MinWidth=narrow?100:145;range.FontSize=analysisKind.FontSize=narrow?11:12;};
-        range.SelectionChanged+=(_,_)=>{if(changingRange)return;ClearInvestigation();historyEnd=null;historyWindow=null;ChangedAnalysis();};
-        analysisKind.SelectionChanged+=(_,_)=>{investigationMoment=null;selectedEvents=null;ChangedAnalysis();};
-        appFilter.KeyDown+=(_,e)=>{if(e.Key==Key.Enter){_ = LoadHistory();e.Handled=true;}};
+        var settings=Glyph("",()=>{});settings.ToolTip="History settings";
+        settings.Click+=(_,_)=>{historyMenu.PlacementTarget=settings;historyMenu.IsOpen=true;};Add(right,settings,"History retention; collection and saving are automatic");
+        bar.SizeChanged+=(_,_)=>{bool narrow=bar.ActualWidth<760;range.MinWidth=narrow?100:130;range.FontSize=narrow?11:12;processFilter.Width=narrow?130:200;};
+        range.SelectionChanged+=(_,_)=>{if(changingRange)return;ClearInvestigation();historyEnd=null;ChangedAnalysis();};
         threshold.KeyDown+=(_,e)=>{if(e.Key==Key.Enter){_ = LoadHistory();e.Handled=true;}};
-        analysisGraph.MomentSelected+=time=>{investigationFrom=investigationTo=null;investigationMoment=time;selectedEvents=null;SetDetailKind();_ = LoadHistory();};
-        analysisGraph.RangeSelected+=(from,to)=>{investigationMoment=null;selectedEvents=null;investigationFrom=from;investigationTo=to;historyWindow=to-from;historyEnd=to;changingRange=true;try{range.SelectedIndex=SelectedRange;}finally{changingRange=false;}SetDetailKind();_ = LoadHistory();};
+        followTimer.Tick+=(_,_)=>FollowTick();
+        analysisGraph.MomentSelected+=time=>{investigationFrom=investigationTo=null;investigationMoment=time;selectedEvents=null;rightNow=false;MarkTableMode();SetDetailKind();_ = LoadHistory();};
+        analysisGraph.RangeSelected+=(from,to)=>
+        {
+            investigationMoment=null;selectedEvents=null;investigationFrom=from;investigationTo=to;rightNow=false;MarkTableMode();
+            // A selection that ends at now moves along with it; one that ends earlier holds the graph still.
+            var end=shownTo??DateTimeOffset.UtcNow;selectionFollows=Following&&to>=end-FollowSlack;
+            if(!selectionFollows&&historyEnd==null&&!paused)historyEnd=end;
+            SetDetailKind();_ = LoadHistory();
+        };
         analysisGraph.EventsSelected+=ShowEventsInTable;
         BuildMarkerCard();
         // Selecting a spike or growth row investigates the apps recorded at its peak.
-        table.SelectionChanged+=(_,_)=>{if(selectedEvents!=null&&table.SelectedItem is PerformanceFact fact&&PerformanceTimeline.Alerting(fact)&&fact.PeakAt!=default)analysisGraph.Investigate(fact.PeakAt);};
+        table.SelectionChanged+=(_,_)=>{if(!restoringRows&&selectedEvents!=null&&table.SelectedItem is PerformanceFact fact&&PerformanceTimeline.Alerting(fact)&&fact.PeakAt!=default)analysisGraph.Investigate(fact.PeakAt);};
         analysisGraph.MomentHovered+=time=>{hoverCancel?.Cancel();var previous=hoverQuery;var cancellation=new CancellationTokenSource();hoverCancel=cancellation;hoverQuery=ReadHover(previous,time,cancellation);};
         analysisGraph.SelectionCleared+=ResetInvestigation;
         var plots=new Grid();plots.Children.Add(analysisGraph);plots.Children.Add(appCharts);Grid.SetRow(plots,2);grid.Children.Add(plots);
         // MONITOR-32: the detail line is a bar of a range pill and state chips; detailState keeps the whole sentence.
-        detailView=new PerformanceDetailBar(detailState);
-        // Pinned-process actions and the column chooser act on the table, so they sit on its own bar.
+        // MONITOR-36: its Selected pill clears the selection.
+        detailView=new PerformanceDetailBar(detailState,ResetInvestigation);
+        // Pinned-process actions, the column chooser and the table's Window / Right now pill sit on the table's own bar.
         var tableTools=new StackPanel{Orientation=Orientation.Horizontal};DockPanel.SetDock(tableTools,Dock.Right);
         void Tool(Control control,string name){control.Margin=new Thickness(8,0,0,4);control.MinHeight=32;AutomationProperties.SetName(control,name);control.ToolTip??=name;tableTools.Children.Add(control);}
         Tool(handleTypesButton,"Show handle types of the pinned process");Tool(endProcessButton,"End the pinned process");
         columnsButton.Content="";columnsButton.FontFamily=new("Segoe Fluent Icons");columnsButton.FontSize=13;columnsButton.Width=columnsButton.MinWidth=32;columnsButton.Padding=new Thickness(0);Tool(columnsButton,"Choose columns");
+        NetworkSegment(windowButton,"","Window","Processes over the window");windowButton.ToolTip="Processes over the shown window or selection: average, peak and when";
+        NetworkSegment(rightNowButton,"","Right now","Processes right now");rightNowButton.ToolTip="The live process list of the current second, with pin and end process";
+        windowButton.Click+=(_,_)=>{if(rightNow)SetRightNow(false);};rightNowButton.Click+=(_,_)=>{if(!rightNow)SetRightNow(true);};
+        tableModes=NetworkPill(windowButton,rightNowButton);tableModes.Margin=new Thickness(8,0,0,4);tableTools.Children.Add(tableModes);
         detailBar=new DockPanel{Margin=new(0,4,0,0)};detailBar.Children.Add(tableTools);detailBar.Children.Add(detailView.Root);Grid.SetRow(detailBar,3);grid.Children.Add(detailBar);
         table.SetResourceReference(Control.ForegroundProperty,"Palette.E8EEF6");AutomationProperties.SetName(table,"Performance activity");
         VirtualizingPanel.SetIsVirtualizing(table,true);VirtualizingPanel.SetVirtualizationMode(table,VirtualizationMode.Recycling);
@@ -147,10 +215,10 @@ internal sealed partial class PerformancePanel
         {
             // Star rows need a finite height even inside the small-window
             // scroller, preserving table virtualization and the whole timeline.
-            grid.Height=Math.Max(analysisScroll.ActualHeight,(appCharts.IsVisible||selected==Drive?290:180)+110+heading.ActualHeight+controls.ActualHeight+detailBar.ActualHeight+historyStatus.ActualHeight+48);
+            grid.Height=Math.Max(analysisScroll.ActualHeight,(appCharts.IsVisible||selected==Drive?290:180)+110+heading.ActualHeight+bar.ActualHeight+detailBar.ActualHeight+historyStatus.ActualHeight+48);
         }
-        analysisScroll.Content=grid;analysisScroll.SizeChanged+=(_,_)=>FitAnalysis();controls.SizeChanged+=(_,_)=>FitAnalysis();
-        details.Child=analysisScroll;ready=true;ChangedAnalysis();
+        analysisScroll.Content=grid;analysisScroll.SizeChanged+=(_,_)=>FitAnalysis();bar.SizeChanged+=(_,_)=>FitAnalysis();
+        details.Child=analysisScroll;ready=true;MarkViews();MarkTableMode();ChangedAnalysis();
     }
     static Button Action(string label,Action click)
     {
@@ -169,7 +237,7 @@ internal sealed partial class PerformancePanel
         if(table.ItemsSource==null)return;
         var view=CollectionViewSource.GetDefaultView(table.ItemsSource);
         bool processes=ReferenceEquals(table.ItemsSource,processItems);
-        string shape=string.Join("|",processes,selected,sortProperty,sortDirection,processFilter.Text.Trim(),processColumns["ExecutablePath"],processColumns["CommandLine"]);
+        string shape=string.Join("|",processes,selected,analysisView,sortProperty,sortDirection,processFilter.Text.Trim(),processColumns["ExecutablePath"],processColumns["CommandLine"]);
         if(!force&&ReferenceEquals(view,appliedView)&&shape==appliedShape)return;
         appliedView=view;appliedShape=shape;
         if(processes&&view is ICollectionViewLiveShaping live&&live.CanChangeLiveFiltering)
@@ -184,7 +252,8 @@ internal sealed partial class PerformancePanel
     {
         using var defer=view.DeferRefresh();view.SortDescriptions.Clear();
         string filter=processFilter.Text.Trim();
-        view.Filter=filter.Length==0||selected is not (Cpu or Ram)?null:processes?item=>item is PerformanceProcessRow row&&(row.Pinned||row.Process.Contains(filter,StringComparison.OrdinalIgnoreCase)||row.Pid.ToString().Contains(filter,StringComparison.OrdinalIgnoreCase)||(processColumns["ExecutablePath"]&&row.ExecutablePath.Contains(filter,StringComparison.OrdinalIgnoreCase))||(processColumns["CommandLine"]&&row.CommandLine.Contains(filter,StringComparison.OrdinalIgnoreCase)))
+        // In the App view the filter names the app the query already asked for.
+        view.Filter=filter.Length==0||selected is not (Cpu or Ram)||analysisView==2?null:processes?item=>item is PerformanceProcessRow row&&(row.Pinned||row.Process.Contains(filter,StringComparison.OrdinalIgnoreCase)||row.Pid.ToString().Contains(filter,StringComparison.OrdinalIgnoreCase)||(processColumns["ExecutablePath"]&&row.ExecutablePath.Contains(filter,StringComparison.OrdinalIgnoreCase))||(processColumns["CommandLine"]&&row.CommandLine.Contains(filter,StringComparison.OrdinalIgnoreCase)))
             // Recorded rows: process facts must match; metric/event rows without a PID stay.
             :item=>item is not PerformanceFact fact||fact.Pid==null||ProcessMatches(filter,fact.Name,fact.Pid);
         // MONITOR-28: a pinned process's I/O rows stay above the others whatever the column sorted
@@ -234,12 +303,32 @@ internal sealed partial class PerformancePanel
             if(from!=to)processItems.Move(from,to);
         }
     }
+    // MONITOR-38: the drive page has Graph and Events; the folder page is live only.
+    void MarkViews()
+    {
+        for(int i=0;i<3;i++)viewButtons[i].Tag=i==analysisView?"on":null;
+        viewButtons[2].Visibility=selected==Drive?Visibility.Collapsed:Visibility.Visible;
+    }
+    void MarkTableMode(){windowButton.Tag=rightNow?null:"on";rightNowButton.Tag=rightNow?"on":null;}
+    void SetView(int view)
+    {
+        if(selected==Drive&&view==2)view=0;
+        analysisView=view;investigationMoment=null;selectedEvents=null;MarkViews();ChangedAnalysis();
+    }
+    void SetRightNow(bool on)
+    {
+        rightNow=on;MarkTableMode();
+        if(on){investigationMoment=null;selectedEvents=null;if(investigationFrom!=null){investigationFrom=investigationTo=null;selectionFollows=false;analysisGraph.ClearSelection();}}
+        sortProperty=null;SetDetailKind();ConfigureTable();Refresh();_ = LoadHistory();
+    }
     void ChangedAnalysis()
     {
         appChartCancel?.Cancel();appCharts.Visibility=Visibility.Collapsed;analysisGraph.Visibility=Visibility.Visible;displayedApp=null;displayedResult=null;
-        if(!ready)return;historyCancel?.Cancel();SetDetailKind();appFilter.Visibility=analysisKind.SelectedIndex==4?Visibility.Visible:Visibility.Collapsed;
-        threshold.Visibility=analysisKind.SelectedIndex==3?Visibility.Visible:Visibility.Collapsed;
-        sortProperty=null;if(Historical)Unpause();if(Historical&&selected>=0)_ = LoadHistory();else {ConfigureTable();Refresh();}
+        if(!ready)return;historyCancel?.Cancel();followTimer.Stop();SetDetailKind();MarkViews();
+        threshold.Visibility=analysisView==1&&selected!=Folder?Visibility.Visible:Visibility.Collapsed;
+        if(selected!=Drive)analysisGraph.SetDrive(null);
+        sortProperty=null;historyText=liveNote="";ConfigureTable();Refresh();
+        if(selected>=0&&selected<Folder)_ = LoadHistory();
         UpdateHistoryStatus();
     }
     void UpdateHistoryStatus()
@@ -249,43 +338,41 @@ internal sealed partial class PerformancePanel
         historyStatus.ToolTip=monitor.HistoryIssue;
         historyStatus.Visibility=monitor.HistoryIssue is null?Visibility.Collapsed:Visibility.Visible;
     }
+    // Only the folder page draws its live samples; every other page reads history (MONITOR-36).
     void UpdateAnalysisGraph()
     {
-        UpdateHistoryStatus();if(Historical||selected<0)return;
-        var source=paused?frozenGraph:graphs[selected];string filter=GraphFilter;
-        if(filter.Length==0)analysisGraph.SetLive(source);
-        else{analysisGraph.SetHistory(FilteredLive(paused?frozenApps:monitor.ProcessHistory(),filter),100,source.GapSeconds);analysisGraph.SetEvents([]);}
-        SortRows();
-    }
-    // Sum of the matching processes per sample: CPU percent, or working sets as a share of physical RAM.
-    (DateTimeOffset,double?)[] FilteredLive(PerformanceProcessSnapshot[] snapshots,string filter)
-    {
-        bool ram=selected==Ram;double total=monitor.Latest?.Ram?.Total??0;
-        return snapshots.Select(snapshot=>
-        {
-            double sum=0;foreach(var app in snapshot.Apps)if(ProcessMatches(filter,app.Process,app.Pid))sum+=ram?app.Memory:app.Usage;
-            return(snapshot.Time,ram?total>0?sum*100/total:(double?)null:sum);
-        }).ToArray();
+        UpdateHistoryStatus();if(selected!=Folder)return;
+        analysisGraph.SetLive(paused?frozenGraph:graphs[Folder]);
     }
     void Pause()
     {
-        if(selected<0||Historical)return;
-        paused=true;pausedAt=DateTimeOffset.Now;frozenApps=monitor.ProcessHistory();frozenGraph=new();graphs[selected].CopyTo(frozenGraph);PauseLabel();
+        if(selected<0||historyEnd!=null)return;
+        paused=true;pausedAt=DateTimeOffset.Now;followTimer.Stop();
+        if(selected==Folder){frozenGraph=new();graphs[Folder].CopyTo(frozenGraph);}
+        PauseLabel();
     }
-    void Unpause(){if(!paused)return;paused=false;frozenApps=null;frozenGraph=null;PauseLabel();}
+    void Unpause(){if(!paused)return;paused=false;frozenGraph=null;PauseLabel();}
     void PauseLabel()
     {
-        pauseButton.Content=paused?"":"";string name=paused?"Resume live analysis":"Pause live analysis";
+        pauseButton.Content=paused?"":"";string name=paused?"Resume the analysis":"Pause the analysis";
         pauseButton.ToolTip=name;AutomationProperties.SetName(pauseButton,name);
+    }
+    // Now is offered only when there is something to return from.
+    void UpdateNavigation()
+    {
+        bool history=selected>=0&&selected<Folder;
+        nowButton.Visibility=history&&(historyEnd!=null||paused||investigationFrom!=null||investigationMoment!=null||selectedEvents!=null)?Visibility.Visible:Visibility.Collapsed;
+        pauseButton.Visibility=historyEnd==null?Visibility.Visible:Visibility.Collapsed;
+        range.IsEnabled=history;
+        tableModes.Visibility=selected is Cpu or Ram or Gpu&&analysisView==0?Visibility.Visible:Visibility.Collapsed;
     }
     void ProcessFilterChanged()
     {
-        SortRows();if(selected is not (Cpu or Ram))return;
-        if(!Historical)UpdateAnalysisGraph();
-        // Recorded activity is re-read once typing settles.
-        else if(analysisKind.SelectedIndex==0&&investigationMoment==null&&selectedEvents==null&&investigationFrom==null){filterDelay.Stop();filterDelay.Start();}
+        SortRows();
+        // The graph and the App view are read again from history once typing settles.
+        if(selected is Cpu or Ram||selected==Gpu&&analysisView==2){filterDelay.Stop();filterDelay.Start();}
     }
-    void ClearInvestigation(){investigationMoment=investigationFrom=investigationTo=null;selectedEvents=null;analysisGraph.ClearSelection();}
+    void ClearInvestigation(){investigationMoment=investigationFrom=investigationTo=null;selectedEvents=null;selectionFollows=false;analysisGraph.ClearSelection();}
     async Task ReadHover(Task previous,DateTimeOffset time,CancellationTokenSource cancellation)
     {
         await previous;
@@ -305,88 +392,206 @@ internal sealed partial class PerformancePanel
     }
     void ResetInvestigation()
     {
-        ClearInvestigation();historyEnd=null;historyWindow=null;Unpause();
-        changingRange=true;try{range.SelectedIndex=0;}finally{changingRange=false;}
-        SetDetailKind();if(Historical)_ = LoadHistory();else{ConfigureTable();Refresh();}
+        ClearInvestigation();historyEnd=null;Unpause();
+        SetDetailKind();ConfigureTable();Refresh();if(selected>=0&&selected<Folder)_ = LoadHistory();
     }
+    // Previous and Next move a selection by its own length, or else the window by the range; moving back
+    // freezes the graph, and reaching now follows again.
     void MoveHistory(int direction)
     {
-        var span=historyWindow??TimeSpan.FromMinutes(RangeMinutes());
-        var end=historyEnd??analysisGraph.To??DateTimeOffset.UtcNow;
-        historyEnd=end+span*direction;if(historyEnd>DateTimeOffset.UtcNow)historyEnd=DateTimeOffset.UtcNow;
-        ClearInvestigation();SetDetailKind();_ = LoadHistory();
+        if(selected<0||selected>=Folder)return;
+        var now=DateTimeOffset.UtcNow;var span=TimeSpan.FromMinutes(RangeMinutes());Unpause();
+        if(investigationFrom is {} from&&investigationTo is {} to)
+        {
+            var length=to-from;from+=length*direction;to+=length*direction;
+            if(to>now){from-=to-now;to=now;}
+            investigationFrom=from;investigationTo=to;investigationMoment=null;selectedEvents=null;
+            var end=historyEnd??shownTo??now;
+            if(from<end-span||to>end)end=to;
+            selectionFollows=to>=now-FollowSlack;historyEnd=selectionFollows?null:end;
+            analysisGraph.MoveSelection(from,to);
+        }
+        else
+        {
+            var end=(historyEnd??shownTo??now)+span*direction;
+            historyEnd=end>=now-FollowSlack?null:end;ClearInvestigation();
+        }
+        SetDetailKind();_ = LoadHistory();
     }
-    // MONITOR-35: the steps between 15 minutes and 24 hours. Index 0 follows the live hour; the last is a graph selection.
-    static readonly string[] Ranges=["Rolling hour","Last 15 minutes","Last 30 minutes","Last hour","Last 3 hours","Last 8 hours","Last 24 hours","Last 7 days","Last 30 days","Selected interval"];
-    static readonly int[] Minutes=[60,15,30,60,180,480,1440,10080,43200];
-    internal const int LastHourRange=3,SelectedRange=9;
-    int RangeMinutes()=>range.SelectedIndex==SelectedRange?Math.Clamp((int)Math.Ceiling((historyWindow??TimeSpan.FromHours(1)).TotalMinutes),1,43200):Minutes[Math.Clamp(range.SelectedIndex,0,Minutes.Length-1)];
-    void ShowEventsInTable(PerformanceFact[] events){investigationFrom=investigationTo=null;selectedEvents=events;investigationMoment=null;SetDetailKind();_ = LoadHistory();}
-    Task LoadHistory()
+    // MONITOR-36: the ranges; every one follows now.
+    static readonly string[] Ranges=["Last 15 minutes","Last 30 minutes","Last hour","Last 3 hours","Last 8 hours","Last 24 hours","Last 7 days","Last 30 days"];
+    static readonly int[] Minutes=[15,30,60,180,480,1440,10080,43200];
+    internal const int LastHourRange=2;
+    int RangeMinutes()=>Minutes[Math.Clamp(range.SelectedIndex,0,Minutes.Length-1)];
+    // A selection within this distance of the window's end is "at now".
+    TimeSpan FollowSlack=>TimeSpan.FromSeconds(Math.Max(15,RangeMinutes()*60/300d));
+    // Read again every window/720 seconds: 2 s for 15 minutes, 5 s for the hour, a minute from 12 hours.
+    TimeSpan FollowInterval=>TimeSpan.FromSeconds(Math.Max(analysisView==1?30:0,Math.Clamp(RangeMinutes()*60/720d,2,60)));
+    void ScheduleFollow()
     {
-        historyCancel?.Cancel();var previous=historyQuery;var cancellation=new CancellationTokenSource();historyCancel=cancellation;
-        return historyQuery=ReadHistory(previous,cancellation);
+        followTimer.Stop();
+        if(disposed||!Following||selected<0||selected>=Folder)return;
+        followTimer.Interval=FollowInterval;followTimer.Start();
     }
-    async Task ReadHistory(Task previous,CancellationTokenSource cancellation)
+    void FollowTick()
+    {
+        followTimer.Stop();
+        if(disposed||!Following||selected<0||selected>=Folder)return;
+        // Minimized or hidden: look again shortly instead of reading for nobody.
+        if(!Showing||!historyQuery.IsCompleted){followTimer.Interval=TimeSpan.FromSeconds(5);followTimer.Start();return;}
+        _ = LoadHistory(true);
+    }
+    void ShowEventsInTable(PerformanceFact[] events){investigationFrom=investigationTo=null;selectedEvents=events;investigationMoment=null;SetDetailKind();_ = LoadHistory();}
+    Task LoadHistory(bool tick=false)
+    {
+        historyCancel?.Cancel();followTimer.Stop();var previous=historyQuery;var cancellation=new CancellationTokenSource();historyCancel=cancellation;
+        return historyQuery=ReadHistory(previous,cancellation,tick);
+    }
+    void ShowDetail()
+    {
+        string text=selected==Folder?(paused?$"Paused at {pausedAt:T} · cards keep updating; Resume or Now returns to live":liveNote)
+            :TableLive&&liveNote.Length>0?historyText+(historyText.Length>0?" · ":"")+liveNote:historyText;
+        if(detailState.Text!=text)detailState.Text=text;
+        UpdateNavigation();
+    }
+    // Windows changes and the boot list for the Events view, read at most every ten minutes.
+    async Task<(List<Boot> Boots,string Changed)> EventsContext(CancellationToken cancel)
+    {
+        if(eventsContext.At!=default&&eventsContext.Source==historySource&&DateTimeOffset.UtcNow-eventsContext.At<TimeSpan.FromMinutes(10))return(eventsContext.Boots,eventsContext.Changed);
+        string changed=null;List<Boot> boots=[];
+        // Fixture history never reads this PC's diagnostics.
+        if(historySource==null)
+        {
+            changed=await PerformanceChanges.Check(monitor,cancel);
+            // Boot facts need the administrator session; without it the insights leave boots out.
+            boots=await ElevatedReads.Boots([],cancel)??[];
+        }
+        eventsContext=(DateTimeOffset.UtcNow,historySource,boots,changed);
+        return(boots,changed);
+    }
+    static PerformanceResult Events(PerformanceQuery query,double limit,CancellationToken cancel,string source,PerformanceSample[] live,PerformanceProcessSnapshot[] apps,List<Boot> boots,string changed)
+    {
+        var spikes=PerformanceHistory.Query(query with{Tool="find_spikes",Threshold=limit},cancel,source,live,apps);
+        var changes=PerformanceAdoptionFacts.Read(7,query,cancel,source,live,apps,changed,boots);
+        var insights=PerformanceAdoptionFacts.Read(8,query,cancel,source,live,apps,null,boots);
+        var rows=spikes.Rows.Concat(changes.Rows).Concat(insights.Rows).DistinctBy(x=>(x.Time,x.Name,x.Pid,x.Details)).OrderByDescending(x=>x.Time).ToArray();
+        string what=query.Metric=="disk"?$"drive I/O above {MainWindow.Fmt((long)limit)}/s":$"usage above {limit:0.#}%";
+        return new((changed is {Length:>0}?changed+" ":"")+$"Spikes ({what}), recorded events, Windows changes and insights. Missing observations are not zero.",rows.Take(query.Limit).ToArray(),[],rows.Length,rows.Length>query.Limit);
+    }
+    // MONITOR-37: the window's (or the selection's) average and peak, from the graph's own observations.
+    static string Summary((DateTimeOffset Time,double? Value,double? Peak)[] points,DateTimeOffset from,DateTimeOffset to,string metric,bool days)
+    {
+        var shown=points.Where(x=>x.Time>=from&&x.Time<=to&&x.Value!=null).ToArray();if(shown.Length==0)return "";
+        string Format(double value)=>metric=="disk"?MainWindow.Fmt((long)value)+"/s":$"{value:0.#}%";
+        var peak=shown.MaxBy(x=>x.Peak??x.Value);
+        return $"Average {Format(shown.Average(x=>x.Value.Value))} · peak {Format((peak.Peak??peak.Value).Value)} at {peak.Time.ToLocalTime().ToString(days?"g":"T")} · ";
+    }
+    // A reload keeps the selected row and the scroll position (MONITOR-37).
+    void ReplaceRows(PerformanceFact[] rows)
+    {
+        bool same=table.ItemsSource is PerformanceFact[];var old=same?table.SelectedItem as PerformanceFact:null;
+        var scroll=same?FindScroll(table):null;double offset=scroll?.VerticalOffset??0;
+        restoringRows=true;
+        try
+        {
+            table.ItemsSource=rows;SortRows(true);
+            if(old!=null&&rows.FirstOrDefault(x=>old.Pid!=null?x.Pid==old.Pid&&x.Started==old.Started&&x.Name==old.Name:x.Pid==null&&x.Name==old.Name&&x.Time==old.Time) is {} match)
+            {restoringRows=analysisView!=2;table.SelectedItem=match;}
+            if(offset>0&&scroll!=null){table.UpdateLayout();scroll.ScrollToVerticalOffset(offset);}
+        }
+        finally{restoringRows=false;}
+    }
+    static ScrollViewer FindScroll(DependencyObject parent)
+    {
+        for(int i=0;i<VisualTreeHelper.GetChildrenCount(parent);i++)
+        {var child=VisualTreeHelper.GetChild(parent,i);if(child is ScrollViewer scroll)return scroll;if(FindScroll(child) is {} found)return found;}
+        return null;
+    }
+    async Task ReadHistory(Task previous,CancellationTokenSource cancellation,bool tick)
     {
         await previous;
         try
         {
-            if(cancellation.IsCancellationRequested||disposed||selected<0)return;
-            if(selected==Folder){detailState.Text="Folder/file activity is live only; no background folder I/O history is retained.";table.ItemsSource=null;analysisGraph.Set([]);return;}
-            if(selected==Drive&&diskNumber==null){detailState.Text="Physical-drive history is unavailable for this path.";table.ItemsSource=null;analysisGraph.Set([]);analysisGraph.SetDrive([]);return;}
+            if(cancellation.IsCancellationRequested||disposed||selected<0||selected>=Folder)return;
+            if(selected==Drive&&diskNumber==null){historyText="Physical-drive history is unavailable for this path.";ShowDetail();analysisGraph.Set([]);analysisGraph.SetDrive([]);return;}
             string metric=selected switch{Ram=>"ram",Gpu=>"gpu",Drive=>"disk",_=>"cpu"};
-            string tool=analysisKind.SelectedIndex switch{2=>"get_top_processes",3=>"find_spikes",4=>"get_app_history",5=>"get_events",_=>"get_usage_summary"};
             if(!double.TryParse(threshold.Text,out double limit))throw new ArgumentException("Enter a numeric spike threshold");
             int minutes=RangeMinutes();
-            var to=historyEnd??DateTimeOffset.UtcNow;
-            var query=new PerformanceQuery(tool,minutes,metric,selected==Gpu?gpu:selected==Drive?diskNumber.Value.ToString(System.Globalization.CultureInfo.InvariantCulture):null,appFilter.Text,limit,500,investigationFrom??to-(historyWindow??TimeSpan.FromMinutes(minutes)),investigationTo??to);
-            var moment=investigationMoment;var events=selectedEvents;bool selectedRange=investigationFrom.HasValue;
-            if(selectedRange&&analysisKind.SelectedIndex==0&&selected!=Drive)query=query with{Tool="get_top_processes"};
+            var to=historyEnd??(paused?pausedAt:DateTimeOffset.UtcNow);var from=to-TimeSpan.FromMinutes(minutes);
+            // A selection that ends at now moves along with the window.
+            if(selectionFollows&&investigationFrom is {} following&&investigationTo is {} followingTo&&shownTo is {} before&&to>before)
+            {
+                var shift=to-before;investigationFrom=following+shift;investigationTo=followingTo+shift;analysisGraph.MoveSelection(investigationFrom.Value,investigationTo.Value);
+            }
+            var device=selected==Gpu?gpu:selected==Drive?diskNumber.Value.ToString(System.Globalization.CultureInfo.InvariantCulture):null;
+            var window=new PerformanceQuery("get_usage_summary",minutes,metric,device,null,limit,500,from,to);
+            var selectionFrom=investigationFrom;var selectionTo=investigationTo;
+            var tableQuery=window with{From=selectionFrom??from,To=selectionTo??to};
+            var moment=investigationMoment;var events=selectedEvents;int view=analysisView;bool tableLive=TableLive;
+            string filter=metric is "cpu" or "ram"?GraphFilter:"";string appName=processFilter.Text.Trim();
             // Freeze one shared-sampler snapshot for this request. No second
             // collector, recording setting, or live/recorded source switch.
             var live=includeLiveHistory?monitor.History():null;
             var apps=includeLiveHistory?monitor.ProcessHistory():null;
-            detailState.Text="Reading available history…";
-            int kind=analysisKind.SelectedIndex;
-            string filter=kind==0&&metric is "cpu" or "ram"?GraphFilter:"";long ramTotal=monitor.Latest?.Ram?.Total??0;
-            var work=Task.Run(async()=>
+            if(!tick){historyText="Reading available history…";ShowDetail();}
+            long ramTotal=monitor.Latest?.Ram?.Total??0;
+            var context=view==1&&!tableLive&&moment==null&&events==null?await EventsContext(cancellation.Token):default;
+            var work=Task.Run(()=>
             {
-                if(kind>=6)return(Result:await ReadAdoption(kind,query,cancellation.Token,live,apps),Timeline:(PerformanceTimelineData)null,Moment:(PerformanceMoment)null,Filtered:((DateTimeOffset,double?)[])null);
-                if(moment is {} time)
-                {
-                    var snapshot=PerformanceInvestigation.Moment(query,time,cancellation.Token,historySource,apps);
-                    return (Result:new PerformanceResult(snapshot.Status,snapshot.Apps,[],snapshot.Apps.Length,false),Timeline:metric=="disk"?PerformanceInvestigation.Read(query,cancellation.Token,historySource,live,apps):null,Moment:snapshot,Filtered:((DateTimeOffset,double?)[])null);
-                }
-                if(events!=null)return(Result:new PerformanceResult("Recorded events / sampled threshold spikes · select another graph moment to inspect contemporaneous apps.",events,[],events.Length,false),Timeline:metric=="disk"?PerformanceInvestigation.Read(query,cancellation.Token,historySource,live,apps):null,Moment:(PerformanceMoment)null,Filtered:((DateTimeOffset,double?)[])null);
-                var result=PerformanceHistory.Query(query,cancellation.Token,historySource,live,apps);
-                var timeline=selectedRange?null:PerformanceInvestigation.Read(query,cancellation.Token,historySource,live,apps);
+                var timeline=PerformanceInvestigation.Read(window,cancellation.Token,historySource,live,apps);
                 // MONITOR-25: with a process filter the activity line sums only the recorded matching processes.
-                var filtered=timeline!=null&&filter.Length>0?PerformanceHistory.FilteredActivity(metric,filter,query.From.Value,query.To.Value,ramTotal,cancellation.Token,historySource,apps):null;
-                return(Result:result,Timeline:timeline,Moment:(PerformanceMoment)null,Filtered:filtered);
-            },cancellation.Token);historyWork=work;var loaded=await work;var result=loaded.Result;
+                var filtered=filter.Length>0?PerformanceHistory.FilteredActivity(metric,filter,from,to,ramTotal,cancellation.Token,historySource,apps):null;
+                PerformanceResult result=null;PerformanceMoment snapshot=null;
+                if(!tableLive)
+                {
+                    if(moment is {} time){snapshot=PerformanceInvestigation.Moment(window,time,cancellation.Token,historySource,apps);result=new(snapshot.Status,snapshot.Apps,[],snapshot.Apps.Length,false);}
+                    else if(events!=null)result=new("Recorded events / sampled threshold spikes · select another graph moment to inspect contemporaneous apps.",events,[],events.Length,false);
+                    else if(view==1)result=Events(tableQuery,limit,cancellation.Token,historySource,live,apps,context.Boots,context.Changed);
+                    else if(view==2&&appName.Length>0)result=PerformanceHistory.Query(tableQuery with{Tool="get_app_history",Name=appName},cancellation.Token,historySource,live,apps);
+                    else
+                    {
+                        result=PerformanceHistory.Query(tableQuery with{Tool="get_top_processes"},cancellation.Token,historySource,live,apps);
+                        result=result with{Rows=PerformanceHistory.PeakTimes(tableQuery with{Tool="get_top_processes"},result.Rows,cancellation.Token,historySource,apps)};
+                    }
+                }
+                return(Timeline:timeline,Filtered:filtered,Result:result,Moment:snapshot);
+            },cancellation.Token);historyWork=work;var loaded=await work;
             if(cancellation.IsCancellationRequested||disposed)return;
-            displayedQuery=query;displayedResult=result;displayedApp=null;
-            table.View=PerformanceCells.HistoryView(moment.HasValue,metric);table.ItemsSource=result.Rows;sortProperty=null;SortRows();
-            if(kind==4&&result.Rows.Length>0)table.SelectedIndex=0;
+            shownTo=to;
+            var timeline=loaded.Timeline;
+            var points=loaded.Filtered?.Select(x=>(x.Item1,x.Item2,x.Item2)).ToArray()??timeline.Activity.Points.Select(x=>(x.Time,x.Value,x.Peak)).ToArray();
+            analysisGraph.SetHistory(points.Select(x=>(x.Item1,x.Item3??x.Item2)).ToArray(),metric=="disk"?0:100,Math.Max(15,(to-from).TotalSeconds/600*2));
+            analysisGraph.SetEvents(timeline.Events);
+            analysisGraph.SetDrive(selected==Drive?timeline.Activity.DrivePoints:null);
             if(loaded.Moment is {} snapshot)analysisGraph.SetMoment(snapshot,metric);
-            if(loaded.Timeline is {} timeline)
+            var result=loaded.Result;
+            if(result!=null)
             {
-                analysisGraph.SetHistory(loaded.Filtered??timeline.Activity.Points.Select(x=>(x.Time,x.Peak??x.Value)).ToArray(),metric=="disk"?0:100,Math.Max(15,(query.To.Value-query.From.Value).TotalSeconds/600*2));
-                analysisGraph.SetEvents(timeline.Events);
+                displayedQuery=tableQuery;displayedResult=result;
+                string shape=$"{moment.HasValue}|{metric}";
+                if(shape!=tableShape||table.ItemsSource is not PerformanceFact[]){table.View=PerformanceCells.HistoryView(moment.HasValue,metric);tableShape=shape;sortProperty=null;}
+                ReplaceRows(result.Rows);
+                if(view==2&&appName.Length>0&&table.SelectedItem==null&&result.Rows.Length>0)table.SelectedIndex=0;
             }
-            if(selected==Drive&&kind==0)
-            {
-                var activity=loaded.Timeline?.Activity??result;
-                analysisGraph.SetHistory(activity.Points.Select(x=>(x.Time,x.Peak??x.Value)).ToArray(),0,Math.Max(15,(query.To.Value-query.From.Value).TotalSeconds/600*2));
-                analysisGraph.SetDrive(activity.DrivePoints);
-            }
-            string status=loaded.Timeline is {}?$"{query.From.Value.ToLocalTime():g} – {query.To.Value.ToLocalTime():g} · "+(loaded.Filtered!=null?$"graph sums recorded processes matching “{filter}”":"observed peaks")+"; gaps retained":result.Status;
-            detailState.Text=(selectedRange?$"Selected {query.From.Value.ToLocalTime():g} – {query.To.Value.ToLocalTime():g} · ":"")+status+(result.Truncated?$" Showing {result.Rows.Length:N0} of {result.Total:N0} rows; refine the range.":"")+(loaded.Timeline is {EventCount:>0} rail?$" · {rail.Events.Length:N0} of {rail.EventCount:N0} markers":"");
+            else{displayedQuery=window;displayedResult=timeline.Activity;}
+            if(events!=null){historyText=result.Status;ShowDetail();return;}
+            string Local(DateTimeOffset time)=>time.ToLocalTime().ToString("g");
+            string text=(paused?$"Paused at {pausedAt.ToLocalTime():T} · ":"")
+                +(selectionFrom is {} a&&selectionTo is {} b?$"Selected {Local(a)} – {Local(b)} · ":$"{Local(from)} – {Local(to)} · ")
+                +(historyEnd!=null?$"Frozen at {Local(to)} · ":"")
+                +Summary(points,selectionFrom??from,selectionTo??to,metric,minutes>=1440);
+            string note=result==null?(loaded.Filtered!=null?$"graph sums recorded processes matching “{filter}”":"observed peaks; gaps retained")
+                :view==2&&appName.Length==0&&moment==null?"Pick an app to see its CPU, RAM and GPU over this window · "+result.Status:result.Status;
+            historyText=text+note+(result?.Truncated==true?$" Showing {result.Rows.Length:N0} of {result.Total:N0} rows; refine the range.":"")+(timeline is {EventCount:>0} rail?$" · {rail.Events.Length:N0} of {rail.EventCount:N0} markers":"");
+            ShowDetail();
         }
         catch(OperationCanceledException)when(cancellation.IsCancellationRequested){}
         catch(Exception ex)when(ex is ArgumentException or IOException or UnauthorizedAccessException or Microsoft.Data.Sqlite.SqliteException)
-        {if(!cancellation.IsCancellationRequested&&!disposed){detailState.Text="History unavailable: "+ex.Message;table.ItemsSource=null;analysisGraph.Set([]);}}
-        finally {if(!ReferenceEquals(historyCancel,cancellation))cancellation.Dispose();}
+        {if(!cancellation.IsCancellationRequested&&!disposed){historyText="History unavailable: "+ex.Message;ShowDetail();if(!TableLive)table.ItemsSource=null;analysisGraph.Set([]);}}
+        finally
+        {
+            if(ReferenceEquals(historyCancel,cancellation)&&!cancellation.IsCancellationRequested)ScheduleFollow();
+            if(!ReferenceEquals(historyCancel,cancellation))cancellation.Dispose();
+        }
     }
 }

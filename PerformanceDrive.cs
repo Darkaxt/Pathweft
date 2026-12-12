@@ -112,13 +112,8 @@ internal sealed partial class PerformancePanel
     void RefreshDrive(PerformanceSample[] samples)
     {
         driveHealthPanel.Visibility=selected==Drive?Visibility.Visible:Visibility.Collapsed;
-        bool activity=selected==Drive&&analysisKind.SelectedIndex==0;
-        if(!activity)analysisGraph.SetDrive(null);
-        else if(!Historical&&!paused)analysisGraph.SetDrive(samples.Select(s=>
-        {
-            var d=WindowsPerformanceCounters.ForDisk(s,diskNumber);
-            return new DrivePoint(s.Time,d?.Read,d?.Write,d?.LatencyMs,d?.Busy);
-        }).ToArray());
+        // MONITOR-36: the drive graph is read from history with the rest of the window (ReadHistory).
+        if(selected!=Drive)analysisGraph.SetDrive(null);
         if(selected!=Drive)return;
         if(healthDisk!=diskNumber||healthElevated!=AdministratorSession.Available)
         {driveHealth=null;healthAt=default;healthDisk=diskNumber;healthElevated=AdministratorSession.Available;}

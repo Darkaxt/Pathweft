@@ -1,0 +1,122 @@
+#if DEBUG
+using System.IO;
+using System.Windows.Threading;
+
+namespace FileExplorer;
+public partial class MainWindow
+{
+    // S179 (owner on 1.1.207: "the network design in much more intuitive and consistent"; "go ahead with this first round"):
+    // MONITOR-36 ranges that follow now, MONITOR-37 the window's process table and Right now, MONITOR-38 the network-style
+    // bar with Graph/Events/App and one Export menu, MAINT-104 Boot times under Maintenance > Startup.
+    async Task VerifyRedesign179(string root,Action<bool,string> check)
+    {
+        string path=Path.Combine(root,"redesign.sqlite");
+        var now=DateTimeOffset.UtcNow;now=now.AddTicks(-(now.UtcTicks%TimeSpan.TicksPerSecond));
+        var start=now.AddMinutes(-30);long started=start.AddMinutes(-5).UtcTicks;var peakAt=start.AddSeconds(600);
+        Settings.PerformanceRetention=1;
+        using(var store=new PerformanceHistory(path))
+        {
+            for(int i=0;i<170;i++)
+            {
+                var at=start.AddSeconds(i*10);double cpu=at==peakAt?96:20;
+                var busy=new ProcessMetric(4321,started,"redesign-busy",at==peakAt?70:10,512L*1024*1024);
+                var quiet=new ProcessMetric(4322,started,"redesign-quiet",2,64L*1024*1024);
+                store.Record(new PerformanceSample(at,cpu,[],[],null,new(40,100)),[busy,quiet],null);
+            }
+            check(store.Issue==null,"S179 fixture history records two processes for 28 minutes");
+        }
+        string Capture(string name)
+        {
+            string dir=Environment.GetEnvironmentVariable("PATHWEFT_NETWORK_CAPTURE");
+            if(!string.IsNullOrEmpty(dir)){Directory.CreateDirectory(dir);return dir;}
+            return root;
+        }
+        async Task Shot(string name){await Dispatcher.InvokeAsync(UpdateLayout,DispatcherPriority.ApplicationIdle);await S1Verification.Snapshot(this,Capture(name),"s179-"+name);}
+
+        performance.SetHistorySourceForVerification(path);performance.Select(PerformancePanel.Cpu);await performance.HistoryForVerification(0);
+        await Dispatcher.InvokeAsync(UpdateLayout,DispatcherPriority.ApplicationIdle);
+        // MONITOR-36
+        var ranges=performance.RangesForVerification;
+        check(ranges.SequenceEqual(["Last 15 minutes","Last 30 minutes","Last hour","Last 3 hours","Last 8 hours","Last 24 hours","Last 7 days","Last 30 days"])&&ranges[PerformancePanel.LastHourRange]=="Last hour",
+            "MONITOR-36 the ranges run from 15 minutes to 30 days, with no Rolling hour or Selected interval, and the last hour is the default: "+string.Join(", ",ranges));
+        check(performance.FollowingForVerification&&performance.FollowIntervalForVerification==TimeSpan.FromSeconds(5)&&!performance.NowShownForVerification,
+            "MONITOR-36 the last hour follows now, read again every 5 seconds, with no Now button to return to: "+performance.FollowIntervalForVerification);
+        // MONITOR-37
+        var rows=performance.RowsForVerification.OfType<PerformanceFact>().ToArray();
+        var busyRow=rows.FirstOrDefault(x=>x.Name=="redesign-busy");
+        check(rows.Length==2&&busyRow!=null&&busyRow.PeakAt==peakAt&&busyRow.Peak==70&&!performance.LiveTableForVerification,
+            "MONITOR-37 the table lists the processes over the window with their peak and when it peaked: "+string.Join(", ",rows.Select(x=>$"{x.Name} peak {x.Peak} at {x.PeakAt:T}")));
+        string text=performance.HistoryTextForVerification;
+        check(text.Contains("Average 2")&&text.Contains("peak 96% at"),"MONITOR-37 the bar above the table gives the window's average and peak: "+text);
+        var bar=performance.DetailBarForVerification(text);
+        check(bar.Pills.Any(x=>x.StartsWith("Average "))&&bar.Pills.Any(x=>x.StartsWith("Peak 96%")),"MONITOR-37 average and peak are chips in the bar: "+string.Join(" | ",bar.Pills));
+        await Shot("graph-window");
+        // The selection and the table's selected row survive a follow read; a newer sample appears.
+        performance.SelectedRowForVerification=busyRow;
+        using(var store=new PerformanceHistory(path))store.Record(new PerformanceSample(DateTimeOffset.UtcNow,30,[],[],null,new(40,100)),[new ProcessMetric(4321,started,"redesign-busy",10,512L*1024*1024)],null);
+        var newest=DateTimeOffset.UtcNow.AddSeconds(-2);
+        await performance.FollowTickForVerification();
+        check(performance.TimelineForVerification.To>=newest&&performance.SelectedRowForVerification is PerformanceFact {Name:"redesign-busy"},
+            "MONITOR-36 a follow read draws the newer sample and keeps the selected row: "+performance.TimelineForVerification.To?.ToString("T"));
+        // Previous holds the graph still; Now follows again.
+        performance.MoveHistoryForVerification(-1);await performance.InvestigationReadyForVerification;
+        check(performance.HistoryTextForVerification.Contains("Frozen at")&&!performance.FollowingForVerification&&performance.NowShownForVerification,
+            "MONITOR-36 Previous freezes the window away from now and offers Now: "+performance.HistoryTextForVerification);
+        performance.ResetInvestigationForVerification();await performance.InvestigationReadyForVerification;
+        check(performance.FollowingForVerification&&!performance.HistoryTextForVerification.Contains("Frozen"),"MONITOR-36 Now follows the present again");
+        // A selection ending at now follows; one in the past freezes.
+        performance.TimelineForVerification.SelectRangeForVerification(start.AddSeconds(500),start.AddSeconds(700));await performance.InvestigationReadyForVerification;
+        check(performance.HistoryTextForVerification.StartsWith("Selected")&&performance.HistoryTextForVerification.Contains("Frozen at")&&performance.RowsForVerification.OfType<PerformanceFact>().Any(x=>x.Name=="redesign-busy"&&x.PeakAt==peakAt),
+            "MONITOR-36 a selection in the past holds the graph and lists the processes over the selection: "+performance.HistoryTextForVerification);
+        performance.ResetInvestigationForVerification();await performance.InvestigationReadyForVerification;
+        // Right now: the live process list; a graph moment returns to history.
+        await performance.RightNowForVerification(true);
+        check(performance.LiveTableForVerification,"MONITOR-37 Right now shows the live per-second process list");
+        await Shot("right-now");
+        performance.TimelineForVerification.SelectMomentForVerification(peakAt);await performance.InvestigationReadyForVerification;
+        check(!performance.LiveTableForVerification&&performance.RowsForVerification.OfType<PerformanceFact>().Any(x=>x.Name=="redesign-busy"),"MONITOR-37 clicking a graph moment shows that moment's processes and leaves Right now");
+        performance.ResetInvestigationForVerification();await performance.InvestigationReadyForVerification;
+        // MONITOR-38
+        check(performance.ViewsForVerification.SequenceEqual(["Graph","Events","App"])&&performance.ExportFormatsForVerification.SequenceEqual(["CSV","JSON","HTML"])
+            &&performance.AnalysisButtonsForVerification("Refresh analysis")==0&&performance.AnalysisButtonsForVerification("Export what is shown: CSV, JSON or HTML")==1,
+            "MONITOR-38 the bar has the Graph, Events and App pill, one Export menu with three formats and no Refresh: "+string.Join(", ",performance.ViewsForVerification)+" / "+string.Join(", ",performance.ExportFormatsForVerification));
+        await performance.ViewSetForVerification(1);
+        var events=performance.RowsForVerification.OfType<PerformanceFact>().ToArray();
+        check(events.Any(x=>x.PeakAt==peakAt)&&performance.HistoryTextForVerification.Contains("Windows changes and insights"),
+            "MONITOR-38 Events lists the window's spikes with recorded events, Windows changes and insights: "+performance.HistoryTextForVerification);
+        await Shot("events");
+        await performance.AdoptionForVerification(2,null,started);
+        check(!performance.HistoryTextForVerification.Contains("unavailable")&&performance.HistoryTextForVerification.Contains("Pick an app")&&performance.RowsForVerification.Length==2&&performance.AppChartsVisibleForVerification,
+            "MONITOR-38 App without a name lists the window's apps, and picking one shows its CPU, RAM and GPU charts: "+performance.HistoryTextForVerification);
+        await Shot("app");
+        await performance.AdoptionForVerification(2,"redesign-quiet");
+        check(performance.RowsForVerification.OfType<PerformanceFact>().All(x=>x.Name=="redesign-quiet")&&performance.AppChartsVisibleForVerification,"MONITOR-38 the process filter names the App view's app");
+        performance.SetProcessFilterForVerification("");await performance.ViewSetForVerification(0);
+        performance.Select(PerformancePanel.Drive);
+        check(performance.ViewsForVerification.SequenceEqual(["Graph","Events"]),"MONITOR-38 the drive page offers Graph and Events");
+        performance.SetHistorySourceForVerification(null);performance.LiveForVerification();performance.Select(-1);
+
+        // MAINT-104: fixture boots only; never this PC's boot log.
+        var boots=new List<Boot>
+        {
+            new(now.UtcDateTime.AddDays(-2),48,31,12,[]),
+            new(now.UtcDateTime.AddDays(-1),95,72,14,[new("fixture-driver",4.2),new("fixture-updater",2.5)]),
+            new(now.UtcDateTime.AddHours(-3),40,28,12,[]),
+        };
+        // The view Maintenance > Startup shows (MaintenancePanel.ShowPage), drawn on its own so this test reads no startup data.
+        var bootView=new BootTimesView{Width=640,Background=Background};bootView.Resources.MergedDictionaries.Add(Resources);
+        var shown=bootView.ForVerification(boots);
+        check(shown.Bars==3&&shown.Text.Contains("28 s to the desktop")&&shown.Text.Contains("nothing slowed it"),"MAINT-104 Boot times draws a bar per start and describes the newest: "+shown.Text);
+        string slow=bootView.SelectForVerification(1);
+        check(slow.Contains("72 s to the desktop")&&slow.Contains("settled after 95 s")&&slow.Contains("slowed by fixture-driver +4.2 s, fixture-updater +2.5 s"),"MAINT-104 selecting a start names what slowed it: "+slow);
+        bootView.Measure(new System.Windows.Size(640,double.PositiveInfinity));bootView.Arrange(new System.Windows.Rect(bootView.DesiredSize));bootView.UpdateLayout();
+        var dpi=System.Windows.Media.VisualTreeHelper.GetDpi(this);
+        var image=new System.Windows.Media.Imaging.RenderTargetBitmap((int)Math.Ceiling(640*dpi.DpiScaleX),(int)Math.Ceiling(bootView.DesiredSize.Height*dpi.DpiScaleY),dpi.PixelsPerInchX,dpi.PixelsPerInchY,System.Windows.Media.PixelFormats.Pbgra32);
+        image.Render(bootView);var png=new System.Windows.Media.Imaging.PngBitmapEncoder();png.Frames.Add(System.Windows.Media.Imaging.BitmapFrame.Create(image));
+        using(var stream=File.Create(Path.Combine(Capture("boot"),"s179-boot-times.png")))png.Save(stream);
+        check(bootView.ActualHeight>90,"MAINT-104 the boot bars take their height: "+bootView.ActualHeight);
+        var none=bootView.ForVerification([]);
+        check(none.Bars==0&&none.Text=="Windows has no boot times recorded yet.","MAINT-104 no recorded boots is one line, not an empty chart: "+none.Text);
+    }
+}
+#endif

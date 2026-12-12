@@ -26,6 +26,8 @@ internal sealed class MaintenancePanel : Border,IAsyncDisposable
     readonly Grid[] cardBars=new Grid[Categories.Length];readonly TextBlock[] cardLegends=new TextBlock[Categories.Length];readonly CardPart[][] cardParts=Enumerable.Range(0,Categories.Length).Select(_=>Array.Empty<CardPart>()).ToArray();
     // #48 WU-01: Windows Update is its own page in place of the table.
     readonly WindowsUpdateView updateView=new(){Visibility=Visibility.Collapsed};ScrollViewer pageScroll;
+    // MAINT-104: Boot times above the Startup table.
+    readonly BootTimesView bootTimes=new();
     internal WindowsUpdateView UpdateViewForVerification=>updateView;
     TextBlock appsBreakdown=>cardLegends[4];Grid appsBar=>cardBars[4];string appsOptional="";string fullDescription="";
     internal static readonly double[] AppShades=[1,.72,.52,.38,.27,.19];
@@ -161,7 +163,7 @@ internal sealed class MaintenancePanel : Border,IAsyncDisposable
         packages=new WindowsAppsController(this,table);
         packages.InstalledChanged+=()=>ShowAppCounts(packages.InstalledEntries);
         packages.Queue.Changed+=()=>Dispatcher.InvokeAsync(()=>{if(!disposed&&!busy&&Category=="Windows apps"&&packages.IsLoaded&&loadedRows.TryGetValue(Category,out var shown))ShowRowCount(Category,shown);});
-        var intro=new StackPanel();description.SetResourceReference(TextBlock.ForegroundProperty,"Muted");intro.Children.Add(description);
+        var intro=new StackPanel();description.SetResourceReference(TextBlock.ForegroundProperty,"Muted");intro.Children.Add(description);intro.Children.Add(bootTimes);
         intro.Children.Add(packages.TopBar);intro.Children.Add(packages.WarningBanner);intro.Children.Add(packages.EmptyStateBanner);
         body.Children.Add(intro);
         groups.SetResourceReference(StyleProperty,"PreviewClipCombo");AutomationProperties.SetName(groups,"Maintenance category filter");
@@ -845,6 +847,7 @@ internal sealed class MaintenancePanel : Border,IAsyncDisposable
     {
         pageScroll.Visibility=updates?Visibility.Collapsed:Visibility.Visible;updateView.Visibility=updates?Visibility.Visible:Visibility.Collapsed;
         if(!updates)packages.SetVisible(Category=="Windows apps");
+        if(!updates&&Category=="Startup"&&!disposed)_ = bootTimes.Show(reading.Token);else bootTimes.Hide();
     }
     // The card: available updates, with a bar of the groups.
     void UpdateCard()

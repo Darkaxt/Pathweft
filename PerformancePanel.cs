@@ -102,7 +102,7 @@ internal sealed partial class PerformancePanel : StackPanel,IAsyncDisposable
         if(!disposed&&!Dispatcher.HasShutdownStarted)_ = Dispatcher.BeginInvoke(()=>
         {
             if(disposed||folder!=path)return;
-            diskNumber=resolved.Disk;traceFolder=resolved.Folder;volumeRoot=resolved.Volume;Refresh();if(selected==Drive&&Historical)_ = LoadHistory();_ = UpdateScope();MaybeEnableIo();
+            diskNumber=resolved.Disk;traceFolder=resolved.Folder;volumeRoot=resolved.Volume;Refresh();if(selected==Drive)_ = LoadHistory();_ = UpdateScope();MaybeEnableIo();
         });
     }
 #if DEBUG
@@ -128,14 +128,15 @@ internal sealed partial class PerformancePanel : StackPanel,IAsyncDisposable
         MarkNetworkWidgets();
         ConfigureTable();Refresh();_ = UpdateScope();
         AnalysisChanged?.Invoke();
-        if(index>=0&&index!=Network&&Historical)_ = LoadHistory();
-        if(index<0)historyCancel?.Cancel();
+        if(index>=0&&index!=Network){if(index==Drive&&analysisView==2)analysisView=0;ChangedAnalysis();}
+        if(index<0||index==Network){historyCancel?.Cancel();followTimer.Stop();}
         if(index>=0&&index!=previous)Motion.Swap(details);
         if(hadFocus){if(index>=0)table.Focus();else if(previous>=0)buttons[previous].Focus();}
     }
     void ConfigureTable()
     {
         var view=new GridView{AllowsColumnReorder=false};
+        tableShape=null;
         if(selected is Cpu or Ram&&!Historical){ConfigureProcessTable(view);table.View=view;return;}
         void Column(string title,string property,double width)=>view.Columns.Add(new GridViewColumn{Header=title,DisplayMemberBinding=new Binding(property),Width=width});
         if(selected==Gpu)view.Columns.Add(new GridViewColumn{Header="Process",CellTemplate=ProcessCell(null),Width=200});
@@ -199,8 +200,8 @@ internal sealed partial class PerformancePanel : StackPanel,IAsyncDisposable
         RefreshNetworkCard();
         if(selected<0||selected==Network)return;
         columnsButton.Visibility=selected is Cpu or Ram&&!Historical?Visibility.Visible:Visibility.Collapsed;
-        processFilter.Visibility=selected is Cpu or Ram?Visibility.Visible:Visibility.Collapsed;
-        pauseButton.Visibility=Historical?Visibility.Collapsed:Visibility.Visible;
+        processFilter.Visibility=selected is Cpu or Ram||selected==Gpu&&analysisView==2?Visibility.Visible:Visibility.Collapsed;
+        UpdateNavigation();
         UpdateProcessActions();
         UpdateAnalysisGraph();
         RefreshDrive(history);
@@ -214,21 +215,21 @@ internal sealed partial class PerformancePanel : StackPanel,IAsyncDisposable
         enable.Visibility=!Historical&&selected>=Drive&&io?.Connected!=true?Visibility.Visible:Visibility.Collapsed;
         enable.IsEnabled=!enabling&&traceFolder!=null;
         if(Historical)return;
-        if(paused){detailState.Text=$"Paused at {pausedAt:T} · cards keep updating; Resume or Now returns to live";return;}
+        if(paused){ShowDetail();return;}
         if(selected<Drive)
         {
-            detailState.Text=selected==Cpu?"CPU usage across all logical processors · inaccessible processes omitted":selected==Ram?"Process working sets may share pages; their sum is not system RAM usage":"Busiest GPU engine · "+adapter?.Name;
-            if(GraphFilter is {Length:>0} filter)detailState.Text=$"Graph sums sampled processes matching “{filter}”"+(selected==Ram?" as a share of physical RAM":"");
+            liveNote=selected==Cpu?"CPU usage across all logical processors · inaccessible processes omitted":selected==Ram?"Process working sets may share pages; their sum is not system RAM usage":"Busiest GPU engine · "+adapter?.Name;
+            if(GraphFilter is {Length:>0} filter)liveNote=$"Graph sums sampled processes matching “{filter}”"+(selected==Ram?" as a share of physical RAM":"");
             if(selected is Cpu or Ram)RefreshProcessRows(monitor.Details);
             else {var details=monitor.Details;ShowRows(details,$"{selected}|{gpu}",()=>selected==Gpu?details.Where(x=>x.Adapter==gpu).ToArray():details.OrderByDescending(x=>x.Memory).ToArray());}
         }
         else
         {
-            detailState.Text=traceFolder==null?"File I/O measurement unavailable for this path":io?.Latest.State??"Enable detailed I/O — Windows will ask for administrator permission";
-            if(io?.Latest.Lost>0)detailState.Text+=$" · {io.Latest.Lost:N0} observations lost";
+            liveNote=traceFolder==null?"File I/O measurement unavailable for this path":io?.Latest.State??"Enable detailed I/O — Windows will ask for administrator permission";
+            if(io?.Latest.Lost>0)liveNote+=$" · {io.Latest.Lost:N0} observations lost";
             var latest=io?.Latest;ShowRows(latest,$"{selected}|{ioPinChanges}",()=>latest==null&&ioPins.Count==0?null:IoTableRows(latest?.Rows));
         }
-        SortRows();
+        SortRows();ShowDetail();
     }
     static string PathRoot(string path)=>string.IsNullOrWhiteSpace(path)||!Path.IsPathFullyQualified(path)?null:Path.GetPathRoot(path);
     static string Rate(double bytes)=>MainWindow.Fmt((long)Math.Max(0,bytes))+"/s";
@@ -285,7 +286,7 @@ internal sealed partial class PerformancePanel : StackPanel,IAsyncDisposable
     static async Task Retire(PerformanceIoClient client,Task previous){await previous.ConfigureAwait(false);await client.DisposeAsync().ConfigureAwait(false);}
     public async ValueTask DisposeAsync()
     {
-        disposed=true;filterDelay.Stop();networkTimer.Stop();networkDigestTimer.Stop();scannerTimer.Stop();scannerCancel?.Cancel();networkCancel?.Cancel();historyCancel?.Cancel();hoverCancel?.Cancel();metadataStopped.Cancel();appChartCancel?.Cancel();
+        disposed=true;filterDelay.Stop();followTimer.Stop();networkTimer.Stop();networkDigestTimer.Stop();scannerTimer.Stop();scannerCancel?.Cancel();networkCancel?.Cancel();historyCancel?.Cancel();hoverCancel?.Cancel();metadataStopped.Cancel();appChartCancel?.Cancel();
         // Closed can synchronously drain us on the UI thread. Wait only for
         // native/background reads, never their UI presentation continuation.
         try{await Task.WhenAll(historyWork,hoverWork,metadataRead,appChartRead,healthWork,handleWork).ConfigureAwait(false);}

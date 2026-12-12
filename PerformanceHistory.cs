@@ -179,6 +179,46 @@ internal sealed partial class PerformanceHistory : IDisposable
         if(query.Tool=="get_app_history"&&string.IsNullOrWhiteSpace(query.Name))throw new ArgumentException("App name is required");
         if(query.From.HasValue!=query.To.HasValue||query.From>=query.To||query.To-query.From>TimeSpan.FromDays(30))throw new ArgumentException("Use an ordered from/to range of at most 30 days");
     }
+    // MONITOR-37: when each listed process peaked over the window. Uses the identity index (name,pid,start,t)
+    // for at most 100 rows; recent snapshots still in memory count too. Rows keep their MCP payload: the
+    // peak moment goes into Time (the table's "Observed / peak time") and the table-only PeakAt.
+    internal static PerformanceFact[] PeakTimes(PerformanceQuery query,PerformanceFact[] rows,CancellationToken cancel=default,string source=null,PerformanceProcessSnapshot[] liveApps=null)
+    {
+        if(rows.Length==0||query.Metric=="disk"||query.From==null||query.To==null)return rows;
+        bool gpu=query.Metric=="gpu";string column=query.Metric=="ram"?"memory":gpu?"usage":"cpu";string path=source??FilePath;
+        long liveStart=liveApps is {Length:>0}?liveApps[0].Time.ToUnixTimeMilliseconds():long.MaxValue;
+        var result=rows.ToArray();
+        using var db=File.Exists(path)?Open(path,true):null;using var command=db?.CreateCommand();
+        if(command!=null)
+        {
+            command.CommandText=$"SELECT t,{column} FROM {(gpu?"gpu_apps":"apps")} WHERE name=$n AND pid=$p AND start=$s AND t BETWEEN $from AND $to AND t<$live"+(gpu?" AND ($device='' OR adapter=$device)":"")+$" ORDER BY {column} DESC LIMIT 1";
+            command.Parameters.AddWithValue("$from",query.From.Value.ToUnixTimeMilliseconds());command.Parameters.AddWithValue("$to",query.To.Value.ToUnixTimeMilliseconds());
+            command.Parameters.AddWithValue("$live",liveStart);if(gpu)command.Parameters.AddWithValue("$device",query.Device??"");
+            command.Parameters.Add("$n",Microsoft.Data.Sqlite.SqliteType.Text);command.Parameters.Add("$p",Microsoft.Data.Sqlite.SqliteType.Integer);command.Parameters.Add("$s",Microsoft.Data.Sqlite.SqliteType.Integer);
+        }
+        for(int i=0;i<result.Length&&i<100;i++)
+        {
+            cancel.ThrowIfCancellationRequested();var row=result[i];if(row.Pid is not {} pid)continue;
+            DateTimeOffset? at=null;double best=double.MinValue;
+            if(command!=null)
+            {
+                command.Parameters["$n"].Value=row.Name;command.Parameters["$p"].Value=pid;command.Parameters["$s"].Value=row.Started;
+                using var reader=command.ExecuteReader();
+                if(reader.Read()){at=DateTimeOffset.FromUnixTimeMilliseconds(reader.GetInt64(0));best=reader.IsDBNull(1)?0:reader.GetDouble(1);}
+            }
+            foreach(var snapshot in liveApps??[])
+            {
+                if(snapshot.Time<query.From||snapshot.Time>query.To)continue;
+                foreach(var app in gpu?snapshot.GpuApps:snapshot.Apps)
+                {
+                    if(app.Pid!=pid||app.Started!=row.Started||app.Process!=row.Name||gpu&&query.Device!=null&&app.Adapter!=query.Device)continue;
+                    double value=query.Metric=="ram"?app.Memory:app.Usage;if(value>best){best=value;at=snapshot.Time;}
+                }
+            }
+            if(at is {} peak)result[i]=row with{Time=peak,PeakAt=peak};
+        }
+        return result;
+    }
     // MONITOR-25: activity line for a process filter. Each recorded sample sums the matching
     // processes (CPU percent, or working sets as a share of physical RAM); the line keeps
     // each of at most 600 intervals' peak. Unrecorded processes and intervals stay absent.

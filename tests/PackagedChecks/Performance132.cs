@@ -10,7 +10,6 @@ sealed partial class PackageProbe
         var panel=owner.GetType().GetField("performance",Flags).GetValue(owner);var type=panel.GetType();
         Call(type,panel,"Select",0);
         var range=(ComboBox)type.GetField("range",Flags).GetValue(panel);range.SelectedIndex=3;
-        var kind=(ComboBox)type.GetField("analysisKind",Flags).GetValue(panel);kind.SelectedIndex=1;
         async Task Ready()=>await(Task)type.GetField("historyQuery",Flags).GetValue(panel);
         await Ready();
         var chart=type.GetField("analysisGraph",Flags).GetValue(panel);
@@ -34,7 +33,8 @@ sealed partial class PackageProbe
         var live=Call(monitor.GetType(),monitor,"History");
         var liveResult=Call(history,null,"Query",Activator.CreateInstance(Type("PerformanceQuery"),Flags,null,new object[]{"get_usage_summary",60,"cpu",null,null,80d,100,null,null},null),CancellationToken.None,Path.Combine(root,"not-recorded.sqlite"),live);
         Check(((IEnumerable)Get(liveResult,"Points")).Cast<object>().Any(),"Delivered query inspects real live observations without a recording database");
-        range.SelectedIndex=0;kind.SelectedIndex=0;Call(type,panel,"Refresh");
+        // MONITOR-37: Right now brings back the live per-second process list with its pins and columns.
+        range.SelectedIndex=2;Call(type,panel,"SetRightNow",true);await Ready();
         var menu=(ContextMenu)type.GetField("processColumnsMenu",Flags).GetValue(panel);
         var offered=menu.Items.Cast<MenuItem>().Where(x=>x.Visibility==Visibility.Visible).ToList();
         Check(offered.Count==7&&offered.Any(x=>Equals(x.Header,"Command line"))&&!offered.Any(x=>Equals(x.Header,"Handles")),"Delivered CPU column chooser includes path and command line, and offers Handles only in RAM");

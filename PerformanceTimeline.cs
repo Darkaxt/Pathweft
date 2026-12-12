@@ -54,6 +54,8 @@ internal sealed class PerformanceTimeline : FrameworkElement
     }
     internal void SetEvents(PerformanceFact[] values){events=values;InvalidateVisual();}
     internal void ClearSelection(){cursor=hover=selectionFrom=selectionTo=viewFrom=viewTo=null;moment=null;InvalidateVisual();}
+    // MONITOR-36: a following selection, or Previous/Next, moves the selection without raising RangeSelected.
+    internal void MoveSelection(DateTimeOffset from,DateTimeOffset to){selectionFrom=viewFrom=from;selectionTo=viewTo=to;InvalidateVisual();}
     internal void SetMoment(PerformanceMoment value,string metric)
     {if((hover??cursor) is {} at&&value.Requested.ToUnixTimeSeconds()/10==at.ToUnixTimeSeconds()/10){moment=value;momentMetric=metric;InvalidateVisual();}}
 #if DEBUG

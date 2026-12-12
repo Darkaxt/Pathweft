@@ -25,7 +25,7 @@ public partial class MainWindow
         var query=new PerformanceQuery("get_app_history",60,"cpu",Name:"analysis-fixture",From:from.AddMinutes(-1),To:from.AddMinutes(20));
         var series=PerformanceHistory.AppSeries(query,123,start,default,file);
         check(series.Cpu.All(x=>x.Value==20)&&series.Ram.All(x=>x.Value==4L*1024*1024*1024)&&series.Gpu.All(x=>x.Value==30),"Three app charts preserve exact PID/start identity and CPU/RAM/GPU units without merging PID reuse");
-        performance.SetHistorySourceForVerification(file);await performance.AdoptionForVerification(4,"analysis-fixture",start);UpdateLayout();
+        performance.SetHistorySourceForVerification(file);await performance.AdoptionForVerification(2,"analysis-fixture",start);UpdateLayout();
         check(performance.AppChartsVisibleForVerification&&performance.AppForVerification.Cpu.Length==75,"Actual app-history selection displays all three charts in the main analysis area");
         foreach(string theme in new[]{"dark","light"})foreach(double scale in new[]{1d,1.5})
         {
@@ -33,11 +33,10 @@ public partial class MainWindow
             await S1Verification.Snapshot(this,root,$"app-history-{theme}-{scale:0.0}");
             check(performance.AppChartsVisibleForVerification,"App history remains themed and visible at "+theme+" / "+scale);
         }
-        await performance.AdoptionForVerification(8);
+        await performance.AdoptionForVerification(1);
         check(performance.AdoptionResultForVerification.Rows.Any(x=>x.Name.StartsWith("Large memory holder"))&&performance.AdoptionResultForVerification.Rows.Any(x=>x.Name.StartsWith("Sustained CPU")),"On-demand donor insights identify observed large memory holders and sustained CPU without network or sensor fields");
         await S1Verification.Snapshot(this,root,"performance-insights");
-        await performance.AdoptionForVerification(6);check(performance.AdoptionResultForVerification!=null,"Boot diagnostics return native facts or an explicit access/log issue");
-        await performance.AdoptionForVerification(7);check(performance.AdoptionResultForVerification!=null,"System changes combine native Windows/driver events and retained local history");
+        check(performance.AdoptionResultForVerification.Status.Contains("Windows changes and insights"),"MONITOR-38 the Events view combines spikes, recorded events, Windows changes and insights: "+performance.AdoptionResultForVerification.Status);
         var before=new PerformanceChanges.Baseline(from,new(){["64/a"]=new("Same name","1"),["32/b"]=new("Same name","2")});
         var now=new PerformanceChanges.Baseline(from.AddHours(1),new(){["64/a"]=new("Same name","3")});var diff=PerformanceChanges.Diff(before,now);
         check(diff.Length==2&&diff.Any(x=>x.Name=="App updated")&&diff.Any(x=>x.Name=="App removed")&&diff.All(x=>x.Details.Contains("actual installation/removal time is unknown")),"Donor app-change comparison preserves separate installed identities and does not invent installation timestamps");

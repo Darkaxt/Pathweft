@@ -382,13 +382,13 @@ public partial class MainWindow
         await Task.Delay(500);
         var nodes = Tree(this).ToList();
         var filter = nodes.OfType<TextBox>().FirstOrDefault(t => AutomationProperties.GetName(t) == "Filter processes in the graph and table");
-        var pause = nodes.OfType<Button>().FirstOrDefault(b => AutomationProperties.GetName(b) == "Pause live analysis");
+        var pause = nodes.OfType<Button>().FirstOrDefault(b => AutomationProperties.GetName(b) == "Pause the analysis");
         check(filter != null && filter.IsVisible, "MONITOR-25: the process filter for graph and table is shown");
         check(pause != null, "MONITOR-25: the analysis has a Pause button");
         if (pause != null)
         {
             pause.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
-            check(AutomationProperties.GetName(pause) == "Resume live analysis", "MONITOR-25: Pause freezes the analysis and offers Resume");
+            check(AutomationProperties.GetName(pause) == "Resume the analysis", "MONITOR-25: Pause freezes the analysis and offers Resume");
             pause.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
         }
         PerformanceCommand.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));

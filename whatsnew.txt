@@ -1,6 +1,13 @@
 # Every release's notes, newest first, shown by What's new (WhatsNewWindow.cs).
 # "## version | date | title", then the notes: "- " a point, a line in ** ** a heading, anything else a paragraph.
 
+## 1.1.208 | 2026-12-12 | System analysis works like the Network view
+- **System analysis**: the bar above the graph matches the Network view: the process filter on the left, Graph, Events and App in the middle, the range, one Export menu and settings on the right. The three export buttons and the Summary view are gone.
+- **System analysis**: every range now follows the present instead of being a frozen capture. Drag the overview strip's handles or press Previous to look back; the graph holds still until you press Now. Rolling hour is gone.
+- **System analysis**: the table lists the processes over the whole window with their average, peak and when they peaked, and the bar above it gives the window's average and peak. Right now shows the live per-second list with pin and end process.
+- **System analysis**: Events gathers spikes, handle and RAM growth, Windows changes and insights in one list. App picks one of the window's apps, or the one typed in the process filter.
+- **Maintenance**: boot diagnostics moved to Startup as Boot times: a bar per recent Windows start and what slowed it.
+
 ## 1.1.207 | 2026-12-12 | What caused a CPU spike, and top apps in the traffic graph
 - **System analysis**: a click on a numbered marker opens a card instead of changing the table. For a CPU spike it shows as bars the processes that used the CPU in that same second, plus other processes, drivers and interrupts and what was not attributed; with Record app activity on, also the programs that ended around then. Show in table keeps the old table view.
 - **System analysis**: Pathweft now measures every process each second, so a spike names what caused it. Spikes recorded before this version show the nearest app snapshot and say so.

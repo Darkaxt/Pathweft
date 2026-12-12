@@ -44,7 +44,7 @@ public partial class MainWindow
         var current=PerformanceHistory.Query(new("get_current_usage"));
         check(current.Rows.Any(x=>x.Name=="CPU %"&&x.Average is >=0 and <=100)&&monitor.HistoryIssue==null,"Real shared sampler durably records actual CPU/RAM/device observations");
         check(PerformanceHistory.Query(new("get_top_processes")).Rows.Any(),"Actual sampled processes enter history with PID/start identity");
-        performance.Select(PerformancePanel.Cpu);await performance.HistoryForVerification(1);UpdateLayout();
+        performance.Select(PerformancePanel.Cpu);await performance.HistoryForVerification(0);UpdateLayout();
         check(performance.HistoryRowsForVerification>0&&!performance.HistoryTextForVerification.StartsWith("History unavailable"),"Actual recorded range renders through the same shared query used by MCP");
         await S1Verification.Snapshot(this,root,"analysis-recorded-summary");
         performance.Select(-1);await Next();
@@ -90,7 +90,7 @@ public partial class MainWindow
         await VerifyTimeline29(root,check);
         string invalid=Path.Combine(root,"invalid-history.sqlite");File.WriteAllText(invalid,"Invalid SQLite bytes in this isolated test profile");
         performance.SetHistorySourceForVerification(invalid);
-        performance.Select(PerformancePanel.Cpu);await performance.HistoryForVerification(1);
+        performance.Select(PerformancePanel.Cpu);await performance.HistoryForVerification(0);
         check(performance.HistoryTextForVerification.StartsWith("History unavailable:"),"Unreadable history is explicit and does not prevent subsequent app/worker shutdown");
         performance.Select(-1);performance.LiveForVerification();Settings.Save();
     }

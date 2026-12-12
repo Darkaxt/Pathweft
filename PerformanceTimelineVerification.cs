@@ -75,7 +75,7 @@ public partial class MainWindow
         VerifyMemoryGrowth(root,check);
         var range=PerformanceHistory.Query(query with{Tool="get_top_processes",From=start.AddSeconds(1250),To=start.AddSeconds(1350)},source:path);
         check(range.Rows.Length==1&&range.Rows[0].Name=="observed-second","Selected-range app queries exclude observations outside the interval");
-        performance.SetHistorySourceForVerification(path);performance.Select(PerformancePanel.Cpu);await performance.HistoryForVerification(1);UpdateLayout();
+        performance.SetHistorySourceForVerification(path);performance.Select(PerformancePanel.Cpu);await performance.HistoryForVerification(0);UpdateLayout();
         check(performance.TimelineForVerification.EventCountForVerification>0,"Recorded analysis exposes interactive factual markers");
         performance.TimelineForVerification.SelectMomentForVerification(start.AddSeconds(1300));await performance.InvestigationReadyForVerification;
         check(performance.HistoryRowsForVerification==1&&performance.HistoryTextForVerification.Contains("Observed"),"Timeline moment semantic action updates the integrated app table");

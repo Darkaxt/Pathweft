@@ -39,8 +39,9 @@ sealed partial class PackageProbe
         await(Task)panelType.GetField("mapping",Flags).GetValue(panel);
         await owner.Dispatcher.InvokeAsync(()=>{},DispatcherPriority.ApplicationIdle);
         var range=(ComboBox)panelType.GetField("range",Flags).GetValue(panel);range.SelectedIndex=0;
-        var kind=(ComboBox)panelType.GetField("analysisKind",Flags).GetValue(panel);kind.SelectedIndex=0;
         Call(panelType,panel,"Select",3);Call(panelType,panel,"Refresh");
+        // MONITOR-36: the drive graph is read from history (the saved and in-memory samples) with its window.
+        await(Task)panelType.GetField("historyQuery",Flags).GetValue(panel);
         var chart=(FrameworkElement)panelType.GetField("analysisGraph",Flags).GetValue(panel);
         Check(((Array)chart.GetType().GetField("drive",Flags).GetValue(chart)).Length>0,
             "Delivered Drive I/O selection wires the current device channels into its existing investigation");
