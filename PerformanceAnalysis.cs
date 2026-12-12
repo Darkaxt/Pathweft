@@ -57,7 +57,7 @@ internal sealed partial class PerformancePanel
     internal string HistoryTextForVerification=>detailState.Text;
     internal PerformanceDetailBar.Shown DetailBarForVerification(string text){detailState.Text=text;UpdateLayout();return detailView.ForVerification();}
     // MONITOR-32: fixture rows in the real investigation table, frozen as history so live refreshes leave them.
-    internal ListView FactsForVerification(PerformanceFact[] rows,bool moment,string metric,string text){followTimer.Stop();historyEnd??=DateTimeOffset.Now;selectedEvents??=rows;table.View=PerformanceCells.HistoryView(moment,metric);table.ItemsSource=rows;detailState.Text=text;return table;}
+    internal ListView FactsForVerification(PerformanceFact[] rows,bool moment,string metric,string text){historyCancel?.Cancel();followTimer.Stop();historyEnd??=DateTimeOffset.Now;selectedEvents??=rows;table.View=PerformanceCells.HistoryView(moment,metric);table.ItemsSource=rows;detailState.Text=text;return table;}
     internal void EndFactsForVerification(){historyEnd=null;selectedEvents=null;table.ItemsSource=null;detailState.Text="";ConfigureTable();Refresh();}
     internal int HistoryRowsForVerification=>table.Items.Count;
     // The Right now table and the last hour, as the live analysis was before MONITOR-36.
