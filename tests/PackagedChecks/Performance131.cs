@@ -30,7 +30,9 @@ sealed partial class PackageProbe
         Check(!((Button)owner.FindName("TerminalCommand")).IsEnabled,"Delivered main analysis disables hidden file commands");
         Call(panelType,panel,"Select",2);Layout();
         var picker=Descendants<ComboBox>(analysis).Single(x=>x.DisplayMemberPath=="Name");
-        Check(picker.Style!=null&&picker.Template!=null&&picker.Visibility==Visibility.Visible,"Delivered GPU adapter selector uses the themed application template");
+        // MONITOR-45: the picker shows only with more than one adapter.
+        Check(picker.Style!=null&&picker.Template!=null&&picker.Visibility==(picker.Items.Count>1?Visibility.Visible:Visibility.Collapsed),
+            "Delivered GPU adapter selector uses the themed application template and shows only with more than one adapter");
         Call(panelType,panel,"Select",-1);Layout();
         Check(((FrameworkElement)owner.FindName("PaneArea")).Visibility==Visibility.Visible&&((Button)owner.FindName("TerminalCommand")).IsEnabled,
             "Delivered Back to files restores the live browser and file commands");
