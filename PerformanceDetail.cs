@@ -31,8 +31,11 @@ sealed class PerformanceDetailBar
     readonly Action clearSelection;
     readonly StackPanel pills = new() { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
     readonly TextBlock note = new() { FontSize = 11, TextWrapping = TextWrapping.NoWrap, TextTrimming = TextTrimming.CharacterEllipsis, VerticalAlignment = VerticalAlignment.Center, Margin = new(0, 0, 0, 4) };
+    // MONITOR-41: after chips, the explanatory note is an info icon with the note as its tooltip, not a sentence.
+    readonly TextBlock info = new() { Text = "", FontFamily = new("Segoe Fluent Icons"), FontSize = 13, VerticalAlignment = VerticalAlignment.Center, Margin = new(2, 0, 0, 4), Background = Brushes.Transparent, Cursor = System.Windows.Input.Cursors.Help, Visibility = Visibility.Collapsed };
 
     internal FrameworkElement Root { get; }
+    string noteText = "";
 
     internal PerformanceDetailBar(TextBlock status, Action clearSelection = null)
     {
@@ -40,9 +43,13 @@ sealed class PerformanceDetailBar
         this.clearSelection = clearSelection;
         status.Visibility = Visibility.Collapsed;
         note.SetResourceReference(TextBlock.ForegroundProperty, "Muted");
+        info.SetResourceReference(TextBlock.ForegroundProperty, "Muted");
+        ToolTipService.SetInitialShowDelay(info, 200);
+        DockPanel.SetDock(info, Dock.Left);
         var root = new DockPanel { LastChildFill = true, VerticalAlignment = VerticalAlignment.Center };
         DockPanel.SetDock(pills, Dock.Left);
         root.Children.Add(pills);
+        root.Children.Add(info);
         root.Children.Add(status);
         root.Children.Add(note);
         Root = root;
@@ -73,7 +80,13 @@ sealed class PerformanceDetailBar
             }
             pills.Children.Add(chip);
         }
-        note.Text = parsed.Note;
+        // A line without chips (reading, measuring) stays text; after chips the note moves into the info icon.
+        bool icon = parsed.Pills.Length > 0 && parsed.Note.Length > 0;
+        note.Text = icon ? "" : parsed.Note;
+        noteText = parsed.Note;
+        info.Visibility = icon ? Visibility.Visible : Visibility.Collapsed;
+        info.ToolTip = icon ? parsed.Note : null;
+        System.Windows.Automation.AutomationProperties.SetName(info, icon ? parsed.Note : "");
         // The whole sentence stays one hover away; the chips themselves never trim.
         Root.ToolTip = text.Length > 0 ? text : null;
     }
@@ -141,13 +154,13 @@ sealed class PerformanceDetailBar
     }
 
 #if DEBUG
-    internal readonly record struct Shown(string[] Pills, string[] Tones, Brush[] Brushes, string Note, bool NoteTrims, bool PillsTrim);
+    internal readonly record struct Shown(string[] Pills, string[] Tones, Brush[] Brushes, string Note, bool NoteIcon, bool PillsTrim);
     internal Shown ForVerification()
     {
         var chips = pills.Children.OfType<Border>().ToArray();
         static TextBlock Label(Border chip) => chip.Child as TextBlock ?? ((Panel)chip.Child).Children.OfType<TextBlock>().First();
         return new(chips.Select(c => Label(c).Text).ToArray(), chips.Select(c => (string)c.Tag).ToArray(), chips.Select(c => c.BorderBrush).ToArray(),
-            note.Text, note.TextTrimming != TextTrimming.None, chips.Any(c => Label(c).TextTrimming != TextTrimming.None || c.DesiredSize.Width - c.Margin.Left - c.Margin.Right > c.ActualWidth + 0.5));
+            noteText, info.Visibility == Visibility.Visible && note.Text.Length == 0 && Equals(info.ToolTip, noteText), chips.Any(c => Label(c).TextTrimming != TextTrimming.None || c.DesiredSize.Width - c.Margin.Left - c.Margin.Right > c.ActualWidth + 0.5));
     }
 #endif
 }
@@ -159,27 +172,48 @@ internal static class PerformanceCells
 {
     internal const string SignalTag = "Signal", SlowedTag = "SlowedBy";
 
-    sealed class Bytes : IValueConverter
+    // MONITOR-39: Average and Peak in the unit of the row: bytes for a process's memory, bytes/s for drive I/O,
+    // a handle count for handle growth and percent for usage. The bound value stays the number, so sorting is numeric.
+    sealed class Amount(string metric, bool peak) : IValueConverter
     {
-        public object Convert(object value, Type targetType, object parameter, CultureInfo culture) => value is double bytes ? MainWindow.Fmt((long)Math.Max(0, bytes)) : "—";
+        public object Convert(object value, Type targetType, object parameter, CultureInfo culture) => value is PerformanceFact fact ? Format(fact, metric, peak) : "";
         public object ConvertBack(object value, Type targetType, object parameter, CultureInfo culture) => throw new NotSupportedException();
     }
 
-    internal static GridView HistoryView(bool moment, string metric)
+    internal static string Format(PerformanceFact fact, string metric, bool peak)
     {
+        if ((peak ? fact.Peak : fact.Average) is not double value) return "";
+        if (fact.Name == "Handle growth") return value.ToString("N0", CultureInfo.CurrentCulture) + " handles";
+        if (metric == "disk" || fact.Name.Contains("bytes/s", StringComparison.Ordinal)) return MainWindow.Fmt((long)Math.Max(0, value)) + "/s";
+        if (metric == "ram" && fact.Pid != null && fact.Name != "Usage spike") return MainWindow.Fmt((long)Math.Max(0, value));
+        return value.ToString("0.#", CultureInfo.CurrentCulture) + "%";
+    }
+
+    // MONITOR-40: the table's kind names its time and name columns ("Peak at" and "Process" over a window,
+    // "Observed" for a moment, "Time" and "Event" for events); Signal, Started, Handles, Parent and Details appear only
+    // when a row has something to show in them.
+    internal enum Kind { Window, Moment, Events }
+
+    internal static string Shape(Kind kind, string metric, PerformanceFact[] rows) =>
+        $"{kind}|{metric}|{rows.Any(x => x.Signal.Length > 0)}|{rows.Any(x => x.Started > 0)}|{rows.Any(x => x.Handles != null)}|{rows.Any(x => x.ParentEnded == true)}|{rows.Any(x => x.Note.Length > 0 || x.SlowedBy.Length > 0)}";
+
+    internal static GridView HistoryView(Kind kind, string metric, PerformanceFact[] rows)
+    {
+        rows ??= [];
         var view = new GridView { AllowsColumnReorder = false };
-        view.Columns.Add(new() { Header = Header("Signal", SignalTag), Width = 80, CellTemplate = SignalCell() });
-        foreach (var (title, property, width) in new[] { ("Observed / peak time", "When", 130d), ("Metric / app / event", "Name", 170d), ("PID", "Pid", 58d) })
-            view.Columns.Add(new() { Header = title, Width = width, DisplayMemberBinding = new Binding(property) });
-        bool workingSet = moment && metric == "ram";
-        view.Columns.Add(new() { Header = Header(moment ? workingSet ? "Working set" : "Usage (%)" : "Average", "Average"), Width = 92,
-            DisplayMemberBinding = workingSet ? new Binding("Average") { Converter = new Bytes() } : new Binding("Average") { StringFormat = "{0:0.##}" } });
-        view.Columns.Add(new() { Header = "Peak", Width = 72, DisplayMemberBinding = new Binding("Peak") { StringFormat = "{0:0.##}" } });
+        if (rows.Any(x => x.Signal.Length > 0)) view.Columns.Add(new() { Header = Header("Signal", SignalTag), Width = 80, CellTemplate = SignalCell() });
+        string when = kind switch { Kind.Moment => "Observed", Kind.Events => "Time", _ => "Peak at" };
+        view.Columns.Add(new() { Header = new GridViewColumnHeader { Content = when, ToolTip = kind == Kind.Window ? "When the process peaked in the window" : null }, Width = 130, DisplayMemberBinding = new Binding("When") });
+        view.Columns.Add(new() { Header = kind == Kind.Events ? "Event" : "Process", Width = 170, DisplayMemberBinding = new Binding("Name") });
+        if (kind != Kind.Events || rows.Any(x => x.Pid != null)) view.Columns.Add(new() { Header = "PID", Width = 58, DisplayMemberBinding = new Binding("Pid") });
+        bool workingSet = kind == Kind.Moment && metric == "ram";
+        view.Columns.Add(new() { Header = Header(kind == Kind.Moment ? workingSet ? "Working set" : "Usage" : "Average", "Average"), Width = 92, DisplayMemberBinding = new Binding { Converter = new Amount(metric, false) } });
+        view.Columns.Add(new() { Header = Header("Peak", "Peak"), Width = 92, DisplayMemberBinding = new Binding { Converter = new Amount(metric, true) } });
         view.Columns.Add(new() { Header = "Samples", Width = 68, DisplayMemberBinding = new Binding("Observations") });
-        view.Columns.Add(new() { Header = Header("Started", "Started"), Width = 130, DisplayMemberBinding = new Binding(nameof(PerformanceFact.StartedText)) });
-        view.Columns.Add(new() { Header = Header("Handles", "Handles"), Width = 70, DisplayMemberBinding = new Binding(nameof(PerformanceFact.HandlesText)) });
-        view.Columns.Add(new() { Header = Header("Parent", "ParentEnded"), Width = 60, DisplayMemberBinding = new Binding(nameof(PerformanceFact.ParentText)) });
-        view.Columns.Add(new() { Header = Header("Details", "Details"), Width = 380, CellTemplate = DetailsCell() });
+        if (rows.Any(x => x.Started > 0)) view.Columns.Add(new() { Header = Header("Started", "Started"), Width = 130, DisplayMemberBinding = new Binding(nameof(PerformanceFact.StartedText)) });
+        if (rows.Any(x => x.Handles != null)) view.Columns.Add(new() { Header = Header("Handles", "Handles"), Width = 70, DisplayMemberBinding = new Binding(nameof(PerformanceFact.HandlesText)) });
+        if (rows.Any(x => x.ParentEnded == true)) view.Columns.Add(new() { Header = Header("Parent", "ParentEnded"), Width = 60, DisplayMemberBinding = new Binding(nameof(PerformanceFact.ParentText)) });
+        if (rows.Any(x => x.Note.Length > 0 || x.SlowedBy.Length > 0)) view.Columns.Add(new() { Header = Header("Details", "Details"), Width = 380, CellTemplate = DetailsCell() });
         return view;
     }
 

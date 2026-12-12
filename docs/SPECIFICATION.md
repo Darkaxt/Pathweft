@@ -1,6 +1,20 @@
 # Pathweft specification
 
-Version 1.168 - 2026-12-12. Owner: Darkaxt.
+Version 1.169 - 2026-12-12. Owner: Darkaxt.
+
+### System analysis in real units, the second clutter round (S180)
+
+Owner (2026-12-12, on 1.1.208): "much cleaner"; then, with a screenshot of the RAM window table showing averages such as 2775489331.2: "can we translate the metrics into actual units?". The second round takes the remaining clutter seen in the 1.1.208 captures.
+
+| ID | Required behavior and acceptance |
+| --- | --- |
+| MONITOR-39 | The analysis table shows Average and Peak in the row's unit: KB/MB/GB for a process's memory on the RAM page, bytes per second for drive rows, a handle count for handle growth, and percent for CPU, GPU and usage rows. Sorting stays numeric. Accepted when the fixture CPU window shows 70% as the busy process's peak, the RAM window shows its 512 MB memory formatted, and an Events spike shows its peak in percent. |
+| MONITOR-40 | The table shows only the columns its rows fill: Signal, Started, Handles, Parent and Details are left out when every row is empty there. The time and name columns are named for the table: Peak at and Process over a window, Observed and Process for a moment, Time and Event in Events. Accepted when the fixture window table has exactly Peak at, Process, PID, Average, Peak, Samples and Started, and the events table starts with Signal, Time and Event. |
+| MONITOR-41 | After chips, the bar's explanatory note is an info icon carrying the note as its tooltip; a line without chips stays text. The graph draws no how-to line under it; its tooltip says how to pin, zoom and move. Accepted when the fixture window bar has its note behind the icon and the graph tooltip names zoom and right-drag. |
+| MONITOR-42 | The Events spike threshold reads "Spikes over" with the value and its unit (% or B/s on the drive page), with no search magnifier. Accepted when Events shows the threshold with the % unit in its own style. |
+| MONITOR-43 | In Right now, End process and Handle types appear only once a process is pinned, and the column chooser is the last control of the table bar. Accepted when Right now with nothing pinned shows neither button and the column chooser ends the bar. |
+
+Earlier: version 1.168 - 2026-12-12.
 
 ### Analysis pages that follow now, the network layout and boot times in Maintenance (S179)
 

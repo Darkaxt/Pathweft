@@ -614,6 +614,27 @@
         </ControlTemplate.Triggers>
       </ControlTemplate></Setter.Value></Setter>
     </Style>
+    <!-- MONITOR-42: the spike threshold says what it is and its unit (% or B/s in Tag), not a search magnifier -->
+    <Style x:Key="PerformanceThreshold" TargetType="TextBox" BasedOn="{StaticResource Bare}">
+      <Setter Property="FontSize" Value="12"/>
+      <Setter Property="MinHeight" Value="32"/>
+      <Setter Property="Padding" Value="4,6"/>
+      <Setter Property="HorizontalContentAlignment" Value="Right"/>
+      <Setter Property="CaretBrush" Value="{DynamicResource Palette.E8EEF6}"/>
+      <Setter Property="Template"><Setter.Value><ControlTemplate TargetType="TextBox">
+        <Border x:Name="Surface" Background="{DynamicResource Palette.12FFFFFF}" BorderBrush="{DynamicResource Palette.16FFFFFF}" BorderThickness="1" CornerRadius="6">
+          <Grid>
+            <Grid.ColumnDefinitions><ColumnDefinition Width="Auto"/><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+            <TextBlock Text="Spikes over" Foreground="{DynamicResource Muted}" Margin="10,0,0,0" VerticalAlignment="Center" IsHitTestVisible="False"/>
+            <ScrollViewer x:Name="PART_ContentHost" Grid.Column="1" VerticalAlignment="Center"/>
+            <TextBlock Grid.Column="2" Text="{TemplateBinding Tag}" Foreground="{DynamicResource Muted}" Margin="0,0,10,0" VerticalAlignment="Center" IsHitTestVisible="False"/>
+          </Grid>
+        </Border>
+        <ControlTemplate.Triggers>
+          <Trigger Property="IsKeyboardFocusWithin" Value="True"><Setter TargetName="Surface" Property="BorderBrush" Value="{DynamicResource AccentEdge}"/></Trigger>
+        </ControlTemplate.Triggers>
+      </ControlTemplate></Setter.Value></Setter>
+    </Style>
     <BooleanToVisibilityConverter x:Key="Vis"/>
 
     <!-- Thin progress bar: WPF fills PART_Indicator to Value/Maximum of PART_Track -->

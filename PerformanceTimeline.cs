@@ -33,7 +33,8 @@ internal sealed class PerformanceTimeline : FrameworkElement
     {
         Focusable=true;Cursor=Cursors.Cross;
         AutomationProperties.SetName(this,"Performance timeline. Left and right select moments; up and down select events; drag the overview to select a range.");
-        ToolTip="Click a moment to investigate its recorded apps. Drag the overview below the graph to select a time range.";
+        // MONITOR-41: how to use the graph is its tooltip, not a line drawn under it.
+        ToolTip="Click a moment to pin it and see its recorded apps\nDrag or scroll to zoom, right-drag to move\nDrag the overview below the graph to select a time range";
     }
     internal void SetHistory((DateTimeOffset,double?)[] values,double maximum,double gap)
     {points=values;ceiling=maximum;gapSeconds=gap;InvalidateVisual();}
@@ -154,7 +155,6 @@ internal sealed class PerformanceTimeline : FrameworkElement
             Text(dc,label,new(Math.Min(Math.Max(0,x-100),Math.Max(0,plot.Width-245)),plot.Bottom+3),Ink);
             DrawCursorCard(dc,at,x,plot);
         }
-        else Text(dc,plot.Width<400?"Click to pin · drag to zoom":"Click to pin · drag or scroll to zoom · right-drag to move",new(0,plot.Bottom+3),Muted,10);
         DrawAxis(dc,plot);
         string format=plot.Width<400?"HH:mm":"g";
         Text(dc,From.Value.ToLocalTime().ToString(format),new(0,ActualHeight-13),Muted,10);

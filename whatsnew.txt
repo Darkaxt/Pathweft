@@ -1,6 +1,12 @@
 # Every release's notes, newest first, shown by What's new (WhatsNewWindow.cs).
 # "## version | date | title", then the notes: "- " a point, a line in ** ** a heading, anything else a paragraph.
 
+## 1.1.209 | 2026-12-12 | System analysis in real units, less clutter
+- **System analysis**: the table's Average and Peak are in real units: MB and GB for a process's memory, percent for CPU and GPU, per second for a drive, a handle count for handle growth.
+- **System analysis**: columns that no row fills (Signal, Started, Handles, Parent, Details) are hidden, and the time and name columns are named for what they hold: Peak at and Process, Observed for a moment, Time and Event in Events.
+- **System analysis**: the note after the chips is an info icon with a tooltip, and the graph's how-to line moved into the graph's tooltip.
+- **System analysis**: the spike threshold in Events reads Spikes over … % (B/s on a drive) instead of looking like a search box. In Right now, End process appears once a process is pinned, and the columns button ends the bar.
+
 ## 1.1.208 | 2026-12-12 | System analysis works like the Network view
 - **System analysis**: the bar above the graph matches the Network view: the process filter on the left, Graph, Events and App in the middle, the range, one Export menu and settings on the right. The three export buttons and the Summary view are gone.
 - **System analysis**: every range now follows the present instead of being a frozen capture. Drag the overview strip's handles or press Previous to look back; the graph holds still until you press Now. Rolling hour is gone.

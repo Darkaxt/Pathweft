@@ -307,8 +307,10 @@ internal sealed partial class PerformancePanel
     void UpdateProcessActions()
     {
         bool live=!Historical&&selected is Cpu or Ram;var target=PinnedTarget;
-        processPanel.Visibility=endProcessButton.Visibility=live?Visibility.Visible:Visibility.Collapsed;
-        handleTypesButton.Visibility=live&&selected==Ram?Visibility.Visible:Visibility.Collapsed;
+        // MONITOR-43: End process and Handle types appear once a process is pinned, instead of sitting faded on the bar.
+        processPanel.Visibility=live?Visibility.Visible:Visibility.Collapsed;
+        endProcessButton.Visibility=live&&target!=null?Visibility.Visible:Visibility.Collapsed;
+        handleTypesButton.Visibility=live&&target!=null&&selected==Ram?Visibility.Visible:Visibility.Collapsed;
         ramSummary.Visibility=selected==Ram?Visibility.Visible:Visibility.Collapsed;
         handleTypesButton.IsEnabled=endProcessButton.IsEnabled=target!=null&&!handleReading;
         // The breakdown belongs to one exact identity; drop it once another process is pinned.
@@ -318,9 +320,6 @@ internal sealed partial class PerformancePanel
         // The how-to is a tooltip, not a line that pushes the page down when Right now opens (owner: no blurbs of text).
         if(!handleReading)processActionText.Text=target==null?"":$"Pinned {target.Process} (PID {target.Pid}) · actions apply to this exact process start.";
         processActionText.Visibility=string.IsNullOrEmpty(processActionText.Text)?Visibility.Collapsed:Visibility.Visible;
-        endProcessButton.ToolTip=target==null?"Click a process to pin it, then end it.":"End the pinned process after confirmation; its PID and start time are rechecked first";
-        handleTypesButton.ToolTip=target==null?"Click a process to pin it, then inspect its handle types.":"Count the pinned process's handles by type (read once, on demand)";
-        ToolTipService.SetShowOnDisabled(endProcessButton,true);ToolTipService.SetShowOnDisabled(handleTypesButton,true);
         if(selected==Ram)ShowRamSummary(RamForVerification??monitor.Latest?.Ram);
     }
     async void ShowHandleTypes()

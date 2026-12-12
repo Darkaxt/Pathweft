@@ -118,5 +118,64 @@ public partial class MainWindow
         var none=bootView.ForVerification([]);
         check(none.Bars==0&&none.Text=="Windows has no boot times recorded yet.","MAINT-104 no recorded boots is one line, not an empty chart: "+none.Text);
     }
+    // S180 (owner on 1.1.208: "much cleaner"; "can we translate the metrics into actual units?"): MONITOR-39 units in the
+    // table, MONITOR-40 only the columns the rows fill, MONITOR-41 the note and the graph how-to as tooltips,
+    // MONITOR-42 the spike threshold with its unit, MONITOR-43 End process once pinned and the column chooser at the end.
+    async Task VerifyRedesign180(string root,Action<bool,string> check)
+    {
+        string path=Path.Combine(root,"redesign180.sqlite");
+        var now=DateTimeOffset.UtcNow;now=now.AddTicks(-(now.UtcTicks%TimeSpan.TicksPerSecond));
+        var start=now.AddMinutes(-30);long started=start.AddMinutes(-5).UtcTicks;var peakAt=start.AddSeconds(600);
+        using(var store=new PerformanceHistory(path))
+        {
+            for(int i=0;i<170;i++)
+            {
+                var at=start.AddSeconds(i*10);
+                var busy=new ProcessMetric(4331,started,"units-busy",at==peakAt?70:10,512L*1024*1024);
+                var quiet=new ProcessMetric(4332,started+1,"units-quiet",2,64L*1024*1024);
+                store.Record(new PerformanceSample(at,at==peakAt?96:20,[],[],null,new(40,100)),[busy,quiet],null);
+            }
+            check(store.Issue==null,"S180 fixture history records two processes for 28 minutes");
+        }
+        string Capture(){string dir=Environment.GetEnvironmentVariable("PATHWEFT_NETWORK_CAPTURE");if(!string.IsNullOrEmpty(dir)){Directory.CreateDirectory(dir);return dir;}return root;}
+        async Task Shot(string name){await Dispatcher.InvokeAsync(UpdateLayout,DispatcherPriority.ApplicationIdle);await S1Verification.Snapshot(this,Capture(),"s180-"+name);}
+        PerformanceFact Row(string name)=>performance.RowsForVerification.OfType<PerformanceFact>().FirstOrDefault(x=>x.Name==name);
+
+        performance.SetHistorySourceForVerification(path);performance.Select(PerformancePanel.Cpu);await performance.HistoryForVerification(0);
+        await Dispatcher.InvokeAsync(UpdateLayout,DispatcherPriority.ApplicationIdle);
+        var busy=Row("units-busy");
+        check(busy!=null&&PerformanceCells.Format(busy,"cpu",true)==70.ToString("0.#")+"%"&&PerformanceCells.Format(busy,"cpu",false).EndsWith("%"),
+            "MONITOR-39 the CPU window shows average and peak in percent: "+(busy==null?"no row":PerformanceCells.Format(busy,"cpu",false)+" / "+PerformanceCells.Format(busy,"cpu",true)));
+        var headers=performance.HeadersForVerification;
+        check(headers.SequenceEqual(["Peak at","Process","PID","Average","Peak","Samples","Started"]),
+            "MONITOR-40 the window table names its columns plainly and leaves out Signal, Handles, Parent and Details when no row fills them: "+string.Join(", ",headers));
+        var bar=performance.DetailShownForVerification;
+        check(bar.Note.Length>0&&bar.NoteIcon&&bar.Pills.Any(x=>x.StartsWith("Average ")),"MONITOR-41 after the chips the note is an info icon with the note as its tooltip: "+string.Join(" | ",bar.Pills)+" | icon: "+bar.Note);
+        string graphTip=performance.TimelineForVerification.ToolTip as string??"";
+        check(graphTip.Contains("Drag or scroll to zoom")&&graphTip.Contains("right-drag to move"),"MONITOR-41 how to use the graph is its tooltip: "+graphTip.Replace("\n"," / "));
+        await Shot("cpu-window");
+
+        performance.Select(PerformancePanel.Ram);await performance.HistoryForVerification(0);
+        var ram=Row("units-busy");
+        check(ram!=null&&PerformanceCells.Format(ram,"ram",false)==MainWindow.Fmt(512L*1024*1024)&&PerformanceCells.Format(ram,"ram",true)==MainWindow.Fmt(512L*1024*1024),
+            "MONITOR-39 the RAM window shows a process's memory in KB/MB/GB, not bytes: "+(ram==null?"no row":PerformanceCells.Format(ram,"ram",false)));
+        await Shot("ram-window");
+
+        performance.Select(PerformancePanel.Cpu);await performance.ViewSetForVerification(1);
+        var threshold=performance.ThresholdForVerification;
+        var spike=performance.RowsForVerification.OfType<PerformanceFact>().FirstOrDefault(x=>x.PeakAt==peakAt);
+        check(threshold.Shown&&threshold.Unit=="%"&&threshold.Styled,"MONITOR-42 Events shows the spike threshold as Spikes over … % instead of a search box: "+threshold);
+        check(spike!=null&&PerformanceCells.Format(spike,"cpu",true)==96.ToString("0.#")+"%"&&performance.HeadersForVerification.Take(3).SequenceEqual(["Signal","Time","Event"]),
+            "MONITOR-39/40 Events lists the spike's peak in percent under Signal, Time and Event: "+string.Join(", ",performance.HeadersForVerification));
+        await Shot("events");
+        await performance.ViewSetForVerification(0);
+
+        await performance.RightNowForVerification(true);
+        var tools=performance.RightNowBarForVerification;
+        check(!tools.EndShown&&!tools.HandleTypesShown&&tools.ColumnsLast,"MONITOR-43 with nothing pinned Right now shows no End process button, and the column chooser ends the bar: "+tools);
+        await Shot("right-now");
+        await performance.RightNowForVerification(false);
+        performance.SetHistorySourceForVerification(null);performance.LiveForVerification();performance.Select(-1);
+    }
 }
 #endif

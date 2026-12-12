@@ -41,9 +41,9 @@ public partial class MainWindow
         var handles=new PerformanceFact(now.AddMinutes(-25),"Handle growth",4188,null,262144,80,"fixture-service · 262,144 handles at peak · reached 250,000 · sampled; not proof of cause"){Started=start,PeakAt=now.AddMinutes(-20),Handles=262144};
         var boot=new PerformanceFact(now.AddHours(-2),"Windows boot",null,41,73,12,"Seconds to desktop / settled boot · fixture-updater: +9.5s; fixture-sync: +4s"){SlowedBy=["fixture-updater: +9.5s","fixture-sync: +4s"]};
         string text=$"{now.AddHours(-1):g} – {now:g} · observed peaks; gaps retained Showing 4 of 950 rows; refine the range. · 4 of 31 markers";
-        var table=performance.FactsForVerification([spike,growth,handles,boot],false,"cpu",text);await settle();
+        var table=performance.FactsForVerification([spike,growth,handles,boot],PerformanceCells.Kind.Events,"cpu",text);await settle();
         var headers=((GridView)table.View).Columns.Select(c=>c.Header is GridViewColumnHeader h?h.Content as string:c.Header as string).ToArray();
-        check(headers.SequenceEqual(new[]{"Signal","Observed / peak time","Metric / app / event","PID","Average","Peak","Samples","Started","Handles","Parent","Details"}),"MONITOR-32 the investigation table has Signal, Started, Handles and Parent columns: "+string.Join(", ",headers));
+        check(headers.SequenceEqual(new[]{"Signal","Time","Event","PID","Average","Peak","Samples","Started","Handles","Details"}),"MONITOR-32/40 the events table has Signal, Started and Handles columns, and no Parent column when no parent ended: "+string.Join(", ",headers));
         T[] Inside<T>(DependencyObject root) where T:DependencyObject
         {
             var found=new List<T>();void Walk(DependencyObject node){for(int i=0;i<VisualTreeHelper.GetChildrenCount(node);i++){var child=VisualTreeHelper.GetChild(node,i);if(child is T t)found.Add(t);Walk(child);}}
@@ -62,13 +62,13 @@ public partial class MainWindow
         check(boot.Note=="Seconds to desktop / settled boot"&&bootChipBorders.Length==2&&bootChipBorders.All(b=>ReferenceEquals(b.BorderBrush,Brush("TransferWarn")))
             &&bootChipBorders.Select(b=>((TextBlock)b.Child).Text).SequenceEqual(boot.SlowedBy),"MONITOR-32 a boot row lists its slow starters as amber chips after the note: "+string.Join(", ",bootChipBorders.Select(b=>((TextBlock)b.Child).Text)));
         var bar=performance.DetailBarForVerification(text);
-        check(bar.Pills.Length==3&&bar.Tones.SequenceEqual(new[]{"Muted","TransferWarn","Accent"})&&!bar.PillsTrim&&bar.NoteTrims,"MONITOR-32 with fixture rows the bar shows the range, Showing 4 of 950 rows and 4 of 31 markers without trimming them: "+Show(bar));
+        check(bar.Pills.Length==3&&bar.Tones.SequenceEqual(new[]{"Muted","TransferWarn","Accent"})&&!bar.PillsTrim&&bar.NoteIcon,"MONITOR-32/41 with fixture rows the bar shows the range, Showing 4 of 950 rows and 4 of 31 markers without trimming them, and the note behind an info icon: "+Show(bar));
         CaptureNetwork("performance-detail-bar");
 
         // A RAM moment: working set in KB/MB/GB, Started, Handles and Parent split out of Details.
         var app=new PerformanceFact(now,"fixture-browser",5120,3.5*1024*1024*1024,null,1,$"Started {new DateTime(start,DateTimeKind.Utc):O} · 3.5 GB working set · 41,200 handles · parent ended"){Started=start,Handles=41200,ParentEnded=true};
         var small=new PerformanceFact(now,"fixture-helper",5132,48*1024*1024,null,1,$"Started {new DateTime(start,DateTimeKind.Utc):O} · 48 MB working set · 310 handles"){Started=start,Handles=310,ParentEnded=false};
-        table=performance.FactsForVerification([app,small],true,"ram",$"Observed {now:G} · selected heavy apps; incomplete coverage, not proof of cause.");await settle();
+        table=performance.FactsForVerification([app,small],PerformanceCells.Kind.Moment,"ram",$"Observed {now:G} · selected heavy apps; incomplete coverage, not proof of cause.");await settle();
         var ramHeaders=((GridView)table.View).Columns.Select(c=>c.Header is GridViewColumnHeader h?h.Content as string:c.Header as string).ToArray();
         check(ramHeaders.Contains("Working set")&&!ramHeaders.Contains("Working set (bytes)")&&Texts(app).Contains(MainWindow.Fmt((long)(3.5*1024*1024*1024)))&&Texts(small).Contains(MainWindow.Fmt(48L*1024*1024)),
             "MONITOR-32 a RAM moment shows the working set in KB/MB/GB, not raw bytes: "+string.Join(" | ",Texts(app)));

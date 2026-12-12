@@ -18,7 +18,7 @@ internal sealed partial class PerformancePanel
     internal event Action AnalysisChanged;
     readonly PerformanceTimeline analysisGraph=new(){MinHeight=180,Margin=new(0,12,0,12)};
     readonly ComboBox range=new(){MinWidth=130};
-    readonly TextBox threshold=new(){Width=65,Text="80",ToolTip="Spike threshold: percent, or bytes/s for drive I/O"};
+    readonly TextBox threshold=new(){Width=150,Text="80",Tag="%",ToolTip="Events lists the moments the usage went over this value; press Enter to apply"};
     DockPanel detailBar;PerformanceDetailBar detailView;
     readonly TextBlock historyStatus=new(){TextWrapping=TextWrapping.Wrap,FontSize=11,Margin=new(0,8,0,0)};
     CancellationTokenSource historyCancel;Task historyQuery=Task.CompletedTask,historyWork=Task.CompletedTask;
@@ -57,7 +57,7 @@ internal sealed partial class PerformancePanel
     internal string HistoryTextForVerification=>detailState.Text;
     internal PerformanceDetailBar.Shown DetailBarForVerification(string text){detailState.Text=text;UpdateLayout();return detailView.ForVerification();}
     // MONITOR-32: fixture rows in the real investigation table, frozen as history so live refreshes leave them.
-    internal ListView FactsForVerification(PerformanceFact[] rows,bool moment,string metric,string text){historyCancel?.Cancel();followTimer.Stop();historyEnd??=DateTimeOffset.Now;selectedEvents??=rows;table.View=PerformanceCells.HistoryView(moment,metric);table.ItemsSource=rows;detailState.Text=text;return table;}
+    internal ListView FactsForVerification(PerformanceFact[] rows,PerformanceCells.Kind kind,string metric,string text){historyCancel?.Cancel();followTimer.Stop();historyEnd??=DateTimeOffset.Now;selectedEvents??=rows;table.View=PerformanceCells.HistoryView(kind,metric,rows);table.ItemsSource=rows;detailState.Text=text;return table;}
     internal void EndFactsForVerification(){historyEnd=null;selectedEvents=null;table.ItemsSource=null;detailState.Text="";ConfigureTable();Refresh();}
     internal int HistoryRowsForVerification=>table.Items.Count;
     // The Right now table and the last hour, as the live analysis was before MONITOR-36.
@@ -99,6 +99,12 @@ internal sealed partial class PerformancePanel
         if(parent is Panel panel)foreach(UIElement item in panel.Children){if(item is Button button)yield return button;foreach(var nested in Buttons(item))yield return nested;}
     }
     internal Task RightNowForVerification(bool on){SetRightNow(on);return historyQuery;}
+    // S180 (MONITOR-39 to MONITOR-43).
+    internal string[] HeadersForVerification=>table.View is GridView grid?grid.Columns.Select(c=>c.Header is GridViewColumnHeader h?h.Content as string:c.Header as string).ToArray():[];
+    internal PerformanceDetailBar.Shown DetailShownForVerification{get{UpdateLayout();return detailView.ForVerification();}}
+    internal (bool Shown,string Unit,bool Styled) ThresholdForVerification=>(threshold.Visibility==Visibility.Visible,threshold.Tag as string,ReferenceEquals(threshold.Style,TryFindResource("PerformanceThreshold")));
+    internal (bool EndShown,bool HandleTypesShown,bool ColumnsLast) RightNowBarForVerification=>(endProcessButton.Visibility==Visibility.Visible,handleTypesButton.Visibility==Visibility.Visible,
+        columnsButton.Parent is Panel tools&&tools.Children.IndexOf(columnsButton)==tools.Children.Count-1&&columnsButton.Visibility==Visibility.Visible);
     internal bool LiveTableForVerification=>ReferenceEquals(table.ItemsSource,processItems)||selected==Gpu&&TableLive;
     internal object SelectedRowForVerification{get=>table.SelectedItem;set=>table.SelectedItem=value;}
     internal object[] RowsForVerification=>table.Items.Cast<object>().ToArray();
@@ -134,7 +140,7 @@ internal sealed partial class PerformancePanel
         processFilter.Width=200;left.Children.Add(processFilter);processFilter.Margin=new Thickness(0,0,8,6);processFilter.MinHeight=32;
         gpuPicker.Visibility=Visibility.Collapsed;Add(left,gpuPicker,"GPU adapter");
         gpuPicker.SelectionChanged+=(_,_)=>{gpu=(gpuPicker.SelectedItem as GpuReading)?.Id;Refresh();if(ready&&selected==Gpu)_ = LoadHistory();};
-        Add(left,threshold,"Spike threshold");
+        Add(left,threshold,"Spike threshold");threshold.SetResourceReference(StyleProperty,"PerformanceThreshold");
         enable.SetResourceReference(StyleProperty,"AuxiliaryAction");enable.Click+=async(_,_)=>await EnableIo();Add(left,enable,"Enable detailed I/O");
         // The views.
         string[] names=["Graph","Events","App"];string[] glyphs=["","",""];
@@ -189,11 +195,12 @@ internal sealed partial class PerformancePanel
         var tableTools=new StackPanel{Orientation=Orientation.Horizontal};DockPanel.SetDock(tableTools,Dock.Right);
         void Tool(Control control,string name){control.Margin=new Thickness(8,0,0,4);control.MinHeight=32;AutomationProperties.SetName(control,name);control.ToolTip??=name;tableTools.Children.Add(control);}
         Tool(handleTypesButton,"Show handle types of the pinned process");Tool(endProcessButton,"End the pinned process");
-        columnsButton.Content="";columnsButton.FontFamily=new("Segoe Fluent Icons");columnsButton.FontSize=13;columnsButton.Width=columnsButton.MinWidth=32;columnsButton.Padding=new Thickness(0);Tool(columnsButton,"Choose columns");
         NetworkSegment(windowButton,"","Window","Processes over the window");windowButton.ToolTip="Processes over the shown window or selection: average, peak and when";
         NetworkSegment(rightNowButton,"","Right now","Processes right now");rightNowButton.ToolTip="The live process list of the current second, with pin and end process";
         windowButton.Click+=(_,_)=>{if(rightNow)SetRightNow(false);};rightNowButton.Click+=(_,_)=>{if(!rightNow)SetRightNow(true);};
         tableModes=NetworkPill(windowButton,rightNowButton);tableModes.Margin=new Thickness(8,0,0,4);tableTools.Children.Add(tableModes);
+        // MONITOR-43: the column chooser sits at the end of the bar, at the table's right edge.
+        columnsButton.Content="";columnsButton.FontFamily=new("Segoe Fluent Icons");columnsButton.FontSize=13;columnsButton.Width=columnsButton.MinWidth=32;columnsButton.Padding=new Thickness(0);Tool(columnsButton,"Choose columns");
         detailBar=new DockPanel{Margin=new(0,4,0,0)};detailBar.Children.Add(tableTools);detailBar.Children.Add(detailView.Root);Grid.SetRow(detailBar,3);grid.Children.Add(detailBar);
         table.SetResourceReference(Control.ForegroundProperty,"Palette.E8EEF6");AutomationProperties.SetName(table,"Performance activity");
         VirtualizingPanel.SetIsVirtualizing(table,true);VirtualizingPanel.SetVirtualizationMode(table,VirtualizationMode.Recycling);
@@ -325,7 +332,7 @@ internal sealed partial class PerformancePanel
     {
         appChartCancel?.Cancel();appCharts.Visibility=Visibility.Collapsed;analysisGraph.Visibility=Visibility.Visible;displayedApp=null;displayedResult=null;
         if(!ready)return;historyCancel?.Cancel();followTimer.Stop();SetDetailKind();MarkViews();
-        threshold.Visibility=analysisView==1&&selected!=Folder?Visibility.Visible:Visibility.Collapsed;
+        threshold.Visibility=analysisView==1&&selected!=Folder?Visibility.Visible:Visibility.Collapsed;threshold.Tag=selected==Drive?"B/s":"%";
         if(selected!=Drive)analysisGraph.SetDrive(null);
         sortProperty=null;historyText=liveNote="";ConfigureTable();Refresh();
         if(selected>=0&&selected<Folder)_ = LoadHistory();
@@ -568,8 +575,14 @@ internal sealed partial class PerformancePanel
             if(result!=null)
             {
                 displayedQuery=tableQuery;displayedResult=result;
-                string shape=$"{moment.HasValue}|{metric}";
-                if(shape!=tableShape||table.ItemsSource is not PerformanceFact[]){table.View=PerformanceCells.HistoryView(moment.HasValue,metric);tableShape=shape;sortProperty=null;}
+                // MONITOR-40: the columns follow the rows; a follow read that only adds a column keeps the sort.
+                var kind=moment.HasValue?PerformanceCells.Kind.Moment:events!=null||view==1?PerformanceCells.Kind.Events:PerformanceCells.Kind.Window;
+                string shape=PerformanceCells.Shape(kind,metric,result.Rows);
+                if(shape!=tableShape||table.ItemsSource is not PerformanceFact[])
+                {
+                    if(tableShape==null||shape.Split('|')[0]+metric!=tableShape.Split('|')[0]+tableShape.Split('|')[1])sortProperty=null;
+                    table.View=PerformanceCells.HistoryView(kind,metric,result.Rows);tableShape=shape;
+                }
                 ReplaceRows(result.Rows);
                 if(view==2&&appName.Length>0&&table.SelectedItem==null&&result.Rows.Length>0)table.SelectedIndex=0;
             }
