@@ -177,5 +177,31 @@ public partial class MainWindow
         await performance.RightNowForVerification(false);
         performance.SetHistorySourceForVerification(null);performance.LiveForVerification();performance.Select(-1);
     }
+    // S181 (owner on the GPU page: "quite a few gaps isn't it?"; "Is there any point in having a dropdown item with just
+    // one entry"): MONITOR-44 live and saved samples break the graph on one rule, GPU rows without the adapter ID;
+    // MONITOR-45 no picker with a single adapter.
+    async Task VerifyRedesign181(string root,Action<bool,string> check)
+    {
+        var now=DateTimeOffset.UtcNow;var live=new List<PerformanceSample>();
+        for(int i=0;i<600;i++)
+        {
+            if(i is >100 and <107||i is >300 and <340)continue;
+            live.Add(new PerformanceSample(now.AddMinutes(-10).AddSeconds(i),20,[],[],null,new(40,100)));
+        }
+        var query=new PerformanceQuery("get_usage_summary",180,"cpu",From:now.AddHours(-3),To:now);
+        string none=Path.Combine(root,"no-history-181.sqlite");
+        int breaks=PerformanceHistory.Query(query,source:none,live:live.ToArray()).Points.Count(x=>x.Value==null);
+        check(breaks==1,"MONITOR-44 over 3 hours a 7-second pause in the live samples is not drawn as a gap, a 40-second one is: "+breaks+" break(s)");
+        int gaps=PerformanceHistory.Query(query with{Tool="get_events"},source:none,live:live.ToArray()).Rows.Count(x=>x.Name=="Collection gap");
+        check(gaps==1,"MONITOR-44 Events lists only the 40-second pause as a collection gap: "+gaps);
+        var gpuRow=new PerformanceFact(now,"busy-gpu",7,30,40,5,"Started 2026-12-12T10:00:00.0000000Z; observed from 2026-12-12T10:00:00.0000000+00:00; usage % · luid_0x00000000_0x0001e734_phys_0"){Started=now.AddHours(-1).UtcTicks};
+        check(gpuRow.Note.Length==0,"MONITOR-44 a GPU process row does not repeat the adapter ID in Details: '"+gpuRow.Note+"'");
+        performance.Select(PerformancePanel.Gpu);performance.RefreshForVerification();
+        await Dispatcher.InvokeAsync(UpdateLayout,DispatcherPriority.ApplicationIdle);
+        var header=performance.GpuHeaderForVerification;
+        check(header.Adapters>0&&header.Picker==(header.Adapters>1)&&(header.Adapters>1||header.Title.StartsWith("GPU · ",StringComparison.Ordinal)),
+            "MONITOR-45 the adapter picker shows only with more than one adapter; one adapter is named in the heading: "+header);
+        performance.Select(-1);
+    }
 }
 #endif

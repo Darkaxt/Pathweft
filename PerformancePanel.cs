@@ -205,8 +205,10 @@ internal sealed partial class PerformancePanel : StackPanel,IAsyncDisposable
         UpdateProcessActions();
         UpdateAnalysisGraph();
         RefreshDrive(history);
-        detailTitle.Text=new[]{"CPU","Physical RAM","GPU",$"Drive · {volumeRoot??PathRoot(folder)}",$"Folder · {folder}"}[selected];
-        gpuPicker.Visibility=selected==Gpu?Visibility.Visible:Visibility.Collapsed;
+        // MONITOR-45: a picker with one adapter has nothing to choose; its name goes in the heading instead.
+        var adapters=sample?.Gpus??[];bool oneAdapter=adapters.Count()==1;
+        detailTitle.Text=new[]{"CPU","Physical RAM",oneAdapter?"GPU · "+adapters.First().Name:"GPU",$"Drive · {volumeRoot??PathRoot(folder)}",$"Folder · {folder}"}[selected];
+        gpuPicker.Visibility=selected==Gpu&&!oneAdapter?Visibility.Visible:Visibility.Collapsed;
         if(selected==Gpu&&sample!=null)
         {
             if(!gpuPicker.Items.Cast<GpuReading>().Select(g=>g.Id).SequenceEqual(sample.Gpus.Select(g=>g.Id)))gpuPicker.ItemsSource=sample.Gpus;

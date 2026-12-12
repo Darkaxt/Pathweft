@@ -1,6 +1,10 @@
 # Every release's notes, newest first, shown by What's new (WhatsNewWindow.cs).
 # "## version | date | title", then the notes: "- " a point, a line in ** ** a heading, anything else a paragraph.
 
+## 1.1.210 | 2026-12-12 | Fewer false gaps in the graphs
+- **System analysis**: the graph no longer shows dark stripes for pauses of a few seconds in the live samples; a gap now means nothing was recorded for more than 15 seconds (or one plotted step on long ranges), the same rule as saved history. Events lists the same gaps.
+- **System analysis**: GPU process rows no longer repeat the graphics adapter's ID in Details, and with a single adapter the picker is gone: its name is in the heading.
+
 ## 1.1.209 | 2026-12-12 | System analysis in real units, less clutter
 - **System analysis**: the table's Average and Peak are in real units: MB and GB for a process's memory, percent for CPU and GPU, per second for a drive, a handle count for handle growth.
 - **System analysis**: columns that no row fills (Signal, Started, Handles, Parent, Details) are hidden, and the time and name columns are named for what they hold: Peak at and Process, Observed for a moment, Time and Event in Events.

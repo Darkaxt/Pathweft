@@ -28,7 +28,7 @@ internal sealed record PerformanceFact(DateTimeOffset Time,string Name,int? Pid,
     // Details without the facts that have their own columns or chips.
     [System.Text.Json.Serialization.JsonIgnore]public string Note=>string.Join(" · ",(Details??"").Split(" · ").Where(part=>part.Length>0
         &&!(Started>0&&part.StartsWith("Started ",StringComparison.Ordinal))&&!(Handles!=null&&part.EndsWith(" handles",StringComparison.Ordinal)&&!part.Contains(" at ",StringComparison.Ordinal))
-        &&!(ParentEnded==true&&part=="parent ended")&&!(SlowedBy.Length>0&&part==string.Join("; ",SlowedBy))));
+        &&!part.StartsWith("luid_",StringComparison.Ordinal)&&!(ParentEnded==true&&part=="parent ended")&&!(SlowedBy.Length>0&&part==string.Join("; ",SlowedBy))));
 }
 internal sealed record PerformancePoint(DateTimeOffset Time,double? Value,double? Peak=null);
 internal sealed record DrivePoint(DateTimeOffset Time,double? Read,double? Write,double? LatencyMs,double? Busy);
@@ -340,7 +340,7 @@ internal sealed partial class PerformanceHistory : IDisposable
                 if(sample.Time>=from&&sample.Time<=to)
                 {
                     void Event(string name,string detail){if(rows.Any(x=>x.Time==sample.Time&&x.Name==name))return;total++;if(rows.Count<query.Limit)rows.Add(new(sample.Time,name,null,null,null,1,detail));}
-                    if(previous!=null&&sample.Time-previous.Time>TimeSpan.FromSeconds(5))Event("Collection gap","No live observations in the preceding interval");
+                    if(previous!=null&&sample.Time-previous.Time>TimeSpan.FromSeconds(GapSeconds(from,to)))Event("Collection gap","No live observations in the preceding interval");
                     if(previous!=null&&previous.Issue!=sample.Issue)Event(sample.Issue==null?"Counters restored":"Counters unavailable",sample.Issue??"Live counters available");
                 }
                 previous=sample;
@@ -359,8 +359,9 @@ internal sealed partial class PerformanceHistory : IDisposable
             {
                 cancel.ThrowIfCancellationRequested();
                 if(first==default)first=sample.Time;latest=sample.Time;
-                bool liveSample=live is {Length:>0}&&previous>=live[0].Time;
-                bool gap=previous!=default&&sample.Time-previous>TimeSpan.FromSeconds(liveSample?5:15);
+                // MONITOR-44: live (1 s) and saved (5 s) samples break the line on the same rule: a pause longer than
+                // 15 s or one plotted interval. A shorter sampler pause is not a missing interval at the graph's scale.
+                bool gap=previous!=default&&sample.Time-previous>TimeSpan.FromSeconds(GapSeconds(from,to));
                 double weight=previous==default||gap?1:Math.Min(5,Math.Max(0,(sample.Time-previous).TotalSeconds));
                 IEnumerable<(string Name,double? Value)> metrics=query.Tool=="get_current_usage"?
                     new[]{("CPU %",sample.Cpu),("Physical RAM %",sample.Ram?.Usage)}.Concat(sample.Gpus.Select(x=>("GPU % · "+x.Name+" · "+x.Id,x.Usage))).Concat(sample.Disks.Select(x=>("Drive bytes/s · "+x.Id,x.Read+x.Write))):
@@ -411,6 +412,7 @@ internal sealed partial class PerformanceHistory : IDisposable
         }
         return new(total==0?"No matching observations. "+note:note,rows.ToArray(),points.ToArray(),total,total>rows.Count){DrivePoints=drivePoints.ToArray()};
     }
+    internal static double GapSeconds(DateTimeOffset from,DateTimeOffset to)=>Math.Max(15,(to-from).TotalSeconds/600);
     internal static bool DiskMatches(string id,string device)=>device==null||id==device||uint.TryParse(device,out uint number)&&uint.TryParse(id.Split(' ')[0],out uint observed)&&number==observed;
     public void Dispose()
     {

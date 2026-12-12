@@ -55,6 +55,7 @@ internal sealed partial class PerformancePanel
         SetView(view);await historyQuery;
     }
     internal string HistoryTextForVerification=>detailState.Text;
+    internal (bool Picker,string Title,int Adapters) GpuHeaderForVerification=>(gpuPicker.Visibility==Visibility.Visible,detailTitle.Text,monitor.Latest?.Gpus.Length??0);
     internal PerformanceDetailBar.Shown DetailBarForVerification(string text){detailState.Text=text;UpdateLayout();return detailView.ForVerification();}
     // MONITOR-32: fixture rows in the real investigation table, frozen as history so live refreshes leave them.
     internal ListView FactsForVerification(PerformanceFact[] rows,PerformanceCells.Kind kind,string metric,string text){historyCancel?.Cancel();followTimer.Stop();historyEnd??=DateTimeOffset.Now;selectedEvents??=rows;table.View=PerformanceCells.HistoryView(kind,metric,rows);table.ItemsSource=rows;detailState.Text=text;return table;}

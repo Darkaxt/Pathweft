@@ -1,6 +1,15 @@
 # Pathweft specification
 
-Version 1.169 - 2026-12-12. Owner: Darkaxt.
+Version 1.170 - 2026-12-12. Owner: Darkaxt.
+
+### Graph gaps and the single-adapter picker (S181)
+
+Owner (2026-12-12, with a screenshot of the GPU page over Last 3 hours showing dark vertical stripes in the last hour): "quite a few gaps isn't it?"; then: "Is there any point in having a dropdown item with just one entry (GPU for example), maybe we should just hide the UI element in those cases". The saved history for that range had no interval longer than 26 seconds; the stripes came from the live 1-second samples, where any pause over 5 seconds broke the line even when one plotted step was 18 seconds.
+
+| ID | Required behavior and acceptance |
+| --- | --- |
+| MONITOR-44 | Live and saved samples break the analysis graph, and are listed as a collection gap in Events, on one rule: a pause longer than 15 seconds or one plotted step (a six-hundredth of the range), whichever is longer. True gaps stay gaps. A GPU process row does not repeat the adapter ID in Details, since the page already shows the adapter. Accepted when, over a 3-hour range, live samples with a 7-second and a 40-second pause give exactly one break and one collection gap, and a GPU row's Details is empty. |
+| MONITOR-45 | The GPU adapter picker shows only when there is more than one adapter; with one, the heading names it (GPU · adapter name). Accepted when, on this PC's live samples, the picker's visibility matches more than one adapter and a single adapter is named in the heading. |
 
 ### System analysis in real units, the second clutter round (S180)
 
