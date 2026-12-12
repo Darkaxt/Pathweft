@@ -1,6 +1,10 @@
 # Every release's notes, newest first, shown by What's new (WhatsNewWindow.cs).
 # "## version | date | title", then the notes: "- " a point, a line in ** ** a heading, anything else a paragraph.
 
+## 1.1.211 | 2026-12-12 | Archive passwords: a wrong one is rejected
+- **Archives**: a wrong password no longer opens an archive as an empty folder. Pathweft says it didn't work and asks again, also for an archive inside a password-protected archive, where it now asks for the right one.
+- **Archives**: if you cancel the password, the pane shows Password needed with an Enter password button, not "This folder is empty". A wrong password given for extracting or previewing is forgotten, so the next try asks again.
+
 ## 1.1.210 | 2026-12-12 | Fewer false gaps in the graphs
 - **System analysis**: the graph no longer shows dark stripes for pauses of a few seconds in the live samples; a gap now means nothing was recorded for more than 15 seconds (or one plotted step on long ranges), the same rule as saved history. Events lists the same gaps.
 - **System analysis**: GPU process rows no longer repeat the graphics adapter's ID in Details, and with a single adapter the picker is gone: its name is in the heading.

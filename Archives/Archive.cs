@@ -8,6 +8,15 @@ using NativeCompressionMode = SharpSevenZip.CompressionMode;
 
 namespace FileExplorer;
 
+/// ARCHIVE-15: reading an encrypted archive failed for its password. `Archive` is the file whose password is
+/// asked (a nested one's working copy); `Wrong`: a password the user gave was tried and forgotten.
+internal sealed class ArchivePasswordException(string archive, bool wrong, Exception inner)
+    : IOException(wrong ? $"Wrong password for {System.IO.Path.GetFileName(archive)}." : $"{System.IO.Path.GetFileName(archive)} needs its password.", inner)
+{
+    public string Archive { get; } = archive;
+    public bool Wrong { get; } = wrong;
+}
+
 // Native 7-Zip owns container IO. Pathweft owns virtual paths, verification and publication.
 internal static partial class Archive
 {
@@ -21,6 +30,17 @@ internal static partial class Archive
         return true;
     });
     static readonly ConcurrentDictionary<string, string> passwords = new(StringComparer.OrdinalIgnoreCase);
+    // passwords a nested archive took over from the one holding it (7-Zip tries those first): not the user's own
+    static readonly ConcurrentDictionary<string, byte> inherited = new(StringComparer.OrdinalIgnoreCase);
+    /// A read of an encrypted archive failed: the password tried is forgotten, so the next attempt asks again.
+    static ArchivePasswordException PasswordFailure(string archive, Exception inner)
+    {
+        bool tried = passwords.TryRemove(archive, out _);
+        bool taken = inherited.TryRemove(archive, out _);
+        return new ArchivePasswordException(archive, tried && !taken, inner);
+    }
+    static bool ExtractionFailure(Exception ex) => ex is SharpSevenZipException
+        || ex is IOException io && io is not ArchivePasswordException && (io.Message.StartsWith("Cannot extract", StringComparison.Ordinal) || io.Message.StartsWith("Extracted size", StringComparison.Ordinal));
     static readonly HashSet<string> extensions = new(StringComparer.OrdinalIgnoreCase)
     { ".7z", ".zip", ".jar", ".nupkg", ".apk", ".vsix", ".whl", ".tar", ".tgz", ".gz", ".bz2", ".xz", ".lzma", ".zst", ".rar", ".cab", ".iso", ".wim", ".arj", ".cpio", ".deb", ".rpm", ".xar", ".dmg", ".001" };
     public static bool IsArchiveName(string path) => extensions.Contains(System.IO.Path.GetExtension(path));
@@ -51,8 +71,8 @@ internal static partial class Archive
         catch (IOException ex) { return ex.Message; }
     }
     internal static void SetPassword(string archive, string password)
-    { if (string.IsNullOrEmpty(password)) passwords.TryRemove(archive, out _); else passwords[archive] = password; }
-    internal static void ForgetPasswords() => passwords.Clear();
+    { inherited.TryRemove(archive, out _); if (string.IsNullOrEmpty(password)) passwords.TryRemove(archive, out _); else passwords[archive] = password; }
+    internal static void ForgetPasswords() { passwords.Clear(); inherited.Clear(); }
     internal static bool HasPassword(string archive) => passwords.ContainsKey(archive);
     /// Whether the archive's file list itself is encrypted (7z with encrypted headers, RAR with encrypted file
     /// names), read from its headers as 7-Zip finds out before asking for a password on opening. A damaged or
@@ -126,7 +146,7 @@ internal static partial class Archive
                 var lease = ArchiveContent.Extract(at.Archive, new[] { parts[i] }, folder, "nested archive", nestedVirtual);
                 copy = lease.File;
                 nests[nestedVirtual] = new(virtualArchive, entryPath, copy) { OuterVersion = Version(at.Archive) };
-                if (passwords.TryGetValue(at.Archive, out var password) && !passwords.ContainsKey(copy)) passwords[copy] = password; // 7-Zip tries the outer one first
+                if (passwords.TryGetValue(at.Archive, out var password) && !passwords.ContainsKey(copy)) { passwords[copy] = password; inherited[copy] = 0; } // 7-Zip tries the outer one first
             }
             return Resolve((copy, string.Join('/', parts[(i + 1)..])), nestedVirtual);
         }
@@ -182,7 +202,11 @@ internal static partial class Archive
                 ?new SharpSevenZipExtractor(path,passwords.GetValueOrDefault(path,""),InArchiveFormat.Zip)
                 :new SharpSevenZipExtractor(path,passwords.GetValueOrDefault(path,""));
         }
-        catch (SharpSevenZipException ex) { throw new IOException("Archive unavailable: unsupported/corrupt data, a missing volume or a password may be required.", ex); }
+        catch (SharpSevenZipException ex)
+        {
+            if (HidesNames(path)) throw PasswordFailure(path, ex);
+            throw new IOException("Archive unavailable: unsupported/corrupt data, a missing volume or a password may be required.", ex);
+        }
     }
 
     internal static string Clean(string path)
@@ -229,7 +253,11 @@ internal static partial class Archive
                         string.IsNullOrEmpty(entry.Method) ? null : entry.Method, entry.CreationTime, string.IsNullOrEmpty(entry.Comment) ? null : entry.Comment));
                 }
             }
-            catch (SharpSevenZipException ex) { throw new IOException("Cannot read archive metadata; enter its password or check its format/volumes.", ex); }
+            catch (SharpSevenZipException ex)
+            {
+                if (HidesNames(archive)) throw PasswordFailure(archive, ex);
+                throw new IOException("Cannot read archive metadata; enter its password or check its format/volumes.", ex);
+            }
         }
         var names = new Dictionary<string, Raw>(StringComparer.OrdinalIgnoreCase);
         foreach (var entry in result)
@@ -329,9 +357,19 @@ internal static partial class Archive
         {
             using var reader = Open(archive);
             try { reader.ExtractFile(entry.Index, bounded); }
-            catch (SharpSevenZipException ex) { Check(job); throw new IOException("Cannot extract the selected entry; check its password and archive integrity.", ex); }
+            catch (SharpSevenZipException ex)
+            {
+                Check(job);
+                if (entry.Encrypted) throw PasswordFailure(archive, ex);
+                throw new IOException("Cannot extract the selected entry; check its password and archive integrity.", ex);
+            }
         }
-        if (bounded.Length != entry.Size) throw new IOException("Extracted size does not match the selected entry.");
+        if (bounded.Length != entry.Size)
+        {
+            var mismatch = new IOException("Extracted size does not match the selected entry.");
+            if (entry.Encrypted) throw PasswordFailure(archive, mismatch);
+            throw mismatch;
+        }
     }
     internal static string EntryHash(string archive, Raw entry, Job job = null)
     {
@@ -510,6 +548,8 @@ internal static partial class Archive
             if (failure is IOException or UnauthorizedAccessException) throw failure;
             if (failure != null) throw new IOException("Cannot extract the selected entries; check the password and the archive's integrity.", failure);
         }
+        // a wrong or missing password shows as a failed decode or a short entry: forget it so the next read asks
+        catch (Exception ex) when (ExtractionFailure(ex) && wanted.Values.Any(e => e.Encrypted)) { throw PasswordFailure(archive, ex); }
         finally { Abandon(); }
     }
     static ulong ReadBack(string path, Job job)

@@ -1,6 +1,14 @@
 # Pathweft specification
 
-Version 1.170 - 2026-12-12. Owner: Darkaxt.
+Version 1.171 - 2026-12-12. Owner: Darkaxt.
+
+### Wrong archive passwords (S182)
+
+Owner (2026-12-12, with screenshots of a password-protected archive inside an archive listed as "This folder is empty"): "When the provided password is wrong, it just loads empty instead of rejecting it, and now it won't ask for a valid one." A wrong password was kept for the session, so the prompt never came back; and when the encrypted entry belonged to a nested archive, the check looked at the outermost archive and found nothing to ask.
+
+| ID | Required behavior and acceptance |
+| --- | --- |
+| ARCHIVE-15 | A read that fails for an encrypted archive's password (encrypted names, or an encrypted entry being extracted, previewed or opened as a nested archive) forgets the password tried and reports it: the password prompt is shown for the archive whose password failed, saying when the last password did not work, and asks until the right one is given or the prompt is cancelled. A cancelled prompt leaves the pane with Password needed (Wrong password after a wrong one) and an Enter password button that asks again, never an empty listing; other unreadable archives show Archive unavailable with Try again. Accepted when, for an archive behind an encrypted entry two levels down, a wrong answer is asked again with the wrong flag and the right one lists it; a cancel shows Password needed with Enter password, which then lists it; and an extraction with a wrong password is reported as wrong, leaves no stored password and asks next time. |
 
 ### Graph gaps and the single-adapter picker (S181)
 

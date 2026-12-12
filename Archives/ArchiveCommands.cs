@@ -64,10 +64,14 @@ public partial class MainWindow
 #if DEBUG
     /// Verification answers the password prompt instead of a person: the password, or null for Cancel.
     internal Func<string, string> ArchivePasswordAnswerForVerification;
+    /// Whether the last prompt said the previous password did not work.
+    internal bool ArchivePasswordWrongForVerification;
 #endif
-    bool AskArchivePassword(string archive)
+    /// `wrong`: the password tried last did not open it (ARCHIVE-15); the dialog says so.
+    bool AskArchivePassword(string archive, bool wrong = false)
     {
 #if DEBUG
+        ArchivePasswordWrongForVerification = wrong;
         if (ArchivePasswordAnswerForVerification is { } answer)
         {
             if (answer(archive) is not { Length: > 0 } answered) return false;
@@ -79,6 +83,12 @@ public partial class MainWindow
         var open = new Button { Name = "ArchivePasswordOpen", Content = "OK", Style = (Style)FindResource("Ghost"), IsDefault = true, Padding = new(12, 6, 12, 6) };
         var panel = new StackPanel { Margin = new(20), LayoutTransform = ArchiveTextScale() };
         panel.Children.Add(new TextBlock { Text = "Password for " + Path.GetFileName(archive), TextWrapping = TextWrapping.Wrap });
+        if (wrong)
+        {
+            var retry = new TextBlock { Name = "ArchivePasswordWrong", Text = "That password didn't work. Try again.", TextWrapping = TextWrapping.Wrap, Margin = new(0, 6, 0, 0) };
+            retry.SetResourceReference(TextBlock.ForegroundProperty, "TransferError");
+            panel.Children.Add(retry);
+        }
         panel.Children.Add(password); panel.Children.Add(new TextBlock { Text = "Kept only in memory for this session. Editing depends on the archive's preservation capabilities.", TextWrapping = TextWrapping.Wrap, Foreground = Hex("#8A97AA") }); panel.Children.Add(open);
         var dialog = new Window { Owner = this, Title = "Archive password", Content = panel, Width = 440, SizeToContent = SizeToContent.Height, Background = Hex("#161B24"), Foreground = Foreground, FontFamily = FontFamily, WindowStartupLocation = WindowStartupLocation.CenterOwner, ShowInTaskbar = false };
         System.Windows.Automation.AutomationProperties.SetName(password, "Archive password");

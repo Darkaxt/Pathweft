@@ -412,7 +412,7 @@ public partial class PaneView : UserControl
     string itemsFolder;
     public event Action<string> Error;
     public event Action<Entry> OpenArchived; // Enter on a file inside an archive: MainWindow opens it from a temp copy
-    public event Func<string, bool> ArchivePasswordNeeded; // the archive's names are encrypted: true once its password was given
+    public event Func<string, bool, bool> ArchivePasswordNeeded; // archive, the last password was wrong: true once its password was given
     /// Archive items given to another app (drag out): extracted through a Transfers job, as the clipboard's are.
     internal static Func<IReadOnlyList<string>, string, ArchiveContent.Lease> ExportArchive;
     internal event Action<Entry> InspectRequested;
@@ -1256,22 +1256,25 @@ public partial class PaneView : UserControl
         var reading = at;
         Task.Run(() =>
         {
-            try { reading = Archive.Resolve(at, virtualArchive); return (Archive.List(reading.Archive, reading.Inner), (string)null); }
-            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidDataException or FormatException) { return (null, ex.Message); }
+            try { reading = Archive.Resolve(at, virtualArchive); return (Archive.List(reading.Archive, reading.Inner), (Exception)null); }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidDataException or FormatException) { return (null, ex); }
         }).ContinueWith(t => Dispatcher.BeginInvoke(() =>
         {
             if (v != navVersion) return;
             ListingLoaded(v);
-            var (items, error) = t.IsFaulted ? (null, t.Exception.GetBaseException().Message) : t.Result; // an unexpected archive failure must not escape on the dispatcher
-            // as 7-Zip and Explorer: an archive whose file names are encrypted, or whose encrypted entry holds the
-            // archive being opened, asks for its password on opening
-            if (error != null && !Archive.HasPassword(reading.Archive) && (Archive.HidesNames(reading.Archive) || Archive.NeedsPassword(reading.Archive, new[] { "" }))
-                && ArchivePasswordNeeded?.Invoke(reading.Archive) == true)
+            var (items, error) = t.IsFaulted ? (null, t.Exception.GetBaseException()) : t.Result; // an unexpected archive failure must not escape on the dispatcher
+            // ARCHIVE-15: as 7-Zip and Explorer, the archive whose password failed asks for it on opening (a nested
+            // archive's encrypted entry asks for the archive holding it), again after a wrong one
+            string locked = error is ArchivePasswordException failed ? failed.Archive
+                : error != null && !Archive.HasPassword(reading.Archive) && (Archive.HidesNames(reading.Archive) || Archive.NeedsPassword(reading.Archive, new[] { "" })) ? reading.Archive : null;
+            if (locked != null && ArchivePasswordNeeded?.Invoke(locked, error is ArchivePasswordException { Wrong: true }) == true)
             { Navigate(dir, select, record: false); return; }
             if (error != null)
             {
+                // not an empty folder: the pane says what stopped the listing and offers to try again
                 ShowItems(new List<Entry>(), null);
-                Listed = true; Error?.Invoke("Archive unavailable · " + error); StatsChanged?.Invoke(); return;
+                ShowArchiveFailure(error, locked != null);
+                Listed = true; Error?.Invoke("Archive unavailable · " + error.Message); StatsChanged?.Invoke(); return;
             }
             at = reading; ArchiveRoot = at; // the archive really read (a nested one's working copy)
             string changeReason = Archive.ChangeReason(at.Archive);

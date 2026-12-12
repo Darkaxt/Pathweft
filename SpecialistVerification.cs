@@ -97,6 +97,7 @@ public partial class MainWindow
             await VerifyMaintenanceCards(check);
             await VerifySecurityApply154(root,check);
             VerifyHtmlParserAdvisory155(check);
+            await VerifyArchivePassword182(root,check);
             Settings.NativeMode="dark";Appearance.Apply();
             await VerifyMedia113(root,check,qualifyFolderRouting:false);return;
         }
