@@ -481,7 +481,8 @@ internal sealed partial class PerformancePanel
         var spikes=PerformanceHistory.Query(query with{Tool="find_spikes",Threshold=limit},cancel,source,live,apps);
         var changes=PerformanceAdoptionFacts.Read(7,query,cancel,source,live,apps,changed,boots);
         var insights=PerformanceAdoptionFacts.Read(8,query,cancel,source,live,apps,null,boots);
-        var rows=spikes.Rows.Concat(changes.Rows).Concat(insights.Rows).DistinctBy(x=>(x.Time,x.Name,x.Pid,x.Details)).OrderByDescending(x=>x.Time).ToArray();
+        // MONITOR-40: a spike is a Usage spike row, so it carries the red Spike chip like the graph's markers; its metric leads the details.
+        var rows=spikes.Rows.Select(x=>x with{Name="Usage spike",Details=x.Name+" · "+x.Details}).Concat(changes.Rows).Concat(insights.Rows).DistinctBy(x=>(x.Time,x.Name,x.Pid,x.Details)).OrderByDescending(x=>x.Time).ToArray();
         string what=query.Metric=="disk"?$"drive I/O above {MainWindow.Fmt((long)limit)}/s":$"usage above {limit:0.#}%";
         return new((changed is {Length:>0}?changed+" ":"")+$"Spikes ({what}), recorded events, Windows changes and insights. Missing observations are not zero.",rows.Take(query.Limit).ToArray(),[],rows.Length,rows.Length>query.Limit);
     }
