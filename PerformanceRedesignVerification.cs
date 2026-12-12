@@ -131,9 +131,9 @@ public partial class MainWindow
             for(int i=0;i<170;i++)
             {
                 var at=start.AddSeconds(i*10);
-                var busy=new ProcessMetric(4331,started,"units-busy",at==peakAt?70:10,512L*1024*1024);
-                var quiet=new ProcessMetric(4332,started+1,"units-quiet",2,64L*1024*1024);
-                store.Record(new PerformanceSample(at,at==peakAt?96:20,[],[],null,new(40,100)),[busy,quiet],null);
+                var hot=new ProcessMetric(4331,started,"units-busy",at==peakAt?70:10,512L*1024*1024);
+                var calm=new ProcessMetric(4332,started+1,"units-quiet",2,64L*1024*1024);
+                store.Record(new PerformanceSample(at,at==peakAt?96:20,[],[],null,new(40,100)),[hot,calm],null);
             }
             check(store.Issue==null,"S180 fixture history records two processes for 28 minutes");
         }
