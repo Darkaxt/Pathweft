@@ -178,6 +178,14 @@ same NTFS volumes. *Accept:* measured and reported, with the Everything figure.
 Owner revision (2026-11-18): the half target is advisory; any footprint is
 accepted while the service improves on Everything ("as long as it is an
 improvement over Everything, I accept whatever resources it may be using").
+Owner direction (2026-12-13, "if it can be improved, not doing it, is the
+problem"): memory must not creep while the service follows changes. Slots of
+deleted NTFS records are returned for reuse once nothing hangs below them,
+unused name bytes are compacted away (sharing equal names again), and `status`
+reports the per-store breakdown (records, names, key map, dead and free slots,
+unused name bytes). *Accept:* unit tests of reuse and compaction; after a
+release, the installed service's breakdown and log show reclaim and compaction
+running and the stores staying near their post-load size.
 
 **IDX-11 Metadata only.** The service never reads file contents and never opens a
 file for data access. Volume reads cover only MFT records. Directory and security
@@ -185,6 +193,18 @@ lookups use `FILE_FLAG_OPEN_REPARSE_POINT | FILE_FLAG_BACKUP_SEMANTICS |
 FILE_FLAG_OPEN_NO_RECALL` with no data access, so cloud placeholders are never
 hydrated. Scans use directory enumeration only. Content terms come only from
 the user's worker over the pipe (IDX-17). *Accept:* source inspection.
+
+*Amended 2026-12-13 (owner decision for Pathweft COLS-07, 2026-12-03: "I am
+thinking that the indexing service can handle the header analysis"):* the one
+exception is content kinds. The service reads the first 512 bytes of indexed
+NTFS files in the background, at low priority and throttled, opening them with
+`FILE_FLAG_OPEN_NO_RECALL | FILE_FLAG_OPEN_REPARSE_POINT` and skipping
+reparse points, offline files and recall-on-access placeholders, so cloud
+placeholders and offline files are never recalled. It keeps only the detected
+kind, never the bytes. Kinds are answered only for files the caller may read:
+`magic:` and `mismatch:` return only such files, and `file_kinds` checks the
+file's own security; files without a kind are read on demand in the caller's
+identity.
 
 **IDX-12 Measured comparison.** Report for the owner's drives: initial index time,
 memory, query latency during heavy churn, and result parity on sample queries,
@@ -252,7 +272,8 @@ Split:
   text chunks with source locations.
 - The service tracks which files need work, keeps the terms index and answers
   `content:` inside its ordinary queries.
-- The service still never opens a file for data access (IDX-11). Text reaches
+- The service never opens a file for data access beyond the content-kind
+  headers of IDX-11's amendment. Text reaches
   it only over the pipe, and it stores terms, not text.
 
 **IDX-15 Content scopes.**

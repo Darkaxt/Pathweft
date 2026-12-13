@@ -16,6 +16,7 @@ is recorded in SPEC.md.
 | IS7 adaptive checks | Per-folder adaptive re-listing, 15 min to 6 h, replacing the fixed full rescan (owner request 2026-11-18) | IDX-03 (scheduled checks) | Unit tests; console-mode test with a short schedule; installed service log (schedule summary, changes found by a scheduled check on the share) |
 | IS8 query additions | `dm:`/`dc:` date filters and `parent:` (Pathweft thread request 2026-11-19, to replace Everything completely) | IDX-05 (dates, parent) | Unit tests; installed service queries |
 | IS10 content index | S19 part b, owner decisions 2026-11-19: service-owned terms store beside the file index on C:, content scopes, change tracking from the name index, worker ops, `content:` with read-access filtering, reference worker in `pwindex` | IDX-15..19 | Unit tests and release build through the gate; console-instance end-to-end with the reference worker; installed service after Pathweft's release |
+| IS11 memory reclaim | Owner direction 2026-12-13: reuse dead NTFS record slots, compact names sooner and trim the compacted arena, report the memory breakdown in `status` | IDX-10 (bounded while running) | Unit tests and release build through the gate; installed service breakdown and log after Pathweft's release |
 | IS9 install layout | S19 part (a), owner decision 2026-11-19: run in place from `Program Files\Pathweft\services\file_index`, data in `ProgramData\Pathweft\services\file_index`, migrate the old layout, add `stop` | IDX-01 | Unit tests and release build through the gate; the installed upgrade by Pathweft 1.1.83 setup (`sc qc`, `status`, folder roots kept, no `PathweftIndex` folders left) |
 
 ## Ledger
@@ -32,7 +33,8 @@ is recorded in SPEC.md.
 | IS8 | COMPLETE | – | – | IS8 record below |
 | FIX1 | COMPLETE | – | – | FIX1 record below |
 | IS9 | COMPLETE | – | – | IS9 record below |
-| IS10 | ACTIVE | – | – | IS10 record below |
+| IS10 | COMPLETE | – | – | IS10 record below; installed via Pathweft 1.1.84 |
+| IS11 | ACTIVE | – | – | IS11 record below |
 
 ## IS1 readiness record (2026-11-18)
 
@@ -412,7 +414,35 @@ Validation (2026-11-20), Rust gate ticket f8e5e6a3 (renews cd5fe818):
   instance; the protected store folder and the reconcile under the installed
   service (needs a Pathweft release; no mutation of the installed service from
   here). IS10 stays ACTIVE until the Pathweft integration passes.
+- Pathweft integration (2026-11-20, reported by the Pathweft thread, Pathweft
+  c817c93): its S19b worker against a private console instance built from
+  ef02295 passed 18/18 with no protocol mismatch. Results: txt, jsonl, docx
+  (WordCraft) and PDF current, png unsupported; content: word, prefix (PDF page
+  location), phrase and ext:; edit re-queued and found after 42 s (next
+  minute reconcile); status/state in Settings; scope remove. Pathweft takes
+  index-service 5980b69 into release 1.1.84.
+- Remaining for IS10 COMPLETE: after 1.1.84 is installed, a read-only check of
+  the installed service (protocol 2, the protected content folder and its ACL,
+  content_status).
 
+Installed (2026-11-20): the owner upgraded to Pathweft 1.1.84 (tag v1.1.84 =
+31bfba4, merging index-service 5980b69 as f0d777e). The Pathweft thread
+reported it; this thread checked it read-only:
+- `pwindex status`: pathweft-indexd 0.1.0, protocol 2.
+- `pwindex content status`: store 0.1 MB, waiting 0, no scopes yet. No content
+  ops were sent to the installed service.
+- A standard user is refused access to
+  `C:\ProgramData\Pathweft\services\file_index\content`. `icacls` through the
+  admin broker (approved by the owner) shows only `NT AUTHORITY\SYSTEM:(OI)(CI)(F)`
+  and `BUILTIN\Administrators:(OI)(CI)(F)`, with no inherited entries.
+
+Reconciliation against SPEC IDX-15..19: scopes (unit tests, e2e), change
+tracking including unavailable stores and restart (unit tests, e2e after the
+ef02295 fix), worker protocol (unit tests, e2e, Pathweft's 18/18), content
+queries with the read-access rule (unit tests, e2e), the protected store on C:
+(installed check). Blockers 0, tracked deferrals 0. Stage-closure assessment:
+the store and its rules live in one module (`content.rs`) with one state owner;
+no material design debt found. IS10 COMPLETE.
 ## IDX-03 record (2026-11-24): administrator view keeps folder roots (1.1.95)
 
 - Owner, after installing 1.1.94: switching to administrator view broke the
@@ -427,3 +457,101 @@ Validation (2026-11-20), Rust gate ticket f8e5e6a3 (renews cd5fe818):
   "cannot list Q:: error 3", 1.1.95 binary passes.
 - Pending: the owner's installed service keeps T:/H:/J: ready after switching
   to administrator view.
+
+
+## IS11 record (2026-12-13): memory reclaim
+
+Why: the installed service (Pathweft 1.1.84, up 3.3 days) used 982 MB
+private. C: took 408 MB for 5.53 M items against 317 MB for 5.63 M right after
+a load (MEASUREMENTS.md). Reading the code: deleted records kept their slots
+(NTFS reuses record numbers, so `recs` grows towards the MFT's size), names
+replaced after the load were appended without sharing, and the arena was
+compacted only past 1/3 garbage, into a buffer sized for the unshared length.
+The installed build cannot show the split (status reported one total), so this
+cause is inferred, not measured.
+
+Source:
+- `store.rs`: a free list of internal indices; `slot` reuses one for a new key.
+  `reclaim_plan` (read lock) lists dead records no live record has as parent,
+  with their keys; `apply_reclaim` (write lock, same writer) clears the key,
+  empties the record and frees the slot. Triggered when dead slots grew by
+  64 K or 1/64 of the records since the last reclaim. Dead folders that live
+  records still hang below are kept (their sizes still carry those children).
+  Names are compacted past 4 MB and 1/8 of the arena; the compacted arena is
+  trimmed to its length.
+- `ntfs.rs`: `compact` runs reclaim, then name compaction, when the journal is
+  idle, and logs both. Folder roots keep key = index (watch and schedule
+  depend on it), so they get name compaction only.
+- `protocol.rs`, `pipe.rs`, `pwindex.rs`: `status` adds an optional `memory`
+  object per store (`records_bytes`, `names_bytes`, `key_map_bytes`,
+  `dead_slots`, `free_slots`, `unused_name_bytes`; protocol stays 2);
+  `pwindex status` prints it when present.
+- `security.rs` (found while tracing index holders): an unknown security ID
+  was resolved on the folder at the query's index without checking that the
+  record still had that ID, so a changed or reused record could store a
+  verdict for the wrong ID. The verdict is now kept only when the record's
+  security ID still matches; otherwise the caller is treated as denied for
+  that request (the conservative existing fallback).
+- Unit tests: churn reuses slots with sizes and paths intact; a dead folder
+  with live children is kept until they go; a reused slot starts clean and an
+  old record number comes back as a new record; compaction shares equal names
+  and trims the arena.
+
+- Rebased onto Pathweft 54cb05c (2026-12-13): the free list and reclaim also
+  clear the slot's content kind, newest change and counts; `shrink` also trims
+  `newest` (requested by the Pathweft thread).
+
+QA review (Gemini thread "Pathweft Index QA", reports of 2026-12-13 against the
+earlier base and against 54cb05c; findings checked against the code here):
+- Page build re-checks each record against the query (and readability with
+  content or kind terms): a record replaced between the scan and the page
+  (deleted, number or slot reused) is left out instead of showing another
+  file.
+- `regex: true` with a multibyte query shorter than six bytes panicked
+  (`q[..6]`), and the connection's slot was never given back, so 16 such
+  requests refused every client. Fixed the slice; connections now release
+  their slot in a Drop guard and a panicking request closes only its own
+  connection.
+- `offset` above 1,000,000 is refused; `count: 0` no longer builds a heap of
+  `offset` entries. `size:<0` no longer matches empty files.
+- USN apply removed every changed record without a path to the root at once.
+  A folder moved into a folder created in a later journal buffer was removed
+  with its whole subtree (its children get no journal entry). Such records
+  now get 30 s to become attached before they are removed. (The QA's live
+  count of 58,150 unreachable D: records was a timing artifact of its own
+  check; the code path is still wrong, so it is fixed.)
+- The volume is opened again for every re-read, so a grown MFT is read whole.
+- `apply_batch` detaches moved records first as well: a file moved out of a
+  folder whose record is reused as a file in the same batch took its size
+  and count out through the new file and its parents (live drift of 18 files
+  and 5 folders in D:\Temp counts). A moved folder keeps its newest change.
+- Folder roots refresh the newest-change clock on every relist; before, after
+  a day of uptime every new date counted as "in the future" and was ignored.
+- Content kinds: `magic:` and `mismatch:` return only files the caller may
+  read (they listed kinds of SYSTEM-only files to any user), and `file_kinds`
+  checks the file's own security instead of its folder's. The kind reader
+  does not follow a file that became a link; a file that failed to read is
+  retried once its size or date changes; only volumes with new kinds are
+  saved every 15 minutes (all four, about 84 MB, were rewritten each time).
+- Folder watcher opens its root with `FILE_FLAG_OPEN_NO_RECALL`; a watched
+  folder that became a link or junction is no longer listed through.
+
+- SPEC IDX-11 amended: header reads for content kinds are the owner's
+  COLS-07 decision (2026-12-03, confirmed by the Pathweft thread); the
+  amendment states their limits and the readable-only answers above.
+- Rust gate, ticket b6e7e6b7 (correction of the release-build external
+  failure, re-pinning both checks): unit tests attempt 4, library 48 and
+  service binary 25 passed, 0 failed, no warnings (workflow 3dba6e95); release
+  build attempt 3 passed, no warnings (workflow fec7aaf8); both with verified
+  tree exit. Read-only smoke: the new `pwindex status` against the installed
+  1.1.198 service prints no memory line (the service sends none).
+- Remaining for IS11 COMPLETE: after Pathweft releases this commit, a
+  read-only check of the installed service: the `memory` split in status, the
+  reclaim and compaction log lines, store memory staying near the post-load
+  size, and `sizes D:\` agreeing with `status` items.
+
+Not changed here (recorded for a later stage):
+`folder_sizes` holding one read lock over the whole store; a single map for
+folder metadata; content.rs case folding; shutdown not joining workers;
+query-language gaps (B14); `garbage` over-counting shared names.
+

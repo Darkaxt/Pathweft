@@ -190,6 +190,17 @@ mod cli {
                 mb(s.memory_bytes),
                 s.next_usn
             );
+            if let Some(m) = &s.memory {
+                println!(
+                    "    memory: {} records ({} dead, {} free slots), {} names ({} unused), {} key map",
+                    mb(m.records_bytes),
+                    m.dead_slots,
+                    m.free_slots,
+                    mb(m.names_bytes),
+                    mb(m.unused_name_bytes),
+                    mb(m.key_map_bytes)
+                );
+            }
             if let Some(e) = s.error {
                 println!("    last error: {e}");
             }

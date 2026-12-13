@@ -13,6 +13,8 @@ pub const PIPE_NAME: &str = r"\\.\pipe\PathweftIndex";
 pub const PROTOCOL_VERSION: u32 = 2;
 pub const MAX_FRAME: usize = 64 << 20;
 pub const MAX_COUNT: u32 = 100_000;
+/// Deepest query page start the service accepts.
+pub const MAX_OFFSET: u32 = 1_000_000;
 
 #[derive(Serialize, Deserialize, Debug, Clone)]
 #[serde(tag = "op", rename_all = "snake_case")]
@@ -208,8 +210,25 @@ pub struct StoreStatus {
     pub reloads: u32,
     pub applied_changes: u64,
     pub memory_bytes: u64,
+    /// Memory split and reclaim state; absent from services before IS11.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub memory: Option<StoreMemory>,
     pub error: Option<String>,
     pub owner: Option<String>,
+}
+
+/// Parts of `StoreStatus::memory_bytes` and the slots and name bytes that
+/// reclaim and compaction return.
+#[derive(Serialize, Deserialize, Debug, Clone, Default)]
+pub struct StoreMemory {
+    pub records_bytes: u64,
+    pub names_bytes: u64,
+    pub key_map_bytes: u64,
+    /// Record slots of deleted records not yet returned for reuse.
+    pub dead_slots: u64,
+    pub free_slots: u64,
+    /// Arena bytes of names no longer in use.
+    pub unused_name_bytes: u64,
 }
 
 #[derive(Serialize, Deserialize, Debug, Clone, Default)]

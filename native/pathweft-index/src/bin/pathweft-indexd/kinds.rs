@@ -10,7 +10,7 @@ use crate::state::{Kind, Service, Slot};
 use pathweft_index::ffi::*;
 use pathweft_index::magic;
 use pathweft_index::store::Store;
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex, RwLock};
 use std::time::{Duration, Instant};
@@ -48,7 +48,8 @@ fn address(store: &Arc<RwLock<Store>>) -> usize {
 pub fn read_head(path: &str) -> Option<Vec<u8>> {
     let name = wide(&long_path(path));
     let share = FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE;
-    let flags = FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_NO_RECALL;
+    // a file that became a link since it was chosen is not followed
+    let flags = FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_NO_RECALL | FILE_FLAG_OPEN_REPARSE_POINT;
     let open = |access: u32| unsafe { Handle::valid(CreateFileW(name.as_ptr(), access, share, std::ptr::null(), OPEN_EXISTING, flags, std::ptr::null_mut())) };
     let h = match open(FILE_READ_DATA | FILE_WRITE_ATTRIBUTES) {
         Some(h) => {
@@ -159,8 +160,10 @@ fn save(svc: &Service, slot: &Slot) {
 struct Progress {
     store: Arc<RwLock<Store>>,
     cursor: u32,
-    /// Files that could not be read in this store; not tried again.
-    failed: HashSet<u32>,
+    /// Files that could not be read in this store, with the size and date
+    /// they had: tried again only once either changes (a locked file that
+    /// was written, or the slot reused for another file).
+    failed: HashMap<u32, (u64, u64)>,
     resting_until: Option<Instant>,
 }
 
@@ -177,7 +180,7 @@ fn next_jobs(p: &mut Progress) -> Vec<Job> {
     let mut r = p.cursor;
     while r < end && jobs.len() < BATCH {
         let rec = &st.recs[r as usize];
-        if rec.live() && !rec.is_dir() && r != st.root && rec.attrs & SKIP_ATTRS == 0 && st.kind(r) == 0 && !p.failed.contains(&r) && st.full_path(r, &mut path) {
+        if rec.live() && !rec.is_dir() && r != st.root && rec.attrs & SKIP_ATTRS == 0 && st.kind(r) == 0 && p.failed.get(&r) != Some(&(rec.size, rec.mtime)) && st.full_path(r, &mut path) {
             jobs.push((r, path.clone(), rec.size, rec.mtime));
         }
         r += 1;
@@ -187,7 +190,7 @@ fn next_jobs(p: &mut Progress) -> Vec<Job> {
 }
 
 /// Reads `jobs` and records their kinds. Empty files need no read.
-fn read_jobs(store: &Arc<RwLock<Store>>, jobs: &[Job], failed: &mut HashSet<u32>) -> usize {
+fn read_jobs(store: &Arc<RwLock<Store>>, jobs: &[Job], failed: &mut HashMap<u32, (u64, u64)>) -> usize {
     let found: Vec<(u32, u64, u64, u8)> = jobs
         .iter()
         .filter_map(|(r, path, size, mtime)| {
@@ -197,7 +200,7 @@ fn read_jobs(store: &Arc<RwLock<Store>>, jobs: &[Job], failed: &mut HashSet<u32>
                 match read_head(path) {
                     Some(head) => magic::detect(&head, *size),
                     None => {
-                        failed.insert(*r);
+                        failed.insert(*r, (*size, *mtime));
                         return None;
                     }
                 }
@@ -227,7 +230,8 @@ pub fn run(svc: Arc<Service>) {
     let mut cpu = Cpu { last: None };
     cpu.busy();
     let mut last_save = Instant::now();
-    let mut read_since_save = 0usize;
+    // Kinds found per volume since its last save: only those are saved.
+    let mut read_since_save: HashMap<String, usize> = HashMap::new();
     while !svc.stopping() {
         let slots: Vec<Arc<Slot>> = svc.all().into_iter().filter(|s| s.kind == Kind::Ntfs && s.state() == "ready").collect();
         let mut worked = false;
@@ -236,7 +240,7 @@ pub fn run(svc: Arc<Service>) {
                 break;
             }
             let store = slot.store();
-            let p = progress.entry(slot.name.clone()).or_insert_with(|| Progress { store: store.clone(), cursor: 0, failed: HashSet::new(), resting_until: None });
+            let p = progress.entry(slot.name.clone()).or_insert_with(|| Progress { store: store.clone(), cursor: 0, failed: HashMap::new(), resting_until: None });
             let first = RESTORED.lock().unwrap().as_ref().and_then(|m| m.get(&slot.name).copied()).is_none();
             if first || !Arc::ptr_eq(&p.store, &store) {
                 // a new store: take back the kinds the old one (or the saved file) knew
@@ -246,7 +250,7 @@ pub fn run(svc: Arc<Service>) {
                     info!("{}: {taken} of {} saved content kinds still apply", slot.name, known.len());
                 }
                 RESTORED.lock().unwrap().get_or_insert_with(HashMap::new).insert(slot.name.clone(), address(&store));
-                *p = Progress { store, cursor: 0, failed: HashSet::new(), resting_until: None };
+                *p = Progress { store, cursor: 0, failed: HashMap::new(), resting_until: None };
             }
             if p.resting_until.is_some_and(|t| Instant::now() < t) {
                 continue;
@@ -263,19 +267,21 @@ pub fn run(svc: Arc<Service>) {
             worked = true;
             let t = Instant::now();
             let store = p.store.clone();
-            read_since_save += read_jobs(&store, &jobs, &mut p.failed);
+            *read_since_save.entry(slot.name.clone()).or_default() += read_jobs(&store, &jobs, &mut p.failed);
             rest(&svc, BATCH_TIME.saturating_sub(t.elapsed()));
             if cpu.busy() > BUSY {
                 rest(&svc, BUSY_PAUSE);
                 cpu.busy();
             }
         }
-        if read_since_save > 0 && last_save.elapsed() >= SAVE_EVERY {
+        if last_save.elapsed() >= SAVE_EVERY {
             for slot in &slots {
-                save(&svc, slot);
+                if read_since_save.get(&slot.name).is_some_and(|&n| n > 0) {
+                    save(&svc, slot);
+                    read_since_save.remove(&slot.name);
+                }
             }
             last_save = Instant::now();
-            read_since_save = 0;
         }
         if !worked {
             rest(&svc, Duration::from_secs(2));

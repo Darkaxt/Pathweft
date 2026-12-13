@@ -6,7 +6,7 @@
 //! never waits for a whole query.
 
 use crate::magic;
-use crate::protocol::{Hit, QueryRequest, SortKey, MAX_COUNT};
+use crate::protocol::{Hit, QueryRequest, SortKey, MAX_COUNT, MAX_OFFSET};
 use crate::store::{Rec, Store, ATTR_DIRECTORY};
 use std::cmp::Ordering;
 use std::collections::{BinaryHeap, HashMap, HashSet};
@@ -455,7 +455,9 @@ fn parse_size(arg: &str) -> Result<SizeRange, String> {
         ">=" => SizeRange { lo: v, hi: u64::MAX },
         ">" => SizeRange { lo: v.saturating_add(1), hi: u64::MAX },
         "<=" => SizeRange { lo: 0, hi: v },
-        "<" => SizeRange { lo: 0, hi: v.saturating_sub(1) },
+        // size:<0 matches nothing (not the empty files)
+        "<" if v == 0 => SizeRange { lo: 1, hi: 0 },
+        "<" => SizeRange { lo: 0, hi: v - 1 },
         _ => SizeRange { lo: v, hi: v },
     })
 }
@@ -465,7 +467,10 @@ pub fn compile(req: &QueryRequest) -> Result<Node, String> {
     let base = Mods { case: req.match_case, path: req.match_path, ww: req.whole_word, ..Default::default() };
     if req.regex {
         let q = req.query.trim();
-        let q = if q.len() >= 6 && q[..6].eq_ignore_ascii_case("regex:") { &q[6..] } else { q };
+        let q = match q.get(..6) {
+            Some(p) if p.eq_ignore_ascii_case("regex:") => &q[6..],
+            _ => q,
+        };
         let q = q.strip_prefix('"').and_then(|x| x.strip_suffix('"')).map(|x| x.replace("\"\"", "\"")).unwrap_or(q.to_string());
         return build_term(q, Mods { regex: true, ..base });
     }
@@ -889,6 +894,15 @@ pub fn resolve_paths(stores: &[StoreRef], paths: &[String], dirs_only: bool) -> 
     out
 }
 
+fn uses_kinds(n: &Node) -> bool {
+    match n {
+        Node::And(v) | Node::Or(v) => v.iter().any(uses_kinds),
+        Node::Not(x) => uses_kinds(x),
+        Node::Magic(_) | Node::Mismatch => true,
+        _ => false,
+    }
+}
+
 fn content_exprs(n: &Node, out: &mut Vec<String>) {
     match n {
         Node::And(v) | Node::Or(v) => v.iter().for_each(|x| content_exprs(x, out)),
@@ -1116,14 +1130,21 @@ pub fn query(stores: &[StoreRef], req: &QueryRequest, access: &dyn Access, conte
     let mut node = compile(req)?;
     let mut exprs = Vec::new();
     content_exprs(&node, &mut exprs);
-    let readable_only = !exprs.is_empty();
+    // Content terms, and content kinds (`magic:`, `mismatch:`), tell what a
+    // file holds: only files the caller may read are returned.
+    let readable_only = !exprs.is_empty() || uses_kinds(&node);
     resolve_content(&mut node, stores, &exprs, content)?;
     resolve(&mut node, stores);
     if matches!(node, Node::Never) {
         return Ok(Outcome::Done(QueryResult::default()));
     }
     let count = req.count.min(MAX_COUNT) as usize;
-    let keep = req.offset as usize + count;
+    // Paging deeper than MAX_OFFSET is refused rather than holding a heap of
+    // that size; a count of 0 asks for the total only.
+    if req.offset > MAX_OFFSET {
+        return Err(format!("offset is limited to {MAX_OFFSET}"));
+    }
+    let keep = if count == 0 { 0 } else { req.offset as usize + count };
     let desc = req.descending;
     let sort = req.sort;
     let visible_only = req.visible_only;
@@ -1254,6 +1275,13 @@ pub fn query(stores: &[StoreRef], req: &QueryRequest, access: &dyn Access, conte
         let st = sr.store.read().unwrap();
         for (i, t) in page.iter().enumerate().filter(|(_, t)| t.slot as usize == slot) {
             let Some(rec) = st.get(t.r) else { continue };
+            // The record may have changed since the scan (deleted, its record
+            // number or slot reused): it must still match, and with content
+            // terms still be readable by the caller.
+            let mut c = Cand { st: &st, slot, r: t.r, rec, name: st.name(t.r), path: None };
+            if !eval(node, &mut c) || (readable_only && access.listable(slot, rec.sec) != Some(true)) {
+                continue;
+            }
             if !st.full_path(t.r, &mut path) {
                 continue;
             }
@@ -1591,6 +1619,27 @@ mod tests {
         assert_eq!(run_req(&s, req), vec![r"C:\Windows\notepad.exe"]);
         let req = QueryRequest { query: "^n.*d\\.exe$".into(), count: 10, regex: true, ..Default::default() };
         assert_eq!(run_req(&s, req), vec![r"C:\Windows\notepad.exe"]);
+    }
+
+    #[test]
+    fn review_findings_on_queries() {
+        let s = sample();
+        // A multibyte regex query shorter than "regex:" in bytes does not panic.
+        let req = QueryRequest { query: "aäöü".into(), count: 10, regex: true, ..Default::default() };
+        assert!(run_req(&s, req).is_empty());
+        let req = QueryRequest { query: "äö".into(), count: 10, regex: true, ..Default::default() };
+        assert!(run_req(&s, req).is_empty());
+        // size:<0 matches nothing, size:<1 the empty files.
+        assert!(run(&s, "size:<0").is_empty());
+        assert_eq!(run(&s, "size:<1"), run(&s, "size:0"));
+        // A page deeper than MAX_OFFSET is refused.
+        let req = QueryRequest { query: "file:".into(), offset: MAX_OFFSET + 1, count: 1, ..Default::default() };
+        assert!(query(&s, &req, &open(), None).is_err());
+        let req = QueryRequest { query: "file:".into(), offset: 5, count: 0, ..Default::default() };
+        match query(&s, &req, &open(), None).unwrap() {
+            Outcome::Done(r) => assert!(r.total == 6 && r.hits.is_empty()),
+            _ => panic!("no access questions expected"),
+        }
     }
 
     #[test]

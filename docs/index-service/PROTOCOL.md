@@ -33,7 +33,10 @@ allow impersonation: in C# create the stream with
 ```
 
 Query fields other than `query` are optional (defaults: offset 0, count 0 =
-total only, sort `name` ascending, switches off, `visible_only` false). `count` is capped at 100,000.
+total only, sort `name` ascending, switches off, `visible_only` false). `count` is capped at 100,000;
+an `offset` above 1,000,000 is refused. `magic:` and `mismatch:` terms, like
+`content:`, return only files the caller may read; `file_kinds` gives a kind
+only for files the caller may read.
 Sort keys: `name`, `path`, `size`, `extension`, `created`, `modified`.
 
 The expression language is the subset of Everything's syntax Pathweft uses
@@ -81,6 +84,9 @@ private bytes, the caller's SID, and per store: name, kind (`ntfs`/`folder`),
 state (`loading`, `ready`, `reloading`, `scanning`, `waiting-for-user`,
 `offline`, `error`), items, folders, journal ID, next USN, load time,
 re-reads, applied changes, estimated memory, last error, owner (folders).
+Optional since IS11: `memory` with the split of the estimate
+(`records_bytes`, `names_bytes`, `key_map_bytes`), `dead_slots`, `free_slots`
+and `unused_name_bytes`; absent from older services.
 
 ## Visibility flag
 

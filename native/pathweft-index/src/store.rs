@@ -12,6 +12,11 @@
 //! folder itself and of everything below it, kept for folders only.
 //! COLS-07: and so are a folder's file and folder counts at any depth; a
 //! file's content kind (`magic`), once read, is kept until it changes.
+//!
+//! While a store follows changes, deleted records leave dead slots and
+//! replaced names leave unused arena bytes. `reclaim_plan`/`apply_reclaim`
+//! return dead slots that nothing points to (for stores whose keys are not
+//! their indices, i.e. NTFS), and `compacted` rewrites the arena.
 
 use std::collections::HashMap;
 
@@ -103,6 +108,11 @@ pub struct Store {
     /// Name hash -> arena offset while the store is being built.
     shared: Option<HashMap<u64, u32>>,
     garbage: usize,
+    /// Internal indices of returned slots, reused for new keys.
+    free: Vec<u32>,
+    /// Dead slots the last reclaim had to keep (live records still had them
+    /// as parent).
+    kept_dead: usize,
     pub root: u32,
     pub live: u64,
     pub dirs: u64,
@@ -132,6 +142,8 @@ impl Store {
             arena: Vec::with_capacity(capacity.saturating_mul(16)),
             shared: Some(HashMap::new()),
             garbage: 0,
+            free: Vec::new(),
+            kept_dead: 0,
             root: 0,
             live: 0,
             dirs: 0,
@@ -159,11 +171,20 @@ impl Store {
         if i != NONE {
             return i;
         }
-        let i = self.recs.len() as u32;
-        room(&mut self.recs, 1);
-        self.recs.push(EMPTY);
-        room(&mut self.kinds, 1);
-        self.kinds.push(0);
+        let i = match self.free.pop() {
+            Some(i) => {
+                self.kinds[i as usize] = 0;
+                i
+            }
+            None => {
+                let i = self.recs.len() as u32;
+                room(&mut self.recs, 1);
+                self.recs.push(EMPTY);
+                room(&mut self.kinds, 1);
+                self.kinds.push(0);
+                i
+            }
+        };
         self.keys[k] = i;
         i
     }
@@ -435,6 +456,13 @@ impl Store {
         }
     }
 
+    /// Moves the "later than now" limit for newest changes to the current
+    /// time. Call before applying changes to a store that lives long (it is
+    /// set when the store is made).
+    pub fn refresh_clock(&mut self) {
+        self.future = future_limit();
+    }
+
     /// Applies one batch of re-read records (journal order, each record once).
     /// NTFS reuses record numbers: a record deleted as a file and reused as a
     /// folder can come after a new child of that folder, which would add the
@@ -442,16 +470,25 @@ impl Store {
     /// folder. Records whose kind changes (or that are gone) are removed first,
     /// so a child seen early is kept by the dead record, as `set` already does.
     pub fn apply_batch(&mut self, changes: &[(u32, Option<Entry>)]) {
-        self.future = future_limit();
+        self.refresh_clock();
         for (key, new) in changes {
             let Some(r) = self.index_of(*key) else { continue };
             let Some(old) = self.get(r) else { continue };
-            let kind_changed = match new {
+            // A moved record is detached too: its old parent may be one of
+            // the records reused in this batch, and taking its size out later
+            // would go through the reused record and its new parents.
+            let detach = match new {
                 None => true,
-                Some(e) => (e.attrs & ATTR_DIRECTORY != 0) != old.is_dir(),
+                Some(e) => (e.attrs & ATTR_DIRECTORY != 0) != old.is_dir() || self.index_of(e.parent) != Some(old.parent),
             };
-            if kind_changed {
+            if detach {
+                // a moved folder keeps the newest change of what it holds
+                let moved = new.as_ref().is_some_and(|e| e.attrs & ATTR_DIRECTORY != 0 && old.is_dir());
+                let newest = if moved { self.newest.get(&r).copied() } else { None };
                 self.set_index(r, None, NONE);
+                if let Some(t) = newest {
+                    self.newest.insert(r, t);
+                }
             }
         }
         for (key, new) in changes {
@@ -619,8 +656,67 @@ impl Store {
         self.garbage
     }
 
+    /// Unused name bytes are rewritten away once they pass 4 MB and an eighth
+    /// of the arena.
     pub fn needs_compaction(&self) -> bool {
-        self.garbage > (16 << 20) && self.garbage * 3 > self.arena.len()
+        self.garbage > (4 << 20) && self.garbage * 8 > self.arena.len()
+    }
+
+    /// Slots of records that are not in use and not on the free list.
+    pub fn dead_slots(&self) -> usize {
+        // The root is not counted in `live`.
+        self.recs.len().saturating_sub(1 + self.live as usize + self.free.len())
+    }
+
+    pub fn free_slots(&self) -> usize {
+        self.free.len()
+    }
+
+    /// True once dead slots have grown by 64K or 1/64 of the records since the
+    /// last reclaim.
+    pub fn needs_reclaim(&self) -> bool {
+        self.dead_slots() > self.kept_dead + (64 << 10).max(self.recs.len() / 64)
+    }
+
+    /// The (key, index) pairs of dead records that no live record has as its
+    /// parent (run under a read lock). Only for stores whose keys are not
+    /// their internal indices: a returned slot is reused for another key.
+    pub fn reclaim_plan(&self) -> Vec<(u32, u32)> {
+        let mut parent = vec![0u64; self.recs.len().div_ceil(64)];
+        for rec in &self.recs {
+            if rec.live() && (rec.parent as usize) < self.recs.len() {
+                parent[rec.parent as usize / 64] |= 1 << (rec.parent % 64);
+            }
+        }
+        let mut plan = Vec::new();
+        for (k, &i) in self.keys.iter().enumerate() {
+            if i == NONE || i == self.root || self.recs[i as usize].live() {
+                continue;
+            }
+            if parent[i as usize / 64] & (1 << (i % 64)) == 0 {
+                plan.push((k as u32, i));
+            }
+        }
+        plan
+    }
+
+    /// Applies `reclaim_plan` (under the write lock, with no change applied
+    /// since). Returns the number of slots freed.
+    pub fn apply_reclaim(&mut self, plan: &[(u32, u32)]) -> usize {
+        let before = self.free.len();
+        room(&mut self.free, plan.len());
+        for &(k, i) in plan {
+            if self.keys.get(k as usize) == Some(&i) && !self.recs[i as usize].live() {
+                self.keys[k as usize] = NONE;
+                self.recs[i as usize] = EMPTY;
+                self.kinds[i as usize] = 0;
+                self.newest.remove(&i);
+                self.counts.remove(&i);
+                self.free.push(i);
+            }
+        }
+        self.kept_dead = self.dead_slots();
+        self.free.len() - before
     }
 
     /// Builds a compacted arena and the new offset of every record without
@@ -652,6 +748,7 @@ impl Store {
                 offsets.push(NONE);
             }
         }
+        arena.shrink_to_fit();
         (arena, offsets)
     }
 
@@ -675,7 +772,7 @@ impl Store {
                 + self.counts.capacity() * 13
                 + self.kinds.capacity()) as u64,
             self.arena.capacity() as u64,
-            (self.keys.capacity() * 4) as u64,
+            (self.keys.capacity() * 4 + self.free.capacity() * 4) as u64,
         )
     }
 
@@ -766,6 +863,7 @@ impl Store {
         self.recs.shrink_to_fit();
         self.kinds.shrink_to_fit();
         self.counts.shrink_to_fit();
+        self.newest.shrink_to_fit();
         self.keys.shrink_to_fit();
         self.arena.shrink_to_fit();
     }
@@ -872,6 +970,115 @@ mod tests {
         assert_eq!(back.newest(back.index_of(20).unwrap()), T0 + 4 * HOUR);
     }
 
+    fn reclaim(s: &mut Store) -> usize {
+        let plan = s.reclaim_plan();
+        s.apply_reclaim(&plan)
+    }
+
+    #[test]
+    fn churn_reuses_dead_slots() {
+        let mut s = sample();
+        let base = s.recs.len();
+        for round in 0..50u32 {
+            // New record numbers each round, as files come and go.
+            let keys: Vec<u32> = (0..1000).map(|i| 1000 + round * 1000 + i).collect();
+            for &k in &keys {
+                s.set(k, Some(&entry(20, &format!("tmp{k}.o"), 3, false)));
+            }
+            for &k in &keys {
+                s.set(k, None);
+            }
+            reclaim(&mut s);
+        }
+        assert!(s.recs.len() <= base + 1000, "{} slots", s.recs.len());
+        assert_eq!(s.dead_slots(), 0);
+        assert_eq!(s.recs[ix(&s, 5) as usize].size, 1107);
+        assert_eq!(s.recs[ix(&s, 20) as usize].size, 1100);
+        assert_eq!(s.live, 5);
+        let mut p = String::new();
+        assert!(s.full_path(ix(&s, 31), &mut p));
+        assert_eq!(p, r"C:\dir\sub\c.bin");
+    }
+
+    #[test]
+    fn reclaim_keeps_dead_folders_that_live_records_hang_below() {
+        let mut s = sample();
+        let sub = ix(&s, 21);
+        // The folder's removal is applied before its child's.
+        s.set(21, None);
+        assert_eq!(reclaim(&mut s), 0);
+        assert_eq!(s.index_of(21), Some(sub));
+        assert_eq!(s.dead_slots(), 1);
+        s.set(31, None);
+        assert_eq!(reclaim(&mut s), 2);
+        assert_eq!(s.index_of(21), None);
+        assert_eq!(s.index_of(31), None);
+        assert_eq!(s.free_slots(), 2);
+        assert_eq!(s.recs[ix(&s, 5) as usize].size, 107);
+    }
+
+    #[test]
+    fn a_reused_slot_starts_clean() {
+        let mut s = sample();
+        s.set(31, None);
+        s.set(21, None);
+        reclaim(&mut s);
+        let len = s.recs.len();
+        s.set(40, Some(&entry(20, "fresh", 0, true)));
+        s.set(41, Some(&entry(40, "x.txt", 5, false)));
+        assert_eq!(s.recs.len(), len, "both reuse freed slots");
+        assert_eq!(s.recs[ix(&s, 40) as usize].size, 5);
+        assert_eq!(s.recs[ix(&s, 20) as usize].size, 105);
+        assert_eq!(s.recs[ix(&s, 5) as usize].size, 112);
+        let mut p = String::new();
+        assert!(s.full_path(ix(&s, 41), &mut p));
+        assert_eq!(p, r"C:\dir\fresh\x.txt");
+        // The old record number comes back as a new record.
+        s.set(31, Some(&entry(5, "again.bin", 9, false)));
+        assert!(s.full_path(ix(&s, 31), &mut p));
+        assert_eq!(p, r"C:\again.bin");
+        assert_eq!(s.recs[ix(&s, 5) as usize].size, 121);
+    }
+
+    #[test]
+    fn a_reclaimed_slot_carries_no_counts_dates_or_kinds() {
+        let mut s = Store::new(5, "C:", 64);
+        s.set(20, Some(&dated(5, "old", true, T0 + 9 * HOUR)));
+        s.set(30, Some(&dated(20, "f.bin", false, T0)));
+        assert!(s.set_kind(ix(&s, 30), 1, T0, 3));
+        s.set(30, None);
+        s.set(20, None);
+        assert_eq!(reclaim(&mut s), 2);
+        s.set(21, Some(&dated(5, "new", true, T0)));
+        s.set(31, Some(&dated(5, "g.bin", false, T0)));
+        let (d, f) = (ix(&s, 21), ix(&s, 31));
+        assert_eq!(s.free_slots(), 0);
+        assert_eq!(s.newest(d), T0);
+        assert_eq!(s.counts(d), (0, 0));
+        assert_eq!(s.kind(f), 0);
+        assert_eq!(s.recs[s.root as usize].size, 1);
+    }
+
+    #[test]
+    fn compaction_shares_names_and_trims_the_arena() {
+        let mut s = sample();
+        s.shrink();
+        for k in 100..20_000u32 {
+            s.set(k, Some(&entry(5, "same-name.txt", 1, false)));
+        }
+        for k in 100..10_000u32 {
+            s.set(k, None);
+        }
+        let before = s.memory_parts().1;
+        let (arena, offsets) = s.compacted();
+        s.install_compacted(arena, offsets);
+        let after = s.memory_parts().1;
+        assert!(after < 1024, "{before} -> {after}");
+        assert_eq!(s.garbage(), 0);
+        assert_eq!(s.name(ix(&s, 15_000)), "same-name.txt");
+        assert_eq!(s.name(ix(&s, 32)), "top.txt");
+    }
+
     #[test]
     fn folder_sizes_are_order_independent() {
         let s = sample();
@@ -947,6 +1154,32 @@ mod tests {
         s.apply_batch(&[(31, Some(entry(5, "file", 3, false))), (41, None)]);
         assert_eq!(s.recs[ix(&s, 31) as usize].size, 3);
         assert_eq!(s.recs[ix(&s, 5) as usize].size, total - 1000 - 9 + 3);
+    }
+
+    #[test]
+    fn a_batch_moves_a_child_out_of_a_folder_reused_as_a_file() {
+        // The live D:\Temp drift: sub's file moves to dir, and sub's record
+        // is reused for a file in the same batch, listed first.
+        let mut s = sample();
+        let (files, dirs) = s.counts(ix(&s, 5));
+        s.apply_batch(&[(21, Some(entry(5, "reused.txt", 3, false))), (31, Some(entry(20, "c.bin", 1000, false)))]);
+        assert_eq!(s.recs[ix(&s, 21) as usize].size, 3);
+        assert_eq!(s.recs[ix(&s, 20) as usize].size, 1100);
+        assert_eq!(s.recs[ix(&s, 5) as usize].size, 1110);
+        assert_eq!(s.counts(ix(&s, 20)), (2, 0));
+        assert_eq!(s.counts(ix(&s, 5)), (files + 1, dirs - 1));
+    }
+
+    #[test]
+    fn a_moved_folder_keeps_its_newest_change_in_a_batch() {
+        let mut s = Store::new(5, "D:", 64);
+        s.set(20, Some(&dated(5, "a", true, T0)));
+        s.set(21, Some(&dated(5, "b", true, T0)));
+        s.set(22, Some(&dated(20, "inner", true, T0)));
+        s.set(30, Some(&dated(22, "new.txt", false, T0 + 2 * HOUR)));
+        s.apply_batch(&[(22, Some(dated(21, "inner", true, T0)))]);
+        assert_eq!(s.newest(ix(&s, 22)), T0 + 2 * HOUR);
+        assert_eq!(s.newest(ix(&s, 21)), T0 + 2 * HOUR);
     }
 
     #[test]
