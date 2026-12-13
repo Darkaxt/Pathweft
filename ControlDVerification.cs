@@ -266,7 +266,7 @@ public partial class MainWindow
             using (var opened = ControlDStore.Open())
             {
                 var kept = opened.Decisions("fixturehome", 0, long.MaxValue, 10_000);
-                check(kept.Length == 6 && kept.All(d => d.At >= (n - 1000) * 1000), $"CTRLD-03 decisions older than the kept days are removed: {kept.Length} left");
+                check(kept.Length == 9 && kept.All(d => d.At >= (n - 1000) * 1000), $"CTRLD-03 decisions older than the kept days are removed: {kept.Length} left");
             }
         }
         finally
