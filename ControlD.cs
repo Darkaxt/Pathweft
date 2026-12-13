@@ -25,7 +25,7 @@ internal sealed class ControlDException(string state,string message,int status=0
     internal TimeSpan? RetryAfter{get;}=retryAfter;
 }
 
-internal sealed record ControlDEndpoint(string Id,string Name);
+internal sealed record ControlDEndpoint(string Id,string Name){public override string ToString()=>Name;}
 internal sealed record ControlDAccount(string Instance,ControlDEndpoint[] Endpoints);
 internal sealed record ControlDDecision(long At,string Endpoint,string Domain,string Type,int Action,string Trigger,string Value,string Country,string Answers,string Profile);
 

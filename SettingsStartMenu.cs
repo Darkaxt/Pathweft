@@ -144,7 +144,7 @@ public partial class SettingsWindow
         StartMenuRows.Children.Add(row);
     }
 
-    sealed record StartMenuChoice(string Text, int Value);
+    sealed record StartMenuChoice(string Text, int Value) { public override string ToString() => Text; }
 
     /// Default, Pathweft's own Windows 7 and Plain8 (SAB-27, under StartAllBack's file names so its values carry over),
     /// then any other style file in StartAllBack's Styles folder (AlterStyle).

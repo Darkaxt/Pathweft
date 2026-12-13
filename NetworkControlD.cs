@@ -91,7 +91,7 @@ internal sealed partial class PerformancePanel
     internal void ControlDRangeForVerification(int index)=>controldRange.SelectedIndex=index;
     internal bool ControlDEndpointShownForVerification=>((FrameworkElement)controldEndpoint.Parent).Visibility==Visibility.Visible;
     // what the closed picker draws: the text inside the template's SelectionText presenter
-    internal string ControlDEndpointTextForVerification=>controldEndpoint.Template?.FindName("SelectionText",controldEndpoint) is DependencyObject shown?ShownText(shown):controldEndpoint.Text;
+    internal string ControlDEndpointTextForVerification=>controldEndpoint.ApplyTemplate()|true&&controldEndpoint.Template?.FindName("SelectionText",controldEndpoint) is DependencyObject shown?ShownText(shown):"(no SelectionText presenter)";
     static string ShownText(DependencyObject node){if(node is TextBlock text)return text.Text;for(int i=0;i<System.Windows.Media.VisualTreeHelper.GetChildrenCount(node);i++)if(ShownText(System.Windows.Media.VisualTreeHelper.GetChild(node,i)) is {} found)return found;return null;}
     internal void ShowControlDCardForVerification()=>ShowControlDCard();
 #endif
