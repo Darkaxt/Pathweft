@@ -471,15 +471,15 @@ public partial class MainWindow
         check(fake.Requests.Any(r=>r.Contains("\"op\":\"protect_set\"")&&r.Contains("\"block\":false"))&&!performance.ProtectRowsForVerification.First(r=>r.Id==24).OutBlocked,"NET-19 clicking Blocked allows it again");
         {
             // NET-74: the pill opens Allow / Block instead of acting on the click; the one-entry Firewall Mode list is gone.
-            var row=performance.ProtectRowsForVerification.First(r=>r.Id==24);var menu=performance.ProtectPillMenuForVerification(row,"out");
-            check(menu.Length==2&&menu[0]==("Allow",true,true)&&menu[1]==("Block",false,true)&&!performance.ProtectModeListShownForVerification,
-                "NET-74 an Allowed pill's menu offers Allow (checked) and Block, and no Firewall Mode list shows: "+string.Join(", ",menu.Select(m=>$"{m.Header} {m.Checked} {m.Enabled}")));
+            var row=performance.ProtectRowsForVerification.First(r=>r.Id==24);var pillMenu=performance.ProtectPillMenuForVerification(row,"out");
+            check(pillMenu.Length==2&&pillMenu[0]==("Allow",true,true)&&pillMenu[1]==("Block",false,true)&&!performance.ProtectModeListShownForVerification,
+                "NET-74 an Allowed pill's menu offers Allow (checked) and Block, and no Firewall Mode list shows: "+string.Join(", ",pillMenu.Select(m=>$"{m.Header} {m.Checked} {m.Enabled}")));
             int asked=fake.Requests.Count;
             await performance.ProtectPillChooseForVerification(row,"out","Allow");
             check(!fake.Requests.Skip(asked).Any(r=>r.Contains("protect_set")),"NET-74 choosing the current state sends nothing");
             await performance.ProtectPillChooseForVerification(row,"out","Block");await settle();
-            row=performance.ProtectRowsForVerification.First(r=>r.Id==24);menu=performance.ProtectPillMenuForVerification(row,"out");
-            check(fake.Requests.Skip(asked).Any(r=>r.Contains("\"op\":\"protect_set\"")&&r.Contains("\"app\":24")&&r.Contains("\"block\":true"))&&row.OutBlocked&&menu[1].Checked&&!menu[0].Checked,
+            row=performance.ProtectRowsForVerification.First(r=>r.Id==24);pillMenu=performance.ProtectPillMenuForVerification(row,"out");
+            check(fake.Requests.Skip(asked).Any(r=>r.Contains("\"op\":\"protect_set\"")&&r.Contains("\"app\":24")&&r.Contains("\"block\":true"))&&row.OutBlocked&&pillMenu[1].Checked&&!pillMenu[0].Checked,
                 "NET-74 Block in the menu blocks the app and the menu then checks Block");
             await performance.ProtectPillChooseForVerification(row,"out","Allow");await settle();
             check(fake.Requests.Skip(asked).Any(r=>r.Contains("\"op\":\"protect_set\"")&&r.Contains("\"block\":false"))&&!performance.ProtectRowsForVerification.First(r=>r.Id==24).OutBlocked,"NET-74 Allow in the menu allows it again");
