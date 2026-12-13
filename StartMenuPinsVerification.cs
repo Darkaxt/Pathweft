@@ -12,6 +12,19 @@ using MenuEntry = FileExplorer.StartMenu.Entry;
 // fixture pin list (a scratch registry key and folder), never on Windows' own.
 public partial class MainWindow
 {
+    // SAB-32: Run as administrator for a packaged app whose Windows menu has it (Terminal), not for one without it
+    // (Calculator) or a non-app Shell item. Only looks the verb up; nothing is started.
+    internal static void VerifyStartRunAsAdmin184(Action<bool,string> check)
+    {
+        const string terminal=@"shell:AppsFolder\Microsoft.WindowsTerminal_8wekyb3d8bbwe!App", calculator=@"shell:AppsFolder\Microsoft.WindowsCalculator_8wekyb3d8bbwe!App";
+        bool hasTerminal=FileExplorer.StartMenu.StartMenuShell.DisplayName(terminal)!=null, hasCalculator=FileExplorer.StartMenu.StartMenuShell.DisplayName(calculator)!=null;
+        bool terminalAdmin=MenuWindow.CanRunAsAdministrator(new MenuEntry("Terminal",FileExplorer.StartMenu.EntryKind.Shell,terminal));
+        bool calculatorAdmin=MenuWindow.CanRunAsAdministrator(new MenuEntry("Calculator",FileExplorer.StartMenu.EntryKind.Shell,calculator));
+        bool network=MenuWindow.CanRunAsAdministrator(new MenuEntry("Network",FileExplorer.StartMenu.EntryKind.Shell,"shell:NetworkPlacesFolder"));
+        check(hasTerminal&&terminalAdmin&&(!hasCalculator||!calculatorAdmin)&&!network,
+            $"SAB-32 Terminal offers Run as administrator from its Windows menu; Calculator and a Shell folder don't (terminal installed {hasTerminal}, admin {terminalAdmin}; calculator installed {hasCalculator}, admin {calculatorAdmin}; network {network})");
+    }
+
     internal static void VerifyStartPins151(Action<bool,string> check)
     {
         string id=Guid.NewGuid().ToString("N"), sub=@"Software\Pathweft\Verification\StartPage2-"+id, key=@"HKEY_CURRENT_USER\"+sub;

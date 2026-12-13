@@ -469,6 +469,23 @@ public partial class MainWindow
         performance.ProtectFilterForVerification(0);
         await performance.ProtectToggleForVerification(performance.ProtectRowsForVerification.First(r=>r.Id==24),"out");await settle();
         check(fake.Requests.Any(r=>r.Contains("\"op\":\"protect_set\"")&&r.Contains("\"block\":false"))&&!performance.ProtectRowsForVerification.First(r=>r.Id==24).OutBlocked,"NET-19 clicking Blocked allows it again");
+        {
+            // NET-74: the pill opens Allow / Block instead of acting on the click; the one-entry Firewall Mode list is gone.
+            var row=performance.ProtectRowsForVerification.First(r=>r.Id==24);var menu=performance.ProtectPillMenuForVerification(row,"out");
+            check(menu.Length==2&&menu[0]==("Allow",true,true)&&menu[1]==("Block",false,true)&&!performance.ProtectModeListShownForVerification,
+                "NET-74 an Allowed pill's menu offers Allow (checked) and Block, and no Firewall Mode list shows: "+string.Join(", ",menu.Select(m=>$"{m.Header} {m.Checked} {m.Enabled}")));
+            int asked=fake.Requests.Count;
+            await performance.ProtectPillChooseForVerification(row,"out","Allow");
+            check(!fake.Requests.Skip(asked).Any(r=>r.Contains("protect_set")),"NET-74 choosing the current state sends nothing");
+            await performance.ProtectPillChooseForVerification(row,"out","Block");await settle();
+            row=performance.ProtectRowsForVerification.First(r=>r.Id==24);menu=performance.ProtectPillMenuForVerification(row,"out");
+            check(fake.Requests.Skip(asked).Any(r=>r.Contains("\"op\":\"protect_set\"")&&r.Contains("\"app\":24")&&r.Contains("\"block\":true"))&&row.OutBlocked&&menu[1].Checked&&!menu[0].Checked,
+                "NET-74 Block in the menu blocks the app and the menu then checks Block");
+            await performance.ProtectPillChooseForVerification(row,"out","Allow");await settle();
+            check(fake.Requests.Skip(asked).Any(r=>r.Contains("\"op\":\"protect_set\"")&&r.Contains("\"block\":false"))&&!performance.ProtectRowsForVerification.First(r=>r.Id==24).OutBlocked,"NET-74 Allow in the menu allows it again");
+            var fixedMenu=performance.ProtectPillMenuForVerification(svchost,"out");
+            check(fixedMenu.Length==3&&fixedMenu[0].Header.StartsWith("Cannot be blocked")&&fixedMenu.All(m=>!m.Enabled),"NET-74 an app Pathweft cannot block shows why in its menu with both choices disabled: "+string.Join(", ",fixedMenu.Select(m=>m.Header)));
+        }
         await performance.ProtectToggleForVerification(refused,"in");await settle();
         check(performance.ProtectStatusForVerification.Contains("netsh could not add"),"NET-19 a refused change states the service's reason: "+performance.ProtectStatusForVerification);
         await performance.ProtectSwitchForVerification();await settle();

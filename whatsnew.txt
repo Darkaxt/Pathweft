@@ -1,6 +1,10 @@
 # Every release's notes, newest first, shown by What's new (WhatsNewWindow.cs).
 # "## version | date | title", then the notes: "- " a point, a line in ** ** a heading, anything else a paragraph.
 
+## 1.1.213 | 2026-12-13 | Terminal as administrator, Protect's Allow / Block menu
+- **Start menu**: right-click Terminal, or any Store app that allows it, for Run as administrator, as on a desktop program.
+- **Network view → Protect**: an app's In or Out pill now opens a menu with Allow and Block, the current state checked, instead of switching on the click. The one-entry Firewall Mode list is gone.
+
 ## 1.1.212 | 2026-12-13 | Your own builds are recognised by their version
 - **Windows apps**: an app whose installed version carries a custom build tag, such as 1.15.1-ba.42, is now treated as your fork: its update is added to My forks with a note saying so and never offered or installed. Normal beta, rc and build numbers don't count.
 

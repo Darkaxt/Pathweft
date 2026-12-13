@@ -585,6 +585,13 @@ internal sealed class StartMenuWindow : Window
     TextBlock Header(string text, bool rightColumn = false) =>
         new() { Text = text, FontSize = rightColumn ? 12 : 15, FontWeight = FontWeights.Normal, Margin = new Thickness(rightColumn ? 8 : 0, 6, 8, 4), Foreground = rightColumn ? skin.RightText : skin.LeftText };
 
+    static readonly System.Collections.Concurrent.ConcurrentDictionary<string, bool> elevatable = new(StringComparer.OrdinalIgnoreCase);
+
+    internal static bool IsPackagedApp(Entry e) => e.Target != null && e.Target.StartsWith(@"shell:AppsFolder\", StringComparison.OrdinalIgnoreCase) && e.Target.Contains('!');
+
+    /// SAB-32: a packaged app can be run as administrator when its Windows menu has the runas verb; asked once per app.
+    internal static bool CanRunAsAdministrator(Entry e) => IsPackagedApp(e) && elevatable.GetOrAdd(e.Target, t => ShellMenu.HasVerb(t, "runas"));
+
     /// Windows 7's item menu, in Pathweft's style: Open, Run as administrator, Open file location (in Pathweft), Pin to
     /// or Unpin from Start menu, Remove from this list for a recent program, and Properties.
     internal ContextMenu ItemMenu(Entry e)
@@ -604,6 +611,15 @@ internal sealed class StartMenuWindow : Window
         bool file = e.Target != null && e.Target.Length > 2 && (e.Target[1] == ':' || e.Target.StartsWith(@"\\"));
         if (e.Kind == EntryKind.Program && file)
             Add("Run as administrator", () => { Dismiss(false); _ = ShellWorker.Run(() => StartMenuShell.Execute(e.Target, e.Arguments, e.WorkingDirectory, null, true, "runas")); });
+        else if (IsPackagedApp(e))
+        {
+            // SAB-32: a packaged app (Terminal) runs elevated when its own Windows menu offers it; asked when the menu opens
+            var admin = new MenuItem { Header = "Run as administrator", Visibility = Visibility.Collapsed };
+            AutomationProperties.SetName(admin, "Run as administrator");
+            admin.Click += (_, _) => { Dismiss(false); _ = ShellWorker.Run(() => StartMenuShell.Execute(e.Target, null, null, null, true, "runas")); };
+            menu.Items.Add(admin);
+            menu.Opened += (_, _) => admin.Visibility = CanRunAsAdministrator(e) ? Visibility.Visible : Visibility.Collapsed;
+        }
         // a shortcut's file location is its program's, as the Windows menu has it
         if (file) Add("Open file location", () =>
         {

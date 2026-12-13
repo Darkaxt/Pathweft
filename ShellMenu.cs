@@ -642,6 +642,36 @@ public static class ShellMenu
         catch (Exception ex) when (ex is EntryPointNotFoundException or DllNotFoundException) { }
     }
 
+    /// SAB-32: whether the item's own Windows menu has this verb, such as "runas" on a packaged app that can run
+    /// elevated (Windows Terminal) and not on one that can't. The item is a path or a Shell parsing name.
+    internal static bool HasVerb(string item, string verb)
+    {
+        var pidls = new List<IntPtr>();
+        IntPtr menu = IntPtr.Zero;
+        IContextMenu ctx = null;
+        try
+        {
+            ctx = ItemsMenu(IntPtr.Zero, [item], pidls);
+            if (ctx == null) return false;
+            menu = CreatePopupMenu();
+            if (ctx.QueryContextMenu(menu, 0, FirstId, LastId, CMF_NORMAL) < 0) return false;
+            for (int i = 0; i < GetMenuItemCount(menu); i++)
+            {
+                var entry = new MENUITEMINFO { cbSize = Marshal.SizeOf<MENUITEMINFO>(), fMask = MIIM_ID };
+                if (GetMenuItemInfo(menu, (uint)i, true, ref entry) && entry.wID >= FirstId && entry.wID <= LastId
+                    && string.Equals(Verb(ctx, entry.wID - FirstId), verb, StringComparison.OrdinalIgnoreCase)) return true;
+            }
+            return false;
+        }
+        catch (Exception ex) when (ex is COMException or InvalidCastException or ArgumentException) { return false; }
+        finally
+        {
+            if (menu != IntPtr.Zero) DestroyMenu(menu);
+            if (ctx != null) Marshal.ReleaseComObject(ctx);
+            foreach (var p in pidls) Marshal.FreeCoTaskMem(p);
+        }
+    }
+
     static string Verb(IContextMenu ctx, uint id)
     {
         var buf = new System.Text.StringBuilder(256);

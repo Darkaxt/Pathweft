@@ -1,6 +1,15 @@
 # Pathweft specification
 
-Version 1.172 - 2026-12-13. Owner: Darkaxt.
+Version 1.173 - 2026-12-13. Owner: Darkaxt.
+
+### Terminal as administrator from the Start menu, and the Protect pill menu (S184)
+
+Owner (2026-12-13): "I cannot right click terminal in the start menu to start it as admin". The Start menu's item menu offered Run as administrator only for programs that are files; Terminal and the other packaged apps are Shell items, so their menu had only Open.
+
+| ID | Required behavior and acceptance |
+| --- | --- |
+| SAB-32 | A packaged app in the Start menu (Terminal in the right column, an app under Apps, a pinned or recent one) has Run as administrator in its right-click menu when its own Windows menu has the runas verb; it starts the app elevated through that verb. Apps without it, and other Shell items, don't show it. The verb is looked up when the menu opens, once per app. Help says so. Acceptance: `light-update` finds the verb for Terminal and not for Calculator or a Shell folder, without starting anything. |
+| NET-74 | Owner (2026-12-13): "blocking apps doesn't work properly, the dropdown works like a click instead of showing the allow/block options". Network view → Protect: an app's In or Out pill, which has a dropdown arrow, opens a menu with Allow and Block, the current state checked, instead of acting on the click. Block adds Pathweft's block for that direction (also when another rule or Windows' default already blocks it); Allow removes Pathweft's block and one kept from GlassWire, and when only another rule or Windows' default blocks the app it says so and changes nothing. Choosing the current state changes nothing. An app Pathweft cannot block shows the reason in its menu with both choices disabled. The Firewall Mode list, which had only one entry, is removed; tooltips and Help describe the menu. Acceptance: `network` scenario with the fake service: an Allowed pill's menu shows Allow checked and Block, Block sends the block and the menu then checks Block, Allow removes it, choosing the current state sends nothing, a never-block app's menu shows its reason with both choices disabled, and no Firewall Mode list shows. |
 
 ### Fork build tags (S183)
 

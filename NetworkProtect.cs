@@ -72,6 +72,18 @@ internal sealed partial class PerformancePanel
     internal void ProtectFilterForVerification(int index)=>protectFilter.SelectedIndex=index;
     internal Task ProtectToggleForVerification(ProtectRow row,string dir){ToggleProtect(row,dir);return protectChange;}
     internal Task ProtectSwitchForVerification(){SwitchProtect();return protectChange;}
+    // NET-74: the pill's menu (headers, checked, enabled) and choosing one of its items.
+    internal (string Header,bool Checked,bool Enabled)[] ProtectPillMenuForVerification(ProtectRow row,string dir)=>PillMenu(row,dir).Items.OfType<MenuItem>().Select(i=>(i.Header as string,i.IsChecked,i.IsEnabled)).ToArray();
+    internal Task ProtectPillChooseForVerification(ProtectRow row,string dir,string header)
+    {
+        var before=protectChange;var item=PillMenu(row,dir).Items.OfType<MenuItem>().First(i=>i.Header as string==header);
+        item.RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));return protectChange!=before?protectChange:Task.CompletedTask;
+    }
+    internal bool ProtectModeListShownForVerification=>ProtectFind<ComboBox>(protectPage).Any(c=>AutomationProperties.GetName(c)=="Firewall mode");
+    static IEnumerable<T> ProtectFind<T>(DependencyObject node) where T:DependencyObject
+    {
+        foreach(var child in LogicalTreeHelper.GetChildren(node).OfType<DependencyObject>()){if(child is T t)yield return t;foreach(var x in ProtectFind<T>(child))yield return x;}
+    }
     // #46 item 5: what the Rules report shows: its tiles, owner legend and checks, by their accessible names.
     internal string ProtectReportForVerification=>string.Join(" | ",protectReportTiles.Children.Cast<FrameworkElement>().Concat(protectOwnerLegend.Children.Cast<FrameworkElement>()).Concat(protectChecks.Children.Cast<FrameworkElement>()).Select(AutomationProperties.GetName));
     internal (string Name,Brush Badge)[] ProtectReportChecksForVerification=>protectChecks.Children.OfType<DockPanel>().Select(r=>(AutomationProperties.GetName(r),((Border)r.Children[0]).BorderBrush)).ToArray();
@@ -104,8 +116,8 @@ internal sealed partial class PerformancePanel
     void BuildProtect()
     {
         protectPage.RowDefinitions.Add(new(){Height=GridLength.Auto});protectPage.RowDefinitions.Add(new(){Height=GridLength.Auto});protectPage.RowDefinitions.Add(new(){Height=GridLength.Auto});protectPage.RowDefinitions.Add(new(){Height=new GridLength(1,GridUnitType.Star)});
-        // NET-37: GlassWire's Protect bar: captioned groups (Firewall with its switch, Firewall Mode,
-        // Search), the filter, then Rules and the other actions at the right. The last child is a
+        // NET-37: GlassWire's Protect bar: captioned groups (Firewall with its switch and
+        // Search; NET-74: no one-entry Firewall Mode list), the filter, then Rules and the other actions at the right. The last child is a
         // fill spacer: the migration buttons insert before it (NetworkMigration.cs).
         var bar=new DockPanel{LastChildFill=true};protectPage.Children.Add(bar);
         // NET-50: GlassWire's captions (larger, light) and a thin divider between the groups.
@@ -122,9 +134,6 @@ internal sealed partial class PerformancePanel
         protectSwitch.SetResourceReference(StyleProperty,"Ghost");protectSwitch.Padding=new Thickness(0);protectSwitch.MinHeight=32;
         protectSwitch.HorizontalAlignment=HorizontalAlignment.Left;protectSwitch.Click+=(_,_)=>SwitchProtect();ShowProtectSwitch();
         Captioned("Firewall",protectSwitch);
-        var mode=new ComboBox{ItemsSource=new[]{"Click to Block"},SelectedIndex=0,MinHeight=32,MinWidth=150,ToolTip="Click an app's In or Out to block or allow it."};
-        mode.SetResourceReference(StyleProperty,"PreviewClipCombo");AutomationProperties.SetName(mode,"Firewall mode");
-        Captioned("Firewall Mode",mode);
         protectSearch.SetResourceReference(StyleProperty,"PerformanceFilter");protectSearch.Tag="Search apps";protectSearch.MinHeight=32;
         AutomationProperties.SetName(protectSearch,"Search Protect apps");protectSearch.TextChanged+=(_,_)=>ShowProtect();
         Captioned("Search",protectSearch);
@@ -273,7 +282,7 @@ internal sealed partial class PerformancePanel
     }
 
     // NET-37: GlassWire's In or Out pill in Pathweft's palette: a filled rectangle tinted Allowed
-    // (green) or Blocked (red), light text and a chevron; a click toggles.
+    // (green) or Blocked (red), light text and a chevron; NET-74: a click opens its Allow / Block menu.
     DataTemplate PillCell(string dir)
     {
         var template=new ControlTemplate(typeof(Button));
@@ -304,7 +313,11 @@ internal sealed partial class PerformancePanel
         button.SetValue(StyleProperty,style);button.SetValue(FrameworkElement.HorizontalAlignmentProperty,HorizontalAlignment.Left);
         button.SetBinding(ContentControl.ContentProperty,new Binding(dir+"Text"));button.SetBinding(FrameworkElement.TagProperty,new Binding(dir+"State"));
         button.SetBinding(FrameworkElement.ToolTipProperty,new Binding(dir+"Tip"));button.SetBinding(AutomationProperties.NameProperty,new Binding(dir+"Name"));
-        button.AddHandler(ButtonBase.ClickEvent,new RoutedEventHandler((sender,_)=>{if((sender as FrameworkElement)?.DataContext is ProtectRow row)ToggleProtect(row,dir.ToLowerInvariant());}));
+        button.AddHandler(ButtonBase.ClickEvent,new RoutedEventHandler((sender,_)=>
+        {
+            if(sender is not FrameworkElement pill||pill.DataContext is not ProtectRow row)return;
+            var menu=PillMenu(row,dir.ToLowerInvariant());menu.PlacementTarget=pill;menu.Placement=PlacementMode.Bottom;menu.IsOpen=true;
+        }));
         return new DataTemplate{VisualTree=button};
     }
 
@@ -414,7 +427,7 @@ internal sealed partial class PerformancePanel
             protectSummary=(protectOn?"Protect is on":"Protect is off: block rules are kept but disabled")+$" · {blocked} app{(blocked==1?"":"s")} with blocks"
                 +(protectStale.Length>0?$" · {protectStale.Length} stale Pathweft rule{(protectStale.Length==1?"":"s")} (Rules menu)":"")
                 +" · The state includes every enabled Windows Firewall block rule; Rules shows the report";
-            if(missing>0)ProtectSay(warnings,"Click Blocked, then block again to recreate."+(firewall.Error!=null?" "+firewall.Error:""),Said($"{missing:N0} rule{(missing==1?"":"s")} missing","TransferWarn"));
+            if(missing>0)ProtectSay(warnings,"Choose Allow, then Block, in the pill's menu to recreate."+(firewall.Error!=null?" "+firewall.Error:""),Said($"{missing:N0} rule{(missing==1?"":"s")} missing","TransferWarn"));
             else if(warnings.Length>0)protectStatus.Text=warnings;
             ShowProtectSwitch();
             protectLoaded=true;RefreshProtectCard();
@@ -449,6 +462,43 @@ internal sealed partial class PerformancePanel
         protectRefreshing=true;protectList.ItemsSource=grouped;RestoreProtectExpanded(ordered);
     }
 
+    // NET-74: the pill's menu: Allow and Block, the current state checked. An app Pathweft cannot block
+    // shows why, with both choices disabled.
+    ContextMenu PillMenu(ProtectRow row,string dir)
+    {
+        var menu=new ContextMenu();
+        bool blocked=dir=="in"?row.InState=="blocked":row.OutState=="blocked";
+        string traffic=dir=="in"?"incoming":"outgoing";
+        if(row.Refusal!=null)menu.Items.Add(new MenuItem{Header="Cannot be blocked: "+row.Refusal,IsEnabled=false});
+        foreach(bool block in new[]{false,true})
+        {
+            bool want=block;
+            var item=new MenuItem{Header=want?"Block":"Allow",IsChecked=blocked==want,IsEnabled=row.Refusal==null&&!protectBusy,
+                ToolTip=want?$"Block {traffic} traffic of {row.Name} with Pathweft's Windows Firewall rule":$"Allow {traffic} traffic of {row.Name}: remove Pathweft's block"};
+            AutomationProperties.SetName(item,item.Header as string);
+            item.Click+=(_,_)=>SetProtect(row,dir,want);
+            menu.Items.Add(item);
+        }
+        return menu;
+    }
+
+    // NET-74: Allow removes Pathweft's own block (and one kept from GlassWire); Block adds it unless it is there.
+    // A block Pathweft did not make (another rule, Windows' default) is explained instead.
+    void SetProtect(ProtectRow row,string dir,bool block)
+    {
+        if(protectBusy||row.Refusal!=null)return;
+        var own=dir=="in"?row.InRules:row.OutRules;var foreign=dir=="in"?row.InForeign:row.OutForeign;
+        bool kept=(dir=="in"?row.InExtra:row.OutExtra).Any(x=>x.Block);string traffic=dir=="in"?"incoming":"outgoing";
+        if(block){if(own.Length==0)protectChange=ToggleProtectAsync(row,dir,true);return;}
+        if(own.Length>0||kept){protectChange=ToggleProtectAsync(row,dir,false);return;}
+        if(dir=="in"?row.InDefaultOnly:row.OutDefaultOnly)
+            ProtectSay($"{row.Name}: {traffic} traffic is blocked by Windows Firewall's default on this network. Pathweft only adds block rules; allow it in Windows Defender Firewall.",
+                "Pathweft only adds block rules; allow it in Windows Defender Firewall.",Said(row.Name,"Muted"),Said(Capital(traffic)+" blocked by the Windows default","TransferWarn"));
+        else if(foreign.Length>0)
+            ProtectSay($"{row.Name}: \"{foreign[0].Name}\" ({FirewallState.GroupOf(foreign[0])}) blocks {traffic} traffic; Pathweft has no block to remove. Change that rule in Windows Defender Firewall.",
+                $"Change \"{foreign[0].Name}\" in Windows Defender Firewall.",Said(row.Name,"Muted"),Said("Blocked by another rule","TransferWarn"));
+    }
+
     void ToggleProtect(ProtectRow row,string dir)
     {
         if(protectBusy||row.Refusal!=null)return;
@@ -459,26 +509,31 @@ internal sealed partial class PerformancePanel
                 "Pathweft only adds block rules; allow it in Windows Defender Firewall.",Said(row.Name,"Muted"),Said((dir=="in"?"Incoming":"Outgoing")+" blocked by the Windows default","TransferWarn"));
             return;
         }
-        protectChange=ToggleProtectAsync(row,dir);
+        bool kept=(dir=="in"?row.InExtra:row.OutExtra).Any(x=>x.Block);
+        protectChange=ToggleProtectAsync(row,dir,(dir=="in"?row.InRules:row.OutRules).Length==0&&!kept);
     }
 
-    async Task ToggleProtectAsync(ProtectRow row,string dir)
+    async Task ToggleProtectAsync(ProtectRow row,string dir,bool block)
     {
         protectBusy=true;protectList.IsEnabled=false;
         try
         {
             var existing=dir=="in"?row.InRules:row.OutRules;var foreign=dir=="in"?row.InForeign:row.OutForeign;
-            bool block=existing.Length==0;string traffic=dir=="in"?"incoming":"outgoing";
+            string traffic=dir=="in"?"incoming":"outgoing";
             var kept=(dir=="in"?row.InExtra:row.OutExtra).Where(x=>x.Block).ToArray();
-            if(block&&kept.Length>0)
+            if(!block&&existing.Length==0&&kept.Length>0)
             {
                 foreach(var rule in kept.Where(x=>x.Migration))await networkClient.RequestAsync("protect_rule_remove",new{rule=rule.Rule},CancellationToken.None);
                 if(kept.All(x=>x.Migration))ProtectSay($"{row.Name}: the {traffic} block kept from GlassWire removed.","",Said(row.Name,"Muted"),Said($"GlassWire {traffic} block removed","NetworkAllowed"));
                 else ProtectSay($"{row.Name}: {traffic} traffic is blocked by a folder block; remove the folder in Rules to allow it.","Remove the folder in Rules to allow it.",Said(row.Name,"Muted"),Said("Blocked by a folder block","TransferWarn"));
             }
             else if(block)await networkClient.RequestAsync("protect_set",new{app=row.Id,dir,block=true},CancellationToken.None);
-            else foreach(var (app,_) in existing)await networkClient.RequestAsync("protect_set",new{app,dir,block=false},CancellationToken.None);
-            if(!block||kept.Length==0)
+            else
+            {
+                foreach(var (app,_) in existing)await networkClient.RequestAsync("protect_set",new{app,dir,block=false},CancellationToken.None);
+                foreach(var rule in kept.Where(x=>x.Migration))await networkClient.RequestAsync("protect_rule_remove",new{rule=rule.Rule},CancellationToken.None);
+            }
+            if(block||existing.Length>0||kept.Length==0)
             {
                 if(block&&foreign.Length>0)ProtectSay($"{row.Name}: {traffic} traffic now also blocked by Pathweft, so it stays blocked if \"{foreign[0].Name}\" is removed.",
                     $"It stays blocked if \"{foreign[0].Name}\" is removed.",Said(row.Name,"Muted"),Said(Capital(traffic)+" blocked","TransferError"));
@@ -812,7 +867,7 @@ public sealed class ProtectRow
     {
         string text="";
         foreach(var x in extra)
-            text+=x.Migration?$" Pathweft keeps GlassWire's {dir} {x.Action} ({FirewallState.ProfileText(x.Profiles)}) as its rule \"{x.Rule}\"."+(x.Block?" Click Blocked to remove it.":"")
+            text+=x.Migration?$" Pathweft keeps GlassWire's {dir} {x.Action} ({FirewallState.ProfileText(x.Profiles)}) as its rule \"{x.Rule}\"."+(x.Block?" Choose Allow in its menu to remove it.":"")
                 :$" Blocked by Pathweft's folder block (\"{x.Rule}\"); remove the folder in Rules to allow it.";
         return text;
     }
@@ -822,10 +877,10 @@ public sealed class ProtectRow
             +(foreign.Length>4?$"; {foreign.Length-4} more":"");
         string by=foreign.Length==0?"":$" Also blocked by rules not created by Pathweft: {others}.";
         if(Refusal!=null)return "Cannot be blocked. "+Refusal+by;
-        if(rules.Length==0&&foreign.Length==0)return $"Allowed: no enabled Windows Firewall rule blocks {dir} traffic of this program. Click to block.";
-        if(rules.Length==0)return $"Blocked by rules not created by Pathweft: {others}. Pathweft does not change them (use Windows Defender Firewall). Click to block it in Pathweft too, so it stays blocked if those rules are removed.";
+        if(rules.Length==0&&foreign.Length==0)return $"Allowed: no enabled Windows Firewall rule blocks {dir} traffic of this program. Click for Allow or Block.";
+        if(rules.Length==0)return $"Blocked by rules not created by Pathweft: {others}. Pathweft does not change them (use Windows Defender Firewall). Choose Block in its menu to block it in Pathweft too, so it stays blocked if those rules are removed.";
         return $"Blocked: Pathweft's Windows Firewall rule blocks {dir} traffic of {Path}"+(On?"":" (Protect is off, so the rule is disabled)")
-            +(rules.Any(r=>!r.Present)?". The rule is missing from Windows Firewall":"")+"."+by+" Click to remove Pathweft's block.";
+            +(rules.Any(r=>!r.Present)?". The rule is missing from Windows Firewall":"")+"."+by+" Choose Allow in its menu to remove Pathweft's block.";
     }
     public string PublisherText=>Version==null?Publisher:$"{Publisher} · {Version}";
     public string VersionText=>Version??"";
