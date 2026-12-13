@@ -24,6 +24,14 @@ public partial class MainWindow
         internal volatile int Status = 200;
         int logRequests;
         internal int LogRequests => Volatile.Read(ref logRequests);
+        // CTRLD-07: the profile both endpoints use, its rule folder and its custom rules. ReadOnly answers changes
+        // with Control D's 403 for a token that can only read; WriteStatus fails the next changes with that status.
+        internal readonly Dictionary<string, (int Do, int Status, int? Group, string Comment)> Rules = new() { ["one.one.one.one"] = (3, 1, null, "") };
+        internal volatile bool ReadOnly;
+        internal volatile int WriteStatus = 200;
+        internal volatile string LastWrite = "";
+        int writes;
+        internal int Writes => Volatile.Read(ref writes);
         internal string Base { get; }
 
         internal FakeControlD()
@@ -51,11 +59,17 @@ public partial class MainWindow
             {
                 var stream = client.GetStream();
                 using var reader = new StreamReader(stream, Encoding.ASCII, false, 1024, true);
-                string first = await reader.ReadLineAsync() ?? "", auth = "";
+                string first = await reader.ReadLineAsync() ?? "", auth = ""; int length = 0;
                 while (await reader.ReadLineAsync() is { Length: > 0 } line)
+                {
                     if (line.StartsWith("Authorization:", StringComparison.OrdinalIgnoreCase)) auth = line[14..].Trim();
-                string target = first.Split(' ') is { Length: >= 2 } parts ? parts[1] : "/";
-                var (status, type, body) = Respond(target, auth);
+                    if (line.StartsWith("Content-Length:", StringComparison.OrdinalIgnoreCase)) int.TryParse(line[15..].Trim(), out length);
+                }
+                var form = new char[Math.Clamp(length, 0, 65536)]; int got = 0;
+                while (got < form.Length && await reader.ReadAsync(form, got, form.Length - got) is > 0 and var n) got += n;
+                var parts = first.Split(' ');
+                string method = parts.Length >= 1 ? parts[0] : "GET", target = parts.Length >= 2 ? parts[1] : "/";
+                var (status, type, body) = method == "GET" ? Respond(target, auth) : Change(method, target, auth, new string(form, 0, got));
                 var bytes = Encoding.UTF8.GetBytes(body);
                 string head = $"HTTP/1.1 {status} {(status == 200 ? "OK" : "Error")}\r\nContent-Type: {type}\r\nContent-Length: {bytes.Length}\r\n"
                     + (status == 429 ? "Retry-After: 120\r\n" : "") + "Connection: close\r\n\r\n";
@@ -73,7 +87,16 @@ public partial class MainWindow
                 .Select(p => p.Split('=', 2)).ToDictionary(p => p[0], p => p.Length > 1 ? Uri.UnescapeDataString(p[1]) : "");
             if (path == "/api/users") return (200, "application/json", "{\"success\":true,\"body\":{\"org\":{\"stats_endpoint\":\"fixture\"}}}");
             if (path == "/api/devices")
-                return (200, "application/json", "{\"success\":true,\"body\":{\"devices\":[{\"PK\":\"fixturehome\",\"name\":\"Home PC\"},{\"PK\":\"fixturephone\",\"name\":\"Phone\"}]}}");
+                return (200, "application/json", "{\"success\":true,\"body\":{\"devices\":[{\"PK\":\"fixturehome\",\"name\":\"Home PC\",\"profile\":{\"PK\":\"fixtureprofile\",\"name\":\"Home profile\"}},"
+                    + "{\"PK\":\"fixturephone\",\"name\":\"Phone\",\"profile\":{\"PK\":\"fixtureprofile\",\"name\":\"Home profile\"}}]}}");
+            if (path == "/api/profiles/fixtureprofile/groups")
+                return (200, "application/json", "{\"success\":true,\"body\":{\"groups\":[{\"PK\":7,\"group\":\"Fixture folder\",\"action\":{\"status\":1}}]}}");
+            if (path == "/api/profiles/fixtureprofile/rules/all")
+            {
+                var json = new StringBuilder("{\"success\":true,\"body\":{\"rules\":[");
+                lock (Rules) json.AppendJoin(',', Rules.Select(r => $"{{\"PK\":\"{r.Key}\",\"order\":1,\"group\":{r.Value.Group ?? 0},\"comment\":\"{r.Value.Comment}\",\"action\":{{\"do\":{r.Value.Do},\"status\":{r.Value.Status}}}}}"));
+                return (200, "application/json", json.Append("]}}").ToString());
+            }
             if (path != "/analytics/fixture/v2/activity-log/csv") return (404, "application/json", "{}");
             Interlocked.Increment(ref logRequests);
             if (Status != 200) return (Status, "application/json", "{\"success\":false}");
@@ -91,11 +114,126 @@ public partial class MainWindow
             return (200, "text/csv", csv.ToString());
         }
 
+        // CTRLD-07: POST adds rules, PUT changes existing ones (a missing group keeps the rule's folder), DELETE removes one.
+        (int, string, string) Change(string method, string target, string auth, string body)
+        {
+            if (auth != "Bearer " + Token) return (401, "application/json", "{\"success\":false}");
+            Interlocked.Increment(ref writes); LastWrite = method + " " + target;
+            if (ReadOnly) return (403, "application/json", "{\"success\":false,\"error\":{\"message\":\"Insufficient permissions\",\"code\":40301}}");
+            if (WriteStatus != 200) return (WriteStatus, "application/json", "{\"success\":false,\"error\":{\"message\":\"Fixture failure\",\"code\":50000}}");
+            const string Root = "/api/profiles/fixtureprofile/rules";
+            lock (Rules)
+            {
+                if (method == "DELETE" && target.StartsWith(Root + "/", StringComparison.Ordinal))
+                    return Rules.Remove(Uri.UnescapeDataString(target[(Root.Length + 1)..])) ? (200, "application/json", "{\"success\":true,\"body\":[]}") : (404, "application/json", "{\"success\":false}");
+                if (target != Root || method is not ("POST" or "PUT")) return (404, "application/json", "{\"success\":false}");
+                var fields = body.Split('&', StringSplitOptions.RemoveEmptyEntries).Select(p => p.Split('=', 2))
+                    .Select(p => (Key: Uri.UnescapeDataString(p[0].Replace('+', ' ')), Value: p.Length > 1 ? Uri.UnescapeDataString(p[1].Replace('+', ' ')) : "")).ToArray();
+                string Field(string key) => fields.FirstOrDefault(f => f.Key == key).Value;
+                string host = Field("hostnames[]") ?? "";
+                bool exists = Rules.TryGetValue(host, out var old);
+                if (host.Length == 0 || exists != (method == "PUT") || !int.TryParse(Field("do"), out int does) || !int.TryParse(Field("status"), out int status))
+                    return (400, "application/json", "{\"success\":false,\"error\":{\"message\":\"Bad rule\",\"code\":40000}}");
+                int? group = int.TryParse(Field("group"), out int g) ? g : exists ? old.Group : null;
+                Rules[host] = (does, status, group, Field("comment") ?? "");
+                return (200, "application/json", "{\"success\":true,\"body\":{\"rules\":[]}}");
+            }
+        }
+
         public void Dispose()
         {
             stop.Cancel(); listener.Stop();
             try { serving.Wait(2000); } catch (AggregateException) { }
         }
+    }
+
+    // CTRLD-07: changes from a row, reviewed against the fake Control D: a read-only token, Block, Edit rule with a
+    // folder and comment, a rule changed between review and Apply, a failed change, Remove rule and a redirect rule.
+    async Task VerifyControlD187(Action<bool, string> check, Func<Task> settle, FakeControlD fake)
+    {
+        var rows = performance.ControlDRowsForVerification;
+        ControlDRow plain = rows.First(r => r.Domain == "example.com"), redirect = rows.First(r => r.Domain == "one.one.one.one");
+        var menu = performance.ControlDMenuForVerification(plain);
+        check(menu.Select(m => m.Header).SequenceEqual(["Block example.com", "Allow example.com", "Edit rule…"]) && menu.All(m => m.Enabled)
+            && performance.ControlDMenuForVerification(redirect).Any(m => m.Header == "Remove rule"),
+            "CTRLD-07 a row offers Block, Allow and Edit rule for its domain, and Remove rule when a custom rule decided it: " + string.Join(", ", menu.Select(m => m.Header)));
+        string[] seenRows = []; bool seenApply = false; string seenNotice = ""; string[] seenFolders = [];
+        Func<ControlDChangeWindow, Task> Review(Func<ControlDChangeWindow, Task> act) => async window =>
+        {
+            seenRows = window.RowsForVerification; seenApply = window.ApplyEnabledForVerification; seenNotice = window.NoticeForVerification; seenFolders = window.FoldersForVerification;
+            if (act != null) await act(window);
+        };
+        Task Apply(ControlDChangeWindow window) => window.ApplyForVerification();
+        (int, int, int?, string)? Rule(string host) { lock (fake.Rules) return fake.Rules.TryGetValue(host, out var r) ? r : null; }
+        try
+        {
+            // A token that can only read: Control D refuses, nothing changes and the menu says a Write token is needed.
+            fake.ReadOnly = true; int writes = fake.Writes;
+            ControlDChangeWindow.ShownForVerification = Review(Apply);
+            await performance.ControlDChangeForVerification(plain, "block"); await settle();
+            var result = performance.ControlDChangeResultForVerification;
+            var denied = performance.ControlDMenuForVerification(plain);
+            check(seenRows.Length == 2 && seenRows[0] == "Profile Home profile [Profile=Muted, 2 endpoints=Accent]" && seenRows[1] == "example.com: No rule → Blocked [No rule=Muted, →=Muted, Blocked=RiskHigh]" && seenApply,
+                "CTRLD-07 the review shows the profile, the endpoints using it and the rule now and after as chips: " + string.Join(" | ", seenRows));
+            check(result.Text == "Write token needed" && result.Tone == "TransferWarn" && fake.Writes == writes + 1 && Rule("example.com") == null
+                && denied[0].Header.StartsWith("Write token needed", StringComparison.Ordinal) && denied.All(m => !m.Enabled),
+                "CTRLD-07 with a token that can only read, Control D's refusal is shown once and the change buttons say Write token needed: " + result.Text + " | " + result.Note);
+            CaptureNetwork("10c-controld-write-needed");
+            // Saving a token clears the state; Block is reviewed, applied with POST and read back.
+            ControlDApi.SaveToken(FakeControlD.Token); fake.ReadOnly = false; writes = fake.Writes;
+            await performance.ControlDChangeForVerification(plain, "block"); await settle();
+            result = performance.ControlDChangeResultForVerification;
+            check(performance.ControlDMenuForVerification(plain).All(m => m.Enabled) && result.Text == "Confirmed" && result.Tone == "NetworkAllowed" && fake.Writes == writes + 1
+                && fake.LastWrite == "POST /api/profiles/fixtureprofile/rules" && Rule("example.com") is (0, 1, null, ""),
+                "CTRLD-07 Block adds the rule after the review and shows it confirmed from the read-back: " + result.Note);
+            // Edit rule: allow, in the folder, with a comment; applied with PUT.
+            ControlDChangeWindow.ShownForVerification = Review(async window =>
+            {
+                window.EditForVerification(1, true, 7, "fixture note");
+                HiddenTrialPresentation.Prepare(window); window.Show(); await settle();
+                CaptureNetwork("10b-controld-review", window.Content as FrameworkElement);
+                await window.ApplyForVerification(); window.Close();
+            });
+            writes = fake.Writes;
+            await performance.ControlDChangeForVerification(plain, "edit"); await settle();
+            result = performance.ControlDChangeResultForVerification;
+            check(seenFolders.SequenceEqual(["No folder", "Fixture folder"]) && result.Text == "Confirmed" && fake.Writes == writes + 1
+                && fake.LastWrite == "PUT /api/profiles/fixtureprofile/rules" && Rule("example.com") is (1, 1, 7, "fixture note"),
+                "CTRLD-07 Edit rule changes the action, folder and comment with PUT and reads it back: " + result.Note);
+            // Changed at Control D between the review and Apply: refused, nothing written.
+            ControlDChangeWindow.ShownForVerification = Review(window => { lock (fake.Rules) fake.Rules["example.com"] = (0, 1, 7, "fixture note"); return window.ApplyForVerification(); });
+            writes = fake.Writes;
+            await performance.ControlDChangeForVerification(plain, "allow"); await settle();
+            result = performance.ControlDChangeResultForVerification;
+            check(result.Text == "Not applied" && result.Note.Contains("changed at Control D since the review") && fake.Writes == writes && Rule("example.com") is (0, 1, 7, "fixture note"),
+                "CTRLD-07 a rule changed at Control D between the review and Apply is refused and nothing is written: " + result.Note);
+            // Nothing to change: Apply stays off.
+            ControlDChangeWindow.ShownForVerification = Review(null);
+            await performance.ControlDChangeForVerification(plain, "block"); await settle();
+            check(!seenApply && seenNotice.StartsWith("Nothing to change", StringComparison.Ordinal), "CTRLD-07 a change that changes nothing cannot be applied: " + seenNotice);
+            // A change that fails is shown as not confirmed and is not repeated.
+            ControlDChangeWindow.ShownForVerification = Review(Apply);
+            fake.WriteStatus = 500; writes = fake.Writes;
+            await performance.ControlDChangeForVerification(plain, "allow"); await settle();
+            result = performance.ControlDChangeResultForVerification; fake.WriteStatus = 200;
+            check(result.Text == "Not confirmed" && result.Tone == "RiskHigh" && result.Note.Contains("does not try again") && fake.Writes == writes + 1 && Rule("example.com") is (0, 1, 7, "fixture note"),
+                "CTRLD-07 a failed change is shown as not confirmed and sent once: " + result.Note);
+            // Remove rule: DELETE, read back as gone.
+            writes = fake.Writes;
+            await performance.ControlDChangeForVerification(plain, "remove"); await settle();
+            result = performance.ControlDChangeResultForVerification;
+            check(result.Text == "Confirmed" && fake.LastWrite == "DELETE /api/profiles/fixtureprofile/rules/example.com" && fake.Writes == writes + 1 && Rule("example.com") == null,
+                "CTRLD-07 Remove rule deletes the domain's rule and reads it back as gone: " + result.Note);
+            // A redirect rule is changed in Control D, not here.
+            ControlDChangeWindow.ShownForVerification = Review(null); writes = fake.Writes;
+            await performance.ControlDChangeForVerification(redirect, "block"); await settle();
+            check(!seenApply && seenNotice.Contains("spoofs or redirects") && fake.Writes == writes && Rule("one.one.one.one") is (3, 1, null, ""),
+                "CTRLD-07 a redirect rule is not changed by Pathweft: " + seenNotice);
+            ControlDChangeWindow.ShownForVerification = Review(Apply);
+            await performance.ControlDChangeForVerification(plain, "block"); await settle();
+            check(performance.ControlDStatusForVerification.Pills.Contains("Confirmed"), "CTRLD-07 the last change's outcome shows as a chip in the tab's status line");
+        }
+        finally { ControlDChangeWindow.ShownForVerification = null; fake.ReadOnly = false; fake.WriteStatus = 200; }
     }
 
     // CTRLD-01..05: Settings, the widget, the collection, the tab and the app names, against the fake
@@ -258,6 +396,7 @@ public partial class MainWindow
             check(performance.ControlDRowsForVerification.Length == 1508 && shown.Pills.Contains($"{2509:N0} decisions") && shown.Pills.Any(p => p.StartsWith("Collected "))
                 && shown.Pills.Any(p => p.EndsWith(" gap") || p.EndsWith(" gaps")) && shown.Note?.StartsWith("Over 1,000 decisions in one second") == true,
                 "CTRLD-04 over 24 hours the status lists the count, the collection and the gap: " + string.Join(", ", shown.Pills) + " | " + shown.Note);
+            await VerifyControlD187(check, settle, fake);
             CaptureNetwork("10-controld");
             // CTRLD-03: decisions past the kept day are removed.
             ControlDCollector.Now = () => start.AddSeconds(86_400 - 1000);

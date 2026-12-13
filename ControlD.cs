@@ -15,7 +15,8 @@ namespace FileExplorer;
 // CTRLD-01..05: Control D, a DNS filtering service. Pathweft reads the account's endpoints and the
 // activity log (every DNS question an endpoint asked and what its profile decided) with a Read or Write token
 // kept only in Windows Credential Manager, stores the log in controld.db in the profile folder and
-// shows it in the Network view. Nothing is changed at Control D. Requests go to api.controld.com and
+// shows it in the Network view. CTRLD-07: a rule changes only after the owner applies it in a review,
+// which needs a Write token. Requests go to api.controld.com and
 // the account's analytics host over HTTPS; redirects are never followed.
 internal sealed class ControlDException(string state,string message,int status=0,TimeSpan? retryAfter=null):Exception(message)
 {
@@ -27,6 +28,9 @@ internal sealed class ControlDException(string state,string message,int status=0
 
 internal sealed record ControlDEndpoint(string Id,string Name){public override string ToString()=>Name;}
 internal sealed record ControlDAccount(string Instance,ControlDEndpoint[] Endpoints);
+// CTRLD-07: a custom rule (Do: 0 block, 1 bypass, 2 spoof, 3 redirect; Status 1 on, 0 off; Group null = no folder).
+internal sealed record ControlDRule(string Host,int Do,int Status,int? Group,string Comment);
+internal sealed record ControlDFolder(int Id,string Name){public override string ToString()=>Name;}
 internal sealed record ControlDDecision(long At,string Endpoint,string Domain,string Type,int Action,string Trigger,string Value,string Country,string Answers,string Profile);
 
 internal static class ControlDApi
@@ -42,19 +46,28 @@ internal static class ControlDApi
     static readonly HttpClient http=new(new SocketsHttpHandler{AllowAutoRedirect=false,PooledConnectionLifetime=TimeSpan.FromMinutes(5),UseCookies=false})
         {Timeout=TimeSpan.FromSeconds(30),DefaultRequestHeaders={UserAgent={new ProductInfoHeaderValue("Pathweft","1")}}};
 
-    // The saved API token (Read or Write; Pathweft only reads), or null. It lives only in Credential Manager.
+    // The saved API token (Read or Write; changes need Write), or null. It lives only in Credential Manager.
     internal static string Token()
     {
         try{return RemoteCredentials.Read(TokenTarget) is {Length:>0} token?token:null;}
         catch(System.ComponentModel.Win32Exception){return null;}
     }
     internal static bool HasToken=>Token()!=null;
-    internal static void SaveToken(string token)=>RemoteCredentials.Write(TokenTarget,"Control D",token.Trim());
+    internal static void SaveToken(string token)
+    {
+        RemoteCredentials.Write(TokenTarget,"Control D",token.Trim());
+        // CTRLD-07: a newly saved token may write; a refused change is asked again only with it.
+        try{using var store=ControlDStore.Open();store.SetStatus(ControlDChanges.WriteDenied,null);}
+        catch(Exception error)when(error is SqliteException or IOException or UnauthorizedAccessException){}
+    }
     internal static void RemoveToken()=>RemoteCredentials.Delete(TokenTarget);
 
-    static async Task<byte[]> Get(Uri uri,string token,int limit,CancellationToken cancel)
+    static Task<byte[]> Get(Uri uri,string token,int limit,CancellationToken cancel)=>Send(HttpMethod.Get,uri,null,token,limit,cancel);
+
+    // CTRLD-07: a change (POST, PUT or DELETE) is refused with 403 when the token can only read.
+    static async Task<byte[]> Send(HttpMethod method,Uri uri,HttpContent content,string token,int limit,CancellationToken cancel)
     {
-        using var request=new HttpRequestMessage(HttpMethod.Get,uri);
+        using var request=new HttpRequestMessage(method,uri){Content=content};
         request.Headers.Authorization=new AuthenticationHeaderValue("Bearer",token);
         HttpResponseMessage response;
         try{response=await http.SendAsync(request,HttpCompletionOption.ResponseHeadersRead,cancel);}
@@ -63,16 +76,24 @@ internal static class ControlDApi
         using(response)
         {
             int status=(int)response.StatusCode;
-            if(status is >=200 and <300)
+            async Task<byte[]> Read(int most)
             {
                 await using var stream=await response.Content.ReadAsStreamAsync(cancel);
                 var buffer=new MemoryStream();var chunk=new byte[81920];int read;
                 while((read=await stream.ReadAsync(chunk,cancel))>0)
                 {
-                    if(buffer.Length+read>limit)throw new ControlDException("invalid","Control D's answer is larger than Pathweft reads");
+                    if(buffer.Length+read>most)throw new ControlDException("invalid","Control D's answer is larger than Pathweft reads");
                     buffer.Write(chunk,0,read);
                 }
                 return buffer.ToArray();
+            }
+            if(status is >=200 and <300)return await Read(limit);
+            if(status==403&&method!=HttpMethod.Get)
+            {
+                string said=null;
+                try{using var error=JsonDocument.Parse(await Read(64<<10));if(error.RootElement.TryGetProperty("error",out var e)&&e.ValueKind==JsonValueKind.Object&&e.TryGetProperty("message",out var m)&&m.ValueKind==JsonValueKind.String)said=m.GetString();}
+                catch(Exception ignored)when(ignored is JsonException or ControlDException or IOException or HttpRequestException){}
+                throw new ControlDException("write-denied","Control D refused the change: the saved token can only read. A Write token is needed"+(said is {Length:>0}?" ("+said+")":""),status);
             }
             if(status is 401 or 403)throw new ControlDException("denied","Control D refused the token",status);
             if(status==429)
@@ -116,6 +137,78 @@ internal static class ControlDApi
                 if(device.ValueKind==JsonValueKind.Object&&device.TryGetProperty("PK",out var pk)&&pk.ValueKind==JsonValueKind.String&&IdPattern.IsMatch(pk.GetString()))
                     endpoints.Add(new(pk.GetString(),device.TryGetProperty("name",out var name)&&name.ValueKind==JsonValueKind.String&&name.GetString() is {Length:>0} text?text:pk.GetString()));
         return new(instance,endpoints.DistinctBy(e=>e.Id).ToArray());
+    }
+
+    // CTRLD-07: the profile an endpoint uses, by its key and name, and the names of every endpoint using it.
+    internal static async Task<(string Id,string Name,string[] Endpoints)> ProfileOf(string token,string endpoint,CancellationToken cancel)
+    {
+        var devices=await Body("devices",token,cancel);
+        var uses=new List<(string Device,string Name,string Profile,string ProfileName)>();
+        if(devices.TryGetProperty("devices",out var list)&&list.ValueKind==JsonValueKind.Array)
+            foreach(var device in list.EnumerateArray())
+            {
+                if(device.ValueKind!=JsonValueKind.Object||!device.TryGetProperty("PK",out var pk)||pk.ValueKind!=JsonValueKind.String)continue;
+                string profile=null,profileName=null;
+                if(device.TryGetProperty("profile",out var p)&&p.ValueKind==JsonValueKind.Object&&p.TryGetProperty("PK",out var ppk)&&ppk.ValueKind==JsonValueKind.String)
+                {profile=ppk.GetString();profileName=p.TryGetProperty("name",out var pn)&&pn.ValueKind==JsonValueKind.String?pn.GetString():null;}
+                if(profile==null||!IdPattern.IsMatch(profile))continue;
+                uses.Add((pk.GetString(),device.TryGetProperty("name",out var name)&&name.ValueKind==JsonValueKind.String&&name.GetString() is {Length:>0} text?text:pk.GetString(),profile,profileName));
+            }
+        var own=uses.FirstOrDefault(u=>u.Device==endpoint);
+        if(own.Profile==null)throw new ControlDException("invalid","Control D did not name the profile this endpoint uses");
+        return(own.Profile,own.ProfileName is {Length:>0} n?n:own.Profile,uses.Where(u=>u.Profile==own.Profile).Select(u=>u.Name).Distinct().ToArray());
+    }
+
+    static int? Number(JsonElement element,string name)=>element.TryGetProperty(name,out var value)?value.ValueKind switch
+    {
+        JsonValueKind.Number when value.TryGetInt32(out int n)=>n,
+        JsonValueKind.String when int.TryParse(value.GetString(),NumberStyles.AllowLeadingSign,CultureInfo.InvariantCulture,out int n)=>n,
+        _=>null,
+    }:null;
+
+    // CTRLD-07: the profile's custom rules in every folder, keyed by hostname.
+    internal static async Task<ControlDRule[]> Rules(string token,string profile,CancellationToken cancel)
+    {
+        if(!IdPattern.IsMatch(profile??""))throw new ControlDException("invalid","Unknown Control D profile");
+        var body=await Body($"profiles/{profile}/rules/all",token,cancel);
+        var rules=new List<ControlDRule>();
+        if(body.TryGetProperty("rules",out var list)&&list.ValueKind==JsonValueKind.Array)
+            foreach(var rule in list.EnumerateArray())
+            {
+                if(rule.ValueKind!=JsonValueKind.Object||!rule.TryGetProperty("PK",out var pk)||pk.ValueKind!=JsonValueKind.String||!rule.TryGetProperty("action",out var action)||action.ValueKind!=JsonValueKind.Object)continue;
+                if(Number(action,"do") is not {} does)continue;
+                rules.Add(new(pk.GetString().ToLowerInvariant(),does,Number(action,"status")??1,Number(rule,"group") is {} g&&g>0?g:null,
+                    rule.TryGetProperty("comment",out var c)&&c.ValueKind==JsonValueKind.String?c.GetString():""));
+            }
+        return rules.ToArray();
+    }
+
+    // CTRLD-07: the profile's rule folders.
+    internal static async Task<ControlDFolder[]> Folders(string token,string profile,CancellationToken cancel)
+    {
+        if(!IdPattern.IsMatch(profile??""))throw new ControlDException("invalid","Unknown Control D profile");
+        var body=await Body($"profiles/{profile}/groups",token,cancel);
+        var folders=new List<ControlDFolder>();
+        if(body.TryGetProperty("groups",out var list)&&list.ValueKind==JsonValueKind.Array)
+            foreach(var group in list.EnumerateArray())
+                if(group.ValueKind==JsonValueKind.Object&&Number(group,"PK") is {} id&&id>0)
+                    folders.Add(new(id,group.TryGetProperty("group",out var g)&&g.ValueKind==JsonValueKind.String?g.GetString():group.TryGetProperty("name",out var n)&&n.ValueKind==JsonValueKind.String?n.GetString():$"Folder {id}"));
+        return folders.ToArray();
+    }
+
+    static readonly Regex HostPattern=new(@"^(?:\*\.)?[a-z0-9_](?:[a-z0-9_-]{0,62})(?:\.[a-z0-9_](?:[a-z0-9_-]{0,62}))*$",RegexOptions.CultureInvariant);
+    internal static bool ValidHost(string host)=>host is {Length:>0 and <=253}&&HostPattern.IsMatch(host);
+
+    // CTRLD-07: writes one rule (POST when the profile has none for the hostname, PUT when it has) or removes it.
+    // A failure is thrown; nothing is retried.
+    internal static async Task WriteRule(string token,string profile,ControlDRule rule,bool exists,bool remove,CancellationToken cancel)
+    {
+        if(!IdPattern.IsMatch(profile??"")||!ValidHost(rule.Host))throw new ControlDException("invalid","Unknown Control D profile or domain");
+        if(remove){await Send(HttpMethod.Delete,new Uri(ApiBase,$"profiles/{profile}/rules/{Uri.EscapeDataString(rule.Host)}"),null,token,MaxJson,cancel);return;}
+        var form=new List<KeyValuePair<string,string>>{new("do",rule.Do.ToString(CultureInfo.InvariantCulture)),new("status",rule.Status.ToString(CultureInfo.InvariantCulture)),
+            new("hostnames[]",rule.Host),new("comment",rule.Comment??"")};
+        if(rule.Group is {} group)form.Add(new("group",group.ToString(CultureInfo.InvariantCulture)));
+        await Send(exists?HttpMethod.Put:HttpMethod.Post,new Uri(ApiBase,$"profiles/{profile}/rules"),new FormUrlEncodedContent(form),token,MaxJson,cancel);
     }
 
     static string Rfc3339(long seconds)=>DateTimeOffset.FromUnixTimeSeconds(seconds).ToString("yyyy-MM-dd'T'HH:mm:ss'Z'",CultureInfo.InvariantCulture);

@@ -53,7 +53,8 @@ internal static class IndexServiceSetup
         using var process = Process.Start(Command(install)) ?? throw new InvalidOperationException("The index service installer did not start.");
         var error = process.StandardError.ReadToEndAsync();
         string output = process.StandardOutput.ReadToEnd();
-        if (!process.WaitForExit(180_000)) { process.Kill(); throw new TimeoutException("The index service installer did not finish within 3 minutes."); }
+        // IDX: the service may migrate its content index for up to 300 s before it runs (IS12).
+        if (!process.WaitForExit(330_000)) { process.Kill(); throw new TimeoutException("The index service installer did not finish within 5.5 minutes."); }
         string message = (error.Result.Trim() is { Length: > 0 } e ? e : output.Trim()).Split('\n').LastOrDefault()?.Trim() ?? "";
         if (process.ExitCode != 0) throw new InvalidOperationException(message.Length > 0 ? message : $"The index service installer failed (exit {process.ExitCode}).");
         return install ? "The Pathweft index service is installed and running" : "The Pathweft index service is removed";

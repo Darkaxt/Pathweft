@@ -107,6 +107,7 @@ internal sealed partial class PerformancePanel
     readonly ControlDChart controldChart=new(){Height=150,Margin=new(0,0,0,6)};
     readonly ListView controldList=new(){BorderThickness=new Thickness(0),Background=Brushes.Transparent};
     int controldDecision;bool controldFollowOn=true,controldShowing;
+    Task controldChange=Task.CompletedTask;(string Text,string Tone,string Note) controldChangeResult;
     ControlDRow[] controldRows=[];bool controldCapped;(long Start,long End)[] controldGaps=[];
     CancellationTokenSource controldCancel;Task controldLoad=Task.CompletedTask,controldCardLoad=Task.CompletedTask;
     const int ControlDListLimit=5000;
@@ -135,6 +136,9 @@ internal sealed partial class PerformancePanel
     static DependencyObject Named(DependencyObject node,string name){if(node is FrameworkElement element&&element.Name==name)return node;for(int i=0;i<System.Windows.Media.VisualTreeHelper.GetChildrenCount(node);i++)if(Named(System.Windows.Media.VisualTreeHelper.GetChild(node,i),name) is {} found)return found;return null;}
     static string ShownText(DependencyObject node){if(node is TextBlock text)return text.Text;for(int i=0;i<System.Windows.Media.VisualTreeHelper.GetChildrenCount(node);i++)if(ShownText(System.Windows.Media.VisualTreeHelper.GetChild(node,i)) is {} found)return found;return null;}
     internal void ShowControlDCardForVerification()=>ShowControlDCard();
+    internal (string Header,bool Enabled)[] ControlDMenuForVerification(ControlDRow row)=>ControlDMenu(row).Select(i=>(i.Header as string,i.IsEnabled)).ToArray();
+    internal Task ControlDChangeForVerification(ControlDRow row,string kind)=>controldChange=ChangeControlDAsync(row,kind);
+    internal (string Text,string Tone,string Note) ControlDChangeResultForVerification=>controldChangeResult;
 #endif
 
     void BuildControlD()
@@ -188,7 +192,17 @@ internal sealed partial class PerformancePanel
         view.Columns.Add(new GridViewColumn{Header="App",CellTemplate=TextCell("App"),Width=200});
         view.Columns.Add(new GridViewColumn{Header="Country",DisplayMemberBinding=new Binding("Country"),Width=70});
         view.Columns.Add(new GridViewColumn{Header="Answers",CellTemplate=TextCell("Answers"),Width=220});
+        view.Columns.Add(new GridViewColumn{Header="",CellTemplate=ControlDActionCell(),Width=44});
         controldList.View=view;Grid.SetRow(controldList,3);controldPage.Children.Add(controldList);
+        // CTRLD-07: Block, Allow, Edit rule and Remove rule from a row: right-click, or the row's trailing button.
+        controldList.ContextMenu=new ContextMenu();
+        controldList.ContextMenuOpening+=(_,e)=>
+        {
+            var item=ItemsControl.ContainerFromElement(controldList,e.OriginalSource as DependencyObject) as ListViewItem;
+            if(item?.DataContext is not ControlDRow row){e.Handled=true;return;}
+            controldList.ContextMenu.Items.Clear();
+            foreach(var menuItem in ControlDMenu(row))controldList.ContextMenu.Items.Add(menuItem);
+        };
         ControlDCollector.Changed+=ControlDChanged;
     }
 
@@ -219,6 +233,55 @@ internal sealed partial class PerformancePanel
         text.SetValue(TextBlock.FontSizeProperty,11d);text.SetValue(TextBlock.FontWeightProperty,FontWeights.SemiBold);
         chip.AppendChild(text);
         return new DataTemplate{VisualTree=chip};
+    }
+
+    // CTRLD-07: the row's trailing button opens the same menu as a right-click.
+    DataTemplate ControlDActionCell()
+    {
+        var more=new FrameworkElementFactory(typeof(Button));more.SetResourceReference(StyleProperty,"IconButton");
+        more.SetValue(ContentControl.ContentProperty,"");more.SetValue(Control.FontFamilyProperty,new FontFamily("Segoe Fluent Icons"));more.SetValue(Control.FontSizeProperty,12d);
+        more.SetValue(FrameworkElement.MinHeightProperty,22d);more.SetValue(FrameworkElement.MinWidthProperty,28d);more.SetValue(Control.PaddingProperty,new Thickness(0));
+        more.SetValue(FrameworkElement.ToolTipProperty,"Block, Allow or Edit the rule for this domain");more.SetValue(AutomationProperties.NameProperty,"Change the rule");
+        more.AddHandler(System.Windows.Controls.Primitives.ButtonBase.ClickEvent,new RoutedEventHandler((sender,_)=>
+        {
+            if(sender is not FrameworkElement button||button.DataContext is not ControlDRow row)return;
+            var menu=new ContextMenu{PlacementTarget=button,Placement=System.Windows.Controls.Primitives.PlacementMode.Bottom};
+            foreach(var menuItem in ControlDMenu(row))menu.Items.Add(menuItem);
+            menu.IsOpen=true;
+        }));
+        return new DataTemplate{VisualTree=more};
+    }
+
+    // CTRLD-07: the change menu for a row. After Control D refused a change with the saved token, every item says
+    // a Write token is needed until another token is saved.
+    MenuItem[] ControlDMenu(ControlDRow row)
+    {
+        bool writeNeeded=ControlDChanges.WriteNeeded(),valid=ControlDApi.ValidHost(row.Domain);
+        var items=new List<MenuItem>();
+        if(writeNeeded)items.Add(new MenuItem{Header="Write token needed: save one in Settings › Services › Control D",IsEnabled=false});
+        void Add(string header,string kind,string tip)
+        {
+            var item=new MenuItem{Header=header,IsEnabled=!writeNeeded&&valid&&controldChange.IsCompleted,ToolTip=writeNeeded?"Write token needed: "+tip:tip};
+            AutomationProperties.SetName(item,header);item.Click+=(_,_)=>controldChange=ChangeControlDAsync(row,kind);items.Add(item);
+        }
+        Add($"Block {row.Domain}","block","Review a rule that blocks this domain for the endpoint's profile");
+        Add($"Allow {row.Domain}","allow","Review a rule that allows (bypasses) this domain for the endpoint's profile");
+        Add("Edit rule…","edit","Review the domain's rule: block or allow, on or off, folder and comment");
+        if(row.Reason.StartsWith("Custom rule",StringComparison.Ordinal)||row.Reason.StartsWith("Folder rule",StringComparison.Ordinal))
+            Add("Remove rule","remove","Review removing the domain's custom rule from the profile");
+        return items.ToArray();
+    }
+
+    // CTRLD-07: read the profile again, review, and show the outcome read back as a pill in the status line.
+    async Task ChangeControlDAsync(ControlDRow row,string kind)
+    {
+        ControlDReview review;
+        controldChangeResult=("Reading the profile for the review…","Muted",$"{row.Domain}: reading Control D's profile");ShowControlD();
+        try{review=await ControlDChanges.Review(row.Endpoint,row.Domain,CancellationToken.None);}
+        catch(ControlDException error){controldChangeResult=("Review not possible","RiskHigh",$"{row.Domain}: {error.Message}");ShowControlD();return;}
+        var outcome=await ControlDChangeWindow.Ask(Window.GetWindow(this),review,kind);
+        controldChangeResult=outcome==null?default:(outcome.State,outcome.Tone,$"{review.Host}: {outcome.State}. {outcome.Detail}");
+        ShowControlD();
     }
 
     void MarkControlDPills()
@@ -414,10 +477,11 @@ internal sealed partial class PerformancePanel
         if(state.Error!=null)pills.Add(new(state.Error+(state.Retry is {} retry&&retry>DateTimeOffset.UtcNow?" · retries at "+retry.ToLocalTime().ToString("HH:mm",CultureInfo.CurrentCulture):""),"RiskHigh"));
         if(state.Pending>0)pills.Add(new($"{state.Pending:N0} windows still to read","Muted"));
         string note="";
+        if(controldChangeResult.Text!=null){pills.Add(new(controldChangeResult.Text,controldChangeResult.Tone));note=controldChangeResult.Note;}
         if(controldGaps.Length>0)
         {
             pills.Add(new(controldGaps.Length==1?"1 gap":$"{controldGaps.Length:N0} gaps","TransferWarn"));
-            note="Over 1,000 decisions in one second, not all kept: "+string.Join(", ",controldGaps.Take(5).Select(g=>DateTimeOffset.FromUnixTimeSeconds(g.Start).ToLocalTime().ToString("HH:mm:ss",CultureInfo.CurrentCulture)))+(controldGaps.Length>5?", …":"");
+            note=(note.Length>0?note+" · ":"")+"Over 1,000 decisions in one second, not all kept: "+string.Join(", ",controldGaps.Take(5).Select(g=>DateTimeOffset.FromUnixTimeSeconds(g.Start).ToLocalTime().ToString("HH:mm:ss",CultureInfo.CurrentCulture)))+(controldGaps.Length>5?", …":"");
         }
         controldBar.Show(new($"Control D: {questions:N0} decisions"+(state.Error!=null?" · "+state.Error:""),pills.ToArray(),note));
     }
