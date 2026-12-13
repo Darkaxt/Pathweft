@@ -5,6 +5,7 @@
 - **Control D**: Settings → Services → Control D takes a Read token from Control D (kept only in Windows Credential Manager), Check lists your endpoints, and Show Control D in the Network view turns it on. It is off until you turn it on.
 - **Network view**: a fourth widget shows the share of DNS questions Control D blocked over the last 24 hours. Its tab lists every decision with a coloured chip, the reason (filter, service, custom rule or profile default) and the app the network monitor saw using that name, under a graph of the range. Pick the range and endpoint, filter with the decision pill or search; Follow keeps the newest on top.
 - Pathweft reads the log every minute and keeps it 1 to 30 days. It only reads from Control D and changes nothing there.
+- **Drop-down lists**: a closed list whose entries are named items, such as the Start menu choices in Settings, shows the chosen entry's name instead of a technical description.
 
 ## 1.1.213 | 2026-12-13 | Terminal as administrator, Protect's Allow / Block menu
 - **Start menu**: right-click Terminal, or any Store app that allows it, for Run as administrator, as on a desktop program.
