@@ -7,12 +7,12 @@
 //! (administrator view) tokens list different folders.
 
 use crate::log::warning;
-use crate::state::{Kind, Service};
+use crate::state::{Kind, Service, Slot};
 use pathweft_index::ffi::*;
 use pathweft_index::query::{Access, Unknown};
 use std::collections::HashMap;
 use std::ffi::c_void;
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
 /// Enables a privilege in the process token (SeBackupPrivilege for reading
@@ -129,12 +129,12 @@ impl TokenCache {
                 &mut dup,
             ) != 0
             {
-                self.map.lock().unwrap().insert(client.sid.clone(), Arc::new(Handle(dup)));
+                self.map.lock().unwrap_or_else(PoisonError::into_inner).insert(client.sid.clone(), Arc::new(Handle(dup)));
             }
         }
     }
     pub fn get(&self, sid: &str) -> Option<Arc<Handle>> {
-        self.map.lock().unwrap().get(sid).cloned()
+        self.map.lock().unwrap_or_else(PoisonError::into_inner).get(sid).cloned()
     }
 }
 
@@ -143,10 +143,10 @@ fn scans_with(client: &ClientToken) -> bool {
     !client.elevated
 }
 
-/// (caller SID, elevated, slot, security ID) -> listable, cleared every 15
-/// minutes so changed permissions take effect.
+/// Per caller (SID, elevated): (slot, security ID) -> listable. Cleared every
+/// 15 minutes so changed permissions take effect.
 pub struct AccessCache {
-    map: Mutex<(Instant, HashMap<(String, bool, usize, u32), bool>)>,
+    map: Mutex<(Instant, HashMap<(String, bool), HashMap<(usize, u32), bool>>)>,
 }
 
 impl Default for AccessCache {
@@ -157,17 +157,39 @@ impl Default for AccessCache {
 
 const ACCESS_TTL: Duration = Duration::from_secs(15 * 60);
 
+type CacheMap = (Instant, HashMap<(String, bool), HashMap<(usize, u32), bool>>);
+
+fn expire(m: &mut CacheMap) {
+    if m.0.elapsed() > ACCESS_TTL {
+        m.0 = Instant::now();
+        m.1.clear();
+    }
+}
+
 impl AccessCache {
-    fn get(&self, client: &ClientToken, slot: usize, sec: u32) -> Option<bool> {
-        let mut m = self.map.lock().unwrap();
-        if m.0.elapsed() > ACCESS_TTL {
-            m.0 = Instant::now();
-            m.1.clear();
+    /// The verdicts known for this caller, copied once per request so the
+    /// query's worker threads read them without a lock or an allocation.
+    fn known(&self, client: &ClientToken) -> HashMap<(usize, u32), bool> {
+        let mut m = self.map.lock().unwrap_or_else(PoisonError::into_inner);
+        expire(&mut m);
+        m.1.get(&(client.sid.clone(), client.elevated)).cloned().unwrap_or_default()
+    }
+    /// Drops every caller's verdicts for store `slot` (its volume changed).
+    pub fn forget_slot(&self, slot: usize) {
+        let mut m = self.map.lock().unwrap_or_else(PoisonError::into_inner);
+        for verdicts in m.1.values_mut() {
+            verdicts.retain(|&(s, _), _| s != slot);
         }
-        m.1.get(&(client.sid.clone(), client.elevated, slot, sec)).copied()
     }
     fn put(&self, client: &ClientToken, slot: usize, sec: u32, value: bool) {
-        self.map.lock().unwrap().1.insert((client.sid.clone(), client.elevated, slot, sec), value);
+        // Security ID 0 is shared by unrelated objects (no shared descriptor,
+        // or a parent that is gone): never a verdict for all of them.
+        if sec == 0 {
+            return;
+        }
+        let mut m = self.map.lock().unwrap_or_else(PoisonError::into_inner);
+        expire(&mut m);
+        m.1.entry((client.sid.clone(), client.elevated)).or_default().insert((slot, sec), value);
     }
 }
 
@@ -175,49 +197,63 @@ impl AccessCache {
 pub struct CallerAccess<'a> {
     pub svc: &'a Service,
     pub client: &'a ClientToken,
-    /// Answers decided for this request only (descriptor unreadable).
-    local: Mutex<HashMap<(usize, u32), bool>>,
-    folder_owner: HashMap<usize, String>,
+    /// This caller's verdicts: the shared cache's when the request started,
+    /// plus those decided since (also the ones kept for this request only,
+    /// when a descriptor could not be read).
+    known: HashMap<(usize, u32), bool>,
+    /// Folder roots: whether the caller is the user who added them.
+    folders: HashMap<usize, bool>,
 }
 
 impl<'a> CallerAccess<'a> {
     pub fn new(svc: &'a Service, client: &'a ClientToken) -> CallerAccess<'a> {
-        let folder_owner = svc
+        let folders = svc
             .all()
             .iter()
             .filter_map(|s| match &s.kind {
-                Kind::Folder(f) => Some((s.id, f.owner.clone())),
+                Kind::Folder(f) => Some((s.id, f.owner.eq_ignore_ascii_case(&client.sid))),
                 Kind::Ntfs => None,
             })
             .collect();
-        CallerAccess { svc, client, local: Mutex::new(HashMap::new()), folder_owner }
+        CallerAccess { svc, client, known: svc.access.known(client), folders }
     }
 
     /// Evaluates the unknown security IDs reported by a query.
-    pub fn resolve(&self, unknown: &[Unknown]) {
+    pub fn resolve(&mut self, unknown: &[Unknown]) {
         let slots = self.svc.all();
         for u in unknown {
-            let Some(slot) = slots.iter().find(|s| s.id == u.slot) else {
-                self.local.lock().unwrap().insert((u.slot, u.sec), false);
+            if u.sec == 0 {
+                // `listable` answers these without a verdict.
                 continue;
-            };
-            let store = slot.store();
-            let mut path = String::new();
-            // The record may have changed since the query saw it (deleted,
-            // its slot reused, its security ID changed): a verdict is kept
-            // only for the security ID the checked folder still has.
-            let found = {
-                let st = store.read().unwrap();
-                st.get(u.dir).is_some_and(|r| r.sec == u.sec) && st.full_path(u.dir, &mut path)
-            };
-            let verdict = if found { list_access(&path, self.client.token.raw()) } else { None };
-            match verdict {
-                Some(v) => self.svc.access.put(self.client, u.slot, u.sec, v),
-                None => {
-                    self.local.lock().unwrap().insert((u.slot, u.sec), false);
-                }
             }
+            let v = self.evaluate(&slots, u);
+            self.known.insert((u.slot, u.sec), v);
         }
+    }
+
+    /// The caller's verdict for `u`, checked on the folder `u.dir`; also kept
+    /// in the shared cache when the folder's descriptor could be read.
+    fn evaluate(&self, slots: &[Arc<Slot>], u: &Unknown) -> bool {
+        if u.sec == 0 {
+            return false;
+        }
+        let Some(slot) = slots.iter().find(|s| s.id == u.slot) else {
+            return false;
+        };
+        let store = slot.store();
+        let mut path = String::new();
+        // The record may have changed since the query saw it (deleted,
+        // its slot reused, its security ID changed): a verdict is kept
+        // only for the security ID the checked folder still has.
+        let found = {
+            let st = store.read().unwrap();
+            st.get(u.dir).is_some_and(|r| r.sec == u.sec) && st.full_path(u.dir, &mut path)
+        };
+        let verdict = if found { list_access(&path, self.client.token.raw()) } else { None };
+        if let Some(v) = verdict {
+            self.svc.access.put(self.client, u.slot, u.sec, v);
+        }
+        verdict.unwrap_or(false)
     }
 }
 
@@ -226,14 +262,28 @@ impl Access for CallerAccess<'_> {
         &self.client.sid
     }
     fn listable(&self, slot: usize, sec: u32) -> Option<bool> {
-        if let Some(owner) = self.folder_owner.get(&slot) {
-            return Some(owner.eq_ignore_ascii_case(&self.client.sid));
+        if let Some(&mine) = self.folders.get(&slot) {
+            return Some(mine);
         }
-        if let Some(&v) = self.local.lock().unwrap().get(&(slot, sec)) {
-            return Some(v);
-        }
-        self.svc.access.get(self.client, slot, sec)
+        verdict(&self.known, slot, sec)
     }
+    /// I5.5: a query's page asks for its last few verdicts here (no store
+    /// lock is held by the query while it does).
+    fn decide(&self, unknown: &[Unknown]) -> Option<Vec<bool>> {
+        let slots = self.svc.all();
+        Some(unknown.iter().map(|u| self.listable(u.slot, u.sec).unwrap_or_else(|| self.evaluate(&slots, u))).collect())
+    }
+}
+
+/// An NTFS store's verdict. Security ID 0 (a record without a shared
+/// security descriptor, or the fallback for a parent that is no longer in the
+/// index) names no one descriptor, so no cached verdict can stand for it:
+/// such entries are not listable (fail closed).
+fn verdict(known: &HashMap<(usize, u32), bool>, slot: usize, sec: u32) -> Option<bool> {
+    if sec == 0 {
+        return Some(false);
+    }
+    known.get(&(slot, sec)).copied()
 }
 
 const FILE_MAPPING: GENERIC_MAPPING =
@@ -331,10 +381,30 @@ mod tests {
     fn visibility_is_cached_per_elevation() {
         let cache = AccessCache::default();
         let (standard, elevated) = (client(false), client(true));
+        let get = |c: &ClientToken| cache.known(c).get(&(1, 7)).copied();
         cache.put(&elevated, 1, 7, true);
-        assert_eq!(cache.get(&standard, 1, 7), None, "the administrator view's answer is not the standard one");
+        assert_eq!(get(&standard), None, "the administrator view's answer is not the standard one");
         cache.put(&standard, 1, 7, false);
-        assert_eq!(cache.get(&standard, 1, 7), Some(false));
-        assert_eq!(cache.get(&elevated, 1, 7), Some(true));
+        assert_eq!(get(&standard), Some(false));
+        assert_eq!(get(&elevated), Some(true));
+        // Another volume under slot 1: its verdicts go, slot 2's stay.
+        cache.put(&standard, 2, 7, true);
+        cache.forget_slot(1);
+        assert_eq!(get(&standard), None);
+        assert_eq!(get(&elevated), None);
+        assert_eq!(cache.known(&standard).get(&(2, 7)).copied(), Some(true));
+    }
+
+    #[test]
+    fn security_id_zero_is_never_cached_and_never_listable() {
+        let cache = AccessCache::default();
+        let standard = client(false);
+        cache.put(&standard, 1, 0, true);
+        let known = cache.known(&standard);
+        assert!(known.is_empty(), "a verdict for one sec-0 object must not stand for the others");
+        assert_eq!(verdict(&known, 1, 0), Some(false), "sec 0 fails closed");
+        assert_eq!(verdict(&known, 1, 7), None, "other IDs still ask for an evaluation");
+        cache.put(&standard, 1, 7, true);
+        assert_eq!(verdict(&cache.known(&standard), 1, 7), Some(true));
     }
 }

@@ -12,7 +12,7 @@ use pathweft_index::ffi::*;
 use pathweft_index::store::{Entry, Rec, Store, ATTR_DIRECTORY, ATTR_REPARSE};
 use std::collections::{HashMap, HashSet};
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex, RwLock};
+use std::sync::{Arc, Mutex, PoisonError, RwLock};
 use std::thread::JoinHandle;
 
 const BUFFER_BYTES: usize = 64 * 1024; // the most a network share accepts
@@ -74,12 +74,12 @@ impl Watcher {
     }
 
     pub fn has_pending(&self) -> bool {
-        let p = self.pending.lock().unwrap();
+        let p = self.pending.lock().unwrap_or_else(PoisonError::into_inner);
         !p.paths.is_empty() || p.overflow || p.failed.is_some()
     }
 
     pub fn take(&self) -> Pending {
-        std::mem::take(&mut *self.pending.lock().unwrap())
+        std::mem::take(&mut *self.pending.lock().unwrap_or_else(PoisonError::into_inner))
     }
 }
 
@@ -96,7 +96,7 @@ fn follow(dir: &Handle, event: &Handle, stop: &AtomicBool, pending: &Mutex<Pendi
     // u32 elements keep the buffer DWORD-aligned, as the API requires.
     let mut buf = vec![0u32; BUFFER_BYTES / 4];
     let fail = |e: String| {
-        pending.lock().unwrap().failed = Some(e);
+        pending.lock().unwrap_or_else(PoisonError::into_inner).failed = Some(e);
         slot.poke();
     };
     loop {
@@ -128,7 +128,7 @@ fn follow(dir: &Handle, event: &Handle, stop: &AtomicBool, pending: &Mutex<Pendi
             return fail(format!("error {error}"));
         }
         {
-            let mut p = pending.lock().unwrap();
+            let mut p = pending.lock().unwrap_or_else(PoisonError::into_inner);
             if !ok || n == 0 {
                 p.overflow = true;
             } else {
@@ -191,11 +191,37 @@ fn same(rec: &Rec, name: &str, e: &Entry) -> bool {
         && (rec.is_dir() || rec.size == e.size)
 }
 
+/// A name folded for case-insensitive comparison, the same way everywhere
+/// here (character by character, so a hash of it needs no allocation).
+fn fold(name: &str) -> String {
+    name.chars().flat_map(char::to_lowercase).collect()
+}
+
+/// FNV-1a hash of `fold(name)`, without building it.
+fn fold_hash(name: &str) -> u64 {
+    let mut h: u64 = 0xcbf2_9ce4_8422_2325;
+    for c in name.chars().flat_map(char::to_lowercase) {
+        h = (h ^ c as u64).wrapping_mul(0x0000_0100_0000_01b3);
+    }
+    h
+}
+
+/// Hands out a key for a new entry: one freed by `Store::recycle_keys`
+/// first (lowest first), else the next sequential key.
+fn take_key(pool: &mut Vec<u32>, next: &mut u32) -> u32 {
+    pool.pop().unwrap_or_else(|| {
+        let k = *next;
+        *next += 1;
+        k
+    })
+}
+
 /// Brings the folders that contain `changed` (paths relative to the root) up
 /// to date. `list` lists one folder by full path (`None`: gone or not
 /// listable); `walk(key, path, next, sink)` lists a new folder's whole tree
-/// with sequential keys. Folder stores use sequential keys, so a record's
-/// key is its index. The caller is the store's only writer.
+/// with sequential keys. Folder stores use their indices as keys; new
+/// entries get keys freed by `Store::recycle_keys` before new ones. The
+/// caller is the store's only writer.
 pub fn reconcile(
     store: &RwLock<Store>,
     changed: &[String],
@@ -213,13 +239,21 @@ pub fn reconcile(
         .collect();
     targets.sort_by_key(|t| (t.matches('\\').count() + usize::from(!t.is_empty()), t.to_string()));
 
-    // Resolve the folders under a read lock.
+    // Resolve the folders under a read lock. Only folders named like a
+    // component of a target are mapped (I5): a hash of the folded name picks
+    // them without allocating for every folder.
     let resolved: Vec<u32> = {
         let s = store.read().unwrap();
+        let wanted: HashSet<u64> = targets.iter().flat_map(|t| t.split('\\')).filter(|p| !p.is_empty()).map(fold_hash).collect();
         let mut dirs: HashMap<(u32, String), u32> = HashMap::new();
-        for (r, rec) in s.recs.iter().enumerate() {
-            if rec.live() && rec.is_dir() && r as u32 != s.root {
-                dirs.insert((rec.parent, s.name(r as u32).to_lowercase()), r as u32);
+        if !wanted.is_empty() {
+            for (r, rec) in s.recs.iter().enumerate() {
+                if rec.live() && rec.is_dir() && r as u32 != s.root {
+                    let name = s.name(r as u32);
+                    if wanted.contains(&fold_hash(name)) {
+                        dirs.insert((rec.parent, fold(name)), r as u32);
+                    }
+                }
             }
         }
         let mut resolved: Vec<u32> = Vec::new();
@@ -227,7 +261,7 @@ pub fn reconcile(
             let mut cur = s.root;
             let mut found = true;
             for part in t.split('\\').filter(|p| !p.is_empty()) {
-                match dirs.get(&(cur, part.to_lowercase())) {
+                match dirs.get(&(cur, fold(part))) {
                     Some(&r) => cur = r,
                     None => {
                         found = false;
@@ -254,25 +288,37 @@ pub fn relist(
 ) -> Applied {
     let mut applied = Applied::default();
     // Resolve paths and collect the current children under a read lock.
-    let (resolved, mut children, mut next) = {
+    // Each folder comes with its ancestors, so that one below a folder this
+    // pass removes is not listed (B12).
+    let (resolved, mut children, mut next, mut pool) = {
         let s = store.read().unwrap();
-        let mut resolved: Vec<(u32, String)> = Vec::new();
+        let mut resolved: Vec<(u32, String, Vec<u32>)> = Vec::new();
         let mut path = String::new();
         for &d in dirs.iter().collect::<HashSet<_>>() {
             if d == s.root {
                 // The root's path is the store's name (`H:`, `\\server\share`).
-                resolved.push((d, s.name(s.root).to_string()));
+                resolved.push((d, s.name(s.root).to_string(), Vec::new()));
             } else if s.get(d).is_some_and(|r| r.is_dir() && r.attrs & ATTR_REPARSE != 0) {
                 // Became a link or junction: not followed, as in the scan.
                 continue;
             } else if s.get(d).is_some_and(|r| r.is_dir()) && s.full_path(d, &mut path) {
-                resolved.push((d, path.clone()));
+                // `full_path` succeeded, so the chain reaches the root.
+                let mut ancestors = Vec::new();
+                let mut cur = d;
+                while let Some(rec) = s.get(cur) {
+                    if cur == s.root || ancestors.len() >= 1024 {
+                        break;
+                    }
+                    cur = rec.parent;
+                    ancestors.push(cur);
+                }
+                resolved.push((d, path.clone(), ancestors));
             } else {
                 applied.missing.push(d);
             }
         }
-        resolved.sort_by_key(|(_, p)| (p.matches('\\').count(), p.clone()));
-        let wanted: HashSet<u32> = resolved.iter().map(|&(r, _)| r).collect();
+        resolved.sort_by_key(|(_, p, _)| (p.matches('\\').count(), p.clone()));
+        let wanted: HashSet<u32> = resolved.iter().map(|(r, _, _)| *r).collect();
         let mut children: HashMap<u32, HashMap<String, (u32, Rec, String)>> = HashMap::new();
         for (r, rec) in s.recs.iter().enumerate() {
             let r = r as u32;
@@ -281,7 +327,7 @@ pub fn relist(
                 children.entry(rec.parent).or_default().insert(name.to_lowercase(), (r, *rec, name));
             }
         }
-        (resolved, children, s.key_count())
+        (resolved, children, s.key_count(), s.idle_keys())
     };
 
     // List the folders without holding the lock.
@@ -291,12 +337,12 @@ pub fn relist(
     let mut gone: HashSet<u32> = HashSet::new();
     // Folders that became links or junctions in this listing are not followed.
     let mut linked: HashSet<u32> = HashSet::new();
-    for (dir, path) in resolved {
-        if gone.contains(&dir) {
+    for (dir, path, ancestors) in resolved {
+        if gone.contains(&dir) || ancestors.iter().any(|a| gone.contains(a)) {
             applied.missing.push(dir);
             continue;
         }
-        if linked.contains(&dir) {
+        if linked.contains(&dir) || ancestors.iter().any(|a| linked.contains(a)) {
             continue;
         }
         let Some(listed) = list(&path) else {
@@ -332,13 +378,20 @@ pub fn relist(
                 }
                 None => {}
             }
-            let k = next;
-            next += 1;
+            let k = take_key(&mut pool, &mut next);
             let sub = descend(&e).then(|| format!("{path}\\{}", e.name));
             adds.push((k, e));
             applied.added += 1;
             if let Some(sub) = sub {
-                walk(k, &sub, &mut next, &mut |key, entry| {
+                // The walk numbers the subtree from 1, below 0 for the new
+                // folder; those numbers are mapped to keys handed out here.
+                let mut keys: HashMap<u32, u32> = HashMap::from([(0, k)]);
+                let mut numbered = 1u32;
+                walk(0, &sub, &mut numbered, &mut |n, mut entry| {
+                    let Some(&parent) = keys.get(&entry.parent) else { return };
+                    let key = take_key(&mut pool, &mut next);
+                    keys.insert(n, key);
+                    entry.parent = parent;
                     adds.push((key, entry));
                     applied.added += 1;
                 });
@@ -358,29 +411,26 @@ pub fn relist(
     if removed.is_empty() && updates.is_empty() && adds.is_empty() {
         return applied;
     }
+    if !gone.is_empty() {
+        // Everything below a removed folder goes with it. Found under the read
+        // lock (I5): this thread is the store's only writer, so nothing
+        // changes before the write lock below.
+        let below = below_removed(&store.read().unwrap(), &gone);
+        applied.removed += below.len() as u64;
+        removed.extend(below);
+    }
+    // Nothing listed in this pass may go under a removed folder (B12).
+    let mut dead: HashSet<u32> = removed.iter().copied().collect();
+    updates.retain(|(r, e)| !dead.contains(r) && !dead.contains(&e.parent));
+    adds.retain(|(k, e)| {
+        if dead.contains(&e.parent) {
+            dead.insert(*k);
+            return false;
+        }
+        true
+    });
     let mut s = store.write().unwrap();
     s.refresh_clock();
-    if !gone.is_empty() {
-        // Everything below a removed folder goes with it.
-        let root = s.root;
-        for r in 0..s.recs.len() as u32 {
-            if !s.recs[r as usize].live() || gone.contains(&r) {
-                continue;
-            }
-            let mut cur = s.recs[r as usize].parent;
-            for _ in 0..1024 {
-                if gone.contains(&cur) {
-                    removed.push(r);
-                    applied.removed += 1;
-                    break;
-                }
-                if cur == root {
-                    break;
-                }
-                cur = s.recs[cur as usize].parent;
-            }
-        }
-    }
     for r in removed {
         s.set(r, None);
     }
@@ -388,10 +438,55 @@ pub fn relist(
         s.set(r, Some(&e));
     }
     for (k, e) in adds {
-        debug_assert_eq!(k, s.key_count(), "folder keys are sequential");
+        debug_assert!(k <= s.key_count(), "folder keys are reused or sequential");
         s.set(k, Some(&e));
     }
     applied
+}
+
+/// The live records below the folders `gone` (keys are indices here), with
+/// each record's parent chain walked once.
+fn below_removed(s: &Store, gone: &HashSet<u32>) -> Vec<u32> {
+    const UNKNOWN: u8 = 0;
+    const BELOW: u8 = 1;
+    const KEPT: u8 = 2;
+    const ON_WALK: u8 = 3;
+    let mut state = vec![UNKNOWN; s.recs.len()];
+    for &g in gone {
+        if let Some(x) = state.get_mut(g as usize) {
+            *x = BELOW;
+        }
+    }
+    if let Some(x) = state.get_mut(s.root as usize) {
+        *x = KEPT;
+    }
+    let mut out = Vec::new();
+    let mut walk: Vec<u32> = Vec::new();
+    for r in 0..s.recs.len() as u32 {
+        if state[r as usize] != UNKNOWN || !s.recs[r as usize].live() {
+            continue;
+        }
+        let mut cur = r;
+        let verdict = loop {
+            match state.get(cur as usize) {
+                Some(&UNKNOWN) => {}
+                Some(&BELOW) => break BELOW,
+                // the root, a loop, or a parent outside the store
+                _ => break KEPT,
+            }
+            state[cur as usize] = ON_WALK;
+            walk.push(cur);
+            // dead folders still holding live children keep their parent
+            cur = s.recs[cur as usize].parent;
+        };
+        for x in walk.drain(..) {
+            state[x as usize] = verdict;
+            if verdict == BELOW && s.recs[x as usize].live() {
+                out.push(x);
+            }
+        }
+    }
+    out
 }
 
 #[cfg(test)]
@@ -544,6 +639,70 @@ mod tests {
         fs.insert(r"R:\Docs".into(), vec![file("a.txt", 100, 1), dir("Fresh")]);
         relist_keys(&store, &fs, &[docs]);
         assert_eq!(relist_keys(&store, &fs, &[old]).missing, vec![old]);
+    }
+
+    #[test]
+    fn folders_below_a_removed_folder_are_not_listed() {
+        let mut fs = sample();
+        let store = RwLock::new(build(&fs));
+        let (root, docs, old, deep) = {
+            let s = store.read().unwrap();
+            (s.root, key(&s, "Docs"), key(&s, "Old"), key(&s, "Deep"))
+        };
+        fs.insert("R:".into(), vec![file("top.txt", 10, 1)]);
+        let mut calls: Vec<String> = Vec::new();
+        let a = relist(
+            &store,
+            &[deep, old, docs, root],
+            &mut |p| {
+                calls.push(p.to_string());
+                fs.get(p).cloned()
+            },
+            &mut |k, p, next, sink| fake_walk(&fs, k, p, next, sink),
+        );
+        assert_eq!(calls, vec!["R:".to_string()]);
+        assert_eq!(a.missing, vec![docs, old, deep]);
+        assert!(a.unlisted.is_empty());
+        assert_eq!(a.removed, 6);
+        let mut now = Fs::new();
+        now.insert("R:".into(), vec![file("top.txt", 10, 1)]);
+        assert_eq!(view(&store.read().unwrap()), view(&build(&now)));
+    }
+
+    #[test]
+    fn non_ascii_folder_names_match_in_any_case() {
+        let mut fs = Fs::new();
+        fs.insert("R:".into(), vec![dir("Ärger")]);
+        fs.insert("R:\\Ärger".into(), vec![file("x.txt", 1, 1)]);
+        let store = RwLock::new(build(&fs));
+        fs.insert("R:\\Ärger".into(), vec![file("x.txt", 2, 2)]);
+        let a = run(&store, &fs, &["ärger\\x.txt"]);
+        assert_eq!((a.folders, a.updated), (1, 1));
+        assert_eq!(view(&store.read().unwrap()), view(&build(&fs)));
+    }
+
+    #[test]
+    fn keys_of_deleted_entries_are_given_out_again() {
+        let mut fs = sample();
+        let store = RwLock::new(build(&fs));
+        // Docs\Old goes with its three entries.
+        fs.insert(r"R:\Docs".into(), vec![file("a.txt", 100, 1)]);
+        fs.remove(r"R:\Docs\Old");
+        fs.remove(r"R:\Docs\Old\Deep");
+        run(&store, &fs, &[r"Docs\Old"]);
+        let len = store.read().unwrap().recs.len();
+        let plan = store.read().unwrap().reclaim_plan();
+        assert_eq!(store.write().unwrap().recycle_keys(&plan), 4);
+        // Four new entries take the four freed keys; nothing grows.
+        fs.insert(r"R:\Docs".into(), vec![file("a.txt", 100, 1), dir("New")]);
+        fs.insert(r"R:\Docs\New".into(), vec![file("n.txt", 3, 2), dir("Sub")]);
+        fs.insert(r"R:\Docs\New\Sub".into(), vec![file("z.txt", 4, 2)]);
+        let a = run(&store, &fs, &[r"Docs\New"]);
+        assert_eq!(a.added, 4);
+        let s = store.read().unwrap();
+        assert_eq!((s.recs.len(), s.key_count() as usize), (len, len));
+        assert_eq!(view(&s), view(&build(&fs)));
+        assert_eq!(s.get(s.root).unwrap().size, 10 + 100 + 3 + 4);
     }
 
     #[test]

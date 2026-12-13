@@ -14,7 +14,7 @@ use pathweft_index::ffi::*;
 use pathweft_index::store::{Entry, Store, ATTR_DIRECTORY, ATTR_REPARSE};
 use std::path::PathBuf;
 use std::sync::atomic::Ordering;
-use std::sync::{mpsc, Arc, Mutex};
+use std::sync::{mpsc, Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
 /// The store's root name: the path without a trailing separator (`H:`).
@@ -159,7 +159,7 @@ pub fn walk_parallel(start: u32, path: &str, next: &mut u32, slot: &Slot, token:
                     return;
                 };
                 loop {
-                    let job = queue.lock().unwrap().recv();
+                    let job = queue.lock().unwrap_or_else(PoisonError::into_inner).recv();
                     let Ok((dir, p)) = job else { break };
                     if slot.stopping() {
                         break;
@@ -356,6 +356,16 @@ fn apply(slot: &Slot, token: &Handle, work: Work) -> Option<Applied> {
             Work::Folders(keys) => watch::relist(&store, &keys, &mut list, &mut sub),
         }
     };
+    // Records of deleted entries are reset and their keys given out again
+    // (I4): a folder root that churns no longer grows until a rescan.
+    if store.read().unwrap().needs_reclaim() {
+        let rt = Instant::now();
+        let plan = store.read().unwrap().reclaim_plan();
+        let reset = store.write().unwrap().recycle_keys(&plan);
+        if reset > 0 {
+            info!("{}: {reset} records of deleted entries reset for reuse in {} ms", slot.name, rt.elapsed().as_millis());
+        }
+    }
     let needs = store.read().unwrap().needs_compaction();
     if needs {
         let (arena, offsets) = store.read().unwrap().compacted();
@@ -375,14 +385,16 @@ fn apply(slot: &Slot, token: &Handle, work: Work) -> Option<Applied> {
             t.elapsed().as_millis(),
             if scheduled { " (found by a scheduled check)" } else { "" }
         );
-        slot.health.lock().unwrap().applied += total;
+        slot.health.lock().unwrap_or_else(PoisonError::into_inner).applied += total;
     }
     Some(applied)
 }
 
 /// Plans every folder of a freshly scanned store.
 fn plan_all(slot: &Slot, root: &FolderRoot) -> Schedule {
-    let max = root.rescan_minutes.max(5) as u64 * 60;
+    // IDX-03: a folder's checks are 15 minutes to rescan_minutes apart, so
+    // rescan_minutes below 15 means 15 (B17).
+    let max = root.rescan_minutes.max(15) as u64 * 60;
     let mut plan = Schedule::new(MIN_CHECK_SECS, max);
     let now = sched::now();
     let store = slot.store();
@@ -424,6 +436,29 @@ fn learn(plan: &mut Schedule, a: &Applied, checked: bool) {
 
 /// Shortest time between two checks of a folder (owner, 2026-11-18).
 const MIN_CHECK_SECS: u64 = 15 * 60;
+/// How often a watcher that failed to start or stopped is started again (B13).
+const WATCHER_RETRY: Duration = Duration::from_secs(5 * 60);
+
+/// Starts change notifications. A failure is logged when it differs from the
+/// last one, so retries do not fill the log.
+fn start_watcher(slot: &Arc<Slot>, token: &Handle, watcher: &mut Option<Watcher>, error: &mut Option<String>) {
+    match Watcher::start(&slot.name, token, slot.clone()) {
+        Ok(w) => {
+            if error.take().is_some() {
+                info!("{}: watching for changes again", slot.name);
+            } else {
+                info!("{}: watching for changes", slot.name);
+            }
+            *watcher = Some(w);
+        }
+        Err(e) => {
+            if error.as_deref() != Some(e.as_str()) {
+                warning!("{}: {e}; changes are picked up by scheduled checks until watching works again", slot.name);
+            }
+            *error = Some(e);
+        }
+    }
+}
 /// Folders checked per pass, so notifications are not held up for long.
 const CHECK_BATCH: usize = 256;
 
@@ -438,7 +473,7 @@ pub fn run(svc: Arc<Service>, slot: Arc<Slot>, root: FolderRoot) {
         let entries = store.live;
         slot.install(store);
         {
-            let mut h = slot.health.lock().unwrap();
+            let mut h = slot.health.lock().unwrap_or_else(PoisonError::into_inner);
             h.state = "ready";
             h.load_ms = t.elapsed().as_millis() as u64;
         }
@@ -448,8 +483,10 @@ pub fn run(svc: Arc<Service>, slot: Arc<Slot>, root: FolderRoot) {
     // Set by each successful scan, which always precedes the periodic saves.
     let mut saved_at;
     let mut saved_applied;
+    let mut watcher_error: Option<String> = None;
+    let mut watcher_tried = Instant::now();
     while !slot.stopping() && !svc.stopping() {
-        let Some(token) = svc.tokens.get(&root.owner) else {
+        let Some(mut token) = svc.tokens.get(&root.owner) else {
             // The owner's token arrives with that user's next standard (not elevated) pipe connection.
             // A saved index keeps answering meanwhile.
             if !have_tree {
@@ -460,13 +497,8 @@ pub fn run(svc: Arc<Service>, slot: Arc<Slot>, root: FolderRoot) {
         };
         // Started before the scan, so changes made while it runs are queued.
         if watcher.is_none() {
-            match Watcher::start(&slot.name, &token, slot.clone()) {
-                Ok(w) => {
-                    info!("{}: watching for changes", slot.name);
-                    watcher = Some(w);
-                }
-                Err(e) => warning!("{}: {e}; changes are picked up by rescans only", slot.name),
-            }
+            watcher_tried = Instant::now();
+            start_watcher(&slot, &token, &mut watcher, &mut watcher_error);
         }
         slot.set_state(if have_tree { "scanning" } else { "loading" });
         slot.refresh.store(false, Ordering::Relaxed);
@@ -483,7 +515,7 @@ pub fn run(svc: Arc<Service>, slot: Arc<Slot>, root: FolderRoot) {
                 let ms = t.elapsed().as_millis() as u64;
                 info!("{}: scanned {} entries in {ms} ms", slot.name, store.live);
                 slot.install(store);
-                let mut h = slot.health.lock().unwrap();
+                let mut h = slot.health.lock().unwrap_or_else(PoisonError::into_inner);
                 h.state = "ready";
                 h.load_ms = ms;
                 h.error = None;
@@ -494,7 +526,7 @@ pub fn run(svc: Arc<Service>, slot: Arc<Slot>, root: FolderRoot) {
                 have_tree = true;
                 save(&svc, &slot, &root);
                 saved_at = Instant::now();
-                saved_applied = slot.health.lock().unwrap().applied;
+                saved_applied = slot.health.lock().unwrap_or_else(PoisonError::into_inner).applied;
             }
             Err(e) => {
                 if slot.stopping() {
@@ -518,6 +550,15 @@ pub fn run(svc: Arc<Service>, slot: Arc<Slot>, root: FolderRoot) {
         let mut hour = Instant::now();
         let (mut checked, mut found) = (0usize, 0usize);
         while !slot.stopping() && !svc.stopping() && !slot.refresh.load(Ordering::Relaxed) {
+            // The owner's newest token (B13): the user signed in again, or the
+            // token was replaced by a later connection.
+            if let Some(t) = svc.tokens.get(&root.owner) {
+                token = t;
+            }
+            if watcher.is_none() && watcher_tried.elapsed() >= WATCHER_RETRY {
+                watcher_tried = Instant::now();
+                start_watcher(&slot, &token, &mut watcher, &mut watcher_error);
+            }
             if let Some(w) = &watcher {
                 if during_scan || w.has_pending() {
                     if !during_scan {
@@ -540,8 +581,10 @@ pub fn run(svc: Arc<Service>, slot: Arc<Slot>, root: FolderRoot) {
                         }
                     }
                     if let Some(e) = p.failed {
-                        warning!("{}: change notifications stopped ({e}); changes are picked up by scheduled checks only", slot.name);
+                        warning!("{}: change notifications stopped ({e}); changes are picked up by scheduled checks until watching works again", slot.name);
                         watcher = None;
+                        watcher_tried = Instant::now();
+                        watcher_error = Some(e);
                     }
                     during_scan = false;
                     continue;
@@ -567,7 +610,7 @@ pub fn run(svc: Arc<Service>, slot: Arc<Slot>, root: FolderRoot) {
                 }
                 continue;
             }
-            let applied = slot.health.lock().unwrap().applied;
+            let applied = slot.health.lock().unwrap_or_else(PoisonError::into_inner).applied;
             if applied != saved_applied && saved_at.elapsed() >= SAVE_EVERY {
                 save(&svc, &slot, &root);
                 saved_at = Instant::now();

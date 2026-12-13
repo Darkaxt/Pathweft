@@ -171,7 +171,7 @@ fn service_process(svc: &ScHandle) -> Option<Handle> {
     (!h.is_null()).then(|| Handle(h))
 }
 
-fn ensure_data_dir() -> Result<(), String> {
+pub fn ensure_data_dir() -> Result<(), String> {
     let dir = config::data_dir();
     if dir.exists() {
         return Ok(());

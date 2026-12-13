@@ -335,8 +335,17 @@ pub fn mismatch(name: &str, k: u8) -> Option<&'static str> {
     if kid.is_empty() || kid == "empty" || kid == "binary" {
         return None;
     }
-    let ext = name.rsplit_once('.')?.1.to_ascii_lowercase();
-    let ok = allowed(&ext)?;
+    // Lowercase the extension on the stack: every judged extension is short
+    // ASCII, so a longer or non-ASCII one is not judged.
+    let ext = name.rsplit_once('.')?.1.as_bytes();
+    let mut buf = [0u8; 16];
+    if ext.len() > buf.len() || !ext.is_ascii() {
+        return None;
+    }
+    let buf = &mut buf[..ext.len()];
+    buf.copy_from_slice(ext);
+    buf.make_ascii_lowercase();
+    let ok = allowed(std::str::from_utf8(buf).ok()?)?;
     if ok.contains(&kid) {
         return None;
     }
@@ -461,6 +470,12 @@ cap_chk_upd=Please Check For Updates
         assert_eq!(mismatch("app.exe", kind("empty")), None);
         assert_eq!(mismatch("APP.EXE", kind("exe")), None);
         assert_eq!(mismatch("archive.rar", kind("zip")), Some("RAR archive"));
+        assert_eq!(mismatch("PHOTO.JpG", kind("png")), Some("JPEG image"), "extension case folds");
+        assert!(mismatch("db.sqlite3", kind("exe")).is_some());
+        assert_eq!(mismatch("DB.SQLITE3", kind("exe")), mismatch("db.sqlite3", kind("exe")));
+        assert_eq!(mismatch("x.averyveryverylongextension", kind("exe")), None, "too long to be judged");
+        assert_eq!(mismatch("x.exé", html), None, "non-ASCII extensions are not judged");
+        assert_eq!(mismatch("trailingdot.", html), None);
     }
 
     #[test]

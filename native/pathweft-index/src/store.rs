@@ -16,7 +16,9 @@
 //! While a store follows changes, deleted records leave dead slots and
 //! replaced names leave unused arena bytes. `reclaim_plan`/`apply_reclaim`
 //! return dead slots that nothing points to (for stores whose keys are not
-//! their indices, i.e. NTFS), and `compacted` rewrites the arena.
+//! their indices, i.e. NTFS), `reclaim_plan`/`recycle_keys` do the same for
+//! stores whose keys are their indices (folder roots), and `compacted`
+//! rewrites the arena.
 
 use std::collections::HashMap;
 
@@ -73,6 +75,37 @@ fn room<T>(v: &mut Vec<T>, extra: usize) {
     }
 }
 
+/// Gives back spare capacity once it is more than about an eighth of `v`
+/// (after a burst of changes went away), keeping some room for growth.
+fn trim<T>(v: &mut Vec<T>) {
+    let spare = v.len() / 16 + 1024;
+    if v.capacity() > v.len() + 2 * spare {
+        v.shrink_to(v.len() + spare);
+    }
+}
+
+/// Bytes a `HashMap` table of this capacity takes: hashbrown rounds the
+/// buckets up to a power of two (7/8 of them usable) and keeps one control
+/// byte per bucket plus a group's worth.
+fn table_bytes<K, V>(map: &HashMap<K, V>) -> usize {
+    let cap = map.capacity();
+    if cap == 0 {
+        return 0;
+    }
+    let buckets = if cap < 8 { (cap + 1).next_power_of_two() } else { (cap / 7 * 8).next_power_of_two() };
+    buckets * (std::mem::size_of::<(K, V)>() + 1) + 16
+}
+
+/// COLS-06/07: what is kept for a folder besides its record: its newest
+/// change (seconds after 2000) and the files and folders below it at any
+/// depth, in one table (QA NI2). An entry that is all zero is not kept.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+struct DirMeta {
+    newest: u32,
+    files: u32,
+    dirs: u32,
+}
+
 pub const EMPTY: Rec = Rec { size: 0, mtime: 0, ctime: 0, parent: NONE, name: NONE, attrs: 0, sec: 0 };
 
 impl Rec {
@@ -107,9 +140,21 @@ pub struct Store {
     arena: Vec<u8>,
     /// Name hash -> arena offset while the store is being built.
     shared: Option<HashMap<u64, u32>>,
+    /// Arena bytes below this offset were written while equal names shared
+    /// one copy (the build phase, or the last compaction): a record that
+    /// stops using one of them may leave it in use by others.
+    shared_end: u32,
+    /// Unused name bytes past `shared_end`, each used by one record only:
+    /// exact.
     garbage: usize,
+    /// Name bytes below `shared_end` that records stopped using, counted
+    /// once per record: an upper bound of what became unused there.
+    shared_freed: usize,
     /// Internal indices of returned slots, reused for new keys.
     free: Vec<u32>,
+    /// Keys of records `recycle_keys` reset (stores whose keys are their
+    /// indices), to be given to new entries; some may be in use again.
+    idle: Vec<u32>,
     /// Dead slots the last reclaim had to keep (live records still had them
     /// as parent).
     kept_dead: usize,
@@ -119,13 +164,10 @@ pub struct Store {
     /// Changes whenever a folder is created, removed, moved, renamed or gets a
     /// different security ID. Caches of folder structure key on it.
     pub dir_gen: u64,
-    /// COLS-06: internal index of a folder -> its newest change (seconds
-    /// after 2000), kept beside the records for folders only.
-    newest: HashMap<u32, u32>,
-    /// COLS-07: internal index of a folder -> (files, folders) below it at
-    /// any depth, kept like `size` (a dead folder keeps what its live
-    /// children still contribute).
-    counts: HashMap<u32, (u32, u32)>,
+    /// COLS-06/07: internal index of a folder -> its newest change and its
+    /// (files, folders) below at any depth, kept like `size` (a dead folder
+    /// keeps what its live children still contribute, until they are gone).
+    meta: HashMap<u32, DirMeta>,
     /// COLS-07: content kind of each file (`magic::Kind` as u8, 0 not read),
     /// parallel to `recs`; cleared when the file's size or date changes.
     kinds: Vec<u8>,
@@ -136,21 +178,30 @@ impl Store {
     /// `root_key` is the external key of the root (internal index 0);
     /// `capacity` is the expected number of keys.
     pub fn new(root_key: u32, root_name: &str, capacity: usize) -> Store {
+        Store::with_capacity(root_key, root_name, capacity, capacity)
+    }
+
+    /// `new` with separate expectations: about `records` records (and
+    /// their names) in a key space of `keys` keys (an NTFS volume has far
+    /// fewer records in use than record numbers).
+    pub fn with_capacity(root_key: u32, root_name: &str, records: usize, keys: usize) -> Store {
         let mut store = Store {
-            recs: Vec::with_capacity(capacity.max(1)),
-            keys: Vec::with_capacity(capacity.max(root_key as usize + 1)),
-            arena: Vec::with_capacity(capacity.saturating_mul(16)),
+            recs: Vec::with_capacity(records.max(1)),
+            keys: Vec::with_capacity(keys.max(root_key as usize + 1)),
+            arena: Vec::with_capacity(records.saturating_mul(16)),
             shared: Some(HashMap::new()),
+            shared_end: 0,
             garbage: 0,
+            shared_freed: 0,
             free: Vec::new(),
+            idle: Vec::new(),
             kept_dead: 0,
             root: 0,
             live: 0,
             dirs: 0,
             dir_gen: 1,
-            newest: HashMap::new(),
-            counts: HashMap::new(),
-            kinds: Vec::with_capacity(capacity.max(1)),
+            meta: HashMap::new(),
+            kinds: Vec::with_capacity(records.max(1)),
             future: future_limit(),
         };
         let root = store.slot(root_key);
@@ -174,6 +225,10 @@ impl Store {
         let i = match self.free.pop() {
             Some(i) => {
                 self.kinds[i as usize] = 0;
+                if self.free.is_empty() && self.free.capacity() > 4096 {
+                    // the burst of deletions that filled it is used up (I4)
+                    self.free = Vec::new();
+                }
                 i
             }
             None => {
@@ -243,6 +298,17 @@ impl Store {
         let o = offset as usize;
         let len = u16::from_le_bytes([self.arena[o], self.arena[o + 1]]) as usize;
         &self.arena[o + 2..o + 2 + len]
+    }
+
+    /// Notes that a record stopped using the name at `offset` (B6: a shared
+    /// name may still be used by other records).
+    fn free_name(&mut self, offset: u32) {
+        let bytes = 2 + self.name_bytes_at(offset).len();
+        if self.shared.is_none() && offset >= self.shared_end {
+            self.garbage += bytes;
+        } else {
+            self.shared_freed += bytes;
+        }
     }
 
     #[inline]
@@ -324,9 +390,35 @@ impl Store {
     /// COLS-06: the newest change below folder `r` (its own date included),
     /// as a FILETIME; 0 when unknown.
     pub fn newest(&self, r: u32) -> u64 {
-        match self.newest.get(&r) {
-            Some(&t) if t > 0 => EPOCH_2000 + t as u64 * 10_000_000,
-            _ => 0,
+        match self.meta_newest(r) {
+            0 => 0,
+            t => EPOCH_2000 + t as u64 * 10_000_000,
+        }
+    }
+
+    #[inline]
+    fn meta_newest(&self, r: u32) -> u32 {
+        self.meta.get(&r).map_or(0, |m| m.newest)
+    }
+
+    /// Forgets the newest change of `r` (its record number starts afresh).
+    fn clear_newest(&mut self, r: u32) {
+        if let Some(m) = self.meta.get_mut(&r) {
+            m.newest = 0;
+            if *m == DirMeta::default() {
+                self.meta.remove(&r);
+            }
+        }
+    }
+
+    /// Forgets the counts of `r` (a file has none).
+    fn clear_counts(&mut self, r: u32) {
+        if let Some(m) = self.meta.get_mut(&r) {
+            m.files = 0;
+            m.dirs = 0;
+            if *m == DirMeta::default() {
+                self.meta.remove(&r);
+            }
         }
     }
 
@@ -340,7 +432,7 @@ impl Store {
         let mut p = start;
         for _ in 0..MAX_DEPTH {
             let Some(rec) = self.recs.get(p as usize).copied() else { return };
-            let cur = self.newest.entry(p).or_insert(0);
+            let cur = &mut self.meta.entry(p).or_default().newest;
             if *cur >= t {
                 return;
             }
@@ -354,7 +446,7 @@ impl Store {
 
     /// COLS-07: (files, folders) below folder `r` at any depth.
     pub fn counts(&self, r: u32) -> (u32, u32) {
-        self.counts.get(&r).copied().unwrap_or((0, 0))
+        self.meta.get(&r).map_or((0, 0), |m| (m.files, m.dirs))
     }
 
     /// What record `r` adds to its ancestors' counts: (files, folders).
@@ -378,9 +470,14 @@ impl Store {
             rec.size = (rec.size as i64).wrapping_add(bytes) as u64;
             let (live, parent) = (rec.live(), rec.parent);
             if files != 0 || dirs != 0 {
-                let c = self.counts.entry(p).or_insert((0, 0));
-                c.0 = (c.0 as i64 + files).clamp(0, u32::MAX as i64) as u32;
-                c.1 = (c.1 as i64 + dirs).clamp(0, u32::MAX as i64) as u32;
+                let m = self.meta.entry(p).or_default();
+                m.files = (m.files as i64 + files).clamp(0, u32::MAX as i64) as u32;
+                m.dirs = (m.dirs as i64 + dirs).clamp(0, u32::MAX as i64) as u32;
+                // NB7: a dead folder keeps its entry only while live records
+                // below it still count; a live one while anything is set.
+                if m.files == 0 && m.dirs == 0 && (m.newest == 0 || !live) {
+                    self.meta.remove(&p);
+                }
             }
             if p == self.root || !live || parent == p {
                 return;
@@ -484,10 +581,10 @@ impl Store {
             if detach {
                 // a moved folder keeps the newest change of what it holds
                 let moved = new.as_ref().is_some_and(|e| e.attrs & ATTR_DIRECTORY != 0 && old.is_dir());
-                let newest = if moved { self.newest.get(&r).copied() } else { None };
+                let newest = if moved { self.meta_newest(r) } else { 0 };
                 self.set_index(r, None, NONE);
-                if let Some(t) = newest {
-                    self.newest.insert(r, t);
+                if newest > 0 {
+                    self.meta.entry(r).or_default().newest = newest;
                 }
             }
         }
@@ -519,7 +616,7 @@ impl Store {
         match new {
             None => {
                 if was_live {
-                    self.garbage += 2 + self.name_at(old.name).len();
+                    self.free_name(old.name);
                     let rec = &mut self.recs[r as usize];
                     rec.name = NONE;
                     // A dead record keeps only what live children still
@@ -533,7 +630,7 @@ impl Store {
                     self.live -= 1;
                     if old.is_dir() {
                         // a reused record number starts afresh
-                        self.newest.remove(&r);
+                        self.clear_newest(r);
                         self.dirs -= 1;
                         self.dir_gen += 1;
                     }
@@ -551,7 +648,7 @@ impl Store {
                     old.name
                 } else {
                     if was_live {
-                        self.garbage += 2 + self.name_at(old.name).len();
+                        self.free_name(old.name);
                     }
                     self.push_name(&e.name)
                 };
@@ -569,7 +666,7 @@ impl Store {
                 // COLS-07: a folder keeps its counts as it keeps its size; a
                 // record that was a live file, or becomes one, has none.
                 if (is_dir && was_live && !old.is_dir()) || !is_dir {
-                    self.counts.remove(&r);
+                    self.clear_counts(r);
                 }
                 if is_dir || !was_live || old.is_dir() || old.size != e.size || old.mtime != e.mtime {
                     self.kinds[r as usize] = 0;
@@ -591,12 +688,12 @@ impl Store {
                 }
                 if is_dir {
                     if was_live && !old.is_dir() {
-                        self.newest.remove(&r);
+                        self.clear_newest(r);
                     }
                     self.bump(r, t);
-                    t = t.max(self.newest.get(&r).copied().unwrap_or(0));
+                    t = t.max(self.meta_newest(r));
                 } else {
-                    self.newest.remove(&r);
+                    self.meta.remove(&r);
                 }
                 if parent != r {
                     self.bump(parent, t);
@@ -652,24 +749,43 @@ impl Store {
         orphans.len() as u64
     }
 
+    /// Name bytes known to be unused (B6: never more than the arena holds;
+    /// shared names a record stopped using are not counted, as others may
+    /// still use them).
     pub fn garbage(&self) -> usize {
         self.garbage
     }
 
     /// Unused name bytes are rewritten away once they pass 4 MB and an eighth
-    /// of the arena.
+    /// of the arena. Shared names (from the load or the last compaction) that
+    /// records stopped using may still be used by others, so they count once
+    /// the bytes records stopped using pass 4 MB and a quarter of the shared
+    /// part: a compaction then always follows deletions in proportion to the
+    /// arena, never a few shared names deleted many times (B6).
     pub fn needs_compaction(&self) -> bool {
-        self.garbage > (4 << 20) && self.garbage * 8 > self.arena.len()
+        let unique = self.garbage > (4 << 20) && self.garbage * 8 > self.arena.len();
+        let shared = self.shared_freed > (4 << 20) && self.shared_freed * 4 > self.shared_end as usize;
+        unique || shared
     }
 
-    /// Slots of records that are not in use and not on the free list.
+    /// Slots of records that are not in use and not free for reuse.
     pub fn dead_slots(&self) -> usize {
         // The root is not counted in `live`.
-        self.recs.len().saturating_sub(1 + self.live as usize + self.free.len())
+        self.recs.len().saturating_sub(1 + self.live as usize + self.free_slots())
     }
 
+    /// Slots free for reuse: returned slots, and reset records whose keys
+    /// wait to be given out again (`recycle_keys`).
     pub fn free_slots(&self) -> usize {
-        self.free.len()
+        self.free.len() + self.idle.iter().filter(|&&k| self.recs.get(k as usize) == Some(&EMPTY)).count()
+    }
+
+    /// The keys `recycle_keys` reset that are still unused, lowest last (run
+    /// under a read lock). A key handed out stops being idle once it is set.
+    pub fn idle_keys(&self) -> Vec<u32> {
+        let mut out: Vec<u32> = self.idle.iter().copied().filter(|&k| self.recs.get(k as usize) == Some(&EMPTY)).collect();
+        out.sort_unstable_by(|a, b| b.cmp(a));
+        out
     }
 
     /// True once dead slots have grown by 64K or 1/64 of the records since the
@@ -710,22 +826,87 @@ impl Store {
                 self.keys[k as usize] = NONE;
                 self.recs[i as usize] = EMPTY;
                 self.kinds[i as usize] = 0;
-                self.newest.remove(&i);
-                self.counts.remove(&i);
+                self.meta.remove(&i);
                 self.free.push(i);
             }
         }
+        let freed = self.free.len() - before;
+        self.trim_free_tail();
         self.kept_dead = self.dead_slots();
-        self.free.len() - before
+        freed
+    }
+
+    /// After a burst of deletions (I4): gives back the free slots at the end
+    /// of the records, and spare capacity. The lowest free slots are reused
+    /// first, so the end empties over time.
+    fn trim_free_tail(&mut self) {
+        self.free.sort_unstable_by(|a, b| b.cmp(a));
+        self.free.dedup();
+        let mut len = self.recs.len();
+        let mut n = 0;
+        while n < self.free.len() && len > 1 && self.free[n] as usize == len - 1 {
+            len -= 1;
+            n += 1;
+        }
+        if n > 0 {
+            self.free.drain(..n);
+            self.recs.truncate(len);
+            self.kinds.truncate(len);
+        }
+        trim(&mut self.recs);
+        trim(&mut self.kinds);
+        trim(&mut self.free);
+    }
+
+    /// Applies `reclaim_plan` to a store whose keys are their indices (a
+    /// folder root, which hands out its keys itself, I4): the records are
+    /// reset but keep their keys, which `idle_keys` then offers for new
+    /// entries, and the reset records at the end are given back (the next
+    /// sequential key, `key_count`, becomes smaller). Run under the write
+    /// lock with no change applied since the plan. Returns the number of
+    /// records reset; 0 for a store whose keys are not its indices.
+    pub fn recycle_keys(&mut self, plan: &[(u32, u32)]) -> usize {
+        if !self.free.is_empty() || self.keys.len() != self.recs.len() {
+            // not asked again until as many more records are dead
+            self.kept_dead = self.dead_slots();
+            return 0;
+        }
+        let mut reset = vec![0u64; self.recs.len().div_ceil(64)];
+        let mut n = 0;
+        for &(k, i) in plan {
+            if k == i && i != self.root && self.keys.get(k as usize) == Some(&i) && !self.recs[i as usize].live() {
+                self.recs[i as usize] = EMPTY;
+                self.kinds[i as usize] = 0;
+                self.meta.remove(&i);
+                reset[i as usize / 64] |= 1 << (i % 64);
+                n += 1;
+            }
+        }
+        let is_reset = |i: usize| reset[i / 64] & (1 << (i % 64)) != 0;
+        let mut len = self.recs.len();
+        while len > 1 && is_reset(len - 1) {
+            len -= 1;
+        }
+        self.recs.truncate(len);
+        self.kinds.truncate(len);
+        self.keys.truncate(len);
+        self.idle = (0..len).filter(|&i| is_reset(i)).map(|i| i as u32).collect();
+        trim(&mut self.recs);
+        trim(&mut self.kinds);
+        trim(&mut self.keys);
+        self.kept_dead = self.dead_slots();
+        n
     }
 
     /// Builds a compacted arena and the new offset of every record without
     /// modifying the store (run under a read lock).
     pub fn compacted(&self) -> (Vec<u8>, Vec<u32>) {
-        let mut arena: Vec<u8> = Vec::with_capacity(self.arena.len().saturating_sub(self.garbage) + 1024);
+        // At most what is not known to be unused (B6: never a token amount).
+        let estimate = self.arena.len().saturating_sub(self.garbage).max(self.arena.len() / 2);
+        let mut arena: Vec<u8> = Vec::with_capacity(estimate + 1024);
         let mut offsets = Vec::with_capacity(self.recs.len());
         // Equal names share one copy, as after a load.
-        let mut seen: HashMap<u64, u32> = HashMap::new();
+        let mut seen: HashMap<u64, u32> = HashMap::with_capacity(self.live as usize / 2);
         for rec in &self.recs {
             if rec.live() {
                 let name = self.name_bytes_at(rec.name);
@@ -760,19 +941,19 @@ impl Store {
                 rec.name = off;
             }
         }
+        // every name is shared again
+        self.shared_end = arena.len() as u32;
         self.arena = arena;
         self.garbage = 0;
+        self.shared_freed = 0;
     }
 
     /// (records, names, key map) bytes.
     pub fn memory_parts(&self) -> (u64, u64, u64) {
         (
-            (self.recs.capacity() * std::mem::size_of::<Rec>()
-                + self.newest.capacity() * 9
-                + self.counts.capacity() * 13
-                + self.kinds.capacity()) as u64,
+            (self.recs.capacity() * std::mem::size_of::<Rec>() + table_bytes(&self.meta) + self.kinds.capacity()) as u64,
             self.arena.capacity() as u64,
-            (self.keys.capacity() * 4 + self.free.capacity() * 4) as u64,
+            ((self.keys.capacity() + self.free.capacity() + self.idle.capacity()) * 4) as u64,
         )
     }
 
@@ -859,11 +1040,12 @@ impl Store {
     /// Ends the build phase (drops the name-sharing table) and releases spare
     /// capacity. Names set later are appended without sharing.
     pub fn shrink(&mut self) {
-        self.shared = None;
+        if self.shared.take().is_some() {
+            self.shared_end = self.arena.len() as u32;
+        }
         self.recs.shrink_to_fit();
         self.kinds.shrink_to_fit();
-        self.counts.shrink_to_fit();
-        self.newest.shrink_to_fit();
+        self.meta.shrink_to_fit();
         self.keys.shrink_to_fit();
         self.arena.shrink_to_fit();
     }
@@ -1189,6 +1371,8 @@ mod tests {
         s.set(41, Some(&entry(40, "deeper", 5, false)));
         assert_eq!(s.drop_orphans(), 2);
         assert!(s.get(ix(&s, 40)).is_none());
+        // Names set after the build phase are each used by one record.
+        s.shrink();
         for i in 0..2000u32 {
             s.set(30, Some(&entry(20, &format!("renamed-{i}"), 100, false)));
         }
@@ -1318,6 +1502,137 @@ mod tests {
             assert_eq!(counts_of(&s, key), counts_of(&t, key), "key {key}");
         }
         assert_eq!(t.counts(t.root), (1, 3));
+    }
+
+    #[test]
+    fn freed_shared_names_are_not_counted_as_unused() {
+        // B6: 40 records share one long name from the load; deleting 39 of
+        // them frees nothing, and must not look like 2.3 MB of unused bytes.
+        let long = "x".repeat(60_000);
+        let mut s = Store::new(5, "C:", 64);
+        for k in 100..140u32 {
+            s.set(k, Some(&entry(5, &long, 1, false)));
+        }
+        s.shrink();
+        let names = s.memory_parts().1 as usize;
+        for k in 100..139u32 {
+            s.set(k, None);
+        }
+        assert_eq!(s.garbage(), 0);
+        assert!(!s.needs_compaction());
+        assert_eq!(s.name(ix(&s, 139)), long);
+        // A name written after the load is one record's: renaming it away
+        // leaves exactly its bytes unused.
+        s.set(139, Some(&entry(5, "short.txt", 1, false)));
+        s.set(139, Some(&entry(5, "other.txt", 1, false)));
+        assert_eq!(s.garbage(), 2 + "short.txt".len());
+        assert!(s.garbage() <= names + 64);
+        // Many deletions of shared names do lead to a compaction, and its
+        // arena is sized from what is known, not from a negative estimate.
+        let mut t = Store::new(5, "C:", 64);
+        for k in 100..180u32 {
+            t.set(k, Some(&entry(5, &format!("{k}{long}"), 1, false)));
+        }
+        t.shrink();
+        for k in 100..175u32 {
+            t.set(k, None);
+        }
+        assert!(t.needs_compaction());
+        let (arena, offsets) = t.compacted();
+        t.install_compacted(arena, offsets);
+        assert!(t.memory_parts().1 < 6 * 60_010, "{}", t.memory_parts().1);
+        assert_eq!(t.name(ix(&t, 177)), format!("177{long}"));
+        assert!(!t.needs_compaction());
+    }
+
+    #[test]
+    fn folder_metadata_goes_with_the_folder() {
+        // NB7/NI2: no entry stays behind for a removed folder, in either order.
+        let mut s = sample();
+        let (dir, sub) = (ix(&s, 20), ix(&s, 21));
+        assert!(s.meta.contains_key(&sub));
+        s.set(31, None);
+        s.set(21, None);
+        assert!(!s.meta.contains_key(&sub), "child first");
+        s.set(41, Some(&entry(20, "late.txt", 1, false)));
+        s.set(20, None); // the folder goes first, its file after
+        assert_eq!(s.counts(dir), (2, 0), "a dead folder keeps what is still below it");
+        s.set(41, None);
+        s.set(30, None);
+        assert!(!s.meta.contains_key(&dir), "{:?}", s.meta.get(&dir));
+        // only the root is left with anything below it
+        assert_eq!(s.meta.len(), 1);
+        assert_eq!(s.counts(s.root), (1, 0));
+        // the table is accounted for as hashbrown sizes it
+        let (with_meta, _, _) = s.memory_parts();
+        assert!(with_meta as usize >= s.recs.capacity() * std::mem::size_of::<Rec>() + 4 * 13);
+    }
+
+    #[test]
+    fn a_churn_spike_gives_its_slots_back() {
+        // I4: a burst of new records that all go away again.
+        let mut s = sample();
+        s.shrink();
+        let base = s.recs.len();
+        for k in 1000..41_000u32 {
+            s.set(k, Some(&entry(20, "tmp.o", 3, false)));
+        }
+        let peak = s.memory_parts().0;
+        for k in 1000..41_000u32 {
+            s.set(k, None);
+        }
+        assert_eq!(reclaim(&mut s), 40_000);
+        assert_eq!(s.recs.len(), base, "the free slots at the end are gone");
+        assert_eq!(s.free_slots(), 0);
+        assert_eq!(s.dead_slots(), 0);
+        assert!(s.memory_parts().0 * 4 < peak, "{} of {peak}", s.memory_parts().0);
+        // the store still works, and new records fill the lowest free slots
+        s.set(31, None);
+        s.set(21, None);
+        assert_eq!(reclaim(&mut s), 2);
+        s.set(50, Some(&entry(5, "n.txt", 1, false)));
+        assert_eq!(ix(&s, 50), 3, "lowest free slot first");
+        assert_eq!(s.recs[ix(&s, 5) as usize].size, 108);
+    }
+
+    #[test]
+    fn recycled_keys_are_given_out_again() {
+        // I4: a folder root's keys are its indices; dead records are reset
+        // in place and their keys offered for new entries.
+        let mut s = Store::new(0, r"\\srv\share", 16);
+        s.set(1, Some(&entry(0, "dir", 0, true)));
+        s.set(2, Some(&entry(1, "a.txt", 5, false)));
+        s.set(3, Some(&entry(0, "gone", 0, true)));
+        s.set(4, Some(&entry(3, "b.txt", 7, false)));
+        s.set(5, Some(&entry(0, "keep.txt", 1, false)));
+        s.set(6, Some(&entry(0, "tail", 0, true)));
+        s.set(7, Some(&entry(6, "c.txt", 9, false)));
+        s.shrink();
+        for k in [4, 3, 7, 6] {
+            s.set(k, None);
+        }
+        let plan = s.reclaim_plan();
+        assert_eq!(s.recycle_keys(&plan), 4);
+        assert_eq!(s.key_count(), 6, "the reset records at the end are given back");
+        assert_eq!(s.idle_keys(), vec![4, 3]);
+        assert_eq!((s.free_slots(), s.dead_slots()), (2, 0));
+        // a new folder with a file takes the idle keys, then a new key
+        s.set(3, Some(&entry(0, "new", 0, true)));
+        s.set(4, Some(&entry(3, "d.txt", 2, false)));
+        s.set(6, Some(&entry(3, "e.txt", 1, false)));
+        assert_eq!((ix(&s, 3), ix(&s, 4), ix(&s, 6)), (3, 4, 6), "keys stay their indices");
+        assert!(s.idle_keys().is_empty());
+        assert_eq!(s.counts(3), (2, 0));
+        assert_eq!(s.recs[3].size, 3);
+        assert_eq!(s.recs[0].size, 5 + 1 + 3);
+        let mut p = String::new();
+        assert!(s.full_path(4, &mut p));
+        assert_eq!(p, r"\\srv\share\new\d.txt");
+        // an NTFS-like store (keys not indices) is left alone
+        let mut t = sample();
+        t.set(32, None);
+        let plan = t.reclaim_plan();
+        assert_eq!(t.recycle_keys(&plan), 0);
     }
 
     #[test]

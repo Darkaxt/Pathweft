@@ -285,10 +285,9 @@ pub fn write_frame<W: Write>(w: &mut W, payload: &[u8]) -> io::Result<()> {
     if payload.len() > MAX_FRAME {
         return Err(io::Error::new(io::ErrorKind::InvalidData, "frame too large"));
     }
-    let mut frame = Vec::with_capacity(payload.len() + 4);
-    frame.extend_from_slice(&(payload.len() as u32).to_le_bytes());
-    frame.extend_from_slice(payload);
-    w.write_all(&frame)?;
+    // Header and payload written as they are: no copy of a large payload.
+    w.write_all(&(payload.len() as u32).to_le_bytes())?;
+    w.write_all(payload)?;
     w.flush()
 }
 
@@ -334,6 +333,17 @@ mod tests {
             _ => panic!("wrong op"),
         }
         assert!(read_frame(&mut cursor).unwrap().is_none());
+    }
+
+    #[test]
+    fn frames_are_header_then_payload_and_oversized_ones_write_nothing() {
+        let mut buf = Vec::new();
+        write_frame(&mut buf, b"{}").unwrap();
+        assert_eq!(buf, [2, 0, 0, 0, b'{', b'}']);
+        let mut buf = Vec::new();
+        let big = vec![b' '; MAX_FRAME + 1];
+        assert!(write_frame(&mut buf, &big).is_err());
+        assert!(buf.is_empty(), "nothing of a refused frame is sent");
     }
 
     #[test]

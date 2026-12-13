@@ -91,6 +91,36 @@ mod cli {
         Ok(resp)
     }
 
+    /// One connection reused for a run of requests (I6), reconnecting once
+    /// when the service has closed it (its idle limit, or a restart).
+    struct Session<'a> {
+        pipe: &'a str,
+        client: Option<Client>,
+    }
+
+    impl Session<'_> {
+        fn call(&mut self, r: &Request) -> Result<Response, String> {
+            let reused = self.client.is_some();
+            let mut client = match self.client.take() {
+                Some(c) => c,
+                None => connect(self.pipe)?,
+            };
+            let resp = match client.request(r) {
+                Ok(resp) => resp,
+                Err(_) if reused => {
+                    client = connect(self.pipe)?;
+                    client.request(r).map_err(|e| e.to_string())?
+                }
+                Err(e) => return Err(e.to_string()),
+            };
+            self.client = Some(client);
+            if !resp.ok {
+                return Err(resp.error.clone().unwrap_or_else(|| "request failed".into()));
+            }
+            Ok(resp)
+        }
+    }
+
     fn mb(b: u64) -> String {
         format!("{:.1} MB", b as f64 / 1_048_576.0)
     }
@@ -286,15 +316,16 @@ mod cli {
     /// calling user until the queue is empty.
     fn work(pipe: &str, version: u32) -> Result<(), String> {
         let (mut done, mut failed) = (0, 0);
+        let mut session = Session { pipe, client: None };
         loop {
-            let files = call(pipe, &Request::ContentNext { count: 50, version })?.files.unwrap_or_default();
+            let files = session.call(&Request::ContentNext { count: 50, version })?.files.unwrap_or_default();
             if files.is_empty() {
                 break;
             }
             for f in files {
                 let id = f["id"].as_i64().ok_or("bad id")?;
                 let path = f["path"].as_str().ok_or("bad path")?.to_string();
-                let fail = |read: Stamp, error: String, unsupported: bool| call(pipe, &Request::ContentFail { id, version, read, error, unsupported });
+                let mut fail = |read: Stamp, error: String, unsupported: bool| session.call(&Request::ContentFail { id, version, read, error, unsupported });
                 let Some(read) = stamp(&path) else {
                     fail(Stamp::default(), "cannot read metadata".into(), false)?;
                     failed += 1;
@@ -327,7 +358,7 @@ mod cli {
                 }
                 let n = batches.len();
                 for (i, b) in batches.into_iter().enumerate() {
-                    call(pipe, &Request::ContentPut { id, version, read, after, chunks: b.to_vec(), last: i + 1 == n })?;
+                    session.call(&Request::ContentPut { id, version, read, after, chunks: b.to_vec(), last: i + 1 == n })?;
                 }
                 done += 1;
             }
@@ -532,11 +563,30 @@ mod cli {
         Ok(())
     }
 
+    const USAGE: &str = "usage:
+  pwindex [--pipe NAME] status [--json]
+  pwindex query EXPR [--offset N] [--count N] [--sort name|path|size|extension|created|modified]
+                [--desc] [--path] [--case] [--ww] [--regex] [--visible-only] [--locations N] [--json]
+  pwindex sizes FOLDER...
+  pwindex kinds FILE...
+  pwindex folder add PATH [--rescan-minutes N] | folder remove PATH
+  pwindex rescan TARGET                         (a drive letter or a folder root)
+  pwindex content status|scopes|add PATH|remove PATH|state FOLDER
+  pwindex content work [--version N]            (reference plain-text worker)
+  pwindex bench EXPR [--runs N] [--count N]
+  pwindex churn --dir DIR [--seconds S] [--files N] [--query Q] [--es [PATH]]
+  pwindex compare EXPR [--es PATH] [--timeout-ms N] [--max N]
+  pwindex compare-sizes FOLDER... [--es PATH] [--timeout-ms N]";
+
     pub fn main() -> Result<(), String> {
         let mut a = Args { list: std::env::args().skip(1).collect() };
         let pipe = a.opt("--pipe").map(|p| if p.starts_with(r"\\") { p } else { format!(r"\\.\pipe\{p}") }).unwrap_or_else(|| PIPE_NAME.into());
         if a.list.is_empty() {
-            return Err("usage: pwindex [--pipe NAME] status|query|sizes|kinds|folder|rescan|content|bench|churn|compare|compare-sizes ...".into());
+            return Err(USAGE.into());
+        }
+        if matches!(a.list[0].as_str(), "--help" | "-h" | "help" | "/?") {
+            println!("{USAGE}");
+            return Ok(());
         }
         let cmd = a.list.remove(0);
         match cmd.as_str() {

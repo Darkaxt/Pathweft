@@ -29,6 +29,13 @@ pub trait Access: Sync {
     /// Whether the caller may list directories of store `slot` that carry
     /// security ID `sec`. `None` while unknown.
     fn listable(&self, slot: usize, sec: u32) -> Option<bool>;
+    /// Decides the given unknown security IDs now, one verdict each, in
+    /// order. A query asks this only for the few verdicts its page still
+    /// needs, so it does not scan the stores again for them (I5.5). `None`
+    /// (the default) makes the query report them as `NeedAccess` instead.
+    fn decide(&self, _unknown: &[Unknown]) -> Option<Vec<bool>> {
+        None
+    }
 }
 
 /// The content index (SPEC IDX-18), provided by the service.
@@ -186,9 +193,18 @@ impl Parser {
     fn parse_unary(&mut self, m: Mods) -> Result<Node, String> {
         if self.peek() == Some('!') {
             self.i += 1;
-            return Ok(Node::Not(Box::new(self.parse_unary(m)?)));
+            return Ok(Node::Not(Box::new(self.negated(m)?)));
         }
         self.primary(m)
+    }
+
+    /// The term after a `!`. A `!` with nothing after it (`foo !`, `file:!`)
+    /// is refused rather than read as "not everything".
+    fn negated(&mut self, m: Mods) -> Result<Node, String> {
+        if self.at_term_end() {
+            return Err("A '!' must be followed directly by the term it excludes, for example !temp.".into());
+        }
+        self.parse_unary(m)
     }
 
     /// A function name: two or more ASCII letters followed by ':'.
@@ -240,7 +256,14 @@ impl Parser {
                 "ext" => {
                     self.i = after;
                     let arg = self.read_text(true)?;
-                    let list = arg.split(';').map(|e| e.trim().trim_start_matches('.').to_lowercase()).collect();
+                    let list: Vec<String> = arg
+                        .split(';')
+                        .map(|e| e.trim().trim_start_matches('.').to_lowercase())
+                        .filter(|e| !e.is_empty())
+                        .collect();
+                    if list.is_empty() {
+                        return Err("ext: needs an extension, for example ext:pdf or ext:jpg;png.".into());
+                    }
                     return Ok(wrap(Node::Ext(list), m));
                 }
                 "size" => {
@@ -293,6 +316,13 @@ impl Parser {
             self.i = after;
             if self.at_term_end() {
                 return Ok(wrap(Node::All, m));
+            }
+            if self.peek() == Some('!') {
+                // `file:!x` is a file not matching x (the negation applies to
+                // the term, the file:/folder: filter stays outside it).
+                self.i += 1;
+                let inner = self.negated(Mods { files: false, folders: false, ..m })?;
+                return Ok(wrap(Node::Not(Box::new(inner)), m));
             }
             return self.primary(m);
         }
@@ -671,16 +701,31 @@ fn find_from(hay: &[u8], needle: &[u8], fold: bool, from: usize) -> Option<usize
     None
 }
 
-fn is_word(b: u8) -> bool {
-    b.is_ascii_alphanumeric() || b >= 0x80
+fn is_word_char(c: char) -> bool {
+    c.is_alphanumeric()
+}
+
+/// Whether the character ending just before byte `at` is a word character.
+fn word_before(hay: &[u8], at: usize) -> bool {
+    let mut start = at.saturating_sub(1);
+    while start > 0 && at - start < 4 && (hay[start] & 0xC0) == 0x80 {
+        start -= 1;
+    }
+    std::str::from_utf8(&hay[start..at]).ok().and_then(|s| s.chars().next_back()).is_some_and(is_word_char)
+}
+
+/// Whether the character starting at byte `at` is a word character.
+fn word_at(hay: &[u8], at: usize) -> bool {
+    let end = (at + utf8_len(hay[at])).min(hay.len());
+    std::str::from_utf8(&hay[at..end]).ok().and_then(|s| s.chars().next()).is_some_and(is_word_char)
 }
 
 fn word(hay: &[u8], needle: &[u8], fold: bool) -> bool {
     let mut from = 0;
     while let Some(at) = find_from(hay, needle, fold, from) {
-        let before = at == 0 || !is_word(hay[at - 1]);
+        let before = at == 0 || !word_before(hay, at);
         let end = at + needle.len();
-        let after = end >= hay.len() || !is_word(hay[end]);
+        let after = end >= hay.len() || !word_at(hay, end);
         if before && after {
             return true;
         }
@@ -793,8 +838,17 @@ fn eval(n: &Node, c: &mut Cand) -> bool {
         Node::Files => !c.rec.is_dir(),
         Node::Folders => c.rec.is_dir(),
         Node::Ext(list) => {
+            // Extensions name files only (as in Everything); `list` is lowercase.
+            if c.rec.is_dir() {
+                return false;
+            }
             let e = extension(c.name);
-            list.iter().any(|x| x.len() == e.len() && (x.as_bytes().eq_ignore_ascii_case(e.as_bytes()) || *x == e.to_lowercase()))
+            if e.is_ascii() {
+                list.iter().any(|x| x.as_bytes().eq_ignore_ascii_case(e.as_bytes()))
+            } else {
+                let e = e.to_lowercase();
+                list.iter().any(|x| *x == e)
+            }
         }
         Node::Size(range) => !c.rec.is_dir() && c.rec.size >= range.lo && c.rec.size <= range.hi,
         Node::Magic(kinds) => !c.rec.is_dir() && kinds.contains(&c.st.kind(c.r)),
@@ -859,6 +913,7 @@ pub fn resolve_paths(stores: &[StoreRef], paths: &[String], dirs_only: bool) -> 
             continue;
         }
         let mut path = String::new();
+        let mut folded = String::new();
         let mut start = 0;
         while start < len {
             let st = sr.store.read().unwrap();
@@ -869,15 +924,11 @@ pub fn resolve_paths(stores: &[StoreRef], paths: &[String], dirs_only: bool) -> 
                     continue;
                 }
                 let name = st.name(r);
-                let folded = if name.is_ascii() {
-                    if name.len() >= lengths.len() || !lengths[name.len()] {
-                        continue;
-                    }
-                    name.to_ascii_lowercase()
-                } else {
-                    name.to_lowercase()
-                };
-                let Some(list) = wanted.get(&folded) else { continue };
+                if name.is_ascii() && (name.len() >= lengths.len() || !lengths[name.len()]) {
+                    continue;
+                }
+                fold_into(&mut folded, name);
+                let Some(list) = wanted.get(folded.as_str()) else { continue };
                 if !st.full_path(r, &mut path) {
                     continue;
                 }
@@ -956,8 +1007,9 @@ pub fn subtree_files(sr: &StoreRef, rec: u32) -> Vec<(String, u64, u64)> {
     out
 }
 
-/// Replaces path terms that name a folder by drive-letter prefix (`path:"D:\x\"`)
-/// or exactly (`path:wfn:"D:\x"`) with record checks.
+/// Replaces path terms that name a folder by drive-letter or UNC prefix
+/// (`path:"D:\x\"`, `path:"\\server\share\x\"`) or exactly (`path:wfn:"D:\x"`)
+/// with record checks.
 fn resolve(node: &mut Node, stores: &[StoreRef]) {
     resolve_parents(node, stores);
     let mut wanted: Vec<(String, bool)> = Vec::new();
@@ -1014,14 +1066,25 @@ fn resolve_parents(node: &mut Node, stores: &[StoreRef]) {
     put(node, &map);
 }
 
+/// `X:\...`
+fn is_drive_path(p: &str) -> bool {
+    let b = p.as_bytes();
+    b.len() >= 3 && b[0].is_ascii_alphabetic() && b[1] == b':' && b[2] == b'\\'
+}
+
+/// `\\server\share` or `\\server\share\...` (both names non-empty).
+fn is_unc_path(p: &str) -> bool {
+    let Some(rest) = p.strip_prefix(r"\\") else { return false };
+    let mut parts = rest.split('\\');
+    matches!((parts.next(), parts.next()), (Some(server), Some(share)) if !server.is_empty() && !share.is_empty())
+}
+
 fn path_term(t: &Text) -> Option<(String, bool)> {
     if !t.on_path || t.case {
         return None;
     }
     let raw = &t.raw;
-    let b = raw.as_bytes();
-    let drive = b.len() >= 3 && b[0].is_ascii_alphabetic() && b[1] == b':' && b[2] == b'\\';
-    if !drive || raw.contains('*') || raw.contains('?') {
+    if !(is_drive_path(raw) || is_unc_path(raw)) || raw.contains('*') || raw.contains('?') {
         return None;
     }
     match t.m {
@@ -1106,9 +1169,15 @@ struct Worker {
 
 fn fold_into(out: &mut String, s: &str) {
     out.clear();
+    push_folded(out, s);
+}
+
+/// Appends `s` lowercased, without allocating for ASCII.
+fn push_folded(out: &mut String, s: &str) {
     if s.is_ascii() {
+        let start = out.len();
         out.push_str(s);
-        out.make_ascii_lowercase();
+        out[start..].make_ascii_lowercase();
     } else {
         out.push_str(&s.to_lowercase());
     }
@@ -1119,6 +1188,248 @@ fn worker_threads(jobs: usize) -> usize {
     cores.min(8).min(jobs).max(1)
 }
 
+/// Simplifies a resolved tree: an empty record set matches nothing, and
+/// `Never`/`All` fold through `And`, `Or` and `Not`.
+fn simplify(node: Node) -> Node {
+    match node {
+        Node::InSet(set) if set.is_empty() => Node::Never,
+        Node::Not(x) => match simplify(*x) {
+            Node::All => Node::Never,
+            Node::Never => Node::All,
+            x => Node::Not(Box::new(x)),
+        },
+        Node::And(v) => {
+            let mut out = Vec::with_capacity(v.len());
+            for x in v {
+                match simplify(x) {
+                    Node::Never => return Node::Never,
+                    Node::All => {}
+                    x => out.push(x),
+                }
+            }
+            match out.len() {
+                0 => Node::All,
+                1 => out.pop().unwrap(),
+                _ => Node::And(out),
+            }
+        }
+        Node::Or(v) => {
+            let mut out = Vec::with_capacity(v.len());
+            for x in v {
+                match simplify(x) {
+                    Node::All => return Node::All,
+                    Node::Never => {}
+                    x => out.push(x),
+                }
+            }
+            match out.len() {
+                0 => Node::Never,
+                1 => out.pop().unwrap(),
+                _ => Node::Or(out),
+            }
+        }
+        other => other,
+    }
+}
+
+/// The records a resolved query can match at most.
+#[derive(Debug, PartialEq)]
+enum Scope {
+    Any,
+    /// Only records of these store slots.
+    Slots(HashSet<usize>),
+    /// Only these records (evaluated directly, without a scan). A store's
+    /// root is a possible hit only when named this way (`path:wfn:"C:\"`).
+    Records(HashSet<(usize, u32)>),
+}
+
+fn intersect(a: Scope, b: Scope) -> Scope {
+    match (a, b) {
+        (Scope::Any, x) | (x, Scope::Any) => x,
+        (Scope::Slots(a), Scope::Slots(b)) => Scope::Slots(a.intersection(&b).copied().collect()),
+        (Scope::Slots(s), Scope::Records(r)) | (Scope::Records(r), Scope::Slots(s)) => {
+            Scope::Records(r.into_iter().filter(|(slot, _)| s.contains(slot)).collect())
+        }
+        (Scope::Records(a), Scope::Records(b)) => {
+            let (small, large) = if a.len() <= b.len() { (a, b) } else { (b, a) };
+            Scope::Records(small.into_iter().filter(|x| large.contains(x)).collect())
+        }
+    }
+}
+
+fn union(a: Scope, b: Scope) -> Scope {
+    match (a, b) {
+        (Scope::Any, _) | (_, Scope::Any) => Scope::Any,
+        (Scope::Records(mut a), Scope::Records(b)) => {
+            a.extend(b);
+            Scope::Records(a)
+        }
+        (Scope::Slots(mut a), Scope::Slots(b)) => {
+            a.extend(b);
+            Scope::Slots(a)
+        }
+        (Scope::Slots(mut s), Scope::Records(r)) | (Scope::Records(r), Scope::Slots(mut s)) => {
+            s.extend(r.into_iter().map(|(slot, _)| slot));
+            Scope::Slots(s)
+        }
+    }
+}
+
+fn scope(n: &Node) -> Scope {
+    match n {
+        Node::Never => Scope::Records(HashSet::new()),
+        Node::Exact { slot, rec } => Scope::Records(HashSet::from([(*slot, *rec)])),
+        Node::InSet(set) => Scope::Records(set.clone()),
+        Node::Subtree { slot, .. } | Node::Children { slot, .. } => Scope::Slots(HashSet::from([*slot])),
+        Node::And(v) => v.iter().map(scope).fold(Scope::Any, intersect),
+        Node::Or(v) => v.iter().map(scope).fold(Scope::Records(HashSet::new()), union),
+        _ => Scope::Any,
+    }
+}
+
+/// What one query does with each candidate record.
+struct Exec<'a> {
+    node: &'a Node,
+    access: &'a dyn Access,
+    readable_only: bool,
+    visible_only: bool,
+    keep: usize,
+    sort: SortKey,
+    desc: bool,
+}
+
+impl Exec<'_> {
+    /// Checks record `r` of store `st` (slot `slot`) and keeps it in `w`
+    /// when it is live, matches and the caller may see it.
+    fn consider(&self, w: &mut Worker, scratch: &mut String, st: &Store, slot: usize, r: u32) {
+        let Some(rec) = st.get(r) else { return };
+        let mut c = Cand { st, slot, r, rec, name: st.name(r), path: None };
+        if !eval(self.node, &mut c) {
+            return;
+        }
+        if self.readable_only {
+            match self.access.listable(slot, rec.sec) {
+                Some(true) => {}
+                Some(false) => return,
+                None => {
+                    w.unknown.entry((slot, rec.sec)).or_insert(r);
+                    return;
+                }
+            }
+        }
+        if self.visible_only {
+            let psec = st.recs.get(rec.parent as usize).map(|p| p.sec).unwrap_or(0);
+            match self.access.listable(slot, psec) {
+                Some(true) => {}
+                Some(false) => return,
+                None => {
+                    w.unknown.entry((slot, psec)).or_insert(rec.parent);
+                    return;
+                }
+            }
+        }
+        w.total += 1;
+        if self.keep == 0 {
+            return;
+        }
+        let (num, text): (u64, &str) = match self.sort {
+            SortKey::Name => {
+                fold_into(scratch, c.name);
+                (0, scratch.as_str())
+            }
+            SortKey::Path => {
+                fold_into(scratch, c.path());
+                (0, scratch.as_str())
+            }
+            SortKey::Extension => {
+                fold_into(scratch, extension(c.name));
+                scratch.push('\u{0}');
+                push_folded(scratch, c.name);
+                (0, scratch.as_str())
+            }
+            SortKey::Size => (rec.size, ""),
+            SortKey::Created => (rec.ctime, ""),
+            SortKey::Modified => (rec.mtime, ""),
+        };
+        let slot = slot as u32;
+        if w.heap.len() < self.keep {
+            w.heap.push(Top { num, text: text.to_string(), slot, r, desc: self.desc });
+        } else if w.heap.peek().unwrap().key_cmp(num, text, slot, r) == Ordering::Greater {
+            w.heap.pop();
+            w.heap.push(Top { num, text: text.to_string(), slot, r, desc: self.desc });
+        }
+    }
+
+    /// Scans whole stores (those in `slots`, or all) in parallel chunks; a
+    /// store's root is never a hit here.
+    fn scan(&self, stores: &[StoreRef], slots: Option<&HashSet<usize>>) -> Vec<Worker> {
+        let mut jobs: Vec<(usize, usize)> = Vec::new();
+        for (i, sr) in stores.iter().enumerate() {
+            if slots.is_some_and(|s| !s.contains(&sr.slot)) {
+                continue;
+            }
+            let len = sr.store.read().unwrap().recs.len();
+            let mut start = 0;
+            while start < len {
+                jobs.push((i, start));
+                start += CHUNK;
+            }
+        }
+        if jobs.is_empty() {
+            return Vec::new();
+        }
+        let next = AtomicUsize::new(0);
+        let threads = worker_threads(jobs.len());
+        let jobs = &jobs;
+        let next = &next;
+        std::thread::scope(|scope| {
+            let handles: Vec<_> = (0..threads)
+                .map(|_| {
+                    scope.spawn(move || {
+                        let mut w = Worker { total: 0, heap: BinaryHeap::new(), unknown: HashMap::new() };
+                        let mut scratch = String::new();
+                        loop {
+                            let j = next.fetch_add(1, AtomicOrdering::Relaxed);
+                            let Some(&(si, start)) = jobs.get(j) else { break };
+                            let sr = &stores[si];
+                            let st = sr.store.read().unwrap();
+                            let end = (start + CHUNK).min(st.recs.len());
+                            for r in start as u32..end as u32 {
+                                if r != st.root {
+                                    self.consider(&mut w, &mut scratch, &st, sr.slot, r);
+                                }
+                            }
+                        }
+                        w
+                    })
+                })
+                .collect();
+            handles.into_iter().map(|h| h.join().unwrap()).collect()
+        })
+    }
+
+    /// Checks only the given records, `CHUNK` of them per read lock.
+    fn records(&self, stores: &[StoreRef], set: &HashSet<(usize, u32)>) -> Vec<Worker> {
+        let mut by_slot: HashMap<usize, Vec<u32>> = HashMap::new();
+        for &(slot, r) in set {
+            by_slot.entry(slot).or_default().push(r);
+        }
+        let mut w = Worker { total: 0, heap: BinaryHeap::new(), unknown: HashMap::new() };
+        let mut scratch = String::new();
+        for sr in stores {
+            let Some(list) = by_slot.get_mut(&sr.slot) else { continue };
+            list.sort_unstable();
+            for part in list.chunks(CHUNK) {
+                let st = sr.store.read().unwrap();
+                for &r in part {
+                    self.consider(&mut w, &mut scratch, &st, sr.slot, r);
+                }
+            }
+        }
+        vec![w]
+    }
+}
+
 /// Runs a query. Every match is returned with `visible` telling whether the
 /// caller may list its parent folder; `visible_only` drops the others before
 /// counting and paging. Security IDs not yet evaluated for the caller make the
@@ -1126,6 +1437,9 @@ fn worker_threads(jobs: usize) -> usize {
 ///
 /// With `content:` terms, only records the caller may read themselves (their
 /// own security ID, not the parent's) are returned at all (SPEC IDX-18).
+///
+/// Only the stores a query can match are scanned; a query limited to named
+/// records (`path:wfn:`, `content:`) checks just those.
 pub fn query(stores: &[StoreRef], req: &QueryRequest, access: &dyn Access, content: Option<&dyn Content>) -> Result<Outcome<QueryResult>, String> {
     let mut node = compile(req)?;
     let mut exprs = Vec::new();
@@ -1135,6 +1449,7 @@ pub fn query(stores: &[StoreRef], req: &QueryRequest, access: &dyn Access, conte
     let readable_only = !exprs.is_empty() || uses_kinds(&node);
     resolve_content(&mut node, stores, &exprs, content)?;
     resolve(&mut node, stores);
+    let node = simplify(node);
     if matches!(node, Node::Never) {
         return Ok(Outcome::Done(QueryResult::default()));
     }
@@ -1145,109 +1460,13 @@ pub fn query(stores: &[StoreRef], req: &QueryRequest, access: &dyn Access, conte
         return Err(format!("offset is limited to {MAX_OFFSET}"));
     }
     let keep = if count == 0 { 0 } else { req.offset as usize + count };
-    let desc = req.descending;
-    let sort = req.sort;
-    let visible_only = req.visible_only;
-
-    let mut jobs: Vec<(usize, usize)> = Vec::new();
-    for (i, sr) in stores.iter().enumerate() {
-        let len = sr.store.read().unwrap().recs.len();
-        let mut start = 0;
-        while start < len {
-            jobs.push((i, start));
-            start += CHUNK;
-        }
-    }
-    let next = AtomicUsize::new(0);
-    let threads = worker_threads(jobs.len());
+    let exec = Exec { node: &node, access, readable_only, visible_only: req.visible_only, keep, sort: req.sort, desc: req.descending };
+    let workers = match scope(&node) {
+        Scope::Any => exec.scan(stores, None),
+        Scope::Slots(slots) => exec.scan(stores, Some(&slots)),
+        Scope::Records(set) => exec.records(stores, &set),
+    };
     let node = &node;
-    let jobs = &jobs;
-    let next = &next;
-    let workers: Vec<Worker> = std::thread::scope(|scope| {
-        let handles: Vec<_> = (0..threads)
-            .map(|_| {
-                scope.spawn(move || {
-                    let mut w = Worker { total: 0, heap: BinaryHeap::new(), unknown: HashMap::new() };
-                    let mut scratch = String::new();
-                    loop {
-                        let j = next.fetch_add(1, AtomicOrdering::Relaxed);
-                        let Some(&(si, start)) = jobs.get(j) else { break };
-                        let sr = &stores[si];
-                        let st = sr.store.read().unwrap();
-                        let end = (start + CHUNK).min(st.recs.len());
-                        for r in start as u32..end as u32 {
-                            let rec = &st.recs[r as usize];
-                            if !rec.live() || r == st.root {
-                                continue;
-                            }
-                            let mut c = Cand { st: &st, slot: sr.slot, r, rec, name: st.name(r), path: None };
-                            if !eval(node, &mut c) {
-                                continue;
-                            }
-                            if readable_only {
-                                match access.listable(sr.slot, rec.sec) {
-                                    Some(true) => {}
-                                    Some(false) => continue,
-                                    None => {
-                                        w.unknown.entry((sr.slot, rec.sec)).or_insert(r);
-                                        continue;
-                                    }
-                                }
-                            }
-                            if visible_only {
-                                let psec = st.recs.get(rec.parent as usize).map(|p| p.sec).unwrap_or(0);
-                                match access.listable(sr.slot, psec) {
-                                    Some(true) => {}
-                                    Some(false) => continue,
-                                    None => {
-                                        w.unknown.entry((sr.slot, psec)).or_insert(rec.parent);
-                                        continue;
-                                    }
-                                }
-                            }
-                            w.total += 1;
-                            if keep == 0 {
-                                continue;
-                            }
-                            let (num, text): (u64, &str) = match sort {
-                                SortKey::Name => {
-                                    fold_into(&mut scratch, c.name);
-                                    (0, scratch.as_str())
-                                }
-                                SortKey::Path => {
-                                    let p = c.path().to_string();
-                                    fold_into(&mut scratch, &p);
-                                    (0, scratch.as_str())
-                                }
-                                SortKey::Extension => {
-                                    let mut s = String::new();
-                                    fold_into(&mut s, extension(c.name));
-                                    s.push('\u{0}');
-                                    let mut n = String::new();
-                                    fold_into(&mut n, c.name);
-                                    s.push_str(&n);
-                                    scratch = s;
-                                    (0, scratch.as_str())
-                                }
-                                SortKey::Size => (rec.size, ""),
-                                SortKey::Created => (rec.ctime, ""),
-                                SortKey::Modified => (rec.mtime, ""),
-                            };
-                            let slot = sr.slot as u32;
-                            if w.heap.len() < keep {
-                                w.heap.push(Top { num, text: text.to_string(), slot, r, desc });
-                            } else if w.heap.peek().unwrap().key_cmp(num, text, slot, r) == Ordering::Greater {
-                                w.heap.pop();
-                                w.heap.push(Top { num, text: text.to_string(), slot, r, desc });
-                            }
-                        }
-                    }
-                    w
-                })
-            })
-            .collect();
-        handles.into_iter().map(|h| h.join().unwrap()).collect()
-    });
 
     let mut unknown: HashMap<(usize, u32), u32> = HashMap::new();
     let mut total = 0;
@@ -1265,8 +1484,48 @@ pub fn query(stores: &[StoreRef], req: &QueryRequest, access: &dyn Access, conte
     all.sort();
     let page: Vec<&Top> = all.iter().skip(req.offset as usize).take(count).collect();
 
-    // Build the page under one short read lock per store.
+    // Build the page under one short read lock per store. Verdicts the page
+    // still lacks (a parent folder's security ID the scan did not need) are
+    // decided for just these hits and the page is built again, rather than
+    // scanning every store again (I5.5).
     let by_slot: HashMap<usize, &StoreRef> = stores.iter().map(|s| (s.slot, s)).collect();
+    let mut decided: HashMap<(usize, u32), bool> = HashMap::new();
+    let mut hits: Vec<Option<Hit>>;
+    let mut round = 0;
+    loop {
+        let listable = |slot: usize, sec: u32| access.listable(slot, sec).or_else(|| decided.get(&(slot, sec)).copied());
+        let (built, unknown) = build_page(&page, &by_slot, node, readable_only, &listable);
+        hits = built;
+        if unknown.is_empty() {
+            break;
+        }
+        let unknown: Vec<Unknown> = unknown.into_iter().map(|((slot, sec), dir)| Unknown { slot, sec, dir }).collect();
+        round += 1;
+        match access.decide(&unknown) {
+            Some(v) if round == 1 && v.len() == unknown.len() => {
+                decided.extend(unknown.iter().zip(v).map(|(u, d)| ((u.slot, u.sec), d)));
+            }
+            _ => return Ok(Outcome::NeedAccess(unknown)),
+        }
+    }
+    let mut hits: Vec<Hit> = hits.into_iter().flatten().collect();
+    if let (Some(c), true) = (content, readable_only && req.locations > 0) {
+        for h in hits.iter_mut().filter(|h| !h.folder) {
+            h.locations = Some(c.locations(&h.path, &exprs, req.locations));
+        }
+    }
+    Ok(Outcome::Done(QueryResult { total, hits }))
+}
+
+/// One page of hits for `page`, and the verdicts `listable` does not have yet
+/// (with a directory that carries each).
+fn build_page(
+    page: &[&Top],
+    by_slot: &HashMap<usize, &StoreRef>,
+    node: &Node,
+    readable_only: bool,
+    listable: &dyn Fn(usize, u32) -> Option<bool>,
+) -> (Vec<Option<Hit>>, HashMap<(usize, u32), u32>) {
     let mut hits: Vec<Option<Hit>> = vec![None; page.len()];
     let mut path = String::new();
     let mut unknown: HashMap<(usize, u32), u32> = HashMap::new();
@@ -1279,7 +1538,7 @@ pub fn query(stores: &[StoreRef], req: &QueryRequest, access: &dyn Access, conte
             // number or slot reused): it must still match, and with content
             // terms still be readable by the caller.
             let mut c = Cand { st: &st, slot, r: t.r, rec, name: st.name(t.r), path: None };
-            if !eval(node, &mut c) || (readable_only && access.listable(slot, rec.sec) != Some(true)) {
+            if !eval(node, &mut c) || (readable_only && listable(slot, rec.sec) != Some(true)) {
                 continue;
             }
             if !st.full_path(t.r, &mut path) {
@@ -1289,7 +1548,7 @@ pub fn query(stores: &[StoreRef], req: &QueryRequest, access: &dyn Access, conte
                 true
             } else {
                 let psec = st.recs.get(rec.parent as usize).map(|p| p.sec).unwrap_or(0);
-                access.listable(slot, psec).unwrap_or_else(|| {
+                listable(slot, psec).unwrap_or_else(|| {
                     unknown.entry((slot, psec)).or_insert(rec.parent);
                     false
                 })
@@ -1306,16 +1565,7 @@ pub fn query(stores: &[StoreRef], req: &QueryRequest, access: &dyn Access, conte
             });
         }
     }
-    if !unknown.is_empty() {
-        return Ok(Outcome::NeedAccess(unknown.into_iter().map(|((slot, sec), dir)| Unknown { slot, sec, dir }).collect()));
-    }
-    let mut hits: Vec<Hit> = hits.into_iter().flatten().collect();
-    if let (Some(c), true) = (content, readable_only && req.locations > 0) {
-        for h in hits.iter_mut().filter(|h| !h.folder) {
-            h.locations = Some(c.locations(&h.path, &exprs, req.locations));
-        }
-    }
-    Ok(Outcome::Done(QueryResult { total, hits }))
+    (hits, unknown)
 }
 
 // ---------------------------------------------------------------- folder sizes
@@ -1356,57 +1606,85 @@ pub fn folder_sizes(stores: &[StoreRef], paths: &[String], access: &dyn Access) 
         if wanted.is_empty() {
             continue;
         }
-        let st = sr.store.read().unwrap();
         let mut verdicts: HashMap<u32, Option<bool>> = HashMap::new();
         let mut listable = |sec: u32| *verdicts.entry(sec).or_insert_with(|| access.listable(sr.slot, sec));
         let mut hidden: HashMap<u32, (u32, u32)> = HashMap::new();
-        for &w in wanted.keys() {
-            let Some(rec) = st.get(w).filter(|r| r.is_dir()) else { continue };
-            match listable(rec.sec) {
-                Some(true) => {}
-                Some(false) => {
-                    hidden.insert(w, st.counts(w));
+        // Only folders below a requested folder the caller may list (or is
+        // not decided for) can hide anything from it; a requested folder
+        // without subfolders needs no scan.
+        let mut scan = false;
+        {
+            let st = sr.store.read().unwrap();
+            for &w in wanted.keys() {
+                let Some(rec) = st.get(w).filter(|r| r.is_dir()) else { continue };
+                let verdict = listable(rec.sec);
+                match verdict {
+                    Some(true) => {}
+                    Some(false) => {
+                        hidden.insert(w, st.counts(w));
+                    }
+                    None => {
+                        unknown.entry((sr.slot, rec.sec)).or_insert(w);
+                    }
                 }
-                None => {
-                    unknown.entry((sr.slot, rec.sec)).or_insert(w);
+                if verdict != Some(false) && st.counts(w).1 > 0 {
+                    scan = true;
                 }
             }
         }
-        for r in 0..st.recs.len() as u32 {
-            let rec = &st.recs[r as usize];
-            if !rec.live() || !rec.is_dir() || r == st.root {
-                continue;
-            }
-            let verdict = listable(rec.sec);
-            if verdict == Some(true) {
-                continue;
-            }
-            let (files, dirs) = st.counts(r);
-            let mut p = rec.parent;
-            for _ in 0..1024 {
-                let Some(prec) = st.get(p) else { break };
-                if verdict.is_none() {
-                    // only an undecided folder below a requested one matters
-                    if wanted.contains_key(&p) {
-                        unknown.entry((sr.slot, rec.sec)).or_insert(r);
+        // Folders the caller cannot list, in chunks of `CHUNK` records per
+        // read lock like a query scan. Between chunks the store may change,
+        // so the hidden counts can mix two states of a changing tree; sizes
+        // and totals are read under one lock at the end.
+        let mut below = Requested { wanted: &wanted, memo: Vec::new(), chain: Vec::new(), gen: 0 };
+        let len = if scan { sr.store.read().unwrap().recs.len() } else { 0 };
+        let mut start = 0;
+        while start < len {
+            let st = sr.store.read().unwrap();
+            below.sync(&st);
+            let end = (start + CHUNK).min(st.recs.len());
+            for r in start as u32..end as u32 {
+                let rec = &st.recs[r as usize];
+                if !rec.live() || !rec.is_dir() || r == st.root {
+                    continue;
+                }
+                let verdict = listable(rec.sec);
+                if verdict == Some(true) || !below.contains(&st, rec.parent) {
+                    continue;
+                }
+                let (files, dirs) = st.counts(r);
+                let mut p = rec.parent;
+                for _ in 0..1024 {
+                    let Some(prec) = st.get(p) else { break };
+                    // nothing above p was requested
+                    if !below.contains(&st, p) {
                         break;
                     }
-                } else {
-                    if listable(prec.sec) == Some(false) {
+                    if verdict.is_none() {
+                        // only an undecided folder below a requested one matters
+                        if wanted.contains_key(&p) {
+                            unknown.entry((sr.slot, rec.sec)).or_insert(r);
+                            break;
+                        }
+                    } else {
+                        if listable(prec.sec) == Some(false) {
+                            break;
+                        }
+                        if wanted.contains_key(&p) {
+                            let h = hidden.entry(p).or_insert((0, 0));
+                            h.0 = h.0.saturating_add(files);
+                            h.1 = h.1.saturating_add(dirs);
+                        }
+                    }
+                    if p == st.root || prec.parent == p {
                         break;
                     }
-                    if wanted.contains_key(&p) {
-                        let h = hidden.entry(p).or_insert((0, 0));
-                        h.0 = h.0.saturating_add(files);
-                        h.1 = h.1.saturating_add(dirs);
-                    }
+                    p = prec.parent;
                 }
-                if p == st.root || prec.parent == p {
-                    break;
-                }
-                p = prec.parent;
             }
+            start = end;
         }
+        let st = sr.store.read().unwrap();
         for (&w, idx) in &wanted {
             let Some(rec) = st.get(w).filter(|r| r.is_dir()) else { continue };
             let (files, dirs) = st.counts(w);
@@ -1421,6 +1699,57 @@ pub fn folder_sizes(stores: &[StoreRef], paths: &[String], access: &dyn Access) 
         return Outcome::NeedAccess(unknown.into_iter().map(|((slot, sec), dir)| Unknown { slot, sec, dir }).collect());
     }
     Outcome::Done(out)
+}
+
+/// Which folders of one store are requested folders or below one, memoized
+/// per record (0 not known yet, 1 no, 2 yes) while the folder tree is
+/// unchanged (`Store::dir_gen`).
+struct Requested<'a> {
+    wanted: &'a HashMap<u32, Vec<usize>>,
+    memo: Vec<u8>,
+    chain: Vec<u32>,
+    gen: u64,
+}
+
+impl Requested<'_> {
+    /// Call after taking the store's lock: forgets what a folder move made stale.
+    fn sync(&mut self, st: &Store) {
+        if st.dir_gen != self.gen {
+            self.memo.clear();
+            self.gen = st.dir_gen;
+        }
+        if self.memo.len() < st.recs.len() {
+            self.memo.resize(st.recs.len(), 0);
+        }
+        for &w in self.wanted.keys() {
+            if let Some(m) = self.memo.get_mut(w as usize) {
+                *m = 2;
+            }
+        }
+    }
+
+    /// Whether folder `x` is a requested folder or below one.
+    fn contains(&mut self, st: &Store, x: u32) -> bool {
+        self.chain.clear();
+        let mut cur = x;
+        let value = loop {
+            match self.memo.get(cur as usize) {
+                None => break 1,
+                Some(&m) if m != 0 => break m,
+                _ => {}
+            }
+            self.chain.push(cur);
+            let Some(rec) = st.get(cur) else { break 1 };
+            if cur == st.root || rec.parent == cur || self.chain.len() > 1024 {
+                break 1;
+            }
+            cur = rec.parent;
+        };
+        for &c in &self.chain {
+            self.memo[c as usize] = value;
+        }
+        value == 2
+    }
 }
 
 #[cfg(test)]
@@ -1736,6 +2065,43 @@ mod tests {
         }
     }
 
+    /// Decides unknown security IDs on request (denying sec 99), counting calls.
+    struct Deciding(std::sync::atomic::AtomicUsize);
+    impl Access for Deciding {
+        fn principal(&self) -> &str {
+            "S-1-5-21-test"
+        }
+        fn listable(&self, _slot: usize, sec: u32) -> Option<bool> {
+            (sec != 99).then_some(true)
+        }
+        fn decide(&self, unknown: &[Unknown]) -> Option<Vec<bool>> {
+            self.0.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+            Some(unknown.iter().map(|u| u.sec != 99).collect())
+        }
+    }
+
+    #[test]
+    fn a_page_decides_its_missing_verdicts_without_a_new_scan() {
+        let s = sample();
+        {
+            let mut st = s[0].store.write().unwrap();
+            let mut x = e(20, "Other", 0, true, 13);
+            x.sec = 99;
+            st.set(23, Some(&x));
+        }
+        let access = Deciding(Default::default());
+        let req = QueryRequest { query: "readme".into(), count: 10, ..Default::default() };
+        let Outcome::Done(r) = query(&s, &req, &access, None).unwrap() else { panic!("expected the page to be decided") };
+        assert_eq!(access.0.load(std::sync::atomic::Ordering::Relaxed), 1, "one decision round for the page");
+        assert!(!r.hits.is_empty());
+        for h in &r.hits {
+            assert_eq!(h.visible, !h.path.contains(r"\Other\"), "{} under the undecided Other is not visible", h.path);
+        }
+        // `visible_only` needs the verdicts while scanning: that still asks.
+        let req = QueryRequest { visible_only: true, ..req };
+        assert!(matches!(query(&s, &req, &access, None).unwrap(), Outcome::NeedAccess(_)));
+    }
+
     struct FakeContent;
     impl Content for FakeContent {
         fn matching(&self, expr: &str) -> Result<Vec<String>, String> {
@@ -1832,5 +2198,158 @@ mod tests {
         assert!(!contains(b"Hello", b"hellox", true));
         assert!(word(b"my search.cs", b"search", true));
         assert!(!word(b"PaneSearch.cs", b"search", true));
+        // Unicode punctuation is a word boundary, Unicode letters are not.
+        assert!(word("a—search—b".as_bytes(), b"search", false));
+        assert!(word("«search»".as_bytes(), b"search", false));
+        assert!(word("search©".as_bytes(), b"search", false));
+        assert!(!word("ésearch".as_bytes(), b"search", false));
+        assert!(!word("searchñ".as_bytes(), b"search", false));
+        assert!(!word("search日本".as_bytes(), b"search", false));
+    }
+
+    fn compile_err(q: &str) -> String {
+        compile(&QueryRequest { query: q.into(), ..Default::default() }).unwrap_err()
+    }
+
+    #[test]
+    fn ext_names_files_and_skips_empty_segments() {
+        let s = sample();
+        {
+            let mut st = s[0].store.write().unwrap();
+            st.set(26, Some(&e(5, "illus.d", 0, true, 16)));
+            st.set(36, Some(&e(26, "x.d", 1, false, 36)));
+            st.set(37, Some(&e(26, "y.ÄB", 1, false, 37)));
+        }
+        assert_eq!(run(&s, "ext:d"), vec![r"C:\illus.d\x.d"], "a folder named *.d is no .d file");
+        assert_eq!(run(&s, "folder: ext:d"), Vec::<String>::new());
+        assert_eq!(run(&s, "ext:md;"), vec![r"C:\Projects\Other\readme.md"]);
+        assert_eq!(run(&s, "ext:;.MD;;"), run(&s, "ext:md"));
+        assert_eq!(run(&s, "ext:TXT"), vec![r"C:\Data Ä\Ölfile.txt", r"C:\Projects\Pathweft\notes.TXT"]);
+        assert_eq!(run(&s, "ext:äb"), vec![r"C:\illus.d\y.ÄB"]);
+        for bad in ["ext:", "ext:;", "ext:;;", "ext:."] {
+            assert!(compile_err(bad).contains("ext:"), "{bad}");
+        }
+    }
+
+    #[test]
+    fn modifiers_negate_and_a_lone_bang_is_refused() {
+        let s = sample();
+        let files = run(&s, "file:!notepad.exe");
+        assert_eq!(files.len(), 5);
+        assert!(!files.iter().any(|p| p.ends_with("notepad.exe") || p == r"C:\Projects"), "{files:?}");
+        assert_eq!(run(&s, "path:!projects"), vec![r"C:\Data Ä", r"C:\Data Ä\Ölfile.txt", r"C:\Windows", r"C:\Windows\notepad.exe"]);
+        assert_eq!(run(&s, "folder:!p"), vec![r"C:\Data Ä", r"C:\Projects\Other", r"C:\Projects\Pathweft\Search", r"C:\Windows"]);
+        assert_eq!(run(&s, "case:!Pane *.cs"), vec![r"C:\Projects\Pathweft\Search\EverythingSearchClient.cs"]);
+        assert_eq!(run(&s, "case:!pane *.cs").len(), 2, "case-sensitive: no name holds 'pane'");
+        assert_eq!(run(&s, "file:!!notepad"), vec![r"C:\Windows\notepad.exe"]);
+        for bad in ["!", "foo !", "foo ! bar", "a | !", "file:!", "<a !>"] {
+            assert!(compile_err(bad).contains('!'), "{bad}");
+        }
+    }
+
+    #[test]
+    fn a_volume_root_is_a_hit_only_when_named_exactly() {
+        let s = sample();
+        assert_eq!(run(&s, r#"path:wfn:"C:\""#), vec![r"C:\"]);
+        assert_eq!(run(&s, r#"path:wfn:"c:\" | path:wfn:"C:\Windows""#), vec![r"C:\", r"C:\Windows"]);
+        assert_eq!(run(&s, r#"file: path:wfn:"C:\""#), Vec::<String>::new());
+        assert!(!run(&s, "folder:").contains(&r"C:\".to_string()), "scans never list the root");
+        let req = QueryRequest { query: r#"path:wfn:"C:\""#.into(), count: 1, ..Default::default() };
+        let Outcome::Done(r) = query(&s, &req, &open(), None).unwrap() else { panic!() };
+        assert!(r.hits[0].folder && r.hits[0].visible && r.hits[0].size == 4561);
+    }
+
+    /// `sample()` plus a folder root `\\nas\share` in slot 1.
+    fn with_share() -> Vec<StoreRef> {
+        let mut s = sample();
+        let mut n = Store::new(0, r"\\nas\share", 16);
+        n.set(1, Some(&e(0, "docs", 0, true, 1)));
+        n.set(2, Some(&e(1, "search.txt", 5, false, 2)));
+        n.set(3, Some(&e(0, "top.txt", 6, false, 3)));
+        s.push(StoreRef { slot: 1, store: Arc::new(RwLock::new(n)) });
+        s
+    }
+
+    fn resolved(stores: &[StoreRef], q: &str) -> Node {
+        let mut n = compile(&QueryRequest { query: q.into(), ..Default::default() }).unwrap();
+        resolve(&mut n, stores);
+        simplify(n)
+    }
+
+    #[test]
+    fn unc_prefixes_resolve_to_their_store() {
+        assert!(is_unc_path(r"\\nas\share") && is_unc_path(r"\\nas\share\docs\"));
+        assert!(!is_unc_path(r"\\nas") && !is_unc_path(r"\\nas\") && !is_unc_path(r"\\\share") && !is_unc_path(r"C:\x"));
+        let s = with_share();
+        assert_eq!(run(&s, r#"path:"\\nas\share\""#), vec![r"\\nas\share\docs", r"\\nas\share\docs\search.txt", r"\\nas\share\top.txt"]);
+        assert_eq!(run(&s, r#"path:"\\NAS\Share\docs\" search"#), vec![r"\\nas\share\docs\search.txt"]);
+        assert_eq!(run(&s, r#"path:wfn:"\\nas\share\top.txt""#), vec![r"\\nas\share\top.txt"]);
+        assert_eq!(run(&s, r#"path:"\\nas\missing\""#), Vec::<String>::new());
+        assert!(matches!(resolved(&s, r#"path:"\\nas\share\" *.txt"#), Node::And(_)));
+        assert_eq!(scope(&resolved(&s, r#"path:"\\nas\share\" *.txt"#)), Scope::Slots(HashSet::from([1])));
+        assert!(matches!(resolved(&s, r#"path:"\\nas\missing\" *.txt"#), Node::Never));
+    }
+
+    #[test]
+    fn scopes_and_simplification() {
+        let s = with_share();
+        assert_eq!(scope(&resolved(&s, "*.txt")), Scope::Any);
+        assert_eq!(scope(&resolved(&s, r"parent:C:\Windows")), Scope::Slots(HashSet::from([0])));
+        let windows = s[0].store.read().unwrap().index_of(24).unwrap();
+        assert_eq!(scope(&resolved(&s, r#"path:wfn:"C:\Windows" folder:"#)), Scope::Records(HashSet::from([(0, windows)])));
+        assert_eq!(scope(&resolved(&s, r#"path:wfn:"C:\Windows" path:"\\nas\share\""#)), Scope::Records(HashSet::new()));
+        assert_eq!(scope(&resolved(&s, r#"path:wfn:"C:\Windows" | path:"\\nas\share\""#)), Scope::Slots(HashSet::from([0, 1])));
+        assert_eq!(scope(&resolved(&s, r#"path:wfn:"C:\Windows" | *.txt"#)), Scope::Any);
+        assert_eq!(scope(&resolved(&s, r#"!path:wfn:"C:\Windows""#)), Scope::Any);
+        // Results agree with a full scan.
+        assert_eq!(run(&s, r#"<path:wfn:"C:\Windows" | parent:C:\Windows> !folder:"#), vec![r"C:\Windows\notepad.exe"]);
+        assert_eq!(run(&s, r#"path:"\\nas\share\" | path:wfn:"C:\Windows""#).len(), 4);
+        // Empty record sets match nothing and fold away.
+        let none = || Node::InSet(HashSet::new());
+        assert!(matches!(simplify(none()), Node::Never));
+        assert!(matches!(simplify(Node::And(vec![Node::Files, none()])), Node::Never));
+        assert!(matches!(simplify(Node::Or(vec![none(), Node::Files])), Node::Files));
+        assert!(matches!(simplify(Node::Not(Box::new(none()))), Node::All));
+        assert!(matches!(simplify(Node::And(vec![Node::Not(Box::new(none())), Node::Folders])), Node::Folders));
+        let q = |query: &str| QueryRequest { query: query.into(), count: 10, ..Default::default() };
+        let Outcome::Done(r) = query(&s, &q("content:nothing ext:txt"), &open(), Some(&FakeContent)).unwrap() else { panic!() };
+        assert_eq!(r, QueryResult::default());
+        let Outcome::Done(r) = query(&s, &q("file: !content:nothing"), &open(), Some(&FakeContent)).unwrap() else { panic!() };
+        assert_eq!(r.total, 8, "every file of both stores");
+    }
+
+    #[test]
+    fn folder_sizes_look_only_below_requested_folders() {
+        let s = sample();
+        {
+            let mut st = s[0].store.write().unwrap();
+            // C:\Projects\Pathweft\Search becomes unlistable, C:\Windows undecided.
+            let mut x = e(21, "Search", 0, true, 12);
+            x.sec = 2;
+            st.set(22, Some(&x));
+            let mut x = e(5, "Windows", 0, true, 14);
+            x.sec = 99;
+            st.set(24, Some(&x));
+        }
+        let fake = Fake { denied: vec![2], known: false };
+        let hidden = |paths: &[&str]| -> Outcome<Vec<Option<(u32, u32)>>> {
+            let paths: Vec<String> = paths.iter().map(|p| p.to_string()).collect();
+            match folder_sizes(&s, &paths, &fake) {
+                Outcome::Done(v) => Outcome::Done(v.iter().map(|f| f.map(|f| (f.hidden_files, f.hidden_dirs))).collect()),
+                Outcome::NeedAccess(u) => Outcome::NeedAccess(u),
+            }
+        };
+        // Nested requests both see what the unlistable Search hides; the
+        // undecided Windows is not below them and is not asked about.
+        match hidden(&[r"C:\Projects", r"C:\Projects\Pathweft", r"C:\Data Ä"]) {
+            Outcome::Done(v) => assert_eq!(v, vec![Some((1, 0)), Some((1, 0)), Some((0, 0))]),
+            Outcome::NeedAccess(u) => panic!("unexpected {u:?}"),
+        }
+        // Below the root, the undecided Windows matters.
+        let windows = s[0].store.read().unwrap().index_of(24).unwrap();
+        match hidden(&[r"C:\"]) {
+            Outcome::NeedAccess(u) => assert_eq!(u, vec![Unknown { slot: 0, sec: 99, dir: windows }]),
+            Outcome::Done(_) => panic!("expected NeedAccess"),
+        }
     }
 }

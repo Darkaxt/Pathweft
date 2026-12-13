@@ -10,6 +10,7 @@ const ATTR_STANDARD_INFORMATION: u32 = 0x10;
 const ATTR_ATTRIBUTE_LIST: u32 = 0x20;
 const ATTR_FILE_NAME: u32 = 0x30;
 const ATTR_DATA: u32 = 0x80;
+const ATTR_BITMAP: u32 = 0xB0;
 const ATTR_END: u32 = 0xFFFF_FFFF;
 
 const NAMESPACE_DOS: u8 = 2;
@@ -68,6 +69,8 @@ pub struct RecordInfo {
     /// Runs of the unnamed data stream and its lowest VCN (used for `$MFT`).
     pub data_runs: Option<(u64, Vec<Run>)>,
     pub attr_list: Option<AttrList>,
+    /// The unnamed `$BITMAP` attribute (`$MFT`'s record-in-use bitmap).
+    pub bitmap: Option<AttrList>,
 }
 
 impl RecordInfo {
@@ -85,6 +88,18 @@ impl RecordInfo {
         if self.data_size.is_none() {
             self.data_size = ext.data_size;
         }
+    }
+
+    /// Merges an extension record only when it is in use and belongs to
+    /// `base`: between reading the base record and the extension, the
+    /// extension can be freed and reused by another file (B11). False when
+    /// it was not merged.
+    pub fn merge_extension(&mut self, base: u64, ext: RecordInfo) -> bool {
+        if !ext.in_use || ext.base != base {
+            return false;
+        }
+        self.merge(ext);
+        true
     }
 }
 
@@ -215,6 +230,30 @@ fn resident_value(attr: &[u8]) -> Option<&[u8]> {
     attr.get(voff..voff + vlen)
 }
 
+/// Where an attribute's value is: inline, or the runs and size on disk.
+fn attr_value(attr: &[u8], non_resident: bool) -> Option<AttrList> {
+    if non_resident {
+        let runs_off = u16_at(attr, 32)? as usize;
+        let size = u64_at(attr, 48)?;
+        Some(AttrList::NonResident { runs: parse_runs(attr.get(runs_off..)?), size })
+    } else {
+        resident_value(attr).map(|v| AttrList::Resident(v.to_vec()))
+    }
+}
+
+/// Records marked in use among the first `records` of an `$MFT` bitmap.
+pub fn count_in_use(bitmap: &[u8], records: usize) -> usize {
+    let full = (records / 8).min(bitmap.len());
+    let mut n: usize = bitmap[..full].iter().map(|b| b.count_ones() as usize).sum();
+    let rest = records % 8;
+    if rest != 0 {
+        if let Some(b) = bitmap.get(records / 8) {
+            n += (b & ((1u8 << rest) - 1)).count_ones() as usize;
+        }
+    }
+    n
+}
+
 /// Parses a fixed-up FILE record. `None` if it is not a FILE record.
 pub fn parse_record(buf: &[u8]) -> Option<RecordInfo> {
     if buf.len() < 48 || &buf[0..4] != b"FILE" {
@@ -284,15 +323,8 @@ pub fn parse_record(buf: &[u8]) -> Option<RecordInfo> {
                     info.data_size = Some(u32_at(attr, 16)? as u64);
                 }
             }
-            ATTR_ATTRIBUTE_LIST => {
-                if non_resident {
-                    let runs_off = u16_at(attr, 32)? as usize;
-                    let size = u64_at(attr, 48)?;
-                    info.attr_list = Some(AttrList::NonResident { runs: parse_runs(attr.get(runs_off..)?), size });
-                } else if let Some(v) = resident_value(attr) {
-                    info.attr_list = Some(AttrList::Resident(v.to_vec()));
-                }
-            }
+            ATTR_ATTRIBUTE_LIST => info.attr_list = attr_value(attr, non_resident),
+            ATTR_BITMAP if name_len == 0 => info.bitmap = attr_value(attr, non_resident),
             _ => {}
         }
         o += len;
@@ -480,6 +512,35 @@ pub mod tests {
         assert_eq!(list.len(), 4);
         assert_eq!(extension_records(&list, 40), vec![41, 42]);
         assert_eq!(data_extension_records(&list, 40), vec![42, 43]);
+    }
+
+    #[test]
+    fn extensions_merge_only_into_their_own_base() {
+        let mut base = RecordInfo { in_use: true, ..Default::default() };
+        let name = |n: &str| FileName { parent: 5, namespace: 1, name: n.into() };
+        let reused = RecordInfo { base: 77, in_use: true, names: vec![name("other.txt")], ..Default::default() };
+        assert!(!base.merge_extension(40, reused));
+        let freed = RecordInfo { base: 40, in_use: false, names: vec![name("old.txt")], ..Default::default() };
+        assert!(!base.merge_extension(40, freed));
+        assert!(base.names.is_empty());
+        let own = RecordInfo { base: 40, in_use: true, names: vec![name("mine.txt")], data_size: Some(9), ..Default::default() };
+        assert!(base.merge_extension(40, own));
+        assert_eq!(base.primary_name().unwrap().name, "mine.txt");
+        assert_eq!(base.data_size, Some(9));
+    }
+
+    #[test]
+    fn mft_bitmap_is_parsed_and_counted() {
+        let mut rec = build_record(1, 0, &[resident(ATTR_BITMAP, 0, &[0xFF, 0x0F, 0x81]), resident(ATTR_BITMAP, 4, &[0xFF])]);
+        assert!(apply_fixups(&mut rec));
+        let info = parse_record(&rec).unwrap();
+        assert_eq!(info.bitmap, Some(AttrList::Resident(vec![0xFF, 0x0F, 0x81])));
+        let bits = [0xFFu8, 0x0F, 0x81];
+        assert_eq!(count_in_use(&bits, 24), 8 + 4 + 2);
+        assert_eq!(count_in_use(&bits, 12), 8 + 4);
+        assert_eq!(count_in_use(&bits, 17), 8 + 4 + 1);
+        assert_eq!(count_in_use(&bits, 100), 14); // past the bitmap
+        assert_eq!(count_in_use(&bits, 0), 0);
     }
 
     #[test]

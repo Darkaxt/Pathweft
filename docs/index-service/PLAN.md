@@ -17,6 +17,7 @@ is recorded in SPEC.md.
 | IS8 query additions | `dm:`/`dc:` date filters and `parent:` (Pathweft thread request 2026-11-19, to replace Everything completely) | IDX-05 (dates, parent) | Unit tests; installed service queries |
 | IS10 content index | S19 part b, owner decisions 2026-11-19: service-owned terms store beside the file index on C:, content scopes, change tracking from the name index, worker ops, `content:` with read-access filtering, reference worker in `pwindex` | IDX-15..19 | Unit tests and release build through the gate; console-instance end-to-end with the reference worker; installed service after Pathweft's release |
 | IS11 memory reclaim | Owner direction 2026-12-13: reuse dead NTFS record slots, compact names sooner and trim the compacted arena, report the memory breakdown in `status` | IDX-10 (bounded while running) | Unit tests and release build through the gate; installed service breakdown and log after Pathweft's release |
+| IS12 QA remainder | Owner direction 2026-12-13 ("if it can be improved, not doing it, is the problem"): every Gemini QA finding not fixed in IS11, each verified against the code first | IDX-02..08, IDX-10, IDX-15..19 | Unit tests and release build through the gate; installed service after Pathweft's release |
 | IS9 install layout | S19 part (a), owner decision 2026-11-19: run in place from `Program Files\Pathweft\services\file_index`, data in `ProgramData\Pathweft\services\file_index`, migrate the old layout, add `stop` | IDX-01 | Unit tests and release build through the gate; the installed upgrade by Pathweft 1.1.83 setup (`sc qc`, `status`, folder roots kept, no `PathweftIndex` folders left) |
 
 ## Ledger
@@ -34,7 +35,8 @@ is recorded in SPEC.md.
 | FIX1 | COMPLETE | – | – | FIX1 record below |
 | IS9 | COMPLETE | – | – | IS9 record below |
 | IS10 | COMPLETE | – | – | IS10 record below; installed via Pathweft 1.1.84 |
-| IS11 | ACTIVE | – | – | IS11 record below |
+| IS11 | BLOCKED (external: the owner's install of Pathweft 1.1.215, released 2026-12-13 with c9fe323 merged as 46382ec; then the read-only installed check) | – | – | IS11 record below |
+| IS12 | BLOCKED (external: Pathweft's release of the IS12 commit and the owner's install; then the read-only installed check) | – | – | IS12 record below |
 
 ## IS1 readiness record (2026-11-18)
 
@@ -550,8 +552,138 @@ earlier base and against 54cb05c; findings checked against the code here):
   reclaim and compaction log lines, store memory staying near the post-load
   size, and `sizes D:\` agreeing with `status` items.
 
-Not changed here (recorded for a later stage):
-`folder_sizes` holding one read lock over the whole store; a single map for
-folder metadata; content.rs case folding; shutdown not joining workers;
-query-language gaps (B14); `garbage` over-counting shared names.
+Not changed here: moved to IS12 (2026-12-13). The earlier wording "recorded
+for a later stage" named no stage and listed only part of the open findings;
+IS12 below lists all of them.
 
+## IS12 record (2026-12-13): QA remainder
+
+Why: the owner asked when "later" is. It was not scheduled, and several QA
+findings (B10-B13, B15 part 1, B16, B17, the rest of B18, I1-I3, I5, I6) were
+neither fixed nor recorded. The QA reports' text was recovered from the
+session history. Each item is checked against the current code before it is
+changed; a finding that does not hold is recorded as such, not "fixed".
+
+Scope:
+- Query (`query.rs`, `magic.rs`): B14 (`ext:` on folders and empty
+  extensions, `modifier:!term`, trailing `!`, exact match on a volume root),
+  I1 (`ext:` allocation), I3 (UNC prefixes in `path_term`, empty `content:`
+  set, stores and exact records the query cannot reach), I5.5 (sort-key and
+  `resolve_paths` allocations, page-build re-scan for an uncached verdict),
+  NI3 (`mismatch:` allocation), B18.6 (`ww:` and non-ASCII punctuation),
+  NB4 (`folder_sizes` one read lock over a whole store and its walk over every
+  unlistable folder).
+- Store and NTFS/folder roots (`store.rs`, `ntfs.rs`, `watch.rs`, `scan.rs`,
+  `sched.rs`): B6 (`garbage` over-counting shared names), NB7 (counts kept for
+  deleted folders), NI2 (one folder-metadata map), I4 (shrink after a churn
+  spike, dead-slot reuse on folder roots, load over-allocation, compaction map
+  capacity), B11 (extension records and `$MFT` extents), B12 (deleted
+  ancestors in relist), B13 (watcher restart and token refresh), B17.4
+  (rescan minimum 15 minutes), B18.2 (offline removable volumes), I5.4
+  (watch reconcile and relist under the store locks).
+- Pipe, security and service (`security.rs`, `pipe.rs`, `protocol.rs`,
+  `capi.rs`, `pwindex.rs`, `service.rs`, `kinds.rs`): B15 (`sec == 0` cache
+  key, elevated token replacing the interactive one), I2 (access-check
+  locking and allocation), B16 (oversized responses, pipe instance errors,
+  frame copy), B17.1-3 (`folder_add` validation and overlapping roots), B18.1
+  (shutdown joins workers), B18.3 (C ABI panics), B18.4 (`rescan` slice),
+  B18.5 (data folder security), NB6 (save races at shutdown, `RESTORED`
+  pointer identity), I6 (idle pipe connections, `pwindex --help`, one client
+  in `content work`).
+- Content index (`content.rs`): B10 (non-ASCII case folding, `scope_add` and
+  `scope_remove` races, duplicate folded paths in reconcile), I5.1-3
+  (`present` per finished file, quadratic move detection, one store pass per
+  scope), I6 (chunk location size, expired staged chunks), B18.5
+  (`CONTENT_SDDL` on an existing folder).
+
+Verdicts (each item checked against the code before it was changed):
+- B6 fixed: shared names are freed once (`free_name`, `shared_freed`,
+  `shared_end`) and `garbage` no longer over-counts them; a second
+  compaction trigger covers name garbage.
+- B10 fixed: `fold()` does full Unicode case folding; `content.db` schema 2
+  adds a folded `files.key` column (migrated from schema 1), scope add/remove
+  run under one lock, and reconcile drops duplicate folded paths.
+- B11 fixed: extension records merge into their base record
+  (`merge_extension`) and `$MFT` extents are read in VCN order.
+- B12 fixed: relist removes records below a deleted ancestor
+  (`below_removed`, ancestor chains).
+- B13 fixed: a failed watcher is retried every 5 minutes (`WATCHER_RETRY`)
+  and the token is taken fresh for each pass.
+- B14 fixed: `ext:` matches files only and ignores empty entries (an empty
+  `ext:` is an error); `modifier:!term` works and a dangling `!` is an error;
+  `path:wfn:"C:\"` returns the root.
+- B15 part 1 fixed: security ID 0 is never cached and NTFS records with sec 0
+  are not listable (fail closed). Part 2 (elevated token replacing the
+  interactive one) was already fixed; nothing changed.
+- B16 fixed: oversized answers become an error asking for a smaller page;
+  pipe instance creation retries with backoff; frames are written without a
+  copy.
+- B17.1-3 fixed: `folder_add` validates the path form (`folder_path`), refuses
+  overlap with indexed volumes and other roots (`overlap`, `within`). B17.4
+  fixed: rescan minimum 15 minutes.
+- B18.1/NB6 fixed: shutdown joins workers for up to 10 s and saves only
+  finished ones; kinds' `RESTORED` holds a `Weak` pointer, so a replaced store
+  never passes for the restored one. B18.2 fixed: offline removable volumes
+  back off from 15 s to 60 s. B18.3 fixed: `pwi_request` catches panics and
+  returns 1359. B18.4 fixed: `rescan` checks an ASCII drive letter before
+  slicing (`drive_target`). B18.5 fixed: a missing data or content folder gets
+  its protected descriptor (`install::ensure_data_dir`, `SetNamedSecurityInfoW`).
+  B18.6 fixed: `ww:` word boundaries treat non-ASCII punctuation as separators.
+- NB4 fixed: `folder_sizes` walks only below the requested folders, under
+  read locks of 65,536 records at a time. Behaviour change: an undecided
+  verdict below an unlistable requested folder is no longer asked about.
+- NB7/NI2 fixed: one folder-metadata map (`meta`), cleared for deleted
+  folders.
+- NI3 fixed: `mismatch:` no longer allocates per record.
+- I1 fixed (`ext:` allocation). I2 fixed: one `known()` snapshot per request,
+  no lock per verdict. I3 fixed: UNC prefixes in `path_term`; an empty
+  `content:` set becomes Never; queries limited to stores or named records
+  scan only those.
+- I4 fixed: the free tail is trimmed after a churn spike, folder roots reuse
+  dead keys (`recycle_keys`/`idle_keys`), loads pre-size from the `$BITMAP`
+  in-use count, compaction maps are pre-sized.
+- I5.1-3 fixed: `present` uses record hints, move detection uses maps,
+  reconcile does one pass per store. I5.4 fixed: watch reconcile and relist
+  hold the store locks for short chunks. I5.5 fixed: sort keys and
+  `resolve_paths` allocate less, and a page that lacks a parent verdict
+  decides just those verdicts (`Access::decide`) and rebuilds the page
+  instead of scanning every store again.
+- I6 fixed: chunk locations are limited to 4 KiB, expired staged chunks are
+  removed (`clean_staged`), idle pipe connections close after 2 minutes
+  (`CancelSynchronousIo`), `pwindex --help`, and `pwindex` reuses one
+  connection per run.
+
+Known consequence to watch on the installed service: fail-closed sec 0 hides
+an NTFS record that has no security ID from non-administrator listing. Such
+records are expected to be rare on NTFS 3.x; this is not measured.
+
+Independent review (after the first passing unit tests), findings verified
+and fixed in this stage:
+- Content file ids could be reused after a purge (SQLite gives the top id
+  again) while a worker still held a lease, so its text could be published
+  under another file. New ids continue above a high-water mark kept in
+  `meta('max_id')`; `content_put` needs a live lease; reconcile drops the
+  leases of purged rows.
+- A worker started over the pipe after the shutdown join could race the final
+  save: workers now start under the same lock that marks the service stopping
+  (`start_worker`, `begin_shutdown`), and none start afterwards.
+- A panic contained per connection poisoned shared mutexes and failed every
+  later request: all service mutexes and condvar waits recover the guard.
+- `file_kinds` re-checks, under the lock it reads the kind with, that the
+  record is still a file with the security ID that was checked.
+- Access verdicts are dropped for an NTFS slot whose USN journal ID changed
+  (another volume under that letter).
+- The schema-2 content migration runs before RUNNING: the start wait hint is
+  300 s (was 30 s) and the migration logs its size and time.
+- Not changed: `set_kind` matching only size and time (a reused record with
+  the same size and time in the same moment; the kind is a hint, and access
+  is checked separately).
+
+Gate (ticket 99de191f, renewed from b6e7e6b7): attempt 1 unit tests failed
+(a test's UNC strings lost a backslash; test fixed). Attempt 3 unit tests
+passed; the review findings were then recorded against it (`build-fail`).
+Attempt 5 unit tests passed (63 library, 43 service, no warnings); attempt 6
+release build passed. Process trees verified exited.
+
+Remaining for IS12: the read-only check on the installed service after
+Pathweft releases this commit and the owner installs it (as for IS11).

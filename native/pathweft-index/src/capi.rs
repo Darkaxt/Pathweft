@@ -28,28 +28,30 @@ pub unsafe extern "C" fn pwi_request(pipe: *const c_char, request_json: *const c
         return 87;
     }
     *response = std::ptr::null_mut();
+    // B18.3: a panic must not unwind into (and abort) the host process.
+    let result = std::panic::catch_unwind(|| request(pipe, request_json, connect_timeout_ms));
+    let (code, body) = result.unwrap_or_else(|_| (ERROR_INTERNAL, error_json("internal error in pwi_request")));
+    *response = body.into_raw();
+    code
+}
+
+/// ERROR_INTERNAL_ERROR
+const ERROR_INTERNAL: i32 = 1359;
+
+/// `pwi_request`'s work: the return code and the response text.
+unsafe fn request(pipe: *const c_char, request_json: *const c_char, connect_timeout_ms: u32) -> (i32, CString) {
     if request_json.is_null() {
-        *response = error_json("request_json is null").into_raw();
-        return 87;
+        return (87, error_json("request_json is null"));
     }
     let pipe = if pipe.is_null() { PIPE_NAME.to_string() } else { CStr::from_ptr(pipe).to_string_lossy().into_owned() };
     let request = CStr::from_ptr(request_json).to_bytes();
     let result = Client::connect_to(&pipe, Duration::from_millis(connect_timeout_ms as u64)).and_then(|mut c| c.request_raw(request));
     match result {
         Ok(bytes) => match CString::new(bytes) {
-            Ok(s) => {
-                *response = s.into_raw();
-                0
-            }
-            Err(_) => {
-                *response = error_json("response contained a NUL byte").into_raw();
-                13
-            }
+            Ok(s) => (0, s),
+            Err(_) => (13, error_json("response contained a NUL byte")),
         },
-        Err(e) => {
-            *response = error_json(&e.to_string()).into_raw();
-            e.raw_os_error().unwrap_or(1)
-        }
+        Err(e) => (e.raw_os_error().unwrap_or(1), error_json(&e.to_string())),
     }
 }
 
@@ -59,5 +61,21 @@ pub unsafe extern "C" fn pwi_request(pipe: *const c_char, request_json: *const c
 pub unsafe extern "C" fn pwi_free(response: *mut c_char) {
     if !response.is_null() {
         drop(CString::from_raw(response));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_null_request_returns_an_error_response() {
+        unsafe {
+            let mut out: *mut c_char = std::ptr::null_mut();
+            assert_eq!(pwi_request(std::ptr::null(), std::ptr::null(), 0, &mut out), 87);
+            assert!(CStr::from_ptr(out).to_str().unwrap().contains("request_json is null"));
+            pwi_free(out);
+            assert_eq!(pwi_request(std::ptr::null(), std::ptr::null(), 0, std::ptr::null_mut()), 87);
+        }
     }
 }

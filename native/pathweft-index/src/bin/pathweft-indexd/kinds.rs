@@ -12,7 +12,7 @@ use pathweft_index::magic;
 use pathweft_index::store::Store;
 use std::collections::HashMap;
 use std::path::PathBuf;
-use std::sync::{Arc, Mutex, RwLock};
+use std::sync::{Arc, Mutex, PoisonError, RwLock, Weak};
 use std::time::{Duration, Instant};
 
 /// Files read per batch, and the pace (about 300 files a second at most).
@@ -34,13 +34,15 @@ const SAVED_MAGIC: &[u8] = b"PWKINDS2";
 /// their MP3 kinds are read again.
 const SAVED_MAGIC_1: &[u8] = b"PWKINDS1";
 
-/// Stores whose saved kinds were taken back, by slot name (`Arc` address):
-/// only those are saved, so an early stop never overwrites a saved file
-/// with an empty one.
-static RESTORED: Mutex<Option<HashMap<String, usize>>> = Mutex::new(None);
+/// Stores whose saved kinds were taken back, by slot name: only those are
+/// saved, so an early stop never overwrites a saved file with an empty one.
+/// NB6: a `Weak` keeps the store's allocation, so a later store can never
+/// reuse its address and pass for it (a raw address could, once freed).
+static RESTORED: Mutex<Option<HashMap<String, Weak<RwLock<Store>>>>> = Mutex::new(None);
 
-fn address(store: &Arc<RwLock<Store>>) -> usize {
-    Arc::as_ptr(store) as usize
+/// Whether `store` is the one whose kinds were taken back for `name`.
+fn restored(name: &str, store: &Arc<RwLock<Store>>) -> bool {
+    RESTORED.lock().unwrap_or_else(PoisonError::into_inner).as_ref().and_then(|m| m.get(name)).is_some_and(|w| std::ptr::eq(w.as_ptr(), Arc::as_ptr(store)))
 }
 
 /// Reads up to `magic::HEAD` bytes of `path`, keeping its last access time
@@ -128,8 +130,7 @@ fn save(svc: &Service, slot: &Slot) {
         return;
     }
     let store = slot.store();
-    let restored = RESTORED.lock().unwrap().as_ref().and_then(|m| m.get(&slot.name).copied());
-    if restored != Some(address(&store)) {
+    if !restored(&slot.name, &store) {
         return;
     }
     let Some(path) = saved_path(svc, &slot.name) else { return };
@@ -241,7 +242,7 @@ pub fn run(svc: Arc<Service>) {
             }
             let store = slot.store();
             let p = progress.entry(slot.name.clone()).or_insert_with(|| Progress { store: store.clone(), cursor: 0, failed: HashMap::new(), resting_until: None });
-            let first = RESTORED.lock().unwrap().as_ref().and_then(|m| m.get(&slot.name).copied()).is_none();
+            let first = RESTORED.lock().unwrap_or_else(PoisonError::into_inner).as_ref().and_then(|m| m.get(&slot.name)).is_none();
             if first || !Arc::ptr_eq(&p.store, &store) {
                 // a new store: take back the kinds the old one (or the saved file) knew
                 let known = if first { saved_path(&svc, &slot.name).map(|f| load(&f)).unwrap_or_default() } else { p.store.read().unwrap().known_kinds() };
@@ -249,7 +250,7 @@ pub fn run(svc: Arc<Service>) {
                 if first && !known.is_empty() {
                     info!("{}: {taken} of {} saved content kinds still apply", slot.name, known.len());
                 }
-                RESTORED.lock().unwrap().get_or_insert_with(HashMap::new).insert(slot.name.clone(), address(&store));
+                RESTORED.lock().unwrap_or_else(PoisonError::into_inner).get_or_insert_with(HashMap::new).insert(slot.name.clone(), Arc::downgrade(&store));
                 *p = Progress { store, cursor: 0, failed: HashMap::new(), resting_until: None };
             }
             if p.resting_until.is_some_and(|t| Instant::now() < t) {
@@ -342,5 +343,19 @@ mod tests {
         assert!(load(&PathBuf::from("Z:/no/such/file.pwkinds")).is_empty());
         let _ = std::fs::remove_file(old);
         let _ = std::fs::remove_file(new);
+    }
+
+    #[test]
+    fn a_replaced_store_never_passes_for_the_restored_one() {
+        let name = "Q: restored-identity test";
+        let first = Arc::new(RwLock::new(Store::new(0, "Q:", 1)));
+        RESTORED.lock().unwrap_or_else(PoisonError::into_inner).get_or_insert_with(HashMap::new).insert(name.into(), Arc::downgrade(&first));
+        assert!(restored(name, &first));
+        drop(first);
+        for _ in 0..64 {
+            let next = Arc::new(RwLock::new(Store::new(0, "Q:", 1)));
+            assert!(!restored(name, &next), "a new store is not the restored one, even at a reused address");
+        }
+        RESTORED.lock().unwrap_or_else(PoisonError::into_inner).as_mut().unwrap().remove(name);
     }
 }

@@ -12,7 +12,7 @@ use pathweft_index::store::{Entry, Store, ATTR_DIRECTORY};
 use std::collections::{HashMap, HashSet};
 use std::ffi::c_void;
 use std::sync::atomic::Ordering;
-use std::sync::Arc;
+use std::sync::{Arc, PoisonError};
 use std::time::{Duration, Instant};
 
 const READ_CHUNK: usize = 4 << 20;
@@ -252,7 +252,7 @@ impl Volume {
             let rec = &mut buf[12..12 + len];
             if mft::apply_fixups(rec) {
                 if let Some(e) = mft::parse_record(rec) {
-                    info.merge(e);
+                    info.merge_extension(frn, e);
                 }
             }
         }
@@ -301,24 +301,49 @@ pub fn load(vol: &Volume, slot: &Slot) -> Result<Store, String> {
             AttrList::Resident(v) => v.clone(),
             AttrList::NonResident { runs, size } => vol.read_runs(runs, *size)?,
         };
-        for ext in mft::data_extension_records(&mft::parse_attr_list(&bytes), 0) {
-            let runs: Vec<Run> = extents.iter().flat_map(|(_, r)| r.iter().copied()).collect();
-            let off = record_offset(&runs, ext, rs as u64, vol.cluster).ok_or("$MFT extension outside known runs")?;
-            let mut rec = vol.read_bytes(off, rs)?;
-            if mft::apply_fixups(&mut rec) {
-                if let Some(info) = mft::parse_record(&rec) {
-                    if let Some(dr) = info.data_runs {
-                        extents.push(dr);
+        // An extension record can lie in an extent held by another extension
+        // record, in any order of record numbers (B11): resolve what the
+        // known extents cover until nothing more resolves.
+        let mut todo = mft::data_extension_records(&mft::parse_attr_list(&bytes), 0);
+        while !todo.is_empty() {
+            let mut left = Vec::new();
+            let before = todo.len();
+            for ext in todo {
+                let Some(off) = record_offset(&extents, ext, rs as u64, vol.cluster) else {
+                    left.push(ext);
+                    continue;
+                };
+                let mut rec = vol.read_bytes(off, rs)?;
+                if mft::apply_fixups(&mut rec) {
+                    // `$MFT` is record 0, so an extension's base is 0 like a
+                    // base record's: only whether it is in use can be checked.
+                    if let Some(info) = mft::parse_record(&rec).filter(|i| i.in_use) {
+                        if let Some(dr) = info.data_runs {
+                            extents.push(dr);
+                        }
                     }
                 }
             }
+            if left.len() == before {
+                return Err("$MFT extension outside known runs".into());
+            }
+            todo = left;
         }
     }
     extents.sort_by_key(|(vcn, _)| *vcn);
     let runs: Vec<Run> = extents.into_iter().flat_map(|(_, r)| r).collect();
     let total_records = (vol.mft_valid / rs as u64) as usize;
+    // Size the store by the records in use, not every record number (I4):
+    // a volume often has far more records than files.
+    let in_use = match &mft_rec.bitmap {
+        Some(AttrList::Resident(v)) => Some(mft::count_in_use(v, total_records)),
+        Some(AttrList::NonResident { runs, size }) => vol.read_runs(runs, *size).ok().map(|b| mft::count_in_use(&b, total_records)),
+        None => None,
+    }
+    .unwrap_or(total_records);
+    let expected = in_use.saturating_add(in_use / 64 + 1024).min(total_records);
 
-    let mut store = Store::new(mft::ROOT_RECORD as u32, &vol.letter, total_records);
+    let mut store = Store::with_capacity(mft::ROOT_RECORD as u32, &vol.letter, expected, total_records);
     let mut pending: HashMap<u64, RecordInfo> = HashMap::new();
     let mut exts: HashMap<u64, Vec<RecordInfo>> = HashMap::new();
     let mut chunk = Aligned::new(READ_CHUNK);
@@ -384,14 +409,19 @@ pub fn load(vol: &Volume, slot: &Slot) -> Result<Store, String> {
     Ok(store)
 }
 
-fn record_offset(runs: &[Run], record: u64, rs: u64, cluster: u64) -> Option<u64> {
-    let mut byte = record * rs;
-    for run in runs {
-        let len = run.clusters * cluster;
-        if byte < len {
-            return run.lcn.map(|l| l as u64 * cluster + byte);
+/// Volume byte offset of MFT record `record`, from `$MFT` extents given as
+/// (lowest VCN, runs) in any order. `None` when no known run covers it.
+fn record_offset(extents: &[(u64, Vec<Run>)], record: u64, rs: u64, cluster: u64) -> Option<u64> {
+    let target = record.checked_mul(rs)?;
+    for (vcn, runs) in extents {
+        let mut pos = vcn.checked_mul(cluster)?;
+        for run in runs {
+            let len = run.clusters.checked_mul(cluster)?;
+            if target >= pos && target - pos < len {
+                return run.lcn.map(|l| l as u64 * cluster + (target - pos));
+            }
+            pos = pos.checked_add(len)?;
         }
-        byte -= len;
     }
     None
 }
@@ -488,7 +518,7 @@ fn compact(slot: &Slot) {
 
 /// Opens, loads and follows one volume until stopped. Errors mean the volume
 /// went away or failed; the caller retries.
-fn follow(svc: &Service, slot: &Slot) -> Result<(), String> {
+fn follow(svc: &Service, slot: &Slot, loaded: &mut bool) -> Result<(), String> {
     let mut first = true;
     loop {
         // Opened for every read: the valid MFT size is taken at open and the
@@ -498,7 +528,7 @@ fn follow(svc: &Service, slot: &Slot) -> Result<(), String> {
         let journal = match vol.query_journal()? {
             Some(j) => j,
             None => {
-                if !svc.config.lock().unwrap().create_journals {
+                if !svc.config.lock().unwrap_or_else(PoisonError::into_inner).create_journals {
                     return Err("no USN journal (create_journals is off)".into());
                 }
                 vol.create_journal()?;
@@ -511,9 +541,15 @@ fn follow(svc: &Service, slot: &Slot) -> Result<(), String> {
         let store = load(&vol, slot)?;
         let load_ms = t.elapsed().as_millis() as u64;
         slot.install(store);
+        *loaded = true;
         {
-            let mut h = slot.health.lock().unwrap();
+            let mut h = slot.health.lock().unwrap_or_else(PoisonError::into_inner);
             h.load_ms = load_ms;
+            if h.journal_id != journal.id {
+                // Another volume (or a new journal) under this letter: its
+                // security IDs mean other descriptors.
+                svc.access.forget_slot(slot.id);
+            }
             h.journal_id = journal.id;
             h.next_usn = journal.next;
             h.error = None;
@@ -542,7 +578,7 @@ fn follow(svc: &Service, slot: &Slot) -> Result<(), String> {
                     let idle = next == j.next;
                     j.next = next;
                     {
-                        let mut h = slot.health.lock().unwrap();
+                        let mut h = slot.health.lock().unwrap_or_else(PoisonError::into_inner);
                         h.next_usn = next;
                         h.applied += applied;
                     }
@@ -572,20 +608,42 @@ fn follow(svc: &Service, slot: &Slot) -> Result<(), String> {
     }
 }
 
-/// Worker thread body for one NTFS slot.
+/// First and longest wait before retrying a volume that failed.
+const RETRY_MIN: Duration = Duration::from_secs(15);
+const RETRY_MAX: Duration = Duration::from_secs(60);
+
+/// Worker thread body for one NTFS slot. A volume that stays away (an
+/// unplugged removable drive) is retried with a growing wait, logged again
+/// only when the error changes, and given one empty store, not one per retry
+/// (B18).
 pub fn run(svc: Arc<Service>, slot: Arc<Slot>) {
+    let mut offline = false;
+    let mut last_error = String::new();
+    let mut wait = RETRY_MIN;
     while !slot.stopping() && !svc.stopping() {
-        match follow(&svc, &slot) {
+        let mut loaded = false;
+        match follow(&svc, &slot, &mut loaded) {
             Ok(()) => return,
             Err(e) => {
                 if slot.stopping() || svc.stopping() {
                     return;
                 }
-                warning!("{}: {e}", slot.name);
-                slot.fail("offline", e);
-                // Its entries are no longer reachable; answer with nothing.
-                slot.install(Store::new(0, &slot.name, 1));
-                slot.wait(Duration::from_secs(15));
+                if loaded {
+                    offline = false;
+                    wait = RETRY_MIN;
+                }
+                if !offline || e != last_error {
+                    warning!("{}: {e}", slot.name);
+                }
+                slot.fail("offline", e.clone());
+                if !offline {
+                    // Its entries are no longer reachable; answer with nothing.
+                    slot.install(Store::new(0, &slot.name, 1));
+                    offline = true;
+                }
+                last_error = e;
+                slot.wait(wait);
+                wait = (wait * 2).min(RETRY_MAX);
                 slot.refresh.store(false, Ordering::Relaxed);
             }
         }
@@ -615,4 +673,29 @@ pub fn local_ntfs_letters() -> Vec<String> {
         }
     }
     out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn record_offsets_follow_vcns_not_extent_order() {
+        let cluster = 4096;
+        let rs = 1024;
+        // VCN 0-1 at LCN 100, VCN 2-3 at LCN 500 (listed first), VCN 4 sparse
+        // then VCN 5 at LCN 900.
+        let extents = vec![
+            (2, vec![Run { lcn: Some(500), clusters: 2 }]),
+            (0, vec![Run { lcn: Some(100), clusters: 2 }]),
+            (4, vec![Run { lcn: None, clusters: 1 }, Run { lcn: Some(900), clusters: 1 }]),
+        ];
+        assert_eq!(record_offset(&extents, 0, rs, cluster), Some(100 * cluster));
+        assert_eq!(record_offset(&extents, 5, rs, cluster), Some(100 * cluster + 5 * rs));
+        assert_eq!(record_offset(&extents, 8, rs, cluster), Some(500 * cluster));
+        assert_eq!(record_offset(&extents, 9, rs, cluster), Some(500 * cluster + rs));
+        assert_eq!(record_offset(&extents, 17, rs, cluster), None); // sparse
+        assert_eq!(record_offset(&extents, 21, rs, cluster), Some(900 * cluster + rs));
+        assert_eq!(record_offset(&extents, 24, rs, cluster), None); // past the runs
+    }
 }
