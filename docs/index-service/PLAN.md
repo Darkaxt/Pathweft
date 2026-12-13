@@ -16,6 +16,7 @@ is recorded in SPEC.md.
 | IS7 adaptive checks | Per-folder adaptive re-listing, 15 min to 6 h, replacing the fixed full rescan (owner request 2026-11-18) | IDX-03 (scheduled checks) | Unit tests; console-mode test with a short schedule; installed service log (schedule summary, changes found by a scheduled check on the share) |
 | IS8 query additions | `dm:`/`dc:` date filters and `parent:` (Pathweft thread request 2026-11-19, to replace Everything completely) | IDX-05 (dates, parent) | Unit tests; installed service queries |
 | IS10 content index | S19 part b, owner decisions 2026-11-19: service-owned terms store beside the file index on C:, content scopes, change tracking from the name index, worker ops, `content:` with read-access filtering, reference worker in `pwindex` | IDX-15..19 | Unit tests and release build through the gate; console-instance end-to-end with the reference worker; installed service after Pathweft's release |
+| IS11 memory reclaim | Owner direction 2026-12-13: reuse dead NTFS record slots, compact names sooner and trim the compacted arena, report the memory breakdown in `status` | IDX-10 (bounded while running) | Unit tests and release build through the gate; installed service breakdown and log after Pathweft's release |
 | IS9 install layout | S19 part (a), owner decision 2026-11-19: run in place from `Program Files\Pathweft\services\file_index`, data in `ProgramData\Pathweft\services\file_index`, migrate the old layout, add `stop` | IDX-01 | Unit tests and release build through the gate; the installed upgrade by Pathweft 1.1.83 setup (`sc qc`, `status`, folder roots kept, no `PathweftIndex` folders left) |
 
 ## Ledger
@@ -33,6 +34,7 @@ is recorded in SPEC.md.
 | FIX1 | COMPLETE | – | – | FIX1 record below |
 | IS9 | COMPLETE | – | – | IS9 record below |
 | IS10 | COMPLETE | – | – | IS10 record below; installed via Pathweft 1.1.84 |
+| IS11 | ACTIVE | – | – | IS11 record below |
 
 ## IS1 readiness record (2026-11-18)
 
@@ -455,3 +457,47 @@ no material design debt found. IS10 COMPLETE.
   "cannot list Q:: error 3", 1.1.95 binary passes.
 - Pending: the owner's installed service keeps T:/H:/J: ready after switching
   to administrator view.
+
+
+## IS11 record (2026-12-13): memory reclaim
+
+Why: the installed service (Pathweft 1.1.84, up 3.3 days) used 982 MB
+private. C: took 408 MB for 5.53 M items against 317 MB for 5.63 M right after
+a load (MEASUREMENTS.md). Reading the code: deleted records kept their slots
+(NTFS reuses record numbers, so `recs` grows towards the MFT's size), names
+replaced after the load were appended without sharing, and the arena was
+compacted only past 1/3 garbage, into a buffer sized for the unshared length.
+The installed build cannot show the split (status reported one total), so this
+cause is inferred, not measured.
+
+Source:
+- `store.rs`: a free list of internal indices; `slot` reuses one for a new key.
+  `reclaim_plan` (read lock) lists dead records no live record has as parent,
+  with their keys; `apply_reclaim` (write lock, same writer) clears the key,
+  empties the record and frees the slot. Triggered when dead slots grew by
+  64 K or 1/64 of the records since the last reclaim. Dead folders that live
+  records still hang below are kept (their sizes still carry those children).
+  Names are compacted past 4 MB and 1/8 of the arena; the compacted arena is
+  trimmed to its length.
+- `ntfs.rs`: `compact` runs reclaim, then name compaction, when the journal is
+  idle, and logs both. Folder roots keep key = index (watch and schedule
+  depend on it), so they get name compaction only.
+- `protocol.rs`, `pipe.rs`, `pwindex.rs`: `status` adds an optional `memory`
+  object per store (`records_bytes`, `names_bytes`, `key_map_bytes`,
+  `dead_slots`, `free_slots`, `unused_name_bytes`; protocol stays 2);
+  `pwindex status` prints it when present.
+- `security.rs` (found while tracing index holders): an unknown security ID
+  was resolved on the folder at the query's index without checking that the
+  record still had that ID, so a changed or reused record could store a
+  verdict for the wrong ID. The verdict is now kept only when the record's
+  security ID still matches; otherwise the caller is treated as denied for
+  that request (the conservative existing fallback).
+- Unit tests: churn reuses slots with sizes and paths intact; a dead folder
+  with live children is kept until they go; a reused slot starts clean and an
+  old record number comes back as a new record; compaction shares equal names
+  and trims the arena.
+
+Known, unchanged: queries read in chunks and build the page under a second
+lock, so a record replaced in between can show the new file (as NTFS record
+reuse already could); slot reuse makes this slightly more frequent.
+

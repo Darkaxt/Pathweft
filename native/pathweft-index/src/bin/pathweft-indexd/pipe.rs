@@ -388,6 +388,17 @@ fn status(svc: &Service, client: &ClientToken, slots: &[Arc<Slot>]) -> Status {
                 reloads: h.reloads,
                 applied_changes: h.applied,
                 memory_bytes: st.memory_bytes(),
+                memory: Some({
+                    let (records_bytes, names_bytes, key_map_bytes) = st.memory_parts();
+                    StoreMemory {
+                        records_bytes,
+                        names_bytes,
+                        key_map_bytes,
+                        dead_slots: st.dead_slots() as u64,
+                        free_slots: st.free_slots() as u64,
+                        unused_name_bytes: st.garbage() as u64,
+                    }
+                }),
                 error: h.error.clone(),
                 owner,
             }

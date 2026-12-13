@@ -430,13 +430,29 @@ fn apply(vol: &Volume, slot: &Slot, frns: &[u64], buf: &mut Vec<u8>) -> Result<u
     Ok(changes.len() as u64)
 }
 
+/// Returns dead record slots for reuse and rewrites the name arena when
+/// enough of either has built up. This thread is the store's only writer, so
+/// nothing changes between the read-locked planning and the write.
 fn compact(slot: &Slot) {
     let store = slot.store();
-    let needs = store.read().unwrap().needs_compaction();
-    if needs {
+    let (names, records) = {
+        let st = store.read().unwrap();
+        (st.needs_compaction(), st.needs_reclaim())
+    };
+    if records {
+        let t = Instant::now();
+        let plan = store.read().unwrap().reclaim_plan();
+        let mut st = store.write().unwrap();
+        let freed = st.apply_reclaim(&plan);
+        info!("{}: returned {} dead record slots for reuse ({} free, {} kept as parents) in {} ms", slot.name, freed, st.free_slots(), st.dead_slots(), t.elapsed().as_millis());
+    }
+    if names {
+        let t = Instant::now();
+        let before = store.read().unwrap().memory_parts().1;
         let (arena, offsets) = store.read().unwrap().compacted();
-        // This thread is the store's only writer, so nothing changed since.
-        store.write().unwrap().install_compacted(arena, offsets);
+        let mut st = store.write().unwrap();
+        st.install_compacted(arena, offsets);
+        info!("{}: names compacted from {:.1} MB to {:.1} MB in {} ms", slot.name, before as f64 / 1048576.0, st.memory_parts().1 as f64 / 1048576.0, t.elapsed().as_millis());
     }
 }
 

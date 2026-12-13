@@ -203,7 +203,13 @@ impl<'a> CallerAccess<'a> {
             };
             let store = slot.store();
             let mut path = String::new();
-            let found = store.read().unwrap().full_path(u.dir, &mut path);
+            // The record may have changed since the query saw it (deleted,
+            // its slot reused, its security ID changed): a verdict is kept
+            // only for the security ID the checked folder still has.
+            let found = {
+                let st = store.read().unwrap();
+                st.get(u.dir).is_some_and(|r| r.sec == u.sec) && st.full_path(u.dir, &mut path)
+            };
             let verdict = if found { list_access(&path, self.client.token.raw()) } else { None };
             match verdict {
                 Some(v) => self.svc.access.put(self.client, u.slot, u.sec, v),

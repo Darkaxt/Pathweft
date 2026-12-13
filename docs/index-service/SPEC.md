@@ -178,6 +178,14 @@ same NTFS volumes. *Accept:* measured and reported, with the Everything figure.
 Owner revision (2026-11-18): the half target is advisory; any footprint is
 accepted while the service improves on Everything ("as long as it is an
 improvement over Everything, I accept whatever resources it may be using").
+Owner direction (2026-12-13, "if it can be improved, not doing it, is the
+problem"): memory must not creep while the service follows changes. Slots of
+deleted NTFS records are returned for reuse once nothing hangs below them,
+unused name bytes are compacted away (sharing equal names again), and `status`
+reports the per-store breakdown (records, names, key map, dead and free slots,
+unused name bytes). *Accept:* unit tests of reuse and compaction; after a
+release, the installed service's breakdown and log show reclaim and compaction
+running and the stores staying near their post-load size.
 
 **IDX-11 Metadata only.** The service never reads file contents and never opens a
 file for data access. Volume reads cover only MFT records. Directory and security

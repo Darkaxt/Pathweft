@@ -81,6 +81,9 @@ private bytes, the caller's SID, and per store: name, kind (`ntfs`/`folder`),
 state (`loading`, `ready`, `reloading`, `scanning`, `waiting-for-user`,
 `offline`, `error`), items, folders, journal ID, next USN, load time,
 re-reads, applied changes, estimated memory, last error, owner (folders).
+Optional since IS11: `memory` with the split of the estimate
+(`records_bytes`, `names_bytes`, `key_map_bytes`), `dead_slots`, `free_slots`
+and `unused_name_bytes`; absent from older services.
 
 ## Visibility flag
 
