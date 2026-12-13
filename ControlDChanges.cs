@@ -102,26 +102,31 @@ internal sealed class ControlDChangeWindow : Window
     internal Task ApplyForVerification(){ApplyNow();return Applying;}
 #endif
 
-    internal static async Task<ControlDChanges.Outcome> Ask(Window owner,ControlDReview review,string kind)
+    // MCP-11: an agent's request comes with the agent's proposed rule for Edit and says who asked; it closes unanswered
+    // (Outcome null, Declined) when the request is cancelled or after McpReview.Wait.
+    internal static async Task<ControlDChanges.Outcome> Ask(Window owner,ControlDReview review,string kind,ControlDRule proposed=null,string origin=null,CancellationToken cancel=default)
     {
-        var window=new ControlDChangeWindow(owner,review,kind);
+        var window=new ControlDChangeWindow(owner,review,kind,proposed,origin);
 #if DEBUG
         if(ShownForVerification!=null){await ShownForVerification(window);await window.Applying;return window.Outcome;}
 #endif
+        using var closing=cancel.Register(()=>window.Dispatcher.BeginInvoke(()=>{if(window.Applying.IsCompleted&&window.IsVisible)window.Close();}));
         window.ShowDialog();
         await window.Applying;
         return window.Outcome;
     }
 
-    ControlDChangeWindow(Window owner,ControlDReview review,string kind)
+    ControlDChangeWindow(Window owner,ControlDReview review,string kind,ControlDRule proposed=null,string origin=null)
     {
         this.review=review;this.kind=kind;
         Owner=owner;Title="Control D — Pathweft";Width=540;MinWidth=380;SizeToContent=SizeToContent.Height;ResizeMode=ResizeMode.NoResize;
-        WindowStartupLocation=WindowStartupLocation.CenterOwner;ShowInTaskbar=false;
+        // MCP-11: without an owner (the MCP server) the review is its own window in the taskbar, on top until answered.
+        WindowStartupLocation=owner==null?WindowStartupLocation.CenterScreen:WindowStartupLocation.CenterOwner;ShowInTaskbar=owner==null;Topmost=owner==null;
         var body=new StackPanel();var surface=new Border{Background=MainWindow.Tint(),Padding=new(20),Child=body};Content=surface;
         string host=review.Host;
         body.Children.Add(new TextBlock{Text=kind switch{"block"=>$"Block {host}?","allow"=>$"Allow {host}?","remove"=>$"Remove the rule for {host}?",_=>$"Edit the rule for {host}"},
             FontSize=18,FontWeight=FontWeights.SemiBold,TextWrapping=TextWrapping.Wrap,Margin=new(0,0,0,8)});
+        if(origin!=null)body.Children.Add(McpReview.Origin(origin));
         body.Children.Add(list);
         var current=review.Current;
         if(kind=="edit")
@@ -132,7 +137,12 @@ internal sealed class ControlDChangeWindow : Window
             folder.Items.Add("No folder");foreach(var f in review.Folders)folder.Items.Add(f);
             folder.SelectedItem=folder.Items.Cast<object>().FirstOrDefault(f=>f is ControlDFolder d&&d.Id==current?.Group)??folder.Items[0];
             folder.Visibility=review.Folders.Length>0?Visibility.Visible:Visibility.Collapsed;AutomationProperties.SetName(folder,"Folder");folder.ToolTip="The rule folder in the profile";edit.Children.Add(folder);
-            comment.Text=current?.Comment??"";comment.ToolTip="Comment, at most 64 characters";AutomationProperties.SetName(comment,"Comment");edit.Children.Add(comment);
+            comment.Text=current?.Comment??"";comment.ToolTip="Comment, at most 64 characters";
+            if(proposed!=null)
+            {
+                (proposed.Do==1?allowChoice:blockChoice).IsChecked=true;on.IsChecked=proposed.Status!=0;comment.Text=proposed.Comment??"";
+                folder.SelectedItem=folder.Items.Cast<object>().FirstOrDefault(f=>f is ControlDFolder d?d.Id==proposed.Group:proposed.Group==null)??folder.SelectedItem;
+            }AutomationProperties.SetName(comment,"Comment");edit.Children.Add(comment);
             // The dialog's inputs in the app's dark field styles, like the Control D tab's own filter and pickers.
             foreach(var radio in new[]{blockChoice,allowChoice})radio.SetResourceReference(ForegroundProperty,"Palette.E8EEF6");
             folder.SetResourceReference(StyleProperty,"PreviewClipCombo");

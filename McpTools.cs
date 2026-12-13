@@ -10,11 +10,12 @@ using Microsoft.Data.Sqlite;
 namespace FileExplorer;
 
 // S48 (MCP-01..04): read-only Maintenance, file metadata, search and boot/change tools
-// served by --performance-mcp. Nothing here applies, restores or deletes; reads only administrators may
+// served by --performance-mcp. Nothing here applies, restores or deletes (MCP-11's set_ tools in McpControlD.cs change
+// a Control D rule or a firewall block only after the owner's Apply in Pathweft's review window); reads only administrators may
 // make use the approved administrator session (MCP-06), never a prompt.
 internal static partial class McpTools
 {
-    internal static readonly string[] Tools=["get_maintenance","get_maintenance_changes","list_folder","get_file_details","get_folder_size","search_files","get_boots","get_system_changes","get_insights","get_index_status","get_content_status","get_content_state","get_network_usage","get_network_connections"];
+    internal static readonly string[] Tools=["get_maintenance","get_maintenance_changes","list_folder","get_file_details","get_folder_size","search_files","get_boots","get_system_changes","get_insights","get_index_status","get_content_status","get_content_state","get_network_usage","get_network_connections","get_controld_status","get_controld_decisions","get_controld_summary","get_controld_rule","set_controld_rule","get_firewall_blocks","set_firewall_block"];
     static readonly string[] Categories=["Cleanup","Startup","Services","Windows tweaks","Windows apps","Security check"];
     static readonly string[] Ranged=["last_minutes","from","to","limit"];
     static readonly Dictionary<string,string[]> Allowed=new()
@@ -25,7 +26,12 @@ internal static partial class McpTools
         ["get_index_status"]=[],["get_content_status"]=[],["get_content_state"]=["folder","offset","limit"],
         ["get_boots"]=Ranged,["get_system_changes"]=Ranged,["get_insights"]=Ranged,
         ["get_network_usage"]=["last_minutes","from","to","app","offset","limit"],
-        ["get_network_connections"]=["last_minutes","from","to","app","ip","port","iface","after","limit"]
+        ["get_network_connections"]=["last_minutes","from","to","app","ip","port","iface","after","limit"],
+        // MCP-10, MCP-11
+        ["get_controld_status"]=[],["get_controld_decisions"]=["last_minutes","from","to","endpoint","domain","decision","offset","limit"],
+        ["get_controld_summary"]=["last_minutes","from","to","endpoint"],["get_controld_rule"]=["domain","endpoint"],
+        ["set_controld_rule"]=["domain","action","endpoint","enabled","folder","comment"],
+        ["get_firewall_blocks"]=[],["set_firewall_block"]=["app","direction","block"]
     };
     // Bounded page of rows: the total is always reported, and whether more remain.
     // MCP-09 (owner, 2026-11-24: "If you, the owner of this product, couldn't tell the pagination system in the MCP...
@@ -105,6 +111,13 @@ internal static partial class McpTools
             case "get_content_state":return await ContentState(FullPath(arguments.Text("folder",true)),offset,limit,cancel);
             case "get_network_usage":return await NetworkUsage(arguments,offset,limit,cancel);
             case "get_network_connections":return await NetworkConnections(arguments,limit,cancel);
+            case "get_controld_status":return ControlDStatus();
+            case "get_controld_decisions":return ControlDDecisions(arguments,offset,limit);
+            case "get_controld_summary":return ControlDSummary(arguments);
+            case "get_controld_rule":return await ControlDRuleOf(arguments,cancel);
+            case "set_controld_rule":return await SetControlDRule(arguments,cancel);
+            case "get_firewall_blocks":return await FirewallBlocks(cancel);
+            case "set_firewall_block":return await SetFirewallBlock(arguments,cancel);
             case "search_files":
             {
                 string query=arguments.Text("query",true,8192);
@@ -377,6 +390,13 @@ internal static partial class McpTools
             "get_boots"=>"Recorded Windows starts from Windows' boot diagnostics: seconds to desktop, settled seconds, startup apps, and what slowed it. Defaults to the last 30 days.",
             "get_network_usage"=>"Network traffic per app from the Pathweft network monitor service: bytes received and sent over a range (default the last 60 minutes, up to 366 days), split by interface class (physical, tailscale, vethernet, loopback, other), with the network total, the tier used (minute, hour, day, month), how far back that tier reaches and recorded gaps. app limits it to one identity id. Paged like the other tools. Read-only; nothing is blocked or changed.",
             "get_network_connections"=>"Fine-tier network rows from the Pathweft network monitor service: time, app (id and name), remote address, port, protocol, interface class, bytes in and out, and the DNS name with how it was matched. Filters: app, ip, port, iface, a range (default the last 60 minutes). Oldest first; continue with after = the previous answer's next_after. Fine rows are kept for a limited time (retention_from); loopback is not recorded at this tier. Read-only.",
+            "get_controld_status"=>"Pathweft's Control D integration: on or off, whether a token is saved (the token itself is never given), whether Control D refused a change because the token can only read, the account's endpoints and the main one, the days of activity log kept, the last collection and any error.",
+            "get_controld_decisions"=>"Control D's DNS decisions as Pathweft collected them from Control D's activity log: time, endpoint, domain, query type, decision (blocked, allowed, redirected, failed), what decided it, country and answers. Filters: endpoint (id or name), domain (with its subdomains), decision, a range (default the last 60 minutes). Newest first; paged with total, has_more and next_offset. gaps are periods whose log could not be read. Read-only.",
+            "get_controld_summary"=>"Counts of Control D's decisions per class over a range (default the last 60 minutes) and the 20 domains asked most often in each, from the log Pathweft collected. Read-only.",
+            "get_controld_rule"=>"A domain's custom rule in the Control D profile an endpoint uses (default the main endpoint), read from Control D now with the token saved in Pathweft: block, allow, spoof or redirect, on or off, folder and comment, plus the profile's folders. Read-only.",
+            "set_controld_rule"=>"Asks the owner to block, allow (bypass) or remove a domain's custom rule in the Control D profile an endpoint uses (default the main endpoint); enabled, folder (a folder name, empty for none) and comment adjust a block or allow rule. Pathweft shows its own review window on the owner's desktop; nothing changes unless the owner presses Apply. Pathweft then writes the rule with its saved token, reads it back and answers state: Confirmed, Not confirmed, Not applied, Write token needed, Nothing to change or Declined (closed, cancelled, or no answer within 10 minutes). The token is never exposed. Spoof and redirect rules are not changed.",
+            "get_firewall_blocks"=>"Pathweft's own firewall blocks: per app (id and name) and direction (in, out) whether a Windows Defender Firewall rule made by Pathweft blocks it and whether that rule is still present, whether Protect is on, folder blocks and the count of migrated rules. Other firewall rules are not listed. Read-only.",
+            "set_firewall_block"=>"Asks the owner to block or allow again one app's incoming (in) or outgoing (out) traffic with Pathweft's own firewall rule, the same as the Protect switches in Pathweft's Network view; app is an identity id from get_network_usage. Pathweft shows its own review window on the owner's desktop; nothing changes unless the owner presses Apply. The network service then changes the rule and Pathweft reads its rules back: state Confirmed, Not confirmed, Not applied, Nothing to change or Declined (closed, cancelled, or no answer within 10 minutes). Windows, Tailscale and Pathweft programs are never blocked.",
             "get_system_changes"=>"Windows updates and driver/feature changes from Windows' logs plus installed-app changes Pathweft already saved (no new baseline is taken). Defaults to the last 30 days.",
             _=>"Derived findings as in Pathweft's Insights view: memory pressure, large memory holders, sustained CPU, slower Windows startup. Defaults to the last 30 days."
         },
@@ -392,14 +412,24 @@ internal static partial class McpTools
             "match_path" or "match_case" or "whole_word" or "regex" or "descending" or "visible_only"=>new{type="boolean"},
             "offset"=>new{type="integer",minimum=0,description="Rows to skip (default 0). Continue a listing with the previous answer's next_offset"},
             "limit"=>new{type="integer",minimum=1,maximum=500,description="Rows per page (default 100, at most 500). A full page is not a cap: total, has_more and next_offset tell whether more rows follow"},
-            "last_minutes"=>new{type="integer",minimum=1,maximum=name.StartsWith("get_network_")?NetworkMaxMinutes:43200},
+            "last_minutes"=>new{type="integer",minimum=1,maximum=name.StartsWith("get_network_")||name.StartsWith("get_controld_")?NetworkMaxMinutes:43200},
             "app"=>new{type="integer",minimum=1,description="Network app identity id, as in get_network_usage rows (app)"},
+            "endpoint"=>new{type="string",maxLength=200,description="Control D endpoint id or name, as in get_controld_status"},
+            "domain"=>new{type="string",maxLength=253,description="Domain name, e.g. example.com"},
+            "decision"=>new{type="string",@enum=Decisions},
+            "action"=>new{type="string",@enum=new[]{"block","allow","remove"}},
+            "enabled"=>new{type="boolean",description="Whether the rule is on (default true)"},
+            "folder"=>new{type="string",maxLength=200,description="Rule folder name in the profile; empty for no folder (default: the rule's current folder)"},
+            "comment"=>new{type="string",maxLength=64,description="Rule comment, at most 64 characters"},
+            "direction"=>new{type="string",@enum=new[]{"in","out"},description="in: incoming traffic; out: outgoing traffic"},
+            "block"=>new{type="boolean",description="true blocks; false removes Pathweft's block"},
             "ip"=>new{type="string",maxLength=64,description="Remote IPv4 or IPv6 address"},
             "port"=>new{type="integer",minimum=0,maximum=65535,description="Remote port"},
             "iface"=>new{type="string",@enum=Interfaces},
             "after"=>new{type="integer",minimum=0,description="Row id to continue after (the previous answer's next_after)"},
             _=>(object)new{type="string",format="date-time"}
-        })),required=name switch{"get_maintenance"=>new[]{"category"},"list_folder" or "get_file_details"=>new[]{"path"},"get_content_state"=>new[]{"folder"},"search_files"=>new[]{"query"},_=>Array.Empty<string>()},additionalProperties=false},
-        annotations=new{readOnlyHint=true,destructiveHint=false,idempotentHint=true,openWorldHint=false}
+        })),required=name switch{"get_maintenance"=>new[]{"category"},"list_folder" or "get_file_details"=>new[]{"path"},"get_content_state"=>new[]{"folder"},"search_files"=>new[]{"query"},"get_controld_rule"=>new[]{"domain"},"set_controld_rule"=>new[]{"domain","action"},"set_firewall_block"=>new[]{"app","direction","block"},_=>Array.Empty<string>()},additionalProperties=false},
+        // MCP-11: set_ tools change things after the owner's Apply; the Control D rule tools reach Control D's service.
+        annotations=new{readOnlyHint=!name.StartsWith("set_"),destructiveHint=name.StartsWith("set_"),idempotentHint=!name.StartsWith("set_"),openWorldHint=name is "get_controld_rule" or "set_controld_rule"}
     };
 }

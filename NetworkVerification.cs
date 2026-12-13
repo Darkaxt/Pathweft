@@ -387,6 +387,7 @@ public partial class MainWindow
         }
         await VerifyNetworkDigest111(check);
         await VerifyNetworkMcp112(check);
+        await VerifyFirewallMcp(check);
         VerifyNetworkHelp113(check);
     }
 

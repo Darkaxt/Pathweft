@@ -32,6 +32,8 @@ const ADAPTERS_MIN: Duration = Duration::from_secs(5);
 const COUNTERS_EVERY: Duration = Duration::from_secs(60);
 const RETAIN_EVERY: Duration = Duration::from_secs(3600);
 const RESTART_EVERY: Duration = Duration::from_secs(60);
+/// NET-75: the delivery lag window.
+const LAG_WINDOW: Duration = Duration::from_secs(3600);
 /// Sleep or clock jumps larger than this are recorded as gaps.
 const JUMP_S: i64 = 5;
 /// A previous run that stopped longer ago than this leaves a gap. A crash always
@@ -123,6 +125,10 @@ struct Writer {
     last_tick: i64,
     last_unbiased: i64,
     last_write: Option<i64>,
+    /// NET-75: the delivery lag is the maximum over the current hour; the previous hour's is kept.
+    lag_window_at: Instant,
+    lag_window_from: i64,
+    lag_previous_hour_ms: Option<u64>,
     rows_written: u64,
     new_apps: u64,
     errors: u64,
@@ -149,8 +155,9 @@ impl Writer {
             self.new_apps += 1;
             info!("new app {} ({}){}", rec.name, rec.key, rec.path.as_deref().map(|p| format!(": {p}")).unwrap_or_default());
         }
-        if self.apps.len() > 50_000 {
-            self.apps.clear();
+        // NET-75: at most 5,000 cached sources; a full cache is replaced so its memory is freed.
+        if self.apps.len() > 5_000 {
+            self.apps = HashMap::new();
         }
         self.apps.insert(src.clone(), (id, Instant::now()));
         Ok(id)
@@ -254,6 +261,8 @@ impl Writer {
         let d_wall = now - self.last_wall;
         if slept > JUMP_S {
             info!("resumed after {slept} s of sleep");
+            // NET-75: events from before the sleep arrive late by design; the lag restarts after the resume.
+            self.restart_lag(now, false);
             let _ = self.store.add_gap(now - slept, now, "sleep");
         } else if (d_wall - d_tick).abs() > JUMP_S {
             info!("wall clock moved {} s against the tick count", d_wall - d_tick);
@@ -280,6 +289,20 @@ impl Writer {
         Ok(rows.len())
     }
 
+    /// NET-75: starts a new lag window at `now`; events stamped earlier no longer count.
+    fn restart_lag(&mut self, now: i64, keep_previous: bool) {
+        if let Some(s) = self.svc.session.lock().unwrap().as_ref() {
+            let c = s.consumer();
+            c.lag_from.store(timeutil::now_filetime(), Ordering::Relaxed);
+            let last = c.lag_max_ms.swap(0, Ordering::Relaxed);
+            if keep_previous {
+                self.lag_previous_hour_ms = Some(last);
+            }
+        }
+        self.lag_window_at = Instant::now();
+        self.lag_window_from = now;
+    }
+
     fn publish(&self) {
         let session = self.svc.session.lock().unwrap();
         let s = session.as_ref();
@@ -297,6 +320,8 @@ impl Writer {
                 "callback_max_us": s.map(|s| s.consumer().max_ns.load(Ordering::Relaxed) / 1_000),
                 "callback_max_event": s.and_then(|s| crate::etw::slowest_event(s.consumer().max_event.load(Ordering::Relaxed))),
                 "delivery_lag_max_ms": s.map(|s| s.consumer().lag_max_ms.load(Ordering::Relaxed)),
+                "delivery_lag_since": timeutil::rfc3339(self.lag_window_from),
+                "delivery_lag_previous_hour_ms": self.lag_previous_hour_ms,
             },
             "collector": c.stats,
             "pending_rows": c.pending_len(),
@@ -308,6 +333,15 @@ impl Writer {
                 "last_error": self.last_error,
             },
             "adapters": self.adapters,
+            "maps": {
+                "collector": c.map_sizes(),
+                "writer_sources": self.apps.len(),
+                "identities": self.identities.len(),
+                "store_hosts": self.store.cache_sizes().0,
+                "store_names": self.store.cache_sizes().1,
+                "store_apps": self.store.cache_sizes().2,
+                "counters": self.counters.len(),
+            },
         });
         *self.svc.runtime.lock().unwrap() = v;
     }
@@ -315,6 +349,9 @@ impl Writer {
     fn step(&mut self) {
         let now = now_unix();
         self.detect_jumps(now);
+        if self.lag_window_at.elapsed() >= LAG_WINDOW {
+            self.restart_lag(now, true);
+        }
         let refresh = self.svc.session.lock().unwrap().as_ref().is_some_and(|s| s.consumer().refresh_adapters.swap(false, Ordering::Relaxed));
         if self.adapters_at.elapsed() >= ADAPTERS_EVERY || (refresh && self.adapters_at.elapsed() >= ADAPTERS_MIN) {
             self.refresh_adapters();
@@ -445,6 +482,9 @@ pub fn run(opts: Options) -> Result<Arc<Service>, String> {
         last_tick: tick_s(),
         last_unbiased: unbiased_s(),
         last_write: None,
+        lag_window_at: Instant::now(),
+        lag_window_from: now,
+        lag_previous_hour_ms: None,
         rows_written: 0,
         new_apps: 0,
         errors: 0,

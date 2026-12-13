@@ -183,6 +183,8 @@ pub struct Consumer {
     pub max_event: AtomicU64,
     /// Longest delay between an event's timestamp and its delivery.
     pub lag_max_ms: AtomicU64,
+    /// NET-75: events stamped before this FILETIME (a resume, the current hour's start) do not count toward the lag.
+    pub lag_from: std::sync::atomic::AtomicI64,
     /// Kernel-Process (event id, pid) in arrival order; the probe only.
     pub record: Option<Mutex<Vec<(u16, u32)>>>,
     names: Names,
@@ -198,6 +200,7 @@ impl Consumer {
             max_ns: AtomicU64::new(0),
             max_event: AtomicU64::new(0),
             lag_max_ms: AtomicU64::new(0),
+            lag_from: std::sync::atomic::AtomicI64::new(0),
             record: None,
             names: Names::new(),
         }
@@ -257,8 +260,10 @@ unsafe extern "system" fn on_event(rec: *mut EVENT_RECORD) {
     let c = &*(r.UserContext as *const Consumer);
     c.events.fetch_add(1, Ordering::Relaxed);
     let began = std::time::Instant::now();
-    let lag_ms = (timeutil::now_filetime() - r.EventHeader.TimeStamp).max(0) as u64 / 10_000;
-    c.lag_max_ms.fetch_max(lag_ms, Ordering::Relaxed);
+    if r.EventHeader.TimeStamp >= c.lag_from.load(Ordering::Relaxed) {
+        let lag_ms = (timeutil::now_filetime() - r.EventHeader.TimeStamp).max(0) as u64 / 10_000;
+        c.lag_max_ms.fetch_max(lag_ms, Ordering::Relaxed);
+    }
     handle(c, rec);
     let ns = began.elapsed().as_nanos() as u64;
     c.busy_ns.fetch_add(ns, Ordering::Relaxed);

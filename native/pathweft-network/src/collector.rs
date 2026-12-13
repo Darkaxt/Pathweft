@@ -156,6 +156,8 @@ pub struct Stats {
     pub last_event: i64,
     /// Bytes counted since start per interface class: [rx, tx].
     pub bytes: [[u64; 2]; 5],
+    /// NET-75: pending seconds stamped over a minute ahead of the clock, moved to the current second.
+    pub restamped_ahead: u64,
 }
 
 pub struct Collector {
@@ -401,6 +403,20 @@ impl Collector {
     /// Removes and returns the seconds before `before`; unidentified sources
     /// are resolved from what is known now (a late stop event names them).
     pub fn take(&mut self, before: i64) -> Vec<(Key, Val)> {
+        // NET-75: a second stamped far ahead (the clock moved back) would wait unwritten until the clock
+        // caught up; it is written now, at the last second before `before`, keeping its bytes.
+        let ahead: Vec<Key> = self.pending.keys().filter(|k| k.t > before + AHEAD_S).cloned().collect();
+        for k in ahead {
+            let v = self.pending.remove(&k).expect("listed");
+            self.stats.restamped_ahead += 1;
+            let e = self.pending.entry(Key { t: before - 1, ..k }).or_default();
+            e.rx += v.rx;
+            e.tx += v.tx;
+            if e.dns.is_none() && v.dns.is_some() {
+                e.dns = v.dns;
+                e.dns_match = v.dns_match;
+            }
+        }
         let keys: Vec<Key> = self.pending.keys().filter(|k| k.t < before).cloned().collect();
         let mut out: HashMap<Key, Val> = HashMap::with_capacity(keys.len());
         for k in keys {
@@ -427,6 +443,13 @@ impl Collector {
             d.answers.retain(|_, a| a.t > dns_horizon);
         }
         self.dns.retain(|_, d| !d.answers.is_empty());
+        // NET-75: maps that grew in a burst give their memory back once they are mostly empty.
+        trim(&mut self.procs);
+        trim(&mut self.dns);
+        trim(&mut self.pending);
+        for d in self.dns.values_mut() {
+            trim(&mut d.answers);
+        }
         let mut v: Vec<(Key, Val)> = out.into_iter().collect();
         v.sort_by_key(|(k, _)| k.t);
         v
@@ -435,6 +458,21 @@ impl Collector {
     /// Number of (second, connection) entries not drained yet.
     pub fn pending_len(&self) -> usize {
         self.pending.len()
+    }
+
+    /// NET-75: entries per map, for the health report.
+    pub fn map_sizes(&self) -> serde_json::Value {
+        serde_json::json!({"procs": self.procs.len(), "dns_pids": self.dns.len(), "dns_answers": self.dns.values().map(|d| d.answers.len()).sum::<usize>(), "locals": self.locals.len(), "pending": self.pending.len()})
+    }
+}
+
+/// A pending second more than this far past the drain point is stamped ahead of the clock.
+const AHEAD_S: i64 = 60;
+
+/// Shrinks a map whose capacity is over four times what it holds (and over 1,024 entries).
+fn trim<K: std::hash::Hash + Eq, V>(map: &mut HashMap<K, V>) {
+    if map.capacity() > 1024 && map.capacity() > map.len() * 4 {
+        map.shrink_to(map.len() * 2);
     }
 }
 
@@ -501,6 +539,25 @@ mod tests {
         assert_eq!(v.dns.as_deref(), Some("speed.cloudflare.com"));
         assert_eq!(v.dns_match, MATCH_SAME_PID);
         assert!(c.take(200).is_empty());
+    }
+
+    #[test]
+    fn seconds_stamped_ahead_of_the_clock_are_written_now_with_their_bytes() {
+        let mut c = collector();
+        c.process_start(7201, 101, "curl.exe");
+        assert!(c.image_exe(7201, r"\Device\HarddiskVolume3\Windows\System32\curl.exe"));
+        // The clock moved back an hour: an event stamped 3,700 s past the drain point.
+        c.network(3800, &ev(7201, 900, PROTO_TCP, Direction::Send, "198.51.100.20", "192.168.1.10", 443, 50000));
+        c.network(101, &ev(7201, 100, PROTO_TCP, Direction::Send, "198.51.100.20", "192.168.1.10", 443, 50000));
+        let rows = c.take(102);
+        assert_eq!(rows.len(), 1);
+        assert_eq!((rows[0].0.t, rows[0].1.tx), (101, 1000));
+        assert_eq!(c.stats.restamped_ahead, 1);
+        assert_eq!(c.pending_len(), 0);
+        // Within a minute ahead stays where it is.
+        c.network(150, &ev(7201, 10, PROTO_TCP, Direction::Send, "198.51.100.20", "192.168.1.10", 443, 50000));
+        assert!(c.take(102).is_empty());
+        assert_eq!(c.pending_len(), 1);
     }
 
     #[test]

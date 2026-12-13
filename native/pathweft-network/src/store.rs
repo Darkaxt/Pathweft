@@ -166,6 +166,17 @@ pub struct Store {
     apps: HashMap<String, i64>,
 }
 
+/// NET-75: cached row ids; a cache over its cap starts again empty.
+const HOSTS_CACHED: usize = 20_000;
+const APPS_CACHED: usize = 5_000;
+
+impl Store {
+    /// Entries in the id caches (hosts, names, apps), for the health report.
+    pub fn cache_sizes(&self) -> (usize, usize, usize) {
+        (self.hosts.len(), self.names.len(), self.apps.len())
+    }
+}
+
 /// Opens the database read-only (pipe requests).
 pub fn open_read(path: &Path) -> Result<Connection, String> {
     let c = Connection::open_with_flags(path, OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX).map_err(err)?;
@@ -244,8 +255,8 @@ impl Store {
                 )
                 .map_err(err)?;
         }
-        if self.apps.len() > 50_000 {
-            self.apps.clear();
+        if self.apps.len() > APPS_CACHED {
+            self.apps = HashMap::new();
         }
         self.apps.insert(a.key.clone(), id);
         Ok((id, new))
@@ -263,8 +274,8 @@ impl Store {
         let s = ip.to_string();
         self.conn.execute("INSERT OR IGNORE INTO hosts(ip) VALUES(?1)", [&s]).map_err(err)?;
         let id: i64 = self.conn.query_row("SELECT id FROM hosts WHERE ip=?1", [&s], |r| r.get(0)).map_err(err)?;
-        if self.hosts.len() > 200_000 {
-            self.hosts.clear();
+        if self.hosts.len() > HOSTS_CACHED {
+            self.hosts = HashMap::new();
         }
         self.hosts.insert(ip, id);
         Ok(id)
@@ -276,8 +287,8 @@ impl Store {
         }
         self.conn.execute("INSERT OR IGNORE INTO names(name) VALUES(?1)", [name.as_ref()]).map_err(err)?;
         let id: i64 = self.conn.query_row("SELECT id FROM names WHERE name=?1", [name.as_ref()], |r| r.get(0)).map_err(err)?;
-        if self.names.len() > 200_000 {
-            self.names.clear();
+        if self.names.len() > HOSTS_CACHED {
+            self.names = HashMap::new();
         }
         self.names.insert(name.clone(), id);
         Ok(id)
@@ -296,8 +307,8 @@ impl Store {
             Err(e) => {
                 let _ = self.conn.execute_batch("ROLLBACK");
                 // Cached ids may name rows that were rolled back.
-                self.hosts.clear();
-                self.names.clear();
+                self.hosts = HashMap::new();
+                self.names = HashMap::new();
                 Err(e)
             }
         }

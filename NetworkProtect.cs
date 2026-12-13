@@ -17,7 +17,8 @@ namespace FileExplorer;
 // hosts first; a new program to review is marked in First Seen, and each row's menu mutes or snoozes
 // its notices (NET-42; the digest card is gone). A block is a Windows Firewall rule the network service creates for
 // the app's program path; Pathweft sends protect_set and protect_enable only from
-// these controls, never from MCP or the command line. Rules kept from a GlassWire
+// these controls and protect_set from the MCP tool set_firewall_block after the owner's Apply in its review window
+// (MCP-11), never from the command line. Rules kept from a GlassWire
 // migration and folder blocks (NetworkMigration.cs) count as Pathweft's own.
 internal sealed partial class PerformancePanel
 {
@@ -45,7 +46,7 @@ internal sealed partial class PerformancePanel
     ProtectRow[] protectRows=[];
     bool protectOn=true,protectBusy,protectLoaded;
     CancellationTokenSource protectCancel;Task protectLoad=Task.CompletedTask,protectChange=Task.CompletedTask;
-    static readonly string[] ProtectNeverBlock={"svchost.exe","lsass.exe","services.exe","tailscaled.exe","tailscale-ipn.exe","pathweft-netd.exe","pathweft.exe"};
+    internal static readonly string[] ProtectNeverBlock={"svchost.exe","lsass.exe","services.exe","tailscaled.exe","tailscale-ipn.exe","pathweft-netd.exe","pathweft.exe"};
     // #50 item 9 (NET-72): Protect's status is the Maintenance status bar: the app as a chip, the result as a pill, the explanation as the note.
     MaintenanceStatusBar protectBar;MaintenanceStatusBar.Summary? protectSaid;
     static MaintenanceStatusBar.Pill Said(string text,string tone)=>new(text,tone);

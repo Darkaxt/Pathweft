@@ -74,6 +74,10 @@ pub struct Cache {
 }
 
 impl Cache {
+    pub fn len(&self) -> usize {
+        self.map.len()
+    }
+
     pub fn get(&mut self, path: &str) -> ImageInfo {
         let meta = std::fs::metadata(path).ok();
         let (len, mtime) = (meta.as_ref().map(|m| m.len()).unwrap_or(0), meta.as_ref().and_then(|m| m.modified().ok()));
@@ -84,8 +88,9 @@ impl Cache {
             }
         }
         let info = inspect(path);
-        if self.map.len() > 20_000 {
-            self.map.clear();
+        // NET-75: at most 2,000 images; a full cache is replaced so its memory is freed.
+        if self.map.len() > 2_000 {
+            self.map = HashMap::new();
         }
         self.map.insert(key, (len, mtime, info.clone()));
         info

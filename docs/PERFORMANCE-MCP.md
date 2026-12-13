@@ -27,7 +27,8 @@ the installed `pathweft-monitor` skill. The gate launches the installed
 server name "Pathweft" rather than a version, so updates need no rebinding, and
 admits only `get_`/`list_`/`find_`/`search_` tools. Do not register the executable
 directly as a per-chat MCP server. Pathweft keeps the `--performance-mcp`
-argument and the server name stable, and gives every tool one of those prefixes.
+argument and the server name stable, and gives every read tool one of those
+prefixes; the review-gated write tools use `set_`.
 Outside the gate, any client can start Pathweft.exe with the single argument
 `--performance-mcp` over stdio. Use the same portable location
 or PATHWEFT_PROFILE as the browser to select its recorded history. This entry
@@ -158,8 +159,33 @@ structured errors, and paths must be absolute local or UNC.
     service's first row nothing was recorded. Loopback is not recorded at
     this tier.
   - Nothing is blocked, allowed or changed; the tools only read.
+- Control D (MCP-10, S189), from the log Pathweft collects (Settings > Services >
+  Control D) and, for rules, Control D itself with the token saved in Pathweft:
+  - get_controld_status: on or off, `token_saved` (the token is never given),
+    `write_token_needed`, the endpoints and the main one, kept days, the last
+    collection, error and retry, and the span of the collected log.
+  - get_controld_decisions(last_minutes, from, to, endpoint, domain, decision,
+    offset, limit): decisions newest first; `endpoint` by id or name, `domain`
+    with its subdomains, `decision` blocked, allowed, redirected or failed;
+    paged like the other tools; `gaps` are periods whose log was not read.
+  - get_controld_summary(last_minutes, from, to, endpoint): counts per decision
+    and the 20 domains asked most often in each.
+  - get_controld_rule(domain, endpoint): the domain's custom rule in the
+    endpoint's profile (default the main endpoint), the profile and folders.
+- Firewall: get_firewall_blocks lists Pathweft's own blocks (app, name,
+  direction, whether the rule is still present), whether Protect is on, folder
+  blocks and the count of migrated rules.
+- Write tools (MCP-11, S189): set_controld_rule(domain, action block, allow or
+  remove, endpoint, enabled, folder, comment) and set_firewall_block(app,
+  direction in or out, block). Each call opens Pathweft's own review window on
+  the desktop; nothing changes unless the owner presses Apply there. The answer's
+  `state` is Confirmed, Not confirmed, Not applied, Write token needed, Nothing
+  to change or Declined (closed, cancelled, or unanswered for 10 minutes), with
+  `detail`, `review` (what the window showed) and `after`. The Control D token
+  never leaves Pathweft. The gate admits the `set_` tools once LLM Coordinator
+  allows that prefix.
 
-Nothing is applied, cleaned or uninstalled. Since 1.1.69, reads that Windows keeps
+Apart from those two write tools, nothing is applied, cleaned or uninstalled. Since 1.1.69, reads that Windows keeps
 for administrators use the administrator session (boot diagnostics, the Security
 check, folders only administrators can list). The installed copy starts that session
 through its on-demand task after your one approval, never with a prompt, and ends it

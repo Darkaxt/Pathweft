@@ -1,6 +1,11 @@
 # Every release's notes, newest first, shown by What's new (WhatsNewWindow.cs).
 # "## version | date | title", then the notes: "- " a point, a line in ** ** a heading, anything else a paragraph.
 
+## 1.1.217 | 2026-12-14 | Agents can read Control D and ask for changes
+- **Agents (MCP)**: agents can read Control D's decisions, counts per decision with the busiest domains, and a domain's rule, plus Pathweft's own firewall blocks. The token is never shown to them.
+- **Agents (MCP)**: an agent can ask to block, allow or remove a domain's Control D rule, or to block or allow an app's traffic with Pathweft's firewall rule. Each request opens Pathweft's review window on top of your desktop; nothing changes unless you press Apply, and closing it or leaving it for 10 minutes declines.
+- **Network monitor service**: keeps its memory bounded on a PC that runs for weeks, and handles a clock moved back without holding traffic.
+
 ## 1.1.216 | 2026-12-13 | Change Control D rules from the log
 - **Control D tab**: right-click a decision or press the … button next to its domain to Block, Allow, Edit or Remove the domain's rule. A review shows the profile, the endpoints using it and the rule now and after; nothing changes until Apply, and the result is read back from Control D as Confirmed or Not confirmed.
 - **Control D**: changes need a Write token; with a token that can only read, the menu says Write token needed.

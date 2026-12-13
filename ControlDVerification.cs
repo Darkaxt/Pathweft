@@ -397,6 +397,7 @@ public partial class MainWindow
                 && shown.Pills.Any(p => p.EndsWith(" gap") || p.EndsWith(" gaps")) && shown.Note?.StartsWith("Over 1,000 decisions in one second") == true,
                 "CTRLD-04 over 24 hours the status lists the count, the collection and the gap: " + string.Join(", ", shown.Pills) + " | " + shown.Note);
             await VerifyControlD187(check, settle, fake);
+            await VerifyControlDMcp(check, fake, n);
             CaptureNetwork("10-controld");
             // CTRLD-03: decisions past the kept day are removed.
             ControlDCollector.Now = () => start.AddSeconds(86_400 - 1000);

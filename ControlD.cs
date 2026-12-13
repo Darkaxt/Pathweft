@@ -416,6 +416,40 @@ internal sealed class ControlDStore:IDisposable
         return rows.ToArray();
     }
 
+    // MCP-10: decisions for the MCP tools, newest first, filtered by domain (with its subdomains) and class, paged with the total.
+    static string Filter(string endpoint,string domain,int? decision)=>Where(endpoint)
+        +(domain==null?"":" AND (domain=$d OR domain LIKE $s ESCAPE '\\')")
+        +(decision switch{0=>" AND action=0",1=>" AND action=1",2=>" AND action IN (2,3)",3=>" AND action NOT IN (0,1,2,3)",_=>""});
+    static (string,object)[] FilterValues(string endpoint,long fromMs,long toMs,string domain)=>
+        [("$e",endpoint),("$f",fromMs),("$t",toMs),("$d",domain),("$s",domain==null?null:"%."+domain.Replace("\\","\\\\").Replace("%","\\%").Replace("_","\\_"))];
+    internal (ControlDDecision[] Rows,int Total) Page(string endpoint,long fromMs,long toMs,string domain,int? decision,int offset,int limit)
+    {
+        string where=Filter(endpoint,domain,decision);var values=FilterValues(endpoint,fromMs,toMs,domain);
+        int total;
+        using(var count=Command($"SELECT count(*) FROM decisions WHERE {where}",values))total=Convert.ToInt32(count.ExecuteScalar(),CultureInfo.InvariantCulture);
+        using var command=Command($"SELECT at,endpoint,domain,type,action,trigger,value,country,answers,profile FROM decisions WHERE {where} ORDER BY at DESC LIMIT $l OFFSET $o",
+            [..values,("$l",limit),("$o",offset)]);
+        using var reader=command.ExecuteReader();var rows=new List<ControlDDecision>();
+        string Text(int i)=>reader.IsDBNull(i)?"":reader.GetString(i);
+        while(reader.Read())rows.Add(new(reader.GetInt64(0),reader.GetString(1),reader.GetString(2),Text(3),reader.GetInt32(4),Text(5),Text(6),Text(7),Text(8),Text(9)));
+        return(rows.ToArray(),total);
+    }
+    // MCP-10: the domains asked most often in one decision class.
+    internal (string Domain,int Count)[] TopDomains(string endpoint,long fromMs,long toMs,int decision,int limit)
+    {
+        using var command=Command($"SELECT domain,count(*) AS n FROM decisions WHERE {Filter(endpoint,null,decision)} GROUP BY domain ORDER BY n DESC,domain LIMIT $l",
+            [..FilterValues(endpoint,fromMs,toMs,null),("$l",limit)]);
+        using var reader=command.ExecuteReader();var rows=new List<(string,int)>();
+        while(reader.Read())rows.Add((reader.GetString(0),reader.GetInt32(1)));
+        return rows.ToArray();
+    }
+    internal (long From,long To)? Span()
+    {
+        using var command=Command("SELECT min(at),max(at) FROM decisions");
+        using var reader=command.ExecuteReader();
+        return reader.Read()&&!reader.IsDBNull(0)?(reader.GetInt64(0),reader.GetInt64(1)):null;
+    }
+
     // Counts per decision class: 0 blocked, 1 allowed, 2 redirected, 3 failed.
     internal static int Class(int action)=>action switch{0=>0,1=>1,2 or 3=>2,_=>3};
     internal int[] Counts(string endpoint,long fromMs,long toMs)

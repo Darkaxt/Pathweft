@@ -111,6 +111,10 @@ impl Env for WinEnv {
         if r.is_none() {
             if self.misses.len() > 4096 {
                 self.misses.retain(|_, t| t.elapsed() < RETRY);
+                // NET-75: still full after dropping the expired ones: start again.
+                if self.misses.len() > 4096 {
+                    self.misses = HashMap::new();
+                }
             }
             self.misses.insert(pid, Instant::now());
         }
