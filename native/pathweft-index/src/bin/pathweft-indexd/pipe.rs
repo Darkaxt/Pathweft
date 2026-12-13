@@ -55,11 +55,25 @@ pub fn serve(svc: Arc<Service>) -> Result<(), String> {
         svc.connections.fetch_add(1, Ordering::Relaxed);
         let svc2 = svc.clone();
         std::thread::spawn(move || {
-            connection(&svc2, PipeStream(h));
-            svc2.connections.fetch_sub(1, Ordering::Relaxed);
+            // The slot is given back however the connection ends, a panic
+            // included; a panicking request drops only its own connection.
+            let _slot = ConnectionSlot(&svc2);
+            let stream = PipeStream(h);
+            if std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| connection(&svc2, stream))).is_err() {
+                warning!("a request panicked; its connection was closed");
+            }
         });
     }
     Ok(())
+}
+
+/// Counts one open connection until dropped.
+struct ConnectionSlot<'a>(&'a Service);
+
+impl Drop for ConnectionSlot<'_> {
+    fn drop(&mut self) {
+        self.0.connections.fetch_sub(1, Ordering::Relaxed);
+    }
 }
 
 /// Unblocks `serve` at shutdown by connecting once.
@@ -133,7 +147,7 @@ fn file_kinds(svc: &Arc<Service>, client: &ClientToken, paths: Vec<String>) -> R
     let access = CallerAccess::new(svc, client);
     let found = query::resolve_paths(&refs, &paths, false);
     let store_of = |slot: usize| refs.iter().find(|s| s.slot == slot).map(|s| s.store.clone());
-    // whether the caller may list each file's folder
+    // whether the caller may read each file
     let listable = with_access(&access, || {
         let mut unknown = Vec::new();
         let mut out = Vec::with_capacity(found.len());
@@ -151,11 +165,12 @@ fn file_kinds(svc: &Arc<Service>, client: &ClientToken, paths: Vec<String>) -> R
                 out.push(false);
                 continue;
             };
-            let psec = st.recs.get(rec.parent as usize).map(|p| p.sec).unwrap_or(0);
-            match access.listable(slot, psec) {
+            // A kind tells what the file holds: only for callers who may read
+            // the file itself (list access on a file is read access).
+            match access.listable(slot, rec.sec) {
                 Some(v) => out.push(v && !rec.is_dir()),
                 None => {
-                    unknown.push(Unknown { slot, sec: psec, dir: rec.parent });
+                    unknown.push(Unknown { slot, sec: rec.sec, dir: r });
                     out.push(false);
                 }
             }

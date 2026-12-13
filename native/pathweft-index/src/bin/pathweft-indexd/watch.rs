@@ -9,7 +9,7 @@
 use crate::scan::{descend, long_path, Impersonation};
 use crate::state::Slot;
 use pathweft_index::ffi::*;
-use pathweft_index::store::{Entry, Rec, Store, ATTR_DIRECTORY};
+use pathweft_index::store::{Entry, Rec, Store, ATTR_DIRECTORY, ATTR_REPARSE};
 use std::collections::{HashMap, HashSet};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, RwLock};
@@ -55,7 +55,7 @@ impl Watcher {
                     FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
                     std::ptr::null(),
                     OPEN_EXISTING,
-                    FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OVERLAPPED,
+                    FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OVERLAPPED | FILE_FLAG_OPEN_NO_RECALL,
                     std::ptr::null_mut(),
                 )
             };
@@ -262,6 +262,9 @@ pub fn relist(
             if d == s.root {
                 // The root's path is the store's name (`H:`, `\\server\share`).
                 resolved.push((d, s.name(s.root).to_string()));
+            } else if s.get(d).is_some_and(|r| r.is_dir() && r.attrs & ATTR_REPARSE != 0) {
+                // Became a link or junction: not followed, as in the scan.
+                continue;
             } else if s.get(d).is_some_and(|r| r.is_dir()) && s.full_path(d, &mut path) {
                 resolved.push((d, path.clone()));
             } else {
@@ -286,9 +289,14 @@ pub fn relist(
     let mut updates: Vec<(u32, Entry)> = Vec::new();
     let mut adds: Vec<(u32, Entry)> = Vec::new();
     let mut gone: HashSet<u32> = HashSet::new();
+    // Folders that became links or junctions in this listing are not followed.
+    let mut linked: HashSet<u32> = HashSet::new();
     for (dir, path) in resolved {
         if gone.contains(&dir) {
             applied.missing.push(dir);
+            continue;
+        }
+        if linked.contains(&dir) {
             continue;
         }
         let Some(listed) = list(&path) else {
@@ -305,6 +313,9 @@ pub fn relist(
                     if !same(&rec, &name, &e) {
                         if rec.is_dir() {
                             applied.touched_dirs.push(r);
+                            if e.attrs & ATTR_REPARSE != 0 {
+                                linked.insert(r);
+                            }
                         }
                         updates.push((r, e));
                         applied.updated += 1;
@@ -348,6 +359,7 @@ pub fn relist(
         return applied;
     }
     let mut s = store.write().unwrap();
+    s.refresh_clock();
     if !gone.is_empty() {
         // Everything below a removed folder goes with it.
         let root = s.root;

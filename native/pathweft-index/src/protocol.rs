@@ -13,6 +13,8 @@ pub const PIPE_NAME: &str = r"\\.\pipe\PathweftIndex";
 pub const PROTOCOL_VERSION: u32 = 2;
 pub const MAX_FRAME: usize = 64 << 20;
 pub const MAX_COUNT: u32 = 100_000;
+/// Deepest query page start the service accepts.
+pub const MAX_OFFSET: u32 = 1_000_000;
 
 #[derive(Serialize, Deserialize, Debug, Clone)]
 #[serde(tag = "op", rename_all = "snake_case")]

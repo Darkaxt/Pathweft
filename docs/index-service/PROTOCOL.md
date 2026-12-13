@@ -33,7 +33,10 @@ allow impersonation: in C# create the stream with
 ```
 
 Query fields other than `query` are optional (defaults: offset 0, count 0 =
-total only, sort `name` ascending, switches off, `visible_only` false). `count` is capped at 100,000.
+total only, sort `name` ascending, switches off, `visible_only` false). `count` is capped at 100,000;
+an `offset` above 1,000,000 is refused. `magic:` and `mismatch:` terms, like
+`content:`, return only files the caller may read; `file_kinds` gives a kind
+only for files the caller may read.
 Sort keys: `name`, `path`, `size`, `extension`, `created`, `modified`.
 
 The expression language is the subset of Everything's syntax Pathweft uses

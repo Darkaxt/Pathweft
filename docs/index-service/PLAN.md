@@ -497,7 +497,61 @@ Source:
   old record number comes back as a new record; compaction shares equal names
   and trims the arena.
 
-Known, unchanged: queries read in chunks and build the page under a second
-lock, so a record replaced in between can show the new file (as NTFS record
-reuse already could); slot reuse makes this slightly more frequent.
+- Rebased onto Pathweft 54cb05c (2026-12-13): the free list and reclaim also
+  clear the slot's content kind, newest change and counts; `shrink` also trims
+  `newest` (requested by the Pathweft thread).
+
+QA review (Gemini thread "Pathweft Index QA", reports of 2026-12-13 against the
+earlier base and against 54cb05c; findings checked against the code here):
+- Page build re-checks each record against the query (and readability with
+  content or kind terms): a record replaced between the scan and the page
+  (deleted, number or slot reused) is left out instead of showing another
+  file.
+- `regex: true` with a multibyte query shorter than six bytes panicked
+  (`q[..6]`), and the connection's slot was never given back, so 16 such
+  requests refused every client. Fixed the slice; connections now release
+  their slot in a Drop guard and a panicking request closes only its own
+  connection.
+- `offset` above 1,000,000 is refused; `count: 0` no longer builds a heap of
+  `offset` entries. `size:<0` no longer matches empty files.
+- USN apply removed every changed record without a path to the root at once.
+  A folder moved into a folder created in a later journal buffer was removed
+  with its whole subtree (its children get no journal entry). Such records
+  now get 30 s to become attached before they are removed. (The QA's live
+  count of 58,150 unreachable D: records was a timing artifact of its own
+  check; the code path is still wrong, so it is fixed.)
+- The volume is opened again for every re-read, so a grown MFT is read whole.
+- `apply_batch` detaches moved records first as well: a file moved out of a
+  folder whose record is reused as a file in the same batch took its size
+  and count out through the new file and its parents (live drift of 18 files
+  and 5 folders in D:\Temp counts). A moved folder keeps its newest change.
+- Folder roots refresh the newest-change clock on every relist; before, after
+  a day of uptime every new date counted as "in the future" and was ignored.
+- Content kinds: `magic:` and `mismatch:` return only files the caller may
+  read (they listed kinds of SYSTEM-only files to any user), and `file_kinds`
+  checks the file's own security instead of its folder's. The kind reader
+  does not follow a file that became a link; a file that failed to read is
+  retried once its size or date changes; only volumes with new kinds are
+  saved every 15 minutes (all four, about 84 MB, were rewritten each time).
+- Folder watcher opens its root with `FILE_FLAG_OPEN_NO_RECALL`; a watched
+  folder that became a link or junction is no longer listed through.
+
+- SPEC IDX-11 amended: header reads for content kinds are the owner's
+  COLS-07 decision (2026-12-03, confirmed by the Pathweft thread); the
+  amendment states their limits and the readable-only answers above.
+- Rust gate, ticket b6e7e6b7 (correction of the release-build external
+  failure, re-pinning both checks): unit tests attempt 4, library 48 and
+  service binary 25 passed, 0 failed, no warnings (workflow 3dba6e95); release
+  build attempt 3 passed, no warnings (workflow fec7aaf8); both with verified
+  tree exit. Read-only smoke: the new `pwindex status` against the installed
+  1.1.198 service prints no memory line (the service sends none).
+- Remaining for IS11 COMPLETE: after Pathweft releases this commit, a
+  read-only check of the installed service: the `memory` split in status, the
+  reclaim and compaction log lines, store memory staying near the post-load
+  size, and `sizes D:\` agreeing with `status` items.
+
+Not changed here (recorded for a later stage):
+`folder_sizes` holding one read lock over the whole store; a single map for
+folder metadata; content.rs case folding; shutdown not joining workers;
+query-language gaps (B14); `garbage` over-counting shared names.
 

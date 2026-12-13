@@ -396,8 +396,16 @@ fn record_offset(runs: &[Run], record: u64, rs: u64, cluster: u64) -> Option<u64
     None
 }
 
+/// How long a changed record may stay without a path to the root before it is
+/// removed. A folder moved into a folder created in a later journal buffer is
+/// re-read with its new parent before that parent arrives, and its children get
+/// no journal entry of their own, so removing it at once would lose the whole
+/// subtree.
+const UNATTACHED_GRACE: Duration = Duration::from_secs(30);
+
 /// Re-reads changed records and applies them in one write-locked batch.
-fn apply(vol: &Volume, slot: &Slot, frns: &[u64], buf: &mut Vec<u8>) -> Result<u64, String> {
+/// Records left without a path to the root are noted in `unattached`.
+fn apply(vol: &Volume, slot: &Slot, frns: &[u64], buf: &mut Vec<u8>, unattached: &mut HashMap<u32, Instant>) -> Result<u64, String> {
     let mut seen = HashSet::new();
     let mut changes: Vec<(u32, Option<Entry>)> = Vec::new();
     for &frn in frns {
@@ -419,15 +427,37 @@ fn apply(vol: &Volume, slot: &Slot, frns: &[u64], buf: &mut Vec<u8>) -> Result<u
     let store = slot.store();
     let mut st = store.write().unwrap();
     st.apply_batch(&changes);
-    // Entries that do not hang below the root ($Extend metadata) are removed.
     let mut path = String::new();
+    let now = Instant::now();
     for (r, e) in &changes {
         let Some(i) = st.index_of(*r) else { continue };
         if e.is_some() && i != st.root && !st.full_path(i, &mut path) {
-            st.set(*r, None);
+            unattached.entry(*r).or_insert(now);
         }
     }
     Ok(changes.len() as u64)
+}
+
+/// Removes the records noted by `apply` that still have no path to the root
+/// after `UNATTACHED_GRACE` ($Extend metadata, folders whose parent never came).
+fn drop_unattached(slot: &Slot, unattached: &mut HashMap<u32, Instant>) {
+    if unattached.is_empty() {
+        return;
+    }
+    let store = slot.store();
+    let mut st = store.write().unwrap();
+    let mut path = String::new();
+    unattached.retain(|&r, since| {
+        let Some(i) = st.index_of(r) else { return false };
+        if i == st.root || !st.recs[i as usize].live() || st.full_path(i, &mut path) {
+            return false;
+        }
+        if since.elapsed() < UNATTACHED_GRACE {
+            return true;
+        }
+        st.set(r, None);
+        false
+    });
 }
 
 /// Returns dead record slots for reuse and rewrites the name arena when
@@ -459,9 +489,11 @@ fn compact(slot: &Slot) {
 /// Opens, loads and follows one volume until stopped. Errors mean the volume
 /// went away or failed; the caller retries.
 fn follow(svc: &Service, slot: &Slot) -> Result<(), String> {
-    let vol = Volume::open(&slot.name)?;
     let mut first = true;
     loop {
+        // Opened for every read: the valid MFT size is taken at open and the
+        // MFT may have grown since the last read.
+        let vol = Volume::open(&slot.name)?;
         // Record the position, read the MFT, then replay from that position.
         let journal = match vol.query_journal()? {
             Some(j) => j,
@@ -494,6 +526,7 @@ fn follow(svc: &Service, slot: &Slot) -> Result<(), String> {
         let mut j = journal;
         let mut buf = vec![0u8; USN_BUFFER];
         let mut rec_buf = Vec::new();
+        let mut unattached: HashMap<u32, Instant> = HashMap::new();
         let mut checked = Instant::now();
         let mut ready = false;
         let reason = loop {
@@ -505,7 +538,7 @@ fn follow(svc: &Service, slot: &Slot) -> Result<(), String> {
             }
             match vol.read_journal(j, &mut buf) {
                 Ok((next, frns)) => {
-                    let applied = apply(&vol, slot, &frns, &mut rec_buf)?;
+                    let applied = apply(&vol, slot, &frns, &mut rec_buf, &mut unattached)?;
                     let idle = next == j.next;
                     j.next = next;
                     {
@@ -519,6 +552,7 @@ fn follow(svc: &Service, slot: &Slot) -> Result<(), String> {
                             slot.set_state("ready");
                             ready = true;
                         }
+                        drop_unattached(slot, &mut unattached);
                         compact(slot);
                         slot.wait(POLL);
                     }

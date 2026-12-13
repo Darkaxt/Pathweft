@@ -456,6 +456,13 @@ impl Store {
         }
     }
 
+    /// Moves the "later than now" limit for newest changes to the current
+    /// time. Call before applying changes to a store that lives long (it is
+    /// set when the store is made).
+    pub fn refresh_clock(&mut self) {
+        self.future = future_limit();
+    }
+
     /// Applies one batch of re-read records (journal order, each record once).
     /// NTFS reuses record numbers: a record deleted as a file and reused as a
     /// folder can come after a new child of that folder, which would add the
@@ -463,16 +470,25 @@ impl Store {
     /// folder. Records whose kind changes (or that are gone) are removed first,
     /// so a child seen early is kept by the dead record, as `set` already does.
     pub fn apply_batch(&mut self, changes: &[(u32, Option<Entry>)]) {
-        self.future = future_limit();
+        self.refresh_clock();
         for (key, new) in changes {
             let Some(r) = self.index_of(*key) else { continue };
             let Some(old) = self.get(r) else { continue };
-            let kind_changed = match new {
+            // A moved record is detached too: its old parent may be one of
+            // the records reused in this batch, and taking its size out later
+            // would go through the reused record and its new parents.
+            let detach = match new {
                 None => true,
-                Some(e) => (e.attrs & ATTR_DIRECTORY != 0) != old.is_dir(),
+                Some(e) => (e.attrs & ATTR_DIRECTORY != 0) != old.is_dir() || self.index_of(e.parent) != Some(old.parent),
             };
-            if kind_changed {
+            if detach {
+                // a moved folder keeps the newest change of what it holds
+                let moved = new.as_ref().is_some_and(|e| e.attrs & ATTR_DIRECTORY != 0 && old.is_dir());
+                let newest = if moved { self.newest.get(&r).copied() } else { None };
                 self.set_index(r, None, NONE);
+                if let Some(t) = newest {
+                    self.newest.insert(r, t);
+                }
             }
         }
         for (key, new) in changes {
@@ -847,6 +863,7 @@ impl Store {
         self.recs.shrink_to_fit();
         self.kinds.shrink_to_fit();
         self.counts.shrink_to_fit();
+        self.newest.shrink_to_fit();
         self.keys.shrink_to_fit();
         self.arena.shrink_to_fit();
     }
@@ -1024,6 +1041,25 @@ mod tests {
     }
 
     #[test]
+    fn a_reclaimed_slot_carries_no_counts_dates_or_kinds() {
+        let mut s = Store::new(5, "C:", 64);
+        s.set(20, Some(&dated(5, "old", true, T0 + 9 * HOUR)));
+        s.set(30, Some(&dated(20, "f.bin", false, T0)));
+        assert!(s.set_kind(ix(&s, 30), 1, T0, 3));
+        s.set(30, None);
+        s.set(20, None);
+        assert_eq!(reclaim(&mut s), 2);
+        s.set(21, Some(&dated(5, "new", true, T0)));
+        s.set(31, Some(&dated(5, "g.bin", false, T0)));
+        let (d, f) = (ix(&s, 21), ix(&s, 31));
+        assert_eq!(s.free_slots(), 0);
+        assert_eq!(s.newest(d), T0);
+        assert_eq!(s.counts(d), (0, 0));
+        assert_eq!(s.kind(f), 0);
+        assert_eq!(s.recs[s.root as usize].size, 1);
+    }
+
+    #[test]
     fn compaction_shares_names_and_trims_the_arena() {
         let mut s = sample();
         s.shrink();
@@ -1118,6 +1154,32 @@ mod tests {
         s.apply_batch(&[(31, Some(entry(5, "file", 3, false))), (41, None)]);
         assert_eq!(s.recs[ix(&s, 31) as usize].size, 3);
         assert_eq!(s.recs[ix(&s, 5) as usize].size, total - 1000 - 9 + 3);
+    }
+
+    #[test]
+    fn a_batch_moves_a_child_out_of_a_folder_reused_as_a_file() {
+        // The live D:\Temp drift: sub's file moves to dir, and sub's record
+        // is reused for a file in the same batch, listed first.
+        let mut s = sample();
+        let (files, dirs) = s.counts(ix(&s, 5));
+        s.apply_batch(&[(21, Some(entry(5, "reused.txt", 3, false))), (31, Some(entry(20, "c.bin", 1000, false)))]);
+        assert_eq!(s.recs[ix(&s, 21) as usize].size, 3);
+        assert_eq!(s.recs[ix(&s, 20) as usize].size, 1100);
+        assert_eq!(s.recs[ix(&s, 5) as usize].size, 1110);
+        assert_eq!(s.counts(ix(&s, 20)), (2, 0));
+        assert_eq!(s.counts(ix(&s, 5)), (files + 1, dirs - 1));
+    }
+
+    #[test]
+    fn a_moved_folder_keeps_its_newest_change_in_a_batch() {
+        let mut s = Store::new(5, "D:", 64);
+        s.set(20, Some(&dated(5, "a", true, T0)));
+        s.set(21, Some(&dated(5, "b", true, T0)));
+        s.set(22, Some(&dated(20, "inner", true, T0)));
+        s.set(30, Some(&dated(22, "new.txt", false, T0 + 2 * HOUR)));
+        s.apply_batch(&[(22, Some(dated(21, "inner", true, T0)))]);
+        assert_eq!(s.newest(ix(&s, 22)), T0 + 2 * HOUR);
+        assert_eq!(s.newest(ix(&s, 21)), T0 + 2 * HOUR);
     }
 
     #[test]
