@@ -115,6 +115,9 @@ public partial class MainWindow
         void Add(long at, string endpoint, string domain, string type, int action, string trigger = "", string value = "", string country = "", string answers = "")
         { lock (fake.Rows) fake.Rows.Add(new(at * 1000, endpoint, domain, type, action, trigger, value, country, answers, "fixtureprofile")); }
         Add(n - 30, "fixturehome", "example.com", "A", 1, "default", "", "US", "192.0.2.5");
+        Add(n - 31, "fixturehome", "example.com", "AAAA", 1, "default", "", "", "2001:db8::5");
+        Add(n - 35, "fixturehome", "example.com", "A", 1, "default", "", "US", "192.0.2.5");
+        Add(n - 80, "fixturehome", "folder.example.com", "A", 1, "grule");
         Add(n - 40, "fixturehome", "ads.example.net", "A", 0, "filter", "ads_small");
         Add(n - 50, "fixturehome", "dns.google", "A", 1, "default", "", "US", "8.8.8.8");
         Add(n - 55, "fixturehome", "one.one.one.one", "AAAA", 2, "custom", "*.one.one.one.one", "AU", "2001:db8::1");
@@ -138,22 +141,22 @@ public partial class MainWindow
             Settings.ControlD = false; Settings.ControlDDays = 1; Settings.ControlDEndpoint = "";
             // CTRLD-01: Settings > Services.
             settings.Show(); settings.Body.Visibility = Visibility.Visible; settings.ShowServices(); await settle();
-            check(settings.ControlDChipsForVerification.SequenceEqual(["No Read token"]) && settings.ControlDEndpointsForVerification.Length == 0,
-                "CTRLD-01 Control D starts off, with no Read token and no endpoints until checked: " + string.Join(", ", settings.ControlDChipsForVerification));
+            check(settings.ControlDChipsForVerification.SequenceEqual(["No token"]) && settings.ControlDEndpointsForVerification.Length == 0,
+                "CTRLD-01 Control D starts off, with no token and no endpoints until checked: " + string.Join(", ", settings.ControlDChipsForVerification));
             settings.ControlDSaveForVerification("fixture-wrong-token"); await settings.ControlDCheckWork; await settle();
             var denied = settings.ControlDChipsForVerification;
-            check(denied.Contains("Read token saved") && denied.Contains("Control D refused the Read token") && settings.ControlDTokenBoxForVerification.Length == 0,
+            check(denied.Contains("Token saved") && denied.Contains("Control D refused the token") && settings.ControlDTokenBoxForVerification.Length == 0,
                 "CTRLD-01 a token Control D refuses is saved, Check shows the refusal and the box is cleared: " + string.Join(", ", denied));
             settings.ControlDSaveForVerification(FakeControlD.Token); await settings.ControlDCheckWork; await settle();
             var chips = settings.ControlDChipsForVerification;
             string file = Shared(Settings.FilePath), store = Shared(ControlDStore.FilePath) + Shared(ControlDStore.FilePath + "-wal");
-            check(chips.SequenceEqual(["Read token saved", "Analytics region: fixture", "2 endpoints"]) && settings.ControlDEndpointsForVerification.SequenceEqual(["Home PC", "Phone"]),
+            check(chips.SequenceEqual(["Token saved", "Analytics region: fixture", "2 endpoints"]) && settings.ControlDEndpointsForVerification.SequenceEqual(["Home PC", "Phone"]),
                 "CTRLD-01 Check shows the account's region and endpoint count as chips and fills the endpoint picker: " + string.Join(", ", chips) + " | " + string.Join(", ", settings.ControlDEndpointsForVerification));
             check(RemoteCredentials.Read(ControlDApi.TokenTarget) == FakeControlD.Token && settings.ControlDTokenBoxForVerification.Length == 0 && file.Contains("controld.endpoint=fixturehome")
                 && !file.Contains(FakeControlD.Token) && !store.Contains(FakeControlD.Token),
                 "CTRLD-01 the token is read back from Credential Manager and is in neither the settings file nor controld.db");
             settings.ControlDRemoveForVerification(); await settle();
-            check(RemoteCredentials.Read(ControlDApi.TokenTarget) == null && settings.ControlDChipsForVerification.FirstOrDefault() == "No Read token",
+            check(RemoteCredentials.Read(ControlDApi.TokenTarget) == null && settings.ControlDChipsForVerification.FirstOrDefault() == "No token",
                 "CTRLD-01 Remove deletes the token from Credential Manager");
             settings.ControlDSaveForVerification(FakeControlD.Token); await settings.ControlDCheckWork; await settle();
             // CTRLD-02: the widget shows with the setting and a saved token.
@@ -169,8 +172,14 @@ public partial class MainWindow
         try
         {
             // CTRLD-03: collection rounds until nothing is left to read.
-            int rounds = 0;
-            do { await ControlDCollector.RoundAsync(CancellationToken.None); rounds++; } while (ControlDCollector.State().Pending > 0 && rounds < 300);
+            int rounds = 1;
+            await ControlDCollector.RoundAsync(CancellationToken.None);
+            await performance.ControlDCardLoadForVerification; performance.ShowControlDCardForVerification();
+            await performance.ControlDCardLoadForVerification; await settle();
+            string catching = performance.ControlDCardTextForVerification;
+            check(ControlDCollector.State().Pending > 0 && catching.Contains("so far · still reading the last 24 hours"),
+                "CTRLD-02 while windows of the last 24 hours are still to read, the widget says it is catching up: " + catching);
+            while (ControlDCollector.State().Pending > 0 && rounds < 300) { await ControlDCollector.RoundAsync(CancellationToken.None); rounds++; }
             int requests = fake.LogRequests;
             ControlDDecision[] home, phone; (long Start, long End)[] gaps;
             using (var opened = ControlDStore.Open())
@@ -181,7 +190,7 @@ public partial class MainWindow
             }
             var state = ControlDCollector.State();
             var plain = home.Where(d => d.Domain != "burst.example.com").ToArray();
-            check(state.Pending == 0 && state.Error == null && state.Collected != null && requests > 26 && plain.Length == 1506
+            check(state.Pending == 0 && state.Error == null && state.Collected != null && requests > 26 && plain.Length == 1509
                 && plain.Select(d => (d.At, d.Domain)).Distinct().Count() == plain.Length && home.All(d => d.Domain != "older.example.com"),
                 $"CTRLD-03 a full window is split and every decision stored once: {plain.Length} decisions from {requests} requests in {rounds} rounds");
             check(home.Count(d => d.Domain == "burst.example.com") == 1000 && gaps.Length >= 1 && gaps.All(g => g.End - g.Start == 1) && gaps.Any(g => g.Start == n - 5000 || g.End == n - 5000),
@@ -198,7 +207,7 @@ public partial class MainWindow
             var limited = ControlDCollector.State(); asked = fake.LogRequests;
             int waited = await ControlDCollector.RoundAsync(CancellationToken.None);
             using (var opened = ControlDStore.Open())
-                check(refused.Error == "Control D refused the Read token" && refused.Retry == null && limited.Error?.StartsWith("Control D asked Pathweft to wait 120 seconds") == true
+                check(refused.Error == "Control D refused the token" && refused.Retry == null && limited.Error?.StartsWith("Control D asked Pathweft to wait 120 seconds") == true
                     && limited.Retry == DateTimeOffset.FromUnixTimeSeconds(n + 120) && waited == 0 && fake.LogRequests == asked
                     && opened.Decisions("fixturehome", 0, long.MaxValue, 10_000).Length == home.Length,
                     "CTRLD-03 a refused token and a rate limit are shown, the next round waits for the retry time and the stored decisions stay: " + refused.Error + " | " + limited.Error);
@@ -210,7 +219,7 @@ public partial class MainWindow
             await performance.ControlDCardLoadForVerification; await settle();
             string cardText = performance.ControlDCardTextForVerification;
             var bar = performance.ControlDBarForVerification.Select(p => p.Brush).ToArray();
-            check(cardText == $"{100.0 * 2 / 2507:0.#}% | {2507:N0} questions in 24 hours · blocked" && bar.Contains("NetworkAllowed") && bar.Contains("RiskHigh") && bar.Contains("Accent"),
+            check(cardText == $"{100.0 * 2 / 2510:0.#}% | 2 of {2510:N0} questions blocked in 24 hours" && bar.Contains("NetworkAllowed") && bar.Contains("RiskHigh") && bar.Contains("Accent"),
                 "CTRLD-02 the widget shows the share blocked, the questions and the decisions' bar: " + cardText + " | " + string.Join(",", bar));
             // CTRLD-04: the tab.
             var card = performance.ControlDCardForVerification;
@@ -220,12 +229,22 @@ public partial class MainWindow
                 "CTRLD-02 the widget opens the Control D tab and is marked; the endpoint picker shows with two endpoints, by name: " + performance.ControlDEndpointTextForVerification);
             var rows = performance.ControlDRowsForVerification;
             ControlDRow Row(string domain) => rows.FirstOrDefault(r => r.Domain == domain);
-            ControlDRow ads = Row("ads.example.net"), redirect = Row("one.one.one.one"), unseen = Row("unseen.example.org"), tracker = Row("tracker.example.com"), dns = Row("dns.google");
-            check(rows.Length == 1506 && rows[0].Domain == "example.com" && rows[0].Decision == "Allowed" && rows[0].Reason == "Profile default" && rows[0].Country == "US"
+            ControlDRow ads = Row("ads.example.net"), redirect = Row("one.one.one.one"), unseen = Row("unseen.example.org"), tracker = Row("tracker.example.com"), dns = Row("dns.google"), folder = Row("folder.example.com");
+            check(rows.Length == 1507 && rows.Sum(r => r.Count) == 1509 && rows[0].Domain == "example.com" && rows[0].Count == 3 && rows[0].Repeat == "×3" && rows[0].Type == "A AAAA"
+                && rows[0].Answers == "192.0.2.5, 2001:db8::5" && rows.Count(r => r.Domain == "example.com") == 1 && folder?.Reason == "Folder rule",
+                "CTRLD-04 the same question with the same decision within a minute is one row with its count and record types; a folder rule is named: "
+                + rows.Length + " rows | " + rows[0].Domain + " ×" + rows[0].Count + " " + rows[0].Type + " | " + folder?.Reason);
+            check(rows[0].Decision == "Allowed" && rows[0].Reason == "Profile default" && rows[0].Country == "US"
                 && ads?.Decision == "Blocked" && ads.Reason == "Filter: Ads small" && tracker?.Reason == "Service: Example social"
                 && redirect?.Decision == "Redirected" && redirect.Type == "AAAA" && redirect.Reason == "Custom rule: *.one.one.one.one" && unseen?.Decision == "Failed" && unseen.Reason == "Request failed",
                 "CTRLD-04 the last hour's decisions with their chips and reasons: " + rows.Length + " | " + string.Join(" | ", new[] { ads, tracker, redirect, unseen }.Select(r => r == null ? "missing" : r.Decision + ": " + r.Reason)));
-            check(Sum(performance.ControlDSlotsForVerification) == rows.Length, "CTRLD-04 the graph's slots add up to the list");
+            check(Sum(performance.ControlDSlotsForVerification) == rows.Sum(r => r.Count) && performance.ControlDChartTopForVerification > 0
+                && performance.ControlDChartRangeForVerification.Item2 > performance.ControlDChartRangeForVerification.Item1,
+                "CTRLD-04 the graph's slots add up to the list's questions, with its scale and time axis");
+            check(performance.ControlDRowsOrderForVerification.SequenceEqual([1, 2, 3]), "CTRLD-04 the toolbar, then the graph, the chips and the list, as on the CPU page");
+            performance.ControlDPauseForVerification(); bool pausedNow = !performance.ControlDFollowForVerification;
+            performance.ControlDPauseForVerification();
+            check(pausedNow && performance.ControlDFollowForVerification, "CTRLD-04 Pause on the graph stops and resumes following");
             // CTRLD-05: the network monitor's hosts name the apps.
             check(dns?.App.Contains("The curl executable") == true && redirect?.App == "The curl executable" && unseen?.App == "Not seen by the network monitor",
                 "CTRLD-05 a domain an app connected to names the app; an unknown one says so: " + dns?.App + " | " + redirect?.App + " | " + unseen?.App);
@@ -236,7 +255,7 @@ public partial class MainWindow
             check(performance.ControlDRowsForVerification.Length == 2 && Sum(performance.ControlDSlotsForVerification) == 2, "CTRLD-04 the search finds decisions by app");
             performance.ControlDSearchForVerification(""); performance.ControlDRangeForVerification(2); await Task.Delay(50); await performance.ControlDLoadForVerification; await settle();
             var shown = performance.ControlDStatusForVerification;
-            check(performance.ControlDRowsForVerification.Length == 2506 && shown.Pills.Contains($"{2506:N0} decisions") && shown.Pills.Any(p => p.StartsWith("Collected "))
+            check(performance.ControlDRowsForVerification.Length == 1508 && shown.Pills.Contains($"{2509:N0} decisions") && shown.Pills.Any(p => p.StartsWith("Collected "))
                 && shown.Pills.Any(p => p.EndsWith(" gap") || p.EndsWith(" gaps")) && shown.Note?.StartsWith("Over 1,000 decisions in one second") == true,
                 "CTRLD-04 over 24 hours the status lists the count, the collection and the gap: " + string.Join(", ", shown.Pills) + " | " + shown.Note);
             CaptureNetwork("10-controld");

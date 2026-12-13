@@ -13,7 +13,7 @@ using Microsoft.Data.Sqlite;
 namespace FileExplorer;
 
 // CTRLD-01..05: Control D, a DNS filtering service. Pathweft reads the account's endpoints and the
-// activity log (every DNS question an endpoint asked and what its profile decided) with a Read token
+// activity log (every DNS question an endpoint asked and what its profile decided) with a Read or Write token
 // kept only in Windows Credential Manager, stores the log in controld.db in the profile folder and
 // shows it in the Network view. Nothing is changed at Control D. Requests go to api.controld.com and
 // the account's analytics host over HTTPS; redirects are never followed.
@@ -42,7 +42,7 @@ internal static class ControlDApi
     static readonly HttpClient http=new(new SocketsHttpHandler{AllowAutoRedirect=false,PooledConnectionLifetime=TimeSpan.FromMinutes(5),UseCookies=false})
         {Timeout=TimeSpan.FromSeconds(30),DefaultRequestHeaders={UserAgent={new ProductInfoHeaderValue("Pathweft","1")}}};
 
-    // The saved Read token, or null. It lives only in Credential Manager.
+    // The saved API token (Read or Write; Pathweft only reads), or null. It lives only in Credential Manager.
     internal static string Token()
     {
         try{return RemoteCredentials.Read(TokenTarget) is {Length:>0} token?token:null;}
@@ -74,7 +74,7 @@ internal static class ControlDApi
                 }
                 return buffer.ToArray();
             }
-            if(status is 401 or 403)throw new ControlDException("denied","Control D refused the Read token",status);
+            if(status is 401 or 403)throw new ControlDException("denied","Control D refused the token",status);
             if(status==429)
             {
                 TimeSpan? retry=response.Headers.RetryAfter is {} after?after.Delta??(after.Date is {} date?(TimeSpan?)(date-DateTimeOffset.UtcNow):null):null;
@@ -303,6 +303,13 @@ internal sealed class ControlDStore:IDisposable
         return Convert.ToInt32(command.ExecuteScalar(),CultureInfo.InvariantCulture);
     }
 
+    // Windows still to read that end after the given time (Unix seconds): the widget is catching up.
+    internal int PendingSince(long from)
+    {
+        using var command=Command("SELECT count(*) FROM pending WHERE end>$from",("$from",from));
+        return Convert.ToInt32(command.ExecuteScalar(),CultureInfo.InvariantCulture);
+    }
+
     // ---- Views (CTRLD-02, CTRLD-04) ----
     static string Where(string endpoint)=>endpoint==null?"at>=$f AND at<$t":"endpoint=$e AND at>=$f AND at<$t";
 
@@ -337,7 +344,7 @@ internal sealed class ControlDStore:IDisposable
     }
 }
 
-// CTRLD-03: the background collection, every 60 seconds while Control D is on and a Read token is saved.
+// CTRLD-03: the background collection, every 60 seconds while Control D is on and a token is saved.
 internal static class ControlDCollector
 {
     internal const int RoundRequests=16;
@@ -354,7 +361,8 @@ internal static class ControlDCollector
     {
         lock(sync)
         {
-            if(Settings.ControlD&&!Manual){if(running==null){running=new();var token=running.Token;_=Task.Run(()=>Loop(token));}}
+            // A change (a saved token, Check, another endpoint) reads at once instead of waiting for the next minute.
+            if(Settings.ControlD&&!Manual){if(running==null){running=new();var token=running.Token;_=Task.Run(()=>Loop(token));}else{var token=running.Token;_=Task.Run(()=>Once(token));}}
             else{running?.Cancel();running=null;}
         }
         Changed?.Invoke();
@@ -365,10 +373,23 @@ internal static class ControlDCollector
         try
         {
             using var timer=new PeriodicTimer(TimeSpan.FromSeconds(60));
-            do await RoundAsync(cancel);
+            do await Once(cancel);
             while(await timer.WaitForNextTickAsync(cancel));
         }
         catch(OperationCanceledException)when(cancel.IsCancellationRequested){}
+    }
+
+    // One round whose unexpected failure is shown and leaves the minute timer running.
+    static async Task Once(CancellationToken cancel)
+    {
+        try{await RoundAsync(cancel);}
+        catch(OperationCanceledException)when(cancel.IsCancellationRequested){}
+        catch(Exception error)
+        {
+            try{using var store=ControlDStore.Open();store.SetStatus("error","Control D could not be read: "+error.Message);store.SetStatus("error.at",Now().ToUnixTimeSeconds().ToString(CultureInfo.InvariantCulture));}
+            catch(Exception again)when(again is SqliteException or IOException or UnauthorizedAccessException){}
+            Changed?.Invoke();
+        }
     }
 
     // The account (instance and endpoints) is read again every hour or after Check in Settings.
@@ -405,7 +426,7 @@ internal static class ControlDCollector
             if(long.TryParse(store.Status("retry"),out long retry)&&retry>nowSeconds)return 0;
             try
             {
-                var token=ControlDApi.Token()??throw new ControlDException("no-token","No Control D Read token is saved");
+                var token=ControlDApi.Token()??throw new ControlDException("no-token","No Control D token is saved");
                 var account=store.Status("account") is {} json?JsonSerializer.Deserialize<ControlDAccount>(json):null;
                 if(account==null||!long.TryParse(store.Status("account.read"),out long read)||nowSeconds-read>=3600)
                 {

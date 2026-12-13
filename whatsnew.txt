@@ -1,6 +1,12 @@
 # Every release's notes, newest first, shown by What's new (WhatsNewWindow.cs).
 # "## version | date | title", then the notes: "- " a point, a line in ** ** a heading, anything else a paragraph.
 
+## 1.1.215 | 2026-12-13 | Control D tidied up, a leaner index service
+- **Control D**: the token box takes a Read or a Write token (a Write token also reads; Pathweft still only reads). Save starts reading the log at once.
+- **Control D tab**: laid out like the Traffic Monitor: search on the left, the decision pill in the middle, endpoint and range on the right, then the graph with its scale, time axis and Pause, the chips and the list. A question repeated within a minute is one row with ×N and its record types, and rules in a folder are named Folder rule.
+- **Network view**: the Control D widget says "N of M questions blocked in 24 hours", and "so far" while it is still reading those hours.
+- **Index service**: uses less memory while following changes, answers file-kind searches only with files you may read, and fixes some folder size counts.
+
 ## 1.1.214 | 2026-12-13 | Control D in the Network view
 - **Control D**: Settings → Services → Control D takes a Read token from Control D (kept only in Windows Credential Manager), Check lists your endpoints, and Show Control D in the Network view turns it on. It is off until you turn it on.
 - **Network view**: a fourth widget shows the share of DNS questions Control D blocked over the last 24 hours. Its tab lists every decision with a coloured chip, the reason (filter, service, custom rule or profile default) and the app the network monitor saw using that name, under a graph of the range. Pick the range and endpoint, filter with the decision pill or search; Follow keeps the newest on top.

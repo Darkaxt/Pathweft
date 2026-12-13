@@ -3,7 +3,7 @@ using System.Windows.Controls;
 
 namespace FileExplorer;
 
-// CTRLD-01: Settings > Services > Control D. The Read token goes only to Windows Credential Manager;
+// CTRLD-01: Settings > Services > Control D. The API token (Read or Write) goes only to Windows Credential Manager;
 // the box is cleared after Save. Check reads the account and its endpoints and shows them as chips.
 public partial class SettingsWindow
 {
@@ -28,7 +28,7 @@ public partial class SettingsWindow
     {
         bool token = ControlDApi.HasToken;
         ControlDRemove.IsEnabled = ControlDCheck.IsEnabled = token;
-        var chips = new List<ServiceChip> { new(token ? "Read token saved" : "No Read token", token ? ServiceBrush("NetworkAllowed") : ServiceBrush("RiskCaution")) };
+        var chips = new List<ServiceChip> { new(token ? "Token saved" : "No token", token ? ServiceBrush("NetworkAllowed") : ServiceBrush("RiskCaution")) };
         if (failure != null) chips.Add(new(failure, ServiceBrush("RiskHigh")));
         else if (account != null)
         {
@@ -58,7 +58,7 @@ public partial class SettingsWindow
     {
         string token = ControlDToken.Password.Trim();
         ControlDToken.Clear();
-        if (token.Length == 0) { ShowControlDAccount(null, "Paste a Read token first"); return; }
+        if (token.Length == 0) { ShowControlDAccount(null, "Paste a token first"); return; }
         try { ControlDApi.SaveToken(token); }
         catch (System.ComponentModel.Win32Exception error) { ShowControlDAccount(null, "Credential Manager refused it: " + error.Message); return; }
         ControlDCheckWork = CheckControlD();

@@ -4,6 +4,7 @@ using System.Windows;
 using System.Windows.Automation;
 using System.Windows.Controls;
 using System.Windows.Data;
+using System.Windows.Documents;
 using System.Windows.Media;
 using System.Windows.Threading;
 
@@ -25,24 +26,58 @@ public sealed class ControlDRow
     public string Country{get;init;}
     public string Answers{get;init;}
     public string Endpoint{get;init;}
+    // Repeats of the same question with the same decision within a minute are one row (CTRLD-04).
+    public int Count{get;init;}=1;
+    public string Repeat=>Count>1?"×"+Count.ToString("N0",CultureInfo.CurrentCulture):"";
     public Visibility TypeShown=>string.IsNullOrEmpty(Type)?Visibility.Collapsed:Visibility.Visible;
+    public Visibility RepeatShown=>Count>1?Visibility.Visible:Visibility.Collapsed;
 }
 
 // CTRLD-04: Control D's decisions over the range, stacked per slot in the decision colors.
 internal sealed class ControlDChart : FrameworkElement
 {
     internal static readonly string[] Tones={"RiskHigh","NetworkAllowed","Accent","Muted"};
+    const double AxisHeight=20;
     int[,] slots=new int[0,4];
     internal int[,] Slots{get=>slots;set{slots=value;InvalidateVisual();}}
+    // The range in Unix milliseconds, for the time axis under the bars, as in the Traffic Monitor's graph.
+    internal (long From,long To) Range{get;set;}
+    internal int TopShown{get;private set;}
+    static readonly long[] Steps={60,300,600,900,1800,3600,7200,10800,21600,43200,86400};
     protected override void OnRender(DrawingContext context)
     {
-        double width=ActualWidth,height=ActualHeight;int count=slots.GetLength(0);
-        var axis=TryFindResource("Palette.14FFFFFF") as Brush??Brushes.Gray;
+        double width=ActualWidth,height=ActualHeight-AxisHeight;int count=slots.GetLength(0);
+        var axis=TryFindResource("Palette.14FFFFFF") as Brush??Brushes.Gray;var muted=TryFindResource("Muted") as Brush??Brushes.Gray;
         context.DrawRectangle(axis,null,new Rect(0,height-1,width,1));
-        if(count==0||width<=0||height<=2)return;
-        int max=1;
+        if(width<=0||height<=12)return;
+        var typeface=new Typeface(TextElement.GetFontFamily(this),FontStyles.Normal,FontWeights.Normal,FontStretches.Normal);double dip=VisualTreeHelper.GetDpi(this).PixelsPerDip;
+        FormattedText Text(string text)=>new(text,CultureInfo.CurrentCulture,FlowDirection.LeftToRight,typeface,11,muted,dip);
+        var (from,to)=Range;
+        if(to>from)
+        {
+            long span=(to-from)/1000;long step=Steps.FirstOrDefault(s=>span/s<=10,Steps[^1]);
+            long offset=(long)TimeZoneInfo.Local.GetUtcOffset(DateTimeOffset.FromUnixTimeMilliseconds(from)).TotalSeconds;
+            long first=((from/1000+offset)/step+1)*step-offset;
+            for(long t=first;t*1000<to;t+=step)
+            {
+                double x=(t*1000.0-from)*width/(to-from);
+                var local=DateTimeOffset.FromUnixTimeSeconds(t).ToLocalTime();
+                var label=Text(step>=86400?local.ToString("ddd d",CultureInfo.CurrentCulture):local.ToString("HH:mm",CultureInfo.CurrentCulture));
+                double left=Math.Clamp(x-label.Width/2,0,Math.Max(0,width-label.Width));
+                context.DrawRectangle(axis,null,new Rect(x,height-1,1,4));
+                context.DrawText(label,new Point(left,height+4));
+            }
+        }
+        int max=0;
         for(int i=0;i<count;i++){int sum=0;for(int c=0;c<4;c++)sum+=slots[i,c];max=Math.Max(max,sum);}
-        double step=width/count,bar=Math.Max(1,step-2);
+        TopShown=max;
+        if(count==0||max==0)return;
+        // The top of the scale at the top-left, as the Traffic Monitor shows its ceiling.
+        var top=Text(max.ToString("N0",CultureInfo.CurrentCulture)+(max==1?" question":" questions"));
+        double plot=height-top.Height-6;
+        context.DrawRectangle(axis,null,new Rect(0,height-1-plot,width,1));
+        context.DrawText(top,new Point(0,0));
+        double step2=width/count,bar=Math.Max(1,step2-2);
         var brushes=Tones.Select(t=>TryFindResource(t) as Brush??Brushes.Gray).ToArray();
         for(int i=0;i<count;i++)
         {
@@ -50,8 +85,8 @@ internal sealed class ControlDChart : FrameworkElement
             foreach(int c in new[]{1,2,3,0})
             {
                 if(slots[i,c]==0)continue;
-                double h=(height-2)*slots[i,c]/max;y-=h;
-                context.DrawRectangle(brushes[c],null,new Rect(i*step+1,y,bar,h));
+                double h=plot*slots[i,c]/max;y-=h;
+                context.DrawRectangle(brushes[c],null,new Rect(i*step2+1,y,bar,h));
             }
         }
     }
@@ -62,14 +97,14 @@ internal sealed partial class PerformancePanel
     Button controldCard;
     readonly TextBlock controldCardValue=new(),controldCardText=new();
     readonly Grid controldCardBar=new(){Height=6,VerticalAlignment=VerticalAlignment.Center};
-    readonly Grid controldPage=new(){Margin=new(0,10,0,0)};
+    readonly Grid controldPage=new(){Margin=new(0,6,0,0)};
     readonly ComboBox controldRange=new(){MinWidth=120,MinHeight=32},controldEndpoint=new(){MinWidth=180,MinHeight=32,DisplayMemberPath="Name"};
-    readonly TextBox controldSearch=new(){MinWidth=220,MinHeight=32};
+    readonly TextBox controldSearch=new(){Width=220,MinHeight=32};
     readonly Button controldFollow=new();
     readonly Button[] controldPills=[new(),new(),new(),new()];
     readonly TextBlock controldStatus=new(){FontSize=12,TextWrapping=TextWrapping.Wrap,Margin=new(0,6,0,0)};
     MaintenanceStatusBar controldBar;
-    readonly ControlDChart controldChart=new(){Height=90,Margin=new(0,8,0,8)};
+    readonly ControlDChart controldChart=new(){Height=150,Margin=new(0,0,0,6)};
     readonly ListView controldList=new(){BorderThickness=new Thickness(0),Background=Brushes.Transparent};
     int controldDecision;bool controldFollowOn=true,controldShowing;
     ControlDRow[] controldRows=[];bool controldCapped;(long Start,long End)[] controldGaps=[];
@@ -89,7 +124,12 @@ internal sealed partial class PerformancePanel
     internal void ControlDDecisionForVerification(int index)=>controldPills[index].RaiseEvent(new RoutedEventArgs(System.Windows.Controls.Primitives.ButtonBase.ClickEvent));
     internal void ControlDSearchForVerification(string text)=>controldSearch.Text=text;
     internal void ControlDRangeForVerification(int index)=>controldRange.SelectedIndex=index;
-    internal bool ControlDEndpointShownForVerification=>((FrameworkElement)controldEndpoint.Parent).Visibility==Visibility.Visible;
+    internal bool ControlDEndpointShownForVerification=>controldEndpoint.Visibility==Visibility.Visible;
+    internal bool ControlDFollowForVerification=>controldFollowOn;
+    internal void ControlDPauseForVerification()=>controldFollow.RaiseEvent(new RoutedEventArgs(System.Windows.Controls.Primitives.ButtonBase.ClickEvent));
+    internal int ControlDChartTopForVerification=>controldChart.TopShown;
+    internal (long,long) ControlDChartRangeForVerification=>controldChart.Range;
+    internal int[] ControlDRowsOrderForVerification=>[Grid.GetRow((UIElement)controldChart.Parent),Grid.GetRow(controldBar.Root),Grid.GetRow(controldList)];
     // what the closed picker draws: the text inside the SelectionText presenter, which sits in the toggle button's own template
     internal string ControlDEndpointTextForVerification=>Named(controldEndpoint,"SelectionText") is DependencyObject shown?ShownText(shown):"(no SelectionText presenter)";
     static DependencyObject Named(DependencyObject node,string name){if(node is FrameworkElement element&&element.Name==name)return node;for(int i=0;i<System.Windows.Media.VisualTreeHelper.GetChildrenCount(node);i++)if(Named(System.Windows.Media.VisualTreeHelper.GetChild(node,i),name) is {} found)return found;return null;}
@@ -100,40 +140,41 @@ internal sealed partial class PerformancePanel
     void BuildControlD()
     {
         foreach(var height in new[]{GridLength.Auto,GridLength.Auto,GridLength.Auto,new GridLength(1,GridUnitType.Star)})controldPage.RowDefinitions.Add(new(){Height=height});
-        var bar=new DockPanel{LastChildFill=true};controldPage.Children.Add(bar);
-        FrameworkElement Captioned(string caption,FrameworkElement control)
-        {
-            var group=new StackPanel{Margin=new(0,0,16,6),VerticalAlignment=VerticalAlignment.Bottom};
-            var text=new TextBlock{Text=caption,FontSize=11,Margin=new(0,0,0,3)};text.SetResourceReference(TextBlock.ForegroundProperty,"Muted");
-            group.Children.Add(text);control.Margin=new Thickness(0);group.Children.Add(control);
-            DockPanel.SetDock(group,Dock.Left);bar.Children.Add(group);return group;
-        }
-        controldRange.ItemsSource=NetworkRanges.Take(4).ToArray();controldRange.SelectedIndex=1;
-        controldRange.SetResourceReference(StyleProperty,"PreviewClipCombo");AutomationProperties.SetName(controldRange,"Control D range");
-        controldRange.SelectionChanged+=(_,_)=>LoadControlD();
-        Captioned("Range",controldRange);
-        controldEndpoint.DisplayMemberPath=nameof(ControlDEndpoint.Name);
-        controldEndpoint.SetResourceReference(StyleProperty,"PreviewClipCombo");AutomationProperties.SetName(controldEndpoint,"Control D endpoint");
-        controldEndpoint.SelectionChanged+=(_,_)=>{if(!controldShowing)LoadControlD();};
-        Captioned("Endpoint",controldEndpoint);
-        controldSearch.SetResourceReference(StyleProperty,"PerformanceFilter");controldSearch.Tag="Search domain, reason or app";
-        AutomationProperties.SetName(controldSearch,"Search Control D decisions");controldSearch.TextChanged+=(_,_)=>ShowControlD();
-        Captioned("Search",controldSearch);
+        // CTRLD-04: the Traffic Monitor's and the CPU page's bar, without captions: the search at the left,
+        // the decision pill in the middle, the endpoint and the range at the right.
+        var bar=new Grid();controldPage.Children.Add(bar);
+        bar.ColumnDefinitions.Add(new(){Width=new GridLength(1,GridUnitType.Star)});bar.ColumnDefinitions.Add(new(){Width=GridLength.Auto});bar.ColumnDefinitions.Add(new(){Width=new GridLength(1,GridUnitType.Star)});
+        controldSearch.SetResourceReference(StyleProperty,"PerformanceFilter");controldSearch.Tag="Search domain, reason or app";controldSearch.Margin=new Thickness(0,0,8,6);
+        controldSearch.HorizontalAlignment=HorizontalAlignment.Left;controldSearch.VerticalAlignment=VerticalAlignment.Top;
+        AutomationProperties.SetName(controldSearch,"Search Control D decisions");controldSearch.ToolTip="Search domain, reason or app";controldSearch.TextChanged+=(_,_)=>ShowControlD();
+        bar.Children.Add(controldSearch);
         for(int i=0;i<controldPills.Length;i++)
         {
-            int index=i;NetworkSegment(controldPills[i],i switch{1=>"",2=>"",3=>"",_=>""},ControlDDecisions[i],ControlDDecisions[i]+" decisions");
+            int index=i;NetworkSegment(controldPills[i],i switch{1=>"\uE8F8",2=>"\uE73E",3=>"\uE8AB",_=>"\uE71D"},ControlDDecisions[i],ControlDDecisions[i]+" decisions");
             controldPills[i].Click+=(_,_)=>{controldDecision=index;MarkControlDPills();ShowControlD();};
         }
-        var pill=NetworkPill(controldPills);pill.Margin=new Thickness(0,0,16,6);pill.VerticalAlignment=VerticalAlignment.Bottom;
-        Captioned("Decision",pill);MarkControlDPills();
-        NetworkToggle(controldFollow,"Follow","Follow: newest first, refreshed as Pathweft collects more","");controldFollow.VerticalAlignment=VerticalAlignment.Bottom;
+        var pill=NetworkPill(controldPills);pill.Margin=new Thickness(8,0,8,6);pill.VerticalAlignment=VerticalAlignment.Top;Grid.SetColumn(pill,1);bar.Children.Add(pill);MarkControlDPills();
+        var right=new StackPanel{Orientation=Orientation.Horizontal,HorizontalAlignment=HorizontalAlignment.Right,VerticalAlignment=VerticalAlignment.Top};Grid.SetColumn(right,2);bar.Children.Add(right);
+        controldEndpoint.DisplayMemberPath=nameof(ControlDEndpoint.Name);controldEndpoint.Margin=new Thickness(6,0,0,6);
+        controldEndpoint.SetResourceReference(StyleProperty,"PreviewClipCombo");AutomationProperties.SetName(controldEndpoint,"Control D endpoint");controldEndpoint.ToolTip="Control D endpoint";
+        controldEndpoint.SelectionChanged+=(_,_)=>{if(!controldShowing)LoadControlD();};
+        right.Children.Add(controldEndpoint);
+        controldRange.ItemsSource=NetworkRanges.Take(4).ToArray();controldRange.SelectedIndex=1;controldRange.Margin=new Thickness(6,0,0,6);
+        controldRange.SetResourceReference(StyleProperty,"PreviewClipCombo");AutomationProperties.SetName(controldRange,"Control D range");controldRange.ToolTip="Control D time range";
+        controldRange.SelectionChanged+=(_,_)=>LoadControlD();
+        right.Children.Add(controldRange);
+        // The graph, with Pause at its top-right as on the Traffic Monitor's graph.
+        var chartHost=new Grid{Margin=new(0,4,0,0)};Grid.SetRow(chartHost,1);controldPage.Children.Add(chartHost);
+        AutomationProperties.SetName(controldChart,"Control D decisions over the range");chartHost.Children.Add(controldChart);
+        NetworkToggle(controldFollow,"\uE769","Pause: keep the list as it is while Pathweft collects more");controldFollow.FontFamily=new("Segoe Fluent Icons");
+        controldFollow.Width=controldFollow.MinWidth=28;controldFollow.MinHeight=24;controldFollow.Padding=new Thickness(0);
+        controldFollow.HorizontalAlignment=HorizontalAlignment.Right;controldFollow.VerticalAlignment=VerticalAlignment.Top;
         controldFollow.Click+=(_,_)=>{controldFollowOn=!controldFollowOn;MarkControlDFollow();if(controldFollowOn)LoadControlD();};
-        DockPanel.SetDock(controldFollow,Dock.Right);bar.Children.Add(controldFollow);MarkControlDFollow();
-        bar.Children.Add(new Border());
+        chartHost.Children.Add(controldFollow);MarkControlDFollow();
+        // The chips between the graph and the list, as on the CPU page.
         var hideEmpty=new Style(typeof(TextBlock));var empty=new Trigger{Property=TextBlock.TextProperty,Value=""};empty.Setters.Add(new Setter(VisibilityProperty,Visibility.Collapsed));hideEmpty.Triggers.Add(empty);
         controldStatus.Style=hideEmpty;controldStatus.SetResourceReference(TextBlock.ForegroundProperty,"Muted");
-        controldBar=new(controldStatus,(text,tone)=>PerformanceDetailBar.Chip(text,tone));Grid.SetRow(controldBar.Root,1);controldPage.Children.Add(controldBar.Root);
-        AutomationProperties.SetName(controldChart,"Control D decisions over the range");Grid.SetRow(controldChart,2);controldPage.Children.Add(controldChart);
+        controldBar=new(controldStatus,(text,tone)=>PerformanceDetailBar.Chip(text,tone));controldBar.Root.Margin=new Thickness(0,0,0,6);Grid.SetRow(controldBar.Root,2);controldPage.Children.Add(controldBar.Root);
         controldList.SetResourceReference(Control.ForegroundProperty,"Palette.E8EEF6");AutomationProperties.SetName(controldList,"Control D decisions");
         VirtualizingPanel.SetIsVirtualizing(controldList,true);VirtualizingPanel.SetVirtualizationMode(controldList,VirtualizationMode.Recycling);ScrollViewer.SetCanContentScroll(controldList,true);
         var item=new Style(typeof(ListViewItem)){BasedOn=Application.Current?.TryFindResource(typeof(ListViewItem)) as Style};
@@ -160,7 +201,11 @@ internal sealed partial class PerformancePanel
         var type=new FrameworkElementFactory(typeof(TextBlock));type.SetBinding(TextBlock.TextProperty,new Binding("Type"));type.SetBinding(UIElement.VisibilityProperty,new Binding("TypeShown"));
         type.SetValue(TextBlock.FontSizeProperty,10d);type.SetValue(FrameworkElement.MarginProperty,new Thickness(6,0,0,0));type.SetValue(FrameworkElement.VerticalAlignmentProperty,VerticalAlignment.Center);
         type.SetResourceReference(TextBlock.ForegroundProperty,"Muted");
-        row.AppendChild(domain);row.AppendChild(type);
+        var repeat=new FrameworkElementFactory(typeof(TextBlock));repeat.SetBinding(TextBlock.TextProperty,new Binding("Repeat"));repeat.SetBinding(UIElement.VisibilityProperty,new Binding("RepeatShown"));
+        repeat.SetValue(TextBlock.FontSizeProperty,10d);repeat.SetValue(TextBlock.FontWeightProperty,FontWeights.SemiBold);repeat.SetValue(FrameworkElement.MarginProperty,new Thickness(6,0,0,0));
+        repeat.SetValue(FrameworkElement.VerticalAlignmentProperty,VerticalAlignment.Center);repeat.SetResourceReference(TextBlock.ForegroundProperty,"Accent");
+        repeat.SetValue(FrameworkElement.ToolTipProperty,"Asked this many times within the minute, with the same decision");
+        row.AppendChild(domain);row.AppendChild(type);row.AppendChild(repeat);
         return new DataTemplate{VisualTree=row};
     }
 
@@ -180,11 +225,16 @@ internal sealed partial class PerformancePanel
     {
         for(int i=0;i<controldPills.Length;i++){controldPills[i].Tag=i==controldDecision?"on":null;AutomationProperties.SetItemStatus(controldPills[i],i==controldDecision?"Selected":"");}
     }
-    void MarkControlDFollow(){controldFollow.Tag=controldFollowOn?"on":null;AutomationProperties.SetItemStatus(controldFollow,controldFollowOn?"On":"Off");}
+    void MarkControlDFollow()
+    {
+        controldFollow.Tag=controldFollowOn?null:"on";controldFollow.Content=controldFollowOn?"\uE769":"\uE768";
+        string name=controldFollowOn?"Pause: keep the list as it is while Pathweft collects more":"Resume: newest first, refreshed as Pathweft collects more";
+        AutomationProperties.SetName(controldFollow,name);controldFollow.ToolTip=name;AutomationProperties.SetItemStatus(controldFollow,controldFollowOn?"Following":"Paused");
+    }
 
     static bool ControlDShown=>Settings.ControlD&&ControlDApi.HasToken;
 
-    // CTRLD-02: the widget shows while Control D is on and a Read token is saved; the strip then has
+    // CTRLD-02: the widget shows while Control D is on and a token is saved; the strip then has
     // four columns, and Network Scanner keeps its gap to it.
     void ShowControlDCard()
     {
@@ -213,15 +263,17 @@ internal sealed partial class PerformancePanel
     {
         if(controldCard==null||!controldCardLoad.IsCompleted)return;
         long to=DateTimeOffset.UtcNow.ToUnixTimeMilliseconds()+1000,from=to-86_400_000L-1000;
-        controldCardLoad=Task.Run(()=>
+        controldCardLoad=Task.Run<(int[] Counts,int Catching)>(()=>
         {
-            try{using var store=ControlDStore.OpenExisting();return store?.Counts(null,from,to);}
-            catch(Exception error)when(error is Microsoft.Data.Sqlite.SqliteException or System.IO.IOException){return null;}
+            try{using var store=ControlDStore.OpenExisting();return store==null?((int[])null,0):(store.Counts(null,from,to),store.PendingSince(from/1000));}
+            catch(Exception error)when(error is Microsoft.Data.Sqlite.SqliteException or System.IO.IOException){return((int[])null,0);}
         }).ContinueWith(task=>
         {
-            var counts=task.Result;int total=counts?.Sum()??0;
+            var (counts,catching)=task.Result;int total=counts?.Sum()??0;
             controldCardValue.Text=counts==null?"—":total==0?"0%":$"{100.0*counts[0]/total:0.#}%";
-            controldCardText.Text=counts==null?"Collecting…":$"{total:N0} questions in 24 hours · blocked";
+            // While older windows of the last 24 hours are still to read, the figures cover only what is in.
+            controldCardText.Text=counts==null?"Collecting…":catching>0?$"{counts[0]:N0} of {total:N0} blocked so far · still reading the last 24 hours"
+                :$"{counts[0]:N0} of {total:N0} questions blocked in 24 hours";
             if(counts==null)ShowWidgetBar(controldCardBar);
             else ShowWidgetBar(controldCardBar,("allowed",counts[1],"NetworkAllowed"),("blocked",counts[0],"RiskHigh"),("redirected",counts[2],"Accent"));
             controldCard.ToolTip=counts==null?"Control D: nothing collected yet":$"Control D, last 24 hours: {counts[1]:N0} allowed, {counts[0]:N0} blocked, {counts[2]:N0} redirected"+(counts[3]>0?$", {counts[3]:N0} failed":"");
@@ -244,6 +296,8 @@ internal sealed partial class PerformancePanel
             "service" or "services"=>value is {Length:>0}?"Service: "+Named(value):"Service",
             "custom" or "rule" or "custom_rule" or "customrule"=>value is {Length:>0}?"Custom rule: "+value:"Custom rule",
             "rebind" or "rebind_protection" or "rebindprotection"=>"Rebind protection",
+            // A rule inside one of the profile's rule folders ("group rule" in Control D's log).
+            "grule" or "group_rule" or "grouprule"=>value is {Length:>0}?"Folder rule: "+value:"Folder rule",
             "default" or "" =>action==-1?"Request failed":"Profile default",
             _=>Named(t)+(value is {Length:>0}?": "+value:""),
         };
@@ -268,7 +322,7 @@ internal sealed partial class PerformancePanel
             if(!(controldEndpoint.ItemsSource is ControlDEndpoint[] shown&&shown.SequenceEqual(endpoints)))controldEndpoint.ItemsSource=endpoints;
             controldEndpoint.SelectedItem=endpoints.FirstOrDefault(e=>e.Id==previous)??endpoints.FirstOrDefault(e=>e.Id==ControlDCollector.MainEndpoint(account))??endpoints.FirstOrDefault();
             // A picker with one entry says nothing; it hides.
-            ((FrameworkElement)controldEndpoint.Parent).Visibility=endpoints.Length>1?Visibility.Visible:Visibility.Collapsed;
+            controldEndpoint.Visibility=endpoints.Length>1?Visibility.Visible:Visibility.Collapsed;
         }
         finally{controldShowing=false;}
         string endpoint=(controldEndpoint.SelectedItem as ControlDEndpoint)?.Id;
@@ -303,19 +357,39 @@ internal sealed partial class PerformancePanel
         }
         if(cancel.IsCancellationRequested||disposed)return;
         controldCapped=decisions.Length>ControlDListLimit;
-        controldRows=decisions.Take(ControlDListLimit).Select(d=>
+        // The same question with the same decision and reason within a minute is one row with its count and
+        // record types (A and AAAA are usually asked together); the newest time shows.
+        controldRows=ControlDGroups(decisions.Take(ControlDListLimit)).Select(g=>
         {
-            var (text,tone)=ControlDDecisionName(d.Action);
+            var d=g.Items[0];var (text,tone)=ControlDDecisionName(d.Action);
+            static IEnumerable<string> Parts(string text)=>(text??"").Split(';',StringSplitOptions.RemoveEmptyEntries|StringSplitOptions.TrimEntries);
             return new ControlDRow{At=d.At,Time=DateTimeOffset.FromUnixTimeMilliseconds(d.At).ToLocalTime().ToString(span.TotalHours>24?"ddd HH:mm:ss":"HH:mm:ss",CultureInfo.CurrentCulture),
-                Domain=d.Domain,Type=d.Type,Decision=text,DecisionTone=tone,DecisionBrush=TryFindResource(tone) as Brush,Class=ControlDStore.Class(d.Action),
-                Reason=ControlDReason(d.Trigger,d.Value,d.Action),App=apps.GetValueOrDefault(d.Domain)??(monitor?"Not seen by the network monitor":"Network monitor not answering"),
-                Country=d.Country,Answers=(d.Answers??"").Replace(";",", "),Endpoint=d.Endpoint};
+                Domain=d.Domain,Type=string.Join(" ",g.Items.Select(x=>x.Type).Where(t=>!string.IsNullOrEmpty(t)).Distinct().OrderBy(t=>t.Length).ThenBy(t=>t,StringComparer.Ordinal)),
+                Decision=text,DecisionTone=tone,DecisionBrush=TryFindResource(tone) as Brush,Class=g.Class,Reason=g.Reason,
+                App=apps.GetValueOrDefault(d.Domain)??(monitor?"Not seen by the network monitor":"Network monitor not answering"),
+                Country=g.Items.Select(x=>x.Country).FirstOrDefault(c=>!string.IsNullOrEmpty(c))??"",Answers=string.Join(", ",g.Items.SelectMany(x=>Parts(x.Answers)).Select(a=>a.TrimEnd('.')).Distinct()),
+                Endpoint=d.Endpoint,Count=g.Items.Count};
         }).ToArray();
         controldGaps=gaps;
         controldChartRange=(from,to);
         ShowControlD();
     }
     (long From,long To) controldChartRange;
+
+    // CTRLD-04: decisions (newest first) for the same domain, endpoint, decision and reason join one row
+    // while they are within 60 seconds of that row's newest question.
+    sealed record ControlDGroup(int Class,string Reason,List<ControlDDecision> Items);
+    static List<ControlDGroup> ControlDGroups(IEnumerable<ControlDDecision> decisions)
+    {
+        var groups=new List<ControlDGroup>();var open=new Dictionary<(string,string,int,string),ControlDGroup>();
+        foreach(var d in decisions)
+        {
+            int c=ControlDStore.Class(d.Action);string reason=ControlDReason(d.Trigger,d.Value,d.Action);var key=(d.Endpoint,d.Domain,c,reason);
+            if(open.TryGetValue(key,out var group)&&group.Items[0].At-d.At<60_000){group.Items.Add(d);continue;}
+            open[key]=group=new(c,reason,[d]);groups.Add(group);
+        }
+        return groups;
+    }
 
     // Filters the loaded decisions by the pill and the search, fills the list and the graph (whose slots
     // add up to the list) and the status line.
@@ -329,11 +403,12 @@ internal sealed partial class PerformancePanel
         if(to>from)foreach(var row in shown)
         {
             int slot=(int)Math.Clamp((row.At-from)*count/(to-from),0,count-1);
-            int c=row.Class;slots[slot,c]++;
+            int c=row.Class;slots[slot,c]+=row.Count;
         }
-        controldChart.Slots=slots;
+        controldChart.Range=(from,to);controldChart.Slots=slots;
+        int questions=shown.Sum(r=>r.Count);
         var state=ControlDCollector.State();var pills=new List<MaintenanceStatusBar.Pill>();
-        pills.Add(new($"{shown.Length:N0} decision{(shown.Length==1?"":"s")}"+(controldCapped?$" (newest {ControlDListLimit:N0})":""),"Accent"));
+        pills.Add(new($"{questions:N0} decision{(questions==1?"":"s")}"+(controldCapped?$" (newest {ControlDListLimit:N0})":""),"Accent"));
         if(state.Collected is {} collected)pills.Add(new("Collected "+collected.ToLocalTime().ToString("HH:mm",CultureInfo.CurrentCulture),"Muted"));
         else pills.Add(new("Not collected yet","Muted"));
         if(state.Error!=null)pills.Add(new(state.Error+(state.Retry is {} retry&&retry>DateTimeOffset.UtcNow?" · retries at "+retry.ToLocalTime().ToString("HH:mm",CultureInfo.CurrentCulture):""),"RiskHigh"));
@@ -344,6 +419,6 @@ internal sealed partial class PerformancePanel
             pills.Add(new(controldGaps.Length==1?"1 gap":$"{controldGaps.Length:N0} gaps","TransferWarn"));
             note="Over 1,000 decisions in one second, not all kept: "+string.Join(", ",controldGaps.Take(5).Select(g=>DateTimeOffset.FromUnixTimeSeconds(g.Start).ToLocalTime().ToString("HH:mm:ss",CultureInfo.CurrentCulture)))+(controldGaps.Length>5?", …":"");
         }
-        controldBar.Show(new($"Control D: {shown.Length:N0} decisions"+(state.Error!=null?" · "+state.Error:""),pills.ToArray(),note));
+        controldBar.Show(new($"Control D: {questions:N0} decisions"+(state.Error!=null?" · "+state.Error:""),pills.ToArray(),note));
     }
 }

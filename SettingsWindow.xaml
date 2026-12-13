@@ -494,13 +494,13 @@
             <!-- CTRLD-01: Control D, read with a token kept in Windows Credential Manager. -->
             <TextBlock Text="Control D" FontWeight="SemiBold" Margin="0,16,0,6"/>
             <CheckBox x:Name="ControlDBox" Content="Show Control D in the Network view" Click="ControlD_Click" ToolTip="A Control D widget and tab beside Traffic Monitor, Protect and Network Scanner, with Control D's DNS decisions collected in the background every minute"/>
-            <DockPanel Margin="0,8,0,0" LastChildFill="False">
-              <TextBlock Text="Read token" Width="110" VerticalAlignment="Center"/>
-              <PasswordBox x:Name="ControlDToken" Width="260" MinHeight="28" VerticalContentAlignment="Center" AutomationProperties.Name="Control D Read token" ToolTip="A Read token from Control D's Preferences, API. Pathweft keeps it in Windows Credential Manager only."/>
-              <Button x:Name="ControlDSave" Content="Save" Style="{StaticResource Tab}" Margin="8,0,0,0" Click="ControlDSave_Click"/>
-              <Button x:Name="ControlDRemove" Content="Remove" Style="{StaticResource Tab}" Margin="4,0,0,0" Click="ControlDRemove_Click"/>
-              <Button x:Name="ControlDCheck" Content="Check" Style="{StaticResource Tab}" Margin="4,0,0,0" Click="ControlDCheck_Click" ToolTip="Read the account and its endpoints from Control D"/>
-            </DockPanel>
+            <WrapPanel Margin="0,8,0,0">
+              <TextBlock Text="API token" Width="110" VerticalAlignment="Center"/>
+              <PasswordBox x:Name="ControlDToken" Width="220" MinHeight="28" VerticalContentAlignment="Center" Margin="0,0,0,4" AutomationProperties.Name="Control D API token" ToolTip="A Read or Write token from Control D's Preferences, API (a Write token also reads). Pathweft keeps it in Windows Credential Manager only."/>
+              <Button x:Name="ControlDSave" Content="Save" Style="{StaticResource Tab}" Margin="8,0,0,4" Click="ControlDSave_Click"/>
+              <Button x:Name="ControlDRemove" Content="Remove" Style="{StaticResource Tab}" Margin="4,0,0,4" Click="ControlDRemove_Click"/>
+              <Button x:Name="ControlDCheck" Content="Check" Style="{StaticResource Tab}" Margin="4,0,0,4" Click="ControlDCheck_Click" ToolTip="Read the account and its endpoints from Control D"/>
+            </WrapPanel>
             <ItemsControl x:Name="ControlDChips" ItemTemplate="{StaticResource ServiceChipTemplate}" ItemsPanel="{StaticResource ServiceChipPanel}" Margin="0,6,0,2" AutomationProperties.Name="Control D state" AutomationProperties.LiveSetting="Polite"/>
             <DockPanel Margin="0,4,0,0" LastChildFill="False">
               <TextBlock Text="Main endpoint" Width="110" VerticalAlignment="Center"/>
