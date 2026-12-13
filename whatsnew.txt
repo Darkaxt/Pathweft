@@ -1,6 +1,9 @@
 # Every release's notes, newest first, shown by What's new (WhatsNewWindow.cs).
 # "## version | date | title", then the notes: "- " a point, a line in ** ** a heading, anything else a paragraph.
 
+## 1.1.212 | 2026-12-13 | Your own builds are recognised by their version
+- **Windows apps**: an app whose installed version carries a custom build tag, such as 1.15.1-ba.42, is now treated as your fork: its update is added to My forks with a note saying so and never offered or installed. Normal beta, rc and build numbers don't count.
+
 ## 1.1.211 | 2026-12-12 | Archive passwords: a wrong one is rejected
 - **Archives**: a wrong password no longer opens an archive as an empty folder. Pathweft says it didn't work and asks again, also for an archive inside a password-protected archive, where it now asks for the right one.
 - **Archives**: if you cancel the password, the pane shows Password needed with an Enter password button, not "This folder is empty". A wrong password given for extracting or previewing is forgotten, so the next try asks again.

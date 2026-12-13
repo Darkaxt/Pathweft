@@ -236,6 +236,26 @@ public partial class MainWindow
                 && !PackagePolicyStore.LoadForks(testProfile).Any(f => f.PackageId == "Contoso.VPN"),
                 "MAINT-67 a detected fork removed in My forks stays removed");
 
+            // MAINT-105 rule C: a custom build tag in the installed version, not ordinary pre-release words, build numbers or hashes
+            PackageEntry Tagged(string id, string version, string offered) => new(PackageManagerId.WinGet, id, id, version, NewVersion: offered, Source: "winget");
+            PackageEntry[] taggedUpdates =
+            [
+                Tagged("Jeff.Player", "1.15.1-ba.42", "1.17.0"),
+                Tagged("Tail.Client", "1.107.0+td.89", "1.110.0"),
+                Tagged("Beta.App", "2.0.0-beta.3", "2.0.0"),
+                Tagged("Build.App", "3.1.0+89", "3.2.0"),
+                Tagged("Hash.App", "4.0.0-abcdef12", "4.1.0"),
+                Tagged("Same.Tag", "5.0.0-ba.1", "5.1.0-ba.2"),
+                Tagged("Rc.App", "6.0.0-rc1", "6.0.0"),
+            ];
+            var tagged = PackageForkDetector.Detect(taggedUpdates, [], []);
+            check(tagged.Select(f => f.Entry.Id).Order().SequenceEqual(["Jeff.Player", "Tail.Client"])
+                && tagged.Single(f => f.Entry.Id == "Jeff.Player").Reason == "Found automatically: the installed version 1.15.1-ba.42 carries the custom build tag \"ba\", which 1.17.0 doesn't",
+                $"MAINT-105 an installed version with a custom build tag is a fork; beta/rc, build numbers, commit hashes and a tag the update keeps are not ({string.Join(", ", tagged.Select(f => f.Entry.Id))})");
+            var taggedHeld = PackageForkDetector.Apply(tagged, testProfile);
+            var taggedGate = PackageGate.Check(PackageManagerId.WinGet, "Jeff.Player", "1.17.0", "", PackageOperationKind.Update, PackagePolicyStore.LoadForks(testProfile), []);
+            check(taggedHeld.Length == 2 && !taggedGate.Allowed, "MAINT-105 a tagged fork is added to My forks and its update is refused");
+
             // 6. Elevated request validation (malformed manager, quotes/&, path-like id, unknown field, unknown source)
             string[] badRequests =
             [

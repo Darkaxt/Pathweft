@@ -1,6 +1,14 @@
 # Pathweft specification
 
-Version 1.171 - 2026-12-12. Owner: Darkaxt.
+Version 1.172 - 2026-12-13. Owner: Darkaxt.
+
+### Fork build tags (S183)
+
+Owner, through the Feishin thread (2026-12-13): an upstream install had replaced his own build of a music player whose installed version was 1.15.1-ba.42; the package manager matched the installed entry with the upstream package and offered its 1.17.0 as an update, and My forks had no entry for it. He asked to consider whether automatic fork detection should catch versions carrying a fork suffix.
+
+| ID | Required behavior and acceptance |
+| --- | --- |
+| MAINT-105 | Automatic fork detection (MAINT-67) gains rule C: an offered update whose installed version carries a custom build tag (letters, at least two, after the first `-` or `+`, as in `1.15.1-ba.42`) that the offered version doesn't carry is a fork. Ordinary pre-release, platform and release words (alpha, beta, rc, preview, nightly, x64 and the like), bare build numbers (`+89`) and commit hashes are not tags. It is added to My forks once like the other rules, with the note `Found automatically: the installed version V carries the custom build tag "t", which N doesn't`, and refused by every gate. Help and What's new describe it. Acceptance: `maintenance-packages` flags `1.15.1-ba.42` and `1.107.0+td.89` and not `2.0.0-beta.3`, `3.1.0+89`, `4.0.0-abcdef12`, `6.0.0-rc1` or a tag the update keeps, adds the flagged ones to My forks and refuses their update. |
 
 ### Wrong archive passwords (S182)
 

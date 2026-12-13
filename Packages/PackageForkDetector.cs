@@ -10,6 +10,7 @@ namespace FileExplorer;
 // Rule A: another publisher's app is installed inside the app's folder (a fork installed over it).
 // Rule B: a Windows Installer app's own program (.exe key file) on disk no longer carries a version
 //         stamp although the installer recorded one, so another build replaced it.
+// Rule C (MAINT-105): the installed version carries a custom build tag (1.15.1-ba.42) the offered version doesn't.
 // A finding is added once to My forks; removing it there keeps it removed (packages-forks-detected.json).
 internal static class PackageForkDetector
 {
@@ -32,7 +33,13 @@ internal static class PackageForkDetector
         List<Finding> found = [];
         foreach (var update in updates ?? [])
         {
-            var app = byKey.TryGetValue(update.Key, out var inst) && inst.DesktopApp is { } attached && attached.Source == MaintenanceApps.Desktop
+            string tag = ForkTag(update.Version, update.NewVersion);
+            if (tag.Length > 0)
+            {
+                found.Add(new(update, $"Found automatically: the installed version {update.Version} carries the custom build tag \"{tag}\", which {update.NewVersion} doesn't"));
+                continue;
+            }
+            var app =byKey.TryGetValue(update.Key, out var inst) && inst.DesktopApp is { } attached && attached.Source == MaintenanceApps.Desktop
                 ? attached
                 : apps.FirstOrDefault(a => a.Name.Equals(update.Name, StringComparison.OrdinalIgnoreCase) && a.Version.Equals(update.Version, StringComparison.OrdinalIgnoreCase));
             if (app == null) continue;
@@ -71,6 +78,29 @@ internal static class PackageForkDetector
                 return $"Found automatically: {Path.GetFileName(path)} was replaced by a build without this app's version stamp";
         }
         return "";
+    }
+
+    // Rule C: a version like 1.15.1-ba.42 is a custom build of 1.15.1. Ordinary pre-release and platform words,
+    // bare build numbers and commit hashes are not tags, nor is a tag the offered version carries too.
+    static readonly HashSet<string> NotForkTags = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "alpha", "beta", "rc", "pre", "preview", "dev", "nightly", "canary", "snapshot", "insider", "build", "release",
+        "stable", "final", "hotfix", "patch", "update", "fix", "lts", "esr", "x64", "x86", "arm", "arm64", "win", "windows",
+        "portable", "setup", "full", "test", "next", "experimental", "unstable", "daily", "weekly", "ga", "sp", "rev", "pr",
+    };
+
+    internal static string ForkTag(string installed, string offered)
+    {
+        installed = (installed ?? "").Trim();
+        int cut = installed.IndexOfAny(['-', '+']);
+        if (cut <= 0 || !char.IsDigit(installed[0])) return "";
+        string suffix = installed[(cut + 1)..];
+        string firstPart = suffix.Split('.', '-', '+')[0];
+        if (firstPart.Length >= 7 && firstPart.All(Uri.IsHexDigit)) return "";
+        string tag = new(suffix.TakeWhile(char.IsAsciiLetter).ToArray());
+        if (tag.Length < 2 || NotForkTags.Contains(tag)) return "";
+        if ((offered ?? "").Contains(tag, StringComparison.OrdinalIgnoreCase)) return "";
+        return tag.ToLowerInvariant();
     }
 
     static bool Qualified(string path) => !string.IsNullOrWhiteSpace(path) && Path.IsPathFullyQualified(path);
