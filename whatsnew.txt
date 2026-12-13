@@ -1,6 +1,13 @@
 # Every release's notes, newest first, shown by What's new (WhatsNewWindow.cs).
 # "## version | date | title", then the notes: "- " a point, a line in ** ** a heading, anything else a paragraph.
 
+## 1.1.218 | 2026-12-14 | Allow that works, Control D pills
+- **Protect**: Allow now works on an app Windows Firewall blocks by default: Pathweft adds its own allow rule, and the pill turns Allowed. Block replaces that rule with Pathweft's block.
+- **Protect**: when another program's firewall rule blocks an app, its pill menu offers Open Windows Defender Firewall to change that rule.
+- **Control D tab**: the decision is now a pill like Protect's. Click it for Allow or Block (the current one checked), Edit rule… or Remove rule; Allow, Block and Remove apply at once and the result is read back from Control D. The … button is gone.
+- **Network view**: the Control D widget sits left of Network Scanner.
+- **Agents (MCP)**: allowing an app's traffic that Windows Firewall blocks by default adds Pathweft's allow rule after you apply the review.
+
 ## 1.1.217 | 2026-12-14 | Agents can read Control D and ask for changes
 - **Agents (MCP)**: agents can read Control D's decisions, counts per decision with the busiest domains, and a domain's rule, plus Pathweft's own firewall blocks. The token is never shown to them.
 - **Agents (MCP)**: an agent can ask to block, allow or remove a domain's Control D rule, or to block or allow an app's traffic with Pathweft's firewall rule. Each request opens Pathweft's review window on top of your desktop; nothing changes unless you press Apply, and closing it or leaving it for 10 minutes declines.

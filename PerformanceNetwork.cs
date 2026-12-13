@@ -304,9 +304,10 @@ internal sealed partial class PerformancePanel
             networkCards.Children.Add(button);return button;
         }
         protectCard=Widget("Protect",protectCardValue,protectCardText,WidgetFoot(protectCardBar,protectCardBadge),1);
-        scannerCard=Widget("Network Scanner",scannerCardValue,scannerCardText,WidgetFoot(scannerCardBar,null),2);
-        // CTRLD-02: Control D, the fourth widget, while it is on in Settings and a token is saved.
-        controldCard=Widget("Control D",controldCardValue,controldCardText,WidgetFoot(controldCardBar,null),3);controldCard.Margin=new Thickness(0);
+        // CTRLD-02 (owner: "move the ControlD widget to the left of Network Scanner"): Control D between Protect and
+        // Network Scanner, while it is on in Settings and a token is saved; Network Scanner stays last.
+        controldCard=Widget("Control D",controldCardValue,controldCardText,WidgetFoot(controldCardBar,null),3);
+        scannerCard=Widget("Network Scanner",scannerCardValue,scannerCardText,WidgetFoot(scannerCardBar,null),2);scannerCard.Margin=new Thickness(0);
         ShowControlDCard();
         RefreshProtectCard();ShowScannerCard();ShowScannerAuto(); // NET-38: a saved Auto-scan resumes when Pathweft starts.
         ShowNetworkSummary();
@@ -324,7 +325,7 @@ internal sealed partial class PerformancePanel
         }
         widgetGap=tight?4:10;
         protectCard.Margin=new Thickness(0,0,widgetGap,0);
-        scannerCard.Margin=new Thickness(0,0,controldCard.Visibility==Visibility.Visible?widgetGap:0,0);
+        controldCard.Margin=new Thickness(0,0,controldCard.Visibility==Visibility.Visible?widgetGap:0,0);scannerCard.Margin=new Thickness(0);
     }
     double widgetGap=10;
 

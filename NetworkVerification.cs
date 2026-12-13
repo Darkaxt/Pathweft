@@ -403,7 +403,9 @@ public partial class MainWindow
             new("Old tool","",@"C:\Missing\gone.exe","out",true,true,FirewallRule.All,false),
             new("Policy rule","",@"C:\Tools\policy.exe","out",true,true,FirewallRule.All,true),
             new("Pathweft Protect 33 out","",@"C:\Missing\old.exe","out",true,true,FirewallRule.All,false)]};
-        FirewallState.Source=()=>firewall;FirewallState.Exists=path=>path.IndexOf("missing",StringComparison.OrdinalIgnoreCase)<0;
+        FirewallState.Source=()=>{lock(fake.Rules)return new FirewallState{CurrentProfiles=firewall.CurrentProfiles,DefaultBlockIn=firewall.DefaultBlockIn,DefaultBlockOut=firewall.DefaultBlockOut,
+            Rules=[..firewall.Rules,..fake.Allows.Select(a=>new FirewallRule($"Pathweft Protect a{a.App} {a.Dir}","",a.Path,a.Dir,false,true,FirewallRule.All,false))]};};
+        FirewallState.Exists=path=>path.IndexOf("missing",StringComparison.OrdinalIgnoreCase)<0;
         try{await VerifyNetworkProtectRows116(fake,check,settle);}
         finally{FirewallState.Source=realSource;FirewallState.Exists=realExists;}
     }
@@ -450,9 +452,30 @@ public partial class MainWindow
         check(refused!=null&&performance.ProtectShownForVerification.All(r=>r.Down+r.Up>0||r.DownRate+r.UpRate>0||r.InBlocked||r.OutBlocked),"NET-19 Active filter by default");
         check(performance.ProtectShownForVerification.Zip(performance.ProtectShownForVerification.Skip(1)).All(p=>p.First.Hosts>=p.Second.Hosts)&&performance.ProtectShownForVerification.FirstOrDefault()?.Id==24,"NET-37 apps with the most hosts first");
         {
+            // NET-76 (owner: "allow doesn't work", "What BS is that?"): Allow on a pill Windows Firewall's default blocks
+            // adds Pathweft's allow rule; no "only adds block rules".
             int asked=fake.Requests.Count;
-            await performance.ProtectToggleForVerification(curl,"in");
-            check(!fake.Requests.Skip(asked).Any(r=>r.Contains("protect_set"))&&performance.ProtectStatusForVerification.Contains("Windows Firewall's default"),"NET-37 a pill blocked only by Windows Firewall's default sends nothing and says why: "+performance.ProtectStatusForVerification);
+            var curlIn=performance.ProtectPillMenuForVerification(curl,"in");
+            check(curlIn.Any(m=>m.Header=="Allow"&&!m.Checked&&m.Enabled)&&curlIn.Any(m=>m.Header=="Block"&&m.Checked),"NET-76 a default-blocked pill's menu has Allow enabled and Block checked: "+string.Join(", ",curlIn.Select(m=>m.Header+(m.Checked?" (checked)":""))));
+            await performance.ProtectPillChooseForVerification(curl,"in","Allow");await settle();
+            var allowedCurl=performance.ProtectRowsForVerification.First(r=>r.Id==24);var allowSaid=performance.ProtectStatusBarForVerification;
+            check(fake.Requests.Skip(asked).Any(r=>r.Contains("\"op\":\"protect_set\"")&&r.Contains("\"app\":24")&&r.Contains("\"dir\":\"in\"")&&r.Contains("\"allow\":true"))
+                &&allowedCurl.InText=="Allowed"&&allowedCurl.InTip.Contains("Allowed by Pathweft's rule")&&allowSaid.Pills.Contains("Incoming allowed")
+                &&!performance.ProtectStatusForVerification.Contains("only adds block rules")&&!allowedCurl.InTip.Contains("only adds block rules"),
+                "NET-76 Allow on a default-blocked pill adds Pathweft's allow rule and the pill reads Allowed: "+allowedCurl.InText+" | "+allowedCurl.InTip+" | "+string.Join(", ",allowSaid.Pills));
+            asked=fake.Requests.Count;
+            await performance.ProtectPillChooseForVerification(allowedCurl,"in","Block");await settle();
+            allowedCurl=performance.ProtectRowsForVerification.First(r=>r.Id==24);
+            check(fake.Requests.Skip(asked).Any(r=>r.Contains("\"op\":\"protect_set\"")&&r.Contains("\"dir\":\"in\"")&&r.Contains("\"block\":true"))&&allowedCurl.InText=="Blocked"&&!allowedCurl.InExtra.Any(x=>x.Allowed),
+                "NET-76 Block replaces Pathweft's allow rule with its block: "+allowedCurl.InText);
+            await performance.ProtectToggleForVerification(allowedCurl,"in");await settle();
+            allowedCurl=performance.ProtectRowsForVerification.First(r=>r.Id==24);
+            check(allowedCurl.InText=="Allowed"&&allowedCurl.InExtra.Any(x=>x.Allowed),"NET-76 clicking the blocked pill removes the block and allows it with Pathweft's allow rule: "+allowedCurl.InText);
+            var foreignRow=performance.ProtectRowsForVerification.First(r=>r.Id==32);
+            check(performance.ProtectPillMenuForVerification(foreignRow,"out").Any(m=>m.Header=="Open Windows Defender Firewall"&&m.Enabled)
+                &&!performance.ProtectPillMenuForVerification(allowedCurl,"out").Any(m=>m.Header=="Open Windows Defender Firewall"),
+                "NET-76 a pill another program's rule blocks offers Open Windows Defender Firewall; others do not");
+            curl=allowedCurl;
             var allowed=new FirewallState{CurrentProfiles=FirewallRule.Private,DefaultBlockIn=FirewallRule.All,Rules=[new("curl in","",@"C:\Windows\System32\curl.exe","in",false,true,FirewallRule.All,false)]};
             check(!allowed.DefaultBlocks(@"C:\Windows\System32\curl.exe","in")&&allowed.DefaultBlocks(@"C:\Tools\other.exe","in"),"NET-37 an enabled allow rule on the current network lifts the default block; another program stays blocked");
         }
@@ -1021,7 +1044,7 @@ internal sealed class FakeNetworkService(string name)
                 retention=new{fine_days=14,minute_hours=48,hour_days=90,day_days=730,top_hosts_days=90,top_hosts_per_app=20,size_cap_mb=1024}},
             "protect_list"=>ListRules(),
             "protect_enable"=>Enable((bool)request["on"]),
-            "protect_set"=>Set(app??0,(string)request["dir"],(bool)request["block"]),
+            "protect_set"=>Set(app??0,(string)request["dir"],(bool)request["block"],request["allow"] is {} allowNode&&(bool)allowNode),
             "protect_migrate_stage"=>Stage(request),
             "protect_migrate_start"=>Migrate(true),
             "protect_migrate_undo"=>Migrate(false),
@@ -1039,7 +1062,8 @@ internal sealed class FakeNetworkService(string name)
         lock(Rules)
         {
             var extra=(Migrated?StagedCreates.Select((c,i)=>new{rule=$"Pathweft Protect m{Stamp}-{i+1} {c.Dir}",path=c.Path,dir=c.Dir,action=c.Action,profiles=c.Profiles,origin=$"migration:{Stamp}"}):[])
-                .Concat(Folders.Select(f=>new{rule=@"Pathweft Protect f1 1 out",path=f.Path+@"\a.exe",dir="out",action="block",profiles=7,origin="folder:1"})).ToArray();
+                .Concat(Folders.Select(f=>new{rule=@"Pathweft Protect f1 1 out",path=f.Path+@"\a.exe",dir="out",action="block",profiles=7,origin="folder:1"}))
+                .Concat(Allows.Select(a=>new{rule=$"Pathweft Protect a{a.App} {a.Dir}",path=a.Path,dir=a.Dir,action="allow",profiles=7,origin=$"allow:{a.App}"})).ToArray();
             return new{v=1,ok=true,on=ProtectOn,rules=Rules.Select(r=>new{app=r.App,dir=r.Dir,path=r.Path,rule=$"Pathweft Protect {r.App} {r.Dir}",present=true}).ToArray(),extra,
                 folders=Folders.Select((f,i)=>new{id=i+1,path=f.Path,dir=f.Dir,rules=1}).ToArray()};
         }
@@ -1097,14 +1121,20 @@ internal sealed class FakeNetworkService(string name)
         }
     }
     object Enable(bool on){lock(Rules){ProtectOn=on;return new{v=1,ok=true,on,rules=Rules.Count,failures=Array.Empty<object>()};}}
-    object Set(long app,string dir,bool block)
+    // NET-76: Pathweft's allow rules, as the service keeps them (origin allow:<app>); a block replaces one.
+    internal readonly List<(long App,string Dir,string Path)> Allows=new();
+    object Set(long app,string dir,bool block,bool allow)
     {
         lock(Rules)
         {
             if(app==31)return new{v=1,ok=false,error=$"netsh could not add the firewall rule Pathweft Protect {app} {dir} (exit 1)"};
+            if(block&&allow)return new{v=1,ok=false,error="block and allow cannot both be true"};
+            string path=app==24?@"C:\Windows\System32\curl.exe":@"C:\x.exe";
             Rules.RemoveAll(r=>r.App==app&&r.Dir==dir);
-            if(block)Rules.Add((app,dir,app==24?@"C:\Windows\System32\curl.exe":@"C:\x.exe"));
-            return new{v=1,ok=true,app,dir,rule=$"Pathweft Protect {app} {dir}",blocked=block};
+            if(block)Allows.RemoveAll(a=>a.App==app&&a.Dir==dir);
+            if(block)Rules.Add((app,dir,path));
+            if(allow&&!Allows.Any(a=>a.App==app&&a.Dir==dir))Allows.Add((app,dir,path));
+            return new{v=1,ok=true,app,dir,rule=$"Pathweft Protect {app} {dir}",blocked=block,allowed=allow};
         }
     }
 }

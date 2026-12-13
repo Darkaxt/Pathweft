@@ -137,7 +137,7 @@ internal static partial class McpTools
         var shown=new{domain=review.Host,endpoint=review.Endpoint,profile=review.ProfileName,profile_endpoints=review.Endpoints,before,proposed=Rule(proposed,review.Folders)};
         if(current is {Do:2 or 3})return McpReview.Answer("Not applied","This rule spoofs or redirects; Pathweft changes only Block and Allow rules.",shown,before);
         if(action=="remove"&&current==null)return McpReview.Answer("Nothing to change","The profile has no rule for "+review.Host+".",shown,before);
-        var wanted=kind=="edit"?proposed:kind=="block"?(current??proposed) with{Do=0,Status=1}:kind=="allow"?(current??proposed) with{Do=1,Status=1}:null;
+        var wanted=kind=="remove"?null:ControlDChanges.Wanted(review,kind,proposed);
         if(wanted!=null&&wanted==current)return McpReview.Answer("Nothing to change","The rule is already like this.",shown,before);
         var (outcome,timedOut)=await McpReview.Show(c=>ControlDChangeWindow.Ask(null,review,kind,kind=="edit"?proposed:null,McpReview.Asked,c),cancel);
         if(outcome==null)return McpReview.Answer("Declined",Unanswered(timedOut,cancel),shown,before);
@@ -163,6 +163,15 @@ internal static partial class McpTools
         };
     }
 
+    // Whether Windows Firewall's default blocks the program; the MCP checks name the blocked direction instead.
+    static bool DefaultBlocks(string path,string dir)
+    {
+#if DEBUG
+        if(Environment.GetEnvironmentVariable("PATHWEFT_VERIFY_FIREWALL_DEFAULT") is {} verify)return verify==dir;
+#endif
+        return FirewallState.Source().DefaultBlocks(path,dir);
+    }
+
     static async Task<object> SetFirewallBlock(Arguments arguments,CancellationToken cancel)
     {
         long app=arguments.Integer("app",0,1,int.MaxValue);if(!arguments.Has("app"))throw new ArgumentException("app is required");
@@ -182,9 +191,11 @@ internal static partial class McpTools
         }
         var list=await Network("protect_list",null,cancel);
         bool now=FirewallChangeWindow.Blocked(list,app,dir),on=!list.TryGetProperty("on",out var o)||o.ValueKind!=JsonValueKind.False;
-        var target=new FirewallChangeWindow.Target(app,name,path,Text("publisher"),found.TryGetProperty("signed",out var s)&&s.ValueKind==JsonValueKind.True,dir,block,now,on);
-        var shown=new{app,app_name=name,path,direction=dir,before=now?"blocked":"allowed",proposed=block?"blocked":"allowed",protect_on=on};
-        if(now==block)return McpReview.Answer("Nothing to change",$"{FirewallChangeWindow.Traffic(dir)} traffic for {name} is already {(block?"blocked":"not blocked")} by Pathweft.",shown,shown.before);
+        // NET-76: allowing a program that Windows Firewall's default blocks adds Pathweft's allow rule.
+        bool byDefault=!block&&kind=="app"&&path!=null&&!FirewallChangeWindow.Allowed(list,app,dir)&&await Task.Run(()=>DefaultBlocks(path,dir),cancel);
+        var target=new FirewallChangeWindow.Target(app,name,path,Text("publisher"),found.TryGetProperty("signed",out var s)&&s.ValueKind==JsonValueKind.True,dir,block,now,on,byDefault);
+        var shown=new{app,app_name=name,path,direction=dir,before=now||byDefault?"blocked":"allowed",proposed=block?"blocked":"allowed",protect_on=on,adds_allow_rule=byDefault};
+        if(now==block&&!byDefault)return McpReview.Answer("Nothing to change",$"{FirewallChangeWindow.Traffic(dir)} traffic for {name} is already {(block?"blocked":"not blocked")} by Pathweft.",shown,shown.before);
         var (outcome,timedOut)=await McpReview.Show(c=>FirewallChangeWindow.Ask(target,NetworkClient.Shared,c),cancel);
         if(outcome==null)return McpReview.Answer("Declined",Unanswered(timedOut,cancel),shown,shown.before);
         return McpReview.Answer(outcome.State,outcome.Detail,shown,outcome.BlockedAfter is {} after?(after?"blocked":"allowed"):null);

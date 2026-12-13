@@ -620,7 +620,12 @@ fn protect_change(op: &str, req: &Value, ctx: &Context) -> Result<Value, String>
     let app = req.get("app").and_then(Value::as_i64).ok_or("app is required")?;
     let dir = req.get("dir").and_then(Value::as_str).ok_or("dir is required")?;
     let block = req.get("block").and_then(Value::as_bool).ok_or("block: true or false is required")?;
-    protect::set(&conn, ctx.runner, app, dir, block, ctx.now)
+    // NET-76: allow=true with block=false adds Pathweft's allow rule.
+    let allow = req.get("allow").and_then(Value::as_bool).unwrap_or(false);
+    if block && allow {
+        return Err("block and allow cannot both be true".into());
+    }
+    protect::change(&conn, ctx.runner, app, dir, block, allow, ctx.now)
 }
 
 /// `live(seconds)`: per-app bytes over the last seconds written (fine tier).

@@ -18,8 +18,6 @@ public sealed class ControlDRow
     public string Domain{get;init;}
     public string Type{get;init;}
     public string Decision{get;init;}
-    public string DecisionTone{get;init;}
-    public Brush DecisionBrush{get;init;}
     public int Class{get;init;}
     public string Reason{get;init;}
     public string App{get;init;}
@@ -31,6 +29,10 @@ public sealed class ControlDRow
     public string Repeat=>Count>1?"×"+Count.ToString("N0",CultureInfo.CurrentCulture):"";
     public Visibility TypeShown=>string.IsNullOrEmpty(Type)?Visibility.Collapsed:Visibility.Visible;
     public Visibility RepeatShown=>Count>1?Visibility.Visible:Visibility.Collapsed;
+    // CTRLD-09: the decision as Protect's pill: its tag picks the tint, a click opens Allow / Block / Edit rule….
+    public string DecisionState=>Class switch{0=>"blocked",1=>"allowed",2=>"redirected",_=>"failed"};
+    public string DecisionName=>$"{Domain}: {Decision}";
+    public string DecisionTip=>$"{Decision}: {Reason}. Click for Allow, Block or Edit rule.";
 }
 
 // CTRLD-04: Control D's decisions over the range, stacked per slot in the decision colors.
@@ -136,7 +138,8 @@ internal sealed partial class PerformancePanel
     static DependencyObject Named(DependencyObject node,string name){if(node is FrameworkElement element&&element.Name==name)return node;for(int i=0;i<System.Windows.Media.VisualTreeHelper.GetChildrenCount(node);i++)if(Named(System.Windows.Media.VisualTreeHelper.GetChild(node,i),name) is {} found)return found;return null;}
     static string ShownText(DependencyObject node){if(node is TextBlock text)return text.Text;for(int i=0;i<System.Windows.Media.VisualTreeHelper.GetChildrenCount(node);i++)if(ShownText(System.Windows.Media.VisualTreeHelper.GetChild(node,i)) is {} found)return found;return null;}
     internal void ShowControlDCardForVerification()=>ShowControlDCard();
-    internal (string Header,bool Enabled)[] ControlDMenuForVerification(ControlDRow row)=>ControlDMenu(row).Select(i=>(i.Header as string,i.IsEnabled)).ToArray();
+    internal (string Header,bool Enabled,bool Checked)[] ControlDMenuForVerification(ControlDRow row)=>ControlDMenu(row).Select(i=>(i.Header as string,i.IsEnabled,i.IsChecked)).ToArray();
+    internal string[] ControlDColumnsForVerification=>((GridView)controldList.View).Columns.Select(c=>c.Header as string??"").ToArray();
     internal Task ControlDChangeForVerification(ControlDRow row,string kind)=>controldChange=ChangeControlDAsync(row,kind);
     internal (string Text,string Tone,string Note) ControlDChangeResultForVerification=>controldChangeResult;
 #endif
@@ -187,14 +190,13 @@ internal sealed partial class PerformancePanel
         var view=new GridView{AllowsColumnReorder=false};
         view.Columns.Add(new GridViewColumn{Header="Time",DisplayMemberBinding=new Binding("Time"),Width=140});
         view.Columns.Add(new GridViewColumn{Header="Domain",CellTemplate=ControlDDomainCell(),Width=280});
-        view.Columns.Add(new GridViewColumn{Header="",CellTemplate=ControlDActionCell(),Width=40});
-        view.Columns.Add(new GridViewColumn{Header="Decision",CellTemplate=ControlDDecisionCell(),Width=110});
+        view.Columns.Add(new GridViewColumn{Header="Decision",CellTemplate=ControlDDecisionCell(),Width=124});
         view.Columns.Add(new GridViewColumn{Header="Reason",CellTemplate=TextCell("Reason"),Width=200});
         view.Columns.Add(new GridViewColumn{Header="App",CellTemplate=TextCell("App"),Width=200});
         view.Columns.Add(new GridViewColumn{Header="Country",DisplayMemberBinding=new Binding("Country"),Width=70});
         view.Columns.Add(new GridViewColumn{Header="Answers",CellTemplate=TextCell("Answers"),Width=220});
         controldList.View=view;Grid.SetRow(controldList,3);controldPage.Children.Add(controldList);
-        // CTRLD-07: Block, Allow, Edit rule and Remove rule from a row: right-click, or the … button next to the domain.
+        // CTRLD-07, CTRLD-09: Allow, Block, Edit rule and Remove rule from a row: the decision's pill, or a right-click.
         controldList.ContextMenu=new ContextMenu();
         controldList.ContextMenuOpening+=(_,e)=>
         {
@@ -223,63 +225,62 @@ internal sealed partial class PerformancePanel
         return new DataTemplate{VisualTree=row};
     }
 
-    // The decision as an outlined chip in its color, like the status bar's pills.
-    static DataTemplate ControlDDecisionCell()
+    // CTRLD-09 (owner: "why don't you use a logic like" Protect's pill): the decision as Protect's In/Out pill,
+    // tinted Blocked red, Allowed green, Redirected accent; a click opens the row's change menu.
+    DataTemplate ControlDDecisionCell()
     {
-        var chip=new FrameworkElementFactory(typeof(Border));chip.SetValue(Border.CornerRadiusProperty,new CornerRadius(9));chip.SetValue(Border.BorderThicknessProperty,new Thickness(1));
-        chip.SetValue(Border.PaddingProperty,new Thickness(8,0,8,1));chip.SetValue(FrameworkElement.HorizontalAlignmentProperty,HorizontalAlignment.Left);
-        chip.SetBinding(Border.BorderBrushProperty,new Binding("DecisionBrush"));
-        var text=new FrameworkElementFactory(typeof(TextBlock));text.SetBinding(TextBlock.TextProperty,new Binding("Decision"));text.SetBinding(TextBlock.ForegroundProperty,new Binding("DecisionBrush"));
-        text.SetValue(TextBlock.FontSizeProperty,11d);text.SetValue(TextBlock.FontWeightProperty,FontWeights.SemiBold);
-        chip.AppendChild(text);
-        return new DataTemplate{VisualTree=chip};
-    }
-
-    // CTRLD-07: the … button next to the domain opens the same menu as a right-click.
-    DataTemplate ControlDActionCell()
-    {
-        var more=new FrameworkElementFactory(typeof(Button));more.SetResourceReference(StyleProperty,"IconButton");
-        more.SetValue(ContentControl.ContentProperty,"");more.SetValue(Control.FontFamilyProperty,new FontFamily("Segoe Fluent Icons"));more.SetValue(Control.FontSizeProperty,12d);
-        more.SetValue(FrameworkElement.MinHeightProperty,22d);more.SetValue(FrameworkElement.MinWidthProperty,28d);more.SetValue(Control.PaddingProperty,new Thickness(0));
-        more.SetValue(FrameworkElement.ToolTipProperty,"Block, Allow or Edit the rule for this domain");more.SetValue(AutomationProperties.NameProperty,"Change the rule");
-        more.AddHandler(System.Windows.Controls.Primitives.ButtonBase.ClickEvent,new RoutedEventHandler((sender,_)=>
+        var button=new FrameworkElementFactory(typeof(Button));
+        button.SetValue(StyleProperty,PillStyle(false));button.SetValue(FrameworkElement.HorizontalAlignmentProperty,HorizontalAlignment.Left);
+        button.SetBinding(ContentControl.ContentProperty,new Binding("Decision"));button.SetBinding(FrameworkElement.TagProperty,new Binding("DecisionState"));
+        button.SetBinding(FrameworkElement.ToolTipProperty,new Binding("DecisionTip"));button.SetBinding(AutomationProperties.NameProperty,new Binding("DecisionName"));
+        button.AddHandler(System.Windows.Controls.Primitives.ButtonBase.ClickEvent,new RoutedEventHandler((sender,_)=>
         {
-            if(sender is not FrameworkElement button||button.DataContext is not ControlDRow row)return;
-            var menu=new ContextMenu{PlacementTarget=button,Placement=System.Windows.Controls.Primitives.PlacementMode.Bottom};
+            if(sender is not FrameworkElement pill||pill.DataContext is not ControlDRow row)return;
+            var menu=new ContextMenu{PlacementTarget=pill,Placement=System.Windows.Controls.Primitives.PlacementMode.Bottom};
             foreach(var menuItem in ControlDMenu(row))menu.Items.Add(menuItem);
             menu.IsOpen=true;
         }));
-        return new DataTemplate{VisualTree=more};
+        return new DataTemplate{VisualTree=button};
     }
 
-    // CTRLD-07: the change menu for a row. After Control D refused a change with the saved token, every item says
-    // a Write token is needed until another token is saved.
+    // CTRLD-07, CTRLD-09: the change menu for a row, as Protect's pill menu: Allow and Block with the decision checked,
+    // applied at once; Edit rule… opens the review; Remove rule when a custom or folder rule decided. After Control D
+    // refused a change with the saved token, every item says a Write token is needed until another token is saved.
     MenuItem[] ControlDMenu(ControlDRow row)
     {
         bool writeNeeded=ControlDChanges.WriteNeeded(),valid=ControlDApi.ValidHost(row.Domain);
         var items=new List<MenuItem>();
         if(writeNeeded)items.Add(new MenuItem{Header="Write token needed: save one in Settings › Services › Control D",IsEnabled=false});
-        void Add(string header,string kind,string tip)
+        void Add(string header,string kind,string tip,bool isChecked=false)
         {
-            var item=new MenuItem{Header=header,IsEnabled=!writeNeeded&&valid&&controldChange.IsCompleted,ToolTip=writeNeeded?"Write token needed: "+tip:tip};
+            var item=new MenuItem{Header=header,IsChecked=isChecked,IsEnabled=!writeNeeded&&valid&&controldChange.IsCompleted,ToolTip=writeNeeded?"Write token needed: "+tip:tip};
             AutomationProperties.SetName(item,header);item.Click+=(_,_)=>controldChange=ChangeControlDAsync(row,kind);items.Add(item);
         }
-        Add($"Block {row.Domain}","block","Review a rule that blocks this domain for the endpoint's profile");
-        Add($"Allow {row.Domain}","allow","Review a rule that allows (bypasses) this domain for the endpoint's profile");
+        Add("Allow","allow",$"Allow (bypass) {row.Domain} for the endpoint's profile with a custom rule",row.Class==1);
+        Add("Block","block",$"Block {row.Domain} for the endpoint's profile with a custom rule",row.Class==0);
         Add("Edit rule…","edit","Review the domain's rule: block or allow, on or off, folder and comment");
         if(row.Reason.StartsWith("Custom rule",StringComparison.Ordinal)||row.Reason.StartsWith("Folder rule",StringComparison.Ordinal))
-            Add("Remove rule","remove","Review removing the domain's custom rule from the profile");
+            Add("Remove rule","remove",$"Remove the custom rule for {row.Domain} from the profile");
         return items.ToArray();
     }
 
-    // CTRLD-07: read the profile again, review, and show the outcome read back as a pill in the status line.
+    // CTRLD-07, CTRLD-09: read the profile again; Allow, Block and Remove apply at once, as Protect's pill does (the
+    // menu click is the choice), Edit rule… opens the review. The outcome read back is a pill in the status line.
     async Task ChangeControlDAsync(ControlDRow row,string kind)
     {
         ControlDReview review;
-        controldChangeResult=("Reading the profile for the review…","Muted",$"{row.Domain}: reading Control D's profile");ShowControlD();
+        controldChangeResult=(kind=="edit"?"Reading the profile for the review…":"Changing the rule…","Muted",$"{row.Domain}: reading Control D's profile");ShowControlD();
         try{review=await ControlDChanges.Review(row.Endpoint,row.Domain,CancellationToken.None);}
-        catch(ControlDException error){controldChangeResult=("Review not possible","RiskHigh",$"{row.Domain}: {error.Message}");ShowControlD();return;}
-        var outcome=await ControlDChangeWindow.Ask(Window.GetWindow(this),review,kind);
+        catch(ControlDException error){controldChangeResult=(kind=="edit"?"Review not possible":"Not applied","RiskHigh",$"{row.Domain}: {error.Message}");ShowControlD();return;}
+        ControlDChanges.Outcome outcome;
+        if(kind=="edit")outcome=await ControlDChangeWindow.Ask(Window.GetWindow(this),review,kind);
+        else
+        {
+            var current=review.Current;var wanted=ControlDChanges.Wanted(review,kind);
+            if(current is {Do:2 or 3})outcome=new("Not applied","This rule spoofs or redirects; Pathweft changes only Block and Allow rules. Change it in Control D.",current);
+            else if(kind=="remove"?current==null:wanted==current)outcome=new("Nothing to change",kind=="remove"?"The profile has no rule for this domain.":$"The rule is already {ControlDChanges.State(current).Text.ToLowerInvariant()}.",current);
+            else outcome=await ControlDChanges.Apply(review,wanted,kind=="remove",CancellationToken.None);
+        }
         controldChangeResult=outcome==null?default:(outcome.State,outcome.Tone,$"{review.Host}: {outcome.Detail}");
         ShowControlD();
     }
@@ -297,15 +298,15 @@ internal sealed partial class PerformancePanel
 
     static bool ControlDShown=>Settings.ControlD&&ControlDApi.HasToken;
 
-    // CTRLD-02: the widget shows while Control D is on and a token is saved; the strip then has
-    // four columns, and Network Scanner keeps its gap to it.
+    // CTRLD-02: the widget shows while Control D is on and a token is saved, left of Network Scanner; the strip then
+    // has four columns, and the Control D widget keeps its gap to Network Scanner.
     void ShowControlDCard()
     {
         if(controldCard==null)return;
         bool shown=ControlDShown;
         controldCard.Visibility=shown?Visibility.Visible:Visibility.Collapsed;
         networkCards.Columns=shown?4:3;
-        scannerCard.Margin=new Thickness(0,0,shown?widgetGap:0,0);
+        controldCard.Margin=new Thickness(0,0,shown?widgetGap:0,0);
         if(!shown&&networkTab==3)SelectNetworkTab(0);
         if(shown&&networkOnly)LoadControlDCard();
     }
@@ -424,11 +425,11 @@ internal sealed partial class PerformancePanel
         // record types (A and AAAA are usually asked together); the newest time shows.
         controldRows=ControlDGroups(decisions.Take(ControlDListLimit)).Select(g=>
         {
-            var d=g.Items[0];var (text,tone)=ControlDDecisionName(d.Action);
+            var d=g.Items[0];var (text,_)=ControlDDecisionName(d.Action);
             static IEnumerable<string> Parts(string text)=>(text??"").Split(';',StringSplitOptions.RemoveEmptyEntries|StringSplitOptions.TrimEntries);
             return new ControlDRow{At=d.At,Time=DateTimeOffset.FromUnixTimeMilliseconds(d.At).ToLocalTime().ToString(span.TotalHours>24?"ddd HH:mm:ss":"HH:mm:ss",CultureInfo.CurrentCulture),
                 Domain=d.Domain,Type=string.Join(" ",g.Items.Select(x=>x.Type).Where(t=>!string.IsNullOrEmpty(t)).Distinct().OrderBy(t=>t.Length).ThenBy(t=>t,StringComparer.Ordinal)),
-                Decision=text,DecisionTone=tone,DecisionBrush=TryFindResource(tone) as Brush,Class=g.Class,Reason=g.Reason,
+                Decision=text,Class=g.Class,Reason=g.Reason,
                 App=apps.GetValueOrDefault(d.Domain)??(monitor?"Not seen by the network monitor":"Network monitor not answering"),
                 Country=g.Items.Select(x=>x.Country).FirstOrDefault(c=>!string.IsNullOrEmpty(c))??"",Answers=string.Join(", ",g.Items.SelectMany(x=>Parts(x.Answers)).Select(a=>a.TrimEnd('.')).Distinct()),
                 Endpoint=d.Endpoint,Count=g.Items.Count};

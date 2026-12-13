@@ -177,7 +177,8 @@ structured errors, and paths must be absolute local or UNC.
   blocks and the count of migrated rules.
 - Write tools (MCP-11, S189): set_controld_rule(domain, action block, allow or
   remove, endpoint, enabled, folder, comment) and set_firewall_block(app,
-  direction in or out, block). Each call opens Pathweft's own review window on
+  direction in or out, block; allowing a direction Windows Firewall's default
+  blocks adds Pathweft's allow rule). Each call opens Pathweft's own review window on
   the desktop; nothing changes unless the owner presses Apply there. The answer's
   `state` is Confirmed, Not confirmed, Not applied, Write token needed, Nothing
   to change or Declined (closed, cancelled, or unanswered for 10 minutes), with

@@ -147,91 +147,99 @@ public partial class MainWindow
         }
     }
 
-    // CTRLD-07: changes from a row, reviewed against the fake Control D: a read-only token, Block, Edit rule with a
-    // folder and comment, a rule changed between review and Apply, a failed change, Remove rule and a redirect rule.
+    // CTRLD-07, CTRLD-09: changes from a row against the fake Control D. The decision is Protect's pill; its menu's Allow,
+    // Block and Remove rule apply at once (a read-only token, a failed change, a redirect rule, nothing to change), and
+    // Edit rule… is reviewed (folder and comment, a rule changed between review and Apply).
     async Task VerifyControlD187(Action<bool, string> check, Func<Task> settle, FakeControlD fake)
     {
         var rows = performance.ControlDRowsForVerification;
         ControlDRow plain = rows.First(r => r.Domain == "example.com"), redirect = rows.First(r => r.Domain == "one.one.one.one");
         var menu = performance.ControlDMenuForVerification(plain);
-        check(menu.Select(m => m.Header).SequenceEqual(["Block example.com", "Allow example.com", "Edit rule…"]) && menu.All(m => m.Enabled)
+        check(menu.Select(m => m.Header).SequenceEqual(["Allow", "Block", "Edit rule…"]) && menu.All(m => m.Enabled)
+            && menu[0].Checked == (plain.Class == 1) && menu[1].Checked == (plain.Class == 0) && !menu[2].Checked
             && performance.ControlDMenuForVerification(redirect).Any(m => m.Header == "Remove rule"),
-            "CTRLD-07 a row offers Block, Allow and Edit rule for its domain, and Remove rule when a custom rule decided it: " + string.Join(", ", menu.Select(m => m.Header)));
-        string[] seenRows = []; bool seenApply = false; string seenNotice = ""; string[] seenFolders = [];
-        Func<ControlDChangeWindow, Task> Review(Func<ControlDChangeWindow, Task> act) => async window =>
-        {
-            seenRows = window.RowsForVerification; seenApply = window.ApplyEnabledForVerification; seenNotice = window.NoticeForVerification; seenFolders = window.FoldersForVerification;
-            if (act != null) await act(window);
-        };
-        Task Apply(ControlDChangeWindow window) => window.ApplyForVerification();
+            "CTRLD-09 the decision pill's menu is Protect's: Allow and Block with the decision checked, Edit rule…, and Remove rule when a custom rule decided: "
+            + string.Join(", ", menu.Select(m => m.Header + (m.Checked ? " (checked)" : ""))));
+        check(plain.DecisionState == (plain.Class switch { 0 => "blocked", 1 => "allowed", 2 => "redirected", _ => "failed" }) && redirect.DecisionState == "redirected"
+            && performance.ControlDColumnsForVerification.SequenceEqual(["Time", "Domain", "Decision", "Reason", "App", "Country", "Answers"]),
+            "CTRLD-09 the decision is a pill tinted by its decision, and the … column is gone: " + string.Join(", ", performance.ControlDColumnsForVerification));
+        int windows = 0; string[] seenFolders = [];
         (int, int, int?, string)? Rule(string host) { lock (fake.Rules) return fake.Rules.TryGetValue(host, out var r) ? r : null; }
         try
         {
+            // Allow, Block and Remove never open the review window.
+            ControlDChangeWindow.ShownForVerification = window => { windows++; return Task.CompletedTask; };
             // A token that can only read: Control D refuses, nothing changes and the menu says a Write token is needed.
             fake.ReadOnly = true; int writes = fake.Writes;
-            ControlDChangeWindow.ShownForVerification = Review(Apply);
             await performance.ControlDChangeForVerification(plain, "block"); await settle();
             var result = performance.ControlDChangeResultForVerification;
             var denied = performance.ControlDMenuForVerification(plain);
-            check(seenRows.Length == 2 && seenRows[0] == "Profile Home profile [Profile=Muted, 2 endpoints=Accent]" && seenRows[1] == "example.com: No rule → Blocked [No rule=Muted, →=Muted, Blocked=RiskHigh]" && seenApply,
-                "CTRLD-07 the review shows the profile, the endpoints using it and the rule now and after as chips: " + string.Join(" | ", seenRows));
             check(result.Text == "Write token needed" && result.Tone == "TransferWarn" && fake.Writes == writes + 1 && Rule("example.com") == null
-                && denied[0].Header.StartsWith("Write token needed", StringComparison.Ordinal) && denied.All(m => !m.Enabled),
-                "CTRLD-07 with a token that can only read, Control D's refusal is shown once and the change buttons say Write token needed: " + result.Text + " | " + result.Note);
+                && denied[0].Header.StartsWith("Write token needed", StringComparison.Ordinal) && denied.All(m => !m.Enabled) && windows == 0,
+                "CTRLD-07 with a token that can only read, Control D's refusal is shown once and the menu says Write token needed: " + result.Text + " | " + result.Note);
             CaptureNetwork("10c-controld-write-needed");
-            // Saving a token clears the state; Block is reviewed, applied with POST and read back.
+            // Saving a token clears the state; Block applies at once with POST and is read back.
             ControlDApi.SaveToken(FakeControlD.Token); fake.ReadOnly = false; writes = fake.Writes;
             await performance.ControlDChangeForVerification(plain, "block"); await settle();
             result = performance.ControlDChangeResultForVerification;
             check(performance.ControlDMenuForVerification(plain).All(m => m.Enabled) && result.Text == "Confirmed" && result.Tone == "NetworkAllowed" && fake.Writes == writes + 1
-                && fake.LastWrite == "POST /api/profiles/fixtureprofile/rules" && Rule("example.com") is (0, 1, null, ""),
-                "CTRLD-07 Block adds the rule after the review and shows it confirmed from the read-back: " + result.Note);
-            // Edit rule: allow, in the folder, with a comment; applied with PUT.
-            ControlDChangeWindow.ShownForVerification = Review(async window =>
+                && fake.LastWrite == "POST /api/profiles/fixtureprofile/rules" && Rule("example.com") is (0, 1, null, "") && windows == 0,
+                "CTRLD-09 Block in the pill's menu adds the rule at once, without a review window, confirmed from the read-back: " + result.Note);
+            // Nothing to change: Block again sends nothing.
+            writes = fake.Writes;
+            await performance.ControlDChangeForVerification(plain, "block"); await settle();
+            result = performance.ControlDChangeResultForVerification;
+            check(result.Text == "Nothing to change" && fake.Writes == writes, "CTRLD-09 Block on a domain already blocked sends nothing: " + result.Note);
+            // Edit rule…: reviewed; allow, in the folder, with a comment; applied with PUT.
+            ControlDChangeWindow.ShownForVerification = async window =>
             {
+                windows++; seenFolders = window.FoldersForVerification;
                 window.EditForVerification(1, true, 7, "fixture note");
                 HiddenTrialPresentation.Prepare(window); window.Show(); await settle();
                 CaptureNetwork("10b-controld-review", window.Content as FrameworkElement);
                 await window.ApplyForVerification(); window.Close();
-            });
+            };
             writes = fake.Writes;
             await performance.ControlDChangeForVerification(plain, "edit"); await settle();
             result = performance.ControlDChangeResultForVerification;
-            check(seenFolders.SequenceEqual(["No folder", "Fixture folder"]) && result.Text == "Confirmed" && fake.Writes == writes + 1
+            check(windows == 1 && seenFolders.SequenceEqual(["No folder", "Fixture folder"]) && result.Text == "Confirmed" && fake.Writes == writes + 1
                 && fake.LastWrite == "PUT /api/profiles/fixtureprofile/rules" && Rule("example.com") is (1, 1, 7, "fixture note"),
-                "CTRLD-07 Edit rule changes the action, folder and comment with PUT and reads it back: " + result.Note);
-            // Changed at Control D between the review and Apply (the rule allows; Block is reviewed): refused, nothing written.
-            ControlDChangeWindow.ShownForVerification = Review(window => { lock (fake.Rules) fake.Rules["example.com"] = (0, 1, 7, "fixture note"); return window.ApplyForVerification(); });
+                "CTRLD-07 Edit rule… opens the review and changes the action, folder and comment with PUT: " + result.Note);
+            // Changed at Control D between the review and Apply: refused, nothing written.
+            ControlDChangeWindow.ShownForVerification = window => { lock (fake.Rules) fake.Rules["example.com"] = (0, 1, 7, "fixture note"); window.EditForVerification(1, false, 7, "fixture note"); return window.ApplyForVerification(); };
             writes = fake.Writes;
-            await performance.ControlDChangeForVerification(plain, "block"); await settle();
+            await performance.ControlDChangeForVerification(plain, "edit"); await settle();
             result = performance.ControlDChangeResultForVerification;
             check(result.Text == "Not applied" && result.Note.Contains("changed at Control D since the review") && fake.Writes == writes && Rule("example.com") is (0, 1, 7, "fixture note"),
                 "CTRLD-07 a rule changed at Control D between the review and Apply is refused and nothing is written: " + result.Note);
-            // Nothing to change: Apply stays off.
-            ControlDChangeWindow.ShownForVerification = Review(null);
-            await performance.ControlDChangeForVerification(plain, "block"); await settle();
-            check(!seenApply && seenNotice.StartsWith("Nothing to change", StringComparison.Ordinal), "CTRLD-07 a change that changes nothing cannot be applied: " + seenNotice);
-            // A change that fails is shown as not confirmed and is not repeated.
-            ControlDChangeWindow.ShownForVerification = Review(Apply);
+            ControlDChangeWindow.ShownForVerification = window => { windows++; return Task.CompletedTask; };
+            int reviewed = windows;
+            // A change that fails is shown as not confirmed and is not repeated; Allow keeps the folder and comment.
             fake.WriteStatus = 500; writes = fake.Writes;
             await performance.ControlDChangeForVerification(plain, "allow"); await settle();
             result = performance.ControlDChangeResultForVerification; fake.WriteStatus = 200;
             check(result.Text == "Not confirmed" && result.Tone == "RiskHigh" && result.Note.Contains("does not try again") && fake.Writes == writes + 1 && Rule("example.com") is (0, 1, 7, "fixture note"),
                 "CTRLD-07 a failed change is shown as not confirmed and sent once: " + result.Note);
-            // Remove rule: DELETE, read back as gone.
+            writes = fake.Writes;
+            await performance.ControlDChangeForVerification(plain, "allow"); await settle();
+            result = performance.ControlDChangeResultForVerification;
+            check(result.Text == "Confirmed" && fake.Writes == writes + 1 && Rule("example.com") is (1, 1, 7, "fixture note"),
+                "CTRLD-09 Allow switches the rule to allow at once and keeps its folder and comment: " + result.Note);
+            // Remove rule: DELETE at once, read back as gone.
             writes = fake.Writes;
             await performance.ControlDChangeForVerification(plain, "remove"); await settle();
             result = performance.ControlDChangeResultForVerification;
             check(result.Text == "Confirmed" && fake.LastWrite == "DELETE /api/profiles/fixtureprofile/rules/example.com" && fake.Writes == writes + 1 && Rule("example.com") == null,
-                "CTRLD-07 Remove rule deletes the domain's rule and reads it back as gone: " + result.Note);
+                "CTRLD-09 Remove rule deletes the domain's rule at once and reads it back as gone: " + result.Note);
             // A redirect rule is changed in Control D, not here.
-            ControlDChangeWindow.ShownForVerification = Review(null); writes = fake.Writes;
+            writes = fake.Writes;
             await performance.ControlDChangeForVerification(redirect, "block"); await settle();
-            check(!seenApply && seenNotice.Contains("spoofs or redirects") && fake.Writes == writes && Rule("one.one.one.one") is (3, 1, null, ""),
-                "CTRLD-07 a redirect rule is not changed by Pathweft: " + seenNotice);
-            ControlDChangeWindow.ShownForVerification = Review(Apply);
+            result = performance.ControlDChangeResultForVerification;
+            check(result.Text == "Not applied" && result.Note.Contains("spoofs or redirects") && fake.Writes == writes && Rule("one.one.one.one") is (3, 1, null, ""),
+                "CTRLD-07 a redirect rule is not changed by Pathweft: " + result.Note);
             await performance.ControlDChangeForVerification(plain, "block"); await settle();
-            check(performance.ControlDStatusForVerification.Pills.Contains("Confirmed"), "CTRLD-07 the last change's outcome shows as a chip in the tab's status line");
+            check(windows == reviewed && performance.ControlDStatusForVerification.Pills.Contains("Confirmed"), "CTRLD-07 the last change's outcome shows as a chip in the tab's status line, with no review window for Block, Allow or Remove");
+            CaptureNetwork("10d-controld-pills");
         }
         finally { ControlDChangeWindow.ShownForVerification = null; fake.ReadOnly = false; fake.WriteStatus = 200; }
     }
@@ -303,6 +311,9 @@ public partial class MainWindow
             settings.ControlDToggleForVerification(true); await settle();
             check(Settings.ControlD && card.Visibility == Visibility.Visible && performance.NetworkCardsForVerification.Columns == 4,
                 "CTRLD-02 turning Control D on with a saved token shows the fourth widget");
+            var widgetNames = performance.NetworkCardsForVerification.Children.OfType<Button>().Where(w => w.Visibility == Visibility.Visible).Select(w => System.Windows.Automation.AutomationProperties.GetName(w)).ToArray();
+            check(widgetNames.Length == 4 && widgetNames[2] == "Control D" && widgetNames[3] == "Network Scanner",
+                "CTRLD-02 the Control D widget sits left of Network Scanner: " + string.Join(", ", widgetNames));
             settings.ShowControlDSectionForVerification(); await settle();
             CaptureNetwork("10a-controld-settings", settings.Content as FrameworkElement);
         }

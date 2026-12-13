@@ -45,6 +45,16 @@ internal static class ControlDChanges
         0=>("Blocked","RiskHigh"),1=>("Allowed (bypass)","NetworkAllowed"),2=>("Spoofed","Accent"),3=>("Redirected","Accent"),_=>("Rule "+rule.Do,"Muted"),
     };
 
+    // The rule a Block or Allow asks for: the current rule (folder and comment kept), switched on with that action;
+    // Remove asks for none.
+    internal static ControlDRule Wanted(ControlDReview review,string kind,ControlDRule proposed=null)=>kind switch
+    {
+        "block"=>(review.Current??proposed??new(review.Host,0,1,null,""))with{Do=0,Status=1},
+        "allow"=>(review.Current??proposed??new(review.Host,1,1,null,""))with{Do=1,Status=1},
+        "remove"=>review.Current,
+        _=>proposed,
+    };
+
     internal static async Task<Outcome> Apply(ControlDReview review,ControlDRule wanted,bool remove,CancellationToken cancel)
     {
         var token=ControlDApi.Token();
@@ -164,14 +174,8 @@ internal sealed class ControlDChangeWindow : Window
 
     ControlDRule Wanted()
     {
-        var current=review.Current;
-        return kind switch
-        {
-            "block"=>(current??new(review.Host,0,1,null,""))with{Do=0,Status=1},
-            "allow"=>(current??new(review.Host,1,1,null,""))with{Do=1,Status=1},
-            "remove"=>current,
-            _=>new(review.Host,allowChoice.IsChecked==true?1:0,on.IsChecked==true?1:0,(folder.SelectedItem as ControlDFolder)?.Id,comment.Text.Trim()),
-        };
+        return kind=="edit"?new(review.Host,allowChoice.IsChecked==true?1:0,on.IsChecked==true?1:0,(folder.SelectedItem as ControlDFolder)?.Id,comment.Text.Trim())
+            :ControlDChanges.Wanted(review,kind);
     }
 
     // The rows (profile, change) and whether Apply can run, after every edit.

@@ -126,7 +126,7 @@ public partial class MainWindow
         int Sets(int from)=>fake.Requests.Skip(from).Count(r=>r.Contains("\"op\":\"protect_set\""));
         try
         {
-            var environment=new Dictionary<string,string>{["PATHWEFT_VERIFY_NETWORK_PIPE"]=fake.Name,["PATHWEFT_VERIFY_MCP_REVIEW"]="apply"};
+            var environment=new Dictionary<string,string>{["PATHWEFT_VERIFY_NETWORK_PIPE"]=fake.Name,["PATHWEFT_VERIFY_MCP_REVIEW"]="apply",["PATHWEFT_VERIFY_FIREWALL_DEFAULT"]="in"};
             await McpSession(check,"MCP-11 firewall",profile,environment,async call=>
             {
                 var empty=McpResult(await McpTool(call,"get_firewall_blocks",new{}));
@@ -144,6 +144,15 @@ public partial class MainWindow
                 var unknown=McpResult(await McpTool(call,"set_firewall_block",new{app=999,direction="in",block=true}));
                 var badDirection=McpResult(await McpTool(call,"set_firewall_block",new{app=24,direction="both",block=true}));
                 check(tunnel.Error&&unknown.Error&&badDirection.Error&&Sets(before)==0,"MCP-11 a tunnel, an unknown app and an unknown direction are refused without a request: "+Short(tunnel.Text));
+                // NET-76: allowing incoming traffic that Windows Firewall's default blocks adds Pathweft's allow rule.
+                before=fake.Requests.Count;
+                var allow=McpResult(await McpTool(call,"set_firewall_block",new{app=24,direction="in",block=false}));
+                check(!allow.Error&&allow.Data.GetProperty("state").GetString()=="Confirmed"&&allow.Text.Contains("allow rule")
+                    &&fake.Requests.Skip(before).Any(r=>r.Contains("\"op\":\"protect_set\"")&&r.Contains("\"dir\":\"in\"")&&r.Contains("\"allow\":true"))&&fake.Allows.Any(a=>a.App==24&&a.Dir=="in"),
+                    "NET-76 set_firewall_block allow on a default-blocked direction adds Pathweft's allow rule, Confirmed: "+Short(allow.Text));
+                before=fake.Requests.Count;
+                var again=McpResult(await McpTool(call,"set_firewall_block",new{app=24,direction="in",block=false}));
+                check(!again.Error&&again.Data.GetProperty("state").GetString()=="Nothing to change"&&Sets(before)==0,"NET-76 allowing it again changes nothing: "+Short(again.Text));
             });
             environment["PATHWEFT_VERIFY_MCP_REVIEW"]="decline";
             await McpSession(check,"MCP-11 firewall",profile,environment,async call=>

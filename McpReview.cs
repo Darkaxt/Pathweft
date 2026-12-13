@@ -82,7 +82,8 @@ internal static class McpReview
 // installed Pathweft, then reads Pathweft's rules back; the result is Confirmed or Not confirmed and never retried.
 internal sealed class FirewallChangeWindow : Window
 {
-    internal sealed record Target(long App,string Name,string Path,string Publisher,bool Signed,string Dir,bool Block,bool BlockedNow,bool ProtectOn);
+    // Allow: Windows Firewall's default blocks the program, so Apply adds Pathweft's allow rule (NET-76).
+    internal sealed record Target(long App,string Name,string Path,string Publisher,bool Signed,string Dir,bool Block,bool BlockedNow,bool ProtectOn,bool Allow=false);
     internal sealed record Outcome(string State,string Detail,bool? BlockedAfter)
     {
         internal string Tone=>State=="Confirmed"?"NetworkAllowed":State=="Not applied"?"TransferWarn":"RiskHigh";
@@ -119,20 +120,22 @@ internal sealed class FirewallChangeWindow : Window
         WindowStartupLocation=WindowStartupLocation.CenterScreen;ShowInTaskbar=true;Topmost=true;
         var body=new StackPanel();var surface=new Border{Background=MainWindow.Tint(),Padding=new(20),Child=body};Content=surface;
         string traffic=Traffic(target.Dir);
-        body.Children.Add(new TextBlock{Text=target.Block?$"Block {traffic} traffic for {target.Name}?":$"Allow {traffic} traffic for {target.Name} again?",
+        body.Children.Add(new TextBlock{Text=target.Block?$"Block {traffic} traffic for {target.Name}?":target.Allow?$"Allow {traffic} traffic for {target.Name}?":$"Allow {traffic} traffic for {target.Name} again?",
             FontSize=18,FontWeight=FontWeights.SemiBold,TextWrapping=TextWrapping.Wrap,Margin=new(0,0,0,8)});
         body.Children.Add(McpReview.Origin(McpReview.Asked));
         var list=new StackPanel();body.Children.Add(list);
         var app=MaintenanceDialogParts.Row(target.Name,target.Path??"No program path",target.Name+" "+(target.Path??""),
             MaintenanceDialogParts.Pill(target.Signed?"Signed":"Unsigned",target.Signed?"NetworkAllowed":"TransferWarn"),
             MaintenanceDialogParts.Pill(string.IsNullOrEmpty(target.Publisher)?"No publisher":target.Publisher,"Muted"));
-        string now=target.BlockedNow?"Blocked":"Allowed",after=target.Block?"Blocked":"Allowed";
-        var change=MaintenanceDialogParts.Row(char.ToUpperInvariant(traffic[0])+traffic[1..]+" traffic","Pathweft's own firewall rule for this program",$"{traffic}: {now} → {after}",
-            MaintenanceDialogParts.Pill(now,target.BlockedNow?"TransferError":"NetworkAllowed"),MaintenanceDialogParts.Pill("→","Muted"),MaintenanceDialogParts.Pill(after,target.Block?"TransferError":"NetworkAllowed"));
+        bool blockedNow=target.BlockedNow||target.Allow;
+        string now=target.BlockedNow?"Blocked":target.Allow?"Blocked by the Windows default":"Allowed",after=target.Block?"Blocked":"Allowed";
+        var change=MaintenanceDialogParts.Row(char.ToUpperInvariant(traffic[0])+traffic[1..]+" traffic",target.Allow?"Pathweft adds its own allow rule for this program":"Pathweft's own firewall rule for this program",$"{traffic}: {now} → {after}",
+            MaintenanceDialogParts.Pill(now,blockedNow?"TransferError":"NetworkAllowed"),MaintenanceDialogParts.Pill("→","Muted"),MaintenanceDialogParts.Pill(after,target.Block?"TransferError":"NetworkAllowed"));
         list.Children.Add(app);list.Children.Add(change);
         Rows=[$"{target.Name}: {target.Path}",$"{traffic}: {now} → {after}"];
         // Protect off keeps the rule but does not enforce it; another program's rules are not Pathweft's to change.
         if(target.Block&&!target.ProtectOn)result.Children.Add(MaintenanceDialogParts.Callout("Protect is off in Pathweft, so the rule is kept but not enforced until Protect is on.","TransferWarn"));
+        else if(target.Allow)result.Children.Add(MaintenanceDialogParts.Callout("Windows Firewall's default blocks this program on this network. Pathweft adds its own allow rule; a block rule from another program still wins.","Muted"));
         else if(!target.Block)result.Children.Add(MaintenanceDialogParts.Callout("Other rules in Windows Defender Firewall can still block this program.","Muted"));
         body.Children.Add(result);
         var buttons=new StackPanel{Orientation=Orientation.Horizontal,HorizontalAlignment=HorizontalAlignment.Right,Margin=new(0,18,0,0)};
@@ -165,13 +168,18 @@ internal sealed class FirewallChangeWindow : Window
         list.TryGetProperty("rules",out var rules)&&rules.ValueKind==JsonValueKind.Array
         &&rules.EnumerateArray().Any(r=>NetworkTraffic.Long(r,"app")==app&&r.TryGetProperty("dir",out var d)&&d.GetString()==dir&&(!r.TryGetProperty("present",out var p)||p.ValueKind!=JsonValueKind.False));
 
+    // NET-76: whether Pathweft's allow rule for the app and direction is listed, from protect_list's extra rules.
+    internal static bool Allowed(JsonElement list,long app,string dir)=>
+        list.TryGetProperty("extra",out var extra)&&extra.ValueKind==JsonValueKind.Array
+        &&extra.EnumerateArray().Any(r=>r.TryGetProperty("rule",out var name)&&name.GetString()==$"Pathweft Protect a{app} {dir}");
+
     static async Task<Outcome> Change(Target target,NetworkClient client)
     {
         string traffic=Traffic(target.Dir);
         string failure=null;
         try
         {
-            if(await client.RequestAsync("protect_set",new{app=target.App,dir=target.Dir,block=target.Block},CancellationToken.None)==null)
+            if(await client.RequestAsync("protect_set",new{app=target.App,dir=target.Dir,block=target.Block,allow=target.Allow},CancellationToken.None)==null)
                 return new("Not applied",(client.LastError??"The Pathweft network monitor service is not running")+"; nothing was sent.",target.BlockedNow);
         }
         catch(InvalidOperationException error)
@@ -186,7 +194,8 @@ internal sealed class FirewallChangeWindow : Window
         catch(InvalidOperationException error){return new("Not confirmed",(failure!=null?failure+". ":"")+"Pathweft's rules could not be read back: "+error.Message+". Pathweft does not try again.",null);}
         if(list is not {} rules)return new("Not confirmed","The network service did not answer the read-back. Pathweft does not try again.",null);
         bool blocked=Blocked(rules,target.App,target.Dir);
-        if(blocked==target.Block)return new("Confirmed",$"Read back from Pathweft's rules: {traffic} traffic for {target.Name} is {(blocked?"blocked":"allowed by Pathweft")}"+(blocked&&!target.ProtectOn?", kept until Protect is on.":"."),blocked);
+        if(target.Allow&&!blocked&&!Allowed(rules,target.App,target.Dir))return new("Not confirmed",(failure??"The service answered, but Pathweft's allow rule is not listed")+". Pathweft does not try again.",false);
+        if(blocked==target.Block)return new("Confirmed",$"Read back from Pathweft's rules: {traffic} traffic for {target.Name} is {(blocked?"blocked":target.Allow?"allowed by Pathweft's allow rule":"allowed by Pathweft")}"+(blocked&&!target.ProtectOn?", kept until Protect is on.":"."),blocked);
         return new("Not confirmed",(failure??"The service answered, but the rule read back differs")+$". Read back: {(blocked?"blocked":"not blocked")}. Pathweft does not try again.",blocked);
     }
 }
