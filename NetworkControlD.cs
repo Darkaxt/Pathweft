@@ -290,7 +290,7 @@ internal sealed partial class PerformancePanel
                 NetworkHostRow[] hosts=await networkClient.RequestAsync("hosts",new{start=from/1000,end=to/1000,limit=1000},cancel) is {} answer?NetworkHostRow.Parse(answer):[];
                 var ids=hosts.SelectMany(h=>h.Apps).Distinct().ToArray();var names=new Dictionary<long,string>();
                 if(ids.Length>0&&await networkClient.RequestAsync("apps",new{ids},cancel) is {} found&&found.TryGetProperty("apps",out var list)&&list.ValueKind==JsonValueKind.Array)
-                    foreach(var a in list.EnumerateArray())names[NetworkClient.Long(a,"id")]=a.TryGetProperty("name",out var name)&&name.ValueKind==JsonValueKind.String?name.GetString():null;
+                    foreach(var a in list.EnumerateArray())names[NetworkTraffic.Long(a,"id")]=a.TryGetProperty("name",out var name)&&name.ValueKind==JsonValueKind.String?name.GetString():null;
                 foreach(var group in hosts.Where(h=>!string.IsNullOrEmpty(h.Host)&&h.Apps.Length>0).GroupBy(h=>h.Host.TrimEnd('.'),StringComparer.OrdinalIgnoreCase))
                     apps[group.Key]=string.Join(", ",group.SelectMany(h=>h.Apps).Distinct().Select(id=>names.GetValueOrDefault(id)??$"App {id}").Distinct());
             }
