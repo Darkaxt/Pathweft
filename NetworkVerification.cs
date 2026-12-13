@@ -120,7 +120,7 @@ public partial class MainWindow
         performance.NetworkCardsForVerification.Children.OfType<Button>().First().RaiseEvent(new RoutedEventArgs(Button.ClickEvent));await Settle();
         check(performance.Analysis.IsVisible&&NetworkCommand.IsEnabled&&!PerformanceCommand.IsEnabled&&!MaintenanceCommand.IsEnabled&&!TerminalCommand.IsEnabled&&!HiddenToggle.IsEnabled&&!AdministratorCommand.IsEnabled&&!TransfersButton.IsEnabled,"TOOLBAR-03 with the Network view open, every command except Network is disabled");
         performance.Select(-1);await Settle();
-        var widgets=performance.NetworkCardsForVerification.Children.OfType<Button>().ToArray();
+        var widgets=performance.NetworkCardsForVerification.Children.OfType<Button>().Where(w=>w.Visibility==Visibility.Visible).ToArray();
         widgets[0].RaiseEvent(new RoutedEventArgs(Button.ClickEvent));await Settle();
         check(performance.Selected==PerformancePanel.Network&&performance.Analysis.IsVisible&&performance.Analysis.Child is Grid&&!PaneArea.IsVisible,"NET-30 the Network card opens the Network view in the main pane");
         check(widgets.Length==3&&System.Windows.Automation.AutomationProperties.GetName(widgets[0])=="Traffic Monitor"&&widgets.All(w=>ReferenceEquals(w.Style,TryFindResource("PerformanceCard"))),"NET-26, NET-35 three network widgets in the performance cards' style: Traffic Monitor, Protect, Network Scanner");
@@ -346,6 +346,7 @@ public partial class MainWindow
         await VerifyNetworkProtect116(fake,check,Settle);
         await VerifyProtectMigration125(fake,check,Settle);
         await VerifyServicesPage134(fake,check,Settle);
+        await VerifyControlD185(check,Settle); // CTRLD-01..05 against a fake Control D, with this fake network service naming the apps
         stop.Cancel();await serving;
         using(var absent=new NetworkClient("Pathweft.Network.Absent."+Guid.NewGuid().ToString("N")))
         {

@@ -288,7 +288,7 @@ internal sealed partial class PerformancePanel : StackPanel,IAsyncDisposable
     static async Task Retire(PerformanceIoClient client,Task previous){await previous.ConfigureAwait(false);await client.DisposeAsync().ConfigureAwait(false);}
     public async ValueTask DisposeAsync()
     {
-        disposed=true;filterDelay.Stop();followTimer.Stop();networkTimer.Stop();networkDigestTimer.Stop();scannerTimer.Stop();scannerCancel?.Cancel();networkCancel?.Cancel();historyCancel?.Cancel();hoverCancel?.Cancel();metadataStopped.Cancel();appChartCancel?.Cancel();
+        disposed=true;ControlDCollector.Changed-=ControlDChanged;controldCancel?.Cancel();filterDelay.Stop();followTimer.Stop();networkTimer.Stop();networkDigestTimer.Stop();scannerTimer.Stop();scannerCancel?.Cancel();networkCancel?.Cancel();historyCancel?.Cancel();hoverCancel?.Cancel();metadataStopped.Cancel();appChartCancel?.Cancel();
         // Closed can synchronously drain us on the UI thread. Wait only for
         // native/background reads, never their UI presentation continuation.
         try{await Task.WhenAll(historyWork,hoverWork,metadataRead,appChartRead,healthWork,handleWork).ConfigureAwait(false);}

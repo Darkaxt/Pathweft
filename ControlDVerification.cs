@@ -1,0 +1,264 @@
+#if DEBUG
+using System.Globalization;
+using System.IO;
+using System.Net;
+using System.Net.Sockets;
+using System.Text;
+using System.Windows;
+using System.Windows.Controls;
+
+namespace FileExplorer;
+
+public partial class MainWindow
+{
+    // A fake Control D on loopback: the account, two endpoints and an activity log of neutral example
+    // names. It answers only the fixture token and returns at most 1000 rows per window, newest first,
+    // with both ends of the window included.
+    sealed class FakeControlD : IDisposable
+    {
+        internal const string Token = "fixture-read-token-185";
+        readonly TcpListener listener = new(IPAddress.Loopback, 0);
+        readonly CancellationTokenSource stop = new();
+        readonly Task serving;
+        internal readonly List<ControlDDecision> Rows = [];
+        internal volatile int Status = 200;
+        int logRequests;
+        internal int LogRequests => Volatile.Read(ref logRequests);
+        internal string Base { get; }
+
+        internal FakeControlD()
+        {
+            listener.Start();
+            Base = $"http://127.0.0.1:{((IPEndPoint)listener.LocalEndpoint).Port}/";
+            serving = Task.Run(Serve);
+        }
+
+        async Task Serve()
+        {
+            while (!stop.IsCancellationRequested)
+            {
+                TcpClient client;
+                try { client = await listener.AcceptTcpClientAsync(stop.Token); }
+                catch (Exception) when (stop.IsCancellationRequested) { return; }
+                catch (SocketException) { return; }
+                _ = Task.Run(() => Answer(client));
+            }
+        }
+
+        async Task Answer(TcpClient client)
+        {
+            using (client)
+            {
+                var stream = client.GetStream();
+                using var reader = new StreamReader(stream, Encoding.ASCII, false, 1024, true);
+                string first = await reader.ReadLineAsync() ?? "", auth = "";
+                while (await reader.ReadLineAsync() is { Length: > 0 } line)
+                    if (line.StartsWith("Authorization:", StringComparison.OrdinalIgnoreCase)) auth = line[14..].Trim();
+                string target = first.Split(' ') is { Length: >= 2 } parts ? parts[1] : "/";
+                var (status, type, body) = Respond(target, auth);
+                var bytes = Encoding.UTF8.GetBytes(body);
+                string head = $"HTTP/1.1 {status} {(status == 200 ? "OK" : "Error")}\r\nContent-Type: {type}\r\nContent-Length: {bytes.Length}\r\n"
+                    + (status == 429 ? "Retry-After: 120\r\n" : "") + "Connection: close\r\n\r\n";
+                try { await stream.WriteAsync(Encoding.ASCII.GetBytes(head)); await stream.WriteAsync(bytes); }
+                catch (IOException) { }
+            }
+        }
+
+        (int, string, string) Respond(string target, string auth)
+        {
+            if (auth != "Bearer " + Token) return (401, "application/json", "{\"success\":false}");
+            int q = target.IndexOf('?');
+            string path = q < 0 ? target : target[..q];
+            var query = (q < 0 ? "" : target[(q + 1)..]).Split('&', StringSplitOptions.RemoveEmptyEntries)
+                .Select(p => p.Split('=', 2)).ToDictionary(p => p[0], p => p.Length > 1 ? Uri.UnescapeDataString(p[1]) : "");
+            if (path == "/api/users") return (200, "application/json", "{\"success\":true,\"body\":{\"org\":{\"stats_endpoint\":\"fixture\"}}}");
+            if (path == "/api/devices")
+                return (200, "application/json", "{\"success\":true,\"body\":{\"devices\":[{\"PK\":\"fixturehome\",\"name\":\"Home PC\"},{\"PK\":\"fixturephone\",\"name\":\"Phone\"}]}}");
+            if (path != "/analytics/fixture/v2/activity-log/csv") return (404, "application/json", "{}");
+            Interlocked.Increment(ref logRequests);
+            if (Status != 200) return (Status, "application/json", "{\"success\":false}");
+            long Ms(string key) => DateTimeOffset.Parse(query[key], CultureInfo.InvariantCulture, DateTimeStyles.AssumeUniversal).ToUnixTimeMilliseconds();
+            long start = Ms("startTime"), end = Ms("endTime");
+            string endpoint = query["endpointId"];
+            ControlDDecision[] picked;
+            lock (Rows) picked = Rows.Where(r => r.Endpoint == endpoint && r.At >= start && r.At <= end).OrderByDescending(r => r.At).Take(ControlDApi.Full).ToArray();
+            var csv = new StringBuilder("timestamp,endpointId,question,rrType,action,trigger,triggerValue,answerCountryCode,answers,profileId\n");
+            foreach (var r in picked)
+                csv.Append(DateTimeOffset.FromUnixTimeMilliseconds(r.At).ToString("yyyy-MM-dd'T'HH:mm:ss'Z'", CultureInfo.InvariantCulture)).Append(',')
+                    .Append(r.Endpoint).Append(',').Append(r.Domain).Append('.').Append(',').Append(r.Type).Append(',')
+                    .Append(r.Action.ToString(CultureInfo.InvariantCulture)).Append(',').Append(r.Trigger).Append(',').Append(r.Value).Append(',')
+                    .Append(r.Country).Append(',').Append(r.Answers).Append(',').Append(r.Profile).Append('\n');
+            return (200, "text/csv", csv.ToString());
+        }
+
+        public void Dispose()
+        {
+            stop.Cancel(); listener.Stop();
+            try { serving.Wait(2000); } catch (AggregateException) { }
+        }
+    }
+
+    // CTRLD-01..05: Settings, the widget, the collection, the tab and the app names, against the fake
+    // Control D and the fake network service (its hosts name the apps). A test-only Credential Manager
+    // target holds the token and is deleted afterwards; the real API and token are never touched.
+    async Task VerifyControlD185(Action<bool, string> check, Func<Task> settle)
+    {
+        var realTarget = ControlDApi.TokenTarget; var realApi = ControlDApi.ApiBase; var realAnalytics = ControlDApi.AnalyticsBase; var realNow = ControlDCollector.Now;
+        bool realOn = Settings.ControlD; string realEndpoint = Settings.ControlDEndpoint; int realDays = Settings.ControlDDays;
+        using var fake = new FakeControlD();
+        ControlDApi.TokenTarget = "Pathweft/ControlD/Test/" + Guid.NewGuid().ToString("N");
+        ControlDApi.ApiBase = new Uri(fake.Base + "api/");
+        ControlDApi.AnalyticsBase = instance => new Uri(fake.Base + "analytics/" + instance + "/");
+        ControlDCollector.Manual = true;
+        var start = DateTimeOffset.FromUnixTimeSeconds(DateTimeOffset.UtcNow.ToUnixTimeSeconds()); long n = start.ToUnixTimeSeconds();
+        ControlDCollector.Now = () => start;
+        void Add(long at, string endpoint, string domain, string type, int action, string trigger = "", string value = "", string country = "", string answers = "")
+        { lock (fake.Rows) fake.Rows.Add(new(at * 1000, endpoint, domain, type, action, trigger, value, country, answers, "fixtureprofile")); }
+        Add(n - 30, "fixturehome", "example.com", "A", 1, "default", "", "US", "192.0.2.5");
+        Add(n - 40, "fixturehome", "ads.example.net", "A", 0, "filter", "ads_small");
+        Add(n - 50, "fixturehome", "dns.google", "A", 1, "default", "", "US", "8.8.8.8");
+        Add(n - 55, "fixturehome", "one.one.one.one", "AAAA", 2, "custom", "*.one.one.one.one", "AU", "2001:db8::1");
+        Add(n - 60, "fixturehome", "unseen.example.org", "A", -1);
+        Add(n - 70, "fixturehome", "tracker.example.com", "A", 0, "service", "example_social");
+        for (int i = 0; i < 1500; i++) Add(n - 3000 + i, "fixturehome", $"bulk{i}.example.com", "A", 1, "default");
+        for (int i = 0; i < 1001; i++) Add(n - 5000, "fixturehome", "burst.example.com", "A", 1, "default");
+        Add(n - 3 * 86400, "fixturehome", "older.example.com", "A", 1, "default");
+        Add(n - 100, "fixturephone", "phone.example.com", "A", 1, "default");
+        Add(n - 3 * 3600, "fixturephone", "earlier.example.com", "A", 1, "default");
+        static string Shared(string path)
+        {
+            if (!File.Exists(path)) return "";
+            using var stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
+            using var reader = new StreamReader(stream, Encoding.Latin1); return reader.ReadToEnd();
+        }
+        static int Sum(int[,] slots) { int total = 0; foreach (int v in slots) total += v; return total; }
+        var settings = new SettingsWindow(this); HiddenTrialPresentation.Prepare(settings);
+        try
+        {
+            Settings.ControlD = false; Settings.ControlDDays = 1; Settings.ControlDEndpoint = "";
+            // CTRLD-01: Settings > Services.
+            settings.Show(); settings.Body.Visibility = Visibility.Visible; settings.ShowServices(); await settle();
+            check(settings.ControlDChipsForVerification.SequenceEqual(["No Read token"]) && settings.ControlDEndpointsForVerification.Length == 0,
+                "CTRLD-01 Control D starts off, with no Read token and no endpoints until checked: " + string.Join(", ", settings.ControlDChipsForVerification));
+            settings.ControlDSaveForVerification("fixture-wrong-token"); await settings.ControlDCheckWork; await settle();
+            var denied = settings.ControlDChipsForVerification;
+            check(denied.Contains("Read token saved") && denied.Contains("Control D refused the Read token") && settings.ControlDTokenBoxForVerification.Length == 0,
+                "CTRLD-01 a token Control D refuses is saved, Check shows the refusal and the box is cleared: " + string.Join(", ", denied));
+            settings.ControlDSaveForVerification(FakeControlD.Token); await settings.ControlDCheckWork; await settle();
+            var chips = settings.ControlDChipsForVerification;
+            string file = Shared(Settings.FilePath), store = Shared(ControlDStore.FilePath) + Shared(ControlDStore.FilePath + "-wal");
+            check(chips.SequenceEqual(["Read token saved", "Analytics region: fixture", "2 endpoints"]) && settings.ControlDEndpointsForVerification.SequenceEqual(["Home PC", "Phone"]),
+                "CTRLD-01 Check shows the account's region and endpoint count as chips and fills the endpoint picker: " + string.Join(", ", chips) + " | " + string.Join(", ", settings.ControlDEndpointsForVerification));
+            check(RemoteCredentials.Read(ControlDApi.TokenTarget) == FakeControlD.Token && settings.ControlDTokenBoxForVerification.Length == 0 && file.Contains("controld.endpoint=fixturehome")
+                && !file.Contains(FakeControlD.Token) && !store.Contains(FakeControlD.Token),
+                "CTRLD-01 the token is read back from Credential Manager and is in neither the settings file nor controld.db");
+            settings.ControlDRemoveForVerification(); await settle();
+            check(RemoteCredentials.Read(ControlDApi.TokenTarget) == null && settings.ControlDChipsForVerification.FirstOrDefault() == "No Read token",
+                "CTRLD-01 Remove deletes the token from Credential Manager");
+            settings.ControlDSaveForVerification(FakeControlD.Token); await settings.ControlDCheckWork; await settle();
+            // CTRLD-02: the widget shows with the setting and a saved token.
+            var card = performance.ControlDCardForVerification;
+            check(card.Visibility != Visibility.Visible && performance.NetworkCardsForVerification.Columns == 3, "CTRLD-02 no Control D widget while Control D is off");
+            settings.ControlDToggleForVerification(true); await settle();
+            check(Settings.ControlD && card.Visibility == Visibility.Visible && performance.NetworkCardsForVerification.Columns == 4,
+                "CTRLD-02 turning Control D on with a saved token shows the fourth widget");
+            CaptureNetwork("10a-controld-settings", settings.Content as FrameworkElement);
+        }
+        finally { settings.Close(); }
+        try
+        {
+            // CTRLD-03: collection rounds until nothing is left to read.
+            int rounds = 0;
+            do { await ControlDCollector.RoundAsync(CancellationToken.None); rounds++; } while (ControlDCollector.State().Pending > 0 && rounds < 300);
+            int requests = fake.LogRequests;
+            ControlDDecision[] home, phone; (long Start, long End)[] gaps;
+            using (var opened = ControlDStore.Open())
+            {
+                home = opened.Decisions("fixturehome", 0, long.MaxValue, 10_000);
+                phone = opened.Decisions("fixturephone", 0, long.MaxValue, 100);
+                gaps = opened.Gaps("fixturehome", 0, long.MaxValue);
+            }
+            var state = ControlDCollector.State();
+            var plain = home.Where(d => d.Domain != "burst.example.com").ToArray();
+            check(state.Pending == 0 && state.Error == null && state.Collected != null && requests > 26 && plain.Length == 1506
+                && plain.Select(d => (d.At, d.Domain)).Distinct().Count() == plain.Length && home.All(d => d.Domain != "older.example.com"),
+                $"CTRLD-03 a full window is split and every decision stored once: {plain.Length} decisions from {requests} requests in {rounds} rounds");
+            check(home.Count(d => d.Domain == "burst.example.com") == 1000 && gaps.Length >= 1 && gaps.All(g => g.End - g.Start == 1) && gaps.Any(g => g.Start == n - 5000 || g.End == n - 5000),
+                $"CTRLD-03 a one-second window that stays full is kept as a gap: {gaps.Length} gaps");
+            check(phone.Length == 1 && phone[0].Domain == "phone.example.com", "CTRLD-03 another endpoint is read over the last 2 hours only");
+            int asked = fake.LogRequests;
+            await ControlDCollector.RoundAsync(CancellationToken.None);
+            using (var opened = ControlDStore.Open())
+                check(fake.LogRequests > asked && opened.Decisions("fixturehome", 0, long.MaxValue, 10_000).Length == home.Length, "CTRLD-03 reading the newest window again adds nothing");
+            // Failures are shown, keep the stored decisions and wait for the retry time.
+            fake.Status = 401; await ControlDCollector.RoundAsync(CancellationToken.None);
+            var refused = ControlDCollector.State();
+            fake.Status = 429; await ControlDCollector.RoundAsync(CancellationToken.None);
+            var limited = ControlDCollector.State(); asked = fake.LogRequests;
+            int waited = await ControlDCollector.RoundAsync(CancellationToken.None);
+            using (var opened = ControlDStore.Open())
+                check(refused.Error == "Control D refused the Read token" && refused.Retry == null && limited.Error?.StartsWith("Control D asked Pathweft to wait 120 seconds") == true
+                    && limited.Retry == DateTimeOffset.FromUnixTimeSeconds(n + 120) && waited == 0 && fake.LogRequests == asked
+                    && opened.Decisions("fixturehome", 0, long.MaxValue, 10_000).Length == home.Length,
+                    "CTRLD-03 a refused token and a rate limit are shown, the next round waits for the retry time and the stored decisions stay: " + refused.Error + " | " + limited.Error);
+            fake.Status = 200; ControlDCollector.Now = () => start.AddSeconds(121);
+            await ControlDCollector.RoundAsync(CancellationToken.None);
+            check(ControlDCollector.State().Error == null, "CTRLD-03 the error clears once a round succeeds");
+            // CTRLD-02: the widget's value, line and bar over the last 24 hours.
+            await performance.ControlDCardLoadForVerification; performance.ShowControlDCardForVerification();
+            await performance.ControlDCardLoadForVerification; await settle();
+            string cardText = performance.ControlDCardTextForVerification;
+            var bar = performance.ControlDBarForVerification.Select(p => p.Brush).ToArray();
+            check(cardText == $"{100.0 * 2 / 2507:0.#}% | {2507:N0} questions in 24 hours · blocked" && bar.Contains("NetworkAllowed") && bar.Contains("RiskHigh") && bar.Contains("Accent"),
+                "CTRLD-02 the widget shows the share blocked, the questions and the decisions' bar: " + cardText + " | " + string.Join(",", bar));
+            // CTRLD-04: the tab.
+            var card = performance.ControlDCardForVerification;
+            card.RaiseEvent(new RoutedEventArgs(Button.ClickEvent)); await settle();
+            await performance.ControlDLoadForVerification; await settle();
+            check(performance.NetworkTabForVerification == 3 && performance.NetworkTitleForVerification == "Control D" && (string)card.Tag == "on" && performance.ControlDEndpointShownForVerification,
+                "CTRLD-02 the widget opens the Control D tab and is marked; the endpoint picker shows with two endpoints");
+            var rows = performance.ControlDRowsForVerification;
+            ControlDRow Row(string domain) => rows.FirstOrDefault(r => r.Domain == domain);
+            ControlDRow ads = Row("ads.example.net"), redirect = Row("one.one.one.one"), unseen = Row("unseen.example.org"), tracker = Row("tracker.example.com"), dns = Row("dns.google");
+            check(rows.Length == 1506 && rows[0].Domain == "example.com" && rows[0].Decision == "Allowed" && rows[0].Reason == "Profile default" && rows[0].Country == "US"
+                && ads?.Decision == "Blocked" && ads.Reason == "Filter: Ads small" && tracker?.Reason == "Service: Example social"
+                && redirect?.Decision == "Redirected" && redirect.Type == "AAAA" && redirect.Reason == "Custom rule: *.one.one.one.one" && unseen?.Decision == "Failed" && unseen.Reason == "Request failed",
+                "CTRLD-04 the last hour's decisions with their chips and reasons: " + rows.Length + " | " + string.Join(" | ", new[] { ads, tracker, redirect, unseen }.Select(r => r == null ? "missing" : r.Decision + ": " + r.Reason)));
+            check(Sum(performance.ControlDSlotsForVerification) == rows.Length, "CTRLD-04 the graph's slots add up to the list");
+            // CTRLD-05: the network monitor's hosts name the apps.
+            check(dns?.App.Contains("The curl executable") == true && redirect?.App == "The curl executable" && unseen?.App == "Not seen by the network monitor",
+                "CTRLD-05 a domain an app connected to names the app; an unknown one says so: " + dns?.App + " | " + redirect?.App + " | " + unseen?.App);
+            performance.ControlDDecisionForVerification(1); await settle();
+            var blocked = performance.ControlDRowsForVerification;
+            check(blocked.Length == 2 && blocked.All(r => r.Decision == "Blocked") && Sum(performance.ControlDSlotsForVerification) == 2, "CTRLD-04 the Blocked pill shows only blocked decisions");
+            performance.ControlDDecisionForVerification(0); performance.ControlDSearchForVerification("curl"); await settle();
+            check(performance.ControlDRowsForVerification.Length == 2 && Sum(performance.ControlDSlotsForVerification) == 2, "CTRLD-04 the search finds decisions by app");
+            performance.ControlDSearchForVerification(""); performance.ControlDRangeForVerification(2); await Task.Delay(50); await performance.ControlDLoadForVerification; await settle();
+            var shown = performance.ControlDStatusForVerification;
+            check(performance.ControlDRowsForVerification.Length == 2506 && shown.Pills.Contains($"{2506:N0} decisions") && shown.Pills.Any(p => p.StartsWith("Collected "))
+                && shown.Pills.Any(p => p.EndsWith(" gap") || p.EndsWith(" gaps")) && shown.Note?.StartsWith("Over 1,000 decisions in one second") == true,
+                "CTRLD-04 over 24 hours the status lists the count, the collection and the gap: " + string.Join(", ", shown.Pills) + " | " + shown.Note);
+            CaptureNetwork("10-controld");
+            // CTRLD-03: decisions past the kept day are removed.
+            ControlDCollector.Now = () => start.AddSeconds(86_400 - 1000);
+            rounds = 0;
+            do { await ControlDCollector.RoundAsync(CancellationToken.None); rounds++; } while (ControlDCollector.State().Pending > 0 && rounds < 300);
+            using (var opened = ControlDStore.Open())
+            {
+                var kept = opened.Decisions("fixturehome", 0, long.MaxValue, 10_000);
+                check(kept.Length == 6 && kept.All(d => d.At >= (n - 1000) * 1000), $"CTRLD-03 decisions older than the kept days are removed: {kept.Length} left");
+            }
+        }
+        finally
+        {
+            try { RemoteCredentials.Delete(ControlDApi.TokenTarget); } catch (System.ComponentModel.Win32Exception) { }
+            ControlDApi.TokenTarget = realTarget; ControlDApi.ApiBase = realApi; ControlDApi.AnalyticsBase = realAnalytics; ControlDCollector.Now = realNow;
+            Settings.ControlD = realOn; Settings.ControlDEndpoint = realEndpoint; Settings.ControlDDays = realDays; Settings.Save();
+            ControlDCollector.Apply(); ControlDCollector.Manual = false;
+            await settle();
+        }
+        check(performance.ControlDCardForVerification.Visibility != Visibility.Visible && performance.NetworkCardsForVerification.Columns == 3 && performance.NetworkTabForVerification != 3,
+            "CTRLD-02 with Control D off again the widget and its tab go");
+    }
+}
+#endif

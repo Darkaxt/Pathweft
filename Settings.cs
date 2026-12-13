@@ -70,6 +70,9 @@ public static class Settings
     public static int QuickList;                // which Quick access list the sidebar shows (MainWindow.QuickLists)
     public static bool NetworkAppsPanel;        // NET-63: the Traffic Monitor's apps panel (Filter) is open; closed by default
     public static bool NetworkMapLive = true;   // NET-64: the map's Live Connections switch; on by default
+    public static bool ControlD;                // CTRLD-01: the Control D widget, tab and log collection; off by default
+    public static string ControlDEndpoint = ""; // CTRLD-01: the main endpoint (its Control D PK)
+    public static int ControlDDays = 7;         // CTRLD-03: days of the activity log kept (1, 3, 7, 14 or 30)
     public static bool PackagesFilterPane = false; // MAINT-51, MAINT-64: Windows apps collapsible filter pane, closed until opened
     public static bool PackagesUnknownUpdates;  // MAINT-82: list WinGet updates whose installed version is unknown; off by default
     public static HashSet<string> PackagesDisabledManagers = new(StringComparer.OrdinalIgnoreCase); // MAINT-53: disabled package managers
@@ -198,6 +201,9 @@ public static class Settings
                 case "packages.sort": PackagesViewSorts = v; break;
                 case "adminatstart": AdminAtStart = v != "0"; break;
                 case "closeemptypane": CloseEmptyPane = v == "1"; break;
+                case "controld": ControlD = v == "1"; break;
+                case "controld.endpoint": ControlDEndpoint = v; break;
+                case "controld.days": ControlDDays = int.TryParse(v, out var cdDays) && cdDays is 1 or 3 or 7 or 14 or 30 ? cdDays : 7; break;
                 case "newplus.folder": NewPlusFolder = v; break;
                 case "newplus.hideext": NewPlusHideExtension = v != "0"; break;
                 case "newplus.hidedigits": NewPlusHideDigits = v != "0"; break;
@@ -307,6 +313,9 @@ public static class Settings
             $"packages.sort={PackagesViewSorts}",
             $"adminatstart={(AdminAtStart ? 1 : 0)}",
             $"closeemptypane={(CloseEmptyPane ? 1 : 0)}",
+            $"controld={(ControlD ? 1 : 0)}",
+            $"controld.endpoint={ControlDEndpoint}",
+            $"controld.days={ControlDDays}",
             $"newplus.folder={NewPlusFolder}",
             $"newplus.hideext={(NewPlusHideExtension ? 1 : 0)}",
             $"newplus.hidedigits={(NewPlusHideDigits ? 1 : 0)}",

@@ -491,6 +491,25 @@
               <Button x:Name="NetworkServiceOpen" Content="Open the Network view" Style="{StaticResource Tab}" Click="NetworkServiceOpen_Click"/>
             </WrapPanel>
             <TextBlock x:Name="NetworkServiceActionStatus" Style="{StaticResource Hint}" Margin="0,6,0,0" TextWrapping="Wrap" AutomationProperties.LiveSetting="Polite"/>
+            <!-- CTRLD-01: Control D, read with a token kept in Windows Credential Manager. -->
+            <TextBlock Text="Control D" FontWeight="SemiBold" Margin="0,16,0,6"/>
+            <CheckBox x:Name="ControlDBox" Content="Show Control D in the Network view" Click="ControlD_Click" ToolTip="A Control D widget and tab beside Traffic Monitor, Protect and Network Scanner, with Control D's DNS decisions collected in the background every minute"/>
+            <DockPanel Margin="0,8,0,0" LastChildFill="False">
+              <TextBlock Text="Read token" Width="110" VerticalAlignment="Center"/>
+              <PasswordBox x:Name="ControlDToken" Width="260" MinHeight="28" VerticalContentAlignment="Center" AutomationProperties.Name="Control D Read token" ToolTip="A Read token from Control D's Preferences, API. Pathweft keeps it in Windows Credential Manager only."/>
+              <Button x:Name="ControlDSave" Content="Save" Style="{StaticResource Tab}" Margin="8,0,0,0" Click="ControlDSave_Click"/>
+              <Button x:Name="ControlDRemove" Content="Remove" Style="{StaticResource Tab}" Margin="4,0,0,0" Click="ControlDRemove_Click"/>
+              <Button x:Name="ControlDCheck" Content="Check" Style="{StaticResource Tab}" Margin="4,0,0,0" Click="ControlDCheck_Click" ToolTip="Read the account and its endpoints from Control D"/>
+            </DockPanel>
+            <ItemsControl x:Name="ControlDChips" ItemTemplate="{StaticResource ServiceChipTemplate}" ItemsPanel="{StaticResource ServiceChipPanel}" Margin="0,6,0,2" AutomationProperties.Name="Control D state" AutomationProperties.LiveSetting="Polite"/>
+            <DockPanel Margin="0,4,0,0" LastChildFill="False">
+              <TextBlock Text="Main endpoint" Width="110" VerticalAlignment="Center"/>
+              <ComboBox x:Name="ControlDEndpointBox" Width="260" DisplayMemberPath="Name" SelectionChanged="ControlDEndpoint_Changed" AutomationProperties.Name="Main Control D endpoint" ToolTip="Its log is collected over the kept days; the other endpoints over the last 2 hours"/>
+            </DockPanel>
+            <DockPanel Margin="0,6,0,0" LastChildFill="False">
+              <TextBlock Text="Keep the log" Width="110" VerticalAlignment="Center"/>
+              <ComboBox x:Name="ControlDDaysBox" Width="120" SelectionChanged="ControlDDays_Changed" AutomationProperties.Name="Days of Control D's log kept" ToolTip="Control D keeps its log for a month; Pathweft keeps what it collected this long"/>
+            </DockPanel>
           </StackPanel>
         </Border>
 

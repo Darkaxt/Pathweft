@@ -144,6 +144,7 @@ public partial class SettingsWindow : Window
         ActivityBox.IsChecked = StartupTasks.RecorderRegistered != false;
         if (!StartupTasks.ProtectedInstall) ActivityStatus.Text = StartupTasks.UnprotectedRecorder;
         _ = RefreshIndex();
+        ShowControlD();
         AnimationsBox.IsChecked = Settings.Animations;
         SmoothScrollBox.IsChecked = Settings.SmoothScroll;
         SinglePaneBox.IsChecked = Settings.SinglePane;
@@ -237,6 +238,7 @@ public partial class SettingsWindow : Window
         "networkappspanel", "networkmaplive", // the Traffic Monitor's apps panel and the map's Live Connections switch, remembered view state (NET-63, NET-64)
         "imageresize", "renameoptions", // Resize images' and Rename all's last choices, remembered as PowerToys does
         "wu.source", "wu.superseded", "wu.manual", "wu.folder", // Windows Update's page choices: source, superseded, manual download and its folder (WU-02, WU-09)
+        "controld", "controld.endpoint", "controld.days", // Control D in Settings > Services, kept like the network monitor's own settings (CTRLD-01)
     };
 
     void ResetAll_Click(object s, RoutedEventArgs e) =>

@@ -257,7 +257,7 @@ internal sealed partial class PerformancePanel
         Grid.SetRow(networkPage,1);networkView.Children.Add(networkPage);
         networkStatus.SetResourceReference(TextBlock.ForegroundProperty,"Muted");networkStatus.SetBinding(ToolTipProperty,new Binding(nameof(TextBlock.Text)){Source=networkStatus});
         Grid.SetRow(networkStatus,2);networkView.Children.Add(networkStatus);
-        BuildTraffic();BuildProtect();BuildNetworkDigest();BuildScanner();BuildNetworkWidgets();
+        BuildTraffic();BuildProtect();BuildNetworkDigest();BuildScanner();BuildControlD();BuildNetworkWidgets();
         networkTimer.Tick+=(_,_)=>PollNetwork();
         IsVisibleChanged+=(_,_)=>{if(Showing&&networkOnly){networkTimer.Start();PollNetwork();}else networkTimer.Stop();};
         SelectNetworkTab(0);
@@ -273,7 +273,7 @@ internal sealed partial class PerformancePanel
             if(networkOnly==value)return;
             networkOnly=value;ShowCards();
             // NET-30, NET-35: the widgets show without the Network view, so they load their own data.
-            if(value){_=Task.Run(()=>{try{NetworkGeo.Country("8.8.8.8");}catch(InvalidOperationException){}});LoadNetwork();LoadProtect();if(networkDigestState==null)CheckNetworkDigest();ShowScannerCard();}
+            if(value){_=Task.Run(()=>{try{NetworkGeo.Country("8.8.8.8");}catch(InvalidOperationException){}});LoadNetwork();LoadProtect();if(networkDigestState==null)CheckNetworkDigest();ShowScannerCard();ShowControlDCard();}
             if(value&&Showing){networkTimer.Start();PollNetwork();}else if(!value)networkTimer.Stop();
         }
     }
@@ -298,19 +298,22 @@ internal sealed partial class PerformancePanel
             text.FontSize=11;text.TextTrimming=TextTrimming.CharacterEllipsis;text.SetResourceReference(TextBlock.ForegroundProperty,"Muted");
             // The foot row (NET-68: a bar) takes the place of the performance cards' graph, so the widgets keep their height (NET-31).
             var body=new StackPanel();body.Children.Add(header);body.Children.Add(text);body.Children.Add(foot);
-            var button=new Button{Content=body,Padding=new Thickness(12,9,14,9),Margin=new Thickness(0,0,tab==2?0:10,0),Focusable=true,HorizontalContentAlignment=HorizontalAlignment.Stretch,VerticalContentAlignment=VerticalAlignment.Stretch};
+            var button=new Button{Content=body,Padding=new Thickness(12,9,14,9),Margin=new Thickness(0,0,tab>=2?0:10,0),Focusable=true,HorizontalContentAlignment=HorizontalAlignment.Stretch,VerticalContentAlignment=VerticalAlignment.Stretch};
             button.SetResourceReference(StyleProperty,"PerformanceCard");AutomationProperties.SetName(button,title);
             button.Click+=(_,_)=>OpenNetworkTab(tab);
             networkCards.Children.Add(button);return button;
         }
         protectCard=Widget("Protect",protectCardValue,protectCardText,WidgetFoot(protectCardBar,protectCardBadge),1);
         scannerCard=Widget("Network Scanner",scannerCardValue,scannerCardText,WidgetFoot(scannerCardBar,null),2);
+        // CTRLD-02: Control D, the fourth widget, while it is on in Settings and a Read token is saved.
+        controldCard=Widget("Control D",controldCardValue,controldCardText,WidgetFoot(controldCardBar,null),3);controldCard.Margin=new Thickness(0);
+        ShowControlDCard();
         RefreshProtectCard();ShowScannerCard();ShowScannerAuto(); // NET-38: a saved Auto-scan resumes when Pathweft starts.
         ShowNetworkSummary();
     }
     void DensifyNetworkWidgets(bool compact,bool tight)
     {
-        foreach(var (card,value,text) in new[]{(protectCard,protectCardValue,protectCardText),(scannerCard,scannerCardValue,scannerCardText)})
+        foreach(var (card,value,text) in new[]{(protectCard,protectCardValue,protectCardText),(scannerCard,scannerCardValue,scannerCardText),(controldCard,controldCardValue,controldCardText)})
         {
             var header=(Grid)value.Parent;header.MinHeight=compact?42:27;
             Grid.SetRow(value,compact?1:0);Grid.SetColumn(value,compact?0:1);Grid.SetColumnSpan(value,compact?2:1);
@@ -319,8 +322,11 @@ internal sealed partial class PerformancePanel
             text.Visibility=compact?Visibility.Collapsed:Visibility.Visible;
             card.Padding=tight?new Thickness(6,9,6,9):new Thickness(12,9,14,9);
         }
-        protectCard.Margin=new Thickness(0,0,tight?4:10,0);
+        widgetGap=tight?4:10;
+        protectCard.Margin=new Thickness(0,0,widgetGap,0);
+        scannerCard.Margin=new Thickness(0,0,controldCard.Visibility==Visibility.Visible?widgetGap:0,0);
     }
+    double widgetGap=10;
 
     // NET-35: a widget opens the Network view on its tab.
     void OpenNetworkTab(int tab)
@@ -332,20 +338,21 @@ internal sealed partial class PerformancePanel
     void SelectNetworkTab(int tab)
     {
         networkTab=tab;
-        networkPage.Content=tab switch{1=>protectPage,2=>scannerPage,_=>trafficPage};
+        if(tab==3&&!ControlDShown)tab=networkTab=0;
+        networkPage.Content=tab switch{1=>protectPage,2=>scannerPage,3=>controldPage,_=>trafficPage};
         ShowNetworkStatus();ShowNetworkTitle();MarkNetworkWidgets();
         if(selected!=Network)return;
         // NET-57: the tab opens at once with what the widgets already loaded; a load still running
         // finishes into it instead of being cancelled and started again.
-        if(tab==0){if(networkLoad.IsCompleted)LoadNetwork();}else if(tab==1){if(protectLoad.IsCompleted)LoadProtect();}else LoadScanner();
+        if(tab==0){if(networkLoad.IsCompleted)LoadNetwork();}else if(tab==1){if(protectLoad.IsCompleted)LoadProtect();}else if(tab==3)LoadControlD();else LoadScanner();
     }
-    void ShowNetworkTitle()=>networkTitle.Text=networkTab switch{1=>"Protect",2=>"Network Scanner",_=>networkAppName==null?"Traffic Monitor":"Traffic Monitor · "+networkAppName};
+    void ShowNetworkTitle()=>networkTitle.Text=networkTab switch{1=>"Protect",2=>"Network Scanner",3=>"Control D",_=>networkAppName==null?"Traffic Monitor":"Traffic Monitor · "+networkAppName};
     // The status line belongs to the Traffic Monitor and shows only an error or an absent service.
     void ShowNetworkStatus()=>networkStatus.Visibility=networkTab==0&&networkStatusError?Visibility.Visible:Visibility.Collapsed;
     void MarkNetworkWidgets()
     {
         if(protectCard==null)return;
-        foreach(var (card,tab) in new[]{(buttons[Network],0),(protectCard,1),(scannerCard,2)})
+        foreach(var (card,tab) in new[]{(buttons[Network],0),(protectCard,1),(scannerCard,2),(controldCard,3)})
         {
             bool on=selected==Network&&networkTab==tab;
             card.Tag=on?"on":null;AutomationProperties.SetItemStatus(card,on?"Selected":"");
