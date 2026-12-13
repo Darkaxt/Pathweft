@@ -36,7 +36,7 @@ is recorded in SPEC.md.
 | IS9 | COMPLETE | – | – | IS9 record below |
 | IS10 | COMPLETE | – | – | IS10 record below; installed via Pathweft 1.1.84 |
 | IS11 | ACTIVE (installed 1.1.215 checked 2026-12-13; memory over time checked 2026-12-14 14:07, scheduled task) | – | – | IS11 record below |
-| IS12 | BLOCKED (external: Pathweft's release of the IS12 commit and the owner's install; then the read-only installed check) | – | – | IS12 record below |
+| IS12 | BLOCKED (external: the owner's install of Pathweft 1.1.216, released 2026-12-13 with 09c907e and f9e8c63, pathweft-indexd.exe sha256 AE15FA79..., pwindex.exe 2DECD156...; then the read-only installed check) | – | – | IS12 record below |
 
 ## IS1 readiness record (2026-11-18)
 
