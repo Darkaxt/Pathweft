@@ -5,7 +5,7 @@
 
 use crate::config::{self, Config};
 use crate::security::LocalSd;
-use crate::service::SERVICE_NAME;
+use crate::service::{SERVICE_NAME, START_WAIT_HINT_MS};
 use pathweft_index::ffi::*;
 use std::ffi::c_void;
 use std::path::{Path, PathBuf};
@@ -283,8 +283,19 @@ pub fn install(allow: &[String]) -> Result<(), String> {
     if unsafe { StartServiceW(service.0, 0, std::ptr::null()) } == 0 && last_error() != ERROR_SERVICE_ALREADY_RUNNING {
         return Err(format!("StartService failed: error {}", last_error()));
     }
-    if !wait_for(&service, SERVICE_RUNNING, Duration::from_secs(30)) {
-        return Err("the service did not reach RUNNING within 30 s; see service.log".into());
+    // As long as the service's own start hint (a content index migration
+    // runs before RUNNING); a start that fails ends the wait at once.
+    let limit = Duration::from_millis(START_WAIT_HINT_MS as u64);
+    let end = Instant::now() + limit;
+    loop {
+        match state(&service) {
+            SERVICE_RUNNING => break,
+            SERVICE_STOPPED => return Err("the service stopped while starting; see service.log".into()),
+            _ if Instant::now() >= end => {
+                return Err(format!("the service did not reach RUNNING within {} s; see service.log", limit.as_secs()));
+            }
+            _ => std::thread::sleep(Duration::from_millis(250)),
+        }
     }
     println!("service running");
     remove_legacy(&me)

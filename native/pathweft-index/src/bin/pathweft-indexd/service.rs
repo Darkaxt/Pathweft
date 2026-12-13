@@ -16,6 +16,9 @@ const DISCOVERY: Duration = Duration::from_secs(30);
 /// ones still running (within the stop wait hint given to the SCM).
 const JOIN_TIMEOUT: Duration = Duration::from_secs(10);
 const STOP_WAIT_HINT_MS: u32 = 20_000;
+/// How long start-up may take before RUNNING: it opens the content index,
+/// which may first migrate an older database. `install` waits as long.
+pub const START_WAIT_HINT_MS: u32 = 300_000;
 const KINDS: &str = "kinds";
 
 /// Starts a worker thread the service joins at shutdown.
@@ -234,7 +237,7 @@ unsafe extern "system" fn service_main(_argc: u32, _argv: *mut *mut u16) {
     // Start-up opens the content index, which may migrate an older database
     // first (schema 2 folds every path): allow for a large one. RUNNING is
     // reported as soon as start-up is done.
-    report(SERVICE_START_PENDING, 0, 300_000);
+    report(SERVICE_START_PENDING, 0, START_WAIT_HINT_MS);
     let (tx, rx) = std::sync::mpsc::channel();
     *STOP.lock().unwrap_or_else(PoisonError::into_inner) = Some(tx);
     match run(service_options()) {

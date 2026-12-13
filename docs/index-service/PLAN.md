@@ -685,5 +685,12 @@ passed; the review findings were then recorded against it (`build-fail`).
 Attempt 5 unit tests passed (63 library, 43 service, no warnings); attempt 6
 release build passed. Process trees verified exited.
 
+After commit 09c907e the Pathweft thread found that `install` waited only
+30 s for RUNNING, while start-up may migrate content.db under the 300 s hint.
+`install` now waits `START_WAIT_HINT_MS` (300 s, the constant the service
+reports) and stops waiting at once if the service stops; Pathweft's outer
+wait is 330 s. Recorded against attempt 6 (`build-fail`); attempt 8 unit
+tests (63, 43) and attempt 7 release build passed.
+
 Remaining for IS12: the read-only check on the installed service after
 Pathweft releases this commit and the owner installs it (as for IS11).
