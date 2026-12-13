@@ -404,6 +404,7 @@ internal static partial class McpTools
         {
             "category"=>new{type="string",@enum=Categories},
             "target"=>new{type="string",maxLength=200,description="Cleanup target id, e.g. user-temp"},
+            "folder" when name=="set_controld_rule"=>new{type="string",maxLength=200,description="Rule folder name in the profile; empty for no folder (default: the rule's current folder)"},
             "path" or "folder"=>new{type="string",maxLength=32767,description="Absolute local or UNC path"},
             "paths"=>new{type="array",minItems=1,maxItems=1024,items=new{type="string",maxLength=32767},description="Absolute local or UNC folder paths"},
             "locations"=>new{type="integer",minimum=0,maximum=10,description="Match locations per content hit (default 0)"},
@@ -419,7 +420,6 @@ internal static partial class McpTools
             "decision"=>new{type="string",@enum=Decisions},
             "action"=>new{type="string",@enum=new[]{"block","allow","remove"}},
             "enabled"=>new{type="boolean",description="Whether the rule is on (default true)"},
-            "folder"=>new{type="string",maxLength=200,description="Rule folder name in the profile; empty for no folder (default: the rule's current folder)"},
             "comment"=>new{type="string",maxLength=64,description="Rule comment, at most 64 characters"},
             "direction"=>new{type="string",@enum=new[]{"in","out"},description="in: incoming traffic; out: outgoing traffic"},
             "block"=>new{type="boolean",description="true blocks; false removes Pathweft's block"},
