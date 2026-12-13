@@ -14,11 +14,15 @@ use crate::state::{Kind, Service, Slot};
 use pathweft_index::ffi::{last_error, wide, CreateDirectoryW};
 use pathweft_index::protocol::{ContentChunk, ContentScope, ContentScopeStatus, ContentStatus, Stamp};
 use pathweft_index::query::{self, StoreRef};
+use pathweft_index::store::Store;
 use rusqlite::{params, Connection, OptionalExtension, Transaction};
 use serde_json::{json, Value};
-use std::collections::HashMap;
+use std::collections::hash_map::DefaultHasher;
+use std::collections::{HashMap, HashSet};
+use std::ffi::c_void;
+use std::hash::{Hash, Hasher};
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 use std::time::{Duration, Instant};
 
 pub const PENDING: i64 = 0;
@@ -31,7 +35,11 @@ pub const UNAVAILABLE: i64 = 5;
 const LEASE: Duration = Duration::from_secs(600);
 pub const MAX_CHUNK: usize = 64 << 10;
 pub const MAX_FILE_TEXT: u64 = 64 << 20;
+/// Serialized bytes of one chunk's location object.
+pub const MAX_LOCATION: usize = 4 << 10;
 const MAX_NEXT: u32 = 1000;
+/// Parent steps followed when looking for a file's scope.
+const MAX_WALK: usize = 1024;
 const RECONCILE: Duration = Duration::from_secs(60);
 /// SYSTEM and Administrators only (SPEC IDX-19).
 const CONTENT_SDDL: &str = "D:P(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)";
@@ -59,6 +67,11 @@ CREATE INDEX IF NOT EXISTS chunks_file ON chunks(file);
 CREATE VIRTUAL TABLE IF NOT EXISTS terms USING fts5(text, content='', contentless_delete=1, tokenize='unicode61 remove_diacritics 2');
 INSERT OR IGNORE INTO meta(key, value) VALUES('schema', 1);
 ";
+
+/// Schema 2 adds `files.key`, the case-folded path (see `fold`), which every
+/// path lookup uses. Rows written by an older service (key NULL) are filled
+/// in at open; older services ignore the column.
+const SCHEMA_VERSION: i64 = 2;
 
 pub fn state_name(s: i64) -> &'static str {
     match s {
@@ -93,27 +106,31 @@ pub fn normalize(path: &str) -> Result<String, String> {
     Ok(if drive { format!("{}{}", p[..1].to_ascii_uppercase(), &p[1..]) } else { p.to_string() })
 }
 
-/// Whether `path` is strictly below folder `dir` (ASCII case-insensitive).
+/// The one case fold for paths: Unicode lowercase, character by character
+/// (no context rules), so `fold(a + b) == fold(a) + fold(b)` and folding
+/// never makes a `\`.
+pub fn fold(s: &str) -> String {
+    if s.is_ascii() {
+        return s.to_ascii_lowercase();
+    }
+    s.chars().flat_map(char::to_lowercase).collect()
+}
+
+/// Whether `path` is strictly below folder `dir` (case-insensitive).
 pub fn under(path: &str, dir: &str) -> bool {
-    let (p, d) = (path.as_bytes(), dir.as_bytes());
-    p.len() > d.len() && p[d.len()] == b'\\' && p[..d.len()].eq_ignore_ascii_case(d)
+    let (p, d) = (fold(path), fold(dir));
+    p.len() > d.len() && p.starts_with(d.as_str()) && p.as_bytes()[d.len()] == b'\\'
 }
 
 fn same(a: &str, b: &str) -> bool {
-    a.len() == b.len() && a.as_bytes().eq_ignore_ascii_case(b.as_bytes())
+    a == b || fold(a) == fold(b)
 }
 
-/// A LIKE pattern for everything below `dir` (escape character `^`).
-fn below(dir: &str) -> String {
-    let mut s = String::with_capacity(dir.len() + 2);
-    for c in dir.chars() {
-        if matches!(c, '^' | '%' | '_') {
-            s.push('^');
-        }
-        s.push(c);
-    }
-    s.push_str("\\%");
-    s
+/// `[lo, hi)` bounds of the folded keys of everything below `dir`: the keys
+/// that start with `fold(dir) + "\"` (`]` follows `\` in byte order).
+fn below(dir: &str) -> (String, String) {
+    let d = fold(dir);
+    (format!("{d}\\"), format!("{d}]"))
 }
 
 fn extension(path: &str) -> String {
@@ -146,29 +163,72 @@ impl ContentStore {
     /// Opens `dir\content.db`, or an in-memory store for `None` (tests).
     pub fn open(dir: Option<&Path>) -> Result<ContentStore, String> {
         let file = dir.map(|d| d.join("content.db"));
-        let conn = match &file {
+        let mut conn = match &file {
             Some(f) => Connection::open(f).map_err(db)?,
             None => Connection::open_in_memory().map_err(db)?,
         };
         let _: String = conn.query_row("PRAGMA journal_mode=WAL", [], |r| r.get(0)).map_err(db)?;
         conn.execute_batch("PRAGMA synchronous=NORMAL; PRAGMA cache_size=-16000;").map_err(db)?;
         conn.execute_batch(SCHEMA).map_err(db)?;
+        Self::migrate(&mut conn)?;
         // Chunks staged by a worker the service did not hear from again.
         conn.execute_batch("DELETE FROM terms WHERE rowid IN (SELECT id FROM chunks WHERE file < 0); DELETE FROM chunks WHERE file < 0;").map_err(db)?;
         Ok(ContentStore { conn: Mutex::new(conn), file, leases: Mutex::new(HashMap::new()) })
     }
 
+    /// Brings a database of any earlier schema up to `SCHEMA_VERSION`.
+    fn migrate(conn: &mut Connection) -> Result<(), String> {
+        let has_key = conn.prepare("SELECT 1 FROM pragma_table_info('files') WHERE name = 'key'").and_then(|mut s| s.exists([])).map_err(db)?;
+        let tx = conn.transaction().map_err(db)?;
+        if !has_key {
+            tx.execute_batch("ALTER TABLE files ADD COLUMN key TEXT").map_err(db)?;
+        }
+        // Keys of rows written before schema 2, or by an older service since.
+        let missing: Vec<(i64, String)> = {
+            let mut st = tx.prepare("SELECT id, path FROM files WHERE key IS NULL").map_err(db)?;
+            let v = st.query_map([], |r| Ok((r.get(0)?, r.get(1)?))).map_err(db)?.collect::<Result<Vec<_>, _>>().map_err(db)?;
+            v
+        };
+        let t = Instant::now();
+        {
+            let mut st = tx.prepare("UPDATE files SET key = ?2 WHERE id = ?1").map_err(db)?;
+            for (id, path) in &missing {
+                st.execute(params![id, fold(path)]).map_err(db)?;
+            }
+        }
+        if !missing.is_empty() {
+            info!("content index: folded keys for {} file(s) in {} ms", missing.len(), t.elapsed().as_millis());
+        }
+        // Scopes that overlap under the full case fold (an older service
+        // compared ASCII only): the outer one absorbs, as in `scope_add`.
+        let scopes: Vec<String> = {
+            let mut st = tx.prepare("SELECT path FROM scopes ORDER BY added, path").map_err(db)?;
+            let v = st.query_map([], |r| r.get(0)).map_err(db)?.collect::<Result<Vec<_>, _>>().map_err(db)?;
+            v
+        };
+        for (i, s) in scopes.iter().enumerate() {
+            let covered = scopes.iter().enumerate().any(|(j, t)| j != i && (under(s, t) || (j < i && same(s, t))));
+            if covered {
+                warning!("content scope {s} overlaps another scope; removed");
+                tx.execute("DELETE FROM scopes WHERE path = ?1", [s]).map_err(db)?;
+            }
+        }
+        tx.execute_batch("CREATE INDEX IF NOT EXISTS files_key ON files(key);").map_err(db)?;
+        tx.execute("INSERT OR REPLACE INTO meta(key, value) VALUES('schema', ?1)", [SCHEMA_VERSION]).map_err(db)?;
+        tx.commit().map_err(db)
+    }
+
     fn rows_below(conn: &Connection, dir: &str) -> Result<Vec<Row>, String> {
-        let mut st = conn.prepare("SELECT id, path, size, modified, state, prior FROM files WHERE path LIKE ?1 ESCAPE '^'").map_err(db)?;
+        let (lo, hi) = below(dir);
+        let mut st = conn.prepare("SELECT id, path, size, modified, state, prior FROM files WHERE key >= ?1 AND key < ?2").map_err(db)?;
         let rows = st
-            .query_map([below(dir)], |r| {
+            .query_map([lo, hi], |r| {
                 Ok(Row { id: r.get(0)?, path: r.get(1)?, size: r.get::<_, i64>(2)? as u64, modified: r.get::<_, i64>(3)? as u64, state: r.get(4)?, prior: r.get(5)? })
             })
             .map_err(db)?
             .collect::<Result<Vec<_>, _>>()
             .map_err(db)?;
-        // LIKE folds ASCII only; keep the exact rule.
-        Ok(rows.into_iter().filter(|r| under(&r.path, dir)).collect())
+        Ok(rows)
     }
 
     fn purge(tx: &Transaction, id: i64) -> Result<(), String> {
@@ -176,6 +236,14 @@ impl ContentStore {
         tx.execute("DELETE FROM chunks WHERE file = ?1 OR file = -?1", [id]).map_err(db)?;
         tx.execute("DELETE FROM files WHERE id = ?1", [id]).map_err(db)?;
         Ok(())
+    }
+
+    /// The highest file id this database has had (kept in `meta` because
+    /// SQLite reuses the top id once its row is deleted).
+    fn max_id(conn: &Connection) -> Result<i64, String> {
+        let kept: Option<i64> = conn.query_row("SELECT value FROM meta WHERE key = 'max_id'", [], |r| r.get(0)).optional().map_err(db)?;
+        let now: i64 = conn.query_row("SELECT COALESCE(MAX(id), 0) FROM files", [], |r| r.get(0)).map_err(db)?;
+        Ok(kept.unwrap_or(0).max(now))
     }
 
     fn drop_staged(conn: &Connection, id: i64) -> Result<(), String> {
@@ -187,7 +255,11 @@ impl ContentStore {
     // ------------------------------------------------------------ scopes
 
     pub fn scopes(&self) -> Result<Vec<ContentScope>, String> {
-        let conn = self.conn.lock().unwrap();
+        let conn = self.conn.lock().unwrap_or_else(PoisonError::into_inner);
+        Self::scopes_in(&conn)
+    }
+
+    fn scopes_in(conn: &Connection) -> Result<Vec<ContentScope>, String> {
         let mut st = conn.prepare("SELECT path, added, reconciled, error FROM scopes ORDER BY path").map_err(db)?;
         let v = st
             .query_map([], |r| Ok(ContentScope { path: r.get(0)?, added: r.get::<_, i64>(1)? as u64, reconciled: r.get::<_, i64>(2)? as u64, error: r.get(3)? }))
@@ -198,13 +270,14 @@ impl ContentStore {
     }
 
     /// Adds a scope (IDX-15). Returns what happened, for the reply and log.
+    /// The check and the change happen under one lock.
     pub fn scope_add(&self, path: &str) -> Result<String, String> {
         let p = normalize(path)?;
-        let existing = self.scopes()?;
+        let mut conn = self.conn.lock().unwrap_or_else(PoisonError::into_inner);
+        let existing = Self::scopes_in(&conn)?;
         if let Some(s) = existing.iter().find(|s| same(&p, &s.path) || under(&p, &s.path)) {
             return Ok(format!("{p} is already covered by the content scope {}", s.path));
         }
-        let mut conn = self.conn.lock().unwrap();
         let tx = conn.transaction().map_err(db)?;
         let absorbed: Vec<&ContentScope> = existing.iter().filter(|s| under(&s.path, &p)).collect();
         for s in &absorbed {
@@ -219,8 +292,8 @@ impl ContentStore {
     /// them, since scopes never overlap). Returns the purged file count.
     pub fn scope_remove(&self, path: &str) -> Result<usize, String> {
         let p = normalize(path)?;
-        let scope = self.scopes()?.into_iter().find(|s| same(&s.path, &p)).ok_or_else(|| format!("{p} is not a content scope"))?;
-        let mut conn = self.conn.lock().unwrap();
+        let mut conn = self.conn.lock().unwrap_or_else(PoisonError::into_inner);
+        let scope = Self::scopes_in(&conn)?.into_iter().find(|s| same(&s.path, &p)).ok_or_else(|| format!("{p} is not a content scope"))?;
         let rows = Self::rows_below(&conn, &scope.path)?;
         let tx = conn.transaction().map_err(db)?;
         for r in &rows {
@@ -229,7 +302,7 @@ impl ContentStore {
         tx.execute("DELETE FROM scopes WHERE path = ?1", [&scope.path]).map_err(db)?;
         tx.commit().map_err(db)?;
         drop(conn);
-        let mut leases = self.leases.lock().unwrap();
+        let mut leases = self.leases.lock().unwrap_or_else(PoisonError::into_inner);
         for r in &rows {
             leases.remove(&r.id);
         }
@@ -242,7 +315,7 @@ impl ContentStore {
     /// below the scope with size and modified time, or why the store cannot
     /// say (its files become unavailable and keep their data).
     pub fn reconcile(&self, scope: &str, listing: Result<Vec<(String, u64, u64)>, String>) -> Result<(), String> {
-        let mut conn = self.conn.lock().unwrap();
+        let mut conn = self.conn.lock().unwrap_or_else(PoisonError::into_inner);
         let listing = match listing {
             Ok(l) => l,
             Err(reason) => {
@@ -256,12 +329,35 @@ impl ContentStore {
             }
         };
         let rows = Self::rows_below(&conn, scope)?;
-        let mut existing: HashMap<String, Row> = rows.into_iter().map(|r| (r.path.to_lowercase(), r)).collect();
-        let mut new: Vec<(String, u64, u64)> = Vec::new();
+        let mut existing: HashMap<String, Row> = HashMap::with_capacity(rows.len());
+        // Rows whose paths fold alike (an older service folded ASCII only).
+        let mut doubles: Vec<i64> = Vec::new();
+        for r in rows {
+            if let Some(old) = existing.insert(fold(&r.path), r) {
+                doubles.push(old.id);
+            }
+        }
+        let mut new: Vec<(String, String, u64, u64)> = Vec::new();
+        let mut seen: HashSet<String> = HashSet::with_capacity(listing.len());
+        let mut skipped = 0usize;
         let tx = conn.transaction().map_err(db)?;
+        // File ids are never handed out twice (a worker may still hold a
+        // lease on a purged one): new rows continue above the highest id
+        // this database has ever had, read before anything is purged.
+        let mut next_id = Self::max_id(&tx)? + 1;
+        for id in &doubles {
+            Self::purge(&tx, *id)?;
+        }
         for (path, size, modified) in listing {
-            let Some(r) = existing.remove(&path.to_lowercase()) else {
-                new.push((path, size, modified));
+            let key = fold(&path);
+            // Names that differ only in case (case-sensitive folders): the
+            // index keeps the first; paths are compared case-insensitively.
+            if !seen.insert(key.clone()) {
+                skipped += 1;
+                continue;
+            }
+            let Some(r) = existing.remove(&key) else {
+                new.push((path, key, size, modified));
                 continue;
             };
             let changed = (size, modified) != (r.size, r.modified);
@@ -284,40 +380,56 @@ impl ContentStore {
         // Moves: a vanished file and a new one with the same extension, size
         // and known modified time, each unique on its side, keep the terms.
         let key = |p: &str, s: u64, m: u64| (extension(p), s, m);
-        let mut gone_keys: HashMap<(String, u64, u64), Vec<i64>> = HashMap::new();
+        // Move key -> the vanished rows with it (id, state to keep).
+        let mut gone_keys: HashMap<(String, u64, u64), Vec<(i64, i64)>> = HashMap::new();
         for r in existing.values().filter(|r| r.modified != 0) {
-            gone_keys.entry(key(&r.path, r.size, r.modified)).or_default().push(r.id);
+            let state = if r.state == UNAVAILABLE { r.prior } else { r.state };
+            gone_keys.entry(key(&r.path, r.size, r.modified)).or_default().push((r.id, state));
         }
         let mut new_keys: HashMap<(String, u64, u64), usize> = HashMap::new();
-        for (p, s, m) in &new {
+        for (p, _, s, m) in &new {
             *new_keys.entry(key(p, *s, *m)).or_default() += 1;
         }
-        let mut moved: Vec<i64> = Vec::new();
-        let mut fresh: Vec<(String, u64, u64)> = Vec::new();
-        for (p, s, m) in new {
+        let mut moved: HashSet<i64> = HashSet::new();
+        let mut fresh: Vec<(String, String, u64, u64)> = Vec::new();
+        for (p, k_path, s, m) in new {
             let k = key(&p, s, m);
             match gone_keys.get(&k) {
                 Some(ids) if ids.len() == 1 && new_keys.get(&k) == Some(&1) && m != 0 => {
-                    let id = ids[0];
-                    let r = existing.values().find(|r| r.id == id).unwrap();
-                    let state = if r.state == UNAVAILABLE { r.prior } else { r.state };
-                    tx.execute("UPDATE files SET path = ?2, state = ?3 WHERE id = ?1", params![id, p, state]).map_err(db)?;
-                    moved.push(id);
+                    let (id, state) = ids[0];
+                    tx.execute("UPDATE files SET path = ?2, key = ?3, state = ?4 WHERE id = ?1", params![id, p, k_path, state]).map_err(db)?;
+                    moved.insert(id);
                 }
-                _ => fresh.push((p, s, m)),
+                _ => fresh.push((p, k_path, s, m)),
             }
         }
+        let gone: Vec<i64> = existing.values().filter(|r| !moved.contains(&r.id)).map(|r| r.id).chain(doubles.iter().copied()).collect();
         for r in existing.values().filter(|r| !moved.contains(&r.id)) {
             Self::purge(&tx, r.id)?;
         }
-        for (p, s, m) in &fresh {
-            tx.execute("INSERT INTO files(path, size, modified, state) VALUES(?1, ?2, ?3, ?4)", params![p, *s as i64, *m as i64, PENDING]).map_err(db)?;
+        {
+            let mut ins = tx.prepare("INSERT INTO files(id, path, key, size, modified, state) VALUES(?1, ?2, ?3, ?4, ?5, ?6)").map_err(db)?;
+            for (p, k, s, m) in &fresh {
+                ins.execute(params![next_id, p, k, *s as i64, *m as i64, PENDING]).map_err(db)?;
+                next_id += 1;
+            }
         }
+        tx.execute("INSERT OR REPLACE INTO meta(key, value) VALUES('max_id', ?1)", [next_id - 1]).map_err(db)?;
         tx.execute("UPDATE scopes SET reconciled = ?2, error = NULL WHERE path = ?1", params![scope, now() as i64]).map_err(db)?;
         tx.commit().map_err(db)?;
-        let purged = existing.len() - moved.len();
+        drop(conn);
+        if !gone.is_empty() {
+            let mut leases = self.leases.lock().unwrap_or_else(PoisonError::into_inner);
+            for id in &gone {
+                leases.remove(id);
+            }
+        }
+        let purged = existing.len() - moved.len() + doubles.len();
         if purged > 0 || !fresh.is_empty() || !moved.is_empty() {
             info!("content {scope}: {} new, {} moved, {purged} removed", fresh.len(), moved.len());
+        }
+        if skipped > 0 {
+            info!("content {scope}: {skipped} file(s) skipped: their paths differ from another file's only in case");
         }
         Ok(())
     }
@@ -327,10 +439,10 @@ impl ContentStore {
     /// Files to read (IDX-17), each leased for 10 minutes.
     pub fn next(&self, count: u32, version: u32) -> Result<Vec<Value>, String> {
         let count = if count == 0 { 50 } else { count.min(MAX_NEXT) } as usize;
-        let mut leases = self.leases.lock().unwrap();
+        let mut leases = self.leases.lock().unwrap_or_else(PoisonError::into_inner);
         let t = Instant::now();
         leases.retain(|_, l| l.until > t);
-        let conn = self.conn.lock().unwrap();
+        let conn = self.conn.lock().unwrap_or_else(PoisonError::into_inner);
         let mut st = conn
             .prepare(
                 "SELECT id, path, size, modified FROM files
@@ -359,7 +471,7 @@ impl ContentStore {
     }
 
     pub fn path_of(&self, id: i64) -> Option<String> {
-        let conn = self.conn.lock().unwrap();
+        let conn = self.conn.lock().unwrap_or_else(PoisonError::into_inner);
         conn.query_row("SELECT path FROM files WHERE id = ?1", [id], |r| r.get(0)).optional().ok().flatten()
     }
 
@@ -367,23 +479,31 @@ impl ContentStore {
     /// `present` is the name index's stamp of the file now, if it has one.
     #[allow(clippy::too_many_arguments)]
     pub fn put(&self, id: i64, version: u32, read: Stamp, after: Stamp, chunks: &[ContentChunk], last: bool, present: Option<Stamp>) -> Result<(), String> {
-        let mut leases = self.leases.lock().unwrap();
-        let mut conn = self.conn.lock().unwrap();
+        if let Some(c) = chunks.iter().find(|c| c.text.len() > MAX_CHUNK) {
+            return Err(format!("a chunk has {} bytes of text; the limit is {MAX_CHUNK}", c.text.len()));
+        }
+        let locations: Vec<String> = chunks.iter().map(|c| serde_json::to_string(&c.location).unwrap_or_else(|_| "null".into())).collect();
+        if let Some(l) = locations.iter().find(|l| l.len() > MAX_LOCATION) {
+            return Err(format!("a chunk's location has {} bytes; the limit is {MAX_LOCATION}", l.len()));
+        }
+        let mut leases = self.leases.lock().unwrap_or_else(PoisonError::into_inner);
+        let mut conn = self.conn.lock().unwrap_or_else(PoisonError::into_inner);
         let state: Option<i64> = conn.query_row("SELECT state FROM files WHERE id = ?1", [id], |r| r.get(0)).optional().map_err(db)?;
         match state {
             None => return Err(format!("content file {id} is unknown (removed from its scope?)")),
             Some(UNAVAILABLE) => return Err(format!("content file {id} is unavailable: its store is not ready")),
             _ => {}
         }
-        let lease = leases.entry(id).or_insert(Lease { until: Instant::now() + LEASE, staged: None });
+        // Only a file handed out by `content_next` and still leased: after its
+        // lease ended (or its row was removed) it is handed out again.
+        let Some(lease) = leases.get_mut(&id).filter(|l| l.until > Instant::now()) else {
+            return Err(format!("content file {id} is not leased (its lease ended or it was removed); ask content_next again"));
+        };
         if lease.staged.is_none() {
             Self::drop_staged(&conn, id)?;
             lease.staged = Some(0);
         }
         let bytes: u64 = chunks.iter().map(|c| c.text.len() as u64).sum();
-        if let Some(c) = chunks.iter().find(|c| c.text.len() > MAX_CHUNK) {
-            return Err(format!("a chunk has {} bytes of text; the limit is {MAX_CHUNK}", c.text.len()));
-        }
         if lease.staged.unwrap() + bytes > MAX_FILE_TEXT {
             Self::drop_staged(&conn, id)?;
             leases.remove(&id);
@@ -393,8 +513,7 @@ impl ContentStore {
         {
             let mut chunk = tx.prepare("INSERT INTO chunks(file, location) VALUES(?1, ?2)").map_err(db)?;
             let mut term = tx.prepare("INSERT INTO terms(rowid, text) VALUES(?1, ?2)").map_err(db)?;
-            for c in chunks {
-                let location = serde_json::to_string(&c.location).unwrap_or_else(|_| "null".into());
+            for (c, location) in chunks.iter().zip(&locations) {
                 chunk.execute(params![-id, location]).map_err(db)?;
                 term.execute(params![tx.last_insert_rowid(), c.text]).map_err(db)?;
             }
@@ -425,9 +544,9 @@ impl ContentStore {
     /// Records a failed read (IDX-17). A file that changed since the worker
     /// read it stays queued.
     pub fn fail(&self, id: i64, version: u32, read: Stamp, error: &str, unsupported: bool) -> Result<(), String> {
-        let mut leases = self.leases.lock().unwrap();
+        let mut leases = self.leases.lock().unwrap_or_else(PoisonError::into_inner);
         leases.remove(&id);
-        let conn = self.conn.lock().unwrap();
+        let conn = self.conn.lock().unwrap_or_else(PoisonError::into_inner);
         Self::drop_staged(&conn, id)?;
         let row: Option<(i64, i64, i64, i64)> = conn
             .query_row("SELECT state, size, modified, published FROM files WHERE id = ?1", [id], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)))
@@ -448,23 +567,46 @@ impl ContentStore {
     /// Badge states of the files directly in `folder`.
     pub fn state(&self, folder: &str) -> Result<Vec<Value>, String> {
         let dir = folder.trim_end_matches('\\');
-        let conn = self.conn.lock().unwrap();
-        let mut st = conn.prepare("SELECT path, state, indexed, error FROM files WHERE path LIKE ?1 ESCAPE '^' ORDER BY path").map_err(db)?;
+        let (lo, hi) = below(dir);
+        let conn = self.conn.lock().unwrap_or_else(PoisonError::into_inner);
+        let mut st = conn.prepare("SELECT path, key, state, indexed, error FROM files WHERE key >= ?1 AND key < ?2 ORDER BY path").map_err(db)?;
         let rows = st
-            .query_map([below(dir)], |r| Ok((r.get::<_, String>(0)?, r.get::<_, i64>(1)?, r.get::<_, i64>(2)?, r.get::<_, Option<String>>(3)?)))
+            .query_map([&lo, &hi], |r| {
+                Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?, r.get::<_, i64>(2)?, r.get::<_, i64>(3)?, r.get::<_, Option<String>>(4)?))
+            })
             .map_err(db)?
             .collect::<Result<Vec<_>, _>>()
             .map_err(db)?;
         Ok(rows
             .into_iter()
-            .filter(|(p, ..)| under(p, dir) && !p[dir.len() + 1..].contains('\\'))
-            .map(|(path, state, indexed, error)| json!({"path": path, "state": state_name(state), "indexed": indexed, "error": error}))
+            .filter(|(_, key, ..)| !key[lo.len()..].contains('\\'))
+            .map(|(path, _, state, indexed, error)| json!({"path": path, "state": state_name(state), "indexed": indexed, "error": error}))
             .collect())
     }
 
+    /// Drops chunks staged under leases that expired (a worker that stopped
+    /// part way). Returns how many files' staged chunks were dropped.
+    pub fn clean_staged(&self) -> Result<usize, String> {
+        let mut leases = self.leases.lock().unwrap_or_else(PoisonError::into_inner);
+        let t = Instant::now();
+        leases.retain(|_, l| l.until > t);
+        let conn = self.conn.lock().unwrap_or_else(PoisonError::into_inner);
+        let staged: Vec<i64> = {
+            let mut st = conn.prepare("SELECT DISTINCT -file FROM chunks WHERE file < 0").map_err(db)?;
+            let v = st.query_map([], |r| r.get(0)).map_err(db)?.collect::<Result<Vec<_>, _>>().map_err(db)?;
+            v
+        };
+        let mut n = 0;
+        for id in staged.into_iter().filter(|id| !leases.contains_key(id)) {
+            Self::drop_staged(&conn, id)?;
+            n += 1;
+        }
+        Ok(n)
+    }
+
     pub fn status(&self) -> Result<ContentStatus, String> {
-        let scopes = self.scopes()?;
-        let conn = self.conn.lock().unwrap();
+        let conn = self.conn.lock().unwrap_or_else(PoisonError::into_inner);
+        let scopes = Self::scopes_in(&conn)?;
         let mut out = ContentStatus::default();
         for s in scopes {
             let mut c = ContentScopeStatus { path: s.path.clone(), reconciled: s.reconciled, error: s.error.clone(), ..Default::default() };
@@ -496,7 +638,7 @@ impl ContentStore {
 
 impl query::Content for ContentStore {
     fn matching(&self, expr: &str) -> Result<Vec<String>, String> {
-        let conn = self.conn.lock().unwrap();
+        let conn = self.conn.lock().unwrap_or_else(PoisonError::into_inner);
         let mut st = conn
             .prepare("SELECT DISTINCT f.path FROM terms JOIN chunks c ON c.id = terms.rowid JOIN files f ON f.id = c.file WHERE terms MATCH ?1 AND f.state IN (1, 2)")
             .map_err(db)?;
@@ -506,9 +648,9 @@ impl query::Content for ContentStore {
 
     fn locations(&self, path: &str, exprs: &[String], limit: u32) -> Vec<Value> {
         let expr = exprs.iter().map(|e| format!("({e})")).collect::<Vec<_>>().join(" OR ");
-        let conn = self.conn.lock().unwrap();
+        let conn = self.conn.lock().unwrap_or_else(PoisonError::into_inner);
         let run = || -> rusqlite::Result<Vec<Value>> {
-            let id: Option<i64> = conn.query_row("SELECT id FROM files WHERE path = ?1 AND state IN (1, 2)", [path], |r| r.get(0)).optional()?;
+            let id: Option<i64> = conn.query_row("SELECT id FROM files WHERE key = ?1 AND state IN (1, 2)", [fold(path.trim_end_matches('\\'))], |r| r.get(0)).optional()?;
             let Some(id) = id else {
                 return Ok(Vec::new());
             };
@@ -532,21 +674,51 @@ impl query::Content for ContentStore {
 
 // ---------------------------------------------------------------- service side
 
+const SE_FILE_OBJECT: i32 = 1;
+const PROTECTED_DACL_SECURITY_INFORMATION: u32 = 0x8000_0000;
+
+#[link(name = "advapi32")]
+extern "system" {
+    fn GetSecurityDescriptorDacl(sd: *mut c_void, present: *mut i32, dacl: *mut *mut c_void, defaulted: *mut i32) -> i32;
+    fn SetNamedSecurityInfoW(name: *const u16, object_type: i32, info: u32, owner: *mut c_void, group: *mut c_void, dacl: *mut c_void, sacl: *mut c_void) -> u32;
+}
+
+/// Gives an existing folder the protected content DACL; Windows passes the
+/// inherited entries on to the files already in it.
+fn protect_existing(dir: &Path, sd: &LocalSd) -> Result<(), String> {
+    let (mut present, mut defaulted) = (0i32, 0i32);
+    let mut dacl: *mut c_void = std::ptr::null_mut();
+    if unsafe { GetSecurityDescriptorDacl(sd.0, &mut present, &mut dacl, &mut defaulted) } == 0 || present == 0 || dacl.is_null() {
+        return Err("bad content folder descriptor".into());
+    }
+    let info = pathweft_index::ffi::DACL_SECURITY_INFORMATION | PROTECTED_DACL_SECURITY_INFORMATION;
+    let null = std::ptr::null_mut();
+    let rc = unsafe { SetNamedSecurityInfoW(wide(&dir.to_string_lossy()).as_ptr(), SE_FILE_OBJECT, info, null, null, dacl, null) };
+    if rc != 0 {
+        return Err(format!("protecting {} failed: error {rc}", dir.display()));
+    }
+    Ok(())
+}
+
 /// Opens the store in `dir`, creating the folder (protected for the service).
+/// With `protect`, a folder that already exists gets the protected DACL too.
 pub fn open_dir(dir: &Path, protect: bool) -> Result<ContentStore, String> {
+    let sd = if protect { Some(LocalSd::from_sddl(CONTENT_SDDL).ok_or("bad content folder descriptor")?) } else { None };
     if !dir.exists() {
         if let Some(parent) = dir.parent() {
             std::fs::create_dir_all(parent).map_err(|e| format!("{}: {e}", parent.display()))?;
         }
-        if protect {
-            let sd = LocalSd::from_sddl(CONTENT_SDDL).ok_or("bad content folder descriptor")?;
-            let sa = sd.attributes();
-            if unsafe { CreateDirectoryW(wide(&dir.to_string_lossy()).as_ptr(), &sa) } == 0 {
-                return Err(format!("creating {} failed: error {}", dir.display(), last_error()));
+        match &sd {
+            Some(sd) => {
+                let sa = sd.attributes();
+                if unsafe { CreateDirectoryW(wide(&dir.to_string_lossy()).as_ptr(), &sa) } == 0 {
+                    return Err(format!("creating {} failed: error {}", dir.display(), last_error()));
+                }
             }
-        } else {
-            std::fs::create_dir_all(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
+            None => std::fs::create_dir_all(dir).map_err(|e| format!("{}: {e}", dir.display()))?,
         }
+    } else if let Some(sd) = &sd {
+        protect_existing(dir, sd)?;
     }
     ContentStore::open(Some(dir))
 }
@@ -562,18 +734,112 @@ fn covering<'a>(slots: &'a [Arc<Slot>], path: &str) -> Option<&'a Arc<Slot>> {
     slots.iter().filter(|s| same(path, s.name.trim_end_matches('\\')) || under(path, s.name.trim_end_matches('\\'))).max_by_key(|s| s.name.len())
 }
 
-/// The name index's view of one scope.
-fn listing(scope: &str, slots: &[Arc<Slot>], refs: &[StoreRef]) -> Result<Vec<(String, u64, u64)>, String> {
-    let covering = covering(slots, scope);
-    let Some(slot) = covering else { return Err("not on an indexed volume or folder".into()) };
-    if !ready(slot) {
-        return Err(format!("{} is {}", slot.name, slot.state()));
+type Listing = Vec<(String, u64, u64)>;
+/// Hash of a folded path -> (slot, record) of the file, from the last
+/// reconcile; `present` checks a hint before trusting it.
+type Hints = HashMap<u64, (usize, u32)>;
+
+fn hints() -> &'static Mutex<Hints> {
+    static HINTS: OnceLock<Mutex<Hints>> = OnceLock::new();
+    HINTS.get_or_init(|| Mutex::new(HashMap::new()))
+}
+
+fn hint_key(path: &str) -> u64 {
+    let mut h = DefaultHasher::new();
+    fold(path.trim_end_matches('\\')).hash(&mut h);
+    h.finish()
+}
+
+/// The scope (index into the caller's list) whose folder record is the
+/// nearest strict ancestor of `r`, if any.
+fn scope_of(st: &Store, r: u32, tops: &HashMap<u32, usize>) -> Option<usize> {
+    let mut cur = r;
+    for _ in 0..MAX_WALK {
+        if cur == st.root {
+            return None;
+        }
+        cur = st.get(cur)?.parent;
+        if let Some(&i) = tops.get(&cur) {
+            return Some(i);
+        }
     }
-    let Some(sr) = refs.iter().find(|r| r.slot == slot.id) else { return Err(format!("{} is not loaded", slot.name)) };
-    match query::resolve_paths(std::slice::from_ref(sr), &[scope.to_string()], true)[0] {
-        Some((_, rec)) => Ok(query::subtree_files(sr, rec)),
-        None => Err("the folder is not in the index".into()),
+    None
+}
+
+/// The name index's view of every scope in one store, in one pass over its
+/// records (IDX-16). Records each listed file in `hints`.
+fn store_listings(sr: &StoreRef, scopes: &[String], hints: &mut Hints) -> Vec<Result<Listing, String>> {
+    let mut out: Vec<Result<Listing, String>> = Vec::with_capacity(scopes.len());
+    let mut tops: HashMap<u32, usize> = HashMap::new();
+    for (i, found) in query::resolve_paths(std::slice::from_ref(sr), scopes, true).into_iter().enumerate() {
+        out.push(match found {
+            None => Err("the folder is not in the index".into()),
+            Some((_, rec)) => match tops.get(&rec) {
+                Some(&j) => Err(format!("the same folder as the content scope {}", scopes[j])),
+                None => {
+                    tops.insert(rec, i);
+                    Ok(Vec::new())
+                }
+            },
+        });
     }
+    if tops.is_empty() {
+        return out;
+    }
+    let mut path = String::new();
+    let len = sr.store.read().unwrap().recs.len();
+    let mut start = 0;
+    while start < len {
+        let st = sr.store.read().unwrap();
+        let end = (start + query::CHUNK).min(st.recs.len());
+        for r in start as u32..end as u32 {
+            let x = &st.recs[r as usize];
+            if !x.live() || x.is_dir() {
+                continue;
+            }
+            let Some(i) = scope_of(&st, r, &tops) else { continue };
+            if !st.full_path(r, &mut path) {
+                continue;
+            }
+            hints.insert(hint_key(&path), (sr.slot, r));
+            if let Ok(v) = &mut out[i] {
+                v.push((path.clone(), x.size, x.mtime));
+            }
+        }
+        if end <= start {
+            break; // the store shrank below this point
+        }
+        start = end;
+    }
+    out
+}
+
+/// The name index's view of each scope: one pass per store, for all of
+/// that store's scopes.
+fn listings(scopes: &[String], slots: &[Arc<Slot>], refs: &[StoreRef], hints: &mut Hints) -> Vec<Result<Listing, String>> {
+    let mut out: Vec<Result<Listing, String>> = scopes.iter().map(|_| Err(String::new())).collect();
+    let mut by_store: HashMap<usize, Vec<usize>> = HashMap::new();
+    for (i, scope) in scopes.iter().enumerate() {
+        let Some(slot) = covering(slots, scope) else {
+            out[i] = Err("not on an indexed volume or folder".into());
+            continue;
+        };
+        if !ready(slot) {
+            out[i] = Err(format!("{} is {}", slot.name, slot.state()));
+        } else if !refs.iter().any(|r| r.slot == slot.id) {
+            out[i] = Err(format!("{} is not loaded", slot.name));
+        } else {
+            by_store.entry(slot.id).or_default().push(i);
+        }
+    }
+    for (slot, idx) in by_store {
+        let Some(sr) = refs.iter().find(|r| r.slot == slot) else { continue };
+        let paths: Vec<String> = idx.iter().map(|&i| scopes[i].clone()).collect();
+        for (i, l) in idx.into_iter().zip(store_listings(sr, &paths, hints)) {
+            out[i] = l;
+        }
+    }
+    out
 }
 
 pub fn reconcile_all(svc: &Service) {
@@ -586,9 +852,13 @@ pub fn reconcile_all(svc: &Service) {
         }
     };
     let (slots, refs) = svc.snapshot();
-    for s in scopes {
-        if let Err(e) = store.reconcile(&s.path, listing(&s.path, &slots, &refs)) {
-            warning!("content {}: {e}", s.path);
+    let paths: Vec<String> = scopes.into_iter().map(|s| s.path).collect();
+    let mut fresh = Hints::new();
+    let lists = listings(&paths, &slots, &refs, &mut fresh);
+    *hints().lock().unwrap_or_else(PoisonError::into_inner) = fresh;
+    for (path, listing) in paths.iter().zip(lists) {
+        if let Err(e) = store.reconcile(path, listing) {
+            warning!("content {path}: {e}");
         }
     }
 }
@@ -607,6 +877,13 @@ fn ready_slots(svc: &Service) -> Vec<usize> {
 pub fn run(svc: Arc<Service>) {
     while !svc.stopping() {
         reconcile_all(&svc);
+        if let Some(c) = &svc.content {
+            match c.clean_staged() {
+                Ok(0) => {}
+                Ok(n) => info!("content: dropped the staged chunks of {n} file(s) whose lease expired"),
+                Err(e) => warning!("{e}"),
+            }
+        }
         let seen = ready_slots(&svc);
         let until = Instant::now() + RECONCILE;
         loop {
@@ -618,13 +895,34 @@ pub fn run(svc: Arc<Service>) {
     }
 }
 
-/// The name index's stamp of a file, for `content_put`.
+/// The stamp of file record `r` of `sr` if it is still the file at `path`.
+fn stamp_at(sr: &StoreRef, r: u32, path: &str) -> Option<Stamp> {
+    let st = sr.store.read().unwrap();
+    let rec = st.get(r)?;
+    if rec.is_dir() {
+        return None;
+    }
+    let mut full = String::new();
+    (st.full_path(r, &mut full) && same(full.trim_end_matches('\\'), path.trim_end_matches('\\'))).then_some(Stamp { size: rec.size, modified: rec.mtime })
+}
+
+/// The name index's stamp of a file, for `content_put`. Uses the record the
+/// last reconcile listed for the path (one parent-chain walk); only a file
+/// whose record moved since then costs a search of the stores.
 pub fn present(refs: &[StoreRef], path: &str) -> Option<Stamp> {
+    let key = hint_key(path);
+    let hint = hints().lock().unwrap_or_else(PoisonError::into_inner).get(&key).copied();
+    if let Some((slot, r)) = hint {
+        if let Some(stamp) = refs.iter().find(|s| s.slot == slot).and_then(|sr| stamp_at(sr, r, path)) {
+            return Some(stamp);
+        }
+    }
     let (slot, r) = query::resolve_paths(refs, &[path.to_string()], false)[0]?;
     let sr = refs.iter().find(|s| s.slot == slot)?;
     let st = sr.store.read().unwrap();
-    let rec = st.get(r)?;
-    (!rec.is_dir()).then_some(Stamp { size: rec.size, modified: rec.mtime })
+    let rec = st.get(r).filter(|rec| !rec.is_dir())?;
+    hints().lock().unwrap_or_else(PoisonError::into_inner).insert(key, (slot, r));
+    Some(Stamp { size: rec.size, modified: rec.mtime })
 }
 
 /// Who may see `content_state` for a folder: its folder root's owner, or a
@@ -661,7 +959,7 @@ mod tests {
         c.next(100, version).unwrap().iter().map(|v| (v["id"].as_i64().unwrap(), v["path"].as_str().unwrap().to_string())).collect()
     }
     fn release(c: &ContentStore) {
-        c.leases.lock().unwrap().clear();
+        c.leases.lock().unwrap_or_else(PoisonError::into_inner).clear();
     }
 
     #[test]
@@ -676,7 +974,133 @@ mod tests {
         assert!(!under(r"D:\Docs2\a.txt", r"D:\Docs"));
         assert!(!under(r"D:\Docs", r"D:\Docs"));
         assert!(under(r"D:\x", "D:"));
-        assert_eq!(below(r"D:\a_b%"), r"D:\a^_b^%\%");
+        assert_eq!(below(r"D:\Ä_b%"), (r"d:\ä_b%\".to_string(), r"d:\ä_b%]".to_string()));
+        // One Unicode fold everywhere.
+        assert!(under(r"D:\ÄPFEL\x.txt", r"d:\äpfel"));
+        assert!(same(r"D:\Äpfel", r"d:\äPFEL"));
+        assert!(!under(r"D:\Äpfelkuchen\x", r"D:\Äpfel"));
+        assert_eq!(fold("ΟΔΟΣ\\x"), "οδοσ\\x", "no context rules: a prefix folds like the whole");
+    }
+
+    #[test]
+    fn non_ascii_case_is_one_scope_and_one_file() {
+        let c = ContentStore::open(None).unwrap();
+        c.scope_add(r"D:\Äpfel").unwrap();
+        assert!(c.scope_add(r"d:\äpfel").unwrap().contains("already covered"));
+        assert!(c.scope_add(r"D:\ÄPFEL\Sub").unwrap().contains("already covered"));
+        assert_eq!(c.scopes().unwrap().len(), 1);
+        c.reconcile(r"D:\Äpfel", files(&[(r"D:\Äpfel\Über.txt", 1, 1)])).unwrap();
+        // The same file listed with different non-ASCII case is the same row.
+        c.reconcile(r"D:\Äpfel", files(&[(r"D:\äpfel\über.txt", 1, 1)])).unwrap();
+        assert_eq!(states(&c, r"d:\ÄPFEL"), vec![(r"D:\äpfel\über.txt".into(), "pending".into())]);
+        let id = ids(&c, 1)[0].0;
+        c.put(id, 1, st(1, 1), st(1, 1), &[chunk(3, "kuchen")], true, Some(st(1, 1))).unwrap();
+        assert_eq!(c.locations(r"D:\ÄPFEL\ÜBER.TXT", &["\"kuchen\"".into()], 5).len(), 1);
+        assert_eq!(c.status().unwrap().scopes[0].current, 1);
+        assert_eq!(c.scope_remove(r"d:\äPFEL").unwrap(), 1);
+        assert!(c.scopes().unwrap().is_empty());
+    }
+
+    #[test]
+    fn listing_names_that_differ_only_in_case_do_not_abort_reconcile() {
+        let c = ContentStore::open(None).unwrap();
+        c.scope_add(r"D:\Wsl").unwrap();
+        c.reconcile(r"D:\Wsl", files(&[(r"D:\Wsl\make.txt", 1, 1), (r"D:\Wsl\Make.txt", 2, 2), (r"D:\Wsl\ä.txt", 3, 3), (r"D:\Wsl\Ä.txt", 4, 4)])).unwrap();
+        let s = states(&c, r"D:\Wsl");
+        assert_eq!(s.len(), 2, "{s:?}");
+        assert!(c.status().unwrap().scopes[0].reconciled > 0);
+    }
+
+    #[test]
+    fn many_moves_keep_their_terms() {
+        let c = ContentStore::open(None).unwrap();
+        c.scope_add(r"D:\Big").unwrap();
+        let before: Vec<(String, u64, u64)> = (0..2000u64).map(|i| (format!(r"D:\Big\old\f{i}.txt"), i + 1, 1000 + i)).collect();
+        c.reconcile(r"D:\Big", Ok(before)).unwrap();
+        let after: Vec<(String, u64, u64)> = (0..2000u64).map(|i| (format!(r"D:\Big\new\f{i}.txt"), i + 1, 1000 + i)).collect();
+        c.reconcile(r"D:\Big", Ok(after)).unwrap();
+        assert!(states(&c, r"D:\Big\old").is_empty());
+        let moved = states(&c, r"D:\Big\new");
+        assert_eq!(moved.len(), 2000);
+        let got: Vec<i64> = c.next(1000, 1).unwrap().iter().map(|v| v["id"].as_i64().unwrap()).collect();
+        assert!(got.iter().all(|&i| i <= 2000), "moved rows keep their ids");
+    }
+
+    #[test]
+    fn locations_are_bounded_and_expired_staging_is_cleaned() {
+        let c = ContentStore::open(None).unwrap();
+        c.scope_add(r"D:\L").unwrap();
+        c.reconcile(r"D:\L", files(&[(r"D:\L\a.txt", 1, 1)])).unwrap();
+        let id = ids(&c, 1)[0].0;
+        let fat = ContentChunk { location: json!({"pad": "x".repeat(MAX_LOCATION)}), text: "t".into() };
+        assert!(c.put(id, 1, st(1, 1), st(1, 1), &[fat], false, None).unwrap_err().contains("location"));
+        c.put(id, 1, st(1, 1), st(1, 1), &[chunk(1, "partial")], false, None).unwrap();
+        let staged = |c: &ContentStore| -> i64 { c.conn.lock().unwrap_or_else(PoisonError::into_inner).query_row("SELECT count(*) FROM chunks WHERE file < 0", [], |r| r.get(0)).unwrap() };
+        assert_eq!(c.clean_staged().unwrap(), 0, "a live lease keeps its staged chunks");
+        assert_eq!(staged(&c), 1);
+        release(&c);
+        assert_eq!(c.clean_staged().unwrap(), 1);
+        assert_eq!(staged(&c), 0);
+    }
+
+    #[test]
+    fn migration_adds_folded_keys_and_drops_overlapping_scopes() {
+        let mut conn = Connection::open_in_memory().unwrap();
+        conn.execute_batch(SCHEMA).unwrap();
+        conn.execute_batch(
+            r"INSERT INTO scopes(path, added) VALUES('D:\Äpfel', 1), ('D:\äpfel', 2), ('D:\ÄPFEL\x', 3), ('E:\Other', 4);
+              INSERT INTO files(path, size, modified, state) VALUES('D:\Äpfel\Ü.txt', 1, 1, 0);",
+        )
+        .unwrap();
+        ContentStore::migrate(&mut conn).unwrap();
+        ContentStore::migrate(&mut conn).unwrap(); // idempotent
+        let key: String = conn.query_row("SELECT key FROM files", [], |r| r.get(0)).unwrap();
+        assert_eq!(key, r"d:\äpfel\ü.txt");
+        let scopes: Vec<String> = ContentStore::scopes_in(&conn).unwrap().into_iter().map(|s| s.path).collect();
+        assert_eq!(scopes, vec![r"D:\Äpfel".to_string(), r"E:\Other".to_string()]);
+        let v: i64 = conn.query_row("SELECT value FROM meta WHERE key = 'schema'", [], |r| r.get(0)).unwrap();
+        assert_eq!(v, SCHEMA_VERSION);
+    }
+
+    fn ent(parent: u32, name: &str, size: u64, dir: bool) -> pathweft_index::store::Entry {
+        pathweft_index::store::Entry { parent, name: name.into(), size, mtime: 1, ctime: 1, attrs: if dir { pathweft_index::store::ATTR_DIRECTORY } else { 0x20 }, sec: 0 }
+    }
+
+    #[test]
+    fn one_pass_lists_every_scope_of_a_store_and_hints_present() {
+        let mut s = Store::new(5, "Q:", 16);
+        s.set(20, Some(&ent(5, "Docs", 0, true)));
+        s.set(30, Some(&ent(20, "a.txt", 100, false)));
+        s.set(21, Some(&ent(5, "Other", 0, true)));
+        s.set(31, Some(&ent(21, "b.txt", 200, false)));
+        s.set(22, Some(&ent(5, "Äpfel", 0, true)));
+        s.set(23, Some(&ent(22, "deep", 0, true)));
+        s.set(32, Some(&ent(23, "c.txt", 300, false)));
+        let sr = StoreRef { slot: 7, store: Arc::new(std::sync::RwLock::new(s)) };
+        let mut h = Hints::new();
+        let scopes = vec![r"Q:\Docs".to_string(), r"q:\äPFEL".to_string(), r"Q:\Missing".to_string()];
+        let out = store_listings(&sr, &scopes, &mut h);
+        assert_eq!(out[0], Ok(vec![(r"Q:\Docs\a.txt".to_string(), 100, 1)]));
+        assert_eq!(out[1], Ok(vec![(r"Q:\Äpfel\deep\c.txt".to_string(), 300, 1)]));
+        assert!(out[2].is_err());
+        assert_eq!(h.len(), 2, "only files in scopes are hinted");
+        // A scope at the store root sees everything.
+        let all = store_listings(&sr, &[r"Q:".to_string()], &mut Hints::new());
+        assert_eq!(all[0].as_ref().unwrap().len(), 3);
+
+        let refs = vec![sr.clone()];
+        *hints().lock().unwrap_or_else(PoisonError::into_inner) = h;
+        assert_eq!(present(&refs, r"q:\DOCS\A.TXT"), Some(st(100, 1)));
+        // A wrong hint is checked and corrected by a search.
+        let c_rec = sr.store.read().unwrap().index_of(32).unwrap();
+        hints().lock().unwrap_or_else(PoisonError::into_inner).insert(hint_key(r"Q:\Other\b.txt"), (7, c_rec));
+        assert_eq!(present(&refs, r"Q:\Other\b.txt"), Some(st(200, 1)));
+        let b_rec = sr.store.read().unwrap().index_of(31).unwrap();
+        assert_eq!(hints().lock().unwrap_or_else(PoisonError::into_inner).get(&hint_key(r"Q:\Other\b.txt")), Some(&(7, b_rec)));
+        // A removed file is not present.
+        sr.store.write().unwrap().set(30, None);
+        assert_eq!(present(&refs, r"Q:\Docs\a.txt"), None);
+        assert_eq!(present(&refs, r"Q:\Docs"), None, "folders have no stamp");
     }
 
     #[test]
@@ -705,7 +1129,7 @@ mod tests {
         assert_eq!(c.scope_remove(r"d:\a\").unwrap(), 1);
         assert_eq!(states(&c, r"D:\AB"), vec![(r"D:\AB\2.txt".into(), "pending".into())]);
         assert!(c.matching("\"alpha\"").unwrap().is_empty());
-        let left: i64 = c.conn.lock().unwrap().query_row("SELECT count(*) FROM chunks", [], |r| r.get(0)).unwrap();
+        let left: i64 = c.conn.lock().unwrap_or_else(PoisonError::into_inner).query_row("SELECT count(*) FROM chunks", [], |r| r.get(0)).unwrap();
         assert_eq!(left, 0);
     }
 
@@ -761,6 +1185,31 @@ mod tests {
     }
 
     #[test]
+    fn file_ids_are_never_reused_and_puts_need_a_lease() {
+        let c = ContentStore::open(None).unwrap();
+        c.scope_add(r"D:\R").unwrap();
+        c.reconcile(r"D:\R", files(&[(r"D:\R\a.txt", 1, 1), (r"D:\R\b.txt", 2, 2)])).unwrap();
+        let work = ids(&c, 1);
+        let top = work.iter().map(|(id, _)| *id).max().unwrap();
+        // b.txt (the highest id) goes and c.txt comes in the same pass.
+        c.reconcile(r"D:\R", files(&[(r"D:\R\a.txt", 1, 1), (r"D:\R\c.txt", 3, 3)])).unwrap();
+        let (fresh, _) = ids(&c, 1).into_iter().find(|(_, p)| p.ends_with("c.txt")).unwrap();
+        assert!(fresh > top, "a new file never takes a removed file's id");
+        // The worker still holding b.txt's id is refused, and a.txt's lease still works.
+        let b = work.iter().find(|(_, p)| p.ends_with("b.txt")).unwrap().0;
+        assert!(c.put(b, 1, st(2, 2), st(2, 2), &[chunk(1, "old")], true, Some(st(2, 2))).is_err());
+        let a = work.iter().find(|(_, p)| p.ends_with("a.txt")).unwrap().0;
+        c.put(a, 1, st(1, 1), st(1, 1), &[chunk(1, "kept")], true, Some(st(1, 1))).unwrap();
+        // Without a lease (ended, or never handed out) a put is refused too.
+        release(&c);
+        assert!(c.put(fresh, 1, st(3, 3), st(3, 3), &[chunk(1, "x")], true, Some(st(3, 3))).is_err());
+        // The high-water mark survives the rows themselves.
+        c.reconcile(r"D:\R", files(&[])).unwrap();
+        c.reconcile(r"D:\R", files(&[(r"D:\R\d.txt", 4, 4)])).unwrap();
+        assert!(ids(&c, 1)[0].0 > fresh);
+    }
+
+    #[test]
     fn ambiguous_moves_are_new_files() {
         let c = ContentStore::open(None).unwrap();
         c.scope_add(r"D:\M").unwrap();
@@ -796,7 +1245,7 @@ mod tests {
         let locs = c.locations(r"D:\P\big.txt", &["\"two\"".into(), "\"one\"".into()], 1);
         assert_eq!(locs, vec![json!({"line": 1, "column": 1, "offset": 0})], "document order, limited");
         // A later stamp check: the published stamp is what was read.
-        let (ps, pm): (i64, i64) = c.conn.lock().unwrap().query_row("SELECT psize, pmodified FROM files WHERE id = ?1", [id], |r| Ok((r.get(0)?, r.get(1)?))).unwrap();
+        let (ps, pm): (i64, i64) = c.conn.lock().unwrap_or_else(PoisonError::into_inner).query_row("SELECT psize, pmodified FROM files WHERE id = ?1", [id], |r| Ok((r.get(0)?, r.get(1)?))).unwrap();
         assert_eq!((ps, pm), (120, 8));
         // Limits.
         let huge = ContentChunk { location: json!(null), text: "x".repeat(MAX_CHUNK + 1) };
@@ -827,7 +1276,7 @@ mod tests {
         release(&c);
         // A failure for a file that changed since it was read is ignored.
         c.fail(w[0].0, 2, st(9, 9), "old read", false).unwrap();
-        let err: Option<String> = c.conn.lock().unwrap().query_row("SELECT error FROM files WHERE id = ?1", [w[0].0], |r| r.get(0)).unwrap();
+        let err: Option<String> = c.conn.lock().unwrap_or_else(PoisonError::into_inner).query_row("SELECT error FROM files WHERE id = ?1", [w[0].0], |r| r.get(0)).unwrap();
         assert_eq!(err.as_deref(), Some("encrypted"));
     }
 
@@ -848,7 +1297,7 @@ mod tests {
         }
         let c = ContentStore::open(Some(&dir)).unwrap();
         assert_eq!(c.matching("\"durable\"").unwrap().len(), 1);
-        let staged: i64 = c.conn.lock().unwrap().query_row("SELECT count(*) FROM chunks WHERE file < 0", [], |r| r.get(0)).unwrap();
+        let staged: i64 = c.conn.lock().unwrap_or_else(PoisonError::into_inner).query_row("SELECT count(*) FROM chunks WHERE file < 0", [], |r| r.get(0)).unwrap();
         assert_eq!(staged, 0);
         assert_eq!(ids(&c, 1).len(), 1, "the unfinished file is queued again");
         drop(c);

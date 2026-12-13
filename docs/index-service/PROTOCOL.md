@@ -52,8 +52,21 @@ inclusive) or `>`, `>=`, `<`, `<=`, `=` one of those. Days are local-time days
 never matches. `parent:<folder>` matches the folder's direct children only
 (a drive, a folder-root path or a UNC root also works); a folder that is not
 indexed matches nothing.
+`ext:` matches files only (never folders); empty entries are ignored
+(`ext:md;` = `ext:md`) and an `ext:` with no extension left is an error.
+`!` may follow a modifier (`file:!x`, `path:!temp`): it excludes that term, and
+the `file:`/`folder:` filter still applies. A `!` with no term directly after it
+is an error. `path:wfn:"C:\"` (or a UNC root) returns the root itself; other
+terms never return a volume root.
 `content:` is described under version 2 below. Anything else (`dupe:` ...) is an
 error, never a silently different result.
+
+The service closes a connection that has been idle (no request, or a client
+not reading its answer) for 2 minutes; reconnect and retry. An answer larger
+than the 64 MB frame limit comes back as an error asking for a smaller `count`
+or fewer `locations`. `folder_add` refuses a malformed path, a folder on an
+NTFS volume that is already indexed, and a folder inside or around an existing
+folder root.
 
 ## Response
 
@@ -181,6 +194,11 @@ Replies:
 - `content:pre*`: a prefix.
 - `content:"two words"`: a phrase.
 - A bare `content:two words` takes only `two`; quote phrases.
+
+`content_next` leases each file it hands out for 10 minutes. `content_put` is
+accepted only while that lease lasts (an error otherwise; the file is handed
+out again), and a file id is never given to another file, even after its file
+left the scope.
 
 Matching is case- and diacritic-insensitive. Content matches the caller cannot
 read are dropped (IDX-18). A query with `content:` on an instance without a

@@ -309,7 +309,13 @@ extern "system" {
     pub fn SystemTimeToFileTime(st: *const SYSTEMTIME, ft: *mut FILETIME) -> BOOL;
     pub fn GetOverlappedResult(h: HANDLE, ov: *mut OVERLAPPED, transferred: *mut u32, wait: BOOL) -> BOOL;
     pub fn CancelIoEx(h: HANDLE, ov: *mut OVERLAPPED) -> BOOL;
+    pub fn GetCurrentThreadId() -> u32;
+    pub fn OpenThread(access: u32, inherit: BOOL, thread_id: u32) -> HANDLE;
+    pub fn CancelSynchronousIo(thread: HANDLE) -> BOOL;
 }
+
+/// The access `CancelSynchronousIo` needs on a thread handle.
+pub const THREAD_TERMINATE: u32 = 0x0001;
 
 pub const FILE_FLAG_OVERLAPPED: u32 = 0x4000_0000;
 pub const FILE_NOTIFY_CHANGE_FILE_NAME: u32 = 0x1;

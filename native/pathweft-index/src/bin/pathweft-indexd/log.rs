@@ -3,7 +3,7 @@
 use std::fs::{File, OpenOptions};
 use std::io::Write;
 use std::path::PathBuf;
-use std::sync::Mutex;
+use std::sync::{Mutex, PoisonError};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 struct Sink {
@@ -15,7 +15,7 @@ struct Sink {
 static SINK: Mutex<Sink> = Mutex::new(Sink { path: None, file: None, stderr: true });
 
 pub fn init(path: Option<PathBuf>, stderr: bool) {
-    let mut s = SINK.lock().unwrap();
+    let mut s = SINK.lock().unwrap_or_else(PoisonError::into_inner);
     s.stderr = stderr;
     s.file = path.as_ref().and_then(|p| OpenOptions::new().create(true).append(true).open(p).ok());
     s.path = path;
@@ -46,7 +46,7 @@ fn stamp() -> String {
 
 pub fn write(level: &str, message: &str) {
     let line = format!("{} {level} {message}\n", stamp());
-    let mut s = SINK.lock().unwrap();
+    let mut s = SINK.lock().unwrap_or_else(PoisonError::into_inner);
     if s.stderr {
         eprint!("{line}");
     }

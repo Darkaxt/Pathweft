@@ -12,7 +12,7 @@ use pathweft_index::protocol::*;
 use pathweft_index::magic;
 use pathweft_index::query::{self, Access, Outcome, Unknown};
 use std::sync::atomic::Ordering;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex, PoisonError, Weak};
 use std::time::{Duration, Instant};
 
 const MAX_CONNECTIONS: usize = 16;
@@ -31,14 +31,44 @@ fn create_instance(name: &[u16], sd: &LocalSd, first: bool) -> Result<Handle, St
 
 /// Accepts connections until shutdown. One thread per connection.
 pub fn serve(svc: Arc<Service>) -> Result<(), String> {
-    let allowed = svc.config.lock().unwrap().allowed_users.clone();
+    let allowed = svc.config.lock().unwrap_or_else(PoisonError::into_inner).allowed_users.clone();
     let sd = LocalSd::from_sddl(&security::pipe_sddl(&allowed)).ok_or("bad pipe security descriptor")?;
     let name = wide(&svc.opts.pipe);
     let mut first = true;
+    let mut backoff = RETRY_FIRST;
+    let idle = Arc::new(Idle::default());
+    {
+        let (svc, idle) = (svc.clone(), idle.clone());
+        std::thread::Builder::new()
+            .name("pipe idle".into())
+            .spawn(move || {
+                while !svc.stopping() {
+                    std::thread::sleep(IDLE_CHECK);
+                    let n = idle.reap(IDLE_TIMEOUT);
+                    if n > 0 {
+                        info!("closing {n} pipe connection(s) that waited {} s on their client", IDLE_TIMEOUT.as_secs());
+                    }
+                }
+            })
+            .map_err(|e| format!("cannot start the idle-connection check: {e}"))?;
+    }
     info!("listening on {}", svc.opts.pipe);
     while !svc.stopping() {
-        let h = create_instance(&name, &sd, first)?;
+        let h = match create_instance(&name, &sd, first) {
+            Ok(h) => h,
+            // The first instance fails when another server owns the name.
+            Err(e) if first => return Err(e),
+            Err(e) => {
+                // A later failure (out of resources, for one) is retried:
+                // the pipe must not stay gone while the service runs.
+                warning!("{e}; retrying in {} ms", backoff.as_millis());
+                std::thread::sleep(backoff);
+                backoff = (backoff * 2).min(RETRY_MAX);
+                continue;
+            }
+        };
         first = false;
+        backoff = RETRY_FIRST;
         let ok = unsafe { ConnectNamedPipe(h.raw(), std::ptr::null_mut()) };
         if ok == 0 && last_error() != ERROR_PIPE_CONNECTED {
             continue;
@@ -53,18 +83,104 @@ pub fn serve(svc: Arc<Service>) -> Result<(), String> {
             continue;
         }
         svc.connections.fetch_add(1, Ordering::Relaxed);
-        let svc2 = svc.clone();
+        let (svc2, idle) = (svc.clone(), idle.clone());
         std::thread::spawn(move || {
             // The slot is given back however the connection ends, a panic
             // included; a panicking request drops only its own connection.
             let _slot = ConnectionSlot(&svc2);
             let stream = PipeStream(h);
-            if std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| connection(&svc2, stream))).is_err() {
+            let waiting = idle.register();
+            if std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| connection(&svc2, stream, waiting.as_deref()))).is_err() {
                 warning!("a request panicked; its connection was closed");
             }
         });
     }
     Ok(())
+}
+
+/// I6: how long a connection may wait on its client (for a request, or for
+/// the client to take a response) before it is closed, so that stalled
+/// clients cannot hold all `MAX_CONNECTIONS`. Clients reconnect when needed.
+const IDLE_TIMEOUT: Duration = Duration::from_secs(120);
+const IDLE_CHECK: Duration = Duration::from_secs(5);
+/// B16: retry pace when a pipe instance cannot be created.
+const RETRY_FIRST: Duration = Duration::from_millis(100);
+const RETRY_MAX: Duration = Duration::from_secs(5);
+
+/// One connection thread's wait on its client.
+struct Waiting {
+    /// Since when the thread waits on the client; `None` while it works.
+    since: Mutex<Option<Instant>>,
+    thread: Handle,
+}
+
+/// The connections, for closing idle ones.
+#[derive(Default)]
+struct Idle {
+    list: Mutex<Vec<Weak<Waiting>>>,
+}
+
+impl Idle {
+    /// Registers the calling connection thread. `None` (no idle limit for
+    /// this connection) if its thread handle cannot be opened.
+    fn register(&self) -> Option<Arc<Waiting>> {
+        let thread = Handle::valid(unsafe { OpenThread(THREAD_TERMINATE, 0, GetCurrentThreadId()) })?;
+        let w = Arc::new(Waiting { since: Mutex::new(None), thread });
+        let mut list = self.list.lock().unwrap_or_else(PoisonError::into_inner);
+        list.retain(|w| w.strong_count() > 0);
+        list.push(Arc::downgrade(&w));
+        Some(w)
+    }
+
+    /// Cancels the client wait of connections that have waited `limit` or
+    /// longer; their threads then end the connection. Returns how many.
+    fn reap(&self, limit: Duration) -> usize {
+        let live: Vec<Arc<Waiting>> = self.list.lock().unwrap_or_else(PoisonError::into_inner).iter().filter_map(Weak::upgrade).collect();
+        let mut n = 0;
+        for w in live {
+            // Held while cancelling: the thread cannot leave the wait (and
+            // start other I/O, which must not be cancelled) meanwhile.
+            let since = w.since.lock().unwrap_or_else(PoisonError::into_inner);
+            if since.is_some_and(|t| t.elapsed() >= limit) {
+                unsafe {
+                    CancelSynchronousIo(w.thread.raw());
+                }
+                n += 1;
+            }
+        }
+        n
+    }
+}
+
+/// Runs `f` (a pipe read or write) as a wait on the client.
+fn on_client<T>(waiting: Option<&Waiting>, f: impl FnOnce() -> T) -> T {
+    if let Some(w) = waiting {
+        *w.since.lock().unwrap_or_else(PoisonError::into_inner) = Some(Instant::now());
+    }
+    let r = f();
+    if let Some(w) = waiting {
+        *w.since.lock().unwrap_or_else(PoisonError::into_inner) = None;
+    }
+    r
+}
+
+/// The response frame's payload. B16: a response over the frame limit is
+/// replaced by an error the client can act on, instead of a dropped
+/// connection.
+fn encode(response: &Response, limit: usize) -> Vec<u8> {
+    let bytes = serde_json::to_vec(response).unwrap_or_default();
+    if bytes.len() <= limit {
+        return bytes;
+    }
+    let mb = |b: usize| b.div_ceil(1 << 20);
+    warning!("a response of {} MB exceeds the {} MB frame limit", mb(bytes.len()), mb(limit));
+    let mut r = Response::failure(format!(
+        "the response ({} MB) exceeds the {} MB frame limit; ask for fewer results (count) or locations",
+        mb(bytes.len()),
+        mb(limit)
+    ));
+    r.elapsed_us = response.elapsed_us;
+    serde_json::to_vec(&r).unwrap_or_default()
 }
 
 /// Counts one open connection until dropped.
@@ -81,10 +197,10 @@ pub fn wake(pipe: &str) {
     let _ = pathweft_index::client::Client::connect_to(pipe, std::time::Duration::from_millis(200));
 }
 
-fn connection(svc: &Arc<Service>, mut stream: PipeStream) {
+fn connection(svc: &Arc<Service>, mut stream: PipeStream, waiting: Option<&Waiting>) {
     let mut client: Option<ClientToken> = None;
     loop {
-        let frame = match read_frame(&mut stream) {
+        let frame = match on_client(waiting, || read_frame(&mut stream)) {
             Ok(Some(f)) => f,
             _ => break,
         };
@@ -97,7 +213,7 @@ fn connection(svc: &Arc<Service>, mut stream: PipeStream) {
                 Err(e) => {
                     warning!("caller identity: {e}");
                     let reply = serde_json::to_vec(&Response::failure(format!("caller identity unavailable: {e}"))).unwrap_or_default();
-                    let _ = write_frame(&mut stream, &reply);
+                    let _ = on_client(waiting, || write_frame(&mut stream, &reply));
                     break;
                 }
             }
@@ -109,13 +225,15 @@ fn connection(svc: &Arc<Service>, mut stream: PipeStream) {
             Err(e) => Response::failure(format!("bad request: {e}")),
         };
         response.elapsed_us = t.elapsed().as_micros() as u64;
-        let bytes = serde_json::to_vec(&response).unwrap_or_default();
-        if write_frame(&mut stream, &bytes).is_err() {
+        let bytes = encode(&response, MAX_FRAME);
+        drop(response);
+        if on_client(waiting, || write_frame(&mut stream, &bytes)).is_err() {
             break;
         }
     }
+    // Waits for the client to take the last response: a wait on the client.
+    on_client(waiting, || unsafe { FlushFileBuffers(stream.0.raw()) });
     unsafe {
-        FlushFileBuffers(stream.0.raw());
         DisconnectNamedPipe(stream.0.raw());
     }
 }
@@ -127,11 +245,11 @@ fn mark_updating(slots: &[Arc<Slot>], r: &mut Response) {
 
 /// Runs `f` until it stops asking for access decisions.
 fn with_access<T>(
-    access: &CallerAccess,
-    mut f: impl FnMut() -> Result<Outcome<T>, String>,
+    access: &mut CallerAccess,
+    mut f: impl FnMut(&CallerAccess) -> Result<Outcome<T>, String>,
 ) -> Result<T, String> {
     for _ in 0..ACCESS_ROUNDS {
-        match f()? {
+        match f(access)? {
             Outcome::Done(v) => return Ok(v),
             Outcome::NeedAccess(u) => access.resolve(&u),
         }
@@ -144,34 +262,34 @@ fn with_access<T>(
 /// `KIND_READ_BUDGET`; the rest are pending.
 fn file_kinds(svc: &Arc<Service>, client: &ClientToken, paths: Vec<String>) -> Response {
     let (slots, refs) = svc.snapshot();
-    let access = CallerAccess::new(svc, client);
+    let mut access = CallerAccess::new(svc, client);
     let found = query::resolve_paths(&refs, &paths, false);
     let store_of = |slot: usize| refs.iter().find(|s| s.slot == slot).map(|s| s.store.clone());
-    // whether the caller may read each file
-    let listable = with_access(&access, || {
+    // the security ID of each file the caller may read
+    let listable = with_access(&mut access, |access| {
         let mut unknown = Vec::new();
         let mut out = Vec::with_capacity(found.len());
         for f in &found {
             let Some((slot, r)) = *f else {
-                out.push(false);
+                out.push(None);
                 continue;
             };
             let Some(store) = store_of(slot) else {
-                out.push(false);
+                out.push(None);
                 continue;
             };
             let st = store.read().unwrap();
             let Some(rec) = st.get(r) else {
-                out.push(false);
+                out.push(None);
                 continue;
             };
             // A kind tells what the file holds: only for callers who may read
             // the file itself (list access on a file is read access).
             match access.listable(slot, rec.sec) {
-                Some(v) => out.push(v && !rec.is_dir()),
+                Some(v) => out.push((v && !rec.is_dir()).then_some(rec.sec)),
                 None => {
                     unknown.push(Unknown { slot, sec: rec.sec, dir: r });
-                    out.push(false);
+                    out.push(None);
                 }
             }
         }
@@ -185,9 +303,19 @@ fn file_kinds(svc: &Arc<Service>, client: &ClientToken, paths: Vec<String>) -> R
     let mut kinds = Vec::with_capacity(paths.len());
     for ((path, f), may) in paths.into_iter().zip(found).zip(listable) {
         let mut k = FileKind { path, ..Default::default() };
-        if let (Some((slot, r)), true) = (f, may) {
+        if let (Some((slot, r)), Some(sec)) = (f, may) {
             if let Some(store) = store_of(slot) {
-                let mut kind = store.read().unwrap().kind(r);
+                // The record must still be a file with the security ID that
+                // was checked (not deleted and its slot reused meanwhile).
+                let same = |st: &pathweft_index::store::Store| st.get(r).is_some_and(|x| x.sec == sec && !x.is_dir());
+                let first = {
+                    let st = store.read().unwrap();
+                    same(&*st).then(|| st.kind(r))
+                };
+                let Some(mut kind) = first else {
+                    kinds.push(k);
+                    continue;
+                };
                 if kind == 0 {
                     if Instant::now() >= deadline {
                         k.pending = true;
@@ -195,8 +323,8 @@ fn file_kinds(svc: &Arc<Service>, client: &ClientToken, paths: Vec<String>) -> R
                         kind = kinds::read_now(&client.token, &store, r, deadline).unwrap_or(0);
                     }
                 }
-                if kind != 0 {
-                    let st = store.read().unwrap();
+                let st = store.read().unwrap();
+                if kind != 0 && same(&*st) {
                     k.kind = Some(magic::id(kind).to_string());
                     k.label = Some(magic::label(kind).to_string());
                     k.mismatch = magic::mismatch(st.name(r), kind).map(str::to_string);
@@ -214,9 +342,9 @@ pub fn handle(svc: &Arc<Service>, client: &ClientToken, req: Request) -> Respons
     match req {
         Request::Query(q) => {
             let (slots, refs) = svc.snapshot();
-            let access = CallerAccess::new(svc, client);
+            let mut access = CallerAccess::new(svc, client);
             let lookup = svc.content.as_ref().map(|c| c as &dyn query::Content);
-            match with_access(&access, || query::query(&refs, &q, &access, lookup)) {
+            match with_access(&mut access, |access| query::query(&refs, &q, access, lookup)) {
                 Ok(result) => {
                     let mut r = Response { ok: true, total: Some(result.total), hits: Some(result.hits), ..Default::default() };
                     mark_updating(&slots, &mut r);
@@ -227,8 +355,8 @@ pub fn handle(svc: &Arc<Service>, client: &ClientToken, req: Request) -> Respons
         }
         Request::FolderSizes { paths } => {
             let (slots, refs) = svc.snapshot();
-            let access = CallerAccess::new(svc, client);
-            let found = match with_access(&access, || Ok(query::folder_sizes(&refs, &paths, &access))) {
+            let mut access = CallerAccess::new(svc, client);
+            let found = match with_access(&mut access, |access| Ok(query::folder_sizes(&refs, &paths, access))) {
                 Ok(f) => f,
                 Err(e) => return Response::failure(e),
             };
@@ -268,7 +396,7 @@ pub fn handle(svc: &Arc<Service>, client: &ClientToken, req: Request) -> Respons
             if let (Some(removed), Kind::Folder(root)) = (svc.remove_slot(&name), &slot.kind) {
                 scan::forget(svc, &removed, root);
             }
-            svc.config.lock().unwrap().folders.retain(|f| !scan::root_name(&f.path).eq_ignore_ascii_case(&name));
+            svc.config.lock().unwrap_or_else(PoisonError::into_inner).folders.retain(|f| !scan::root_name(&f.path).eq_ignore_ascii_case(&name));
             if let Err(e) = svc.save_config() {
                 return Response::failure(format!("removed, but the config was not saved: {e}"));
             }
@@ -276,7 +404,7 @@ pub fn handle(svc: &Arc<Service>, client: &ClientToken, req: Request) -> Respons
             Response { ok: true, ..Default::default() }
         }
         Request::Rescan { target } => {
-            let name = if target.len() <= 3 && target.chars().nth(1) == Some(':') { target[..2].to_ascii_uppercase() } else { scan::root_name(&target) };
+            let name = drive_target(&target).unwrap_or_else(|| scan::root_name(&target));
             let slot = svc.find(&name).or_else(|| svc.find(&scan::root_name(&target)));
             match slot {
                 Some(s) => {
@@ -353,19 +481,22 @@ fn folder_add(svc: &Arc<Service>, client: &ClientToken, path: String, rescan_min
     if !svc.opts.folders {
         return Response::failure("folder roots are disabled in this instance");
     }
-    let absolute = path.starts_with(r"\\") || (path.len() >= 2 && path.as_bytes()[1] == b':');
-    if !absolute || path.contains("..") {
-        return Response::failure("the folder must be an absolute path (X:\\... or \\\\server\\share\\...)");
+    if let Err(e) = folder_path(&path) {
+        return Response::failure(e);
     }
     let name = scan::root_name(&path);
     if svc.find(&name).is_some() {
         return Response::failure(format!("{name} is already indexed"));
     }
+    let roots: Vec<(String, bool)> = svc.all().iter().map(|s| (s.name.clone(), s.kind == Kind::Ntfs)).collect();
+    if let Err(e) = overlap(&name, &roots, &crate::service::ntfs_letters(svc)) {
+        return Response::failure(e);
+    }
     let root = FolderRoot { path: path.clone(), owner: client.sid.clone(), rescan_minutes: rescan_minutes.unwrap_or(360) };
     let Some(slot) = svc.add_slot(name.clone(), Kind::Folder(root.clone())) else {
         return Response::failure(format!("{name} is already indexed"));
     };
-    svc.config.lock().unwrap().folders.push(root.clone());
+    svc.config.lock().unwrap_or_else(PoisonError::into_inner).folders.push(root.clone());
     let saved = svc.save_config();
     crate::service::spawn_folder(svc.clone(), slot, root);
     info!("folder added: {name} by {}", client.sid);
@@ -373,6 +504,72 @@ fn folder_add(svc: &Arc<Service>, client: &ClientToken, path: String, rescan_min
         Ok(()) => Response { ok: true, ..Default::default() },
         Err(e) => Response::failure(format!("indexing, but the config was not saved: {e}")),
     }
+}
+
+/// `C:` for a `rescan` target naming a drive (`c:` or `C:\`).
+fn drive_target(target: &str) -> Option<String> {
+    let b = target.as_bytes();
+    let drive = (2..=3).contains(&b.len()) && b[0].is_ascii_alphabetic() && b[1] == b':' && (b.len() == 2 || b[2] == b'\\');
+    drive.then(|| target[..2].to_ascii_uppercase())
+}
+
+const FOLDER_FORM: &str = "the folder must be an absolute path (X:\\... or \\\\server\\share\\...)";
+
+/// B17: checks a folder root's form: a drive letter, colon and backslash, or
+/// `\\server\share`, then folder names; no `.` or `..` components (names that
+/// merely contain dots are fine), no empty ones, no `/`.
+fn folder_path(path: &str) -> Result<(), String> {
+    let bad = |why: &str| Err(format!("{path}: {FOLDER_FORM}; {why}"));
+    let p = path.trim_end_matches('\\');
+    if path != path.trim() || path.contains('/') {
+        return bad("use backslashes and no surrounding spaces");
+    }
+    let b = p.as_bytes();
+    let rest = if let Some(unc) = p.strip_prefix(r"\\") {
+        let mut parts = unc.splitn(3, '\\');
+        let (server, share) = (parts.next().unwrap_or(""), parts.next().unwrap_or(""));
+        if server.is_empty() || share.is_empty() || server == "?" || server == "." {
+            return bad("a network folder needs a server and a share");
+        }
+        parts.next().unwrap_or("")
+    } else if b.len() >= 2 && b[0].is_ascii_alphabetic() && b[1] == b':' && (b.len() == 2 || b[2] == b'\\') {
+        p.get(3..).unwrap_or("")
+    } else {
+        return bad("it does not start with a drive letter or a server and share");
+    };
+    if !rest.is_empty() && rest.split('\\').any(|c| c.is_empty() || c == "." || c == "..") {
+        return bad("it contains an empty, `.` or `..` folder name");
+    }
+    Ok(())
+}
+
+/// Whether `path` is `root` or below it (ASCII case-insensitive, whole names).
+fn within(path: &str, root: &str) -> bool {
+    let (p, r) = (path.as_bytes(), root.trim_end_matches('\\').as_bytes());
+    p.len() >= r.len() && p[..r.len()].eq_ignore_ascii_case(r) && (p.len() == r.len() || p[r.len()] == b'\\')
+}
+
+/// B17: a folder root must not repeat what is indexed already: a folder on
+/// an indexed NTFS volume, or one inside, equal to or containing another
+/// folder root, would show the same files twice. `roots` are the current
+/// slots (name, is NTFS); `volumes` the NTFS letters the service indexes.
+fn overlap(name: &str, roots: &[(String, bool)], volumes: &[String]) -> Result<(), String> {
+    let name = name.trim_end_matches('\\');
+    for v in volumes.iter().chain(roots.iter().filter(|r| r.1).map(|r| &r.0)) {
+        if within(name, v) {
+            return Err(format!("{name} is on {v}, an NTFS volume the index already covers; search it there"));
+        }
+    }
+    for (root, _) in roots.iter().filter(|r| !r.1) {
+        let root = root.trim_end_matches('\\');
+        if within(name, root) {
+            return Err(format!("{name} is inside the folder root {root}, which is indexed already"));
+        }
+        if within(root, name) {
+            return Err(format!("{name} contains the folder root {root}; remove that one first"));
+        }
+    }
+    Ok(())
 }
 
 fn status(svc: &Service, client: &ClientToken, slots: &[Arc<Slot>]) -> Status {
@@ -384,7 +581,7 @@ fn status(svc: &Service, client: &ClientToken, slots: &[Arc<Slot>]) -> Status {
     let stores = slots
         .iter()
         .map(|s| {
-            let h = s.health.lock().unwrap().clone();
+            let h = s.health.lock().unwrap_or_else(PoisonError::into_inner).clone();
             let store = s.store();
             let st = store.read().unwrap();
             let (kind, owner) = match &s.kind {
@@ -428,5 +625,67 @@ fn status(svc: &Service, client: &ClientToken, slots: &[Arc<Slot>]) -> Status {
         private_bytes: mem.PrivateUsage as u64,
         caller: client.sid.clone(),
         stores,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn rescan_targets_name_drives_only_with_an_ascii_letter() {
+        assert_eq!(drive_target("c:").as_deref(), Some("C:"));
+        assert_eq!(drive_target(r"d:\").as_deref(), Some("D:"));
+        assert_eq!(drive_target("ä:"), None, "a multibyte first character is not sliced");
+        assert_eq!(drive_target("1:"), None);
+        assert_eq!(drive_target(r"H:\x"), None);
+        assert_eq!(drive_target("é"), None);
+    }
+
+    #[test]
+    fn folder_paths_are_checked_by_component() {
+        for ok in [r"H:\", "H:", r"H:\Releases\v1..2", r"h:\a\b\", r"\\server\share", r"\\server\share\dir\", r"\\100.74.127.101\flint-ssd\"] {
+            assert!(folder_path(ok).is_ok(), "{ok} is a legal folder root");
+        }
+        for bad in ["1:", "::", r"\\", r"\\\\", r"\\server", r"\\server\", r"\\server\\share", r"\\?\C:\x", r"\\.\pipe\x", r"H:\a\..\b", r"H:\a\.\b", r"H:\a\\b", "H:/x", "relative", r" H:\x", "H:x", ""] {
+            assert!(folder_path(bad).is_err(), "{bad:?} must be refused");
+        }
+    }
+
+    #[test]
+    fn folder_roots_must_not_overlap_what_is_indexed() {
+        let roots = vec![("C:".to_string(), true), (r"\\server\share\docs".to_string(), false), ("M:".to_string(), false)];
+        let volumes = vec!["C:".to_string(), "D:".to_string()];
+        assert!(overlap(r"C:\Users", &roots, &volumes).is_err(), "inside an indexed NTFS volume");
+        assert!(overlap(r"D:\Projects", &roots, &volumes).is_err(), "on an NTFS volume the service indexes");
+        assert!(overlap(r"\\server\share\docs\2024", &roots, &volumes).is_err(), "inside a folder root");
+        assert!(overlap(r"\\SERVER\share", &roots, &volumes).is_err(), "containing a folder root");
+        assert!(overlap(r"M:\x", &roots, &volumes).is_err());
+        assert!(overlap(r"\\server\share\documents", &roots, &volumes).is_ok(), "a sibling whose name only starts the same");
+        assert!(overlap(r"H:\", &roots, &volumes).is_ok());
+    }
+
+    #[test]
+    fn oversized_responses_become_an_error_the_client_can_read() {
+        let big = Response { ok: true, hits: Some(vec![Default::default(); 50]), elapsed_us: 7, ..Default::default() };
+        let full = encode(&big, MAX_FRAME);
+        assert_eq!(serde_json::from_slice::<Response>(&full).unwrap().hits.unwrap().len(), 50);
+        let limited = encode(&big, 64);
+        let r: Response = serde_json::from_slice(&limited).unwrap();
+        assert!(!r.ok && r.error.unwrap().contains("frame limit"));
+        assert_eq!(r.elapsed_us, 7);
+    }
+
+    #[test]
+    fn idle_connections_are_found_and_working_ones_left_alone() {
+        let idle = Idle::default();
+        let w = idle.register().expect("thread handle");
+        assert_eq!(idle.reap(Duration::ZERO), 0, "a working connection is not cancelled");
+        *w.since.lock().unwrap_or_else(PoisonError::into_inner) = Some(Instant::now());
+        assert_eq!(idle.reap(Duration::from_secs(60)), 0, "not idle long enough");
+        // Nothing is pending on this thread, so the cancellation is a no-op here.
+        assert_eq!(idle.reap(Duration::ZERO), 1);
+        drop(w);
+        assert_eq!(idle.reap(Duration::ZERO), 0, "ended connections are forgotten");
     }
 }

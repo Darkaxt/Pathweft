@@ -7,30 +7,48 @@ use crate::{content, kinds, ntfs, pipe, scan, security};
 use pathweft_index::ffi::*;
 use std::ffi::c_void;
 use std::sync::atomic::{AtomicPtr, Ordering};
-use std::sync::{Arc, Mutex};
-use std::time::Duration;
+use std::sync::{Arc, Mutex, PoisonError};
+use std::time::{Duration, Instant};
 
 pub const SERVICE_NAME: &str = "PathweftIndex";
 const DISCOVERY: Duration = Duration::from_secs(30);
+/// B18.1: how long shutdown waits for the workers before saving without the
+/// ones still running (within the stop wait hint given to the SCM).
+const JOIN_TIMEOUT: Duration = Duration::from_secs(10);
+const STOP_WAIT_HINT_MS: u32 = 20_000;
+const KINDS: &str = "kinds";
+
+/// Starts a worker thread the service joins at shutdown.
+fn spawn(svc: &Service, name: String, slot: Option<usize>, f: impl FnOnce() + Send + 'static) {
+    if !svc.start_worker(name.clone(), slot, f) {
+        info!("{name} not started: the service is stopping");
+    }
+}
 
 pub fn spawn_ntfs(svc: Arc<Service>, slot: Arc<Slot>) {
-    std::thread::Builder::new().name(format!("ntfs {}", slot.name)).spawn(move || ntfs::run(svc, slot)).expect("spawn");
+    let (name, id, s) = (format!("ntfs {}", slot.name), slot.id, svc.clone());
+    spawn(&s, name, Some(id), move || ntfs::run(svc, slot));
 }
 
 pub fn spawn_folder(svc: Arc<Service>, slot: Arc<Slot>, root: FolderRoot) {
-    std::thread::Builder::new().name(format!("scan {}", slot.name)).spawn(move || scan::run(svc, slot, root)).expect("spawn");
+    let (name, id, s) = (format!("scan {}", slot.name), slot.id, svc.clone());
+    spawn(&s, name, Some(id), move || scan::run(svc, slot, root));
+}
+
+/// The NTFS volumes the service indexes (or will, once discovered).
+pub fn ntfs_letters(svc: &Service) -> Vec<String> {
+    match &svc.opts.volumes {
+        Some(v) => v.clone(),
+        None => {
+            let cfg = svc.config.lock().unwrap_or_else(PoisonError::into_inner).clone();
+            ntfs::local_ntfs_letters().into_iter().filter(|l| cfg.wants_ntfs(l)).collect()
+        }
+    }
 }
 
 /// Adds slots for NTFS volumes that appeared since the last pass.
 fn discover(svc: &Arc<Service>) {
-    let letters = match &svc.opts.volumes {
-        Some(v) => v.clone(),
-        None => {
-            let cfg = svc.config.lock().unwrap().clone();
-            ntfs::local_ntfs_letters().into_iter().filter(|l| cfg.wants_ntfs(l)).collect()
-        }
-    };
-    for letter in letters {
+    for letter in ntfs_letters(svc) {
         if svc.find(&letter).is_some() {
             continue;
         }
@@ -56,7 +74,7 @@ pub fn run(opts: Options) -> Result<Arc<Service>, String> {
     }
     let svc = Arc::new(Service::new(opts, config, store));
     if svc.opts.folders {
-        let folders = svc.config.lock().unwrap().folders.clone();
+        let folders = svc.config.lock().unwrap_or_else(PoisonError::into_inner).folders.clone();
         for root in folders {
             if let Some(slot) = svc.add_slot(scan::root_name(&root.path), Kind::Folder(root.clone())) {
                 spawn_folder(svc.clone(), slot, root);
@@ -65,54 +83,93 @@ pub fn run(opts: Options) -> Result<Arc<Service>, String> {
     }
     discover(&svc);
     {
-        let svc = svc.clone();
-        std::thread::Builder::new()
-            .name("discovery".into())
-            .spawn(move || {
-                while !svc.stopping() {
-                    std::thread::sleep(DISCOVERY);
-                    discover(&svc);
+        let s = svc.clone();
+        spawn(&svc, "discovery".into(), None, move || {
+            let mut next = Instant::now() + DISCOVERY;
+            while !s.stopping() {
+                if Instant::now() < next {
+                    // short steps, so that shutdown does not wait for a pass
+                    std::thread::sleep(Duration::from_millis(250));
+                    continue;
                 }
-            })
-            .expect("spawn");
+                discover(&s);
+                next = Instant::now() + DISCOVERY;
+            }
+        });
     }
     if svc.opts.kinds_worker {
-        let svc = svc.clone();
-        std::thread::Builder::new().name("kinds".into()).spawn(move || kinds::run(svc)).expect("spawn");
+        let s = svc.clone();
+        spawn(&svc, KINDS.into(), None, move || kinds::run(s));
     }
     if svc.content.is_some() {
-        let svc = svc.clone();
-        std::thread::Builder::new().name("content".into()).spawn(move || content::run(svc)).expect("spawn");
+        let s = svc.clone();
+        spawn(&svc, "content".into(), None, move || content::run(s));
     }
     {
-        let svc2 = svc.clone();
-        std::thread::Builder::new()
-            .name("pipe".into())
-            .spawn(move || {
-                if let Err(e) = pipe::serve(svc2.clone()) {
-                    warning!("pipe server stopped: {e}");
-                }
-            })
-            .expect("spawn");
+        let s = svc.clone();
+        spawn(&svc, "pipe".into(), None, move || {
+            if let Err(e) = pipe::serve(s) {
+                warning!("pipe server stopped: {e}");
+            }
+        });
     }
     Ok(svc)
 }
 
-pub fn shutdown(svc: &Service) {
-    svc.shutdown.store(true, Ordering::Relaxed);
+/// Asks every slot's worker to stop.
+fn stop_slots(svc: &Service) {
     for s in svc.all() {
         s.stop.store(true, Ordering::Relaxed);
         s.poke();
     }
+}
+
+/// B18.1: signals stop, waits up to `JOIN_TIMEOUT` for the workers, then
+/// saves once. A worker still running then keeps its files: its slot's
+/// folder index (or the content kinds, for the kinds worker) is not saved
+/// over it, so a save never races the worker's own save of the same file.
+pub fn shutdown(svc: &Service) {
+    svc.begin_shutdown();
+    stop_slots(svc);
+    svc.content_poke();
+    pipe::wake(&svc.opts.pipe);
+    let deadline = Instant::now() + JOIN_TIMEOUT;
+    let mut woke = Instant::now();
+    loop {
+        let running = svc.running_workers();
+        if running.is_empty() || Instant::now() >= deadline {
+            break;
+        }
+        // slots added while stopping (a folder added over the pipe) stop too
+        stop_slots(svc);
+        if running.iter().any(|n| n == "pipe") && woke.elapsed() >= Duration::from_secs(1) {
+            pipe::wake(&svc.opts.pipe);
+            woke = Instant::now();
+        }
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    let mut busy_slots = Vec::new();
+    let mut kinds_busy = false;
+    for w in svc.take_workers() {
+        if w.handle.is_finished() {
+            let _ = w.handle.join();
+        } else {
+            warning!("{} did not stop within {} s", w.name, JOIN_TIMEOUT.as_secs());
+            busy_slots.extend(w.slot);
+            kinds_busy |= w.name == KINDS;
+        }
+    }
     // IDX-20: the next start answers for folder roots from these at once.
     for s in svc.all() {
         if let Kind::Folder(root) = &s.kind {
-            scan::save(svc, &s, root);
+            if !busy_slots.contains(&s.id) {
+                scan::save(svc, &s, root);
+            }
         }
     }
-    kinds::save_all(svc);
-    svc.content_poke();
-    pipe::wake(&svc.opts.pipe);
+    if !kinds_busy {
+        kinds::save_all(svc);
+    }
 }
 
 pub fn service_options() -> Options {
@@ -156,8 +213,8 @@ fn report(state: u32, exit: u32, wait_hint: u32) {
 unsafe extern "system" fn handler(control: u32, _event: u32, _data: *mut c_void, _context: *mut c_void) -> u32 {
     match control {
         SERVICE_CONTROL_STOP | SERVICE_CONTROL_SHUTDOWN => {
-            report(SERVICE_STOP_PENDING, 0, 10_000);
-            if let Some(tx) = STOP.lock().unwrap().as_ref() {
+            report(SERVICE_STOP_PENDING, 0, STOP_WAIT_HINT_MS);
+            if let Some(tx) = STOP.lock().unwrap_or_else(PoisonError::into_inner).as_ref() {
                 let _ = tx.send(());
             }
             0
@@ -174,9 +231,12 @@ unsafe extern "system" fn service_main(_argc: u32, _argv: *mut *mut u16) {
         return;
     }
     STATUS_HANDLE.store(h, Ordering::Relaxed);
-    report(SERVICE_START_PENDING, 0, 30_000);
+    // Start-up opens the content index, which may migrate an older database
+    // first (schema 2 folds every path): allow for a large one. RUNNING is
+    // reported as soon as start-up is done.
+    report(SERVICE_START_PENDING, 0, 300_000);
     let (tx, rx) = std::sync::mpsc::channel();
-    *STOP.lock().unwrap() = Some(tx);
+    *STOP.lock().unwrap_or_else(PoisonError::into_inner) = Some(tx);
     match run(service_options()) {
         Ok(svc) => {
             report(SERVICE_RUNNING, 0, 0);
@@ -195,7 +255,10 @@ unsafe extern "system" fn service_main(_argc: u32, _argv: *mut *mut u16) {
 
 /// Runs under the service control manager.
 pub fn dispatch() -> Result<(), String> {
-    let _ = std::fs::create_dir_all(config::data_dir());
+    // B18.5: created with its descriptor when missing, as `install` does.
+    if let Err(e) = crate::install::ensure_data_dir() {
+        eprintln!("data folder: {e}");
+    }
     crate::log::init(Some(config::data_dir().join("service.log")), false);
     let mut name = wide(SERVICE_NAME);
     let table = [SERVICE_TABLE_ENTRYW { lpServiceName: name.as_mut_ptr(), lpServiceProc: Some(service_main) }, SERVICE_TABLE_ENTRYW { lpServiceName: std::ptr::null_mut(), lpServiceProc: None }];
