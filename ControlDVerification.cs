@@ -200,10 +200,10 @@ public partial class MainWindow
             check(seenFolders.SequenceEqual(["No folder", "Fixture folder"]) && result.Text == "Confirmed" && fake.Writes == writes + 1
                 && fake.LastWrite == "PUT /api/profiles/fixtureprofile/rules" && Rule("example.com") is (1, 1, 7, "fixture note"),
                 "CTRLD-07 Edit rule changes the action, folder and comment with PUT and reads it back: " + result.Note);
-            // Changed at Control D between the review and Apply: refused, nothing written.
+            // Changed at Control D between the review and Apply (the rule allows; Block is reviewed): refused, nothing written.
             ControlDChangeWindow.ShownForVerification = Review(window => { lock (fake.Rules) fake.Rules["example.com"] = (0, 1, 7, "fixture note"); return window.ApplyForVerification(); });
             writes = fake.Writes;
-            await performance.ControlDChangeForVerification(plain, "allow"); await settle();
+            await performance.ControlDChangeForVerification(plain, "block"); await settle();
             result = performance.ControlDChangeResultForVerification;
             check(result.Text == "Not applied" && result.Note.Contains("changed at Control D since the review") && fake.Writes == writes && Rule("example.com") is (0, 1, 7, "fixture note"),
                 "CTRLD-07 a rule changed at Control D between the review and Apply is refused and nothing is written: " + result.Note);
