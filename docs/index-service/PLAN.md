@@ -35,7 +35,7 @@ is recorded in SPEC.md.
 | FIX1 | COMPLETE | – | – | FIX1 record below |
 | IS9 | COMPLETE | – | – | IS9 record below |
 | IS10 | COMPLETE | – | – | IS10 record below; installed via Pathweft 1.1.84 |
-| IS11 | BLOCKED (external: the owner's install of Pathweft 1.1.215, released 2026-12-13 with c9fe323 merged as 46382ec; then the read-only installed check) | – | – | IS11 record below |
+| IS11 | ACTIVE (installed 1.1.215 checked 2026-12-13; memory over time checked 2026-12-14 14:07, scheduled task) | – | – | IS11 record below |
 | IS12 | BLOCKED (external: Pathweft's release of the IS12 commit and the owner's install; then the read-only installed check) | – | – | IS12 record below |
 
 ## IS1 readiness record (2026-11-18)
@@ -555,6 +555,22 @@ earlier base and against 54cb05c; findings checked against the code here):
 Not changed here: moved to IS12 (2026-12-13). The earlier wording "recorded
 for a later stage" named no stage and listed only part of the open findings;
 IS12 below lists all of them.
+
+IS11 installed check, part 1 (2026-12-13, Pathweft 1.1.215 installed by the
+owner; pathweft-indexd.exe sha256 52469671..., pwindex.exe e8578831...,
+matching the release; read-only):
+- `status` shows the `memory` split per store (records, dead and free slots,
+  names, unused name bytes, key map), and service.log logs it per load.
+- `sizes D:\` = 3,255,330 files + 468,415 folders = 3,723,745, the status
+  items of D:; E:\ 1,157,372 + 109,932 = 1,267,304 = status. Match.
+- `magic:` hides unreadable files: in `C:\Windows\System32\config` the plain
+  listing has every file; `magic:binary;empty;text;database` returns only the
+  11 the caller can open (BCD-Template*, userdiff*, VSMIDK), not SOFTWARE,
+  COMPONENTS or BBI (SOFTWARE confirmed unreadable to the caller).
+- Post-load memory: C: 348.8 MB, D: 235.9 MB (the old service after 3.5 days:
+  410.1 and 366.1 MB). Part 2, memory staying near these with reclaim and
+  compaction lines in the log, needs a day of churn: checked 2026-12-14 at
+  14:07 by a scheduled task in this thread.
 
 ## IS12 record (2026-12-13): QA remainder
 
