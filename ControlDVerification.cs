@@ -162,6 +162,7 @@ public partial class MainWindow
             settings.ControlDToggleForVerification(true); await settle();
             check(Settings.ControlD && card.Visibility == Visibility.Visible && performance.NetworkCardsForVerification.Columns == 4,
                 "CTRLD-02 turning Control D on with a saved token shows the fourth widget");
+            settings.ShowControlDSectionForVerification(); await settle();
             CaptureNetwork("10a-controld-settings", settings.Content as FrameworkElement);
         }
         finally { settings.Close(); }
@@ -215,8 +216,8 @@ public partial class MainWindow
             var card = performance.ControlDCardForVerification;
             card.RaiseEvent(new RoutedEventArgs(Button.ClickEvent)); await settle();
             await performance.ControlDLoadForVerification; await settle();
-            check(performance.NetworkTabForVerification == 3 && performance.NetworkTitleForVerification == "Control D" && (string)card.Tag == "on" && performance.ControlDEndpointShownForVerification,
-                "CTRLD-02 the widget opens the Control D tab and is marked; the endpoint picker shows with two endpoints");
+            check(performance.NetworkTabForVerification == 3 && performance.NetworkTitleForVerification == "Control D" && (string)card.Tag == "on" && performance.ControlDEndpointShownForVerification && performance.ControlDEndpointTextForVerification == "Home PC",
+                "CTRLD-02 the widget opens the Control D tab and is marked; the endpoint picker shows with two endpoints, by name: " + performance.ControlDEndpointTextForVerification);
             var rows = performance.ControlDRowsForVerification;
             ControlDRow Row(string domain) => rows.FirstOrDefault(r => r.Domain == domain);
             ControlDRow ads = Row("ads.example.net"), redirect = Row("one.one.one.one"), unseen = Row("unseen.example.org"), tracker = Row("tracker.example.com"), dns = Row("dns.google");

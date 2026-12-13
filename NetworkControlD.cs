@@ -63,7 +63,7 @@ internal sealed partial class PerformancePanel
     readonly TextBlock controldCardValue=new(),controldCardText=new();
     readonly Grid controldCardBar=new(){Height=6,VerticalAlignment=VerticalAlignment.Center};
     readonly Grid controldPage=new(){Margin=new(0,10,0,0)};
-    readonly ComboBox controldRange=new(){MinWidth=120,MinHeight=32},controldEndpoint=new(){MinWidth=180,MinHeight=32};
+    readonly ComboBox controldRange=new(){MinWidth=120,MinHeight=32},controldEndpoint=new(){MinWidth=180,MinHeight=32,DisplayMemberPath="Name"};
     readonly TextBox controldSearch=new(){MinWidth=220,MinHeight=32};
     readonly Button controldFollow=new();
     readonly Button[] controldPills=[new(),new(),new(),new()];
@@ -90,6 +90,7 @@ internal sealed partial class PerformancePanel
     internal void ControlDSearchForVerification(string text)=>controldSearch.Text=text;
     internal void ControlDRangeForVerification(int index)=>controldRange.SelectedIndex=index;
     internal bool ControlDEndpointShownForVerification=>((FrameworkElement)controldEndpoint.Parent).Visibility==Visibility.Visible;
+    internal string ControlDEndpointTextForVerification=>controldEndpoint.Text;
     internal void ShowControlDCardForVerification()=>ShowControlDCard();
 #endif
 

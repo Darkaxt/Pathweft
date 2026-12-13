@@ -105,6 +105,7 @@ public partial class SettingsWindow
 
 #if DEBUG
     internal string[] ControlDChipsForVerification => (ControlDChips.ItemsSource as IEnumerable<ServiceChip> ?? []).Select(c => c.Text).ToArray();
+    internal void ShowControlDSectionForVerification() => ControlDBox.BringIntoView();
     internal string[] ControlDEndpointsForVerification => (ControlDEndpointBox.ItemsSource as ControlDEndpoint[] ?? []).Select(x => x.Name).ToArray();
     internal void ControlDSaveForVerification(string token) { ControlDToken.Password = token; ControlDSave.RaiseEvent(new RoutedEventArgs(System.Windows.Controls.Primitives.ButtonBase.ClickEvent)); }
     internal void ControlDRemoveForVerification() => ControlDRemove.RaiseEvent(new RoutedEventArgs(System.Windows.Controls.Primitives.ButtonBase.ClickEvent));
