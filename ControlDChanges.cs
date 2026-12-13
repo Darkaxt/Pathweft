@@ -133,6 +133,10 @@ internal sealed class ControlDChangeWindow : Window
             folder.SelectedItem=folder.Items.Cast<object>().FirstOrDefault(f=>f is ControlDFolder d&&d.Id==current?.Group)??folder.Items[0];
             folder.Visibility=review.Folders.Length>0?Visibility.Visible:Visibility.Collapsed;AutomationProperties.SetName(folder,"Folder");folder.ToolTip="The rule folder in the profile";edit.Children.Add(folder);
             comment.Text=current?.Comment??"";comment.ToolTip="Comment, at most 64 characters";AutomationProperties.SetName(comment,"Comment");edit.Children.Add(comment);
+            // The dialog's inputs in the app's dark field styles, like the Control D tab's own filter and pickers.
+            foreach(var radio in new[]{blockChoice,allowChoice})radio.SetResourceReference(ForegroundProperty,"Palette.E8EEF6");
+            folder.SetResourceReference(StyleProperty,"PreviewClipCombo");
+            comment.SetResourceReference(StyleProperty,"AuxiliaryText");comment.Tag="Comment (optional)";
             foreach(var radio in new[]{blockChoice,allowChoice})radio.Checked+=(_,_)=>Refresh();
             on.Checked+=(_,_)=>Refresh();on.Unchecked+=(_,_)=>Refresh();folder.SelectionChanged+=(_,_)=>Refresh();comment.TextChanged+=(_,_)=>Refresh();
             body.Children.Add(edit);

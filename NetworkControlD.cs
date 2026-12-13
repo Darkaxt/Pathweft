@@ -187,14 +187,14 @@ internal sealed partial class PerformancePanel
         var view=new GridView{AllowsColumnReorder=false};
         view.Columns.Add(new GridViewColumn{Header="Time",DisplayMemberBinding=new Binding("Time"),Width=140});
         view.Columns.Add(new GridViewColumn{Header="Domain",CellTemplate=ControlDDomainCell(),Width=280});
+        view.Columns.Add(new GridViewColumn{Header="",CellTemplate=ControlDActionCell(),Width=40});
         view.Columns.Add(new GridViewColumn{Header="Decision",CellTemplate=ControlDDecisionCell(),Width=110});
         view.Columns.Add(new GridViewColumn{Header="Reason",CellTemplate=TextCell("Reason"),Width=200});
         view.Columns.Add(new GridViewColumn{Header="App",CellTemplate=TextCell("App"),Width=200});
         view.Columns.Add(new GridViewColumn{Header="Country",DisplayMemberBinding=new Binding("Country"),Width=70});
         view.Columns.Add(new GridViewColumn{Header="Answers",CellTemplate=TextCell("Answers"),Width=220});
-        view.Columns.Add(new GridViewColumn{Header="",CellTemplate=ControlDActionCell(),Width=44});
         controldList.View=view;Grid.SetRow(controldList,3);controldPage.Children.Add(controldList);
-        // CTRLD-07: Block, Allow, Edit rule and Remove rule from a row: right-click, or the row's trailing button.
+        // CTRLD-07: Block, Allow, Edit rule and Remove rule from a row: right-click, or the … button next to the domain.
         controldList.ContextMenu=new ContextMenu();
         controldList.ContextMenuOpening+=(_,e)=>
         {
@@ -235,7 +235,7 @@ internal sealed partial class PerformancePanel
         return new DataTemplate{VisualTree=chip};
     }
 
-    // CTRLD-07: the row's trailing button opens the same menu as a right-click.
+    // CTRLD-07: the … button next to the domain opens the same menu as a right-click.
     DataTemplate ControlDActionCell()
     {
         var more=new FrameworkElementFactory(typeof(Button));more.SetResourceReference(StyleProperty,"IconButton");
@@ -280,7 +280,7 @@ internal sealed partial class PerformancePanel
         try{review=await ControlDChanges.Review(row.Endpoint,row.Domain,CancellationToken.None);}
         catch(ControlDException error){controldChangeResult=("Review not possible","RiskHigh",$"{row.Domain}: {error.Message}");ShowControlD();return;}
         var outcome=await ControlDChangeWindow.Ask(Window.GetWindow(this),review,kind);
-        controldChangeResult=outcome==null?default:(outcome.State,outcome.Tone,$"{review.Host}: {outcome.State}. {outcome.Detail}");
+        controldChangeResult=outcome==null?default:(outcome.State,outcome.Tone,$"{review.Host}: {outcome.Detail}");
         ShowControlD();
     }
 

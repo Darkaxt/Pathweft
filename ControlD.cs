@@ -93,7 +93,7 @@ internal static class ControlDApi
                 string said=null;
                 try{using var error=JsonDocument.Parse(await Read(64<<10));if(error.RootElement.TryGetProperty("error",out var e)&&e.ValueKind==JsonValueKind.Object&&e.TryGetProperty("message",out var m)&&m.ValueKind==JsonValueKind.String)said=m.GetString();}
                 catch(Exception ignored)when(ignored is JsonException or ControlDException or IOException or HttpRequestException){}
-                throw new ControlDException("write-denied","Control D refused the change: the saved token can only read. A Write token is needed"+(said is {Length:>0}?" ("+said+")":""),status);
+                throw new ControlDException("write-denied","Control D refused the change: the saved token can only read"+(said is {Length:>0}?" ("+said+")":""),status);
             }
             if(status is 401 or 403)throw new ControlDException("denied","Control D refused the token",status);
             if(status==429)
