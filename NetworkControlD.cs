@@ -90,8 +90,9 @@ internal sealed partial class PerformancePanel
     internal void ControlDSearchForVerification(string text)=>controldSearch.Text=text;
     internal void ControlDRangeForVerification(int index)=>controldRange.SelectedIndex=index;
     internal bool ControlDEndpointShownForVerification=>((FrameworkElement)controldEndpoint.Parent).Visibility==Visibility.Visible;
-    // what the closed picker draws: the text inside the template's SelectionText presenter
-    internal string ControlDEndpointTextForVerification=>controldEndpoint.ApplyTemplate()|true&&controldEndpoint.Template?.FindName("SelectionText",controldEndpoint) is DependencyObject shown?ShownText(shown):"(no SelectionText presenter)";
+    // what the closed picker draws: the text inside the SelectionText presenter, which sits in the toggle button's own template
+    internal string ControlDEndpointTextForVerification=>Named(controldEndpoint,"SelectionText") is DependencyObject shown?ShownText(shown):"(no SelectionText presenter)";
+    static DependencyObject Named(DependencyObject node,string name){if(node is FrameworkElement element&&element.Name==name)return node;for(int i=0;i<System.Windows.Media.VisualTreeHelper.GetChildrenCount(node);i++)if(Named(System.Windows.Media.VisualTreeHelper.GetChild(node,i),name) is {} found)return found;return null;}
     static string ShownText(DependencyObject node){if(node is TextBlock text)return text.Text;for(int i=0;i<System.Windows.Media.VisualTreeHelper.GetChildrenCount(node);i++)if(ShownText(System.Windows.Media.VisualTreeHelper.GetChild(node,i)) is {} found)return found;return null;}
     internal void ShowControlDCardForVerification()=>ShowControlDCard();
 #endif
