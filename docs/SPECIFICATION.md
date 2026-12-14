@@ -1,6 +1,6 @@
 # Pathweft specification
 
-Version 1.183 - 2026-12-14. Owner: Darkaxt.
+Version 1.184 - 2026-12-14. Owner: Darkaxt.
 
 ### Thermals: the hardware service and the taskbar-thermals replacement (S194)
 
@@ -260,6 +260,7 @@ Owner (2026-12-10, verbatim): "Continue fixing the bugs". Both defects were foun
 | ID | Required behavior and acceptance |
 | --- | --- |
 | CORE-46 | The folder-size cache never ends Pathweft. When its SQLite file cannot be opened in WAL mode it opens with a rollback journal; when that fails too, or a later read or write fails, sizes are kept in memory only (the 2,048 recent records) until Pathweft closes, and the reason is written once to startup.log as a note line that About's Last start skips. Folder-watcher callbacks catch every exception and note it in startup.log. Acceptance: the sizes scenario makes the WAL open fail and the cache reopens with its records; makes every open fail and a thread-pool invalidation does not throw, measured sizes are kept in memory, the watched folder's sizes keep updating and startup.log holds the note; the cache opens normally once the failure is gone. |
+| CORE-47 | Owner, 2026-12-14, on a C:\ listing where a directory junction showed 0 bytes and "0 | 0" while its folder was full: "could we resolve the content folder and size for the directory junctions? Even if the size shouldn't compute upwards, the current shape is missleading". A directory junction or folder symbolic link row shows the Size and Content of the existing folder it points to (from the index service, else measured and counted on disk), its size marked with an arrow and its tooltips naming the target. It adds nothing to the folder total, the footer total, the kinds bar or a selection of several rows; selected alone, the selection shows the target's size. A link whose target cannot be resolved is sized as before. Accepted in the sizes scenario with a fixture junction. |
 | MENU-13 | A submenu of the Windows menu (Send to, a packaged app's commands) that is empty when Pathweft builds the menu is kept and filled when it opens, with WM_INITMENUPOPUP as Explorer does; if it is still empty it shows a disabled (Empty) row. Acceptance: in a fresh process, the sizes scenario's first shell menu for a file keeps Send to, opening it shows its targets, and building the menu does not wait for submenus to fill (under 5 s, a hang guard: a cold build loads every installed shell handler, and the time is reported); nothing in the menu is run. |
 
 Help ("Other apps' commands", "Folder sizes"), `whatsnew.txt` (CRLF) top entry `## 1.1.199 | 2026-12-10 | Two fixes: folder sizes, Send to`, release notes `docs/releases/1.1.199.md` and plan S169 row cover CORE-46 and MENU-13.

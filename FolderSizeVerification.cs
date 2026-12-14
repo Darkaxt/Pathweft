@@ -175,10 +175,37 @@ public partial class MainWindow
             SizeCache.OpenFailure=null;SizeCache.ResetForVerification();SizeCache.StartLoading();
         }
         check(SizeCache.Get(kept,keptStamp)==41&&SizeCache.Unavailable==null,"The cache opens normally again once the failure is gone");
+        await VerifyLinkFolderSizes(root,check);
         check(HiddenTrialPresentation.ForegroundViolations==0,"Live folder-size qualification caused no foreground activation");
     }
 
     static async Task<bool> CompletesWithin(Task task,TimeSpan limit)=>await Task.WhenAny(task,Task.Delay(limit))==task;
+
+    // A directory junction's row shows the size of the folder it points to (owner 2026-12-14: it showed 0 bytes and
+    // "0 | 0"), marked as a link, and adds nothing to the folder holding it.
+    async Task VerifyLinkFolderSizes(string root,Action<bool,string> check)
+    {
+        string target=Directory.CreateDirectory(Path.Combine(root,"link-target","inner")).Parent.FullName;
+        File.WriteAllBytes(Path.Combine(target,"a.bin"),new byte[300]);
+        File.WriteAllBytes(Path.Combine(target,"inner","b.bin"),new byte[200]);
+        string holder=Directory.CreateDirectory(Path.Combine(root,"link-holder")).FullName;
+        File.WriteAllBytes(Path.Combine(holder,"own.bin"),new byte[10]);
+        string link=Path.Combine(holder,"linked");
+        using(var mklink=System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo("cmd.exe"){ArgumentList={"/d","/c","mklink","/J",link,target},CreateNoWindow=true,UseShellExecute=false}))
+            mklink.WaitForExit();
+        check(Directory.Exists(link),"The link-folder fixture junction was created");
+        await S1Verification.Navigate(Left,holder);
+        await Sizes(Left,()=>Left.Items.Where(e=>e.IsDir&&!e.IsUp).All(e=>e.Size>=0));
+        var row=Left.Items.Single(e=>e.Name=="linked");
+        check(row.IsLinkFolder&&string.Equals(Path.TrimEndingDirectorySeparator(row.SourcePath),Path.TrimEndingDirectorySeparator(target),StringComparison.OrdinalIgnoreCase),"A junction row resolves the folder it points to");
+        check(row.Size==500&&row.SizeText.StartsWith("→ "),"A junction row shows the size of the folder it points to, marked as a link (got "+row.Size+", "+row.SizeText+")");
+        check(Left.FolderTotal==10,"The folder holding a junction does not count the folder it points to (total "+Left.FolderTotal+")");
+        check(row.Tip.Contains("Link to "+row.SourcePath),"The junction row's tooltip names the folder it points to");
+        Left.ListForVerification.SelectedItem=row;
+        for(int i=0;i<30&&SelValue.Text!=Fmt(500);i++)await Task.Delay(100);
+        check(SelValue.Text==Fmt(500),"Selecting the junction alone shows the size of the folder it points to (got "+SelValue.Text+")");
+        Left.ListForVerification.SelectedItem=null;
+    }
 
     // CORE-28: a folder whose contents change all the time (C:\Users, ProgramData) must still get a
     // total, without walking it again for every change.

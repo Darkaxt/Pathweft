@@ -83,6 +83,33 @@ public class Entry : INotifyPropertyChanged
     // Invalidating a measurement must not erase its last presentation. Size
     // remains -1 until a valid replacement arrives; this never revalidates cache.
     public long DisplaySize=>size==-1?lastMeasuredSize:size;
+    /// A directory junction or folder symbolic link: its Size and Content are the folder it points to (owner
+    /// 2026-12-14: "resolve the content folder and size for the directory junctions ... the size shouldn't compute
+    /// upwards"), so it counts nothing towards the folder holding it.
+    internal bool IsLinkFolder => IsDir && !IsUp && (Attributes & FileAttributes.ReparsePoint) != 0;
+    /// What the row adds to a folder total or a selection of several rows: nothing for a link folder.
+    internal long CountedSize => IsLinkFolder ? 0 : Math.Max(0, DisplaySize);
+    string linkTarget;bool linkResolved;
+    /// The folder whose size and contents the row shows: a link folder's existing target, else the row's own path.
+    /// Read once per row (one reparse-point read), from any thread.
+    internal string SourcePath
+    {
+        get
+        {
+            if(!IsLinkFolder)return Path;
+            if(!linkResolved){linkTarget=LinkTarget(Path);linkResolved=true;}
+            return linkTarget??Path;
+        }
+    }
+    /// The tooltip line of a link folder whose target was found.
+    internal string LinkNote => IsLinkFolder && SourcePath is var target && !string.Equals(target, Path, StringComparison.OrdinalIgnoreCase)
+        ? "Link to " + target + ": its size and contents are that folder's, not counted in this folder's total" : null;
+    /// The existing folder a link folder points to (following links in turn), or null.
+    internal static string LinkTarget(string path)
+    {
+        try { return Directory.ResolveLinkTarget(path, true) is { Exists: true } t ? t.FullName : null; }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or System.Security.SecurityException) { return null; }
+    }
     string sizeSource="";
     public string SizeSource{get=>sizeSource;set{sizeSource=value;Changed(nameof(SizeSource));Changed(nameof(Tip));}}
     internal void PreserveSizeDisplay(Entry previous)
@@ -161,7 +188,7 @@ public class Entry : INotifyPropertyChanged
     string version = "";
     public string Version { get => version; set { version = value; Changed(nameof(Version)); } }
     public string Ext => IsDir ? "" : System.IO.Path.GetExtension(Name).TrimStart('.').ToLowerInvariant();
-    public string SizeText => IsUp || DisplaySize == -2 ? "" : DisplaySize < 0 ? "…" : MainWindow.Fmt(DisplaySize);
+    public string SizeText => IsUp || DisplaySize == -2 ? "" : DisplaySize < 0 ? "…" : (IsLinkFolder ? "→ " : "") + MainWindow.Fmt(DisplaySize);
     public bool IsDrive {get;init;}
     public long DriveTotal {get;init;}
     public long DriveFree {get;init;}
@@ -275,7 +302,7 @@ public class Entry : INotifyPropertyChanged
         Name, Message.Length>0?Message:null, IsReadOnly ? ReadOnlyReason : null, Location != "" ? "In: " + Location : null, MatchText.Length > 0 ? "Content matches: " + MatchText : null, "Type: " + Thumbnails.TypeName(Name, IsDir),
         IsDrive?CapacityText:null,DriveConnection.Length>0?DriveConnection:null,DriveRawFormat.Length>0?"Reported filesystem: "+DriveRawFormat:null,DriveLocation.Length>0?DriveLocation:null,
         IsDrive?DrivePresentation.SpaceSource(DriveConnection,DriveCloudQuota,DriveMountTotal,DriveMountFree):null,
-        DisplaySize >= 0 ? "Size: " + MainWindow.Fmt(DisplaySize) : null, SizeSource.Length>0?SizeSource:null, NoDate ? null : "Date modified: " + LastChange.ToString("yyyy-MM-dd HH:mm:ss") + (LastChange != Modified ? ", inside (the folder's own date: " + Modified.ToString("yyyy-MM-dd HH:mm:ss") + ")" : ""),
+        DisplaySize >= 0 ? "Size: " + MainWindow.Fmt(DisplaySize) : null, SizeSource.Length>0?SizeSource:null, linkResolved?LinkNote:null, NoDate ? null : "Date modified: " + LastChange.ToString("yyyy-MM-dd HH:mm:ss") + (LastChange != Modified ? ", inside (the folder's own date: " + Modified.ToString("yyyy-MM-dd HH:mm:ss") + ")" : ""),
         content != null && !IsDir ? Search.ContentIndexing.Describe(content) : null,
     }.Where(line => line != null));
 }
@@ -604,7 +631,7 @@ public partial class PaneView : UserControl
     // This PC's rows are drive roots: nothing that copies, moves, deletes, renames or drags them may get them, so in
     // This PC the selection is empty to every command (the menu there is Windows' own, MainWindow.ShowMenu).
     public List<Entry> Selected => !InSearch && Dir == ThisPC ? new() : WithoutNested(List.SelectedItems.Cast<Entry>().Where(e => !e.IsUp).ToList());
-    public long FolderTotal => SpaceAnalyzing?SpaceSummary.Bytes:Items.Sum(e => Math.Max(0, e.DisplaySize));
+    public long FolderTotal => SpaceAnalyzing?SpaceSummary.Bytes:Items.Sum(e => e.CountedSize);
     public bool SizesPending => SpaceAnalyzing?space.Nodes[space.Root].State is SpaceState.Pending or SpaceState.Scanning||(space.RefreshRequested&&space.Nodes[space.Root].State==SpaceState.Changed):Items.Any(e => e.Size == -1);
 
     // Active pane: lighter surface and accent edge. Inactive: darker and slightly faded, so it recedes.
@@ -1577,7 +1604,9 @@ public partial class PaneView : UserControl
                 // on C:\, where something below Users or ProgramData changes every second.
                 long newestChange=changed.Where(c=>todo.Any(e=>c.Key==""||SizeCache.Within(c.Key,e.Path)||SizeCache.Within(e.Path,c.Key))).Select(c=>c.Value).DefaultIfEmpty(long.MinValue).Max();
                 if(newestChange!=long.MinValue&&newestChange+(long)IndexCatchUp.TotalMilliseconds-Environment.TickCount64 is var wait and >0)await Task.Delay(TimeSpan.FromMilliseconds(wait),cts.Token);
-                var candidates=todo.Select(e=>e.Path).ToArray();
+                // a junction or folder link is sized as the folder it points to (read off the UI thread)
+                var sources=await Task.Run(()=>todo.ToDictionary(e=>e,e=>e.SourcePath),cts.Token);
+                var candidates=sources.Values.Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
                 // A slow index must not hold the row sizes: after IndexWait the folders are measured.
                 if(candidates.Length>0)try{using var indexWait=CancellationTokenSource.CreateLinkedTokenSource(cts.Token);indexWait.CancelAfter(IndexWait);indexed=await FileExplorer.Search.IndexedSearch.FolderSizesAsync(candidates,indexWait.Token,newest,counts);}
                 catch(OperationCanceledException)when(!cts.Token.IsCancellationRequested){}
@@ -1585,9 +1614,10 @@ public partial class PaneView : UserControl
                 await Task.Run(()=>Parallel.ForEach(todo,new ParallelOptions{MaxDegreeOfParallelism=2,CancellationToken=cts.Token},e=>
                 {
                     using var publication=new SizeCache.Measurement(e.Path);
-                    long total;bool fromIndex=indexed.TryGetValue(Path.TrimEndingDirectorySeparator(e.Path),out total);
+                    string source=Path.TrimEndingDirectorySeparator(sources[e]);
+                    long total;bool fromIndex=indexed.TryGetValue(source,out total);
                     (int Files,int Dirs,int Unreadable,bool Partial)? onDisk=null;
-                    try{if(!fromIndex){var directory=new DirectoryInfo(e.Path);total=SizeCache.Get(e.Path,directory.LastWriteTimeUtc);if(total<0){total=Measure(directory,cts.Token);if(content)onDisk=CountTree(e.Path,cts.Token);}}}
+                    try{if(!fromIndex){var directory=new DirectoryInfo(source);total=SizeCache.Get(source,directory.LastWriteTimeUtc);if(total<0){total=Measure(directory,cts.Token);if(content)onDisk=CountTree(source,cts.Token);}}}
                     catch(Exception ex)when(ex is IOException or UnauthorizedAccessException){return;}
                     // Await dispatch so the invalidation registration survives until
                     // publication; eviction from the bounded hot cache is irrelevant.
@@ -1595,8 +1625,8 @@ public partial class PaneView : UserControl
                     {
                         if(cts.IsCancellationRequested||sizing!=cts||!items.Contains(e)||publication.Invalid)return;
                         e.SizeSource=fromIndex?FileExplorer.Search.IndexedSearch.SizeSource:"Filesystem measurement";
-                        e.Size=total;if(fromIndex&&newest.TryGetValue(Path.TrimEndingDirectorySeparator(e.Path),out var latest))e.Newest=latest;StatsSoon(sizeArrival:true);
-                        if(fromIndex&&content&&counts.TryGetValue(Path.TrimEndingDirectorySeparator(e.Path),out var c))ShowFolder(e,c.Files,c.Dirs,c.HiddenFiles,c.HiddenDirs,0,false);
+                        e.Size=total;if(fromIndex&&newest.TryGetValue(source,out var latest))e.Newest=latest;StatsSoon(sizeArrival:true);
+                        if(fromIndex&&content&&counts.TryGetValue(source,out var c))ShowFolder(e,c.Files,c.Dirs,c.HiddenFiles,c.HiddenDirs,0,false);
                         else if(onDisk is (var files,var dirs,var unreadable,var partial))ShowFolder(e,files,dirs,0,0,unreadable,partial);
                     }).Task.GetAwaiter().GetResult();
                 }),cts.Token);
@@ -1833,7 +1863,8 @@ public partial class PaneView : UserControl
         // A selection's footer needs no folder totals, so the rows are not counted for it.
         if(sel.Count>0)
         {
-            Footer.Text=$"{sel.Count} selected  ·  {(sel.Any(e=>e.DisplaySize<0)?sel.Count==1?"measuring…":MainWindow.Fmt(sel.Sum(e=>Math.Max(0,e.DisplaySize)))+"+":MainWindow.Fmt(sel.Sum(e=>e.DisplaySize)))}";
+            // one row selected: its own size (a link folder's is the folder it points to); several: what they add up to
+            Footer.Text=$"{sel.Count} selected  ·  {(sel.Any(e=>e.DisplaySize<0)?sel.Count==1?"measuring…":MainWindow.Fmt(sel.Sum(e=>e.CountedSize))+"+":MainWindow.Fmt(sel.Count==1?sel[0].DisplaySize:sel.Sum(e=>e.CountedSize)))}";
             if(items.Any(e=>!e.IsUp&&FileExplorer.Search.IndexedSearch.IsIndexSource(e.SizeSource)))Footer.Text+=" · indexed sizes";
             return;
         }
@@ -1844,7 +1875,7 @@ public partial class PaneView : UserControl
             if(e.IsDir)folders++;else files++;
             long size=e.DisplaySize;
             if(size==-1)left++;else if(e.IsDir&&size>=0)cached++;
-            total+=Math.Max(0,size);
+            total+=e.CountedSize;
             indexed|=FileExplorer.Search.IndexedSearch.IsIndexSource(e.SizeSource);
         }
         Footer.Text = listMode != null

@@ -1129,7 +1129,7 @@ public partial class MainWindow : Window
         StatFolder.Text = unknown ? active.FolderTotal>0?Fmt(active.FolderTotal)+"+":"measuring…" : Fmt(active.FolderTotal);
         StatFolderSub.Text = $"{folders} folder{(folders == 1 ? "" : "s")} · {all.Count - folders} file{(all.Count - folders == 1 ? "" : "s")}"
                              + (unknown ? " · measuring…" : "");
-        var kinds = all.Where(e => e.DisplaySize > 0).GroupBy(e => e.KindColor).Select(g => (Color: g.Key, Bytes: g.Sum(e => e.DisplaySize)))
+        var kinds = all.Where(e => e.DisplaySize > 0 && !e.IsLinkFolder).GroupBy(e => e.KindColor).Select(g => (Color: g.Key, Bytes: g.Sum(e => e.DisplaySize)))
                        .OrderByDescending(k => k.Bytes).ToList();
         long total = kinds.Sum(k => k.Bytes);
         var signature = string.Join("|", kinds.Select(k => $"{k.Color}:{k.Bytes * 200 / Math.Max(1, total)}"));
@@ -1157,7 +1157,8 @@ public partial class MainWindow : Window
         if (sel.Count > 0)
         {
             SelectionCard.Visibility=Visibility.Visible;
-            long bytes = sel.Sum(e => Math.Max(0, e.DisplaySize)), folder = active.FolderTotal;
+            // one row: its own size (a link folder's is the folder it points to); several: what they add to this folder
+            long bytes = sel.Count == 1 ? Math.Max(0, sel[0].DisplaySize) : sel.Sum(e => e.CountedSize), folder = active.FolderTotal;
             SelIcon.Text = "\uE8B3";
             SelTitle.Text = sel.Count == 1 ? "Selected" : $"{sel.Count} selected";
             SelValue.Text = sel.Any(e => e.DisplaySize == -1) ? (sel.Count == 1 ? "measuring…" : Fmt(bytes) + "+") : Fmt(bytes); // retain the last known number while refreshing

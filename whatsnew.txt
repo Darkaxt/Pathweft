@@ -1,6 +1,10 @@
 # Every release's notes, newest first, shown by What's new (WhatsNewWindow.cs).
 # "## version | date | title", then the notes: "- " a point, a line in ** ** a heading, anything else a paragraph.
 
+## 1.1.224 | 2026-12-14 | Directory junctions show what they point to
+- **Folder sizes**: a directory junction or folder link shows the size and contents of the folder it points to, marked with an arrow (→), and its tooltip names that folder. It no longer shows 0 bytes and 0 | 0.
+- **Folder total**: the folder holding a junction does not add the folder it points to, so totals are not counted twice.
+
 ## 1.1.223 | 2026-12-14 | Thermals: the taskbar readout and the Thermals page
 - **Taskbar readout**: Settings → Thermals shows CPU and GPU readings on the taskbar, left of the notification area, with warm and hot colours, a click panel and a right-click menu. It replaces the separate taskbar-thermals app.
 - **Alerts**: a notification when the CPU or GPU stays hot, and for new hardware errors, blue screens and unexpected shutdowns.
