@@ -38,7 +38,7 @@ is recorded in SPEC.md.
 | IS10 | COMPLETE | – | – | IS10 record below; installed via Pathweft 1.1.84 |
 | IS11 | COMPLETE | – | – | IS11 record below; installed via Pathweft 1.1.215, memory over time checked 2026-12-14 on 1.1.216 |
 | IS12 | COMPLETE | – | – | IS12 record below; installed via Pathweft 1.1.216, checked 2026-12-14 |
-| IS13 | BLOCKED (external: Pathweft's release of this commit and the owner's install; then the read-only installed `status` check) | – | – | IS13 record below |
+| IS13 | BLOCKED (external: Pathweft's release of 2be7ee9, planned for 1.1.221 (Pathweft, 2026-12-14) and the owner's install; then the read-only installed `status` check) | – | – | IS13 record below |
 
 ## IS1 readiness record (2026-11-18)
 
