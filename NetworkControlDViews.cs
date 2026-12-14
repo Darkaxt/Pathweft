@@ -433,7 +433,7 @@ internal sealed partial class PerformancePanel
         if(controldPolicyError!=null)pills.Add(new(controldPolicyError,"RiskHigh"));
         if(ControlDChanges.WriteNeeded())pills.Add(new("Write token needed","TransferWarn"));
         if(controldChangeResult.Text!=null){pills.Add(new(controldChangeResult.Text,controldChangeResult.Tone));note=controldChangeResult.Note;}
-        controldToolbar.Show(new(policy==null?"Control D profile":$"Control D profile {policy.ProfileName}: {rows.Length:N0} shown",pills.ToArray(),note));
+        controldBar.Show(new(policy==null?"Control D profile":$"Control D profile {policy.ProfileName}: {rows.Length:N0} shown",pills.ToArray(),note));
     }
 
     static string FolderName(ControlDPolicy policy,ControlDRule rule)=>rule.Group is {} g?policy.Folders.FirstOrDefault(f=>f.Id==g)?.Name??$"Folder {g}":null;
