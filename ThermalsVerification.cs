@@ -1,0 +1,397 @@
+#if DEBUG
+using System.Collections.Concurrent;
+using System.Diagnostics;
+using System.Globalization;
+using System.IO;
+using System.IO.Pipes;
+using System.Text;
+using System.Text.Json;
+using System.Windows;
+using System.Windows.Controls;
+using System.Windows.Threading;
+using FileExplorer.Thermals;
+
+namespace FileExplorer;
+
+// THERM-01..12 verification (specialist scenario "thermals"): the hardware service in console mode with a fixture
+// reading sequence on a test pipe and a scratch data folder, a fake THRM pipe, fixture stability events, and the readout,
+// its menu, the alerts, the flyout, the Performance widget and page, Settings and get_thermals against them. Nothing
+// is installed or started on the host; launches, balloons and the taskbar strip are intercepted (ThermalsHost).
+public partial class MainWindow
+{
+    sealed class FakeThrm
+    {
+        internal readonly ConcurrentQueue<string> Requests = new();
+        internal async Task Serve(string name, CancellationToken stop)
+        {
+            while (!stop.IsCancellationRequested)
+            {
+                var server = new NamedPipeServerStream(name, PipeDirection.InOut, 4, PipeTransmissionMode.Byte, PipeOptions.Asynchronous);
+                try { await server.WaitForConnectionAsync(stop); }
+                catch (OperationCanceledException) { server.Dispose(); break; }
+                _ = Handle(server, stop);
+            }
+        }
+        async Task Handle(NamedPipeServerStream pipe, CancellationToken stop)
+        {
+            using (pipe)
+                try
+                {
+                    using var reader = new StreamReader(pipe, new UTF8Encoding(false), false, 4096, true);
+                    using var writer = new StreamWriter(pipe, new UTF8Encoding(false), 4096, true) { AutoFlush = true };
+                    if (await reader.ReadLineAsync(stop) is not string first) return;
+                    Requests.Enqueue(first);
+                    await writer.WriteLineAsync("{\"isResponse\":true,\"success\":true,\"data\":{\"connected\":true,\"productId\":\"0x1004\",\"currentData\":{\"currentRpm\":2000}}}");
+                    await Task.Delay(300, stop);
+                    await writer.WriteLineAsync("{\"isEvent\":true,\"type\":\"fan-data-update\",\"data\":{\"currentRpm\":3000}}");
+                    while (await reader.ReadLineAsync(stop) is string more) Requests.Enqueue(more);
+                }
+                catch (Exception error) when (error is IOException or OperationCanceledException or ObjectDisposedException) { }
+        }
+    }
+
+    internal async Task VerifyThermals194(string root, Action<bool, string> check)
+    {
+        string exe = Environment.GetEnvironmentVariable("PATHWEFT_VERIFY_HARDWARE_EXE"), pipe = Environment.GetEnvironmentVariable("PATHWEFT_VERIFY_HARDWARE_PIPE"),
+            data = Environment.GetEnvironmentVariable("PATHWEFT_VERIFY_HARDWARE_DATA"), thrmPipe = Environment.GetEnvironmentVariable("PATHWEFT_VERIFY_THRM_PIPE");
+        if (!File.Exists(exe) || string.IsNullOrEmpty(pipe) || string.IsNullOrEmpty(data) || string.IsNullOrEmpty(thrmPipe))
+        { check(false, "THERM the thermals scenario needs the hardware service executable, a test pipe, a data folder and a THRM test pipe"); return; }
+        performance.AutomaticIo = false; Settings.Stats = 2; ApplyStats(); SetSinglePane(true); SetActive(Left);
+        await S1Verification.Navigate(Left, root);
+        async Task Settle() => await Dispatcher.InvokeAsync(UpdateLayout, DispatcherPriority.ApplicationIdle);
+        async Task<bool> Until(Func<bool> done, int ms = 6000)
+        {
+            var clock = Stopwatch.StartNew();
+            while (!done()) { if (clock.ElapsedMilliseconds > ms) return false; await Task.Delay(100); await Settle(); }
+            return true;
+        }
+        // Pipe reads are awaited, never blocked on: the UI thread must stay free.
+        async Task<bool> UntilAsync(Func<Task<bool>> done, int ms = 6000)
+        {
+            var clock = Stopwatch.StartNew();
+            while (!await done()) { if (clock.ElapsedMilliseconds > ms) return false; await Task.Delay(100); await Settle(); }
+            return true;
+        }
+        void Capture(string name, System.Drawing.Bitmap bitmap)
+        {
+            string dir = Environment.GetEnvironmentVariable("PATHWEFT_NETWORK_CAPTURE");
+            if (string.IsNullOrEmpty(dir)) return;
+            Directory.CreateDirectory(dir); bitmap.Save(Path.Combine(dir, name + ".png"), System.Drawing.Imaging.ImageFormat.Png);
+        }
+
+        // Fixtures: the readings (CPU 50 for a second, a 12 °C rise within 0.6 s, then a full reading at CPU 90 / GPU 86,
+        // which repeats), the stability events and the thermals settings, all before anything starts.
+        string fixture = Path.Combine(root, "thermals-fixture.jsonl");
+        var lines = new List<string>();
+        for (int i = 0; i < 5; i++) lines.Add("{\"cpu_temp\":50,\"cpu_load\":10,\"gpu_temp\":45,\"gpu_load\":5,\"fans\":[]}");
+        foreach (int t in new[] { 52, 58, 62 }) lines.Add("{\"cpu_temp\":" + t + ",\"cpu_load\":60,\"gpu_temp\":50,\"gpu_load\":20,\"fans\":[]}");
+        lines.Add("{\"cpu_temp\":90,\"cpu_load\":40,\"cpu_power\":65,\"cpu_clock\":4800,\"soc_voltage\":1.1,\"core_voltage\":1.25,\"gpu_temp\":86,\"gpu_hotspot\":95,"
+            + "\"gpu_load\":70,\"gpu_power\":220,\"gpu_mem_clock\":10000,\"gpu_mem_temp\":80,\"ram_used\":17179869184,\"ram_total\":34359738368,"
+            + "\"net_down\":1000000,\"net_up\":200000,\"disk_read\":5000000,\"disk_write\":1000000,\"fans\":[{\"name\":\"CPU fan\",\"rpm\":1200}]}");
+        File.WriteAllLines(fixture, lines);
+        var now = DateTimeOffset.Now;
+        StabilityWatcher.FixtureEvents =
+        [
+            new(1, now.AddHours(-1), StabilityKind.Whea, 17, false),
+            new(2, now.AddHours(-2), StabilityKind.Whea, 19, true),
+            new(3, now.AddHours(-3), StabilityKind.UnexpectedShutdown, 0, true),
+            new(4, now.AddHours(-4), StabilityKind.BugCheck, 0, true),
+            new(5, now.AddDays(-10), StabilityKind.Whea, 18, true),
+        ];
+        ThermalsView.Verifying = true;
+        ThermalsHost.LaunchesForVerification = [];
+        ThermalsSettings.Set(("readout", "1"), ("alerts", "1"), ("alertseconds", "5"), ("metrics", string.Join(",", ThermalsMetrics.All.Select(m => m.Id))));
+
+        var errors = new StringBuilder();
+        Process Service()
+        {
+            var start = new ProcessStartInfo(exe) { UseShellExecute = false, CreateNoWindow = true, RedirectStandardInput = true, RedirectStandardOutput = true, RedirectStandardError = true };
+            foreach (var a in new[] { "run", "--console", "--pipe", pipe, "--data", data, "--fixture", fixture, "--step-ms", "200" }) start.ArgumentList.Add(a);
+            var p = Process.Start(start)!;
+            p.OutputDataReceived += (_, _) => { }; p.ErrorDataReceived += (_, e) => { if (e.Data != null) lock (errors) errors.AppendLine(e.Data); };
+            p.BeginOutputReadLine(); p.BeginErrorReadLine();
+            return p;
+        }
+        async Task<bool> StopService(Process p)
+        {
+            p.StandardInput.Close();
+            using var wait = new CancellationTokenSource(TimeSpan.FromSeconds(15));
+            try { await p.WaitForExitAsync(wait.Token); return p.ExitCode == 0; }
+            catch (OperationCanceledException) { p.Kill(true); return false; }
+        }
+        var fakeThrm = new FakeThrm();
+        using var stopThrm = new CancellationTokenSource();
+        var thrmServing = fakeThrm.Serve(thrmPipe, stopThrm.Token);
+        var service = Service();
+        var serviceStarted = DateTimeOffset.UtcNow;
+        async Task<HardwareSnapshot> Snapshot() { using var c = new CancellationTokenSource(3000); try { return await HardwareClient.SnapshotAsync(c.Token); } catch (Exception e) when (e is InvalidOperationException or OperationCanceledException) { return null; } }
+        HardwareSnapshot snap = null;
+        bool answering = await UntilAsync(async () => (snap = await Snapshot()) is { Reading.GpuTemp: 86 }, 15000);
+        check(answering, "THERM-01 the hardware service's console mode answers on the test pipe with the fixture readings" + (answering ? "" : ": " + errors + " " + HardwareClient.Shared.LastError));
+        if (!answering) { await StopService(service); stopThrm.Cancel(); await thrmServing; return; }
+        try
+        {
+            // THERM-01: every operation answers.
+            var answers = new Dictionary<string, bool>();
+            async Task Op(string op, object request)
+            {
+                using var c = new CancellationTokenSource(3000);
+                try { answers[op] = await HardwareClient.Shared.RequestAsync(op, request, c.Token) is { ValueKind: JsonValueKind.Object or JsonValueKind.Array }; }
+                catch (Exception e) when (e is InvalidOperationException or OperationCanceledException) { answers[op] = false; }
+            }
+            await Op("health", null); await Op("snapshot", null);
+            await Op("history", new { metric = "cpu_temp", from = DateTimeOffset.UtcNow.AddMinutes(-1).ToString("O", CultureInfo.InvariantCulture), to = DateTimeOffset.UtcNow.ToString("O", CultureInfo.InvariantCulture) });
+            await Op("sensors", null); await Op("spikes", new { limit = 10 }); await Op("configure", new { spike_jump = 10, spike_hot = 85 }); await Op("reset_max", null);
+            check(answers.Count == 7 && answers.Values.All(v => v), "THERM-01 the service answers health, snapshot, history, sensors, spikes, configure and reset_max: " + string.Join(", ", answers.Select(a => a.Key + "=" + a.Value)));
+
+            // THERM-02: the fields, and LibreHardwareMonitor only in the service.
+            await UntilAsync(async () => (snap = await Snapshot()) is { Reading.CpuTemp: 90 });
+            var r = snap.Reading;
+            check(r is { CpuTemp: 90, CpuLoad: 40, CpuPower: 65, CpuClock: 4800, SocVoltage: 1.1, CoreVoltage: 1.25, GpuTemp: 86, GpuHotspot: 95, GpuLoad: 70, GpuPower: 220, GpuMemClock: 10000, GpuMemTemp: 80 }
+                && r.RamUsed == 17179869184 && r.RamTotal == 34359738368 && r.NetDown == 1000000 && r.NetUp == 200000 && r.DiskRead == 5000000 && r.DiskWrite == 1000000
+                && r.Fans is [{ Name: "CPU fan", Rpm: 1200 }],
+                "THERM-02 the service reports every reading field: CPU temperature, usage, power, clock and voltages, GPU temperature, hotspot, memory, usage, power and clock, RAM, network, disk and fans");
+            check(!File.Exists(Path.Combine(AppContext.BaseDirectory, "LibreHardwareMonitorLib.dll")) && AppDomain.CurrentDomain.GetAssemblies().All(a => a.GetName().Name != "LibreHardwareMonitorLib"),
+                "THERM-02 Pathweft itself neither ships next to nor loads LibreHardwareMonitor; only the hardware service opens sensors");
+
+            // THERM-04: the 12 °C rise within 5 s is a jump spike, in spikes.csv with its columns and as the snapshot's last spike.
+            HardwareSpike[] spikeRows = [];
+            bool jumped = await UntilAsync(async () => (spikeRows = await SpikesNow()).Any(s => s is { Reason: "jump", Before: 50, Temp: 62 }));
+            async Task<HardwareSpike[]> SpikesNow() { using var c = new CancellationTokenSource(3000); try { return await HardwareClient.SpikesAsync(50, c.Token) ?? []; } catch (Exception e) when (e is InvalidOperationException or OperationCanceledException) { return []; } }
+            string csv = Path.Combine(data, "spikes.csv");
+            string[] csvLines = File.Exists(csv) ? File.ReadAllLines(csv) : [];
+            snap = await Snapshot();
+            check(jumped && csvLines.Length >= 2 && csvLines[0].TrimStart('﻿') == "Time,Reason,CPU °C before,CPU °C,CPU %,GPU °C,GPU %,Top CPU processes"
+                && csvLines.Skip(1).Any(l => l.Contains("jump +12°C")) && snap?.LastSpike != null && spikeRows.All(s => s.Top != null),
+                $"THERM-04 a 12 °C rise within 5 s is logged as a jump spike (before 50, now 62), in spikes.csv with taskbar-thermals' columns ({csvLines.Length} lines) and as the snapshot's last spike");
+
+            // THERM-05..07: the helper's host (the readout, its menu, the alerts), started in this process with launches intercepted.
+            ThermalsHost.Start();
+            var host = ThermalsHost.Current;
+            bool hostReading = await Until(() => host.Readout != null && host.Reading.CpuTemp == 90);
+            check(hostReading && host.Tray != null && !host.Tray.Visible, "THERM-05 the readout follows thermals.txt and reads the service; under verification its strip and tray icon stay off the taskbar");
+            var sizes = new List<string>(); bool drawn = true;
+            foreach (int dpi in new[] { 96, 144, 192 })
+                foreach (bool light in new[] { false, true })
+                {
+                    using var bitmap = host.Readout.SnapshotForVerification(dpi, light);
+                    int ink = 0;
+                    for (int y = 0; y < bitmap.Height; y += 2) for (int x = 0; x < bitmap.Width; x += 2) if (bitmap.GetPixel(x, y).A > 40) ink++;
+                    drawn &= ink > 40 && bitmap.Height == (int)Math.Round(48 * dpi / 96.0);
+                    sizes.Add($"{dpi}{(light ? "L" : "D")} {bitmap.Width}x{bitmap.Height} ink {ink}");
+                    Capture($"thermals-readout-{dpi}-{(light ? "light" : "dark")}", bitmap);
+                }
+            check(drawn && host.Readout.SizeForVerification.Width > 200, "THERM-05 the readout draws every metric at 100, 150 and 200 % in the dark and light themes: " + string.Join(", ", sizes));
+            using (host.Readout.SnapshotForVerification(96, false)) { }
+            var bar = new System.Drawing.Rectangle(0, 0, 1920, 48);
+            int left = ReadoutForm.Place(bar, new System.Drawing.Rectangle(1700, 0, 220, 48), null, 200, 96), offset = ReadoutForm.Place(bar, null, 100, 200, 96),
+                noTray = ReadoutForm.Place(bar, null, null, 200, 96), leftTray = ReadoutForm.Place(bar, new System.Drawing.Rectangle(100, 0, 220, 48), null, 200, 96),
+                scaled = ReadoutForm.Place(bar, null, 100, 200, 144), wide = ReadoutForm.Place(bar, null, null, 3000, 96);
+            check(left == 1492 && offset == 1620 && noTray == 1460 && leftTray == 1460 && scaled == 1570 && wide == 0,
+                $"THERM-05 the readout sits left of the notification area, at a dragged offset, scaled, and inside the taskbar: {left} {offset} {noTray} {leftTray} {scaled} {wide}");
+            int width = host.Readout.SizeForVerification.Width;
+            host.Readout.DragForVerification(1400, 1000);
+            check(ThermalsSettings.Read().OffsetFromRight == 920 - width, $"THERM-05 a drag keeps the position as an offset from the taskbar's right edge ({ThermalsSettings.Read().OffsetFromRight}, expected {920 - width})");
+            var values = ThermalsSettings.Read(); var cpuTemp = ThermalsMetrics.All[0];
+            check(ReadoutForm.ValueColor(values, cpuTemp, HardwareReading.Empty with { CpuTemp = 80 }, false) == System.Drawing.Color.FromArgb(255, 200, 61)
+                && ReadoutForm.ValueColor(values, cpuTemp, HardwareReading.Empty with { CpuTemp = 90 }, false) == System.Drawing.Color.FromArgb(255, 107, 107)
+                && ReadoutForm.ValueColor(values, cpuTemp, HardwareReading.Empty with { CpuTemp = 90 }, true) == System.Drawing.Color.FromArgb(196, 43, 28)
+                && ReadoutForm.ValueColor(values, cpuTemp, HardwareReading.Empty with { CpuTemp = 70 }, false) == null,
+                "THERM-05 a CPU at 80 °C is drawn in the warn colour, at 90 °C in the hot colour, at 70 °C in the text colour");
+
+            // THERM-06: the menu's items and actions.
+            await Until(() => host.Settings.OffsetFromRight != null);
+            var menu = host.MenuForVerification();
+            check(menu.Any(i => i.StartsWith("Maximum: CPU 90°C · GPU 86°C") && i.EndsWith(" (info)")) && menu.Any(i => i.StartsWith("Last spike: ") && i.EndsWith(" (info)"))
+                && menu.Any(i => i.StartsWith("5 new stability events · ") && i.EndsWith(" (info)"))
+                && new[] { "Details", "Task Manager", "Spike log", "Settings", "Reset maximum", "Reset position", "Turn off the readout" }.All(menu.Contains)
+                && menu.Any(i => i.EndsWith("Start with Windows")),
+                "THERM-06 the readout's menu lists the maximums, the last spike, the new stability events and its actions: " + string.Join(" | ", menu.Where(i => !i.StartsWith("Last spike"))));
+            foreach (var item in new[] { "Details", "Task Manager", "Spike log", "Settings" }) host.ClickMenuForVerification(item);
+            check(ThermalsHost.LaunchesForVerification.SequenceEqual(["details", "taskmgr", "spikelog", ThermalsHost.SettingsRequest]),
+                "THERM-06 Details opens the panel, Task Manager, Spike log and Settings open theirs: " + string.Join(", ", ThermalsHost.LaunchesForVerification));
+            var since = (await Snapshot())?.MaxSince;
+            host.ClickMenuForVerification("Reset maximum");
+            check(await UntilAsync(async () => (await Snapshot())?.MaxSince > since), "THERM-06 Reset maximum restarts the service's maximums");
+            host.ClickMenuForVerification("Reset position");
+            check(await Until(() => ThermalsSettings.Read().OffsetFromRight == null), "THERM-06 Reset position puts the readout back beside the notification area");
+            bool startup = Agent.StartsWithWindows;
+            host.ClickMenuForVerification("Start with Windows");
+            check(Agent.StartsWithWindows == startup, "THERM-06 Start with Windows is the helper's sign-in entry; a test profile never changes it");
+            var flyout = new ThermalsFlyout(host);
+            HiddenTrialPresentation.Prepare(flyout);
+            try
+            {
+                flyout.Show(); await Settle();
+                await Until(() => { _ = flyout.View.RefreshForVerificationAsync(); return flyout.View.ChipsForVerification.Contains($"BS3 Pro {3000:N0} RPM (75%)"); });
+                var chips = flyout.View.ChipsForVerification;
+                check(chips.Contains("CPU 90°C") && chips.Contains("GPU 86°C") && chips.Contains("Hotspot 95°C") && chips.Contains("Max CPU 90°C") && chips.Contains($"CPU fan {1200:N0} RPM")
+                    && chips.Contains($"BS3 Pro {3000:N0} RPM (75%)") && flyout.View.SeriesForVerification.Cpu > 0,
+                    "THERM-06 the panel shows the current values, fans, maximums, the cooler and the history graph: " + string.Join(", ", chips));
+                CaptureNetwork("thermals-flyout", flyout.Content as FrameworkElement);
+                var open = ((DockPanel)((DockPanel)flyout.Content).Children[0]).Children.OfType<Button>().First();
+                open.RaiseEvent(new RoutedEventArgs(System.Windows.Controls.Primitives.ButtonBase.ClickEvent));
+                check(ThermalsHost.LaunchesForVerification.LastOrDefault() == ThermalsHost.PageRequest && !flyout.IsVisible, "THERM-06 Open Thermals page asks Pathweft's window for the page and closes the panel");
+            }
+            finally { flyout.Close(); }
+
+            // THERM-07: sustained heat (5 s set) and the stability events, each told once.
+            bool hot = await Until(() => host.NoticesForVerification.Any(n => n.StartsWith("CPU is hot | ")) && host.NoticesForVerification.Any(n => n.StartsWith("GPU is hot | ")), 12000);
+            await Task.Delay(2500);
+            var notices = host.NoticesForVerification.ToArray();
+            check(hot && notices.Count(n => n.StartsWith("CPU is hot")) == 1 && notices.Count(n => n.StartsWith("GPU is hot")) == 1 && notices.Count(n => n.StartsWith("Stability events | 4 since")) == 1,
+                "THERM-07 a CPU above 88 °C and a GPU above 85 °C for the alert time, and the serious stability events, are each told once: " + string.Join(" / ", notices.Select(n => n.Split(" | ")[0])));
+            var alert = new SustainedAlert(); var t0 = new DateTime(2026, 1, 1, 12, 0, 0);
+            bool[] steps = [alert.Check(t0, 90, 88, 5), alert.Check(t0.AddSeconds(4), 90, 88, 5), alert.Check(t0.AddSeconds(5), 91, 88, 5), alert.Check(t0.AddSeconds(6), 92, 88, 5),
+                alert.Check(t0.AddSeconds(7), 80, 88, 5), alert.Check(t0.AddSeconds(8), 90, 88, 5), alert.Check(t0.AddSeconds(13), 90, 88, 5), alert.Check(t0.AddSeconds(14), null, 88, 5)];
+            check(steps.SequenceEqual([false, false, true, false, false, false, true, false]), "THERM-07 an alert fires once after the alert time and again only after the value falls back: " + string.Join(",", steps));
+            // A stale sample (after the alert counts: it resets the sustained alerts).
+            host.AcceptForVerification(new HardwareSnapshot(DateTimeOffset.UtcNow.AddSeconds(-10), HardwareReading.Empty, null, null, null, null, true));
+            check(host.Status == "Reading is stale" && host.Reading.CpuTemp == null, "THERM-05 a stale sample shows -- and says the reading is stale");
+            await Until(() => host.Reading.CpuTemp == 90);
+            host.ClickMenuForVerification("Turn off the readout");
+            check(await Until(() => host.Readout == null) && !ThermalsSettings.Read().Readout, "THERM-06 Turn off the readout clears the setting and removes the strip");
+
+            // THERM-09: the cooler from the fake THRM pipe, read only.
+            bool cooler = await Until(() => host.Cooler is { State: CoolerState.Connected, Rpm: 3000 });
+            var requests = fakeThrm.Requests.ToArray();
+            check(cooler && host.Cooler.Percent == 75 && host.Cooler.Name == "BS3 Pro" && requests.Length > 0 && requests.All(q => q.Contains("\"type\":\"GetDeviceStatus\"")),
+                $"THERM-09 the cooler reads BS3 Pro at 3,000 RPM (75%) from the THRM pipe, which only receives status reads ({requests.Length})");
+            var telemetry = new CoolerTelemetry();
+            var unknown = telemetry.Accept("{\"isResponse\":true,\"success\":true,\"data\":{\"connected\":true,\"productId\":\"0x9999\"}}");
+            var bs2 = telemetry.Accept("{\"isEvent\":true,\"type\":\"device-connected\",\"data\":{\"productId\":\"0x1002\"}}");
+            var invalid = telemetry.Accept("{\"isEvent\":true,\"type\":\"fan-data-update\",\"data\":{\"currentRpm\":5000}}");
+            var gone = telemetry.Accept("{\"isEvent\":true,\"type\":\"device-disconnected\"}");
+            check(unknown.State == CoolerState.DifferentModel && bs2 is { State: CoolerState.WaitingForReading, Model: CoolerModel.Bs2Pro } && invalid.State == CoolerState.InvalidReading && gone.State == CoolerState.Disconnected
+                && ThermalsMetrics.All.Last().Format(HardwareReading.Empty, null) == "--%",
+                "THERM-09 another product, a BS2 Pro, an impossible speed and a disconnect are told apart; no reading shows --%");
+
+            // THERM-10: the Performance widget, the CPU and GPU subtitles and the Thermals page.
+            PerformanceCommand.RaiseEvent(new RoutedEventArgs(System.Windows.Controls.Primitives.ButtonBase.ClickEvent)); await paneModeWork; await Settle();
+            await performance.ThermalsPollForVerification(); await Settle();
+            check(performance.ThermalsCardShownForVerification && performance.ThermalsCardForVerification == "90°C | GPU 86°C" && performance.ThermalsLinePointsForVerification > 0,
+                "THERM-10 the Performance strip's Thermals widget shows the CPU and GPU temperatures and the last minute's line: " + performance.ThermalsCardForVerification);
+            await Until(() => performance.CpuSubtitleForVerification.StartsWith("90°C · ") && performance.GpuSubtitleForVerification.StartsWith("86°C · "), 4000);
+            check(performance.CpuSubtitleForVerification.StartsWith("90°C · ") && performance.GpuSubtitleForVerification.StartsWith("86°C · "),
+                "THERM-10 the CPU and GPU cards show their temperatures in their subtitles: " + performance.CpuSubtitleForVerification + " / " + performance.GpuSubtitleForVerification);
+            OpenThermals("page");
+            check(await Until(() => performance.Selected == PerformancePanel.Thermals && performance.ThermalsViewForVerification != null), "THERM-06 the page request opens Performance, Thermals in Pathweft's window");
+            var view = performance.ThermalsViewForVerification;
+            await Until(() => { _ = view.RefreshForVerificationAsync(); return view.SpikesForVerification.Length > 0 && view.StabilityForVerification.Length == 5 && view.SeriesForVerification.Cpu > 0; });
+            var spikeTable = view.SpikesForVerification; var events = view.StabilityForVerification;
+            check(view.SeriesForVerification is { Cpu: > 0, Gpu: > 0 } && spikeTable.Any(s => s is { Reason: "jump +12°C", Before: "50", Cpu: "62" }),
+                $"THERM-10 the page graphs the history ({view.SeriesForVerification.Cpu} CPU and {view.SeriesForVerification.Gpu} GPU points) and lists the spikes ({spikeTable.Length})");
+            check(events.Count(e => e.Severity == "Listed only") == 1 && events.Count(e => e.Severity == "Serious") == 4 && events.All(e => e.New == "New")
+                && events.Any(e => e.Title == "Corrected hardware error (WHEA 17)") && events.Any(e => e.Title == "Unexpected shutdown") && events.Any(e => e.Title == "Blue screen"),
+                "THERM-08 the page lists the stability events, WHEA 17 only listed, the rest serious, all new: " + string.Join(", ", events.Select(e => e.Title + " " + e.Severity)));
+            CaptureNetwork("thermals-page");
+            view.MeasureForVerification(1); await Until(() => { _ = view.RefreshForVerificationAsync(); return view.SeriesForVerification.High > 200; });
+            check(view.SeriesForVerification.High > 220, $"THERM-10 the power measure graphs watts (scale up to {view.SeriesForVerification.High})");
+            view.MeasureForVerification(0);
+            view.MarkSeenForVerification();
+            check(view.StabilityForVerification.All(e => e.New == "") && ThermalsSettings.Read().StabilityAck != null && host.OpenStabilityEvents().Length == 0,
+                "THERM-08 Mark as seen stores the moment; the events before it are no longer new, in the page and the readout's menu");
+            performance.Select(-1); await Settle();
+
+            // THERM-11: Settings, Thermals and Services on the test profile.
+            var settings = new SettingsWindow(this); HiddenTrialPresentation.Prepare(settings);
+            try
+            {
+                settings.Show(); settings.Body.Visibility = Visibility.Visible; settings.SelectThermals(); await Settle();
+                var rows = settings.ThermalsRowsForVerification.Children;
+                var headings = rows.OfType<TextBlock>().Select(t => t.Text).ToArray();
+                var boxes = rows.OfType<CheckBox>().Select(b => b.Content as string).ToArray();
+                ComboBox Choice(string name) => rows.OfType<Grid>().SelectMany(g => g.Children.OfType<ComboBox>()).FirstOrDefault(c => System.Windows.Automation.AutomationProperties.GetName(c) == name);
+                check(headings.SequenceEqual(["Taskbar readout", "Colours", "Spike log", "Alerts"]) && boxes.Contains("Show CPU and GPU readings on the taskbar") && boxes.Contains("Alerts in the notification area")
+                    && Choice("CPU hot from") is { } cpuHot && cpuHot.SelectedItem?.ToString() == "85 °C" && Choice("Text size") != null && rows.OfType<WrapPanel>().Single().Children.Count == ThermalsMetrics.All.Length,
+                    "THERM-11 Settings, Thermals has the readout, its values, text size, colours, spike levels and alerts: " + string.Join(", ", headings));
+                CaptureNetwork("thermals-settings", settings.Content as FrameworkElement);
+                var jump = Choice("A jump of");
+                jump.SelectedItem = jump.Items.Cast<object>().First(c => c.ToString() == "15 °C in 5 s");
+                string config = Path.Combine(data, "config.json");
+                check(await Until(() => File.Exists(config) && File.ReadAllText(config).Replace(" ", "").Contains("\"spike_jump\":15")) && ThermalsSettings.Read().SpikeJump == 15,
+                    "THERM-11 changing the spike jump saves it and sends it to the service (configure)");
+                settings.ShowServices(); await settings.RefreshServices(); await Settle();
+                var serviceChips = (settings.HardwareServiceChips.ItemsSource as IEnumerable<SettingsWindow.ServiceChip> ?? []).Select(c => c.Text).ToArray();
+                var serviceTiles = (settings.HardwareServiceTiles.ItemsSource as IEnumerable<SettingsWindow.ServiceTile> ?? []).Select(t => t.Label).ToArray();
+                check(serviceChips.Contains("Running") && serviceChips.Contains("CPU temperature") && serviceChips.Length == 3 && serviceTiles.Contains("Uptime") && serviceTiles.Contains("Samples") && serviceTiles.Contains("History on disk"),
+                    "THERM-11 Settings, Services shows the hardware service's state, CPU temperature, memory, uptime, samples and history: " + string.Join(", ", serviceChips.Take(2).Concat(serviceTiles)));
+            }
+            finally { settings.Close(); }
+
+            // THERM-12: get_thermals on the --performance-mcp server, through the test pipe.
+            await VerifyThermalsMcp(check);
+
+            ThermalsHost.Stop();
+            check(ThermalsHost.Current == null, "THERM-05 the helper's thermals end with it");
+
+            // THERM-03: history across a restart (the 10 s tier needs a bucket boundary first).
+            var wait = TimeSpan.FromSeconds(22) - (DateTimeOffset.UtcNow - serviceStarted);
+            if (wait > TimeSpan.Zero) await Task.Delay(wait);
+            bool stopped = await StopService(service);
+            var restart = DateTimeOffset.UtcNow;
+            service = Service();
+            using var fresh = new NetworkClient(pipe, "hardware service");
+            HardwareSeries before = null;
+            await UntilAsync(async () =>
+            {
+                using var c = new CancellationTokenSource(3000);
+                try
+                {
+                    var answer = await fresh.RequestAsync("history", new { metric = "cpu_temp", from = restart.AddHours(-1).ToString("O", CultureInfo.InvariantCulture), to = DateTimeOffset.UtcNow.ToString("O", CultureInfo.InvariantCulture) }, c.Token);
+                    before = answer is { } a ? HardwareSeries.Parse("cpu_temp", a) : null;
+                }
+                catch (Exception e) when (e is InvalidOperationException or OperationCanceledException or IOException) { before = null; }
+                return before?.Points.Any(p => p.T < restart.ToUnixTimeMilliseconds()) == true;
+            }, 15000);
+            int kept = before?.Points.Count(p => p.T < restart.ToUnixTimeMilliseconds()) ?? 0;
+            check(stopped && kept > 0 && before.Points.Where(p => p.T < restart.ToUnixTimeMilliseconds()).Any(p => p.Max == 90),
+                $"THERM-03 the console instance stops cleanly when its input closes, and a restarted one answers the history it wrote before ({kept} points before the restart)");
+        }
+        finally
+        {
+            ThermalsHost.Stop();
+            if (!service.HasExited) await StopService(service);
+            service.Dispose();
+            stopThrm.Cancel(); await thrmServing;
+            ThermalsHost.LaunchesForVerification = null; ThermalsView.Verifying = false; StabilityWatcher.FixtureEvents = null;
+        }
+    }
+
+    // THERM-12: the MCP tool, read only, against the console instance's test pipe (the child inherits it).
+    static async Task VerifyThermalsMcp(Action<bool, string> check)
+    {
+        string profile = Path.Combine(Settings.Dir, "mcp-thermals"); Directory.CreateDirectory(profile);
+        File.WriteAllText(Path.Combine(profile, "settings.txt"), "performance.record=0\n");
+        var start = new ProcessStartInfo(Program.Executable) { UseShellExecute = false, CreateNoWindow = true, RedirectStandardInput = true, RedirectStandardOutput = true, RedirectStandardError = true };
+        start.ArgumentList.Add("--performance-mcp"); start.Environment["PATHWEFT_PROFILE"] = profile;
+        using var child = Process.Start(start)!; var errors = child.StandardError.ReadToEndAsync(); int id = 0;
+        async Task<JsonElement> Call(string method, object parameters)
+        {
+            await child.StandardInput.WriteLineAsync(JsonSerializer.Serialize(new { jsonrpc = "2.0", id = ++id, method, @params = parameters })); await child.StandardInput.FlushAsync();
+            using var response = JsonDocument.Parse(await child.StandardOutput.ReadLineAsync() ?? "{}"); return response.RootElement.Clone();
+        }
+        static (bool Error, JsonElement Data, string Text) Result(JsonElement reply)
+        {
+            var result = reply.GetProperty("result"); string text = result.GetProperty("content")[0].GetProperty("text").GetString();
+            bool error = result.GetProperty("isError").GetBoolean();
+            return (error, error ? default : JsonDocument.Parse(text).RootElement.Clone(), text);
+        }
+        await Call("initialize", new { protocolVersion = "2025-06-18", capabilities = new { }, clientInfo = new { name = "Pathweft THERM-12 check", version = "1" } });
+        await child.StandardInput.WriteLineAsync("{\"jsonrpc\":\"2.0\",\"method\":\"notifications/initialized\"}"); await child.StandardInput.FlushAsync();
+        var tools = (await Call("tools/list", new { })).GetProperty("result").GetProperty("tools").EnumerateArray().ToArray();
+        var tool = tools.FirstOrDefault(t => t.GetProperty("name").GetString() == "get_thermals");
+        check(tool.ValueKind == JsonValueKind.Object && tool.GetProperty("annotations").GetProperty("readOnlyHint").GetBoolean(), "THERM-12 get_thermals is listed and read only");
+        var answer = Result(await Call("tools/call", new { name = "get_thermals", arguments = new { metric = "cpu_temp", last_minutes = 10, limit = 5 } }));
+        bool shaped = !answer.Error && answer.Data.GetProperty("snapshot").GetProperty("reading").GetProperty("cpu_temp").GetDouble() == 90
+            && answer.Data.GetProperty("health").GetProperty("pawnio").GetBoolean() && answer.Data.GetProperty("history").GetProperty("series").ValueKind == JsonValueKind.Object
+            && answer.Data.GetProperty("spikes").ValueKind is JsonValueKind.Object or JsonValueKind.Array && answer.Data.GetProperty("stability").ValueKind == JsonValueKind.Array
+            && answer.Data.GetProperty("stability_available").ValueKind is JsonValueKind.True or JsonValueKind.False;
+        check(shaped, "THERM-12 get_thermals answers the reading, maximums, health, a metric's history, the spikes and the stability events" + (shaped ? "" : ": " + answer.Text[..Math.Min(300, answer.Text.Length)]));
+        var bad = Result(await Call("tools/call", new { name = "get_thermals", arguments = new { metric = "fan_rpm" } }));
+        check(bad.Error && bad.Text.Contains("metric must be one of"), "THERM-12 an unknown metric is refused: " + bad.Text);
+        child.StandardInput.Close(); await child.WaitForExitAsync();
+        check(child.ExitCode == 0 && (await errors).Length == 0, "THERM-12 the MCP server exits cleanly");
+    }
+}
+#endif

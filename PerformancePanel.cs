@@ -67,7 +67,7 @@ internal sealed partial class PerformancePanel : StackPanel,IAsyncDisposable
             button.Click+=(_,_)=>{if(index==Network)OpenNetworkTab(0);else Select(index);};(i==Network?networkCards:cards).Children.Add(button);
         }
         Children.Add(cards);Children.Add(networkCards);
-        BuildAnalysis();BuildNetwork();
+        BuildAnalysis();BuildNetwork();BuildThermals();
         int density=-1;
         SizeChanged+=(_,_)=>
         {
@@ -121,17 +121,18 @@ internal sealed partial class PerformancePanel : StackPanel,IAsyncDisposable
         selected=index;details.Visibility=index<0?Visibility.Collapsed:Visibility.Visible;
         sortProperty=null;
         ShowCards();
-        details.Padding=new Thickness(16,index==Network?12:48,16,14);
+        details.Padding=new Thickness(16,index is Network or Thermals?12:48,16,14);
         SetDetailKind();
         for(int i=0;i<6;i++)buttons[i].Tag=i==index?"on":null;
-        if(index==Network)ShowNetwork();else{networkCancel?.Cancel();if(!networkOnly)protectCancel?.Cancel();if(details.Child!=analysisScroll)details.Child=analysisScroll;}
+        thermalsCard.Tag=index==Thermals?"on":null;
+        if(index==Network)ShowNetwork();else{networkCancel?.Cancel();if(!networkOnly)protectCancel?.Cancel();if(index==Thermals)ShowThermals();else if(details.Child!=analysisScroll)details.Child=analysisScroll;}
         MarkNetworkWidgets();
         ConfigureTable();Refresh();_ = UpdateScope();
         AnalysisChanged?.Invoke();
-        if(index>=0&&index!=Network){if(index==Drive&&analysisView==2)analysisView=0;ChangedAnalysis();}
-        if(index<0||index==Network){historyCancel?.Cancel();followTimer.Stop();}
+        if(index>=0&&index!=Network&&index!=Thermals){if(index==Drive&&analysisView==2)analysisView=0;ChangedAnalysis();}
+        if(index<0||index is Network or Thermals){historyCancel?.Cancel();followTimer.Stop();}
         if(index>=0&&index!=previous)Motion.Swap(details);
-        if(hadFocus){if(index>=0)table.Focus();else if(previous>=0)buttons[previous].Focus();}
+        if(hadFocus){if(index>=0)table.Focus();else if(previous==Thermals)thermalsCard.Focus();else if(previous>=0)buttons[previous].Focus();}
     }
     void ConfigureTable()
     {
@@ -185,6 +186,7 @@ internal sealed partial class PerformancePanel : StackPanel,IAsyncDisposable
             while(folderHistory.Count>0&&(folderHistory.Count>=3600||now-folderHistory.Peek().Time>=TimeSpan.FromHours(1)))folderHistory.Dequeue();
             folderHistory.Enqueue((now,report.Running?report.Rows.Sum(x=>x.Total):null));
         }
+        ThermalsSubtitles();
         buttons[Cpu].ToolTip="CPU · "+values[Cpu].Text+" · "+subtitles[Cpu].Text;
         buttons[Ram].ToolTip="Physical system RAM · "+values[Ram].Text+" · "+subtitles[Ram].Text;
         buttons[Gpu].ToolTip=(adapter?.Name??"GPU unavailable")+" · "+subtitles[Gpu].Text;
@@ -198,7 +200,7 @@ internal sealed partial class PerformancePanel : StackPanel,IAsyncDisposable
         graphs[Drive].Set(recent.Select(x=>{var d=WindowsPerformanceCounters.ForDisk(x,diskNumber);return(x.Time,d?.Read+d?.Write);}).ToArray());
         graphs[Folder].Set(folderHistory.ToArray());
         RefreshNetworkCard();
-        if(selected<0||selected==Network)return;
+        if(selected<0||selected is Network or Thermals)return;
         columnsButton.Visibility=selected is Cpu or Ram&&!Historical?Visibility.Visible:Visibility.Collapsed;
         processFilter.Visibility=selected is Cpu or Ram||selected==Gpu&&analysisView==2?Visibility.Visible:Visibility.Collapsed;
         UpdateNavigation();
@@ -288,7 +290,7 @@ internal sealed partial class PerformancePanel : StackPanel,IAsyncDisposable
     static async Task Retire(PerformanceIoClient client,Task previous){await previous.ConfigureAwait(false);await client.DisposeAsync().ConfigureAwait(false);}
     public async ValueTask DisposeAsync()
     {
-        disposed=true;ControlDCollector.Changed-=ControlDChanged;controldCancel?.Cancel();filterDelay.Stop();followTimer.Stop();networkTimer.Stop();networkDigestTimer.Stop();scannerTimer.Stop();scannerCancel?.Cancel();networkCancel?.Cancel();historyCancel?.Cancel();hoverCancel?.Cancel();metadataStopped.Cancel();appChartCancel?.Cancel();
+        disposed=true;DisposeThermals();ControlDCollector.Changed-=ControlDChanged;controldCancel?.Cancel();filterDelay.Stop();followTimer.Stop();networkTimer.Stop();networkDigestTimer.Stop();scannerTimer.Stop();scannerCancel?.Cancel();networkCancel?.Cancel();historyCancel?.Cancel();hoverCancel?.Cancel();metadataStopped.Cancel();appChartCancel?.Cancel();
         // Closed can synchronously drain us on the UI thread. Wait only for
         // native/background reads, never their UI presentation continuation.
         try{await Task.WhenAll(historyWork,hoverWork,metadataRead,appChartRead,healthWork,handleWork).ConfigureAwait(false);}

@@ -9,7 +9,7 @@
     <AssemblyName>Pathweft</AssemblyName>
     <Product>Pathweft</Product>
     <Company>Darkaxt</Company>
-    <Version>1.1.222</Version>
+    <Version>1.1.223</Version>
     <!-- WPF windows without their own Icon use this one, so every window gets it -->
     <ApplicationIcon>app.ico</ApplicationIcon>
     <ApplicationManifest>app.manifest</ApplicationManifest>
@@ -58,6 +58,9 @@
     <!-- NET-01: the Pathweft network monitor service, built from native/pathweft-network through the Rust gate. -->
     <None Condition="'$(NetworkServiceRoot)' != ''" Include="$(NetworkServiceRoot)\pathweft-netd.exe" Link="services\network\pathweft-netd.exe" CopyToOutputDirectory="PreserveNewest" />
     <None Condition="'$(NetworkServiceRoot)' != ''" Include="native\pathweft-network\THIRD-PARTY-LICENSES.txt" Link="services\network\THIRD-PARTY-LICENSES.txt" CopyToOutputDirectory="PreserveNewest" />
+    <!-- THERM-01: the Pathweft hardware service, published from native/pathweft-hardware through the .NET gate. -->
+    <None Condition="'$(HardwareServiceRoot)' != ''" Include="$(HardwareServiceRoot)\pathweft-hardwared.exe" Link="services\hardware\pathweft-hardwared.exe" CopyToOutputDirectory="PreserveNewest" />
+    <None Condition="'$(HardwareServiceRoot)' != ''" Include="native\pathweft-hardware\THIRD-PARTY-LICENSES.txt" Link="services\hardware\THIRD-PARTY-LICENSES.txt" CopyToOutputDirectory="PreserveNewest" />
     <!-- PREVIEW-BLEND: the .blend preview converter, built from native/pathweft-blend through the Rust gate. -->
     <None Condition="'$(BlendConverterRoot)' != ''" Include="$(BlendConverterRoot)\pathweft-blend.exe" Link="Blend\pathweft-blend.exe" CopyToOutputDirectory="PreserveNewest" />
     <None Condition="'$(BlendConverterRoot)' != ''" Include="native\pathweft-blend\vendor\LICENSE-MIT" Link="Blend\LICENSE-MIT.txt" CopyToOutputDirectory="PreserveNewest" />
@@ -84,6 +87,7 @@
     <None Include="$(F3DRuntimeRoot)\share\licenses\**\*" Link="F3D\licenses\%(RecursiveDir)%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
     <Compile Remove="tests\**\*.cs" />
     <Compile Remove="vendor\**\*.cs" />
+    <Compile Remove="native\**\*.cs" />
     <Compile Include="tests\Dependency117Checks.cs" Condition="'$(Configuration)' == 'Debug'" />
     <Compile Include="tests\UpdateProgressObserver.cs" Condition="'$(Configuration)' == 'Debug'" />
     <None Include="vendor\**\*.txt" Exclude="vendor\Office\licenses\**\*" CopyToOutputDirectory="PreserveNewest" />

@@ -544,12 +544,25 @@ public partial class MainWindow : Window
         active.FocusList();
     }
 
+    /// THERM-06: the taskbar readout's Settings (Settings, Thermals) and "Open Thermals page" (Performance, Thermals).
+    async void OpenThermals(string what)
+    {
+        if (what == "settings") { OpenSettings(); settingsWindow?.SelectThermals(); }
+        else if (what == "page")
+        {
+            if (Mode != SpecialMode.Performance) await ToggleMode(SpecialMode.Performance);
+            performance.Select(PerformancePanel.Thermals);
+        }
+    }
+
     /// SAB-06: "?search=<text>" opens a new This PC tab searching the index for the text.
     internal const string SearchRequest = "?search=";
     /// SAB-09: the Start menu's See more results with its match toggles on: "?search-match=<flags>;<text>".
     internal const string MatchedSearchRequest = "?search-match=";
     /// SAB-09: Space on a Start menu search result: "?preview=<path>" shows it in Pathweft's preview window.
     internal const string PreviewRequest = "?preview=";
+    /// THERM-06: the taskbar readout (Pathweft helper) asks for "?thermals=settings" or "?thermals=page".
+    internal const string ThermalsRequest = "?thermals=";
     internal static string SearchRequestFor(string text, FileExplorer.Search.SearchMatchOptions match) =>
         match == FileExplorer.Search.SearchMatchOptions.None ? SearchRequest + text : MatchedSearchRequest + (int)match + ";" + text;
 
@@ -573,6 +586,12 @@ public partial class MainWindow : Window
             if (semi <= 0 || !int.TryParse(rest[..semi], out int flags)) return;
             pane.NewStartTab(); SetActive(pane);
             if (rest.Length > semi + 1) pane.SearchMatching(rest[(semi + 1)..], (FileExplorer.Search.SearchMatchOptions)(flags & 15));
+            return;
+        }
+        if (path.StartsWith(ThermalsRequest, StringComparison.Ordinal))
+        {
+            var what = path[ThermalsRequest.Length..];
+            Dispatcher.BeginInvoke(() => OpenThermals(what), System.Windows.Threading.DispatcherPriority.ApplicationIdle);
             return;
         }
         // at a first start the window is shown first, so the preview opens over it

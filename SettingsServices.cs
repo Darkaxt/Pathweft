@@ -29,7 +29,46 @@ public partial class SettingsWindow
 
     internal async Task RefreshServices()
     {
-        await Task.WhenAll(RefreshIndex(), RefreshNetworkService());
+        await Task.WhenAll(RefreshIndex(), RefreshNetworkService(), RefreshHardwareService());
+    }
+
+    internal const string HardwareServiceName = "PathweftHardware";
+    void HardwareServiceThermals_Click(object sender, RoutedEventArgs e) => SelectThermals();
+
+    /// THERM-12: the hardware service's state, uptime, samples, PawnIO (CPU temperature) and its data on disk.
+    internal async Task RefreshHardwareService()
+    {
+        string state = ServiceState(HardwareServiceName, out _);
+        Thermals.HardwareHealth health = null; string failure = null;
+        try { using var cancel = new CancellationTokenSource(TimeSpan.FromSeconds(3)); health = await Thermals.HardwareClient.HealthAsync(cancel.Token); }
+        catch (Exception ex) when (ex is InvalidOperationException or IOException or OperationCanceledException) { failure = ex.Message; }
+        Brush accent = ServiceBrush("Accent"), high = ServiceBrush("RiskHigh"), caution = ServiceBrush("RiskCaution");
+        if (health == null)
+        {
+            HardwareServiceStatus.Text = state switch
+            {
+                "Not installed" => "The taskbar readout, Thermals and the CPU and GPU temperatures need it; Pathweft's setup installs it.",
+                "Running" => "The service runs but does not answer" + (failure is { Length: > 0 } why ? ": " + why : "."),
+                _ => "No temperatures until it runs again.",
+            };
+            HardwareServiceStatus.Visibility = Visibility.Visible;
+            HardwareServiceChips.ItemsSource = new[] { new ServiceChip(state == "Running" ? "Not answering" : state, state == "Not installed" ? caution : high) };
+            HardwareServiceTiles.Visibility = Visibility.Collapsed;
+            return;
+        }
+        HardwareServiceStatus.Visibility = Visibility.Collapsed;
+        var chips = new List<ServiceChip> { new("Running", accent), new(health.PawnIo ? "CPU temperature" : "No CPU temperature (needs PawnIO)", health.PawnIo ? accent : caution) };
+        if (ProcessMemory("pathweft-hardwared") is { } memory) chips.Add(new(memory, null));
+        HardwareServiceChips.ItemsSource = chips;
+        var tiles = new List<ServiceTile>();
+        if (health.Uptime is { } up) tiles.Add(Tile(Uptime(up), "Uptime"));
+        tiles.Add(Tile(health.Samples.ToString("N0", CultureInfo.CurrentCulture), "Samples", health.LastSample is { } last ? "last " + Ago(last) : null));
+        if (health.Errors > 0) tiles.Add(Tile(health.Errors.ToString("N0", CultureInfo.CurrentCulture), "Read errors", null, high));
+        tiles.Add(Tile(MainWindow.Fmt(health.DataBytes), "History on disk"));
+        if (health.CpuName is { Length: > 0 } cpu) tiles.Add(Tile(cpu, "CPU"));
+        if (health.GpuName is { Length: > 0 } gpu) tiles.Add(Tile(gpu, "GPU"));
+        HardwareServiceTiles.ItemsSource = tiles;
+        HardwareServiceTiles.Visibility = Visibility.Visible;
     }
 
     async void ServicesRefresh_Click(object sender, RoutedEventArgs e) => await RefreshServices();

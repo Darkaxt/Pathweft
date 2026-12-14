@@ -15,7 +15,7 @@ namespace FileExplorer;
 // make use the approved administrator session (MCP-06), never a prompt.
 internal static partial class McpTools
 {
-    internal static readonly string[] Tools=["get_maintenance","get_maintenance_changes","list_folder","get_file_details","get_folder_size","search_files","get_boots","get_system_changes","get_insights","get_index_status","get_content_status","get_content_state","get_network_usage","get_network_connections","get_controld_status","get_controld_decisions","get_controld_summary","get_controld_rule","set_controld_rule","get_firewall_blocks","set_firewall_block"];
+    internal static readonly string[] Tools=["get_maintenance","get_maintenance_changes","list_folder","get_file_details","get_folder_size","search_files","get_boots","get_system_changes","get_insights","get_index_status","get_content_status","get_content_state","get_network_usage","get_network_connections","get_controld_status","get_controld_decisions","get_controld_summary","get_controld_rule","set_controld_rule","get_firewall_blocks","set_firewall_block","get_thermals"];
     static readonly string[] Categories=["Cleanup","Startup","Services","Windows tweaks","Windows apps","Security check"];
     static readonly string[] Ranged=["last_minutes","from","to","limit"];
     static readonly Dictionary<string,string[]> Allowed=new()
@@ -31,7 +31,8 @@ internal static partial class McpTools
         ["get_controld_status"]=[],["get_controld_decisions"]=["last_minutes","from","to","endpoint","domain","decision","offset","limit"],
         ["get_controld_summary"]=["last_minutes","from","to","endpoint"],["get_controld_rule"]=["domain","endpoint"],
         ["set_controld_rule"]=["domain","action","endpoint","enabled","folder","comment"],
-        ["get_firewall_blocks"]=[],["set_firewall_block"]=["app","direction","block"]
+        ["get_firewall_blocks"]=[],["set_firewall_block"]=["app","direction","block"],
+        ["get_thermals"]=["metric","last_minutes","from","to","limit"] // THERM-12
     };
     // Bounded page of rows: the total is always reported, and whether more remain.
     // MCP-09 (owner, 2026-11-24: "If you, the owner of this product, couldn't tell the pagination system in the MCP...
@@ -117,6 +118,7 @@ internal static partial class McpTools
             case "get_controld_rule":return await ControlDRuleOf(arguments,cancel);
             case "set_controld_rule":return await SetControlDRule(arguments,cancel);
             case "get_firewall_blocks":return await FirewallBlocks(cancel);
+            case "get_thermals":return await ThermalsAnswer(arguments,arguments.Integer("limit",20,1,500),cancel);
             case "set_firewall_block":return await SetFirewallBlock(arguments,cancel);
             case "search_files":
             {
@@ -397,12 +399,14 @@ internal static partial class McpTools
             "set_controld_rule"=>"Asks the owner to block, allow (bypass) or remove a domain's custom rule in the Control D profile an endpoint uses (default the main endpoint); enabled, folder (a folder name, empty for none) and comment adjust a block or allow rule. Pathweft shows its own review window on the owner's desktop; nothing changes unless the owner presses Apply. Pathweft then writes the rule with its saved token, reads it back and answers state: Confirmed, Not confirmed, Not applied, Write token needed, Nothing to change or Declined (closed, cancelled, or no answer within 10 minutes). The token is never exposed. Spoof and redirect rules are not changed.",
             "get_firewall_blocks"=>"Pathweft's own firewall blocks: per app (id and name) and direction (in, out) whether a Windows Defender Firewall rule made by Pathweft blocks it and whether that rule is still present, whether Protect is on, folder blocks and the count of migrated rules. Other firewall rules are not listed. Read-only.",
             "set_firewall_block"=>"Asks the owner to block or allow again one app's incoming (in) or outgoing (out) traffic with Pathweft's own firewall rule, the same as the Protect switches in Pathweft's Network view; app is an identity id from get_network_usage. Pathweft shows its own review window on the owner's desktop; nothing changes unless the owner presses Apply. The network service then changes the rule and Pathweft reads its rules back: state Confirmed, Not confirmed, Not applied, Nothing to change or Declined (closed, cancelled, or no answer within 10 minutes). Windows, Tailscale and Pathweft programs are never blocked.",
+            "get_thermals"=>"Temperatures and more from the Pathweft hardware service, the one sensor reader behind the taskbar readout and the Thermals page: the latest reading (CPU and GPU temperature, usage, power and clocks, voltages, GPU memory, RAM, network and disk rates, fans; null is unreadable, never 0), the maximum CPU and GPU temperature since the last reset, the service's health (uptime, samples, PawnIO for CPU temperature), the history of one metric (default cpu_temp) over a range (default the last 60 minutes, up to 366 days; [unix ms, average, maximum] points), the newest spikes (limit, default 20) and the stability events (hardware errors, blue screens, unexpected shutdowns) of the last 7 days with whether each is new. Read-only.",
             "get_system_changes"=>"Windows updates and driver/feature changes from Windows' logs plus installed-app changes Pathweft already saved (no new baseline is taken). Defaults to the last 30 days.",
             _=>"Derived findings as in Pathweft's Insights view: memory pressure, large memory holders, sustained CPU, slower Windows startup. Defaults to the last 30 days."
         },
         inputSchema=new{type="object",properties=Allowed[name].ToDictionary(x=>x,x=>(object)(x switch
         {
             "category"=>new{type="string",@enum=Categories},
+            "metric"=>new{type="string",@enum=Thermals.HardwareClient.HistoryMetrics,description="History metric (default cpu_temp)"},
             "target"=>new{type="string",maxLength=200,description="Cleanup target id, e.g. user-temp"},
             "folder" when name=="set_controld_rule"=>new{type="string",maxLength=200,description="Rule folder name in the profile; empty for no folder (default: the rule's current folder)"},
             "path" or "folder"=>new{type="string",maxLength=32767,description="Absolute local or UNC path"},
@@ -413,7 +417,7 @@ internal static partial class McpTools
             "match_path" or "match_case" or "whole_word" or "regex" or "descending" or "visible_only"=>new{type="boolean"},
             "offset"=>new{type="integer",minimum=0,description="Rows to skip (default 0). Continue a listing with the previous answer's next_offset"},
             "limit"=>new{type="integer",minimum=1,maximum=500,description="Rows per page (default 100, at most 500). A full page is not a cap: total, has_more and next_offset tell whether more rows follow"},
-            "last_minutes"=>new{type="integer",minimum=1,maximum=name.StartsWith("get_network_")||name.StartsWith("get_controld_")?NetworkMaxMinutes:43200},
+            "last_minutes"=>new{type="integer",minimum=1,maximum=name.StartsWith("get_network_")||name.StartsWith("get_controld_")||name=="get_thermals"?NetworkMaxMinutes:43200},
             "app"=>new{type="integer",minimum=1,description="Network app identity id, as in get_network_usage rows (app)"},
             "endpoint"=>new{type="string",maxLength=200,description="Control D endpoint id or name, as in get_controld_status"},
             "domain"=>new{type="string",maxLength=253,description="Domain name, e.g. example.com"},

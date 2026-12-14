@@ -1,6 +1,14 @@
 # Every release's notes, newest first, shown by What's new (WhatsNewWindow.cs).
 # "## version | date | title", then the notes: "- " a point, a line in ** ** a heading, anything else a paragraph.
 
+## 1.1.223 | 2026-12-14 | Thermals: the taskbar readout and the Thermals page
+- **Taskbar readout**: Settings → Thermals shows CPU and GPU readings on the taskbar, left of the notification area, with warm and hot colours, a click panel and a right-click menu. It replaces the separate taskbar-thermals app.
+- **Alerts**: a notification when the CPU or GPU stays hot, and for new hardware errors, blue screens and unexpected shutdowns.
+- **Performance → Thermals**: a Thermals widget in the Performance strip opens graphs of temperature, power and usage, the spike log and the stability events. The CPU and GPU cards show their temperature.
+- **Hardware service**: Setup installs Pathweft's hardware service, which reads the sensors once a second and keeps the history and the spike log. Settings → Services shows it.
+- **Agents (MCP)**: agents can read the thermals: readings, maximums, history, spikes and stability events.
+- **Control D Policy**: with All devices, a picker lists every profile with the devices using it; before, only the main device's profile was shown.
+
 ## 1.1.222 | 2026-12-14 | One set of time windows, 3 hours by default
 - **Time ranges**: the Traffic Monitor, Control D and the Performance pages offer the same windows: 5 minutes, 15 minutes, 1 hour, 3 hours, 8 hours, 24 hours, 7 days, 30 days and 12 months, each up to the history it keeps. Every picker opens on 3 hours.
 - **Control D tab**: the range now goes up to the days the log keeps (Settings, Control D), up to 30 days.
@@ -360,16 +368,16 @@
 - **Rules optimizer**: Protect shows an app as Blocked whenever any Windows Firewall rule blocks it (Windows, GlassWire or yours) and names the rule. Rules reports duplicates, rules for missing programs, allow rules a block overrides and Group Policy rules; Remove stale rules clears Pathweft's own rules for programs that are gone. Rules Pathweft did not create are never changed.
 - **Log**: programs that used the network for the first time, by day, with Mute and Snooze 7 days.
 
-## 1.1.148 | 2026-12-04 | Network monitor
-- **Network monitor**: Pathweft now records every app's network traffic with its own service, measured from Windows' own network events: no driver, no packet capture, and nothing is ever blocked. History is kept for up to 12 months, with periods that were not recorded shown as gaps.
-- **Network view**: the Network card in the performance panel shows the current download and upload; its view shows each app's traffic live or over an hour, a day, a week, a month or a year, split between Internet, LAN, Tailscale and Local, and the hosts an app talked to.
-- **New apps**: programs that used the network for the first time are listed, grouped so builds and signed programs stay quiet; only an unsigned program, or one whose publisher or signature changed, is announced.
-- **MCP**: assistants can read network usage and connections through Pathweft's read-only MCP tools.
-
-## 1.1.147 | 2026-12-04 | New-program dots and counters, Default dark glass as StartAllBack's
-- **New programs in All Programs**: a new program has a small dot in your accent colour after its name, and All Programs and its folders show how many new programs they hold in a small counter. No row is filled any more: All Programs was drawn grey when nothing was new.
-- **Default dark glass**: the dark Start menu's panel is a touch lighter and its bottom band clearer, matching StartAllBack's over dark and light wallpapers.
-
+## 1.1.148 | 2026-12-04 | Network monitor
+- **Network monitor**: Pathweft now records every app's network traffic with its own service, measured from Windows' own network events: no driver, no packet capture, and nothing is ever blocked. History is kept for up to 12 months, with periods that were not recorded shown as gaps.
+- **Network view**: the Network card in the performance panel shows the current download and upload; its view shows each app's traffic live or over an hour, a day, a week, a month or a year, split between Internet, LAN, Tailscale and Local, and the hosts an app talked to.
+- **New apps**: programs that used the network for the first time are listed, grouped so builds and signed programs stay quiet; only an unsigned program, or one whose publisher or signature changed, is announced.
+- **MCP**: assistants can read network usage and connections through Pathweft's read-only MCP tools.
+
+## 1.1.147 | 2026-12-04 | New-program dots and counters, Default dark glass as StartAllBack's
+- **New programs in All Programs**: a new program has a small dot in your accent colour after its name, and All Programs and its folders show how many new programs they hold in a small counter. No row is filled any more: All Programs was drawn grey when nothing was new.
+- **Default dark glass**: the dark Start menu's panel is a touch lighter and its bottom band clearer, matching StartAllBack's over dark and light wallpapers.
+
 ## 1.1.146 | 2026-12-04 | New programs and the Windows 7 search box as StartAllBack's
 - **New programs**: a program is highlighted as new by StartAllBack's own rule: installed at least two hours after the Start menu was first set up, in the last 7 days, and not opened yet. Packaged apps from the Store are highlighted too. On a fresh account, or right after installing, the programs that came with it are no longer all marked new.
 - **New programs in the left column**: as in StartAllBack, a new program is listed in the left column after the programs you use, newest first, while there is room, drawn as StartAllBack draws it: Windows 7's orange row under the Windows 7 style, a faint warm row under Default.

@@ -175,6 +175,15 @@ structured errors, and paths must be absolute local or UNC.
 - Firewall: get_firewall_blocks lists Pathweft's own blocks (app, name,
   direction, whether the rule is still present), whether Protect is on, folder
   blocks and the count of migrated rules.
+- Thermals (THERM-12, S194): get_thermals(metric, last_minutes, from, to,
+  limit) reads Pathweft's hardware service: `snapshot` (the current reading,
+  the CPU and GPU maximums and since when, the last spike, stale), `health`
+  (version, uptime, samples, CPU temperature availability), `history` of one
+  metric (cpu_temp default, cpu_load, cpu_power, gpu_temp, gpu_load, gpu_power,
+  gpu_mem_temp; last 60 minutes default) as [time, average, maximum] points,
+  `spikes` (newest first, `limit` default 20) and `stability` (WHEA errors,
+  unexpected shutdowns and blue screens from the last 7 days, with
+  `stability_available`). Read only.
 - Write tools (MCP-11, S189): set_controld_rule(domain, action block, allow or
   remove, endpoint, enabled, folder, comment) and set_firewall_block(app,
   direction in or out, block; allowing a direction Windows Firewall's default

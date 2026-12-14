@@ -50,6 +50,7 @@ public partial class MainWindow
             await WarmSampler178();await VerifyTimeline29(root,check);await VerifyMarkers178(root,check);await VerifyRedesign179(root,check);await VerifyRedesign180(root,check);await VerifyRedesign181(root,check);return;
         }
         if(Environment.GetEnvironmentVariable("PATHWEFT_SPECIALIST_SCENARIO")=="network"){await VerifyNetwork106(root,check);return;}
+        if(Environment.GetEnvironmentVariable("PATHWEFT_SPECIALIST_SCENARIO")=="thermals"){await VerifyThermals194(root,check);return;}
         if(Environment.GetEnvironmentVariable("PATHWEFT_SPECIALIST_SCENARIO")=="performance"){await VerifyPerformance18(root,check);return;}
         if(Environment.GetEnvironmentVariable("PATHWEFT_SPECIALIST_SCENARIO")=="performance-ui"){await VerifyPerformancePresentation18(root,check);return;}
         if(Environment.GetEnvironmentVariable("PATHWEFT_SPECIALIST_SCENARIO")=="performance-native"){await VerifyPerformanceNative18(root,check);return;}

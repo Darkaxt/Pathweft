@@ -1,0 +1,135 @@
+using System.Globalization;
+using System.Text.Json;
+
+namespace FileExplorer.Thermals;
+
+// THERM-01 (docs/THERMALS.md, pipe protocol v1): the hardware service's pipe, through the same kept-connection client
+// as the network service's (NetworkClient). The service is the only Pathweft component that reads the sensors
+// (THERM-02); the helper's readout, the Thermals page and the MCP all read them from here.
+internal static class HardwareClient
+{
+    internal const string ServicePipe = "Pathweft.Hardware.v1", ServiceName = "PathweftHardware";
+#if DEBUG
+    // Verification points Pathweft and the helper at a fake service or a console instance on a test pipe.
+    internal static NetworkClient Shared { get; } = new(Environment.GetEnvironmentVariable("PATHWEFT_VERIFY_HARDWARE_PIPE") is { Length: > 0 } pipe ? pipe : ServicePipe, "hardware service");
+#else
+    internal static NetworkClient Shared { get; } = new(ServicePipe, "hardware service");
+#endif
+
+    internal static async Task<HardwareSnapshot> SnapshotAsync(CancellationToken cancel)
+        => await Shared.RequestAsync("snapshot", null, cancel).ConfigureAwait(false) is { } root ? HardwareSnapshot.Parse(root) : null;
+
+    internal static async Task<HardwareHealth> HealthAsync(CancellationToken cancel)
+        => await Shared.RequestAsync("health", null, cancel).ConfigureAwait(false) is { } root ? HardwareHealth.Parse(root) : null;
+
+    internal static async Task<HardwareSeries> HistoryAsync(string metric, DateTimeOffset from, DateTimeOffset to, CancellationToken cancel)
+    {
+        var root = await Shared.RequestAsync("history", new { metric, from = from.ToUniversalTime().ToString("O", CultureInfo.InvariantCulture), to = to.ToUniversalTime().ToString("O", CultureInfo.InvariantCulture) }, cancel).ConfigureAwait(false);
+        return root is { } r ? HardwareSeries.Parse(metric, r) : null;
+    }
+
+    internal static async Task<HardwareSpike[]> SpikesAsync(int limit, CancellationToken cancel)
+    {
+        var root = await Shared.RequestAsync("spikes", new { limit = Math.Clamp(limit, 1, 1000) }, cancel).ConfigureAwait(false);
+        if (root is not { } r || !r.TryGetProperty("rows", out var rows) || rows.ValueKind != JsonValueKind.Array) return root == null ? null : [];
+        return rows.EnumerateArray().Select(HardwareSpike.Parse).Where(s => s != null).ToArray();
+    }
+
+    internal static Task<JsonElement?> ConfigureAsync(int spikeJump, int spikeHot, CancellationToken cancel)
+        => Shared.RequestAsync("configure", new { spike_jump = spikeJump, spike_hot = spikeHot }, cancel);
+
+    internal static Task<JsonElement?> ResetMaxAsync(CancellationToken cancel) => Shared.RequestAsync("reset_max", null, cancel);
+
+    // History metrics (THERMALS.md): the service keeps these four tiers deep.
+    internal static readonly string[] HistoryMetrics = ["cpu_temp", "cpu_load", "cpu_power", "gpu_temp", "gpu_load", "gpu_power", "gpu_mem_temp"];
+    internal static readonly TimeSpan HistoryKept = TimeSpan.FromDays(400);
+
+    internal static double? Number(JsonElement e, string name)
+        => e.ValueKind == JsonValueKind.Object && e.TryGetProperty(name, out var v) && v.ValueKind == JsonValueKind.Number && v.TryGetDouble(out double d) && double.IsFinite(d) ? d : null;
+    internal static string Text(JsonElement e, string name)
+        => e.ValueKind == JsonValueKind.Object && e.TryGetProperty(name, out var v) && v.ValueKind == JsonValueKind.String ? v.GetString() : null;
+    internal static DateTimeOffset? Time(JsonElement e, string name)
+        => Text(e, name) is { } s && DateTimeOffset.TryParse(s, CultureInfo.InvariantCulture, DateTimeStyles.RoundtripKind, out var t) ? t : null;
+}
+
+internal sealed record HardwareFan(string Name, double? Rpm);
+
+// THERM-02: one sample; null means unreadable, never 0.
+internal sealed record HardwareReading(
+    double? CpuTemp, double? CpuLoad, double? CpuPower, double? CpuClock, double? SocVoltage, double? CoreVoltage,
+    double? GpuTemp, double? GpuHotspot, double? GpuLoad, double? GpuPower, double? GpuMemClock, double? GpuMemTemp,
+    double? RamUsed, double? RamTotal, double? NetDown, double? NetUp, double? DiskRead, double? DiskWrite, HardwareFan[] Fans)
+{
+    internal static readonly HardwareReading Empty = new(null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, []);
+    internal double? RamLoad => RamUsed is { } used && RamTotal is { } total && total > 0 ? used * 100 / total : null;
+
+    internal static HardwareReading Parse(JsonElement r)
+    {
+        if (r.ValueKind != JsonValueKind.Object) return Empty;
+        double? N(string name) => HardwareClient.Number(r, name);
+        var fans = r.TryGetProperty("fans", out var f) && f.ValueKind == JsonValueKind.Array
+            ? f.EnumerateArray().Where(x => x.ValueKind == JsonValueKind.Object).Select(x => new HardwareFan(HardwareClient.Text(x, "name") ?? "Fan", HardwareClient.Number(x, "rpm"))).ToArray()
+            : [];
+        return new(N("cpu_temp"), N("cpu_load"), N("cpu_power"), N("cpu_clock"), N("soc_voltage"), N("core_voltage"),
+            N("gpu_temp"), N("gpu_hotspot"), N("gpu_load"), N("gpu_power"), N("gpu_mem_clock"), N("gpu_mem_temp"),
+            N("ram_used"), N("ram_total"), N("net_down"), N("net_up"), N("disk_read"), N("disk_write"), fans);
+    }
+}
+
+internal sealed record HardwareProcess(string Name, double Percent);
+
+// THERM-04: one spike row.
+internal sealed record HardwareSpike(DateTimeOffset Time, string Reason, double? Before, double? Temp, double? CpuLoad, double? GpuTemp, double? GpuLoad, HardwareProcess[] Top)
+{
+    internal static HardwareSpike Parse(JsonElement e)
+    {
+        if (e.ValueKind != JsonValueKind.Object || HardwareClient.Time(e, "t") is not { } t) return null;
+        var top = e.TryGetProperty("top", out var p) && p.ValueKind == JsonValueKind.Array
+            ? p.EnumerateArray().Where(x => x.ValueKind == JsonValueKind.Object).Select(x => new HardwareProcess(HardwareClient.Text(x, "name") ?? "", HardwareClient.Number(x, "percent") ?? 0)).ToArray()
+            : [];
+        return new(t, HardwareClient.Text(e, "reason") ?? "", HardwareClient.Number(e, "before"), HardwareClient.Number(e, "temp"),
+            HardwareClient.Number(e, "cpu_load"), HardwareClient.Number(e, "gpu_temp"), HardwareClient.Number(e, "gpu_load"), top);
+    }
+    // taskbar-thermals' wording: "jump +12°C" or "high temperature".
+    internal string ReasonText => Reason == "jump" && Temp is { } now && Before is { } was ? $"jump +{now - was:0}°C" : Reason == "hot" ? "high temperature" : Reason;
+    internal string TopText => string.Join("; ", Top.Select(x => $"{x.Name} {x.Percent:0}%"));
+}
+
+internal sealed record HardwareSnapshot(DateTimeOffset? Time, HardwareReading Reading, double? MaxCpu, double? MaxGpu, DateTimeOffset? MaxSince, HardwareSpike LastSpike, bool Stale)
+{
+    internal static HardwareSnapshot Parse(JsonElement root)
+    {
+        var reading = root.TryGetProperty("reading", out var r) ? HardwareReading.Parse(r) : HardwareReading.Empty;
+        root.TryGetProperty("max", out var max);
+        var spike = root.TryGetProperty("last_spike", out var s) ? HardwareSpike.Parse(s) : null;
+        bool stale = root.TryGetProperty("stale", out var st) && st.ValueKind == JsonValueKind.True;
+        return new(HardwareClient.Time(root, "t"), reading, HardwareClient.Number(max, "cpu_temp"), HardwareClient.Number(max, "gpu_temp"), HardwareClient.Time(max, "since"), spike, stale);
+    }
+}
+
+internal sealed record HardwareHealth(string Version, DateTimeOffset? Started, double? Uptime, long Samples, long Errors, DateTimeOffset? LastSample, string CpuName, string GpuName, bool PawnIo, long DataBytes)
+{
+    internal static HardwareHealth Parse(JsonElement root) => new(
+        HardwareClient.Text(root, "version"), HardwareClient.Time(root, "started"), HardwareClient.Number(root, "uptime_s"),
+        (long)(HardwareClient.Number(root, "samples") ?? 0), (long)(HardwareClient.Number(root, "errors") ?? 0), HardwareClient.Time(root, "last_sample"),
+        HardwareClient.Text(root, "cpu_name"), HardwareClient.Text(root, "gpu_name"),
+        root.TryGetProperty("pawnio", out var p) && p.ValueKind == JsonValueKind.True, (long)(HardwareClient.Number(root, "data_bytes") ?? 0));
+}
+
+// THERM-03: one metric's rows over a range: [t_ms, avg, max], oldest first, gaps omitted.
+internal sealed record HardwareSeries(string Metric, int Step, (long T, double? Avg, double? Max)[] Points)
+{
+    internal static HardwareSeries Parse(string metric, JsonElement root)
+    {
+        int step = (int)(HardwareClient.Number(root, "step_s") ?? 1);
+        var points = new List<(long, double?, double?)>();
+        if (root.TryGetProperty("points", out var p) && p.ValueKind == JsonValueKind.Array)
+            foreach (var row in p.EnumerateArray())
+            {
+                if (row.ValueKind != JsonValueKind.Array || row.GetArrayLength() < 3 || row[0].ValueKind != JsonValueKind.Number) continue;
+                double? V(JsonElement x) => x.ValueKind == JsonValueKind.Number && x.TryGetDouble(out double d) && double.IsFinite(d) ? d : null;
+                points.Add((row[0].GetInt64(), V(row[1]), V(row[2])));
+            }
+        return new(metric, Math.Max(1, step), points.ToArray());
+    }
+}

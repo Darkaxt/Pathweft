@@ -491,6 +491,14 @@
               <Button x:Name="NetworkServiceOpen" Content="Open the Network view" Style="{StaticResource Tab}" Click="NetworkServiceOpen_Click"/>
             </WrapPanel>
             <TextBlock x:Name="NetworkServiceActionStatus" Style="{StaticResource Hint}" Margin="0,6,0,0" TextWrapping="Wrap" AutomationProperties.LiveSetting="Polite"/>
+            <!-- THERM-12: the hardware service that reads the sensors for the taskbar readout, Thermals and the MCP tools. -->
+            <TextBlock Text="Hardware service" FontWeight="SemiBold" Margin="0,16,0,6"/>
+            <TextBlock x:Name="HardwareServiceStatus" TextWrapping="Wrap" Margin="0,2,0,4" AutomationProperties.Name="Hardware service status" AutomationProperties.LiveSetting="Polite"/>
+            <ItemsControl x:Name="HardwareServiceChips" ItemTemplate="{StaticResource ServiceChipTemplate}" ItemsPanel="{StaticResource ServiceChipPanel}" Margin="0,0,0,2" AutomationProperties.Name="Hardware service state" ToolTip="The Windows service (PathweftHardware) that reads temperatures, power, clocks and fans once a second for the taskbar readout, Performance, Thermals and the MCP tools, and keeps their history and the spike log. Setup installs and updates it."/>
+            <ItemsControl x:Name="HardwareServiceTiles" ItemTemplate="{StaticResource ServiceTileTemplate}" ItemsPanel="{StaticResource ServiceTilePanel}" Margin="0,4,-8,0" Visibility="Collapsed" AutomationProperties.Name="Hardware service figures"/>
+            <WrapPanel Margin="0,2,0,0">
+              <Button x:Name="HardwareServiceThermals" Content="Thermals settings" Style="{StaticResource Tab}" Click="HardwareServiceThermals_Click"/>
+            </WrapPanel>
             <!-- CTRLD-01: Control D, read with a token kept in Windows Credential Manager. -->
             <TextBlock Text="Control D" FontWeight="SemiBold" Margin="0,16,0,6"/>
             <CheckBox x:Name="ControlDBox" Content="Show Control D in the Network view" Click="ControlD_Click" ToolTip="A Control D widget and tab beside Traffic Monitor, Protect and Network Scanner, with Control D's DNS decisions collected in the background every minute"/>
@@ -520,6 +528,13 @@
             <Button x:Name="StartMenuCopy" Content="Copy from StartAllBack" Style="{StaticResource Ghost}" Click="StartMenuCopy_Click" HorizontalAlignment="Left" Padding="10,6" Margin="0,4,0,4"/>
             <TextBlock x:Name="StartMenuPageStatus" Style="{StaticResource Hint}"/>
             <StackPanel x:Name="StartMenuRows" Margin="0,8,0,0"/>
+          </StackPanel>
+        </Border>
+
+        <Border x:Name="ThermalsCard" Style="{StaticResource Card}">
+          <StackPanel>
+            <TextBlock Text="Thermals" Style="{StaticResource H}"/>
+            <StackPanel x:Name="ThermalsRows" Margin="0,4,0,0"/>
           </StackPanel>
         </Border>
 

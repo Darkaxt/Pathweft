@@ -75,8 +75,27 @@ public static class Agent
             using(signal)return signal.WaitOne(0)&&!process.HasExited;
         }
     }
-    /// Whether the helper has anything to do: Win+E, the Start menu, or both.
-    internal static bool Wanted=>Settings.TakeWinE||Settings.OwnStartMenu;
+    /// Whether the helper has anything to do: Win+E, the Start menu, the taskbar thermals readout or its alerts.
+    internal static bool Wanted=>Settings.TakeWinE||Settings.OwnStartMenu||Thermals.ThermalsSettings.Read() is {Readout:true} or {Alerts:true};
+    /// THERM-06: the readout menu's "Start with Windows" is the helper's own sign-in entry (no UAC prompt).
+    internal static bool StartsWithWindows=>OwnsStartup;
+    internal static void SetStartsWithWindows(bool on)
+    {
+        if(Settings.Profile!=null&&!Trial)throw new InvalidOperationException("A test profile cannot change the Pathweft helper.");
+        using var run=Registry.CurrentUser.CreateSubKey(StartupKey);
+        var current=run.GetValue(RunValue) as string;
+        if(current!=null&&current!=Command(Environment.ProcessPath))throw new InvalidOperationException("Another Pathweft copy owns the Pathweft helper.");
+        if(on)run.SetValue(RunValue,Command(Environment.ProcessPath));else run.DeleteValue(RunValue,false);
+    }
+    /// The running helper after its thermals were turned off from its own menu: with nothing else to do it removes its
+    /// sign-in entry and ends (Pathweft's window restarts it when a setting needs it again).
+    internal static void RetireIfUnwanted()
+    {
+        if(stop==null||Wanted)return;
+        try{if(OwnsStartup){using var run=Registry.CurrentUser.OpenSubKey(StartupKey,true);run?.DeleteValue(RunValue,false);}}
+        catch(Exception ex)when(ex is IOException or UnauthorizedAccessException or System.Security.SecurityException){Log("sign-in entry not removed: "+ex.GetType().Name);}
+        stop.Set();
+    }
     public static Task EnableAsync(string exe)=>Task.Run(()=>Enable(exe));
     /// After either setting changes: a running helper restarts with the new settings, or stops when neither is on.
     public static Task ApplyAsync(string exe)=>Task.Run(()=>
@@ -166,7 +185,8 @@ public static class Agent
         if(!first){single.Dispose();single=null;return 0;}
         stop=new EventWaitHandle(false,EventResetMode.AutoReset,StopEventName);
         ready=new EventWaitHandle(false,EventResetMode.ManualReset,ReadyEventName);
-        bool startMenu=Settings.OwnStartMenu;
+        bool startMenu=Settings.OwnStartMenu,keys=Settings.TakeWinE||startMenu;
+        var thermals=Thermals.ThermalsSettings.Read();
         if(startMenu)
         {
             // the menu follows Pathweft's colours (the whole palette, as the main window has it, and its changes);
@@ -178,6 +198,7 @@ public static class Agent
         // every key press and mouse move of the whole desktop until a low-level hook returns, so on the menu's UI thread
         // each moment it spent building rows or icons froze the owner's mouse in every program.
         bool mouse=false;
+        if(keys)
         using(var installed=new ManualResetEventSlim())
         {
             hookThread=new Thread(()=>
@@ -194,14 +215,17 @@ public static class Agent
             hookThread.Start();
             installed.Wait();
         }
-        if(hook==IntPtr.Zero){StartMenu.StartMenuHost.Stop();ready.Dispose();stop.Dispose();single.ReleaseMutex();single.Dispose();return 1;}
+        if(keys&&hook==IntPtr.Zero){StartMenu.StartMenuHost.Stop();ready.Dispose();stop.Dispose();single.ReleaseMutex();single.Dispose();return 1;}
         if(startMenu&&!mouse)Log("start menu: mouse hook unavailable, Win and Ctrl+Esc only");
+        // THERM-05: the taskbar readout, its alerts and the stability notices (Thermals/ThermalsHost.cs), on this UI thread.
+        if(thermals.Readout||thermals.Alerts){if(!startMenu)Appearance.Initialize();Thermals.ThermalsHost.Start();}
         waiting=ThreadPool.RegisterWaitForSingleObject(stop,(_,_)=>app.Dispatcher.BeginInvoke(()=>app.Shutdown()),null,-1,true);
         app.ShutdownMode=System.Windows.ShutdownMode.OnExplicitShutdown;
         app.Exit+=(_,_)=>
         {
-            ready.Reset();PostThreadMessage(hookThreadId,0x12,IntPtr.Zero,IntPtr.Zero);hookThread.Join(2000); // WM_QUIT: unhooked on their thread
-            StartMenu.StartMenuHost.Stop();waiting.Unregister(null);stop.Dispose();ready.Dispose();
+            ready.Reset();
+            if(hookThread!=null){PostThreadMessage(hookThreadId,0x12,IntPtr.Zero,IntPtr.Zero);hookThread.Join(2000);} // WM_QUIT: unhooked on their thread
+            Thermals.ThermalsHost.Stop();StartMenu.StartMenuHost.Stop();waiting.Unregister(null);stop.Dispose();ready.Dispose();
             File.Delete(OwnerPath);
             single.ReleaseMutex();single.Dispose();Log("stopped");
         };

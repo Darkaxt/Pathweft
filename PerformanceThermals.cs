@@ -1,0 +1,133 @@
+using System.Windows;
+using System.Windows.Automation;
+using System.Windows.Controls;
+using System.Windows.Threading;
+using FileExplorer.Thermals;
+
+namespace FileExplorer;
+
+// THERM-10: the Performance strip's Thermals widget, shown while the hardware service answers (no empty placeholder):
+// the CPU temperature, the GPU temperature in its subtitle and the last minute's CPU temperature line. It opens the
+// Thermals page (ThermalsView with the spike table and the stability events). The CPU and GPU cards show their
+// temperature in their subtitles.
+internal sealed partial class PerformancePanel
+{
+    internal const int Thermals=6;
+    readonly TextBlock thermalsValue=new(){Text="—",FontSize=20,FontWeight=FontWeights.SemiBold,TextTrimming=TextTrimming.CharacterEllipsis,Margin=new(5,0,0,0)};
+    readonly TextBlock thermalsSubtitle=new(){FontSize=11,TextTrimming=TextTrimming.CharacterEllipsis};
+    readonly TextBlock thermalsHeading=new(){Text="Thermals",FontSize=11,TextTrimming=TextTrimming.CharacterEllipsis,VerticalAlignment=VerticalAlignment.Center};
+    readonly PerformanceGraph thermalsGraph=new(){Height=18,Margin=new(0,5,0,0),Window=PerformanceGraph.CardWindow};
+    readonly Queue<(DateTimeOffset Time,double? Value)> thermalsLine=new();
+    readonly DispatcherTimer thermalsTimer=new(){Interval=TimeSpan.FromSeconds(1)};
+    Button thermalsCard;
+    Grid thermalsPage;
+    ThermalsView thermalsView;
+    StabilityWatcher thermalsStability;
+    HardwareSnapshot thermalsSnapshot;
+    bool thermalsBusy,thermalsLineLoaded;
+#if DEBUG
+    internal bool ThermalsCardShownForVerification=>cards.Children.Contains(thermalsCard);
+    internal string ThermalsCardForVerification=>thermalsValue.Text+" | "+thermalsSubtitle.Text;
+    internal int ThermalsLinePointsForVerification=>thermalsLine.Count;
+    internal ThermalsView ThermalsViewForVerification=>thermalsView;
+    internal Task ThermalsPollForVerification()=>PollThermals();
+    internal string CpuSubtitleForVerification=>subtitles[Cpu].Text;
+    internal string GpuSubtitleForVerification=>subtitles[Gpu].Text;
+#endif
+
+    void BuildThermals()
+    {
+        var header=new Grid{MinHeight=27};header.RowDefinitions.Add(new(){Height=GridLength.Auto});header.RowDefinitions.Add(new(){Height=GridLength.Auto});header.ColumnDefinitions.Add(new());header.ColumnDefinitions.Add(new(){Width=GridLength.Auto});
+        thermalsHeading.SetResourceReference(TextBlock.ForegroundProperty,"Muted");thermalsSubtitle.SetResourceReference(TextBlock.ForegroundProperty,"Muted");
+        header.Children.Add(thermalsHeading);Grid.SetColumn(thermalsValue,1);header.Children.Add(thermalsValue);
+        var body=new StackPanel();body.Children.Add(header);body.Children.Add(thermalsSubtitle);body.Children.Add(thermalsGraph);
+        thermalsCard=new Button{Content=body,Padding=new Thickness(12,9,14,9),Margin=new Thickness(10,0,0,0),Focusable=true,HorizontalContentAlignment=HorizontalAlignment.Stretch,VerticalContentAlignment=VerticalAlignment.Stretch};
+        thermalsCard.SetResourceReference(StyleProperty,"PerformanceCard");AutomationProperties.SetName(thermalsCard,"Thermals details");
+        thermalsCard.Click+=(_,_)=>Select(Thermals);
+        thermalsTimer.Tick+=async(_,_)=>await PollThermals();
+        IsVisibleChanged+=(_,_)=>{if(Showing){thermalsTimer.Start();_ = PollThermals();}else thermalsTimer.Stop();};
+        SizeChanged+=(_,_)=>
+        {
+            bool compact=ActualWidth<900,tight=ActualWidth<600;
+            var head=(Grid)thermalsValue.Parent;head.MinHeight=compact?42:27;
+            Grid.SetRow(thermalsValue,compact?1:0);Grid.SetColumn(thermalsValue,compact?0:1);Grid.SetColumnSpan(thermalsValue,compact?2:1);
+            thermalsValue.FontSize=tight?11:compact?16:20;thermalsValue.Margin=new Thickness(compact?0:5,0,0,0);
+            thermalsSubtitle.Visibility=compact?Visibility.Collapsed:Visibility.Visible;
+            thermalsCard.Padding=tight?new Thickness(6,9,6,9):new Thickness(12,9,14,9);thermalsCard.Margin=new Thickness(tight?4:10,0,0,0);
+        };
+    }
+
+    async Task PollThermals()
+    {
+        if(disposed||thermalsBusy||!Showing)return;
+        thermalsBusy=true;
+        try
+        {
+            using var cancel=new CancellationTokenSource(TimeSpan.FromSeconds(3));
+            HardwareSnapshot now;
+            try{now=await HardwareClient.SnapshotAsync(cancel.Token);}
+            catch(Exception error)when(error is InvalidOperationException or OperationCanceledException){now=null;}
+            if(disposed)return;
+            if(now!=null&&!thermalsLineLoaded)
+            {
+                thermalsLineLoaded=true;var to=DateTimeOffset.UtcNow;
+                try
+                {
+                    if(await HardwareClient.HistoryAsync("cpu_temp",to-PerformanceGraph.CardWindow,to,cancel.Token) is {} series)
+                        foreach(var (t,avg,_) in series.Points)thermalsLine.Enqueue((DateTimeOffset.FromUnixTimeMilliseconds(t),avg));
+                }
+                catch(Exception error)when(error is InvalidOperationException or OperationCanceledException){}
+            }
+            ShowThermalsCard(now);
+        }
+        finally{thermalsBusy=false;}
+    }
+
+    void ShowThermalsCard(HardwareSnapshot now)
+    {
+        thermalsSnapshot=now;
+        bool shown=now!=null;
+        if(shown!=cards.Children.Contains(thermalsCard))
+        {
+            if(shown)cards.Children.Add(thermalsCard);else{cards.Children.Remove(thermalsCard);thermalsLine.Clear();thermalsLineLoaded=false;if(selected==Thermals)Select(-1);}
+            cards.Columns=shown?6:5;
+        }
+        if(!shown){Refresh();return;}
+        var r=now.Reading;var settings=ThermalsSettings.Read();
+        thermalsValue.Text=now.Stale?"--°C":ThermalsMetrics.Temp(r.CpuTemp);
+        thermalsSubtitle.Text=now.Stale?"Reading is stale":"GPU "+ThermalsMetrics.Temp(r.GpuTemp)+(r.CpuTemp==null?" · CPU needs PawnIO":"");
+        thermalsValue.SetResourceReference(TextBlock.ForegroundProperty,r.CpuTemp is {} t&&t>=settings.CpuHot?"RiskHigh":r.CpuTemp is {} w&&w>=settings.CpuWarn?"TransferWarn":"Palette.E8EEF6");
+        var at=now.Time??DateTimeOffset.UtcNow;
+        if(thermalsLine.Count==0||thermalsLine.Last().Time<at)thermalsLine.Enqueue((at,now.Stale?null:r.CpuTemp));
+        while(thermalsLine.Count>0&&at-thermalsLine.Peek().Time>PerformanceGraph.CardWindow)thermalsLine.Dequeue();
+        thermalsGraph.Set(thermalsLine.ToArray(),110);
+        thermalsCard.ToolTip=$"Thermals · CPU {ThermalsMetrics.Temp(r.CpuTemp)} · GPU {ThermalsMetrics.Temp(r.GpuTemp)}"+(now.MaxCpu is {} max?$" · Max CPU {ThermalsMetrics.Temp(max)}":"");
+        Refresh();
+    }
+
+    // The CPU and GPU cards' subtitles gain the temperature while the hardware service answers.
+    void ThermalsSubtitles()
+    {
+        if(thermalsSnapshot is not {Stale:false} now)return;
+        if(now.Reading.CpuTemp is {} cpu)subtitles[Cpu].Text=ThermalsMetrics.Temp(cpu)+" · "+subtitles[Cpu].Text;
+        if(now.Reading.GpuTemp is {} gpu)subtitles[Gpu].Text=ThermalsMetrics.Temp(gpu)+" · "+subtitles[Gpu].Text;
+    }
+
+    void ShowThermals()
+    {
+        if(thermalsPage==null)
+        {
+            thermalsStability=new StabilityWatcher();
+            var watcher=thermalsStability;_ = Task.Run(()=>watcher.Start(TimeSpan.FromDays(7)));
+            thermalsPage=new Grid();thermalsPage.RowDefinitions.Add(new(){Height=GridLength.Auto});thermalsPage.RowDefinitions.Add(new(){Height=new GridLength(1,GridUnitType.Star)});
+            var heading=new Grid{Margin=new(0,0,0,8)};
+            var title=new TextBlock{Text="Thermals",FontSize=16,VerticalAlignment=VerticalAlignment.Center};title.SetResourceReference(TextBlock.ForegroundProperty,"Palette.E8EEF6");heading.Children.Add(title);
+            var back=Action("Back to files",()=>Select(-1));back.HorizontalAlignment=HorizontalAlignment.Right;back.VerticalAlignment=VerticalAlignment.Center;heading.Children.Add(back);
+            thermalsPage.Children.Add(heading);
+            thermalsView=new ThermalsView(true,thermalsStability);Grid.SetRow(thermalsView,1);thermalsPage.Children.Add(thermalsView);
+        }
+        details.Child=thermalsPage;
+    }
+
+    void DisposeThermals(){thermalsTimer.Stop();thermalsStability?.Dispose();}
+}

@@ -1,0 +1,141 @@
+using System.Diagnostics;
+using System.Text.Json;
+
+namespace Pathweft.Hardware;
+
+internal sealed record TemperatureMax(float? CpuTemp, float? GpuTemp, DateTimeOffset Since);
+
+internal sealed class Sampler
+{
+    private readonly object sync = new();
+    private readonly DateTimeOffset started = DateTimeOffset.UtcNow;
+    private readonly long startStamp = Stopwatch.GetTimestamp();
+    private readonly string directory, fixture;
+    private readonly int stepMs;
+    private readonly History history;
+    private readonly Spikes spikes;
+    private readonly ServiceLog log;
+    private readonly Dictionary<string, long> logged = new();
+    private DateTimeOffset? sampleTime;
+    private long sampleStamp, samples, errors, dataBytes;
+    private Reading latest = new();
+    private HardwareNode[] hardware = [];
+    private string cpuName, gpuName;
+    private TemperatureMax max = new(null, null, DateTimeOffset.UtcNow);
+
+    public Sampler(string directory, string fixture, int stepMs, ServiceLog log)
+    {
+        this.directory = directory;
+        this.fixture = fixture;
+        this.stepMs = stepMs;
+        this.log = log;
+        history = new(directory);
+        spikes = new(directory);
+        try { spikes.Load(); spikes.LoadRows(); }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or JsonException) { log.Write("Config: " + ex.Message); }
+    }
+
+    public void Run(CancellationToken stop)
+    {
+        using var source = fixture == null ? null : File.OpenText(fixture);
+        using var processes = new ProcessSampler();
+        SensorReader reader = null;
+        Reading lastFixture = new();
+        try
+        {
+            while (!stop.IsCancellationRequested)
+            {
+                long beginning = Stopwatch.GetTimestamp();
+                try
+                {
+                    processes.Snapshot();
+                    if (source == null) reader ??= new SensorReader();
+                    else if (source.ReadLine() is string line)
+                    {
+                        using var json = JsonDocument.Parse(line);
+                        JsonElement value = json.RootElement;
+                        if (value.ValueKind == JsonValueKind.Object && value.TryGetProperty("reading", out var nested)) value = nested;
+                        lastFixture = value.Deserialize<Reading>(Protocol.Json) ?? new();
+                        if (lastFixture.Fans == null) lastFixture = lastFixture with { Fans = [] };
+                    }
+                    Reading reading = reader?.Read() ?? lastFixture;
+                    var now = DateTimeOffset.UtcNow;
+                    lock (sync)
+                    {
+                        history.Add(now.ToUnixTimeMilliseconds(), reading);
+                        spikes.Sample(now, reading, processes);
+                        latest = reading;
+                        max = max with { CpuTemp = Maximum(max.CpuTemp, reading.CpuTemp), GpuTemp = Maximum(max.GpuTemp, reading.GpuTemp) };
+                        hardware = reader?.Inventory() ?? [];
+                        cpuName = reader?.CpuName;
+                        gpuName = reader?.GpuName;
+                        sampleTime = now;
+                        sampleStamp = Stopwatch.GetTimestamp();
+                        samples++;
+                        dataBytes = new DirectoryInfo(directory).EnumerateFiles().Sum(f => f.Length);
+                    }
+                }
+                catch (Exception ex)
+                {
+                    lock (sync) errors++;
+                    long stamp = Stopwatch.GetTimestamp();
+                    foreach (var old in logged.Where(p => Stopwatch.GetElapsedTime(p.Value, stamp) >= TimeSpan.FromHours(1)).Select(p => p.Key).ToArray()) logged.Remove(old);
+                    if (logged.TryAdd(ex.Message, stamp)) log.Write("Sample failed: " + ex.Message);
+                }
+                int delay = Math.Max(0, stepMs - (int)Stopwatch.GetElapsedTime(beginning).TotalMilliseconds);
+                if (stop.WaitHandle.WaitOne(delay)) break;
+            }
+        }
+        finally { reader?.Dispose(); }
+    }
+
+    private static float? Maximum(float? before, float? next) => before == null ? next : next == null ? before : Math.Max(before.Value, next.Value);
+
+    public object Dispatch(JsonElement request)
+    {
+        lock (sync)
+        {
+            return request.GetProperty("op").GetString() switch
+            {
+                "health" => new
+                {
+                    ok = true, version = Program.Version, started, uptime_s = (long)Stopwatch.GetElapsedTime(startStamp).TotalSeconds,
+                    samples, errors, last_sample = sampleTime, cpu_name = cpuName, gpu_name = gpuName,
+                    pawnio = latest.CpuTemp.HasValue, data_bytes = dataBytes
+                },
+                "snapshot" => new { ok = true, t = sampleTime, reading = latest, max, last_spike = spikes.Last, stale = sampleStamp == 0 || Stopwatch.GetElapsedTime(sampleStamp).TotalSeconds > 3 },
+                "history" => history.Query(String(request, "metric"), Time(request, "from"), Time(request, "to")),
+                "sensors" => new { ok = true, hardware },
+                "spikes" => new { ok = true, rows = spikes.Latest(Limit(request)) },
+                "configure" => Configure(request),
+                "reset_max" => new { ok = true, max = max = new(null, null, DateTimeOffset.UtcNow) },
+                _ => throw new RequestException("unknown op"),
+            };
+        }
+    }
+
+    private object Configure(JsonElement request)
+    {
+        var config = spikes.Configure(Number(request, "spike_jump"), Number(request, "spike_hot"));
+        return new { ok = true, spike_jump = config.SpikeJump, spike_hot = config.SpikeHot };
+    }
+
+    private static int Limit(JsonElement request)
+    {
+        if (!request.TryGetProperty("limit", out var field)) return 200;
+        if (field.ValueKind != JsonValueKind.Number || !field.TryGetInt32(out int n) || n is < 1 or > 1000)
+            throw new RequestException("limit must be 1..1000");
+        return n;
+    }
+
+    private static string String(JsonElement request, string key) =>
+        request.TryGetProperty(key, out var field) && field.ValueKind == JsonValueKind.String ? field.GetString() : throw new RequestException("invalid " + key);
+
+    private static DateTimeOffset Time(JsonElement request, string key) =>
+        request.TryGetProperty(key, out var field) && field.ValueKind == JsonValueKind.String && field.TryGetDateTimeOffset(out var value)
+            ? value.ToUniversalTime() : throw new RequestException("invalid " + key);
+
+    private static float Number(JsonElement request, string key) =>
+        request.TryGetProperty(key, out var field) && field.ValueKind == JsonValueKind.Number && field.TryGetSingle(out var value)
+            ? value : throw new RequestException("invalid " + key);
+}

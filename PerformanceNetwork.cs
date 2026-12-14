@@ -169,7 +169,7 @@ internal sealed partial class PerformancePanel
         double barMid=bar.TranslatePoint(new Point(0,bar.ActualHeight/2),row).Y;
         return barLeft>valueRight&&barMid>0&&barMid<row.ActualHeight;
     });
-    internal bool PerformanceCardsShownForVerification=>cards.Visibility==Visibility.Visible&&cards.Children.Count==5&&!cards.Children.Contains(buttons[Network]);
+    internal bool PerformanceCardsShownForVerification=>cards.Visibility==Visibility.Visible&&cards.Children.Count-(cards.Children.Contains(thermalsCard)?1:0)==5&&!cards.Children.Contains(buttons[Network]);
     internal string NetworkGaugeForVerification=>$"{gaugeDown.Text}|{gaugeDownRate.Text}|{gaugeTotal.Text}|{gaugeUp.Text}|{gaugeUpRate.Text}|{networkGauge.Down}/{networkGauge.Up}";
     internal string NetworkScopesForVerification=>string.Join(" · ",networkScopeRows.Children.OfType<FrameworkElement>().Select(AutomationProperties.GetName));
     internal FrameworkElement NetworkHeaderForVerification=>(FrameworkElement)networkView.Children[0];
@@ -226,14 +226,14 @@ internal sealed partial class PerformancePanel
 
     // NET-27: GlassWire's segmented pill (its graph/columns/map switch): NetworkSegment buttons
     // inside one NetworkPill border; the selected segment has Tag "on".
-    static Border NetworkPill(params Button[] segments)
+    internal static Border NetworkPill(params Button[] segments)
     {
         var row=new StackPanel{Orientation=Orientation.Horizontal};
         foreach(var segment in segments){segment.SetResourceReference(StyleProperty,"NetworkSegment");row.Children.Add(segment);}
         var pill=new Border{Child=row,VerticalAlignment=VerticalAlignment.Center,HorizontalAlignment=HorizontalAlignment.Center};pill.SetResourceReference(StyleProperty,"NetworkPill");
         return pill;
     }
-    static Button NetworkSegment(Button button,string glyph,string label,string name)
+    internal static Button NetworkSegment(Button button,string glyph,string label,string name)
     {
         var content=new StackPanel{Orientation=Orientation.Horizontal};
         content.Children.Add(new TextBlock{Text=glyph,FontFamily=new("Segoe Fluent Icons"),FontSize=14,VerticalAlignment=VerticalAlignment.Center});

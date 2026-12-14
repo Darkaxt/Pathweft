@@ -1,6 +1,12 @@
 # Pathweft specification
 
-Version 1.182 - 2026-12-14. Owner: Darkaxt.
+Version 1.183 - 2026-12-14. Owner: Darkaxt.
+
+### Thermals: the hardware service and the taskbar-thermals replacement (S194)
+
+Owner (2026-12-14, issue 60): "The end goal with be to have taskbar thermals be another feature similar to the startallback replacement (one less program running)." and "The end goal of Pathweft is to make like PowerToys, to have a single manager instead of 20 different unoptimized tools each one with their own polling and resource requirements." Spec 1.183 adds THERM-01..THERM-13, whose authority is [THERMALS.md](THERMALS.md) (architecture, the hardware service's pipe protocol, the requirements and the taskbar-thermals parity checklist). Stage TH1 (S194) covers THERM-01..13; TH2 (THRM's cooling in the hardware service, the Cooling page and the cooler MCP tools) follows.
+
+Owner (2026-12-14) on the Control D Policy view with All devices: "I can only select one policy? which is likely the one linked to my main device, despite having the dropdown selecting all devices?" CTRLD-06 is revised: the Policy view picks a profile, not a device; a profile picker lists every profile the account's endpoints use, each with the devices using it, the main endpoint's profile first, and hides with one profile; the device picker hides in the Policy view.
 
 ### One set of time windows, 3 hours by default (S193)
 

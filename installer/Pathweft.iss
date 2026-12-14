@@ -20,6 +20,8 @@
 #define HasIndex FileExists(IndexModule + "\pathweft-indexd.exe")
 #define NetworkModule PublishRoot + "\services\network"
 #define HasNetwork FileExists(NetworkModule + "\pathweft-netd.exe")
+#define HardwareModule PublishRoot + "\services\hardware"
+#define HasHardware FileExists(HardwareModule + "\pathweft-hardwared.exe")
 
 [Setup]
 AppId={{#AppIdGuid}
@@ -106,7 +108,8 @@ Source: "{#LightRoot}\PathweftShell-*.dll"; DestDir: "{app}"; Flags: ignoreversi
 Source: "{#LightRoot}\services\integration\*"; DestDir: "{app}\services\integration"; Flags: ignoreversion uninsrestartdelete skipifsourcedoesntexist; BeforeInstall: MoveHandlerAside; Check: IntegrationChanged
 Source: "{#LightRoot}\services\file_index\*"; DestDir: "{app}\services\file_index"; Flags: ignoreversion skipifsourcedoesntexist; Check: IndexChanged
 Source: "{#LightRoot}\services\network\*"; DestDir: "{app}\services\network"; Flags: ignoreversion skipifsourcedoesntexist; Check: NetworkChanged
-Source: "{#LightRoot}\*"; DestDir: "{app}"; Excludes: "PathweftShell-*.dll,\services\integration\*,\services\file_index\*,\services\network\*"; Flags: ignoreversion recursesubdirs createallsubdirs
+Source: "{#LightRoot}\services\hardware\*"; DestDir: "{app}\services\hardware"; Flags: ignoreversion skipifsourcedoesntexist; Check: HardwareChanged
+Source: "{#LightRoot}\*"; DestDir: "{app}"; Excludes: "PathweftShell-*.dll,\services\integration\*,\services\file_index\*,\services\network\*,\services\hardware\*"; Flags: ignoreversion recursesubdirs createallsubdirs
 ; LIGHT-03: the base files checked before anything changes, and the new files checked after
 Source: "{#LightCheck}"; DestName: "light-base.txt"; Flags: dontcopy
 Source: "{#LightVerify}"; DestName: "light-new.txt"; Flags: dontcopy
@@ -121,7 +124,10 @@ Source: "{#PublishRoot}\services\file_index\*"; DestDir: "{app}\services\file_in
 #if HasNetwork
 Source: "{#PublishRoot}\services\network\*"; DestDir: "{app}\services\network"; Flags: ignoreversion; Check: NetworkChanged
 #endif
-Source: "{#PublishRoot}\*"; DestDir: "{app}"; Excludes: "PathweftShell-*.dll,\services\integration\*,\services\file_index\*,\services\network\*"; Flags: ignoreversion recursesubdirs createallsubdirs
+#if HasHardware
+Source: "{#PublishRoot}\services\hardware\*"; DestDir: "{app}\services\hardware"; Flags: ignoreversion; Check: HardwareChanged
+#endif
+Source: "{#PublishRoot}\*"; DestDir: "{app}"; Excludes: "PathweftShell-*.dll,\services\integration\*,\services\file_index\*,\services\network\*,\services\hardware\*"; Flags: ignoreversion recursesubdirs createallsubdirs
 #endif
 
 [Registry]
@@ -158,6 +164,8 @@ Filename: "{app}\{#AppExe}"; Parameters: "--desktop-launch"; Description: "Launc
 Filename: "{app}\services\file_index\pathweft-indexd.exe"; Parameters: "uninstall"; Flags: runhidden waituntilterminated skipifdoesntexist; RunOnceId: "PathweftIndexUninstall"
 ; NET-01: the network monitor service likewise; its store and settings in ProgramData are kept.
 Filename: "{app}\services\network\pathweft-netd.exe"; Parameters: "uninstall"; Flags: runhidden waituntilterminated skipifdoesntexist; RunOnceId: "PathweftNetworkUninstall"
+; THERM-01: the hardware service likewise; its history, spike log and settings in ProgramData are kept.
+Filename: "{app}\services\hardware\pathweft-hardwared.exe"; Parameters: "uninstall"; Flags: runhidden waituntilterminated skipifdoesntexist; RunOnceId: "PathweftHardwareUninstall"
 
 ; User settings, tabs, history, caches and recovery records are never swept by
 ; the uninstaller. The executable restores only registrations it still owns.
@@ -286,7 +294,7 @@ end;
 { CORE-42: an update module is replaced only when one of its installed files is missing or
   differs from this release's; decided once, before any file is copied. }
 var
-  IntegrationState, IndexState, NetworkState: Integer;
+  IntegrationState, IndexState, NetworkState, HardwareState: Integer;
 
 function ModuleFileDiffers(const Path, Hash: String): Boolean;
 begin
@@ -362,6 +370,30 @@ var
 begin
   Result := RegQueryStringValue(HKLM, 'SYSTEM\CurrentControlSet\Services\PathweftNetwork', 'ImagePath', Image) and
     (Pos(Uppercase(ExpandConstant('{app}\services\network\pathweft-netd.exe')), Uppercase(Image)) > 0);
+end;
+
+{ THERM-01: the hardware service (sensors for the Thermals page and the taskbar readout) is an update module too. }
+function HardwareChanged(): Boolean;
+begin
+  if HardwareState = 0 then begin
+    HardwareState := 2;
+#if HasHardware
+    if ModuleFileDiffers(ExpandConstant('{app}\services\hardware\pathweft-hardwared.exe'), '{#GetSHA256OfFile(HardwareModule + "\pathweft-hardwared.exe")}') or
+       ModuleFileDiffers(ExpandConstant('{app}\services\hardware\THIRD-PARTY-LICENSES.txt'), '{#GetSHA256OfFile(HardwareModule + "\THIRD-PARTY-LICENSES.txt")}') then
+      HardwareState := 1;
+#endif
+    if HardwareState = 1 then Log('The hardware service changed; it is stopped, replaced and installed again.')
+    else Log('The hardware service is unchanged; it keeps running.');
+  end;
+  Result := HardwareState = 1;
+end;
+
+function HardwareServiceCurrent(): Boolean;
+var
+  Image: String;
+begin
+  Result := RegQueryStringValue(HKLM, 'SYSTEM\CurrentControlSet\Services\PathweftHardware', 'ImagePath', Image) and
+    (Pos(Uppercase(ExpandConstant('{app}\services\hardware\pathweft-hardwared.exe')), Uppercase(Image)) > 0);
 end;
 
 var
@@ -583,6 +615,11 @@ begin
     if not Exec(ExpandConstant('{app}\services\network\pathweft-netd.exe'), 'stop', ExpandConstant('{app}\services\network'), SW_HIDE, ewWaitUntilTerminated, Code) or (Code <> 0) then
       Result := Format('The Pathweft network monitor could not be stopped for the update (exit %d). No files have been replaced.', [Code]);
   end;
+  if (Result = '') and HardwareChanged() and FileExists(ExpandConstant('{app}\services\hardware\pathweft-hardwared.exe')) then begin
+    DeploymentPhase('Stopping the hardware service', 'The Pathweft hardware service restarts once the update is installed.');
+    if not Exec(ExpandConstant('{app}\services\hardware\pathweft-hardwared.exe'), 'stop', ExpandConstant('{app}\services\hardware'), SW_HIDE, ewWaitUntilTerminated, Code) or (Code <> 0) then
+      Result := Format('The Pathweft hardware service could not be stopped for the update (exit %d). No files have been replaced.', [Code]);
+  end;
 #endif
   DeploymentFailure := Result;
   if Result = '' then DeploymentPhase('Installing update', 'Replacing application files.');
@@ -639,6 +676,16 @@ begin
     if not Exec(ExpandConstant('{app}\services\network\pathweft-netd.exe'), 'install', ExpandConstant('{app}\services\network'), SW_HIDE, ewWaitUntilTerminated, Code) or (Code <> 0) then begin
       Log(Format('Pathweft network monitor install failed (exit %d).', [Code]));
       SuppressibleMsgBox('Pathweft was installed, but its network monitor service could not be installed or updated (exit ' + IntToStr(Code) + '). The Network view stays empty until it is installed.', mbError, MB_OK, IDOK);
+    end;
+  end;
+  // THERM-01: the hardware service, installed and updated like the network monitor. It reads sensors and
+  // Windows counters only; the cooling controls come later and stay off until turned on.
+  if (CurStep = ssPostInstall) and FileExists(ExpandConstant('{app}\services\hardware\pathweft-hardwared.exe')) and
+     (HardwareChanged() or not HardwareServiceCurrent()) then begin
+    DeploymentPhase('Updating the hardware service', 'Installing or updating the Pathweft hardware service.');
+    if not Exec(ExpandConstant('{app}\services\hardware\pathweft-hardwared.exe'), 'install', ExpandConstant('{app}\services\hardware'), SW_HIDE, ewWaitUntilTerminated, Code) or (Code <> 0) then begin
+      Log(Format('Pathweft hardware service install failed (exit %d).', [Code]));
+      SuppressibleMsgBox('Pathweft was installed, but its hardware service could not be installed or updated (exit ' + IntToStr(Code) + '). The Thermals page and the taskbar readout stay empty until it is installed.', mbError, MB_OK, IDOK);
     end;
   end;
 #endif

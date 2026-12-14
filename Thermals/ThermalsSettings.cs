@@ -1,0 +1,115 @@
+using System.Globalization;
+using System.IO;
+
+namespace FileExplorer.Thermals;
+
+/// THERM-05, THERM-07, THERM-08, THERM-11 (docs/THERMALS.md): the taskbar readout's, the alerts' and the stability
+/// watcher's settings, in thermals.txt in Pathweft's settings folder, one "name=value" per line. Settings writes them
+/// in Pathweft's window; the helper (Agent.cs) watches the file (ThermalsSettingsWatcher) and follows at once, as the
+/// Start menu does with startmenu.txt. A missing value keeps its default; everything starts off.
+internal static class ThermalsSettings
+{
+    internal const string FileName = "thermals.txt";
+    internal static string FilePath => Path.Combine(Settings.Dir, FileName);
+    static readonly object gate = new();
+
+    internal static readonly string[] DefaultMetrics = ["cpu.temp", "cpu.load", "gpu.temp", "gpu.load", "cooler.speed"];
+
+    /// One read of the file: every value with its default.
+    internal sealed record Values(
+        bool Readout, bool Alerts, string[] Metrics, int FontSize, int? OffsetFromRight,
+        int CpuWarn, int CpuHot, int GpuWarn, int GpuHot,
+        bool AlertCpu, int AlertCpuTemp, bool AlertGpu, int AlertGpuTemp, int AlertSeconds, bool AlertStability,
+        DateTimeOffset? StabilityAck, DateTimeOffset? StabilityNotified, int SpikeJump, int SpikeHot)
+    {
+        internal (int Warn, int Hot)? Thresholds(string metric) => metric switch
+        {
+            "cpu.temp" => (CpuWarn, CpuHot),
+            "gpu.temp" => (GpuWarn, GpuHot),
+            _ => null,
+        };
+    }
+
+    internal static Values Read()
+    {
+        var map = ReadMap();
+        int Int(string name, int fallback, int min, int max) => map.TryGetValue(name, out var s) && int.TryParse(s, NumberStyles.Integer, CultureInfo.InvariantCulture, out int v) ? Math.Clamp(v, min, max) : fallback;
+        bool Bool(string name, bool fallback) => map.TryGetValue(name, out var s) ? s == "1" : fallback;
+        DateTimeOffset? Time(string name) => map.TryGetValue(name, out var s) && DateTimeOffset.TryParse(s, CultureInfo.InvariantCulture, DateTimeStyles.RoundtripKind, out var t) ? t : null;
+        string[] metrics = map.TryGetValue("metrics", out var m)
+            ? m.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries).Where(id => ThermalsMetrics.All.Any(x => x.Id == id)).Distinct().ToArray()
+            : DefaultMetrics;
+        if (metrics.Length == 0) metrics = DefaultMetrics;
+        int? offset = map.TryGetValue("offset", out var o) && int.TryParse(o, NumberStyles.Integer, CultureInfo.InvariantCulture, out int ov) && ov >= 0 ? ov : null;
+        return new(
+            Bool("readout", false), Bool("alerts", false), metrics, Int("fontsize", 12, 9, 16), offset,
+            Int("cpuwarn", 75, 40, 110), Int("cpuhot", 85, 40, 110), Int("gpuwarn", 75, 40, 110), Int("gpuhot", 83, 40, 110),
+            Bool("alertcpu", true), Int("alertcputemp", 88, 50, 110), Bool("alertgpu", true), Int("alertgputemp", 85, 50, 110),
+            Int("alertseconds", 10, 1, 600), Bool("alertstability", true), Time("stabilityack"), Time("stabilitynotified"),
+            Int("spikejump", 10, 3, 40), Int("spikehot", 85, 50, 110));
+    }
+
+    static Dictionary<string, string> ReadMap()
+    {
+        var values = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        string[] lines;
+        try { lines = File.ReadAllLines(FilePath); }
+        catch (Exception ex) when (ex is FileNotFoundException or DirectoryNotFoundException) { return values; }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            // being replaced this moment: once more, else the defaults until the watcher reports it
+            try { Thread.Sleep(50); lines = File.ReadAllLines(FilePath); }
+            catch (Exception again) when (again is IOException or UnauthorizedAccessException) { return values; }
+        }
+        foreach (var line in lines)
+            if (!line.StartsWith('#') && line.IndexOf('=') is int at and > 0) values[line[..at].Trim()] = line[(at + 1)..].Trim();
+        return values;
+    }
+
+    /// Changes several values at once (null removes one, so its default applies).
+    internal static void Set(params (string Name, string Value)[] changes)
+    {
+        lock (gate)
+        {
+            var values = ReadMap();
+            foreach (var (name, value) in changes) if (value == null) values.Remove(name); else values[name] = value;
+            Directory.CreateDirectory(Settings.Dir);
+            var lines = new List<string> { "# Pathweft's thermals settings (Settings → Thermals)." };
+            lines.AddRange(values.OrderBy(v => v.Key, StringComparer.OrdinalIgnoreCase).Select(v => v.Key + "=" + v.Value));
+            string temp = FilePath + ".tmp";
+            File.WriteAllLines(temp, lines);
+            File.Move(temp, FilePath, overwrite: true);
+        }
+    }
+
+    internal static void Set(string name, string value) => Set((name, value));
+    internal static void Set(string name, int value) => Set((name, value.ToString(CultureInfo.InvariantCulture)));
+    internal static void Set(string name, bool value) => Set((name, value ? "1" : "0"));
+    internal static void SetTime(string name, DateTimeOffset value) => Set((name, value.ToUniversalTime().ToString("O", CultureInfo.InvariantCulture)));
+}
+
+/// THERM-05: the helper follows a change to thermals.txt at once; each burst of changes is reported once, on the thread
+/// that made the watcher (as StartMenuSettingsWatcher).
+internal sealed class ThermalsSettingsWatcher : IDisposable
+{
+    readonly System.Windows.Threading.DispatcherTimer settle;
+    readonly FileSystemWatcher file;
+
+    internal ThermalsSettingsWatcher(Action changed)
+    {
+        settle = new() { Interval = TimeSpan.FromMilliseconds(250) };
+        settle.Tick += (_, _) => { settle.Stop(); changed(); };
+        var dispatcher = System.Windows.Threading.Dispatcher.CurrentDispatcher;
+        void Poke() => dispatcher.BeginInvoke(() => { settle.Stop(); settle.Start(); });
+        try
+        {
+            Directory.CreateDirectory(Settings.Dir);
+            file = new FileSystemWatcher(Settings.Dir, ThermalsSettings.FileName) { NotifyFilter = NotifyFilters.LastWrite | NotifyFilters.FileName | NotifyFilters.Size };
+            file.Changed += (_, _) => Poke(); file.Created += (_, _) => Poke(); file.Renamed += (_, _) => Poke(); file.Deleted += (_, _) => Poke();
+            file.EnableRaisingEvents = true;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException) { file = null; }
+    }
+
+    public void Dispose() { settle.Stop(); file?.Dispose(); }
+}

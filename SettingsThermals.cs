@@ -1,0 +1,148 @@
+using System.Globalization;
+using System.Windows;
+using System.Windows.Controls;
+using FileExplorer.Thermals;
+
+namespace FileExplorer;
+
+// THERM-11 (docs/THERMALS.md): Settings, Thermals. The taskbar readout and its metrics, the warn and hot colours, the
+// alerts and the stability notices; everything starts off. The values live in thermals.txt, which the Pathweft helper
+// follows at once; turning the readout or the alerts on or off also starts or ends the helper (Agent.ApplyAsync).
+public partial class SettingsWindow
+{
+    bool thermalsBuilding;
+#if DEBUG
+    internal StackPanel ThermalsRowsForVerification => ThermalsRows;
+#endif
+
+    internal void SelectThermals() => SettingsCategories.SelectedItem = SettingsCategories.Items.Cast<ListBoxItem>().Single(item => ReferenceEquals(item.Tag, ThermalsCard));
+
+    void ShowThermalsPage()
+    {
+        thermalsBuilding = true;
+        ThermalsRows.Children.Clear();
+        var v = ThermalsSettings.Read();
+
+        ThermalsHeading("Taskbar readout");
+        ThermalsHelperCheck("Show CPU and GPU readings on the taskbar", "readout", v.Readout,
+            "A small strip left of the notification area, from Pathweft's hardware service. Click it for the details, right-click for its menu; drag it to move it.");
+        var metrics = new WrapPanel { Margin = new Thickness(0, 2, 0, 4) };
+        System.Windows.Automation.AutomationProperties.SetName(metrics, "Readout values");
+        foreach (var metric in ThermalsMetrics.All)
+        {
+            var box = new CheckBox { Content = metric.Name, IsChecked = v.Metrics.Contains(metric.Id), Margin = new Thickness(0, 3, 16, 3), MinWidth = 190 };
+            box.Click += (_, _) =>
+            {
+                var chosen = metrics.Children.OfType<CheckBox>().Where(b => b.IsChecked == true).Select(b => (string)b.Tag).ToArray();
+                // at least one value: the last one can't be cleared
+                if (chosen.Length == 0) { box.IsChecked = true; return; }
+                SaveThermals("metrics", string.Join(",", chosen));
+            };
+            box.Tag = metric.Id;
+            metrics.Children.Add(box);
+        }
+        ThermalsRows.Children.Add(metrics);
+        ThermalsChoice("Text size", "fontsize", v.FontSize, Enumerable.Range(9, 8).Select(n => (n + " px", n)).ToArray());
+        var reset = new Button { Content = "Reset position", HorizontalAlignment = HorizontalAlignment.Left, Padding = new Thickness(10, 6, 10, 6), Margin = new Thickness(0, 4, 0, 4), IsEnabled = v.OffsetFromRight != null, ToolTip = "Back beside the notification area" };
+        reset.SetResourceReference(StyleProperty, "Ghost");
+        reset.Click += (_, _) => { SaveThermals("offset", null); reset.IsEnabled = false; };
+        ThermalsRows.Children.Add(reset);
+
+        ThermalsHeading("Colours");
+        var temps = Enumerable.Range(40, 71).Select(n => (n + " °C", n)).ToArray();
+        ThermalsChoice("CPU warm from", "cpuwarn", v.CpuWarn, temps);
+        ThermalsChoice("CPU hot from", "cpuhot", v.CpuHot, temps);
+        ThermalsChoice("GPU warm from", "gpuwarn", v.GpuWarn, temps);
+        ThermalsChoice("GPU hot from", "gpuhot", v.GpuHot, temps);
+
+        ThermalsHeading("Spike log");
+        ThermalsChoice("A jump of", "spikejump", v.SpikeJump, Enumerable.Range(3, 38).Select(n => (n + " °C in 5 s", n)).ToArray(), configure: true);
+        ThermalsChoice("Or a CPU at", "spikehot", v.SpikeHot, Enumerable.Range(50, 61).Select(n => (n + " °C", n)).ToArray(), configure: true);
+        var log = new Button { Content = "Open the spike log", HorizontalAlignment = HorizontalAlignment.Left, Padding = new Thickness(10, 6, 10, 6), Margin = new Thickness(0, 4, 0, 4), IsEnabled = System.IO.File.Exists(ThermalsHost.SpikeLogPath), ToolTip = "The hardware service writes each spike with the busiest processes" };
+        log.SetResourceReference(StyleProperty, "Ghost");
+        log.Click += (_, _) => { try { using var shown = System.Diagnostics.Process.Start("explorer.exe", $"/select,\"{ThermalsHost.SpikeLogPath}\""); } catch (System.ComponentModel.Win32Exception) { } };
+        ThermalsRows.Children.Add(log);
+
+        ThermalsHeading("Alerts");
+        ThermalsHelperCheck("Alerts in the notification area", "alerts", v.Alerts,
+            "A Pathweft icon in the notification area that tells you when the CPU or GPU stays hot, and about new stability events.");
+        ThermalsCheck("CPU stays hot", "alertcpu", v.AlertCpu);
+        ThermalsChoice("CPU alert at", "alertcputemp", v.AlertCpuTemp, Enumerable.Range(50, 61).Select(n => (n + " °C", n)).ToArray());
+        ThermalsCheck("GPU stays hot", "alertgpu", v.AlertGpu);
+        ThermalsChoice("GPU alert at", "alertgputemp", v.AlertGpuTemp, Enumerable.Range(50, 61).Select(n => (n + " °C", n)).ToArray());
+        ThermalsChoice("For at least", "alertseconds", v.AlertSeconds, new[] { 5, 10, 15, 30, 60, 120, 300 }.Select(n => (n < 60 ? n + " seconds" : n / 60 + (n == 60 ? " minute" : " minutes"), n)).ToArray());
+        ThermalsCheck("Stability events (hardware errors, crashes, unexpected shutdowns)", "alertstability", v.AlertStability);
+        thermalsBuilding = false;
+    }
+
+    void ThermalsHeading(string text) => ThermalsRows.Children.Add(new TextBlock { Text = text, FontWeight = FontWeights.SemiBold, Margin = new Thickness(0, ThermalsRows.Children.Count == 0 ? 0 : 12, 0, 6) });
+
+    void ThermalsCheck(string label, string name, bool on)
+    {
+        var box = new CheckBox { Content = label, IsChecked = on, Margin = new Thickness(0, 3, 0, 3) };
+        box.Click += (_, _) => SaveThermals(name, box.IsChecked == true ? "1" : "0");
+        ThermalsRows.Children.Add(box);
+    }
+
+    /// The readout and the alerts: the helper starts, restarts or ends with them (as the Start menu's switch does).
+    void ThermalsHelperCheck(string label, string name, bool on, string tip)
+    {
+        var box = new CheckBox { Content = label, IsChecked = on, Margin = new Thickness(0, 3, 0, 3), ToolTip = tip };
+        box.Click += async (_, _) =>
+        {
+            bool now = box.IsChecked == true;
+            if (!SaveThermals(name, now ? "1" : "0")) { box.IsChecked = !now; return; }
+            if (Settings.Profile != null) return; // a test profile never registers the helper
+            box.IsEnabled = false;
+            try { await Agent.ApplyAsync(Environment.ProcessPath); }
+            catch (Exception ex) when (ex is UnauthorizedAccessException or System.Security.SecurityException or System.IO.IOException or InvalidOperationException or System.ComponentModel.Win32Exception)
+            {
+                SaveThermals(name, now ? "0" : "1"); box.IsChecked = !now;
+                MessageBox.Show(this, ex.Message, "Couldn't change the thermals readout");
+            }
+            finally { box.IsEnabled = true; }
+        };
+        ThermalsRows.Children.Add(box);
+    }
+
+    void ThermalsChoice(string label, string name, int value, (string Text, int Value)[] options, bool configure = false)
+    {
+        var row = new Grid { Margin = new Thickness(0, 2, 0, 4) };
+        row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(160) });
+        row.Children.Add(new TextBlock { Text = label, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, 8, 0) });
+        var combo = new ComboBox { DisplayMemberPath = "Text" };
+        combo.SetResourceReference(StyleProperty, "PreviewClipCombo");
+        System.Windows.Automation.AutomationProperties.SetName(combo, label);
+        foreach (var o in options) combo.Items.Add(new StartMenuChoice(o.Text, o.Value));
+        combo.SelectedItem = combo.Items.Cast<StartMenuChoice>().FirstOrDefault(c => c.Value == value) ?? combo.Items[0];
+        combo.SelectionChanged += (_, _) =>
+        {
+            if (combo.SelectedItem is not StartMenuChoice c || !SaveThermals(name, c.Value.ToString(CultureInfo.InvariantCulture)) || !configure || thermalsBuilding) return;
+            // the spike levels live in the hardware service (its config.json); thermals.txt keeps them for this page
+            var v = ThermalsSettings.Read();
+            _ = ConfigureSpikes(v.SpikeJump, v.SpikeHot);
+        };
+        Grid.SetColumn(combo, 1);
+        row.Children.Add(combo);
+        ThermalsRows.Children.Add(row);
+    }
+
+    static async Task ConfigureSpikes(int jump, int hot)
+    {
+        using var cancel = new CancellationTokenSource(TimeSpan.FromSeconds(3));
+        try { await HardwareClient.ConfigureAsync(jump, hot, cancel.Token); }
+        catch (Exception ex) when (ex is InvalidOperationException or System.IO.IOException or OperationCanceledException) { }
+    }
+
+    bool SaveThermals(string name, string value)
+    {
+        if (thermalsBuilding) return true;
+        try { ThermalsSettings.Set(name, value); return true; }
+        catch (Exception ex) when (ex is System.IO.IOException or UnauthorizedAccessException)
+        {
+            MessageBox.Show(this, ex.Message, "Couldn't save the thermals settings");
+            return false;
+        }
+    }
+}
