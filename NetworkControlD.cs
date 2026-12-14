@@ -194,7 +194,7 @@ internal sealed partial class PerformancePanel
     readonly TextBlock controldCardValue=new(),controldCardText=new();
     readonly Grid controldCardBar=new(){Height=6,VerticalAlignment=VerticalAlignment.Center};
     readonly Grid controldPage=new(){Margin=new(0,6,0,0)};
-    readonly ComboBox controldRange=new(){MinWidth=120,MinHeight=32},controldEndpoint=new(){MinWidth=180,MinHeight=32,DisplayMemberPath="Name"};
+    readonly ComboBox controldRange=new(){MinWidth=120,MinHeight=32},controldEndpoint=new(){MinWidth=180,MinHeight=32,DisplayMemberPath="Name"},controldProfile=new(){MinWidth=180,MinHeight=32,DisplayMemberPath="Name",Visibility=Visibility.Collapsed};
     readonly TextBox controldSearch=new(){Width=220,MinHeight=32};
     readonly Button controldFollow=new();
     readonly Button[] controldPills=[new(),new(),new(),new()];
@@ -205,7 +205,7 @@ internal sealed partial class PerformancePanel
     // CTRLD-10: the picker's first entry with more than one endpoint, and the column it adds.
     static readonly ControlDEndpoint ControlDAllDevices=new(null,"All devices");
     GridViewColumn controldDeviceColumn;
-    int controldDecision;bool controldFollowOn=true,controldShowing;
+    int controldDecision;bool controldFollowOn=true,controldShowing,controldProfileFilling;
     Task controldChange=Task.CompletedTask;(string Text,string Tone,string Note) controldChangeResult;
     ControlDRow[] controldRows=[];bool controldCapped;(long Start,long End)[] controldGaps=[];
     CancellationTokenSource controldCancel;Task controldLoad=Task.CompletedTask,controldCardLoad=Task.CompletedTask;
@@ -228,6 +228,7 @@ internal sealed partial class PerformancePanel
     internal string ControlDRangeTextForVerification=>controldRange.SelectedItem as string;
     internal void ControlDListLimitForVerification(int limit)=>ControlDListLimit=limit;
     internal bool ControlDEndpointShownForVerification=>controldEndpoint.Visibility==Visibility.Visible;
+    internal bool ControlDProfileShownForVerification=>controldProfile.Visibility==Visibility.Visible;
     internal string[] ControlDEndpointsForVerification=>(controldEndpoint.ItemsSource as ControlDEndpoint[]??[]).Select(e=>e.Name).ToArray();
     internal void ControlDEndpointForVerification(int index)=>controldEndpoint.SelectedIndex=index;
     internal bool ControlDFollowForVerification=>controldFollowOn;
@@ -270,6 +271,14 @@ internal sealed partial class PerformancePanel
         controldEndpoint.SetResourceReference(StyleProperty,"PreviewClipCombo");AutomationProperties.SetName(controldEndpoint,"Control D endpoint");controldEndpoint.ToolTip="Control D endpoint: one device, or All devices";
         controldEndpoint.SelectionChanged+=(_,_)=>{if(!controldShowing)LoadControlD();};
         right.Children.Add(controldEndpoint);
+        // CTRLD-06: the Profile view picks a profile, not a device (All devices names no single profile).
+        controldProfile.Margin=new Thickness(6,0,0,6);controldProfile.SetResourceReference(StyleProperty,"PreviewClipCombo");AutomationProperties.SetName(controldProfile,"Control D profile");
+        controldProfile.SelectionChanged+=(_,_)=>
+        {
+            if(controldProfile.SelectedItem is ControlDProfileChoice c)controldProfile.ToolTip="Control D profile "+c.Name+", used by "+string.Join(", ",c.Endpoints);
+            if(!controldProfileFilling&&controldMode==3)LoadControlDPolicy();
+        };
+        right.Children.Add(controldProfile);
         TimeWindows.Fill(controldRange,TimeSpan.FromDays(Settings.ControlDDays));controldRange.Margin=new Thickness(6,0,0,6);
         controldRange.SetResourceReference(StyleProperty,"PreviewClipCombo");AutomationProperties.SetName(controldRange,"Control D range");controldRange.ToolTip="Control D time range";
         controldRange.SelectionChanged+=(_,_)=>{if(controldShowing)return;controldZoom=null;LoadControlD();};
@@ -501,7 +510,7 @@ internal sealed partial class PerformancePanel
             if(!(controldEndpoint.ItemsSource is ControlDEndpoint[] shown&&shown.SequenceEqual(choices)))controldEndpoint.ItemsSource=choices;
             controldEndpoint.SelectedItem=choices.FirstOrDefault(e=>previous!=null&&e.Id==previous.Id)??choices.FirstOrDefault();
             // A picker with one entry says nothing; it hides.
-            controldEndpoint.Visibility=endpoints.Length>1?Visibility.Visible:Visibility.Collapsed;
+            controldEndpoint.Visibility=endpoints.Length>1&&controldMode!=3?Visibility.Visible:Visibility.Collapsed;
         }
         finally{controldShowing=false;}
         string endpoint=(controldEndpoint.SelectedItem as ControlDEndpoint)?.Id;

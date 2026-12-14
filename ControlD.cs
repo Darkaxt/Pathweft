@@ -28,6 +28,8 @@ internal sealed class ControlDException(string state,string message,int status=0
 
 internal sealed record ControlDEndpoint(string Id,string Name){public override string ToString()=>Name;}
 internal sealed record ControlDAccount(string Instance,ControlDEndpoint[] Endpoints);
+// CTRLD-06: a profile in the Profile view's picker, read through one of the endpoints using it.
+internal sealed record ControlDProfileChoice(string Profile,string Name,string Endpoint,string[] Endpoints){public override string ToString()=>Name;}
 // CTRLD-07: a custom rule (Do: 0 block, 1 bypass, 2 spoof, 3 redirect; Status 1 on, 0 off; Group null = no folder).
 internal sealed record ControlDRule(string Host,int Do,int Status,int? Group,string Comment);
 internal sealed record ControlDFolder(int Id,string Name){public override string ToString()=>Name;}
@@ -142,6 +144,21 @@ internal static class ControlDApi
     // CTRLD-07: the profile an endpoint uses, by its key and name, and the names of every endpoint using it.
     internal static async Task<(string Id,string Name,string[] Endpoints)> ProfileOf(string token,string endpoint,CancellationToken cancel)
     {
+        var uses=await ProfileUses(token,cancel);
+        var own=uses.FirstOrDefault(u=>u.Device==endpoint);
+        if(own.Profile==null)throw new ControlDException("invalid","Control D did not name the profile this endpoint uses");
+        return(own.Profile,own.ProfileName is {Length:>0} n?n:own.Profile,uses.Where(u=>u.Profile==own.Profile).Select(u=>u.Name).Distinct().ToArray());
+    }
+
+    // CTRLD-06: every profile the account's endpoints use, by name, each with one endpoint to read it through and the
+    // names of every endpoint using it; the profile of the main endpoint comes first.
+    internal static ControlDProfileChoice[] ProfileChoices(IEnumerable<(string Device,string Name,string Profile,string ProfileName)> uses,string main)=>
+        uses.GroupBy(u=>u.Profile).Select(g=>new ControlDProfileChoice(g.Key,g.Select(u=>u.ProfileName).FirstOrDefault(n=>n is {Length:>0})??g.Key,
+                g.Any(u=>u.Device==main)?main:g.First().Device,g.Select(u=>u.Name).Distinct().ToArray()))
+            .OrderBy(c=>c.Endpoint==main?0:1).ThenBy(c=>c.Name,StringComparer.CurrentCultureIgnoreCase).ToArray();
+
+    internal static async Task<List<(string Device,string Name,string Profile,string ProfileName)>> ProfileUses(string token,CancellationToken cancel)
+    {
         var devices=await Body("devices",token,cancel);
         var uses=new List<(string Device,string Name,string Profile,string ProfileName)>();
         if(devices.TryGetProperty("devices",out var list)&&list.ValueKind==JsonValueKind.Array)
@@ -154,9 +171,7 @@ internal static class ControlDApi
                 if(profile==null||!IdPattern.IsMatch(profile))continue;
                 uses.Add((pk.GetString(),device.TryGetProperty("name",out var name)&&name.ValueKind==JsonValueKind.String&&name.GetString() is {Length:>0} text?text:pk.GetString(),profile,profileName));
             }
-        var own=uses.FirstOrDefault(u=>u.Device==endpoint);
-        if(own.Profile==null)throw new ControlDException("invalid","Control D did not name the profile this endpoint uses");
-        return(own.Profile,own.ProfileName is {Length:>0} n?n:own.Profile,uses.Where(u=>u.Profile==own.Profile).Select(u=>u.Name).Distinct().ToArray());
+        return uses;
     }
 
     static int? Number(JsonElement element,string name)=>element.TryGetProperty(name,out var value)?value.ValueKind switch

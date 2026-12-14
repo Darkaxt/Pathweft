@@ -280,6 +280,8 @@ internal sealed partial class PerformancePanel
         controldDecisionPill.Visibility=mode==3?Visibility.Collapsed:Visibility.Visible;
         controldSectionPill.Visibility=mode==3?Visibility.Visible:Visibility.Collapsed;
         controldRange.Visibility=mode==3?Visibility.Collapsed:Visibility.Visible;
+        controldEndpoint.Visibility=mode!=3&&ControlDCollector.CachedAccount()?.Endpoints.Length>1?Visibility.Visible:Visibility.Collapsed;
+        controldProfile.Visibility=mode==3&&controldProfile.Items.Count>1?Visibility.Visible:Visibility.Collapsed;
         controldGroupBy.Visibility=controldExport.Visibility=mode==1?Visibility.Visible:Visibility.Collapsed;
         controldSearch.Tag=mode==3?"Search name, category or description":"Search domain, app or device";
         if(mode==3)LoadControlDPolicy();else ShowControlD();
@@ -384,7 +386,9 @@ internal sealed partial class PerformancePanel
     {
         if(disposed||controldMode!=3)return;
         var account=ControlDCollector.CachedAccount();
-        string endpoint=(controldEndpoint.SelectedItem as ControlDEndpoint)?.Id??ControlDCollector.MainEndpoint(account);
+        // The chosen profile, else the profile of the chosen device, else the main endpoint's.
+        string main=ControlDCollector.MainEndpoint(account);
+        string endpoint=(controldProfile.SelectedItem as ControlDProfileChoice)?.Endpoint??(controldEndpoint.SelectedItem as ControlDEndpoint)?.Id??main;
         int version=++controldPolicyVersion;controldPolicyReading=true;ShowControlDPolicy();
         controldPolicyLoad=Read();
         async Task Read()
@@ -394,13 +398,26 @@ internal sealed partial class PerformancePanel
             {
                 var token=ControlDApi.Token()??throw new ControlDException("no-token","No Control D token is saved");
                 if(endpoint==null)throw new ControlDException("invalid","Control D lists no endpoint yet; Check in Settings › Services › Control D");
-                policy=await ControlDPolicyApi.Read(token,endpoint,CancellationToken.None);
+                policy=await ControlDPolicyApi.Read(token,endpoint,main,CancellationToken.None);
             }
             catch(ControlDException failure){error=failure.Message;}
             if(version!=controldPolicyVersion||disposed)return;
             controldPolicyReading=false;
             if(policy!=null||controldPolicy?.Endpoint!=endpoint)controldPolicy=policy;
             controldPolicyError=error;
+            if(policy!=null)
+            {
+                controldProfileFilling=true;
+                try
+                {
+                    if(!(controldProfile.ItemsSource is ControlDProfileChoice[] shown&&shown.Select(c=>c.Profile+"|"+c.Name).SequenceEqual(policy.Profiles.Select(c=>c.Profile+"|"+c.Name))))controldProfile.ItemsSource=policy.Profiles;
+                    controldProfile.SelectedItem=policy.Profiles.FirstOrDefault(c=>c.Profile==policy.Profile);
+                }
+                finally{controldProfileFilling=false;}
+                // A picker with one entry says nothing; it hides.
+                controldProfile.Visibility=controldMode==3&&policy.Profiles.Length>1?Visibility.Visible:Visibility.Collapsed;
+                FitControlDBar();
+            }
             ShowControlDPolicy();
         }
     }

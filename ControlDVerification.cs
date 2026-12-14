@@ -362,6 +362,13 @@ public partial class MainWindow
             && Policy("Fixture list")?.Group == "Third-party" && status.Pills.Contains("Profile Home profile") && status.Pills.Contains("Used by 2 endpoints") && status.Pills.Contains("Default: Bypassed")
             && status.Pills.Contains("1 of 3 filters on"),
             "CTRLD-06 Policy lists the profile's filters, what is on first, with the profile's chips: " + string.Join(", ", filters.Select(f => f.Name + "=" + f.State)) + " | " + string.Join(", ", status.Pills));
+        // The Profile view picks a profile, not a device: the device picker hides there, and the profile picker hides
+        // with one profile (both fixture endpoints use the same one).
+        var choices = ControlDApi.ProfileChoices([("pc", "PC", "p1", "Hardened"), ("tab", "Tab", "p2", "Kids"), ("phone", "Phone", "p1", "Hardened"), ("tv", "TV", "p3", null)], "phone");
+        check(!performance.ControlDEndpointShownForVerification && !performance.ControlDProfileShownForVerification
+            && choices.Select(c => c.Name + ":" + c.Endpoint + ":" + string.Join("+", c.Endpoints)).SequenceEqual(["Hardened:phone:PC+Phone", "Kids:tab:Tab", "p3:tv:TV"]),
+            "CTRLD-06 Profile view: a profile picker instead of the device picker, every profile with the devices using it, the main device's first: "
+            + string.Join(", ", choices.Select(c => c.Name + ":" + c.Endpoint + ":" + string.Join("+", c.Endpoints))));
         var adsMenu = performance.ControlDPolicyMenuForVerification(Policy("Ads & Trackers"));
         check(adsMenu.Select(m => m.Header).SequenceEqual(["Relaxed", "Balanced", "Off"]) && adsMenu.All(m => m.Enabled) && adsMenu[2].Checked,
             "CTRLD-06 a filter with levels offers its levels and Off, with the current one checked: " + string.Join(", ", adsMenu.Select(m => m.Header + (m.Checked ? " (checked)" : ""))));

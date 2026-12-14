@@ -15,7 +15,7 @@ internal sealed record ControlDService(string Id,string Name,string Category,int
 // An option: a toggle or a field; On when the profile lists it, with its value.
 internal sealed record ControlDOption(string Id,string Title,string Description,string Type,bool On,string Value,string Default);
 internal sealed record ControlDPolicy(string Endpoint,string Profile,string ProfileName,string[] Endpoints,int? DefaultDo,
-    ControlDFilter[] Filters,ControlDService[] Services,ControlDOption[] Options,ControlDRule[] Rules,ControlDFolder[] Folders);
+    ControlDFilter[] Filters,ControlDService[] Services,ControlDOption[] Options,ControlDRule[] Rules,ControlDFolder[] Folders,ControlDProfileChoice[] Profiles);
 
 internal static class ControlDPolicyApi
 {
@@ -95,15 +95,19 @@ internal static class ControlDPolicyApi
         return(options.ToArray(),defaultDo);
     }
 
-    internal static async Task<ControlDPolicy> Read(string token,string endpoint,CancellationToken cancel)
+    internal static async Task<ControlDPolicy> Read(string token,string endpoint,string main,CancellationToken cancel)
     {
-        var (profile,name,endpoints)=await ControlDApi.ProfileOf(token,endpoint,cancel);
+        var uses=await ControlDApi.ProfileUses(token,cancel);
+        var own=uses.FirstOrDefault(u=>u.Device==endpoint);
+        if(own.Profile==null)throw new ControlDException("invalid","Control D did not name the profile this endpoint uses");
+        string profile=own.Profile,name=own.ProfileName is {Length:>0} n?n:own.Profile;
+        var endpoints=uses.Where(u=>u.Profile==profile).Select(u=>u.Name).Distinct().ToArray();
         var filters=await Filters(token,profile,cancel);
         var services=await Services(token,profile,cancel);
         var (options,defaultDo)=await Options(token,profile,cancel);
         var rules=await ControlDApi.Rules(token,profile,cancel);
         var folders=await ControlDApi.Folders(token,profile,cancel);
-        return new(endpoint,profile,name,endpoints,defaultDo,filters,services,options,rules,folders);
+        return new(endpoint,profile,name,endpoints,defaultDo,filters,services,options,rules,folders,ControlDApi.ProfileChoices(uses,main));
     }
 
     static Task Put(string token,string path,params (string Key,string Value)[] form)=>
