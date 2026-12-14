@@ -9,6 +9,9 @@
 - **Agents (MCP)**: agents can read the thermals: readings, maximums, history, spikes and stability events.
 - **Control D Policy**: with All devices, a picker lists every profile with the devices using it; before, only the main device's profile was shown.
 - **Agents (MCP)**: Pathweft's MCP server no longer crashes as it closes after showing a firewall or Control D review window.
+- **Start menu**: dragging a pinned program to reorder works however many programs are pinned; with eleven pins it said Windows' pin list was not in the expected shape.
+- **Start menu search**: the results pane slides in as soon as you type, instead of after about two seconds.
+- **Setup**: a silent uninstall that cannot stop Pathweft's helper ends with an error instead of hanging.
 
 ## 1.1.222 | 2026-12-14 | One set of time windows, 3 hours by default
 - **Time ranges**: the Traffic Monitor, Control D and the Performance pages offer the same windows: 5 minutes, 15 minutes, 1 hour, 3 hours, 8 hours, 24 hours, 7 days, 30 days and 12 months, each up to the history it keeps. Every picker opens on 3 hours.

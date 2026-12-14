@@ -74,6 +74,11 @@ public partial class MainWindow
             check(MenuWindow.InPinnedArea(rows,100,30)&&!MenuWindow.InPinnedArea(rows,110,30)&&MenuWindow.InPinnedArea([],10,30)&&!MenuWindow.InPinnedArea([],40,30),"SAB-31 a program not pinned yet drops on the pinned rows or just below them, and on an empty list at its top");
             check(MenuItems.CanPin(echo)&&!MenuItems.CanPin(new MenuEntry("Fixture",FileExplorer.StartMenu.EntryKind.Shell,@"shell:AppsFolder\Fixture!App"))&&!MenuItems.CanPin(new MenuEntry("Notes",FileExplorer.StartMenu.EntryKind.Program,@"C:\Fixture\notes.txt")),
                 "SAB-31 shortcuts and programs can be dragged onto the pinned list; Store apps and documents cannot");
+            // Windows leaves the empty slots at the end out of FavoritesResolve: 5 records (Gone among them), slots for the first 2 only
+            Registry.SetValue(key,"FavoritesResolve",Slot(9,9).Concat(Slot()).ToArray(),RegistryValueKind.Binary);
+            check(MenuItems.MovePinned(Shown("Bravo"),0,key,folder)&&Names()=="Bravo,Charlie,Alpha,Echo","SAB-31 a pin list whose resolve data leaves out the empty slots at the end can be reordered: "+Names());
+            var full=MenuItems.ResolveSlots((byte[])Registry.GetValue(key,"FavoritesResolve",null),5);
+            check(full!=null&&full[1].Skip(4).SequenceEqual(new byte[]{9,9})&&full.Count(s=>s.Length==4)==4,"SAB-31 the left-out slots are written as empty ones and the resolve data moves with its record");
             var alpha=Shown("Alpha");
             Registry.SetValue(key,"Favorites",new byte[]{1,2,3},RegistryValueKind.Binary);
             check(!MenuItems.MovePinned(alpha,2,key,folder)&&((byte[])Registry.GetValue(key,"Favorites",null)).Length==3,"SAB-31 a pin list in another shape is left alone and the order is not changed");

@@ -210,13 +210,18 @@ internal static class StartMenuItems
     }
 
     /// FavoritesResolve: one slot per record of the pin list, in its order: its size (4 bytes), then the shortcut
-    /// Windows resolves the item with (empty for most). Null when not in that shape.
+    /// Windows resolves the item with (empty for most). Windows leaves out the empty slots at the end (a list of 11
+    /// pins can hold 10 slots), so slots past the end of the value are empty. Null when not in that shape.
     internal static List<byte[]> ResolveSlots(byte[] value, int count)
     {
         var slots = new List<byte[]>(); int pos = 0;
         for (int i = 0; i < count; i++)
         {
-            if (pos + 4 > value.Length) return null;
+            if (pos + 4 > value.Length)
+            {
+                if (value[pos..].Any(b => b != 0)) return null;
+                slots.Add(new byte[4]); continue;
+            }
             int size = BitConverter.ToInt32(value, pos);
             if (size < 0 || pos + 4 + size > value.Length) return null;
             slots.Add(value[pos..(pos + 4 + size)]); pos += 4 + size;

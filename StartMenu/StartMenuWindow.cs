@@ -1163,10 +1163,18 @@ internal sealed class StartMenuWindow : Window
         if (text.Trim().Length == 0) { ShowHome(); return; }
         var cancel = searching = new CancellationTokenSource();
         var token = cancel.Token;
-        await StartMenuSearch.Load(options);
-        if (token.IsCancellationRequested) return;
+        // the results pane slides in at the first key: programs and settings already read are searched at once while a
+        // newer read runs; only the first search after Pathweft starts waits for them, with "Searching…" showing
         if (left.Content != results) Transition(null, () => { results.Children.Clear(); left.Content = results; ShowMode(); });
         else results.Children.Clear();
+        var load = StartMenuSearch.Load(options);
+        if (!StartMenuSearch.Ready)
+        {
+            results.Children.Add(new TextBlock { Text = "Searching…", Margin = new Thickness(8, 6, 8, 6), Foreground = skin.Muted });
+            await load;
+            if (token.IsCancellationRequested) return;
+            results.Children.Clear();
+        }
         int shown = 0;
         var o = options;
         if (o.SearchPrograms)

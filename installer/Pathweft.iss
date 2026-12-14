@@ -753,7 +753,11 @@ var
 begin
   Error := PrepareExisting('--prepare-uninstall');
   Result := Error = '';
-  if not Result then MsgBox(Error, mbError, MB_OK);
+  // a silent uninstall (/SUPPRESSMSGBOXES) logs the refusal and ends instead of waiting on a message box
+  if not Result then begin
+    Log('Pathweft uninstall refused: ' + Error);
+    SuppressibleMsgBox(Error, mbError, MB_OK, IDOK);
+  end;
 end;
 
 procedure CurUninstallStepChanged(CurUninstallStep: TUninstallStep);
