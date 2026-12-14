@@ -167,7 +167,8 @@ internal sealed class ThermalsView : Grid
     readonly Func<CoolerSnapshot> cooler;
     int measure;
     bool busy, historyStale = true;
-    long lastHistory, lastSpikes = long.MinValue;
+    long lastHistory, lastSpikes;
+    bool spikesDue = true;
     HardwareSnapshot snapshot;
     /// Raised after each snapshot read (null when the service did not answer).
     internal event Action<HardwareSnapshot> Snapshot;
@@ -218,7 +219,7 @@ internal sealed class ThermalsView : Grid
         timer.Tick += (_, _) => _ = RefreshAsync();
         IsVisibleChanged += (_, _) =>
         {
-            if (IsVisible) { historyStale = true; timer.Start(); _ = RefreshAsync(); }
+            if (IsVisible) { historyStale = true; spikesDue = true; timer.Start(); _ = RefreshAsync(); }
             else timer.Stop();
         };
     }
@@ -282,11 +283,11 @@ internal sealed class ThermalsView : Grid
                 }
                 catch (Exception ex) when (ex is InvalidOperationException or OperationCanceledException) { historyStale = true; }
             }
-            if (page && now != null && Environment.TickCount64 - lastSpikes >= 10_000)
+            if (page && now != null && (spikesDue || Environment.TickCount64 - lastSpikes >= 10_000))
             {
-                lastSpikes = Environment.TickCount64;
+                spikesDue = false; lastSpikes = Environment.TickCount64;
                 try { ShowSpikes(await HardwareClient.SpikesAsync(200, cancel.Token) ?? []); }
-                catch (Exception ex) when (ex is InvalidOperationException or OperationCanceledException) { lastSpikes = long.MinValue; }
+                catch (Exception ex) when (ex is InvalidOperationException or OperationCanceledException) { spikesDue = true; }
                 ShowStability();
             }
         }
@@ -360,7 +361,7 @@ internal sealed class ThermalsView : Grid
     internal ThermalsStabilityRow[] StabilityForVerification => stability.ItemsSource as ThermalsStabilityRow[] ?? [];
     internal void MeasureForVerification(int index) => SelectMeasure(index);
     internal void MarkSeenForVerification() => MarkSeen();
-    internal async Task RefreshForVerificationAsync() { historyStale = true; lastSpikes = long.MinValue; await RefreshAsync(); }
+    internal async Task RefreshForVerificationAsync() { historyStale = true; spikesDue = true; await RefreshAsync(); }
 #else
     const bool Verifying = false;
 #endif
