@@ -1500,13 +1500,16 @@ internal sealed class NetworkChart : FrameworkElement
     };
 
     Brush Find(string key,Brush fallback)=>TryFindResource(key) as Brush??fallback;
-    static Brush Tint(Brush brush,byte alpha){var c=(brush as SolidColorBrush)?.Color??Colors.Gray;var b=new SolidColorBrush(Color.FromArgb(alpha,c.R,c.G,c.B));b.Freeze();return b;}
-    void Text(DrawingContext dc,string text,Point where,Brush brush,double size=11,double? width=null)
+    internal static Brush Tint(Brush brush,byte alpha){var c=(brush as SolidColorBrush)?.Color??Colors.Gray;var b=new SolidColorBrush(Color.FromArgb(alpha,c.R,c.G,c.B));b.Freeze();return b;}
+    void Text(DrawingContext dc,string text,Point where,Brush brush,double size=11,double? width=null)=>DrawText(this,dc,text,where,brush,size,width);
+    double TextWidth(string text,double size)=>MeasureText(this,text,size);
+    // Shared with the Control D graph (CTRLD-04), which draws in this graph's style.
+    internal static void DrawText(FrameworkElement owner,DrawingContext dc,string text,Point where,Brush brush,double size=11,double? width=null)
     {
-        var formatted=new FormattedText(text,CultureInfo.CurrentCulture,FlowDirection.LeftToRight,new Typeface("Segoe UI"),size,brush,VisualTreeHelper.GetDpi(this).PixelsPerDip){MaxTextWidth=Math.Max(1,Math.Min(width??double.MaxValue,ActualWidth-where.X)),MaxLineCount=1,Trimming=TextTrimming.CharacterEllipsis};
+        var formatted=new FormattedText(text,CultureInfo.CurrentCulture,FlowDirection.LeftToRight,new Typeface("Segoe UI"),size,brush,VisualTreeHelper.GetDpi(owner).PixelsPerDip){MaxTextWidth=Math.Max(1,Math.Min(width??double.MaxValue,owner.ActualWidth-where.X)),MaxLineCount=1,Trimming=TextTrimming.CharacterEllipsis};
         dc.DrawText(formatted,where);
     }
-    double TextWidth(string text,double size)=>new FormattedText(text,CultureInfo.CurrentCulture,FlowDirection.LeftToRight,new Typeface("Segoe UI"),size,Brushes.Black,VisualTreeHelper.GetDpi(this).PixelsPerDip).Width;
+    internal static double MeasureText(FrameworkElement owner,string text,double size)=>new FormattedText(text,CultureInfo.CurrentCulture,FlowDirection.LeftToRight,new Typeface("Segoe UI"),size,Brushes.Black,VisualTreeHelper.GetDpi(owner).PixelsPerDip).Width;
     string Format=>tier is "fine"?"T":tier is "minute" or "hour"?"g":tier=="day"?"d":"Y";
     (float[] Downs,float[] Ups) Series()
     {
@@ -1560,7 +1563,7 @@ internal sealed class NetworkChart : FrameworkElement
     static readonly TimeSpan[] Steps=[TimeSpan.FromSeconds(5),TimeSpan.FromSeconds(10),TimeSpan.FromSeconds(15),TimeSpan.FromSeconds(30),TimeSpan.FromMinutes(1),TimeSpan.FromMinutes(2),
         TimeSpan.FromMinutes(5),TimeSpan.FromMinutes(10),TimeSpan.FromMinutes(15),TimeSpan.FromMinutes(30),TimeSpan.FromHours(1),TimeSpan.FromHours(2),TimeSpan.FromHours(3),
         TimeSpan.FromHours(6),TimeSpan.FromHours(12),TimeSpan.FromDays(1),TimeSpan.FromDays(2),TimeSpan.FromDays(7),TimeSpan.FromDays(14)];
-    void Ticks(DrawingContext dc,DateTimeOffset from,DateTimeOffset to,Func<DateTimeOffset,double> x,double width,double y,Brush muted)
+    internal static void Ticks(FrameworkElement owner,DrawingContext dc,DateTimeOffset from,DateTimeOffset to,Func<DateTimeOffset,double> x,double width,double y,Brush muted)
     {
         if(to<=from||width<60)return;
         int most=Math.Max(2,(int)(width/90));var span=to-from;
@@ -1578,10 +1581,10 @@ internal sealed class NetworkChart : FrameworkElement
             if(at>to)break;
             if(at>=from)
             {
-                double px=x(at);string label=t.ToString(format,CultureInfo.CurrentCulture);double w=TextWidth(label,10);
+                double px=x(at);string label=t.ToString(format,CultureInfo.CurrentCulture);double w=MeasureText(owner,label,10);
                 double lx=Math.Clamp(px-w/2,0,Math.Max(0,width-w));
                 dc.DrawLine(pen,new(px,y),new(px,y+4));
-                if(lx>lastRight+6){Text(dc,label,new(lx,y+3),muted,10);lastRight=lx+w;}
+                if(lx>lastRight+6){DrawText(owner,dc,label,new(lx,y+3),muted,10);lastRight=lx+w;}
             }
             t=months>0?t.AddMonths(months):step>=TimeSpan.FromDays(1)?t.AddDays(step.TotalDays):t+step;
         }
@@ -1647,7 +1650,7 @@ internal sealed class NetworkChart : FrameworkElement
             double hx=X(h);dc.DrawLine(new Pen(Tint(ink,0x90),1){DashStyle=DashStyles.Dash},new(hx,plot.Top),new(hx,plot.Bottom));
             if(hoverApps is {Length:>0} apps&&pressed==null)HoverCard(dc,apps,hx,plot,ink,muted,down,up);
         }
-        Ticks(dc,TimeOf(a),TimeOf(b),t=>X(IndexOf(t)),plot.Width,plot.Bottom,muted);
+        Ticks(this,dc,TimeOf(a),TimeOf(b),t=>X(IndexOf(t)),plot.Width,plot.Bottom,muted);
         if(IsKeyboardFocused)dc.DrawRectangle(null,new Pen(down,1){DashStyle=DashStyles.Dot},new Rect(1,0,Math.Max(0,ActualWidth-2),Math.Max(0,ActualHeight-1)));
     }
 
@@ -1700,7 +1703,7 @@ internal sealed class NetworkChart : FrameworkElement
             dc.DrawLine(edge,new(x,nav.Top),new(x,nav.Bottom));
             dc.DrawEllipse(down,edge,new(Math.Clamp(x,6,Math.Max(6,nav.Width-6)),nav.Top+nav.Height/2),5,5);
         }
-        Ticks(dc,TimeOf(0),TimeOf(buckets.Length),t=>NavX(IndexOf(t)),nav.Width,nav.Bottom,muted);
+        Ticks(this,dc,TimeOf(0),TimeOf(buckets.Length),t=>NavX(IndexOf(t)),nav.Width,nav.Bottom,muted);
         if(IsKeyboardFocused)dc.DrawRectangle(null,new Pen(down,1){DashStyle=DashStyles.Dot},new Rect(1,0,Math.Max(0,ActualWidth-2),Math.Max(0,ActualHeight-1)));
     }
 

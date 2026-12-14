@@ -5,6 +5,7 @@ using System.Windows.Automation;
 using System.Windows.Controls;
 using System.Windows.Data;
 using System.Windows.Documents;
+using System.Windows.Input;
 using System.Windows.Media;
 using System.Windows.Threading;
 
@@ -37,63 +38,154 @@ public sealed class ControlDRow
     public string DecisionTip=>$"{Decision}: {Reason}. Click for Allow, Block or Edit rule.";
 }
 
-// CTRLD-04: Control D's decisions over the range, stacked per slot in the decision colors.
+// CTRLD-04 (spec 1.180): Control D's decisions in the Traffic Monitor's graph style (NET-15, NET-54, NET-73): each
+// decision's questions per slot as overlaid soft areas in the decision colors, the same grid lines and time axis.
+// Hovering draws a dashed line with the slice's time and counts at the top centre, as the Traffic Monitor's ↓ and ↑,
+// and the slice's top domains beside it. Dragging narrows the tab to a window; double-click, right-click or Escape
+// returns to the whole range.
 internal sealed class ControlDChart : FrameworkElement
 {
     internal static readonly string[] Tones={"RiskHigh","NetworkAllowed","Accent","Muted"};
-    const double AxisHeight=20;
-    int[,] slots=new int[0,4];
-    internal int[,] Slots{get=>slots;set{slots=value;InvalidateVisual();}}
-    // The range in Unix milliseconds, for the time axis under the bars, as in the Traffic Monitor's graph.
-    internal (long From,long To) Range{get;set;}
+    static readonly string[] Names={"Blocked","Allowed","Redirected","Failed"};
+    internal readonly record struct Top(string Domain,int Count,int Class);
+    const double Head=26,Axis=18;
+    int[,] slots=new int[0,4];Top[][] tops=[];
+    int? hover;Point? pressed;double dragFrom,dragTo;
+    internal int[,] Slots=>slots;
+    // The shown range in Unix milliseconds: the picked range, or the window dragged on the graph.
+    internal (long From,long To) Range{get;private set;}
+    // The busiest decision's questions in one slot: the scale at the top left.
     internal int TopShown{get;private set;}
-    static readonly long[] Steps={60,300,600,900,1800,3600,7200,10800,21600,43200,86400};
-    protected override void OnRender(DrawingContext context)
+    internal bool Zoomed{get;set;}
+    internal event Action<long,long> RangeSelected;
+    internal event Action RangeCleared;
+    internal ControlDChart(){Focusable=true;ClipToBounds=true;Cursor=Cursors.Cross;}
+    internal void Set(int[,] values,Top[][] slotTops,long from,long to)
     {
-        double width=ActualWidth,height=ActualHeight-AxisHeight;int count=slots.GetLength(0);
-        var axis=TryFindResource("Palette.14FFFFFF") as Brush??Brushes.Gray;var muted=TryFindResource("Muted") as Brush??Brushes.Gray;
-        context.DrawRectangle(axis,null,new Rect(0,height-1,width,1));
-        if(width<=0||height<=12)return;
-        var typeface=new Typeface(TextElement.GetFontFamily(this),FontStyles.Normal,FontWeights.Normal,FontStretches.Normal);double dip=VisualTreeHelper.GetDpi(this).PixelsPerDip;
-        FormattedText Text(string text)=>new(text,CultureInfo.CurrentCulture,FlowDirection.LeftToRight,typeface,11,muted,dip);
-        var (from,to)=Range;
-        if(to>from)
+        slots=values;tops=slotTops;Range=(from,to);hover=null;
+        int max=0;for(int i=0;i<values.GetLength(0);i++)for(int c=0;c<4;c++)max=Math.Max(max,values[i,c]);
+        TopShown=max;InvalidateVisual();
+    }
+    Rect Plot=>new(0,Head,Math.Max(0,ActualWidth),Math.Max(0,ActualHeight-Head-Axis));
+    int Count=>slots.GetLength(0);
+    double Fraction(double x)=>Math.Clamp(x/Math.Max(1,Plot.Width),0,1);
+    int SlotAt(double x)=>Math.Clamp((int)(Fraction(x)*Count),0,Math.Max(0,Count-1));
+    Brush Find(string key,Brush fallback)=>TryFindResource(key) as Brush??fallback;
+    // The slice's time and its counts, each in its decision's color.
+    (string When,(string Text,int Class)[] Parts) Readout(int slot)
+    {
+        var (from,to)=Range;long width=(to-from)/Math.Max(1,Count);
+        var at=DateTimeOffset.FromUnixTimeMilliseconds(from+width*slot).ToLocalTime();
+        string when=at.ToString(to-from>86_400_000?"ddd HH:mm":width<60_000?"HH:mm:ss":"HH:mm",CultureInfo.CurrentCulture);
+        var parts=new[]{1,0,2,3}.Where(c=>c<3||slots[slot,c]>0).Select(c=>(Names[c]+" "+slots[slot,c].ToString("N0",CultureInfo.CurrentCulture),c)).ToArray();
+        return(when,parts);
+    }
+    protected override void OnRender(DrawingContext dc)
+    {
+        base.OnRender(dc);
+        dc.DrawRectangle(Brushes.Transparent,null,new Rect(RenderSize));
+        if(ActualWidth<120||ActualHeight<80)return;
+        var plot=Plot;var (from,to)=Range;int count=Count;
+        var muted=Find("Muted",Brushes.Gray);var ink=Find("Palette.E8EEF6",Brushes.White);
+        var brushes=Tones.Select(t=>Find(t,Brushes.Gray)).ToArray();
+        var grid=new Pen(NetworkChart.Tint(muted,0x2A),1);dc.DrawLine(grid,new(0,plot.Top),new(plot.Right,plot.Top));dc.DrawLine(grid,new(0,plot.Bottom),new(plot.Right,plot.Bottom));
+        double TimeX(DateTimeOffset t)=>(t.ToUnixTimeMilliseconds()-from)*plot.Width/Math.Max(1,to-from);
+        if(count==0||TopShown==0)
         {
-            long span=(to-from)/1000;long step=Steps.FirstOrDefault(s=>span/s<=10,Steps[^1]);
-            long offset=(long)TimeZoneInfo.Local.GetUtcOffset(DateTimeOffset.FromUnixTimeMilliseconds(from)).TotalSeconds;
-            long first=((from/1000+offset)/step+1)*step-offset;
-            for(long t=first;t*1000<to;t+=step)
-            {
-                double x=(t*1000.0-from)*width/(to-from);
-                var local=DateTimeOffset.FromUnixTimeSeconds(t).ToLocalTime();
-                var label=Text(step>=86400?local.ToString("ddd d",CultureInfo.CurrentCulture):local.ToString("HH:mm",CultureInfo.CurrentCulture));
-                double left=Math.Clamp(x-label.Width/2,0,Math.Max(0,width-label.Width));
-                context.DrawRectangle(axis,null,new Rect(x,height-1,1,4));
-                context.DrawText(label,new Point(left,height+4));
-            }
+            const string empty="No Control D decisions in this range";
+            NetworkChart.DrawText(this,dc,empty,new(Math.Max(0,plot.Width/2-NetworkChart.MeasureText(this,empty,11)/2),plot.Top+plot.Height/2-8),muted);
+            if(to>from)NetworkChart.Ticks(this,dc,DateTimeOffset.FromUnixTimeMilliseconds(from),DateTimeOffset.FromUnixTimeMilliseconds(to),TimeX,plot.Width,plot.Bottom,muted);
+            return;
         }
-        int max=0;
-        for(int i=0;i<count;i++){int sum=0;for(int c=0;c<4;c++)sum+=slots[i,c];max=Math.Max(max,sum);}
-        TopShown=max;
-        if(count==0||max==0)return;
-        // The top of the scale at the top-left, as the Traffic Monitor shows its ceiling.
-        var top=Text(max.ToString("N0",CultureInfo.CurrentCulture)+(max==1?" question":" questions"));
-        double plot=height-top.Height-6;
-        context.DrawRectangle(axis,null,new Rect(0,height-1-plot,width,1));
-        context.DrawText(top,new Point(0,0));
-        double step2=width/count,bar=Math.Max(1,step2-2);
-        var brushes=Tones.Select(t=>TryFindResource(t) as Brush??Brushes.Gray).ToArray();
-        for(int i=0;i<count;i++)
+        double max=TopShown*1.08,step=plot.Width/count;
+        double Y(double v)=>plot.Bottom-Math.Clamp(v/max,0,1)*plot.Height;
+        dc.PushClip(new RectangleGeometry(plot));
+        // Failed at the back, then allowed (usually the most), redirected and blocked in front.
+        foreach(int c in new[]{3,1,2,0})
         {
-            double y=height-1;
-            foreach(int c in new[]{1,2,3,0})
-            {
-                if(slots[i,c]==0)continue;
-                double h=plot*slots[i,c]/max;y-=h;
-                context.DrawRectangle(brushes[c],null,new Rect(i*step2+1,y,bar,h));
-            }
+            var values=new float[count];bool any=false;
+            for(int i=0;i<count;i++){values[i]=slots[i,c];any|=slots[i,c]>0;}
+            if(any)dc.DrawGeometry(NetworkChart.Tint(brushes[c],c==1?(byte)0x78:c==3?(byte)0x50:(byte)0x8C),null,NetworkChart.Curve(values,k=>(k+0.5)*step,step,Y,plot.Bottom));
+        }
+        if(pressed!=null&&Math.Abs(dragTo-dragFrom)>0)
+        {
+            double l=Math.Min(dragFrom,dragTo)*plot.Width,r=Math.Max(dragFrom,dragTo)*plot.Width;
+            dc.DrawRectangle(NetworkChart.Tint(ink,0x18),new Pen(NetworkChart.Tint(ink,0x60),1),new Rect(l,plot.Top,Math.Max(1,r-l),plot.Height));
+        }
+        dc.Pop();
+        // The scale at the top left.
+        NetworkChart.DrawText(this,dc,TopShown.ToString("N0",CultureInfo.CurrentCulture)+(TopShown==1?" question":" questions"),new(0,5),muted,11);
+        if(hover is {} h&&h<count)
+        {
+            var (when,parts)=Readout(h);
+            double ww=NetworkChart.MeasureText(this,when,11)+14;var widths=parts.Select(p=>NetworkChart.MeasureText(this,p.Text,12)+12).ToArray();
+            double x0=Math.Max(0,plot.Width/2-(ww+widths.Sum())/2);
+            NetworkChart.DrawText(this,dc,when,new(x0,5),ink,11);x0+=ww;
+            for(int n=0;n<parts.Length;n++){NetworkChart.DrawText(this,dc,parts[n].Text,new(x0,4),brushes[parts[n].Class],12);x0+=widths[n];}
+            double hx=(h+0.5)*step;dc.DrawLine(new Pen(NetworkChart.Tint(ink,0x90),1){DashStyle=DashStyles.Dash},new(hx,plot.Top),new(hx,plot.Bottom));
+            if(pressed==null&&h<tops.Length&&tops[h] is {Length:>0} top)Card(dc,top,hx,plot,ink,muted,brushes);
+        }
+        NetworkChart.Ticks(this,dc,DateTimeOffset.FromUnixTimeMilliseconds(from),DateTimeOffset.FromUnixTimeMilliseconds(to),TimeX,plot.Width,plot.Bottom,muted);
+        if(IsKeyboardFocused)dc.DrawRectangle(null,new Pen(brushes[2],1){DashStyle=DashStyles.Dot},new Rect(1,0,Math.Max(0,ActualWidth-2),Math.Max(0,ActualHeight-1)));
+    }
+    // The hovered slice's busiest domains beside the cursor line, as the Traffic Monitor's top apps (NET-73).
+    void Card(DrawingContext dc,Top[] items,double hx,Rect plot,Brush ink,Brush muted,Brush[] brushes)
+    {
+        const double W=260,Row=22;double h=24+items.Length*Row;
+        double x=hx+12+W<=plot.Right?hx+12:Math.Max(plot.Left,hx-12-W),y=plot.Top+4;
+        if(plot.Width<W+24||plot.Height<h+4)return;
+        dc.DrawRoundedRectangle(Find("Palette.1C2029",Brushes.Black),new Pen(Find("Palette.2EFFFFFF",Brushes.Gray),1),new Rect(x,y,W,h),8,8);
+        NetworkChart.DrawText(this,dc,"Top domains in this slice",new(x+10,y+5),muted,11,W-20);
+        int most=Math.Max(1,items.Max(i=>i.Count));
+        for(int n=0;n<items.Length;n++)
+        {
+            var item=items[n];double ry=y+22+n*Row;var tone=brushes[Math.Clamp(item.Class,0,3)];
+            string count=item.Count.ToString("N0",CultureInfo.CurrentCulture);double cw=NetworkChart.MeasureText(this,count,11);
+            NetworkChart.DrawText(this,dc,count,new(x+W-10-cw,ry),tone,11);
+            NetworkChart.DrawText(this,dc,item.Domain,new(x+10,ry),ink,11.5,Math.Max(20,W-32-cw));
+            dc.DrawRectangle(NetworkChart.Tint(tone,0x30),null,new Rect(x+10,ry+16,W-20,2));dc.DrawRectangle(tone,null,new Rect(x+10,ry+16,Math.Max(2,(W-20)*item.Count/most),2));
         }
     }
+    void Choose(double a,double b)
+    {
+        var (from,to)=Range;if(to<=from)return;
+        long start=from+(long)((to-from)*a),end=from+(long)((to-from)*b);
+        if(end-start<1000)return;
+        RangeSelected?.Invoke(start,end);
+    }
+    void Reset(){if(Zoomed)RangeCleared?.Invoke();}
+#if DEBUG
+    internal string HoverForVerification(int slot){hover=slot;InvalidateVisual();var (when,parts)=Readout(slot);return when+" "+string.Join(" ",parts.Select(p=>p.Text));}
+    internal Top[] HoverTopsForVerification(int slot)=>slot<tops.Length?tops[slot]:[];
+    internal void LeaveForVerification(){hover=null;InvalidateVisual();}
+    internal void ZoomForVerification(double a,double b)=>Choose(a,b);
+    internal void ResetForVerification()=>Reset();
+#endif
+    protected override void OnMouseMove(MouseEventArgs e)
+    {
+        base.OnMouseMove(e);if(Count==0)return;var p=e.GetPosition(this);
+        if(pressed!=null&&e.LeftButton==MouseButtonState.Pressed){dragTo=Fraction(p.X);InvalidateVisual();return;}
+        int? next=Plot.Contains(p)?SlotAt(p.X):null;
+        if(next!=hover){hover=next;InvalidateVisual();}
+    }
+    protected override void OnMouseLeave(MouseEventArgs e){base.OnMouseLeave(e);hover=null;InvalidateVisual();}
+    protected override void OnMouseLeftButtonDown(MouseButtonEventArgs e)
+    {
+        base.OnMouseLeftButtonDown(e);Focus();if(Count==0)return;var p=e.GetPosition(this);
+        if(e.ClickCount>=2){Reset();e.Handled=true;return;}
+        if(!Plot.Contains(p))return;
+        dragFrom=dragTo=Fraction(p.X);pressed=p;CaptureMouse();e.Handled=true;
+    }
+    protected override void OnMouseLeftButtonUp(MouseButtonEventArgs e)
+    {
+        base.OnMouseLeftButtonUp(e);if(pressed is not {} start)return;
+        var end=e.GetPosition(this);pressed=null;ReleaseMouseCapture();
+        if(Math.Abs(end.X-start.X)>5)Choose(Math.Min(dragFrom,dragTo),Math.Max(dragFrom,dragTo));
+        InvalidateVisual();e.Handled=true;
+    }
+    protected override void OnLostMouseCapture(MouseEventArgs e){base.OnLostMouseCapture(e);pressed=null;InvalidateVisual();}
+    protected override void OnMouseRightButtonUp(MouseButtonEventArgs e){base.OnMouseRightButtonUp(e);if(Zoomed){Reset();e.Handled=true;}}
+    protected override void OnKeyDown(KeyEventArgs e){base.OnKeyDown(e);if(e.Key==System.Windows.Input.Key.Escape&&Zoomed){Reset();e.Handled=true;}}
 }
 
 internal sealed partial class PerformancePanel
@@ -108,7 +200,7 @@ internal sealed partial class PerformancePanel
     readonly Button[] controldPills=[new(),new(),new(),new()];
     readonly TextBlock controldStatus=new(){FontSize=12,TextWrapping=TextWrapping.Wrap,Margin=new(0,6,0,0)};
     MaintenanceStatusBar controldBar;
-    readonly ControlDChart controldChart=new(){Height=150,Margin=new(0,0,0,6)};
+    readonly ControlDChart controldChart=new(){Height=190,Margin=new(0,0,0,6)};
     readonly ListView controldList=new(){BorderThickness=new Thickness(0),Background=Brushes.Transparent};
     // CTRLD-10: the picker's first entry with more than one endpoint, and the column it adds.
     static readonly ControlDEndpoint ControlDAllDevices=new(null,"All devices");
@@ -139,6 +231,8 @@ internal sealed partial class PerformancePanel
     internal void ControlDPauseForVerification()=>controldFollow.RaiseEvent(new RoutedEventArgs(System.Windows.Controls.Primitives.ButtonBase.ClickEvent));
     internal int ControlDChartTopForVerification=>controldChart.TopShown;
     internal (long,long) ControlDChartRangeForVerification=>controldChart.Range;
+    internal ControlDChart ControlDChartForVerification=>controldChart;
+    internal string ControlDSearchHintForVerification=>controldSearch.Tag as string;
     internal int[] ControlDRowsOrderForVerification=>[Grid.GetRow((UIElement)controldChart.Parent),Grid.GetRow(controldBar.Root),Grid.GetRow(controldList)];
     // what the closed picker draws: the text inside the SelectionText presenter, which sits in the toggle button's own template
     internal string ControlDEndpointTextForVerification=>Named(controldEndpoint,"SelectionText") is DependencyObject shown?ShownText(shown):"(no SelectionText presenter)";
@@ -158,7 +252,7 @@ internal sealed partial class PerformancePanel
         // the decision pill in the middle, the endpoint and the range at the right.
         var bar=new Grid();controldPage.Children.Add(bar);
         bar.ColumnDefinitions.Add(new(){Width=new GridLength(1,GridUnitType.Star)});bar.ColumnDefinitions.Add(new(){Width=GridLength.Auto});bar.ColumnDefinitions.Add(new(){Width=new GridLength(1,GridUnitType.Star)});
-        controldSearch.SetResourceReference(StyleProperty,"PerformanceFilter");controldSearch.Tag="Search domain, reason, app or device";controldSearch.Margin=new Thickness(0,0,8,6);
+        controldSearch.SetResourceReference(StyleProperty,"PerformanceFilter");controldSearch.Tag="Search domain, app or device";controldSearch.Margin=new Thickness(0,0,8,6);
         controldSearch.HorizontalAlignment=HorizontalAlignment.Left;controldSearch.VerticalAlignment=VerticalAlignment.Top;
         AutomationProperties.SetName(controldSearch,"Search Control D decisions");controldSearch.ToolTip="Search domain, reason, app or device";controldSearch.TextChanged+=(_,_)=>ShowControlD();
         bar.Children.Add(controldSearch);
@@ -175,11 +269,12 @@ internal sealed partial class PerformancePanel
         right.Children.Add(controldEndpoint);
         controldRange.ItemsSource=NetworkRanges.Take(4).ToArray();controldRange.SelectedIndex=1;controldRange.Margin=new Thickness(6,0,0,6);
         controldRange.SetResourceReference(StyleProperty,"PreviewClipCombo");AutomationProperties.SetName(controldRange,"Control D range");controldRange.ToolTip="Control D time range";
-        controldRange.SelectionChanged+=(_,_)=>LoadControlD();
+        controldRange.SelectionChanged+=(_,_)=>{controldZoom=null;LoadControlD();};
         right.Children.Add(controldRange);
         // The graph, with Pause at its top-right as on the Traffic Monitor's graph.
         var chartHost=new Grid{Margin=new(0,4,0,0)};Grid.SetRow(chartHost,1);controldPage.Children.Add(chartHost);
-        AutomationProperties.SetName(controldChart,"Control D decisions over the range");chartHost.Children.Add(controldChart);
+        AutomationProperties.SetName(controldChart,"Control D decisions over the range: each decision per time slice, overlaid. Drag to look at a window; double-click for the whole range.");chartHost.Children.Add(controldChart);
+        controldChart.RangeSelected+=(from,to)=>{controldZoom=(from,to);ShowControlD();};controldChart.RangeCleared+=()=>{controldZoom=null;ShowControlD();};
         NetworkToggle(controldFollow,"\uE769","Pause: keep the list as it is while Pathweft collects more");controldFollow.FontFamily=new("Segoe Fluent Icons");
         controldFollow.Width=controldFollow.MinWidth=28;controldFollow.MinHeight=24;controldFollow.Padding=new Thickness(0);
         controldFollow.HorizontalAlignment=HorizontalAlignment.Right;controldFollow.VerticalAlignment=VerticalAlignment.Top;
@@ -457,6 +552,8 @@ internal sealed partial class PerformancePanel
         ShowControlD();
     }
     (long From,long To) controldChartRange;
+    // CTRLD-04: the window dragged on the graph, or null for the whole range.
+    (long From,long To)? controldZoom;
 
     // CTRLD-04: decisions (newest first) for the same domain, endpoint, decision and reason join one row
     // while they are within 60 seconds of that row's newest question.
@@ -477,20 +574,33 @@ internal sealed partial class PerformancePanel
     // add up to the list) and the status line.
     void ShowControlD()
     {
-        string search=controldSearch.Text.Trim();
+        string search=controldSearch.Text.Trim();var (from,to)=controldZoom??controldChartRange;
         var shown=controldRows.Where(r=>controldDecision==0||r.Class==(controldDecision switch{1=>0,2=>1,_=>2}))
+            .Where(r=>controldZoom==null||r.At>=from&&r.At<to)
             .Where(r=>search.Length==0||r.Domain.Contains(search,StringComparison.OrdinalIgnoreCase)||r.Reason.Contains(search,StringComparison.OrdinalIgnoreCase)||r.App.Contains(search,StringComparison.OrdinalIgnoreCase)||r.Device.Contains(search,StringComparison.OrdinalIgnoreCase)).ToArray();
         controldList.ItemsSource=shown;
-        const int count=60;var slots=new int[count,4];var (from,to)=controldChartRange;
+        // The graph's slots add up to the list; each slot keeps its five busiest domains for the hover card.
+        const int count=60;var slots=new int[count,4];var perSlot=new Dictionary<string,int[]>[count];
         if(to>from)foreach(var row in shown)
         {
-            int slot=(int)Math.Clamp((row.At-from)*count/(to-from),0,count-1);
-            int c=row.Class;slots[slot,c]+=row.Count;
+            int slot=(int)Math.Clamp((row.At-from)*count/(to-from),0,count-1);int c=Math.Clamp(row.Class,0,3);
+            slots[slot,c]+=row.Count;
+            var domains=perSlot[slot]??=new(StringComparer.OrdinalIgnoreCase);
+            if(!domains.TryGetValue(row.Domain,out var classes))domains[row.Domain]=classes=new int[4];
+            classes[c]+=row.Count;
         }
-        controldChart.Range=(from,to);controldChart.Slots=slots;
+        var tops=perSlot.Select(d=>d==null?Array.Empty<ControlDChart.Top>():d.Select(kv=>new ControlDChart.Top(kv.Key,kv.Value.Sum(),Array.IndexOf(kv.Value,kv.Value.Max())))
+            .OrderByDescending(t=>t.Count).ThenBy(t=>t.Domain,StringComparer.OrdinalIgnoreCase).Take(5).ToArray()).ToArray();
+        controldChart.Zoomed=controldZoom!=null;controldChart.Set(slots,tops,from,to);
         int questions=shown.Sum(r=>r.Count);
         var state=ControlDCollector.State();var pills=new List<MaintenanceStatusBar.Pill>();
         pills.Add(new($"{questions:N0} decision{(questions==1?"":"s")}"+(controldCapped?$" (newest {ControlDListLimit:N0})":""),"Accent"));
+        if(controldZoom is {} zoom)
+        {
+            string format=controldChartRange.To-controldChartRange.From>86_400_000?"ddd HH:mm":"HH:mm";
+            string At(long ms)=>DateTimeOffset.FromUnixTimeMilliseconds(ms).ToLocalTime().ToString(format,CultureInfo.CurrentCulture);
+            pills.Add(new($"Window {At(zoom.From)}–{At(zoom.To)}","Accent"));
+        }
         if(state.Collected is {} collected)pills.Add(new("Collected "+collected.ToLocalTime().ToString("HH:mm",CultureInfo.CurrentCulture),"Muted"));
         else pills.Add(new("Not collected yet","Muted"));
         if(state.Error!=null)pills.Add(new(state.Error+(state.Retry is {} retry&&retry>DateTimeOffset.UtcNow?" · retries at "+retry.ToLocalTime().ToString("HH:mm",CultureInfo.CurrentCulture):""),"RiskHigh"));

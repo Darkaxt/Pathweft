@@ -410,6 +410,26 @@ public partial class MainWindow
                 && performance.ControlDChartRangeForVerification.Item2 > performance.ControlDChartRangeForVerification.Item1,
                 "CTRLD-04 the graph's slots add up to the list's questions, with its scale and time axis");
             check(performance.ControlDRowsOrderForVerification.SequenceEqual([1, 2, 3]), "CTRLD-04 the toolbar, then the graph, the chips and the list, as on the CPU page");
+            // CTRLD-04 (spec 1.180): the Traffic Monitor's graph: hover readout and top domains, drag to a window, double-click back.
+            var chart = performance.ControlDChartForVerification; var slotsNow = performance.ControlDSlotsForVerification;
+            int busy = Enumerable.Range(0, slotsNow.GetLength(0)).OrderByDescending(i => slotsNow[i, 0] + slotsNow[i, 1] + slotsNow[i, 2] + slotsNow[i, 3]).First();
+            int busyTotal = slotsNow[busy, 0] + slotsNow[busy, 1] + slotsNow[busy, 2] + slotsNow[busy, 3];
+            string readout = chart.HoverForVerification(busy); var slotTops = chart.HoverTopsForVerification(busy);
+            check(readout.Contains("Allowed " + slotsNow[busy, 1].ToString("N0")) && readout.Contains("Blocked " + slotsNow[busy, 0].ToString("N0")) && readout.Contains("Redirected ")
+                && slotTops.Length is > 0 and <= 5 && slotTops.Sum(t => t.Count) <= busyTotal && slotTops.Zip(slotTops.Skip(1)).All(p => p.First.Count >= p.Second.Count),
+                "CTRLD-04 hovering the graph shows the slice's time and counts per decision, and its busiest domains: " + readout + " | " + string.Join(", ", slotTops.Select(t => t.Domain + " " + t.Count)));
+            await settle(); CaptureNetwork("10f-controld-graph-hover");
+            chart.LeaveForVerification();
+            var whole = performance.ControlDChartRangeForVerification;
+            chart.ZoomForVerification(Math.Max(0, busy - 1) / 60.0, Math.Min(60, busy + 2) / 60.0); await settle();
+            var zoomed = performance.ControlDRowsForVerification; var window = performance.ControlDChartRangeForVerification;
+            check(zoomed.Length > 0 && zoomed.Length <= rows.Length && window.Item2 - window.Item1 < whole.Item2 - whole.Item1 && zoomed.All(r => r.At >= window.Item1 && r.At < window.Item2)
+                && Sum(performance.ControlDSlotsForVerification) == zoomed.Sum(r => r.Count) && performance.ControlDStatusForVerification.Pills.Any(p => p.StartsWith("Window ")),
+                "CTRLD-04 dragging on the graph narrows the list and the graph to the window: " + zoomed.Length + " of " + rows.Length + " rows | " + string.Join(", ", performance.ControlDStatusForVerification.Pills));
+            chart.ResetForVerification(); await settle();
+            check(performance.ControlDRowsForVerification.Length == rows.Length && performance.ControlDChartRangeForVerification == whole
+                && !performance.ControlDStatusForVerification.Pills.Any(p => p.StartsWith("Window ")), "CTRLD-04 double-click on the graph returns to the whole range");
+            check(performance.ControlDSearchHintForVerification == "Search domain, app or device", "CTRLD-04 the search box's hint is the short one: " + performance.ControlDSearchHintForVerification);
             performance.ControlDPauseForVerification(); bool pausedNow = !performance.ControlDFollowForVerification;
             performance.ControlDPauseForVerification();
             check(pausedNow && performance.ControlDFollowForVerification, "CTRLD-04 Pause on the graph stops and resumes following");
