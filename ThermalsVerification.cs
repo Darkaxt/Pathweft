@@ -208,7 +208,13 @@ public partial class MainWindow
 
             // THERM-06: the menu's items and actions.
             await Until(() => host.Settings.OffsetFromRight != null);
+            await Until(() => host.MenuForVerification().Any(i => i.StartsWith("Maximum: CPU 90°C")));
             var menu = host.MenuForVerification();
+            if (!menu.Any(i => i.StartsWith("Maximum: CPU ")))
+            {
+                var direct = await Snapshot();
+                menu = [.. menu, $"[service max {direct?.MaxCpu}/{direct?.MaxGpu} since {direct?.MaxSince:O}, sample {direct?.Time:O}, stale {direct?.Stale}]"];
+            }
             check(menu.Any(i => i.StartsWith("Maximum: CPU 90°C · GPU 86°C") && i.EndsWith(" (info)")) && menu.Any(i => i.StartsWith("Last spike: ") && i.EndsWith(" (info)"))
                 && menu.Any(i => i.StartsWith("5 new stability events · ") && i.EndsWith(" (info)"))
                 && new[] { "Details", "Task Manager", "Spike log", "Settings", "Reset maximum", "Reset position", "Turn off the readout" }.All(menu.Contains)
