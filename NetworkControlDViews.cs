@@ -59,7 +59,7 @@ internal sealed partial class PerformancePanel
     int controldMode,controldSection,controldPolicyVersion;
     readonly Button[] controldModes=[new(),new(),new(),new()],controldSections=[new(),new(),new(),new()];
     Border controldDecisionPill,controldSectionPill;
-    Grid controldToolbar;StackPanel controldMiddle,controldRight;
+    Grid controldToolbar;StackPanel controldMiddle,controldRight;bool controldFitQueued,controldLabelsShown=true;double controldLabelledWidth;
     readonly ComboBox controldGroupBy=new(){MinWidth=130,MinHeight=32};
     readonly Button controldExport=new();
     readonly ListView controldExplorer=new(){BorderThickness=new Thickness(0),Background=Brushes.Transparent,Visibility=Visibility.Collapsed};
@@ -101,7 +101,8 @@ internal sealed partial class PerformancePanel
             return controldToolbar.ActualWidth>0&&Left(controldSearch)+controldSearch.ActualWidth<=Left(controldMiddle)+0.5&&Left(controldMiddle)+controldMiddle.ActualWidth<=Left(controldRight)+0.5;
         }
     }
-    internal void ControlDBarWidthForVerification(double width){controldToolbar.Width=width;controldToolbar.UpdateLayout();FitControlDBar();controldToolbar.UpdateLayout();}
+    internal void ControlDBarWidthForVerification(double width)=>controldToolbar.Width=width;
+    internal bool ControlDLabelsShownForVerification=>controldLabelsShown;
     internal void ControlDDoubleClickForVerification(ControlDGroupRow row)=>OpenControlDGroup(row);
     internal string ControlDSearchTextForVerification=>controldSearch.Text;
 #endif
@@ -128,8 +129,10 @@ internal sealed partial class PerformancePanel
         Grid.SetColumn(middle,1);bar.Children.Add(middle);controldToolbar=bar;controldMiddle=middle;
         // Explorer: group by and Export at the right, before the endpoint, as the Traffic Monitor's Export in Columns.
         var right=controldRight=bar.Children.OfType<StackPanel>().First(p=>Grid.GetColumn(p)==2);
-        controldSearch.HorizontalAlignment=HorizontalAlignment.Stretch;controldSearch.MinWidth=120;controldSearch.MaxWidth=240;
-        bar.SizeChanged+=(_,_)=>FitControlDBar();
+        controldSearch.Width=220;
+        // Search | pills centred in the room left | right group: Auto, Star, Auto, so nothing can slide under the pills.
+        bar.ColumnDefinitions[0].Width=GridLength.Auto;bar.ColumnDefinitions[2].Width=GridLength.Auto;
+        bar.SizeChanged+=(_,e)=>{if(e.WidthChanged)FitControlDBar();};
         controldGroupBy.ItemsSource=ControlDGroupNames.Select(n=>"By "+n.ToLowerInvariant()).ToArray();controldGroupBy.SelectedIndex=0;controldGroupBy.Margin=new Thickness(6,0,0,6);
         controldGroupBy.SetResourceReference(StyleProperty,"PreviewClipCombo");AutomationProperties.SetName(controldGroupBy,"Group the decisions");controldGroupBy.ToolTip="Group the decisions by domain, reason, app, country or device";
         controldGroupBy.SelectionChanged+=(_,_)=>ShowControlD();controldGroupBy.Visibility=Visibility.Collapsed;right.Children.Insert(0,controldGroupBy);
@@ -274,21 +277,27 @@ internal sealed partial class PerformancePanel
         controldGroupBy.Visibility=controldExport.Visibility=mode==1?Visibility.Visible:Visibility.Collapsed;
         controldSearch.Tag=mode==3?"Search name, category or description":"Search domain, app or device";
         if(mode==3)LoadControlDPolicy();else ShowControlD();
-        FitControlDBar();
+        ShowControlDLabels(true);FitControlDBar();
     }
 
-    // The toolbar keeps its pills centred, as the Traffic Monitor's, while both sides fit; when the right group
-    // (Group by, Export, endpoint, range) needs more than half the spare width the pills sit beside it instead,
-    // and when even that is too narrow the decision and section pills show their icons only, named in tooltips.
+    // The toolbar never overlaps: the search and the right group (Group by, Export, endpoint, range) keep their
+    // widths and the pills are centred in the room between them. When that room is too narrow for the pills
+    // with their labels, the decision and section pills show their icons only, named in tooltips; the labels
+    // return once the room fits their remembered width. It runs after layout, never inside a measure.
     void FitControlDBar()
     {
-        if(controldToolbar==null||controldToolbar.ActualWidth<=0)return;
-        static double Need(UIElement e){e.Measure(new Size(double.PositiveInfinity,double.PositiveInfinity));return e.DesiredSize.Width;}
-        ShowControlDLabels(true);
-        double width=controldToolbar.ActualWidth,search=controldSearch.MaxWidth,middle=Need(controldMiddle),right=Need(controldRight);
-        bool centred=Math.Max(search,right)*2+middle<=width;
-        if(!centred&&controldSearch.MinWidth+middle+right>width)ShowControlDLabels(false);
-        controldToolbar.ColumnDefinitions[2].Width=centred?new GridLength(1,GridUnitType.Star):GridLength.Auto;
+        if(controldToolbar==null||controldFitQueued)return;
+        controldFitQueued=true;
+        Dispatcher.BeginInvoke(()=>
+        {
+            controldFitQueued=false;
+            if(controldToolbar.ActualWidth<=0)return;
+            // The pills' own widths: the StackPanel's DesiredSize is clipped to the column, its children's are not.
+            double room=controldToolbar.ColumnDefinitions[1].ActualWidth,middle=controldMiddle.Margin.Left+controldMiddle.Margin.Right
+                +controldMiddle.Children.OfType<FrameworkElement>().Where(c=>c.Visibility!=Visibility.Collapsed).Sum(c=>c.DesiredSize.Width);
+            if(controldLabelsShown){if(middle>room){controldLabelledWidth=middle;ShowControlDLabels(false);}}
+            else if(controldLabelledWidth+60<=room)ShowControlDLabels(true);
+        },System.Windows.Threading.DispatcherPriority.Background);
     }
     void ShowControlDLabels(bool show)
     {
@@ -298,6 +307,7 @@ internal sealed partial class PerformancePanel
             content.Children[1].Visibility=show?Visibility.Visible:Visibility.Collapsed;
             button.ToolTip=show?null:AutomationProperties.GetName(button);
         }
+        controldLabelsShown=show;controldSearch.Width=show?220:160;
     }
 
     // CTRLD-06: a double-click on a group opens the Log searched for it (Country by its code).
