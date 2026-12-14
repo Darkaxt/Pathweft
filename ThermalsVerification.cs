@@ -223,7 +223,7 @@ public partial class MainWindow
             try
             {
                 flyout.Show(); await Settle();
-                await Until(() => { _ = flyout.View.RefreshForVerificationAsync(); return flyout.View.ChipsForVerification.Contains($"BS3 Pro {3000:N0} RPM (75%)"); });
+                await Until(() => { _ = flyout.View.RefreshForVerificationAsync(); var now = flyout.View.ChipsForVerification; return now.Contains($"BS3 Pro {3000:N0} RPM (75%)") && now.Contains("Max CPU 90°C"); });
                 var chips = flyout.View.ChipsForVerification;
                 check(chips.Contains("CPU 90°C") && chips.Contains("GPU 86°C") && chips.Contains("Hotspot 95°C") && chips.Contains("Max CPU 90°C") && chips.Contains($"CPU fan {1200:N0} RPM")
                     && chips.Contains($"BS3 Pro {3000:N0} RPM (75%)") && flyout.View.SeriesForVerification.Cpu > 0,
