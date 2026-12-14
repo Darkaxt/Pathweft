@@ -18,6 +18,7 @@ is recorded in SPEC.md.
 | IS10 content index | S19 part b, owner decisions 2026-11-19: service-owned terms store beside the file index on C:, content scopes, change tracking from the name index, worker ops, `content:` with read-access filtering, reference worker in `pwindex` | IDX-15..19 | Unit tests and release build through the gate; console-instance end-to-end with the reference worker; installed service after Pathweft's release |
 | IS11 memory reclaim | Owner direction 2026-12-13: reuse dead NTFS record slots, compact names sooner and trim the compacted arena, report the memory breakdown in `status` | IDX-10 (bounded while running) | Unit tests and release build through the gate; installed service breakdown and log after Pathweft's release |
 | IS12 QA remainder | Owner direction 2026-12-13 ("if it can be improved, not doing it, is the problem"): every Gemini QA finding not fixed in IS11, each verified against the code first | IDX-02..08, IDX-10, IDX-15..19 | Unit tests and release build through the gate; installed service after Pathweft's release |
+| IS13 name garbage in status | Owner direction 2026-12-13 ("if it can be improved, not doing it, is the problem"); found by the IS11 part-2 check: names freed from the shared part are not observable | IDX-10 (bounded while running, observable) | Unit tests and release build through the gate; installed `status` after Pathweft's release |
 | IS9 install layout | S19 part (a), owner decision 2026-11-19: run in place from `Program Files\Pathweft\services\file_index`, data in `ProgramData\Pathweft\services\file_index`, migrate the old layout, add `stop` | IDX-01 | Unit tests and release build through the gate; the installed upgrade by Pathweft 1.1.83 setup (`sc qc`, `status`, folder roots kept, no `PathweftIndex` folders left) |
 
 ## Ledger
@@ -35,8 +36,9 @@ is recorded in SPEC.md.
 | FIX1 | COMPLETE | – | – | FIX1 record below |
 | IS9 | COMPLETE | – | – | IS9 record below |
 | IS10 | COMPLETE | – | – | IS10 record below; installed via Pathweft 1.1.84 |
-| IS11 | BLOCKED (external: the owner's install of Pathweft 1.1.215, released 2026-12-13 with c9fe323 merged as 46382ec; then the read-only installed check) | – | – | IS11 record below |
-| IS12 | BLOCKED (external: Pathweft's release of the IS12 commit and the owner's install; then the read-only installed check) | – | – | IS12 record below |
+| IS11 | COMPLETE | – | – | IS11 record below; installed via Pathweft 1.1.215, memory over time checked 2026-12-14 on 1.1.216 |
+| IS12 | COMPLETE | – | – | IS12 record below; installed via Pathweft 1.1.216, checked 2026-12-14 |
+| IS13 | BLOCKED (external: Pathweft's release of this commit and the owner's install; then the read-only installed `status` check) | – | – | IS13 record below |
 
 ## IS1 readiness record (2026-11-18)
 
@@ -556,6 +558,52 @@ Not changed here: moved to IS12 (2026-12-13). The earlier wording "recorded
 for a later stage" named no stage and listed only part of the open findings;
 IS12 below lists all of them.
 
+IS11 installed check, part 1 (2026-12-13, Pathweft 1.1.215 installed by the
+owner; pathweft-indexd.exe sha256 52469671..., pwindex.exe e8578831...,
+matching the release; read-only):
+- `status` shows the `memory` split per store (records, dead and free slots,
+  names, unused name bytes, key map), and service.log logs it per load.
+- `sizes D:\` = 3,255,330 files + 468,415 folders = 3,723,745, the status
+  items of D:; E:\ 1,157,372 + 109,932 = 1,267,304 = status. Match.
+- `magic:` hides unreadable files: in `C:\Windows\System32\config` the plain
+  listing has every file; `magic:binary;empty;text;database` returns only the
+  11 the caller can open (BCD-Template*, userdiff*, VSMIDK), not SOFTWARE,
+  COMPONENTS or BBI (SOFTWARE confirmed unreadable to the caller).
+- Post-load memory: C: 348.8 MB, D: 235.9 MB (the old service after 3.5 days:
+  410.1 and 366.1 MB). Part 2, memory staying near these with reclaim and
+  compaction lines in the log, needs a day of churn: checked 2026-12-14 at
+  14:07 by a scheduled task in this thread.
+
+IS11 installed check, part 2 (2026-12-14 14:07, scheduled task; read-only).
+The owner installed 1.1.216 (IS12) at 2026-12-13 23:13 UTC, so the run covers
+15.5 h of that build (pid 49712, pathweft-indexd.exe sha256 AE15FA79...,
+the release) plus 1.1.215's first hour. Store memory, 1.1.216 post-load
+(service.log 23:13) against now:
+- C: about 351.0 MB -> 359.4 MB (+2.4%; items 5,535,443 -> 5,544,506).
+  Records 250.4 -> 253.9 MB (one `room()` growth step of about 86k slots),
+  633 dead, 0 free; names 77.4 -> 82.3 MB with 2.6 MB unused; key 23.2.
+- D: about 234.5 MB -> 249.0 MB (+6%; items 3,696,049 slots -> 3,757,183
+  items, about 65k files replaced every 30-60 min). Records 161.5 -> 166.2,
+  21,283 dead, 5,586 free; names 51.3 -> 60.9, 6.9 unused; key 21.7 -> 22.0.
+- E: 76.4 -> 77.2, G: 59.8 -> 61.5, H: 30.6 -> 30.4, T: 11.3 -> 11.5,
+  flint-ssd 4.9 -> 4.0 MB (fewer items listed; see below).
+- Process: working set 786.7 MB, private 815.6 MB.
+Reclaim lines: D: returned 65,636 dead slots at 23:39, 65,541 at 09:33,
+65,721 at 10:08 (42-75 ms each); under 1.1.215, 65,590 at 22:34, 66,641 at
+23:00 and "names compacted from 57.8 MB to 51.3 MB in 819 ms" at 23:02. No
+compaction yet under 1.1.216: name growth on C and D is within the trigger
+bound (`needs_compaction`: unique garbage over 4 MB and an eighth of the
+arena, or names freed from the shared part over 4 MB and a quarter of it).
+That bound is read from the code; the freed shared bytes are not shown in
+`status`, so it is not measured (IS13 adds it).
+Verdict: PASS. Every store stays near its post-load size allowing for its
+item growth, dead slots are returned on schedule, compaction has run, and C:
+and D: sit at 359 and 249 MB against the old service's 410 and 366 MB.
+Seen, not part of IS11: flint-ssd (network share) logged "change
+notifications stopped (error 121); changes are picked up by scheduled
+checks" at 09:32, the designed fallback; its listing reports 5 folders it
+could not list, which is why its item count moves.
+
 ## IS12 record (2026-12-13): QA remainder
 
 Why: the owner asked when "later" is. It was not scheduled, and several QA
@@ -692,5 +740,40 @@ reports) and stops waiting at once if the service stops; Pathweft's outer
 wait is 330 s. Recorded against attempt 6 (`build-fail`); attempt 8 unit
 tests (63, 43) and attempt 7 release build passed.
 
-Remaining for IS12: the read-only check on the installed service after
-Pathweft releases this commit and the owner installs it (as for IS11).
+Installed check (2026-12-14, Pathweft 1.1.216; pathweft-indexd.exe sha256
+AE15FA79..., pwindex.exe 2DECD156..., matching the release; read-only):
+- Memory over time: the IS11 part-2 check above ran on this build. PASS.
+- `sizes D:\` = 3,281,293 files + 474,822 folders, with 11 files and 6
+  folders the caller cannot list; C:\ reports 100,790 files and 39,547
+  folders it cannot list. The counts come from the running service.
+- `ext:md; folder:` returns 0 (extensions match files only);
+  `ext:md; parent:...\docs\index-service` returns the 6 Markdown files.
+- A lone `!` is refused with "A '!' must be followed directly by the term it
+  excludes"; an empty `ext:;` is refused with "ext: needs an extension".
+- `path:wfn:"C:\"` returns the root itself.
+- The service started at 23:13 within the start hint, through the schema-2
+  content migration.
+Verdict: PASS.
+
+## IS13 record (2026-12-14): name garbage in status
+
+Why: the IS11 part-2 check could show the unique unused name bytes but not
+the bytes of loaded or compacted (shared) names that records stopped using,
+which drive the second compaction trigger. Name growth on C: and D: was
+judged within bound from the code only.
+
+Source: `Store::freed_shared_name_bytes()` returns the existing counter;
+`status` `memory` gains `freed_shared_name_bytes` (serde default 0, so older
+services still parse); `pwindex status` prints it as "up to N more freed from
+shared names"; PROTOCOL.md describes it. Unit tests: the B6 test checks the
+counter after 39 deletions of a shared name, the compaction test checks it is
+0 after a compaction. No behaviour change.
+
+Gate (ticket 40ba5ff7, renewed from 99de191f): attempt 1 unit tests passed
+(63 library, 43 service, no warnings), attempt 2 release build passed;
+process trees verified exited. The new `pwindex status` against the
+installed 1.1.216 service (read-only) parses its status and prints 0 for the
+new field, as documented for older services.
+
+Remaining for IS13: Pathweft's release of this commit, the owner's install,
+then the read-only `status` check that the new field is reported per store.

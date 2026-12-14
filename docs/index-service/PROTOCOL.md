@@ -99,7 +99,11 @@ state (`loading`, `ready`, `reloading`, `scanning`, `waiting-for-user`,
 re-reads, applied changes, estimated memory, last error, owner (folders).
 Optional since IS11: `memory` with the split of the estimate
 (`records_bytes`, `names_bytes`, `key_map_bytes`), `dead_slots`, `free_slots`
-and `unused_name_bytes`; absent from older services.
+and `unused_name_bytes`; absent from older services. Since IS13 `memory`
+also has `freed_shared_name_bytes`: bytes of names from the load or the last
+compaction that records stopped using since, an upper bound of what a
+compaction would return from them (other records may still use some); 0 or
+absent from older services.
 
 ## Visibility flag
 

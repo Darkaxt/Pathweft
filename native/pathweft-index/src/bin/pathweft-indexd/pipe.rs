@@ -609,6 +609,7 @@ fn status(svc: &Service, client: &ClientToken, slots: &[Arc<Slot>]) -> Status {
                         dead_slots: st.dead_slots() as u64,
                         free_slots: st.free_slots() as u64,
                         unused_name_bytes: st.garbage() as u64,
+                        freed_shared_name_bytes: st.freed_shared_name_bytes() as u64,
                     }
                 }),
                 error: h.error.clone(),

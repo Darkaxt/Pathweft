@@ -229,6 +229,11 @@ pub struct StoreMemory {
     pub free_slots: u64,
     /// Arena bytes of names no longer in use.
     pub unused_name_bytes: u64,
+    /// Bytes of shared names that records stopped using since the load or
+    /// the last compaction; other records may still use some (IS13; 0 from
+    /// older services).
+    #[serde(default)]
+    pub freed_shared_name_bytes: u64,
 }
 
 #[derive(Serialize, Deserialize, Debug, Clone, Default)]

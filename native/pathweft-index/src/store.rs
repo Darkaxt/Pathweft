@@ -756,6 +756,13 @@ impl Store {
         self.garbage
     }
 
+    /// Bytes of shared names (from the load or the last compaction) that
+    /// records stopped using since then: an upper bound of what a compaction
+    /// would return from the shared part, as other records may still use some.
+    pub fn freed_shared_name_bytes(&self) -> usize {
+        self.shared_freed
+    }
+
     /// Unused name bytes are rewritten away once they pass 4 MB and an eighth
     /// of the arena. Shared names (from the load or the last compaction) that
     /// records stopped using may still be used by others, so they count once
@@ -1257,6 +1264,7 @@ mod tests {
         let after = s.memory_parts().1;
         assert!(after < 1024, "{before} -> {after}");
         assert_eq!(s.garbage(), 0);
+        assert_eq!(s.freed_shared_name_bytes(), 0);
         assert_eq!(s.name(ix(&s, 15_000)), "same-name.txt");
         assert_eq!(s.name(ix(&s, 32)), "top.txt");
     }
@@ -1519,6 +1527,7 @@ mod tests {
             s.set(k, None);
         }
         assert_eq!(s.garbage(), 0);
+        assert_eq!(s.freed_shared_name_bytes(), 39 * (2 + long.len()));
         assert!(!s.needs_compaction());
         assert_eq!(s.name(ix(&s, 139)), long);
         // A name written after the load is one record's: renaming it away
