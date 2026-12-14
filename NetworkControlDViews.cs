@@ -59,6 +59,7 @@ internal sealed partial class PerformancePanel
     int controldMode,controldSection,controldPolicyVersion;
     readonly Button[] controldModes=[new(),new(),new(),new()],controldSections=[new(),new(),new(),new()];
     Border controldDecisionPill,controldSectionPill;
+    Grid controldBar;StackPanel controldMiddle,controldRight;
     readonly ComboBox controldGroupBy=new(){MinWidth=130,MinHeight=32};
     readonly Button controldExport=new();
     readonly ListView controldExplorer=new(){BorderThickness=new Thickness(0),Background=Brushes.Transparent,Visibility=Visibility.Collapsed};
@@ -91,6 +92,16 @@ internal sealed partial class PerformancePanel
     internal Task ControlDPolicyValueForVerification(ControlDPolicyRow row,string value){row.Value=value;return controldChange=ChangeControlDValueAsync(row);}
     internal bool[] ControlDToolbarForVerification=>[controldDecisionPill.Visibility==Visibility.Visible,controldSectionPill.Visibility==Visibility.Visible,
         controldRange.Visibility==Visibility.Visible,controldGroupBy.Visibility==Visibility.Visible,controldExport.Visibility==Visibility.Visible];
+    // The toolbar's search, middle pills and right group side by side without overlapping, at the bar's current width.
+    internal bool ControlDBarFitsForVerification
+    {
+        get
+        {
+            double Left(FrameworkElement e)=>e.TranslatePoint(new Point(0,0),controldBar).X;
+            return controldBar.ActualWidth>0&&Left(controldSearch)+controldSearch.ActualWidth<=Left(controldMiddle)+0.5&&Left(controldMiddle)+controldMiddle.ActualWidth<=Left(controldRight)+0.5;
+        }
+    }
+    internal void ControlDBarWidthForVerification(double width){controldBar.Width=width;controldBar.UpdateLayout();FitControlDBar();controldBar.UpdateLayout();}
     internal void ControlDDoubleClickForVerification(ControlDGroupRow row)=>OpenControlDGroup(row);
     internal string ControlDSearchTextForVerification=>controldSearch.Text;
 #endif
@@ -114,9 +125,11 @@ internal sealed partial class PerformancePanel
             controldSections[i].Click+=(_,_)=>{controldSection=index;MarkControlDViews();ShowControlDPolicy();};
         }
         controldSectionPill=NetworkPill(controldSections);controldSectionPill.Margin=new Thickness(8,0,0,0);controldSectionPill.Visibility=Visibility.Collapsed;middle.Children.Add(controldSectionPill);
-        Grid.SetColumn(middle,1);bar.Children.Add(middle);
+        Grid.SetColumn(middle,1);bar.Children.Add(middle);controldBar=bar;controldMiddle=middle;
         // Explorer: group by and Export at the right, before the endpoint, as the Traffic Monitor's Export in Columns.
-        var right=bar.Children.OfType<StackPanel>().First(p=>Grid.GetColumn(p)==2);
+        var right=controldRight=bar.Children.OfType<StackPanel>().First(p=>Grid.GetColumn(p)==2);
+        controldSearch.HorizontalAlignment=HorizontalAlignment.Stretch;controldSearch.MinWidth=120;controldSearch.MaxWidth=240;
+        bar.SizeChanged+=(_,_)=>FitControlDBar();
         controldGroupBy.ItemsSource=ControlDGroupNames.Select(n=>"By "+n.ToLowerInvariant()).ToArray();controldGroupBy.SelectedIndex=0;controldGroupBy.Margin=new Thickness(6,0,0,6);
         controldGroupBy.SetResourceReference(StyleProperty,"PreviewClipCombo");AutomationProperties.SetName(controldGroupBy,"Group the decisions");controldGroupBy.ToolTip="Group the decisions by domain, reason, app, country or device";
         controldGroupBy.SelectionChanged+=(_,_)=>ShowControlD();controldGroupBy.Visibility=Visibility.Collapsed;right.Children.Insert(0,controldGroupBy);
@@ -261,6 +274,30 @@ internal sealed partial class PerformancePanel
         controldGroupBy.Visibility=controldExport.Visibility=mode==1?Visibility.Visible:Visibility.Collapsed;
         controldSearch.Tag=mode==3?"Search name, category or description":"Search domain, app or device";
         if(mode==3)LoadControlDPolicy();else ShowControlD();
+        FitControlDBar();
+    }
+
+    // The toolbar keeps its pills centred, as the Traffic Monitor's, while both sides fit; when the right group
+    // (Group by, Export, endpoint, range) needs more than half the spare width the pills sit beside it instead,
+    // and when even that is too narrow the decision and section pills show their icons only, named in tooltips.
+    void FitControlDBar()
+    {
+        if(controldBar==null||controldBar.ActualWidth<=0)return;
+        static double Need(UIElement e){e.Measure(new Size(double.PositiveInfinity,double.PositiveInfinity));return e.DesiredSize.Width;}
+        ShowControlDLabels(true);
+        double width=controldBar.ActualWidth,search=controldSearch.MaxWidth,middle=Need(controldMiddle),right=Need(controldRight);
+        bool centred=Math.Max(search,right)*2+middle<=width;
+        if(!centred&&controldSearch.MinWidth+middle+right>width)ShowControlDLabels(false);
+        controldBar.ColumnDefinitions[2].Width=centred?new GridLength(1,GridUnitType.Star):GridLength.Auto;
+    }
+    void ShowControlDLabels(bool show)
+    {
+        foreach(var button in controldPills.Concat(controldSections))
+        {
+            if(button.Content is not StackPanel{Children.Count:2} content)continue;
+            content.Children[1].Visibility=show?Visibility.Visible:Visibility.Collapsed;
+            button.ToolTip=show?null:AutomationProperties.GetName(button);
+        }
     }
 
     // CTRLD-06: a double-click on a group opens the Log searched for it (Country by its code).
