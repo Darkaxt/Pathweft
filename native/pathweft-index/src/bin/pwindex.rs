@@ -222,12 +222,13 @@ mod cli {
             );
             if let Some(m) = &s.memory {
                 println!(
-                    "    memory: {} records ({} dead, {} free slots), {} names ({} unused), {} key map",
+                    "    memory: {} records ({} dead, {} free slots), {} names ({} unused, up to {} more freed from shared names), {} key map",
                     mb(m.records_bytes),
                     m.dead_slots,
                     m.free_slots,
                     mb(m.names_bytes),
                     mb(m.unused_name_bytes),
+                    mb(m.freed_shared_name_bytes),
                     mb(m.key_map_bytes)
                 );
             }
