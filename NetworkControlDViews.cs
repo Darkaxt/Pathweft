@@ -101,7 +101,8 @@ internal sealed partial class PerformancePanel
             return controldToolbar.ActualWidth>0&&Left(controldSearch)+controldSearch.ActualWidth<=Left(controldMiddleBox)+0.5&&Left(controldMiddleBox)+controldMiddleBox.ActualWidth<=Left(controldRight)+0.5;
         }
     }
-    internal void ControlDBarWidthForVerification(double width){controldToolbar.Width=width;controldToolbar.UpdateLayout();}
+    // The icon-only decision for a given room between the search and the right group, as the toolbar's fit makes it.
+    internal bool ControlDLabelsForRoomForVerification(double room){FitControlDLabels(room);return controldLabelsShown;}
     internal bool ControlDLabelsShownForVerification=>controldLabelsShown;
     internal string ControlDBarLayoutForVerification=>$"bar {controldToolbar.ActualWidth:0}, search {controldSearch.ActualWidth:0}, room {controldToolbar.ColumnDefinitions[1].ActualWidth:0}, pills {controldMiddle.DesiredSize.Width:0} shown at {controldMiddleBox.ActualWidth:0}, right {controldRight.ActualWidth:0}, labels {controldLabelsShown}";
     internal void ControlDDoubleClickForVerification(ControlDGroupRow row)=>OpenControlDGroup(row);
@@ -295,12 +296,16 @@ internal sealed partial class PerformancePanel
         {
             controldFitQueued=false;
             if(controldToolbar.ActualWidth<=0)return;
-            // The pills' own widths: the StackPanel's DesiredSize is clipped to the column, its children's are not.
-            double room=controldToolbar.ColumnDefinitions[1].ActualWidth,middle=controldMiddle.Margin.Left+controldMiddle.Margin.Right
-                +controldMiddle.Children.OfType<FrameworkElement>().Where(c=>c.Visibility!=Visibility.Collapsed).Sum(c=>c.DesiredSize.Width);
-            if(controldLabelsShown){if(middle>room){controldLabelledWidth=middle;ShowControlDLabels(false);}}
-            else if(controldLabelledWidth+60<=room)ShowControlDLabels(true);
+            FitControlDLabels(controldToolbar.ColumnDefinitions[1].ActualWidth);
         },System.Windows.Threading.DispatcherPriority.Background);
+    }
+    void FitControlDLabels(double room)
+    {
+        // The pills' own widths: measured unconstrained inside the Viewbox.
+        double middle=controldMiddle.Margin.Left+controldMiddle.Margin.Right
+            +controldMiddle.Children.OfType<FrameworkElement>().Where(c=>c.Visibility!=Visibility.Collapsed).Sum(c=>c.DesiredSize.Width);
+        if(controldLabelsShown){if(middle>room){controldLabelledWidth=middle;ShowControlDLabels(false);}}
+        else if(controldLabelledWidth+60<=room)ShowControlDLabels(true);
     }
     void ShowControlDLabels(bool show)
     {
