@@ -161,7 +161,7 @@ public partial class MainWindow
             string csv = Path.Combine(data, "spikes.csv");
             string[] csvLines = File.Exists(csv) ? File.ReadAllLines(csv) : [];
             snap = await Snapshot();
-            check(jumped && csvLines.Length >= 2 && csvLines[0].TrimStart('﻿') == "Time,Reason,CPU °C before,CPU °C,CPU %,GPU °C,GPU %,Top CPU processes"
+            check(jumped && csvLines.Length >= 2 && csvLines[0].TrimStart('\uFEFF') == "Time,Reason,CPU °C before,CPU °C,CPU %,GPU °C,GPU %,Top CPU processes"
                 && csvLines.Skip(1).Any(l => l.Contains("jump +12°C")) && snap?.LastSpike != null && spikeRows.All(s => s.Top != null),
                 $"THERM-04 a 12 °C rise within 5 s is logged as a jump spike (before 50, now 62), in spikes.csv with taskbar-thermals' columns ({csvLines.Length} lines) and as the snapshot's last spike");
 

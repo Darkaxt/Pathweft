@@ -63,7 +63,7 @@ internal sealed class Spikes(string directory)
         if (f.Length < 7 || !DateTime.TryParseExact(f[0], "yyyy-MM-dd HH:mm:ss", CultureInfo.InvariantCulture, DateTimeStyles.AssumeLocal, out var local)) return null;
         static float? N(string s) => float.TryParse(s, NumberStyles.Float, CultureInfo.InvariantCulture, out var v) ? v : null;
         string people = quote < 0 ? "" : line[(quote + 2)..].TrimEnd('"').Replace("\"\"", "\"");
-        if (people.StartsWith(''')) people = people[1..];
+        if (people.StartsWith('\'')) people = people[1..];
         var top = people.Split("; ", StringSplitOptions.RemoveEmptyEntries).Select(p =>
         {
             int space = p.LastIndexOf(' ');
