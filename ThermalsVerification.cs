@@ -179,7 +179,14 @@ public partial class MainWindow
                     for (int y = 0; y < bitmap.Height; y += 2) for (int x = 0; x < bitmap.Width; x += 2) if (bitmap.GetPixel(x, y).A > 40) ink++;
                     drawn &= ink > 40 && bitmap.Height == (int)Math.Round(48 * dpi / 96.0);
                     sizes.Add($"{dpi}{(light ? "L" : "D")} {bitmap.Width}x{bitmap.Height} ink {ink}");
-                    Capture($"thermals-readout-{dpi}-{(light ? "light" : "dark")}", bitmap);
+                    // The strip is transparent like the taskbar it sits on; the capture puts it on that taskbar's colour.
+                    using var shot = new System.Drawing.Bitmap(bitmap.Width, bitmap.Height);
+                    using (var g = System.Drawing.Graphics.FromImage(shot))
+                    {
+                        g.Clear(light ? System.Drawing.Color.FromArgb(238, 238, 238) : System.Drawing.Color.FromArgb(28, 28, 28));
+                        g.DrawImage(bitmap, 0, 0, bitmap.Width, bitmap.Height);
+                    }
+                    Capture($"thermals-readout-{dpi}-{(light ? "light" : "dark")}", shot);
                 }
             check(drawn && host.Readout.SizeForVerification.Width > 200, "THERM-05 the readout draws every metric at 100, 150 and 200 % in the dark and light themes: " + string.Join(", ", sizes));
             using (host.Readout.SnapshotForVerification(96, false)) { }
