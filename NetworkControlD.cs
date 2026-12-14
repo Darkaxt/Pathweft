@@ -250,8 +250,8 @@ internal sealed partial class PerformancePanel
         foreach(var height in new[]{GridLength.Auto,GridLength.Auto,GridLength.Auto,new GridLength(1,GridUnitType.Star)})controldPage.RowDefinitions.Add(new(){Height=height});
         // CTRLD-04: the Traffic Monitor's and the CPU page's bar, without captions: the search at the left,
         // the decision pill in the middle, the endpoint and the range at the right.
-        var bar=new Grid();controldPage.Children.Add(bar);
-        bar.ColumnDefinitions.Add(new(){Width=new GridLength(1,GridUnitType.Star)});bar.ColumnDefinitions.Add(new(){Width=GridLength.Auto});bar.ColumnDefinitions.Add(new(){Width=new GridLength(1,GridUnitType.Star)});
+        // The cells are placed by Grid.Column: 0 the search, 1 the pills, 2 the right group (ControlDToolbarPanel).
+        var bar=new ControlDToolbarPanel();controldPage.Children.Add(bar);
         controldSearch.SetResourceReference(StyleProperty,"PerformanceFilter");controldSearch.Tag="Search domain, app or device";controldSearch.Margin=new Thickness(0,0,8,6);
         controldSearch.HorizontalAlignment=HorizontalAlignment.Left;controldSearch.VerticalAlignment=VerticalAlignment.Top;
         AutomationProperties.SetName(controldSearch,"Search Control D decisions");controldSearch.ToolTip="Search domain, reason, app or device";controldSearch.TextChanged+=(_,_)=>ShowControlD();

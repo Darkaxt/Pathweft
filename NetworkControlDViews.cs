@@ -59,7 +59,7 @@ internal sealed partial class PerformancePanel
     int controldMode,controldSection,controldPolicyVersion;
     readonly Button[] controldModes=[new(),new(),new(),new()],controldSections=[new(),new(),new(),new()];
     Border controldDecisionPill,controldSectionPill;
-    Grid controldToolbar;StackPanel controldMiddle,controldRight;Viewbox controldMiddleBox;bool controldFitQueued,controldLabelsShown=true;double controldLabelledWidth;
+    ControlDToolbarPanel controldToolbar;StackPanel controldMiddle,controldRight;Viewbox controldMiddleBox;bool controldFitQueued,controldLabelsShown=true;double controldLabelledWidth;
     readonly ComboBox controldGroupBy=new(){MinWidth=130,MinHeight=32};
     readonly Button controldExport=new();
     readonly ListView controldExplorer=new(){BorderThickness=new Thickness(0),Background=Brushes.Transparent,Visibility=Visibility.Collapsed};
@@ -98,20 +98,23 @@ internal sealed partial class PerformancePanel
         get
         {
             double Left(FrameworkElement e)=>e.TranslatePoint(new Point(0,0),controldToolbar).X;
-            return controldToolbar.ActualWidth>0&&Left(controldSearch)+controldSearch.ActualWidth<=Left(controldMiddleBox)+0.5&&Left(controldMiddleBox)+controldMiddleBox.ActualWidth<=Left(controldRight)+0.5;
+            // The right group ends inside the window, not past the panel's edge where it would be clipped.
+            var root=(FrameworkElement)Window.GetWindow(controldToolbar).Content;
+            double end=controldRight.TranslatePoint(new Point(controldRight.ActualWidth,0),root).X;
+            return controldToolbar.ActualWidth>0&&end<=root.ActualWidth+0.5&&Left(controldSearch)+controldSearch.ActualWidth<=Left(controldMiddleBox)+0.5&&Left(controldMiddleBox)+controldMiddleBox.ActualWidth<=Left(controldRight)+0.5;
         }
     }
     // The icon-only decision for a given room between the search and the right group, as the toolbar's fit makes it.
     internal bool ControlDLabelsForRoomForVerification(double room){FitControlDLabels(room);return controldLabelsShown;}
     internal bool ControlDLabelsShownForVerification=>controldLabelsShown;
-    internal string ControlDBarLayoutForVerification=>$"bar {controldToolbar.ActualWidth:0}, search {controldSearch.ActualWidth:0}, room {controldToolbar.ColumnDefinitions[1].ActualWidth:0}, pills {controldMiddle.DesiredSize.Width:0} shown at {controldMiddleBox.ActualWidth:0}, right {controldRight.ActualWidth:0}, labels {controldLabelsShown}";
+    internal string ControlDBarLayoutForVerification=>$"bar {controldToolbar.ActualWidth:0}, search {controldSearch.ActualWidth:0}, room {controldToolbar.Room:0}, window {((FrameworkElement)Window.GetWindow(controldToolbar).Content).ActualWidth:0}, right ends at {controldRight.TranslatePoint(new Point(controldRight.ActualWidth,0),(FrameworkElement)Window.GetWindow(controldToolbar).Content).X:0}, pills {controldMiddle.DesiredSize.Width:0} shown at {controldMiddleBox.ActualWidth:0}, right {controldRight.ActualWidth:0}, labels {controldLabelsShown}";
     internal void ControlDDoubleClickForVerification(ControlDGroupRow row)=>OpenControlDGroup(row);
     internal string ControlDSearchTextForVerification=>controldSearch.Text;
 #endif
 
     // CTRLD-06: the Log, Explorer, Map and Policy switch as the Traffic Monitor's graph, columns and map pill (NET-27),
     // beside the decision pill; Policy puts its section pill in the decision pill's place.
-    void BuildControlDViews(Grid bar,Border decisions)
+    void BuildControlDViews(ControlDToolbarPanel bar,Border decisions)
     {
         controldDecisionPill=decisions;
         var middle=new StackPanel{Orientation=Orientation.Horizontal,HorizontalAlignment=HorizontalAlignment.Center,VerticalAlignment=VerticalAlignment.Top,Margin=new Thickness(8,0,8,6)};
@@ -134,8 +137,6 @@ internal sealed partial class PerformancePanel
         // Explorer: group by and Export at the right, before the endpoint, as the Traffic Monitor's Export in Columns.
         var right=controldRight=bar.Children.OfType<StackPanel>().First(p=>Grid.GetColumn(p)==2);
         controldSearch.Width=220;
-        // Search | pills centred in the room left | right group: Auto, Star, Auto, so nothing can slide under the pills.
-        bar.ColumnDefinitions[0].Width=GridLength.Auto;bar.ColumnDefinitions[2].Width=GridLength.Auto;
         bar.SizeChanged+=(_,e)=>{if(e.WidthChanged)FitControlDBar();};
         controldGroupBy.ItemsSource=ControlDGroupNames.Select(n=>"By "+n.ToLowerInvariant()).ToArray();controldGroupBy.SelectedIndex=0;controldGroupBy.Margin=new Thickness(6,0,0,6);
         controldGroupBy.SetResourceReference(StyleProperty,"PreviewClipCombo");AutomationProperties.SetName(controldGroupBy,"Group the decisions");controldGroupBy.ToolTip="Group the decisions by domain, reason, app, country or device";
@@ -296,7 +297,7 @@ internal sealed partial class PerformancePanel
         {
             controldFitQueued=false;
             if(controldToolbar.ActualWidth<=0)return;
-            FitControlDLabels(controldToolbar.ColumnDefinitions[1].ActualWidth);
+            FitControlDLabels(controldToolbar.Room);
         },System.Windows.Threading.DispatcherPriority.Background);
     }
     void FitControlDLabels(double room)
@@ -517,5 +518,41 @@ internal sealed partial class PerformancePanel
         string value=(row.Value??"").Trim();
         if(value.Length==0)return Task.CompletedTask;
         return RunControlDPolicy(o.Title,()=>ControlDPolicyChanges.Option(policy.Profile,o,true,value));
+    }
+}
+
+// CTRLD-06: the Control D toolbar. The search (Grid.Column 0) and the right group (Grid.Column 2) keep their own
+// widths at the edges; the pills (Grid.Column 1) are centred in the room between them. The room comes from the
+// width the toolbar is arranged at, and the toolbar never asks for the pills' full width, so an ancestor that
+// measures without a width limit cannot widen it past the panel's edge.
+sealed class ControlDToolbarPanel:Panel
+{
+    internal double Room{get;private set;}
+    UIElement Cell(int column)=>InternalChildren.Cast<UIElement>().FirstOrDefault(c=>Grid.GetColumn(c)==column);
+    protected override Size MeasureOverride(Size available)
+    {
+        UIElement left=Cell(0),middle=Cell(1),right=Cell(2);
+        var free=new Size(double.PositiveInfinity,available.Height);
+        left?.Measure(free);right?.Measure(free);
+        double sides=(left?.DesiredSize.Width??0)+(right?.DesiredSize.Width??0);
+        double room=double.IsInfinity(available.Width)?double.PositiveInfinity:Math.Max(0,available.Width-sides);
+        middle?.Measure(new Size(room,available.Height));
+        double height=InternalChildren.Cast<UIElement>().Select(c=>c.DesiredSize.Height).DefaultIfEmpty(0).Max();
+        return new Size(double.IsInfinity(room)?sides:sides+Math.Min(room,middle?.DesiredSize.Width??0),height);
+    }
+    protected override Size ArrangeOverride(Size final)
+    {
+        UIElement left=Cell(0),middle=Cell(1),right=Cell(2);
+        double leftWidth=left?.DesiredSize.Width??0,rightWidth=right?.DesiredSize.Width??0;
+        left?.Arrange(new Rect(0,0,leftWidth,final.Height));
+        right?.Arrange(new Rect(Math.Max(leftWidth,final.Width-rightWidth),0,rightWidth,final.Height));
+        Room=Math.Max(0,final.Width-leftWidth-rightWidth);
+        if(middle!=null)
+        {
+            middle.Measure(new Size(Room,final.Height));
+            double width=Math.Min(Room,middle.DesiredSize.Width);
+            middle.Arrange(new Rect(leftWidth+(Room-width)/2,0,width,final.Height));
+        }
+        return final;
     }
 }
