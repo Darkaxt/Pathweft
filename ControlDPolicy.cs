@@ -22,7 +22,7 @@ internal static class ControlDPolicyApi
     static readonly Regex IdPattern=new("^[A-Za-z0-9_.-]{1,64}$",RegexOptions.CultureInvariant);
     static void Check(params string[] ids){foreach(var id in ids)if(!IdPattern.IsMatch(id??""))throw new ControlDException("invalid","Unknown Control D profile, filter, service or option");}
     static string Text(JsonElement e,string name)=>e.TryGetProperty(name,out var v)?v.ValueKind switch{JsonValueKind.String=>v.GetString(),JsonValueKind.Number or JsonValueKind.True or JsonValueKind.False=>v.GetRawText(),_=>null}:null;
-    static int? Number(JsonElement e,string name)=>Text(e,name) is {} t&&int.TryParse(t,NumberStyles.AllowLeadingSign,CultureInfo.InvariantCulture,out int n)?n:t=="true"?1:t=="false"?0:null;
+    static int? Number(JsonElement e,string name){var t=Text(e,name);return t is null?null:int.TryParse(t,NumberStyles.AllowLeadingSign,CultureInfo.InvariantCulture,out int n)?n:t=="true"?1:t=="false"?0:null;}
     static IEnumerable<JsonElement> List(JsonElement body,string name)=>body.TryGetProperty(name,out var list)&&list.ValueKind==JsonValueKind.Array?list.EnumerateArray().Where(x=>x.ValueKind==JsonValueKind.Object):[];
 
     // The profile's native and external filters.
