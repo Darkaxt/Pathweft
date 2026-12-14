@@ -1,79 +1,124 @@
 # Pathweft
 
-**Browse. Find. Preview. Move.**
+**Browse. Find. Preview. Move. And see what your PC is doing.**
 
-A Windows file manager forked from [File Labs](https://github.com/limburatorul/file-labs),
-combining selected search and preview source with native archive operations and
-one shared transfer queue. It supports single and split folder views.
+Pathweft is a native WPF file manager for Windows 11. It started as a fork of
+[File Labs](https://github.com/limburatorul/file-labs) and has grown into one
+place for files, search, previews, archives and transfers, plus a Network view,
+system analysis and maintenance pages that answer "what is my PC doing, and
+why?". It supports single and split folder views and keeps one shared transfer
+queue.
 
-## Current state
+Installer and portable packages, with matching source, dependency notices and
+checksums, are on [Pathweft releases](https://github.com/Darkaxt/Pathweft/releases).
+What changed in each version is in [What's new](whatsnew.txt). Inherited File
+Labs releases are separate products.
 
-Version 1.1.127 combines core search, a Start menu with its own search, internal previews, archive
-editing and transfers with optional native folder routing and an alternate
-Native appearance. Installer and portable packages include matching source,
-dependency notices and checksums through [Pathweft releases](https://github.com/Darkaxt/Pathweft/releases).
-Inherited File Labs releases are separate products.
+![Traffic Monitor](docs/images/readme/traffic-monitor.png)
 
-Pathweft does not
-change the Windows Search service or indexing configuration.
+## Files
 
-## Core workflows
+- **Search.** The pane's address field tries paths first, then searches the
+  folder; This PC searches the whole index. Pathweft's own index service
+  (installed and updated by setup) also feeds the Start menu's search. Pathweft
+  does not change the Windows Search service or its indexing.
+- **Previews.** The side pane and Space preview show pictures, video and audio,
+  documents, eBooks (EPUB, FB2, MOBI, AZW3) as native pages, 3D models and
+  Blender files, and archives as expandable trees without extracting them. A
+  picture can be detached into its own window while the arrows keep browsing.
+- **Archives.** ZIP, 7z and TAR are browsed and edited natively with the same
+  rename, copy, cut and paste as folders. Eligible RAR variants are read and
+  edited through the embedded Rust library; the rest stay read-only and say
+  why. No 7-Zip or WinRAR install is needed.
+- **Transfers.** One queue owns conflicts, cancellation, verification and
+  progress for every copy and move.
+- **Folders.** Folder sizes and a content column, sort orders carried into
+  subfolders, Ctrl+P for split panes, Ctrl+H for hidden files. This PC shows
+  capacity, file system, network targets, USB link speeds and drive health.
 
-- Pane search and the Start menu search share the Pathweft index service,
-  which setup installs and updates. The pane's single address/search field tries
-  paths first, then searches within the folder; This PC searches the full index. Ctrl+Alt+Space opens the
-  Start menu's search (when Pathweft's Start menu is on), with four matching switches,
-  size and date, More rows and Space preview. Transfers stay in the main manager.
-- Eight internal preview modules serve the side pane and Space preview.
-  eBooks (EPUB, FB2, MOBI, AZW3) open as native pages with their contents.
-  Standalone QuickLook is unnecessary. The opt-in native F3D viewer supports its
-  bundled model readers, external resources, mouse/keyboard camera interaction
-  and animation controls without the former model-size limit. Archives preview
-  as expandable folder/file trees without extraction.
-- Native ZIP/7z/TAR browsing and editing share rename/copy/cut/paste actions.
-  Eligible RAR variants support reading and preservation-checked editing through
-  the embedded Rust library. Unsupported variants remain explicitly read-only
-  with a reason. No installed 7-Zip or WinRAR is required.
-- Transfers use the internal engine developed from observed TeraCopy workflows;
-  the TeraCopy executable is not a runtime dependency. The shared queue owns
-  conflicts, cancellation, verification and progress. Local performance samples
-  do not establish a universal speed advantage.
-- Ctrl+P switches single/split panes. Ctrl+H toggles Windows-hidden and dot-name
-  files. Read-only entries retain readable names and use gray icons with a lock.
-- Settings > Appearance offers Original or Native, with Windows light/dark and
-  accent preferences or explicit choices. Settings > Windows integration owns
-  independent, reversible opt-in folder routing and Win+E.
-- This PC shows capacity/free/usage, filesystem and mapped network targets.
-  External USB speeds come from the negotiated Windows hub/lane information.
-  Detail columns hide when empty and return with incoming metadata, retaining
-  their widths. About opens the settings folder with a single action.
+## Network view
 
-Folder routing covers qualified normal Shell verbs and shortcuts. Explicit
-Explorer launches, virtual Shell locations and common Open/Save dialogs remain
-Windows surfaces. Direct `SHOpenFolderAndSelectItems` is unsupported: it can
-open the folder without the requested selection and return `E_ABORT`. Pathweft's
-own `/select` command supports selection. StartAllBack's Shell/known-folder/library
-links remain outside this core release; their native routing belongs to S6.
-See [usage](docs/RELEASE-USAGE.md).
+GlassWire's features, rebuilt in Pathweft's own look and fed by Pathweft's
+network monitor service. The widgets along the bottom are also the tabs.
+
+- **Traffic Monitor**: traffic over time per app, with pins, hovers, events and
+  a world map of where connections go.
+- **Protect**: per-app In and Out pills for Windows Firewall. Block adds
+  Pathweft's block rule; Allow removes it, or adds Pathweft's allow rule when
+  Windows Firewall blocks the app by default. A rules report shows owners,
+  duplicates, missing programs and overridden allows.
+- **Control D** (optional, off by default): every DNS decision your Control D
+  profile made, with the reason and the app that asked. Each decision is a
+  pill: Allow, Block, Edit rule or Remove rule, read back from Control D.
+- **Network Scanner**: the devices on your network.
+
+![Protect](docs/images/readme/protect.png)
+
+![Control D](docs/images/readme/controld.png)
+
+## System analysis
+
+CPU, memory, GPU and disk pages in real units, with history graphs, top apps,
+what caused a spike, boot times and an operation history.
+
+![CPU page](docs/images/readme/cpu.png)
+
+## Maintenance
+
+- **Windows apps**: one package manager over WinGet and the other sources,
+  with updates, installs and uninstalls through Pathweft's own administrator
+  session (one approval, not a UAC prompt per package). Your own forks are
+  recognised and never overwritten by an upstream package.
+- **Windows Update**: available and installed updates, hiding, modes and
+  policies, an offline scan and manual downloads.
+- **Startup**: every startup source, with clean-up and restore.
+- **Services** and a **security check** that explains why each setting is
+  recommended.
+
+## Start menu
+
+An optional Start menu of Pathweft's own: All Programs, jump lists, pins,
+power menu and a search over the index, ordered by what you use. Ctrl+Alt+Space
+opens its search.
+
+## Agents (MCP)
+
+`Pathweft.exe --performance-mcp` is an MCP server for AI agents: CPU, memory,
+disk, network, maintenance, folder sizes and index search. Two tools can ask for
+changes (a Control D rule, an app's firewall block); each one opens Pathweft's
+review window and nothing changes until you press Apply. See
+[Performance MCP](docs/PERFORMANCE-MCP.md).
+
+## Settings
+
+Settings > Appearance offers Original or Native, following Windows light/dark
+and accent or explicit choices. Settings > Windows integration owns opt-in
+folder routing and Win+E. New features that change behaviour ship turned off.
+
+Folder routing covers normal Shell verbs and shortcuts. Explicit Explorer
+launches, virtual Shell locations and common Open/Save dialogs remain Windows
+surfaces. Pathweft's own `/select` command selects an item; direct
+`SHOpenFolderAndSelectItems` is not supported. See [usage](docs/RELEASE-USAGE.md).
 
 ## Development and evidence
 
-Windows, PowerShell 7, Git and the .NET SDK selected by `global.json` are required.
-The application targets .NET 10; self-contained packaging includes its desktop
-runtime. The optional F4 editor requires WebView2 Evergreen.
+Windows, PowerShell 7, Git and the .NET SDK selected by `global.json` are
+required; the Rust toolchain builds the native services. The application targets
+.NET 10; self-contained packaging includes its desktop runtime. The optional F4
+editor requires WebView2 Evergreen.
 
 ```powershell
 pwsh -NoProfile -File scripts/Build-Development.ps1 -ScratchRoot D:/Temp/pathweft-development-build
 ```
 
-Register exact generated scratch before creation where practical and clean it
-through the host's transactional-cleanup workflow after its last consumer exits.
-Use app-owned hidden diagnostics for routine UI verification without activating
-the user's windows or synthesizing desktop input.
+Use app-owned hidden diagnostics for UI verification, without activating the
+user's windows or synthesizing desktop input. The screenshots above come from
+those diagnostics with test data.
 
 - [Authoritative specification](docs/SPECIFICATION.md)
 - [Stage plan and reconciliation](docs/IMPLEMENTATION-PLAN.md)
 - [Development and packaging](docs/DEVELOPMENT.md)
+- [Network monitor](docs/NETWORK-MONITOR.md)
 - [S8 delivery contract](docs/S8-DELIVERY.md)
 - [Preview modules](docs/PREVIEW-MODULES.md)
 - [Archive capabilities](docs/ARCHIVES.md)
