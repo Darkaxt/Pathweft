@@ -153,7 +153,7 @@ internal sealed partial class PerformancePanel
         Add(right,Glyph("",()=>MoveHistory(1)),"Next time range");
         nowButton=Action("Now",ResetInvestigation);Add(right,nowButton,"Clear the selection and follow now");
         pauseButton=Glyph("",()=>{if(paused)Unpause();else Pause();if(selected==Folder)Refresh();else _ = LoadHistory();});Add(right,pauseButton,"Pause the analysis");
-        range.ItemsSource=Ranges;range.SelectedIndex=LastHourRange;Add(right,range,"Performance time range");
+        FillRanges();Add(right,range,"Performance time range");
         // One Export menu instead of three buttons.
         exportButton=Glyph("",()=>{});var exportMenu=new ContextMenu();
         foreach(string format in new[]{"CSV","JSON","HTML"}){var item=new MenuItem{Header=format};item.Click+=(_,_)=>ExportAnalysis(format);exportMenu.Items.Add(item);}
@@ -165,7 +165,9 @@ internal sealed partial class PerformancePanel
         foreach(int days in new[]{1,7,30})
         {
             var item=new MenuItem{Header=days==1?"1 day":days+" days",IsCheckable=true,IsChecked=Settings.PerformanceRetention==days};keep.Items.Add(item);
-            item.Click+=(_,_)=>{Settings.PerformanceRetention=days;foreach(MenuItem sibling in keep.Items)sibling.IsChecked=ReferenceEquals(sibling,item);Settings.Save();UpdateHistoryStatus();};
+            item.Click+=(_,_)=>{Settings.PerformanceRetention=days;foreach(MenuItem sibling in keep.Items)sibling.IsChecked=ReferenceEquals(sibling,item);Settings.Save();UpdateHistoryStatus();
+                string before=range.SelectedItem as string;changingRange=true;try{FillRanges();}finally{changingRange=false;}
+                if(range.SelectedItem as string!=before){ClearInvestigation();historyEnd=null;ChangedAnalysis();}};
         }
         var settings=Glyph("",()=>{});settings.ToolTip="History settings";
         settings.Click+=(_,_)=>{historyMenu.PlacementTarget=settings;historyMenu.IsOpen=true;};Add(right,settings,"History retention; collection and saving are automatic");
@@ -426,11 +428,11 @@ internal sealed partial class PerformancePanel
         }
         SetDetailKind();_ = LoadHistory();
     }
-    // MONITOR-36: the ranges; every one follows now.
-    static readonly string[] Ranges=["Last 15 minutes","Last 30 minutes","Last hour","Last 3 hours","Last 8 hours","Last 24 hours","Last 7 days","Last 30 days"];
-    static readonly int[] Minutes=[15,30,60,180,480,1440,10080,43200];
+    // MONITOR-36, MONITOR-46: the shared windows up to the days the history keeps; every one follows now, and the
+    // picker opens on 3 hours.
+    void FillRanges()=>TimeWindows.Fill(range,TimeSpan.FromDays(Math.Clamp(Settings.PerformanceRetention,1,30)));
     internal const int LastHourRange=2;
-    int RangeMinutes()=>Minutes[Math.Clamp(range.SelectedIndex,0,Minutes.Length-1)];
+    int RangeMinutes()=>(int)TimeWindows.Span(range).TotalMinutes;
     // A selection within this distance of the window's end is "at now".
     TimeSpan FollowSlack=>TimeSpan.FromSeconds(Math.Max(15,RangeMinutes()*60/300d));
     // Read again every window/720 seconds: 2 s for 15 minutes, 5 s for the hour, a minute from 12 hours.

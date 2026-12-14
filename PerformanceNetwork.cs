@@ -128,8 +128,6 @@ internal sealed partial class PerformancePanel
     CancellationTokenSource networkCancel;Task networkLoad=Task.CompletedTask;
     long? networkApp;string networkAppName,networkAppKind;bool networkChoosing,networkPaused,networkColumnsShown;
     (DateTimeOffset From,DateTimeOffset To)? networkZoom;DateTimeOffset networkLoadedAt;
-    // NET-34: GlassWire's ranges; the view opens on 24 Hours.
-    internal static readonly string[] NetworkRanges={"5 Minutes","1 Hour","24 Hours","7 Days","30 Days","12 Months"};
     static readonly (string Label,double Bytes)[] NetworkScales={("Auto",0),("1 MB",1e6),("10 MB",1e7),("100 MB",1e8),("1 GB",1e9),("10 GB",1e10)};
     // #50 item 8 (NET-71): the graph's legend row: resolution, gaps (a list on click), Recorded since and the zoom with its clear.
     readonly WrapPanel networkLegend=new(){Margin=new(0,6,0,0)};
@@ -149,6 +147,7 @@ internal sealed partial class PerformancePanel
     internal (DateTimeOffset Time,double? Value)[] NetworkHistoryForVerification=>networkHistory.ToArray();
     internal int NetworkRangeIndexForVerification=>networkRange.SelectedIndex;
     internal string NetworkRangeTextForVerification=>networkRange.SelectedItem as string;
+    internal string[] NetworkRangesForVerification=>(string[])networkRange.ItemsSource;
     internal string ProtectCardForVerification=>protectCardValue.Text+" | "+protectCardText.Text;
     internal string ScannerCardForVerification=>scannerCardValue.Text+" | "+scannerCardText.Text;
     internal DockPanel NetworkToolbarForVerification=>(DockPanel)networkFilter.Parent;
@@ -182,7 +181,7 @@ internal sealed partial class PerformancePanel
     internal bool NetworkMapLiveOnForVerification=>networkMapLive&&networkMap.Live;
     internal bool NetworkFilterButtonShownForVerification=>networkFilter.Visibility==Visibility.Visible;
     internal bool NetworkFilterPanelShownForVerification=>networkAppsPanel.Visibility==Visibility.Visible;
-    internal void NetworkRangeForVerification(int index)=>networkRange.SelectedIndex=index;
+    internal void NetworkRangeForVerification(string label)=>TimeWindows.Select(networkRange,label);
     internal void NetworkAppForVerification(int index)=>networkApps.SelectedIndex=index+1;
     internal Task NetworkPollNowForVerification(){PollNetwork();return networkPoll;}
     internal void NetworkPauseForVerification(bool on)=>PauseNetwork(on);
@@ -443,7 +442,7 @@ internal sealed partial class PerformancePanel
         var bar=new DockPanel();main.Children.Add(bar);
         NetworkToggle(networkFilter,"Filter","Show the apps panel","");networkFilter.Click+=(_,_)=>ShowAppsPanel(true,remember:true);
         DockPanel.SetDock(networkFilter,Dock.Left);bar.Children.Add(networkFilter);ShowAppsPanel(Settings.NetworkAppsPanel);
-        networkRange.ItemsSource=NetworkRanges;networkRange.SelectedIndex=2;networkRange.MinHeight=32;networkRange.Margin=new Thickness(6,0,0,6);
+        TimeWindows.Fill(networkRange,TimeSpan.FromDays(365));networkRange.MinHeight=32;networkRange.Margin=new Thickness(6,0,0,6);
         networkRange.SetResourceReference(StyleProperty,"PreviewClipCombo");AutomationProperties.SetName(networkRange,"Network time range");networkRange.ToolTip="Network time range";
         networkRange.SelectionChanged+=(_,_)=>{networkApp=null;networkAppName=null;networkAppKind=null;networkZoom=null;LoadNetwork();};
         DockPanel.SetDock(networkRange,Dock.Right);bar.Children.Add(networkRange);
@@ -886,7 +885,9 @@ internal sealed partial class PerformancePanel
         LoadNetwork(series:false);
     }
 
-    bool NetworkLive=>networkRange.SelectedIndex<=0;
+    // MONITOR-46: 5 minutes is the live view; up to 15 minutes the graph reads 5-second buckets and reloads every 5 seconds.
+    bool NetworkLive=>TimeWindows.Span(networkRange)<=TimeSpan.FromMinutes(5);
+    bool NetworkFine=>TimeWindows.Span(networkRange)<=TimeSpan.FromMinutes(15);
 
     // The card polls live(10) every 2 s while the panel shows (NET-15, NET-33).
     void PollNetwork()
@@ -915,7 +916,7 @@ internal sealed partial class PerformancePanel
             if(networkOnly)RefreshNetworkCard();else Refresh();
             // NET-34: the graph follows the clock, every 5 seconds on the 5-minute range and every minute on
             // the others, unless it is paused or narrowed.
-            if(!networkPaused&&networkZoom==null&&now-networkLoadedAt>=TimeSpan.FromSeconds(NetworkLive||networkMapShown&&networkMapLive?5:60)&&networkLoad.IsCompleted)LoadNetwork();
+            if(!networkPaused&&networkZoom==null&&now-networkLoadedAt>=TimeSpan.FromSeconds(NetworkFine||networkMapShown&&networkMapLive?5:60)&&networkLoad.IsCompleted)LoadNetwork();
             ShowNetworkSummary();
         }
         finally{networkPolling=false;}
@@ -980,7 +981,7 @@ internal sealed partial class PerformancePanel
     (DateTimeOffset Start,DateTimeOffset End) NetworkWindow()
     {
         var end=DateTimeOffset.UtcNow;
-        return(end-(networkRange.SelectedIndex switch{0=>TimeSpan.FromMinutes(5),1=>TimeSpan.FromHours(1),2=>TimeSpan.FromHours(24),3=>TimeSpan.FromDays(7),4=>TimeSpan.FromDays(30),_=>TimeSpan.FromDays(365)}),end);
+        return(end-TimeWindows.Span(networkRange),end);
     }
 
     async Task<NetworkIdentity[]> NetworkIdentitiesAsync(CancellationToken token)
@@ -1026,7 +1027,7 @@ internal sealed partial class PerformancePanel
             if(withSeries)
             {
                 long s0=start.ToUnixTimeSeconds(),s1=end.ToUnixTimeSeconds();
-                seriesAnswer=NetworkLive
+                seriesAnswer=NetworkFine
                     ?await networkClient.RequestAsync("series",new{start=s0,end=s1,step=5,app=networkApp},token)
                     :await networkClient.RequestAsync("series",new{start=s0,end=s1,app=networkApp},token);
                 if(token.IsCancellationRequested)return;
@@ -1149,7 +1150,7 @@ internal sealed partial class PerformancePanel
         double inRate,outRate;
         if(networkApp is {} app){var live=networkLive.FirstOrDefault(r=>r.App==app);inRate=live?.InRate??0;outRate=live?.OutRate??0;}
         else{inRate=networkRate?.In??0;outRate=networkRate?.Out??0;}
-        string range=networkZoom is {} z?$"{z.From.ToLocalTime():g}–{z.To.ToLocalTime():t}":NetworkRanges[Math.Max(0,networkRange.SelectedIndex)];
+        string range=networkZoom is {} z?$"{z.From.ToLocalTime():g}–{z.To.ToLocalTime():t}":networkRange.SelectedItem as string??"";
         gaugeCaption.Text=(networkApp==null?"All apps":networkAppName)+" · "+range;
         gaugeDown.Text=MainWindow.Fmt(networkTotals.In);gaugeUp.Text=MainWindow.Fmt(networkTotals.Out);
         gaugeDownRate.Text=Rate(inRate);gaugeUpRate.Text=Rate(outRate);

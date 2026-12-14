@@ -37,8 +37,16 @@ public partial class MainWindow
         await Dispatcher.InvokeAsync(UpdateLayout,DispatcherPriority.ApplicationIdle);
         // MONITOR-36
         var ranges=performance.RangesForVerification;
-        check(ranges.SequenceEqual(["Last 15 minutes","Last 30 minutes","Last hour","Last 3 hours","Last 8 hours","Last 24 hours","Last 7 days","Last 30 days"])&&ranges[PerformancePanel.LastHourRange]=="Last hour",
-            "MONITOR-36 the ranges run from 15 minutes to 30 days, with no Rolling hour or Selected interval, and the last hour is the default: "+string.Join(", ",ranges));
+        check(ranges.Length>=6&&ranges.SequenceEqual(TimeWindows.All.Take(ranges.Length).Select(w=>w.Label))&&!ranges.Contains("12 months")&&ranges[PerformancePanel.LastHourRange]=="1 hour",
+            "MONITOR-36, MONITOR-46 the ranges are the shared windows from 5 minutes up to the kept history, with no Rolling hour or Selected interval: "+string.Join(", ",ranges));
+        {
+            // MONITOR-46: a picker opens on 3 hours, keeps its window while still offered, and shows the longest offered when 3 hours is not.
+            var box=new System.Windows.Controls.ComboBox();TimeWindows.Fill(box,TimeSpan.FromDays(30));string opened=box.SelectedItem as string;
+            TimeWindows.Select(box,"8 hours");TimeWindows.Fill(box,TimeSpan.FromDays(1));string kept=box.SelectedItem as string;
+            TimeWindows.Fill(box,TimeSpan.FromHours(1));string shortest=box.SelectedItem as string;
+            check(opened=="3 hours"&&kept=="8 hours"&&shortest=="1 hour"&&((string[])box.ItemsSource).Length==3&&TimeWindows.Span("12 months")==TimeSpan.FromDays(365),
+                "MONITOR-46 the shared picker opens on 3 hours, keeps a still-offered window and falls back to the longest offered: "+opened+", "+kept+", "+shortest);
+        }
         check(performance.FollowingForVerification&&performance.FollowIntervalForVerification==TimeSpan.FromSeconds(5)&&!performance.NowShownForVerification,
             "MONITOR-36 the last hour follows now, read again every 5 seconds, with no Now button to return to: "+performance.FollowIntervalForVerification);
         // MONITOR-37

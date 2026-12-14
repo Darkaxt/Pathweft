@@ -79,9 +79,9 @@ public partial class MainWindow
 
         // MONITOR-35: the ranges in between.
         var ranges=performance.RangesForVerification;
-        check(ranges.SequenceEqual(["Last 15 minutes","Last 30 minutes","Last hour","Last 3 hours","Last 8 hours","Last 24 hours","Last 7 days","Last 30 days"])
-            &&performance.RangeMinutesForVerification(1)==30&&performance.RangeMinutesForVerification(2)==60&&performance.RangeMinutesForVerification(3)==180&&performance.RangeMinutesForVerification(4)==480&&performance.RangeMinutesForVerification(5)==1440,
-            "MONITOR-35 the range list has 30 minutes, 3 hours and 8 hours between the older steps: "+string.Join(", ",ranges));
+        check(ranges.Take(6).SequenceEqual(["5 minutes","15 minutes","1 hour","3 hours","8 hours","24 hours"])
+            &&performance.RangeMinutesForVerification(0)==5&&performance.RangeMinutesForVerification(1)==15&&performance.RangeMinutesForVerification(2)==60&&performance.RangeMinutesForVerification(3)==180&&performance.RangeMinutesForVerification(4)==480&&performance.RangeMinutesForVerification(5)==1440,
+            "MONITOR-35, MONITOR-46 the shared windows include 15 minutes, 3 hours and 8 hours between the older steps: "+string.Join(", ",ranges));
         await performance.HistoryForVerification(0);
         performance.SetHistorySourceForVerification(null);performance.SetActivitySourceForVerification(null);performance.LiveForVerification();performance.Select(-1);
     }

@@ -461,6 +461,17 @@ internal sealed class ControlDStore:IDisposable
         return counts;
     }
 
+    // CTRLD-11: decisions per class in `slots` equal parts of the range, counted in the store.
+    internal int[,] Buckets(string endpoint,long fromMs,long toMs,int slots)
+    {
+        var counts=new int[slots,4];if(toMs<=fromMs)return counts;
+        using var command=Command($"SELECT (at-$f)*$n/($t-$f) AS slot,action,count(*) FROM decisions WHERE {Where(endpoint)} GROUP BY slot,action",
+            ("$e",endpoint),("$f",fromMs),("$t",toMs),("$n",(long)slots));
+        using var reader=command.ExecuteReader();
+        while(reader.Read())counts[Math.Clamp((int)reader.GetInt64(0),0,slots-1),Class(reader.GetInt32(1))]+=reader.GetInt32(2);
+        return counts;
+    }
+
     internal (long Start,long End)[] Gaps(string endpoint,long from,long to)
     {
         using var command=Command(endpoint==null?"SELECT start,end FROM windows WHERE gap=1 AND end>$f AND start<$t ORDER BY start DESC":"SELECT start,end FROM windows WHERE gap=1 AND endpoint=$e AND end>$f AND start<$t ORDER BY start DESC",

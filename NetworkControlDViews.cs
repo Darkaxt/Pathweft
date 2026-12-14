@@ -106,6 +106,7 @@ internal sealed partial class PerformancePanel
     }
     // The icon-only decision for a given room between the search and the right group, as the toolbar's fit makes it.
     internal bool ControlDLabelsForRoomForVerification(double room){FitControlDLabels(room);return controldLabelsShown;}
+    internal void ControlDRefitForVerification()=>FitControlDLabels(controldToolbar.Room);
     internal bool ControlDLabelsShownForVerification=>controldLabelsShown;
     internal string ControlDBarLayoutForVerification=>$"bar {controldToolbar.ActualWidth:0}, search {controldSearch.ActualWidth:0}, room {controldToolbar.Room:0}, window {((FrameworkElement)Window.GetWindow(controldToolbar).Content).ActualWidth:0}, right ends at {controldRight.TranslatePoint(new Point(controldRight.ActualWidth,0),(FrameworkElement)Window.GetWindow(controldToolbar).Content).X:0}, pills {controldMiddle.DesiredSize.Width:0} shown at {controldMiddleBox.ActualWidth:0}, right {controldRight.ActualWidth:0}, labels {controldLabelsShown}";
     internal void ControlDDoubleClickForVerification(ControlDGroupRow row)=>OpenControlDGroup(row);

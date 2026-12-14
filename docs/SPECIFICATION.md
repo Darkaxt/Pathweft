@@ -1,6 +1,15 @@
 # Pathweft specification
 
-Version 1.181 - 2026-12-14. Owner: Darkaxt.
+Version 1.182 - 2026-12-14. Owner: Darkaxt.
+
+### One set of time windows, 3 hours by default (S193)
+
+Owner (2026-12-14): "for the next release consider expanding the ControlD time window settings, and unifiying the values accross most time window selectors. I would like the 3 hours one to be the default sensible value." Spec 1.182 adds MONITOR-46 and CTRLD-11; NET-34's 24 Hours default and the Performance pages' MONITOR-36 last-hour default give way to 3 hours.
+
+| ID | Required behavior and acceptance |
+| --- | --- |
+| MONITOR-46 | The Traffic Monitor's, Control D's and the Performance pages' range pickers offer one list of windows: 5 minutes, 15 minutes, 1 hour, 3 hours, 8 hours, 24 hours, 7 days, 30 days and 12 months, each up to what its history keeps (the Traffic Monitor all of them; Control D up to the days kept in Settings, Control D; the Performance pages up to the saved history retention), and each opens on 3 hours. A picker keeps its window when the kept days change while that window is still offered, else it shows 3 hours, or the longest offered when 3 hours is not. On the Traffic Monitor 5 minutes stays the live view and 15 minutes reads 5-second buckets and reloads every 5 seconds. Accepted when the Traffic Monitor opens on 3 hours with every window listed, Control D opens on 3 hours with the windows up to 24 hours when one day is kept, the Performance list runs from 5 minutes up to its retention, 15 minutes asks the network service for usage totals and 5-second series buckets, and a fresh picker opens on 3 hours, keeps a still-offered window and falls back to the longest. |
+| CTRLD-11 | When a Control D range holds more decisions than the list loads (the newest 5,000), the graph counts every decision of the range from the store in 600 equal parts (the decision pill filtering them), so it covers the whole range; the status shows the range's total with "(list: newest 5,000)", and the hover card's domains come from the listed rows. With a search, the graph follows the listed rows. Accepted when, with the list limited to 1,000, 24 hours of 2,509 stored decisions graphs 2,509 with 1,000 listed and the status "2,509 decisions (list: newest 1,000)", and the Blocked pill graphs the 2 blocked ones. |
 
 ### The Control D policy, explorer and map (S186)
 

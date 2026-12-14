@@ -325,6 +325,7 @@ public partial class MainWindow
         check(performance.ControlDBarFitsForVerification, "CTRLD-06 the Explorer toolbar's search, pills, Group by, Export, endpoint and range sit side by side without overlapping: " + performance.ControlDBarLayoutForVerification);
         var narrow = performance.ControlDLabelsForRoomForVerification(200);
         var wide = performance.ControlDLabelsForRoomForVerification(2000);
+        performance.ControlDRefitForVerification(); await settle();
         check(!narrow && wide, "CTRLD-06 a narrow Explorer toolbar shows the decision pill's icons only and the labels return when there is room: " + narrow + ", " + wide);
         check(bar.SequenceEqual([true, false, true, true, true]) && example is { Questions: 3, Allowed: 3, Blocked: 0, Domains: 1 } && byDomain.Sum(g => g.Questions) == performance.ControlDRowsForVerification.Sum(r => r.Count),
             "CTRLD-06 Explorer groups the shown decisions by domain, with their questions per decision; Group by and Export show: " + Pills() + " | " + example?.Tip);
@@ -563,6 +564,10 @@ public partial class MainWindow
                 && performance.ControlDEndpointTextForVerification == "All devices" && performance.ControlDEndpointsForVerification.SequenceEqual(["All devices", "Home PC", "Phone"]),
                 "CTRLD-02, CTRLD-10 the widget opens the Control D tab and is marked; the endpoint picker shows All devices first, then the endpoints by name: "
                 + performance.ControlDEndpointTextForVerification + " | " + string.Join(", ", performance.ControlDEndpointsForVerification));
+            check(performance.ControlDRangeTextForVerification == "3 hours" && performance.ControlDRangesForVerification.SequenceEqual(["5 minutes", "15 minutes", "1 hour", "3 hours", "8 hours", "24 hours"]),
+                "MONITOR-46 Control D opens on 3 hours and offers the shared windows up to the 1 day the log keeps: " + performance.ControlDRangeTextForVerification + " | " + string.Join(", ", performance.ControlDRangesForVerification));
+            // The checks below read the last hour.
+            performance.ControlDRangeForVerification("1 hour"); await Task.Delay(50); await performance.ControlDLoadForVerification; await settle();
             // CTRLD-10: every device at once, with a Device column; another device's questions name no app.
             var everyDevice = performance.ControlDRowsForVerification;
             ControlDRow phoneRow = everyDevice.FirstOrDefault(r => r.Domain == "phone.example.com"), homeRow = everyDevice.FirstOrDefault(r => r.Domain == "dns.google");
@@ -625,11 +630,23 @@ public partial class MainWindow
             check(blocked.Length == 2 && blocked.All(r => r.Decision == "Blocked") && Sum(performance.ControlDSlotsForVerification) == 2, "CTRLD-04 the Blocked pill shows only blocked decisions");
             performance.ControlDDecisionForVerification(0); performance.ControlDSearchForVerification("curl"); await settle();
             check(performance.ControlDRowsForVerification.Length == 2 && Sum(performance.ControlDSlotsForVerification) == 2, "CTRLD-04 the search finds decisions by app");
-            performance.ControlDSearchForVerification(""); performance.ControlDRangeForVerification(2); await Task.Delay(50); await performance.ControlDLoadForVerification; await settle();
+            performance.ControlDSearchForVerification(""); performance.ControlDRangeForVerification("24 hours"); await Task.Delay(50); await performance.ControlDLoadForVerification; await settle();
             var shown = performance.ControlDStatusForVerification;
             check(performance.ControlDRowsForVerification.Length == 1508 && shown.Pills.Contains($"{2509:N0} decisions") && shown.Pills.Any(p => p.StartsWith("Collected "))
                 && shown.Pills.Any(p => p.EndsWith(" gap") || p.EndsWith(" gaps")) && shown.Note?.StartsWith("Over 1,000 decisions in one second") == true,
                 "CTRLD-04 over 24 hours the status lists the count, the collection and the gap: " + string.Join(", ", shown.Pills) + " | " + shown.Note);
+            // CTRLD-11: past the list's limit the graph still counts every decision of the range from the store.
+            performance.ControlDListLimitForVerification(1000); performance.ControlDRangeForVerification("8 hours"); await Task.Delay(50); await performance.ControlDLoadForVerification;
+            performance.ControlDRangeForVerification("24 hours"); await Task.Delay(50); await performance.ControlDLoadForVerification; await settle();
+            var capped = performance.ControlDStatusForVerification; int listed = performance.ControlDRowsForVerification.Sum(r => r.Count);
+            check(Sum(performance.ControlDSlotsForVerification) == 2509 && listed == 1000 && capped.Pills.Contains($"{2509:N0} decisions (list: newest {1000:N0})"),
+                "CTRLD-11 a capped list keeps the whole range in the graph: graph " + Sum(performance.ControlDSlotsForVerification) + ", listed " + listed + ", " + string.Join(", ", capped.Pills));
+            performance.ControlDDecisionForVerification(1); await settle();
+            int blockedStored = Sum(performance.ControlDSlotsForVerification);
+            performance.ControlDDecisionForVerification(0); performance.ControlDListLimitForVerification(5000);
+            performance.ControlDRangeForVerification("8 hours"); await Task.Delay(50); await performance.ControlDLoadForVerification;
+            performance.ControlDRangeForVerification("24 hours"); await Task.Delay(50); await performance.ControlDLoadForVerification; await settle();
+            check(blockedStored == 2 && Sum(performance.ControlDSlotsForVerification) == 2509, "CTRLD-11 the decision pill filters the stored counts too: " + blockedStored);
             await VerifyControlD187(check, settle, fake);
             await VerifyControlDMcp(check, fake, n);
             await VerifyControlD186(check, settle, fake);

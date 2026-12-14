@@ -209,7 +209,7 @@ internal sealed partial class PerformancePanel
     Task controldChange=Task.CompletedTask;(string Text,string Tone,string Note) controldChangeResult;
     ControlDRow[] controldRows=[];bool controldCapped;(long Start,long End)[] controldGaps=[];
     CancellationTokenSource controldCancel;Task controldLoad=Task.CompletedTask,controldCardLoad=Task.CompletedTask;
-    const int ControlDListLimit=5000;
+    static int ControlDListLimit=5000;
     static readonly string[] ControlDDecisions={"All","Blocked","Allowed","Redirected"};
 #if DEBUG
     internal Button ControlDCardForVerification=>controldCard;
@@ -223,7 +223,10 @@ internal sealed partial class PerformancePanel
     internal string ControlDStatusTextForVerification=>controldStatus.Text;
     internal void ControlDDecisionForVerification(int index)=>controldPills[index].RaiseEvent(new RoutedEventArgs(System.Windows.Controls.Primitives.ButtonBase.ClickEvent));
     internal void ControlDSearchForVerification(string text)=>controldSearch.Text=text;
-    internal void ControlDRangeForVerification(int index)=>controldRange.SelectedIndex=index;
+    internal void ControlDRangeForVerification(string label)=>TimeWindows.Select(controldRange,label);
+    internal string[] ControlDRangesForVerification=>(string[])controldRange.ItemsSource;
+    internal string ControlDRangeTextForVerification=>controldRange.SelectedItem as string;
+    internal void ControlDListLimitForVerification(int limit)=>ControlDListLimit=limit;
     internal bool ControlDEndpointShownForVerification=>controldEndpoint.Visibility==Visibility.Visible;
     internal string[] ControlDEndpointsForVerification=>(controldEndpoint.ItemsSource as ControlDEndpoint[]??[]).Select(e=>e.Name).ToArray();
     internal void ControlDEndpointForVerification(int index)=>controldEndpoint.SelectedIndex=index;
@@ -267,9 +270,9 @@ internal sealed partial class PerformancePanel
         controldEndpoint.SetResourceReference(StyleProperty,"PreviewClipCombo");AutomationProperties.SetName(controldEndpoint,"Control D endpoint");controldEndpoint.ToolTip="Control D endpoint: one device, or All devices";
         controldEndpoint.SelectionChanged+=(_,_)=>{if(!controldShowing)LoadControlD();};
         right.Children.Add(controldEndpoint);
-        controldRange.ItemsSource=NetworkRanges.Take(4).ToArray();controldRange.SelectedIndex=1;controldRange.Margin=new Thickness(6,0,0,6);
+        TimeWindows.Fill(controldRange,TimeSpan.FromDays(Settings.ControlDDays));controldRange.Margin=new Thickness(6,0,0,6);
         controldRange.SetResourceReference(StyleProperty,"PreviewClipCombo");AutomationProperties.SetName(controldRange,"Control D range");controldRange.ToolTip="Control D time range";
-        controldRange.SelectionChanged+=(_,_)=>{controldZoom=null;LoadControlD();};
+        controldRange.SelectionChanged+=(_,_)=>{if(controldShowing)return;controldZoom=null;LoadControlD();};
         right.Children.Add(controldRange);
         // The graph, with Pause at its top-right as on the Traffic Monitor's graph.
         var chartHost=new Grid{Margin=new(0,4,0,0)};Grid.SetRow(chartHost,1);controldPage.Children.Add(chartHost);
@@ -490,6 +493,8 @@ internal sealed partial class PerformancePanel
         controldShowing=true;
         try
         {
+            // MONITOR-46: the windows up to the days the log keeps (Settings, Control D).
+            TimeWindows.Fill(controldRange,TimeSpan.FromDays(Settings.ControlDDays));
             ControlDEndpoint[] endpoints=account?.Endpoints??[];var previous=controldEndpoint.SelectedItem as ControlDEndpoint;
             // CTRLD-10: with more than one endpoint, All devices comes first and is the default.
             ControlDEndpoint[] choices=endpoints.Length>1?[ControlDAllDevices,..endpoints]:endpoints;
@@ -502,17 +507,19 @@ internal sealed partial class PerformancePanel
         string endpoint=(controldEndpoint.SelectedItem as ControlDEndpoint)?.Id;
         var devices=(account?.Endpoints??[]).ToDictionary(e=>e.Id,e=>e.Name);string main=ControlDCollector.MainEndpoint(account);
         bool allDevices=endpoint==null&&devices.Count>1;
-        var span=controldRange.SelectedIndex switch{0=>TimeSpan.FromMinutes(5),2=>TimeSpan.FromHours(24),3=>TimeSpan.FromDays(7),_=>TimeSpan.FromHours(1)};
+        var span=TimeWindows.Span(controldRange);
         var now=DateTimeOffset.UtcNow;long to=now.ToUnixTimeMilliseconds()+1000,from=(now-span).ToUnixTimeMilliseconds();
-        var (decisions,gaps)=await Task.Run(()=>
+        var (decisions,gaps,fine)=await Task.Run(()=>
         {
             try
             {
                 using var store=ControlDStore.OpenExisting();
-                if(store==null)return(Array.Empty<ControlDDecision>(),Array.Empty<(long,long)>());
-                return(store.Decisions(endpoint,from,to,ControlDListLimit+1),store.Gaps(endpoint,from/1000,to/1000));
+                if(store==null)return(Array.Empty<ControlDDecision>(),Array.Empty<(long,long)>(),(int[,])null);
+                var rows=store.Decisions(endpoint,from,to,ControlDListLimit+1);
+                // CTRLD-11: past the list's limit the graph counts every decision of the range in the store.
+                return(rows,store.Gaps(endpoint,from/1000,to/1000),rows.Length>ControlDListLimit?store.Buckets(endpoint,from,to,ControlDFineSlots):null);
             }
-            catch(Exception error)when(error is Microsoft.Data.Sqlite.SqliteException or System.IO.IOException){return(Array.Empty<ControlDDecision>(),Array.Empty<(long,long)>());}
+            catch(Exception error)when(error is Microsoft.Data.Sqlite.SqliteException or System.IO.IOException){return(Array.Empty<ControlDDecision>(),Array.Empty<(long,long)>(),(int[,])null);}
         },cancel);
         if(cancel.IsCancellationRequested||disposed)return;
         // CTRLD-05: the network monitor's hosts over the same range name the apps per DNS name.
@@ -532,7 +539,7 @@ internal sealed partial class PerformancePanel
             catch(Exception error)when(error is InvalidOperationException or System.IO.IOException){monitor=false;}
         }
         if(cancel.IsCancellationRequested||disposed)return;
-        controldCapped=decisions.Length>ControlDListLimit;
+        controldCapped=decisions.Length>ControlDListLimit;controldFine=fine;
         // The same question with the same decision and reason within a minute is one row with its count and
         // record types (A and AAAA are usually asked together); the newest time shows.
         controldRows=ControlDGroups(decisions.Take(ControlDListLimit)).Select(g=>
@@ -557,6 +564,9 @@ internal sealed partial class PerformancePanel
         ShowControlD();
     }
     (long From,long To) controldChartRange;
+    // CTRLD-11: decisions per class in ControlDFineSlots equal parts of the range, read when the list is capped.
+    const int ControlDFineSlots=600;
+    int[,] controldFine;
     // CTRLD-04: the window dragged on the graph, or null for the whole range.
     (long From,long To)? controldZoom;
 
@@ -590,10 +600,23 @@ internal sealed partial class PerformancePanel
         ShowControlDViews(shown);
         // The graph's slots add up to the list; each slot keeps its five busiest domains for the hover card.
         const int count=60;var slots=new int[count,4];var perSlot=new Dictionary<string,int[]>[count];
+        // CTRLD-11: a capped list without a search draws the store's counts, so the graph covers the whole range;
+        // the hover card's domains come from the listed rows.
+        bool stored=controldCapped&&controldFine!=null&&search.Length==0;
+        if(stored&&to>from)
+        {
+            var (f0,t0)=controldChartRange;
+            for(int i=0;i<ControlDFineSlots;i++)
+            {
+                long at=f0+(t0-f0)*i/ControlDFineSlots;if(at<from||at>=to)continue;
+                int slot=(int)Math.Clamp((at-from)*count/(to-from),0,count-1);
+                for(int c=0;c<4;c++)if(controldDecision==0||c==(controldDecision switch{1=>0,2=>1,_=>2}))slots[slot,c]+=controldFine[i,c];
+            }
+        }
         if(to>from)foreach(var row in shown)
         {
             int slot=(int)Math.Clamp((row.At-from)*count/(to-from),0,count-1);int c=Math.Clamp(row.Class,0,3);
-            slots[slot,c]+=row.Count;
+            if(!stored)slots[slot,c]+=row.Count;
             var domains=perSlot[slot]??=new(StringComparer.OrdinalIgnoreCase);
             if(!domains.TryGetValue(row.Domain,out var classes))domains[row.Domain]=classes=new int[4];
             classes[c]+=row.Count;
@@ -601,9 +624,9 @@ internal sealed partial class PerformancePanel
         var tops=perSlot.Select(d=>d==null?Array.Empty<ControlDChart.Top>():d.Select(kv=>new ControlDChart.Top(kv.Key,kv.Value.Sum(),Array.IndexOf(kv.Value,kv.Value.Max())))
             .OrderByDescending(t=>t.Count).ThenBy(t=>t.Domain,StringComparer.OrdinalIgnoreCase).Take(5).ToArray()).ToArray();
         controldChart.Zoomed=controldZoom!=null;controldChart.Set(slots,tops,from,to);
-        int questions=shown.Sum(r=>r.Count);
+        int questions=0;if(stored)foreach(int n in slots)questions+=n;else questions=shown.Sum(r=>r.Count);
         var state=ControlDCollector.State();var pills=new List<MaintenanceStatusBar.Pill>();
-        pills.Add(new($"{questions:N0} decision{(questions==1?"":"s")}"+(controldCapped?$" (newest {ControlDListLimit:N0})":""),"Accent"));
+        pills.Add(new($"{questions:N0} decision{(questions==1?"":"s")}"+(controldCapped?$" (list: newest {ControlDListLimit:N0})":""),"Accent"));
         if(controldZoom is {} zoom)
         {
             string format=controldChartRange.To-controldChartRange.From>86_400_000?"ddd HH:mm":"HH:mm";

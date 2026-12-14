@@ -1,6 +1,12 @@
 # Every release's notes, newest first, shown by What's new (WhatsNewWindow.cs).
 # "## version | date | title", then the notes: "- " a point, a line in ** ** a heading, anything else a paragraph.
 
+## 1.1.222 | 2026-12-14 | One set of time windows, 3 hours by default
+- **Time ranges**: the Traffic Monitor, Control D and the Performance pages offer the same windows: 5 minutes, 15 minutes, 1 hour, 3 hours, 8 hours, 24 hours, 7 days, 30 days and 12 months, each up to the history it keeps. Every picker opens on 3 hours.
+- **Control D tab**: the range now goes up to the days the log keeps (Settings, Control D), up to 30 days.
+- **Control D tab**: on a range with more than 5,000 decisions the graph still counts all of them; the status says the list shows the newest 5,000.
+- **Traffic Monitor**: 15 minutes reads 5-second steps and reloads every 5 seconds, like 5 minutes.
+
 ## 1.1.221 | 2026-12-14 | Control D: Explorer, Map and Policy
 - **Control D tab**: a new switch next to the decision pill picks Log, Explorer, Map or Policy.
 - **Control D Explorer**: the decisions grouped by domain, reason, app, country or device, with a bar of each group's decisions. Export saves them as a CSV file, and a double-click shows that group's decisions in the Log.

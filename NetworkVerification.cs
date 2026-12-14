@@ -135,14 +135,15 @@ public partial class MainWindow
             check(upBrush!=null&&upBrush.Color!=((SolidColorBrush)FindResource("Accent")).Color,"NET-28 the upload colour TransferWarn is defined and differs from the download accent");
         }
         await performance.NetworkLoadForVerification;await Settle();
-        check(performance.NetworkRangeIndexForVerification==2&&performance.NetworkRangeTextForVerification=="24 Hours"&&fake.Requests.Any(r=>r.Contains("\"op\":\"series\"")&&!r.Contains("\"step\"")),"NET-34 the Traffic Monitor opens on 24 Hours: "+performance.NetworkRangeTextForVerification);
-        CaptureNetwork("0-traffic-24-hours");
+        check(performance.NetworkRangeIndexForVerification==3&&performance.NetworkRangeTextForVerification=="3 hours"&&fake.Requests.Any(r=>r.Contains("\"op\":\"series\"")&&!r.Contains("\"step\"")),"MONITOR-46 the Traffic Monitor opens on 3 hours: "+performance.NetworkRangeTextForVerification);
+        check(performance.NetworkRangesForVerification.SequenceEqual(TimeWindows.All.Select(w=>w.Label)),"MONITOR-46 the Traffic Monitor offers every shared window, 5 minutes to 12 months: "+string.Join(", ",performance.NetworkRangesForVerification));
+        CaptureNetwork("0-traffic-3-hours");
         await performance.NetworkPollNowForVerification();await Settle();
         {
             var history=performance.NetworkHistoryForVerification;
             check(history.Length>=700&&history.All(h=>h.Value!=null)&&history[^1].Time-history[0].Time>=TimeSpan.FromMinutes(55),"NET-33 the card's history is seeded with the last hour of the fine tier, one continuous line: "+history.Length+" points, "+(history.Length==0?"":(history[^1].Time-history[0].Time).TotalMinutes.ToString("0")+" min"));
         }
-        performance.NetworkRangeForVerification(0);await Task.Delay(50);await performance.NetworkLoadForVerification;await Settle();
+        performance.NetworkRangeForVerification("5 minutes");await Task.Delay(50);await performance.NetworkLoadForVerification;await Settle();
         check(performance.NetworkCardForVerification.StartsWith("1.5 KB/s"),"NET-10 card: live rate of all apps without tunnel overhead: "+performance.NetworkCardForVerification);
         check(performance.NetworkCardForVerification.Contains("↓")&&performance.NetworkCardForVerification.Contains("↑"),"NET-10 card shows download and upload");
         await performance.NetworkLoadForVerification;await Settle();
@@ -152,7 +153,12 @@ public partial class MainWindow
         check(performance.NetworkTabForVerification==0,"NET-14 the Network view opens on Traffic Monitor");
         var fine=performance.NetworkChartForVerification.Points;
         check(fake.Requests.Any(r=>r.Contains("\"op\":\"series\"")&&r.Contains("\"step\":5"))&&fine.Length is >= 60 and <= 61&&fine.Any(b=>b.In==700&&b.Out==70)&&fine.Any(b=>b.In==0),"NET-15 the 5-minute view uses 5-second buckets of the fine tier: "+fine.Length);
-        performance.NetworkRangeForVerification(1);await Task.Delay(50);await performance.NetworkLoadForVerification;await Settle();
+        // MONITOR-46: 15 minutes reads the range's totals and 5-second buckets of the fine tier.
+        int beforeFifteen=fake.Requests.Count;
+        performance.NetworkRangeForVerification("15 minutes");await Task.Delay(50);await performance.NetworkLoadForVerification;await Settle();
+        check(fake.Requests.Skip(beforeFifteen).Any(r=>r.Contains("\"op\":\"series\"")&&r.Contains("\"step\":5"))&&fake.Requests.Skip(beforeFifteen).Any(r=>r.Contains("\"op\":\"usage\"")),
+            "MONITOR-46 15 minutes reads usage totals and 5-second series buckets");
+        performance.NetworkRangeForVerification("1 hour");await Task.Delay(50);await performance.NetworkLoadForVerification;await Settle();
         var apps=performance.NetworkAppsForVerification;
         check(apps.Length==3&&apps[0].Name=="The curl executable"&&apps[0].In==20_037_999&&apps[0].Out==5_008_208,"NET-10 per-app totals for the range: "+string.Join("; ",apps.Select(r=>r.Name+" "+r.In+"/"+r.Out)));
         check(apps.Any(r=>r.Name=="Windows PowerShell 5.1"&&r.Local==12_000_000&&r.In==0),"NET-10 loopback-only app shows its Local traffic");
@@ -331,7 +337,7 @@ public partial class MainWindow
         performance.NetworkWanLanForVerification(0);await Settle();
         performance.NetworkShowColumnsForVerification(false);performance.NetworkZoomForVerification(null,null);await Task.Delay(50);await performance.NetworkLoadForVerification;await Settle();
         // On 5 Minutes the graph reloads every 5 seconds; paused, it holds.
-        performance.NetworkRangeForVerification(0);await Task.Delay(50);await performance.NetworkLoadForVerification;await Settle();
+        performance.NetworkRangeForVerification("5 minutes");await Task.Delay(50);await performance.NetworkLoadForVerification;await Settle();
         performance.NetworkPauseForVerification(true);int paused=fake.Requests.Count;
         for(int i=0;i<4;i++){await Task.Delay(2100);await performance.NetworkPollNowForVerification();}
         check(performance.NetworkPausedForVerification&&!fake.Requests.Skip(paused).Any(r=>r.Contains("\"op\":\"hosts\"")),"NET-34 Pause holds the graph: no reloads while paused");
@@ -352,7 +358,7 @@ public partial class MainWindow
         {
             performance.UseNetworkClientForVerification(absent);
             performance.NetworkTabSelectForVerification(0);
-            performance.NetworkRangeForVerification(2);await Task.Delay(50);await performance.NetworkLoadForVerification;await Settle();
+            performance.NetworkRangeForVerification("24 hours");await Task.Delay(50);await performance.NetworkLoadForVerification;await Settle();
             check(performance.NetworkStatusForVerification.Contains("not running"),"NET-10 an absent service is stated: "+performance.NetworkStatusForVerification);
             performance.NetworkTabSelectForVerification(1);
             await performance.NetworkPollNowForVerification();await Settle();
