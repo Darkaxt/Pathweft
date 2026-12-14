@@ -24,6 +24,8 @@ public sealed class ControlDRow
     public string Country{get;init;}
     public string Answers{get;init;}
     public string Endpoint{get;init;}
+    // CTRLD-10: the endpoint's name, shown in the Device column of the All devices view.
+    public string Device{get;init;}="";
     // Repeats of the same question with the same decision within a minute are one row (CTRLD-04).
     public int Count{get;init;}=1;
     public string Repeat=>Count>1?"×"+Count.ToString("N0",CultureInfo.CurrentCulture):"";
@@ -108,6 +110,9 @@ internal sealed partial class PerformancePanel
     MaintenanceStatusBar controldBar;
     readonly ControlDChart controldChart=new(){Height=150,Margin=new(0,0,0,6)};
     readonly ListView controldList=new(){BorderThickness=new Thickness(0),Background=Brushes.Transparent};
+    // CTRLD-10: the picker's first entry with more than one endpoint, and the column it adds.
+    static readonly ControlDEndpoint ControlDAllDevices=new(null,"All devices");
+    GridViewColumn controldDeviceColumn;
     int controldDecision;bool controldFollowOn=true,controldShowing;
     Task controldChange=Task.CompletedTask;(string Text,string Tone,string Note) controldChangeResult;
     ControlDRow[] controldRows=[];bool controldCapped;(long Start,long End)[] controldGaps=[];
@@ -128,6 +133,8 @@ internal sealed partial class PerformancePanel
     internal void ControlDSearchForVerification(string text)=>controldSearch.Text=text;
     internal void ControlDRangeForVerification(int index)=>controldRange.SelectedIndex=index;
     internal bool ControlDEndpointShownForVerification=>controldEndpoint.Visibility==Visibility.Visible;
+    internal string[] ControlDEndpointsForVerification=>(controldEndpoint.ItemsSource as ControlDEndpoint[]??[]).Select(e=>e.Name).ToArray();
+    internal void ControlDEndpointForVerification(int index)=>controldEndpoint.SelectedIndex=index;
     internal bool ControlDFollowForVerification=>controldFollowOn;
     internal void ControlDPauseForVerification()=>controldFollow.RaiseEvent(new RoutedEventArgs(System.Windows.Controls.Primitives.ButtonBase.ClickEvent));
     internal int ControlDChartTopForVerification=>controldChart.TopShown;
@@ -151,9 +158,9 @@ internal sealed partial class PerformancePanel
         // the decision pill in the middle, the endpoint and the range at the right.
         var bar=new Grid();controldPage.Children.Add(bar);
         bar.ColumnDefinitions.Add(new(){Width=new GridLength(1,GridUnitType.Star)});bar.ColumnDefinitions.Add(new(){Width=GridLength.Auto});bar.ColumnDefinitions.Add(new(){Width=new GridLength(1,GridUnitType.Star)});
-        controldSearch.SetResourceReference(StyleProperty,"PerformanceFilter");controldSearch.Tag="Search domain, reason or app";controldSearch.Margin=new Thickness(0,0,8,6);
+        controldSearch.SetResourceReference(StyleProperty,"PerformanceFilter");controldSearch.Tag="Search domain, reason, app or device";controldSearch.Margin=new Thickness(0,0,8,6);
         controldSearch.HorizontalAlignment=HorizontalAlignment.Left;controldSearch.VerticalAlignment=VerticalAlignment.Top;
-        AutomationProperties.SetName(controldSearch,"Search Control D decisions");controldSearch.ToolTip="Search domain, reason or app";controldSearch.TextChanged+=(_,_)=>ShowControlD();
+        AutomationProperties.SetName(controldSearch,"Search Control D decisions");controldSearch.ToolTip="Search domain, reason, app or device";controldSearch.TextChanged+=(_,_)=>ShowControlD();
         bar.Children.Add(controldSearch);
         for(int i=0;i<controldPills.Length;i++)
         {
@@ -163,7 +170,7 @@ internal sealed partial class PerformancePanel
         var pill=NetworkPill(controldPills);pill.Margin=new Thickness(8,0,8,6);pill.VerticalAlignment=VerticalAlignment.Top;Grid.SetColumn(pill,1);bar.Children.Add(pill);MarkControlDPills();
         var right=new StackPanel{Orientation=Orientation.Horizontal,HorizontalAlignment=HorizontalAlignment.Right,VerticalAlignment=VerticalAlignment.Top};Grid.SetColumn(right,2);bar.Children.Add(right);
         controldEndpoint.DisplayMemberPath=nameof(ControlDEndpoint.Name);controldEndpoint.Margin=new Thickness(6,0,0,6);
-        controldEndpoint.SetResourceReference(StyleProperty,"PreviewClipCombo");AutomationProperties.SetName(controldEndpoint,"Control D endpoint");controldEndpoint.ToolTip="Control D endpoint";
+        controldEndpoint.SetResourceReference(StyleProperty,"PreviewClipCombo");AutomationProperties.SetName(controldEndpoint,"Control D endpoint");controldEndpoint.ToolTip="Control D endpoint: one device, or All devices";
         controldEndpoint.SelectionChanged+=(_,_)=>{if(!controldShowing)LoadControlD();};
         right.Children.Add(controldEndpoint);
         controldRange.ItemsSource=NetworkRanges.Take(4).ToArray();controldRange.SelectedIndex=1;controldRange.Margin=new Thickness(6,0,0,6);
@@ -189,6 +196,7 @@ internal sealed partial class PerformancePanel
         controldList.ItemContainerStyle=item;
         var view=new GridView{AllowsColumnReorder=false};
         view.Columns.Add(new GridViewColumn{Header="Time",DisplayMemberBinding=new Binding("Time"),Width=140});
+        controldDeviceColumn=new GridViewColumn{Header="Device",CellTemplate=TextCell("Device"),Width=140};
         view.Columns.Add(new GridViewColumn{Header="Domain",CellTemplate=ControlDDomainCell(),Width=280});
         view.Columns.Add(new GridViewColumn{Header="Decision",CellTemplate=ControlDDecisionCell(),Width=124});
         view.Columns.Add(new GridViewColumn{Header="Reason",CellTemplate=TextCell("Reason"),Width=200});
@@ -340,7 +348,7 @@ internal sealed partial class PerformancePanel
                 :$"{counts[0]:N0} of {total:N0} questions blocked in 24 hours";
             if(counts==null)ShowWidgetBar(controldCardBar);
             else ShowWidgetBar(controldCardBar,("allowed",counts[1],"NetworkAllowed"),("blocked",counts[0],"RiskHigh"),("redirected",counts[2],"Accent"));
-            controldCard.ToolTip=counts==null?"Control D: nothing collected yet":$"Control D, last 24 hours: {counts[1]:N0} allowed, {counts[0]:N0} blocked, {counts[2]:N0} redirected"+(counts[3]>0?$", {counts[3]:N0} failed":"");
+            controldCard.ToolTip=counts==null?"Control D: nothing collected yet":$"Control D, all devices, last 24 hours: {counts[1]:N0} allowed, {counts[0]:N0} blocked, {counts[2]:N0} redirected"+(counts[3]>0?$", {counts[3]:N0} failed":"");
         },TaskScheduler.FromCurrentSynchronizationContext());
     }
 
@@ -382,14 +390,18 @@ internal sealed partial class PerformancePanel
         controldShowing=true;
         try
         {
-            ControlDEndpoint[] endpoints=account?.Endpoints??[];var previous=(controldEndpoint.SelectedItem as ControlDEndpoint)?.Id;
-            if(!(controldEndpoint.ItemsSource is ControlDEndpoint[] shown&&shown.SequenceEqual(endpoints)))controldEndpoint.ItemsSource=endpoints;
-            controldEndpoint.SelectedItem=endpoints.FirstOrDefault(e=>e.Id==previous)??endpoints.FirstOrDefault(e=>e.Id==ControlDCollector.MainEndpoint(account))??endpoints.FirstOrDefault();
+            ControlDEndpoint[] endpoints=account?.Endpoints??[];var previous=controldEndpoint.SelectedItem as ControlDEndpoint;
+            // CTRLD-10: with more than one endpoint, All devices comes first and is the default.
+            ControlDEndpoint[] choices=endpoints.Length>1?[ControlDAllDevices,..endpoints]:endpoints;
+            if(!(controldEndpoint.ItemsSource is ControlDEndpoint[] shown&&shown.SequenceEqual(choices)))controldEndpoint.ItemsSource=choices;
+            controldEndpoint.SelectedItem=choices.FirstOrDefault(e=>previous!=null&&e.Id==previous.Id)??choices.FirstOrDefault();
             // A picker with one entry says nothing; it hides.
             controldEndpoint.Visibility=endpoints.Length>1?Visibility.Visible:Visibility.Collapsed;
         }
         finally{controldShowing=false;}
         string endpoint=(controldEndpoint.SelectedItem as ControlDEndpoint)?.Id;
+        var devices=(account?.Endpoints??[]).ToDictionary(e=>e.Id,e=>e.Name);string main=ControlDCollector.MainEndpoint(account);
+        bool allDevices=endpoint==null&&devices.Count>1;
         var span=controldRange.SelectedIndex switch{0=>TimeSpan.FromMinutes(5),2=>TimeSpan.FromHours(24),3=>TimeSpan.FromDays(7),_=>TimeSpan.FromHours(1)};
         var now=DateTimeOffset.UtcNow;long to=now.ToUnixTimeMilliseconds()+1000,from=(now-span).ToUnixTimeMilliseconds();
         var (decisions,gaps)=await Task.Run(()=>
@@ -430,12 +442,18 @@ internal sealed partial class PerformancePanel
             return new ControlDRow{At=d.At,Time=DateTimeOffset.FromUnixTimeMilliseconds(d.At).ToLocalTime().ToString(span.TotalHours>24?"ddd HH:mm:ss":"HH:mm:ss",CultureInfo.CurrentCulture),
                 Domain=d.Domain,Type=string.Join(" ",g.Items.Select(x=>x.Type).Where(t=>!string.IsNullOrEmpty(t)).Distinct().OrderBy(t=>t.Length).ThenBy(t=>t,StringComparer.Ordinal)),
                 Decision=text,Class=g.Class,Reason=g.Reason,
-                App=apps.GetValueOrDefault(d.Domain)??(monitor?"Not seen by the network monitor":"Network monitor not answering"),
+                // CTRLD-10: the network monitor sees only this PC, the main endpoint; another device's questions name no app.
+                App=main!=null&&d.Endpoint!=main?"Another device":apps.GetValueOrDefault(d.Domain)??(monitor?"Not seen by the network monitor":"Network monitor not answering"),
+                Device=d.Endpoint==null?"":devices.GetValueOrDefault(d.Endpoint)??d.Endpoint,
                 Country=g.Items.Select(x=>x.Country).FirstOrDefault(c=>!string.IsNullOrEmpty(c))??"",Answers=string.Join(", ",g.Items.SelectMany(x=>Parts(x.Answers)).Select(a=>a.TrimEnd('.')).Distinct()),
                 Endpoint=d.Endpoint,Count=g.Items.Count};
         }).ToArray();
         controldGaps=gaps;
         controldChartRange=(from,to);
+        // CTRLD-10: the Device column only while All devices is picked.
+        var columns=((GridView)controldList.View).Columns;
+        if(allDevices&&!columns.Contains(controldDeviceColumn))columns.Insert(1,controldDeviceColumn);
+        else if(!allDevices)columns.Remove(controldDeviceColumn);
         ShowControlD();
     }
     (long From,long To) controldChartRange;
@@ -461,7 +479,7 @@ internal sealed partial class PerformancePanel
     {
         string search=controldSearch.Text.Trim();
         var shown=controldRows.Where(r=>controldDecision==0||r.Class==(controldDecision switch{1=>0,2=>1,_=>2}))
-            .Where(r=>search.Length==0||r.Domain.Contains(search,StringComparison.OrdinalIgnoreCase)||r.Reason.Contains(search,StringComparison.OrdinalIgnoreCase)||r.App.Contains(search,StringComparison.OrdinalIgnoreCase)).ToArray();
+            .Where(r=>search.Length==0||r.Domain.Contains(search,StringComparison.OrdinalIgnoreCase)||r.Reason.Contains(search,StringComparison.OrdinalIgnoreCase)||r.App.Contains(search,StringComparison.OrdinalIgnoreCase)||r.Device.Contains(search,StringComparison.OrdinalIgnoreCase)).ToArray();
         controldList.ItemsSource=shown;
         const int count=60;var slots=new int[count,4];var (from,to)=controldChartRange;
         if(to>from)foreach(var row in shown)

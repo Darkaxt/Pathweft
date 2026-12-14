@@ -1,6 +1,11 @@
 # Every release's notes, newest first, shown by What's new (WhatsNewWindow.cs).
 # "## version | date | title", then the notes: "- " a point, a line in ** ** a heading, anything else a paragraph.
 
+## 1.1.219 | 2026-12-14 | Control D: all devices at once
+- **Control D tab**: with more than one device, the tab starts on All devices: every device's DNS decisions in one list, with a Device column. Pick a device in the same box to see only its decisions.
+- **Control D tab**: the search also finds a device by name, and decisions from your other devices say Another device in the App column.
+- **Control D**: Pathweft now keeps every device's log for the days you chose, not only this PC's, and the widget counts all of them.
+
 ## 1.1.218 | 2026-12-14 | Allow that works, Control D pills
 - **Protect**: Allow now works on an app Windows Firewall blocks by default: Pathweft adds its own allow rule, and the pill turns Allowed. Block replaces that rule with Pathweft's block.
 - **Protect**: when another program's firewall rule blocks an app, its pill menu offers Open Windows Defender Firewall to change that rule.

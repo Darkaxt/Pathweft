@@ -560,10 +560,10 @@ internal static class ControlDCollector
                     account=await ControlDApi.Account(token,cancel);
                     store.SetStatus("account",JsonSerializer.Serialize(account));store.SetStatus("account.read",nowSeconds.ToString(CultureInfo.InvariantCulture));
                 }
-                string main=MainEndpoint(account);
                 long earliest=now.AddMonths(-1).AddMinutes(5).ToUnixTimeSeconds();
                 long kept=Math.Max(earliest,nowSeconds-Settings.ControlDDays*86400L);
-                var horizons=account.Endpoints.ToDictionary(e=>e.Id,e=>e.Id==main?kept:Math.Max(kept,nowSeconds-7200));
+                // CTRLD-10: every endpoint over the kept days, so the tab's All devices view has them all.
+                var horizons=account.Endpoints.ToDictionary(e=>e.Id,_=>kept);
                 store.Prune(kept,horizons);
                 foreach(var (endpoint,from) in horizons)store.Plan(endpoint,from,nowSeconds);
                 while(requests<RoundRequests&&store.NextPending() is {} job)

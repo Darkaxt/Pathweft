@@ -344,7 +344,8 @@ public partial class MainWindow
                 $"CTRLD-03 a full window is split and every decision stored once: {plain.Length} decisions from {requests} requests in {rounds} rounds");
             check(home.Count(d => d.Domain == "burst.example.com") == 1000 && gaps.Length >= 1 && gaps.All(g => g.End - g.Start == 1) && gaps.Any(g => g.Start == n - 5000 || g.End == n - 5000),
                 $"CTRLD-03 a one-second window that stays full is kept as a gap: {gaps.Length} gaps");
-            check(phone.Length == 1 && phone[0].Domain == "phone.example.com", "CTRLD-03 another endpoint is read over the last 2 hours only");
+            check(phone.Length == 2 && phone.Any(d => d.Domain == "phone.example.com") && phone.Any(d => d.Domain == "earlier.example.com"),
+                "CTRLD-03, CTRLD-10 every endpoint is read over the kept days: " + string.Join(", ", phone.Select(d => d.Domain)));
             int asked = fake.LogRequests;
             await ControlDCollector.RoundAsync(CancellationToken.None);
             using (var opened = ControlDStore.Open())
@@ -368,14 +369,32 @@ public partial class MainWindow
             await performance.ControlDCardLoadForVerification; await settle();
             string cardText = performance.ControlDCardTextForVerification;
             var bar = performance.ControlDBarForVerification.Select(p => p.Brush).ToArray();
-            check(cardText == $"{100.0 * 2 / 2510:0.#}% | 2 of {2510:N0} questions blocked in 24 hours" && bar.Contains("NetworkAllowed") && bar.Contains("RiskHigh") && bar.Contains("Accent"),
+            check(cardText == $"{100.0 * 2 / 2511:0.#}% | 2 of {2511:N0} questions blocked in 24 hours" && bar.Contains("NetworkAllowed") && bar.Contains("RiskHigh") && bar.Contains("Accent"),
                 "CTRLD-02 the widget shows the share blocked, the questions and the decisions' bar: " + cardText + " | " + string.Join(",", bar));
             // CTRLD-04: the tab.
             var card = performance.ControlDCardForVerification;
             card.RaiseEvent(new RoutedEventArgs(Button.ClickEvent)); await settle();
             await performance.ControlDLoadForVerification; await settle();
-            check(performance.NetworkTabForVerification == 3 && performance.NetworkTitleForVerification == "Control D" && (string)card.Tag == "on" && performance.ControlDEndpointShownForVerification && performance.ControlDEndpointTextForVerification == "Home PC",
-                "CTRLD-02 the widget opens the Control D tab and is marked; the endpoint picker shows with two endpoints, by name: " + performance.ControlDEndpointTextForVerification);
+            check(performance.NetworkTabForVerification == 3 && performance.NetworkTitleForVerification == "Control D" && (string)card.Tag == "on" && performance.ControlDEndpointShownForVerification
+                && performance.ControlDEndpointTextForVerification == "All devices" && performance.ControlDEndpointsForVerification.SequenceEqual(["All devices", "Home PC", "Phone"]),
+                "CTRLD-02, CTRLD-10 the widget opens the Control D tab and is marked; the endpoint picker shows All devices first, then the endpoints by name: "
+                + performance.ControlDEndpointTextForVerification + " | " + string.Join(", ", performance.ControlDEndpointsForVerification));
+            // CTRLD-10: every device at once, with a Device column; another device's questions name no app.
+            var everyDevice = performance.ControlDRowsForVerification;
+            ControlDRow phoneRow = everyDevice.FirstOrDefault(r => r.Domain == "phone.example.com"), homeRow = everyDevice.FirstOrDefault(r => r.Domain == "dns.google");
+            check(everyDevice.Length == 1508 && everyDevice.Sum(r => r.Count) == 1510 && phoneRow?.Device == "Phone" && phoneRow.App == "Another device"
+                && homeRow?.Device == "Home PC" && homeRow.App.Contains("The curl executable")
+                && performance.ControlDColumnsForVerification.SequenceEqual(["Time", "Device", "Domain", "Decision", "Reason", "App", "Country", "Answers"]),
+                "CTRLD-10 All devices lists both endpoints' decisions with the Device column; another device names no app: " + everyDevice.Length + " rows | "
+                + phoneRow?.Device + ": " + phoneRow?.App + " | " + homeRow?.Device + ": " + homeRow?.App + " | " + string.Join(", ", performance.ControlDColumnsForVerification));
+            performance.ControlDSearchForVerification("Phone"); await settle();
+            check(performance.ControlDRowsForVerification.Length == 1 && performance.ControlDRowsForVerification[0].Device == "Phone", "CTRLD-10 the search finds decisions by device");
+            performance.ControlDSearchForVerification(""); await settle();
+            CaptureNetwork("10e-controld-all-devices");
+            performance.ControlDEndpointForVerification(1); await settle(); await performance.ControlDLoadForVerification; await settle();
+            check(performance.ControlDEndpointTextForVerification == "Home PC" && !performance.ControlDColumnsForVerification.Contains("Device")
+                && performance.ControlDRowsForVerification.All(r => r.Device == "Home PC"),
+                "CTRLD-10 picking one endpoint shows only its decisions, without the Device column: " + string.Join(", ", performance.ControlDColumnsForVerification));
             var rows = performance.ControlDRowsForVerification;
             ControlDRow Row(string domain) => rows.FirstOrDefault(r => r.Domain == domain);
             ControlDRow ads = Row("ads.example.net"), redirect = Row("one.one.one.one"), unseen = Row("unseen.example.org"), tracker = Row("tracker.example.com"), dns = Row("dns.google"), folder = Row("folder.example.com");
