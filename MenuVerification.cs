@@ -221,8 +221,13 @@ public partial class MainWindow
         check(sendTo!=null&&(sendTo.Children is {Count:>0}||sendTo.Fill!=null),"The first shell menu built in a fresh process keeps Send to, filled now or when it opens");
         if(sendTo!=null&&ShellItem(sendTo) is MenuItem item)
         {
+            // A submenu the shell leaves empty shows "(Empty)" and asks again the next time it opens (ContextMenus.ShellItem),
+            // so the check is what the owner sees: targets on the first open, or else on the second.
+            int Targets()=>item.Items.OfType<MenuItem>().Count(i=>i.IsEnabled);
             item.RaiseEvent(new RoutedEventArgs(MenuItem.SubmenuOpenedEvent,item));
-            check(item.Items.OfType<MenuItem>().Count(i=>i.IsEnabled)>0,"Opening Send to shows its targets: "+string.Join(", ",item.Items.OfType<MenuItem>().Select(i=>i.Header as string).Take(3)));
+            bool first=Targets()>0;
+            if(!first){await Dispatcher.InvokeAsync(()=>{},System.Windows.Threading.DispatcherPriority.ApplicationIdle);item.RaiseEvent(new RoutedEventArgs(MenuItem.SubmenuOpenedEvent,item));}
+            check(Targets()>0,"Opening Send to shows its targets"+(first?"":" when opened again (the first open was empty)")+": "+string.Join(", ",item.Items.OfType<MenuItem>().Select(i=>i.Header as string).Take(3)));
         }
         // A hang guard, not a speed target: the cold build loads every installed shell handler, and Send to is not filled in it.
         check(watch.Elapsed.TotalMilliseconds<5000,$"The cold shell menu is built in {watch.Elapsed.TotalMilliseconds:0} ms, without waiting to fill Send to");

@@ -8,6 +8,7 @@
 - **Hardware service**: Setup installs Pathweft's hardware service, which reads the sensors once a second and keeps the history and the spike log. Settings → Services shows it.
 - **Agents (MCP)**: agents can read the thermals: readings, maximums, history, spikes and stability events.
 - **Control D Policy**: with All devices, a picker lists every profile with the devices using it; before, only the main device's profile was shown.
+- **Agents (MCP)**: Pathweft's MCP server no longer crashes as it closes after showing a firewall or Control D review window.
 
 ## 1.1.222 | 2026-12-14 | One set of time windows, 3 hours by default
 - **Time ranges**: the Traffic Monitor, Control D and the Performance pages offer the same windows: 5 minutes, 15 minutes, 1 hour, 3 hours, 8 hours, 24 hours, 7 days, 30 days and 12 months, each up to the history it keeps. Every picker opens on 3 hours.

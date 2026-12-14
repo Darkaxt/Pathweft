@@ -22,7 +22,7 @@ internal static class PerformanceMcp
         McpReview.UseVerification();
 #endif
         try{return await Serve();}
-        finally{await AdministratorSession.End();}
+        finally{McpReview.Shutdown();await AdministratorSession.End();}
     }
     static async Task<int> Serve()
     {

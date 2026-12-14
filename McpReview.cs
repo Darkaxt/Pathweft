@@ -14,7 +14,7 @@ internal static class McpReview
 {
     internal static TimeSpan Wait=TimeSpan.FromMinutes(10);
     internal const string Asked="Asked by an agent through Pathweft's MCP";
-    static Dispatcher ui;static readonly object sync=new();
+    static Dispatcher ui;static Thread uiThread;static readonly object sync=new();
 
     static Dispatcher Ui()
     {
@@ -33,10 +33,22 @@ internal static class McpReview
                 catch(Exception error){ready.SetException(error);return;}
                 Dispatcher.Run();
             }){IsBackground=true,Name="MCP review"};
-            thread.SetApartmentState(ApartmentState.STA);thread.Start();
+            thread.SetApartmentState(ApartmentState.STA);thread.Start();uiThread=thread;
             ui=ready.Task.GetAwaiter().GetResult();
             return ui;
         }
+    }
+
+    // Ends the review thread on its own thread before the server process exits: the Application closes its windows
+    // (answered or never shown) and shuts the dispatcher down there. Left to process exit, WPF tore the windows' bindings
+    // down from another thread and the server crashed after its last answer (NullReferenceException in BindingExpression).
+    internal static void Shutdown()
+    {
+        Dispatcher dispatcher;Thread thread;
+        lock(sync){dispatcher=ui;thread=uiThread;ui=null;uiThread=null;}
+        if(dispatcher==null)return;
+        dispatcher.Invoke(()=>Application.Current?.Shutdown());
+        thread?.Join(TimeSpan.FromSeconds(10));
     }
 
     // Runs a review on the UI thread; the token closes it unanswered after Wait or when the request is cancelled.
