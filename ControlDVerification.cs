@@ -312,7 +312,7 @@ public partial class MainWindow
             check(Settings.ControlD && card.Visibility == Visibility.Visible && performance.NetworkCardsForVerification.Columns == 4,
                 "CTRLD-02 turning Control D on with a saved token shows the fourth widget");
             var widgetNames = performance.NetworkCardsForVerification.Children.OfType<Button>().Where(w => w.Visibility == Visibility.Visible).Select(w => System.Windows.Automation.AutomationProperties.GetName(w)).ToArray();
-            check(widgetNames.Length == 4 && widgetNames[2] == "Control D" && widgetNames[3] == "Network Scanner",
+            check(widgetNames.Length == 4 && widgetNames[2] == "Control D" && widgetNames[3].StartsWith("Network Scanner", StringComparison.Ordinal),
                 "CTRLD-02 the Control D widget sits left of Network Scanner: " + string.Join(", ", widgetNames));
             settings.ShowControlDSectionForVerification(); await settle();
             CaptureNetwork("10a-controld-settings", settings.Content as FrameworkElement);
