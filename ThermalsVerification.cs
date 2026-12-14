@@ -196,6 +196,14 @@ public partial class MainWindow
                 scaled = ReadoutForm.Place(bar, null, 100, 200, 144), wide = ReadoutForm.Place(bar, null, null, 3000, 96);
             check(left == 1492 && offset == 1620 && noTray == 1460 && leftTray == 1460 && scaled == 1570 && wide == 0,
                 $"THERM-05 the readout sits left of the notification area, at a dragged offset, scaled, and inside the taskbar: {left} {offset} {noTray} {leftTray} {scaled} {wide}");
+            // another program's strip left of the tray (as the LLM Coordinator status), and a second one left of that
+            var coordinator = new System.Drawing.Rectangle(1480, 0, 214, 48);
+            int dodged = ReadoutForm.Place(bar, new System.Drawing.Rectangle(1700, 0, 220, 48), null, 200, 96, new[] { coordinator }),
+                twice = ReadoutForm.Place(bar, new System.Drawing.Rectangle(1700, 0, 220, 48), null, 200, 96, new[] { coordinator, new System.Drawing.Rectangle(1200, 0, 100, 48) }),
+                apart = ReadoutForm.Place(bar, new System.Drawing.Rectangle(1700, 0, 220, 48), null, 200, 96, new[] { new System.Drawing.Rectangle(400, 0, 100, 48) }),
+                draggedOver = ReadoutForm.Place(bar, null, 100, 200, 96, new[] { new System.Drawing.Rectangle(1600, 0, 100, 48) });
+            check(dodged == 1272 && twice == 992 && apart == 1492 && draggedOver == 1620,
+                $"THERM-05 the readout steps left of other programs' taskbar strips, past each in turn, not for one elsewhere, and keeps a dragged position: {dodged} {twice} {apart} {draggedOver}");
             int width = host.Readout.SizeForVerification.Width;
             host.Readout.DragForVerification(1400, 1000);
             check(ThermalsSettings.Read().OffsetFromRight == 920 - width, $"THERM-05 a drag keeps the position as an offset from the taskbar's right edge ({ThermalsSettings.Read().OffsetFromRight}, expected {920 - width})");

@@ -413,16 +413,25 @@ internal sealed class ReadoutForm : Form
         Rectangle? notify = null;
         IntPtr area = ReadoutNative.FindWindowEx(tray, IntPtr.Zero, "TrayNotifyWnd", null);
         if (area != IntPtr.Zero && ReadoutNative.GetWindowRect(area, out var nr)) notify = nr.ToRectangle();
-        return Place(taskbar, notify, host.Settings.OffsetFromRight, size.Width, dpi);
+        return Place(taskbar, notify, host.Settings.OffsetFromRight, size.Width, dpi, ReadoutNative.TaskbarStrips(taskbar, Handle));
     }
 
     /// Left of the notification area (the ^, language and clock block), or the dragged offset from the right edge.
-    internal static int Place(Rectangle taskbar, Rectangle? notify, int? offsetFromRight, int width, int dpi)
+    /// Not dragged, it also steps left of strips other programs keep on the taskbar (owner 2026-12-14: the readout
+    /// covered the LLM Coordinator status strip, which sits at the same place).
+    internal static int Place(Rectangle taskbar, Rectangle? notify, int? offsetFromRight, int width, int dpi, IReadOnlyList<Rectangle> occupied = null)
     {
         int Px(int v) => (int)Math.Round(v * dpi / 96.0);
         int x = offsetFromRight is int offset ? taskbar.Right - Px(offset) - width
             : notify is { } nr && nr.Right > nr.Left && nr.Left > taskbar.Left + taskbar.Width / 2 ? nr.Left - width - Px(8)
             : taskbar.Right - width - Px(260);
+        // each step moves left past one strip, so it ends after at most one pass per strip
+        for (bool moved = offsetFromRight is null && occupied is { Count: > 0 }; moved;)
+        {
+            moved = false;
+            foreach (var o in occupied)
+                if (o.Left < x + width && o.Right > x) { x = o.Left - width - Px(8); moved = true; }
+        }
         return Math.Clamp(x, taskbar.Left, Math.Max(taskbar.Left, taskbar.Right - width));
     }
 
@@ -838,6 +847,33 @@ internal static class ReadoutNative
     [DllImport("user32.dll")] static extern IntPtr GetAncestor(IntPtr hwnd, uint flags);
     [DllImport("user32.dll")][return: MarshalAs(UnmanagedType.Bool)] static extern bool GetCursorPos(out POINT point);
     [DllImport("user32.dll")][return: MarshalAs(UnmanagedType.Bool)] static extern bool IsWindowVisible(IntPtr hwnd);
+    delegate bool EnumWindowsProc(IntPtr hwnd, IntPtr param);
+    [DllImport("user32.dll")][return: MarshalAs(UnmanagedType.Bool)] static extern bool EnumWindows(EnumWindowsProc proc, IntPtr param);
+    [DllImport("user32.dll", EntryPoint = "GetWindowLongPtrW")] static extern IntPtr GetWindowLongPtr(IntPtr hwnd, int index);
+    [DllImport("user32.dll")] static extern uint GetWindowThreadProcessId(IntPtr hwnd, out uint processId);
+    static readonly HashSet<string> NotStrips = new(StringComparer.Ordinal) { "Button", "tooltips_class32", "#32768", "Shell_TrayWnd", "Shell_SecondaryTrayWnd" };
+
+    /// Small always-on-top tool windows other programs keep on the taskbar (status strips such as the LLM Coordinator's),
+    /// not Pathweft's own windows, the Start button, tooltips or menus.
+    internal static List<Rectangle> TaskbarStrips(Rectangle taskbar, IntPtr own)
+    {
+        var strips = new List<Rectangle>();
+        uint self = (uint)Environment.ProcessId;
+        EnumWindows((h, _) =>
+        {
+            if (h == own || !IsWindowVisible(h)) return true;
+            long ex = GetWindowLongPtr(h, -20).ToInt64();
+            if ((ex & (WS_EX_TOPMOST | WS_EX_TOOLWINDOW)) != (WS_EX_TOPMOST | WS_EX_TOOLWINDOW)) return true;
+            if (!GetWindowRect(h, out var rc)) return true;
+            var r = rc.ToRectangle();
+            if (r.Width <= 0 || r.Width >= taskbar.Width / 3 || r.Top < taskbar.Top - 4 || r.Bottom > taskbar.Bottom + 4 || r.Right <= taskbar.Left || r.Left >= taskbar.Right) return true;
+            GetWindowThreadProcessId(h, out uint pid);
+            if (pid == self || NotStrips.Contains(ClassName(h))) return true;
+            strips.Add(r);
+            return true;
+        }, IntPtr.Zero);
+        return strips;
+    }
     [DllImport("user32.dll")] static extern IntPtr GetDC(IntPtr hwnd);
     [DllImport("user32.dll")] static extern int ReleaseDC(IntPtr hwnd, IntPtr dc);
     [DllImport("gdi32.dll")] static extern uint GetPixel(IntPtr dc, int x, int y);

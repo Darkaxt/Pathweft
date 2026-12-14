@@ -1,6 +1,9 @@
 # Every release's notes, newest first, shown by What's new (WhatsNewWindow.cs).
 # "## version | date | title", then the notes: "- " a point, a line in ** ** a heading, anything else a paragraph.
 
+## 1.1.225 | 2026-12-14 | The taskbar readout makes room for other taskbar strips
+- **Taskbar readout**: it no longer covers another program's strip on the taskbar, such as the LLM Coordinator status; it sits to its left. A position you dragged it to is kept.
+
 ## 1.1.224 | 2026-12-14 | Directory junctions show what they point to
 - **Folder sizes**: a directory junction or folder link shows the size and contents of the folder it points to, marked with an arrow (→), and its tooltip names that folder. It no longer shows 0 bytes and 0 | 0.
 - **Folder total**: the folder holding a junction does not add the folder it points to, so totals are not counted twice.
