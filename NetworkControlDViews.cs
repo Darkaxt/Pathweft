@@ -59,7 +59,7 @@ internal sealed partial class PerformancePanel
     int controldMode,controldSection,controldPolicyVersion;
     readonly Button[] controldModes=[new(),new(),new(),new()],controldSections=[new(),new(),new(),new()];
     Border controldDecisionPill,controldSectionPill;
-    Grid controldBar;StackPanel controldMiddle,controldRight;
+    Grid controldToolbar;StackPanel controldMiddle,controldRight;
     readonly ComboBox controldGroupBy=new(){MinWidth=130,MinHeight=32};
     readonly Button controldExport=new();
     readonly ListView controldExplorer=new(){BorderThickness=new Thickness(0),Background=Brushes.Transparent,Visibility=Visibility.Collapsed};
@@ -97,11 +97,11 @@ internal sealed partial class PerformancePanel
     {
         get
         {
-            double Left(FrameworkElement e)=>e.TranslatePoint(new Point(0,0),controldBar).X;
-            return controldBar.ActualWidth>0&&Left(controldSearch)+controldSearch.ActualWidth<=Left(controldMiddle)+0.5&&Left(controldMiddle)+controldMiddle.ActualWidth<=Left(controldRight)+0.5;
+            double Left(FrameworkElement e)=>e.TranslatePoint(new Point(0,0),controldToolbar).X;
+            return controldToolbar.ActualWidth>0&&Left(controldSearch)+controldSearch.ActualWidth<=Left(controldMiddle)+0.5&&Left(controldMiddle)+controldMiddle.ActualWidth<=Left(controldRight)+0.5;
         }
     }
-    internal void ControlDBarWidthForVerification(double width){controldBar.Width=width;controldBar.UpdateLayout();FitControlDBar();controldBar.UpdateLayout();}
+    internal void ControlDBarWidthForVerification(double width){controldToolbar.Width=width;controldToolbar.UpdateLayout();FitControlDBar();controldToolbar.UpdateLayout();}
     internal void ControlDDoubleClickForVerification(ControlDGroupRow row)=>OpenControlDGroup(row);
     internal string ControlDSearchTextForVerification=>controldSearch.Text;
 #endif
@@ -125,7 +125,7 @@ internal sealed partial class PerformancePanel
             controldSections[i].Click+=(_,_)=>{controldSection=index;MarkControlDViews();ShowControlDPolicy();};
         }
         controldSectionPill=NetworkPill(controldSections);controldSectionPill.Margin=new Thickness(8,0,0,0);controldSectionPill.Visibility=Visibility.Collapsed;middle.Children.Add(controldSectionPill);
-        Grid.SetColumn(middle,1);bar.Children.Add(middle);controldBar=bar;controldMiddle=middle;
+        Grid.SetColumn(middle,1);bar.Children.Add(middle);controldToolbar=bar;controldMiddle=middle;
         // Explorer: group by and Export at the right, before the endpoint, as the Traffic Monitor's Export in Columns.
         var right=controldRight=bar.Children.OfType<StackPanel>().First(p=>Grid.GetColumn(p)==2);
         controldSearch.HorizontalAlignment=HorizontalAlignment.Stretch;controldSearch.MinWidth=120;controldSearch.MaxWidth=240;
@@ -282,13 +282,13 @@ internal sealed partial class PerformancePanel
     // and when even that is too narrow the decision and section pills show their icons only, named in tooltips.
     void FitControlDBar()
     {
-        if(controldBar==null||controldBar.ActualWidth<=0)return;
+        if(controldToolbar==null||controldToolbar.ActualWidth<=0)return;
         static double Need(UIElement e){e.Measure(new Size(double.PositiveInfinity,double.PositiveInfinity));return e.DesiredSize.Width;}
         ShowControlDLabels(true);
-        double width=controldBar.ActualWidth,search=controldSearch.MaxWidth,middle=Need(controldMiddle),right=Need(controldRight);
+        double width=controldToolbar.ActualWidth,search=controldSearch.MaxWidth,middle=Need(controldMiddle),right=Need(controldRight);
         bool centred=Math.Max(search,right)*2+middle<=width;
         if(!centred&&controldSearch.MinWidth+middle+right>width)ShowControlDLabels(false);
-        controldBar.ColumnDefinitions[2].Width=centred?new GridLength(1,GridUnitType.Star):GridLength.Auto;
+        controldToolbar.ColumnDefinitions[2].Width=centred?new GridLength(1,GridUnitType.Star):GridLength.Auto;
     }
     void ShowControlDLabels(bool show)
     {
@@ -433,7 +433,7 @@ internal sealed partial class PerformancePanel
         if(controldPolicyError!=null)pills.Add(new(controldPolicyError,"RiskHigh"));
         if(ControlDChanges.WriteNeeded())pills.Add(new("Write token needed","TransferWarn"));
         if(controldChangeResult.Text!=null){pills.Add(new(controldChangeResult.Text,controldChangeResult.Tone));note=controldChangeResult.Note;}
-        controldBar.Show(new(policy==null?"Control D profile":$"Control D profile {policy.ProfileName}: {rows.Length:N0} shown",pills.ToArray(),note));
+        controldToolbar.Show(new(policy==null?"Control D profile":$"Control D profile {policy.ProfileName}: {rows.Length:N0} shown",pills.ToArray(),note));
     }
 
     static string FolderName(ControlDPolicy policy,ControlDRule rule)=>rule.Group is {} g?policy.Folders.FirstOrDefault(f=>f.Id==g)?.Name??$"Folder {g}":null;
