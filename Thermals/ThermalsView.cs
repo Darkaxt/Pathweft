@@ -211,8 +211,8 @@ internal sealed class ThermalsView : Grid
             DockPanel.SetDock(markSeen, Dock.Right); head.Children.Add(markSeen);
             head.Children.Add(Label("Stability events"));
             SetRow(head, 5); Children.Add(head);
-            Table(stability, "Stability events", [("Time", "Time", 140), ("Event", "Title", 280), ("Severity", "Severity", 110), ("", "New", 60)]);
-            SetRow(stability, 6); Children.Add(stability);
+            Table(this.stability, "Stability events", [("Time", "Time", 140), ("Event", "Title", 280), ("Severity", "Severity", 110), ("", "New", 60)]);
+            SetRow(this.stability, 6); Children.Add(this.stability);
         }
         SelectMeasure(0);
         timer.Tick += (_, _) => _ = RefreshAsync();
