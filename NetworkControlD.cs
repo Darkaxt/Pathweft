@@ -308,6 +308,7 @@ internal sealed partial class PerformancePanel
             controldList.ContextMenu.Items.Clear();
             foreach(var menuItem in ControlDMenu(row))controldList.ContextMenu.Items.Add(menuItem);
         };
+        BuildControlDViews(bar,pill);
         ControlDCollector.Changed+=ControlDChanged;
     }
 
@@ -369,23 +370,27 @@ internal sealed partial class PerformancePanel
 
     // CTRLD-07, CTRLD-09: read the profile again; Allow, Block and Remove apply at once, as Protect's pill does (the
     // menu click is the choice), Edit rule… opens the review. The outcome read back is a pill in the status line.
-    async Task ChangeControlDAsync(ControlDRow row,string kind)
+    Task ChangeControlDAsync(ControlDRow row,string kind)=>ChangeControlDRuleAsync(row.Endpoint,row.Domain,kind);
+
+    // CTRLD-06: the Policy view's Rules use the same path, with On and Off.
+    async Task ChangeControlDRuleAsync(string endpoint,string domain,string kind)
     {
         ControlDReview review;
-        controldChangeResult=(kind=="edit"?"Reading the profile for the review…":"Changing the rule…","Muted",$"{row.Domain}: reading Control D's profile");ShowControlD();
-        try{review=await ControlDChanges.Review(row.Endpoint,row.Domain,CancellationToken.None);}
-        catch(ControlDException error){controldChangeResult=(kind=="edit"?"Review not possible":"Not applied","RiskHigh",$"{row.Domain}: {error.Message}");ShowControlD();return;}
+        controldChangeResult=(kind=="edit"?"Reading the profile for the review…":"Changing the rule…","Muted",$"{domain}: reading Control D's profile");ShowControlD();
+        try{review=await ControlDChanges.Review(endpoint,domain,CancellationToken.None);}
+        catch(ControlDException error){controldChangeResult=(kind=="edit"?"Review not possible":"Not applied","RiskHigh",$"{domain}: {error.Message}");ShowControlD();return;}
         ControlDChanges.Outcome outcome;
         if(kind=="edit")outcome=await ControlDChangeWindow.Ask(Window.GetWindow(this),review,kind);
         else
         {
             var current=review.Current;var wanted=ControlDChanges.Wanted(review,kind);
             if(current is {Do:2 or 3})outcome=new("Not applied","This rule spoofs or redirects; Pathweft changes only Block and Allow rules. Change it in Control D.",current);
-            else if(kind=="remove"?current==null:wanted==current)outcome=new("Nothing to change",kind=="remove"?"The profile has no rule for this domain.":$"The rule is already {ControlDChanges.State(current).Text.ToLowerInvariant()}.",current);
+            else if(kind=="remove"?current==null:kind is "on" or "off"?current==null||wanted==current:wanted==current)outcome=new("Nothing to change",current==null?"The profile has no rule for this domain.":$"The rule is already {ControlDChanges.State(current).Text.ToLowerInvariant()}.",current);
             else outcome=await ControlDChanges.Apply(review,wanted,kind=="remove",CancellationToken.None);
         }
         controldChangeResult=outcome==null?default:(outcome.State,outcome.Tone,$"{review.Host}: {outcome.Detail}");
         ShowControlD();
+        if(controldMode==3&&outcome?.State is "Confirmed" or "Not confirmed")LoadControlDPolicy();
     }
 
     void MarkControlDPills()
@@ -574,11 +579,15 @@ internal sealed partial class PerformancePanel
     // add up to the list) and the status line.
     void ShowControlD()
     {
+        if(controldMode==3){ShowControlDPolicy();return;}
         string search=controldSearch.Text.Trim();var (from,to)=controldZoom??controldChartRange;
+        // CTRLD-06: "country:XX" (from the Explorer's or the Map's double-click) matches the country code exactly.
+        string country=search.StartsWith("country:",StringComparison.OrdinalIgnoreCase)?search[8..].Trim():null;
         var shown=controldRows.Where(r=>controldDecision==0||r.Class==(controldDecision switch{1=>0,2=>1,_=>2}))
             .Where(r=>controldZoom==null||r.At>=from&&r.At<to)
-            .Where(r=>search.Length==0||r.Domain.Contains(search,StringComparison.OrdinalIgnoreCase)||r.Reason.Contains(search,StringComparison.OrdinalIgnoreCase)||r.App.Contains(search,StringComparison.OrdinalIgnoreCase)||r.Device.Contains(search,StringComparison.OrdinalIgnoreCase)).ToArray();
+            .Where(r=>country!=null?string.Equals(r.Country,country,StringComparison.OrdinalIgnoreCase):search.Length==0||r.Domain.Contains(search,StringComparison.OrdinalIgnoreCase)||r.Reason.Contains(search,StringComparison.OrdinalIgnoreCase)||r.App.Contains(search,StringComparison.OrdinalIgnoreCase)||r.Device.Contains(search,StringComparison.OrdinalIgnoreCase)).ToArray();
         controldList.ItemsSource=shown;
+        ShowControlDViews(shown);
         // The graph's slots add up to the list; each slot keeps its five busiest domains for the hover card.
         const int count=60;var slots=new int[count,4];var perSlot=new Dictionary<string,int[]>[count];
         if(to>from)foreach(var row in shown)

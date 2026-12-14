@@ -52,6 +52,9 @@ internal static class ControlDChanges
         "block"=>(review.Current??proposed??new(review.Host,0,1,null,""))with{Do=0,Status=1},
         "allow"=>(review.Current??proposed??new(review.Host,1,1,null,""))with{Do=1,Status=1},
         "remove"=>review.Current,
+        // CTRLD-06: the Policy view's Rules switch a rule off or on and keep the rest.
+        "on"=>review.Current==null?null:review.Current with{Status=1},
+        "off"=>review.Current==null?null:review.Current with{Status=0},
         _=>proposed,
     };
 

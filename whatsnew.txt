@@ -1,6 +1,12 @@
 # Every release's notes, newest first, shown by What's new (WhatsNewWindow.cs).
 # "## version | date | title", then the notes: "- " a point, a line in ** ** a heading, anything else a paragraph.
 
+## 1.1.221 | 2026-12-14 | Control D: Explorer, Map and Policy
+- **Control D tab**: a new switch next to the decision pill picks Log, Explorer, Map or Policy.
+- **Control D Explorer**: the decisions grouped by domain, reason, app, country or device, with a bar of each group's decisions. Export saves them as a CSV file, and a double-click shows that group's decisions in the Log.
+- **Control D Map**: the countries the answers point to, on the world map and in a list with their busiest domains.
+- **Control D Policy**: your profile's filters (with their levels), services, options and rules. Click a pill to switch one at Control D; the result is read back, and a switch that changed at Control D meanwhile is not applied. A rule can now be switched off without removing it.
+
 ## 1.1.220 | 2026-12-14 | Control D graph like the Traffic Monitor's
 - **Control D tab**: the graph is drawn like the Traffic Monitor's: allowed, blocked and redirected questions as soft overlaid areas in their colors, instead of stacked bars.
 - **Control D tab**: hover over the graph for the time, the Allowed, Blocked and Redirected counts at the top, and the busiest domains of that moment beside the cursor.

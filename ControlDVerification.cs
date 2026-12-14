@@ -30,6 +30,11 @@ public partial class MainWindow
         internal volatile bool ReadOnly;
         internal volatile int WriteStatus = 200;
         internal volatile string LastWrite = "";
+        // CTRLD-06: the profile's filters (the Ads filter's two levels are filters of their own), its service rules,
+        // Control D's service catalog and the options the profile has on, with their values.
+        internal readonly Dictionary<string, int> Filters = new() { ["ads_small"] = 0, ["ads_medium"] = 0, ["malware"] = 0, ["fixture_list"] = 1 };
+        internal readonly Dictionary<string, (int Do, int Status)> Services = new() { ["example_social"] = (0, 1) };
+        internal readonly Dictionary<string, string> Options = new() { ["ttl_blck"] = "30" };
         int writes;
         internal int Writes => Volatile.Read(ref writes);
         internal string Base { get; }
@@ -97,6 +102,7 @@ public partial class MainWindow
                 lock (Rules) json.AppendJoin(',', Rules.Select(r => $"{{\"PK\":\"{r.Key}\",\"order\":1,\"group\":{r.Value.Group ?? 0},\"comment\":\"{r.Value.Comment}\",\"action\":{{\"do\":{r.Value.Do},\"status\":{r.Value.Status}}}}}"));
                 return (200, "application/json", json.Append("]}}").ToString());
             }
+            if (Policy(path) is { } policy) return (200, "application/json", "{\"success\":true,\"body\":" + policy + "}");
             if (path != "/analytics/fixture/v2/activity-log/csv") return (404, "application/json", "{}");
             Interlocked.Increment(ref logRequests);
             if (Status != 200) return (Status, "application/json", "{\"success\":false}");
@@ -114,6 +120,68 @@ public partial class MainWindow
             return (200, "text/csv", csv.ToString());
         }
 
+        // CTRLD-06: the Policy view's reads, as Control D's API answers them (the body only).
+        string Policy(string path)
+        {
+            const string P = "/api/profiles/fixtureprofile";
+            lock (Rules)
+            {
+                string Level(string id, string title) => $"{{\"name\":\"{id}\",\"title\":\"{title}\",\"status\":{Filters[id]}}}";
+                if (path == P + "/filters")
+                    return "{\"filters\":[{\"PK\":\"ads\",\"name\":\"Ads & Trackers\",\"description\":\"Ads and tracking\",\"status\":0,\"options\":["
+                        + Level("ads_small", "Relaxed") + "," + Level("ads_medium", "Balanced") + "]},"
+                        + $"{{\"PK\":\"malware\",\"name\":\"Malware\",\"description\":\"Known malware domains\",\"status\":{Filters["malware"]}}}]}}";
+                if (path == P + "/filters/external")
+                    return $"{{\"filters\":[{{\"PK\":\"fixture_list\",\"name\":\"Fixture list\",\"description\":\"A third-party list\",\"status\":{Filters["fixture_list"]}}}]}}";
+                if (path == P + "/services")
+                    return "{\"services\":[" + string.Join(",", Services.Select(r => $"{{\"PK\":\"{r.Key}\",\"name\":\"{r.Key}\",\"category\":\"social\",\"action\":{{\"do\":{r.Value.Do},\"status\":{r.Value.Status}}}}}")) + "]}";
+                if (path == "/api/services/categories")
+                    return "{\"categories\":[{\"PK\":\"social\",\"name\":\"Social\"},{\"PK\":\"video\",\"name\":\"Video\"}]}";
+                if (path == "/api/services/categories/social")
+                    return "{\"services\":[{\"PK\":\"example_social\",\"name\":\"Example social\"},{\"PK\":\"example_chat\",\"name\":\"Example chat\",\"warning\":\"May break sign-in\"}]}";
+                if (path == "/api/services/categories/video")
+                    return "{\"services\":[{\"PK\":\"example_video\",\"name\":\"Example video\"}]}";
+                if (path == "/api/profiles/options")
+                    return "{\"options\":[{\"PK\":\"ai_malware\",\"title\":\"AI malware filter\",\"description\":\"Blocks domains a model flags\",\"type\":\"toggle\"},"
+                        + "{\"PK\":\"ttl_blck\",\"title\":\"Block TTL\",\"description\":\"Seconds a blocked answer is kept\",\"type\":\"field\",\"default_value\":\"10\"}]}";
+                if (path == "/api/profiles")
+                    return "{\"profiles\":[{\"PK\":\"fixtureprofile\",\"name\":\"Home profile\",\"profile\":{\"opt\":{\"data\":["
+                        + string.Join(",", Options.Select(o => $"{{\"PK\":\"{o.Key}\",\"value\":\"{o.Value}\"}}")) + "]},\"da\":{\"do\":1,\"status\":1}}}]}";
+            }
+            return null;
+        }
+
+        // CTRLD-06: PUT switches a filter (or one of its levels), a service rule or an option.
+        (int, string, string)? PolicyChange(string method, string target, string body)
+        {
+            const string P = "/api/profiles/fixtureprofile/";
+            if (method != "PUT" || !target.StartsWith(P, StringComparison.Ordinal) || target.StartsWith(P + "rules", StringComparison.Ordinal)) return null;
+            var fields = body.Split('&', StringSplitOptions.RemoveEmptyEntries).Select(p => p.Split('=', 2))
+                .ToDictionary(p => Uri.UnescapeDataString(p[0]), p => p.Length > 1 ? Uri.UnescapeDataString(p[1].Replace('+', ' ')) : "");
+            string rest = target[P.Length..]; int status = fields.TryGetValue("status", out var st) && int.TryParse(st, out int v) ? v : -1;
+            var ok = (200, "application/json", "{\"success\":true,\"body\":{}}"); var bad = (400, "application/json", "{\"success\":false,\"error\":{\"message\":\"Bad change\",\"code\":40000}}");
+            lock (Rules)
+            {
+                if (rest.StartsWith("filters/filter/", StringComparison.Ordinal) && status is 0 or 1)
+                {
+                    string id = rest["filters/filter/".Length..];
+                    if (id == "ads") { Filters["ads_small"] = Filters["ads_medium"] = 0; return ok; }
+                    if (!Filters.ContainsKey(id)) return (404, "application/json", "{\"success\":false}");
+                    if (id.StartsWith("ads_", StringComparison.Ordinal) && status == 1) Filters["ads_small"] = Filters["ads_medium"] = 0;
+                    Filters[id] = status; return ok;
+                }
+                if (rest.StartsWith("services/", StringComparison.Ordinal) && status is 0 or 1 && int.TryParse(fields.GetValueOrDefault("do"), out int does))
+                { Services[rest["services/".Length..]] = (does, status); return ok; }
+                if (rest.StartsWith("options/", StringComparison.Ordinal) && status is 0 or 1)
+                {
+                    string id = rest["options/".Length..];
+                    if (status == 0) Options.Remove(id); else Options[id] = fields.GetValueOrDefault("value") ?? Options.GetValueOrDefault(id) ?? "";
+                    return ok;
+                }
+            }
+            return bad;
+        }
+
         // CTRLD-07: POST adds rules, PUT changes existing ones (a missing group keeps the rule's folder), DELETE removes one.
         (int, string, string) Change(string method, string target, string auth, string body)
         {
@@ -121,6 +189,7 @@ public partial class MainWindow
             Interlocked.Increment(ref writes); LastWrite = method + " " + target;
             if (ReadOnly) return (403, "application/json", "{\"success\":false,\"error\":{\"message\":\"Insufficient permissions\",\"code\":40301}}");
             if (WriteStatus != 200) return (WriteStatus, "application/json", "{\"success\":false,\"error\":{\"message\":\"Fixture failure\",\"code\":50000}}");
+            if (PolicyChange(method, target, body) is { } policyChange) return policyChange;
             const string Root = "/api/profiles/fixtureprofile/rules";
             lock (Rules)
             {
@@ -242,6 +311,117 @@ public partial class MainWindow
             CaptureNetwork("10d-controld-pills");
         }
         finally { ControlDChangeWindow.ShownForVerification = null; fake.ReadOnly = false; fake.WriteStatus = 200; }
+    }
+
+    // CTRLD-06 (S186): the Explorer, the Map and the Policy view against the fake Control D: the Home PC endpoint over 24 hours.
+    async Task VerifyControlD186(Action<bool, string> check, Func<Task> settle, FakeControlD fake)
+    {
+        string Pills() => string.Join(", ", performance.ControlDToolbarForVerification);
+        // Explorer: the decisions grouped, with Group by and Export in the toolbar.
+        performance.ControlDModeForVerification(1); await settle();
+        var bar = performance.ControlDToolbarForVerification;
+        var byDomain = performance.ControlDGroupsForVerification;
+        var example = byDomain.FirstOrDefault(g => g.Key == "example.com");
+        check(bar.SequenceEqual([true, false, true, true, true]) && example is { Questions: 3, Allowed: 3, Blocked: 0, Domains: 1 } && byDomain.Sum(g => g.Questions) == performance.ControlDRowsForVerification.Sum(r => r.Count),
+            "CTRLD-06 Explorer groups the shown decisions by domain, with their questions per decision; Group by and Export show: " + Pills() + " | " + example?.Tip);
+        performance.ControlDGroupByForVerification(3); await settle();
+        var byCountry = performance.ControlDGroupsForVerification;
+        var us = byCountry.FirstOrDefault(g => g.Key == "US"); var au = byCountry.FirstOrDefault(g => g.Key == "AU");
+        string csv = performance.ControlDCsvForVerification;
+        check(us is { Questions: 4, Allowed: 4, Domains: 2 } && au is { Questions: 1, Redirected: 1 } && us.Name.Contains("(US)")
+            && csv.StartsWith("Country,Questions,Allowed,Blocked,Redirected,Failed,Domains,Last asked\r\n", StringComparison.Ordinal) && csv.Contains("\r\nUS,4,4,0,0,0,2,") && csv.Contains("\r\nAU,1,0,0,1,0,1,"),
+            "CTRLD-06 Explorer groups by country, and Export writes the groups as CSV: " + us?.Tip + " | " + au?.Tip);
+        CaptureNetwork("10g-controld-explorer");
+        performance.ControlDDoubleClickForVerification(us); await settle();
+        var drilled = performance.ControlDRowsForVerification;
+        check(performance.ControlDSearchTextForVerification == "country:US" && drilled.Length == 2 && drilled.All(r => r.Country == "US") && !performance.ControlDToolbarForVerification[3],
+            "CTRLD-06 a double-click on a group opens the Log searched for it: " + performance.ControlDSearchTextForVerification + ", " + drilled.Length + " rows");
+        performance.ControlDSearchForVerification(""); performance.ControlDGroupByForVerification(0);
+        // Map: the countries the answers point to, with their list.
+        performance.ControlDModeForVerification(2); await settle();
+        var countries = performance.ControlDCountriesForVerification; var map = performance.ControlDMapForVerification;
+        var mapUs = map.Countries.FirstOrDefault(c => c.Code == "US");
+        string tip = mapUs == null ? "" : map.Describe("US", mapUs);
+        check(countries.Select(c => c.Key).SequenceEqual(["US", "AU"]) && countries[0].Top == "example.com, dns.google" && map.Countries.Length == 2
+            && mapUs is { In: 4, Hosts: 2 } && tip.Contains("4 questions · 2 domains") && tip.Contains("example.com"),
+            "CTRLD-06 Map shows the answers' countries on the map and in the list, with their busiest domains: " + string.Join(", ", countries.Select(c => c.Name + " " + c.Questions)) + " | " + tip.Replace('\n', ' '));
+        CaptureNetwork("10h-controld-map");
+        // Policy: the profile's filters, services, options and rules, switched at Control D and read back.
+        lock (fake.Rules) fake.Rules["policy.example.com"] = (0, 1, 7, "fixture policy");
+        performance.ControlDModeForVerification(3); await settle(); await performance.ControlDPolicyLoadForVerification; await settle();
+        bar = performance.ControlDToolbarForVerification;
+        var filters = performance.ControlDPolicyRowsForVerification;
+        ControlDPolicyRow Policy(string name) => performance.ControlDPolicyRowsForVerification.FirstOrDefault(r => r.Name == name);
+        var status = performance.ControlDStatusForVerification;
+        check(bar.SequenceEqual([false, true, false, false, false]) && filters.Select(f => f.Name + "=" + f.State).SequenceEqual(["Fixture list=On", "Ads & Trackers=Off", "Malware=Off"])
+            && Policy("Fixture list")?.Group == "Third-party" && status.Pills.Contains("Profile Home profile") && status.Pills.Contains("Used by 2 endpoints") && status.Pills.Contains("Default: Bypassed")
+            && status.Pills.Contains("1 of 3 filters on"),
+            "CTRLD-06 Policy lists the profile's filters, what is on first, with the profile's chips: " + string.Join(", ", filters.Select(f => f.Name + "=" + f.State)) + " | " + string.Join(", ", status.Pills));
+        var adsMenu = performance.ControlDPolicyMenuForVerification(Policy("Ads & Trackers"));
+        check(adsMenu.Select(m => m.Header).SequenceEqual(["Relaxed", "Balanced", "Off"]) && adsMenu.All(m => m.Enabled) && adsMenu[2].Checked,
+            "CTRLD-06 a filter with levels offers its levels and Off, with the current one checked: " + string.Join(", ", adsMenu.Select(m => m.Header + (m.Checked ? " (checked)" : ""))));
+        int writes = fake.Writes;
+        await performance.ControlDPolicyChangeForVerification(Policy("Ads & Trackers"), "Balanced"); await performance.ControlDPolicyLoadForVerification; await settle();
+        var result = performance.ControlDChangeResultForVerification;
+        check(result.Text == "Confirmed" && fake.Writes == writes + 1 && fake.LastWrite == "PUT /api/profiles/fixtureprofile/filters/filter/ads_medium" && fake.Filters["ads_medium"] == 1
+            && Policy("Ads & Trackers")?.State == "Balanced",
+            "CTRLD-06 picking a filter's level switches it at Control D at once and reads it back: " + result.Note);
+        CaptureNetwork("10i-controld-policy");
+        // Changed at Control D since it was shown: refused, nothing written.
+        var malware = Policy("Malware"); lock (fake.Rules) fake.Filters["malware"] = 1; writes = fake.Writes;
+        await performance.ControlDPolicyChangeForVerification(malware, "On"); await performance.ControlDPolicyLoadForVerification; await settle();
+        result = performance.ControlDChangeResultForVerification;
+        check(result.Text == "Not applied" && result.Note.Contains("changed at Control D since it was shown") && fake.Writes == writes && Policy("Malware")?.State == "On",
+            "CTRLD-06 a switch changed at Control D since it was shown is refused, nothing is written and the view reads it again: " + result.Note);
+        // A token that can only read: Control D refuses once and every switch says a Write token is needed.
+        fake.ReadOnly = true; writes = fake.Writes;
+        await performance.ControlDPolicyChangeForVerification(Policy("Malware"), "Off"); await performance.ControlDPolicyLoadForVerification; await settle();
+        result = performance.ControlDChangeResultForVerification;
+        var denied = performance.ControlDPolicyMenuForVerification(Policy("Malware"));
+        check(result.Text == "Write token needed" && fake.Writes == writes + 1 && fake.Filters["malware"] == 1 && denied[0].Header.StartsWith("Write token needed", StringComparison.Ordinal) && denied.All(m => !m.Enabled),
+            "CTRLD-06 with a token that can only read, the refusal shows once and the switches say Write token needed: " + result.Note);
+        ControlDApi.SaveToken(FakeControlD.Token); fake.ReadOnly = false;
+        // Services: Control D's whole catalog by category, the profile's rule as the pill.
+        performance.ControlDSectionForVerification(1); await settle();
+        var services = performance.ControlDPolicyRowsForVerification;
+        check(services.Length == 3 && services[0].Name == "Example social" && services[0].State == "Blocked" && services[0].Group == "Social" && Policy("Example chat")?.Detail == "May break sign-in" && Policy("Example video")?.State == "Off",
+            "CTRLD-06 Services lists Control D's catalog with the profile's rules first: " + string.Join(", ", services.Select(r => r.Name + "=" + r.State + " (" + r.Group + ")")));
+        writes = fake.Writes;
+        await performance.ControlDPolicyChangeForVerification(Policy("Example social"), "Bypass"); await performance.ControlDPolicyLoadForVerification; await settle();
+        result = performance.ControlDChangeResultForVerification;
+        check(result.Text == "Confirmed" && fake.Writes == writes + 1 && fake.Services["example_social"] == (1, 1) && Policy("Example social")?.State == "Bypassed",
+            "CTRLD-06 Bypass on a service switches its rule at Control D and reads it back: " + result.Note);
+        // Options: a switch and a value.
+        performance.ControlDSectionForVerification(2); await settle();
+        var ttl = Policy("Block TTL");
+        check(ttl is { State: "On: 30", Editable: true, Value: "30" } && Policy("AI malware filter") is { State: "Off", Editable: false },
+            "CTRLD-06 Options lists Control D's options with the profile's values: " + string.Join(", ", performance.ControlDPolicyRowsForVerification.Select(r => r.Name + "=" + r.State)));
+        await performance.ControlDPolicyValueForVerification(ttl, "60"); await performance.ControlDPolicyLoadForVerification; await settle();
+        result = performance.ControlDChangeResultForVerification;
+        check(result.Text == "Confirmed" && fake.Options.GetValueOrDefault("ttl_blck") == "60" && Policy("Block TTL")?.State == "On: 60",
+            "CTRLD-06 Enter in an option's value sets it at Control D and reads it back: " + result.Note);
+        await performance.ControlDPolicyChangeForVerification(Policy("AI malware filter"), "On"); await performance.ControlDPolicyLoadForVerification; await settle();
+        result = performance.ControlDChangeResultForVerification;
+        check(result.Text == "Confirmed" && fake.Options.ContainsKey("ai_malware") && Policy("AI malware filter")?.State == "On", "CTRLD-06 an option's switch turns it on at Control D: " + result.Note);
+        // Rules: the profile's custom rules with their folder; Off keeps the rule, switched off.
+        performance.ControlDSectionForVerification(3); await settle();
+        var rule = Policy("policy.example.com");
+        (string Header, bool Enabled, bool Checked)[] ruleMenu = rule == null ? [] : performance.ControlDPolicyMenuForVerification(rule);
+        check(rule is { State: "Blocked", Group: "Fixture folder", Detail: "fixture policy" } && ruleMenu.Select(m => m.Header).SequenceEqual(["Block", "Allow", "Off", "Edit rule…", "Remove rule"]) && ruleMenu[0].Checked
+            && performance.ControlDPolicyMenuForVerification(Policy("one.one.one.one")).Single().Header.Contains("spoofs or redirects"),
+            "CTRLD-06 Rules lists the custom rules with their folder and comment, and the rule's pill menu: " + rule?.State + " | " + string.Join(", ", ruleMenu.Select(m => m.Header)));
+        writes = fake.Writes;
+        await performance.ControlDPolicyChangeForVerification(rule, "Off"); await performance.ControlDPolicyLoadForVerification; await settle();
+        result = performance.ControlDChangeResultForVerification;
+        (int, int, int?, string)? after; lock (fake.Rules) after = fake.Rules.TryGetValue("policy.example.com", out var found) ? found : null;
+        check(result.Text == "Confirmed" && fake.Writes == writes + 1 && after is (0, 0, 7, "fixture policy") && Policy("policy.example.com")?.State == "Off",
+            "CTRLD-06 Off keeps a rule but switches it off at Control D, keeping its folder and comment: " + result.Note);
+        performance.ControlDSearchForVerification("policy"); await settle();
+        check(performance.ControlDPolicyRowsForVerification.Select(p => p.Name).SequenceEqual(["policy.example.com"]), "CTRLD-06 the search filters the Policy view");
+        performance.ControlDSearchForVerification(""); performance.ControlDSectionForVerification(0);
+        lock (fake.Rules) fake.Rules.Remove("policy.example.com");
+        performance.ControlDModeForVerification(0); await settle(); await performance.ControlDLoadForVerification; await settle();
+        check(performance.ControlDToolbarForVerification.SequenceEqual([true, false, true, false, false]) && performance.ControlDRowsForVerification.Length > 0, "CTRLD-06 Log returns to the decisions and their graph");
     }
 
     // CTRLD-01..05: Settings, the widget, the collection, the tab and the app names, against the fake
@@ -448,6 +628,7 @@ public partial class MainWindow
                 "CTRLD-04 over 24 hours the status lists the count, the collection and the gap: " + string.Join(", ", shown.Pills) + " | " + shown.Note);
             await VerifyControlD187(check, settle, fake);
             await VerifyControlDMcp(check, fake, n);
+            await VerifyControlD186(check, settle, fake);
             CaptureNetwork("10-controld");
             // CTRLD-03: decisions past the kept day are removed.
             ControlDCollector.Now = () => start.AddSeconds(86_400 - 1000);

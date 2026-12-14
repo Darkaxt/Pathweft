@@ -65,7 +65,7 @@ internal static class ControlDApi
     static Task<byte[]> Get(Uri uri,string token,int limit,CancellationToken cancel)=>Send(HttpMethod.Get,uri,null,token,limit,cancel);
 
     // CTRLD-07: a change (POST, PUT or DELETE) is refused with 403 when the token can only read.
-    static async Task<byte[]> Send(HttpMethod method,Uri uri,HttpContent content,string token,int limit,CancellationToken cancel)
+    internal static async Task<byte[]> Send(HttpMethod method,Uri uri,HttpContent content,string token,int limit,CancellationToken cancel)
     {
         using var request=new HttpRequestMessage(method,uri){Content=content};
         request.Headers.Authorization=new AuthenticationHeaderValue("Bearer",token);
@@ -108,7 +108,7 @@ internal static class ControlDApi
         }
     }
 
-    static async Task<JsonElement> Body(string path,string token,CancellationToken cancel)
+    internal static async Task<JsonElement> Body(string path,string token,CancellationToken cancel)
     {
         var bytes=await Get(new Uri(ApiBase,path),token,MaxJson,cancel);
         try
