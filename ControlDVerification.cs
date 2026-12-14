@@ -323,7 +323,7 @@ public partial class MainWindow
         var byDomain = performance.ControlDGroupsForVerification;
         var example = byDomain.FirstOrDefault(g => g.Key == "example.com");
         check(performance.ControlDBarFitsForVerification, "CTRLD-06 the Explorer toolbar's search, pills, Group by, Export, endpoint and range sit side by side without overlapping: " + performance.ControlDBarLayoutForVerification);
-        performance.ControlDBarWidthForVerification(1040); await settle();
+        performance.ControlDBarWidthForVerification(1040); await settle(); await Dispatcher.InvokeAsync(UpdateLayout, System.Windows.Threading.DispatcherPriority.ApplicationIdle); await settle();
         check(performance.ControlDBarFitsForVerification && !performance.ControlDLabelsShownForVerification, "CTRLD-06 a narrow Explorer toolbar fits too: the decision pill shows its icons only: " + performance.ControlDBarLayoutForVerification);
         performance.ControlDBarWidthForVerification(double.NaN); await settle();
         check(bar.SequenceEqual([true, false, true, true, true]) && example is { Questions: 3, Allowed: 3, Blocked: 0, Domains: 1 } && byDomain.Sum(g => g.Questions) == performance.ControlDRowsForVerification.Sum(r => r.Count),

@@ -101,7 +101,7 @@ internal sealed partial class PerformancePanel
             return controldToolbar.ActualWidth>0&&Left(controldSearch)+controldSearch.ActualWidth<=Left(controldMiddleBox)+0.5&&Left(controldMiddleBox)+controldMiddleBox.ActualWidth<=Left(controldRight)+0.5;
         }
     }
-    internal void ControlDBarWidthForVerification(double width)=>controldToolbar.Width=width;
+    internal void ControlDBarWidthForVerification(double width){controldToolbar.Width=width;controldToolbar.UpdateLayout();}
     internal bool ControlDLabelsShownForVerification=>controldLabelsShown;
     internal string ControlDBarLayoutForVerification=>$"bar {controldToolbar.ActualWidth:0}, search {controldSearch.ActualWidth:0}, room {controldToolbar.ColumnDefinitions[1].ActualWidth:0}, pills {controldMiddle.DesiredSize.Width:0} shown at {controldMiddleBox.ActualWidth:0}, right {controldRight.ActualWidth:0}, labels {controldLabelsShown}";
     internal void ControlDDoubleClickForVerification(ControlDGroupRow row)=>OpenControlDGroup(row);
