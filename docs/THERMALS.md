@@ -92,7 +92,7 @@ manager for verification.
 | THERM-12 | MCP `get_thermals`: current reading, maximums, the history of a metric over a window, spikes and stability events. Read only. Accepted against the fake pipe. |
 | THERM-13 | Help, What's new and the release notes describe the readout, the Thermals page and the service; the taskbar-thermals parity checklist in issue 60 is ticked in the release record. |
 
-## Parity checklist (taskbar-thermals 1.2.4)
+## Parity checklist (taskbar-thermals 1.2.4), ticked in 1.1.223 (docs/verification/2026-12-14-s194-release.md)
 
 Overlay metrics and colour thresholds (THERM-05), drag position (05), click-to-panel (06),
 right-click menu (06), 10 min / 1 h / 24 h charts → the shared windows 5 min..12 months (06, 10),
