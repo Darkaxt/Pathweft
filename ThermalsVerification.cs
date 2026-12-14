@@ -241,6 +241,7 @@ public partial class MainWindow
                 check(chips.Contains("CPU 90°C") && chips.Contains("GPU 86°C") && chips.Contains("Hotspot 95°C") && chips.Contains("Max CPU 90°C") && chips.Contains($"CPU fan {1200:N0} RPM")
                     && chips.Contains($"BS3 Pro {3000:N0} RPM (75%)") && flyout.View.SeriesForVerification.Cpu > 0,
                     "THERM-06 the panel shows the current values, fans, maximums, the cooler and the history graph: " + string.Join(", ", chips));
+                if (flyout.Content is System.Windows.Controls.Panel { Background: null } flyoutRoot) flyoutRoot.Background = flyout.Background; // the window paints it; the capture takes only the content
                 CaptureNetwork("thermals-flyout", flyout.Content as FrameworkElement);
                 var open = ((DockPanel)((DockPanel)flyout.Content).Children[0]).Children.OfType<Button>().First();
                 open.RaiseEvent(new RoutedEventArgs(System.Windows.Controls.Primitives.ButtonBase.ClickEvent));
@@ -302,6 +303,7 @@ public partial class MainWindow
             check(view.SeriesForVerification.High > 220, $"THERM-10 the power measure graphs watts (scale up to {view.SeriesForVerification.High})");
             view.MeasureForVerification(0);
             view.MarkSeenForVerification();
+            await Until(() => host.OpenStabilityEvents().Length == 0); // the readout follows thermals.txt through its watcher
             check(view.StabilityForVerification.All(e => e.New == "") && ThermalsSettings.Read().StabilityAck != null && host.OpenStabilityEvents().Length == 0,
                 "THERM-08 Mark as seen stores the moment; the events before it are no longer new, in the page and the readout's menu");
             performance.Select(-1); await Settle();
