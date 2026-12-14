@@ -76,8 +76,10 @@ sealed partial class PackageProbe
         await process.StandardInput.WriteLineAsync("{\"jsonrpc\":\"2.0\",\"method\":\"notifications/initialized\"}");await process.StandardInput.FlushAsync();
         var tools=(await Send("tools/list",new{})).GetProperty("result").GetProperty("tools");
         // MCP-11 (S189): read-only except the two review-gated set_ tools. The expected names are the delivered assembly's own
-        // tool list (McpTools.Tools), so a release that adds a tool (get_thermals, THERM-12) does not need a new count here.
-        var shipped=(string[])typeof(FileExplorer.App).Assembly.GetType("FileExplorer.McpTools",true)!.GetField("Tools",System.Reflection.BindingFlags.NonPublic|System.Reflection.BindingFlags.Static)!.GetValue(null)!;
+        // tool lists (PerformanceMcp, ActivityQuery and McpTools, which tools/list concatenates), so a release that adds a tool
+        // (get_thermals, THERM-12) does not need a new count here.
+        static string[] ToolsOf(string type)=>(string[])typeof(FileExplorer.App).Assembly.GetType("FileExplorer."+type,true)!.GetField("Tools",System.Reflection.BindingFlags.NonPublic|System.Reflection.BindingFlags.Static)!.GetValue(null)!;
+        var shipped=ToolsOf("PerformanceMcp").Concat(ToolsOf("ActivityQuery")).Concat(ToolsOf("McpTools")).ToArray();
         var advertised=tools.EnumerateArray().Select(x=>x.GetProperty("name").GetString()).ToArray();
         Check(advertised.Order().SequenceEqual(shipped.Order())&&advertised.Contains("get_thermals")&&tools.EnumerateArray().All(x=>x.GetProperty("annotations").GetProperty("readOnlyHint").GetBoolean()==!x.GetProperty("name").GetString().StartsWith("set_"))
             &&advertised.Count(x=>x.StartsWith("set_"))==2,
