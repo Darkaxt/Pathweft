@@ -75,10 +75,13 @@ sealed partial class PackageProbe
         Check(init.GetProperty("result").GetProperty("protocolVersion").GetString()=="2025-06-18","Delivered stdio MCP negotiates its actual supported protocol");
         await process.StandardInput.WriteLineAsync("{\"jsonrpc\":\"2.0\",\"method\":\"notifications/initialized\"}");await process.StandardInput.FlushAsync();
         var tools=(await Send("tools/list",new{})).GetProperty("result").GetProperty("tools");
-        // MCP-11 (S189): read-only except the two review-gated set_ tools.
-        Check(tools.GetArrayLength()==32&&tools.EnumerateArray().All(x=>x.GetProperty("annotations").GetProperty("readOnlyHint").GetBoolean()==!x.GetProperty("name").GetString().StartsWith("set_"))
-            &&tools.EnumerateArray().Count(x=>x.GetProperty("name").GetString().StartsWith("set_"))==2,
-            "Delivered MCP advertises exactly thirty-two tools, read-only except the two review-gated set_ tools");
+        // MCP-11 (S189): read-only except the two review-gated set_ tools. The expected names are the delivered assembly's own
+        // tool list (McpTools.Tools), so a release that adds a tool (get_thermals, THERM-12) does not need a new count here.
+        var shipped=(string[])typeof(FileExplorer.App).Assembly.GetType("FileExplorer.McpTools",true)!.GetField("Tools",System.Reflection.BindingFlags.NonPublic|System.Reflection.BindingFlags.Static)!.GetValue(null)!;
+        var advertised=tools.EnumerateArray().Select(x=>x.GetProperty("name").GetString()).ToArray();
+        Check(advertised.Order().SequenceEqual(shipped.Order())&&advertised.Contains("get_thermals")&&tools.EnumerateArray().All(x=>x.GetProperty("annotations").GetProperty("readOnlyHint").GetBoolean()==!x.GetProperty("name").GetString().StartsWith("set_"))
+            &&advertised.Count(x=>x.StartsWith("set_"))==2,
+            $"Delivered MCP advertises its {shipped.Length} tools (get_thermals among them), read-only except the two review-gated set_ tools: {advertised.Length} advertised");
         // MCP-08: the index and content status tools, and search_files' locations capped at 10 with visible_only.
         var searchSchema=tools.EnumerateArray().Single(x=>x.GetProperty("name").GetString()=="search_files").GetProperty("inputSchema").GetProperty("properties");
         Check(new[]{"get_index_status","get_content_status","get_content_state"}.All(n=>tools.EnumerateArray().Any(x=>x.GetProperty("name").GetString()==n))

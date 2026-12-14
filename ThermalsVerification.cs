@@ -241,7 +241,8 @@ public partial class MainWindow
                 check(chips.Contains("CPU 90°C") && chips.Contains("GPU 86°C") && chips.Contains("Hotspot 95°C") && chips.Contains("Max CPU 90°C") && chips.Contains($"CPU fan {1200:N0} RPM")
                     && chips.Contains($"BS3 Pro {3000:N0} RPM (75%)") && flyout.View.SeriesForVerification.Cpu > 0,
                     "THERM-06 the panel shows the current values, fans, maximums, the cooler and the history graph: " + string.Join(", ", chips));
-                if (flyout.Content is System.Windows.Controls.Panel { Background: null } flyoutRoot) flyoutRoot.Background = flyout.Background; // the window paints it; the capture takes only the content
+                // The window paints the palette background, the capture takes only the content, and the hidden presentation clears the window's own.
+                if (flyout.Content is System.Windows.Controls.Panel { Background: null } flyoutRoot) flyoutRoot.Background = flyout.TryFindResource("Palette.1C2029") as System.Windows.Media.Brush;
                 CaptureNetwork("thermals-flyout", flyout.Content as FrameworkElement);
                 var open = ((DockPanel)((DockPanel)flyout.Content).Children[0]).Children.OfType<Button>().First();
                 open.RaiseEvent(new RoutedEventArgs(System.Windows.Controls.Primitives.ButtonBase.ClickEvent));
