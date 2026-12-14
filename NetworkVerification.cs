@@ -579,7 +579,8 @@ public partial class MainWindow
         string report=performance.ProtectReportForVerification;
         System.Windows.Media.Brush Key(string key)=>(System.Windows.Media.Brush)FindResource(key);
         var tileBrushes=performance.ProtectReportTileBrushesForVerification;var reportChecks=performance.ProtectReportChecksForVerification;
-        check(report.Contains("rules: 7")&&report.Contains("enabled: 7")&&report.Contains("block: 6")&&report.Contains("allow: 1")&&report.Contains("GlassWire: 2 rules")
+        // NET-76: curl keeps Pathweft's allow rule from the checks above, so the fixture's 7 rules are 8, with 2 allows.
+        check(report.Contains("rules: 8")&&report.Contains("enabled: 8")&&report.Contains("block: 6")&&report.Contains("allow: 2")&&report.Contains("Pathweft: 2 rules")&&report.Contains("GlassWire: 2 rules")
             &&report.Contains("Duplicates: 1")&&report.Contains("Missing programs: 2")&&report.Contains("Overridden allows: 1")&&report.Contains("Group Policy locked: 1")&&report.Contains("Stale Pathweft rules: 1"),
             "NET-22, NET-67 Rules report as tiles, owners and checks: "+report);
         check(tileBrushes.Length==4&&tileBrushes[2]==Key("RiskHigh")&&tileBrushes[3]==Key("NetworkAllowed")&&performance.ProtectReportOwnerSegmentsForVerification>=2

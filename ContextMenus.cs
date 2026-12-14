@@ -319,15 +319,15 @@ public partial class MainWindow
         else if (n.Fill != null)
         {
             // MENU-13 (#11): filled when it opens. Until then it holds one disabled row so WPF shows it as a submenu;
-            // a submenu the shell leaves empty says so, as Explorer's "(Empty)" does.
+            // a submenu the shell leaves empty says so, as Explorer's "(Empty)" does, and asks again the next time it opens.
             mi.Items.Add(new MenuItem { Header = "(Empty)", IsEnabled = false });
             bool filled = false;
             mi.SubmenuOpened += (_, e) =>
             {
                 if (filled || e.OriginalSource != mi) return;
-                filled = true;
                 var children = n.Fill();
                 if (children.Count == 0) return;
+                filled = true;
                 mi.Items.Clear();
                 foreach (var c in children) mi.Items.Add(ShellItem(c));
             };
