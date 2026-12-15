@@ -36,7 +36,16 @@ internal sealed partial class PerformancePanel
     internal string ThermalsCardForVerification=>thermalsValue.Text+" | "+thermalsSubtitle.Text;
     internal int ThermalsLinePointsForVerification=>thermalsLine.Count;
     internal ThermalsView ThermalsViewForVerification=>thermalsView;
-    internal Task ThermalsPollForVerification()=>PollThermals();
+    /// Waits for a poll the timer or the page's first showing already started, then polls until the card has a reading (three tries).
+    internal async Task ThermalsPollForVerification()
+    {
+        for(int i=0;i<3;i++)
+        {
+            while(thermalsBusy)await Task.Delay(50);
+            await PollThermals();
+            if(thermalsSnapshot!=null)return;
+        }
+    }
     internal string CpuSubtitleForVerification=>subtitles[Cpu].Text;
     internal string GpuSubtitleForVerification=>subtitles[Gpu].Text;
     internal CoolingView CoolingViewForVerification=>coolingView;
