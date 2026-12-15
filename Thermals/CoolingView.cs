@@ -175,6 +175,8 @@ internal sealed class CoolerCurveChart : FrameworkElement
             dc.DrawEllipse(on ? accent : Find("Palette.1C2029", Brushes.Black), new Pen(accent, 2), P(points[i]), on ? 6 : 4.5, on ? 6 : 4.5);
         }
         NetworkChart.DrawText(this, dc, CoolerClient.MaxRpm.ToString("N0", CultureInfo.CurrentCulture) + " RPM", new(0, 5), muted, 11);
+        // The speeds between 0 and the top, each just above its grid line.
+        for (int rpm = 1000; rpm < CoolerClient.MaxRpm; rpm += 1000) NetworkChart.DrawText(this, dc, rpm.ToString("N0", CultureInfo.CurrentCulture), new(plot.Left + 4, Y(rpm) - 15), muted, 10);
         string head = (hover ?? dragging) is int h && h < points.Length
             ? $"{points[h][0]}°C · {points[h][1].ToString("N0", CultureInfo.CurrentCulture)} RPM"
             : live is { } l ? $"Now {l.Temp}°C" + (l.Rpm >= 0 ? $" · {l.Rpm.ToString("N0", CultureInfo.CurrentCulture)} RPM" : "") : null;
@@ -213,6 +215,7 @@ internal sealed class CoolingView : Grid
     // Lights and device
     readonly ComboBox lights = new() { MinWidth = 150, Margin = new(0, 0, 8, 6), DisplayMemberPath = "Name" };
     readonly Slider brightness = new() { Minimum = 0, Maximum = 100, TickFrequency = 5, IsSnapToTickEnabled = true, Width = 160, VerticalAlignment = VerticalAlignment.Center, Margin = new(0, 0, 8, 6) };
+    readonly TextBlock brightnessText = new() { MinWidth = 40, VerticalAlignment = VerticalAlignment.Center, Margin = new(0, 0, 8, 6) };
     readonly Button[] speedButtons;
     readonly Border speedPill;
     readonly TextBox colours = new() { MinWidth = 200, Margin = new(0, 0, 8, 6), VerticalAlignment = VerticalAlignment.Center };
@@ -320,9 +323,10 @@ internal sealed class CoolingView : Grid
         lights.SelectionChanged += (_, _) => { if (!filling && lights.SelectedItem is Choice c) _ = Send(new { lights = c.Id }); };
         lightRow.Children.Add(lights);
         AutomationProperties.SetName(brightness, "Light brightness"); brightness.ToolTip = "Brightness";
-        brightness.ValueChanged += (_, _) => { if (!filling) { brightnessDelay.Stop(); brightnessDelay.Start(); } };
+        brightness.ValueChanged += (_, _) => { brightnessText.Text = (int)brightness.Value + "%"; if (!filling) { brightnessDelay.Stop(); brightnessDelay.Start(); } };
+        brightnessText.SetResourceReference(TextBlock.ForegroundProperty, "Palette.E8EEF6");
         brightnessDelay.Tick += (_, _) => { brightnessDelay.Stop(); _ = Send(new { brightness = (int)brightness.Value }); };
-        lightRow.Children.Add(brightness);
+        lightRow.Children.Add(brightness); lightRow.Children.Add(brightnessText);
         speedButtons = new[] { ("slow", "Slow"), ("medium", "Medium"), ("fast", "Fast") }.Select(s =>
         {
             var b = PerformancePanel.NetworkSegment(new Button(), "", s.Item2, "Light speed: " + s.Item2);
@@ -479,7 +483,7 @@ internal sealed class CoolingView : Grid
             for (int i = 0; i < speedButtons.Length; i++) speedButtons[i].Tag = speedIds[i] == cfg.LightSpeed ? "on" : null;
             colours.Visibility = cfg.Lights is "single" or "multi" or "rotation" or "breathing" ? Visibility.Visible : Visibility.Collapsed;
             if (!colours.IsKeyboardFocusWithin) colours.Text = string.Join(" ", cfg.Colours);
-            brightness.Visibility = cfg.Lights == "off" ? Visibility.Collapsed : Visibility.Visible;
+            brightness.Visibility = brightnessText.Visibility = cfg.Lights == "off" ? Visibility.Collapsed : Visibility.Visible;
             bands.Children.Clear();
             if (cfg.Lights == "smart_temp")
                 foreach (var (min, preset) in cfg.Bands) bands.Children.Add(PerformanceDetailBar.Chip($"From {min}°C: preset {preset}", "Muted"));
@@ -547,6 +551,7 @@ internal sealed class CoolingView : Grid
 #if DEBUG
     internal CoolerInfo InfoForVerification => info;
     internal Button ImportButtonForVerification => import;
+    internal string BrightnessTextForVerification => brightnessText.Visibility == Visibility.Visible ? brightnessText.Text : null;
     internal string[] ChipsForVerification => chips.Children.OfType<Border>().Select(b => ((TextBlock)b.Child).Text).ToArray();
     internal string ResultForVerification => result.Children.OfType<Border>().Select(b => ((TextBlock)b.Child).Text).FirstOrDefault();
     internal CoolerCurveChart ChartForVerification => chart;

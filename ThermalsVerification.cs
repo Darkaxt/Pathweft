@@ -515,8 +515,11 @@ public partial class MainWindow
             Rect backRect = back.TransformToAncestor(this).TransformBounds(new Rect(back.RenderSize)), captionRect = CaptionButtons.TransformToAncestor(this).TransformBounds(new Rect(CaptionButtons.RenderSize));
             var import = cooling.ImportButtonForVerification;
             double importRight = import.TransformToAncestor(cooling).Transform(new Point(import.ActualWidth, 0)).X;
-            check(!backRect.IntersectsWith(captionRect) && cooling.ActualWidth - importRight < 4,
-                $"THERM-19 Back to files clears the caption buttons ({backRect} vs {captionRect}) and Import THRM settings sits at the right ({importRight:0} of {cooling.ActualWidth:0})");
+            var tab = performance.ThermalsTabForVerificationElement;
+            Rect tabRect = tab.TransformToAncestor(this).TransformBounds(new Rect(tab.RenderSize));
+            string brightness = cooling.BrightnessTextForVerification;
+            check(!backRect.IntersectsWith(captionRect) && backRect.Top >= captionRect.Bottom && tabRect.Top >= backRect.Bottom && cooling.ActualWidth - importRight < 4 && brightness is null or [.., '%'],
+                $"THERM-19 the System analysis heading sits below the caption buttons (Back to files {backRect} vs {captionRect}), the tabs on their own row below it ({tabRect}), Import THRM settings at the right ({importRight:0} of {cooling.ActualWidth:0}) and the brightness shows its percent ({brightness ?? "lights off"})");
         }
         CaptureNetwork("thermals-cooling");
         performance.ThermalsTabForVerification(0);

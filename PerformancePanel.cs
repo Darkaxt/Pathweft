@@ -121,7 +121,7 @@ internal sealed partial class PerformancePanel : StackPanel,IAsyncDisposable
         selected=index;details.Visibility=index<0?Visibility.Collapsed:Visibility.Visible;
         sortProperty=null;
         ShowCards();
-        details.Padding=new Thickness(16,index is Network or Thermals?12:48,16,14);
+        details.Padding=new Thickness(16,index==Network?12:48,16,14);
         SetDetailKind();
         for(int i=0;i<6;i++)buttons[i].Tag=i==index?"on":null;
         thermalsCard.Tag=index==Thermals?"on":null;

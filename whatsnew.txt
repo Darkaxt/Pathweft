@@ -1,6 +1,10 @@
 # Every release's notes, newest first, shown by What's new (WhatsNewWindow.cs).
 # "## version | date | title", then the notes: "- " a point, a line in ** ** a heading, anything else a paragraph.
 
+## 1.1.228 | 2026-12-15 | Thermals laid out like the CPU page
+- **Thermals**: the page opens under a System analysis heading like the CPU page, with Back to files at the right and the tabs on their own row, so nothing sits in the window's button row.
+- **Cooling**: the fan curve labels every 1,000 RPM, and the lights' brightness shows its percent.
+
 ## 1.1.227 | 2026-12-15 | Cooler found when THRM's Flydigi setting is on
 - **Cooling**: Pathweft now finds a cooler that THRM's Flydigi compatibility setting had locked to the signed-in user, which showed as No cooler found, on USB or Bluetooth.
 - **Cooling tab**: Import THRM settings moved to the right, and Back to files no longer sits under the window buttons.

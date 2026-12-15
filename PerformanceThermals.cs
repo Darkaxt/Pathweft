@@ -20,7 +20,8 @@ internal sealed partial class PerformancePanel
     readonly Queue<(DateTimeOffset Time,double? Value)> thermalsLine=new();
     readonly DispatcherTimer thermalsTimer=new(){Interval=TimeSpan.FromSeconds(1)};
     Button thermalsCard;
-    Grid thermalsPage,thermalsTop;
+    Grid thermalsPage;
+    Button thermalsBack;
     ThermalsView thermalsView;
     CoolingView coolingView;
     ComponentsView componentsView;
@@ -39,7 +40,8 @@ internal sealed partial class PerformancePanel
     internal string CpuSubtitleForVerification=>subtitles[Cpu].Text;
     internal string GpuSubtitleForVerification=>subtitles[Gpu].Text;
     internal CoolingView CoolingViewForVerification=>coolingView;
-    internal FrameworkElement ThermalsBackForVerification=>thermalsTop?.Children.OfType<FrameworkElement>().First(e=>Grid.GetColumn(e)==2);
+    internal FrameworkElement ThermalsBackForVerification=>thermalsBack;
+    internal FrameworkElement ThermalsTabForVerificationElement=>thermalsTabs?[0];
     internal ComponentsView ComponentsViewForVerification=>componentsView;
     internal void ThermalsTabForVerification(int index)=>ShowThermalsTab(index);
     internal int ThermalsTabShownForVerification=>thermalsTab;
@@ -139,20 +141,24 @@ internal sealed partial class PerformancePanel
         {
             thermalsStability=new StabilityWatcher();
             var watcher=thermalsStability;_ = Task.Run(()=>watcher.Start(TimeSpan.FromDays(7)));
-            thermalsPage=new Grid();thermalsPage.RowDefinitions.Add(new(){Height=GridLength.Auto});thermalsPage.RowDefinitions.Add(new(){Height=new GridLength(1,GridUnitType.Star)});
-            // THERM-19, THERM-23: one header row as on the Network pages; the internal tabs in the middle.
-            var heading=thermalsTop=new Grid{Margin=new(0,0,captionInset,8)};
-            foreach(var width in new[]{new GridLength(1,GridUnitType.Star),GridLength.Auto,new GridLength(1,GridUnitType.Star)})heading.ColumnDefinitions.Add(new(){Width=width});
-            var title=new TextBlock{Text="Thermals",FontSize=16,VerticalAlignment=VerticalAlignment.Center};title.SetResourceReference(TextBlock.ForegroundProperty,"Palette.E8EEF6");heading.Children.Add(title);
+            thermalsPage=new Grid();foreach(var height in new[]{GridLength.Auto,GridLength.Auto,new GridLength(1,GridUnitType.Star)})thermalsPage.RowDefinitions.Add(new(){Height=height});
+            // THERM-19, THERM-23: the System analysis heading (below the caption buttons, Back to files at the right),
+            // then the internal tabs in the middle of their own row, as Graph, Events and App on the CPU page.
+            var heading=new DockPanel();
+            thermalsBack=Action("Back to files",()=>Select(-1));DockPanel.SetDock(thermalsBack,Dock.Right);thermalsBack.VerticalAlignment=VerticalAlignment.Top;heading.Children.Add(thermalsBack);
+            var titles=new StackPanel();var category=new TextBlock{Text="System analysis",FontSize=11};category.SetResourceReference(TextBlock.ForegroundProperty,"Muted");titles.Children.Add(category);
+            var title=new TextBlock{Text="Thermals",FontSize=18};title.SetResourceReference(TextBlock.ForegroundProperty,"Palette.E8EEF6");titles.Children.Add(title);heading.Children.Add(titles);
+            thermalsPage.Children.Add(heading);
+            var bar=new Grid{Margin=new(0,10,0,6)};
+            foreach(var width in new[]{new GridLength(1,GridUnitType.Star),GridLength.Auto,new GridLength(1,GridUnitType.Star)})bar.ColumnDefinitions.Add(new(){Width=width});
             (string Glyph,string Label)[] tabs=[(ThermalsView.TemperatureGlyph,"Temperatures"),("\uE950","Components"),("\uE7BA","Stability events"),("\uEC4A","Cooling")];
             thermalsTabs=tabs.Select((t,i)=>{var b=NetworkSegment(new Button(),t.Glyph,t.Label,"Thermals: "+t.Label);b.Click+=(_,_)=>ShowThermalsTab(i);return b;}).ToArray();
             thermalsTabs[3].Visibility=Visibility.Collapsed;
-            var pill=NetworkPill(thermalsTabs);Grid.SetColumn(pill,1);heading.Children.Add(pill);
-            var back=Action("Back to files",()=>Select(-1));back.HorizontalAlignment=HorizontalAlignment.Right;back.VerticalAlignment=VerticalAlignment.Center;Grid.SetColumn(back,2);heading.Children.Add(back);
-            thermalsPage.Children.Add(heading);
-            thermalsView=new ThermalsView(true,thermalsStability);Grid.SetRow(thermalsView,1);thermalsPage.Children.Add(thermalsView);
-            componentsView=new ComponentsView{Visibility=Visibility.Collapsed};Grid.SetRow(componentsView,1);thermalsPage.Children.Add(componentsView);
-            coolingView=new CoolingView{Visibility=Visibility.Collapsed};Grid.SetRow(coolingView,1);thermalsPage.Children.Add(coolingView);
+            var pill=NetworkPill(thermalsTabs);Grid.SetColumn(pill,1);bar.Children.Add(pill);
+            Grid.SetRow(bar,1);thermalsPage.Children.Add(bar);
+            thermalsView=new ThermalsView(true,thermalsStability);Grid.SetRow(thermalsView,2);thermalsPage.Children.Add(thermalsView);
+            componentsView=new ComponentsView{Visibility=Visibility.Collapsed};Grid.SetRow(componentsView,2);thermalsPage.Children.Add(componentsView);
+            coolingView=new CoolingView{Visibility=Visibility.Collapsed};Grid.SetRow(coolingView,2);thermalsPage.Children.Add(coolingView);
             ShowThermalsTab(0);
             _ = CheckCooling();
         }
