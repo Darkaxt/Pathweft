@@ -162,7 +162,7 @@ public partial class MainWindow
             bool jumped = await UntilAsync(async () => (spikeRows = await SpikesNow()).Any(s => s is { Reason: "jump", Before: 50, Temp: 62 }));
             async Task<HardwareSpike[]> SpikesNow() { using var c = new CancellationTokenSource(3000); try { return await HardwareClient.SpikesAsync(50, c.Token) ?? []; } catch (Exception e) when (e is InvalidOperationException or OperationCanceledException) { return []; } }
             string csv = Path.Combine(data, "spikes.csv");
-            string[] csvLines = File.Exists(csv) ? File.ReadAllLines(csv) : [];
+            string[] csvLines = File.Exists(csv) ? SharedLines(csv) : [];
             snap = await Snapshot();
             check(jumped && csvLines.Length >= 2 && csvLines[0].TrimStart('\uFEFF') == "Time,Reason,CPU °C before,CPU °C,CPU %,GPU °C,GPU %,Top CPU processes"
                 && csvLines.Skip(1).Any(l => l.Contains("jump +12°C")) && snap?.LastSpike != null && spikeRows.All(s => s.Top != null),
@@ -365,7 +365,7 @@ public partial class MainWindow
                 var jump = Choice("A jump of");
                 jump.SelectedItem = jump.Items.Cast<object>().First(c => c.ToString() == "15 °C in 5 s");
                 string config = Path.Combine(data, "config.json");
-                check(await Until(() => File.Exists(config) && File.ReadAllText(config).Replace(" ", "").Contains("\"spike_jump\":15")) && ThermalsSettings.Read().SpikeJump == 15,
+                check(await Until(() => File.Exists(config) && SharedText(config).Replace(" ", "").Contains("\"spike_jump\":15")) && ThermalsSettings.Read().SpikeJump == 15,
                     "THERM-11 changing the spike jump saves it and sends it to the service (configure)");
                 settings.ShowServices(); await settings.RefreshServices(); await Settle();
                 var serviceChips = (settings.HardwareServiceChips.ItemsSource as IEnumerable<SettingsWindow.ServiceChip> ?? []).Select(c => c.Text).ToArray();
@@ -381,10 +381,10 @@ public partial class MainWindow
             // THERM-12, THERM-21: get_thermals and the cooler tools on the --performance-mcp server, through the test pipe.
             await VerifyThermalsMcp(check);
             {
-                int framesBefore = File.ReadAllLines(coolerLog).Length;
+                int framesBefore = SharedLines(coolerLog).Length;
                 string turnedOff = null;
                 try { await CoolerClient.SetAsync(new { enabled = false }, CancellationToken.None); } catch (InvalidOperationException e) { turnedOff = e.Message; }
-                var frames = File.ReadAllLines(coolerLog);
+                var frames = SharedLines(coolerLog);
                 CoolerInfo after = null;
                 for (int i = 0; i < 30 && (after = await CoolerStatusNow()) is not { State: "off" }; i++) await Task.Delay(200);
                 check(turnedOff == null && after is { Enabled: false, State: "off", Model: null } && frames[framesBefore..].Any(f => f.Contains("\"cmd\":\"08\"") || f.Contains("\"cmd\":\"26\"")),
@@ -442,7 +442,7 @@ public partial class MainWindow
             while (!await done()) { if (clock.ElapsedMilliseconds > ms) return false; await Task.Delay(200); }
             return true;
         }
-        string[] Frames() { try { return File.ReadAllLines(coolerLog); } catch (IOException) { return []; } }
+        string[] Frames() { try { return SharedLines(coolerLog); } catch (IOException) { return []; } }
         var off = await CoolerStatusNow();
         check(off is { Enabled: false, State: "off", Config: { Profiles.Length: > 0 } }, "THERM-14 cooler_status answers; cooler control is off by default: " + off?.State);
         string refused = null;
@@ -510,6 +510,16 @@ public partial class MainWindow
         performance.ThermalsTabForVerification(0);
         performance.Select(-1);
     }
+
+    // Reads a file the hardware service writes without locking it: File.ReadAll* denies writers and replacement, so a
+    // poll made the service's config save fail with access denied (THERM-11) and could fail the fake cooler's log append.
+    static string SharedText(string path)
+    {
+        using var stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
+        using var reader = new StreamReader(stream);
+        return reader.ReadToEnd();
+    }
+    static string[] SharedLines(string path) => SharedText(path).Split('\n', StringSplitOptions.RemoveEmptyEntries).Select(l => l.TrimEnd('\r')).ToArray();
 
     // THERM-12: the MCP tool, read only, against the console instance's test pipe (the child inherits it).
     static async Task VerifyThermalsMcp(Action<bool, string> check)
