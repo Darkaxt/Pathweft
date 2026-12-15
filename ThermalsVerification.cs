@@ -493,7 +493,9 @@ public partial class MainWindow
             "THERM-17 the Quiet gear selects gear 1 on the cooler: " + cooling.ResultForVerification);
         mark = Frames().Length;
         await CoolerClient.SetAsync(new { lights = "single", colours = new[] { "FF8000" } }, CancellationToken.None);
-        check(await Until(() => Task.FromResult(Frames()[mark..].Any(f => f.Contains("\"cmd\":\"42\"")))), "THERM-17 one colour uploads a light programme to the cooler");
+        // THRM's upload: enable, init (41), the programme in 0x47 frames, commit (43).
+        bool Uploaded() { var f = Frames()[mark..]; return f.Any(l => l.Contains("\"cmd\":\"41\"")) && f.Any(l => l.Contains("\"cmd\":\"47\"") && l.Contains("FF8000")) && f.Any(l => l.Contains("\"cmd\":\"43\"") && l.Contains("\"payload\":\"01\"")); }
+        check(await Until(() => Task.FromResult(Uploaded())), "THERM-17 one colour uploads a light programme to the cooler");
         string invalid = null;
         try { await CoolerClient.CurveAsync(new { profile = "performance", points = new[] { new[] { 30, 2000 }, new[] { 40, 1000 } } }, CancellationToken.None); } catch (InvalidOperationException e) { invalid = e.Message; }
         check(invalid != null && (await CoolerStatusNow())?.Config?.Active.Points.Length == 4, "THERM-17 a curve whose speed falls is refused and the curve is kept: " + invalid);
