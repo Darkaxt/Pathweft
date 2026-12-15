@@ -374,7 +374,7 @@ internal sealed class CoolingView : Grid
         powerOn.Click += (_, _) => _ = Send(new { power_on_start = powerOn.IsChecked == true });
         sleepOff.Click += (_, _) => _ = Send(new { suspend_turn_off = sleepOff.IsChecked == true });
         // THERM-24: a Lenovo laptop's own fans run at the same share of their top speed as the cooler (off by default).
-        laptopFollow.ToolTip = "The laptop's own fans run at the same share of their top speed as the cooler (80% of the cooler's top gear sets them to 80% of theirs). Works while the laptop is in its Custom power mode; turning it off puts the laptop's earlier fan table back";
+        laptopFollow.ToolTip = "The laptop's own fans run at the same share of their top speed as the cooler (80% of the cooler's top speed on its power now sets them to 80% of theirs); on the fan curve each laptop fan follows its own chip's temperature. Works while the laptop is in its Custom power mode; turning it off puts the laptop's earlier fan table back";
         laptopFollow.Click += (_, _) => _ = Send(new { laptop_follow = laptopFollow.IsChecked == true });
         foreach (var b in new[] { gearLight, powerOn, sleepOff, laptopFollow }) { AutomationProperties.SetName(b, (string)b.Content); device.Children.Add(b); }
         startStop.SetResourceReference(StyleProperty, "PreviewClipCombo"); AutomationProperties.SetName(startStop, "Smart start and stop");
@@ -457,11 +457,19 @@ internal sealed class CoolingView : Grid
         if (info.ControlTemp is int temp) Add($"Curve at {temp}°C", "TransferWarn", "The temperature the curve follows, after smoothing");
         if (info.Realtime == false && info.Gear != null) Add("Gear " + CoolerClient.GearName(info.Gear), "Muted");
         if (info.LightBand is int band && info.Config?.Bands is { } b && band < b.Length) Add($"Lights preset {b[band].Preset}", "Muted", $"From {b[band].MinTemp}°C");
+        // S207: the cooler's ceiling on its power now, as THRM reads it from the status, when it is below 4,000 RPM.
+        if (info.Connected && info.TopRpm is int top && top < 4000)
+            Add($"Top {top:N0} RPM", "TransferWarn", info.Model is "BS2" or "BS3" ? "This cooler model tops out at 3,300 RPM"
+                : $"On its power now the cooler reaches {top:N0} RPM; a USB-C PD charger of 27 W or more unlocks 4,000 RPM");
         if (info.Config?.LaptopFollow == true && info.Laptop is { } laptop)
         {
             string modeName = CoolerLaptopInfo.ModeName(laptop.PowerMode);
             switch (laptop.State)
             {
+                case "following" when laptop.PerChip && laptop.Table is { Length: 10 } chipTable:
+                    Add($"Laptop fans by chip, levels {chipTable.Min()}–{chipTable.Max()}", "Accent",
+                        "Each laptop fan follows its own chip's temperature on the cooler's curve, at the same share of its top speed (fan table " + string.Join(", ", chipTable) + ")");
+                    break;
                 case "following": Add("Laptop fans level " + laptop.Level + " of 10", "Accent", "The laptop's fan table follows the cooler's share of its top speed"); break;
                 case "needs_custom": Add("Laptop fans need Custom mode", "TransferWarn", "The laptop is in " + modeName + " mode; its fans follow the cooler only in Custom mode (Fn+Q or Lenovo's toolkit). Pathweft never changes the power mode"); break;
                 case "unsupported": Add("No Lenovo fan table", "Muted", "This PC has no Lenovo fan interface"); break;

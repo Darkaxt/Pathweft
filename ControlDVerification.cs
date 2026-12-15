@@ -254,6 +254,11 @@ public partial class MainWindow
             check(performance.ControlDMenuForVerification(plain).All(m => m.Enabled) && result.Text == "Confirmed" && result.Tone == "NetworkAllowed" && fake.Writes == writes + 1
                 && fake.LastWrite == "POST /api/profiles/fixtureprofile/rules" && Rule("example.com") is (0, 1, null, "") && windows == 0,
                 "CTRLD-09 Block in the pill's menu adds the rule at once, without a review window, confirmed from the read-back: " + result.Note);
+            // S207: the row shows the rule now in force, the logged decision in its tooltip.
+            var blockedRow = performance.ControlDRowsForVerification.First(r => r.Domain == "example.com");
+            check(blockedRow is { Class: 0, Decision: "Blocked", DecisionState: "blocked" } && blockedRow.Reason == "Custom rule (changed in Pathweft)" && blockedRow.DecisionTip.Contains("Logged ")
+                && performance.ControlDMenuForVerification(blockedRow).Any(m => m.Header == "Remove rule"),
+                "CTRLD-09 after a confirmed Block the domain's row shows Blocked by the custom rule, with the logged decision in its tooltip: " + blockedRow.Decision + " | " + blockedRow.DecisionTip);
             // Nothing to change: Block again sends nothing.
             writes = fake.Writes;
             await performance.ControlDChangeForVerification(plain, "block"); await settle();
@@ -294,12 +299,18 @@ public partial class MainWindow
             result = performance.ControlDChangeResultForVerification;
             check(result.Text == "Confirmed" && fake.Writes == writes + 1 && Rule("example.com") is (1, 1, 7, "fixture note"),
                 "CTRLD-09 Allow switches the rule to allow at once and keeps its folder and comment: " + result.Note);
+            var allowedRow = performance.ControlDRowsForVerification.First(r => r.Domain == "example.com");
+            check(allowedRow is { Class: 1, Decision: "Allowed", DecisionState: "allowed" } && performance.ControlDMenuForVerification(allowedRow)[0].Checked,
+                "CTRLD-09 after a confirmed Allow the domain's row shows Allowed, with Allow checked in its menu: " + allowedRow.Decision + " | " + allowedRow.DecisionTip);
             // Remove rule: DELETE at once, read back as gone.
             writes = fake.Writes;
             await performance.ControlDChangeForVerification(plain, "remove"); await settle();
             result = performance.ControlDChangeResultForVerification;
             check(result.Text == "Confirmed" && fake.LastWrite == "DELETE /api/profiles/fixtureprofile/rules/example.com" && fake.Writes == writes + 1 && Rule("example.com") == null,
                 "CTRLD-09 Remove rule deletes the domain's rule at once and reads it back as gone: " + result.Note);
+            var removedRow = performance.ControlDRowsForVerification.First(r => r.Domain == "example.com");
+            check(removedRow.Class == plain.Class && removedRow.Reason == plain.Reason && removedRow.Logged == null,
+                "CTRLD-09 after Remove rule the row shows the decision Control D logged again: " + removedRow.Decision + " | " + removedRow.Reason);
             // A redirect rule is changed in Control D, not here.
             writes = fake.Writes;
             await performance.ControlDChangeForVerification(redirect, "block"); await settle();

@@ -243,7 +243,11 @@ internal sealed class FakeCoolerLink : ICoolerLink
 
     private void Status()
     {
-        byte g = (byte)(gear switch { 1 => 0x8, 2 => 0xA, 3 => 0xC, _ => 0xE } | 0x60);
+        // THERM-24 (S207): <log>.ceiling holds the max-gear code the emulator reports (hex; 6, the overclock ceiling, without it).
+        int code = 6;
+        try { if (File.Exists(log + ".ceiling")) code = Convert.ToInt32(File.ReadAllText(log + ".ceiling").Trim(), 16) & 0xF; }
+        catch (Exception ex) when (ex is IOException or FormatException) { }
+        byte g = (byte)(gear switch { 1 => 0x8, 2 => 0xA, 3 => 0xC, _ => 0xE } | code << 4);
         Answer(Cmd.Status, [g, (byte)(realtime ? 1 : 0), 0, (byte)rpm, (byte)(rpm >> 8), (byte)target, (byte)(target >> 8)]);
     }
 

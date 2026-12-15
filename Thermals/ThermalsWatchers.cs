@@ -102,10 +102,11 @@ internal sealed class StabilityWatcher : IDisposable
 internal enum CoolerState { WaitingForThrm, Disconnected, WaitingForReading, Connected, DifferentModel, InvalidReading }
 internal enum CoolerModel { Unknown, Bs2Pro, Bs3Pro, Bs2, Bs3 }
 
-internal sealed record CoolerSnapshot(CoolerState State, int? Rpm = null, CoolerModel Model = CoolerModel.Unknown, bool FromPathweft = false)
+internal sealed record CoolerSnapshot(CoolerState State, int? Rpm = null, CoolerModel Model = CoolerModel.Unknown, bool FromPathweft = false, int? TopRpm = null)
 {
     internal const int MaximumRpm = 4000;
-    internal int? Percent => Rpm is int rpm ? (int)Math.Round(rpm * 100.0 / MaximumRpm, MidpointRounding.AwayFromZero) : null;
+    /// Of the top speed the cooler reports on its power now when Pathweft drives it (THERM-24, S207), else 4,000 RPM.
+    internal int? Percent => Rpm is int rpm ? (int)Math.Round(rpm * 100.0 / (TopRpm is > 0 and int top ? top : MaximumRpm), MidpointRounding.AwayFromZero) : null;
     internal static readonly CoolerSnapshot Waiting = new(CoolerState.WaitingForThrm);
     internal string Name => Model switch { CoolerModel.Bs2Pro => "BS2 Pro", CoolerModel.Bs3Pro => "BS3 Pro", CoolerModel.Bs2 => "BS2", CoolerModel.Bs3 => "BS3", _ => "Cooler" };
     internal static CoolerModel ModelOf(string name) => name switch { "BS2 Pro" => CoolerModel.Bs2Pro, "BS3 Pro" => CoolerModel.Bs3Pro, "BS2" => CoolerModel.Bs2, "BS3" => CoolerModel.Bs3, _ => CoolerModel.Unknown };
@@ -164,7 +165,7 @@ internal sealed class CoolerTelemetry
     void ReadFan(JsonElement data)
     {
         Current = data.ValueKind == JsonValueKind.Object && data.TryGetProperty("currentRpm", out var value) && value.ValueKind == JsonValueKind.Number
-            && value.TryGetInt32(out int rpm) && rpm is >= 0 and <= CoolerSnapshot.MaximumRpm
+            && value.TryGetInt32(out int rpm) && rpm is >= 0 and <= 5000 // THRM's custom speed reaches 5,000 RPM
             ? new(CoolerState.Connected, rpm, model) : new(CoolerState.InvalidReading, Model: model);
     }
 

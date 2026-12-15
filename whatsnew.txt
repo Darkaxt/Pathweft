@@ -1,6 +1,11 @@
 # Every release's notes, newest first, shown by What's new (WhatsNewWindow.cs).
 # "## version | date | title", then the notes: "- " a point, a line in ** ** a heading, anything else a paragraph.
 
+## 1.1.236 | 2026-12-15 | Laptop fans follow each chip
+- **Cooling**: laptop fans following the cooler measure it against the top speed it has on its power now (4,000 RPM only with a 27 W PD charger, else 3,300 or 2,760), and the Cooling tab shows that top when it is lower.
+- **Cooling**: on the fan curve each laptop fan follows its own chip's temperature, so a cool GPU's fan no longer runs at full speed because the CPU is hot.
+- **Control D**: after you switch a decision to Allowed or Blocked, the domain's rows show the new rule; the tooltip keeps what was logged when the question was asked.
+
 ## 1.1.235 | 2026-12-15 | Marker cards stay open
 - **Performance**: clicking a numbered marker on the analysis graph, or a pin on the Network traffic graph, opens its card and the card stays open when you let go of the button.
 

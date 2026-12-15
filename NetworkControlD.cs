@@ -37,7 +37,15 @@ public sealed class ControlDRow
     // CTRLD-09: the decision as Protect's pill: its tag picks the tint, a click opens Allow / Block / Edit rule….
     public string DecisionState=>Class switch{0=>"blocked",1=>"allowed",2=>"redirected",_=>"failed"};
     public string DecisionName=>$"{Domain}: {Decision}";
-    public string DecisionTip=>$"{Decision}: {Reason}. Click for Allow, Block or Edit rule.";
+    public string DecisionTip=>Logged==null?$"{Decision}: {Reason}. Click for Allow, Block or Edit rule.":$"{Decision} now: {Reason}. {Logged}. Click for Allow, Block or Edit rule.";
+    // CTRLD-09 (S207): the decision Control D logged when the question was asked, when the row shows a rule changed since.
+    public string Logged{get;init;}
+    public ControlDRow Original{get;init;}
+    internal ControlDRow Now(int cls,string decision,string reason,string logged)=>new()
+    {
+        At=At,Time=Time,Domain=Domain,Type=Type,Decision=decision,Class=cls,Reason=reason,Details=Details,App=App,Country=Country,Answers=Answers,
+        Endpoint=Endpoint,Device=Device,Count=Count,Logged=logged,Original=this,
+    };
 }
 
 // CTRLD-04 (spec 1.180): Control D's decisions in the Traffic Monitor's graph style (NET-15, NET-54, NET-73): each
@@ -407,8 +415,25 @@ internal sealed partial class PerformancePanel
             else outcome=await ControlDChanges.Apply(review,wanted,kind=="remove",CancellationToken.None);
         }
         controldChangeResult=outcome==null?default:(outcome.State,outcome.Tone,$"{review.Host}: {outcome.Detail}");
+        // CTRLD-09 (S207): the rows for the domain on the profile's devices show the rule read back.
+        if(outcome?.State=="Confirmed"||outcome?.State=="Not confirmed"&&outcome.After!=null)
+        {
+            if(outcome.After is {Status:1,Do:0 or 1} after)controldRuleNow[review.Host]=(after,review.Endpoint,review.Endpoints);else controldRuleNow.Remove(review.Host);
+            controldRows=controldRows.Select(r=>ControlDNow(r.Original??r)).ToArray();
+        }
         ShowControlD();
         if(controldMode==3&&outcome?.State is "Confirmed" or "Not confirmed")LoadControlDPolicy();
+    }
+
+    // CTRLD-09 (S207, owner, 2026-12-15: 'I switched the decision to Allowed, I can see the Confirmed message but it won't change to Allowed'): a row is the decision Control D logged when the question
+    // was asked, so a rule changed in Pathweft does not change it. After a change is read back, the rows for that domain on
+    // the profile's devices show the rule now in force, with the logged decision in the tooltip, for the rest of the session.
+    readonly Dictionary<string,(ControlDRule Rule,string Endpoint,string[] Devices)> controldRuleNow=new(StringComparer.OrdinalIgnoreCase);
+    ControlDRow ControlDNow(ControlDRow row)
+    {
+        if(!controldRuleNow.TryGetValue(row.Domain,out var now)||!(row.Endpoint==now.Endpoint||now.Devices.Contains(row.Device)))return row;
+        int cls=now.Rule.Do==0?0:1;
+        return row.Now(cls,cls==0?"Blocked":"Allowed","Custom rule (changed in Pathweft)",$"Logged {row.Decision.ToLowerInvariant()} when asked ({row.Reason})");
     }
 
     void MarkControlDPills()
@@ -624,7 +649,7 @@ internal sealed partial class PerformancePanel
                 Device=d.Endpoint==null?"":devices.GetValueOrDefault(d.Endpoint)??d.Endpoint,
                 Country=g.Items.Select(x=>x.Country).FirstOrDefault(c=>!string.IsNullOrEmpty(c))??"",Answers=string.Join(", ",g.Items.SelectMany(x=>Parts(x.Answers)).Select(a=>a.TrimEnd('.')).Distinct()),
                 Endpoint=d.Endpoint,Count=g.Items.Count};
-        }).ToArray();
+        }).Select(ControlDNow).ToArray();
         controldGaps=gaps;
         controldChartRange=(from,to);
         // CTRLD-10: the Device column only while All devices is picked.

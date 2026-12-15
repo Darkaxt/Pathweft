@@ -116,7 +116,8 @@ internal sealed record HardwareSnapshot(DateTimeOffset? Time, HardwareReading Re
         bool stale = root.TryGetProperty("stale", out var st) && st.ValueKind == JsonValueKind.True;
         // THERM-19: the cooler Pathweft controls, when it does (null otherwise; THRM's observer is then the source).
         CoolerSnapshot cooler = root.TryGetProperty("cooler", out var c) && c.ValueKind == JsonValueKind.Object && HardwareClient.Number(c, "current_rpm") is double rpm
-            ? new(CoolerState.Connected, (int)rpm, CoolerSnapshot.ModelOf(HardwareClient.Text(c, "model")), FromPathweft: true) : null;
+            ? new(CoolerState.Connected, (int)rpm, CoolerSnapshot.ModelOf(HardwareClient.Text(c, "model")), FromPathweft: true,
+                HardwareClient.Number(c, "top_rpm") is double top ? (int)top : null) : null;
         return new(HardwareClient.Time(root, "t"), reading, HardwareClient.Number(max, "cpu_temp"), HardwareClient.Number(max, "gpu_temp"), HardwareClient.Time(max, "since"), spike, stale, cooler);
     }
 }

@@ -115,7 +115,7 @@ internal sealed record CoolerConfigInfo(
 internal sealed record CoolerInfo(
     bool Enabled, string State, string Error, bool ThrmRunning, string Model, string Firmware, int? Tier,
     int? CurrentRpm, int? TargetRpm, bool? Realtime, string Gear, int? ControlTemp, int? CommandedRpm, int? LightBand, int[] GearTable,
-    CoolerConfigInfo Config, CoolerLaptopInfo Laptop, DateTimeOffset? LearnedAt, JsonElement Raw)
+    CoolerConfigInfo Config, CoolerLaptopInfo Laptop, DateTimeOffset? LearnedAt, JsonElement Raw, int? TopRpm = null)
 {
     internal bool Connected => State == "connected";
 
@@ -128,19 +128,21 @@ internal sealed record CoolerInfo(
             HardwareClient.Text(r, "model"), HardwareClient.Text(r, "firmware"), N("tier"), N("current_rpm"), N("target_rpm"), B("realtime"),
             HardwareClient.Text(r, "gear"), N("control_temp"), N("commanded_rpm"), N("light_band"), table,
             r.TryGetProperty("config", out var c) ? CoolerConfigInfo.Parse(c) : null,
-            r.TryGetProperty("laptop", out var l) && l.ValueKind == JsonValueKind.Object ? CoolerLaptopInfo.Parse(l) : null, HardwareClient.Time(r, "learned_at"), r.Clone());
+            r.TryGetProperty("laptop", out var l) && l.ValueKind == JsonValueKind.Object ? CoolerLaptopInfo.Parse(l) : null, HardwareClient.Time(r, "learned_at"), r.Clone(),
+            N("top_rpm"));
     }
 }
 
 /// THERM-24/25: the laptop fans following the cooler. State: off, following, needs_custom (the laptop is not in its Custom
 /// power mode), waiting (the cooler's speed is not known yet), cooler_lost (the laptop's own table is back), unsupported or error; level is the fan table level written (1..10); other_writer is Lenovo's own toolkit running.
-internal sealed record CoolerLaptopInfo(bool Supported, string State, int? Level, int? PowerMode, bool OtherWriter, string Error)
+internal sealed record CoolerLaptopInfo(bool Supported, string State, int? Level, int? PowerMode, bool OtherWriter, string Error, bool PerChip = false, int[] Table = null)
 {
     internal static CoolerLaptopInfo Parse(JsonElement l)
     {
         int? N(string name) => HardwareClient.Number(l, name) is double d ? (int)d : null;
         bool B(string name) => l.TryGetProperty(name, out var v) && v.ValueKind == JsonValueKind.True;
-        return new(B("supported"), HardwareClient.Text(l, "state") ?? "off", N("level"), N("power_mode"), B("other_writer"), HardwareClient.Text(l, "error"));
+        int[] table = l.TryGetProperty("table", out var t) && t.ValueKind == JsonValueKind.Array ? t.EnumerateArray().Select(x => x.TryGetInt32(out int n) ? n : 0).ToArray() : null;
+        return new(B("supported"), HardwareClient.Text(l, "state") ?? "off", N("level"), N("power_mode"), B("other_writer"), HardwareClient.Text(l, "error"), B("per_chip"), table);
     }
 
     internal static string ModeName(int? mode) => mode switch { 1 => "Quiet", 2 => "Balance", 3 => "Performance", 255 => "Custom", null => "unknown", _ => "mode " + mode };

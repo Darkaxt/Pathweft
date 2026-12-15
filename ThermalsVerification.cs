@@ -474,10 +474,10 @@ public partial class MainWindow
     // Shaped like Lenovo's tables: the top two levels far apart (4,400 and 5,100 RPM).
     static readonly int[] LaptopLevelRpm = [1700, 2000, 2200, 2400, 2600, 2900, 3200, 3600, 4400, 5100];
 
-    static string LaptopState(int mode, int[] table, int writes = 0) => JsonSerializer.Serialize(new
+    static string LaptopState(int mode, int[] table, int writes = 0, int[] cpuPoints = null, int[] gpuPoints = null) => JsonSerializer.Serialize(new
     {
         mode, table, writes,
-        fans = new[] { new { id = 1, max = 5100, levels = LaptopLevelRpm }, new { id = 2, max = 5100, levels = LaptopLevelRpm } },
+        fans = new[] { new { id = 1, max = 5100, levels = LaptopLevelRpm, points = cpuPoints }, new { id = 2, max = 5100, levels = LaptopLevelRpm, points = gpuPoints } },
     });
 
     static async Task<CoolerInfo> CoolerStatusNow()
@@ -561,12 +561,12 @@ public partial class MainWindow
             JsonElement Laptop() { try { return JsonDocument.Parse(SharedText(fake)).RootElement.Clone(); } catch (Exception e) when (e is IOException or JsonException) { return default; } }
             int[] Table() => Laptop() is { ValueKind: JsonValueKind.Object } l ? l.GetProperty("table").EnumerateArray().Select(x => x.GetInt32()).ToArray() : [];
             int Writes() => Laptop() is { ValueKind: JsonValueKind.Object } l ? l.GetProperty("writes").GetInt32() : -1;
-            async Task Put(int mode, int[] table)
+            async Task Put(int mode, int[] table, int[] cpuPoints = null, int[] gpuPoints = null)
             {
                 int writes = Writes();
                 for (int i = 0; i < 20; i++)
                 {
-                    try { File.WriteAllText(fake, LaptopState(mode, table, writes)); return; }
+                    try { File.WriteAllText(fake, LaptopState(mode, table, writes, cpuPoints, gpuPoints)); return; }
                     catch (IOException) { await Task.Delay(50); }
                 }
             }
@@ -594,6 +594,21 @@ public partial class MainWindow
                 "THERM-24 the cooler at 3,600 RPM (90%) keeps the laptop fans at level 9 (4,400 RPM), not full speed: " + string.Join(",", Table()));
             await CoolerClient.SetAsync(new { rpm = 3880 }, CancellationToken.None);
             check(await Until(() => Task.FromResult(Is(Flat(10)))), "THERM-24 the cooler at 3,880 RPM (97%) puts the laptop fans at level 10 (5,100 RPM): " + string.Join(",", Table()));
+            // S207: the top is the ceiling the cooler reports on its power (THRM's reading of the status): on the strong ceiling
+            // (no PD charger) 3,300 RPM, so 2,600 RPM is 79% (4,018 of 5,100: level 9), and the readout says 79%.
+            File.WriteAllText(coolerLog + ".ceiling", "4");
+            await CoolerClient.SetAsync(new { rpm = 2600 }, CancellationToken.None);
+            CoolerInfo strong = null;
+            bool ceiling = await Until(async () => Is(Flat(9)) && (strong = await CoolerStatusNow()) is { TopRpm: 3300, CommandedRpm: 2600 });
+            bool percent = await Until(() => Task.FromResult(host.Cooler is { FromPathweft: true, Rpm: 2600, Percent: 79 }));
+            await cooling.RefreshAsync();
+            check(ceiling && percent && cooling.ChipsForVerification.Contains($"Top {3300:N0} RPM"),
+                "THERM-24 on the cooler's strong ceiling its top is 3,300 RPM: 2,600 RPM is 79%, the laptop fans take level 9, the readout says 79% and the Cooling tab says Top 3,300 RPM: "
+                + string.Join(",", Table()) + " top " + strong?.TopRpm + " readout " + host.Cooler?.Percent + "% " + string.Join(", ", cooling.ChipsForVerification));
+            File.Delete(coolerLog + ".ceiling");
+            await CoolerClient.SetAsync(new { rpm = 2650 }, CancellationToken.None);
+            check(await Until(async () => Is(Flat(7)) && (await CoolerStatusNow()) is { TopRpm: 4000 }, 20000),
+                "THERM-24 back on the overclock ceiling the top is 4,000 RPM again and 2,650 RPM (66%) gives level 7: " + string.Join(",", Table()));
             // Slowing down waits a few seconds; the firmware's minimum stays at the hot end.
             await CoolerClient.SetAsync(new { rpm = 800 }, CancellationToken.None);
             check(await Until(() => Task.FromResult(Is(Flat(1))), 20000) && Is([1, 1, 1, 1, 1, 1, 1, 1, 3, 5]),
@@ -629,6 +644,21 @@ public partial class MainWindow
                 "THERM-24 turning the option off writes back the laptop's earlier fan table: " + string.Join(",", Table()));
             await CoolerClient.SetAsync(new { mode = "curve" }, CancellationToken.None);
             await Until(async () => (await CoolerStatusNow()) is { CommandedRpm: 2600 });
+            // S207 (the owner's GPU at 56 °C with its fan at full speed): on the curve each laptop fan follows its own chip. Fan 1's
+            // points (its CPU sensor) rise from 30 to 100 °C, fan 2's (a cool GPU) stay at 30 °C. At each point the level nearest
+            // to the curve's speed there as a share of 4,000 RPM on 5,100: 30 °C 1,700 RPM level 3, 40 °C 1,825 level 4,
+            // 50 °C 1,950 level 4, 60 °C 2,075 level 5, 70 °C 2,200 level 6, 80 °C 2,400 level 7, 90 °C 2,600 level 7,
+            // 100 °C 3,000 level 8; the GPU fan's 30 °C asks only level 3.
+            await Put(255, [1, 2, 3, 4, 5, 6, 7, 8, 9, 10], [30, 40, 50, 60, 70, 80, 90, 90, 100, 100], [30, 30, 30, 30, 30, 30, 30, 30, 30, 30]);
+            await CoolerClient.SetAsync(new { laptop_follow = true }, CancellationToken.None);
+            CoolerInfo chips = null;
+            bool byChip = await Until(async () => Is([3, 4, 4, 5, 6, 7, 7, 7, 8, 8]) && (chips = await CoolerStatusNow())?.Laptop is { State: "following", PerChip: true });
+            await cooling.RefreshAsync();
+            check(byChip && cooling.ChipsForVerification.Contains("Laptop fans by chip, levels 3–8"),
+                "THERM-24 on the curve each laptop fan follows its own chip: the table rises with fan 1's CPU points (3,4,4,5,6,7,7,7,8,8) while the cool GPU asks only level 3, and the Cooling tab says Laptop fans by chip: "
+                + string.Join(",", Table()) + " " + string.Join(", ", cooling.ChipsForVerification));
+            await CoolerClient.SetAsync(new { laptop_follow = false }, CancellationToken.None);
+            check(await Until(() => Task.FromResult(Is([1, 2, 3, 4, 5, 6, 7, 8, 9, 10]))), "THERM-24 off again, the laptop's earlier fan table is back: " + string.Join(",", Table()));
         }
 
         // THERM-26: learning. The fixture holds 90 °C, above the 72 °C target: once steady, the 90 °C point's offset rises

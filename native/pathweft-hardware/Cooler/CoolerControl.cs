@@ -103,6 +103,7 @@ internal sealed class CoolerControl : IDisposable
                 commanded_rpm = lastTarget >= 0 ? lastTarget : (int?)null,
                 light_band = config.Lights == "smart_temp" && lightBand >= 0 ? lightBand : (int?)null,
                 gear_table = d?.GearTable,
+                top_rpm = d?.TopRpm,
                 laptop = laptop.Snapshot(),
                 learned_at = learnedAt,
                 config,
@@ -117,7 +118,7 @@ internal sealed class CoolerControl : IDisposable
         lock (sync)
         {
             if (!config.Enabled || device?.Status is not { } s) return null;
-            return new { model = device.Model, current_rpm = s.CurrentRpm, target_rpm = s.TargetRpm, mode = config.Mode };
+            return new { model = device.Model, current_rpm = s.CurrentRpm, target_rpm = s.TargetRpm, top_rpm = device.TopRpm, mode = config.Mode };
         }
     }
 
@@ -177,11 +178,29 @@ internal sealed class CoolerControl : IDisposable
         int rpm = lastTarget >= 0 ? lastTarget : device?.Status?.TargetRpm ?? -1;
         if (cfg.LaptopFollow && !safeFallback && device != null && rpm >= 0)
         {
-            int top = device.GearTable is { Length: > 0 } table && table.Max() > 0 ? table.Max() : 4000;
-            laptop.Follow(rpm, top);
+            // S207: the share is of the top speed the cooler reports on its power now (THRM's reading: 2,760, 3,300 or 4,000 RPM),
+            // not the gear slots' current speeds; on the curve each laptop fan follows its own chip's temperature.
+            laptop.Follow(rpm, device.TopRpm, cfg.Mode == "curve" ? LaptopCurve(cfg) : null);
         }
         else laptop.Restore(cfg.LaptopFollow && device != null ? "waiting" : "off");
         SaveLearned(force: false);
+    }
+
+    /// The active curve's speed at a temperature, with its learned offsets as the cooler uses them (THERM-24, S207).
+    private static Func<int, int> LaptopCurve(CoolerConfig cfg)
+    {
+        var profile = cfg.Active;
+        var curve = profile.Points;
+        if (curve.Length < 2) return null;
+        var (min, max) = Bounds(curve);
+        var offsets = profile.Offsets;
+        var tuning = cfg.Tuning;
+        return temp =>
+        {
+            int rpm = Target(temp, curve, offsets, tuning);
+            if (rpm <= 0) rpm = Interpolate(temp, curve);
+            return Math.Clamp(rpm, min, max);
+        };
     }
 
     private void CheckThrm()

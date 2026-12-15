@@ -102,7 +102,7 @@ internal sealed class ComponentsMap : FrameworkElement
         // Fans: the cooler first (Pathweft's control or THRM), then the board's other fans; up to four, spread
         // evenly and centred both ways in the Fans section, each with its speed and its percent of its top speed.
         var fans = new List<(string Name, string Detail)>();
-        if (cooler is { State: CoolerState.Connected } c) fans.Add((c.Name, c.Rpm is int crpm ? Speed(crpm, CoolerClient.TopRpm) : null));
+        if (cooler is { State: CoolerState.Connected } c) fans.Add((c.Name, c.Rpm is int crpm ? Speed(crpm, c.TopRpm ?? CoolerClient.TopRpm) : null));
         foreach (var f in r.Fans) if (f.Rpm is { } rpm && PartFanArea(f.Name) == null) fans.Add((f.Name, Speed(rpm, f.Max)));
         int shown = Math.Min(4, fans.Count);
         double cell = FansArea.Width / Math.Max(1, shown), size = Math.Min(64, cell - 16), top = FansArea.Y + (FansArea.Height - size - FanLabels) / 2;

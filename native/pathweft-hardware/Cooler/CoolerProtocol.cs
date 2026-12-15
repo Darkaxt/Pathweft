@@ -91,6 +91,21 @@ internal static class CoolerProtocol
     /// The highest gear 0x26 really selects for a controller capability tier.
     public static int MaxGearRpmGear(int tier) => tier switch { 1 => 2, 2 => 3, _ => 4 };
 
+    /// THRM's reported maximum (frontend lib/manualGearPresets.ts getReportedMaxRpm, components/DeviceStatus.tsx): the
+    /// status byte's max-gear code follows the cooler's power: 2,760 RPM on the standard ceiling, 3,300 on the strong one
+    /// (THRM: "Use a PD 27W charger to unlock the upper limit"), 4,000 with the overclock ceiling unlocked. BS2 and BS3
+    /// stop at 3,300; an unmapped code takes the extreme gear slot's speed; before any status, 4,000 (THERM-24, S207).
+    public static int TopRpm(ushort product, int maxCode, int[] gearTable)
+    {
+        if (product is Bs2 or Bs3) return 3300;
+        int mapped = maxCode switch { 0x2 or 0x3 or 0xA => 2760, 0x4 or 0xC => 3300, 0x6 or 0xE => 4000, _ => 0 };
+        if (mapped > 0) return mapped;
+        return maxCode >= 0 && gearTable is { Length: >= 4 } && gearTable[3] > 0 ? gearTable[3] : 4000;
+    }
+
+    /// The highest gear a status max-gear code allows (THRM DecodeGearSetting, with getReportedMaxRpm's extra codes).
+    public static int MaxGearOf(int maxCode) => maxCode switch { 0x2 or 0x3 or 0xA => 2, 0x4 or 0xC => 3, 0x6 or 0xE => 4, _ => 0 };
+
     public static string AckName(byte command, byte status) => status switch
     {
         1 => "success",

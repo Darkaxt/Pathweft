@@ -4,7 +4,7 @@ using System.Diagnostics;
 
 namespace Pathweft.Hardware.Cooler;
 
-internal sealed record CoolerStatus(int Gear, bool Realtime, int CurrentRpm, int TargetRpm, int MaxGear, DateTimeOffset At);
+internal sealed record CoolerStatus(int Gear, bool Realtime, int CurrentRpm, int TargetRpm, int MaxGear, int MaxCode, DateTimeOffset At);
 
 internal sealed class CoolerException(string message) : Exception(message) { }
 
@@ -36,6 +36,7 @@ internal sealed class CoolerDevice : IDisposable
     {
         this.link = link;
         this.log = log;
+        Product = link.Product;
         Model = CoolerProtocol.Model(link.Product);
         reader = new Thread(ReadLoop) { IsBackground = true, Name = "Cooler reader" };
         reader.Start();
@@ -44,6 +45,9 @@ internal sealed class CoolerDevice : IDisposable
     public string Model { get; }
     public string Firmware { get; private set; }
     public int Tier { get; private set; }
+    public ushort Product { get; }
+    /// The top speed the cooler reports it can reach on its power now (CoolerProtocol.TopRpm).
+    public int TopRpm => CoolerProtocol.TopRpm(Product, Status?.MaxCode ?? -1, GearTable);
     public bool Broken => broken;
     public CoolerStatus Status { get { lock (state) return status; } }
     public int[] GearTable { get { lock (state) return gearTable.Select(v => v ?? 0).ToArray(); } }
@@ -347,8 +351,8 @@ internal sealed class CoolerDevice : IDisposable
 
     private void OnStatus(byte[] p)
     {
-        int max = (p[0] >> 4) switch { 2 => 2, 4 => 3, 6 => 4, _ => 0 };
-        var next = new CoolerStatus(CoolerProtocol.SelectedGear(p[0]), (p[1] & 1) != 0, p[3] | p[4] << 8, p[5] | p[6] << 8, max, DateTimeOffset.UtcNow);
+        int code = p[0] >> 4;
+        var next = new CoolerStatus(CoolerProtocol.SelectedGear(p[0]), (p[1] & 1) != 0, p[3] | p[4] << 8, p[5] | p[6] << 8, CoolerProtocol.MaxGearOf(code), code, DateTimeOffset.UtcNow);
         List<TaskCompletionSource<CoolerStatus>> matched = new();
         lock (state)
         {

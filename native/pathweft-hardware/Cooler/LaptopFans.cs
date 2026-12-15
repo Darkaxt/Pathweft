@@ -10,8 +10,9 @@ using System.Text.Json.Nodes;
 
 namespace Pathweft.Hardware.Cooler;
 
-/// One laptop fan: its maximum speed and the speed of each of the ten table levels in Custom mode.
-internal sealed record LaptopFan(int Id, int MaxRpm, int[] LevelRpm);
+/// One laptop fan: its maximum speed, the speed of each of the ten table levels in Custom mode, and the temperature (°C)
+/// of its own sensor at each of the ten points (SensorTable_Data; null when the firmware gives none).
+internal sealed record LaptopFan(int Id, int MaxRpm, int[] LevelRpm, int[] Points = null);
 
 internal interface ILaptopFirmware : IDisposable
 {
@@ -70,22 +71,26 @@ internal sealed class WmiLaptopFirmware : ILaptopFirmware
 
     public LaptopFan[] Fans()
     {
-        var rows = new List<(int Mode, int Fan, int Max, int Min, int[] Levels)>();
+        var rows = new List<(int Mode, int Fan, int Max, int Min, int[] Levels, int Sensor, int[] Points)>();
         using (var searcher = new ManagementObjectSearcher(@"root\WMI", "SELECT * FROM LENOVO_FAN_TABLE_DATA"))
             foreach (ManagementObject row in searcher.Get())
                 using (row)
                 {
                     int[] levels = row["FanTable_Data"] is Array data ? data.Cast<object>().Select(Convert.ToInt32).ToArray() : [];
                     int length = row["FanTable_Len"] is object l ? Convert.ToInt32(l) : levels.Length;
+                    int[] points = row["SensorTable_Data"] is Array sensor ? sensor.Cast<object>().Select(Convert.ToInt32).ToArray() : [];
                     rows.Add((Convert.ToInt32(row["Mode"]), Convert.ToInt32(row["Fan_Id"]), Convert.ToInt32(row["CurrentFanMaxSpeed"]),
-                        Convert.ToInt32(row["CurrentFanMinSpeed"]), levels.Take(Math.Clamp(length, 0, levels.Length)).ToArray()));
+                        Convert.ToInt32(row["CurrentFanMinSpeed"]), levels.Take(Math.Clamp(length, 0, levels.Length)).ToArray(),
+                        row["Sensor_ID"] is object id ? Convert.ToInt32(id) : 0, points));
                 }
         var custom = rows.Where(r => r.Mode == 255).ToList();
         if (custom.Count == 0) custom = rows;
         return custom.GroupBy(r => r.Fan).Select(g =>
         {
             var r = g.First();
-            return new LaptopFan(r.Fan, r.Max, LaptopFollow.Levels(r.Levels, r.Min, r.Max));
+            // A fan has a row per sensor; its own chip's row has ten real temperatures (others pad with 127).
+            int[] points = g.OrderByDescending(x => x.Sensor).Select(x => LaptopFollow.Points(x.Points)).FirstOrDefault(p => p != null);
+            return new LaptopFan(r.Fan, r.Max, LaptopFollow.Levels(r.Levels, r.Min, r.Max), points);
         }).Where(f => f.MaxRpm > 0).OrderBy(f => f.Id).ToArray();
     }
 
@@ -126,7 +131,8 @@ internal sealed class FakeLaptopFirmware(string file) : ILaptopFirmware
     public int PowerMode() => (int)State()["mode"];
 
     public LaptopFan[] Fans() => State()["fans"] is JsonArray fans
-        ? fans.OfType<JsonObject>().Select(f => new LaptopFan((int)f["id"], (int)f["max"], f["levels"].AsArray().Select(x => (int)x).ToArray())).ToArray()
+        ? fans.OfType<JsonObject>().Select(f => new LaptopFan((int)f["id"], (int)f["max"], f["levels"].AsArray().Select(x => (int)x).ToArray(),
+            LaptopFollow.Points(f["points"]?.AsArray().Select(x => (int)x).ToArray()))).ToArray()
         : [];
 
     public int[] Table()
@@ -169,7 +175,7 @@ internal sealed class LaptopFollow : IDisposable
     private long nextMode, nextCheck, nextOthers, lastWrite;
     private string state = "off", error, lastLogged;
     private int level = -1, mode = -1;
-    private bool othersRunning;
+    private bool othersRunning, perChip;
 
     private readonly string savedPath;
 
@@ -218,7 +224,7 @@ internal sealed class LaptopFollow : IDisposable
         lock (sync)
             return firmware.Supported || state != "off"
                 ? new { supported = firmware.Supported, state, level = level > 0 ? level : (int?)null, power_mode = mode > 0 ? mode : (int?)null,
-                    other_writer = othersRunning, error }
+                    other_writer = othersRunning, error, per_chip = perChip && written != null, table = written }
                 : null;
     }
 
@@ -236,18 +242,44 @@ internal sealed class LaptopFollow : IDisposable
     internal static int LevelFor(int coolerRpm, int coolerTop, LaptopFan[] fans)
     {
         if (coolerRpm <= 0 || coolerTop <= 0 || fans.Length == 0) return 1;
-        double share = Math.Clamp((double)coolerRpm / coolerTop, 0, 1);
+        double share = (double)coolerRpm / coolerTop;
         int result = 1;
         foreach (var fan in fans)
-        {
-            if (fan.LevelRpm.Length == 0) continue;
-            double wanted = share * fan.MaxRpm;
-            int best = 0;
-            for (int i = 1; i < fan.LevelRpm.Length; i++)
-                if (Math.Abs(fan.LevelRpm[i] - wanted) <= Math.Abs(fan.LevelRpm[best] - wanted)) best = i;
-            result = Math.Max(result, best + 1);
-        }
+            if (fan.LevelRpm.Length > 0) result = Math.Max(result, Nearest(fan, share));
         return Math.Clamp(result, 1, 10);
+    }
+
+    /// The level (1..10) whose speed is nearest to a share of the fan's maximum, the faster one on a tie.
+    private static int Nearest(LaptopFan fan, double share)
+    {
+        double wanted = Math.Clamp(share, 0, 1) * fan.MaxRpm;
+        int best = 0;
+        for (int i = 1; i < fan.LevelRpm.Length; i++)
+            if (Math.Abs(fan.LevelRpm[i] - wanted) <= Math.Abs(fan.LevelRpm[best] - wanted)) best = i;
+        return Math.Clamp(best + 1, 1, 10);
+    }
+
+    /// Ten real sensor temperatures (1..126 °C, never falling), else null: the firmware pads unused points with 127.
+    internal static int[] Points(int[] data) =>
+        data is { Length: >= 10 } && data.Take(10).All(t => t is > 0 and < 127) && data.Take(9).Zip(data.Skip(1).Take(9)).All(p => p.First <= p.Second) ? data[..10] : null;
+
+    /// THERM-24 (S207): each laptop fan by its own chip. The table is one list of ten levels for both fans, and each fan
+    /// reaches point i when its own sensor reaches its temperature there (one fan's points are the CPU's, the other's the
+    /// GPU's). At each point the level is the nearest to the cooler curve's speed at that temperature as a share of the
+    /// cooler's top, applied to that fan's maximum; the faster over the fans, never falling along the table, never below the
+    /// firmware's minimum. So a cool GPU's fan stays low while a hot CPU's runs fast. Null when no fan has its points.
+    internal static int[] ChipTable(Func<int, int> rpmAt, int coolerTop, LaptopFan[] fans)
+    {
+        var withPoints = fans.Where(f => f.Points is { Length: 10 } && f.LevelRpm.Length > 0).ToArray();
+        if (withPoints.Length == 0 || coolerTop <= 0) return null;
+        var table = new int[10];
+        for (int i = 0; i < 10; i++)
+        {
+            int wanted = 1;
+            foreach (var fan in withPoints) wanted = Math.Max(wanted, Nearest(fan, (double)rpmAt(fan.Points[i]) / coolerTop));
+            table[i] = Math.Max(Math.Max(wanted, Minimum[i]), i > 0 ? table[i - 1] : 1);
+        }
+        return table;
     }
 
     internal static int[] TableFor(int level) => Minimum.Select(m => Math.Max(m, level)).ToArray();
@@ -281,8 +313,9 @@ internal sealed class LaptopFollow : IDisposable
         return true;
     }
 
-    /// Called once a control step while the cooler is driven and the option is on.
-    public void Follow(int coolerRpm, int coolerTop)
+    /// Called once a control step while the cooler is driven and the option is on. curve (the cooler's curve, its speed at a
+    /// temperature) is given in curve mode: each fan then follows its own chip (ChipTable); otherwise one level for all points.
+    public void Follow(int coolerRpm, int coolerTop, Func<int, int> curve = null)
     {
         try
         {
@@ -307,9 +340,10 @@ internal sealed class LaptopFollow : IDisposable
             }
             fans ??= firmware.Fans();
             if (fans.Length == 0) { Set("unsupported"); return; }
-            int wanted = LevelFor(coolerRpm, coolerTop, fans);
-            var table = TableFor(wanted);
-            bool up = written == null || wanted > written.Max(), changed = written == null || !table.SequenceEqual(written);
+            int[] chip = curve != null ? ChipTable(curve, coolerTop, fans) : null;
+            var table = chip ?? TableFor(LevelFor(coolerRpm, coolerTop, fans));
+            lock (sync) perChip = chip != null;
+            bool up = written == null || table.Where((v, i) => v > written[i]).Any(), changed = written == null || !table.SequenceEqual(written);
             bool settle = Stopwatch.GetElapsedTime(lastWrite) >= TimeSpan.FromSeconds(5);
             if (changed && (up || settle)) { Write(table, "following"); return; }
             if (written != null && Due(ref nextCheck, readback ? TimeSpan.FromSeconds(10) : TimeSpan.FromSeconds(60)))
@@ -364,6 +398,7 @@ internal sealed class LaptopFollow : IDisposable
     {
         if (now) nextMode = 0;
         written = null;
+        fans = null; // read again when following starts again
         lock (sync) level = -1;
         if (ours && saved != null)
         {
