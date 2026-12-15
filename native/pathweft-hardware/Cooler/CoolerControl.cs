@@ -72,7 +72,8 @@ internal sealed class CoolerControl : IDisposable
             try { done.SetResult(action()); }
             catch (Exception ex) { done.SetException(ex); }
         });
-        if (!done.Task.Wait(TimeSpan.FromSeconds(15))) throw new RequestException("the cooler did not answer in time");
+        // Wait on the handle: Task.Wait would throw the AggregateException of a refusal and lose its message.
+        if (!((IAsyncResult)done.Task).AsyncWaitHandle.WaitOne(TimeSpan.FromSeconds(15))) throw new RequestException("the cooler did not answer in time");
         try { return done.Task.GetAwaiter().GetResult(); }
         catch (CoolerException ex) { throw new RequestException(ex.Message); }
     }

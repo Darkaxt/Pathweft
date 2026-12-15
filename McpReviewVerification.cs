@@ -32,7 +32,7 @@ public partial class MainWindow
             await child.WaitForExitAsync();
         }
         string stderr=await errors;
-        check(child.ExitCode==0&&stderr.Length==0,label+" MCP server exits cleanly: "+stderr[..Math.Min(300,stderr.Length)]);
+        check(child.ExitCode==0&&stderr.Length==0,label+" MCP server exits cleanly: "+stderr[..Math.Min(4000,stderr.Length)]);
     }
 
     static (bool Error,JsonElement Data,string Text) McpResult(JsonElement reply)
