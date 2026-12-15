@@ -8,7 +8,8 @@ namespace Pathweft.Hardware;
 
 internal sealed record Fan(string Name, float Rpm);
 /// THERM-23: one component's temperature for the Components map: kind cpu_core, memory, storage or board.
-internal sealed record Part(string Kind, string Name, float Temp);
+/// Bus is "usb" for a drive Windows reports as connected over USB.
+internal sealed record Part(string Kind, string Name, float Temp, string Bus = null);
 internal sealed record Reading
 {
     public float? CpuTemp { get; init; }
@@ -182,7 +183,10 @@ internal sealed class SensorReader : IDisposable
             {
                 var t = h.Sensors.Where(s => s.SensorType == SensorType.Temperature && Plausible(s.Value))
                     .OrderByDescending(s => s.Name.Contains("Composite", StringComparison.OrdinalIgnoreCase) || Named(s, "Temperature")).FirstOrDefault();
-                if (t != null) parts.Add(new("storage", h.Name, t.Value.Value));
+                if (t == null) continue;
+                var disk = DiskIdentity.Number(h.Identifier.ToString()) is int n ? DiskIdentity.Read(n, h.Name) : null;
+                string name = string.IsNullOrWhiteSpace(h.Name) ? disk?.Name ?? "" : h.Name;
+                parts.Add(new("storage", name, t.Value.Value, disk?.Usb == true ? "usb" : null));
             }
         }
         foreach (var s in boardSensors.Where(s => s.SensorType == SensorType.Temperature && Plausible(s.Value)))

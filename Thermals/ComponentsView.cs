@@ -68,7 +68,9 @@ internal sealed class ComponentsMap : FrameworkElement
             for (int i = 0; i < 4; i++) list.Add(new("gpu_memory", "GPU memory", new(330 + i * 60, 450, 44, 44), memTemp, (85, 100), null));
         var drives = parts.Where(p => p.Kind == "storage").Take(4).ToArray();
         for (int i = 0; i < drives.Length; i++)
-            list.Add(new("storage", drives[i].Name, new(640, 90 + i * 66, 300, 50), drives[i].Temp, (55, 70), null));
+            // A drive reports its own internal sensor (the controller under load), not the case surface you touch.
+            list.Add(new("storage", string.IsNullOrWhiteSpace(drives[i].Name) ? "Drive" : drives[i].Name, new(640, 90 + i * 66, 300, 50), drives[i].Temp, (55, 70),
+                drives[i].Bus == "usb" ? "Drive's internal sensor · USB" : "Drive's internal sensor"));
         // Fans: the cooler first (Pathweft's control or THRM), then the board's fans; up to four in the bottom right.
         var fans = new List<(string Name, string Detail)>();
         if (cooler is { State: CoolerState.Connected } c) fans.Add((c.Name, c.Rpm is int rpm ? rpm.ToString("N0", CultureInfo.CurrentCulture) + " RPM" : null));
@@ -178,7 +180,10 @@ internal sealed class ComponentsMap : FrameworkElement
                     break;
                 case "storage":
                     Text(dc, b.Name, new(area.X + 12 * scale, area.Y + area.Height / 2 - font * 0.65), ink, font, width: 200 * scale);
-                    Text(dc, T(b.Temp), new(area.Right - 12 * scale - Measure(T(b.Temp), font), area.Y + area.Height / 2 - font * 0.65), ink, font);
+                    double tempX = area.Right - 12 * scale - Measure(T(b.Temp), font);
+                    Text(dc, T(b.Temp), new(tempX, area.Y + area.Height / 2 - font * 0.65), ink, font);
+                    if (b.Detail?.EndsWith("USB", StringComparison.Ordinal) == true)
+                        Text(dc, "USB", new(tempX - 10 * scale - Measure("USB", font * 0.85), area.Y + area.Height / 2 - font * 0.55), muted, font * 0.85);
                     break;
                 case "gpu_memory":
                     break;
@@ -225,7 +230,7 @@ internal sealed class ComponentsView : Grid
         thrm = thrmCooler;
         RowDefinitions.Add(new() { Height = GridLength.Auto }); RowDefinitions.Add(new() { Height = new GridLength(1, GridUnitType.Star) });
         AutomationProperties.SetName(chips, "Components state"); Children.Add(chips);
-        map.ToolTip = "Point at a part for its values. The colours follow each part's warm and hot limits; the CPU and GPU use the Thermals settings.";
+        map.ToolTip = "Point at a part for its values. The colours follow each part's warm and hot limits; the CPU and GPU use the Thermals settings. Drives show their own internal sensor, which runs much hotter than the case you touch.";
         SetRow(map, 1); Children.Add(map);
         timer.Tick += (_, _) => _ = RefreshAsync();
         IsVisibleChanged += (_, _) => { if (IsVisible) { timer.Start(); _ = RefreshAsync(); } else timer.Stop(); };

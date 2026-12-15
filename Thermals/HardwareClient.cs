@@ -54,7 +54,8 @@ internal static class HardwareClient
 
 internal sealed record HardwareFan(string Name, double? Rpm);
 /// THERM-23: one component's temperature (kind cpu_core, memory, storage or board).
-internal sealed record HardwarePart(string Kind, string Name, double Temp);
+/// Bus is "usb" for a drive Windows reports as connected over USB (THERM-23).
+internal sealed record HardwarePart(string Kind, string Name, double Temp, string Bus = null);
 
 // THERM-02: one sample; null means unreadable, never 0.
 internal sealed record HardwareReading(
@@ -79,7 +80,7 @@ internal sealed record HardwareReading(
         {
             Parts = r.TryGetProperty("parts", out var p) && p.ValueKind == JsonValueKind.Array
                 ? p.EnumerateArray().Where(x => x.ValueKind == JsonValueKind.Object && HardwareClient.Number(x, "temp") is not null)
-                    .Select(x => new HardwarePart(HardwareClient.Text(x, "kind") ?? "board", HardwareClient.Text(x, "name") ?? "", HardwareClient.Number(x, "temp").Value)).ToArray()
+                    .Select(x => new HardwarePart(HardwareClient.Text(x, "kind") ?? "board", HardwareClient.Text(x, "name") ?? "", HardwareClient.Number(x, "temp").Value, HardwareClient.Text(x, "bus"))).ToArray()
                 : [],
         };
     }

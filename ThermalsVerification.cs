@@ -89,7 +89,8 @@ public partial class MainWindow
             + "\"gpu_load\":70,\"gpu_power\":220,\"gpu_mem_clock\":10000,\"gpu_mem_temp\":80,\"ram_used\":17179869184,\"ram_total\":34359738368,"
             + "\"net_down\":1000000,\"net_up\":200000,\"disk_read\":5000000,\"disk_write\":1000000,\"fans\":[{\"name\":\"CPU fan\",\"rpm\":1200}],"
             + "\"parts\":[{\"kind\":\"cpu_core\",\"name\":\"Core #1\",\"temp\":88},{\"kind\":\"cpu_core\",\"name\":\"Core #2\",\"temp\":91},{\"kind\":\"memory\",\"name\":\"Memory 1\",\"temp\":45},"
-            + "{\"kind\":\"storage\",\"name\":\"Test drive\",\"temp\":40},{\"kind\":\"board\",\"name\":\"Board\",\"temp\":38}]}");
+            + "{\"kind\":\"storage\",\"name\":\"Test drive\",\"temp\":40},{\"kind\":\"storage\",\"name\":\"Test USB drive\",\"temp\":52,\"bus\":\"usb\"},"
+            + "{\"kind\":\"storage\",\"name\":\"\",\"temp\":36},{\"kind\":\"board\",\"name\":\"Board\",\"temp\":38}]}");
         File.WriteAllLines(fixture, lines);
         var now = DateTimeOffset.Now;
         StabilityWatcher.FixtureEvents =
@@ -332,6 +333,11 @@ public partial class MainWindow
                 && mapBoxes.Any(b => b is { Kind: "gpu", Temp: 86 }) && mapBoxes.Any(b => b is { Kind: "storage", Name: "Test drive", Temp: 40 }) && mapBoxes.Any(b => b is { Kind: "memory", Name: "Memory 1", Temp: 45 })
                 && mapBoxes.Any(b => b is { Kind: "board", Temp: 38 }) && mapBoxes.Any(b => b.Kind == "gpu_memory"),
                 "THERM-23 the Components tab draws the CPU with its cores, memory, GPU with its memory, the drive and the board from the readings: " + string.Join(", ", mapBoxes.Select(b => b.Kind + " " + b.Temp)));
+            var driveRows = mapBoxes.Where(b => b.Kind == "storage").ToArray();
+            check(driveRows.Length == 3 && driveRows.Any(b => b is { Name: "Test drive", Detail: "Drive's internal sensor" })
+                && driveRows.Any(b => b is { Name: "Test USB drive", Temp: 52, Detail: "Drive's internal sensor · USB" })
+                && driveRows.Any(b => b is { Name: "Drive", Temp: 36 }) && ComponentsMap.Describe(driveRows.First(b => b.Name == "Test USB drive")).Contains("internal sensor · USB"),
+                "THERM-23 each drive row says its temperature is the drive's internal sensor, marks USB drives, and names an unnamed drive: " + string.Join(", ", driveRows.Select(ComponentsMap.Describe)));
             CaptureNetwork("thermals-components");
             performance.ThermalsTabForVerification(3); await Settle();
             var cooling = performance.CoolingViewForVerification;

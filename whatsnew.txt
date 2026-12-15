@@ -1,6 +1,10 @@
 # Every release's notes, newest first, shown by What's new (WhatsNewWindow.cs).
 # "## version | date | title", then the notes: "- " a point, a line in ** ** a heading, anything else a paragraph.
 
+## 1.1.229 | 2026-12-15 | Drive temperatures explained
+- **Components**: pointing at a drive now says its temperature is the drive's own internal sensor, which runs much hotter than the case you touch; drives connected over USB are marked USB.
+- **Components**: a drive that showed without a name now shows the name Windows gives it.
+
 ## 1.1.228 | 2026-12-15 | Thermals laid out like the CPU page
 - **Thermals**: the page opens under a System analysis heading like the CPU page, with Back to files at the right and the tabs on their own row, so nothing sits in the window's button row.
 - **Cooling**: the fan curve labels every 1,000 RPM, and the lights' brightness shows its percent.
