@@ -6,12 +6,14 @@ their published assets are verified. Retain concise verification results and
 reusable fixtures, not repeated expanded cleanup manifests, retired test profiles
 or superseded captures. Clean exact generated targets through transactional-cleanup.
 
-Open-source reuse (owner rule 2026-12-15): port open-source code directly under
-any licence. Acknowledge each source once per module (header comment or a row in
-the acknowledgements, with URL and commit) and keep any upstream LICENSE/NOTICE
-copied with it. No licence qualification, compatibility analysis or
-corresponding-source staging; pinned-source and advisory/security checks stay.
-Older "license" criteria below mean this acknowledgement list.
+Open-source reuse, reverse engineering and attribution (owner rule 2026-12-15):
+port open-source code directly under any licence, and study or rebuild other
+products' features as needed. No licence, attribution, ToS/EULA, patent or
+reverse-engineering-legality work in plans, stages or reviews. The only
+obligation: acknowledge each source once per module (header comment or an
+acknowledgements row, with URL and commit) and keep any upstream LICENSE/NOTICE
+copied with it. Pinned-source and advisory/security checks stay. Older
+"license" criteria below mean this acknowledgement list.
 
 Current 2026-11-10/spec1.13: S44 and S45 are COMPLETE. Protected Program Files
 installation, the published v1.1.51 release and its actual installed Codex and
