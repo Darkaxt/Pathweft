@@ -190,7 +190,7 @@ internal sealed class CoolingView : Grid
 {
     static readonly (string Id, string Glyph, string Label)[] ModeTabs = [("curve", "", "Fan curve"), ("gear", "", "Gear"), ("fixed", "", "Fixed speed")];
     readonly CheckBox enable = new() { Content = "Pathweft controls the cooler", VerticalAlignment = VerticalAlignment.Center, Margin = new(0, 0, 16, 6) };
-    readonly Button import = new() { Content = "Import THRM settings", Margin = new(0, 0, 8, 6), VerticalAlignment = VerticalAlignment.Center };
+    readonly Button import = new() { Content = "Import THRM settings", Margin = new(8, 0, 0, 6), VerticalAlignment = VerticalAlignment.Center };
     readonly Button[] modeButtons;
     readonly WrapPanel chips = new() { Margin = new(0, 2, 0, 6) };
     readonly WrapPanel result = new() { Margin = new(0, 0, 0, 4) };
@@ -248,8 +248,11 @@ internal sealed class CoolingView : Grid
         import.SetResourceReference(StyleProperty, "AuxiliaryAction"); AutomationProperties.SetName(import, "Import THRM settings");
         import.ToolTip = "Reads THRM's settings (curves, learned adjustments, gears, lights, options) and keeps the on or off state";
         import.Click += (_, _) => _ = Import();
-        bar.Children.Add(import);
-        Children.Add(bar);
+        // The switch and the mode at the left, Import THRM settings at the right (owner, 2026-12-15).
+        var top = new DockPanel();
+        DockPanel.SetDock(import, Dock.Right); import.VerticalAlignment = VerticalAlignment.Top;
+        top.Children.Add(import); top.Children.Add(bar);
+        Children.Add(top);
         AutomationProperties.SetName(chips, "Cooler state"); SetRow(chips, 1); Children.Add(chips);
         AutomationProperties.SetName(result, "Cooler change result"); SetRow(result, 2); Children.Add(result);
 
@@ -543,6 +546,7 @@ internal sealed class CoolingView : Grid
 
 #if DEBUG
     internal CoolerInfo InfoForVerification => info;
+    internal Button ImportForVerification => import;
     internal string[] ChipsForVerification => chips.Children.OfType<Border>().Select(b => ((TextBlock)b.Child).Text).ToArray();
     internal string ResultForVerification => result.Children.OfType<Border>().Select(b => ((TextBlock)b.Child).Text).FirstOrDefault();
     internal CoolerCurveChart ChartForVerification => chart;

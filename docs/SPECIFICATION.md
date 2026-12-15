@@ -1,6 +1,6 @@
 # Pathweft specification
 
-Version 1.186 - 2026-12-15. Owner: Darkaxt.
+Version 1.187 - 2026-12-15. Owner: Darkaxt.
 
 ### Thermals: the hardware service and the taskbar-thermals replacement (S194)
 

@@ -19,14 +19,27 @@ internal interface ICoolerLink : IDisposable
 
 internal static class HidCoolerLink
 {
-    /// Enumerates the vendor once, keeps the first interface per product and opens them in THRM's priority order.
+    /// Opens the cooler as the service; when Windows refuses that, opens it as the signed-in console user. THRM's
+    /// Flydigi compatibility setting gives the cooler's HID node a DACL that denies LocalSystem (to keep Flydigi's
+    /// own SYSTEM service off it) and allows the interactive user, so the service impersonates that user to open it.
     public static ICoolerLink Open()
     {
+        var link = OpenAs(out bool denied);
+        if (link != null || !denied) return link;
+        link = ConsoleUser.Run(() => OpenAs(out _));
+        return link ?? throw new UnauthorizedAccessException("Windows refused access to the cooler, also as the signed-in user.");
+    }
+
+    /// Enumerates the vendor once, keeps the first interface per product and opens them in THRM's priority order.
+    /// denied: a cooler's interface (VID 37D7 in its path) could not be opened because access was refused.
+    private static ICoolerLink OpenAs(out bool denied)
+    {
+        denied = false;
         var found = new Dictionary<ushort, string>();
         foreach (string path in HidPaths())
         {
             using var probe = Native.CreateFile(path, 0, Native.ShareReadWrite, IntPtr.Zero, Native.OpenExisting, 0, IntPtr.Zero);
-            if (probe.IsInvalid) continue;
+            if (probe.IsInvalid) { denied |= Refused(path); continue; }
             var attributes = new Native.HiddAttributes { Size = Marshal.SizeOf<Native.HiddAttributes>() };
             if (!Native.HidD_GetAttributes(probe, ref attributes) || attributes.VendorId != CoolerProtocol.VendorId) continue;
             found.TryAdd(attributes.ProductId, path);
@@ -36,7 +49,7 @@ internal static class HidCoolerLink
             if (!found.TryGetValue(product, out string path)) continue;
             var handle = Native.CreateFile(path, Native.GenericRead | Native.GenericWrite, Native.ShareReadWrite, IntPtr.Zero,
                 Native.OpenExisting, Native.FlagOverlapped, IntPtr.Zero);
-            if (handle.IsInvalid) { handle.Dispose(); continue; }
+            if (handle.IsInvalid) { denied |= Refused(path); handle.Dispose(); continue; }
             int output = CoolerProtocol.ReportLength, input = 64;
             if (Native.HidD_GetPreparsedData(handle, out IntPtr data))
             {
@@ -54,6 +67,9 @@ internal static class HidCoolerLink
         }
         return null;
     }
+
+    private static bool Refused(string path) =>
+        Marshal.GetLastPInvokeError() == 5 && path.Contains("37d7", StringComparison.OrdinalIgnoreCase);
 
     private static IEnumerable<string> HidPaths()
     {

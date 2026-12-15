@@ -510,6 +510,14 @@ public partial class MainWindow
         check(chips.Contains("Connected") && chips.Contains("BS2 Pro") && chips.Contains($"Fan {2600:N0} RPM") && chips.Contains("Curve at 90°C") && cooling.ChartForVerification.PointCount == 4
             && cooling.ChartForVerification.Live == (90, 2600) && cooling.ProfilePickerShownForVerification && cooling.GearsEnabledForVerification.All(e => e),
             "THERM-19 the Cooling tab shows the cooler, its speed, the curve with the live point, the curve picker and the gears: " + string.Join(", ", chips));
+        {
+            var back = performance.ThermalsBackForVerification;
+            Rect backRect = back.TransformToAncestor(this).TransformBounds(new Rect(back.RenderSize)), captionRect = CaptionButtons.TransformToAncestor(this).TransformBounds(new Rect(CaptionButtons.RenderSize));
+            var import = cooling.ImportForVerification;
+            double importRight = import.TransformToAncestor(cooling).Transform(new Point(import.ActualWidth, 0)).X;
+            check(!backRect.IntersectsWith(captionRect) && cooling.ActualWidth - importRight < 4,
+                $"THERM-19 Back to files clears the caption buttons ({backRect} vs {captionRect}) and Import THRM settings sits at the right ({importRight:0} of {cooling.ActualWidth:0})");
+        }
         CaptureNetwork("thermals-cooling");
         performance.ThermalsTabForVerification(0);
         performance.Select(-1);
