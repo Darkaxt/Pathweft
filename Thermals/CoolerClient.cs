@@ -16,6 +16,8 @@ internal static class CoolerClient
         [("off", "Off"), ("smart_temp", "By temperature"), ("single", "One colour"), ("multi", "Three colours"), ("rotation", "Rotation"), ("flow", "Flow"), ("breathing", "Breathing")];
     internal static readonly string[] StartStop = ["off", "immediate", "delayed"];
     internal const int MaxRpm = 5000;
+    /// The cooler's top factory gear (THRM's 4,000 RPM ceiling for curves and gears): 100% on the Components map.
+    internal const int TopRpm = 4000;
 
     internal static async Task<CoolerInfo> StatusAsync(CancellationToken cancel)
         => await HardwareClient.Shared.RequestAsync("cooler_status", null, cancel).ConfigureAwait(false) is { } root ? CoolerInfo.Parse(root) : null;

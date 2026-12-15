@@ -58,7 +58,8 @@ sensor it cannot read without the driver; such values are `null`).
 `reading`: `cpu_temp`, `cpu_load`, `cpu_power`, `cpu_clock` (MHz, fastest core), `soc_voltage`,
 `core_voltage`, `gpu_temp`, `gpu_hotspot`, `gpu_load`, `gpu_power`, `gpu_mem_clock` (MHz),
 `gpu_mem_temp`, `ram_used` (bytes), `ram_total` (bytes), `net_down`, `net_up`, `disk_read`,
-`disk_write` (bytes/s), `fans` `[{name, rpm}]`, `parts` `[{kind, name, temp, bus}]` (THERM-23: kind
+`disk_write` (bytes/s), `fans` `[{name, rpm, max}]` (`max` the fan's top speed when known; on Lenovo laptops the CPU and GPU fans come from the
+firmware's WMI interface, read only, every 2 s), `parts` `[{kind, name, temp, bus}]` (THERM-23: kind
 `cpu_core`, `memory`, `storage` or `board`; drives are read every 30 s; `bus` is `usb` for a drive Windows reports on USB,
 else absent, and a drive LibreHardwareMonitor leaves unnamed takes Windows' vendor and product name). The snapshot adds `cooler`
 `{model, current_rpm, target_rpm, mode}` while Pathweft controls a connected cooler, else null.
@@ -116,6 +117,9 @@ THRM's device side (TIANLI0/THRM, MIT) is ported into the hardware service; the 
 command sequences follow THRM's source. Cooler control is off until the owner turns it on, and
 Pathweft leaves the cooler alone while THRM runs, so the two never drive it at once.
 
+THRM upstream reviewed through 655646ee7. A daily Reframe watch on THRM's main branch lists the newer commits worth
+porting; update this line when a port ships.
+
 | ID | Requirement and acceptance |
 |---|---|
 | THERM-14 | The service talks to a Flydigi BS2, BS2 Pro, BS3 or BS3 Pro over HID (VID 37D7) with THRM's frame format (25-byte reports, magic, length, checksum), one reader thread and a response broker, and answers `cooler_status`. Coolers on USB and on Bluetooth (HID over GATT) are both HID devices. When Windows refuses the service (THRM's Flydigi compatibility setting gives the cooler a DACL that denies LocalSystem and allows the signed-in user), the service opens it as the user signed in at the console and keeps the handle; S198, 1.1.227, after the owner's BS3 Pro on Bluetooth showed No cooler found. Accepted when the console mode with the fake cooler connects, reports the model and the speeds, and every frame in the log is well-formed; the console-user open by source inspection, since tests never open the real cooler. |
@@ -127,7 +131,7 @@ Pathweft leaves the cooler alone while THRM runs, so the two never drive it at o
 | THERM-20 | Settings, Thermals, Cooler: the switch (off by default; a refusal reverts it and shows the reason as a chip) and Import THRM settings. Accepted on a test profile. |
 | THERM-21 | MCP `get_cooler` (read only), `set_cooler` and `set_cooler_curve`: each change opens Pathweft's review window with every setting before and after, changes nothing without Apply, and reads the cooler back (Confirmed, Not confirmed, Not applied, Nothing to change, Declined). Accepted with the review answered Apply under verification. |
 | THERM-22 | Help, What's new and the release notes describe the cooler control, the tabs and the Components map; the THRM parity checklist below is updated in the release record. |
-| THERM-23 | Components tab (owner, 2026-12-15: "a generic computer schema and use a head map over the components"): a generic PC drawn as a board with the CPU and a cell per core, the memory modules, the GPU with its memory, the drives, the fans and the cooler, each coloured by its temperature against its warm and hot limits (the CPU and GPU use the Thermals settings); parts without a temperature show their load or speed; hovering shows the values. Each drive row says on hover that its temperature is the drive's internal sensor (owner, 2026-12-15, about an external SSD at 90 °C that felt cool: "that has to be wrong I am touching it"), marks drives connected over USB, and a drive without a model name takes the name Windows gives it ("Drive" if neither has one). A drawing of the owner's actual laptop is a later follow-up. Accepted with fixture parts. |
+| THERM-23 | Components tab (owner, 2026-12-15: "a generic computer schema and use a head map over the components"): a generic PC drawn as a board with the CPU and a cell per core, the memory modules, the GPU with its memory, the drives, the fans and the cooler, each coloured by its temperature against its warm and hot limits (the CPU and GPU use the Thermals settings); parts without a temperature show their load or speed; hovering shows the values. Each drive row says on hover that its temperature is the drive's internal sensor (owner, 2026-12-15, about an external SSD at 90 °C that felt cool: "that has to be wrong I am touching it"), marks drives connected over USB, and a drive without a model name takes the name Windows gives it ("Drive" if neither has one). The Fans section shows the cooler, the board's fans and a Lenovo laptop's own CPU and GPU fans (owner, 2026-12-15: "could we show in the graph the internal fans?"), spread evenly and centred both ways in the section, each with its speed and its percent of its top speed (the laptop fans' maximum from the firmware; the cooler's 4,000 RPM top gear); the cool-to-hot scale stays inside the board (owner: the legend "is overflowing the restricted board area"). S201, 1.1.230. A drawing of the owner's actual laptop is a later follow-up. Accepted with fixture parts. |
 
 ## THRM parity checklist
 

@@ -27,6 +27,9 @@ internal sealed class ComponentsMap : FrameworkElement
 
     internal ComponentsMap() { ClipToBounds = true; MinHeight = 260; AutomationProperties.SetName(this, "Components map"); }
     internal Box[] Boxes => boxes;
+    /// The cool-to-hot scale with its labels and the board, as last drawn (verification).
+    internal Rect LegendBounds { get; private set; } = Rect.Empty;
+    internal Rect BoardBounds { get; private set; } = Rect.Empty;
 
     internal void Set(HardwareSnapshot snapshot, CoolerSnapshot coolerNow)
     {
@@ -38,6 +41,11 @@ internal sealed class ComponentsMap : FrameworkElement
 
     static string T(double? t) => t is { } v ? v.ToString("0", CultureInfo.CurrentCulture) + "°C" : null;
     static string P(double? v) => v is { } x ? x.ToString("0", CultureInfo.CurrentCulture) + "%" : null;
+    internal static string Speed(double rpm, double? max) => rpm.ToString("N0", CultureInfo.CurrentCulture) + " RPM" + (max is > 0 ? " · " + P(rpm / max.Value * 100) : "");
+
+    /// The Fans section of the 1000 x 600 layout (beside the GPU, under the drives) and the room its fan names take.
+    internal static readonly Rect FansArea = new(640, 400, 300, 150);
+    const double FanLabels = 40;
 
     /// The parts on the 1000 x 600 layout, in drawing order; the board first.
     Box[] Layout()
@@ -71,12 +79,16 @@ internal sealed class ComponentsMap : FrameworkElement
             // A drive reports its own internal sensor (the controller under load), not the case surface you touch.
             list.Add(new("storage", string.IsNullOrWhiteSpace(drives[i].Name) ? "Drive" : drives[i].Name, new(640, 90 + i * 66, 300, 50), drives[i].Temp, (55, 70),
                 drives[i].Bus == "usb" ? "Drive's internal sensor · USB" : "Drive's internal sensor"));
-        // Fans: the cooler first (Pathweft's control or THRM), then the board's fans; up to four in the bottom right.
+        // Fans: the cooler first (Pathweft's control or THRM), then the board's and the laptop's fans; up to four, spread
+        // evenly and centred both ways in the Fans section, each with its speed and its percent of its top speed.
         var fans = new List<(string Name, string Detail)>();
-        if (cooler is { State: CoolerState.Connected } c) fans.Add((c.Name, c.Rpm is int rpm ? rpm.ToString("N0", CultureInfo.CurrentCulture) + " RPM" : null));
-        foreach (var f in r.Fans) if (f.Rpm is { } rpm) fans.Add((f.Name, rpm.ToString("N0", CultureInfo.CurrentCulture) + " RPM"));
-        for (int i = 0; i < Math.Min(4, fans.Count); i++)
-            list.Add(new(i == 0 && cooler is { State: CoolerState.Connected } ? "cooler" : "fan", fans[i].Name, new(640 + i * 78, 410, 64, 64), null, (0, 0), fans[i].Detail));
+        if (cooler is { State: CoolerState.Connected } c) fans.Add((c.Name, c.Rpm is int rpm ? Speed(rpm, CoolerClient.TopRpm) : null));
+        foreach (var f in r.Fans) if (f.Rpm is { } rpm) fans.Add((f.Name, Speed(rpm, f.Max)));
+        int shown = Math.Min(4, fans.Count);
+        double cell = FansArea.Width / Math.Max(1, shown), size = Math.Min(64, cell - 16), top = FansArea.Y + (FansArea.Height - size - FanLabels) / 2;
+        for (int i = 0; i < shown; i++)
+            list.Add(new(i == 0 && cooler is { State: CoolerState.Connected } ? "cooler" : "fan", fans[i].Name,
+                new(FansArea.X + cell * (i + 0.5) - size / 2, top, size, size), null, (0, 0), fans[i].Detail));
         return list.ToArray();
     }
 
@@ -151,8 +163,9 @@ internal sealed class ComponentsMap : FrameworkElement
                     dc.DrawLine(pen, new(centre.X + Math.Cos(angle) * radius * 0.2, centre.Y + Math.Sin(angle) * radius * 0.2), new(centre.X + Math.Cos(angle + 0.6) * radius * 0.85, centre.Y + Math.Sin(angle + 0.6) * radius * 0.85));
                 }
                 dc.DrawEllipse(pen.Brush, null, centre, radius * 0.18, radius * 0.18);
-                Text(dc, b.Name, new(centre.X, area.Bottom + 4), ink, font, centred: true, width: 76 * scale);
-                if (b.Detail != null) Text(dc, b.Detail, new(centre.X, area.Bottom + 6 + font * 1.3), muted, font * 0.9, centred: true, width: 76 * scale);
+                double labelWidth = (FansArea.Width / Math.Max(1, boxes.Count(x => x.Kind is "cooler" or "fan")) - 6) * scale;
+                Text(dc, b.Name, new(centre.X, area.Bottom + 4), ink, font, centred: true, width: labelWidth);
+                if (b.Detail != null) Text(dc, b.Detail, new(centre.X, area.Bottom + 6 + font * 1.3), muted, font * 0.9, centred: true, width: labelWidth);
                 continue;
             }
             double radiusCorner = b.Kind == "board" ? 18 * scale : 6 * scale;
@@ -190,10 +203,11 @@ internal sealed class ComponentsMap : FrameworkElement
             }
         }
         if (boxes.FirstOrDefault(b => b.Kind == "storage") is { } first) Text(dc, "Drives", new(Map(first.Area).X, Map(first.Area).Y - font * 1.6), ink, font);
-        if (boxes.FirstOrDefault(b => b.Kind is "cooler" or "fan") is { } fan) Text(dc, "Fans", new(Map(fan.Area).X, Map(fan.Area).Y - font * 1.6), ink, font);
+        if (boxes.Any(b => b.Kind is "cooler" or "fan")) Text(dc, "Fans", new(Map(FansArea).X, Map(FansArea).Y - font * 1.6), ink, font);
         // The scale at the top right; the hovered part's values at the top centre.
         var board = Map(boxes[0].Area);
-        double lw = 120 * scale, lx = board.Right - lw - 16 * scale, ly = board.Y + 14 * scale;
+        // Kept inside the board: the Hot label ends 16 px (scaled) before the board's right edge.
+        double lw = 120 * scale, lx = board.Right - 16 * scale - Measure("Hot", font * 0.9) - 6 - lw, ly = board.Y + 14 * scale;
         var legend = new LinearGradientBrush(new GradientStopCollection
         {
             new(Find("Accent", Colors.SteelBlue), 0), new(Find("NetworkAllowed", Colors.SeaGreen), 0.4), new(Find("TransferWarn", Colors.Orange), 0.7), new(Find("RiskHigh", Colors.IndianRed), 1),
@@ -201,6 +215,8 @@ internal sealed class ComponentsMap : FrameworkElement
         dc.DrawRoundedRectangle(legend, null, new Rect(lx, ly, lw, 6), 3, 3);
         Text(dc, "Cool", new(lx - Measure("Cool", font * 0.9) - 6, ly - font * 0.45), muted, font * 0.9);
         Text(dc, "Hot", new(lx + lw + 6, ly - font * 0.45), muted, font * 0.9);
+        LegendBounds = new Rect(lx - Measure("Cool", font * 0.9) - 6, ly - font * 0.45, lw + Measure("Cool", font * 0.9) + Measure("Hot", font * 0.9) + 12, font * 1.4);
+        BoardBounds = board;
         if (hover != null) { string head = Describe(hover); Text(dc, head, new(board.X + board.Width / 2, board.Y + 10 * scale), ink, font, centred: true, width: board.Width * 0.5); }
     }
 

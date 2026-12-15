@@ -87,7 +87,7 @@ public partial class MainWindow
         foreach (int t in new[] { 52, 58, 62 }) lines.Add("{\"cpu_temp\":" + t + ",\"cpu_load\":60,\"gpu_temp\":50,\"gpu_load\":20,\"fans\":[]}");
         lines.Add("{\"cpu_temp\":90,\"cpu_load\":40,\"cpu_power\":65,\"cpu_clock\":4800,\"soc_voltage\":1.1,\"core_voltage\":1.25,\"gpu_temp\":86,\"gpu_hotspot\":95,"
             + "\"gpu_load\":70,\"gpu_power\":220,\"gpu_mem_clock\":10000,\"gpu_mem_temp\":80,\"ram_used\":17179869184,\"ram_total\":34359738368,"
-            + "\"net_down\":1000000,\"net_up\":200000,\"disk_read\":5000000,\"disk_write\":1000000,\"fans\":[{\"name\":\"CPU fan\",\"rpm\":1200}],"
+            + "\"net_down\":1000000,\"net_up\":200000,\"disk_read\":5000000,\"disk_write\":1000000,\"fans\":[{\"name\":\"CPU fan\",\"rpm\":1200,\"max\":5100}],"
             + "\"parts\":[{\"kind\":\"cpu_core\",\"name\":\"Core #1\",\"temp\":88},{\"kind\":\"cpu_core\",\"name\":\"Core #2\",\"temp\":91},{\"kind\":\"memory\",\"name\":\"Memory 1\",\"temp\":45},"
             + "{\"kind\":\"storage\",\"name\":\"Test drive\",\"temp\":40},{\"kind\":\"storage\",\"name\":\"Test USB drive\",\"temp\":52,\"bus\":\"usb\"},"
             + "{\"kind\":\"storage\",\"name\":\"\",\"temp\":36},{\"kind\":\"board\",\"name\":\"Board\",\"temp\":38}]}");
@@ -338,6 +338,17 @@ public partial class MainWindow
                 && driveRows.Any(b => b is { Name: "Test USB drive", Temp: 52, Detail: "Drive's internal sensor · USB" })
                 && driveRows.Any(b => b is { Name: "Drive", Temp: 36 }) && ComponentsMap.Describe(driveRows.First(b => b.Name == "Test USB drive")).Contains("internal sensor · USB"),
                 "THERM-23 each drive row says its temperature is the drive's internal sensor, marks USB drives, and names an unnamed drive: " + string.Join(", ", driveRows.Select(ComponentsMap.Describe)));
+            var fanBoxes = mapBoxes.Where(b => b.Kind is "cooler" or "fan").ToArray();
+            var fansArea = ComponentsMap.FansArea;
+            double fanMiddle = fanBoxes.Length == 0 ? 0 : fanBoxes.Average(b => b.Area.X + b.Area.Width / 2);
+            double above = fanBoxes.Length == 0 ? 0 : fanBoxes[0].Area.Y - fansArea.Y, below = fanBoxes.Length == 0 ? 0 : fansArea.Bottom - fanBoxes[0].Area.Bottom - 40;
+            check(fanBoxes.Any(b => b is { Kind: "fan", Name: "CPU fan" } && b.Detail == $"{1200:N0} RPM · 24%") && ComponentsMap.Speed(2000, CoolerClient.TopRpm).EndsWith("RPM · 50%")
+                && Math.Abs(fanMiddle - (fansArea.X + fansArea.Width / 2)) < 1 && Math.Abs(above - below) < 1 && fanBoxes.All(b => fansArea.Contains(b.Area)),
+                "THERM-23 the fans show their speed with its percent of the top speed (the cooler's 4,000 RPM top gear) and sit centred both ways in the Fans section: "
+                + string.Join(", ", fanBoxes.Select(b => b.Name + " " + b.Detail + " at " + b.Area)));
+            var componentsMap = components.MapForVerification;
+            check(!componentsMap.LegendBounds.IsEmpty && componentsMap.BoardBounds.Contains(componentsMap.LegendBounds),
+                "THERM-23 the cool-to-hot scale with its labels stays inside the board: " + componentsMap.LegendBounds + " in " + componentsMap.BoardBounds);
             CaptureNetwork("thermals-components");
             performance.ThermalsTabForVerification(3); await Settle();
             var cooling = performance.CoolingViewForVerification;

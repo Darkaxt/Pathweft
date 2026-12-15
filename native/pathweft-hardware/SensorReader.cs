@@ -6,7 +6,8 @@ using LibreHardwareMonitor.Hardware;
 
 namespace Pathweft.Hardware;
 
-internal sealed record Fan(string Name, float Rpm);
+/// Max is the fan's top speed when the source reports it (THERM-23 shows the speed as a percent of it).
+internal sealed record Fan(string Name, float Rpm, float? Max = null);
 /// THERM-23: one component's temperature for the Components map: kind cpu_core, memory, storage or board.
 /// Bus is "usb" for a drive Windows reports as connected over USB.
 internal sealed record Part(string Kind, string Name, float Temp, string Bus = null);
@@ -39,6 +40,7 @@ internal sealed record HardwareNode(string Name, string Type, SensorValue[] Sens
 
 internal sealed class SensorReader : IDisposable
 {
+    private readonly LenovoFans lenovoFans = new();
     private readonly Computer computer = new() { IsCpuEnabled = true, IsGpuEnabled = true, IsMotherboardEnabled = true, IsStorageEnabled = true, IsMemoryEnabled = true };
     private readonly IHardware cpu, gpu;
     private readonly IHardware[] boards;
@@ -161,7 +163,7 @@ internal sealed class SensorReader : IDisposable
             RamTotal = haveRam ? mem.TotalPhys : null, RamUsed = haveRam ? mem.TotalPhys - mem.AvailPhys : null,
             NetDown = down, NetUp = up, DiskRead = Next(diskRead), DiskWrite = Next(diskWrite),
             Fans = boardSensors.Where(s => s.SensorType == SensorType.Fan && Clean(s.Value) > 0)
-                .Select(s => new Fan(s.Name, s.Value.Value)).ToArray(),
+                .Select(s => new Fan(s.Name, s.Value.Value)).Concat(lenovoFans.Read()).ToArray(),
             Parts = Parts(temps, boardSensors),
         };
     }
@@ -209,7 +211,7 @@ internal sealed class SensorReader : IDisposable
 
     public void Dispose()
     {
-        cpuUtility?.Dispose(); diskRead?.Dispose(); diskWrite?.Dispose(); computer.Close();
+        cpuUtility?.Dispose(); diskRead?.Dispose(); diskWrite?.Dispose(); lenovoFans.Dispose(); computer.Close();
     }
 
     [StructLayout(LayoutKind.Sequential)]

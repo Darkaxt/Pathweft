@@ -52,7 +52,8 @@ internal static class HardwareClient
         => Text(e, name) is { } s && DateTimeOffset.TryParse(s, CultureInfo.InvariantCulture, DateTimeStyles.RoundtripKind, out var t) ? t : null;
 }
 
-internal sealed record HardwareFan(string Name, double? Rpm);
+/// Max is the fan's top speed when the service knows it (THERM-23).
+internal sealed record HardwareFan(string Name, double? Rpm, double? Max = null);
 /// THERM-23: one component's temperature (kind cpu_core, memory, storage or board).
 /// Bus is "usb" for a drive Windows reports as connected over USB (THERM-23).
 internal sealed record HardwarePart(string Kind, string Name, double Temp, string Bus = null);
@@ -72,7 +73,7 @@ internal sealed record HardwareReading(
         if (r.ValueKind != JsonValueKind.Object) return Empty;
         double? N(string name) => HardwareClient.Number(r, name);
         var fans = r.TryGetProperty("fans", out var f) && f.ValueKind == JsonValueKind.Array
-            ? f.EnumerateArray().Where(x => x.ValueKind == JsonValueKind.Object).Select(x => new HardwareFan(HardwareClient.Text(x, "name") ?? "Fan", HardwareClient.Number(x, "rpm"))).ToArray()
+            ? f.EnumerateArray().Where(x => x.ValueKind == JsonValueKind.Object).Select(x => new HardwareFan(HardwareClient.Text(x, "name") ?? "Fan", HardwareClient.Number(x, "rpm"), HardwareClient.Number(x, "max"))).ToArray()
             : [];
         return new(N("cpu_temp"), N("cpu_load"), N("cpu_power"), N("cpu_clock"), N("soc_voltage"), N("core_voltage"),
             N("gpu_temp"), N("gpu_hotspot"), N("gpu_load"), N("gpu_power"), N("gpu_mem_clock"), N("gpu_mem_temp"),

@@ -1,6 +1,11 @@
 # Every release's notes, newest first, shown by What's new (WhatsNewWindow.cs).
 # "## version | date | title", then the notes: "- " a point, a line in ** ** a heading, anything else a paragraph.
 
+## 1.1.230 | 2026-12-15 | Laptop fans on the Components map
+- **Components**: on Lenovo laptops the CPU and GPU fans now appear under Fans next to the cooler.
+- **Components**: every fan shows its speed and how much of its top speed that is, so you can see which one is working hard.
+- **Components**: the fans sit centred in their section, and the cool-to-hot scale stays inside the board.
+
 ## 1.1.229 | 2026-12-15 | Drive temperatures explained
 - **Components**: pointing at a drive now says its temperature is the drive's own internal sensor, which runs much hotter than the case you touch; drives connected over USB are marked USB.
 - **Components**: a drive that showed without a name now shows the name Windows gives it.
