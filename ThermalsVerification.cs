@@ -289,7 +289,7 @@ public partial class MainWindow
             var telemetry = new CoolerTelemetry();
             var unknown = telemetry.Accept("{\"isResponse\":true,\"success\":true,\"data\":{\"connected\":true,\"productId\":\"0x9999\"}}");
             var bs2 = telemetry.Accept("{\"isEvent\":true,\"type\":\"device-connected\",\"data\":{\"productId\":\"0x1002\"}}");
-            var invalid = telemetry.Accept("{\"isEvent\":true,\"type\":\"fan-data-update\",\"data\":{\"currentRpm\":5000}}");
+            var invalid = telemetry.Accept("{\"isEvent\":true,\"type\":\"fan-data-update\",\"data\":{\"currentRpm\":5001}}");
             var gone = telemetry.Accept("{\"isEvent\":true,\"type\":\"device-disconnected\"}");
             check(unknown.State == CoolerState.DifferentModel && bs2 is { State: CoolerState.WaitingForReading, Model: CoolerModel.Bs2Pro } && invalid.State == CoolerState.InvalidReading && gone.State == CoolerState.Disconnected
                 && ThermalsMetrics.All.Last().Format(HardwareReading.Empty, null) == "--%",

@@ -320,6 +320,11 @@ public partial class MainWindow
             await performance.ControlDChangeForVerification(plain, "block"); await settle();
             check(windows == reviewed && performance.ControlDStatusForVerification.Pills.Contains("Confirmed"), "CTRLD-07 the last change's outcome shows as a chip in the tab's status line, with no review window for Block, Allow or Remove");
             CaptureNetwork("10d-controld-pills");
+            // S207: the rows now show the rule in force, so put the fixture back for the Explorer and Map checks, which
+            // count the decisions Control D logged.
+            await performance.ControlDChangeForVerification(plain, "remove"); await settle();
+            check(performance.ControlDRowsForVerification.First(r => r.Domain == "example.com").Logged == null && Rule("example.com") == null,
+                "CTRLD-09 the fixture's rule is removed again and the rows show the logged decisions");
         }
         finally { ControlDChangeWindow.ShownForVerification = null; fake.ReadOnly = false; fake.WriteStatus = 200; }
     }
