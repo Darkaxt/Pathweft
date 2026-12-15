@@ -213,13 +213,13 @@ internal sealed class CoolerChangeWindow : Window
     {
         apply.IsEnabled=false;
         var working=MaintenanceDialogParts.Callout("Sending the change to the hardware service, then reading the cooler back…","Muted");result.Children.Add(working);
-        Result=await Change();
+        Result=await Send();
         result.Children.Remove(working);
         result.Children.Add(MaintenanceDialogParts.Callout(Result.State+": "+Result.Detail,Result.Tone));
         apply.Visibility=Visibility.Collapsed;cancel.Content="Close";
     }
 
-    async Task<Outcome> Change()
+    async Task<Outcome> Send()
     {
         string failure=null,outcome=null;
         try
