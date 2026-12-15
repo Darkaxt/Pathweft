@@ -651,8 +651,8 @@ public partial class MainWindow
             // 100 °C 3,000 level 8; the GPU fan's 30 °C asks only level 3.
             await Put(255, [1, 2, 3, 4, 5, 6, 7, 8, 9, 10], [30, 40, 50, 60, 70, 80, 90, 90, 100, 100], [30, 30, 30, 30, 30, 30, 30, 30, 30, 30]);
             await CoolerClient.SetAsync(new { laptop_follow = true }, CancellationToken.None);
-            CoolerInfo chips = null;
-            bool byChip = await Until(async () => Is([3, 4, 4, 5, 6, 7, 7, 7, 8, 8]) && (chips = await CoolerStatusNow())?.Laptop is { State: "following", PerChip: true });
+            CoolerInfo chipInfo = null;
+            bool byChip = await Until(async () => Is([3, 4, 4, 5, 6, 7, 7, 7, 8, 8]) && (chipInfo = await CoolerStatusNow())?.Laptop is { State: "following", PerChip: true });
             await cooling.RefreshAsync();
             check(byChip && cooling.ChipsForVerification.Contains("Laptop fans by chip, levels 3–8"),
                 "THERM-24 on the curve each laptop fan follows its own chip: the table rises with fan 1's CPU points (3,4,4,5,6,7,7,7,8,8) while the cool GPU asks only level 3, and the Cooling tab says Laptop fans by chip: "
