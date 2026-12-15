@@ -471,7 +471,8 @@ public partial class MainWindow
 
     static string LaptopFake(string root) => Path.Combine(root, "laptop-fake.json");
 
-    static readonly int[] LaptopLevelRpm = [1700, 2100, 2500, 2900, 3300, 3700, 4100, 4500, 4800, 5100];
+    // Shaped like Lenovo's tables: the top two levels far apart (4,400 and 5,100 RPM).
+    static readonly int[] LaptopLevelRpm = [1700, 2000, 2200, 2400, 2600, 2900, 3200, 3600, 4400, 5100];
 
     static string LaptopState(int mode, int[] table, int writes = 0) => JsonSerializer.Serialize(new
     {
@@ -576,16 +577,23 @@ public partial class MainWindow
             var before = await CoolerStatusNow();
             check(option.Visibility == Visibility.Visible && option.IsChecked == false && before?.Laptop is { Supported: true, State: "off" } && Writes() == 0,
                 "THERM-24 the Cooling tab offers Laptop fans follow the cooler, off by default, and nothing is written to the laptop's fans: " + before?.Laptop?.State);
-            // 2,600 of the cooler's 4,000 RPM top gear = 65%: 3,315 of 5,100 RPM, the first level at or above it is level 6 (3,700).
+            // 2,600 of the cooler's 4,000 RPM top gear = 65%: 3,315 of 5,100 RPM, nearest to level 7 (3,200).
             await CoolerClient.SetAsync(new { laptop_follow = true }, CancellationToken.None);
             CoolerInfo now = null;
-            bool six = await Until(async () => Is(Flat(6)) && (now = await CoolerStatusNow())?.Laptop is { State: "following", Level: 6 });
+            bool six = await Until(async () => Is(Flat(7)) && (now = await CoolerStatusNow())?.Laptop is { State: "following", Level: 7 });
             string frame = SharedLines(fake + ".log").LastOrDefault();
-            check(six && frame == "010000000000" + string.Concat(Enumerable.Repeat("0600", 10)) + new string('0', 2 * 38),
-                "THERM-24 on, the cooler at 2,600 of its 4,000 RPM top (65%) sets the laptop fans to level 6 (the first at or above 65% of 5,100 RPM), as the 64-byte firmware table: " + string.Join(",", Table()) + " " + frame);
-            // The owner's example: 80% of the cooler's top gives 80% of the laptop fans' top (4,080 of 5,100: level 7, 4,100 RPM).
+            check(six && frame == "010000000000" + string.Concat(Enumerable.Repeat("0700", 10)) + new string('0', 2 * 38),
+                "THERM-24 on, the cooler at 2,600 of its 4,000 RPM top (65%) sets the laptop fans to level 7 (the nearest to 65% of 5,100 RPM), as the 64-byte firmware table: " + string.Join(",", Table()) + " " + frame);
+            // The owner's example: 80% of the cooler's top gives 80% of the laptop fans' top (4,080 of 5,100: nearest level 9, 4,400 RPM).
             await CoolerClient.SetAsync(new { mode = "fixed", rpm = 3200 }, CancellationToken.None);
-            check(await Until(() => Task.FromResult(Is(Flat(7)))), "THERM-24 the cooler at 3,200 RPM (80% of 4,000) puts the laptop fans at level 7 (4,100 RPM, the first at or above 80% of 5,100): " + string.Join(",", Table()));
+            check(await Until(() => Task.FromResult(Is(Flat(9)))), "THERM-24 the cooler at 3,200 RPM (80% of 4,000) puts the laptop fans at level 9 (4,400 RPM, the nearest to 80% of 5,100): " + string.Join(",", Table()));
+            // The owner's case: the cooler at 90% (4,590 of 5,100) stays on level 9 (4,400), not the top level (5,100);
+            // at 97% (4,947) the top level is the nearest.
+            await CoolerClient.SetAsync(new { rpm = 3600 }, CancellationToken.None);
+            check(await Until(async () => (await CoolerStatusNow()) is { CommandedRpm: 3600, Laptop: { State: "following", Level: 9 } }) && Is(Flat(9)),
+                "THERM-24 the cooler at 3,600 RPM (90%) keeps the laptop fans at level 9 (4,400 RPM), not full speed: " + string.Join(",", Table()));
+            await CoolerClient.SetAsync(new { rpm = 3880 }, CancellationToken.None);
+            check(await Until(() => Task.FromResult(Is(Flat(10)))), "THERM-24 the cooler at 3,880 RPM (97%) puts the laptop fans at level 10 (5,100 RPM): " + string.Join(",", Table()));
             // Slowing down waits a few seconds; the firmware's minimum stays at the hot end.
             await CoolerClient.SetAsync(new { rpm = 800 }, CancellationToken.None);
             check(await Until(() => Task.FromResult(Is(Flat(1))), 20000) && Is([1, 1, 1, 1, 1, 1, 1, 1, 3, 5]),

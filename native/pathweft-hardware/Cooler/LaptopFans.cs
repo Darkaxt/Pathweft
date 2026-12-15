@@ -230,7 +230,9 @@ internal sealed class LaptopFollow : IDisposable
     }
 
     /// The ten table levels for a cooler speed: the cooler's share of its top speed, applied to each laptop fan's maximum,
-    /// then the lowest level whose speed reaches that on every fan; never below the firmware's minimum at any point.
+    /// then the level whose speed is nearest to that (the faster one on a tie), the highest over the fans; never below the
+    /// firmware's minimum at any point. Nearest, not the first level at or above it: Lenovo's top two levels are far apart
+    /// (4,400 and 5,100 RPM), so rounding up ran the fans at full speed whenever the cooler passed 86% (THERM-24, S205).
     internal static int LevelFor(int coolerRpm, int coolerTop, LaptopFan[] fans)
     {
         if (coolerRpm <= 0 || coolerTop <= 0 || fans.Length == 0) return 1;
@@ -238,9 +240,12 @@ internal sealed class LaptopFollow : IDisposable
         int result = 1;
         foreach (var fan in fans)
         {
+            if (fan.LevelRpm.Length == 0) continue;
             double wanted = share * fan.MaxRpm;
-            int l = Array.FindIndex(fan.LevelRpm, rpm => rpm >= wanted - 0.5) + 1;
-            result = Math.Max(result, l <= 0 ? fan.LevelRpm.Length : l);
+            int best = 0;
+            for (int i = 1; i < fan.LevelRpm.Length; i++)
+                if (Math.Abs(fan.LevelRpm[i] - wanted) <= Math.Abs(fan.LevelRpm[best] - wanted)) best = i;
+            result = Math.Max(result, best + 1);
         }
         return Math.Clamp(result, 1, 10);
     }

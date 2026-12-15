@@ -1,6 +1,9 @@
 # Every release's notes, newest first, shown by What's new (WhatsNewWindow.cs).
 # "## version | date | title", then the notes: "- " a point, a line in ** ** a heading, anything else a paragraph.
 
+## 1.1.234 | 2026-12-15 | Laptop fans no longer jump to full speed
+- **Cooling**: laptop fans following the cooler take the nearest step of the laptop's fan table instead of the next one up, so a cooler at 85-90% no longer runs them at full speed.
+
 ## 1.1.233 | 2026-12-15 | Learning, and laptop fans safe without the cooler
 - **Cooling**: if the cooler disconnects while the laptop fans follow it, the laptop's own fan curve comes back at once and a chip says so; they follow the cooler again when it returns.
 - **Cooling**: Learn from the temperatures (on the fan curve) adjusts each curve point toward the target temperature, as THRM's smart mode does; Balanced, Cooler or Quieter, and Forget learned.
