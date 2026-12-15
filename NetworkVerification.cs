@@ -217,7 +217,7 @@ public partial class MainWindow
         check(scopes.StartsWith("WAN ")&&scopes.Contains(": download 20 MB")&&scopes.Contains(" · LAN ")&&scopes.Contains(" · Tailscale "),"NET-29 WAN, LAN and Tailscale bars: "+scopes);
         check(performance.NetworkSummaryShownForVerification&&performance.ScopeBarsBesideFiguresForVerification,"NET-31, NET-35 the gauge row is under the graph; each WAN, LAN and Tailscale bar starts right of its figure");
         var pills=performance.NetworkToolbarForVerification.Children.OfType<Border>().ToArray();
-        check(pills.Length==1&&ReferenceEquals(pills[0].Style,TryFindResource("NetworkPill"))&&((StackPanel)pills[0].Child).Children.OfType<Button>().Count(b=>ReferenceEquals(b.Style,TryFindResource("NetworkSegment")))==3,"NET-27, NET-39 Graph, Columns and the map are one icon pill");
+        check(pills.Length==1&&ReferenceEquals(pills[0].Style,TryFindResource("NetworkPill"))&&((StackPanel)pills[0].Child).Children.OfType<Button>().Count(b=>ReferenceEquals(b.Style,TryFindResource("NetworkSegment")))==4,"NET-27, NET-39, NET-77 Graph, Columns, the map and Lookups are one icon pill");
         check(pills[0].UseLayoutRounding&&((StackPanel)pills[0].Child).Children.OfType<Button>().All(b=>b.FocusVisualStyle!=null),"NET-47 the pill keeps whole-pixel edges; a click leaves no ring, the keyboard's focus has its own");
         // NET-63 (owner on 1.1.165: "the filter should be disabled by default"): the apps panel starts closed, Columns too.
         check(!Settings.NetworkAppsPanel&&!performance.NetworkFilterPanelShownForVerification&&performance.NetworkFilterButtonShownForVerification,"NET-63 the apps panel starts closed with Filter shown");
