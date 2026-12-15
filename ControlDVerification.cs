@@ -658,7 +658,11 @@ public partial class MainWindow
             var blocked = performance.ControlDRowsForVerification;
             check(blocked.Length == 2 && blocked.All(r => r.Decision == "Blocked") && Sum(performance.ControlDSlotsForVerification) == 2, "CTRLD-04 the Blocked pill shows only blocked decisions");
             performance.ControlDDecisionForVerification(0); performance.ControlDSearchForVerification("curl"); await settle();
-            check(performance.ControlDRowsForVerification.Length == 2 && Sum(performance.ControlDSlotsForVerification) == 2, "CTRLD-04 the search finds decisions by app");
+            // The app search also finds the decisions matched through the app's lookups (CTRLD-12): the two it connected for, ads and tracker.
+            var byApp = performance.ControlDRowsForVerification;
+            check(byApp.Length == 4 && byApp.All(r => r.App.Contains("The curl executable")) && byApp.Any(r => r.Domain == "ads.example.net") && byApp.Any(r => r.Domain == "tracker.example.com")
+                && Sum(performance.ControlDSlotsForVerification) == byApp.Sum(r => r.Count),
+                "CTRLD-04 the search finds decisions by app, those it looked up included: " + string.Join(" | ", byApp.Select(r => r.Domain + " " + r.App + " " + r.Count)));
             performance.ControlDSearchForVerification(""); performance.ControlDRangeForVerification("24 hours"); await Task.Delay(50); await performance.ControlDLoadForVerification; await settle();
             var shown = performance.ControlDStatusForVerification;
             check(performance.ControlDRowsForVerification.Length == 1508 && shown.Pills.Contains($"{2509:N0} decisions") && shown.Pills.Any(p => p.StartsWith("Collected "))
