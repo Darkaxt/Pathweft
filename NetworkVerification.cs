@@ -281,7 +281,8 @@ public partial class MainWindow
         CaptureNetwork("3b-traffic-columns-app");
         performance.NetworkAppForVerification(-1);await Task.Delay(50);await performance.NetworkLoadForVerification;await Settle();
         // NET-77: Lookups lists every app's DNS lookups, failed ones included, and names an app known only through its lookups.
-        long lookedAt=DateTimeOffset.UtcNow.ToUnixTimeSeconds();
+        // The zoom from NET-15 (z0..z1) is still applied here, and Lookups follows the shown range, so the spans sit inside it.
+        long lookedAt=z1.ToUnixTimeSeconds();int lookupsFrom=fake.Requests.Count;
         fake.DnsOnlyApps.Add(new{id=42,key=@"path:c:\tools\lookup-only.exe",kind="app",name="lookup-only.exe",path=@"C:\Tools\lookup-only.exe",publisher=(string)null,version=(string)null,signed=false,first_seen=Utc(started),last_seen=Utc(started)});
         lock(fake.LookupSpans)
         {
@@ -294,7 +295,7 @@ public partial class MainWindow
         check(performance.NetworkLookupsShownForVerification&&!performance.NetworkSummaryShownForVerification&&!performance.NetworkChartForVerification.IsVisible&&performance.NetworkNavigatorForVerification.IsVisible&&lookups.Length==3
             &&Lookup("blocked.example.com") is {AppName:"The curl executable",OutcomeText:"0.0.0.0 answer",Failed:0,Count:2,Type:"A"}
             &&Lookup("missing.example.org") is {AppName:"lookup-only.exe",OutcomeText:"No such name",Failed:3,Count:3,Type:"AAAA"},
-            "NET-77 Lookups lists each app's DNS lookups with the latest outcome and the failed ones, and names an app known only through its lookups: "+string.Join(" | ",lookups.Select(r=>$"{r.AppName} {r.Domain} {r.CountText} {r.OutcomeText}")));
+            "NET-77 Lookups lists each app's DNS lookups with the latest outcome and the failed ones, and names an app known only through its lookups: "+string.Join(" | ",lookups.Select(r=>$"{r.AppName} {r.Domain} {r.CountText} {r.OutcomeText}"))+" requests: "+string.Join(" | ",fake.Requests.Skip(lookupsFrom).Where(r=>r.Contains("\"op\":\"lookups\"")||r.Contains("\"op\":\"apps\""))));
         CaptureNetwork("3b-traffic-lookups");
         // NET-39: the world map, with the home country fixed for the check.
         var map=performance.NetworkMapForVerification;map.Home="ES";
