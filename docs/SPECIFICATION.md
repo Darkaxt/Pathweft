@@ -1,6 +1,10 @@
 # Pathweft specification
 
-Version 1.191 - 2026-12-15. Owner: Darkaxt.
+Version 1.192 - 2026-12-15. Owner: Darkaxt.
+
+### Laptop fans follow the cooler, Lenovo laptop controls plan (S203)
+
+Owner (2026-12-15) on the laptop's own fans: "I think this is worth implementing, but keeping optional, and probably we could make it proportional to the max speed"; and "we should consider pushing/integrating/importing as well \"Lenovo Legion Toolkit\" since it has a lot of redundancies and bloat features." Spec 1.192 adds THERM-24 in [THERMALS.md](THERMALS.md) and the Lenovo laptop controls plan in [LENOVO.md](LENOVO.md) (issue 62; stages LN1..LN5, each specified before it starts).
 
 ### DNS lookups per app, Control D decision details and laptop fans on their parts (S202)
 

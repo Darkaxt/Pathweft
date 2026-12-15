@@ -1,6 +1,10 @@
 # Every release's notes, newest first, shown by What's new (WhatsNewWindow.cs).
 # "## version | date | title", then the notes: "- " a point, a line in ** ** a heading, anything else a paragraph.
 
+## 1.1.232 | 2026-12-15 | Laptop fans follow the cooler
+- **Cooling**: on Lenovo laptops, Laptop fans follow the cooler (off by default) runs the laptop's own fans at the same share of their top speed as the cooler, while the laptop is in its Custom power mode.
+- **Cooling**: turning it off, closing the cooler control or sleep puts the laptop's earlier fan table back; if Lenovo's toolkit rewrites the table, Pathweft puts its own back within seconds.
+
 ## 1.1.231 | 2026-12-15 | DNS lookups per app
 - **Traffic Monitor**: a new Lookups view lists every name each app looked up, failed lookups included, with how often, when and how it was answered.
 - **Control D**: a blocked name now shows the app that asked for it, even though no connection followed.

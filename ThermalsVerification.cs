@@ -107,10 +107,12 @@ public partial class MainWindow
 
         var errors = new StringBuilder();
         string coolerLog = Path.Combine(root, "cooler-frames.log");
+        // THERM-24: the fake Lenovo firmware (Custom mode, two fans topping at 5,100 RPM, the default table 1..10).
+        File.WriteAllText(LaptopFake(root), LaptopState(255, [1, 2, 3, 4, 5, 6, 7, 8, 9, 10]));
         Process Service()
         {
             var start = new ProcessStartInfo(exe) { UseShellExecute = false, CreateNoWindow = true, RedirectStandardInput = true, RedirectStandardOutput = true, RedirectStandardError = true };
-            foreach (var a in new[] { "run", "--console", "--pipe", pipe, "--data", data, "--fixture", fixture, "--step-ms", "200", "--cooler-fake", coolerLog, "--thrm-pipe", thrmPipe }) start.ArgumentList.Add(a);
+            foreach (var a in new[] { "run", "--console", "--pipe", pipe, "--data", data, "--fixture", fixture, "--step-ms", "200", "--cooler-fake", coolerLog, "--thrm-pipe", thrmPipe, "--laptop-fake", LaptopFake(root) }) start.ArgumentList.Add(a);
             var p = Process.Start(start)!;
             p.OutputDataReceived += (_, _) => { }; p.ErrorDataReceived += (_, e) => { if (e.Data != null) lock (errors) errors.AppendLine(e.Data); };
             p.BeginOutputReadLine(); p.BeginErrorReadLine();
@@ -453,6 +455,16 @@ public partial class MainWindow
         }
     }
 
+    static string LaptopFake(string root) => Path.Combine(root, "laptop-fake.json");
+
+    static readonly int[] LaptopLevelRpm = [1700, 2100, 2500, 2900, 3300, 3700, 4100, 4500, 4800, 5100];
+
+    static string LaptopState(int mode, int[] table, int writes = 0) => JsonSerializer.Serialize(new
+    {
+        mode, table, writes,
+        fans = new[] { new { id = 1, max = 5100, levels = LaptopLevelRpm }, new { id = 2, max = 5100, levels = LaptopLevelRpm } },
+    });
+
     static async Task<CoolerInfo> CoolerStatusNow()
     {
         using var c = new CancellationTokenSource(3000);
@@ -527,6 +539,63 @@ public partial class MainWindow
         check(invalid != null && (await CoolerStatusNow())?.Config?.Active.Points.Length == 4, "THERM-17 a curve whose speed falls is refused and the curve is kept: " + invalid);
         await cooling.ModeForVerificationAsync("curve");
         await Until(async () => (await CoolerStatusNow()) is { CommandedRpm: 2600 });
+
+        // THERM-24: the laptop's own fans follow the cooler, in proportion to each top speed, only in Custom mode.
+        {
+            string fake = LaptopFake(root);
+            JsonElement Laptop() { try { return JsonDocument.Parse(SharedText(fake)).RootElement.Clone(); } catch (Exception e) when (e is IOException or JsonException) { return default; } }
+            int[] Table() => Laptop() is { ValueKind: JsonValueKind.Object } l ? l.GetProperty("table").EnumerateArray().Select(x => x.GetInt32()).ToArray() : [];
+            int Writes() => Laptop() is { ValueKind: JsonValueKind.Object } l ? l.GetProperty("writes").GetInt32() : -1;
+            async Task Put(int mode, int[] table)
+            {
+                int writes = Writes();
+                for (int i = 0; i < 20; i++)
+                {
+                    try { File.WriteAllText(fake, LaptopState(mode, table, writes)); return; }
+                    catch (IOException) { await Task.Delay(50); }
+                }
+            }
+            bool Is(int[] want) => Table().SequenceEqual(want);
+            int[] Flat(int level) => [.. Enumerable.Repeat(level, 8), Math.Max(3, level), Math.Max(5, level)];
+            await cooling.RefreshAsync(); await Dispatcher.InvokeAsync(UpdateLayout, DispatcherPriority.ApplicationIdle);
+            var option = cooling.LaptopFollowForVerification;
+            var before = await CoolerStatusNow();
+            check(option.Visibility == Visibility.Visible && option.IsChecked == false && before?.Laptop is { Supported: true, State: "off" } && Writes() == 0,
+                "THERM-24 the Cooling tab offers Laptop fans follow the cooler, off by default, and nothing is written to the laptop's fans: " + before?.Laptop?.State);
+            // 2,600 of the cooler's 4,000 RPM top gear = 65%: 3,315 of 5,100 RPM, the first level at or above it is level 6 (3,700).
+            await CoolerClient.SetAsync(new { laptop_follow = true }, CancellationToken.None);
+            CoolerInfo now = null;
+            bool six = await Until(async () => Is(Flat(6)) && (now = await CoolerStatusNow())?.Laptop is { State: "following", Level: 6 });
+            string frame = SharedLines(fake + ".log").LastOrDefault();
+            check(six && frame == "010000000000" + string.Concat(Enumerable.Repeat("0600", 10)) + new string('0', 2 * 38),
+                "THERM-24 on, the cooler at 2,600 of its 4,000 RPM top (65%) sets the laptop fans to level 6 (the first at or above 65% of 5,100 RPM), as the 64-byte firmware table: " + string.Join(",", Table()) + " " + frame);
+            // The owner's example: 80% of the cooler's top gives 80% of the laptop fans' top (4,080 of 5,100: level 7, 4,100 RPM).
+            await CoolerClient.SetAsync(new { mode = "fixed", rpm = 3200 }, CancellationToken.None);
+            check(await Until(() => Task.FromResult(Is(Flat(7)))), "THERM-24 the cooler at 3,200 RPM (80% of 4,000) puts the laptop fans at level 7 (4,100 RPM, the first at or above 80% of 5,100): " + string.Join(",", Table()));
+            // Slowing down waits a few seconds; the firmware's minimum stays at the hot end.
+            await CoolerClient.SetAsync(new { rpm = 800 }, CancellationToken.None);
+            check(await Until(() => Task.FromResult(Is(Flat(1))), 20000) && Is([1, 1, 1, 1, 1, 1, 1, 1, 3, 5]),
+                "THERM-24 the cooler at 800 RPM brings the laptop fans to level 1, keeping the firmware's minimum of 3 and 5 at the two hottest points: " + string.Join(",", Table()));
+            // Outside Custom mode nothing is written; the table returns when Custom does.
+            await Put(2, Table());
+            bool waits = await Until(async () => (await CoolerStatusNow())?.Laptop is { State: "needs_custom", PowerMode: 2 });
+            await cooling.RefreshAsync();
+            int writesOutside = Writes();
+            await Task.Delay(1500);
+            check(waits && Writes() == writesOutside && cooling.ChipsForVerification.Contains("Laptop fans need Custom mode"),
+                "THERM-24 in Balance mode Pathweft writes nothing and the Cooling tab says the laptop fans need Custom mode: " + string.Join(", ", cooling.ChipsForVerification));
+            await Put(255, [1, 2, 3, 4, 5, 6, 7, 8, 9, 10]);
+            check(await Until(() => Task.FromResult(Is(Flat(1)))), "THERM-24 back in Custom mode (Lenovo's preset written meanwhile) Pathweft writes its table again: " + string.Join(",", Table()));
+            // Another program rewrites the table while Custom stays on: Pathweft puts its own back.
+            await Put(255, [2, 2, 3, 4, 5, 6, 7, 8, 9, 10]);
+            check(await Until(() => Task.FromResult(Is(Flat(1))), 20000), "THERM-24 when another program rewrites the fan table Pathweft applies its own again within seconds: " + string.Join(",", Table()));
+            // Off: the table found before following started comes back.
+            await CoolerClient.SetAsync(new { laptop_follow = false }, CancellationToken.None);
+            check(await Until(() => Task.FromResult(Is([1, 2, 3, 4, 5, 6, 7, 8, 9, 10]))) && (await CoolerStatusNow())?.Laptop is { State: "off" },
+                "THERM-24 turning the option off writes back the laptop's earlier fan table: " + string.Join(",", Table()));
+            await CoolerClient.SetAsync(new { mode = "curve" }, CancellationToken.None);
+            await Until(async () => (await CoolerStatusNow()) is { CommandedRpm: 2600 });
+        }
 
         OpenThermals("page");
         await Until(() => Task.FromResult(performance.Selected == PerformancePanel.Thermals));

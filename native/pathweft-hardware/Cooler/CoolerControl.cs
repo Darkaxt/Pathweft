@@ -20,6 +20,7 @@ internal sealed class CoolerControl : IDisposable
     private readonly BlockingCollection<Action> work = new();
     private readonly CancellationTokenSource stop = new();
     private readonly Thread thread;
+    private readonly LaptopFollow laptop;
     private CoolerConfig config;
     private CoolerDevice device;
     private Reading latest;
@@ -37,8 +38,9 @@ internal sealed class CoolerControl : IDisposable
 
     /// open is null when no device may be opened (console mode without --cooler-fake); thrmPipe replaces the THRM process
     /// check for verification.
-    public CoolerControl(string directory, ServiceLog log, Func<ICoolerLink> open, string thrmPipe)
+    public CoolerControl(string directory, ServiceLog log, Func<ICoolerLink> open, string thrmPipe, ILaptopFirmware laptopFirmware = null)
     {
+        laptop = new LaptopFollow(laptopFirmware ?? new NoLaptopFirmware(), log);
         path = Path.Combine(directory, "cooler.json");
         this.log = log;
         this.open = open;
@@ -93,6 +95,7 @@ internal sealed class CoolerControl : IDisposable
                 commanded_rpm = lastTarget >= 0 ? lastTarget : (int?)null,
                 light_band = config.Lights == "smart_temp" && lightBand >= 0 ? lightBand : (int?)null,
                 gear_table = d?.GearTable,
+                laptop = laptop.Snapshot(),
                 config,
             };
         }
@@ -127,6 +130,7 @@ internal sealed class CoolerControl : IDisposable
             catch (OperationCanceledException) { break; }
         }
         Release(handBack: false);
+        laptop.Dispose();
     }
 
     private void Step()
@@ -137,6 +141,7 @@ internal sealed class CoolerControl : IDisposable
         if (!cfg.Enabled || suspended || thrmRunning)
         {
             Release(handBack: false);
+            laptop.Restore();
             SetState(suspended ? "suspended" : !cfg.Enabled ? "off" : "thrm_running");
             return;
         }
@@ -147,6 +152,7 @@ internal sealed class CoolerControl : IDisposable
         }
         if (device == null)
         {
+            laptop.Restore();
             if (Stopwatch.GetTimestamp() < nextConnect) return;
             Connect();
             if (device == null) return;
@@ -154,6 +160,14 @@ internal sealed class CoolerControl : IDisposable
         if (!replayed) Replay(cfg);
         if (!lightsApplied) ApplyLights(cfg);
         Control(cfg);
+        // THERM-24: the laptop's own fans follow the cooler's speed; on the safe fallback the firmware's own curve takes over.
+        if (cfg.LaptopFollow && !safeFallback && device != null)
+        {
+            int rpm = lastTarget >= 0 ? lastTarget : device.Status?.TargetRpm ?? 0;
+            int top = device.GearTable is { Length: > 0 } table && table.Max() > 0 ? table.Max() : 4000;
+            laptop.Follow(rpm, top);
+        }
+        else laptop.Restore();
     }
 
     private void CheckThrm()
@@ -454,6 +468,11 @@ internal sealed class CoolerControl : IDisposable
         if (powerOn is bool po) { next.PowerOnStart = po; hardware = true; }
         if (startStop != null) { next.SmartStartStop = startStop; hardware = true; }
         if (Bool(r, "suspend_turn_off") is bool sto) next.SuspendTurnOff = sto;
+        if (Bool(r, "laptop_follow") is bool follow)
+        {
+            if (follow && !laptop.Supported) throw new CoolerException("This PC has no Lenovo fan interface for Pathweft to set.");
+            next.LaptopFollow = follow;
+        }
         next.Normalize();
 
         // Apply to the device first; save only what the device accepted (THRM persists after a successful selection).
@@ -558,6 +577,7 @@ internal sealed class CoolerControl : IDisposable
                     catch (CoolerException ex) { log.Write("Cooler: turning off before sleep failed: " + ex.Message); }
                 }
                 Release(handBack: false);
+                laptop.Restore("suspended", now: true);
                 suspended = true;
                 SetState("suspended");
             }

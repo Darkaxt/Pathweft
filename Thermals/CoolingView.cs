@@ -221,7 +221,8 @@ internal sealed class CoolingView : Grid
     readonly TextBox colours = new() { MinWidth = 200, Margin = new(0, 0, 8, 6), VerticalAlignment = VerticalAlignment.Center };
     readonly WrapPanel bands = new() { VerticalAlignment = VerticalAlignment.Center };
     readonly CheckBox gearLight = new() { Content = "Gear light", Margin = new(0, 3, 16, 3) }, powerOn = new() { Content = "Start with the PC", Margin = new(0, 3, 16, 3) },
-        sleepOff = new() { Content = "Fan and lights off while asleep", Margin = new(0, 3, 16, 3) };
+        sleepOff = new() { Content = "Fan and lights off while asleep", Margin = new(0, 3, 16, 3) },
+        laptopFollow = new() { Content = "Laptop fans follow the cooler", Margin = new(0, 3, 16, 3), Visibility = Visibility.Collapsed };
     readonly ComboBox startStop = new() { MinWidth = 130, Margin = new(0, 0, 8, 0), DisplayMemberPath = "Name" };
     readonly DispatcherTimer timer = new() { Interval = TimeSpan.FromSeconds(1) }, brightnessDelay = new() { Interval = TimeSpan.FromMilliseconds(450) };
     CoolerInfo info;
@@ -349,7 +350,10 @@ internal sealed class CoolingView : Grid
         gearLight.Click += (_, _) => _ = Send(new { gear_light = gearLight.IsChecked == true });
         powerOn.Click += (_, _) => _ = Send(new { power_on_start = powerOn.IsChecked == true });
         sleepOff.Click += (_, _) => _ = Send(new { suspend_turn_off = sleepOff.IsChecked == true });
-        foreach (var b in new[] { gearLight, powerOn, sleepOff }) { AutomationProperties.SetName(b, (string)b.Content); device.Children.Add(b); }
+        // THERM-24: a Lenovo laptop's own fans run at the same share of their top speed as the cooler (off by default).
+        laptopFollow.ToolTip = "The laptop's own fans run at the same share of their top speed as the cooler (80% of the cooler's top gear sets them to 80% of theirs). Works while the laptop is in its Custom power mode; turning it off puts the laptop's earlier fan table back";
+        laptopFollow.Click += (_, _) => _ = Send(new { laptop_follow = laptopFollow.IsChecked == true });
+        foreach (var b in new[] { gearLight, powerOn, sleepOff, laptopFollow }) { AutomationProperties.SetName(b, (string)b.Content); device.Children.Add(b); }
         startStop.SetResourceReference(StyleProperty, "PreviewClipCombo"); AutomationProperties.SetName(startStop, "Smart start and stop");
         startStop.ToolTip = "The cooler's own start and stop with the PC";
         foreach (var (id, name) in new[] { ("off", "Smart start/stop off"), ("immediate", "Start/stop at once"), ("delayed", "Start/stop delayed") }) startStop.Items.Add(new Choice(id, name));
@@ -430,6 +434,19 @@ internal sealed class CoolingView : Grid
         if (info.ControlTemp is int temp) Add($"Curve at {temp}°C", "TransferWarn", "The temperature the curve follows, after smoothing");
         if (info.Realtime == false && info.Gear != null) Add("Gear " + CoolerClient.GearName(info.Gear), "Muted");
         if (info.LightBand is int band && info.Config?.Bands is { } b && band < b.Length) Add($"Lights preset {b[band].Preset}", "Muted", $"From {b[band].MinTemp}°C");
+        if (info.Config?.LaptopFollow == true && info.Laptop is { } laptop)
+        {
+            string modeName = CoolerLaptopInfo.ModeName(laptop.PowerMode);
+            switch (laptop.State)
+            {
+                case "following": Add("Laptop fans level " + laptop.Level + " of 10", "Accent", "The laptop's fan table follows the cooler's share of its top speed"); break;
+                case "needs_custom": Add("Laptop fans need Custom mode", "TransferWarn", "The laptop is in " + modeName + " mode; its fans follow the cooler only in Custom mode (Fn+Q or Lenovo's toolkit). Pathweft never changes the power mode"); break;
+                case "unsupported": Add("No Lenovo fan table", "Muted", "This PC has no Lenovo fan interface"); break;
+                case "error": Add("Laptop fans: " + laptop.Error, "RiskHigh"); break;
+            }
+            if (laptop.OtherWriter && laptop.State == "following")
+                Add("Lenovo toolkit also sets the fans", "TransferWarn", "Lenovo Legion Toolkit writes the same fan table on its own events; Pathweft puts its table back within seconds");
+        }
         if (info.Config?.Imported is { } at) Add("THRM settings imported " + at.ToLocalTime().ToString("g", CultureInfo.CurrentCulture), "Muted");
         if (!string.IsNullOrEmpty(info.Error)) Add(info.Error, "RiskHigh");
     }
@@ -488,6 +505,8 @@ internal sealed class CoolingView : Grid
             if (cfg.Lights == "smart_temp")
                 foreach (var (min, preset) in cfg.Bands) bands.Children.Add(PerformanceDetailBar.Chip($"From {min}°C: preset {preset}", "Muted"));
             gearLight.IsChecked = cfg.GearLight; powerOn.IsChecked = cfg.PowerOnStart; sleepOff.IsChecked = cfg.SuspendTurnOff;
+            laptopFollow.IsChecked = cfg.LaptopFollow;
+            laptopFollow.Visibility = info.Laptop?.Supported == true || cfg.LaptopFollow ? Visibility.Visible : Visibility.Collapsed;
             startStop.SelectedItem = startStop.Items.Cast<Choice>().FirstOrDefault(c => c.Id == cfg.SmartStartStop);
         }
         finally { filling = false; }
@@ -549,6 +568,7 @@ internal sealed class CoolingView : Grid
     }
 
 #if DEBUG
+    internal CheckBox LaptopFollowForVerification => laptopFollow;
     internal CoolerInfo InfoForVerification => info;
     internal Button ImportButtonForVerification => import;
     internal string BrightnessTextForVerification => brightnessText.Visibility == Visibility.Visible ? brightnessText.Text : null;

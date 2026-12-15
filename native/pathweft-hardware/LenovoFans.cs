@@ -1,7 +1,8 @@
 // THERM-23: a Lenovo laptop's own fans. LibreHardwareMonitor has no reader for Lenovo's embedded controller, but the
 // firmware answers through its WMI interface (root\WMI, administrators and LocalSystem only): LENOVO_OTHER_METHOD
 // GetFeatureValue returns the CPU and GPU fan speeds, and LENOVO_FAN_TABLE_DATA holds each fan's maximum.
-// Read only: no Set method is ever called. Machines without these classes report no fans from here.
+// This reader calls no Set method (Cooler/LaptopFans.cs writes the fan table, THERM-24). Machines without these classes
+// report no fans from here.
 using System.Diagnostics;
 using System.Management;
 

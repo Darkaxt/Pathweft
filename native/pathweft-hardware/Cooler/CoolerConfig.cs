@@ -59,6 +59,8 @@ internal sealed class CoolerConfig
     public bool PowerOnStart { get; set; }
     public string SmartStartStop { get; set; } = "off";
     public bool SuspendTurnOff { get; set; }
+    /// THERM-24: a Lenovo laptop's own fans follow the cooler's speed (off by default).
+    public bool LaptopFollow { get; set; }
     public DateTimeOffset? Imported { get; set; }
 
     public static int[][] DefaultCurve() =>
@@ -178,7 +180,7 @@ internal sealed class CoolerConfig
         try { root = JsonNode.Parse(text); }
         catch (JsonException) { throw new CoolerException("THRM's settings file is not valid JSON"); }
         if (root is not JsonObject o) throw new CoolerException("THRM's settings file is not a JSON object");
-        var c = new CoolerConfig { Enabled = current.Enabled, Imported = DateTimeOffset.UtcNow, Profiles = [] };
+        var c = new CoolerConfig { Enabled = current.Enabled, LaptopFollow = current.LaptopFollow, Imported = DateTimeOffset.UtcNow, Profiles = [] };
         var smart = o["smartControl"] as JsonObject;
         var byProfile = smart?["learnedOffsetsByProfile"] as JsonObject;
         if (o["fanCurveProfiles"] is JsonArray profiles)

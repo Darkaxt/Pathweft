@@ -13,6 +13,7 @@ public partial class SettingsWindow
     bool thermalsBuilding;
 #if DEBUG
     internal StackPanel ThermalsRowsForVerification => ThermalsRows;
+    internal CheckBox LaptopCheckForVerification => ThermalsRows.Children.OfType<CheckBox>().FirstOrDefault(b => b.Content as string == "Laptop fans follow the cooler (Lenovo laptops)");
     internal CheckBox CoolerCheckForVerification => ThermalsRows.Children.OfType<CheckBox>().FirstOrDefault(b => b.Content as string == "Control the cooler fan and lights (Flydigi BS2 and BS3)");
 #endif
 
@@ -115,18 +116,39 @@ public partial class SettingsWindow
             }
             finally { import.IsEnabled = true; }
         };
-        ThermalsRows.Children.Add(cooler); ThermalsRows.Children.Add(coolerState); ThermalsRows.Children.Add(import);
-        _ = LoadCooler(cooler, import, State);
+        // THERM-24: a Lenovo laptop's own fans follow the cooler; shown only when the service finds the firmware interface.
+        var laptop = new CheckBox { Content = "Laptop fans follow the cooler (Lenovo laptops)", Margin = new Thickness(0, 3, 0, 3), Visibility = Visibility.Collapsed,
+            ToolTip = "The laptop's own fans run at the same share of their top speed as the cooler, while the laptop is in its Custom power mode. Off puts the laptop's earlier fan table back." };
+        laptop.Click += async (_, _) =>
+        {
+            bool on = laptop.IsChecked == true;
+            laptop.IsEnabled = false;
+            try
+            {
+                var answer = await CoolerClient.SetAsync(new { laptop_follow = on }, CancellationToken.None);
+                if (answer == null) { laptop.IsChecked = !on; State(HardwareClient.Shared.LastError ?? "The hardware service is not running", "RiskHigh"); }
+                else State(on ? "The laptop fans follow the cooler" : "The laptop fans run on their own table", on ? "NetworkAllowed" : "Muted");
+            }
+            catch (Exception ex) when (ex is InvalidOperationException or OperationCanceledException or System.IO.IOException)
+            {
+                laptop.IsChecked = !on; State(ex.Message, "RiskHigh");
+            }
+            finally { laptop.IsEnabled = true; }
+        };
+        ThermalsRows.Children.Add(cooler); ThermalsRows.Children.Add(laptop); ThermalsRows.Children.Add(coolerState); ThermalsRows.Children.Add(import);
+        _ = LoadCooler(cooler, laptop, import, State);
         thermalsBuilding = false;
     }
 
-    static async Task LoadCooler(CheckBox cooler, Button import, Action<string, string> state)
+    static async Task LoadCooler(CheckBox cooler, CheckBox laptop, Button import, Action<string, string> state)
     {
         try
         {
             using var cancel = new CancellationTokenSource(TimeSpan.FromSeconds(5));
             if (await CoolerClient.StatusAsync(cancel.Token) is not { } info) { state(HardwareClient.Shared.LastError ?? "The hardware service is not running", "Muted"); return; }
             cooler.IsChecked = info.Enabled; cooler.IsEnabled = import.IsEnabled = true;
+            laptop.IsChecked = info.Config?.LaptopFollow == true;
+            laptop.Visibility = info.Laptop?.Supported == true || laptop.IsChecked == true ? Visibility.Visible : Visibility.Collapsed;
             state(CoolerClient.StateText(info.State) + (info.Model != null ? " · " + info.Model : ""), info.State switch { "connected" => "NetworkAllowed", "thrm_running" or "no_device" => "TransferWarn", _ => "Muted" });
         }
         catch (Exception ex) when (ex is InvalidOperationException or OperationCanceledException or System.IO.IOException)

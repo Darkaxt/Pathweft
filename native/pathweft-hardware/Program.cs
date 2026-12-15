@@ -40,7 +40,7 @@ internal static class Program
         var options = new Dictionary<string, string>(StringComparer.Ordinal);
         for (int i = 2; i < args.Length; i += 2)
         {
-            if (i + 1 == args.Length || args[i] is not ("--pipe" or "--data" or "--fixture" or "--step-ms" or "--cooler-fake" or "--thrm-pipe") || !options.TryAdd(args[i], args[i + 1]))
+            if (i + 1 == args.Length || args[i] is not ("--pipe" or "--data" or "--fixture" or "--step-ms" or "--cooler-fake" or "--thrm-pipe" or "--laptop-fake") || !options.TryAdd(args[i], args[i + 1]))
                 throw new ArgumentException("Invalid console options.");
         }
         if (!options.TryGetValue("--pipe", out string pipe) || string.IsNullOrWhiteSpace(pipe) || pipe.Contains('\\') || pipe.Contains('/') ||
@@ -55,13 +55,15 @@ internal static class Program
         // Console mode never opens a real cooler: only the emulator (THERM-14), whose frames go to the given log.
         options.TryGetValue("--cooler-fake", out string coolerFake);
         options.TryGetValue("--thrm-pipe", out string thrmPipe);
+        // Nor the laptop's firmware: only the fake (THERM-24), a state file the verification controls.
+        options.TryGetValue("--laptop-fake", out string laptopFake);
         Directory.CreateDirectory(directory);
         using var stop = new CancellationTokenSource();
         ConsoleCancelEventHandler handler = (_, e) => { e.Cancel = true; stop.Cancel(); };
         Console.CancelKeyPress += handler;
         try
         {
-            var run = Run(directory, pipe, fixture, step, stop.Token, console: true, coolerFake, thrmPipe);
+            var run = Run(directory, pipe, fixture, step, stop.Token, console: true, coolerFake, thrmPipe, laptopFake);
             var input = Task.Run(() => { while (!stop.IsCancellationRequested && Console.ReadLine() != null) { } });
             Task.WhenAny(run, input).GetAwaiter().GetResult();
             stop.Cancel();
@@ -74,11 +76,12 @@ internal static class Program
     public static volatile Cooler.CoolerControl ActiveCooler;
 
     public static async Task Run(string directory, string pipe, string fixture, int step, CancellationToken stop, bool console = false,
-        string coolerFake = null, string thrmPipe = null)
+        string coolerFake = null, string thrmPipe = null, string laptopFake = null)
     {
         var log = new ServiceLog(directory);
         Func<Cooler.ICoolerLink> open = !console ? Cooler.HidCoolerLink.Open : coolerFake == null ? null : () => new Cooler.FakeCoolerLink(coolerFake);
-        using var cooler = new Cooler.CoolerControl(directory, log, open, thrmPipe);
+        Cooler.ILaptopFirmware laptop = !console ? new Cooler.WmiLaptopFirmware() : laptopFake == null ? null : new Cooler.FakeLaptopFirmware(laptopFake);
+        using var cooler = new Cooler.CoolerControl(directory, log, open, thrmPipe, laptop);
         ActiveCooler = cooler;
         var sampler = new Sampler(directory, fixture, step, log, cooler);
         using var lifetime = CancellationTokenSource.CreateLinkedTokenSource(stop);
