@@ -513,7 +513,7 @@ public partial class MainWindow
         {
             var back = performance.ThermalsBackForVerification;
             Rect backRect = back.TransformToAncestor(this).TransformBounds(new Rect(back.RenderSize)), captionRect = CaptionButtons.TransformToAncestor(this).TransformBounds(new Rect(CaptionButtons.RenderSize));
-            var import = cooling.ImportForVerification;
+            var import = cooling.ImportButtonForVerification;
             double importRight = import.TransformToAncestor(cooling).Transform(new Point(import.ActualWidth, 0)).X;
             check(!backRect.IntersectsWith(captionRect) && cooling.ActualWidth - importRight < 4,
                 $"THERM-19 Back to files clears the caption buttons ({backRect} vs {captionRect}) and Import THRM settings sits at the right ({importRight:0} of {cooling.ActualWidth:0})");

@@ -110,7 +110,7 @@ internal sealed partial class PerformancePanel
     // NET-27: the window's caption buttons overlay the card's top-right corner; the one-row header keeps clear of them.
     // The window's caption buttons sit over the top right of the Network and Thermals pages; their headers keep clear of them.
     double captionInset;
-    internal double CaptionInset{set{captionInset=Math.Max(0,value);networkHeading.Margin=new Thickness(0,0,captionInset,8);if(thermalsHeading!=null)thermalsHeading.Margin=new Thickness(0,0,captionInset,8);}}
+    internal double CaptionInset{set{captionInset=Math.Max(0,value);networkHeading.Margin=new Thickness(0,0,captionInset,8);if(thermalsTop!=null)thermalsTop.Margin=new Thickness(0,0,captionInset,8);}}
     bool networkOnly;
     readonly Border networkAppsPanel=new(){Width=300,Margin=new(0,0,12,0),Padding=new(0,0,10,0),BorderThickness=new(0,0,1,0),Visibility=Visibility.Collapsed};
     readonly TextBox networkAppSearch=new(){Margin=new(0,0,0,6),Visibility=Visibility.Collapsed};

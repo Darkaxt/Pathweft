@@ -20,7 +20,7 @@ internal sealed partial class PerformancePanel
     readonly Queue<(DateTimeOffset Time,double? Value)> thermalsLine=new();
     readonly DispatcherTimer thermalsTimer=new(){Interval=TimeSpan.FromSeconds(1)};
     Button thermalsCard;
-    Grid thermalsPage,thermalsHeading;
+    Grid thermalsPage,thermalsTop;
     ThermalsView thermalsView;
     CoolingView coolingView;
     ComponentsView componentsView;
@@ -39,7 +39,7 @@ internal sealed partial class PerformancePanel
     internal string CpuSubtitleForVerification=>subtitles[Cpu].Text;
     internal string GpuSubtitleForVerification=>subtitles[Gpu].Text;
     internal CoolingView CoolingViewForVerification=>coolingView;
-    internal FrameworkElement ThermalsBackForVerification=>thermalsHeading?.Children.OfType<FrameworkElement>().First(e=>Grid.GetColumn(e)==2);
+    internal FrameworkElement ThermalsBackForVerification=>thermalsTop?.Children.OfType<FrameworkElement>().First(e=>Grid.GetColumn(e)==2);
     internal ComponentsView ComponentsViewForVerification=>componentsView;
     internal void ThermalsTabForVerification(int index)=>ShowThermalsTab(index);
     internal int ThermalsTabShownForVerification=>thermalsTab;
@@ -141,7 +141,7 @@ internal sealed partial class PerformancePanel
             var watcher=thermalsStability;_ = Task.Run(()=>watcher.Start(TimeSpan.FromDays(7)));
             thermalsPage=new Grid();thermalsPage.RowDefinitions.Add(new(){Height=GridLength.Auto});thermalsPage.RowDefinitions.Add(new(){Height=new GridLength(1,GridUnitType.Star)});
             // THERM-19, THERM-23: one header row as on the Network pages; the internal tabs in the middle.
-            var heading=thermalsHeading=new Grid{Margin=new(0,0,captionInset,8)};
+            var heading=thermalsTop=new Grid{Margin=new(0,0,captionInset,8)};
             foreach(var width in new[]{new GridLength(1,GridUnitType.Star),GridLength.Auto,new GridLength(1,GridUnitType.Star)})heading.ColumnDefinitions.Add(new(){Width=width});
             var title=new TextBlock{Text="Thermals",FontSize=16,VerticalAlignment=VerticalAlignment.Center};title.SetResourceReference(TextBlock.ForegroundProperty,"Palette.E8EEF6");heading.Children.Add(title);
             (string Glyph,string Label)[] tabs=[(ThermalsView.TemperatureGlyph,"Temperatures"),("\uE950","Components"),("\uE7BA","Stability events"),("\uEC4A","Cooling")];

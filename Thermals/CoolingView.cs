@@ -546,7 +546,7 @@ internal sealed class CoolingView : Grid
 
 #if DEBUG
     internal CoolerInfo InfoForVerification => info;
-    internal Button ImportForVerification => import;
+    internal Button ImportButtonForVerification => import;
     internal string[] ChipsForVerification => chips.Children.OfType<Border>().Select(b => ((TextBlock)b.Child).Text).ToArray();
     internal string ResultForVerification => result.Children.OfType<Border>().Select(b => ((TextBlock)b.Child).Text).FirstOrDefault();
     internal CoolerCurveChart ChartForVerification => chart;
