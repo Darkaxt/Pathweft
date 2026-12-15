@@ -12,7 +12,8 @@ param(
     [Parameter(Mandatory)][string]$Scratch,
     [string]$Compiler='D:\Tools\InnoSetup\6.7.4\ISCC.exe',
     [string]$Script=(Join-Path (Split-Path $PSScriptRoot) 'installer/Pathweft.iss'),
-    [string[]]$Define=@()
+    [string[]]$Define=@(),
+    [switch]$RequirePreviousRelease
 )
 $ErrorActionPreference='Stop'
 function Read-Manifest([string]$path){
@@ -28,6 +29,12 @@ $version=$next.version
 # newest first; a release's own manifest or a newer one among the bases is left out
 $seen=[Collections.Generic.HashSet[string]]::new();$bases=@($BaseManifest|ForEach-Object{Read-Manifest $_}|Where-Object{[version]$_.version -lt [version]$version}|Sort-Object {[version]$_.version} -Descending|Where-Object{$seen.Add($_.version)})
 if($bases.Count -eq 0){throw "No base older than $version."}
+# LIGHT-05: the previous published release must be a base, or its users get the full installer instead of the light update.
+$repo=Split-Path $PSScriptRoot
+if($RequirePreviousRelease){
+    $published=@(git -C $repo tag --list 'v*' 2>$null|ForEach-Object{$_.Substring(1)}|Where-Object{$_ -match '^\d+\.\d+\.\d+$' -and [version]$_ -lt [version]$version}|Sort-Object {[version]$_} -Descending)
+    if($published.Count -and !($bases|Where-Object{$_.version -eq $published[0]})){throw "The previous release $($published[0]) has no base manifest; its users would download the full installer instead of the light update."}
+}
 $base=$bases[0]
 $scratchRoot=[IO.Path]::GetFullPath($Scratch)
 $stage=Join-Path $scratchRoot 'light-files'
