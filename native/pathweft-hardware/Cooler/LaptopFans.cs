@@ -325,9 +325,9 @@ internal sealed class LaptopFollow : IDisposable
             {
                 if (Due(ref nextMode, TimeSpan.FromSeconds(3)))
                 {
-                    int now = firmware.PowerMode();
-                    lock (sync) mode = now;
-                    if (now == Custom)
+                    int current = firmware.PowerMode();
+                    lock (sync) mode = current;
+                    if (current == Custom)
                     {
                         firmware.SetTable(saved);
                         ours = false;
