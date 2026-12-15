@@ -68,16 +68,6 @@ internal sealed class PerformanceTimeline : FrameworkElement
     internal PerformanceFact[] MarkerGroupEventsForVerification(int index)=>groups[index].Events;
     internal void OpenMarkersForVerification(int index){var g=groups[index];markerPress=g.Bounds;MarkerRelease(new Point(g.Bounds.X+g.Bounds.Width/2,g.Bounds.Y+g.Bounds.Height/2));}
     internal void PressMarkerForVerification(int index)=>markerPress=groups[index].Bounds;
-    // The card opens when the button is released over a marker: a popup that closes on an outside click, opened on the press,
-    // took the release over the marker as that click and closed again (MONITOR-34, S206).
-    Rect? markerPress;
-    bool MarkerRelease(Point p)
-    {
-        if(markerPress==null)return false;
-        markerPress=null;var g=groups.FirstOrDefault(x=>x.Bounds.Contains(p));
-        if(g.Events!=null){cursor=g.Events[0].Time;MarkersOpened?.Invoke(g.Events,g.Bounds);InvalidateVisual();}
-        return true;
-    }
     internal int EventCountForVerification=>events.Length;
     internal int PointCountForVerification=>points.Length;
     internal void HoverForVerification(DateTimeOffset time){hover=time;MomentHovered?.Invoke(time);}
@@ -350,6 +340,16 @@ internal sealed class PerformanceTimeline : FrameworkElement
         Cursor=group.Events==null?Cursors.Cross:Cursors.Hand;
     }
     protected override void OnMouseLeave(MouseEventArgs e){base.OnMouseLeave(e);hover=null;InvalidateVisual();}
+    // The card opens when the button is released over a marker: a popup that closes on an outside click, opened on the press,
+    // took the release over the marker as that click and closed again (MONITOR-34, S206).
+    Rect? markerPress;
+    bool MarkerRelease(Point p)
+    {
+        if(markerPress==null)return false;
+        markerPress=null;var g=groups.FirstOrDefault(x=>x.Bounds.Contains(p));
+        if(g.Events!=null){cursor=g.Events[0].Time;MarkersOpened?.Invoke(g.Events,g.Bounds);InvalidateVisual();}
+        return true;
+    }
     protected override void OnMouseLeftButtonDown(MouseButtonEventArgs e)
     {
         base.OnMouseLeftButtonDown(e);Focus();markerPress=null;if(points.Length==0)return;
