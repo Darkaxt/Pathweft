@@ -185,12 +185,21 @@ internal sealed class FakeCoolerLink : ICoolerLink
     private int gear = 2, rpm, target, tier = 3;
     private bool rgb = true;
 
-    public FakeCoolerLink(string log) { this.log = log; File.AppendAllText(log, ""); }
+    /// THERM-25: while <log>.unplugged exists the emulator is gone: it cannot be opened, writes fail and reads error.
+    public FakeCoolerLink(string log)
+    {
+        this.log = log;
+        if (Unplugged) throw new IOException("Fake cooler: unplugged.");
+        File.AppendAllText(log, "");
+    }
+
+    private bool Unplugged => File.Exists(log + ".unplugged");
 
     public ushort Product => CoolerProtocol.Bs2Pro;
 
     public void Write(byte[] report)
     {
+        if (Unplugged) throw new IOException("Fake cooler: unplugged.");
         if (!CoolerProtocol.TryParse(report, out var frame) || !frame.ChecksumOk) throw new IOException("Fake cooler: malformed report.");
         CoolerProtocol.Validate(frame.Command, frame.Payload);
         lock (sync)
@@ -240,6 +249,7 @@ internal sealed class FakeCoolerLink : ICoolerLink
 
     public int Read(byte[] buffer, int timeoutMs)
     {
+        if (Unplugged) throw new IOException("Fake cooler: unplugged.");
         lock (sync)
         {
             if (answers.TryDequeue(out var answer))

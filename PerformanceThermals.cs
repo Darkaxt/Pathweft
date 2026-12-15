@@ -118,10 +118,12 @@ internal sealed partial class PerformancePanel
         }
         if(!shown){Refresh();return;}
         var r=now.Reading;var settings=ThermalsSettings.Read();
-        thermalsValue.Text=now.Stale?"--°C":ThermalsMetrics.Temp(r.CpuTemp);
-        thermalsSubtitle.Text=now.Stale?"Reading is stale":"GPU "+ThermalsMetrics.Temp(r.GpuTemp)+(r.CpuTemp==null?" · CPU needs PawnIO":"")
-            +(now.Cooler is {Rpm:int fan}?" · Fan "+fan.ToString("N0",System.Globalization.CultureInfo.CurrentCulture)+" RPM":"");
-        thermalsValue.SetResourceReference(TextBlock.ForegroundProperty,r.CpuTemp is {} t&&t>=settings.CpuHot?"RiskHigh":r.CpuTemp is {} w&&w>=settings.CpuWarn?"TransferWarn":"Palette.E8EEF6");
+        // THERM-27: the CPU and the GPU side by side (the owner: several fans, so no single fan speed here); the colour
+        // follows the part closer to its limits.
+        thermalsValue.Text=now.Stale?"--°C":r.CpuTemp==null?ThermalsMetrics.Temp(r.GpuTemp):ThermalsMetrics.Temp(r.CpuTemp)+" · "+ThermalsMetrics.Temp(r.GpuTemp);
+        thermalsSubtitle.Text=now.Stale?"Reading is stale":r.CpuTemp==null?"GPU · CPU needs PawnIO":"CPU · GPU";
+        int level=now.Stale?0:Math.Max(r.CpuTemp is {} c?(c>=settings.CpuHot?2:c>=settings.CpuWarn?1:0):0,r.GpuTemp is {} g?(g>=settings.GpuHot?2:g>=settings.GpuWarn?1:0):0);
+        thermalsValue.SetResourceReference(TextBlock.ForegroundProperty,level==2?"RiskHigh":level==1?"TransferWarn":"Palette.E8EEF6");
         var at=now.Time??DateTimeOffset.UtcNow;
         if(thermalsLine.Count==0||thermalsLine.Last().Time<at)thermalsLine.Enqueue((at,now.Stale?null:r.CpuTemp));
         while(thermalsLine.Count>0&&at-thermalsLine.Peek().Time>PerformanceGraph.CardWindow)thermalsLine.Dequeue();

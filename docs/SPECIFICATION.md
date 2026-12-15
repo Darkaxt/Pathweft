@@ -1,6 +1,6 @@
 # Pathweft specification
 
-Version 1.192 - 2026-12-15. Owner: Darkaxt.
+Version 1.193 - 2026-12-15. Owner: Darkaxt.
 
 ### Laptop fans follow the cooler, Lenovo laptop controls plan (S203)
 

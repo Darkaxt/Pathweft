@@ -171,9 +171,47 @@ internal sealed class LaptopFollow : IDisposable
     private int level = -1, mode = -1;
     private bool othersRunning;
 
-    public LaptopFollow(ILaptopFirmware firmware, ServiceLog log) { this.firmware = firmware; this.log = log; }
+    private readonly string savedPath;
+
+    /// savedPath keeps the table found before following started (THERM-25), so a service restart while Pathweft's table
+    /// is in the firmware still restores the laptop's own table, not Pathweft's.
+    public LaptopFollow(ILaptopFirmware firmware, ServiceLog log, string savedPath = null)
+    {
+        this.firmware = firmware;
+        this.log = log;
+        this.savedPath = savedPath;
+        if (LoadSaved() is int[] earlier) { saved = earlier; ours = true; }
+    }
 
     public bool Supported => firmware.Supported;
+
+    /// Pathweft's table is in the firmware and the cooler drives it.
+    public bool Following { get { lock (sync) return state == "following"; } }
+
+    private int[] LoadSaved()
+    {
+        try
+        {
+            if (savedPath == null || !File.Exists(savedPath)) return null;
+            int[] table = JsonSerializer.Deserialize<int[]>(File.ReadAllText(savedPath));
+            return Valid(table) ? table[..10] : null;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or JsonException) { return null; }
+    }
+
+    private void StoreSaved(int[] table)
+    {
+        if (savedPath == null) return;
+        try
+        {
+            if (table == null) File.Delete(savedPath);
+            else File.WriteAllText(savedPath, JsonSerializer.Serialize(table));
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { log.Write("Laptop fans: keeping the earlier table failed: " + ex.Message); }
+    }
+
+    /// A table Pathweft writes: every point at the same level, or the firmware's minimum where that is higher.
+    internal static bool Flat(int[] table) => Valid(table) && Enumerable.Range(1, 10).Any(l => table.Take(10).SequenceEqual(TableFor(l)));
 
     public object Snapshot()
     {
@@ -293,8 +331,11 @@ internal sealed class LaptopFollow : IDisposable
     {
         if (saved == null)
         {
+            // A flat table found here is Pathweft's own from before a restart without its saved copy: never keep it as
+            // the laptop's table, or a later restore would leave the fans at one fixed level.
             int[] before = firmware.Table();
-            saved = before ?? Default;
+            saved = before != null && !Flat(before) ? before : Default;
+            StoreSaved(saved);
         }
         firmware.SetTable(table);
         ours = true;
@@ -332,7 +373,8 @@ internal sealed class LaptopFollow : IDisposable
                         firmware.SetTable(saved);
                         ours = false;
                         saved = null;
-                        log.Write("Laptop fans: the earlier fan table is back.");
+                        StoreSaved(null);
+                        log.Write(next == "cooler_lost" ? "Laptop fans: the cooler is gone; the laptop's own fan table is back." : "Laptop fans: the earlier fan table is back.");
                     }
                 }
             }

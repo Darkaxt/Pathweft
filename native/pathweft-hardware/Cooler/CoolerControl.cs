@@ -36,11 +36,19 @@ internal sealed class CoolerControl : IDisposable
     private readonly List<int> raw = new(), averages = new();
     private int lightBand = -1, lightPreset;
 
+    // THERM-26: steady-state learning (THRM monitoring.go): one observer per active curve, offsets saved every 3 minutes
+    // and before sleep and stop.
+    private SteadyObserver observer;
+    private string observerKey;
+    private bool learnedUnsaved;
+    private long lastLearnSave;
+    private DateTimeOffset? learnedAt;
+
     /// open is null when no device may be opened (console mode without --cooler-fake); thrmPipe replaces the THRM process
     /// check for verification.
     public CoolerControl(string directory, ServiceLog log, Func<ICoolerLink> open, string thrmPipe, ILaptopFirmware laptopFirmware = null)
     {
-        laptop = new LaptopFollow(laptopFirmware ?? new NoLaptopFirmware(), log);
+        laptop = new LaptopFollow(laptopFirmware ?? new NoLaptopFirmware(), log, Path.Combine(directory, "laptop-fans.json"));
         path = Path.Combine(directory, "cooler.json");
         this.log = log;
         this.open = open;
@@ -96,6 +104,7 @@ internal sealed class CoolerControl : IDisposable
                 light_band = config.Lights == "smart_temp" && lightBand >= 0 ? lightBand : (int?)null,
                 gear_table = d?.GearTable,
                 laptop = laptop.Snapshot(),
+                learned_at = learnedAt,
                 config,
             };
         }
@@ -129,6 +138,7 @@ internal sealed class CoolerControl : IDisposable
             }
             catch (OperationCanceledException) { break; }
         }
+        SaveLearned(force: true);
         Release(handBack: false);
         laptop.Dispose();
     }
@@ -152,7 +162,8 @@ internal sealed class CoolerControl : IDisposable
         }
         if (device == null)
         {
-            laptop.Restore();
+            // THERM-25: the cooler is gone: the laptop's own table goes back at once, so its fans follow the temperature again.
+            laptop.Restore(cfg.LaptopFollow ? "cooler_lost" : "off", now: laptop.Following);
             if (Stopwatch.GetTimestamp() < nextConnect) return;
             Connect();
             if (device == null) return;
@@ -161,13 +172,15 @@ internal sealed class CoolerControl : IDisposable
         if (!lightsApplied) ApplyLights(cfg);
         Control(cfg);
         // THERM-24: the laptop's own fans follow the cooler's speed; on the safe fallback the firmware's own curve takes over.
-        if (cfg.LaptopFollow && !safeFallback && device != null)
+        // THERM-25: until the cooler's speed is known (just connected, no status yet) the laptop keeps its own table.
+        int rpm = lastTarget >= 0 ? lastTarget : device?.Status?.TargetRpm ?? -1;
+        if (cfg.LaptopFollow && !safeFallback && device != null && rpm >= 0)
         {
-            int rpm = lastTarget >= 0 ? lastTarget : device.Status?.TargetRpm ?? 0;
             int top = device.GearTable is { Length: > 0 } table && table.Max() > 0 ? table.Max() : 4000;
             laptop.Follow(rpm, top);
         }
-        else laptop.Restore();
+        else laptop.Restore(cfg.LaptopFollow && device != null ? "waiting" : "off");
+        SaveLearned(force: false);
     }
 
     private void CheckThrm()
@@ -327,7 +340,8 @@ internal sealed class CoolerControl : IDisposable
         averages.Add(average);
         if (averages.Count > 24) averages.RemoveAt(0);
         int control = average;
-        if (t.FilterSpikes) (control, _) = FilterSpike(average, averages, t.TargetTemp, t.Hysteresis);
+        bool suppressed = false;
+        if (t.FilterSpikes) (control, suppressed) = FilterSpike(average, averages, t.TargetTemp, t.Hysteresis);
         lock (sync) controlTemp = control;
 
         var (min, max) = Bounds(curve);
@@ -341,9 +355,51 @@ internal sealed class CoolerControl : IDisposable
             target = target > previous ? Math.Min(previous + t.RampUp, target) : target < previous ? Math.Max(previous - t.RampDown, target) : target;
             if (target > 0) target = Math.Clamp(target, min, max);
         }
-        if (!force && !ShouldSend(target, previous, t.MinChange, device.Status)) return;
-        try { device.SetRpm(target); lock (sync) lastTarget = target; }
-        catch (CoolerException) { lock (sync) lastTarget = -1; throw; }
+        if (force || ShouldSend(target, previous, t.MinChange, device.Status))
+        {
+            try { device.SetRpm(target); lock (sync) lastTarget = target; }
+            catch (CoolerException) { lock (sync) lastTarget = -1; throw; }
+        }
+        Learn(cfg, control, suppressed || filtered);
+    }
+
+    /// THERM-26 (THRM monitoring.go): while learning is on, each unsuppressed step is observed at the speed the fan
+    /// reports (else the commanded one); a steady point moves its offset. The offsets join the settings only while the
+    /// same curve is active; they are saved every 3 minutes, before sleep and at stop.
+    private void Learn(CoolerConfig cfg, int control, bool suppressed)
+    {
+        var profile = cfg.Active;
+        string key = profile.Id + ":" + string.Join(",", profile.Points.Select(p => p[0] + "/" + p[1]));
+        if (observer == null || key != observerKey) { observer = new SteadyObserver(profile.Points.Length); observerKey = key; }
+        if (!cfg.Tuning.Learning) { observer.Reset(); return; }
+        if (suppressed) return;
+        int observed = device.Status is { CurrentRpm: > 0 } s ? s.CurrentRpm : lastTarget;
+        var steady = observer.Observe(control, observed, profile.Points, cfg.Tuning);
+        if (!steady.Ready) return;
+        int[] offsets = SteadyObserver.Learn(steady, profile.Points, profile.Offsets, cfg.Tuning);
+        if (offsets == null) return;
+        lock (sync)
+        {
+            var current = config.Active;
+            if (config.ActiveProfile != profile.Id || current.Points.Length != profile.Points.Length
+                || current.Points.Where((p, i) => p[0] != profile.Points[i][0] || p[1] != profile.Points[i][1]).Any()) return;
+            current.Offsets = offsets;
+            learnedAt = DateTimeOffset.UtcNow;
+        }
+        learnedUnsaved = true;
+        log.Write($"Cooler: learned at {steady.MeanTemp}°C ({steady.MeanRpm} RPM): point {steady.Bucket + 1} offset {offsets[steady.Bucket]:+#;-#;0} RPM.");
+    }
+
+    private void SaveLearned(bool force)
+    {
+        if (!learnedUnsaved) return;
+        if (!force && lastLearnSave != 0 && Stopwatch.GetElapsedTime(lastLearnSave) < TimeSpan.FromMinutes(3)) return;
+        if (!force && lastLearnSave == 0) { lastLearnSave = Stopwatch.GetTimestamp(); return; }
+        CoolerConfig snapshot;
+        lock (sync) snapshot = config;
+        try { snapshot.Save(path); learnedUnsaved = false; }
+        catch (IOException ex) { log.Write("Cooler: saving the learned curve failed: " + ex.Message); }
+        lastLearnSave = Stopwatch.GetTimestamp();
     }
 
     private static int Positive(float? value) => value is > 0 ? (int)Math.Round(value.Value, MidpointRounding.AwayFromZero) : 0;
@@ -468,6 +524,9 @@ internal sealed class CoolerControl : IDisposable
         if (powerOn is bool po) { next.PowerOnStart = po; hardware = true; }
         if (startStop != null) { next.SmartStartStop = startStop; hardware = true; }
         if (Bool(r, "suspend_turn_off") is bool sto) next.SuspendTurnOff = sto;
+        if (Bool(r, "learning") is bool learning) next.Tuning.Learning = learning;
+        if (Choice(r, "learning_bias", ["balanced", "cooling", "quiet"]) is string bias) next.Tuning.Bias = bias;
+        if (Bool(r, "reset_learning") == true) { next.Active.Offsets = []; observer = null; learnedAt = null; }
         if (Bool(r, "laptop_follow") is bool follow)
         {
             if (follow && !laptop.Supported) throw new CoolerException("This PC has no Lenovo fan interface for Pathweft to set.");
@@ -555,6 +614,7 @@ internal sealed class CoolerControl : IDisposable
     {
         next.Save(path);
         lock (sync) config = next;
+        learnedUnsaved = false;
     }
 
     private object Answer(string outcome, string profile = null)
@@ -576,6 +636,7 @@ internal sealed class CoolerControl : IDisposable
                     try { device.SetRpm(0); device.LightsOff(); device.SetGearLight(false); }
                     catch (CoolerException ex) { log.Write("Cooler: turning off before sleep failed: " + ex.Message); }
                 }
+                SaveLearned(force: true);
                 Release(handBack: false);
                 laptop.Restore("suspended", now: true);
                 suspended = true;

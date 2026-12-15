@@ -204,6 +204,11 @@ internal sealed class CoolingView : Grid
     readonly Button save = new() { Content = "Save curve", Margin = new(0, 0, 8, 6) }, revert = new() { Content = "Undo changes", Margin = new(0, 0, 8, 6) },
         newCurve = new() { Content = "New curve", Margin = new(0, 0, 8, 6) }, deleteCurve = new() { Content = "Delete curve", Margin = new(0, 0, 8, 6) };
     readonly Grid curvePanel = new();
+    // THERM-26: learning from steady temperatures.
+    readonly CheckBox learning = new() { Content = "Learn from the temperatures", VerticalAlignment = VerticalAlignment.Center, Margin = new(0, 0, 8, 6) };
+    readonly Button[] biasButtons;
+    readonly Border biasPill;
+    readonly Button resetLearning = new() { Content = "Forget learned", Margin = new(0, 0, 8, 6) };
     // Gear
     readonly Button[] gearButtons, levelButtons;
     readonly StackPanel gearPanel = new();
@@ -282,6 +287,24 @@ internal sealed class CoolingView : Grid
         revert.Click += (_, _) => { dirty = false; shownConfig = null; Fill(); };
         newCurve.Click += (_, _) => _ = Curve(new { name = "Curve " + ((info?.Config?.Profiles.Length ?? 0) + 1), points = chart.Points, activate = true });
         deleteCurve.Click += (_, _) => { if (info?.Config?.Active is { } c) _ = Curve(new { profile = c.Id, delete = true }); };
+        // THERM-26: learning (THRM's smart control): the switch, the bias and Forget learned, in the curve's toolbar.
+        AutomationProperties.SetName(learning, "Learn from the temperatures");
+        learning.ToolTip = "When a temperature holds steady, Pathweft nudges that curve point's speed: up when it is above the target temperature, down when it is well below. The learned curve shows dashed";
+        learning.Click += (_, _) => _ = Send(new { learning = learning.IsChecked == true });
+        tools.Children.Add(learning);
+        biasButtons = new[] { ("balanced", "Balanced", "Learns both faster and slower speeds"), ("cooling", "Cooler", "Learns only faster speeds"), ("quiet", "Quieter", "Learns only slower speeds") }.Select(b =>
+        {
+            var button = PerformancePanel.NetworkSegment(new Button(), "", b.Item2, "Learning: " + b.Item2);
+            button.ToolTip = b.Item3;
+            button.Click += (_, _) => _ = Send(new { learning_bias = b.Item1 });
+            return button;
+        }).ToArray();
+        biasPill = PerformancePanel.NetworkPill(biasButtons); biasPill.Margin = new(0, 0, 8, 6);
+        tools.Children.Add(biasPill);
+        resetLearning.SetResourceReference(StyleProperty, "AuxiliaryAction"); AutomationProperties.SetName(resetLearning, "Forget learned");
+        resetLearning.ToolTip = "Clears this curve's learned adjustments";
+        resetLearning.Click += (_, _) => _ = Send(new { reset_learning = true });
+        tools.Children.Add(resetLearning);
         curvePanel.Children.Add(tools);
         chart.ToolTip = "Drag a point to change it; double-click to add one; right-click a point to remove it";
         chart.Changed += () => { dirty = true; Buttons(); };
@@ -442,10 +465,19 @@ internal sealed class CoolingView : Grid
                 case "following": Add("Laptop fans level " + laptop.Level + " of 10", "Accent", "The laptop's fan table follows the cooler's share of its top speed"); break;
                 case "needs_custom": Add("Laptop fans need Custom mode", "TransferWarn", "The laptop is in " + modeName + " mode; its fans follow the cooler only in Custom mode (Fn+Q or Lenovo's toolkit). Pathweft never changes the power mode"); break;
                 case "unsupported": Add("No Lenovo fan table", "Muted", "This PC has no Lenovo fan interface"); break;
+                case "cooler_lost": Add("Laptop fans on their own curve", "TransferWarn", "The cooler is not connected, so the laptop's own fan table is back and its fans follow the temperature; they follow the cooler again when it returns"); break;
+                case "waiting": Add("Laptop fans on their own curve", "Muted", "Waiting for the cooler's speed"); break;
                 case "error": Add("Laptop fans: " + laptop.Error, "RiskHigh"); break;
             }
             if (laptop.OtherWriter && laptop.State == "following")
                 Add("Lenovo toolkit also sets the fans", "TransferWarn", "Lenovo Legion Toolkit writes the same fan table on its own events; Pathweft puts its table back within seconds");
+        }
+        if (info.Config is { Mode: "curve", Learning: true, Active: { } learnedCurve })
+        {
+            int adjusted = learnedCurve.Offsets.Count(o => o != 0);
+            string when = info.LearnedAt is { } la ? "; last change " + la.ToLocalTime().ToString("t", CultureInfo.CurrentCulture) : "";
+            Add(adjusted > 0 ? $"Learned {adjusted} of {learnedCurve.Points.Length} points" : "Learning", "Accent",
+                "The curve's speeds adjust when a temperature holds steady" + when);
         }
         if (info.Config?.Imported is { } at) Add("THRM settings imported " + at.ToLocalTime().ToString("g", CultureInfo.CurrentCulture), "Muted");
         if (!string.IsNullOrEmpty(info.Error)) Add(info.Error, "RiskHigh");
@@ -473,7 +505,12 @@ internal sealed class CoolingView : Grid
             profile.SelectedItem = cfg.Active;
             // One curve only: no picker (the owner: hide a dropdown with a single entry).
             profile.Visibility = cfg.Profiles.Length > 1 ? Visibility.Visible : Visibility.Collapsed;
-            if (!dirty && cfg.Active is { } active) chart.Set(active.Points, active.Offsets);
+            if (!dirty && cfg.Active is { } active) chart.Set(active.Points, cfg.Learning ? active.Offsets : null);
+            learning.IsChecked = cfg.Learning;
+            string[] biasIds = ["balanced", "cooling", "quiet"];
+            for (int i = 0; i < biasButtons.Length; i++) biasButtons[i].Tag = biasIds[i] == cfg.LearningBias ? "on" : null;
+            biasPill.Visibility = cfg.Learning ? Visibility.Visible : Visibility.Collapsed;
+            resetLearning.Visibility = cfg.Active?.Offsets.Any(o => o != 0) == true ? Visibility.Visible : Visibility.Collapsed;
             string[] sourceIds = ["max", "cpu", "gpu"];
             for (int i = 0; i < sourceButtons.Length; i++) sourceButtons[i].Tag = sourceIds[i] == cfg.TempSource ? "on" : null;
             int maxGear = info.Tier is int tier and > 0 ? tier switch { 1 => 2, 2 => 3, _ => 4 } : 4;
@@ -569,6 +606,8 @@ internal sealed class CoolingView : Grid
 
 #if DEBUG
     internal CheckBox LaptopFollowForVerification => laptopFollow;
+    internal CheckBox LearningForVerification => learning;
+    internal bool ForgetLearnedShownForVerification => resetLearning.Visibility == Visibility.Visible;
     internal CoolerInfo InfoForVerification => info;
     internal Button ImportButtonForVerification => import;
     internal string BrightnessTextForVerification => brightnessText.Visibility == Visibility.Visible ? brightnessText.Text : null;

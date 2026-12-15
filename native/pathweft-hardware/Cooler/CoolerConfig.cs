@@ -10,16 +10,20 @@ internal sealed class CurveProfile
     public string Name { get; set; } = "Default";
     /// [[temp_c, rpm], ...]: 2..32 points, temperatures strictly rising up to 110 °C, RPM 0..5000 never falling.
     public int[][] Points { get; set; } = CoolerConfig.DefaultCurve();
-    /// THRM's learned per-point RPM adjustments (imported; learning itself is a later stage). One entry per point or empty.
+    /// The learned per-point RPM adjustments (THERM-26; imported from THRM or learned by the service). One entry per point or empty.
     public int[] Offsets { get; set; } = [];
 }
 
 /// THRM's control tuning (its smartControl block). These apply even with THRM's smart control off.
 internal sealed class CoolerTuning
 {
-    public bool Learning { get; set; } = true;
+    public bool Learning { get; set; } = false;
     public string Bias { get; set; } = "balanced";
     public int MaxOffset { get; set; } = 300;
+    /// THRM's learning speed 1..10, steady window (samples) and settle delay (samples); THRM's defaults.
+    public int LearnRate { get; set; } = 3;
+    public int LearnWindow { get; set; } = 8;
+    public int LearnDelay { get; set; } = 3;
     public bool FilterSpikes { get; set; } = true;
     public int Hysteresis { get; set; } = 2;
     public int TargetTemp { get; set; } = 68;
@@ -137,6 +141,9 @@ internal sealed class CoolerConfig
         Tuning.RampUp = Math.Clamp(Tuning.RampUp, 50, 1200);
         Tuning.RampDown = Math.Clamp(Tuning.RampDown, 50, Math.Min(1200, Tuning.RampUp + 300));
         Tuning.MaxOffset = Tuning.MaxOffset is <= 0 or > 600 ? 600 : Tuning.MaxOffset;
+        Tuning.LearnRate = Math.Clamp(Tuning.LearnRate, 1, 10);
+        Tuning.LearnWindow = Math.Clamp(Tuning.LearnWindow, 3, 24);
+        Tuning.LearnDelay = Math.Clamp(Tuning.LearnDelay, 0, 8);
         if (!CoolerLights.Modes.Contains(Lights)) Lights = "smart_temp";
         if (LightSpeed is not ("fast" or "medium" or "slow")) LightSpeed = "medium";
         Brightness = Math.Clamp(Brightness, 0, 100);
@@ -222,6 +229,9 @@ internal sealed class CoolerConfig
                 Learning = Bool(smart["learning"]) ?? true,
                 Bias = Str((smart["learningBiasByProfile"] as JsonObject)?[active]) ?? Str(smart["learningBias"]) ?? "balanced",
                 MaxOffset = Int(smart["maxLearnOffset"]) ?? 300,
+                LearnRate = Int(smart["learnRate"]) ?? 3,
+                LearnWindow = Int(smart["learnWindow"]) ?? 8,
+                LearnDelay = Int(smart["learnDelay"]) ?? 3,
                 FilterSpikes = Bool(smart["filterTransientSpike"]) ?? true,
                 Hysteresis = Int(smart["hysteresis"]) ?? 2,
                 TargetTemp = Int((smart["targetTempByProfile"] as JsonObject)?[active]) ?? Int(smart["targetTemp"]) ?? 68,

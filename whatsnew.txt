@@ -1,6 +1,12 @@
 # Every release's notes, newest first, shown by What's new (WhatsNewWindow.cs).
 # "## version | date | title", then the notes: "- " a point, a line in ** ** a heading, anything else a paragraph.
 
+## 1.1.233 | 2026-12-15 | Learning, and laptop fans safe without the cooler
+- **Cooling**: if the cooler disconnects while the laptop fans follow it, the laptop's own fan curve comes back at once and a chip says so; they follow the cooler again when it returns.
+- **Cooling**: Learn from the temperatures (on the fan curve) adjusts each curve point toward the target temperature, as THRM's smart mode does; Balanced, Cooler or Quieter, and Forget learned.
+- **Thermals widget**: now shows the CPU and GPU temperatures side by side.
+- **Components**: the CPU fan sits in the middle of the CPU, the GPU fan beside the GPU memory, and USB drives with an unreadable name are named.
+
 ## 1.1.232 | 2026-12-15 | Laptop fans follow the cooler
 - **Cooling**: on Lenovo laptops, Laptop fans follow the cooler (off by default) runs the laptop's own fans at the same share of their top speed as the cooler, while the laptop is in its Custom power mode.
 - **Cooling**: turning it off, closing the cooler control or sleep puts the laptop's earlier fan table back; if Lenovo's toolkit rewrites the table, Pathweft puts its own back within seconds.

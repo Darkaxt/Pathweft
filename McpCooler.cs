@@ -12,11 +12,12 @@ namespace FileExplorer;
 // invalid curve) and Pathweft reads cooler_status back: Confirmed, Not confirmed, Not applied, Nothing to change or Declined.
 internal static partial class McpTools
 {
-    static readonly string[] CoolerBooleans=["enabled","gear_light","power_on_start","suspend_turn_off","laptop_follow"];
+    static readonly string[] CoolerBooleans=["enabled","gear_light","power_on_start","suspend_turn_off","laptop_follow","learning"];
     static readonly Dictionary<string,string[]> CoolerChoices=new()
     {
         ["mode"]=CoolerClient.Modes,["gear"]=CoolerClient.Gears,["level"]=CoolerClient.Levels,["temp_source"]=["max","cpu","gpu"],
         ["lights"]=CoolerClient.Lights.Select(l=>l.Id).ToArray(),["light_speed"]=["slow","medium","fast"],["smart_start_stop"]=CoolerClient.StartStop,
+        ["learning_bias"]=CoolerClient.LearningBiases,
     };
 
     static async Task<CoolerInfo> CoolerStatus(CancellationToken cancel)=>await CoolerClient.StatusAsync(cancel)
@@ -38,7 +39,8 @@ internal static partial class McpTools
         "enabled"=>c.Enabled?"on":"off","mode"=>c.Mode,"gear"=>c.Gear,"level"=>c.Level,"rpm"=>c.FixedRpm.ToString(CultureInfo.InvariantCulture),
         "profile"=>c.Active?.Name??c.ActiveProfile,"temp_source"=>c.TempSource,"lights"=>c.Lights,"brightness"=>c.Brightness.ToString(CultureInfo.InvariantCulture),
         "light_speed"=>c.LightSpeed,"colours"=>string.Join(" ",c.Colours).ToUpperInvariant(),"gear_light"=>c.GearLight?"on":"off","power_on_start"=>c.PowerOnStart?"on":"off",
-        "smart_start_stop"=>c.SmartStartStop,"suspend_turn_off"=>c.SuspendTurnOff?"on":"off","laptop_follow"=>c.LaptopFollow?"on":"off",_=>null
+        "smart_start_stop"=>c.SmartStartStop,"suspend_turn_off"=>c.SuspendTurnOff?"on":"off","laptop_follow"=>c.LaptopFollow?"on":"off",
+        "learning"=>c.Learning?"on":"off","learning_bias"=>c.LearningBias,_=>null
     };
 
     static async Task<object> SetCooler(Arguments arguments,CancellationToken cancel)
@@ -173,7 +175,7 @@ internal sealed class CoolerChangeWindow : Window
     {
         "enabled"=>"Pathweft controls the cooler","mode"=>"Mode","gear"=>"Gear","level"=>"Gear level","rpm"=>"Fixed speed (RPM)","profile"=>"Active curve",
         "temp_source"=>"Curve temperature","lights"=>"Lights","brightness"=>"Brightness","light_speed"=>"Light speed","colours"=>"Light colours",
-        "gear_light"=>"Gear light","power_on_start"=>"Start with the PC","smart_start_stop"=>"Smart start/stop","suspend_turn_off"=>"Off while asleep","laptop_follow"=>"Laptop fans follow the cooler",
+        "gear_light"=>"Gear light","power_on_start"=>"Start with the PC","smart_start_stop"=>"Smart start/stop","suspend_turn_off"=>"Off while asleep","laptop_follow"=>"Laptop fans follow the cooler","learning"=>"Learn from the temperatures","learning_bias"=>"Learning bias",
         _=>char.ToUpperInvariant(setting[0])+setting[1..]
     };
 

@@ -6,6 +6,13 @@ their published assets are verified. Retain concise verification results and
 reusable fixtures, not repeated expanded cleanup manifests, retired test profiles
 or superseded captures. Clean exact generated targets through transactional-cleanup.
 
+Open-source reuse (owner rule 2026-12-15): port open-source code directly under
+any licence. Acknowledge each source once per module (header comment or a row in
+the acknowledgements, with URL and commit) and keep any upstream LICENSE/NOTICE
+copied with it. No licence qualification, compatibility analysis or
+corresponding-source staging; pinned-source and advisory/security checks stay.
+Older "license" criteria below mean this acknowledgement list.
+
 Current 2026-11-10/spec1.13: S44 and S45 are COMPLETE. Protected Program Files
 installation, the published v1.1.51 release and its actual installed Codex and
 Helium actions passed. The protected uninstall restored prior per-user shell
@@ -553,7 +560,7 @@ Plan-only addition2026-11-06/spec0.69: S20 Integrated PowerToys file tools is
 NOT STARTED after S19 and before S21. TOOLS-01..09 cover borrowed PowerRename,
 File Locksmith, Image Resizer, OCR, Registry Preview, deterministic Advanced
 Paste and lower-priority New+ capabilities inside Pathweft's existing UI and
-operation ownership. Qualify pinned source/dependencies/licenses and complete
+operation ownership. Pin source/dependencies, acknowledge each source and complete
 workflows; no installed PowerToys, runner, global hooks or endpoint dependency.
 This request registers future work only; no implementation or live changes.
 Remaining order: S16 -> S18 -> S12 -> S19 -> S20 -> S21 -> S22 -> S6 -> S7. No stage is ACTIVE.
@@ -721,7 +728,7 @@ source/integration acceptance for each before advancing; S11 owns shared final
 publication, independent package/source verification and actual installed update
 for all three. No intermediate releases. S12/S6/S7 remain outside this request.
 Preserve user data/running state; use existing hidden app-owned diagnostics and
-the required source/dependency/license inventory. Earlier plan-only snapshots
+the required source/dependency inventory and source acknowledgements. Earlier plan-only snapshots
 below remain historical and do not revoke this authorization.
 2026-11-05 checkpoint: normal1.1.18 at8191b559 is published, independently
 retrieved/qualified and installed with10672 matching members, restarted main/

@@ -15,6 +15,7 @@ internal static class CoolerClient
     internal static readonly (string Id, string Name)[] Lights =
         [("off", "Off"), ("smart_temp", "By temperature"), ("single", "One colour"), ("multi", "Three colours"), ("rotation", "Rotation"), ("flow", "Flow"), ("breathing", "Breathing")];
     internal static readonly string[] StartStop = ["off", "immediate", "delayed"];
+    internal static readonly string[] LearningBiases = ["balanced", "cooling", "quiet"];
     internal const int MaxRpm = 5000;
     /// The cooler's top factory gear (THRM's 4,000 RPM ceiling for curves and gears): 100% on the Components map.
     internal const int TopRpm = 4000;
@@ -71,7 +72,8 @@ internal sealed record CoolerCurveInfo(string Id, string Name, int[][] Points, i
 internal sealed record CoolerConfigInfo(
     bool Enabled, string Mode, string ActiveProfile, CoolerCurveInfo[] Profiles, string Gear, Dictionary<string, string> GearLevels, int[][] GearRpm,
     int FixedRpm, string TempSource, string Lights, string LightSpeed, int Brightness, string[] Colours, (int MinTemp, int Preset)[] Bands,
-    bool GearLight, bool PowerOnStart, string SmartStartStop, bool SuspendTurnOff, DateTimeOffset? Imported, bool LaptopFollow, JsonElement Raw)
+    bool GearLight, bool PowerOnStart, string SmartStartStop, bool SuspendTurnOff, DateTimeOffset? Imported, bool LaptopFollow,
+    bool Learning, string LearningBias, JsonElement Raw)
 {
     internal CoolerCurveInfo Active => Profiles.FirstOrDefault(p => p.Id == ActiveProfile) ?? Profiles.FirstOrDefault();
     internal string Level => GearLevels.GetValueOrDefault(Gear, "medium");
@@ -96,13 +98,16 @@ internal sealed record CoolerConfigInfo(
         var bands = c.TryGetProperty("bands", out var b) && b.ValueKind == JsonValueKind.Array
             ? b.EnumerateArray().Where(x => x.ValueKind == JsonValueKind.Object).Select(x => ((int)(HardwareClient.Number(x, "min_temp") ?? 0), (int)(HardwareClient.Number(x, "preset") ?? 1))).ToArray()
             : [];
+        var tuning = c.TryGetProperty("tuning", out var tu) && tu.ValueKind == JsonValueKind.Object ? tu : default;
+        bool learning = tuning.ValueKind != JsonValueKind.Object || !tuning.TryGetProperty("learning", out var le) || le.ValueKind != JsonValueKind.False;
+        string bias = tuning.ValueKind == JsonValueKind.Object ? HardwareClient.Text(tuning, "bias") ?? "balanced" : "balanced";
         string[] colours = c.TryGetProperty("colours", out var cs) && cs.ValueKind == JsonValueKind.Array ? cs.EnumerateArray().Where(x => x.ValueKind == JsonValueKind.String).Select(x => x.GetString()).ToArray() : [];
         return new(Flag("enabled"), HardwareClient.Text(c, "mode") ?? "curve", HardwareClient.Text(c, "active_profile"), profiles,
             HardwareClient.Text(c, "gear") ?? "standard", levels, c.TryGetProperty("gear_rpm", out var gr) ? Pairs(gr) : [],
             Int("fixed_rpm", 2000), HardwareClient.Text(c, "temp_source") ?? "max", HardwareClient.Text(c, "lights") ?? "smart_temp",
             HardwareClient.Text(c, "light_speed") ?? "medium", Int("brightness", 100), colours, bands,
             Flag("gear_light"), Flag("power_on_start"), HardwareClient.Text(c, "smart_start_stop") ?? "off", Flag("suspend_turn_off"),
-            HardwareClient.Time(c, "imported"), Flag("laptop_follow"), c.Clone());
+            HardwareClient.Time(c, "imported"), Flag("laptop_follow"), learning, bias, c.Clone());
     }
 }
 
@@ -110,7 +115,7 @@ internal sealed record CoolerConfigInfo(
 internal sealed record CoolerInfo(
     bool Enabled, string State, string Error, bool ThrmRunning, string Model, string Firmware, int? Tier,
     int? CurrentRpm, int? TargetRpm, bool? Realtime, string Gear, int? ControlTemp, int? CommandedRpm, int? LightBand, int[] GearTable,
-    CoolerConfigInfo Config, CoolerLaptopInfo Laptop, JsonElement Raw)
+    CoolerConfigInfo Config, CoolerLaptopInfo Laptop, DateTimeOffset? LearnedAt, JsonElement Raw)
 {
     internal bool Connected => State == "connected";
 
@@ -123,12 +128,12 @@ internal sealed record CoolerInfo(
             HardwareClient.Text(r, "model"), HardwareClient.Text(r, "firmware"), N("tier"), N("current_rpm"), N("target_rpm"), B("realtime"),
             HardwareClient.Text(r, "gear"), N("control_temp"), N("commanded_rpm"), N("light_band"), table,
             r.TryGetProperty("config", out var c) ? CoolerConfigInfo.Parse(c) : null,
-            r.TryGetProperty("laptop", out var l) && l.ValueKind == JsonValueKind.Object ? CoolerLaptopInfo.Parse(l) : null, r.Clone());
+            r.TryGetProperty("laptop", out var l) && l.ValueKind == JsonValueKind.Object ? CoolerLaptopInfo.Parse(l) : null, HardwareClient.Time(r, "learned_at"), r.Clone());
     }
 }
 
-/// THERM-24: the laptop fans following the cooler. State: off, following, needs_custom (the laptop is not in its Custom
-/// power mode), unsupported or error; level is the fan table level written (1..10); other_writer is Lenovo's own toolkit running.
+/// THERM-24/25: the laptop fans following the cooler. State: off, following, needs_custom (the laptop is not in its Custom
+/// power mode), waiting (the cooler's speed is not known yet), cooler_lost (the laptop's own table is back), unsupported or error; level is the fan table level written (1..10); other_writer is Lenovo's own toolkit running.
 internal sealed record CoolerLaptopInfo(bool Supported, string State, int? Level, int? PowerMode, bool OtherWriter, string Error)
 {
     internal static CoolerLaptopInfo Parse(JsonElement l)

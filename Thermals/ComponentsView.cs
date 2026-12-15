@@ -43,14 +43,24 @@ internal sealed class ComponentsMap : FrameworkElement
     static string P(double? v) => v is { } x ? x.ToString("0", CultureInfo.CurrentCulture) + "%" : null;
     internal static string Speed(double rpm, double? max) => rpm.ToString("N0", CultureInfo.CurrentCulture) + " RPM" + (max is > 0 ? " · " + P(rpm / max.Value * 100) : "");
 
+    /// A drive's name with control and padding characters removed (some USB bridges report only those); "USB drive" or
+    /// "Drive" when nothing printable is left.
+    internal static string DriveName(string name, bool usb)
+    {
+        string clean = string.Join(' ', new string((name ?? "").Select(c => char.IsControl(c) || c is '�' or ' ' ? ' ' : c).ToArray())
+            .Split(' ', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries));
+        return clean.Length > 0 ? clean : usb ? "USB drive" : "Drive";
+    }
+
     /// The Fans section of the 1000 x 600 layout (beside the GPU, under the drives) and the room its fan names take.
     internal static readonly Rect FansArea = new(640, 400, 300, 150);
     const double FanLabels = 40;
-    /// The laptop's CPU fan on the CPU block and its GPU fan on the GPU block (top right, clear of the cores and the GPU memory).
-    internal static Rect? PartFanArea(string name) => name switch
+    /// The laptop's CPU fan centred in the CPU block (in the strip right of its name when the cores fill the block) and its GPU
+    /// fan centred in the free part of the GPU block left of the GPU memory; the speed shows under each (owner, 2026-12-15).
+    internal static Rect? PartFanArea(string name, bool cores = false) => name switch
     {
-        "CPU fan" => new Rect(290, 100, 40, 40),
-        "GPU fan" => new Rect(530, 406, 40, 40),
+        "CPU fan" => cores ? new Rect(250, 104, 40, 40) : new Rect(178, 188, 64, 64),
+        "GPU fan" => new Rect(253, 440, 44, 44),
         _ => null,
     };
 
@@ -84,11 +94,11 @@ internal sealed class ComponentsMap : FrameworkElement
         var drives = parts.Where(p => p.Kind == "storage").Take(4).ToArray();
         for (int i = 0; i < drives.Length; i++)
             // A drive reports its own internal sensor (the controller under load), not the case surface you touch.
-            list.Add(new("storage", string.IsNullOrWhiteSpace(drives[i].Name) ? "Drive" : drives[i].Name, new(640, 90 + i * 66, 300, 50), drives[i].Temp, (55, 70),
+            list.Add(new("storage", DriveName(drives[i].Name, drives[i].Bus == "usb"), new(640, 90 + i * 66, 300, 50), drives[i].Temp, (55, 70),
                 drives[i].Bus == "usb" ? "Drive's internal sensor · USB" : "Drive's internal sensor"));
-        // The laptop's CPU and GPU fans sit on their own part, at its top right, with their speed and percent of top speed.
+        // The laptop's CPU and GPU fans sit on their own part (PartFanArea), with their speed and percent of top speed.
         foreach (var f in r.Fans)
-            if (f.Rpm is { } rpm && PartFanArea(f.Name) is { } on) list.Add(new("part_fan", f.Name, on, null, (0, 0), Speed(rpm, f.Max)));
+            if (f.Rpm is { } rpm && PartFanArea(f.Name, cores.Length > 0) is { } on) list.Add(new("part_fan", f.Name, on, null, (0, 0), Speed(rpm, f.Max)));
         // Fans: the cooler first (Pathweft's control or THRM), then the board's other fans; up to four, spread
         // evenly and centred both ways in the Fans section, each with its speed and its percent of its top speed.
         var fans = new List<(string Name, string Detail)>();
@@ -175,9 +185,8 @@ internal sealed class ComponentsMap : FrameworkElement
                 dc.DrawEllipse(pen.Brush, null, centre, radius * 0.18, radius * 0.18);
                 if (b.Kind == "part_fan")
                 {
-                    // The speed to the left of the fan, ending 8 px (scaled) before it; the name shows on hover.
-                    double room = (b.Name == "GPU fan" ? 140 : 120) * scale, right = area.X - 8 * scale;
-                    if (b.Detail != null) Text(dc, b.Detail, new(right - Math.Min(Measure(b.Detail, font * 0.9), room), centre.Y - font * 0.6), muted, font * 0.9, width: room);
+                    // The speed centred under the fan; the name shows on hover.
+                    if (b.Detail != null) Text(dc, b.Detail, new(centre.X, area.Bottom + 4 * scale), muted, font * 0.9, centred: true, width: 140 * scale);
                     continue;
                 }
                 double labelWidth = (FansArea.Width / Math.Max(1, boxes.Count(x => x.Kind is "cooler" or "fan")) - 6) * scale;

@@ -298,8 +298,8 @@ public partial class MainWindow
             // THERM-10: the Performance widget, the CPU and GPU subtitles and the Thermals page.
             PerformanceCommand.RaiseEvent(new RoutedEventArgs(System.Windows.Controls.Primitives.ButtonBase.ClickEvent)); await paneModeWork; await Settle();
             await performance.ThermalsPollForVerification(); await Settle();
-            check(performance.ThermalsCardShownForVerification && performance.ThermalsCardForVerification == "90°C | GPU 86°C" && performance.ThermalsLinePointsForVerification > 0,
-                "THERM-10 the Performance strip's Thermals widget shows the CPU and GPU temperatures and the last minute's line: " + performance.ThermalsCardForVerification);
+            check(performance.ThermalsCardShownForVerification && performance.ThermalsCardForVerification == "90°C · 86°C | CPU · GPU" && performance.ThermalsLinePointsForVerification > 0,
+                "THERM-10 and THERM-27 the Performance strip's Thermals widget shows the CPU and GPU temperatures and the last minute's line: " + performance.ThermalsCardForVerification);
             await Until(() => performance.CpuSubtitleForVerification.StartsWith("90°C · ") && performance.GpuSubtitleForVerification.StartsWith("86°C · "), 4000);
             check(performance.CpuSubtitleForVerification.StartsWith("90°C · ") && performance.GpuSubtitleForVerification.StartsWith("86°C · "),
                 "THERM-10 the CPU and GPU cards show their temperatures in their subtitles: " + performance.CpuSubtitleForVerification + " / " + performance.GpuSubtitleForVerification);
@@ -338,7 +338,8 @@ public partial class MainWindow
             var driveRows = mapBoxes.Where(b => b.Kind == "storage").ToArray();
             check(driveRows.Length == 3 && driveRows.Any(b => b is { Name: "Test drive", Detail: "Drive's internal sensor" })
                 && driveRows.Any(b => b is { Name: "Test USB drive", Temp: 52, Detail: "Drive's internal sensor · USB" })
-                && driveRows.Any(b => b is { Name: "Drive", Temp: 36 }) && ComponentsMap.Describe(driveRows.First(b => b.Name == "Test USB drive")).Contains("internal sensor · USB"),
+                && driveRows.Any(b => b is { Name: "Drive", Temp: 36 }) && ComponentsMap.Describe(driveRows.First(b => b.Name == "Test USB drive")).Contains("internal sensor · USB")
+                && ComponentsMap.DriveName("\0\u0001\u00A0 ", usb: true) == "USB drive" && ComponentsMap.DriveName(" Test\0 drive ", usb: false) == "Test drive",
                 "THERM-23 each drive row says its temperature is the drive's internal sensor, marks USB drives, and names an unnamed drive: " + string.Join(", ", driveRows.Select(ComponentsMap.Describe)));
             var fanBoxes = mapBoxes.Where(b => b.Kind is "cooler" or "fan").ToArray();
             var fansArea = ComponentsMap.FansArea;
@@ -357,6 +358,19 @@ public partial class MainWindow
                 && partFans.All(f => mapBoxes.Where(b => b.Kind is "cpu_core" or "gpu_memory").All(b => !b.Area.IntersectsWith(f.Area))),
                 "THERM-23 the laptop's CPU fan sits on the CPU and its GPU fan on the GPU, each with its speed and percent, clear of the cores and the GPU memory: "
                 + string.Join(", ", partFans.Select(b => b.Name + " " + b.Detail + " at " + b.Area)));
+            {
+                // The owner's placement: the GPU fan in the free part left of the GPU memory, level with it; without cores the
+                // CPU fan at the CPU block's centre.
+                var gpuFanArea = partFans.FirstOrDefault(b => b.Name == "GPU fan")?.Area ?? Rect.Empty;
+                var gpuChips = mapBoxes.Where(b => b.Kind == "gpu_memory").Select(b => b.Area).ToArray();
+                var cpuBlock = PartArea("cpu");
+                var loneFan = ComponentsMap.PartFanArea("CPU fan", cores: false).Value;
+                static Point MidOf(Rect r) => new(r.X + r.Width / 2, r.Y + r.Height / 2);
+                check(!gpuFanArea.IsEmpty && gpuChips.Length > 0 && gpuFanArea.Right < gpuChips.Min(r => r.X) && gpuFanArea.Left > PartArea("gpu").X + 160
+                    && Math.Abs(MidOf(gpuFanArea).Y - MidOf(gpuChips[0]).Y) <= 12 && (MidOf(loneFan) - MidOf(cpuBlock)).Length < 1 && cpuBlock.Contains(loneFan),
+                    "THERM-23 the GPU fan sits left of the GPU memory, level with it, past the GPU's text; without cores the CPU fan is centred in the CPU block: "
+                    + gpuFanArea + " " + loneFan + " in " + cpuBlock);
+            }
             var componentsMap = components.MapForVerification;
             check(!componentsMap.LegendBounds.IsEmpty && componentsMap.BoardBounds.Contains(componentsMap.LegendBounds),
                 "THERM-23 the cool-to-hot scale with its labels stays inside the board: " + componentsMap.LegendBounds + " in " + componentsMap.BoardBounds);
@@ -576,6 +590,18 @@ public partial class MainWindow
             await CoolerClient.SetAsync(new { rpm = 800 }, CancellationToken.None);
             check(await Until(() => Task.FromResult(Is(Flat(1))), 20000) && Is([1, 1, 1, 1, 1, 1, 1, 1, 3, 5]),
                 "THERM-24 the cooler at 800 RPM brings the laptop fans to level 1, keeping the firmware's minimum of 3 and 5 at the two hottest points: " + string.Join(",", Table()));
+            // THERM-25: the cooler disconnects: the laptop's own table comes back at once and the Cooling tab says so; when the
+            // cooler returns the laptop fans follow it again.
+            File.WriteAllText(coolerLog + ".unplugged", "");
+            CoolerInfo lost = null;
+            bool restored = await Until(async () => Is([1, 2, 3, 4, 5, 6, 7, 8, 9, 10]) && (lost = await CoolerStatusNow())?.Laptop is { State: "cooler_lost" }, 30000);
+            await cooling.RefreshAsync();
+            check(restored && lost.State != "connected" && cooling.ChipsForVerification.Contains("Laptop fans on their own curve"),
+                "THERM-25 when the cooler disconnects the laptop's own fan table comes back (not the lowest level) and the Cooling tab says the laptop fans are on their own curve: "
+                + string.Join(",", Table()) + " " + lost?.State + " " + string.Join(", ", cooling.ChipsForVerification));
+            File.Delete(coolerLog + ".unplugged");
+            check(await Until(async () => Is(Flat(1)) && (await CoolerStatusNow()) is { State: "connected", Laptop.State: "following" }, 45000),
+                "THERM-25 when the cooler comes back the laptop fans follow it again: " + string.Join(",", Table()));
             // Outside Custom mode nothing is written; the table returns when Custom does.
             await Put(2, Table());
             bool waits = await Until(async () => (await CoolerStatusNow())?.Laptop is { State: "needs_custom", PowerMode: 2 });
@@ -595,6 +621,30 @@ public partial class MainWindow
                 "THERM-24 turning the option off writes back the laptop's earlier fan table: " + string.Join(",", Table()));
             await CoolerClient.SetAsync(new { mode = "curve" }, CancellationToken.None);
             await Until(async () => (await CoolerStatusNow()) is { CommandedRpm: 2600 });
+        }
+
+        // THERM-26: learning. The fixture holds 90 °C, above the 72 °C target: once steady, the 90 °C point's offset rises
+        // (THRM's step, at most 80 RPM a time); Forget learned clears it; off, the curve's own speed returns.
+        {
+            await cooling.RefreshAsync(); await Dispatcher.InvokeAsync(UpdateLayout, DispatcherPriority.ApplicationIdle);
+            check(cooling.LearningForVerification.IsChecked == false && !cooling.ChipsForVerification.Any(c => c.StartsWith("Learn")),
+                "THERM-26 learning follows the imported setting (off) and shows no learning chip: " + string.Join(", ", cooling.ChipsForVerification));
+            await CoolerClient.SetAsync(new { learning = true }, CancellationToken.None);
+            CoolerInfo learnt = null;
+            bool learned = await Until(async () => (learnt = await CoolerStatusNow()) is { LearnedAt: not null, Config.Active.Offsets: { Length: 4 } lo } && lo[2] > 60, 40000);
+            await cooling.RefreshAsync(); await Dispatcher.InvokeAsync(UpdateLayout, DispatcherPriority.ApplicationIdle);
+            int[] learntOffsets = learnt?.Config?.Active.Offsets ?? [];
+            int[][] learntPoints = learnt?.Config?.Active.Points ?? [];
+            bool rising = learntOffsets.Length == learntPoints.Length
+                && Enumerable.Range(1, Math.Max(0, learntPoints.Length - 1)).All(i => learntPoints[i - 1][1] + learntOffsets[i - 1] <= learntPoints[i][1] + learntOffsets[i]);
+            check(learned && learntOffsets[2] - 60 is > 0 and <= 80 && rising
+                && cooling.ChipsForVerification.Any(c => c.StartsWith("Learned ") && c.EndsWith(" of 4 points")) && cooling.ForgetLearnedShownForVerification,
+                "THERM-26 with learning on, a steady 90 °C above the 72 °C target raises the 90 °C point's offset by at most 80 RPM, the curve stays non-decreasing, and the Cooling tab shows Learned and Forget learned: "
+                + string.Join(",", learntOffsets) + " " + string.Join(", ", cooling.ChipsForVerification));
+            await CoolerClient.SetAsync(new { reset_learning = true, learning = false }, CancellationToken.None);
+            var cleared = await CoolerStatusNow();
+            check(cleared?.Config is { Learning: false } clearedCfg && clearedCfg.Active.Offsets.All(x => x == 0) && await Until(async () => (await CoolerStatusNow()) is { CommandedRpm: 2600 }, 20000),
+                "THERM-26 Forget learned clears the curve's offsets and with learning off the cooler runs the curve's own 2,600 RPM again: " + string.Join(",", cleared?.Config?.Active.Offsets ?? []));
         }
 
         OpenThermals("page");
@@ -668,7 +718,8 @@ public partial class MainWindow
         JsonElement Tool(string name) => tools.FirstOrDefault(t => t.GetProperty("name").GetString() == name);
         check(Tool("get_cooler") is { ValueKind: JsonValueKind.Object } g && g.GetProperty("annotations").GetProperty("readOnlyHint").GetBoolean()
             && Tool("set_cooler") is { ValueKind: JsonValueKind.Object } sc && !sc.GetProperty("annotations").GetProperty("readOnlyHint").GetBoolean()
-            && Tool("set_cooler_curve").ValueKind == JsonValueKind.Object, "THERM-21 get_cooler (read only), set_cooler and set_cooler_curve are listed");
+            && sc.GetProperty("inputSchema").GetProperty("properties") is var scp && scp.TryGetProperty("learning", out _) && scp.TryGetProperty("learning_bias", out _)
+            && Tool("set_cooler_curve").ValueKind == JsonValueKind.Object, "THERM-21 get_cooler (read only), set_cooler (with THERM-26 learning and learning_bias) and set_cooler_curve are listed");
         string State(JsonElement data) => data.ValueKind == JsonValueKind.Object && data.TryGetProperty("state", out var st) ? st.GetString() : null;
         var cooler = Result(await Call("tools/call", new { name = "get_cooler", arguments = new { } }));
         check(!cooler.Error && cooler.Data.GetProperty("cooler").GetProperty("state").GetString() == "connected" && cooler.Data.GetProperty("cooler").GetProperty("config").GetProperty("active_profile").GetString() == "performance",

@@ -14,8 +14,8 @@ cooler) is the first Lenovo control and lives in THERMALS.md.
 - Every control is off until turned on, and a machine without the interface shows none of them.
 - While Lenovo Legion Toolkit runs, Pathweft leaves the controls the toolkit owns alone and says so, as with THRM,
   except where a requirement says otherwise (THERM-24 writes the fan table again after the toolkit does).
-- The toolkit is GPL-3.0 and Pathweft is MIT: features are written anew from the firmware interface (classes,
-  methods, argument values, byte layouts) and observed behaviour; no code is copied.
+- The toolkit's code may be ported directly where it helps (rewritten for the service and wired into Pathweft's
+  tooling). Ported files keep the toolkit's copyright and license notice; a component may carry its own license.
 - Tests use a fake firmware (the service's console mode, `--laptop-fake`); no test calls a Set method on real firmware.
 - Public text says "Lenovo laptops", never a model.
 

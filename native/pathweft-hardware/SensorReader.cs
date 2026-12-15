@@ -168,6 +168,11 @@ internal sealed class SensorReader : IDisposable
         };
     }
 
+    /// A device name without control or padding characters and with single spaces; empty when nothing printable is left.
+    internal static string CleanName(string name) => name == null ? ""
+        : string.Join(' ', new string(name.Select(c => char.IsControl(c) || c is '�' or ' ' ? ' ' : c).ToArray())
+            .Split(' ', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries));
+
     /// THERM-23: per-core CPU temperatures, memory modules, drives and the board's own sensors; plausible values only.
     private Part[] Parts(ISensor[] cpuTemps, ISensor[] boardSensors)
     {
@@ -187,7 +192,8 @@ internal sealed class SensorReader : IDisposable
                     .OrderByDescending(s => s.Name.Contains("Composite", StringComparison.OrdinalIgnoreCase) || Named(s, "Temperature")).FirstOrDefault();
                 if (t == null) continue;
                 var disk = DiskIdentity.Number(h.Identifier.ToString()) is int n ? DiskIdentity.Read(n, h.Name) : null;
-                string name = string.IsNullOrWhiteSpace(h.Name) ? disk?.Name ?? "" : h.Name;
+                // THERM-23: some USB bridges report a name of padding or control characters; then Windows' own name for the disk.
+                string name = CleanName(h.Name) is { Length: > 0 } own ? own : CleanName(disk?.Name);
                 parts.Add(new("storage", name, t.Value.Value, disk?.Usb == true ? "usb" : null));
             }
         }
