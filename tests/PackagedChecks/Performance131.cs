@@ -82,8 +82,8 @@ sealed partial class PackageProbe
         var shipped=ToolsOf("PerformanceMcp").Concat(ToolsOf("ActivityQuery")).Concat(ToolsOf("McpTools")).ToArray();
         var advertised=tools.EnumerateArray().Select(x=>x.GetProperty("name").GetString()).ToArray();
         Check(advertised.Order().SequenceEqual(shipped.Order())&&advertised.Contains("get_thermals")&&tools.EnumerateArray().All(x=>x.GetProperty("annotations").GetProperty("readOnlyHint").GetBoolean()==!x.GetProperty("name").GetString().StartsWith("set_"))
-            &&advertised.Count(x=>x.StartsWith("set_"))==2,
-            $"Delivered MCP advertises its {shipped.Length} tools (get_thermals among them), read-only except the two review-gated set_ tools: {advertised.Length} advertised");
+            &&advertised.Where(x=>x.StartsWith("set_")).Order().SequenceEqual(new[]{"set_controld_rule","set_cooler","set_cooler_curve","set_firewall_block"}),
+            $"Delivered MCP advertises its {shipped.Length} tools (get_thermals among them), read-only except the four review-gated set_ tools (Control D rule, firewall block, cooler, cooler curve): {advertised.Length} advertised");
         // MCP-08: the index and content status tools, and search_files' locations capped at 10 with visible_only.
         var searchSchema=tools.EnumerateArray().Single(x=>x.GetProperty("name").GetString()=="search_files").GetProperty("inputSchema").GetProperty("properties");
         Check(new[]{"get_index_status","get_content_status","get_content_state"}.All(n=>tools.EnumerateArray().Any(x=>x.GetProperty("name").GetString()==n))

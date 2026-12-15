@@ -70,7 +70,8 @@ public partial class MainWindow
         check(initialized.GetProperty("result").GetProperty("protocolVersion").GetString()=="2025-06-18","MCP negotiates a supported finite version");
         await child.StandardInput.WriteLineAsync("{\"jsonrpc\":\"2.0\",\"method\":\"notifications/initialized\"}");await child.StandardInput.FlushAsync();
         var listed=(await Call("tools/list")).GetProperty("result").GetProperty("tools");
-        check(listed.GetArrayLength()==32&&listed.EnumerateArray().All(x=>x.GetProperty("annotations").GetProperty("readOnlyHint").GetBoolean()==!x.GetProperty("name").GetString().StartsWith("set_"))&&listed.EnumerateArray().Count(x=>x.GetProperty("name").GetString().StartsWith("set_"))==2,"MCP exposes exactly thirty-two tools (six history, five app activity, twenty-one Maintenance/file/search/boot/index/network/Control D/firewall), read-only except the two review-gated set_ tools (MCP-11)");
+        int expectedTools=PerformanceMcp.Tools.Length+ActivityQuery.Tools.Length+McpTools.Tools.Length;
+        check(listed.GetArrayLength()==expectedTools&&listed.EnumerateArray().All(x=>x.GetProperty("annotations").GetProperty("readOnlyHint").GetBoolean()==!x.GetProperty("name").GetString().StartsWith("set_"))&&listed.EnumerateArray().Count(x=>x.GetProperty("name").GetString().StartsWith("set_"))==McpTools.Tools.Count(x=>x.StartsWith("set_")),$"MCP exposes exactly its {expectedTools} tools (history, app activity, Maintenance/file/search/boot/index/network/Control D/firewall/thermals/cooler), read-only except the review-gated set_ tools (MCP-11)");
         var reply=(await Call("tools/call",new{name="get_current_usage",arguments=new{}})).GetProperty("result");
         var result=JsonSerializer.Deserialize<PerformanceResult>(reply.GetProperty("content")[0].GetProperty("text").GetString());
         var persisted=PerformanceHistory.Query(new("get_current_usage"),source:snapshot);
