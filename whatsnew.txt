@@ -6,6 +6,7 @@
 - **Control D**: a blocked name now shows the app that asked for it, even though no connection followed.
 - **Control D**: point at a decision's reason for its details, and the change menus say which devices a change applies to.
 - **Components**: on Lenovo laptops the CPU fan now sits on the CPU and the GPU fan on the GPU.
+- **AI tools**: opening a change review no longer starts a hidden copy of Pathweft in the background tool process, which could crash it.
 
 ## 1.1.230 | 2026-12-15 | Laptop fans on the Components map
 - **Components**: on Lenovo laptops the CPU and GPU fans now appear under Fans next to the cooler.
