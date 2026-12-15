@@ -505,9 +505,7 @@ internal sealed partial class PerformancePanel
             "filter" or "filters"=>policy?.Filters.FirstOrDefault(f=>string.Equals(f.Id,value,StringComparison.OrdinalIgnoreCase))?.Name,
             _=>null,
         };
-        return $"Trigger: {Or(trigger)}
-Rule, filter or service: {Or(value)}
-Category: {Or(category)}";
+        return $"Trigger: {Or(trigger)}\nRule, filter or service: {Or(value)}\nCategory: {Or(category)}";
     }
 
     // CTRLD-04: the reason, from the log's trigger and its value.
