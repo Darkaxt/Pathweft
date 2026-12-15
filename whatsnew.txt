@@ -1,6 +1,13 @@
 # Every release's notes, newest first, shown by What's new (WhatsNewWindow.cs).
 # "## version | date | title", then the notes: "- " a point, a line in ** ** a heading, anything else a paragraph.
 
+## 1.1.226 | 2026-12-15 | Cooler control and the Components heat map
+- **Cooling**: Pathweft controls Flydigi BS2 and BS3 coolers itself, replacing THRM: fan curves you edit by dragging, gears, a fixed speed, lights and device options, on the new Cooling tab of Performance → Thermals. Close THRM first, then turn it on there or in Settings → Thermals → Cooler.
+- **Import THRM settings**: brings THRM's curves with their learned adjustments, gears, lights and options into Pathweft.
+- **Components**: a new Thermals tab draws a generic computer and colours each part by its temperature: the CPU cores, memory, GPU, drives, fans and the cooler.
+- **Thermals tabs**: Temperatures, Components, Stability events and Cooling, as on the Network page.
+- **Agents**: get_cooler reads the cooler; set_cooler and set_cooler_curve ask for changes through Pathweft's review window.
+
 ## 1.1.225 | 2026-12-14 | The taskbar readout makes room for other taskbar strips
 - **Taskbar readout**: it no longer covers another program's strip on the taskbar, such as the LLM Coordinator status; it sits to its left. A position you dragged it to is kept.
 

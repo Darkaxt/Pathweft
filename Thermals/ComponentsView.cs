@@ -1,0 +1,255 @@
+using System.Globalization;
+using System.Windows;
+using System.Windows.Automation;
+using System.Windows.Controls;
+using System.Windows.Input;
+using System.Windows.Media;
+using System.Windows.Threading;
+
+namespace FileExplorer.Thermals;
+
+// THERM-23: the Thermals page's Components tab. A generic PC drawn as a board with its parts (the CPU with a cell per core,
+// the memory modules, the GPU with its die and memory, the drives, the fans and the cooler), each part coloured by its
+// temperature and glowing like a heat map: Accent when cool, NetworkAllowed, TransferWarn from the part's warm limit,
+// RiskHigh from its hot limit (the CPU and GPU use the Thermals settings' limits). Parts without a reading are not drawn,
+// except the CPU, the GPU and the memory, which show their load instead. A drawing of the actual machine can replace the
+// generic layout later.
+internal sealed class ComponentsMap : FrameworkElement
+{
+    internal sealed record Box(string Kind, string Name, Rect Area, double? Temp, (int Warn, int Hot) Limits, string Detail);
+
+    const double W = 1000, H = 600;
+    HardwareSnapshot now;
+    CoolerSnapshot cooler;
+    ThermalsSettings.Values settings = ThermalsSettings.Read();
+    Box[] boxes = [];
+    Box hover;
+
+    internal ComponentsMap() { ClipToBounds = true; MinHeight = 260; AutomationProperties.SetName(this, "Components map"); }
+    internal Box[] Boxes => boxes;
+
+    internal void Set(HardwareSnapshot snapshot, CoolerSnapshot coolerNow)
+    {
+        now = snapshot; cooler = coolerNow; settings = ThermalsSettings.Read();
+        boxes = Layout();
+        if (hover != null) hover = boxes.FirstOrDefault(b => b.Kind == hover.Kind && b.Name == hover.Name);
+        InvalidateVisual();
+    }
+
+    static string T(double? t) => t is { } v ? v.ToString("0", CultureInfo.CurrentCulture) + "°C" : null;
+    static string P(double? v) => v is { } x ? x.ToString("0", CultureInfo.CurrentCulture) + "%" : null;
+
+    /// The parts on the 1000 x 600 layout, in drawing order; the board first.
+    Box[] Layout()
+    {
+        if (now?.Reading is not { } r) return [];
+        var list = new List<Box>();
+        var parts = now.Stale ? [] : r.Parts;
+        double? Max(string kind) => parts.Where(p => p.Kind == kind).Select(p => (double?)p.Temp).Max();
+        list.Add(new("board", "Board", new(20, 20, 960, 560), Max("board"), (60, 80),
+            parts.Count(p => p.Kind == "board") is int n and > 1 ? $"Hottest of {n} board sensors" : null));
+        list.Add(new("cpu", "CPU", new(80, 90, 260, 260), now.Stale ? null : r.CpuTemp, (settings.CpuWarn, settings.CpuHot), P(r.CpuLoad) is { } load ? "Load " + load : null));
+        var cores = parts.Where(p => p.Kind == "cpu_core").ToArray();
+        if (cores.Length > 0)
+        {
+            int cols = (int)Math.Ceiling(Math.Sqrt(cores.Length)), rows = (int)Math.Ceiling(cores.Length / (double)cols);
+            double cw = 220.0 / cols, ch = 150.0 / rows;
+            for (int i = 0; i < cores.Length; i++)
+                list.Add(new("cpu_core", cores[i].Name, new(100 + i % cols * cw + 2, 180 + i / cols * ch + 2, cw - 4, ch - 4), cores[i].Temp, (settings.CpuWarn, settings.CpuHot), null));
+        }
+        var dimms = parts.Where(p => p.Kind == "memory").ToArray();
+        int sticks = Math.Clamp(dimms.Length, 2, 4);
+        string ram = r.RamLoad is { } used ? "In use " + P(used) : null;
+        for (int i = 0; i < sticks; i++)
+            list.Add(new("memory", i < dimms.Length ? dimms[i].Name : "Memory", new(380 + i * 44, 90, 28, 260), i < dimms.Length ? dimms[i].Temp : null, (70, 85), ram));
+        string gpuDetail = string.Join(" · ", new[] { P(r.GpuLoad) is { } l ? "Load " + l : null, T(r.GpuHotspot) is { } h ? "Hotspot " + h : null }.Where(s => s != null));
+        list.Add(new("gpu", "GPU", new(80, 400, 500, 150), now.Stale ? null : r.GpuTemp, (settings.GpuWarn, settings.GpuHot), gpuDetail.Length > 0 ? gpuDetail : null));
+        if (!now.Stale && r.GpuMemTemp is { } memTemp)
+            for (int i = 0; i < 4; i++) list.Add(new("gpu_memory", "GPU memory", new(330 + i * 60, 450, 44, 44), memTemp, (85, 100), null));
+        var drives = parts.Where(p => p.Kind == "storage").Take(4).ToArray();
+        for (int i = 0; i < drives.Length; i++)
+            list.Add(new("storage", drives[i].Name, new(640, 90 + i * 66, 300, 50), drives[i].Temp, (55, 70), null));
+        // Fans: the cooler first (Pathweft's control or THRM), then the board's fans; up to four in the bottom right.
+        var fans = new List<(string Name, string Detail)>();
+        if (cooler is { State: CoolerState.Connected } c) fans.Add((c.Name, c.Rpm is int rpm ? rpm.ToString("N0", CultureInfo.CurrentCulture) + " RPM" : null));
+        foreach (var f in r.Fans) if (f.Rpm is { } rpm) fans.Add((f.Name, rpm.ToString("N0", CultureInfo.CurrentCulture) + " RPM"));
+        for (int i = 0; i < Math.Min(4, fans.Count); i++)
+            list.Add(new(i == 0 && cooler is { State: CoolerState.Connected } ? "cooler" : "fan", fans[i].Name, new(640 + i * 78, 410, 64, 64), null, (0, 0), fans[i].Detail));
+        return list.ToArray();
+    }
+
+    Color Find(string key, Color fallback) => TryFindResource(key) is SolidColorBrush b ? b.Color : fallback;
+    static Color Mix(Color a, Color b, double f) => Color.FromRgb((byte)(a.R + (b.R - a.R) * f), (byte)(a.G + (b.G - a.G) * f), (byte)(a.B + (b.B - a.B) * f));
+
+    /// The heat colour: cool below warm - 25, green to warm - 10, orange at warm, red at hot.
+    internal Color Heat(double temp, (int Warn, int Hot) limits)
+    {
+        Color cool = Find("Accent", Colors.SteelBlue), ok = Find("NetworkAllowed", Colors.SeaGreen), warm = Find("TransferWarn", Colors.Orange), hot = Find("RiskHigh", Colors.IndianRed);
+        double w = limits.Warn, h = Math.Max(limits.Hot, limits.Warn + 1);
+        if (temp <= w - 25) return cool;
+        if (temp <= w - 10) return Mix(cool, ok, (temp - (w - 25)) / 15);
+        if (temp <= w) return Mix(ok, warm, (temp - (w - 10)) / 10);
+        if (temp <= h) return Mix(warm, hot, (temp - w) / (h - w));
+        return hot;
+    }
+
+    (double Scale, double X, double Y) Fit()
+    {
+        double s = Math.Min(ActualWidth / W, ActualHeight / H);
+        return (s, (ActualWidth - W * s) / 2, (ActualHeight - H * s) / 2);
+    }
+    Rect Map(Rect r) { var (s, x, y) = Fit(); return new(x + r.X * s, y + r.Y * s, r.Width * s, r.Height * s); }
+
+    protected override void OnMouseMove(MouseEventArgs e)
+    {
+        base.OnMouseMove(e);
+        var at = e.GetPosition(this);
+        var hit = boxes.Skip(1).LastOrDefault(b => Map(b.Area).Contains(at)) ?? (Map(boxes.FirstOrDefault()?.Area ?? Rect.Empty).Contains(at) ? boxes[0] : null);
+        if (hit != hover) { hover = hit; InvalidateVisual(); }
+    }
+    protected override void OnMouseLeave(MouseEventArgs e) { base.OnMouseLeave(e); if (hover != null) { hover = null; InvalidateVisual(); } }
+
+    internal static string Describe(Box b) => string.Join(" · ", new[] { b.Name, T(b.Temp), b.Detail }.Where(s => !string.IsNullOrEmpty(s)));
+
+    protected override void OnRender(DrawingContext dc)
+    {
+        base.OnRender(dc);
+        dc.DrawRectangle(Brushes.Transparent, null, new Rect(RenderSize));
+        if (boxes.Length == 0 || ActualWidth < 200 || ActualHeight < 120) return;
+        var (scale, _, _) = Fit();
+        var ink = TryFindResource("Palette.E8EEF6") as Brush ?? Brushes.White;
+        var muted = TryFindResource("Muted") as Brush ?? Brushes.Gray;
+        var mutedColor = Find("Muted", Colors.Gray);
+        var surface = Find("Palette.1C2029", Color.FromRgb(0x1C, 0x20, 0x29));
+        double font = Math.Clamp(13 * scale * 1.4, 9, 14), big = Math.Clamp(26 * scale * 1.4, 12, 26);
+
+        // The heat glow under the parts, strongest for the hottest.
+        foreach (var b in boxes.Skip(1).Where(b => b.Temp != null && b.Kind is not ("cpu_core" or "gpu_memory")))
+        {
+            var area = Map(b.Area); var c = Heat(b.Temp.Value, b.Limits);
+            double f = Math.Clamp((b.Temp.Value - (b.Limits.Warn - 25)) / Math.Max(1, b.Limits.Hot - b.Limits.Warn + 25), 0.15, 1);
+            var glow = new RadialGradientBrush(Color.FromArgb((byte)(0xB0 * f), c.R, c.G, c.B), Color.FromArgb(0, c.R, c.G, c.B));
+            glow.Freeze();
+            dc.DrawEllipse(glow, null, new(area.X + area.Width / 2, area.Y + area.Height / 2), area.Width * 0.85 + 30 * scale, area.Height * 0.85 + 30 * scale);
+        }
+        foreach (var b in boxes)
+        {
+            var area = Map(b.Area);
+            Color edge = b.Temp is { } t ? Heat(t, b.Limits) : b.Kind is "cooler" or "fan" ? Find("Accent", Colors.SteelBlue) : mutedColor;
+            byte fill = b.Kind switch { "board" => 0x14, "cpu_core" or "gpu_memory" => 0x90, _ => 0x40 };
+            var brush = new SolidColorBrush(b.Temp != null || b.Kind == "cpu_core" ? Color.FromArgb(fill, edge.R, edge.G, edge.B) : Color.FromArgb(b.Kind == "board" ? (byte)0 : (byte)0x60, surface.R, surface.G, surface.B));
+            var pen = new Pen(new SolidColorBrush(Color.FromArgb(b == hover ? (byte)0xFF : (byte)0xB0, edge.R, edge.G, edge.B)), b == hover ? 2 : 1);
+            if (b.Kind is "cooler" or "fan")
+            {
+                var centre = new Point(area.X + area.Width / 2, area.Y + area.Height / 2); double radius = area.Width / 2;
+                dc.DrawEllipse(brush, pen, centre, radius, radius);
+                for (int k = 0; k < 3; k++)
+                {
+                    double angle = k * 2 * Math.PI / 3 + 0.4;
+                    dc.DrawLine(pen, new(centre.X + Math.Cos(angle) * radius * 0.2, centre.Y + Math.Sin(angle) * radius * 0.2), new(centre.X + Math.Cos(angle + 0.6) * radius * 0.85, centre.Y + Math.Sin(angle + 0.6) * radius * 0.85));
+                }
+                dc.DrawEllipse(pen.Brush, null, centre, radius * 0.18, radius * 0.18);
+                Text(dc, b.Name, new(centre.X, area.Bottom + 4), ink, font, centred: true, width: 76 * scale);
+                if (b.Detail != null) Text(dc, b.Detail, new(centre.X, area.Bottom + 6 + font * 1.3), muted, font * 0.9, centred: true, width: 76 * scale);
+                continue;
+            }
+            double radiusCorner = b.Kind == "board" ? 18 * scale : 6 * scale;
+            dc.DrawRoundedRectangle(brush, pen, area, radiusCorner, radiusCorner);
+            switch (b.Kind)
+            {
+                case "board":
+                    Text(dc, b.Temp is { } bt ? "Board " + T(bt) : "Board", new(area.X + 16 * scale, area.Y + 12 * scale), muted, font);
+                    break;
+                case "cpu" or "gpu":
+                    Text(dc, b.Name, new(area.X + 14 * scale, area.Y + 10 * scale), ink, font);
+                    Text(dc, T(b.Temp) ?? "--°C", new(area.X + 14 * scale, area.Y + 10 * scale + font * 1.4), ink, big);
+                    if (b.Detail != null) Text(dc, b.Detail, new(area.X + 14 * scale, area.Y + 14 * scale + font * 1.4 + big * 1.3), muted, font * 0.9, width: (b.Kind == "gpu" ? 230 : 230) * scale);
+                    break;
+                case "cpu_core":
+                    if (area.Width > 34 && area.Height > 20) Text(dc, T(b.Temp), new(area.X + area.Width / 2, area.Y + area.Height / 2 - font * 0.6), ink, font * 0.9, centred: true, width: area.Width);
+                    break;
+                case "memory":
+                    if (b == boxes.First(x => x.Kind == "memory"))
+                    {
+                        Text(dc, "Memory", new(area.X, area.Y - font * 1.6), ink, font);
+                        if (b.Detail != null) Text(dc, b.Detail, new(area.X, Map(new Rect(0, 360, 0, 0)).Y), muted, font * 0.9, width: 200 * scale);
+                    }
+                    if (b.Temp != null) Text(dc, T(b.Temp), new(area.X + area.Width / 2, area.Y + area.Height / 2), ink, font * 0.85, centred: true, width: area.Width + 20);
+                    break;
+                case "storage":
+                    Text(dc, b.Name, new(area.X + 12 * scale, area.Y + area.Height / 2 - font * 0.65), ink, font, width: 200 * scale);
+                    Text(dc, T(b.Temp), new(area.Right - 12 * scale - Measure(T(b.Temp), font), area.Y + area.Height / 2 - font * 0.65), ink, font);
+                    break;
+                case "gpu_memory":
+                    break;
+            }
+        }
+        if (boxes.FirstOrDefault(b => b.Kind == "storage") is { } first) Text(dc, "Drives", new(Map(first.Area).X, Map(first.Area).Y - font * 1.6), ink, font);
+        if (boxes.FirstOrDefault(b => b.Kind is "cooler" or "fan") is { } fan) Text(dc, "Fans", new(Map(fan.Area).X, Map(fan.Area).Y - font * 1.6), ink, font);
+        // The scale at the top right; the hovered part's values at the top centre.
+        var board = Map(boxes[0].Area);
+        double lw = 120 * scale, lx = board.Right - lw - 16 * scale, ly = board.Y + 14 * scale;
+        var legend = new LinearGradientBrush(new GradientStopCollection
+        {
+            new(Find("Accent", Colors.SteelBlue), 0), new(Find("NetworkAllowed", Colors.SeaGreen), 0.4), new(Find("TransferWarn", Colors.Orange), 0.7), new(Find("RiskHigh", Colors.IndianRed), 1),
+        }, 0);
+        dc.DrawRoundedRectangle(legend, null, new Rect(lx, ly, lw, 6), 3, 3);
+        Text(dc, "Cool", new(lx - Measure("Cool", font * 0.9) - 6, ly - font * 0.45), muted, font * 0.9);
+        Text(dc, "Hot", new(lx + lw + 6, ly - font * 0.45), muted, font * 0.9);
+        if (hover != null) { string head = Describe(hover); Text(dc, head, new(board.X + board.Width / 2, board.Y + 10 * scale), ink, font, centred: true, width: board.Width * 0.5); }
+    }
+
+    double Measure(string text, double size) => text == null ? 0 : NetworkChart.MeasureText(this, text, size);
+
+    void Text(DrawingContext dc, string text, Point at, Brush brush, double size, bool centred = false, double width = 0)
+    {
+        if (string.IsNullOrEmpty(text)) return;
+        var f = new FormattedText(text, CultureInfo.CurrentCulture, FlowDirection.LeftToRight, new Typeface(new FontFamily("Segoe UI"), FontStyles.Normal, FontWeights.Normal, FontStretches.Normal), size, brush, VisualTreeHelper.GetDpi(this).PixelsPerDip)
+        { MaxLineCount = 1, Trimming = TextTrimming.CharacterEllipsis };
+        if (width > 0) f.MaxTextWidth = Math.Max(10, width);
+        dc.DrawText(f, centred ? new(at.X - Math.Min(f.Width, width > 0 ? width : f.Width) / 2, at.Y) : at);
+    }
+}
+
+/// The Components tab: the map, read once a second while shown.
+internal sealed class ComponentsView : Grid
+{
+    readonly ComponentsMap map = new();
+    readonly WrapPanel chips = new() { Margin = new(0, 2, 0, 6) };
+    readonly DispatcherTimer timer = new() { Interval = TimeSpan.FromSeconds(1) };
+    readonly Func<CoolerSnapshot> thrm;
+    bool busy;
+
+    internal ComponentsView(Func<CoolerSnapshot> thrmCooler = null)
+    {
+        thrm = thrmCooler;
+        RowDefinitions.Add(new() { Height = GridLength.Auto }); RowDefinitions.Add(new() { Height = new GridLength(1, GridUnitType.Star) });
+        AutomationProperties.SetName(chips, "Components state"); Children.Add(chips);
+        map.ToolTip = "Point at a part for its values. The colours follow each part's warm and hot limits; the CPU and GPU use the Thermals settings.";
+        SetRow(map, 1); Children.Add(map);
+        timer.Tick += (_, _) => _ = RefreshAsync();
+        IsVisibleChanged += (_, _) => { if (IsVisible) { timer.Start(); _ = RefreshAsync(); } else timer.Stop(); };
+    }
+
+    internal async Task RefreshAsync()
+    {
+        if (busy) return;
+        busy = true;
+        try
+        {
+            using var cancel = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+            HardwareSnapshot now;
+            try { now = await HardwareClient.SnapshotAsync(cancel.Token); }
+            catch (Exception ex) when (ex is InvalidOperationException or OperationCanceledException) { now = null; }
+            chips.Children.Clear();
+            if (now == null) chips.Children.Add(PerformanceDetailBar.Chip("Hardware service not running", "RiskHigh"));
+            else if (now.Stale) chips.Children.Add(PerformanceDetailBar.Chip("Reading is stale", "RiskHigh"));
+            map.Set(now, now is { Stale: false, Cooler: { } own } ? own : thrm?.Invoke());
+        }
+        finally { busy = false; }
+    }
+
+#if DEBUG
+    internal ComponentsMap MapForVerification => map;
+#endif
+}

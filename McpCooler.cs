@@ -1,0 +1,245 @@
+using System.Globalization;
+using System.Text.Json;
+using System.Windows;
+using System.Windows.Controls;
+using FileExplorer.Thermals;
+
+namespace FileExplorer;
+
+// THERM-21: the cooler through Pathweft's MCP. get_cooler reads cooler_status; set_cooler and set_cooler_curve show
+// Pathweft's review window with each setting before and after, and change nothing unless the owner presses Apply. The
+// hardware service then applies the change (or refuses it: THRM running, a gear the controller cannot select, an
+// invalid curve) and Pathweft reads cooler_status back: Confirmed, Not confirmed, Not applied, Nothing to change or Declined.
+internal static partial class McpTools
+{
+    static readonly string[] CoolerBooleans=["enabled","gear_light","power_on_start","suspend_turn_off"];
+    static readonly Dictionary<string,string[]> CoolerChoices=new()
+    {
+        ["mode"]=CoolerClient.Modes,["gear"]=CoolerClient.Gears,["level"]=CoolerClient.Levels,["temp_source"]=["max","cpu","gpu"],
+        ["lights"]=CoolerClient.Lights.Select(l=>l.Id).ToArray(),["light_speed"]=["slow","medium","fast"],["smart_start_stop"]=CoolerClient.StartStop,
+    };
+
+    static async Task<CoolerInfo> CoolerStatus(CancellationToken cancel)=>await CoolerClient.StatusAsync(cancel)
+        ??throw new InvalidOperationException(HardwareClient.Shared.LastError??"The Pathweft hardware service is not running");
+
+    static async Task<object> GetCooler(CancellationToken cancel)
+    {
+        var info=await CoolerStatus(cancel);
+        return new
+        {
+            status="Pathweft's cooler control in its hardware service (Flydigi BS2, BS2 Pro, BS3, BS3 Pro). state: off (control is off), connected, no_device, thrm_running (THRM drives the cooler; Pathweft leaves it alone) or suspended (asleep). config holds the settings: mode (curve, gear, fixed), the fan curves ([°C, RPM] points with THRM's learned offsets), the gears' RPM, lights and device options. Read-only.",
+            cooler=info.Raw
+        };
+    }
+
+    // The current value of a set_cooler field, as text, from cooler_status's settings.
+    static string CoolerValue(CoolerConfigInfo c,string key)=>key switch
+    {
+        "enabled"=>c.Enabled?"on":"off","mode"=>c.Mode,"gear"=>c.Gear,"level"=>c.Level,"rpm"=>c.FixedRpm.ToString(CultureInfo.InvariantCulture),
+        "profile"=>c.Active?.Name??c.ActiveProfile,"temp_source"=>c.TempSource,"lights"=>c.Lights,"brightness"=>c.Brightness.ToString(CultureInfo.InvariantCulture),
+        "light_speed"=>c.LightSpeed,"colours"=>string.Join(" ",c.Colours).ToUpperInvariant(),"gear_light"=>c.GearLight?"on":"off","power_on_start"=>c.PowerOnStart?"on":"off",
+        "smart_start_stop"=>c.SmartStartStop,"suspend_turn_off"=>c.SuspendTurnOff?"on":"off",_=>null
+    };
+
+    static async Task<object> SetCooler(Arguments arguments,CancellationToken cancel)
+    {
+        var info=await CoolerStatus(cancel);
+        var c=info.Config??throw new InvalidOperationException("The hardware service sent no cooler settings");
+        var fields=new Dictionary<string,object>();var wanted=new Dictionary<string,string>();
+        foreach(var key in Allowed["set_cooler"].Where(arguments.Has))
+        {
+            if(CoolerBooleans.Contains(key)){bool on=arguments.Flag(key);fields[key]=on;wanted[key]=on?"on":"off";}
+            else if(CoolerChoices.TryGetValue(key,out var choices))
+            {
+                string v=arguments.Text(key,max:20);
+                if(!choices.Contains(v))throw new ArgumentException($"{key} must be one of {string.Join(", ",choices)}");
+                fields[key]=v;wanted[key]=v;
+            }
+            else if(key=="rpm"){int rpm=arguments.Integer(key,0,0,CoolerClient.MaxRpm);fields[key]=rpm;wanted[key]=rpm.ToString(CultureInfo.InvariantCulture);}
+            else if(key=="brightness"){int b=arguments.Integer(key,0,0,100);fields[key]=b;wanted[key]=b.ToString(CultureInfo.InvariantCulture);}
+            else if(key=="profile")
+            {
+                string p=arguments.Text(key,max:64);
+                var curve=c.Profiles.FirstOrDefault(x=>x.Id==p)??c.Profiles.FirstOrDefault(x=>string.Equals(x.Name,p,StringComparison.OrdinalIgnoreCase))
+                    ??throw new ArgumentException("Unknown curve; the curves are "+string.Join(", ",c.Profiles.Select(x=>$"{x.Name} ({x.Id})")));
+                fields[key]=curve.Id;wanted[key]=curve.Name;
+            }
+            else if(key=="colours")
+            {
+                var raw=arguments.Raw(key);
+                if(raw is not {ValueKind:JsonValueKind.Array} list||list.GetArrayLength() is <1 or >6||list.EnumerateArray().Any(x=>x.ValueKind!=JsonValueKind.String||!IsHex(x.GetString())))
+                    throw new ArgumentException("colours must be a list of 1 to 6 hex colours such as FF8000");
+                var colours=list.EnumerateArray().Select(x=>x.GetString().TrimStart('#').ToUpperInvariant()).ToArray();
+                fields[key]=colours;wanted[key]=string.Join(" ",colours);
+            }
+        }
+        if(fields.Count==0)throw new ArgumentException("Give at least one setting to change");
+        if(fields.TryGetValue("level",out _)&&!fields.ContainsKey("gear"))wanted["gear"]=c.Gear;
+        var rows=wanted.Where(w=>fields.ContainsKey(w.Key)).Select(w=>new CoolerChangeWindow.Change(w.Key,CoolerValue(c,w.Key),w.Value)).ToArray();
+        var shown=new{state=info.State,model=info.Model,changes=rows.Select(r=>new{setting=r.Setting,before=r.Before,proposed=r.After}).ToArray()};
+        if(rows.All(r=>r.Before==r.After))return McpReview.Answer("Nothing to change","The cooler is already set like this.",shown,rows.ToDictionary(r=>r.Setting,r=>r.Before));
+        var (outcome,timedOut)=await McpReview.Show(t=>CoolerChangeWindow.Ask("Change the cooler settings?",info,rows,()=>CoolerClient.SetAsync(fields,CancellationToken.None),
+            after=>after.Config is {} a&&wanted.All(w=>CoolerValue(a,w.Key)==w.Value),t),cancel);
+        if(outcome==null)return McpReview.Answer("Declined",Unanswered(timedOut,cancel),shown,rows.ToDictionary(r=>r.Setting,r=>r.Before));
+        return McpReview.Answer(outcome.State,outcome.Detail,shown,outcome.After?.Config is {} cfg?wanted.Keys.ToDictionary(k=>k,k=>CoolerValue(cfg,k)):null);
+    }
+
+    static bool IsHex(string s)=>s!=null&&s.TrimStart('#') is {Length:6} h&&h.All(Uri.IsHexDigit);
+    static string PointsText(int[][] points)=>points==null?"none":string.Join(", ",points.Select(p=>$"{p[0]}°C {p[1]:N0}"));
+
+    static async Task<object> SetCoolerCurve(Arguments arguments,CancellationToken cancel)
+    {
+        var info=await CoolerStatus(cancel);
+        var c=info.Config??throw new InvalidOperationException("The hardware service sent no cooler settings");
+        string profile=arguments.Text("profile",max:64),name=arguments.Text("name",max:40)?.Trim();
+        bool delete=arguments.Has("delete")&&arguments.Flag("delete"),activate=arguments.Has("activate")&&arguments.Flag("activate");
+        var curve=profile==null?null:c.Profiles.FirstOrDefault(x=>x.Id==profile)??c.Profiles.FirstOrDefault(x=>string.Equals(x.Name,profile,StringComparison.OrdinalIgnoreCase))
+            ??throw new ArgumentException("Unknown curve; the curves are "+string.Join(", ",c.Profiles.Select(x=>$"{x.Name} ({x.Id})")));
+        int[][] points=null;
+        if(arguments.Raw("points") is {} raw)
+        {
+            if(raw.ValueKind!=JsonValueKind.Array||raw.GetArrayLength() is <2 or >32||raw.EnumerateArray().Any(p=>p.ValueKind!=JsonValueKind.Array||p.GetArrayLength()!=2||p.EnumerateArray().Any(x=>!x.TryGetInt32(out _))))
+                throw new ArgumentException("points must be 2 to 32 [temp_c, rpm] pairs");
+            points=raw.EnumerateArray().Select(p=>p.EnumerateArray().Select(x=>x.GetInt32()).ToArray()).ToArray();
+            for(int i=0;i<points.Length;i++)
+            {
+                if(points[i][0] is <0 or >110||points[i][1] is <0 or >CoolerClient.MaxRpm)throw new ArgumentException("points need 0 to 110 °C and 0 to 5,000 RPM");
+                if(i>0&&(points[i][0]<=points[i-1][0]||points[i][1]<points[i-1][1]))throw new ArgumentException("points need rising temperatures and speeds that never fall");
+            }
+        }
+        if(delete&&(curve==null||points!=null||name!=null||activate))throw new ArgumentException("delete takes profile only");
+        if(!delete&&curve==null&&points==null)throw new ArgumentException("A new curve needs points; give profile to change an existing one");
+        if(delete&&c.Profiles.Length==1)return McpReview.Answer("Not applied","The last curve cannot be deleted.",new{profile=curve.Name},null);
+        var rows=new List<CoolerChangeWindow.Change>();
+        if(delete)rows.Add(new("curve "+curve.Name,PointsText(curve.Points),"deleted"));
+        else
+        {
+            if(points!=null)rows.Add(new("curve "+(curve?.Name??name??"Curve"),curve==null?"new curve":PointsText(curve.Points),PointsText(points)));
+            if(name!=null&&curve!=null)rows.Add(new("name",curve.Name,name));
+            if(activate)rows.Add(new("active curve",c.Active?.Name,curve?.Name??name??"Curve"));
+        }
+        var shown=new{state=info.State,changes=rows.Select(r=>new{setting=r.Setting,before=r.Before,proposed=r.After}).ToArray()};
+        if(rows.Count==0||rows.All(r=>r.Before==r.After))return McpReview.Answer("Nothing to change","The curve is already like this.",shown,null);
+        var fields=new Dictionary<string,object>();
+        if(curve!=null)fields["profile"]=curve.Id;
+        if(name!=null)fields["name"]=name;
+        if(points!=null)fields["points"]=points;
+        if(activate)fields["activate"]=true;
+        if(delete)fields["delete"]=true;
+        string created=null;
+        var (outcome,timedOut)=await McpReview.Show(t=>CoolerChangeWindow.Ask(delete?"Delete this fan curve?":curve==null?"Add this fan curve?":"Change this fan curve?",info,rows.ToArray(),
+            async()=>{var answer=await CoolerClient.CurveAsync(fields,CancellationToken.None);created=answer?.Profile;return answer;},
+            after=>after.Config is {} a&&(delete?a.Profiles.All(p=>p.Id!=curve.Id)
+                :a.Profiles.FirstOrDefault(p=>p.Id==(curve?.Id??created)) is {} now&&(points==null||now.Points.Length==points.Length&&now.Points.Zip(points).All(z=>z.First.SequenceEqual(z.Second)))&&(name==null||now.Name==name)&&(!activate||a.ActiveProfile==now.Id)),t),cancel);
+        if(outcome==null)return McpReview.Answer("Declined",Unanswered(timedOut,cancel),shown,null);
+        var result=outcome.After?.Config?.Profiles.FirstOrDefault(p=>p.Id==(curve?.Id??created));
+        return McpReview.Answer(outcome.State,outcome.Detail,shown,result==null?null:new{profile=result.Id,name=result.Name,points=result.Points,active=outcome.After.Config.ActiveProfile==result.Id});
+    }
+}
+
+// THERM-21: a cooler change asked for through the MCP: each setting before → after as chips. Apply sends the change to
+// the hardware service, then reads cooler_status back; the result is Confirmed, Not confirmed or Not applied, never retried.
+internal sealed class CoolerChangeWindow : Window
+{
+    internal sealed record Change(string Setting,string Before,string After);
+    internal sealed record Outcome(string State,string Detail,CoolerInfo After)
+    {
+        internal string Tone=>State=="Confirmed"?"NetworkAllowed":State=="Not applied"?"TransferWarn":"RiskHigh";
+    }
+    readonly Func<Task<CoolerAnswer>> send;readonly Func<CoolerInfo,bool> confirmed;
+    readonly StackPanel result=new();
+    readonly Button apply=new(){Content="Apply",MinHeight=34,MinWidth=110,Margin=new(0,0,8,0)},cancel=new(){Content="Cancel",MinHeight=34,MinWidth=92,IsCancel=true,IsDefault=true};
+    internal Outcome Result{get;private set;}
+    internal Task Applying{get;private set;}=Task.CompletedTask;
+    internal string[] Rows{get;}
+#if DEBUG
+    internal static Func<CoolerChangeWindow,Task> ShownForVerification;
+    internal Task ApplyForVerification(){ApplyNow();return Applying;}
+#endif
+
+    internal static async Task<Outcome> Ask(string question,CoolerInfo info,Change[] changes,Func<Task<CoolerAnswer>> send,Func<CoolerInfo,bool> confirmed,CancellationToken cancel)
+    {
+        var window=new CoolerChangeWindow(question,info,changes,send,confirmed);
+#if DEBUG
+        if(ShownForVerification!=null){await ShownForVerification(window);await window.Applying;return window.Result;}
+#endif
+        using var closing=cancel.Register(()=>window.Dispatcher.BeginInvoke(()=>{if(window.Applying.IsCompleted&&window.IsVisible)window.Close();}));
+        window.ShowDialog();
+        await window.Applying;
+        return window.Result;
+    }
+
+    static string Label(string setting)=>setting switch
+    {
+        "enabled"=>"Pathweft controls the cooler","mode"=>"Mode","gear"=>"Gear","level"=>"Gear level","rpm"=>"Fixed speed (RPM)","profile"=>"Active curve",
+        "temp_source"=>"Curve temperature","lights"=>"Lights","brightness"=>"Brightness","light_speed"=>"Light speed","colours"=>"Light colours",
+        "gear_light"=>"Gear light","power_on_start"=>"Start with the PC","smart_start_stop"=>"Smart start/stop","suspend_turn_off"=>"Off while asleep",
+        _=>char.ToUpperInvariant(setting[0])+setting[1..]
+    };
+
+    CoolerChangeWindow(string question,CoolerInfo info,Change[] changes,Func<Task<CoolerAnswer>> send,Func<CoolerInfo,bool> confirmed)
+    {
+        this.send=send;this.confirmed=confirmed;
+        Title="Cooler — Pathweft";Width=560;MinWidth=380;SizeToContent=SizeToContent.Height;ResizeMode=ResizeMode.NoResize;
+        WindowStartupLocation=WindowStartupLocation.CenterScreen;ShowInTaskbar=true;Topmost=true;
+        var body=new StackPanel();var surface=new Border{Background=MainWindow.Tint(),Padding=new(20),Child=body};Content=surface;
+        body.Children.Add(new TextBlock{Text=question,FontSize=18,FontWeight=FontWeights.SemiBold,TextWrapping=TextWrapping.Wrap,Margin=new(0,0,0,8)});
+        body.Children.Add(McpReview.Origin(McpReview.Asked));
+        var list=new StackPanel();body.Children.Add(list);
+        list.Children.Add(MaintenanceDialogParts.Row(info.Model??"Cooler",CoolerClient.StateText(info.State),info.Model+" "+info.State,
+            MaintenanceDialogParts.Pill(CoolerClient.StateText(info.State),info.State=="connected"?"NetworkAllowed":"Muted")));
+        foreach(var c in changes)
+            list.Children.Add(MaintenanceDialogParts.Row(Label(c.Setting),c.Before==c.After?"Unchanged":"Changes",$"{Label(c.Setting)}: {c.Before} → {c.After}",
+                MaintenanceDialogParts.Pill(c.Before??"none","Muted"),MaintenanceDialogParts.Pill("→","Muted"),MaintenanceDialogParts.Pill(c.After??"none","Accent")));
+        Rows=changes.Select(c=>$"{Label(c.Setting)}: {c.Before} → {c.After}").ToArray();
+        if(info.State!="connected")result.Children.Add(MaintenanceDialogParts.Callout("The cooler is not under Pathweft's control now ("+CoolerClient.StateText(info.State)+"); the settings are saved and apply when it is.","Muted"));
+        body.Children.Add(result);
+        var buttons=new StackPanel{Orientation=Orientation.Horizontal,HorizontalAlignment=HorizontalAlignment.Right,Margin=new(0,18,0,0)};
+        apply.Style=cancel.Style=Application.Current?.TryFindResource("JobAction") as Style;
+        apply.Click+=(_,_)=>ApplyNow();cancel.Click+=(_,_)=>Close();
+        buttons.Children.Add(apply);buttons.Children.Add(cancel);body.Children.Add(buttons);
+        AuxiliaryWindows.Prepare(this,surface);
+        Loaded+=(_,_)=>cancel.Focus();
+        Closing+=(_,e)=>{if(!Applying.IsCompleted)e.Cancel=true;};
+    }
+
+    void ApplyNow()
+    {
+        if(!apply.IsEnabled||Result!=null)return;
+        Applying=ApplyAsync();
+    }
+
+    async Task ApplyAsync()
+    {
+        apply.IsEnabled=false;
+        var working=MaintenanceDialogParts.Callout("Sending the change to the hardware service, then reading the cooler back…","Muted");result.Children.Add(working);
+        Result=await Change();
+        result.Children.Remove(working);
+        result.Children.Add(MaintenanceDialogParts.Callout(Result.State+": "+Result.Detail,Result.Tone));
+        apply.Visibility=Visibility.Collapsed;cancel.Content="Close";
+    }
+
+    async Task<Outcome> Change()
+    {
+        string failure=null,outcome=null;
+        try
+        {
+            var answer=await send();
+            if(answer==null)return new("Not applied",(HardwareClient.Shared.LastError??"The Pathweft hardware service is not running")+"; nothing was sent.",null);
+            outcome=answer.Outcome;
+        }
+        catch(InvalidOperationException error)
+        {
+            // A refusal (THRM running, a gear the controller cannot select, an invalid curve) changes nothing.
+            if(HardwareClient.Shared.LastError==error.Message&&error.InnerException==null)return new("Not applied","The hardware service refused the change: "+error.Message,null);
+            failure=error.Message;
+        }
+        catch(OperationCanceledException error){failure=error.Message;}
+        CoolerInfo after;
+        try{after=await CoolerClient.StatusAsync(CancellationToken.None);}
+        catch(Exception error)when(error is InvalidOperationException or OperationCanceledException){return new("Not confirmed",(failure!=null?failure+". ":"")+"The cooler could not be read back: "+error.Message+". Pathweft does not try again.",null);}
+        if(after==null)return new("Not confirmed","The hardware service did not answer the read-back. Pathweft does not try again.",null);
+        if(confirmed(after))return new("Confirmed","Read back from the hardware service: "+(outcome=="saved"?"saved; it applies while Pathweft controls a connected cooler.":"applied to the cooler."),after);
+        return new("Not confirmed",(failure??"The service answered, but the settings read back differ")+". Pathweft does not try again.",after);
+    }
+}

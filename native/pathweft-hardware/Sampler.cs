@@ -22,9 +22,11 @@ internal sealed class Sampler
     private HardwareNode[] hardware = [];
     private string cpuName, gpuName;
     private TemperatureMax max = new(null, null, DateTimeOffset.UtcNow);
+    private readonly Cooler.CoolerControl cooler;
 
-    public Sampler(string directory, string fixture, int stepMs, ServiceLog log)
+    public Sampler(string directory, string fixture, int stepMs, ServiceLog log, Cooler.CoolerControl cooler)
     {
+        this.cooler = cooler;
         this.directory = directory;
         this.fixture = fixture;
         this.stepMs = stepMs;
@@ -57,6 +59,7 @@ internal sealed class Sampler
                         if (value.ValueKind == JsonValueKind.Object && value.TryGetProperty("reading", out var nested)) value = nested;
                         lastFixture = value.Deserialize<Reading>(Protocol.Json) ?? new();
                         if (lastFixture.Fans == null) lastFixture = lastFixture with { Fans = [] };
+                        if (lastFixture.Parts == null) lastFixture = lastFixture with { Parts = [] };
                     }
                     Reading reading = reader?.Read() ?? lastFixture;
                     var now = DateTimeOffset.UtcNow;
@@ -74,6 +77,7 @@ internal sealed class Sampler
                         samples++;
                         dataBytes = new DirectoryInfo(directory).EnumerateFiles().Sum(f => f.Length);
                     }
+                    cooler?.Sample(reading);
                 }
                 catch (Exception ex)
                 {
@@ -93,6 +97,9 @@ internal sealed class Sampler
 
     public object Dispatch(JsonElement request)
     {
+        // Cooler operations can wait on the device for seconds: they never hold the sampler's lock.
+        if (cooler != null && request.GetProperty("op").GetString() is string op && op.StartsWith("cooler_", StringComparison.Ordinal))
+            return cooler.Dispatch(request);
         lock (sync)
         {
             return request.GetProperty("op").GetString() switch
@@ -103,7 +110,7 @@ internal sealed class Sampler
                     samples, errors, last_sample = sampleTime, cpu_name = cpuName, gpu_name = gpuName,
                     pawnio = latest.CpuTemp.HasValue, data_bytes = dataBytes
                 },
-                "snapshot" => new { ok = true, t = sampleTime, reading = latest, max, last_spike = spikes.Last, stale = sampleStamp == 0 || Stopwatch.GetElapsedTime(sampleStamp).TotalSeconds > 3 },
+                "snapshot" => new { ok = true, t = sampleTime, reading = latest, max, last_spike = spikes.Last, stale = sampleStamp == 0 || Stopwatch.GetElapsedTime(sampleStamp).TotalSeconds > 3, cooler = cooler?.Brief() },
                 "history" => history.Query(String(request, "metric"), Time(request, "from"), Time(request, "to")),
                 "sensors" => new { ok = true, hardware },
                 "spikes" => new { ok = true, rows = spikes.Latest(Limit(request)) },

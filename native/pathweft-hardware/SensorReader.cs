@@ -7,6 +7,8 @@ using LibreHardwareMonitor.Hardware;
 namespace Pathweft.Hardware;
 
 internal sealed record Fan(string Name, float Rpm);
+/// THERM-23: one component's temperature for the Components map: kind cpu_core, memory, storage or board.
+internal sealed record Part(string Kind, string Name, float Temp);
 internal sealed record Reading
 {
     public float? CpuTemp { get; init; }
@@ -28,6 +30,7 @@ internal sealed record Reading
     public float? DiskRead { get; init; }
     public float? DiskWrite { get; init; }
     public Fan[] Fans { get; init; } = [];
+    public Part[] Parts { get; init; } = [];
 }
 
 internal sealed record SensorValue(string Type, string Name, float? Value, float? Min, float? Max);
@@ -35,12 +38,14 @@ internal sealed record HardwareNode(string Name, string Type, SensorValue[] Sens
 
 internal sealed class SensorReader : IDisposable
 {
-    private readonly Computer computer = new() { IsCpuEnabled = true, IsGpuEnabled = true, IsMotherboardEnabled = true };
+    private readonly Computer computer = new() { IsCpuEnabled = true, IsGpuEnabled = true, IsMotherboardEnabled = true, IsStorageEnabled = true, IsMemoryEnabled = true };
     private readonly IHardware cpu, gpu;
     private readonly IHardware[] boards;
     private readonly PerformanceCounter cpuUtility, diskRead, diskWrite;
     private Dictionary<string, (long Rx, long Tx)> previous = new();
-    private long netStamp;
+    private long netStamp, storageStamp;
+    // Drives answer SMART queries: read their temperatures every 30 s, not every sample.
+    private static readonly TimeSpan StorageEvery = TimeSpan.FromSeconds(30);
 
     public SensorReader()
     {
@@ -117,7 +122,10 @@ internal sealed class SensorReader : IDisposable
 
     public Reading Read()
     {
-        foreach (var h in computer.Hardware.SelectMany(Flatten)) h.Update();
+        bool storage = storageStamp == 0 || Stopwatch.GetElapsedTime(storageStamp) >= StorageEvery;
+        if (storage) storageStamp = Stopwatch.GetTimestamp();
+        foreach (var h in computer.Hardware.SelectMany(Flatten))
+            if (storage || h.HardwareType != HardwareType.Storage) h.Update();
         var temps = Sensors(cpu).Where(s => s.SensorType == SensorType.Temperature && Clean(s.Value) > 0).ToArray();
         var cpuTemp = temps.FirstOrDefault(s => Named(s, "Core (Tctl/Tdie)"))
             ?? temps.FirstOrDefault(s => s.Name.Contains("Tctl", StringComparison.OrdinalIgnoreCase))
@@ -153,7 +161,33 @@ internal sealed class SensorReader : IDisposable
             NetDown = down, NetUp = up, DiskRead = Next(diskRead), DiskWrite = Next(diskWrite),
             Fans = boardSensors.Where(s => s.SensorType == SensorType.Fan && Clean(s.Value) > 0)
                 .Select(s => new Fan(s.Name, s.Value.Value)).ToArray(),
+            Parts = Parts(temps, boardSensors),
         };
+    }
+
+    /// THERM-23: per-core CPU temperatures, memory modules, drives and the board's own sensors; plausible values only.
+    private Part[] Parts(ISensor[] cpuTemps, ISensor[] boardSensors)
+    {
+        static bool Plausible(float? v) => v is > 5 and < 130;
+        var parts = new List<Part>();
+        foreach (var s in cpuTemps)
+            if (Plausible(s.Value) && (System.Text.RegularExpressions.Regex.IsMatch(s.Name, @"^Core #\d+$") || s.Name.StartsWith("CCD", StringComparison.OrdinalIgnoreCase)))
+                parts.Add(new("cpu_core", s.Name, s.Value.Value));
+        foreach (var h in computer.Hardware.SelectMany(Flatten))
+        {
+            if (h.HardwareType == HardwareType.Memory)
+                foreach (var s in h.Sensors.Where(s => s.SensorType == SensorType.Temperature && Plausible(s.Value)))
+                    parts.Add(new("memory", h.Name == "Generic Memory" || h.Name.Contains("Memory", StringComparison.OrdinalIgnoreCase) ? s.Name : h.Name, s.Value.Value));
+            else if (h.HardwareType == HardwareType.Storage)
+            {
+                var t = h.Sensors.Where(s => s.SensorType == SensorType.Temperature && Plausible(s.Value))
+                    .OrderByDescending(s => s.Name.Contains("Composite", StringComparison.OrdinalIgnoreCase) || Named(s, "Temperature")).FirstOrDefault();
+                if (t != null) parts.Add(new("storage", h.Name, t.Value.Value));
+            }
+        }
+        foreach (var s in boardSensors.Where(s => s.SensorType == SensorType.Temperature && Plausible(s.Value)))
+            parts.Add(new("board", s.Name, s.Value.Value));
+        return parts.ToArray();
     }
 
     private static float? Find(IHardware hardware, SensorType type, params string[] names)

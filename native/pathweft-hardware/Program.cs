@@ -40,7 +40,7 @@ internal static class Program
         var options = new Dictionary<string, string>(StringComparer.Ordinal);
         for (int i = 2; i < args.Length; i += 2)
         {
-            if (i + 1 == args.Length || args[i] is not ("--pipe" or "--data" or "--fixture" or "--step-ms") || !options.TryAdd(args[i], args[i + 1]))
+            if (i + 1 == args.Length || args[i] is not ("--pipe" or "--data" or "--fixture" or "--step-ms" or "--cooler-fake" or "--thrm-pipe") || !options.TryAdd(args[i], args[i + 1]))
                 throw new ArgumentException("Invalid console options.");
         }
         if (!options.TryGetValue("--pipe", out string pipe) || string.IsNullOrWhiteSpace(pipe) || pipe.Contains('\\') || pipe.Contains('/') ||
@@ -52,13 +52,16 @@ internal static class Program
             (fixture == null || !int.TryParse(text, NumberStyles.None, CultureInfo.InvariantCulture, out step) || step < 1))
             throw new ArgumentException("--step-ms requires a fixture and a positive integer.");
         if (fixture != null && !File.Exists(fixture)) throw new FileNotFoundException("Fixture not found.", fixture);
+        // Console mode never opens a real cooler: only the emulator (THERM-14), whose frames go to the given log.
+        options.TryGetValue("--cooler-fake", out string coolerFake);
+        options.TryGetValue("--thrm-pipe", out string thrmPipe);
         Directory.CreateDirectory(directory);
         using var stop = new CancellationTokenSource();
         ConsoleCancelEventHandler handler = (_, e) => { e.Cancel = true; stop.Cancel(); };
         Console.CancelKeyPress += handler;
         try
         {
-            var run = Run(directory, pipe, fixture, step, stop.Token, console: true);
+            var run = Run(directory, pipe, fixture, step, stop.Token, console: true, coolerFake, thrmPipe);
             var input = Task.Run(() => { while (!stop.IsCancellationRequested && Console.ReadLine() != null) { } });
             Task.WhenAny(run, input).GetAwaiter().GetResult();
             stop.Cancel();
@@ -67,10 +70,17 @@ internal static class Program
         finally { Console.CancelKeyPress -= handler; }
     }
 
-    public static async Task Run(string directory, string pipe, string fixture, int step, CancellationToken stop, bool console = false)
+    /// The running cooler control, for the service's power events.
+    public static volatile Cooler.CoolerControl ActiveCooler;
+
+    public static async Task Run(string directory, string pipe, string fixture, int step, CancellationToken stop, bool console = false,
+        string coolerFake = null, string thrmPipe = null)
     {
         var log = new ServiceLog(directory);
-        var sampler = new Sampler(directory, fixture, step, log);
+        Func<Cooler.ICoolerLink> open = !console ? Cooler.HidCoolerLink.Open : coolerFake == null ? null : () => new Cooler.FakeCoolerLink(coolerFake);
+        using var cooler = new Cooler.CoolerControl(directory, log, open, thrmPipe);
+        ActiveCooler = cooler;
+        var sampler = new Sampler(directory, fixture, step, log, cooler);
         using var lifetime = CancellationTokenSource.CreateLinkedTokenSource(stop);
         Task server = Protocol.Listen(pipe, console, sampler.Dispatch, log, lifetime.Token);
         if (server.IsCompleted) { await server.ConfigureAwait(false); return; }
@@ -81,7 +91,7 @@ internal static class Program
         {
             lifetime.Cancel();
             try { await Task.WhenAll(sample, server).ConfigureAwait(false); }
-            finally { log.Write("Stopped"); }
+            finally { ActiveCooler = null; log.Write("Stopped"); }
         }
     }
 
@@ -111,7 +121,16 @@ internal sealed class HardwareService : ServiceBase
     private CancellationTokenSource stop;
     private Task run;
 
-    public HardwareService() { ServiceName = Program.Service; CanStop = true; CanShutdown = true; AutoLog = false; }
+    public HardwareService() { ServiceName = Program.Service; CanStop = true; CanShutdown = true; CanHandlePowerEvent = true; AutoLog = false; }
+
+    /// THERM-15: sleep hands the cooler off (optionally fan and lights off first) and resume reconnects it.
+    protected override bool OnPowerEvent(PowerBroadcastStatus status)
+    {
+        var cooler = Program.ActiveCooler;
+        if (status == PowerBroadcastStatus.Suspend) cooler?.Suspend();
+        else if (status is PowerBroadcastStatus.ResumeSuspend or PowerBroadcastStatus.ResumeAutomatic) cooler?.Resume();
+        return true;
+    }
 
     protected override void OnStart(string[] args)
     {
@@ -139,7 +158,7 @@ internal sealed class HardwareService : ServiceBase
         }
         else info.Create(acl);
         foreach (string name in new[] { "history-10s.bin", "history-60s.bin", "history-3600s.bin", "spikes.csv", "config.json", "service.log", "service.log.1",
-            "history-10s.bin.tmp", "history-60s.bin.tmp", "history-3600s.bin.tmp", "config.json.tmp" })
+            "history-10s.bin.tmp", "history-60s.bin.tmp", "history-3600s.bin.tmp", "config.json.tmp", "cooler.json", "cooler.json.tmp" })
         {
             var file = new FileInfo(Path.Combine(directory, name));
             if (!Path.Exists(file.FullName)) continue;

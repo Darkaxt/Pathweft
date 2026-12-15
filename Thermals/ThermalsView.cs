@@ -165,8 +165,12 @@ internal sealed class ThermalsView : Grid
     readonly DispatcherTimer timer = new() { Interval = TimeSpan.FromSeconds(1) };
     readonly StabilityWatcher stabilityWatcher;
     readonly Func<CoolerSnapshot> cooler;
-    int measure;
+    int measure, tab;
+    readonly DockPanel bar = new() { LastChildFill = false };
+    TextBlock spikesHeading;
+    DockPanel stabilityHead;
     bool busy, historyStale = true;
+    internal static string TemperatureGlyph => Measures[0].Glyph;
     long lastHistory, lastSpikes;
     bool spikesDue = true;
     HardwareSnapshot snapshot;
@@ -182,7 +186,6 @@ internal sealed class ThermalsView : Grid
             RowDefinitions.Add(new() { Height = height });
 
         // Row 0: the range picker and the measure pill (Temperature, Power, Usage).
-        var bar = new DockPanel { LastChildFill = false };
         range.SetResourceReference(StyleProperty, "PreviewClipCombo"); AutomationProperties.SetName(range, "Thermals range"); range.ToolTip = "Thermals time range";
         TimeWindows.Fill(range, HardwareClient.HistoryKept);
         range.SelectionChanged += (_, _) => { historyStale = true; _ = RefreshAsync(); };
@@ -202,7 +205,7 @@ internal sealed class ThermalsView : Grid
         AutomationProperties.SetName(chart, "Thermals graph"); SetRow(chart, 2); Children.Add(chart);
         if (page)
         {
-            SetRow(Heading("Temperature spikes"), 3);
+            spikesHeading = Heading("Temperature spikes"); SetRow(spikesHeading, 3);
             Table(spikes, "Temperature spikes", [("Time", "Time", 140), ("Reason", "Reason", 130), ("CPU °C before", "Before", 100), ("CPU °C", "Cpu", 70), ("CPU %", "CpuLoad", 64), ("GPU °C", "Gpu", 70), ("GPU %", "GpuLoad", 64), ("Top CPU processes", "Top", 360)]);
             SetRow(spikes, 4); Children.Add(spikes);
             var head = new DockPanel { Margin = new(0, 8, 0, 0) };
@@ -211,7 +214,7 @@ internal sealed class ThermalsView : Grid
             markSeen.Click += (_, _) => MarkSeen();
             DockPanel.SetDock(markSeen, Dock.Right); head.Children.Add(markSeen);
             head.Children.Add(Label("Stability events"));
-            SetRow(head, 5); Children.Add(head);
+            SetRow(head, 5); Children.Add(head); stabilityHead = head;
             Table(this.stability, "Stability events", [("Time", "Time", 140), ("Event", "Title", 280), ("Severity", "Severity", 110), ("", "New", 60)]);
             SetRow(this.stability, 6); Children.Add(this.stability);
         }
@@ -222,6 +225,32 @@ internal sealed class ThermalsView : Grid
             if (IsVisible) { historyStale = true; spikesDue = true; timer.Start(); _ = RefreshAsync(); }
             else timer.Stop();
         };
+    }
+
+    /// THERM-19: the page's internal tabs; 0 shows the temperatures (graph and spikes), 1 the stability events.
+    internal void ShowTab(int index)
+    {
+        if (!page) return;
+        tab = index;
+        bool temps = index == 0;
+        foreach (UIElement e in new UIElement[] { bar, chips, chart, spikesHeading, spikes }) e.Visibility = temps ? Visibility.Visible : Visibility.Collapsed;
+        foreach (UIElement e in new UIElement[] { stabilityHead, stability }) e.Visibility = temps ? Visibility.Collapsed : Visibility.Visible;
+        var heights = temps
+            ? new[] { GridLength.Auto, GridLength.Auto, new GridLength(3, GridUnitType.Star), GridLength.Auto, new GridLength(2, GridUnitType.Star), new GridLength(0), new GridLength(0) }
+            : new[] { new GridLength(0), new GridLength(0), new GridLength(0), new GridLength(0), new GridLength(0), GridLength.Auto, new GridLength(1, GridUnitType.Star) };
+        for (int i = 0; i < heights.Length; i++) RowDefinitions[i].Height = heights[i];
+        spikesDue = true; _ = RefreshAsync();
+    }
+
+    /// Stability events after the last Mark as seen (for the tab's label).
+    internal int NewStabilityEvents
+    {
+        get
+        {
+            if (stabilityWatcher == null) return 0;
+            var ack = ThermalsSettings.Read().StabilityAck;
+            return stabilityWatcher.Since(null).Count(e => ack == null || e.Time > ack);
+        }
     }
 
     TextBlock Label(string text)
@@ -316,7 +345,7 @@ internal sealed class ThermalsView : Grid
         if (V(r.GpuPower, "0", " W") is { } gpuPower) Add("GPU " + gpuPower, "TransferWarn");
         if (V(r.GpuMemClock, "N0", " MHz") is { } memClock) Add("GPU memory " + memClock, "TransferWarn");
         foreach (var fan in r.Fans) if (fan.Rpm is { } rpm) Add($"{fan.Name} {rpm.ToString("N0", CultureInfo.CurrentCulture)} RPM", "Muted");
-        if (cooler?.Invoke() is { State: CoolerState.Connected } c) Add($"{c.Name} {c.Detail}", "Muted", "From THRM");
+        if (cooler?.Invoke() is { State: CoolerState.Connected } c) Add($"{c.Name} {c.Detail}", "Muted", c.FromPathweft ? "From Pathweft's cooler control" : "From THRM");
         string since = now.MaxSince is { } s ? "Since " + s.ToLocalTime().ToString("g", CultureInfo.CurrentCulture) : null;
         if (now.MaxCpu is { } maxCpu) Add("Max CPU " + ThermalsMetrics.Temp(maxCpu), Tone(maxCpu, settings.CpuHot, "Accent"), since);
         if (now.MaxGpu is { } maxGpu) Add("Max GPU " + ThermalsMetrics.Temp(maxGpu), Tone(maxGpu, settings.GpuHot, "TransferWarn"), since);
@@ -361,6 +390,9 @@ internal sealed class ThermalsView : Grid
     internal ThermalsStabilityRow[] StabilityForVerification => stability.ItemsSource as ThermalsStabilityRow[] ?? [];
     internal void MeasureForVerification(int index) => SelectMeasure(index);
     internal void MarkSeenForVerification() => MarkSeen();
+    internal int TabForVerification => tab;
+    internal bool ChartShownForVerification => chart.Visibility == Visibility.Visible;
+    internal bool StabilityShownForVerification => stability.Visibility == Visibility.Visible;
     internal async Task RefreshForVerificationAsync() { historyStale = true; spikesDue = true; await RefreshAsync(); }
 #else
     const bool Verifying = false;

@@ -1,0 +1,125 @@
+using System.IO;
+using System.Text.Json;
+
+namespace FileExplorer.Thermals;
+
+// THERM-14..18 (docs/THERMALS.md): the cooler operations of the hardware service, which controls a Flydigi BS2, BS2 Pro, BS3
+// or BS3 Pro itself (ported from THRM). Pathweft only asks: cooler_status, cooler_set, cooler_curve and cooler_import. A
+// refusal (THRM running, a gear the controller cannot select, an invalid curve) comes back as the service's own message.
+internal static class CoolerClient
+{
+    internal static readonly string[] Gears = ["quiet", "standard", "performance", "extreme"];
+    internal static readonly string[] GearNames = ["Quiet", "Standard", "Performance", "Extreme"];
+    internal static readonly string[] Levels = ["low", "medium", "high"];
+    internal static readonly string[] Modes = ["curve", "gear", "fixed"];
+    internal static readonly (string Id, string Name)[] Lights =
+        [("off", "Off"), ("smart_temp", "By temperature"), ("single", "One colour"), ("multi", "Three colours"), ("rotation", "Rotation"), ("flow", "Flow"), ("breathing", "Breathing")];
+    internal static readonly string[] StartStop = ["off", "immediate", "delayed"];
+    internal const int MaxRpm = 5000;
+
+    internal static async Task<CoolerInfo> StatusAsync(CancellationToken cancel)
+        => await HardwareClient.Shared.RequestAsync("cooler_status", null, cancel).ConfigureAwait(false) is { } root ? CoolerInfo.Parse(root) : null;
+
+    /// The changed fields only (snake_case, as the protocol table lists them); the answer's outcome is "applied" (the cooler
+    /// took it) or "saved" (kept for when Pathweft controls a connected cooler).
+    internal static async Task<CoolerAnswer> SetAsync(object fields, CancellationToken cancel)
+        => CoolerAnswer.Parse(await HardwareClient.Shared.RequestAsync("cooler_set", fields, cancel).ConfigureAwait(false));
+
+    internal static async Task<CoolerAnswer> CurveAsync(object fields, CancellationToken cancel)
+        => CoolerAnswer.Parse(await HardwareClient.Shared.RequestAsync("cooler_curve", fields, cancel).ConfigureAwait(false));
+
+    internal static async Task<CoolerAnswer> ImportAsync(string text, CancellationToken cancel)
+        => CoolerAnswer.Parse(await HardwareClient.Shared.RequestAsync("cooler_import", new { text }, cancel).ConfigureAwait(false));
+
+    /// THRM's settings file in the signed-in user's profile, read only (THERM-18).
+    internal static string ThrmConfigPath
+    {
+        get
+        {
+#if DEBUG
+            if (Environment.GetEnvironmentVariable("PATHWEFT_VERIFY_THRM_CONFIG") is { Length: > 0 } fixture) return fixture;
+#endif
+            return Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), ".thrm", "config.json");
+        }
+    }
+
+    internal static string StateText(string state) => state switch
+    {
+        "connected" => "Connected",
+        "off" => "Cooler control is off",
+        "thrm_running" => "THRM is running",
+        "no_device" => "No cooler found",
+        "suspended" => "Asleep",
+        _ => state ?? "Unknown",
+    };
+
+    internal static string GearName(string gear) => Array.IndexOf(Gears, gear) is int i and >= 0 ? GearNames[i] : gear;
+    internal static string LevelName(string level) => level switch { "low" => "Low", "high" => "High", _ => "Medium" };
+    internal static string LightName(string id) => Lights.FirstOrDefault(l => l.Id == id).Name ?? id;
+}
+
+internal sealed record CoolerAnswer(string Outcome, string Profile, CoolerConfigInfo Config)
+{
+    internal static CoolerAnswer Parse(JsonElement? root) => root is not { } r ? null
+        : new(HardwareClient.Text(r, "outcome"), HardwareClient.Text(r, "profile"), r.TryGetProperty("config", out var c) ? CoolerConfigInfo.Parse(c) : null);
+}
+
+internal sealed record CoolerCurveInfo(string Id, string Name, int[][] Points, int[] Offsets);
+
+internal sealed record CoolerConfigInfo(
+    bool Enabled, string Mode, string ActiveProfile, CoolerCurveInfo[] Profiles, string Gear, Dictionary<string, string> GearLevels, int[][] GearRpm,
+    int FixedRpm, string TempSource, string Lights, string LightSpeed, int Brightness, string[] Colours, (int MinTemp, int Preset)[] Bands,
+    bool GearLight, bool PowerOnStart, string SmartStartStop, bool SuspendTurnOff, DateTimeOffset? Imported, JsonElement Raw)
+{
+    internal CoolerCurveInfo Active => Profiles.FirstOrDefault(p => p.Id == ActiveProfile) ?? Profiles.FirstOrDefault();
+    internal string Level => GearLevels.GetValueOrDefault(Gear, "medium");
+    internal int GearTarget => Array.IndexOf(CoolerClient.Gears, Gear) is int g and >= 0 && Array.IndexOf(CoolerClient.Levels, Level) is int l and >= 0 && g < GearRpm.Length && l < GearRpm[g].Length ? GearRpm[g][l] : 0;
+
+    internal static CoolerConfigInfo Parse(JsonElement c)
+    {
+        if (c.ValueKind != JsonValueKind.Object) return null;
+        bool Flag(string name) => c.TryGetProperty(name, out var v) && v.ValueKind == JsonValueKind.True;
+        int Int(string name, int fallback) => (int?)HardwareClient.Number(c, name) ?? fallback;
+        static int[][] Pairs(JsonElement e) => e.ValueKind == JsonValueKind.Array
+            ? e.EnumerateArray().Where(p => p.ValueKind == JsonValueKind.Array).Select(p => p.EnumerateArray().Where(x => x.ValueKind == JsonValueKind.Number).Select(x => x.GetInt32()).ToArray()).ToArray() : [];
+        var profiles = c.TryGetProperty("profiles", out var ps) && ps.ValueKind == JsonValueKind.Array
+            ? ps.EnumerateArray().Where(p => p.ValueKind == JsonValueKind.Object).Select(p => new CoolerCurveInfo(
+                HardwareClient.Text(p, "id") ?? "", HardwareClient.Text(p, "name") ?? "Curve",
+                p.TryGetProperty("points", out var pts) ? Pairs(pts) : [],
+                p.TryGetProperty("offsets", out var o) && o.ValueKind == JsonValueKind.Array ? o.EnumerateArray().Select(x => x.TryGetInt32(out int n) ? n : 0).ToArray() : [])).ToArray()
+            : [];
+        var levels = new Dictionary<string, string>();
+        if (c.TryGetProperty("gear_levels", out var gl) && gl.ValueKind == JsonValueKind.Object)
+            foreach (var p in gl.EnumerateObject()) if (p.Value.ValueKind == JsonValueKind.String) levels[p.Name] = p.Value.GetString();
+        var bands = c.TryGetProperty("bands", out var b) && b.ValueKind == JsonValueKind.Array
+            ? b.EnumerateArray().Where(x => x.ValueKind == JsonValueKind.Object).Select(x => ((int)(HardwareClient.Number(x, "min_temp") ?? 0), (int)(HardwareClient.Number(x, "preset") ?? 1))).ToArray()
+            : [];
+        string[] colours = c.TryGetProperty("colours", out var cs) && cs.ValueKind == JsonValueKind.Array ? cs.EnumerateArray().Where(x => x.ValueKind == JsonValueKind.String).Select(x => x.GetString()).ToArray() : [];
+        return new(Flag("enabled"), HardwareClient.Text(c, "mode") ?? "curve", HardwareClient.Text(c, "active_profile"), profiles,
+            HardwareClient.Text(c, "gear") ?? "standard", levels, c.TryGetProperty("gear_rpm", out var gr) ? Pairs(gr) : [],
+            Int("fixed_rpm", 2000), HardwareClient.Text(c, "temp_source") ?? "max", HardwareClient.Text(c, "lights") ?? "smart_temp",
+            HardwareClient.Text(c, "light_speed") ?? "medium", Int("brightness", 100), colours, bands,
+            Flag("gear_light"), Flag("power_on_start"), HardwareClient.Text(c, "smart_start_stop") ?? "off", Flag("suspend_turn_off"),
+            HardwareClient.Time(c, "imported"), c.Clone());
+    }
+}
+
+/// cooler_status: the control state, the connected cooler and what Pathweft commands, with the settings.
+internal sealed record CoolerInfo(
+    bool Enabled, string State, string Error, bool ThrmRunning, string Model, string Firmware, int? Tier,
+    int? CurrentRpm, int? TargetRpm, bool? Realtime, string Gear, int? ControlTemp, int? CommandedRpm, int? LightBand, int[] GearTable,
+    CoolerConfigInfo Config, JsonElement Raw)
+{
+    internal bool Connected => State == "connected";
+
+    internal static CoolerInfo Parse(JsonElement r)
+    {
+        int? N(string name) => HardwareClient.Number(r, name) is double d ? (int)d : null;
+        bool? B(string name) => r.TryGetProperty(name, out var v) ? v.ValueKind switch { JsonValueKind.True => true, JsonValueKind.False => false, _ => null } : null;
+        int[] table = r.TryGetProperty("gear_table", out var t) && t.ValueKind == JsonValueKind.Array ? t.EnumerateArray().Select(x => x.TryGetInt32(out int n) ? n : 0).ToArray() : [];
+        return new(B("enabled") == true, HardwareClient.Text(r, "state") ?? "off", HardwareClient.Text(r, "error"), B("thrm_running") == true,
+            HardwareClient.Text(r, "model"), HardwareClient.Text(r, "firmware"), N("tier"), N("current_rpm"), N("target_rpm"), B("realtime"),
+            HardwareClient.Text(r, "gear"), N("control_temp"), N("commanded_rpm"), N("light_band"), table,
+            r.TryGetProperty("config", out var c) ? CoolerConfigInfo.Parse(c) : null, r.Clone());
+    }
+}

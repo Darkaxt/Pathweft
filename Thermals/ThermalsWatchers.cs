@@ -100,14 +100,15 @@ internal sealed class StabilityWatcher : IDisposable
 }
 
 internal enum CoolerState { WaitingForThrm, Disconnected, WaitingForReading, Connected, DifferentModel, InvalidReading }
-internal enum CoolerModel { Unknown, Bs2Pro, Bs3Pro }
+internal enum CoolerModel { Unknown, Bs2Pro, Bs3Pro, Bs2, Bs3 }
 
-internal sealed record CoolerSnapshot(CoolerState State, int? Rpm = null, CoolerModel Model = CoolerModel.Unknown)
+internal sealed record CoolerSnapshot(CoolerState State, int? Rpm = null, CoolerModel Model = CoolerModel.Unknown, bool FromPathweft = false)
 {
     internal const int MaximumRpm = 4000;
     internal int? Percent => Rpm is int rpm ? (int)Math.Round(rpm * 100.0 / MaximumRpm, MidpointRounding.AwayFromZero) : null;
     internal static readonly CoolerSnapshot Waiting = new(CoolerState.WaitingForThrm);
-    internal string Name => Model switch { CoolerModel.Bs2Pro => "BS2 Pro", CoolerModel.Bs3Pro => "BS3 Pro", _ => "Cooler" };
+    internal string Name => Model switch { CoolerModel.Bs2Pro => "BS2 Pro", CoolerModel.Bs3Pro => "BS3 Pro", CoolerModel.Bs2 => "BS2", CoolerModel.Bs3 => "BS3", _ => "Cooler" };
+    internal static CoolerModel ModelOf(string name) => name switch { "BS2 Pro" => CoolerModel.Bs2Pro, "BS3 Pro" => CoolerModel.Bs3Pro, "BS2" => CoolerModel.Bs2, "BS3" => CoolerModel.Bs3, _ => CoolerModel.Unknown };
     internal string Detail => State switch
     {
         CoolerState.Connected => $"{Rpm:N0} RPM ({Percent}%)",

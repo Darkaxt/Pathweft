@@ -15,7 +15,7 @@ namespace FileExplorer;
 // make use the approved administrator session (MCP-06), never a prompt.
 internal static partial class McpTools
 {
-    internal static readonly string[] Tools=["get_maintenance","get_maintenance_changes","list_folder","get_file_details","get_folder_size","search_files","get_boots","get_system_changes","get_insights","get_index_status","get_content_status","get_content_state","get_network_usage","get_network_connections","get_controld_status","get_controld_decisions","get_controld_summary","get_controld_rule","set_controld_rule","get_firewall_blocks","set_firewall_block","get_thermals"];
+    internal static readonly string[] Tools=["get_maintenance","get_maintenance_changes","list_folder","get_file_details","get_folder_size","search_files","get_boots","get_system_changes","get_insights","get_index_status","get_content_status","get_content_state","get_network_usage","get_network_connections","get_controld_status","get_controld_decisions","get_controld_summary","get_controld_rule","set_controld_rule","get_firewall_blocks","set_firewall_block","get_thermals","get_cooler","set_cooler","set_cooler_curve"];
     static readonly string[] Categories=["Cleanup","Startup","Services","Windows tweaks","Windows apps","Security check"];
     static readonly string[] Ranged=["last_minutes","from","to","limit"];
     static readonly Dictionary<string,string[]> Allowed=new()
@@ -32,7 +32,11 @@ internal static partial class McpTools
         ["get_controld_summary"]=["last_minutes","from","to","endpoint"],["get_controld_rule"]=["domain","endpoint"],
         ["set_controld_rule"]=["domain","action","endpoint","enabled","folder","comment"],
         ["get_firewall_blocks"]=[],["set_firewall_block"]=["app","direction","block"],
-        ["get_thermals"]=["metric","last_minutes","from","to","limit"] // THERM-12
+        ["get_thermals"]=["metric","last_minutes","from","to","limit"], // THERM-12
+        // THERM-21
+        ["get_cooler"]=[],
+        ["set_cooler"]=["enabled","mode","gear","level","rpm","profile","temp_source","lights","brightness","light_speed","colours","gear_light","power_on_start","smart_start_stop","suspend_turn_off"],
+        ["set_cooler_curve"]=["profile","name","points","activate","delete"]
     };
     // Bounded page of rows: the total is always reported, and whether more remain.
     // MCP-09 (owner, 2026-11-24: "If you, the owner of this product, couldn't tell the pagination system in the MCP...
@@ -78,6 +82,7 @@ internal static partial class McpTools
             return number;
         }
         internal bool Has(string key)=>value.TryGetProperty(key,out _);
+        internal JsonElement? Raw(string key)=>value.TryGetProperty(key,out var item)?item:null;
         internal string[] Paths(string key,int max)
         {
             if(!value.TryGetProperty(key,out var item))return null;
@@ -120,6 +125,9 @@ internal static partial class McpTools
             case "get_firewall_blocks":return await FirewallBlocks(cancel);
             case "get_thermals":return await ThermalsAnswer(arguments,arguments.Integer("limit",20,1,500),cancel);
             case "set_firewall_block":return await SetFirewallBlock(arguments,cancel);
+            case "get_cooler":return await GetCooler(cancel);
+            case "set_cooler":return await SetCooler(arguments,cancel);
+            case "set_cooler_curve":return await SetCoolerCurve(arguments,cancel);
             case "search_files":
             {
                 string query=arguments.Text("query",true,8192);
@@ -400,6 +408,9 @@ internal static partial class McpTools
             "get_firewall_blocks"=>"Pathweft's own firewall blocks: per app (id and name) and direction (in, out) whether a Windows Defender Firewall rule made by Pathweft blocks it and whether that rule is still present, whether Protect is on, folder blocks and the count of migrated rules. Other firewall rules are not listed. Read-only.",
             "set_firewall_block"=>"Asks the owner to block or allow again one app's incoming (in) or outgoing (out) traffic with Pathweft's own firewall rule, the same as the Protect switches in Pathweft's Network view; app is an identity id from get_network_usage. Pathweft shows its own review window on the owner's desktop; nothing changes unless the owner presses Apply. The network service then changes the rule and Pathweft reads its rules back: state Confirmed, Not confirmed, Not applied, Nothing to change or Declined (closed, cancelled, or no answer within 10 minutes). Windows, Tailscale and Pathweft programs are never blocked.",
             "get_thermals"=>"Temperatures and more from the Pathweft hardware service, the one sensor reader behind the taskbar readout and the Thermals page: the latest reading (CPU and GPU temperature, usage, power and clocks, voltages, GPU memory, RAM, network and disk rates, fans; null is unreadable, never 0), the maximum CPU and GPU temperature since the last reset, the service's health (uptime, samples, PawnIO for CPU temperature), the history of one metric (default cpu_temp) over a range (default the last 60 minutes, up to 366 days; [unix ms, average, maximum] points), the newest spikes (limit, default 20) and the stability events (hardware errors, blue screens, unexpected shutdowns) of the last 7 days with whether each is new. Read-only.",
+            "get_cooler"=>"The cooler (Flydigi BS2, BS2 Pro, BS3, BS3 Pro) under Pathweft's own control in its hardware service: the state (off, connected, no_device, thrm_running, suspended), the model, the current and commanded fan speed, the curve temperature, and the settings (mode curve, gear or fixed; the fan curves as [°C, RPM] points with THRM's learned offsets; gear speeds; lights; device options). Read-only.",
+            "set_cooler"=>"Asks the owner to change the cooler settings, as on the Cooling tab of Pathweft's Thermals page: enabled (Pathweft controls the cooler; refused while THRM runs), mode, gear and level, rpm (the fixed speed), profile (the active curve, by id or name), temp_source, lights, brightness, light_speed, colours, gear_light, power_on_start, smart_start_stop and suspend_turn_off. Give only the settings to change. Pathweft shows its own review window with each setting before and after; nothing changes unless the owner presses Apply. The hardware service then applies or saves the change and Pathweft reads the cooler back: state Confirmed, Not confirmed, Not applied, Nothing to change or Declined (closed, cancelled, or no answer within 10 minutes).",
+            "set_cooler_curve"=>"Asks the owner to add, change or delete a fan curve, as the curve editor on the Cooling tab: points ([temp_c, rpm] pairs, rising temperatures, speeds never falling, 0 to 110 °C, 0 to 5,000 RPM), name, activate (make it the active curve) or delete (with profile only; the last curve stays). Without profile a new curve is added and needs points. Changing the points' temperatures clears THRM's learned offsets for that curve. Same review window and states as set_cooler.",
             "get_system_changes"=>"Windows updates and driver/feature changes from Windows' logs plus installed-app changes Pathweft already saved (no new baseline is taken). Defaults to the last 30 days.",
             _=>"Derived findings as in Pathweft's Insights view: memory pressure, large memory holders, sustained CPU, slower Windows startup. Defaults to the last 30 days."
         },
@@ -408,6 +419,21 @@ internal static partial class McpTools
             "category"=>new{type="string",@enum=Categories},
             "metric"=>new{type="string",@enum=Thermals.HardwareClient.HistoryMetrics,description="History metric (default cpu_temp)"},
             "target"=>new{type="string",maxLength=200,description="Cleanup target id, e.g. user-temp"},
+            "enabled" when name=="set_cooler"=>new{type="boolean",description="true: Pathweft controls the cooler (close THRM first); false: control off, the cooler is released"},
+            "mode"=>new{type="string",@enum=Thermals.CoolerClient.Modes,description="curve follows the active fan curve; gear uses the gear and level; fixed holds rpm"},
+            "gear"=>new{type="string",@enum=Thermals.CoolerClient.Gears},
+            "level"=>new{type="string",@enum=Thermals.CoolerClient.Levels,description="Speed level within the gear (the given gear, else the current one)"},
+            "rpm"=>new{type="integer",minimum=0,maximum=Thermals.CoolerClient.MaxRpm,description="Fixed fan speed in RPM"},
+            "profile"=>new{type="string",maxLength=64,description="Fan curve id or name, as in get_cooler config.profiles"},
+            "temp_source"=>new{type="string",@enum=new[]{"max","cpu","gpu"},description="Which temperature drives the curve (max: the hotter of CPU and GPU)"},
+            "lights"=>new{type="string",@enum=Thermals.CoolerClient.Lights.Select(l=>l.Id).ToArray()},
+            "brightness"=>new{type="integer",minimum=0,maximum=100,description="Light brightness in percent"},
+            "light_speed"=>new{type="string",@enum=new[]{"slow","medium","fast"}},
+            "colours"=>new{type="array",minItems=1,maxItems=6,items=new{type="string",pattern="^#?[0-9A-Fa-f]{6}$"},description="Light colours as hex, e.g. FF8000"},
+            "gear_light" or "power_on_start" or "suspend_turn_off" or "activate" or "delete"=>new{type="boolean"},
+            "smart_start_stop"=>new{type="string",@enum=Thermals.CoolerClient.StartStop},
+            "name" when name=="set_cooler_curve"=>new{type="string",maxLength=40,description="Curve name"},
+            "points"=>new{type="array",minItems=2,maxItems=32,items=new{type="array",minItems=2,maxItems=2,items=new{type="integer"}},description="[temp_c, rpm] pairs"},
             "folder" when name=="set_controld_rule"=>new{type="string",maxLength=200,description="Rule folder name in the profile; empty for no folder (default: the rule's current folder)"},
             "path" or "folder"=>new{type="string",maxLength=32767,description="Absolute local or UNC path"},
             "paths"=>new{type="array",minItems=1,maxItems=1024,items=new{type="string",maxLength=32767},description="Absolute local or UNC folder paths"},

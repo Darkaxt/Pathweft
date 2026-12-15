@@ -26,7 +26,7 @@ internal static class ThermalsMetrics
         new("net.up", ThermalsDevice.Net, "Network upload", "↑888M", (r, _) => "↑" + Rate(r.NetUp)),
         new("disk.read", ThermalsDevice.Disk, "Disk read", "R 888M", (r, _) => "R " + Rate(r.DiskRead)),
         new("disk.write", ThermalsDevice.Disk, "Disk write", "W 888M", (r, _) => "W " + Rate(r.DiskWrite)),
-        new("cooler.speed", ThermalsDevice.Cooler, "Cooler fan speed (THRM)", "100%", (_, cooler) => cooler is { } p ? p + "%" : "--%"),
+        new("cooler.speed", ThermalsDevice.Cooler, "Cooler fan speed", "100%", (_, cooler) => cooler is { } p ? p + "%" : "--%"),
     ];
 
     internal static string Label(ThermalsDevice d) => d switch { ThermalsDevice.Net => "NET", ThermalsDevice.Disk => "DISK", ThermalsDevice.Cooler => "FAN", _ => d.ToString().ToUpperInvariant() };

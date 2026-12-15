@@ -7,7 +7,7 @@ unoptimized tools each one with their own polling and resource requirements." On
 feeds the taskbar readout, the CPU/GPU pages, the history and (stage TH2) the cooler's curve.
 
 Stages: **TH1 (S194)** the hardware service with the shared sensor reader, and the taskbar-thermals
-replacement. **TH2** the cooling service (THRM's device side ported into the hardware service),
+replacement. **TH2a (S197)** and **TH2b** the cooling service (THRM's device side ported into the hardware service),
 the Cooling page and the cooler MCP tools. Firmware flashing and microphone noise calibration are
 later TH2 items; THRM's RTSS overlay is dropped unless the owner asks.
 
@@ -50,11 +50,28 @@ sensor it cannot read without the driver; such values are `null`).
 | `spikes` | `limit` (1..1000, default 200) | `rows`: spike rows newest first |
 | `configure` | `spike_jump` (3..40 °C), `spike_hot` (50..110 °C) | `spike_jump`, `spike_hot` |
 | `reset_max` | – | `max` |
+| `cooler_status` | – | `enabled`, `state` (`off`, `connected`, `no_device`, `thrm_running`, `suspended`), `error`, `thrm_running`, `model`, `firmware`, `tier`, `current_rpm`, `target_rpm`, `realtime`, `gear`, `control_temp` (the smoothed curve temperature), `commanded_rpm`, `light_band`, `gear_table`, `config` (below) |
+| `cooler_set` | any of `enabled`, `mode` (`curve`, `gear`, `fixed`), `gear`, `level`, `rpm`, `profile`, `temp_source`, `lights`, `brightness`, `light_speed`, `colours`, `bands`, `gear_rpm`, `gear_light`, `power_on_start`, `smart_start_stop`, `suspend_turn_off` | `outcome` (`applied` or `saved`), `config` |
+| `cooler_curve` | `profile`, `name`, `points` (`[[temp_c, rpm], ...]`), `activate`, `delete` | `outcome`, `profile` (the curve's id), `config` |
+| `cooler_import` | `text` (THRM's config.json, read by Pathweft from the signed-in user's profile) | `outcome`, `config` |
 
 `reading`: `cpu_temp`, `cpu_load`, `cpu_power`, `cpu_clock` (MHz, fastest core), `soc_voltage`,
 `core_voltage`, `gpu_temp`, `gpu_hotspot`, `gpu_load`, `gpu_power`, `gpu_mem_clock` (MHz),
 `gpu_mem_temp`, `ram_used` (bytes), `ram_total` (bytes), `net_down`, `net_up`, `disk_read`,
-`disk_write` (bytes/s), `fans` `[{name, rpm}]`.
+`disk_write` (bytes/s), `fans` `[{name, rpm}]`, `parts` `[{kind, name, temp}]` (THERM-23: kind
+`cpu_core`, `memory`, `storage` or `board`; drives are read every 30 s). The snapshot adds `cooler`
+`{model, current_rpm, target_rpm, mode}` while Pathweft controls a connected cooler, else null.
+
+Cooler `config` (`cooler.json` in the data folder): `enabled` (default false), `mode`,
+`active_profile`, `profiles` `[{id, name, points, offsets}]`, `gear`, `gear_levels`, `gear_rpm`
+(4 gears × low/medium/high), `fixed_rpm`, `temp_source` (`max`, `cpu`, `gpu`), `lights` (`off`,
+`smart_temp`, `single`, `multi`, `rotation`, `flow`, `breathing`), `light_speed`, `brightness`,
+`colours`, `bands` (smart-temperature presets), `gear_light`, `power_on_start`,
+`smart_start_stop` (`off`, `immediate`, `delayed`), `suspend_turn_off`, `imported`, and THRM's
+tuning (learning, bias, target temperature, ramp limits, spike filter). A refusal (THRM running, a
+gear the controller cannot select, an invalid curve) is the usual `{"ok":false,"error"}` and
+changes nothing. Console mode never opens a real cooler: `--cooler-fake <log>` emulates a BS2 Pro
+and writes every frame to the log; `--thrm-pipe <name>` stands in for THRM's process.
 
 History metrics: `cpu_temp`, `cpu_load`, `cpu_power`, `gpu_temp`, `gpu_load`, `gpu_power`,
 `gpu_mem_temp`. The service picks the tier by the range: up to 20 minutes the 1-second memory
@@ -91,6 +108,38 @@ manager for verification.
 | THERM-11 | Settings, Thermals: readout on/off, metrics, font size, thresholds, alerts, spike jump and hot level (sent to the service with `configure`), stability alerts. Settings, Services lists the hardware service's state, uptime, samples, CPU temperature availability (PawnIO) and memory. Accepted on a test profile. |
 | THERM-12 | MCP `get_thermals`: current reading, maximums, the history of a metric over a window, spikes and stability events. Read only. Accepted against the fake pipe. |
 | THERM-13 | Help, What's new and the release notes describe the readout, the Thermals page and the service; the taskbar-thermals parity checklist in issue 60 is ticked in the release record. |
+
+## Requirements (TH2a, S197)
+
+THRM's device side (TIANLI0/THRM, MIT) is ported into the hardware service; the formulas and
+command sequences follow THRM's source. Cooler control is off until the owner turns it on, and
+Pathweft leaves the cooler alone while THRM runs, so the two never drive it at once.
+
+| ID | Requirement and acceptance |
+|---|---|
+| THERM-14 | The service talks to a Flydigi BS2, BS2 Pro, BS3 or BS3 Pro over HID (VID 37D7) with THRM's frame format (25-byte reports, magic, length, checksum), one reader thread and a response broker, and answers `cooler_status`. Accepted when the console mode with the fake cooler connects, reports the model and the speeds, and every frame in the log is well-formed. |
+| THERM-15 | Connection life cycle as THRM: reconnect delays, startup replay (mode speed, gear light, smart start/stop, power-on start), sleep hands the cooler off (fan and lights off first when `suspend_turn_off`) and resume reconnects, turning control off hands the fan back to the remembered manual gear. Accepted with the fake cooler: the replay frames appear and turning off sends the gear selection and releases it. |
+| THERM-16 | Curve control as THRM: EMA smoothing, the raw and smoothed spike filters, the learned offsets applied with their bias and cap, ramp limits, minimum change, the safe fallback after three unreadable temperatures; the snapshot carries the cooler so the readout's fan speed comes from Pathweft. Accepted with fixture readings at 90 °C and an imported curve: the fake cooler is set to 2,600 RPM and the readout reads it. |
+| THERM-17 | Manual gears and levels (the tier limits), fixed speed, lights (off, smart temperature bands, one or three colours, rotation, flow, breathing; brightness and speed), gear light, power-on start, smart start/stop; refusals change nothing. Accepted with the fake cooler: a gear selects it, one colour uploads a light programme, a falling curve and enabling while THRM runs are refused. |
+| THERM-18 | Import THRM settings: Pathweft reads THRM's config.json in the signed-in user's profile (read only) and the service takes the curves with their learned offsets, the active curve, mode, gears, levels and speeds, lights and device options; control stays as it is. Accepted with a fixture copy. |
+| THERM-19 | The Thermals page has internal tabs as the Network page: Temperatures (graph and spikes), Components, Stability events (with the count of new events) and Cooling. Cooling (shown once the service answers `cooler_status`) has the state chips, the mode pill, the curve editor in the graph's style (drag, add, remove points; the live point; learned offsets dashed), the curve picker (hidden with one curve), the gear and level pills, the fixed speed, lights and device options, Import THRM settings, and the result as a chip. Accepted with the fake cooler. |
+| THERM-20 | Settings, Thermals, Cooler: the switch (off by default; a refusal reverts it and shows the reason as a chip) and Import THRM settings. Accepted on a test profile. |
+| THERM-21 | MCP `get_cooler` (read only), `set_cooler` and `set_cooler_curve`: each change opens Pathweft's review window with every setting before and after, changes nothing without Apply, and reads the cooler back (Confirmed, Not confirmed, Not applied, Nothing to change, Declined). Accepted with the review answered Apply under verification. |
+| THERM-22 | Help, What's new and the release notes describe the cooler control, the tabs and the Components map; the THRM parity checklist below is updated in the release record. |
+| THERM-23 | Components tab (owner, 2026-12-15: "a generic computer schema and use a head map over the components"): a generic PC drawn as a board with the CPU and a cell per core, the memory modules, the GPU with its memory, the drives, the fans and the cooler, each coloured by its temperature against its warm and hot limits (the CPU and GPU use the Thermals settings); parts without a temperature show their load or speed; hovering shows the values. A drawing of the owner's actual laptop is a later follow-up. Accepted with fixture parts. |
+
+## THRM parity checklist
+
+TH2a (S197): HID transport and frame format (14), connection, replay, sleep and hand-back (15),
+curve control with EMA, spike filters, learned offsets, ramps and safe fallback (16), gears and
+levels with tier limits, fixed speed, lights with all modes and bands, gear light, power-on start,
+smart start/stop (17), settings import (18), the Cooling UI with the curve editor and curve
+profiles (19), the Settings switch (20), MCP control (21).
+
+TH2b (later): SmartControl learning (the steady solver that updates the offsets), time schedules
+for curves, global hotkeys, curve share codes, Legion Fn+Q mapping, the BS1 over Bluetooth,
+maintenance commands (initialize, clear latch, factory reset), noise calibration and the cooling
+benefit report, firmware updates. THRM's RTSS overlay is dropped unless the owner asks.
 
 ## Parity checklist (taskbar-thermals 1.2.4), ticked in 1.1.223 (docs/verification/2026-12-14-s194-release.md)
 

@@ -13,6 +13,7 @@ public partial class SettingsWindow
     bool thermalsBuilding;
 #if DEBUG
     internal StackPanel ThermalsRowsForVerification => ThermalsRows;
+    internal CheckBox CoolerCheckForVerification => ThermalsRows.Children.OfType<CheckBox>().FirstOrDefault(b => b.Content as string == "Control the cooler fan and lights (Flydigi BS2 and BS3)");
 #endif
 
     internal void SelectThermals() => SettingsCategories.SelectedItem = SettingsCategories.Items.Cast<ListBoxItem>().Single(item => ReferenceEquals(item.Tag, ThermalsCard));
@@ -72,7 +73,66 @@ public partial class SettingsWindow
         ThermalsChoice("GPU alert at", "alertgputemp", v.AlertGpuTemp, Enumerable.Range(50, 61).Select(n => (n + " °C", n)).ToArray());
         ThermalsChoice("For at least", "alertseconds", v.AlertSeconds, new[] { 5, 10, 15, 30, 60, 120, 300 }.Select(n => (n < 60 ? n + " seconds" : n / 60 + (n == 60 ? " minute" : " minutes"), n)).ToArray());
         ThermalsCheck("Stability events (hardware errors, crashes, unexpected shutdowns)", "alertstability", v.AlertStability);
+
+        // THERM-20: the cooler control lives in the hardware service (cooler.json), not in thermals.txt.
+        ThermalsHeading("Cooler");
+        var cooler = new CheckBox { Content = "Control the cooler fan and lights (Flydigi BS2 and BS3)", Margin = new Thickness(0, 3, 0, 3), IsEnabled = false,
+            ToolTip = "Pathweft's hardware service drives the cooler with your fan curve, gear or fixed speed, and its lights. Close THRM first; the Cooling tab on the Thermals page has the details." };
+        var coolerState = new WrapPanel { Margin = new Thickness(0, 2, 0, 4) };
+        System.Windows.Automation.AutomationProperties.SetName(coolerState, "Cooler state");
+        var import = new Button { Content = "Import THRM settings", HorizontalAlignment = HorizontalAlignment.Left, Padding = new Thickness(10, 6, 10, 6), Margin = new Thickness(0, 4, 0, 4), IsEnabled = false,
+            ToolTip = "Reads THRM's curves, learned adjustments, gears, lights and options; control stays on or off as it is" };
+        import.SetResourceReference(StyleProperty, "Ghost");
+        void State(string text, string tone) { coolerState.Children.Clear(); if (text != null) coolerState.Children.Add(PerformanceDetailBar.Chip(text, tone)); }
+        cooler.Click += async (_, _) =>
+        {
+            bool on = cooler.IsChecked == true;
+            cooler.IsEnabled = false;
+            try
+            {
+                var answer = await CoolerClient.SetAsync(new { enabled = on }, CancellationToken.None);
+                if (answer == null) { cooler.IsChecked = !on; State(HardwareClient.Shared.LastError ?? "The hardware service is not running", "RiskHigh"); }
+                else State(on ? "Pathweft controls the cooler" : "Cooler control is off", on ? "NetworkAllowed" : "Muted");
+            }
+            catch (Exception ex) when (ex is InvalidOperationException or OperationCanceledException or System.IO.IOException)
+            {
+                cooler.IsChecked = !on; State(ex.Message, "RiskHigh");
+            }
+            finally { cooler.IsEnabled = true; }
+        };
+        import.Click += async (_, _) =>
+        {
+            import.IsEnabled = false;
+            try
+            {
+                string text = await System.IO.File.ReadAllTextAsync(CoolerClient.ThrmConfigPath);
+                var answer = await CoolerClient.ImportAsync(text, CancellationToken.None);
+                State(answer == null ? HardwareClient.Shared.LastError ?? "The hardware service is not running" : "THRM settings imported", answer == null ? "RiskHigh" : "NetworkAllowed");
+            }
+            catch (Exception ex) when (ex is InvalidOperationException or OperationCanceledException or System.IO.IOException or UnauthorizedAccessException)
+            {
+                State(ex.Message, "RiskHigh");
+            }
+            finally { import.IsEnabled = true; }
+        };
+        ThermalsRows.Children.Add(cooler); ThermalsRows.Children.Add(coolerState); ThermalsRows.Children.Add(import);
+        _ = LoadCooler(cooler, import, State);
         thermalsBuilding = false;
+    }
+
+    static async Task LoadCooler(CheckBox cooler, Button import, Action<string, string> state)
+    {
+        try
+        {
+            using var cancel = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+            if (await CoolerClient.StatusAsync(cancel.Token) is not { } info) { state(HardwareClient.Shared.LastError ?? "The hardware service is not running", "Muted"); return; }
+            cooler.IsChecked = info.Enabled; cooler.IsEnabled = import.IsEnabled = true;
+            state(CoolerClient.StateText(info.State) + (info.Model != null ? " · " + info.Model : ""), info.State switch { "connected" => "NetworkAllowed", "thrm_running" or "no_device" => "TransferWarn", _ => "Muted" });
+        }
+        catch (Exception ex) when (ex is InvalidOperationException or OperationCanceledException or System.IO.IOException)
+        {
+            state(ex.Message, "Muted");
+        }
     }
 
     void ThermalsHeading(string text) => ThermalsRows.Children.Add(new TextBlock { Text = text, FontWeight = FontWeights.SemiBold, Margin = new Thickness(0, ThermalsRows.Children.Count == 0 ? 0 : 12, 0, 6) });

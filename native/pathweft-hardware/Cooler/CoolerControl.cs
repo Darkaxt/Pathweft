@@ -1,0 +1,588 @@
+// THERM-15/16: the cooler service: connection and reconnection, the fan curve, manual gears and fixed speed, the lights,
+// suspend handling and the pipe operations. Ported from THRM internal/coreapp (monitoring.go, system_device.go,
+// config_control.go) and internal/smartcontrol (target.go, helpers.go). All device work runs on the control thread.
+using System.Collections.Concurrent;
+using System.Diagnostics;
+using System.Text.Json;
+
+namespace Pathweft.Hardware.Cooler;
+
+internal sealed class CoolerControl : IDisposable
+{
+    private static readonly int[] ReconnectDelays = [2, 5, 10, 15, 20, 30, 30, 60, 60, 60];
+    private static readonly string[] ThrmProcesses = ["THRM Core", "BS2PRO-Core"];
+
+    private readonly string path;
+    private readonly ServiceLog log;
+    private readonly Func<ICoolerLink> open;
+    private readonly string thrmPipe;
+    private readonly object sync = new();
+    private readonly BlockingCollection<Action> work = new();
+    private readonly CancellationTokenSource stop = new();
+    private readonly Thread thread;
+    private CoolerConfig config;
+    private CoolerDevice device;
+    private Reading latest;
+    private string state = "off", error;
+    private bool thrmRunning, suspended, replayed, lightsApplied;
+    private long thrmChecked, nextConnect;
+    private int reconnectIndex;
+
+    // Curve loop state (THRM monitoring.go).
+    private double ema;
+    private bool emaReady, safeFallback;
+    private int emaCount = 1, invalid, lastTarget = -1, controlTemp, tick;
+    private readonly List<int> raw = new(), averages = new();
+    private int lightBand = -1, lightPreset;
+
+    /// open is null when no device may be opened (console mode without --cooler-fake); thrmPipe replaces the THRM process
+    /// check for verification.
+    public CoolerControl(string directory, ServiceLog log, Func<ICoolerLink> open, string thrmPipe)
+    {
+        path = Path.Combine(directory, "cooler.json");
+        this.log = log;
+        this.open = open;
+        this.thrmPipe = thrmPipe;
+        config = CoolerConfig.Load(path);
+        thread = new Thread(Loop) { IsBackground = true, Name = "Cooler control" };
+        thread.Start();
+    }
+
+    /// Called by the sampler after every reading (once a second).
+    public void Sample(Reading reading) { lock (sync) latest = reading; }
+
+    public object Dispatch(JsonElement request)
+    {
+        string op = request.GetProperty("op").GetString();
+        return op switch
+        {
+            "cooler_status" => Status(),
+            "cooler_set" => Run(() => Set(request)),
+            "cooler_curve" => Run(() => Curve(request)),
+            "cooler_import" => Run(() => Import(request)),
+            _ => throw new RequestException("unknown op"),
+        };
+    }
+
+    private object Run(Func<object> action)
+    {
+        var done = new TaskCompletionSource<object>(TaskCreationOptions.RunContinuationsAsynchronously);
+        work.Add(() =>
+        {
+            try { done.SetResult(action()); }
+            catch (Exception ex) { done.SetException(ex); }
+        });
+        if (!done.Task.Wait(TimeSpan.FromSeconds(15))) throw new RequestException("the cooler did not answer in time");
+        try { return done.Task.GetAwaiter().GetResult(); }
+        catch (CoolerException ex) { throw new RequestException(ex.Message); }
+    }
+
+    private object Status()
+    {
+        lock (sync)
+        {
+            var d = device;
+            var s = d?.Status;
+            return new
+            {
+                ok = true, enabled = config.Enabled, state, error, thrm_running = thrmRunning,
+                model = d?.Model, firmware = d?.Firmware, tier = d?.Tier,
+                current_rpm = s?.CurrentRpm, target_rpm = s?.TargetRpm, realtime = s?.Realtime, gear = s?.Gear > 0 ? CoolerConfig.Gears[s.Gear - 1] : null,
+                control_temp = config.Mode == "curve" && controlTemp > 0 ? controlTemp : (int?)null,
+                commanded_rpm = lastTarget >= 0 ? lastTarget : (int?)null,
+                light_band = config.Lights == "smart_temp" && lightBand >= 0 ? lightBand : (int?)null,
+                gear_table = d?.GearTable,
+                config,
+            };
+        }
+    }
+
+    /// THERM-16: the snapshot's cooler line while Pathweft controls a connected cooler (the readout's fan speed); null otherwise,
+    /// and the readout then falls back to THRM's pipe (THERM-09).
+    public object Brief()
+    {
+        lock (sync)
+        {
+            if (!config.Enabled || device?.Status is not { } s) return null;
+            return new { model = device.Model, current_rpm = s.CurrentRpm, target_rpm = s.TargetRpm, mode = config.Mode };
+        }
+    }
+
+    private void Loop()
+    {
+        while (!stop.IsCancellationRequested)
+        {
+            try { Step(); }
+            catch (Exception ex) when (ex is CoolerException or IOException or InvalidOperationException)
+            {
+                lock (sync) error = ex.Message;
+                log.Write("Cooler: " + ex.Message);
+            }
+            try
+            {
+                if (work.TryTake(out var action, 1000, stop.Token)) action();
+                while (work.TryTake(out action)) action();
+            }
+            catch (OperationCanceledException) { break; }
+        }
+        Release(handBack: false);
+    }
+
+    private void Step()
+    {
+        CoolerConfig cfg;
+        lock (sync) cfg = config;
+        CheckThrm();
+        if (!cfg.Enabled || suspended || thrmRunning)
+        {
+            Release(handBack: false);
+            SetState(suspended ? "suspended" : !cfg.Enabled ? "off" : "thrm_running");
+            return;
+        }
+        if (device is { Broken: true })
+        {
+            Release(handBack: false);
+            Schedule("Cooler connection lost");
+        }
+        if (device == null)
+        {
+            if (Stopwatch.GetTimestamp() < nextConnect) return;
+            Connect();
+            if (device == null) return;
+        }
+        if (!replayed) Replay(cfg);
+        if (!lightsApplied) ApplyLights(cfg);
+        Control(cfg);
+    }
+
+    private void CheckThrm()
+    {
+        if (thrmPipe != null)
+        {
+            thrmRunning = Directory.EnumerateFiles(@"\\.\pipe\").Any(p => Path.GetFileName(p) == thrmPipe);
+            return;
+        }
+        if (thrmChecked != 0 && Stopwatch.GetElapsedTime(thrmChecked) < TimeSpan.FromSeconds(5)) return;
+        thrmChecked = Stopwatch.GetTimestamp();
+        bool running = false;
+        foreach (string name in ThrmProcesses)
+        {
+            var found = Process.GetProcessesByName(name);
+            running |= found.Length > 0;
+            foreach (var p in found) p.Dispose();
+        }
+        lock (sync) thrmRunning = running;
+    }
+
+    private void Connect()
+    {
+        if (open == null) { SetState("no_device"); Schedule(null); return; }
+        ICoolerLink link;
+        try { link = open(); }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { link = null; log.Write("Cooler: open failed: " + ex.Message); }
+        if (link == null) { SetState("no_device"); Schedule(null); return; }
+        var next = new CoolerDevice(link, log);
+        try { next.Query(); }
+        catch (CoolerException ex) { next.Dispose(); Schedule("Cooler query failed: " + ex.Message); return; }
+        lock (sync) { device = next; state = "connected"; error = null; }
+        reconnectIndex = 0;
+        replayed = lightsApplied = false;
+        lastTarget = -1;
+        log.Write($"Cooler: connected {next.Model} (firmware {next.Firmware ?? "unknown"}, tier {next.Tier}).");
+    }
+
+    private void Schedule(string reason)
+    {
+        if (reason != null) log.Write(reason);
+        int delay = ReconnectDelays[Math.Min(reconnectIndex, ReconnectDelays.Length - 1)];
+        reconnectIndex++;
+        nextConnect = Stopwatch.GetTimestamp() + delay * Stopwatch.Frequency;
+    }
+
+    private void SetState(string next) { lock (sync) state = next; }
+
+    /// Hands the fan back to the remembered manual gear when Pathweft stops controlling it (turned off), so the cooler
+    /// does not stay at a stale realtime speed; then closes the device.
+    private void Release(bool handBack)
+    {
+        var d = device;
+        if (d == null) return;
+        if (handBack && !d.Broken)
+        {
+            CoolerConfig cfg;
+            lock (sync) cfg = config;
+            try { d.SelectGear(cfg.GearIndex + 1, cfg.GearTarget); }
+            catch (CoolerException ex) { log.Write("Cooler: hand back to the manual gear failed: " + ex.Message); }
+        }
+        d.Dispose();
+        lock (sync) { device = null; lastTarget = -1; lightBand = -1; }
+    }
+
+    /// THRM's startup replay: the mode's speed, then gear light, smart start/stop and power-on start.
+    private void Replay(CoolerConfig cfg)
+    {
+        ApplyMode(cfg);
+        device.SetGearLight(cfg.GearLight);
+        device.SetSmartStartStop(Array.IndexOf(CoolerConfig.StartStop, cfg.SmartStartStop));
+        device.SetPowerOnStart(cfg.PowerOnStart);
+        replayed = true;
+    }
+
+    private void ApplyMode(CoolerConfig cfg)
+    {
+        lastTarget = -1;
+        emaReady = false;
+        switch (cfg.Mode)
+        {
+            case "fixed": device.SetRpm(cfg.FixedRpm); lock (sync) lastTarget = cfg.FixedRpm; break;
+            case "gear": device.SelectGear(cfg.GearIndex + 1, cfg.GearTarget); break;
+            default: Control(cfg, force: true); break;
+        }
+    }
+
+    private void ApplyLights(CoolerConfig cfg)
+    {
+        lightBand = -1;
+        switch (cfg.Lights)
+        {
+            case "off": device.LightsOff(); break;
+            case "smart_temp":
+                device.SetPreset(cfg.Bands[0].Preset, activate: true);
+                lightBand = 0;
+                lightPreset = cfg.Bands[0].Preset;
+                break;
+            default:
+                device.UploadLights(CoolerLights.Program(cfg.Lights, cfg.Colours.Select(Rgb.Parse).ToArray(), cfg.LightSpeed, cfg.Brightness));
+                break;
+        }
+        lightsApplied = true;
+    }
+
+    private void Control(CoolerConfig cfg, bool force = false)
+    {
+        Reading reading;
+        lock (sync) reading = latest;
+        if (reading == null) return;
+        int cpu = Positive(reading.CpuTemp), gpu = Positive(reading.GpuTemp);
+        if (cfg.Lights == "smart_temp" && lightBand >= 0 && Math.Max(cpu, gpu) > 0)
+        {
+            int band = CoolerLights.Select(cfg.Bands, cfg.BandHysteresis, Math.Max(cpu, gpu), lightBand);
+            int preset = cfg.Bands[band].Preset;
+            if (band != lightBand || preset != lightPreset)
+            {
+                device.SetPreset(preset, activate: false);
+                lightBand = band;
+                lightPreset = preset;
+            }
+        }
+        if (cfg.Mode != "curve") return;
+        if (!force && ++tick % cfg.UpdateSeconds != 0) return;
+        var curve = cfg.Active.Points;
+        int temp = cfg.TempSource switch
+        {
+            "cpu" => cpu > 0 ? cpu : gpu,
+            "gpu" => gpu > 0 ? gpu : cpu,
+            _ => Math.Max(cpu, gpu),
+        };
+        if (temp <= 0)
+        {
+            if (++invalid >= 3 && !safeFallback)
+            {
+                int safe = Bounds(curve).Max;
+                if (safe <= 0) safe = 3000;
+                device.SetRpm(safe);
+                safeFallback = true;
+                lock (sync) lastTarget = safe;
+                log.Write($"Cooler: temperatures unavailable; fan set to the safe fallback {safe} RPM.");
+            }
+            return;
+        }
+        invalid = 0;
+        safeFallback = false;
+        var t = cfg.Tuning;
+        if (cfg.Samples != emaCount) { emaCount = cfg.Samples; emaReady = false; }
+        int sample = temp;
+        bool filtered = false;
+        if (t.FilterSpikes) (sample, filtered) = FilterSample(temp, raw, t.Hysteresis);
+        raw.Add(temp);
+        if (raw.Count > 6) raw.RemoveAt(0);
+        ema = emaReady ? (2.0 * sample + (emaCount - 1) * ema) / (emaCount + 1) : sample;
+        emaReady = true;
+        int average = (int)Math.Round(ema, MidpointRounding.AwayFromZero);
+        averages.Add(average);
+        if (averages.Count > 24) averages.RemoveAt(0);
+        int control = average;
+        if (t.FilterSpikes) (control, _) = FilterSpike(average, averages, t.TargetTemp, t.Hysteresis);
+        lock (sync) controlTemp = control;
+
+        var (min, max) = Bounds(curve);
+        int baseRpm = Interpolate(control, curve);
+        int target = Target(control, curve, cfg.Active.Offsets, t);
+        if (target <= 0) target = baseRpm;
+        if (target > 0) target = Math.Clamp(target, min, max);
+        int previous = lastTarget;
+        if (previous > 0 || target == 0)
+        {
+            target = target > previous ? Math.Min(previous + t.RampUp, target) : target < previous ? Math.Max(previous - t.RampDown, target) : target;
+            if (target > 0) target = Math.Clamp(target, min, max);
+        }
+        if (!force && !ShouldSend(target, previous, t.MinChange, device.Status)) return;
+        try { device.SetRpm(target); lock (sync) lastTarget = target; }
+        catch (CoolerException) { lock (sync) lastTarget = -1; throw; }
+    }
+
+    private static int Positive(float? value) => value is > 0 ? (int)Math.Round(value.Value, MidpointRounding.AwayFromZero) : 0;
+
+    internal static (int Min, int Max) Bounds(int[][] curve) => curve.Length == 0 ? (0, 4000) : (curve.Min(p => p[1]), curve.Max(p => p[1]));
+
+    /// THRM temperature.CalculateTargetRPM: endpoints outside the curve, linear between, truncated toward zero.
+    internal static int Interpolate(int temp, int[][] curve)
+    {
+        if (curve.Length < 2) return 0;
+        if (temp <= curve[0][0]) return curve[0][1];
+        if (temp >= curve[^1][0]) return curve[^1][1];
+        for (int i = 0; i < curve.Length - 1; i++)
+        {
+            var (a, b) = (curve[i], curve[i + 1]);
+            if (temp >= a[0] && temp <= b[0])
+                return (int)(a[1] + (double)(temp - a[0]) / (b[0] - a[0]) * (b[1] - a[1]));
+        }
+        return 0;
+    }
+
+    /// THRM smartcontrol.CalculateTargetRPM: the curve plus its learned offsets (when learning is on), the offsets limited by
+    /// the bias, the cap and the curve's own RPM range, made non-decreasing, then interpolated and clamped to its range.
+    internal static int Target(int temp, int[][] curve, int[] offsets, CoolerTuning t)
+    {
+        if (curve.Length == 0) return 0;
+        var (min, max) = Bounds(curve);
+        int cap = t.MaxOffset is <= 0 or > 600 ? 600 : t.MaxOffset;
+        var effective = new int[curve.Length][];
+        for (int i = 0; i < curve.Length; i++)
+        {
+            int off = t.Learning && offsets != null && i < offsets.Length ? offsets[i] : 0;
+            if (t.Bias == "cooling" && off < 0 || t.Bias == "quiet" && off > 0) off = 0;
+            int lo = Math.Max(min - curve[i][1], -cap), hi = Math.Min(max - curve[i][1], cap);
+            off = lo > hi ? 0 : Math.Clamp(off, lo, hi);
+            effective[i] = [curve[i][0], Math.Clamp(curve[i][1] + off, min, max)];
+            if (i > 0 && effective[i][1] < effective[i - 1][1]) effective[i][1] = effective[i - 1][1];
+        }
+        int rpm = Interpolate(temp, effective);
+        if (rpm <= 0) return 0;
+        var (emin, emax) = Bounds(effective);
+        return Math.Clamp(rpm, emin, emax);
+    }
+
+    internal static bool ShouldSend(int target, int previous, int minChange, CoolerStatus status)
+    {
+        if (target < 0) return false;
+        if (previous < 0) return true;
+        if (Math.Abs(target - previous) >= minChange) return true;
+        if (status == null) return false;
+        if (target > 0 && (status.TargetRpm == 0 || status.CurrentRpm == 0)) return true;
+        return Math.Abs(target - status.TargetRpm) >= minChange;
+    }
+
+    private static int Median(int a, int b, int c) => Math.Max(Math.Min(a, b), Math.Min(Math.Max(a, b), c));
+
+    internal static (int, bool) FilterSample(int current, List<int> recent, int hysteresis)
+    {
+        if (recent.Count < 3) return (current, false);
+        int a = recent[^3], b = recent[^2], c = recent[^1];
+        int baseline = Median(a, b, c);
+        if (Math.Max(a, Math.Max(b, c)) - Math.Min(a, Math.Min(b, c)) > Math.Max(2, hysteresis + 1)) return (current, false);
+        return Math.Abs(current - baseline) >= Math.Max(5, hysteresis + 4) ? (baseline, true) : (current, false);
+    }
+
+    internal static (int, bool) FilterSpike(int current, List<int> recent, int targetTemp, int hysteresis)
+    {
+        if (recent.Count < 3 || current >= targetTemp + 10) return (current, false);
+        int baseline = Median(recent[^3], recent[^2], recent[^1]);
+        return current - baseline >= Math.Max(2, hysteresis + 2) ? (baseline, true) : (current, false);
+    }
+
+    private object Set(JsonElement r)
+    {
+        CoolerConfig next;
+        lock (sync) next = config.Clone();
+        bool modeChanged = false, lightsChanged = false, hardware = false;
+        if (Bool(r, "enabled") is bool enabled)
+        {
+            if (enabled && !next.Enabled) { CheckThrm(); if (thrmRunning) throw new CoolerException("THRM is running. Close THRM first so two programs never control the cooler."); }
+            next.Enabled = enabled;
+        }
+        if (Choice(r, "mode", CoolerConfig.Modes) is string mode) { next.Mode = mode; modeChanged = true; }
+        if (Choice(r, "gear", CoolerConfig.Gears) is string gear) { next.Gear = gear; modeChanged |= next.Mode == "gear"; }
+        if (Choice(r, "level", CoolerConfig.Levels) is string level) { next.GearLevels[next.Gear] = level; modeChanged |= next.Mode == "gear"; }
+        if (Int(r, "rpm", 0, CoolerDevice.MaxRpm) is int rpm) { next.FixedRpm = rpm; modeChanged |= next.Mode == "fixed"; }
+        if (Str(r, "profile") is string profile)
+        {
+            if (next.Profiles.All(p => p.Id != profile)) throw new CoolerException("no curve " + profile);
+            next.ActiveProfile = profile;
+        }
+        if (Choice(r, "temp_source", CoolerConfig.Sources) is string source) next.TempSource = source;
+        if (Choice(r, "lights", CoolerLights.Modes) is string lights) { next.Lights = lights; lightsChanged = true; }
+        if (Int(r, "brightness", 0, 100) is int brightness) { next.Brightness = brightness; lightsChanged = true; }
+        if (Choice(r, "light_speed", ["fast", "medium", "slow"]) is string speed) { next.LightSpeed = speed; lightsChanged = true; }
+        if (r.TryGetProperty("colours", out var colours))
+        {
+            if (colours.ValueKind != JsonValueKind.Array || colours.GetArrayLength() is < 1 or > 6) throw new CoolerException("colours takes 1..6 hex colours");
+            next.Colours = colours.EnumerateArray().Select(c => Rgb.Parse(c.ValueKind == JsonValueKind.String ? c.GetString() : null).ToString()).ToArray();
+            lightsChanged = true;
+        }
+        if (r.TryGetProperty("bands", out var bands))
+        {
+            if (bands.ValueKind != JsonValueKind.Array) throw new CoolerException("bands is a list of [min_temp, preset]");
+            next.Bands = CoolerLights.Normalize(bands.EnumerateArray().Select(b =>
+                b.ValueKind == JsonValueKind.Array && b.GetArrayLength() == 2 && b[0].TryGetInt32(out int t) && b[1].TryGetInt32(out int p)
+                    ? new LightBand(t, p) : throw new CoolerException("bands is a list of [min_temp, preset]")).ToArray());
+            lightsChanged = true;
+        }
+        if (r.TryGetProperty("gear_rpm", out var table))
+        {
+            int[][] values;
+            try { values = table.Deserialize<int[][]>(); }
+            catch (JsonException) { throw new CoolerException("gear_rpm is four lists of three RPM values"); }
+            if (values is not { Length: 4 } || values.Any(v => v is not { Length: 3 })) throw new CoolerException("gear_rpm is four lists of three RPM values");
+            next.GearRpm = CoolerConfig.NormalizeGearRpm(values);
+            modeChanged |= next.Mode == "gear";
+        }
+        bool? gearLight = Bool(r, "gear_light"), powerOn = Bool(r, "power_on_start");
+        string startStop = Choice(r, "smart_start_stop", CoolerConfig.StartStop);
+        if (gearLight is bool gl) { next.GearLight = gl; hardware = true; }
+        if (powerOn is bool po) { next.PowerOnStart = po; hardware = true; }
+        if (startStop != null) { next.SmartStartStop = startStop; hardware = true; }
+        if (Bool(r, "suspend_turn_off") is bool sto) next.SuspendTurnOff = sto;
+        next.Normalize();
+
+        // Apply to the device first; save only what the device accepted (THRM persists after a successful selection).
+        bool live = device != null && next.Enabled && !thrmRunning && !suspended;
+        bool turningOff = !next.Enabled && config.Enabled && device != null;
+        if (live && replayed)
+        {
+            if (modeChanged || next.ActiveProfile != config.ActiveProfile) ApplyMode(next);
+            if (gearLight is bool g) device.SetGearLight(g);
+            if (powerOn is bool p) device.SetPowerOnStart(p);
+            if (startStop != null) device.SetSmartStartStop(Array.IndexOf(CoolerConfig.StartStop, startStop));
+            if (lightsChanged) ApplyLights(next);
+        }
+        if (turningOff) Release(handBack: true);
+        Save(next);
+        return Answer(live || !hardware && !modeChanged && !lightsChanged ? "applied" : "saved");
+    }
+
+    private object Curve(JsonElement r)
+    {
+        CoolerConfig next;
+        lock (sync) next = config.Clone();
+        string id = Str(r, "profile");
+        if (Bool(r, "delete") == true)
+        {
+            if (id == null || next.Profiles.All(p => p.Id != id)) throw new CoolerException("no curve " + id);
+            if (next.Profiles.Count == 1) throw new CoolerException("the last curve cannot be deleted");
+            int index = next.Profiles.FindIndex(p => p.Id == id);
+            next.Profiles.RemoveAt(index);
+            if (next.ActiveProfile == id) next.ActiveProfile = next.Profiles[Math.Min(index, next.Profiles.Count - 1)].Id;
+        }
+        else
+        {
+            int[][] points = null;
+            if (r.TryGetProperty("points", out var list))
+            {
+                try { points = list.Deserialize<int[][]>(); }
+                catch (JsonException) { throw new CoolerException("points is a list of [temp_c, rpm]"); }
+                CoolerConfig.ValidateCurve(points);
+            }
+            var existing = id == null ? null : next.Profiles.FirstOrDefault(p => p.Id == id);
+            if (existing == null)
+            {
+                if (points == null) throw new CoolerException("a new curve needs points");
+                existing = new() { Id = id ?? "p" + Guid.NewGuid().ToString("N")[..8], Name = Str(r, "name") ?? "Curve", Points = points };
+                next.Profiles.Add(existing);
+            }
+            else
+            {
+                if (points != null)
+                {
+                    // Learned offsets belong to the curve they were learned on: keep them only when the points keep their temperatures.
+                    if (points.Length != existing.Points.Length || points.Where((p, i) => p[0] != existing.Points[i][0]).Any()) existing.Offsets = [];
+                    existing.Points = points;
+                }
+                if (Str(r, "name") is string name) existing.Name = name;
+            }
+            if (Bool(r, "activate") == true) next.ActiveProfile = existing.Id;
+            id = existing.Id;
+        }
+        next.Normalize();
+        bool live = device != null && next.Enabled && replayed && next.Mode == "curve";
+        if (live) { lastTarget = -1; emaReady = false; }
+        Save(next);
+        return Answer(live ? "applied" : "saved", id);
+    }
+
+    private object Import(JsonElement r)
+    {
+        string text = Str(r, "text") ?? throw new CoolerException("text is THRM's config.json content");
+        CoolerConfig next;
+        lock (sync) next = CoolerConfig.FromThrm(text, config);
+        bool live = device != null && next.Enabled && replayed;
+        if (live) { ApplyMode(next); ApplyLights(next); Replay(next); }
+        Save(next);
+        return Answer(live ? "applied" : "saved");
+    }
+
+    private void Save(CoolerConfig next)
+    {
+        next.Save(path);
+        lock (sync) config = next;
+    }
+
+    private object Answer(string outcome, string profile = null)
+    {
+        lock (sync) return new { ok = true, outcome, profile, config };
+    }
+
+    public void Suspend()
+    {
+        var done = new ManualResetEventSlim();
+        work.Add(() =>
+        {
+            try
+            {
+                CoolerConfig cfg;
+                lock (sync) cfg = config;
+                if (device != null && !device.Broken && cfg.SuspendTurnOff)
+                {
+                    try { device.SetRpm(0); device.LightsOff(); device.SetGearLight(false); }
+                    catch (CoolerException ex) { log.Write("Cooler: turning off before sleep failed: " + ex.Message); }
+                }
+                Release(handBack: false);
+                suspended = true;
+                SetState("suspended");
+            }
+            finally { done.Set(); }
+        });
+        done.Wait(TimeSpan.FromSeconds(2)); // THRM's 2 s grace; the rest continues in the background.
+    }
+
+    public void Resume() => work.Add(() => { suspended = false; reconnectIndex = 0; nextConnect = 0; });
+
+    private static bool? Bool(JsonElement r, string key) =>
+        !r.TryGetProperty(key, out var v) ? null : v.ValueKind switch { JsonValueKind.True => true, JsonValueKind.False => false, _ => throw new CoolerException(key + " is true or false") };
+
+    private static string Str(JsonElement r, string key) =>
+        !r.TryGetProperty(key, out var v) ? null : v.ValueKind == JsonValueKind.String && !string.IsNullOrWhiteSpace(v.GetString()) ? v.GetString().Trim() : throw new CoolerException("invalid " + key);
+
+    private static string Choice(JsonElement r, string key, string[] allowed) =>
+        Str(r, key) is not string s ? null : allowed.Contains(s) ? s : throw new CoolerException($"{key} is one of {string.Join(", ", allowed)}");
+
+    private static int? Int(JsonElement r, string key, int min, int max) =>
+        !r.TryGetProperty(key, out var v) ? null : v.ValueKind == JsonValueKind.Number && v.TryGetInt32(out int n) && n >= min && n <= max ? n : throw new CoolerException($"{key} is {min}..{max}");
+
+    public void Dispose()
+    {
+        stop.Cancel();
+        thread.Join(5000);
+        work.Dispose();
+    }
+}

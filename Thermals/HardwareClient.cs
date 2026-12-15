@@ -53,6 +53,8 @@ internal static class HardwareClient
 }
 
 internal sealed record HardwareFan(string Name, double? Rpm);
+/// THERM-23: one component's temperature (kind cpu_core, memory, storage or board).
+internal sealed record HardwarePart(string Kind, string Name, double Temp);
 
 // THERM-02: one sample; null means unreadable, never 0.
 internal sealed record HardwareReading(
@@ -61,6 +63,7 @@ internal sealed record HardwareReading(
     double? RamUsed, double? RamTotal, double? NetDown, double? NetUp, double? DiskRead, double? DiskWrite, HardwareFan[] Fans)
 {
     internal static readonly HardwareReading Empty = new(null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, []);
+    internal HardwarePart[] Parts { get; init; } = [];
     internal double? RamLoad => RamUsed is { } used && RamTotal is { } total && total > 0 ? used * 100 / total : null;
 
     internal static HardwareReading Parse(JsonElement r)
@@ -72,7 +75,13 @@ internal sealed record HardwareReading(
             : [];
         return new(N("cpu_temp"), N("cpu_load"), N("cpu_power"), N("cpu_clock"), N("soc_voltage"), N("core_voltage"),
             N("gpu_temp"), N("gpu_hotspot"), N("gpu_load"), N("gpu_power"), N("gpu_mem_clock"), N("gpu_mem_temp"),
-            N("ram_used"), N("ram_total"), N("net_down"), N("net_up"), N("disk_read"), N("disk_write"), fans);
+            N("ram_used"), N("ram_total"), N("net_down"), N("net_up"), N("disk_read"), N("disk_write"), fans)
+        {
+            Parts = r.TryGetProperty("parts", out var p) && p.ValueKind == JsonValueKind.Array
+                ? p.EnumerateArray().Where(x => x.ValueKind == JsonValueKind.Object && HardwareClient.Number(x, "temp") is not null)
+                    .Select(x => new HardwarePart(HardwareClient.Text(x, "kind") ?? "board", HardwareClient.Text(x, "name") ?? "", HardwareClient.Number(x, "temp").Value)).ToArray()
+                : [],
+        };
     }
 }
 
@@ -95,7 +104,7 @@ internal sealed record HardwareSpike(DateTimeOffset Time, string Reason, double?
     internal string TopText => string.Join("; ", Top.Select(x => $"{x.Name} {x.Percent:0}%"));
 }
 
-internal sealed record HardwareSnapshot(DateTimeOffset? Time, HardwareReading Reading, double? MaxCpu, double? MaxGpu, DateTimeOffset? MaxSince, HardwareSpike LastSpike, bool Stale)
+internal sealed record HardwareSnapshot(DateTimeOffset? Time, HardwareReading Reading, double? MaxCpu, double? MaxGpu, DateTimeOffset? MaxSince, HardwareSpike LastSpike, bool Stale, CoolerSnapshot Cooler = null)
 {
     internal static HardwareSnapshot Parse(JsonElement root)
     {
@@ -103,7 +112,10 @@ internal sealed record HardwareSnapshot(DateTimeOffset? Time, HardwareReading Re
         root.TryGetProperty("max", out var max);
         var spike = root.TryGetProperty("last_spike", out var s) ? HardwareSpike.Parse(s) : null;
         bool stale = root.TryGetProperty("stale", out var st) && st.ValueKind == JsonValueKind.True;
-        return new(HardwareClient.Time(root, "t"), reading, HardwareClient.Number(max, "cpu_temp"), HardwareClient.Number(max, "gpu_temp"), HardwareClient.Time(max, "since"), spike, stale);
+        // THERM-19: the cooler Pathweft controls, when it does (null otherwise; THRM's observer is then the source).
+        CoolerSnapshot cooler = root.TryGetProperty("cooler", out var c) && c.ValueKind == JsonValueKind.Object && HardwareClient.Number(c, "current_rpm") is double rpm
+            ? new(CoolerState.Connected, (int)rpm, CoolerSnapshot.ModelOf(HardwareClient.Text(c, "model")), FromPathweft: true) : null;
+        return new(HardwareClient.Time(root, "t"), reading, HardwareClient.Number(max, "cpu_temp"), HardwareClient.Number(max, "gpu_temp"), HardwareClient.Time(max, "since"), spike, stale, cooler);
     }
 }
 

@@ -1,0 +1,241 @@
+// THERM-14: the cooler's transport. HidCoolerLink talks to the real device; FakeCoolerLink emulates one for verification
+// (run --console --cooler-fake <log>), so tests never open the owner's cooler.
+using System.Diagnostics;
+using System.Runtime.InteropServices;
+using System.Text.Json;
+using Microsoft.Win32.SafeHandles;
+
+namespace Pathweft.Hardware.Cooler;
+
+internal interface ICoolerLink : IDisposable
+{
+    ushort Product { get; }
+    /// Sends one output report (report ID first). Throws IOException when the device is gone or stalled.
+    void Write(byte[] report);
+    /// Reads one input report into buffer; 0 when nothing arrived within the timeout. Throws IOException on failure.
+    /// Only the reader thread calls Read and Dispose, so a handle is never closed under an active read.
+    int Read(byte[] buffer, int timeoutMs);
+}
+
+internal static class HidCoolerLink
+{
+    /// Enumerates the vendor once, keeps the first interface per product and opens them in THRM's priority order.
+    public static ICoolerLink Open()
+    {
+        var found = new Dictionary<ushort, string>();
+        foreach (string path in HidPaths())
+        {
+            using var probe = Native.CreateFile(path, 0, Native.ShareReadWrite, IntPtr.Zero, Native.OpenExisting, 0, IntPtr.Zero);
+            if (probe.IsInvalid) continue;
+            var attributes = new Native.HiddAttributes { Size = Marshal.SizeOf<Native.HiddAttributes>() };
+            if (!Native.HidD_GetAttributes(probe, ref attributes) || attributes.VendorId != CoolerProtocol.VendorId) continue;
+            found.TryAdd(attributes.ProductId, path);
+        }
+        foreach (ushort product in CoolerProtocol.Products)
+        {
+            if (!found.TryGetValue(product, out string path)) continue;
+            var handle = Native.CreateFile(path, Native.GenericRead | Native.GenericWrite, Native.ShareReadWrite, IntPtr.Zero,
+                Native.OpenExisting, Native.FlagOverlapped, IntPtr.Zero);
+            if (handle.IsInvalid) { handle.Dispose(); continue; }
+            int output = CoolerProtocol.ReportLength, input = 64;
+            if (Native.HidD_GetPreparsedData(handle, out IntPtr data))
+            {
+                try
+                {
+                    if (Native.HidP_GetCaps(data, out var caps) == Native.HidpStatusSuccess)
+                    {
+                        if (caps.OutputReportByteLength > 0) output = caps.OutputReportByteLength;
+                        if (caps.InputReportByteLength > 0) input = caps.InputReportByteLength;
+                    }
+                }
+                finally { Native.HidD_FreePreparsedData(data); }
+            }
+            return new Link(product, handle, output, input);
+        }
+        return null;
+    }
+
+    private static IEnumerable<string> HidPaths()
+    {
+        Native.HidD_GetHidGuid(out Guid guid);
+        IntPtr set = Native.SetupDiGetClassDevs(ref guid, IntPtr.Zero, IntPtr.Zero, Native.DigcfPresent | Native.DigcfDeviceInterface);
+        if (set == new IntPtr(-1)) yield break;
+        try
+        {
+            var data = new Native.SpDeviceInterfaceData { Size = Marshal.SizeOf<Native.SpDeviceInterfaceData>() };
+            for (uint i = 0; Native.SetupDiEnumDeviceInterfaces(set, IntPtr.Zero, ref guid, i, ref data); i++)
+            {
+                Native.SetupDiGetDeviceInterfaceDetail(set, ref data, IntPtr.Zero, 0, out int size, IntPtr.Zero);
+                if (size <= 0) continue;
+                IntPtr detail = Marshal.AllocHGlobal(size);
+                try
+                {
+                    Marshal.WriteInt32(detail, IntPtr.Size == 8 ? 8 : 6); // cbSize of SP_DEVICE_INTERFACE_DETAIL_DATA_W
+                    if (!Native.SetupDiGetDeviceInterfaceDetail(set, ref data, detail, size, out _, IntPtr.Zero)) continue;
+                    string path = Marshal.PtrToStringUni(detail + 4);
+                    if (!string.IsNullOrEmpty(path)) yield return path;
+                }
+                finally { Marshal.FreeHGlobal(detail); }
+            }
+        }
+        finally { Native.SetupDiDestroyDeviceInfoList(set); }
+    }
+
+    private sealed class Link(ushort product, SafeFileHandle handle, int output, int input) : ICoolerLink
+    {
+        private readonly FileStream stream = new(handle, FileAccess.ReadWrite, 0, isAsync: true);
+        private readonly byte[] inbound = new byte[Math.Max(input, 2)];
+        private Task<int> pending;
+
+        public ushort Product => product;
+
+        public void Write(byte[] report)
+        {
+            if (report.Length > output) throw new IOException("Report longer than the device's output report.");
+            var padded = new byte[output];
+            report.CopyTo(padded, 0);
+            var write = stream.WriteAsync(padded, 0, padded.Length);
+            if (!write.Wait(2000)) throw new IOException("The cooler did not accept a report within 2 s.");
+        }
+
+        public int Read(byte[] buffer, int timeoutMs)
+        {
+            pending ??= stream.ReadAsync(inbound, 0, inbound.Length);
+            if (!pending.Wait(timeoutMs)) return 0;
+            var done = pending;
+            pending = null;
+            int count = done.GetAwaiter().GetResult();
+            if (count == 0) throw new IOException("The cooler closed its HID handle.");
+            int copied = Math.Min(count, buffer.Length);
+            Array.Copy(inbound, buffer, copied);
+            return copied;
+        }
+
+        public void Dispose()
+        {
+            stream.Dispose(); // Cancels a pending overlapped read; only the reader thread gets here.
+            try { pending?.Wait(1000); } catch (AggregateException) { }
+        }
+    }
+
+    private static class Native
+    {
+        public const uint GenericRead = 0x80000000, GenericWrite = 0x40000000, ShareReadWrite = 3, OpenExisting = 3, FlagOverlapped = 0x40000000;
+        public const int DigcfPresent = 2, DigcfDeviceInterface = 0x10, HidpStatusSuccess = 0x00110000;
+
+        [StructLayout(LayoutKind.Sequential)]
+        public struct HiddAttributes { public int Size; public ushort VendorId, ProductId, VersionNumber; }
+
+        [StructLayout(LayoutKind.Sequential)]
+        public struct SpDeviceInterfaceData { public int Size; public Guid InterfaceClassGuid; public int Flags; public IntPtr Reserved; }
+
+        [StructLayout(LayoutKind.Sequential)]
+        public struct HidpCaps
+        {
+            public ushort Usage, UsagePage, InputReportByteLength, OutputReportByteLength, FeatureReportByteLength;
+            [MarshalAs(UnmanagedType.ByValArray, SizeConst = 17)] public ushort[] Reserved;
+            public ushort NumberLinkCollectionNodes, NumberInputButtonCaps, NumberInputValueCaps, NumberInputDataIndices,
+                NumberOutputButtonCaps, NumberOutputValueCaps, NumberOutputDataIndices, NumberFeatureButtonCaps,
+                NumberFeatureValueCaps, NumberFeatureDataIndices;
+        }
+
+        [DllImport("kernel32.dll", SetLastError = true, CharSet = CharSet.Unicode)]
+        public static extern SafeFileHandle CreateFile(string name, uint access, uint share, IntPtr security, uint creation, uint flags, IntPtr template);
+        [DllImport("hid.dll")] public static extern void HidD_GetHidGuid(out Guid guid);
+        [DllImport("hid.dll")] public static extern bool HidD_GetAttributes(SafeFileHandle device, ref HiddAttributes attributes);
+        [DllImport("hid.dll")] public static extern bool HidD_GetPreparsedData(SafeFileHandle device, out IntPtr data);
+        [DllImport("hid.dll")] public static extern bool HidD_FreePreparsedData(IntPtr data);
+        [DllImport("hid.dll")] public static extern int HidP_GetCaps(IntPtr data, out HidpCaps caps);
+        [DllImport("setupapi.dll", SetLastError = true, CharSet = CharSet.Unicode)]
+        public static extern IntPtr SetupDiGetClassDevs(ref Guid guid, IntPtr enumerator, IntPtr parent, int flags);
+        [DllImport("setupapi.dll", SetLastError = true)]
+        public static extern bool SetupDiEnumDeviceInterfaces(IntPtr set, IntPtr info, ref Guid guid, uint index, ref SpDeviceInterfaceData data);
+        [DllImport("setupapi.dll", SetLastError = true, CharSet = CharSet.Unicode)]
+        public static extern bool SetupDiGetDeviceInterfaceDetail(IntPtr set, ref SpDeviceInterfaceData data, IntPtr detail, int size, out int required, IntPtr info);
+        [DllImport("setupapi.dll")] public static extern bool SetupDiDestroyDeviceInfoList(IntPtr set);
+    }
+}
+
+/// A BS2 Pro emulator. Every report written is appended to the log as one JSON line
+/// `{"t":ms,"cmd":"21","payload":"..."}`; answers follow the firmware's behaviour closely enough for the control paths.
+internal sealed class FakeCoolerLink : ICoolerLink
+{
+    private readonly object sync = new();
+    private readonly Queue<byte[]> answers = new();
+    private readonly string log;
+    private readonly long start = Stopwatch.GetTimestamp();
+    private readonly ushort[] table = [1700, 2400, 3000, 4000];
+    private bool realtime;
+    private int gear = 2, rpm, target, tier = 3;
+    private bool rgb = true;
+
+    public FakeCoolerLink(string log) { this.log = log; File.AppendAllText(log, ""); }
+
+    public ushort Product => CoolerProtocol.Bs2Pro;
+
+    public void Write(byte[] report)
+    {
+        if (!CoolerProtocol.TryParse(report, out var frame) || !frame.ChecksumOk) throw new IOException("Fake cooler: malformed report.");
+        CoolerProtocol.Validate(frame.Command, frame.Payload);
+        lock (sync)
+        {
+            File.AppendAllText(log, JsonSerializer.Serialize(new
+            {
+                t = (long)Stopwatch.GetElapsedTime(start).TotalMilliseconds,
+                cmd = frame.Command.ToString("X2"),
+                payload = Convert.ToHexString(frame.Payload),
+                length = report.Length,
+            }) + "\n");
+            byte[] p = frame.Payload;
+            switch (frame.Command)
+            {
+                case Cmd.FirmwareVersion: Answer(frame.Command, [1, 0, 2, 0, 7]); break;
+                case Cmd.Capability: Answer(frame.Command, [(byte)tier]); break;
+                case Cmd.GearTable:
+                    Answer(frame.Command, [.. table.SelectMany(v => new[] { (byte)v, (byte)(v >> 8) })]); break;
+                case Cmd.RpmState: Answer(frame.Command, [(byte)rpm, (byte)(rpm >> 8), (byte)target, (byte)(target >> 8)]); break;
+                case Cmd.RgbStatus: Answer(frame.Command, [(byte)(rgb ? 1 : 0)]); break;
+                case Cmd.WorkMode: Answer(frame.Command, [(byte)(realtime ? 1 : 2)]); break;
+                case Cmd.EnterRealtime: Answer(frame.Command, [(byte)(realtime ? 3 : 1)]); realtime = true; break;
+                case Cmd.ExitRealtime: Answer(frame.Command, [(byte)(realtime ? 1 : 2)]); realtime = false; break;
+                case Cmd.RealtimeRpm:
+                    if (!realtime) { Answer(frame.Command, [2]); break; }
+                    target = rpm = p[0] | p[1] << 8;
+                    Answer(frame.Command, [1]); Status(); break;
+                case Cmd.FixedGear:
+                    realtime = false; gear = p[0]; target = rpm = table[gear - 1];
+                    Answer(frame.Command, [1]); Status(); break;
+                case Cmd.GearRpm:
+                    realtime = false; gear = p[0] + 1; table[p[0]] = (ushort)(p[1] | p[2] << 8); target = rpm = table[p[0]];
+                    Answer(frame.Command, [1]); Status(); break;
+                case Cmd.RgbEnable: rgb = p.Length > 0 && p[0] == 1; Answer(frame.Command, [1]); break;
+                default: Answer(frame.Command, [1]); break;
+            }
+        }
+    }
+
+    private void Answer(byte command, byte[] payload) => answers.Enqueue(CoolerProtocol.Report(command, payload, 0)[1..]);
+
+    private void Status()
+    {
+        byte g = (byte)(gear switch { 1 => 0x8, 2 => 0xA, 3 => 0xC, _ => 0xE } | 0x60);
+        Answer(Cmd.Status, [g, (byte)(realtime ? 1 : 0), 0, (byte)rpm, (byte)(rpm >> 8), (byte)target, (byte)(target >> 8)]);
+    }
+
+    public int Read(byte[] buffer, int timeoutMs)
+    {
+        lock (sync)
+        {
+            if (answers.TryDequeue(out var answer))
+            {
+                buffer[0] = CoolerProtocol.ReportId;
+                answer.CopyTo(buffer, 1);
+                return answer.Length + 1;
+            }
+        }
+        Thread.Sleep(Math.Min(timeoutMs, 5));
+        return 0;
+    }
+
+    public void Dispose() { }
+}

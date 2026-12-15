@@ -53,8 +53,9 @@ internal sealed class ThermalsHost : IDisposable
     internal ThermalsSettings.Values Settings => settings;
     internal HardwareReading Reading => snapshot is { Stale: false } s ? s.Reading : HardwareReading.Empty;
     internal string Status => snapshot == null ? "Hardware service not running" : snapshot.Stale ? "Reading is stale" : null;
-    internal int? CoolerPercent => thrm.Current is { State: CoolerState.Connected } c ? c.Percent : null;
-    internal CoolerSnapshot Cooler => thrm.Current;
+    internal int? CoolerPercent => Cooler is { State: CoolerState.Connected } c ? c.Percent : null;
+    /// Pathweft's own cooler control when it drives the cooler (THERM-19), else what THRM reports (THERM-09).
+    internal CoolerSnapshot Cooler => snapshot is { Stale: false, Cooler: { } own } ? own : thrm.Current;
     internal StabilityWatcher Stability => stability;
     internal ReadoutForm Readout => form;
     internal NotifyIcon Tray => tray;

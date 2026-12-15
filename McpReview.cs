@@ -85,6 +85,7 @@ internal static class McpReview
         bool apply=mode=="apply";
         ControlDChangeWindow.ShownForVerification=window=>apply?window.ApplyForVerification():Task.CompletedTask;
         FirewallChangeWindow.ShownForVerification=window=>apply?window.ApplyForVerification():Task.CompletedTask;
+        CoolerChangeWindow.ShownForVerification=window=>apply?window.ApplyForVerification():Task.CompletedTask;
     }
 #endif
 }

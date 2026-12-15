@@ -22,6 +22,11 @@ internal sealed partial class PerformancePanel
     Button thermalsCard;
     Grid thermalsPage;
     ThermalsView thermalsView;
+    CoolingView coolingView;
+    ComponentsView componentsView;
+    Button[] thermalsTabs;
+    int thermalsTab;
+    bool coolerKnown;
     StabilityWatcher thermalsStability;
     HardwareSnapshot thermalsSnapshot;
     bool thermalsBusy,thermalsLineLoaded;
@@ -33,6 +38,13 @@ internal sealed partial class PerformancePanel
     internal Task ThermalsPollForVerification()=>PollThermals();
     internal string CpuSubtitleForVerification=>subtitles[Cpu].Text;
     internal string GpuSubtitleForVerification=>subtitles[Gpu].Text;
+    internal CoolingView CoolingViewForVerification=>coolingView;
+    internal ComponentsView ComponentsViewForVerification=>componentsView;
+    internal void ThermalsTabForVerification(int index)=>ShowThermalsTab(index);
+    internal int ThermalsTabShownForVerification=>thermalsTab;
+    internal bool CoolingTabShownForVerification=>thermalsTabs?[3].Visibility==Visibility.Visible;
+    internal Task CheckCoolingForVerification()=>CheckCooling();
+    internal string ThermalsTabLabelForVerification(int index)=>((TextBlock)((StackPanel)thermalsTabs[index].Content).Children[1]).Text;
 #endif
 
     void BuildThermals()
@@ -95,13 +107,20 @@ internal sealed partial class PerformancePanel
         if(!shown){Refresh();return;}
         var r=now.Reading;var settings=ThermalsSettings.Read();
         thermalsValue.Text=now.Stale?"--°C":ThermalsMetrics.Temp(r.CpuTemp);
-        thermalsSubtitle.Text=now.Stale?"Reading is stale":"GPU "+ThermalsMetrics.Temp(r.GpuTemp)+(r.CpuTemp==null?" · CPU needs PawnIO":"");
+        thermalsSubtitle.Text=now.Stale?"Reading is stale":"GPU "+ThermalsMetrics.Temp(r.GpuTemp)+(r.CpuTemp==null?" · CPU needs PawnIO":"")
+            +(now.Cooler is {Rpm:int fan}?" · Fan "+fan.ToString("N0",System.Globalization.CultureInfo.CurrentCulture)+" RPM":"");
         thermalsValue.SetResourceReference(TextBlock.ForegroundProperty,r.CpuTemp is {} t&&t>=settings.CpuHot?"RiskHigh":r.CpuTemp is {} w&&w>=settings.CpuWarn?"TransferWarn":"Palette.E8EEF6");
         var at=now.Time??DateTimeOffset.UtcNow;
         if(thermalsLine.Count==0||thermalsLine.Last().Time<at)thermalsLine.Enqueue((at,now.Stale?null:r.CpuTemp));
         while(thermalsLine.Count>0&&at-thermalsLine.Peek().Time>PerformanceGraph.CardWindow)thermalsLine.Dequeue();
         thermalsGraph.Set(thermalsLine.ToArray(),110);
         thermalsCard.ToolTip=$"Thermals · CPU {ThermalsMetrics.Temp(r.CpuTemp)} · GPU {ThermalsMetrics.Temp(r.GpuTemp)}"+(now.MaxCpu is {} max?$" · Max CPU {ThermalsMetrics.Temp(max)}":"");
+        if(thermalsTabs!=null&&thermalsView!=null)
+        {
+            int fresh=thermalsView.NewStabilityEvents;
+            ((TextBlock)((StackPanel)thermalsTabs[2].Content).Children[1]).Text=fresh>0?$"Stability events · {fresh} new":"Stability events";
+            if(!coolerKnown&&selected==Thermals)_ = CheckCooling();
+        }
         Refresh();
     }
 
@@ -120,13 +139,46 @@ internal sealed partial class PerformancePanel
             thermalsStability=new StabilityWatcher();
             var watcher=thermalsStability;_ = Task.Run(()=>watcher.Start(TimeSpan.FromDays(7)));
             thermalsPage=new Grid();thermalsPage.RowDefinitions.Add(new(){Height=GridLength.Auto});thermalsPage.RowDefinitions.Add(new(){Height=new GridLength(1,GridUnitType.Star)});
+            // THERM-19, THERM-23: one header row as on the Network pages; the internal tabs in the middle.
             var heading=new Grid{Margin=new(0,0,0,8)};
+            foreach(var width in new[]{new GridLength(1,GridUnitType.Star),GridLength.Auto,new GridLength(1,GridUnitType.Star)})heading.ColumnDefinitions.Add(new(){Width=width});
             var title=new TextBlock{Text="Thermals",FontSize=16,VerticalAlignment=VerticalAlignment.Center};title.SetResourceReference(TextBlock.ForegroundProperty,"Palette.E8EEF6");heading.Children.Add(title);
-            var back=Action("Back to files",()=>Select(-1));back.HorizontalAlignment=HorizontalAlignment.Right;back.VerticalAlignment=VerticalAlignment.Center;heading.Children.Add(back);
+            (string Glyph,string Label)[] tabs=[(ThermalsView.TemperatureGlyph,"Temperatures"),("\uE950","Components"),("\uE7BA","Stability events"),("\uEC4A","Cooling")];
+            thermalsTabs=tabs.Select((t,i)=>{var b=NetworkSegment(new Button(),t.Glyph,t.Label,"Thermals: "+t.Label);b.Click+=(_,_)=>ShowThermalsTab(i);return b;}).ToArray();
+            thermalsTabs[3].Visibility=Visibility.Collapsed;
+            var pill=NetworkPill(thermalsTabs);Grid.SetColumn(pill,1);heading.Children.Add(pill);
+            var back=Action("Back to files",()=>Select(-1));back.HorizontalAlignment=HorizontalAlignment.Right;back.VerticalAlignment=VerticalAlignment.Center;Grid.SetColumn(back,2);heading.Children.Add(back);
             thermalsPage.Children.Add(heading);
             thermalsView=new ThermalsView(true,thermalsStability);Grid.SetRow(thermalsView,1);thermalsPage.Children.Add(thermalsView);
+            componentsView=new ComponentsView{Visibility=Visibility.Collapsed};Grid.SetRow(componentsView,1);thermalsPage.Children.Add(componentsView);
+            coolingView=new CoolingView{Visibility=Visibility.Collapsed};Grid.SetRow(coolingView,1);thermalsPage.Children.Add(coolingView);
+            ShowThermalsTab(0);
+            _ = CheckCooling();
         }
         details.Child=thermalsPage;
+    }
+
+    /// The Cooling tab shows once the hardware service answers cooler_status (a service from before TH2 does not).
+    async Task CheckCooling()
+    {
+        if(coolerKnown||thermalsTabs==null)return;
+        try
+        {
+            using var cancel=new CancellationTokenSource(TimeSpan.FromSeconds(5));
+            if(await CoolerClient.StatusAsync(cancel.Token)!=null){coolerKnown=true;thermalsTabs[3].Visibility=Visibility.Visible;}
+        }
+        catch(Exception error)when(error is InvalidOperationException or OperationCanceledException){}
+    }
+
+    void ShowThermalsTab(int index)
+    {
+        if(index==3&&thermalsTabs[3].Visibility!=Visibility.Visible)index=0;
+        thermalsTab=index;
+        for(int i=0;i<thermalsTabs.Length;i++)thermalsTabs[i].Tag=i==index?"on":null;
+        thermalsView.Visibility=index is 0 or 2?Visibility.Visible:Visibility.Collapsed;
+        if(index is 0 or 2)thermalsView.ShowTab(index==0?0:1);
+        componentsView.Visibility=index==1?Visibility.Visible:Visibility.Collapsed;
+        coolingView.Visibility=index==3?Visibility.Visible:Visibility.Collapsed;
     }
 
     void DisposeThermals(){thermalsTimer.Stop();thermalsStability?.Dispose();}

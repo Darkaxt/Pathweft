@@ -1,0 +1,557 @@
+using System.Globalization;
+using System.Windows;
+using System.Windows.Automation;
+using System.Windows.Controls;
+using System.Windows.Controls.Primitives;
+using System.Windows.Input;
+using System.Windows.Media;
+using System.Windows.Threading;
+
+namespace FileExplorer.Thermals;
+
+// THERM-19: the fan curve editor in the Thermals graph's style (NET-54): the curve as a soft Accent area with its points,
+// the learned adjustment (THRM's offsets) dashed in TransferWarn, the live control temperature and commanded speed as a
+// dashed marker, the scale at the top left and the hovered point's values at the top centre. Drag a point to move it
+// (whole degrees, 50 RPM steps, kept between its neighbours); double-click empty space adds a point; right-click removes one.
+internal sealed class CoolerCurveChart : FrameworkElement
+{
+    const double Head = 26, Axis = 18, Left = 0, MinTemp = 20, MaxTemp = 110, Hit = 9;
+    int[][] points = [];
+    int[] offsets = [];
+    int? dragging, hover;
+    (int Temp, int Rpm)? live;
+    internal event Action Changed;
+    internal int[][] Points => points.Select(p => p.ToArray()).ToArray();
+    internal int PointCount => points.Length;
+    internal (int Temp, int Rpm)? Live => live;
+
+    internal CoolerCurveChart() { Focusable = true; ClipToBounds = true; Cursor = Cursors.Cross; MinHeight = 180; AutomationProperties.SetName(this, "Fan curve"); }
+
+    internal void Set(int[][] curve, int[] learned)
+    {
+        if (dragging != null) return;
+        points = curve.Select(p => p.ToArray()).ToArray(); offsets = learned ?? [];
+        InvalidateVisual();
+    }
+    internal void SetLive((int Temp, int Rpm)? value) { if (live != value) { live = value; InvalidateVisual(); } }
+
+    Rect Plot => new(Left, Head, Math.Max(0, ActualWidth - Left), Math.Max(0, ActualHeight - Head - Axis));
+    double X(double temp) => Plot.Left + (temp - MinTemp) / (MaxTemp - MinTemp) * Plot.Width;
+    double Y(double rpm) => Plot.Bottom - Math.Clamp(rpm / CoolerClient.MaxRpm, 0, 1) * Plot.Height;
+    double Temp(double x) => MinTemp + (x - Plot.Left) / Math.Max(1, Plot.Width) * (MaxTemp - MinTemp);
+    double Rpm(double y) => (Plot.Bottom - y) / Math.Max(1, Plot.Height) * CoolerClient.MaxRpm;
+    Brush Find(string key, Brush fallback) => TryFindResource(key) as Brush ?? fallback;
+
+    int? Near(Point at)
+    {
+        for (int i = 0; i < points.Length; i++)
+            if (Math.Abs(X(points[i][0]) - at.X) <= Hit && Math.Abs(Y(points[i][1]) - at.Y) <= Hit) return i;
+        return null;
+    }
+
+    /// The point i moved to (temp, rpm): whole degrees between its neighbours, 50 RPM steps, never below the previous
+    /// point's speed or above the next one's (THRM's rules: temperatures rising, speeds not falling).
+    internal void Move(int i, double temp, double rpm)
+    {
+        int lowT = i > 0 ? points[i - 1][0] + 1 : 0, highT = i < points.Length - 1 ? points[i + 1][0] - 1 : 110;
+        int lowR = i > 0 ? points[i - 1][1] : 0, highR = i < points.Length - 1 ? points[i + 1][1] : CoolerClient.MaxRpm;
+        points[i][0] = (int)Math.Clamp(Math.Round(temp), lowT, Math.Max(lowT, highT));
+        points[i][1] = (int)Math.Clamp(Math.Round(rpm / 50) * 50, lowR, Math.Max(lowR, highR));
+        offsets = [];
+        InvalidateVisual(); Changed?.Invoke();
+    }
+
+    internal bool Add(double temp, double rpm)
+    {
+        if (points.Length >= 32) return false;
+        int t = (int)Math.Round(temp);
+        if (t < 0 || t > 110 || points.Any(p => p[0] == t)) return false;
+        int index = points.TakeWhile(p => p[0] < t).Count();
+        int lowR = index > 0 ? points[index - 1][1] : 0, highR = index < points.Length ? points[index][1] : CoolerClient.MaxRpm;
+        int r = (int)Math.Clamp(Math.Round(rpm / 50) * 50, lowR, Math.Max(lowR, highR));
+        points = [.. points.Take(index), new[] { t, r }, .. points.Skip(index)];
+        offsets = [];
+        InvalidateVisual(); Changed?.Invoke();
+        return true;
+    }
+
+    internal bool Remove(int i)
+    {
+        if (points.Length <= 2 || i < 0 || i >= points.Length) return false;
+        points = points.Where((_, k) => k != i).ToArray();
+        offsets = [];
+        InvalidateVisual(); Changed?.Invoke();
+        return true;
+    }
+
+    protected override void OnMouseLeftButtonDown(MouseButtonEventArgs e)
+    {
+        base.OnMouseLeftButtonDown(e);
+        var at = e.GetPosition(this);
+        if (e.ClickCount == 2 && Near(at) == null) { Add(Temp(at.X), Rpm(at.Y)); e.Handled = true; return; }
+        if (Near(at) is int i) { dragging = i; CaptureMouse(); Focus(); e.Handled = true; }
+    }
+    protected override void OnMouseMove(MouseEventArgs e)
+    {
+        base.OnMouseMove(e);
+        var at = e.GetPosition(this);
+        if (dragging is int i && e.LeftButton == MouseButtonState.Pressed) { Move(i, Temp(at.X), Rpm(at.Y)); return; }
+        var near = Near(at);
+        Cursor = near != null ? Cursors.Hand : Cursors.Cross;
+        if (near != hover) { hover = near; InvalidateVisual(); }
+    }
+    protected override void OnMouseLeftButtonUp(MouseButtonEventArgs e) { base.OnMouseLeftButtonUp(e); if (dragging != null) { dragging = null; ReleaseMouseCapture(); InvalidateVisual(); } }
+    protected override void OnMouseRightButtonUp(MouseButtonEventArgs e)
+    {
+        base.OnMouseRightButtonUp(e);
+        if (Near(e.GetPosition(this)) is int i) { Remove(i); e.Handled = true; }
+    }
+    protected override void OnMouseLeave(MouseEventArgs e) { base.OnMouseLeave(e); if (dragging == null) { hover = null; InvalidateVisual(); } }
+
+    /// THRM's effective curve: the learned offsets (when given) added per point, kept within the curve's own range and
+    /// never falling. Shown only; the service applies its own copy (CoolerControl.Target).
+    int[][] Effective()
+    {
+        if (offsets.Length != points.Length || offsets.All(o => o == 0) || points.Length == 0) return null;
+        int min = points.Min(p => p[1]), max = points.Max(p => p[1]);
+        var result = new int[points.Length][];
+        for (int i = 0; i < points.Length; i++)
+        {
+            result[i] = [points[i][0], Math.Clamp(points[i][1] + Math.Clamp(offsets[i], -600, 600), min, max)];
+            if (i > 0 && result[i][1] < result[i - 1][1]) result[i][1] = result[i - 1][1];
+        }
+        return result;
+    }
+
+    protected override void OnRender(DrawingContext dc)
+    {
+        base.OnRender(dc);
+        dc.DrawRectangle(Brushes.Transparent, null, new Rect(RenderSize));
+        if (ActualWidth < 120 || ActualHeight < 80 || points.Length < 2) return;
+        var plot = Plot;
+        var muted = Find("Muted", Brushes.Gray); var ink = Find("Palette.E8EEF6", Brushes.White);
+        var accent = Find("Accent", Brushes.SteelBlue); var warn = Find("TransferWarn", Brushes.Orange);
+        var grid = new Pen(NetworkChart.Tint(muted, 0x2A), 1);
+        for (int rpm = 0; rpm <= CoolerClient.MaxRpm; rpm += 1000) dc.DrawLine(grid, new(plot.Left, Y(rpm)), new(plot.Right, Y(rpm)));
+        for (int t = 30; t <= 110; t += 10)
+        {
+            dc.DrawLine(grid, new(X(t), plot.Bottom), new(X(t), plot.Bottom + 3));
+            string label = t + "°C";
+            NetworkChart.DrawText(this, dc, label, new(Math.Clamp(X(t) - NetworkChart.MeasureText(this, label, 10) / 2, 0, Math.Max(0, ActualWidth - 30)), plot.Bottom + 2), muted, 10);
+        }
+        Point P(int[] p) => new(X(p[0]), Y(p[1]));
+        // The area from the left edge (the first point's speed below it) to the right edge (the last point's above it).
+        var area = new StreamGeometry();
+        using (var g = area.Open())
+        {
+            g.BeginFigure(new(plot.Left, plot.Bottom), true, true);
+            g.LineTo(new(plot.Left, Y(points[0][1])), true, false);
+            foreach (var p in points) g.LineTo(P(p), true, false);
+            g.LineTo(new(plot.Right, Y(points[^1][1])), true, false);
+            g.LineTo(new(plot.Right, plot.Bottom), true, false);
+        }
+        area.Freeze();
+        dc.PushClip(new RectangleGeometry(plot));
+        dc.DrawGeometry(NetworkChart.Tint(accent, 0x55), null, area);
+        var line = new Pen(accent, 2);
+        dc.DrawLine(line, new(plot.Left, Y(points[0][1])), P(points[0]));
+        for (int i = 1; i < points.Length; i++) dc.DrawLine(line, P(points[i - 1]), P(points[i]));
+        dc.DrawLine(line, P(points[^1]), new(plot.Right, Y(points[^1][1])));
+        if (Effective() is { } learned)
+        {
+            var dashed = new Pen(warn, 1.5) { DashStyle = DashStyles.Dash };
+            for (int i = 1; i < learned.Length; i++) dc.DrawLine(dashed, P(learned[i - 1]), P(learned[i]));
+        }
+        if (live is { } now)
+        {
+            var marker = new Pen(NetworkChart.Tint(ink, 0x90), 1) { DashStyle = DashStyles.Dash };
+            dc.DrawLine(marker, new(X(now.Temp), plot.Top), new(X(now.Temp), plot.Bottom));
+            if (now.Rpm >= 0) dc.DrawEllipse(warn, null, new(X(now.Temp), Y(now.Rpm)), 4, 4);
+        }
+        dc.Pop();
+        for (int i = 0; i < points.Length; i++)
+        {
+            bool on = i == hover || i == dragging;
+            dc.DrawEllipse(on ? accent : Find("Palette.1C2029", Brushes.Black), new Pen(accent, 2), P(points[i]), on ? 6 : 4.5, on ? 6 : 4.5);
+        }
+        NetworkChart.DrawText(this, dc, CoolerClient.MaxRpm.ToString("N0", CultureInfo.CurrentCulture) + " RPM", new(0, 5), muted, 11);
+        string head = (hover ?? dragging) is int h && h < points.Length
+            ? $"{points[h][0]}°C · {points[h][1].ToString("N0", CultureInfo.CurrentCulture)} RPM"
+            : live is { } l ? $"Now {l.Temp}°C" + (l.Rpm >= 0 ? $" · {l.Rpm.ToString("N0", CultureInfo.CurrentCulture)} RPM" : "") : null;
+        if (head != null) NetworkChart.DrawText(this, dc, head, new(Math.Max(0, plot.Width / 2 - NetworkChart.MeasureText(this, head, 12) / 2), 4), ink, 12);
+    }
+}
+
+// THERM-19: the Thermals page's Cooling tab. The hardware service controls the cooler (THERM-14..16); this view reads
+// cooler_status once a second while shown and sends each change as cooler_set or cooler_curve. Modes in the Protect-style
+// pill (curve, gear, fixed speed), the state as chips, the curve editor, the gear and level pills, the fixed speed, the
+// lights and the device options; every answer is a chip (applied, saved for later, or the service's refusal).
+internal sealed class CoolingView : Grid
+{
+    static readonly (string Id, string Glyph, string Label)[] ModeTabs = [("curve", "", "Fan curve"), ("gear", "", "Gear"), ("fixed", "", "Fixed speed")];
+    readonly CheckBox enable = new() { Content = "Pathweft controls the cooler", VerticalAlignment = VerticalAlignment.Center, Margin = new(0, 0, 16, 6) };
+    readonly Button import = new() { Content = "Import THRM settings", Margin = new(0, 0, 8, 6), VerticalAlignment = VerticalAlignment.Center };
+    readonly Button[] modeButtons;
+    readonly WrapPanel chips = new() { Margin = new(0, 2, 0, 6) };
+    readonly WrapPanel result = new() { Margin = new(0, 0, 0, 4) };
+    readonly ContentControl body = new();
+    // Curve
+    readonly CoolerCurveChart chart = new();
+    readonly ComboBox profile = new() { MinWidth = 140, Margin = new(0, 0, 8, 6), DisplayMemberPath = "Name" };
+    readonly Button[] sourceButtons;
+    readonly Button save = new() { Content = "Save curve", Margin = new(0, 0, 8, 6) }, revert = new() { Content = "Undo changes", Margin = new(0, 0, 8, 6) },
+        newCurve = new() { Content = "New curve", Margin = new(0, 0, 8, 6) }, deleteCurve = new() { Content = "Delete curve", Margin = new(0, 0, 8, 6) };
+    readonly Grid curvePanel = new();
+    // Gear
+    readonly Button[] gearButtons, levelButtons;
+    readonly StackPanel gearPanel = new();
+    // Fixed
+    readonly Slider speed = new() { Minimum = 0, Maximum = CoolerClient.MaxRpm, TickFrequency = 100, IsSnapToTickEnabled = true, Width = 320, VerticalAlignment = VerticalAlignment.Center, SmallChange = 100, LargeChange = 500 };
+    readonly TextBlock speedText = new() { MinWidth = 90, VerticalAlignment = VerticalAlignment.Center, Margin = new(10, 0, 10, 0) };
+    readonly Button setSpeed = new() { Content = "Set speed", VerticalAlignment = VerticalAlignment.Center };
+    readonly StackPanel fixedPanel = new();
+    // Lights and device
+    readonly ComboBox lights = new() { MinWidth = 150, Margin = new(0, 0, 8, 6), DisplayMemberPath = "Name" };
+    readonly Slider brightness = new() { Minimum = 0, Maximum = 100, TickFrequency = 5, IsSnapToTickEnabled = true, Width = 160, VerticalAlignment = VerticalAlignment.Center, Margin = new(0, 0, 8, 6) };
+    readonly Button[] speedButtons;
+    readonly Border speedPill;
+    readonly TextBox colours = new() { MinWidth = 200, Margin = new(0, 0, 8, 6), VerticalAlignment = VerticalAlignment.Center };
+    readonly WrapPanel bands = new() { VerticalAlignment = VerticalAlignment.Center };
+    readonly CheckBox gearLight = new() { Content = "Gear light", Margin = new(0, 3, 16, 3) }, powerOn = new() { Content = "Start with the PC", Margin = new(0, 3, 16, 3) },
+        sleepOff = new() { Content = "Fan and lights off while asleep", Margin = new(0, 3, 16, 3) };
+    readonly ComboBox startStop = new() { MinWidth = 130, Margin = new(0, 0, 8, 0), DisplayMemberPath = "Name" };
+    readonly DispatcherTimer timer = new() { Interval = TimeSpan.FromSeconds(1) }, brightnessDelay = new() { Interval = TimeSpan.FromMilliseconds(450) };
+    CoolerInfo info;
+    string shownConfig;
+    bool busy, filling, dirty;
+    string mode = "curve";
+
+    internal CoolingView()
+    {
+        foreach (var h in new[] { GridLength.Auto, GridLength.Auto, GridLength.Auto, new GridLength(1, GridUnitType.Star), GridLength.Auto })
+            RowDefinitions.Add(new() { Height = h });
+
+        // Row 0: the switch, the mode pill and Import.
+        var bar = new WrapPanel();
+        AutomationProperties.SetName(enable, "Pathweft controls the cooler");
+        enable.ToolTip = "The hardware service drives the cooler's fan and lights. THRM must be closed first.";
+        enable.Click += (_, _) => _ = Send(new { enabled = enable.IsChecked == true });
+        bar.Children.Add(enable);
+        modeButtons = ModeTabs.Select(m =>
+        {
+            var b = PerformancePanel.NetworkSegment(new Button(), m.Glyph, m.Label, "Cooler mode: " + m.Label);
+            b.Click += (_, _) => { ShowMode(m.Id); _ = Send(new { mode = m.Id }); };
+            return b;
+        }).ToArray();
+        var pill = PerformancePanel.NetworkPill(modeButtons); pill.Margin = new(0, 0, 12, 6); pill.HorizontalAlignment = HorizontalAlignment.Left;
+        bar.Children.Add(pill);
+        import.SetResourceReference(StyleProperty, "AuxiliaryAction"); AutomationProperties.SetName(import, "Import THRM settings");
+        import.ToolTip = "Reads THRM's settings (curves, learned adjustments, gears, lights, options) and keeps the on or off state";
+        import.Click += (_, _) => _ = Import();
+        bar.Children.Add(import);
+        Children.Add(bar);
+        AutomationProperties.SetName(chips, "Cooler state"); SetRow(chips, 1); Children.Add(chips);
+        AutomationProperties.SetName(result, "Cooler change result"); SetRow(result, 2); Children.Add(result);
+
+        // Curve panel: its toolbar, then the editor.
+        curvePanel.RowDefinitions.Add(new() { Height = GridLength.Auto }); curvePanel.RowDefinitions.Add(new() { Height = new GridLength(1, GridUnitType.Star) });
+        var tools = new WrapPanel();
+        profile.SetResourceReference(StyleProperty, "PreviewClipCombo"); AutomationProperties.SetName(profile, "Fan curve"); profile.ToolTip = "The active fan curve";
+        profile.SelectionChanged += (_, _) => { if (!filling && profile.SelectedItem is CoolerCurveInfo c) { dirty = false; _ = Send(new { profile = c.Id }); } };
+        tools.Children.Add(profile);
+        sourceButtons = new[] { ("max", "Hottest"), ("cpu", "CPU"), ("gpu", "GPU") }.Select(s =>
+        {
+            var b = PerformancePanel.NetworkSegment(new Button(), "", s.Item2, "Curve temperature: " + s.Item2);
+            b.ToolTip = s.Item1 == "max" ? "The hotter of the CPU and the GPU" : "The " + s.Item2 + " temperature (the other when it cannot be read)";
+            b.Click += (_, _) => _ = Send(new { temp_source = s.Item1 });
+            return b;
+        }).ToArray();
+        var sources = PerformancePanel.NetworkPill(sourceButtons); sources.Margin = new(0, 0, 8, 6);
+        tools.Children.Add(sources);
+        foreach (var b in new[] { save, revert, newCurve, deleteCurve }) { b.SetResourceReference(StyleProperty, "AuxiliaryAction"); AutomationProperties.SetName(b, (string)b.Content); tools.Children.Add(b); }
+        save.ToolTip = "Sends the edited curve to the cooler"; revert.ToolTip = "Back to the saved curve";
+        newCurve.ToolTip = "A copy of this curve as a new one"; deleteCurve.ToolTip = "Removes this curve";
+        save.Click += (_, _) => _ = SaveCurve();
+        revert.Click += (_, _) => { dirty = false; shownConfig = null; Fill(); };
+        newCurve.Click += (_, _) => _ = Curve(new { name = "Curve " + ((info?.Config?.Profiles.Length ?? 0) + 1), points = chart.Points, activate = true });
+        deleteCurve.Click += (_, _) => { if (info?.Config?.Active is { } c) _ = Curve(new { profile = c.Id, delete = true }); };
+        curvePanel.Children.Add(tools);
+        chart.ToolTip = "Drag a point to change it; double-click to add one; right-click a point to remove it";
+        chart.Changed += () => { dirty = true; Buttons(); };
+        SetRow(chart, 1); curvePanel.Children.Add(chart);
+
+        // Gear panel: the gear and level pills.
+        gearButtons = CoolerClient.Gears.Select((g, i) =>
+        {
+            var b = PerformancePanel.NetworkSegment(new Button(), "", CoolerClient.GearNames[i], "Gear: " + CoolerClient.GearNames[i]);
+            b.Click += (_, _) => _ = Send(new { gear = g });
+            return b;
+        }).ToArray();
+        levelButtons = CoolerClient.Levels.Select(l =>
+        {
+            var b = PerformancePanel.NetworkSegment(new Button(), "", CoolerClient.LevelName(l), "Level: " + CoolerClient.LevelName(l));
+            b.Click += (_, _) => _ = Send(new { level = l });
+            return b;
+        }).ToArray();
+        var gearPill = PerformancePanel.NetworkPill(gearButtons); gearPill.HorizontalAlignment = HorizontalAlignment.Left; gearPill.Margin = new(0, 0, 0, 8);
+        var levelPill = PerformancePanel.NetworkPill(levelButtons); levelPill.HorizontalAlignment = HorizontalAlignment.Left;
+        gearPanel.Children.Add(gearPill); gearPanel.Children.Add(levelPill);
+
+        // Fixed panel: the speed slider and Set speed.
+        var row = new StackPanel { Orientation = Orientation.Horizontal };
+        AutomationProperties.SetName(speed, "Fixed fan speed");
+        speed.ValueChanged += (_, _) => speedText.Text = ((int)speed.Value).ToString("N0", CultureInfo.CurrentCulture) + " RPM";
+        setSpeed.SetResourceReference(StyleProperty, "AuxiliaryAction"); AutomationProperties.SetName(setSpeed, "Set speed");
+        setSpeed.Click += (_, _) => _ = Send(new { rpm = (int)speed.Value });
+        speedText.SetResourceReference(TextBlock.ForegroundProperty, "Palette.E8EEF6");
+        row.Children.Add(speed); row.Children.Add(speedText); row.Children.Add(setSpeed);
+        fixedPanel.Children.Add(row);
+        SetRow(body, 3); Children.Add(body);
+
+        // Row 4: lights and the device options.
+        var lower = new StackPanel { Margin = new(0, 10, 0, 0) };
+        lower.Children.Add(Label("Lights"));
+        var lightRow = new WrapPanel();
+        lights.SetResourceReference(StyleProperty, "PreviewClipCombo"); AutomationProperties.SetName(lights, "Light mode");
+        foreach (var l in CoolerClient.Lights) lights.Items.Add(new Choice(l.Id, l.Name));
+        lights.SelectionChanged += (_, _) => { if (!filling && lights.SelectedItem is Choice c) _ = Send(new { lights = c.Id }); };
+        lightRow.Children.Add(lights);
+        AutomationProperties.SetName(brightness, "Light brightness"); brightness.ToolTip = "Brightness";
+        brightness.ValueChanged += (_, _) => { if (!filling) { brightnessDelay.Stop(); brightnessDelay.Start(); } };
+        brightnessDelay.Tick += (_, _) => { brightnessDelay.Stop(); _ = Send(new { brightness = (int)brightness.Value }); };
+        lightRow.Children.Add(brightness);
+        speedButtons = new[] { ("slow", "Slow"), ("medium", "Medium"), ("fast", "Fast") }.Select(s =>
+        {
+            var b = PerformancePanel.NetworkSegment(new Button(), "", s.Item2, "Light speed: " + s.Item2);
+            b.Click += (_, _) => _ = Send(new { light_speed = s.Item1 });
+            return b;
+        }).ToArray();
+        speedPill = PerformancePanel.NetworkPill(speedButtons); speedPill.Margin = new(0, 0, 8, 6);
+        lightRow.Children.Add(speedPill);
+        AutomationProperties.SetName(colours, "Light colours"); colours.ToolTip = "Hex colours separated by spaces, such as FF0000 00FF00 0080FF; Enter applies";
+        colours.KeyDown += (_, e) => { if (e.Key == Key.Enter) { e.Handled = true; SendColours(); } };
+        lightRow.Children.Add(colours);
+        AutomationProperties.SetName(bands, "Temperature colour bands");
+        bands.ToolTip = "The firmware's colour preset from each temperature; set by Import THRM settings or an agent's set_cooler";
+        lightRow.Children.Add(bands);
+        lower.Children.Add(lightRow);
+        lower.Children.Add(Label("Cooler"));
+        var device = new WrapPanel();
+        gearLight.ToolTip = "The light that shows the gear on the cooler"; powerOn.ToolTip = "The cooler starts its fan when the PC powers on";
+        sleepOff.ToolTip = "Before sleep the fan stops and the lights go off; on wake Pathweft takes control again";
+        gearLight.Click += (_, _) => _ = Send(new { gear_light = gearLight.IsChecked == true });
+        powerOn.Click += (_, _) => _ = Send(new { power_on_start = powerOn.IsChecked == true });
+        sleepOff.Click += (_, _) => _ = Send(new { suspend_turn_off = sleepOff.IsChecked == true });
+        foreach (var b in new[] { gearLight, powerOn, sleepOff }) { AutomationProperties.SetName(b, (string)b.Content); device.Children.Add(b); }
+        startStop.SetResourceReference(StyleProperty, "PreviewClipCombo"); AutomationProperties.SetName(startStop, "Smart start and stop");
+        startStop.ToolTip = "The cooler's own start and stop with the PC";
+        foreach (var (id, name) in new[] { ("off", "Smart start/stop off"), ("immediate", "Start/stop at once"), ("delayed", "Start/stop delayed") }) startStop.Items.Add(new Choice(id, name));
+        startStop.SelectionChanged += (_, _) => { if (!filling && startStop.SelectedItem is Choice c) _ = Send(new { smart_start_stop = c.Id }); };
+        device.Children.Add(startStop);
+        lower.Children.Add(device);
+        SetRow(lower, 4); Children.Add(lower);
+
+        ShowMode("curve");
+        timer.Tick += (_, _) => _ = RefreshAsync();
+        IsVisibleChanged += (_, _) =>
+        {
+            if (IsVisible) { timer.Start(); _ = RefreshAsync(); }
+            else timer.Stop();
+        };
+    }
+
+    internal sealed record Choice(string Id, string Name);
+
+    TextBlock Label(string text)
+    {
+        var t = new TextBlock { Text = text, FontWeight = FontWeights.SemiBold, Margin = new(0, 6, 0, 6) };
+        t.SetResourceReference(TextBlock.ForegroundProperty, "Palette.E8EEF6");
+        return t;
+    }
+
+    void ShowMode(string id)
+    {
+        mode = id;
+        for (int i = 0; i < modeButtons.Length; i++) modeButtons[i].Tag = ModeTabs[i].Id == id ? "on" : null;
+        body.Content = id switch { "gear" => gearPanel, "fixed" => fixedPanel, _ => curvePanel };
+        RowDefinitions[3].Height = id == "curve" ? new GridLength(1, GridUnitType.Star) : GridLength.Auto;
+    }
+
+    void Buttons()
+    {
+        var cfg = info?.Config;
+        save.IsEnabled = revert.IsEnabled = dirty;
+        deleteCurve.Visibility = cfg?.Profiles.Length > 1 ? Visibility.Visible : Visibility.Collapsed;
+        newCurve.IsEnabled = cfg?.Profiles.Length < 16;
+    }
+
+    internal async Task RefreshAsync()
+    {
+        if (busy || !IsVisible && !ThermalsViewVerifying) return;
+        busy = true;
+        try
+        {
+            using var cancel = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+            CoolerInfo now;
+            try { now = await CoolerClient.StatusAsync(cancel.Token); }
+            catch (Exception ex) when (ex is InvalidOperationException or OperationCanceledException) { now = null; }
+            info = now;
+            ShowChips();
+            Fill();
+        }
+        finally { busy = false; }
+    }
+
+    static bool ThermalsViewVerifying =>
+#if DEBUG
+        ThermalsView.Verifying;
+#else
+        false;
+#endif
+
+    void ShowChips()
+    {
+        chips.Children.Clear();
+        void Add(string text, string tone, string tip = null) { var chip = PerformanceDetailBar.Chip(text, tone); if (tip != null) chip.ToolTip = tip; chips.Children.Add(chip); }
+        if (info == null) { Add("Hardware service not running", "RiskHigh", HardwareClient.Shared.LastError); return; }
+        string tone = info.State switch { "connected" => "NetworkAllowed", "thrm_running" or "no_device" => "TransferWarn", _ => "Muted" };
+        Add(CoolerClient.StateText(info.State), tone, info.State == "thrm_running" ? "Close THRM: two programs must never drive the cooler at once" : null);
+        if (info.Model != null) Add(info.Model, "Muted", info.Firmware != null ? "Firmware " + info.Firmware : null);
+        string N(int v) => v.ToString("N0", CultureInfo.CurrentCulture);
+        if (info.CurrentRpm is int rpm) Add("Fan " + N(rpm) + " RPM", "Accent");
+        if (info.TargetRpm is int target && target != info.CurrentRpm) Add("Target " + N(target) + " RPM", "Accent", "The speed the cooler is heading for");
+        if (info.ControlTemp is int temp) Add($"Curve at {temp}°C", "TransferWarn", "The temperature the curve follows, after smoothing");
+        if (info.Realtime == false && info.Gear != null) Add("Gear " + CoolerClient.GearName(info.Gear), "Muted");
+        if (info.LightBand is int band && info.Config?.Bands is { } b && band < b.Length) Add($"Lights preset {b[band].Preset}", "Muted", $"From {b[band].MinTemp}°C");
+        if (info.Config?.Imported is { } at) Add("THRM settings imported " + at.ToLocalTime().ToString("g", CultureInfo.CurrentCulture), "Muted");
+        if (!string.IsNullOrEmpty(info.Error)) Add(info.Error, "RiskHigh");
+    }
+
+    /// Puts the settings into the controls when they changed in the service (another window, an agent, an import);
+    /// an edited, unsaved curve is kept.
+    void Fill()
+    {
+        var cfg = info?.Config;
+        foreach (UIElement child in Children) if (child != Children[0] && child != chips) child.IsEnabled = cfg != null;
+        if (cfg == null) { Buttons(); return; }
+        int? liveTemp = info.ControlTemp;
+        chart.SetLive(cfg.Mode == "curve" && liveTemp is int t ? (t, info.CommandedRpm ?? -1) : null);
+        string raw = cfg.Raw.GetRawText();
+        if (raw == shownConfig) { Buttons(); return; }
+        shownConfig = raw;
+        filling = true;
+        try
+        {
+            enable.IsChecked = cfg.Enabled;
+            ShowMode(cfg.Mode);
+            profile.Items.Clear();
+            foreach (var p in cfg.Profiles) profile.Items.Add(p);
+            profile.SelectedItem = cfg.Active;
+            // One curve only: no picker (the owner: hide a dropdown with a single entry).
+            profile.Visibility = cfg.Profiles.Length > 1 ? Visibility.Visible : Visibility.Collapsed;
+            if (!dirty && cfg.Active is { } active) chart.Set(active.Points, active.Offsets);
+            string[] sourceIds = ["max", "cpu", "gpu"];
+            for (int i = 0; i < sourceButtons.Length; i++) sourceButtons[i].Tag = sourceIds[i] == cfg.TempSource ? "on" : null;
+            int maxGear = info.Tier is int tier and > 0 ? tier switch { 1 => 2, 2 => 3, _ => 4 } : 4;
+            for (int i = 0; i < gearButtons.Length; i++)
+            {
+                gearButtons[i].Tag = CoolerClient.Gears[i] == cfg.Gear ? "on" : null;
+                gearButtons[i].IsEnabled = i < maxGear;
+                int levelRpm = i < cfg.GearRpm.Length ? cfg.GearRpm[i][Math.Max(0, Array.IndexOf(CoolerClient.Levels, cfg.GearLevels.GetValueOrDefault(CoolerClient.Gears[i], "medium")))] : 0;
+                gearButtons[i].ToolTip = i < maxGear ? $"{CoolerClient.GearNames[i]}: {levelRpm.ToString("N0", CultureInfo.CurrentCulture)} RPM" : "This cooler's controller cannot select this gear";
+            }
+            int g = Math.Max(0, Array.IndexOf(CoolerClient.Gears, cfg.Gear));
+            for (int i = 0; i < levelButtons.Length; i++)
+            {
+                levelButtons[i].Tag = CoolerClient.Levels[i] == cfg.Level ? "on" : null;
+                levelButtons[i].ToolTip = g < cfg.GearRpm.Length && i < cfg.GearRpm[g].Length ? cfg.GearRpm[g][i].ToString("N0", CultureInfo.CurrentCulture) + " RPM" : null;
+            }
+            speed.Value = cfg.FixedRpm;
+            speedText.Text = cfg.FixedRpm.ToString("N0", CultureInfo.CurrentCulture) + " RPM";
+            lights.SelectedItem = lights.Items.Cast<Choice>().FirstOrDefault(c => c.Id == cfg.Lights);
+            brightness.Value = cfg.Brightness;
+            bool animated = cfg.Lights is "rotation" or "flow" or "breathing";
+            speedPill.Visibility = animated ? Visibility.Visible : Visibility.Collapsed;
+            string[] speedIds = ["slow", "medium", "fast"];
+            for (int i = 0; i < speedButtons.Length; i++) speedButtons[i].Tag = speedIds[i] == cfg.LightSpeed ? "on" : null;
+            colours.Visibility = cfg.Lights is "single" or "multi" or "rotation" or "breathing" ? Visibility.Visible : Visibility.Collapsed;
+            if (!colours.IsKeyboardFocusWithin) colours.Text = string.Join(" ", cfg.Colours);
+            brightness.Visibility = cfg.Lights == "off" ? Visibility.Collapsed : Visibility.Visible;
+            bands.Children.Clear();
+            if (cfg.Lights == "smart_temp")
+                foreach (var (min, preset) in cfg.Bands) bands.Children.Add(PerformanceDetailBar.Chip($"From {min}°C: preset {preset}", "Muted"));
+            gearLight.IsChecked = cfg.GearLight; powerOn.IsChecked = cfg.PowerOnStart; sleepOff.IsChecked = cfg.SuspendTurnOff;
+            startStop.SelectedItem = startStop.Items.Cast<Choice>().FirstOrDefault(c => c.Id == cfg.SmartStartStop);
+        }
+        finally { filling = false; }
+        Buttons();
+    }
+
+    void SendColours()
+    {
+        var list = colours.Text.Split([' ', ',', ';'], StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries).Select(c => c.TrimStart('#')).ToArray();
+        _ = Send(new { colours = list });
+    }
+
+    Task SaveCurve() => info?.Config?.Active is { } c ? Curve(new { profile = c.Id, points = chart.Points }) : Task.CompletedTask;
+
+    async Task Curve(object fields)
+    {
+        if (await Ask(() => CoolerClient.CurveAsync(fields, CancellationToken.None))) { dirty = false; shownConfig = null; }
+        await RefreshAsync();
+    }
+
+    async Task Send(object fields)
+    {
+        if (filling) return;
+        await Ask(() => CoolerClient.SetAsync(fields, CancellationToken.None));
+        shownConfig = null;
+        await RefreshAsync();
+    }
+
+    async Task Import()
+    {
+        string text;
+        try { text = await System.IO.File.ReadAllTextAsync(CoolerClient.ThrmConfigPath); }
+        catch (Exception ex) when (ex is System.IO.IOException or UnauthorizedAccessException) { Show("THRM's settings could not be read: " + ex.Message, "RiskHigh"); return; }
+        if (await Ask(() => CoolerClient.ImportAsync(text, CancellationToken.None))) { dirty = false; shownConfig = null; }
+        await RefreshAsync();
+    }
+
+    /// One change; its answer replaces the result chip: applied, saved for when the cooler is controlled, or the refusal.
+    async Task<bool> Ask(Func<Task<CoolerAnswer>> request)
+    {
+        try
+        {
+            var answer = await request();
+            if (answer == null) { Show(HardwareClient.Shared.LastError ?? "The hardware service is not running", "RiskHigh"); return false; }
+            Show(answer.Outcome == "applied" ? "Applied" : "Saved; it applies while Pathweft controls a connected cooler", answer.Outcome == "applied" ? "NetworkAllowed" : "Muted");
+            return true;
+        }
+        catch (Exception ex) when (ex is InvalidOperationException or OperationCanceledException or System.IO.IOException)
+        {
+            Show(ex.Message, "RiskHigh");
+            return false;
+        }
+    }
+
+    void Show(string text, string tone)
+    {
+        result.Children.Clear();
+        result.Children.Add(PerformanceDetailBar.Chip(text, tone));
+    }
+
+#if DEBUG
+    internal CoolerInfo InfoForVerification => info;
+    internal string[] ChipsForVerification => chips.Children.OfType<Border>().Select(b => ((TextBlock)b.Child).Text).ToArray();
+    internal string ResultForVerification => result.Children.OfType<Border>().Select(b => ((TextBlock)b.Child).Text).FirstOrDefault();
+    internal CoolerCurveChart ChartForVerification => chart;
+    internal string ModeForVerification => mode;
+    internal bool ProfilePickerShownForVerification => profile.Visibility == Visibility.Visible;
+    internal bool[] GearsEnabledForVerification => gearButtons.Select(b => b.IsEnabled).ToArray();
+    internal Task SaveCurveForVerification() => SaveCurve();
+    internal Task ModeForVerificationAsync(string id) { ShowMode(id); return Send(new { mode = id }); }
+    internal Task GearForVerificationAsync(string gear) => Send(new { gear });
+    internal Task ImportForVerification() => Import();
+#endif
+}

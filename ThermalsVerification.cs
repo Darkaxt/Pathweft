@@ -87,7 +87,9 @@ public partial class MainWindow
         foreach (int t in new[] { 52, 58, 62 }) lines.Add("{\"cpu_temp\":" + t + ",\"cpu_load\":60,\"gpu_temp\":50,\"gpu_load\":20,\"fans\":[]}");
         lines.Add("{\"cpu_temp\":90,\"cpu_load\":40,\"cpu_power\":65,\"cpu_clock\":4800,\"soc_voltage\":1.1,\"core_voltage\":1.25,\"gpu_temp\":86,\"gpu_hotspot\":95,"
             + "\"gpu_load\":70,\"gpu_power\":220,\"gpu_mem_clock\":10000,\"gpu_mem_temp\":80,\"ram_used\":17179869184,\"ram_total\":34359738368,"
-            + "\"net_down\":1000000,\"net_up\":200000,\"disk_read\":5000000,\"disk_write\":1000000,\"fans\":[{\"name\":\"CPU fan\",\"rpm\":1200}]}");
+            + "\"net_down\":1000000,\"net_up\":200000,\"disk_read\":5000000,\"disk_write\":1000000,\"fans\":[{\"name\":\"CPU fan\",\"rpm\":1200}],"
+            + "\"parts\":[{\"kind\":\"cpu_core\",\"name\":\"Core #1\",\"temp\":88},{\"kind\":\"cpu_core\",\"name\":\"Core #2\",\"temp\":91},{\"kind\":\"memory\",\"name\":\"Memory 1\",\"temp\":45},"
+            + "{\"kind\":\"storage\",\"name\":\"Test drive\",\"temp\":40},{\"kind\":\"board\",\"name\":\"Board\",\"temp\":38}]}");
         File.WriteAllLines(fixture, lines);
         var now = DateTimeOffset.Now;
         StabilityWatcher.FixtureEvents =
@@ -103,10 +105,11 @@ public partial class MainWindow
         ThermalsSettings.Set(("readout", "1"), ("alerts", "1"), ("alertseconds", "5"), ("metrics", string.Join(",", ThermalsMetrics.All.Select(m => m.Id))));
 
         var errors = new StringBuilder();
+        string coolerLog = Path.Combine(root, "cooler-frames.log");
         Process Service()
         {
             var start = new ProcessStartInfo(exe) { UseShellExecute = false, CreateNoWindow = true, RedirectStandardInput = true, RedirectStandardOutput = true, RedirectStandardError = true };
-            foreach (var a in new[] { "run", "--console", "--pipe", pipe, "--data", data, "--fixture", fixture, "--step-ms", "200" }) start.ArgumentList.Add(a);
+            foreach (var a in new[] { "run", "--console", "--pipe", pipe, "--data", data, "--fixture", fixture, "--step-ms", "200", "--cooler-fake", coolerLog, "--thrm-pipe", thrmPipe }) start.ArgumentList.Add(a);
             var p = Process.Start(start)!;
             p.OutputDataReceived += (_, _) => { }; p.ErrorDataReceived += (_, e) => { if (e.Data != null) lock (errors) errors.AppendLine(e.Data); };
             p.BeginOutputReadLine(); p.BeginErrorReadLine();
@@ -311,6 +314,32 @@ public partial class MainWindow
             view.MeasureForVerification(1); await Until(() => { _ = view.RefreshForVerificationAsync(); return view.SeriesForVerification.High > 200; });
             check(view.SeriesForVerification.High > 220, $"THERM-10 the power measure graphs watts (scale up to {view.SeriesForVerification.High})");
             view.MeasureForVerification(0);
+
+            // THERM-19: the internal tabs; Cooling shows once the service answers cooler_status.
+            await performance.ThermalsPollForVerification(); await performance.CheckCoolingForVerification(); await Settle();
+            string stabilityLabel = performance.ThermalsTabLabelForVerification(2);
+            check(performance.CoolingTabShownForVerification && stabilityLabel.StartsWith("Stability events · ") && stabilityLabel.EndsWith(" new")
+                && performance.ThermalsTabLabelForVerification(0) == "Temperatures" && performance.ThermalsTabLabelForVerification(1) == "Components",
+                "THERM-19 the Thermals page has the Temperatures, Components, Stability events and Cooling tabs; the stability tab counts the new events: " + stabilityLabel);
+            performance.ThermalsTabForVerification(2); await Settle();
+            check(view.TabForVerification == 1 && view.StabilityShownForVerification && !view.ChartShownForVerification && performance.ComponentsViewForVerification.Visibility != Visibility.Visible,
+                "THERM-19 the Stability events tab shows only the events; the graph and spikes stay on Temperatures");
+            performance.ThermalsTabForVerification(1); await Settle();
+            var components = performance.ComponentsViewForVerification;
+            await components.RefreshAsync(); await Settle();
+            var mapBoxes = components.MapForVerification.Boxes ?? [];
+            check(components.Visibility == Visibility.Visible && !view.IsVisible && mapBoxes.Count(b => b.Kind == "cpu_core") == 2 && mapBoxes.Any(b => b is { Kind: "cpu", Temp: 90 })
+                && mapBoxes.Any(b => b is { Kind: "gpu", Temp: 86 }) && mapBoxes.Any(b => b is { Kind: "storage", Name: "Test drive", Temp: 40 }) && mapBoxes.Any(b => b is { Kind: "memory", Name: "Memory 1", Temp: 45 })
+                && mapBoxes.Any(b => b is { Kind: "board", Temp: 38 }) && mapBoxes.Any(b => b.Kind == "gpu_memory"),
+                "THERM-23 the Components tab draws the CPU with its cores, memory, GPU with its memory, the drive and the board from the readings: " + string.Join(", ", mapBoxes.Select(b => b.Kind + " " + b.Temp)));
+            CaptureNetwork("thermals-components");
+            performance.ThermalsTabForVerification(3); await Settle();
+            var cooling = performance.CoolingViewForVerification;
+            await cooling.RefreshAsync(); await Settle();
+            check(cooling.Visibility == Visibility.Visible && cooling.InfoForVerification is { State: "off", Enabled: false } && cooling.ChipsForVerification.Contains("Cooler control is off"),
+                "THERM-19 the Cooling tab shows the cooler control, off by default: " + string.Join(", ", cooling.ChipsForVerification));
+            performance.ThermalsTabForVerification(0); await Settle();
+            check(view.TabForVerification == 0 && view.ChartShownForVerification && !view.StabilityShownForVerification, "THERM-19 back on Temperatures the graph and spikes show again");
             view.MarkSeenForVerification();
             await Until(() => host.OpenStabilityEvents().Length == 0); // the readout follows thermals.txt through its watcher
             check(view.StabilityForVerification.All(e => e.New == "") && ThermalsSettings.Read().StabilityAck != null && host.OpenStabilityEvents().Length == 0,
@@ -326,9 +355,12 @@ public partial class MainWindow
                 var headings = rows.OfType<TextBlock>().Select(t => t.Text).ToArray();
                 var boxes = rows.OfType<CheckBox>().Select(b => b.Content as string).ToArray();
                 ComboBox Choice(string name) => rows.OfType<Grid>().SelectMany(g => g.Children.OfType<ComboBox>()).FirstOrDefault(c => System.Windows.Automation.AutomationProperties.GetName(c) == name);
-                check(headings.SequenceEqual(["Taskbar readout", "Colours", "Spike log", "Alerts"]) && boxes.Contains("Show CPU and GPU readings on the taskbar") && boxes.Contains("Alerts in the notification area")
-                    && Choice("CPU hot from") is { } cpuHot && cpuHot.SelectedItem?.ToString() == "85 °C" && Choice("Text size") != null && rows.OfType<WrapPanel>().Single().Children.Count == ThermalsMetrics.All.Length,
+                check(headings.SequenceEqual(["Taskbar readout", "Colours", "Spike log", "Alerts", "Cooler"]) && boxes.Contains("Show CPU and GPU readings on the taskbar") && boxes.Contains("Alerts in the notification area")
+                    && Choice("CPU hot from") is { } cpuHot && cpuHot.SelectedItem?.ToString() == "85 °C" && Choice("Text size") != null && rows.OfType<WrapPanel>().First().Children.Count == ThermalsMetrics.All.Length,
                     "THERM-11 Settings, Thermals has the readout, its values, text size, colours, spike levels and alerts: " + string.Join(", ", headings));
+                bool coolerReady = await Until(() => settings.CoolerCheckForVerification is { IsEnabled: true });
+                check(coolerReady && settings.CoolerCheckForVerification.IsChecked == false,
+                    "THERM-20 Settings, Thermals has the cooler switch, off, enabled once the hardware service answers");
                 CaptureNetwork("thermals-settings", settings.Content as FrameworkElement);
                 var jump = Choice("A jump of");
                 jump.SelectedItem = jump.Items.Cast<object>().First(c => c.ToString() == "15 °C in 5 s");
@@ -343,8 +375,21 @@ public partial class MainWindow
             }
             finally { settings.Close(); }
 
-            // THERM-12: get_thermals on the --performance-mcp server, through the test pipe.
+            // THERM-14..18, THERM-22: Pathweft's own cooler control against the fake cooler (frames into a log), never a real device.
+            await VerifyCooler(root, coolerLog, host, stopThrm, thrmServing, check);
+
+            // THERM-12, THERM-21: get_thermals and the cooler tools on the --performance-mcp server, through the test pipe.
             await VerifyThermalsMcp(check);
+            {
+                int framesBefore = File.ReadAllLines(coolerLog).Length;
+                string turnedOff = null;
+                try { await CoolerClient.SetAsync(new { enabled = false }, CancellationToken.None); } catch (InvalidOperationException e) { turnedOff = e.Message; }
+                var frames = File.ReadAllLines(coolerLog);
+                CoolerInfo after = null;
+                for (int i = 0; i < 30 && (after = await CoolerStatusNow()) is not { State: "off" }; i++) await Task.Delay(200);
+                check(turnedOff == null && after is { Enabled: false, State: "off", Model: null } && frames[framesBefore..].Any(f => f.Contains("\"cmd\":\"08\"") || f.Contains("\"cmd\":\"26\"")),
+                    "THERM-15 turning control off hands the fan back to the manual gear and releases the cooler: " + (turnedOff ?? after?.State));
+            }
 
             ThermalsHost.Stop();
             check(ThermalsHost.Current == null, "THERM-05 the helper's thermals end with it");
@@ -382,13 +427,97 @@ public partial class MainWindow
         }
     }
 
+    static async Task<CoolerInfo> CoolerStatusNow()
+    {
+        using var c = new CancellationTokenSource(3000);
+        try { return await CoolerClient.StatusAsync(c.Token); } catch (Exception e) when (e is InvalidOperationException or OperationCanceledException) { return null; }
+    }
+
+    // THERM-14..18, THERM-22: the fake cooler (a BS2 Pro emulator writing every frame to a log) behind the console instance.
+    async Task VerifyCooler(string root, string coolerLog, ThermalsHost host, CancellationTokenSource stopThrm, Task thrmServing, Action<bool, string> check)
+    {
+        async Task<bool> Until(Func<Task<bool>> done, int ms = 12000)
+        {
+            var clock = Stopwatch.StartNew();
+            while (!await done()) { if (clock.ElapsedMilliseconds > ms) return false; await Task.Delay(200); }
+            return true;
+        }
+        string[] Frames() { try { return File.ReadAllLines(coolerLog); } catch (IOException) { return []; } }
+        var off = await CoolerStatusNow();
+        check(off is { Enabled: false, State: "off", Config: { Profiles.Length: > 0 } }, "THERM-14 cooler_status answers; cooler control is off by default: " + off?.State);
+        string refused = null;
+        try { await CoolerClient.SetAsync(new { enabled = true }, CancellationToken.None); } catch (InvalidOperationException e) { refused = e.Message; }
+        check(refused?.Contains("THRM is running") == true && (await CoolerStatusNow())?.Enabled == false, "THERM-17 turning control on while THRM runs is refused and changes nothing: " + refused);
+
+        // THERM-18: THRM's settings from a fixture copy; control stays off.
+        string thrmConfig = Path.Combine(root, "thrm-config.json");
+        File.WriteAllText(thrmConfig, """
+            {"autoControl":true,"customSpeedEnabled":false,"customSpeedRPM":2100,"manualGear":"强劲","manualLevel":"中",
+             "activeFanCurveProfileId":"performance","tempSource":"max","tempUpdateRate":1,"tempSampleCount":1,
+             "fanCurveProfiles":[{"id":"performance","name":"Performance","curve":[{"temperature":30,"rpm":1700},{"temperature":70,"rpm":2200},{"temperature":90,"rpm":2600},{"temperature":100,"rpm":3000}]},
+                                 {"id":"quiet","name":"Quiet","curve":[{"temperature":30,"rpm":1300},{"temperature":90,"rpm":2000}]}],
+             "smartControl":{"learning":false,"learnedOffsetsByProfile":{"performance":[0,40,60,0]},"filterTransientSpike":false,"targetTemp":72},
+             "lightStrip":{"mode":"smart_temp","brightness":80,"smartTempBands":[{"minTemp":0,"preset":1},{"minTemp":80,"preset":3}]},
+             "gearLight":true,"powerOnStart":true,"smartStartStop":"immediate","suspendTurnOff":false}
+            """);
+        Environment.SetEnvironmentVariable("PATHWEFT_VERIFY_THRM_CONFIG", thrmConfig);
+        var cooling = performance.CoolingViewForVerification;
+        await cooling.ImportForVerification();
+        var imported = await CoolerStatusNow();
+        var cfg = imported?.Config;
+        check(imported is { Enabled: false } && cfg is { Mode: "curve", ActiveProfile: "performance", Gear: "performance", Lights: "smart_temp", Brightness: 80, GearLight: true, PowerOnStart: true, SmartStartStop: "immediate", Imported: not null }
+            && cfg.Profiles.Length == 2 && cfg.Active.Points.Length == 4 && cfg.Active.Offsets.SequenceEqual([0, 40, 60, 0]) && cooling.ResultForVerification?.StartsWith("Saved") == true,
+            "THERM-18 Import THRM settings brings the curves with their learned offsets, the gear, lights and options; control stays off: " + cooling.ResultForVerification);
+
+        // THRM closes; Pathweft takes the cooler (THERM-14 connect, THERM-15 replay, THERM-16 the curve at 90 °C).
+        stopThrm.Cancel(); await thrmServing;
+        await Until(async () => (await CoolerStatusNow())?.ThrmRunning == false);
+        await CoolerClient.SetAsync(new { enabled = true }, CancellationToken.None);
+        CoolerInfo live = null;
+        bool connected = await Until(async () => (live = await CoolerStatusNow()) is { State: "connected", CommandedRpm: 2600, CurrentRpm: 2600 });
+        var frames = Frames();
+        bool Sent(string cmd, string payload = "") => frames.Any(f => f.Contains($"\"cmd\":\"{cmd}\"") && f.Contains($"\"payload\":\"{payload}"));
+        check(connected && live.Model == "BS2 Pro" && live.ControlTemp == 90 && Sent("21", "280A") && Sent("48", "01") && Sent("0C", "01") && Sent("0D") && Sent("44"),
+            $"THERM-16 with THRM closed Pathweft drives the fake cooler: BS2 Pro, curve at 90 °C → 2,600 RPM, replaying gear light, power-on start, smart start/stop and the light preset ({frames.Length} frames): " + live?.State);
+        bool readout = await Until(() => Task.FromResult(host.Cooler is { FromPathweft: true, Rpm: 2600 }));
+        check(readout && host.Cooler.Name == "BS2 Pro", "THERM-16 the readout's fan speed comes from Pathweft's own cooler control once it drives the cooler: " + host.Cooler?.Rpm);
+
+        // THERM-17: gear, fixed speed, lights and a refused curve.
+        await cooling.ModeForVerificationAsync("gear");
+        int mark = Frames().Length;
+        await cooling.GearForVerificationAsync("quiet");
+        var gearFrames = Frames()[mark..];
+        check(gearFrames.Any(f => f.Contains("\"cmd\":\"08\"") && f.Contains("\"payload\":\"01") || f.Contains("\"cmd\":\"26\"") && f.Contains("\"payload\":\"00")) && (await CoolerStatusNow())?.Config?.Gear == "quiet" && cooling.ResultForVerification == "Applied",
+            "THERM-17 the Quiet gear selects gear 1 on the cooler: " + cooling.ResultForVerification);
+        mark = Frames().Length;
+        await CoolerClient.SetAsync(new { lights = "single", colours = new[] { "FF8000" } }, CancellationToken.None);
+        check(Frames()[mark..].Any(f => f.Contains("\"cmd\":\"42\"")), "THERM-17 one colour uploads a light programme to the cooler");
+        string invalid = null;
+        try { await CoolerClient.CurveAsync(new { profile = "performance", points = new[] { new[] { 30, 2000 }, new[] { 40, 1000 } } }, CancellationToken.None); } catch (InvalidOperationException e) { invalid = e.Message; }
+        check(invalid != null && (await CoolerStatusNow())?.Config?.Active.Points.Length == 4, "THERM-17 a curve whose speed falls is refused and the curve is kept: " + invalid);
+        await cooling.ModeForVerificationAsync("curve");
+        await Until(async () => (await CoolerStatusNow()) is { CommandedRpm: 2600 });
+
+        OpenThermals("page");
+        await Until(() => Task.FromResult(performance.Selected == PerformancePanel.Thermals));
+        performance.ThermalsTabForVerification(3);
+        await cooling.RefreshAsync(); await Dispatcher.InvokeAsync(UpdateLayout, DispatcherPriority.ApplicationIdle);
+        var chips = cooling.ChipsForVerification;
+        check(chips.Contains("Connected") && chips.Contains("BS2 Pro") && chips.Contains($"Fan {2600:N0} RPM") && chips.Contains("Curve at 90°C") && cooling.ChartForVerification.PointCount == 4
+            && cooling.ChartForVerification.Live == (90, 2600) && cooling.ProfilePickerShownForVerification && cooling.GearsEnabledForVerification.All(e => e),
+            "THERM-19 the Cooling tab shows the cooler, its speed, the curve with the live point, the curve picker and the gears: " + string.Join(", ", chips));
+        CaptureNetwork("thermals-cooling");
+        performance.ThermalsTabForVerification(0);
+        performance.Select(-1);
+    }
+
     // THERM-12: the MCP tool, read only, against the console instance's test pipe (the child inherits it).
     static async Task VerifyThermalsMcp(Action<bool, string> check)
     {
         string profile = Path.Combine(Settings.Dir, "mcp-thermals"); Directory.CreateDirectory(profile);
         File.WriteAllText(Path.Combine(profile, "settings.txt"), "performance.record=0\n");
         var start = new ProcessStartInfo(Program.Executable) { UseShellExecute = false, CreateNoWindow = true, RedirectStandardInput = true, RedirectStandardOutput = true, RedirectStandardError = true };
-        start.ArgumentList.Add("--performance-mcp"); start.Environment["PATHWEFT_PROFILE"] = profile;
+        start.ArgumentList.Add("--performance-mcp"); start.Environment["PATHWEFT_PROFILE"] = profile; start.Environment["PATHWEFT_VERIFY_MCP_REVIEW"] = "apply";
         using var child = Process.Start(start)!; var errors = child.StandardError.ReadToEndAsync(); int id = 0;
         async Task<JsonElement> Call(string method, object parameters)
         {
@@ -414,6 +543,31 @@ public partial class MainWindow
         check(shaped, "THERM-12 get_thermals answers the reading, maximums, health, a metric's history, the spikes and the stability events" + (shaped ? "" : ": " + answer.Text[..Math.Min(300, answer.Text.Length)]));
         var bad = Result(await Call("tools/call", new { name = "get_thermals", arguments = new { metric = "fan_rpm" } }));
         check(bad.Error && bad.Text.Contains("metric must be one of"), "THERM-12 an unknown metric is refused: " + bad.Text);
+
+        // THERM-21: the cooler tools; set_ ones go through the review window (answered Apply here).
+        JsonElement Tool(string name) => tools.FirstOrDefault(t => t.GetProperty("name").GetString() == name);
+        check(Tool("get_cooler") is { ValueKind: JsonValueKind.Object } g && g.GetProperty("annotations").GetProperty("readOnlyHint").GetBoolean()
+            && Tool("set_cooler") is { ValueKind: JsonValueKind.Object } sc && !sc.GetProperty("annotations").GetProperty("readOnlyHint").GetBoolean()
+            && Tool("set_cooler_curve").ValueKind == JsonValueKind.Object, "THERM-21 get_cooler (read only), set_cooler and set_cooler_curve are listed");
+        string State(JsonElement data) => data.ValueKind == JsonValueKind.Object && data.TryGetProperty("state", out var st) ? st.GetString() : null;
+        var cooler = Result(await Call("tools/call", new { name = "get_cooler", arguments = new { } }));
+        check(!cooler.Error && cooler.Data.GetProperty("cooler").GetProperty("state").GetString() == "connected" && cooler.Data.GetProperty("cooler").GetProperty("config").GetProperty("active_profile").GetString() == "performance",
+            "THERM-21 get_cooler answers the state and settings" + (cooler.Error ? ": " + cooler.Text : ""));
+        var fixedSpeed = Result(await Call("tools/call", new { name = "set_cooler", arguments = new { mode = "fixed", rpm = 2200 } }));
+        var status = await CoolerStatusNow();
+        check(!fixedSpeed.Error && State(fixedSpeed.Data) == "Confirmed" && status is { CommandedRpm: 2200, Config.Mode: "fixed" },
+            "THERM-21 set_cooler changes the mode and speed after Apply and reads them back: " + (fixedSpeed.Error ? fixedSpeed.Text : State(fixedSpeed.Data)));
+        var same = Result(await Call("tools/call", new { name = "set_cooler", arguments = new { rpm = 2200 } }));
+        var wrong = Result(await Call("tools/call", new { name = "set_cooler", arguments = new { gear = "turbo" } }));
+        check(!same.Error && State(same.Data) == "Nothing to change" && wrong.Error && wrong.Text.Contains("gear must be one of"),
+            "THERM-21 an unchanged setting is Nothing to change; an unknown gear is refused: " + wrong.Text);
+        var curve = Result(await Call("tools/call", new { name = "set_cooler_curve", arguments = new { name = "Test curve", points = new[] { new[] { 30, 1500 }, new[] { 80, 2500 } } } }));
+        var falling = Result(await Call("tools/call", new { name = "set_cooler_curve", arguments = new { profile = "performance", points = new[] { new[] { 30, 2000 }, new[] { 40, 1000 } } } }));
+        status = await CoolerStatusNow();
+        check(!curve.Error && State(curve.Data) == "Confirmed" && status?.Config?.Profiles.Any(p => p.Name == "Test curve" && p.Points.Length == 2) == true && falling.Error && falling.Text.Contains("never fall"),
+            "THERM-21 set_cooler_curve adds a curve after Apply; a falling curve is refused before any review: " + (curve.Error ? curve.Text : State(curve.Data)));
+        var back = Result(await Call("tools/call", new { name = "set_cooler", arguments = new { mode = "curve" } }));
+        check(!back.Error && State(back.Data) == "Confirmed", "THERM-21 set_cooler returns to the curve");
         child.StandardInput.Close(); await child.WaitForExitAsync();
         check(child.ExitCode == 0 && (await errors).Length == 0, "THERM-12 the MCP server exits cleanly");
     }
