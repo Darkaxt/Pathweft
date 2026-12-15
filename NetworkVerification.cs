@@ -177,6 +177,8 @@ public partial class MainWindow
         // on a pin opens its card; grouped pins page through a strip of markers.
         var trafficChart=performance.NetworkChartForVerification;
         check(trafficChart.PinGroupsForVerification==1,"NET-53 the pin is drawn: "+trafficChart.PinGroupsForVerification);
+        trafficChart.PressPinForVerification();await Settle();
+        check(!performance.NetworkPinPopupForVerification.IsOpen,"NET-53 pressing a pin opens nothing until the button is released over it, so the card stays open after the click");
         trafficChart.ClickPinForVerification(0);await Settle();
         string pinCard=performance.NetworkPinCardForVerification;
         check(performance.NetworkPinPopupForVerification.IsOpen&&pinCard.Contains("|New app on the network|")&&pinCard.Contains("Publisher: Microsoft Windows.")&&pinCard.Contains("|The curl executable|")&&pinCard.EndsWith("|False"),

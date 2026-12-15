@@ -66,7 +66,18 @@ internal sealed class PerformanceTimeline : FrameworkElement
     internal void SelectEventsForVerification(){var item=events.FirstOrDefault(e=>e.Time>=From&&e.Time<=To);if(item!=null){cursor=item.Time;EventsSelected?.Invoke([item]);InvalidateVisual();}}
     internal int MarkerGroupsForVerification=>groups.Count;
     internal PerformanceFact[] MarkerGroupEventsForVerification(int index)=>groups[index].Events;
-    internal void OpenMarkersForVerification(int index){var g=groups[index];cursor=g.Events[0].Time;MarkersOpened?.Invoke(g.Events,g.Bounds);InvalidateVisual();}
+    internal void OpenMarkersForVerification(int index){var g=groups[index];markerPress=g.Bounds;MarkerRelease(new Point(g.Bounds.X+g.Bounds.Width/2,g.Bounds.Y+g.Bounds.Height/2));}
+    internal void PressMarkerForVerification(int index)=>markerPress=groups[index].Bounds;
+    // The card opens when the button is released over a marker: a popup that closes on an outside click, opened on the press,
+    // took the release over the marker as that click and closed again (MONITOR-34, S206).
+    Rect? markerPress;
+    bool MarkerRelease(Point p)
+    {
+        if(markerPress==null)return false;
+        markerPress=null;var g=groups.FirstOrDefault(x=>x.Bounds.Contains(p));
+        if(g.Events!=null){cursor=g.Events[0].Time;MarkersOpened?.Invoke(g.Events,g.Bounds);InvalidateVisual();}
+        return true;
+    }
     internal int EventCountForVerification=>events.Length;
     internal int PointCountForVerification=>points.Length;
     internal void HoverForVerification(DateTimeOffset time){hover=time;MomentHovered?.Invoke(time);}
@@ -341,9 +352,9 @@ internal sealed class PerformanceTimeline : FrameworkElement
     protected override void OnMouseLeave(MouseEventArgs e){base.OnMouseLeave(e);hover=null;InvalidateVisual();}
     protected override void OnMouseLeftButtonDown(MouseButtonEventArgs e)
     {
-        base.OnMouseLeftButtonDown(e);Focus();if(points.Length==0)return;
+        base.OnMouseLeftButtonDown(e);Focus();markerPress=null;if(points.Length==0)return;
         var position=e.GetPosition(this);var group=groups.FirstOrDefault(g=>g.Bounds.Contains(position));
-        if(group.Events!=null){cursor=group.Events[0].Time;MarkersOpened?.Invoke(group.Events,group.Bounds);InvalidateVisual();e.Handled=true;return;}
+        if(group.Events!=null){markerPress=group.Bounds;e.Handled=true;return;}
         if(e.ClickCount>=2&&Plot.Contains(position))
         {
             double seconds=Math.Min(3600,Math.Max(60,(To.Value-From.Value).TotalSeconds/2));
@@ -356,7 +367,7 @@ internal sealed class PerformanceTimeline : FrameworkElement
     }
     protected override void OnMouseLeftButtonUp(MouseButtonEventArgs e)
     {
-        base.OnMouseLeftButtonUp(e);if(pressed is not {} start)return;
+        base.OnMouseLeftButtonUp(e);if(MarkerRelease(e.GetPosition(this))){e.Handled=true;return;}if(pressed is not {} start)return;
         var end=e.GetPosition(this);pressed=null;ReleaseMouseCapture();
         if(Math.Abs(start.X-end.X)>DragThreshold&&selectionFrom is {} from&&selectionTo is {} to&&to>from)ChooseRange(from,to);
         else{selectionFrom=selectionTo=null;ChooseMoment(TimeAt(end.X));}

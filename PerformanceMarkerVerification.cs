@@ -65,6 +65,8 @@ public partial class MainWindow
         check(group>=0,"MONITOR-34 the spike is drawn as a numbered marker: "+timeline.MarkerGroupsForVerification+" groups");
         if(group>=0)
         {
+            timeline.PressMarkerForVerification(group);await Dispatcher.InvokeAsync(UpdateLayout,DispatcherPriority.ApplicationIdle);
+            check(!performance.MarkerOpenForVerification,"MONITOR-34 pressing a marker opens nothing until the button is released over it, so the card stays open after the click");
             timeline.OpenMarkersForVerification(group);await performance.MarkerReadyForVerification;
             await Dispatcher.InvokeAsync(UpdateLayout,DispatcherPriority.ApplicationIdle);
             string text=performance.MarkerTextForVerification;

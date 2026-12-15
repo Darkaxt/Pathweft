@@ -1416,7 +1416,17 @@ internal sealed class NetworkChart : FrameworkElement
     internal bool Zoomed=>buckets.Length>0&&(a>0.001||b<buckets.Length-0.001);
     internal Pin[] Pins=>pins;
     internal int PinGroupsForVerification=>groups.Count;
-    internal void ClickPinForVerification(int index){var g=groups[index];PinsClicked?.Invoke(g.Items,g.Bounds);}
+    internal void ClickPinForVerification(int index){var g=groups[index];pinPress=true;PinRelease(new Point(g.Bounds.X+g.Bounds.Width/2,g.Bounds.Y+g.Bounds.Height/2));}
+    internal void PressPinForVerification()=>pinPress=true;
+    // A pin's card opens when the button is released over the pin, as the analysis graph's markers (NET-53, S206).
+    bool pinPress;
+    bool PinRelease(Point p)
+    {
+        if(!pinPress)return false;
+        pinPress=false;var hit=groups.FirstOrDefault(g=>g.Bounds.Contains(p));
+        if(hit.Items!=null)PinsClicked?.Invoke(hit.Items,hit.Bounds);
+        return true;
+    }
     internal bool OverviewOnly
     {
         get=>overviewOnly;
@@ -1750,9 +1760,9 @@ internal sealed class NetworkChart : FrameworkElement
     protected override void OnMouseLeave(MouseEventArgs e){base.OnMouseLeave(e);hover=null;Hovered(-1);InvalidateVisual();}
     protected override void OnMouseLeftButtonDown(MouseButtonEventArgs e)
     {
-        base.OnMouseLeftButtonDown(e);Focus();if(buckets.Length==0)return;var p=e.GetPosition(this);
+        base.OnMouseLeftButtonDown(e);Focus();pinPress=false;if(buckets.Length==0)return;var p=e.GetPosition(this);
         var hit=groups.FirstOrDefault(g=>g.Bounds.Contains(p));
-        if(!overviewOnly&&hit.Items!=null){PinsClicked?.Invoke(hit.Items,hit.Bounds);e.Handled=true;return;}
+        if(!overviewOnly&&hit.Items!=null){pinPress=true;e.Handled=true;return;}
         if(e.ClickCount>=2){Reset();e.Handled=true;return;}
         if(overviewOnly){overviewDrag=true;moving=Zoomed&&NavF(p.X)>=a&&NavF(p.X)<=b;grab=NavF(p.X)-a;}
         else if(Plot.Contains(p)){overviewDrag=false;dragFrom=dragTo=F(p.X);}
@@ -1761,7 +1771,7 @@ internal sealed class NetworkChart : FrameworkElement
     }
     protected override void OnMouseLeftButtonUp(MouseButtonEventArgs e)
     {
-        base.OnMouseLeftButtonUp(e);if(pressed is not {} start)return;
+        base.OnMouseLeftButtonUp(e);if(PinRelease(e.GetPosition(this))){e.Handled=true;return;}if(pressed is not {} start)return;
         var end=e.GetPosition(this);pressed=null;ReleaseMouseCapture();
         if(overviewDrag){if(Math.Abs(end.X-start.X)>3||moving)Choose(a,b);}
         else if(Math.Abs(end.X-start.X)>5)Choose(Math.Min(dragFrom,dragTo),Math.Max(dragFrom,dragTo));
