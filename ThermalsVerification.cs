@@ -384,9 +384,9 @@ public partial class MainWindow
                 int framesBefore = SharedLines(coolerLog).Length;
                 string turnedOff = null;
                 try { await CoolerClient.SetAsync(new { enabled = false }, CancellationToken.None); } catch (InvalidOperationException e) { turnedOff = e.Message; }
-                var frames = SharedLines(coolerLog);
+                string[] frames = [];
                 CoolerInfo after = null;
-                for (int i = 0; i < 30 && (after = await CoolerStatusNow()) is not { State: "off" }; i++) await Task.Delay(200);
+                for (int i = 0; i < 30 && ((after = await CoolerStatusNow()) is not { State: "off" } || !(frames = SharedLines(coolerLog))[framesBefore..].Any(f => f.Contains("\"cmd\":\"08\"") || f.Contains("\"cmd\":\"26\""))); i++) await Task.Delay(200);
                 check(turnedOff == null && after is { Enabled: false, State: "off", Model: null } && frames[framesBefore..].Any(f => f.Contains("\"cmd\":\"08\"") || f.Contains("\"cmd\":\"26\"")),
                     "THERM-15 turning control off hands the fan back to the manual gear and releases the cooler: " + (turnedOff ?? after?.State));
             }
@@ -475,8 +475,10 @@ public partial class MainWindow
         await CoolerClient.SetAsync(new { enabled = true }, CancellationToken.None);
         CoolerInfo live = null;
         bool connected = await Until(async () => (live = await CoolerStatusNow()) is { State: "connected", CommandedRpm: 2600, CurrentRpm: 2600 });
-        var frames = Frames();
+        string[] frames = [];
         bool Sent(string cmd, string payload = "") => frames.Any(f => f.Contains($"\"cmd\":\"{cmd}\"") && f.Contains($"\"payload\":\"{payload}"));
+        // The startup replay continues after the status reads connected (each command waits for the cooler's answer).
+        await Until(() => { frames = Frames(); return Task.FromResult(Sent("21", "280A") && Sent("48", "01") && Sent("0C", "01") && Sent("0D") && Sent("44")); });
         check(connected && live.Model == "BS2 Pro" && live.ControlTemp == 90 && Sent("21", "280A") && Sent("48", "01") && Sent("0C", "01") && Sent("0D") && Sent("44"),
             $"THERM-16 with THRM closed Pathweft drives the fake cooler: BS2 Pro, curve at 90 °C → 2,600 RPM, replaying gear light, power-on start, smart start/stop and the light preset ({frames.Length} frames): " + live?.State);
         bool readout = await Until(() => Task.FromResult(host.Cooler is { FromPathweft: true, Rpm: 2600 }));
@@ -486,12 +488,12 @@ public partial class MainWindow
         await cooling.ModeForVerificationAsync("gear");
         int mark = Frames().Length;
         await cooling.GearForVerificationAsync("quiet");
-        var gearFrames = Frames()[mark..];
-        check(gearFrames.Any(f => f.Contains("\"cmd\":\"08\"") && f.Contains("\"payload\":\"01") || f.Contains("\"cmd\":\"26\"") && f.Contains("\"payload\":\"00")) && (await CoolerStatusNow())?.Config?.Gear == "quiet" && cooling.ResultForVerification == "Applied",
+        bool GearSent() => Frames()[mark..].Any(f => f.Contains("\"cmd\":\"08\"") && f.Contains("\"payload\":\"01") || f.Contains("\"cmd\":\"26\"") && f.Contains("\"payload\":\"00"));
+        check(await Until(() => Task.FromResult(GearSent())) && (await CoolerStatusNow())?.Config?.Gear == "quiet" && cooling.ResultForVerification == "Applied",
             "THERM-17 the Quiet gear selects gear 1 on the cooler: " + cooling.ResultForVerification);
         mark = Frames().Length;
         await CoolerClient.SetAsync(new { lights = "single", colours = new[] { "FF8000" } }, CancellationToken.None);
-        check(Frames()[mark..].Any(f => f.Contains("\"cmd\":\"42\"")), "THERM-17 one colour uploads a light programme to the cooler");
+        check(await Until(() => Task.FromResult(Frames()[mark..].Any(f => f.Contains("\"cmd\":\"42\"")))), "THERM-17 one colour uploads a light programme to the cooler");
         string invalid = null;
         try { await CoolerClient.CurveAsync(new { profile = "performance", points = new[] { new[] { 30, 2000 }, new[] { 40, 1000 } } }, CancellationToken.None); } catch (InvalidOperationException e) { invalid = e.Message; }
         check(invalid != null && (await CoolerStatusNow())?.Config?.Active.Points.Length == 4, "THERM-17 a curve whose speed falls is refused and the curve is kept: " + invalid);
