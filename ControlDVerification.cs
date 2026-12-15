@@ -370,6 +370,9 @@ public partial class MainWindow
             "CTRLD-06 Profile view: a profile picker instead of the device picker, every profile with the devices using it, the main device's first: "
             + string.Join(", ", choices.Select(c => c.Name + ":" + c.Endpoint + ":" + string.Join("+", c.Endpoints))));
         var adsMenu = performance.ControlDPolicyMenuForVerification(Policy("Ads & Trackers"));
+        string appliesTo = performance.ControlDPolicyMenuAppliesForVerification(Policy("Ads & Trackers"));
+        check(appliesTo != null && appliesTo.StartsWith("Applies to ", StringComparison.Ordinal) && appliesTo.Contains("(profile ", StringComparison.Ordinal),
+            "CTRLD-14 a policy switch's menu first names the devices using the profile and the profile: " + appliesTo);
         check(adsMenu.Select(m => m.Header).SequenceEqual(["Relaxed", "Balanced", "Off"]) && adsMenu.All(m => m.Enabled) && adsMenu[2].Checked,
             "CTRLD-06 a filter with levels offers its levels and Off, with the current one checked: " + string.Join(", ", adsMenu.Select(m => m.Header + (m.Checked ? " (checked)" : ""))));
         int writes = fake.Writes;
@@ -439,7 +442,7 @@ public partial class MainWindow
     // CTRLD-01..05: Settings, the widget, the collection, the tab and the app names, against the fake
     // Control D and the fake network service (its hosts name the apps). A test-only Credential Manager
     // target holds the token and is deleted afterwards; the real API and token are never touched.
-    async Task VerifyControlD185(Action<bool, string> check, Func<Task> settle)
+    async Task VerifyControlD185(Action<bool, string> check, Func<Task> settle, FakeNetworkService network)
     {
         var realTarget = ControlDApi.TokenTarget; var realApi = ControlDApi.ApiBase; var realAnalytics = ControlDApi.AnalyticsBase; var realNow = ControlDCollector.Now;
         bool realOn = Settings.ControlD; string realEndpoint = Settings.ControlDEndpoint; int realDays = Settings.ControlDDays;
@@ -466,6 +469,16 @@ public partial class MainWindow
         Add(n - 3 * 86400, "fixturehome", "older.example.com", "A", 1, "default");
         Add(n - 100, "fixturephone", "phone.example.com", "A", 1, "default");
         Add(n - 3 * 3600, "fixturephone", "earlier.example.com", "A", 1, "default");
+        // CTRLD-12: the network monitor's lookups: one app looked up the blocked ads name, two apps the tracker (ambiguous), the
+        // failed name only as AAAA (another record type), and the phone's name on this PC too (provider-only rows of another device).
+        lock (network.LookupSpans)
+        {
+            network.LookupSpans.Add((24, "ads.example.net", "A", "zero", n - 41, n - 40, 1));
+            network.LookupSpans.Add((24, "tracker.example.com", "A", "zero", n - 71, n - 70, 1));
+            network.LookupSpans.Add((42, "tracker.example.com", "A", "zero", n - 70, n - 70, 1));
+            network.LookupSpans.Add((24, "unseen.example.org", "AAAA", "failed", n - 60, n - 60, 1));
+            network.LookupSpans.Add((24, "phone.example.com", "A", "answered", n - 100, n - 100, 1));
+        }
         static string Shared(string path)
         {
             if (!File.Exists(path)) return "";
@@ -632,6 +645,15 @@ public partial class MainWindow
             // CTRLD-05: the network monitor's hosts name the apps.
             check(dns?.App.Contains("The curl executable") == true && redirect?.App == "The curl executable" && unseen?.App == "Not seen by the network monitor",
                 "CTRLD-05 a domain an app connected to names the app; an unknown one says so: " + dns?.App + " | " + redirect?.App + " | " + unseen?.App);
+            // CTRLD-12: a blocked name no app connected to is matched to the app whose lookup came within seconds of it; two apps stay unknown.
+            check(ads?.App == "The curl executable · looked up" && tracker?.App == "Unknown: looked up by lookup-only.exe, The curl executable",
+                "CTRLD-12 a blocked name is matched to the app that looked it up; two apps stay unknown with their names: " + ads?.App + " | " + tracker?.App);
+            // CTRLD-13: the decision's details: the provider's trigger and identifier, "unavailable" where the log has none.
+            check(ads?.Details == "Trigger: filter\nRule, filter or service: ads_small\nCategory: unavailable"
+                && unseen?.Details == "Trigger: unavailable\nRule, filter or service: unavailable\nCategory: unavailable",
+                "CTRLD-13 the reason's tooltip gives the trigger, the identifier and the category, unavailable where missing: " + ads?.Details?.Replace("\n", " / ") + " | " + unseen?.Details?.Replace("\n", " / "));
+            check(performance.ControlDMenuAppliesForVerification(ads) is { } applies && applies.StartsWith("Applies to ", StringComparison.Ordinal),
+                "CTRLD-14 the decision's menu says the change applies to the device's profile and its devices: " + performance.ControlDMenuAppliesForVerification(ads));
             performance.ControlDDecisionForVerification(1); await settle();
             var blocked = performance.ControlDRowsForVerification;
             check(blocked.Length == 2 && blocked.All(r => r.Decision == "Blocked") && Sum(performance.ControlDSlotsForVerification) == 2, "CTRLD-04 the Blocked pill shows only blocked decisions");

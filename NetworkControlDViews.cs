@@ -83,7 +83,8 @@ internal sealed partial class PerformancePanel
     internal void ControlDSectionForVerification(int index)=>controldSections[index].RaiseEvent(new RoutedEventArgs(System.Windows.Controls.Primitives.ButtonBase.ClickEvent));
     internal ControlDPolicyRow[] ControlDPolicyRowsForVerification=>controldPolicyList.ItemsSource as ControlDPolicyRow[]??[];
     internal Task ControlDPolicyLoadForVerification=>controldPolicyLoad;
-    internal (string Header,bool Enabled,bool Checked)[] ControlDPolicyMenuForVerification(ControlDPolicyRow row)=>ControlDPolicyMenu(row).Select(i=>(i.Header as string,i.IsEnabled,i.IsChecked)).ToArray();
+    internal string ControlDPolicyMenuAppliesForVerification(ControlDPolicyRow row)=>ControlDPolicyMenu(row).FirstOrDefault(i=>Equals(i.Tag,ControlDAppliesTag))?.Header as string;
+    internal (string Header,bool Enabled,bool Checked)[] ControlDPolicyMenuForVerification(ControlDPolicyRow row)=>ControlDPolicyMenu(row).Where(i=>!Equals(i.Tag,ControlDAppliesTag)).Select(i=>(i.Header as string,i.IsEnabled,i.IsChecked)).ToArray();
     internal Task ControlDPolicyChangeForVerification(ControlDPolicyRow row,string header)
     {
         var item=ControlDPolicyMenu(row).First(i=>i.Header as string==header);
@@ -404,6 +405,7 @@ internal sealed partial class PerformancePanel
             if(version!=controldPolicyVersion||disposed)return;
             controldPolicyReading=false;
             if(policy!=null||controldPolicy?.Endpoint!=endpoint)controldPolicy=policy;
+            if(policy!=null)controldProfiles[policy.Endpoint]=(policy.ProfileName,policy.Endpoints);
             controldPolicyError=error;
             if(policy!=null)
             {
@@ -487,6 +489,8 @@ internal sealed partial class PerformancePanel
             AutomationProperties.SetName(item,header);item.Click+=(_,_)=>controldChange=change();items.Add(item);
         }
         if(policy==null)return items.ToArray();
+        // CTRLD-14: a change applies to the profile, so to every device using it; the menu names them first.
+        items.Insert(0,new MenuItem{Header=ControlDAppliesTo(policy),IsEnabled=false,Tag=ControlDAppliesTag});
         string profile=policy.Profile;
         switch(row.Item)
         {

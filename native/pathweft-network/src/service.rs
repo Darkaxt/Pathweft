@@ -10,7 +10,7 @@ use crate::identity;
 use crate::ifaces::{self, Adapter};
 use crate::log::{info, warning};
 use crate::procs::{self, WinEnv};
-use crate::store::{AdapterDelta, RowIn, Store};
+use crate::store::{AdapterDelta, LookupIn, RowIn, Store};
 use crate::timeutil::{self, now_unix, LocalDays};
 use crate::pipe;
 use serde_json::{json, Value};
@@ -274,19 +274,24 @@ impl Writer {
     }
 
     fn flush(&mut self, before: i64) -> Result<usize, String> {
-        let taken = self.svc.collector.lock().unwrap().take(before);
-        if taken.is_empty() {
+        let batch = self.svc.collector.lock().unwrap().take(before);
+        if batch.traffic.is_empty() && batch.lookups.is_empty() {
             return Ok(0);
         }
-        let mut rows = Vec::with_capacity(taken.len());
-        for (k, v) in taken {
+        let mut rows = Vec::with_capacity(batch.traffic.len());
+        for (k, v) in batch.traffic {
             let app = self.app_id(&k.src, k.t)?;
             rows.push(RowIn { t: k.t, app, remote: k.remote, port: k.port, proto: k.proto, iface: k.iface, rx: v.rx, tx: v.tx, dns: v.dns, dns_match: v.dns_match });
         }
-        self.store.write(&rows, &mut self.days)?;
+        let mut lookup_rows = Vec::with_capacity(batch.lookups.len());
+        for (k, v) in batch.lookups {
+            let app = self.app_id(&k.src, v.first)?;
+            lookup_rows.push(LookupIn { t: k.t, app, name: k.name, qtype: k.qtype, outcome: k.outcome, count: v.count, first: v.first, last: v.last });
+        }
+        self.store.write_batch(&rows, &lookup_rows, &mut self.days)?;
         self.rows_written += rows.len() as u64;
         self.last_write = Some(now_unix());
-        Ok(rows.len())
+        Ok(rows.len() + lookup_rows.len())
     }
 
     /// NET-75: starts a new lag window at `now`; events stamped earlier no longer count.

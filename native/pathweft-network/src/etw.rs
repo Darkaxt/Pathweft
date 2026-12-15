@@ -151,6 +151,7 @@ struct Names {
     query_name: Vec<u16>,
     query_results: Vec<u16>,
     query_status: Vec<u16>,
+    query_type: Vec<u16>,
     client_pid: Vec<u16>,
     classic_pid: Vec<u16>,
 }
@@ -164,6 +165,7 @@ impl Names {
             query_name: wide("QueryName"),
             query_results: wide("QueryResults"),
             query_status: wide("QueryStatus"),
+            query_type: wide("QueryType"),
             client_pid: wide("ClientPID"),
             classic_pid: wide("ProcessId"),
         }
@@ -329,7 +331,7 @@ unsafe fn handle(c: &Consumer, rec: *const EVENT_RECORD) {
         let mut col = c.collector.lock().unwrap();
         col.stats.events += 1;
         match op {
-            1 => col.process_start(pid, key, &name),
+            1 => col.process_start_at(pid, key, &name, h.TimeStamp),
             2 => col.process_stop(pid, key, &name, t),
             _ => col.process_running(pid, key, &name),
         }
@@ -357,13 +359,30 @@ unsafe fn handle(c: &Consumer, rec: *const EVENT_RECORD) {
         }
     } else if h.ProviderId == DNS_CLIENT {
         let n = &c.names;
-        let (who, method) = match id {
-            3008 => {
-                if prop_u32(rec, &n.query_status).is_some_and(|s| s != 0) {
-                    return;
-                }
-                (Some(h.ProcessId), MATCH_SAME_PID)
+        if id == 3008 {
+            let status = prop_u32(rec, &n.query_status);
+            if status == Some(87) {
+                return;
             }
+            let Some(name) = prop_string(rec, &n.query_name) else { return };
+            let results = prop_string(rec, &n.query_results);
+            let ips = net::parse_query_results(results.as_deref().unwrap_or_default());
+            let qtype = prop_u32(rec, &n.query_type);
+            let mut col = c.collector.lock().unwrap();
+            if let (Some(qtype), Some(status)) = (qtype, status) {
+                col.record_lookup(h.ProcessId, &name, qtype, status, &ips, t, h.TimeStamp);
+            } else {
+                col.stats.lookups_dropped += 1;
+            }
+            // Preserve the connection-naming path: only successful answers (or
+            // a missing status, as before) with a result property reach it.
+            if status.is_none_or(|s| s == 0) && results.is_some() {
+                col.stats.events += 1;
+                col.dns_answer(h.ProcessId, &name, &ips, t, MATCH_SAME_PID);
+            }
+            return;
+        }
+        let (who, method) = match id {
             3018 | 3020 => (prop_u32(rec, &n.client_pid), MATCH_CLIENT_PID),
             _ => (None, 0),
         };

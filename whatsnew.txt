@@ -1,6 +1,12 @@
 # Every release's notes, newest first, shown by What's new (WhatsNewWindow.cs).
 # "## version | date | title", then the notes: "- " a point, a line in ** ** a heading, anything else a paragraph.
 
+## 1.1.231 | 2026-12-15 | DNS lookups per app
+- **Traffic Monitor**: a new Lookups view lists every name each app looked up, failed lookups included, with how often, when and how it was answered.
+- **Control D**: a blocked name now shows the app that asked for it, even though no connection followed.
+- **Control D**: point at a decision's reason for its details, and the change menus say which devices a change applies to.
+- **Components**: on Lenovo laptops the CPU fan now sits on the CPU and the GPU fan on the GPU.
+
 ## 1.1.230 | 2026-12-15 | Laptop fans on the Components map
 - **Components**: on Lenovo laptops the CPU and GPU fans now appear under Fans next to the cooler.
 - **Components**: every fan shows its speed and how much of its top speed that is, so you can see which one is working hard.

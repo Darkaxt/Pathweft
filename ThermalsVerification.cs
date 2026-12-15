@@ -87,7 +87,7 @@ public partial class MainWindow
         foreach (int t in new[] { 52, 58, 62 }) lines.Add("{\"cpu_temp\":" + t + ",\"cpu_load\":60,\"gpu_temp\":50,\"gpu_load\":20,\"fans\":[]}");
         lines.Add("{\"cpu_temp\":90,\"cpu_load\":40,\"cpu_power\":65,\"cpu_clock\":4800,\"soc_voltage\":1.1,\"core_voltage\":1.25,\"gpu_temp\":86,\"gpu_hotspot\":95,"
             + "\"gpu_load\":70,\"gpu_power\":220,\"gpu_mem_clock\":10000,\"gpu_mem_temp\":80,\"ram_used\":17179869184,\"ram_total\":34359738368,"
-            + "\"net_down\":1000000,\"net_up\":200000,\"disk_read\":5000000,\"disk_write\":1000000,\"fans\":[{\"name\":\"CPU fan\",\"rpm\":1200,\"max\":5100}],"
+            + "\"net_down\":1000000,\"net_up\":200000,\"disk_read\":5000000,\"disk_write\":1000000,\"fans\":[{\"name\":\"CPU fan\",\"rpm\":1200,\"max\":5100},{\"name\":\"GPU fan\",\"rpm\":2550,\"max\":5100},{\"name\":\"System fan\",\"rpm\":900}],"
             + "\"parts\":[{\"kind\":\"cpu_core\",\"name\":\"Core #1\",\"temp\":88},{\"kind\":\"cpu_core\",\"name\":\"Core #2\",\"temp\":91},{\"kind\":\"memory\",\"name\":\"Memory 1\",\"temp\":45},"
             + "{\"kind\":\"storage\",\"name\":\"Test drive\",\"temp\":40},{\"kind\":\"storage\",\"name\":\"Test USB drive\",\"temp\":52,\"bus\":\"usb\"},"
             + "{\"kind\":\"storage\",\"name\":\"\",\"temp\":36},{\"kind\":\"board\",\"name\":\"Board\",\"temp\":38}]}");
@@ -153,7 +153,7 @@ public partial class MainWindow
             var r = snap.Reading;
             check(r is { CpuTemp: 90, CpuLoad: 40, CpuPower: 65, CpuClock: 4800, SocVoltage: 1.1, CoreVoltage: 1.25, GpuTemp: 86, GpuHotspot: 95, GpuLoad: 70, GpuPower: 220, GpuMemClock: 10000, GpuMemTemp: 80 }
                 && r.RamUsed == 17179869184 && r.RamTotal == 34359738368 && r.NetDown == 1000000 && r.NetUp == 200000 && r.DiskRead == 5000000 && r.DiskWrite == 1000000
-                && r.Fans is [{ Name: "CPU fan", Rpm: 1200 }],
+                && r.Fans is [{ Name: "CPU fan", Rpm: 1200 }, { Name: "GPU fan", Rpm: 2550 }, { Name: "System fan", Rpm: 900 }],
                 "THERM-02 the service reports every reading field: CPU temperature, usage, power, clock and voltages, GPU temperature, hotspot, memory, usage, power and clock, RAM, network, disk and fans");
             check(!File.Exists(Path.Combine(AppContext.BaseDirectory, "LibreHardwareMonitorLib.dll")) && AppDomain.CurrentDomain.GetAssemblies().All(a => a.GetName().Name != "LibreHardwareMonitorLib"),
                 "THERM-02 Pathweft itself neither ships next to nor loads LibreHardwareMonitor; only the hardware service opens sensors");
@@ -342,10 +342,19 @@ public partial class MainWindow
             var fansArea = ComponentsMap.FansArea;
             double fanMiddle = fanBoxes.Length == 0 ? 0 : fanBoxes.Average(b => b.Area.X + b.Area.Width / 2);
             double above = fanBoxes.Length == 0 ? 0 : fanBoxes[0].Area.Y - fansArea.Y, below = fanBoxes.Length == 0 ? 0 : fansArea.Bottom - fanBoxes[0].Area.Bottom - 40;
-            check(fanBoxes.Any(b => b is { Kind: "fan", Name: "CPU fan" } && b.Detail == $"{1200:N0} RPM · 24%") && ComponentsMap.Speed(2000, CoolerClient.TopRpm).EndsWith("RPM · 50%")
+            check(fanBoxes.Any(b => b is { Kind: "fan", Name: "System fan" } && b.Detail == $"{900:N0} RPM") && fanBoxes.All(b => b.Name is not ("CPU fan" or "GPU fan"))
+                && ComponentsMap.Speed(2000, CoolerClient.TopRpm).EndsWith("RPM · 50%")
                 && Math.Abs(fanMiddle - (fansArea.X + fansArea.Width / 2)) < 1 && Math.Abs(above - below) < 1 && fanBoxes.All(b => fansArea.Contains(b.Area)),
                 "THERM-23 the fans show their speed with its percent of the top speed (the cooler's 4,000 RPM top gear) and sit centred both ways in the Fans section: "
                 + string.Join(", ", fanBoxes.Select(b => b.Name + " " + b.Detail + " at " + b.Area)));
+            // THERM-23: the laptop's CPU and GPU fans sit on their parts, clear of the cores and the GPU memory.
+            var partFans = mapBoxes.Where(b => b.Kind == "part_fan").ToArray();
+            Rect PartArea(string kind) => mapBoxes.First(b => b.Kind == kind).Area;
+            check(partFans.Length == 2 && partFans.Any(b => b.Name == "CPU fan" && b.Detail == $"{1200:N0} RPM · 24%" && PartArea("cpu").Contains(b.Area))
+                && partFans.Any(b => b.Name == "GPU fan" && b.Detail == $"{2550:N0} RPM · 50%" && PartArea("gpu").Contains(b.Area))
+                && partFans.All(f => mapBoxes.Where(b => b.Kind is "cpu_core" or "gpu_memory").All(b => !b.Area.IntersectsWith(f.Area))),
+                "THERM-23 the laptop's CPU fan sits on the CPU and its GPU fan on the GPU, each with its speed and percent, clear of the cores and the GPU memory: "
+                + string.Join(", ", partFans.Select(b => b.Name + " " + b.Detail + " at " + b.Area)));
             var componentsMap = components.MapForVerification;
             check(!componentsMap.LegendBounds.IsEmpty && componentsMap.BoardBounds.Contains(componentsMap.LegendBounds),
                 "THERM-23 the cool-to-hot scale with its labels stays inside the board: " + componentsMap.LegendBounds + " in " + componentsMap.BoardBounds);

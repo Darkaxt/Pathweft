@@ -5,7 +5,7 @@
 //! and `ok`; row responses state truncation and coverage, and a response
 //! never mixes tiers.
 
-use crate::collector::{match_name, IfClass};
+use crate::collector::{match_name, IfClass, LookupOutcome};
 use crate::net;
 use crate::protect;
 use crate::store::Retention;
@@ -59,6 +59,7 @@ pub fn handle(conn: &Connection, line: &[u8], ctx: &Context) -> Value {
         "usage" => usage(conn, &req, ctx),
         "series" => series(conn, &req, ctx),
         "hosts" => hosts(conn, &req, ctx),
+        "lookups" => lookups(conn, &req),
         "live" => live(conn, &req, ctx),
         "health" => health(conn, ctx),
         "ports" => ports(conn, &req, ctx),
@@ -507,6 +508,79 @@ fn hosts(conn: &Connection, req: &Value, ctx: &Context) -> Result<Value, String>
     Ok(json!({ "source": source, "app": app, "hosts": list, "scopes": scopes, "gaps": gap_list(conn, start, end)? }))
 }
 
+fn query_type_name(qtype: i64) -> String {
+    match qtype {
+        1 => "A", 5 => "CNAME", 12 => "PTR", 15 => "MX", 16 => "TXT",
+        28 => "AAAA", 33 => "SRV", 64 => "SVCB", 65 => "HTTPS", 255 => "ANY",
+        _ => return qtype.to_string(),
+    }.into()
+}
+
+/// Lookup spans overlapping [start, end). At the boundaries a span keeps
+/// its original count and bounds: individual timestamps are not stored.
+fn lookups(conn: &Connection, req: &Value) -> Result<Value, String> {
+    let (start, end) = range(req)?;
+    let limit = int_arg(req, "limit", 1000, 1, MAX_ROWS)?;
+    let detail = match req.get("detail") {
+        None | Some(Value::Null) => false,
+        Some(v) => v.as_bool().ok_or("detail: not a boolean")?,
+    };
+    let mut filter = String::from("l.t >= ? AND l.t < ? AND l.last >= ? AND l.first < ?");
+    let mut args = vec![SqlValue::Integer(start.saturating_sub(59)), SqlValue::Integer(end), SqlValue::Integer(start), SqlValue::Integer(end)];
+    if let Some(app) = req.get("app").filter(|v| !v.is_null()) {
+        filter.push_str(" AND l.app = ?");
+        args.push(SqlValue::Integer(app.as_i64().ok_or("app: not an integer")?));
+    }
+    if let Some(names) = req.get("names").filter(|v| !v.is_null()) {
+        let names = names.as_array().ok_or("names: expected an array")?;
+        if names.len() > MAX_ROWS as usize {
+            return Err(format!("names: at most {MAX_ROWS} entries"));
+        }
+        if names.is_empty() {
+            filter.push_str(" AND 0");
+        } else {
+            filter.push_str(&format!(" AND n.name IN ({})", vec!["?"; names.len()].join(",")));
+            for name in names {
+                let name = name.as_str().ok_or("names: expected strings")?;
+                args.push(SqlValue::Text(name.trim_end_matches('.').to_ascii_lowercase()));
+            }
+        }
+    }
+    let source = format!("FROM lookups l JOIN names n ON n.id = l.name WHERE {filter}");
+    let statement = if detail {
+        format!("SELECT l.app, n.name, l.qtype, l.outcome, l.count, l.first, l.last, 0 {source}
+                 ORDER BY l.last DESC, n.name, l.app, l.qtype, l.outcome DESC LIMIT ?")
+    } else {
+        format!("SELECT app, name, qtype, outcome, total, first_seen, last_seen, failed FROM (
+                   SELECT l.app, n.name, l.qtype, l.outcome, SUM(l.count) OVER grp AS total,
+                          MIN(l.first) OVER grp AS first_seen, MAX(l.last) OVER grp AS last_seen,
+                          SUM(CASE WHEN l.outcome >= {} THEN l.count ELSE 0 END) OVER grp AS failed,
+                          ROW_NUMBER() OVER (grp ORDER BY l.last DESC, l.outcome DESC) AS latest
+                   {source} WINDOW grp AS (PARTITION BY l.app, l.name, l.qtype)
+                 ) WHERE latest = 1 ORDER BY total DESC, name, app, qtype LIMIT ?", LookupOutcome::NxDomain as i64)
+    };
+    args.push(SqlValue::Integer(limit + 1));
+    let mut st = conn.prepare(&statement).map_err(sql)?;
+    let mut list: Vec<Value> = st.query_map(params_from_iter(args), |r| {
+        let mut row = json!({
+            "app": r.get::<_, i64>(0)?, "name": r.get::<_, String>(1)?, "type": query_type_name(r.get(2)?),
+            "outcome": LookupOutcome::label(r.get(3)?), "count": r.get::<_, i64>(4)?,
+            "first": r.get::<_, i64>(5)?, "last": r.get::<_, i64>(6)?,
+        });
+        if !detail {
+            row["failed"] = json!(r.get::<_, i64>(7)?);
+        }
+        Ok(row)
+    }).map_err(sql)?.collect::<Result<_, _>>().map_err(sql)?;
+    let truncated = list.len() as i64 > limit;
+    list.truncate(limit as usize);
+    if detail {
+        Ok(json!({"spans": list, "truncated": truncated}))
+    } else {
+        Ok(json!({"lookups": list, "truncated": truncated, "gaps": gap_list(conn, start, end)?}))
+    }
+}
+
 /// `ports(start, end, app?, limit?)`: in/out per protocol and remote port
 /// from the fine tier; `covered` is false when the range is older than it.
 fn ports(conn: &Connection, req: &Value, ctx: &Context) -> Result<Value, String> {
@@ -655,7 +729,7 @@ fn health(conn: &Connection, ctx: &Context) -> Result<Value, String> {
     let q = |s: &str| conn.query_row(s, [], |r| r.get::<_, i64>(0)).unwrap_or(0);
     let used = (q("PRAGMA page_count") - q("PRAGMA freelist_count")) * q("PRAGMA page_size");
     let mut tiers = Map::new();
-    for tier in ["fine", "minute", "hour", "day", "month", "day_hosts"] {
+    for tier in ["fine", "minute", "hour", "day", "month", "day_hosts", "lookups"] {
         let (lo, hi): (Option<i64>, Option<i64>) = conn.query_row(&format!("SELECT MIN(t), MAX(t) FROM {tier}"), [], |r| Ok((r.get(0)?, r.get(1)?))).map_err(sql)?;
         let label = |k: i64| match tier {
             "day" | "day_hosts" => key_label("day", k),
@@ -680,6 +754,7 @@ fn health(conn: &Connection, ctx: &Context) -> Result<Value, String> {
             "apps": q("SELECT COUNT(*) FROM apps"),
             "hosts": q("SELECT COUNT(*) FROM hosts"),
             "names": q("SELECT COUNT(*) FROM names"),
+            "lookups": q("SELECT COUNT(*) FROM lookups"),
             "tiers": tiers,
         },
         "retention": ctx.retention,
@@ -740,6 +815,43 @@ mod tests {
         let rt = || json!({"state": "test"});
         let ctx = Context { retention: &ret, now, runtime: &rt, caller_allowed, store_path, runner };
         handle(&s.conn, req.to_string().as_bytes(), &ctx)
+    }
+
+    #[test]
+    fn lookups_group_and_filter_dns_only_apps_and_return_spans() {
+        use crate::collector::LookupOutcome::*;
+        use crate::store::LookupIn;
+        let mut s = Store::open(std::path::Path::new(":memory:")).unwrap();
+        let make_app = |name: &str| AppRecord { key: format!("name:{name}"), kind: "app".into(), name: name.into(), ..Default::default() };
+        let a = s.app(&make_app("example.exe"), 60).unwrap().0;
+        let b = s.app(&make_app("other.exe"), 60).unwrap().0;
+        let row = |app, name: &str, qtype, outcome, count, first: i64, last| LookupIn {
+            t: first.div_euclid(60) * 60, app, name: name.into(), qtype, outcome, count, first, last,
+        };
+        s.write_batch(&[], &[
+            row(a, "example.com", 1, Answered, 3, 63, 65),
+            row(a, "example.com", 1, NxDomain, 2, 67, 69),
+            row(a, "example.com", 1, Zero, 1, 120, 120),
+            row(a, "example.com", 28, Empty, 1, 63, 63),
+            row(a, "other.example.com", 65400, Refused, 1, 63, 63),
+            row(b, "example.com", 1, Timeout, 1, 63, 63),
+        ], &mut LocalDays::default()).unwrap();
+        s.add_gap(80, 90, "sleep").unwrap();
+        let r = call(&s, 130, json!({"v":1,"op":"lookups","start":60,"end":130}));
+        assert_eq!(r["ok"], true, "{r}");
+        assert_eq!(r["lookups"].as_array().unwrap().len(), 4);
+        assert_eq!(r["lookups"][0], json!({"app":a,"name":"example.com","type":"A","count":6,"failed":2,"first":63,"last":120,"outcome":"zero"}));
+        assert_eq!(r["gaps"].as_array().unwrap().len(), 1);
+        let r = call(&s, 130, json!({"op":"lookups","start":64,"end":120,"app":a,"names":["EXAMPLE.COM.", "missing.example.com"],"detail":true}));
+        assert_eq!(r["ok"], true, "{r}");
+        assert_eq!(r["spans"], json!([
+            {"app":a,"name":"example.com","type":"A","count":2,"first":67,"last":69,"outcome":"nxdomain"},
+            {"app":a,"name":"example.com","type":"A","count":3,"first":63,"last":65,"outcome":"answered"},
+        ]));
+        let r = call(&s, 130, json!({"op":"lookups","start":60,"end":130,"app":a,"names":["other.example.com"],"limit":1}));
+        assert_eq!(r["lookups"][0]["type"], "65400");
+        assert_eq!(r["lookups"][0]["failed"], 1);
+        assert_eq!(call(&s, 130, json!({"op":"apps","ids":[a]}))["apps"][0]["name"], "example.exe");
     }
 
     #[test]

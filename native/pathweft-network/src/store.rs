@@ -6,7 +6,7 @@
 //! bucket start; day and month tiers by local date (`YYYYMMDD`, `YYYYMM`)
 //! computed at write time, so a clock or zone change never resets history.
 
-use crate::collector::IfClass;
+use crate::collector::{IfClass, LookupOutcome};
 use crate::timeutil::{self, LocalDays};
 use rusqlite::{params, Connection, OpenFlags, OptionalExtension};
 use serde::Serialize;
@@ -97,6 +97,18 @@ pub struct RowIn {
     pub dns_match: u8,
 }
 
+/// A drained DNS lookup span with its app resolved.
+pub struct LookupIn {
+    pub t: i64,
+    pub app: i64,
+    pub name: Arc<str>,
+    pub qtype: u32,
+    pub outcome: LookupOutcome,
+    pub count: u64,
+    pub first: i64,
+    pub last: i64,
+}
+
 /// Adapter counter delta for one minute.
 #[derive(Clone, Debug)]
 pub struct AdapterDelta {
@@ -138,6 +150,10 @@ CREATE TABLE IF NOT EXISTS month(t INTEGER NOT NULL, app INTEGER NOT NULL, iface
 CREATE TABLE IF NOT EXISTS day_hosts(t INTEGER NOT NULL, app INTEGER NOT NULL, host INTEGER NOT NULL,
   name INTEGER NOT NULL DEFAULT 0, rx INTEGER NOT NULL, tx INTEGER NOT NULL,
   PRIMARY KEY(t, app, host)) WITHOUT ROWID;
+CREATE TABLE IF NOT EXISTS lookups(t INTEGER NOT NULL, app INTEGER NOT NULL, name INTEGER NOT NULL,
+  qtype INTEGER NOT NULL, outcome INTEGER NOT NULL, count INTEGER NOT NULL, first INTEGER NOT NULL, last INTEGER NOT NULL,
+  PRIMARY KEY(t, app, name, qtype, outcome)) WITHOUT ROWID;
+CREATE INDEX IF NOT EXISTS lookups_name_t ON lookups(name, t);
 CREATE TABLE IF NOT EXISTS gaps(id INTEGER PRIMARY KEY, start INTEGER NOT NULL, end INTEGER NOT NULL, reason TEXT NOT NULL);
 CREATE INDEX IF NOT EXISTS gaps_end ON gaps(end);
 CREATE TABLE IF NOT EXISTS adapters(t INTEGER NOT NULL, luid INTEGER NOT NULL, alias TEXT NOT NULL,
@@ -296,14 +312,22 @@ impl Store {
 
     /// Writes drained rows: fine tier (loopback excluded), roll-ups and
     /// daily hosts, in one transaction.
+    #[cfg(test)]
     pub fn write(&mut self, rows: &[RowIn], days: &mut LocalDays) -> Result<(), String> {
-        if rows.is_empty() {
+        self.write_batch(rows, &[], days)
+    }
+
+    /// Writes connection and DNS lookup rows in one transaction.
+    pub fn write_batch(&mut self, rows: &[RowIn], lookups: &[LookupIn], days: &mut LocalDays) -> Result<(), String> {
+        if rows.is_empty() && lookups.is_empty() {
             return Ok(());
         }
         self.conn.execute_batch("BEGIN").map_err(err)?;
-        let r = self.write_inner(rows, days);
+        let r = self.write_inner(rows, days)
+            .and_then(|()| self.write_lookups(lookups))
+            .and_then(|()| self.conn.execute_batch("COMMIT").map_err(err));
         match r {
-            Ok(()) => self.conn.execute_batch("COMMIT").map_err(err),
+            Ok(()) => Ok(()),
             Err(e) => {
                 let _ = self.conn.execute_batch("ROLLBACK");
                 // Cached ids may name rows that were rolled back.
@@ -312,6 +336,18 @@ impl Store {
                 Err(e)
             }
         }
+    }
+
+    fn write_lookups(&mut self, rows: &[LookupIn]) -> Result<(), String> {
+        for r in rows {
+            let name = self.name(&r.name)?;
+            self.conn.prepare_cached(
+                "INSERT INTO lookups(t, app, name, qtype, outcome, count, first, last) VALUES(?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)
+                 ON CONFLICT(t, app, name, qtype, outcome) DO UPDATE SET
+                 count=count+excluded.count, first=MIN(first,excluded.first), last=MAX(last,excluded.last)",
+            ).map_err(err)?.execute(params![r.t, r.app, name, r.qtype, r.outcome as i64, r.count as i64, r.first, r.last]).map_err(err)?;
+        }
+        Ok(())
     }
 
     fn write_inner(&mut self, rows: &[RowIn], days: &mut LocalDays) -> Result<(), String> {
@@ -477,6 +513,7 @@ impl Store {
         x("DELETE FROM day WHERE t < ?1", timeutil::day_key(today_n - ret.day_days))?;
         x("DELETE FROM adapters_day WHERE t < ?1", timeutil::day_key(today_n - ret.day_days))?;
         x("DELETE FROM day_hosts WHERE t < ?1", timeutil::day_key(today_n - ret.top_hosts_days))?;
+        x("DELETE FROM lookups WHERE t < ?1", (now - ret.top_hosts_days * 86_400).div_euclid(60) * 60)?;
         x("DELETE FROM gaps WHERE end < ?1", now - ret.day_days * 86_400)?;
         let cap = ret.size_cap_mb.max(16) * 1024 * 1024;
         // Trim in steps of one twentieth of what is left of the oldest tier.
@@ -490,7 +527,7 @@ impl Store {
                 continue;
             }
             let mut trimmed = false;
-            for table in ["minute", "hour", "day_hosts", "day"] {
+            for table in ["minute", "hour", "lookups", "day_hosts", "day"] {
                 if let Some((lo, hi)) = span(table) {
                     let cut = if lo == hi { hi + 1 } else { lo + ((hi - lo) / 20).max(1) };
                     x(&format!("DELETE FROM {table} WHERE t < ?1"), cut)?;
@@ -524,6 +561,36 @@ mod tests {
 
     fn app(key: &str) -> AppRecord {
         AppRecord { key: key.into(), kind: "app".into(), name: key.into(), ..Default::default() }
+    }
+
+    #[test]
+    fn lookup_upsert_combines_counts_and_extends_the_span() {
+        let mut s = Store::open(Path::new(":memory:")).unwrap();
+        let (a, _) = s.app(&app("name:example.exe"), 60).unwrap();
+        let mut row = LookupIn { t: 60, app: a, name: "example.com".into(), qtype: 1,
+            outcome: LookupOutcome::NxDomain, count: 2, first: 63, last: 67 };
+        let mut days = LocalDays::default();
+        s.write_batch(&[], std::slice::from_ref(&row), &mut days).unwrap();
+        row.first = 61;
+        row.last = 69;
+        row.count = 3;
+        s.write_batch(&[], &[row], &mut days).unwrap();
+        let values: (i64, i64, i64) = s.conn.query_row("SELECT count, first, last FROM lookups", [], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?))).unwrap();
+        assert_eq!(values, (5, 61, 69));
+    }
+
+    #[test]
+    fn lookup_retention_expires_old_minutes() {
+        let mut s = Store::open(Path::new(":memory:")).unwrap();
+        let mut days = LocalDays::default();
+        let now = 1_796_205_600;
+        let (a, _) = s.app(&app("name:example.exe"), now).unwrap();
+        let rows = [now - 91 * 86_400, now - 60].map(|t| LookupIn { t, app: a, name: "example.com".into(),
+            qtype: 1, outcome: LookupOutcome::Empty, count: 1, first: t, last: t });
+        s.write_batch(&[], &rows, &mut days).unwrap();
+        s.retain(&Retention::default(), now, &mut days).unwrap();
+        let span: (i64, i64) = s.conn.query_row("SELECT COUNT(*), MIN(t) FROM lookups", [], |r| Ok((r.get(0)?, r.get(1)?))).unwrap();
+        assert_eq!(span, (1, now - 60));
     }
 
     #[test]

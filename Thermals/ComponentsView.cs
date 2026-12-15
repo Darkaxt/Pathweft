@@ -46,6 +46,13 @@ internal sealed class ComponentsMap : FrameworkElement
     /// The Fans section of the 1000 x 600 layout (beside the GPU, under the drives) and the room its fan names take.
     internal static readonly Rect FansArea = new(640, 400, 300, 150);
     const double FanLabels = 40;
+    /// The laptop's CPU fan on the CPU block and its GPU fan on the GPU block (top right, clear of the cores and the GPU memory).
+    internal static Rect? PartFanArea(string name) => name switch
+    {
+        "CPU fan" => new Rect(290, 100, 40, 40),
+        "GPU fan" => new Rect(530, 406, 40, 40),
+        _ => null,
+    };
 
     /// The parts on the 1000 x 600 layout, in drawing order; the board first.
     Box[] Layout()
@@ -79,11 +86,14 @@ internal sealed class ComponentsMap : FrameworkElement
             // A drive reports its own internal sensor (the controller under load), not the case surface you touch.
             list.Add(new("storage", string.IsNullOrWhiteSpace(drives[i].Name) ? "Drive" : drives[i].Name, new(640, 90 + i * 66, 300, 50), drives[i].Temp, (55, 70),
                 drives[i].Bus == "usb" ? "Drive's internal sensor · USB" : "Drive's internal sensor"));
-        // Fans: the cooler first (Pathweft's control or THRM), then the board's and the laptop's fans; up to four, spread
+        // The laptop's CPU and GPU fans sit on their own part, at its top right, with their speed and percent of top speed.
+        foreach (var f in r.Fans)
+            if (f.Rpm is { } rpm && PartFanArea(f.Name) is { } on) list.Add(new("part_fan", f.Name, on, null, (0, 0), Speed(rpm, f.Max)));
+        // Fans: the cooler first (Pathweft's control or THRM), then the board's other fans; up to four, spread
         // evenly and centred both ways in the Fans section, each with its speed and its percent of its top speed.
         var fans = new List<(string Name, string Detail)>();
-        if (cooler is { State: CoolerState.Connected } c) fans.Add((c.Name, c.Rpm is int rpm ? Speed(rpm, CoolerClient.TopRpm) : null));
-        foreach (var f in r.Fans) if (f.Rpm is { } rpm) fans.Add((f.Name, Speed(rpm, f.Max)));
+        if (cooler is { State: CoolerState.Connected } c) fans.Add((c.Name, c.Rpm is int crpm ? Speed(crpm, CoolerClient.TopRpm) : null));
+        foreach (var f in r.Fans) if (f.Rpm is { } rpm && PartFanArea(f.Name) == null) fans.Add((f.Name, Speed(rpm, f.Max)));
         int shown = Math.Min(4, fans.Count);
         double cell = FansArea.Width / Math.Max(1, shown), size = Math.Min(64, cell - 16), top = FansArea.Y + (FansArea.Height - size - FanLabels) / 2;
         for (int i = 0; i < shown; i++)
@@ -149,11 +159,11 @@ internal sealed class ComponentsMap : FrameworkElement
         foreach (var b in boxes)
         {
             var area = Map(b.Area);
-            Color edge = b.Temp is { } t ? Heat(t, b.Limits) : b.Kind is "cooler" or "fan" ? Find("Accent", Colors.SteelBlue) : mutedColor;
+            Color edge = b.Temp is { } t ? Heat(t, b.Limits) : b.Kind is "cooler" or "fan" or "part_fan" ?Find("Accent", Colors.SteelBlue) : mutedColor;
             byte fill = b.Kind switch { "board" => 0x14, "cpu_core" or "gpu_memory" => 0x90, _ => 0x40 };
             var brush = new SolidColorBrush(b.Temp != null || b.Kind == "cpu_core" ? Color.FromArgb(fill, edge.R, edge.G, edge.B) : Color.FromArgb(b.Kind == "board" ? (byte)0 : (byte)0x60, surface.R, surface.G, surface.B));
             var pen = new Pen(new SolidColorBrush(Color.FromArgb(b == hover ? (byte)0xFF : (byte)0xB0, edge.R, edge.G, edge.B)), b == hover ? 2 : 1);
-            if (b.Kind is "cooler" or "fan")
+            if (b.Kind is "cooler" or "fan" or "part_fan")
             {
                 var centre = new Point(area.X + area.Width / 2, area.Y + area.Height / 2); double radius = area.Width / 2;
                 dc.DrawEllipse(brush, pen, centre, radius, radius);
@@ -163,6 +173,13 @@ internal sealed class ComponentsMap : FrameworkElement
                     dc.DrawLine(pen, new(centre.X + Math.Cos(angle) * radius * 0.2, centre.Y + Math.Sin(angle) * radius * 0.2), new(centre.X + Math.Cos(angle + 0.6) * radius * 0.85, centre.Y + Math.Sin(angle + 0.6) * radius * 0.85));
                 }
                 dc.DrawEllipse(pen.Brush, null, centre, radius * 0.18, radius * 0.18);
+                if (b.Kind == "part_fan")
+                {
+                    // The speed to the left of the fan, ending 8 px (scaled) before it; the name shows on hover.
+                    double room = (b.Name == "GPU fan" ? 140 : 120) * scale, right = area.X - 8 * scale;
+                    if (b.Detail != null) Text(dc, b.Detail, new(right - Math.Min(Measure(b.Detail, font * 0.9), room), centre.Y - font * 0.6), muted, font * 0.9, width: room);
+                    continue;
+                }
                 double labelWidth = (FansArea.Width / Math.Max(1, boxes.Count(x => x.Kind is "cooler" or "fan")) - 6) * scale;
                 Text(dc, b.Name, new(centre.X, area.Bottom + 4), ink, font, centred: true, width: labelWidth);
                 if (b.Detail != null) Text(dc, b.Detail, new(centre.X, area.Bottom + 6 + font * 1.3), muted, font * 0.9, centred: true, width: labelWidth);

@@ -455,7 +455,9 @@ internal sealed partial class PerformancePanel
         NetworkSegment(networkGraphMode,"",null,"Show the traffic graph");networkGraphMode.Click+=(_,_)=>ShowNetworkMode(0);
         NetworkSegment(networkColumnsMode,"",null,"Show hosts, traffic types and countries in columns");networkColumnsMode.Click+=(_,_)=>ShowNetworkMode(1);
         NetworkSegment(networkMapMode,"\uE774",null,"Show the world map");networkMapMode.Click+=(_,_)=>ShowNetworkMode(2);
-        var modes=NetworkPill(networkGraphMode,networkColumnsMode,networkMapMode);modes.Margin=new Thickness(0,0,0,6);bar.Children.Add(modes);
+        // NET-77: the DNS lookups per app, failed ones included.
+        NetworkSegment(networkLookupsMode,"\uE721",null,"Show the DNS lookups per app");networkLookupsMode.Click+=(_,_)=>ShowNetworkMode(3);
+        var modes=NetworkPill(networkGraphMode,networkColumnsMode,networkMapMode,networkLookupsMode);modes.Margin=new Thickness(0,0,0,6);bar.Children.Add(modes);
         networkGraphMode.Tag="on";
         // NET-36: the scale as "<top> ⌄" at the plot's top-left and Pause at its top-right.
         var chartHost=new Grid();Grid.SetRow(chartHost,1);main.Children.Add(chartHost);
@@ -497,6 +499,7 @@ internal sealed partial class PerformancePanel
         Grid.SetRow(columnsScroll,1);main.Children.Add(columnsScroll);
         networkColumns.Tag=columnsScroll;networkColumns.Visibility=Visibility.Visible;
         for(int i=0;i<3;i++)networkColumns.ColumnDefinitions.Add(new(){Width=new GridLength(1,GridUnitType.Star)});
+        BuildNetworkLookups(main);
         // NET-35: the gauge and the WAN, LAN and Tailscale bars under the graph, then the navigator.
         BuildNetworkSummary();Grid.SetRow(networkSummary,2);main.Children.Add(networkSummary);
         Grid.SetRow(networkNavigator,3);main.Children.Add(networkNavigator);
@@ -560,15 +563,16 @@ internal sealed partial class PerformancePanel
     }
 
     void ShowNetworkColumns(bool on)=>ShowNetworkMode(on?1:0);
-    // The pill: graph (0), columns (1) or map (2).
+    // The pill: graph (0), columns (1), map (2) or lookups (3, NET-77).
     void ShowNetworkMode(int mode)
     {
-        networkColumnsShown=mode==1;networkMapShown=mode==2;
-        networkGraphMode.Tag=mode==0?"on":null;networkColumnsMode.Tag=mode==1?"on":null;networkMapMode.Tag=mode==2?"on":null;
+        networkColumnsShown=mode==1;networkMapShown=mode==2;networkLookupsShown=mode==3;
+        networkGraphMode.Tag=mode==0?"on":null;networkColumnsMode.Tag=mode==1?"on":null;networkMapMode.Tag=mode==2?"on":null;networkLookupsMode.Tag=mode==3?"on":null;
         // NET-36: Columns keeps the navigator; the graph with its scale and pause and the gauge row step aside.
         // NET-39: the gauge row and the navigator stay under the map.
         ((FrameworkElement)networkChart.Parent).Visibility=mode==0?Visibility.Visible:Visibility.Collapsed;
-        networkSummary.Visibility=mode==1?Visibility.Collapsed:Visibility.Visible;
+        networkSummary.Visibility=mode is 1 or 3?Visibility.Collapsed:Visibility.Visible;
+        networkLookupsList.Visibility=mode==3?Visibility.Visible:Visibility.Collapsed;
         ((ScrollViewer)networkColumns.Tag).Visibility=mode==1?Visibility.Visible:Visibility.Collapsed;
         networkMapHost.Visibility=mode==2?Visibility.Visible:Visibility.Collapsed;
         networkExport.Visibility=mode==1?Visibility.Visible:Visibility.Collapsed;
@@ -1008,6 +1012,8 @@ internal sealed partial class PerformancePanel
             // NET-65: Columns' traffic types are asked for at once on their own connection; the service answers them
             // while it reads the hosts, and the column shows as soon as they are in.
             var portsLoad=networkColumnsShown?LoadNetworkPortsAsync(f,t,networkApp,token):null;
+            // NET-77: the lookups, on the same second connection.
+            var lookupsLoad=networkLookupsShown&&portsLoad==null?LoadNetworkLookupsAsync(f,t,identities,token):null;
             if(appsToo||networkZoom!=null)
             {
                 bool live=NetworkLive&&networkZoom==null;
@@ -1077,6 +1083,7 @@ internal sealed partial class PerformancePanel
                 if(portsLoad!=null)await portsLoad;
                 if(token.IsCancellationRequested)return;
             }
+            if(lookupsLoad!=null){await lookupsLoad;if(token.IsCancellationRequested)return;}
             ShowNetworkSummary();
             if(seriesAnswer is {} sa)
             {
@@ -1117,6 +1124,7 @@ internal sealed partial class PerformancePanel
         networkApps.ItemsSource=null;networkAppRows=[];networkHostRows=[];networkPortRows=[];networkSplit="";networkTotals=new(0,0);networkScopes.Clear();
         foreach(var chart in new[]{networkChart,networkNavigator})chart.Set([],"minute");
         networkMapHosts=[];ShowNetworkSummary();if(networkColumnsShown)ShowNetworkColumnsData();if(networkMapShown)ShowNetworkMap();
+        networkLookupRows=[];ShowNetworkLookups();
         networkStatus.Text=(networkClient.LastError??"The network monitor service is not running.")+" The Network view reads the Pathweft network monitor service installed with Pathweft.";
         networkChart.CoverageText=networkStatus.Text;networkStatusError=true;ShowNetworkStatus();
     }

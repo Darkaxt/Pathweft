@@ -280,6 +280,22 @@ public partial class MainWindow
         check(appAsked.Any(r=>r.Contains("\"op\":\"hosts\"")&&r.Contains("\"app\":24"))&&appAsked.Any(r=>r.Contains("\"op\":\"ports\"")&&r.Contains("\"app\":24"))&&performance.NetworkHostsForVerification.Length==1,"NET-41 choosing an app in Columns shows its hosts, traffic types and countries");
         CaptureNetwork("3b-traffic-columns-app");
         performance.NetworkAppForVerification(-1);await Task.Delay(50);await performance.NetworkLoadForVerification;await Settle();
+        // NET-77: Lookups lists every app's DNS lookups, failed ones included, and names an app known only through its lookups.
+        long lookedAt=DateTimeOffset.UtcNow.ToUnixTimeSeconds();
+        fake.DnsOnlyApps.Add(new{id=42,key=@"path:c:\tools\lookup-only.exe",kind="app",name="lookup-only.exe",path=@"C:\Tools\lookup-only.exe",publisher=(string)null,version=(string)null,signed=false,first_seen=Utc(started),last_seen=Utc(started)});
+        lock(fake.LookupSpans)
+        {
+            fake.LookupSpans.Add((24,"speed.cloudflare.com","A","answered",lookedAt-600,lookedAt-590,4));
+            fake.LookupSpans.Add((24,"blocked.example.com","A","zero",lookedAt-300,lookedAt-300,2));
+            fake.LookupSpans.Add((42,"missing.example.org","AAAA","nxdomain",lookedAt-200,lookedAt-190,3));
+        }
+        performance.NetworkModeForVerification(3);await Task.Delay(50);await performance.NetworkLoadForVerification;await Settle();
+        var lookups=performance.NetworkLookupRowsForVerification;NetworkLookupRow Lookup(string name)=>lookups.FirstOrDefault(r=>r.Name==name);
+        check(performance.NetworkLookupsShownForVerification&&!performance.NetworkSummaryShownForVerification&&!performance.NetworkChartForVerification.IsVisible&&performance.NetworkNavigatorForVerification.IsVisible&&lookups.Length==3
+            &&Lookup("blocked.example.com") is {AppName:"The curl executable",OutcomeText:"0.0.0.0 answer",Failed:0,Count:2,Type:"A"}
+            &&Lookup("missing.example.org") is {AppName:"lookup-only.exe",OutcomeText:"No such name",Failed:3,Count:3,Type:"AAAA"},
+            "NET-77 Lookups lists each app's DNS lookups with the latest outcome and the failed ones, and names an app known only through its lookups: "+string.Join(" | ",lookups.Select(r=>$"{r.AppName} {r.Domain} {r.CountText} {r.OutcomeText}")));
+        CaptureNetwork("3b-traffic-lookups");
         // NET-39: the world map, with the home country fixed for the check.
         var map=performance.NetworkMapForVerification;map.Home="ES";
         // NET-64 (owner on 1.1.165: "It doesn't remember the Live Connections togle, by default it should be enabled").
@@ -352,7 +368,7 @@ public partial class MainWindow
         await VerifyNetworkProtect116(fake,check,Settle);
         await VerifyProtectMigration125(fake,check,Settle);
         await VerifyServicesPage134(fake,check,Settle);
-        await VerifyControlD185(check,Settle); // CTRLD-01..05 against a fake Control D, with this fake network service naming the apps
+        await VerifyControlD185(check,Settle,fake); // CTRLD-01..05 against a fake Control D, with this fake network service naming the apps
         stop.Cancel();await serving;
         using(var absent=new NetworkClient("Pathweft.Network.Absent."+Guid.NewGuid().ToString("N")))
         {
@@ -971,6 +987,9 @@ internal sealed class FakeNetworkService(string name)
     internal string Name=>name;
     internal readonly ConcurrentQueue<string> Requests=new();
     internal readonly List<object> Apps=new();
+    // NET-77: DNS lookup spans, and apps the service knows only through their lookups (answered when asked for by id).
+    internal readonly List<(long App,string Name,string Type,string Outcome,long First,long Last,long Count)> LookupSpans=new();
+    internal readonly List<object> DnsOnlyApps=new();
     internal readonly ConcurrentQueue<(int Connection,string Line)> Connections=new();
     int connections;
     internal TimeSpan Delay;
@@ -1035,7 +1054,9 @@ internal sealed class FakeNetworkService(string name)
                     new object[]{new{ip="2001:db8::da",name="speed.cloudflare.com",scope="internet",@in=20_037_999,@out=5_008_208,ports=new[]{443}},new{ip="192.168.1.1",name=(string)null,scope="lan",@in=1200,@out=800,ports=new[]{53}},
                         new{ip="8.8.8.8",name="dns.google",scope="internet",@in=4000+liveGrow,@out=1000,ports=new[]{443},apps=new long[]{24,7}},new{ip="1.1.1.1",name="one.one.one.one",scope="internet",@in=3000,@out=900,ports=new[]{443},apps=new long[]{24}}},
                 scopes=new{internet=new{@in=20_037_999,@out=5_008_208},lan=new{@in=1200,@out=800},tailscale=new{@in=0,@out=0}},gaps=Array.Empty<object>()},
+            "apps" when request["ids"]!=null=>new{v=1,ok=true,apps=Apps.Concat(DnsOnlyApps).ToArray(),truncated=false},
             "apps"=>new{v=1,ok=true,apps=Apps.ToArray(),truncated=false},
+            "lookups"=>Lookups(request),
             "rows_range"=>new{v=1,ok=true,rows=Enumerable.Range(1,2).Select(i=>new{id=i,t=Minute(now.AddMinutes(-5)),app=24,ip="2001:db8::da",port=443,proto="tcp",iface="physical",@in=1000*i,@out=100*i,dns="speed.cloudflare.com",dns_match="same-pid-answer"}).ToArray(),
                 truncated=true,next_after=2,retention_from=Minute(now.AddHours(-2)),complete_coverage=true,gaps=Array.Empty<object>()},
             "ports"=>new{v=1,ok=true,app,coverage_from=Minute(now.AddHours(-2)),covered=true,ports=new object[]{
@@ -1063,6 +1084,18 @@ internal sealed class FakeNetworkService(string name)
             _=>new{v=1,ok=false,error="unknown op "+op}
         };
         return JsonSerializer.Serialize(answer);
+    }
+    object Lookups(JsonObject request)
+    {
+        long start=request["start"].GetValue<long>(),end=request["end"].GetValue<long>();long? app=request["app"]?.GetValue<long>();
+        var names=request["names"]?.AsArray().Select(n=>(string)n).ToHashSet(StringComparer.OrdinalIgnoreCase);
+        (long App,string Name,string Type,string Outcome,long First,long Last,long Count)[] spans;
+        lock(LookupSpans)spans=LookupSpans.Where(s=>s.Last>=start&&s.First<end&&(app==null||s.App==app)&&(names==null||names.Contains(s.Name))).ToArray();
+        if(request["detail"] is {} detail&&(bool)detail)
+            return new{v=1,ok=true,spans=spans.OrderByDescending(s=>s.Last).Select(s=>new{app=s.App,name=s.Name,type=s.Type,outcome=s.Outcome,first=s.First,last=s.Last,count=s.Count}).ToArray(),truncated=false};
+        return new{v=1,ok=true,truncated=false,gaps=Array.Empty<object>(),lookups=spans.GroupBy(s=>(s.App,s.Name,s.Type)).Select(g=>new{app=g.Key.App,name=g.Key.Name,type=g.Key.Type,
+            count=g.Sum(s=>s.Count),failed=g.Where(s=>s.Outcome is "nxdomain" or "refused" or "timeout" or "failed").Sum(s=>s.Count),
+            first=g.Min(s=>s.First),last=g.Max(s=>s.Last),outcome=g.MaxBy(s=>s.Last).Outcome}).OrderByDescending(r=>r.count).ThenBy(r=>r.name,StringComparer.Ordinal).ToArray()};
     }
     object ListRules()
     {

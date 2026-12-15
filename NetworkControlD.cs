@@ -21,6 +21,8 @@ public sealed class ControlDRow
     public string Decision{get;init;}
     public int Class{get;init;}
     public string Reason{get;init;}
+    // CTRLD-13: the decision's details: the provider's trigger, the rule, filter or service and its category.
+    public string Details{get;init;}
     public string App{get;init;}
     public string Country{get;init;}
     public string Answers{get;init;}
@@ -243,7 +245,8 @@ internal sealed partial class PerformancePanel
     static DependencyObject Named(DependencyObject node,string name){if(node is FrameworkElement element&&element.Name==name)return node;for(int i=0;i<System.Windows.Media.VisualTreeHelper.GetChildrenCount(node);i++)if(Named(System.Windows.Media.VisualTreeHelper.GetChild(node,i),name) is {} found)return found;return null;}
     static string ShownText(DependencyObject node){if(node is TextBlock text)return text.Text;for(int i=0;i<System.Windows.Media.VisualTreeHelper.GetChildrenCount(node);i++)if(ShownText(System.Windows.Media.VisualTreeHelper.GetChild(node,i)) is {} found)return found;return null;}
     internal void ShowControlDCardForVerification()=>ShowControlDCard();
-    internal (string Header,bool Enabled,bool Checked)[] ControlDMenuForVerification(ControlDRow row)=>ControlDMenu(row).Select(i=>(i.Header as string,i.IsEnabled,i.IsChecked)).ToArray();
+    internal string ControlDMenuAppliesForVerification(ControlDRow row)=>ControlDMenu(row).FirstOrDefault(i=>Equals(i.Tag,ControlDAppliesTag))?.Header as string;
+    internal (string Header,bool Enabled,bool Checked)[] ControlDMenuForVerification(ControlDRow row)=>ControlDMenu(row).Where(i=>!Equals(i.Tag,ControlDAppliesTag)).Select(i=>(i.Header as string,i.IsEnabled,i.IsChecked)).ToArray();
     internal string[] ControlDColumnsForVerification=>((GridView)controldList.View).Columns.Select(c=>c.Header as string??"").ToArray();
     internal Task ControlDChangeForVerification(ControlDRow row,string kind)=>controldChange=ChangeControlDAsync(row,kind);
     internal (string Text,string Tone,string Note) ControlDChangeResultForVerification=>controldChangeResult;
@@ -306,7 +309,7 @@ internal sealed partial class PerformancePanel
         controldDeviceColumn=new GridViewColumn{Header="Device",CellTemplate=TextCell("Device"),Width=140};
         view.Columns.Add(new GridViewColumn{Header="Domain",CellTemplate=ControlDDomainCell(),Width=280});
         view.Columns.Add(new GridViewColumn{Header="Decision",CellTemplate=ControlDDecisionCell(),Width=124});
-        view.Columns.Add(new GridViewColumn{Header="Reason",CellTemplate=TextCell("Reason"),Width=200});
+        view.Columns.Add(new GridViewColumn{Header="Reason",CellTemplate=ControlDReasonCell(),Width=200});
         view.Columns.Add(new GridViewColumn{Header="App",CellTemplate=TextCell("App"),Width=200});
         view.Columns.Add(new GridViewColumn{Header="Country",DisplayMemberBinding=new Binding("Country"),Width=70});
         view.Columns.Add(new GridViewColumn{Header="Answers",CellTemplate=TextCell("Answers"),Width=220});
@@ -367,6 +370,9 @@ internal sealed partial class PerformancePanel
         bool writeNeeded=ControlDChanges.WriteNeeded(),valid=ControlDApi.ValidHost(row.Domain);
         var items=new List<MenuItem>();
         if(writeNeeded)items.Add(new MenuItem{Header="Write token needed: save one in Settings › Services › Control D",IsEnabled=false});
+        // CTRLD-14: the rule goes to the device's profile, so to every device using that profile.
+        items.Add(new MenuItem{Header=row.Endpoint!=null&&controldProfiles.TryGetValue(row.Endpoint,out var known)?ControlDAppliesTo(known.Profile,known.Endpoints)
+            :"Applies to the device's profile and every device using it",IsEnabled=false,Tag=ControlDAppliesTag});
         void Add(string header,string kind,string tip,bool isChecked=false)
         {
             var item=new MenuItem{Header=header,IsChecked=isChecked,IsEnabled=!writeNeeded&&valid&&controldChange.IsCompleted,ToolTip=writeNeeded?"Write token needed: "+tip:tip};
@@ -389,7 +395,7 @@ internal sealed partial class PerformancePanel
     {
         ControlDReview review;
         controldChangeResult=(kind=="edit"?"Reading the profile for the review…":"Changing the rule…","Muted",$"{domain}: reading Control D's profile");ShowControlD();
-        try{review=await ControlDChanges.Review(endpoint,domain,CancellationToken.None);}
+        try{review=await ControlDChanges.Review(endpoint,domain,CancellationToken.None);controldProfiles[review.Endpoint]=(review.ProfileName,review.Endpoints);}
         catch(ControlDException error){controldChangeResult=(kind=="edit"?"Review not possible":"Not applied","RiskHigh",$"{domain}: {error.Message}");ShowControlD();return;}
         ControlDChanges.Outcome outcome;
         if(kind=="edit")outcome=await ControlDChangeWindow.Ask(Window.GetWindow(this),review,kind);
@@ -469,6 +475,41 @@ internal sealed partial class PerformancePanel
         0=>("Blocked","RiskHigh"),1=>("Allowed","NetworkAllowed"),2=>("Redirected","Accent"),_=>("Failed","Muted"),
     };
 
+    // CTRLD-13: the reason with its details as the tooltip.
+    static DataTemplate ControlDReasonCell()
+    {
+        var text=new FrameworkElementFactory(typeof(TextBlock));text.SetBinding(TextBlock.TextProperty,new Binding("Reason"));text.SetBinding(FrameworkElement.ToolTipProperty,new Binding("Details"));
+        text.SetValue(TextBlock.TextTrimmingProperty,TextTrimming.CharacterEllipsis);text.SetValue(FrameworkElement.VerticalAlignmentProperty,VerticalAlignment.Center);
+        return new DataTemplate{VisualTree=text};
+    }
+
+    // CTRLD-14: the profile each endpoint uses and the devices sharing it, as last read from Control D.
+    readonly Dictionary<string,(string Profile,string[] Endpoints)> controldProfiles=new(StringComparer.Ordinal);
+    const string ControlDAppliesTag="applies";
+    internal static string ControlDAppliesTo(string profile,string[] endpoints)=>
+        $"Applies to {(endpoints.Length==0?"the profile's devices":string.Join(", ",endpoints))} ({(string.IsNullOrEmpty(profile)?"profile":"profile "+profile)})";
+    internal static string ControlDAppliesTo(ControlDPolicy policy)=>ControlDAppliesTo(policy.ProfileName,policy.Endpoints);
+
+    // CTRLD-12: at most this many names are asked of the network monitor's lookups per load.
+    const int ControlDLookupNames=2000;
+
+    // CTRLD-13: the provider's trigger and identifier as the log gives them, and the category of a service or filter from
+    // the profile's policy when Pathweft has read it; what the provider does not give says "unavailable", never a guess.
+    internal static string ControlDDetails(string trigger,string value,ControlDPolicy policy)
+    {
+        static string Or(string text)=>string.IsNullOrWhiteSpace(text)?"unavailable":text.Trim();
+        string t=(trigger??"").Trim().ToLowerInvariant();
+        string category=t switch
+        {
+            "service" or "services"=>policy?.Services.FirstOrDefault(s=>string.Equals(s.Id,value,StringComparison.OrdinalIgnoreCase))?.Category,
+            "filter" or "filters"=>policy?.Filters.FirstOrDefault(f=>string.Equals(f.Id,value,StringComparison.OrdinalIgnoreCase))?.Name,
+            _=>null,
+        };
+        return $"Trigger: {Or(trigger)}
+Rule, filter or service: {Or(value)}
+Category: {Or(category)}";
+    }
+
     // CTRLD-04: the reason, from the log's trigger and its value.
     internal static string ControlDReason(string trigger,string value,int action)
     {
@@ -533,6 +574,7 @@ internal sealed partial class PerformancePanel
         if(cancel.IsCancellationRequested||disposed)return;
         // CTRLD-05: the network monitor's hosts over the same range name the apps per DNS name.
         var apps=new Dictionary<string,string>(StringComparer.OrdinalIgnoreCase);bool monitor=true;
+        var groups=ControlDGroups(decisions.Take(ControlDListLimit));var lookedUp=new string[groups.Count];
         if(decisions.Length>0)
         {
             try
@@ -543,6 +585,24 @@ internal sealed partial class PerformancePanel
                     foreach(var a in list.EnumerateArray())names[NetworkTraffic.Long(a,"id")]=a.TryGetProperty("name",out var name)&&name.ValueKind==JsonValueKind.String?name.GetString():null;
                 foreach(var group in hosts.Where(h=>!string.IsNullOrEmpty(h.Host)&&h.Apps.Length>0).GroupBy(h=>h.Host.TrimEnd('.'),StringComparer.OrdinalIgnoreCase))
                     apps[group.Key]=string.Join(", ",group.SelectMany(h=>h.Apps).Distinct().Select(id=>names.GetValueOrDefault(id)??$"App {id}").Distinct());
+                // CTRLD-12: a name no app connected to (a blocked one never leads to a connection) is matched to the
+                // app whose DNS lookup of it came within seconds of the decision. Only this PC's questions (the main
+                // endpoint); provider-only rows are never given an app.
+                var wanted=groups.Where(g=>(main==null||g.Items[0].Endpoint==main)&&!apps.ContainsKey(g.Items[0].Domain)).Select(g=>g.Items[0].Domain)
+                    .Distinct(StringComparer.OrdinalIgnoreCase).Take(ControlDLookupNames).ToArray();
+                if(wanted.Length>0&&await networkClient.RequestAsync("lookups",new{start=from/1000-LookupMatchSeconds,end=to/1000,names=wanted,detail=true},cancel) is {} looked)
+                {
+                    var spans=NetworkLookupSpan.Parse(looked);var missing=spans.Select(s=>s.App).Distinct().Where(id=>!names.ContainsKey(id)).ToArray();
+                    if(missing.Length>0&&await networkClient.RequestAsync("apps",new{ids=missing},cancel) is {} more&&more.TryGetProperty("apps",out var moreList)&&moreList.ValueKind==JsonValueKind.Array)
+                        foreach(var a in moreList.EnumerateArray())names[NetworkTraffic.Long(a,"id")]=a.TryGetProperty("name",out var name)&&name.ValueKind==JsonValueKind.String?name.GetString():null;
+                    var wantedSet=wanted.ToHashSet(StringComparer.OrdinalIgnoreCase);var byName=spans.ToLookup(s=>s.Name,StringComparer.OrdinalIgnoreCase);
+                    for(int i=0;i<groups.Count;i++)
+                    {
+                        var g=groups[i];var d=g.Items[0];
+                        if((main!=null&&d.Endpoint!=main)||!wantedSet.Contains(d.Domain))continue;
+                        lookedUp[i]=LookupApp(d.Domain,g.Items.Select(x=>x.Type),g.Items.Select(x=>x.At/1000),byName[d.Domain].ToArray(),names);
+                    }
+                }
             }
             catch(OperationCanceledException){return;}
             catch(Exception error)when(error is InvalidOperationException or System.IO.IOException){monitor=false;}
@@ -551,7 +611,8 @@ internal sealed partial class PerformancePanel
         controldCapped=decisions.Length>ControlDListLimit;controldFine=fine;
         // The same question with the same decision and reason within a minute is one row with its count and
         // record types (A and AAAA are usually asked together); the newest time shows.
-        controldRows=ControlDGroups(decisions.Take(ControlDListLimit)).Select(g=>
+        var policy=controldPolicy;
+        controldRows=groups.Select((g,index)=>
         {
             var d=g.Items[0];var (text,_)=ControlDDecisionName(d.Action);
             static IEnumerable<string> Parts(string text)=>(text??"").Split(';',StringSplitOptions.RemoveEmptyEntries|StringSplitOptions.TrimEntries);
@@ -559,7 +620,9 @@ internal sealed partial class PerformancePanel
                 Domain=d.Domain,Type=string.Join(" ",g.Items.Select(x=>x.Type).Where(t=>!string.IsNullOrEmpty(t)).Distinct().OrderBy(t=>t.Length).ThenBy(t=>t,StringComparer.Ordinal)),
                 Decision=text,Class=g.Class,Reason=g.Reason,
                 // CTRLD-10: the network monitor sees only this PC, the main endpoint; another device's questions name no app.
-                App=main!=null&&d.Endpoint!=main?"Another device":apps.GetValueOrDefault(d.Domain)??(monitor?"Not seen by the network monitor":"Network monitor not answering"),
+                App=main!=null&&d.Endpoint!=main?"Another device":apps.GetValueOrDefault(d.Domain)??lookedUp[index]??(monitor?"Not seen by the network monitor":"Network monitor not answering"),
+                // CTRLD-13: the provider's own trigger, identifier and category; "unavailable" where the log or the policy has none.
+                Details=ControlDDetails(d.Trigger,d.Value,policy),
                 Device=d.Endpoint==null?"":devices.GetValueOrDefault(d.Endpoint)??d.Endpoint,
                 Country=g.Items.Select(x=>x.Country).FirstOrDefault(c=>!string.IsNullOrEmpty(c))??"",Answers=string.Join(", ",g.Items.SelectMany(x=>Parts(x.Answers)).Select(a=>a.TrimEnd('.')).Distinct()),
                 Endpoint=d.Endpoint,Count=g.Items.Count};

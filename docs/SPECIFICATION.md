@@ -1,6 +1,21 @@
 # Pathweft specification
 
-Version 1.190 - 2026-12-15. Owner: Darkaxt.
+Version 1.191 - 2026-12-15. Owner: Darkaxt.
+
+### DNS lookups per app, Control D decision details and laptop fans on their parts (S202)
+
+Owner (2026-12-15), asking whether a separate DNS-filter companion on Windows could be retired now that Control D is in Pathweft: "Maybe compare first which features are we missing still". The comparison found three gaps: the app that looked up a blocked name (a blocked name never leads to a connection, so CTRLD-05's hosts never name it), a decision's details and which devices a rule change applies to. Spec 1.191 adds NET-77 and CTRLD-12..14 and revises CTRLD-05. Owner (2026-12-15) on the Components map: "Should we move the CPU & GEPU fans into the respective components in the graph?"; THERM-23 is revised in [THERMALS.md](THERMALS.md).
+
+| ID | Required behavior and acceptance |
+| --- | --- |
+| NET-77 | The network monitor service records every DNS lookup a program makes (Windows' DNS-Client "query completed" event, in the calling process), failed ones included: per minute, app, name, record type and outcome (Answered, 0.0.0.0 answer, No address, No such name, Refused, Timed out, Failed), with a count and the first and last second, in the same database as the traffic, kept as long as the per-host history and within its size cap. A lookup of a process the monitor does not know at that time counts under Unknown; no pid is attributed across a reuse. The pipe's `lookups` operation returns them grouped per app, name and type (count, failed count, first, last, latest outcome) or, with `detail`, per minute for given names; `apps` resolves apps seen only through their lookups. The Traffic Monitor's view pill gets a fourth view, Lookups: a list of App, Domain (with its record type), Lookups, Failed, First seen, Last seen and Latest outcome (its tooltip says what the outcome means) for the shown range and app. Accepted when the service's tests cover the recording, outcomes, pid reuse, store and operation, and with the fake network service the Lookups view lists an app's answered, 0.0.0.0 and failed lookups, including an app with lookups only. |
+| CTRLD-05 (revised) | A decision's App is, in order: Another device for an endpoint other than the main one; the apps that connected to the name (CTRLD-05); the app that looked the name up (CTRLD-12); "Not seen by the network monitor" otherwise ("Network monitor not answering" when its pipe does not answer). |
+| CTRLD-12 | A main-endpoint decision whose name no app connected to is matched to the network monitor's lookups (NET-77) of the same name and record type within 5 seconds of the decision: one app shows "<app> · looked up"; several show "Unknown: looked up by <apps>". Accepted when, with the fake services, a blocked name one app looked up names that app, a name two apps looked up stays unknown with both names, and a name looked up only with another record type stays not seen. |
+| CTRLD-13 | Hovering a decision's reason shows its details: "Trigger: <trigger>", "Rule, filter or service: <identifier>" and "Category: <category>" (the category from the loaded policy's services and filters), each "unavailable" when Control D gives none. Accepted when a filter's decision shows its trigger and filter and a decision without one shows unavailable. |
+| CTRLD-14 | A decision's menu and a policy switch's menu start with a disabled line naming which devices the change applies to: "Applies to <devices> (profile <name>)", or "Applies to the device's profile and every device using it" before the profile is known. The click remains the confirmation (no dialog). Accepted when both menus' first line starts with "Applies to" and the policy's names its profile. |
+| THERM-23 (revised) | A Lenovo laptop's CPU fan is drawn on the CPU block and its GPU fan on the GPU block of the Components map, each with its speed and percent of its top speed and its name on hover; the Fans section keeps the cooler and the board's other fans. Accepted with fixture fans: the CPU and GPU fans lie inside their parts, clear of the cores and the GPU memory, and the Fans section shows only the other fans, centred. |
+
+Help (Network: the Lookups view; Control D: looked-up apps, the reason's details, Applies to; Thermals: fans on their parts), `whatsnew.txt` top entry `## 1.1.231 | 2026-12-15 | DNS lookups per app`, release notes `docs/releases/1.1.231.md` and plan S202 row cover them. S202, 1.1.231.
 
 ### Thermals: the hardware service and the taskbar-thermals replacement (S194)
 
