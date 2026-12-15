@@ -35,7 +35,7 @@ internal sealed class Spikes(string directory)
         if (!config.Valid) throw new RequestException("spike_jump must be 3..40 and spike_hot must be 50..110");
         string tmp = ConfigPath + ".tmp";
         File.WriteAllText(tmp, JsonSerializer.Serialize(new { spike_jump = jump, spike_hot = hot }, Protocol.Json));
-        File.Move(tmp, ConfigPath, overwrite: true);
+        FileReplace.Move(tmp, ConfigPath);
         return Config = config;
     }
 

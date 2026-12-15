@@ -157,7 +157,7 @@ internal sealed class CoolerConfig
     {
         string temporary = path + ".tmp";
         File.WriteAllText(temporary, JsonSerializer.Serialize(this, Protocol.Json));
-        File.Move(temporary, path, overwrite: true);
+        FileReplace.Move(temporary, path);
     }
 
     public CoolerConfig Clone() => JsonSerializer.Deserialize<CoolerConfig>(JsonSerializer.Serialize(this, Protocol.Json), Protocol.Json);

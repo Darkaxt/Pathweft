@@ -120,7 +120,7 @@ internal sealed class History
             string tmp = path + ".tmp";
             using (var writer = new BinaryWriter(File.Create(tmp)))
                 foreach (var row in rows) Write(writer, row);
-            File.Move(tmp, path, overwrite: true);
+            FileReplace.Move(tmp, path);
             bytes = rows.Count * (long)RowBytes;
         }
 
