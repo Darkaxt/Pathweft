@@ -158,6 +158,7 @@ internal sealed class CoolerControl : IDisposable
         if (device is { Broken: true })
         {
             Release(handBack: false);
+            SetState("no_device");
             Schedule("Cooler connection lost");
         }
         if (device == null)
