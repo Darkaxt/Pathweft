@@ -897,7 +897,27 @@ public partial class MainWindow
             }
             check(settled && seen.LastOrDefault() == 95 && seen.All(v => v is 60 or 95),
                 "THERM-31 switching the sensor the curve follows restarts the smoothing and spike filter: from a settled 60 °C straight to the hot spot's 95 °C: " + string.Join(",", seen));
-            await CoolerClient.SetAsync(new { gpu_sensor = "auto", filter_spikes = false, samples = 1 }, CancellationToken.None);
+            // Audit 1.1.240 round 2 (issues 85-87): with the settings unchanged, the automatic GPU sensor moving from the core to
+            // the hot spot (as when the core sensor is gone) is named as such and also restarts the smoothing: 60 straight to 95.
+            await CoolerClient.SetAsync(new { gpu_sensor = "auto" }, CancellationToken.None);
+            bool resettled = await Until(async () => (await CoolerStatusNow()) is { ControlTemp: 60, ControlSource: "Hottest of CPU package and GPU core" }, 15000);
+            await Task.Delay(4000);
+            File.WriteAllText(temps, "60 95 gpu/Test GPU/GPU Hot Spot");
+            var autoSeen = new List<int>();
+            CoolerInfo autoHot = null;
+            var autoWatch = Stopwatch.StartNew();
+            while (autoWatch.ElapsedMilliseconds < 10000)
+            {
+                autoHot = await CoolerStatusNow();
+                if (autoHot?.ControlTemp is int ct && (autoSeen.Count == 0 || autoSeen[^1] != ct)) autoSeen.Add(ct);
+                if (autoSeen.Count > 0 && autoSeen[^1] == 95) break;
+                await Task.Delay(150);
+            }
+            check(resettled && autoSeen.LastOrDefault() == 95 && autoSeen.All(v => v is 60 or 95) && autoHot?.ControlSource == "Hottest of CPU package and GPU: GPU Hot Spot",
+                "THERM-31 when the automatic GPU sensor becomes the hot spot the curve's source names it and the smoothing restarts, 60 straight to 95: "
+                + string.Join(",", autoSeen) + " / " + autoHot?.ControlSource);
+            File.WriteAllText(temps, "60 50");
+            await CoolerClient.SetAsync(new { filter_spikes = false, samples = 1 }, CancellationToken.None);
             // Audit 1.1.240 (issue 85): the GPU source with Read the graphics card off follows the CPU at once, even while the
             // last reading still holds a GPU value, and a missing CPU temperature is then named.
             File.WriteAllText(temps, "0 50");
@@ -917,8 +937,8 @@ public partial class MainWindow
             CoolerInfo noCpu = null;
             bool cpuMissing = await Until(async () => (noCpu = await CoolerStatusNow()) is { SensorError: "The CPU temperature cannot be read", ControlTemp: 50 }, 15000);
             await cooling.RefreshAsync();
-            check(cpuMissing && cooling.ChipsForVerification.Contains("The CPU temperature cannot be read"),
-                $"THERM-31 a reading without a CPU temperature is named on the Cooling tab, and the curve follows the GPU: {noCpu?.SensorError} / {noCpu?.ControlTemp}");
+            check(cpuMissing && noCpu.ControlSource == "GPU core" && cooling.ChipsForVerification.Contains("The CPU temperature cannot be read"),
+                $"THERM-31 a reading without a CPU temperature is named on the Cooling tab, and the curve follows and names the GPU: {noCpu?.SensorError} / {noCpu?.ControlTemp} / {noCpu?.ControlSource}");
             File.Delete(temps);
             await CoolerClient.SetAsync(new { read_gpu = false }, CancellationToken.None);
             CoolerInfo cpuOnly = null;

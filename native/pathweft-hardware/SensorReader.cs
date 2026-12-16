@@ -42,6 +42,8 @@ internal sealed record Reading
     public GpuCard[] Gpus { get; init; } = [];
     /// The key of the card the GPU values come from; null when the graphics card is not read.
     public string Gpu { get; init; }
+    /// THERM-31: the key of the sensor GpuTemp came from (one of GpuSensors); null when there is none.
+    public string GpuTempKey { get; init; }
 }
 
 internal sealed record SensorValue(string Type, string Name, float? Value, float? Min, float? Max);
@@ -124,11 +126,12 @@ internal sealed class SensorReader : IDisposable
         return withSensors >= 0 ? withSensors : fallback;
     }
 
-    /// THRM SelectTemperature for the automatic GPU sensor: GPU Core, else the first sensor named like a card's main
-    /// temperature, else the first.
-    private static float? CardTemp(IHardware card, List<TempSensor> list) =>
-        Find(card, SensorType.Temperature, "GPU Core")
-        ?? (list.FirstOrDefault(s => new[] { "Average", "Core", "Edge", "Junction", "Hot Spot", "Temperature" }.Any(k => s.Name.Contains(k, StringComparison.OrdinalIgnoreCase))) ?? list.FirstOrDefault())?.Temp;
+    /// THRM SelectTemperature for the automatic GPU sensor, among the card's valid sensors: GPU Core, else the first named
+    /// like a card's main temperature, else the first.
+    private static TempSensor CardTemp(List<TempSensor> list) =>
+        list.FirstOrDefault(s => s.Name.Equals("GPU Core", StringComparison.OrdinalIgnoreCase))
+        ?? list.FirstOrDefault(s => new[] { "Average", "Core", "Edge", "Junction", "Hot Spot", "Temperature" }.Any(k => s.Name.Contains(k, StringComparison.OrdinalIgnoreCase)))
+        ?? list.FirstOrDefault();
 
     private static string CardKey(IHardware h, int index) =>
         (h.HardwareType switch { HardwareType.GpuNvidia => "nvidia", HardwareType.GpuAmd => "amd", _ => "intel" })
@@ -227,6 +230,7 @@ internal sealed class SensorReader : IDisposable
         gpu = selected >= 0 ? gpus[selected] : null;
         var card = gpu != null && !asleep.Contains(gpu) ? gpu : null;
         var gpuSensors = selected >= 0 ? lists[selected] : new List<TempSensor>();
+        var gpuTemp = card == null ? null : CardTemp(gpuSensors);
         // THRM MaxPlausibleGpuPowerWatts: a laptop card waking from D3cold can report a power far above what it can draw.
         float maxGpuPower = card?.Name?.Contains("Laptop", StringComparison.OrdinalIgnoreCase) == true ? 250 : 2000;
         var temps = Sensors(cpu).Where(s => s.SensorType == SensorType.Temperature && Clean(s.Value) > 0).ToArray();
@@ -253,7 +257,7 @@ internal sealed class SensorReader : IDisposable
                 .Select(s => Clean(s.Value)).Max(),
             SocVoltage = Voltage(n => n.Contains("SoC", StringComparison.OrdinalIgnoreCase)),
             CoreVoltage = Voltage(n => n is "Vcore" or "CPU Core" or "CPU VCore" or "CPU Core (SVI2 TFN)" or "CPU Core (SVI3 TFN)"),
-            GpuTemp = card == null ? null : CardTemp(card, gpuSensors),
+            GpuTemp = gpuTemp?.Temp, GpuTempKey = gpuTemp?.Key,
             GpuHotspot = Find(card, SensorType.Temperature, "GPU Hot Spot", "GPU Hotspot"),
             GpuLoad = Find(card, SensorType.Load, "GPU Core", "GPU Total"),
             GpuPower = (Find(card, SensorType.Power, "GPU Package", "GPU Power", "GPU Board", "GPU Core") ??

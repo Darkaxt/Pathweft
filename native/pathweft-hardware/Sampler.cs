@@ -37,14 +37,16 @@ internal sealed class Sampler
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or JsonException) { log.Write("Config: " + ex.Message); }
     }
 
-    private static (float, float)? FixtureTemps(string file)
+    /// Verification: "cpu gpu", optionally followed by the key of the GPU sensor the GPU temperature came from.
+    private static (float, float, string)? FixtureTemps(string file)
     {
         try
         {
             if (!File.Exists(file)) return null;
-            string[] parts = File.ReadAllText(file).Split(' ', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+            string[] parts = File.ReadAllText(file).Split(' ', 3, StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
             var inv = System.Globalization.CultureInfo.InvariantCulture;
-            return parts.Length == 2 && float.TryParse(parts[0], inv, out float cpu) && float.TryParse(parts[1], inv, out float gpu) ? (cpu, gpu) : null;
+            return parts.Length >= 2 && float.TryParse(parts[0], inv, out float cpu) && float.TryParse(parts[1], inv, out float gpu)
+                ? (cpu, gpu, parts.Length == 3 ? parts[2] : null) : null;
         }
         catch (IOException) { return null; }
     }
@@ -88,7 +90,7 @@ internal sealed class Sampler
                     if (reader == null && cooler != null && !cooler.GpuChoice.Read)
                         reading = reading with { GpuTemp = null, GpuHotspot = null, GpuLoad = null, GpuPower = null, GpuMemClock = null, GpuMemTemp = null, GpuSensors = [], Gpu = null };
                     // Verification: while <fixture>.temp exists ("cpu gpu") its temperatures replace the fixture's.
-                    if (source != null && FixtureTemps(fixture + ".temp") is (float cpu, float gpu)) reading = reading with { CpuTemp = cpu, GpuTemp = gpu };
+                    if (source != null && FixtureTemps(fixture + ".temp") is (float cpu, float gpu, string gpuKey)) reading = reading with { CpuTemp = cpu, GpuTemp = gpu, GpuTempKey = gpuKey ?? reading.GpuTempKey };
                     var now = DateTimeOffset.UtcNow;
                     lock (sync)
                     {

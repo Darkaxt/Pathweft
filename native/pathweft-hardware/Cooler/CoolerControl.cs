@@ -518,7 +518,9 @@ internal sealed class CoolerControl : IDisposable
     /// THERM-31: what one reading gives the curve: the CPU and GPU temperatures it uses, the one it follows, that choice in
     /// words, and whether the CPU temperature it needs is missing. The start-up wait, the control step, the status and the
     /// sensor error all take it from here.
-    internal sealed record ControlInput(int Cpu, int Gpu, int Temp, string Source, bool CpuMissing);
+    /// Inputs names the sensors and card the temperature it follows comes from (not their values), so the smoothing and the
+    /// spike filter start afresh when that changes, whether by a setting, a sensor that is gone or the automatic choice.
+    internal sealed record ControlInput(int Cpu, int Gpu, int Temp, string Source, bool CpuMissing, string Inputs);
 
     /// THERM-31 (THRM temperature.go applyMultiSensorCpuAverage, TemperatureSelection): the CPU temperature is the rounded
     /// average of the chosen CPU sensors that answer, else the package; the GPU temperature is the chosen sensor, else the
@@ -532,13 +534,16 @@ internal sealed class CoolerControl : IDisposable
         if (used.Length == 1) { cpu = used[0].Temp; cpuText = "CPU: " + used[0].Name; }
         else if (used.Length > 1) { cpu = (used.Sum(s => s.Temp) + used.Length / 2) / used.Length; cpuText = $"CPU: average of {used.Length} sensors"; }
         int gpu = 0;
-        string gpuText = null;
+        string gpuText = null, gpuKey = null;
         if (cfg.ReadGpu)
         {
+            // The automatic sensor is the one the reader took the card's temperature from; it is named as it is.
             gpu = Positive(reading.GpuTemp);
-            gpuText = "GPU core";
+            gpuKey = reading.GpuTempKey;
+            var auto = gpuKey == null ? null : reading.GpuSensors?.FirstOrDefault(s => s.Key.Equals(gpuKey, StringComparison.OrdinalIgnoreCase));
+            gpuText = auto == null || auto.Name.Equals("GPU Core", StringComparison.OrdinalIgnoreCase) ? "GPU core" : "GPU: " + auto.Name;
             if (cfg.GpuSensor != null && reading.GpuSensors?.FirstOrDefault(s => s.Key.Equals(cfg.GpuSensor, StringComparison.OrdinalIgnoreCase)) is { Temp: > 0 } chosen)
-            { gpu = chosen.Temp; gpuText = "GPU: " + chosen.Name; }
+            { gpu = chosen.Temp; gpuText = "GPU: " + chosen.Name; gpuKey = chosen.Key; }
         }
         string source = cfg.ReadGpu ? cfg.TempSource : "cpu";
         int temp = Pick(source, cpu, gpu);
@@ -547,9 +552,13 @@ internal sealed class CoolerControl : IDisposable
         {
             "cpu" => cpu > 0 || gpu <= 0 ? cpuText : gpuText,
             "gpu" => gpu > 0 ? gpuText : cpuText,
-            _ => gpu > 0 ? $"Hottest of {cpuText} and {gpuText}" : cpuText,
+            _ => cpu > 0 && gpu > 0 ? $"Hottest of {cpuText} and {gpuText}" : gpu > 0 ? gpuText : cpuText,
         };
-        return new(cpu, gpu, temp, text, usesCpu && cpu <= 0);
+        // Only the side that can be followed counts: the CPU unless the GPU source has a GPU value, the GPU unless the CPU
+        // source has a CPU value.
+        string cpuInputs = cpu <= 0 || source == "gpu" && gpu > 0 ? "" : used.Length == 0 ? "package" : string.Join(",", used.Select(s => s.Key));
+        string gpuInputs = gpu <= 0 || source == "cpu" && cpu > 0 ? "" : reading.Gpu + "/" + (gpuKey ?? "core");
+        return new(cpu, gpu, temp, text, usesCpu && cpu <= 0, source + "|" + cpuInputs + "|" + gpuInputs);
     }
 
     private static int Pick(string source, int cpu, int gpu) => source switch
@@ -722,9 +731,9 @@ internal sealed class CoolerControl : IDisposable
         var t = cfg.Tuning;
         int control;
         bool suppressed = false, filtered = false;
-        // THERM-31: another temperature to follow starts the smoothing, the spike filter and the steady observation afresh;
-        // the learned offsets and the ramp stay.
-        string inputs = string.Join("|", cfg.TempSource, cfg.ReadGpu, cfg.GpuDevice, cfg.GpuSensor, string.Join(",", cfg.CpuSensors));
+        // THERM-31: another temperature to follow (a setting, a sensor that is gone, another card or automatic sensor) starts
+        // the smoothing, the spike filter and the steady observation afresh; the learned offsets and the ramp stay.
+        string inputs = input?.Inputs ?? inputKey;
         if (inputs != inputKey)
         {
             if (inputKey != null) { raw.Clear(); averages.Clear(); emaReady = false; observer?.Reset(); }
