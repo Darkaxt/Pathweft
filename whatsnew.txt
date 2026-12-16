@@ -1,6 +1,12 @@
 # Every release's notes, newest first, shown by What's new (WhatsNewWindow.cs).
 # "## version | date | title", then the notes: "- " a point, a line in ** ** a heading, anything else a paragraph.
 
+## 1.1.242 | 2026-12-16 | Fan speed history and the cooler timeline as THRM has them
+- **Thermals**: a Fans graph beside Temperature, Power and Usage shows the cooler, the laptop's CPU fan and its GPU fan in RPM, kept as long as the temperatures.
+- **Thermals**: every graph marks the cooler's events (connected, disconnected, automatic control on or off, curve switched, sleep, resume) as dashed lines and shades stretches without readings.
+- **Thermals**: drag across a graph to zoom in; the zoom stays when you switch graphs, and Reset zoom or a double-click shows the whole range. Each series' peak and average sit below the graph.
+- **Agents**: get_thermals answers the fan speeds and the cooler events of the range.
+
 ## 1.1.241 | 2026-12-16 | Cooler schedules, share codes and Space Station as THRM has them
 - **Cooling**: Schedules, beside Sensors, switches the fan curve by day and time (a period from 22:00 to 07:00 runs overnight; the same start and end is the whole day).
 - **Cooling**: Share curves shows a code with every saved curve, and imports a code from THRM or another Pathweft.

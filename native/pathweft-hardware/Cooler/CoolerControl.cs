@@ -21,6 +21,10 @@ internal sealed class CoolerControl : IDisposable
     private readonly CancellationTokenSource stop = new();
     private readonly Thread thread;
     private readonly LaptopFollow laptop;
+    /// THERM-33: THRM's event timeline (connect, disconnect, automatic control, curve switches, sleep, resume, start).
+    public CoolerTimeline Timeline { get; }
+    // THERM-33: a wake is one resume event, whichever of Windows' two resume notices comes first.
+    private bool resumeRecorded = true;
     /// THERM-32: the Flydigi Space Station compatibility setting; null where it is not available (console mode without
     /// --flydigi-fake), so verification never touches the registry.
     private readonly FlydigiCompat flydigi;
@@ -93,6 +97,8 @@ internal sealed class CoolerControl : IDisposable
         this.open = open;
         this.thrmPipe = thrmPipe;
         config = CoolerConfig.Load(path);
+        Timeline = new CoolerTimeline(directory, log);
+        Timeline.Add(CoolerTimeline.Mode, CoolerTimeline.CoreStarted);
         thread = new Thread(Loop) { IsBackground = true, Name = "Cooler control" };
         thread.Start();
     }
@@ -118,6 +124,7 @@ internal sealed class CoolerControl : IDisposable
             "cooler_curve" => Run(() => Curve(request)),
             "cooler_import" => Run(() => Import(request)),
             "cooler_device" => Run(() => DeviceInfo(request)),
+            "cooler_timeline" => Timeline.Query(Sampler.Time(request, "from"), Sampler.Time(request, "to")),
             // Verification only (console instance with a fake THRM pipe): the service's power events.
             "cooler_power" when thrmPipe != null => Power(request),
             "cooler_clock" when thrmPipe != null => Clock(request),
@@ -143,6 +150,9 @@ internal sealed class CoolerControl : IDisposable
         try { return done.Task.GetAwaiter().GetResult(); }
         catch (CoolerException ex) { throw new RequestException(ex.Message); }
     }
+
+    /// THERM-33: the cooler's measured speed for the fan history while it is connected; null otherwise.
+    public float? MeasuredRpm { get { lock (sync) return device?.Status is { } s ? s.CurrentRpm : null; } }
 
     /// THERM-31: the graphics card and GPU sensor the sampler chooses by (null: automatic) and whether it reads cards at all.
     public (string Device, string Sensor, bool Read) GpuChoice { get { lock (sync) return (config.GpuDevice, config.GpuSensor, config.ReadGpu); } }
@@ -412,6 +422,7 @@ internal sealed class CoolerControl : IDisposable
         }
         if (shutDown) { next.Dispose(); return; }
         lock (sync) { device = next; state = "connected"; error = null; lightsError = null; }
+        Timeline.Add(CoolerTimeline.Mode, CoolerTimeline.DeviceConnected);
         reconnectIndex = 0;
         replayed = lightsApplied = false;
         ResetSmartLight();
@@ -446,6 +457,7 @@ internal sealed class CoolerControl : IDisposable
         }
         d.Dispose();
         lock (sync) { device = null; lastTarget = -1; ResetSmartLight(); safeFallback = false; fallbackNotice = null; }
+        Timeline.Add(CoolerTimeline.Disconnect, CoolerTimeline.DeviceDisconnected);
     }
 
     /// THRM's startup replay: the mode's speed, then gear light, smart start/stop and power-on start. THERM-28 (THRM
@@ -1227,8 +1239,14 @@ internal sealed class CoolerControl : IDisposable
     private void Save(CoolerConfig next)
     {
         next.Save(path);
-        lock (sync) config = next;
+        CoolerConfig before;
+        lock (sync) { before = config; config = next; }
         learnedUnsaved = false;
+        // THERM-33 (THRM curve_profiles.go, config_control.go): a switched curve (by you, a schedule or an import) and automatic
+        // control starting or stopping (Pathweft's control on in curve mode, THRM's AutoControl) are marked on the timeline.
+        if (next.ActiveProfile != before.ActiveProfile) Timeline.Add(CoolerTimeline.Profile, CoolerTimeline.CurveSwitched);
+        bool wasAuto = before.Enabled && before.Mode == "curve", isAuto = next.Enabled && next.Mode == "curve";
+        if (wasAuto != isAuto) Timeline.Add(CoolerTimeline.Mode, isAuto ? CoolerTimeline.SmartControlOn : CoolerTimeline.SmartControlOff);
     }
 
     private object Answer(string outcome, string profile = null)
@@ -1285,6 +1303,9 @@ internal sealed class CoolerControl : IDisposable
 
     public void Suspend()
     {
+        // THERM-33 (THRM system_device.go): recorded at the notice, before the cooler is handed off.
+        Timeline.Add(CoolerTimeline.Resume, CoolerTimeline.SystemSuspended);
+        resumeRecorded = false;
         var done = new ManualResetEventSlim();
         work.Add(() =>
         {
@@ -1315,7 +1336,21 @@ internal sealed class CoolerControl : IDisposable
 
     /// THERM-28 (THRM PBT_APMRESUMEAUTOMATIC): the PC woke on its own (a timer, maintenance, the network); nobody is at it.
     /// The cooler waits for you (PBT_APMRESUMESUSPEND follows when you use the PC) or 10 minutes, with its fan held quiet.
-    public void ResumeAutomatic() => work.Add(() =>
+    public void ResumeAutomatic()
+    {
+        RecordResume(always: true);
+        work.Add(ResumeAutomaticWork);
+    }
+
+    /// THERM-33 (THRM handleResume): one resume event per wake; a wake without a sleep notice is recorded too.
+    private void RecordResume(bool always)
+    {
+        if (!always && resumeRecorded) return;
+        resumeRecorded = true;
+        Timeline.Add(CoolerTimeline.Resume, CoolerTimeline.ResumeFromSleep);
+    }
+
+    private void ResumeAutomaticWork()
     {
         if (!suspended)
         {
@@ -1333,14 +1368,20 @@ internal sealed class CoolerControl : IDisposable
         lastQuietTry = 0;
         log.Write("Cooler: the PC woke without you; the cooler waits until you are back, with its fan held quiet.");
         SetState("wake_deferred");
-    });
+    }
 
     /// You are at the PC after a wake: take the cooler back now.
-    public void Resume() => work.Add(() =>
+    public void Resume()
+    {
+        RecordResume(always: false);
+        work.Add(ResumeWork);
+    }
+
+    private void ResumeWork()
     {
         if (deferring) log.Write("Cooler: you are back after an automatic wake; taking the cooler back.");
         EndDeferral();
-    });
+    }
 
     private void EndDeferral()
     {

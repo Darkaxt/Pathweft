@@ -28,6 +28,14 @@ internal static class HardwareClient
         return root is { } r ? HardwareSeries.Parse(metric, r) : null;
     }
 
+    /// THERM-33: the cooler event timeline over the range, oldest first (cooler_timeline).
+    internal static async Task<HardwareEvent[]> TimelineAsync(DateTimeOffset from, DateTimeOffset to, CancellationToken cancel)
+    {
+        var root = await Shared.RequestAsync("cooler_timeline", new { from = from.ToUniversalTime().ToString("O", CultureInfo.InvariantCulture), to = to.ToUniversalTime().ToString("O", CultureInfo.InvariantCulture) }, cancel).ConfigureAwait(false);
+        if (root is not { } r || !r.TryGetProperty("events", out var events) || events.ValueKind != JsonValueKind.Array) return root == null ? null : [];
+        return events.EnumerateArray().Select(HardwareEvent.Parse).Where(e => e != null).ToArray();
+    }
+
     internal static async Task<HardwareSpike[]> SpikesAsync(int limit, CancellationToken cancel)
     {
         var root = await Shared.RequestAsync("spikes", new { limit = Math.Clamp(limit, 1, 1000) }, cancel).ConfigureAwait(false);
@@ -40,8 +48,8 @@ internal static class HardwareClient
 
     internal static Task<JsonElement?> ResetMaxAsync(CancellationToken cancel) => Shared.RequestAsync("reset_max", null, cancel);
 
-    // History metrics (THERMALS.md): the service keeps these four tiers deep.
-    internal static readonly string[] HistoryMetrics = ["cpu_temp", "cpu_load", "cpu_power", "gpu_temp", "gpu_load", "gpu_power", "gpu_mem_temp"];
+    // History metrics (THERMALS.md): the service keeps these four tiers deep. THERM-33: the fan speeds in RPM.
+    internal static readonly string[] HistoryMetrics = ["cpu_temp", "cpu_load", "cpu_power", "gpu_temp", "gpu_load", "gpu_power", "gpu_mem_temp", "cooler_rpm", "cpu_fan_rpm", "gpu_fan_rpm"];
     internal static readonly TimeSpan HistoryKept = TimeSpan.FromDays(400);
 
     internal static double? Number(JsonElement e, string name)
@@ -132,6 +140,32 @@ internal sealed record HardwareHealth(string Version, DateTimeOffset? Started, d
 }
 
 // THERM-03: one metric's rows over a range: [t_ms, avg, max], oldest first, gaps omitted.
+/// THERM-33: one timeline event; Kind is THRM's type (mode, disconnect, profile, resume), Key its label key.
+internal sealed record HardwareEvent(long T, string Kind, string Key)
+{
+    // THRM's English locale (frontend i18n timeline labels).
+    internal string Label => Key switch
+    {
+        "deviceConnected" => "Device connected",
+        "deviceDisconnected" => "Device disconnected",
+        "smartControlOn" => "Smart cooling on",
+        "smartControlOff" => "Smart cooling off",
+        "curveSwitched" => "Fan curve switched",
+        "resumeFromSleep" => "Resumed from sleep",
+        "systemSuspended" => "System suspended",
+        "coreStarted" => "Core service started",
+        _ => Key,
+    };
+    // THRM HistoryCharts.tsx markerPriority.
+    internal int Priority => Kind switch { "disconnect" => 3, "resume" => 2, "profile" => 1, _ => 0 };
+
+    internal static HardwareEvent Parse(JsonElement e)
+    {
+        if (e.ValueKind != JsonValueKind.Object || HardwareClient.Number(e, "t") is not { } t) return null;
+        return HardwareClient.Text(e, "kind") is { } kind && HardwareClient.Text(e, "key") is { } key ? new((long)t, kind, key) : null;
+    }
+}
+
 internal sealed record HardwareSeries(string Metric, int Step, (long T, double? Avg, double? Max)[] Points)
 {
     internal static HardwareSeries Parse(string metric, JsonElement root)

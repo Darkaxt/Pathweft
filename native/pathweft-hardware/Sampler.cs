@@ -13,6 +13,8 @@ internal sealed class Sampler
     private readonly string directory, fixture;
     private readonly int stepMs;
     private readonly History history;
+    // THERM-33: the cooler's and the laptop's fan speeds, in their own files.
+    private readonly History fanHistory;
     private readonly Spikes spikes;
     private readonly ServiceLog log;
     private readonly Dictionary<string, long> logged = new();
@@ -46,7 +48,8 @@ internal sealed class Sampler
         this.fixture = fixture;
         this.stepMs = stepMs;
         this.log = log;
-        history = new(directory);
+        history = new(directory, "history", History.SensorMetrics);
+        fanHistory = new(directory, "fans", History.FanMetrics);
         spikes = new(directory);
         try { spikes.Load(); spikes.LoadRows(); }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or JsonException) { log.Write("Config: " + ex.Message); }
@@ -112,7 +115,8 @@ internal sealed class Sampler
                     var now = DateTimeOffset.UtcNow;
                     lock (sync)
                     {
-                        history.Add(now.ToUnixTimeMilliseconds(), reading);
+                        history.Add(now.ToUnixTimeMilliseconds(), History.SensorValues(reading));
+                        fanHistory.Add(now.ToUnixTimeMilliseconds(), FanValues(reading));
                         spikes.Sample(now, reading, processes);
                         latest = reading;
                         max = max with { CpuTemp = Maximum(max.CpuTemp, reading.CpuTemp), GpuTemp = Maximum(max.GpuTemp, reading.GpuTemp) };
@@ -169,6 +173,13 @@ internal sealed class Sampler
         }
     }
 
+    /// THERM-33: cooler_rpm while the cooler is connected, and the laptop's "CPU fan" and "GPU fan" (THRM laptopfan).
+    private float[] FanValues(Reading reading)
+    {
+        float Laptop(string name) => reading.Fans?.FirstOrDefault(f => f.Name == name) is { } fan ? fan.Rpm : float.NaN;
+        return [History.V(cooler?.MeasuredRpm), Laptop("CPU fan"), Laptop("GPU fan")];
+    }
+
     private static float? Maximum(float? before, float? next) => before == null ? next : next == null ? before : Math.Max(before.Value, next.Value);
 
     public object Dispatch(JsonElement request)
@@ -187,7 +198,7 @@ internal sealed class Sampler
                     pawnio = latest.CpuTemp.HasValue, data_bytes = dataBytes, laptop_fan_reader = laptopFans?.BackendName
                 },
                 "snapshot" => new { ok = true, t = sampleTime, reading = latest, max, last_spike = spikes.Last, stale = sampleStamp == 0 || Stopwatch.GetElapsedTime(sampleStamp).TotalSeconds > 3, cooler = cooler?.Brief() },
-                "history" => history.Query(String(request, "metric"), Time(request, "from"), Time(request, "to")),
+                "history" => (fanHistory.Has(String(request, "metric")) ? fanHistory : history).Query(String(request, "metric"), Time(request, "from"), Time(request, "to")),
                 "sensors" => new { ok = true, hardware },
                 "spikes" => new { ok = true, rows = spikes.Latest(Limit(request)) },
                 "configure" => Configure(request),
@@ -215,7 +226,7 @@ internal sealed class Sampler
     private static string String(JsonElement request, string key) =>
         request.TryGetProperty(key, out var field) && field.ValueKind == JsonValueKind.String ? field.GetString() : throw new RequestException("invalid " + key);
 
-    private static DateTimeOffset Time(JsonElement request, string key) =>
+    internal static DateTimeOffset Time(JsonElement request, string key) =>
         request.TryGetProperty(key, out var field) && field.ValueKind == JsonValueKind.String && field.TryGetDateTimeOffset(out var value)
             ? value.ToUniversalTime() : throw new RequestException("invalid " + key);
 

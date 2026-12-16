@@ -1,0 +1,98 @@
+// THERM-33: the cooler event timeline shown on the Thermals graph. Ported from THRM (https://github.com/TIANLI0/THRM, 655646e):
+// internal/temperature/history.go (AddEvent, timelineEventDedupeWindow, pruneEventsLocked) and internal/coreapp/timeline.go.
+using System.Text.Json;
+
+namespace Pathweft.Hardware.Cooler;
+
+internal sealed class CoolerTimeline
+{
+    // THRM types.go TimelineEventType*.
+    public const string Mode = "mode", Disconnect = "disconnect", Profile = "profile", Resume = "resume";
+    // THRM types.go TimelineKey*.
+    public const string DeviceConnected = "deviceConnected", DeviceDisconnected = "deviceDisconnected", SmartControlOn = "smartControlOn",
+        SmartControlOff = "smartControlOff", CurveSwitched = "curveSwitched", ResumeFromSleep = "resumeFromSleep",
+        SystemSuspended = "systemSuspended", CoreStarted = "coreStarted";
+    private static readonly TimeSpan DedupeWindow = TimeSpan.FromSeconds(3);
+    // THRM discardAfterLocked: an event later than now by more than this came from a clock that has since gone back.
+    private static readonly TimeSpan ClockTolerance = TimeSpan.FromMinutes(1);
+
+    public sealed record Event(long T, string Kind, string Key);
+
+    private readonly object sync = new();
+    private readonly string path;
+    private readonly ServiceLog log;
+    private readonly List<Event> events = new();
+    private int lines;
+    private string lastKind, lastKey;
+    private long lastAt;
+
+    public CoolerTimeline(string directory, ServiceLog log)
+    {
+        path = Path.Combine(directory, "timeline.jsonl");
+        this.log = log;
+        try
+        {
+            if (!File.Exists(path)) return;
+            long now = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
+            foreach (string line in File.ReadLines(path))
+            {
+                lines++;
+                Event e;
+                try { e = JsonSerializer.Deserialize<Event>(line, Protocol.Json); }
+                catch (JsonException) { continue; }
+                if (e?.Kind == null || e.Key == null || e.T > now + (long)ClockTolerance.TotalMilliseconds) continue;
+                events.Add(e);
+            }
+            events.Sort((a, b) => a.T.CompareTo(b.T));
+            Prune(now);
+            if (lines > 2 * events.Count) Compact();
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { log.Write("Timeline: " + ex.Message); }
+    }
+
+    /// Records an event now; the same kind and key as the last event within 3 s is folded into it (THRM AddEvent).
+    public void Add(string kind, string key)
+    {
+        lock (sync)
+        {
+            long now = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
+            long gap = now - lastAt;
+            if (lastKind == kind && lastKey == key && lastAt > 0 && gap >= 0 && gap < (long)DedupeWindow.TotalMilliseconds) return;
+            lastKind = kind; lastKey = key; lastAt = now;
+            var e = new Event(now, kind, key);
+            events.Add(e);
+            Prune(now);
+            try
+            {
+                File.AppendAllText(path, JsonSerializer.Serialize(e, Protocol.Json) + "\n");
+                lines++;
+                if (lines > 2 * events.Count) Compact();
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { log.Write("Timeline: " + ex.Message); }
+        }
+    }
+
+    public object Query(DateTimeOffset from, DateTimeOffset to)
+    {
+        if (from >= to) throw new RequestException("invalid timeline range");
+        long start = from.ToUnixTimeMilliseconds(), end = to.ToUnixTimeMilliseconds();
+        lock (sync)
+            return new { ok = true, events = events.Where(e => e.T >= start && e.T <= end).OrderBy(e => e.T).Select(e => new { t = e.T, kind = e.Kind, key = e.Key }).ToArray() };
+    }
+
+    /// Kept as long as the longest history tier (400 days).
+    private void Prune(long now)
+    {
+        long cutoff = now - (long)History.LongestRetention.TotalMilliseconds;
+        int old = events.FindIndex(e => e.T >= cutoff);
+        events.RemoveRange(0, old < 0 ? events.Count : old);
+    }
+
+    private void Compact()
+    {
+        string tmp = path + ".tmp";
+        File.WriteAllLines(tmp, events.Select(e => JsonSerializer.Serialize(e, Protocol.Json)));
+        FileReplace.Move(tmp, path);
+        lines = events.Count;
+    }
+}

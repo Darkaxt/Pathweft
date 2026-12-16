@@ -177,7 +177,8 @@ internal sealed class HardwareService : ServiceBase
         }
         else info.Create(acl);
         foreach (string name in new[] { "history-10s.bin", "history-60s.bin", "history-3600s.bin", "spikes.csv", "config.json", "service.log", "service.log.1",
-            "history-10s.bin.tmp", "history-60s.bin.tmp", "history-3600s.bin.tmp", "config.json.tmp", "cooler.json", "cooler.json.tmp" })
+            "history-10s.bin.tmp", "history-60s.bin.tmp", "history-3600s.bin.tmp", "config.json.tmp", "cooler.json", "cooler.json.tmp",
+            "fans-10s.bin", "fans-60s.bin", "fans-3600s.bin", "fans-10s.bin.tmp", "fans-60s.bin.tmp", "fans-3600s.bin.tmp", "timeline.jsonl", "timeline.jsonl.tmp" })
         {
             var file = new FileInfo(Path.Combine(directory, name));
             if (!Path.Exists(file.FullName)) continue;

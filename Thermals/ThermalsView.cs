@@ -31,48 +31,90 @@ public sealed class ThermalsStabilityRow
     public string New { get; init; }
 }
 
-// THERM-06, THERM-10: the CPU and GPU series of one measure (temperature, power or usage) over the shared time windows,
-// in the Traffic Monitor's graph style (NET-54): soft overlaid areas, CPU in Accent and GPU in TransferWarn, the scale at
-// the top left, a dashed hover line with the slice's time and both values at the top centre, the time axis below.
+// THERM-06, THERM-10: the series of one measure (temperature, power, usage or fan speed) over the shared time windows,
+// in the Traffic Monitor's graph style (NET-54): soft overlaid areas, the scale at the top left, a dashed hover line with
+// the slice's time and the values at the top centre, the time axis below. THERM-33 (ported from THRM, 655646e,
+// HistoryCharts.tsx, history-utils.tsx, lib/temperature-history.ts): the cooler events as dashed vertical lines, recording
+// gaps shaded, drag-to-zoom (double-click resets) and each series' peak and average over the shown span.
 internal sealed class ThermalsChart : FrameworkElement
 {
+    internal sealed record Series(string Label, string BrushKey, HardwareSeries Data);
     const double Head = 26, Axis = 18;
-    float[] cpu = [], gpu = [];
-    long from, to;
+    // THRM TIMELINE_MARKER_CAP, HISTORY_GAP_FACTOR and HISTORY_GAP_FLOOR_MS.
+    internal const int MarkerCap = 12;
+    const int GapFactor = 3;
+    const long GapFloorMs = 30_000;
+    Series[] series = [];
+    float[][] values = [];
+    HardwareEvent[] events = [], markers = [];
+    (long Start, long End)[] gaps = [];
+    long rangeFrom, rangeTo, from, to;
+    long? zoomFrom, zoomTo;
     string unit = "°C";
     double low, high;
     int? hover;
-    internal int CpuPoints { get; private set; }
-    internal int GpuPoints { get; private set; }
+    double? dragStart, dragNow;
+    internal int CpuPoints => series.Length > 0 ? series[0].Data?.Points.Length ?? 0 : 0;
+    internal int GpuPoints => series.Length > 1 ? series[1].Data?.Points.Length ?? 0 : 0;
     internal (double Low, double High) Scale => (low, high);
+    internal bool Zoomed => zoomFrom != null;
+    /// Raised when a drag zooms in or the zoom is reset.
+    internal event Action ZoomChanged;
 
     internal ThermalsChart() { Focusable = false; ClipToBounds = true; Cursor = Cursors.Cross; }
 
-    /// Buckets both series into at most 600 slots over the range; a slot without readings is a gap.
-    internal void Set(HardwareSeries cpuSeries, HardwareSeries gpuSeries, DateTimeOffset start, DateTimeOffset end, string valueUnit)
+    /// Buckets every series into at most 600 slots over the shown span (the zoom inside the range, or the range); a slot
+    /// without readings is a gap.
+    internal void Set(Series[] next, HardwareEvent[] timeline, DateTimeOffset start, DateTimeOffset end, string valueUnit)
     {
-        from = start.ToUnixTimeMilliseconds(); to = Math.Max(from + 1, end.ToUnixTimeMilliseconds()); unit = valueUnit;
-        int step = Math.Max(cpuSeries?.Step ?? 1, gpuSeries?.Step ?? 1);
+        series = next; events = timeline ?? []; unit = valueUnit;
+        rangeFrom = start.ToUnixTimeMilliseconds(); rangeTo = Math.Max(rangeFrom + 1, end.ToUnixTimeMilliseconds());
+        Layout();
+    }
+
+    /// Returns to the chosen range (Reset zoom, a double-click or another range).
+    internal void ResetZoom()
+    {
+        if (zoomFrom == null) return;
+        zoomFrom = zoomTo = null;
+        Layout();
+        ZoomChanged?.Invoke();
+    }
+
+    internal void ZoomTo(long start, long end)
+    {
+        start = Math.Max(start, rangeFrom); end = Math.Min(end, rangeTo);
+        if (end - start < 1000) return;
+        zoomFrom = start; zoomTo = end;
+        Layout();
+        ZoomChanged?.Invoke();
+    }
+
+    void Layout()
+    {
+        from = zoomFrom ?? rangeFrom; to = Math.Max(from + 1, zoomTo ?? rangeTo);
+        int step = Math.Max(1, series.Select(s => s.Data?.Step ?? 1).DefaultIfEmpty(1).Max());
         int count = (int)Math.Clamp((to - from) / (step * 1000L), 1, 600);
-        cpu = Bucket(cpuSeries, count); gpu = Bucket(gpuSeries, count);
-        CpuPoints = cpuSeries?.Points.Length ?? 0; GpuPoints = gpuSeries?.Points.Length ?? 0;
-        var values = cpu.Concat(gpu).Where(v => !float.IsNaN(v)).ToArray();
-        if (values.Length == 0) { low = 0; high = 0; }
+        values = series.Select(s => Bucket(s.Data, count)).ToArray();
+        var all = values.SelectMany(v => v).Where(v => !float.IsNaN(v)).ToArray();
+        if (all.Length == 0) { low = 0; high = 0; }
         else if (unit == "°C")
         {
-            low = Math.Max(0, Math.Floor((values.Min() - 5) / 10) * 10);
-            high = Math.Max(low + 10, Math.Ceiling((values.Max() + 5) / 10) * 10);
+            low = Math.Max(0, Math.Floor((all.Min() - 5) / 10) * 10);
+            high = Math.Max(low + 10, Math.Ceiling((all.Max() + 5) / 10) * 10);
         }
         else if (unit == "%") { low = 0; high = 100; }
-        else { low = 0; high = Math.Max(1, Math.Ceiling(values.Max() * 1.08)); }
+        else { low = 0; high = Math.Max(1, Math.Ceiling(all.Max() * 1.08)); }
+        gaps = Gaps(step * 1000L);
+        markers = Markers(events.Where(e => e.T >= from && e.T <= to));
         hover = null; InvalidateVisual();
     }
 
-    float[] Bucket(HardwareSeries series, int count)
+    float[] Bucket(HardwareSeries data, int count)
     {
         var sum = new double[count]; var n = new int[count];
-        if (series != null)
-            foreach (var (t, avg, _) in series.Points)
+        if (data != null)
+            foreach (var (t, avg, _) in data.Points)
             {
                 if (avg is not { } v || t < from || t > to) continue;
                 int slot = (int)Math.Clamp((t - from) * count / (to - from), 0, count - 1);
@@ -83,18 +125,86 @@ internal sealed class ThermalsChart : FrameworkElement
         return result;
     }
 
+    /// THRM historyGapThresholdMs and findHistoryGaps: a stretch between readings longer than three times their median
+    /// spacing (at least the sample interval), and at least 30 s, is a recording gap.
+    (long, long)[] Gaps(long sampleMs)
+    {
+        var times = series.SelectMany(s => s.Data?.Points ?? []).Where(p => p.Avg != null).Select(p => p.T).Distinct().Order().ToArray();
+        if (times.Length < 2) return [];
+        var deltas = times.Zip(times.Skip(1), (a, b) => b - a).Where(d => d > 0).Order().ToArray();
+        long median = deltas.Length == 0 ? 0 : deltas.Length % 2 == 1 ? deltas[deltas.Length / 2] : (deltas[deltas.Length / 2 - 1] + deltas[deltas.Length / 2]) / 2;
+        long threshold = Math.Max(Math.Max(median, sampleMs) * GapFactor, GapFloorMs);
+        var found = new List<(long, long)>();
+        for (int i = 1; i < times.Length; i++)
+            if (times[i] - times[i - 1] > threshold && times[i] >= from && times[i - 1] <= to) found.Add((times[i - 1], times[i]));
+        return found.ToArray();
+    }
+
+    /// THRM's marker choice: at most 12, by priority (disconnect, then sleep and resume, then curve, then mode), newest first
+    /// within a kind; shown oldest first.
+    internal static HardwareEvent[] Markers(IEnumerable<HardwareEvent> shown) =>
+        shown.OrderByDescending(e => e.Priority).ThenByDescending(e => e.T).Take(MarkerCap).OrderBy(e => e.T).ToArray();
+
+    /// The peak and average of each series over the shown span, counting only readings above zero (THRM summarizeHistoryPoints);
+    /// null when it has none.
+    internal (string Label, string BrushKey, double? Peak, double? Average)[] Summary() => series.Select(s =>
+    {
+        var shown = (s.Data?.Points ?? []).Where(p => p.T >= from && p.T <= to).ToArray();
+        var averages = shown.Where(p => p.Avg > 0).Select(p => p.Avg.Value).ToArray();
+        var peaks = shown.Select(p => p.Max ?? p.Avg).Where(v => v > 0).Select(v => v.Value).ToArray();
+        return (s.Label, s.BrushKey, peaks.Length > 0 ? peaks.Max() : (double?)null, averages.Length > 0 ? averages.Average() : (double?)null);
+    }).ToArray();
+
     Rect Plot => new(0, Head, Math.Max(0, ActualWidth), Math.Max(0, ActualHeight - Head - Axis));
     Brush Find(string key, Brush fallback) => TryFindResource(key) as Brush ?? fallback;
-    string Value(float v) => float.IsNaN(v) ? "--" + unit : v.ToString(unit == "W" ? "0" : "0", CultureInfo.CurrentCulture) + unit;
+    internal string Value(double v) => double.IsNaN(v) ? "--" + Suffix : v.ToString(unit == "RPM" ? "N0" : "0", CultureInfo.CurrentCulture) + Suffix;
+    string Suffix => unit is "°C" or "%" ? unit : " " + unit;
+    double X(long t) => (t - from) * Plot.Width / Math.Max(1, to - from);
+    long TimeAt(double x) => from + (long)(Math.Clamp(x / Math.Max(1, Plot.Width), 0, 1) * (to - from));
+
+    /// The marker within 4 pixels of x, or the recording gap under it (named on hover).
+    internal string HoverNote(double x)
+    {
+        var near = markers.Select(m => (m, d: Math.Abs(X(m.T) - x))).Where(p => p.d <= 4).OrderBy(p => p.d).Select(p => p.m).FirstOrDefault();
+        if (near != null) return near.Label + " " + DateTimeOffset.FromUnixTimeMilliseconds(near.T).ToLocalTime().ToString("HH:mm:ss", CultureInfo.CurrentCulture);
+        long t = TimeAt(x);
+        return gaps.Any(g => t > g.Start && t < g.End) ? "Recording gap" : null;
+    }
+
+    protected override void OnMouseLeftButtonDown(MouseButtonEventArgs e)
+    {
+        base.OnMouseLeftButtonDown(e);
+        if (e.ClickCount == 2) { dragStart = dragNow = null; ResetZoom(); e.Handled = true; return; }
+        if (values.Length == 0 || values[0].Length == 0) return;
+        dragStart = dragNow = e.GetPosition(this).X;
+        CaptureMouse();
+        e.Handled = true;
+    }
+
+    protected override void OnMouseLeftButtonUp(MouseButtonEventArgs e)
+    {
+        base.OnMouseLeftButtonUp(e);
+        if (dragStart is not { } a) return;
+        double b = e.GetPosition(this).X;
+        dragStart = dragNow = null;
+        ReleaseMouseCapture();
+        // THRM's selection: a drag of a few pixels is a click, not a zoom.
+        if (Math.Abs(b - a) >= 6) ZoomTo(TimeAt(Math.Min(a, b)), TimeAt(Math.Max(a, b)));
+        else InvalidateVisual();
+    }
 
     protected override void OnMouseMove(MouseEventArgs e)
     {
         base.OnMouseMove(e);
-        int count = cpu.Length;
+        int count = values.Length > 0 ? values[0].Length : 0;
         if (count == 0) return;
-        int slot = (int)Math.Clamp(e.GetPosition(this).X / Math.Max(1, Plot.Width) * count, 0, count - 1);
-        if (slot != hover) { hover = slot; InvalidateVisual(); }
+        double x = e.GetPosition(this).X;
+        if (dragStart != null) { dragNow = x; InvalidateVisual(); }
+        int slot = (int)Math.Clamp(x / Math.Max(1, Plot.Width) * count, 0, count - 1);
+        if (slot != hover || dragStart != null) { hover = slot; hoverX = x; InvalidateVisual(); }
+        else if (Math.Abs(hoverX - x) >= 1) { hoverX = x; InvalidateVisual(); }
     }
+    double hoverX;
     protected override void OnMouseLeave(MouseEventArgs e) { base.OnMouseLeave(e); hover = null; InvalidateVisual(); }
 
     protected override void OnRender(DrawingContext dc)
@@ -102,45 +212,75 @@ internal sealed class ThermalsChart : FrameworkElement
         base.OnRender(dc);
         dc.DrawRectangle(Brushes.Transparent, null, new Rect(RenderSize));
         if (ActualWidth < 120 || ActualHeight < 80) return;
-        var plot = Plot; int count = cpu.Length;
+        var plot = Plot; int count = values.Length > 0 ? values[0].Length : 0;
         var muted = Find("Muted", Brushes.Gray); var ink = Find("Palette.E8EEF6", Brushes.White);
-        var cpuBrush = Find("Accent", Brushes.SteelBlue); var gpuBrush = Find("TransferWarn", Brushes.Orange);
+        var brushes = series.Select(s => Find(s.BrushKey, Brushes.SteelBlue)).ToArray();
         var grid = new Pen(NetworkChart.Tint(muted, 0x2A), 1);
         dc.DrawLine(grid, new(0, plot.Top), new(plot.Right, plot.Top)); dc.DrawLine(grid, new(0, plot.Bottom), new(plot.Right, plot.Bottom));
-        double TimeX(DateTimeOffset t) => (t.ToUnixTimeMilliseconds() - from) * plot.Width / Math.Max(1, to - from);
+        double TimeX(DateTimeOffset t) => X(t.ToUnixTimeMilliseconds());
         var start = DateTimeOffset.FromUnixTimeMilliseconds(from); var end = DateTimeOffset.FromUnixTimeMilliseconds(to);
+        dc.PushClip(new RectangleGeometry(plot));
+        // Recording gaps behind everything (THRM ReferenceArea).
+        var gapFill = NetworkChart.Tint(muted, 0x22);
+        foreach (var (gs, ge) in gaps) dc.DrawRectangle(gapFill, null, new Rect(new Point(Math.Max(0, X(gs)), plot.Top), new Point(Math.Min(plot.Right, X(ge)), plot.Bottom)));
+        dc.Pop();
         if (count == 0 || high <= low)
         {
             const string empty = "No readings in this range";
             NetworkChart.DrawText(this, dc, empty, new(Math.Max(0, plot.Width / 2 - NetworkChart.MeasureText(this, empty, 11) / 2), plot.Top + plot.Height / 2 - 8), muted);
+            DrawMarkers(dc, plot, ink, muted);
             if (to > from) NetworkChart.Ticks(this, dc, start, end, TimeX, plot.Width, plot.Bottom, muted);
             return;
         }
         double step = plot.Width / count;
         double Y(double v) => plot.Bottom - Math.Clamp((v - low) / (high - low), 0, 1) * plot.Height;
         dc.PushClip(new RectangleGeometry(plot));
-        // The middle grid line, then the GPU behind the CPU.
+        // The middle grid line, then the series from the last to the first, so the first is in front.
         dc.DrawLine(grid, new(0, Y((low + high) / 2)), new(plot.Right, Y((low + high) / 2)));
-        if (gpu.Any(v => !float.IsNaN(v))) dc.DrawGeometry(NetworkChart.Tint(gpuBrush, 0x70), null, NetworkChart.Curve(gpu, k => (k + 0.5) * step, step, Y, plot.Bottom));
-        if (cpu.Any(v => !float.IsNaN(v))) dc.DrawGeometry(NetworkChart.Tint(cpuBrush, 0x8C), null, NetworkChart.Curve(cpu, k => (k + 0.5) * step, step, Y, plot.Bottom));
+        for (int i = values.Length - 1; i >= 0; i--)
+            if (values[i].Any(v => !float.IsNaN(v)))
+                dc.DrawGeometry(NetworkChart.Tint(brushes[i], i == 0 ? (byte)0x8C : (byte)0x70), null, NetworkChart.Curve(values[i], k => (k + 0.5) * step, step, Y, plot.Bottom));
         dc.Pop();
-        string Scale(double v) => v.ToString("0", CultureInfo.CurrentCulture) + unit;
+        DrawMarkers(dc, plot, ink, muted);
+        if (dragStart is { } a && dragNow is { } b)
+            dc.DrawRectangle(NetworkChart.Tint(ink, 0x24), new Pen(NetworkChart.Tint(ink, 0x60), 1), new Rect(new Point(Math.Min(a, b), plot.Top), new Point(Math.Max(a, b), plot.Bottom)));
+        string Scale(double v) => v.ToString(unit == "RPM" ? "N0" : "0", CultureInfo.CurrentCulture) + Suffix;
         NetworkChart.DrawText(this, dc, Scale(high), new(0, 5), muted, 11);
         if (low > 0) NetworkChart.DrawText(this, dc, Scale(low), new(2, plot.Bottom - 16), muted, 10);
         if (hover is { } h && h < count)
         {
             var at = DateTimeOffset.FromUnixTimeMilliseconds(from + (to - from) * h / count).ToLocalTime();
             string when = at.ToString(to - from > 86_400_000 ? "ddd HH:mm" : (to - from) / count < 60_000 ? "HH:mm:ss" : "HH:mm", CultureInfo.CurrentCulture);
-            (string Text, Brush Brush)[] parts = [("CPU " + Value(cpu[h]), cpuBrush), ("GPU " + Value(gpu[h]), gpuBrush)];
+            var parts = series.Select((s, i) => (Text: s.Label + " " + Value(values[i][h]), Brush: brushes[i])).ToList();
+            if (HoverNote(hoverX) is { } note) parts.Add((note, ink));
             double ww = NetworkChart.MeasureText(this, when, 11) + 14; var widths = parts.Select(p => NetworkChart.MeasureText(this, p.Text, 12) + 12).ToArray();
             double x0 = Math.Max(0, plot.Width / 2 - (ww + widths.Sum()) / 2);
             NetworkChart.DrawText(this, dc, when, new(x0, 5), ink, 11); x0 += ww;
-            for (int i = 0; i < parts.Length; i++) { NetworkChart.DrawText(this, dc, parts[i].Text, new(x0, 4), parts[i].Brush, 12); x0 += widths[i]; }
+            for (int i = 0; i < parts.Count; i++) { NetworkChart.DrawText(this, dc, parts[i].Text, new(x0, 4), parts[i].Brush, 12); x0 += widths[i]; }
             double hx = (h + 0.5) * step;
             dc.DrawLine(new Pen(NetworkChart.Tint(ink, 0x90), 1) { DashStyle = DashStyles.Dash }, new(hx, plot.Top), new(hx, plot.Bottom));
         }
         NetworkChart.Ticks(this, dc, start, end, TimeX, plot.Width, plot.Bottom, muted);
     }
+
+    /// THRM's markers: disconnect red, sleep and resume muted, the others in the text colour; dashed.
+    void DrawMarkers(DrawingContext dc, Rect plot, Brush ink, Brush muted)
+    {
+        var error = Find("TransferError", Brushes.IndianRed);
+        foreach (var m in markers)
+        {
+            var brush = m.Kind == "disconnect" ? error : m.Kind == "resume" ? muted : ink;
+            double x = X(m.T);
+            dc.DrawLine(new Pen(NetworkChart.Tint(brush, 0xC0), 1.2) { DashStyle = new DashStyle([3, 3], 0) }, new(x, plot.Top), new(x, plot.Bottom));
+        }
+    }
+
+#if DEBUG
+    internal (string Kind, string Key, long T)[] MarkersForVerification => markers.Select(m => (m.Kind, m.Key, m.T)).ToArray();
+    internal (long Start, long End)[] GapsForVerification => gaps;
+    internal (long From, long To) ShownForVerification => (from, to);
+    internal string[] SeriesForVerification => series.Select(s => s.Label + "|" + s.BrushKey + "|" + (s.Data?.Points.Length ?? 0)).ToArray();
+#endif
 }
 
 /// THERM-06, THERM-10: the Thermals view, shared by the Performance strip's Thermals page (page: true, with the spike table
@@ -148,17 +288,23 @@ internal sealed class ThermalsChart : FrameworkElement
 /// the hardware service (HardwareClient) once a second while shown.
 internal sealed class ThermalsView : Grid
 {
-    static readonly (string Label, string Glyph, string Unit, string Cpu, string Gpu)[] Measures =
+    static readonly (string Label, string Glyph, string Unit, (string Label, string Metric, string Brush)[] Series)[] Measures =
     [
-        ("Temperature", "", "°C", "cpu_temp", "gpu_temp"),
-        ("Power", "", "W", "cpu_power", "gpu_power"),
-        ("Usage", "", "%", "cpu_load", "gpu_load"),
+        ("Temperature", "", "°C", [("CPU", "cpu_temp", "Accent"), ("GPU", "gpu_temp", "TransferWarn")]),
+        ("Power", "", "W", [("CPU", "cpu_power", "Accent"), ("GPU", "gpu_power", "TransferWarn")]),
+        ("Usage", "", "%", [("CPU", "cpu_load", "Accent"), ("GPU", "gpu_load", "TransferWarn")]),
+        // THERM-33 (THRM's fan chart): the cooler in THRM's green, the laptop's fans as CPU and GPU.
+        ("Fans", "", "RPM", [("Cooler", "cooler_rpm", "NetworkAllowed"), ("CPU fan", "cpu_fan_rpm", "Accent"), ("GPU fan", "gpu_fan_rpm", "TransferWarn")]),
     ];
     readonly bool page;
     readonly ComboBox range = new() { MinWidth = 120, Margin = new(0, 0, 8, 6), VerticalAlignment = VerticalAlignment.Center };
     readonly Button[] measureButtons;
     readonly WrapPanel chips = new() { Margin = new(0, 2, 0, 6) };
     readonly ThermalsChart chart = new() { MinHeight = 160 };
+    // THERM-33: the graph with each series' peak and average below it, and Reset zoom beside the measures.
+    readonly DockPanel graph = new();
+    readonly WrapPanel summary = new() { Margin = new(0, 4, 0, 0) };
+    readonly Button resetZoom = new() { Content = "Reset zoom", Margin = new(8, 0, 0, 6), VerticalAlignment = VerticalAlignment.Center, Visibility = Visibility.Collapsed };
     readonly ListView spikes = new() { BorderThickness = new(0), Background = Brushes.Transparent };
     readonly ListView stability = new() { BorderThickness = new(0), Background = Brushes.Transparent };
     readonly Button markSeen = new() { Content = "Mark as seen", Margin = new(0, 0, 0, 4), HorizontalAlignment = HorizontalAlignment.Right };
@@ -188,7 +334,7 @@ internal sealed class ThermalsView : Grid
         // Row 0: the range picker and the measure pill (Temperature, Power, Usage).
         range.SetResourceReference(StyleProperty, "PreviewClipCombo"); AutomationProperties.SetName(range, "Thermals range"); range.ToolTip = "Thermals time range";
         TimeWindows.Fill(range, HardwareClient.HistoryKept);
-        range.SelectionChanged += (_, _) => { historyStale = true; _ = RefreshAsync(); };
+        range.SelectionChanged += (_, _) => { chart.ResetZoom(); historyStale = true; _ = RefreshAsync(); };
         bar.Children.Add(range);
         measureButtons = Measures.Select((m, i) =>
         {
@@ -198,11 +344,19 @@ internal sealed class ThermalsView : Grid
         }).ToArray();
         var pill = PerformancePanel.NetworkPill(measureButtons); pill.Margin = new(0, 0, 0, 6);
         bar.Children.Add(pill);
+        resetZoom.SetResourceReference(StyleProperty, "AuxiliaryAction"); AutomationProperties.SetName(resetZoom, "Reset zoom");
+        resetZoom.ToolTip = "Show the whole range again (or double-click the graph)";
+        resetZoom.Click += (_, _) => chart.ResetZoom();
+        bar.Children.Add(resetZoom);
+        chart.ZoomChanged += () => { resetZoom.Visibility = chart.Zoomed ? Visibility.Visible : Visibility.Collapsed; ShowSummary(); };
         Children.Add(bar);
         // Row 1: the value chips.
         AutomationProperties.SetName(chips, "Thermals values"); SetRow(chips, 1); Children.Add(chips);
-        // Row 2: the graph.
-        AutomationProperties.SetName(chart, "Thermals graph"); SetRow(chart, 2); Children.Add(chart);
+        // Row 2: the graph, with the peak and average of each series below it.
+        AutomationProperties.SetName(chart, "Thermals graph"); chart.ToolTip = "Drag on the chart to select a time range";
+        AutomationProperties.SetName(summary, "Thermals peaks and averages");
+        DockPanel.SetDock(summary, Dock.Bottom); graph.Children.Add(summary); graph.Children.Add(chart);
+        SetRow(graph, 2); Children.Add(graph);
         if (page)
         {
             spikesHeading = Heading("Temperature spikes"); SetRow(spikesHeading, 3);
@@ -233,7 +387,7 @@ internal sealed class ThermalsView : Grid
         if (!page) return;
         tab = index;
         bool temps = index == 0;
-        foreach (UIElement e in new UIElement[] { bar, chips, chart, spikesHeading, spikes }) e.Visibility = temps ? Visibility.Visible : Visibility.Collapsed;
+        foreach (UIElement e in new UIElement[] { bar, chips, graph, spikesHeading, spikes }) e.Visibility = temps ? Visibility.Visible : Visibility.Collapsed;
         foreach (UIElement e in new UIElement[] { stabilityHead, stability }) e.Visibility = temps ? Visibility.Collapsed : Visibility.Visible;
         var heights = temps
             ? new[] { GridLength.Auto, GridLength.Auto, new GridLength(3, GridUnitType.Star), GridLength.Auto, new GridLength(2, GridUnitType.Star), new GridLength(0), new GridLength(0) }
@@ -306,9 +460,14 @@ internal sealed class ThermalsView : Grid
                 var m = Measures[measure]; var to = DateTimeOffset.UtcNow; var from = to - span;
                 try
                 {
-                    var cpu = HardwareClient.HistoryAsync(m.Cpu, from, to, cancel.Token);
-                    var gpu = HardwareClient.HistoryAsync(m.Gpu, from, to, cancel.Token);
-                    chart.Set(await cpu, await gpu, from, to, m.Unit);
+                    var requests = m.Series.Select(s => HardwareClient.HistoryAsync(s.Metric, from, to, cancel.Token)).ToArray();
+                    // THERM-33: the events of the range; a service without a timeline shows none.
+                    HardwareEvent[] timeline;
+                    try { timeline = await HardwareClient.TimelineAsync(from, to, cancel.Token); }
+                    catch (InvalidOperationException) { timeline = []; }
+                    var data = await Task.WhenAll(requests);
+                    chart.Set(m.Series.Select((s, i) => new ThermalsChart.Series(s.Label, s.Brush, data[i])).ToArray(), timeline, from, to, m.Unit);
+                    ShowSummary();
                 }
                 catch (Exception ex) when (ex is InvalidOperationException or OperationCanceledException) { historyStale = true; }
             }
@@ -351,6 +510,17 @@ internal sealed class ThermalsView : Grid
         if (now.MaxGpu is { } maxGpu) Add("Max GPU " + ThermalsMetrics.Temp(maxGpu), Tone(maxGpu, settings.GpuHot, "TransferWarn"), since);
     }
 
+    /// THERM-33 (THRM HistorySummary): each series' peak and average over the shown span, or that it has no data yet.
+    void ShowSummary()
+    {
+        summary.Children.Clear();
+        foreach (var (label, brush, peak, average) in chart.Summary())
+        {
+            string text = peak is { } p && average is { } a ? $"{label} peak {chart.Value(p)} · avg {chart.Value(a)}" : $"{label}: no data yet";
+            summary.Children.Add(PerformanceDetailBar.Chip(text, brush));
+        }
+    }
+
     static string Number(double? v, string suffix = "") => v is { } x ? x.ToString("0", CultureInfo.CurrentCulture) + suffix : "";
 
     void ShowSpikes(HardwareSpike[] rows) => spikes.ItemsSource = rows.Select(s => new ThermalsSpikeRow
@@ -391,7 +561,12 @@ internal sealed class ThermalsView : Grid
     internal void MeasureForVerification(int index) => SelectMeasure(index);
     internal void MarkSeenForVerification() => MarkSeen();
     internal int TabForVerification => tab;
-    internal bool ChartShownForVerification => chart.Visibility == Visibility.Visible;
+    internal bool ChartShownForVerification => graph.Visibility == Visibility.Visible;
+    internal ThermalsChart ChartForVerification => chart;
+    internal string[] SummaryForVerification => summary.Children.OfType<Border>().Select(b => ((TextBlock)b.Child).Text).ToArray();
+    internal bool ResetZoomShownForVerification => resetZoom.Visibility == Visibility.Visible;
+    internal void RangeForVerification(int index) => range.SelectedIndex = index;
+    internal void ResetZoomForVerification() => resetZoom.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
     internal bool StabilityShownForVerification => stability.Visibility == Visibility.Visible;
     internal async Task RefreshForVerificationAsync() { historyStale = true; spikesDue = true; await RefreshAsync(); }
 #else

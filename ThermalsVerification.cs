@@ -133,6 +133,8 @@ public partial class MainWindow
             try { await p.WaitForExitAsync(wait.Token); return p.ExitCode == 0; }
             catch (OperationCanceledException) { p.Kill(true); return false; }
         }
+        // THERM-33: an old, a recent and a malformed timeline line before the service first starts.
+        var seededTimeline = SeedTimeline(data);
         var fakeThrm = new FakeThrm();
         using var stopThrm = new CancellationTokenSource();
         var thrmServing = fakeThrm.Serve(thrmPipe, stopThrm.Token);
@@ -431,6 +433,8 @@ public partial class MainWindow
             await VerifySchedulesAndShare(data, check);
             await VerifyFlydigi(root, data, check);
             await VerifyLaptopFanReaders(root, data, check);
+            // THERM-33: the fan speed history, the cooler event timeline and the graph's Fans measure, markers and zoom.
+            await VerifyFanHistoryAndTimeline(data, seededTimeline, serviceStarted, performance.ThermalsViewForVerification, check);
 
             // THERM-12, THERM-21: get_thermals and the cooler tools on the --performance-mcp server, through the test pipe.
             await VerifyThermalsMcp(root, check);
@@ -504,6 +508,13 @@ public partial class MainWindow
             int kept = before?.Points.Count(p => p.T < restart.ToUnixTimeMilliseconds()) ?? 0;
             check(stopped && kept > 0 && before.Points.Where(p => p.T < restart.ToUnixTimeMilliseconds()).Any(p => p.Max == 90),
                 $"THERM-03 the console instance stops cleanly when its input closes, and a restarted one answers the history it wrote before ({kept} points before the restart)");
+            // THERM-33: the timeline outlives the restart, which is recorded as a second start.
+            {
+                HardwareEvent[] events = [];
+                await UntilAsync(async () => (events = await TimelineNow(serviceStarted.AddMinutes(-1))).Count(e => e.Key == "coreStarted") >= 2, 15000);
+                check(events.Count(e => e.Key == "coreStarted") >= 2 && events.Any(e => e.Key == "resumeFromSleep" && e.T < restart.ToUnixTimeMilliseconds()),
+                    "THERM-33 the timeline is kept on disk: a restarted service answers the events from before it and records its own start: " + events.Count(e => e.Key == "coreStarted"));
+            }
 
             // THERM-28 on the restarted instance: the fan stop itself takes 800 ms to be accepted and is never answered. The stop
             // still ends within its one time limit (not 800 ms plus a full answer wait) and reports what it could not do.
@@ -1804,6 +1815,160 @@ public partial class MainWindow
         using var reader = new StreamReader(stream);
         return reader.ReadToEnd();
     }
+    /// THERM-33: the timeline file the first service start finds: an event older than 400 days, one 10 days old and a line
+    /// that is not an event, so the start drops the old one, skips the bad line and rewrites the file.
+    static (long Old, long Recent) SeedTimeline(string data)
+    {
+        Directory.CreateDirectory(data);
+        long now = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds(), day = 86_400_000L;
+        (long old, long recent) = (now - 401 * day, now - 10 * day);
+        File.WriteAllLines(Path.Combine(data, "timeline.jsonl"),
+        [
+            $"{{\"t\":{old},\"kind\":\"disconnect\",\"key\":\"deviceDisconnected\"}}",
+            $"{{\"t\":{recent},\"kind\":\"profile\",\"key\":\"curveSwitched\"}}",
+            "not an event",
+        ]);
+        return (old, recent);
+    }
+
+    static async Task<HardwareEvent[]> TimelineNow(DateTimeOffset from)
+    {
+        using var c = new CancellationTokenSource(3000);
+        try { return await HardwareClient.TimelineAsync(from, DateTimeOffset.UtcNow.AddSeconds(5), c.Token) ?? []; }
+        catch (Exception e) when (e is InvalidOperationException or OperationCanceledException) { return []; }
+    }
+
+    static async Task<HardwareSeries> HistoryNow(string metric, TimeSpan back)
+    {
+        using var c = new CancellationTokenSource(3000);
+        try { return await HardwareClient.HistoryAsync(metric, DateTimeOffset.UtcNow - back, DateTimeOffset.UtcNow, c.Token); }
+        catch (Exception e) when (e is InvalidOperationException or OperationCanceledException) { return null; }
+    }
+
+    // THERM-33: fan speed history and the cooler event timeline, on the fixture's fans and the fake cooler, and the Thermals
+    // graph's Fans measure, markers, gaps, zoom and peaks.
+    static async Task VerifyFanHistoryAndTimeline(string data, (long Old, long Recent) seeded, DateTimeOffset serviceStarted, ThermalsView view, Action<bool, string> check)
+    {
+        // The start: the seeded old event dropped by age, the bad line skipped, the file rewritten, the start recorded.
+        var startup = await TimelineNow(serviceStarted.AddDays(-30));
+        string[] fileLines = SharedLines(Path.Combine(data, "timeline.jsonl"));
+        check(startup.Any(e => e.T == seeded.Recent && e.Key == "curveSwitched") && startup.Any(e => e.Key == "coreStarted") && fileLines.Length > 0
+            && !fileLines.Any(l => l.Contains("not an event")) && !fileLines.Any(l => l.Contains(seeded.Old.ToString(CultureInfo.InvariantCulture))),
+            "THERM-33 events are kept 400 days: at the start an event of 10 days ago is kept, one of 401 days ago is dropped, the file is rewritten without it and the start is recorded: "
+                + string.Join(", ", startup.Select(e => e.Key)));
+        check(startup.Where(e => e.T >= serviceStarted.ToUnixTimeMilliseconds() - 60_000).Any(e => e.Key == "curveSwitched"),
+            "THERM-33 the curves switched earlier in this run (by you and by a schedule) are on the timeline: " + startup.Count(e => e.Key == "curveSwitched"));
+
+        // Control on the curve and connected; put back as it was at the end.
+        var was = await CoolerStatusNow();
+        await CoolerClient.SetAsync(new { enabled = true, mode = "curve" }, CancellationToken.None);
+        bool connected = await UntilTrue(async () => (await CoolerStatusNow()) is { State: "connected", CurrentRpm: > 0 }, 30000);
+
+        // (1) The fan speeds recorded with every sample and answered by history.
+        HardwareSeries coolerRpm = null, cpuFan = null, gpuFan = null;
+        bool recorded = await UntilTrue(async () =>
+        {
+            coolerRpm = await HistoryNow("cooler_rpm", TimeSpan.FromMinutes(10));
+            cpuFan = await HistoryNow("cpu_fan_rpm", TimeSpan.FromMinutes(10));
+            gpuFan = await HistoryNow("gpu_fan_rpm", TimeSpan.FromMinutes(10));
+            return coolerRpm?.Points.Any(p => p.Avg > 0) == true && cpuFan?.Points.Any(p => p.Avg > 0) == true && gpuFan?.Points.Any(p => p.Avg > 0) == true;
+        }, 15000);
+        check(connected && recorded && File.Exists(Path.Combine(data, "fans-10s.bin")),
+            $"THERM-33 the cooler's measured speed and the laptop's CPU and GPU fans are recorded every sample and answered by history, in their own files: {coolerRpm?.Points.Length} / {cpuFan?.Points.Length} / {gpuFan?.Points.Length} points");
+        // The old history files keep their row size (7 metrics: 8 + 7 × 8 bytes).
+        long tenSeconds = new FileInfo(Path.Combine(data, "history-10s.bin")).Length;
+        check(tenSeconds % 64 == 0, "THERM-33 the temperature history files keep their format (64-byte rows): " + tenSeconds);
+
+        // (2) Each event once, in order.
+        var mark = DateTimeOffset.UtcNow.AddMilliseconds(-50);
+        static async Task Power(string what) { using var c = new CancellationTokenSource(10000); await HardwareClient.Shared.RequestAsync("cooler_power", new { @event = what }, c.Token); }
+        await CoolerClient.SetAsync(new { profile = "quiet" }, CancellationToken.None);
+        await CoolerClient.SetAsync(new { profile = "performance" }, CancellationToken.None);
+        await CoolerClient.SetAsync(new { mode = "gear" }, CancellationToken.None);
+        await CoolerClient.SetAsync(new { mode = "curve" }, CancellationToken.None);
+        await CoolerClient.SetAsync(new { connection = "disconnect" }, CancellationToken.None);
+        await CoolerClient.SetAsync(new { connection = "connect" }, CancellationToken.None);
+        bool reconnected = await UntilTrue(async () => (await CoolerStatusNow()) is { State: "connected" }, 30000);
+        // Sleep, then both of Windows' resume notices of one wake: one resume event.
+        await Power("suspend"); await Power("resume_automatic"); await Power("resume");
+        bool back = await UntilTrue(async () => (await CoolerStatusNow()) is { State: "connected" }, 40000);
+        var timeline = await TimelineNow(mark);
+        string[] keys = timeline.Select(e => e.Key).ToArray();
+        int Count(string key) => keys.Count(k => k == key);
+        // The two curve switches within 3 s are one event (THRM AddEvent's dedupe against the last event).
+        string[] expected = ["curveSwitched", "smartControlOff", "smartControlOn", "deviceDisconnected", "deviceConnected", "systemSuspended", "deviceDisconnected", "resumeFromSleep", "deviceConnected"];
+        bool inOrder = keys.Length == expected.Length && keys.SequenceEqual(expected);
+        check(reconnected && back && inOrder && timeline.Zip(timeline.Skip(1)).All(p => p.First.T <= p.Second.T)
+            && timeline.All(e => e.Kind == (e.Key switch { "deviceDisconnected" => "disconnect", "systemSuspended" or "resumeFromSleep" => "resume", "curveSwitched" => "profile", _ => "mode" })),
+            "THERM-33 each event is recorded once with THRM's kind, oldest first: curve switched by you, automatic control off and on, Disconnect and Connect by you, sleep with the hand-off, resume and the reconnect: "
+                + string.Join(", ", keys));
+        check(Count("curveSwitched") == 1 && Count("resumeFromSleep") == 1, "THERM-33 the same event within 3 s is one event (two curve switches), and a wake's two resume notices give one resume");
+
+        // (3) The Thermals graph: the Fans measure, markers, zoom kept across measures and reset, peaks and averages.
+        view.MeasureForVerification(3);
+        var chart = view.ChartForVerification;
+        await UntilTrue(async () => { await view.RefreshForVerificationAsync(); return chart.SeriesForVerification.Length == 3 && chart.MarkersForVerification.Length > 0; }, 8000);
+        string[] fanSeries = chart.SeriesForVerification;
+        check(fanSeries.Length == 3 && fanSeries[0].StartsWith("Cooler|NetworkAllowed|") && fanSeries[1].StartsWith("CPU fan|Accent|") && fanSeries[2].StartsWith("GPU fan|TransferWarn|")
+            && fanSeries.All(s => int.Parse(s.Split('|')[2], CultureInfo.InvariantCulture) > 0) && chart.Scale.High > 0,
+            "THERM-33 the Fans measure shows the cooler (green), the CPU fan (accent) and the GPU fan (orange) in RPM: " + string.Join(", ", fanSeries));
+        var shownKeys = chart.MarkersForVerification.Select(m => m.Key).ToArray();
+        check(shownKeys.Contains("deviceDisconnected") && shownKeys.Contains("systemSuspended") && shownKeys.Contains("curveSwitched"),
+            "THERM-33 every measure marks the events of the range: " + string.Join(", ", shownKeys.Distinct()));
+        string[] summary = view.SummaryForVerification;
+        check(summary.Length == 3 && summary.All(s => s.Contains(" peak ") && s.Contains(" · avg ") && s.EndsWith(" RPM")) && summary[1].StartsWith("CPU fan peak ") && summary[2].StartsWith("GPU fan peak "),
+            "THERM-33 below the graph each series shows its peak and average: " + string.Join(" | ", summary));
+        var (shownFrom, shownTo) = chart.ShownForVerification;
+        long zoomFrom = mark.ToUnixTimeMilliseconds() - 30_000, zoomTo = shownTo;
+        chart.ZoomTo(zoomFrom, zoomTo);
+        bool zoomed = chart.Zoomed && view.ResetZoomShownForVerification && chart.ShownForVerification == (zoomFrom, zoomTo);
+        view.MeasureForVerification(0);
+        await view.RefreshForVerificationAsync();
+        bool kept = chart.Zoomed && chart.ShownForVerification == (zoomFrom, zoomTo) && chart.SeriesForVerification is [var cpuLine, _] && cpuLine.StartsWith("CPU|Accent|")
+            && chart.MarkersForVerification.Any(m => m.Key == "deviceDisconnected");
+        view.ResetZoomForVerification();
+        bool reset = !chart.Zoomed && !view.ResetZoomShownForVerification && chart.ShownForVerification.From < zoomFrom;
+        chart.ZoomTo(zoomFrom, zoomTo);
+        view.RangeForVerification(1);
+        await view.RefreshForVerificationAsync();
+        bool rangeReset = !chart.Zoomed;
+        view.RangeForVerification(0);
+        check(zoomed && kept && reset && rangeReset && shownTo > shownFrom,
+            $"THERM-33 a zoom is kept when the measure changes (with the temperature series and the markers), Reset zoom returns to the range and choosing another range resets it: {zoomed} / {kept} / {reset} / {rangeReset}");
+
+        // The chart's own rules on readings it is given: gaps, the marker cap and priority, positive-only peaks.
+        long t0 = DateTimeOffset.UtcNow.AddMinutes(-10).ToUnixTimeMilliseconds();
+        var points = Enumerable.Range(0, 300).Where(i => i is < 100 or >= 160).Select(i => (t0 + i * 1000L, (double?)(i == 50 ? 0 : 1000 + i), (double?)(1000 + i))).ToArray();
+        var probe = new ThermalsChart();
+        HardwareEvent E(int s, string kind, string key) => new(t0 + s * 1000L, kind, key);
+        HardwareEvent[] many =
+        [
+            .. Enumerable.Range(0, 6).Select(i => E(10 + i, "mode", "smartControlOn")),
+            .. Enumerable.Range(0, 5).Select(i => E(20 + i, "profile", "curveSwitched")),
+            .. Enumerable.Range(0, 4).Select(i => E(30 + i, "resume", "resumeFromSleep")),
+            .. Enumerable.Range(0, 3).Select(i => E(40 + i, "disconnect", "deviceDisconnected")),
+        ];
+        probe.Set([new("Cooler", "NetworkAllowed", new HardwareSeries("cooler_rpm", 1, points))], many,
+            DateTimeOffset.FromUnixTimeMilliseconds(t0), DateTimeOffset.FromUnixTimeMilliseconds(t0 + 300_000), "RPM");
+        var gaps = probe.GapsForVerification;
+        var picked = probe.MarkersForVerification;
+        var stats = probe.Summary()[0];
+        check(gaps is [var g] && g.Start == t0 + 99_000 && g.End == t0 + 160_000,
+            "THERM-33 a stretch without readings longer than three times their spacing and 30 s is a recording gap: " + string.Join(", ", gaps.Select(x => $"{(x.Start - t0) / 1000}..{(x.End - t0) / 1000} s")));
+        check(picked.Length == ThermalsChart.MarkerCap && picked.Count(m => m.Kind == "disconnect") == 3 && picked.Count(m => m.Kind == "resume") == 4
+            && picked.Count(m => m.Kind == "profile") == 5 && picked.Count(m => m.Kind == "mode") == 0 && picked.Zip(picked.Skip(1)).All(p => p.First.T <= p.Second.T),
+            "THERM-33 at most 12 markers, chosen as THRM does (disconnect, then sleep and resume, then curve, then mode): " + string.Join(", ", picked.GroupBy(m => m.Kind).Select(x => x.Key + " " + x.Count())));
+        var fewer = ThermalsChart.Markers(Enumerable.Range(0, 14).Select(i => E(i, "mode", "smartControlOn")));
+        check(fewer.Length == 12 && fewer[0].T == t0 + 2000, "THERM-33 within a kind the newest are kept");
+        check(stats.Peak == 1299 && stats.Average is > 1000 and < 1300 && points.Count(p => p.Item2 == 0) == 1,
+            $"THERM-33 the peak and average count only readings above zero (THRM summarizeHistoryPoints): peak {stats.Peak}, average {stats.Average:0.0}");
+        await CoolerClient.SetAsync(new { enabled = was?.Enabled ?? true, mode = was?.Config?.Mode ?? "curve" }, CancellationToken.None);
+        await UntilTrue(async () => (await CoolerStatusNow()) is { State: "connected" } || was?.Enabled == false, 30000);
+        var empty = new ThermalsChart();
+        empty.Set([new("GPU fan", "TransferWarn", new HardwareSeries("gpu_fan_rpm", 1, []))], [], DateTimeOffset.UtcNow.AddMinutes(-5), DateTimeOffset.UtcNow, "RPM");
+        check(empty.Summary() is [{ Peak: null, Average: null }], "THERM-33 a series without readings has no data yet");
+    }
+
     static string[] SharedLines(string path) => SharedText(path).Split('\n', StringSplitOptions.RemoveEmptyEntries).Select(l => l.TrimEnd('\r')).ToArray();
 
     // THERM-12: the MCP tool, read only, against the console instance's test pipe (the child inherits it).
@@ -1836,6 +2001,12 @@ public partial class MainWindow
             && answer.Data.GetProperty("spikes").ValueKind is JsonValueKind.Object or JsonValueKind.Array && answer.Data.GetProperty("stability").ValueKind == JsonValueKind.Array
             && answer.Data.GetProperty("stability_available").ValueKind is JsonValueKind.True or JsonValueKind.False;
         check(shaped, "THERM-12 get_thermals answers the reading, maximums, health, a metric's history, the spikes and the stability events" + (shaped ? "" : ": " + answer.Text[..Math.Min(300, answer.Text.Length)]));
+        // THERM-33: the fan speeds and the cooler events of the range.
+        var fans = Result(await Call("tools/call", new { name = "get_thermals", arguments = new { metric = "cooler_rpm", last_minutes = 30, limit = 5 } }));
+        bool fanShaped = !fans.Error && fans.Data.GetProperty("history").GetProperty("metric").GetString() == "cooler_rpm"
+            && fans.Data.GetProperty("events") is { ValueKind: JsonValueKind.Array } ev && ev.GetArrayLength() > 0
+            && ev.EnumerateArray().Any(e => e.GetProperty("event").GetString() == "Device disconnected" && e.GetProperty("kind").GetString() == "disconnect");
+        check(fanShaped, "THERM-33 get_thermals answers the cooler's speed history and the cooler events of the range" + (fanShaped ? "" : ": " + fans.Text[..Math.Min(300, fans.Text.Length)]));
         var bad = Result(await Call("tools/call", new { name = "get_thermals", arguments = new { metric = "fan_rpm" } }));
         check(bad.Error && bad.Text.Contains("metric must be one of"), "THERM-12 an unknown metric is refused: " + bad.Text);
 

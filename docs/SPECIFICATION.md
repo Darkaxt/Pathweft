@@ -1,6 +1,10 @@
 # Pathweft specification
 
-Version 1.201 - 2026-12-16. Owner: Darkaxt.
+Version 1.202 - 2026-12-16. Owner: Darkaxt.
+
+### Fan speed history and the cooler event timeline as THRM has them (S213)
+
+Owner (2026-12-15): "THRM is open source, there is no reason our replica should not be mimicking all the logic" (GitHub issue 66, the features, second part). Spec 1.202 adds THERM-33 in [THERMALS.md](THERMALS.md): the cooler's and the laptop fans' speeds kept in the hardware service's history, THRM's event timeline (connect, disconnect, automatic control, curve switches, sleep, resume, service start) shown on the Thermals graph, a Fans measure, recording gaps, drag-to-zoom and each series' peak and average.
 
 ### Cooler schedules, share codes, Flydigi Space Station and laptop fan readers as THRM has them (S212)
 
