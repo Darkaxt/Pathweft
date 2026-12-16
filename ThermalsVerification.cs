@@ -983,14 +983,14 @@ public partial class MainWindow
             File.WriteAllText(coolerLog + ".stuckgear", "");
             await CoolerClient.SetAsync(new { connection = "connect" }, CancellationToken.None);
             var waitingForTemp = await CoolerStatusNow();
-            string stuck = null;
-            try { await CoolerClient.SetAsync(new { mode = "gear", gear = "standard" }, CancellationToken.None); } catch (InvalidOperationException e) { stuck = e.Message; }
+            string waitRefusal = null;
+            try { await CoolerClient.SetAsync(new { mode = "gear", gear = "standard" }, CancellationToken.None); } catch (InvalidOperationException e) { waitRefusal = e.Message; }
             var afterStuck = await CoolerStatusNow();
             File.Delete(coolerLog + ".stuckgear");
             File.Delete(fixturePath + ".stall");
-            check(waitingForTemp is { State: "connected" } && stuck?.Contains("acknowledged gear 2") == true && afterStuck?.Config is { Mode: "curve", Gear: "extreme" },
+            check(waitingForTemp is { State: "connected" } && waitRefusal?.Contains("acknowledged gear 2") == true && afterStuck?.Config is { Mode: "curve", Gear: "extreme" },
                 "THERM-29 while the curve waits for its first temperature, a gear the cooler acknowledges without switching to is refused and the settings keep the curve: "
-                + stuck + " " + afterStuck?.Config?.Mode + " " + afterStuck?.Config?.Gear);
+                + waitRefusal + " " + afterStuck?.Config?.Mode + " " + afterStuck?.Config?.Gear);
             await Until(async () => (await CoolerStatusNow()) is { CommandedRpm: 2600 }, 30000);
 
             // THERM-29 (audit, issue 74): a cooler already under realtime control at 0 RPM keeps 0 after connecting until the next
