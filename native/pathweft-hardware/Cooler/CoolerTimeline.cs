@@ -28,31 +28,49 @@ internal sealed class CoolerTimeline
     private bool repair;
     private string lastKind, lastKey;
     private long lastAt;
+    private bool loaded;
 
     public CoolerTimeline(string directory, ServiceLog log)
     {
         path = Path.Combine(directory, "timeline.jsonl");
         this.log = log;
+        Load();
+    }
+
+    /// Reads the file whole and merges it with the events recorded while it could not be read. Until a read succeeds
+    /// (a locked or unreadable file at the start) the file is never written, so its kept events are not replaced by this
+    /// run's alone (issue 110); the events stay in memory and every later event tries the read again.
+    private bool Load()
+    {
         try
         {
-            if (!File.Exists(path)) return;
-            long now = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
-            foreach (string line in File.ReadLines(path))
+            var read = new List<Event>(); int count = 0; bool damaged = false;
+            if (File.Exists(path))
             {
-                lines++;
-                Event e;
-                try { e = JsonSerializer.Deserialize<Event>(line, Protocol.Json); }
-                catch (JsonException) { repair = true; continue; }
-                if (e?.Kind == null || e.Key == null || e.T > now + (long)ClockTolerance.TotalMilliseconds) { repair = true; continue; }
-                events.Add(e);
+                long now0 = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
+                foreach (string line in File.ReadLines(path))
+                {
+                    count++;
+                    Event e;
+                    try { e = JsonSerializer.Deserialize<Event>(line, Protocol.Json); }
+                    catch (JsonException) { damaged = true; continue; }
+                    if (e?.Kind == null || e.Key == null || e.T > now0 + (long)ClockTolerance.TotalMilliseconds) { damaged = true; continue; }
+                    read.Add(e);
+                }
+                using var file = File.OpenRead(path);
+                if (file.Length > 0) { file.Seek(-1, SeekOrigin.End); if (file.ReadByte() != '\n') damaged = true; }
             }
-            using (var file = File.OpenRead(path))
-                if (file.Length > 0) { file.Seek(-1, SeekOrigin.End); if (file.ReadByte() != '\n') repair = true; }
+            long now = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
+            // Events recorded while the file was unreadable are not in it yet: they force the rewrite that adds them.
+            bool pending = events.Count > 0;
+            events.InsertRange(0, read);
             events.Sort((a, b) => a.T.CompareTo(b.T));
             Prune(now);
+            loaded = true; lines = count; repair = damaged || pending;
             if (repair || lines > 2 * events.Count) { Compact(); repair = false; }
+            return true;
         }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { log.Write("Timeline: " + ex.Message); }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { log.Write("Timeline: " + ex.Message); return false; }
     }
 
     /// Records an event now; the same kind and key as the last event within 3 s is folded into it (THRM AddEvent).
@@ -67,6 +85,8 @@ internal sealed class CoolerTimeline
             var e = new Event(now, kind, key);
             events.Add(e);
             Prune(now);
+            // Not read yet: keep the event in memory and try the read again (it merges and writes the events on success).
+            if (!loaded) { Load(); return; }
             try
             {
                 if (repair) Compact();
@@ -87,7 +107,11 @@ internal sealed class CoolerTimeline
         if (from >= to) throw new RequestException("invalid timeline range");
         long start = from.ToUnixTimeMilliseconds(), end = to.ToUnixTimeMilliseconds();
         lock (sync)
+        {
+            // A file that could not be read at the start is read (and merged) as soon as it can be (issue 110).
+            if (!loaded) Load();
             return new { ok = true, events = events.Where(e => e.T >= start && e.T <= end).OrderBy(e => e.T).Select(e => new { t = e.T, kind = e.Kind, key = e.Key }).ToArray() };
+        }
     }
 
     /// Kept as long as the longest history tier (400 days).

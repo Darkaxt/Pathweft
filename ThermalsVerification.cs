@@ -492,6 +492,8 @@ public partial class MainWindow
                 || l.Contains("FA4E00000001") || l.Contains("10203040506070")),
                 "THERM-30 the service log never holds the cooler's serial number or device ID, in either form, and the link snapshot after a Refresh withholds the identity answers (audit issue 77)");
             var restart = DateTimeOffset.UtcNow;
+            // Issue 110: the event file is locked while the restarted service starts, so its start cannot read it.
+            var timelineLock = new FileStream(Path.Combine(data, "timeline.jsonl"), FileMode.Open, FileAccess.Read, FileShare.None);
             service = Service();
             using var fresh = new NetworkClient(pipe, "hardware service");
             HardwareSeries before = null;
@@ -509,12 +511,18 @@ public partial class MainWindow
             int kept = before?.Points.Count(p => p.T < restart.ToUnixTimeMilliseconds()) ?? 0;
             check(stopped && kept > 0 && before.Points.Where(p => p.T < restart.ToUnixTimeMilliseconds()).Any(p => p.Max == 90),
                 $"THERM-03 the console instance stops cleanly when its input closes, and a restarted one answers the history it wrote before ({kept} points before the restart)");
-            // THERM-33: the timeline outlives the restart, which is recorded as a second start.
+            // THERM-33: the timeline outlives the restart, which is recorded as a second start, also when the file was locked
+            // while the service started: the kept events are read once it unlocks and nothing of them is replaced (issue 110).
+            timelineLock.Dispose();
             {
                 HardwareEvent[] restartTimeline = [];
                 await UntilAsync(async () => (restartTimeline = await TimelineNow(serviceStarted.AddMinutes(-1))).Count(e => e.Key == "coreStarted") >= 2, 15000);
                 check(restartTimeline.Count(e => e.Key == "coreStarted") >= 2 && restartTimeline.Any(e => e.Key == "resumeFromSleep" && e.T < restart.ToUnixTimeMilliseconds()),
                     "THERM-33 the timeline is kept on disk: a restarted service answers the restartTimeline from before it and records its own start: " + restartTimeline.Count(e => e.Key == "coreStarted"));
+                string[] afterLock = SharedLines(Path.Combine(data, "timeline.jsonl"));
+                check(serviceLines.Length > 0 && SharedLines(Path.Combine(data, "service.log")).Any(l => l.Contains("Timeline:"))
+                    && afterLock.Count(l => l.Contains("\"coreStarted\"")) >= 2 && afterLock.Any(l => l.Contains("\"resumeFromSleep\"")) && afterLock.Any(l => l.Contains("\"curveSwitched\"")),
+                    $"THERM-33 a restart that cannot read the locked event file keeps its start in memory and, once the file unlocks, merges it with the kept events instead of replacing them (issue 110): {afterLock.Length} lines");
             }
 
             // THERM-28 on the restarted instance: the fan stop itself takes 800 ms to be accepted and is never answered. The stop

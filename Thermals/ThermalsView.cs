@@ -473,7 +473,8 @@ internal sealed class ThermalsView : Grid
             {
                 historyStale = false; lastHistory = Environment.TickCount64;
                 var m = Measures[measure]; var to = DateTimeOffset.UtcNow; var from = to - span;
-                if (pinned is { } held) { from = DateTimeOffset.FromUnixTimeMilliseconds(held.From); to = DateTimeOffset.FromUnixTimeMilliseconds(held.To); }
+                var asked = pinned;
+                if (asked is { } held) { from = DateTimeOffset.FromUnixTimeMilliseconds(held.From); to = DateTimeOffset.FromUnixTimeMilliseconds(held.To); }
                 try
                 {
                     var requests = m.Series.Select(s => HardwareClient.HistoryAsync(s.Metric, from, to, cancel.Token)).ToArray();
@@ -482,8 +483,13 @@ internal sealed class ThermalsView : Grid
                     try { timeline = await HardwareClient.TimelineAsync(from, to, cancel.Token); }
                     catch (InvalidOperationException) { timeline = []; }
                     var data = await Task.WhenAll(requests);
-                    chart.Set(m.Series.Select((s, i) => new ThermalsChart.Series(s.Label, s.Brush, data[i])).ToArray(), timeline, from, to, m.Unit);
-                    ShowSummary();
+                    // A zoom made or reset while these were read pins another range: drop them and read that one (issue 106).
+                    if (pinned != asked) historyStale = true;
+                    else
+                    {
+                        chart.Set(m.Series.Select((s, i) => new ThermalsChart.Series(s.Label, s.Brush, data[i])).ToArray(), timeline, from, to, m.Unit);
+                        ShowSummary();
+                    }
                 }
                 catch (Exception ex) when (ex is InvalidOperationException or OperationCanceledException) { historyStale = true; }
             }

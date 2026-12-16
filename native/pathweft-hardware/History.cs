@@ -45,9 +45,10 @@ internal sealed class History
         var span = to - from;
         long now = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
         // The tier by the span, but never one whose retention ends after the range starts: ten minutes of yesterday come from
-        // the 10 s tier, and the last 20 minutes from the files when this run has not kept them yet (issue 102).
+        // the 10 s tier, and the last 20 minutes from the files when this run has not kept their start (issue 102). The
+        // in-memory rows are 1 s apart, so they hold the range only when the oldest is within a few seconds of its start.
         int level = span <= TimeSpan.FromMinutes(20) ? -1 : span <= TimeSpan.FromDays(2) ? 0 : span <= TimeSpan.FromDays(31) ? 1 : 2;
-        if (level < 0 && (recent.Count == 0 || recent.Peek().Time > start + 60_000)) level = 0;
+        if (level < 0 && (recent.Count == 0 || recent.Peek().Time > start + 5_000)) level = 0;
         while (level is >= 0 and < 2 && start < now - tiers[level].RetentionMs) level++;
         Tier tier = level < 0 ? null : tiers[level];
         var rows = tier == null ? recent.AsEnumerable() : tier.Rows();
