@@ -721,17 +721,19 @@ public partial class MainWindow
             static bool Has(IEnumerable<string> frames, string cmd, string payload) => frames.Any(f => f.Contains($"\"cmd\":\"{cmd}\"") && f.Contains($"\"payload\":\"{payload}"));
             string fixturePath = Path.Combine(root, "thermals-fixture.jsonl");
 
-            // The ramp moves once per reading: with the readings held, switching to the Quiet curve steps down once, and asking
-            // for the curve again three times does not step again.
-            File.WriteAllText(fixturePath + ".stall", "");
+            // The ramp moves once per reading: from the Quiet curve's 2,000 RPM, with the readings held, switching to the
+            // Performance curve (2,600 RPM at 90 °C) steps up once, and asking for the curve again three times does not step again.
+            // (Going down to Quiet is no test: the speed is clamped to the curve's top, 2,000 RPM, at once.)
             await CoolerClient.SetAsync(new { profile = "quiet" }, CancellationToken.None);
+            bool onQuiet = await Until(async () => (await CoolerStatusNow()) is { CommandedRpm: 2000 }, 20000);
+            File.WriteAllText(fixturePath + ".stall", "");
+            await CoolerClient.SetAsync(new { profile = "performance" }, CancellationToken.None);
             int steppedRpm = (await CoolerStatusNow())?.CommandedRpm ?? -1;
             for (int i = 0; i < 3; i++) await CoolerClient.SetAsync(new { mode = "curve" }, CancellationToken.None);
             int repeatedCurve = (await CoolerStatusNow())?.CommandedRpm ?? -1;
             File.Delete(fixturePath + ".stall");
-            check(steppedRpm is > 2000 and < 2600 && repeatedCurve == steppedRpm,
-                $"THERM-28 the fan speed ramps one step per reading: the Quiet curve steps 2,600 → {steppedRpm} RPM and three more curve requests on the same reading leave it at {repeatedCurve} RPM");
-            await CoolerClient.SetAsync(new { profile = "performance" }, CancellationToken.None);
+            check(onQuiet && steppedRpm is > 2000 and < 2600 && repeatedCurve == steppedRpm,
+                $"THERM-28 the fan speed ramps one step per reading: the Performance curve steps 2,000 → {steppedRpm} RPM and three more curve requests on the same reading leave it at {repeatedCurve} RPM");
             await Until(async () => (await CoolerStatusNow()) is { CommandedRpm: 2600 }, 20000);
 
             // The sensor readings stop: after three update intervals without a fresh reading the fan goes to the curve's top.
