@@ -45,15 +45,22 @@ internal sealed class History
         var span = to - from;
         long now = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
         // The tier by the span, but never one whose retention ends after the range starts: ten minutes of yesterday come from
-        // the 10 s tier, and the last 20 minutes from the files when this run has not kept their start (issue 102). The
-        // in-memory rows are 1 s apart, so they hold the range only when the oldest is within a few seconds of its start.
+        // the 10 s tier (issue 102).
         int level = span <= TimeSpan.FromMinutes(20) ? -1 : span <= TimeSpan.FromDays(2) ? 0 : span <= TimeSpan.FromDays(31) ? 1 : 2;
-        if (level < 0 && (recent.Count == 0 || recent.Peek().Time > start + 5_000)) level = 0;
+        if (level < 0 && start < now - tiers[0].RetentionMs) level = 0;
         while (level is >= 0 and < 2 && start < now - tiers[level].RetentionMs) level++;
         Tier tier = level < 0 ? null : tiers[level];
-        var rows = tier == null ? recent.AsEnumerable() : tier.Rows();
+        IEnumerable<Row> rows;
+        if (tier != null) rows = tier.Rows();
+        else
+        {
+            // The 1 s rows this run holds, after the 10 s rows for any part of the range before the oldest of them (after a
+            // restart, or at the 20-minute edge), so no kept reading of the range is missed (issue 102).
+            long oldest = recent.Count == 0 ? long.MaxValue : recent.Peek().Time;
+            rows = oldest > start ? tiers[0].Rows().Where(r => r.Time < oldest).Concat(recent) : recent;
+        }
         // Clip the data to retention even if the persisted file has not yet been compacted.
-        start = Math.Max(start, now - (tier?.RetentionMs ?? 1_200_000));
+        start = Math.Max(start, now - (tier ?? tiers[0]).RetentionMs);
         return new
         {
             ok = true, step_s = tier?.Step ?? 1,

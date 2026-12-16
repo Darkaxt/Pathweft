@@ -513,6 +513,12 @@ public partial class MainWindow
                 $"THERM-03 the console instance stops cleanly when its input closes, and a restarted one answers the history it wrote before ({kept} points before the restart)");
             // THERM-33: the timeline outlives the restart, which is recorded as a second start, also when the file was locked
             // while the service started: the kept events are read once it unlocks and nothing of them is replaced (issue 110).
+            // Issue 111: while the file cannot be read the timeline answers an error, not an empty list.
+            bool lockedAnswer;
+            using (var c = new CancellationTokenSource(3000))
+                try { lockedAnswer = await HardwareClient.TimelineAsync(restart.AddDays(-30), DateTimeOffset.UtcNow, c.Token) == null; }
+                catch (InvalidOperationException) { lockedAnswer = true; }
+            check(lockedAnswer, "THERM-33 while the event file cannot be read the timeline answers an error, not an empty list of events (issue 111)");
             timelineLock.Dispose();
             {
                 HardwareEvent[] restartTimeline = [];

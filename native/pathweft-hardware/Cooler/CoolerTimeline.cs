@@ -45,21 +45,27 @@ internal sealed class CoolerTimeline
         try
         {
             var read = new List<Event>(); int count = 0; bool damaged = false;
-            if (File.Exists(path))
-            {
-                long now0 = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
-                foreach (string line in File.ReadLines(path))
+            // Opened directly: only a missing file is an empty timeline. Any other failure (a lock, an unreadable file or
+            // folder) leaves it unread, so it is never replaced (issue 110).
+            FileStream file;
+            try { file = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete); }
+            catch (Exception ex) when (ex is FileNotFoundException or DirectoryNotFoundException) { file = null; }
+            if (file != null)
+                using (file)
                 {
-                    count++;
-                    Event e;
-                    try { e = JsonSerializer.Deserialize<Event>(line, Protocol.Json); }
-                    catch (JsonException) { damaged = true; continue; }
-                    if (e?.Kind == null || e.Key == null || e.T > now0 + (long)ClockTolerance.TotalMilliseconds) { damaged = true; continue; }
-                    read.Add(e);
+                    long now0 = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
+                    using (var reader = new StreamReader(file, leaveOpen: true))
+                        for (string line; (line = reader.ReadLine()) != null;)
+                        {
+                            count++;
+                            Event e;
+                            try { e = JsonSerializer.Deserialize<Event>(line, Protocol.Json); }
+                            catch (JsonException) { damaged = true; continue; }
+                            if (e?.Kind == null || e.Key == null || e.T > now0 + (long)ClockTolerance.TotalMilliseconds) { damaged = true; continue; }
+                            read.Add(e);
+                        }
+                    if (file.Length > 0) { file.Seek(-1, SeekOrigin.End); if (file.ReadByte() != '\n') damaged = true; }
                 }
-                using var file = File.OpenRead(path);
-                if (file.Length > 0) { file.Seek(-1, SeekOrigin.End); if (file.ReadByte() != '\n') damaged = true; }
-            }
             long now = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
             // Events recorded while the file was unreadable are not in it yet: they force the rewrite that adds them.
             bool pending = events.Count > 0;
@@ -109,7 +115,7 @@ internal sealed class CoolerTimeline
         lock (sync)
         {
             // A file that could not be read at the start is read (and merged) as soon as it can be (issue 110).
-            if (!loaded) Load();
+            if (!loaded && !Load()) throw new RequestException("the event file cannot be read");
             return new { ok = true, events = events.Where(e => e.T >= start && e.T <= end).OrderBy(e => e.T).Select(e => new { t = e.T, kind = e.Kind, key = e.Key }).ToArray() };
         }
     }
