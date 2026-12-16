@@ -267,8 +267,7 @@ internal sealed class CoolerChangeWindow : Window
         {
             string automation=$"{Label(c.Setting)}: {c.Before} → {c.After}",verdict=c.Before==c.After?"Unchanged":"Changes";
             list.Children.Add((c.Before?.Length??0)>40||(c.After?.Length??0)>40
-                ?MaintenanceDialogParts.Row(Label(c.Setting),$"{c.Before??"none"}
-→ {c.After??"none"}",automation,MaintenanceDialogParts.Pill(verdict,"Accent"))
+                ?MaintenanceDialogParts.Row(Label(c.Setting),$"{c.Before??"none"}\n→ {c.After??"none"}",automation,MaintenanceDialogParts.Pill(verdict,"Accent"))
                 :MaintenanceDialogParts.Row(Label(c.Setting),verdict,automation,
                     MaintenanceDialogParts.Pill(c.Before??"none","Muted"),MaintenanceDialogParts.Pill("→","Muted"),MaintenanceDialogParts.Pill(c.After??"none","Accent")));
         }
@@ -302,7 +301,7 @@ internal sealed class CoolerChangeWindow : Window
 
     async Task<Outcome> Send()
     {
-        string failure=null,outcome=null,partial=null;
+        string failure=null,outcome=null,partly=null;
         try
         {
             var answer=await send();
@@ -316,7 +315,7 @@ internal sealed class CoolerChangeWindow : Window
             if(HardwareClient.Shared.LastError==error.Message&&error.InnerException==null)
             {
                 if(!error.Message.StartsWith(CoolerClient.PartlyApplied,StringComparison.Ordinal))return new("Not applied","The hardware service refused the change: "+error.Message,null);
-                partial=error.Message;
+                partly=error.Message;
             }
             else failure=error.Message;
         }
@@ -324,8 +323,8 @@ internal sealed class CoolerChangeWindow : Window
         CoolerInfo after;
         try{after=await CoolerClient.StatusAsync(CancellationToken.None);}
         catch(Exception error)when(error is InvalidOperationException or OperationCanceledException){return new("Not confirmed",(failure!=null?failure+". ":"")+"The cooler could not be read back: "+error.Message+". Pathweft does not try again.",null);}
-        if(after==null)return new("Not confirmed",(partial!=null?partial+" ":"")+"The hardware service did not answer the read-back. Pathweft does not try again.",null);
-        if(partial!=null)return new("Partly applied",partial+(partial.EndsWith('.')?" ":". ")+"Read back from the hardware service; Pathweft does not try again.",after);
+        if(after==null)return new("Not confirmed",(partly!=null?partly+" ":"")+"The hardware service did not answer the read-back. Pathweft does not try again.",null);
+        if(partly!=null)return new("Partly applied",partly+(partly.EndsWith('.')?" ":". ")+"Read back from the hardware service; Pathweft does not try again.",after);
         if(confirmed(after))return new("Confirmed","Read back from the hardware service: "+(outcome=="saved"?"saved; it applies while Pathweft controls a connected cooler.":"applied to the cooler."),after);
         return new("Not confirmed",(failure??"The service answered, but the settings read back differ")+". Pathweft does not try again.",after);
     }
