@@ -241,7 +241,7 @@ internal sealed class CoolingView : Grid
     readonly DispatcherTimer timer = new() { Interval = TimeSpan.FromSeconds(1) }, brightnessDelay = new() { Interval = TimeSpan.FromMilliseconds(450) };
     CoolerInfo info;
     string shownConfig;
-    bool busy, filling, dirty;
+    bool busy, filling, dirty, deviceLoading;
     string mode = "curve";
 
     internal CoolingView()
@@ -434,13 +434,14 @@ internal sealed class CoolingView : Grid
         CoolerDeviceDetails details = null;
         string failure = null;
         deviceRefresh.IsEnabled = false;
+        deviceLoading = true;
         try
         {
             using var cancel = new CancellationTokenSource(TimeSpan.FromSeconds(20));
             details = await CoolerClient.DeviceAsync(refresh, cancel.Token);
         }
         catch (Exception ex) when (ex is InvalidOperationException or OperationCanceledException) { failure = ex.Message; }
-        finally { deviceRefresh.IsEnabled = true; }
+        finally { deviceRefresh.IsEnabled = true; deviceLoading = false; }
         var rows = new List<(string Label, string Value)>();
         if (details != null)
         {
@@ -462,6 +463,8 @@ internal sealed class CoolingView : Grid
             deviceGrid.Children.Add(label); deviceGrid.Children.Add(value);
         }
         deviceRows = rows.Select(r => r.Label + ": " + r.Value).ToArray();
+        // The connection may have changed during the read: the status decides whether the panel stays.
+        await RefreshAsync();
     }
 
     TextBlock Label(string text)
@@ -489,7 +492,8 @@ internal sealed class CoolingView : Grid
 
     internal async Task RefreshAsync()
     {
-        if (busy || !IsVisible && !ThermalsViewVerifying) return;
+        // Audit issue 80: no status poll queues behind a device read on the shared pipe (it could time out and hide the panel).
+        if (busy || deviceLoading || !IsVisible && !ThermalsViewVerifying) return;
         busy = true;
         try
         {

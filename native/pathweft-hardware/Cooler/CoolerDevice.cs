@@ -16,7 +16,7 @@ internal sealed record CoolerStatus(int Gear, bool Realtime, int CurrentRpm, int
 /// written to the service log, the status or anything shared outside the PC.
 internal sealed record CoolerDeviceInfo(
     DateTimeOffset ReadAt, string Firmware, int? ThrmFirmware, string ConfigState, string DeviceId, string IdentityMarker,
-    int Tier, int GearLimit, int? RuntimeProfile, int? MeasuredRpm, int? TargetRpm, int[] GearTable, string WorkState,
+    int? Tier, int? GearLimit, int? RuntimeProfile, int? MeasuredRpm, int? TargetRpm, int[] GearTable, string WorkState,
     bool? LightsOn, CoolerHidInfo Hid, string[] ReadErrors);
 
 internal sealed class CoolerException(string message) : Exception(message) { }
@@ -131,7 +131,10 @@ internal sealed class CoolerDevice : IDisposable
             string configState = Read(Cmd.ConfigState, 1) is { } cs
                 ? cs[0] switch { 1 => "not initialized", 2 => "initialized", _ => $"unknown (0x{cs[0]:X2})" } : null;
             string deviceId = Read(Cmd.DeviceId, 6) is { } id ? Colons(id.AsSpan(0, 6)) : null;
-            if (Read(Cmd.Capability, 1) is { } tier) Tier = tier[0];
+            // Audit issue 79: Info holds only what this read answered; the operational caches keep their last good values.
+            int? tierRead = null;
+            int[] tableRead = null;
+            if (Read(Cmd.Capability, 1) is { } tier) { Tier = tier[0]; tierRead = tier[0]; }
             int? runtimeProfile = Read(Cmd.RuntimeProfile, 1) is { } rp ? rp[0] : null;
             string marker = null;
             if (Read(Cmd.IdentityBlock, 13) is { } identity)
@@ -142,12 +145,16 @@ internal sealed class CoolerDevice : IDisposable
             int? measured = null, target = null;
             if (Read(Cmd.RpmState, 4) is { } speeds) { measured = speeds[0] | speeds[1] << 8; target = speeds[2] | speeds[3] << 8; }
             if (Read(Cmd.GearTable, 8) is { } table)
+            {
+                tableRead = new int[4];
                 lock (state)
                     for (int i = 0; i < 4; i++)
                     {
                         int rpm = table[2 * i] | table[2 * i + 1] << 8;
                         gearTable[i] = rpm > 0 ? rpm : null;
+                        tableRead[i] = Math.Max(rpm, 0);
                     }
+            }
             string work = Read(Cmd.WorkMode, 1) is { } wm ? WorkStateName(wm[0]) : null;
             bool? lightsOn = null;
             // THRM seeds its light cache from 0x45, so a strip that is already on is not enabled again.
@@ -155,8 +162,8 @@ internal sealed class CoolerDevice : IDisposable
             CoolerHidInfo hid;
             try { hid = link.Describe(); }
             catch (Exception ex) when (ex is IOException or InvalidOperationException) { hid = null; }
-            Info = new(DateTimeOffset.UtcNow, firmware, thrmFirmware, configState, deviceId, marker, Tier, GearLimit, runtimeProfile,
-                measured, target, GearTable, work, lightsOn, hid, [.. errors]);
+            Info = new(DateTimeOffset.UtcNow, firmware, thrmFirmware, configState, deviceId, marker, tierRead, tierRead != null ? GearLimit : null,
+                runtimeProfile, measured, target, tableRead, work, lightsOn, hid, [.. errors]);
         }
     }
 
@@ -531,7 +538,7 @@ internal sealed class CoolerDevice : IDisposable
                 if (count == 0) continue;
                 if (!CoolerProtocol.TryParse(buffer.AsSpan(0, count), out var frame) || !frame.ChecksumOk)
                 {
-                    Record(false, false, buffer.AsSpan(0, count));
+                    Record(false, false, buffer.AsSpan(0, count), 0);
                     continue;
                 }
                 bool isStatus = frame.Command == Cmd.Status && frame.Payload.Length >= 7;
@@ -541,7 +548,7 @@ internal sealed class CoolerDevice : IDisposable
                     if (isStatus) { lastStatusAt = lastRx; rxCount++; }
                 }
                 if (isStatus) OnStatus(frame.Payload);
-                else Record(false, true, buffer.AsSpan(0, count));
+                else Record(false, true, buffer.AsSpan(0, count), frame.Command);
                 TaskCompletionSource<byte[]> waiter = null;
                 lock (state)
                     if (waiters.TryGetValue(frame.Command, out var queue) && queue.Count > 0) waiter = queue.Dequeue();
@@ -568,9 +575,14 @@ internal sealed class CoolerDevice : IDisposable
         log.Write($"Cooler: {reason}; reconnecting. {LinkSnapshot()}");
     }
 
-    private void Record(bool tx, bool valid, ReadOnlySpan<byte> bytes)
+    private void Record(bool tx, bool valid, ReadOnlySpan<byte> bytes, byte command = 0)
     {
-        string hex = Convert.ToHexString(bytes.Length > 32 ? bytes[..32] : bytes);
+        // Audit issue 77: the device ID (0x04) and identity block (0x0B) answers, and frames that did not parse (which may be
+        // either), keep only their header in the link snapshot that goes to the service log.
+        bool withhold = !tx && (!valid || command is Cmd.DeviceId or Cmd.IdentityBlock);
+        string hex = withhold
+            ? Convert.ToHexString(bytes[..Math.Min(bytes.Length, 4)]) + (bytes.Length > 4 ? $"+{bytes.Length - 4} bytes withheld" : "")
+            : Convert.ToHexString(bytes.Length > 32 ? bytes[..32] : bytes);
         lock (health)
         {
             recent[ringAt++ % recent.Length] = (Stopwatch.GetTimestamp(), tx, valid, hex);

@@ -543,9 +543,15 @@ internal sealed class CoolerControl : IDisposable
         }
         else
         {
+            // Audit issue 81: a refused change away from the lights by temperature keeps its tracking (the setting stays
+            // saved as it was); the shown preset is unknown, so the next reading sends it again.
+            try
+            {
+                if (cfg.Lights == "off") device.LightsOff();
+                else device.UploadLights(CoolerLights.Program(cfg.Lights, cfg.Colours.Select(Rgb.Parse).ToArray(), cfg.LightSpeed, cfg.Brightness));
+            }
+            catch (CoolerException) { lightPreset = -1; throw; }
             ResetSmartLight();
-            if (cfg.Lights == "off") device.LightsOff();
-            else device.UploadLights(CoolerLights.Program(cfg.Lights, cfg.Colours.Select(Rgb.Parse).ToArray(), cfg.LightSpeed, cfg.Brightness));
         }
         lightsApplied = true;
         lock (sync) lightsError = null;

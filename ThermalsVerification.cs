@@ -471,8 +471,9 @@ public partial class MainWindow
             check(serviceLines.Any(l => l.Contains("device-arrival notices registered")) && serviceLines.Any(l => l.Contains("device-arrival notices removed"))
                 && !serviceLines.Any(l => l.Contains("device-arrival notices are unavailable") || l.Contains("removing the device-arrival notices failed")),
                 "THERM-29 the service registers for Windows' HID device-interface arrival notices and removes them when it stops");
-            check(serviceLines.Length > 0 && !serviceLines.Any(l => l.Contains("FAKE-0001") || l.Contains("FA:4E:00:00:00:01")),
-                "THERM-30 the service log never holds the cooler's serial number or device ID");
+            check(serviceLines.Any(l => l.Contains("withheld")) && !serviceLines.Any(l => l.Contains("FAKE-0001") || l.Contains("FA:4E:00:00:00:01")
+                || l.Contains("FA4E00000001") || l.Contains("10203040506070")),
+                "THERM-30 the service log never holds the cooler's serial number or device ID, in either form, and the link snapshot after a Refresh withholds the identity answers (audit issue 77)");
             var restart = DateTimeOffset.UtcNow;
             service = Service();
             using var fresh = new NetworkClient(pipe, "hardware service");
@@ -662,6 +663,17 @@ public partial class MainWindow
             CoolerInfo third = await CoolerStatusNow();
             check(switched && waited >= 2500 && third?.LightBand == 2 && Count(Frames()[hot..], "44") == 1,
                 $"THERM-30 at 80 °C the third band's preset (44 02) is sent once, only after it has been wanted for 3 s ({waited} ms): band {third?.LightBand}");
+            // Audit issue 81: the strip refuses a change to Off; the setting stays by temperature and, once the strip answers
+            // again, the next readings send the band's preset again.
+            File.WriteAllText(coolerLog + ".lightfail", "");
+            string refusedOff = null;
+            try { await CoolerClient.SetAsync(new { lights = "off" }, CancellationToken.None); } catch (InvalidOperationException e) { refusedOff = e.Message; }
+            int healed = Frames().Length;
+            File.Delete(coolerLog + ".lightfail");
+            CoolerInfo kept = null;
+            bool resumed = await Until(async () => Has(Frames()[healed..], "44", "02") && (kept = await CoolerStatusNow()) is { LightBand: 2 }, 20000);
+            check(refusedOff != null && resumed && kept?.Config?.Lights == "smart_temp",
+                $"THERM-30 a refused change from the lights by temperature to Off keeps them by temperature, and once the strip answers the band's preset is sent again (audit issue 81): {refusedOff} / band {kept?.LightBand} {kept?.Config?.Lights}");
             File.Delete(temps);
             await CoolerClient.SetAsync(new { lights = "single", colours = new[] { "FF8000" } }, CancellationToken.None);
             await Until(async () => (await CoolerStatusNow()) is { CommandedRpm: 2600 }, 20000);
@@ -846,6 +858,8 @@ public partial class MainWindow
 
             // The cooler goes silent while its handle still opens: dropped after 12 s without a frame, and a handle that does
             // not answer is not shown as connected.
+            // Audit issue 77: the identity answers of a Refresh are in the link ring when the silence's snapshot is logged.
+            await CoolerClient.DeviceAsync(true, CancellationToken.None);
             File.WriteAllText(coolerLog + ".silent", "");
             CoolerInfo dropped = null;
             bool left = await Until(async () => (dropped = await CoolerStatusNow()) is { State: not "connected" }, 25000);
