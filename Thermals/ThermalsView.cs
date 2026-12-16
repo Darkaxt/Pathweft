@@ -58,6 +58,8 @@ internal sealed class ThermalsChart : FrameworkElement
     internal int GpuPoints => series.Length > 1 ? series[1].Data?.Points.Length ?? 0 : 0;
     internal (double Low, double High) Scale => (low, high);
     internal bool Zoomed => zoomFrom != null;
+    /// The range the series were read for (the zoom lies inside it).
+    internal (long From, long To) Range => (rangeFrom, rangeTo);
     /// Raised when a drag zooms in or the zoom is reset.
     internal event Action ZoomChanged;
 
@@ -165,8 +167,10 @@ internal sealed class ThermalsChart : FrameworkElement
     /// The marker within 4 pixels of x, or the recording gap under it (named on hover).
     internal string HoverNote(double x)
     {
-        var near = markers.Select(m => (m, d: Math.Abs(X(m.T) - x))).Where(p => p.d <= 4).OrderBy(p => p.d).Select(p => p.m).FirstOrDefault();
-        if (near != null) return near.Label + " " + DateTimeOffset.FromUnixTimeMilliseconds(near.T).ToLocalTime().ToString("HH:mm:ss", CultureInfo.CurrentCulture);
+        // Every marker within 4 pixels, oldest first, so markers at the same moment are all named (issue 104).
+        var near = markers.Where(m => Math.Abs(X(m.T) - x) <= 4).OrderBy(m => m.T).ToArray();
+        if (near.Length > 0)
+            return string.Join(" · ", near.Select(m => m.Label + " " + DateTimeOffset.FromUnixTimeMilliseconds(m.T).ToLocalTime().ToString("HH:mm:ss", CultureInfo.CurrentCulture)));
         long t = TimeAt(x);
         return gaps.Any(g => t > g.Start && t < g.End) ? "Recording gap" : null;
     }
@@ -229,6 +233,9 @@ internal sealed class ThermalsChart : FrameworkElement
             const string empty = "No readings in this range";
             NetworkChart.DrawText(this, dc, empty, new(Math.Max(0, plot.Width / 2 - NetworkChart.MeasureText(this, empty, 11) / 2), plot.Top + plot.Height / 2 - 8), muted);
             DrawMarkers(dc, plot, ink, muted);
+            // A span without readings still names the markers and gaps under the pointer (issue 104).
+            if (hover != null && HoverNote(hoverX) is { } emptyNote)
+                NetworkChart.DrawText(this, dc, emptyNote, new(Math.Max(0, plot.Width / 2 - NetworkChart.MeasureText(this, emptyNote, 12) / 2), 4), ink, 12);
             if (to > from) NetworkChart.Ticks(this, dc, start, end, TimeX, plot.Width, plot.Bottom, muted);
             return;
         }
@@ -316,6 +323,7 @@ internal sealed class ThermalsView : Grid
     TextBlock spikesHeading;
     DockPanel stabilityHead;
     bool busy, historyStale = true;
+    (long From, long To)? pinned;
     internal static string TemperatureGlyph => Measures[0].Glyph;
     long lastHistory, lastSpikes;
     bool spikesDue = true;
@@ -348,7 +356,14 @@ internal sealed class ThermalsView : Grid
         resetZoom.ToolTip = "Show the whole range again (or double-click the graph)";
         resetZoom.Click += (_, _) => chart.ResetZoom();
         bar.Children.Add(resetZoom);
-        chart.ZoomChanged += () => { resetZoom.Visibility = chart.Zoomed ? Visibility.Visible : Visibility.Collapsed; ShowSummary(); };
+        chart.ZoomChanged += () =>
+        {
+            resetZoom.Visibility = chart.Zoomed ? Visibility.Visible : Visibility.Collapsed; ShowSummary();
+            // Issue 106: while zoomed the range is held where the zoom was made, so the rolling refresh never drops the
+            // zoom's start; the reset reads the current range again.
+            pinned = chart.Zoomed ? chart.Range : null;
+            if (!chart.Zoomed) { historyStale = true; _ = RefreshAsync(); }
+        };
         Children.Add(bar);
         // Row 1: the value chips.
         AutomationProperties.SetName(chips, "Thermals values"); SetRow(chips, 1); Children.Add(chips);
@@ -454,10 +469,11 @@ internal sealed class ThermalsView : Grid
             snapshot = now; ShowChips(now); Snapshot?.Invoke(now);
             var span = TimeWindows.Span(range);
             long every = span <= TimeSpan.FromHours(1) ? 2_000 : span <= TimeSpan.FromDays(1) ? 30_000 : 300_000;
-            if (now != null && (historyStale || Environment.TickCount64 - lastHistory >= every))
+            if (now != null && (historyStale || pinned == null && Environment.TickCount64 - lastHistory >= every))
             {
                 historyStale = false; lastHistory = Environment.TickCount64;
                 var m = Measures[measure]; var to = DateTimeOffset.UtcNow; var from = to - span;
+                if (pinned is { } held) { from = DateTimeOffset.FromUnixTimeMilliseconds(held.From); to = DateTimeOffset.FromUnixTimeMilliseconds(held.To); }
                 try
                 {
                     var requests = m.Series.Select(s => HardwareClient.HistoryAsync(s.Metric, from, to, cancel.Token)).ToArray();

@@ -23,6 +23,10 @@ internal sealed class History
 
     public bool Has(string metric) => Array.IndexOf(metrics, metric) >= 0;
 
+    /// The last failure to read or write a tier's file (null while they are fine); the readings stay in memory meanwhile,
+    /// so a full disk or a locked file never stops the samples (issue 101).
+    public string Error => tiers.Select(t => t.Error).FirstOrDefault(e => e != null);
+
     public static float[] SensorValues(Reading reading) =>
         [V(reading.CpuTemp), V(reading.CpuLoad), V(reading.CpuPower), V(reading.GpuTemp), V(reading.GpuLoad), V(reading.GpuPower), V(reading.GpuMemTemp)];
 
@@ -39,10 +43,16 @@ internal sealed class History
         if (index < 0 || from >= to) throw new RequestException("invalid history metric or range");
         long start = from.ToUnixTimeMilliseconds(), end = to.ToUnixTimeMilliseconds();
         var span = to - from;
-        Tier tier = span <= TimeSpan.FromMinutes(20) ? null : tiers[span <= TimeSpan.FromDays(2) ? 0 : span <= TimeSpan.FromDays(31) ? 1 : 2];
+        long now = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
+        // The tier by the span, but never one whose retention ends after the range starts: ten minutes of yesterday come from
+        // the 10 s tier, and the last 20 minutes from the files when this run has not kept them yet (issue 102).
+        int level = span <= TimeSpan.FromMinutes(20) ? -1 : span <= TimeSpan.FromDays(2) ? 0 : span <= TimeSpan.FromDays(31) ? 1 : 2;
+        if (level < 0 && (recent.Count == 0 || recent.Peek().Time > start + 60_000)) level = 0;
+        while (level is >= 0 and < 2 && start < now - tiers[level].RetentionMs) level++;
+        Tier tier = level < 0 ? null : tiers[level];
         var rows = tier == null ? recent.AsEnumerable() : tier.Rows();
         // Clip the data to retention even if the persisted file has not yet been compacted.
-        start = Math.Max(start, DateTimeOffset.UtcNow.ToUnixTimeMilliseconds() - (tier?.RetentionMs ?? 1_200_000));
+        start = Math.Max(start, now - (tier?.RetentionMs ?? 1_200_000));
         return new
         {
             ok = true, step_s = tier?.Step ?? 1,
@@ -63,6 +73,9 @@ internal sealed class History
         private readonly int[] count;
         private readonly float[] maximum;
         private long bytes, bucket = long.MinValue, persisted = long.MinValue;
+        // A file that could not be read is never written over: its tier keeps the readings in memory only.
+        private bool memoryOnly;
+        public string Error { get; private set; }
         public int Step { get; }
         public long RetentionMs { get; }
 
@@ -76,16 +89,24 @@ internal sealed class History
             RetentionMs = retention * 1000L;
             if (!File.Exists(path)) return;
             long cutoff = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds() - RetentionMs;
-            using var reader = new BinaryReader(File.OpenRead(path));
-            bytes = reader.BaseStream.Length / rowBytes * rowBytes;
-            // Old timestamps are still read for the high-water mark, but not retained in memory.
-            while (reader.BaseStream.Position < bytes)
+            try
             {
-                long time = reader.ReadInt64();
-                var avg = new float[metricCount]; var max = new float[metricCount];
-                for (int i = 0; i < metricCount; i++) { avg[i] = reader.ReadSingle(); max[i] = reader.ReadSingle(); }
-                persisted = Math.Max(persisted, time);
-                if (time >= cutoff) rows.Enqueue(new(time, avg, max));
+                using var reader = new BinaryReader(File.OpenRead(path));
+                bytes = reader.BaseStream.Length / rowBytes * rowBytes;
+                // Old timestamps are still read for the high-water mark, but not retained in memory.
+                while (reader.BaseStream.Position < bytes)
+                {
+                    long time = reader.ReadInt64();
+                    var avg = new float[metricCount]; var max = new float[metricCount];
+                    for (int i = 0; i < metricCount; i++) { avg[i] = reader.ReadSingle(); max[i] = reader.ReadSingle(); }
+                    persisted = Math.Max(persisted, time);
+                    if (time >= cutoff) rows.Enqueue(new(time, avg, max));
+                }
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+                memoryOnly = true;
+                Error = Path.GetFileName(path) + ": " + ex.Message;
             }
         }
 
@@ -96,9 +117,11 @@ internal sealed class History
             if (next <= persisted || next < bucket) return;
             if (next != bucket)
             {
-                if (bucket != long.MinValue) Append(Aggregate());
+                // The finished bucket is closed before it is written, so a failed write never holds the tier on it (issue 101).
+                var done = bucket != long.MinValue ? Aggregate() : null;
                 bucket = next;
                 Array.Clear(sum); Array.Clear(count); Array.Fill(maximum, float.NaN);
+                if (done != null) Append(done);
             }
             for (int i = 0; i < metricCount; i++)
             {
@@ -108,7 +131,11 @@ internal sealed class History
             }
             long cutoff = time - RetentionMs;
             while (rows.TryPeek(out var oldest) && oldest.Time < cutoff) rows.Dequeue();
-            if (bytes > RetentionMs / stepMs * rowBytes * 5 / 4) Compact();
+            if (!memoryOnly && bytes > RetentionMs / stepMs * rowBytes * 5 / 4)
+            {
+                try { Compact(); }
+                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { Error = Path.GetFileName(path) + ": " + ex.Message; }
+            }
         }
 
         public IEnumerable<Row> Rows() => bucket == long.MinValue ? rows : rows.Append(Aggregate());
@@ -117,17 +144,23 @@ internal sealed class History
 
         private void Append(Row row)
         {
-            using (var stream = new FileStream(path, FileMode.OpenOrCreate, FileAccess.Write, FileShare.Read))
-            using (var writer = new BinaryWriter(stream))
-            {
-                // Truncate any partially written record before the next append.
-                stream.SetLength(bytes);
-                stream.Position = bytes;
-                Write(writer, row);
-            }
-            bytes += rowBytes;
             persisted = row.Time;
             rows.Enqueue(row);
+            if (memoryOnly) return;
+            try
+            {
+                using (var stream = new FileStream(path, FileMode.OpenOrCreate, FileAccess.Write, FileShare.Read))
+                using (var writer = new BinaryWriter(stream))
+                {
+                    // Truncate any partially written record before the next append.
+                    stream.SetLength(bytes);
+                    stream.Position = bytes;
+                    Write(writer, row);
+                }
+                bytes += rowBytes;
+                Error = null;
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { Error = Path.GetFileName(path) + ": " + ex.Message; }
         }
 
         private void Compact()

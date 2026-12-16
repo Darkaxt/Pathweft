@@ -23,6 +23,9 @@ internal sealed class CoolerTimeline
     private readonly ServiceLog log;
     private readonly List<Event> events = new();
     private int lines;
+    // Issue 103: the file holds a rejected line (malformed, torn, from the future) or an unfinished last line, or a write
+    // failed: it is rewritten whole before anything is appended.
+    private bool repair;
     private string lastKind, lastKey;
     private long lastAt;
 
@@ -39,13 +42,15 @@ internal sealed class CoolerTimeline
                 lines++;
                 Event e;
                 try { e = JsonSerializer.Deserialize<Event>(line, Protocol.Json); }
-                catch (JsonException) { continue; }
-                if (e?.Kind == null || e.Key == null || e.T > now + (long)ClockTolerance.TotalMilliseconds) continue;
+                catch (JsonException) { repair = true; continue; }
+                if (e?.Kind == null || e.Key == null || e.T > now + (long)ClockTolerance.TotalMilliseconds) { repair = true; continue; }
                 events.Add(e);
             }
+            using (var file = File.OpenRead(path))
+                if (file.Length > 0) { file.Seek(-1, SeekOrigin.End); if (file.ReadByte() != '\n') repair = true; }
             events.Sort((a, b) => a.T.CompareTo(b.T));
             Prune(now);
-            if (lines > 2 * events.Count) Compact();
+            if (repair || lines > 2 * events.Count) { Compact(); repair = false; }
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { log.Write("Timeline: " + ex.Message); }
     }
@@ -64,11 +69,16 @@ internal sealed class CoolerTimeline
             Prune(now);
             try
             {
-                File.AppendAllText(path, JsonSerializer.Serialize(e, Protocol.Json) + "\n");
-                lines++;
-                if (lines > 2 * events.Count) Compact();
+                if (repair) Compact();
+                else
+                {
+                    File.AppendAllText(path, JsonSerializer.Serialize(e, Protocol.Json) + "\n");
+                    lines++;
+                    if (lines > 2 * events.Count) Compact();
+                }
+                repair = false;
             }
-            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { log.Write("Timeline: " + ex.Message); }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { repair = true; log.Write("Timeline: " + ex.Message); }
         }
     }
 

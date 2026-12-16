@@ -20,6 +20,7 @@ internal sealed class Sampler
     private readonly Dictionary<string, long> logged = new();
     private DateTimeOffset? sampleTime;
     private long sampleStamp, samples, errors, dataBytes;
+    private string historyError;
     private Reading latest = new();
     private HardwareNode[] hardware = [];
     private string cpuName, gpuName;
@@ -115,9 +116,22 @@ internal sealed class Sampler
                     var now = DateTimeOffset.UtcNow;
                     lock (sync)
                     {
-                        history.Add(now.ToUnixTimeMilliseconds(), History.SensorValues(reading));
-                        fanHistory.Add(now.ToUnixTimeMilliseconds(), FanValues(reading));
-                        spikes.Sample(now, reading, processes);
+                        // Issue 101: the files (history, fan history, spikes) never stop a sample: the reading, the cooler's
+                        // control and the sensor reader carry on, and the failure is logged once and answered by health.
+                        void Keep(string what, Action write)
+                        {
+                            try { write(); }
+                            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+                            {
+                                errors++;
+                                if (logged.TryAdd(what + ": " + ex.Message, Stopwatch.GetTimestamp())) log.Write(what + " failed: " + ex.Message);
+                            }
+                        }
+                        Keep("History", () => history.Add(now.ToUnixTimeMilliseconds(), History.SensorValues(reading)));
+                        Keep("Fan history", () => fanHistory.Add(now.ToUnixTimeMilliseconds(), FanValues(reading)));
+                        Keep("Spikes", () => spikes.Sample(now, reading, processes));
+                        string failing = history.Error ?? fanHistory.Error;
+                        if (failing != historyError) { log.Write(failing == null ? "History: writing again." : "History: kept in memory: " + failing); historyError = failing; }
                         latest = reading;
                         max = max with { CpuTemp = Maximum(max.CpuTemp, reading.CpuTemp), GpuTemp = Maximum(max.GpuTemp, reading.GpuTemp) };
                         hardware = reader?.Inventory() ?? [];
@@ -126,7 +140,7 @@ internal sealed class Sampler
                         sampleTime = now;
                         sampleStamp = Stopwatch.GetTimestamp();
                         samples++;
-                        dataBytes = new DirectoryInfo(directory).EnumerateFiles().Sum(f => f.Length);
+                        Keep("Data size", () => dataBytes = new DirectoryInfo(directory).EnumerateFiles().Sum(f => f.Length));
                     }
                     cooler?.Sample(reading);
                     failures = 0;
@@ -173,10 +187,12 @@ internal sealed class Sampler
         }
     }
 
-    /// THERM-33: cooler_rpm while the cooler is connected, and the laptop's "CPU fan" and "GPU fan" (THRM laptopfan).
+    /// THERM-33: cooler_rpm while the cooler is connected, and the laptop's "CPU fan" and "GPU fan" (THRM laptopfan), from
+    /// the laptop fan reader's fresh sample only, so a board fan with the same name is never taken for them (issue 105).
     private float[] FanValues(Reading reading)
     {
-        float Laptop(string name) => reading.Fans?.FirstOrDefault(f => f.Name == name) is { } fan ? fan.Rpm : float.NaN;
+        var laptop = fanSample is { } sample && Stopwatch.GetElapsedTime(sample.Stamp) < FanFresh ? sample.Fans : [];
+        float Laptop(string name) => laptop.FirstOrDefault(f => f.Name == name) is { } fan ? History.V(fan.Rpm) : float.NaN;
         return [History.V(cooler?.MeasuredRpm), Laptop("CPU fan"), Laptop("GPU fan")];
     }
 
@@ -195,7 +211,7 @@ internal sealed class Sampler
                 {
                     ok = true, version = Program.Version, started, uptime_s = (long)Stopwatch.GetElapsedTime(startStamp).TotalSeconds,
                     samples, errors, last_sample = sampleTime, cpu_name = cpuName, gpu_name = gpuName,
-                    pawnio = latest.CpuTemp.HasValue, data_bytes = dataBytes, laptop_fan_reader = laptopFans?.BackendName
+                    pawnio = latest.CpuTemp.HasValue, data_bytes = dataBytes, laptop_fan_reader = laptopFans?.BackendName, history_error = historyError
                 },
                 "snapshot" => new { ok = true, t = sampleTime, reading = latest, max, last_spike = spikes.Last, stale = sampleStamp == 0 || Stopwatch.GetElapsedTime(sampleStamp).TotalSeconds > 3, cooler = cooler?.Brief() },
                 "history" => (fanHistory.Has(String(request, "metric")) ? fanHistory : history).Query(String(request, "metric"), Time(request, "from"), Time(request, "to")),

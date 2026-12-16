@@ -133,7 +133,8 @@ public partial class MainWindow
             try { await p.WaitForExitAsync(wait.Token); return p.ExitCode == 0; }
             catch (OperationCanceledException) { p.Kill(true); return false; }
         }
-        // THERM-33: an old, a recent and a malformed timeline line before the service first starts.
+        // THERM-33: an old, recent, malformed, future and torn timeline lines, and half an hour old fan rows, before the service
+        // first starts.
         var seededTimeline = SeedTimeline(data);
         var fakeThrm = new FakeThrm();
         using var stopThrm = new CancellationTokenSource();
@@ -1817,18 +1818,32 @@ public partial class MainWindow
     }
     /// THERM-33: the timeline file the first service start finds: an event older than 400 days, one 10 days old and a line
     /// that is not an event, so the start drops the old one, skips the bad line and rewrites the file.
-    static (long Old, long Recent) SeedTimeline(string data)
+    static (long Old, long Recent, long Future, long FanRows) SeedTimeline(string data)
     {
         Directory.CreateDirectory(data);
         long now = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds(), day = 86_400_000L;
-        (long old, long recent) = (now - 401 * day, now - 10 * day);
-        File.WriteAllLines(Path.Combine(data, "timeline.jsonl"),
+        (long old, long recent, long future) = (now - 401 * day, now - 10 * day, now + 2 * day);
+        // Issue 103: few enough bad lines that only their repair rewrites the file, and a torn last line without its end.
+        File.WriteAllText(Path.Combine(data, "timeline.jsonl"), string.Join("\n",
         [
             $"{{\"t\":{old},\"kind\":\"disconnect\",\"key\":\"deviceDisconnected\"}}",
             $"{{\"t\":{recent},\"kind\":\"profile\",\"key\":\"curveSwitched\"}}",
+            $"{{\"t\":{recent + 60_000},\"kind\":\"mode\",\"key\":\"smartControlOn\"}}",
+            $"{{\"t\":{recent + 120_000},\"kind\":\"mode\",\"key\":\"smartControlOff\"}}",
+            $"{{\"t\":{recent + 180_000},\"kind\":\"profile\",\"key\":\"curveSwitched\"}}",
             "not an event",
-        ]);
-        return (old, recent);
+            $"{{\"t\":{future},\"kind\":\"resume\",\"key\":\"resumeFromSleep\"}}",
+            $"{{\"t\":{recent + 240_000},\"ki",
+        ]));
+        // Issue 102: five minutes of 10 s fan rows from half an hour ago (cooler 1234 RPM; the laptop fans unread).
+        long fanRows = (now - 30 * 60_000L) / 10_000 * 10_000;
+        using (var writer = new BinaryWriter(File.Create(Path.Combine(data, "fans-10s.bin"))))
+            for (int i = 0; i < 30; i++)
+            {
+                writer.Write(fanRows + i * 10_000L);
+                foreach (float v in new[] { 1234f, 1234f, float.NaN, float.NaN, float.NaN, float.NaN }) writer.Write(v);
+            }
+        return (old, recent, future, fanRows);
     }
 
     static async Task<HardwareEvent[]> TimelineNow(DateTimeOffset from)
@@ -1847,15 +1862,26 @@ public partial class MainWindow
 
     // THERM-33: fan speed history and the cooler event timeline, on the fixture's fans and the fake cooler, and the Thermals
     // graph's Fans measure, markers, gaps, zoom and peaks.
-    static async Task VerifyFanHistoryAndTimeline(string data, (long Old, long Recent) seeded, DateTimeOffset serviceStarted, ThermalsView view, Action<bool, string> check)
+    static async Task VerifyFanHistoryAndTimeline(string data, (long Old, long Recent, long Future, long FanRows) seeded, DateTimeOffset serviceStarted, ThermalsView view, Action<bool, string> check)
     {
         // The start: the seeded old event dropped by age, the bad line skipped, the file rewritten, the start recorded.
         var startup = await TimelineNow(serviceStarted.AddDays(-30));
+        string fileText = SharedText(Path.Combine(data, "timeline.jsonl"));
         string[] fileLines = SharedLines(Path.Combine(data, "timeline.jsonl"));
-        check(startup.Any(e => e.T == seeded.Recent && e.Key == "curveSwitched") && startup.Any(e => e.Key == "coreStarted") && fileLines.Length > 0
-            && !fileLines.Any(l => l.Contains("not an event")) && !fileLines.Any(l => l.Contains(seeded.Old.ToString(CultureInfo.InvariantCulture))),
-            "THERM-33 events are kept 400 days: at the start an event of 10 days ago is kept, one of 401 days ago is dropped, the file is rewritten without it and the start is recorded: "
+        string Ms(long t) => t.ToString(CultureInfo.InvariantCulture);
+        check(startup.Any(e => e.T == seeded.Recent && e.Key == "curveSwitched") && startup.Count(e => e.T >= seeded.Recent && e.T <= seeded.Recent + 180_000) == 4
+            && startup.Any(e => e.Key == "coreStarted") && fileLines.Length > 0
+            && !fileLines.Any(l => l.Contains("not an event")) && !fileLines.Any(l => l.Contains(Ms(seeded.Old))) && !fileLines.Any(l => l.Contains(Ms(seeded.Future)))
+            && !fileLines.Any(l => l.Contains(Ms(seeded.Recent + 240_000))) && fileText.EndsWith('\n') && fileLines.Any(l => l.Contains("coreStarted"))
+            && fileLines.All(l => l.StartsWith('{') && l.EndsWith('}')),
+            "THERM-33 events are kept 400 days: at the start an event of 10 days ago is kept, one of 401 days ago is dropped; a malformed, a future and a torn line are dropped and the file rewritten whole before the start is recorded on its own line (issue 103): "
                 + string.Join(", ", startup.Select(e => e.Key)));
+        // Issue 102: a short range half an hour ago comes from the 10 s file, not the last 20 minutes kept in memory.
+        HardwareSeries earlier;
+        using (var c = new CancellationTokenSource(3000))
+            earlier = await HardwareClient.HistoryAsync("cooler_rpm", DateTimeOffset.FromUnixTimeMilliseconds(seeded.FanRows - 60_000), DateTimeOffset.FromUnixTimeMilliseconds(seeded.FanRows + 300_000), c.Token);
+        check(earlier is { Step: 10 } && earlier.Points.Length >= 25 && earlier.Points.All(p => p.Avg == 1234),
+            $"THERM-33 a six-minute range from half an hour ago reads the 10 s fan file (issue 102): step {earlier?.Step}, {earlier?.Points.Length ?? 0} points");
         check(startup.Where(e => e.T >= serviceStarted.ToUnixTimeMilliseconds() - 60_000).Any(e => e.Key == "curveSwitched"),
             "THERM-33 the curves switched earlier in this run (by you and by a schedule) are on the timeline: " + startup.Count(e => e.Key == "curveSwitched"));
 
@@ -1903,6 +1929,12 @@ public partial class MainWindow
             "THERM-33 each event is recorded once with THRM's kind, oldest first: curve switched by you, automatic control off and on, Disconnect and Connect by you, sleep with the hand-off, resume and the reconnect: "
                 + string.Join(", ", keys));
         check(Count("curveSwitched") == 1 && Count("resumeFromSleep") == 1, "THERM-33 the same event within 3 s is one event (two curve switches), and a wake's two resume notices give one resume");
+        var markOther = DateTimeOffset.UtcNow.AddMilliseconds(-50);
+        await Power("suspend"); await Power("resume"); await Task.Delay(3500); await Power("resume_automatic");
+        bool backOther = await UntilTrue(async () => (await CoolerStatusNow()) is { State: "connected" }, 40000);
+        var other = await TimelineNow(markOther);
+        check(backOther && other.Count(e => e.Key == "resumeFromSleep") == 1,
+            "THERM-33 a wake whose notices come the other way round, 3.5 s apart, also gives one resume (issue 107): " + string.Join(", ", other.Select(e => e.Key)));
 
         // (3) The Thermals graph: the Fans measure, markers, zoom kept across measures and reset, peaks and averages.
         view.MeasureForVerification(3);
@@ -1927,11 +1959,14 @@ public partial class MainWindow
         long zoomFrom = mark.ToUnixTimeMilliseconds() - 30_000, zoomTo = shownTo;
         chart.ZoomTo(zoomFrom, zoomTo);
         bool zoomed = chart.Zoomed && view.ResetZoomShownForVerification && chart.ShownForVerification == (zoomFrom, zoomTo);
+        var zoomRange = chart.Range;
+        await Task.Delay(2500);
         view.MeasureForVerification(0);
         // Switching the measure starts its own refresh; wait for the temperature series to arrive.
         await UntilTrue(async () => { await view.RefreshForVerificationAsync(); return chart.SeriesForVerification is [var first, _] && first.StartsWith("CPU|Accent|"); }, 8000);
+        // Issue 106: the refreshes while zoomed read the range the zoom was made in, so nothing of the zoom drops out.
         bool kept = chart.Zoomed && chart.ShownForVerification == (zoomFrom, zoomTo) && chart.SeriesForVerification is [var cpuLine, _] && cpuLine.StartsWith("CPU|Accent|")
-            && chart.MarkersForVerification.Any(m => m.Key == "deviceDisconnected");
+            && chart.MarkersForVerification.Any(m => m.Key == "deviceDisconnected") && chart.Range == zoomRange;
         view.ResetZoomForVerification();
         bool reset = !chart.Zoomed && !view.ResetZoomShownForVerification && chart.ShownForVerification.From < zoomFrom;
         chart.ZoomTo(zoomFrom, zoomTo);
@@ -1940,7 +1975,7 @@ public partial class MainWindow
         bool rangeReset = !chart.Zoomed;
         view.RangeForVerification(0);
         check(zoomed && kept && reset && rangeReset && shownTo > shownFrom,
-            $"THERM-33 a zoom is kept when the measure changes (with the temperature series and the markers), Reset zoom returns to the range and choosing another range resets it: {zoomed} / {kept} / {reset} / {rangeReset}");
+            $"THERM-33 a zoom is kept when the measure changes and the page refreshes (with the temperature series, the markers and the range it was made in), Reset zoom returns to the range and choosing another range resets it: {zoomed} / {kept} / {reset} / {rangeReset}");
 
         // The chart's own rules on readings it is given: gaps, the marker cap and priority, positive-only peaks.
         long t0 = DateTimeOffset.UtcNow.AddMinutes(-10).ToUnixTimeMilliseconds();
@@ -1964,6 +1999,13 @@ public partial class MainWindow
         check(picked.Length == ThermalsChart.MarkerCap && picked.Count(m => m.Kind == "disconnect") == 3 && picked.Count(m => m.Kind == "resume") == 4
             && picked.Count(m => m.Kind == "profile") == 5 && picked.Count(m => m.Kind == "mode") == 0 && picked.Zip(picked.Skip(1)).All(p => p.First.T <= p.Second.T),
             "THERM-33 at most 12 markers, chosen as THRM does (disconnect, then sleep and resume, then curve, then mode): " + string.Join(", ", picked.GroupBy(m => m.Kind).Select(x => x.Key + " " + x.Count())));
+        // Issue 104: markers at the same moment are all named under the pointer, on a span without readings too.
+        var hoverProbe = new ThermalsChart();
+        hoverProbe.Set([new("Cooler", "NetworkAllowed", new HardwareSeries("cooler_rpm", 1, []))], [E(100, "disconnect", "deviceDisconnected"), E(100, "resume", "systemSuspended")],
+            DateTimeOffset.FromUnixTimeMilliseconds(t0), DateTimeOffset.FromUnixTimeMilliseconds(t0 + 300_000), "RPM");
+        hoverProbe.Measure(new Size(600, 200)); hoverProbe.Arrange(new Rect(0, 0, 600, 200));
+        string both = hoverProbe.HoverNote(600 * 100.0 / 300);
+        check(both != null && both.Split(" · ").Length == 2, "THERM-33 two markers at one moment are both named on hover, on a span without readings: " + both);
         var fewer = ThermalsChart.Markers(Enumerable.Range(0, 14).Select(i => E(i, "mode", "smartControlOn")));
         check(fewer.Length == 12 && fewer[0].T == t0 + 2000, "THERM-33 within a kind the newest are kept");
         check(stats.Peak == 1299 && stats.Average is > 1000 and < 1300 && points.Count(p => p.Item2 == 0) == 1,

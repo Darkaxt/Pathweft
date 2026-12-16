@@ -25,6 +25,7 @@ internal sealed class CoolerControl : IDisposable
     public CoolerTimeline Timeline { get; }
     // THERM-33: a wake is one resume event, whichever of Windows' two resume notices comes first.
     private bool resumeRecorded = true;
+    private long resumeRecordedAt;
     /// THERM-32: the Flydigi Space Station compatibility setting; null where it is not available (console mode without
     /// --flydigi-fake), so verification never touches the registry.
     private readonly FlydigiCompat flydigi;
@@ -151,8 +152,9 @@ internal sealed class CoolerControl : IDisposable
         catch (CoolerException ex) { throw new RequestException(ex.Message); }
     }
 
-    /// THERM-33: the cooler's measured speed for the fan history while it is connected; null otherwise.
-    public float? MeasuredRpm { get { lock (sync) return device?.Status is { } s ? s.CurrentRpm : null; } }
+    /// THERM-33: the cooler's measured speed for the fan history while it is connected and its status is fresh; null
+    /// otherwise, so a cached speed is never recorded as a reading (issue 108).
+    public float? MeasuredRpm { get { lock (sync) return device is { StatusFresh: true, Status: { } s } ? s.CurrentRpm : null; } }
 
     /// THERM-31: the graphics card and GPU sensor the sampler chooses by (null: automatic) and whether it reads cards at all.
     public (string Device, string Sensor, bool Read) GpuChoice { get { lock (sync) return (config.GpuDevice, config.GpuSensor, config.ReadGpu); } }
@@ -1342,11 +1344,14 @@ internal sealed class CoolerControl : IDisposable
         work.Add(ResumeAutomaticWork);
     }
 
-    /// THERM-33 (THRM handleResume): one resume event per wake; a wake without a sleep notice is recorded too.
+    /// THERM-33 (THRM handleResume): one resume event per wake, whichever of Windows' two notices comes first; an automatic
+    /// wake without a sleep notice is recorded too, unless a resume was recorded in the last minute (issue 107: the notices
+    /// of one wake arrive within seconds of each other).
     private void RecordResume(bool always)
     {
-        if (!always && resumeRecorded) return;
+        if (resumeRecorded && (!always || resumeRecordedAt != 0 && Stopwatch.GetElapsedTime(resumeRecordedAt) < TimeSpan.FromMinutes(1))) return;
         resumeRecorded = true;
+        resumeRecordedAt = Stopwatch.GetTimestamp();
         Timeline.Add(CoolerTimeline.Resume, CoolerTimeline.ResumeFromSleep);
     }
 

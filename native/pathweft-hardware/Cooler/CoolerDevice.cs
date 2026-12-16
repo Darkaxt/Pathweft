@@ -95,6 +95,8 @@ internal sealed class CoolerDevice : IDisposable
     public int GearLimit => Math.Min(Product == CoolerProtocol.Bs3 ? 3 : 4, Tier > 0 ? CoolerProtocol.MaxGearRpmGear(Tier) : 4);
     /// A valid frame arrived within the last 3 s (THRM's HasRecentHIDResponse).
     public bool Alive { get { lock (health) return lastRx != 0 && Stopwatch.GetElapsedTime(lastRx) <= AliveWindow; } }
+    /// Issue 108: a status frame within the alive window; other frames keep the link alive but measure nothing.
+    public bool StatusFresh { get { lock (health) return lastStatusAt != 0 && Stopwatch.GetElapsedTime(lastStatusAt) <= AliveWindow; } }
     public CoolerStatus Status { get { lock (state) return status; } }
     public int[] GearTable { get { lock (state) return gearTable.Select(v => v ?? 0).ToArray(); } }
 

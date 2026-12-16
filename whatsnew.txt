@@ -6,6 +6,7 @@
 - **Thermals**: every graph marks the cooler's events (connected, disconnected, automatic control on or off, curve switched, sleep, resume) as dashed lines and shades stretches without readings.
 - **Thermals**: drag across a graph to zoom in; the zoom stays when you switch graphs, and Reset zoom or a double-click shows the whole range. Each series' peak and average sit below the graph.
 - **Agents**: get_thermals answers the fan speeds and the cooler events of the range.
+- **Thermals**: a full disk or a locked history file no longer holds up the cooler's control, short ranges from yesterday show their readings, and a zoom keeps its whole span while the graph refreshes.
 
 ## 1.1.241 | 2026-12-16 | Cooler schedules, share codes and Space Station as THRM has them
 - **Cooling**: Schedules, beside Sensors, switches the fan curve by day and time (a period from 22:00 to 07:00 runs overnight; the same start and end is the whole day).
