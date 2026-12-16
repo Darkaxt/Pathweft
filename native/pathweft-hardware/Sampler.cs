@@ -37,6 +37,18 @@ internal sealed class Sampler
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or JsonException) { log.Write("Config: " + ex.Message); }
     }
 
+    private static (float, float)? FixtureTemps(string file)
+    {
+        try
+        {
+            if (!File.Exists(file)) return null;
+            string[] parts = File.ReadAllText(file).Split(' ', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+            var inv = System.Globalization.CultureInfo.InvariantCulture;
+            return parts.Length == 2 && float.TryParse(parts[0], inv, out float cpu) && float.TryParse(parts[1], inv, out float gpu) ? (cpu, gpu) : null;
+        }
+        catch (IOException) { return null; }
+    }
+
     public void Run(CancellationToken stop)
     {
         using var source = fixture == null ? null : File.OpenText(fixture);
@@ -67,6 +79,8 @@ internal sealed class Sampler
                         if (lastFixture.Parts == null) lastFixture = lastFixture with { Parts = [] };
                     }
                     Reading reading = reader?.Read() ?? lastFixture;
+                    // Verification: while <fixture>.temp exists ("cpu gpu") its temperatures replace the fixture's.
+                    if (source != null && FixtureTemps(fixture + ".temp") is (float cpu, float gpu)) reading = reading with { CpuTemp = cpu, GpuTemp = gpu };
                     var now = DateTimeOffset.UtcNow;
                     lock (sync)
                     {

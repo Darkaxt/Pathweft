@@ -295,12 +295,14 @@ internal sealed class LaptopFollow : IDisposable
         return Enumerable.Range(1, 10).Select(i => low + (max - low) * i / 10).ToArray();
     }
 
-    /// Fan_Set_Table's buffer: FSTM 1, FSID 0, FSTL 0 (uint32), then the ten levels as little-endian uint16, 64 bytes.
+    /// Fan_Set_Table's buffer: FSTM 1, FSID 0, FSTL 10 (uint32: the number of levels, as Lenovo Legion Toolkit sends it),
+    /// then the ten levels as little-endian uint16, 64 bytes.
     internal static byte[] Encode(int[] levels)
     {
         if (!Valid(levels)) throw new ArgumentException("a fan table is ten levels 1..10 above the firmware's minimum");
         var frame = new byte[64];
         frame[0] = 1;
+        frame[2] = 10;
         for (int i = 0; i < 10; i++) { frame[6 + 2 * i] = (byte)levels[i]; frame[7 + 2 * i] = (byte)(levels[i] >> 8); }
         return frame;
     }

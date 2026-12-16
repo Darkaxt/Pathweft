@@ -1,6 +1,13 @@
 # Every release's notes, newest first, shown by What's new (WhatsNewWindow.cs).
 # "## version | date | title", then the notes: "- " a point, a line in ** ** a heading, anything else a paragraph.
 
+## 1.1.239 | 2026-12-16 | Cooler lights and device information as THRM has them
+- **Cooling**: Device information, under Cooler, shows what the cooler reports about itself (firmware, setup state, gears and their speeds, work state, lights, maker and serial number), with Refresh.
+- **Cooling**: with the lights by temperature, a colour change waits until the temperature has stayed in the new band for 3 seconds, and bands with the same colour no longer resend it.
+- **Cooling**: the same light programme is no longer uploaded to the cooler again, and a light strip that is already on is not switched on again at connect.
+- **Cooling**: the firmware version now reads like THRM's (four numbers, with THRM's own firmware version apart).
+- **Cooling**: Laptop fans follow the cooler sends the fan table with its length field set, as Lenovo's own tools do.
+
 ## 1.1.238 | 2026-12-16 | Cooler control as THRM does it
 - **Cooling**: gears the cooler cannot select are greyed out (a standard BS3 has three).
 - **Cooling**: a gear picked with the cooler's own button no longer fights the fan curve: the curve takes the fan back, or with the new Follow the cooler's button option the curve turns off and the gear stays.

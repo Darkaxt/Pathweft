@@ -16,7 +16,12 @@ internal interface ICoolerLink : IDisposable
     /// Reads one input report into buffer; 0 when nothing arrived within the timeout. Throws IOException on failure.
     /// Only the reader thread calls Read and Dispose, so a handle is never closed under an active read.
     int Read(byte[] buffer, int timeoutMs);
+    /// THERM-30: the HID strings and release number; null fields where the device gives none.
+    CoolerHidInfo Describe();
 }
+
+/// THERM-30 (THRM system_device.go device info): the HID device's own description. Serial is private to the PC.
+internal sealed record CoolerHidInfo(string Manufacturer, string ProductName, string Serial, string Release);
 
 internal static class HidCoolerLink
 {
@@ -132,6 +137,23 @@ internal static class HidCoolerLink
             return copied;
         }
 
+        public CoolerHidInfo Describe()
+        {
+            string Text(Func<SafeFileHandle, byte[], int, bool> get)
+            {
+                var buffer = new byte[256];
+                if (handle.IsClosed || !get(handle, buffer, buffer.Length)) return null;
+                string text = System.Text.Encoding.Unicode.GetString(buffer);
+                int end = text.IndexOf('\0');
+                text = (end >= 0 ? text[..end] : text).Trim();
+                return text.Length > 0 ? text : null;
+            }
+            var attributes = new Native.HiddAttributes { Size = Marshal.SizeOf<Native.HiddAttributes>() };
+            string release = !handle.IsClosed && Native.HidD_GetAttributes(handle, ref attributes)
+                ? $"{attributes.VersionNumber >> 8:X}.{attributes.VersionNumber & 0xFF:X2}" : null;
+            return new(Text(Native.HidD_GetManufacturerString), Text(Native.HidD_GetProductString), Text(Native.HidD_GetSerialNumberString), release);
+        }
+
         public void Dispose()
         {
             stream.Dispose(); // Cancels a pending overlapped read; only the reader thread gets here.
@@ -165,6 +187,9 @@ internal static class HidCoolerLink
         [DllImport("hid.dll")] public static extern void HidD_GetHidGuid(out Guid guid);
         [DllImport("hid.dll")] public static extern bool HidD_GetAttributes(SafeFileHandle device, ref HiddAttributes attributes);
         [DllImport("hid.dll")] public static extern bool HidD_GetPreparsedData(SafeFileHandle device, out IntPtr data);
+        [DllImport("hid.dll")] public static extern bool HidD_GetManufacturerString(SafeFileHandle device, byte[] buffer, int length);
+        [DllImport("hid.dll")] public static extern bool HidD_GetProductString(SafeFileHandle device, byte[] buffer, int length);
+        [DllImport("hid.dll")] public static extern bool HidD_GetSerialNumberString(SafeFileHandle device, byte[] buffer, int length);
         [DllImport("hid.dll")] public static extern bool HidD_FreePreparsedData(IntPtr data);
         [DllImport("hid.dll")] public static extern int HidP_GetCaps(IntPtr data, out HidpCaps caps);
         [DllImport("setupapi.dll", SetLastError = true, CharSet = CharSet.Unicode)]
@@ -249,12 +274,17 @@ internal sealed class FakeCoolerLink : ICoolerLink
             switch (frame.Command)
             {
                 case Cmd.FirmwareVersion: Answer(frame.Command, [1, 0, 2, 0, 7]); break;
+                // THERM-30: an initialized controller, made-up identity bytes and runtime profile 1.
+                case Cmd.ConfigState: Answer(frame.Command, [2]); break;
+                case Cmd.DeviceId: Answer(frame.Command, [0xFA, 0x4E, 0x00, 0x00, 0x00, 0x01]); break;
+                case Cmd.RuntimeProfile: Answer(frame.Command, [1]); break;
+                case Cmd.IdentityBlock: Answer(frame.Command, [0x10, 0x20, 0x30, 0x40, 0x50, 0x60, 0x70, 0xFA, 0x4E, 0x00, 0x00, 0x00, 0x01]); break;
                 case Cmd.Capability: Answer(frame.Command, [(byte)tier]); break;
                 case Cmd.GearTable:
                     Answer(frame.Command, [.. table.SelectMany(v => new[] { (byte)v, (byte)(v >> 8) })]); break;
                 case Cmd.RpmState: Answer(frame.Command, [(byte)rpm, (byte)(rpm >> 8), (byte)target, (byte)(target >> 8)]); break;
                 case Cmd.RgbStatus: Answer(frame.Command, [(byte)(rgb ? 1 : 0)]); break;
-                case Cmd.WorkMode: Answer(frame.Command, [(byte)(realtime ? 1 : 2)]); break;
+                case Cmd.WorkMode: Answer(frame.Command, [(byte)(realtime ? 5 : gear)]); break;
                 case Cmd.EnterRealtime: Answer(frame.Command, [(byte)(realtime ? 3 : 1)]); realtime = true; break;
                 case Cmd.ExitRealtime: Answer(frame.Command, [(byte)(realtime ? 1 : 2)]); realtime = false; break;
                 case Cmd.RealtimeRpm:
@@ -299,6 +329,8 @@ internal sealed class FakeCoolerLink : ICoolerLink
         }
         catch (Exception ex) when (ex is IOException or FormatException or OverflowException) { }
     }
+
+    public CoolerHidInfo Describe() => new("Fake Manufacturer", "Fake Cooler", "FAKE-0001", "1.00");
 
     public int Read(byte[] buffer, int timeoutMs)
     {

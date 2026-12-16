@@ -471,6 +471,8 @@ public partial class MainWindow
             check(serviceLines.Any(l => l.Contains("device-arrival notices registered")) && serviceLines.Any(l => l.Contains("device-arrival notices removed"))
                 && !serviceLines.Any(l => l.Contains("device-arrival notices are unavailable") || l.Contains("removing the device-arrival notices failed")),
                 "THERM-29 the service registers for Windows' HID device-interface arrival notices and removes them when it stops");
+            check(serviceLines.Length > 0 && !serviceLines.Any(l => l.Contains("FAKE-0001") || l.Contains("FA:4E:00:00:00:01")),
+                "THERM-30 the service log never holds the cooler's serial number or device ID");
             var restart = DateTimeOffset.UtcNow;
             service = Service();
             using var fresh = new NetworkClient(pipe, "hardware service");
@@ -584,6 +586,25 @@ public partial class MainWindow
         await Until(() => { frames = Frames(); return Task.FromResult(Sent("21", "280A") && Sent("48", "01") && Sent("0C", "01") && Sent("0D") && Sent("44")); });
         check(connected && live.Model == "BS2 Pro" && live.ControlTemp == 90 && Sent("21", "280A") && Sent("48", "01") && Sent("0C", "01") && Sent("0D") && Sent("44"),
             $"THERM-16 with THRM closed Pathweft drives the fake cooler: BS2 Pro, curve at 90 °C → 2,600 RPM, replaying gear light, power-on start, smart start/stop and the light preset ({frames.Length} frames): " + live?.State);
+        check(!Sent("46", "01"), "THERM-30 a light strip the cooler reports on (its 0x45 answer) is not switched on again at connect: no 46 01 among the connect frames");
+        {
+            // THERM-30: Device information, THRM's device read (the fake answers an initialized controller with made-up identity).
+            await cooling.RefreshAsync();
+            bool button = cooling.DeviceButtonShownForVerification;
+            await cooling.DeviceForVerificationAsync(false);
+            string[] rows = cooling.DeviceRowsForVerification;
+            check(button && rows.Contains("Model: BS2 Pro") && rows.Contains("Firmware: 1.0.2.0 (THRM firmware 7)") && rows.Contains("Setup state: initialized")
+                && rows.Contains("Device ID: FA:4E:00:00:00:01") && rows.Contains("Identity marker: 10203040506070") && rows.Contains("Controller tier: 3")
+                && rows.Contains("Gears it can select: 1 to 4") && rows.Contains("Work state: fixed gear 2") && rows.Contains("Lights: On")
+                && rows.Any(r => r.StartsWith("Gear speeds: ")) && rows.Contains("Serial number: FAKE-0001") && rows.Contains("Product name: Fake Cooler")
+                && !rows.Any(r => r.StartsWith("Not answered") || r.StartsWith("Could not read")),
+                "THERM-30 the Cooling tab's Device information shows what the cooler reported at connect (firmware 1.0.2.0 with THRM firmware 7, setup state, device ID, identity, tier, gears, work state, lights, HID strings): " + string.Join(" | ", rows));
+            int before = Frames().Length;
+            await cooling.DeviceForVerificationAsync(true);
+            rows = cooling.DeviceRowsForVerification;
+            check(Frames()[before..].Any(f => f.Contains("\"cmd\":\"01\"")) && rows.Contains("Work state: auto/realtime") && rows.Any(r => r.StartsWith("Now: Speed set by Pathweft")),
+                "THERM-30 Refresh reads the cooler again (01 sent) and shows its work state now, under Pathweft's realtime control: " + string.Join(" | ", rows));
+        }
         bool readout = await Until(() => Task.FromResult(host.Cooler is { FromPathweft: true, Rpm: 2600 }));
         check(readout && host.Cooler.Name == "BS2 Pro", "THERM-16 the readout's fan speed comes from Pathweft's own cooler control once it drives the cooler: " + host.Cooler?.Rpm);
 
@@ -599,11 +620,52 @@ public partial class MainWindow
         // THRM's upload: enable, init (41), the programme in 0x47 frames, commit (43).
         bool Uploaded() { var f = Frames()[mark..]; return f.Any(l => l.Contains("\"cmd\":\"41\"")) && f.Any(l => l.Contains("\"cmd\":\"47\"") && l.Contains("FF8000")) && f.Any(l => l.Contains("\"cmd\":\"43\"") && l.Contains("\"payload\":\"01\"")); }
         check(await Until(() => Task.FromResult(Uploaded())), "THERM-17 one colour uploads a light programme to the cooler");
+        // THERM-30 (THRM rgb.go): one colour does not use the light speed, so changing it gives the same programme: nothing is sent.
+        await Task.Delay(500);
+        mark = Frames().Length;
+        await CoolerClient.SetAsync(new { light_speed = "fast" }, CancellationToken.None);
+        await Task.Delay(1500);
+        check(!Frames()[mark..].Any(l => l.Contains("\"cmd\":\"41\"") || l.Contains("\"cmd\":\"47\"") || l.Contains("\"cmd\":\"46\"")),
+            "THERM-30 the same light programme is not uploaded again: changing the speed of one colour sends no 41/47/46 frames");
         string invalid = null;
         try { await CoolerClient.CurveAsync(new { profile = "performance", points = new[] { new[] { 30, 2000 }, new[] { 40, 1000 } } }, CancellationToken.None); } catch (InvalidOperationException e) { invalid = e.Message; }
         check(invalid != null && (await CoolerStatusNow())?.Config?.Active.Points.Length == 4, "THERM-17 a curve whose speed falls is refused and the curve is kept: " + invalid);
         await cooling.ModeForVerificationAsync("curve");
         await Until(async () => (await CoolerStatusNow()) is { CommandedRpm: 2600 });
+
+        // THERM-30 (THRM updateSmartTemperatureLightLocked): by temperature, a band with the same preset sends nothing, the same
+        // bands again start nothing, and a new preset waits until it has been wanted for 3 s.
+        {
+            string temps = Path.Combine(root, "thermals-fixture.jsonl") + ".temp";
+            bool Has(string[] f, string cmd, string payload) => f.Any(l => l.Contains($"\"cmd\":\"{cmd}\"") && l.Contains($"\"payload\":\"{payload}\""));
+            int Count(string[] f, string cmd) => f.Count(l => l.Contains($"\"cmd\":\"{cmd}\""));
+            File.WriteAllText(temps, "50 40");
+            await Task.Delay(2500);
+            int start = Frames().Length;
+            var bands = new[] { new[] { 0, 1 }, new[] { 45, 1 }, new[] { 70, 2 } };
+            await CoolerClient.SetAsync(new { lights = "smart_temp", bands }, CancellationToken.None);
+            CoolerInfo banded = null;
+            bool band1 = await Until(async () => (banded = await CoolerStatusNow()) is { LightBand: 1 }, 8000);
+            await Task.Delay(2000);
+            string[] f1 = Frames()[start..];
+            check(band1 && Count(f1, "44") == 2 && Has(f1, "44", "00") && Has(f1, "44", "01"),
+                $"THERM-30 by temperature starts with 44 00 and the first band's preset (44 01); at 50 °C the second band, with the same preset, sends nothing more: band {banded?.LightBand}, {Count(f1, "44")} preset frames");
+            int again = Frames().Length;
+            await CoolerClient.SetAsync(new { lights = "smart_temp", bands }, CancellationToken.None);
+            await Task.Delay(1500);
+            check(Count(Frames()[again..], "44") == 0, "THERM-30 asking for the same temperature bands again sends nothing to the cooler");
+            int hot = Frames().Length;
+            var clock = Stopwatch.StartNew();
+            File.WriteAllText(temps, "80 60");
+            bool switched = await Until(() => Task.FromResult(Has(Frames()[hot..], "44", "02")), 15000);
+            long waited = clock.ElapsedMilliseconds;
+            CoolerInfo third = await CoolerStatusNow();
+            check(switched && waited >= 2500 && third?.LightBand == 2 && Count(Frames()[hot..], "44") == 1,
+                $"THERM-30 at 80 °C the third band's preset (44 02) is sent once, only after it has been wanted for 3 s ({waited} ms): band {third?.LightBand}");
+            File.Delete(temps);
+            await CoolerClient.SetAsync(new { lights = "single", colours = new[] { "FF8000" } }, CancellationToken.None);
+            await Until(async () => (await CoolerStatusNow()) is { CommandedRpm: 2600 }, 20000);
+        }
 
         // THERM-24: the laptop's own fans follow the cooler, in proportion to each top speed, only in Custom mode.
         {
@@ -632,8 +694,8 @@ public partial class MainWindow
             CoolerInfo now = null;
             bool six = await Until(async () => Is(Flat(7)) && (now = await CoolerStatusNow())?.Laptop is { State: "following", Level: 7 });
             string frame = SharedLines(fake + ".log").LastOrDefault();
-            check(six && frame == "010000000000" + string.Concat(Enumerable.Repeat("0700", 10)) + new string('0', 2 * 38),
-                "THERM-24 on, the cooler at 2,600 of its 4,000 RPM top (65%) sets the laptop fans to level 7 (the nearest to 65% of 5,100 RPM), as the 64-byte firmware table: " + string.Join(",", Table()) + " " + frame);
+            check(six && frame == "01000A000000" + string.Concat(Enumerable.Repeat("0700", 10)) + new string('0', 2 * 38),
+                "THERM-24 on, the cooler at 2,600 of its 4,000 RPM top (65%) sets the laptop fans to level 7 (the nearest to 65% of 5,100 RPM), as the 64-byte firmware table with its length field 10: " + string.Join(",", Table()) + " " + frame);
             // The owner's example: 80% of the cooler's top gives 80% of the laptop fans' top (4,080 of 5,100: nearest level 9, 4,400 RPM).
             await CoolerClient.SetAsync(new { mode = "fixed", rpm = 3200 }, CancellationToken.None);
             check(await Until(() => Task.FromResult(Is(Flat(9)))), "THERM-24 the cooler at 3,200 RPM (80% of 4,000) puts the laptop fans at level 9 (4,400 RPM, the nearest to 80% of 5,100): " + string.Join(",", Table()));

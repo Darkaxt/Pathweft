@@ -1,6 +1,10 @@
 # Pathweft specification
 
-Version 1.198 - 2026-12-16. Owner: Darkaxt.
+Version 1.199 - 2026-12-16. Owner: Darkaxt.
+
+### Cooler lights and device information as THRM has them (S210)
+
+Owner (2026-12-15): "THRM is open source, there is no reason our replica should not be mimicking all the logic" (GitHub issue 65, the control logic, second part). Spec 1.199 adds THERM-30 in [THERMALS.md](THERMALS.md): THRM's light-program cache, the by-temperature light's band switching, the device read and Device information on the Cooling tab. It also sets the laptop fan table's length field (GitHub issue 69). Issue 65's profiles, learning inputs and sensors follow.
 
 ### Cooler control logic as THRM does it, first part (S209)
 

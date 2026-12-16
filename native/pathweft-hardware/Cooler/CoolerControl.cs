@@ -54,7 +54,14 @@ internal sealed class CoolerControl : IDisposable
     private bool emaReady, safeFallback;
     private int emaCount = 1, invalid, lastTarget = -1, controlTemp, tick, rampSeq = -1, rampBase = -1;
     private readonly List<int> raw = new(), averages = new();
-    private int lightBand = -1, lightPreset;
+    // THERM-30 (THRM device/rgb.go updateSmartTemperatureLightLocked): the by-temperature light. lightBands is null while it is
+    // not active on this connection; lightPreset -1 is unknown (never sent, or the last send failed). A preset change waits
+    // until the new preset has been wanted for 3 s and 5 s have passed since the last attempt; a band with the same preset
+    // sends nothing.
+    private static readonly TimeSpan LightConfirm = TimeSpan.FromSeconds(3), LightSpacing = TimeSpan.FromSeconds(5);
+    private int lightBand = -1, lightPreset = -1, lightHysteresis, pendingPreset = -1;
+    private LightBand[] lightBands;
+    private long pendingSince, lastLightTry;
 
     // THERM-26: steady-state learning (THRM monitoring.go): one observer per active curve, offsets saved every 3 minutes
     // and before sleep and stop.
@@ -98,6 +105,7 @@ internal sealed class CoolerControl : IDisposable
             "cooler_set" => Run(() => Set(request)),
             "cooler_curve" => Run(() => Curve(request)),
             "cooler_import" => Run(() => Import(request)),
+            "cooler_device" => Run(() => DeviceInfo(request)),
             // Verification only (console instance with a fake THRM pipe): the service's power events.
             "cooler_power" when thrmPipe != null => Power(request),
             _ => throw new RequestException("unknown op"),
@@ -136,7 +144,7 @@ internal sealed class CoolerControl : IDisposable
                 current_rpm = s?.CurrentRpm, target_rpm = s?.TargetRpm, realtime = s?.Realtime, gear = s?.Gear > 0 ? CoolerConfig.Gears[s.Gear - 1] : null,
                 control_temp = config.Mode == "curve" && controlTemp > 0 ? controlTemp : (int?)null,
                 commanded_rpm = lastTarget >= 0 ? lastTarget : (int?)null,
-                light_band = config.Lights == "smart_temp" && lightBand >= 0 ? lightBand : (int?)null,
+                light_band = config.Lights == "smart_temp" && lightBand >= 0 && lightPreset >= 0 ? lightBand : (int?)null,
                 gear_table = d?.GearTable,
                 gear_limit = d?.GearLimit,
                 top_rpm = d?.TopRpm,
@@ -376,6 +384,7 @@ internal sealed class CoolerControl : IDisposable
         lock (sync) { device = next; state = "connected"; error = null; lightsError = null; }
         reconnectIndex = 0;
         replayed = lightsApplied = false;
+        ResetSmartLight();
         lastTarget = -1;
         connectFailure = null;
         connectedAt = Stopwatch.GetTimestamp();
@@ -406,7 +415,7 @@ internal sealed class CoolerControl : IDisposable
             catch (CoolerException ex) { log.Write("Cooler: hand back to the manual gear failed: " + ex.Message); }
         }
         d.Dispose();
-        lock (sync) { device = null; lastTarget = -1; lightBand = -1; safeFallback = false; fallbackNotice = null; }
+        lock (sync) { device = null; lastTarget = -1; ResetSmartLight(); safeFallback = false; fallbackNotice = null; }
     }
 
     /// THRM's startup replay: the mode's speed, then gear light, smart start/stop and power-on start. THERM-28 (THRM
@@ -497,25 +506,104 @@ internal sealed class CoolerControl : IDisposable
         _ => Math.Max(cpu, gpu),
     };
 
+    private void ResetSmartLight()
+    {
+        lightBand = lightPreset = pendingPreset = -1;
+        lightBands = null;
+        pendingSince = lastLightTry = 0;
+    }
+
     private void ApplyLights(CoolerConfig cfg)
     {
-        lightBand = -1;
         // THRM's HasLightStrip: only the Pro models take light commands.
-        if (!device.HasLightStrip) { lightsApplied = true; return; }
-        switch (cfg.Lights)
+        if (!device.HasLightStrip) { ResetSmartLight(); lightsApplied = true; return; }
+        if (cfg.Lights == "smart_temp")
         {
-            case "off": device.LightsOff(); break;
-            case "smart_temp":
+            // THERM-30 (THRM applySmartTemperatureLightLocked): already running on this connection, it is not started again;
+            // new bands or hysteresis only make the next reading choose its band afresh.
+            if (lightBands != null && lightPreset >= 0)
+            {
+                if (!lightBands.SequenceEqual(cfg.Bands) || lightHysteresis != cfg.BandHysteresis)
+                {
+                    lightBands = [.. cfg.Bands];
+                    lightHysteresis = cfg.BandHysteresis;
+                    lightBand = pendingPreset = -1;
+                    pendingSince = lastLightTry = 0;
+                }
+            }
+            else
+            {
+                ResetSmartLight();
                 device.SetPreset(cfg.Bands[0].Preset, activate: true);
                 lightBand = 0;
                 lightPreset = cfg.Bands[0].Preset;
-                break;
-            default:
-                device.UploadLights(CoolerLights.Program(cfg.Lights, cfg.Colours.Select(Rgb.Parse).ToArray(), cfg.LightSpeed, cfg.Brightness));
-                break;
+                lightBands = [.. cfg.Bands];
+                lightHysteresis = cfg.BandHysteresis;
+            }
+        }
+        else
+        {
+            ResetSmartLight();
+            if (cfg.Lights == "off") device.LightsOff();
+            else device.UploadLights(CoolerLights.Program(cfg.Lights, cfg.Colours.Select(Rgb.Parse).ToArray(), cfg.LightSpeed, cfg.Brightness));
         }
         lightsApplied = true;
         lock (sync) lightsError = null;
+    }
+
+    /// THERM-30: a port of THRM's updateSmartTemperatureLightLocked, once per control step with a temperature.
+    private void UpdateSmartLight(int temp)
+    {
+        int index = CoolerLights.Select(lightBands, lightHysteresis, temp, lightPreset >= 0 ? lightBand : -1);
+        int next = lightBands[index].Preset;
+        long now = Stopwatch.GetTimestamp();
+        if (lightPreset >= 0 && next == lightPreset)
+        {
+            lightBand = index;
+            pendingPreset = -1;
+            pendingSince = 0;
+            if (lastLightTry == 0) lastLightTry = now;
+            return;
+        }
+        if (lastLightTry != 0)
+        {
+            if (pendingPreset != next) { pendingPreset = next; pendingSince = now; }
+            if (Stopwatch.GetElapsedTime(pendingSince) < LightConfirm || Stopwatch.GetElapsedTime(lastLightTry) < LightSpacing) return;
+        }
+        lastLightTry = now;
+        // THRM monitoring_tick.go: a light failure is logged and the temperature decision continues.
+        try { device.SetPreset(next, activate: false); }
+        catch (CoolerException ex)
+        {
+            lightPreset = -1;
+            lock (sync) lightsError = "Lights: " + ex.Message;
+            log.Write("Cooler: switching the light band failed: " + ex.Message);
+            return;
+        }
+        pendingPreset = -1;
+        pendingSince = 0;
+        lightPreset = next;
+        lightBand = index;
+        lock (sync) lightsError = null;
+    }
+
+    /// THERM-30 (THRM RefreshDeviceSettings): the cooler's own description, read again when refresh is set. The serial and
+    /// device ID go only to the asking client (the Cooling tab's Device information), never to the log.
+    private object DeviceInfo(JsonElement request)
+    {
+        var d = device;
+        if (d == null) throw new CoolerException("The cooler is not connected.");
+        if (request.TryGetProperty("refresh", out var r) && r.ValueKind == JsonValueKind.True) d.Query();
+        var s = d.Status;
+        return new
+        {
+            ok = true, model = d.Model, product = d.Product.ToString("X4"), info = d.Info,
+            live = s == null ? null : new
+            {
+                gear = s.Gear, max_gear = s.MaxGear, realtime = s.Realtime, current_rpm = s.CurrentRpm, target_rpm = s.TargetRpm,
+                smart_start_stop = s.SmartStartStop,
+            },
+        };
     }
 
     private void Control(CoolerConfig cfg, bool force = false)
@@ -527,27 +615,7 @@ internal sealed class CoolerControl : IDisposable
         // THERM-28: a reading older than 3 s is no reading: the sensor source has stalled.
         bool fresh = reading != null && at != 0 && Stopwatch.GetElapsedTime(at) <= TimeSpan.FromSeconds(3);
         int cpu = fresh ? Positive(reading.CpuTemp) : 0, gpu = fresh ? Positive(reading.GpuTemp) : 0;
-        if (cfg.Lights == "smart_temp" && lightBand >= 0 && Math.Max(cpu, gpu) > 0)
-        {
-            int band = CoolerLights.Select(cfg.Bands, cfg.BandHysteresis, Math.Max(cpu, gpu), lightBand);
-            int preset = cfg.Bands[band].Preset;
-            if (band != lightBand || preset != lightPreset)
-            {
-                // THRM monitoring_tick.go: a light failure is logged and the temperature decision continues.
-                try
-                {
-                    device.SetPreset(preset, activate: false);
-                    lightBand = band;
-                    lightPreset = preset;
-                    lock (sync) lightsError = null;
-                }
-                catch (CoolerException ex)
-                {
-                    lock (sync) lightsError = "Lights: " + ex.Message;
-                    log.Write("Cooler: switching the light band failed: " + ex.Message);
-                }
-            }
-        }
+        if (cfg.Lights == "smart_temp" && lightBands != null && Math.Max(cpu, gpu) > 0) UpdateSmartLight(Math.Max(cpu, gpu));
         if (cfg.Mode != "curve")
         {
             // The fallback belongs to the curve: a fixed speed or a gear is what was asked for.

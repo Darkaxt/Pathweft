@@ -194,6 +194,12 @@ internal sealed class CoolingView : Grid
     readonly CheckBox enable = new() { Content = "Pathweft controls the cooler", VerticalAlignment = VerticalAlignment.Center, Margin = new(0, 0, 16, 6) };
     readonly Button import = new() { Content = "Import THRM settings", Margin = new(8, 0, 0, 6), VerticalAlignment = VerticalAlignment.Center };
     // THERM-29: Connect and Disconnect, as THRM's buttons; Disconnect keeps the cooler closed until Connect.
+    // THERM-30: the cooler's own description (THRM's device information), shown on request.
+    readonly Button deviceInfo = new() { Content = "Device information", Margin = new(0, 2, 8, 6), HorizontalAlignment = HorizontalAlignment.Left, Visibility = Visibility.Collapsed };
+    readonly Button deviceRefresh = new() { Content = "Refresh", Margin = new(0, 4, 0, 6), HorizontalAlignment = HorizontalAlignment.Left };
+    readonly Grid deviceGrid = new();
+    readonly StackPanel devicePanel = new() { Visibility = Visibility.Collapsed, Margin = new(0, 0, 0, 6) };
+    string[] deviceRows = [];
     readonly Button connection = new() { Content = "Disconnect", Margin = new(8, 0, 0, 6), VerticalAlignment = VerticalAlignment.Top, Visibility = Visibility.Collapsed };
     readonly Button[] modeButtons;
     readonly WrapPanel chips = new() { Margin = new(0, 2, 0, 6) };
@@ -392,6 +398,23 @@ internal sealed class CoolingView : Grid
         startStop.SelectionChanged += (_, _) => { if (!filling && startStop.SelectedItem is Choice c) _ = Send(new { smart_start_stop = c.Id }); };
         device.Children.Add(startStop);
         lower.Children.Add(device);
+        deviceInfo.SetResourceReference(StyleProperty, "AuxiliaryAction"); AutomationProperties.SetName(deviceInfo, "Device information");
+        deviceInfo.ToolTip = "What the cooler reports about itself: firmware, identity, gear speeds and work state";
+        deviceInfo.Click += (_, _) =>
+        {
+            bool show = devicePanel.Visibility != Visibility.Visible;
+            devicePanel.Visibility = show ? Visibility.Visible : Visibility.Collapsed;
+            if (show) _ = LoadDeviceAsync(false);
+        };
+        deviceRefresh.SetResourceReference(StyleProperty, "AuxiliaryAction"); AutomationProperties.SetName(deviceRefresh, "Refresh device information");
+        deviceRefresh.ToolTip = "Reads everything from the cooler again";
+        deviceRefresh.Click += (_, _) => _ = LoadDeviceAsync(true);
+        deviceGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        deviceGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        devicePanel.Children.Add(deviceGrid);
+        devicePanel.Children.Add(deviceRefresh);
+        lower.Children.Add(deviceInfo);
+        lower.Children.Add(devicePanel);
         SetRow(lower, 4); Children.Add(lower);
 
         ShowMode("curve");
@@ -404,6 +427,42 @@ internal sealed class CoolingView : Grid
     }
 
     internal sealed record Choice(string Id, string Name);
+
+    /// THERM-30: fills the Device information rows; refresh reads them from the cooler again.
+    async Task LoadDeviceAsync(bool refresh)
+    {
+        CoolerDeviceDetails details = null;
+        string failure = null;
+        deviceRefresh.IsEnabled = false;
+        try
+        {
+            using var cancel = new CancellationTokenSource(TimeSpan.FromSeconds(20));
+            details = await CoolerClient.DeviceAsync(refresh, cancel.Token);
+        }
+        catch (Exception ex) when (ex is InvalidOperationException or OperationCanceledException) { failure = ex.Message; }
+        finally { deviceRefresh.IsEnabled = true; }
+        var rows = new List<(string Label, string Value)>();
+        if (details != null)
+        {
+            rows.AddRange(details.Rows);
+            if (details.ReadAt is DateTimeOffset at) rows.Add(("Read at", at.ToLocalTime().ToString("T", CultureInfo.CurrentCulture)));
+            if (details.Unanswered.Length > 0) rows.Add(("Not answered", string.Join(", ", details.Unanswered)));
+        }
+        else rows.Add(("Could not read", failure ?? "The hardware service did not answer"));
+        deviceGrid.Children.Clear();
+        deviceGrid.RowDefinitions.Clear();
+        for (int i = 0; i < rows.Count; i++)
+        {
+            deviceGrid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+            var label = new TextBlock { Text = rows[i].Label, Margin = new(0, 1, 16, 1) };
+            label.SetResourceReference(TextBlock.ForegroundProperty, "Palette.8A97AA");
+            var value = new TextBlock { Text = rows[i].Value, Margin = new(0, 1, 0, 1), TextWrapping = TextWrapping.Wrap };
+            value.SetResourceReference(TextBlock.ForegroundProperty, "Palette.E8EEF6");
+            SetRow(label, i); SetRow(value, i); SetColumn(value, 1);
+            deviceGrid.Children.Add(label); deviceGrid.Children.Add(value);
+        }
+        deviceRows = rows.Select(r => r.Label + ": " + r.Value).ToArray();
+    }
 
     TextBlock Label(string text)
     {
@@ -457,6 +516,8 @@ internal sealed class CoolingView : Grid
         chips.Children.Clear();
         void Add(string text, string tone, string tip = null) { var chip = PerformanceDetailBar.Chip(text, tone); if (tip != null) chip.ToolTip = tip; chips.Children.Add(chip); }
         connection.Visibility = info is { Enabled: true, State: "connected" or "disconnected" or "no_device" } ? Visibility.Visible : Visibility.Collapsed;
+        deviceInfo.Visibility = info?.State == "connected" ? Visibility.Visible : Visibility.Collapsed;
+        if (info?.State != "connected") devicePanel.Visibility = Visibility.Collapsed;
         connection.Content = info?.State == "connected" ? "Disconnect" : "Connect";
         connection.ToolTip = info?.State == "connected" ? "Closes the cooler and leaves it as it is; Pathweft does not reconnect until you press Connect"
             : "Connects to the cooler now; if it fails, the reason shows below";
@@ -631,6 +692,9 @@ internal sealed class CoolingView : Grid
     internal CheckBox LearningForVerification => learning;
     internal bool ForgetLearnedShownForVerification => resetLearning.Visibility == Visibility.Visible;
     internal CoolerInfo InfoForVerification => info;
+    internal Task DeviceForVerificationAsync(bool refresh) { devicePanel.Visibility = Visibility.Visible; return LoadDeviceAsync(refresh); }
+    internal string[] DeviceRowsForVerification => deviceRows;
+    internal bool DeviceButtonShownForVerification => deviceInfo.Visibility == Visibility.Visible;
     internal Button ImportButtonForVerification => import;
     internal string ConnectionButtonForVerification => connection.Visibility == Visibility.Visible ? (string)connection.Content : null;
     internal bool FollowButtonShownForVerification => followButton.IsVisible;

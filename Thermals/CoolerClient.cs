@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.IO;
 using System.Text.Json;
 
@@ -33,6 +34,10 @@ internal static class CoolerClient
 
     internal static async Task<CoolerAnswer> ImportAsync(string text, CancellationToken cancel)
         => CoolerAnswer.Parse(await HardwareClient.Shared.RequestAsync("cooler_import", new { text }, cancel).ConfigureAwait(false));
+
+    /// THERM-30: what the connected cooler reports about itself; refresh reads it from the cooler again.
+    internal static async Task<CoolerDeviceDetails> DeviceAsync(bool refresh, CancellationToken cancel)
+        => await HardwareClient.Shared.RequestAsync("cooler_device", new { refresh }, cancel).ConfigureAwait(false) is { } root ? CoolerDeviceDetails.Parse(root) : null;
 
     /// THRM's settings file in the signed-in user's profile, read only (THERM-18).
     internal static string ThrmConfigPath
@@ -133,6 +138,53 @@ internal sealed record CoolerInfo(
             r.TryGetProperty("config", out var c) ? CoolerConfigInfo.Parse(c) : null,
             r.TryGetProperty("laptop", out var l) && l.ValueKind == JsonValueKind.Object ? CoolerLaptopInfo.Parse(l) : null, HardwareClient.Time(r, "learned_at"), r.Clone(),
             N("top_rpm"), N("gear_limit"));
+    }
+}
+
+/// THERM-30: the Device information panel's rows (label, value), in THRM's order; Unanswered lists the commands the cooler
+/// did not answer at the last read.
+internal sealed record CoolerDeviceDetails((string Label, string Value)[] Rows, string[] Unanswered, DateTimeOffset? ReadAt)
+{
+    internal static CoolerDeviceDetails Parse(JsonElement r)
+    {
+        var rows = new List<(string, string)>();
+        void Add(string label, string value) { if (!string.IsNullOrEmpty(value)) rows.Add((label, value)); }
+        string N(double? v) => v is double d ? ((int)d).ToString("N0", CultureInfo.CurrentCulture) : null;
+        JsonElement info = r.TryGetProperty("info", out var i) && i.ValueKind == JsonValueKind.Object ? i : default;
+        JsonElement live = r.TryGetProperty("live", out var l) && l.ValueKind == JsonValueKind.Object ? l : default;
+        JsonElement hid = info.ValueKind == JsonValueKind.Object && info.TryGetProperty("hid", out var h) && h.ValueKind == JsonValueKind.Object ? h : default;
+        string T(JsonElement e, string name) => e.ValueKind == JsonValueKind.Object ? HardwareClient.Text(e, name) : null;
+        double? Num(JsonElement e, string name) => e.ValueKind == JsonValueKind.Object ? HardwareClient.Number(e, name) : null;
+        bool? B(JsonElement e, string name) => e.ValueKind == JsonValueKind.Object && e.TryGetProperty(name, out var v) ? v.ValueKind switch { JsonValueKind.True => true, JsonValueKind.False => false, _ => null } : null;
+        int[] Ints(JsonElement e, string name) => e.ValueKind == JsonValueKind.Object && e.TryGetProperty(name, out var a) && a.ValueKind == JsonValueKind.Array
+            ? a.EnumerateArray().Select(x => x.TryGetInt32(out int n) ? n : 0).ToArray() : [];
+        Add("Model", HardwareClient.Text(r, "model"));
+        string firmware = T(info, "firmware");
+        Add("Firmware", firmware == null ? null : Num(info, "thrm_firmware") is double tf ? $"{firmware} (THRM firmware {(int)tf})" : firmware);
+        Add("Setup state", T(info, "config_state"));
+        Add("Device ID", T(info, "device_id"));
+        Add("Identity marker", T(info, "identity_marker"));
+        Add("Controller tier", Num(info, "tier") is double tier && tier > 0 ? ((int)tier).ToString(CultureInfo.CurrentCulture) : null);
+        Add("Gears it can select", Num(info, "gear_limit") is double gl ? "1 to " + (int)gl : null);
+        Add("Runtime profile", Num(info, "runtime_profile") is double rp ? ((int)rp).ToString(CultureInfo.CurrentCulture) : null);
+        Add("Fan at the read", N(Num(info, "measured_rpm")) is string m ? $"{m} RPM, target {N(Num(info, "target_rpm"))} RPM" : null);
+        int[] table = Ints(info, "gear_table");
+        Add("Gear speeds", table.Any(v => v > 0) ? string.Join(" / ", table.Select(v => v > 0 ? N(v) : "–")) + " RPM" : null);
+        Add("Work state", T(info, "work_state"));
+        Add("Lights", B(info, "lights_on") is bool on ? on ? "On" : "Off" : null);
+        if (live.ValueKind == JsonValueKind.Object)
+        {
+            Add("Now", B(live, "realtime") == true ? "Speed set by Pathweft" : Num(live, "gear") is double g && g > 0 ? "Gear " + (int)g : null);
+            Add("Top gear on its power now", Num(live, "max_gear") is double mg && mg > 0 ? "Gear " + (int)mg : null);
+            Add("Smart start/stop", T(live, "smart_start_stop") switch { "off" => "Off", "immediate" => "At once", "delayed" => "Delayed", _ => null });
+        }
+        Add("Maker", T(hid, "manufacturer"));
+        Add("Product name", T(hid, "product_name"));
+        Add("Serial number", T(hid, "serial"));
+        Add("Hardware release", T(hid, "release"));
+        string[] errors = info.ValueKind == JsonValueKind.Object && info.TryGetProperty("read_errors", out var e) && e.ValueKind == JsonValueKind.Array
+            ? e.EnumerateArray().Where(x => x.ValueKind == JsonValueKind.String).Select(x => x.GetString()).ToArray() : [];
+        return new([.. rows], errors, info.ValueKind == JsonValueKind.Object ? HardwareClient.Time(info, "read_at") : null);
     }
 }
 

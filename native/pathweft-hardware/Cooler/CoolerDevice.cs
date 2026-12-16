@@ -5,7 +5,19 @@ using System.Text;
 
 namespace Pathweft.Hardware.Cooler;
 
-internal sealed record CoolerStatus(int Gear, bool Realtime, int CurrentRpm, int TargetRpm, int MaxGear, int MaxCode, DateTimeOffset At);
+/// Mode is the status frame's raw mode byte: bit 0 realtime, bits 1..3 the smart start/stop setting (THRM DecodeFrame).
+internal sealed record CoolerStatus(int Gear, bool Realtime, int CurrentRpm, int TargetRpm, int MaxGear, int MaxCode, DateTimeOffset At, int Mode = 0)
+{
+    public string SmartStartStop => (Mode & 0x0E) switch { 0x02 => "off", 0x04 => "immediate", 0x08 => "delayed", _ => null };
+}
+
+/// THERM-30 (THRM device/query.go QueryDeviceSettings, types.go DeviceSettings): what the cooler reports about itself at
+/// connect or on a refresh. Serial and DeviceId identify the owner's device: they are shown only in the local panel, never
+/// written to the service log, the status or anything shared outside the PC.
+internal sealed record CoolerDeviceInfo(
+    DateTimeOffset ReadAt, string Firmware, int? ThrmFirmware, string ConfigState, string DeviceId, string IdentityMarker,
+    int Tier, int GearLimit, int? RuntimeProfile, int? MeasuredRpm, int? TargetRpm, int[] GearTable, string WorkState,
+    bool? LightsOn, CoolerHidInfo Hid, string[] ReadErrors);
 
 internal sealed class CoolerException(string message) : Exception(message) { }
 
@@ -35,6 +47,9 @@ internal sealed class CoolerDevice : IDisposable
     // Caches and realtime state; `state` guards them because the reader updates them on status frames.
     private readonly int?[] gearTable = new int?[4];
     private bool? rgbEnabled, gearLight;
+    // THERM-30 (THRM device/rgb.go): the light program last committed on this connection; an identical one is not uploaded
+    // again while the strip is on.
+    private byte[] lastProgram;
     private bool realtime;
     private int? commanded;
     private int generation, writeFailures, writeErrors;
@@ -64,6 +79,8 @@ internal sealed class CoolerDevice : IDisposable
 
     public string Model { get; }
     public string Firmware { get; private set; }
+    /// THERM-30: the last device read (Query), with its unanswered commands.
+    public CoolerDeviceInfo Info { get; private set; }
     public int Tier { get; private set; }
     public ushort Product { get; }
     /// The top speed the cooler reports it can reach on its power now (CoolerProtocol.TopRpm).
@@ -81,33 +98,78 @@ internal sealed class CoolerDevice : IDisposable
     public CoolerStatus Status { get { lock (state) return status; } }
     public int[] GearTable { get { lock (state) return gearTable.Select(v => v ?? 0).ToArray(); } }
 
-    /// THRM's connect query: 01 (three attempts), 02, 04, 07, 09, 0B, 22, 27, 25, 45; partial answers are accepted.
+    /// THRM's connect query (QueryDeviceSettings): 01 (three attempts), 02, 04, 07, 09, 0B, 22, 27, 25, 45; partial answers
+    /// are accepted and the unanswered commands are listed in Info.ReadErrors.
     public void Query()
     {
         lock (control)
         {
+            var errors = new List<string>();
+            byte[] Read(byte command, int length)
+            {
+                byte[] answer = Ask(command, [], null);
+                if (answer == null) { errors.Add($"0x{command:X2}: no answer"); return null; }
+                if (answer.Length < length) { errors.Add($"0x{command:X2}: incomplete answer"); return null; }
+                return answer;
+            }
+            string firmware = null;
+            int? thrmFirmware = null;
             for (int attempt = 0; attempt < 3; attempt++)
             {
+                // THRM: four bytes a.b.c.d; a non-zero fifth byte is the THRM firmware's own version.
                 byte[] version = Ask(Cmd.FirmwareVersion, [], null);
-                if (version is { Length: >= 4 }) { Firmware = string.Join('.', version.Take(5)); break; }
-                Thread.Sleep(80);
+                if (version is { Length: >= 4 })
+                {
+                    firmware = $"{version[0]}.{version[1]}.{version[2]}.{version[3]}";
+                    if (version.Length >= 5 && version[4] != 0) thrmFirmware = version[4];
+                    break;
+                }
+                if (attempt == 2) errors.Add("0x01: no answer");
+                else Thread.Sleep(80);
             }
-            foreach (byte command in new[] { Cmd.ConfigState, Cmd.DeviceId })
-                Ask(command, [], null);
-            if (Ask(Cmd.Capability, [], null) is { Length: >= 1 } tier) Tier = tier[0];
-            foreach (byte command in new[] { Cmd.RuntimeProfile, Cmd.IdentityBlock, Cmd.RpmState })
-                Ask(command, [], null);
-            if (Ask(Cmd.GearTable, [], null) is { Length: >= 8 } table)
+            if (firmware != null) Firmware = firmware;
+            string configState = Read(Cmd.ConfigState, 1) is { } cs
+                ? cs[0] switch { 1 => "not initialized", 2 => "initialized", _ => $"unknown (0x{cs[0]:X2})" } : null;
+            string deviceId = Read(Cmd.DeviceId, 6) is { } id ? Colons(id.AsSpan(0, 6)) : null;
+            if (Read(Cmd.Capability, 1) is { } tier) Tier = tier[0];
+            int? runtimeProfile = Read(Cmd.RuntimeProfile, 1) is { } rp ? rp[0] : null;
+            string marker = null;
+            if (Read(Cmd.IdentityBlock, 13) is { } identity)
+            {
+                marker = Convert.ToHexString(identity, 0, 7);
+                deviceId ??= Colons(identity.AsSpan(7, 6));
+            }
+            int? measured = null, target = null;
+            if (Read(Cmd.RpmState, 4) is { } speeds) { measured = speeds[0] | speeds[1] << 8; target = speeds[2] | speeds[3] << 8; }
+            if (Read(Cmd.GearTable, 8) is { } table)
                 lock (state)
                     for (int i = 0; i < 4; i++)
                     {
                         int rpm = table[2 * i] | table[2 * i + 1] << 8;
                         gearTable[i] = rpm > 0 ? rpm : null;
                     }
-            Ask(Cmd.WorkMode, [], null);
-            if (HasLightStrip) Ask(Cmd.RgbStatus, [], null);
+            string work = Read(Cmd.WorkMode, 1) is { } wm ? WorkStateName(wm[0]) : null;
+            bool? lightsOn = null;
+            // THRM seeds its light cache from 0x45, so a strip that is already on is not enabled again.
+            if (HasLightStrip && Read(Cmd.RgbStatus, 1) is { } rgb) { lightsOn = rgb[0] != 0; lock (state) rgbEnabled = lightsOn; }
+            CoolerHidInfo hid;
+            try { hid = link.Describe(); }
+            catch (Exception ex) when (ex is IOException or InvalidOperationException) { hid = null; }
+            Info = new(DateTimeOffset.UtcNow, firmware, thrmFirmware, configState, deviceId, marker, Tier, GearLimit, runtimeProfile,
+                measured, target, GearTable, work, lightsOn, hid, [.. errors]);
         }
     }
+
+    private static string Colons(ReadOnlySpan<byte> bytes) => string.Join(':', bytes.ToArray().Select(b => b.ToString("X2")));
+
+    /// THRM types.go WorkStateName.
+    public static string WorkStateName(int value) => value switch
+    {
+        1 or 2 or 3 => "fixed gear " + value,
+        4 => "fixed gear 4 / initialized fallback",
+        5 => "auto/realtime",
+        _ => $"unknown (0x{value:X2})",
+    };
 
     /// Realtime RPM 0..5000 with THRM's zero handling: 0 is a real stop (no 0x24 after it); leaving zero uses the soft wake
     /// 24, 08 [gear], 450 ms, 23, 21 [max(target,1700)], 450 ms, 21 [target], then a tachometer check after 3 s.
@@ -297,11 +359,17 @@ internal sealed class CoolerDevice : IDisposable
     }
 
     /// Custom light program: ensure enabled, 41, 47 frames 0..18 ascending, then 43 [01]. Aborts on the first failure.
+    /// THERM-30 (THRM device/rgb.go): the same program as the last one committed is not sent again while the strip is on.
     public void UploadLights(byte[] program)
     {
         if (program.Length != CoolerLights.ProgramLength) throw new ArgumentException("light program length");
         lock (control)
         {
+            lock (state)
+            {
+                if (rgbEnabled == true && lastProgram != null && lastProgram.AsSpan().SequenceEqual(program)) return;
+                lastProgram = null;
+            }
             RgbEnable(true);
             Require(Cmd.RgbInit, [], 1);
             for (int frame = 0; frame < CoolerLights.Frames; frame++)
@@ -312,6 +380,7 @@ internal sealed class CoolerDevice : IDisposable
                 Require(Cmd.RgbFrame, payload, 1);
             }
             Require(Cmd.RgbCommit, [1], 1);
+            lock (state) lastProgram = (byte[])program.Clone();
         }
     }
 
@@ -321,6 +390,7 @@ internal sealed class CoolerDevice : IDisposable
         if (preset is < 0 or > 5) throw new CoolerException("preset must be 0..5");
         lock (control)
         {
+            lock (state) lastProgram = null;
             if (activate)
             {
                 Require(Cmd.RgbPreset, [0], 1);
@@ -330,7 +400,7 @@ internal sealed class CoolerDevice : IDisposable
         }
     }
 
-    public void LightsOff() { lock (control) { Require(Cmd.RgbPreset, [0], 1); RgbEnable(false); } }
+    public void LightsOff() { lock (control) { lock (state) lastProgram = null; Require(Cmd.RgbPreset, [0], 1); RgbEnable(false); } }
 
     private void Require(byte command, byte[] payload, params byte[] accepted)
     {
@@ -593,7 +663,7 @@ internal sealed class CoolerDevice : IDisposable
     private void OnStatus(byte[] p)
     {
         int code = p[0] >> 4;
-        var next = new CoolerStatus(CoolerProtocol.SelectedGear(p[0]), (p[1] & 1) != 0, p[3] | p[4] << 8, p[5] | p[6] << 8, CoolerProtocol.MaxGearOf(code), code, DateTimeOffset.UtcNow);
+        var next = new CoolerStatus(CoolerProtocol.SelectedGear(p[0]), (p[1] & 1) != 0, p[3] | p[4] << 8, p[5] | p[6] << 8, CoolerProtocol.MaxGearOf(code), code, DateTimeOffset.UtcNow, p[1]);
         List<TaskCompletionSource<CoolerStatus>> matched = new();
         lock (state)
         {
