@@ -90,7 +90,11 @@ public partial class MainWindow
             + "\"net_down\":1000000,\"net_up\":200000,\"disk_read\":5000000,\"disk_write\":1000000,\"fans\":[{\"name\":\"CPU fan\",\"rpm\":1200,\"max\":5100},{\"name\":\"GPU fan\",\"rpm\":2550,\"max\":5100},{\"name\":\"System fan\",\"rpm\":900}],"
             + "\"parts\":[{\"kind\":\"cpu_core\",\"name\":\"Core #1\",\"temp\":88},{\"kind\":\"cpu_core\",\"name\":\"Core #2\",\"temp\":91},{\"kind\":\"memory\",\"name\":\"Memory 1\",\"temp\":45},"
             + "{\"kind\":\"storage\",\"name\":\"Test drive\",\"temp\":40},{\"kind\":\"storage\",\"name\":\"Test USB drive\",\"temp\":52,\"bus\":\"usb\"},"
-            + "{\"kind\":\"storage\",\"name\":\"\",\"temp\":36},{\"kind\":\"board\",\"name\":\"Board\",\"temp\":38}]}");
+            + "{\"kind\":\"storage\",\"name\":\"\",\"temp\":36},{\"kind\":\"board\",\"name\":\"Board\",\"temp\":38}],"
+            + "\"cpu_sensors\":[{\"key\":\"cpu/Test CPU/CPU Package\",\"name\":\"CPU Package\",\"temp\":90},{\"key\":\"cpu/Test CPU/Core #1\",\"name\":\"Core #1\",\"temp\":84},"
+            + "{\"key\":\"cpu/Test CPU/Core #2\",\"name\":\"Core #2\",\"temp\":91}],"
+            + "\"gpu_sensors\":[{\"key\":\"gpu/Test GPU/GPU Core\",\"name\":\"GPU Core\",\"temp\":86},{\"key\":\"gpu/Test GPU/GPU Hot Spot\",\"name\":\"GPU Hot Spot\",\"temp\":95}],"
+            + "\"gpus\":[{\"key\":\"nvidia:0:Test GPU\",\"name\":\"Test GPU\"}],\"gpu\":\"nvidia:0:Test GPU\"}");
         File.WriteAllLines(fixture, lines);
         var now = DateTimeOffset.Now;
         StabilityWatcher.FixtureEvents =
@@ -562,7 +566,10 @@ public partial class MainWindow
              "activeFanCurveProfileId":"performance","tempSource":"max","tempUpdateRate":1,"tempSampleCount":1,
              "fanCurveProfiles":[{"id":"performance","name":"Performance","curve":[{"temperature":30,"rpm":1700},{"temperature":70,"rpm":2200},{"temperature":90,"rpm":2600},{"temperature":100,"rpm":3000}]},
                                  {"id":"quiet","name":"Quiet","curve":[{"temperature":30,"rpm":1300},{"temperature":90,"rpm":2000}]}],
-             "smartControl":{"learning":false,"learnedOffsetsByProfile":{"performance":[0,40,60,0]},"filterTransientSpike":false,"targetTemp":72},
+             "smartControl":{"learning":false,"learnedOffsetsByProfile":{"performance":[0,40,60,0]},"learnedOffsets":[5,6],"filterTransientSpike":false,"targetTemp":72,
+                             "targetTempByProfile":{"performance":72,"quiet":60},"learningBiasByProfile":{"quiet":"quiet"},"noiseWeight":4,
+                             "noiseProfile":[{"rpm":1000,"db":20},{"rpm":1500,"db":20.5},{"rpm":2000,"db":21},{"rpm":2500,"db":31},{"rpm":3000,"db":31.5},{"rpm":3500,"db":32}]},
+             "disableGpuMonitoring":false,"cpuSensor":"cpu/Test CPU/CPU Package",
              "lightStrip":{"mode":"smart_temp","brightness":80,"smartTempBands":[{"minTemp":0,"preset":1},{"minTemp":80,"preset":3}]},
              "gearLight":true,"powerOnStart":true,"smartStartStop":"immediate","suspendTurnOff":false}
             """);
@@ -574,6 +581,21 @@ public partial class MainWindow
         check(imported is { Enabled: false } && cfg is { Mode: "curve", ActiveProfile: "performance", Gear: "performance", Lights: "smart_temp", Brightness: 80, GearLight: true, PowerOnStart: true, SmartStartStop: "immediate", Imported: not null }
             && cfg.Profiles.Length == 2 && cfg.Active.Points.Length == 4 && cfg.Active.Offsets.SequenceEqual([0, 40, 60, 0]) && cooling.ResultForVerification?.StartsWith("Saved") == true,
             "THERM-18 Import THRM settings brings the curves with their learned offsets, the gear, lights and options; control stays off: " + cooling.ResultForVerification);
+        {
+            // THERM-31: THRM's per-curve targets and bias, its global offsets for a curve missing from the per-curve map, the
+            // noise profile and the sensor choice come along.
+            JsonElement Profile(string id) => cfg.Raw.GetProperty("profiles").EnumerateArray().First(p => p.GetProperty("id").GetString() == id);
+            int? Target(string id) => Profile(id).TryGetProperty("target_temp", out var v) && v.ValueKind == JsonValueKind.Number ? v.GetInt32() : null;
+            string BiasOf(string id) => Profile(id).TryGetProperty("bias", out var v) && v.ValueKind == JsonValueKind.String ? v.GetString() : null;
+            var tuning = cfg.Raw.GetProperty("tuning");
+            bool noise = tuning.GetProperty("noise_profile").GetArrayLength() == 6 && tuning.GetProperty("noise_weight").GetInt32() == 4;
+            var quiet = cfg.Profiles.First(p => p.Id == "quiet");
+            check(Target("performance") == 72 && Target("quiet") == 60 && BiasOf("quiet") == "quiet" && cfg.TargetTemp == 72 && cfg.LearningBias == "balanced"
+                && quiet.Offsets.SequenceEqual([5, 6]) && noise && cfg.CpuSensors.SequenceEqual(["cpu/Test CPU/CPU Package"]) && cfg.ReadGpu && cfg.GpuSensor == null,
+                $"THERM-31 Import THRM settings brings each curve's target (72 and 60 °C) and bias, the global learned offsets for the curve missing from the per-curve map ({string.Join(",", quiet.Offsets)}), the noise profile and the CPU sensor");
+            // The later checks follow the readings' own CPU temperature (the fixture's .temp file changes only that).
+            await CoolerClient.SetAsync(new { cpu_sensors = Array.Empty<string>() }, CancellationToken.None);
+        }
 
         // THRM closes; Pathweft takes the cooler (THERM-14 connect, THERM-15 replay, THERM-16 the curve at 90 °C).
         stopThrm.Cancel(); await thrmServing;
@@ -674,6 +696,20 @@ public partial class MainWindow
             bool resumed = await Until(async () => Has(Frames()[healed..], "44", "02") && (kept = await CoolerStatusNow()) is { LightBand: 2 }, 20000);
             check(refusedOff != null && resumed && kept?.Config?.Lights == "smart_temp",
                 $"THERM-30 a refused change from the lights by temperature to Off keeps them by temperature, and once the strip answers the band's preset is sent again (audit issue 81): {refusedOff} / band {kept?.LightBand} {kept?.Config?.Lights}");
+            // Audit issue 82: the strip's switch-off (46 00) takes effect but its answer is lost; the change is refused, and
+            // the band's preset that follows switches the strip on (46 01) before it, so the strip is not left dark.
+            File.WriteAllText(coolerLog + ".offloss", "");
+            string lostOff = null;
+            try { await CoolerClient.SetAsync(new { lights = "off" }, CancellationToken.None); } catch (InvalidOperationException e) { lostOff = e.Message; }
+            File.Delete(coolerLog + ".offloss");
+            int lostMark = Frames().Length;
+            CoolerInfo relitBand = null;
+            bool backOn = await Until(async () => Has(Frames()[lostMark..], "44", "02") && (relitBand = await CoolerStatusNow()) is { LightBand: 2 }, 20000);
+            string[] lostFrames = Frames()[lostMark..];
+            int on = Array.FindIndex(lostFrames, l => l.Contains("\"cmd\":\"46\"") && l.Contains("\"payload\":\"01\""));
+            int preset = Array.FindIndex(lostFrames, l => l.Contains("\"cmd\":\"44\"") && l.Contains("\"payload\":\"02\""));
+            check(lostOff != null && backOn && on >= 0 && on < preset && relitBand?.Config?.Lights == "smart_temp",
+                $"THERM-30 when the answer to the strip's switch-off is lost, the next band's preset switches the strip on first (46 01 before 44 02) (audit issue 82): {lostOff} / band {relitBand?.LightBand}");
             File.Delete(temps);
             await CoolerClient.SetAsync(new { lights = "single", colours = new[] { "FF8000" } }, CancellationToken.None);
             await Until(async () => (await CoolerStatusNow()) is { CommandedRpm: 2600 }, 20000);
@@ -809,6 +845,67 @@ public partial class MainWindow
                 "THERM-26 Forget learned clears the curve's offsets and with learning off the cooler runs the curve's own 2,600 RPM again: " + string.Join(",", cleared?.Config?.Active.Offsets ?? []));
         }
 
+        // THERM-31: the target picker, the Sensors panel, the CPU sensors' average, the GPU sensor, Read the graphics card off,
+        // the CPU error and the noise profile's gain on slower learning steps.
+        {
+            string temps = Path.Combine(root, "thermals-fixture.jsonl") + ".temp";
+            await cooling.RefreshAsync(); await Dispatcher.InvokeAsync(UpdateLayout, DispatcherPriority.ApplicationIdle);
+            string pickedTarget = cooling.TargetForVerification;
+            await CoolerClient.SetAsync(new { target_temp = 70 }, CancellationToken.None);
+            var retargeted = await CoolerStatusNow();
+            int? activeTarget = retargeted?.Config?.Raw.GetProperty("profiles").EnumerateArray().First(p => p.GetProperty("id").GetString() == "performance").GetProperty("target_temp").GetInt32();
+            await CoolerClient.SetAsync(new { target_temp = 72 }, CancellationToken.None);
+            check(pickedTarget == "72" && retargeted?.Config?.TargetTemp == 70 && activeTarget == 70,
+                $"THERM-31 the curve toolbar's target picker shows the curve's 72 °C, and a new target is the active curve's own: {pickedTarget} / {retargeted?.Config?.TargetTemp} / {activeTarget}");
+            await cooling.SensorsForVerificationAsync();
+            string[] rows = cooling.CpuSensorRowsForVerification, cards = cooling.GpuCardsForVerification;
+            var follows = await CoolerStatusNow();
+            check(rows.Length == 3 && rows.Contains("cpu/Test CPU/Core #2") && cards.SequenceEqual(["auto", "nvidia:0:Test GPU"])
+                && follows?.ControlSource == "Hottest of CPU package and GPU core" && cooling.ChipsForVerification.Contains("Curve follows Hottest of CPU package and GPU core"),
+                $"THERM-31 the Sensors panel lists the CPU sensors and the graphics cards, and the Cooling tab says what the curve follows: {string.Join(", ", rows)} / {string.Join(", ", cards)} / {follows?.ControlSource}");
+            await CoolerClient.SetAsync(new { cpu_sensors = new[] { "cpu/Test CPU/Core #1", "cpu/Test CPU/Core #2" } }, CancellationToken.None);
+            CoolerInfo averaged = null;
+            bool average = await Until(async () => (averaged = await CoolerStatusNow()) is { ControlTemp: 88 }, 15000);
+            check(average && averaged.ControlSource == "Hottest of CPU: average of 2 sensors and GPU core",
+                $"THERM-31 two chosen CPU sensors (84 and 91 °C) are averaged and rounded to 88 °C, above the GPU's 86 °C: {averaged?.ControlTemp} / {averaged?.ControlSource}");
+            await CoolerClient.SetAsync(new { gpu_sensor = "gpu/Test GPU/GPU Hot Spot" }, CancellationToken.None);
+            CoolerInfo hotspot = null;
+            bool byHotspot = await Until(async () => (hotspot = await CoolerStatusNow()) is { ControlTemp: 95 }, 15000);
+            check(byHotspot && hotspot.ControlSource == "Hottest of CPU: average of 2 sensors and GPU: GPU Hot Spot",
+                $"THERM-31 the chosen GPU sensor (hot spot, 95 °C) replaces the GPU core temperature: {hotspot?.ControlTemp} / {hotspot?.ControlSource}");
+            await CoolerClient.SetAsync(new { cpu_sensors = Array.Empty<string>(), gpu_sensor = "auto" }, CancellationToken.None);
+            File.WriteAllText(temps, "0 50");
+            CoolerInfo noCpu = null;
+            bool cpuMissing = await Until(async () => (noCpu = await CoolerStatusNow()) is { SensorError: "The CPU temperature cannot be read", ControlTemp: 50 }, 15000);
+            await cooling.RefreshAsync();
+            check(cpuMissing && cooling.ChipsForVerification.Contains("The CPU temperature cannot be read"),
+                $"THERM-31 a reading without a CPU temperature is named on the Cooling tab, and the curve follows the GPU: {noCpu?.SensorError} / {noCpu?.ControlTemp}");
+            File.Delete(temps);
+            await CoolerClient.SetAsync(new { read_gpu = false }, CancellationToken.None);
+            CoolerInfo cpuOnly = null;
+            bool unread = await Until(async () => (cpuOnly = await CoolerStatusNow()) is { ControlTemp: 90, ControlSource: "CPU package" } c && c.Sensors is { Gpu.Length: 0, SelectedGpu: null }, 15000);
+            await CoolerClient.SetAsync(new { read_gpu = true }, CancellationToken.None);
+            check(unread, $"THERM-31 with Read the graphics card off no GPU values are read and the curve follows the CPU package: {cpuOnly?.ControlTemp} / {cpuOnly?.ControlSource} / {cpuOnly?.Sensors?.Gpu.Length}");
+            await Until(async () => (await CoolerStatusNow()) is { CommandedRpm: 2600 }, 20000);
+
+            // The noise profile: at 60 °C, 7 °C below the 72 °C target's band, the first slower step on a two-point curve is
+            // THRM's 0.05 × 7 / 0.008 = 43.75 RPM times the profile's gain where the fan runs (2,250 RPM: local slope 11 dB per
+            // 1,500 RPM over the average 12 dB per 2,500 RPM = 1.53), so 67 RPM instead of 44.
+            var created = await CoolerClient.CurveAsync(new { name = "Noise test", points = new[] { new[] { 30, 1500 }, new[] { 90, 3000 } }, activate = true }, CancellationToken.None);
+            File.WriteAllText(temps, "60 50");
+            await CoolerClient.SetAsync(new { learning = true }, CancellationToken.None);
+            CoolerInfo quieter = null;
+            bool stepped = await Until(async () => (quieter = await CoolerStatusNow())?.Config?.Active is { Offsets: { Length: 2 } o } && o[1] != 0, 60000);
+            int[] noiseOffsets = quieter?.Config?.Active.Offsets ?? [];
+            check(stepped && noiseOffsets[1] == -67,
+                "THERM-31 the imported noise profile makes the first slower learning step 67 RPM where slowing saves more noise than on average (44 RPM without it): " + string.Join(",", noiseOffsets));
+            await CoolerClient.SetAsync(new { learning = false, reset_learning = true }, CancellationToken.None);
+            File.Delete(temps);
+            if (created?.Profile is string noiseCurve) await CoolerClient.CurveAsync(new { profile = noiseCurve, delete = true }, CancellationToken.None);
+            await CoolerClient.SetAsync(new { profile = "performance" }, CancellationToken.None);
+            await Until(async () => (await CoolerStatusNow()) is { CommandedRpm: 2600 }, 20000);
+        }
+
         // THERM-28: cooler safety as THRM does it, on the fake cooler (S208). It ends connected on the curve at 2,600 RPM.
         {
             static async Task Power(string what)
@@ -823,7 +920,10 @@ public partial class MainWindow
             // Performance curve (2,600 RPM at 90 °C) steps up once, and asking for the curve again three times does not step again.
             // (Going down to Quiet is no test: the speed is clamped to the curve's top, 2,000 RPM, at once.)
             await CoolerClient.SetAsync(new { profile = "quiet" }, CancellationToken.None);
-            bool onQuiet = await Until(async () => (await CoolerStatusNow()) is { CommandedRpm: 2000 }, 20000);
+            CoolerInfo quietInfo = null;
+            bool onQuiet = await Until(async () => (quietInfo = await CoolerStatusNow()) is { CommandedRpm: 2000 }, 20000);
+            check(quietInfo?.Config is { TargetTemp: 60, LearningBias: "quiet" },
+                $"THERM-31 switching to the Quiet curve loads its own target (60 °C) and bias (quieter): {quietInfo?.Config?.TargetTemp} / {quietInfo?.Config?.LearningBias}");
             // A re-application on the reading that made the switch starts from that reading's previous target (2,600), so
             // newer readings (one a second) must first make 2,000 the starting point.
             await Task.Delay(2500);
@@ -835,7 +935,10 @@ public partial class MainWindow
             File.Delete(fixturePath + ".stall");
             check(onQuiet && steppedRpm is > 2000 and < 2600 && repeatedCurve == steppedRpm,
                 $"THERM-28 the fan speed ramps one step per reading: the Performance curve steps 2,000 → {steppedRpm} RPM and three more curve requests on the same reading leave it at {repeatedCurve} RPM");
-            await Until(async () => (await CoolerStatusNow()) is { CommandedRpm: 2600 }, 20000);
+            CoolerInfo backInfo = null;
+            await Until(async () => (backInfo = await CoolerStatusNow()) is { CommandedRpm: 2600 }, 20000);
+            check(backInfo?.Config is { TargetTemp: 72, LearningBias: "balanced" },
+                $"THERM-31 back on the Performance curve its own target (72 °C) and bias (balanced) return: {backInfo?.Config?.TargetTemp} / {backInfo?.Config?.LearningBias}");
 
             // The sensor readings stop: after three update intervals without a fresh reading the fan goes to the curve's top.
             File.WriteAllText(fixturePath + ".stall", "");

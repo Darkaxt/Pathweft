@@ -398,11 +398,10 @@ internal sealed class CoolerDevice : IDisposable
         lock (control)
         {
             lock (state) lastProgram = null;
-            if (activate)
-            {
-                Require(Cmd.RgbPreset, [0], 1);
-                RgbEnable(true);
-            }
+            if (activate) Require(Cmd.RgbPreset, [0], 1);
+            // Issue 82: a strip whose state is not known to be on (a lost 46 00 answer may have turned it off) is enabled
+            // first; RgbEnable sends nothing while the strip is known on.
+            RgbEnable(true);
             Require(Cmd.RgbPreset, [(byte)preset], 1);
         }
     }

@@ -12,7 +12,14 @@ internal sealed class CurveProfile
     public int[][] Points { get; set; } = CoolerConfig.DefaultCurve();
     /// The learned per-point RPM adjustments (THERM-26; imported from THRM or learned by the service). One entry per point or empty.
     public int[] Offsets { get; set; } = [];
+    /// THERM-31 (THRM targetTempByProfile, learningBiasByProfile): this curve's own target temperature and learning bias, brought
+    /// back when the curve becomes active; null until the curve has been active once.
+    public int? TargetTemp { get; set; }
+    public string Bias { get; set; }
 }
+
+/// THERM-31: one point of THRM's microphone noise profile: the noise (dB, relative) measured at a speed.
+internal sealed record NoisePoint(int Rpm, double Db);
 
 /// THRM's control tuning (its smartControl block). These apply even with THRM's smart control off.
 internal sealed class CoolerTuning
@@ -30,6 +37,9 @@ internal sealed class CoolerTuning
     public int MinChange { get; set; } = 50;
     public int RampUp { get; set; } = 220;
     public int RampDown { get; set; } = 160;
+    /// THERM-31 (THRM noiseProfile, noiseWeight): the measured noise profile weights the learning's slower steps; 0 ignores it.
+    public NoisePoint[] NoiseProfile { get; set; } = [];
+    public int NoiseWeight { get; set; } = 4;
 }
 
 internal sealed class CoolerConfig
@@ -50,6 +60,13 @@ internal sealed class CoolerConfig
     public int[][] GearRpm { get; set; } = DefaultGearRpm();
     public int FixedRpm { get; set; } = 2000;
     public string TempSource { get; set; } = "max";
+    /// THERM-31 (THRM cpuSensors, gpuDevice, gpuSensor, disableGpuMonitoring): the CPU sensors the curve averages (THRM's keys
+    /// cpu/<hardware>/<sensor>; empty: the package temperature), the graphics card (vendor:index:name; null: the first) and its
+    /// sensor (gpu/...; null: GPU Core); ReadGpu off stops the service reading the graphics cards.
+    public string[] CpuSensors { get; set; } = [];
+    public string GpuDevice { get; set; }
+    public string GpuSensor { get; set; }
+    public bool ReadGpu { get; set; } = true;
     public int UpdateSeconds { get; set; } = 2;
     public int Samples { get; set; } = 1;
     public CoolerTuning Tuning { get; set; } = new();
@@ -148,6 +165,21 @@ internal sealed class CoolerConfig
         Tuning.LearnRate = Math.Clamp(Tuning.LearnRate, 1, 10);
         Tuning.LearnWindow = Math.Clamp(Tuning.LearnWindow, 3, 24);
         Tuning.LearnDelay = Math.Clamp(Tuning.LearnDelay, 0, 8);
+        Tuning.NoiseProfile = (Tuning.NoiseProfile ?? []).Where(p => p != null && p.Rpm > 0 && double.IsFinite(p.Db)).OrderBy(p => p.Rpm).Take(64).ToArray();
+        if (Tuning.NoiseWeight is < 0 or > 12) Tuning.NoiseWeight = 4;
+        // THERM-31 (THRM loadSmartControlPrefsForActiveProfile, storeSmartControlPrefsForActiveProfile): the active curve's own
+        // target temperature and bias apply; a curve without them takes the current ones.
+        foreach (var p in Profiles)
+        {
+            if (p.TargetTemp is not (>= 45 and <= 90)) p.TargetTemp = null;
+            if (p.Bias != null && p.Bias is not ("balanced" or "cooling" or "quiet")) p.Bias = "balanced";
+        }
+        var active = Active;
+        if (active.TargetTemp is int ownTarget) Tuning.TargetTemp = ownTarget; else active.TargetTemp = Tuning.TargetTemp;
+        if (active.Bias != null) Tuning.Bias = active.Bias; else active.Bias = Tuning.Bias;
+        CpuSensors = (CpuSensors ?? []).Where(k => !string.IsNullOrWhiteSpace(k) && k.Trim() != "auto").Select(k => k.Trim()).Distinct(StringComparer.OrdinalIgnoreCase).Take(32).ToArray();
+        if (string.IsNullOrWhiteSpace(GpuDevice) || GpuDevice.Trim() == "auto") GpuDevice = null; else GpuDevice = GpuDevice.Trim();
+        if (string.IsNullOrWhiteSpace(GpuSensor) || GpuSensor.Trim() == "auto") GpuSensor = null; else GpuSensor = GpuSensor.Trim();
         if (!CoolerLights.Modes.Contains(Lights)) Lights = "smart_temp";
         if (LightSpeed is not ("fast" or "medium" or "slow")) LightSpeed = "medium";
         Brightness = Math.Clamp(Brightness, 0, 100);
@@ -194,13 +226,23 @@ internal sealed class CoolerConfig
         var c = new CoolerConfig { Enabled = current.Enabled, LaptopFollow = current.LaptopFollow, Imported = DateTimeOffset.UtcNow, Profiles = [] };
         var smart = o["smartControl"] as JsonObject;
         var byProfile = smart?["learnedOffsetsByProfile"] as JsonObject;
+        var targetByProfile = smart?["targetTempByProfile"] as JsonObject;
+        var biasByProfile = smart?["learningBiasByProfile"] as JsonObject;
+        // THERM-31 (THRM syncSmartControlOffsetsForActiveProfile): a curve missing from the per-curve map takes the global
+        // learned offsets when they fit its points.
+        int[] globalOffsets = Ints(smart?["learnedOffsets"]);
         if (o["fanCurveProfiles"] is JsonArray profiles)
             foreach (var node in profiles.OfType<JsonObject>())
             {
                 string id = Str(node["id"]);
                 var points = Curve(node["curve"]);
                 if (id == null || points == null) continue;
-                c.Profiles.Add(new() { Id = id, Name = Str(node["name"]) ?? id, Points = points, Offsets = Ints(byProfile?[id]) ?? [] });
+                int[] offsets = byProfile != null && byProfile.ContainsKey(id) ? Ints(byProfile[id]) : globalOffsets is { } g && g.Length == points.Length ? g : null;
+                c.Profiles.Add(new()
+                {
+                    Id = id, Name = Str(node["name"]) ?? id, Points = points, Offsets = offsets ?? [],
+                    TargetTemp = Int(targetByProfile?[id]), Bias = Str(biasByProfile?[id]),
+                });
             }
         if (c.Profiles.Count == 0 && Curve(o["fanCurve"]) is int[][] top)
             c.Profiles.Add(new() { Id = "default", Name = "Default", Points = top, Offsets = Ints(smart?["learnedOffsets"]) ?? [] });
@@ -225,23 +267,31 @@ internal sealed class CoolerConfig
         c.TempSource = Str(o["tempSource"]) ?? "max";
         c.UpdateSeconds = Int(o["tempUpdateRate"]) ?? 2;
         c.Samples = Int(o["tempSampleCount"]) ?? 1;
+        c.ReadGpu = !(Bool(o["disableGpuMonitoring"]) ?? false);
+        c.GpuDevice = Str(o["gpuDevice"]);
+        c.GpuSensor = Str(o["gpuSensor"]);
+        c.CpuSensors = o["cpuSensors"] is JsonArray cpuKeys && cpuKeys.Count > 0 ? cpuKeys.Select(Str).Where(k => k != null).ToArray()
+            : Str(o["cpuSensor"]) is string cpuKey ? [cpuKey] : [];
         if (smart != null)
         {
             string active = c.ActiveProfile;
             c.Tuning = new()
             {
                 Learning = Bool(smart["learning"]) ?? true,
-                Bias = Str((smart["learningBiasByProfile"] as JsonObject)?[active]) ?? Str(smart["learningBias"]) ?? "balanced",
+                Bias = Str(biasByProfile?[active]) ?? Str(smart["learningBias"]) ?? "balanced",
                 MaxOffset = Int(smart["maxLearnOffset"]) ?? 300,
                 LearnRate = Int(smart["learnRate"]) ?? 3,
                 LearnWindow = Int(smart["learnWindow"]) ?? 8,
                 LearnDelay = Int(smart["learnDelay"]) ?? 3,
                 FilterSpikes = Bool(smart["filterTransientSpike"]) ?? true,
                 Hysteresis = Int(smart["hysteresis"]) ?? 2,
-                TargetTemp = Int((smart["targetTempByProfile"] as JsonObject)?[active]) ?? Int(smart["targetTemp"]) ?? 68,
+                TargetTemp = Int(targetByProfile?[active]) ?? Int(smart["targetTemp"]) ?? 68,
                 MinChange = Int(smart["minRpmChange"]) ?? 50,
                 RampUp = Int(smart["rampUpLimit"]) ?? 220,
                 RampDown = Int(smart["rampDownLimit"]) ?? 160,
+                NoiseWeight = Int(smart["noiseWeight"]) ?? 4,
+                NoiseProfile = smart["noiseProfile"] is JsonArray noise
+                    ? noise.OfType<JsonObject>().Select(p => new NoisePoint(Int(p["rpm"]) ?? 0, Num(p["db"]) ?? double.NaN)).ToArray() : [],
             };
         }
         if (o["lightStrip"] is JsonObject light)
@@ -271,6 +321,7 @@ internal sealed class CoolerConfig
             if (v.TryGetValue(out int i)) return i;
             return v.TryGetValue(out double d) && double.IsFinite(d) ? (int)Math.Round(d) : null;
         }
+        static double? Num(JsonNode n) => n is JsonValue v && v.TryGetValue(out double d) && double.IsFinite(d) ? d : null;
         static int[] Ints(JsonNode n) => n is JsonArray a ? a.Select(x => Int(x) ?? 0).ToArray() : null;
         static int[][] Curve(JsonNode n) => n is JsonArray a && a.Count >= 2
             ? a.OfType<JsonObject>().Select(p => new[] { Int(p["temperature"]) ?? -1, Int(p["rpm"]) ?? -1 }).ToArray() : null;

@@ -1,6 +1,10 @@
 # Pathweft specification
 
-Version 1.199 - 2026-12-16. Owner: Darkaxt.
+Version 1.200 - 2026-12-16. Owner: Darkaxt.
+
+### Cooler profiles, learning inputs and sensors as THRM has them (S211)
+
+Owner (2026-12-15): "THRM is open source, there is no reason our replica should not be mimicking all the logic" (GitHub issue 65, the control logic, last part). Spec 1.200 adds THERM-31 in [THERMALS.md](THERMALS.md): each fan curve's own target temperature and learning bias, the learning's observed speed and noise weight, THRM's CPU and GPU sensor choices with the sleeping graphics card left unread, the sampling settings, the temperature the curve follows and the sensor error in the status, and the Cooling tab's target choice and Sensors panel. It also switches the light strip on before a colour preset (GitHub issue 82). Issue 65 is complete; issue 66 (features) and 67 (the Cooling tab's editors) follow.
 
 ### Cooler lights and device information as THRM has them (S210)
 

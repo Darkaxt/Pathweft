@@ -1,7 +1,7 @@
 // THERM-26: steady-state learning of the curve's per-point offsets, ported from THRM internal/smartcontrol/learning.go
 // (StableObserver, solveLearnStep, LearnSteadyOffset, smoothOffsets, enforceMonotonicWithOffsets) and helpers.go
 // (clampOffsetForPoint, constrainOffsetsToLearningBias). THRM is Copyright (c) 2025 Tianli, MIT License.
-// THRM's optional microphone noise profile is not ported: its gain is 1.
+// THERM-31: the measured noise profile's gain on slower steps (localNoiseSlope, noiseDownGain).
 namespace Pathweft.Hardware.Cooler;
 
 /// One steady observation: the curve point it belongs to, its mean temperature and speed, and the local cooling
@@ -117,7 +117,39 @@ internal sealed class SteadyObserver
 
     static int Round(double v) => v >= 0 ? (int)(v + 0.5) : (int)(v - 0.5);
 
-    internal static int Step(int temp, double eff, bool haveEff, CoolerTuning t)
+    /// THERM-31 (THRM localNoiseSlope): the noise slope (dB per RPM) around a speed, a centred difference over the profile's
+    /// segment holding it and one point to each side; never negative.
+    internal static (double, bool) LocalNoiseSlope(int rpm, NoisePoint[] profile)
+    {
+        int n = profile.Length;
+        if (n < 2) return (0, false);
+        int seg = n - 2;
+        for (int i = 0; i < n - 1; i++)
+            if (rpm < profile[i + 1].Rpm) { seg = i; break; }
+        int lo = Math.Max(seg - 1, 0), hi = Math.Min(seg + 2, n - 1);
+        int span = profile[hi].Rpm - profile[lo].Rpm;
+        if (span <= 0) return (0, false);
+        return (Math.Max(0, (profile[hi].Db - profile[lo].Db) / span), true);
+    }
+
+    /// THERM-31 (THRM noiseDownGain): how much bolder a slower step is where slowing saves more noise than on average (gain above
+    /// 1) and how much more careful where it saves little (below 1); 1 without a usable measured profile or with weight 0.
+    internal static double NoiseDownGain(int rpm, CoolerTuning t)
+    {
+        var profile = t.NoiseProfile ?? [];
+        if (profile.Length < 3 || t.NoiseWeight <= 0 || rpm <= 0) return 1;
+        int span = profile[^1].Rpm - profile[0].Rpm;
+        double totalRise = profile[^1].Db - profile[0].Db;
+        if (span < 500 || totalRise < 1.0) return 1;
+        double average = totalRise / span;
+        var (local, ok) = LocalNoiseSlope(rpm, profile);
+        if (!ok || average <= 0) return 1;
+        double raw = Math.Clamp(local / average, 0.3, 2.0);
+        double influence = Math.Min(t.NoiseWeight / 4.0, 1.5);
+        return Math.Clamp(1 + (raw - 1) * influence, 0.4, 1.8);
+    }
+
+    internal static int Step(int temp, int rpm, double eff, bool haveEff, CoolerTuning t)
     {
         int ceiling = t.TargetTemp > 0 ? t.TargetTemp : DefaultTargetTemp;
         int low = ceiling - Math.Max(t.Hysteresis + 3, 3);
@@ -126,7 +158,7 @@ internal sealed class SteadyObserver
         eff = Math.Min(eff, EffCeil);
         double step;
         if (temp > ceiling) step = Math.Max(MinSafetyStep, alpha * (temp - ceiling) / eff);
-        else if (temp < low) step = -alpha * (low - temp) / eff;
+        else if (temp < low) step = -alpha * (low - temp) / eff * NoiseDownGain(rpm, t);
         else return 0;
         int delta = Round(Math.Clamp(step, -MaxLearnStep, MaxLearnStep));
         return temp <= ceiling && Math.Abs(delta) < LearnStepDeadRpm ? 0 : delta;
@@ -151,7 +183,7 @@ internal sealed class SteadyObserver
         if (s.Bucket < 0 || s.Bucket >= curve.Length) return null;
         var offsets = new int[curve.Length];
         for (int i = 0; i < offsets.Length; i++) offsets[i] = previous != null && i < previous.Length ? previous[i] : 0;
-        int delta = Step(s.MeanTemp, s.Efficiency, s.HaveEfficiency, t);
+        int delta = Step(s.MeanTemp, s.MeanRpm, s.Efficiency, s.HaveEfficiency, t);
         if (delta == 0) return null;
         int cap = t.MaxOffset is <= 0 or > HardOffsetCap ? HardOffsetCap : t.MaxOffset;
         var (min, max) = CoolerControl.Bounds(curve);

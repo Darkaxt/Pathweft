@@ -11,6 +11,10 @@ internal sealed record Fan(string Name, float Rpm, float? Max = null);
 /// THERM-23: one component's temperature for the Components map: kind cpu_core, memory, storage or board.
 /// Bus is "usb" for a drive Windows reports as connected over USB.
 internal sealed record Part(string Kind, string Name, float Temp, string Bus = null);
+/// THERM-31 (THRM CollectTemperatureSensors): one temperature sensor of the CPU or the chosen graphics card, as THRM keys it.
+internal sealed record TempSensor(string Key, string Name, int Temp);
+/// THERM-31 (THRM BuildGpuDeviceKey): a graphics card, keyed vendor:index:name.
+internal sealed record GpuCard(string Key, string Name);
 internal sealed record Reading
 {
     public float? CpuTemp { get; init; }
@@ -33,6 +37,11 @@ internal sealed record Reading
     public float? DiskWrite { get; init; }
     public Fan[] Fans { get; init; } = [];
     public Part[] Parts { get; init; } = [];
+    public TempSensor[] CpuSensors { get; init; } = [];
+    public TempSensor[] GpuSensors { get; init; } = [];
+    public GpuCard[] Gpus { get; init; } = [];
+    /// The key of the card the GPU values come from; null when the graphics card is not read.
+    public string Gpu { get; init; }
 }
 
 internal sealed record SensorValue(string Type, string Name, float? Value, float? Min, float? Max);
@@ -42,7 +51,11 @@ internal sealed class SensorReader : IDisposable
 {
     private readonly LenovoFans lenovoFans = new();
     private readonly Computer computer = new() { IsCpuEnabled = true, IsGpuEnabled = true, IsMotherboardEnabled = true, IsStorageEnabled = true, IsMemoryEnabled = true };
-    private readonly IHardware cpu, gpu;
+    private readonly IHardware cpu;
+    private readonly IHardware[] gpus;
+    private readonly GpuCard[] cards;
+    private IHardware gpu;
+    private bool readGpu = true;
     private readonly IHardware[] boards;
     private readonly PerformanceCounter cpuUtility, diskRead, diskWrite;
     private Dictionary<string, (long Rx, long Tx)> previous = new();
@@ -54,7 +67,9 @@ internal sealed class SensorReader : IDisposable
     {
         computer.Open();
         cpu = Hardware(HardwareType.Cpu);
-        gpu = Hardware(HardwareType.GpuNvidia) ?? Hardware(HardwareType.GpuAmd) ?? Hardware(HardwareType.GpuIntel);
+        gpus = computer.Hardware.Where(h => h.HardwareType is HardwareType.GpuNvidia or HardwareType.GpuAmd or HardwareType.GpuIntel).ToArray();
+        cards = gpus.Select((h, i) => new GpuCard(CardKey(h, i), h.Name?.Trim() ?? "")).ToArray();
+        Choose(null, true);
         boards = computer.Hardware.Where(h => h.HardwareType == HardwareType.Motherboard).SelectMany(Flatten).ToArray();
         cpuUtility = OpenCounter("Processor Information", "% Processor Utility");
         diskRead = OpenCounter("PhysicalDisk", "Disk Read Bytes/sec");
@@ -62,7 +77,36 @@ internal sealed class SensorReader : IDisposable
     }
 
     public string CpuName => cpu?.Name;
-    public string GpuName => gpu?.Name;
+    public string GpuName => readGpu ? gpu?.Name : null;
+
+    /// THERM-31: which card the GPU values come from (THRM gpuDevice: the key, else the first NVIDIA, AMD, Intel card),
+    /// and whether the graphics card is read at all (THRM disableGpuMonitoring).
+    public void Choose(string key, bool read)
+    {
+        readGpu = read;
+        int index = key == null ? -1 : Array.FindIndex(cards, c => c.Key.Equals(key, StringComparison.OrdinalIgnoreCase));
+        gpu = index >= 0 ? gpus[index] : Hardware(HardwareType.GpuNvidia) ?? Hardware(HardwareType.GpuAmd) ?? Hardware(HardwareType.GpuIntel);
+    }
+
+    private static string CardKey(IHardware h, int index) =>
+        (h.HardwareType switch { HardwareType.GpuNvidia => "nvidia", HardwareType.GpuAmd => "amd", _ => "intel" })
+        + ":" + index + ":" + (string.IsNullOrWhiteSpace(h.Name) ? "gpu" : h.Name.Trim());
+
+    /// THRM CollectTemperatureSensors: rounded temperatures between 1 and 149 °C, keyed prefix/hardware[/sub]/sensor.
+    private static void Collect(IHardware h, string prefix, string keyPath, string displayPath, List<TempSensor> into)
+    {
+        foreach (var s in h.Sensors)
+        {
+            if (s.SensorType != SensorType.Temperature || s.Value is not float v || !float.IsFinite(v)) continue;
+            int temp = (int)Math.Round(v);
+            if (temp is <= 0 or >= 150) continue;
+            into.Add(new(prefix + "/" + (keyPath.Length == 0 ? s.Name : keyPath + "/" + s.Name),
+                displayPath.Length == 0 ? s.Name : displayPath + " / " + s.Name, temp));
+        }
+        foreach (var sub in h.SubHardware)
+            Collect(sub, prefix, keyPath.Length == 0 ? sub.Name ?? "" : keyPath + "/" + sub.Name,
+                displayPath.Length == 0 ? sub.Name ?? "" : displayPath + " / " + sub.Name, into);
+    }
     private IHardware Hardware(HardwareType type) => computer.Hardware.FirstOrDefault(h => h.HardwareType == type);
     private static IEnumerable<IHardware> Flatten(IHardware h) => new[] { h }.Concat(h.SubHardware.SelectMany(Flatten));
     private static ISensor[] Sensors(IHardware h) => h?.Sensors ?? [];
@@ -127,8 +171,19 @@ internal sealed class SensorReader : IDisposable
     {
         bool storage = storageStamp == 0 || Stopwatch.GetElapsedTime(storageStamp) >= StorageEvery;
         if (storage) storageStamp = Stopwatch.GetTimestamp();
-        foreach (var h in computer.Hardware.SelectMany(Flatten))
-            if (storage || h.HardwareType != HardwareType.Storage) h.Update();
+        // THERM-31: a graphics card that is switched off in the settings or asleep (THRM GpuPowerStateGate) is not updated.
+        var power = readGpu ? GpuPowerGate.Capture(gpus) : null;
+        bool Skip(IHardware h) => gpus.Contains(h) && (!readGpu || power.Asleep(h));
+        foreach (var top in computer.Hardware.Where(h => !Skip(h)))
+            foreach (var h in Flatten(top))
+                if (storage || h.HardwareType != HardwareType.Storage) h.Update();
+        var card = gpu != null && !Skip(gpu) ? gpu : null;
+        var cpuSensors = new List<TempSensor>();
+        var gpuSensors = new List<TempSensor>();
+        if (cpu != null) Collect(cpu, "cpu", cpu.Name ?? "", "", cpuSensors);
+        if (card != null) Collect(card, "gpu", card.Name ?? "", "", gpuSensors);
+        // THRM MaxPlausibleGpuPowerWatts: a laptop card waking from D3cold can report a power far above what it can draw.
+        float maxGpuPower = card?.Name?.Contains("Laptop", StringComparison.OrdinalIgnoreCase) == true ? 250 : 2000;
         var temps = Sensors(cpu).Where(s => s.SensorType == SensorType.Temperature && Clean(s.Value) > 0).ToArray();
         var cpuTemp = temps.FirstOrDefault(s => Named(s, "Core (Tctl/Tdie)"))
             ?? temps.FirstOrDefault(s => s.Name.Contains("Tctl", StringComparison.OrdinalIgnoreCase))
@@ -153,18 +208,21 @@ internal sealed class SensorReader : IDisposable
                 .Select(s => Clean(s.Value)).Max(),
             SocVoltage = Voltage(n => n.Contains("SoC", StringComparison.OrdinalIgnoreCase)),
             CoreVoltage = Voltage(n => n is "Vcore" or "CPU Core" or "CPU VCore" or "CPU Core (SVI2 TFN)" or "CPU Core (SVI3 TFN)"),
-            GpuTemp = Find(gpu, SensorType.Temperature, "GPU Core"),
-            GpuHotspot = Find(gpu, SensorType.Temperature, "GPU Hot Spot", "GPU Hotspot"),
-            GpuLoad = Find(gpu, SensorType.Load, "GPU Core", "GPU Total"),
-            GpuPower = Find(gpu, SensorType.Power, "GPU Package", "GPU Power", "GPU Board", "GPU Core") ??
-                Sensors(gpu).Where(s => s.SensorType == SensorType.Power).Select(s => Clean(s.Value)).FirstOrDefault(v => v.HasValue),
-            GpuMemClock = Find(gpu, SensorType.Clock, "GPU Memory"),
-            GpuMemTemp = Find(gpu, SensorType.Temperature, "GPU Memory Junction"),
+            GpuTemp = Find(card, SensorType.Temperature, "GPU Core"),
+            GpuHotspot = Find(card, SensorType.Temperature, "GPU Hot Spot", "GPU Hotspot"),
+            GpuLoad = Find(card, SensorType.Load, "GPU Core", "GPU Total"),
+            GpuPower = (Find(card, SensorType.Power, "GPU Package", "GPU Power", "GPU Board", "GPU Core") ??
+                Sensors(card).Where(s => s.SensorType == SensorType.Power).Select(s => Clean(s.Value)).FirstOrDefault(v => v.HasValue))
+                is float watts && watts <= maxGpuPower ? watts : null,
+            GpuMemClock = Find(card, SensorType.Clock, "GPU Memory"),
+            GpuMemTemp = Find(card, SensorType.Temperature, "GPU Memory Junction"),
             RamTotal = haveRam ? mem.TotalPhys : null, RamUsed = haveRam ? mem.TotalPhys - mem.AvailPhys : null,
             NetDown = down, NetUp = up, DiskRead = Next(diskRead), DiskWrite = Next(diskWrite),
             Fans = boardSensors.Where(s => s.SensorType == SensorType.Fan && Clean(s.Value) > 0)
                 .Select(s => new Fan(s.Name, s.Value.Value)).Concat(lenovoFans.Read()).ToArray(),
             Parts = Parts(temps, boardSensors),
+            CpuSensors = cpuSensors.ToArray(), GpuSensors = gpuSensors.ToArray(), Gpus = cards,
+            Gpu = readGpu ? cards.ElementAtOrDefault(Array.IndexOf(gpus, gpu))?.Key : null,
         };
     }
 

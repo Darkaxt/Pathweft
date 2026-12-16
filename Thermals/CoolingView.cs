@@ -217,6 +217,19 @@ internal sealed class CoolingView : Grid
     readonly Button[] biasButtons;
     readonly Border biasPill;
     readonly Button resetLearning = new() { Content = "Forget learned", Margin = new(0, 0, 8, 6) };
+    // THERM-31: the curve's own target temperature, and the Sensors panel (THRM's temperature selection and sampling).
+    readonly ComboBox targetTemp = new() { MinWidth = 110, Margin = new(0, 0, 8, 6), DisplayMemberPath = "Name" };
+    readonly Button sensorsButton = new() { Content = "Sensors", Margin = new(0, 2, 8, 6), HorizontalAlignment = HorizontalAlignment.Left };
+    readonly StackPanel sensorsPanel = new() { Visibility = Visibility.Collapsed, Margin = new(0, 0, 0, 6) };
+    readonly WrapPanel cpuSensorRows = new() { Margin = new(0, 0, 0, 4) };
+    readonly Dictionary<string, CheckBox> cpuChecks = new(StringComparer.OrdinalIgnoreCase);
+    readonly ComboBox gpuCard = new() { MinWidth = 180, Margin = new(0, 0, 8, 6), DisplayMemberPath = "Name" },
+        gpuSensor = new() { MinWidth = 180, Margin = new(0, 0, 8, 6), DisplayMemberPath = "Name" },
+        updateEvery = new() { MinWidth = 110, Margin = new(0, 0, 8, 6), DisplayMemberPath = "Name" },
+        smoothing = new() { MinWidth = 150, Margin = new(0, 0, 8, 6), DisplayMemberPath = "Name" };
+    readonly CheckBox readGpu = new() { Content = "Read the graphics card", VerticalAlignment = VerticalAlignment.Center, Margin = new(0, 0, 16, 6) },
+        filterSpikes = new() { Content = "Ignore short spikes", VerticalAlignment = VerticalAlignment.Center, Margin = new(0, 0, 16, 6) };
+    string sensorShape;
     // Gear
     readonly Button[] gearButtons, levelButtons;
     readonly StackPanel gearPanel = new();
@@ -304,6 +317,11 @@ internal sealed class CoolingView : Grid
         learning.ToolTip = "When a temperature holds steady, Pathweft nudges that curve point's speed: up when it is above the target temperature, down when it is well below. The learned curve shows dashed";
         learning.Click += (_, _) => _ = Send(new { learning = learning.IsChecked == true });
         tools.Children.Add(learning);
+        targetTemp.SetResourceReference(StyleProperty, "PreviewClipCombo"); AutomationProperties.SetName(targetTemp, "Target temperature");
+        targetTemp.ToolTip = "The temperature this curve aims for: learning speeds up above it and slows down well below it, and the spike filter measures from it";
+        for (int c = 45; c <= 90; c++) targetTemp.Items.Add(new Choice(c.ToString(CultureInfo.InvariantCulture), $"Target {c}°C"));
+        targetTemp.SelectionChanged += (_, _) => { if (!filling && targetTemp.SelectedItem is Choice c) _ = Send(new { target_temp = int.Parse(c.Id, CultureInfo.InvariantCulture) }); };
+        tools.Children.Add(targetTemp);
         biasButtons = new[] { ("balanced", "Balanced", "Learns both faster and slower speeds"), ("cooling", "Cooler", "Learns only faster speeds"), ("quiet", "Quieter", "Learns only slower speeds") }.Select(b =>
         {
             var button = PerformancePanel.NetworkSegment(new Button(), "", b.Item2, "Learning: " + b.Item2);
@@ -413,8 +431,16 @@ internal sealed class CoolingView : Grid
         deviceGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
         devicePanel.Children.Add(deviceGrid);
         devicePanel.Children.Add(deviceRefresh);
-        lower.Children.Add(deviceInfo);
+        var deviceButtons = new WrapPanel();
+        deviceButtons.Children.Add(deviceInfo);
+        sensorsButton.SetResourceReference(StyleProperty, "AuxiliaryAction"); AutomationProperties.SetName(sensorsButton, "Sensors");
+        sensorsButton.ToolTip = "Which temperatures the curve follows and how often they are read";
+        sensorsButton.Click += (_, _) => { sensorsPanel.Visibility = sensorsPanel.Visibility == Visibility.Visible ? Visibility.Collapsed : Visibility.Visible; sensorShape = null; FillSensors(); };
+        deviceButtons.Children.Add(sensorsButton);
+        lower.Children.Add(deviceButtons);
         lower.Children.Add(devicePanel);
+        BuildSensors();
+        lower.Children.Add(sensorsPanel);
         SetRow(lower, 4); Children.Add(lower);
 
         ShowMode("curve");
@@ -427,6 +453,86 @@ internal sealed class CoolingView : Grid
     }
 
     internal sealed record Choice(string Id, string Name);
+
+    /// THERM-31: CPU sensors (several are averaged; none is the CPU package), the graphics card and its sensor, Read the
+    /// graphics card, the update interval, smoothing and the spike filter.
+    void BuildSensors()
+    {
+        AutomationProperties.SetName(cpuSensorRows, "CPU sensors");
+        sensorsPanel.Children.Add(Label("CPU sensors the curve follows"));
+        sensorsPanel.Children.Add(cpuSensorRows);
+        var gpuRow = new WrapPanel();
+        gpuCard.SetResourceReference(StyleProperty, "PreviewClipCombo"); AutomationProperties.SetName(gpuCard, "Graphics card");
+        gpuCard.ToolTip = "The graphics card whose temperatures Pathweft reads";
+        gpuCard.SelectionChanged += (_, _) => { if (!filling && gpuCard.SelectedItem is Choice c) _ = Send(new { gpu_device = c.Id }); };
+        gpuSensor.SetResourceReference(StyleProperty, "PreviewClipCombo"); AutomationProperties.SetName(gpuSensor, "Graphics card sensor");
+        gpuSensor.ToolTip = "The graphics card temperature the curve follows";
+        gpuSensor.SelectionChanged += (_, _) => { if (!filling && gpuSensor.SelectedItem is Choice c) _ = Send(new { gpu_sensor = c.Id }); };
+        AutomationProperties.SetName(readGpu, "Read the graphics card");
+        readGpu.ToolTip = "Off: the graphics card is not read at all, so a sleeping laptop graphics card stays asleep; the curve then follows the CPU";
+        readGpu.Click += (_, _) => _ = Send(new { read_gpu = readGpu.IsChecked == true });
+        gpuRow.Children.Add(gpuCard); gpuRow.Children.Add(gpuSensor); gpuRow.Children.Add(readGpu);
+        sensorsPanel.Children.Add(gpuRow);
+        var sampling = new WrapPanel();
+        updateEvery.SetResourceReference(StyleProperty, "PreviewClipCombo"); AutomationProperties.SetName(updateEvery, "Update interval");
+        updateEvery.ToolTip = "How often the curve decides the fan speed";
+        for (int n = 1; n <= 10; n++) updateEvery.Items.Add(new Choice(n.ToString(CultureInfo.InvariantCulture), $"Every {n} s"));
+        updateEvery.SelectionChanged += (_, _) => { if (!filling && updateEvery.SelectedItem is Choice c) _ = Send(new { update_seconds = int.Parse(c.Id, CultureInfo.InvariantCulture) }); };
+        smoothing.SetResourceReference(StyleProperty, "PreviewClipCombo"); AutomationProperties.SetName(smoothing, "Smoothing");
+        smoothing.ToolTip = "How many readings the curve's temperature averages over";
+        for (int n = 1; n <= 20; n++) smoothing.Items.Add(new Choice(n.ToString(CultureInfo.InvariantCulture), n == 1 ? "No smoothing" : $"Average of {n} readings"));
+        smoothing.SelectionChanged += (_, _) => { if (!filling && smoothing.SelectedItem is Choice c) _ = Send(new { samples = int.Parse(c.Id, CultureInfo.InvariantCulture) }); };
+        AutomationProperties.SetName(filterSpikes, "Ignore short spikes");
+        filterSpikes.ToolTip = "A single jump in temperature that falls back at once does not move the fan";
+        filterSpikes.Click += (_, _) => _ = Send(new { filter_spikes = filterSpikes.IsChecked == true });
+        sampling.Children.Add(updateEvery); sampling.Children.Add(smoothing); sampling.Children.Add(filterSpikes);
+        sensorsPanel.Children.Add(sampling);
+    }
+
+    /// Puts the sensor lists and settings into the Sensors panel; the rows are rebuilt only when the sensors or settings change.
+    void FillSensors()
+    {
+        var cfg = info?.Config;
+        var sensors = info?.Sensors;
+        if (cfg == null || sensors == null || sensorsPanel.Visibility != Visibility.Visible) return;
+        string shape = string.Join("|", sensors.Cpu.Select(s => s.Key)) + "#" + string.Join("|", sensors.Gpu.Select(s => s.Key)) + "#"
+            + string.Join("|", sensors.Gpus.Select(g => g.Key)) + "#" + cfg.Raw.GetRawText();
+        foreach (var (key, name, temp) in sensors.Cpu)
+            if (cpuChecks.TryGetValue(key, out var box)) box.Content = $"{name}  {temp}°C";
+        if (shape == sensorShape) return;
+        sensorShape = shape;
+        filling = true;
+        try
+        {
+            cpuSensorRows.Children.Clear();
+            cpuChecks.Clear();
+            foreach (var (key, name, temp) in sensors.Cpu)
+            {
+                var box = new CheckBox { Content = $"{name}  {temp}°C", Margin = new(0, 3, 16, 3), IsChecked = cfg.CpuSensors.Contains(key, StringComparer.OrdinalIgnoreCase) };
+                AutomationProperties.SetName(box, name);
+                box.ToolTip = "Checked sensors are averaged; with none checked the curve follows the CPU package";
+                box.Click += (_, _) => _ = Send(new { cpu_sensors = cpuChecks.Where(c => c.Value.IsChecked == true).Select(c => c.Key).ToArray() });
+                cpuChecks[key] = box;
+                cpuSensorRows.Children.Add(box);
+            }
+            gpuCard.Items.Clear();
+            gpuCard.Items.Add(new Choice("auto", "Graphics card: automatic"));
+            foreach (var (key, name) in sensors.Gpus) gpuCard.Items.Add(new Choice(key, name));
+            gpuCard.SelectedItem = gpuCard.Items.Cast<Choice>().FirstOrDefault(c => c.Id.Equals(cfg.GpuDevice ?? "auto", StringComparison.OrdinalIgnoreCase)) ?? gpuCard.Items[0];
+            gpuSensor.Items.Clear();
+            gpuSensor.Items.Add(new Choice("auto", "GPU core"));
+            foreach (var (key, name, _) in sensors.Gpu) gpuSensor.Items.Add(new Choice(key, name));
+            if (cfg.GpuSensor != null && gpuSensor.Items.Cast<Choice>().All(c => !c.Id.Equals(cfg.GpuSensor, StringComparison.OrdinalIgnoreCase)))
+                gpuSensor.Items.Add(new Choice(cfg.GpuSensor, cfg.GpuSensor[(cfg.GpuSensor.LastIndexOf('/') + 1)..]));
+            gpuSensor.SelectedItem = gpuSensor.Items.Cast<Choice>().FirstOrDefault(c => c.Id.Equals(cfg.GpuSensor ?? "auto", StringComparison.OrdinalIgnoreCase));
+            gpuCard.IsEnabled = gpuSensor.IsEnabled = cfg.ReadGpu;
+            readGpu.IsChecked = cfg.ReadGpu;
+            updateEvery.SelectedItem = updateEvery.Items.Cast<Choice>().FirstOrDefault(c => c.Id == cfg.UpdateSeconds.ToString(CultureInfo.InvariantCulture));
+            smoothing.SelectedItem = smoothing.Items.Cast<Choice>().FirstOrDefault(c => c.Id == cfg.Samples.ToString(CultureInfo.InvariantCulture));
+            filterSpikes.IsChecked = cfg.FilterSpikes;
+        }
+        finally { filling = false; }
+    }
 
     /// THERM-30: fills the Device information rows; refresh reads them from the cooler again.
     async Task LoadDeviceAsync(bool refresh)
@@ -504,6 +610,7 @@ internal sealed class CoolingView : Grid
             info = now;
             ShowChips();
             Fill();
+            FillSensors();
         }
         finally { busy = false; }
     }
@@ -533,6 +640,8 @@ internal sealed class CoolingView : Grid
         if (info.CurrentRpm is int rpm) Add("Fan " + N(rpm) + " RPM", "Accent");
         if (info.TargetRpm is int target && target != info.CurrentRpm) Add("Target " + N(target) + " RPM", "Accent", "The speed the cooler is heading for");
         if (info.ControlTemp is int temp) Add($"Curve at {temp}°C", "TransferWarn", "The temperature the curve follows, after smoothing");
+        if (info.Config?.Mode == "curve" && info.ControlSource is { } followed) Add("Curve follows " + followed, "Muted", "Choose the sensors under Sensors");
+        if (info.SensorError is { } sensorError) Add(sensorError, "RiskHigh", "Check the CPU sensors under Sensors");
         if (info.Realtime == false && info.Gear != null) Add("Gear " + CoolerClient.GearName(info.Gear), "Muted");
         if (info.LightBand is int band && info.Config?.Bands is { } b && band < b.Length) Add($"Lights preset {b[band].Preset}", "Muted", $"From {b[band].MinTemp}°C");
         // S207: the cooler's ceiling on its power now, as THRM reads it from the status, when it is below 4,000 RPM.
@@ -596,6 +705,7 @@ internal sealed class CoolingView : Grid
             string[] biasIds = ["balanced", "cooling", "quiet"];
             for (int i = 0; i < biasButtons.Length; i++) biasButtons[i].Tag = biasIds[i] == cfg.LearningBias ? "on" : null;
             biasPill.Visibility = cfg.Learning ? Visibility.Visible : Visibility.Collapsed;
+            targetTemp.SelectedItem = targetTemp.Items.Cast<Choice>().FirstOrDefault(c => c.Id == cfg.TargetTemp.ToString(CultureInfo.InvariantCulture));
             resetLearning.Visibility = cfg.Active?.Offsets.Any(o => o != 0) == true ? Visibility.Visible : Visibility.Collapsed;
             string[] sourceIds = ["max", "cpu", "gpu"];
             for (int i = 0; i < sourceButtons.Length; i++) sourceButtons[i].Tag = sourceIds[i] == cfg.TempSource ? "on" : null;
@@ -694,6 +804,10 @@ internal sealed class CoolingView : Grid
 #if DEBUG
     internal CheckBox LaptopFollowForVerification => laptopFollow;
     internal CheckBox LearningForVerification => learning;
+    internal string TargetForVerification => (targetTemp.SelectedItem as Choice)?.Id;
+    internal async Task SensorsForVerificationAsync() { sensorsPanel.Visibility = Visibility.Visible; sensorShape = null; await RefreshAsync(); }
+    internal string[] CpuSensorRowsForVerification => cpuChecks.Keys.ToArray();
+    internal string[] GpuCardsForVerification => gpuCard.Items.Cast<Choice>().Select(c => c.Id).ToArray();
     internal bool ForgetLearnedShownForVerification => resetLearning.Visibility == Visibility.Visible;
     internal CoolerInfo InfoForVerification => info;
     internal Task DeviceForVerificationAsync(bool refresh) { devicePanel.Visibility = Visibility.Visible; return LoadDeviceAsync(refresh); }

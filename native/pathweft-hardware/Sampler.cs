@@ -77,8 +77,16 @@ internal sealed class Sampler
                         lastFixture = value.Deserialize<Reading>(Protocol.Json) ?? new();
                         if (lastFixture.Fans == null) lastFixture = lastFixture with { Fans = [] };
                         if (lastFixture.Parts == null) lastFixture = lastFixture with { Parts = [] };
+                        if (lastFixture.CpuSensors == null) lastFixture = lastFixture with { CpuSensors = [] };
+                        if (lastFixture.GpuSensors == null) lastFixture = lastFixture with { GpuSensors = [] };
+                        if (lastFixture.Gpus == null) lastFixture = lastFixture with { Gpus = [] };
                     }
+                    // THERM-31: the cooler's settings choose the graphics card, or none (a sleeping laptop card stays asleep).
+                    if (reader != null && cooler != null) { var (device, read) = cooler.GpuChoice; reader.Choose(device, read); }
                     Reading reading = reader?.Read() ?? lastFixture;
+                    // Verification: the fixture's GPU values follow Read the graphics card off as the reader's do.
+                    if (reader == null && cooler != null && !cooler.GpuChoice.Read)
+                        reading = reading with { GpuTemp = null, GpuHotspot = null, GpuLoad = null, GpuPower = null, GpuMemClock = null, GpuMemTemp = null, GpuSensors = [], Gpu = null };
                     // Verification: while <fixture>.temp exists ("cpu gpu") its temperatures replace the fixture's.
                     if (source != null && FixtureTemps(fixture + ".temp") is (float cpu, float gpu)) reading = reading with { CpuTemp = cpu, GpuTemp = gpu };
                     var now = DateTimeOffset.UtcNow;

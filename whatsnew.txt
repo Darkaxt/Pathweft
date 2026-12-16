@@ -1,6 +1,14 @@
 # Every release's notes, newest first, shown by What's new (WhatsNewWindow.cs).
 # "## version | date | title", then the notes: "- " a point, a line in ** ** a heading, anything else a paragraph.
 
+## 1.1.240 | 2026-12-16 | Cooler profiles, learning and sensors as THRM has them
+- **Cooling**: each fan curve keeps its own target temperature and learning bias; Target sits beside Learn from the temperatures.
+- **Cooling**: Sensors, beside Device information, picks the CPU sensors (one or the average of several), the graphics card and its sensor the curve follows, the update interval, smoothing and the spike filter.
+- **Cooling**: Read the graphics card can be turned off, and a laptop's sleeping graphics card is no longer woken to be read.
+- **Cooling**: chips say which temperature the curve follows and when the CPU temperature cannot be read.
+- **Cooling**: learning uses the speed the cooler actually reported and THRM's noise weight; Import THRM settings brings over per-profile targets, biases, the noise profile and the sensor choices.
+- **Cooling**: a colour preset switches the light strip on again when the cooler had turned it off.
+
 ## 1.1.239 | 2026-12-16 | Cooler lights and device information as THRM has them
 - **Cooling**: Device information, under Cooler, shows what the cooler reports about itself (firmware, setup state, gears and their speeds, work state, lights, maker and serial number), with Refresh.
 - **Cooling**: with the lights by temperature, a colour change waits until the temperature has stayed in the new band for 3 seconds, and bands with the same colour no longer resend it.

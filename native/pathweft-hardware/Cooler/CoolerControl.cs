@@ -131,6 +131,9 @@ internal sealed class CoolerControl : IDisposable
         catch (CoolerException ex) { throw new RequestException(ex.Message); }
     }
 
+    /// THERM-31: the graphics card the sampler reads (null: the first NVIDIA, AMD, Intel card) and whether it reads one at all.
+    public (string Device, bool Read) GpuChoice { get { lock (sync) return (config.GpuDevice, config.ReadGpu); } }
+
     private object Status()
     {
         lock (sync)
@@ -150,10 +153,41 @@ internal sealed class CoolerControl : IDisposable
                 top_rpm = d?.TopRpm,
                 laptop = laptop.Snapshot(),
                 learned_at = learnedAt,
+                control_source = ControlSource(config, latest),
+                sensor_error = SensorError(config, latest, sampleAt),
+                sensors = latest == null ? null : new
+                {
+                    cpu = latest.CpuSensors ?? [], gpu = latest.GpuSensors ?? [], gpus = latest.Gpus ?? [], selected_gpu = latest.Gpu,
+                },
                 config,
             };
         }
     }
+
+    /// THERM-31: what the curve follows, in words: the chosen CPU sensors, the GPU sensor, or the hotter of the two.
+    internal static string ControlSource(CoolerConfig cfg, Reading reading)
+    {
+        string Name(TempSensor[] list, string key) => list?.FirstOrDefault(s => s.Key.Equals(key, StringComparison.OrdinalIgnoreCase))?.Name
+            ?? key[(key.LastIndexOf('/') + 1)..];
+        string cpu = cfg.CpuSensors.Length switch
+        {
+            0 => "CPU package",
+            1 => "CPU: " + Name(reading?.CpuSensors, cfg.CpuSensors[0]),
+            int n => $"CPU: average of {n} sensors",
+        };
+        string gpu = !cfg.ReadGpu ? null : cfg.GpuSensor == null ? "GPU core" : "GPU: " + Name(reading?.GpuSensors, cfg.GpuSensor);
+        return cfg.TempSource switch
+        {
+            "cpu" => cpu,
+            "gpu" => gpu ?? cpu,
+            _ => gpu == null ? cpu : $"Hottest of {cpu} and {gpu}",
+        };
+    }
+
+    /// THERM-31: a fresh reading without a CPU temperature is named, since the curve then follows the GPU or the safe fallback.
+    private static string SensorError(CoolerConfig cfg, Reading reading, long at) =>
+        reading != null && at != 0 && Stopwatch.GetElapsedTime(at) <= TimeSpan.FromSeconds(3) && cfg.TempSource != "gpu"
+            && ControlTemps(cfg, reading).Cpu <= 0 ? "The CPU temperature cannot be read" : null;
 
     private string Errors()
     {
@@ -496,7 +530,24 @@ internal sealed class CoolerControl : IDisposable
         long at;
         lock (sync) { reading = latest; at = sampleAt; seq = sampleSeq; }
         bool fresh = reading != null && at != 0 && Stopwatch.GetElapsedTime(at) <= TimeSpan.FromSeconds(3);
-        return fresh ? Pick(cfg.TempSource, Positive(reading.CpuTemp), Positive(reading.GpuTemp)) : 0;
+        if (!fresh) return 0;
+        var (cpu, gpu) = ControlTemps(cfg, reading);
+        return Pick(cfg.TempSource, cpu, gpu);
+    }
+
+    /// THERM-31 (THRM temperature.go applyMultiSensorCpuAverage, TemperatureSelection): the CPU temperature is the rounded
+    /// average of the chosen CPU sensors that answer, else the package; the GPU temperature is the chosen sensor, else GPU Core.
+    internal static (int Cpu, int Gpu) ControlTemps(CoolerConfig cfg, Reading reading)
+    {
+        int cpu = Positive(reading.CpuTemp), gpu = Positive(reading.GpuTemp);
+        if (cfg.CpuSensors.Length > 0 && reading.CpuSensors is { Length: > 0 } list)
+        {
+            var temps = list.Where(s => s.Temp > 0 && cfg.CpuSensors.Contains(s.Key, StringComparer.OrdinalIgnoreCase)).Select(s => s.Temp).ToArray();
+            if (temps.Length > 0) cpu = (temps.Sum() + temps.Length / 2) / temps.Length;
+        }
+        if (cfg.GpuSensor != null && reading.GpuSensors?.FirstOrDefault(s => s.Key.Equals(cfg.GpuSensor, StringComparison.OrdinalIgnoreCase)) is { Temp: > 0 } chosen)
+            gpu = chosen.Temp;
+        return (cpu, gpu);
     }
 
     private static int Pick(string source, int cpu, int gpu) => source switch
@@ -620,7 +671,7 @@ internal sealed class CoolerControl : IDisposable
         lock (sync) { reading = latest; at = sampleAt; seq = sampleSeq; }
         // THERM-28: a reading older than 3 s is no reading: the sensor source has stalled.
         bool fresh = reading != null && at != 0 && Stopwatch.GetElapsedTime(at) <= TimeSpan.FromSeconds(3);
-        int cpu = fresh ? Positive(reading.CpuTemp) : 0, gpu = fresh ? Positive(reading.GpuTemp) : 0;
+        var (cpu, gpu) = fresh ? ControlTemps(cfg, reading) : (0, 0);
         if (cfg.Lights == "smart_temp" && lightBands != null && Math.Max(cpu, gpu) > 0) UpdateSmartLight(Math.Max(cpu, gpu));
         if (cfg.Mode != "curve")
         {
@@ -700,26 +751,27 @@ internal sealed class CoolerControl : IDisposable
             target = target > previous ? Math.Min(previous + t.RampUp, target) : target < previous ? Math.Max(previous - t.RampDown, target) : target;
             if (target > 0) target = Math.Clamp(target, min, max);
         }
+        // THERM-31 (THRM monitoring_tick.go): learning observes the speed the fan reported before this step, else the target.
+        int observed = device.Status is { CurrentRpm: > 0 } status ? status.CurrentRpm : target;
         if (force || ShouldSend(target, previous, t.MinChange, device.Status))
         {
             try { device.SetRpm(target); lock (sync) lastTarget = target; }
             catch (CoolerException) { lock (sync) lastTarget = -1; throw; }
         }
         // A forced re-application without a new reading is not an observation.
-        if (newSample) Learn(cfg, control, suppressed || filtered);
+        if (newSample) Learn(cfg, control, observed, suppressed || filtered);
     }
 
     /// THERM-26 (THRM monitoring.go): while learning is on, each unsuppressed step is observed at the speed the fan
     /// reports (else the commanded one); a steady point moves its offset. The offsets join the settings only while the
     /// same curve is active; they are saved every 3 minutes, before sleep and at stop.
-    private void Learn(CoolerConfig cfg, int control, bool suppressed)
+    private void Learn(CoolerConfig cfg, int control, int observed, bool suppressed)
     {
         var profile = cfg.Active;
         string key = profile.Id + ":" + string.Join(",", profile.Points.Select(p => p[0] + "/" + p[1]));
         if (observer == null || key != observerKey) { observer = new SteadyObserver(profile.Points.Length); observerKey = key; }
         if (!cfg.Tuning.Learning) { observer.Reset(); return; }
         if (suppressed) return;
-        int observed = device.Status is { CurrentRpm: > 0 } s ? s.CurrentRpm : lastTarget;
         var steady = observer.Observe(control, observed, profile.Points, cfg.Tuning);
         if (!steady.Ready) return;
         int[] offsets = SteadyObserver.Learn(steady, profile.Points, profile.Offsets, cfg.Tuning);
@@ -876,7 +928,21 @@ internal sealed class CoolerControl : IDisposable
         if (Bool(r, "suspend_turn_off") is bool sto) next.SuspendTurnOff = sto;
         if (Bool(r, "follow_cooler_button") is bool fcb) next.FollowCoolerButton = fcb;
         if (Bool(r, "learning") is bool learning) next.Tuning.Learning = learning;
-        if (Choice(r, "learning_bias", ["balanced", "cooling", "quiet"]) is string bias) next.Tuning.Bias = bias;
+        // THERM-31 (THRM smartcontrol_profile_offsets.go): the target and the bias belong to the active curve as well.
+        if (Choice(r, "learning_bias", ["balanced", "cooling", "quiet"]) is string bias) next.Tuning.Bias = next.Active.Bias = bias;
+        if (Int(r, "target_temp", 45, 90) is int target) { next.Tuning.TargetTemp = target; next.Active.TargetTemp = target; }
+        if (Int(r, "update_seconds", 1, 10) is int every) next.UpdateSeconds = every;
+        if (Int(r, "samples", 1, 20) is int samples) next.Samples = samples;
+        if (Bool(r, "filter_spikes") is bool spikes) next.Tuning.FilterSpikes = spikes;
+        if (r.TryGetProperty("cpu_sensors", out var cpuSensors))
+        {
+            if (cpuSensors.ValueKind != JsonValueKind.Array || cpuSensors.EnumerateArray().Any(e => e.ValueKind != JsonValueKind.String))
+                throw new CoolerException("cpu_sensors is a list of sensor keys; empty is the CPU package");
+            next.CpuSensors = cpuSensors.EnumerateArray().Select(e => e.GetString()).ToArray();
+        }
+        if (r.TryGetProperty("gpu_device", out var gpuDevice)) next.GpuDevice = gpuDevice.ValueKind == JsonValueKind.String ? gpuDevice.GetString() : null;
+        if (r.TryGetProperty("gpu_sensor", out var gpuSensor)) next.GpuSensor = gpuSensor.ValueKind == JsonValueKind.String ? gpuSensor.GetString() : null;
+        if (Bool(r, "read_gpu") is bool readGpu) next.ReadGpu = readGpu;
         if (Bool(r, "reset_learning") == true) { next.Active.Offsets = []; observer = null; learnedAt = null; }
         if (Bool(r, "laptop_follow") is bool follow)
         {

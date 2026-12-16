@@ -85,6 +85,17 @@ internal sealed record CoolerConfigInfo(
 {
     internal CoolerCurveInfo Active => Profiles.FirstOrDefault(p => p.Id == ActiveProfile) ?? Profiles.FirstOrDefault();
     internal string Level => GearLevels.GetValueOrDefault(Gear, "medium");
+    // THERM-31: the sensor and tuning settings, read from the settings as the service sent them.
+    private JsonElement Tuning => Raw.ValueKind == JsonValueKind.Object && Raw.TryGetProperty("tuning", out var t) && t.ValueKind == JsonValueKind.Object ? t : default;
+    internal int TargetTemp => Tuning.ValueKind == JsonValueKind.Object && HardwareClient.Number(Tuning, "target_temp") is double d ? (int)d : 68;
+    internal bool FilterSpikes => Tuning.ValueKind != JsonValueKind.Object || !Tuning.TryGetProperty("filter_spikes", out var f) || f.ValueKind != JsonValueKind.False;
+    internal int UpdateSeconds => Raw.ValueKind == JsonValueKind.Object && HardwareClient.Number(Raw, "update_seconds") is double d ? (int)d : 2;
+    internal int Samples => Raw.ValueKind == JsonValueKind.Object && HardwareClient.Number(Raw, "samples") is double d ? (int)d : 1;
+    internal string[] CpuSensors => Raw.ValueKind == JsonValueKind.Object && Raw.TryGetProperty("cpu_sensors", out var c) && c.ValueKind == JsonValueKind.Array
+        ? c.EnumerateArray().Where(x => x.ValueKind == JsonValueKind.String).Select(x => x.GetString()).ToArray() : [];
+    internal string GpuDevice => Raw.ValueKind == JsonValueKind.Object ? HardwareClient.Text(Raw, "gpu_device") : null;
+    internal string GpuSensor => Raw.ValueKind == JsonValueKind.Object ? HardwareClient.Text(Raw, "gpu_sensor") : null;
+    internal bool ReadGpu => Raw.ValueKind != JsonValueKind.Object || !Raw.TryGetProperty("read_gpu", out var g) || g.ValueKind != JsonValueKind.False;
     internal int GearTarget => Array.IndexOf(CoolerClient.Gears, Gear) is int g and >= 0 && Array.IndexOf(CoolerClient.Levels, Level) is int l and >= 0 && g < GearRpm.Length && l < GearRpm[g].Length ? GearRpm[g][l] : 0;
 
     internal static CoolerConfigInfo Parse(JsonElement c)
@@ -126,6 +137,10 @@ internal sealed record CoolerInfo(
     CoolerConfigInfo Config, CoolerLaptopInfo Laptop, DateTimeOffset? LearnedAt, JsonElement Raw, int? TopRpm = null, int? GearLimit = null)
 {
     internal bool Connected => State == "connected";
+    /// THERM-31: what the curve follows, in words, and the error when the CPU temperature cannot be read.
+    internal string ControlSource => HardwareClient.Text(Raw, "control_source");
+    internal string SensorError => HardwareClient.Text(Raw, "sensor_error");
+    internal CoolerSensors Sensors => Raw.TryGetProperty("sensors", out var s) && s.ValueKind == JsonValueKind.Object ? CoolerSensors.Parse(s) : null;
 
     internal static CoolerInfo Parse(JsonElement r)
     {
@@ -201,4 +216,21 @@ internal sealed record CoolerLaptopInfo(bool Supported, string State, int? Level
     }
 
     internal static string ModeName(int? mode) => mode switch { 1 => "Quiet", 2 => "Balance", 3 => "Performance", 255 => "Custom", null => "unknown", _ => "mode " + mode };
+}
+
+/// THERM-31: the temperature sensors the service reads (CPU, the chosen graphics card) and the graphics cards it can read.
+internal sealed record CoolerSensors((string Key, string Name, int Temp)[] Cpu, (string Key, string Name, int Temp)[] Gpu, (string Key, string Name)[] Gpus, string SelectedGpu)
+{
+    internal static CoolerSensors Parse(JsonElement s)
+    {
+        static (string, string, int)[] List(JsonElement s, string name) => s.TryGetProperty(name, out var l) && l.ValueKind == JsonValueKind.Array
+            ? l.EnumerateArray().Where(x => x.ValueKind == JsonValueKind.Object && HardwareClient.Text(x, "key") != null)
+                .Select(x => (HardwareClient.Text(x, "key"), HardwareClient.Text(x, "name") ?? HardwareClient.Text(x, "key"), (int)(HardwareClient.Number(x, "temp") ?? 0))).ToArray()
+            : [];
+        var gpus = s.TryGetProperty("gpus", out var g) && g.ValueKind == JsonValueKind.Array
+            ? g.EnumerateArray().Where(x => x.ValueKind == JsonValueKind.Object && HardwareClient.Text(x, "key") != null)
+                .Select(x => (HardwareClient.Text(x, "key"), HardwareClient.Text(x, "name") ?? HardwareClient.Text(x, "key"))).ToArray()
+            : [];
+        return new(List(s, "cpu"), List(s, "gpu"), gpus, HardwareClient.Text(s, "selected_gpu"));
+    }
 }
