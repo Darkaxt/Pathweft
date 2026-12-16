@@ -463,11 +463,13 @@ internal sealed class CoolerControl : IDisposable
     {
         var curve = cfg.Active.Points;
         int temp = FreshTemp(cfg);
-        int rpm = device.Status is { Realtime: true } s ? s.TargetRpm
+        bool keep = device.Status is { Realtime: true };
+        int rpm = keep ? device.Status.TargetRpm
             : temp > 0 ? Math.Clamp(Interpolate(temp, curve), Bounds(curve).Min, Bounds(curve).Max)
             : curve.Length > 0 ? curve[0][1] : 0;
         rpm = Math.Clamp(rpm, 0, CoolerDevice.MaxRpm);
-        try { device.SetRpm(rpm); lock (sync) lastTarget = rpm; }
+        // The status shows the temperature the replayed speed came from, as after any control step.
+        try { device.SetRpm(rpm); lock (sync) { lastTarget = rpm; if (!keep && temp > 0) controlTemp = temp; } }
         catch (CoolerException) { lock (sync) lastTarget = -1; throw; }
     }
 
