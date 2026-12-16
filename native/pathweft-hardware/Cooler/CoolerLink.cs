@@ -184,8 +184,12 @@ internal sealed class FakeCoolerLink : ICoolerLink
     private bool realtime;
     private int gear = 2, rpm, target, tier = 3;
     private bool rgb = true;
+    private long lastPeriodic;
 
     /// THERM-25: while <log>.unplugged exists the emulator is gone: it cannot be opened, writes fail and reads error.
+    /// THERM-28: while <log>.silent exists it opens and takes writes (logged) but never answers and sends no status; while
+    /// <log>.stuckgear exists a gear selection is acknowledged but the status keeps the old gear; while <log>.lightfail exists
+    /// the light commands (41, 42, 43, 44, 46, 47) are refused. Like the firmware it sends a status about once a second.
     public FakeCoolerLink(string log)
     {
         this.log = log;
@@ -194,6 +198,7 @@ internal sealed class FakeCoolerLink : ICoolerLink
     }
 
     private bool Unplugged => File.Exists(log + ".unplugged");
+    private bool Silent => File.Exists(log + ".silent");
 
     public ushort Product => CoolerProtocol.Bs2Pro;
 
@@ -212,6 +217,17 @@ internal sealed class FakeCoolerLink : ICoolerLink
                 length = report.Length,
             }) + "\n");
             byte[] p = frame.Payload;
+            if (Silent) return;
+            if (File.Exists(log + ".lightfail") && frame.Command is Cmd.RgbInit or Cmd.RgbChunk or Cmd.RgbCommit or Cmd.RgbPreset or Cmd.RgbEnable or Cmd.RgbFrame)
+            {
+                Answer(frame.Command, [0]);
+                return;
+            }
+            if (File.Exists(log + ".stuckgear") && frame.Command is Cmd.FixedGear or Cmd.GearRpm)
+            {
+                Answer(frame.Command, [1]); Status();
+                return;
+            }
             switch (frame.Command)
             {
                 case Cmd.FirmwareVersion: Answer(frame.Command, [1, 0, 2, 0, 7]); break;
@@ -256,6 +272,11 @@ internal sealed class FakeCoolerLink : ICoolerLink
         if (Unplugged) throw new IOException("Fake cooler: unplugged.");
         lock (sync)
         {
+            if (answers.Count == 0 && !Silent && (lastPeriodic == 0 || Stopwatch.GetElapsedTime(lastPeriodic) >= TimeSpan.FromSeconds(1)))
+            {
+                lastPeriodic = Stopwatch.GetTimestamp();
+                Status();
+            }
             if (answers.TryDequeue(out var answer))
             {
                 buffer[0] = CoolerProtocol.ReportId;

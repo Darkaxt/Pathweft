@@ -1,6 +1,7 @@
 // THERM-14: one connected cooler: the reader thread, the response broker, the commands and their caches, ported from
 // THRM internal/device (device.go, query.go, response.go). Commands are serialized by `control`; the reader never takes it.
 using System.Diagnostics;
+using System.Text;
 
 namespace Pathweft.Hardware.Cooler;
 
@@ -12,6 +13,10 @@ internal sealed class CoolerDevice : IDisposable
 {
     public const int AnswerTimeoutMs = 900, GearVerifyMs = 1400, WakeSettleMs = 450, WakeVerifyMs = 3000, FlashSpacingMs = 150;
     public const int WakeRpm = 1700, MaxRpm = 5000;
+    // THERM-28 (THRM device/link_health.go, coreapp/system_device.go): a link is alive while a valid frame arrived within 3 s;
+    // once a status frame has arrived, 12 s without a valid frame is a lost link. A new connection is ready after a status
+    // frame or an answered query, within 6 s.
+    public static readonly TimeSpan AliveWindow = TimeSpan.FromSeconds(3), SilenceTimeout = TimeSpan.FromSeconds(12), ReadyTimeout = TimeSpan.FromSeconds(6);
     private static readonly HashSet<byte> FlashCommands = [Cmd.GearRpm, Cmd.RgbEnable, Cmd.GearLight, Cmd.PowerOnStart, Cmd.SmartStartStop, Cmd.RgbCommit];
 
     private readonly ICoolerLink link;
@@ -28,9 +33,14 @@ internal sealed class CoolerDevice : IDisposable
     private bool? rgbEnabled, gearLight;
     private bool realtime;
     private int? commanded;
-    private int generation, writeFailures;
+    private int generation, writeFailures, writeErrors, answered;
     private long lastWriteFailure;
     private CoolerStatus status;
+
+    // THERM-28: the link's health and a bounded flight recorder of the last 32 frames (status frames only update liveness).
+    private readonly object health = new();
+    private readonly (long At, bool Tx, bool Valid, string Hex)[] recent = new (long, bool, bool, string)[32];
+    private long lastRx, lastStatusAt, rxCount, txCount, ringAt;
 
     public CoolerDevice(ICoolerLink link, ServiceLog log)
     {
@@ -49,6 +59,12 @@ internal sealed class CoolerDevice : IDisposable
     /// The top speed the cooler reports it can reach on its power now (CoolerProtocol.TopRpm).
     public int TopRpm => CoolerProtocol.TopRpm(Product, Status?.MaxCode ?? -1, GearTable);
     public bool Broken => broken;
+    /// Why the link was given up, for the log and the status (null while it works).
+    public string LostReason { get; private set; }
+    /// THRM's HasLightStrip: only the Pro HID models have a programmable light strip.
+    public bool HasLightStrip => Product is CoolerProtocol.Bs2Pro or CoolerProtocol.Bs3Pro;
+    /// A valid frame arrived within the last 3 s (THRM's HasRecentHIDResponse).
+    public bool Alive { get { lock (health) return lastRx != 0 && Stopwatch.GetElapsedTime(lastRx) <= AliveWindow; } }
     public CoolerStatus Status { get { lock (state) return status; } }
     public int[] GearTable { get { lock (state) return gearTable.Select(v => v ?? 0).ToArray(); } }
 
@@ -108,7 +124,7 @@ internal sealed class CoolerDevice : IDisposable
             }
             catch (CoolerException)
             {
-                bool disconnect;
+                bool third;
                 lock (state)
                 {
                     realtime = false;
@@ -116,12 +132,26 @@ internal sealed class CoolerDevice : IDisposable
                     long now = Stopwatch.GetTimestamp();
                     if (lastWriteFailure != 0 && Stopwatch.GetElapsedTime(lastWriteFailure, now) > TimeSpan.FromMinutes(2)) writeFailures = 0;
                     lastWriteFailure = now;
-                    disconnect = ++writeFailures >= 3;
+                    third = ++writeFailures >= 3;
                 }
-                if (disconnect) { broken = true; log.Write("Cooler: three realtime writes failed; reconnecting."); }
+                // THERM-28 (THRM device.go): the third failure probes with a work-mode query; the link is given up only when the
+                // probe fails and no valid frame arrived recently. Otherwise realtime is entered again on the next write.
+                if (third && !broken)
+                {
+                    bool probe = Probe(), alive = Alive;
+                    lock (state) writeFailures = 0;
+                    if (!probe && !alive) Lose("three realtime writes failed and the cooler did not answer a work-mode query");
+                    else log.Write("Cooler: three realtime writes failed but the cooler still answers (" + (probe ? "work-mode query" : "recent frames") + "); keeping the link.");
+                }
                 throw;
             }
         }
+    }
+
+    private bool Probe()
+    {
+        try { return Ask(Cmd.WorkMode, [], null) != null; }
+        catch (CoolerException) { return false; }
     }
 
     private void EnterRealtime()
@@ -191,9 +221,17 @@ internal sealed class CoolerDevice : IDisposable
                     catch (CoolerException) { lock (state) gearTable[gear - 1] = null; throw; }
                     lock (state) gearTable[gear - 1] = rpm;
                 }
-                lock (state) { realtime = false; commanded = null; generation++; }
+                // THERM-28 (THRM device.go setManualGearLocked): an acknowledged write is not enough; the gear counts only when a
+                // manual-mode status shows it within 1.4 s, otherwise the change fails and the caller keeps its settings.
                 if (!verified.Wait(GearVerifyMs))
-                    log.Write($"Cooler: no status confirmed gear {gear} within 1.4 s.");
+                {
+                    var now = Status;
+                    string reason = now == null ? "but no status confirmed it"
+                        : now.Realtime ? "but stayed under realtime control" : $"but stayed in gear {now.Gear}";
+                    log.Write($"Cooler: gear {gear} was written {reason}.");
+                    throw new CoolerException($"The cooler acknowledged gear {gear} {reason}.");
+                }
+                lock (state) { realtime = false; commanded = null; generation++; }
             }
             finally { Drop(verified); }
         }
@@ -287,7 +325,10 @@ internal sealed class CoolerDevice : IDisposable
         }
         try
         {
-            link.Write(CoolerProtocol.Report(command, payload, CoolerProtocol.ReportLength));
+            byte[] report = CoolerProtocol.Report(command, payload, CoolerProtocol.ReportLength);
+            link.Write(report);
+            Interlocked.Exchange(ref writeErrors, 0);
+            Record(true, true, report);
             if (!answer.Task.Wait(AnswerTimeoutMs)) return null;
             byte[] result = answer.Task.Result;
             if (result.Length == 0) return null;
@@ -300,9 +341,11 @@ internal sealed class CoolerDevice : IDisposable
         }
         catch (IOException ex)
         {
-            broken = true;
-            log.Write("Cooler: write failed: " + ex.Message);
-            throw new CoolerException("The cooler is disconnected.");
+            // THERM-28 (THRM response.go): a failed write is logged with the link's health and fails this command only; the
+            // link is given up by the silence, read-error and realtime-write rules, not by one write.
+            int n = Interlocked.Increment(ref writeErrors);
+            if (n == 1 || n % 5 == 0) log.Write($"Cooler: write of {command:X2} failed ({n} in a row): {ex.Message}. {LinkSnapshot()}");
+            return null;
         }
         finally
         {
@@ -330,23 +373,98 @@ internal sealed class CoolerDevice : IDisposable
         {
             while (!stopping && !broken)
             {
+                // THERM-28 (THRM link_health.go silent()): after a status frame, 12 s without any valid frame is a lost link,
+                // even while reads keep returning nothing.
+                if (Silent()) { Lose("no valid frame from the cooler for 12 s"); break; }
                 int count;
                 try { count = link.Read(buffer, 100); errors = 0; }
                 catch (Exception ex) when (ex is IOException or OperationCanceledException or AggregateException)
                 {
-                    if (++errors >= 20) { broken = true; log.Write("Cooler: 20 read errors in a row; disconnected."); break; }
+                    if (++errors >= 20) { Lose("20 read errors in a row"); break; }
                     Thread.Sleep(500);
                     continue;
                 }
-                if (count == 0 || !CoolerProtocol.TryParse(buffer.AsSpan(0, count), out var frame) || !frame.ChecksumOk) continue;
-                if (frame.Command == Cmd.Status && frame.Payload.Length >= 7) OnStatus(frame.Payload);
+                if (count == 0) continue;
+                if (!CoolerProtocol.TryParse(buffer.AsSpan(0, count), out var frame) || !frame.ChecksumOk)
+                {
+                    Record(false, false, buffer.AsSpan(0, count));
+                    continue;
+                }
+                bool isStatus = frame.Command == Cmd.Status && frame.Payload.Length >= 7;
+                lock (health)
+                {
+                    lastRx = Stopwatch.GetTimestamp();
+                    if (isStatus) lastStatusAt = lastRx;
+                }
+                if (isStatus) OnStatus(frame.Payload);
+                else Record(false, true, buffer.AsSpan(0, count));
                 TaskCompletionSource<byte[]> waiter = null;
                 lock (state)
                     if (waiters.TryGetValue(frame.Command, out var queue) && queue.Count > 0) waiter = queue.Dequeue();
-                waiter?.TrySetResult(frame.Payload);
+                if (waiter != null) { Interlocked.Increment(ref answered); waiter.TrySetResult(frame.Payload); }
             }
         }
         finally { link.Dispose(); } // The reader owns the handle: it is never closed under an active read.
+    }
+
+    private bool Silent()
+    {
+        lock (health) return lastStatusAt != 0 && lastRx != 0 && Stopwatch.GetElapsedTime(lastRx) >= SilenceTimeout;
+    }
+
+    private void Lose(string reason)
+    {
+        if (broken) return;
+        LostReason = reason;
+        broken = true;
+        log.Write($"Cooler: {reason}; reconnecting. {LinkSnapshot()}");
+    }
+
+    private void Record(bool tx, bool valid, ReadOnlySpan<byte> bytes)
+    {
+        string hex = Convert.ToHexString(bytes.Length > 32 ? bytes[..32] : bytes);
+        lock (health)
+        {
+            recent[ringAt++ % recent.Length] = (Stopwatch.GetTimestamp(), tx, valid, hex);
+            if (tx) txCount++; else rxCount++;
+        }
+    }
+
+    /// THERM-28 (THRM's link health log): counts, the age of the last valid and status frames and the last 32 frames.
+    public string LinkSnapshot()
+    {
+        static string Age(long at) => at == 0 ? "never" : $"{Stopwatch.GetElapsedTime(at).TotalSeconds:0.0} s ago";
+        lock (health)
+        {
+            var text = new StringBuilder($"Link: {txCount} sent, {rxCount} received, last valid frame {Age(lastRx)}, last status {Age(lastStatusAt)}");
+            for (long i = Math.Max(0, ringAt - recent.Length); i < ringAt; i++)
+            {
+                var e = recent[i % recent.Length];
+                text.Append($"; {(e.Tx ? "tx" : e.Valid ? "rx" : "rx bad")} {Age(e.At)} {e.Hex}");
+            }
+            return text.ToString();
+        }
+    }
+
+    /// THERM-28 (THRM system_device.go waitForDeviceReady): after connecting, wait up to 6 s for a status frame or an answer;
+    /// after a 350 ms grace a work-mode query goes out every 750 ms. False means the cooler is not answering.
+    public bool WaitReady()
+    {
+        long start = Stopwatch.GetTimestamp(), lastQuery = 0;
+        while (Stopwatch.GetElapsedTime(start) < ReadyTimeout)
+        {
+            if (broken || stopping) return false;
+            lock (health) if (lastStatusAt != 0) return true;
+            if (Volatile.Read(ref answered) > 0) return true;
+            if (Stopwatch.GetElapsedTime(start) >= TimeSpan.FromMilliseconds(350)
+                && (lastQuery == 0 || Stopwatch.GetElapsedTime(lastQuery) >= TimeSpan.FromMilliseconds(750)))
+            {
+                lastQuery = Stopwatch.GetTimestamp();
+                lock (control) if (Probe()) return true;
+            }
+            Thread.Sleep(100);
+        }
+        return false;
     }
 
     private void OnStatus(byte[] p)

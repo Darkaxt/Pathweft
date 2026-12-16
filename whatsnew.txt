@@ -1,6 +1,12 @@
 # Every release's notes, newest first, shown by What's new (WhatsNewWindow.cs).
 # "## version | date | title", then the notes: "- " a point, a line in ** ** a heading, anything else a paragraph.
 
+## 1.1.237 | 2026-12-16 | Cooler safety as THRM does it
+- **Cooling**: if the temperature readings stop, the cooler's fan goes to the curve's top speed and a chip says so; the curve takes over again when they return.
+- **Cooling**: a cooler that stops answering is reconnected after 12 seconds, a handle that never answers is no longer shown as Connected, and a refused light setting no longer stops the fan control.
+- **Cooling**: a gear the cooler acknowledges but does not switch to is refused instead of saved.
+- **Cooling**: when the PC wakes on its own the cooler waits for you with its fan quiet, and at shutdown the fan stops and the light strip goes off.
+
 ## 1.1.236 | 2026-12-15 | Laptop fans follow each chip
 - **Cooling**: laptop fans following the cooler measure it against the top speed it has on its power now (4,000 RPM only with a 27 W PD charger, else 3,300 or 2,760), and the Cooling tab shows that top when it is lower.
 - **Cooling**: on the fan curve each laptop fan follows its own chip's temperature, so a cool GPU's fan no longer runs at full speed because the CPU is hot.

@@ -43,6 +43,9 @@ internal sealed class Sampler
         using var processes = new ProcessSampler();
         SensorReader reader = null;
         Reading lastFixture = new();
+        // THERM-28 (THRM monitoring_tick.go bridge restart): two failed reads in a row reopen the sensor reader, at most every 10 s.
+        int failures = 0;
+        long restarted = 0;
         try
         {
             while (!stop.IsCancellationRequested)
@@ -51,6 +54,8 @@ internal sealed class Sampler
                 try
                 {
                     processes.Snapshot();
+                    // Verification: while <fixture>.stall exists the fixture's sensor source fails like a stalled reader.
+                    if (fixture != null && File.Exists(fixture + ".stall")) throw new IOException("Fixture stalled");
                     if (source == null) reader ??= new SensorReader();
                     else if (source.ReadLine() is string line)
                     {
@@ -78,10 +83,19 @@ internal sealed class Sampler
                         dataBytes = new DirectoryInfo(directory).EnumerateFiles().Sum(f => f.Length);
                     }
                     cooler?.Sample(reading);
+                    failures = 0;
                 }
                 catch (Exception ex)
                 {
                     lock (sync) errors++;
+                    if (++failures >= 2 && reader != null && (restarted == 0 || Stopwatch.GetElapsedTime(restarted) >= TimeSpan.FromSeconds(10)))
+                    {
+                        try { reader.Dispose(); } catch (Exception dispose) { log.Write("Sensor reader dispose failed: " + dispose.Message); }
+                        reader = null;
+                        restarted = Stopwatch.GetTimestamp();
+                        failures = 0;
+                        log.Write("Sensor reader restarted after two failed reads.");
+                    }
                     long stamp = Stopwatch.GetTimestamp();
                     foreach (var old in logged.Where(p => Stopwatch.GetElapsedTime(p.Value, stamp) >= TimeSpan.FromHours(1)).Select(p => p.Key).ToArray()) logged.Remove(old);
                     if (logged.TryAdd(ex.Message, stamp)) log.Write("Sample failed: " + ex.Message);

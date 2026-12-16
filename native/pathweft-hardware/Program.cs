@@ -126,12 +126,14 @@ internal sealed class HardwareService : ServiceBase
 
     public HardwareService() { ServiceName = Program.Service; CanStop = true; CanShutdown = true; CanHandlePowerEvent = true; AutoLog = false; }
 
-    /// THERM-15: sleep hands the cooler off (optionally fan and lights off first) and resume reconnects it.
+    /// THERM-15: sleep hands the cooler off (optionally fan and lights off first) and resume reconnects it. THERM-28: an
+    /// automatic wake (nobody at the PC) waits for you, or 10 minutes, with the fan held quiet.
     protected override bool OnPowerEvent(PowerBroadcastStatus status)
     {
         var cooler = Program.ActiveCooler;
         if (status == PowerBroadcastStatus.Suspend) cooler?.Suspend();
-        else if (status is PowerBroadcastStatus.ResumeSuspend or PowerBroadcastStatus.ResumeAutomatic) cooler?.Resume();
+        else if (status == PowerBroadcastStatus.ResumeAutomatic) cooler?.ResumeAutomatic();
+        else if (status == PowerBroadcastStatus.ResumeSuspend) cooler?.Resume();
         return true;
     }
 
@@ -204,5 +206,10 @@ internal sealed class HardwareService : ServiceBase
         stop?.Cancel();
         run?.Wait(TimeSpan.FromSeconds(25));
     }
-    protected override void OnShutdown() => OnStop();
+    /// THERM-28 (THRM session_end.go): at Windows shutdown the cooler's fan stops and its light strip goes off first.
+    protected override void OnShutdown()
+    {
+        Program.ActiveCooler?.Shutdown();
+        OnStop();
+    }
 }

@@ -432,6 +432,23 @@ public partial class MainWindow
                 check(turnedOff == null && after is { Enabled: false, State: "off", Model: null } && frames[framesBefore..].Any(f => f.Contains("\"cmd\":\"08\"") || f.Contains("\"cmd\":\"26\"")),
                     "THERM-15 turning control off hands the fan back to the manual gear and releases the cooler: " + (turnedOff ?? after?.State));
             }
+            // THERM-28 (S208): at Windows shutdown the fan stops and the light strip goes off; the gear light keeps its setting.
+            // Last on this service instance: after it the cooler stays stopped until the service restarts.
+            {
+                bool Has(IEnumerable<string> lines, string cmd, string payload) => lines.Any(f => f.Contains($"\"cmd\":\"{cmd}\"") && f.Contains($"\"payload\":\"{payload}"));
+                int enableMark = SharedLines(coolerLog).Length;
+                await CoolerClient.SetAsync(new { enabled = true }, CancellationToken.None);
+                // Connected, and the replay done (the light programme's commit is its last frame).
+                bool on = await UntilAsync(async () => (await CoolerStatusNow()) is { State: "connected" } && Has(SharedLines(coolerLog)[enableMark..], "43", "01"), 30000);
+                int mark = SharedLines(coolerLog).Length;
+                using (var c = new CancellationTokenSource(10000)) await HardwareClient.Shared.RequestAsync("cooler_power", new { @event = "shutdown" }, c.Token);
+                string[] down = [];
+                CoolerInfo atShutdown = null;
+                bool off = await UntilAsync(async () => (atShutdown = await CoolerStatusNow()) is { State: "shutdown" } && Has(down = SharedLines(coolerLog)[mark..], "21", "0000") && Has(down, "46", "00"), 10000);
+                check(on && off && Has(down, "44", "00") && !down.Any(f => f.Contains("\"cmd\":\"48\"")),
+                    $"THERM-28 at shutdown the fan stops (21 0000) and the light strip goes off (44 00, 46 00) while the gear light is left alone ({down.Length} frames): " + atShutdown?.State);
+                await CoolerClient.SetAsync(new { enabled = false }, CancellationToken.None);
+            }
 
             ThermalsHost.Stop();
             check(ThermalsHost.Current == null, "THERM-05 the helper's thermals end with it");
@@ -683,6 +700,75 @@ public partial class MainWindow
             var cleared = await CoolerStatusNow();
             check(cleared?.Config is { Learning: false } clearedCfg && clearedCfg.Active.Offsets.All(x => x == 0) && await Until(async () => (await CoolerStatusNow()) is { CommandedRpm: 2600 }, 20000),
                 "THERM-26 Forget learned clears the curve's offsets and with learning off the cooler runs the curve's own 2,600 RPM again: " + string.Join(",", cleared?.Config?.Active.Offsets ?? []));
+        }
+
+        // THERM-28: cooler safety as THRM does it, on the fake cooler (S208). It ends connected on the curve at 2,600 RPM.
+        {
+            static async Task Power(string what)
+            {
+                using var c = new CancellationTokenSource(10000);
+                await HardwareClient.Shared.RequestAsync("cooler_power", new { @event = what }, c.Token);
+            }
+            static bool Has(IEnumerable<string> frames, string cmd, string payload) => frames.Any(f => f.Contains($"\"cmd\":\"{cmd}\"") && f.Contains($"\"payload\":\"{payload}"));
+            string fixturePath = Path.Combine(root, "thermals-fixture.jsonl");
+
+            // The sensor readings stop: after three update intervals without a fresh reading the fan goes to the curve's top.
+            File.WriteAllText(fixturePath + ".stall", "");
+            CoolerInfo stalled = null;
+            bool fallback = await Until(async () => (stalled = await CoolerStatusNow()) is { CommandedRpm: 3000, Error: { } fe } && fe.Contains("safe fallback"), 20000);
+            File.Delete(fixturePath + ".stall");
+            CoolerInfo recovered = null;
+            bool recovers = await Until(async () => (recovered = await CoolerStatusNow()) is { CommandedRpm: 2600 } r && r.Error?.Contains("safe fallback") != true, 30000);
+            check(fallback && recovers,
+                "THERM-28 when the temperature readings stop the fan goes to the curve's safe top speed (3,000 RPM) and the status says so; when they return the curve's 2,600 RPM comes back and the notice clears: "
+                + stalled?.CommandedRpm + " " + stalled?.Error + " / " + recovered?.CommandedRpm + " " + recovered?.Error);
+
+            // The cooler goes silent while its handle still opens: dropped after 12 s without a frame, and a handle that does
+            // not answer is not shown as connected.
+            File.WriteAllText(coolerLog + ".silent", "");
+            CoolerInfo dropped = null;
+            bool left = await Until(async () => (dropped = await CoolerStatusNow()) is { State: not "connected" }, 25000);
+            bool stayedOff = left;
+            for (int i = 0; i < 40 && stayedOff; i++) { stayedOff = (await CoolerStatusNow()) is not { State: "connected" }; await Task.Delay(500); }
+            check(left && stayedOff, "THERM-28 a cooler that stops answering is dropped within seconds of 12 s of silence and is not shown as connected again while it stays silent: " + dropped?.State);
+
+            // It answers again but refuses its light commands: the fan control runs anyway and the status reports the lights.
+            File.WriteAllText(coolerLog + ".lightfail", "");
+            File.Delete(coolerLog + ".silent");
+            CoolerInfo lit = null;
+            bool despite = await Until(async () => (lit = await CoolerStatusNow()) is { State: "connected", CommandedRpm: 2600, Error: { } le } && le.Contains("Lights"), 70000);
+            File.Delete(coolerLog + ".lightfail");
+            check(despite, "THERM-28 when the light strip refuses its commands after a reconnect the fan control still runs at 2,600 RPM and the status reports the lights: " + lit?.State + " " + lit?.Error);
+            await CoolerClient.SetAsync(new { lights = "single", colours = new[] { "FF8000" } }, CancellationToken.None);
+            CoolerInfo relit = null;
+            check(await Until(async () => (relit = await CoolerStatusNow()) is { State: "connected" } && relit.Error?.Contains("Lights") != true),
+                "THERM-28 setting the lights again once the strip answers clears the lights notice: " + relit?.Error);
+
+            // The cooler acknowledges a gear but stays where it was: the change fails and the settings keep the curve.
+            File.WriteAllText(coolerLog + ".stuckgear", "");
+            string stuck = null;
+            try { await CoolerClient.SetAsync(new { mode = "gear", gear = "performance" }, CancellationToken.None); } catch (InvalidOperationException e) { stuck = e.Message; }
+            var kept = await CoolerStatusNow();
+            File.Delete(coolerLog + ".stuckgear");
+            check(stuck?.Contains("acknowledged gear") == true && kept?.Config is { Mode: "curve", Gear: "quiet" },
+                "THERM-28 a gear the cooler acknowledges but does not switch to is refused and the settings keep the curve and the Quiet gear: " + stuck + " " + kept?.Config?.Mode + " " + kept?.Config?.Gear);
+            await Until(async () => (await CoolerStatusNow()) is { CommandedRpm: 2600 });
+
+            // The PC wakes without anyone at it: the cooler waits, its fan held quiet (21 0000), until you are back.
+            await Power("suspend");
+            bool asleep = await Until(async () => (await CoolerStatusNow()) is { State: "suspended" });
+            int wakeMark = Frames().Length;
+            await Power("resume_automatic");
+            string[] wakeFrames = [];
+            bool held = await Until(async () => (await CoolerStatusNow()) is { State: "wake_deferred" } && Has(wakeFrames = Frames()[wakeMark..], "21", "0000"), 20000);
+            await Task.Delay(1500);
+            wakeFrames = Frames()[wakeMark..];
+            var waiting = await CoolerStatusNow();
+            check(asleep && held && !Has(wakeFrames, "21", "280A") && waiting?.State == "wake_deferred",
+                $"THERM-28 after a wake with nobody at the PC the cooler waits for you with its fan held quiet (21 0000) and is not driven to the curve ({wakeFrames.Length} frames): " + waiting?.State);
+            await Power("resume");
+            check(await Until(async () => (await CoolerStatusNow()) is { State: "connected", CommandedRpm: 2600 }, 30000),
+                "THERM-28 once you are back the cooler is taken back and the curve's 2,600 RPM returns");
         }
 
         OpenThermals("page");

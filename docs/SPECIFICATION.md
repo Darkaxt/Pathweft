@@ -1,6 +1,10 @@
 # Pathweft specification
 
-Version 1.196 - 2026-12-15. Owner: Darkaxt.
+Version 1.197 - 2026-12-16. Owner: Darkaxt.
+
+### Cooler safety as THRM does it (S208)
+
+Owner (2026-12-15): "I hope you did recycle THRM code and not just create an inferior product" and "THRM is open source, there is no reason our replica should not be mimicking all the logic". The audit of the cooler control against THRM became GitHub issues 64 (safety), 65 (control logic), 66 (features) and 67 (the Cooling tab), in that order. Spec 1.197 adds THERM-28 in [THERMALS.md](THERMALS.md): THRM's link health, readiness, write-failure, gear-verification, settings-replay, stale-reading, sleep, unattended-wake and shutdown rules.
 
 ### Laptop fans follow the cooler, Lenovo laptop controls plan (S203)
 

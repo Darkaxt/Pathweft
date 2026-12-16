@@ -53,6 +53,8 @@ internal static class CoolerClient
         "thrm_running" => "THRM is running",
         "no_device" => "No cooler found",
         "suspended" => "Asleep",
+        "wake_deferred" => "Waiting for you after a wake",
+        "shutdown" => "Stopped for shutdown",
         _ => state ?? "Unknown",
     };
 
