@@ -873,6 +873,45 @@ public partial class MainWindow
             bool byHotspot = await Until(async () => (hotspot = await CoolerStatusNow()) is { ControlTemp: 95 }, 15000);
             check(byHotspot && hotspot.ControlSource == "Hottest of CPU: average of 2 sensors and GPU: GPU Hot Spot",
                 $"THERM-31 the chosen GPU sensor (hot spot, 95 °C) replaces the GPU core temperature: {hotspot?.ControlTemp} / {hotspot?.ControlSource}");
+            // Audit 1.1.240 (issue 85): a chosen CPU sensor that is gone gives the package, and the label says so.
+            await CoolerClient.SetAsync(new { cpu_sensors = new[] { "cpu/Test CPU/Gone" }, gpu_sensor = "auto" }, CancellationToken.None);
+            CoolerInfo gone = null;
+            bool packaged = await Until(async () => (gone = await CoolerStatusNow()) is { ControlTemp: 90, ControlSource: "Hottest of CPU package and GPU core" }, 15000);
+            check(packaged, $"THERM-31 a chosen CPU sensor that no longer exists falls back to the CPU package, and the curve's source says CPU package: {gone?.ControlTemp} / {gone?.ControlSource}");
+            // Audit 1.1.240 (issue 87): another temperature to follow starts smoothing and the spike filter afresh. Settled at 60 °C
+            // with five-sample smoothing and the spike filter on, switching to the 95 °C hot spot gives 95 at once; with the old
+            // histories kept it would be held at 60 as a spike and then climb through smoothed values in between.
+            File.WriteAllText(temps, "60 50");
+            bool cooled = await Until(async () => (await CoolerStatusNow()) is { ControlTemp: 60 }, 15000);
+            await CoolerClient.SetAsync(new { cpu_sensors = Array.Empty<string>(), filter_spikes = true, samples = 5 }, CancellationToken.None);
+            bool settled = cooled && await Until(async () => (await CoolerStatusNow()) is { ControlTemp: 60 }, 15000);
+            await Task.Delay(4000);
+            await CoolerClient.SetAsync(new { gpu_sensor = "gpu/Test GPU/GPU Hot Spot" }, CancellationToken.None);
+            var seen = new List<int>();
+            var switchWatch = Stopwatch.StartNew();
+            while (switchWatch.ElapsedMilliseconds < 10000)
+            {
+                if ((await CoolerStatusNow())?.ControlTemp is int ct && (seen.Count == 0 || seen[^1] != ct)) seen.Add(ct);
+                if (seen.Count > 0 && seen[^1] == 95) break;
+                await Task.Delay(150);
+            }
+            check(settled && seen.LastOrDefault() == 95 && seen.All(v => v is 60 or 95),
+                "THERM-31 switching the sensor the curve follows restarts the smoothing and spike filter: from a settled 60 °C straight to the hot spot's 95 °C: " + string.Join(",", seen));
+            await CoolerClient.SetAsync(new { gpu_sensor = "auto", filter_spikes = false, samples = 1 }, CancellationToken.None);
+            // Audit 1.1.240 (issue 85): the GPU source with Read the graphics card off follows the CPU at once, even while the
+            // last reading still holds a GPU value, and a missing CPU temperature is then named.
+            File.WriteAllText(temps, "0 50");
+            await CoolerClient.SetAsync(new { temp_source = "gpu" }, CancellationToken.None);
+            bool byGpu = await Until(async () => (await CoolerStatusNow()) is { ControlTemp: 50, ControlSource: "GPU core", SensorError: null }, 15000);
+            await CoolerClient.SetAsync(new { read_gpu = false }, CancellationToken.None);
+            var offAtOnce = await CoolerStatusNow();
+            CoolerInfo offMissing = null;
+            bool named = await Until(async () => (offMissing = await CoolerStatusNow()) is { SensorError: "The CPU temperature cannot be read" }, 15000);
+            check(byGpu && offAtOnce?.ControlSource == "CPU package" && named,
+                $"THERM-31 with the GPU source, turning Read the graphics card off follows the CPU package at once and names the missing CPU temperature: {byGpu} / {offAtOnce?.ControlSource} / {offMissing?.SensorError}");
+            await CoolerClient.SetAsync(new { temp_source = "max", read_gpu = true }, CancellationToken.None);
+            File.Delete(temps);
+            await Until(async () => (await CoolerStatusNow()) is { ControlTemp: 90 }, 15000);
             await CoolerClient.SetAsync(new { cpu_sensors = Array.Empty<string>(), gpu_sensor = "auto" }, CancellationToken.None);
             File.WriteAllText(temps, "0 50");
             CoolerInfo noCpu = null;

@@ -54,6 +54,8 @@ internal sealed class CoolerControl : IDisposable
     private bool emaReady, safeFallback;
     private int emaCount = 1, invalid, lastTarget = -1, controlTemp, tick, rampSeq = -1, rampBase = -1;
     private readonly List<int> raw = new(), averages = new();
+    // THERM-31: the temperature inputs the smoothing and spike histories were built from.
+    private string inputKey;
     // THERM-30 (THRM device/rgb.go updateSmartTemperatureLightLocked): the by-temperature light. lightBands is null while it is
     // not active on this connection; lightPreset -1 is unknown (never sent, or the last send failed). A preset change waits
     // until the new preset has been wanted for 3 s and 5 s have passed since the last attempt; a band with the same preset
@@ -131,8 +133,8 @@ internal sealed class CoolerControl : IDisposable
         catch (CoolerException ex) { throw new RequestException(ex.Message); }
     }
 
-    /// THERM-31: the graphics card the sampler reads (null: the first NVIDIA, AMD, Intel card) and whether it reads one at all.
-    public (string Device, bool Read) GpuChoice { get { lock (sync) return (config.GpuDevice, config.ReadGpu); } }
+    /// THERM-31: the graphics card and GPU sensor the sampler chooses by (null: automatic) and whether it reads cards at all.
+    public (string Device, string Sensor, bool Read) GpuChoice { get { lock (sync) return (config.GpuDevice, config.GpuSensor, config.ReadGpu); } }
 
     private object Status()
     {
@@ -153,7 +155,7 @@ internal sealed class CoolerControl : IDisposable
                 top_rpm = d?.TopRpm,
                 laptop = laptop.Snapshot(),
                 learned_at = learnedAt,
-                control_source = ControlSource(config, latest),
+                control_source = latest == null ? null : Resolve(config, latest).Source,
                 sensor_error = SensorError(config, latest, sampleAt),
                 sensors = latest == null ? null : new
                 {
@@ -164,30 +166,10 @@ internal sealed class CoolerControl : IDisposable
         }
     }
 
-    /// THERM-31: what the curve follows, in words: the chosen CPU sensors, the GPU sensor, or the hotter of the two.
-    internal static string ControlSource(CoolerConfig cfg, Reading reading)
-    {
-        string Name(TempSensor[] list, string key) => list?.FirstOrDefault(s => s.Key.Equals(key, StringComparison.OrdinalIgnoreCase))?.Name
-            ?? key[(key.LastIndexOf('/') + 1)..];
-        string cpu = cfg.CpuSensors.Length switch
-        {
-            0 => "CPU package",
-            1 => "CPU: " + Name(reading?.CpuSensors, cfg.CpuSensors[0]),
-            int n => $"CPU: average of {n} sensors",
-        };
-        string gpu = !cfg.ReadGpu ? null : cfg.GpuSensor == null ? "GPU core" : "GPU: " + Name(reading?.GpuSensors, cfg.GpuSensor);
-        return cfg.TempSource switch
-        {
-            "cpu" => cpu,
-            "gpu" => gpu ?? cpu,
-            _ => gpu == null ? cpu : $"Hottest of {cpu} and {gpu}",
-        };
-    }
-
-    /// THERM-31: a fresh reading without a CPU temperature is named, since the curve then follows the GPU or the safe fallback.
+    /// THERM-31: a fresh reading whose CPU temperature the curve needs but cannot get is named.
     private static string SensorError(CoolerConfig cfg, Reading reading, long at) =>
-        reading != null && at != 0 && Stopwatch.GetElapsedTime(at) <= TimeSpan.FromSeconds(3) && cfg.TempSource != "gpu"
-            && ControlTemps(cfg, reading).Cpu <= 0 ? "The CPU temperature cannot be read" : null;
+        reading != null && at != 0 && Stopwatch.GetElapsedTime(at) <= TimeSpan.FromSeconds(3) && Resolve(cfg, reading).CpuMissing
+            ? "The CPU temperature cannot be read" : null;
 
     private string Errors()
     {
@@ -530,24 +512,44 @@ internal sealed class CoolerControl : IDisposable
         long at;
         lock (sync) { reading = latest; at = sampleAt; seq = sampleSeq; }
         bool fresh = reading != null && at != 0 && Stopwatch.GetElapsedTime(at) <= TimeSpan.FromSeconds(3);
-        if (!fresh) return 0;
-        var (cpu, gpu) = ControlTemps(cfg, reading);
-        return Pick(cfg.TempSource, cpu, gpu);
+        return fresh ? Resolve(cfg, reading).Temp : 0;
     }
 
+    /// THERM-31: what one reading gives the curve: the CPU and GPU temperatures it uses, the one it follows, that choice in
+    /// words, and whether the CPU temperature it needs is missing. The start-up wait, the control step, the status and the
+    /// sensor error all take it from here.
+    internal sealed record ControlInput(int Cpu, int Gpu, int Temp, string Source, bool CpuMissing);
+
     /// THERM-31 (THRM temperature.go applyMultiSensorCpuAverage, TemperatureSelection): the CPU temperature is the rounded
-    /// average of the chosen CPU sensors that answer, else the package; the GPU temperature is the chosen sensor, else GPU Core.
-    internal static (int Cpu, int Gpu) ControlTemps(CoolerConfig cfg, Reading reading)
+    /// average of the chosen CPU sensors that answer, else the package; the GPU temperature is the chosen sensor, else the
+    /// card's own, and none at all while Read the graphics card is off (a reading taken before it was turned off included).
+    internal static ControlInput Resolve(CoolerConfig cfg, Reading reading)
     {
-        int cpu = Positive(reading.CpuTemp), gpu = Positive(reading.GpuTemp);
-        if (cfg.CpuSensors.Length > 0 && reading.CpuSensors is { Length: > 0 } list)
+        int cpu = Positive(reading.CpuTemp);
+        string cpuText = "CPU package";
+        var used = cfg.CpuSensors.Length == 0 ? Array.Empty<TempSensor>() : (reading.CpuSensors ?? [])
+            .Where(s => s.Temp > 0 && cfg.CpuSensors.Contains(s.Key, StringComparer.OrdinalIgnoreCase)).ToArray();
+        if (used.Length == 1) { cpu = used[0].Temp; cpuText = "CPU: " + used[0].Name; }
+        else if (used.Length > 1) { cpu = (used.Sum(s => s.Temp) + used.Length / 2) / used.Length; cpuText = $"CPU: average of {used.Length} sensors"; }
+        int gpu = 0;
+        string gpuText = null;
+        if (cfg.ReadGpu)
         {
-            var temps = list.Where(s => s.Temp > 0 && cfg.CpuSensors.Contains(s.Key, StringComparer.OrdinalIgnoreCase)).Select(s => s.Temp).ToArray();
-            if (temps.Length > 0) cpu = (temps.Sum() + temps.Length / 2) / temps.Length;
+            gpu = Positive(reading.GpuTemp);
+            gpuText = "GPU core";
+            if (cfg.GpuSensor != null && reading.GpuSensors?.FirstOrDefault(s => s.Key.Equals(cfg.GpuSensor, StringComparison.OrdinalIgnoreCase)) is { Temp: > 0 } chosen)
+            { gpu = chosen.Temp; gpuText = "GPU: " + chosen.Name; }
         }
-        if (cfg.GpuSensor != null && reading.GpuSensors?.FirstOrDefault(s => s.Key.Equals(cfg.GpuSensor, StringComparison.OrdinalIgnoreCase)) is { Temp: > 0 } chosen)
-            gpu = chosen.Temp;
-        return (cpu, gpu);
+        string source = cfg.ReadGpu ? cfg.TempSource : "cpu";
+        int temp = Pick(source, cpu, gpu);
+        bool usesCpu = source != "gpu" || gpu <= 0;
+        string text = source switch
+        {
+            "cpu" => cpu > 0 || gpu <= 0 ? cpuText : gpuText,
+            "gpu" => gpu > 0 ? gpuText : cpuText,
+            _ => gpu > 0 ? $"Hottest of {cpuText} and {gpuText}" : cpuText,
+        };
+        return new(cpu, gpu, temp, text, usesCpu && cpu <= 0);
     }
 
     private static int Pick(string source, int cpu, int gpu) => source switch
@@ -671,7 +673,8 @@ internal sealed class CoolerControl : IDisposable
         lock (sync) { reading = latest; at = sampleAt; seq = sampleSeq; }
         // THERM-28: a reading older than 3 s is no reading: the sensor source has stalled.
         bool fresh = reading != null && at != 0 && Stopwatch.GetElapsedTime(at) <= TimeSpan.FromSeconds(3);
-        var (cpu, gpu) = fresh ? ControlTemps(cfg, reading) : (0, 0);
+        var input = fresh ? Resolve(cfg, reading) : null;
+        int cpu = input?.Cpu ?? 0, gpu = input?.Gpu ?? 0;
         if (cfg.Lights == "smart_temp" && lightBands != null && Math.Max(cpu, gpu) > 0) UpdateSmartLight(Math.Max(cpu, gpu));
         if (cfg.Mode != "curve")
         {
@@ -680,7 +683,7 @@ internal sealed class CoolerControl : IDisposable
             return;
         }
         var curve = cfg.Active.Points;
-        int temp = Pick(cfg.TempSource, cpu, gpu);
+        int temp = input?.Temp ?? 0;
         if (temp <= 0)
         {
             // THERM-28 (THRM monitoring_tick.go): while the sensors start (no reading yet, first 30 s) nothing counts; then one
@@ -719,6 +722,14 @@ internal sealed class CoolerControl : IDisposable
         var t = cfg.Tuning;
         int control;
         bool suppressed = false, filtered = false;
+        // THERM-31: another temperature to follow starts the smoothing, the spike filter and the steady observation afresh;
+        // the learned offsets and the ramp stay.
+        string inputs = string.Join("|", cfg.TempSource, cfg.ReadGpu, cfg.GpuDevice, cfg.GpuSensor, string.Join(",", cfg.CpuSensors));
+        if (inputs != inputKey)
+        {
+            if (inputKey != null) { raw.Clear(); averages.Clear(); emaReady = false; observer?.Reset(); }
+            inputKey = inputs;
+        }
         if (!newSample && controlTemp > 0 && emaReady) control = controlTemp;
         else
         {

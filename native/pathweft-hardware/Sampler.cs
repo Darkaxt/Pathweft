@@ -68,7 +68,7 @@ internal sealed class Sampler
                     processes.Snapshot();
                     // Verification: while <fixture>.stall exists the fixture's sensor source fails like a stalled reader.
                     if (fixture != null && File.Exists(fixture + ".stall")) throw new IOException("Fixture stalled");
-                    if (source == null) reader ??= new SensorReader();
+                    if (source == null) reader ??= new SensorReader(cooler?.GpuChoice.Read ?? true);
                     else if (source.ReadLine() is string line)
                     {
                         using var json = JsonDocument.Parse(line);
@@ -82,7 +82,7 @@ internal sealed class Sampler
                         if (lastFixture.Gpus == null) lastFixture = lastFixture with { Gpus = [] };
                     }
                     // THERM-31: the cooler's settings choose the graphics card, or none (a sleeping laptop card stays asleep).
-                    if (reader != null && cooler != null) { var (device, read) = cooler.GpuChoice; reader.Choose(device, read); }
+                    if (reader != null && cooler != null) { var (device, sensor, read) = cooler.GpuChoice; reader.Choose(device, sensor, read); }
                     Reading reading = reader?.Read() ?? lastFixture;
                     // Verification: the fixture's GPU values follow Read the graphics card off as the reader's do.
                     if (reader == null && cooler != null && !cooler.GpuChoice.Read)

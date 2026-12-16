@@ -50,43 +50,85 @@ internal sealed record HardwareNode(string Name, string Type, SensorValue[] Sens
 internal sealed class SensorReader : IDisposable
 {
     private readonly LenovoFans lenovoFans = new();
-    private readonly Computer computer = new() { IsCpuEnabled = true, IsGpuEnabled = true, IsMotherboardEnabled = true, IsStorageEnabled = true, IsMemoryEnabled = true };
-    private readonly IHardware cpu;
-    private readonly IHardware[] gpus;
-    private readonly GpuCard[] cards;
+    private Computer computer;
+    private IHardware cpu;
+    private IHardware[] gpus;
+    private GpuCard[] cards;
+    // THERM-31: the cooler's card and sensor choice (null: automatic) and whether graphics cards are read at all; the card
+    // the last reading came from and the cards asleep at that reading.
+    private string deviceKey, sensorKey;
+    private bool readGpu;
     private IHardware gpu;
-    private bool readGpu = true;
-    private readonly IHardware[] boards;
+    private HashSet<IHardware> asleep = [];
+    private IHardware[] boards;
     private readonly PerformanceCounter cpuUtility, diskRead, diskWrite;
     private Dictionary<string, (long Rx, long Tx)> previous = new();
     private long netStamp, storageStamp;
     // Drives answer SMART queries: read their temperatures every 30 s, not every sample.
     private static readonly TimeSpan StorageEvery = TimeSpan.FromSeconds(30);
 
-    public SensorReader()
+    /// THERM-31 (THRM bridge InitializeHardwareMonitor): with readGpu off the graphics cards are not opened at all, so the
+    /// library never polls a laptop's sleeping card.
+    public SensorReader(bool readGpu = true)
     {
-        computer.Open();
-        cpu = Hardware(HardwareType.Cpu);
-        gpus = computer.Hardware.Where(h => h.HardwareType is HardwareType.GpuNvidia or HardwareType.GpuAmd or HardwareType.GpuIntel).ToArray();
-        cards = gpus.Select((h, i) => new GpuCard(CardKey(h, i), h.Name?.Trim() ?? "")).ToArray();
-        Choose(null, true);
-        boards = computer.Hardware.Where(h => h.HardwareType == HardwareType.Motherboard).SelectMany(Flatten).ToArray();
+        this.readGpu = readGpu;
+        OpenComputer();
         cpuUtility = OpenCounter("Processor Information", "% Processor Utility");
         diskRead = OpenCounter("PhysicalDisk", "Disk Read Bytes/sec");
         diskWrite = OpenCounter("PhysicalDisk", "Disk Write Bytes/sec");
     }
 
-    public string CpuName => cpu?.Name;
-    public string GpuName => readGpu ? gpu?.Name : null;
-
-    /// THERM-31: which card the GPU values come from (THRM gpuDevice: the key, else the first NVIDIA, AMD, Intel card),
-    /// and whether the graphics card is read at all (THRM disableGpuMonitoring).
-    public void Choose(string key, bool read)
+    private void OpenComputer()
     {
-        readGpu = read;
-        int index = key == null ? -1 : Array.FindIndex(cards, c => c.Key.Equals(key, StringComparison.OrdinalIgnoreCase));
-        gpu = index >= 0 ? gpus[index] : Hardware(HardwareType.GpuNvidia) ?? Hardware(HardwareType.GpuAmd) ?? Hardware(HardwareType.GpuIntel);
+        computer = new() { IsCpuEnabled = true, IsGpuEnabled = readGpu, IsMotherboardEnabled = true, IsStorageEnabled = true, IsMemoryEnabled = true };
+        computer.Open();
+        cpu = Hardware(HardwareType.Cpu);
+        gpus = computer.Hardware.Where(h => h.HardwareType is HardwareType.GpuNvidia or HardwareType.GpuAmd or HardwareType.GpuIntel).ToArray();
+        cards = gpus.Select((h, i) => new GpuCard(CardKey(h, i), h.Name?.Trim() ?? "")).ToArray();
+        boards = computer.Hardware.Where(h => h.HardwareType == HardwareType.Motherboard).SelectMany(Flatten).ToArray();
+        gpu = null;
+        asleep = [];
+        storageStamp = 0;
     }
+
+    public string CpuName => cpu?.Name;
+    public string GpuName => gpu?.Name;
+
+    /// THERM-31: the card and sensor the GPU values come from (THRM gpuDevice, gpuSensor; null: automatic) and whether
+    /// graphics cards are read at all (THRM disableGpuMonitoring). Changing that rebuilds the monitor, as THRM does: only
+    /// closing the cards at the library stops its polling.
+    public void Choose(string device, string sensor, bool read)
+    {
+        deviceKey = device;
+        sensorKey = sensor;
+        if (read == readGpu) return;
+        readGpu = read;
+        computer.Close();
+        OpenComputer();
+    }
+
+    /// THERM-31 (THRM SelectGpuCandidate): the chosen card; else the card holding the chosen sensor; else the card with
+    /// sensors ranked NVIDIA, AMD, Intel, then by its number of sensors; else the best-ranked card. -1 without cards.
+    private int SelectCard(List<TempSensor>[] lists)
+    {
+        if (deviceKey != null && Array.FindIndex(cards, c => c.Key.Equals(deviceKey, StringComparison.OrdinalIgnoreCase)) is int chosen and >= 0) return chosen;
+        if (sensorKey != null && Array.FindIndex(lists, l => l.Any(s => s.Key.Equals(sensorKey, StringComparison.OrdinalIgnoreCase))) is int holding and >= 0) return holding;
+        static int Rank(IHardware h) => h.HardwareType switch { HardwareType.GpuNvidia => 300, HardwareType.GpuAmd => 200, _ => 100 };
+        int withSensors = -1, fallback = -1;
+        for (int i = 0; i < gpus.Length; i++)
+        {
+            bool Better(int best) => best < 0 || Rank(gpus[i]) > Rank(gpus[best]) || Rank(gpus[i]) == Rank(gpus[best]) && lists[i].Count > lists[best].Count;
+            if (Better(fallback)) fallback = i;
+            if (lists[i].Count > 0 && Better(withSensors)) withSensors = i;
+        }
+        return withSensors >= 0 ? withSensors : fallback;
+    }
+
+    /// THRM SelectTemperature for the automatic GPU sensor: GPU Core, else the first sensor named like a card's main
+    /// temperature, else the first.
+    private static float? CardTemp(IHardware card, List<TempSensor> list) =>
+        Find(card, SensorType.Temperature, "GPU Core")
+        ?? (list.FirstOrDefault(s => new[] { "Average", "Core", "Edge", "Junction", "Hot Spot", "Temperature" }.Any(k => s.Name.Contains(k, StringComparison.OrdinalIgnoreCase))) ?? list.FirstOrDefault())?.Temp;
 
     private static string CardKey(IHardware h, int index) =>
         (h.HardwareType switch { HardwareType.GpuNvidia => "nvidia", HardwareType.GpuAmd => "amd", _ => "intel" })
@@ -171,17 +213,20 @@ internal sealed class SensorReader : IDisposable
     {
         bool storage = storageStamp == 0 || Stopwatch.GetElapsedTime(storageStamp) >= StorageEvery;
         if (storage) storageStamp = Stopwatch.GetTimestamp();
-        // THERM-31: a graphics card that is switched off in the settings or asleep (THRM GpuPowerStateGate) is not updated.
-        var power = readGpu ? GpuPowerGate.Capture(gpus) : null;
-        bool Skip(IHardware h) => gpus.Contains(h) && (!readGpu || power.Asleep(h));
-        foreach (var top in computer.Hardware.Where(h => !Skip(h)))
+        // THERM-31: a graphics card Windows has put to sleep (THRM GpuPowerStateGate) is not updated, and its sensors are
+        // not listed; with Read the graphics card off no card is open at all.
+        var power = gpus.Length > 0 ? GpuPowerGate.Capture(gpus) : null;
+        asleep = gpus.Where(h => power.Asleep(h)).ToHashSet();
+        foreach (var top in computer.Hardware.Where(h => !asleep.Contains(h)))
             foreach (var h in Flatten(top))
                 if (storage || h.HardwareType != HardwareType.Storage) h.Update();
-        var card = gpu != null && !Skip(gpu) ? gpu : null;
         var cpuSensors = new List<TempSensor>();
-        var gpuSensors = new List<TempSensor>();
         if (cpu != null) Collect(cpu, "cpu", cpu.Name ?? "", "", cpuSensors);
-        if (card != null) Collect(card, "gpu", card.Name ?? "", "", gpuSensors);
+        var lists = gpus.Select(h => { var l = new List<TempSensor>(); if (!asleep.Contains(h)) Collect(h, "gpu", h.Name ?? "", "", l); return l; }).ToArray();
+        int selected = SelectCard(lists);
+        gpu = selected >= 0 ? gpus[selected] : null;
+        var card = gpu != null && !asleep.Contains(gpu) ? gpu : null;
+        var gpuSensors = selected >= 0 ? lists[selected] : new List<TempSensor>();
         // THRM MaxPlausibleGpuPowerWatts: a laptop card waking from D3cold can report a power far above what it can draw.
         float maxGpuPower = card?.Name?.Contains("Laptop", StringComparison.OrdinalIgnoreCase) == true ? 250 : 2000;
         var temps = Sensors(cpu).Where(s => s.SensorType == SensorType.Temperature && Clean(s.Value) > 0).ToArray();
@@ -208,7 +253,7 @@ internal sealed class SensorReader : IDisposable
                 .Select(s => Clean(s.Value)).Max(),
             SocVoltage = Voltage(n => n.Contains("SoC", StringComparison.OrdinalIgnoreCase)),
             CoreVoltage = Voltage(n => n is "Vcore" or "CPU Core" or "CPU VCore" or "CPU Core (SVI2 TFN)" or "CPU Core (SVI3 TFN)"),
-            GpuTemp = Find(card, SensorType.Temperature, "GPU Core"),
+            GpuTemp = card == null ? null : CardTemp(card, gpuSensors),
             GpuHotspot = Find(card, SensorType.Temperature, "GPU Hot Spot", "GPU Hotspot"),
             GpuLoad = Find(card, SensorType.Load, "GPU Core", "GPU Total"),
             GpuPower = (Find(card, SensorType.Power, "GPU Package", "GPU Power", "GPU Board", "GPU Core") ??
@@ -222,7 +267,7 @@ internal sealed class SensorReader : IDisposable
                 .Select(s => new Fan(s.Name, s.Value.Value)).Concat(lenovoFans.Read()).ToArray(),
             Parts = Parts(temps, boardSensors),
             CpuSensors = cpuSensors.ToArray(), GpuSensors = gpuSensors.ToArray(), Gpus = cards,
-            Gpu = readGpu ? cards.ElementAtOrDefault(Array.IndexOf(gpus, gpu))?.Key : null,
+            Gpu = selected >= 0 ? cards[selected].Key : null,
         };
     }
 
@@ -268,7 +313,8 @@ internal sealed class SensorReader : IDisposable
         return null;
     }
 
-    public HardwareNode[] Inventory() => computer.Hardware.Select(Node).ToArray();
+    /// The sensor inventory; a card asleep at the last reading is listed without values (its cached ones are stale).
+    public HardwareNode[] Inventory() => computer.Hardware.Select(h => asleep.Contains(h) ? new HardwareNode(h.Name, h.HardwareType.ToString(), [], []) : Node(h)).ToArray();
     private static HardwareNode Node(IHardware h) => new(h.Name, h.HardwareType.ToString(),
         h.Sensors.Select(s => new SensorValue(s.SensorType.ToString(), s.Name, Clean(s.Value), Clean(s.Min), Clean(s.Max))).ToArray(),
         h.SubHardware.Select(Node).ToArray());
