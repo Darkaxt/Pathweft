@@ -83,6 +83,8 @@ internal static class Program
         Cooler.ILaptopFirmware laptop = !console ? new Cooler.WmiLaptopFirmware() : laptopFake == null ? null : new Cooler.FakeLaptopFirmware(laptopFake);
         using var cooler = new Cooler.CoolerControl(directory, log, open, thrmPipe, laptop);
         ActiveCooler = cooler;
+        // THERM-29: the real service reconnects as soon as Windows reports a cooler plugged in (console mode uses the test event).
+        using var arrival = console ? null : Cooler.CoolerArrival.Register(cooler.DeviceArrived, log);
         var sampler = new Sampler(directory, fixture, step, log, cooler);
         using var lifetime = CancellationTokenSource.CreateLinkedTokenSource(stop);
         Task server = Protocol.Listen(pipe, console, sampler.Dispatch, log, lifetime.Token);

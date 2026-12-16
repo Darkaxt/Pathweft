@@ -197,17 +197,23 @@ internal sealed class FakeCoolerLink : ICoolerLink
     /// the light commands (41, 42, 43, 44, 46, 47) are refused; while <log>.slowlights exists each light frame (47) takes
     /// 250 ms to be accepted; while <log>.slowstop exists a fan stop (21 0000) takes 800 ms to be accepted and is never
     /// answered. Like the firmware it sends a status about once a second.
+    /// THERM-29: <log>.product holds the product ID it reports (hex; the BS2 Pro without it); <log>.button holds a gear 1..4
+    /// that the cooler's own button selects at the next status (the file is then removed), leaving realtime control.
     public FakeCoolerLink(string log)
     {
         this.log = log;
         if (Unplugged) throw new IOException("Fake cooler: unplugged.");
         File.AppendAllText(log, "");
+        try { if (File.Exists(log + ".product")) product = Convert.ToUInt16(File.ReadAllText(log + ".product").Trim(), 16); }
+        catch (Exception ex) when (ex is IOException or FormatException or OverflowException) { }
     }
+
+    private readonly ushort product = CoolerProtocol.Bs2Pro;
 
     private bool Unplugged => File.Exists(log + ".unplugged");
     private bool Silent => File.Exists(log + ".silent");
 
-    public ushort Product => CoolerProtocol.Bs2Pro;
+    public ushort Product => product;
 
     public void Write(byte[] report, int timeoutMs, CancellationToken cancel)
     {
@@ -277,6 +283,21 @@ internal sealed class FakeCoolerLink : ICoolerLink
         Answer(Cmd.Status, [g, (byte)(realtime ? 1 : 0), 0, (byte)rpm, (byte)(rpm >> 8), (byte)target, (byte)(target >> 8)]);
     }
 
+    private void Button()
+    {
+        string file = log + ".button";
+        try
+        {
+            if (!File.Exists(file)) return;
+            int pressed = Math.Clamp(int.Parse(File.ReadAllText(file).Trim()), 1, 4);
+            File.Delete(file);
+            realtime = false;
+            gear = pressed;
+            target = rpm = table[gear - 1];
+        }
+        catch (Exception ex) when (ex is IOException or FormatException or OverflowException) { }
+    }
+
     public int Read(byte[] buffer, int timeoutMs)
     {
         if (Unplugged) throw new IOException("Fake cooler: unplugged.");
@@ -285,6 +306,7 @@ internal sealed class FakeCoolerLink : ICoolerLink
             if (answers.Count == 0 && !Silent && (lastPeriodic == 0 || Stopwatch.GetElapsedTime(lastPeriodic) >= TimeSpan.FromSeconds(1)))
             {
                 lastPeriodic = Stopwatch.GetTimestamp();
+                Button();
                 Status();
             }
             if (answers.TryDequeue(out var answer))

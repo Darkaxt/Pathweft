@@ -65,6 +65,10 @@ internal sealed class CoolerConfig
     public bool SuspendTurnOff { get; set; }
     /// THERM-24: a Lenovo laptop's own fans follow the cooler's speed (off by default).
     public bool LaptopFollow { get; set; }
+    /// THERM-29 (THRM ignoreDeviceOnReconnect, inverted): when the cooler's own button picks a gear while the curve runs, Pathweft
+    /// turns its curve off and keeps that gear. Off by default, as THRM's "keep the configuration" default: the curve takes the
+    /// fan back.
+    public bool FollowCoolerButton { get; set; }
     public DateTimeOffset? Imported { get; set; }
 
     public static int[][] DefaultCurve() =>
@@ -255,6 +259,7 @@ internal sealed class CoolerConfig
         c.PowerOnStart = Bool(o["powerOnStart"]) ?? false;
         c.SmartStartStop = Str(o["smartStartStop"]) ?? "off";
         c.SuspendTurnOff = Bool(o["suspendTurnOff"]) ?? false;
+        c.FollowCoolerButton = !(Bool(o["ignoreDeviceOnReconnect"]) ?? true);
         c.Normalize();
         return c;
 

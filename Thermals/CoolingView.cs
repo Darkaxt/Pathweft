@@ -193,6 +193,8 @@ internal sealed class CoolingView : Grid
     static readonly (string Id, string Glyph, string Label)[] ModeTabs = [("curve", "", "Fan curve"), ("gear", "", "Gear"), ("fixed", "", "Fixed speed")];
     readonly CheckBox enable = new() { Content = "Pathweft controls the cooler", VerticalAlignment = VerticalAlignment.Center, Margin = new(0, 0, 16, 6) };
     readonly Button import = new() { Content = "Import THRM settings", Margin = new(8, 0, 0, 6), VerticalAlignment = VerticalAlignment.Center };
+    // THERM-29: Connect and Disconnect, as THRM's buttons; Disconnect keeps the cooler closed until Connect.
+    readonly Button connection = new() { Content = "Disconnect", Margin = new(8, 0, 0, 6), VerticalAlignment = VerticalAlignment.Top, Visibility = Visibility.Collapsed };
     readonly Button[] modeButtons;
     readonly WrapPanel chips = new() { Margin = new(0, 2, 0, 6) };
     readonly WrapPanel result = new() { Margin = new(0, 0, 0, 4) };
@@ -227,7 +229,8 @@ internal sealed class CoolingView : Grid
     readonly WrapPanel bands = new() { VerticalAlignment = VerticalAlignment.Center };
     readonly CheckBox gearLight = new() { Content = "Gear light", Margin = new(0, 3, 16, 3) }, powerOn = new() { Content = "Start with the PC", Margin = new(0, 3, 16, 3) },
         sleepOff = new() { Content = "Fan and lights off while asleep", Margin = new(0, 3, 16, 3) },
-        laptopFollow = new() { Content = "Laptop fans follow the cooler", Margin = new(0, 3, 16, 3), Visibility = Visibility.Collapsed };
+        laptopFollow = new() { Content = "Laptop fans follow the cooler", Margin = new(0, 3, 16, 3), Visibility = Visibility.Collapsed },
+        followButton = new() { Content = "Follow the cooler's button", Margin = new(0, 3, 16, 3) };
     readonly ComboBox startStop = new() { MinWidth = 130, Margin = new(0, 0, 8, 0), DisplayMemberPath = "Name" };
     readonly DispatcherTimer timer = new() { Interval = TimeSpan.FromSeconds(1) }, brightnessDelay = new() { Interval = TimeSpan.FromMilliseconds(450) };
     CoolerInfo info;
@@ -260,7 +263,10 @@ internal sealed class CoolingView : Grid
         // The switch and the mode at the left, Import THRM settings at the right (owner, 2026-12-15).
         var top = new DockPanel();
         DockPanel.SetDock(import, Dock.Right); import.VerticalAlignment = VerticalAlignment.Top;
-        top.Children.Add(import); top.Children.Add(bar);
+        connection.SetResourceReference(StyleProperty, "AuxiliaryAction"); AutomationProperties.SetName(connection, "Connect or disconnect the cooler");
+        connection.Click += (_, _) => _ = Send(new { connection = info?.State == "connected" ? "disconnect" : "connect" });
+        DockPanel.SetDock(connection, Dock.Right);
+        top.Children.Add(import); top.Children.Add(connection); top.Children.Add(bar);
         Children.Add(top);
         AutomationProperties.SetName(chips, "Cooler state"); SetRow(chips, 1); Children.Add(chips);
         AutomationProperties.SetName(result, "Cooler change result"); SetRow(result, 2); Children.Add(result);
@@ -373,10 +379,13 @@ internal sealed class CoolingView : Grid
         gearLight.Click += (_, _) => _ = Send(new { gear_light = gearLight.IsChecked == true });
         powerOn.Click += (_, _) => _ = Send(new { power_on_start = powerOn.IsChecked == true });
         sleepOff.Click += (_, _) => _ = Send(new { suspend_turn_off = sleepOff.IsChecked == true });
+        // THERM-29 (THRM ignoreDeviceOnReconnect, inverted; off by default as THRM's default).
+        followButton.ToolTip = "When you pick a gear with the cooler's own button while the fan curve runs, Pathweft turns its curve off and keeps that gear. Off: the curve takes the fan back at once";
+        followButton.Click += (_, _) => _ = Send(new { follow_cooler_button = followButton.IsChecked == true });
         // THERM-24: a Lenovo laptop's own fans run at the same share of their top speed as the cooler (off by default).
         laptopFollow.ToolTip = "The laptop's own fans run at the same share of their top speed as the cooler (80% of the cooler's top speed on its power now sets them to 80% of theirs); on the fan curve each laptop fan follows its own chip's temperature. Works while the laptop is in its Custom power mode; turning it off puts the laptop's earlier fan table back";
         laptopFollow.Click += (_, _) => _ = Send(new { laptop_follow = laptopFollow.IsChecked == true });
-        foreach (var b in new[] { gearLight, powerOn, sleepOff, laptopFollow }) { AutomationProperties.SetName(b, (string)b.Content); device.Children.Add(b); }
+        foreach (var b in new[] { gearLight, powerOn, sleepOff, followButton, laptopFollow }) { AutomationProperties.SetName(b, (string)b.Content); device.Children.Add(b); }
         startStop.SetResourceReference(StyleProperty, "PreviewClipCombo"); AutomationProperties.SetName(startStop, "Smart start and stop");
         startStop.ToolTip = "The cooler's own start and stop with the PC";
         foreach (var (id, name) in new[] { ("off", "Smart start/stop off"), ("immediate", "Start/stop at once"), ("delayed", "Start/stop delayed") }) startStop.Items.Add(new Choice(id, name));
@@ -447,6 +456,10 @@ internal sealed class CoolingView : Grid
     {
         chips.Children.Clear();
         void Add(string text, string tone, string tip = null) { var chip = PerformanceDetailBar.Chip(text, tone); if (tip != null) chip.ToolTip = tip; chips.Children.Add(chip); }
+        connection.Visibility = info is { Enabled: true, State: "connected" or "disconnected" or "no_device" } ? Visibility.Visible : Visibility.Collapsed;
+        connection.Content = info?.State == "connected" ? "Disconnect" : "Connect";
+        connection.ToolTip = info?.State == "connected" ? "Closes the cooler and leaves it as it is; Pathweft does not reconnect until you press Connect"
+            : "Connects to the cooler now; if it fails, the reason shows below";
         if (info == null) { Add("Hardware service not running", "RiskHigh", HardwareClient.Shared.LastError); return; }
         string tone = info.State switch { "connected" => "NetworkAllowed", "thrm_running" or "no_device" => "TransferWarn", _ => "Muted" };
         Add(CoolerClient.StateText(info.State), tone, info.State == "thrm_running" ? "Close THRM: two programs must never drive the cooler at once" : null);
@@ -521,13 +534,13 @@ internal sealed class CoolingView : Grid
             resetLearning.Visibility = cfg.Active?.Offsets.Any(o => o != 0) == true ? Visibility.Visible : Visibility.Collapsed;
             string[] sourceIds = ["max", "cpu", "gpu"];
             for (int i = 0; i < sourceButtons.Length; i++) sourceButtons[i].Tag = sourceIds[i] == cfg.TempSource ? "on" : null;
-            int maxGear = info.Tier is int tier and > 0 ? tier switch { 1 => 2, 2 => 3, _ => 4 } : 4;
+            int maxGear = info.GearLimit ?? (info.Tier is int tier and > 0 ? tier switch { 1 => 2, 2 => 3, _ => 4 } : 4);
             for (int i = 0; i < gearButtons.Length; i++)
             {
                 gearButtons[i].Tag = CoolerClient.Gears[i] == cfg.Gear ? "on" : null;
                 gearButtons[i].IsEnabled = i < maxGear;
                 int levelRpm = i < cfg.GearRpm.Length ? cfg.GearRpm[i][Math.Max(0, Array.IndexOf(CoolerClient.Levels, cfg.GearLevels.GetValueOrDefault(CoolerClient.Gears[i], "medium")))] : 0;
-                gearButtons[i].ToolTip = i < maxGear ? $"{CoolerClient.GearNames[i]}: {levelRpm.ToString("N0", CultureInfo.CurrentCulture)} RPM" : "This cooler's controller cannot select this gear";
+                gearButtons[i].ToolTip = i < maxGear ? $"{CoolerClient.GearNames[i]}: {levelRpm.ToString("N0", CultureInfo.CurrentCulture)} RPM" : "This cooler cannot select this gear";
             }
             int g = Math.Max(0, Array.IndexOf(CoolerClient.Gears, cfg.Gear));
             for (int i = 0; i < levelButtons.Length; i++)
@@ -550,6 +563,7 @@ internal sealed class CoolingView : Grid
             if (cfg.Lights == "smart_temp")
                 foreach (var (min, preset) in cfg.Bands) bands.Children.Add(PerformanceDetailBar.Chip($"From {min}°C: preset {preset}", "Muted"));
             gearLight.IsChecked = cfg.GearLight; powerOn.IsChecked = cfg.PowerOnStart; sleepOff.IsChecked = cfg.SuspendTurnOff;
+            followButton.IsChecked = cfg.FollowCoolerButton;
             laptopFollow.IsChecked = cfg.LaptopFollow;
             laptopFollow.Visibility = info.Laptop?.Supported == true || cfg.LaptopFollow ? Visibility.Visible : Visibility.Collapsed;
             startStop.SelectedItem = startStop.Items.Cast<Choice>().FirstOrDefault(c => c.Id == cfg.SmartStartStop);
@@ -618,6 +632,8 @@ internal sealed class CoolingView : Grid
     internal bool ForgetLearnedShownForVerification => resetLearning.Visibility == Visibility.Visible;
     internal CoolerInfo InfoForVerification => info;
     internal Button ImportButtonForVerification => import;
+    internal string ConnectionButtonForVerification => connection.Visibility == Visibility.Visible ? (string)connection.Content : null;
+    internal bool FollowButtonShownForVerification => followButton.IsVisible;
     internal string BrightnessTextForVerification => brightnessText.Visibility == Visibility.Visible ? brightnessText.Text : null;
     internal string[] ChipsForVerification => chips.Children.OfType<Border>().Select(b => ((TextBlock)b.Child).Text).ToArray();
     internal string ResultForVerification => result.Children.OfType<Border>().Select(b => ((TextBlock)b.Child).Text).FirstOrDefault();

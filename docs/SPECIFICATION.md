@@ -1,6 +1,10 @@
 # Pathweft specification
 
-Version 1.197 - 2026-12-16. Owner: Darkaxt.
+Version 1.198 - 2026-12-16. Owner: Darkaxt.
+
+### Cooler control logic as THRM does it, first part (S209)
+
+Owner (2026-12-15): "THRM is open source, there is no reason our replica should not be mimicking all the logic" (GitHub issue 65, the control logic). Spec 1.198 adds THERM-29 in [THERMALS.md](THERMALS.md): THRM's gear limits, the cooler's own button, the start-up replay, the reconnect when the cooler is plugged in, and Connect and Disconnect. Issue 65's light programs and device information follow in S210.
 
 ### Cooler safety as THRM does it (S208)
 

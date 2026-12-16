@@ -30,6 +30,13 @@ internal sealed class CoolerControl : IDisposable
     private long thrmChecked, nextConnect;
     private int reconnectIndex;
 
+    // THERM-29 (THRM system_device.go): Disconnect keeps the cooler closed until Connect (in memory only, as THRM); why the last
+    // connection attempt failed, for Connect's answer; when the cooler connected, for the start-up wait for a temperature.
+    private static readonly TimeSpan StartupTempWait = TimeSpan.FromSeconds(25);
+    private bool userDisconnected;
+    private string connectFailure;
+    private long connectedAt;
+
     // THERM-28 (THRM monitoring_tick.go): readings carry their arrival time and sequence, so a stalled sensor source counts as
     // invalid instead of repeating its last temperature, and one control decision is made per new reading.
     private readonly long controlStarted = Stopwatch.GetTimestamp();
@@ -131,6 +138,7 @@ internal sealed class CoolerControl : IDisposable
                 commanded_rpm = lastTarget >= 0 ? lastTarget : (int?)null,
                 light_band = config.Lights == "smart_temp" && lightBand >= 0 ? lightBand : (int?)null,
                 gear_table = d?.GearTable,
+                gear_limit = d?.GearLimit,
                 top_rpm = d?.TopRpm,
                 laptop = laptop.Snapshot(),
                 learned_at = learnedAt,
@@ -221,6 +229,15 @@ internal sealed class CoolerControl : IDisposable
             SetState(suspended ? "suspended" : !cfg.Enabled ? "off" : "thrm_running");
             return;
         }
+        if (userDisconnected)
+        {
+            // THERM-29 (THRM DisconnectDevice): you disconnected the cooler; it stays closed, without reconnecting, until you
+            // connect it again.
+            Release(handBack: false);
+            laptop.Restore("off", now: laptop.Following);
+            SetState("disconnected");
+            return;
+        }
         if (device is { Broken: true })
         {
             Release(handBack: false);
@@ -235,7 +252,10 @@ internal sealed class CoolerControl : IDisposable
             Connect();
             if (device == null || shutDown) return;
         }
-        if (!replayed) Replay(cfg);
+        // THERM-29 (THRM applyStartupDeviceConfig): the curve waits up to 25 s after connecting for its first temperature, so the
+        // replayed speed follows the temperature rather than a guess.
+        if (!replayed && cfg.Mode == "curve" && FreshTemp(cfg) <= 0 && Stopwatch.GetElapsedTime(connectedAt) < StartupTempWait) return;
+        if (!replayed) Replay(cfg, startup: true);
         if (shutDown) return;
         if (!lightsApplied)
         {
@@ -248,7 +268,30 @@ internal sealed class CoolerControl : IDisposable
                 log.Write("Cooler: applying the lights failed: " + ex.Message);
             }
         }
-        Control(cfg);
+        bool retake = false;
+        if (device?.TakeButtonGear() is int pressed and > 0 && cfg.Mode == "curve")
+        {
+            if (cfg.FollowCoolerButton)
+            {
+                // THERM-29 (THRM handleDeviceSwitchedToManual): the button's gear wins; the curve is turned off and saved so.
+                var next = cfg.Clone();
+                next.Mode = "gear";
+                next.Gear = CoolerConfig.Gears[pressed - 1];
+                next.Normalize();
+                Save(next);
+                cfg = next;
+                lock (sync) lastTarget = -1;
+                log.Write($"Cooler: the cooler's own button chose gear {pressed}; the curve is off (Follow the cooler's button).");
+            }
+            else
+            {
+                // THRM's default (keep the configuration): the curve takes the fan back at once.
+                lock (sync) lastTarget = -1;
+                retake = true;
+                log.Write($"Cooler: the cooler's own button chose gear {pressed}; the curve keeps control.");
+            }
+        }
+        Control(cfg, force: retake);
         // THERM-24: the laptop's own fans follow the cooler's speed; on the safe fallback the firmware's own curve takes over.
         // THERM-25: until the cooler's speed is known (just connected, no status yet) the laptop keeps its own table.
         int rpm = lastTarget >= 0 ? lastTarget : device?.Status?.TargetRpm ?? -1;
@@ -300,19 +343,32 @@ internal sealed class CoolerControl : IDisposable
 
     private void Connect()
     {
-        if (open == null) { SetState("no_device"); Schedule(null); return; }
+        if (open == null) { connectFailure = "This instance opens no cooler."; SetState("no_device"); Schedule(null); return; }
         ICoolerLink link;
+        connectFailure = "No cooler was found. Check that it is plugged in.";
         try { link = open(); }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { link = null; log.Write("Cooler: open failed: " + ex.Message); }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            link = null;
+            connectFailure = "The cooler could not be opened: " + ex.Message;
+            log.Write("Cooler: open failed: " + ex.Message);
+        }
         if (link == null) { SetState("no_device"); Schedule(null); return; }
         var next = new CoolerDevice(link, log);
         try { next.Query(); }
-        catch (CoolerException ex) { next.Dispose(); Schedule("Cooler query failed: " + ex.Message); return; }
+        catch (CoolerException ex)
+        {
+            next.Dispose();
+            connectFailure = "The cooler did not answer: " + ex.Message;
+            Schedule("Cooler query failed: " + ex.Message);
+            return;
+        }
         // THERM-28 (THRM waitForDeviceReady): an opened handle that never answers is not a connected cooler.
         if (!next.WaitReady())
         {
             next.Dispose();
             SetState("no_device");
+            connectFailure = "The cooler opened but did not answer within 6 s.";
             Schedule("Cooler: the device opened but did not answer within 6 s; trying again later.");
             return;
         }
@@ -321,6 +377,8 @@ internal sealed class CoolerControl : IDisposable
         reconnectIndex = 0;
         replayed = lightsApplied = false;
         lastTarget = -1;
+        connectFailure = null;
+        connectedAt = Stopwatch.GetTimestamp();
         log.Write($"Cooler: connected {next.Model} (firmware {next.Firmware ?? "unknown"}, tier {next.Tier}).");
     }
 
@@ -344,7 +402,7 @@ internal sealed class CoolerControl : IDisposable
         {
             CoolerConfig cfg;
             lock (sync) cfg = config;
-            try { d.SelectGear(cfg.GearIndex + 1, cfg.GearTarget); }
+            try { var (gear, rpm) = ConfiguredGear(cfg, d.GearLimit); d.SelectGear(gear, rpm); }
             catch (CoolerException ex) { log.Write("Cooler: hand back to the manual gear failed: " + ex.Message); }
         }
         d.Dispose();
@@ -353,7 +411,7 @@ internal sealed class CoolerControl : IDisposable
 
     /// THRM's startup replay: the mode's speed, then gear light, smart start/stop and power-on start. THERM-28 (THRM
     /// replayDeviceConfig): each step runs on its own; failures are collected and reported, and control continues.
-    private void Replay(CoolerConfig cfg, bool mode = true)
+    private void Replay(CoolerConfig cfg, bool mode = true, bool startup = false)
     {
         var failed = new List<string>();
         void Attempt(string what, Action action)
@@ -362,7 +420,7 @@ internal sealed class CoolerControl : IDisposable
             try { action(); }
             catch (CoolerException ex) { failed.Add(what + ": " + ex.Message); }
         }
-        if (mode) Attempt("fan mode", () => ApplyMode(cfg));
+        if (mode) Attempt("fan mode", () => ApplyMode(cfg, startup));
         Attempt("gear light", () => device.SetGearLight(cfg.GearLight));
         Attempt("smart start/stop", () => device.SetSmartStartStop(Array.IndexOf(CoolerConfig.StartStop, cfg.SmartStartStop)));
         Attempt("power-on start", () => device.SetPowerOnStart(cfg.PowerOnStart));
@@ -373,7 +431,7 @@ internal sealed class CoolerControl : IDisposable
         log.Write("Cooler: " + text + ".");
     }
 
-    private void ApplyMode(CoolerConfig cfg)
+    private void ApplyMode(CoolerConfig cfg, bool startup = false)
     {
         bool wasCurve;
         lock (sync) wasCurve = config.Mode == "curve";
@@ -385,10 +443,50 @@ internal sealed class CoolerControl : IDisposable
         switch (cfg.Mode)
         {
             case "fixed": device.SetRpm(cfg.FixedRpm); lock (sync) lastTarget = cfg.FixedRpm; break;
-            case "gear": device.SelectGear(cfg.GearIndex + 1, cfg.GearTarget); break;
-            default: Control(cfg, force: true); break;
+            case "gear": { var (gear, rpm) = ConfiguredGear(cfg, device.GearLimit); device.SelectGear(gear, rpm); break; }
+            default: if (startup) StartupCurve(cfg); else Control(cfg, force: true); break;
         }
     }
+
+    /// THERM-29 (THRM supportedManualGear): a saved gear above what this cooler can select is clamped when it is sent, with that
+    /// gear's speed; the setting keeps the gear you chose.
+    private static (int Gear, int Rpm) ConfiguredGear(CoolerConfig cfg, int limit)
+    {
+        int gear = Math.Clamp(cfg.GearIndex + 1, 1, Math.Max(1, limit));
+        return (gear, cfg.GearRpm[gear - 1][cfg.LevelIndex]);
+    }
+
+    /// THERM-29 (THRM automaticReplayTargetRPM): after connecting, a cooler already under realtime control keeps the speed it
+    /// reports, 0 included; otherwise the curve's speed at the current temperature (without learned offsets), else at its
+    /// first point. The next reading's decision moves on from there.
+    private void StartupCurve(CoolerConfig cfg)
+    {
+        var curve = cfg.Active.Points;
+        int temp = FreshTemp(cfg);
+        int rpm = device.Status is { Realtime: true } s ? s.TargetRpm
+            : temp > 0 ? Math.Clamp(Interpolate(temp, curve), Bounds(curve).Min, Bounds(curve).Max)
+            : curve.Length > 0 ? curve[0][1] : 0;
+        rpm = Math.Clamp(rpm, 0, CoolerDevice.MaxRpm);
+        try { device.SetRpm(rpm); lock (sync) lastTarget = rpm; }
+        catch (CoolerException) { lock (sync) lastTarget = -1; throw; }
+    }
+
+    /// The temperature the curve follows, from a reading no older than 3 s; 0 when there is none.
+    private int FreshTemp(CoolerConfig cfg)
+    {
+        Reading reading;
+        long at;
+        lock (sync) { reading = latest; at = sampleAt; }
+        bool fresh = reading != null && at != 0 && Stopwatch.GetElapsedTime(at) <= TimeSpan.FromSeconds(3);
+        return fresh ? Pick(cfg.TempSource, Positive(reading.CpuTemp), Positive(reading.GpuTemp)) : 0;
+    }
+
+    private static int Pick(string source, int cpu, int gpu) => source switch
+    {
+        "cpu" => cpu > 0 ? cpu : gpu,
+        "gpu" => gpu > 0 ? gpu : cpu,
+        _ => Math.Max(cpu, gpu),
+    };
 
     private void ApplyLights(CoolerConfig cfg)
     {
@@ -448,12 +546,7 @@ internal sealed class CoolerControl : IDisposable
             return;
         }
         var curve = cfg.Active.Points;
-        int temp = cfg.TempSource switch
-        {
-            "cpu" => cpu > 0 ? cpu : gpu,
-            "gpu" => gpu > 0 ? gpu : cpu,
-            _ => Math.Max(cpu, gpu),
-        };
+        int temp = Pick(cfg.TempSource, cpu, gpu);
         if (temp <= 0)
         {
             // THERM-28 (THRM monitoring_tick.go): while the sensors start (no reading yet, first 30 s) nothing counts; then one
@@ -644,16 +737,20 @@ internal sealed class CoolerControl : IDisposable
 
     private object Set(JsonElement r)
     {
+        if (Choice(r, "connection", ["connect", "disconnect"]) is string connection) return Connection(connection == "connect");
         CoolerConfig next;
         lock (sync) next = config.Clone();
         bool modeChanged = false, lightsChanged = false, hardware = false;
         if (Bool(r, "enabled") is bool enabled)
         {
             if (enabled && !next.Enabled) { CheckThrm(); if (thrmRunning) throw new CoolerException("THRM is running. Close THRM first so two programs never control the cooler."); }
+            // THERM-29: turning the control on connects again after a Disconnect.
+            if (enabled && !next.Enabled) userDisconnected = false;
             next.Enabled = enabled;
         }
         if (Choice(r, "mode", CoolerConfig.Modes) is string mode) { next.Mode = mode; modeChanged = true; }
-        if (Choice(r, "gear", CoolerConfig.Gears) is string gear) { next.Gear = gear; modeChanged |= next.Mode == "gear"; }
+        string gearAsked = Choice(r, "gear", CoolerConfig.Gears);
+        if (gearAsked != null) { next.Gear = gearAsked; modeChanged |= next.Mode == "gear"; }
         if (Choice(r, "level", CoolerConfig.Levels) is string level) { next.GearLevels[next.Gear] = level; modeChanged |= next.Mode == "gear"; }
         if (Int(r, "rpm", 0, CoolerDevice.MaxRpm) is int rpm) { next.FixedRpm = rpm; modeChanged |= next.Mode == "fixed"; }
         if (Str(r, "profile") is string profile)
@@ -694,6 +791,7 @@ internal sealed class CoolerControl : IDisposable
         if (powerOn is bool po) { next.PowerOnStart = po; hardware = true; }
         if (startStop != null) { next.SmartStartStop = startStop; hardware = true; }
         if (Bool(r, "suspend_turn_off") is bool sto) next.SuspendTurnOff = sto;
+        if (Bool(r, "follow_cooler_button") is bool fcb) next.FollowCoolerButton = fcb;
         if (Bool(r, "learning") is bool learning) next.Tuning.Learning = learning;
         if (Choice(r, "learning_bias", ["balanced", "cooling", "quiet"]) is string bias) next.Tuning.Bias = bias;
         if (Bool(r, "reset_learning") == true) { next.Active.Offsets = []; observer = null; learnedAt = null; }
@@ -707,6 +805,9 @@ internal sealed class CoolerControl : IDisposable
         // Apply to the device first; save only what the device accepted (THRM persists after a successful selection).
         bool live = device != null && next.Enabled && !thrmRunning && !suspended && !shutDown;
         bool turningOff = !next.Enabled && config.Enabled && device != null && !shutDown;
+        // THERM-29 (THRM ManualGearLimit validates commands): a gear this cooler cannot select is refused while it is connected.
+        if (gearAsked != null && device != null && next.GearIndex + 1 > device.GearLimit)
+            throw new CoolerException($"This cooler can select gears 1 to {device.GearLimit}.");
         if (live && replayed)
         {
             if (modeChanged || next.ActiveProfile != config.ActiveProfile) ApplyModeOrRestore(next);
@@ -809,6 +910,52 @@ internal sealed class CoolerControl : IDisposable
     {
         lock (sync) return new { ok = true, outcome, profile, config };
     }
+
+    /// THERM-29 (THRM DisconnectDevice, ConnectDevice): Disconnect closes the cooler without handing it back and stops the
+    /// reconnecting until you connect it again (not kept across a service restart); Connect tries at once and says why it failed.
+    private object Connection(bool connect)
+    {
+        if (shutDown) throw new CoolerException("Windows is shutting down.");
+        if (!connect)
+        {
+            userDisconnected = true;
+            Release(handBack: false);
+            SetState("disconnected");
+            log.Write("Cooler: disconnected by you; not reconnecting until you connect it.");
+            return Answer("applied");
+        }
+        userDisconnected = false;
+        reconnectIndex = 0;
+        nextConnect = 0;
+        CoolerConfig cfg;
+        lock (sync) cfg = config;
+        CheckThrm();
+        if (!cfg.Enabled) throw new CoolerException("Turn on Control the cooler from Pathweft first.");
+        if (thrmRunning) throw new CoolerException("THRM is running. Close THRM first so two programs never control the cooler.");
+        if (suspended) throw new CoolerException("The PC is asleep or waiting for you after a wake.");
+        if (device == null)
+        {
+            Connect();
+            if (device == null) throw new CoolerException(connectFailure ?? "No cooler was found. Check that it is plugged in.");
+        }
+        log.Write("Cooler: connected by you.");
+        return Answer("applied");
+    }
+
+    /// THERM-29 (THRM powernotify, handleDeviceArrival): Windows reports a cooler plugged in: connect now instead of waiting out
+    /// the backoff. While asleep or after a wake without you it only renews the quiet hold; after Disconnect it does nothing.
+    public void DeviceArrived() => work.Add(() =>
+    {
+        if (shutDown || userDisconnected || device != null) return;
+        if (suspended)
+        {
+            if (deferring && resumeWanted && !quietHeld) lastQuietTry = 0;
+            return;
+        }
+        log.Write("Cooler: Windows reports a cooler plugged in; connecting now.");
+        reconnectIndex = 0;
+        nextConnect = 0;
+    });
 
     public void Suspend()
     {
@@ -947,7 +1094,8 @@ internal sealed class CoolerControl : IDisposable
             case "resume_automatic": ResumeAutomatic(); break;
             case "resume": Resume(); break;
             case "shutdown": Shutdown(); break;
-            default: throw new RequestException("event is suspend, resume_automatic, resume or shutdown");
+            case "arrival": DeviceArrived(); break;
+            default: throw new RequestException("event is suspend, resume_automatic, resume, shutdown or arrival");
         }
         return new { ok = true };
     }

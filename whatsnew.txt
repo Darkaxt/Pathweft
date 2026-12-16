@@ -1,6 +1,11 @@
 # Every release's notes, newest first, shown by What's new (WhatsNewWindow.cs).
 # "## version | date | title", then the notes: "- " a point, a line in ** ** a heading, anything else a paragraph.
 
+## 1.1.238 | 2026-12-16 | Cooler control as THRM does it
+- **Cooling**: gears the cooler cannot select are greyed out (a standard BS3 has three).
+- **Cooling**: a gear picked with the cooler's own button no longer fights the fan curve: the curve takes the fan back, or with the new Follow the cooler's button option the curve turns off and the gear stays.
+- **Cooling**: a cooler plugged in again connects at once, and the Cooling tab has Connect and Disconnect.
+
 ## 1.1.237 | 2026-12-16 | Cooler safety as THRM does it
 - **Cooling**: if the temperature readings stop, the cooler's fan goes to the curve's top speed and a chip says so; the curve takes over again when they return.
 - **Cooling**: a cooler that stops answering is reconnected after 12 seconds, a handle that never answers is no longer shown as Connected, and a refused light setting no longer stops the fan control.

@@ -55,6 +55,7 @@ internal static class CoolerClient
         "suspended" => "Asleep",
         "wake_deferred" => "Waiting for you after a wake",
         "shutdown" => "Stopped for shutdown",
+        "disconnected" => "Disconnected",
         _ => state ?? "Unknown",
     };
 
@@ -75,7 +76,7 @@ internal sealed record CoolerConfigInfo(
     bool Enabled, string Mode, string ActiveProfile, CoolerCurveInfo[] Profiles, string Gear, Dictionary<string, string> GearLevels, int[][] GearRpm,
     int FixedRpm, string TempSource, string Lights, string LightSpeed, int Brightness, string[] Colours, (int MinTemp, int Preset)[] Bands,
     bool GearLight, bool PowerOnStart, string SmartStartStop, bool SuspendTurnOff, DateTimeOffset? Imported, bool LaptopFollow,
-    bool Learning, string LearningBias, JsonElement Raw)
+    bool Learning, string LearningBias, JsonElement Raw, bool FollowCoolerButton = false)
 {
     internal CoolerCurveInfo Active => Profiles.FirstOrDefault(p => p.Id == ActiveProfile) ?? Profiles.FirstOrDefault();
     internal string Level => GearLevels.GetValueOrDefault(Gear, "medium");
@@ -109,7 +110,7 @@ internal sealed record CoolerConfigInfo(
             Int("fixed_rpm", 2000), HardwareClient.Text(c, "temp_source") ?? "max", HardwareClient.Text(c, "lights") ?? "smart_temp",
             HardwareClient.Text(c, "light_speed") ?? "medium", Int("brightness", 100), colours, bands,
             Flag("gear_light"), Flag("power_on_start"), HardwareClient.Text(c, "smart_start_stop") ?? "off", Flag("suspend_turn_off"),
-            HardwareClient.Time(c, "imported"), Flag("laptop_follow"), learning, bias, c.Clone());
+            HardwareClient.Time(c, "imported"), Flag("laptop_follow"), learning, bias, c.Clone(), Flag("follow_cooler_button"));
     }
 }
 
@@ -117,7 +118,7 @@ internal sealed record CoolerConfigInfo(
 internal sealed record CoolerInfo(
     bool Enabled, string State, string Error, bool ThrmRunning, string Model, string Firmware, int? Tier,
     int? CurrentRpm, int? TargetRpm, bool? Realtime, string Gear, int? ControlTemp, int? CommandedRpm, int? LightBand, int[] GearTable,
-    CoolerConfigInfo Config, CoolerLaptopInfo Laptop, DateTimeOffset? LearnedAt, JsonElement Raw, int? TopRpm = null)
+    CoolerConfigInfo Config, CoolerLaptopInfo Laptop, DateTimeOffset? LearnedAt, JsonElement Raw, int? TopRpm = null, int? GearLimit = null)
 {
     internal bool Connected => State == "connected";
 
@@ -131,7 +132,7 @@ internal sealed record CoolerInfo(
             HardwareClient.Text(r, "gear"), N("control_temp"), N("commanded_rpm"), N("light_band"), table,
             r.TryGetProperty("config", out var c) ? CoolerConfigInfo.Parse(c) : null,
             r.TryGetProperty("laptop", out var l) && l.ValueKind == JsonValueKind.Object ? CoolerLaptopInfo.Parse(l) : null, HardwareClient.Time(r, "learned_at"), r.Clone(),
-            N("top_rpm"));
+            N("top_rpm"), N("gear_limit"));
     }
 }
 

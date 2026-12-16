@@ -40,6 +40,12 @@ internal sealed class CoolerDevice : IDisposable
     private int generation, writeFailures, writeErrors;
     private long lastWriteFailure;
     private CoolerStatus status;
+    // THERM-29 (THRM system_device.go didDeviceSwitchToManualMode): the mode of the previous status (null before the first on
+    // this connection), when Pathweft itself last left realtime, and a gear the cooler's own button chose (0: none).
+    private static readonly TimeSpan OwnManualWindow = TimeSpan.FromSeconds(2.5);
+    private bool? lastReportedRealtime;
+    private long ownManualAt;
+    private int switchedGear;
 
     // THERM-28: the link's health and a bounded flight recorder of the last 32 frames (status frames only update liveness).
     private readonly object health = new();
@@ -67,6 +73,9 @@ internal sealed class CoolerDevice : IDisposable
     public string LostReason { get; private set; }
     /// THRM's HasLightStrip: only the Pro HID models have a programmable light strip.
     public bool HasLightStrip => Product is CoolerProtocol.Bs2Pro or CoolerProtocol.Bs3Pro;
+    /// THERM-29 (THRM device/query.go manualGearLimitLocked): the gears this cooler can select: four slots, three on a
+    /// standard BS3 (it acknowledges a fourth without switching to it), and no more than its controller tier allows.
+    public int GearLimit => Math.Min(Product == CoolerProtocol.Bs3 ? 3 : 4, Tier > 0 ? CoolerProtocol.MaxGearRpmGear(Tier) : 4);
     /// A valid frame arrived within the last 3 s (THRM's HasRecentHIDResponse).
     public bool Alive { get { lock (health) return lastRx != 0 && Stopwatch.GetElapsedTime(lastRx) <= AliveWindow; } }
     public CoolerStatus Status { get { lock (state) return status; } }
@@ -171,6 +180,7 @@ internal sealed class CoolerDevice : IDisposable
     {
         int gear;
         lock (state) gear = Math.Clamp(status?.Gear ?? 1, 1, 4);
+        MarkOwnManual();
         Require(Cmd.ExitRealtime, [], 1, 2);
         Require(Cmd.FixedGear, [(byte)gear], 1);
         lock (state) realtime = false;
@@ -182,6 +192,21 @@ internal sealed class CoolerDevice : IDisposable
         {
             Pause(WakeSettleMs);
             Require(Cmd.RealtimeRpm, Le16(rpm), 1);
+        }
+        MarkOwnManual();
+    }
+
+    /// Pathweft is leaving realtime itself (a soft wake or a gear): the manual status that follows is not the cooler's button.
+    private void MarkOwnManual() { lock (state) ownManualAt = Stopwatch.GetTimestamp(); }
+
+    /// THERM-29: the gear the cooler's own button switched to since the last call (it left realtime control on its own), or 0.
+    public int TakeButtonGear()
+    {
+        lock (state)
+        {
+            int gear = switchedGear;
+            switchedGear = 0;
+            return gear;
         }
     }
 
@@ -211,8 +236,10 @@ internal sealed class CoolerDevice : IDisposable
         if (rpm is < 800 or > MaxRpm) throw new CoolerException("gear RPM must be 800..5000");
         lock (control)
         {
-            if (Tier > 0 && gear > CoolerProtocol.MaxGearRpmGear(Tier))
-                throw new CoolerException($"This cooler's controller cannot select gear {gear}.");
+            if (gear > GearLimit)
+                throw new CoolerException(gear == 4 && GearLimit == 3 && Product == CoolerProtocol.Bs3
+                    ? "This cooler has three gears." : $"This cooler's controller cannot select gear {gear}.");
+            MarkOwnManual();
             bool cached;
             lock (state) cached = gearTable[gear - 1] == rpm;
             var verified = WaitStatus(s => !s.Realtime && s.Gear == gear);
@@ -237,7 +264,7 @@ internal sealed class CoolerDevice : IDisposable
                 }
                 lock (state) { realtime = false; commanded = null; generation++; }
             }
-            finally { Drop(verified); }
+            finally { Drop(verified); MarkOwnManual(); }
         }
     }
 
@@ -571,6 +598,11 @@ internal sealed class CoolerDevice : IDisposable
         lock (state)
         {
             status = next;
+            // THERM-29 (THRM onFanDataUpdate): realtime control followed by a manual-mode status that Pathweft did not ask for
+            // means the cooler's own button chose a gear. The first status of a connection is no transition.
+            if (lastReportedRealtime == true && !next.Realtime && (ownManualAt == 0 || Stopwatch.GetElapsedTime(ownManualAt) > OwnManualWindow))
+                switchedGear = Math.Clamp(next.Gear, 1, 4);
+            lastReportedRealtime = next.Realtime;
             // A manual-mode status means the firmware left realtime: the next RPM write must enter it again.
             if (!next.Realtime) { realtime = false; commanded = null; }
             foreach (var w in statusWaiters.Where(w => w.Match(next)).ToArray()) { matched.Add(w.Done); statusWaiters.Remove(w); }

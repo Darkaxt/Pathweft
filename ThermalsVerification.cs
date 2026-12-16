@@ -859,6 +859,68 @@ public partial class MainWindow
             await Power("resume");
             check(await Until(async () => (await CoolerStatusNow()) is { State: "connected", CommandedRpm: 2600 }, 30000),
                 "THERM-28 once you are back the cooler is taken back and the curve's 2,600 RPM returns");
+
+            // THERM-29 (S209): the cooler's own button picks a gear while the curve runs. By default (THRM's "keep the
+            // configuration") the curve takes the fan back at once; with Follow the cooler's button the curve turns off.
+            int buttonMark = Frames().Length;
+            File.WriteAllText(coolerLog + ".button", "1");
+            CoolerInfo retaken = null;
+            bool retakes = await Until(async () => !File.Exists(coolerLog + ".button") && Has(Frames()[buttonMark..], "23", "")
+                && (retaken = await CoolerStatusNow()) is { State: "connected", Realtime: true, CommandedRpm: 2600, Config.Mode: "curve" }, 15000);
+            check(retakes, "THERM-29 when the cooler's own button picks a gear while the curve runs, the curve takes the fan back at once (23, then 2,600 RPM) and stays the mode: "
+                + retaken?.Realtime + " " + retaken?.Config?.Mode + " " + retaken?.CommandedRpm);
+            await CoolerClient.SetAsync(new { follow_cooler_button = true }, CancellationToken.None);
+            File.WriteAllText(coolerLog + ".button", "3");
+            CoolerInfo followed = null;
+            bool gearKept = await Until(async () => (followed = await CoolerStatusNow()) is { State: "connected", Realtime: false, Config: { Mode: "gear", Gear: "performance", FollowCoolerButton: true } }, 15000);
+            int followMark = Frames().Length;
+            await Task.Delay(2500);
+            check(gearKept && !Has(Frames()[followMark..], "21", "") && !Has(Frames()[followMark..], "23", ""),
+                "THERM-29 with Follow the cooler's button on, the button's gear 3 turns the curve off and is saved as the Performance gear, with no speed commands after it: "
+                + followed?.Config?.Mode + " " + followed?.Config?.Gear);
+            await CoolerClient.SetAsync(new { follow_cooler_button = false, mode = "curve" }, CancellationToken.None);
+            await Until(async () => (await CoolerStatusNow()) is { CommandedRpm: 2600, Realtime: true }, 20000);
+
+            // THERM-29: a cooler plugged in again reconnects when Windows reports it, not when the growing backoff runs out
+            // (2, 5, then 10 s: about 8 s after the loss the next try is 10 s away).
+            File.WriteAllText(coolerLog + ".unplugged", "");
+            bool dropped2 = await Until(async () => (await CoolerStatusNow()) is { State: not "connected" }, 30000);
+            await Task.Delay(8000);
+            File.Delete(coolerLog + ".unplugged");
+            var arrivalClock = Stopwatch.StartNew();
+            await Power("arrival");
+            bool arrived = await Until(async () => (await CoolerStatusNow()) is { State: "connected" }, 4000);
+            check(dropped2 && arrived, $"THERM-29 when Windows reports the cooler plugged in it reconnects at once ({arrivalClock.ElapsedMilliseconds} ms) instead of after the backoff");
+            await Until(async () => (await CoolerStatusNow()) is { CommandedRpm: 2600 }, 20000);
+
+            // THERM-29: Disconnect closes the cooler without a command and it stays closed; Connect connects at once, and the
+            // start-up replay sends the curve's speed at the current temperature first. A standard BS3 selects three gears.
+            File.WriteAllText(coolerLog + ".product", "1003");
+            await CoolerClient.SetAsync(new { connection = "disconnect" }, CancellationToken.None);
+            var closedNow = await CoolerStatusNow();
+            int closedMark = Frames().Length;
+            await Task.Delay(3000);
+            var stillClosed = await CoolerStatusNow();
+            check(closedNow is { State: "disconnected" } && stillClosed is { State: "disconnected" } && Frames().Length == closedMark,
+                "THERM-29 Disconnect closes the cooler without commands to it, and Pathweft does not reconnect on its own: " + closedNow?.State + " " + stillClosed?.State);
+            int connectMark = Frames().Length;
+            await CoolerClient.SetAsync(new { connection = "connect" }, CancellationToken.None);
+            var bs3 = await CoolerStatusNow();
+            await Until(async () => Has(Frames()[connectMark..], "21", ""), 10000);
+            string[] startFrames = Frames()[connectMark..];
+            string firstSpeed = startFrames.FirstOrDefault(f => f.Contains("\"cmd\":\"21\""));
+            string fourthGear = null;
+            try { await CoolerClient.SetAsync(new { mode = "gear", gear = "extreme" }, CancellationToken.None); } catch (InvalidOperationException e) { fourthGear = e.Message; }
+            check(bs3 is { State: "connected", GearLimit: 3 } && firstSpeed?.Contains("\"payload\":\"280A") == true,
+                "THERM-29 Connect connects at once and the first speed sent is the curve's 2,600 RPM at the current temperature: " + bs3?.State + " " + firstSpeed);
+            check(fourthGear?.Contains("gears 1 to 3") == true && (await CoolerStatusNow())?.Config?.Mode == "curve",
+                "THERM-29 a standard BS3 selects gears 1 to 3: the fourth is refused and the settings keep the curve: " + fourthGear);
+            File.Delete(coolerLog + ".product");
+            await CoolerClient.SetAsync(new { connection = "disconnect" }, CancellationToken.None);
+            await CoolerClient.SetAsync(new { connection = "connect" }, CancellationToken.None);
+            CoolerInfo normalAgain = null;
+            check(await Until(async () => (normalAgain = await CoolerStatusNow()) is { State: "connected", GearLimit: 4, CommandedRpm: 2600 }, 20000),
+                "THERM-29 the BS2 Pro selects all four gears and the curve's 2,600 RPM continues: " + normalAgain?.GearLimit + " " + normalAgain?.CommandedRpm);
         }
 
         OpenThermals("page");
@@ -869,6 +931,8 @@ public partial class MainWindow
         check(chips.Contains("Connected") && chips.Contains("BS2 Pro") && chips.Contains($"Fan {2600:N0} RPM") && chips.Contains("Curve at 90°C") && cooling.ChartForVerification.PointCount == 4
             && cooling.ChartForVerification.Live == (90, 2600) && cooling.ProfilePickerShownForVerification && cooling.GearsEnabledForVerification.All(e => e),
             "THERM-19 the Cooling tab shows the cooler, its speed, the curve with the live point, the curve picker and the gears: " + string.Join(", ", chips));
+        check(cooling.ConnectionButtonForVerification == "Disconnect" && cooling.FollowButtonShownForVerification,
+            "THERM-29 the Cooling tab offers Disconnect for the connected cooler and the Follow the cooler's button option: " + cooling.ConnectionButtonForVerification);
         {
             var back = performance.ThermalsBackForVerification;
             Rect backRect = back.TransformToAncestor(this).TransformBounds(new Rect(back.RenderSize)), captionRect = CaptionButtons.TransformToAncestor(this).TransformBounds(new Rect(CaptionButtons.RenderSize));
