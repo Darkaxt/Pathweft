@@ -319,7 +319,7 @@ internal sealed class CoolingView : Grid
             var top = new WrapPanel();
             import.Margin = new(0, 0, 0, 6);
             enable.IsEnabled = import.IsEnabled = false;
-            top.Children.Add(enable); top.Children.Add(import);
+            bar.Children.Remove(enable); top.Children.Add(enable); top.Children.Add(import);
             Children.Add(top);
         }
         else
