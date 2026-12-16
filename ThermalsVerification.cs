@@ -977,18 +977,18 @@ public partial class MainWindow
                 $"THERM-29 after Disconnect, sleep, an automatic wake, a plug-in and your return send nothing to the cooler ({sentWhileOff} frames) and it stays disconnected: " + stillOff?.State);
 
             // THERM-29 (audit, issue 75): while the curve waits for its first temperature, a gear the cooler acknowledges but does
-            // not switch to is refused and not saved.
+            // not switch to is refused and not saved (the fake starts in gear 2, so gear 1 is asked).
             File.WriteAllText(fixturePath + ".stall", "");
             await Task.Delay(3500);
             File.WriteAllText(coolerLog + ".stuckgear", "");
             await CoolerClient.SetAsync(new { connection = "connect" }, CancellationToken.None);
             var waitingForTemp = await CoolerStatusNow();
             string waitRefusal = null;
-            try { await CoolerClient.SetAsync(new { mode = "gear", gear = "standard" }, CancellationToken.None); } catch (InvalidOperationException e) { waitRefusal = e.Message; }
+            try { await CoolerClient.SetAsync(new { mode = "gear", gear = "quiet" }, CancellationToken.None); } catch (InvalidOperationException e) { waitRefusal = e.Message; }
             var afterStuck = await CoolerStatusNow();
             File.Delete(coolerLog + ".stuckgear");
             File.Delete(fixturePath + ".stall");
-            check(waitingForTemp is { State: "connected" } && waitRefusal?.Contains("acknowledged gear 2") == true && afterStuck?.Config is { Mode: "curve", Gear: "extreme" },
+            check(waitingForTemp is { State: "connected" } && waitRefusal?.Contains("acknowledged gear 1") == true && afterStuck?.Config is { Mode: "curve", Gear: "extreme" },
                 "THERM-29 while the curve waits for its first temperature, a gear the cooler acknowledges without switching to is refused and the settings keep the curve: "
                 + waitRefusal + " " + afterStuck?.Config?.Mode + " " + afterStuck?.Config?.Gear);
             await Until(async () => (await CoolerStatusNow()) is { CommandedRpm: 2600 }, 30000);
