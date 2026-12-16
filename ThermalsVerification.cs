@@ -773,6 +773,25 @@ public partial class MainWindow
             await CoolerClient.SetAsync(new { mode = "curve" }, CancellationToken.None);
             await Until(async () => (await CoolerStatusNow()) is { CommandedRpm: 2600 });
 
+            // A live THRM import whose manual gear the cooler refuses fails and saves nothing: the curve stays.
+            File.WriteAllText(coolerLog + ".stuckgear", "");
+            string importRefused = null;
+            try
+            {
+                await CoolerClient.ImportAsync("""
+                    {"autoControl":false,"customSpeedEnabled":false,"customSpeedRPM":2100,"manualGear":"强劲","manualLevel":"中",
+                     "activeFanCurveProfileId":"performance","tempSource":"max","tempUpdateRate":1,"tempSampleCount":1,
+                     "fanCurveProfiles":[{"id":"performance","name":"Performance","curve":[{"temperature":30,"rpm":1700},{"temperature":100,"rpm":3000}]}],
+                     "gearLight":true,"powerOnStart":true,"smartStartStop":"immediate","suspendTurnOff":false}
+                    """, CancellationToken.None);
+            }
+            catch (InvalidOperationException e) { importRefused = e.Message; }
+            CoolerInfo afterImport = null;
+            bool curveKept = await Until(async () => (afterImport = await CoolerStatusNow()) is { CommandedRpm: 2600, Config.Mode: "curve" });
+            File.Delete(coolerLog + ".stuckgear");
+            check(importRefused?.Contains("acknowledged gear") == true && curveKept,
+                "THERM-28 a live THRM import whose gear the cooler refuses fails and keeps the curve at 2,600 RPM: " + importRefused + " " + afterImport?.Config?.Mode + " " + afterImport?.CommandedRpm);
+
             // An automatic wake without a sleep notice before it (THRM system_device.go): the link is recovered at once.
             int unsignalledMark = Frames().Length;
             await Power("resume_automatic");

@@ -25,7 +25,7 @@ internal sealed class CoolerDevice : IDisposable
     private readonly Dictionary<byte, Queue<TaskCompletionSource<byte[]>>> waiters = new();
     private readonly List<(Func<CoolerStatus, bool> Match, TaskCompletionSource<CoolerStatus> Done)> statusWaiters = new();
     private readonly Thread reader;
-    private volatile bool stopping, broken;
+    private volatile bool stopping, broken, sealedForShutdown;
     private long lastFlash;
 
     // Caches and realtime state; `state` guards them because the reader updates them on status frames.
@@ -148,9 +148,9 @@ internal sealed class CoolerDevice : IDisposable
         }
     }
 
-    private bool Probe()
+    private bool Probe(int timeoutMs = AnswerTimeoutMs)
     {
-        try { return Ask(Cmd.WorkMode, [], null) != null; }
+        try { return Ask(Cmd.WorkMode, [], null, timeoutMs) != null; }
         catch (CoolerException) { return false; }
     }
 
@@ -308,9 +308,10 @@ internal sealed class CoolerDevice : IDisposable
     }
 
     /// Registers the waiter, writes and waits 900 ms. Returns the answer payload (ACK accepted) or null. Caller holds `control`.
-    private byte[] Ask(byte command, byte[] payload, byte[] accepted)
+    private byte[] Ask(byte command, byte[] payload, byte[] accepted, int timeoutMs = AnswerTimeoutMs)
     {
         if (broken) throw new CoolerException("The cooler is disconnected.");
+        if (sealedForShutdown) throw new CoolerException("The cooler is stopped for shutdown.");
         bool flash = FlashCommands.Contains(command);
         if (flash && lastFlash != 0)
         {
@@ -329,7 +330,7 @@ internal sealed class CoolerDevice : IDisposable
             link.Write(report);
             Interlocked.Exchange(ref writeErrors, 0);
             Record(true, true, report);
-            if (!answer.Task.Wait(AnswerTimeoutMs)) return null;
+            if (!answer.Task.Wait(timeoutMs)) return null;
             byte[] result = answer.Task.Result;
             if (result.Length == 0) return null;
             if (accepted != null && Array.IndexOf(accepted, result[0]) < 0)
@@ -451,22 +452,47 @@ internal sealed class CoolerDevice : IDisposable
     public bool WaitReady()
     {
         long start = Stopwatch.GetTimestamp(), lastQuery = 0;
-        while (Stopwatch.GetElapsedTime(start) < ReadyTimeout)
+        long deadline = start + (long)(ReadyTimeout.TotalSeconds * Stopwatch.Frequency);
+        while (true)
         {
             if (broken || stopping) return false;
-            lock (health) if (lastStatusAt != 0) return true;
+            // A status frame received before the deadline counts even when it arrived during a probe.
+            lock (health) if (lastStatusAt != 0 && lastStatusAt <= deadline) return true;
             if (Volatile.Read(ref answered) > 0) return true;
-            if (Stopwatch.GetElapsedTime(start) >= TimeSpan.FromMilliseconds(350)
+            var elapsed = Stopwatch.GetElapsedTime(start);
+            if (elapsed >= ReadyTimeout) return false;
+            if (elapsed >= TimeSpan.FromMilliseconds(350)
                 && (lastQuery == 0 || Stopwatch.GetElapsedTime(lastQuery) >= TimeSpan.FromMilliseconds(750)))
             {
                 lastQuery = Stopwatch.GetTimestamp();
+                // Each probe waits only until the next one is due (750 ms) or the deadline, so the cadence holds while silent.
+                int wait = (int)Math.Max(1, Math.Min(750, (ReadyTimeout - elapsed).TotalMilliseconds));
                 bool answeredProbe;
-                lock (control) answeredProbe = Probe();
-                if (answeredProbe) return Stopwatch.GetElapsedTime(start) <= ReadyTimeout;
+                lock (control) answeredProbe = Probe(wait);
+                if (answeredProbe && Stopwatch.GetTimestamp() <= deadline) return true;
+                continue;
             }
             Thread.Sleep(100);
         }
-        return false;
+    }
+
+    /// THERM-28 (THRM session_end.go): stop the fan and, when asked, the light strip, then refuse every later command, so
+    /// nothing in flight can drive the cooler after the shutdown. Serialized with the operation in flight by the device lock.
+    public string StopForShutdown(bool lights)
+    {
+        lock (control)
+        {
+            var done = new List<string>();
+            try { SetRpm(0); done.Add("fan stopped"); }
+            catch (CoolerException ex) { done.Add("stopping the fan failed: " + ex.Message); }
+            if (lights)
+            {
+                try { LightsOff(); done.Add("lights off"); }
+                catch (CoolerException ex) { done.Add("turning the lights off failed: " + ex.Message); }
+            }
+            sealedForShutdown = true;
+            return string.Join(", ", done);
+        }
     }
 
     private void OnStatus(byte[] p)
