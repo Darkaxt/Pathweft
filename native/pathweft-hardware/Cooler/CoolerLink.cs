@@ -110,8 +110,10 @@ internal static class HidCoolerLink
             if (report.Length > output) throw new IOException("Report longer than the device's output report.");
             var padded = new byte[output];
             report.CopyTo(padded, 0);
-            var write = stream.WriteAsync(padded, 0, padded.Length);
-            if (!write.Wait(2000)) throw new IOException("The cooler did not accept a report within 2 s.");
+            using var limit = new CancellationTokenSource(2000);
+            try { stream.WriteAsync(padded, 0, padded.Length, limit.Token).GetAwaiter().GetResult(); }
+            catch (OperationCanceledException) { throw new IOException("The cooler did not accept a report within 2 s."); }
+            catch (Exception ex) when (ex is not IOException) { throw new IOException("Writing to the cooler failed: " + ex.Message, ex); }
         }
 
         public int Read(byte[] buffer, int timeoutMs)

@@ -25,7 +25,8 @@ internal sealed class CoolerControl : IDisposable
     private CoolerDevice device;
     private Reading latest;
     private string state = "off", error, lightsError, fallbackNotice;
-    private bool thrmRunning, suspended, replayed, lightsApplied, shutDown;
+    private bool thrmRunning, suspended, replayed, lightsApplied, shutdownApplied;
+    private volatile bool shutDown;
     private long thrmChecked, nextConnect;
     private int reconnectIndex;
 
@@ -103,6 +104,7 @@ internal sealed class CoolerControl : IDisposable
         work.Add(() =>
         {
             if (Interlocked.CompareExchange(ref phase, 1, 0) != 0) { done.TrySetCanceled(); return; }
+            if (shutDown && !shutdownApplied) { done.TrySetException(new CoolerException("Windows is shutting down; the change was not made")); return; }
             try { done.SetResult(action()); }
             catch (Exception ex) { done.SetException(ex); }
         });
@@ -172,6 +174,8 @@ internal sealed class CoolerControl : IDisposable
             }
             catch (OperationCanceledException) { break; }
         }
+        // THERM-28: a shutdown that arrived while the control thread was busy is applied before the device is closed.
+        if (shutDown && !shutdownApplied) ApplyShutdown();
         SaveLearned(force: true);
         Release(handBack: false);
         laptop.Dispose();
@@ -190,6 +194,7 @@ internal sealed class CoolerControl : IDisposable
         {
             log.Write($"Cooler: no control step for {Stopwatch.GetElapsedTime(lastStep, stepAt).TotalSeconds:0} s and no recent frame from the cooler; reconnecting.");
             Release(handBack: false);
+            SetState("no_device");
             reconnectIndex = 0;
             nextConnect = 0;
         }
@@ -229,7 +234,7 @@ internal sealed class CoolerControl : IDisposable
             laptop.Restore(cfg.LaptopFollow ? "cooler_lost" : "off", now: laptop.Following);
             if (Stopwatch.GetTimestamp() < nextConnect) return;
             Connect();
-            if (device == null) return;
+            if (device == null || shutDown) return;
         }
         if (!replayed) Replay(cfg);
         if (!lightsApplied)
@@ -311,6 +316,7 @@ internal sealed class CoolerControl : IDisposable
             Schedule("Cooler: the device opened but did not answer within 6 s; trying again later.");
             return;
         }
+        if (shutDown) { next.Dispose(); return; }
         lock (sync) { device = next; state = "connected"; error = null; lightsError = null; }
         reconnectIndex = 0;
         replayed = lightsApplied = false;
@@ -342,7 +348,7 @@ internal sealed class CoolerControl : IDisposable
             catch (CoolerException ex) { log.Write("Cooler: hand back to the manual gear failed: " + ex.Message); }
         }
         d.Dispose();
-        lock (sync) { device = null; lastTarget = -1; lightBand = -1; }
+        lock (sync) { device = null; lastTarget = -1; lightBand = -1; safeFallback = false; fallbackNotice = null; }
     }
 
     /// THRM's startup replay: the mode's speed, then gear light, smart start/stop and power-on start. THERM-28 (THRM
@@ -414,9 +420,19 @@ internal sealed class CoolerControl : IDisposable
             int preset = cfg.Bands[band].Preset;
             if (band != lightBand || preset != lightPreset)
             {
-                device.SetPreset(preset, activate: false);
-                lightBand = band;
-                lightPreset = preset;
+                // THRM monitoring_tick.go: a light failure is logged and the temperature decision continues.
+                try
+                {
+                    device.SetPreset(preset, activate: false);
+                    lightBand = band;
+                    lightPreset = preset;
+                    lock (sync) lightsError = null;
+                }
+                catch (CoolerException ex)
+                {
+                    lock (sync) lightsError = "Lights: " + ex.Message;
+                    log.Write("Cooler: switching the light band failed: " + ex.Message);
+                }
             }
         }
         if (cfg.Mode != "curve")
@@ -437,9 +453,12 @@ internal sealed class CoolerControl : IDisposable
             // THERM-28 (THRM monitoring_tick.go): while the sensors start (no reading yet, first 30 s) nothing counts; then one
             // invalid reading per update interval, and the third puts the fan at the safe fallback.
             if (at == 0 && Stopwatch.GetElapsedTime(controlStarted) < TimeSpan.FromSeconds(30)) return;
-            if (!force && lastInvalidAt != 0 && Stopwatch.GetElapsedTime(lastInvalidAt) < TimeSpan.FromSeconds(cfg.UpdateSeconds)) return;
-            lastInvalidAt = Stopwatch.GetTimestamp();
-            if (++invalid >= 3 && !safeFallback)
+            if (lastInvalidAt == 0 || Stopwatch.GetElapsedTime(lastInvalidAt) >= TimeSpan.FromSeconds(cfg.UpdateSeconds))
+            {
+                lastInvalidAt = Stopwatch.GetTimestamp();
+                invalid++;
+            }
+            if (invalid >= 3 && (!safeFallback || force))
             {
                 int safe = Bounds(curve).Max;
                 if (safe <= 0) safe = 3000;
@@ -452,16 +471,18 @@ internal sealed class CoolerControl : IDisposable
         }
         // One decision per new reading, every update interval (THRM's tick follows time, not loop passes).
         if (!force && seq == seenSeq) return;
+        bool newSample = seq != seenSeq;
         seenSeq = seq;
-        if (!force && ++tick % cfg.UpdateSeconds != 0) return;
         lastInvalidAt = 0;
         invalid = 0;
-        if (safeFallback)
+        bool recovering = safeFallback;
+        if (recovering)
         {
             safeFallback = false;
             lock (sync) fallbackNotice = null;
             log.Write("Cooler: temperature source recovered.");
         }
+        if (!force && !recovering && ++tick % cfg.UpdateSeconds != 0) return;
         var t = cfg.Tuning;
         if (cfg.Samples != emaCount) { emaCount = cfg.Samples; emaReady = false; }
         int sample = temp;
@@ -495,7 +516,8 @@ internal sealed class CoolerControl : IDisposable
             try { device.SetRpm(target); lock (sync) lastTarget = target; }
             catch (CoolerException) { lock (sync) lastTarget = -1; throw; }
         }
-        Learn(cfg, control, suppressed || filtered);
+        // A forced re-application without a new reading is not an observation.
+        if (newSample) Learn(cfg, control, suppressed || filtered);
     }
 
     /// THERM-26 (THRM monitoring.go): while learning is on, each unsuppressed step is observed at the speed the fan
@@ -674,7 +696,17 @@ internal sealed class CoolerControl : IDisposable
         bool turningOff = !next.Enabled && config.Enabled && device != null;
         if (live && replayed)
         {
-            if (modeChanged || next.ActiveProfile != config.ActiveProfile) ApplyMode(next);
+            if (modeChanged || next.ActiveProfile != config.ActiveProfile)
+            {
+                try { ApplyMode(next); }
+                catch (CoolerException)
+                {
+                    CoolerConfig previous;
+                    lock (sync) previous = config;
+                    Try("restoring the previous fan mode", () => ApplyMode(previous));
+                    throw;
+                }
+            }
             if (gearLight is bool g) device.SetGearLight(g);
             if (powerOn is bool p) device.SetPowerOnStart(p);
             if (startStop != null) device.SetSmartStartStop(Array.IndexOf(CoolerConfig.StartStop, startStop));
@@ -740,7 +772,7 @@ internal sealed class CoolerControl : IDisposable
         CoolerConfig next;
         lock (sync) next = CoolerConfig.FromThrm(text, config);
         bool live = device != null && next.Enabled && replayed;
-        if (live) { ApplyMode(next); ApplyLights(next); Replay(next); }
+        if (live) { Replay(next); ApplyLights(next); }
         Save(next);
         return Answer(live ? "applied" : "saved");
     }
@@ -791,7 +823,16 @@ internal sealed class CoolerControl : IDisposable
     /// The cooler waits for you (PBT_APMRESUMESUSPEND follows when you use the PC) or 10 minutes, with its fan held quiet.
     public void ResumeAutomatic() => work.Add(() =>
     {
-        if (!suspended) return;
+        if (!suspended)
+        {
+            if (shutDown) return;
+            log.Write("Cooler: the PC woke without a sleep notice; reconnecting.");
+            Release(handBack: false);
+            SetState("no_device");
+            reconnectIndex = 0;
+            nextConnect = 0;
+            return;
+        }
         deferring = true;
         quietHeld = false;
         deferStart = Stopwatch.GetTimestamp();
@@ -839,26 +880,32 @@ internal sealed class CoolerControl : IDisposable
     /// the gear light keeps its saved setting. A service's shutdown notice cannot be cancelled, so nothing is restored.
     public void Shutdown()
     {
+        shutDown = true; // Checked by Step, Connect and the queued requests before they drive the cooler.
         var done = new ManualResetEventSlim();
         work.Add(() =>
         {
-            try
-            {
-                shutDown = true;
-                CoolerConfig cfg;
-                lock (sync) cfg = config;
-                if (device != null && !device.Broken)
-                {
-                    Try("fan off at shutdown", () => device.SetRpm(0));
-                    if (cfg.Lights != "off" && device.HasLightStrip) Try("lights off at shutdown", device.LightsOff);
-                    log.Write("Cooler: Windows is shutting down; fan stopped and lights off.");
-                }
-                SaveLearned(force: true);
-                SetState("shutdown");
-            }
+            try { if (!shutdownApplied) ApplyShutdown(); }
             finally { done.Set(); }
         });
-        done.Wait(TimeSpan.FromMilliseconds(1500));
+        if (!done.Wait(TimeSpan.FromMilliseconds(1500)))
+            log.Write("Cooler: the control thread was busy at shutdown; the fan and lights are stopped when it finishes.");
+    }
+
+    private void ApplyShutdown()
+    {
+        shutdownApplied = true;
+        CoolerConfig cfg;
+        lock (sync) cfg = config;
+        if (device != null && !device.Broken)
+        {
+            Try("fan off at shutdown", () => device.SetRpm(0));
+            if (cfg.Lights != "off" && device.HasLightStrip) Try("lights off at shutdown", device.LightsOff);
+            log.Write("Cooler: Windows is shutting down; fan stopped and lights off.");
+        }
+        SaveLearned(force: true);
+        // Closed, so a later request only saves its settings and nothing drives the cooler until the service restarts.
+        Release(handBack: false);
+        SetState("shutdown");
     }
 
     private void Try(string what, Action action)

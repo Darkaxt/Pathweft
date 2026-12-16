@@ -92,7 +92,7 @@ internal sealed class CoolerDevice : IDisposable
                         gearTable[i] = rpm > 0 ? rpm : null;
                     }
             Ask(Cmd.WorkMode, [], null);
-            Ask(Cmd.RgbStatus, [], null);
+            if (HasLightStrip) Ask(Cmd.RgbStatus, [], null);
         }
     }
 
@@ -394,7 +394,7 @@ internal sealed class CoolerDevice : IDisposable
                 lock (health)
                 {
                     lastRx = Stopwatch.GetTimestamp();
-                    if (isStatus) lastStatusAt = lastRx;
+                    if (isStatus) { lastStatusAt = lastRx; rxCount++; }
                 }
                 if (isStatus) OnStatus(frame.Payload);
                 else Record(false, true, buffer.AsSpan(0, count));
@@ -460,7 +460,9 @@ internal sealed class CoolerDevice : IDisposable
                 && (lastQuery == 0 || Stopwatch.GetElapsedTime(lastQuery) >= TimeSpan.FromMilliseconds(750)))
             {
                 lastQuery = Stopwatch.GetTimestamp();
-                lock (control) if (Probe()) return true;
+                bool answeredProbe;
+                lock (control) answeredProbe = Probe();
+                if (answeredProbe) return Stopwatch.GetElapsedTime(start) <= ReadyTimeout;
             }
             Thread.Sleep(100);
         }

@@ -716,6 +716,14 @@ public partial class MainWindow
             File.WriteAllText(fixturePath + ".stall", "");
             CoolerInfo stalled = null;
             bool fallback = await Until(async () => (stalled = await CoolerStatusNow()) is { CommandedRpm: 3000, Error: { } fe } && fe.Contains("safe fallback"), 20000);
+            File.WriteAllText(coolerLog + ".unplugged", "");
+            bool gone = await Until(async () => (await CoolerStatusNow()) is { State: not "connected" }, 30000);
+            int reconnectMark = Frames().Length;
+            File.Delete(coolerLog + ".unplugged");
+            CoolerInfo again = null;
+            bool resent = await Until(async () => (again = await CoolerStatusNow()) is { State: "connected", CommandedRpm: 3000, Error: { } ae } && ae.Contains("safe fallback")
+                && Has(Frames()[reconnectMark..], "21", "B80B"), 45000);
+            check(gone && resent, "THERM-28 a cooler that reconnects while the readings are still stalled gets the safe fallback (21 B80B) again: " + again?.State + " " + again?.CommandedRpm + " " + again?.Error);
             File.Delete(fixturePath + ".stall");
             CoolerInfo recovered = null;
             bool recovers = await Until(async () => (recovered = await CoolerStatusNow()) is { CommandedRpm: 2600 } r && r.Error?.Contains("safe fallback") != true, 30000);
@@ -753,6 +761,23 @@ public partial class MainWindow
             check(stuck?.Contains("acknowledged gear") == true && kept?.Config is { Mode: "curve", Gear: "quiet" },
                 "THERM-28 a gear the cooler acknowledges but does not switch to is refused and the settings keep the curve and the Quiet gear: " + stuck + " " + kept?.Config?.Mode + " " + kept?.Config?.Gear);
             await Until(async () => (await CoolerStatusNow()) is { CommandedRpm: 2600 });
+            await CoolerClient.SetAsync(new { mode = "fixed", rpm = 2000 }, CancellationToken.None);
+            await Until(async () => (await CoolerStatusNow()) is { CommandedRpm: 2000 });
+            File.WriteAllText(coolerLog + ".stuckgear", "");
+            string stuckFixed = null;
+            try { await CoolerClient.SetAsync(new { mode = "gear", gear = "performance" }, CancellationToken.None); } catch (InvalidOperationException e) { stuckFixed = e.Message; }
+            CoolerInfo keptFixed = null;
+            bool fixedBack = await Until(async () => (keptFixed = await CoolerStatusNow()) is { CommandedRpm: 2000, Config.Mode: "fixed" });
+            File.Delete(coolerLog + ".stuckgear");
+            check(stuckFixed != null && fixedBack, "THERM-28 a gear refused while on a fixed speed puts the fixed 2,000 RPM back: " + stuckFixed + " " + keptFixed?.CommandedRpm + " " + keptFixed?.Config?.Mode);
+            await CoolerClient.SetAsync(new { mode = "curve" }, CancellationToken.None);
+            await Until(async () => (await CoolerStatusNow()) is { CommandedRpm: 2600 });
+
+            // An automatic wake without a sleep notice before it (THRM system_device.go): the link is recovered at once.
+            int unsignalledMark = Frames().Length;
+            await Power("resume_automatic");
+            check(await Until(async () => (await CoolerStatusNow()) is { State: "connected", CommandedRpm: 2600 } && Has(Frames()[unsignalledMark..], "01", ""), 30000),
+                "THERM-28 an automatic wake without a sleep notice reconnects the cooler at once and the curve's 2,600 RPM returns");
 
             // The PC wakes without anyone at it: the cooler waits, its fan held quiet (21 0000), until you are back.
             await Power("suspend");
