@@ -90,7 +90,7 @@ internal sealed class Sampler
                     if (reader == null && cooler != null && !cooler.GpuChoice.Read)
                         reading = reading with { GpuTemp = null, GpuHotspot = null, GpuLoad = null, GpuPower = null, GpuMemClock = null, GpuMemTemp = null, GpuSensors = [], Gpu = null };
                     // Verification: while <fixture>.temp exists ("cpu gpu") its temperatures replace the fixture's.
-                    if (source != null && FixtureTemps(fixture + ".temp") is (float cpu, float gpu, string gpuKey)) reading = reading with { CpuTemp = cpu, GpuTemp = gpu, GpuTempKey = gpuKey ?? reading.GpuTempKey };
+                    if (source != null && FixtureTemps(fixture + ".temp") is (float cpu, float gpu, var gpuKey)) reading = reading with { CpuTemp = cpu, GpuTemp = gpu, GpuTempKey = gpuKey ?? reading.GpuTempKey };
                     var now = DateTimeOffset.UtcNow;
                     lock (sync)
                     {
