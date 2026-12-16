@@ -47,7 +47,8 @@ internal sealed class History
         // The tier by the span, but never one whose retention ends after the range starts: ten minutes of yesterday come from
         // the 10 s tier (issue 102).
         int level = span <= TimeSpan.FromMinutes(20) ? -1 : span <= TimeSpan.FromDays(2) ? 0 : span <= TimeSpan.FromDays(31) ? 1 : 2;
-        if (level < 0 && start < now - tiers[0].RetentionMs) level = 0;
+        // A range that ends before the oldest 1 s row this run holds is all in the 10 s tier, with its spacing.
+        if (level < 0 && (start < now - tiers[0].RetentionMs || recent.Count == 0 || recent.Peek().Time > end)) level = 0;
         while (level is >= 0 and < 2 && start < now - tiers[level].RetentionMs) level++;
         Tier tier = level < 0 ? null : tiers[level];
         IEnumerable<Row> rows;
