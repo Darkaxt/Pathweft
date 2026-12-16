@@ -899,6 +899,12 @@ internal sealed class CoolerControl : IDisposable
             Replay(next, mode: false);
             ApplyLights(next);
         }
+        else if (device != null && next.Enabled && !thrmRunning && !suspended && !shutDown && next.Mode != "curve")
+        {
+            // THERM-29: while the curve waits for its first temperature, an imported gear or fixed speed is sent and confirmed
+            // before it is saved, as a request from the Cooling tab; the rest waits for the start-up replay.
+            ApplyModeOrRestore(next);
+        }
         Save(next);
         return Answer(live ? "applied" : "saved");
     }

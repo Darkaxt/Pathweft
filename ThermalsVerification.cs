@@ -986,11 +986,27 @@ public partial class MainWindow
             string waitRefusal = null;
             try { await CoolerClient.SetAsync(new { mode = "gear", gear = "quiet" }, CancellationToken.None); } catch (InvalidOperationException e) { waitRefusal = e.Message; }
             var afterStuck = await CoolerStatusNow();
+            // The same through a THRM import of a manual gear (audit, issue 75).
+            string importWaitRefusal = null;
+            try
+            {
+                await CoolerClient.ImportAsync("""
+                    {"autoControl":false,"customSpeedEnabled":false,"customSpeedRPM":2100,"manualGear":"静音","manualLevel":"中",
+                     "activeFanCurveProfileId":"performance","tempSource":"max","tempUpdateRate":1,"tempSampleCount":1,
+                     "fanCurveProfiles":[{"id":"performance","name":"Performance","curve":[{"temperature":30,"rpm":1700},{"temperature":100,"rpm":3000}]}],
+                     "gearLight":true,"powerOnStart":true,"smartStartStop":"immediate","suspendTurnOff":false}
+                    """, CancellationToken.None);
+            }
+            catch (InvalidOperationException e) { importWaitRefusal = e.Message; }
+            var afterImportWait = await CoolerStatusNow();
             File.Delete(coolerLog + ".stuckgear");
             File.Delete(fixturePath + ".stall");
             check(waitingForTemp is { State: "connected" } && waitRefusal?.Contains("acknowledged gear 1") == true && afterStuck?.Config is { Mode: "curve", Gear: "extreme" },
                 "THERM-29 while the curve waits for its first temperature, a gear the cooler acknowledges without switching to is refused and the settings keep the curve: "
                 + waitRefusal + " " + afterStuck?.Config?.Mode + " " + afterStuck?.Config?.Gear);
+            check(importWaitRefusal?.Contains("acknowledged gear 1") == true && afterImportWait?.Config is { Mode: "curve", Gear: "extreme" },
+                "THERM-29 while the curve waits for its first temperature, a THRM import of a gear the cooler does not switch to is refused and the settings keep the curve: "
+                + importWaitRefusal + " " + afterImportWait?.Config?.Mode + " " + afterImportWait?.Config?.Gear);
             await Until(async () => (await CoolerStatusNow()) is { CommandedRpm: 2600 }, 30000);
 
             // THERM-29 (audit, issue 74): a cooler already under realtime control at 0 RPM keeps 0 after connecting until the next
