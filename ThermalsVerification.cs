@@ -510,10 +510,10 @@ public partial class MainWindow
                 $"THERM-03 the console instance stops cleanly when its input closes, and a restarted one answers the history it wrote before ({kept} points before the restart)");
             // THERM-33: the timeline outlives the restart, which is recorded as a second start.
             {
-                HardwareEvent[] events = [];
-                await UntilAsync(async () => (events = await TimelineNow(serviceStarted.AddMinutes(-1))).Count(e => e.Key == "coreStarted") >= 2, 15000);
-                check(events.Count(e => e.Key == "coreStarted") >= 2 && events.Any(e => e.Key == "resumeFromSleep" && e.T < restart.ToUnixTimeMilliseconds()),
-                    "THERM-33 the timeline is kept on disk: a restarted service answers the events from before it and records its own start: " + events.Count(e => e.Key == "coreStarted"));
+                HardwareEvent[] restartTimeline = [];
+                await UntilAsync(async () => (restartTimeline = await TimelineNow(serviceStarted.AddMinutes(-1))).Count(e => e.Key == "coreStarted") >= 2, 15000);
+                check(restartTimeline.Count(e => e.Key == "coreStarted") >= 2 && restartTimeline.Any(e => e.Key == "resumeFromSleep" && e.T < restart.ToUnixTimeMilliseconds()),
+                    "THERM-33 the timeline is kept on disk: a restarted service answers the restartTimeline from before it and records its own start: " + restartTimeline.Count(e => e.Key == "coreStarted"));
             }
 
             // THERM-28 on the restarted instance: the fan stop itself takes 800 ms to be accepted and is never answered. The stop
