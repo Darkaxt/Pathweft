@@ -117,8 +117,8 @@ internal sealed partial class PerformancePanel
         details.SetResourceReference(StyleProperty,"StatCard");details.Padding=new Thickness(16,48,16,14);
         var grid=new Grid();
         foreach(var height in new[]{GridLength.Auto,GridLength.Auto,new GridLength(3,GridUnitType.Star),GridLength.Auto,new GridLength(2,GridUnitType.Star),GridLength.Auto})grid.RowDefinitions.Add(new(){Height=height});
+        // Back to files is the window's caption button (issue 112).
         var heading=new DockPanel();
-        var back=Action("Back to files",()=>Select(-1));DockPanel.SetDock(back,Dock.Right);back.VerticalAlignment=VerticalAlignment.Top;heading.Children.Add(back);
         detailTitle.FontSize=18;detailTitle.VerticalAlignment=VerticalAlignment.Center;
         var title=new StackPanel();var category=new TextBlock{Text="System analysis",FontSize=11};category.SetResourceReference(TextBlock.ForegroundProperty,"Muted");title.Children.Add(category);title.Children.Add(detailTitle);BuildDriveHeader(title);BuildProcessHeader(title);heading.Children.Add(title);
         grid.Children.Add(heading);

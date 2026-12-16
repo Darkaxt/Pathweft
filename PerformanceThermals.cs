@@ -21,7 +21,6 @@ internal sealed partial class PerformancePanel
     readonly DispatcherTimer thermalsTimer=new(){Interval=TimeSpan.FromSeconds(1)};
     Button thermalsCard;
     Grid thermalsPage;
-    Button thermalsBack;
     ThermalsView thermalsView;
     CoolingView coolingView;
     ComponentsView componentsView;
@@ -49,7 +48,7 @@ internal sealed partial class PerformancePanel
     internal string CpuSubtitleForVerification=>subtitles[Cpu].Text;
     internal string GpuSubtitleForVerification=>subtitles[Gpu].Text;
     internal CoolingView CoolingViewForVerification=>coolingView;
-    internal FrameworkElement ThermalsBackForVerification=>thermalsBack;
+    internal FrameworkElement ThermalsHeadingForVerification=>thermalsPage?.Children[0] as FrameworkElement;
     internal FrameworkElement ThermalsTabForVerificationElement=>thermalsTabs?[0];
     internal ComponentsView ComponentsViewForVerification=>componentsView;
     internal void ThermalsTabForVerification(int index)=>ShowThermalsTab(index);
@@ -153,10 +152,9 @@ internal sealed partial class PerformancePanel
             thermalsStability=new StabilityWatcher();
             var watcher=thermalsStability;_ = Task.Run(()=>watcher.Start(TimeSpan.FromDays(7)));
             thermalsPage=new Grid();foreach(var height in new[]{GridLength.Auto,GridLength.Auto,new GridLength(1,GridUnitType.Star)})thermalsPage.RowDefinitions.Add(new(){Height=height});
-            // THERM-19, THERM-23: the System analysis heading (below the caption buttons, Back to files at the right),
-            // then the internal tabs in the middle of their own row, as Graph, Events and App on the CPU page.
+            // THERM-19, THERM-23: the System analysis heading (below the caption buttons, where Back to files is,
+            // issue 112), then the internal tabs in the middle of their own row, as Graph, Events and App on the CPU page.
             var heading=new DockPanel();
-            thermalsBack=Action("Back to files",()=>Select(-1));DockPanel.SetDock(thermalsBack,Dock.Right);thermalsBack.VerticalAlignment=VerticalAlignment.Top;heading.Children.Add(thermalsBack);
             var titles=new StackPanel();var category=new TextBlock{Text="System analysis",FontSize=11};category.SetResourceReference(TextBlock.ForegroundProperty,"Muted");titles.Children.Add(category);
             var title=new TextBlock{Text="Thermals",FontSize=18};title.SetResourceReference(TextBlock.ForegroundProperty,"Palette.E8EEF6");titles.Children.Add(title);heading.Children.Add(titles);
             thermalsPage.Children.Add(heading);

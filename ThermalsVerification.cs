@@ -1818,19 +1818,22 @@ public partial class MainWindow
         check(cooling.ConnectionButtonForVerification == "Disconnect" && coolerSettings.FollowButtonShownForVerification,
             "THERM-29 the Cooling tab offers Disconnect for the connected cooler and Settings, Thermals, Cooler the Follow the cooler's button option: " + cooling.ConnectionButtonForVerification);
         {
-            var back = performance.ThermalsBackForVerification;
+            var back = performance.ThermalsHeadingForVerification;
             Rect backRect = back.TransformToAncestor(this).TransformBounds(new Rect(back.RenderSize)), captionRect = CaptionButtons.TransformToAncestor(this).TransformBounds(new Rect(CaptionButtons.RenderSize));
             var link = cooling.SettingsLinkForVerification;
             double linkRight = link == null ? 0 : link.TransformToAncestor(cooling).Transform(new Point(link.ActualWidth, 0)).X;
             var tab = performance.ThermalsTabForVerificationElement;
             Rect tabRect = tab.TransformToAncestor(this).TransformBounds(new Rect(tab.RenderSize));
             string brightness = coolerSettings.BrightnessTextForVerification;
-            check(!backRect.IntersectsWith(captionRect) && backRect.Top >= captionRect.Bottom && tabRect.Top >= backRect.Bottom && link != null && cooling.ActualWidth - linkRight < 4 && brightness is null or [.., '%'],
-                $"THERM-19, THERM-34 the System analysis heading sits below the caption buttons (Back to files {backRect} vs {captionRect}), the tabs on their own row below it ({tabRect}), Cooler settings at the right ({linkRight:0} of {cooling.ActualWidth:0}) and the settings' brightness shows its percent ({brightness ?? "lights off"})");
+            check(!backRect.IntersectsWith(captionRect) && backRect.Top >= captionRect.Bottom && tabRect.Top >= backRect.Bottom && link != null && cooling.ActualWidth - linkRight < 4 && brightness is null or [.., '%'] && BackToFilesShown(),
+                $"THERM-19, THERM-34 the System analysis heading sits below the caption buttons ({backRect} vs {captionRect}), the tabs on their own row below it ({tabRect}), Cooler settings at the right ({linkRight:0} of {cooling.ActualWidth:0}), the settings' brightness shows its percent ({brightness ?? "lights off"}) and the caption's History button is Back to files (issue 112)");
         }
         CaptureNetwork("thermals-cooling");
         performance.ThermalsTabForVerification(0);
-        performance.Select(-1);
+        HistoryButton.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+        await Dispatcher.InvokeAsync(UpdateLayout, DispatcherPriority.ApplicationIdle);
+        check(performance.Selected < 0 && performance.IsVisible && !performance.Analysis.IsVisible && PaneArea.IsVisible && HistoryShown(),
+            "Issue 112 the caption's Back to files leaves Thermals for the files, keeps the performance cards and is History again");
     }
 
     // Reads a file the hardware service writes without locking it: File.ReadAll* denies writers and replacement, so a

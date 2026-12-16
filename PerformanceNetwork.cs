@@ -248,12 +248,10 @@ internal sealed partial class PerformancePanel
     void BuildNetwork()
     {
         foreach(var height in new[]{GridLength.Auto,new GridLength(1,GridUnitType.Star),GridLength.Auto})networkView.RowDefinitions.Add(new(){Height=height});
-        // NET-27, NET-35: one header row, the title at the left and Back to files at the right. The
-        // three widgets in the bottom strip are the tab selectors, so the header has no tabs.
+        // NET-35: one header row with the title, beside the caption buttons, where Back to files is (issue 112).
+        // The three widgets in the bottom strip are the tab selectors, so the header has no tabs.
         var heading=networkHeading;
-        foreach(var width in new[]{new GridLength(1,GridUnitType.Star),GridLength.Auto,new GridLength(1,GridUnitType.Star)})heading.ColumnDefinitions.Add(new(){Width=width});
         networkTitle.FontSize=16;networkTitle.VerticalAlignment=VerticalAlignment.Center;networkTitle.TextTrimming=TextTrimming.CharacterEllipsis;heading.Children.Add(networkTitle);
-        var back=Action("Back to files",()=>Select(-1));back.HorizontalAlignment=HorizontalAlignment.Right;back.VerticalAlignment=VerticalAlignment.Center;Grid.SetColumn(back,2);heading.Children.Add(back);
         networkView.Children.Add(heading);
         Grid.SetRow(networkPage,1);networkView.Children.Add(networkPage);
         networkStatus.SetResourceReference(TextBlock.ForegroundProperty,"Muted");networkStatus.SetBinding(ToolTipProperty,new Binding(nameof(TextBlock.Text)){Source=networkStatus});

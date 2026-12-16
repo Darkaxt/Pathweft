@@ -18,6 +18,9 @@ namespace FileExplorer;
 // against a fake NET-07 pipe that answers with fixed data, then with no service.
 public partial class MainWindow
 {
+    // Issue 112: the caption slot left of Minimize is Back to files while a view replaces the files, History otherwise.
+    bool BackToFilesShown()=>Equals(HistoryButton.Content,"\uE72B")&&Equals(HistoryButton.ToolTip,"Back to files")&&System.Windows.Automation.AutomationProperties.GetName(HistoryButton)=="Back to files";
+    bool HistoryShown()=>Equals(HistoryButton.Content,"\uE81C")&&Equals(HistoryButton.ToolTip,HistoryTip)&&System.Windows.Automation.AutomationProperties.GetName(HistoryButton)=="History";
     // SERVICES-01: Settings > Services shows both services; the network section from the fake service's health and Protect answers.
     async Task VerifyServicesPage134(FakeNetworkService fake,Action<bool,string> check,Func<Task> settle)
     {
@@ -126,11 +129,10 @@ public partial class MainWindow
         check(widgets.Length==3&&System.Windows.Automation.AutomationProperties.GetName(widgets[0])=="Traffic Monitor"&&widgets.All(w=>ReferenceEquals(w.Style,TryFindResource("PerformanceCard"))),"NET-26, NET-35 three network widgets in the performance cards' style: Traffic Monitor, Protect, Network Scanner");
         check(performance.NetworkTabForVerification==0&&(string)widgets[0].Tag=="on"&&widgets[1].Tag==null&&widgets[2].Tag==null&&performance.NetworkTitleForVerification.StartsWith("Traffic Monitor"),"NET-35 the Traffic Monitor widget opens its tab and is marked as the selected one");
         var header=performance.NetworkHeaderForVerification;
-        check(header is Grid{ColumnDefinitions.Count:3} row&&!row.Children.OfType<Border>().Any()&&header.ActualHeight<=40&&performance.Analysis.Padding.Top<=12,"NET-35 one compact header row: title and Back to files, no tabs (the widgets select): "+header.ActualHeight);
+        check(header is Grid row&&!row.Children.OfType<Border>().Any()&&!row.Children.OfType<Button>().Any()&&header.ActualHeight<=40&&performance.Analysis.Padding.Top<=12,"NET-35 one compact header row: the title, no tabs (the widgets select) and no Back button of its own: "+header.ActualHeight);
         {
-            var backFiles=((Grid)header).Children.OfType<FrameworkElement>().First(e=>Grid.GetColumn(e)==2);
-            Rect backRect=backFiles.TransformToAncestor(this).TransformBounds(new Rect(backFiles.RenderSize)),captionRect=CaptionButtons.TransformToAncestor(this).TransformBounds(new Rect(CaptionButtons.RenderSize));
-            check(!backRect.IntersectsWith(captionRect),$"NET-27 Back to files clears the window's caption buttons: {backRect} vs {captionRect}");
+            Rect headerRect=header.TransformToAncestor(this).TransformBounds(new Rect(header.RenderSize)),captionRect=CaptionButtons.TransformToAncestor(this).TransformBounds(new Rect(CaptionButtons.RenderSize));
+            check(!headerRect.IntersectsWith(captionRect)&&BackToFilesShown(),$"NET-27, issue 112 the header clears the window's caption buttons ({headerRect} vs {captionRect}), and the caption's History button is Back to files");
             var upBrush=TryFindResource("TransferWarn") as SolidColorBrush;
             check(upBrush!=null&&upBrush.Color!=((SolidColorBrush)FindResource("Accent")).Color,"NET-28 the upload colour TransferWarn is defined and differs from the download accent");
         }
@@ -404,8 +406,8 @@ public partial class MainWindow
             await VerifyNetworkScanner138(check,Settle); // with the view open on the scanner, so its capture shows it
             widgets[0].RaiseEvent(new RoutedEventArgs(Button.ClickEvent));await Settle();
             check(performance.NetworkTabForVerification==0&&performance.NetworkTitleForVerification.StartsWith("Traffic Monitor"),"NET-35 and the Traffic Monitor widget back to the graph");
-            performance.Select(-1);await Settle();
-            check(NetworkMode&&performance.NetworkCardsForVerification.IsVisible&&!performance.Analysis.IsVisible&&PaneArea.IsVisible,"NET-30 Back to files returns to the files and keeps the network widgets");
+            HistoryButton.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));await Settle();
+            check(NetworkMode&&performance.NetworkCardsForVerification.IsVisible&&!performance.Analysis.IsVisible&&PaneArea.IsVisible&&HistoryShown(),"NET-30, issue 112 the caption's Back to files returns to the files, keeps the network widgets and is History again");
             NetworkCommand.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));await paneModeWork;await Settle();
             check(!NetworkMode&&!PerformanceMode&&NetworkCommand.Tag==null&&!performance.IsVisible&&PaneArea.IsVisible,"NET-14, NET-30 the Network button again leads back to the folder statistics");
             performance.UseNetworkClientForVerification(NetworkClient.Shared);

@@ -171,6 +171,8 @@ public partial class MainWindow
 
     void History_Click(object s, RoutedEventArgs e)
     {
+        // Issue 112: while a view replaces the files this button is Back to files, never the history menu.
+        if (AnalysisVisible) { BackToFiles(); return; }
         // hangs from the button's right edge, as a browser's history menu does: the button is at the window's right
         var menu = new ContextMenu
         {

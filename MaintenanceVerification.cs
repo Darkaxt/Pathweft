@@ -136,8 +136,9 @@ public partial class MainWindow
         try{for(int i=0;i<12;i++){UpdateStats();UpdateCommandStates();}}
         finally{diskEnabled.RemoveValueChanged(AnalyzeSpaceCommand,diskStateChanged);}
         check(diskTransitions==0&&!AnalyzeSpaceCommand.IsEnabled,"Statistics and toolbar updates do not repeatedly re-enable/disable the disk-analysis command");
-        var leaving=maintenance.ClickForVerification("Back to files");UpdateLayout();
-        check(PaneArea.IsVisible&&!maintenance.IsVisible&&maintenance.Cards.IsVisible&&maintenanceVisible&&!originalWork.IsCompleted,"Back restores the file browser and leaves the Maintenance cards and original scan running");
+        bool backShown=BackToFilesShown();
+        HistoryButton.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));var leaving=maintenance.Ready;UpdateLayout();
+        check(backShown&&PaneArea.IsVisible&&!maintenance.IsVisible&&maintenance.Cards.IsVisible&&maintenanceVisible&&!originalWork.IsCompleted&&HistoryShown(),"Issue 112 the caption's Back to files restores the file browser, leaves the Maintenance cards and original scan running, and is History again");
         var retiring=CloseMaintenance();
         PerformanceCommand.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));UpdateLayout();
         check(PerformanceMode&&PaneArea.IsVisible&&!changingPaneMode&&!originalWork.IsCompleted,"Performance mode is immediately usable while cancelled Maintenance work drains");
