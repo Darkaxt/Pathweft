@@ -699,8 +699,8 @@ public partial class MainWindow
             CoolerInfo chipInfo = null;
             bool byChip = await Until(async () => Is([3, 4, 4, 5, 6, 7, 7, 7, 8, 8]) && (chipInfo = await CoolerStatusNow())?.Laptop is { State: "following", PerChip: true });
             await cooling.RefreshAsync();
-            check(byChip && cooling.ChipsForVerification.Contains("Laptop fans by chip, levels 3–8"),
-                "THERM-24 on the curve each laptop fan follows its own chip: the table rises with fan 1's CPU points (3,4,4,5,6,7,7,7,8,8) while the cool GPU asks only level 3, and the Cooling tab says Laptop fans by chip: "
+            check(byChip && cooling.ChipsForVerification.Contains("Laptop fans by temperature, levels 3–8"),
+                "THERM-24 on the curve each laptop fan follows its own chip: the table rises with fan 1's CPU points (3,4,4,5,6,7,7,7,8,8) while the cool GPU asks only level 3, and the Cooling tab says Laptop fans by temperature: "
                 + string.Join(",", Table()) + " " + string.Join(", ", cooling.ChipsForVerification));
             await CoolerClient.SetAsync(new { laptop_follow = false }, CancellationToken.None);
             check(await Until(() => Task.FromResult(Is([1, 2, 3, 4, 5, 6, 7, 8, 9, 10]))), "THERM-24 off again, the laptop's earlier fan table is back: " + string.Join(",", Table()));

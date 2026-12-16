@@ -383,7 +383,7 @@ internal sealed class CoolingView : Grid
         followButton.ToolTip = "When you pick a gear with the cooler's own button while the fan curve runs, Pathweft turns its curve off and keeps that gear. Off: the curve takes the fan back at once";
         followButton.Click += (_, _) => _ = Send(new { follow_cooler_button = followButton.IsChecked == true });
         // THERM-24: a Lenovo laptop's own fans run at the same share of their top speed as the cooler (off by default).
-        laptopFollow.ToolTip = "The laptop's own fans run at the same share of their top speed as the cooler (80% of the cooler's top speed on its power now sets them to 80% of theirs); on the fan curve each laptop fan follows its own chip's temperature. Works while the laptop is in its Custom power mode; turning it off puts the laptop's earlier fan table back";
+        laptopFollow.ToolTip = "The laptop's own fans run at the same share of their top speed as the cooler (80% of the cooler's top speed on its power now sets them to 80% of theirs); on the fan curve each step of the laptop's one fan table follows the hotter of its CPU and GPU temperatures. Works while the laptop is in its Custom power mode; turning it off puts the laptop's earlier fan table back";
         laptopFollow.Click += (_, _) => _ = Send(new { laptop_follow = laptopFollow.IsChecked == true });
         foreach (var b in new[] { gearLight, powerOn, sleepOff, followButton, laptopFollow }) { AutomationProperties.SetName(b, (string)b.Content); device.Children.Add(b); }
         startStop.SetResourceReference(StyleProperty, "PreviewClipCombo"); AutomationProperties.SetName(startStop, "Smart start and stop");
@@ -480,8 +480,8 @@ internal sealed class CoolingView : Grid
             switch (laptop.State)
             {
                 case "following" when laptop.PerChip && laptop.Table is { Length: 10 } chipTable:
-                    Add($"Laptop fans by chip, levels {chipTable.Min()}–{chipTable.Max()}", "Accent",
-                        "Each laptop fan follows its own chip's temperature on the cooler's curve, at the same share of its top speed (fan table " + string.Join(", ", chipTable) + ")");
+                    Add($"Laptop fans by temperature, levels {chipTable.Min()}–{chipTable.Max()}", "Accent",
+                        "Each step of the laptop's fan table, shared by both fans, gets the cooler curve's share of its top speed at the hotter of that step's CPU and GPU temperatures (fan table " + string.Join(", ", chipTable) + ")");
                     break;
                 case "following": Add("Laptop fans level " + laptop.Level + " of 10", "Accent", "The laptop's fan table follows the cooler's share of its top speed"); break;
                 case "needs_custom": Add("Laptop fans need Custom mode", "TransferWarn", "The laptop is in " + modeName + " mode; its fans follow the cooler only in Custom mode (Fn+Q or Lenovo's toolkit). Pathweft never changes the power mode"); break;
