@@ -119,7 +119,9 @@ internal sealed class FlydigiCompat(IFlydigiHost host, string directory)
                     try
                     {
                         byte[] old = host.GetSecurity(node);
-                        bool had = old is { Length: > 0 };
+                        if (old != null && !ValidDescriptor(old))
+                            throw new CoolerException("A device entry's earlier access rule is not one Pathweft can put back, so nothing was changed.");
+                        bool had = old != null;
                         backup[id] = new(id, had, had ? Convert.ToBase64String(old) : "");
                         remembered = true;
                     }
@@ -193,6 +195,15 @@ internal sealed class FlydigiCompat(IFlydigiHost host, string directory)
 
     private static bool Io(Exception ex) => ex is IOException or UnauthorizedAccessException or System.Security.SecurityException;
 
+    /// The same test Apply uses before remembering a value and LoadBackup uses before putting one back (audit issue 90): a
+    /// non-empty self-relative security descriptor.
+    private static bool ValidDescriptor(byte[] value)
+    {
+        if (value.Length == 0) return false;
+        try { _ = new System.Security.AccessControl.RawSecurityDescriptor(value, 0); return true; }
+        catch (Exception ex) when (ex is ArgumentException or FormatException or IndexOutOfRangeException or OverflowException) { return false; }
+    }
+
     private bool Has(string node, byte[] want)
     {
         try { return host.GetSecurity(node) is byte[] got && got.AsSpan().SequenceEqual(want); }
@@ -244,7 +255,7 @@ internal sealed class FlydigiCompat(IFlydigiHost host, string directory)
                 if (had)
                 {
                     if (value.Length == 0) throw new InvalidDataException("an entry's earlier value is missing");
-                    _ = new System.Security.AccessControl.RawSecurityDescriptor(Convert.FromBase64String(value), 0);
+                    if (!ValidDescriptor(Convert.FromBase64String(value))) throw new InvalidDataException("an entry's earlier value is not a security descriptor");
                 }
                 if (!result.TryAdd(id, new(id, had, value))) throw new InvalidDataException("an entry appears twice");
             }

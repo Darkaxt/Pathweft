@@ -862,6 +862,15 @@ public partial class MainWindow
         Directory.Delete(backup + ".tmp");
         check(unreadable?.Contains("cannot be read") == true && keptUnreadable && unsaved?.Contains("could not be saved") == true && keptUnsaved,
             $"THERM-32 a backup that cannot be read, remembers an entry without its value or names an entry twice refuses the setting both ways, and earlier values that cannot be saved stop it before any entry is written (audit issue 90): {unreadable} / {string.Join(" / ", damaged)} / {unsaved}");
+        // Audit issue 90 (round 3): an earlier rule that is not a security descriptor (one byte here) is refused before anything
+        // is remembered or written, so no backup is saved that turning it off could not put back.
+        await WriteFixture(fake, FlydigiState(true, false, ConsoleSid, new() { [A] = (oldA, true, null), [B] = ("AA==", true, null) }));
+        string malformed = null;
+        try { await CoolerClient.SetAsync(new { flydigi_compat = true }, CancellationToken.None); } catch (InvalidOperationException e) { malformed = e.Message; }
+        var afterMalformed = Nodes();
+        check(malformed?.Contains("not one Pathweft can put back") == true && afterMalformed[A].Security == oldA && afterMalformed[B].Security == "AA==" && !File.Exists(backup)
+            && (await CoolerStatusNow())?.Config?.FlydigiCompat == false,
+            $"THERM-32 an entry whose earlier rule is not a security descriptor refuses the setting before any entry or backup is written (audit issue 90): {malformed}");
 
         // Audit issue 91: an entry that cannot be written is reported; turning it off with an entry that cannot be put back says so,
         // keeps that entry's earlier value and offers to put it back again.
@@ -895,8 +904,14 @@ public partial class MainWindow
         int frameMark = SharedLines(coolerLog).Length;
         string mixed = null;
         try { await CoolerClient.SetAsync(new { power_on_start = !powerBefore, flydigi_compat = true }, CancellationToken.None); } catch (InvalidOperationException e) { mixed = e.Message; }
+        // Round 3: a connection change sent with it is refused too, before the cooler is disconnected.
+        string stateBefore = (await CoolerStatusNow())?.State;
+        string mixedDisconnect = null;
+        try { await CoolerClient.SetAsync(new { connection = "disconnect", flydigi_compat = true }, CancellationToken.None); } catch (InvalidOperationException e) { mixedDisconnect = e.Message; }
         await Task.Delay(1000);
-        check(offRefused?.Contains("Nobody is signed in") == true && Nodes()[A].Security == carrying && mixed?.Contains("on its own") == true
+        bool stillConnected = stateBefore != "disconnected" && (await CoolerStatusNow())?.State != "disconnected";
+        mixed = mixedDisconnect?.Contains("on its own") == true && stillConnected ? mixed : $"{mixed} / disconnect: {mixedDisconnect} ({stateBefore})";
+        check(offRefused?.Contains("Nobody is signed in") == true && Nodes()[A].Security == carrying && mixed?.Contains("on its own") == true && mixedDisconnect?.Contains("on its own") == true && stillConnected
             && (await CoolerStatusNow())?.Config?.PowerOnStart == powerBefore && !SharedLines(coolerLog)[Math.Min(frameMark, SharedLines(coolerLog).Length)..].Any(f => f.Contains("\"cmd\":\"0C\"")),
             $"THERM-32 with nobody signed in, turning the setting off is refused, and a request that also changes Start with the PC is refused before anything reaches the cooler: the compatibility is changed on its own (audit issues 91 and 100): {offRefused} / {mixed}");
 

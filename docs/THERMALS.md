@@ -182,10 +182,11 @@ with the zlib header and Adler-32 checked; codes up to 200,000 characters (servi
 compatibility saves its backup before any write, refuses when it cannot be saved or the saved file cannot be read, keeps entries
 that could not be put back in the backup, and needs a console user both ways; it is changed on its own (a request that also
 changes other settings is refused). A backup entry that remembers a value must hold a valid security descriptor, and no entry may
-appear twice. Partial results are saved and reported ("Partly applied" in the MCP review). The laptop fans are read on their own
+appear twice; an entry whose earlier rule is empty or not a security descriptor refuses the change before anything is
+remembered or written. Partial results are saved and reported ("Partly applied" in the MCP review). The laptop fans are read on their own
 thread, joined when the service stops; the samples merge speeds younger than 12 s; every WMI call, instance lookup and fan-table
 query is bounded at 5 s, with at most one call outstanding (a call while an earlier one still hangs fails at once, and the WMI
-instances are reset only after the hung call returns); a GPU fan read that times out counts as a failure, not as a missing fan;
+instances are reset under the same lock as the next admitted call, never while a call may use them); a GPU fan read that times out counts as a failure, not as a missing fan;
 out-of-range speeds are refused before narrowing. Share-code decoding checks the Adler-32 of the whole payload and parses it as
 complete JSON; it does not require the deflate stream's final-block flag (issue 98, declined: .NET's inflater does not report it).
 How THERM-31's sensor rules are carried out (pre-release audit, issues 83-87): the automatic card is THRM SelectGpuCandidate's (the

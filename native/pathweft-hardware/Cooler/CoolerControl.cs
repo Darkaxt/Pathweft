@@ -906,6 +906,10 @@ internal sealed class CoolerControl : IDisposable
 
     private object Set(JsonElement r)
     {
+        // Audit issue 100: the compatibility changes device entries outside the cooler, so it is changed on its own, checked before
+        // anything else (a connection change or enabled included) so a refused request leaves everything as it was.
+        if (r.TryGetProperty("flydigi_compat", out _) && r.EnumerateObject().Any(p => p.Name is not ("op" or "v" or "flydigi_compat")))
+            throw new CoolerException("Space Station compatibility is changed on its own; send the other settings separately.");
         if (Choice(r, "connection", ["connect", "disconnect"]) is string connection) return Connection(connection == "connect");
         CoolerConfig next;
         lock (sync) next = config.Clone();
@@ -969,10 +973,6 @@ internal sealed class CoolerControl : IDisposable
             next.Schedule = asked ?? throw new CoolerException("schedule is {enabled, rules: [{name, enabled, weekdays, start, end, profile}]}");
         }
         bool? flydigiAsked = Bool(r, "flydigi_compat");
-        // Audit issue 100: the compatibility changes device entries outside the cooler, so it is changed on its own; a partial
-        // result then never leaves other settings half saved.
-        if (flydigiAsked != null && r.EnumerateObject().Any(p => p.Name is not ("op" or "v" or "flydigi_compat")))
-            throw new CoolerException("Space Station compatibility is changed on its own; send the other settings separately.");
         if (flydigiAsked != null && flydigi == null) throw new CoolerException("Flydigi Space Station compatibility is not available here.");
         if (flydigiAsked is bool fc) next.FlydigiCompat = fc;
         // Audit issue 100: a refusal (nobody signed in, a backup that cannot be read) comes before anything else in the request

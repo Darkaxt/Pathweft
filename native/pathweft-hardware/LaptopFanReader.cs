@@ -218,7 +218,8 @@ internal sealed class LaptopFanReader
 
 /// Every WMI call, instance lookup and fan-table query runs on a pool thread and is given up after 5 s (THRM comCallTimeout).
 /// At most one call is outstanding: while a given-up call still hangs, the next one fails at once instead of starting another
-/// pool thread, and Reset waits for the hung call to finish before the instances it may be using are disposed.
+/// pool thread. Reset during a hung call is only recorded; the next call that is admitted runs it under the same lock first,
+/// so instances are never disposed while a call may still use them and no call can start between the reset and its disposal.
 internal sealed class BoundedWmiCall(IWmiCall inner) : IWmiCall
 {
     private static readonly TimeSpan Timeout = TimeSpan.FromSeconds(5);
@@ -237,25 +238,12 @@ internal sealed class BoundedWmiCall(IWmiCall inner) : IWmiCall
         {
             if (!pending.IsCompleted)
             {
-                if (!resetWaiting)
-                {
-                    resetWaiting = true;
-                    pending.ContinueWith(_ => RunWaitingReset(), TaskScheduler.Default);
-                }
+                resetWaiting = true;
                 return;
             }
-        }
-        inner.Reset();
-    }
-
-    private void RunWaitingReset()
-    {
-        lock (sync)
-        {
-            if (!resetWaiting) return;
             resetWaiting = false;
+            inner.Reset();
         }
-        inner.Reset();
     }
 
     private T Bounded<T>(string what, Func<T> work)
