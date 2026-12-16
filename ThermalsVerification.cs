@@ -484,6 +484,25 @@ public partial class MainWindow
             int kept = before?.Points.Count(p => p.T < restart.ToUnixTimeMilliseconds()) ?? 0;
             check(stopped && kept > 0 && before.Points.Where(p => p.T < restart.ToUnixTimeMilliseconds()).Any(p => p.Max == 90),
                 $"THERM-03 the console instance stops cleanly when its input closes, and a restarted one answers the history it wrote before ({kept} points before the restart)");
+
+            // THERM-28 on the restarted instance: the fan stop itself takes 800 ms to be accepted and is never answered. The stop
+            // still ends within its one time limit (not 800 ms plus a full answer wait) and reports what it could not do.
+            {
+                File.WriteAllText(coolerLog + ".slowstop", "");
+                await CoolerClient.SetAsync(new { enabled = true }, CancellationToken.None);
+                bool backOn = await UntilAsync(async () => (await CoolerStatusNow()) is { State: "connected" }, 30000);
+                int stopMark = SharedLines(coolerLog).Length;
+                var stopClock = Stopwatch.StartNew();
+                using (var c = new CancellationTokenSource(10000)) await HardwareClient.Shared.RequestAsync("cooler_power", new { @event = "shutdown" }, c.Token);
+                long stopTook = stopClock.ElapsedMilliseconds;
+                CoolerInfo afterSlowStop = null;
+                bool reported = await UntilAsync(async () => (afterSlowStop = await CoolerStatusNow()) is { State: "shutdown", Error: { } e } && e.Contains("failed"), 5000);
+                bool stopSent = SharedLines(coolerLog)[stopMark..].Any(f => f.Contains("\"cmd\":\"21\"") && f.Contains("\"payload\":\"0000"));
+                File.Delete(coolerLog + ".slowstop");
+                check(backOn && stopSent && stopTook < 1500 && reported,
+                    $"THERM-28 a fan stop the cooler is slow to accept and never answers still ends within the shutdown time limit ({stopTook} ms) and is reported: " + afterSlowStop?.Error);
+                await CoolerClient.SetAsync(new { enabled = false }, CancellationToken.None);
+            }
         }
         finally
         {

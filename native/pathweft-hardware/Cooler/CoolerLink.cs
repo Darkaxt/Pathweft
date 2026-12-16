@@ -195,7 +195,8 @@ internal sealed class FakeCoolerLink : ICoolerLink
     /// THERM-28: while <log>.silent exists it opens and takes writes (logged) but never answers and sends no status; while
     /// <log>.stuckgear exists a gear selection is acknowledged but the status keeps the old gear; while <log>.lightfail exists
     /// the light commands (41, 42, 43, 44, 46, 47) are refused; while <log>.slowlights exists each light frame (47) takes
-    /// 250 ms to be accepted. Like the firmware it sends a status about once a second.
+    /// 250 ms to be accepted; while <log>.slowstop exists a fan stop (21 0000) takes 800 ms to be accepted and is never
+    /// answered. Like the firmware it sends a status about once a second.
     public FakeCoolerLink(string log)
     {
         this.log = log;
@@ -214,6 +215,8 @@ internal sealed class FakeCoolerLink : ICoolerLink
         if (!CoolerProtocol.TryParse(report, out var frame) || !frame.ChecksumOk) throw new IOException("Fake cooler: malformed report.");
         CoolerProtocol.Validate(frame.Command, frame.Payload);
         if (frame.Command == Cmd.RgbFrame && File.Exists(log + ".slowlights")) Thread.Sleep(250);
+        bool slowStop = frame.Command == Cmd.RealtimeRpm && frame.Payload is [0, 0, ..] && File.Exists(log + ".slowstop");
+        if (slowStop) Thread.Sleep(800);
         lock (sync)
         {
             File.AppendAllText(log, JsonSerializer.Serialize(new
@@ -224,7 +227,7 @@ internal sealed class FakeCoolerLink : ICoolerLink
                 length = report.Length,
             }) + "\n");
             byte[] p = frame.Payload;
-            if (Silent) return;
+            if (Silent || slowStop) return;
             if (File.Exists(log + ".lightfail") && frame.Command is Cmd.RgbInit or Cmd.RgbChunk or Cmd.RgbCommit or Cmd.RgbPreset or Cmd.RgbEnable or Cmd.RgbFrame)
             {
                 Answer(frame.Command, [0]);

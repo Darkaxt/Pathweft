@@ -324,14 +324,10 @@ internal sealed class CoolerDevice : IDisposable
             int wait = FlashSpacingMs - (int)Stopwatch.GetElapsedTime(lastFlash).TotalMilliseconds;
             if (wait > 0) Pause(wait);
         }
+        // The shutdown's own write and answer each get what is left of its one deadline when they start (Await recomputes it
+        // after the write, so a slow write leaves less time for the answer).
         int writeMs = 2000;
-        if (shutdownCall)
-        {
-            int left = (int)((shutdownDeadline - Stopwatch.GetTimestamp()) * 1000 / Stopwatch.Frequency);
-            if (left <= 0) throw new CoolerException("the shutdown time limit was reached");
-            timeoutMs = Math.Min(timeoutMs, left);
-            writeMs = left;
-        }
+        if (shutdownCall && (writeMs = ShutdownLeftMs()) <= 0) throw ShutdownLimit();
         var answer = new TaskCompletionSource<byte[]>(TaskCreationOptions.RunContinuationsAsynchronously);
         lock (state)
         {
@@ -376,17 +372,34 @@ internal sealed class CoolerDevice : IDisposable
 
     private static CoolerException Cancelled() => new("Windows is shutting down; the cooler command was cancelled.");
 
-    /// A wait that a shutdown interrupts (its waiters are cancelled); false on timeout.
-    private static bool Await(Task task, int timeoutMs)
+    /// Milliseconds left before the shutdown's deadline.
+    private int ShutdownLeftMs() => (int)Math.Max(0, (shutdownDeadline - Stopwatch.GetTimestamp()) * 1000 / Stopwatch.Frequency);
+
+    private static CoolerException ShutdownLimit() => new("the shutdown time limit was reached");
+
+    /// A wait that a shutdown interrupts (its waiters are cancelled); false on timeout. On the shutdown thread it never
+    /// waits past the shutdown's deadline.
+    private bool Await(Task task, int timeoutMs)
     {
+        if (OnShutdownThread)
+        {
+            int left = ShutdownLeftMs();
+            if (left <= 0) throw ShutdownLimit();
+            timeoutMs = Math.Min(timeoutMs, left);
+        }
         try { return task.Wait(timeoutMs); }
         catch (AggregateException) { throw Cancelled(); }
     }
 
-    /// A pause that a shutdown interrupts; the shutdown's own commands keep the device's spacing.
+    /// A pause that a shutdown interrupts; the shutdown's own commands keep the device's spacing within its deadline.
     private void Pause(int ms)
     {
-        if (OnShutdownThread) { Thread.Sleep(ms); return; }
+        if (OnShutdownThread)
+        {
+            if (ms >= ShutdownLeftMs()) throw ShutdownLimit();
+            Thread.Sleep(ms);
+            return;
+        }
         if (abort.Token.WaitHandle.WaitOne(ms)) throw Cancelled();
     }
 
@@ -530,7 +543,7 @@ internal sealed class CoolerDevice : IDisposable
         bool entered = false;
         try
         {
-            Monitor.TryEnter(control, budget, ref entered);
+            Monitor.TryEnter(control, TimeSpan.FromMilliseconds(ShutdownLeftMs()), ref entered);
             if (!entered)
             {
                 sealedForShutdown = true;
