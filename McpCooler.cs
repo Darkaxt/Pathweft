@@ -28,7 +28,7 @@ internal static partial class McpTools
         var rules=new List<CoolerScheduleRule>();
         if(raw.TryGetProperty("rules",out var list))
         {
-            if(list.ValueKind!=JsonValueKind.Array||list.GetArrayLength()>64)throw new ArgumentException("schedule.rules is a list of at most 64 rules");
+            if(list.ValueKind!=JsonValueKind.Array)throw new ArgumentException("schedule.rules is a list of rules");
             foreach(var r in list.EnumerateArray())
             {
                 if(r.ValueKind!=JsonValueKind.Object)throw new ArgumentException("each schedule rule is an object");
@@ -122,6 +122,7 @@ internal static partial class McpTools
             }
         }
         if(fields.Count==0)throw new ArgumentException("Give at least one setting to change");
+        if(fields.ContainsKey("flydigi_compat")&&fields.Count>1)throw new ArgumentException("Space Station compatibility is changed on its own; send the other settings separately.");
         if(fields.TryGetValue("level",out _)&&!fields.ContainsKey("gear"))wanted["gear"]=c.Gear;
         var rows=wanted.Where(w=>fields.ContainsKey(w.Key)).Select(w=>new CoolerChangeWindow.Change(w.Key,w.Key=="flydigi_compat"?FlydigiText(info):CoolerValue(c,w.Key),w.Value)).ToArray();
         var shown=new{state=info.State,model=info.Model,changes=rows.Select(r=>new{setting=r.Setting,before=r.Before,proposed=r.After}).ToArray()};
@@ -208,7 +209,8 @@ internal static partial class McpTools
 }
 
 // THERM-21: a cooler change asked for through the MCP: each setting before → after as chips. Apply sends the change to
-// the hardware service, then reads cooler_status back; the result is Confirmed, Not confirmed or Not applied, never retried.
+// the hardware service, then reads cooler_status back; the result is Confirmed, Partly applied, Not confirmed or Not applied,
+// never retried.
 internal sealed class CoolerChangeWindow : Window
 {
     internal sealed record Change(string Setting,string Before,string After);
@@ -255,12 +257,21 @@ internal sealed class CoolerChangeWindow : Window
         var body=new StackPanel();var surface=new Border{Background=MainWindow.Tint(),Padding=new(20),Child=body};Content=surface;
         body.Children.Add(new TextBlock{Text=question,FontSize=18,FontWeight=FontWeights.SemiBold,TextWrapping=TextWrapping.Wrap,Margin=new(0,0,0,8)});
         body.Children.Add(McpReview.Origin(McpReview.Asked));
-        var list=new StackPanel();body.Children.Add(list);
+        // Audit issue 99: a long list scrolls and long values (curve points, a schedule) wrap below the setting, so the active
+        // row and the buttons stay on the screen.
+        var list=new StackPanel();
+        body.Children.Add(new ScrollViewer{Content=list,MaxHeight=Math.Max(200,SystemParameters.WorkArea.Height*0.45),VerticalScrollBarVisibility=ScrollBarVisibility.Auto,HorizontalScrollBarVisibility=ScrollBarVisibility.Disabled});
         list.Children.Add(MaintenanceDialogParts.Row(info.Model??"Cooler",CoolerClient.StateText(info.State),info.Model+" "+info.State,
             MaintenanceDialogParts.Pill(CoolerClient.StateText(info.State),info.State=="connected"?"NetworkAllowed":"Muted")));
         foreach(var c in changes)
-            list.Children.Add(MaintenanceDialogParts.Row(Label(c.Setting),c.Before==c.After?"Unchanged":"Changes",$"{Label(c.Setting)}: {c.Before} → {c.After}",
-                MaintenanceDialogParts.Pill(c.Before??"none","Muted"),MaintenanceDialogParts.Pill("→","Muted"),MaintenanceDialogParts.Pill(c.After??"none","Accent")));
+        {
+            string automation=$"{Label(c.Setting)}: {c.Before} → {c.After}",verdict=c.Before==c.After?"Unchanged":"Changes";
+            list.Children.Add((c.Before?.Length??0)>40||(c.After?.Length??0)>40
+                ?MaintenanceDialogParts.Row(Label(c.Setting),$"{c.Before??"none"}
+→ {c.After??"none"}",automation,MaintenanceDialogParts.Pill(verdict,"Accent"))
+                :MaintenanceDialogParts.Row(Label(c.Setting),verdict,automation,
+                    MaintenanceDialogParts.Pill(c.Before??"none","Muted"),MaintenanceDialogParts.Pill("→","Muted"),MaintenanceDialogParts.Pill(c.After??"none","Accent")));
+        }
         Rows=changes.Select(c=>$"{Label(c.Setting)}: {c.Before} → {c.After}").ToArray();
         if(info.State!="connected")result.Children.Add(MaintenanceDialogParts.Callout("The cooler is not under Pathweft's control now ("+CoolerClient.StateText(info.State)+"); the settings are saved and apply when it is.","Muted"));
         body.Children.Add(result);
@@ -291,7 +302,7 @@ internal sealed class CoolerChangeWindow : Window
 
     async Task<Outcome> Send()
     {
-        string failure=null,outcome=null;
+        string failure=null,outcome=null,partial=null;
         try
         {
             var answer=await send();
@@ -301,14 +312,20 @@ internal sealed class CoolerChangeWindow : Window
         catch(InvalidOperationException error)
         {
             // A refusal (THRM running, a gear the controller cannot select, an invalid curve) changes nothing.
-            if(HardwareClient.Shared.LastError==error.Message&&error.InnerException==null)return new("Not applied","The hardware service refused the change: "+error.Message,null);
-            failure=error.Message;
+            // Audit issue 91: a refusal after the settings were saved is a partial result: it is read back like a success.
+            if(HardwareClient.Shared.LastError==error.Message&&error.InnerException==null)
+            {
+                if(!error.Message.StartsWith(CoolerClient.PartlyApplied,StringComparison.Ordinal))return new("Not applied","The hardware service refused the change: "+error.Message,null);
+                partial=error.Message;
+            }
+            else failure=error.Message;
         }
         catch(OperationCanceledException error){failure=error.Message;}
         CoolerInfo after;
         try{after=await CoolerClient.StatusAsync(CancellationToken.None);}
         catch(Exception error)when(error is InvalidOperationException or OperationCanceledException){return new("Not confirmed",(failure!=null?failure+". ":"")+"The cooler could not be read back: "+error.Message+". Pathweft does not try again.",null);}
-        if(after==null)return new("Not confirmed","The hardware service did not answer the read-back. Pathweft does not try again.",null);
+        if(after==null)return new("Not confirmed",(partial!=null?partial+" ":"")+"The hardware service did not answer the read-back. Pathweft does not try again.",null);
+        if(partial!=null)return new("Partly applied",partial+(partial.EndsWith('.')?" ":". ")+"Read back from the hardware service; Pathweft does not try again.",after);
         if(confirmed(after))return new("Confirmed","Read back from the hardware service: "+(outcome=="saved"?"saved; it applies while Pathweft controls a connected cooler.":"applied to the cooler."),after);
         return new("Not confirmed",(failure??"The service answered, but the settings read back differ")+". Pathweft does not try again.",after);
     }

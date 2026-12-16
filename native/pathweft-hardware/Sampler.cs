@@ -72,7 +72,8 @@ internal sealed class Sampler
         using var processes = new ProcessSampler();
         SensorReader reader = null;
         Reading lastFixture = new();
-        if (newLaptopFans != null) new Thread(() => ReadLaptopFans(stop)) { IsBackground = true, Name = "Laptop fans" }.Start();
+        Thread fanThread = null;
+        if (newLaptopFans != null) (fanThread = new Thread(() => ReadLaptopFans(stop)) { IsBackground = true, Name = "Laptop fans" }).Start();
         // THERM-28 (THRM monitoring_tick.go bridge restart): two failed reads in a row reopen the sensor reader, at most every 10 s.
         int failures = 0;
         long restarted = 0;
@@ -145,7 +146,12 @@ internal sealed class Sampler
                 if (stop.WaitHandle.WaitOne(delay)) break;
             }
         }
-        finally { reader?.Dispose(); }
+        finally
+        {
+            reader?.Dispose();
+            // The fan thread waits on stop's handle, which the caller disposes after Run returns; a read is bounded at 5 s.
+            fanThread?.Join(TimeSpan.FromSeconds(15));
+        }
     }
 
     private void ReadLaptopFans(CancellationToken stop)
@@ -158,7 +164,8 @@ internal sealed class Sampler
                 if (laptopFans is { } reader) fanSample = new(reader.Read(), Stopwatch.GetTimestamp());
             }
             catch (Exception ex) { log.Write("Laptop fans: read failed: " + ex.Message); }
-            if (stop.WaitHandle.WaitOne(500)) break;
+            try { if (stop.WaitHandle.WaitOne(500)) break; }
+            catch (ObjectDisposedException) { break; }
         }
     }
 

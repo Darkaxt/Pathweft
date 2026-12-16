@@ -41,6 +41,8 @@ internal static class CoolerClient
 
     /// The longest share code Pathweft takes (the paste box and MCP import_code); the service's request line fits it.
     internal const int MaxShareCode = 200000;
+    /// The start of a cooler_set refusal that comes after the settings were saved (a Space Station entry left unchanged).
+    internal const string PartlyApplied = "Saved, but ";
 
     /// What importing a code would add and make active, without changing anything (audit issue 99).
     internal static async Task<CoolerImportPreview> PreviewCodeAsync(string code, CancellationToken cancel)

@@ -20,8 +20,6 @@ internal sealed class ScheduleRule
 
 internal sealed class CoolerSchedule
 {
-    /// THRM maxTimeCurveScheduleRules; cooler_set refuses more instead of dropping them (audit issue 94).
-    public const int MaxRules = 64;
     public bool Enabled { get; set; }
     public List<ScheduleRule> Rules { get; set; } = [];
 

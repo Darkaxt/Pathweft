@@ -678,12 +678,14 @@ public partial class MainWindow
         var left = (await CoolerStatusNow())?.Config?.Schedule.Rules ?? [];
         check(ids.Length == 2 && ids.Distinct().Count() == 2 && left.Length == 1 && left[0].Id == ids[1],
             "THERM-32 periods added after one was removed keep unique ids, so Remove takes out only the period it belongs to (audit issue 93): " + string.Join(", ", ids) + " → " + string.Join(", ", left.Select(r => r.Id)));
-        // Audit issue 94: THRM keeps at most 64 periods; a 65th is refused, never dropped.
-        string tooMany = null;
+        // Audit issue 94: THRM has no limit on the number of periods (NormalizeTimeCurveScheduleConfig keeps them all), so 65 are
+        // all saved, each with its own id.
+        string many = null;
         try { await CoolerClient.SetAsync(new { schedule = new { enabled = false, rules = Enumerable.Range(1, 65).Select(i => Rule($"P{i}", [1], "08:00", "09:00", "quiet")).ToArray() } }, CancellationToken.None); }
-        catch (InvalidOperationException e) { tooMany = e.Message; }
-        check(tooMany?.Contains("at most 64") == true && (await CoolerStatusNow())?.Config?.Schedule.Rules.Length == 1,
-            "THERM-32 a schedule of 65 periods is refused and the saved one is kept (audit issue 94): " + tooMany);
+        catch (InvalidOperationException e) { many = e.Message; }
+        var saved65 = (await CoolerStatusNow())?.Config?.Schedule.Rules ?? [];
+        check(many == null && saved65.Length == 65 && saved65.Select(r => r.Id).Distinct().Count() == 65,
+            $"THERM-32 a schedule of 65 periods is saved whole, as THRM keeps every period, each with its own id (audit issue 94): {saved65.Length} saved {many}");
         // An unsaved curve edit stays with its curve when a period makes another curve active; Save curve saves it there.
         await CoolerClient.SetAsync(new { schedule = new { enabled = true, rules = new[] { Rule("Edit", [3], "09:00", "17:00", "quiet") } } }, CancellationToken.None);
         await Clock("2026-12-16T08:00:00");
@@ -836,6 +838,22 @@ public partial class MainWindow
         string unreadable = null;
         try { await CoolerClient.SetAsync(new { flydigi_compat = true }, CancellationToken.None); } catch (InvalidOperationException e) { unreadable = e.Message; }
         bool keptUnreadable = Nodes()[A].Security == oldA && (await CoolerStatusNow())?.Config?.FlydigiCompat == false && SharedText(backup) == "{ not a backup";
+        // An entry that says it had a value but holds none, and an entry that appears twice, are refused both ways: writing an
+        // empty value back would wipe the entry's rule.
+        string missingValue = JsonSerializer.Serialize(new object[] { new { instanceId = "HID\\" + A, hadValue = true } });
+        string twice = JsonSerializer.Serialize(new object[] { new { instanceId = "HID\\" + A, hadValue = false, value = "" }, new { instanceId = "HID\\" + A, hadValue = true, value = oldA } });
+        var damaged = new List<string>();
+        foreach (string text in new[] { missingValue, twice })
+        {
+            File.WriteAllText(backup, text);
+            try { await CoolerClient.SetAsync(new { flydigi_compat = true }, CancellationToken.None); damaged.Add("on accepted"); } catch (InvalidOperationException e) { damaged.Add(e.Message); }
+            keptUnreadable &= Nodes()[A].Security == oldA && SharedText(backup) == text;
+        }
+        await WriteFixture(fake, FlydigiState(true, false, ConsoleSid, new() { [A] = (written, true, null) }));
+        File.WriteAllText(backup, missingValue);
+        try { await CoolerClient.SetAsync(new { flydigi_compat = false }, CancellationToken.None); damaged.Add("off accepted"); } catch (InvalidOperationException e) { damaged.Add(e.Message); }
+        keptUnreadable &= Nodes()[A].Security == written && SharedText(backup) == missingValue && damaged.Count == 3 && damaged.All(m => m.Contains("cannot be read"));
+        await WriteFixture(fake, FlydigiState(true, false, ConsoleSid, new() { [A] = (oldA, true, null) }));
         File.Delete(backup);
         Directory.CreateDirectory(backup + ".tmp");
         string unsaved = null;
@@ -843,7 +861,7 @@ public partial class MainWindow
         bool keptUnsaved = Nodes()[A].Security == oldA && (await CoolerStatusNow())?.Config?.FlydigiCompat == false && !File.Exists(backup);
         Directory.Delete(backup + ".tmp");
         check(unreadable?.Contains("cannot be read") == true && keptUnreadable && unsaved?.Contains("could not be saved") == true && keptUnsaved,
-            $"THERM-32 a backup that cannot be read refuses the setting, and earlier values that cannot be saved stop it before any entry is written (audit issue 90): {unreadable} / {unsaved}");
+            $"THERM-32 a backup that cannot be read, remembers an entry without its value or names an entry twice refuses the setting both ways, and earlier values that cannot be saved stop it before any entry is written (audit issue 90): {unreadable} / {string.Join(" / ", damaged)} / {unsaved}");
 
         // Audit issue 91: an entry that cannot be written is reported; turning it off with an entry that cannot be put back says so,
         // keeps that entry's earlier value and offers to put it back again.
@@ -878,9 +896,9 @@ public partial class MainWindow
         string mixed = null;
         try { await CoolerClient.SetAsync(new { power_on_start = !powerBefore, flydigi_compat = true }, CancellationToken.None); } catch (InvalidOperationException e) { mixed = e.Message; }
         await Task.Delay(1000);
-        check(offRefused?.Contains("Nobody is signed in") == true && Nodes()[A].Security == carrying && mixed?.Contains("Nobody is signed in") == true
+        check(offRefused?.Contains("Nobody is signed in") == true && Nodes()[A].Security == carrying && mixed?.Contains("on its own") == true
             && (await CoolerStatusNow())?.Config?.PowerOnStart == powerBefore && !SharedLines(coolerLog)[Math.Min(frameMark, SharedLines(coolerLog).Length)..].Any(f => f.Contains("\"cmd\":\"0C\"")),
-            $"THERM-32 with nobody signed in, turning the setting off is refused, and a request that also changes Start with the PC is refused before anything reaches the cooler (audit issues 91 and 100): {offRefused} / {mixed}");
+            $"THERM-32 with nobody signed in, turning the setting off is refused, and a request that also changes Start with the PC is refused before anything reaches the cooler: the compatibility is changed on its own (audit issues 91 and 100): {offRefused} / {mixed}");
 
         await WriteFixture(fake, FlydigiState(true, false, null, new() { [A] = (oldA, true, null) }));
         string refused = null;
@@ -938,6 +956,10 @@ public partial class MainWindow
         var current = await Fresh(Table(Current), "Lenovo WMI (current)", 3100);
         check(current.Reader == "Lenovo WMI (current)" && current.Fans is [{ Name: "CPU fan", Rpm: 3100 }, { Name: "GPU fan", Rpm: 3000 }],
             "THERM-32 then the current Lenovo method (GetFeatureValue 0x04030001 and 0x04030002): " + F(current.Fans));
+        // Audit issue 89: a speed of 0xFFFFFFFF is refused before it is narrowed (it must not become -1 and pass the range check).
+        var wrapped = await Fresh(Table("\"LENOVO_FAN_METHOD.Fan_GetCurrentFanSpeed\":{\"0\":4294967295,\"1\":3200}," + Current), "Lenovo WMI (current)", 3100);
+        check(wrapped.Reader == "Lenovo WMI (current)" && wrapped.Fans is [{ Rpm: 3100 }, { Rpm: 3000 }],
+            "THERM-32 audit issue 89: a fan speed of 4,294,967,295 fails the older Lenovo read, so the current Lenovo method is used: " + wrapped.Reader + " " + F(wrapped.Fans));
         var limit = await Fresh(Table($"\"AcpiTest_MULong.GetSetULong\":{{{Uni(13000, 2345)}}},{Asus}"), "ASUS ATK WMI", 3400);
         check(limit.Reader == "ASUS ATK WMI" && limit.Fans is [{ Rpm: 3400 }], "THERM-32 a speed above 12,000 RPM fails the read, so the next reader is used: " + limit.Reader);
 
@@ -958,6 +980,7 @@ public partial class MainWindow
         // A stuck provider (each call hangs 15 s): the temperatures keep coming with fresh times, and the stuck fans are left out
         // once they are older than 12 s instead of being shown as current; they return when the provider answers again.
         string kepTable = Table($"\"AcpiTest_MULong.GetSetULong\":{{{Uni(3456, 2345)}}},{Asus}", skew: 31);
+        int hangMark = Calls().Length;
         await WriteFixture(fake, kepTable.Replace("{\"methods\"", "{\"hang_ms\":15000,\"methods\""));
         await Task.Delay(1500);
         static async Task<HardwareSnapshot> SnapNow()
@@ -971,10 +994,12 @@ public partial class MainWindow
         s2 = await SnapNow();
         bool temperaturesGo = s1?.Time is { } t1 && s2?.Time is { } t2 && t2 - t1 >= TimeSpan.FromSeconds(2) && !s2.Stale;
         bool staleDropped = await UntilTrue(async () => (await LaptopFans()).Length == 0, 20000);
+        // Audit issue 89: while a call hangs no other call starts (each hung call is 15 s, so at most two began in this time).
+        int hangCalls = Calls().Length - hangMark;
         await WriteFixture(fake, kepTable);
-        bool fansBack = await UntilTrue(async () => (await LaptopFans()) is [{ Rpm: 3456 }, { Rpm: 2345 }], 40000);
-        check(temperaturesGo && staleDropped && fansBack,
-            $"THERM-32 a laptop fan call that hangs never holds up the temperatures ({s1?.Time:HH:mm:ss} then {s2?.Time:HH:mm:ss}, stale {s2?.Stale}), stuck fan speeds are left out once old, and they return when the provider answers");
+        bool fansBack = await UntilTrue(async () => (await LaptopFans()) is [{ Rpm: 3456 }, { Rpm: 2345 }], 60000);
+        check(temperaturesGo && staleDropped && fansBack && hangCalls <= 2,
+            $"THERM-32 audit issue 89: a laptop fan call that hangs never holds up the temperatures ({s1?.Time:HH:mm:ss} then {s2?.Time:HH:mm:ss}, stale {s2?.Stale}), no second call starts while it hangs ({hangCalls} started), stuck fan speeds are left out once old, and they return when the provider answers");
 
         // Giving up: no interface answers three probes; the reader stops asking for the run.
         int noneBefore = SharedLines(Path.Combine(data, "service.log")).Count(l => l.Contains("Laptop fans: no supported fan interface"));
@@ -1839,7 +1864,11 @@ public partial class MainWindow
         await CoolerClient.SetAsync(new { flydigi_compat = true }, CancellationToken.None);
         using (var doc = JsonDocument.Parse(SharedText(fake)))
             await WriteFixture(fake, FlydigiState(true, false, ConsoleSid, new() { [Node] = (doc.RootElement.GetProperty("nodes").GetProperty(Node).GetProperty("security").GetString(), true, null) }, Node));
-        try { await CoolerClient.SetAsync(new { flydigi_compat = false }, CancellationToken.None); } catch (InvalidOperationException) { }
+        // Audit issue 91: an Off that is saved while the entry could not be put back is Partly applied, not Not applied.
+        var partly = Result(await Call("tools/call", new { name = "set_cooler", arguments = new { flydigi_compat = false } }));
+        var partlyAfter = await CoolerStatusNow();
+        check(!partly.Error && State(partly.Data) == "Partly applied" && partlyAfter?.Config?.FlydigiCompat == false,
+            "THERM-21/THERM-32 set_cooler flydigi_compat off that is saved while an entry could not be put back answers Partly applied after the read-back (audit issue 91): " + (partly.Error ? partly.Text : State(partly.Data)));
         using (var doc = JsonDocument.Parse(SharedText(fake)))
             await WriteFixture(fake, FlydigiState(true, false, ConsoleSid, new() { [Node] = (doc.RootElement.GetProperty("nodes").GetProperty(Node).GetProperty("security").GetString(), true, null) }));
         var undo = Result(await Call("tools/call", new { name = "set_cooler", arguments = new { flydigi_compat = false } }));

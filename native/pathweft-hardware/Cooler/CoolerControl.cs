@@ -967,10 +967,12 @@ internal sealed class CoolerControl : IDisposable
             try { asked = schedule.ValueKind == JsonValueKind.Object ? schedule.Deserialize<CoolerSchedule>(Protocol.Json) : null; }
             catch (JsonException) { asked = null; }
             next.Schedule = asked ?? throw new CoolerException("schedule is {enabled, rules: [{name, enabled, weekdays, start, end, profile}]}");
-            // Audit issue 94: THRM keeps at most 64 periods; more are refused rather than dropped.
-            if (asked.Rules?.Count > CoolerSchedule.MaxRules) throw new CoolerException($"A schedule has at most {CoolerSchedule.MaxRules} periods.");
         }
         bool? flydigiAsked = Bool(r, "flydigi_compat");
+        // Audit issue 100: the compatibility changes device entries outside the cooler, so it is changed on its own; a partial
+        // result then never leaves other settings half saved.
+        if (flydigiAsked != null && r.EnumerateObject().Any(p => p.Name is not ("op" or "v" or "flydigi_compat")))
+            throw new CoolerException("Space Station compatibility is changed on its own; send the other settings separately.");
         if (flydigiAsked != null && flydigi == null) throw new CoolerException("Flydigi Space Station compatibility is not available here.");
         if (flydigiAsked is bool fc) next.FlydigiCompat = fc;
         // Audit issue 100: a refusal (nobody signed in, a backup that cannot be read) comes before anything else in the request
@@ -1025,7 +1027,8 @@ internal sealed class CoolerControl : IDisposable
         // Entries left unchanged are reported once the setting is saved (on: retried every 30 s; off: turning it off again).
         string flydigiPartial = flydigiAsked is bool turnOn ? FlydigiChange(turnOn) : null;
         Save(next);
-        if (flydigiPartial != null) throw new CoolerException(flydigiPartial);
+        // Audit issue 91: "Saved, but " tells the app (CoolerClient.PartlyApplied) that the settings were saved and read back.
+        if (flydigiPartial != null) throw new CoolerException("Saved, but " + char.ToLowerInvariant(flydigiPartial[0]) + flydigiPartial[1..]);
         // Settings that wait for the start-up replay (the curve, lights, gear light, start options) are saved, not yet applied.
         bool waiting = live && !replayed && (hardware || lightsChanged || modeChanged && next.Mode == "curve");
         return Answer(live && !waiting || !hardware && !modeChanged && !lightsChanged ? "applied" : "saved");

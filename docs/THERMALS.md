@@ -177,12 +177,17 @@ TH2g (S212, 1.1.241, issue 66, first part): THRM's schedules for curves, curve s
 compatibility setting, and the Uniwill, ASUS and older Lenovo fan readers (THERM-32). Next in issue 66: RPM history and the event
 timeline, Fn+Q and hotkeys, maintenance and diagnostics, the BS1, the cooling-benefit test; and THRM's newer learning (issue 88).
 Pre-release audit of TH2g (issues 89-100): each schedule period gets a unique id (a missing or repeated one becomes the first free
-schedule-<n>), so Remove takes out only its own period; more than 64 periods is refused, not cut. Share codes are base64url only,
+schedule-<n>), so Remove takes out only its own period; any number of periods is kept, as THRM. Share codes are base64url only,
 with the zlib header and Adler-32 checked; codes up to 200,000 characters (service lines up to 512 KiB). Space Station
 compatibility saves its backup before any write, refuses when it cannot be saved or the saved file cannot be read, keeps entries
-that could not be put back in the backup, and needs a console user both ways; it is checked before anything else in the request is
-sent. Partial results are saved and reported. The laptop fans are read on their own thread; the samples merge speeds younger than
-12 s; every WMI call, instance lookup and fan-table query is bounded at 5 s; out-of-range speeds are refused before narrowing.
+that could not be put back in the backup, and needs a console user both ways; it is changed on its own (a request that also
+changes other settings is refused). A backup entry that remembers a value must hold a valid security descriptor, and no entry may
+appear twice. Partial results are saved and reported ("Partly applied" in the MCP review). The laptop fans are read on their own
+thread, joined when the service stops; the samples merge speeds younger than 12 s; every WMI call, instance lookup and fan-table
+query is bounded at 5 s, with at most one call outstanding (a call while an earlier one still hangs fails at once, and the WMI
+instances are reset only after the hung call returns); a GPU fan read that times out counts as a failure, not as a missing fan;
+out-of-range speeds are refused before narrowing. Share-code decoding checks the Adler-32 of the whole payload and parses it as
+complete JSON; it does not require the deflate stream's final-block flag (issue 98, declined: .NET's inflater does not report it).
 How THERM-31's sensor rules are carried out (pre-release audit, issues 83-87): the automatic card is THRM SelectGpuCandidate's (the
 card holding the chosen GPU sensor, else the card with temperature sensors ranked NVIDIA, AMD, Intel and then by sensor count, else
 the best-ranked card); the automatic GPU sensor is GPU Core among the card's valid sensors, else the first named like its main

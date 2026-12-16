@@ -240,7 +240,6 @@ internal sealed class CoolingView : Grid
     readonly CheckBox scheduleOn = new() { Content = "Switch curves on a schedule", Margin = new(0, 3, 16, 6) };
     readonly Button addRule = new() { Content = "Add period", Margin = new(0, 0, 8, 6), HorizontalAlignment = HorizontalAlignment.Left };
     readonly List<ScheduleRow> rules = [];
-    const int MaxPeriods = 64;
     Task flydigiUndoing = Task.CompletedTask;
     string scheduleShape;
     readonly TextBox shareCode = new() { IsReadOnly = true, TextWrapping = TextWrapping.Wrap, MaxHeight = 90, Margin = new(0, 0, 8, 6), VerticalScrollBarVisibility = ScrollBarVisibility.Auto },
@@ -597,7 +596,6 @@ internal sealed class CoolingView : Grid
         addRule.Click += (_, _) =>
         {
             var current = Collect();
-            if (current.Rules.Length >= MaxPeriods) { Show($"A schedule has at most {MaxPeriods} periods.", "RiskHigh"); return; }
             SendSchedule(current with { Rules = [.. current.Rules, new CoolerScheduleRule(null, "", true, [0, 1, 2, 3, 4, 5, 6], "22:00", "07:00", info?.Config?.ActiveProfile)] });
         };
         schedulesPanel.Children.Add(addRule);

@@ -50,7 +50,7 @@ internal sealed class LaptopFanReader
 
     public LaptopFanReader(IWmiCall wmi, ServiceLog log, Func<TimeSpan> now = null)
     {
-        this.wmi = wmi;
+        this.wmi = new BoundedWmiCall(wmi);
         this.log = log;
         long start = Stopwatch.GetTimestamp();
         this.now = now ?? (() => Stopwatch.GetElapsedTime(start));
@@ -191,7 +191,7 @@ internal sealed class LaptopFanReader
         int cpu = Fan(0x00110013);
         int? gpu;
         try { gpu = Fan(0x00110014); }
-        catch (Exception ex) when (ex is not WmiUnavailableException && Failed(ex)) { gpu = null; }
+        catch (Exception ex) when (ex is not (WmiUnavailableException or TimeoutException) && Failed(ex)) { gpu = null; }
         return (cpu, gpu);
     }
 
@@ -201,7 +201,7 @@ internal sealed class LaptopFanReader
         int cpu = Rpm(wmi.Call("LENOVO_FAN_METHOD", "Fan_GetCurrentFanSpeed", "FanID", 0u, "CurrentFanSpeed"));
         uint? gpu;
         try { gpu = wmi.Call("LENOVO_FAN_METHOD", "Fan_GetCurrentFanSpeed", "FanID", 1u, "CurrentFanSpeed"); }
-        catch (Exception ex) when (ex is not WmiUnavailableException && Failed(ex)) { gpu = null; }
+        catch (Exception ex) when (ex is not (WmiUnavailableException or TimeoutException) && Failed(ex)) { gpu = null; }
         return (cpu, gpu is uint g ? Rpm(g) : null);
     }
 
@@ -211,14 +211,82 @@ internal sealed class LaptopFanReader
         int cpu = Rpm(wmi.Call("LENOVO_OTHER_METHOD", "GetFeatureValue", "IDs", 0x04030001u, "Value"));
         uint? gpu;
         try { gpu = wmi.Call("LENOVO_OTHER_METHOD", "GetFeatureValue", "IDs", 0x04030002u, "Value"); }
-        catch (Exception ex) when (ex is not WmiUnavailableException && Failed(ex)) { gpu = null; }
+        catch (Exception ex) when (ex is not (WmiUnavailableException or TimeoutException) && Failed(ex)) { gpu = null; }
         return (cpu, gpu is uint g ? Rpm(g) : null);
     }
 }
 
-/// root\WMI through System.Management. Each call, instance lookup and fan-table query runs on a pool thread and is given up
-/// after 5 s (THRM comCallTimeout); no lock is held while WMI works, so Reset never waits on a stuck call. The Sampler also
-/// reads the fans on their own thread, so a stuck provider after a wake never delays the temperatures.
+/// Every WMI call, instance lookup and fan-table query runs on a pool thread and is given up after 5 s (THRM comCallTimeout).
+/// At most one call is outstanding: while a given-up call still hangs, the next one fails at once instead of starting another
+/// pool thread, and Reset waits for the hung call to finish before the instances it may be using are disposed.
+internal sealed class BoundedWmiCall(IWmiCall inner) : IWmiCall
+{
+    private static readonly TimeSpan Timeout = TimeSpan.FromSeconds(5);
+    private readonly object sync = new();
+    private Task pending = Task.CompletedTask;
+    private bool resetWaiting;
+
+    public uint Call(string className, string method, string inputName, object input, string outputName) =>
+        Bounded($"{className}.{method}", () => inner.Call(className, method, inputName, input, outputName));
+
+    public Dictionary<int, float> LenovoMax() => Bounded("LENOVO_FAN_TABLE_DATA", inner.LenovoMax);
+
+    public void Reset()
+    {
+        lock (sync)
+        {
+            if (!pending.IsCompleted)
+            {
+                if (!resetWaiting)
+                {
+                    resetWaiting = true;
+                    pending.ContinueWith(_ => RunWaitingReset(), TaskScheduler.Default);
+                }
+                return;
+            }
+        }
+        inner.Reset();
+    }
+
+    private void RunWaitingReset()
+    {
+        lock (sync)
+        {
+            if (!resetWaiting) return;
+            resetWaiting = false;
+        }
+        inner.Reset();
+    }
+
+    private T Bounded<T>(string what, Func<T> work)
+    {
+        Task<T> call;
+        lock (sync)
+        {
+            if (!pending.IsCompleted) throw new TimeoutException(what + ": an earlier call has not answered yet");
+            if (resetWaiting)
+            {
+                resetWaiting = false;
+                inner.Reset();
+            }
+            call = Task.Run(work);
+            pending = call;
+        }
+        try
+        {
+            if (!call.Wait(Timeout)) throw new TimeoutException(what + " did not answer within 5 s");
+            return call.Result;
+        }
+        catch (AggregateException ex) when (ex.InnerException != null)
+        {
+            System.Runtime.ExceptionServices.ExceptionDispatchInfo.Capture(ex.InnerException).Throw();
+            throw;
+        }
+    }
+}
+
+/// root\WMI through System.Management. LaptopFanReader bounds every call through BoundedWmiCall, which never runs Reset while
+/// a call is still working; the Sampler reads the fans on their own thread, so a stuck provider never delays the temperatures.
 internal sealed class ManagementWmiCall : IWmiCall
 {
     private static readonly TimeSpan Timeout = TimeSpan.FromSeconds(5);
@@ -227,20 +295,17 @@ internal sealed class ManagementWmiCall : IWmiCall
 
     public uint Call(string className, string method, string inputName, object input, string outputName)
     {
-        return Bounded($"{className}.{method}", () =>
+        var instance = Instance(className);
+        ManagementBaseObject parameters;
+        try { parameters = instance.GetMethodParameters(method); }
+        catch (ManagementException ex) when (Missing(ex)) { throw new WmiUnavailableException($"{className} has no {method}"); }
+        using (parameters)
         {
-            var instance = Instance(className);
-            ManagementBaseObject parameters;
-            try { parameters = instance.GetMethodParameters(method); }
-            catch (ManagementException ex) when (Missing(ex)) { throw new WmiUnavailableException($"{className} has no {method}"); }
-            using (parameters)
-            {
-                parameters[inputName] = input;
-                using var output = instance.InvokeMethod(method, parameters, new InvokeMethodOptions(null, Timeout))
-                    ?? throw new InvalidOperationException($"{method} returned nothing");
-                return ToUInt(output[outputName]);
-            }
-        });
+            parameters[inputName] = input;
+            using var output = instance.InvokeMethod(method, parameters, new InvokeMethodOptions(null, Timeout))
+                ?? throw new InvalidOperationException($"{method} returned nothing");
+            return ToUInt(output[outputName]);
+        }
     }
 
     private ManagementObject Instance(string className)
@@ -262,21 +327,6 @@ internal sealed class ManagementWmiCall : IWmiCall
         }
     }
 
-    private static T Bounded<T>(string what, Func<T> work)
-    {
-        var call = Task.Run(work);
-        try
-        {
-            if (!call.Wait(Timeout)) throw new TimeoutException(what + " did not answer within 5 s");
-            return call.Result;
-        }
-        catch (AggregateException ex) when (ex.InnerException != null)
-        {
-            System.Runtime.ExceptionServices.ExceptionDispatchInfo.Capture(ex.InnerException).Throw();
-            throw;
-        }
-    }
-
     private static bool Missing(ManagementException ex) => ex.ErrorCode is ManagementStatus.InvalidClass or ManagementStatus.InvalidNamespace
         or ManagementStatus.NotFound or ManagementStatus.InvalidMethod or ManagementStatus.MethodNotImplemented or ManagementStatus.NotSupported;
 
@@ -295,7 +345,7 @@ internal sealed class ManagementWmiCall : IWmiCall
         _ => Convert.ToUInt32(value, CultureInfo.InvariantCulture),
     };
 
-    public Dictionary<int, float> LenovoMax() => Bounded("LENOVO_FAN_TABLE_DATA", () =>
+    public Dictionary<int, float> LenovoMax()
     {
         var max = new Dictionary<int, float>();
         try
@@ -308,7 +358,7 @@ internal sealed class ManagementWmiCall : IWmiCall
         }
         catch (ManagementException) { }
         return max;
-    });
+    }
 
     public void Reset()
     {

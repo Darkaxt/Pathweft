@@ -119,7 +119,8 @@ internal sealed class FlydigiCompat(IFlydigiHost host, string directory)
                     try
                     {
                         byte[] old = host.GetSecurity(node);
-                        backup[id] = new(id, old != null, old == null ? "" : Convert.ToBase64String(old));
+                        bool had = old is { Length: > 0 };
+                        backup[id] = new(id, had, had ? Convert.ToBase64String(old) : "");
                         remembered = true;
                     }
                     catch (Exception ex) when (Io(ex)) { failed.Add(ex.Message); continue; }
@@ -222,27 +223,34 @@ internal sealed class FlydigiCompat(IFlydigiHost host, string directory)
 
     private static string InstanceId(string node) => @"HID\" + node;
 
-    /// The remembered values; none when there is no backup. A backup that cannot be read or holds an incomplete entry or a
-    /// value that is not base64 refuses the change (audit issue 90): taking it as empty would lose the earlier values.
+    /// The remembered values; none when there is no backup file. A backup that cannot be read, holds an incomplete or repeated
+    /// entry, or remembers a value that is empty or not a security descriptor refuses the change (audit issue 90): taking it as
+    /// empty, or writing an empty value back, would lose the earlier rules.
     private Dictionary<string, Entry> LoadBackup()
     {
         string path = Path.Combine(directory, BackupFile);
         var result = new Dictionary<string, Entry>(StringComparer.Ordinal);
         try
         {
-            if (!File.Exists(path)) return result;
-            if (JsonNode.Parse(File.ReadAllText(path)) is not JsonArray list) throw new InvalidDataException("it is not a list");
+            string text;
+            try { text = File.ReadAllText(path); }
+            catch (Exception ex) when (ex is FileNotFoundException or DirectoryNotFoundException) { return result; }
+            if (JsonNode.Parse(text) is not JsonArray list) throw new InvalidDataException("it is not a list");
             foreach (var item in list)
             {
                 if (item is not JsonObject o || o["instanceId"]?.GetValue<string>() is not string id || o["hadValue"]?.GetValue<bool>() is not bool had)
                     throw new InvalidDataException("an entry is incomplete");
                 string value = o["value"]?.GetValue<string>() ?? "";
-                if (had) Convert.FromBase64String(value);
-                result[id] = new(id, had, value);
+                if (had)
+                {
+                    if (value.Length == 0) throw new InvalidDataException("an entry's earlier value is missing");
+                    _ = new System.Security.AccessControl.RawSecurityDescriptor(Convert.FromBase64String(value), 0);
+                }
+                if (!result.TryAdd(id, new(id, had, value))) throw new InvalidDataException("an entry appears twice");
             }
             return result;
         }
-        catch (Exception ex) when (Io(ex) || ex is JsonException or InvalidOperationException or FormatException or InvalidDataException)
+        catch (Exception ex) when (Io(ex) || ex is JsonException or InvalidOperationException or FormatException or InvalidDataException or ArgumentException)
         {
             throw new CoolerException($"The saved earlier access rules ({BackupFile}) cannot be read, so nothing was changed: {ex.Message}");
         }
