@@ -1,6 +1,10 @@
 # Pathweft specification
 
-Version 1.200 - 2026-12-16. Owner: Darkaxt.
+Version 1.201 - 2026-12-16. Owner: Darkaxt.
+
+### Cooler schedules, share codes, Flydigi Space Station and laptop fan readers as THRM has them (S212)
+
+Owner (2026-12-15): "THRM is open source, there is no reason our replica should not be mimicking all the logic" (GitHub issue 66, the features, first part). Spec 1.201 adds THERM-32 in [THERMALS.md](THERMALS.md): THRM's schedules that switch the fan curve by weekday and time, the B2C1 curve share codes, Flydigi Space Station detection with THRM's compatibility setting, and THRM's Uniwill, ASUS and older Lenovo laptop fan readers with its retry rules.
 
 ### Cooler profiles, learning inputs and sensors as THRM has them (S211)
 

@@ -23,9 +23,19 @@ internal sealed class Sampler
     private string cpuName, gpuName;
     private TemperatureMax max = new(null, null, DateTimeOffset.UtcNow);
     private readonly Cooler.CoolerControl cooler;
+    // THERM-32: the laptop's own fans (THRM laptopfan), kept across sensor-reader restarts; null in console mode without
+    // --fan-wmi-fake. The fake's verification op starts a new reader (laptop_fans_reset).
+    private readonly Func<LaptopFanReader> newLaptopFans;
+    private LaptopFanReader laptopFans;
+    private volatile bool resetLaptopFans;
+    private readonly bool fakeLaptopFans;
 
-    public Sampler(string directory, string fixture, int stepMs, ServiceLog log, Cooler.CoolerControl cooler)
+    public Sampler(string directory, string fixture, int stepMs, ServiceLog log, Cooler.CoolerControl cooler,
+        Func<LaptopFanReader> newLaptopFans = null, bool fakeLaptopFans = false)
     {
+        this.newLaptopFans = newLaptopFans;
+        this.fakeLaptopFans = fakeLaptopFans;
+        laptopFans = newLaptopFans?.Invoke();
         this.cooler = cooler;
         this.directory = directory;
         this.fixture = fixture;
@@ -91,6 +101,8 @@ internal sealed class Sampler
                         reading = reading with { GpuTemp = null, GpuHotspot = null, GpuLoad = null, GpuPower = null, GpuMemClock = null, GpuMemTemp = null, GpuSensors = [], Gpu = null };
                     // Verification: while <fixture>.temp exists ("cpu gpu") its temperatures replace the fixture's.
                     if (source != null && FixtureTemps(fixture + ".temp") is (float cpu, float gpu, var gpuKey)) reading = reading with { CpuTemp = cpu, GpuTemp = gpu, GpuTempKey = gpuKey ?? reading.GpuTempKey };
+                    if (resetLaptopFans) { resetLaptopFans = false; laptopFans = newLaptopFans?.Invoke(); }
+                    if (laptopFans != null) reading = reading with { Fans = [.. reading.Fans ?? [], .. laptopFans.Read()] };
                     var now = DateTimeOffset.UtcNow;
                     lock (sync)
                     {
@@ -146,7 +158,7 @@ internal sealed class Sampler
                 {
                     ok = true, version = Program.Version, started, uptime_s = (long)Stopwatch.GetElapsedTime(startStamp).TotalSeconds,
                     samples, errors, last_sample = sampleTime, cpu_name = cpuName, gpu_name = gpuName,
-                    pawnio = latest.CpuTemp.HasValue, data_bytes = dataBytes
+                    pawnio = latest.CpuTemp.HasValue, data_bytes = dataBytes, laptop_fan_reader = laptopFans?.BackendName
                 },
                 "snapshot" => new { ok = true, t = sampleTime, reading = latest, max, last_spike = spikes.Last, stale = sampleStamp == 0 || Stopwatch.GetElapsedTime(sampleStamp).TotalSeconds > 3, cooler = cooler?.Brief() },
                 "history" => history.Query(String(request, "metric"), Time(request, "from"), Time(request, "to")),
@@ -154,6 +166,7 @@ internal sealed class Sampler
                 "spikes" => new { ok = true, rows = spikes.Latest(Limit(request)) },
                 "configure" => Configure(request),
                 "reset_max" => new { ok = true, max = max = new(null, null, DateTimeOffset.UtcNow) },
+                "laptop_fans_reset" when fakeLaptopFans => new { ok = resetLaptopFans = true },
                 _ => throw new RequestException("unknown op"),
             };
         }

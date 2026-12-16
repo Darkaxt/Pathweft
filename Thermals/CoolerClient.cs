@@ -35,6 +35,14 @@ internal static class CoolerClient
     internal static async Task<CoolerAnswer> ImportAsync(string text, CancellationToken cancel)
         => CoolerAnswer.Parse(await HardwareClient.Shared.RequestAsync("cooler_import", new { text }, cancel).ConfigureAwait(false));
 
+    /// THERM-32 (THRM curveprofiles Export): every saved curve as a B2C1 share code.
+    internal static async Task<string> ExportCodeAsync(CancellationToken cancel)
+        => await HardwareClient.Shared.RequestAsync("cooler_curve", new { export = true }, cancel).ConfigureAwait(false) is { } root ? HardwareClient.Text(root, "code") : null;
+
+    /// THERM-32 (THRM curveprofiles Import): adds the code's curves; the answer's profile is the curve made active.
+    internal static async Task<CoolerAnswer> ImportCodeAsync(string code, CancellationToken cancel)
+        => CoolerAnswer.Parse(await HardwareClient.Shared.RequestAsync("cooler_curve", new { import_code = code }, cancel).ConfigureAwait(false));
+
     /// THERM-30: what the connected cooler reports about itself; refresh reads it from the cooler again.
     internal static async Task<CoolerDeviceDetails> DeviceAsync(bool refresh, CancellationToken cancel)
         => await HardwareClient.Shared.RequestAsync("cooler_device", new { refresh }, cancel).ConfigureAwait(false) is { } root ? CoolerDeviceDetails.Parse(root) : null;
@@ -96,6 +104,10 @@ internal sealed record CoolerConfigInfo(
     internal string GpuDevice => Raw.ValueKind == JsonValueKind.Object ? HardwareClient.Text(Raw, "gpu_device") : null;
     internal string GpuSensor => Raw.ValueKind == JsonValueKind.Object ? HardwareClient.Text(Raw, "gpu_sensor") : null;
     internal bool ReadGpu => Raw.ValueKind != JsonValueKind.Object || !Raw.TryGetProperty("read_gpu", out var g) || g.ValueKind != JsonValueKind.False;
+    /// THERM-32: the schedule for curves and the Flydigi Space Station compatibility setting.
+    internal CoolerScheduleInfo Schedule => Raw.ValueKind == JsonValueKind.Object && Raw.TryGetProperty("schedule", out var s) && s.ValueKind == JsonValueKind.Object
+        ? CoolerScheduleInfo.Parse(s) : new(false, []);
+    internal bool FlydigiCompat => Raw.ValueKind == JsonValueKind.Object && Raw.TryGetProperty("flydigi_compat", out var f) && f.ValueKind == JsonValueKind.True;
     internal int GearTarget => Array.IndexOf(CoolerClient.Gears, Gear) is int g and >= 0 && Array.IndexOf(CoolerClient.Levels, Level) is int l and >= 0 && g < GearRpm.Length && l < GearRpm[g].Length ? GearRpm[g][l] : 0;
 
     internal static CoolerConfigInfo Parse(JsonElement c)
@@ -141,6 +153,8 @@ internal sealed record CoolerInfo(
     internal string ControlSource => HardwareClient.Text(Raw, "control_source");
     internal string SensorError => HardwareClient.Text(Raw, "sensor_error");
     internal CoolerSensors Sensors => Raw.TryGetProperty("sensors", out var s) && s.ValueKind == JsonValueKind.Object ? CoolerSensors.Parse(s) : null;
+    /// THERM-32: Flydigi Space Station and the compatibility setting's state.
+    internal CoolerFlydigiInfo Flydigi => Raw.TryGetProperty("flydigi", out var f) && f.ValueKind == JsonValueKind.Object ? CoolerFlydigiInfo.Parse(f) : null;
 
     internal static CoolerInfo Parse(JsonElement r)
     {
@@ -233,4 +247,50 @@ internal sealed record CoolerSensors((string Key, string Name, int Temp)[] Cpu, 
             : [];
         return new(List(s, "cpu"), List(s, "gpu"), gpus, HardwareClient.Text(s, "selected_gpu"));
     }
+}
+
+/// THERM-32: a schedule rule (weekdays 0..6, Sunday 0; start and end HH:mm) and the schedule.
+internal sealed record CoolerScheduleRule(string Id, string Name, bool Enabled, int[] Weekdays, string Start, string End, string Profile);
+
+internal sealed record CoolerScheduleInfo(bool Enabled, CoolerScheduleRule[] Rules)
+{
+    internal static CoolerScheduleInfo Parse(JsonElement s)
+    {
+        var rules = s.TryGetProperty("rules", out var list) && list.ValueKind == JsonValueKind.Array
+            ? list.EnumerateArray().Where(x => x.ValueKind == JsonValueKind.Object).Select(x => new CoolerScheduleRule(
+                HardwareClient.Text(x, "id"), HardwareClient.Text(x, "name") ?? "", !x.TryGetProperty("enabled", out var e) || e.ValueKind != JsonValueKind.False,
+                x.TryGetProperty("weekdays", out var d) && d.ValueKind == JsonValueKind.Array ? d.EnumerateArray().Select(v => v.TryGetInt32(out int n) ? n : -1).Where(n => n is >= 0 and <= 6).ToArray() : [],
+                HardwareClient.Text(x, "start") ?? "00:00", HardwareClient.Text(x, "end") ?? "23:59", HardwareClient.Text(x, "profile"))).ToArray()
+            : [];
+        return new(s.TryGetProperty("enabled", out var on) && on.ValueKind == JsonValueKind.True, rules);
+    }
+
+    /// The cooler_set "schedule" object.
+    internal object Request() => new
+    {
+        enabled = Enabled,
+        rules = Rules.Select(r => new { id = r.Id, name = r.Name, enabled = r.Enabled, weekdays = r.Weekdays, start = r.Start, end = r.End, profile = r.Profile }).ToArray(),
+    };
+}
+
+/// THERM-32: Flydigi Space Station's service, the cooler's device entries and whether the compatibility setting is in force.
+internal sealed record CoolerFlydigiInfo(bool Supported, bool ServiceInstalled, bool ServiceRunning, int Nodes, int Applied, int Present, bool? Effective, bool NeedsReconnect, string Error)
+{
+    internal static CoolerFlydigiInfo Parse(JsonElement f)
+    {
+        bool B(string name) => f.TryGetProperty(name, out var v) && v.ValueKind == JsonValueKind.True;
+        int N(string name) => (int)(HardwareClient.Number(f, name) ?? 0);
+        bool? effective = f.TryGetProperty("effective", out var e) ? e.ValueKind switch { JsonValueKind.True => true, JsonValueKind.False => false, _ => null } : null;
+        return new(B("supported"), B("service_installed"), B("service_running"), N("total_nodes"), N("applied_nodes"), N("present_nodes"), effective, B("needs_reconnect"), HardwareClient.Text(f, "error"));
+    }
+
+    /// The setting's state in words.
+    internal string StateText(bool on) =>
+        Error != null ? Error
+        : Nodes == 0 ? "The cooler has not been connected to this PC yet."
+        : NeedsReconnect ? $"Set on {Applied} of {Nodes} device entries; unplug the cooler and plug it in again (or restart Windows) for it to take effect."
+        : on && Effective == true ? "In force: Space Station cannot open the cooler."
+        : on ? $"Set on {Applied} of {Nodes} device entries."
+        : Applied > 0 ? $"Off, but {Applied} of {Nodes} device entries still carry it (THRM may have set it)."
+        : "Off.";
 }

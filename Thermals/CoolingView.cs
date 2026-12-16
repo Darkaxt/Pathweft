@@ -230,6 +230,26 @@ internal sealed class CoolingView : Grid
     readonly CheckBox readGpu = new() { Content = "Read the graphics card", VerticalAlignment = VerticalAlignment.Center, Margin = new(0, 0, 16, 6) },
         filterSpikes = new() { Content = "Ignore short spikes", VerticalAlignment = VerticalAlignment.Center, Margin = new(0, 0, 16, 6) };
     string sensorShape;
+    // THERM-32: the Schedules panel (THRM's time-based curves), the Share panel (curve share codes) and the Flydigi Space
+    // Station compatibility setting among the device options.
+    readonly Button schedulesButton = new() { Content = "Schedules", Margin = new(0, 2, 8, 6), HorizontalAlignment = HorizontalAlignment.Left },
+        shareButton = new() { Content = "Share curves", Margin = new(0, 2, 8, 6), HorizontalAlignment = HorizontalAlignment.Left };
+    readonly StackPanel schedulesPanel = new() { Visibility = Visibility.Collapsed, Margin = new(0, 0, 0, 6) },
+        scheduleRows = new() { Margin = new(0, 0, 0, 4) },
+        sharePanel = new() { Visibility = Visibility.Collapsed, Margin = new(0, 0, 0, 6) };
+    readonly CheckBox scheduleOn = new() { Content = "Switch curves on a schedule", Margin = new(0, 3, 16, 6) };
+    readonly Button addRule = new() { Content = "Add period", Margin = new(0, 0, 8, 6), HorizontalAlignment = HorizontalAlignment.Left };
+    readonly List<ScheduleRow> rules = [];
+    string scheduleShape;
+    readonly TextBox shareCode = new() { IsReadOnly = true, TextWrapping = TextWrapping.Wrap, MaxHeight = 90, Margin = new(0, 0, 8, 6), VerticalScrollBarVisibility = ScrollBarVisibility.Auto },
+        pasteCode = new() { TextWrapping = TextWrapping.Wrap, MaxHeight = 90, MinWidth = 320, Margin = new(0, 0, 8, 6), AcceptsReturn = false, VerticalScrollBarVisibility = ScrollBarVisibility.Auto };
+    readonly Button exportCode = new() { Content = "Show code", Margin = new(0, 0, 8, 6) }, copyCode = new() { Content = "Copy", Margin = new(0, 0, 8, 6), IsEnabled = false },
+        importCode = new() { Content = "Import code", Margin = new(0, 0, 8, 6) };
+    readonly CheckBox flydigiCompat = new() { Content = "Space Station compatibility", Margin = new(0, 3, 16, 3), Visibility = Visibility.Collapsed };
+    readonly TextBlock flydigiState = new() { Margin = new(0, 0, 0, 6), TextWrapping = TextWrapping.Wrap, Visibility = Visibility.Collapsed };
+    /// The curve an unsaved edit belongs to: a schedule may make another curve active meanwhile, and Save curve still saves
+    /// the edit to the curve it was made on.
+    string editedProfile;
     // Gear
     readonly Button[] gearButtons, levelButtons;
     readonly StackPanel gearPanel = new();
@@ -294,7 +314,7 @@ internal sealed class CoolingView : Grid
         curvePanel.RowDefinitions.Add(new() { Height = GridLength.Auto }); curvePanel.RowDefinitions.Add(new() { Height = new GridLength(1, GridUnitType.Star) });
         var tools = new WrapPanel();
         profile.SetResourceReference(StyleProperty, "PreviewClipCombo"); AutomationProperties.SetName(profile, "Fan curve"); profile.ToolTip = "The active fan curve";
-        profile.SelectionChanged += (_, _) => { if (!filling && profile.SelectedItem is CoolerCurveInfo c) { dirty = false; _ = Send(new { profile = c.Id }); } };
+        profile.SelectionChanged += (_, _) => { if (!filling && profile.SelectedItem is CoolerCurveInfo c) { dirty = false; editedProfile = null; _ = Send(new { profile = c.Id }); } };
         tools.Children.Add(profile);
         sourceButtons = new[] { ("max", "Hottest"), ("cpu", "CPU"), ("gpu", "GPU") }.Select(s =>
         {
@@ -309,7 +329,7 @@ internal sealed class CoolingView : Grid
         save.ToolTip = "Sends the edited curve to the cooler"; revert.ToolTip = "Back to the saved curve";
         newCurve.ToolTip = "A copy of this curve as a new one"; deleteCurve.ToolTip = "Removes this curve";
         save.Click += (_, _) => _ = SaveCurve();
-        revert.Click += (_, _) => { dirty = false; shownConfig = null; Fill(); };
+        revert.Click += (_, _) => { dirty = false; editedProfile = null; shownConfig = null; Fill(); };
         newCurve.Click += (_, _) => _ = Curve(new { name = "Curve " + ((info?.Config?.Profiles.Length ?? 0) + 1), points = chart.Points, activate = true });
         deleteCurve.Click += (_, _) => { if (info?.Config?.Active is { } c) _ = Curve(new { profile = c.Id, delete = true }); };
         // THERM-26: learning (THRM's smart control): the switch, the bias and Forget learned, in the curve's toolbar.
@@ -337,7 +357,7 @@ internal sealed class CoolingView : Grid
         tools.Children.Add(resetLearning);
         curvePanel.Children.Add(tools);
         chart.ToolTip = "Drag a point to change it; double-click to add one; right-click a point to remove it";
-        chart.Changed += () => { dirty = true; Buttons(); };
+        chart.Changed += () => { if (!dirty) editedProfile = info?.Config?.ActiveProfile; dirty = true; Buttons(); };
         SetRow(chart, 1); curvePanel.Children.Add(chart);
 
         // Gear panel: the gear and level pills.
@@ -409,13 +429,19 @@ internal sealed class CoolingView : Grid
         // THERM-24: a Lenovo laptop's own fans run at the same share of their top speed as the cooler (off by default).
         laptopFollow.ToolTip = "The laptop's own fans run at the same share of their top speed as the cooler (80% of the cooler's top speed on its power now sets them to 80% of theirs); on the fan curve each step of the laptop's one fan table follows the hotter of its CPU and GPU temperatures. Works while the laptop is in its Custom power mode; turning it off puts the laptop's earlier fan table back";
         laptopFollow.Click += (_, _) => _ = Send(new { laptop_follow = laptopFollow.IsChecked == true });
-        foreach (var b in new[] { gearLight, powerOn, sleepOff, followButton, laptopFollow }) { AutomationProperties.SetName(b, (string)b.Content); device.Children.Add(b); }
+        // THERM-32 (THRM flydigicompat; off by default as THRM's default).
+        flydigiCompat.ToolTip = "Gives the cooler's device entries THRM's access rule, so Flydigi Space Station, which runs as a service, can no longer open the cooler while Pathweft drives it. Turning it off puts the entries' earlier rule back. Takes effect after the cooler is plugged in again";
+        flydigiCompat.Click += (_, _) => _ = Send(new { flydigi_compat = flydigiCompat.IsChecked == true });
+        foreach (var b in new[] { gearLight, powerOn, sleepOff, followButton, laptopFollow, flydigiCompat }) { AutomationProperties.SetName(b, (string)b.Content); device.Children.Add(b); }
         startStop.SetResourceReference(StyleProperty, "PreviewClipCombo"); AutomationProperties.SetName(startStop, "Smart start and stop");
         startStop.ToolTip = "The cooler's own start and stop with the PC";
         foreach (var (id, name) in new[] { ("off", "Smart start/stop off"), ("immediate", "Start/stop at once"), ("delayed", "Start/stop delayed") }) startStop.Items.Add(new Choice(id, name));
         startStop.SelectionChanged += (_, _) => { if (!filling && startStop.SelectedItem is Choice c) _ = Send(new { smart_start_stop = c.Id }); };
         device.Children.Add(startStop);
         lower.Children.Add(device);
+        flydigiState.SetResourceReference(TextBlock.ForegroundProperty, "Palette.8A97AA");
+        AutomationProperties.SetName(flydigiState, "Space Station compatibility state");
+        lower.Children.Add(flydigiState);
         deviceInfo.SetResourceReference(StyleProperty, "AuxiliaryAction"); AutomationProperties.SetName(deviceInfo, "Device information");
         deviceInfo.ToolTip = "What the cooler reports about itself: firmware, identity, gear speeds and work state";
         deviceInfo.Click += (_, _) =>
@@ -437,10 +463,22 @@ internal sealed class CoolingView : Grid
         sensorsButton.ToolTip = "Which temperatures the curve follows and how often they are read";
         sensorsButton.Click += (_, _) => { sensorsPanel.Visibility = sensorsPanel.Visibility == Visibility.Visible ? Visibility.Collapsed : Visibility.Visible; sensorShape = null; FillSensors(); };
         deviceButtons.Children.Add(sensorsButton);
+        schedulesButton.SetResourceReference(StyleProperty, "AuxiliaryAction"); AutomationProperties.SetName(schedulesButton, "Schedules");
+        schedulesButton.ToolTip = "Makes a curve active on chosen days and hours";
+        schedulesButton.Click += (_, _) => { schedulesPanel.Visibility = schedulesPanel.Visibility == Visibility.Visible ? Visibility.Collapsed : Visibility.Visible; scheduleShape = null; FillSchedule(); };
+        deviceButtons.Children.Add(schedulesButton);
+        shareButton.SetResourceReference(StyleProperty, "AuxiliaryAction"); AutomationProperties.SetName(shareButton, "Share curves");
+        shareButton.ToolTip = "Every saved curve as a code to paste elsewhere, and imports a pasted code (THRM's codes too)";
+        shareButton.Click += (_, _) => sharePanel.Visibility = sharePanel.Visibility == Visibility.Visible ? Visibility.Collapsed : Visibility.Visible;
+        deviceButtons.Children.Add(shareButton);
         lower.Children.Add(deviceButtons);
         lower.Children.Add(devicePanel);
         BuildSensors();
         lower.Children.Add(sensorsPanel);
+        BuildSchedule();
+        lower.Children.Add(schedulesPanel);
+        BuildShare();
+        lower.Children.Add(sharePanel);
         SetRow(lower, 4); Children.Add(lower);
 
         ShowMode("curve");
@@ -534,6 +572,157 @@ internal sealed class CoolingView : Grid
         finally { filling = false; }
     }
 
+    /// One schedule rule's controls; the rule's id stays so the service keeps it.
+    sealed record ScheduleRow(string Id, CheckBox On, TextBox Name, CheckBox[] Days, TextBox Start, TextBox End, ComboBox Curve);
+    static readonly string[] DayNames = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
+
+    /// THERM-32: the schedule's switch, one row per period (on, name, days, start, end, curve, Remove) and Add period.
+    void BuildSchedule()
+    {
+        schedulesPanel.Children.Add(Label("Schedules"));
+        AutomationProperties.SetName(scheduleOn, "Switch curves on a schedule");
+        scheduleOn.ToolTip = "While a period matches the day and time, its curve becomes the active one (the first matching period wins); outside every period the active curve stays as it is";
+        scheduleOn.Click += (_, _) => SendSchedule();
+        schedulesPanel.Children.Add(scheduleOn);
+        schedulesPanel.Children.Add(scheduleRows);
+        addRule.SetResourceReference(StyleProperty, "AuxiliaryAction"); AutomationProperties.SetName(addRule, "Add period");
+        addRule.ToolTip = "A new period, every day from 22:00 to 07:00, with the active curve";
+        addRule.Click += (_, _) =>
+        {
+            var current = Collect();
+            SendSchedule(current with { Rules = [.. current.Rules, new CoolerScheduleRule(null, "", true, [0, 1, 2, 3, 4, 5, 6], "22:00", "07:00", info?.Config?.ActiveProfile)] });
+        };
+        schedulesPanel.Children.Add(addRule);
+    }
+
+    /// Rebuilds the period rows when the schedule or the curves changed in the service, unless one of them is being edited.
+    void FillSchedule()
+    {
+        var cfg = info?.Config;
+        if (cfg == null || schedulesPanel.Visibility != Visibility.Visible || schedulesPanel.IsKeyboardFocusWithin && scheduleShape != null) return;
+        var schedule = cfg.Schedule;
+        string shape = System.Text.Json.JsonSerializer.Serialize(schedule.Request()) + "#" + string.Join("|", cfg.Profiles.Select(p => p.Id + "=" + p.Name));
+        if (shape == scheduleShape) return;
+        scheduleShape = shape;
+        filling = true;
+        try
+        {
+            scheduleOn.IsChecked = schedule.Enabled;
+            scheduleRows.Children.Clear();
+            rules.Clear();
+            foreach (var rule in schedule.Rules)
+            {
+                var line = new WrapPanel { Margin = new(0, 0, 0, 2) };
+                var on = new CheckBox { IsChecked = rule.Enabled, VerticalAlignment = VerticalAlignment.Center, Margin = new(0, 0, 8, 6), ToolTip = "This period is on" };
+                AutomationProperties.SetName(on, rule.Name + " on");
+                on.Click += (_, _) => SendSchedule();
+                line.Children.Add(on);
+                var name = new TextBox { Text = rule.Name, Width = 120, Margin = new(0, 0, 8, 6), VerticalAlignment = VerticalAlignment.Center, MaxLength = 32 };
+                AutomationProperties.SetName(name, "Period name");
+                line.Children.Add(name);
+                var days = DayNames.Select((d, i) =>
+                {
+                    var box = new CheckBox { Content = d, IsChecked = rule.Weekdays.Contains(i), VerticalAlignment = VerticalAlignment.Center, Margin = new(0, 0, 6, 6) };
+                    AutomationProperties.SetName(box, rule.Name + " " + d);
+                    box.Click += (_, _) => SendSchedule();
+                    line.Children.Add(box);
+                    return box;
+                }).ToArray();
+                TextBox Time(string text, string what)
+                {
+                    var box = new TextBox { Text = text, Width = 52, Margin = new(4, 0, 4, 6), VerticalAlignment = VerticalAlignment.Center, MaxLength = 5, ToolTip = what + " (HH:mm)" };
+                    AutomationProperties.SetName(box, rule.Name + " " + what.ToLowerInvariant());
+                    return box;
+                }
+                var start = Time(rule.Start, "Start"); var end = Time(rule.End, "End");
+                line.Children.Add(start);
+                var dash = new TextBlock { Text = "–", VerticalAlignment = VerticalAlignment.Center, Margin = new(0, 0, 0, 6) };
+                dash.SetResourceReference(TextBlock.ForegroundProperty, "Palette.8A97AA");
+                line.Children.Add(dash);
+                line.Children.Add(end);
+                var curve = new ComboBox { MinWidth = 130, Margin = new(4, 0, 8, 6), DisplayMemberPath = "Name" };
+                curve.SetResourceReference(StyleProperty, "PreviewClipCombo"); AutomationProperties.SetName(curve, rule.Name + " curve");
+                foreach (var p in cfg.Profiles) curve.Items.Add(new Choice(p.Id, p.Name));
+                curve.SelectedItem = curve.Items.Cast<Choice>().FirstOrDefault(c => c.Id == rule.Profile);
+                curve.SelectionChanged += (_, _) => SendSchedule();
+                line.Children.Add(curve);
+                var remove = new Button { Content = "Remove", Margin = new(0, 0, 8, 6), VerticalAlignment = VerticalAlignment.Center };
+                remove.SetResourceReference(StyleProperty, "AuxiliaryAction"); AutomationProperties.SetName(remove, "Remove " + rule.Name);
+                string id = rule.Id;
+                remove.Click += (_, _) => { var current = Collect(); SendSchedule(current with { Rules = current.Rules.Where(x => x.Id != id).ToArray() }); };
+                line.Children.Add(remove);
+                foreach (var box in new[] { name, start, end })
+                {
+                    box.LostKeyboardFocus += (_, _) => SendSchedule();
+                    box.KeyDown += (_, e) => { if (e.Key == Key.Enter) { e.Handled = true; SendSchedule(); } };
+                }
+                rules.Add(new ScheduleRow(rule.Id, on, name, days, start, end, curve));
+                scheduleRows.Children.Add(line);
+            }
+        }
+        finally { filling = false; }
+    }
+
+    /// The schedule as the rows show it now.
+    CoolerScheduleInfo Collect() => new(scheduleOn.IsChecked == true, rules.Select(x => new CoolerScheduleRule(
+        x.Id, x.Name.Text.Trim(), x.On.IsChecked == true, x.Days.Select((d, i) => d.IsChecked == true ? i : -1).Where(i => i >= 0).ToArray(),
+        x.Start.Text.Trim(), x.End.Text.Trim(), (x.Curve.SelectedItem as Choice)?.Id)).ToArray());
+
+    /// Sends the schedule when it differs from the saved one; the service normalizes it as THRM does and the rows show the result.
+    void SendSchedule(CoolerScheduleInfo schedule = null)
+    {
+        if (filling || info?.Config == null) return;
+        schedule ??= Collect();
+        if (System.Text.Json.JsonSerializer.Serialize(schedule.Request()) == System.Text.Json.JsonSerializer.Serialize(info.Config.Schedule.Request())) return;
+        scheduleShape = null;
+        _ = Send(new { schedule = schedule.Request() });
+    }
+
+    /// THERM-32: Show code fills the code of every saved curve with Copy; a pasted code is imported with Import code.
+    void BuildShare()
+    {
+        sharePanel.Children.Add(Label("Share curves"));
+        var top = new WrapPanel();
+        foreach (var b in new[] { exportCode, copyCode, importCode }) { b.SetResourceReference(StyleProperty, "AuxiliaryAction"); AutomationProperties.SetName(b, (string)b.Content); }
+        exportCode.ToolTip = "The code of every saved curve, which THRM and Pathweft import";
+        exportCode.Click += async (_, _) =>
+        {
+            try
+            {
+                using var cancel = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+                string code = await CoolerClient.ExportCodeAsync(cancel.Token);
+                if (code == null) { Show(HardwareClient.Shared.LastError ?? "The hardware service is not running", "RiskHigh"); return; }
+                shareCode.Text = code;
+                copyCode.IsEnabled = true;
+            }
+            catch (Exception ex) when (ex is InvalidOperationException or OperationCanceledException or System.IO.IOException) { Show(ex.Message, "RiskHigh"); }
+        };
+        copyCode.ToolTip = "Copies the code to the clipboard";
+        copyCode.Click += (_, _) =>
+        {
+            try { Clipboard.SetText(shareCode.Text); Show("Code copied", "NetworkAllowed"); }
+            catch (System.Runtime.InteropServices.ExternalException ex) { Show("The clipboard is busy: " + ex.Message, "RiskHigh"); }
+        };
+        top.Children.Add(exportCode); top.Children.Add(copyCode);
+        sharePanel.Children.Add(top);
+        AutomationProperties.SetName(shareCode, "Share code");
+        sharePanel.Children.Add(shareCode);
+        var bottom = new WrapPanel();
+        AutomationProperties.SetName(pasteCode, "Code to import"); pasteCode.ToolTip = "Paste a code that starts with B2C1.";
+        pasteCode.KeyDown += (_, e) => { if (e.Key == Key.Enter) { e.Handled = true; _ = ImportShared(); } };
+        importCode.ToolTip = "Adds the code's curves (under new names when taken) and makes its active curve active";
+        importCode.Click += (_, _) => _ = ImportShared();
+        bottom.Children.Add(pasteCode); bottom.Children.Add(importCode);
+        sharePanel.Children.Add(bottom);
+    }
+
+    async Task ImportShared()
+    {
+        string code = pasteCode.Text;
+        if (await Ask(() => CoolerClient.ImportCodeAsync(code, CancellationToken.None))) { dirty = false; editedProfile = null; shownConfig = null; pasteCode.Clear(); shareCode.Clear(); copyCode.IsEnabled = false; }
+        await RefreshAsync();
+    }
+
     /// THERM-30: fills the Device information rows; refresh reads them from the cooler again.
     async Task LoadDeviceAsync(bool refresh)
     {
@@ -611,6 +800,7 @@ internal sealed class CoolingView : Grid
             ShowChips();
             Fill();
             FillSensors();
+            FillSchedule();
         }
         finally { busy = false; }
     }
@@ -632,7 +822,7 @@ internal sealed class CoolingView : Grid
         connection.Content = info?.State == "connected" ? "Disconnect" : "Connect";
         connection.ToolTip = info?.State == "connected" ? "Closes the cooler and leaves it as it is; Pathweft does not reconnect until you press Connect"
             : "Connects to the cooler now; if it fails, the reason shows below";
-        if (info == null) { Add("Hardware service not running", "RiskHigh", HardwareClient.Shared.LastError); return; }
+        if (info == null) { flydigiCompat.Visibility = flydigiState.Visibility = Visibility.Collapsed; Add("Hardware service not running", "RiskHigh", HardwareClient.Shared.LastError); return; }
         string tone = info.State switch { "connected" => "NetworkAllowed", "thrm_running" or "no_device" => "TransferWarn", _ => "Muted" };
         Add(CoolerClient.StateText(info.State), tone, info.State == "thrm_running" ? "Close THRM: two programs must never drive the cooler at once" : null);
         if (info.Model != null) Add(info.Model, "Muted", info.Firmware != null ? "Firmware " + info.Firmware : null);
@@ -674,6 +864,15 @@ internal sealed class CoolingView : Grid
             Add(adjusted > 0 ? $"Learned {adjusted} of {learnedCurve.Points.Length} points" : "Learning", "Accent",
                 "The curve's speeds adjust when a temperature holds steady" + when);
         }
+        // THERM-32: an unsaved edit of a curve the schedule has since replaced as the active one.
+        if (dirty && editedProfile != null && editedProfile != info.Config?.ActiveProfile && info.Config?.Profiles.FirstOrDefault(p => p.Id == editedProfile) is { } edited)
+            Add("Unsaved edit of " + edited.Name, "TransferWarn", "The schedule made " + (info.Config.Active?.Name ?? "another curve") + " active; Save curve saves the edit to " + edited.Name + ", Undo changes shows the active curve");
+        // THERM-32 (THRM flydigicompat): Space Station can take the cooler while the compatibility setting is off.
+        if (info.Flydigi is { ServiceRunning: true } && info.Config?.FlydigiCompat != true)
+            Add("Flydigi Space Station is running", "TransferWarn", "Space Station can open the cooler and fight Pathweft for it; turn on Space Station compatibility among the cooler options, or close Space Station");
+        flydigiCompat.Visibility = info.Flydigi?.Supported == true ? Visibility.Visible : Visibility.Collapsed;
+        flydigiState.Visibility = flydigiCompat.Visibility;
+        flydigiState.Text = info.Flydigi is { Supported: true } fd ? "Space Station compatibility: " + fd.StateText(info.Config?.FlydigiCompat == true) : "";
         if (info.Config?.Imported is { } at) Add("THRM settings imported " + at.ToLocalTime().ToString("g", CultureInfo.CurrentCulture), "Muted");
         if (!string.IsNullOrEmpty(info.Error)) Add(info.Error, "RiskHigh");
     }
@@ -700,6 +899,7 @@ internal sealed class CoolingView : Grid
             profile.SelectedItem = cfg.Active;
             // One curve only: no picker (the owner: hide a dropdown with a single entry).
             profile.Visibility = cfg.Profiles.Length > 1 ? Visibility.Visible : Visibility.Collapsed;
+            if (dirty && cfg.Profiles.All(p => p.Id != editedProfile)) { dirty = false; editedProfile = null; }
             if (!dirty && cfg.Active is { } active) chart.Set(active.Points, cfg.Learning ? active.Offsets : null);
             learning.IsChecked = cfg.Learning;
             string[] biasIds = ["balanced", "cooling", "quiet"];
@@ -740,6 +940,7 @@ internal sealed class CoolingView : Grid
             gearLight.IsChecked = cfg.GearLight; powerOn.IsChecked = cfg.PowerOnStart; sleepOff.IsChecked = cfg.SuspendTurnOff;
             followButton.IsChecked = cfg.FollowCoolerButton;
             laptopFollow.IsChecked = cfg.LaptopFollow;
+            flydigiCompat.IsChecked = cfg.FlydigiCompat;
             laptopFollow.Visibility = info.Laptop?.Supported == true || cfg.LaptopFollow ? Visibility.Visible : Visibility.Collapsed;
             startStop.SelectedItem = startStop.Items.Cast<Choice>().FirstOrDefault(c => c.Id == cfg.SmartStartStop);
         }
@@ -753,11 +954,12 @@ internal sealed class CoolingView : Grid
         _ = Send(new { colours = list });
     }
 
-    Task SaveCurve() => info?.Config?.Active is { } c ? Curve(new { profile = c.Id, points = chart.Points }) : Task.CompletedTask;
+    Task SaveCurve() => (editedProfile ?? info?.Config?.ActiveProfile) is { } id && info?.Config?.Profiles.Any(p => p.Id == id) == true
+        ? Curve(new { profile = id, points = chart.Points }) : Task.CompletedTask;
 
     async Task Curve(object fields)
     {
-        if (await Ask(() => CoolerClient.CurveAsync(fields, CancellationToken.None))) { dirty = false; shownConfig = null; }
+        if (await Ask(() => CoolerClient.CurveAsync(fields, CancellationToken.None))) { dirty = false; editedProfile = null; shownConfig = null; }
         await RefreshAsync();
     }
 
@@ -774,7 +976,7 @@ internal sealed class CoolingView : Grid
         string text;
         try { text = await System.IO.File.ReadAllTextAsync(CoolerClient.ThrmConfigPath); }
         catch (Exception ex) when (ex is System.IO.IOException or UnauthorizedAccessException) { Show("THRM's settings could not be read: " + ex.Message, "RiskHigh"); return; }
-        if (await Ask(() => CoolerClient.ImportAsync(text, CancellationToken.None))) { dirty = false; shownConfig = null; }
+        if (await Ask(() => CoolerClient.ImportAsync(text, CancellationToken.None))) { dirty = false; editedProfile = null; shownConfig = null; }
         await RefreshAsync();
     }
 
@@ -827,5 +1029,31 @@ internal sealed class CoolingView : Grid
     internal Task ModeForVerificationAsync(string id) { ShowMode(id); return Send(new { mode = id }); }
     internal Task GearForVerificationAsync(string gear) => Send(new { gear });
     internal Task ImportForVerification() => Import();
+    internal async Task SchedulesForVerificationAsync() { schedulesPanel.Visibility = Visibility.Visible; scheduleShape = null; await RefreshAsync(); }
+    internal string[] ScheduleRowsForVerification => rules.Select(x => $"{x.Name.Text}|{string.Join(",", x.Days.Select((d, i) => d.IsChecked == true ? i : -1).Where(i => i >= 0))}|{x.Start.Text}|{x.End.Text}|{(x.Curve.SelectedItem as Choice)?.Id}|{x.On.IsChecked == true}").ToArray();
+    internal bool ScheduleOnForVerification => scheduleOn.IsChecked == true;
+    internal Task AddPeriodForVerificationAsync() { addRule.RaiseEvent(new RoutedEventArgs(Button.ClickEvent)); return RefreshAsync(); }
+    internal Task RemovePeriodForVerificationAsync(int index)
+    {
+        var current = Collect();
+        SendSchedule(current with { Rules = current.Rules.Where((_, i) => i != index).ToArray() });
+        return RefreshAsync();
+    }
+    internal Task SetPeriodTimesForVerificationAsync(int index, string start, string end) { rules[index].Start.Text = start; rules[index].End.Text = end; SendSchedule(); return RefreshAsync(); }
+    /// Show code only (never Copy, which would replace the owner's clipboard).
+    internal async Task<string> ShowCodeForVerificationAsync()
+    {
+        sharePanel.Visibility = Visibility.Visible;
+        exportCode.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+        for (int i = 0; i < 50 && string.IsNullOrEmpty(shareCode.Text); i++) await Task.Delay(100);
+        return shareCode.Text;
+    }
+    internal Task ImportCodeForVerificationAsync(string code) { pasteCode.Text = code; return ImportShared(); }
+    internal bool CopyEnabledForVerification => copyCode.IsEnabled;
+    internal bool FlydigiSettingShownForVerification => flydigiCompat.Visibility == Visibility.Visible;
+    internal string FlydigiStateForVerification => flydigiState.Text;
+    internal void MarkCurveEditedForVerification() => chart.Move(0, chart.Points[0][0], chart.Points[0][1] + 50);
+    internal bool DirtyForVerification => dirty;
+    internal string EditedProfileForVerification => editedProfile;
 #endif
 }

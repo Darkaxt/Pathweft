@@ -51,7 +51,6 @@ internal sealed record HardwareNode(string Name, string Type, SensorValue[] Sens
 
 internal sealed class SensorReader : IDisposable
 {
-    private readonly LenovoFans lenovoFans = new();
     private Computer computer;
     private IHardware cpu;
     private IHardware[] gpus;
@@ -268,7 +267,7 @@ internal sealed class SensorReader : IDisposable
             RamTotal = haveRam ? mem.TotalPhys : null, RamUsed = haveRam ? mem.TotalPhys - mem.AvailPhys : null,
             NetDown = down, NetUp = up, DiskRead = Next(diskRead), DiskWrite = Next(diskWrite),
             Fans = boardSensors.Where(s => s.SensorType == SensorType.Fan && Clean(s.Value) > 0)
-                .Select(s => new Fan(s.Name, s.Value.Value)).Concat(lenovoFans.Read()).ToArray(),
+                .Select(s => new Fan(s.Name, s.Value.Value)).ToArray(),
             Parts = Parts(temps, boardSensors),
             CpuSensors = cpuSensors.ToArray(), GpuSensors = gpuSensors.ToArray(), Gpus = cards,
             Gpu = selected >= 0 ? cards[selected].Key : null,
@@ -325,7 +324,7 @@ internal sealed class SensorReader : IDisposable
 
     public void Dispose()
     {
-        cpuUtility?.Dispose(); diskRead?.Dispose(); diskWrite?.Dispose(); lenovoFans.Dispose(); computer.Close();
+        cpuUtility?.Dispose(); diskRead?.Dispose(); diskWrite?.Dispose(); computer.Close();
     }
 
     [StructLayout(LayoutKind.Sequential)]

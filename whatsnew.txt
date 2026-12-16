@@ -1,6 +1,12 @@
 # Every release's notes, newest first, shown by What's new (WhatsNewWindow.cs).
 # "## version | date | title", then the notes: "- " a point, a line in ** ** a heading, anything else a paragraph.
 
+## 1.1.241 | 2026-12-16 | Cooler schedules, share codes and Space Station as THRM has them
+- **Cooling**: Schedules, beside Sensors, switches the fan curve by day and time (a period from 22:00 to 07:00 runs overnight; the same start and end is the whole day).
+- **Cooling**: Share curves shows a code with every saved curve, and imports a code from THRM or another Pathweft.
+- **Cooling**: Space Station compatibility stops Flydigi Space Station from fighting Pathweft for the cooler, and a chip says when Space Station is running.
+- **Thermals**: the CPU and GPU fan speeds of ASUS and Uniwill-based laptops show too, read as THRM reads them, and the laptop fans are read again after a few failed reads instead of being lost.
+
 ## 1.1.240 | 2026-12-16 | Cooler profiles, learning and sensors as THRM has them
 - **Cooling**: each fan curve keeps its own target temperature and learning bias; Target sits beside Learn from the temperatures.
 - **Cooling**: Sensors, beside Device information, picks the CPU sensors (one or the average of several), the graphics card and its sensor the curve follows, the update interval, smoothing and the spike filter.

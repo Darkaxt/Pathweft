@@ -113,10 +113,14 @@ public partial class MainWindow
         string coolerLog = Path.Combine(root, "cooler-frames.log");
         // THERM-24: the fake Lenovo firmware (Custom mode, two fans topping at 5,100 RPM, the default table 1..10).
         File.WriteAllText(LaptopFake(root), LaptopState(255, [1, 2, 3, 4, 5, 6, 7, 8, 9, 10]));
+        // THERM-32: Space Station and the cooler's device entries, and the laptop's WMI fan methods, are fixtures too. Nothing
+        // answers at first: no device entries and no fan interface, so the earlier checks see only the fixture's fans.
+        File.WriteAllText(FlydigiFake(root), FlydigiState(false, false, ConsoleSid, new()));
+        File.WriteAllText(FanWmiFake(root), "{\"methods\":{}}");
         Process Service()
         {
             var start = new ProcessStartInfo(exe) { UseShellExecute = false, CreateNoWindow = true, RedirectStandardInput = true, RedirectStandardOutput = true, RedirectStandardError = true };
-            foreach (var a in new[] { "run", "--console", "--pipe", pipe, "--data", data, "--fixture", fixture, "--step-ms", "200", "--cooler-fake", coolerLog, "--thrm-pipe", thrmPipe, "--laptop-fake", LaptopFake(root) }) start.ArgumentList.Add(a);
+            foreach (var a in new[] { "run", "--console", "--pipe", pipe, "--data", data, "--fixture", fixture, "--step-ms", "200", "--cooler-fake", coolerLog, "--thrm-pipe", thrmPipe, "--laptop-fake", LaptopFake(root), "--flydigi-fake", FlydigiFake(root), "--fan-wmi-fake", FanWmiFake(root) }) start.ArgumentList.Add(a);
             var p = Process.Start(start)!;
             p.OutputDataReceived += (_, _) => { }; p.ErrorDataReceived += (_, e) => { if (e.Data != null) lock (errors) errors.AppendLine(e.Data); };
             p.BeginOutputReadLine(); p.BeginErrorReadLine();
@@ -423,6 +427,10 @@ public partial class MainWindow
 
             // THERM-14..18, THERM-22: Pathweft's own cooler control against the fake cooler (frames into a log), never a real device.
             await VerifyCooler(root, coolerLog, host, stopThrm, thrmServing, check);
+            // THERM-32: schedules, share codes, Flydigi Space Station and the laptop fan readers, on fixtures.
+            await VerifySchedulesAndShare(data, check);
+            await VerifyFlydigi(root, data, check);
+            await VerifyLaptopFanReaders(root, data, check);
 
             // THERM-12, THERM-21: get_thermals and the cooler tools on the --performance-mcp server, through the test pipe.
             await VerifyThermalsMcp(check);
@@ -527,6 +535,343 @@ public partial class MainWindow
     }
 
     static string LaptopFake(string root) => Path.Combine(root, "laptop-fake.json");
+    static string FlydigiFake(string root) => Path.Combine(root, "flydigi-fake.json");
+    static string FanWmiFake(string root) => Path.Combine(root, "fan-wmi.json");
+    const string ConsoleSid = "S-1-5-21-1000-2000-3000-1001";
+
+    /// The fake Flydigi host: nodes by name with their Security value (base64 or null), present, and the live descriptor.
+    static string FlydigiState(bool installed, bool running, string sid, Dictionary<string, (string Security, bool Present, string Live)> nodes) => JsonSerializer.Serialize(new
+    {
+        service_installed = installed, service_running = running, console_sid = sid,
+        nodes = nodes.ToDictionary(n => n.Key, n => (object)new { security = n.Value.Security, present = n.Value.Present, live = n.Value.Live }),
+    });
+
+    /// Replaces a fixture the service reads while it runs, in one step (a reader never sees half a file).
+    static async Task WriteFixture(string path, string text)
+    {
+        string temporary = path + ".new";
+        File.WriteAllText(temporary, text);
+        for (int i = 0; ; i++)
+        {
+            try { File.Move(temporary, path, true); return; }
+            catch (IOException) when (i < 50) { await Task.Delay(20); }
+            catch (UnauthorizedAccessException) when (i < 50) { await Task.Delay(20); }
+        }
+    }
+
+    static async Task<bool> UntilTrue(Func<Task<bool>> done, int ms)
+    {
+        var clock = Stopwatch.StartNew();
+        while (!await done()) { if (clock.ElapsedMilliseconds > ms) return false; await Task.Delay(200); }
+        return true;
+    }
+
+    static string Sddl(string base64) => base64 == null ? null : new System.Security.AccessControl.RawSecurityDescriptor(Convert.FromBase64String(base64), 0).GetSddlForm(System.Security.AccessControl.AccessControlSections.All);
+    static string Binary(string sddl)
+    {
+        var d = new System.Security.AccessControl.RawSecurityDescriptor(sddl);
+        var bytes = new byte[d.BinaryLength];
+        d.GetBinaryForm(bytes, 0);
+        return Convert.ToBase64String(bytes);
+    }
+
+    /// THRM's share code: B2C1. and the unpadded base64url of the zlib-compressed JSON.
+    static string ShareCode(string json)
+    {
+        using var packed = new MemoryStream();
+        using (var z = new System.IO.Compression.ZLibStream(packed, System.IO.Compression.CompressionLevel.Optimal, true)) z.Write(Encoding.UTF8.GetBytes(json));
+        return "B2C1." + Convert.ToBase64String(packed.ToArray()).TrimEnd('=').Replace('+', '-').Replace('/', '_');
+    }
+
+    static JsonDocument ShareJson(string code)
+    {
+        string body = code["B2C1.".Length..].Replace('-', '+').Replace('_', '/');
+        using var z = new System.IO.Compression.ZLibStream(new MemoryStream(Convert.FromBase64String(body + new string('=', (4 - body.Length % 4) % 4))), System.IO.Compression.CompressionMode.Decompress);
+        return JsonDocument.Parse(z);
+    }
+
+    static async Task Clock(string now)
+    {
+        using var c = new CancellationTokenSource(5000);
+        await HardwareClient.Shared.RequestAsync("cooler_clock", now == null ? new { } : new { now }, c.Token);
+    }
+
+    // THERM-32 (1) and (2): schedules and share codes against the running service, and the Cooling tab's panels.
+    async Task VerifySchedulesAndShare(string data, Action<bool, string> check)
+    {
+        var cooling = performance.CoolingViewForVerification;
+        await CoolerClient.SetAsync(new { profile = "performance" }, CancellationToken.None);
+        var start = (await CoolerStatusNow())?.Config;
+        var perf = start?.Profiles.First(p => p.Id == "performance");
+        var quietPoints = start?.Profiles.First(p => p.Id == "quiet").Points;
+        async Task<CoolerConfigInfo> Active(string id) =>
+            await UntilTrue(async () => (await CoolerStatusNow())?.Config?.ActiveProfile == id, 10000) ? (await CoolerStatusNow())?.Config : (await CoolerStatusNow())?.Config;
+        object Rule(string name, int[] days, string from, string to, string curve, bool on = true) => new { name, enabled = on, weekdays = days, start = from, end = to, profile = curve };
+        // 2026-12-16 is a Wednesday (3).
+        await Clock("2026-12-16T10:00:00");
+        await CoolerClient.SetAsync(new { schedule = new { enabled = true, rules = new[] { Rule("Day", [3], "09:00", "17:00", "quiet") } } }, CancellationToken.None);
+        var day = await Active("quiet");
+        string saved = null;
+        try { using var doc = JsonDocument.Parse(SharedText(Path.Combine(data, "cooler.json"))); saved = doc.RootElement.GetProperty("active_profile").GetString(); } catch (Exception e) when (e is IOException or JsonException or KeyNotFoundException) { }
+        string[] serviceLog = SharedLines(Path.Combine(data, "service.log"));
+        check(day is { ActiveProfile: "quiet", TargetTemp: 60 } && saved == "quiet" && serviceLog.Any(l => l.Contains("schedule Day made curve Quiet active")),
+            $"THERM-32 a period on the same day (Wednesday 09:00 to 17:00) makes its curve active at 10:00, saved, with the curve's own target: {day?.ActiveProfile} / {day?.TargetTemp} / {saved}");
+        await CoolerClient.SetAsync(new { profile = "performance" }, CancellationToken.None);
+        var overridden = await Active("quiet");
+        check(overridden?.ActiveProfile == "quiet", "THERM-32 while a period matches, choosing another curve is switched back at the next tick, as THRM does: " + overridden?.ActiveProfile);
+        await Clock("2026-12-16T18:00:00");
+        await CoolerClient.SetAsync(new { profile = "performance" }, CancellationToken.None);
+        await Task.Delay(2500);
+        var outside = (await CoolerStatusNow())?.Config;
+        check(outside?.ActiveProfile == "performance", "THERM-32 outside every period the active curve stays as chosen: " + outside?.ActiveProfile);
+        await Clock("2026-12-17T03:00:00");
+        await CoolerClient.SetAsync(new { schedule = new { enabled = true, rules = new[] { Rule("Night", [3], "22:00", "07:00", "quiet") } } }, CancellationToken.None);
+        var overnight = await Active("quiet");
+        await Clock("2026-12-17T23:00:00");
+        await CoolerClient.SetAsync(new { profile = "performance" }, CancellationToken.None);
+        await Task.Delay(2500);
+        var notThursday = (await CoolerStatusNow())?.Config;
+        check(overnight?.ActiveProfile == "quiet" && notThursday?.ActiveProfile == "performance",
+            $"THERM-32 a period from 22:00 to 07:00 on Wednesday runs overnight into Thursday 03:00, and not into Thursday 23:00: {overnight?.ActiveProfile} / {notThursday?.ActiveProfile}");
+        await Clock("2026-12-19T15:00:00");
+        await CoolerClient.SetAsync(new { schedule = new { enabled = true, rules = new[] { Rule("Off", [6], "00:00", "00:00", "quiet", on: false), Rule("Saturday", [6], "08:00", "08:00", "quiet"), Rule("Later", [6], "00:00", "23:59", "performance") } } }, CancellationToken.None);
+        var whole = await Active("quiet");
+        check(whole?.ActiveProfile == "quiet", "THERM-32 a start equal to the end matches the whole day (Saturday 15:00), the first matching period that is on wins and a period that is off is skipped: " + whole?.ActiveProfile);
+        await CoolerClient.SetAsync(new { schedule = new { enabled = false, rules = new[] { new { id = (string)null, name = "", enabled = true, weekdays = new[] { 9 }, start = "25:00", end = "x", profile = "nope" } } } }, CancellationToken.None);
+        var normalized = (await CoolerStatusNow())?.Config?.Schedule;
+        check(normalized is { Enabled: false, Rules: [{ Name: "Period 1", Start: "00:00", End: "23:59", Profile: "quiet" } n] } && n.Id == "schedule-1" && n.Weekdays.SequenceEqual([0, 1, 2, 3, 4, 5, 6]),
+            "THERM-32 a period is normalized as THRM does: id schedule-1, name Period 1, a bad start 00:00 and end 23:59, every day for no valid day, an unknown curve the active one: "
+            + string.Join(" ", normalized?.Rules.Select(x => $"{x.Id}|{x.Name}|{x.Start}|{x.End}|{x.Profile}|{string.Join(",", x.Weekdays)}") ?? []));
+
+        // The Schedules panel shows the periods; Add period and Remove change them; times typed in are sent.
+        await CoolerClient.SetAsync(new { profile = "performance", schedule = new { enabled = true, rules = new[] { Rule("Evening", [1, 2, 3, 4, 5], "18:00", "23:00", "quiet") } } }, CancellationToken.None);
+        await cooling.SchedulesForVerificationAsync();
+        string[] shown = cooling.ScheduleRowsForVerification;
+        Task<bool> Rows(Func<string[], bool> done) => UntilTrue(async () => { await cooling.RefreshAsync(); return done(cooling.ScheduleRowsForVerification); }, 5000);
+        await cooling.AddPeriodForVerificationAsync(); await Rows(x => x.Length == 2);
+        string[] added = cooling.ScheduleRowsForVerification;
+        await cooling.SetPeriodTimesForVerificationAsync(1, "6:30", "8:00"); await Rows(x => x.Length == 2 && x[1].Contains("|06:30|"));
+        var timed = (await CoolerStatusNow())?.Config?.Schedule;
+        await cooling.RemovePeriodForVerificationAsync(0); await Rows(x => x.Length == 1);
+        string[] removed = cooling.ScheduleRowsForVerification;
+        check(cooling.ScheduleOnForVerification && shown.SequenceEqual(["Evening|1,2,3,4,5|18:00|23:00|quiet|True"]) && added.Length == 2 && added[1] == "Period 2|0,1,2,3,4,5,6|22:00|07:00|performance|True"
+            && timed?.Rules is [_, { Start: "06:30", End: "08:00" }] && removed.Length == 1 && removed[0].StartsWith("Period 2|"),
+            "THERM-32 the Schedules panel shows the periods, Add period adds one (every day 22:00 to 07:00, the active curve), typed times are sent and Remove removes one: "
+            + string.Join(" / ", shown.Concat(added).Concat(removed)));
+        // An unsaved curve edit stays with its curve when a period makes another curve active; Save curve saves it there.
+        await CoolerClient.SetAsync(new { schedule = new { enabled = true, rules = new[] { Rule("Edit", [3], "09:00", "17:00", "quiet") } } }, CancellationToken.None);
+        await Clock("2026-12-16T08:00:00");
+        await CoolerClient.SetAsync(new { profile = "performance" }, CancellationToken.None);
+        await cooling.RefreshAsync();
+        var perfBefore = (await CoolerStatusNow())?.Config?.Profiles.First(p => p.Id == "performance").Points;
+        cooling.MarkCurveEditedForVerification();
+        await Clock("2026-12-16T10:00:00");
+        await Active("quiet");
+        await cooling.RefreshAsync();
+        bool kept = cooling.DirtyForVerification && cooling.EditedProfileForVerification == "performance" && cooling.ChipsForVerification.Contains("Unsaved edit of Performance");
+        await cooling.SaveCurveForVerification();
+        var afterSave = (await CoolerStatusNow())?.Config;
+        var perfAfter = afterSave?.Profiles.First(p => p.Id == "performance").Points;
+        check(kept && perfAfter?[0][1] == Math.Min(perfBefore[0][1] + 50, perfBefore[1][1]) && afterSave.Profiles.First(p => p.Id == "quiet").Points.SelectMany(x => x).SequenceEqual(quietPoints.SelectMany(x => x)) && afterSave.ActiveProfile == "quiet",
+            $"THERM-32 an unsaved curve edit is kept when a period makes another curve active, named on the Cooling tab, and Save curve saves it to the curve it was made on: {perfBefore?[0][1]} → {perfAfter?[0][1]}");
+        await CoolerClient.SetAsync(new { schedule = new { enabled = false, rules = Array.Empty<object>() } }, CancellationToken.None);
+        await Clock(null);
+        await CoolerClient.CurveAsync(new { profile = "performance", points = perf.Points }, CancellationToken.None);
+        await CoolerClient.SetAsync(new { profile = "performance" }, CancellationToken.None);
+
+        // (2) Share codes: Show code, the round trip with unique names, THRM's own code, and every refusal.
+        var before = (await CoolerStatusNow())?.Config;
+        string code = await cooling.ShowCodeForVerificationAsync();
+        bool shape = false;
+        try
+        {
+            using var doc = ShareJson(code);
+            var j = doc.RootElement;
+            shape = j.GetProperty("v").GetInt32() == 1 && j.GetProperty("a").GetString() == "performance" && j.GetProperty("p").GetArrayLength() == before.Profiles.Length
+                && j.GetProperty("p")[0].GetProperty("curve")[0].TryGetProperty("temperature", out _) && !code.Contains('=') && !code.Contains('+') && !code.Contains('/');
+        }
+        catch (Exception e) when (e is FormatException or InvalidDataException or JsonException or KeyNotFoundException or IndexOutOfRangeException) { }
+        check(code.StartsWith("B2C1.") && shape && cooling.CopyEnabledForVerification,
+            $"THERM-32 Show code gives every saved curve as B2C1. and unpadded base64url of zlib-compressed JSON (v 1, the active curve, each curve's points), with Copy: {code.Length} characters");
+        await cooling.ImportCodeForVerificationAsync(code);
+        var round = (await CoolerStatusNow())?.Config;
+        var copies = round?.Profiles.Where(p => before.Profiles.All(o => o.Id != p.Id)).ToArray() ?? [];
+        check(copies.Length == before.Profiles.Length && copies.Select(c => c.Name).SequenceEqual(before.Profiles.Select(o => o.Name + "2"))
+            && copies.Zip(before.Profiles).All(z => z.First.Points.SelectMany(x => x).SequenceEqual(z.Second.Points.SelectMany(x => x)) && z.First.Offsets.All(o => o == 0) && z.First.Id.Length == 9)
+            && round.ActiveProfile == copies[Array.FindIndex(before.Profiles, o => o.Id == "performance")].Id,
+            "THERM-32 importing the code back adds each curve with a new id, a unique name (a taken name gets 2), the same points, no learned adjustments, and makes the copy of its active curve active: " + string.Join(", ", copies.Select(c => c.Name)));
+        // THRM's own export (Go's encoding/json field order, zlib): an empty name, an invalid curve, the active one second.
+        string thrm = ShareCode("{\"v\":1,\"a\":\"night\",\"p\":[{\"id\":\"bad\",\"name\":\"Bad\",\"curve\":[{\"temperature\":30,\"rpm\":1}]},{\"id\":\"x\",\"name\":\"\",\"curve\":[{\"temperature\":30,\"rpm\":1000},{\"temperature\":80,\"rpm\":3000}]},{\"id\":\"night\",\"name\":\"Night\",\"curve\":[{\"temperature\":40,\"rpm\":1200},{\"temperature\":90,\"rpm\":2400}]}]}");
+        var thrmAnswer = await CoolerClient.ImportCodeAsync(" " + thrm[..20] + "\n " + thrm[20..] + " ", CancellationToken.None);
+        var fromThrm = (await CoolerStatusNow())?.Config;
+        var newOnes = fromThrm?.Profiles.Where(p => round.Profiles.All(o => o.Id != p.Id)).ToArray() ?? [];
+        check(newOnes.Select(p => p.Name).SequenceEqual(["Import2", "Night"]) && fromThrm.ActiveProfile == newOnes[1].Id && thrmAnswer?.Profile == newOnes[1].Id,
+            "THERM-32 a THRM share code (with line breaks pasted in) imports its valid curves, an empty name as Import<n>, skips the invalid one and makes the code's active curve active: " + string.Join(", ", newOnes.Select(p => p.Name)));
+        var refusals = new List<string>();
+        int countBefore = fromThrm.Profiles.Length;
+        foreach (string bad in new[] { "", "C2B1.abc", "B2C1.!!!", "B2C1." + Convert.ToBase64String(Encoding.UTF8.GetBytes("not zlib")).TrimEnd('='),
+            ShareCode(new string(' ', 1_100_000)), ShareCode("{not json"), ShareCode("{\"v\":2,\"p\":[]}"), ShareCode("{\"v\":1,\"p\":[{\"id\":\"a\",\"name\":\"A\",\"curve\":[{\"temperature\":30,\"rpm\":1}]}]}") })
+        {
+            try { await CoolerClient.ImportCodeAsync(bad, CancellationToken.None); refusals.Add("accepted"); }
+            catch (InvalidOperationException e) { refusals.Add(e.Message); }
+        }
+        var afterRefusals = (await CoolerStatusNow())?.Config;
+        check(refusals.Count == 8 && refusals.All(m => m != "accepted") && afterRefusals?.Profiles.Length == countBefore && afterRefusals.ActiveProfile == fromThrm.ActiveProfile,
+            "THERM-32 an empty code, a wrong prefix, bad base64, data that does not unpack, more than 1 MiB unpacked, not JSON, version 2 and a code without a usable curve are each refused and change nothing: " + string.Join(" | ", refusals));
+        foreach (var extra in afterRefusals.Profiles.Where(p => before.Profiles.All(o => o.Id != p.Id)))
+            await CoolerClient.CurveAsync(new { profile = extra.Id, delete = true }, CancellationToken.None);
+        await CoolerClient.SetAsync(new { profile = "performance" }, CancellationToken.None);
+    }
+
+    // THERM-32 (3): Flydigi Space Station on the fixture: status, apply with backup, a new device entry, revert with and
+    // without a backup, and the refusal with nobody signed in.
+    async Task VerifyFlydigi(string root, string data, Action<bool, string> check)
+    {
+        var cooling = performance.CoolingViewForVerification;
+        string fake = FlydigiFake(root), backup = Path.Combine(data, "flydigi-compat-backup.json");
+        const string A = "VID_37D7&PID_1002&MI_00\\8&1a2b3c4d&0&0000", B = "VID_37D7&PID_1002&MI_01\\8&1a2b3c4d&0&0001", C = "VID_37D7&PID_1003&MI_00\\9&5e6f7a8b&0&0000";
+        string oldA = Binary("O:BAG:SYD:(A;;GA;;;SY)(A;;GA;;;BA)");
+        string expected = new System.Security.AccessControl.RawSecurityDescriptor($"O:BAG:BAD:P(D;;GA;;;SY)(A;;GA;;;BA)(A;;GRGWGX;;;IU)(A;;GRGWGX;;;{ConsoleSid})").GetSddlForm(System.Security.AccessControl.AccessControlSections.All);
+        Dictionary<string, (string Security, bool Present, string Live)> Nodes()
+        {
+            using var doc = JsonDocument.Parse(SharedText(fake));
+            return doc.RootElement.GetProperty("nodes").EnumerateObject().ToDictionary(n => n.Name, n => (
+                n.Value.GetProperty("security").ValueKind == JsonValueKind.String ? n.Value.GetProperty("security").GetString() : null,
+                n.Value.GetProperty("present").GetBoolean(),
+                n.Value.TryGetProperty("live", out var l) && l.ValueKind == JsonValueKind.String ? l.GetString() : null));
+        }
+        await WriteFixture(fake, FlydigiState(true, true, ConsoleSid, new() { [A] = (oldA, true, null), [B] = (null, false, null) }));
+        // Turning the setting off when it is already off refreshes the status at once (nothing carries the descriptor).
+        await CoolerClient.SetAsync(new { flydigi_compat = false }, CancellationToken.None);
+        await cooling.RefreshAsync();
+        var running = (await CoolerStatusNow())?.Flydigi;
+        check(running is { Supported: true, ServiceInstalled: true, ServiceRunning: true, Nodes: 2, Applied: 0, Present: 1 } && cooling.ChipsForVerification.Contains("Flydigi Space Station is running")
+            && cooling.FlydigiSettingShownForVerification && Nodes()[A].Security == oldA,
+            $"THERM-32 cooler_status reports Space Station's service and the cooler's device entries, and the Cooling tab warns while the setting is off: {running?.Nodes} entries, {running?.Present} present / " + string.Join(", ", cooling.ChipsForVerification.Where(c => c.Contains("Flydigi"))));
+
+        await CoolerClient.SetAsync(new { flydigi_compat = true }, CancellationToken.None);
+        await cooling.RefreshAsync();
+        var on = await CoolerStatusNow();
+        var nodes = Nodes();
+        string backupText = File.Exists(backup) ? SharedText(backup) : "";
+        bool remembered = false;
+        try
+        {
+            using var b = JsonDocument.Parse(backupText);
+            var entries = b.RootElement.EnumerateArray().ToDictionary(e => e.GetProperty("instanceId").GetString(), e => (e.GetProperty("hadValue").GetBoolean(), e.GetProperty("value").GetString()));
+            remembered = entries.Count == 2 && entries["HID\\" + A] == (true, oldA) && entries["HID\\" + B] == (false, "");
+        }
+        catch (Exception e) when (e is JsonException or KeyNotFoundException or InvalidOperationException) { }
+        check(on?.Config?.FlydigiCompat == true && on.Flydigi is { Applied: 2, Nodes: 2, Effective: false, NeedsReconnect: true } && Sddl(nodes[A].Security) == expected && Sddl(nodes[B].Security) == expected
+            && remembered && !cooling.ChipsForVerification.Contains("Flydigi Space Station is running") && cooling.FlydigiStateForVerification.Contains("unplug the cooler"),
+            "THERM-32 the setting writes THRM's descriptor with the console user to every device entry, remembers each earlier value in THRM's backup format and says the cooler needs reconnecting: " + cooling.FlydigiStateForVerification);
+
+        // A cooler plugged into another port (a new entry) gets it within 30 s; the cooler reconnected: the rule is in force.
+        string written = nodes[A].Security;
+        await WriteFixture(fake, FlydigiState(true, true, ConsoleSid, new() { [A] = (written, true, Binary("D:P(D;;GA;;;SY)(A;;GA;;;BA)")), [B] = (written, false, null), [C] = (null, true, Binary("D:P(D;;GA;;;SY)(A;;GA;;;BA)")) }));
+        CoolerInfo grown = null;
+        bool given = await UntilTrue(async () => (grown = await CoolerStatusNow())?.Flydigi is { Applied: 3, Nodes: 3, Effective: true, NeedsReconnect: false }, 40000);
+        await cooling.RefreshAsync();
+        check(given && Sddl(Nodes()[C].Security) == expected && SharedLines(Path.Combine(data, "service.log")).Any(l => l.Contains("Flydigi compatibility given to new device entries")) && cooling.FlydigiStateForVerification.Contains("In force"),
+            $"THERM-32 while on, a new device entry gets the descriptor within 30 s, and once the cooler is reconnected it is in force: {grown?.Flydigi?.Applied}/{grown?.Flydigi?.Nodes} / " + cooling.FlydigiStateForVerification);
+
+        await CoolerClient.SetAsync(new { flydigi_compat = false }, CancellationToken.None);
+        nodes = Nodes();
+        var reverted = await CoolerStatusNow();
+        check(reverted?.Config?.FlydigiCompat == false && nodes[A].Security == oldA && nodes[B].Security == null && nodes[C].Security == null && !File.Exists(backup) && reverted.Flydigi is { Applied: 0 },
+            "THERM-32 turning it off puts each remembered value back (removes it where there was none) and deletes the backup");
+
+        // Without a backup (THRM set it): only a value that is exactly the descriptor is removed.
+        await WriteFixture(fake, FlydigiState(true, true, ConsoleSid, new() { [A] = (written, true, null), [B] = (oldA, false, null) }));
+        await CoolerClient.SetAsync(new { flydigi_compat = false }, CancellationToken.None);
+        nodes = Nodes();
+        check(nodes[A].Security == null && nodes[B].Security == oldA,
+            "THERM-32 turning it off without a backup (THRM had set it) removes only a value that is exactly the descriptor and leaves another alone");
+
+        await WriteFixture(fake, FlydigiState(true, false, null, new() { [A] = (oldA, true, null) }));
+        string refused = null;
+        try { await CoolerClient.SetAsync(new { flydigi_compat = true }, CancellationToken.None); } catch (InvalidOperationException e) { refused = e.Message; }
+        var still = await CoolerStatusNow();
+        check(refused?.Contains("Nobody is signed in") == true && still?.Config?.FlydigiCompat == false && Nodes()[A].Security == oldA,
+            "THERM-32 with nobody signed in at the console the setting is refused and nothing is written or saved: " + refused);
+        await WriteFixture(fake, FlydigiState(false, false, ConsoleSid, new()));
+        await CoolerClient.SetAsync(new { flydigi_compat = false }, CancellationToken.None);
+    }
+
+    // THERM-32 (4): the laptop fan readers on the fake WMI table: THRM's order, decoding, a missing GPU fan, the 12,000 RPM
+    // limit, keeping the reader that answered, the 30 s wait after three failures and giving up after three probes.
+    async Task VerifyLaptopFanReaders(string root, string data, Action<bool, string> check)
+    {
+        string fake = FanWmiFake(root), calls = fake + ".calls";
+        static string Uni(int cpu, int gpu) => $"\"1099511628900\":{(cpu & 0xff) << 8 | cpu >> 8 & 0xff},\"1099511628908\":{(gpu & 0xff) << 8 | gpu >> 8 & 0xff}";
+        const string Asus = "\"AsusAtkWmi_WMNB.DSTS\":{\"1114131\":65570,\"1114132\":\"error\"}";
+        const string Older = "\"LENOVO_FAN_METHOD.Fan_GetCurrentFanSpeed\":{\"0\":3300,\"1\":3200}";
+        const string Current = "\"LENOVO_OTHER_METHOD.GetFeatureValue\":{\"67305473\":3100,\"67305474\":3000}";
+        string Table(string methods, double skew = 0) => "{\"methods\":{" + methods + "},\"lenovo_max\":{\"1\":5100,\"2\":5000},\"skew_s\":" + skew.ToString(CultureInfo.InvariantCulture) + "}";
+        async Task<string> Reader()
+        {
+            using var c = new CancellationTokenSource(3000);
+            try { return await HardwareClient.Shared.RequestAsync("health", null, c.Token) is { } h ? HardwareClient.Text(h, "laptop_fan_reader") : null; }
+            catch (Exception e) when (e is InvalidOperationException or OperationCanceledException) { return null; }
+        }
+        async Task<HardwareFan[]> LaptopFans()
+        {
+            using var c = new CancellationTokenSource(3000);
+            try { return (await HardwareClient.SnapshotAsync(c.Token))?.Reading.Fans.Where(f => f.Rpm is 3456 or 2345 or 3400 or 3300 or 3200 or 3100 or 3000).ToArray() ?? []; }
+            catch (Exception e) when (e is InvalidOperationException or OperationCanceledException) { return []; }
+        }
+        string[] Calls() { try { return SharedLines(calls); } catch (IOException) { return []; } }
+        async Task<(string Reader, HardwareFan[] Fans, string[] Calls)> Fresh(string table, string want, int cpuRpm)
+        {
+            await WriteFixture(fake, table);
+            int mark = Calls().Length;
+            using (var c = new CancellationTokenSource(3000)) await HardwareClient.Shared.RequestAsync("laptop_fans_reset", null, c.Token);
+            string got = null; HardwareFan[] fans = [];
+            await UntilTrue(async () => (got = await Reader()) == want && (fans = await LaptopFans()) is [{ } first, ..] && first.Rpm == cpuRpm, 10000);
+            return (got, fans, Calls()[Math.Min(mark, Calls().Length)..]);
+        }
+        static string F(HardwareFan[] fans) => string.Join(", ", fans.Select(f => $"{f.Name} {f.Rpm} max {f.Max}"));
+
+        var uni = await Fresh(Table($"\"AcpiTest_MULong.GetSetULong\":{{{Uni(3456, 2345)}}},{Asus},{Older},{Current}"), "Uniwill WMI EC", 3456);
+        check(uni.Reader == "Uniwill WMI EC" && uni.Fans is [{ Name: "CPU fan", Rpm: 3456, Max: null }, { Name: "GPU fan", Rpm: 2345 }] && uni.Calls.All(l => l.StartsWith("AcpiTest_MULong.GetSetULong ")) && SharedLines(Path.Combine(data, "service.log")).Any(l => l.Contains("Laptop fans: reading through Uniwill WMI EC.")),
+            "THERM-32 with every reader available Uniwill's comes first, its EC registers read big-endian (function code 1, a read), it alone is asked and the log names it: " + F(uni.Fans));
+        var asus = await Fresh(Table($"{Asus},{Older},{Current}"), "ASUS ATK WMI", 3400);
+        check(asus.Reader == "ASUS ATK WMI" && asus.Fans is [{ Name: "CPU fan", Rpm: 3400 }] && asus.Calls.FirstOrDefault()?.StartsWith("AcpiTest_MULong") == true,
+            "THERM-32 without Uniwill's interface ASUS's DSTS answers next (presence bit, hundreds of RPM), and a GPU fan that does not answer is left out: " + F(asus.Fans));
+        var older = await Fresh(Table($"{Older},{Current}"), "Lenovo WMI", 3300);
+        check(older.Reader == "Lenovo WMI" && older.Fans is [{ Name: "CPU fan", Rpm: 3300, Max: 5100 }, { Name: "GPU fan", Rpm: 3200, Max: 5000 }],
+            "THERM-32 then the older Lenovo method, with each fan's maximum from Lenovo's fan table: " + F(older.Fans));
+        var current = await Fresh(Table(Current), "Lenovo WMI (current)", 3100);
+        check(current.Reader == "Lenovo WMI (current)" && current.Fans is [{ Name: "CPU fan", Rpm: 3100 }, { Name: "GPU fan", Rpm: 3000 }],
+            "THERM-32 then the current Lenovo method (GetFeatureValue 0x04030001 and 0x04030002): " + F(current.Fans));
+        var limit = await Fresh(Table($"\"AcpiTest_MULong.GetSetULong\":{{{Uni(13000, 2345)}}},{Asus}"), "ASUS ATK WMI", 3400);
+        check(limit.Reader == "ASUS ATK WMI" && limit.Fans is [{ Rpm: 3400 }], "THERM-32 a speed above 12,000 RPM fails the read, so the next reader is used: " + limit.Reader);
+
+        // Kept: Uniwill answers, then fails; ASUS is never tried. Three failures in a row wait 30 s (the fake's clock skips ahead).
+        var kept = await Fresh(Table($"\"AcpiTest_MULong.GetSetULong\":{{{Uni(3456, 2345)}}},{Asus}"), "Uniwill WMI EC", 3456);
+        int failMark = Calls().Length;
+        await WriteFixture(fake, Table($"\"AcpiTest_MULong.GetSetULong\":{{\"1099511628900\":\"error\"}},{Asus}"));
+        bool waiting = await UntilTrue(async () => await Task.FromResult(SharedLines(Path.Combine(data, "service.log")).Any(l => l.Contains("Uniwill WMI EC failed 3 times in a row; trying again in 30 s"))), 15000);
+        int waitMark = Calls().Length;
+        await Task.Delay(5000);
+        int duringWait = Calls().Length - waitMark;
+        bool stillKept = await Reader() == "Uniwill WMI EC" && Calls()[failMark..].All(l => l.StartsWith("AcpiTest_MULong"));
+        await WriteFixture(fake, Table($"\"AcpiTest_MULong.GetSetULong\":{{{Uni(3456, 2345)}}},{Asus}", skew: 31));
+        bool back = await UntilTrue(async () => (await LaptopFans()) is [{ Rpm: 3456 }, { Rpm: 2345 }], 10000);
+        check(kept.Reader == "Uniwill WMI EC" && waiting && duringWait == 0 && stillKept && back,
+            $"THERM-32 the reader that answered is kept when it fails (ASUS is not tried), three failures in a row wait 30 s without calls ({duringWait} during the wait) and it is read again after the wait");
+
+        // Giving up: no interface answers three probes; the reader stops asking for the run.
+        int noneBefore = SharedLines(Path.Combine(data, "service.log")).Count(l => l.Contains("Laptop fans: no supported fan interface"));
+        await WriteFixture(fake, "{\"methods\":{}}");
+        using (var c = new CancellationTokenSource(3000)) await HardwareClient.Shared.RequestAsync("laptop_fans_reset", null, c.Token);
+        int probeMark = Calls().Length;
+        bool gaveUp = await UntilTrue(async () => await Task.FromResult(SharedLines(Path.Combine(data, "service.log")).Count(l => l.Contains("Laptop fans: no supported fan interface")) > noneBefore), 15000);
+        int afterGiveUp = Calls().Length;
+        await Task.Delay(4500);
+        check(gaveUp && Calls().Length == afterGiveUp && afterGiveUp - probeMark is 12 or 13 && await Reader() == null && (await LaptopFans()).Length == 0,
+            $"THERM-32 when no reader answers three probes there are no laptop fans for the run and nothing more is asked ({afterGiveUp - probeMark} calls: four readers, three times)");
+    }
 
     // Shaped like Lenovo's tables: the top two levels far apart (4,400 and 5,100 RPM).
     static readonly int[] LaptopLevelRpm = [1700, 2000, 2200, 2400, 2600, 2900, 3200, 3600, 4400, 5100];
@@ -571,6 +916,7 @@ public partial class MainWindow
                              "noiseProfile":[{"rpm":1000,"db":20},{"rpm":1500,"db":20.5},{"rpm":2000,"db":21},{"rpm":2500,"db":31},{"rpm":3000,"db":31.5},{"rpm":3500,"db":32}]},
              "disableGpuMonitoring":false,"cpuSensor":"cpu/Test CPU/CPU Package",
              "lightStrip":{"mode":"smart_temp","brightness":80,"smartTempBands":[{"minTemp":0,"preset":1},{"minTemp":80,"preset":3}]},
+             "timeCurveSchedule":{"enabled":false,"rules":[{"id":"night","name":"Night","enabled":true,"weekdays":[5,1,1,8],"startTime":"22:00","endTime":"07:00","curveProfileId":"quiet"}]},
              "gearLight":true,"powerOnStart":true,"smartStartStop":"immediate","suspendTurnOff":false}
             """);
         Environment.SetEnvironmentVariable("PATHWEFT_VERIFY_THRM_CONFIG", thrmConfig);
@@ -581,6 +927,8 @@ public partial class MainWindow
         check(imported is { Enabled: false } && cfg is { Mode: "curve", ActiveProfile: "performance", Gear: "performance", Lights: "smart_temp", Brightness: 80, GearLight: true, PowerOnStart: true, SmartStartStop: "immediate", Imported: not null }
             && cfg.Profiles.Length == 2 && cfg.Active.Points.Length == 4 && cfg.Active.Offsets.SequenceEqual([0, 40, 60, 0]) && cooling.ResultForVerification?.StartsWith("Saved") == true,
             "THERM-18 Import THRM settings brings the curves with their learned offsets, the gear, lights and options; control stays off: " + cooling.ResultForVerification);
+        check(cfg?.Schedule is { Enabled: false, Rules: [{ Id: "night", Name: "Night", Enabled: true, Start: "22:00", End: "07:00", Profile: "quiet" } night] } && night.Weekdays.SequenceEqual([1, 5]),
+            "THERM-32 Import THRM settings brings THRM's schedule (timeCurveSchedule), its days deduplicated and sorted: " + string.Join(" ", cfg?.Schedule.Rules.Select(x => $"{x.Id}|{x.Name}|{string.Join(",", x.Weekdays)}|{x.Start}|{x.End}|{x.Profile}") ?? []));
         {
             // THERM-31: THRM's per-curve targets and bias, its global offsets for a curve missing from the per-curve map, the
             // noise profile and the sensor choice come along.

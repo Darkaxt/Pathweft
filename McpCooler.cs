@@ -12,7 +12,37 @@ namespace FileExplorer;
 // invalid curve) and Pathweft reads cooler_status back: Confirmed, Not confirmed, Not applied, Nothing to change or Declined.
 internal static partial class McpTools
 {
-    static readonly string[] CoolerBooleans=["enabled","gear_light","power_on_start","suspend_turn_off","follow_cooler_button","laptop_follow","learning"];
+    static readonly string[] CoolerBooleans=["enabled","gear_light","power_on_start","suspend_turn_off","follow_cooler_button","laptop_follow","learning","flydigi_compat"];
+    const int CoolerShareCodeMax=200000;
+    static readonly string[] DayShort=["Sun","Mon","Tue","Wed","Thu","Fri","Sat"];
+
+    // THERM-32: a schedule in one line: on or off, then each rule as name, days, start-end and curve.
+    static string ScheduleText(CoolerConfigInfo c,CoolerScheduleInfo s)=>(s.Enabled?"on":"off")+(s.Rules.Length==0?"; no periods":"; "+string.Join("; ",s.Rules.Select(r=>
+        $"{r.Name} {(r.Weekdays.Length==7?"every day":string.Join(" ",r.Weekdays.Select(d=>DayShort[d])))} {r.Start}-{r.End} {c.Profiles.FirstOrDefault(p=>p.Id==r.Profile)?.Name??r.Profile}{(r.Enabled?"":" (off)")}")));
+
+    // THERM-32: set_cooler schedule; curves by id or name; the service normalizes the rest as THRM does.
+    static CoolerScheduleInfo ScheduleArgument(CoolerConfigInfo c,JsonElement raw)
+    {
+        if(raw.ValueKind!=JsonValueKind.Object)throw new ArgumentException("schedule is {enabled, rules: [{name, enabled, weekdays, start, end, profile}]}");
+        bool enabled=raw.TryGetProperty("enabled",out var e)?e.ValueKind switch{JsonValueKind.True=>true,JsonValueKind.False=>false,_=>throw new ArgumentException("schedule.enabled is true or false")}:c.Schedule.Enabled;
+        var rules=new List<CoolerScheduleRule>();
+        if(raw.TryGetProperty("rules",out var list))
+        {
+            if(list.ValueKind!=JsonValueKind.Array||list.GetArrayLength()>64)throw new ArgumentException("schedule.rules is a list of at most 64 rules");
+            foreach(var r in list.EnumerateArray())
+            {
+                if(r.ValueKind!=JsonValueKind.Object)throw new ArgumentException("each schedule rule is an object");
+                string Str(string k)=>r.TryGetProperty(k,out var v)&&v.ValueKind==JsonValueKind.String?v.GetString():null;
+                string p=Str("profile");
+                var curve=p==null?c.Active:c.Profiles.FirstOrDefault(x=>x.Id==p)??c.Profiles.FirstOrDefault(x=>string.Equals(x.Name,p,StringComparison.OrdinalIgnoreCase))
+                    ??throw new ArgumentException("Unknown curve "+p+"; the curves are "+string.Join(", ",c.Profiles.Select(x=>$"{x.Name} ({x.Id})")));
+                int[] days=r.TryGetProperty("weekdays",out var d)&&d.ValueKind==JsonValueKind.Array?d.EnumerateArray().Select(x=>x.TryGetInt32(out int n)&&n is >=0 and <=6?n:throw new ArgumentException("weekdays are 0 (Sunday) to 6")).ToArray():[];
+                rules.Add(new(Str("id"),Str("name")??"",!r.TryGetProperty("enabled",out var on)||on.ValueKind!=JsonValueKind.False,days,Str("start")??"00:00",Str("end")??"23:59",curve?.Id));
+            }
+        }
+        else rules.AddRange(c.Schedule.Rules);
+        return new(enabled,rules.ToArray());
+    }
     static readonly Dictionary<string,string[]> CoolerChoices=new()
     {
         ["mode"]=CoolerClient.Modes,["gear"]=CoolerClient.Gears,["level"]=CoolerClient.Levels,["temp_source"]=["max","cpu","gpu"],
@@ -40,14 +70,14 @@ internal static partial class McpTools
         "profile"=>c.Active?.Name??c.ActiveProfile,"temp_source"=>c.TempSource,"lights"=>c.Lights,"brightness"=>c.Brightness.ToString(CultureInfo.InvariantCulture),
         "light_speed"=>c.LightSpeed,"colours"=>string.Join(" ",c.Colours).ToUpperInvariant(),"gear_light"=>c.GearLight?"on":"off","power_on_start"=>c.PowerOnStart?"on":"off",
         "smart_start_stop"=>c.SmartStartStop,"suspend_turn_off"=>c.SuspendTurnOff?"on":"off","follow_cooler_button"=>c.FollowCoolerButton?"on":"off","laptop_follow"=>c.LaptopFollow?"on":"off",
-        "learning"=>c.Learning?"on":"off","learning_bias"=>c.LearningBias,_=>null
+        "learning"=>c.Learning?"on":"off","learning_bias"=>c.LearningBias,"flydigi_compat"=>c.FlydigiCompat?"on":"off","schedule"=>ScheduleText(c,c.Schedule),_=>null
     };
 
     static async Task<object> SetCooler(Arguments arguments,CancellationToken cancel)
     {
         var info=await CoolerStatus(cancel);
         var c=info.Config??throw new InvalidOperationException("The hardware service sent no cooler settings");
-        var fields=new Dictionary<string,object>();var wanted=new Dictionary<string,string>();
+        var fields=new Dictionary<string,object>();var wanted=new Dictionary<string,string>();CoolerScheduleInfo sentSchedule=null;
         foreach(var key in Allowed["set_cooler"].Where(arguments.Has))
         {
             if(CoolerBooleans.Contains(key)){bool on=arguments.Flag(key);fields[key]=on;wanted[key]=on?"on":"off";}
@@ -74,6 +104,11 @@ internal static partial class McpTools
                 var colours=list.EnumerateArray().Select(x=>x.GetString().TrimStart('#').ToUpperInvariant()).ToArray();
                 fields[key]=colours;wanted[key]=string.Join(" ",colours);
             }
+            else if(key=="schedule")
+            {
+                var schedule=ScheduleArgument(c,arguments.Raw(key)??default);
+                fields[key]=schedule.Request();wanted[key]=ScheduleText(c,schedule);sentSchedule=schedule;
+            }
         }
         if(fields.Count==0)throw new ArgumentException("Give at least one setting to change");
         if(fields.TryGetValue("level",out _)&&!fields.ContainsKey("gear"))wanted["gear"]=c.Gear;
@@ -81,7 +116,7 @@ internal static partial class McpTools
         var shown=new{state=info.State,model=info.Model,changes=rows.Select(r=>new{setting=r.Setting,before=r.Before,proposed=r.After}).ToArray()};
         if(rows.All(r=>r.Before==r.After))return McpReview.Answer("Nothing to change","The cooler is already set like this.",shown,rows.ToDictionary(r=>r.Setting,r=>r.Before));
         var (outcome,timedOut)=await McpReview.Show(t=>CoolerChangeWindow.Ask("Change the cooler settings?",info,rows,()=>CoolerClient.SetAsync(fields,CancellationToken.None),
-            after=>after.Config is {} a&&wanted.All(w=>CoolerValue(a,w.Key)==w.Value),t),cancel);
+            after=>after.Config is {} a&&wanted.All(w=>w.Key=="schedule"?a.Schedule.Enabled==sentSchedule.Enabled&&a.Schedule.Rules.Length==sentSchedule.Rules.Length:CoolerValue(a,w.Key)==w.Value),t),cancel);
         if(outcome==null)return McpReview.Answer("Declined",Unanswered(timedOut,cancel),shown,rows.ToDictionary(r=>r.Setting,r=>r.Before));
         return McpReview.Answer(outcome.State,outcome.Detail,shown,outcome.After?.Config is {} cfg?wanted.Keys.ToDictionary(k=>k,k=>CoolerValue(cfg,k)):null);
     }
@@ -93,6 +128,23 @@ internal static partial class McpTools
     {
         var info=await CoolerStatus(cancel);
         var c=info.Config??throw new InvalidOperationException("The hardware service sent no cooler settings");
+        // THERM-32: share codes. Export changes nothing, so it needs no review; an import is reviewed like any other change.
+        bool export=arguments.Has("export")&&arguments.Flag("export");string importCode=arguments.Text("import_code",max:CoolerShareCodeMax)?.Trim();
+        if(export||importCode!=null)
+        {
+            if(export&&importCode!=null||new[]{"profile","name","points","activate","delete"}.Any(arguments.Has))throw new ArgumentException("export and import_code each go alone");
+            if(export)return new{state="Exported",code=await CoolerClient.ExportCodeAsync(cancel),curves=c.Profiles.Select(p=>p.Name).ToArray(),active=c.Active?.Name};
+            if(!importCode.StartsWith("B2C1.",StringComparison.Ordinal))throw new ArgumentException("import_code is a share code starting with B2C1.");
+            var importRows=new[]{new CoolerChangeWindow.Change("curves",string.Join(", ",c.Profiles.Select(p=>p.Name)),"adds the share code's curves"),new CoolerChangeWindow.Change("active curve",c.Active?.Name,"the code's active curve")};
+            var importShown=new{state=info.State,changes=importRows.Select(r=>new{setting=r.Setting,before=r.Before,proposed=r.After}).ToArray()};
+            string madeActive=null;
+            var (imported,importTimedOut)=await McpReview.Show(t=>CoolerChangeWindow.Ask("Import these fan curves?",info,importRows,
+                async()=>{var answer=await CoolerClient.ImportCodeAsync(importCode,CancellationToken.None);madeActive=answer?.Profile;return answer;},
+                after=>after.Config is {} a&&a.Profiles.Length>c.Profiles.Length&&a.ActiveProfile==madeActive,t),cancel);
+            if(imported==null)return McpReview.Answer("Declined",Unanswered(importTimedOut,cancel),importShown,null);
+            var added=imported.After?.Config?.Profiles.Where(p=>c.Profiles.All(o=>o.Id!=p.Id)).Select(p=>new{profile=p.Id,name=p.Name,points=p.Points}).ToArray();
+            return McpReview.Answer(imported.State,imported.Detail,importShown,added==null?null:new{added,active=imported.After.Config.Active?.Name});
+        }
         string profile=arguments.Text("profile",max:64),name=arguments.Text("name",max:40)?.Trim();
         bool delete=arguments.Has("delete")&&arguments.Flag("delete"),activate=arguments.Has("activate")&&arguments.Flag("activate");
         var curve=profile==null?null:c.Profiles.FirstOrDefault(x=>x.Id==profile)??c.Profiles.FirstOrDefault(x=>string.Equals(x.Name,profile,StringComparison.OrdinalIgnoreCase))
@@ -175,7 +227,7 @@ internal sealed class CoolerChangeWindow : Window
     {
         "enabled"=>"Pathweft controls the cooler","mode"=>"Mode","gear"=>"Gear","level"=>"Gear level","rpm"=>"Fixed speed (RPM)","profile"=>"Active curve",
         "temp_source"=>"Curve temperature","lights"=>"Lights","brightness"=>"Brightness","light_speed"=>"Light speed","colours"=>"Light colours",
-        "gear_light"=>"Gear light","power_on_start"=>"Start with the PC","smart_start_stop"=>"Smart start/stop","suspend_turn_off"=>"Off while asleep","follow_cooler_button"=>"Follow the cooler's button","laptop_follow"=>"Laptop fans follow the cooler","learning"=>"Learn from the temperatures","learning_bias"=>"Learning bias",
+        "gear_light"=>"Gear light","power_on_start"=>"Start with the PC","smart_start_stop"=>"Smart start/stop","suspend_turn_off"=>"Off while asleep","follow_cooler_button"=>"Follow the cooler's button","laptop_follow"=>"Laptop fans follow the cooler","learning"=>"Learn from the temperatures","learning_bias"=>"Learning bias","schedule"=>"Schedule","flydigi_compat"=>"Space Station compatibility",
         _=>char.ToUpperInvariant(setting[0])+setting[1..]
     };
 

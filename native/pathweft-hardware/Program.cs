@@ -40,7 +40,7 @@ internal static class Program
         var options = new Dictionary<string, string>(StringComparer.Ordinal);
         for (int i = 2; i < args.Length; i += 2)
         {
-            if (i + 1 == args.Length || args[i] is not ("--pipe" or "--data" or "--fixture" or "--step-ms" or "--cooler-fake" or "--thrm-pipe" or "--laptop-fake") || !options.TryAdd(args[i], args[i + 1]))
+            if (i + 1 == args.Length || args[i] is not ("--pipe" or "--data" or "--fixture" or "--step-ms" or "--cooler-fake" or "--thrm-pipe" or "--laptop-fake" or "--flydigi-fake" or "--fan-wmi-fake") || !options.TryAdd(args[i], args[i + 1]))
                 throw new ArgumentException("Invalid console options.");
         }
         if (!options.TryGetValue("--pipe", out string pipe) || string.IsNullOrWhiteSpace(pipe) || pipe.Contains('\\') || pipe.Contains('/') ||
@@ -57,13 +57,16 @@ internal static class Program
         options.TryGetValue("--thrm-pipe", out string thrmPipe);
         // Nor the laptop's firmware: only the fake (THERM-24), a state file the verification controls.
         options.TryGetValue("--laptop-fake", out string laptopFake);
+        // Nor the cooler's device entries or the laptop's WMI fan methods (THERM-32): only fixtures.
+        options.TryGetValue("--flydigi-fake", out string flydigiFake);
+        options.TryGetValue("--fan-wmi-fake", out string fanWmiFake);
         Directory.CreateDirectory(directory);
         using var stop = new CancellationTokenSource();
         ConsoleCancelEventHandler handler = (_, e) => { e.Cancel = true; stop.Cancel(); };
         Console.CancelKeyPress += handler;
         try
         {
-            var run = Run(directory, pipe, fixture, step, stop.Token, console: true, coolerFake, thrmPipe, laptopFake);
+            var run = Run(directory, pipe, fixture, step, stop.Token, console: true, coolerFake, thrmPipe, laptopFake, flydigiFake, fanWmiFake);
             var input = Task.Run(() => { while (!stop.IsCancellationRequested && Console.ReadLine() != null) { } });
             Task.WhenAny(run, input).GetAwaiter().GetResult();
             stop.Cancel();
@@ -76,17 +79,25 @@ internal static class Program
     public static volatile Cooler.CoolerControl ActiveCooler;
 
     public static async Task Run(string directory, string pipe, string fixture, int step, CancellationToken stop, bool console = false,
-        string coolerFake = null, string thrmPipe = null, string laptopFake = null)
+        string coolerFake = null, string thrmPipe = null, string laptopFake = null, string flydigiFake = null, string fanWmiFake = null)
     {
         var log = new ServiceLog(directory);
         Func<Cooler.ICoolerLink> open = !console ? Cooler.HidCoolerLink.Open : coolerFake == null ? null : () => new Cooler.FakeCoolerLink(coolerFake);
         Cooler.ILaptopFirmware laptop = !console ? new Cooler.WmiLaptopFirmware() : laptopFake == null ? null : new Cooler.FakeLaptopFirmware(laptopFake);
-        using var cooler = new Cooler.CoolerControl(directory, log, open, thrmPipe, laptop);
+        Cooler.IFlydigiHost flydigi = !console ? new Cooler.RegistryFlydigiHost() : flydigiFake == null ? null : new Cooler.FakeFlydigiHost(flydigiFake);
+        Func<LaptopFanReader> laptopFans = !console ? () => new LaptopFanReader(new ManagementWmiCall(), log)
+            : fanWmiFake == null ? null : () =>
+            {
+                var fake = new FakeWmiCall(fanWmiFake);
+                long start = System.Diagnostics.Stopwatch.GetTimestamp();
+                return new LaptopFanReader(fake, log, () => System.Diagnostics.Stopwatch.GetElapsedTime(start) + fake.Skew);
+            };
+        using var cooler = new Cooler.CoolerControl(directory, log, open, thrmPipe, laptop, flydigi);
         ActiveCooler = cooler;
         // THERM-29: the service reconnects as soon as Windows reports a cooler plugged in. The console instance registers too (it
         // opens nothing; its cooler is the fake), so the verification sees the native registration and removal succeed.
         using var arrival = Cooler.CoolerArrival.Register(cooler.DeviceArrived, log);
-        var sampler = new Sampler(directory, fixture, step, log, cooler);
+        var sampler = new Sampler(directory, fixture, step, log, cooler, laptopFans, fakeLaptopFans: console && fanWmiFake != null);
         using var lifetime = CancellationTokenSource.CreateLinkedTokenSource(stop);
         Task server = Protocol.Listen(pipe, console, sampler.Dispatch, log, lifetime.Token);
         if (server.IsCompleted) { await server.ConfigureAwait(false); return; }

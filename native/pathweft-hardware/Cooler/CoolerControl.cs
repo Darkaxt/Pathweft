@@ -21,6 +21,14 @@ internal sealed class CoolerControl : IDisposable
     private readonly CancellationTokenSource stop = new();
     private readonly Thread thread;
     private readonly LaptopFollow laptop;
+    /// THERM-32: the Flydigi Space Station compatibility setting; null where it is not available (console mode without
+    /// --flydigi-fake), so verification never touches the registry.
+    private readonly FlydigiCompat flydigi;
+    private FlydigiStatus flydigiStatus;
+    private long flydigiChecked;
+    private string scheduleFailure;
+    /// Verification only (cooler_clock): the local time the schedule sees.
+    private DateTime? clock;
     private CoolerConfig config;
     private CoolerDevice device;
     private Reading latest;
@@ -75,8 +83,10 @@ internal sealed class CoolerControl : IDisposable
 
     /// open is null when no device may be opened (console mode without --cooler-fake); thrmPipe replaces the THRM process
     /// check for verification.
-    public CoolerControl(string directory, ServiceLog log, Func<ICoolerLink> open, string thrmPipe, ILaptopFirmware laptopFirmware = null)
+    public CoolerControl(string directory, ServiceLog log, Func<ICoolerLink> open, string thrmPipe, ILaptopFirmware laptopFirmware = null,
+        IFlydigiHost flydigiHost = null)
     {
+        if (flydigiHost != null) flydigi = new FlydigiCompat(flydigiHost, directory);
         laptop = new LaptopFollow(laptopFirmware ?? new NoLaptopFirmware(), log, Path.Combine(directory, "laptop-fans.json"));
         path = Path.Combine(directory, "cooler.json");
         this.log = log;
@@ -110,6 +120,7 @@ internal sealed class CoolerControl : IDisposable
             "cooler_device" => Run(() => DeviceInfo(request)),
             // Verification only (console instance with a fake THRM pipe): the service's power events.
             "cooler_power" when thrmPipe != null => Power(request),
+            "cooler_clock" when thrmPipe != null => Clock(request),
             _ => throw new RequestException("unknown op"),
         };
     }
@@ -154,6 +165,7 @@ internal sealed class CoolerControl : IDisposable
                 gear_limit = d?.GearLimit,
                 top_rpm = d?.TopRpm,
                 laptop = laptop.Snapshot(),
+                flydigi = FlydigiSnapshot(),
                 learned_at = learnedAt,
                 control_source = latest == null ? null : Resolve(config, latest).Source,
                 sensor_error = SensorError(config, latest, sampleAt),
@@ -218,6 +230,8 @@ internal sealed class CoolerControl : IDisposable
         lock (sync) cfg = config;
         if (shutDown) { SetState("shutdown"); return; }
         CheckThrm();
+        cfg = ApplySchedule(cfg);
+        EnsureFlydigi(cfg);
         // THERM-28 (THRM maybeRecoverFromSystemResume): a long gap between steps with no recent frame from the cooler means the
         // PC slept without a sleep notice reaching us; the link is reopened at once.
         long stepAt = Stopwatch.GetTimestamp();
@@ -947,6 +961,16 @@ internal sealed class CoolerControl : IDisposable
         if (startStop != null) { next.SmartStartStop = startStop; hardware = true; }
         if (Bool(r, "suspend_turn_off") is bool sto) next.SuspendTurnOff = sto;
         if (Bool(r, "follow_cooler_button") is bool fcb) next.FollowCoolerButton = fcb;
+        if (r.TryGetProperty("schedule", out var schedule))
+        {
+            CoolerSchedule asked;
+            try { asked = schedule.ValueKind == JsonValueKind.Object ? schedule.Deserialize<CoolerSchedule>(Protocol.Json) : null; }
+            catch (JsonException) { asked = null; }
+            next.Schedule = asked ?? throw new CoolerException("schedule is {enabled, rules: [{name, enabled, weekdays, start, end, profile}]}");
+        }
+        bool? flydigiAsked = Bool(r, "flydigi_compat");
+        if (flydigiAsked != null && flydigi == null) throw new CoolerException("Flydigi Space Station compatibility is not available here.");
+        if (flydigiAsked is bool fc) next.FlydigiCompat = fc;
         if (Bool(r, "learning") is bool learning) next.Tuning.Learning = learning;
         // THERM-31 (THRM smartcontrol_profile_offsets.go): the target and the bias belong to the active curve as well.
         if (Choice(r, "learning_bias", ["balanced", "cooling", "quiet"]) is string bias) next.Tuning.Bias = next.Active.Bias = bias;
@@ -992,6 +1016,8 @@ internal sealed class CoolerControl : IDisposable
             ApplyModeOrRestore(next);
         }
         if (turningOff) Release(handBack: true);
+        // THERM-32 (THRM SetFlydigiCompatEnabled): the registry change comes first; a refusal (nobody signed in) saves nothing.
+        if (flydigiAsked is bool turnOn) FlydigiChange(turnOn);
         Save(next);
         // Settings that wait for the start-up replay (the curve, lights, gear light, start options) are saved, not yet applied.
         bool waiting = live && !replayed && (hardware || lightsChanged || modeChanged && next.Mode == "curve");
@@ -1002,9 +1028,17 @@ internal sealed class CoolerControl : IDisposable
     {
         CoolerConfig next;
         lock (sync) next = config.Clone();
-        string id = Str(r, "profile");
-        if (Bool(r, "delete") == true)
+        // THERM-32 (THRM curveprofiles Export, Import): share codes.
+        if (Bool(r, "export") == true) return new { ok = true, outcome = "exported", code = CurveShare.Export(next) };
+        string id;
+        if (r.TryGetProperty("import_code", out var shared))
         {
+            if (shared.ValueKind != JsonValueKind.String) throw new CoolerException("import_code is a share code (B2C1.)");
+            id = CurveShare.Import(next, shared.GetString());
+        }
+        else if (Bool(r, "delete") == true)
+        {
+            id = Str(r, "profile");
             if (id == null || next.Profiles.All(p => p.Id != id)) throw new CoolerException("no curve " + id);
             if (next.Profiles.Count == 1) throw new CoolerException("the last curve cannot be deleted");
             int index = next.Profiles.FindIndex(p => p.Id == id);
@@ -1013,6 +1047,7 @@ internal sealed class CoolerControl : IDisposable
         }
         else
         {
+            id = Str(r, "profile");
             int[][] points = null;
             if (r.TryGetProperty("points", out var list))
             {
@@ -1080,6 +1115,98 @@ internal sealed class CoolerControl : IDisposable
             Try("restoring the previous fan mode", () => ApplyMode(previous));
             throw;
         }
+    }
+
+    /// THERM-32 (THRM applyTimeCurveScheduleIfNeeded): while a rule matches and its curve is not the active one, the curve
+    /// becomes active and is saved, as a curve chosen on the Cooling tab; outside every rule nothing changes. Checked at every
+    /// step whether or not Pathweft controls the cooler.
+    private CoolerConfig ApplySchedule(CoolerConfig cfg)
+    {
+        DateTime now;
+        lock (sync) now = clock ?? DateTime.Now;
+        var rule = cfg.Schedule.Enabled ? cfg.Schedule.Match(now) : null;
+        if (rule == null || rule.Profile == cfg.ActiveProfile || cfg.Profiles.All(p => p.Id != rule.Profile)) return cfg;
+        var next = cfg.Clone();
+        next.ActiveProfile = rule.Profile;
+        next.Normalize();
+        try
+        {
+            if (device != null && next.Enabled && replayed && !thrmRunning && !suspended && !shutDown) ApplyModeOrRestore(next);
+            Save(next);
+            scheduleFailure = null;
+            log.Write($"Cooler: schedule {rule.Name} made curve {next.Active.Name} active.");
+            return next;
+        }
+        catch (Exception ex) when (ex is CoolerException or IOException or UnauthorizedAccessException)
+        {
+            string key = rule.Id + "\n" + ex.Message;
+            if (key != scheduleFailure) log.Write($"Cooler: schedule {rule.Name} could not make curve {next.Active.Name} active: {ex.Message}");
+            scheduleFailure = key;
+            return cfg;
+        }
+    }
+
+    private object Clock(JsonElement r)
+    {
+        DateTime? at = null;
+        if (Str(r, "now") is string text)
+        {
+            if (!DateTime.TryParse(text, System.Globalization.CultureInfo.InvariantCulture, System.Globalization.DateTimeStyles.None, out var parsed))
+                throw new RequestException("now is a local date and time");
+            at = parsed;
+        }
+        lock (sync) clock = at;
+        return new { ok = true };
+    }
+
+    /// THERM-32 (THRM ensureFlydigiCompat): while the setting is on, a node without the descriptor (a cooler plugged into
+    /// another port) gets it, checked every 30 s; the status shown is refreshed at the same pace.
+    private void EnsureFlydigi(CoolerConfig cfg)
+    {
+        if (flydigi == null || flydigiChecked != 0 && Stopwatch.GetElapsedTime(flydigiChecked) < TimeSpan.FromSeconds(30)) return;
+        flydigiChecked = Stopwatch.GetTimestamp();
+        FlydigiStatus status;
+        try
+        {
+            if (cfg.FlydigiCompat && flydigi.NeedsApply())
+            {
+                status = flydigi.Apply(log);
+                log.Write($"Cooler: Flydigi compatibility given to new device entries ({status.Applied} of {status.Nodes}).");
+            }
+            else status = flydigi.Detect();
+        }
+        catch (Exception ex) when (ex is CoolerException or IOException or UnauthorizedAccessException or System.Security.SecurityException)
+        {
+            status = flydigi.Detect() with { Error = ex.Message };
+        }
+        lock (sync) flydigiStatus = status;
+    }
+
+    private void FlydigiChange(bool turnOn)
+    {
+        FlydigiStatus status;
+        try { status = turnOn ? flydigi.Apply(log) : flydigi.Revert(log); }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or System.Security.SecurityException)
+        {
+            throw new CoolerException("The cooler's device entries could not be changed: " + ex.Message);
+        }
+        log.Write(turnOn
+            ? $"Cooler: Flydigi compatibility on ({status.Applied} of {status.Nodes} device entries)."
+            : $"Cooler: Flydigi compatibility off ({status.Applied} of {status.Nodes} device entries keep it).");
+        lock (sync) flydigiStatus = status;
+        flydigiChecked = Stopwatch.GetTimestamp();
+    }
+
+    private object FlydigiSnapshot()
+    {
+        if (flydigi == null) return new { supported = false };
+        var s = flydigiStatus;
+        if (s == null) return new { supported = true };
+        return new
+        {
+            supported = true, service_installed = s.ServiceInstalled, service_running = s.ServiceRunning, total_nodes = s.Nodes,
+            applied_nodes = s.Applied, present_nodes = s.Present, effective = s.Effective, needs_reconnect = s.NeedsReconnect, error = s.Error,
+        };
     }
 
     private void Save(CoolerConfig next)

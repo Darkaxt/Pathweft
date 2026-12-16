@@ -87,6 +87,11 @@ internal sealed class CoolerConfig
     /// fan back.
     public bool FollowCoolerButton { get; set; }
     public DateTimeOffset? Imported { get; set; }
+    /// THERM-32 (THRM timeCurveSchedule): weekday and time rules that make a curve active (off by default).
+    public CoolerSchedule Schedule { get; set; } = new();
+    /// THERM-32 (THRM flydigiCompatEnabled): the Flydigi Space Station compatibility setting (off by default). Only the owner
+    /// turns it on, on the Cooling tab or through set_cooler; an import never carries it.
+    public bool FlydigiCompat { get; set; }
 
     public static int[][] DefaultCurve() =>
     [
@@ -177,6 +182,8 @@ internal sealed class CoolerConfig
         var active = Active;
         if (active.TargetTemp is int ownTarget) Tuning.TargetTemp = ownTarget; else active.TargetTemp = Tuning.TargetTemp;
         if (active.Bias != null) Tuning.Bias = active.Bias; else active.Bias = Tuning.Bias;
+        Schedule ??= new();
+        Schedule.Normalize(Profiles, ActiveProfile);
         CpuSensors = (CpuSensors ?? []).Where(k => !string.IsNullOrWhiteSpace(k) && k.Trim() != "auto").Select(k => k.Trim()).Distinct(StringComparer.OrdinalIgnoreCase).Take(32).ToArray();
         if (string.IsNullOrWhiteSpace(GpuDevice) || GpuDevice.Trim() == "auto") GpuDevice = null; else GpuDevice = GpuDevice.Trim();
         if (string.IsNullOrWhiteSpace(GpuSensor) || GpuSensor.Trim() == "auto") GpuSensor = null; else GpuSensor = GpuSensor.Trim();
@@ -223,7 +230,7 @@ internal sealed class CoolerConfig
         try { root = JsonNode.Parse(text); }
         catch (JsonException) { throw new CoolerException("THRM's settings file is not valid JSON"); }
         if (root is not JsonObject o) throw new CoolerException("THRM's settings file is not a JSON object");
-        var c = new CoolerConfig { Enabled = current.Enabled, LaptopFollow = current.LaptopFollow, Imported = DateTimeOffset.UtcNow, Profiles = [] };
+        var c = new CoolerConfig { Enabled = current.Enabled, LaptopFollow = current.LaptopFollow, FlydigiCompat = current.FlydigiCompat, Imported = DateTimeOffset.UtcNow, Profiles = [] };
         var smart = o["smartControl"] as JsonObject;
         var byProfile = smart?["learnedOffsetsByProfile"] as JsonObject;
         var targetByProfile = smart?["targetTempByProfile"] as JsonObject;
@@ -310,6 +317,7 @@ internal sealed class CoolerConfig
         c.SmartStartStop = Str(o["smartStartStop"]) ?? "off";
         c.SuspendTurnOff = Bool(o["suspendTurnOff"]) ?? false;
         c.FollowCoolerButton = !(Bool(o["ignoreDeviceOnReconnect"]) ?? true);
+        c.Schedule = CoolerSchedule.FromThrm(o["timeCurveSchedule"]);
         c.Normalize();
         return c;
 
