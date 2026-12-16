@@ -726,6 +726,9 @@ public partial class MainWindow
             // (Going down to Quiet is no test: the speed is clamped to the curve's top, 2,000 RPM, at once.)
             await CoolerClient.SetAsync(new { profile = "quiet" }, CancellationToken.None);
             bool onQuiet = await Until(async () => (await CoolerStatusNow()) is { CommandedRpm: 2000 }, 20000);
+            // A re-application on the reading that made the switch starts from that reading's previous target (2,600), so
+            // newer readings (one a second) must first make 2,000 the starting point.
+            await Task.Delay(2500);
             File.WriteAllText(fixturePath + ".stall", "");
             await CoolerClient.SetAsync(new { profile = "performance" }, CancellationToken.None);
             int steppedRpm = (await CoolerStatusNow())?.CommandedRpm ?? -1;
