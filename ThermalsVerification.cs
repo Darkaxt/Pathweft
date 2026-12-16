@@ -433,20 +433,29 @@ public partial class MainWindow
                     "THERM-15 turning control off hands the fan back to the manual gear and releases the cooler: " + (turnedOff ?? after?.State));
             }
             // THERM-28 (S208): at Windows shutdown the fan stops and the light strip goes off; the gear light keeps its setting.
-            // Last on this service instance: after it the cooler stays stopped until the service restarts.
+            // Last on this service instance: after it the cooler stays stopped until the service restarts. Windows shuts down
+            // while the light programme is still uploading slowly (a frame every 250 ms, about 5 s in all): the upload is cut
+            // off and the fan is stopped within Windows' 1.5 s.
             {
                 bool Has(IEnumerable<string> lines, string cmd, string payload) => lines.Any(f => f.Contains($"\"cmd\":\"{cmd}\"") && f.Contains($"\"payload\":\"{payload}"));
+                File.WriteAllText(coolerLog + ".slowlights", "");
                 int enableMark = SharedLines(coolerLog).Length;
                 await CoolerClient.SetAsync(new { enabled = true }, CancellationToken.None);
-                // Connected, and the replay done (the light programme's commit is its last frame).
-                bool on = await UntilAsync(async () => (await CoolerStatusNow()) is { State: "connected" } && Has(SharedLines(coolerLog)[enableMark..], "43", "01"), 30000);
+                bool uploading = await UntilAsync(async () => (await CoolerStatusNow()) is { State: "connected" } && SharedLines(coolerLog)[enableMark..].Count(f => f.Contains("\"cmd\":\"47\"")) >= 2, 30000);
                 int mark = SharedLines(coolerLog).Length;
+                var shutdownClock = Stopwatch.StartNew();
                 using (var c = new CancellationTokenSource(10000)) await HardwareClient.Shared.RequestAsync("cooler_power", new { @event = "shutdown" }, c.Token);
+                long took = shutdownClock.ElapsedMilliseconds;
+                bool stoppedInTime = Has(SharedLines(coolerLog)[mark..], "21", "0000");
                 string[] down = [];
                 CoolerInfo atShutdown = null;
                 bool off = await UntilAsync(async () => (atShutdown = await CoolerStatusNow()) is { State: "shutdown" } && Has(down = SharedLines(coolerLog)[mark..], "21", "0000") && Has(down, "46", "00"), 10000);
-                check(on && off && Has(down, "44", "00") && !down.Any(f => f.Contains("\"cmd\":\"48\"")),
-                    $"THERM-28 at shutdown the fan stops (21 0000) and the light strip goes off (44 00, 46 00) while the gear light is left alone ({down.Length} frames): " + atShutdown?.State);
+                await Task.Delay(1500);
+                down = SharedLines(coolerLog)[mark..];
+                bool committedAfter = down.Any(f => f.Contains("\"cmd\":\"43\""));
+                File.Delete(coolerLog + ".slowlights");
+                check(uploading && stoppedInTime && took < 2000 && off && !committedAfter && Has(down, "44", "00") && !down.Any(f => f.Contains("\"cmd\":\"48\"")),
+                    $"THERM-28 at shutdown during a slow light upload the upload is cut off and the fan stops (21 0000) within the time limit ({took} ms) and the light strip goes off (44 00, 46 00) while the gear light is left alone ({down.Length} frames): " + atShutdown?.State);
                 await CoolerClient.SetAsync(new { enabled = false }, CancellationToken.None);
             }
 
@@ -711,6 +720,19 @@ public partial class MainWindow
             }
             static bool Has(IEnumerable<string> frames, string cmd, string payload) => frames.Any(f => f.Contains($"\"cmd\":\"{cmd}\"") && f.Contains($"\"payload\":\"{payload}"));
             string fixturePath = Path.Combine(root, "thermals-fixture.jsonl");
+
+            // The ramp moves once per reading: with the readings held, switching to the Quiet curve steps down once, and asking
+            // for the curve again three times does not step again.
+            File.WriteAllText(fixturePath + ".stall", "");
+            await CoolerClient.SetAsync(new { profile = "quiet" }, CancellationToken.None);
+            int steppedRpm = (await CoolerStatusNow())?.CommandedRpm ?? -1;
+            for (int i = 0; i < 3; i++) await CoolerClient.SetAsync(new { mode = "curve" }, CancellationToken.None);
+            int repeatedCurve = (await CoolerStatusNow())?.CommandedRpm ?? -1;
+            File.Delete(fixturePath + ".stall");
+            check(steppedRpm is > 2000 and < 2600 && repeatedCurve == steppedRpm,
+                $"THERM-28 the fan speed ramps one step per reading: the Quiet curve steps 2,600 → {steppedRpm} RPM and three more curve requests on the same reading leave it at {repeatedCurve} RPM");
+            await CoolerClient.SetAsync(new { profile = "performance" }, CancellationToken.None);
+            await Until(async () => (await CoolerStatusNow()) is { CommandedRpm: 2600 }, 20000);
 
             // The sensor readings stop: after three update intervals without a fresh reading the fan goes to the curve's top.
             File.WriteAllText(fixturePath + ".stall", "");

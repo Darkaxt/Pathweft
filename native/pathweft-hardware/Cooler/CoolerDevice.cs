@@ -25,7 +25,11 @@ internal sealed class CoolerDevice : IDisposable
     private readonly Dictionary<byte, Queue<TaskCompletionSource<byte[]>>> waiters = new();
     private readonly List<(Func<CoolerStatus, bool> Match, TaskCompletionSource<CoolerStatus> Done)> statusWaiters = new();
     private readonly Thread reader;
-    private volatile bool stopping, broken, sealedForShutdown;
+    private volatile bool stopping, broken, sealedForShutdown, shutdownRequested;
+    // THERM-28 shutdown: the thread that stops the outputs, its absolute deadline, and the token that interrupts everything else.
+    private int shutdownThread;
+    private long shutdownDeadline, firstAnswerAt;
+    private readonly CancellationTokenSource abort = new();
     private long lastFlash;
 
     // Caches and realtime state; `state` guards them because the reader updates them on status frames.
@@ -33,7 +37,7 @@ internal sealed class CoolerDevice : IDisposable
     private bool? rgbEnabled, gearLight;
     private bool realtime;
     private int? commanded;
-    private int generation, writeFailures, writeErrors, answered;
+    private int generation, writeFailures, writeErrors;
     private long lastWriteFailure;
     private CoolerStatus status;
 
@@ -170,13 +174,13 @@ internal sealed class CoolerDevice : IDisposable
         Require(Cmd.ExitRealtime, [], 1, 2);
         Require(Cmd.FixedGear, [(byte)gear], 1);
         lock (state) realtime = false;
-        Thread.Sleep(WakeSettleMs);
+        Pause(WakeSettleMs);
         EnterRealtime();
         int kick = Math.Max(rpm, WakeRpm);
         Require(Cmd.RealtimeRpm, Le16(kick), 1);
         if (kick != rpm)
         {
-            Thread.Sleep(WakeSettleMs);
+            Pause(WakeSettleMs);
             Require(Cmd.RealtimeRpm, Le16(rpm), 1);
         }
     }
@@ -223,7 +227,7 @@ internal sealed class CoolerDevice : IDisposable
                 }
                 // THERM-28 (THRM device.go setManualGearLocked): an acknowledged write is not enough; the gear counts only when a
                 // manual-mode status shows it within 1.4 s, otherwise the change fails and the caller keeps its settings.
-                if (!verified.Wait(GearVerifyMs))
+                if (!Await(verified, GearVerifyMs))
                 {
                     var now = Status;
                     string reason = now == null ? "but no status confirmed it"
@@ -312,11 +316,21 @@ internal sealed class CoolerDevice : IDisposable
     {
         if (broken) throw new CoolerException("The cooler is disconnected.");
         if (sealedForShutdown) throw new CoolerException("The cooler is stopped for shutdown.");
+        bool shutdownCall = OnShutdownThread;
+        if (shutdownRequested && !shutdownCall) throw Cancelled();
         bool flash = FlashCommands.Contains(command);
         if (flash && lastFlash != 0)
         {
             int wait = FlashSpacingMs - (int)Stopwatch.GetElapsedTime(lastFlash).TotalMilliseconds;
-            if (wait > 0) Thread.Sleep(wait);
+            if (wait > 0) Pause(wait);
+        }
+        int writeMs = 2000;
+        if (shutdownCall)
+        {
+            int left = (int)((shutdownDeadline - Stopwatch.GetTimestamp()) * 1000 / Stopwatch.Frequency);
+            if (left <= 0) throw new CoolerException("the shutdown time limit was reached");
+            timeoutMs = Math.Min(timeoutMs, left);
+            writeMs = left;
         }
         var answer = new TaskCompletionSource<byte[]>(TaskCreationOptions.RunContinuationsAsynchronously);
         lock (state)
@@ -327,10 +341,10 @@ internal sealed class CoolerDevice : IDisposable
         try
         {
             byte[] report = CoolerProtocol.Report(command, payload, CoolerProtocol.ReportLength);
-            link.Write(report);
+            link.Write(report, writeMs, shutdownCall ? CancellationToken.None : abort.Token);
             Interlocked.Exchange(ref writeErrors, 0);
             Record(true, true, report);
-            if (!answer.Task.Wait(timeoutMs)) return null;
+            if (!Await(answer.Task, timeoutMs)) return null;
             byte[] result = answer.Task.Result;
             if (result.Length == 0) return null;
             if (accepted != null && Array.IndexOf(accepted, result[0]) < 0)
@@ -340,6 +354,7 @@ internal sealed class CoolerDevice : IDisposable
             }
             return result;
         }
+        catch (IOException) when (shutdownRequested && !shutdownCall) { throw Cancelled(); }
         catch (IOException ex)
         {
             // THERM-28 (THRM response.go): a failed write is logged with the link's health and fails this command only; the
@@ -355,6 +370,24 @@ internal sealed class CoolerDevice : IDisposable
                 if (waiters.TryGetValue(command, out var queue) && queue.Contains(answer))
                     waiters[command] = new(queue.Where(w => w != answer));
         }
+    }
+
+    private bool OnShutdownThread => shutdownRequested && Environment.CurrentManagedThreadId == shutdownThread;
+
+    private static CoolerException Cancelled() => new("Windows is shutting down; the cooler command was cancelled.");
+
+    /// A wait that a shutdown interrupts (its waiters are cancelled); false on timeout.
+    private static bool Await(Task task, int timeoutMs)
+    {
+        try { return task.Wait(timeoutMs); }
+        catch (AggregateException) { throw Cancelled(); }
+    }
+
+    /// A pause that a shutdown interrupts; the shutdown's own commands keep the device's spacing.
+    private void Pause(int ms)
+    {
+        if (OnShutdownThread) { Thread.Sleep(ms); return; }
+        if (abort.Token.WaitHandle.WaitOne(ms)) throw Cancelled();
     }
 
     private Task<CoolerStatus> WaitStatus(Func<CoolerStatus, bool> match)
@@ -402,7 +435,11 @@ internal sealed class CoolerDevice : IDisposable
                 TaskCompletionSource<byte[]> waiter = null;
                 lock (state)
                     if (waiters.TryGetValue(frame.Command, out var queue) && queue.Count > 0) waiter = queue.Dequeue();
-                if (waiter != null) { Interlocked.Increment(ref answered); waiter.TrySetResult(frame.Payload); }
+                if (waiter != null)
+                {
+                    Interlocked.CompareExchange(ref firstAnswerAt, Stopwatch.GetTimestamp(), 0);
+                    waiter.TrySetResult(frame.Payload);
+                }
             }
         }
         finally { link.Dispose(); } // The reader owns the handle: it is never closed under an active read.
@@ -458,7 +495,9 @@ internal sealed class CoolerDevice : IDisposable
             if (broken || stopping) return false;
             // A status frame received before the deadline counts even when it arrived during a probe.
             lock (health) if (lastStatusAt != 0 && lastStatusAt <= deadline) return true;
-            if (Volatile.Read(ref answered) > 0) return true;
+            // An answer (to the query before this wait or to a probe) counts only if it was received before the deadline.
+            long answeredAt = Interlocked.Read(ref firstAnswerAt);
+            if (answeredAt != 0 && answeredAt <= deadline) return true;
             var elapsed = Stopwatch.GetElapsedTime(start);
             if (elapsed >= ReadyTimeout) return false;
             if (elapsed >= TimeSpan.FromMilliseconds(350)
@@ -467,9 +506,7 @@ internal sealed class CoolerDevice : IDisposable
                 lastQuery = Stopwatch.GetTimestamp();
                 // Each probe waits only until the next one is due (750 ms) or the deadline, so the cadence holds while silent.
                 int wait = (int)Math.Max(1, Math.Min(750, (ReadyTimeout - elapsed).TotalMilliseconds));
-                bool answeredProbe;
-                lock (control) answeredProbe = Probe(wait);
-                if (answeredProbe && Stopwatch.GetTimestamp() <= deadline) return true;
+                lock (control) Probe(wait);
                 continue;
             }
             Thread.Sleep(100);
@@ -477,11 +514,28 @@ internal sealed class CoolerDevice : IDisposable
     }
 
     /// THERM-28 (THRM session_end.go): stop the fan and, when asked, the light strip, then refuse every later command, so
-    /// nothing in flight can drive the cooler after the shutdown. Serialized with the operation in flight by the device lock.
-    public string StopForShutdown(bool lights)
+    /// nothing in flight can drive the cooler after the shutdown. The operation in flight is interrupted (its write and waits
+    /// end, its next command is refused), and acquiring the device, every write and every answer share one deadline.
+    public string StopForShutdown(bool lights, TimeSpan budget)
     {
-        lock (control)
+        shutdownDeadline = Stopwatch.GetTimestamp() + (long)(budget.TotalSeconds * Stopwatch.Frequency);
+        shutdownThread = Environment.CurrentManagedThreadId;
+        shutdownRequested = true;
+        abort.Cancel();
+        lock (state)
         {
+            foreach (var queue in waiters.Values) foreach (var w in queue) w.TrySetCanceled();
+            foreach (var w in statusWaiters) w.Done.TrySetCanceled();
+        }
+        bool entered = false;
+        try
+        {
+            Monitor.TryEnter(control, budget, ref entered);
+            if (!entered)
+            {
+                sealedForShutdown = true;
+                return "stopping the fan failed: the cooler stayed busy past the time limit";
+            }
             var done = new List<string>();
             try { SetRpm(0); done.Add("fan stopped"); }
             catch (CoolerException ex) { done.Add("stopping the fan failed: " + ex.Message); }
@@ -493,6 +547,7 @@ internal sealed class CoolerDevice : IDisposable
             sealedForShutdown = true;
             return string.Join(", ", done);
         }
+        finally { if (entered) Monitor.Exit(control); }
     }
 
     private void OnStatus(byte[] p)

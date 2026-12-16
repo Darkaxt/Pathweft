@@ -45,7 +45,7 @@ internal sealed class CoolerControl : IDisposable
     // Curve loop state (THRM monitoring.go).
     private double ema;
     private bool emaReady, safeFallback;
-    private int emaCount = 1, invalid, lastTarget = -1, controlTemp, tick;
+    private int emaCount = 1, invalid, lastTarget = -1, controlTemp, tick, rampSeq = -1, rampBase = -1;
     private readonly List<int> raw = new(), averages = new();
     private int lightBand = -1, lightPreset;
 
@@ -515,7 +515,10 @@ internal sealed class CoolerControl : IDisposable
         int target = Target(control, curve, cfg.Active.Offsets, t);
         if (target <= 0) target = baseRpm;
         if (target > 0) target = Math.Clamp(target, min, max);
-        int previous = lastTarget;
+        // THERM-28: the ramp advances once per reading. A forced re-application of the same reading (a repeated mode or
+        // curve request) starts from the target before that reading, so it yields the same output instead of another step.
+        if (newSample || seq != rampSeq || lastTarget <= 0) { rampSeq = seq; rampBase = lastTarget; }
+        int previous = rampBase;
         if (previous > 0 || target == 0)
         {
             target = target > previous ? Math.Min(previous + t.RampUp, target) : target < previous ? Math.Max(previous - t.RampDown, target) : target;
@@ -925,7 +928,7 @@ internal sealed class CoolerControl : IDisposable
         lock (sync) { d = device; cfg = config; }
         if (d == null || d.Broken) return;
         outputsStopped = true;
-        string result = d.StopForShutdown(cfg.Lights != "off" && d.HasLightStrip);
+        string result = d.StopForShutdown(cfg.Lights != "off" && d.HasLightStrip, TimeSpan.FromMilliseconds(1200));
         log.Write("Cooler: Windows is shutting down: " + result + ".");
         if (result.Contains("failed")) lock (sync) error = "At shutdown: " + result;
     }

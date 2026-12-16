@@ -10,8 +10,9 @@ namespace Pathweft.Hardware.Cooler;
 internal interface ICoolerLink : IDisposable
 {
     ushort Product { get; }
-    /// Sends one output report (report ID first). Throws IOException when the device is gone or stalled.
-    void Write(byte[] report);
+    /// Sends one output report (report ID first) within timeoutMs; cancel ends the wait early (Windows shutdown).
+    /// Throws IOException when the device is gone or stalled, or the write was cancelled.
+    void Write(byte[] report, int timeoutMs, CancellationToken cancel);
     /// Reads one input report into buffer; 0 when nothing arrived within the timeout. Throws IOException on failure.
     /// Only the reader thread calls Read and Dispose, so a handle is never closed under an active read.
     int Read(byte[] buffer, int timeoutMs);
@@ -105,14 +106,16 @@ internal static class HidCoolerLink
 
         public ushort Product => product;
 
-        public void Write(byte[] report)
+        public void Write(byte[] report, int timeoutMs, CancellationToken cancel)
         {
             if (report.Length > output) throw new IOException("Report longer than the device's output report.");
             var padded = new byte[output];
             report.CopyTo(padded, 0);
-            using var limit = new CancellationTokenSource(2000);
+            using var limit = CancellationTokenSource.CreateLinkedTokenSource(cancel);
+            limit.CancelAfter(timeoutMs);
             try { stream.WriteAsync(padded, 0, padded.Length, limit.Token).GetAwaiter().GetResult(); }
-            catch (OperationCanceledException) { throw new IOException("The cooler did not accept a report within 2 s."); }
+            catch (OperationCanceledException) when (cancel.IsCancellationRequested) { throw new IOException("The write was cancelled for shutdown."); }
+            catch (OperationCanceledException) { throw new IOException($"The cooler did not accept a report within {timeoutMs} ms."); }
             catch (Exception ex) when (ex is not IOException) { throw new IOException("Writing to the cooler failed: " + ex.Message, ex); }
         }
 
@@ -191,7 +194,8 @@ internal sealed class FakeCoolerLink : ICoolerLink
     /// THERM-25: while <log>.unplugged exists the emulator is gone: it cannot be opened, writes fail and reads error.
     /// THERM-28: while <log>.silent exists it opens and takes writes (logged) but never answers and sends no status; while
     /// <log>.stuckgear exists a gear selection is acknowledged but the status keeps the old gear; while <log>.lightfail exists
-    /// the light commands (41, 42, 43, 44, 46, 47) are refused. Like the firmware it sends a status about once a second.
+    /// the light commands (41, 42, 43, 44, 46, 47) are refused; while <log>.slowlights exists each light frame (47) takes
+    /// 250 ms to be accepted. Like the firmware it sends a status about once a second.
     public FakeCoolerLink(string log)
     {
         this.log = log;
@@ -204,11 +208,12 @@ internal sealed class FakeCoolerLink : ICoolerLink
 
     public ushort Product => CoolerProtocol.Bs2Pro;
 
-    public void Write(byte[] report)
+    public void Write(byte[] report, int timeoutMs, CancellationToken cancel)
     {
         if (Unplugged) throw new IOException("Fake cooler: unplugged.");
         if (!CoolerProtocol.TryParse(report, out var frame) || !frame.ChecksumOk) throw new IOException("Fake cooler: malformed report.");
         CoolerProtocol.Validate(frame.Command, frame.Payload);
+        if (frame.Command == Cmd.RgbFrame && File.Exists(log + ".slowlights")) Thread.Sleep(250);
         lock (sync)
         {
             File.AppendAllText(log, JsonSerializer.Serialize(new
