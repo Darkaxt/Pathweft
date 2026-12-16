@@ -388,7 +388,8 @@ public partial class MainWindow
             CaptureNetwork("thermals-components");
             performance.ThermalsTabForVerification(3); await Settle();
             var cooling = performance.CoolingViewForVerification;
-            await cooling.RefreshAsync(); await Settle();
+            var coolerSettings = CoolerSettingsForVerification;
+            await RefreshCoolingForVerification(); await Settle();
             check(cooling.Visibility == Visibility.Visible && cooling.InfoForVerification is { State: "off", Enabled: false } && cooling.ChipsForVerification.Contains("Cooler control is off"),
                 "THERM-19 the Cooling tab shows the cooler control, off by default: " + string.Join(", ", cooling.ChipsForVerification));
             performance.ThermalsTabForVerification(0); await Settle();
@@ -414,6 +415,11 @@ public partial class MainWindow
                 bool coolerReady = await Until(() => settings.CoolerCheckForVerification is { IsEnabled: true });
                 check(coolerReady && settings.CoolerCheckForVerification.IsChecked == false,
                     "THERM-20 Settings, Thermals has the cooler switch, off, enabled once the hardware service answers");
+                var coolerView = settings.CoolerViewForVerification;
+                check(coolerView is { SettingsPageForVerification: true, ShowsLowerForVerification: true, ShowsCurveForVerification: false, ImportShownForVerification: true, SettingsLinkForVerification: null }
+                    && rows.IndexOf(coolerView) > rows.IndexOf(settings.CoolerCheckForVerification)
+                    && cooling is { SettingsPageForVerification: false, ShowsLowerForVerification: false, ShowsCurveForVerification: true, ImportShownForVerification: false } && cooling.SettingsLinkForVerification != null,
+                    "THERM-34 Settings, Thermals, Cooler shows Import THRM settings, the lights, the cooler options, Sensors, Schedules, Share curves and Device information below the switch; the Cooling tab keeps the switch, the mode and the curve with Cooler settings, without them");
                 CaptureNetwork("thermals-settings", settings.Content as FrameworkElement);
                 var jump = Choice("A jump of");
                 jump.SelectedItem = jump.Items.Cast<object>().First(c => c.ToString() == "15 °C in 5 s");
@@ -634,6 +640,7 @@ public partial class MainWindow
     async Task VerifySchedulesAndShare(string data, Action<bool, string> check)
     {
         var cooling = performance.CoolingViewForVerification;
+        var coolerSettings = CoolerSettingsForVerification;
         await CoolerClient.SetAsync(new { profile = "performance" }, CancellationToken.None);
         var start = (await CoolerStatusNow())?.Config;
         var perf = start?.Profiles.First(p => p.Id == "performance");
@@ -679,28 +686,28 @@ public partial class MainWindow
 
         // The Schedules panel shows the periods; Add period and Remove change them; times typed in are sent.
         await CoolerClient.SetAsync(new { profile = "performance", schedule = new { enabled = true, rules = new[] { Rule("Evening", [1, 2, 3, 4, 5], "18:00", "23:00", "quiet") } } }, CancellationToken.None);
-        await cooling.SchedulesForVerificationAsync();
-        string[] shown = cooling.ScheduleRowsForVerification;
-        Task<bool> Rows(Func<string[], bool> done) => UntilTrue(async () => { await cooling.RefreshAsync(); return done(cooling.ScheduleRowsForVerification); }, 5000);
-        await cooling.AddPeriodForVerificationAsync(); await Rows(x => x.Length == 2);
-        string[] added = cooling.ScheduleRowsForVerification;
-        await cooling.SetPeriodTimesForVerificationAsync(1, "6:30", "8:00"); await Rows(x => x.Length == 2 && x[1].Contains("|06:30|"));
+        await coolerSettings.SchedulesForVerificationAsync();
+        string[] shown = coolerSettings.ScheduleRowsForVerification;
+        Task<bool> Rows(Func<string[], bool> done) => UntilTrue(async () => { await RefreshCoolingForVerification(); return done(coolerSettings.ScheduleRowsForVerification); }, 5000);
+        await coolerSettings.AddPeriodForVerificationAsync(); await Rows(x => x.Length == 2);
+        string[] added = coolerSettings.ScheduleRowsForVerification;
+        await coolerSettings.SetPeriodTimesForVerificationAsync(1, "6:30", "8:00"); await Rows(x => x.Length == 2 && x[1].Contains("|06:30|"));
         var timed = (await CoolerStatusNow())?.Config?.Schedule;
-        await cooling.RemovePeriodForVerificationAsync(0); await Rows(x => x.Length == 1);
-        string[] removed = cooling.ScheduleRowsForVerification;
-        check(cooling.ScheduleOnForVerification && shown.SequenceEqual(["Evening|1,2,3,4,5|18:00|23:00|quiet|True"]) && added.Length == 2 && added[1] == "Period 2|0,1,2,3,4,5,6|22:00|07:00|performance|True"
+        await coolerSettings.RemovePeriodForVerificationAsync(0); await Rows(x => x.Length == 1);
+        string[] removed = coolerSettings.ScheduleRowsForVerification;
+        check(coolerSettings.ScheduleOnForVerification && shown.SequenceEqual(["Evening|1,2,3,4,5|18:00|23:00|quiet|True"]) && added.Length == 2 && added[1] == "Period 2|0,1,2,3,4,5,6|22:00|07:00|performance|True"
             && timed?.Rules is [_, { Start: "06:30", End: "08:00" }] && removed.Length == 1 && removed[0].StartsWith("Period 2|"),
             "THERM-32 the Schedules panel shows the periods, Add period adds one (every day 22:00 to 07:00, the active curve), typed times are sent and Remove removes one: "
             + string.Join(" / ", shown.Concat(added).Concat(removed)));
         // Audit issue 93: add two, remove the first, add again: each period keeps its own id and Remove takes out only its own.
         await CoolerClient.SetAsync(new { schedule = new { enabled = false, rules = Array.Empty<object>() } }, CancellationToken.None);
         await Rows(x => x.Length == 0);
-        await cooling.AddPeriodForVerificationAsync(); await Rows(x => x.Length == 1);
-        await cooling.AddPeriodForVerificationAsync(); await Rows(x => x.Length == 2);
-        await cooling.RemovePeriodForVerificationAsync(0); await Rows(x => x.Length == 1);
-        await cooling.AddPeriodForVerificationAsync(); await Rows(x => x.Length == 2);
+        await coolerSettings.AddPeriodForVerificationAsync(); await Rows(x => x.Length == 1);
+        await coolerSettings.AddPeriodForVerificationAsync(); await Rows(x => x.Length == 2);
+        await coolerSettings.RemovePeriodForVerificationAsync(0); await Rows(x => x.Length == 1);
+        await coolerSettings.AddPeriodForVerificationAsync(); await Rows(x => x.Length == 2);
         string[] ids = (await CoolerStatusNow())?.Config?.Schedule.Rules.Select(r => r.Id).ToArray() ?? [];
-        await cooling.RemovePeriodForVerificationAsync(0); await Rows(x => x.Length == 1);
+        await coolerSettings.RemovePeriodForVerificationAsync(0); await Rows(x => x.Length == 1);
         var left = (await CoolerStatusNow())?.Config?.Schedule.Rules ?? [];
         check(ids.Length == 2 && ids.Distinct().Count() == 2 && left.Length == 1 && left[0].Id == ids[1],
             "THERM-32 periods added after one was removed keep unique ids, so Remove takes out only the period it belongs to (audit issue 93): " + string.Join(", ", ids) + " → " + string.Join(", ", left.Select(r => r.Id)));
@@ -716,12 +723,12 @@ public partial class MainWindow
         await CoolerClient.SetAsync(new { schedule = new { enabled = true, rules = new[] { Rule("Edit", [3], "09:00", "17:00", "quiet") } } }, CancellationToken.None);
         await Clock("2026-12-16T08:00:00");
         await CoolerClient.SetAsync(new { profile = "performance" }, CancellationToken.None);
-        await cooling.RefreshAsync();
+        await RefreshCoolingForVerification();
         var perfBefore = (await CoolerStatusNow())?.Config?.Profiles.First(p => p.Id == "performance").Points;
         cooling.MarkCurveEditedForVerification();
         await Clock("2026-12-16T10:00:00");
         await Active("quiet");
-        await cooling.RefreshAsync();
+        await RefreshCoolingForVerification();
         bool kept = cooling.DirtyForVerification && cooling.EditedProfileForVerification == "performance" && cooling.ChipsForVerification.Contains("Unsaved edit of Performance");
         await cooling.SaveCurveForVerification();
         var afterSave = (await CoolerStatusNow())?.Config;
@@ -735,7 +742,7 @@ public partial class MainWindow
 
         // (2) Share codes: Show code, the round trip with unique names, THRM's own code, and every refusal.
         var before = (await CoolerStatusNow())?.Config;
-        string code = await cooling.ShowCodeForVerificationAsync();
+        string code = await coolerSettings.ShowCodeForVerificationAsync();
         bool shape = false;
         try
         {
@@ -745,9 +752,9 @@ public partial class MainWindow
                 && j.GetProperty("p")[0].GetProperty("curve")[0].TryGetProperty("temperature", out _) && !code.Contains('=') && !code.Contains('+') && !code.Contains('/');
         }
         catch (Exception e) when (e is FormatException or InvalidDataException or JsonException or KeyNotFoundException or IndexOutOfRangeException) { }
-        check(code.StartsWith("B2C1.") && shape && cooling.CopyEnabledForVerification,
+        check(code.StartsWith("B2C1.") && shape && coolerSettings.CopyEnabledForVerification,
             $"THERM-32 Show code gives every saved curve as B2C1. and unpadded base64url of zlib-compressed JSON (v 1, the active curve, each curve's points), with Copy: {code.Length} characters");
-        await cooling.ImportCodeForVerificationAsync(code);
+        await coolerSettings.ImportCodeForVerificationAsync(code);
         var round = (await CoolerStatusNow())?.Config;
         var copies = round?.Profiles.Where(p => before.Profiles.All(o => o.Id != p.Id)).ToArray() ?? [];
         check(copies.Length == before.Profiles.Length && copies.Select(c => c.Name).SequenceEqual(before.Profiles.Select(o => o.Name + "2"))
@@ -782,9 +789,9 @@ public partial class MainWindow
         var noise = new byte[110_000];
         new Random(7).NextBytes(noise);
         string big = ShareCode("{\"v\":1,\"a\":\"big\",\"pad\":\"" + Convert.ToBase64String(noise) + "\",\"p\":[{\"id\":\"big\",\"name\":\"Big code\"," + Usable + "}]}");
-        await cooling.ImportCodeForVerificationAsync(string.Join("\r\n", big.Chunk(76).Select(c => new string(c))));
+        await coolerSettings.ImportCodeForVerificationAsync(string.Join("\r\n", big.Chunk(76).Select(c => new string(c))));
         var bigImported = (await CoolerStatusNow())?.Config;
-        check(big.Length > 65536 && big.Length < CoolerClient.MaxShareCode && cooling.PasteKeepsLinesForVerification && bigImported?.Active?.Name == "Big code",
+        check(big.Length > 65536 && big.Length < CoolerClient.MaxShareCode && coolerSettings.PasteKeepsLinesForVerification && bigImported?.Active?.Name == "Big code",
             $"THERM-32 a share code of {big.Length:N0} characters pasted over several lines into the paste box (which keeps every line) imports (audit issues 95 and 96): {bigImported?.Active?.Name}");
         afterRefusals = bigImported ?? afterRefusals;
         foreach (var extra in afterRefusals.Profiles.Where(p => before.Profiles.All(o => o.Id != p.Id)))
@@ -797,6 +804,7 @@ public partial class MainWindow
     async Task VerifyFlydigi(string root, string data, Action<bool, string> check)
     {
         var cooling = performance.CoolingViewForVerification;
+        var coolerSettings = CoolerSettingsForVerification;
         string fake = FlydigiFake(root), backup = Path.Combine(data, "flydigi-compat-backup.json");
         const string A = "VID_37D7&PID_1002&MI_00\\8&1a2b3c4d&0&0000", B = "VID_37D7&PID_1002&MI_01\\8&1a2b3c4d&0&0001", C = "VID_37D7&PID_1003&MI_00\\9&5e6f7a8b&0&0000";
         string oldA = Binary("O:BAG:SYD:(A;;GA;;;SY)(A;;GA;;;BA)");
@@ -812,14 +820,14 @@ public partial class MainWindow
         await WriteFixture(fake, FlydigiState(true, true, ConsoleSid, new() { [A] = (oldA, true, null), [B] = (null, false, null) }));
         // Turning the setting off when it is already off refreshes the status at once (nothing carries the descriptor).
         await CoolerClient.SetAsync(new { flydigi_compat = false }, CancellationToken.None);
-        await cooling.RefreshAsync();
+        await RefreshCoolingForVerification();
         var running = (await CoolerStatusNow())?.Flydigi;
         check(running is { Supported: true, ServiceInstalled: true, ServiceRunning: true, Nodes: 2, Applied: 0, Present: 1 } && cooling.ChipsForVerification.Contains("Flydigi Space Station is running")
-            && cooling.FlydigiSettingShownForVerification && Nodes()[A].Security == oldA,
+            && coolerSettings.FlydigiSettingShownForVerification && Nodes()[A].Security == oldA,
             $"THERM-32 cooler_status reports Space Station's service and the cooler's device entries, and the Cooling tab warns while the setting is off: {running?.Nodes} entries, {running?.Present} present / " + string.Join(", ", cooling.ChipsForVerification.Where(c => c.Contains("Flydigi"))));
 
         await CoolerClient.SetAsync(new { flydigi_compat = true }, CancellationToken.None);
-        await cooling.RefreshAsync();
+        await RefreshCoolingForVerification();
         var on = await CoolerStatusNow();
         var nodes = Nodes();
         string backupText = File.Exists(backup) ? SharedText(backup) : "";
@@ -832,17 +840,17 @@ public partial class MainWindow
         }
         catch (Exception e) when (e is JsonException or KeyNotFoundException or InvalidOperationException) { }
         check(on?.Config?.FlydigiCompat == true && on.Flydigi is { Applied: 2, Nodes: 2, Effective: false, NeedsReconnect: true } && Sddl(nodes[A].Security) == expected && Sddl(nodes[B].Security) == expected
-            && remembered && !cooling.ChipsForVerification.Contains("Flydigi Space Station is running") && cooling.FlydigiStateForVerification.Contains("unplug the cooler"),
-            "THERM-32 the setting writes THRM's descriptor with the console user to every device entry, remembers each earlier value in THRM's backup format and says the cooler needs reconnecting: " + cooling.FlydigiStateForVerification);
+            && remembered && !cooling.ChipsForVerification.Contains("Flydigi Space Station is running") && coolerSettings.FlydigiStateForVerification.Contains("unplug the cooler"),
+            "THERM-32 the setting writes THRM's descriptor with the console user to every device entry, remembers each earlier value in THRM's backup format and says the cooler needs reconnecting: " + coolerSettings.FlydigiStateForVerification);
 
         // A cooler plugged into another port (a new entry) gets it within 30 s; the cooler reconnected: the rule is in force.
         string written = nodes[A].Security;
         await WriteFixture(fake, FlydigiState(true, true, ConsoleSid, new() { [A] = (written, true, Binary("D:P(D;;GA;;;SY)(A;;GA;;;BA)")), [B] = (written, false, null), [C] = (null, true, Binary("D:P(D;;GA;;;SY)(A;;GA;;;BA)")) }));
         CoolerInfo grown = null;
         bool given = await UntilTrue(async () => (grown = await CoolerStatusNow())?.Flydigi is { Applied: 3, Nodes: 3, Effective: true, NeedsReconnect: false }, 40000);
-        await cooling.RefreshAsync();
-        check(given && Sddl(Nodes()[C].Security) == expected && SharedLines(Path.Combine(data, "service.log")).Any(l => l.Contains("Flydigi compatibility given to new device entries")) && cooling.FlydigiStateForVerification.Contains("In force"),
-            $"THERM-32 while on, a new device entry gets the descriptor within 30 s, and once the cooler is reconnected it is in force: {grown?.Flydigi?.Applied}/{grown?.Flydigi?.Nodes} / " + cooling.FlydigiStateForVerification);
+        await RefreshCoolingForVerification();
+        check(given && Sddl(Nodes()[C].Security) == expected && SharedLines(Path.Combine(data, "service.log")).Any(l => l.Contains("Flydigi compatibility given to new device entries")) && coolerSettings.FlydigiStateForVerification.Contains("In force"),
+            $"THERM-32 while on, a new device entry gets the descriptor within 30 s, and once the cooler is reconnected it is in force: {grown?.Flydigi?.Applied}/{grown?.Flydigi?.Nodes} / " + coolerSettings.FlydigiStateForVerification);
 
         await CoolerClient.SetAsync(new { flydigi_compat = false }, CancellationToken.None);
         nodes = Nodes();
@@ -908,15 +916,15 @@ public partial class MainWindow
         await WriteFixture(fake, FlydigiState(true, false, ConsoleSid, new() { [A] = (nodes[A].Security, true, null), [B] = (nodes[B].Security, false, null) }, A));
         string partialOff = null;
         try { await CoolerClient.SetAsync(new { flydigi_compat = false }, CancellationToken.None); } catch (InvalidOperationException e) { partialOff = e.Message; }
-        await cooling.RefreshAsync();
-        bool offered = cooling.FlydigiUndoShownForVerification;
+        await RefreshCoolingForVerification();
+        bool offered = coolerSettings.FlydigiUndoShownForVerification;
         bool backupKept = false;
         try { using var kept = JsonDocument.Parse(SharedText(backup)); backupKept = kept.RootElement.EnumerateArray().Any(e => e.GetProperty("instanceId").GetString() == "HID\\" + A); }
         catch (Exception e) when (e is IOException or JsonException or KeyNotFoundException or InvalidOperationException) { }
         await WriteFixture(fake, FlydigiState(true, false, ConsoleSid, new() { [A] = (Nodes()[A].Security, true, null), [B] = (Nodes()[B].Security, false, null) }));
-        await cooling.FlydigiUndoForVerificationAsync();
+        await coolerSettings.FlydigiUndoForVerificationAsync();
         check(partialOn?.Contains("1 could not be changed") == true && halfOn?.Config?.FlydigiCompat == true && Sddl(nodes[A].Security) == expected && nodes[B].Security == null
-            && partialOff?.Contains("could not be put back") == true && offered && backupKept && Nodes()[A].Security == oldA && !File.Exists(backup) && !cooling.FlydigiUndoShownForVerification,
+            && partialOff?.Contains("could not be put back") == true && offered && backupKept && Nodes()[A].Security == oldA && !File.Exists(backup) && !coolerSettings.FlydigiUndoShownForVerification,
             $"THERM-32 an entry that refuses the change is reported, and one that cannot be put back keeps its earlier value until Put the earlier rules back succeeds (audit issue 91): {partialOn} / {partialOff}");
 
         // Audit issues 91 and 100: with nobody signed in, turning it off is refused too, and so is a request that also changes the
@@ -1102,12 +1110,15 @@ public partial class MainWindow
             """);
         Environment.SetEnvironmentVariable("PATHWEFT_VERIFY_THRM_CONFIG", thrmConfig);
         var cooling = performance.CoolingViewForVerification;
-        await cooling.ImportForVerification();
+        var coolerSettings = CoolerSettingsForVerification;
+        await coolerSettings.ImportForVerification();
         var imported = await CoolerStatusNow();
         var cfg = imported?.Config;
         check(imported is { Enabled: false } && cfg is { Mode: "curve", ActiveProfile: "performance", Gear: "performance", Lights: "smart_temp", Brightness: 80, GearLight: true, PowerOnStart: true, SmartStartStop: "immediate", Imported: not null }
-            && cfg.Profiles.Length == 2 && cfg.Active.Points.Length == 4 && cfg.Active.Offsets.SequenceEqual([0, 40, 60, 0]) && cooling.ResultForVerification?.StartsWith("Saved") == true,
-            "THERM-18 Import THRM settings brings the curves with their learned offsets, the gear, lights and options; control stays off: " + cooling.ResultForVerification);
+            && cfg.Profiles.Length == 2 && cfg.Active.Points.Length == 4 && cfg.Active.Offsets.SequenceEqual([0, 40, 60, 0]) && coolerSettings.ResultForVerification?.StartsWith("Saved") == true
+            && coolerSettings.ChipsForVerification.Any(c => c.StartsWith("THRM settings imported ")) && !cooling.ChipsForVerification.Any(c => c.StartsWith("THRM settings imported")),
+            "THERM-18, THERM-34 Import THRM settings (Settings, Thermals, Cooler) brings the curves with their learned offsets, the gear, lights and options, control stays off, and the import chip shows in the settings, not on the tab: "
+            + coolerSettings.ResultForVerification + " / " + string.Join(", ", coolerSettings.ChipsForVerification));
         check(cfg?.Schedule is { Enabled: false, Rules: [{ Id: "night", Name: "Night", Enabled: true, Start: "22:00", End: "07:00", Profile: "quiet" } night] } && night.Weekdays.SequenceEqual([1, 5]),
             "THERM-32 Import THRM settings brings THRM's schedule (timeCurveSchedule), its days deduplicated and sorted: " + string.Join(" ", cfg?.Schedule.Rules.Select(x => $"{x.Id}|{x.Name}|{string.Join(",", x.Weekdays)}|{x.Start}|{x.End}|{x.Profile}") ?? []));
         {
@@ -1141,10 +1152,10 @@ public partial class MainWindow
         check(!Sent("46", "01"), "THERM-30 a light strip the cooler reports on (its 0x45 answer) is not switched on again at connect: no 46 01 among the connect frames");
         {
             // THERM-30: Device information, THRM's device read (the fake answers an initialized controller with made-up identity).
-            await cooling.RefreshAsync();
-            bool button = cooling.DeviceButtonShownForVerification;
-            await cooling.DeviceForVerificationAsync(false);
-            string[] rows = cooling.DeviceRowsForVerification;
+            await RefreshCoolingForVerification();
+            bool button = coolerSettings.DeviceButtonShownForVerification;
+            await coolerSettings.DeviceForVerificationAsync(false);
+            string[] rows = coolerSettings.DeviceRowsForVerification;
             check(button && rows.Contains("Model: BS2 Pro") && rows.Contains("Firmware: 1.0.2.0 (THRM firmware 7)") && rows.Contains("Setup state: initialized")
                 && rows.Contains("Device ID: FA:4E:00:00:00:01") && rows.Contains("Identity marker: 10203040506070") && rows.Contains("Controller tier: 3")
                 && rows.Contains("Gears it can select: 1 to 4") && rows.Contains("Work state: fixed gear 2") && rows.Contains("Lights: On")
@@ -1152,8 +1163,8 @@ public partial class MainWindow
                 && !rows.Any(r => r.StartsWith("Not answered") || r.StartsWith("Could not read")),
                 "THERM-30 the Cooling tab's Device information shows what the cooler reported at connect (firmware 1.0.2.0 with THRM firmware 7, setup state, device ID, identity, tier, gears, work state, lights, HID strings): " + string.Join(" | ", rows));
             int before = Frames().Length;
-            await cooling.DeviceForVerificationAsync(true);
-            rows = cooling.DeviceRowsForVerification;
+            await coolerSettings.DeviceForVerificationAsync(true);
+            rows = coolerSettings.DeviceRowsForVerification;
             check(Frames()[before..].Any(f => f.Contains("\"cmd\":\"01\"")) && rows.Contains("Work state: auto/realtime") && rows.Any(r => r.StartsWith("Now: Speed set by Pathweft")),
                 "THERM-30 Refresh reads the cooler again (01 sent) and shows its work state now, under Pathweft's realtime control: " + string.Join(" | ", rows));
         }
@@ -1261,11 +1272,11 @@ public partial class MainWindow
             }
             bool Is(int[] want) => Table().SequenceEqual(want);
             int[] Flat(int level) => [.. Enumerable.Repeat(level, 8), Math.Max(3, level), Math.Max(5, level)];
-            await cooling.RefreshAsync(); await Dispatcher.InvokeAsync(UpdateLayout, DispatcherPriority.ApplicationIdle);
-            var option = cooling.LaptopFollowForVerification;
+            await RefreshCoolingForVerification(); await Dispatcher.InvokeAsync(UpdateLayout, DispatcherPriority.ApplicationIdle);
+            var option = coolerSettings.LaptopFollowForVerification;
             var before = await CoolerStatusNow();
             check(option.Visibility == Visibility.Visible && option.IsChecked == false && before?.Laptop is { Supported: true, State: "off" } && Writes() == 0,
-                "THERM-24 the Cooling tab offers Laptop fans follow the cooler, off by default, and nothing is written to the laptop's fans: " + before?.Laptop?.State);
+                "THERM-24 Settings, Thermals, Cooler offers Laptop fans follow the cooler, off by default, and nothing is written to the laptop's fans: " + before?.Laptop?.State);
             // 2,600 of the cooler's 4,000 RPM top gear = 65%: 3,315 of 5,100 RPM, nearest to level 7 (3,200).
             await CoolerClient.SetAsync(new { laptop_follow = true }, CancellationToken.None);
             CoolerInfo now = null;
@@ -1290,7 +1301,7 @@ public partial class MainWindow
             CoolerInfo strong = null;
             bool ceiling = await Until(async () => Is(Flat(9)) && (strong = await CoolerStatusNow()) is { TopRpm: 3300, CommandedRpm: 2600 });
             bool percent = await Until(() => Task.FromResult(host.Cooler is { FromPathweft: true, Rpm: 2600, Percent: 79 }));
-            await cooling.RefreshAsync();
+            await RefreshCoolingForVerification();
             check(ceiling && percent && cooling.ChipsForVerification.Contains($"Top {3300:N0} RPM"),
                 "THERM-24 on the cooler's strong ceiling its top is 3,300 RPM: 2,600 RPM is 79%, the laptop fans take level 9, the readout says 79% and the Cooling tab says Top 3,300 RPM: "
                 + string.Join(",", Table()) + " top " + strong?.TopRpm + " readout " + host.Cooler?.Percent + "% " + string.Join(", ", cooling.ChipsForVerification));
@@ -1307,21 +1318,21 @@ public partial class MainWindow
             File.WriteAllText(coolerLog + ".unplugged", "");
             CoolerInfo lost = null;
             bool restored = await Until(async () => Is([1, 2, 3, 4, 5, 6, 7, 8, 9, 10]) && (lost = await CoolerStatusNow())?.Laptop is { State: "cooler_lost" }, 30000);
-            await cooling.RefreshAsync();
-            check(restored && lost.State != "connected" && cooling.ChipsForVerification.Contains("Laptop fans on their own curve"),
-                "THERM-25 when the cooler disconnects the laptop's own fan table comes back (not the lowest level) and the Cooling tab says the laptop fans are on their own curve: "
-                + string.Join(",", Table()) + " " + lost?.State + " " + string.Join(", ", cooling.ChipsForVerification));
+            await RefreshCoolingForVerification();
+            check(restored && lost.State != "connected" && coolerSettings.ChipsForVerification.Contains("Laptop fans on their own curve") && !cooling.ChipsForVerification.Any(c => c.StartsWith("Laptop fans")),
+                "THERM-25, THERM-34 when the cooler disconnects the laptop's own fan table comes back (not the lowest level) and Settings, Thermals, Cooler (not the tab) says the laptop fans are on their own curve: "
+                + string.Join(",", Table()) + " " + lost?.State + " " + string.Join(", ", coolerSettings.ChipsForVerification));
             File.Delete(coolerLog + ".unplugged");
             check(await Until(async () => Is(Flat(1)) && (await CoolerStatusNow()) is { State: "connected", Laptop.State: "following" }, 45000),
                 "THERM-25 when the cooler comes back the laptop fans follow it again: " + string.Join(",", Table()));
             // Outside Custom mode nothing is written; the table returns when Custom does.
             await Put(2, Table());
             bool waits = await Until(async () => (await CoolerStatusNow())?.Laptop is { State: "needs_custom", PowerMode: 2 });
-            await cooling.RefreshAsync();
+            await RefreshCoolingForVerification();
             int writesOutside = Writes();
             await Task.Delay(1500);
-            check(waits && Writes() == writesOutside && cooling.ChipsForVerification.Contains("Laptop fans need Custom mode"),
-                "THERM-24 in Balance mode Pathweft writes nothing and the Cooling tab says the laptop fans need Custom mode: " + string.Join(", ", cooling.ChipsForVerification));
+            check(waits && Writes() == writesOutside && coolerSettings.ChipsForVerification.Contains("Laptop fans need Custom mode"),
+                "THERM-24 in Balance mode Pathweft writes nothing and Settings, Thermals, Cooler says the laptop fans need Custom mode: " + string.Join(", ", coolerSettings.ChipsForVerification));
             await Put(255, [1, 2, 3, 4, 5, 6, 7, 8, 9, 10]);
             check(await Until(() => Task.FromResult(Is(Flat(1)))), "THERM-24 back in Custom mode (Lenovo's preset written meanwhile) Pathweft writes its table again: " + string.Join(",", Table()));
             // Another program rewrites the table while Custom stays on: Pathweft puts its own back.
@@ -1342,10 +1353,10 @@ public partial class MainWindow
             await CoolerClient.SetAsync(new { laptop_follow = true }, CancellationToken.None);
             CoolerInfo chipInfo = null;
             bool byChip = await Until(async () => Is([3, 4, 4, 5, 6, 7, 7, 7, 8, 8]) && (chipInfo = await CoolerStatusNow())?.Laptop is { State: "following", PerChip: true });
-            await cooling.RefreshAsync();
-            check(byChip && cooling.ChipsForVerification.Contains("Laptop fans by temperature, levels 3–8"),
-                "THERM-24 on the curve each step of the one fan table takes the faster of the CPU's and the GPU's points: the table rises with fan 1's CPU points (3,4,4,5,6,7,7,7,8,8) while the cool GPU asks only level 3, and the Cooling tab says Laptop fans by temperature: "
-                + string.Join(",", Table()) + " " + string.Join(", ", cooling.ChipsForVerification));
+            await RefreshCoolingForVerification();
+            check(byChip && coolerSettings.ChipsForVerification.Contains("Laptop fans by temperature, levels 3–8"),
+                "THERM-24 on the curve each step of the one fan table takes the faster of the CPU's and the GPU's points: the table rises with fan 1's CPU points (3,4,4,5,6,7,7,7,8,8) while the cool GPU asks only level 3, and Settings, Thermals, Cooler says Laptop fans by temperature: "
+                + string.Join(",", Table()) + " " + string.Join(", ", coolerSettings.ChipsForVerification));
             await CoolerClient.SetAsync(new { laptop_follow = false }, CancellationToken.None);
             check(await Until(() => Task.FromResult(Is([1, 2, 3, 4, 5, 6, 7, 8, 9, 10]))), "THERM-24 off again, the laptop's earlier fan table is back: " + string.Join(",", Table()));
         }
@@ -1353,13 +1364,13 @@ public partial class MainWindow
         // THERM-26: learning. The fixture holds 90 °C, above the 72 °C target: once steady, the 90 °C point's offset rises
         // (THRM's step, at most 80 RPM a time); Forget learned clears it; off, the curve's own speed returns.
         {
-            await cooling.RefreshAsync(); await Dispatcher.InvokeAsync(UpdateLayout, DispatcherPriority.ApplicationIdle);
+            await RefreshCoolingForVerification(); await Dispatcher.InvokeAsync(UpdateLayout, DispatcherPriority.ApplicationIdle);
             check(cooling.LearningForVerification.IsChecked == false && !cooling.ChipsForVerification.Any(c => c.StartsWith("Learn")),
                 "THERM-26 learning follows the imported setting (off) and shows no learning chip: " + string.Join(", ", cooling.ChipsForVerification));
             await CoolerClient.SetAsync(new { learning = true }, CancellationToken.None);
             CoolerInfo learnt = null;
             bool learned = await Until(async () => (learnt = await CoolerStatusNow()) is { LearnedAt: not null, Config.Active.Offsets: { Length: 4 } lo } && lo[2] > 60, 40000);
-            await cooling.RefreshAsync(); await Dispatcher.InvokeAsync(UpdateLayout, DispatcherPriority.ApplicationIdle);
+            await RefreshCoolingForVerification(); await Dispatcher.InvokeAsync(UpdateLayout, DispatcherPriority.ApplicationIdle);
             int[] learntOffsets = learnt?.Config?.Active.Offsets ?? [];
             int[][] learntPoints = learnt?.Config?.Active.Points ?? [];
             bool rising = learntOffsets.Length == learntPoints.Length
@@ -1378,7 +1389,7 @@ public partial class MainWindow
         // the CPU error and the noise profile's gain on slower learning steps.
         {
             string temps = Path.Combine(root, "thermals-fixture.jsonl") + ".temp";
-            await cooling.RefreshAsync(); await Dispatcher.InvokeAsync(UpdateLayout, DispatcherPriority.ApplicationIdle);
+            await RefreshCoolingForVerification(); await Dispatcher.InvokeAsync(UpdateLayout, DispatcherPriority.ApplicationIdle);
             string pickedTarget = cooling.TargetForVerification;
             await CoolerClient.SetAsync(new { target_temp = 70 }, CancellationToken.None);
             var retargeted = await CoolerStatusNow();
@@ -1386,8 +1397,8 @@ public partial class MainWindow
             await CoolerClient.SetAsync(new { target_temp = 72 }, CancellationToken.None);
             check(pickedTarget == "72" && retargeted?.Config?.TargetTemp == 70 && activeTarget == 70,
                 $"THERM-31 the curve toolbar's target picker shows the curve's 72 °C, and a new target is the active curve's own: {pickedTarget} / {retargeted?.Config?.TargetTemp} / {activeTarget}");
-            await cooling.SensorsForVerificationAsync();
-            string[] rows = cooling.CpuSensorRowsForVerification, cards = cooling.GpuCardsForVerification;
+            await coolerSettings.SensorsForVerificationAsync();
+            string[] rows = coolerSettings.CpuSensorRowsForVerification, cards = coolerSettings.GpuCardsForVerification;
             var follows = await CoolerStatusNow();
             check(rows.Length == 3 && rows.Contains("cpu/Test CPU/Core #2") && cards.SequenceEqual(["auto", "nvidia:0:Test GPU"])
                 && follows?.ControlSource == "Hottest of CPU package and GPU core" && cooling.ChipsForVerification.Contains("Curve follows Hottest of CPU package and GPU core"),
@@ -1465,7 +1476,7 @@ public partial class MainWindow
             File.WriteAllText(temps, "0 50");
             CoolerInfo noCpu = null;
             bool cpuMissing = await Until(async () => (noCpu = await CoolerStatusNow()) is { SensorError: "The CPU temperature cannot be read", ControlTemp: 50 }, 15000);
-            await cooling.RefreshAsync();
+            await RefreshCoolingForVerification();
             check(cpuMissing && noCpu.ControlSource == "GPU core" && cooling.ChipsForVerification.Contains("The CPU temperature cannot be read"),
                 $"THERM-31 a reading without a CPU temperature is named on the Cooling tab, and the curve follows and names the GPU: {noCpu?.SensorError} / {noCpu?.ControlTemp} / {noCpu?.ControlSource}");
             File.Delete(temps);
@@ -1799,23 +1810,23 @@ public partial class MainWindow
         OpenThermals("page");
         await Until(() => Task.FromResult(performance.Selected == PerformancePanel.Thermals));
         performance.ThermalsTabForVerification(3);
-        await cooling.RefreshAsync(); await Dispatcher.InvokeAsync(UpdateLayout, DispatcherPriority.ApplicationIdle);
+        await RefreshCoolingForVerification(); await Dispatcher.InvokeAsync(UpdateLayout, DispatcherPriority.ApplicationIdle);
         var chips = cooling.ChipsForVerification;
         check(chips.Contains("Connected") && chips.Contains("BS2 Pro") && chips.Contains($"Fan {2600:N0} RPM") && chips.Contains("Curve at 90°C") && cooling.ChartForVerification.PointCount == 4
             && cooling.ChartForVerification.Live == (90, 2600) && cooling.ProfilePickerShownForVerification && cooling.GearsEnabledForVerification.All(e => e),
             "THERM-19 the Cooling tab shows the cooler, its speed, the curve with the live point, the curve picker and the gears: " + string.Join(", ", chips));
-        check(cooling.ConnectionButtonForVerification == "Disconnect" && cooling.FollowButtonShownForVerification,
-            "THERM-29 the Cooling tab offers Disconnect for the connected cooler and the Follow the cooler's button option: " + cooling.ConnectionButtonForVerification);
+        check(cooling.ConnectionButtonForVerification == "Disconnect" && coolerSettings.FollowButtonShownForVerification,
+            "THERM-29 the Cooling tab offers Disconnect for the connected cooler and Settings, Thermals, Cooler the Follow the cooler's button option: " + cooling.ConnectionButtonForVerification);
         {
             var back = performance.ThermalsBackForVerification;
             Rect backRect = back.TransformToAncestor(this).TransformBounds(new Rect(back.RenderSize)), captionRect = CaptionButtons.TransformToAncestor(this).TransformBounds(new Rect(CaptionButtons.RenderSize));
-            var import = cooling.ImportButtonForVerification;
-            double importRight = import.TransformToAncestor(cooling).Transform(new Point(import.ActualWidth, 0)).X;
+            var link = cooling.SettingsLinkForVerification;
+            double linkRight = link == null ? 0 : link.TransformToAncestor(cooling).Transform(new Point(link.ActualWidth, 0)).X;
             var tab = performance.ThermalsTabForVerificationElement;
             Rect tabRect = tab.TransformToAncestor(this).TransformBounds(new Rect(tab.RenderSize));
-            string brightness = cooling.BrightnessTextForVerification;
-            check(!backRect.IntersectsWith(captionRect) && backRect.Top >= captionRect.Bottom && tabRect.Top >= backRect.Bottom && cooling.ActualWidth - importRight < 4 && brightness is null or [.., '%'],
-                $"THERM-19 the System analysis heading sits below the caption buttons (Back to files {backRect} vs {captionRect}), the tabs on their own row below it ({tabRect}), Import THRM settings at the right ({importRight:0} of {cooling.ActualWidth:0}) and the brightness shows its percent ({brightness ?? "lights off"})");
+            string brightness = coolerSettings.BrightnessTextForVerification;
+            check(!backRect.IntersectsWith(captionRect) && backRect.Top >= captionRect.Bottom && tabRect.Top >= backRect.Bottom && link != null && cooling.ActualWidth - linkRight < 4 && brightness is null or [.., '%'],
+                $"THERM-19, THERM-34 the System analysis heading sits below the caption buttons (Back to files {backRect} vs {captionRect}), the tabs on their own row below it ({tabRect}), Cooler settings at the right ({linkRight:0} of {cooling.ActualWidth:0}) and the settings' brightness shows its percent ({brightness ?? "lights off"})");
         }
         CaptureNetwork("thermals-cooling");
         performance.ThermalsTabForVerification(0);
@@ -1824,6 +1835,15 @@ public partial class MainWindow
 
     // Reads a file the hardware service writes without locking it: File.ReadAll* denies writers and replacement, so a
     // poll made the service's config save fail with access denied (THERM-11) and could fail the fake cooler's log append.
+    // THERM-34: Settings, Thermals, Cooler's view (the Cooling tab's view in its settings layout), driven beside the tab's.
+    CoolingView coolerSettingsVerification;
+    CoolingView CoolerSettingsForVerification => coolerSettingsVerification ??= new CoolingView(settingsPage: true);
+    async Task RefreshCoolingForVerification()
+    {
+        await performance.CoolingViewForVerification.RefreshAsync();
+        await CoolerSettingsForVerification.RefreshAsync();
+    }
+
     static string SharedText(string path)
     {
         using var stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);

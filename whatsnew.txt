@@ -1,6 +1,10 @@
 # Every release's notes, newest first, shown by What's new (WhatsNewWindow.cs).
 # "## version | date | title", then the notes: "- " a point, a line in ** ** a heading, anything else a paragraph.
 
+## 1.1.243 | 2026-12-16 | A tidier Cooling tab
+- **Cooling**: the tab keeps the switch, the mode, Disconnect, the cooler's state and the curve; Cooler settings, at its right, opens Settings → Thermals → Cooler.
+- **Settings**: Thermals → Cooler now holds Import THRM settings, the lights, the cooler options, Sensors, Schedules, Share curves and Device information. They work as before.
+
 ## 1.1.242 | 2026-12-16 | Fan speed history and the cooler timeline as THRM has them
 - **Thermals**: a Fans graph beside Temperature, Power and Usage shows the cooler, the laptop's CPU fan and its GPU fan in RPM, kept as long as the temperatures.
 - **Thermals**: every graph marks the cooler's events (connected, disconnected, automatic control on or off, curve switched, sleep, resume) as dashed lines and shades stretches without readings.

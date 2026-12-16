@@ -11,13 +11,24 @@ namespace FileExplorer;
 public partial class SettingsWindow
 {
     bool thermalsBuilding;
+    // THERM-34: the cooler's settings (the Cooling tab's view in its settings layout) and its heading, which Cooler
+    // settings on the Cooling tab scrolls to.
+    CoolingView coolerView;
+    TextBlock coolerHeading;
 #if DEBUG
     internal StackPanel ThermalsRowsForVerification => ThermalsRows;
-    internal CheckBox LaptopCheckForVerification => ThermalsRows.Children.OfType<CheckBox>().FirstOrDefault(b => b.Content as string == "Laptop fans follow the cooler (Lenovo laptops)");
+    internal CoolingView CoolerViewForVerification => coolerView;
     internal CheckBox CoolerCheckForVerification => ThermalsRows.Children.OfType<CheckBox>().FirstOrDefault(b => b.Content as string == "Control the cooler fan and lights (Flydigi BS2 and BS3)");
 #endif
 
     internal void SelectThermals() => SettingsCategories.SelectedItem = SettingsCategories.Items.Cast<ListBoxItem>().Single(item => ReferenceEquals(item.Tag, ThermalsCard));
+
+    /// THERM-34: Cooler settings on the Cooling tab: Settings, Thermals, scrolled to Cooler.
+    internal void SelectCooler()
+    {
+        SelectThermals();
+        _ = Dispatcher.InvokeAsync(() => coolerHeading?.BringIntoView(), System.Windows.Threading.DispatcherPriority.Loaded);
+    }
 
     void ShowThermalsPage()
     {
@@ -76,14 +87,11 @@ public partial class SettingsWindow
         ThermalsCheck("Stability events (hardware errors, crashes, unexpected shutdowns)", "alertstability", v.AlertStability);
 
         // THERM-20: the cooler control lives in the hardware service (cooler.json), not in thermals.txt.
-        ThermalsHeading("Cooler");
+        coolerHeading = ThermalsHeading("Cooler");
         var cooler = new CheckBox { Content = "Control the cooler fan and lights (Flydigi BS2 and BS3)", Margin = new Thickness(0, 3, 0, 3), IsEnabled = false,
             ToolTip = "Pathweft's hardware service drives the cooler with your fan curve, gear or fixed speed, and its lights. Close THRM first; the Cooling tab on the Thermals page has the details." };
         var coolerState = new WrapPanel { Margin = new Thickness(0, 2, 0, 4) };
         System.Windows.Automation.AutomationProperties.SetName(coolerState, "Cooler state");
-        var import = new Button { Content = "Import THRM settings", HorizontalAlignment = HorizontalAlignment.Left, Padding = new Thickness(10, 6, 10, 6), Margin = new Thickness(0, 4, 0, 4), IsEnabled = false,
-            ToolTip = "Reads THRM's curves, learned adjustments, gears, lights and options; control stays on or off as it is" };
-        import.SetResourceReference(StyleProperty, "Ghost");
         void State(string text, string tone) { coolerState.Children.Clear(); if (text != null) coolerState.Children.Add(PerformanceDetailBar.Chip(text, tone)); }
         cooler.Click += async (_, _) =>
         {
@@ -101,54 +109,21 @@ public partial class SettingsWindow
             }
             finally { cooler.IsEnabled = true; }
         };
-        import.Click += async (_, _) =>
-        {
-            import.IsEnabled = false;
-            try
-            {
-                string text = await System.IO.File.ReadAllTextAsync(CoolerClient.ThrmConfigPath);
-                var answer = await CoolerClient.ImportAsync(text, CancellationToken.None);
-                State(answer == null ? HardwareClient.Shared.LastError ?? "The hardware service is not running" : "THRM settings imported", answer == null ? "RiskHigh" : "NetworkAllowed");
-            }
-            catch (Exception ex) when (ex is InvalidOperationException or OperationCanceledException or System.IO.IOException or UnauthorizedAccessException)
-            {
-                State(ex.Message, "RiskHigh");
-            }
-            finally { import.IsEnabled = true; }
-        };
-        // THERM-24: a Lenovo laptop's own fans follow the cooler; shown only when the service finds the firmware interface.
-        var laptop = new CheckBox { Content = "Laptop fans follow the cooler (Lenovo laptops)", Margin = new Thickness(0, 3, 0, 3), Visibility = Visibility.Collapsed,
-            ToolTip = "The laptop's own fans run at the same share of their top speed as the cooler, while the laptop is in its Custom power mode. Off puts the laptop's earlier fan table back." };
-        laptop.Click += async (_, _) =>
-        {
-            bool on = laptop.IsChecked == true;
-            laptop.IsEnabled = false;
-            try
-            {
-                var answer = await CoolerClient.SetAsync(new { laptop_follow = on }, CancellationToken.None);
-                if (answer == null) { laptop.IsChecked = !on; State(HardwareClient.Shared.LastError ?? "The hardware service is not running", "RiskHigh"); }
-                else State(on ? "The laptop fans follow the cooler" : "The laptop fans run on their own table", on ? "NetworkAllowed" : "Muted");
-            }
-            catch (Exception ex) when (ex is InvalidOperationException or OperationCanceledException or System.IO.IOException)
-            {
-                laptop.IsChecked = !on; State(ex.Message, "RiskHigh");
-            }
-            finally { laptop.IsEnabled = true; }
-        };
-        ThermalsRows.Children.Add(cooler); ThermalsRows.Children.Add(laptop); ThermalsRows.Children.Add(coolerState); ThermalsRows.Children.Add(import);
-        _ = LoadCooler(cooler, laptop, import, State);
+        // THERM-34: Import THRM settings, the lights, the cooler options (Laptop fans follow the cooler among them), Sensors,
+        // Schedules, Share curves and Device information: the Cooling tab's view in its settings layout.
+        coolerView = new CoolingView(settingsPage: true);
+        ThermalsRows.Children.Add(cooler); ThermalsRows.Children.Add(coolerState); ThermalsRows.Children.Add(coolerView);
+        _ = LoadCooler(cooler, State);
         thermalsBuilding = false;
     }
 
-    static async Task LoadCooler(CheckBox cooler, CheckBox laptop, Button import, Action<string, string> state)
+    static async Task LoadCooler(CheckBox cooler, Action<string, string> state)
     {
         try
         {
             using var cancel = new CancellationTokenSource(TimeSpan.FromSeconds(5));
             if (await CoolerClient.StatusAsync(cancel.Token) is not { } info) { state(HardwareClient.Shared.LastError ?? "The hardware service is not running", "Muted"); return; }
-            cooler.IsChecked = info.Enabled; cooler.IsEnabled = import.IsEnabled = true;
-            laptop.IsChecked = info.Config?.LaptopFollow == true;
-            laptop.Visibility = info.Laptop?.Supported == true || laptop.IsChecked == true ? Visibility.Visible : Visibility.Collapsed;
+            cooler.IsChecked = info.Enabled; cooler.IsEnabled = true;
             state(CoolerClient.StateText(info.State) + (info.Model != null ? " · " + info.Model : ""), info.State switch { "connected" => "NetworkAllowed", "thrm_running" or "no_device" => "TransferWarn", _ => "Muted" });
         }
         catch (Exception ex) when (ex is InvalidOperationException or OperationCanceledException or System.IO.IOException)
@@ -157,7 +132,12 @@ public partial class SettingsWindow
         }
     }
 
-    void ThermalsHeading(string text) => ThermalsRows.Children.Add(new TextBlock { Text = text, FontWeight = FontWeights.SemiBold, Margin = new Thickness(0, ThermalsRows.Children.Count == 0 ? 0 : 12, 0, 6) });
+    TextBlock ThermalsHeading(string text)
+    {
+        var heading = new TextBlock { Text = text, FontWeight = FontWeights.SemiBold, Margin = new Thickness(0, ThermalsRows.Children.Count == 0 ? 0 : 12, 0, 6) };
+        ThermalsRows.Children.Add(heading);
+        return heading;
+    }
 
     void ThermalsCheck(string label, string name, bool on)
     {

@@ -188,8 +188,14 @@ internal sealed class CoolerCurveChart : FrameworkElement
 // cooler_status once a second while shown and sends each change as cooler_set or cooler_curve. Modes in the Protect-style
 // pill (curve, gear, fixed speed), the state as chips, the curve editor, the gear and level pills, the fixed speed, the
 // lights and the device options; every answer is a chip (applied, saved for later, or the service's refusal).
+// THERM-34 (owner, 2026-12-16: the tab looked cluttered): the tab keeps the switch, the mode, Disconnect, the state and the
+// curve, gear or speed, with Cooler settings at the right; the lights, the cooler options, Sensors, Schedules, Share curves,
+// Device information and Import THRM settings are the same view in its settings layout in Settings, Thermals, Cooler.
 internal sealed class CoolingView : Grid
 {
+    readonly bool settingsPage;
+    readonly Button settingsLink = new() { Content = "Cooler settings", Margin = new(8, 0, 0, 6), VerticalAlignment = VerticalAlignment.Top };
+    readonly StackPanel lower = new() { Margin = new(0, 10, 0, 0) };
     static readonly (string Id, string Glyph, string Label)[] ModeTabs = [("curve", "", "Fan curve"), ("gear", "", "Gear"), ("fixed", "", "Fixed speed")];
     readonly CheckBox enable = new() { Content = "Pathweft controls the cooler", VerticalAlignment = VerticalAlignment.Center, Margin = new(0, 0, 16, 6) };
     readonly Button import = new() { Content = "Import THRM settings", Margin = new(8, 0, 0, 6), VerticalAlignment = VerticalAlignment.Center };
@@ -279,8 +285,9 @@ internal sealed class CoolingView : Grid
     bool busy, filling, dirty, deviceLoading;
     string mode = "curve";
 
-    internal CoolingView()
+    internal CoolingView(bool settingsPage = false)
     {
+        this.settingsPage = settingsPage;
         foreach (var h in new[] { GridLength.Auto, GridLength.Auto, GridLength.Auto, new GridLength(1, GridUnitType.Star), GridLength.Auto })
             RowDefinitions.Add(new() { Height = h });
 
@@ -301,14 +308,26 @@ internal sealed class CoolingView : Grid
         import.SetResourceReference(StyleProperty, "AuxiliaryAction"); AutomationProperties.SetName(import, "Import THRM settings");
         import.ToolTip = "Reads THRM's settings (curves, learned adjustments, gears, lights, options) and keeps the on or off state";
         import.Click += (_, _) => _ = Import();
-        // The switch and the mode at the left, Import THRM settings at the right (owner, 2026-12-15).
-        var top = new DockPanel();
-        DockPanel.SetDock(import, Dock.Right); import.VerticalAlignment = VerticalAlignment.Top;
         connection.SetResourceReference(StyleProperty, "AuxiliaryAction"); AutomationProperties.SetName(connection, "Connect or disconnect the cooler");
         connection.Click += (_, _) => _ = Send(new { connection = info?.State == "connected" ? "disconnect" : "connect" });
-        DockPanel.SetDock(connection, Dock.Right);
-        top.Children.Add(import); top.Children.Add(connection); top.Children.Add(bar);
-        Children.Add(top);
+        if (settingsPage)
+        {
+            // THERM-34: Settings, Thermals, Cooler starts with Import THRM settings; its own switch sits above the view.
+            import.HorizontalAlignment = HorizontalAlignment.Left; import.Margin = new(0, 0, 0, 6);
+            Children.Add(import);
+        }
+        else
+        {
+            // The switch and the mode at the left, Disconnect and Cooler settings at the right (THERM-34; Import THRM
+            // settings had this place, owner, 2026-12-15, and moved to the settings with the other options).
+            var top = new DockPanel();
+            settingsLink.SetResourceReference(StyleProperty, "AuxiliaryAction"); AutomationProperties.SetName(settingsLink, "Cooler settings");
+            settingsLink.ToolTip = "The lights, the cooler options, Sensors, Schedules, Share curves, Device information and Import THRM settings, in Settings → Thermals → Cooler";
+            settingsLink.Click += (_, _) => (Window.GetWindow(this) as MainWindow)?.OpenCoolerSettings();
+            DockPanel.SetDock(settingsLink, Dock.Right); DockPanel.SetDock(connection, Dock.Right);
+            top.Children.Add(settingsLink); top.Children.Add(connection); top.Children.Add(bar);
+            Children.Add(top);
+        }
         AutomationProperties.SetName(chips, "Cooler state"); SetRow(chips, 1); Children.Add(chips);
         AutomationProperties.SetName(result, "Cooler change result"); SetRow(result, 2); Children.Add(result);
 
@@ -388,10 +407,9 @@ internal sealed class CoolingView : Grid
         speedText.SetResourceReference(TextBlock.ForegroundProperty, "Palette.E8EEF6");
         row.Children.Add(speed); row.Children.Add(speedText); row.Children.Add(setSpeed);
         fixedPanel.Children.Add(row);
-        SetRow(body, 3); Children.Add(body);
+        if (!settingsPage) { SetRow(body, 3); Children.Add(body); }
 
-        // Row 4: lights and the device options.
-        var lower = new StackPanel { Margin = new(0, 10, 0, 0) };
+        // Row 4: lights and the device options (THERM-34: the settings layout only).
         lower.Children.Add(Label("Lights"));
         var lightRow = new WrapPanel();
         lights.SetResourceReference(StyleProperty, "PreviewClipCombo"); AutomationProperties.SetName(lights, "Light mode");
@@ -418,7 +436,7 @@ internal sealed class CoolingView : Grid
         bands.ToolTip = "The firmware's colour preset from each temperature; set by Import THRM settings or an agent's set_cooler";
         lightRow.Children.Add(bands);
         lower.Children.Add(lightRow);
-        lower.Children.Add(Label("Cooler"));
+        lower.Children.Add(Label("Cooler options"));
         var device = new WrapPanel();
         gearLight.ToolTip = "The light that shows the gear on the cooler"; powerOn.ToolTip = "The cooler starts its fan when the PC powers on";
         sleepOff.ToolTip = "Before sleep the fan stops and the lights go off; on wake Pathweft takes control again";
@@ -485,7 +503,7 @@ internal sealed class CoolingView : Grid
         lower.Children.Add(schedulesPanel);
         BuildShare();
         lower.Children.Add(sharePanel);
-        SetRow(lower, 4); Children.Add(lower);
+        if (settingsPage) { SetRow(lower, 4); Children.Add(lower); }
 
         ShowMode("curve");
         timer.Tick += (_, _) => _ = RefreshAsync();
@@ -822,14 +840,20 @@ internal sealed class CoolingView : Grid
     void ShowChips()
     {
         chips.Children.Clear();
-        void Add(string text, string tone, string tip = null) { var chip = PerformanceDetailBar.Chip(text, tone); if (tip != null) chip.ToolTip = tip; chips.Children.Add(chip); }
+        // THERM-34: the tab shows the cooler's state and the curve's chips, the settings the lights, laptop fan and import chips.
+        void Add(string text, string tone, string tip = null, bool setting = false, bool both = false)
+        {
+            if (!both && setting != settingsPage) return;
+            var chip = PerformanceDetailBar.Chip(text, tone); if (tip != null) chip.ToolTip = tip; chips.Children.Add(chip);
+        }
+        void Setting(string text, string tone, string tip = null) => Add(text, tone, tip, setting: true);
         connection.Visibility = info is { Enabled: true, State: "connected" or "disconnected" or "no_device" } ? Visibility.Visible : Visibility.Collapsed;
         deviceInfo.Visibility = info?.State == "connected" ? Visibility.Visible : Visibility.Collapsed;
         if (info?.State != "connected") devicePanel.Visibility = Visibility.Collapsed;
         connection.Content = info?.State == "connected" ? "Disconnect" : "Connect";
         connection.ToolTip = info?.State == "connected" ? "Closes the cooler and leaves it as it is; Pathweft does not reconnect until you press Connect"
             : "Connects to the cooler now; if it fails, the reason shows below";
-        if (info == null) { flydigiCompat.Visibility = flydigiState.Visibility = flydigiUndo.Visibility = Visibility.Collapsed; Add("Hardware service not running", "RiskHigh", HardwareClient.Shared.LastError); return; }
+        if (info == null) { flydigiCompat.Visibility = flydigiState.Visibility = flydigiUndo.Visibility = Visibility.Collapsed; Add("Hardware service not running", "RiskHigh", HardwareClient.Shared.LastError, both: true); return; }
         string tone = info.State switch { "connected" => "NetworkAllowed", "thrm_running" or "no_device" => "TransferWarn", _ => "Muted" };
         Add(CoolerClient.StateText(info.State), tone, info.State == "thrm_running" ? "Close THRM: two programs must never drive the cooler at once" : null);
         if (info.Model != null) Add(info.Model, "Muted", info.Firmware != null ? "Firmware " + info.Firmware : null);
@@ -837,10 +861,10 @@ internal sealed class CoolingView : Grid
         if (info.CurrentRpm is int rpm) Add("Fan " + N(rpm) + " RPM", "Accent");
         if (info.TargetRpm is int target && target != info.CurrentRpm) Add("Target " + N(target) + " RPM", "Accent", "The speed the cooler is heading for");
         if (info.ControlTemp is int temp) Add($"Curve at {temp}°C", "TransferWarn", "The temperature the curve follows, after smoothing");
-        if (info.Config?.Mode == "curve" && info.ControlSource is { } followed) Add("Curve follows " + followed, "Muted", "Choose the sensors under Sensors");
-        if (info.SensorError is { } sensorError) Add(sensorError, "RiskHigh", "Check the CPU sensors under Sensors");
+        if (info.Config?.Mode == "curve" && info.ControlSource is { } followed) Add("Curve follows " + followed, "Muted", "Choose the sensors in Settings → Thermals → Cooler, Sensors");
+        if (info.SensorError is { } sensorError) Add(sensorError, "RiskHigh", "Check the CPU sensors in Settings → Thermals → Cooler, Sensors");
         if (info.Realtime == false && info.Gear != null) Add("Gear " + CoolerClient.GearName(info.Gear), "Muted");
-        if (info.LightBand is int band && info.Config?.Bands is { } b && band < b.Length) Add($"Lights preset {b[band].Preset}", "Muted", $"From {b[band].MinTemp}°C");
+        if (info.LightBand is int band && info.Config?.Bands is { } b && band < b.Length) Setting($"Lights preset {b[band].Preset}", "Muted", $"From {b[band].MinTemp}°C");
         // S207: the cooler's ceiling on its power now, as THRM reads it from the status, when it is below 4,000 RPM.
         if (info.Connected && info.TopRpm is int top && top < 4000)
             Add($"Top {top:N0} RPM", "TransferWarn", info.Model is "BS2" or "BS3" ? "This cooler model tops out at 3,300 RPM"
@@ -851,18 +875,18 @@ internal sealed class CoolingView : Grid
             switch (laptop.State)
             {
                 case "following" when laptop.PerChip && laptop.Table is { Length: 10 } chipTable:
-                    Add($"Laptop fans by temperature, levels {chipTable.Min()}–{chipTable.Max()}", "Accent",
+                    Setting($"Laptop fans by temperature, levels {chipTable.Min()}–{chipTable.Max()}", "Accent",
                         "Each step of the laptop's fan table, shared by both fans, gets the cooler curve's share of its top speed at the hotter of that step's CPU and GPU temperatures (fan table " + string.Join(", ", chipTable) + ")");
                     break;
-                case "following": Add("Laptop fans level " + laptop.Level + " of 10", "Accent", "The laptop's fan table follows the cooler's share of its top speed"); break;
-                case "needs_custom": Add("Laptop fans need Custom mode", "TransferWarn", "The laptop is in " + modeName + " mode; its fans follow the cooler only in Custom mode (Fn+Q or Lenovo's toolkit). Pathweft never changes the power mode"); break;
-                case "unsupported": Add("No Lenovo fan table", "Muted", "This PC has no Lenovo fan interface"); break;
-                case "cooler_lost": Add("Laptop fans on their own curve", "TransferWarn", "The cooler is not connected, so the laptop's own fan table is back and its fans follow the temperature; they follow the cooler again when it returns"); break;
-                case "waiting": Add("Laptop fans on their own curve", "Muted", "Waiting for the cooler's speed"); break;
-                case "error": Add("Laptop fans: " + laptop.Error, "RiskHigh"); break;
+                case "following": Setting("Laptop fans level " + laptop.Level + " of 10", "Accent", "The laptop's fan table follows the cooler's share of its top speed"); break;
+                case "needs_custom": Setting("Laptop fans need Custom mode", "TransferWarn", "The laptop is in " + modeName + " mode; its fans follow the cooler only in Custom mode (Fn+Q or Lenovo's toolkit). Pathweft never changes the power mode"); break;
+                case "unsupported": Setting("No Lenovo fan table", "Muted", "This PC has no Lenovo fan interface"); break;
+                case "cooler_lost": Setting("Laptop fans on their own curve", "TransferWarn", "The cooler is not connected, so the laptop's own fan table is back and its fans follow the temperature; they follow the cooler again when it returns"); break;
+                case "waiting": Setting("Laptop fans on their own curve", "Muted", "Waiting for the cooler's speed"); break;
+                case "error": Setting("Laptop fans: " + laptop.Error, "RiskHigh"); break;
             }
             if (laptop.OtherWriter && laptop.State == "following")
-                Add("Lenovo toolkit also sets the fans", "TransferWarn", "Lenovo Legion Toolkit writes the same fan table on its own events; Pathweft puts its table back within seconds");
+                Setting("Lenovo toolkit also sets the fans", "TransferWarn", "Lenovo Legion Toolkit writes the same fan table on its own events; Pathweft puts its table back within seconds");
         }
         if (info.Config is { Mode: "curve", Learning: true, Active: { } learnedCurve })
         {
@@ -876,13 +900,13 @@ internal sealed class CoolingView : Grid
             Add("Unsaved edit of " + edited.Name, "TransferWarn", "The schedule made " + (info.Config.Active?.Name ?? "another curve") + " active; Save curve saves the edit to " + edited.Name + ", Undo changes shows the active curve");
         // THERM-32 (THRM flydigicompat): Space Station can take the cooler while the compatibility setting is off.
         if (info.Flydigi is { ServiceRunning: true } && info.Config?.FlydigiCompat != true)
-            Add("Flydigi Space Station is running", "TransferWarn", "Space Station can open the cooler and fight Pathweft for it; turn on Space Station compatibility among the cooler options, or close Space Station");
+            Add("Flydigi Space Station is running", "TransferWarn", "Space Station can open the cooler and fight Pathweft for it; turn on Space Station compatibility in Settings → Thermals → Cooler, or close Space Station", both: true);
         flydigiCompat.Visibility = info.Flydigi?.Supported == true ? Visibility.Visible : Visibility.Collapsed;
         flydigiState.Visibility = flydigiCompat.Visibility;
         flydigiUndo.Visibility = info.Flydigi is { Supported: true, Applied: > 0 } && info.Config?.FlydigiCompat != true ? Visibility.Visible : Visibility.Collapsed;
         flydigiState.Text = info.Flydigi is { Supported: true } fd ? "Space Station compatibility: " + fd.StateText(info.Config?.FlydigiCompat == true) : "";
-        if (info.Config?.Imported is { } at) Add("THRM settings imported " + at.ToLocalTime().ToString("g", CultureInfo.CurrentCulture), "Muted");
-        if (!string.IsNullOrEmpty(info.Error)) Add(info.Error, "RiskHigh");
+        if (info.Config?.Imported is { } at) Setting("THRM settings imported " + at.ToLocalTime().ToString("g", CultureInfo.CurrentCulture), "Muted");
+        if (!string.IsNullOrEmpty(info.Error)) Add(info.Error, "RiskHigh", both: true);
     }
 
     /// Puts the settings into the controls when they changed in the service (another window, an agent, an import);
@@ -1023,9 +1047,14 @@ internal sealed class CoolingView : Grid
     internal Task DeviceForVerificationAsync(bool refresh) { devicePanel.Visibility = Visibility.Visible; return LoadDeviceAsync(refresh); }
     internal string[] DeviceRowsForVerification => deviceRows;
     internal bool DeviceButtonShownForVerification => deviceInfo.Visibility == Visibility.Visible;
-    internal Button ImportButtonForVerification => import;
+    internal bool SettingsPageForVerification => settingsPage;
+    // THERM-34: which parts each layout shows (a control outside the layout has no parent).
+    internal bool ShowsCurveForVerification => body.Parent == this;
+    internal bool ShowsLowerForVerification => lower.Parent == this;
+    internal bool ImportShownForVerification => import.Parent != null;
+    internal Button SettingsLinkForVerification => settingsLink.Parent != null ? settingsLink : null;
     internal string ConnectionButtonForVerification => connection.Visibility == Visibility.Visible ? (string)connection.Content : null;
-    internal bool FollowButtonShownForVerification => followButton.IsVisible;
+    internal bool FollowButtonShownForVerification => followButton.Visibility == Visibility.Visible;
     internal string BrightnessTextForVerification => brightnessText.Visibility == Visibility.Visible ? brightnessText.Text : null;
     internal string[] ChipsForVerification => chips.Children.OfType<Border>().Select(b => ((TextBlock)b.Child).Text).ToArray();
     internal string ResultForVerification => result.Children.OfType<Border>().Select(b => ((TextBlock)b.Child).Text).FirstOrDefault();

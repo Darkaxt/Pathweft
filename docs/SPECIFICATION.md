@@ -1,6 +1,10 @@
 # Pathweft specification
 
-Version 1.202 - 2026-12-16. Owner: Darkaxt.
+Version 1.203 - 2026-12-16. Owner: Darkaxt.
+
+### The Cooling tab without the clutter (S214)
+
+Owner (2026-12-16, with a screenshot of the Cooling tab): "This is starting to look clutered, consider moving some, or many, of the settings to the actual settings window". Spec 1.203 adds THERM-34 in [THERMALS.md](THERMALS.md): the Cooling tab keeps the switch, the mode, Disconnect, the state and the curve, with Cooler settings at the right; the lights, the cooler options, Sensors, Schedules, Share curves, Device information and Import THRM settings move to Settings, Thermals, Cooler. Behaviour is unchanged.
 
 ### Fan speed history and the cooler event timeline as THRM has them (S213)
 

@@ -490,6 +490,12 @@ public partial class MainWindow : Window
         settingsWindow.Show();
     }
     void Settings_Click(object s, RoutedEventArgs e) => OpenSettings();
+    /// THERM-34: the Cooling tab's Cooler settings.
+    internal void OpenCoolerSettings()
+    {
+        OpenSettings();
+        settingsWindow?.SelectCooler();
+    }
     internal void OpenStorageSettings()
     {
         OpenSettings();
