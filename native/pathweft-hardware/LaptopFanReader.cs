@@ -90,8 +90,9 @@ internal sealed class LaptopFanReader
                 failures++;
                 if (failures >= MaxFailures)
                 {
+                    // The wait starts when the failed call gave up (up to 5 s per call), not when the read began.
                     var delay = RetryDelay(failures);
-                    retryAt = t + delay;
+                    retryAt = now() + delay;
                     if (failures == MaxFailures) log?.Write($"Laptop fans: {kept.Name} failed {MaxFailures} times in a row; trying again in {delay.TotalSeconds:0} s: {ex.Message}");
                 }
                 return [];
@@ -127,7 +128,7 @@ internal sealed class LaptopFanReader
         {
             var speeds = b.Read(wmi);
             // THRM validateSpeeds.
-            if (speeds.Cpu > MaxRpm || speeds.Gpu > MaxRpm) throw new InvalidDataException($"fan speed out of range: {speeds.Cpu}/{speeds.Gpu}");
+            if (speeds.Cpu is < 0 or > MaxRpm || speeds.Gpu is < 0 or > MaxRpm) throw new InvalidDataException($"fan speed out of range: {speeds.Cpu}/{speeds.Gpu}");
             return speeds;
         }
         catch (Exception ex) when (ex is not WmiUnavailableException && Failed(ex))
@@ -137,6 +138,9 @@ internal sealed class LaptopFanReader
             throw;
         }
     }
+
+    /// A speed as the firmware gave it, checked before it is narrowed (uint.MaxValue must not become -1).
+    private static int Rpm(uint value) => value <= MaxRpm ? (int)value : throw new InvalidDataException($"fan speed out of range: {value}");
 
     /// THRM lockedBackendRetryDelay.
     internal static TimeSpan RetryDelay(int failures)
@@ -194,26 +198,27 @@ internal sealed class LaptopFanReader
     /// THRM readLenovoFanSpeedsLegacy: Fan_GetCurrentFanSpeed with FanID 0 (CPU) and 1 (GPU); the GPU fan may be missing.
     private static (int, int?) LenovoOlder(IWmiCall wmi)
     {
-        int cpu = (int)wmi.Call("LENOVO_FAN_METHOD", "Fan_GetCurrentFanSpeed", "FanID", 0u, "CurrentFanSpeed");
-        int? gpu;
-        try { gpu = (int)wmi.Call("LENOVO_FAN_METHOD", "Fan_GetCurrentFanSpeed", "FanID", 1u, "CurrentFanSpeed"); }
+        int cpu = Rpm(wmi.Call("LENOVO_FAN_METHOD", "Fan_GetCurrentFanSpeed", "FanID", 0u, "CurrentFanSpeed"));
+        uint? gpu;
+        try { gpu = wmi.Call("LENOVO_FAN_METHOD", "Fan_GetCurrentFanSpeed", "FanID", 1u, "CurrentFanSpeed"); }
         catch (Exception ex) when (ex is not WmiUnavailableException && Failed(ex)) { gpu = null; }
-        return (cpu, gpu);
+        return (cpu, gpu is uint g ? Rpm(g) : null);
     }
 
     /// THRM readLenovoFanSpeedsModern: GetFeatureValue 0x04030001 (CPU) and 0x04030002 (GPU); the GPU fan may be missing.
     private static (int, int?) LenovoCurrent(IWmiCall wmi)
     {
-        int cpu = (int)wmi.Call("LENOVO_OTHER_METHOD", "GetFeatureValue", "IDs", 0x04030001u, "Value");
-        int? gpu;
-        try { gpu = (int)wmi.Call("LENOVO_OTHER_METHOD", "GetFeatureValue", "IDs", 0x04030002u, "Value"); }
+        int cpu = Rpm(wmi.Call("LENOVO_OTHER_METHOD", "GetFeatureValue", "IDs", 0x04030001u, "Value"));
+        uint? gpu;
+        try { gpu = wmi.Call("LENOVO_OTHER_METHOD", "GetFeatureValue", "IDs", 0x04030002u, "Value"); }
         catch (Exception ex) when (ex is not WmiUnavailableException && Failed(ex)) { gpu = null; }
-        return (cpu, gpu);
+        return (cpu, gpu is uint g ? Rpm(g) : null);
     }
 }
 
-/// root\WMI through System.Management. Each call runs on a pool thread and is given up after 5 s (THRM comCallTimeout): a
-/// stuck provider after a wake must not stop the sampling.
+/// root\WMI through System.Management. Each call, instance lookup and fan-table query runs on a pool thread and is given up
+/// after 5 s (THRM comCallTimeout); no lock is held while WMI works, so Reset never waits on a stuck call. The Sampler also
+/// reads the fans on their own thread, so a stuck provider after a wake never delays the temperatures.
 internal sealed class ManagementWmiCall : IWmiCall
 {
     private static readonly TimeSpan Timeout = TimeSpan.FromSeconds(5);
@@ -222,7 +227,7 @@ internal sealed class ManagementWmiCall : IWmiCall
 
     public uint Call(string className, string method, string inputName, object input, string outputName)
     {
-        var call = Task.Run(() =>
+        return Bounded($"{className}.{method}", () =>
         {
             var instance = Instance(className);
             ManagementBaseObject parameters;
@@ -236,32 +241,39 @@ internal sealed class ManagementWmiCall : IWmiCall
                 return ToUInt(output[outputName]);
             }
         });
+    }
+
+    private ManagementObject Instance(string className)
+    {
+        lock (sync)
+            if (instances.TryGetValue(className, out var cached)) return cached;
+        ManagementObject first;
         try
         {
-            if (!call.Wait(Timeout)) throw new TimeoutException($"{className}.{method} did not answer within 5 s");
+            using var type = new ManagementClass(@"root\WMI", className, null);
+            using var all = type.GetInstances();
+            first = all.Cast<ManagementObject>().FirstOrDefault() ?? throw new WmiUnavailableException(className + " has no instance");
+        }
+        catch (ManagementException ex) when (Missing(ex)) { throw new WmiUnavailableException(className + " is not available"); }
+        lock (sync)
+        {
+            if (instances.TryGetValue(className, out var other)) { first.Dispose(); return other; }
+            return instances[className] = first;
+        }
+    }
+
+    private static T Bounded<T>(string what, Func<T> work)
+    {
+        var call = Task.Run(work);
+        try
+        {
+            if (!call.Wait(Timeout)) throw new TimeoutException(what + " did not answer within 5 s");
             return call.Result;
         }
         catch (AggregateException ex) when (ex.InnerException != null)
         {
             System.Runtime.ExceptionServices.ExceptionDispatchInfo.Capture(ex.InnerException).Throw();
             throw;
-        }
-    }
-
-    private ManagementObject Instance(string className)
-    {
-        lock (sync)
-        {
-            if (instances.TryGetValue(className, out var cached)) return cached;
-            try
-            {
-                using var type = new ManagementClass(@"root\WMI", className, null);
-                using var all = type.GetInstances();
-                var first = all.Cast<ManagementObject>().FirstOrDefault() ?? throw new WmiUnavailableException(className + " has no instance");
-                instances[className] = first;
-                return first;
-            }
-            catch (ManagementException ex) when (Missing(ex)) { throw new WmiUnavailableException(className + " is not available"); }
         }
     }
 
@@ -283,7 +295,7 @@ internal sealed class ManagementWmiCall : IWmiCall
         _ => Convert.ToUInt32(value, CultureInfo.InvariantCulture),
     };
 
-    public Dictionary<int, float> LenovoMax()
+    public Dictionary<int, float> LenovoMax() => Bounded("LENOVO_FAN_TABLE_DATA", () =>
     {
         var max = new Dictionary<int, float>();
         try
@@ -296,21 +308,24 @@ internal sealed class ManagementWmiCall : IWmiCall
         }
         catch (ManagementException) { }
         return max;
-    }
+    });
 
     public void Reset()
     {
+        ManagementObject[] dropped;
         lock (sync)
         {
-            foreach (var instance in instances.Values) instance.Dispose();
+            dropped = [.. instances.Values];
             instances.Clear();
         }
+        foreach (var instance in dropped) instance.Dispose();
     }
 }
 
 /// Verification (console mode, --fan-wmi-fake): a JSON table in place of root\WMI. "methods" maps "Class.Method" to an object
 /// of input (decimal) to output (a number, or "error" for a failed call); a class missing from it is not on this PC.
-/// "lenovo_max" maps Fan_Id to a maximum; "skew_s" moves the reader's clock forward. Each call is appended to <file>.calls.
+/// "lenovo_max" maps Fan_Id to a maximum; "skew_s" moves the reader's clock forward; "hang_ms" makes each call hang that long
+/// (a stuck provider). Each call is appended to <file>.calls.
 internal sealed class FakeWmiCall(string file) : IWmiCall
 {
     private JsonObject Load()
@@ -325,6 +340,7 @@ internal sealed class FakeWmiCall(string file) : IWmiCall
     {
         string key = Convert.ToString(input, CultureInfo.InvariantCulture);
         File.AppendAllText(file + ".calls", $"{className}.{method} {key}{Environment.NewLine}");
+        if (Load()["hang_ms"] is JsonValue hang && hang.TryGetValue(out int ms) && ms > 0) Thread.Sleep(ms);
         if (Load()["methods"]?[className + "." + method] is not JsonObject table) throw new WmiUnavailableException(className + " is not available");
         return table[key] switch
         {

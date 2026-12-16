@@ -433,7 +433,7 @@ public partial class MainWindow
             await VerifyLaptopFanReaders(root, data, check);
 
             // THERM-12, THERM-21: get_thermals and the cooler tools on the --performance-mcp server, through the test pipe.
-            await VerifyThermalsMcp(check);
+            await VerifyThermalsMcp(root, check);
             {
                 int framesBefore = SharedLines(coolerLog).Length;
                 string turnedOff = null;
@@ -540,11 +540,19 @@ public partial class MainWindow
     const string ConsoleSid = "S-1-5-21-1000-2000-3000-1001";
 
     /// The fake Flydigi host: nodes by name with their Security value (base64 or null), present, and the live descriptor.
-    static string FlydigiState(bool installed, bool running, string sid, Dictionary<string, (string Security, bool Present, string Live)> nodes) => JsonSerializer.Serialize(new
+    static string FlydigiState(bool installed, bool running, string sid, Dictionary<string, (string Security, bool Present, string Live)> nodes, params string[] failing) => JsonSerializer.Serialize(new
     {
         service_installed = installed, service_running = running, console_sid = sid,
-        nodes = nodes.ToDictionary(n => n.Key, n => (object)new { security = n.Value.Security, present = n.Value.Present, live = n.Value.Live }),
+        nodes = nodes.ToDictionary(n => n.Key, n => (object)new { security = n.Value.Security, present = n.Value.Present, live = n.Value.Live, fail_write = failing.Contains(n.Key) }),
     });
+
+    /// A THRM-style share code cut before its Adler-32 checksum (all the deflate data, no trailer).
+    static string ShareCodeWithoutChecksum(string json)
+    {
+        using var packed = new MemoryStream();
+        using (var z = new System.IO.Compression.ZLibStream(packed, System.IO.Compression.CompressionLevel.Optimal, true)) z.Write(Encoding.UTF8.GetBytes(json));
+        return "B2C1." + Convert.ToBase64String(packed.ToArray()[..^4]).TrimEnd('=').Replace('+', '-').Replace('/', '_');
+    }
 
     /// Replaces a fixture the service reads while it runs, in one step (a reader never sees half a file).
     static async Task WriteFixture(string path, string text)
@@ -658,6 +666,24 @@ public partial class MainWindow
             && timed?.Rules is [_, { Start: "06:30", End: "08:00" }] && removed.Length == 1 && removed[0].StartsWith("Period 2|"),
             "THERM-32 the Schedules panel shows the periods, Add period adds one (every day 22:00 to 07:00, the active curve), typed times are sent and Remove removes one: "
             + string.Join(" / ", shown.Concat(added).Concat(removed)));
+        // Audit issue 93: add two, remove the first, add again: each period keeps its own id and Remove takes out only its own.
+        await CoolerClient.SetAsync(new { schedule = new { enabled = false, rules = Array.Empty<object>() } }, CancellationToken.None);
+        await Rows(x => x.Length == 0);
+        await cooling.AddPeriodForVerificationAsync(); await Rows(x => x.Length == 1);
+        await cooling.AddPeriodForVerificationAsync(); await Rows(x => x.Length == 2);
+        await cooling.RemovePeriodForVerificationAsync(0); await Rows(x => x.Length == 1);
+        await cooling.AddPeriodForVerificationAsync(); await Rows(x => x.Length == 2);
+        string[] ids = (await CoolerStatusNow())?.Config?.Schedule.Rules.Select(r => r.Id).ToArray() ?? [];
+        await cooling.RemovePeriodForVerificationAsync(0); await Rows(x => x.Length == 1);
+        var left = (await CoolerStatusNow())?.Config?.Schedule.Rules ?? [];
+        check(ids.Length == 2 && ids.Distinct().Count() == 2 && left.Length == 1 && left[0].Id == ids[1],
+            "THERM-32 periods added after one was removed keep unique ids, so Remove takes out only the period it belongs to (audit issue 93): " + string.Join(", ", ids) + " → " + string.Join(", ", left.Select(r => r.Id)));
+        // Audit issue 94: THRM keeps at most 64 periods; a 65th is refused, never dropped.
+        string tooMany = null;
+        try { await CoolerClient.SetAsync(new { schedule = new { enabled = false, rules = Enumerable.Range(1, 65).Select(i => Rule($"P{i}", [1], "08:00", "09:00", "quiet")).ToArray() } }, CancellationToken.None); }
+        catch (InvalidOperationException e) { tooMany = e.Message; }
+        check(tooMany?.Contains("at most 64") == true && (await CoolerStatusNow())?.Config?.Schedule.Rules.Length == 1,
+            "THERM-32 a schedule of 65 periods is refused and the saved one is kept (audit issue 94): " + tooMany);
         // An unsaved curve edit stays with its curve when a period makes another curve active; Save curve saves it there.
         await CoolerClient.SetAsync(new { schedule = new { enabled = true, rules = new[] { Rule("Edit", [3], "09:00", "17:00", "quiet") } } }, CancellationToken.None);
         await Clock("2026-12-16T08:00:00");
@@ -709,15 +735,30 @@ public partial class MainWindow
             "THERM-32 a THRM share code (with line breaks pasted in) imports its valid curves, an empty name as Import<n>, skips the invalid one and makes the code's active curve active: " + string.Join(", ", newOnes.Select(p => p.Name)));
         var refusals = new List<string>();
         int countBefore = fromThrm.Profiles.Length;
+        const string Usable = "\"curve\":[{\"temperature\":30,\"rpm\":1000},{\"temperature\":80,\"rpm\":3000}]";
+        // Audit issue 98: the standard base64 alphabet, and a code cut before its checksum, though its curves unpack.
+        string standard = Enumerable.Range(0, 500).Select(i => ShareCode("{\"v\":1,\"p\":[{\"id\":\"s\",\"name\":\"S" + i + "\"," + Usable + "}]}"))
+            .First(c => c.IndexOfAny(['-', '_']) > 0).Replace('-', '+').Replace('_', '/');
+        string noChecksum = ShareCodeWithoutChecksum("{\"v\":1,\"p\":[{\"id\":\"u\",\"name\":\"U\"," + Usable + "}]}");
         foreach (string bad in new[] { "", "C2B1.abc", "B2C1.!!!", "B2C1." + Convert.ToBase64String(Encoding.UTF8.GetBytes("not zlib")).TrimEnd('='),
-            ShareCode(new string(' ', 1_100_000)), ShareCode("{not json"), ShareCode("{\"v\":2,\"p\":[]}"), ShareCode("{\"v\":1,\"p\":[{\"id\":\"a\",\"name\":\"A\",\"curve\":[{\"temperature\":30,\"rpm\":1}]}]}") })
+            ShareCode(new string(' ', 1_100_000)), ShareCode("{not json"), ShareCode("{\"v\":2,\"p\":[]}"), ShareCode("{\"v\":1,\"p\":[{\"id\":\"a\",\"name\":\"A\",\"curve\":[{\"temperature\":30,\"rpm\":1}]}]}"),
+            standard, noChecksum })
         {
             try { await CoolerClient.ImportCodeAsync(bad, CancellationToken.None); refusals.Add("accepted"); }
             catch (InvalidOperationException e) { refusals.Add(e.Message); }
         }
         var afterRefusals = (await CoolerStatusNow())?.Config;
-        check(refusals.Count == 8 && refusals.All(m => m != "accepted") && afterRefusals?.Profiles.Length == countBefore && afterRefusals.ActiveProfile == fromThrm.ActiveProfile,
-            "THERM-32 an empty code, a wrong prefix, bad base64, data that does not unpack, more than 1 MiB unpacked, not JSON, version 2 and a code without a usable curve are each refused and change nothing: " + string.Join(" | ", refusals));
+        check(refusals.Count == 10 && refusals.All(m => m != "accepted") && afterRefusals?.Profiles.Length == countBefore && afterRefusals.ActiveProfile == fromThrm.ActiveProfile,
+            "THERM-32 an empty code, a wrong prefix, bad base64, data that does not unpack, more than 1 MiB unpacked, not JSON, version 2, a code without a usable curve, the standard base64 alphabet and a code without its checksum (audit issue 98) are each refused and change nothing: " + string.Join(" | ", refusals));
+        // Audit issues 95 and 96: a code of over 64 KiB, pasted with line breaks into the paste box, imports.
+        var noise = new byte[110_000];
+        new Random(7).NextBytes(noise);
+        string big = ShareCode("{\"v\":1,\"a\":\"big\",\"pad\":\"" + Convert.ToBase64String(noise) + "\",\"p\":[{\"id\":\"big\",\"name\":\"Big code\"," + Usable + "}]}");
+        await cooling.ImportCodeForVerificationAsync(string.Join("\r\n", big.Chunk(76).Select(c => new string(c))));
+        var bigImported = (await CoolerStatusNow())?.Config;
+        check(big.Length > 65536 && big.Length < CoolerClient.MaxShareCode && cooling.PasteKeepsLinesForVerification && bigImported?.Active?.Name == "Big code",
+            $"THERM-32 a share code of {big.Length:N0} characters pasted over several lines into the paste box (which keeps every line) imports (audit issues 95 and 96): {bigImported?.Active?.Name}");
+        afterRefusals = bigImported ?? afterRefusals;
         foreach (var extra in afterRefusals.Profiles.Where(p => before.Profiles.All(o => o.Id != p.Id)))
             await CoolerClient.CurveAsync(new { profile = extra.Id, delete = true }, CancellationToken.None);
         await CoolerClient.SetAsync(new { profile = "performance" }, CancellationToken.None);
@@ -787,6 +828,59 @@ public partial class MainWindow
         nodes = Nodes();
         check(nodes[A].Security == null && nodes[B].Security == oldA,
             "THERM-32 turning it off without a backup (THRM had set it) removes only a value that is exactly the descriptor and leaves another alone");
+
+        // Audit issue 90: a backup that cannot be read refuses the setting (it is not taken as empty), and when the earlier values
+        // cannot be saved nothing is written.
+        await WriteFixture(fake, FlydigiState(true, false, ConsoleSid, new() { [A] = (oldA, true, null) }));
+        File.WriteAllText(backup, "{ not a backup");
+        string unreadable = null;
+        try { await CoolerClient.SetAsync(new { flydigi_compat = true }, CancellationToken.None); } catch (InvalidOperationException e) { unreadable = e.Message; }
+        bool keptUnreadable = Nodes()[A].Security == oldA && (await CoolerStatusNow())?.Config?.FlydigiCompat == false && SharedText(backup) == "{ not a backup";
+        File.Delete(backup);
+        Directory.CreateDirectory(backup + ".tmp");
+        string unsaved = null;
+        try { await CoolerClient.SetAsync(new { flydigi_compat = true }, CancellationToken.None); } catch (InvalidOperationException e) { unsaved = e.Message; }
+        bool keptUnsaved = Nodes()[A].Security == oldA && (await CoolerStatusNow())?.Config?.FlydigiCompat == false && !File.Exists(backup);
+        Directory.Delete(backup + ".tmp");
+        check(unreadable?.Contains("cannot be read") == true && keptUnreadable && unsaved?.Contains("could not be saved") == true && keptUnsaved,
+            $"THERM-32 a backup that cannot be read refuses the setting, and earlier values that cannot be saved stop it before any entry is written (audit issue 90): {unreadable} / {unsaved}");
+
+        // Audit issue 91: an entry that cannot be written is reported; turning it off with an entry that cannot be put back says so,
+        // keeps that entry's earlier value and offers to put it back again.
+        await WriteFixture(fake, FlydigiState(true, false, ConsoleSid, new() { [A] = (oldA, true, null), [B] = (null, false, null) }, B));
+        string partialOn = null;
+        try { await CoolerClient.SetAsync(new { flydigi_compat = true }, CancellationToken.None); } catch (InvalidOperationException e) { partialOn = e.Message; }
+        var halfOn = await CoolerStatusNow();
+        nodes = Nodes();
+        await WriteFixture(fake, FlydigiState(true, false, ConsoleSid, new() { [A] = (nodes[A].Security, true, null), [B] = (nodes[B].Security, false, null) }, A));
+        string partialOff = null;
+        try { await CoolerClient.SetAsync(new { flydigi_compat = false }, CancellationToken.None); } catch (InvalidOperationException e) { partialOff = e.Message; }
+        await cooling.RefreshAsync();
+        bool offered = cooling.FlydigiUndoShownForVerification;
+        bool backupKept = false;
+        try { using var kept = JsonDocument.Parse(SharedText(backup)); backupKept = kept.RootElement.EnumerateArray().Any(e => e.GetProperty("instanceId").GetString() == "HID\\" + A); }
+        catch (Exception e) when (e is IOException or JsonException or KeyNotFoundException or InvalidOperationException) { }
+        await WriteFixture(fake, FlydigiState(true, false, ConsoleSid, new() { [A] = (Nodes()[A].Security, true, null), [B] = (Nodes()[B].Security, false, null) }));
+        await cooling.FlydigiUndoForVerificationAsync();
+        check(partialOn?.Contains("1 could not be changed") == true && halfOn?.Config?.FlydigiCompat == true && Sddl(nodes[A].Security) == expected && nodes[B].Security == null
+            && partialOff?.Contains("could not be put back") == true && offered && backupKept && Nodes()[A].Security == oldA && !File.Exists(backup) && !cooling.FlydigiUndoShownForVerification,
+            $"THERM-32 an entry that refuses the change is reported, and one that cannot be put back keeps its earlier value until Put the earlier rules back succeeds (audit issue 91): {partialOn} / {partialOff}");
+
+        // Audit issues 91 and 100: with nobody signed in, turning it off is refused too, and so is a request that also changes the
+        // cooler: nothing reaches the cooler.
+        string carrying = Binary($"O:BAG:BAD:P(D;;GA;;;SY)(A;;GA;;;BA)(A;;GRGWGX;;;IU)(A;;GRGWGX;;;{ConsoleSid})");
+        await WriteFixture(fake, FlydigiState(true, false, null, new() { [A] = (carrying, true, null) }));
+        string offRefused = null;
+        try { await CoolerClient.SetAsync(new { flydigi_compat = false }, CancellationToken.None); } catch (InvalidOperationException e) { offRefused = e.Message; }
+        bool powerBefore = (await CoolerStatusNow())?.Config?.PowerOnStart == true;
+        string coolerLog = Path.Combine(root, "cooler-frames.log");
+        int frameMark = SharedLines(coolerLog).Length;
+        string mixed = null;
+        try { await CoolerClient.SetAsync(new { power_on_start = !powerBefore, flydigi_compat = true }, CancellationToken.None); } catch (InvalidOperationException e) { mixed = e.Message; }
+        await Task.Delay(1000);
+        check(offRefused?.Contains("Nobody is signed in") == true && Nodes()[A].Security == carrying && mixed?.Contains("Nobody is signed in") == true
+            && (await CoolerStatusNow())?.Config?.PowerOnStart == powerBefore && !SharedLines(coolerLog)[Math.Min(frameMark, SharedLines(coolerLog).Length)..].Any(f => f.Contains("\"cmd\":\"0C\"")),
+            $"THERM-32 with nobody signed in, turning the setting off is refused, and a request that also changes Start with the PC is refused before anything reaches the cooler (audit issues 91 and 100): {offRefused} / {mixed}");
 
         await WriteFixture(fake, FlydigiState(true, false, null, new() { [A] = (oldA, true, null) }));
         string refused = null;
@@ -860,6 +954,27 @@ public partial class MainWindow
         bool back = await UntilTrue(async () => (await LaptopFans()) is [{ Rpm: 3456 }, { Rpm: 2345 }], 10000);
         check(kept.Reader == "Uniwill WMI EC" && waiting && duringWait == 0 && stillKept && back,
             $"THERM-32 the reader that answered is kept when it fails (ASUS is not tried), three failures in a row wait 30 s without calls ({duringWait} during the wait) and it is read again after the wait");
+
+        // A stuck provider (each call hangs 15 s): the temperatures keep coming with fresh times, and the stuck fans are left out
+        // once they are older than 12 s instead of being shown as current; they return when the provider answers again.
+        string kepTable = Table($"\"AcpiTest_MULong.GetSetULong\":{{{Uni(3456, 2345)}}},{Asus}", skew: 31);
+        await WriteFixture(fake, kepTable.Replace("{\"methods\"", "{\"hang_ms\":15000,\"methods\""));
+        await Task.Delay(1500);
+        static async Task<HardwareSnapshot> SnapNow()
+        {
+            using var c = new CancellationTokenSource(3000);
+            try { return await HardwareClient.SnapshotAsync(c.Token); } catch (Exception e) when (e is InvalidOperationException or OperationCanceledException) { return null; }
+        }
+        HardwareSnapshot s1, s2;
+        s1 = await SnapNow();
+        await Task.Delay(3000);
+        s2 = await SnapNow();
+        bool temperaturesGo = s1?.Time is { } t1 && s2?.Time is { } t2 && t2 - t1 >= TimeSpan.FromSeconds(2) && !s2.Stale;
+        bool staleDropped = await UntilTrue(async () => (await LaptopFans()).Length == 0, 20000);
+        await WriteFixture(fake, kepTable);
+        bool fansBack = await UntilTrue(async () => (await LaptopFans()) is [{ Rpm: 3456 }, { Rpm: 2345 }], 40000);
+        check(temperaturesGo && staleDropped && fansBack,
+            $"THERM-32 a laptop fan call that hangs never holds up the temperatures ({s1?.Time:HH:mm:ss} then {s2?.Time:HH:mm:ss}, stale {s2?.Stale}), stuck fan speeds are left out once old, and they return when the provider answers");
 
         // Giving up: no interface answers three probes; the reader stops asking for the run.
         int noneBefore = SharedLines(Path.Combine(data, "service.log")).Count(l => l.Contains("Laptop fans: no supported fan interface"));
@@ -1652,7 +1767,7 @@ public partial class MainWindow
     static string[] SharedLines(string path) => SharedText(path).Split('\n', StringSplitOptions.RemoveEmptyEntries).Select(l => l.TrimEnd('\r')).ToArray();
 
     // THERM-12: the MCP tool, read only, against the console instance's test pipe (the child inherits it).
-    static async Task VerifyThermalsMcp(Action<bool, string> check)
+    static async Task VerifyThermalsMcp(string root, Action<bool, string> check)
     {
         string profile = Path.Combine(Settings.Dir, "mcp-thermals"); Directory.CreateDirectory(profile);
         File.WriteAllText(Path.Combine(profile, "settings.txt"), "performance.record=0\n");
@@ -1707,6 +1822,33 @@ public partial class MainWindow
         status = await CoolerStatusNow();
         check(!curve.Error && State(curve.Data) == "Confirmed" && status?.Config?.Profiles.Any(p => p.Name == "Test curve" && p.Points.Length == 2) == true && falling.Error && falling.Text.Contains("never fall"),
             "THERM-21 set_cooler_curve adds a curve after Apply; a falling curve is refused before any review: " + (curve.Error ? curve.Text : State(curve.Data)));
+        // Audit issue 99: an import's review shows the curves the code adds, with their points, and the curve it makes active.
+        string code = ShareCode("{\"v\":1,\"a\":\"n\",\"p\":[{\"id\":\"d\",\"name\":\"Mcp day\",\"curve\":[{\"temperature\":30,\"rpm\":1000},{\"temperature\":80,\"rpm\":3000}]},{\"id\":\"n\",\"name\":\"Mcp night\",\"curve\":[{\"temperature\":40,\"rpm\":1200},{\"temperature\":90,\"rpm\":2400}]}]}");
+        var imported = Result(await Call("tools/call", new { name = "set_cooler_curve", arguments = new { import_code = code } }));
+        string[] reviewed = imported.Error ? [] : imported.Data.GetProperty("review").GetProperty("changes").EnumerateArray().Select(c => $"{c.GetProperty("setting").GetString()}={c.GetProperty("proposed").GetString()}").ToArray();
+        status = await CoolerStatusNow();
+        check(!imported.Error && State(imported.Data) == "Confirmed" && reviewed.Length == 3 && reviewed[0].StartsWith("curve Mcp day=30°C") && reviewed[1].StartsWith("curve Mcp night=40°C") && reviewed[2] == "active curve=Mcp night"
+            && status?.Config?.Active?.Name == "Mcp night",
+            "THERM-21/THERM-32 set_cooler_curve import_code reviews the curves it adds with their points and the curve it makes active (audit issue 99): " + string.Join(" | ", reviewed));
+        foreach (var extra in status?.Config?.Profiles.Where(p => p.Name.StartsWith("Mcp ")) ?? []) await CoolerClient.CurveAsync(new { profile = extra.Id, delete = true }, CancellationToken.None);
+        // Audit issue 92: the setting saved off while a device entry still carries the rule: off asked again is a change and is
+        // confirmed once no entry carries it.
+        const string Node = "VID_37D7&PID_1002&MI_00\\8&1a2b3c4d&0&0000";
+        string old = Binary("O:BAG:SYD:(A;;GA;;;SY)(A;;GA;;;BA)"), fake = FlydigiFake(root);
+        await WriteFixture(fake, FlydigiState(true, false, ConsoleSid, new() { [Node] = (old, true, null) }));
+        await CoolerClient.SetAsync(new { flydigi_compat = true }, CancellationToken.None);
+        using (var doc = JsonDocument.Parse(SharedText(fake)))
+            await WriteFixture(fake, FlydigiState(true, false, ConsoleSid, new() { [Node] = (doc.RootElement.GetProperty("nodes").GetProperty(Node).GetProperty("security").GetString(), true, null) }, Node));
+        try { await CoolerClient.SetAsync(new { flydigi_compat = false }, CancellationToken.None); } catch (InvalidOperationException) { }
+        using (var doc = JsonDocument.Parse(SharedText(fake)))
+            await WriteFixture(fake, FlydigiState(true, false, ConsoleSid, new() { [Node] = (doc.RootElement.GetProperty("nodes").GetProperty(Node).GetProperty("security").GetString(), true, null) }));
+        var undo = Result(await Call("tools/call", new { name = "set_cooler", arguments = new { flydigi_compat = false } }));
+        string undoBefore = undo.Error ? undo.Text : undo.Data.GetProperty("review").GetProperty("changes")[0].GetProperty("before").GetString();
+        string restored;
+        using (var doc = JsonDocument.Parse(SharedText(fake))) restored = doc.RootElement.GetProperty("nodes").GetProperty(Node).GetProperty("security").GetString();
+        check(!undo.Error && State(undo.Data) == "Confirmed" && undoBefore.StartsWith("off, but 1 of 1") && restored == old,
+            "THERM-21/THERM-32 set_cooler flydigi_compat off while an entry still carries the rule is reviewed as a change and confirmed once the entry is put back (audit issue 92): " + undoBefore);
+        await WriteFixture(fake, FlydigiState(false, false, ConsoleSid, new()));
         var back = Result(await Call("tools/call", new { name = "set_cooler", arguments = new { mode = "curve" } }));
         check(!back.Error && State(back.Data) == "Confirmed", "THERM-21 set_cooler returns to the curve");
         child.StandardInput.Close(); await child.WaitForExitAsync();

@@ -20,19 +20,30 @@ internal sealed class ScheduleRule
 
 internal sealed class CoolerSchedule
 {
+    /// THRM maxTimeCurveScheduleRules; cooler_set refuses more instead of dropping them (audit issue 94).
+    public const int MaxRules = 64;
     public bool Enabled { get; set; }
     public List<ScheduleRule> Rules { get; set; } = [];
 
     /// THRM NormalizeTimeCurveScheduleConfig: ids, names, clocks, weekdays and curves made valid; a curve that no longer
-    /// exists becomes the active one (else the first).
+    /// exists becomes the active one (else the first). Every rule keeps a unique id (audit issue 93): a missing or repeated id
+    /// becomes the first free schedule-<n>, so Remove takes out only the period it belongs to. No rule is dropped.
     public void Normalize(IReadOnlyList<CurveProfile> profiles, string active)
     {
-        Rules = (Rules ?? []).Where(r => r != null).Take(64).ToList();
+        Rules = (Rules ?? []).Where(r => r != null).ToList();
         string fallback = !string.IsNullOrWhiteSpace(active) ? active.Trim() : profiles.FirstOrDefault()?.Id?.Trim() ?? "";
+        var used = new HashSet<string>(StringComparer.Ordinal);
+        int free = 1;
         for (int i = 0; i < Rules.Count; i++)
         {
             var rule = Rules[i];
-            if (string.IsNullOrEmpty(rule.Id)) rule.Id = $"schedule-{i + 1}";
+            rule.Id = rule.Id?.Trim();
+            if (string.IsNullOrEmpty(rule.Id) || !used.Add(rule.Id))
+            {
+                while (Rules.Any(r => r.Id == $"schedule-{free}") || used.Contains($"schedule-{free}")) free++;
+                rule.Id = $"schedule-{free}";
+                used.Add(rule.Id);
+            }
             rule.Name = string.IsNullOrWhiteSpace(rule.Name) ? $"Period {i + 1}" : rule.Name.Trim()[..Math.Min(rule.Name.Trim().Length, 32)];
             rule.Start = Clock(rule.Start) is int s ? Format(s) : "00:00";
             rule.End = Clock(rule.End) is int e ? Format(e) : "23:59";

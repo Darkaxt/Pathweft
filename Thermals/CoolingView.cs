@@ -240,13 +240,16 @@ internal sealed class CoolingView : Grid
     readonly CheckBox scheduleOn = new() { Content = "Switch curves on a schedule", Margin = new(0, 3, 16, 6) };
     readonly Button addRule = new() { Content = "Add period", Margin = new(0, 0, 8, 6), HorizontalAlignment = HorizontalAlignment.Left };
     readonly List<ScheduleRow> rules = [];
+    const int MaxPeriods = 64;
+    Task flydigiUndoing = Task.CompletedTask;
     string scheduleShape;
     readonly TextBox shareCode = new() { IsReadOnly = true, TextWrapping = TextWrapping.Wrap, MaxHeight = 90, Margin = new(0, 0, 8, 6), VerticalScrollBarVisibility = ScrollBarVisibility.Auto },
-        pasteCode = new() { TextWrapping = TextWrapping.Wrap, MaxHeight = 90, MinWidth = 320, Margin = new(0, 0, 8, 6), AcceptsReturn = false, VerticalScrollBarVisibility = ScrollBarVisibility.Auto };
+        pasteCode = new() { TextWrapping = TextWrapping.Wrap, MaxHeight = 90, MinWidth = 320, Margin = new(0, 0, 8, 6), AcceptsReturn = true, MaxLength = CoolerClient.MaxShareCode, VerticalScrollBarVisibility = ScrollBarVisibility.Auto };
     readonly Button exportCode = new() { Content = "Show code", Margin = new(0, 0, 8, 6) }, copyCode = new() { Content = "Copy", Margin = new(0, 0, 8, 6), IsEnabled = false },
         importCode = new() { Content = "Import code", Margin = new(0, 0, 8, 6) };
     readonly CheckBox flydigiCompat = new() { Content = "Space Station compatibility", Margin = new(0, 3, 16, 3), Visibility = Visibility.Collapsed };
     readonly TextBlock flydigiState = new() { Margin = new(0, 0, 0, 6), TextWrapping = TextWrapping.Wrap, Visibility = Visibility.Collapsed };
+    readonly Button flydigiUndo = new() { Content = "Put the earlier rules back", Margin = new(0, 0, 8, 6), HorizontalAlignment = HorizontalAlignment.Left, Visibility = Visibility.Collapsed };
     /// The curve an unsaved edit belongs to: a schedule may make another curve active meanwhile, and Save curve still saves
     /// the edit to the curve it was made on.
     string editedProfile;
@@ -442,6 +445,10 @@ internal sealed class CoolingView : Grid
         flydigiState.SetResourceReference(TextBlock.ForegroundProperty, "Palette.8A97AA");
         AutomationProperties.SetName(flydigiState, "Space Station compatibility state");
         lower.Children.Add(flydigiState);
+        flydigiUndo.SetResourceReference(StyleProperty, "AuxiliaryAction"); AutomationProperties.SetName(flydigiUndo, "Put the earlier rules back");
+        flydigiUndo.ToolTip = "The setting is off but some device entries still carry the access rule (an entry that could not be changed, or THRM set it); this puts their earlier rule back";
+        flydigiUndo.Click += (_, _) => flydigiUndoing = Send(new { flydigi_compat = false });
+        lower.Children.Add(flydigiUndo);
         deviceInfo.SetResourceReference(StyleProperty, "AuxiliaryAction"); AutomationProperties.SetName(deviceInfo, "Device information");
         deviceInfo.ToolTip = "What the cooler reports about itself: firmware, identity, gear speeds and work state";
         deviceInfo.Click += (_, _) =>
@@ -590,6 +597,7 @@ internal sealed class CoolingView : Grid
         addRule.Click += (_, _) =>
         {
             var current = Collect();
+            if (current.Rules.Length >= MaxPeriods) { Show($"A schedule has at most {MaxPeriods} periods.", "RiskHigh"); return; }
             SendSchedule(current with { Rules = [.. current.Rules, new CoolerScheduleRule(null, "", true, [0, 1, 2, 3, 4, 5, 6], "22:00", "07:00", info?.Config?.ActiveProfile)] });
         };
         schedulesPanel.Children.Add(addRule);
@@ -709,7 +717,8 @@ internal sealed class CoolingView : Grid
         sharePanel.Children.Add(shareCode);
         var bottom = new WrapPanel();
         AutomationProperties.SetName(pasteCode, "Code to import"); pasteCode.ToolTip = "Paste a code that starts with B2C1.";
-        pasteCode.KeyDown += (_, e) => { if (e.Key == Key.Enter) { e.Handled = true; _ = ImportShared(); } };
+        // A pasted code keeps every line (audit issue 95: the service ignores the line breaks); Enter typed imports.
+        pasteCode.PreviewKeyDown += (_, e) => { if (e.Key == Key.Enter && Keyboard.Modifiers == ModifierKeys.None) { e.Handled = true; _ = ImportShared(); } };
         importCode.ToolTip = "Adds the code's curves (under new names when taken) and makes its active curve active";
         importCode.Click += (_, _) => _ = ImportShared();
         bottom.Children.Add(pasteCode); bottom.Children.Add(importCode);
@@ -822,7 +831,7 @@ internal sealed class CoolingView : Grid
         connection.Content = info?.State == "connected" ? "Disconnect" : "Connect";
         connection.ToolTip = info?.State == "connected" ? "Closes the cooler and leaves it as it is; Pathweft does not reconnect until you press Connect"
             : "Connects to the cooler now; if it fails, the reason shows below";
-        if (info == null) { flydigiCompat.Visibility = flydigiState.Visibility = Visibility.Collapsed; Add("Hardware service not running", "RiskHigh", HardwareClient.Shared.LastError); return; }
+        if (info == null) { flydigiCompat.Visibility = flydigiState.Visibility = flydigiUndo.Visibility = Visibility.Collapsed; Add("Hardware service not running", "RiskHigh", HardwareClient.Shared.LastError); return; }
         string tone = info.State switch { "connected" => "NetworkAllowed", "thrm_running" or "no_device" => "TransferWarn", _ => "Muted" };
         Add(CoolerClient.StateText(info.State), tone, info.State == "thrm_running" ? "Close THRM: two programs must never drive the cooler at once" : null);
         if (info.Model != null) Add(info.Model, "Muted", info.Firmware != null ? "Firmware " + info.Firmware : null);
@@ -872,6 +881,7 @@ internal sealed class CoolingView : Grid
             Add("Flydigi Space Station is running", "TransferWarn", "Space Station can open the cooler and fight Pathweft for it; turn on Space Station compatibility among the cooler options, or close Space Station");
         flydigiCompat.Visibility = info.Flydigi?.Supported == true ? Visibility.Visible : Visibility.Collapsed;
         flydigiState.Visibility = flydigiCompat.Visibility;
+        flydigiUndo.Visibility = info.Flydigi is { Supported: true, Applied: > 0 } && info.Config?.FlydigiCompat != true ? Visibility.Visible : Visibility.Collapsed;
         flydigiState.Text = info.Flydigi is { Supported: true } fd ? "Space Station compatibility: " + fd.StateText(info.Config?.FlydigiCompat == true) : "";
         if (info.Config?.Imported is { } at) Add("THRM settings imported " + at.ToLocalTime().ToString("g", CultureInfo.CurrentCulture), "Muted");
         if (!string.IsNullOrEmpty(info.Error)) Add(info.Error, "RiskHigh");
@@ -1036,7 +1046,8 @@ internal sealed class CoolingView : Grid
     internal Task RemovePeriodForVerificationAsync(int index)
     {
         var current = Collect();
-        SendSchedule(current with { Rules = current.Rules.Where((_, i) => i != index).ToArray() });
+        string id = rules[index].Id;
+        SendSchedule(current with { Rules = current.Rules.Where(x => x.Id != id).ToArray() });
         return RefreshAsync();
     }
     internal Task SetPeriodTimesForVerificationAsync(int index, string start, string end) { rules[index].Start.Text = start; rules[index].End.Text = end; SendSchedule(); return RefreshAsync(); }
@@ -1052,6 +1063,9 @@ internal sealed class CoolingView : Grid
     internal bool CopyEnabledForVerification => copyCode.IsEnabled;
     internal bool FlydigiSettingShownForVerification => flydigiCompat.Visibility == Visibility.Visible;
     internal string FlydigiStateForVerification => flydigiState.Text;
+    internal bool FlydigiUndoShownForVerification => flydigiUndo.Visibility == Visibility.Visible;
+    internal Task FlydigiUndoForVerificationAsync() { flydigiUndo.RaiseEvent(new RoutedEventArgs(Button.ClickEvent)); return flydigiUndoing; }
+    internal bool PasteKeepsLinesForVerification => pasteCode.AcceptsReturn && pasteCode.MaxLength == CoolerClient.MaxShareCode;
     internal void MarkCurveEditedForVerification() => chart.Move(0, chart.Points[0][0], chart.Points[0][1] + 50);
     internal bool DirtyForVerification => dirty;
     internal string EditedProfileForVerification => editedProfile;

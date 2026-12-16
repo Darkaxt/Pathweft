@@ -87,75 +87,110 @@ internal sealed class FlydigiCompat(IFlydigiHost host, string directory)
         catch (Exception ex) when (ex is CoolerException or IOException or UnauthorizedAccessException or System.Security.SecurityException) { return false; }
     }
 
-    /// THRM Apply: writes the descriptor to every node that lacks it; a node's earlier value is remembered the first time.
+    /// Before a change is made anywhere else (audit issue 100): the console user and the backup are what Apply and Revert need.
+    public void Check()
+    {
+        lock (sync)
+        {
+            Desired();
+            LoadBackup();
+        }
+    }
+
+    /// THRM Apply: writes the descriptor to every node that lacks it; a node's earlier value is remembered the first time. The
+    /// earlier values are saved before any node is written (audit issue 90): if they cannot be saved nothing is written, and a
+    /// backup that cannot be read refuses the change instead of being taken as empty. Error names the nodes left unchanged.
     public FlydigiStatus Apply(ServiceLog log)
     {
         lock (sync)
         {
             byte[] want = Desired();
-            var nodes = host.Nodes();
             var backup = LoadBackup();
-            int changed = 0;
+            var nodes = host.Nodes();
+            var pending = new List<string>();
+            var failed = new List<string>();
+            bool remembered = false;
             foreach (string node in nodes)
             {
                 if (Has(node, want)) continue;
                 string id = InstanceId(node);
-                try
+                if (!backup.ContainsKey(id))
                 {
-                    if (!backup.ContainsKey(id))
+                    try
                     {
                         byte[] old = host.GetSecurity(node);
                         backup[id] = new(id, old != null, old == null ? "" : Convert.ToBase64String(old));
+                        remembered = true;
                     }
-                    host.SetSecurity(node, want);
-                    changed++;
+                    catch (Exception ex) when (Io(ex)) { failed.Add(ex.Message); continue; }
                 }
-                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or System.Security.SecurityException)
+                pending.Add(node);
+            }
+            if (remembered)
+            {
+                try { SaveBackup(backup); }
+                catch (Exception ex) when (Io(ex)) { throw new CoolerException("The device entries' earlier access rules could not be saved, so nothing was changed: " + ex.Message); }
+            }
+            foreach (string node in pending)
+            {
+                try { host.SetSecurity(node, want); }
+                catch (Exception ex) when (Io(ex))
                 {
+                    failed.Add(ex.Message);
                     log.Write("Cooler: Flydigi compatibility could not be written to a device entry: " + ex.Message);
                 }
             }
-            if (changed > 0) SaveBackup(backup);
-            return Detect();
+            var status = Detect();
+            return failed.Count == 0 ? status : status with
+            {
+                Error = $"Set on {status.Applied} of {status.Nodes} device entries; {failed.Count} could not be changed and are tried again every 30 seconds: {failed[0]}",
+            };
         }
     }
 
     /// THRM Revert: puts each remembered value back (removes the value when there was none); a node without a remembered value
-    /// is changed only when its value is exactly the descriptor.
+    /// is changed only when its value is exactly the descriptor, which needs the console user (audit issue 91). An entry that
+    /// could not be put back stays in the backup, and Error says so: turning the setting off again retries it.
     public FlydigiStatus Revert(ServiceLog log)
     {
         lock (sync)
         {
+            byte[] want = Desired();
             var backup = LoadBackup();
             var nodes = host.Nodes();
-            byte[] want = null;
-            try { want = Desired(); } catch (CoolerException) { }
+            var failed = new List<string>();
             foreach (string node in nodes)
             {
                 string id = InstanceId(node);
                 if (!backup.TryGetValue(id, out var entry))
                 {
-                    if (want == null || !Has(node, want)) continue;
+                    if (!Has(node, want)) continue;
                     entry = new(id, false, "");
                 }
                 try
                 {
-                    byte[] old = null;
-                    if (entry.HadValue) { try { old = Convert.FromBase64String(entry.Value ?? ""); } catch (FormatException) { } }
-                    if (old != null) host.SetSecurity(node, old); else host.DeleteSecurity(node);
+                    if (entry.HadValue) host.SetSecurity(node, Convert.FromBase64String(entry.Value));
+                    else host.DeleteSecurity(node);
                     backup.Remove(id);
                 }
-                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or System.Security.SecurityException)
+                catch (Exception ex) when (Io(ex))
                 {
+                    failed.Add(ex.Message);
                     log.Write("Cooler: Flydigi compatibility could not be undone on a device entry: " + ex.Message);
                 }
             }
             string path = Path.Combine(directory, BackupFile);
             if (backup.Count == 0) { if (File.Exists(path)) File.Delete(path); }
             else SaveBackup(backup);
-            return Detect();
+            var status = Detect();
+            return failed.Count == 0 ? status : status with
+            {
+                Error = $"{failed.Count} device entries could not be put back; turn the setting off again to retry: {failed[0]}",
+            };
         }
     }
+
+    private static bool Io(Exception ex) => ex is IOException or UnauthorizedAccessException or System.Security.SecurityException;
 
     private bool Has(string node, byte[] want)
     {
@@ -187,20 +222,30 @@ internal sealed class FlydigiCompat(IFlydigiHost host, string directory)
 
     private static string InstanceId(string node) => @"HID\" + node;
 
+    /// The remembered values; none when there is no backup. A backup that cannot be read or holds an incomplete entry or a
+    /// value that is not base64 refuses the change (audit issue 90): taking it as empty would lose the earlier values.
     private Dictionary<string, Entry> LoadBackup()
     {
+        string path = Path.Combine(directory, BackupFile);
+        var result = new Dictionary<string, Entry>(StringComparer.Ordinal);
         try
         {
-            string path = Path.Combine(directory, BackupFile);
-            if (!File.Exists(path)) return [];
-            if (JsonNode.Parse(File.ReadAllText(path)) is not JsonArray list) return [];
-            var result = new Dictionary<string, Entry>(StringComparer.Ordinal);
-            foreach (var o in list.OfType<JsonObject>())
-                if (o["instanceId"]?.GetValue<string>() is string id)
-                    result[id] = new(id, o["hadValue"]?.GetValue<bool>() == true, o["value"]?.GetValue<string>() ?? "");
+            if (!File.Exists(path)) return result;
+            if (JsonNode.Parse(File.ReadAllText(path)) is not JsonArray list) throw new InvalidDataException("it is not a list");
+            foreach (var item in list)
+            {
+                if (item is not JsonObject o || o["instanceId"]?.GetValue<string>() is not string id || o["hadValue"]?.GetValue<bool>() is not bool had)
+                    throw new InvalidDataException("an entry is incomplete");
+                string value = o["value"]?.GetValue<string>() ?? "";
+                if (had) Convert.FromBase64String(value);
+                result[id] = new(id, had, value);
+            }
             return result;
         }
-        catch (Exception ex) when (ex is IOException or JsonException or InvalidOperationException or FormatException) { return []; }
+        catch (Exception ex) when (Io(ex) || ex is JsonException or InvalidOperationException or FormatException or InvalidDataException)
+        {
+            throw new CoolerException($"The saved earlier access rules ({BackupFile}) cannot be read, so nothing was changed: {ex.Message}");
+        }
     }
 
     private void SaveBackup(Dictionary<string, Entry> backup)
@@ -313,7 +358,7 @@ internal sealed class RegistryFlydigiHost : IFlydigiHost
 
 /// Verification: a JSON file stands in for the registry, the service and the device objects. Each node has "security" (base64
 /// or null), "present" and "live" (base64 of the descriptor the device object was created with, or null); "console_sid" may be
-/// null. Writes go back to the file.
+/// null; a node with "fail_write" true refuses writes. Writes go back to the file.
 internal sealed class FakeFlydigiHost(string file) : IFlydigiHost
 {
     private readonly object sync = new();
@@ -339,13 +384,16 @@ internal sealed class FakeFlydigiHost(string file) : IFlydigiHost
 
     public void SetSecurity(string node, byte[] value)
     {
-        lock (sync) { var o = Load(); NodeOf(o, node)["security"] = Convert.ToBase64String(value); Store(o); }
+        lock (sync) { var o = Load(); Writable(NodeOf(o, node))["security"] = Convert.ToBase64String(value); Store(o); }
     }
 
     public void DeleteSecurity(string node)
     {
-        lock (sync) { var o = Load(); NodeOf(o, node)["security"] = null; Store(o); }
+        lock (sync) { var o = Load(); Writable(NodeOf(o, node))["security"] = null; Store(o); }
     }
+
+    private static JsonObject Writable(JsonObject n) =>
+        n["fail_write"]?.GetValue<bool>() == true ? throw new UnauthorizedAccessException("Access to the device entry is denied.") : n;
 
     public (bool Present, string Sddl) Live(string node)
     {

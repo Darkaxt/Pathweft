@@ -24,9 +24,14 @@ internal sealed class Sampler
     private TemperatureMax max = new(null, null, DateTimeOffset.UtcNow);
     private readonly Cooler.CoolerControl cooler;
     // THERM-32: the laptop's own fans (THRM laptopfan), kept across sensor-reader restarts; null in console mode without
-    // --fan-wmi-fake. The fake's verification op starts a new reader (laptop_fans_reset).
+    // --fan-wmi-fake. The fake's verification op starts a new reader (laptop_fans_reset). They are read on their own thread,
+    // so a WMI call that hangs (up to 5 s each) never delays or re-stamps the temperatures; the samples merge the fans last
+    // read, and leave them out once they are older than FanFresh.
+    private static readonly TimeSpan FanFresh = TimeSpan.FromSeconds(12);
+    private sealed record FanSample(Fan[] Fans, long Stamp);
     private readonly Func<LaptopFanReader> newLaptopFans;
-    private LaptopFanReader laptopFans;
+    private volatile LaptopFanReader laptopFans;
+    private volatile FanSample fanSample;
     private volatile bool resetLaptopFans;
     private readonly bool fakeLaptopFans;
 
@@ -67,6 +72,7 @@ internal sealed class Sampler
         using var processes = new ProcessSampler();
         SensorReader reader = null;
         Reading lastFixture = new();
+        if (newLaptopFans != null) new Thread(() => ReadLaptopFans(stop)) { IsBackground = true, Name = "Laptop fans" }.Start();
         // THERM-28 (THRM monitoring_tick.go bridge restart): two failed reads in a row reopen the sensor reader, at most every 10 s.
         int failures = 0;
         long restarted = 0;
@@ -101,8 +107,7 @@ internal sealed class Sampler
                         reading = reading with { GpuTemp = null, GpuHotspot = null, GpuLoad = null, GpuPower = null, GpuMemClock = null, GpuMemTemp = null, GpuSensors = [], Gpu = null };
                     // Verification: while <fixture>.temp exists ("cpu gpu") its temperatures replace the fixture's.
                     if (source != null && FixtureTemps(fixture + ".temp") is (float cpu, float gpu, var gpuKey)) reading = reading with { CpuTemp = cpu, GpuTemp = gpu, GpuTempKey = gpuKey ?? reading.GpuTempKey };
-                    if (resetLaptopFans) { resetLaptopFans = false; laptopFans = newLaptopFans?.Invoke(); }
-                    if (laptopFans != null) reading = reading with { Fans = [.. reading.Fans ?? [], .. laptopFans.Read()] };
+                    if (fanSample is { } fans && Stopwatch.GetElapsedTime(fans.Stamp) < FanFresh) reading = reading with { Fans = [.. reading.Fans ?? [], .. fans.Fans] };
                     var now = DateTimeOffset.UtcNow;
                     lock (sync)
                     {
@@ -141,6 +146,20 @@ internal sealed class Sampler
             }
         }
         finally { reader?.Dispose(); }
+    }
+
+    private void ReadLaptopFans(CancellationToken stop)
+    {
+        while (!stop.IsCancellationRequested)
+        {
+            try
+            {
+                if (resetLaptopFans) { resetLaptopFans = false; fanSample = null; laptopFans = newLaptopFans(); }
+                if (laptopFans is { } reader) fanSample = new(reader.Read(), Stopwatch.GetTimestamp());
+            }
+            catch (Exception ex) { log.Write("Laptop fans: read failed: " + ex.Message); }
+            if (stop.WaitHandle.WaitOne(500)) break;
+        }
     }
 
     private static float? Maximum(float? before, float? next) => before == null ? next : next == null ? before : Math.Max(before.Value, next.Value);

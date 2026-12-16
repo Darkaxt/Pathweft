@@ -13,7 +13,7 @@ namespace FileExplorer;
 internal static partial class McpTools
 {
     static readonly string[] CoolerBooleans=["enabled","gear_light","power_on_start","suspend_turn_off","follow_cooler_button","laptop_follow","learning","flydigi_compat"];
-    const int CoolerShareCodeMax=200000;
+    const int CoolerShareCodeMax=CoolerClient.MaxShareCode;
     static readonly string[] DayShort=["Sun","Mon","Tue","Wed","Thu","Fri","Sat"];
 
     // THERM-32: a schedule in one line: on or off, then each rule as name, days, start-end and curve.
@@ -73,6 +73,17 @@ internal static partial class McpTools
         "learning"=>c.Learning?"on":"off","learning_bias"=>c.LearningBias,"flydigi_compat"=>c.FlydigiCompat?"on":"off","schedule"=>ScheduleText(c,c.Schedule),_=>null
     };
 
+    // Audit issue 92: Space Station compatibility as it is on the device entries, not only the saved switch, so off asked again
+    // while entries still carry it is a change (and is confirmed only once none does).
+    static string FlydigiText(CoolerInfo i)
+    {
+        bool on=i.Config?.FlydigiCompat==true;
+        if(i.Flydigi is not {Supported:true,Nodes:>0} f)return on?"on":"off";
+        if(!on&&f.Applied>0)return $"off, but {f.Applied} of {f.Nodes} device entries still carry it";
+        if(on&&f.Applied<f.Nodes)return $"on in {f.Applied} of {f.Nodes} device entries";
+        return on?"on":"off";
+    }
+
     static async Task<object> SetCooler(Arguments arguments,CancellationToken cancel)
     {
         var info=await CoolerStatus(cancel);
@@ -112,11 +123,11 @@ internal static partial class McpTools
         }
         if(fields.Count==0)throw new ArgumentException("Give at least one setting to change");
         if(fields.TryGetValue("level",out _)&&!fields.ContainsKey("gear"))wanted["gear"]=c.Gear;
-        var rows=wanted.Where(w=>fields.ContainsKey(w.Key)).Select(w=>new CoolerChangeWindow.Change(w.Key,CoolerValue(c,w.Key),w.Value)).ToArray();
+        var rows=wanted.Where(w=>fields.ContainsKey(w.Key)).Select(w=>new CoolerChangeWindow.Change(w.Key,w.Key=="flydigi_compat"?FlydigiText(info):CoolerValue(c,w.Key),w.Value)).ToArray();
         var shown=new{state=info.State,model=info.Model,changes=rows.Select(r=>new{setting=r.Setting,before=r.Before,proposed=r.After}).ToArray()};
         if(rows.All(r=>r.Before==r.After))return McpReview.Answer("Nothing to change","The cooler is already set like this.",shown,rows.ToDictionary(r=>r.Setting,r=>r.Before));
         var (outcome,timedOut)=await McpReview.Show(t=>CoolerChangeWindow.Ask("Change the cooler settings?",info,rows,()=>CoolerClient.SetAsync(fields,CancellationToken.None),
-            after=>after.Config is {} a&&wanted.All(w=>w.Key=="schedule"?a.Schedule.Enabled==sentSchedule.Enabled&&a.Schedule.Rules.Length==sentSchedule.Rules.Length:CoolerValue(a,w.Key)==w.Value),t),cancel);
+            after=>after.Config is {} a&&wanted.All(w=>w.Key=="schedule"?a.Schedule.Enabled==sentSchedule.Enabled&&a.Schedule.Rules.Length==sentSchedule.Rules.Length:w.Key=="flydigi_compat"?FlydigiText(after)==w.Value:CoolerValue(a,w.Key)==w.Value),t),cancel);
         if(outcome==null)return McpReview.Answer("Declined",Unanswered(timedOut,cancel),shown,rows.ToDictionary(r=>r.Setting,r=>r.Before));
         return McpReview.Answer(outcome.State,outcome.Detail,shown,outcome.After?.Config is {} cfg?wanted.Keys.ToDictionary(k=>k,k=>CoolerValue(cfg,k)):null);
     }
@@ -135,12 +146,17 @@ internal static partial class McpTools
             if(export&&importCode!=null||new[]{"profile","name","points","activate","delete"}.Any(arguments.Has))throw new ArgumentException("export and import_code each go alone");
             if(export)return new{state="Exported",code=await CoolerClient.ExportCodeAsync(cancel),curves=c.Profiles.Select(p=>p.Name).ToArray(),active=c.Active?.Name};
             if(!importCode.StartsWith("B2C1.",StringComparison.Ordinal))throw new ArgumentException("import_code is a share code starting with B2C1.");
-            var importRows=new[]{new CoolerChangeWindow.Change("curves",string.Join(", ",c.Profiles.Select(p=>p.Name)),"adds the share code's curves"),new CoolerChangeWindow.Change("active curve",c.Active?.Name,"the code's active curve")};
+            // Audit issue 99: the review shows the curves the code adds, with their points, and the curve it makes active.
+            CoolerImportPreview preview;
+            try{preview=await CoolerClient.PreviewCodeAsync(importCode,cancel);}
+            catch(InvalidOperationException e){return McpReview.Answer("Not applied",e.Message,new{state=info.State},null);}
+            if(preview==null)throw new InvalidOperationException("The hardware service sent no import preview");
+            var importRows=preview.Added.Select(p=>new CoolerChangeWindow.Change("curve "+p.Name,"new curve",PointsText(p.Points)))
+                .Append(new CoolerChangeWindow.Change("active curve",c.Active?.Name,preview.Active)).ToArray();
             var importShown=new{state=info.State,changes=importRows.Select(r=>new{setting=r.Setting,before=r.Before,proposed=r.After}).ToArray()};
-            string madeActive=null;
             var (imported,importTimedOut)=await McpReview.Show(t=>CoolerChangeWindow.Ask("Import these fan curves?",info,importRows,
-                async()=>{var answer=await CoolerClient.ImportCodeAsync(importCode,CancellationToken.None);madeActive=answer?.Profile;return answer;},
-                after=>after.Config is {} a&&a.Profiles.Length>c.Profiles.Length&&a.ActiveProfile==madeActive,t),cancel);
+                ()=>CoolerClient.ImportCodeAsync(importCode,CancellationToken.None),
+                after=>after.Config is {} a&&a.Profiles.Length==c.Profiles.Length+preview.Added.Length&&a.Active?.Name==preview.Active,t),cancel);
             if(imported==null)return McpReview.Answer("Declined",Unanswered(importTimedOut,cancel),importShown,null);
             var added=imported.After?.Config?.Profiles.Where(p=>c.Profiles.All(o=>o.Id!=p.Id)).Select(p=>new{profile=p.Id,name=p.Name,points=p.Points}).ToArray();
             return McpReview.Answer(imported.State,imported.Detail,importShown,added==null?null:new{added,active=imported.After.Config.Active?.Name});

@@ -967,10 +967,15 @@ internal sealed class CoolerControl : IDisposable
             try { asked = schedule.ValueKind == JsonValueKind.Object ? schedule.Deserialize<CoolerSchedule>(Protocol.Json) : null; }
             catch (JsonException) { asked = null; }
             next.Schedule = asked ?? throw new CoolerException("schedule is {enabled, rules: [{name, enabled, weekdays, start, end, profile}]}");
+            // Audit issue 94: THRM keeps at most 64 periods; more are refused rather than dropped.
+            if (asked.Rules?.Count > CoolerSchedule.MaxRules) throw new CoolerException($"A schedule has at most {CoolerSchedule.MaxRules} periods.");
         }
         bool? flydigiAsked = Bool(r, "flydigi_compat");
         if (flydigiAsked != null && flydigi == null) throw new CoolerException("Flydigi Space Station compatibility is not available here.");
         if (flydigiAsked is bool fc) next.FlydigiCompat = fc;
+        // Audit issue 100: a refusal (nobody signed in, a backup that cannot be read) comes before anything else in the request
+        // reaches the cooler.
+        if (flydigiAsked != null) flydigi.Check();
         if (Bool(r, "learning") is bool learning) next.Tuning.Learning = learning;
         // THERM-31 (THRM smartcontrol_profile_offsets.go): the target and the bias belong to the active curve as well.
         if (Choice(r, "learning_bias", ["balanced", "cooling", "quiet"]) is string bias) next.Tuning.Bias = next.Active.Bias = bias;
@@ -1017,8 +1022,10 @@ internal sealed class CoolerControl : IDisposable
         }
         if (turningOff) Release(handBack: true);
         // THERM-32 (THRM SetFlydigiCompatEnabled): the registry change comes first; a refusal (nobody signed in) saves nothing.
-        if (flydigiAsked is bool turnOn) FlydigiChange(turnOn);
+        // Entries left unchanged are reported once the setting is saved (on: retried every 30 s; off: turning it off again).
+        string flydigiPartial = flydigiAsked is bool turnOn ? FlydigiChange(turnOn) : null;
         Save(next);
+        if (flydigiPartial != null) throw new CoolerException(flydigiPartial);
         // Settings that wait for the start-up replay (the curve, lights, gear light, start options) are saved, not yet applied.
         bool waiting = live && !replayed && (hardware || lightsChanged || modeChanged && next.Mode == "curve");
         return Answer(live && !waiting || !hardware && !modeChanged && !lightsChanged ? "applied" : "saved");
@@ -1034,7 +1041,11 @@ internal sealed class CoolerControl : IDisposable
         if (r.TryGetProperty("import_code", out var shared))
         {
             if (shared.ValueKind != JsonValueKind.String) throw new CoolerException("import_code is a share code (B2C1.)");
+            int had = next.Profiles.Count;
             id = CurveShare.Import(next, shared.GetString());
+            // Audit issue 99: preview shows what an import would add and make active, on a copy; nothing is saved.
+            if (Bool(r, "preview") == true)
+                return new { ok = true, outcome = "preview", added = next.Profiles.Skip(had).Select(p => new { name = p.Name, points = p.Points }).ToArray(), active = next.Profiles.First(p => p.Id == id).Name };
         }
         else if (Bool(r, "delete") == true)
         {
@@ -1182,7 +1193,7 @@ internal sealed class CoolerControl : IDisposable
         lock (sync) flydigiStatus = status;
     }
 
-    private void FlydigiChange(bool turnOn)
+    private string FlydigiChange(bool turnOn)
     {
         FlydigiStatus status;
         try { status = turnOn ? flydigi.Apply(log) : flydigi.Revert(log); }
@@ -1195,6 +1206,7 @@ internal sealed class CoolerControl : IDisposable
             : $"Cooler: Flydigi compatibility off ({status.Applied} of {status.Nodes} device entries keep it).");
         lock (sync) flydigiStatus = status;
         flydigiChecked = Stopwatch.GetTimestamp();
+        return status.Error;
     }
 
     private object FlydigiSnapshot()

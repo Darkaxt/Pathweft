@@ -39,6 +39,18 @@ internal static class CoolerClient
     internal static async Task<string> ExportCodeAsync(CancellationToken cancel)
         => await HardwareClient.Shared.RequestAsync("cooler_curve", new { export = true }, cancel).ConfigureAwait(false) is { } root ? HardwareClient.Text(root, "code") : null;
 
+    /// The longest share code Pathweft takes (the paste box and MCP import_code); the service's request line fits it.
+    internal const int MaxShareCode = 200000;
+
+    /// What importing a code would add and make active, without changing anything (audit issue 99).
+    internal static async Task<CoolerImportPreview> PreviewCodeAsync(string code, CancellationToken cancel)
+    {
+        if (await HardwareClient.Shared.RequestAsync("cooler_curve", new { import_code = code, preview = true }, cancel).ConfigureAwait(false) is not { } root
+            || !root.TryGetProperty("added", out var added) || added.ValueKind != JsonValueKind.Array) return null;
+        var curves = added.EnumerateArray().Select(a => new CoolerCurveInfo(null, HardwareClient.Text(a, "name"), a.GetProperty("points").Deserialize<int[][]>(), [])).ToArray();
+        return new(curves, HardwareClient.Text(root, "active"));
+    }
+
     /// THERM-32 (THRM curveprofiles Import): adds the code's curves; the answer's profile is the curve made active.
     internal static async Task<CoolerAnswer> ImportCodeAsync(string code, CancellationToken cancel)
         => CoolerAnswer.Parse(await HardwareClient.Shared.RequestAsync("cooler_curve", new { import_code = code }, cancel).ConfigureAwait(false));
@@ -272,6 +284,9 @@ internal sealed record CoolerScheduleInfo(bool Enabled, CoolerScheduleRule[] Rul
         rules = Rules.Select(r => new { id = r.Id, name = r.Name, enabled = r.Enabled, weekdays = r.Weekdays, start = r.Start, end = r.End, profile = r.Profile }).ToArray(),
     };
 }
+
+/// THERM-32: the curves a share code would add, and the name of the curve it would make active.
+internal sealed record CoolerImportPreview(CoolerCurveInfo[] Added, string Active);
 
 /// THERM-32: Flydigi Space Station's service, the cooler's device entries and whether the compatibility setting is in force.
 internal sealed record CoolerFlydigiInfo(bool Supported, bool ServiceInstalled, bool ServiceRunning, int Nodes, int Applied, int Present, bool? Effective, bool NeedsReconnect, string Error)
