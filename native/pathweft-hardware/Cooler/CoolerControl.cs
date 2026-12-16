@@ -215,7 +215,7 @@ internal sealed class CoolerControl : IDisposable
             }
             else
             {
-                if (resumeWanted && cfg.Enabled && !thrmRunning && !quietHeld && (lastQuietTry == 0 || Stopwatch.GetElapsedTime(lastQuietTry) >= QuietRetry))
+                if (resumeWanted && !userDisconnected && cfg.Enabled && !thrmRunning && !quietHeld && (lastQuietTry == 0 || Stopwatch.GetElapsedTime(lastQuietTry) >= QuietRetry))
                     HoldQuiet();
                 laptop.Restore();
                 SetState("wake_deferred");
@@ -453,7 +453,9 @@ internal sealed class CoolerControl : IDisposable
     private static (int Gear, int Rpm) ConfiguredGear(CoolerConfig cfg, int limit)
     {
         int gear = Math.Clamp(cfg.GearIndex + 1, 1, Math.Max(1, limit));
-        return (gear, cfg.GearRpm[gear - 1][cfg.LevelIndex]);
+        // The level is the one saved for the gear actually sent (THRM system_device.go: the clamped gear's own level).
+        int level = Math.Max(0, Array.IndexOf(CoolerConfig.Levels, cfg.GearLevels.GetValueOrDefault(CoolerConfig.Gears[gear - 1], "medium")));
+        return (gear, cfg.GearRpm[gear - 1][level]);
     }
 
     /// THERM-29 (THRM automaticReplayTargetRPM): after connecting, a cooler already under realtime control keeps the speed it
@@ -462,7 +464,7 @@ internal sealed class CoolerControl : IDisposable
     private void StartupCurve(CoolerConfig cfg)
     {
         var curve = cfg.Active.Points;
-        int temp = FreshTemp(cfg);
+        int temp = FreshTemp(cfg, out int seq);
         bool keep = device.Status is { Realtime: true };
         int rpm = keep ? device.Status.TargetRpm
             : temp > 0 ? Math.Clamp(Interpolate(temp, curve), Bounds(curve).Min, Bounds(curve).Max)
@@ -471,14 +473,19 @@ internal sealed class CoolerControl : IDisposable
         // The status shows the temperature the replayed speed came from, as after any control step.
         try { device.SetRpm(rpm); lock (sync) { lastTarget = rpm; if (!keep && temp > 0) controlTemp = temp; } }
         catch (CoolerException) { lock (sync) lastTarget = -1; throw; }
+        // The replayed speed holds until the next reading: the reading it came from is not decided on again (a realtime 0 RPM
+        // would otherwise be overridden by the same sample at once).
+        seenSeq = seq;
     }
 
     /// The temperature the curve follows, from a reading no older than 3 s; 0 when there is none.
-    private int FreshTemp(CoolerConfig cfg)
+    private int FreshTemp(CoolerConfig cfg) => FreshTemp(cfg, out _);
+
+    private int FreshTemp(CoolerConfig cfg, out int seq)
     {
         Reading reading;
         long at;
-        lock (sync) { reading = latest; at = sampleAt; }
+        lock (sync) { reading = latest; at = sampleAt; seq = sampleSeq; }
         bool fresh = reading != null && at != 0 && Stopwatch.GetElapsedTime(at) <= TimeSpan.FromSeconds(3);
         return fresh ? Pick(cfg.TempSource, Positive(reading.CpuTemp), Positive(reading.GpuTemp)) : 0;
     }
@@ -818,9 +825,17 @@ internal sealed class CoolerControl : IDisposable
             if (startStop != null) device.SetSmartStartStop(Array.IndexOf(CoolerConfig.StartStop, startStop));
             if (lightsChanged) ApplyLights(next);
         }
+        else if (live && next.Mode != "curve" && (modeChanged || next.ActiveProfile != config.ActiveProfile))
+        {
+            // THERM-29: the curve is waiting for its first temperature; a gear or fixed speed you choose is sent and confirmed
+            // now, before it is saved, so a gear the cooler does not take is refused as when connected.
+            ApplyModeOrRestore(next);
+        }
         if (turningOff) Release(handBack: true);
         Save(next);
-        return Answer(live || !hardware && !modeChanged && !lightsChanged ? "applied" : "saved");
+        // Settings that wait for the start-up replay (the curve, lights, gear light, start options) are saved, not yet applied.
+        bool waiting = live && !replayed && (hardware || lightsChanged || modeChanged && next.Mode == "curve");
+        return Answer(live && !waiting || !hardware && !modeChanged && !lightsChanged ? "applied" : "saved");
     }
 
     private object Curve(JsonElement r)
@@ -921,20 +936,21 @@ internal sealed class CoolerControl : IDisposable
         if (!connect)
         {
             userDisconnected = true;
+            resumeWanted = false; // THERM-29: no quiet hold opens it during a wake wait either.
             Release(handBack: false);
             SetState("disconnected");
             log.Write("Cooler: disconnected by you; not reconnecting until you connect it.");
             return Answer("applied");
         }
-        userDisconnected = false;
-        reconnectIndex = 0;
-        nextConnect = 0;
         CoolerConfig cfg;
         lock (sync) cfg = config;
         CheckThrm();
         if (!cfg.Enabled) throw new CoolerException("Turn on Control the cooler from Pathweft first.");
         if (thrmRunning) throw new CoolerException("THRM is running. Close THRM first so two programs never control the cooler.");
         if (suspended) throw new CoolerException("The PC is asleep or waiting for you after a wake.");
+        userDisconnected = false;
+        reconnectIndex = 0;
+        nextConnect = 0;
         if (device == null)
         {
             Connect();
@@ -951,7 +967,7 @@ internal sealed class CoolerControl : IDisposable
         if (shutDown || userDisconnected || device != null) return;
         if (suspended)
         {
-            if (deferring && resumeWanted && !quietHeld) lastQuietTry = 0;
+            if (deferring && resumeWanted) { quietHeld = false; lastQuietTry = 0; }
             return;
         }
         log.Write("Cooler: Windows reports a cooler plugged in; connecting now.");
@@ -976,7 +992,7 @@ internal sealed class CoolerControl : IDisposable
                     Try("gear light off before sleep", () => device.SetGearLight(false));
                 }
                 // THRM resumeReconnectWanted: the cooler is taken back after a wake only if Pathweft was driving it.
-                resumeWanted = cfg.Enabled && !thrmRunning;
+                resumeWanted = cfg.Enabled && !thrmRunning && !userDisconnected;
                 deferring = false;
                 SaveLearned(force: true);
                 Release(handBack: false);

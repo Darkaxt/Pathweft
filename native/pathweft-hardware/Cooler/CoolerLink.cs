@@ -198,12 +198,14 @@ internal sealed class FakeCoolerLink : ICoolerLink
     /// 250 ms to be accepted; while <log>.slowstop exists a fan stop (21 0000) takes 800 ms to be accepted and is never
     /// answered. Like the firmware it sends a status about once a second.
     /// THERM-29: <log>.product holds the product ID it reports (hex; the BS2 Pro without it); <log>.button holds a gear 1..4
-    /// that the cooler's own button selects at the next status (the file is then removed), leaving realtime control.
+    /// that the cooler's own button selects at the next status (the file is then removed), leaving realtime control; with
+    /// <log>.realtime when it is opened it starts under realtime control at 0 RPM (a cooler Pathweft or THRM left so).
     public FakeCoolerLink(string log)
     {
         this.log = log;
         if (Unplugged) throw new IOException("Fake cooler: unplugged.");
         File.AppendAllText(log, "");
+        realtime = File.Exists(log + ".realtime");
         try { if (File.Exists(log + ".product")) product = Convert.ToUInt16(File.ReadAllText(log + ".product").Trim(), 16); }
         catch (Exception ex) when (ex is IOException or FormatException or OverflowException) { }
     }

@@ -8,26 +8,29 @@ namespace Pathweft.Hardware.Cooler;
 internal sealed class CoolerArrival : IDisposable
 {
     private static readonly Guid HidInterface = new("4d1e55b2-f16f-11cf-88cb-001111000030");
-    private const int FilterTypeDeviceInterface = 1, ActionInterfaceArrival = 0, SymbolicLinkOffset = 24;
+    // cfgmgr32.h: CM_NOTIFY_FILTER_TYPE_DEVICEINTERFACE = 0 (1 is DEVICEHANDLE); CM_NOTIFY_ACTION_DEVICEINTERFACEARRIVAL = 0.
+    private const int FilterTypeDeviceInterface = 0, ActionInterfaceArrival = 0, SymbolicLinkOffset = 24;
     private const string VendorTag = "vid_37d7&";
 
     private readonly Action arrived;
+    private readonly ServiceLog log;
     private readonly Callback callback; // Kept alive while registered.
     private IntPtr handle;
 
-    private CoolerArrival(Action arrived)
+    private CoolerArrival(Action arrived, ServiceLog log)
     {
         this.arrived = arrived;
+        this.log = log;
         callback = OnNotify;
     }
 
     /// Registers for HID interface arrivals; null (logged) when Windows refuses, and the backoff reconnect still works.
     public static CoolerArrival Register(Action arrived, ServiceLog log)
     {
-        var arrival = new CoolerArrival(arrived);
+        var arrival = new CoolerArrival(arrived, log);
         var filter = new Filter { Size = Marshal.SizeOf<Filter>(), FilterType = FilterTypeDeviceInterface, ClassGuid = HidInterface };
         int result = CM_Register_Notification(ref filter, IntPtr.Zero, arrival.callback, out arrival.handle);
-        if (result == 0) return arrival;
+        if (result == 0) { log.Write("Cooler: device-arrival notices registered."); return arrival; }
         log.Write($"Cooler: device-arrival notices are unavailable (CONFIGRET {result}); reconnecting on the backoff only.");
         return null;
     }
@@ -44,8 +47,9 @@ internal sealed class CoolerArrival : IDisposable
     public void Dispose()
     {
         if (handle == IntPtr.Zero) return;
-        CM_Unregister_Notification(handle);
+        int result = CM_Unregister_Notification(handle);
         handle = IntPtr.Zero;
+        log.Write(result == 0 ? "Cooler: device-arrival notices removed." : $"Cooler: removing the device-arrival notices failed (CONFIGRET {result}).");
     }
 
     [UnmanagedFunctionPointer(CallingConvention.Winapi)]

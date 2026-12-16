@@ -466,6 +466,11 @@ public partial class MainWindow
             var wait = TimeSpan.FromSeconds(22) - (DateTimeOffset.UtcNow - serviceStarted);
             if (wait > TimeSpan.Zero) await Task.Delay(wait);
             bool stopped = await StopService(service);
+            // THERM-29 (audit, issue 71): Windows' device-interface arrival notices register and are removed again (opening nothing).
+            string[] serviceLines = SharedLines(Path.Combine(data, "service.log"));
+            check(serviceLines.Any(l => l.Contains("device-arrival notices registered")) && serviceLines.Any(l => l.Contains("device-arrival notices removed"))
+                && !serviceLines.Any(l => l.Contains("device-arrival notices are unavailable") || l.Contains("removing the device-arrival notices failed")),
+                "THERM-29 the service registers for Windows' HID device-interface arrival notices and removes them when it stops");
             var restart = DateTimeOffset.UtcNow;
             service = Service();
             using var fresh = new NetworkClient(pipe, "hardware service");
@@ -700,7 +705,7 @@ public partial class MainWindow
             bool byChip = await Until(async () => Is([3, 4, 4, 5, 6, 7, 7, 7, 8, 8]) && (chipInfo = await CoolerStatusNow())?.Laptop is { State: "following", PerChip: true });
             await cooling.RefreshAsync();
             check(byChip && cooling.ChipsForVerification.Contains("Laptop fans by temperature, levels 3–8"),
-                "THERM-24 on the curve each laptop fan follows its own chip: the table rises with fan 1's CPU points (3,4,4,5,6,7,7,7,8,8) while the cool GPU asks only level 3, and the Cooling tab says Laptop fans by temperature: "
+                "THERM-24 on the curve each step of the one fan table takes the faster of the CPU's and the GPU's points: the table rises with fan 1's CPU points (3,4,4,5,6,7,7,7,8,8) while the cool GPU asks only level 3, and the Cooling tab says Laptop fans by temperature: "
                 + string.Join(",", Table()) + " " + string.Join(", ", cooling.ChipsForVerification));
             await CoolerClient.SetAsync(new { laptop_follow = false }, CancellationToken.None);
             check(await Until(() => Task.FromResult(Is([1, 2, 3, 4, 5, 6, 7, 8, 9, 10]))), "THERM-24 off again, the laptop's earlier fan table is back: " + string.Join(",", Table()));
@@ -921,6 +926,91 @@ public partial class MainWindow
             CoolerInfo normalAgain = null;
             check(await Until(async () => (normalAgain = await CoolerStatusNow()) is { State: "connected", GearLimit: 4, CommandedRpm: 2600 }, 20000),
                 "THERM-29 the BS2 Pro selects all four gears and the curve's 2,600 RPM continues: " + normalAgain?.GearLimit + " " + normalAgain?.CommandedRpm);
+
+            // THERM-29 (audit, issue 73): a saved gear above the cooler's limit is sent as its highest gear at that gear's own
+            // level: Extreme at its low level on a BS3 is gear 3 at the Performance gear's high level (3,300 RPM), not at Extreme's
+            // low slot (2,800 RPM).
+            await CoolerClient.SetAsync(new { gear = "performance", level = "high", gear_rpm = new[] { new[] { 1300, 1700, 1900 }, new[] { 2100, 2400, 2700 }, new[] { 2800, 3000, 3300 }, new[] { 3500, 3700, 4000 } } }, CancellationToken.None);
+            await CoolerClient.SetAsync(new { gear = "extreme", level = "low" }, CancellationToken.None);
+            File.WriteAllText(coolerLog + ".product", "1003");
+            await CoolerClient.SetAsync(new { connection = "disconnect" }, CancellationToken.None);
+            await CoolerClient.SetAsync(new { connection = "connect" }, CancellationToken.None);
+            await Until(async () => (await CoolerStatusNow()) is { State: "connected", GearLimit: 3, CommandedRpm: 2600 }, 20000);
+            int clampMark = Frames().Length;
+            await CoolerClient.SetAsync(new { mode = "gear" }, CancellationToken.None);
+            var clamped = await CoolerStatusNow();
+            check(Has(Frames()[clampMark..], "26", "02E40C") && clamped?.Config is { Mode: "gear", Gear: "extreme" },
+                "THERM-29 a saved Extreme gear at its low level on a standard BS3 is sent as gear 3 at the Performance gear's own high level, 3,300 RPM (26 02E40C), and the setting keeps Extreme: "
+                + clamped?.Config?.Mode + " " + clamped?.Config?.Gear);
+            await CoolerClient.SetAsync(new { mode = "curve" }, CancellationToken.None);
+            File.Delete(coolerLog + ".product");
+            await CoolerClient.SetAsync(new { connection = "disconnect" }, CancellationToken.None);
+            await CoolerClient.SetAsync(new { connection = "connect" }, CancellationToken.None);
+            await Until(async () => (await CoolerStatusNow()) is { State: "connected", GearLimit: 4, CommandedRpm: 2600 }, 20000);
+
+            // THERM-29 (audit, issue 76): a cooler plugged in again while the PC waits after an automatic wake has its fan held
+            // quiet again, after the earlier hold succeeded.
+            await Power("suspend");
+            int quietMark = Frames().Length;
+            await Power("resume_automatic");
+            bool firstQuiet = await Until(async () => Has(Frames()[quietMark..], "21", "0000"), 10000);
+            int replugMark = Frames().Length;
+            await Power("arrival");
+            bool renewed = await Until(async () => Has(Frames()[replugMark..], "21", "0000"), 10000);
+            check(firstQuiet && renewed, "THERM-29 a cooler plugged in again while the PC waits after an automatic wake has its fan held quiet again (21 0000) after the earlier hold succeeded");
+            await Power("resume");
+            await Until(async () => (await CoolerStatusNow()) is { State: "connected", CommandedRpm: 2600 }, 30000);
+
+            // THERM-29 (audit, issue 72): after Disconnect, sleep, an automatic wake, a plug-in and your return send nothing.
+            await CoolerClient.SetAsync(new { connection = "disconnect" }, CancellationToken.None);
+            int asleepMark = Frames().Length;
+            await Power("suspend");
+            await Power("resume_automatic");
+            await Task.Delay(2500);
+            await Power("arrival");
+            await Task.Delay(1500);
+            await Power("resume");
+            await Task.Delay(2000);
+            var stillOff = await CoolerStatusNow();
+            int sentWhileOff = Frames().Length - asleepMark;
+            check(sentWhileOff == 0 && stillOff is { State: "disconnected" },
+                $"THERM-29 after Disconnect, sleep, an automatic wake, a plug-in and your return send nothing to the cooler ({sentWhileOff} frames) and it stays disconnected: " + stillOff?.State);
+
+            // THERM-29 (audit, issue 75): while the curve waits for its first temperature, a gear the cooler acknowledges but does
+            // not switch to is refused and not saved.
+            File.WriteAllText(fixturePath + ".stall", "");
+            await Task.Delay(3500);
+            File.WriteAllText(coolerLog + ".stuckgear", "");
+            await CoolerClient.SetAsync(new { connection = "connect" }, CancellationToken.None);
+            var waitingForTemp = await CoolerStatusNow();
+            string stuck = null;
+            try { await CoolerClient.SetAsync(new { mode = "gear", gear = "standard" }, CancellationToken.None); } catch (InvalidOperationException e) { stuck = e.Message; }
+            var afterStuck = await CoolerStatusNow();
+            File.Delete(coolerLog + ".stuckgear");
+            File.Delete(fixturePath + ".stall");
+            check(waitingForTemp is { State: "connected" } && stuck?.Contains("acknowledged gear 2") == true && afterStuck?.Config is { Mode: "curve", Gear: "extreme" },
+                "THERM-29 while the curve waits for its first temperature, a gear the cooler acknowledges without switching to is refused and the settings keep the curve: "
+                + stuck + " " + afterStuck?.Config?.Mode + " " + afterStuck?.Config?.Gear);
+            await Until(async () => (await CoolerStatusNow()) is { CommandedRpm: 2600 }, 30000);
+
+            // THERM-29 (audit, issue 74): a cooler already under realtime control at 0 RPM keeps 0 after connecting until the next
+            // reading; the reading the start-up replay used does not move it again.
+            await CoolerClient.SetAsync(new { connection = "disconnect" }, CancellationToken.None);
+            File.WriteAllText(coolerLog + ".realtime", "");
+            await Task.Delay(1200);
+            File.WriteAllText(fixturePath + ".stall", "");
+            int realtimeMark = Frames().Length;
+            await CoolerClient.SetAsync(new { connection = "connect" }, CancellationToken.None);
+            bool replayedSpeed = await Until(async () => Frames()[realtimeMark..].Any(f => f.Contains("\"cmd\":\"21\"")), 5000);
+            await Task.Delay(1500);
+            string[] heldSpeeds = Frames()[realtimeMark..].Where(f => f.Contains("\"cmd\":\"21\"")).ToArray();
+            File.Delete(fixturePath + ".stall");
+            File.Delete(coolerLog + ".realtime");
+            check(replayedSpeed && heldSpeeds.Length > 0 && heldSpeeds.All(f => f.Contains("\"payload\":\"0000")),
+                "THERM-29 a cooler under realtime control at 0 RPM keeps 0 after connecting, with no other speed before the next reading: " + string.Join(" | ", heldSpeeds));
+            CoolerInfo moved = null;
+            check(await Until(async () => (moved = await CoolerStatusNow()) is { CommandedRpm: 2600 }, 30000),
+                "THERM-29 the next reading moves the fan to the curve's 2,600 RPM: " + moved?.CommandedRpm);
         }
 
         OpenThermals("page");
