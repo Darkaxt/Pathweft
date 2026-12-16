@@ -1928,14 +1928,15 @@ public partial class MainWindow
         chart.ZoomTo(zoomFrom, zoomTo);
         bool zoomed = chart.Zoomed && view.ResetZoomShownForVerification && chart.ShownForVerification == (zoomFrom, zoomTo);
         view.MeasureForVerification(0);
-        await view.RefreshForVerificationAsync();
+        // Switching the measure starts its own refresh; wait for the temperature series to arrive.
+        await UntilTrue(async () => { await view.RefreshForVerificationAsync(); return chart.SeriesForVerification is [var first, _] && first.StartsWith("CPU|Accent|"); }, 8000);
         bool kept = chart.Zoomed && chart.ShownForVerification == (zoomFrom, zoomTo) && chart.SeriesForVerification is [var cpuLine, _] && cpuLine.StartsWith("CPU|Accent|")
             && chart.MarkersForVerification.Any(m => m.Key == "deviceDisconnected");
         view.ResetZoomForVerification();
         bool reset = !chart.Zoomed && !view.ResetZoomShownForVerification && chart.ShownForVerification.From < zoomFrom;
         chart.ZoomTo(zoomFrom, zoomTo);
         view.RangeForVerification(1);
-        await view.RefreshForVerificationAsync();
+        await UntilTrue(async () => { await view.RefreshForVerificationAsync(); return !chart.Zoomed; }, 8000);
         bool rangeReset = !chart.Zoomed;
         view.RangeForVerification(0);
         check(zoomed && kept && reset && rangeReset && shownTo > shownFrom,
