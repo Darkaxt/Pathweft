@@ -1912,9 +1912,14 @@ public partial class MainWindow
         check(fanSeries.Length == 3 && fanSeries[0].StartsWith("Cooler|NetworkAllowed|") && fanSeries[1].StartsWith("CPU fan|Accent|") && fanSeries[2].StartsWith("GPU fan|TransferWarn|")
             && fanSeries.All(s => int.Parse(s.Split('|')[2], CultureInfo.InvariantCulture) > 0) && chart.Scale.High > 0,
             "THERM-33 the Fans measure shows the cooler (green), the CPU fan (accent) and the GPU fan (orange) in RPM: " + string.Join(", ", fanSeries));
-        var shownKeys = chart.MarkersForVerification.Select(m => m.Key).ToArray();
-        check(shownKeys.Contains("deviceDisconnected") && shownKeys.Contains("systemSuspended") && shownKeys.Contains("curveSwitched"),
-            "THERM-33 every measure marks the events of the range: " + string.Join(", ", shownKeys.Distinct()));
+        // The earlier cooler checks leave more than 12 events in the range: the chart shows THRM's choice of them.
+        var shownMarkers = chart.MarkersForVerification;
+        var (rangeFrom, rangeTo) = chart.ShownForVerification;
+        var inRange = (await TimelineNow(DateTimeOffset.FromUnixTimeMilliseconds(rangeFrom))).Where(e => e.T <= rangeTo).ToArray();
+        var chosen = ThermalsChart.Markers(inRange);
+        check(shownMarkers.Length > 0 && shownMarkers.Length <= ThermalsChart.MarkerCap && shownMarkers.Select(m => m.T).SequenceEqual(chosen.Select(e => e.T))
+            && shownMarkers.Any(m => m.Key == "deviceDisconnected"),
+            $"THERM-33 every measure marks the events of the range, THRM's choice of at most 12: {shownMarkers.Length} of {inRange.Length} events, " + string.Join(", ", shownMarkers.GroupBy(m => m.Key).Select(g => g.Key + " " + g.Count())));
         string[] summary = view.SummaryForVerification;
         check(summary.Length == 3 && summary.All(s => s.Contains(" peak ") && s.Contains(" · avg ") && s.EndsWith(" RPM")) && summary[1].StartsWith("CPU fan peak ") && summary[2].StartsWith("GPU fan peak "),
             "THERM-33 below the graph each series shows its peak and average: " + string.Join(" | ", summary));
