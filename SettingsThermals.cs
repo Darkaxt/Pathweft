@@ -18,16 +18,45 @@ public partial class SettingsWindow
 #if DEBUG
     internal StackPanel ThermalsRowsForVerification => ThermalsRows;
     internal CoolingView CoolerViewForVerification => coolerView;
-    internal CheckBox CoolerCheckForVerification => ThermalsRows.Children.OfType<CheckBox>().FirstOrDefault(b => b.Content as string == "Control the cooler fan and lights (Flydigi BS2 and BS3)");
+    // Audit issue 114: the Cooler heading and the switch below it are inside the visible part of the page.
+    internal bool CoolerInViewForVerification
+    {
+        get
+        {
+            if (coolerHeading is not { IsVisible: true } || coolerView?.EnableForVerification is not { IsVisible: true } enable) return false;
+            double top = coolerHeading.TransformToAncestor(CategoryScroll).Transform(new Point()).Y;
+            double bottom = enable.TransformToAncestor(CategoryScroll).Transform(new Point(0, enable.ActualHeight)).Y;
+            return top >= -1 && bottom <= CategoryScroll.ViewportHeight + 1;
+        }
+    }
 #endif
 
     internal void SelectThermals() => SettingsCategories.SelectedItem = SettingsCategories.Items.Cast<ListBoxItem>().Single(item => ReferenceEquals(item.Tag, ThermalsCard));
 
-    /// THERM-34: Cooler settings on the Cooling tab: Settings, Thermals, scrolled to Cooler.
+    /// THERM-34: Cooler settings on the Cooling tab: Settings, Thermals, scrolled to Cooler. Audit issue 114: a window that
+    /// has just opened shows its cards only after its first frame (Body), so the scroll waits until the heading is shown
+    /// and laid out, then puts the heading at the top, the switch below it.
     internal void SelectCooler()
     {
         SelectThermals();
-        _ = Dispatcher.InvokeAsync(() => coolerHeading?.BringIntoView(), System.Windows.Threading.DispatcherPriority.Loaded);
+        var heading = coolerHeading;
+        if (heading == null) return;
+        void Scroll()
+        {
+            if (!heading.IsVisible || !ReferenceEquals(heading, coolerHeading)) return;
+            UpdateLayout();
+            double y = heading.TransformToAncestor(CategoryScroll).Transform(new Point()).Y;
+            CategoryScroll.ScrollToVerticalOffset(Math.Max(0, CategoryScroll.VerticalOffset + y - 4));
+        }
+        if (heading.IsVisible) { _ = Dispatcher.InvokeAsync(Scroll, System.Windows.Threading.DispatcherPriority.Loaded); return; }
+        DependencyPropertyChangedEventHandler shown = null;
+        shown = (_, _) =>
+        {
+            if (!heading.IsVisible) return;
+            heading.IsVisibleChanged -= shown;
+            _ = Dispatcher.InvokeAsync(Scroll, System.Windows.Threading.DispatcherPriority.Loaded);
+        };
+        heading.IsVisibleChanged += shown;
     }
 
     void ShowThermalsPage()
@@ -88,48 +117,13 @@ public partial class SettingsWindow
 
         // THERM-20: the cooler control lives in the hardware service (cooler.json), not in thermals.txt.
         coolerHeading = ThermalsHeading("Cooler");
-        var cooler = new CheckBox { Content = "Control the cooler fan and lights (Flydigi BS2 and BS3)", Margin = new Thickness(0, 3, 0, 3), IsEnabled = false,
-            ToolTip = "Pathweft's hardware service drives the cooler with your fan curve, gear or fixed speed, and its lights. Close THRM first; the Cooling tab on the Thermals page has the details." };
-        var coolerState = new WrapPanel { Margin = new Thickness(0, 2, 0, 4) };
-        System.Windows.Automation.AutomationProperties.SetName(coolerState, "Cooler state");
-        void State(string text, string tone) { coolerState.Children.Clear(); if (text != null) coolerState.Children.Add(PerformanceDetailBar.Chip(text, tone)); }
-        cooler.Click += async (_, _) =>
-        {
-            bool on = cooler.IsChecked == true;
-            cooler.IsEnabled = false;
-            try
-            {
-                var answer = await CoolerClient.SetAsync(new { enabled = on }, CancellationToken.None);
-                if (answer == null) { cooler.IsChecked = !on; State(HardwareClient.Shared.LastError ?? "The hardware service is not running", "RiskHigh"); }
-                else State(on ? "Pathweft controls the cooler" : "Cooler control is off", on ? "NetworkAllowed" : "Muted");
-            }
-            catch (Exception ex) when (ex is InvalidOperationException or OperationCanceledException or System.IO.IOException)
-            {
-                cooler.IsChecked = !on; State(ex.Message, "RiskHigh");
-            }
-            finally { cooler.IsEnabled = true; }
-        };
-        // THERM-34: Import THRM settings, the lights, the cooler options (Laptop fans follow the cooler among them), Sensors,
-        // Schedules, Share curves and Device information: the Cooling tab's view in its settings layout.
+        // THERM-34: the switch, Import THRM settings, the cooler's state, the lights, the cooler options (Laptop fans follow
+        // the cooler among them), Sensors, Schedules, Share curves and Device information: the Cooling tab's view in its
+        // settings layout. Audit issue 113: the switch and the state are the view's own, so the view's poll keeps them
+        // current while the Cooling tab (or an agent) changes them.
         coolerView = new CoolingView(settingsPage: true);
-        ThermalsRows.Children.Add(cooler); ThermalsRows.Children.Add(coolerState); ThermalsRows.Children.Add(coolerView);
-        _ = LoadCooler(cooler, State);
+        ThermalsRows.Children.Add(coolerView);
         thermalsBuilding = false;
-    }
-
-    static async Task LoadCooler(CheckBox cooler, Action<string, string> state)
-    {
-        try
-        {
-            using var cancel = new CancellationTokenSource(TimeSpan.FromSeconds(5));
-            if (await CoolerClient.StatusAsync(cancel.Token) is not { } info) { state(HardwareClient.Shared.LastError ?? "The hardware service is not running", "Muted"); return; }
-            cooler.IsChecked = info.Enabled; cooler.IsEnabled = true;
-            state(CoolerClient.StateText(info.State) + (info.Model != null ? " · " + info.Model : ""), info.State switch { "connected" => "NetworkAllowed", "thrm_running" or "no_device" => "TransferWarn", _ => "Muted" });
-        }
-        catch (Exception ex) when (ex is InvalidOperationException or OperationCanceledException or System.IO.IOException)
-        {
-            state(ex.Message, "Muted");
-        }
     }
 
     TextBlock ThermalsHeading(string text)

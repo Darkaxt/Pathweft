@@ -404,7 +404,9 @@ public partial class MainWindow
             var settings = new SettingsWindow(this); HiddenTrialPresentation.Prepare(settings);
             try
             {
-                settings.Show(); settings.Body.Visibility = Visibility.Visible; settings.SelectThermals(); await Settle();
+                // Audit issue 114: Cooler settings on a window that has just opened: its cards show after the first frame.
+                settings.Show(); settings.SelectCooler(); await Settle(); settings.Body.Visibility = Visibility.Visible; await Settle();
+                check(await Until(() => settings.CoolerInViewForVerification), "THERM-34 Cooler settings on a window that has just opened scrolls Settings, Thermals to the Cooler heading and its switch once the page shows");
                 var rows = settings.ThermalsRowsForVerification.Children;
                 var headings = rows.OfType<TextBlock>().Select(t => t.Text).ToArray();
                 var boxes = rows.OfType<CheckBox>().Select(b => b.Content as string).ToArray();
@@ -412,14 +414,19 @@ public partial class MainWindow
                 check(headings.SequenceEqual(["Taskbar readout", "Colours", "Spike log", "Alerts", "Cooler"]) && boxes.Contains("Show CPU and GPU readings on the taskbar") && boxes.Contains("Alerts in the notification area")
                     && Choice("CPU hot from") is { } cpuHot && cpuHot.SelectedItem?.ToString() == "85 °C" && Choice("Text size") != null && rows.OfType<WrapPanel>().First().Children.Count == ThermalsMetrics.All.Length,
                     "THERM-11 Settings, Thermals has the readout, its values, text size, colours, spike levels and alerts: " + string.Join(", ", headings));
-                bool coolerReady = await Until(() => settings.CoolerCheckForVerification is { IsEnabled: true });
-                check(coolerReady && settings.CoolerCheckForVerification.IsChecked == false,
-                    "THERM-20 Settings, Thermals has the cooler switch, off, enabled once the hardware service answers");
                 var coolerView = settings.CoolerViewForVerification;
+                // Audit issue 115: before the service answers, the settings layout's switch, Import and options are off.
+                var unanswered = new CoolingView(settingsPage: true);
+                check(!unanswered.EnableForVerification.IsEnabled && !unanswered.ImportEnabledForVerification && !unanswered.LowerEnabledForVerification,
+                    "THERM-34 Settings, Thermals, Cooler keeps its switch, Import THRM settings and the options off until the hardware service answers");
+                bool coolerReady = await Until(() => coolerView.EnableForVerification is { IsEnabled: true } && coolerView.ImportEnabledForVerification && coolerView.LowerEnabledForVerification);
+                string coolerState = CoolerClient.StateText(coolerView.InfoForVerification?.State);
+                check(coolerReady && coolerView.EnableForVerification.IsChecked == false && coolerView.ChipsForVerification.Contains(coolerState),
+                    "THERM-20 Settings, Thermals has the cooler switch, off, enabled once the hardware service answers, with the cooler's state: " + coolerState);
                 check(coolerView is { SettingsPageForVerification: true, ShowsLowerForVerification: true, ShowsCurveForVerification: false, ImportShownForVerification: true, SettingsLinkForVerification: null }
-                    && rows.IndexOf(coolerView) > rows.IndexOf(settings.CoolerCheckForVerification)
+                    && coolerView.EnableForVerification.Parent is FrameworkElement { Parent: CoolingView switchOwner } && ReferenceEquals(switchOwner, coolerView)
                     && cooling is { SettingsPageForVerification: false, ShowsLowerForVerification: false, ShowsCurveForVerification: true, ImportShownForVerification: false } && cooling.SettingsLinkForVerification != null,
-                    "THERM-34 Settings, Thermals, Cooler shows Import THRM settings, the lights, the cooler options, Sensors, Schedules, Share curves and Device information below the switch; the Cooling tab keeps the switch, the mode and the curve with Cooler settings, without them");
+                    "THERM-34 Settings, Thermals, Cooler shows the view's own switch (audit issue 113: it follows the service like the tab's), Import THRM settings, the lights, the cooler options, Sensors, Schedules, Share curves and Device information; the Cooling tab keeps the switch, the mode and the curve with Cooler settings, without them");
                 CaptureNetwork("thermals-settings", settings.Content as FrameworkElement);
                 var jump = Choice("A jump of");
                 jump.SelectedItem = jump.Items.Cast<object>().First(c => c.ToString() == "15 °C in 5 s");
@@ -431,6 +438,9 @@ public partial class MainWindow
                 var serviceTiles = (settings.HardwareServiceTiles.ItemsSource as IEnumerable<SettingsWindow.ServiceTile> ?? []).Select(t => t.Label).ToArray();
                 check(serviceChips.Contains("Running") && serviceChips.Contains("CPU temperature") && serviceChips.Length == 3 && serviceTiles.Contains("Uptime") && serviceTiles.Contains("Samples") && serviceTiles.Contains("History on disk"),
                     "THERM-11 Settings, Services shows the hardware service's state, CPU temperature, memory, uptime, samples and history: " + string.Join(", ", serviceChips.Take(2).Concat(serviceTiles)));
+                // Audit issue 114: Cooler settings again, with the window open on another page.
+                settings.SelectCooler();
+                check(await Until(() => settings.CoolerInViewForVerification), "THERM-34 Cooler settings with Settings open on another page shows Thermals scrolled to the Cooler heading and its switch");
             }
             finally { settings.Close(); }
 

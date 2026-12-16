@@ -1918,11 +1918,19 @@ public partial class MainWindow : Window
         e.Handled = true;
     }
 
+    protected override void OnKeyDown(KeyEventArgs e)
+    {
+        base.OnKeyDown(e);
+        if(!e.Handled&&e.Key==Key.Escape&&maintenanceVisible&&maintenance?.Expanded==true){BackToFiles();e.Handled=true;}
+    }
+
     protected override void OnPreviewKeyDown(KeyEventArgs e)
     {
         if(AnalysisVisible)
         {
-            if(e.Key==Key.Escape){performance.Select(-1);e.Handled=true;}
+            // Audit issue 117: in an expanded Maintenance category Escape first closes its details (the table's own
+            // key handler), then goes back (OnKeyDown, once nothing inside took it).
+            if(e.Key==Key.Escape&&!(maintenanceVisible&&maintenance?.Expanded==true)){BackToFiles();e.Handled=true;}
             else base.OnPreviewKeyDown(e);
             return;
         }

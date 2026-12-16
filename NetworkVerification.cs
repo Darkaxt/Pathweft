@@ -406,8 +406,12 @@ public partial class MainWindow
             await VerifyNetworkScanner138(check,Settle); // with the view open on the scanner, so its capture shows it
             widgets[0].RaiseEvent(new RoutedEventArgs(Button.ClickEvent));await Settle();
             check(performance.NetworkTabForVerification==0&&performance.NetworkTitleForVerification.StartsWith("Traffic Monitor"),"NET-35 and the Traffic Monitor widget back to the graph");
+            bool backFocusable=HistoryButton.Focusable;widgets[0].Focus();
             HistoryButton.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));await Settle();
             check(NetworkMode&&performance.NetworkCardsForVerification.IsVisible&&!performance.Analysis.IsVisible&&PaneArea.IsVisible&&HistoryShown(),"NET-30, issue 112 the caption's Back to files returns to the files, keeps the network widgets and is History again");
+            // Audit issues 116, 117: the hidden window has no keyboard focus, so this checks the logical focus and the tab order.
+            var backFocus=System.Windows.Input.FocusManager.GetFocusedElement(this) as DependencyObject;var files=active.ListForVerification;
+            check(backFocusable&&!HistoryButton.Focusable&&backFocus!=null&&(ReferenceEquals(backFocus,files)||backFocus is Visual focusedVisual&&files.IsAncestorOf(focusedVisual)),"Issue 112 Back to files is in the tab order while it shows, History is not, and going back from the Traffic widget leaves the focus in the file list: "+backFocus?.GetType().Name);
             NetworkCommand.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));await paneModeWork;await Settle();
             check(!NetworkMode&&!PerformanceMode&&NetworkCommand.Tag==null&&!performance.IsVisible&&PaneArea.IsVisible,"NET-14, NET-30 the Network button again leads back to the folder statistics");
             performance.UseNetworkClientForVerification(NetworkClient.Shared);

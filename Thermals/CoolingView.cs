@@ -283,6 +283,8 @@ internal sealed class CoolingView : Grid
     CoolerInfo info;
     string shownConfig;
     bool busy, filling, dirty, deviceLoading;
+    // Audit issue 113: changes on their way to the service; a poll meanwhile leaves the switch as the click set it.
+    int sending;
     string mode = "curve";
 
     internal CoolingView(bool settingsPage = false)
@@ -312,9 +314,13 @@ internal sealed class CoolingView : Grid
         connection.Click += (_, _) => _ = Send(new { connection = info?.State == "connected" ? "disconnect" : "connect" });
         if (settingsPage)
         {
-            // THERM-34: Settings, Thermals, Cooler starts with Import THRM settings; its own switch sits above the view.
-            import.HorizontalAlignment = HorizontalAlignment.Left; import.Margin = new(0, 0, 0, 6);
-            Children.Add(import);
+            // THERM-34: Settings, Thermals, Cooler starts with the switch and Import THRM settings. Audit issue 115: both stay
+            // off until the hardware service answers with the settings (Fill).
+            var top = new WrapPanel();
+            import.Margin = new(0, 0, 0, 6);
+            enable.IsEnabled = import.IsEnabled = false;
+            top.Children.Add(enable); top.Children.Add(import);
+            Children.Add(top);
         }
         else
         {
@@ -503,7 +509,7 @@ internal sealed class CoolingView : Grid
         lower.Children.Add(schedulesPanel);
         BuildShare();
         lower.Children.Add(sharePanel);
-        if (settingsPage) { SetRow(lower, 4); Children.Add(lower); }
+        if (settingsPage) { SetRow(lower, 4); lower.IsEnabled = false; Children.Add(lower); }
 
         ShowMode("curve");
         timer.Tick += (_, _) => _ = RefreshAsync();
@@ -840,7 +846,8 @@ internal sealed class CoolingView : Grid
     void ShowChips()
     {
         chips.Children.Clear();
-        // THERM-34: the tab shows the cooler's state and the curve's chips, the settings the lights, laptop fan and import chips.
+        // THERM-34: the tab shows the curve's chips, the settings the lights, laptop fan and import chips; both show the
+        // cooler's state and model (audit issue 113: the settings' switch has its state beside it).
         void Add(string text, string tone, string tip = null, bool setting = false, bool both = false)
         {
             if (!both && setting != settingsPage) return;
@@ -855,8 +862,8 @@ internal sealed class CoolingView : Grid
             : "Connects to the cooler now; if it fails, the reason shows below";
         if (info == null) { flydigiCompat.Visibility = flydigiState.Visibility = flydigiUndo.Visibility = Visibility.Collapsed; Add("Hardware service not running", "RiskHigh", HardwareClient.Shared.LastError, both: true); return; }
         string tone = info.State switch { "connected" => "NetworkAllowed", "thrm_running" or "no_device" => "TransferWarn", _ => "Muted" };
-        Add(CoolerClient.StateText(info.State), tone, info.State == "thrm_running" ? "Close THRM: two programs must never drive the cooler at once" : null);
-        if (info.Model != null) Add(info.Model, "Muted", info.Firmware != null ? "Firmware " + info.Firmware : null);
+        Add(CoolerClient.StateText(info.State), tone, info.State == "thrm_running" ? "Close THRM: two programs must never drive the cooler at once" : null, both: true);
+        if (info.Model != null) Add(info.Model, "Muted", info.Firmware != null ? "Firmware " + info.Firmware : null, both: true);
         string N(int v) => v.ToString("N0", CultureInfo.CurrentCulture);
         if (info.CurrentRpm is int rpm) Add("Fan " + N(rpm) + " RPM", "Accent");
         if (info.TargetRpm is int target && target != info.CurrentRpm) Add("Target " + N(target) + " RPM", "Accent", "The speed the cooler is heading for");
@@ -915,6 +922,8 @@ internal sealed class CoolingView : Grid
     {
         var cfg = info?.Config;
         foreach (UIElement child in Children) if (child != Children[0] && child != chips) child.IsEnabled = cfg != null;
+        // Audit issue 115: in the settings layout the first row is the switch and Import, which need the service too.
+        if (settingsPage) enable.IsEnabled = import.IsEnabled = cfg != null;
         if (cfg == null) { Buttons(); return; }
         int? liveTemp = info.ControlTemp;
         chart.SetLive(cfg.Mode == "curve" && liveTemp is int t ? (t, info.CommandedRpm ?? -1) : null);
@@ -924,7 +933,7 @@ internal sealed class CoolingView : Grid
         filling = true;
         try
         {
-            enable.IsChecked = cfg.Enabled;
+            if (sending == 0) enable.IsChecked = cfg.Enabled;
             ShowMode(cfg.Mode);
             profile.Items.Clear();
             foreach (var p in cfg.Profiles) profile.Items.Add(p);
@@ -998,7 +1007,9 @@ internal sealed class CoolingView : Grid
     async Task Send(object fields)
     {
         if (filling) return;
-        await Ask(() => CoolerClient.SetAsync(fields, CancellationToken.None));
+        sending++;
+        try { await Ask(() => CoolerClient.SetAsync(fields, CancellationToken.None)); }
+        finally { sending--; }
         shownConfig = null;
         await RefreshAsync();
     }
@@ -1052,6 +1063,9 @@ internal sealed class CoolingView : Grid
     internal bool ShowsCurveForVerification => body.Parent == this;
     internal bool ShowsLowerForVerification => lower.Parent == this;
     internal bool ImportShownForVerification => import.Parent != null;
+    internal CheckBox EnableForVerification => enable;
+    internal bool ImportEnabledForVerification => import.IsEnabled;
+    internal bool LowerEnabledForVerification => lower.IsEnabled;
     internal Button SettingsLinkForVerification => settingsLink.Parent != null ? settingsLink : null;
     internal string ConnectionButtonForVerification => connection.Visibility == Visibility.Visible ? (string)connection.Content : null;
     internal bool FollowButtonShownForVerification => followButton.Visibility == Visibility.Visible;
