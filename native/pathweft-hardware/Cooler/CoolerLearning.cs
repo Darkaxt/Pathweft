@@ -43,7 +43,7 @@ internal readonly record struct ThermalSample(
     /// Sensors absent on both sides are skipped; a sensor appearing or disappearing mid-window resets.
     internal bool SimilarLoad(ThermalSample other, double tolerance)
     {
-        static bool CloseEnough(double x, double y, double floor, double ratio)
+        bool CloseEnough(double x, double y, double floor, double ratio)
         {
             if (x == 0 || y == 0) return x == y;
             return Math.Abs(x - y) <= tolerance * Math.Max(floor, Math.Min(x, y) * ratio);
