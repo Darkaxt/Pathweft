@@ -376,6 +376,24 @@ public partial class MainWindow
                     "THERM-23 five drives (a drive without a reading first or last) all get a row above the Fans section; one module draws one stick, five draw five in the memory slot, none draw two load sticks: "
                     + string.Join(", ", emptyFirst.Select(b => b.Name + " " + b.Area)) + " | " + string.Join(", ", five.Select(b => b.Area.ToString())));
             }
+            // THERM-23: pointing at the map after its snapshot is lost finds nothing instead of throwing, and finds the board again
+            // once readings return (audit issue 123).
+            {
+                var probe = new ComponentsMap();
+                probe.Measure(new Size(1000, 600)); probe.Arrange(new Rect(0, 0, 1000, 600));
+                var snapshot = new HardwareSnapshot(DateTimeOffset.UtcNow, HardwareReading.Empty with { Parts = [new HardwarePart("storage", "Test drive A", 40)] }, null, null, null, null, false);
+                string lost, back;
+                try
+                {
+                    probe.Set(snapshot, null);
+                    probe.Set(null, null);
+                    lost = probe.Hit(new Point(25, 575)) is null ? "none" : "a part";
+                    probe.Set(snapshot, null);
+                    back = probe.Hit(new Point(25, 575))?.Kind ?? "none";
+                }
+                catch (Exception ex) { lost = back = ex.GetType().Name; }
+                check(lost == "none" && back == "board", "THERM-23 an empty map hit-tests to nothing and the board returns with readings: " + lost + " / " + back);
+            }
             // THERM-23: a memory module's or a drive's thresholds and resolution are never its reading (the service's own selection).
             (string, float?)[] module = [("DIMM #0", 47.5f), ("Temperature Sensor Resolution", 0.25f), ("Thermal Sensor Low Limit", null), ("Thermal Sensor High Limit", 60f),
                 ("Thermal Sensor Critical Low Limit", null), ("Thermal Sensor Critical High Limit", 95f)];

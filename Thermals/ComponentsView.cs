@@ -147,7 +147,8 @@ internal sealed class ComponentsMap : FrameworkElement
         var hit = Hit(e.GetPosition(this));
         if (hit != hover) { hover = hit; InvalidateVisual(); }
     }
-    Box Hit(Point at) => boxes.Skip(1).LastOrDefault(b => Map(b.Area).Contains(at)) ?? (Map(boxes.FirstOrDefault()?.Area ?? Rect.Empty).Contains(at) ? boxes[0] : null);
+    /// The part under a point; none on an empty map (a lost snapshot), where Map would scale Rect.Empty's infinite size.
+    internal Box Hit(Point at) => boxes.Length == 0 ? null : boxes.Skip(1).LastOrDefault(b => Map(b.Area).Contains(at)) ?? (Map(boxes[0].Area).Contains(at) ? boxes[0] : null);
     protected override void OnMouseLeave(MouseEventArgs e) { base.OnMouseLeave(e); if (hover != null) { hover = null; InvalidateVisual(); } }
 
     internal static string Describe(Box b) => string.Join(" · ", new[] { b.Name, T(b.Temp), b.Detail }.Where(s => !string.IsNullOrEmpty(s)));
