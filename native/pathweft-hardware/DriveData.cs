@@ -16,6 +16,8 @@ internal static class DriveLogs
     [
         (0x0411, 0x039d), (0x04e8, 0x4001), (0x04e8, 0x61fb), (0x04e8, 0x61fd), (0x0781, 0x55ae), (0x0b05, 0x1932),
         (0x0bc2, 0xaa1a), (0x1058, 0x266e), (0x13fe, 0x6500), (0x174c, 0x2362), (0x174c, 0x2364),
+        // THERM-38: not in drivedb.h yet; smartctl -d sntasmedia returns a valid health log through it (GitHub issue 127).
+        (0x0781, 0x55af),
     ];
 
     internal static bool Asmedia(ushort vid, ushort pid) => AsmediaBridges.Contains((vid, pid));

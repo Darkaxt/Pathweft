@@ -1,6 +1,9 @@
 # Every release's notes, newest first, shown by What's new (WhatsNewWindow.cs).
 # "## version | date | title", then the notes: "- " a point, a line in ** ** a heading, anything else a paragraph.
 
+## 1.1.250 | 2026-12-17 | The USB drive temperature on more enclosures
+- **Thermals**: the USB SSD temperature from 1.1.249 now also works with a portable SSD's bridge that smartmontools doesn't list yet (USB ID 0781:55AF), so Components and Performance show its temperature instead of "--".
+
 ## 1.1.249 | 2026-12-17 | USB drive temperatures and drive errors
 - **Thermals**: NVMe drives in USB enclosures with an ASMedia bridge show their temperature in Components and in Performance's drive health, read from the drive through the bridge.
 - **Drive health**: the hardware service watches every NVMe drive's media error count. Performance shows the count, how much it rose since Pathweft first saw the drive, and when it last checked; with alerts on, each rise is told once with what to do.

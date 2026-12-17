@@ -1,6 +1,10 @@
 # Pathweft specification
 
-Version 1.209 - 2026-12-17. Owner: Darkaxt.
+Version 1.210 - 2026-12-17. Owner: Darkaxt.
+
+### The USB drive temperature on one more bridge (S221)
+
+Owner (2026-12-17, after installing 1.1.249, with a screenshot of Components showing "--°C" for the USB SSD): "still not resolving after the update?". The drive's bridge (0781:55AF) is not in smartmontools' list, which 1.1.249 used as its only list. Spec 1.210 adds THERM-38 (docs/THERMALS.md).
 
 ### USB drive temperatures, drive media errors, fork protection and the Control D settings' look (S220)
 

@@ -25,8 +25,9 @@ public partial class MainWindow
         check(health.Length == 16 && health[0] == 0xE6 && health[1] == 0x02 && health[3] == 0x02 && health[6] == 0 && health[7] == 0x7F && health.Skip(8).All(b => b == 0)
             && identify[0] == 0xE6 && identify[1] == 0x06 && identify[3] == 0x01 && identify[7] == 0
             && DriveLogs.UsbIds(@"USB\VID_174C&PID_2362\0123") == (0x174C, 0x2362) && DriveLogs.UsbIds(@"USBSTOR\DISK&VEN_X") == null
-            && DriveLogs.Asmedia(0x174C, 0x2362) && !DriveLogs.Asmedia(0x0BDA, 0x9210),
-            "THERM-36 the bridge command is smartmontools' sntasmedia layout (0xE6, health log with 127 dwords, Identify Controller), and only listed ASMedia bridges are asked: " + Convert.ToHexString(health));
+            && DriveLogs.Asmedia(0x174C, 0x2362) && !DriveLogs.Asmedia(0x0BDA, 0x9210) && DriveLogs.Asmedia(0x0781, 0x55AF)
+            && DriveLogs.UsbIds(@"USB\VID_0781&PID_55AF\0123") is { } ids && DriveLogs.Asmedia(ids.Vid, ids.Pid),
+            "THERM-36 the bridge command is smartmontools' sntasmedia layout (0xE6, health log with 127 dwords, Identify Controller), only listed ASMedia bridges are asked, and 0781:55AF is listed (THERM-38): " + Convert.ToHexString(health));
 
         static byte[] Log(int kelvin, ulong media, ulong entries = 0)
         {
