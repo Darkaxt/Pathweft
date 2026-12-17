@@ -723,6 +723,10 @@ arrival refresh. No completion delay, simulated click or premature cancellation.
 Read `docs/SPECIFICATION.md` first. It is authoritative; the plan and this file
 do not change its requirements or the user's standing instructions.
 
+`docs/FEATURE-EQUIVALENCE.md` lists where each feature comes from (original, based on,
+ported from, inherited from File Labs, runtime dependency) with its evidence; update its
+row when a feature's origin changes.
+
 Current authorization2026-11-04/spec0.52: implement S13 -> S9 -> S11 as one
 combined release outcome. S13 is COMPLETE for assigned source/integration;
 S9 is COMPLETE for assigned source/integration and S11 ACTIVE. Close complete

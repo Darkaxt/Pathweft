@@ -1,0 +1,161 @@
+# Pathweft feature origins
+
+Where each user-facing Pathweft feature comes from. Snapshot: commit bf4f71c (1.1.247), plus SAB-33 in 1.1.248 (the Start menu's item and power menus with pictures and in its colours: Original). Compiled from three read-only surveys of the specification, Help, acknowledgements and file headers; it is a map, not a legal record. The acknowledgements themselves are in [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md).
+
+## How to read it
+
+| Classification | Meaning |
+| --- | --- |
+| Original | Pathweft's own design and code. |
+| Fully / Partially based on X | Behaviour or interface modelled on X (including behaviour reconstructed from X's shipped binary); the code is Pathweft's. |
+| Fully / Partially ported from X | X's source was read and translated or adapted. Claimed only where a file header, a source comment, a vendor manifest or the notices say so; never from similar names. |
+| Inherited from File Labs | Came with the source import of File Labs (a8d5a5c, selected fixes to 9bfbbce) and has been extended since. |
+| Runtime dependency | A bundled library or tool does the work (7-Zip, mpv, F3D, LibreHardwareMonitor and others). |
+
+Two things are kept apart from origin:
+
+- **Windows or Explorer convention:** a feature that behaves as Windows does (slow-click rename, the Recycle Bin, Task Manager's pages). That says what it does, not where its code came from.
+- **Command coverage:** offering the same commands as another program (Archive covers what NanaZip's menu offers; Tools → What's using this? covers File Locksmith) says nothing about code origin either.
+
+"Uncertain" marks rows whose evidence is thin: comments only, or the absence of a source comment.
+
+## Files, shell, Start menu, transfers, archives, tools and cloud
+
+| Feature | Pathweft UI | Classification | Counterpart | Evidence | Gaps / exclusions | Uncertain? |
+|---|---|---|---|---|---|---|
+| Folder navigation, tabs, one/two panes, selection, keyboard, clipboard, drag/drop (core shell of the app) | Main window panes and tabs | Inherited from File Labs (heavily extended since) | File Labs | README:5-6,129; SPEC CORE-02 ("Inherited source is not proof of runtime correctness"); SPEC:2642 fork pin | Many later additions (TABS-08/09, CORE-23 tab recovery) are Original | Yes: the file-level split between inherited and new code was not measured |
+| Explorer interaction conventions (slow-click rename, Ctrl+drag duplicate "name - Copy", drop rules Ctrl/Shift, edge auto-scroll, Back/Forward history menu, Shift+Delete default, selection after delete) | Panes | Original code; reproduces an Explorer convention | Windows Explorer | PaneView.xaml.cs:479,963,3250,3482,3557; PaneSpace.cs:306; MainWindow.xaml.cs:1243,1564; Ferry.cs:435; Help:78,96,99 | none | No |
+| Row look (File Labs tokens and row metrics) | Panes | Inherited from File Labs (design tokens kept) | File Labs | SPEC:2749 "retain File Labs tokens and row metrics" | | No |
+| Recency colouring of dates and File version column | Details view columns | Partially based on OneCommander (behaviour) | OneCommander | PaneView.xaml.cs:248, 1672 ("OneCommander-style") | | Yes: comments only |
+| Select by pattern (`*.*` = all) | Select menu | Based on Total Commander (behaviour) | Total Commander | PaneView.xaml.cs:2408 | | No |
+| Columns catalog, content column, folder date = latest change inside, copy details, listing export | Column header menu | Original | none | SPEC COLS-05..07 (owner requests) | | No |
+| Per-folder sort/view profiles, address dropdown suggestions, saved searches, custom context actions, folder compare | Address bar, sidebar, Settings | Original (scope from a Linux file-manager comparison, no named donor) | none | SPEC S21 BROWSE-01..06, SPEC:3296-3300 | | Yes: the comparison products are not named in the spec excerpt read |
+| Embedded terminal | Pane → terminal panel | Original integration; runtime dependency | Windows Terminal WPF control + ConPTY | PaneTerminal.cs:1-3 (BROWSE-08); Terminal/DONOR.md | EasyWindowsTerminalControl looked at, not adopted | No |
+| SFTP / WebDAV browsing | Panes, sftp:// webdav:// | Original (WebDAV client own code); runtime dependency SSH.NET | SSH.NET | PaneRemote.cs:1-4 (BROWSE-09); Remote/THIRD-PARTY-NOTICE.txt | No Undo, no watching/sizing/indexing remotely | No |
+| Drop bin | Drop bin panel, Ctrl+B | Original | none | DropBin.cs:1-5 | | No |
+| Find duplicates | Tools → Find duplicates | Original | none | DuplicatesWindow.xaml.cs:1-2 | | No |
+| Recycle Bin window (read from disk) | Recycle Bin | Original; reproduces Explorer's Recycle Bin | Windows Recycle Bin | RecycleBinWindow.xaml.cs:1 | | No |
+| Right-click menu: organized groups plus other programs' shell verbs and handlers | Item/folder/empty-space/drive menus | Original code; reproduces Explorer (loads registered extensions) | Windows Explorer shell menu | ContextMenus.cs:158,358; SPEC MENU-06, SPEC:3061 (replaces File Labs promotions); Help:181 | | No |
+| Sync badges (cloud overlay icons) | File icons | Original; reproduces Explorer | Explorer icon overlays | Thumbnails.cs:88; Help:197 | | No |
+| Shell integration (default folder handler, Win+E routing) | Settings | Original rework, based on Directory Opus's Explorer replacement (investigated) | Directory Opus; replaced File Labs' timed Explorer-window takeover | SPEC SHELL-01 | | Yes: whether the DOpus investigation shaped code is not stated |
+| Jump list | Taskbar jump list | Original | Windows jump lists | docs/S11-JUMP-LIST.md, FolderJumpList.cs | | Yes: doc not read in full |
+| Pathweft Start menu (opens instead of StartAllBack's; pins, cascades, power menu, new-program marking, settings seeded from StartAllBack) | Win key / Start orb; Settings → Start menu | Fully based on StartAllBack (behaviour/UI); new-program rule read from StartAllBack's code (REA) | StartAllBack | StartMenu/*.cs SAB-02..27; StartMenuItems.cs:497 "read from its code (S114, #23)"; StartMenuSettings.cs:6-12 | Coexists with StartAllBack; Win key mode option; no StartAllBack code shipped | Yes: "read from its code" is reverse-engineered behaviour, not a source port |
+| Start menu search | Start menu search box | Original; uses Pathweft index service | none | SPEC SAB-03 | | No |
+| Transfer engine (queue, direct copy, verification, conflicts, pause/cancel, move verify) | Transfers window | Based on TeraCopy (behaviour reconstructed via REA of the 4.0.5 binary), Pathweft code | TeraCopy 4.0.5 | SPEC TRANSFER-01..07; docs/S5-TRANSFER-ADOPTION.md ("internal algorithm was not recovered", no TeraCopy dependency); Ferry.cs:1-4 | Hash-during-copy and CopyFileEx are Pathweft's own choices; queue originally File Labs' ("Ferry") | Partly: how much of Ferry is inherited is not measured |
+| Transfer progress card and differences-first conflict review | Transfers window | Original (owner-designed) | none | SPEC TRANSFER-14..17 | | No |
+| Copies to limited destinations (ADS, attributes dropped with note) | Transfers | Original; matches Explorer's tolerance | Explorer | SPEC TRANSFER-18,19 | | No |
+| Archive browsing/editing as folders, extraction, test | Panes inside archives | Original code; runtime dependency 7-Zip 26.05 via SharpSevenZip (patched); RAR write via rars | 7-Zip, SharpSevenZip, rars | docs/ARCHIVES.md:1-16; NOTICES rows | Package signatures not preserved; some formats read-only | No |
+| Compress… dialog | Archive → Compress… | Based on 7-Zip's Add to archive (behaviour/UI) | 7-Zip | CompressDialog.xaml.cs:1-3; SPEC ARCHIVE-12 | | No |
+| Archive group commands, checksums (CRC/SHA menu), Send by mail | Right-click → Archive | Command coverage equivalent to NanaZip (replaces its menu); output format matches 7-Zip; code Original | NanaZip, 7-Zip | ArchiveTools.cs:8,32,61,300; Checksums.cs:1-3; SPEC ARCHIVE-13 | Coverage parity is not code origin | No |
+| Archive Properties | Alt+Enter in archive | Original | none | SPEC ARCHIVE-10 | | No |
+| PowerRename engine in multi-rename | F2 with several selected | Fully ported from PowerToys PowerRename (engine); dialog based on Total Commander multi-rename | PowerToys 2d817b0a; Total Commander | Tools/PowerRename.cs:8-12; MultiRenameDialog.xaml.cs:1-3; TOOLS-01 | Dialog is "Total Commander's in small" | No |
+| File Locksmith (who holds this file) | Right-click; failed transfer/delete details | Fully ported from PowerToys File Locksmith | PowerToys 2d817b0a | Tools/FileLocksmith.cs:7-12; TOOLS-02 | Read-only: never kills processes | No |
+| Image Resizer | Right-click on images | Ported from PowerToys Image Resizer (partially) | PowerToys 2d817b0a | Tools/ImageResizer.cs:10-13; TOOLS-03 | AI super-resolution, PowerToys settings dropped | No |
+| Text Extractor (OCR) | Image preview | Ported from PowerToys PowerOCR | PowerToys 2d817b0a | Tools/TextExtractor.cs:15; TOOLS-04 | | No |
+| Registry Preview | .reg preview | Ported from PowerToys Registry Preview (parser) | PowerToys 2d817b0a | Tools/RegistryFile.cs:7; TOOLS-05 | Parser only, UI is Pathweft's | No |
+| Paste as file | Right-click → Paste as file | Partially based on PowerToys Advanced Paste (deterministic subset) | PowerToys | Tools/PasteAsFile.cs:11; TOOLS-06 | No AI paste | Yes: says "the deterministic part of", no port wording |
+| New+ templates | New menu | Based on PowerToys New+ ("C# reimplementation following") | PowerToys 2d817b0a | Tools/NewPlus.cs:7; TOOLS-07 | Own template folder | No |
+| Tresorit Drive integration (Tresorit's shell commands, tresor delete wording, deleted-files wording, account storage label) | Panes on Tresorit Drive | Original; reproduces Tresorit's own Explorer behaviour | Tresorit app | SPEC TRES-05..08; research/S12-TRESORIT.md | No service/S3/core integration, no cloud mutation | No |
+| Google Drive streaming mounts (real capacity, attribute tolerance) | Drives, transfers | Original | Google Drive for desktop | SPEC CORE-13 (SPEC:2388), TRANSFER-19; CloudVolumes.cs | | Yes: CloudVolumes.cs not read in detail |
+| OneDrive | none found | Not found as a dedicated feature (only generic sync badges/shell verbs) | OneDrive | no OneDrive hits in CloudVolumes.cs / Help | | Yes |
+
+## Search, index, previews, editors, settings and delivery
+
+| Feature | Pathweft UI | Classification | Counterpart | Evidence | Gaps / exclusions | Uncertain? |
+|---|---|---|---|---|---|---|
+| Pathweft index service (file-name index) | Settings → Services → Index; pane search | Original (Rust service); behaviour based on Everything (MFT read + USN journal) | Everything (voidtools) | docs/index-service/SPEC.md:4-14; SEARCH-06, SEARCH-09; THIRD-PARTY-NOTICES row "Pathweft index service" GPL-3.0 Pathweft source | Everything engine retired at 1.1.79 (SPEC 2645); non-NTFS drives/shares only via folder roots | No |
+| Address-or-search field, Aa/Ab/..\/.* switches | Path row (Ctrl+F/Ctrl+L) | Partially ported from EverythingToolbar (search clients/controls); switches based on EverythingToolbar's four inline toggles | EverythingToolbar a4379f1 | SPEC 2643, 2704-2707, SEARCH-01; NOTICES row EverythingToolbar | File Labs' recursive 10k-cap search replaced (SPEC 2652) | Yes: how much ET code survived the Everything→own-index switch not checked |
+| Index contents / content: search | Bottom bar → Index contents; `content:` | Original (Search/ContentIndexer.cs, ContentExtractors.cs) | — | Help "Index contents", "content:"; docs/index-service/CONTENT-INDEX.md | No OCR for image-only files (ContentIndexer.cs:135) | No |
+| Mapped network drives / folder roots | Settings → Services → Index | Original | — | Help "Mapped network drives"; Search/NetworkDrives.cs | — | No |
+| Folder sizes, folder date, Content column | File list columns | Original (index-fed; SizeCache.cs) | Everything-first sizing earlier (SPEC 1780) | Help "Folder sizes", "A folder's date", "Content column" | — | No |
+| Analyze space | Button beside Terminal | Partially ported from Diskweft (traversal/accounting) | Diskweft 82ac41c | SpaceScan.cs:14; SPACE-04; NOTICES Diskweft row | — | No |
+| Space / Quick View preview host | Space, side pane (Alt+P), floating window | Partially ported from QuickLook (IViewer contract, session lifecycle) | QuickLook 2ec219a | Preview/IViewer.cs:1 "Ported from QuickLook.Common"; PreviewSession.cs:1; PREVIEW-01 | No QuickLook plugin marketplace/tray/hook (SPEC 2820, PREVIEW-01). Windows convention: Space-to-preview | No |
+| Text/code, Markdown viewers | Preview | Partially ported from QuickLook (TextViewer sniff, MarkdownViewer ext. selection); Markdig runtime | QuickLook; Markdig | BuiltinViewer.cs:1,33; MarkdownContent.cs:1 | — | No |
+| CSV, certificate, package, design thumbnail, minidump, ELF viewers | Preview | Partially ported from QuickLook (CsvViewer, CertViewer, AppViewer, ThumbnailViewer, DumpViewer, ELFViewer) | QuickLook | file headers of CsvViewer.cs, CertificateViewer.cs, PackageInspection.cs, DesignThumbnailViewer.cs, DumpInspection.cs, ExecutableInspection.cs; PREVIEW-23..32 | Per-format matrix PREVIEW-21 | No |
+| Database, mail, binary, CHM, CLSID, prefetch, registry (.reg), shortcut viewers | Preview | Based on QuickLook categories (PREVIEW-21..35); runtime deps LiteDB, MimeKit etc. | QuickLook | SPEC 2815-2838; no "adapted from" comment in DatabaseViewer/MailViewer/BinaryViewer/CompiledHelpViewer/RegistryViewer/ShortcutInspection seen | Active content blocked (PREVIEW-25, 34) | Yes: not every file header checked |
+| MediaInfo report | Preview | Based on QuickLook MediaInfoViewer; runtime dependency MediaInfo DLL | QuickLook; MediaInfoLib | PREVIEW-29; NOTICES "Native MediaInfo" | — | Yes |
+| Pictures / video / audio playback (Loop, seek) | Preview | Original UI; runtime dependency mpv/FFmpeg/libplacebo | mpv (Darkaxt/vlc build) | Preview/Mpv*.cs; NOTICES MPV row; PREVIEW-40 | — | No |
+| PDF pages | Preview | Runtime dependency PdfCraft core | PdfCraft | NOTICES "Embedded document cores" | — | Yes (PDF engine choice not traced in code) |
+| Office documents | Preview | Runtime dependency WordCraft/GridCraft/DeckCraft cores, LibreOffice fallback | Craft cores; LibreOffice 26.2.7 | OfficeViewer.cs; NOTICES Office rows; PREVIEW-22, -39 | — | No |
+| eBooks (EPUB, FB2, MOBI, AZW3) | Preview | MOBI/AZW3 partially ported from calibre; EPUB/FB2 original | calibre 8f8119e | Preview/Ebook/MobiReader.cs:1; EBOOK-01; NOTICES calibre row | — | Partial: EPUB/FB2 origin by absence of comment |
+| 3D models (glb etc.) | Preview (opt-in module) | Runtime dependency F3D (source-derived C API use) | F3D 4.0.0 | PREVIEW-05, -07; F3dNative.cs | — | No |
+| Blender .blend preview | Preview | Runtime dependency blend-viewer crates (bundled converter) | alexngai/blend-viewer 300017a | PREVIEW-46; NOTICES row | No Blender needed | No |
+| Archive tree preview | Preview | Original UI; runtime dependency 7-Zip/SharpSevenZip | 7-Zip | PREVIEW-06, -10 | — | No |
+| Executable details | Preview | Original (resource metadata) | — | PREVIEW-09 | — | Yes |
+| OCR text in pictures | Preview text button | Partially ported from PowerToys Text Extractor; Windows OCR runtime | PowerToys 2d817b0 | Tools/TextExtractor.cs:15 | Installed Windows languages only | No |
+| Mark images | Preview Mark button / M | Original (OPUS-08); feature idea from Directory Opus review | Directory Opus (behaviour) | OPUS-08 | — | Yes: Opus link inferred from OPUS-* naming |
+| Picture-in-picture / floating preview, slow-preview timer | Preview card | Original | — | PREVIEW-37, -43, -47; Help "A preview that takes long" | — | No |
+| Preview modules on/off | Settings → Files → Preview modules | Original | — | PREVIEW-03 | — | No |
+| Built-in code editor (F4), Compare in editor, Markdown preview | F4; right-click → Compare in editor | Original host; runtime dependency Monaco + Marked (WebView2) | Monaco, Marked | Editor/; EditorWindow.cs; NOTICES Monaco/Marked rows | WebView2-based | No |
+| Tags and notes (tags, rating, comment) | Right-click → Tags and notes… | Original | — | Notes/FileNotes.cs, NotesDialog.cs; Help entry | — | No |
+| Edit metadata (batch) | Right-click → Tools → Edit metadata… | Original; Windows property handler does the writing (Windows convention) | Directory Opus (OPUS-09 idea) | Notes/EmbeddedMetadata.cs:29; OPUS-09, OPUS-09a | Only qualified formats | Opus link inferred |
+| Appearance (backdrop, opacity, background picture, accent, row height, text size, animations) | Settings (Ctrl+,) | Partially inherited from File Labs (tokens, row metrics), extended originally | File Labs | SPEC 2749 "retain File Labs tokens and row metrics"; Appearance.cs | — | Yes: exact split inherited vs added not traced |
+| Settings window, Reset to defaults, tooltip delay | Settings | Inherited from File Labs (window) + original cards | File Labs | README.md:6,129; Help entries | — | Yes |
+| Accessibility (accessible names, keyboard) | Throughout | Original requirement set (e.g. UPDATE-02, SPACE-01) | — | SPEC | — | Yes: no dedicated a11y spec found |
+| Help (F1) | Sidebar Help | Original | — | HelpWindow.xaml.cs | — | No |
+| Setup / installer, portable zip | Installer | Original identity (CORE-01 separates from File Labs); installs .NET runtime if missing | File Labs (identity replaced) | CORE-01; installer/; NOTICES .NET row | — | Partial |
+| Update checks (hourly, accent dot) | Sidebar update button | Original (replaced File Labs updater identity) | — | UPDATE-02..05; Updater.cs, UpdateChecks.cs | — | No |
+| Light updates | Update window | Original | — | LIGHT-01..04 (SPEC 3475-3488) | Only from a listed base version | No |
+| What's new | Sidebar button | Original | — | WhatsNewWindow.cs; whatsnew.txt | — | No |
+| MCP tools (agents) | Pathweft.exe --performance-mcp via Coordinator gate | Partially ported from SysOptimizer (performance/history/MCP policies); file/maintenance tools original | SysOptimizer 6ddd104 | NOTICES SysOptimizer row; MCP-01..03; docs/PERFORMANCE-MCP.md | Write tools need review window (McpReview.cs) | Partial |
+
+## Performance, hardware, network, maintenance and packages
+
+Nothing in this part came with File Labs: the a8d5a5c tree has no performance, maintenance, network, thermal or package files.
+
+| Feature | Pathweft UI | Classification | Counterpart | Evidence | Gaps / exclusions | Uncertain? |
+|---|---|---|---|---|---|---|
+| CPU / RAM / GPU / disk pages, real units, top apps | Performance → CPU, Memory, GPU, Drive I/O, Folder I/O | Original (Windows convention: Task Manager's Performance tab); runtime dependency LibreHardwareMonitorLib, TraceEvent ETW | Task Manager | README "System analysis"; THIRD-PARTY-NOTICES row "Performance ETW support"; native/pathweft-hardware/THIRD-PARTY-LICENSES.txt | n/a | no |
+| History graphs, spikes ("what caused a spike"), heavy-app policy, history queries | Performance → each page's history; MCP | Partially ported from SysOptimizer 6ddd104 | SysOptimizer | PerformanceHistory.cs:8 "adapted from SysOptimizer"; vendor/SysOptimizer manifest "Selected History chart code: absolute-time round-duration columns, peak buckets… pin/range/pan/zoom and overview" | only selected policies/chart code | no |
+| CPU spike log, process sampler, stability events | Performance → Thermals → Temperatures / Stability events | Partially ported from taskbar-thermals | taskbar-thermals | THIRD-PARTY-LICENSES.txt "Portions adapted from taskbar-thermals (SensorReader.cs, ProcessSampler.cs, SpikeLogger.cs)"; "Adapted from taskbar-thermals StabilityMonitor/Metrics"; THERM-04 keeps its spikes.csv columns | taskbar-thermals replaced completely (THERMALS.md:3) | no |
+| Boot times and event readers | Performance → boots | Partially ported from SysOptimizer | SysOptimizer | PerformanceBoot.cs:1 | n/a | no |
+| Drive health warnings | This PC / Performance → drives | Partially ported from SysOptimizer (projection, cadence, warning policy); runtime dependency DiskInfoToolkit | SysOptimizer | DriveHealth.cs:10 | n/a | no |
+| Taskbar temperature readout | Settings → Thermals (helper strip above the taskbar) | Fully based on taskbar-thermals (replacement), code Pathweft's apart from the adapted sampler parts above | taskbar-thermals | THERM-05, THERM-13 (parity checklist issue 60) | off by default | low |
+| Thermals widget and Thermals page tabs | Performance strip → Thermals → Temperatures, Components, Stability events, Cooling | Original (layout follows Pathweft's Network tabs) | n/a | THERM-10, THERM-19, THERM-27 | n/a | no |
+| Components heat map (generic PC schema) | Thermals → Components | Original (owner design) | n/a | THERM-23 | n/a | no |
+| Sensors (CPU/GPU/board, fans) | Thermals, hardware service | Runtime dependency LibreHardwareMonitorLib 0.9.6 (+ RAMSPDToolkit, DiskInfoToolkit, HidSharp) | LibreHardwareMonitor | THIRD-PARTY-LICENSES.txt | n/a | no |
+| Laptop fan speed readers (Uniwill, ASUS, Lenovo WMI) | Thermals → Components / fans | Fully ported from THRM internal/laptopfan 655646e | THRM | native/pathweft-hardware/LaptopFanReader.cs:1-5 "ported from THRM internal/laptopfan" | read only | no |
+| Cooler control (Flydigi cooler HID protocol, curves, EMA, spike filters, learning, gears, schedules, safety, sleep hand-off) | Thermals → Cooling | Fully ported from THRM (TIANLI0/THRM, 655646e) | THRM | THERMALS.md:117-119, THERM-14..18, THERM-28..30 ("ported from THRM … internal/device/rgb.go, query.go"); many "as THRM does" comments in Cooler/*.cs, CoolingView.cs | RTSS overlay dropped (THERMALS.md:12); Pathweft leaves cooler alone while THRM runs; off by default | no |
+| Lights / RGB and device info | Thermals → Cooling | Fully ported from THRM | THRM | THERM-30 | n/a | no |
+| Import THRM settings | Settings → Thermals → Cooler | Original (interop reading THRM config.json) | THRM | THERM-18, THERM-20 | read only | no |
+| Laptop fans follow the cooler (Lenovo fan table) | Thermals → Cooling → setting | Original logic; buffer layout "as Lenovo Legion Toolkit sends it" | Lenovo Legion Toolkit (format reference only) | native/pathweft-hardware/Cooler/LaptopFans.cs:1-5, :298; THERM-24/25; CoolingView.cs:903 warns LLT writes the same table | no power-mode switching; no general LLT feature parity found in scope | yes: no "ported from LLT" acknowledgement, so "based on" for the table format only |
+| Traffic Monitor (per-app traffic over time, pins, hovers, events, world map) | Network → Traffic Monitor | Fully based on GlassWire (UI/behaviour), code Pathweft's; native service pathweft-netd; data DB-IP, Natural Earth, famfamfam flags | GlassWire | README "GlassWire's features, rebuilt in Pathweft's own look"; NETWORK-MONITOR.md NET-14..36; comments "as GlassWire's…"; vendor/NetworkData/SOURCES.md | GlassWire's Log Analysis dropped, Hardware Resources covered by Performance (NET-35) | no |
+| Network widgets as tab selectors | Network view bottom | Partially based on GlassWire, owner design | GlassWire | NET-35 | n/a | no |
+| Protect (per-app In/Out firewall pills, rules report) | Network → Protect | Partially based on GlassWire (Firewall tab look); rule logic original over Windows Firewall (Windows convention) | GlassWire | README; "as GlassWire's icon pill", NetworkProtect.cs comments | n/a | no |
+| Network Scanner | Network → Network Scanner | Based on GlassWire's Network Scanner tab (counterpart in NET-14 list); code original; OUI data IEEE | GlassWire | NETWORK-MONITOR.md:133, :163 (issue 25); NetworkScanner.cs has no source comment | n/a | yes: no explicit "as GlassWire" scanner comment found |
+| Control D DNS decisions, policy, rule pills | Network → Control D (off by default) | Original client over the Control D API; parity work against a separate DNS-filter companion | Control D dashboard / companion app | SPECIFICATION.md CTRLD-*, :69; ControlD*.cs | n/a | yes: counterpart name not explicit in the evidence read |
+| Startup inventory, clean-up, restore | Maintenance → Startup | Partially ported from SysOptimizer (catalogue/Run enumeration); Windows convention (Task Manager Startup) | SysOptimizer, Autoruns-style | Maintenance.cs:48 | unknown third-party entries "Not assessed" | no |
+| Services list and recommendations | Maintenance → Services | Partially ported from SysOptimizer ServiceManager; recommendations based on WinUtil description/source separation | SysOptimizer, WinUtil | Maintenance.cs:48; MAINTENANCE-DONOR-REVIEW.md | no Server defaults | no |
+| Windows tweaks (typed, journaled, Restore) | Maintenance → Windows tweaks | Partially ported from SysOptimizer TweakService; definitions adapted from Win11Debloat, Sophia, SophiApp, WinUtil, Bloatynosy, RemoveWindowsAI, UnattendedWinstall, HardenWindowsSecurity | those donors | MaintenanceTweaks.cs:7; MaintenanceS47Tweaks.cs; vendor/*/source-manifest.json "adaptation"; THIRD-PARTY-NOTICES.md:11 | no donor scripts run, no presets or default resets | no |
+| Security check | Maintenance → Security check | Runtime data: HardeningKitty finding list shipped unchanged, evaluated by Pathweft code; rationale original | HardeningKitty | vendor/HardeningKitty manifest; MaintenanceSecurity.cs; SecurityRationale.tsv | HailMary/apply modes not used | no |
+| Cleanup (Scoop old versions, manager caches) | Maintenance → Cleanup | Partially ported from Scoop conventions; review original | Scoop | vendor/Scoop manifest; ScoopCleanup.cs, ManagerCleanup.cs | ambiguous installs preserved | low |
+| App uninstalls, leftovers scan | Maintenance → Windows apps | Partially ported from BulkCrapUninstaller (sources, quiet switches, ordering, leftover scoring) | BCUninstaller | vendor/BulkCrapUninstaller manifest; MaintenanceApps.cs, MaintenanceLeftovers.cs | n/a | no |
+| Package manager (WinGet, Scoop, Chocolatey, npm, pip, Cargo, .NET Tool, PowerShell) | Maintenance → Windows apps | Partially ported from UniGetUI (command construction, parsing, exit codes) | UniGetUI | "Adapted from UniGetUI (MIT…)" headers (9 files); vendor/UniGetUI manifest | own admin session instead of per-package UAC; fork recognition original | no |
+| Windows Update (search, hide, modes, policies, offline scan, history, error table) | Maintenance → Windows Update | Partially ported from WuMgr 9817508 (agent logic, error table generated from UpdateErrors.cs); UI Pathweft's | WuMgr | vendor/WuMgr/NOTICES.txt | n/a | no |
+| Performance MCP (read tools + reviewed change requests) | `--performance-mcp` | Partially ported from SysOptimizer tool vocabulary; review window original | SysOptimizer | vendor/SysOptimizer manifest; README Agents | n/a | no |
+
+## Explicit source ports, in short
+
+- **PowerToys** (2d817b0a): PowerRename's engine, File Locksmith, Image Resizer (in part), Text Extractor (OCR), Registry Preview's parser. New+ is a reimplementation following it; Paste as file follows Advanced Paste's deterministic part.
+- **QuickLook** (2ec219a): the preview host contract and session lifecycle, and the text, Markdown, CSV, certificate, package, design thumbnail, minidump and ELF viewers.
+- **calibre** (8f8119e): MOBI and AZW3 reading.
+- **Diskweft** (82ac41c): Analyze space's traversal and accounting.
+- **EverythingToolbar** (a4379f1): parts of the search field and its four switches (how much survived the move to Pathweft's own index is not measured).
+- **THRM** (655646e): cooler control, lights and device information, and the laptop fan readers.
+- **SysOptimizer** (6ddd104): history charts and policies, boot readers, drive health policy, startup and services enumeration, the tweak service and the MCP vocabulary.
+- **taskbar-thermals:** the sensor reader, process sampler, spike log and stability monitor.
+- **UniGetUI:** package-manager command construction, parsing and exit codes.
+- **BulkCrapUninstaller:** uninstall sources, quiet switches, ordering and leftover scoring.
+- **WuMgr** (9817508): Windows Update agent logic and its error table.
+- **Tweak donors:** Win11Debloat, Sophia, SophiApp, WinUtil, Bloatynosy, RemoveWindowsAI, UnattendedWinstall and HardenWindowsSecurity (tweak definitions). HardeningKitty's finding list ships unchanged as data.
+
+Behaviour only, no code: GlassWire (Traffic Monitor, Protect, Network Scanner), TeraCopy (transfers), StartAllBack (the Start menu, including rules read from its binary), Everything (the index's approach), Total Commander, OneCommander and Directory Opus (single features). Lenovo Legion Toolkit is a reference for the fan-table layout only.
+
+## Open questions
+
+- How much of the core browsing code and of the transfer queue (Ferry) is still File Labs' has not been measured.
+- OneDrive has no dedicated handling beyond the generic sync badges and shell commands.
+- The Network Scanner and Control D rows have no explicit counterpart comment.
+- Several preview rows (database, mail, binary, CHM, registry, shortcut, MediaInfo, executable details) rest on the absence of a source comment.
+- The split between File Labs' appearance and settings code and Pathweft's additions is not traced.
+- The surveys read file headers and targeted searches, not every file: the coverage checklists are the 192 Help topics and the specification's requirement families.
