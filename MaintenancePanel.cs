@@ -16,9 +16,11 @@ internal sealed class MaintenancePanel : Border,IAsyncDisposable
     internal event Action Back;
     internal event Action AnalysisChanged;
     internal bool Expanded {get;private set;}
-    internal static readonly string[] Categories=["Cleanup","Startup","Services","Windows tweaks","Windows apps","Security check","Windows Update"];
+    // MAINT-110 (owner 2026-12-17): Windows Update, Windows apps, then Cleanup, Startup, Services, Windows tweaks and Security check.
+    internal static readonly string[] Categories=["Windows Update","Windows apps","Cleanup","Startup","Services","Windows tweaks","Security check"];
+    static readonly Dictionary<string,string> TightLabels=new(){["Windows Update"]="Update",["Windows apps"]="Apps",["Cleanup"]="Clean",["Startup"]="Start",["Services"]="Services",["Windows tweaks"]="Tweaks",["Security check"]="Security"};
     readonly System.Windows.Controls.Primitives.UniformGrid cards=new(){Columns=7,Visibility=Visibility.Collapsed,Margin=new(0,10,0,0)};
-    readonly Button[] cardButtons=new Button[Categories.Length];readonly TextBlock[] cardValues=new TextBlock[Categories.Length],cardSubtitles=new TextBlock[Categories.Length];int selectedCategory;
+    readonly Button[] cardButtons=new Button[Categories.Length];readonly TextBlock[] cardValues=new TextBlock[Categories.Length],cardSubtitles=new TextBlock[Categories.Length];int selectedCategory=Array.IndexOf(Categories,"Cleanup");
     readonly TextBlock[] cardLabels=new TextBlock[Categories.Length];
     // MAINT-85: the Windows apps card's installed apps per package manager.
     // MAINT-87/MAINT-89: every card's breakdown is a bar of proportional segments and a legend of as many parts as fit, then "+N more".
@@ -240,7 +242,7 @@ internal sealed class MaintenancePanel : Border,IAsyncDisposable
         {
             int index=i;var stack=new StackPanel();var label=cardLabels[i]=new TextBlock{Text=Categories[i],FontSize=11,TextTrimming=TextTrimming.CharacterEllipsis};label.SetResourceReference(TextBlock.ForegroundProperty,"Muted");
             cardValues[i]=new TextBlock{Text="—",FontSize=20,FontWeight=FontWeights.SemiBold,TextTrimming=TextTrimming.CharacterEllipsis,MinHeight=27};
-            cardSubtitles[i]=new TextBlock{Text=i==0?"Review pending":Categories[i]=="Windows Update"?"Open to check":"Not checked",FontSize=11,TextTrimming=TextTrimming.CharacterEllipsis};cardSubtitles[i].SetResourceReference(TextBlock.ForegroundProperty,"Muted");
+            cardSubtitles[i]=new TextBlock{Text=Categories[i]=="Cleanup"?"Review pending":Categories[i]=="Windows Update"?"Open to check":"Not checked",FontSize=11,TextTrimming=TextTrimming.CharacterEllipsis};cardSubtitles[i].SetResourceReference(TextBlock.ForegroundProperty,"Muted");
             stack.Children.Add(label);stack.Children.Add(cardValues[i]);stack.Children.Add(cardSubtitles[i]);
             cardBars[i]=new Grid{Height=4,Margin=new(0,6,0,4),Visibility=Visibility.Collapsed};
             cardLegends[i]=new TextBlock{FontSize=11,TextTrimming=TextTrimming.CharacterEllipsis};cardLegends[i].SetResourceReference(TextBlock.ForegroundProperty,"Muted");
@@ -273,7 +275,7 @@ internal sealed class MaintenancePanel : Border,IAsyncDisposable
         cards.SizeChanged+=(_,_)=>
         {
             bool tight=cards.ActualWidth<600,compact=cards.ActualWidth<900;
-            for(int i=0;i<Categories.Length;i++){cardLabels[i].Text=tight?new[]{"Clean","Start","Services","Tweaks","Apps","Security","Update"}[i]:Categories[i];cardValues[i].FontSize=tight?11:compact?16:20;cardValues[i].MinHeight=compact?42:27;cardSubtitles[i].Visibility=compact?Visibility.Collapsed:Visibility.Visible;cardButtons[i].Padding=tight?new Thickness(6,9,6,9):new Thickness(12,9,14,9);cardButtons[i].Margin=new(0,0,i==Categories.Length-1?0:tight?4:10,0);}
+            for(int i=0;i<Categories.Length;i++){cardLabels[i].Text=tight?TightLabels[Categories[i]]:Categories[i];cardValues[i].FontSize=tight?11:compact?16:20;cardValues[i].MinHeight=compact?42:27;cardSubtitles[i].Visibility=compact?Visibility.Collapsed:Visibility.Visible;cardButtons[i].Padding=tight?new Thickness(6,9,6,9):new Thickness(12,9,14,9);cardButtons[i].Margin=new(0,0,i==Categories.Length-1?0:tight?4:10,0);}
             // The bar stays when the cards are compact; only the legend gives way.
             for(int i=0;i<Categories.Length;i++){cardLegends[i].Visibility=compact?Visibility.Collapsed:Visibility.Visible;cardBars[i].Visibility=cardParts[i].Length==0?Visibility.Collapsed:Visibility.Visible;}
         };
@@ -966,7 +968,7 @@ internal sealed class MaintenancePanel : Border,IAsyncDisposable
     {
         int index=Array.IndexOf(Categories,category);var rows=items.ToArray();string value,sub,full;CardPart[] parts=null;
         CardPart Part(string label,int count,string brush,double opacity=1)=>new(label,count,label,count.ToString("N0"),brush,opacity);
-        if(index==0)
+        if(category=="Cleanup")
         {
             var sized=rows.Where(x=>x.Bytes.HasValue).ToArray();
             int reviewed=rows.Count(x=>x.State is not ("Not analyzed" or "Analyzing…"));

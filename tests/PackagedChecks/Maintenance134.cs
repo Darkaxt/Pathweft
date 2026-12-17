@@ -75,7 +75,9 @@ sealed partial class PackageProbe
         string[] categories=["Cleanup","Startup","Services","Windows tweaks","Windows apps","Security check"];
         for(int i=0;i<categories.Length;i++)
         {
-            var card=(Button)cards.Children[i];
+            // MAINT-110: the cards follow the panel's own order (Windows Update and Windows apps first).
+            var order=(string[])type.GetField("Categories",System.Reflection.BindingFlags.Static|System.Reflection.BindingFlags.NonPublic|System.Reflection.BindingFlags.Public).GetValue(null);
+            var card=(Button)cards.Children[Array.IndexOf(order,categories[i])];
             card.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
             await (Task)type.GetProperty("Ready",Flags).GetValue(panel);
             Check(((Border)panel).Visibility==Visibility.Visible&&hidden.Visibility==Visibility.Visible&&hidden.Tag==null,"Delivered card opens the main analysis without hiding or selecting the eye");
