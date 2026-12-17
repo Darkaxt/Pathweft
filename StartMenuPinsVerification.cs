@@ -25,6 +25,26 @@ public partial class MainWindow
             $"SAB-32 Terminal offers Run as administrator from its Windows menu; Calculator and a Shell folder don't (terminal installed {hasTerminal}, admin {terminalAdmin}; calculator installed {hasCalculator}, admin {calculatorAdmin}; network {network})");
     }
 
+    // SAB-33: the Start menu's item menu has a picture on every command and takes the Start menu's colours. Built from a
+    // fixture skin; nothing is opened or started.
+    internal static void VerifyStartItemMenu(Action<bool,string> check)
+    {
+        string[] headers=["Open","Run as administrator","Open file location","Pin to Start menu","Unpin from Start menu","Remove from this list","Properties"];
+        var items=headers.Select(h=>MenuWindow.StartItem(h,null)).ToArray();
+        check(items.All(i=>i.Icon is System.Windows.Controls.TextBlock{Text.Length:>0} or System.Windows.Controls.Image{Source:not null})&&items[1].Icon is System.Windows.Controls.Image,
+            "SAB-33 every Start menu item command has a picture, Run as administrator the UAC shield: "+string.Join(",",items.Select(i=>i.Icon?.GetType().Name??"none")));
+        var skin=FileExplorer.StartMenu.StartMenuSkin.For(new FileExplorer.StartMenu.StartMenuOptions{Dark=true,StartAccent=0x6A4A2A});
+        var menu=new System.Windows.Controls.ContextMenu();
+        MenuWindow.ThemeMenu(menu,skin);
+        var back=(menu.Resources["Palette.1C2029"] as System.Windows.Media.SolidColorBrush)?.Color;
+        var text=(menu.Resources["Palette.E8EEF6"] as System.Windows.Media.SolidColorBrush)?.Color;
+        check(back==skin.Tint&&back!=System.Windows.Media.Color.FromRgb(0x1C,0x20,0x29)&&text==System.Windows.Media.Colors.White&&menu.Resources.Contains("AccentSelect"),
+            $"SAB-33 the item menu takes the Start menu's tint behind it and its text colour (back {back}, tint {skin.Tint}, text {text})");
+        var light=new System.Windows.Controls.ContextMenu();
+        MenuWindow.ThemeMenu(light,FileExplorer.StartMenu.StartMenuSkin.For(new FileExplorer.StartMenu.StartMenuOptions{Dark=false}));
+        check((light.Resources["Palette.E8EEF6"] as System.Windows.Media.SolidColorBrush)?.Color==System.Windows.Media.Colors.Black,"SAB-33 a light Start menu gives its item menu dark text");
+    }
+
     internal static void VerifyStartPins151(Action<bool,string> check)
     {
         string id=Guid.NewGuid().ToString("N"), sub=@"Software\Pathweft\Verification\StartPage2-"+id, key=@"HKEY_CURRENT_USER\"+sub;

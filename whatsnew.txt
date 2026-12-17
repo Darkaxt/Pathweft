@@ -1,6 +1,9 @@
 # Every release's notes, newest first, shown by What's new (WhatsNewWindow.cs).
 # "## version | date | title", then the notes: "- " a point, a line in ** ** a heading, anything else a paragraph.
 
+## 1.1.248 | 2026-12-17 | The Start menu's menus in its colours
+- **Start menu**: right-clicking a program shows a picture beside each command (the Windows shield on Run as administrator), and that menu and the power button's menu take the Start menu's own colours.
+
 ## 1.1.247 | 2026-12-17 | Services, one at a time
 - **Settings**: Services has tabs at the top (Index, Network, Hardware and Control D) and shows one service at a time instead of all four one under the other. Refresh sits beside the tabs.
 

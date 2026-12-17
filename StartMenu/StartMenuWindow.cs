@@ -592,14 +592,56 @@ internal sealed class StartMenuWindow : Window
     /// SAB-32: a packaged app can be run as administrator when its Windows menu has the runas verb; asked once per app.
     internal static bool CanRunAsAdministrator(Entry e) => IsPackagedApp(e) && elevatable.GetOrAdd(e.Target, t => ShellMenu.HasVerb(t, "runas"));
 
-    /// Windows 7's item menu, in Pathweft's style: Open, Run as administrator, Open file location (in Pathweft), Pin to
-    /// or Unpin from Start menu, Remove from this list for a recent program, and Properties.
+    /// SAB-33: the Start menu's own menus in its colours, as StartAllBack's are: the panel's tint behind them (the accent
+    /// shade when the accent shows on Start), its text colour, a softer colour for glyphs and shortcuts, and a hover
+    /// and separator drawn from the text colour; the template is Pathweft's (App.xaml), only its brushes change.
+    internal static void ThemeMenu(ContextMenu menu, StartMenuSkin skin)
+    {
+        static SolidColorBrush Solid(Color c) { var b = new SolidColorBrush(c); b.Freeze(); return b; }
+        var tint = skin.Tint;
+        var text = (skin.LeftText as SolidColorBrush)?.Color ?? (skin.Dark ? Colors.White : Colors.Black);
+        Color Over(byte alpha) => Color.FromArgb(alpha, text.R, text.G, text.B);
+        menu.Resources["Palette.1C2029"] = Solid(tint);
+        menu.Resources["Palette.2EFFFFFF"] = Solid(Over(0x2E));
+        menu.Resources["Palette.1FFFFFFF"] = Solid(Over(0x26));
+        menu.Resources["Palette.E8EEF6"] = Solid(text);
+        menu.Resources["Palette.8A97AA"] = Solid(Over(0xC0));
+        menu.Resources["Palette.6E7A8C"] = Solid(Over(0x99));
+        menu.Resources["AccentSelect"] = Solid(Over(0x1F));
+        menu.Resources["AccentSelectText"] = Solid(text);
+        menu.Foreground = menu.Resources["Palette.E8EEF6"] as Brush;
+    }
+
+    /// SAB-33: each command of the item menu with its picture, as Pathweft's file menu has them: the UAC shield for Run
+    /// as administrator, glyphs for the rest. The shield is read once: an item menu is made for every row.
+    static readonly Lazy<BitmapSource> shield = new(() => StartMenuShell.ShieldIcon(32));
+    internal static MenuItem StartItem(string header, Action run)
+    {
+        object icon = header == "Run as administrator" && shield.Value is { } uac
+            ? new Image { Source = uac, Width = 16, Height = 16 }
+            : MenuIcons.GlyphIcon(header switch
+            {
+                "Open" => "\uE8E5",
+                "Run as administrator" => "\uE7EF",
+                "Open file location" => "\uE838",
+                "Remove from this list" => "\uE738",
+                _ => MenuIcons.Glyph(header) ?? MenuIcons.Generic,
+            });
+        var item = new MenuItem { Header = header, Icon = icon };
+        AutomationProperties.SetName(item, header);
+        if (run != null) item.Click += (_, _) => run();
+        return item;
+    }
+
+    /// Windows 7's item menu, in the Start menu's colours (SAB-33): Open, Run as administrator, Open file location (in
+    /// Pathweft), Pin to or Unpin from Start menu, Remove from this list for a recent program, and Properties.
     internal ContextMenu ItemMenu(Entry e)
     {
         if (e.Kind == EntryKind.Command) return null;
         var menu = new ContextMenu();
+        ThemeMenu(menu, skin);
         menu.Closed += (_, _) => Rest();
-        void Add(string header, Action run) { var item = new MenuItem { Header = header }; AutomationProperties.SetName(item, header); item.Click += (_, _) => run(); menu.Items.Add(item); }
+        void Add(string header, Action run) => menu.Items.Add(StartItem(header, run));
         // the lists are read again at once, so the change shows while the menu is open
         void Change(Action change)
         {
@@ -614,8 +656,8 @@ internal sealed class StartMenuWindow : Window
         else if (IsPackagedApp(e))
         {
             // SAB-32: a packaged app (Terminal) runs elevated when its own Windows menu offers it; asked when the menu opens
-            var admin = new MenuItem { Header = "Run as administrator", Visibility = Visibility.Collapsed };
-            AutomationProperties.SetName(admin, "Run as administrator");
+            var admin = StartItem("Run as administrator", null);
+            admin.Visibility = Visibility.Collapsed;
             admin.Click += (_, _) => { Dismiss(false); _ = ShellWorker.Run(() => StartMenuShell.Execute(e.Target, null, null, null, true, "runas")); };
             menu.Items.Add(admin);
             menu.Opened += (_, _) => admin.Visibility = CanRunAsAdministrator(e) ? Visibility.Visible : Visibility.Collapsed;
@@ -1067,6 +1109,7 @@ internal sealed class StartMenuWindow : Window
             PlacementTarget = from, Placement = PlacementMode.Custom,
             CustomPopupPlacementCallback = (popup, target, _) => [new CustomPopupPlacement(new Point(target.Width, target.Height - popup.Height), PopupPrimaryAxis.Horizontal)],
         };
+        ThemeMenu(menu, skin);
         menu.Closed += (_, _) => Rest();
         foreach (var (name, glyph, run) in StartMenuPower.Menu(StartMenuPower.Button(options.PowerAction).Name))
         {

@@ -1,6 +1,14 @@
 # Pathweft specification
 
-Version 1.207 - 2026-12-17. Owner: Darkaxt.
+Version 1.208 - 2026-12-17. Owner: Darkaxt.
+
+### The Start menu's menus with pictures and in its colours (S219)
+
+Owner (2026-12-17, with screenshots of Pathweft's file menu, Pathweft's Start menu item menu and StartAllBack's): "The start menu context button is not using any icon yet leaving icon space (I would prefer to have them in, worst case remove the padding). The context menu is also not following the theme as with the native one". Spec 1.208 adds SAB-33. The commands, their conditions and what they run are unchanged; other programs' menu commands are not added (Pathweft has its own Archive and Tools for them).
+
+| ID | Required behavior and acceptance |
+| --- | --- |
+| SAB-33 | The Start menu's item menu (right-click on a program, pinned, recent, All Programs, the right column) shows a picture beside every command: Windows' UAC shield on Run as administrator, glyphs on Open, Open file location, Pin to / Unpin from Start menu, Remove from this list and Properties. That menu and the power button's menu take the Start menu's colours: the panel's tint behind them (the accent shade when the accent shows on Start), the menu's text colour, and a hover and separators drawn from it. Acceptance: the light-update scenario finds a picture on each of the seven commands with the shield on Run as administrator, and a menu themed from a dark accent skin uses the skin's tint and white text, a light skin black text. |
 
 ### Services one at a time (S218)
 
