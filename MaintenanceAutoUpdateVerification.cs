@@ -182,6 +182,19 @@ public partial class MainWindow
                 "Audit issue 140: an ignore list damaged while an update waits holds it with the reason and runs nothing; once repaired the next check queues it: "
                 + damaged.State + " " + damaged.Message + " / then " + string.Join(", ", tenth.Items.Select(i => i.Entry.Key)));
 
+            // Audit issue 152: adding an ignore to a list that can't be read (a pause without a date beside a valid ignore)
+            // leaves the file byte for byte as it was; after repair the new entry joins the old one.
+            string mixed = "[{\"Manager\":\"WinGet\",\"PackageId\":\"Fabrikam.Keep\",\"Kind\":\"Permanent\"},{\"Manager\":\"WinGet\",\"PackageId\":\"Fabrikam.Pause\",\"Kind\":\"PauseUntil\"}]";
+            File.WriteAllText(PackagePolicyStore.IgnoresPath(), mixed);
+            byte[] before = File.ReadAllBytes(PackagePolicyStore.IgnoresPath());
+            var refused = PackagePolicyStore.UpdateIgnores(l => { l.Add(new(PackageManagerId.WinGet, "Contoso.Tool", IgnoreKind.Permanent)); return true; }, out string refusal);
+            bool untouched = refused == null && refusal.Length > 0 && File.ReadAllBytes(PackagePolicyStore.IgnoresPath()).AsSpan().SequenceEqual(before);
+            PackagePolicyStore.SaveIgnores([new(PackageManagerId.WinGet, "Fabrikam.Keep", IgnoreKind.Permanent)]);
+            var added = PackagePolicyStore.UpdateIgnores(l => { l.Add(new(PackageManagerId.WinGet, "Contoso.Tool", IgnoreKind.Permanent)); return true; }, out string addProblem);
+            check(untouched && addProblem.Length == 0 && added?.Select(i => i.PackageId).SequenceEqual(["Fabrikam.Keep", "Contoso.Tool"]) == true,
+                "Audit issue 152: an ignore added to a list that can't be read changes nothing in the file; after repair it joins the existing entries: " + untouched + " " + refusal);
+            PackagePolicyStore.SaveIgnores([]);
+
             // 6. Turned off, the line says so.
             Settings.PackagesAutoUpdate = false;
             check(PackageAutoUpdate.Summary().StartsWith("Off"), "MAINT-109 turned off, Windows apps says updates wait in Updates: " + PackageAutoUpdate.Summary());

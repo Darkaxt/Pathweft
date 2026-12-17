@@ -1063,6 +1063,9 @@ internal sealed class WindowsAppsController
         }
     }
 
+    /// Verification: receives the refusal instead of a message box.
+    internal Action<string> IgnoreRefusedForVerification;
+
     internal void ApplyPolicyFiltersNow()
     {
         var forks = PackagePolicyStore.TryLoadForks(out forkProblem);
@@ -1095,10 +1098,19 @@ internal sealed class WindowsAppsController
     {
         if (row?.Entry == null) return;
         var e = row.Entry;
-        var ignores = PackagePolicyStore.LoadIgnores().ToList();
-        ignores.RemoveAll(i => i.Manager == e.Manager && i.PackageId.Equals(e.Id, StringComparison.OrdinalIgnoreCase));
-        ignores.Add(new(e.Manager, e.Id, kind, kind == IgnoreKind.SkipVersion ? e.NewVersion : "", pauseDuration.HasValue ? DateTime.UtcNow + pauseDuration.Value : null));
-        PackagePolicyStore.SaveIgnores(ignores);
+        // Audit issue 152: an ignore list that can't be read is never overwritten with this one entry.
+        if (PackagePolicyStore.UpdateIgnores(ignores =>
+        {
+            ignores.RemoveAll(i => i.Manager == e.Manager && i.PackageId.Equals(e.Id, StringComparison.OrdinalIgnoreCase));
+            ignores.Add(new(e.Manager, e.Id, kind, kind == IgnoreKind.SkipVersion ? e.NewVersion : "", pauseDuration.HasValue ? DateTime.UtcNow + pauseDuration.Value : null));
+            return true;
+        }, out string problem) == null)
+        {
+            string text = char.ToUpperInvariant(problem[0]) + problem[1..] + ". Nothing was changed; updates wait until it can be read.";
+            if (IgnoreRefusedForVerification != null) IgnoreRefusedForVerification(text);
+            else MessageBox.Show(Window.GetWindow(host), text, "Ignore updates", MessageBoxButton.OK, MessageBoxImage.Warning);
+            return;
+        }
         ApplyPolicyFiltersNow();
     }
 

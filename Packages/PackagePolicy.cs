@@ -147,10 +147,25 @@ internal static class PackagePolicyStore
         catch (Exception ex) when (ex is FileNotFoundException or DirectoryNotFoundException) { return null; }
     }
 
+    static readonly object ignoresWrite = new();
+
     internal static void SaveIgnores(IEnumerable<IgnoreEntry> ignores, string profileDir = null)
     {
         string path = IgnoresPath(profileDir);
-        WriteAtomic(path, JsonSerializer.Serialize(ignores.ToArray(), JsonOpts));
+        lock (ignoresWrite) WriteAtomic(path, JsonSerializer.Serialize(ignores.ToArray(), JsonOpts));
+    }
+
+    /// Audit issue 152: every edit of the ignore list reads it strictly first. When it can't be read, nothing is written
+    /// (the file stays as it is) and the problem says why; otherwise only this change is applied to the list as stored now.
+    internal static IgnoreEntry[] UpdateIgnores(Func<List<IgnoreEntry>, bool> change, out string problem, string profileDir = null)
+    {
+        lock (ignoresWrite)
+        {
+            var list = TryLoadIgnores(out problem, profileDir).ToList();
+            if (problem.Length > 0) return null;
+            if (change(list)) WriteAtomic(IgnoresPath(profileDir), JsonSerializer.Serialize(list.ToArray(), JsonOpts));
+            return [.. list];
+        }
     }
 
     internal static Dictionary<string, PackageOperationOptions> LoadOptions(string profileDir = null)

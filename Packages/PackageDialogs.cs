@@ -400,12 +400,15 @@ internal sealed class IgnoredUpdatesWindow : Window
     internal IgnoredUpdatesWindow(Window owner, string profileDir = null)
     {
         this.profileDir = profileDir;
-        entries = [.. PackagePolicyStore.LoadIgnores(profileDir)];
+        // Audit issue 152: an unreadable list is shown as such and never rewritten from here.
+        entries = [.. PackagePolicyStore.TryLoadIgnores(out string problem, profileDir)];
 
         var (_, body) = PackageDialogChrome.BuildShell(this, owner, "Ignored updates — Pathweft", width: 640, minWidth: 400);
 
         body.Children.Add(PackageDialogChrome.Heading("Ignored updates"));
-        body.Children.Add(PackageDialogChrome.Hint("Updates covered by these rules are hidden and refused. Paused and skipped versions expire automatically."));
+        body.Children.Add(PackageDialogChrome.Hint(problem.Length > 0
+            ? char.ToUpperInvariant(problem[0]) + problem[1..] + ". Updates wait until it can be read; nothing here can change it until then."
+            : "Updates covered by these rules are hidden and refused. Paused and skipped versions expire automatically."));
 
         list = PackageDialogChrome.DialogTable(220, "Ignored updates list");
         var gv = new GridView { AllowsColumnReorder = false };
@@ -420,10 +423,17 @@ internal sealed class IgnoredUpdatesWindow : Window
         var remove = PackageDialogChrome.SecondaryButton("Remove", () =>
         {
             if (list.SelectedItem is not IgnoreEntry sel) return;
-            entries.Remove(sel);
-            PackagePolicyStore.SaveIgnores(entries, profileDir);
+            var saved = PackagePolicyStore.UpdateIgnores(stored => stored.RemoveAll(i => i == sel) > 0, out string removeProblem, profileDir);
+            if (saved == null)
+            {
+                MessageBox.Show(this, char.ToUpperInvariant(removeProblem[0]) + removeProblem[1..] + ". Nothing was changed.", "Ignored updates", MessageBoxButton.OK, MessageBoxImage.Warning);
+                return;
+            }
+            entries.Clear();
+            entries.AddRange(saved);
             list.ItemsSource = entries.ToArray();
         });
+        remove.IsEnabled = problem.Length == 0;
         DockPanel.SetDock(remove, Dock.Left);
         footer.Children.Add(remove);
 
