@@ -1,6 +1,9 @@
 # Every release's notes, newest first, shown by What's new (WhatsNewWindow.cs).
 # "## version | date | title", then the notes: "- " a point, a line in ** ** a heading, anything else a paragraph.
 
+## 1.1.245 | 2026-12-17 | Windows apps loads once
+- **Maintenance**: clicking Windows apps while the overview is still running no longer reads Windows and every package manager a second time once the overview finishes.
+
 ## 1.1.244 | 2026-12-17 | Memory and drive temperatures without the thresholds
 - **Thermals**: Components shows one bar per memory module with its own temperature; the modules' warning limits no longer show as extra red sticks.
 - **Thermals**: a drive whose USB enclosure passes only its warning temperatures shows --°C instead of a red 90 °C.

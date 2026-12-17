@@ -1,6 +1,10 @@
 # Pathweft specification
 
-Version 1.204 - 2026-12-17. Owner: Darkaxt.
+Version 1.205 - 2026-12-17. Owner: Darkaxt.
+
+### Windows apps opens once during the Maintenance overview (S216)
+
+Owner (2026-12-17, triage filed as issue 124): opening Windows apps left Pathweft unresponsive, painting incorrectly, with the pointer stuttering, and Installed already showed its lists while the footer said Reading Windows state again. A click on Windows apps while the overview was still running asked for a full refresh once the overview finished, although the overview's own last step already loads the category shown, so the Windows apps scan and every package manager ran a second time. Spec 1.205 adds MAINT-106.
 
 ### Memory modules and drives show their reading, never their thresholds (S215)
 
@@ -147,6 +151,7 @@ Owner, through the Feishin thread (2026-12-13): an upstream install had replaced
 | ID | Required behavior and acceptance |
 | --- | --- |
 | MAINT-105 | Automatic fork detection (MAINT-67) gains rule C: an offered update whose installed version carries a custom build tag (letters, at least two, after the first `-` or `+`, as in `1.15.1-ba.42`) that the offered version doesn't carry is a fork. Ordinary pre-release, platform and release words (alpha, beta, rc, preview, nightly, x64 and the like), bare build numbers (`+89`) and commit hashes are not tags. It is added to My forks once like the other rules, with the note `Found automatically: the installed version V carries the custom build tag "t", which N doesn't`, and refused by every gate. Help and What's new describe it. Acceptance: `maintenance-packages` flags `1.15.1-ba.42` and `1.107.0+td.89` and not `2.0.0-beta.3`, `3.1.0+89`, `4.0.0-abcdef12`, `6.0.0-rc1` or a tag the update keeps, adds the flagged ones to My forks and refuses their update. |
+| MAINT-106 | One click on Windows apps while the Maintenance overview is running loads it once: the overview's last step loads the category shown with the rows the overview read for that category, and the click asks for the package managers' lists only when that load did not bring them (it was cancelled or failed). A refresh asked for by returning to a category, a change of category and Cancel keep working as before. The overview's rows go only to their own category (a click after the overview read the apps but before it finished sizing Cleanup gave Windows apps the rows of the category shown before). Acceptance: `maintenance-packages` holds the overview while Cleanup is sized, clicks Windows apps once after Services was shown, and finds one Windows apps scan, one package-manager pass, the managers' lists loaded and no Services row among the Windows apps rows; it also times merging, filtering and drawing 3,000 synthetic packages on the UI thread and reports the times. |
 
 ### Wrong archive passwords (S182)
 

@@ -304,6 +304,7 @@ internal sealed class WindowsAppsController
 #endif
         if (prefetch is { IsCanceled: false, IsFaulted: false }) return true;
         prefetch = StartManagerWork(cancel);
+        ManagerPassesForVerification++;
         managersLoading = true;
         return true;
     }
@@ -316,6 +317,13 @@ internal sealed class WindowsAppsController
         var (_, rawInstalled, _, _) = await work;
         return PackageEngine.MergeInstalled(s47bApps ?? [], rawInstalled);
     }
+
+    // Issue 124: how many times the managers were asked for their lists (verification).
+    internal int ManagerPassesForVerification;
+#if DEBUG
+    internal void UnloadForVerification() { IsLoaded = false; prefetch = null; }
+    internal void ShowInstalledForVerification(PackageEntry[] installed) { InstalledEntries = installed; RenderCurrentTab(); }
+#endif
 
     // MAINT-73: true from the start of the managers' work until LoadAllAsync has their lists.
     bool managersLoading;
@@ -367,6 +375,7 @@ internal sealed class WindowsAppsController
 #endif
 
         // MAINT-66: the managers' work started with the Windows apps scan (StartPrefetch); a refresh starts it here.
+        if (prefetch == null) ManagerPassesForVerification++;
         var work = prefetch ?? StartManagerWork(token);
         prefetch = null;
         var (statuses, rawInstalled, instWarn, rawUpdates) = await work;

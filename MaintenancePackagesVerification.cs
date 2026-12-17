@@ -570,6 +570,50 @@ public partial class MainWindow
                 && ctrl.UpdateEntries.Select(e => e.Key).Order().SequenceEqual(plainUpdates),
                 "MAINT-66 the manager lists started alongside the Windows scan give the same Installed and Updates lists");
 
+            // Issue 124: one Windows apps click during the overview (after its apps were read, while Cleanup is still sized) runs one
+            // Windows scan and one manager pass, and Windows apps keeps its own rows, not the category shown before.
+            {
+                await maintenance.CategoryForVerification("Services");
+                var services = (maintenance.LoadedRowsForVerification("Services") ?? []).Select(r => r.Id).ToHashSet(StringComparer.OrdinalIgnoreCase);
+                ctrl.UnloadForVerification();
+                var reached = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+                var resume = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+                maintenance.AnalyzeStepForVerification = async index => { if (index == 0) { reached.TrySetResult(); await resume.Task; } };
+                int reads = maintenance.AppReadsForVerification, passes = ctrl.ManagerPassesForVerification;
+                var overview = maintenance.Show();
+                bool held = await Task.WhenAny(reached.Task, Task.Delay(30000)) == reached.Task;
+                await maintenance.OverviewReadsForVerification;
+                bool during = held && !overview.IsCompleted;
+                maintenance.SelectCategoryForVerification("Windows apps");
+                resume.TrySetResult();
+                await maintenance.SettledForVerification();
+                maintenance.AnalyzeStepForVerification = null;
+                int r = maintenance.AppReadsForVerification - reads, p = ctrl.ManagerPassesForVerification - passes;
+                var appRows = maintenance.LoadedRowsForVerification("Windows apps") ?? [];
+                bool own = appRows.Length > 0 && !appRows.Any(a => services.Contains(a.Id));
+                check(during && r == 1 && p == 1 && ctrl.IsLoaded && maintenance.Category == "Windows apps" && own,
+                    $"Issue 124 one Windows apps click during the overview runs one Windows scan and one manager pass and keeps its own rows (during overview {during}; {r} scans; {p} manager passes; loaded {ctrl.IsLoaded}; own rows {own})");
+            }
+
+            // Issue 124: the UI-thread steps after the managers answer, timed on a large synthetic inventory (reported, loose bound).
+            {
+                var many = Enumerable.Range(0, 3000).Select(i => new PackageEntry(i % 2 == 0 ? PackageManagerId.WinGet : PackageManagerId.Npm, $"Test.Package{i}", $"Test package {i}", "1.0." + i)).ToArray();
+                var newer = many.Where((_, i) => i % 5 == 0).Select(e => e with { NewVersion = "2.0" }).ToArray();
+                var clock = System.Diagnostics.Stopwatch.StartNew();
+                var merged = PackageEngine.MergeInstalled([], many);
+                long mergeMs = clock.ElapsedMilliseconds; clock.Restart();
+                var (filtered, _) = PackageEngine.FilterUpdates(newer, merged, PackagePolicyStore.LoadForks(), PackagePolicyStore.LoadIgnores());
+                long filterMs = clock.ElapsedMilliseconds; clock.Restart();
+                ctrl.SwitchTab(WindowsAppsTab.Installed);
+                ctrl.ShowInstalledForVerification(merged);
+                UpdateLayout();
+                long renderMs = clock.ElapsedMilliseconds;
+                int shownRows = maintenance.TableForVerification.Items.Count;
+                await ctrl.LoadAllAsync([], default);
+                check(merged.Length == 3000 && filtered.Length > 0 && shownRows > 0 && mergeMs + filterMs + renderMs < 3000,
+                    $"Issue 124 3,000 packages: merge {mergeMs} ms, update filter {filterMs} ms, rows and layout {renderMs} ms on the UI thread ({shownRows} rows)");
+            }
+
             // MAINT-73: an empty Updates list while the managers are still listing is not "up to date"
             ctrl.SwitchTab(WindowsAppsTab.Updates);
             var (loadingTitle, loadedTitle) = ctrl.EmptyUpdatesBannersForVerification();

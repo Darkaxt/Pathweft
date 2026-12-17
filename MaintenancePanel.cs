@@ -101,8 +101,10 @@ internal sealed class MaintenancePanel : Border,IAsyncDisposable
     readonly Button closeExplanation=new(){Content="\uE711",Width=28,Height=28,ToolTip="Close details (Esc)",VerticalAlignment=VerticalAlignment.Top,Margin=new(8,-6,-6,0)};
     string dismissedExplanation;
     bool updatingFilters;
-    MaintenanceRow[] overviewSelection;
-    CancellationTokenSource reading=new();Task work=Task.CompletedTask,hiding;bool busy,inspecting,cleaning,disposed,refreshPending,analyzingAll;
+    // Issue 124: the categories the overview has just read; the next Load uses its own category's rows from them once.
+    readonly HashSet<string> overviewFresh=[];
+    internal int AppReadsForVerification;
+    CancellationTokenSource reading=new();Task work=Task.CompletedTask,hiding;bool busy,inspecting,cleaning,disposed,refreshPending,appsPending,analyzingAll;
     internal Task Ready=>work;
     internal string Category=>Categories[selectedCategory];
     internal ListView Rows=>table;
@@ -257,7 +259,8 @@ internal sealed class MaintenancePanel : Border,IAsyncDisposable
                 if(loadedRows.TryGetValue(Category,out var cached))
                 {
                     Present(cached);
-                    if(Category=="Windows apps"&&!packages.IsLoaded){if(!busy)Queue(Load,true);else refreshPending=true;}
+                    // Issue 124: a click while busy only asks for the managers' lists if the running work does not bring them.
+                    if(Category=="Windows apps"&&!packages.IsLoaded){if(!busy)Queue(Load,true);else appsPending=true;}
                     else if(!busy){ShowRowCount(Category,cached);if(revisiting)Queue(RefreshVisible,true);}else if(revisiting)refreshPending=true;
                     UpdateActions();
                 }
@@ -303,7 +306,9 @@ internal sealed class MaintenancePanel : Border,IAsyncDisposable
             finally
             {
                 busy=false;inspecting=false;UpdateActions();
+                bool apps=appsPending;appsPending=false;
                 if(refreshPending){refreshPending=false;if(!disposed&&Expanded&&!reading.IsCancellationRequested)Queue(RefreshVisible,true);}
+                else if(apps&&!disposed&&Expanded&&!reading.IsCancellationRequested&&Category=="Windows apps"&&!packages.IsLoaded)Queue(Load,true);
             }
         }
     }
@@ -319,7 +324,7 @@ internal sealed class MaintenancePanel : Border,IAsyncDisposable
         if(category=="Windows Update")return;
         status.Text="Reading Windows state…";
         if(category=="Windows apps")packages.StartPrefetch(reading.Token); // MAINT-66: managers list alongside the Windows scan
-        MaintenanceRow[] rows=overviewSelection;overviewSelection=null;
+        MaintenanceRow[] rows=overviewFresh.Contains(category)?loadedRows.GetValueOrDefault(category):null;overviewFresh.Clear();
         if(rows!=null){}
         else if(category=="Windows apps")rows=await ReadApps();
         else if(category=="Security check")rows=await ReadSecurity();
@@ -333,6 +338,7 @@ internal sealed class MaintenancePanel : Border,IAsyncDisposable
     }
     async Task<MaintenanceRow[]> ReadApps()
     {
+        AppReadsForVerification++;
         var found=await Task.Run(()=>MaintenanceApps.Read(reading.Token),reading.Token);
         apps.Clear();foreach(var app in found)apps[app.Id]=app;
         foreach(string id in removedApps.Keys.Where(apps.ContainsKey).ToArray())removedApps.Remove(id);
@@ -871,7 +877,7 @@ internal sealed class MaintenancePanel : Border,IAsyncDisposable
         Collapse();Motion.SetShown(cards,false);reading.Cancel();updateView.StopSearch();await work;
         foreach(var review in reviews.Values)review.Dispose();reviews.Clear();
         foreach(var client in elevatedReviews.Values)await client.DisposeAsync();elevatedReviews.Clear();
-        analyzedRows.Clear();loadedRows.Clear();filterStates.Clear();visitedCategories.Clear();refreshPending=false;
+        analyzedRows.Clear();loadedRows.Clear();filterStates.Clear();visitedCategories.Clear();overviewFresh.Clear();refreshPending=appsPending=false;
     }
     internal void GoBack(){Collapse();Back?.Invoke();}
     internal void Collapse()
@@ -893,7 +899,7 @@ internal sealed class MaintenancePanel : Border,IAsyncDisposable
             var appRows=await ReadApps();loadedRows["Windows apps"]=appRows;Summary("Windows apps",appRows);UpdateActions();
             if(!packages.IsLoaded&&packages.StartPrefetch(reading.Token)){SetParts(4,[]);appsBreakdown.Text="Reading package managers…";_=CountApps(apps.Values.ToArray());}
             var securityRows=await ReadSecurity();loadedRows["Security check"]=securityRows;Summary("Security check",securityRows);UpdateActions();
-            overviewSelection=loadedRows.GetValueOrDefault(Category);
+            overviewFresh.Clear();overviewFresh.UnionWith(loadedRows.Keys);
         }
     }
     // MAINT-85: the card counts what the Installed view lists, per package manager, once the managers' lists are read.
@@ -953,6 +959,8 @@ internal sealed class MaintenancePanel : Border,IAsyncDisposable
     }
     Task overviewReads=Task.CompletedTask;
     internal Task OverviewReadsForVerification=>overviewReads;
+    internal MaintenanceRow[] LoadedRowsForVerification(string category)=>loadedRows.GetValueOrDefault(category);
+    internal async Task SettledForVerification(){Task observed;do{observed=work;await observed;}while(work!=observed);}
     internal bool CardEnabledForVerification(string category)=>cardButtons[Array.IndexOf(Categories,category)].IsEnabled;
     void Summary(string category,IEnumerable<MaintenanceRow> items)
     {
