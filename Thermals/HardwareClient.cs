@@ -63,8 +63,9 @@ internal static class HardwareClient
 /// Max is the fan's top speed when the service knows it (THERM-23).
 internal sealed record HardwareFan(string Name, double? Rpm, double? Max = null);
 /// THERM-23: one component's temperature (kind cpu_core, memory, storage or board).
-/// Bus is "usb" for a drive Windows reports as connected over USB (THERM-23).
-internal sealed record HardwarePart(string Kind, string Name, double Temp, string Bus = null);
+/// Bus is "usb" for a drive Windows reports as connected over USB (THERM-23). Temp is null only for a drive that
+/// reports no temperature (a USB bridge that passes only the drive's thresholds); other parts without one are dropped.
+internal sealed record HardwarePart(string Kind, string Name, double? Temp, string Bus = null);
 
 // THERM-02: one sample; null means unreadable, never 0.
 internal sealed record HardwareReading(
@@ -88,8 +89,8 @@ internal sealed record HardwareReading(
             N("ram_used"), N("ram_total"), N("net_down"), N("net_up"), N("disk_read"), N("disk_write"), fans)
         {
             Parts = r.TryGetProperty("parts", out var p) && p.ValueKind == JsonValueKind.Array
-                ? p.EnumerateArray().Where(x => x.ValueKind == JsonValueKind.Object && HardwareClient.Number(x, "temp") is not null)
-                    .Select(x => new HardwarePart(HardwareClient.Text(x, "kind") ?? "board", HardwareClient.Text(x, "name") ?? "", HardwareClient.Number(x, "temp").Value, HardwareClient.Text(x, "bus"))).ToArray()
+                ? p.EnumerateArray().Where(x => x.ValueKind == JsonValueKind.Object && (HardwareClient.Number(x, "temp") is not null || HardwareClient.Text(x, "kind") == "storage"))
+                    .Select(x => new HardwarePart(HardwareClient.Text(x, "kind") ?? "board", HardwareClient.Text(x, "name") ?? "", HardwareClient.Number(x, "temp"), HardwareClient.Text(x, "bus"))).ToArray()
                 : [],
         };
     }

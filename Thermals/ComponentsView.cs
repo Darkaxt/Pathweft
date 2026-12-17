@@ -12,7 +12,7 @@ namespace FileExplorer.Thermals;
 // the memory modules, the GPU with its die and memory, the drives, the fans and the cooler), each part coloured by its
 // temperature and glowing like a heat map: Accent when cool, NetworkAllowed, TransferWarn from the part's warm limit,
 // RiskHigh from its hot limit (the CPU and GPU use the Thermals settings' limits). Parts without a reading are not drawn,
-// except the CPU, the GPU and the memory, which show their load instead. A drawing of the actual machine can replace the
+// except the CPU, the GPU and the memory, which show their load instead, and a drive that reports none (shown as --°C). A drawing of the actual machine can replace the
 // generic layout later.
 internal sealed class ComponentsMap : FrameworkElement
 {
@@ -93,9 +93,10 @@ internal sealed class ComponentsMap : FrameworkElement
             for (int i = 0; i < 4; i++) list.Add(new("gpu_memory", "GPU memory", new(330 + i * 60, 450, 44, 44), memTemp, (85, 100), null));
         var drives = parts.Where(p => p.Kind == "storage").Take(4).ToArray();
         for (int i = 0; i < drives.Length; i++)
-            // A drive reports its own internal sensor (the controller under load), not the case surface you touch.
+            // A drive reports its own internal sensor (the controller under load), not the case surface you touch; a drive
+            // whose USB bridge passes only its thresholds has no reading and shows none, never a threshold.
             list.Add(new("storage", DriveName(drives[i].Name, drives[i].Bus == "usb"), new(640, 90 + i * 66, 300, 50), drives[i].Temp, (55, 70),
-                drives[i].Bus == "usb" ? "Drive's internal sensor · USB" : "Drive's internal sensor"));
+                (drives[i].Temp == null ? "No temperature from the drive" : "Drive's internal sensor") + (drives[i].Bus == "usb" ? " · USB" : "")));
         // The laptop's CPU and GPU fans sit on their own part (PartFanArea), with their speed and percent of top speed.
         foreach (var f in r.Fans)
             if (f.Rpm is { } rpm && PartFanArea(f.Name, cores.Length > 0) is { } on) list.Add(new("part_fan", f.Name, on, null, (0, 0), Speed(rpm, f.Max)));
@@ -219,8 +220,9 @@ internal sealed class ComponentsMap : FrameworkElement
                     break;
                 case "storage":
                     Text(dc, b.Name, new(area.X + 12 * scale, area.Y + area.Height / 2 - font * 0.65), ink, font, width: 200 * scale);
-                    double tempX = area.Right - 12 * scale - Measure(T(b.Temp), font);
-                    Text(dc, T(b.Temp), new(tempX, area.Y + area.Height / 2 - font * 0.65), ink, font);
+                    string driveTemp = T(b.Temp) ?? "--°C";
+                    double tempX = area.Right - 12 * scale - Measure(driveTemp, font);
+                    Text(dc, driveTemp, new(tempX, area.Y + area.Height / 2 - font * 0.65), ink, font);
                     if (b.Detail?.EndsWith("USB", StringComparison.Ordinal) == true)
                         Text(dc, "USB", new(tempX - 10 * scale - Measure("USB", font * 0.85), area.Y + area.Height / 2 - font * 0.55), muted, font * 0.85);
                     break;

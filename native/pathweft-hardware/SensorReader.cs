@@ -9,8 +9,9 @@ namespace Pathweft.Hardware;
 /// Max is the fan's top speed when the source reports it (THERM-23 shows the speed as a percent of it).
 internal sealed record Fan(string Name, float Rpm, float? Max = null);
 /// THERM-23: one component's temperature for the Components map: kind cpu_core, memory, storage or board.
-/// Bus is "usb" for a drive Windows reports as connected over USB.
-internal sealed record Part(string Kind, string Name, float Temp, string Bus = null);
+/// Bus is "usb" for a drive Windows reports as connected over USB. Temp is null for a drive that lists temperature
+/// sensors but reports none of them (a USB bridge that passes only the drive's thresholds).
+internal sealed record Part(string Kind, string Name, float? Temp, string Bus = null);
 /// THERM-31 (THRM CollectTemperatureSensors): one temperature sensor of the CPU or the chosen graphics card, as THRM keys it.
 internal sealed record TempSensor(string Key, string Name, int Temp);
 /// THERM-31 (THRM BuildGpuDeviceKey): a graphics card, keyed vendor:index:name.
@@ -279,10 +280,12 @@ internal sealed class SensorReader : IDisposable
         : string.Join(' ', new string(name.Select(c => char.IsControl(c) || c is '�' or ' ' ? ' ' : c).ToArray())
             .Split(' ', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries));
 
-    /// THERM-23: per-core CPU temperatures, memory modules, drives and the board's own sensors; plausible values only.
+    /// THERM-23: per-core CPU temperatures, memory modules, drives and the board's own sensors; plausible values only,
+    /// and never a sensor's thresholds (PartSensors): one reading per memory module and per drive.
     private Part[] Parts(ISensor[] cpuTemps, ISensor[] boardSensors)
     {
-        static bool Plausible(float? v) => v is > 5 and < 130;
+        static bool Plausible(float? v) => PartSensors.Plausible(v);
+        static (string, float?)[] Temperatures(IHardware h) => h.Sensors.Where(s => s.SensorType == SensorType.Temperature).Select(s => (s.Name, s.Value)).ToArray();
         var parts = new List<Part>();
         foreach (var s in cpuTemps)
             if (Plausible(s.Value) && (System.Text.RegularExpressions.Regex.IsMatch(s.Name, @"^Core #\d+$") || s.Name.StartsWith("CCD", StringComparison.OrdinalIgnoreCase)))
@@ -290,20 +293,27 @@ internal sealed class SensorReader : IDisposable
         foreach (var h in computer.Hardware.SelectMany(Flatten))
         {
             if (h.HardwareType == HardwareType.Memory)
-                foreach (var s in h.Sensors.Where(s => s.SensorType == SensorType.Temperature && Plausible(s.Value)))
-                    parts.Add(new("memory", h.Name == "Generic Memory" || h.Name.Contains("Memory", StringComparison.OrdinalIgnoreCase) ? s.Name : h.Name, s.Value.Value));
+            {
+                // The generic memory nodes list each sensor under its own name; a module (DIMM) is one part with its reading.
+                if (h.Name == "Generic Memory" || h.Name.Contains("Memory", StringComparison.OrdinalIgnoreCase))
+                {
+                    foreach (var s in h.Sensors.Where(s => s.SensorType == SensorType.Temperature && Plausible(s.Value) && !PartSensors.Threshold(s.Name)))
+                        parts.Add(new("memory", s.Name, s.Value.Value));
+                }
+                else if (PartSensors.Module(Temperatures(h)) is float module) parts.Add(new("memory", h.Name, module));
+            }
             else if (h.HardwareType == HardwareType.Storage)
             {
-                var t = h.Sensors.Where(s => s.SensorType == SensorType.Temperature && Plausible(s.Value))
-                    .OrderByDescending(s => s.Name.Contains("Composite", StringComparison.OrdinalIgnoreCase) || Named(s, "Temperature")).FirstOrDefault();
-                if (t == null) continue;
+                var temperatures = Temperatures(h);
+                if (temperatures.Length == 0) continue;
+                float? reading = PartSensors.Drive(temperatures);
                 var disk = DiskIdentity.Number(h.Identifier.ToString()) is int n ? DiskIdentity.Read(n, h.Name) : null;
                 // THERM-23: some USB bridges report a name of padding or control characters; then Windows' own name for the disk.
                 string name = CleanName(h.Name) is { Length: > 0 } own ? own : CleanName(disk?.Name);
-                parts.Add(new("storage", name, t.Value.Value, disk?.Usb == true ? "usb" : null));
+                parts.Add(new("storage", name, reading, disk?.Usb == true ? "usb" : null));
             }
         }
-        foreach (var s in boardSensors.Where(s => s.SensorType == SensorType.Temperature && Plausible(s.Value)))
+        foreach (var s in boardSensors.Where(s => s.SensorType == SensorType.Temperature && Plausible(s.Value) && !PartSensors.Threshold(s.Name)))
             parts.Add(new("board", s.Name, s.Value.Value));
         return parts.ToArray();
     }

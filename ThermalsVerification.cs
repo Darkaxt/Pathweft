@@ -90,7 +90,7 @@ public partial class MainWindow
             + "\"net_down\":1000000,\"net_up\":200000,\"disk_read\":5000000,\"disk_write\":1000000,\"fans\":[{\"name\":\"CPU fan\",\"rpm\":1200,\"max\":5100},{\"name\":\"GPU fan\",\"rpm\":2550,\"max\":5100},{\"name\":\"System fan\",\"rpm\":900}],"
             + "\"parts\":[{\"kind\":\"cpu_core\",\"name\":\"Core #1\",\"temp\":88},{\"kind\":\"cpu_core\",\"name\":\"Core #2\",\"temp\":91},{\"kind\":\"memory\",\"name\":\"Memory 1\",\"temp\":45},"
             + "{\"kind\":\"storage\",\"name\":\"Test drive\",\"temp\":40},{\"kind\":\"storage\",\"name\":\"Test USB drive\",\"temp\":52,\"bus\":\"usb\"},"
-            + "{\"kind\":\"storage\",\"name\":\"\",\"temp\":36},{\"kind\":\"board\",\"name\":\"Board\",\"temp\":38}],"
+            + "{\"kind\":\"storage\",\"name\":\"\",\"temp\":36},{\"kind\":\"storage\",\"name\":\"Test bridged drive\",\"temp\":null,\"bus\":\"usb\"},{\"kind\":\"board\",\"name\":\"Board\",\"temp\":38}],"
             + "\"cpu_sensors\":[{\"key\":\"cpu/Test CPU/CPU Package\",\"name\":\"CPU Package\",\"temp\":90},{\"key\":\"cpu/Test CPU/Core #1\",\"name\":\"Core #1\",\"temp\":84},"
             + "{\"key\":\"cpu/Test CPU/Core #2\",\"name\":\"Core #2\",\"temp\":91}],"
             + "\"gpu_sensors\":[{\"key\":\"gpu/Test GPU/GPU Core\",\"name\":\"GPU Core\",\"temp\":86},{\"key\":\"gpu/Test GPU/GPU Hot Spot\",\"name\":\"GPU Hot Spot\",\"temp\":95}],"
@@ -347,11 +347,24 @@ public partial class MainWindow
                 && mapBoxes.Any(b => b is { Kind: "board", Temp: 38 }) && mapBoxes.Any(b => b.Kind == "gpu_memory"),
                 "THERM-23 the Components tab draws the CPU with its cores, memory, GPU with its memory, the drive and the board from the readings: " + string.Join(", ", mapBoxes.Select(b => b.Kind + " " + b.Temp)));
             var driveRows = mapBoxes.Where(b => b.Kind == "storage").ToArray();
-            check(driveRows.Length == 3 && driveRows.Any(b => b is { Name: "Test drive", Detail: "Drive's internal sensor" })
+            check(driveRows.Length == 4 && driveRows.Any(b => b is { Name: "Test drive", Detail: "Drive's internal sensor" })
+                && driveRows.Any(b => b is { Name: "Test bridged drive", Temp: null, Detail: "No temperature from the drive · USB" })
                 && driveRows.Any(b => b is { Name: "Test USB drive", Temp: 52, Detail: "Drive's internal sensor · USB" })
                 && driveRows.Any(b => b is { Name: "Drive", Temp: 36 }) && ComponentsMap.Describe(driveRows.First(b => b.Name == "Test USB drive")).Contains("internal sensor · USB")
                 && ComponentsMap.DriveName("\0\u0001\u00A0 ", usb: true) == "USB drive" && ComponentsMap.DriveName(" Test\0 drive ", usb: false) == "Test drive",
-                "THERM-23 each drive row says its temperature is the drive's internal sensor, marks USB drives, and names an unnamed drive: " + string.Join(", ", driveRows.Select(ComponentsMap.Describe)));
+                "THERM-23 each drive row says its temperature is the drive's internal sensor, marks USB drives, names an unnamed drive, and shows a drive without a reading as such: " + string.Join(", ", driveRows.Select(ComponentsMap.Describe)));
+            // THERM-23: a memory module's or a drive's thresholds and resolution are never its reading (the service's own selection).
+            (string, float?)[] module = [("DIMM #0", 47.5f), ("Temperature Sensor Resolution", 0.25f), ("Thermal Sensor Low Limit", null), ("Thermal Sensor High Limit", 60f),
+                ("Thermal Sensor Critical Low Limit", null), ("Thermal Sensor Critical High Limit", 95f)];
+            (string, float?)[] bridged = [("Composite Temperature", null), ("Warning Temperature", 88f), ("Critical Temperature", 92f)];
+            (string, float?)[] nvme = [("Composite Temperature", 44f), ("Temperature #1", 46.5f), ("Temperature #2", 38f), ("Warning Temperature", 82f), ("Critical Temperature", 84f)];
+            (string, float?)[] usbOwn = [("Temperature", 37f)];
+            (string, float?)[] limitOnly = [("Thermal Sensor High Limit", 60f)];
+            (string, float?)[] warningFirst = [("Warning Temperature", 82f), ("Temperature #1", 41f)];
+            check(Pathweft.Hardware.PartSensors.Module(module) == 47.5f && Pathweft.Hardware.PartSensors.Module(limitOnly) == null
+                && Pathweft.Hardware.PartSensors.Drive(bridged) == null && Pathweft.Hardware.PartSensors.Drive(nvme) == 44f && Pathweft.Hardware.PartSensors.Drive(usbOwn) == 37f
+                && Pathweft.Hardware.PartSensors.Drive(warningFirst) == 41f,
+                "THERM-23 one reading per memory module and per drive: the limits, the resolution and the warning and critical temperatures are never shown as a temperature");
             var fanBoxes = mapBoxes.Where(b => b.Kind is "cooler" or "fan").ToArray();
             var fansArea = ComponentsMap.FansArea;
             double fanMiddle = fanBoxes.Length == 0 ? 0 : fanBoxes.Average(b => b.Area.X + b.Area.Width / 2);

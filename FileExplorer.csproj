@@ -9,7 +9,7 @@
     <AssemblyName>Pathweft</AssemblyName>
     <Product>Pathweft</Product>
     <Company>Darkaxt</Company>
-    <Version>1.1.243</Version>
+    <Version>1.1.244</Version>
     <!-- WPF windows without their own Icon use this one, so every window gets it -->
     <ApplicationIcon>app.ico</ApplicationIcon>
     <ApplicationManifest>app.manifest</ApplicationManifest>
@@ -90,6 +90,8 @@
     <Compile Remove="native\**\*.cs" />
     <Compile Include="tests\Dependency117Checks.cs" Condition="'$(Configuration)' == 'Debug'" />
     <Compile Include="tests\UpdateProgressObserver.cs" Condition="'$(Configuration)' == 'Debug'" />
+    <!-- THERM-23: the thermals scenario checks the hardware service's choice of a part's reading. -->
+    <Compile Include="native\pathweft-hardware\PartSensors.cs" Condition="'$(Configuration)' == 'Debug'" />
     <None Include="vendor\**\*.txt" Exclude="vendor\Office\licenses\**\*" CopyToOutputDirectory="PreserveNewest" />
     <None Update="vendor\Marked\LICENSE.md" CopyToOutputDirectory="PreserveNewest" />
     <None Update="vendor\Performance\source-manifest.json" CopyToOutputDirectory="PreserveNewest" />

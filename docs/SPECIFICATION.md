@@ -1,6 +1,10 @@
 # Pathweft specification
 
-Version 1.203 - 2026-12-16. Owner: Darkaxt.
+Version 1.204 - 2026-12-17. Owner: Darkaxt.
+
+### Memory modules and drives show their reading, never their thresholds (S215)
+
+Owner (2026-12-17, relayed by another of his threads): Thermals, Components showed a red 85 °C memory stick, and a USB drive at 90 °C while its enclosure was not even at 40 °C. The memory modules and drives list their thresholds (High Limit, Critical High Limit, Warning, Critical) and the sensor's resolution as temperature sensors, and those were drawn as extra memory sticks or as the drive's temperature. Spec 1.204 revises THERM-23 in [THERMALS.md](THERMALS.md): one reading per memory module and per drive, never a threshold; a drive that reports only its thresholds (a USB bridge that passes nothing else) shows that it has no temperature.
 
 ### The Cooling tab without the clutter (S214)
 

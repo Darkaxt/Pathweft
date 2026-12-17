@@ -1,6 +1,10 @@
 # Every release's notes, newest first, shown by What's new (WhatsNewWindow.cs).
 # "## version | date | title", then the notes: "- " a point, a line in ** ** a heading, anything else a paragraph.
 
+## 1.1.244 | 2026-12-17 | Memory and drive temperatures without the thresholds
+- **Thermals**: Components shows one bar per memory module with its own temperature; the modules' warning limits no longer show as extra red sticks.
+- **Thermals**: a drive whose USB enclosure passes only its warning temperatures shows --°C instead of a red 90 °C.
+
 ## 1.1.243 | 2026-12-16 | A tidier Cooling tab
 - **Cooling**: the tab keeps the switch, the mode, Disconnect, the cooler's state and the curve; Cooler settings, at its right, opens Settings → Thermals → Cooler.
 - **Settings**: Thermals → Cooler now holds Import THRM settings, the lights, the cooler options, Sensors, Schedules, Share curves and Device information. They work as before.
