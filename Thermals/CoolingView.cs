@@ -471,11 +471,11 @@ internal sealed class CoolingView : Grid
         foreach (var b in new[] { gearLight, powerOn, sleepOff, followButton, laptopFollow, flydigiCompat, fnq }) { AutomationProperties.SetName(b, (string)b.Content); device.Children.Add(b); }
         foreach (var mode in FnQModes)
         {
-            var row = new Grid { Margin = new(0, 2, 0, 2) };
-            row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-            row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(160) });
+            var fnqRow = new Grid { Margin = new(0, 2, 0, 2) };
+            fnqRow.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+            fnqRow.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(160) });
             string label = mode == "GodMode" ? "Custom power mode" : mode == "Balance" ? "Balanced power mode" : mode + " power mode";
-            row.Children.Add(new TextBlock { Text = label, VerticalAlignment = VerticalAlignment.Center, Margin = new(0, 0, 8, 0) });
+            fnqRow.Children.Add(new TextBlock { Text = label, VerticalAlignment = VerticalAlignment.Center, Margin = new(0, 0, 8, 0) });
             var combo = new ComboBox { DisplayMemberPath = "Name" };
             combo.SetResourceReference(StyleProperty, "PreviewClipCombo"); AutomationProperties.SetName(combo, label);
             foreach (var g in CoolerClient.Gears)
@@ -489,9 +489,9 @@ internal sealed class CoolingView : Grid
                 _ = Send(new { fnq = new { mapping = new Dictionary<string, object> { [m] = new { gear = parts[0], level = parts[1] } } } });
             };
             Grid.SetColumn(combo, 1);
-            row.Children.Add(combo);
+            fnqRow.Children.Add(combo);
             fnqChoices[mode] = combo;
-            fnqRows.Children.Add(row);
+            fnqRows.Children.Add(fnqRow);
         }
         // Owner 2026-12-17: a labelled row with Off, At once and Delayed, like the other settings' choices (THRM: "Choose
         // when cooling stops after the system shuts down").

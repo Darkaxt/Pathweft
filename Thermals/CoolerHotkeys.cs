@@ -2,6 +2,7 @@
 // and internal/hotkey): one shortcut steps to the next gear (each gear keeps its level), one turns automatic control on or off
 // and one steps to the next curve. They run in Pathweft's helper while "Cooler hotkeys" is on (Settings → Thermals; off by
 // default) and every change goes to the hardware service as the Cooling tab's would.
+using System.IO;
 using System.Runtime.InteropServices;
 using System.Windows.Forms;
 

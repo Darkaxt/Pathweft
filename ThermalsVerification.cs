@@ -298,12 +298,12 @@ public partial class MainWindow
                     + "\"profiles\":[{\"id\":\"quiet\",\"name\":\"Quiet\",\"points\":[[40,1000],[80,3000]]},{\"id\":\"gaming\",\"name\":\"Gaming\",\"points\":[[40,1500],[80,4000]]}]}}";
                 string hotStatus = GearStatus("curve", "quiet", null);
                 var hotSent = new List<string>();
-                var notices = new List<string>();
+                var hotNotices = new List<string>();
                 using var keys = new CoolerHotkeys
                 {
                     StatusForVerification = _ => Task.FromResult(CoolerInfo.Parse(System.Text.Json.JsonDocument.Parse(hotStatus).RootElement)),
                     SetForVerification = (fields, _) => { hotSent.Add(System.Text.Json.JsonSerializer.Serialize(fields)); return Task.FromResult(new CoolerAnswer("applied", null, null)); },
-                    NoticeForVerification = (title, text) => notices.Add(title + ": " + text),
+                    NoticeForVerification = (title, text) => hotNotices.Add(title + ": " + text),
                 };
                 string gearMessage = await keys.RunAsync(CoolerHotkeys.HotkeyAction.Gear);
                 hotStatus = GearStatus("gear", "performance", 3);
@@ -313,9 +313,9 @@ public partial class MainWindow
                 hotStatus = "{\"state\":\"disconnected\",\"enabled\":true,\"config\":{\"enabled\":true}}";
                 await keys.RunAsync(CoolerHotkeys.HotkeyAction.Auto);
                 check(hotSent.SequenceEqual(["{\"mode\":\"gear\",\"gear\":\"standard\"}", "{\"mode\":\"gear\",\"gear\":\"quiet\"}", "{\"mode\":\"curve\"}", "{\"profile\":\"gaming\"}"])
-                    && gearMessage == $"Gear Standard, high ({2700:N0} RPM)" && notices.Count == 5 && notices[^1] == "Cooler: not changed: No cooler is connected.",
+                    && gearMessage == $"Gear Standard, high ({2700:N0} RPM)" && hotNotices.Count == 5 && hotNotices[^1] == "Cooler: not changed: No cooler is connected.",
                     "THERM-43 the hotkeys step to the next gear keeping its level (wrapping within the cooler's gear limit), turn automatic control on and step to the next curve, and say why nothing changed without a cooler: "
-                    + string.Join(", ", hotSent) + " / " + string.Join(" | ", notices));
+                    + string.Join(", ", hotSent) + " / " + string.Join(" | ", hotNotices));
             }
             var since = (await Snapshot())?.MaxSince;
             host.ClickMenuForVerification("Reset maximum");
@@ -1500,19 +1500,19 @@ public partial class MainWindow
 
             // THERM-42 (THRM's Legion Fn+Q takeover): the fake firmware's power mode changes; with the takeover on, the mode's
             // gear is chosen (automatic control off); off, a mode change leaves the cooler alone. Only the stand-in firmware.
-            var start = await CoolerStatusNow();
-            string gearBefore = start?.Config?.Gear ?? "standard";
-            var levelsBefore = start?.Config?.GearLevels.ToDictionary(p => p.Key, p => p.Value) ?? [];
+            var fnqStart = await CoolerStatusNow();
+            string gearBefore = fnqStart?.Config?.Gear ?? "standard";
+            var levelsBefore = fnqStart?.Config?.GearLevels.ToDictionary(p => p.Key, p => p.Value) ?? [];
             await Put(2, Table());
             await RefreshCoolingForVerification(); await Dispatcher.InvokeAsync(UpdateLayout, DispatcherPriority.ApplicationIdle);
             check(coolerSettings.FnQForVerification.Visibility == Visibility.Visible && coolerSettings.FnQForVerification.IsChecked == false
-                && start?.Raw.GetProperty("fnq").GetProperty("running").GetBoolean() == false,
-                "THERM-42 a Lenovo laptop with the power mode interface offers Fn+Q picks the cooler gear, off by default, and the mode isn't read: " + start?.Raw.GetProperty("fnq"));
+                && fnqStart?.Raw.GetProperty("fnq").GetProperty("running").GetBoolean() == false,
+                "THERM-42 a Lenovo laptop with the power mode interface offers Fn+Q picks the cooler gear, off by default, and the mode isn't read: " + fnqStart?.Raw.GetProperty("fnq"));
             await CoolerClient.SetAsync(new { fnq = new { enabled = true, take_over = true } }, CancellationToken.None);
             bool reading = await Until(async () => (await CoolerStatusNow())?.FnQMode == "Balance");
             await Put(1, Table());
-            CoolerInfo quiet = null;
-            bool toQuiet = await Until(async () => (quiet = await CoolerStatusNow()) is { Config: { Mode: "gear", Gear: "quiet" } }, 15000);
+            CoolerInfo fnqQuiet = null;
+            bool toQuiet = await Until(async () => (fnqQuiet = await CoolerStatusNow()) is { Config: { Mode: "gear", Gear: "quiet" } }, 15000);
             await CoolerClient.SetAsync(new { fnq = new { mapping = new Dictionary<string, object> { ["Performance"] = new { gear = "extreme", level = "high" } } } }, CancellationToken.None);
             await Put(3, Table());
             CoolerInfo performance = null;
@@ -1520,7 +1520,7 @@ public partial class MainWindow
             await RefreshCoolingForVerification(); await Dispatcher.InvokeAsync(UpdateLayout, DispatcherPriority.ApplicationIdle);
             check(reading && toQuiet && toExtreme && coolerSettings.FnQForVerification.IsChecked == true
                 && (coolerSettings.FnQChoiceForVerification("Performance").SelectedItem as CoolingView.Choice)?.Id == "extreme/high",
-                $"THERM-42 with the takeover on, Fn+Q to Quiet picks the quiet gear and, mapped to Extreme high, Performance picks it (automatic control off): {quiet?.Config?.Mode} {quiet?.Config?.Gear} / {performance?.Config?.Gear}");
+                $"THERM-42 with the takeover on, Fn+Q to Quiet picks the quiet gear and, mapped to Extreme high, Performance picks it (automatic control off): {fnqQuiet?.Config?.Mode} {fnqQuiet?.Config?.Gear} / {performance?.Config?.Gear}");
             await CoolerClient.SetAsync(new { fnq = new { enabled = false, take_over = false } }, CancellationToken.None);
             await Until(async () => (await CoolerStatusNow())?.Raw.GetProperty("fnq").GetProperty("running").GetBoolean() == false);
             await Put(1, Table());
