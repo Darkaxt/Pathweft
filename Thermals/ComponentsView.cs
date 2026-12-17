@@ -35,7 +35,8 @@ internal sealed class ComponentsMap : FrameworkElement
     {
         now = snapshot; cooler = coolerNow; settings = ThermalsSettings.Read();
         boxes = Layout();
-        if (hover != null) hover = boxes.FirstOrDefault(b => b.Kind == hover.Kind && b.Name == hover.Name);
+        // The part under the pointer now, not the first one of the same name (two drives or modules can share one).
+        if (hover != null) hover = IsMouseOver ? Hit(Mouse.GetPosition(this)) : null;
         InvalidateVisual();
     }
 
@@ -82,20 +83,25 @@ internal sealed class ComponentsMap : FrameworkElement
             for (int i = 0; i < cores.Length; i++)
                 list.Add(new("cpu_core", cores[i].Name, new(100 + i % cols * cw + 2, 180 + i / cols * ch + 2, cw - 4, ch - 4), cores[i].Temp, (settings.CpuWarn, settings.CpuHot), null));
         }
+        // One stick per module that reports a temperature (two unnamed sticks with the load when none does); past four they
+        // narrow to stay in the memory slot.
         var dimms = parts.Where(p => p.Kind == "memory").ToArray();
-        int sticks = Math.Clamp(dimms.Length, 2, 4);
+        int sticks = dimms.Length > 0 ? dimms.Length : 2;
+        double stickPitch = sticks <= 4 ? 44 : 176.0 / sticks;
         string ram = r.RamLoad is { } used ? "In use " + P(used) : null;
         for (int i = 0; i < sticks; i++)
-            list.Add(new("memory", i < dimms.Length ? dimms[i].Name : "Memory", new(380 + i * 44, 90, 28, 260), i < dimms.Length ? dimms[i].Temp : null, (70, 85), ram));
+            list.Add(new("memory", i < dimms.Length ? dimms[i].Name : "Memory", new(380 + i * stickPitch, 90, stickPitch * 28 / 44, 260), i < dimms.Length ? dimms[i].Temp : null, (70, 85), ram));
         string gpuDetail = string.Join(" · ", new[] { P(r.GpuLoad) is { } l ? "Load " + l : null, T(r.GpuHotspot) is { } h ? "Hotspot " + h : null }.Where(s => s != null));
         list.Add(new("gpu", "GPU", new(80, 400, 500, 150), now.Stale ? null : r.GpuTemp, (settings.GpuWarn, settings.GpuHot), gpuDetail.Length > 0 ? gpuDetail : null));
         if (!now.Stale && r.GpuMemTemp is { } memTemp)
             for (int i = 0; i < 4; i++) list.Add(new("gpu_memory", "GPU memory", new(330 + i * 60, 450, 44, 44), memTemp, (85, 100), null));
-        var drives = parts.Where(p => p.Kind == "storage").Take(4).ToArray();
+        // Every drive; past four the rows narrow to stay above the Fans section.
+        var drives = parts.Where(p => p.Kind == "storage").ToArray();
+        double drivePitch = drives.Length <= 4 ? 66 : (FansArea.Y - 30 - 90) / drives.Length;
         for (int i = 0; i < drives.Length; i++)
             // A drive reports its own internal sensor (the controller under load), not the case surface you touch; a drive
             // whose USB bridge passes only its thresholds has no reading and shows none, never a threshold.
-            list.Add(new("storage", DriveName(drives[i].Name, drives[i].Bus == "usb"), new(640, 90 + i * 66, 300, 50), drives[i].Temp, (55, 70),
+            list.Add(new("storage", DriveName(drives[i].Name, drives[i].Bus == "usb"), new(640, 90 + i * drivePitch, 300, drivePitch * 50 / 66), drives[i].Temp, (55, 70),
                 (drives[i].Temp == null ? "No temperature from the drive" : "Drive's internal sensor") + (drives[i].Bus == "usb" ? " · USB" : "")));
         // The laptop's CPU and GPU fans sit on their own part (PartFanArea), with their speed and percent of top speed.
         foreach (var f in r.Fans)
@@ -138,10 +144,10 @@ internal sealed class ComponentsMap : FrameworkElement
     protected override void OnMouseMove(MouseEventArgs e)
     {
         base.OnMouseMove(e);
-        var at = e.GetPosition(this);
-        var hit = boxes.Skip(1).LastOrDefault(b => Map(b.Area).Contains(at)) ?? (Map(boxes.FirstOrDefault()?.Area ?? Rect.Empty).Contains(at) ? boxes[0] : null);
+        var hit = Hit(e.GetPosition(this));
         if (hit != hover) { hover = hit; InvalidateVisual(); }
     }
+    Box Hit(Point at) => boxes.Skip(1).LastOrDefault(b => Map(b.Area).Contains(at)) ?? (Map(boxes.FirstOrDefault()?.Area ?? Rect.Empty).Contains(at) ? boxes[0] : null);
     protected override void OnMouseLeave(MouseEventArgs e) { base.OnMouseLeave(e); if (hover != null) { hover = null; InvalidateVisual(); } }
 
     internal static string Describe(Box b) => string.Join(" · ", new[] { b.Name, T(b.Temp), b.Detail }.Where(s => !string.IsNullOrEmpty(s)));

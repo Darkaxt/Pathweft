@@ -353,6 +353,29 @@ public partial class MainWindow
                 && driveRows.Any(b => b is { Name: "Drive", Temp: 36 }) && ComponentsMap.Describe(driveRows.First(b => b.Name == "Test USB drive")).Contains("internal sensor · USB")
                 && ComponentsMap.DriveName("\0\u0001\u00A0 ", usb: true) == "USB drive" && ComponentsMap.DriveName(" Test\0 drive ", usb: false) == "Test drive",
                 "THERM-23 each drive row says its temperature is the drive's internal sensor, marks USB drives, names an unnamed drive, and shows a drive without a reading as such: " + string.Join(", ", driveRows.Select(ComponentsMap.Describe)));
+            // THERM-23: every drive and every memory module gets its row or stick, whatever the order and count (audit issues 119 and 121).
+            {
+                static HardwarePart Drive(string name, double? temp) => new("storage", name, temp);
+                static HardwarePart Module(int n) => new("memory", "Test module " + n, 40 + n);
+                ComponentsMap.Box[] Lay(params HardwarePart[] parts)
+                {
+                    var probe = new ComponentsMap();
+                    probe.Set(new HardwareSnapshot(DateTimeOffset.UtcNow, HardwareReading.Empty with { Parts = parts }, null, null, null, null, false), null);
+                    return probe.Boxes;
+                }
+                static bool Apart(ComponentsMap.Box[] rows) => rows.Zip(rows.Skip(1)).All(p => !p.First.Area.IntersectsWith(p.Second.Area));
+                var emptyFirst = Lay(Drive("Test empty drive", null), Drive("Test drive A", 40), Drive("Test drive B", 41), Drive("Test drive C", 42), Drive("Test drive D", 43)).Where(b => b.Kind == "storage").ToArray();
+                var emptyLast = Lay(Drive("Test drive A", 40), Drive("Test drive B", 41), Drive("Test drive C", 42), Drive("Test drive D", 43), Drive("Test empty drive", null)).Where(b => b.Kind == "storage").ToArray();
+                var one = Lay(Module(1)).Where(b => b.Kind == "memory").ToArray();
+                var five = Lay(Module(1), Module(2), Module(3), Module(4), Module(5)).Where(b => b.Kind == "memory").ToArray();
+                var none = Lay().Where(b => b.Kind == "memory").ToArray();
+                check(emptyFirst.Length == 5 && emptyLast.Length == 5 && emptyFirst.Any(b => b.Name == "Test drive D") && emptyLast.Any(b => b is { Name: "Test empty drive", Temp: null })
+                    && Apart(emptyFirst) && emptyFirst.All(b => b.Area.Top >= 90 && b.Area.Bottom <= ComponentsMap.FansArea.Y - 30)
+                    && one.Length == 1 && one[0].Temp == 41 && five.Length == 5 && Apart(five) && five.All(b => b.Area.Right <= 560)
+                    && none.Length == 2 && none.All(b => b.Temp == null),
+                    "THERM-23 five drives (a drive without a reading first or last) all get a row above the Fans section; one module draws one stick, five draw five in the memory slot, none draw two load sticks: "
+                    + string.Join(", ", emptyFirst.Select(b => b.Name + " " + b.Area)) + " | " + string.Join(", ", five.Select(b => b.Area.ToString())));
+            }
             // THERM-23: a memory module's or a drive's thresholds and resolution are never its reading (the service's own selection).
             (string, float?)[] module = [("DIMM #0", 47.5f), ("Temperature Sensor Resolution", 0.25f), ("Thermal Sensor Low Limit", null), ("Thermal Sensor High Limit", 60f),
                 ("Thermal Sensor Critical Low Limit", null), ("Thermal Sensor Critical High Limit", 95f)];

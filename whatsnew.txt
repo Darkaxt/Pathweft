@@ -4,6 +4,7 @@
 ## 1.1.244 | 2026-12-17 | Memory and drive temperatures without the thresholds
 - **Thermals**: Components shows one bar per memory module with its own temperature; the modules' warning limits no longer show as extra red sticks.
 - **Thermals**: a drive whose USB enclosure passes only its warning temperatures shows --°C instead of a red 90 °C.
+- **Thermals**: every drive and memory module shows, also past four, and pointing at a part keeps showing that part when the readings refresh.
 
 ## 1.1.243 | 2026-12-16 | A tidier Cooling tab
 - **Cooling**: the tab keeps the switch, the mode, Disconnect, the cooler's state and the curve; Cooler settings, at its right, opens Settings → Thermals → Cooler.
