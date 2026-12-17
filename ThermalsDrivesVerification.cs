@@ -1,3 +1,4 @@
+#if DEBUG
 using System.Buffers.Binary;
 using System.IO;
 using System.Text.Json;
@@ -110,3 +111,4 @@ public partial class MainWindow
         File.WriteAllText(fake, "[]");
     }
 }
+#endif
