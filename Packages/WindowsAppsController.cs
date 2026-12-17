@@ -95,6 +95,18 @@ internal sealed class WindowsAppsController
     internal bool IsLoaded { get; private set; }
     internal bool FilterPaneOpen { get => Settings.PackagesFilterPane; set { Settings.PackagesFilterPane = value; Settings.Save(); UpdateFilterPaneVisibility(); } }
 
+    readonly Action<PackageManagerId> onManagerCompleted;
+    readonly Action onAutoUpdateChanged, onQueueChanged;
+
+    /// Audit issue 141: unhooks this window from the app-wide queue and automatic updates.
+    internal void Detach()
+    {
+        PackageQueue.ManagerCompleted -= onManagerCompleted;
+        PackageAutoUpdate.Changed -= onAutoUpdateChanged;
+        Queue.Changed -= onQueueChanged;
+        loadCts.Cancel();
+    }
+
     internal WindowsAppsController(MaintenancePanel host, ListView table)
     {
         this.host = host;
@@ -103,10 +115,14 @@ internal sealed class WindowsAppsController
 
         // MAINT-109: the app's one queue, shared with the automatic updates; a finished operation refreshes a loaded list.
         Queue = PackageQueue.Shared;
-        PackageQueue.ManagerCompleted += mgr => host.Dispatcher.InvokeAsync(async () => { if (IsLoaded) await RefreshAfterMutationAsync(mgr); });
-        PackageAutoUpdate.Changed += () => host.Dispatcher.InvokeAsync(ShowAutoUpdate);
+        // Audit issue 141: the shared queue and the automatic updates outlive this window; Detach unhooks it when it closes.
+        onManagerCompleted = mgr => host.Dispatcher.InvokeAsync(async () => { if (IsLoaded) await RefreshAfterMutationAsync(mgr); });
+        onAutoUpdateChanged = () => host.Dispatcher.InvokeAsync(ShowAutoUpdate);
+        onQueueChanged = () => host.Dispatcher.InvokeAsync(RenderQueue);
+        PackageQueue.ManagerCompleted += onManagerCompleted;
+        PackageAutoUpdate.Changed += onAutoUpdateChanged;
         queueView = new PackageQueueView(Queue, item => _ = Queue.Reinstall(item));
-        Queue.Changed += () => host.Dispatcher.InvokeAsync(RenderQueue);
+        Queue.Changed += onQueueChanged;
 
         // Top tab strip (MAINT-50)
         var tabRow = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
@@ -1059,11 +1075,18 @@ internal sealed class WindowsAppsController
     {
         if (row?.Entry == null) return;
         var e = row.Entry;
-        if (!TryLoadForksForEdit(out var forks)) return;
-        forks.RemoveAll(f => f.Manager.Equals(e.Manager.ToString(), StringComparison.OrdinalIgnoreCase)
-            && f.PackageId.Equals(e.Id, StringComparison.OrdinalIgnoreCase));
-        forks.Add(new ForkEntry(e.Manager.ToString(), e.Id, e.InstallLocation, note));
-        PackagePolicyStore.SaveForks(forks);
+        if (!TryLoadForksForEdit(out _)) return;
+        try
+        {
+            PackagePolicyStore.UpdateForks(forks =>
+            {
+                forks.RemoveAll(f => f.Manager.Equals(e.Manager.ToString(), StringComparison.OrdinalIgnoreCase)
+                    && f.PackageId.Equals(e.Id, StringComparison.OrdinalIgnoreCase));
+                forks.Add(new ForkEntry(e.Manager.ToString(), e.Id, e.InstallLocation, note));
+                return true;
+            });
+        }
+        catch (ForkPolicyUnreadableException) { TryLoadForksForEdit(out _); return; }
         ApplyPolicyFiltersNow();
     }
 
@@ -1112,12 +1135,15 @@ internal sealed class WindowsAppsController
     {
         if (row?.Entry == null) return;
         var e = row.Entry;
-        if (!TryLoadForksForEdit(out var forks)) return;
+        if (!TryLoadForksForEdit(out _)) return;
         if (row.IsFork)
         {
-            forks.RemoveAll(f => (f.Manager.Equals("Any", StringComparison.OrdinalIgnoreCase) || f.Manager.Equals(e.Manager.ToString(), StringComparison.OrdinalIgnoreCase))
-                && (f.PackageId.Equals(e.Id, StringComparison.OrdinalIgnoreCase) || (!string.IsNullOrWhiteSpace(f.InstallFolder) && !string.IsNullOrWhiteSpace(e.InstallLocation) && MaintenanceApps.Inside(e.InstallLocation, f.InstallFolder))));
-            PackagePolicyStore.SaveForks(forks);
+            try
+            {
+                PackagePolicyStore.UpdateForks(forks => forks.RemoveAll(f => (f.Manager.Equals("Any", StringComparison.OrdinalIgnoreCase) || f.Manager.Equals(e.Manager.ToString(), StringComparison.OrdinalIgnoreCase))
+                    && (f.PackageId.Equals(e.Id, StringComparison.OrdinalIgnoreCase) || (!string.IsNullOrWhiteSpace(f.InstallFolder) && !string.IsNullOrWhiteSpace(e.InstallLocation) && MaintenanceApps.Inside(e.InstallLocation, f.InstallFolder)))) > 0);
+            }
+            catch (ForkPolicyUnreadableException) { TryLoadForksForEdit(out _); return; }
             ApplyPolicyFiltersNow();
         }
         else

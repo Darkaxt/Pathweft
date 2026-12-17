@@ -996,6 +996,22 @@ public partial class MainWindow
             bool savedOk = savedFirst?.Active?.Name == otherName && savedFirst.Profiles.First(p => p.Id == reset.Id).Points[0][1] == edited0;
             check(stayed && dropped && savedOk && questions.Count(q => q.StartsWith("Save the changes to Renamed curve?")) == 3,
                 $"THERM-44 choosing another curve with an unsaved edit asks first: Cancel keeps the edited curve, Discard drops the edit and Save saves it before switching: {stayed} {dropped} {savedOk}");
+            // Audit issue 134: another curve made active elsewhere keeps the picker on the edited curve; a rename keeps the draft.
+            await CoolerClient.SetAsync(new { profile = reset.Id }, CancellationToken.None);
+            await RefreshCoolingForVerification();
+            cooling.MarkCurveEditedForVerification();
+            int draft0 = cooling.ChartForVerification.Points[0][1];
+            await CoolerClient.SetAsync(new { profile = savedFirst.Profiles.First(p => p.Name == otherName).Id }, CancellationToken.None);
+            await RefreshCoolingForVerification();
+            bool pickerKept = cooling.PickedCurveIdForVerification == reset.Id && cooling.DirtyForVerification && cooling.ChartForVerification.Points[0][1] == draft0;
+            await CoolerClient.SetAsync(new { profile = reset.Id }, CancellationToken.None);
+            await RefreshCoolingForVerification();
+            cooling.AskForVerification = (title, text) => { asked = title + "|" + text; return "Renamed again"; };
+            await cooling.RenameCurveForVerification();
+            bool renameKept = cooling.DirtyForVerification && cooling.ChartForVerification.Points[0][1] == draft0 && (await CoolerStatusNow())?.Config?.Profiles.First(p => p.Id == reset.Id).Name == "Renamed again";
+            await cooling.SaveCurveForVerification();
+            check(pickerKept && renameKept && (await CoolerStatusNow())?.Config?.Profiles.First(p => p.Id == reset.Id).Points[0][1] == draft0,
+                $"THERM-44 an unsaved edit keeps the picker on its curve when another curve becomes active, survives a rename, and Save curve saves it: {pickerKept} {renameKept}");
 
             // Delete curve: cancelled, the curve stays; confirmed, it goes.
             await CoolerClient.SetAsync(new { profile = reset.Id }, CancellationToken.None);
@@ -1006,7 +1022,7 @@ public partial class MainWindow
             answer = 0;
             await cooling.DeleteCurveForVerification();
             var afterDelete = (await CoolerStatusNow())?.Config;
-            check(deleteKept && afterDelete?.Profiles.Length == start.Profiles.Length && afterDelete.Profiles.All(p => p.Id != reset.Id) && questions.Last().StartsWith("Delete the curve Renamed curve?"),
+            check(deleteKept && afterDelete?.Profiles.Length == start.Profiles.Length && afterDelete.Profiles.All(p => p.Id != reset.Id) && questions.Last().StartsWith("Delete the curve Renamed again?"),
                 "THERM-44 Delete curve asks first: cancelled the curve stays, confirmed it is removed: " + string.Join(", ", afterDelete?.Profiles.Select(p => p.Name) ?? []));
 
             // Gear speeds: typed speeds are sent as THRM's gear table, a bad one is refused, Reset speeds puts the defaults back.
@@ -1020,9 +1036,20 @@ public partial class MainWindow
             await cooling.SaveSpeedsForVerification();
             bool refused = cooling.ResultForVerification == "Standard High: a speed from 800 to 5,000 RPM" && Flat((await CoolerStatusNow())?.Config?.GearRpm).SequenceEqual(Flat(table));
             await cooling.ResetSpeedsForVerification();
-            bool defaults = Flat((await CoolerStatusNow())?.Config?.GearRpm).SequenceEqual(Flat(CoolerClient.DefaultGearRpm));
+            bool defaults = Flat((await CoolerStatusNow())?.Config?.GearRpm).SequenceEqual(Flat(CoolerClient.DefaultGearRpm)) && cooling.GearSpeedForVerification(1, 2).Text == "2700";
             check(filled && sentTable && refused && defaults,
                 $"THERM-44 the gear speeds editor shows each gear's Low, Medium and High speeds, Save speeds sends them, a speed below 800 RPM is refused and Reset speeds puts the defaults back: {filled} {sentTable} {refused} {defaults} {cooling.ResultForVerification}");
+            // Audit issues 135 and 136: only plain digits or one thousands group are speeds, and a typed cell survives a refresh.
+            bool parsing = CoolingView.ParseRpm("1200") == 1200 && CoolingView.ParseRpm(" 4,000 ") == 4000 && CoolingView.ParseRpm("4.000") == 4000 && CoolingView.ParseRpm("4\u202F000") == 4000
+                && CoolingView.ParseRpm("450.0") == null && CoolingView.ParseRpm("1,2,00") == null && CoolingView.ParseRpm("12,00") == null && CoolingView.ParseRpm("") == null && CoolingView.ParseRpm("-900") == null;
+            cooling.GearSpeedForVerification(0, 0).Text = "1250";
+            await CoolerClient.SetAsync(new { temp_source = "cpu" }, CancellationToken.None);
+            await RefreshCoolingForVerification();
+            bool keptCell = cooling.GearSpeedForVerification(0, 0).Text == "1250" && cooling.GearSpeedForVerification(0, 1).Text == "1700";
+            await CoolerClient.SetAsync(new { temp_source = "max" }, CancellationToken.None);
+            await cooling.ResetSpeedsForVerification();
+            check(parsing && keptCell && cooling.GearSpeedForVerification(0, 0).Text == "1300",
+                $"THERM-44 a speed is plain digits or one thousands group (450.0 and 1,2,00 are refused), and a typed speed stays through a status refresh until Reset speeds: {parsing} {keptCell} {cooling.GearSpeedForVerification(0, 0).Text}");
 
             // Fixed speed: cancelled, the mode stays; confirmed, the fixed speed mode is sent.
             await CoolerClient.SetAsync(new { mode = "curve" }, CancellationToken.None);

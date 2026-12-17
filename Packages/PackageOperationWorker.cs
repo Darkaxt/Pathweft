@@ -114,29 +114,46 @@ internal sealed partial class PackageOperationWorker
         if (!gate.Allowed)
             return new(gate.Outcome, -1, gate.Reason);
 
-        var runner = PackageRunner.Current;
-        var status = await adapter.DetectAsync(runner, cancel).ConfigureAwait(false);
-        if (status.State != PackageManagerState.Ready || string.IsNullOrWhiteSpace(status.ExecutablePath))
-            throw new FileNotFoundException(adapter.DisplayName + " is not available on this computer.");
-
         // Issue 39: detection resolves managers through PATH, which includes user-writable folders. As administrator,
         // run only a manager whose program sits outside the user's folders and cannot be changed by non-administrators.
+        // Audit issue 129: every launch goes through the guard, so detection's own version probe never runs such a program.
         var roots = userWritableRootsForVerification?.ToArray();
-        string problem = ElevatedExecutableProblem(status.ExecutablePath, roots);
+        var runner = new ElevatedGuard(PackageRunner.Current, roots);
+        var status = await adapter.DetectAsync(runner, cancel).ConfigureAwait(false);
+        string problem = status.State == PackageManagerState.Ready && !string.IsNullOrWhiteSpace(status.ExecutablePath)
+            ? ElevatedExecutableProblem(status.ExecutablePath, roots) : runner.Refused ?? "";
         // WinGet on PATH is the per-user app alias; use the App Installer package's own program instead.
-        if (problem.Length > 0 && adapter.Id == PackageManagerId.WinGet
+        if ((problem.Length > 0 || status.State != PackageManagerState.Ready) && adapter.Id == PackageManagerId.WinGet
             && WinGetAdapter.MachineWideExecutable(runner) is { Length: > 0 } packaged
             && ElevatedExecutableProblem(packaged, roots).Length == 0)
         {
-            status = status with { ExecutablePath = packaged };
+            status = status with { State = PackageManagerState.Ready, ExecutablePath = packaged };
             problem = "";
         }
         if (problem.Length > 0)
             return new(PackageOperationOutcome.Failed, -1, $"Not run as administrator: {adapter.DisplayName} {problem}. Run it without administrator rights, or install it for all users.");
+        if (status.State != PackageManagerState.Ready || string.IsNullOrWhiteSpace(status.ExecutablePath))
+            throw new FileNotFoundException(adapter.DisplayName + " is not available on this computer.");
 
         var procReq = adapter.BuildOperationRequest(status, req.PackageId, operation, options, req.InstalledVersion ?? "");
         var response = await runner.RunAsync(procReq, cancel).ConfigureAwait(false);
         return adapter.ClassifyOperationResult(operation, response);
+    }
+
+    /// Audit issue 129: refuses (without starting it) any program that is not safe to run as administrator.
+    sealed class ElevatedGuard(IPackageProcessRunner inner, IEnumerable<string> roots) : IPackageProcessRunner
+    {
+        internal string Refused { get; private set; }
+        public Task<PackageProcessResponse> RunAsync(PackageProcessRequest request, CancellationToken cancel, Action<string> onOutput = null)
+        {
+            string problem = ElevatedExecutableProblem(request.Executable, roots);
+            if (problem.Length == 0) return inner.RunAsync(request, cancel, onOutput);
+            Refused ??= problem;
+            return Task.FromResult(new PackageProcessResponse(-1, "", "Not run as administrator: the program " + problem + "."));
+        }
+        public Task<string> HttpGetAsync(string url, string accept, CancellationToken cancel) => inner.HttpGetAsync(url, accept, cancel);
+        public bool FileExists(string path) => inner.FileExists(path);
+        public string FindOnPath(string fileName) => inner.FindOnPath(fileName);
     }
 
     // "" when the path is safe to run elevated, otherwise a short reason (path-free).

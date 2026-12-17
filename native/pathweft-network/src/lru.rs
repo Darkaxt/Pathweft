@@ -69,8 +69,9 @@ impl<K: Hash + Eq, V> Lru<K, V> {
     /// Drops entries not used for `max_idle` seconds; returns how many.
     pub fn evict_idle(&mut self, max_idle: u64) -> usize {
         let before = self.map.len();
-        let cut = self.now.saturating_sub(max_idle);
-        self.map.retain(|_, e| e.1 > cut);
+        // Idle means `now - stamp >= max_idle`; an entry stamped 0 near startup is not idle yet (audit nit).
+        let now = self.now;
+        self.map.retain(|_, e| now.saturating_sub(e.1) < max_idle);
         self.shrink();
         before - self.map.len()
     }
@@ -121,6 +122,16 @@ mod tests {
         assert_eq!(c.evict_idle(86_400), 1);
         assert!(c.contains(&1));
         assert!(!c.contains(&2));
+    }
+
+    #[test]
+    fn entries_from_the_first_second_are_not_idle_after_ten_minutes() {
+        let mut c: Lru<u32, u32> = Lru::new(100);
+        c.set_now(0);
+        c.insert(1, 10);
+        c.set_now(600);
+        assert_eq!(c.evict_idle(86_400), 0);
+        assert!(c.contains(&1));
     }
 
     #[test]

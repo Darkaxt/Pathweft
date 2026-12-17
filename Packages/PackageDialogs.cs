@@ -269,7 +269,7 @@ internal sealed partial class PackageOptionsWindow : Window
 // MAINT-58: Editable "My forks" dialog (cloned from SettingsWindow / NetworkMigration styles).
 internal sealed class MyForksWindow : Window
 {
-    readonly List<ForkEntry> entries;
+    List<ForkEntry> entries;
     readonly ListView list;
     readonly ComboBox managerBox = new() { MinWidth = 130, Margin = new(0, 0, 8, 8) };
     readonly TextBox idBox, folderBox, noteBox;
@@ -338,11 +338,13 @@ internal sealed class MyForksWindow : Window
             string id = idBox.Text.Trim(), folder = folderBox.Text.Trim(), note = noteBox.Text.Trim();
             if (id.Length == 0 && folder.Length == 0 || LoadProblem.Length > 0) return;
             string mgr = managerBox.SelectedItem as string ?? "Any";
-            entries.RemoveAll(e => e.Manager.Equals(mgr, StringComparison.OrdinalIgnoreCase) && e.PackageId.Equals(id, StringComparison.OrdinalIgnoreCase) && e.InstallFolder.Equals(folder, StringComparison.OrdinalIgnoreCase));
-            entries.Add(new(mgr, id, folder, note));
-            PackagePolicyStore.SaveForks(entries, profileDir);
+            if (!Update(list =>
+            {
+                list.RemoveAll(e => e.Manager.Equals(mgr, StringComparison.OrdinalIgnoreCase) && e.PackageId.Equals(id, StringComparison.OrdinalIgnoreCase) && e.InstallFolder.Equals(folder, StringComparison.OrdinalIgnoreCase));
+                list.Add(new(mgr, id, folder, note));
+                return true;
+            })) return;
             idBox.Clear(); folderBox.Clear(); noteBox.Clear();
-            RefreshList();
         });
         add.MinWidth = 76;
         add.Margin = new(0, 0, 8, 8);
@@ -350,9 +352,7 @@ internal sealed class MyForksWindow : Window
         var remove = PackageDialogChrome.SecondaryButton("Remove selected", () =>
         {
             if (list.SelectedItem is not ForkEntry selected || LoadProblem.Length > 0) return;
-            entries.Remove(selected);
-            PackagePolicyStore.SaveForks(entries, profileDir);
-            RefreshList();
+            Update(stored => stored.RemoveAll(e => e == selected) > 0);
         });
         remove.Margin = new(0, 0, 0, 8);
 
@@ -365,6 +365,20 @@ internal sealed class MyForksWindow : Window
         form.Children.Add(remove);
         form.IsEnabled = LoadProblem.Length == 0;
         body.Children.Add(form);
+
+        // Audit issue 139: each change goes to the list as stored now (forks detected meanwhile stay) and the table shows it.
+        bool Update(Func<List<ForkEntry>, bool> change)
+        {
+            try { entries = [.. PackagePolicyStore.UpdateForks(change, profileDir)]; }
+            catch (ForkPolicyUnreadableException ex)
+            {
+                body.Children.Insert(2, PackageDialogChrome.Hint(char.ToUpperInvariant(ex.Message[0]) + ex.Message[1..] + ". Nothing was changed; close other programs using it or fix the file, then open My forks again."));
+                form.IsEnabled = false;
+                return false;
+            }
+            RefreshList();
+            return true;
+        }
 
         var footer = new DockPanel { Margin = new(0, 10, 0, 0), LastChildFill = false };
         var close = PackageDialogChrome.SecondaryButton("Close", Close, isCancel: true, isDefault: true);

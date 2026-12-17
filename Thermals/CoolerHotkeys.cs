@@ -81,7 +81,9 @@ internal sealed class CoolerHotkeys : NativeWindow, IDisposable
         async Task Set(object fields)
         {
             var answer = await (SetForVerification ?? CoolerClient.SetAsync)(fields, limit.Token);
-            if (answer?.Outcome is { } outcome && outcome is not ("applied" or "saved")) throw new InvalidOperationException(outcome);
+            // Audit issue 137: no answer means the change is not confirmed, never success.
+            if (answer == null) throw new InvalidOperationException("The hardware service didn't confirm the change.");
+            if (answer.Outcome is not ("applied" or "saved")) throw new InvalidOperationException(answer.Outcome ?? "refused");
         }
         switch (action)
         {

@@ -50,8 +50,10 @@ internal static class PackageAutoUpdate
         lock (gate)
         {
             var status = change(Read(profileDir));
-            var since = DateTime.UtcNow.AddDays(-14);
-            status.Results = status.Results.Where(r => r.At >= since).OrderByDescending(r => r.At).Take(Kept).ToList();
+            var now = DateTime.UtcNow;
+            var since = now.AddDays(-14);
+            // Audit issue 149: results inside the one-day retry window are kept past the display bound, so the retry rule holds.
+            status.Results = status.Results.Where(r => r.At >= since).OrderByDescending(r => r.At).Where((r, i) => i < Kept || now - r.At < RetryFailed).ToList();
             try
             {
                 Directory.CreateDirectory(Path.GetDirectoryName(StatusPath(profileDir)));
@@ -111,6 +113,9 @@ internal static class PackageAutoUpdate
                     try { await RunPassAsync(PackageQueue.Shared, PackageRunner.Current, c => Task.Run(() => MaintenanceApps.Read(c), c), null, cancel).ConfigureAwait(false); }
                     catch (Exception error) when (error is IOException or InvalidOperationException or UnauthorizedAccessException or JsonException or System.ComponentModel.Win32Exception)
                     { Write(s => { s.LastCheck = DateTime.UtcNow; s.Problem = "The automatic check failed: " + error.Message; return s; }, null); }
+                    // Audit issue 132: the pass's own 30-minute limit ends that check only; the schedule goes on.
+                    catch (OperationCanceledException) when (!cancel.IsCancellationRequested)
+                    { Write(s => { s.LastCheck = DateTime.UtcNow; s.Problem = "The automatic check took over 30 minutes and was stopped; the next one runs as usual."; return s; }, null); }
                 }
             }
             catch (OperationCanceledException) { }
@@ -144,7 +149,15 @@ internal static class PackageAutoUpdate
                 Write(s => { s.LastCheck = now; s.Problem = $"Automatic updates wait: your fork list can't be read ({forkProblem})."; return s; }, profileDir);
                 return true;
             }
-            var (updates, _) = PackageEngine.FilterUpdates(rawUpdates, installed, forks, PackagePolicyStore.LoadIgnores(profileDir), now);
+            // Audit issue 140: an ignore or options list that exists but can't be read holds every automatic update, as the fork list does.
+            var ignores = PackagePolicyStore.TryLoadIgnores(out string ignoreProblem, profileDir, now);
+            var options = PackagePolicyStore.TryLoadOptions(out string optionsProblem, profileDir);
+            if (ignoreProblem.Length > 0 || optionsProblem.Length > 0)
+            {
+                Write(s => { s.LastCheck = now; s.Problem = $"Automatic updates wait: {(ignoreProblem.Length > 0 ? ignoreProblem : optionsProblem)}."; return s; }, profileDir);
+                return true;
+            }
+            var (updates, _) = PackageEngine.FilterUpdates(rawUpdates, installed, forks, ignores, now);
             var before = Read(profileDir).Results.ToDictionary(r => r.Key, StringComparer.OrdinalIgnoreCase);
             List<Result> results = [];
             Result Of(PackageEntry e, string state, string message) => new(e.Key, e.Name, e.Manager, e.Version, e.NewVersion, state, message, now);
@@ -154,18 +167,26 @@ internal static class PackageAutoUpdate
             var heldKeys = held.Select(f => f.Entry.Key).ToHashSet(StringComparer.OrdinalIgnoreCase);
             results.AddRange(held.Select(f => Of(f.Entry, Held, f.Reason + ". It is in My forks now.")));
 
-            var options = PackagePolicyStore.LoadOptions(profileDir);
             List<(PackageEntry Entry, PackageOperationOptions Options)> start = [];
             foreach (var entry in updates.Where(u => !heldKeys.Contains(u.Key)))
             {
                 var saved = options.TryGetValue(PackagePolicyStore.OptionKey(entry.Manager, entry.Id), out var o) ? o : new();
                 if (saved.Version.Length > 0) continue; // pinned to a version: the owner's choice
-                if (queue.Pending(entry.Key)) continue;
-                if (entry.IsTruncatedId || string.IsNullOrWhiteSpace(entry.Version) || string.IsNullOrWhiteSpace(entry.NewVersion))
+                // Audit issue 130: a placeholder version ("Unknown", "<", "latest") is not an exact identity either.
+                if (entry.IsTruncatedId || string.IsNullOrWhiteSpace(entry.Version) || string.IsNullOrWhiteSpace(entry.NewVersion)
+                    || PackageVersionComparer.IsUnknown(entry.Version) || PackageVersionComparer.IsUnknown(entry.NewVersion))
                 {
                     results.Add(Of(entry, Held, "the manager doesn't identify it exactly; update it from Windows apps"));
                     continue;
                 }
+                // Audit issue 148: options saved for a manual install that need the owner (an interactive installer, no hash
+                // check) are never applied unattended; only the scope, architecture, source, folder and elevation carry over.
+                if (saved.Interactive || saved.SkipHashCheck || saved.IncludePrerelease)
+                {
+                    results.Add(Of(entry, Held, "its saved options (interactive installer, skipped hash check or previews) need you; update it from Windows apps"));
+                    continue;
+                }
+                saved = new(saved.Scope, "", saved.Architecture, saved.RunAsAdministrator, Source: saved.Source, Location: saved.Location);
                 // The same version failed (or reported success but is still offered) less than a day ago: not tried again yet.
                 if (before.TryGetValue(entry.Key, out var last) && last.To == entry.NewVersion && last.State is Failed or Installed && now - last.At < RetryFailed) continue;
                 if (saved.Source.Length == 0 && entry.Source.Length > 0) saved = saved with { Source = entry.Source };
@@ -175,7 +196,9 @@ internal static class PackageAutoUpdate
 
             foreach (var (entry, opts) in start)
             {
-                var item = queue.Enqueue(entry, PackageOperationKind.Update, opts, profileDir, PackageAppAction.WaitForClose, unattended: true);
+                // Audit issue 142: the pending check and the enqueue run together on the queue's thread (the UI's in the app).
+                var item = queue.OnQueueThread(() => queue.Pending(entry.Key) ? null : queue.Enqueue(entry, PackageOperationKind.Update, opts, profileDir, PackageAppAction.WaitForClose, unattended: true));
+                if (item == null) continue;
                 Record(Of(entry, Queued, ""), profileDir);
                 _ = item.Completion.Task.ContinueWith(done =>
                 {

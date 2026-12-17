@@ -184,10 +184,14 @@ internal sealed class PackageQueue
 
     // MAINT-109: one queue for the whole app, so the automatic updates and the owner's own operations never run side by
     // side. Its managers' states come from whoever detected them last (Windows apps or the automatic check).
-    static PackageQueue shared;
+    // Audit issue 142: created once, whichever thread asks first.
+    static readonly Lazy<PackageQueue> shared = new(() => new(id => StatusesNow.FirstOrDefault(s => s.Id == id), id => { ManagerCompleted?.Invoke(id); return Task.CompletedTask; }));
     internal static PackageManagerStatus[] StatusesNow { get; set; } = [];
     internal static event Action<PackageManagerId> ManagerCompleted;
-    internal static PackageQueue Shared => shared ??= new(id => StatusesNow.FirstOrDefault(s => s.Id == id), id => { ManagerCompleted?.Invoke(id); return Task.CompletedTask; });
+    internal static PackageQueue Shared => shared.Value;
+    // The thread Items belongs to (the app's UI thread when there is one); background callers change the queue through it.
+    readonly System.Windows.Threading.Dispatcher owner = System.Windows.Application.Current?.Dispatcher;
+    internal T OnQueueThread<T>(Func<T> action) => owner == null || owner.CheckAccess() || owner.HasShutdownStarted ? action() : owner.Invoke(action);
     /// The queue's live (not finished) operations for this package.
     internal bool Pending(string key) => Items.ToArray().Any(i => i.Entry.Key.Equals(key, StringComparison.OrdinalIgnoreCase)
         && i.State is PackageQueueState.Queued or PackageQueueState.WaitingForInstaller or PackageQueueState.WaitingForApp or PackageQueueState.Running);
@@ -407,6 +411,13 @@ internal sealed class PackageQueue
                 }
             }
 
+            // Audit issue 131: after the waits, an unattended update checks again that it may still run now.
+            if (item.Unattended && UnattendedBlock(item, targetVer, profileDir) is { } block)
+            {
+                Finish(item, block);
+                return;
+            }
+
             item.State = PackageQueueState.Running;
             item.Message = $"{item.ActionLabel} running…";
             Changed?.Invoke();
@@ -426,7 +437,8 @@ internal sealed class PackageQueue
             if (item.Operation == PackageOperationKind.Update && item.Manager == PackageManagerId.WinGet)
             {
                 string folder = item.InstallLocation.Length > 0 ? item.InstallLocation : item.Entry.DesktopApp?.Location ?? "";
-                if (result.Resolution == PackageResolution.MatchByName && string.IsNullOrEmpty(item.Options.MatchName) && item.PackageName.Length > 0)
+                // Audit issue 130: never unattended: a name match may be another package than the ID that was checked.
+                if (result.Resolution == PackageResolution.MatchByName && !item.Unattended && string.IsNullOrEmpty(item.Options.MatchName) && item.PackageName.Length > 0)
                 {
                     item.AppendOutput($"WinGet could not find the app by its ID; retrying by its name ({item.PackageName}).");
                     item.Options = item.Options with { MatchName = item.PackageName };
@@ -473,6 +485,30 @@ internal sealed class PackageQueue
             if (closed.Count > 0) runningApps.Reopen(closed);
         }
     }
+
+    /// Audit issue 131: automatic updates still on, the manager still enabled and ready, the app still closed, and the forks,
+    /// ignores and version pins as stored now (an unreadable list holds it). Null when the update may start.
+    PackageOperationResult UnattendedBlock(PackageQueueItem item, string targetVer, string profileDir)
+    {
+        if (!AutoUpdateOn())
+            return new(PackageOperationOutcome.Cancelled, -1, "Automatic updates were turned off.");
+        if (statusLookup(item.Manager) is not { State: PackageManagerState.Ready })
+            return new(PackageOperationOutcome.Cancelled, -1, "The package manager is no longer ready.");
+        if (item.AppAction == PackageAppAction.WaitForClose && runningApps.Find(item.Entry, item.InstalledVersion).Count > 0)
+            return new(PackageOperationOutcome.Cancelled, -1, "The app was opened again; the next check updates it.");
+        var ignores = PackagePolicyStore.TryLoadIgnores(out string ignoreProblem, profileDir);
+        var options = PackagePolicyStore.TryLoadOptions(out string optionsProblem, profileDir);
+        if (ignoreProblem.Length > 0 || optionsProblem.Length > 0)
+            return new(PackageOperationOutcome.Cancelled, -1, (ignoreProblem.Length > 0 ? ignoreProblem : optionsProblem) + "; not updated automatically.");
+        if (options.TryGetValue(PackagePolicyStore.OptionKey(item.Manager, item.PackageId), out var saved) && (saved.Version.Length > 0 || saved.Interactive || saved.SkipHashCheck))
+            return new(PackageOperationOutcome.Cancelled, -1, "Its saved options changed; update it from Windows apps.");
+        if (ignores.Any(i => i.Manager == item.Manager && i.PackageId.Equals(item.PackageId, StringComparison.OrdinalIgnoreCase) && i.Covers(targetVer, DateTime.UtcNow)))
+            return new(PackageOperationOutcome.BlockedIgnored, -1, "This update was ignored meanwhile.");
+        var decision = PackageGate.CheckStored(item.Manager, item.PackageId, targetVer, item.InstallLocation, item.Operation, profileDir);
+        return decision.Allowed ? null : new(decision.Outcome, -1, decision.Reason);
+    }
+    /// Whether automatic updates are on now (verification points it at its own switch).
+    internal Func<bool> AutoUpdateOn = () => Settings.PackagesAutoUpdate;
 
     async Task<PackageOperationResult> ExecuteAsync(PackageQueueItem item, IPackageManagerAdapter adapter, PackageManagerStatus status, string targetVer, string profileDir, CancellationToken cancel)
     {

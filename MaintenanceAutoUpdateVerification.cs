@@ -83,7 +83,49 @@ public partial class MainWindow
                 && Of("WinGet:contoso.tool")?.State == PackageAutoUpdate.Held,
                 "MAINT-109 an update protected after it was queued waits for its app, then is held by the start check and never run: " + contoso.State);
 
-            // 4. Turned off, the line says so.
+            // 4. Audit issues 140 and 148: an unreadable ignore list holds the whole check; saved options that need the owner
+            // (an interactive installer, a skipped hash check) hold that package; neither runs anything.
+            File.Delete(PackageAutoUpdate.StatusPath());
+            PackagePolicyStore.SaveForks([new("WinGet", "Fabrikam.Editor", "", "My build")]);
+            File.WriteAllText(PackagePolicyStore.IgnoresPath(), "{ not json");
+            PackageRunner.RecordedMutationsForVerification.Clear();
+            var fifth = Queue();
+            await PackageAutoUpdate.RunPassAsync(fifth, runner, noApps, null, default);
+            await Settle(fifth);
+            status = PackageAutoUpdate.Read();
+            int ranUnreadable;
+            lock (PackageRunner.RecordedMutationsForVerification) ranUnreadable = PackageRunner.RecordedMutationsForVerification.Count;
+            check(fifth.Items.Count == 0 && ranUnreadable == 0 && status.Problem.Contains("ignored updates list can't be read"),
+                "Audit issue 140: an ignore list that can't be read holds every automatic update and says why: " + fifth.Items.Count + " " + status.Problem);
+            PackagePolicyStore.SaveIgnores([]);
+            PackagePolicyStore.SaveOptions(new Dictionary<string, PackageOperationOptions> { [PackagePolicyStore.OptionKey(PackageManagerId.WinGet, "Contoso.Tool")] = new(Interactive: true, SkipHashCheck: true) });
+            var sixth = Queue();
+            await PackageAutoUpdate.RunPassAsync(sixth, runner, noApps, null, default);
+            await Settle(sixth);
+            status = PackageAutoUpdate.Read();
+            check(sixth.Items.All(i => i.Entry.Key != "WinGet:contoso.tool") && Of("WinGet:contoso.tool")?.State == PackageAutoUpdate.Held
+                && sixth.Items.Where(i => i.Entry.Key == "Chocolatey:fabrikam-cli").All(i => !i.Options.Interactive && !i.Options.SkipHashCheck),
+                "Audit issue 148: saved options that need the owner (interactive installer, skipped hash check) hold that automatic update: "
+                + string.Join(", ", sixth.Items.Select(i => i.Entry.Key)) + " / " + Of("WinGet:contoso.tool")?.State);
+
+            // 5. Audit issue 131: turned off while an update waits for its app: when the app closes, it doesn't start.
+            File.Delete(PackageAutoUpdate.StatusPath());
+            PackagePolicyStore.SaveOptions(new Dictionary<string, PackageOperationOptions>());
+            var waiting = new FakeRunningApps { Open = [new RunningApp(4251, "Contoso Tool", @"C:\Fixture\Contoso\contoso.exe", "", true)] };
+            var seventh = Queue(waiting);
+            PackageRunner.RecordedMutationsForVerification.Clear();
+            await PackageAutoUpdate.RunPassAsync(seventh, runner, noApps, null, default);
+            var held = seventh.Items.Single(i => i.Entry.Key == "WinGet:contoso.tool");
+            bool wasWaiting = held.State == PackageQueueState.WaitingForApp;
+            Settings.PackagesAutoUpdate = false;
+            waiting.Open = [];
+            await Settle(seventh);
+            List<PackageRunner.RecordedPackageMutation> after;
+            lock (PackageRunner.RecordedMutationsForVerification) after = [.. PackageRunner.RecordedMutationsForVerification];
+            check(wasWaiting && held.State == PackageQueueState.Cancelled && after.All(m => !m.PackageId.Equals("Contoso.Tool", StringComparison.OrdinalIgnoreCase)),
+                "Audit issue 131: an automatic update waiting for its app doesn't start once automatic updates are turned off: " + held.State + " " + held.Message);
+
+            // 6. Turned off, the line says so.
             Settings.PackagesAutoUpdate = false;
             check(PackageAutoUpdate.Summary().StartsWith("Off"), "MAINT-109 turned off, Windows apps says updates wait in Updates: " + PackageAutoUpdate.Summary());
         }

@@ -226,6 +226,8 @@ internal sealed class CoolingView : Grid
     readonly Button editSpeeds = new() { Content = "Gear speeds", Margin = new(0, 8, 8, 6) }, saveSpeeds = new() { Content = "Save speeds", Margin = new(0, 4, 8, 6) },
         resetSpeeds = new() { Content = "Reset speeds", Margin = new(0, 4, 8, 6) };
     readonly StackPanel speedsPanel = new() { Visibility = Visibility.Collapsed };
+    // Audit issue 136: cells typed in keep their text through status refreshes until the speeds are saved or reset.
+    readonly bool[][] speedEdited = Enumerable.Range(0, 4).Select(_ => new bool[3]).ToArray();
     // Verification: the dialogs' answers without showing them (a check never opens a blocking dialog).
     internal Func<string, string, string> AskForVerification;
     internal Func<string, string[], int> ChooseForVerification;
@@ -452,6 +454,8 @@ internal sealed class CoolingView : Grid
             for (int c = 0; c < 3; c++)
             {
                 var box = gearSpeeds[r][c];
+                int gr = r, lv = c;
+                box.TextChanged += (_, _) => { if (!filling) speedEdited[gr][lv] = true; };
                 AutomationProperties.SetName(box, $"{CoolerClient.GearNames[r]} {CoolerClient.LevelName(CoolerClient.Levels[c])} RPM");
                 box.ToolTip = "RPM, 800 to 5,000; each speed at least the one before it";
                 Grid.SetRow(box, r + 1); Grid.SetColumn(box, c + 1); speedGrid.Children.Add(box);
@@ -463,7 +467,7 @@ internal sealed class CoolingView : Grid
         saveSpeeds.ToolTip = "Sends these speeds to the cooler (it rounds each one up so no level is slower than the one before)";
         resetSpeeds.ToolTip = "Puts the default speeds back";
         saveSpeeds.Click += (_, _) => _ = SaveSpeeds();
-        resetSpeeds.Click += (_, _) => _ = Send(new { gear_rpm = CoolerClient.DefaultGearRpm });
+        resetSpeeds.Click += (_, _) => _ = ResetSpeeds();
         speedsPanel.Children.Add(speedActions);
         gearPanel.Children.Add(speedsPanel);
 
@@ -1039,7 +1043,9 @@ internal sealed class CoolingView : Grid
             ShowMode(cfg.Mode);
             profile.Items.Clear();
             foreach (var p in cfg.Profiles) profile.Items.Add(p);
-            profile.SelectedItem = cfg.Active;
+            // Audit issue 134: while a curve has unsaved points, the picker, the chart and the learned chips stay on that curve.
+            var shown = dirty && cfg.Profiles.FirstOrDefault(p => p.Id == editedProfile) is { } draft ? draft : cfg.Active;
+            profile.SelectedItem = shown;
             // One curve only: no picker (the owner: hide a dropdown with a single entry).
             profile.Visibility = cfg.Profiles.Length > 1 ? Visibility.Visible : Visibility.Collapsed;
             if (dirty && cfg.Profiles.All(p => p.Id != editedProfile)) { dirty = false; editedProfile = null; }
@@ -1050,16 +1056,16 @@ internal sealed class CoolingView : Grid
             biasPill.Visibility = cfg.Learning ? Visibility.Visible : Visibility.Collapsed;
             targetTemp.SelectedItem = targetTemp.Items.Cast<Choice>().FirstOrDefault(c => c.Id == cfg.TargetTemp.ToString(CultureInfo.InvariantCulture));
             resetLearning.Visibility = cfg.Active?.Offsets.Any(o => o != 0) == true ? Visibility.Visible : Visibility.Collapsed;
-            shownProfile = cfg.Active;
+            shownProfile = shown;
             learnedChips.Children.Clear();
-            if (cfg.Learning && cfg.Active is { } learnedCurve)
+            if (cfg.Learning && shown is { } learnedCurve)
                 for (int i = 0; i < learnedCurve.Points.Length && i < learnedCurve.Offsets.Length; i++)
                     if (learnedCurve.Offsets[i] != 0)
                         learnedChips.Children.Add(PerformanceDetailBar.Chip($"{learnedCurve.Points[i][0]}°C {(learnedCurve.Offsets[i] > 0 ? "+" : "−")}{Math.Abs(learnedCurve.Offsets[i]).ToString("N0", CultureInfo.CurrentCulture)} RPM",
                             learnedCurve.Offsets[i] > 0 ? "TransferWarn" : "Accent"));
             for (int r = 0; r < 4; r++)
                 for (int c = 0; c < 3; c++)
-                    if (!gearSpeeds[r][c].IsKeyboardFocusWithin)
+                    if (!speedEdited[r][c] && !gearSpeeds[r][c].IsKeyboardFocusWithin)
                         gearSpeeds[r][c].Text = r < cfg.GearRpm.Length && c < cfg.GearRpm[r].Length ? cfg.GearRpm[r][c].ToString(CultureInfo.InvariantCulture) : "";
             string[] sourceIds = ["max", "cpu", "gpu"];
             for (int i = 0; i < sourceButtons.Length; i++) sourceButtons[i].Tag = sourceIds[i] == cfg.TempSource ? "on" : null;
@@ -1136,21 +1142,21 @@ internal sealed class CoolingView : Grid
         if (info?.Config?.Active is not { } c) return;
         string name = AskName("Rename curve", c.Name);
         if (name == null || name == c.Name) return;
-        await Curve(new { profile = c.Id, name = name.Length > 32 ? name[..32] : name });
+        await Curve(new { profile = c.Id, name = name.Length > 32 ? name[..32] : name }, clearsDraft: false);
     }
 
     async Task ResetCurve()
     {
         if (info?.Config?.Active is not { } c) return;
         if (Choose($"Reset {c.Name} to the default curve?", "Its points become the default curve's; learned adjustments stay only for points that don't change.", "Reset", "Cancel") != 0) return;
-        await Curve(new { profile = c.Id, points = CoolerClient.DefaultCurve });
+        await Curve(new { profile = c.Id, points = CoolerClient.DefaultCurve }, clearsDraft: (editedProfile ?? c.Id) == c.Id);
     }
 
     async Task DeleteCurve()
     {
         if (info?.Config?.Active is not { } c) return;
         if (Choose($"Delete the curve {c.Name}?", "Its points and learned adjustments are removed. This can't be undone.", "Delete", "Cancel") != 0) return;
-        await Curve(new { profile = c.Id, delete = true });
+        await Curve(new { profile = c.Id, delete = true }, clearsDraft: (editedProfile ?? c.Id) == c.Id);
     }
 
     /// THRM's unsaved-curve prompt: an edited curve is saved or discarded before another curve becomes active; Cancel stays.
@@ -1166,9 +1172,17 @@ internal sealed class CoolingView : Grid
                 finally { filling = false; }
                 return;
             }
-            if (answer == 0) await SaveCurve();
+            // Audit issue 133: the switch happens only once the save is confirmed; otherwise the draft and its curve stay.
+            if (answer == 0 && !await SaveCurve())
+            {
+                filling = true;
+                try { profile.SelectedItem = edited; }
+                finally { filling = false; }
+                return;
+            }
+            dirty = false; editedProfile = null;
         }
-        dirty = false; editedProfile = null;
+        else if (!dirty || next.Id != (editedProfile ?? info?.Config?.ActiveProfile)) { dirty = false; editedProfile = null; }
         await Send(new { profile = next.Id });
     }
 
@@ -1189,7 +1203,7 @@ internal sealed class CoolingView : Grid
             table[r] = new int[3];
             for (int c = 0; c < 3; c++)
             {
-                if (!int.TryParse(gearSpeeds[r][c].Text.Replace(",", "").Replace(".", "").Trim(), NumberStyles.Integer, CultureInfo.InvariantCulture, out int v) || v is < 800 or > 5000)
+                if (ParseRpm(gearSpeeds[r][c].Text) is not int v || v is < 800 or > 5000)
                 {
                     Show($"{CoolerClient.GearNames[r]} {CoolerClient.LevelName(CoolerClient.Levels[c])}: a speed from 800 to 5,000 RPM", "RiskHigh");
                     gearSpeeds[r][c].Focus();
@@ -1198,26 +1212,51 @@ internal sealed class CoolingView : Grid
                 table[r][c] = v;
             }
         }
-        await Send(new { gear_rpm = table });
+        if (await Send(new { gear_rpm = table })) ClearSpeedEdits();
     }
 
-    Task SaveCurve() => (editedProfile ?? info?.Config?.ActiveProfile) is { } id && info?.Config?.Profiles.Any(p => p.Id == id) == true
-        ? Curve(new { profile = id, points = chart.Points }) : Task.CompletedTask;
-
-    async Task Curve(object fields)
+    async Task ResetSpeeds()
     {
-        if (await Ask(() => CoolerClient.CurveAsync(fields, CancellationToken.None))) { dirty = false; editedProfile = null; shownConfig = null; }
+        if (await Send(new { gear_rpm = CoolerClient.DefaultGearRpm })) ClearSpeedEdits();
+    }
+
+    void ClearSpeedEdits()
+    {
+        foreach (var row in speedEdited) Array.Clear(row);
+        shownConfig = null;
+        Fill();
+    }
+
+    /// Audit issue 135: plain digits, or one thousands group ("4,000", "4.000", "4 000"); anything else (450.0, 1,2,00) is refused.
+    internal static int? ParseRpm(string text)
+    {
+        var m = System.Text.RegularExpressions.Regex.Match(text?.Trim() ?? "", @"^(?:(\d{1,5})|(\d)[.,\u00A0\u202F' ](\d{3}))$");
+        if (!m.Success) return null;
+        return int.Parse(m.Groups[1].Success ? m.Groups[1].Value : m.Groups[2].Value + m.Groups[3].Value, CultureInfo.InvariantCulture);
+    }
+
+    Task<bool> SaveCurve() => (editedProfile ?? info?.Config?.ActiveProfile) is { } id && info?.Config?.Profiles.Any(p => p.Id == id) == true
+        ? Curve(new { profile = id, points = chart.Points }) : Task.FromResult(false);
+
+    /// One curve change; true when the service took it. A rename (clearsDraft false) keeps unsaved points.
+    async Task<bool> Curve(object fields, bool clearsDraft = true)
+    {
+        bool ok = await Ask(() => CoolerClient.CurveAsync(fields, CancellationToken.None));
+        if (ok) { if (clearsDraft) { dirty = false; editedProfile = null; } shownConfig = null; }
         await RefreshAsync();
+        return ok;
     }
 
-    async Task Send(object fields)
+    async Task<bool> Send(object fields)
     {
-        if (filling) return;
+        if (filling) return false;
+        bool ok;
         sending++;
-        try { await Ask(() => CoolerClient.SetAsync(fields, CancellationToken.None)); }
+        try { ok = await Ask(() => CoolerClient.SetAsync(fields, CancellationToken.None)); }
         finally { sending--; }
         shownConfig = null;
         await RefreshAsync();
+        return ok;
     }
 
     async Task Import()
@@ -1272,7 +1311,8 @@ internal sealed class CoolingView : Grid
     internal string PickedCurveForVerification => (profile.SelectedItem as CoolerCurveInfo)?.Name;
     internal TextBox GearSpeedForVerification(int gear, int level) => gearSpeeds[gear][level];
     internal Task SaveSpeedsForVerification() => SaveSpeeds();
-    internal Task ResetSpeedsForVerification() => Send(new { gear_rpm = CoolerClient.DefaultGearRpm });
+    internal Task ResetSpeedsForVerification() => ResetSpeeds();
+    internal string PickedCurveIdForVerification => (profile.SelectedItem as CoolerCurveInfo)?.Id;
     internal string[] LearnedChipsForVerification => learnedChips.Children.OfType<Border>().Select(b => ((TextBlock)b.Child).Text).ToArray();
     internal Task PickModeForVerification(string id) => PickMode(id);
     internal ComboBox FnQChoiceForVerification(string mode) => fnqChoices[mode];

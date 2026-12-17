@@ -306,7 +306,10 @@ internal sealed class ThermalsHost : IDisposable
         {
             using var limit = new CancellationTokenSource(10_000);
             var answer = await (CoolerSetForVerification ?? CoolerClient.SetAsync)(fields, limit.Token);
-            if (answer?.Outcome is { } outcome && outcome != "applied") Notify("Cooler", "Not changed: " + outcome, ToolTipIcon.Warning);
+            // Audit issue 137: no answer is not success; a saved change applies once Pathweft controls a connected cooler.
+            if (answer == null) Notify("Cooler", "Not confirmed: " + (HardwareClient.Shared.LastError ?? "the hardware service didn't answer"), ToolTipIcon.Warning);
+            else if (answer.Outcome == "saved") Notify("Cooler", "Saved; it applies while Pathweft controls a connected cooler", ToolTipIcon.Info);
+            else if (answer.Outcome != "applied") Notify("Cooler", "Not changed: " + answer.Outcome, ToolTipIcon.Warning);
         }
         catch (Exception ex) when (ex is InvalidOperationException or OperationCanceledException or IOException or TimeoutException or System.Text.Json.JsonException)
         { Notify("Cooler", "Not changed: " + ex.Message, ToolTipIcon.Warning); }

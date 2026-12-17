@@ -84,10 +84,25 @@ internal static class PackagePolicyStore
         catch (ForkPolicyUnreadableException ex) { problem = ex.Message; return []; }
     }
 
+    static readonly object forksWrite = new();
+
     internal static void SaveForks(IEnumerable<ForkEntry> forks, string profileDir = null)
     {
         string path = ForksPath(profileDir);
-        WriteAtomic(path, JsonSerializer.Serialize(forks.ToArray(), JsonOpts));
+        lock (forksWrite) WriteAtomic(path, JsonSerializer.Serialize(forks.ToArray(), JsonOpts));
+    }
+
+    /// Audit issue 139: reloads the stored list, applies only this change and saves it, so a fork added meanwhile (the
+    /// automatic check's detection, another window) is kept. Throws ForkPolicyUnreadableException when it can't be read;
+    /// returns the list as saved (or as read when the change made none).
+    internal static ForkEntry[] UpdateForks(Func<List<ForkEntry>, bool> change, string profileDir = null)
+    {
+        lock (forksWrite)
+        {
+            var forks = LoadForks(profileDir).ToList();
+            if (change(forks)) WriteAtomic(ForksPath(profileDir), JsonSerializer.Serialize(forks.ToArray(), JsonOpts));
+            return [.. forks];
+        }
     }
 
     internal static IgnoreEntry[] LoadIgnores(string profileDir = null, DateTime? utcNow = null)
@@ -101,6 +116,34 @@ internal static class PackagePolicyStore
             return all.Where(e => !e.IsExpired(now)).ToArray();
         }
         catch (Exception ex) when (ex is IOException or JsonException or UnauthorizedAccessException) { return []; }
+    }
+
+    /// Audit issue 140: unattended updates hold when the ignore list exists but can't be read ("" when readable or absent).
+    internal static IgnoreEntry[] TryLoadIgnores(out string problem, string profileDir = null, DateTime? utcNow = null)
+    {
+        problem = "";
+        string path = IgnoresPath(profileDir);
+        if (!File.Exists(path)) return [];
+        try
+        {
+            var all = JsonSerializer.Deserialize<IgnoreEntry[]>(File.ReadAllText(path), JsonOpts) ?? throw new JsonException("empty");
+            var now = utcNow ?? DateTime.UtcNow;
+            return all.Where(e => !e.IsExpired(now)).ToArray();
+        }
+        catch (Exception ex) when (ex is IOException or JsonException or UnauthorizedAccessException) { problem = "the ignored updates list can't be read"; return []; }
+    }
+
+    internal static Dictionary<string, PackageOperationOptions> TryLoadOptions(out string problem, string profileDir = null)
+    {
+        problem = "";
+        string path = OptionsPath(profileDir);
+        if (!File.Exists(path)) return new(StringComparer.OrdinalIgnoreCase);
+        try
+        {
+            var dict = JsonSerializer.Deserialize<Dictionary<string, PackageOperationOptions>>(File.ReadAllText(path), JsonOpts) ?? throw new JsonException("empty");
+            return new(dict, StringComparer.OrdinalIgnoreCase);
+        }
+        catch (Exception ex) when (ex is IOException or JsonException or UnauthorizedAccessException) { problem = "the saved package options can't be read"; return new(StringComparer.OrdinalIgnoreCase); }
     }
 
     internal static void SaveIgnores(IEnumerable<IgnoreEntry> ignores, string profileDir = null)

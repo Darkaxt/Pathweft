@@ -168,7 +168,8 @@ internal sealed class MaintenancePanel : Border,IAsyncDisposable
         updateView.FreeDownloads+=()=>{selections["Cleanup"]="wu-downloads";cardButtons[CleanupCard].RaiseEvent(new RoutedEventArgs(System.Windows.Controls.Primitives.ButtonBase.ClickEvent));};
         packages=new WindowsAppsController(this,table);
         packages.InstalledChanged+=()=>ShowAppCounts(packages.InstalledEntries);
-        packages.Queue.Changed+=()=>Dispatcher.InvokeAsync(()=>{if(!disposed&&!busy&&Category=="Windows apps"&&packages.IsLoaded&&loadedRows.TryGetValue(Category,out var shown))ShowRowCount(Category,shown);});
+        onQueueChanged=()=>Dispatcher.InvokeAsync(()=>{if(!disposed&&!busy&&Category=="Windows apps"&&packages.IsLoaded&&loadedRows.TryGetValue(Category,out var shown))ShowRowCount(Category,shown);});
+        packages.Queue.Changed+=onQueueChanged;
         var intro=new StackPanel();description.SetResourceReference(TextBlock.ForegroundProperty,"Muted");intro.Children.Add(description);intro.Children.Add(bootTimes);
         intro.Children.Add(packages.TopBar);intro.Children.Add(packages.WarningBanner);intro.Children.Add(packages.EmptyStateBanner);
         body.Children.Add(intro);
@@ -900,7 +901,7 @@ internal sealed class MaintenancePanel : Border,IAsyncDisposable
         async Task ReadRest()
         {
             var appRows=await ReadApps();loadedRows["Windows apps"]=appRows;Summary("Windows apps",appRows);UpdateActions();
-            if(!packages.IsLoaded&&packages.StartPrefetch(reading.Token)){SetParts(4,[]);appsBreakdown.Text="Reading package managers…";_=CountApps(apps.Values.ToArray());}
+            if(!packages.IsLoaded&&packages.StartPrefetch(reading.Token)){SetParts(AppsCard,[]);appsBreakdown.Text="Reading package managers…";_=CountApps(apps.Values.ToArray());}
             var securityRows=await ReadSecurity();loadedRows["Security check"]=securityRows;Summary("Security check",securityRows);UpdateActions();
             overviewFresh.Clear();overviewFresh.UnionWith(loadedRows.Keys);
         }
@@ -910,7 +911,7 @@ internal sealed class MaintenancePanel : Border,IAsyncDisposable
     {
         try{var installed=await packages.PrefetchedInstalledAsync(found);if(installed!=null&&!packages.IsLoaded)ShowAppCounts(installed);}
         catch(OperationCanceledException){}
-        catch(Exception error){if(!disposed&&!packages.IsLoaded){SetParts(4,[]);appsBreakdown.Text="Package managers not read: "+error.Message;}}
+        catch(Exception error){if(!disposed&&!packages.IsLoaded){SetParts(AppsCard,[]);appsBreakdown.Text="Package managers not read: "+error.Message;}}
     }
     void ShowAppCounts(PackageEntry[] installed)
     {
@@ -1321,5 +1322,7 @@ internal sealed class MaintenancePanel : Border,IAsyncDisposable
         risk.SetValue(StyleProperty,style);panel.AppendChild(risk);
         return new DataTemplate{VisualTree=panel};
     }
-    public async ValueTask DisposeAsync(){disposed=true;updateView.Retire();await Hide();reading.Dispose();}
+    // Audit issue 141: the shared queue outlives this window, so its handlers are removed here.
+    Action onQueueChanged;
+    public async ValueTask DisposeAsync(){disposed=true;packages.Queue.Changed-=onQueueChanged;packages.Detach();updateView.Retire();await Hide();reading.Dispose();}
 }

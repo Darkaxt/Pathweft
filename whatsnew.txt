@@ -7,6 +7,8 @@
 - **Fixed speed** asks first, since automatic control turns off.
 - **Maintenance**: the cards start with Windows Update and Windows apps.
 - **Network**: the network service keeps its memory bounded on a PC that runs for days.
+- **Automatic updates** are safer: an update checks again just before it starts that it is still allowed, unknown versions and options that need you (interactive installer, skipped hash check) are left for you, and an unreadable ignore or options list holds them.
+- **Cooling**: a failed save no longer switches curves, the picker stays on the curve you are editing, renaming keeps unsaved points, typed gear speeds survive a refresh, and a cooler hotkey that the hardware service doesn't confirm says so.
 
 ## 1.1.252 | 2026-12-17 | The cooler learns like THRM, and Fn+Q, hotkeys and the tray
 - **Cooling**: learning from the temperatures now follows the cooler's thermal inertia as THRM does: it learns only from steady stretches, never takes a point below 1,000 RPM by itself, eases off quieter adjustments near the target, and keeps what it learned for the points you don't change. The text beside the switch says what it is doing.
