@@ -1,0 +1,101 @@
+#if DEBUG
+using System.IO;
+
+namespace FileExplorer;
+
+// MAINT-109 (GitHub issue 125): the automatic updates on the package fixture. Never a real package manager, a real
+// administrator session or a real app: the fake runner, a stand-in session answer and stand-in running apps.
+public partial class MainWindow
+{
+    internal static async Task VerifyPackageAutoUpdate(Action<bool, string> check)
+    {
+        var runner = PackageRunner.Current;
+        var detected = await PackageEngine.DetectAllAsync(runner, default);
+        var noApps = (Func<CancellationToken, Task<InstalledApp[]>>)(_ => Task.FromResult(Array.Empty<InstalledApp>()));
+        PackageQueue Queue(IRunningApps apps = null) => new(id => detected.FirstOrDefault(s => s.Id == id), probeInstallerBusy: () => false, runningApps: apps ?? new FakeRunningApps(), appPollInterval: TimeSpan.FromMilliseconds(50));
+        static async Task Settle(PackageQueue q) { foreach (var i in q.Items.ToArray()) await i.Completion.Task.WaitAsync(TimeSpan.FromSeconds(20)); await Task.Delay(300); }
+        var savedForks = PackagePolicyStore.LoadForks();
+        var savedIgnores = PackagePolicyStore.LoadIgnores();
+        var savedOptions = PackagePolicyStore.LoadOptions();
+        bool savedAuto = Settings.PackagesAutoUpdate;
+        try
+        {
+            File.Delete(PackageAutoUpdate.StatusPath());
+            File.Delete(PackageForkDetector.DetectedPath());
+            PackagePolicyStore.SaveForks([new("WinGet", "Fabrikam.Editor", "", "My build")]);
+            PackagePolicyStore.SaveIgnores([]);
+            PackagePolicyStore.SaveOptions(new Dictionary<string, PackageOperationOptions>());
+            Settings.PackagesAutoUpdate = true;
+
+            // 1. Mixed sources, the Windows apps panel never opened, no administrator session: the programs are queued without
+            // a click, the libraries (npm, pip, PowerShell modules) are not, nor the fork or a natively pinned package. Their
+            // updates need administrator rights (machine-wide WinGet, Chocolatey): they wait for the session, never asking.
+            PackageQueue.SilentAdminForVerification = _ => Task.FromResult(false);
+            int elevatedBefore = PackageQueue.ElevatedRunsForVerification;
+            var first = Queue();
+            bool ran = await PackageAutoUpdate.RunPassAsync(first, runner, noApps, null, default);
+            await Settle(first);
+            var keys = first.Items.Select(i => i.Entry.Key).ToArray();
+            var status = PackageAutoUpdate.Read();
+            PackageAutoUpdate.Result Of(string key) => status.Results.FirstOrDefault(r => r.Key == key);
+            check(ran && keys.Contains("WinGet:contoso.tool") && keys.Contains("Chocolatey:fabrikam-cli") && !keys.Contains("WinGet:fabrikam.editor") && !keys.Contains("Chocolatey:pinned-tool")
+                && keys.All(k => !k.StartsWith("Npm:") && !k.StartsWith("Pip:") && !k.StartsWith("PowerShell")) && first.Items.All(i => i.Unattended && i.Operation == PackageOperationKind.Update),
+                "MAINT-109 one check queues the programs' updates without a click (WinGet, Chocolatey), never npm, pip or PowerShell modules, the fork or a natively pinned package: " + string.Join(", ", keys));
+            var contosoFirst = first.Items.Single(i => i.Entry.Key == "WinGet:contoso.tool");
+            check(contosoFirst.State == PackageQueueState.Deferred && first.Items.Single(i => i.Entry.Key == "Chocolatey:fabrikam-cli").State == PackageQueueState.Deferred
+                && PackageQueue.ElevatedRunsForVerification == elevatedBefore && Of("Chocolatey:fabrikam-cli")?.State == PackageAutoUpdate.Waiting
+                && PackageAutoUpdate.Exceptions().Any(e => e.Contains("waits for administrator access")) && PackageAutoUpdate.Summary().Contains("waiting for administrator access"),
+                "MAINT-109 without an administrator session the updates wait (no prompt, nothing run elevated) and the wait is listed as an exception: "
+                + string.Join(", ", status.Results.Select(r => r.Key + " " + r.State)));
+
+            // 2. Restart (the state comes from the file), administrator access back: each waiting update runs once in the
+            // session; a third check queues nothing although the fixture still offers them.
+            PackageQueue.SilentAdminForVerification = _ => Task.FromResult(true);
+            var second = Queue();
+            await PackageAutoUpdate.RunPassAsync(second, runner, noApps, null, default);
+            await Settle(second);
+            status = PackageAutoUpdate.Read();
+            var third = Queue();
+            await PackageAutoUpdate.RunPassAsync(third, runner, noApps, null, default);
+            await Settle(third);
+            check(second.Items.Any(i => i.Entry.Key == "WinGet:contoso.tool" && i.State == PackageQueueState.Succeeded) && second.Items.Any(i => i.Entry.Key == "Chocolatey:fabrikam-cli" && i.State == PackageQueueState.Succeeded)
+                && PackageQueue.ElevatedRunsForVerification >= elevatedBefore + 2 && Of("WinGet:contoso.tool")?.State == PackageAutoUpdate.Installed
+                && third.Items.All(i => i.Entry.Key is not ("WinGet:contoso.tool" or "Chocolatey:fabrikam-cli")),
+                "MAINT-109 after a restart with administrator access each waiting update runs once in the session, and the next check doesn't repeat it: "
+                + string.Join(", ", second.Items.Select(i => i.Entry.Key + " " + i.State)) + " / then " + third.Items.Count);
+
+            // 3. Protected after it was queued: the update waits for its app; the owner marks it a fork meanwhile; when the app
+            // closes the queue's start check holds it, and nothing runs for it.
+            File.Delete(PackageAutoUpdate.StatusPath());
+            var app = new FakeRunningApps { Open = [new RunningApp(4250, "Contoso Tool", @"C:\Fixture\Contoso\contoso.exe", "", true)] };
+            var fourth = Queue(app);
+            PackageRunner.RecordedMutationsForVerification.Clear();
+            await PackageAutoUpdate.RunPassAsync(fourth, runner, noApps, null, default);
+            var contoso = fourth.Items.Single(i => i.Entry.Key == "WinGet:contoso.tool");
+            bool waited = contoso.State == PackageQueueState.WaitingForApp;
+            PackagePolicyStore.SaveForks([new("WinGet", "Fabrikam.Editor", "", "My build"), new("WinGet", "Contoso.Tool", "", "Marked after it was queued")]);
+            app.Open = [];
+            await Settle(fourth);
+            status = PackageAutoUpdate.Read();
+            List<PackageRunner.RecordedPackageMutation> runs;
+            lock (PackageRunner.RecordedMutationsForVerification) runs = [.. PackageRunner.RecordedMutationsForVerification];
+            check(waited && contoso.State == PackageQueueState.BlockedFork && runs.All(m => !m.PackageId.Equals("Contoso.Tool", StringComparison.OrdinalIgnoreCase))
+                && Of("WinGet:contoso.tool")?.State == PackageAutoUpdate.Held,
+                "MAINT-109 an update protected after it was queued waits for its app, then is held by the start check and never run: " + contoso.State);
+
+            // 4. Turned off, the line says so.
+            Settings.PackagesAutoUpdate = false;
+            check(PackageAutoUpdate.Summary().StartsWith("Off"), "MAINT-109 turned off, Windows apps says updates wait in Updates: " + PackageAutoUpdate.Summary());
+        }
+        finally
+        {
+            PackageQueue.SilentAdminForVerification = null;
+            Settings.PackagesAutoUpdate = savedAuto;
+            PackagePolicyStore.SaveForks(savedForks);
+            PackagePolicyStore.SaveIgnores(savedIgnores);
+            PackagePolicyStore.SaveOptions(savedOptions);
+            File.Delete(PackageAutoUpdate.StatusPath());
+        }
+    }
+}
+#endif

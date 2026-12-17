@@ -75,6 +75,7 @@ public static class Settings
     public static int ControlDDays = 7;         // CTRLD-03: days of the activity log kept (1, 3, 7, 14 or 30)
     public static bool PackagesFilterPane = false; // MAINT-51, MAINT-64: Windows apps collapsible filter pane, closed until opened
     public static bool PackagesUnknownUpdates;  // MAINT-82: list WinGet updates whose installed version is unknown; off by default
+    public static bool PackagesAutoUpdate = true; // MAINT-109: programs update by themselves (issue 125: required, on by default)
     public static HashSet<string> PackagesDisabledManagers = new(StringComparer.OrdinalIgnoreCase); // MAINT-53: disabled package managers
     public static string PackagesViewSorts = ""; // MAINT-51: remembered sort per Windows apps view (Discover/Updates/Installed)
 
@@ -197,6 +198,7 @@ public static class Settings
                 case "networkmaplive": NetworkMapLive = v != "0"; break;
                 case "packages.filterpane": PackagesFilterPane = v != "0"; break;
                 case "packages.unknownupdates": PackagesUnknownUpdates = v == "1"; break;
+                case "packages.autoupdate": PackagesAutoUpdate = v != "0"; break;
                 case "packages.disabled": PackagesDisabledManagers = new(v.Split(',', StringSplitOptions.RemoveEmptyEntries), StringComparer.OrdinalIgnoreCase); break;
                 case "packages.sort": PackagesViewSorts = v; break;
                 case "adminatstart": AdminAtStart = v != "0"; break;
@@ -309,6 +311,7 @@ public static class Settings
             $"networkmaplive={(NetworkMapLive ? 1 : 0)}",
             $"packages.filterpane={(PackagesFilterPane ? 1 : 0)}",
             $"packages.unknownupdates={(PackagesUnknownUpdates ? 1 : 0)}",
+            $"packages.autoupdate={(PackagesAutoUpdate ? 1 : 0)}",
             $"packages.disabled={string.Join(",", PackagesDisabledManagers.OrderBy(id => id, StringComparer.OrdinalIgnoreCase))}",
             $"packages.sort={PackagesViewSorts}",
             $"adminatstart={(AdminAtStart ? 1 : 0)}",

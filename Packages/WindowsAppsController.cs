@@ -26,7 +26,9 @@ internal sealed class WindowsAppsController
     readonly ListView table;
 
     internal WindowsAppsTab ActiveTab { get; private set; } = WindowsAppsTab.Installed;
-    internal PackageManagerStatus[] Statuses { get; private set; } = [];
+    // MAINT-109: the app's one queue looks the managers up here too.
+    internal PackageManagerStatus[] Statuses { get => statuses; private set => PackageQueue.StatusesNow = statuses = value ?? []; }
+    PackageManagerStatus[] statuses = [];
     internal PackageEntry[] DiscoverEntries { get; private set; } = [];
     internal PackageEntry[] UpdateEntries { get; private set; } = [];
     internal PackageEntry[] InstalledEntries { get; private set; } = [];
@@ -53,6 +55,10 @@ internal sealed class WindowsAppsController
     readonly CheckBox searchAsTypeBox = new() { Content = "Search as I type", IsChecked = true, Margin = new(0, 2, 0, 6) };
     readonly CheckBox unknownUpdatesBox = new() { Content = "Include apps whose installed version is unknown", Margin = new(0, 2, 0, 6),
         ToolTip = "WinGet cannot read these apps' installed version, so it offers them as an update every time, and updating them reinstalls them." };
+    // MAINT-109: programs update by themselves unless turned off; the line under it says what the last check did.
+    readonly CheckBox autoUpdateBox = new() { Content = "Update programs automatically", Margin = new(0, 2, 0, 2),
+        ToolTip = "WinGet, Scoop, Chocolatey, Cargo and .NET tools programs update in the background every 6 hours. Forks, ignored and pinned apps are never updated; updates that need administrator access wait for the administrator session." };
+    readonly TextBlock autoUpdateSummary = new() { TextWrapping = TextWrapping.Wrap, FontSize = 11, Margin = new(22, 0, 0, 6) };
     readonly StackPanel searchInPanel = new() { Visibility = Visibility.Collapsed, Margin = new(0, 6, 0, 0) };
     readonly WrapPanel searchInChecks = new();
     readonly Dictionary<PackageManagerId, CheckBox> searchInBoxes = [];
@@ -95,10 +101,10 @@ internal sealed class WindowsAppsController
         this.table = table;
         LoadSavedSorts();
 
-        Queue = new PackageQueue(
-            id => Statuses.FirstOrDefault(s => s.Id == id),
-            async mgr => await host.Dispatcher.InvokeAsync(async () => await RefreshAfterMutationAsync(mgr))
-        );
+        // MAINT-109: the app's one queue, shared with the automatic updates; a finished operation refreshes a loaded list.
+        Queue = PackageQueue.Shared;
+        PackageQueue.ManagerCompleted += mgr => host.Dispatcher.InvokeAsync(async () => { if (IsLoaded) await RefreshAfterMutationAsync(mgr); });
+        PackageAutoUpdate.Changed += () => host.Dispatcher.InvokeAsync(ShowAutoUpdate);
         queueView = new PackageQueueView(Queue, item => _ = Queue.Reinstall(item));
         Queue.Changed += () => host.Dispatcher.InvokeAsync(RenderQueue);
 
@@ -218,6 +224,12 @@ internal sealed class WindowsAppsController
         unknownUpdatesBox.IsChecked = Settings.PackagesUnknownUpdates;
         unknownUpdatesBox.Click += (_, _) => { Settings.PackagesUnknownUpdates = unknownUpdatesBox.IsChecked == true; Settings.Save(); _ = ReloadAfterEnableToggleAsync(); };
         filterBody.Children.Add(unknownUpdatesBox);
+        autoUpdateBox.IsChecked = Settings.PackagesAutoUpdate;
+        autoUpdateBox.Click += (_, _) => { Settings.PackagesAutoUpdate = autoUpdateBox.IsChecked == true; Settings.Save(); ShowAutoUpdate(); };
+        autoUpdateSummary.SetResourceReference(TextBlock.ForegroundProperty, "Muted");
+        filterBody.Children.Add(autoUpdateBox);
+        filterBody.Children.Add(autoUpdateSummary);
+        ShowAutoUpdate();
 
         filterScroll.Content = filterBody;
         FilterPane.Child = filterScroll;
@@ -459,6 +471,16 @@ internal sealed class WindowsAppsController
         catch (Exception ex) { ShowRefreshFailure(ex); }
     }
 
+    // MAINT-109: the automatic updates' line, and their exceptions in the banner once the lists are loaded.
+    void ShowAutoUpdate()
+    {
+        autoUpdateSummary.Text = PackageAutoUpdate.Summary();
+        autoWarnings = Settings.PackagesAutoUpdate ? PackageAutoUpdate.Exceptions() : [];
+        if (IsLoaded) RenderCurrentTab();
+    }
+    string[] autoWarnings = [];
+    internal string AutoUpdateSummaryForVerification => autoUpdateSummary.Text;
+
     void UpdateBadge()
     {
         int count = UpdateEntries.Length;
@@ -691,9 +713,12 @@ internal sealed class WindowsAppsController
         string[] shown = forkProblem.Length > 0
             ? [ForkProblemWarning(forkProblem), .. currentWarnings]
             : currentWarnings;
+        // MAINT-109: the automatic updates' exceptions follow, under their own heading when nothing else is wrong.
+        warningText.Text = shown.Length > 0 ? "Partial results" : "Automatic updates";
+        shown = [.. shown, .. autoWarnings];
         if (shown.Length > 0)
         {
-            warningJoined = "Partial results — " + string.Join("; ", shown);
+            warningJoined = warningText.Text + " — " + string.Join("; ", shown);
             warningChips.Children.Clear(); warningChips.Children.Add(warningText);
             foreach (var warning in shown)
             {

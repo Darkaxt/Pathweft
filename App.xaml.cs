@@ -389,6 +389,8 @@ public partial class App : Application
         sizeSaver.Start();
         Search.ContentIndexing.Start(); // CONTENT-04: catches up on indexed folders shortly after the window is up
         ControlDCollector.Apply(); // CTRLD-03: collects Control D's activity log while it is on in Settings
+        // MAINT-109: programs update by themselves; never in a test copy (PATHWEFT_PROFILE) or a verification run.
+        if(string.IsNullOrEmpty(Environment.GetEnvironmentVariable("PATHWEFT_PROFILE"))&&!e.Args.Any(a=>a.StartsWith("--verify")))PackageAutoUpdate.Start();
         base.OnStartup(e);
         var window = new MainWindow(); // opened here, not via StartupUri, so --agent etc. never build it
         if(e.Args.Contains("--storage-result"))window.ContentRendered+=(_,_)=>window.OpenStorageSettings();
@@ -428,6 +430,7 @@ public partial class App : Application
 
     protected override void OnExit(ExitEventArgs e)
     {
+        PackageAutoUpdate.Stop();
         updateRetirementCancellation.Cancel();
         try{updateRetirement.GetAwaiter().GetResult();}catch(OperationCanceledException)when(updateRetirementCancellation.IsCancellationRequested){}
         updateRetirementCancellation.Dispose();

@@ -95,8 +95,9 @@ internal sealed class ComponentsMap : FrameworkElement
         list.Add(new("gpu", "GPU", new(80, 400, 500, 150), now.Stale ? null : r.GpuTemp, (settings.GpuWarn, settings.GpuHot), gpuDetail.Length > 0 ? gpuDetail : null));
         if (!now.Stale && r.GpuMemTemp is { } memTemp)
             for (int i = 0; i < 4; i++) list.Add(new("gpu_memory", "GPU memory", new(330 + i * 60, 450, 44, 44), memTemp, (85, 100), null));
-        // Every drive; past four the rows narrow to stay above the Fans section.
-        var drives = parts.Where(p => p.Kind == "storage").ToArray();
+        // Every drive, internal ones first and then USB ones (each group in the service's order); past four the rows narrow
+        // to stay above the Fans section.
+        var drives = parts.Where(p => p.Kind == "storage").OrderBy(p => p.Bus == "usb").ToArray();
         double drivePitch = drives.Length <= 4 ? 66 : (FansArea.Y - 30 - 90) / drives.Length;
         for (int i = 0; i < drives.Length; i++)
             // A drive reports its own internal sensor (the controller under load), not the case surface you touch; a drive

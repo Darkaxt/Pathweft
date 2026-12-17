@@ -1253,6 +1253,9 @@ public partial class MainWindow
                 "MAINT-92 a fixture Cleanup table's Size bars are in proportion to the largest row: " + string.Join(", ", cellFills.Select(f => $"{f.Width:0.#}/{f.Inner:0.#}")));
             cellsWindow.Close();
 
+            // MAINT-109 the automatic updates on the fixture
+            await VerifyPackageAutoUpdate(check);
+
             // MAINT-94 the uninstall, results, package and leftovers windows from fixtures
             await VerifyMaintenanceDialogs94(root, check);
 

@@ -19,6 +19,8 @@ internal enum PackageQueueState
     RestartRequired,
     BlockedFork,
     BlockedIgnored,
+    // MAINT-109: an automatic update that needs administrator rights while no approved session runs; the next check tries again.
+    Deferred,
 }
 
 internal sealed class PackageQueueItem : INotifyPropertyChanged
@@ -52,6 +54,7 @@ internal sealed class PackageQueueItem : INotifyPropertyChanged
         PackageQueueState.RestartRequired => "Restart required",
         PackageQueueState.BlockedFork => "Not run: marked as your fork",
         PackageQueueState.BlockedIgnored => "Not run: updates ignored",
+        PackageQueueState.Deferred => "Waiting for administrator access",
         _ => State.ToString(),
     };
 
@@ -120,7 +123,9 @@ internal sealed class PackageQueueItem : INotifyPropertyChanged
     };
 
     public bool CanCancel => State is PackageQueueState.Queued or PackageQueueState.WaitingForInstaller or PackageQueueState.WaitingForApp or PackageQueueState.Running;
-    public bool CanRetry => State is PackageQueueState.Failed or PackageQueueState.Cancelled;
+    public bool CanRetry => State is PackageQueueState.Failed or PackageQueueState.Cancelled or PackageQueueState.Deferred;
+    // MAINT-109: started by the automatic updates, not by the owner: it never asks for administrator permission.
+    internal bool Unattended { get; init; }
     public bool RetryAsAdmin { get; internal set; }
     public bool RetryInteractive { get; internal set; }
     public bool RetrySkipHash { get; internal set; }
@@ -177,6 +182,16 @@ internal sealed class PackageQueue
 #endif
     internal event Action Changed;
 
+    // MAINT-109: one queue for the whole app, so the automatic updates and the owner's own operations never run side by
+    // side. Its managers' states come from whoever detected them last (Windows apps or the automatic check).
+    static PackageQueue shared;
+    internal static PackageManagerStatus[] StatusesNow { get; set; } = [];
+    internal static event Action<PackageManagerId> ManagerCompleted;
+    internal static PackageQueue Shared => shared ??= new(id => StatusesNow.FirstOrDefault(s => s.Id == id), id => { ManagerCompleted?.Invoke(id); return Task.CompletedTask; });
+    /// The queue's live (not finished) operations for this package.
+    internal bool Pending(string key) => Items.ToArray().Any(i => i.Entry.Key.Equals(key, StringComparison.OrdinalIgnoreCase)
+        && i.State is PackageQueueState.Queued or PackageQueueState.WaitingForInstaller or PackageQueueState.WaitingForApp or PackageQueueState.Running);
+
     internal PackageQueue(
         Func<PackageManagerId, PackageManagerStatus> statusLookup,
         Func<PackageManagerId, Task> onManagerCompleted = null,
@@ -200,9 +215,9 @@ internal sealed class PackageQueue
     }
 
     internal PackageQueueItem Enqueue(PackageEntry entry, PackageOperationKind operation, PackageOperationOptions options, string profileDir = null, PackageAppAction appAction = PackageAppAction.None,
-        PackageQueueItem replaces = null, string step = "")
+        PackageQueueItem replaces = null, string step = "", bool unattended = false)
     {
-        var item = new PackageQueueItem(entry, operation, options) { AppAction = appAction, Origin = replaces?.Shown, Step = step ?? "" };
+        var item = new PackageQueueItem(entry, operation, options) { AppAction = appAction, Origin = replaces?.Shown, Step = step ?? "", Unattended = unattended };
         int at = replaces != null ? Items.IndexOf(replaces) : -1;
         if (at >= 0) { item.SeedOutput(replaces.Output); Items[at] = item; }
         else Items.Add(item);
@@ -424,6 +439,14 @@ internal sealed class PackageQueue
                     result = await ExecuteAsync(item, adapter, status, targetVer, profileDir, cancel).ConfigureAwait(false);
                 }
             }
+            // MAINT-109: an unattended update a manager says needs administrator rights runs once more in the session (silently
+            // started, or waiting for the next check), as Retry as administrator would.
+            if (item.Unattended && result.Outcome == PackageOperationOutcome.NeedsAdmin && result.RetryAsAdmin && !item.Options.RunAsAdministrator)
+            {
+                item.AppendOutput("Needs administrator rights; running it in the administrator session.");
+                item.Options = item.Options with { RunAsAdministrator = true };
+                result = await ExecuteAsync(item, adapter, status, targetVer, profileDir, cancel).ConfigureAwait(false);
+            }
             if (result.Resolution == PackageResolution.MatchByName) result = result with { Resolution = PackageResolution.None };
             result = await CheckAfterUpdateAsync(item, adapter, status, result, cancel).ConfigureAwait(false);
 
@@ -455,7 +478,10 @@ internal sealed class PackageQueue
     {
             bool elevated = adapter.NeedsElevation(item.Operation, item.Options, item.Entry);
             PackageOperationResult result;
-            if (elevated)
+            if (elevated && item.Unattended && !await (SilentAdminForVerification ?? (c => AdministratorSession.Enable(c, prompt: false)))(cancel).ConfigureAwait(false))
+                // MAINT-109: an unattended operation uses the session only if it runs, or the registered task starts it silently.
+                result = new(PackageOperationOutcome.NeedsAdmin, -1, NoAdminSession);
+            else if (elevated)
             {
                 string payload = PackageOperationWorker.SerializeRequest(item.Manager, item.PackageId, item.Operation, item.Options, item.InstalledVersion, item.InstallLocation, targetVer);
 #if DEBUG
@@ -467,7 +493,7 @@ internal sealed class PackageQueue
                 }
                 else
 #endif
-                result = await RunElevated(payload, profileDir, cancel).ConfigureAwait(false);
+                result = await RunElevated(payload, profileDir, item.Unattended, cancel).ConfigureAwait(false);
                 foreach (string line in (result.Output ?? "").Split('\n')) item.AppendOutput(line.TrimEnd('\r'));
             }
             else
@@ -528,10 +554,15 @@ internal sealed class PackageQueue
     }
 
     // MAINT-57/70: the typed request runs in Pathweft's approved administrator session.
-    static async Task<PackageOperationResult> RunElevated(string payload, string profileDir, CancellationToken cancel)
+    // MAINT-109: an unattended operation never shows a permission prompt; without a session it waits for the next automatic check.
+    internal static Func<CancellationToken, Task<bool>> SilentAdminForVerification;
+    const string NoAdminSession = "Needs administrator access and no administrator session is running; the next automatic check tries again.";
+    static async Task<PackageOperationResult> RunElevated(string payload, string profileDir, bool unattended, CancellationToken cancel)
     {
         await using var client = new MaintenanceClient();
-        var reply = await client.Start(new("package-operation", payload, profileDir ?? Settings.Dir, null), elevated: true, cancel).ConfigureAwait(false);
+        MaintenanceReply reply;
+        try { reply = await client.Start(new("package-operation", payload, profileDir ?? Settings.Dir, null), elevated: true, cancel, prompt: !unattended).ConfigureAwait(false); }
+        catch (IOException) when (unattended) { return new(PackageOperationOutcome.NeedsAdmin, -1, NoAdminSession); }
         if (!reply.Ok)
         {
             bool adminCancelled = reply.Message.Contains("Administrator permission cancelled", StringComparison.OrdinalIgnoreCase);
@@ -555,6 +586,7 @@ internal sealed class PackageQueue
             PackageOperationOutcome.Cancelled or PackageOperationOutcome.AdminCancelled => PackageQueueState.Cancelled,
             PackageOperationOutcome.BlockedFork => PackageQueueState.BlockedFork,
             PackageOperationOutcome.BlockedIgnored => PackageQueueState.BlockedIgnored,
+            PackageOperationOutcome.NeedsAdmin when item.Unattended => PackageQueueState.Deferred,
             _ => PackageQueueState.Failed,
         };
         item.Completion.TrySetResult(result);

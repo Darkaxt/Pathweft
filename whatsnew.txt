@@ -1,6 +1,10 @@
 # Every release's notes, newest first, shown by What's new (WhatsNewWindow.cs).
 # "## version | date | title", then the notes: "- " a point, a line in ** ** a heading, anything else a paragraph.
 
+## 1.1.251 | 2026-12-17 | Programs update by themselves
+- **Windows apps**: programs from WinGet, Scoop, Chocolatey, Cargo and .NET tools now update by themselves in the background every 6 hours, without opening Maintenance. Your forks, ignored, paused and pinned apps are never touched; updates that need administrator rights wait for Pathweft's administrator session instead of asking. Turn it off with "Update programs automatically" in the filter pane, which also shows what the last check did.
+- **Thermals**: Components lists the internal drives first, then the USB ones.
+
 ## 1.1.250 | 2026-12-17 | The USB drive temperature on more enclosures
 - **Thermals**: the USB SSD temperature from 1.1.249 now also works with a portable SSD's bridge that smartmontools doesn't list yet (USB ID 0781:55AF), so Components and Performance show its temperature instead of "--".
 

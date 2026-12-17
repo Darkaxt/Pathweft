@@ -19,7 +19,7 @@ internal sealed class MaintenanceClient : IAsyncDisposable
     Task disposal;
     readonly CancellationTokenSource stopped=new();
     internal bool Connected=>writer!=null;
-    internal async Task<MaintenanceReply> Start(MaintenanceRequest request,bool elevated,CancellationToken cancel=default)
+    internal async Task<MaintenanceReply> Start(MaintenanceRequest request,bool elevated,CancellationToken cancel=default,bool prompt=true)
     {
         string name="Pathweft-Maintenance-"+Environment.ProcessId+"-"+Guid.NewGuid().ToString("N");
         pipe=new(name,PipeDirection.InOut,1,PipeTransmissionMode.Byte,PipeOptions.Asynchronous|PipeOptions.CurrentUserOnly);
@@ -30,7 +30,7 @@ internal sealed class MaintenanceClient : IAsyncDisposable
         {
             if(elevated)
             {
-                session=await AdministratorSession.Open(name,"maintenance",cancel,enable:request.Action is not ("list" or "space" or "copy-file" or "disk-health" or "security-check" or "boots" or "process-metadata")).ConfigureAwait(false);
+                session=await AdministratorSession.Open(name,"maintenance",cancel,enable:prompt&&request.Action is not ("list" or "space" or "copy-file" or "disk-health" or "security-check" or "boots" or "process-metadata")).ConfigureAwait(false);
                 sessionStop=session.Stopped.Register(()=>{stopped.Cancel();pipe.Dispose();});
             }
             else
