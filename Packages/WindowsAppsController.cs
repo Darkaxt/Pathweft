@@ -77,6 +77,8 @@ internal sealed class WindowsAppsController
     readonly Dictionary<string, PackageDetails> detailsCache = new(StringComparer.OrdinalIgnoreCase);
     DateTime? updatesLoadedAt, installedLoadedAt;
     string[] currentWarnings = [];
+    // Issue 126: set when the fork list exists but can't be read; shown in the warning banner, writers refuse.
+    string forkProblem = "";
     readonly WrapPanel warningChips = new();
     string warningJoined = "";
     bool updatingChecks;
@@ -386,10 +388,13 @@ internal sealed class WindowsAppsController
         installedLoadedAt = DateTime.Now;
 
         var ignores = PackagePolicyStore.LoadIgnores();
-        var (updates, updWarn) = PackageEngine.FilterUpdates(rawUpdates, InstalledEntries, PackagePolicyStore.LoadForks(), ignores);
+        var loadedForks = PackagePolicyStore.TryLoadForks(out forkProblem);
+        var (updates, updWarn) = PackageEngine.FilterUpdates(rawUpdates, InstalledEntries, loadedForks, ignores);
         // MAINT-67: an update that would overwrite a fork of the app is added to My forks and held.
+        // Issue 126: not while the fork list can't be read (nothing is written; installs and updates are held).
         var installedNow = InstalledEntries;
-        var held = await Task.Run(() => PackageForkDetector.Apply(PackageForkDetector.Detect(updates, installedNow, s47bApps ?? [])), token);
+        var held = forkProblem.Length > 0 ? Array.Empty<PackageForkDetector.Finding>()
+            : await Task.Run(() => PackageForkDetector.Apply(PackageForkDetector.Detect(updates, installedNow, s47bApps ?? [])), token);
         if (held.Length > 0)
         {
             var heldKeys = held.Select(f => f.Entry.Key).ToHashSet(StringComparer.OrdinalIgnoreCase);
@@ -413,9 +418,29 @@ internal sealed class WindowsAppsController
         string q = SearchBox.Text.Trim();
         if (q.Length == 0) { DiscoverEntries = []; RenderCurrentTab(); return; }
         var selectedManagers = searchInBoxes.Where(kv => kv.Value.IsChecked == true).Select(kv => kv.Key).ToArray();
-        var (entries, warnings) = await PackageEngine.SearchAsync(PackageRunner.Current, Statuses, q, selectedManagers, loadCts.Token);
-        DiscoverEntries = entries;
-        currentWarnings = warnings;
+        // Issue 39: started fire-and-forget, so a failure is shown here instead of leaving the old results silently.
+        try
+        {
+#if DEBUG
+            if (DiscoverFailureForVerification != null) throw DiscoverFailureForVerification;
+#endif
+            var (entries, warnings) = await PackageEngine.SearchAsync(PackageRunner.Current, Statuses, q, selectedManagers, loadCts.Token);
+            DiscoverEntries = entries;
+            currentWarnings = warnings;
+        }
+        catch (OperationCanceledException) { return; }
+        catch (Exception ex)
+        {
+            DiscoverEntries = [];
+            currentWarnings = ["Search failed: " + ex.Message];
+        }
+        RenderCurrentTab();
+    }
+
+    void ShowRefreshFailure(Exception ex)
+    {
+        managersLoading = false;
+        currentWarnings = [.. currentWarnings, "Refresh failed: " + ex.Message];
         RenderCurrentTab();
     }
 
@@ -431,6 +456,7 @@ internal sealed class WindowsAppsController
             await LoadAllAsync(s47b, token);
         }
         catch (OperationCanceledException) { }
+        catch (Exception ex) { ShowRefreshFailure(ex); }
     }
 
     void UpdateBadge()
@@ -562,6 +588,7 @@ internal sealed class WindowsAppsController
             await LoadAllAsync(s47b, token);
         }
         catch (OperationCanceledException) { }
+        catch (Exception ex) { ShowRefreshFailure(ex); }
     }
 
     void SetAllSourcesChecked(bool value)
@@ -577,7 +604,7 @@ internal sealed class WindowsAppsController
         if (host.Category != "Windows apps") return;
         BuildColumns();
 
-        var forks = PackagePolicyStore.LoadForks();
+        var forks = PackagePolicyStore.TryLoadForks(out forkProblem);
         PackageEntry[] sourceEntries = ActiveTab switch
         {
             WindowsAppsTab.Discover => DiscoverEntries,
@@ -661,11 +688,14 @@ internal sealed class WindowsAppsController
     void UpdateBanners(MaintenanceRow[] allRows)
     {
         bool noManagers = Statuses.Length > 0 && Statuses.All(s => s.State != PackageManagerState.Ready);
-        if (currentWarnings.Length > 0)
+        string[] shown = forkProblem.Length > 0
+            ? [ForkProblemWarning(forkProblem), .. currentWarnings]
+            : currentWarnings;
+        if (shown.Length > 0)
         {
-            warningJoined = "Partial results — " + string.Join("; ", currentWarnings);
+            warningJoined = "Partial results — " + string.Join("; ", shown);
             warningChips.Children.Clear(); warningChips.Children.Add(warningText);
-            foreach (var warning in currentWarnings)
+            foreach (var warning in shown)
             {
                 string first = warning.Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries).FirstOrDefault() ?? warning;
                 var chip = PerformanceDetailBar.Chip(first.Length > 60 ? first[..57] + "…" : first.TrimEnd('.'), "TransferWarn");
@@ -923,7 +953,7 @@ internal sealed class WindowsAppsController
     {
         var entries = rows.Where(r => r?.Entry != null).Select(r => r.Entry).ToArray();
         if (entries.Length == 0) return;
-        var forks = PackagePolicyStore.LoadForks();
+        var forks = PackagePolicyStore.TryLoadForks(out forkProblem);
         var savedOpts = PackagePolicyStore.LoadOptions();
 
         var confirmList = entries.Select(e =>
@@ -993,7 +1023,7 @@ internal sealed class WindowsAppsController
 
     internal void ApplyPolicyFiltersNow()
     {
-        var forks = PackagePolicyStore.LoadForks();
+        var forks = PackagePolicyStore.TryLoadForks(out forkProblem);
         var ignores = PackagePolicyStore.LoadIgnores();
         UpdateEntries = UpdateEntries.Where(u => !PackageGate.IsUpdateHidden(u, forks, ignores)).ToArray();
         UpdateBadge();
@@ -1004,7 +1034,7 @@ internal sealed class WindowsAppsController
     {
         if (row?.Entry == null) return;
         var e = row.Entry;
-        var forks = PackagePolicyStore.LoadForks().ToList();
+        if (!TryLoadForksForEdit(out var forks)) return;
         forks.RemoveAll(f => f.Manager.Equals(e.Manager.ToString(), StringComparison.OrdinalIgnoreCase)
             && f.PackageId.Equals(e.Id, StringComparison.OrdinalIgnoreCase));
         forks.Add(new ForkEntry(e.Manager.ToString(), e.Id, e.InstallLocation, note));
@@ -1057,7 +1087,7 @@ internal sealed class WindowsAppsController
     {
         if (row?.Entry == null) return;
         var e = row.Entry;
-        var forks = PackagePolicyStore.LoadForks().ToList();
+        if (!TryLoadForksForEdit(out var forks)) return;
         if (row.IsFork)
         {
             forks.RemoveAll(f => (f.Manager.Equals("Any", StringComparison.OrdinalIgnoreCase) || f.Manager.Equals(e.Manager.ToString(), StringComparison.OrdinalIgnoreCase))
@@ -1068,6 +1098,22 @@ internal sealed class WindowsAppsController
         else
         {
             OpenForksDialog(new ForkEntry(e.Manager.ToString(), e.Id, e.InstallLocation, ""));
+        }
+    }
+
+    static string ForkProblemWarning(string problem) =>
+        char.ToUpperInvariant(problem[0]) + problem[1..] + ". Installs and updates wait until it can be read; nothing was changed.";
+
+    // Issue 126: writers never save after a failed load, so an unreadable list is never replaced.
+    bool TryLoadForksForEdit(out List<ForkEntry> forks)
+    {
+        try { forks = PackagePolicyStore.LoadForks().ToList(); forkProblem = ""; return true; }
+        catch (ForkPolicyUnreadableException ex)
+        {
+            forks = null;
+            forkProblem = ex.Message;
+            RenderCurrentTab();
+            return false;
         }
     }
 
@@ -1148,6 +1194,10 @@ internal sealed class WindowsAppsController
             ApplyViewFilter();
         }
     }
+    internal Exception DiscoverFailureForVerification;
+    internal string ForkProblemForVerification => forkProblem;
+    internal string WarningTextForVerification => WarningBanner.Visibility == Visibility.Visible ? warningJoined : "";
+    internal void MarkForkForVerification(MaintenanceRow row) => MarkForkNow(row);
     internal void SetAllSourcesCheckedForVerification(bool value) => SetAllSourcesChecked(value);
     internal void SetSearchInForVerification(PackageManagerId id, bool isChecked)
     {

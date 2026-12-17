@@ -117,10 +117,13 @@ public partial class MainWindow
         // answers at first: no device entries and no fan interface, so the earlier checks see only the fixture's fans.
         File.WriteAllText(FlydigiFake(root), FlydigiState(false, false, ConsoleSid, new()));
         File.WriteAllText(FanWmiFake(root), "{\"methods\":{}}");
+        // THERM-36, THERM-37: no drives until the drive checks write some.
+        File.WriteAllText(DrivesFake(root), "[]");
+        ThermalsHost.DrivesEvery = TimeSpan.FromSeconds(1);
         Process Service()
         {
             var start = new ProcessStartInfo(exe) { UseShellExecute = false, CreateNoWindow = true, RedirectStandardInput = true, RedirectStandardOutput = true, RedirectStandardError = true };
-            foreach (var a in new[] { "run", "--console", "--pipe", pipe, "--data", data, "--fixture", fixture, "--step-ms", "200", "--cooler-fake", coolerLog, "--thrm-pipe", thrmPipe, "--laptop-fake", LaptopFake(root), "--flydigi-fake", FlydigiFake(root), "--fan-wmi-fake", FanWmiFake(root) }) start.ArgumentList.Add(a);
+            foreach (var a in new[] { "run", "--console", "--pipe", pipe, "--data", data, "--fixture", fixture, "--step-ms", "200", "--cooler-fake", coolerLog, "--thrm-pipe", thrmPipe, "--laptop-fake", LaptopFake(root), "--flydigi-fake", FlydigiFake(root), "--fan-wmi-fake", FanWmiFake(root), "--drives-fake", DrivesFake(root) }) start.ArgumentList.Add(a);
             var p = Process.Start(start)!;
             p.OutputDataReceived += (_, _) => { }; p.ErrorDataReceived += (_, e) => { if (e.Data != null) lock (errors) errors.AppendLine(e.Data); };
             p.BeginOutputReadLine(); p.BeginErrorReadLine();
@@ -546,6 +549,10 @@ public partial class MainWindow
                 await CoolerClient.SetAsync(new { enabled = false }, CancellationToken.None);
             }
 
+            // THERM-36, THERM-37: the drive watch's parsers and baseline, then the console service's watch on the fake drives.
+            VerifyDriveData(check);
+            await VerifyDriveWatch(root, ThermalsHost.Current, (done, ms) => UntilAsync(done, ms), check);
+
             ThermalsHost.Stop();
             check(ThermalsHost.Current == null, "THERM-05 the helper's thermals end with it");
 
@@ -622,6 +629,7 @@ public partial class MainWindow
         }
         finally
         {
+            ThermalsHost.DrivesEvery = TimeSpan.FromMinutes(10);
             ThermalsHost.Stop();
             if (!service.HasExited) await StopService(service);
             service.Dispose();

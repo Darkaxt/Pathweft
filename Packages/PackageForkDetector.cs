@@ -129,8 +129,11 @@ internal static class PackageForkDetector
     internal static Finding[] Apply(Finding[] findings, string profileDir = null)
     {
         if (findings.Length == 0) return [];
+        // Issue 126: an unreadable fork list is never rewritten; nothing is added (installs and updates are held anyway).
+        List<ForkEntry> forks;
+        try { forks = PackagePolicyStore.LoadForks(profileDir).ToList(); }
+        catch (ForkPolicyUnreadableException) { return []; }
         var detected = LoadDetected(profileDir);
-        var forks = PackagePolicyStore.LoadForks(profileDir).ToList();
         bool changed = false;
         List<Finding> protectedNow = [];
         foreach (var f in findings)

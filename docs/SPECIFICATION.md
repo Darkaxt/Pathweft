@@ -1,6 +1,16 @@
 # Pathweft specification
 
-Version 1.208 - 2026-12-17. Owner: Darkaxt.
+Version 1.209 - 2026-12-17. Owner: Darkaxt.
+
+### USB drive temperatures, drive media errors, fork protection and the Control D settings' look (S220)
+
+Owner (2026-12-17): "When is the temperature measurement fix, and the other requests, going to be integrated? You are just focusing on a single tiny improvement at a time". One release carries the USB drive temperature (GitHub issue 127), the media error watch (issue 128), the fork list failing closed (issue 126), the elevated package path hardening (issue 39) and the Control D settings' theming (owner screenshots: a white token field, stock grey choices, Check wrapping to its own line). Spec 1.209 adds THERM-36 and THERM-37 (docs/THERMALS.md), MAINT-107, MAINT-108 and SERVICES-06.
+
+| ID | Required behavior and acceptance |
+| --- | --- |
+| MAINT-107 | The fork list fails closed (issue 126). A missing My forks file means no forks. A file that can't be read or parsed (locked, access denied, damaged, empty result) holds every install and update with "Not run: your fork list can't be read (<reason>). Installs and updates wait until it can be read; nothing was changed." at enqueue, at dispatch and inside the elevated worker; uninstalls are unaffected. Windows apps shows the reason in its partial-results banner; My forks, Mark as fork, the fork toggle and automatic fork detection never write while the list can't be read, and the file is never replaced by an empty one. Acceptance: the maintenance-packages scenario covers a missing, locked, access-denied and damaged list, a list turning unreadable after enqueue (held at dispatch), no writes while unreadable (bytes and time unchanged) and the original fork still blocked once readable. |
+| MAINT-108 | Elevated package paths (issue 39). As administrator the package worker runs a manager only from a machine-wide install: a program inside the user's folders, or in a file or folder non-administrators can change, is refused with a message saying why (WinGet uses the App Installer package's own program). A fork matched only by its install folder can't block an install from Discover; Help says so and to add the package ID. Discover search and refresh failures show in the partial-results banner. Acceptance: the worker refuses a manager from a fixture user folder and runs nothing; a Discover search failure shows in the banner. |
+| SERVICES-06 | Settings → Services → Control D in the settings' look: the token field in the folder routes' field style (fill, edge, corners, accent focus edge) with Save, Remove and Check on its row, and the endpoint and days choices in the settings' choice style. Acceptance: the Control D scenario finds the styles applied and Check on the token's row. |
 
 ### The Start menu's menus with pictures and in its colours (S219)
 

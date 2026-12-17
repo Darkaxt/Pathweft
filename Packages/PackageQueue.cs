@@ -208,10 +208,8 @@ internal sealed class PackageQueue
         else Items.Add(item);
 
         // MAINT-59 point (2): Hard gate at queue time.
-        var forks = PackagePolicyStore.LoadForks(profileDir);
-        var ignores = PackagePolicyStore.LoadIgnores(profileDir);
         string targetVer = !string.IsNullOrWhiteSpace(item.Options.Version) ? item.Options.Version : entry.NewVersion;
-        var decision = PackageGate.Check(entry.Manager, entry.Id, targetVer, entry.InstallLocation, operation, forks, ignores);
+        var decision = PackageGate.CheckStored(entry.Manager, entry.Id, targetVer, entry.InstallLocation, operation, profileDir);
         if (!decision.Allowed)
         {
             item.State = decision.Outcome == PackageOperationOutcome.BlockedFork
@@ -348,10 +346,8 @@ internal sealed class PackageQueue
             mgrHeld = true;
 
             // MAINT-59 point (3): Re-apply hard gate at operation start.
-            var forks = PackagePolicyStore.LoadForks(profileDir);
-            var ignores = PackagePolicyStore.LoadIgnores(profileDir);
             string targetVer = !string.IsNullOrWhiteSpace(item.Options.Version) ? item.Options.Version : item.Entry.NewVersion;
-            var decision = PackageGate.Check(item.Manager, item.PackageId, targetVer, item.InstallLocation, item.Operation, forks, ignores);
+            var decision = PackageGate.CheckStored(item.Manager, item.PackageId, targetVer, item.InstallLocation, item.Operation, profileDir);
             if (!decision.Allowed)
             {
                 Finish(item, new(decision.Outcome, -1, decision.Reason));

@@ -40,7 +40,7 @@ internal static class Program
         var options = new Dictionary<string, string>(StringComparer.Ordinal);
         for (int i = 2; i < args.Length; i += 2)
         {
-            if (i + 1 == args.Length || args[i] is not ("--pipe" or "--data" or "--fixture" or "--step-ms" or "--cooler-fake" or "--thrm-pipe" or "--laptop-fake" or "--flydigi-fake" or "--fan-wmi-fake") || !options.TryAdd(args[i], args[i + 1]))
+            if (i + 1 == args.Length || args[i] is not ("--pipe" or "--data" or "--fixture" or "--step-ms" or "--cooler-fake" or "--thrm-pipe" or "--laptop-fake" or "--flydigi-fake" or "--fan-wmi-fake" or "--drives-fake") || !options.TryAdd(args[i], args[i + 1]))
                 throw new ArgumentException("Invalid console options.");
         }
         if (!options.TryGetValue("--pipe", out string pipe) || string.IsNullOrWhiteSpace(pipe) || pipe.Contains('\\') || pipe.Contains('/') ||
@@ -60,13 +60,15 @@ internal static class Program
         // Nor the cooler's device entries or the laptop's WMI fan methods (THERM-32): only fixtures.
         options.TryGetValue("--flydigi-fake", out string flydigiFake);
         options.TryGetValue("--fan-wmi-fake", out string fanWmiFake);
+        // Nor the drives (THERM-36, THERM-37): without --drives-fake the console instance runs no drive watch at all.
+        options.TryGetValue("--drives-fake", out string drivesFake);
         Directory.CreateDirectory(directory);
         using var stop = new CancellationTokenSource();
         ConsoleCancelEventHandler handler = (_, e) => { e.Cancel = true; stop.Cancel(); };
         Console.CancelKeyPress += handler;
         try
         {
-            var run = Run(directory, pipe, fixture, step, stop.Token, console: true, coolerFake, thrmPipe, laptopFake, flydigiFake, fanWmiFake);
+            var run = Run(directory, pipe, fixture, step, stop.Token, console: true, coolerFake, thrmPipe, laptopFake, flydigiFake, fanWmiFake, drivesFake);
             var input = Task.Run(() => { while (!stop.IsCancellationRequested && Console.ReadLine() != null) { } });
             Task.WhenAny(run, input).GetAwaiter().GetResult();
             stop.Cancel();
@@ -79,7 +81,7 @@ internal static class Program
     public static volatile Cooler.CoolerControl ActiveCooler;
 
     public static async Task Run(string directory, string pipe, string fixture, int step, CancellationToken stop, bool console = false,
-        string coolerFake = null, string thrmPipe = null, string laptopFake = null, string flydigiFake = null, string fanWmiFake = null)
+        string coolerFake = null, string thrmPipe = null, string laptopFake = null, string flydigiFake = null, string fanWmiFake = null, string drivesFake = null)
     {
         var log = new ServiceLog(directory);
         Func<Cooler.ICoolerLink> open = !console ? Cooler.HidCoolerLink.Open : coolerFake == null ? null : () => new Cooler.FakeCoolerLink(coolerFake);
@@ -102,12 +104,15 @@ internal static class Program
         Task server = Protocol.Listen(pipe, console, sampler.Dispatch, log, lifetime.Token);
         if (server.IsCompleted) { await server.ConfigureAwait(false); return; }
         Task sample = Task.Factory.StartNew(() => sampler.Run(lifetime.Token), CancellationToken.None, TaskCreationOptions.LongRunning, TaskScheduler.Default);
+        // THERM-36, THERM-37: the drive watch on its own thread at storage cadence; the console instance only with its fake.
+        var drives = !console || drivesFake != null ? new DriveWatch(directory, log, drivesFake) : null;
+        Task watch = drives == null ? Task.CompletedTask : Task.Factory.StartNew(() => drives.Run(lifetime.Token), CancellationToken.None, TaskCreationOptions.LongRunning, TaskScheduler.Default);
         log.Write("Started " + Version);
         try { await Task.WhenAny(sample, server).ConfigureAwait(false); }
         finally
         {
             lifetime.Cancel();
-            try { await Task.WhenAll(sample, server).ConfigureAwait(false); }
+            try { await Task.WhenAll(sample, server, watch).ConfigureAwait(false); }
             finally { ActiveCooler = null; log.Write("Stopped"); }
         }
     }
@@ -178,7 +183,8 @@ internal sealed class HardwareService : ServiceBase
         else info.Create(acl);
         foreach (string name in new[] { "history-10s.bin", "history-60s.bin", "history-3600s.bin", "spikes.csv", "config.json", "service.log", "service.log.1",
             "history-10s.bin.tmp", "history-60s.bin.tmp", "history-3600s.bin.tmp", "config.json.tmp", "cooler.json", "cooler.json.tmp",
-            "fans-10s.bin", "fans-60s.bin", "fans-3600s.bin", "fans-10s.bin.tmp", "fans-60s.bin.tmp", "fans-3600s.bin.tmp", "timeline.jsonl", "timeline.jsonl.tmp" })
+            "fans-10s.bin", "fans-60s.bin", "fans-3600s.bin", "fans-10s.bin.tmp", "fans-60s.bin.tmp", "fans-3600s.bin.tmp", "timeline.jsonl", "timeline.jsonl.tmp",
+            DriveWatch.FileName, DriveWatch.FileName + ".tmp", DriveWatch.FileName + ".bad" })
         {
             var file = new FileInfo(Path.Combine(directory, name));
             if (!Path.Exists(file.FullName)) continue;

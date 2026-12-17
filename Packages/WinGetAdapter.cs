@@ -70,6 +70,18 @@ internal sealed partial class WinGetAdapter : IPackageManagerAdapter
         return null;
     }
 
+    // Issue 39: the App Installer package's own winget.exe (under Program Files\WindowsApps), not the per-user alias,
+    // for the elevated worker. Null when it is not installed or not visible to this runner.
+    internal static string MachineWideExecutable(IPackageProcessRunner runner)
+    {
+        foreach (string dir in ReadAppInstallerInstallDirectories())
+        {
+            string candidate = Path.Join(dir, "winget.exe");
+            if (runner.FileExists(candidate)) return candidate;
+        }
+        return null;
+    }
+
     static IReadOnlyList<string> ReadAppInstallerInstallDirectories()
     {
         List<(Version Version, string Directory)> matches = [];

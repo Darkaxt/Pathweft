@@ -1,6 +1,12 @@
 # Every release's notes, newest first, shown by What's new (WhatsNewWindow.cs).
 # "## version | date | title", then the notes: "- " a point, a line in ** ** a heading, anything else a paragraph.
 
+## 1.1.249 | 2026-12-17 | USB drive temperatures and drive errors
+- **Thermals**: NVMe drives in USB enclosures with an ASMedia bridge show their temperature in Components and in Performance's drive health, read from the drive through the bridge.
+- **Drive health**: the hardware service watches every NVMe drive's media error count. Performance shows the count, how much it rose since Pathweft first saw the drive, and when it last checked; with alerts on, each rise is told once with what to do.
+- **Windows apps**: if your fork list can't be read, installs and updates wait and say why instead of running without it. As administrator, package managers installed in your user folders are not run. Discover search failures show in the banner.
+- **Settings**: Services → Control D's token field and choices match the rest of Settings, and Check sits on the token's row.
+
 ## 1.1.248 | 2026-12-17 | The Start menu's menus in its colours
 - **Start menu**: right-clicking a program shows a picture beside each command (the Windows shield on Run as administrator), and that menu and the power button's menu take the Start menu's own colours.
 

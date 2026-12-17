@@ -508,21 +508,27 @@
             <!-- CTRLD-01: Control D, read with a token kept in Windows Credential Manager. -->
             <StackPanel x:Name="ServicesControlDPane" Visibility="Collapsed">
             <CheckBox x:Name="ControlDBox" Content="Show Control D in the Network view" Click="ControlD_Click" ToolTip="A Control D widget and tab beside Traffic Monitor, Protect and Network Scanner, with Control D's DNS decisions collected in the background every minute"/>
-            <WrapPanel Margin="0,8,0,0">
-              <TextBlock Text="API token" Width="110" VerticalAlignment="Center"/>
-              <PasswordBox x:Name="ControlDToken" Width="220" MinHeight="28" VerticalContentAlignment="Center" Margin="0,0,0,4" AutomationProperties.Name="Control D API token" ToolTip="A Read or Write token from Control D's Preferences, API (a Write token also reads). Pathweft keeps it in Windows Credential Manager only."/>
-              <Button x:Name="ControlDSave" Content="Save" Style="{StaticResource Tab}" Margin="8,0,0,4" Click="ControlDSave_Click"/>
-              <Button x:Name="ControlDRemove" Content="Remove" Style="{StaticResource Tab}" Margin="4,0,0,4" Click="ControlDRemove_Click"/>
-              <Button x:Name="ControlDCheck" Content="Check" Style="{StaticResource Tab}" Margin="4,0,0,4" Click="ControlDCheck_Click" ToolTip="Read the account and its endpoints from Control D"/>
-            </WrapPanel>
+            <!-- SERVICES-06: the token field, its buttons and the two choices in the settings' look, on one row each -->
+            <Grid Margin="0,10,0,0">
+              <Grid.ColumnDefinitions><ColumnDefinition Width="110"/><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+              <TextBlock Text="API token" VerticalAlignment="Center"/>
+              <PasswordBox x:Name="ControlDToken" Grid.Column="1" Style="{StaticResource SettingsSecret}" AutomationProperties.Name="Control D API token" ToolTip="A Read or Write token from Control D's Preferences, API (a Write token also reads). Pathweft keeps it in Windows Credential Manager only."/>
+              <StackPanel Grid.Column="2" Orientation="Horizontal" Margin="6,0,0,0">
+                <Button x:Name="ControlDSave" Content="Save" Style="{StaticResource Tab}" Click="ControlDSave_Click"/>
+                <Button x:Name="ControlDRemove" Content="Remove" Style="{StaticResource Tab}" Click="ControlDRemove_Click"/>
+                <Button x:Name="ControlDCheck" Content="Check" Style="{StaticResource Tab}" Click="ControlDCheck_Click" ToolTip="Read the account and its endpoints from Control D"/>
+              </StackPanel>
+            </Grid>
             <ItemsControl x:Name="ControlDChips" ItemTemplate="{StaticResource ServiceChipTemplate}" ItemsPanel="{StaticResource ServiceChipPanel}" Margin="0,6,0,2" AutomationProperties.Name="Control D state" AutomationProperties.LiveSetting="Polite"/>
             <DockPanel Margin="0,4,0,0" LastChildFill="False">
               <TextBlock Text="Main endpoint" Width="110" VerticalAlignment="Center"/>
-              <ComboBox x:Name="ControlDEndpointBox" Width="260" DisplayMemberPath="Name" SelectionChanged="ControlDEndpoint_Changed" AutomationProperties.Name="Main Control D endpoint" ToolTip="Its log is collected over the kept days; the other endpoints over the last 2 hours"/>
+              <ComboBox x:Name="ControlDEndpointBox" Width="260" Style="{StaticResource PreviewClipCombo}" SelectionChanged="ControlDEndpoint_Changed" AutomationProperties.Name="Main Control D endpoint" ToolTip="Its log is collected over the kept days; the other endpoints over the last 2 hours">
+                <ComboBox.ItemTemplate><DataTemplate><TextBlock Text="{Binding Name}" TextTrimming="CharacterEllipsis"/></DataTemplate></ComboBox.ItemTemplate>
+              </ComboBox>
             </DockPanel>
             <DockPanel Margin="0,6,0,0" LastChildFill="False">
               <TextBlock Text="Keep the log" Width="110" VerticalAlignment="Center"/>
-              <ComboBox x:Name="ControlDDaysBox" Width="120" SelectionChanged="ControlDDays_Changed" AutomationProperties.Name="Days of Control D's log kept" ToolTip="Control D keeps its log for a month; Pathweft keeps what it collected this long"/>
+              <ComboBox x:Name="ControlDDaysBox" Width="160" Style="{StaticResource PreviewClipCombo}" SelectionChanged="ControlDDays_Changed" AutomationProperties.Name="Days of Control D's log kept" ToolTip="Control D keeps its log for a month; Pathweft keeps what it collected this long"/>
             </DockPanel>
             </StackPanel>
           </StackPanel>

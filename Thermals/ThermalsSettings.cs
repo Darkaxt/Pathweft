@@ -20,7 +20,8 @@ internal static class ThermalsSettings
         bool Readout, bool Alerts, string[] Metrics, int FontSize, int? OffsetFromRight,
         int CpuWarn, int CpuHot, int GpuWarn, int GpuHot,
         bool AlertCpu, int AlertCpuTemp, bool AlertGpu, int AlertGpuTemp, int AlertSeconds, bool AlertStability,
-        DateTimeOffset? StabilityAck, DateTimeOffset? StabilityNotified, int SpikeJump, int SpikeHot)
+        DateTimeOffset? StabilityAck, DateTimeOffset? StabilityNotified, int SpikeJump, int SpikeHot,
+        bool AlertDrives = true, long DrivesNotified = 0)
     {
         internal (int Warn, int Hot)? Thresholds(string metric) => metric switch
         {
@@ -46,7 +47,9 @@ internal static class ThermalsSettings
             Int("cpuwarn", 75, 40, 110), Int("cpuhot", 85, 40, 110), Int("gpuwarn", 75, 40, 110), Int("gpuhot", 83, 40, 110),
             Bool("alertcpu", true), Int("alertcputemp", 88, 50, 110), Bool("alertgpu", true), Int("alertgputemp", 85, 50, 110),
             Int("alertseconds", 10, 1, 600), Bool("alertstability", true), Time("stabilityack"), Time("stabilitynotified"),
-            Int("spikejump", 10, 3, 40), Int("spikehot", 85, 50, 110));
+            Int("spikejump", 10, 3, 40), Int("spikehot", 85, 50, 110),
+            // THERM-37: a drive's media error count rising, and the last service event already told.
+            Bool("alertdrives", true), map.TryGetValue("drivesnotified", out var dn) && long.TryParse(dn, NumberStyles.Integer, CultureInfo.InvariantCulture, out long seen) && seen >= 0 ? seen : 0);
     }
 
     static Dictionary<string, string> ReadMap()

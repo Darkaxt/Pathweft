@@ -107,13 +107,14 @@ public partial class SettingsWindow
 
         ThermalsHeading("Alerts");
         ThermalsHelperCheck("Alerts in the notification area", "alerts", v.Alerts,
-            "A Pathweft icon in the notification area that tells you when the CPU or GPU stays hot, and about new stability events.");
+            "A Pathweft icon in the notification area that tells you when the CPU or GPU stays hot, about new stability events, and when a drive's media error count rises.");
         ThermalsCheck("CPU stays hot", "alertcpu", v.AlertCpu);
         ThermalsChoice("CPU alert at", "alertcputemp", v.AlertCpuTemp, Enumerable.Range(50, 61).Select(n => (n + " °C", n)).ToArray());
         ThermalsCheck("GPU stays hot", "alertgpu", v.AlertGpu);
         ThermalsChoice("GPU alert at", "alertgputemp", v.AlertGpuTemp, Enumerable.Range(50, 61).Select(n => (n + " °C", n)).ToArray());
         ThermalsChoice("For at least", "alertseconds", v.AlertSeconds, new[] { 5, 10, 15, 30, 60, 120, 300 }.Select(n => (n < 60 ? n + " seconds" : n / 60 + (n == 60 ? " minute" : " minutes"), n)).ToArray());
         ThermalsCheck("Stability events (hardware errors, crashes, unexpected shutdowns)", "alertstability", v.AlertStability);
+        ThermalsCheck("A drive's media error count rises", "alertdrives", v.AlertDrives);
 
         // THERM-20: the cooler control lives in the hardware service (cooler.json), not in thermals.txt.
         coolerHeading = ThermalsHeading("Cooler");

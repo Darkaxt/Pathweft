@@ -113,6 +113,8 @@ internal sealed class Sampler
                     // Verification: while <fixture>.temp exists ("cpu gpu") its temperatures replace the fixture's.
                     if (source != null && FixtureTemps(fixture + ".temp") is (float cpu, float gpu, var gpuKey)) reading = reading with { CpuTemp = cpu, GpuTemp = gpu, GpuTempKey = gpuKey ?? reading.GpuTempKey };
                     if (fanSample is { } fans && Stopwatch.GetElapsedTime(fans.Stamp) < FanFresh) reading = reading with { Fans = [.. reading.Fans ?? [], .. fans.Fans] };
+                    // THERM-36: USB drives the drive watch read; the fixture's parts by their disk number (the reader matches names).
+                    if (DriveWatch.Current is { } watch) reading = reading with { Parts = watch.Fill(reading.Parts ?? [], byNumber: source != null) };
                     var now = DateTimeOffset.UtcNow;
                     lock (sync)
                     {
@@ -203,6 +205,9 @@ internal sealed class Sampler
         // Cooler operations can wait on the device for seconds: they never hold the sampler's lock.
         if (cooler != null && request.GetProperty("op").GetString() is string op && op.StartsWith("cooler_", StringComparison.Ordinal))
             return cooler.Dispatch(request);
+        // THERM-36, THERM-37: the drives the drive watch read, and the tracked media error counts; read-only.
+        if (request.GetProperty("op").GetString() == "drives")
+            return DriveWatch.Current?.Answer() ?? new { ok = true, drives = Array.Empty<object>(), tracked = Array.Empty<object>() };
         lock (sync)
         {
             return request.GetProperty("op").GetString() switch

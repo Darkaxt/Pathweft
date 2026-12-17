@@ -48,6 +48,10 @@ internal static class HardwareClient
 
     internal static Task<JsonElement?> ResetMaxAsync(CancellationToken cancel) => Shared.RequestAsync("reset_max", null, cancel);
 
+    /// THERM-36, THERM-37: the drives the service read and their tracked media error counts.
+    internal static async Task<HardwareDrives> DrivesAsync(CancellationToken cancel)
+        => await Shared.RequestAsync("drives", null, cancel).ConfigureAwait(false) is { } root ? HardwareDrives.Parse(root) : null;
+
     // History metrics (THERMALS.md): the service keeps these four tiers deep. THERM-33: the fan speeds in RPM.
     internal static readonly string[] HistoryMetrics = ["cpu_temp", "cpu_load", "cpu_power", "gpu_temp", "gpu_load", "gpu_power", "gpu_mem_temp", "cooler_rpm", "cpu_fan_rpm", "gpu_fan_rpm"];
     internal static readonly TimeSpan HistoryKept = TimeSpan.FromDays(400);

@@ -15,7 +15,8 @@ internal sealed record DriveHealth(uint Disk,string Name,DateTimeOffset Observed
     double? TempC=null,double? WarnTempC=null,double? LifePercent=null,
     double? PowerOnHours=null,double? WrittenTB=null,string WindowsHealth=null,
     bool? SpareBelowThreshold=null,byte? CriticalWarning=null,string Source=null,
-    string Issue=null,bool PermissionRequired=false)
+    string Issue=null,bool PermissionRequired=false,
+    double? MediaErrors=null,FileExplorer.Thermals.DriveTracking Errors=null)
 {
     internal (string Text,string Level) Status=>
         WindowsHealth=="Unhealthy"||SpareBelowThreshold==true||LifePercent<=5||CriticalWarning is {} critical&&(critical&0x3d)!=0?("Back up this drive","bad"):
@@ -27,6 +28,7 @@ internal sealed record DriveHealth(uint Disk,string Name,DateTimeOffset Observed
         LifePercent is {} life?$"{life:0}% life remaining":null,
         PowerOnHours is {} hours?$"{hours:N0} h powered on":null,
         WrittenTB is {} written?$"{written:0.##} TB written":null,
+        MediaErrors is {} media?$"{media:N0} media errors":null,
         WindowsHealth is {} health?$"Windows: {health}":null}.Where(s=>s!=null));
 }
 
@@ -94,6 +96,17 @@ internal static class WindowsDriveHealth
         value=FromNvme(value,smart,identify);
         return value with{Source=value.Source==null?"NVMe SMART via Windows":value.Source+" + NVMe SMART",Issue=null,PermissionRequired=false};
     }
+    // THERM-36, THERM-37: the hardware service's reading of the same disk (number, read within 15 minutes): a USB drive's
+    // temperature through its bridge, and the tracked media error count with its baseline and history. Pathweft's own
+    // values come first; the service fills what Windows could not give.
+    internal static DriveHealth WithService(DriveHealth value,FileExplorer.Thermals.HardwareDrive drive)
+    {
+        if(drive==null||drive.Checked is not {} at||DateTimeOffset.UtcNow-at>TimeSpan.FromMinutes(15))return value;
+        bool temp=value.TempC==null&&drive.Temp!=null;
+        return value with{TempC=value.TempC??drive.Temp,MediaErrors=value.MediaErrors??drive.MediaErrors,Errors=drive.Tracked,
+            Source=temp?(value.Source==null?"NVMe SMART via the USB bridge":value.Source+" + NVMe SMART via the USB bridge"):value.Source,
+            Issue=temp||drive.MediaErrors!=null?null:value.Issue};
+    }
     // WMI represents an unsupported reliability property as DBNull, including
     // when an elevated query exposes a counter absent from the standard view.
     // Preserve that absence instead of converting it or inventing a zero.
@@ -106,7 +119,9 @@ internal static class WindowsDriveHealth
         return value with{TempC=kelvin>0?kelvin-273.15:value.TempC,WarnTempC=warning>0?warning-273.15:value.WarnTempC,
             LifePercent=Math.Max(0,100-smart[5]),SpareBelowThreshold=smart[3]<smart[4],CriticalWarning=smart[0],
             PowerOnHours=(double)BinaryPrimitives.ReadUInt128LittleEndian(smart[128..]),
-            WrittenTB=(double)BinaryPrimitives.ReadUInt128LittleEndian(smart[48..])*512000d/1e12};
+            WrittenTB=(double)BinaryPrimitives.ReadUInt128LittleEndian(smart[48..])*512000d/1e12,
+            // THERM-37: Media and Data Integrity Errors (bytes 160-175), not the Error Information Log Entries after it.
+            MediaErrors=(double)BinaryPrimitives.ReadUInt128LittleEndian(smart[160..])};
     }
     static byte[] Protocol(SafeFileHandle handle,uint type,uint request,int length,out int error)
     {

@@ -49,6 +49,9 @@ internal sealed class ThermalsHost : IDisposable
     HardwareSnapshot snapshot;
     bool busy, stabilityLoaded, disposed;
     DateTime lastStabilityNotice = DateTime.MinValue;
+    // THERM-37: the drives' media error counts are read from the service every 10 minutes while the alerts are on.
+    internal static TimeSpan DrivesEvery = TimeSpan.FromMinutes(10);
+    DateTime drivesRead = DateTime.MinValue;
 
     internal ThermalsSettings.Values Settings => settings;
     internal HardwareReading Reading => snapshot is { Stale: false } s ? s.Reading : HardwareReading.Empty;
@@ -120,8 +123,27 @@ internal sealed class ThermalsHost : IDisposable
             try { now = await HardwareClient.SnapshotAsync(cancel.Token); }
             catch (Exception error) when (error is InvalidOperationException or OperationCanceledException) { }
             if (!disposed) Accept(now);
+            if (!disposed && settings.Alerts && settings.AlertDrives && DateTime.UtcNow - drivesRead >= DrivesEvery) { drivesRead = DateTime.UtcNow; await CheckDrives(); }
         }
         finally { busy = false; }
+    }
+
+    /// THERM-37: one notice per rise the hardware service observed and Pathweft has not told yet (events carry increasing
+    /// ids; a service whose counts were reset starts its ids again, and then everything it holds is new).
+    async Task CheckDrives()
+    {
+        HardwareDrives drives = null;
+        using (var cancel = new CancellationTokenSource(TimeSpan.FromSeconds(3)))
+            try { drives = await HardwareClient.DrivesAsync(cancel.Token); }
+            catch (Exception error) when (error is InvalidOperationException or OperationCanceledException or IOException or System.Text.Json.JsonException) { }
+        if (drives == null || disposed) return;
+        long seen = settings.DrivesNotified, last = drives.LastId;
+        if (last < seen) seen = 0;
+        var fresh = drives.Increases.Where(e => e.Id > seen).OrderBy(e => e.Id).ToArray();
+        foreach (var e in fresh) Notify(DriveAlerts.Title, DriveAlerts.Text(e), ToolTipIcon.Warning);
+        if (last != settings.DrivesNotified)
+            try { ThermalsSettings.Set("drivesnotified", last.ToString(System.Globalization.CultureInfo.InvariantCulture)); settings = settings with { DrivesNotified = last }; }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { }
     }
 
     void Accept(HardwareSnapshot now)

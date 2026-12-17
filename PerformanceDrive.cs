@@ -93,13 +93,24 @@ internal sealed partial class PerformancePanel
         driveTiles.Children.Clear();
         if(health?.PowerOnHours is {} hours)driveTiles.Children.Add(StatTile($"{hours:N0} h","powered on",null));
         if(health?.WrittenTB is {} written)driveTiles.Children.Add(StatTile($"{written:0.##} TB","written",null));
+        // THERM-37: the lifetime media error count, and the rise since Pathweft first saw the drive (the baseline).
+        if(health?.MediaErrors is {} media)driveTiles.Children.Add(StatTile($"{media:N0}","media errors",media>0?"TransferWarn":null));
+        if(health?.Errors is {Rise:>0} risen)driveTiles.Children.Add(StatTile($"+{risen.Rise:N0}",$"since {risen.BaselineAt.ToLocalTime():d}","TransferError"));
         if(health?.WindowsHealth is {} windows)driveTiles.Children.Add(StatTile(windows,"Windows Storage",windows switch{"Healthy"=>"NetworkAllowed","Warning"=>"TransferWarn","Unhealthy"=>"TransferError",_=>null}));
         driveTiles.Visibility=driveTiles.Children.Count>0?Visibility.Visible:Visibility.Collapsed;
         bool details=life||temp||driveTiles.Children.Count>0;
-        driveFacts.Text=health==null||details?"":health.PermissionRequired?"Additional health details require administrator access.":health.Issue??"This device does not expose additional health details through Windows.";
+        driveFacts.Text=health?.Errors is {} tracked?ErrorHistory(tracked):health==null||details?"":health.PermissionRequired?"Additional health details require administrator access.":health.Issue??"This device does not expose additional health details through Windows.";
         driveFacts.Visibility=driveFacts.Text.Length>0?Visibility.Visible:Visibility.Collapsed;
         driveHealthPanel.ToolTip=health==null?null:$"Physical drive {health.Disk} · {health.Source??"Windows Storage"} · {health.Observed.ToLocalTime():G}"+(health.Issue==null?"":"\n"+health.Issue)+"\nCurrent health; independent of the activity timeline. TB uses decimal bytes. All partitions on this physical unit contribute to I/O.";
     }
+    // THERM-37: the tracked count's last check, its baseline and its latest changes, kept apart from the SMART status pill.
+    internal static string ErrorHistory(FileExplorer.Thermals.DriveTracking t)=>string.Join(" · ",new[]{
+        $"Media errors last checked {t.LastAt.ToLocalTime():g}",
+        $"{t.Baseline:N0} when first seen on {t.BaselineAt.ToLocalTime():d} (earlier errors are history, not a new incident)",
+        t.UnavailableAt is {} gone?$"not readable at {gone.ToLocalTime():g}":null}
+        .Concat(t.Events.TakeLast(3).Select(e=>e.Kind=="increase"?$"{e.At.ToLocalTime():g}: {e.From:N0} → {e.To:N0} (+{e.To-e.From:N0})"
+            :$"{e.At.ToLocalTime():g}: the count fell from {e.From:N0} to {e.To:N0}; new baseline"))
+        .Where(s=>s!=null));
     // A figure over its caption, used by the drive strip and the firewall rules report.
     static Border StatTile(string value,string label,string brush)
     {
@@ -127,6 +138,18 @@ internal sealed partial class PerformancePanel
         drivePermission.Visibility=driveHealth?.PermissionRequired==true&&!AdministratorSession.Available?Visibility.Visible:Visibility.Collapsed;
         if(!healthReading&&Showing&&(healthAt==default||DateTimeOffset.UtcNow-healthAt>=TimeSpan.FromMinutes(1)))ReadDriveHealth(diskNumber.Value,AdministratorSession.Available);
     }
+    // THERM-36, THERM-37: what the hardware service read for the same disk (a USB drive's temperature, the tracked media
+    // error count); one bounded read, and nothing changes when the service is not there.
+    static async Task<DriveHealth> WithService(DriveHealth health)
+    {
+        try
+        {
+            using var cancel=new CancellationTokenSource(TimeSpan.FromSeconds(3));
+            var drives=await FileExplorer.Thermals.HardwareClient.DrivesAsync(cancel.Token).ConfigureAwait(false);
+            return WindowsDriveHealth.WithService(health,drives?.Drives.FirstOrDefault(d=>d.Disk==health.Disk));
+        }
+        catch(Exception error)when(error is InvalidOperationException or OperationCanceledException or IOException or System.Text.Json.JsonException){return health;}
+    }
     async void ReadDriveHealth(uint number,bool elevated)
     {
         healthReading=true;
@@ -134,10 +157,15 @@ internal sealed partial class PerformancePanel
         // handle or unbounded cache. Hidden/tray views never poll SMART.
         var work=Task.Run(async()=>
         {
-            if(!elevated)return WindowsDriveHealth.Read(number);
-            await using var client=new MaintenanceClient();
-            var reply=await client.Start(new("disk-health",number.ToString(System.Globalization.CultureInfo.InvariantCulture),null,null),true).ConfigureAwait(false);
-            return reply.Ok&&reply.Health!=null?reply.Health:throw new IOException(reply.Message);
+            DriveHealth read;
+            if(!elevated)read=WindowsDriveHealth.Read(number);
+            else
+            {
+                await using var client=new MaintenanceClient();
+                var reply=await client.Start(new("disk-health",number.ToString(System.Globalization.CultureInfo.InvariantCulture),null,null),true).ConfigureAwait(false);
+                read=reply.Ok&&reply.Health!=null?reply.Health:throw new IOException(reply.Message);
+            }
+            return await WithService(read).ConfigureAwait(false);
         });healthWork=work;
         DriveHealth health;
         try{health=await work;}

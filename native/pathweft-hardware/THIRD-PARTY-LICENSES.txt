@@ -4,6 +4,9 @@ LibreHardwareMonitorLib 0.9.6 — MPL-2.0
 Corresponding source: https://github.com/LibreHardwareMonitor/LibreHardwareMonitor/tree/v0.9.6
 License: https://www.mozilla.org/MPL/2.0/
 
+smartmontools (scsinvme.cpp ASMedia USB-to-NVMe pass-through, drivedb.h bridge list) — GPL-2.0-or-later
+The drive watch (DriveData.cs, DriveWatch.cs) follows its sntasmedia command layout and bridge IDs: https://www.smartmontools.org/
+
 Windows package dependency notices (versions selected by the declared dependency ranges;
 framework-provided assemblies and non-Windows runtime assets need not be shipped):
 

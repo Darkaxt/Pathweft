@@ -508,6 +508,14 @@ public partial class MainWindow
             Settings.ControlD = false; Settings.ControlDDays = 1; Settings.ControlDEndpoint = "";
             // CTRLD-01: Settings > Services.
             settings.Show(); settings.Body.Visibility = Visibility.Visible; settings.ShowServices(SettingsWindow.ServicesSection.ControlD); await settle();
+            // SERVICES-06: the token field and the two choices use the settings' styles, and the token's buttons share its row
+            {
+                var tokenAt = settings.ControlDToken.TranslatePoint(new Point(0, settings.ControlDToken.ActualHeight / 2), settings);
+                var checkAt = settings.ControlDCheck.TranslatePoint(new Point(0, settings.ControlDCheck.ActualHeight / 2), settings);
+                check(ReferenceEquals(settings.ControlDToken.Style, settings.FindResource("SettingsSecret")) && ReferenceEquals(settings.ControlDEndpointBox.Style, settings.FindResource("PreviewClipCombo"))
+                    && ReferenceEquals(settings.ControlDDaysBox.Style, settings.FindResource("PreviewClipCombo")) && Math.Abs(tokenAt.Y - checkAt.Y) < 4 && checkAt.X > tokenAt.X + settings.ControlDToken.ActualWidth,
+                    $"SERVICES-06 Control D's token field and choices use the settings' look and Save, Remove and Check sit on the token's row (token y {tokenAt.Y:0}, Check y {checkAt.Y:0})");
+            }
             check(settings.ControlDChipsForVerification.SequenceEqual(["No token"]) && settings.ControlDEndpointsForVerification.Length == 0,
                 "CTRLD-01 Control D starts off, with no token and no endpoints until checked: " + string.Join(", ", settings.ControlDChipsForVerification));
             settings.ControlDSaveForVerification("fixture-wrong-token"); await settings.ControlDCheckWork; await settle();

@@ -59,12 +59,29 @@ internal static class PackagePolicyStore
     internal static string IgnoresPath(string profileDir = null) => Path.Combine(profileDir ?? Settings.Dir, "packages-ignores.json");
     internal static string OptionsPath(string profileDir = null) => Path.Combine(profileDir ?? Settings.Dir, "packages-options.json");
 
+    // Issue 126: a missing file is the only "no forks" case. A file that exists but cannot be read or parsed
+    // throws ForkPolicyUnreadableException, so callers hold installs and updates instead of treating it as empty.
     internal static ForkEntry[] LoadForks(string profileDir = null)
     {
         string path = ForksPath(profileDir);
-        if (!File.Exists(path)) return [];
-        try { return JsonSerializer.Deserialize<ForkEntry[]>(File.ReadAllText(path), JsonOpts) ?? []; }
-        catch (Exception ex) when (ex is IOException or JsonException or UnauthorizedAccessException) { return []; }
+        string text;
+        try { text = File.ReadAllText(path); }
+        catch (Exception ex) when (ex is FileNotFoundException or DirectoryNotFoundException) { return []; }
+        catch (UnauthorizedAccessException ex) { throw new ForkPolicyUnreadableException("access was denied", ex); }
+        catch (IOException ex) { throw new ForkPolicyUnreadableException("the file is locked", ex); }
+        try
+        {
+            return JsonSerializer.Deserialize<ForkEntry[]>(text, JsonOpts)
+                ?? throw new ForkPolicyUnreadableException("it is damaged");
+        }
+        catch (JsonException ex) { throw new ForkPolicyUnreadableException("it is damaged", ex); }
+    }
+
+    // Display-only callers: [] plus the problem to show in the warning banner ("" when readable).
+    internal static ForkEntry[] TryLoadForks(out string problem, string profileDir = null)
+    {
+        try { var forks = LoadForks(profileDir); problem = ""; return forks; }
+        catch (ForkPolicyUnreadableException ex) { problem = ex.Message; return []; }
     }
 
     internal static void SaveForks(IEnumerable<ForkEntry> forks, string profileDir = null)
@@ -122,6 +139,14 @@ internal static class PackagePolicyStore
         File.WriteAllText(tmp, content);
         File.Move(tmp, path, overwrite: true);
     }
+}
+
+// Issue 126: the fork list exists but cannot be read; the message is path-free and shown to the owner.
+internal sealed class ForkPolicyUnreadableException : Exception
+{
+    internal string Reason { get; }
+    internal ForkPolicyUnreadableException(string reason, Exception inner = null)
+        : base($"your fork list can't be read ({reason})", inner) => Reason = reason;
 }
 
 internal sealed record PackageGateDecision(
@@ -196,4 +221,30 @@ internal static class PackageGate
 
         return new(true, PackageOperationOutcome.Succeeded, "", isFork);
     }
+
+    // Issue 126: load the profile's stored forks and ignores and apply Check; an unreadable fork list holds
+    // installs and updates (uninstall and other kinds run as before, without fork protection to apply).
+    internal static PackageGateDecision CheckStored(
+        PackageManagerId manager,
+        string packageId,
+        string targetVersion,
+        string installLocation,
+        PackageOperationKind operation,
+        string profileDir = null,
+        DateTime? utcNow = null)
+    {
+        ForkEntry[] forks;
+        try { forks = PackagePolicyStore.LoadForks(profileDir); }
+        catch (ForkPolicyUnreadableException ex)
+        {
+            if (operation is PackageOperationKind.Install or PackageOperationKind.Update)
+                return new(false, PackageOperationOutcome.BlockedFork, UnreadableMessage(ex.Reason), false);
+            forks = [];
+        }
+        var ignores = PackagePolicyStore.LoadIgnores(profileDir, utcNow);
+        return Check(manager, packageId, targetVersion, installLocation, operation, forks, ignores, utcNow);
+    }
+
+    internal static string UnreadableMessage(string reason) =>
+        $"Not run: your fork list can't be read ({reason}). Installs and updates wait until it can be read; nothing was changed.";
 }
