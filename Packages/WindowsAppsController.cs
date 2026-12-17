@@ -1196,7 +1196,6 @@ internal sealed class WindowsAppsController
     }
     internal Exception DiscoverFailureForVerification;
     internal string ForkProblemForVerification => forkProblem;
-    internal string WarningTextForVerification => WarningBanner.Visibility == Visibility.Visible ? warningJoined : "";
     internal void MarkForkForVerification(MaintenanceRow row) => MarkForkNow(row);
     internal void SetAllSourcesCheckedForVerification(bool value) => SetAllSourcesChecked(value);
     internal void SetSearchInForVerification(PackageManagerId id, bool isChecked)
