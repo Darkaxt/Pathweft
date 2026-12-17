@@ -11,7 +11,7 @@
 use crate::collector::Source;
 use crate::ffi::*;
 use crate::store::AppRecord;
-use std::collections::HashMap;
+use crate::lru::Lru;
 use std::ffi::c_void;
 use std::time::SystemTime;
 
@@ -67,15 +67,31 @@ pub fn record(src: &Source, info: Option<&ImageInfo>) -> AppRecord {
     }
 }
 
+/// NET-75: images cached, least recently used dropped first over the cap.
+pub const IMAGES_CACHED: usize = 1_000;
+
 /// Image facts cached by (path, size, modified time).
-#[derive(Default)]
 pub struct Cache {
-    map: HashMap<String, (u64, Option<SystemTime>, ImageInfo)>,
+    map: Lru<String, (u64, Option<SystemTime>, ImageInfo)>,
+}
+
+impl Default for Cache {
+    fn default() -> Cache {
+        Cache { map: Lru::new(IMAGES_CACHED) }
+    }
 }
 
 impl Cache {
     pub fn len(&self) -> usize {
         self.map.len()
+    }
+
+    pub fn set_now(&mut self, now: u64) {
+        self.map.set_now(now);
+    }
+
+    pub fn evict_idle(&mut self, max_idle: u64) -> usize {
+        self.map.evict_idle(max_idle)
     }
 
     pub fn get(&mut self, path: &str) -> ImageInfo {
@@ -88,10 +104,6 @@ impl Cache {
             }
         }
         let info = inspect(path);
-        // NET-75: at most 2,000 images; a full cache is replaced so its memory is freed.
-        if self.map.len() > 2_000 {
-            self.map = HashMap::new();
-        }
         self.map.insert(key, (len, mtime, info.clone()));
         info
     }
