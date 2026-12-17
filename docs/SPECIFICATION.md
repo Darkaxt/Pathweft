@@ -1,6 +1,14 @@
 # Pathweft specification
 
-Version 1.212 - 2026-12-17. Owner: Darkaxt.
+Version 1.213 - 2026-12-17. Owner: Darkaxt.
+
+### Cooling tab curves and gears, the Maintenance order, network service memory (S224)
+
+GitHub issue 67 (the cooler UI; its curve management, learned numbers, gear speeds and fixed-speed warning part). Owner (2026-12-17), on the Maintenance cards: "Consider swapping the Maintenace widgets so that they appear as" the order Windows Update, Windows apps, Cleanup, Startup, Services, Windows tweaks, Security check. The network service's memory growth found on the owner's PC is bounded by NET-75. Spec 1.213 adds MAINT-110, NET-75 and THERM-44 (docs/THERMALS.md).
+
+| ID | Required behavior and acceptance |
+| --- | --- |
+| MAINT-110 | Maintenance's cards are in the order Windows Update, Windows apps, Cleanup, Startup, Services, Windows tweaks, Security check; Cleanup stays the card selected when Maintenance opens. Acceptance (packaged checks): the card order follows this list and the Windows Update checks find their card first. |
 
 ### THRM parity: learning inertia, the tray, Fn+Q and hotkeys (S223)
 

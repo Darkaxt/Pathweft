@@ -11,6 +11,13 @@ internal static class CoolerClient
 {
     internal static readonly string[] Gears = ["quiet", "standard", "performance", "extreme"];
     internal static readonly string[] GearNames = ["Quiet", "Standard", "Performance", "Extreme"];
+    /// THERM-44: the hardware service's defaults (CoolerConfig.DefaultCurve, DefaultGearRpm), for Reset curve and Reset speeds.
+    internal static readonly int[][] DefaultCurve =
+    [
+        [30, 1000], [35, 1200], [40, 1400], [45, 1600], [50, 1800], [55, 2000], [60, 2300], [65, 2600], [70, 2900],
+        [75, 3200], [80, 3500], [85, 3800], [90, 4000], [95, 4000], [100, 4000], [105, 4000], [110, 4000],
+    ];
+    internal static readonly int[][] DefaultGearRpm = [[1300, 1700, 1900], [2100, 2400, 2700], [2800, 3000, 3300], [3500, 3700, 4000]];
     internal static readonly string[] Levels = ["low", "medium", "high"];
     internal static readonly string[] Modes = ["curve", "gear", "fixed"];
     internal static readonly (string Id, string Name)[] Lights =

@@ -216,7 +216,20 @@ internal sealed class CoolingView : Grid
     readonly ComboBox profile = new() { MinWidth = 140, Margin = new(0, 0, 8, 6), DisplayMemberPath = "Name" };
     readonly Button[] sourceButtons;
     readonly Button save = new() { Content = "Save curve", Margin = new(0, 0, 8, 6) }, revert = new() { Content = "Undo changes", Margin = new(0, 0, 8, 6) },
-        newCurve = new() { Content = "New curve", Margin = new(0, 0, 8, 6) }, deleteCurve = new() { Content = "Delete curve", Margin = new(0, 0, 8, 6) };
+        newCurve = new() { Content = "New curve", Margin = new(0, 0, 8, 6) }, deleteCurve = new() { Content = "Delete curve", Margin = new(0, 0, 8, 6) },
+        // THERM-44 (THRM's curve profiles): rename and reset to the default curve.
+        renameCurve = new() { Content = "Rename", Margin = new(0, 0, 8, 6) }, resetCurve = new() { Content = "Reset curve", Margin = new(0, 0, 8, 6) };
+    // THERM-44: the learned adjustments as numbers, one chip per adjusted point.
+    readonly WrapPanel learnedChips = new() { VerticalAlignment = VerticalAlignment.Center };
+    // THERM-44 (THRM's gear RPM editor): each gear's three speeds, saved together; Reset speeds puts the defaults back.
+    readonly TextBox[][] gearSpeeds = Enumerable.Range(0, 4).Select(_ => Enumerable.Range(0, 3).Select(_ => new TextBox { Width = 70, Margin = new(0, 0, 8, 4), VerticalContentAlignment = VerticalAlignment.Center }).ToArray()).ToArray();
+    readonly Button editSpeeds = new() { Content = "Gear speeds", Margin = new(0, 8, 8, 6) }, saveSpeeds = new() { Content = "Save speeds", Margin = new(0, 4, 8, 6) },
+        resetSpeeds = new() { Content = "Reset speeds", Margin = new(0, 4, 8, 6) };
+    readonly StackPanel speedsPanel = new() { Visibility = Visibility.Collapsed };
+    // Verification: the dialogs' answers without showing them (a check never opens a blocking dialog).
+    internal Func<string, string, string> AskForVerification;
+    internal Func<string, string[], int> ChooseForVerification;
+    CoolerCurveInfo shownProfile;
     readonly Grid curvePanel = new();
     // THERM-26/40: learning from steady temperatures and its running state.
     readonly CheckBox learning = new() { Content = "Learn from the temperatures", VerticalAlignment = VerticalAlignment.Center, Margin = new(0, 0, 8, 6) };
@@ -308,7 +321,7 @@ internal sealed class CoolingView : Grid
         modeButtons = ModeTabs.Select(m =>
         {
             var b = PerformancePanel.NetworkSegment(new Button(), m.Glyph, m.Label, "Cooler mode: " + m.Label);
-            b.Click += (_, _) => { ShowMode(m.Id); _ = Send(new { mode = m.Id }); };
+            b.Click += (_, _) => _ = PickMode(m.Id);
             return b;
         }).ToArray();
         var pill = PerformancePanel.NetworkPill(modeButtons); pill.Margin = new(0, 0, 12, 6); pill.HorizontalAlignment = HorizontalAlignment.Left;
@@ -347,7 +360,7 @@ internal sealed class CoolingView : Grid
         curvePanel.RowDefinitions.Add(new() { Height = GridLength.Auto }); curvePanel.RowDefinitions.Add(new() { Height = new GridLength(1, GridUnitType.Star) });
         var tools = new WrapPanel();
         profile.SetResourceReference(StyleProperty, "PreviewClipCombo"); AutomationProperties.SetName(profile, "Fan curve"); profile.ToolTip = "The active fan curve";
-        profile.SelectionChanged += (_, _) => { if (!filling && profile.SelectedItem is CoolerCurveInfo c) { dirty = false; editedProfile = null; _ = Send(new { profile = c.Id }); } };
+        profile.SelectionChanged += (_, _) => { if (!filling && profile.SelectedItem is CoolerCurveInfo c) _ = SwitchCurve(c); };
         tools.Children.Add(profile);
         sourceButtons = new[] { ("max", "Hottest"), ("cpu", "CPU"), ("gpu", "GPU") }.Select(s =>
         {
@@ -358,13 +371,16 @@ internal sealed class CoolingView : Grid
         }).ToArray();
         var sources = PerformancePanel.NetworkPill(sourceButtons); sources.Margin = new(0, 0, 8, 6);
         tools.Children.Add(sources);
-        foreach (var b in new[] { save, revert, newCurve, deleteCurve }) { b.SetResourceReference(StyleProperty, "AuxiliaryAction"); AutomationProperties.SetName(b, (string)b.Content); tools.Children.Add(b); }
+        foreach (var b in new[] { save, revert, newCurve, renameCurve, resetCurve, deleteCurve }) { b.SetResourceReference(StyleProperty, "AuxiliaryAction"); AutomationProperties.SetName(b, (string)b.Content); tools.Children.Add(b); }
+        renameCurve.ToolTip = "Gives this curve another name"; resetCurve.ToolTip = "Puts the default curve's points in this curve";
         save.ToolTip = "Sends the edited curve to the cooler"; revert.ToolTip = "Back to the saved curve";
         newCurve.ToolTip = "A copy of this curve as a new one"; deleteCurve.ToolTip = "Removes this curve";
         save.Click += (_, _) => _ = SaveCurve();
         revert.Click += (_, _) => { dirty = false; editedProfile = null; shownConfig = null; Fill(); };
-        newCurve.Click += (_, _) => _ = Curve(new { name = "Curve " + ((info?.Config?.Profiles.Length ?? 0) + 1), points = chart.Points, activate = true });
-        deleteCurve.Click += (_, _) => { if (info?.Config?.Active is { } c) _ = Curve(new { profile = c.Id, delete = true }); };
+        newCurve.Click += (_, _) => _ = NewCurve();
+        renameCurve.Click += (_, _) => _ = RenameCurve();
+        resetCurve.Click += (_, _) => _ = ResetCurve();
+        deleteCurve.Click += (_, _) => _ = DeleteCurve();
         // THERM-26: learning (THRM's smart control): the switch, the bias and Forget learned, in the curve's toolbar.
         AutomationProperties.SetName(learning, "Learn from the temperatures");
         learning.ToolTip = "When a temperature holds steady, Pathweft nudges that curve point's speed: up when it is above the target temperature, down when it is well below. The learned curve shows dashed";
@@ -390,6 +406,9 @@ internal sealed class CoolingView : Grid
         resetLearning.ToolTip = "Clears this curve's learned adjustments";
         resetLearning.Click += (_, _) => _ = Send(new { reset_learning = true });
         tools.Children.Add(resetLearning);
+        AutomationProperties.SetName(learnedChips, "Learned adjustments");
+        learnedChips.ToolTip = "What learning added to (or took from) each point's speed";
+        tools.Children.Add(learnedChips);
         curvePanel.Children.Add(tools);
         chart.ToolTip = "Drag a point to change it; double-click to add one; right-click a point to remove it";
         chart.Changed += () => { if (!dirty) editedProfile = info?.Config?.ActiveProfile; dirty = true; Buttons(); };
@@ -411,6 +430,42 @@ internal sealed class CoolingView : Grid
         var gearPill = PerformancePanel.NetworkPill(gearButtons); gearPill.HorizontalAlignment = HorizontalAlignment.Left; gearPill.Margin = new(0, 0, 0, 8);
         var levelPill = PerformancePanel.NetworkPill(levelButtons); levelPill.HorizontalAlignment = HorizontalAlignment.Left;
         gearPanel.Children.Add(gearPill); gearPanel.Children.Add(levelPill);
+        editSpeeds.SetResourceReference(StyleProperty, "AuxiliaryAction"); AutomationProperties.SetName(editSpeeds, "Gear speeds");
+        editSpeeds.ToolTip = "The speed of each gear's Low, Medium and High levels";
+        editSpeeds.Click += (_, _) => speedsPanel.Visibility = speedsPanel.Visibility == Visibility.Visible ? Visibility.Collapsed : Visibility.Visible;
+        editSpeeds.HorizontalAlignment = HorizontalAlignment.Left;
+        gearPanel.Children.Add(editSpeeds);
+        var speedGrid = new Grid();
+        speedGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(110) });
+        for (int c = 0; c < 3; c++) speedGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        for (int r = 0; r <= 4; r++) speedGrid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+        for (int c = 0; c < 3; c++)
+        {
+            var head = new TextBlock { Text = CoolerClient.LevelName(CoolerClient.Levels[c]), Margin = new(0, 0, 8, 2) };
+            head.SetResourceReference(TextBlock.ForegroundProperty, "Muted");
+            Grid.SetColumn(head, c + 1); speedGrid.Children.Add(head);
+        }
+        for (int r = 0; r < 4; r++)
+        {
+            var name = new TextBlock { Text = CoolerClient.GearNames[r], VerticalAlignment = VerticalAlignment.Center };
+            Grid.SetRow(name, r + 1); speedGrid.Children.Add(name);
+            for (int c = 0; c < 3; c++)
+            {
+                var box = gearSpeeds[r][c];
+                AutomationProperties.SetName(box, $"{CoolerClient.GearNames[r]} {CoolerClient.LevelName(CoolerClient.Levels[c])} RPM");
+                box.ToolTip = "RPM, 800 to 5,000; each speed at least the one before it";
+                Grid.SetRow(box, r + 1); Grid.SetColumn(box, c + 1); speedGrid.Children.Add(box);
+            }
+        }
+        speedsPanel.Children.Add(speedGrid);
+        var speedActions = new WrapPanel();
+        foreach (var b in new[] { saveSpeeds, resetSpeeds }) { b.SetResourceReference(StyleProperty, "AuxiliaryAction"); AutomationProperties.SetName(b, (string)b.Content); speedActions.Children.Add(b); }
+        saveSpeeds.ToolTip = "Sends these speeds to the cooler (it rounds each one up so no level is slower than the one before)";
+        resetSpeeds.ToolTip = "Puts the default speeds back";
+        saveSpeeds.Click += (_, _) => _ = SaveSpeeds();
+        resetSpeeds.Click += (_, _) => _ = Send(new { gear_rpm = CoolerClient.DefaultGearRpm });
+        speedsPanel.Children.Add(speedActions);
+        gearPanel.Children.Add(speedsPanel);
 
         // Fixed panel: the speed slider and Set speed.
         var row = new StackPanel { Orientation = Orientation.Horizontal };
@@ -856,6 +911,7 @@ internal sealed class CoolingView : Grid
         save.IsEnabled = revert.IsEnabled = dirty;
         deleteCurve.Visibility = cfg?.Profiles.Length > 1 ? Visibility.Visible : Visibility.Collapsed;
         newCurve.IsEnabled = cfg?.Profiles.Length < 16;
+        renameCurve.IsEnabled = resetCurve.IsEnabled = cfg?.Active != null;
     }
 
     internal async Task RefreshAsync()
@@ -994,6 +1050,17 @@ internal sealed class CoolingView : Grid
             biasPill.Visibility = cfg.Learning ? Visibility.Visible : Visibility.Collapsed;
             targetTemp.SelectedItem = targetTemp.Items.Cast<Choice>().FirstOrDefault(c => c.Id == cfg.TargetTemp.ToString(CultureInfo.InvariantCulture));
             resetLearning.Visibility = cfg.Active?.Offsets.Any(o => o != 0) == true ? Visibility.Visible : Visibility.Collapsed;
+            shownProfile = cfg.Active;
+            learnedChips.Children.Clear();
+            if (cfg.Learning && cfg.Active is { } learnedCurve)
+                for (int i = 0; i < learnedCurve.Points.Length && i < learnedCurve.Offsets.Length; i++)
+                    if (learnedCurve.Offsets[i] != 0)
+                        learnedChips.Children.Add(PerformanceDetailBar.Chip($"{learnedCurve.Points[i][0]}°C {(learnedCurve.Offsets[i] > 0 ? "+" : "−")}{Math.Abs(learnedCurve.Offsets[i]).ToString("N0", CultureInfo.CurrentCulture)} RPM",
+                            learnedCurve.Offsets[i] > 0 ? "TransferWarn" : "Accent"));
+            for (int r = 0; r < 4; r++)
+                for (int c = 0; c < 3; c++)
+                    if (!gearSpeeds[r][c].IsKeyboardFocusWithin)
+                        gearSpeeds[r][c].Text = r < cfg.GearRpm.Length && c < cfg.GearRpm[r].Length ? cfg.GearRpm[r][c].ToString(CultureInfo.InvariantCulture) : "";
             string[] sourceIds = ["max", "cpu", "gpu"];
             for (int i = 0; i < sourceButtons.Length; i++) sourceButtons[i].Tag = sourceIds[i] == cfg.TempSource ? "on" : null;
             int maxGear = info.GearLimit ?? (info.Tier is int tier and > 0 ? tier switch { 1 => 2, 2 => 3, _ => 4 } : 4);
@@ -1051,6 +1118,89 @@ internal sealed class CoolingView : Grid
         _ = Send(new { colours = list });
     }
 
+    // ------------------------------------------------------------------ THERM-44: curves and gear speeds (THRM's profile actions)
+
+    Window Owner => Window.GetWindow(this);
+    string AskName(string title, string text) => AskForVerification != null ? AskForVerification(title, text) : PromptDialog.Ask(Owner, title, "Name", text, title == "New curve" ? "Create" : "Rename", selectAll: true);
+    int Choose(string question, string detail, params string[] buttons) => ChooseForVerification != null ? ChooseForVerification(question, buttons) : PromptDialog.Choose(Owner, question, detail, buttons);
+
+    async Task NewCurve()
+    {
+        string name = AskName("New curve", "Curve " + ((info?.Config?.Profiles.Length ?? 0) + 1));
+        if (name == null) return;
+        await Curve(new { name = name.Length > 32 ? name[..32] : name, points = chart.Points, activate = true });
+    }
+
+    async Task RenameCurve()
+    {
+        if (info?.Config?.Active is not { } c) return;
+        string name = AskName("Rename curve", c.Name);
+        if (name == null || name == c.Name) return;
+        await Curve(new { profile = c.Id, name = name.Length > 32 ? name[..32] : name });
+    }
+
+    async Task ResetCurve()
+    {
+        if (info?.Config?.Active is not { } c) return;
+        if (Choose($"Reset {c.Name} to the default curve?", "Its points become the default curve's; learned adjustments stay only for points that don't change.", "Reset", "Cancel") != 0) return;
+        await Curve(new { profile = c.Id, points = CoolerClient.DefaultCurve });
+    }
+
+    async Task DeleteCurve()
+    {
+        if (info?.Config?.Active is not { } c) return;
+        if (Choose($"Delete the curve {c.Name}?", "Its points and learned adjustments are removed. This can't be undone.", "Delete", "Cancel") != 0) return;
+        await Curve(new { profile = c.Id, delete = true });
+    }
+
+    /// THRM's unsaved-curve prompt: an edited curve is saved or discarded before another curve becomes active; Cancel stays.
+    async Task SwitchCurve(CoolerCurveInfo next)
+    {
+        if (dirty && info?.Config?.Profiles.FirstOrDefault(p => p.Id == (editedProfile ?? info.Config.ActiveProfile)) is { } edited && edited.Id != next.Id)
+        {
+            int answer = Choose($"Save the changes to {edited.Name}?", "You changed this curve's points.", "Save", "Discard", "Cancel");
+            if (answer is not (0 or 1))
+            {
+                filling = true;
+                try { profile.SelectedItem = shownProfile; }
+                finally { filling = false; }
+                return;
+            }
+            if (answer == 0) await SaveCurve();
+        }
+        dirty = false; editedProfile = null;
+        await Send(new { profile = next.Id });
+    }
+
+    /// THERM-44 (THRM customSpeedDialog): a fixed speed turns automatic control off; it is confirmed first.
+    Task PickMode(string id)
+    {
+        if (id == "fixed" && mode != "fixed" && Choose("Run the fan at a fixed speed?",
+            "Automatic temperature control turns off and the fan runs at one speed, so cooling may not be enough under load.", "Fixed speed", "Cancel") != 0) return Task.CompletedTask;
+        ShowMode(id);
+        return Send(new { mode = id });
+    }
+
+    async Task SaveSpeeds()
+    {
+        var table = new int[4][];
+        for (int r = 0; r < 4; r++)
+        {
+            table[r] = new int[3];
+            for (int c = 0; c < 3; c++)
+            {
+                if (!int.TryParse(gearSpeeds[r][c].Text.Replace(",", "").Replace(".", "").Trim(), NumberStyles.Integer, CultureInfo.InvariantCulture, out int v) || v is < 800 or > 5000)
+                {
+                    Show($"{CoolerClient.GearNames[r]} {CoolerClient.LevelName(CoolerClient.Levels[c])}: a speed from 800 to 5,000 RPM", "RiskHigh");
+                    gearSpeeds[r][c].Focus();
+                    return;
+                }
+                table[r][c] = v;
+            }
+        }
+        await Send(new { gear_rpm = table });
+    }
+
     Task SaveCurve() => (editedProfile ?? info?.Config?.ActiveProfile) is { } id && info?.Config?.Profiles.Any(p => p.Id == id) == true
         ? Curve(new { profile = id, points = chart.Points }) : Task.CompletedTask;
 
@@ -1105,6 +1255,26 @@ internal sealed class CoolingView : Grid
 #if DEBUG
     internal CheckBox LaptopFollowForVerification => laptopFollow;
     internal CheckBox FnQForVerification => fnq;
+    internal Task NewCurveForVerification() => NewCurve();
+    internal Task RenameCurveForVerification() => RenameCurve();
+    internal Task ResetCurveForVerification() => ResetCurve();
+    internal Task DeleteCurveForVerification() => DeleteCurve();
+    internal bool[] CurveButtonsShownForVerification => [renameCurve.IsEnabled, resetCurve.IsEnabled, deleteCurve.Visibility == Visibility.Visible];
+    /// The profile picker's change, as a click on another curve does it.
+    internal Task PickCurveForVerification(string name)
+    {
+        var next = profile.Items.Cast<CoolerCurveInfo>().First(p => p.Name == name);
+        filling = true;
+        try { profile.SelectedItem = next; }
+        finally { filling = false; }
+        return SwitchCurve(next);
+    }
+    internal string PickedCurveForVerification => (profile.SelectedItem as CoolerCurveInfo)?.Name;
+    internal TextBox GearSpeedForVerification(int gear, int level) => gearSpeeds[gear][level];
+    internal Task SaveSpeedsForVerification() => SaveSpeeds();
+    internal Task ResetSpeedsForVerification() => Send(new { gear_rpm = CoolerClient.DefaultGearRpm });
+    internal string[] LearnedChipsForVerification => learnedChips.Children.OfType<Border>().Select(b => ((TextBlock)b.Child).Text).ToArray();
+    internal Task PickModeForVerification(string id) => PickMode(id);
     internal ComboBox FnQChoiceForVerification(string mode) => fnqChoices[mode];
     internal CheckBox LearningForVerification => learning;
     internal string TargetForVerification => (targetTemp.SelectedItem as Choice)?.Id;

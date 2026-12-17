@@ -1,6 +1,13 @@
 # Every release's notes, newest first, shown by What's new (WhatsNewWindow.cs).
 # "## version | date | title", then the notes: "- " a point, a line in ** ** a heading, anything else a paragraph.
 
+## 1.1.253 | 2026-12-17 | Name, rename and reset curves, gear speeds, and a lighter network service
+- **Cooling**: New curve asks a name; Rename and Reset curve are new, Delete curve asks first, and switching curves with unsaved changes asks to save or discard them. With learning on, each adjusted point shows its learned RPM.
+- **Gear speeds**: the Gear panel edits each gear's Low, Medium and High speed, with Reset speeds.
+- **Fixed speed** asks first, since automatic control turns off.
+- **Maintenance**: the cards start with Windows Update and Windows apps.
+- **Network**: the network service keeps its memory bounded on a PC that runs for days.
+
 ## 1.1.252 | 2026-12-17 | The cooler learns like THRM, and Fn+Q, hotkeys and the tray
 - **Cooling**: learning from the temperatures now follows the cooler's thermal inertia as THRM does: it learns only from steady stretches, never takes a point below 1,000 RPM by itself, eases off quieter adjustments near the target, and keeps what it learned for the points you don't change. The text beside the switch says what it is doing.
 - **Tray**: the readout's menu turns automatic cooler control on or off and picks the curve.

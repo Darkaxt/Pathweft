@@ -939,6 +939,111 @@ public partial class MainWindow
         foreach (var extra in afterRefusals.Profiles.Where(p => before.Profiles.All(o => o.Id != p.Id)))
             await CoolerClient.CurveAsync(new { profile = extra.Id, delete = true }, CancellationToken.None);
         await CoolerClient.SetAsync(new { profile = "performance" }, CancellationToken.None);
+        await VerifyCurveActions(cooling, check);
+    }
+
+    // THERM-44 (THRM's curve profile actions, gear RPM editor and customSpeedDialog): New curve asks a name, Rename, Reset
+    // curve and Delete curve confirm, an edited curve is saved, discarded or kept before another curve becomes active, the
+    // gear speeds are edited and reset, and Fixed speed is confirmed. The dialogs answer through the verification hooks.
+    async Task VerifyCurveActions(CoolingView cooling, Action<bool, string> check)
+    {
+        string asked = null;
+        var questions = new List<string>();
+        int answer = 0;
+        cooling.AskForVerification = (title, text) => { asked = title + "|" + text; return title == "New curve" ? "Test curve" : "Renamed curve"; };
+        cooling.ChooseForVerification = (question, buttons) => { questions.Add(question + " [" + string.Join("/", buttons) + "]"); return answer; };
+        IEnumerable<int> Flat(int[][] points) => points?.SelectMany(x => x) ?? [];
+        try
+        {
+            await RefreshCoolingForVerification();
+            var start = (await CoolerStatusNow())?.Config;
+            await cooling.NewCurveForVerification();
+            var made = (await CoolerStatusNow())?.Config;
+            bool created = made?.Profiles.Length == start?.Profiles.Length + 1 && made.Active?.Name == "Test curve" && Flat(made.Active.Points).SequenceEqual(Flat(start.Active.Points))
+                && asked == $"New curve|Curve {start.Profiles.Length + 1}";
+            await RefreshCoolingForVerification();
+            await cooling.RenameCurveForVerification();
+            var renamed = (await CoolerStatusNow())?.Config;
+            bool renamedOk = renamed?.Active is { Name: "Renamed curve" } rn && rn.Id == made.Active.Id && asked == "Rename curve|Test curve";
+            await RefreshCoolingForVerification();
+            answer = 1;
+            await cooling.ResetCurveForVerification();
+            bool resetKept = Flat((await CoolerStatusNow())?.Config?.Active?.Points).SequenceEqual(Flat(renamed?.Active?.Points));
+            answer = 0;
+            await cooling.ResetCurveForVerification();
+            var reset = (await CoolerStatusNow())?.Config?.Active;
+            check(created && renamedOk && resetKept && Flat(reset?.Points).SequenceEqual(Flat(CoolerClient.DefaultCurve)) && cooling.CurveButtonsShownForVerification.All(x => x),
+                $"THERM-44 New curve asks a name (Curve {start?.Profiles.Length + 1} offered) and makes the named copy active, Rename renames it, and Reset curve, confirmed, puts the default curve's points (cancelled, nothing changes): {made?.Active?.Name} / {renamed?.Active?.Name} / {questions.LastOrDefault()}");
+
+            // An edited curve, then another curve: Cancel stays on the edited one, Discard drops the edit, Save saves it first.
+            await RefreshCoolingForVerification();
+            string otherName = renamed.Profiles.First(p => p.Id != reset.Id).Name;
+            cooling.MarkCurveEditedForVerification();
+            answer = 2;
+            await cooling.PickCurveForVerification(otherName);
+            bool stayed = cooling.PickedCurveForVerification == "Renamed curve" && cooling.DirtyForVerification && (await CoolerStatusNow())?.Config?.ActiveProfile == reset.Id;
+            answer = 1;
+            await cooling.PickCurveForVerification(otherName);
+            var discarded = (await CoolerStatusNow())?.Config;
+            bool dropped = discarded?.Active?.Name == otherName && Flat(discarded.Profiles.First(p => p.Id == reset.Id).Points).SequenceEqual(Flat(CoolerClient.DefaultCurve)) && !cooling.DirtyForVerification;
+            await CoolerClient.SetAsync(new { profile = reset.Id }, CancellationToken.None);
+            await RefreshCoolingForVerification();
+            cooling.MarkCurveEditedForVerification();
+            int edited0 = cooling.ChartForVerification.Points[0][1];
+            answer = 0;
+            await cooling.PickCurveForVerification(otherName);
+            var savedFirst = (await CoolerStatusNow())?.Config;
+            bool savedOk = savedFirst?.Active?.Name == otherName && savedFirst.Profiles.First(p => p.Id == reset.Id).Points[0][1] == edited0;
+            check(stayed && dropped && savedOk && questions.Count(q => q.StartsWith("Save the changes to Renamed curve?")) == 3,
+                $"THERM-44 choosing another curve with an unsaved edit asks first: Cancel keeps the edited curve, Discard drops the edit and Save saves it before switching: {stayed} {dropped} {savedOk}");
+
+            // Delete curve: cancelled, the curve stays; confirmed, it goes.
+            await CoolerClient.SetAsync(new { profile = reset.Id }, CancellationToken.None);
+            await RefreshCoolingForVerification();
+            answer = 1;
+            await cooling.DeleteCurveForVerification();
+            bool deleteKept = (await CoolerStatusNow())?.Config?.Profiles.Any(p => p.Id == reset.Id) == true;
+            answer = 0;
+            await cooling.DeleteCurveForVerification();
+            var afterDelete = (await CoolerStatusNow())?.Config;
+            check(deleteKept && afterDelete?.Profiles.Length == start.Profiles.Length && afterDelete.Profiles.All(p => p.Id != reset.Id) && questions.Last().StartsWith("Delete the curve Renamed curve?"),
+                "THERM-44 Delete curve asks first: cancelled the curve stays, confirmed it is removed: " + string.Join(", ", afterDelete?.Profiles.Select(p => p.Name) ?? []));
+
+            // Gear speeds: typed speeds are sent as THRM's gear table, a bad one is refused, Reset speeds puts the defaults back.
+            await RefreshCoolingForVerification();
+            int[][] table = [[1200, 1500, 1800], [2000, 2300, 2600], [2700, 2900, 3200], [3400, 3600, 3900]];
+            bool filled = Enumerable.Range(0, 4).All(g => Enumerable.Range(0, 3).All(l => cooling.GearSpeedForVerification(g, l).Text == afterDelete.GearRpm[g][l].ToString(CultureInfo.InvariantCulture)));
+            for (int g = 0; g < 4; g++) for (int l = 0; l < 3; l++) cooling.GearSpeedForVerification(g, l).Text = table[g][l].ToString(CultureInfo.InvariantCulture);
+            await cooling.SaveSpeedsForVerification();
+            bool sentTable = Flat((await CoolerStatusNow())?.Config?.GearRpm).SequenceEqual(Flat(table));
+            cooling.GearSpeedForVerification(1, 2).Text = "700";
+            await cooling.SaveSpeedsForVerification();
+            bool refused = cooling.ResultForVerification == "Standard High: a speed from 800 to 5,000 RPM" && Flat((await CoolerStatusNow())?.Config?.GearRpm).SequenceEqual(Flat(table));
+            await cooling.ResetSpeedsForVerification();
+            bool defaults = Flat((await CoolerStatusNow())?.Config?.GearRpm).SequenceEqual(Flat(CoolerClient.DefaultGearRpm));
+            check(filled && sentTable && refused && defaults,
+                $"THERM-44 the gear speeds editor shows each gear's Low, Medium and High speeds, Save speeds sends them, a speed below 800 RPM is refused and Reset speeds puts the defaults back: {filled} {sentTable} {refused} {defaults} {cooling.ResultForVerification}");
+
+            // Fixed speed: cancelled, the mode stays; confirmed, the fixed speed mode is sent.
+            await CoolerClient.SetAsync(new { mode = "curve" }, CancellationToken.None);
+            await RefreshCoolingForVerification();
+            answer = 1;
+            await cooling.PickModeForVerification("fixed");
+            bool modeKept = cooling.ModeForVerification == "curve" && (await CoolerStatusNow())?.Config?.Mode == "curve";
+            answer = 0;
+            await cooling.PickModeForVerification("fixed");
+            bool fixedOn = cooling.ModeForVerification == "fixed" && (await CoolerStatusNow())?.Config?.Mode == "fixed";
+            int asks = questions.Count;
+            await cooling.PickModeForVerification("curve");
+            check(modeKept && fixedOn && questions.Count == asks && questions.Count(q => q.StartsWith("Run the fan at a fixed speed?")) == 2 && (await CoolerStatusNow())?.Config?.Mode == "curve",
+                "THERM-44 Fixed speed asks first (automatic control turns off): cancelled the fan curve stays, confirmed the fixed speed mode is sent, and going back to the curve asks nothing");
+        }
+        finally
+        {
+            cooling.AskForVerification = null;
+            cooling.ChooseForVerification = null;
+            await CoolerClient.SetAsync(new { profile = "performance", mode = "curve" }, CancellationToken.None);
+        }
     }
 
     // THERM-32 (3): Flydigi Space Station on the fixture: status, apply with backup, a new device entry, revert with and
@@ -1554,6 +1659,12 @@ public partial class MainWindow
                 && cooling.ChipsForVerification.Any(c => c.StartsWith("Learned ") && c.EndsWith(" of 4 points")) && cooling.ForgetLearnedShownForVerification,
                 "THERM-26 with learning on, a steady 90 °C above the 72 °C target raises the 90 °C point's offset by at most 80 RPM, the curve stays non-decreasing, and the Cooling tab shows Learned and Forget learned: "
                 + string.Join(",", learntOffsets) + " " + string.Join(", ", cooling.ChipsForVerification));
+            // THERM-44: the learned adjustments as numbers, one chip per adjusted point, as the curve the tab shows.
+            var shownCurve = cooling.InfoForVerification?.Config?.Active;
+            string[] expectedChips = shownCurve == null ? [] : Enumerable.Range(0, Math.Min(shownCurve.Points.Length, shownCurve.Offsets.Length)).Where(i => shownCurve.Offsets[i] != 0)
+                .Select(i => $"{shownCurve.Points[i][0]}°C {(shownCurve.Offsets[i] > 0 ? "+" : "−")}{Math.Abs(shownCurve.Offsets[i]).ToString("N0", CultureInfo.CurrentCulture)} RPM").ToArray();
+            check(expectedChips.Length > 0 && cooling.LearnedChipsForVerification.SequenceEqual(expectedChips),
+                "THERM-44 the curve's toolbar shows each learned adjustment as a number, by its temperature: " + string.Join(", ", cooling.LearnedChipsForVerification));
             await CoolerClient.SetAsync(new { reset_learning = true, learning = false }, CancellationToken.None);
             var cleared = await CoolerStatusNow();
             check(cleared?.Config is { Learning: false } clearedCfg && clearedCfg.Active.Offsets.All(x => x == 0) && await Until(async () => (await CoolerStatusNow()) is { CommandedRpm: 2600 }, 20000),
