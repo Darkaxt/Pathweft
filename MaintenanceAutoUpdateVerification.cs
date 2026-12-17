@@ -157,6 +157,31 @@ public partial class MainWindow
             check(waitedAgain && heldAgain.State == PackageQueueState.Cancelled && afterDisabled.All(m => !m.PackageId.Equals("Contoso.Tool", StringComparison.OrdinalIgnoreCase)),
                 "Audit issue 131: an automatic update waiting for its app doesn't start once its package manager is turned off: " + heldAgain.State + " " + heldAgain.Message);
 
+            // Audit issue 140: the ignore list is fine when the update is queued and damaged while it waits for its app: the
+            // queue's start check holds it with the reason and nothing runs; once repaired, the next check queues it again.
+            File.Delete(PackageAutoUpdate.StatusPath());
+            PackagePolicyStore.SaveIgnores([]);
+            var waitingThird = new FakeRunningApps { Open = [new RunningApp(4253, "Contoso Tool", @"C:\Fixture\Contoso\contoso.exe", "", true)] };
+            var ninth = Queue(waitingThird);
+            PackageRunner.RecordedMutationsForVerification.Clear();
+            await PackageAutoUpdate.RunPassAsync(ninth, runner, noApps, null, default);
+            var damaged = ninth.Items.Single(i => i.Entry.Key == "WinGet:contoso.tool");
+            bool waitedThird = damaged.State == PackageQueueState.WaitingForApp;
+            File.WriteAllText(PackagePolicyStore.IgnoresPath(), "[null]");
+            waitingThird.Open = [];
+            await Settle(ninth);
+            List<PackageRunner.RecordedPackageMutation> afterDamage;
+            lock (PackageRunner.RecordedMutationsForVerification) afterDamage = [.. PackageRunner.RecordedMutationsForVerification];
+            PackagePolicyStore.SaveIgnores([]);
+            File.Delete(PackageAutoUpdate.StatusPath());
+            var tenth = Queue();
+            await PackageAutoUpdate.RunPassAsync(tenth, runner, noApps, null, default);
+            await Settle(tenth);
+            check(waitedThird && damaged.State == PackageQueueState.BlockedIgnored && damaged.Message.Contains("ignored updates list can't be read")
+                && afterDamage.All(m => !m.PackageId.Equals("Contoso.Tool", StringComparison.OrdinalIgnoreCase)) && tenth.Items.Any(i => i.Entry.Key == "WinGet:contoso.tool"),
+                "Audit issue 140: an ignore list damaged while an update waits holds it with the reason and runs nothing; once repaired the next check queues it: "
+                + damaged.State + " " + damaged.Message + " / then " + string.Join(", ", tenth.Items.Select(i => i.Entry.Key)));
+
             // 6. Turned off, the line says so.
             Settings.PackagesAutoUpdate = false;
             check(PackageAutoUpdate.Summary().StartsWith("Off"), "MAINT-109 turned off, Windows apps says updates wait in Updates: " + PackageAutoUpdate.Summary());

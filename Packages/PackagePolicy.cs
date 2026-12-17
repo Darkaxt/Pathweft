@@ -105,29 +105,22 @@ internal static class PackagePolicyStore
         }
     }
 
-    internal static IgnoreEntry[] LoadIgnores(string profileDir = null, DateTime? utcNow = null)
-    {
-        string path = IgnoresPath(profileDir);
-        if (!File.Exists(path)) return [];
-        try
-        {
-            var all = JsonSerializer.Deserialize<IgnoreEntry[]>(File.ReadAllText(path), JsonOpts) ?? [];
-            var now = utcNow ?? DateTime.UtcNow;
-            return all.Where(e => !e.IsExpired(now)).ToArray();
-        }
-        catch (Exception ex) when (ex is IOException or JsonException or UnauthorizedAccessException) { return []; }
-    }
+    /// Display callers: the list, or [] when it can't be read. Every update gate uses TryLoadIgnores and holds instead.
+    internal static IgnoreEntry[] LoadIgnores(string profileDir = null, DateTime? utcNow = null) => TryLoadIgnores(out _, profileDir, utcNow);
 
     /// Audit issue 140: unattended updates hold when the ignore list exists but can't be read ("" when readable or absent).
     internal static IgnoreEntry[] TryLoadIgnores(out string problem, string profileDir = null, DateTime? utcNow = null)
     {
         problem = "";
-        // Audit issue 140: read directly, as LoadForks does; only a missing file or folder means "no list".
-        if (ReadPolicy(IgnoresPath(profileDir)) is not { } text) return [];
+        // Audit issue 140: read directly, as LoadForks does; only a missing file or folder means "no list". Every entry
+        // must be complete: a known kind, a package, a version to skip or a date to pause until.
         try
         {
+            if (ReadPolicy(IgnoresPath(profileDir)) is not { } text) return [];
             var all = JsonSerializer.Deserialize<IgnoreEntry[]>(text, JsonOpts);
-            if (all == null || all.Any(e => e == null || string.IsNullOrWhiteSpace(e.PackageId) || e.SkippedVersion == null)) throw new JsonException("an entry is incomplete");
+            if (all == null || all.Any(e => e == null || string.IsNullOrWhiteSpace(e.PackageId) || e.SkippedVersion == null || !Enum.IsDefined(e.Manager) || !Enum.IsDefined(e.Kind)
+                || e.Kind == IgnoreKind.PauseUntil && e.PauseUntilUtc == null || e.Kind == IgnoreKind.SkipVersion && string.IsNullOrWhiteSpace(e.SkippedVersion)))
+                throw new JsonException("an entry is incomplete");
             var now = utcNow ?? DateTime.UtcNow;
             return all.Where(e => !e.IsExpired(now)).ToArray();
         }
@@ -292,7 +285,10 @@ internal static class PackageGate
                 return new(false, PackageOperationOutcome.BlockedFork, UnreadableMessage(ex.Reason), false);
             forks = [];
         }
-        var ignores = PackagePolicyStore.LoadIgnores(profileDir, utcNow);
+        // Audit issue 140: an ignore list that can't be read holds every update, attended or not, with the reason.
+        var ignores = PackagePolicyStore.TryLoadIgnores(out string ignoreProblem, profileDir, utcNow);
+        if (ignoreProblem.Length > 0 && operation == PackageOperationKind.Update)
+            return new(false, PackageOperationOutcome.BlockedIgnored, $"Not run: {ignoreProblem}. Updates wait until it can be read; nothing was changed.", false);
         return Check(manager, packageId, targetVersion, installLocation, operation, forks, ignores, utcNow);
     }
 
