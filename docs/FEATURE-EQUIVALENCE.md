@@ -6,7 +6,8 @@ Where each user-facing Pathweft feature comes from. Snapshot: commit bf4f71c (1.
 
 - **Fully ported:** the counterpart's whole feature logic was translated, with source evidence (a file header, source comment, vendor manifest or notice).
 - **Partially ported:** some of it was translated; the row lists the exclusions.
-- **Fully / Partially based on:** behaviour or interface modelled on the counterpart; the code is Pathweft's own.
+- **Fully based on:** the counterpart's whole feature, its behaviour and interface, is modelled; the code is Pathweft's own.
+- **Partially based on:** only some of its behaviour or interface is modelled (the row says which); the code is Pathweft's own.
 - **Unknown extent (ported):** a port is evidenced, but how much was ported is not measured. Such a row never says "Fully".
 
 Every row below uses these terms.
@@ -101,7 +102,10 @@ Two things are kept apart from origin:
 | Database, mail, binary, CHM, CLSID, prefetch, registry (.reg), shortcut viewers | Preview | Partially based on QuickLook categories (PREVIEW-21..35); runtime deps LiteDB, MimeKit etc. | QuickLook | SPEC 2815-2838; no "adapted from" comment in DatabaseViewer/MailViewer/BinaryViewer/CompiledHelpViewer/RegistryViewer/ShortcutInspection seen | Active content blocked (PREVIEW-25, 34) | Yes: not every file header checked |
 | MediaInfo report | Preview | Partially based on QuickLook MediaInfoViewer; runtime dependency MediaInfo DLL | QuickLook; MediaInfoLib | PREVIEW-29; NOTICES "Native MediaInfo" | — | Yes |
 | Pictures / video / audio playback (Loop, seek) | Preview | Original UI; runtime dependency mpv/FFmpeg/libplacebo | mpv (Darkaxt/vlc build) | Preview/Mpv*.cs; NOTICES MPV row; PREVIEW-40 | — | No |
-| PDF pages | Preview | Runtime dependency PdfCraft core | PdfCraft | NOTICES "Embedded document cores" | — | Yes (PDF engine choice not traced in code) |
+| PDF pages | Preview | Original viewer on Windows' own PDF renderer (Windows.Data.Pdf, the default); optional runtime dependency PdfCraft core | Windows.Data.Pdf; PdfCraft | Preview/BuiltinViewer.cs:11,178; Preview/PreviewModules.cs "PDF (Craft)" (optional, Windows PDF stays the default); PdfCraft also reads PDF text for the content index (Search/ContentIndexer.cs:129) | — | No |
+| Layered images (PhotoCraft documents, PSD, PSB) | Preview | Original viewer; runtime dependency PhotoCraft core (source-built), read-only layer composition | PhotoCraft | Preview/PreviewModules.cs "Layered images"; NOTICES "Embedded document cores" | No editor launch | No |
+| Vector artwork (VectorCraft artboards, SVG, PDF-compatible AI) | Preview | Original viewer; runtime dependency VectorCraft core (source-built) | VectorCraft | Preview/PreviewModules.cs "Vector artwork"; NOTICES "Embedded document cores" | No editor launch; linked files not loaded | No |
+| Interface designs (FigCraft pages and frames, best-effort Figma) | Preview | Original viewer; runtime dependency FigCraft core (source-built) | FigCraft | Preview/PreviewModules.cs "Interface designs"; NOTICES "Embedded document cores" | Separate from the design thumbnail viewer, whose embedded previews keep priority | No |
 | Office documents | Preview | Runtime dependency WordCraft/GridCraft/DeckCraft cores, LibreOffice fallback | Craft cores; LibreOffice 26.2.7 | OfficeViewer.cs; NOTICES Office rows; PREVIEW-22, -39 | — | No |
 | eBooks (EPUB, FB2, MOBI, AZW3) | Preview | MOBI/AZW3 partially ported from calibre; EPUB/FB2 original | calibre 8f8119e | Preview/Ebook/MobiReader.cs:1; EBOOK-01; NOTICES calibre row | — | Partial: EPUB/FB2 origin by absence of comment |
 | 3D models (glb etc.) | Preview (opt-in module) | Runtime dependency F3D (source-derived C API use) | F3D 4.0.0 | PREVIEW-05, -07; F3dNative.cs | — | No |
@@ -136,7 +140,7 @@ Nothing in this part came with File Labs: the a8d5a5c tree has no performance, m
 | CPU spike log, process sampler, stability events | Performance → Thermals → Temperatures / Stability events | Partially ported from taskbar-thermals | taskbar-thermals | THIRD-PARTY-LICENSES.txt "Portions adapted from taskbar-thermals (SensorReader.cs, ProcessSampler.cs, SpikeLogger.cs)"; "Adapted from taskbar-thermals StabilityMonitor/Metrics"; THERM-04 keeps its spikes.csv columns | taskbar-thermals replaced completely (THERMALS.md:3) | no |
 | Record app activity (programs run, CPU, memory, disk, masked command line, 7 days) | Settings → Startup → Record app activity; MCP | Original (elevated logon recorder, own activity store) | none | Help:36; ACTIVITY-01..08; ActivityRecorder.cs, ActivityQuery.cs | Off until turned on | no |
 | Boot times and event readers | Performance → boots | Partially ported from SysOptimizer | SysOptimizer | PerformanceBoot.cs:1 | n/a | no |
-| Drive health warnings | This PC / Performance → drives | Partially ported from SysOptimizer (projection, cadence, warning policy); runtime dependency DiskInfoToolkit | SysOptimizer | DriveHealth.cs:10 | n/a | no |
+| Drive health warnings | This PC / Performance → drives | Partially ported from SysOptimizer (projection, cadence, warning policy); reads through Windows' own storage APIs (no DiskInfoToolkit, which only the hardware service's sensor library uses) | SysOptimizer | DriveHealth.cs:10-13 | n/a | no |
 | Taskbar temperature readout | Settings → Thermals (helper strip above the taskbar) | Fully based on taskbar-thermals (replacement), code Pathweft's apart from the adapted sampler parts above | taskbar-thermals | THERM-05, THERM-13 (parity checklist issue 60) | off by default | low |
 | Thermals widget and Thermals page tabs | Performance strip → Thermals → Temperatures, Components, Stability events, Cooling | Original (layout follows Pathweft's Network tabs) | n/a | THERM-10, THERM-19, THERM-27 | n/a | no |
 | Components heat map (generic PC schema) | Thermals → Components | Original (owner design) | n/a | THERM-23 | n/a | no |
