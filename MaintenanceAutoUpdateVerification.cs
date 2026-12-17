@@ -97,6 +97,20 @@ public partial class MainWindow
             lock (PackageRunner.RecordedMutationsForVerification) ranUnreadable = PackageRunner.RecordedMutationsForVerification.Count;
             check(fifth.Items.Count == 0 && ranUnreadable == 0 && status.Problem.Contains("ignored updates list can't be read"),
                 "Audit issue 140: an ignore list that can't be read holds every automatic update and says why: " + fifth.Items.Count + " " + status.Problem);
+            // A folder where the options file belongs, or a null entry in the ignore list, is unreadable too, never "none".
+            PackagePolicyStore.SaveIgnores([]);
+            File.Delete(PackagePolicyStore.OptionsPath());
+            Directory.CreateDirectory(PackagePolicyStore.OptionsPath());
+            var folderPass = Queue();
+            await PackageAutoUpdate.RunPassAsync(folderPass, runner, noApps, null, default);
+            string folderProblem = PackageAutoUpdate.Read().Problem;
+            Directory.Delete(PackagePolicyStore.OptionsPath());
+            File.WriteAllText(PackagePolicyStore.IgnoresPath(), "[null]");
+            var nullPass = Queue();
+            await PackageAutoUpdate.RunPassAsync(nullPass, runner, noApps, null, default);
+            string nullProblem = PackageAutoUpdate.Read().Problem;
+            check(folderPass.Items.Count == 0 && folderProblem.Contains("saved package options can't be read") && nullPass.Items.Count == 0 && nullProblem.Contains("ignored updates list can't be read"),
+                "Audit issue 140: a folder in place of the options file and a null ignore entry hold automatic updates too: " + folderProblem + " / " + nullProblem);
             PackagePolicyStore.SaveIgnores([]);
             PackagePolicyStore.SaveOptions(new Dictionary<string, PackageOperationOptions> { [PackagePolicyStore.OptionKey(PackageManagerId.WinGet, "Contoso.Tool")] = new(Interactive: true, SkipHashCheck: true) });
             var sixth = Queue();
@@ -124,6 +138,24 @@ public partial class MainWindow
             lock (PackageRunner.RecordedMutationsForVerification) after = [.. PackageRunner.RecordedMutationsForVerification];
             check(wasWaiting && held.State == PackageQueueState.Cancelled && after.All(m => !m.PackageId.Equals("Contoso.Tool", StringComparison.OrdinalIgnoreCase)),
                 "Audit issue 131: an automatic update waiting for its app doesn't start once automatic updates are turned off: " + held.State + " " + held.Message);
+
+            // Audit issue 131: WinGet turned off in the filter pane while the update waits (its detected status still Ready).
+            File.Delete(PackageAutoUpdate.StatusPath());
+            Settings.PackagesAutoUpdate = true;
+            var waitingAgain = new FakeRunningApps { Open = [new RunningApp(4252, "Contoso Tool", @"C:\Fixture\Contoso\contoso.exe", "", true)] };
+            var eighth = Queue(waitingAgain);
+            PackageRunner.RecordedMutationsForVerification.Clear();
+            await PackageAutoUpdate.RunPassAsync(eighth, runner, noApps, null, default);
+            var heldAgain = eighth.Items.Single(i => i.Entry.Key == "WinGet:contoso.tool");
+            bool waitedAgain = heldAgain.State == PackageQueueState.WaitingForApp;
+            PackageEngine.SetManagerEnabled(PackageManagerId.WinGet, false);
+            waitingAgain.Open = [];
+            try { await Settle(eighth); }
+            finally { PackageEngine.SetManagerEnabled(PackageManagerId.WinGet, true); }
+            List<PackageRunner.RecordedPackageMutation> afterDisabled;
+            lock (PackageRunner.RecordedMutationsForVerification) afterDisabled = [.. PackageRunner.RecordedMutationsForVerification];
+            check(waitedAgain && heldAgain.State == PackageQueueState.Cancelled && afterDisabled.All(m => !m.PackageId.Equals("Contoso.Tool", StringComparison.OrdinalIgnoreCase)),
+                "Audit issue 131: an automatic update waiting for its app doesn't start once its package manager is turned off: " + heldAgain.State + " " + heldAgain.Message);
 
             // 6. Turned off, the line says so.
             Settings.PackagesAutoUpdate = false;

@@ -1055,7 +1055,8 @@ internal sealed class CoolingView : Grid
             for (int i = 0; i < biasButtons.Length; i++) biasButtons[i].Tag = biasIds[i] == cfg.LearningBias ? "on" : null;
             biasPill.Visibility = cfg.Learning ? Visibility.Visible : Visibility.Collapsed;
             targetTemp.SelectedItem = targetTemp.Items.Cast<Choice>().FirstOrDefault(c => c.Id == cfg.TargetTemp.ToString(CultureInfo.InvariantCulture));
-            resetLearning.Visibility = cfg.Active?.Offsets.Any(o => o != 0) == true ? Visibility.Visible : Visibility.Collapsed;
+            // Forget learned clears the active curve's adjustments, so it shows only while the picker shows that curve.
+            resetLearning.Visibility = shown?.Id == cfg.ActiveProfile && cfg.Active?.Offsets.Any(o => o != 0) == true ? Visibility.Visible : Visibility.Collapsed;
             shownProfile = shown;
             learnedChips.Children.Clear();
             if (cfg.Learning && shown is { } learnedCurve)
@@ -1137,9 +1138,12 @@ internal sealed class CoolingView : Grid
         await Curve(new { name = name.Length > 32 ? name[..32] : name, points = chart.Points, activate = true });
     }
 
+    /// Audit issue 134: the curve the picker shows (the edited one while it has unsaved points), as stored now.
+    CoolerCurveInfo ShownCurve => info?.Config?.Profiles.FirstOrDefault(p => p.Id == shownProfile?.Id) ?? info?.Config?.Active;
+
     async Task RenameCurve()
     {
-        if (info?.Config?.Active is not { } c) return;
+        if (ShownCurve is not { } c) return;
         string name = AskName("Rename curve", c.Name);
         if (name == null || name == c.Name) return;
         await Curve(new { profile = c.Id, name = name.Length > 32 ? name[..32] : name }, clearsDraft: false);
@@ -1147,14 +1151,14 @@ internal sealed class CoolingView : Grid
 
     async Task ResetCurve()
     {
-        if (info?.Config?.Active is not { } c) return;
+        if (ShownCurve is not { } c) return;
         if (Choose($"Reset {c.Name} to the default curve?", "Its points become the default curve's; learned adjustments stay only for points that don't change.", "Reset", "Cancel") != 0) return;
         await Curve(new { profile = c.Id, points = CoolerClient.DefaultCurve }, clearsDraft: (editedProfile ?? c.Id) == c.Id);
     }
 
     async Task DeleteCurve()
     {
-        if (info?.Config?.Active is not { } c) return;
+        if (ShownCurve is not { } c) return;
         if (Choose($"Delete the curve {c.Name}?", "Its points and learned adjustments are removed. This can't be undone.", "Delete", "Cancel") != 0) return;
         await Curve(new { profile = c.Id, delete = true }, clearsDraft: (editedProfile ?? c.Id) == c.Id);
     }
@@ -1212,27 +1216,35 @@ internal sealed class CoolingView : Grid
                 table[r][c] = v;
             }
         }
-        if (await Send(new { gear_rpm = table })) ClearSpeedEdits();
+        var submitted = SpeedTexts();
+        if (await Send(new { gear_rpm = table })) ClearSpeedEdits(submitted);
     }
 
     async Task ResetSpeeds()
     {
-        if (await Send(new { gear_rpm = CoolerClient.DefaultGearRpm })) ClearSpeedEdits();
+        var submitted = SpeedTexts();
+        if (await Send(new { gear_rpm = CoolerClient.DefaultGearRpm })) ClearSpeedEdits(submitted);
     }
 
-    void ClearSpeedEdits()
+    string[][] SpeedTexts() => gearSpeeds.Select(row => row.Select(b => b.Text).ToArray()).ToArray();
+
+    /// Audit issue 136: a cell typed in while the request was on its way keeps its text; the others show the cooler's.
+    void ClearSpeedEdits(string[][] submitted)
     {
-        foreach (var row in speedEdited) Array.Clear(row);
+        for (int r = 0; r < speedEdited.Length; r++)
+            for (int c = 0; c < speedEdited[r].Length; c++)
+                if (gearSpeeds[r][c].Text == submitted[r][c]) speedEdited[r][c] = false;
         shownConfig = null;
         Fill();
     }
 
-    /// Audit issue 135: plain digits, or one thousands group ("4,000", "4.000", "4 000"); anything else (450.0, 1,2,00) is refused.
+    /// Audit issue 135: plain digits, or one thousands group ("4,000", "4.000", "4 000"), ASCII digits without a leading
+    /// zero; anything else (450.0, 1,2,00, 0.900, full-width digits) is refused.
     internal static int? ParseRpm(string text)
     {
-        var m = System.Text.RegularExpressions.Regex.Match(text?.Trim() ?? "", @"^(?:(\d{1,5})|(\d)[.,\u00A0\u202F' ](\d{3}))$");
+        var m = System.Text.RegularExpressions.Regex.Match(text?.Trim() ?? "", @"^(?:([1-9][0-9]{0,4})|([1-9])[.,\u00A0\u202F' ]([0-9]{3}))$");
         if (!m.Success) return null;
-        return int.Parse(m.Groups[1].Success ? m.Groups[1].Value : m.Groups[2].Value + m.Groups[3].Value, CultureInfo.InvariantCulture);
+        return int.TryParse(m.Groups[1].Success ? m.Groups[1].Value : m.Groups[2].Value + m.Groups[3].Value, NumberStyles.None, CultureInfo.InvariantCulture, out int v) ? v : null;
     }
 
     Task<bool> SaveCurve() => (editedProfile ?? info?.Config?.ActiveProfile) is { } id && info?.Config?.Profiles.Any(p => p.Id == id) == true

@@ -122,28 +122,36 @@ internal static class PackagePolicyStore
     internal static IgnoreEntry[] TryLoadIgnores(out string problem, string profileDir = null, DateTime? utcNow = null)
     {
         problem = "";
-        string path = IgnoresPath(profileDir);
-        if (!File.Exists(path)) return [];
+        // Audit issue 140: read directly, as LoadForks does; only a missing file or folder means "no list".
+        if (ReadPolicy(IgnoresPath(profileDir)) is not { } text) return [];
         try
         {
-            var all = JsonSerializer.Deserialize<IgnoreEntry[]>(File.ReadAllText(path), JsonOpts) ?? throw new JsonException("empty");
+            var all = JsonSerializer.Deserialize<IgnoreEntry[]>(text, JsonOpts);
+            if (all == null || all.Any(e => e == null || string.IsNullOrWhiteSpace(e.PackageId) || e.SkippedVersion == null)) throw new JsonException("an entry is incomplete");
             var now = utcNow ?? DateTime.UtcNow;
             return all.Where(e => !e.IsExpired(now)).ToArray();
         }
-        catch (Exception ex) when (ex is IOException or JsonException or UnauthorizedAccessException) { problem = "the ignored updates list can't be read"; return []; }
+        catch (Exception ex) when (ex is IOException or JsonException or UnauthorizedAccessException or NotSupportedException) { problem = "the ignored updates list can't be read"; return []; }
     }
 
     internal static Dictionary<string, PackageOperationOptions> TryLoadOptions(out string problem, string profileDir = null)
     {
         problem = "";
-        string path = OptionsPath(profileDir);
-        if (!File.Exists(path)) return new(StringComparer.OrdinalIgnoreCase);
         try
         {
-            var dict = JsonSerializer.Deserialize<Dictionary<string, PackageOperationOptions>>(File.ReadAllText(path), JsonOpts) ?? throw new JsonException("empty");
+            if (ReadPolicy(OptionsPath(profileDir)) is not { } text) return new(StringComparer.OrdinalIgnoreCase);
+            var dict = JsonSerializer.Deserialize<Dictionary<string, PackageOperationOptions>>(text, JsonOpts);
+            if (dict == null || dict.Values.Any(o => o == null || o.Version == null || o.Source == null || o.Location == null || o.MatchName == null)) throw new JsonException("an entry is incomplete");
             return new(dict, StringComparer.OrdinalIgnoreCase);
         }
-        catch (Exception ex) when (ex is IOException or JsonException or UnauthorizedAccessException) { problem = "the saved package options can't be read"; return new(StringComparer.OrdinalIgnoreCase); }
+        catch (Exception ex) when (ex is IOException or JsonException or UnauthorizedAccessException or NotSupportedException) { problem = "the saved package options can't be read"; return new(StringComparer.OrdinalIgnoreCase); }
+    }
+
+    /// The file's text, or null only when the file (or its folder) doesn't exist; anything else throws.
+    static string ReadPolicy(string path)
+    {
+        try { return File.ReadAllText(path); }
+        catch (Exception ex) when (ex is FileNotFoundException or DirectoryNotFoundException) { return null; }
     }
 
     internal static void SaveIgnores(IEnumerable<IgnoreEntry> ignores, string profileDir = null)

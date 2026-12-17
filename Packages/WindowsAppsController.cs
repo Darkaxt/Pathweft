@@ -104,6 +104,7 @@ internal sealed class WindowsAppsController
         PackageQueue.ManagerCompleted -= onManagerCompleted;
         PackageAutoUpdate.Changed -= onAutoUpdateChanged;
         Queue.Changed -= onQueueChanged;
+        queueView.Retire();
         loadCts.Cancel();
     }
 

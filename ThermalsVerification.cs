@@ -316,6 +316,14 @@ public partial class MainWindow
                     && gearMessage == $"Gear Standard, high ({2700:N0} RPM)" && hotNotices.Count == 5 && hotNotices[^1] == "Cooler: not changed: No cooler is connected.",
                     "THERM-43 the hotkeys step to the next gear keeping its level (wrapping within the cooler's gear limit), turn automatic control on and step to the next curve, and say why nothing changed without a cooler: "
                     + string.Join(", ", hotSent) + " / " + string.Join(" | ", hotNotices));
+                // Audit issue 137: no answer is "not confirmed", and a change saved for later says so.
+                hotStatus = GearStatus("curve", "quiet", null);
+                keys.SetForVerification = (_, _) => Task.FromResult<CoolerAnswer>(null);
+                await keys.RunAsync(CoolerHotkeys.HotkeyAction.Curve);
+                keys.SetForVerification = (_, _) => Task.FromResult(new CoolerAnswer("saved", null, null));
+                string savedMessage = await keys.RunAsync(CoolerHotkeys.HotkeyAction.Curve);
+                check(hotNotices[^2].StartsWith("Cooler: not confirmed: ") && savedMessage.EndsWith("(saved; it applies while Pathweft controls a connected cooler)"),
+                    "THERM-43 a hotkey change the hardware service doesn't confirm says not confirmed, and one saved for later says so: " + string.Join(" | ", hotNotices.TakeLast(2)));
             }
             var since = (await Snapshot())?.MaxSince;
             host.ClickMenuForVerification("Reset maximum");
@@ -1004,11 +1012,13 @@ public partial class MainWindow
             await CoolerClient.SetAsync(new { profile = savedFirst.Profiles.First(p => p.Name == otherName).Id }, CancellationToken.None);
             await RefreshCoolingForVerification();
             bool pickerKept = cooling.PickedCurveIdForVerification == reset.Id && cooling.DirtyForVerification && cooling.ChartForVerification.Points[0][1] == draft0;
-            await CoolerClient.SetAsync(new { profile = reset.Id }, CancellationToken.None);
-            await RefreshCoolingForVerification();
+            // The other curve stays active: Rename acts on the curve shown (the edited one) and leaves the active one alone.
+            string otherId = savedFirst.Profiles.First(p => p.Name == otherName).Id;
             cooling.AskForVerification = (title, text) => { asked = title + "|" + text; return "Renamed again"; };
             await cooling.RenameCurveForVerification();
-            bool renameKept = cooling.DirtyForVerification && cooling.ChartForVerification.Points[0][1] == draft0 && (await CoolerStatusNow())?.Config?.Profiles.First(p => p.Id == reset.Id).Name == "Renamed again";
+            var renamedCfg = (await CoolerStatusNow())?.Config;
+            bool renameKept = cooling.DirtyForVerification && cooling.ChartForVerification.Points[0][1] == draft0 && renamedCfg?.Profiles.First(p => p.Id == reset.Id).Name == "Renamed again"
+                && renamedCfg.ActiveProfile == otherId && renamedCfg.Profiles.First(p => p.Id == otherId).Name == otherName;
             await cooling.SaveCurveForVerification();
             check(pickerKept && renameKept && (await CoolerStatusNow())?.Config?.Profiles.First(p => p.Id == reset.Id).Points[0][1] == draft0,
                 $"THERM-44 an unsaved edit keeps the picker on its curve when another curve becomes active, survives a rename, and Save curve saves it: {pickerKept} {renameKept}");
@@ -1041,7 +1051,8 @@ public partial class MainWindow
                 $"THERM-44 the gear speeds editor shows each gear's Low, Medium and High speeds, Save speeds sends them, a speed below 800 RPM is refused and Reset speeds puts the defaults back: {filled} {sentTable} {refused} {defaults} {cooling.ResultForVerification}");
             // Audit issues 135 and 136: only plain digits or one thousands group are speeds, and a typed cell survives a refresh.
             bool parsing = CoolingView.ParseRpm("1200") == 1200 && CoolingView.ParseRpm(" 4,000 ") == 4000 && CoolingView.ParseRpm("4.000") == 4000 && CoolingView.ParseRpm("4\u202F000") == 4000
-                && CoolingView.ParseRpm("450.0") == null && CoolingView.ParseRpm("1,2,00") == null && CoolingView.ParseRpm("12,00") == null && CoolingView.ParseRpm("") == null && CoolingView.ParseRpm("-900") == null;
+                && CoolingView.ParseRpm("450.0") == null && CoolingView.ParseRpm("1,2,00") == null && CoolingView.ParseRpm("12,00") == null && CoolingView.ParseRpm("") == null && CoolingView.ParseRpm("-900") == null
+                && CoolingView.ParseRpm("0.900") == null && CoolingView.ParseRpm("\uFF11\uFF12\uFF13\uFF14") == null && CoolingView.ParseRpm("99999999999") == null;
             cooling.GearSpeedForVerification(0, 0).Text = "1250";
             await CoolerClient.SetAsync(new { temp_source = "cpu" }, CancellationToken.None);
             await RefreshCoolingForVerification();

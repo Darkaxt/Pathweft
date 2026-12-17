@@ -62,12 +62,12 @@ internal sealed class CoolerHotkeys : NativeWindow, IDisposable
     /// THRM handleHotkeyAction: the action, then a notice saying what changed or why nothing did.
     internal async Task<string> RunAsync(HotkeyAction action)
     {
-        string message;
-        bool ok = true;
+        string message, title = "Cooler";
         try { message = await DoAsync(action); }
+        catch (UnconfirmedException ex) { title = "Cooler: not confirmed"; message = ex.Message; }
         catch (Exception ex) when (ex is InvalidOperationException or OperationCanceledException or IOException or TimeoutException or System.Text.Json.JsonException)
-        { ok = false; message = ex.Message; }
-        Notice(ok ? "Cooler" : "Cooler: not changed", message);
+        { title = "Cooler: not changed"; message = ex.Message; }
+        Notice(title, message);
         return message;
     }
 
@@ -78,12 +78,14 @@ internal sealed class CoolerHotkeys : NativeWindow, IDisposable
         if (info is not { Config: { } cfg }) throw new InvalidOperationException("The hardware service didn't answer.");
         if (!cfg.Enabled) throw new InvalidOperationException("Pathweft doesn't control the cooler; turn it on on the Cooling tab.");
         if (!info.Connected) throw new InvalidOperationException("No cooler is connected.");
+        string later = "";
         async Task Set(object fields)
         {
             var answer = await (SetForVerification ?? CoolerClient.SetAsync)(fields, limit.Token);
-            // Audit issue 137: no answer means the change is not confirmed, never success.
-            if (answer == null) throw new InvalidOperationException("The hardware service didn't confirm the change.");
+            // Audit issue 137: no answer means the change is not confirmed, never success; saved is not applied yet.
+            if (answer == null) throw new UnconfirmedException("The hardware service didn't confirm the change; check the Cooling tab.");
             if (answer.Outcome is not ("applied" or "saved")) throw new InvalidOperationException(answer.Outcome ?? "refused");
+            if (answer.Outcome == "saved") later = " (saved; it applies while Pathweft controls a connected cooler)";
         }
         switch (action)
         {
@@ -98,13 +100,13 @@ internal sealed class CoolerHotkeys : NativeWindow, IDisposable
                 string level = cfg.GearLevels.GetValueOrDefault(next, "medium");
                 int g = Array.IndexOf(CoolerClient.Gears, next), l = Array.IndexOf(CoolerClient.Levels, level);
                 int rpm = g < cfg.GearRpm.Length && l >= 0 && l < cfg.GearRpm[g].Length ? cfg.GearRpm[g][l] : 0;
-                return $"Gear {Title(next)}, {level}" + (rpm > 0 ? $" ({rpm:N0} RPM)" : "");
+                return $"Gear {Title(next)}, {level}" + (rpm > 0 ? $" ({rpm:N0} RPM)" : "") + later;
             }
             case HotkeyAction.Auto:
             {
                 bool on = cfg.Mode != "curve";
                 await Set(new { mode = on ? "curve" : "gear" });
-                return on ? "Automatic control on: the cooler follows the curve" : "Automatic control off: the cooler keeps its gear";
+                return (on ? "Automatic control on: the cooler follows the curve" : "Automatic control off: the cooler keeps its gear") + later;
             }
             default:
             {
@@ -112,10 +114,12 @@ internal sealed class CoolerHotkeys : NativeWindow, IDisposable
                 int index = Math.Max(0, Array.FindIndex(cfg.Profiles, p => p.Id == cfg.ActiveProfile));
                 var next = cfg.Profiles[(index + 1) % cfg.Profiles.Length];
                 await Set(new { profile = next.Id });
-                return "Curve " + next.Name;
+                return "Curve " + next.Name + later;
             }
         }
     }
+
+    sealed class UnconfirmedException(string message) : Exception(message);
 
     static string Title(string s) => s.Length == 0 ? s : char.ToUpperInvariant(s[0]) + s[1..];
 

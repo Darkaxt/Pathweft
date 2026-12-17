@@ -492,8 +492,8 @@ internal sealed class PackageQueue
     {
         if (!AutoUpdateOn())
             return new(PackageOperationOutcome.Cancelled, -1, "Automatic updates were turned off.");
-        if (statusLookup(item.Manager) is not { State: PackageManagerState.Ready })
-            return new(PackageOperationOutcome.Cancelled, -1, "The package manager is no longer ready.");
+        if (!PackageEngine.IsManagerEnabled(item.Manager) || statusLookup(item.Manager) is not { State: PackageManagerState.Ready })
+            return new(PackageOperationOutcome.Cancelled, -1, "The package manager was turned off or is no longer ready.");
         if (item.AppAction == PackageAppAction.WaitForClose && runningApps.Find(item.Entry, item.InstalledVersion).Count > 0)
             return new(PackageOperationOutcome.Cancelled, -1, "The app was opened again; the next check updates it.");
         var ignores = PackagePolicyStore.TryLoadIgnores(out string ignoreProblem, profileDir);
@@ -512,11 +512,15 @@ internal sealed class PackageQueue
 
     async Task<PackageOperationResult> ExecuteAsync(PackageQueueItem item, IPackageManagerAdapter adapter, PackageManagerStatus status, string targetVer, string profileDir, CancellationToken cancel)
     {
+            // Audit issue 131: each run of an unattended update (its retries included) checks again that it may run now.
+            if (item.Unattended && UnattendedBlock(item, targetVer, profileDir) is { } blocked) return blocked;
             bool elevated = adapter.NeedsElevation(item.Operation, item.Options, item.Entry);
             PackageOperationResult result;
             if (elevated && item.Unattended && !await (SilentAdminForVerification ?? (c => AdministratorSession.Enable(c, prompt: false)))(cancel).ConfigureAwait(false))
                 // MAINT-109: an unattended operation uses the session only if it runs, or the registered task starts it silently.
                 result = new(PackageOperationOutcome.NeedsAdmin, -1, NoAdminSession);
+            else if (elevated && item.Unattended && UnattendedBlock(item, targetVer, profileDir) is { } late)
+                result = late; // changed while the administrator session started
             else if (elevated)
             {
                 string payload = PackageOperationWorker.SerializeRequest(item.Manager, item.PackageId, item.Operation, item.Options, item.InstalledVersion, item.InstallLocation, targetVer);
