@@ -1318,10 +1318,13 @@ internal sealed class CoolerControl : IDisposable
                 if (device != null && !device.Broken && cfg.SuspendTurnOff)
                 {
                     // THERM-28 (THRM powerOffDeviceOutputsForSuspend): each output separately, so one failure leaves the others.
-                    Try("fan off before sleep", () => device.SetRpm(0));
-                    if (device.HasLightStrip) Try("lights off before sleep", device.LightsOff);
-                    Try("gear light off before sleep", () => device.SetGearLight(false));
+                    // Each step is logged (THRM logs the power-off too), so a cooler still running in sleep can be traced.
+                    log.Write("Cooler: going to sleep; turning the fan, lights and gear light off.");
+                    if (Try("fan off before sleep", () => device.SetRpm(0))) log.Write("Cooler: fan off before sleep: done.");
+                    if (device.HasLightStrip && Try("lights off before sleep", device.LightsOff)) log.Write("Cooler: lights off before sleep: done.");
+                    if (Try("gear light off before sleep", () => device.SetGearLight(false))) log.Write("Cooler: gear light off before sleep: done.");
                 }
+                else log.Write(device == null || device.Broken ? "Cooler: going to sleep with no cooler connected." : "Cooler: going to sleep; the fan and lights stay as they are (Fan and lights off while asleep is off).");
                 // THRM resumeReconnectWanted: the cooler is taken back after a wake only if Pathweft was driving it.
                 resumeWanted = cfg.Enabled && !thrmRunning && !userDisconnected;
                 deferring = false;
@@ -1452,10 +1455,10 @@ internal sealed class CoolerControl : IDisposable
         if (result.Contains("failed")) lock (sync) error = "At shutdown: " + result;
     }
 
-    private void Try(string what, Action action)
+    private bool Try(string what, Action action)
     {
-        try { action(); }
-        catch (CoolerException ex) { log.Write($"Cooler: {what} failed: {ex.Message}"); }
+        try { action(); return true; }
+        catch (CoolerException ex) { log.Write($"Cooler: {what} failed: {ex.Message}"); return false; }
     }
 
     private object Power(JsonElement r)

@@ -1691,6 +1691,28 @@ public partial class MainWindow
             check(await Until(async () => (await CoolerStatusNow()) is { State: "connected", CommandedRpm: 2600 } && Has(Frames()[unsignalledMark..], "01", ""), 30000),
                 "THERM-28 an automatic wake without a sleep notice reconnects the cooler at once and the curve's 2,600 RPM returns");
 
+            // Owner 2026-12-17 (the cooler kept running through a hibernate): with Fan and lights off while asleep on, sleep sends
+            // the fan's 0 RPM and the service log says each step was done; with it off, the log says the fan was left as it was.
+            {
+                string sleepData = Environment.GetEnvironmentVariable("PATHWEFT_VERIFY_HARDWARE_DATA") ?? "";
+                bool Logged(string text) => SharedLines(Path.Combine(sleepData, "service.log")).Any(l => l.Contains(text));
+                await CoolerClient.SetAsync(new { suspend_turn_off = true }, CancellationToken.None);
+                int offMark = Frames().Length;
+                await Power("suspend");
+                bool offAsleep = await Until(async () => (await CoolerStatusNow()) is { State: "suspended" });
+                bool fanOffSent = Has(Frames()[offMark..], "21", "0000");
+                bool fanOffLogged = await UntilTrue(async () => await Task.FromResult(Logged("Cooler: fan off before sleep: done.") && Logged("Cooler: gear light off before sleep: done.")), 5000);
+                await Power("resume");
+                await Until(async () => (await CoolerStatusNow()) is { State: "connected", CommandedRpm: 2600 }, 30000);
+                await CoolerClient.SetAsync(new { suspend_turn_off = false }, CancellationToken.None);
+                await Power("suspend");
+                bool leftLogged = await UntilTrue(async () => await Task.FromResult(Logged("Cooler: going to sleep; the fan and lights stay as they are")), 5000);
+                await Power("resume");
+                await Until(async () => (await CoolerStatusNow()) is { State: "connected", CommandedRpm: 2600 }, 30000);
+                check(offAsleep && fanOffSent && fanOffLogged && leftLogged,
+                    $"THERM-28 sleep with Fan and lights off while asleep sends the fan's 0 RPM and logs each step done; with it off the log says the fan was left as it was (asleep {offAsleep}, 0 RPM sent {fanOffSent}, steps logged {fanOffLogged}, left logged {leftLogged})");
+            }
+
             // The PC wakes without anyone at it: the cooler waits, its fan held quiet (21 0000), until you are back.
             await Power("suspend");
             bool asleep = await Until(async () => (await CoolerStatusNow()) is { State: "suspended" });

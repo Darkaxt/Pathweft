@@ -1,6 +1,10 @@
 # Pathweft specification
 
-Version 1.205 - 2026-12-17. Owner: Darkaxt.
+Version 1.206 - 2026-12-17. Owner: Darkaxt.
+
+### Smart start/stop as a labelled choice; the sleep steps in the log (S217)
+
+Owner (2026-12-17): the Cooler options dropdown read "Smart start/stop off" ("Shouldn't you have just create the prompt Smart start/stop and a dropdown with off, at once, delayed?"), and the cooler kept running through a hibernate. The hibernate on 2026-12-17 was reached (Windows: target and reached state hibernate) and the hardware service ran its sleep steps with no failure logged, but it logged nothing when a step succeeded. Spec 1.206 adds THERM-35 in [THERMALS.md](THERMALS.md).
 
 ### Windows apps opens once during the Maintenance overview (S216)
 

@@ -1,6 +1,10 @@
 # Every release's notes, newest first, shown by What's new (WhatsNewWindow.cs).
 # "## version | date | title", then the notes: "- " a point, a line in ** ** a heading, anything else a paragraph.
 
+## 1.1.246 | 2026-12-17 | Smart start/stop, plainly
+- **Cooler**: Settings → Thermals → Cooler options show Smart start/stop as its own row with Off, At once and Delayed.
+- **Cooler**: going to sleep, the hardware service logs each step it takes with the cooler (fan, lights and gear light off), so a cooler that keeps running can be traced.
+
 ## 1.1.245 | 2026-12-17 | Windows apps loads once
 - **Maintenance**: clicking Windows apps while the overview is still running no longer reads Windows and every package manager a second time once the overview finishes.
 

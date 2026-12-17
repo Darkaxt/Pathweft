@@ -278,7 +278,7 @@ internal sealed class CoolingView : Grid
         sleepOff = new() { Content = "Fan and lights off while asleep", Margin = new(0, 3, 16, 3) },
         laptopFollow = new() { Content = "Laptop fans follow the cooler", Margin = new(0, 3, 16, 3), Visibility = Visibility.Collapsed },
         followButton = new() { Content = "Follow the cooler's button", Margin = new(0, 3, 16, 3) };
-    readonly ComboBox startStop = new() { MinWidth = 130, Margin = new(0, 0, 8, 0), DisplayMemberPath = "Name" };
+    readonly ComboBox startStop = new() { DisplayMemberPath = "Name" };
     readonly DispatcherTimer timer = new() { Interval = TimeSpan.FromSeconds(1) }, brightnessDelay = new() { Interval = TimeSpan.FromMilliseconds(450) };
     CoolerInfo info;
     string shownConfig;
@@ -459,12 +459,19 @@ internal sealed class CoolingView : Grid
         flydigiCompat.ToolTip = "Gives the cooler's device entries THRM's access rule, so Flydigi Space Station, which runs as a service, can no longer open the cooler while Pathweft drives it. Turning it off puts the entries' earlier rule back. Takes effect after the cooler is plugged in again";
         flydigiCompat.Click += (_, _) => _ = Send(new { flydigi_compat = flydigiCompat.IsChecked == true });
         foreach (var b in new[] { gearLight, powerOn, sleepOff, followButton, laptopFollow, flydigiCompat }) { AutomationProperties.SetName(b, (string)b.Content); device.Children.Add(b); }
-        startStop.SetResourceReference(StyleProperty, "PreviewClipCombo"); AutomationProperties.SetName(startStop, "Smart start and stop");
-        startStop.ToolTip = "The cooler's own start and stop with the PC";
-        foreach (var (id, name) in new[] { ("off", "Smart start/stop off"), ("immediate", "Start/stop at once"), ("delayed", "Start/stop delayed") }) startStop.Items.Add(new Choice(id, name));
+        // Owner 2026-12-17: a labelled row with Off, At once and Delayed, like the other settings' choices (THRM: "Choose
+        // when cooling stops after the system shuts down").
+        startStop.SetResourceReference(StyleProperty, "PreviewClipCombo"); AutomationProperties.SetName(startStop, "Smart start/stop");
+        foreach (var (id, name) in new[] { ("off", "Off"), ("immediate", "At once"), ("delayed", "Delayed") }) startStop.Items.Add(new Choice(id, name));
         startStop.SelectionChanged += (_, _) => { if (!filling && startStop.SelectedItem is Choice c) _ = Send(new { smart_start_stop = c.Id }); };
-        device.Children.Add(startStop);
         lower.Children.Add(device);
+        var startStopRow = new Grid { Margin = new(0, 6, 0, 4), ToolTip = "The cooler's own setting: when it stops after the PC shuts down. Off keeps it running; Delayed waits before it stops." };
+        startStopRow.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        startStopRow.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(160) });
+        startStopRow.Children.Add(new TextBlock { Text = "Smart start/stop", VerticalAlignment = VerticalAlignment.Center, Margin = new(0, 0, 8, 0) });
+        Grid.SetColumn(startStop, 1);
+        startStopRow.Children.Add(startStop);
+        lower.Children.Add(startStopRow);
         flydigiState.SetResourceReference(TextBlock.ForegroundProperty, "Palette.8A97AA");
         AutomationProperties.SetName(flydigiState, "Space Station compatibility state");
         lower.Children.Add(flydigiState);
