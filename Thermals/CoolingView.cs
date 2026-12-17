@@ -218,8 +218,9 @@ internal sealed class CoolingView : Grid
     readonly Button save = new() { Content = "Save curve", Margin = new(0, 0, 8, 6) }, revert = new() { Content = "Undo changes", Margin = new(0, 0, 8, 6) },
         newCurve = new() { Content = "New curve", Margin = new(0, 0, 8, 6) }, deleteCurve = new() { Content = "Delete curve", Margin = new(0, 0, 8, 6) };
     readonly Grid curvePanel = new();
-    // THERM-26: learning from steady temperatures.
+    // THERM-26/40: learning from steady temperatures and its running state.
     readonly CheckBox learning = new() { Content = "Learn from the temperatures", VerticalAlignment = VerticalAlignment.Center, Margin = new(0, 0, 8, 6) };
+    readonly TextBlock learningStatus = new() { FontSize = 11.5, VerticalAlignment = VerticalAlignment.Center, Margin = new(0, 0, 10, 6), Visibility = Visibility.Collapsed };
     readonly Button[] biasButtons;
     readonly Border biasPill;
     readonly Button resetLearning = new() { Content = "Forget learned", Margin = new(0, 0, 8, 6) };
@@ -253,6 +254,11 @@ internal sealed class CoolingView : Grid
     readonly Button exportCode = new() { Content = "Show code", Margin = new(0, 0, 8, 6) }, copyCode = new() { Content = "Copy", Margin = new(0, 0, 8, 6), IsEnabled = false },
         importCode = new() { Content = "Import code", Margin = new(0, 0, 8, 6) };
     readonly CheckBox flydigiCompat = new() { Content = "Space Station compatibility", Margin = new(0, 3, 16, 3), Visibility = Visibility.Collapsed };
+    // THERM-42 (THRM's Legion Fn+Q takeover): the laptop's power mode picks the gear; one choice per mode.
+    static readonly string[] FnQModes = ["Quiet", "Balance", "Performance", "Extreme", "GodMode"];
+    readonly CheckBox fnq = new() { Content = "Fn+Q picks the cooler gear", Margin = new(0, 3, 16, 3), Visibility = Visibility.Collapsed };
+    readonly StackPanel fnqRows = new() { Visibility = Visibility.Collapsed, Margin = new(0, 2, 0, 4) };
+    readonly Dictionary<string, ComboBox> fnqChoices = [];
     readonly TextBlock flydigiState = new() { Margin = new(0, 0, 0, 6), TextWrapping = TextWrapping.Wrap, Visibility = Visibility.Collapsed };
     readonly Button flydigiUndo = new() { Content = "Put the earlier rules back", Margin = new(0, 0, 8, 6), HorizontalAlignment = HorizontalAlignment.Left, Visibility = Visibility.Collapsed };
     /// The curve an unsaved edit belongs to: a schedule may make another curve active meanwhile, and Save curve still saves
@@ -364,6 +370,8 @@ internal sealed class CoolingView : Grid
         learning.ToolTip = "When a temperature holds steady, Pathweft nudges that curve point's speed: up when it is above the target temperature, down when it is well below. The learned curve shows dashed";
         learning.Click += (_, _) => _ = Send(new { learning = learning.IsChecked == true });
         tools.Children.Add(learning);
+        learningStatus.SetResourceReference(TextBlock.ForegroundProperty, "Muted");
+        tools.Children.Add(learningStatus);
         targetTemp.SetResourceReference(StyleProperty, "PreviewClipCombo"); AutomationProperties.SetName(targetTemp, "Target temperature");
         targetTemp.ToolTip = "The temperature this curve aims for: learning speeds up above it and slows down well below it, and the spike filter measures from it";
         for (int c = 45; c <= 90; c++) targetTemp.Items.Add(new Choice(c.ToString(CultureInfo.InvariantCulture), $"Target {c}°C"));
@@ -458,13 +466,40 @@ internal sealed class CoolingView : Grid
         // THERM-32 (THRM flydigicompat; off by default as THRM's default).
         flydigiCompat.ToolTip = "Gives the cooler's device entries THRM's access rule, so Flydigi Space Station, which runs as a service, can no longer open the cooler while Pathweft drives it. Turning it off puts the entries' earlier rule back. Takes effect after the cooler is plugged in again";
         flydigiCompat.Click += (_, _) => _ = Send(new { flydigi_compat = flydigiCompat.IsChecked == true });
-        foreach (var b in new[] { gearLight, powerOn, sleepOff, followButton, laptopFollow, flydigiCompat }) { AutomationProperties.SetName(b, (string)b.Content); device.Children.Add(b); }
+        fnq.ToolTip = "When you change the laptop's power mode with Fn+Q, the cooler turns to the gear chosen for that mode below (automatic control turns off, as when you pick a gear). Pathweft only reads the power mode";
+        fnq.Click += (_, _) => { bool on = fnq.IsChecked == true; _ = Send(new { fnq = new { enabled = on, take_over = on } }); };
+        foreach (var b in new[] { gearLight, powerOn, sleepOff, followButton, laptopFollow, flydigiCompat, fnq }) { AutomationProperties.SetName(b, (string)b.Content); device.Children.Add(b); }
+        foreach (var mode in FnQModes)
+        {
+            var row = new Grid { Margin = new(0, 2, 0, 2) };
+            row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+            row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(160) });
+            string label = mode == "GodMode" ? "Custom power mode" : mode == "Balance" ? "Balanced power mode" : mode + " power mode";
+            row.Children.Add(new TextBlock { Text = label, VerticalAlignment = VerticalAlignment.Center, Margin = new(0, 0, 8, 0) });
+            var combo = new ComboBox { DisplayMemberPath = "Name" };
+            combo.SetResourceReference(StyleProperty, "PreviewClipCombo"); AutomationProperties.SetName(combo, label);
+            foreach (var g in CoolerClient.Gears)
+                foreach (var l in CoolerClient.Levels)
+                    combo.Items.Add(new Choice(g + "/" + l, char.ToUpperInvariant(g[0]) + g[1..] + ", " + l));
+            string m = mode;
+            combo.SelectionChanged += (_, _) =>
+            {
+                if (filling || combo.SelectedItem is not Choice c) return;
+                var parts = c.Id.Split('/');
+                _ = Send(new { fnq = new { mapping = new Dictionary<string, object> { [m] = new { gear = parts[0], level = parts[1] } } } });
+            };
+            Grid.SetColumn(combo, 1);
+            row.Children.Add(combo);
+            fnqChoices[mode] = combo;
+            fnqRows.Children.Add(row);
+        }
         // Owner 2026-12-17: a labelled row with Off, At once and Delayed, like the other settings' choices (THRM: "Choose
         // when cooling stops after the system shuts down").
         startStop.SetResourceReference(StyleProperty, "PreviewClipCombo"); AutomationProperties.SetName(startStop, "Smart start/stop");
         foreach (var (id, name) in new[] { ("off", "Off"), ("immediate", "At once"), ("delayed", "Delayed") }) startStop.Items.Add(new Choice(id, name));
         startStop.SelectionChanged += (_, _) => { if (!filling && startStop.SelectedItem is Choice c) _ = Send(new { smart_start_stop = c.Id }); };
         lower.Children.Add(device);
+        lower.Children.Add(fnqRows);
         var startStopRow = new Grid { Margin = new(0, 6, 0, 4), ToolTip = "The cooler's own setting: when it stops after the PC shuts down. Off keeps it running; Delayed waits before it stops." };
         startStopRow.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
         startStopRow.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(160) });
@@ -934,6 +969,10 @@ internal sealed class CoolingView : Grid
         if (cfg == null) { Buttons(); return; }
         int? liveTemp = info.ControlTemp;
         chart.SetLive(cfg.Mode == "curve" && liveTemp is int t ? (t, info.CommandedRpm ?? -1) : null);
+        // THERM-40: update the learning running state on every status poll even when config is unchanged.
+        string lState = cfg.Learning ? info.LearningState : null;
+        learningStatus.Text = string.IsNullOrEmpty(lState) ? "" : char.ToUpperInvariant(lState[0]) + lState[1..];
+        learningStatus.Visibility = string.IsNullOrEmpty(lState) ? Visibility.Collapsed : Visibility.Visible;
         string raw = cfg.Raw.GetRawText();
         if (raw == shownConfig) { Buttons(); return; }
         shownConfig = raw;
@@ -990,6 +1029,16 @@ internal sealed class CoolingView : Grid
             laptopFollow.IsChecked = cfg.LaptopFollow;
             flydigiCompat.IsChecked = cfg.FlydigiCompat;
             laptopFollow.Visibility = info.Laptop?.Supported == true || cfg.LaptopFollow ? Visibility.Visible : Visibility.Collapsed;
+            fnq.IsChecked = cfg.FnQEnabled;
+            fnq.Visibility = info.FnQSupported || cfg.FnQEnabled ? Visibility.Visible : Visibility.Collapsed;
+            fnqRows.Visibility = cfg.FnQEnabled ? Visibility.Visible : Visibility.Collapsed;
+            fnq.ToolTip = (info.FnQMode is { } now ? "Power mode now: " + (now == "GodMode" ? "Custom" : now) + ". " : "")
+                + "When you change the laptop's power mode with Fn+Q, the cooler turns to the gear chosen for that mode below (automatic control turns off, as when you pick a gear). Pathweft only reads the power mode";
+            foreach (var (mode, combo) in fnqChoices)
+            {
+                var (gear, level) = cfg.FnQTarget(mode);
+                combo.SelectedItem = combo.Items.Cast<Choice>().FirstOrDefault(c => c.Id == gear + "/" + level);
+            }
             startStop.SelectedItem = startStop.Items.Cast<Choice>().FirstOrDefault(c => c.Id == cfg.SmartStartStop);
         }
         finally { filling = false; }
@@ -1055,6 +1104,8 @@ internal sealed class CoolingView : Grid
 
 #if DEBUG
     internal CheckBox LaptopFollowForVerification => laptopFollow;
+    internal CheckBox FnQForVerification => fnq;
+    internal ComboBox FnQChoiceForVerification(string mode) => fnqChoices[mode];
     internal CheckBox LearningForVerification => learning;
     internal string TargetForVerification => (targetTemp.SelectedItem as Choice)?.Id;
     internal async Task SensorsForVerificationAsync() { sensorsPanel.Visibility = Visibility.Visible; sensorShape = null; await RefreshAsync(); }

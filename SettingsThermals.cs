@@ -116,6 +116,14 @@ public partial class SettingsWindow
         ThermalsCheck("Stability events (hardware errors, crashes, unexpected shutdowns)", "alertstability", v.AlertStability);
         ThermalsCheck("A drive's media error count rises", "alertdrives", v.AlertDrives);
 
+        // THERM-43 (THRM's hotkeys): run by Pathweft's helper, so turning them on starts it.
+        ThermalsHeading("Cooler hotkeys");
+        ThermalsHelperCheck("Cooler hotkeys", "coolerhotkeys", v.CoolerHotkeys,
+            "Shortcuts that work in every program while Pathweft controls a connected cooler: the next gear (each gear keeps its level), automatic control on or off, and the next curve.");
+        ThermalsShortcut("Next gear", ThermalsHotkeyGearKey, v.HotkeyGear, FileExplorer.Thermals.CoolerHotkeys.GearDefault);
+        ThermalsShortcut("Automatic control on or off", ThermalsHotkeyAutoKey, v.HotkeyAuto, FileExplorer.Thermals.CoolerHotkeys.AutoDefault);
+        ThermalsShortcut("Next curve", ThermalsHotkeyCurveKey, v.HotkeyCurve, FileExplorer.Thermals.CoolerHotkeys.CurveDefault);
+
         // THERM-20: the cooler control lives in the hardware service (cooler.json), not in thermals.txt.
         coolerHeading = ThermalsHeading("Cooler");
         // THERM-34: the switch, Import THRM settings, the cooler's state, the lights, the cooler options (Laptop fans follow
@@ -125,6 +133,36 @@ public partial class SettingsWindow
         coolerView = new CoolingView(settingsPage: true);
         ThermalsRows.Children.Add(coolerView);
         thermalsBuilding = false;
+    }
+
+    const string ThermalsHotkeyGearKey = FileExplorer.Thermals.CoolerHotkeys.GearKey, ThermalsHotkeyAutoKey = FileExplorer.Thermals.CoolerHotkeys.AutoKey,
+        ThermalsHotkeyCurveKey = FileExplorer.Thermals.CoolerHotkeys.CurveKey;
+
+    /// THERM-43: a shortcut box (label left, 160 px box right): press the combination; Backspace puts the default back.
+    void ThermalsShortcut(string label, string name, string value, string fallback)
+    {
+        var row = new Grid { Margin = new Thickness(0, 2, 0, 4) };
+        row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(160) });
+        row.Children.Add(new TextBlock { Text = label, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, 8, 0) });
+        var box = new TextBox { Text = value, IsReadOnly = true, IsReadOnlyCaretVisible = false, VerticalContentAlignment = VerticalAlignment.Center,
+            ToolTip = "Press the shortcut: Ctrl, Alt or Win with a key. Backspace puts " + fallback + " back" };
+        System.Windows.Automation.AutomationProperties.SetName(box, label);
+        box.PreviewKeyDown += (_, e) =>
+        {
+            e.Handled = true;
+            var key = e.Key == System.Windows.Input.Key.System ? e.SystemKey : e.Key;
+            if (key is System.Windows.Input.Key.Tab) { e.Handled = false; return; }
+            string text = key == System.Windows.Input.Key.Back ? fallback
+                : FileExplorer.Thermals.CoolerHotkeys.Format(System.Windows.Input.Keyboard.Modifiers.HasFlag(System.Windows.Input.ModifierKeys.Control),
+                    System.Windows.Input.Keyboard.Modifiers.HasFlag(System.Windows.Input.ModifierKeys.Alt), System.Windows.Input.Keyboard.Modifiers.HasFlag(System.Windows.Input.ModifierKeys.Shift),
+                    System.Windows.Input.Keyboard.Modifiers.HasFlag(System.Windows.Input.ModifierKeys.Windows), (System.Windows.Forms.Keys)System.Windows.Input.KeyInterop.VirtualKeyFromKey(key));
+            if (text == null || text == box.Text) return;
+            if (SaveThermals(name, text)) box.Text = text;
+        };
+        Grid.SetColumn(box, 1);
+        row.Children.Add(box);
+        ThermalsRows.Children.Add(row);
     }
 
     TextBlock ThermalsHeading(string text)

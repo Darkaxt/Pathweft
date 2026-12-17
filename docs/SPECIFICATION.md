@@ -1,6 +1,10 @@
 # Pathweft specification
 
-Version 1.211 - 2026-12-17. Owner: Darkaxt.
+Version 1.212 - 2026-12-17. Owner: Darkaxt.
+
+### THRM parity: learning inertia, the tray, Fn+Q and hotkeys (S223)
+
+GitHub issues 88 (learning follows the cooler's thermal inertia), 67 (the cooler UI; its tray part) and 66 (cooler features; its Lenovo Fn+Q takeover and hotkeys part). Owner: "THRM is open source, there is no reason our replica should not be mimicking all the logic"; new options ship off. Spec 1.212 adds THERM-40, THERM-41, THERM-42 and THERM-43 (docs/THERMALS.md). The rest of issues 66 and 67 stays open for later stages.
 
 ### Programs update by themselves, and the drive order (S222)
 

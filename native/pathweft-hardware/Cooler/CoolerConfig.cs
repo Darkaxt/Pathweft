@@ -18,29 +18,38 @@ internal sealed class CurveProfile
     public string Bias { get; set; }
 }
 
-/// THERM-31: one point of THRM's microphone noise profile: the noise (dB, relative) measured at a speed.
-internal sealed record NoisePoint(int Rpm, double Db);
-
-/// THRM's control tuning (its smartControl block). These apply even with THRM's smart control off.
-internal sealed class CoolerTuning
+/// THERM-42 (THRM LegionFnQConfig, FanGearTarget): Enabled reads the power mode; TakeOver lets each mode pick a gear and level.
+internal sealed class FnQConfig
 {
-    public bool Learning { get; set; } = false;
-    public string Bias { get; set; } = "balanced";
-    public int MaxOffset { get; set; } = 300;
-    /// THRM's learning speed 1..10, steady window (samples) and settle delay (samples); THRM's defaults.
-    public int LearnRate { get; set; } = 3;
-    public int LearnWindow { get; set; } = 8;
-    public int LearnDelay { get; set; } = 3;
-    public bool FilterSpikes { get; set; } = true;
-    public int Hysteresis { get; set; } = 2;
-    public int TargetTemp { get; set; } = 68;
-    public int MinChange { get; set; } = 50;
-    public int RampUp { get; set; } = 220;
-    public int RampDown { get; set; } = 160;
-    /// THERM-31 (THRM noiseProfile, noiseWeight): the measured noise profile weights the learning's slower steps; 0 ignores it.
-    public NoisePoint[] NoiseProfile { get; set; } = [];
-    public int NoiseWeight { get; set; } = 4;
+    public bool Enabled { get; set; }
+    public bool TakeOver { get; set; }
+    public Dictionary<string, FnQTarget> Mapping { get; set; } = Defaults();
+
+    public static Dictionary<string, FnQTarget> Defaults() => new()
+    {
+        ["Quiet"] = new("quiet", "medium"),
+        ["Balance"] = new("standard", "medium"),
+        ["Performance"] = new("performance", "medium"),
+        ["Extreme"] = new("extreme", "medium"),
+        ["GodMode"] = new("extreme", "high"),
+    };
+
+    /// THRM NormalizeLegionFnQConfig: every known mode has a valid target (the default fills gaps); unknown modes go.
+    public void Normalize()
+    {
+        var defaults = Defaults();
+        var mapping = new Dictionary<string, FnQTarget>();
+        foreach (var (mode, fallback) in defaults)
+        {
+            var t = Mapping != null && Mapping.TryGetValue(mode, out var v) ? v : null;
+            mapping[mode] = new(t != null && CoolerConfig.Gears.Contains(t.Gear) ? t.Gear : fallback.Gear,
+                t != null && CoolerConfig.Levels.Contains(t.Level) ? t.Level : fallback.Level);
+        }
+        Mapping = mapping;
+    }
 }
+
+internal sealed record FnQTarget(string Gear, string Level);
 
 internal sealed class CoolerConfig
 {
@@ -92,6 +101,8 @@ internal sealed class CoolerConfig
     /// THERM-32 (THRM flydigiCompatEnabled): the Flydigi Space Station compatibility setting (off by default). Only the owner
     /// turns it on, on the Cooling tab or through set_cooler; an import never carries it.
     public bool FlydigiCompat { get; set; }
+    /// THERM-42 (THRM legionFnQ): the laptop's power mode (Fn+Q) picks a cooler gear. Off by default.
+    public FnQConfig FnQ { get; set; } = new();
 
     public static int[][] DefaultCurve() =>
     [
@@ -140,6 +151,8 @@ internal sealed class CoolerConfig
 
     public void Normalize()
     {
+        FnQ ??= new();
+        FnQ.Normalize();
         Profiles = Profiles?.Where(p => p != null && p.Points != null).ToList() ?? [];
         foreach (var p in Profiles)
         {

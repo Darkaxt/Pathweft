@@ -78,10 +78,13 @@ internal sealed class CoolerControl : IDisposable
     private LightBand[] lightBands;
     private long pendingSince, lastLightTry;
 
-    // THERM-26: steady-state learning (THRM monitoring.go): one observer per active curve, offsets saved every 3 minutes
-    // and before sleep and stop.
+    // THERM-26/40: steady-state learning (THRM monitoring_learning.go): one continuous observer and thermal response
+    // filter per learning session; offsets saved every 3 minutes and before sleep and stop.
+    private readonly ThermalResponse thermalResponse = new();
     private SteadyObserver observer;
-    private string observerKey;
+    private string observerKey, learningState = "paused";
+    private CoolerStatus lastLearnFan;
+    private DateTimeOffset lastLearnTick;
     private bool learnedUnsaved;
     private long lastLearnSave;
     private DateTimeOffset? learnedAt;
@@ -93,6 +96,7 @@ internal sealed class CoolerControl : IDisposable
     {
         if (flydigiHost != null) flydigi = new FlydigiCompat(flydigiHost, directory);
         laptop = new LaptopFollow(laptopFirmware ?? new NoLaptopFirmware(), log, Path.Combine(directory, "laptop-fans.json"));
+        fnq = new LenovoFnQ(laptopFirmware ?? new NoLaptopFirmware(), log, raw => work.Add(() => FnQChanged(raw)), laptopFirmware is WmiLaptopFirmware);
         path = Path.Combine(directory, "cooler.json");
         this.log = log;
         this.open = open;
@@ -100,6 +104,7 @@ internal sealed class CoolerControl : IDisposable
         config = CoolerConfig.Load(path);
         Timeline = new CoolerTimeline(directory, log);
         Timeline.Add(CoolerTimeline.Mode, CoolerTimeline.CoreStarted);
+        work.Add(() => SyncFnQ(config));
         thread = new Thread(Loop) { IsBackground = true, Name = "Cooler control" };
         thread.Start();
     }
@@ -178,7 +183,9 @@ internal sealed class CoolerControl : IDisposable
                 top_rpm = d?.TopRpm,
                 laptop = laptop.Snapshot(),
                 flydigi = FlydigiSnapshot(),
+                fnq = new { supported = fnqSupported, running = fnq.Running, mode = fnq.Raw > 0 ? LenovoFnQ.ModeName(fnq.Raw) : null, error = fnq.Error },
                 learned_at = learnedAt,
+                learning = new { state = LearningState(config, d, s) },
                 control_source = latest == null ? null : Resolve(config, latest).Source,
                 sensor_error = SensorError(config, latest, sampleAt),
                 sensors = latest == null ? null : new
@@ -233,6 +240,7 @@ internal sealed class CoolerControl : IDisposable
         if (shutDown && !outputsStopped) StopOutputs();
         SaveLearned(force: true);
         Release(handBack: false);
+        fnq.Dispose();
         laptop.Dispose();
     }
 
@@ -459,6 +467,7 @@ internal sealed class CoolerControl : IDisposable
         }
         d.Dispose();
         lock (sync) { device = null; lastTarget = -1; ResetSmartLight(); safeFallback = false; fallbackNotice = null; }
+        ResetThermalHistory();
         Timeline.Add(CoolerTimeline.Disconnect, CoolerTimeline.DeviceDisconnected);
     }
 
@@ -717,6 +726,7 @@ internal sealed class CoolerControl : IDisposable
         {
             // The fallback belongs to the curve: a fixed speed or a gear is what was asked for.
             if (safeFallback) { safeFallback = false; invalid = 0; lock (sync) fallbackNotice = null; }
+            ResetThermalHistory();
             return;
         }
         var curve = cfg.Active.Points;
@@ -757,16 +767,19 @@ internal sealed class CoolerControl : IDisposable
         }
         if (!force && !recovering && ++tick % cfg.UpdateSeconds != 0) return;
         var t = cfg.Tuning;
+        DateTimeOffset now = DateTimeOffset.UtcNow;
         int control;
         bool suppressed = false, filtered = false;
-        // THERM-31: another temperature to follow (a setting, a sensor that is gone, another card or automatic sensor) starts
-        // the smoothing, the spike filter and the steady observation afresh; the learned offsets and the ramp stay.
+        // THERM-31/40: another temperature to follow or a learning context change starts the smoothing, spike filter,
+        // thermal response and steady observation afresh; the learned offsets and the ramp stay.
         string inputs = input?.Inputs ?? inputKey;
         if (inputs != inputKey)
         {
-            if (inputKey != null) { raw.Clear(); averages.Clear(); emaReady = false; observer?.Reset(); }
+            if (inputKey != null) ResetThermalHistory();
             inputKey = inputs;
         }
+        if (t.Learning) PrepareLearning(cfg, now, inputs);
+        else if (observer != null) { observer.Reset(); thermalResponse.Reset(); lock (sync) learningState = "paused"; }
         if (!newSample && controlTemp > 0 && emaReady) control = controlTemp;
         else
         {
@@ -782,6 +795,12 @@ internal sealed class CoolerControl : IDisposable
             if (averages.Count > 24) averages.RemoveAt(0);
             control = average;
             if (t.FilterSpikes) (control, suppressed) = FilterSpike(average, averages, t.TargetTemp, t.Hysteresis);
+            if (t.Learning)
+            {
+                double cpuPower = reading.CpuPower is > 0 ? reading.CpuPower.Value : 0;
+                double gpuPower = cfg.ReadGpu && reading.GpuPower is > 0 ? reading.GpuPower.Value : 0;
+                control = thermalResponse.Filter(now, control, temp, cpuPower, gpuPower, t);
+            }
             lock (sync) controlTemp = control;
         }
 
@@ -799,28 +818,95 @@ internal sealed class CoolerControl : IDisposable
             target = target > previous ? Math.Min(previous + t.RampUp, target) : target < previous ? Math.Max(previous - t.RampDown, target) : target;
             if (target > 0) target = Math.Clamp(target, min, max);
         }
-        // THERM-31 (THRM monitoring_tick.go): learning observes the speed the fan reported before this step, else the target.
-        int observed = device.Status is { CurrentRpm: > 0 } status ? status.CurrentRpm : target;
-        if (force || ShouldSend(target, previous, t.MinChange, device.Status))
+        // THERM-31/40 (THRM monitoring_tick.go): capture the cooler status before sending so learning pairs it with previous.
+        var fanBefore = device.Status;
+        if (force || ShouldSend(target, previous, t.MinChange, fanBefore))
         {
             try { device.SetRpm(target); lock (sync) lastTarget = target; }
             catch (CoolerException) { lock (sync) lastTarget = -1; throw; }
         }
         // A forced re-application without a new reading is not an observation.
-        if (newSample) Learn(cfg, control, observed, suppressed || filtered);
+        if (newSample) Learn(cfg, now, temp, reading, input, fanBefore, previous, suppressed || filtered);
     }
 
-    /// THERM-26 (THRM monitoring.go): while learning is on, each unsuppressed step is observed at the speed the fan
-    /// reports (else the commanded one); a steady point moves its offset. The offsets join the settings only while the
-    /// same curve is active; they are saved every 3 minutes, before sleep and at stop.
-    private void Learn(CoolerConfig cfg, int control, int observed, bool suppressed)
+    private void ResetThermalHistory()
+    {
+        raw.Clear();
+        averages.Clear();
+        emaReady = false;
+        thermalResponse.Reset();
+        observer = null;
+        observerKey = null;
+        lastLearnFan = null;
+        lastLearnTick = default;
+    }
+
+    private void PrepareLearning(CoolerConfig cfg, DateTimeOffset now, string inputs)
     {
         var profile = cfg.Active;
-        string key = profile.Id + ":" + string.Join(",", profile.Points.Select(p => p[0] + "/" + p[1]));
-        if (observer == null || key != observerKey) { observer = new SteadyObserver(profile.Points.Length); observerKey = key; }
-        if (!cfg.Tuning.Learning) { observer.Reset(); return; }
-        if (suppressed) return;
-        var steady = observer.Observe(control, observed, profile.Points, cfg.Tuning);
+        var t = cfg.Tuning;
+        string key = string.Join("|",
+            profile.Id,
+            string.Join(",", profile.Points.Select(p => p[0] + "/" + p[1])),
+            inputs ?? "",
+            cfg.Samples, cfg.UpdateSeconds,
+            t.TargetTemp, t.Bias, t.FilterSpikes, t.LearnWindow, t.LearnDelay, t.MaxOffset);
+        TimeSpan maxGap = TimeSpan.FromSeconds(Math.Max(3 * cfg.UpdateSeconds, 8));
+        if (observer == null || key != observerKey || (lastLearnTick != default && (now <= lastLearnTick || now - lastLearnTick > maxGap)))
+        {
+            ResetThermalHistory();
+            observer = new SteadyObserver(profile.Points.Length);
+            observerKey = key;
+        }
+        lastLearnTick = now;
+    }
+
+    private string LearningState(CoolerConfig cfg, CoolerDevice d, CoolerStatus s)
+    {
+        if (!cfg.Tuning.Learning) return "paused";
+        if (!cfg.Enabled || cfg.Mode != "curve") return "waiting for smart control";
+        if (d == null || s == null) return "waiting for the cooler";
+        return learningState ?? "waiting for the cooler";
+    }
+
+    private static int FanRpm(Fan[] fans, string kind)
+    {
+        if (fans == null || fans.Length == 0) return 0;
+        foreach (var f in fans)
+            if (f != null && f.Rpm > 0 && f.Name != null && f.Name.Contains(kind, StringComparison.OrdinalIgnoreCase))
+                return (int)Math.Round(f.Rpm, MidpointRounding.AwayFromZero);
+        return 0;
+    }
+
+    /// THERM-26/40 (THRM monitoring_learning.go): while learning is on, each fresh, unsuppressed step with raw temperature,
+    /// power and laptop fan readings is observed once the cooler reaches its target; a steady window moves its point's offset.
+    private void Learn(CoolerConfig cfg, DateTimeOffset now, int rawTemp, Reading reading, ControlInput input, CoolerStatus fanBefore, int previous, bool suppressed)
+    {
+        var profile = cfg.Active;
+        if (!cfg.Tuning.Learning || observer == null) { observer?.Reset(); lock (sync) learningState = "paused"; return; }
+        bool freshFan = fanBefore != null && !ReferenceEquals(fanBefore, lastLearnFan);
+        lastLearnFan = fanBefore;
+        bool fallback = cfg.ReadGpu && cfg.TempSource != "max"
+            && ((cfg.TempSource == "cpu" && input.Cpu <= 0) || (cfg.TempSource == "gpu" && input.Gpu <= 0));
+        if (!freshFan || fallback || suppressed || lastTarget <= 0 || previous != lastTarget
+            || fanBefore.TargetRpm == 0 || Math.Abs(fanBefore.TargetRpm - previous) > 150)
+        {
+            observer.Reset();
+            string why = fallback ? "paused: fallback sensor"
+                : suppressed ? "paused: spike filtered"
+                : "waiting for the cooler";
+            lock (sync) learningState = why;
+            return;
+        }
+        double cpuPower = reading.CpuPower is > 0 ? reading.CpuPower.Value : 0;
+        double gpuPower = cfg.ReadGpu && reading.GpuPower is > 0 ? reading.GpuPower.Value : 0;
+        var sample = new ThermalSample(now, rawTemp, fanBefore.CurrentRpm, previous, cpuPower, gpuPower,
+            FanRpm(reading.Fans, "cpu"), FanRpm(reading.Fans, "gpu"));
+        var steady = observer.Observe(sample, profile.Points, cfg.Tuning);
+        string nextState = Math.Abs(fanBefore.CurrentRpm - previous) > SteadyObserver.RpmTolerance
+            ? "waiting for the cooler"
+            : observer.Phase == "observing" ? "observing" : "settling";
+        lock (sync) learningState = nextState;
         if (!steady.Ready) return;
         int[] offsets = SteadyObserver.Learn(steady, profile.Points, profile.Offsets, cfg.Tuning);
         if (offsets == null) return;
@@ -850,45 +936,14 @@ internal sealed class CoolerControl : IDisposable
 
     private static int Positive(float? value) => value is > 0 ? (int)Math.Round(value.Value, MidpointRounding.AwayFromZero) : 0;
 
-    internal static (int Min, int Max) Bounds(int[][] curve) => curve.Length == 0 ? (0, 4000) : (curve.Min(p => p[1]), curve.Max(p => p[1]));
+    internal static (int Min, int Max) Bounds(int[][] curve) => SteadyObserver.Bounds(curve);
 
     /// THRM temperature.CalculateTargetRPM: endpoints outside the curve, linear between, truncated toward zero.
-    internal static int Interpolate(int temp, int[][] curve)
-    {
-        if (curve.Length < 2) return 0;
-        if (temp <= curve[0][0]) return curve[0][1];
-        if (temp >= curve[^1][0]) return curve[^1][1];
-        for (int i = 0; i < curve.Length - 1; i++)
-        {
-            var (a, b) = (curve[i], curve[i + 1]);
-            if (temp >= a[0] && temp <= b[0])
-                return (int)(a[1] + (double)(temp - a[0]) / (b[0] - a[0]) * (b[1] - a[1]));
-        }
-        return 0;
-    }
+    internal static int Interpolate(int temp, int[][] curve) => SteadyObserver.Interpolate(temp, curve);
 
-    /// THRM smartcontrol.CalculateTargetRPM: the curve plus its learned offsets (when learning is on), the offsets limited by
-    /// the bias, the cap and the curve's own RPM range, made non-decreasing, then interpolated and clamped to its range.
-    internal static int Target(int temp, int[][] curve, int[] offsets, CoolerTuning t)
-    {
-        if (curve.Length == 0) return 0;
-        var (min, max) = Bounds(curve);
-        int cap = t.MaxOffset is <= 0 or > 600 ? 600 : t.MaxOffset;
-        var effective = new int[curve.Length][];
-        for (int i = 0; i < curve.Length; i++)
-        {
-            int off = t.Learning && offsets != null && i < offsets.Length ? offsets[i] : 0;
-            if (t.Bias == "cooling" && off < 0 || t.Bias == "quiet" && off > 0) off = 0;
-            int lo = Math.Max(min - curve[i][1], -cap), hi = Math.Min(max - curve[i][1], cap);
-            off = lo > hi ? 0 : Math.Clamp(off, lo, hi);
-            effective[i] = [curve[i][0], Math.Clamp(curve[i][1] + off, min, max)];
-            if (i > 0 && effective[i][1] < effective[i - 1][1]) effective[i][1] = effective[i - 1][1];
-        }
-        int rpm = Interpolate(temp, effective);
-        if (rpm <= 0) return 0;
-        var (emin, emax) = Bounds(effective);
-        return Math.Clamp(rpm, emin, emax);
-    }
+    /// THRM smartcontrol.CalculateTargetRPM: the curve plus its learned offsets (when learning is on), with quiet offsets
+    /// fading out as the temperature approaches the target ceiling.
+    internal static int Target(int temp, int[][] curve, int[] offsets, CoolerTuning t) => SteadyObserver.Target(temp, curve, offsets, t);
 
     internal static bool ShouldSend(int target, int previous, int minChange, CoolerStatus status)
     {
@@ -992,6 +1047,26 @@ internal sealed class CoolerControl : IDisposable
         // Audit issue 100: a refusal (nobody signed in, a backup that cannot be read) comes before anything else in the request
         // reaches the cooler.
         if (flydigiAsked != null) flydigi.Check();
+        if (r.TryGetProperty("fnq", out var fnqAsked))
+        {
+            if (fnqAsked.ValueKind != JsonValueKind.Object) throw new CoolerException("fnq is {enabled, take_over, mapping: {Quiet: {gear, level}, ...}}");
+            if (Bool(fnqAsked, "enabled") is bool on)
+            {
+                if (on && !next.FnQ.Enabled && fnqSupported != true) throw new CoolerException("This PC has no Lenovo power mode (Fn+Q) for Pathweft to read.");
+                next.FnQ.Enabled = on;
+            }
+            if (Bool(fnqAsked, "take_over") is bool takeOver) next.FnQ.TakeOver = takeOver;
+            if (fnqAsked.TryGetProperty("mapping", out var mapping))
+            {
+                if (mapping.ValueKind != JsonValueKind.Object) throw new CoolerException("fnq mapping is {Quiet: {gear, level}, ...}");
+                foreach (var m in mapping.EnumerateObject())
+                {
+                    if (!LenovoFnQ.ModeNames.Contains(m.Name) || m.Value.ValueKind != JsonValueKind.Object) throw new CoolerException("fnq mapping modes are " + string.Join(", ", LenovoFnQ.ModeNames));
+                    var current = next.FnQ.Mapping.GetValueOrDefault(m.Name) ?? FnQConfig.Defaults()[m.Name];
+                    next.FnQ.Mapping[m.Name] = new(Choice(m.Value, "gear", CoolerConfig.Gears) ?? current.Gear, Choice(m.Value, "level", CoolerConfig.Levels) ?? current.Level);
+                }
+            }
+        }
         if (Bool(r, "learning") is bool learning) next.Tuning.Learning = learning;
         // THERM-31 (THRM smartcontrol_profile_offsets.go): the target and the bias belong to the active curve as well.
         if (Choice(r, "learning_bias", ["balanced", "cooling", "quiet"]) is string bias) next.Tuning.Bias = next.Active.Bias = bias;
@@ -1008,7 +1083,7 @@ internal sealed class CoolerControl : IDisposable
         if (r.TryGetProperty("gpu_device", out var gpuDevice)) next.GpuDevice = gpuDevice.ValueKind == JsonValueKind.String ? gpuDevice.GetString() : null;
         if (r.TryGetProperty("gpu_sensor", out var gpuSensor)) next.GpuSensor = gpuSensor.ValueKind == JsonValueKind.String ? gpuSensor.GetString() : null;
         if (Bool(r, "read_gpu") is bool readGpu) next.ReadGpu = readGpu;
-        if (Bool(r, "reset_learning") == true) { next.Active.Offsets = []; observer = null; learnedAt = null; }
+        if (Bool(r, "reset_learning") == true) { next.Active.Offsets = []; ResetThermalHistory(); learnedAt = null; }
         if (Bool(r, "laptop_follow") is bool follow)
         {
             if (follow && !laptop.Supported) throw new CoolerException("This PC has no Lenovo fan interface for Pathweft to set.");
@@ -1041,6 +1116,7 @@ internal sealed class CoolerControl : IDisposable
         // Entries left unchanged are reported once the setting is saved (on: retried every 30 s; off: turning it off again).
         string flydigiPartial = flydigiAsked is bool turnOn ? FlydigiChange(turnOn) : null;
         Save(next);
+        SyncFnQ(next);
         // Audit issue 91: "Saved, but " tells the app (CoolerClient.PartlyApplied) that the settings were saved and read back.
         if (flydigiPartial != null) throw new CoolerException("Saved, but " + char.ToLowerInvariant(flydigiPartial[0]) + flydigiPartial[1..]);
         // Settings that wait for the start-up replay (the curve, lights, gear light, start options) are saved, not yet applied.
@@ -1094,8 +1170,8 @@ internal sealed class CoolerControl : IDisposable
             {
                 if (points != null)
                 {
-                    // Learned offsets belong to the curve they were learned on: keep them only when the points keep their temperatures.
-                    if (points.Length != existing.Points.Length || points.Where((p, i) => p[0] != existing.Points[i][0]).Any()) existing.Offsets = [];
+                    // THERM-40 (THRM remapCurveOffsets): keep learned offsets for unchanged (temp, rpm) points only.
+                    existing.Offsets = SteadyObserver.RemapCurveOffsets(existing.Points, points, existing.Offsets);
                     existing.Points = points;
                 }
                 if (Str(r, "name") is string name) existing.Name = name;
@@ -1453,6 +1529,43 @@ internal sealed class CoolerControl : IDisposable
         string result = d.StopForShutdown(cfg.Lights != "off" && d.HasLightStrip, TimeSpan.FromMilliseconds(1200));
         log.Write("Cooler: Windows is shutting down: " + result + ".");
         if (result.Contains("failed")) lock (sync) error = "At shutdown: " + result;
+    }
+
+    // ------------------------------------------------------------------ THERM-42: Lenovo Fn+Q takeover (THRM plugins_hotkeys.go)
+
+    private readonly LenovoFnQ fnq;
+    private volatile object fnqSupportedBox;
+    private bool? fnqSupported => fnqSupportedBox as bool?;
+
+    /// On the control thread: the power mode is read only while the setting is on and the laptop has the interface (THRM
+    /// applyPluginConfig); the host check runs once.
+    private void SyncFnQ(CoolerConfig cfg)
+    {
+        if (fnqSupportedBox == null) fnqSupportedBox = fnq.Supported;
+        if (cfg.FnQ.Enabled && fnqSupported == true) fnq.Start(); else fnq.Stop();
+    }
+
+    /// THRM applyLegionFnQFanMapping: with the takeover on and the cooler connected, the mode's gear and level are chosen as
+    /// on the Cooling tab (the curve or a fixed speed gives way to the gear).
+    private void FnQChanged(int raw)
+    {
+        CoolerConfig cfg;
+        CoolerDevice d;
+        lock (sync) { cfg = config; d = device; }
+        if (!cfg.FnQ.Enabled || !cfg.FnQ.TakeOver || !cfg.Enabled) return;
+        string mode = LenovoFnQ.ModeName(raw);
+        if (d == null) { log.Write($"Cooler: Fn+Q {mode}: no cooler connected; nothing changed."); return; }
+        if (cfg.FnQ.Mapping.GetValueOrDefault(mode) is not { } target) return;
+        try
+        {
+            using var request = JsonDocument.Parse(JsonSerializer.Serialize(new { op = "cooler_set", mode = "gear", gear = target.Gear, level = target.Level }));
+            Set(request.RootElement);
+            log.Write($"Cooler: Fn+Q {mode}: gear {target.Gear}, {target.Level}.");
+        }
+        catch (Exception ex) when (ex is CoolerException or IOException or UnauthorizedAccessException)
+        {
+            log.Write($"Cooler: Fn+Q {mode}: the gear could not be chosen: {ex.Message}");
+        }
     }
 
     private bool Try(string what, Action action)

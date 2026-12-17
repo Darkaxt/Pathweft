@@ -76,7 +76,7 @@ public static class Agent
         }
     }
     /// Whether the helper has anything to do: Win+E, the Start menu, the taskbar thermals readout or its alerts.
-    internal static bool Wanted=>Settings.TakeWinE||Settings.OwnStartMenu||Thermals.ThermalsSettings.Read() is {Readout:true} or {Alerts:true};
+    internal static bool Wanted=>Settings.TakeWinE||Settings.OwnStartMenu||Thermals.ThermalsSettings.Read() is {Readout:true} or {Alerts:true} or {CoolerHotkeys:true};
     /// THERM-06: the readout menu's "Start with Windows" is the helper's own sign-in entry (no UAC prompt).
     internal static bool StartsWithWindows=>OwnsStartup;
     internal static void SetStartsWithWindows(bool on)
@@ -219,13 +219,15 @@ public static class Agent
         if(startMenu&&!mouse)Log("start menu: mouse hook unavailable, Win and Ctrl+Esc only");
         // THERM-05: the taskbar readout, its alerts and the stability notices (Thermals/ThermalsHost.cs), on this UI thread.
         if(thermals.Readout||thermals.Alerts){if(!startMenu)Appearance.Initialize();Thermals.ThermalsHost.Start();}
+        // THERM-43: the cooler's hotkeys, on this UI thread too.
+        if(thermals.CoolerHotkeys)Thermals.CoolerHotkeys.Start();
         waiting=ThreadPool.RegisterWaitForSingleObject(stop,(_,_)=>app.Dispatcher.BeginInvoke(()=>app.Shutdown()),null,-1,true);
         app.ShutdownMode=System.Windows.ShutdownMode.OnExplicitShutdown;
         app.Exit+=(_,_)=>
         {
             ready.Reset();
             if(hookThread!=null){PostThreadMessage(hookThreadId,0x12,IntPtr.Zero,IntPtr.Zero);hookThread.Join(2000);} // WM_QUIT: unhooked on their thread
-            Thermals.ThermalsHost.Stop();StartMenu.StartMenuHost.Stop();waiting.Unregister(null);stop.Dispose();ready.Dispose();
+            Thermals.ThermalsHost.Stop();Thermals.CoolerHotkeys.Stop();StartMenu.StartMenuHost.Stop();waiting.Unregister(null);stop.Dispose();ready.Dispose();
             File.Delete(OwnerPath);
             single.ReleaseMutex();single.Dispose();Log("stopped");
         };

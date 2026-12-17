@@ -1,6 +1,12 @@
 # Every release's notes, newest first, shown by What's new (WhatsNewWindow.cs).
 # "## version | date | title", then the notes: "- " a point, a line in ** ** a heading, anything else a paragraph.
 
+## 1.1.252 | 2026-12-17 | The cooler learns like THRM, and Fn+Q, hotkeys and the tray
+- **Cooling**: learning from the temperatures now follows the cooler's thermal inertia as THRM does: it learns only from steady stretches, never takes a point below 1,000 RPM by itself, eases off quieter adjustments near the target, and keeps what it learned for the points you don't change. The text beside the switch says what it is doing.
+- **Tray**: the readout's menu turns automatic cooler control on or off and picks the curve.
+- **Cooler hotkeys** (Settings → Thermals, off by default): next gear, automatic control on or off and next curve, with THRM's shortcuts or your own.
+- **Lenovo laptops**: Fn+Q picks the cooler gear (Cooler options, off by default), with a gear for each power mode.
+
 ## 1.1.251 | 2026-12-17 | Programs update by themselves
 - **Windows apps**: programs from WinGet, Scoop, Chocolatey, Cargo and .NET tools now update by themselves in the background every 6 hours, without opening Maintenance. Your forks, ignored, paused and pinned apps are never touched; updates that need administrator rights wait for Pathweft's administrator session instead of asking. Turn it off with "Update programs automatically" in the filter pane, which also shows what the last check did.
 - **Thermals**: Components lists the internal drives first, then the USB ones.

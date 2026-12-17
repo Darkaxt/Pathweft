@@ -52,6 +52,7 @@ public partial class MainWindow
 
     internal async Task VerifyThermals194(string root, Action<bool, string> check)
     {
+        VerifyThermalsLearning40(check);
         string exe = Environment.GetEnvironmentVariable("PATHWEFT_VERIFY_HARDWARE_EXE"), pipe = Environment.GetEnvironmentVariable("PATHWEFT_VERIFY_HARDWARE_PIPE"),
             data = Environment.GetEnvironmentVariable("PATHWEFT_VERIFY_HARDWARE_DATA"), thrmPipe = Environment.GetEnvironmentVariable("PATHWEFT_VERIFY_THRM_PIPE");
         if (!File.Exists(exe) || string.IsNullOrEmpty(pipe) || string.IsNullOrEmpty(data) || string.IsNullOrEmpty(thrmPipe))
@@ -251,6 +252,71 @@ public partial class MainWindow
             foreach (var item in new[] { "Details", "Task Manager", "Spike log", "Settings" }) host.ClickMenuForVerification(item);
             check(ThermalsHost.LaunchesForVerification.SequenceEqual(["details", "taskmgr", "spikelog", ThermalsHost.SettingsRequest]),
                 "THERM-06 Details opens the panel, Task Manager, Spike log and Settings open theirs: " + string.Join(", ", ThermalsHost.LaunchesForVerification));
+            // THERM-41 (THRM's tray): automatic cooler control and the curve, from stand-in cooler answers (never the service's cooler).
+            {
+                string Status(string mode, string active) => "{\"state\":\"connected\",\"enabled\":true,\"config\":{\"enabled\":true,\"mode\":\"" + mode + "\",\"active_profile\":\"" + active
+                    + "\",\"profiles\":[{\"id\":\"quiet\",\"name\":\"Quiet\",\"points\":[[40,1000],[80,3000]]},{\"id\":\"gaming\",\"name\":\"Gaming\",\"points\":[[40,1500],[80,4000]]}]}}";
+                string current = Status("curve", "quiet");
+                var sent = new List<string>();
+                host.CoolerStatusForVerification = _ => Task.FromResult(CoolerInfo.Parse(System.Text.Json.JsonDocument.Parse(current).RootElement));
+                host.CoolerSetForVerification = (fields, _) =>
+                {
+                    string json = System.Text.Json.JsonSerializer.Serialize(fields);
+                    lock (sent) sent.Add(json);
+                    current = json.Contains("gear") ? Status("gear", "quiet") : json.Contains("gaming") ? Status("curve", "gaming") : current;
+                    return Task.FromResult(new CoolerAnswer("applied", null, null));
+                };
+                try
+                {
+                    await host.RefreshCoolerForVerification();
+                    var coolerMenu = host.MenuForVerification();
+                    host.ClickMenuForVerification("Automatic cooler control");
+                    bool setGear = await UntilAsync(() => Task.FromResult(sent.Contains("{\"mode\":\"gear\"}")), 5000);
+                    await host.RefreshCoolerForVerification();
+                    var afterGear = host.MenuForVerification();
+                    host.ClickCoolerCurveForVerification("Gaming");
+                    bool setCurve = await UntilAsync(() => Task.FromResult(sent.Contains("{\"profile\":\"gaming\"}")), 5000);
+                    check(coolerMenu.Contains("[x] Automatic cooler control") && coolerMenu.Contains("Cooler curve") && setGear && afterGear.Contains("Automatic cooler control") && setCurve
+                        && host.NoticesForVerification.All(n => !n.StartsWith("Cooler")),
+                        "THERM-41 the tray turns automatic cooler control off (the cooler keeps its gear) and picks the curve, through the service: " + string.Join(", ", sent) + " / " + string.Join(" | ", coolerMenu));
+                    current = "{\"state\":\"disconnected\",\"enabled\":true}";
+                    await host.RefreshCoolerForVerification();
+                    check(!host.MenuForVerification().Any(i => i.Contains("cooler control")), "THERM-41 without a connected cooler the tray shows no cooler items");
+                }
+                finally { host.CoolerStatusForVerification = _ => Task.FromResult<CoolerInfo>(null); host.CoolerSetForVerification = null; await host.RefreshCoolerForVerification(); }
+
+                // THERM-43 (THRM's hotkeys): the shortcuts parse as THRM's, and each action goes to the service with a notice.
+                // No hotkey is registered: the actions run directly against stand-ins.
+                check(CoolerHotkeys.Parse("Ctrl+Alt+Shift+M") is { Modifiers: 7 } && CoolerHotkeys.Parse("Shift+M") == null && CoolerHotkeys.Parse("Ctrl+") == null
+                    && CoolerHotkeys.Parse("Win+F9") is { Modifiers: 8 } && CoolerHotkeys.Format(true, false, false, false, System.Windows.Forms.Keys.D5) == "Ctrl+5"
+                    && CoolerHotkeys.Format(true, true, false, false, System.Windows.Forms.Keys.ControlKey) == null
+                    && ThermalsSettings.Read() is { CoolerHotkeys: false, HotkeyGear: "Ctrl+Alt+Shift+M", HotkeyAuto: "Ctrl+Alt+Shift+A", HotkeyCurve: "Ctrl+Alt+Shift+C" },
+                    "THERM-43 the cooler hotkeys are off by default with THRM's shortcuts, which need Ctrl, Alt or Win and one key");
+                string GearStatus(string mode, string gear, int? limit) => "{\"state\":\"connected\",\"enabled\":true,\"gear\":\"" + gear + "\"" + (limit is int l ? ",\"gear_limit\":" + l : "")
+                    + ",\"config\":{\"enabled\":true,\"mode\":\"" + mode + "\",\"gear\":\"" + gear + "\",\"gear_levels\":{\"quiet\":\"low\",\"standard\":\"high\",\"performance\":\"medium\",\"extreme\":\"medium\"},"
+                    + "\"gear_rpm\":[[1300,1700,1900],[2100,2400,2700],[2800,3000,3300],[3500,3700,4000]],\"active_profile\":\"quiet\","
+                    + "\"profiles\":[{\"id\":\"quiet\",\"name\":\"Quiet\",\"points\":[[40,1000],[80,3000]]},{\"id\":\"gaming\",\"name\":\"Gaming\",\"points\":[[40,1500],[80,4000]]}]}}";
+                string hotStatus = GearStatus("curve", "quiet", null);
+                var hotSent = new List<string>();
+                var notices = new List<string>();
+                using var keys = new CoolerHotkeys
+                {
+                    StatusForVerification = _ => Task.FromResult(CoolerInfo.Parse(System.Text.Json.JsonDocument.Parse(hotStatus).RootElement)),
+                    SetForVerification = (fields, _) => { hotSent.Add(System.Text.Json.JsonSerializer.Serialize(fields)); return Task.FromResult(new CoolerAnswer("applied", null, null)); },
+                    NoticeForVerification = (title, text) => notices.Add(title + ": " + text),
+                };
+                string gearMessage = await keys.RunAsync(CoolerHotkeys.HotkeyAction.Gear);
+                hotStatus = GearStatus("gear", "performance", 3);
+                await keys.RunAsync(CoolerHotkeys.HotkeyAction.Gear);
+                await keys.RunAsync(CoolerHotkeys.HotkeyAction.Auto);
+                await keys.RunAsync(CoolerHotkeys.HotkeyAction.Curve);
+                hotStatus = "{\"state\":\"disconnected\",\"enabled\":true,\"config\":{\"enabled\":true}}";
+                await keys.RunAsync(CoolerHotkeys.HotkeyAction.Auto);
+                check(hotSent.SequenceEqual(["{\"mode\":\"gear\",\"gear\":\"standard\"}", "{\"mode\":\"gear\",\"gear\":\"quiet\"}", "{\"mode\":\"curve\"}", "{\"profile\":\"gaming\"}"])
+                    && gearMessage == $"Gear Standard, high ({2700:N0} RPM)" && notices.Count == 5 && notices[^1] == "Cooler: not changed: No cooler is connected.",
+                    "THERM-43 the hotkeys step to the next gear keeping its level (wrapping within the cooler's gear limit), turn automatic control on and step to the next curve, and say why nothing changed without a cooler: "
+                    + string.Join(", ", hotSent) + " / " + string.Join(" | ", notices));
+            }
             var since = (await Snapshot())?.MaxSince;
             host.ClickMenuForVerification("Reset maximum");
             check(await UntilAsync(async () => (await Snapshot())?.MaxSince > since), "THERM-06 Reset maximum restarts the service's maximums");
@@ -1431,6 +1497,39 @@ public partial class MainWindow
                 + string.Join(",", Table()) + " " + string.Join(", ", coolerSettings.ChipsForVerification));
             await CoolerClient.SetAsync(new { laptop_follow = false }, CancellationToken.None);
             check(await Until(() => Task.FromResult(Is([1, 2, 3, 4, 5, 6, 7, 8, 9, 10]))), "THERM-24 off again, the laptop's earlier fan table is back: " + string.Join(",", Table()));
+
+            // THERM-42 (THRM's Legion Fn+Q takeover): the fake firmware's power mode changes; with the takeover on, the mode's
+            // gear is chosen (automatic control off); off, a mode change leaves the cooler alone. Only the stand-in firmware.
+            var start = await CoolerStatusNow();
+            string gearBefore = start?.Config?.Gear ?? "standard";
+            var levelsBefore = start?.Config?.GearLevels.ToDictionary(p => p.Key, p => p.Value) ?? [];
+            await Put(2, Table());
+            await RefreshCoolingForVerification(); await Dispatcher.InvokeAsync(UpdateLayout, DispatcherPriority.ApplicationIdle);
+            check(coolerSettings.FnQForVerification.Visibility == Visibility.Visible && coolerSettings.FnQForVerification.IsChecked == false
+                && start?.Raw.GetProperty("fnq").GetProperty("running").GetBoolean() == false,
+                "THERM-42 a Lenovo laptop with the power mode interface offers Fn+Q picks the cooler gear, off by default, and the mode isn't read: " + start?.Raw.GetProperty("fnq"));
+            await CoolerClient.SetAsync(new { fnq = new { enabled = true, take_over = true } }, CancellationToken.None);
+            bool reading = await Until(async () => (await CoolerStatusNow())?.FnQMode == "Balance");
+            await Put(1, Table());
+            CoolerInfo quiet = null;
+            bool toQuiet = await Until(async () => (quiet = await CoolerStatusNow()) is { Config: { Mode: "gear", Gear: "quiet" } }, 15000);
+            await CoolerClient.SetAsync(new { fnq = new { mapping = new Dictionary<string, object> { ["Performance"] = new { gear = "extreme", level = "high" } } } }, CancellationToken.None);
+            await Put(3, Table());
+            CoolerInfo performance = null;
+            bool toExtreme = await Until(async () => (performance = await CoolerStatusNow()) is { Config: { Mode: "gear", Gear: "extreme" } c } && c.GearLevels.GetValueOrDefault("extreme") == "high", 15000);
+            await RefreshCoolingForVerification(); await Dispatcher.InvokeAsync(UpdateLayout, DispatcherPriority.ApplicationIdle);
+            check(reading && toQuiet && toExtreme && coolerSettings.FnQForVerification.IsChecked == true
+                && (coolerSettings.FnQChoiceForVerification("Performance").SelectedItem as CoolingView.Choice)?.Id == "extreme/high",
+                $"THERM-42 with the takeover on, Fn+Q to Quiet picks the quiet gear and, mapped to Extreme high, Performance picks it (automatic control off): {quiet?.Config?.Mode} {quiet?.Config?.Gear} / {performance?.Config?.Gear}");
+            await CoolerClient.SetAsync(new { fnq = new { enabled = false, take_over = false } }, CancellationToken.None);
+            await Until(async () => (await CoolerStatusNow())?.Raw.GetProperty("fnq").GetProperty("running").GetBoolean() == false);
+            await Put(1, Table());
+            await Task.Delay(3000);
+            check((await CoolerStatusNow())?.Config?.Gear == "extreme", "THERM-42 turned off, a power mode change leaves the cooler's gear alone");
+            await CoolerClient.SetAsync(new { mode = "curve" }, CancellationToken.None);
+            foreach (var (gear, level) in levelsBefore) await CoolerClient.SetAsync(new { gear, level }, CancellationToken.None);
+            await CoolerClient.SetAsync(new { gear = gearBefore }, CancellationToken.None);
+            await Put(255, Table());
         }
 
         // THERM-26: learning. The fixture holds 90 °C, above the 72 °C target: once steady, the 90 °C point's offset rises

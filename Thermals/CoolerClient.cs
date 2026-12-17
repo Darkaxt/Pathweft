@@ -122,6 +122,12 @@ internal sealed record CoolerConfigInfo(
     internal CoolerScheduleInfo Schedule => Raw.ValueKind == JsonValueKind.Object && Raw.TryGetProperty("schedule", out var s) && s.ValueKind == JsonValueKind.Object
         ? CoolerScheduleInfo.Parse(s) : new(false, []);
     internal bool FlydigiCompat => Raw.ValueKind == JsonValueKind.Object && Raw.TryGetProperty("flydigi_compat", out var f) && f.ValueKind == JsonValueKind.True;
+    /// THERM-42: the Lenovo Fn+Q takeover settings (fn_q: enabled, take_over, mapping mode → gear, level).
+    internal bool FnQEnabled => FnQRaw is { } q && q.TryGetProperty("enabled", out var e) && e.ValueKind == JsonValueKind.True
+        && q.TryGetProperty("take_over", out var t) && t.ValueKind == JsonValueKind.True;
+    internal (string Gear, string Level) FnQTarget(string mode) => FnQRaw is { } q && q.TryGetProperty("mapping", out var m) && m.ValueKind == JsonValueKind.Object
+        && m.TryGetProperty(mode, out var x) && x.ValueKind == JsonValueKind.Object ? (HardwareClient.Text(x, "gear"), HardwareClient.Text(x, "level")) : (null, null);
+    private JsonElement? FnQRaw => Raw.ValueKind == JsonValueKind.Object && Raw.TryGetProperty("fn_q", out var q) && q.ValueKind == JsonValueKind.Object ? q : null;
     internal int GearTarget => Array.IndexOf(CoolerClient.Gears, Gear) is int g and >= 0 && Array.IndexOf(CoolerClient.Levels, Level) is int l and >= 0 && g < GearRpm.Length && l < GearRpm[g].Length ? GearRpm[g][l] : 0;
 
     internal static CoolerConfigInfo Parse(JsonElement c)
@@ -169,6 +175,11 @@ internal sealed record CoolerInfo(
     internal CoolerSensors Sensors => Raw.TryGetProperty("sensors", out var s) && s.ValueKind == JsonValueKind.Object ? CoolerSensors.Parse(s) : null;
     /// THERM-32: Flydigi Space Station and the compatibility setting's state.
     internal CoolerFlydigiInfo Flydigi => Raw.TryGetProperty("flydigi", out var f) && f.ValueKind == JsonValueKind.Object ? CoolerFlydigiInfo.Parse(f) : null;
+    /// THERM-40: learning running state (observing, settling, waiting for the cooler, paused...).
+    /// THERM-42: whether the laptop reports its power mode (Fn+Q), and the mode read last.
+    internal bool FnQSupported => Raw.TryGetProperty("fnq", out var q) && q.ValueKind == JsonValueKind.Object && q.TryGetProperty("supported", out var s) && s.ValueKind == JsonValueKind.True;
+    internal string FnQMode => Raw.TryGetProperty("fnq", out var q) && q.ValueKind == JsonValueKind.Object ? HardwareClient.Text(q, "mode") : null;
+    internal string LearningState => Raw.TryGetProperty("learning", out var l) && l.ValueKind == JsonValueKind.Object ? HardwareClient.Text(l, "state") : null;
 
     internal static CoolerInfo Parse(JsonElement r)
     {

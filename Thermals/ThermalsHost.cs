@@ -79,7 +79,7 @@ internal sealed class ThermalsHost : IDisposable
 
     void Begin()
     {
-        menu.Opening += (_, e) => { BuildMenu(); e.Cancel = false; };
+        menu.Opening += (_, e) => { BuildMenu(); e.Cancel = false; _ = RefreshCoolerAsync(); };
         poll.Tick += (_, _) => Poll();
         watcher = new ThermalsSettingsWatcher(Apply);
         stability.Logged += ev => dispatcher.InvokeAsync(() => OnStabilityEvent(ev));
@@ -167,6 +167,9 @@ internal sealed class ThermalsHost : IDisposable
         tray.Text = text.Length > 127 ? text[..127] : text;
     }
 
+    /// THERM-43: the cooler hotkeys' notices use the readout's tray icon when there is one.
+    internal void NotifyFromHotkey(string title, string text) => Notify(title, text, ToolTipIcon.None);
+
     void Notify(string title, string text, ToolTipIcon icon)
     {
 #if DEBUG
@@ -225,6 +228,7 @@ internal sealed class ThermalsHost : IDisposable
         if (open.Length > 0) Info($"{open.Length} new stability event{(open.Length == 1 ? "" : "s")} · {open[0].Title}");
         if (snapshot is { Stale: false } s && s.Reading.CpuTemp == null) Info("CPU temperature needs the PawnIO driver");
         if (Status is { } status) Info(status);
+        CoolerItems();
         menu.Items.Add(new ToolStripSeparator());
         Item("Details", ToggleFlyout);
         Item("Task Manager", OpenTaskManager);
@@ -242,6 +246,71 @@ internal sealed class ThermalsHost : IDisposable
 
         void Info(string text) => menu.Items.Add(new ToolStripMenuItem(text) { Enabled = false });
         ToolStripItem Item(string text, Action action) => menu.Items.Add(text, null, (_, _) => Guard(action));
+    }
+
+    // ------------------------------------------------------------------ cooler (THERM-41, THRM lifecycle.go initSystemTray)
+
+    // The cooler's state as the service last answered; the menu shows it at once and is rebuilt when a fresher answer comes.
+    CoolerInfo cooler;
+    DateTime coolerAt;
+    internal Func<CancellationToken, Task<CoolerInfo>> CoolerStatusForVerification;
+    internal Func<object, CancellationToken, Task<CoolerAnswer>> CoolerSetForVerification;
+    internal Task RefreshCoolerForVerification() => RefreshCoolerAsync(force: true);
+    internal void ClickCoolerCurveForVerification(string name)
+    {
+        BuildMenu();
+        var curves = menu.Items.OfType<ToolStripMenuItem>().First(i => i.Text == "Cooler curve");
+        curves.DropDownItems.Cast<ToolStripItem>().First(i => i.Text == name).PerformClick();
+    }
+
+    async Task RefreshCoolerAsync(bool force = false)
+    {
+        if (!force && DateTime.UtcNow - coolerAt < TimeSpan.FromSeconds(3)) return;
+        coolerAt = DateTime.UtcNow;
+        try
+        {
+            using var limit = new CancellationTokenSource(3000);
+            cooler = await (CoolerStatusForVerification ?? CoolerClient.StatusAsync)(limit.Token);
+        }
+        catch (Exception ex) when (ex is InvalidOperationException or OperationCanceledException or IOException or TimeoutException or System.Text.Json.JsonException) { cooler = null; }
+        if (!disposed && menu.Visible) BuildMenu();
+    }
+
+    /// THRM's tray: automatic control on or off (the curve, or the cooler's gear as you left it) and the active curve, while
+    /// Pathweft controls a connected cooler. Each change goes to the hardware service as the Cooling tab's would.
+    void CoolerItems()
+    {
+        if (cooler is not { Connected: true, Config: { Enabled: true } config }) return;
+        menu.Items.Add(new ToolStripSeparator());
+        bool automatic = config.Mode == "curve";
+        var auto = new ToolStripMenuItem("Automatic cooler control") { Checked = automatic, ToolTipText = automatic ? "The cooler follows the curve; turn off to keep its gear" : "The cooler keeps its gear; turn on to follow the curve" };
+        auto.Click += (_, _) => _ = SetCooler(new { mode = automatic ? "gear" : "curve" });
+        menu.Items.Add(auto);
+        if (config.Profiles.Length > 1)
+        {
+            var curves = new ToolStripMenuItem("Cooler curve");
+            foreach (var p in config.Profiles)
+            {
+                var item = new ToolStripMenuItem(p.Name) { Checked = p.Id == config.ActiveProfile };
+                string id = p.Id;
+                item.Click += (_, _) => _ = SetCooler(new { profile = id });
+                curves.DropDownItems.Add(item);
+            }
+            menu.Items.Add(curves);
+        }
+    }
+
+    async Task SetCooler(object fields)
+    {
+        try
+        {
+            using var limit = new CancellationTokenSource(10_000);
+            var answer = await (CoolerSetForVerification ?? CoolerClient.SetAsync)(fields, limit.Token);
+            if (answer?.Outcome is { } outcome && outcome != "applied") Notify("Cooler", "Not changed: " + outcome, ToolTipIcon.Warning);
+        }
+        catch (Exception ex) when (ex is InvalidOperationException or OperationCanceledException or IOException or TimeoutException or System.Text.Json.JsonException)
+        { Notify("Cooler", "Not changed: " + ex.Message, ToolTipIcon.Warning); }
+        await RefreshCoolerAsync(force: true);
     }
 
     static void Guard(Action action)

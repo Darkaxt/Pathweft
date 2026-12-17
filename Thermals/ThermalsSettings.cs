@@ -21,7 +21,10 @@ internal static class ThermalsSettings
         int CpuWarn, int CpuHot, int GpuWarn, int GpuHot,
         bool AlertCpu, int AlertCpuTemp, bool AlertGpu, int AlertGpuTemp, int AlertSeconds, bool AlertStability,
         DateTimeOffset? StabilityAck, DateTimeOffset? StabilityNotified, int SpikeJump, int SpikeHot,
-        bool AlertDrives = true, long DrivesNotified = 0)
+        bool AlertDrives = true, long DrivesNotified = 0,
+        // THERM-43: the cooler's hotkeys (off by default) and their shortcuts (THRM's defaults).
+        bool CoolerHotkeys = false, string HotkeyGear = FileExplorer.Thermals.CoolerHotkeys.GearDefault, string HotkeyAuto = FileExplorer.Thermals.CoolerHotkeys.AutoDefault,
+        string HotkeyCurve = FileExplorer.Thermals.CoolerHotkeys.CurveDefault)
     {
         internal (int Warn, int Hot)? Thresholds(string metric) => metric switch
         {
@@ -49,7 +52,11 @@ internal static class ThermalsSettings
             Int("alertseconds", 10, 1, 600), Bool("alertstability", true), Time("stabilityack"), Time("stabilitynotified"),
             Int("spikejump", 10, 3, 40), Int("spikehot", 85, 50, 110),
             // THERM-37: a drive's media error count rising, and the last service event already told.
-            Bool("alertdrives", true), map.TryGetValue("drivesnotified", out var dn) && long.TryParse(dn, NumberStyles.Integer, CultureInfo.InvariantCulture, out long seen) && seen >= 0 ? seen : 0);
+            Bool("alertdrives", true), map.TryGetValue("drivesnotified", out var dn) && long.TryParse(dn, NumberStyles.Integer, CultureInfo.InvariantCulture, out long seen) && seen >= 0 ? seen : 0,
+            Bool("coolerhotkeys", false), Shortcut(CoolerHotkeys.GearKey, CoolerHotkeys.GearDefault), Shortcut(CoolerHotkeys.AutoKey, CoolerHotkeys.AutoDefault),
+            Shortcut(CoolerHotkeys.CurveKey, CoolerHotkeys.CurveDefault));
+        // THRM normalizeHotkeyConfig: a shortcut that doesn't parse goes back to its default.
+        string Shortcut(string name, string fallback) => map.TryGetValue(name, out var s) && CoolerHotkeys.Parse(s) != null ? s : fallback;
     }
 
     static Dictionary<string, string> ReadMap()

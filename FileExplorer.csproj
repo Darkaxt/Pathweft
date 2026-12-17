@@ -9,7 +9,7 @@
     <AssemblyName>Pathweft</AssemblyName>
     <Product>Pathweft</Product>
     <Company>Darkaxt</Company>
-    <Version>1.1.251</Version>
+    <Version>1.1.252</Version>
     <!-- WPF windows without their own Icon use this one, so every window gets it -->
     <ApplicationIcon>app.ico</ApplicationIcon>
     <ApplicationManifest>app.manifest</ApplicationManifest>
@@ -94,6 +94,8 @@
     <Compile Include="native\pathweft-hardware\PartSensors.cs" Condition="'$(Configuration)' == 'Debug'" />
     <!-- THERM-36, THERM-37: and its drive logs and media error baseline. -->
     <Compile Include="native\pathweft-hardware\DriveData.cs" Condition="'$(Configuration)' == 'Debug'" />
+    <!-- THERM-40: and its thermal response filter, steady observer and learning math. -->
+    <Compile Include="native\pathweft-hardware\Cooler\CoolerLearning.cs" Condition="'$(Configuration)' == 'Debug'" />
     <None Include="vendor\**\*.txt" Exclude="vendor\Office\licenses\**\*" CopyToOutputDirectory="PreserveNewest" />
     <None Update="vendor\Marked\LICENSE.md" CopyToOutputDirectory="PreserveNewest" />
     <None Update="vendor\Performance\source-manifest.json" CopyToOutputDirectory="PreserveNewest" />
