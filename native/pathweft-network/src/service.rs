@@ -9,6 +9,7 @@ use crate::ffi::*;
 use crate::identity;
 use crate::ifaces::{self, Adapter};
 use crate::log::{info, warning};
+use crate::lru::Lru;
 use crate::procs::{self, WinEnv};
 use crate::store::{AdapterDelta, LookupIn, RowIn, Store};
 use crate::timeutil::{self, now_unix, LocalDays};
@@ -41,6 +42,11 @@ const JUMP_S: i64 = 5;
 const STOPPED_GAP_S: i64 = 2;
 /// An app's identity is re-read after this long (updated binaries).
 const IDENTITY_TTL: Duration = Duration::from_secs(600);
+/// NET-75: cached ids and identities unused this long are dropped, checked this often.
+const CACHE_IDLE_S: u64 = 24 * 3600;
+const CACHE_SWEEP_EVERY: Duration = Duration::from_secs(600);
+/// NET-75: sources (process images and buckets) cached by the writer.
+const SOURCES_CACHED: usize = 1_000;
 
 pub struct Options {
     pub data_dir: PathBuf,
@@ -109,7 +115,8 @@ struct Writer {
     store: Store,
     days: LocalDays,
     identities: identity::Cache,
-    apps: HashMap<Source, (i64, Instant)>,
+    apps: Lru<Source, (i64, Instant)>,
+    swept_at: Instant,
     adapters: Vec<Adapter>,
     adapters_at: Instant,
     counters: HashMap<u64, (u64, u64)>,
@@ -147,17 +154,13 @@ impl Writer {
             _ => None,
         };
         let rec = identity::record(src, info.as_ref());
-        if self.apps.get(src).is_some() {
+        if self.apps.contains(src) {
             self.store.forget_app(&rec.key);
         }
         let (id, new) = self.store.app(&rec, t)?;
         if new {
             self.new_apps += 1;
             info!("new app {} ({}){}", rec.name, rec.key, rec.path.as_deref().map(|p| format!(": {p}")).unwrap_or_default());
-        }
-        // NET-75: at most 5,000 cached sources; a full cache is replaced so its memory is freed.
-        if self.apps.len() > 5_000 {
-            self.apps = HashMap::new();
         }
         self.apps.insert(src.clone(), (id, Instant::now()));
         Ok(id)
@@ -338,6 +341,7 @@ impl Writer {
                 "last_error": self.last_error,
             },
             "adapters": self.adapters,
+            "sqlite_memory": { "used": crate::store::sqlite_memory().0, "highwater": crate::store::sqlite_memory().1 },
             "maps": {
                 "collector": c.map_sizes(),
                 "writer_sources": self.apps.len(),
@@ -351,8 +355,23 @@ impl Writer {
         *self.svc.runtime.lock().unwrap() = v;
     }
 
+    /// NET-75: stamps the caches with the monotonic clock; every CACHE_SWEEP_EVERY drops idle entries.
+    fn tend_caches(&mut self) {
+        let mono = self.svc.started.elapsed().as_secs();
+        self.apps.set_now(mono);
+        self.identities.set_now(mono);
+        self.store.set_now(mono);
+        if self.swept_at.elapsed() >= CACHE_SWEEP_EVERY {
+            self.swept_at = Instant::now();
+            self.apps.evict_idle(CACHE_IDLE_S);
+            self.identities.evict_idle(CACHE_IDLE_S);
+            self.store.evict_idle(CACHE_IDLE_S);
+        }
+    }
+
     fn step(&mut self) {
         let now = now_unix();
+        self.tend_caches();
         self.detect_jumps(now);
         if self.lag_window_at.elapsed() >= LAG_WINDOW {
             self.restart_lag(now, true);
@@ -473,7 +492,8 @@ pub fn run(opts: Options) -> Result<Arc<Service>, String> {
         store,
         days,
         identities: identity::Cache::default(),
-        apps: HashMap::new(),
+        apps: Lru::new(SOURCES_CACHED),
+        swept_at: Instant::now(),
         adapters,
         adapters_at: Instant::now(),
         counters: HashMap::new(),

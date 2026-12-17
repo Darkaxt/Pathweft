@@ -7,6 +7,7 @@
 //! computed at write time, so a clock or zone change never resets history.
 
 use crate::collector::{IfClass, LookupOutcome};
+use crate::lru::Lru;
 use crate::timeutil::{self, LocalDays};
 use rusqlite::{params, Connection, OpenFlags, OptionalExtension};
 use serde::Serialize;
@@ -177,26 +178,51 @@ fn err(e: rusqlite::Error) -> String {
 
 pub struct Store {
     pub conn: Connection,
-    hosts: HashMap<IpAddr, i64>,
-    names: HashMap<Arc<str>, i64>,
-    apps: HashMap<String, i64>,
+    hosts: Lru<IpAddr, i64>,
+    names: Lru<Arc<str>, i64>,
+    apps: Lru<String, i64>,
 }
 
-/// NET-75: cached row ids; a cache over its cap starts again empty.
-const HOSTS_CACHED: usize = 20_000;
-const APPS_CACHED: usize = 5_000;
+/// NET-75: cached row ids, least recently used dropped first over the cap.
+pub const HOSTS_CACHED: usize = 4_000;
+pub const APPS_CACHED: usize = 1_000;
+/// NET-75: SQLite page cache per connection, in KiB (SQLite's default is 2,000).
+/// Every connection keeps its own; the writer and each pipe client hold one.
+pub const PAGE_CACHE_KIB: i64 = 512;
 
 impl Store {
     /// Entries in the id caches (hosts, names, apps), for the health report.
     pub fn cache_sizes(&self) -> (usize, usize, usize) {
         (self.hosts.len(), self.names.len(), self.apps.len())
     }
+
+    /// The clock (monotonic seconds) that stamps cache entries used from now on.
+    pub fn set_now(&mut self, now: u64) {
+        self.hosts.set_now(now);
+        self.names.set_now(now);
+        self.apps.set_now(now);
+    }
+
+    /// Drops cached ids unused for `max_idle` seconds; returns how many.
+    pub fn evict_idle(&mut self, max_idle: u64) -> usize {
+        self.hosts.evict_idle(max_idle) + self.names.evict_idle(max_idle) + self.apps.evict_idle(max_idle)
+    }
+}
+
+fn bound_page_cache(c: &Connection) -> Result<(), String> {
+    c.execute_batch(&format!("PRAGMA cache_size=-{PAGE_CACHE_KIB};")).map_err(err)
+}
+
+/// SQLite's heap in this process: (in use, highest since start), bytes.
+pub fn sqlite_memory() -> (i64, i64) {
+    unsafe { (rusqlite::ffi::sqlite3_memory_used(), rusqlite::ffi::sqlite3_memory_highwater(0)) }
 }
 
 /// Opens the database read-only (pipe requests).
 pub fn open_read(path: &Path) -> Result<Connection, String> {
     let c = Connection::open_with_flags(path, OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX).map_err(err)?;
     c.busy_timeout(std::time::Duration::from_secs(5)).map_err(err)?;
+    bound_page_cache(&c)?;
     Ok(c)
 }
 
@@ -205,6 +231,7 @@ pub fn open_read(path: &Path) -> Result<Connection, String> {
 pub fn open_write(path: &Path) -> Result<Connection, String> {
     let c = Connection::open_with_flags(path, OpenFlags::SQLITE_OPEN_READ_WRITE | OpenFlags::SQLITE_OPEN_NO_MUTEX).map_err(err)?;
     c.busy_timeout(std::time::Duration::from_secs(5)).map_err(err)?;
+    bound_page_cache(&c)?;
     Ok(c)
 }
 
@@ -215,6 +242,7 @@ impl Store {
         // auto_vacuum must be set before the first table exists.
         conn.execute_batch("PRAGMA auto_vacuum=INCREMENTAL; PRAGMA journal_mode=WAL; PRAGMA synchronous=NORMAL;").map_err(err)?;
         conn.execute_batch(SCHEMA).map_err(err)?;
+        bound_page_cache(&conn)?;
         let version: Option<String> = conn.query_row("SELECT value FROM meta WHERE key='schema'", [], |r| r.get(0)).optional().map_err(err)?;
         match version.and_then(|v| v.parse::<i64>().ok()) {
             None => {
@@ -223,7 +251,7 @@ impl Store {
             Some(v) if v > SCHEMA_VERSION => return Err(format!("the store has schema {v}, newer than this service ({SCHEMA_VERSION})")),
             Some(_) => {}
         }
-        Ok(Store { conn, hosts: HashMap::new(), names: HashMap::new(), apps: HashMap::new() })
+        Ok(Store { conn, hosts: Lru::new(HOSTS_CACHED), names: Lru::new(HOSTS_CACHED), apps: Lru::new(APPS_CACHED) })
     }
 
     pub fn meta(&self, key: &str) -> Option<String> {
@@ -271,9 +299,6 @@ impl Store {
                 )
                 .map_err(err)?;
         }
-        if self.apps.len() > APPS_CACHED {
-            self.apps = HashMap::new();
-        }
         self.apps.insert(a.key.clone(), id);
         Ok((id, new))
     }
@@ -290,9 +315,6 @@ impl Store {
         let s = ip.to_string();
         self.conn.execute("INSERT OR IGNORE INTO hosts(ip) VALUES(?1)", [&s]).map_err(err)?;
         let id: i64 = self.conn.query_row("SELECT id FROM hosts WHERE ip=?1", [&s], |r| r.get(0)).map_err(err)?;
-        if self.hosts.len() > HOSTS_CACHED {
-            self.hosts = HashMap::new();
-        }
         self.hosts.insert(ip, id);
         Ok(id)
     }
@@ -303,9 +325,6 @@ impl Store {
         }
         self.conn.execute("INSERT OR IGNORE INTO names(name) VALUES(?1)", [name.as_ref()]).map_err(err)?;
         let id: i64 = self.conn.query_row("SELECT id FROM names WHERE name=?1", [name.as_ref()], |r| r.get(0)).map_err(err)?;
-        if self.names.len() > HOSTS_CACHED {
-            self.names = HashMap::new();
-        }
         self.names.insert(name.clone(), id);
         Ok(id)
     }
@@ -331,8 +350,8 @@ impl Store {
             Err(e) => {
                 let _ = self.conn.execute_batch("ROLLBACK");
                 // Cached ids may name rows that were rolled back.
-                self.hosts = HashMap::new();
-                self.names = HashMap::new();
+                self.hosts.clear();
+                self.names.clear();
                 Err(e)
             }
         }
@@ -683,5 +702,134 @@ mod tests {
         assert!(oldest > now - 86_400);
         let month: i64 = s.conn.query_row("SELECT SUM(rx) FROM month", [], |r| r.get(0)).unwrap();
         assert_eq!(month, 400_000 * 1000);
+    }
+
+    #[test]
+    fn rows_keep_their_ids_after_the_caches_drop_them() {
+        let mut s = Store::open(Path::new(":memory:")).unwrap();
+        let mut days = LocalDays::default();
+        let t = 1_796_205_601;
+        s.set_now(0);
+        let (a, _) = s.app(&app("path:c:\\a.exe"), t).unwrap();
+        let rows = |t: i64, a: i64| vec![row(t, a, "1.1.1.1", IfClass::Physical, 1, 1, Some("one.one.one.one")), row(t, a, "2.2.2.2", IfClass::Physical, 2, 2, Some("two.example"))];
+        let ids = |s: &Store, t: i64| -> Vec<(i64, i64, Option<i64>)> {
+            let mut st = s.conn.prepare("SELECT app, host, name FROM fine WHERE t=?1 ORDER BY host").unwrap();
+            st.query_map([t], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?))).unwrap().collect::<Result<_, _>>().unwrap()
+        };
+        s.write(&rows(t, a), &mut days).unwrap();
+        // A day later nothing was used: idle eviction empties every cache.
+        s.set_now(86_400 + 1);
+        assert_eq!(s.evict_idle(86_400), 5);
+        assert_eq!(s.cache_sizes(), (0, 0, 0));
+        let (a2, new) = s.app(&app("path:c:\\a.exe"), t + 1).unwrap();
+        assert_eq!((a2, new), (a, false));
+        s.write(&rows(t + 1, a2), &mut days).unwrap();
+        assert_eq!(ids(&s, t), ids(&s, t + 1));
+        assert_eq!(s.cache_sizes(), (2, 2, 1));
+        // Over the count cap the least recently used host goes; it comes back with its id.
+        let first: i64 = s.conn.query_row("SELECT id FROM hosts WHERE ip='1.1.1.1'", [], |r| r.get(0)).unwrap();
+        s.set_now(90_000);
+        let many: Vec<RowIn> = (0..HOSTS_CACHED).map(|i| row(t + 2, a, &format!("10.{}.{}.{}", i / 65_536, (i / 256) % 256, i % 256), IfClass::Physical, 1, 1, None)).collect();
+        s.write(&many, &mut days).unwrap();
+        assert!(s.cache_sizes().0 <= HOSTS_CACHED);
+        assert!(!s.hosts.contains(&"1.1.1.1".parse::<IpAddr>().unwrap()));
+        s.write(&rows(t + 3, a), &mut days).unwrap();
+        assert_eq!(ids(&s, t + 3), ids(&s, t));
+        assert_eq!(ids(&s, t + 3)[0].1, first);
+    }
+
+    /// NET-75: heap bytes per cached entry, measured with the test allocator.
+    /// Run alone: cargo test -- --ignored --test-threads=1 --nocapture
+    #[test]
+    #[ignore]
+    fn measure_bytes_per_cached_entry() {
+        use crate::collector::Source;
+        use crate::heap_count::held;
+        let n = 1_000usize;
+        let per = |before: isize| (held() - before) as f64 / n as f64;
+
+        let b = held();
+        let mut hosts: Lru<IpAddr, i64> = Lru::new(10 * n);
+        for i in 0..n {
+            hosts.insert(IpAddr::from([10, (i / 65_536) as u8, (i / 256 % 256) as u8, (i % 256) as u8]), i as i64);
+        }
+        let host = per(b);
+
+        let b = held();
+        let mut names: Lru<Arc<str>, i64> = Lru::new(10 * n);
+        for i in 0..n {
+            names.insert(format!("edge-{i}.dual-region.cdn.example.net").into(), i as i64);
+        }
+        let name = per(b);
+
+        let b = held();
+        let mut apps: Lru<String, i64> = Lru::new(10 * n);
+        for i in 0..n {
+            apps.insert(format!("signed:microsoft corporation|microsoft windows operating system|app{i}.exe"), i as i64);
+        }
+        let app = per(b);
+
+        let b = held();
+        let mut sources: Lru<Source, (i64, std::time::Instant)> = Lru::new(10 * n);
+        for i in 0..n {
+            sources.insert(Source::Image { path: format!("C:\\Program Files\\Vendor\\Product {i}\\bin\\product{i}.exe").into(), service: None }, (i as i64, std::time::Instant::now()));
+        }
+        let source = per(b);
+
+        let b = held();
+        let mut images: Lru<String, (u64, Option<std::time::SystemTime>, crate::identity::ImageInfo)> = Lru::new(10 * n);
+        for i in 0..n {
+            let info = crate::identity::ImageInfo {
+                publisher: Some("Microsoft Corporation".into()),
+                product: Some("Microsoft Windows Operating System".into()),
+                company: Some("Microsoft Corporation".into()),
+                description: Some(format!("Product {i} background service host")),
+                version: Some("10.0.26300.1000".into()),
+                sha256: Some("0123456789abcdef".repeat(4)),
+            };
+            images.insert(format!("c:\\program files\\vendor\\product {i}\\bin\\product{i}.exe"), (1, None, info));
+        }
+        let image = per(b);
+        println!("bytes per entry: store_hosts {host:.0}, store_names {name:.0}, store_apps {app:.0}, writer_sources {source:.0}, identities {image:.0}");
+        // The live service on 2026-12-17 held 1,109 hosts, 550 names, 288 apps, 295 sources, 273 identities.
+        let live = 1_109.0 * host + 550.0 * name + 288.0 * app + 295.0 * source + 273.0 * image;
+        println!("the live map sizes of 2026-12-17 cost {:.0} KiB", live / 1024.0);
+        assert!(host < 200.0 && name < 300.0 && app < 400.0 && source < 400.0 && image < 1_500.0);
+        drop((hosts, names, apps, sources, images));
+    }
+
+    /// NET-75: SQLite's page cache per connection, unbounded (SQLite's default) and bounded.
+    /// Run alone (sqlite3_memory_used is process-wide): cargo test -- --ignored --test-threads=1 --nocapture
+    #[test]
+    #[ignore]
+    fn measure_sqlite_page_cache_per_connection() {
+        let p = temp_db("pagecache");
+        {
+            let mut s = Store::open(&p).unwrap();
+            let mut days = LocalDays::default();
+            let (a, _) = s.app(&app("k"), 0).unwrap();
+            let now = 1_796_205_601;
+            for chunk in 0..6 {
+                let rows: Vec<RowIn> = (0..100_000).map(|i| row(now - 86_400 + (chunk * 100_000 + i) % 86_400, a, &format!("10.{}.{}.{}", i % 7, i % 251, i % 13), IfClass::Physical, 1000, 1000, None)).collect();
+                s.write(&rows, &mut days).unwrap();
+            }
+        }
+        let size = std::fs::metadata(&p).unwrap().len() + std::fs::metadata(p.with_extension("db-wal")).map(|m| m.len()).unwrap_or(0);
+        let read_all = |c: &Connection| {
+            let _: i64 = c.query_row("SELECT SUM(rx) FROM fine", [], |r| r.get(0)).unwrap();
+            let _: i64 = c.query_row("SELECT COUNT(*) FROM fine WHERE t > 0", [], |r| r.get(0)).unwrap();
+        };
+        let measure = |c: Connection| {
+            let before = sqlite_memory().0;
+            read_all(&c);
+            let grew = sqlite_memory().0 - before;
+            drop(c);
+            grew
+        };
+        let unbounded = measure(Connection::open_with_flags(&p, OpenFlags::SQLITE_OPEN_READ_ONLY).unwrap());
+        let bounded = measure(open_read(&p).unwrap());
+        println!("store {:.1} MiB; a reader's SQLite heap after reading it: default cache {:.0} KiB, bounded ({PAGE_CACHE_KIB} KiB) {:.0} KiB", size as f64 / 1_048_576.0, unbounded as f64 / 1024.0, bounded as f64 / 1024.0);
+        assert!(unbounded > 1_500 * 1024, "the default cache should fill to about 2 MB: {unbounded}");
+        assert!(bounded < (PAGE_CACHE_KIB + 256) * 1024, "bounded: {bounded}");
     }
 }
