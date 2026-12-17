@@ -600,17 +600,17 @@ public partial class MainWindow
                 var many = Enumerable.Range(0, 3000).Select(i => new PackageEntry(i % 2 == 0 ? PackageManagerId.WinGet : PackageManagerId.Npm, $"Test.Package{i}", $"Test package {i}", "1.0." + i)).ToArray();
                 var newer = many.Where((_, i) => i % 5 == 0).Select(e => e with { NewVersion = "2.0" }).ToArray();
                 var clock = System.Diagnostics.Stopwatch.StartNew();
-                var merged = PackageEngine.MergeInstalled([], many);
+                var bigList = PackageEngine.MergeInstalled([], many);
                 long mergeMs = clock.ElapsedMilliseconds; clock.Restart();
-                var (filtered, _) = PackageEngine.FilterUpdates(newer, merged, PackagePolicyStore.LoadForks(), PackagePolicyStore.LoadIgnores());
+                var (filtered, _) = PackageEngine.FilterUpdates([new PackageListResult(PackageManagerId.WinGet, newer.Where(e => e.Manager == PackageManagerId.WinGet).ToArray()), new PackageListResult(PackageManagerId.Npm, newer.Where(e => e.Manager == PackageManagerId.Npm).ToArray())], bigList, PackagePolicyStore.LoadForks(), PackagePolicyStore.LoadIgnores());
                 long filterMs = clock.ElapsedMilliseconds; clock.Restart();
                 ctrl.SwitchTab(WindowsAppsTab.Installed);
-                ctrl.ShowInstalledForVerification(merged);
+                ctrl.ShowInstalledForVerification(bigList);
                 UpdateLayout();
                 long renderMs = clock.ElapsedMilliseconds;
                 int shownRows = maintenance.TableForVerification.Items.Count;
                 await ctrl.LoadAllAsync([], default);
-                check(merged.Length == 3000 && filtered.Length > 0 && shownRows > 0 && mergeMs + filterMs + renderMs < 3000,
+                check(bigList.Length == 3000 && filtered.Length > 0 && shownRows > 0 && mergeMs + filterMs + renderMs < 3000,
                     $"Issue 124 3,000 packages: merge {mergeMs} ms, update filter {filterMs} ms, rows and layout {renderMs} ms on the UI thread ({shownRows} rows)");
             }
 
