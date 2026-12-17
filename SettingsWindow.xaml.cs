@@ -27,6 +27,7 @@ public partial class SettingsWindow : Window
             if(IsLoaded&&selected is System.Windows.UIElement shown)Motion.Swap(shown);
         };
         SettingsCategories.SelectedIndex=0;
+        BuildServicesTabs();
 #if DEBUG
         HiddenTrialPresentation.Prepare(this);
 #endif

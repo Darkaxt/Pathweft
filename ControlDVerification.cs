@@ -507,7 +507,7 @@ public partial class MainWindow
         {
             Settings.ControlD = false; Settings.ControlDDays = 1; Settings.ControlDEndpoint = "";
             // CTRLD-01: Settings > Services.
-            settings.Show(); settings.Body.Visibility = Visibility.Visible; settings.ShowServices(); await settle();
+            settings.Show(); settings.Body.Visibility = Visibility.Visible; settings.ShowServices(SettingsWindow.ServicesSection.ControlD); await settle();
             check(settings.ControlDChipsForVerification.SequenceEqual(["No token"]) && settings.ControlDEndpointsForVerification.Length == 0,
                 "CTRLD-01 Control D starts off, with no token and no endpoints until checked: " + string.Join(", ", settings.ControlDChipsForVerification));
             settings.ControlDSaveForVerification("fixture-wrong-token"); await settings.ControlDCheckWork; await settle();

@@ -29,11 +29,23 @@ public partial class MainWindow
         settings.ServicesNetwork=client;
         try
         {
-            settings.Show();settings.Body.Visibility=Visibility.Visible;settings.ShowServices();await settle();
+            settings.Show();settings.Body.Visibility=Visibility.Visible;settings.ShowServices(SettingsWindow.ServicesSection.Network);await settle();
             await settings.RefreshServices();await settle();
             check(settings.ServicesCard.IsVisible&&!settings.IntegrationCard.IsVisible&&settings.IndexStatus.IsDescendantOf(settings.ServicesCard)&&settings.ContentIndexPanel.IsDescendantOf(settings.ServicesCard)
                 &&!settings.IndexStatus.IsDescendantOf(settings.IntegrationCard)&&settings.IntegrationServices.IsDescendantOf(settings.IntegrationCard),
                 "SERVICES-01 Settings has a Services page holding the index and its indexed contents; Windows integration links to it");
+            // SERVICES-05: one service at a time, chosen in the pill at the top of the page.
+            var servicesClick=new RoutedEventArgs(System.Windows.Controls.Primitives.ButtonBase.ClickEvent);
+            check(settings.ServicesShown==SettingsWindow.ServicesSection.Network&&settings.ServicesTabs.Count==4&&settings.ServicesTabs.Count(tab=>(tab.Tag as string)=="on")==1&&(settings.ServicesTabs[1].Tag as string)=="on"
+                &&settings.ServicesTabs[0].IsVisible&&settings.ServicesRefresh.IsVisible&&settings.NetworkServiceChips.IsVisible&&!settings.IndexChips.IsVisible&&!settings.HardwareServiceChips.IsVisible&&!settings.ControlDBox.IsVisible,
+                "SERVICES-05 Services shows the four sub-tabs and Refresh at the top and only the chosen service (Network) below them");
+            settings.ServicesTabs[2].RaiseEvent(servicesClick);await settle();
+            check(settings.ServicesShown==SettingsWindow.ServicesSection.Hardware&&(settings.ServicesTabs[2].Tag as string)=="on"&&settings.ServicesTabs[1].Tag==null
+                &&settings.HardwareServiceChips.IsVisible&&!settings.NetworkServiceChips.IsVisible&&!settings.IndexChips.IsVisible,
+                "SERVICES-05 a click on Hardware shows the hardware service alone and marks its tab");
+            settings.ServicesTabs[0].RaiseEvent(servicesClick);await settle();
+            check(settings.IndexChips.IsVisible&&!settings.HardwareServiceChips.IsVisible&&(settings.ServicesTabs[0].Tag as string)=="on","SERVICES-05 a click on Index shows the index alone");
+            settings.ServicesTabs[1].RaiseEvent(servicesClick);await settle();
             string text=settings.ServicesTextForVerification();
             check(text.Contains("Network monitor: Running · Recording")&&text.Contains($"Capture: {123456:N0} events recorded · 0 events lost · 40 ms longest delivery lag (slowest event 850 µs)")
                 &&text.Contains("Writing · last write")&&text.Contains($"{4321:N0} rows written since the service started · 12 rows waiting · 0 write errors")

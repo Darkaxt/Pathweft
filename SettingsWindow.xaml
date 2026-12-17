@@ -358,9 +358,12 @@
         <Border x:Name="ServicesCard" Style="{StaticResource Card}">
           <StackPanel>
             <TextBlock Text="Services" Style="{StaticResource H}"/>
-            <TextBlock Style="{StaticResource Hint}" Text="Pathweft's background services: the index answers searches, folder sizes and searches inside files; the network monitor records which programs use the network for the Network view and applies Protect's firewall rules. Their state, figures and settings, in one place."/>
-            <Button x:Name="ServicesRefresh" Content="Refresh" Style="{StaticResource Tab}" Click="ServicesRefresh_Click" HorizontalAlignment="Left" Margin="0,0,0,8"/>
-            <TextBlock Text="Pathweft index" FontWeight="SemiBold" Margin="0,4,0,6"/>
+            <!-- SERVICES-05: one service at a time, chosen in the segmented pill at the top (SettingsServices.cs) -->
+            <DockPanel Margin="0,0,0,10" LastChildFill="False">
+              <ContentControl x:Name="ServicesTabsHost" DockPanel.Dock="Left" Focusable="False" IsTabStop="False"/>
+              <Button x:Name="ServicesRefresh" Content="Refresh" Style="{StaticResource Tab}" Click="ServicesRefresh_Click" DockPanel.Dock="Right" VerticalAlignment="Center" ToolTip="Read every service's state again"/>
+            </DockPanel>
+            <StackPanel x:Name="ServicesIndexPane">
             <TextBlock Style="{StaticResource Hint}" Text="Pathweft's own file index answers searches and folder sizes. NTFS drives are indexed completely and kept current; other drives, network shares and folders are added as folder roots and checked again as often as they change, at least every 6 hours. Setup installs and updates the service."/>
             <ItemsControl x:Name="IndexChips" ItemTemplate="{StaticResource ServiceChipTemplate}" ItemsPanel="{StaticResource ServiceChipPanel}" Margin="0,6,0,2" AutomationProperties.Name="Pathweft index state"/>
             <TextBlock x:Name="IndexStatus" TextWrapping="Wrap" Margin="0,2,0,4" AutomationProperties.Name="Pathweft index status" AutomationProperties.LiveSetting="Polite"/>
@@ -424,7 +427,8 @@
                 <Button x:Name="ContentScopeAdd" Content="Add folder…" Style="{StaticResource Tab}" Click="ContentScopeAdd_Click"/>
               </WrapPanel>
             </StackPanel>
-            <TextBlock Text="Network monitor" FontWeight="SemiBold" Margin="0,16,0,6"/>
+            </StackPanel>
+            <StackPanel x:Name="ServicesNetworkPane" Visibility="Collapsed">
             <TextBlock Style="{StaticResource Hint}" Text="The Windows service (PathweftNetwork) that records which programs use the network, how much and with which hosts, for the Network view, its widgets and the MCP tools, and that creates and removes Protect's firewall rules. Setup installs and updates it."/>
             <TextBlock x:Name="NetworkServiceStatus" TextWrapping="Wrap" Margin="0,6,0,4" AutomationProperties.Name="Network monitor status" AutomationProperties.LiveSetting="Polite"/>
             <ItemsControl x:Name="NetworkServiceChips" ItemTemplate="{StaticResource ServiceChipTemplate}" ItemsPanel="{StaticResource ServiceChipPanel}" Margin="0,0,0,2" AutomationProperties.Name="Network monitor state"/>
@@ -491,16 +495,18 @@
               <Button x:Name="NetworkServiceOpen" Content="Open the Network view" Style="{StaticResource Tab}" Click="NetworkServiceOpen_Click"/>
             </WrapPanel>
             <TextBlock x:Name="NetworkServiceActionStatus" Style="{StaticResource Hint}" Margin="0,6,0,0" TextWrapping="Wrap" AutomationProperties.LiveSetting="Polite"/>
+            </StackPanel>
             <!-- THERM-12: the hardware service that reads the sensors for the taskbar readout, Thermals and the MCP tools. -->
-            <TextBlock Text="Hardware service" FontWeight="SemiBold" Margin="0,16,0,6"/>
+            <StackPanel x:Name="ServicesHardwarePane" Visibility="Collapsed">
             <TextBlock x:Name="HardwareServiceStatus" TextWrapping="Wrap" Margin="0,2,0,4" AutomationProperties.Name="Hardware service status" AutomationProperties.LiveSetting="Polite"/>
             <ItemsControl x:Name="HardwareServiceChips" ItemTemplate="{StaticResource ServiceChipTemplate}" ItemsPanel="{StaticResource ServiceChipPanel}" Margin="0,0,0,2" AutomationProperties.Name="Hardware service state" ToolTip="The Windows service (PathweftHardware) that reads temperatures, power, clocks and fans once a second for the taskbar readout, Performance, Thermals and the MCP tools, and keeps their history and the spike log. Setup installs and updates it."/>
             <ItemsControl x:Name="HardwareServiceTiles" ItemTemplate="{StaticResource ServiceTileTemplate}" ItemsPanel="{StaticResource ServiceTilePanel}" Margin="0,4,-8,0" Visibility="Collapsed" AutomationProperties.Name="Hardware service figures"/>
             <WrapPanel Margin="0,2,0,0">
               <Button x:Name="HardwareServiceThermals" Content="Thermals settings" Style="{StaticResource Tab}" Click="HardwareServiceThermals_Click"/>
             </WrapPanel>
+            </StackPanel>
             <!-- CTRLD-01: Control D, read with a token kept in Windows Credential Manager. -->
-            <TextBlock Text="Control D" FontWeight="SemiBold" Margin="0,16,0,6"/>
+            <StackPanel x:Name="ServicesControlDPane" Visibility="Collapsed">
             <CheckBox x:Name="ControlDBox" Content="Show Control D in the Network view" Click="ControlD_Click" ToolTip="A Control D widget and tab beside Traffic Monitor, Protect and Network Scanner, with Control D's DNS decisions collected in the background every minute"/>
             <WrapPanel Margin="0,8,0,0">
               <TextBlock Text="API token" Width="110" VerticalAlignment="Center"/>
@@ -518,6 +524,7 @@
               <TextBlock Text="Keep the log" Width="110" VerticalAlignment="Center"/>
               <ComboBox x:Name="ControlDDaysBox" Width="120" SelectionChanged="ControlDDays_Changed" AutomationProperties.Name="Days of Control D's log kept" ToolTip="Control D keeps its log for a month; Pathweft keeps what it collected this long"/>
             </DockPanel>
+            </StackPanel>
           </StackPanel>
         </Border>
 

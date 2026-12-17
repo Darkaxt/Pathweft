@@ -1,6 +1,14 @@
 # Pathweft specification
 
-Version 1.206 - 2026-12-17. Owner: Darkaxt.
+Version 1.207 - 2026-12-17. Owner: Darkaxt.
+
+### Services one at a time (S218)
+
+Owner (2026-12-17): "The Services setting likely need to be rewired again, it already reads like a papyrus dumping everything inside. Likely a subtab system at the top of Services would help". Spec 1.207 adds SERVICES-05.
+
+| ID | Requirement |
+| --- | --- |
+| SERVICES-05 | Settings → Services shows one service at a time. At the top a segmented pill (the Network view's pill) offers Index, Network, Hardware and Control D, with Refresh beside it; the chosen one is filled and only its section shows below (Index also holds Indexed contents). The page opens on Index; links that open Services for one service (the Network view's checks, Control D) open that tab. The long introduction and the four section headings go, the tab names them. Acceptance: the network scenario sees four tabs, exactly one marked, Refresh visible, only the network monitor shown when Network is chosen, only the hardware service after a click on Hardware and only the index after a click on Index. |
 
 ### Smart start/stop as a labelled choice; the sleep steps in the log (S217)
 
