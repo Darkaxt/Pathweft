@@ -157,6 +157,14 @@ internal sealed partial class CoolingView
 
 #if DEBUG
     internal Func<string> DiagnosticsPathForVerification;
+    // THERM-47: the Smart start/stop switch and its timing row.
+    internal bool StartStopRowShownForVerification => startStopRow.Visibility == Visibility.Visible;
+    internal Task StartStopForVerification(bool? on, string timing)
+    {
+        if (timing != null) startStop.SelectedItem = startStop.Items.Cast<Choice>().First(c => c.Id == timing);
+        if (on is bool value) { startStopOn.IsChecked = value; startStopOn.RaiseEvent(new RoutedEventArgs(CheckBox.ClickEvent)); }
+        return startStopAction;
+    }
     internal bool ConnectionGuideForVerification => connectionGuide.Visibility == Visibility.Visible;
     internal string KeepSettingsLabelForVerification => (string)followButton.Content;
     internal Task KeepSettingsForVerification(bool value)

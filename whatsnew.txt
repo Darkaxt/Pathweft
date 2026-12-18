@@ -6,6 +6,7 @@
 - **Cooler status** says what limits the top speed (for example a charger that is too weak).
 - **Connection guide**: when the cooler is missing or has no temperature, Reconnect, Test temperature and Export diagnostics help find out why.
 - **Keep settings after reconnect** (Cooler options) decides whether Pathweft puts its settings back after the cooler is unplugged, and whether the cooler's own button turns the curve off.
+- **Smart start/stop** is a switch; when it is on, Stops picks At once or Delayed.
 - **MCP**: set_cooler also takes the light bands, their hysteresis and the gear speeds.
 
 ## 1.1.253 | 2026-12-17 | Name, rename and reset curves, gear speeds, and a lighter network service

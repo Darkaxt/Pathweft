@@ -123,6 +123,10 @@ internal sealed partial class CoolingView : Grid
         laptopFollow = new() { Content = "Laptop fans follow the cooler", Margin = new(0, 3, 16, 3), Visibility = Visibility.Collapsed },
         followButton = new() { Content = "Keep settings after reconnect", IsChecked = true, Margin = new(0, 3, 16, 3) };
     readonly ComboBox startStop = new() { DisplayMemberPath = "Name" };
+    // THERM-47: the switch turns the cooler's smart start/stop on or off; the timing row shows only while it is on.
+    readonly CheckBox startStopOn = new() { Content = "Smart start/stop", Margin = new(0, 3, 16, 3) };
+    Grid startStopRow;
+    Task startStopAction = Task.CompletedTask;
     readonly DispatcherTimer timer = new() { Interval = TimeSpan.FromSeconds(1) };
     CoolerInfo info;
     string shownConfig;
@@ -369,17 +373,25 @@ internal sealed partial class CoolingView : Grid
             fnqChoices[mode] = combo;
             fnqRows.Children.Add(fnqRow);
         }
-        // Owner 2026-12-17: a labelled row with Off, At once and Delayed, like the other settings' choices (THRM: "Choose
-        // when cooling stops after the system shuts down").
-        startStop.SetResourceReference(StyleProperty, "PreviewClipCombo"); AutomationProperties.SetName(startStop, "Smart start/stop");
-        foreach (var (id, name) in new[] { ("off", "Off"), ("immediate", "At once"), ("delayed", "Delayed") }) startStop.Items.Add(new Choice(id, name));
-        startStop.SelectionChanged += (_, _) => { if (!filling && startStop.SelectedItem is Choice c) _ = Send(new { smart_start_stop = c.Id }); };
+        // THERM-47 (owner 2026-12-18): a switch, as Alerts' switches, and when it is on a "Stops" row with At once and Delayed
+        // (THRM: "Choose when cooling stops after the system shuts down"). Off is the feature turned off, not a timing.
+        startStop.SetResourceReference(StyleProperty, "PreviewClipCombo"); AutomationProperties.SetName(startStop, "Smart start/stop timing");
+        foreach (var (id, name) in new[] { ("immediate", "At once"), ("delayed", "Delayed") }) startStop.Items.Add(new Choice(id, name));
+        startStop.SelectedIndex = 0;
+        startStop.SelectionChanged += (_, _) => { if (!filling && startStopOn.IsChecked == true && startStop.SelectedItem is Choice c) startStopAction = Send(new { smart_start_stop = c.Id }); };
+        startStopOn.ToolTip = "The cooler's own setting: it stops by itself after the PC shuts down. Off keeps it running";
+        startStopOn.Click += (_, _) =>
+        {
+            startStopRow.Visibility = startStopOn.IsChecked == true ? Visibility.Visible : Visibility.Collapsed;
+            startStopAction = Send(new { smart_start_stop = startStopOn.IsChecked == true && startStop.SelectedItem is Choice c ? c.Id : "off" });
+        };
         lower.Children.Add(device);
         lower.Children.Add(fnqRows);
-        var startStopRow = new Grid { Margin = new(0, 6, 0, 4), ToolTip = "The cooler's own setting: when it stops after the PC shuts down. Off keeps it running; Delayed waits before it stops." };
+        lower.Children.Add(startStopOn);
+        startStopRow = new Grid { Margin = new(0, 2, 0, 4), Visibility = Visibility.Collapsed, ToolTip = "When the cooler stops after the PC shuts down: at once, or after a delay" };
         startStopRow.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
         startStopRow.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(160) });
-        startStopRow.Children.Add(new TextBlock { Text = "Smart start/stop", VerticalAlignment = VerticalAlignment.Center, Margin = new(0, 0, 8, 0) });
+        startStopRow.Children.Add(new TextBlock { Text = "Stops", VerticalAlignment = VerticalAlignment.Center, Margin = new(0, 0, 8, 0) });
         Grid.SetColumn(startStop, 1);
         startStopRow.Children.Add(startStop);
         lower.Children.Add(startStopRow);

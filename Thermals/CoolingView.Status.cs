@@ -197,7 +197,9 @@ internal sealed partial class CoolingView
                 var (gear, level) = cfg.FnQTarget(mode);
                 combo.SelectedItem = combo.Items.Cast<Choice>().FirstOrDefault(c => c.Id == gear + "/" + level);
             }
-            startStop.SelectedItem = startStop.Items.Cast<Choice>().FirstOrDefault(c => c.Id == cfg.SmartStartStop);
+            startStopOn.IsChecked = cfg.SmartStartStop is "immediate" or "delayed";
+            startStopRow.Visibility = startStopOn.IsChecked == true ? Visibility.Visible : Visibility.Collapsed;
+            if (startStopOn.IsChecked == true) startStop.SelectedItem = startStop.Items.Cast<Choice>().FirstOrDefault(c => c.Id == cfg.SmartStartStop);
         }
         finally { filling = false; }
         Buttons();

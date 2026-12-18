@@ -100,13 +100,26 @@ public partial class MainWindow
             await settings.KeepSettingsForVerification(true);
             check(follows && (await CoolerStatusNow())?.Config?.FollowCoolerButton == false,
                 "THERM-46 Keep settings after reconnect sends the inverse Follow the cooler's button value in both directions");
+
+            // THERM-47: the switch off sends off and hides the timing row; on sends the shown timing; the timing changes it.
+            await settings.StartStopForVerification(false, null);
+            string stopOff = (await CoolerStatusNow())?.Config?.SmartStartStop;
+            bool rowHidden = !settings.StartStopRowShownForVerification;
+            await settings.StartStopForVerification(true, null);
+            string stopOn = (await CoolerStatusNow())?.Config?.SmartStartStop;
+            bool rowShown = settings.StartStopRowShownForVerification;
+            await settings.StartStopForVerification(null, "delayed");
+            string stopDelayed = (await CoolerStatusNow())?.Config?.SmartStartStop;
+            check(stopOff == "off" && rowHidden && stopOn is "immediate" or "delayed" && rowShown && stopDelayed == "delayed",
+                $"THERM-47 Smart start/stop is a switch: off sends off and hides Stops, on sends the shown timing and shows Stops, Delayed is sent: {stopOff} {stopOn} {stopDelayed}");
         }
         finally
         {
             settings.DiagnosticsPathForVerification = null;
             File.Delete(unplugged);
             await Set(new { enabled = initial.Enabled, lights = initial.Lights, light_speed = initial.LightSpeed, brightness = initial.Brightness,
-                colours = initial.Colours, bands = Bands(initial.Bands), band_hysteresis = initial.BandHysteresis, follow_cooler_button = initial.FollowCoolerButton });
+                colours = initial.Colours, bands = Bands(initial.Bands), band_hysteresis = initial.BandHysteresis, follow_cooler_button = initial.FollowCoolerButton,
+                smart_start_stop = initial.SmartStartStop });
         }
     }
 
