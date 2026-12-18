@@ -83,6 +83,7 @@ internal sealed partial class CoolerControl
         {
             if (shutDown) return;
             log.Write("Cooler: the PC woke without a sleep notice; reconnecting.");
+            replayNextConnection = true;
             Release(handBack: false);
             SetState("no_device");
             reconnectIndex = 0;
@@ -114,6 +115,7 @@ internal sealed partial class CoolerControl
     {
         deferring = false;
         suspended = false;
+        if (device == null) replayNextConnection = true;
         reconnectIndex = 0;
         nextConnect = 0;
     }

@@ -1,6 +1,13 @@
 # Every release's notes, newest first, shown by What's new (WhatsNewWindow.cs).
 # "## version | date | title", then the notes: "- " a point, a line in ** ** a heading, anything else a paragraph.
 
+## 1.1.254 | 2026-12-18 | A light editor, power hints and a connection guide for the cooler
+- **Lights**: pick colours with a colour picker or the Neon, Forest and Glacier presets, see the strip in a live preview, and edit the temperature bands and their hysteresis; nothing changes until Apply lights.
+- **Cooler status** says what limits the top speed (for example a charger that is too weak).
+- **Connection guide**: when the cooler is missing or has no temperature, Reconnect, Test temperature and Export diagnostics help find out why.
+- **Keep settings after reconnect** (Cooler options) decides whether Pathweft puts its settings back after the cooler is unplugged, and whether the cooler's own button turns the curve off.
+- **MCP**: set_cooler also takes the light bands, their hysteresis and the gear speeds.
+
 ## 1.1.253 | 2026-12-17 | Name, rename and reset curves, gear speeds, and a lighter network service
 - **Cooling**: New curve asks a name; Rename and Reset curve are new, Delete curve asks first, and switching curves with unsaved changes asks to save or discard them. With learning on, each adjusted point shows its learned RPM.
 - **Gear speeds**: the Gear panel edits each gear's Low, Medium and High speed, with Reset speeds.

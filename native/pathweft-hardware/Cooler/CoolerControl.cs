@@ -47,6 +47,8 @@ internal sealed partial class CoolerControl : IDisposable
     // connection attempt failed, for Connect's answer; when the cooler connected, for the start-up wait for a temperature.
     private static readonly TimeSpan StartupTempWait = TimeSpan.FromSeconds(25);
     private bool userDisconnected;
+    private bool replayNextConnection = true, replayDeferred;
+    private int connectedSampleSeq;
     private string connectFailure;
     private long connectedAt;
 
@@ -126,6 +128,8 @@ internal sealed partial class CoolerControl : IDisposable
         return op switch
         {
             "cooler_status" => Status(),
+            "cooler_test_temperature" => TestTemperature(),
+            "cooler_diagnostics" => Diagnostics(),
             "cooler_set" => Run(() => Set(request)),
             "cooler_curve" => Run(() => Curve(request)),
             "cooler_import" => Run(() => Import(request)),
@@ -180,7 +184,9 @@ internal sealed partial class CoolerControl : IDisposable
                 light_band = config.Lights == "smart_temp" && lightBand >= 0 && lightPreset >= 0 ? lightBand : (int?)null,
                 gear_table = d?.GearTable,
                 gear_limit = d?.GearLimit,
-                top_rpm = d?.TopRpm,
+                top_rpm = d?.TopRpm, max_gear = s?.MaxGear, max_code = s?.MaxCode,
+                light_temp = LightTemperature(latest, sampleAt),
+                sample_ready = sampleSeq != (d != null ? connectedSampleSeq : 0),
                 laptop = laptop.Snapshot(),
                 flydigi = FlydigiSnapshot(),
                 fnq = new { supported = fnqSupported, running = fnq.Running, mode = fnq.Raw > 0 ? LenovoFnQ.ModeName(fnq.Raw) : null, error = fnq.Error },
@@ -310,6 +316,13 @@ internal sealed partial class CoolerControl : IDisposable
             Connect();
             if (device == null || shutDown) return;
         }
+        // THERM-46: monitor the device without taking control back until a new setting is applied.
+        if (replayDeferred)
+        {
+            FollowButton(ref cfg);
+            laptop.Restore(cfg.LaptopFollow ? "waiting" : "off");
+            return;
+        }
         // THERM-29 (THRM applyStartupDeviceConfig): the curve waits up to 25 s after connecting for its first temperature, so the
         // replayed speed follows the temperature rather than a guess.
         if (!replayed && cfg.Mode == "curve" && FreshTemp(cfg) <= 0 && Stopwatch.GetElapsedTime(connectedAt) < StartupTempWait) return;
@@ -326,6 +339,23 @@ internal sealed partial class CoolerControl : IDisposable
                 log.Write("Cooler: applying the lights failed: " + ex.Message);
             }
         }
+        bool retake = FollowButton(ref cfg);
+        Control(cfg, force: retake);
+        // THERM-24: the laptop's own fans follow the cooler's speed; on the safe fallback the firmware's own curve takes over.
+        // THERM-25: until the cooler's speed is known (just connected, no status yet) the laptop keeps its own table.
+        int rpm = lastTarget >= 0 ? lastTarget : device?.Status?.TargetRpm ?? -1;
+        if (cfg.LaptopFollow && !safeFallback && device != null && rpm >= 0)
+        {
+            // S207: the share is of the top speed the cooler reports on its power now (THRM's reading: 2,760, 3,300 or 4,000 RPM),
+            // not the gear slots' current speeds; on the curve each laptop fan follows its own chip's temperature.
+            laptop.Follow(rpm, device.TopRpm, cfg.Mode == "curve" ? LaptopCurve(cfg) : null);
+        }
+        else laptop.Restore(cfg.LaptopFollow && device != null ? "waiting" : "off");
+        SaveLearned(force: false);
+    }
+
+    private bool FollowButton(ref CoolerConfig cfg)
+    {
         bool retake = false;
         if (device?.TakeButtonGear() is int pressed and > 0 && cfg.Mode == "curve")
         {
@@ -349,18 +379,7 @@ internal sealed partial class CoolerControl : IDisposable
                 log.Write($"Cooler: the cooler's own button chose gear {pressed}; the curve keeps control.");
             }
         }
-        Control(cfg, force: retake);
-        // THERM-24: the laptop's own fans follow the cooler's speed; on the safe fallback the firmware's own curve takes over.
-        // THERM-25: until the cooler's speed is known (just connected, no status yet) the laptop keeps its own table.
-        int rpm = lastTarget >= 0 ? lastTarget : device?.Status?.TargetRpm ?? -1;
-        if (cfg.LaptopFollow && !safeFallback && device != null && rpm >= 0)
-        {
-            // S207: the share is of the top speed the cooler reports on its power now (THRM's reading: 2,760, 3,300 or 4,000 RPM),
-            // not the gear slots' current speeds; on the curve each laptop fan follows its own chip's temperature.
-            laptop.Follow(rpm, device.TopRpm, cfg.Mode == "curve" ? LaptopCurve(cfg) : null);
-        }
-        else laptop.Restore(cfg.LaptopFollow && device != null ? "waiting" : "off");
-        SaveLearned(force: false);
+        return retake;
     }
 
     /// The active curve's speed at a temperature, with its learned offsets as the cooler uses them (THERM-24, S207).
@@ -431,7 +450,13 @@ internal sealed partial class CoolerControl : IDisposable
             return;
         }
         if (shutDown) { next.Dispose(); return; }
-        lock (sync) { device = next; state = "connected"; error = null; lightsError = null; }
+        lock (sync)
+        {
+            device = next; state = "connected"; error = null; lightsError = null;
+            connectedSampleSeq = sampleSeq;
+            replayDeferred = !replayNextConnection && config.FollowCoolerButton;
+            replayNextConnection = false;
+        }
         Timeline.Add(CoolerTimeline.Mode, CoolerTimeline.DeviceConnected);
         reconnectIndex = 0;
         replayed = lightsApplied = false;

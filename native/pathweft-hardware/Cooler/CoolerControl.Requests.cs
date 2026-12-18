@@ -45,11 +45,13 @@ internal sealed partial class CoolerControl
             next.Colours = colours.EnumerateArray().Select(c => Rgb.Parse(c.ValueKind == JsonValueKind.String ? c.GetString() : null).ToString()).ToArray();
             lightsChanged = true;
         }
+        if (Int(r, "band_hysteresis", 0, 10) is int hysteresis) { next.BandHysteresis = hysteresis; lightsChanged = true; }
         if (r.TryGetProperty("bands", out var bands))
         {
             if (bands.ValueKind != JsonValueKind.Array) throw new CoolerException("bands is a list of [min_temp, preset]");
             next.Bands = CoolerLights.Normalize(bands.EnumerateArray().Select(b =>
-                b.ValueKind == JsonValueKind.Array && b.GetArrayLength() == 2 && b[0].TryGetInt32(out int t) && b[1].TryGetInt32(out int p)
+                b.ValueKind == JsonValueKind.Array && b.GetArrayLength() == 2 && b[0].ValueKind == JsonValueKind.Number && b[1].ValueKind == JsonValueKind.Number
+                    && b[0].TryGetInt32(out int t) && b[1].TryGetInt32(out int p)
                     ? new LightBand(t, p) : throw new CoolerException("bands is a list of [min_temp, preset]")).ToArray());
             lightsChanged = true;
         }
@@ -151,6 +153,7 @@ internal sealed partial class CoolerControl
         // Entries left unchanged are reported once the setting is saved (on: retried every 30 s; off: turning it off again).
         string flydigiPartial = flydigiAsked is bool turnOn ? FlydigiChange(turnOn) : null;
         Save(next);
+        if (next.Enabled) ArmReplayAfterSetting();
         SyncFnQ(next);
         // Audit issue 91: "Saved, but " tells the app (CoolerClient.PartlyApplied) that the settings were saved and read back.
         if (flydigiPartial != null) throw new CoolerException("Saved, but " + char.ToLowerInvariant(flydigiPartial[0]) + flydigiPartial[1..]);
@@ -218,6 +221,7 @@ internal sealed partial class CoolerControl
         bool live = device != null && next.Enabled && replayed && next.Mode == "curve" && !shutDown;
         if (live) { lastTarget = -1; emaReady = false; }
         Save(next);
+        if (next.Enabled) ArmReplayAfterSetting();
         return Answer(live ? "applied" : "saved", id);
     }
 
@@ -240,7 +244,14 @@ internal sealed partial class CoolerControl
             ApplyModeOrRestore(next);
         }
         Save(next);
+        if (next.Enabled) ArmReplayAfterSetting();
         return Answer(live ? "applied" : "saved");
+    }
+
+    private void ArmReplayAfterSetting()
+    {
+        if (device == null) replayNextConnection = true;
+        replayDeferred = false;
     }
 
     /// A mode change the cooler refuses puts the previous mode's output back and fails the request (nothing is saved).
@@ -395,6 +406,7 @@ internal sealed partial class CoolerControl
             Connect();
             if (device == null) throw new CoolerException(connectFailure ?? "No cooler was found. Check that it is plugged in.");
         }
+        ArmReplayAfterSetting();
         log.Write("Cooler: connected by you.");
         return Answer("applied");
     }

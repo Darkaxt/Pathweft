@@ -948,6 +948,7 @@ public partial class MainWindow
             await CoolerClient.CurveAsync(new { profile = extra.Id, delete = true }, CancellationToken.None);
         await CoolerClient.SetAsync(new { profile = "performance" }, CancellationToken.None);
         await VerifyCurveActions(cooling, check);
+        await VerifyCooler67(cooling, data, check);
     }
 
     // THERM-44 (THRM's curve profile actions, gear RPM editor and customSpeedDialog): New curve asks a name, Rename, Reset
@@ -2161,8 +2162,9 @@ public partial class MainWindow
         check(chips.Contains("Connected") && chips.Contains("BS2 Pro") && chips.Contains($"Fan {2600:N0} RPM") && chips.Contains("Curve at 90°C") && cooling.ChartForVerification.PointCount == 4
             && cooling.ChartForVerification.Live == (90, 2600) && cooling.ProfilePickerShownForVerification && cooling.GearsEnabledForVerification.All(e => e),
             "THERM-19 the Cooling tab shows the cooler, its speed, the curve with the live point, the curve picker and the gears: " + string.Join(", ", chips));
-        check(cooling.ConnectionButtonForVerification == "Disconnect" && coolerSettings.FollowButtonShownForVerification,
-            "THERM-29 the Cooling tab offers Disconnect for the connected cooler and Settings, Thermals, Cooler the Follow the cooler's button option: " + cooling.ConnectionButtonForVerification);
+        check(cooling.ConnectionButtonForVerification == "Disconnect" && coolerSettings.FollowButtonShownForVerification
+            && coolerSettings.KeepSettingsLabelForVerification == "Keep settings after reconnect",
+            "THERM-29 the Cooling tab offers Disconnect for the connected cooler and Settings, Thermals, Cooler offers Keep settings after reconnect: " + cooling.ConnectionButtonForVerification);
         {
             var back = performance.ThermalsHeadingForVerification;
             Rect backRect = back.TransformToAncestor(this).TransformBounds(new Rect(back.RenderSize)), captionRect = CaptionButtons.TransformToAncestor(this).TransformBounds(new Rect(CaptionButtons.RenderSize));
@@ -2459,6 +2461,7 @@ public partial class MainWindow
         var wrong = Result(await Call("tools/call", new { name = "set_cooler", arguments = new { gear = "turbo" } }));
         check(!same.Error && State(same.Data) == "Nothing to change" && wrong.Error && wrong.Text.Contains("gear must be one of"),
             "THERM-21 an unchanged setting is Nothing to change; an unknown gear is refused: " + wrong.Text);
+        await VerifyCoolerMcp67(root, Call, Result, check);
         var curve = Result(await Call("tools/call", new { name = "set_cooler_curve", arguments = new { name = "Test curve", points = new[] { new[] { 30, 1500 }, new[] { 80, 2500 } } } }));
         var falling = Result(await Call("tools/call", new { name = "set_cooler_curve", arguments = new { profile = "performance", points = new[] { new[] { 30, 2000 }, new[] { 40, 1000 } } } }));
         status = await CoolerStatusNow();

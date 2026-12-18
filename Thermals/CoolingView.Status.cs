@@ -56,6 +56,7 @@ internal sealed partial class CoolingView
         connection.Content = info?.State == "connected" ? "Disconnect" : "Connect";
         connection.ToolTip = info?.State == "connected" ? "Closes the cooler and leaves it as it is; Pathweft does not reconnect until you press Connect"
             : "Connects to the cooler now; if it fails, the reason shows below";
+        FillRecovery();
         if (info == null) { flydigiCompat.Visibility = flydigiState.Visibility = flydigiUndo.Visibility = Visibility.Collapsed; Add("Hardware service not running", "RiskHigh", HardwareClient.Shared.LastError, both: true); return; }
         string tone = info.State switch { "connected" => "NetworkAllowed", "thrm_running" or "no_device" => "TransferWarn", _ => "Muted" };
         Add(CoolerClient.StateText(info.State), tone, info.State == "thrm_running" ? "Close THRM: two programs must never drive the cooler at once" : null, both: true);
@@ -117,7 +118,8 @@ internal sealed partial class CoolingView
     void Fill()
     {
         var cfg = info?.Config;
-        foreach (UIElement child in Children) if (child != Children[0] && child != chips) child.IsEnabled = cfg != null;
+        foreach (UIElement child in Children) if (child != Children[0] && child != chips && child != recoveryRow) child.IsEnabled = cfg != null;
+        if (settingsPage) FillLights(cfg);
         // Audit issue 115: in the settings layout the first row is the switch and Import, which need the service too.
         if (settingsPage) enable.IsEnabled = import.IsEnabled = cfg != null;
         if (cfg == null) { Buttons(); return; }
@@ -180,20 +182,8 @@ internal sealed partial class CoolingView
             }
             speed.Value = cfg.FixedRpm;
             speedText.Text = cfg.FixedRpm.ToString("N0", CultureInfo.CurrentCulture) + " RPM";
-            lights.SelectedItem = lights.Items.Cast<Choice>().FirstOrDefault(c => c.Id == cfg.Lights);
-            brightness.Value = cfg.Brightness;
-            bool animated = cfg.Lights is "rotation" or "flow" or "breathing";
-            speedPill.Visibility = animated ? Visibility.Visible : Visibility.Collapsed;
-            string[] speedIds = ["slow", "medium", "fast"];
-            for (int i = 0; i < speedButtons.Length; i++) speedButtons[i].Tag = speedIds[i] == cfg.LightSpeed ? "on" : null;
-            colours.Visibility = cfg.Lights is "single" or "multi" or "rotation" or "breathing" ? Visibility.Visible : Visibility.Collapsed;
-            if (!colours.IsKeyboardFocusWithin) colours.Text = string.Join(" ", cfg.Colours);
-            brightness.Visibility = brightnessText.Visibility = cfg.Lights == "off" ? Visibility.Collapsed : Visibility.Visible;
-            bands.Children.Clear();
-            if (cfg.Lights == "smart_temp")
-                foreach (var (min, preset) in cfg.Bands) bands.Children.Add(PerformanceDetailBar.Chip($"From {min}°C: preset {preset}", "Muted"));
             gearLight.IsChecked = cfg.GearLight; powerOn.IsChecked = cfg.PowerOnStart; sleepOff.IsChecked = cfg.SuspendTurnOff;
-            followButton.IsChecked = cfg.FollowCoolerButton;
+            followButton.IsChecked = !cfg.FollowCoolerButton;
             laptopFollow.IsChecked = cfg.LaptopFollow;
             flydigiCompat.IsChecked = cfg.FlydigiCompat;
             laptopFollow.Visibility = info.Laptop?.Supported == true || cfg.LaptopFollow ? Visibility.Visible : Visibility.Collapsed;
@@ -211,11 +201,5 @@ internal sealed partial class CoolingView
         }
         finally { filling = false; }
         Buttons();
-    }
-
-    void SendColours()
-    {
-        var list = colours.Text.Split([' ', ',', ';'], StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries).Select(c => c.TrimStart('#')).ToArray();
-        _ = Send(new { colours = list });
     }
 }

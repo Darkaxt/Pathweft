@@ -1,6 +1,10 @@
 # Pathweft specification
 
-Version 1.213 - 2026-12-17. Owner: Darkaxt.
+Version 1.214 - 2026-12-18. Owner: Darkaxt.
+
+### The light editor, power hints, the connection guide and Keep settings (S225)
+
+GitHub issue 67 (the cooler UI; its light editor, MCP bands and gear speeds, power-limit hints, connection recovery guide and keep-config parts). Owner (2026-12-18): "Focus on finishing all the cooler related issues and jump into the refactoring issue". Spec 1.214 adds THERM-45 and THERM-46 (docs/THERMALS.md). The release also carries the size splits of audit issues 122 and 143-147 (Help topics, Windows apps, the Start menu window, the Cooling tab, the cooler control and the thermals host), which change no behaviour.
 
 ### Cooling tab curves and gears, the Maintenance order, network service memory (S224)
 

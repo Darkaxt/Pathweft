@@ -31,6 +31,24 @@ internal static class CoolerClient
     internal static async Task<CoolerInfo> StatusAsync(CancellationToken cancel)
         => await HardwareClient.Shared.RequestAsync("cooler_status", null, cancel).ConfigureAwait(false) is { } root ? CoolerInfo.Parse(root) : null;
 
+    internal static async Task<CoolerTemperatureTest> TestTemperatureAsync(CancellationToken cancel)
+        => await HardwareClient.Shared.RequestAsync("cooler_test_temperature", null, cancel).ConfigureAwait(false) is { } r
+            ? new(HardwareClient.Number(r, "temperature"), HardwareClient.Text(r, "source"), HardwareClient.Text(r, "sensor"), HardwareClient.Text(r, "error")) : null;
+
+    internal static async Task<CoolerDiagnostics> DiagnosticsAsync(CancellationToken cancel)
+        => await HardwareClient.Shared.RequestAsync("cooler_diagnostics", null, cancel).ConfigureAwait(false) is { } r
+            ? new(HardwareClient.Text(r, "service_version"), HardwareClient.Text(r, "log_tail")) : null;
+
+    // THERM-46: the raw nibble, not the current gear or configured speed, decides the hint.
+    internal static string PowerHint(int? maxCode, bool connected) => !connected ? null : maxCode switch
+    {
+        2 or 3 or 0xA => "The current maximum is the standard gear at 2,760 RPM. Use a PD 27 W charger to unlock the upper limit.",
+        4 or 0xC => "The current maximum is the strong gear at 3,300 RPM. Use a PD 27 W charger to unlock the upper limit.",
+        6 or 0xE => "The overclock ceiling is unlocked. Maximum fan speed is 4,000 RPM.",
+        null => "Waiting for the cooler to report its top speed.",
+        _ => $"The cooler reported an unknown top-speed code {maxCode:X}.",
+    };
+
     /// The changed fields only (snake_case, as the protocol table lists them); the answer's outcome is "applied" (the cooler
     /// took it) or "saved" (kept for when Pathweft controls a connected cooler).
     internal static async Task<CoolerAnswer> SetAsync(object fields, CancellationToken cancel)
@@ -98,6 +116,9 @@ internal static class CoolerClient
     internal static string LightName(string id) => Lights.FirstOrDefault(l => l.Id == id).Name ?? id;
 }
 
+internal sealed record CoolerTemperatureTest(double? Temperature, string Source, string Sensor, string Error);
+internal sealed record CoolerDiagnostics(string ServiceVersion, string LogTail);
+
 internal sealed record CoolerAnswer(string Outcome, string Profile, CoolerConfigInfo Config)
 {
     internal static CoolerAnswer Parse(JsonElement? root) => root is not { } r ? null
@@ -114,6 +135,7 @@ internal sealed record CoolerConfigInfo(
 {
     internal CoolerCurveInfo Active => Profiles.FirstOrDefault(p => p.Id == ActiveProfile) ?? Profiles.FirstOrDefault();
     internal string Level => GearLevels.GetValueOrDefault(Gear, "medium");
+    internal int BandHysteresis => Raw.ValueKind == JsonValueKind.Object && HardwareClient.Number(Raw, "band_hysteresis") is double d ? (int)d : 2;
     // THERM-31: the sensor and tuning settings, read from the settings as the service sent them.
     private JsonElement Tuning => Raw.ValueKind == JsonValueKind.Object && Raw.TryGetProperty("tuning", out var t) && t.ValueKind == JsonValueKind.Object ? t : default;
     internal int TargetTemp => Tuning.ValueKind == JsonValueKind.Object && HardwareClient.Number(Tuning, "target_temp") is double d ? (int)d : 68;
@@ -176,6 +198,9 @@ internal sealed record CoolerInfo(
     CoolerConfigInfo Config, CoolerLaptopInfo Laptop, DateTimeOffset? LearnedAt, JsonElement Raw, int? TopRpm = null, int? GearLimit = null)
 {
     internal bool Connected => State == "connected";
+    internal int? MaxCode => Raw.ValueKind == JsonValueKind.Object && HardwareClient.Number(Raw, "max_code") is double d ? (int)d : null;
+    internal int? LightTemp => Raw.ValueKind == JsonValueKind.Object && HardwareClient.Number(Raw, "light_temp") is double d ? (int)d : null;
+    internal bool SampleReady => Raw.ValueKind == JsonValueKind.Object && Raw.TryGetProperty("sample_ready", out var s) && s.ValueKind == JsonValueKind.True;
     /// THERM-31: what the curve follows, in words, and the error when the CPU temperature cannot be read.
     internal string ControlSource => HardwareClient.Text(Raw, "control_source");
     internal string SensorError => HardwareClient.Text(Raw, "sensor_error");

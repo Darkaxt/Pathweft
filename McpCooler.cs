@@ -63,11 +63,50 @@ internal static partial class McpTools
         };
     }
 
+    // THERM-45: mirror CoolerLights.Normalize (ported from THRM internal/types/types.go) and
+    // CoolerConfig.NormalizeGearRpm so the proposal is exactly what the service will store.
+    static int[][] CoolerRows(JsonElement? raw,int width,int? count,string error)
+    {
+        if(raw is not {ValueKind:JsonValueKind.Array} list || count is int n && list.GetArrayLength()!=n)
+            throw new ArgumentException(error);
+        return list.EnumerateArray().Select(row=>
+        {
+            if(row.ValueKind!=JsonValueKind.Array||row.GetArrayLength()!=width)throw new ArgumentException(error);
+            return row.EnumerateArray().Select(x=>x.ValueKind==JsonValueKind.Number&&x.TryGetInt32(out int v)?v:throw new ArgumentException(error)).ToArray();
+        }).ToArray();
+    }
+
+    static int[][] NormalizeCoolerBands(int[][] rows)
+    {
+        var result=new List<int[]>();
+        foreach(var row in rows.Take(5))
+        {
+            int min=result.Count==0?0:Math.Max(Math.Min(row[0],110),result[^1][0]+1);
+            if(min>110)break;
+            result.Add([min,row[1] is >=1 and <=5?row[1]:1]);
+        }
+        return result.Count==0?[[0,1],[71,2],[81,3]]:result.ToArray();
+    }
+
+    static int[][] NormalizeCoolerGearRpm(int[][] rows)
+    {
+        int last=0;
+        for(int g=0;g<4;g++)
+            for(int l=0;l<3;l++)
+                rows[g][l]=last=Math.Max(last,Math.Clamp(rows[g][l]>0?rows[g][l]:CoolerClient.DefaultGearRpm[g][l],800,CoolerClient.MaxRpm));
+        return rows;
+    }
+
+    static string CoolerRowsText(int[][] rows)=>"["+string.Join(", ",rows.Select(r=>"["+string.Join(", ",r.Select(v=>v.ToString(CultureInfo.InvariantCulture)))+"]"))+"]";
+    static int[][] CoolerBandRows(CoolerConfigInfo c)=>c.Bands.Select(b=>new[]{b.MinTemp,b.Preset}).ToArray();
+    static bool CoolerRowsEqual(int[][] a,int[][] b)=>a.Length==b.Length&&a.Zip(b).All(p=>p.First.SequenceEqual(p.Second));
+
     // The current value of a set_cooler field, as text, from cooler_status's settings.
     static string CoolerValue(CoolerConfigInfo c,string key)=>key switch
     {
         "enabled"=>c.Enabled?"on":"off","mode"=>c.Mode,"gear"=>c.Gear,"level"=>c.Level,"rpm"=>c.FixedRpm.ToString(CultureInfo.InvariantCulture),
         "profile"=>c.Active?.Name??c.ActiveProfile,"temp_source"=>c.TempSource,"lights"=>c.Lights,"brightness"=>c.Brightness.ToString(CultureInfo.InvariantCulture),
+        "bands"=>CoolerRowsText(CoolerBandRows(c)),"gear_rpm"=>CoolerRowsText(c.GearRpm),"band_hysteresis"=>c.BandHysteresis.ToString(CultureInfo.InvariantCulture),
         "light_speed"=>c.LightSpeed,"colours"=>string.Join(" ",c.Colours).ToUpperInvariant(),"gear_light"=>c.GearLight?"on":"off","power_on_start"=>c.PowerOnStart?"on":"off",
         "smart_start_stop"=>c.SmartStartStop,"suspend_turn_off"=>c.SuspendTurnOff?"on":"off","follow_cooler_button"=>c.FollowCoolerButton?"on":"off","laptop_follow"=>c.LaptopFollow?"on":"off",
         "learning"=>c.Learning?"on":"off","learning_bias"=>c.LearningBias,"flydigi_compat"=>c.FlydigiCompat?"on":"off","schedule"=>ScheduleText(c,c.Schedule),_=>null
@@ -115,6 +154,19 @@ internal static partial class McpTools
                 var colours=list.EnumerateArray().Select(x=>x.GetString().TrimStart('#').ToUpperInvariant()).ToArray();
                 fields[key]=colours;wanted[key]=string.Join(" ",colours);
             }
+            else if(key is "bands" or "gear_rpm")
+            {
+                int[][] matrix=key=="bands"
+                    ? NormalizeCoolerBands(CoolerRows(arguments.Raw(key),2,null,"bands is a list of [min_temp, preset]"))
+                    : NormalizeCoolerGearRpm(CoolerRows(arguments.Raw(key),3,4,"gear_rpm is four lists of three RPM values"));
+                fields[key]=matrix;wanted[key]=CoolerRowsText(matrix);
+            }
+            else if(key=="band_hysteresis")
+            {
+                if(arguments.Raw(key) is not {ValueKind:JsonValueKind.Number} h||!h.TryGetInt32(out int n)||n is <0 or >10)
+                    throw new ArgumentException("band_hysteresis is 0..10");
+                fields[key]=n;wanted[key]=n.ToString(CultureInfo.InvariantCulture);
+            }
             else if(key=="schedule")
             {
                 var schedule=ScheduleArgument(c,arguments.Raw(key)??default);
@@ -128,7 +180,15 @@ internal static partial class McpTools
         var shown=new{state=info.State,model=info.Model,changes=rows.Select(r=>new{setting=r.Setting,before=r.Before,proposed=r.After}).ToArray()};
         if(rows.All(r=>r.Before==r.After))return McpReview.Answer("Nothing to change","The cooler is already set like this.",shown,rows.ToDictionary(r=>r.Setting,r=>r.Before));
         var (outcome,timedOut)=await McpReview.Show(t=>CoolerChangeWindow.Ask("Change the cooler settings?",info,rows,()=>CoolerClient.SetAsync(fields,CancellationToken.None),
-            after=>after.Config is {} a&&wanted.All(w=>w.Key=="schedule"?a.Schedule.Enabled==sentSchedule.Enabled&&a.Schedule.Rules.Length==sentSchedule.Rules.Length:w.Key=="flydigi_compat"?FlydigiText(after)==w.Value:CoolerValue(a,w.Key)==w.Value),t),cancel);
+            after=>after.Config is {} a&&wanted.All(w=>w.Key switch
+            {
+                "schedule"=>a.Schedule.Enabled==sentSchedule.Enabled&&a.Schedule.Rules.Length==sentSchedule.Rules.Length,
+                "flydigi_compat"=>FlydigiText(after)==w.Value,
+                "bands"=>CoolerRowsEqual(CoolerBandRows(a),(int[][])fields[w.Key]),
+                "gear_rpm"=>CoolerRowsEqual(a.GearRpm,(int[][])fields[w.Key]),
+                "band_hysteresis"=>a.BandHysteresis==(int)fields[w.Key],
+                _=>CoolerValue(a,w.Key)==w.Value,
+            }),t),cancel);
         if(outcome==null)return McpReview.Answer("Declined",Unanswered(timedOut,cancel),shown,rows.ToDictionary(r=>r.Setting,r=>r.Before));
         return McpReview.Answer(outcome.State,outcome.Detail,shown,outcome.After?.Config is {} cfg?wanted.Keys.ToDictionary(k=>k,k=>CoolerValue(cfg,k)):null);
     }
