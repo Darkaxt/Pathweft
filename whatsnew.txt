@@ -2,7 +2,7 @@
 # "## version | date | title", then the notes: "- " a point, a line in ** ** a heading, anything else a paragraph.
 
 ## 1.1.254 | 2026-12-18 | A light editor, power hints and a connection guide for the cooler
-- **Lights**: pick colours with a colour picker or the Neon, Forest and Glacier presets, see the strip in a live preview, and edit the temperature bands and their hysteresis; nothing changes until Apply lights.
+- **Lights** (Cooler settings): pick colours with a colour picker or the Neon, Forest and Glacier presets, see the strip in a live preview, and edit the temperature bands and their hysteresis; nothing changes until Apply lights.
 - **Cooler status** says what limits the top speed (for example a charger that is too weak).
 - **Connection guide**: when the cooler is missing or has no temperature, Reconnect, Test temperature and Export diagnostics help find out why.
 - **Keep settings after reconnect** (Cooler options) decides whether Pathweft puts its settings back after the cooler is unplugged, and whether the cooler's own button turns the curve off.

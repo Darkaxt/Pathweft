@@ -185,7 +185,7 @@ internal sealed partial class CoolerControl : IDisposable
                 gear_table = d?.GearTable,
                 gear_limit = d?.GearLimit,
                 top_rpm = d?.TopRpm, max_gear = s?.MaxGear, max_code = s?.MaxCode,
-                light_temp = LightTemperature(latest, sampleAt),
+                light_temp = LightTemperature(config, latest, sampleAt),
                 sample_ready = sampleSeq != (d != null ? connectedSampleSeq : 0),
                 laptop = laptop.Snapshot(),
                 flydigi = FlydigiSnapshot(),
@@ -264,6 +264,7 @@ internal sealed partial class CoolerControl : IDisposable
         if (lastStep != 0 && Stopwatch.GetElapsedTime(lastStep, stepAt) > TimeSpan.FromSeconds(30) && device is { Alive: false } && !suspended)
         {
             log.Write($"Cooler: no control step for {Stopwatch.GetElapsedTime(lastStep, stepAt).TotalSeconds:0} s and no recent frame from the cooler; reconnecting.");
+            replayNextConnection = true;
             Release(handBack: false);
             SetState("no_device");
             reconnectIndex = 0;

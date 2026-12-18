@@ -14,7 +14,8 @@ internal sealed partial class CoolerControl
         // anything else (a connection change or enabled included) so a refused request leaves everything as it was.
         if (r.TryGetProperty("flydigi_compat", out _) && r.EnumerateObject().Any(p => p.Name is not ("op" or "v" or "flydigi_compat")))
             throw new CoolerException("Space Station compatibility is changed on its own; send the other settings separately.");
-        if (Choice(r, "connection", ["connect", "disconnect"]) is string connection) return Connection(connection == "connect");
+        if (Choice(r, "connection", ["connect", "disconnect"]) is string connection)
+            return Connection(connection == "connect", Bool(r, "retry") == true);
         CoolerConfig next;
         lock (sync) next = config.Clone();
         bool modeChanged = false, lightsChanged = false, hardware = false;
@@ -55,7 +56,8 @@ internal sealed partial class CoolerControl
                     ? new LightBand(t, p) : throw new CoolerException("bands is a list of [min_temp, preset]")).ToArray());
             lightsChanged = true;
         }
-        if (r.TryGetProperty("gear_rpm", out var table))
+        bool gearTableChanged = r.TryGetProperty("gear_rpm", out var table);
+        if (gearTableChanged)
         {
             int[][] values;
             try { values = table.Deserialize<int[][]>(); }
@@ -159,6 +161,7 @@ internal sealed partial class CoolerControl
         if (flydigiPartial != null) throw new CoolerException("Saved, but " + char.ToLowerInvariant(flydigiPartial[0]) + flydigiPartial[1..]);
         // Settings that wait for the start-up replay (the curve, lights, gear light, start options) are saved, not yet applied.
         bool waiting = live && !replayed && (hardware || lightsChanged || modeChanged && next.Mode == "curve");
+        if (gearTableChanged && (!live || next.Mode != "gear")) return Answer("saved");
         return Answer(live && !waiting || !hardware && !modeChanged && !lightsChanged ? "applied" : "saved");
     }
 
@@ -260,9 +263,12 @@ internal sealed partial class CoolerControl
         try { ApplyMode(next); }
         catch (CoolerException)
         {
-            CoolerConfig previous;
-            lock (sync) previous = config;
-            Try("restoring the previous fan mode", () => ApplyMode(previous));
+            if (replayed && !replayDeferred)
+            {
+                CoolerConfig previous;
+                lock (sync) previous = config;
+                Try("restoring the previous fan mode", () => ApplyMode(previous));
+            }
             throw;
         }
     }
@@ -380,8 +386,10 @@ internal sealed partial class CoolerControl
 
     /// THERM-29 (THRM DisconnectDevice, ConnectDevice): Disconnect closes the cooler without handing it back and stops the
     /// reconnecting until you connect it again (not kept across a service restart); Connect tries at once and says why it failed.
-    private object Connection(bool connect)
+    private object Connection(bool connect, bool retry)
     {
+        if (connect && retry && userDisconnected)
+            throw new CoolerException("The cooler was disconnected on purpose; use Connect.");
         if (shutDown) throw new CoolerException("Windows is shutting down.");
         if (!connect)
         {

@@ -99,7 +99,27 @@ internal static partial class McpTools
 
     static string CoolerRowsText(int[][] rows)=>"["+string.Join(", ",rows.Select(r=>"["+string.Join(", ",r.Select(v=>v.ToString(CultureInfo.InvariantCulture)))+"]"))+"]";
     static int[][] CoolerBandRows(CoolerConfigInfo c)=>c.Bands.Select(b=>new[]{b.MinTemp,b.Preset}).ToArray();
-    static bool CoolerRowsEqual(int[][] a,int[][] b)=>a.Length==b.Length&&a.Zip(b).All(p=>p.First.SequenceEqual(p.Second));
+    static bool CoolerRawInteger(JsonElement value,int expected)=>value.ValueKind==JsonValueKind.Number&&value.TryGetInt32(out int n)&&n==expected;
+
+    static bool CoolerRawRows(JsonElement config,string key,int[][] expected,bool bands)
+    {
+        if(!config.TryGetProperty(key,out var rows)||rows.ValueKind!=JsonValueKind.Array||rows.GetArrayLength()!=expected.Length)return false;
+        for(int i=0;i<expected.Length;i++)
+        {
+            var row=rows[i];
+            if(bands)
+            {
+                if(row.ValueKind!=JsonValueKind.Object||!row.TryGetProperty("min_temp",out var min)||!CoolerRawInteger(min,expected[i][0])
+                    ||!row.TryGetProperty("preset",out var preset)||!CoolerRawInteger(preset,expected[i][1]))return false;
+            }
+            else
+            {
+                if(row.ValueKind!=JsonValueKind.Array||row.GetArrayLength()!=expected[i].Length)return false;
+                for(int j=0;j<expected[i].Length;j++)if(!CoolerRawInteger(row[j],expected[i][j]))return false;
+            }
+        }
+        return true;
+    }
 
     // The current value of a set_cooler field, as text, from cooler_status's settings.
     static string CoolerValue(CoolerConfigInfo c,string key)=>key switch
@@ -184,9 +204,9 @@ internal static partial class McpTools
             {
                 "schedule"=>a.Schedule.Enabled==sentSchedule.Enabled&&a.Schedule.Rules.Length==sentSchedule.Rules.Length,
                 "flydigi_compat"=>FlydigiText(after)==w.Value,
-                "bands"=>CoolerRowsEqual(CoolerBandRows(a),(int[][])fields[w.Key]),
-                "gear_rpm"=>CoolerRowsEqual(a.GearRpm,(int[][])fields[w.Key]),
-                "band_hysteresis"=>a.BandHysteresis==(int)fields[w.Key],
+                "bands"=>CoolerRawRows(a.Raw,w.Key,(int[][])fields[w.Key],bands:true),
+                "gear_rpm"=>CoolerRawRows(a.Raw,w.Key,(int[][])fields[w.Key],bands:false),
+                "band_hysteresis"=>a.Raw.TryGetProperty(w.Key,out var h)&&CoolerRawInteger(h,(int)fields[w.Key]),
                 _=>CoolerValue(a,w.Key)==w.Value,
             }),t),cancel);
         if(outcome==null)return McpReview.Answer("Declined",Unanswered(timedOut,cancel),shown,rows.ToDictionary(r=>r.Setting,r=>r.Before));

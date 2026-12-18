@@ -1,4 +1,5 @@
 using System.Text;
+using System.Text.RegularExpressions;
 
 namespace Pathweft.Hardware.Cooler;
 
@@ -8,10 +9,11 @@ internal sealed partial class CoolerControl
     private static bool FreshSample(Reading reading, long at) => reading != null && at != 0
         && System.Diagnostics.Stopwatch.GetElapsedTime(at) <= TimeSpan.FromSeconds(3);
 
-    private static int? LightTemperature(Reading reading, long at)
+    private static int? LightTemperature(CoolerConfig cfg, Reading reading, long at)
     {
         if (!FreshSample(reading, at)) return null;
-        int temp = Math.Max(Positive(reading.CpuTemp), Positive(reading.GpuTemp));
+        var input = Resolve(cfg, reading);
+        int temp = Math.Max(input.Cpu, input.Gpu);
         return temp > 0 ? temp : null;
     }
 
@@ -27,6 +29,29 @@ internal sealed partial class CoolerControl
                 error = input == null ? "No recent temperature sample" : input.Temp <= 0 ? "No valid temperature reading" : null,
             };
         }
+    }
+
+    private static readonly Regex DiagnosticDevicePath = new(
+        @"(?:(?:\\\\[?.]\\)?(?:HID|USB|BTHENUM|BTHLEDEVICE)[#\\])[^\s""']+", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
+    private static readonly Regex DiagnosticAddress = new(
+        @"(?<![0-9a-f])(?:[0-9a-f]{12}|[0-9a-f]{2}(?:[:-][0-9a-f]{2}){5})(?![0-9a-f])", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
+    private static readonly Regex DiagnosticSchedule = new(
+        @"Cooler: schedule [^\r\n]*", RegexOptions.CultureInvariant);
+
+    private static string ScrubDiagnosticLog(string tail, int cap)
+    {
+        // Schedule messages include user-defined rule and curve names, including in older logs.
+        tail = DiagnosticSchedule.Replace(tail, "Cooler: schedule details withheld.");
+        tail = DiagnosticAddress.Replace(DiagnosticDevicePath.Replace(tail, "<device path>"), "<address>");
+        int bytes = Encoding.UTF8.GetByteCount(tail), start = 0;
+        while (bytes > cap)
+        {
+            int end = tail.IndexOf('\n', start) + 1;
+            if (end == 0) return "";
+            bytes -= Encoding.UTF8.GetByteCount(tail.AsSpan(start, end - start));
+            start = end;
+        }
+        return tail[start..];
     }
 
     private object Diagnostics()
@@ -50,6 +75,6 @@ internal sealed partial class CoolerControl
         catch (FileNotFoundException) { /* No log has been written yet. */ }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         { throw new RequestException("The hardware service log could not be read."); }
-        return new { ok = true, service_version = Program.Version, log_tail = tail };
+        return new { ok = true, service_version = Program.Version, log_tail = ScrubDiagnosticLog(tail, cap) };
     }
 }

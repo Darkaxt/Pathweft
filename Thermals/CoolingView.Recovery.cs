@@ -41,15 +41,16 @@ internal sealed partial class CoolingView
     void FillRecovery()
     {
         bool connected = info?.Connected == true;
-        powerHint.Text = CoolerClient.PowerHint(info?.MaxCode, connected) ?? "";
+        powerHint.Text = CoolerClient.PowerHint(info?.MaxCode, connected, info?.Model) ?? "";
         powerHint.Visibility = powerHint.Text.Length == 0 ? Visibility.Collapsed : Visibility.Visible;
         bool missing = info is { Connected: true, SampleReady: true } && (info.LightTemp == null || !string.IsNullOrEmpty(info.SensorError));
         connectionGuide.Visibility = !connected || missing ? Visibility.Visible : Visibility.Collapsed;
         bool deliberate = info?.State == "disconnected";
         recoverySteps.Text = connected ? "Temperature monitoring needs attention. Close other fan or sensor tools and test again. Export diagnostics if it still fails."
             : deliberate ? "The cooler was disconnected on purpose. Use Connect on the Cooling tab to connect it again."
+            : info == null ? "The hardware service did not answer. Check the service before trying to reconnect."
             : "Power the cooler on and connect it. Close other fan or sensor tools, then reconnect. Export diagnostics if it still fails.";
-        reconnect.Visibility = connected || deliberate ? Visibility.Collapsed : Visibility.Visible;
+        reconnect.Visibility = info == null || connected || deliberate ? Visibility.Collapsed : Visibility.Visible;
         reconnect.IsEnabled = testTemperature.IsEnabled = exportDiagnostics.IsEnabled = !recovering;
         connection.IsEnabled = !recovering;
     }
@@ -69,9 +70,9 @@ internal sealed partial class CoolingView
 
     async Task Reconnect()
     {
-        if (info is { Connected: true } or { State: "disconnected" }) return;
+        if (info is null or { Connected: true } or { State: "disconnected" }) return;
         using var cancel = new CancellationTokenSource(TimeSpan.FromSeconds(10));
-        var answer = await CoolerClient.SetAsync(new { connection = "connect" }, cancel.Token);
+        var answer = await CoolerClient.SetAsync(new { connection = "connect", retry = true }, cancel.Token);
         Show(answer == null ? "The hardware service did not answer" : "Reconnection requested", answer == null ? "TransferWarn" : "Accent");
         await RefreshAsync();
     }
@@ -119,7 +120,7 @@ internal sealed partial class CoolingView
                 writer.WriteString("cooler_state", status?.State ?? "unavailable");
                 writer.WriteString("model", status?.Model);
                 writer.WritePropertyName("settings");
-                WriteAnonymousSettings(writer, status?.Config?.Raw ?? default);
+                JsonSerializer.Serialize(writer, DiagnosticSettings(status?.Config));
                 writer.WriteEndObject();
             }
             using var log = new StreamWriter(zip.CreateEntry("service.log").Open(), new UTF8Encoding(false));
@@ -129,28 +130,31 @@ internal sealed partial class CoolingView
         Show("Diagnostics package exported", "Accent");
     }
 
-    static void WriteAnonymousSettings(Utf8JsonWriter writer, JsonElement value)
+    static object DiagnosticSettings(CoolerConfigInfo cfg)
     {
-        switch (value.ValueKind)
+        if (cfg == null) return null;
+        static string EnumValue(string value, IEnumerable<string> allowed) => allowed.Contains(value) ? value : null;
+        var tuning = new Dictionary<string, JsonElement>();
+        if (cfg.Raw.TryGetProperty("tuning", out var raw) && raw.ValueKind == JsonValueKind.Object)
+            foreach (string key in new[] { "learning", "max_offset", "learn_rate", "learn_window", "learn_delay", "filter_spikes",
+                "hysteresis", "target_temp", "min_change", "ramp_up", "ramp_down", "noise_weight" })
+                if (raw.TryGetProperty(key, out var value) && value.ValueKind is JsonValueKind.True or JsonValueKind.False or JsonValueKind.Number)
+                    tuning[key] = value;
+        var schedule = cfg.Schedule;
+        return new
         {
-            case JsonValueKind.Object:
-                writer.WriteStartObject();
-                foreach (var property in value.EnumerateObject())
-                {
-                    string key = new(property.Name.Where(char.IsLetterOrDigit).ToArray());
-                    if (key.Contains("deviceid", StringComparison.OrdinalIgnoreCase) || key.Contains("serial", StringComparison.OrdinalIgnoreCase)) continue;
-                    writer.WritePropertyName(property.Name); WriteAnonymousSettings(writer, property.Value);
-                }
-                writer.WriteEndObject();
-                break;
-            case JsonValueKind.Array:
-                writer.WriteStartArray();
-                foreach (var element in value.EnumerateArray()) WriteAnonymousSettings(writer, element);
-                writer.WriteEndArray();
-                break;
-            case JsonValueKind.Undefined: writer.WriteNullValue(); break;
-            default: value.WriteTo(writer); break;
-        }
+            enabled = cfg.Enabled, mode = EnumValue(cfg.Mode, CoolerClient.Modes), gear = EnumValue(cfg.Gear, CoolerClient.Gears),
+            gear_levels = CoolerClient.Gears.Where(cfg.GearLevels.ContainsKey).ToDictionary(key => key, key => EnumValue(cfg.GearLevels[key], CoolerClient.Levels)),
+            gear_rpm = cfg.GearRpm, fixed_rpm = cfg.FixedRpm, temp_source = EnumValue(cfg.TempSource, ["max", "cpu", "gpu"]),
+            lights = EnumValue(cfg.Lights, CoolerClient.Lights.Select(x => x.Id)), light_speed = EnumValue(cfg.LightSpeed, LightSpeeds), brightness = cfg.Brightness,
+            colours = cfg.Colours.Where(x => x is { Length: 6 } && x.All(Uri.IsHexDigit)).ToArray(),
+            bands = cfg.Bands.Select(x => new { min_temp = x.MinTemp, preset = x.Preset }).ToArray(), band_hysteresis = cfg.BandHysteresis,
+            gear_light = cfg.GearLight, power_on_start = cfg.PowerOnStart, smart_start_stop = EnumValue(cfg.SmartStartStop, CoolerClient.StartStop),
+            suspend_turn_off = cfg.SuspendTurnOff, follow_cooler_button = cfg.FollowCoolerButton, laptop_follow = cfg.LaptopFollow,
+            read_gpu = cfg.ReadGpu, update_seconds = cfg.UpdateSeconds, samples = cfg.Samples, tuning,
+            schedule = new { enabled = schedule.Enabled, rule_count = schedule.Rules.Length },
+            profiles = new { count = cfg.Profiles.Length, active_index = Array.FindIndex(cfg.Profiles, p => p.Id == cfg.ActiveProfile) }
+        };
     }
 
     Task SendKeepSettings() => Send(new { follow_cooler_button = followButton.IsChecked != true });

@@ -51,6 +51,11 @@ public partial class MainWindow
             check(settings.LightColoursForVerification is ["FF0080", "00FFFF", "8000FF"] && settings.LightRequestsForVerification == requests + 1,
                 "THERM-45 Neon fills the draft swatches without sending");
             Click(settings.DiscardLightsForVerification);
+            settings.LoadEmptyPaletteForVerification();
+            settings.LightModeForVerification.SelectedIndex = Array.FindIndex(CoolerClient.Lights, x => x.Id == "off");
+            await settings.ApplyLightsForVerification();
+            check((await CoolerStatusNow())?.Config is { Lights: "off", Colours: ["FF0000", "00FF00", "0080FF"] },
+                "THERM-45 an empty status palette does not prevent applying Off; the service saves a valid palette");
             VerifyCooler67PreviewAndHints(check);
 
             await Set(new { enabled = true });
@@ -74,6 +79,7 @@ public partial class MainWindow
             await cooling.TestTemperatureForVerification();
             check(cooling.ResultForVerification?.StartsWith("Temperature test: ", StringComparison.Ordinal) == true,
                 "THERM-46 Test temperature returns a sample and source from the fake service: " + cooling.ResultForVerification);
+            await settings.RefreshAsync();
             settings.DiagnosticsPathForVerification = () => export;
             await settings.ExportDiagnosticsForVerification();
             bool exported = false;
@@ -86,7 +92,7 @@ public partial class MainWindow
                     using var document = JsonDocument.Parse(stream);
                     var metadata = document.RootElement;
                     exported = new[] { "app_version", "service_version", "windows_version", "cooler_state", "model", "settings" }.All(k => metadata.TryGetProperty(k, out _))
-                        && !HasIdentityFields(metadata) && zip.GetEntry("service.log") != null;
+                        && HasOnlyDiagnosticSettings(metadata.GetProperty("settings")) && zip.GetEntry("service.log") != null;
                 }
             }
             check(exported, "THERM-46 export writes diagnostics and the service log without identity fields in the settings");
@@ -112,6 +118,17 @@ public partial class MainWindow
             string stopDelayed = (await CoolerStatusNow())?.Config?.SmartStartStop;
             check(stopOff == "off" && rowHidden && stopOn is "immediate" or "delayed" && rowShown && stopDelayed == "delayed",
                 $"THERM-47 Smart start/stop is a switch: off sends off and hides Stops, on sends the shown timing and shows Stops, Delayed is sent: {stopOff} {stopOn} {stopDelayed}");
+
+            // The detached settings view still has an offline snapshot when some other view deliberately disconnects.
+            await settings.RefreshAsync();
+            await Set(new { connection = "disconnect" });
+            File.Delete(unplugged);
+            await settings.ReconnectForVerification();
+            bool refused = settings.ResultForVerification?.Contains("disconnected on purpose", StringComparison.OrdinalIgnoreCase) == true
+                && (await CoolerStatusNow())?.State == "disconnected";
+            await Set(new { connection = "connect" });
+            check(refused && (await CoolerStatusNow())?.Connected == true,
+                "THERM-46 a stale guide retry cannot undo a deliberate Disconnect, but explicit Connect can");
         }
         finally
         {
@@ -123,13 +140,19 @@ public partial class MainWindow
         }
     }
 
-    static bool HasIdentityFields(JsonElement json) => json.ValueKind switch
+    static bool HasOnlyDiagnosticSettings(JsonElement json)
     {
-        JsonValueKind.Object => json.EnumerateObject().Any(p => p.Name.Contains("device_id", StringComparison.OrdinalIgnoreCase)
-            || p.Name.Contains("serial", StringComparison.OrdinalIgnoreCase) || HasIdentityFields(p.Value)),
-        JsonValueKind.Array => json.EnumerateArray().Any(HasIdentityFields),
-        _ => false
-    };
+        static bool ExactKeys(JsonElement obj, params string[] keys) => obj.ValueKind == JsonValueKind.Object
+            && obj.EnumerateObject().Select(p => p.Name).Order().SequenceEqual(keys.Order());
+        return ExactKeys(json, "enabled", "mode", "gear", "gear_levels", "gear_rpm", "fixed_rpm", "temp_source", "lights", "light_speed",
+            "brightness", "colours", "bands", "band_hysteresis", "gear_light", "power_on_start", "smart_start_stop", "suspend_turn_off",
+            "follow_cooler_button", "laptop_follow", "read_gpu", "update_seconds", "samples", "tuning", "schedule", "profiles")
+            && ExactKeys(json.GetProperty("profiles"), "count", "active_index")
+            && ExactKeys(json.GetProperty("schedule"), "enabled", "rule_count")
+            && json.GetProperty("bands").EnumerateArray().All(b => ExactKeys(b, "min_temp", "preset"))
+            && json.GetProperty("gear_levels").EnumerateObject().All(p => p.Name is "quiet" or "standard" or "performance" or "extreme")
+            && json.GetProperty("tuning").EnumerateObject().All(p => p.Value.ValueKind is JsonValueKind.Number or JsonValueKind.True or JsonValueKind.False);
+    }
 
     static void VerifyCooler67PreviewAndHints(Action<bool, string> check)
     {
@@ -143,8 +166,10 @@ public partial class MainWindow
         var expected = new (int? Code, string Text)[] { (null, "Waiting for the cooler to report its top speed"), (2, "2,760 RPM"), (3, "2,760 RPM"),
             (0xA, "2,760 RPM"), (4, "3,300 RPM"), (0xC, "3,300 RPM"), (6, "4,000 RPM"), (0xE, "4,000 RPM"), (0xF, "unknown top-speed code F") };
         foreach (var (code, text) in expected)
-            check(CoolerClient.PowerHint(code, true)?.Contains(text, StringComparison.Ordinal) == true && string.IsNullOrEmpty(CoolerClient.PowerHint(code, false)),
-                "THERM-46 cooler power hint: " + text);
+            check(CoolerClient.PowerHint(code, true, "BS3 Pro")?.Contains(text, StringComparison.Ordinal) == true && string.IsNullOrEmpty(CoolerClient.PowerHint(code, false, "BS3 Pro")),
+                "THERM-46 Pro cooler power hint: " + text);
+        check(new[] { "BS2", "BS3" }.All(model => expected.All(x => CoolerClient.PowerHint(x.Code, true, model) == "This model's maximum fan speed is 3,300 RPM.")),
+            "THERM-46 the non-Pro model ceiling overrides all raw power codes");
     }
 }
 #endif

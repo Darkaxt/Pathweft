@@ -41,7 +41,7 @@ internal sealed class NetworkClient(string pipeName, string serviceName = "netwo
         {
             for (int attempt = 0; ; attempt++)
             {
-                bool fresh = pipe == null;
+                bool fresh = pipe == null, sent = false;
                 if (fresh && !await ConnectAsync(token).ConfigureAwait(false)) return null;
                 try
                 {
@@ -50,6 +50,7 @@ internal sealed class NetworkClient(string pipeName, string serviceName = "netwo
                     var bytes = Encoding.UTF8.GetBytes(line + "\n");
                     await pipe.WriteAsync(bytes, timeout.Token).ConfigureAwait(false);
                     await pipe.FlushAsync(timeout.Token).ConfigureAwait(false);
+                    sent = true;
                     string answer = await reader.ReadLineAsync(timeout.Token).ConfigureAwait(false) ?? throw new IOException("the service closed the connection");
                     using var document = JsonDocument.Parse(answer);
                     var root = document.RootElement.Clone();
@@ -68,8 +69,10 @@ internal sealed class NetworkClient(string pipeName, string serviceName = "netwo
                     // NET-32: a request cancelled by its caller leaves its answer unread on the kept connection;
                     // reusing it would hand every later request the previous request's answer.
                     if (token.IsCancellationRequested) throw;
-                    // A kept connection may have been closed by a service restart: retry once on a new one.
-                    if (fresh || attempt > 0) { LastError = error is OperationCanceledException ? $"The {serviceName} did not answer in time." : error.Message; throw new InvalidOperationException(LastError, error); }
+                    // A kept connection may have been closed by a service restart: retry once on a new one, but only when the
+                    // request never reached the pipe; once sent, a lost answer is reported, never sent again (audit issue 156: a
+                    // repeated cooler change or curve would be applied twice).
+                    if (fresh || attempt > 0 || sent) { LastError = error is OperationCanceledException ? $"The {serviceName} did not answer in time." : error.Message; throw new InvalidOperationException(LastError, error); }
                 }
             }
         }

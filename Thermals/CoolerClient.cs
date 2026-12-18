@@ -40,7 +40,8 @@ internal static class CoolerClient
             ? new(HardwareClient.Text(r, "service_version"), HardwareClient.Text(r, "log_tail")) : null;
 
     // THERM-46: the raw nibble, not the current gear or configured speed, decides the hint.
-    internal static string PowerHint(int? maxCode, bool connected) => !connected ? null : maxCode switch
+    internal static string PowerHint(int? maxCode, bool connected, string model) => !connected ? null
+        : model is "BS2" or "BS3" ? "This model's maximum fan speed is 3,300 RPM." : maxCode switch
     {
         2 or 3 or 0xA => "The current maximum is the standard gear at 2,760 RPM. Use a PD 27 W charger to unlock the upper limit.",
         4 or 0xC => "The current maximum is the strong gear at 3,300 RPM. Use a PD 27 W charger to unlock the upper limit.",

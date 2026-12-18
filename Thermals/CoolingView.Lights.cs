@@ -122,7 +122,7 @@ internal sealed partial class CoolingView
 
     string lastSwatchMode;
     string SwatchHex(int index) => index < lightColours.Count ? lightColours[index]
-        : DraftLightMode == "single" ? "FFFFFF" : index < 3 ? DefaultSwatches[index] : "000000";
+        : index < DefaultSwatches.Length ? DefaultSwatches[index] : "000000";
 
     void RenderSwatches()
     {
@@ -245,22 +245,28 @@ internal sealed partial class CoolingView
         applyLights.IsEnabled = !lightsApplying && lightsDirty && bands is { Length: > 0 };
         discardLights.IsEnabled = !lightsApplying && lightsDirty;
         lightControls.IsEnabled = !lightsApplying;
-        lightNote.Text = bands == null ? "Use increasing band temperatures from 0 to 110 °C."
-            : info?.Connected == true ? "Takes effect immediately after applying" : "Will apply automatically on next connection";
+        lightNote.Text = lightsApplying ? "Applying lights…"
+            : info?.Config == null && lightsDirty ? "Light changes are not saved. Apply again when the hardware service answers."
+            : bands == null ? "Use increasing band temperatures from 0 to 110 °C."
+            : lightsDirty ? "Light changes are not saved. Select Apply lights to save them."
+            : lightApplySaved ? "Saved; it applies while Pathweft controls a connected cooler." : "";
         lightPreview.Set(DraftLightMode, draftLightSpeed, (int)brightness.Value,
             Enumerable.Range(0, SwatchCount).Select(SwatchHex).ToArray(), bands is { Length: > 0 } ? bands[Math.Max(0, active)].Preset : 1);
     }
 
+    bool lightApplySaved;
     Task lightsAction = Task.CompletedTask;
     async Task ApplyLights()
     {
         if (!applyLights.IsEnabled || ReadBands() is not { } bands) return;
+        lightApplySaved = false;
         lightsApplying = true;
         UpdateLights();
         try
         {
             var patch = new { lights = DraftLightMode, light_speed = draftLightSpeed, brightness = (int)brightness.Value,
-                colours = SwatchCount == 0 ? lightColours.ToArray() : Enumerable.Range(0, SwatchCount).Select(SwatchHex).ToArray(),
+                colours = SwatchCount > 0 ? Enumerable.Range(0, SwatchCount).Select(SwatchHex).ToArray()
+                    : lightColours.Count == 0 ? DefaultSwatches : lightColours.ToArray(),
                 bands = bands.Select(b => new[] { b.MinTemp, b.Preset }).ToArray(), band_hysteresis = hysteresis.SelectedIndex };
 #if DEBUG
             lightRequestsForVerification++;
@@ -269,6 +275,7 @@ internal sealed partial class CoolingView
             if (await Ask(async () => reply = await CoolerClient.SetAsync(patch, CancellationToken.None)))
             {
                 lightsDirty = false;
+                lightApplySaved = reply.Outcome == "saved";
                 if (reply.Config != null) LoadLights(reply.Config);
                 shownConfig = null;
                 await RefreshAsync();
@@ -288,6 +295,7 @@ internal sealed partial class CoolingView
     int lightRequestsForVerification;
     internal int LightRequestsForVerification => lightRequestsForVerification;
     internal ComboBox LightModeForVerification => lights;
+    internal void LoadEmptyPaletteForVerification() => LoadLights(loadedLights with { Colours = [] });
     internal ComboBox HysteresisForVerification => hysteresis;
     internal Button AddBandForVerification => addBand;
     internal Button RemoveBandForVerification(int index) => lightBands[index].Remove;

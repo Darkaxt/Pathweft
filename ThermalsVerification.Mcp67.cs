@@ -20,11 +20,15 @@ public partial class MainWindow
             .EnumerateArray().FirstOrDefault(r => r.GetProperty("setting").GetString() == key) is { ValueKind: JsonValueKind.Object } row
             ? row.GetProperty(column).GetString() : null;
         const string normalizedBands = "[[0, 4], [60, 1], [61, 5]]";
-        var declined = result(await DeclineCoolerMcp67(root, Set(lights)));
+        const string normalizedGear = "[[900, 900, 1500], [1500, 2000, 2100], [2200, 2300, 2400], [2500, 2600, 2700]]";
+        int[][] asked = [[900, 850, 1500], [1200, 2000, 2100], [2200, 2300, 2400], [2500, 2600, 2700]];
+        var declined = result(await DeclineCoolerMcp67(root, Set(new { lights.bands, lights.band_hysteresis, gear_rpm = asked })));
         var unchanged = (await CoolerStatusNow()).Config;
         check(!declined.Error && State(declined.Data) == "Declined" && Row(declined.Data, "bands", "proposed") == normalizedBands
-            && unchanged.Bands.SequenceEqual(before.Bands) && unchanged.BandHysteresis == before.BandHysteresis,
-            "THERM-45 declining the normalized light-band and hysteresis proposal leaves both settings unchanged");
+            && Row(declined.Data, "gear_rpm", "proposed") == normalizedGear
+            && unchanged.Bands.SequenceEqual(before.Bands) && unchanged.BandHysteresis == before.BandHysteresis
+            && unchanged.GearRpm.Length == before.GearRpm.Length && unchanged.GearRpm.Zip(before.GearRpm).All(p => p.First.SequenceEqual(p.Second)),
+            "THERM-45 declining the normalized light and gear proposals leaves bands, hysteresis and all gear speeds unchanged");
         var malformed = result(await call("tools/call", Set(new { bands = new[] { new[] { "30", "2" } } })));
         check(malformed.Error && malformed.Text.Contains("bands is a list of [min_temp, preset]"), "THERM-45 malformed bands are refused before review");
         var applied = result(await call("tools/call", Set(lights)));
@@ -35,7 +39,6 @@ public partial class MainWindow
             && live.Bands.SequenceEqual(new[] { (0, 4), (60, 1), (61, 5) }) && live.BandHysteresis == lights.band_hysteresis,
             "THERM-45 applying the light-band proposal confirms all normalized bands and hysteresis from cooler_status");
 
-        int[][] asked = [[900, 850, 1500], [1200, 2000, 2100], [2200, 2300, 2400], [2500, 2600, 2700]];
         var speeds = result(await call("tools/call", Set(new { gear_rpm = asked })));
         live = (await CoolerStatusNow()).Config;
         check(!speeds.Error && State(speeds.Data) == "Confirmed"
