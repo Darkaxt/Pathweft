@@ -35,6 +35,10 @@ internal sealed partial class CoolerControl
         @"(?:(?:\\\\[?.]\\)?(?:HID|USB|BTHENUM|BTHLEDEVICE)[#\\])[^\s""']+", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
     private static readonly Regex DiagnosticAddress = new(
         @"(?<![0-9a-f])(?:[0-9a-f]{12}|[0-9a-f]{2}(?:[:-][0-9a-f]{2}){5})(?![0-9a-f])", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
+    // Audit issue 155: older services (1.1.238) logged whole received frames after a link summary; a frame may hold the
+    // cooler's device ID, so any run of 16 or more hex digits, or of eight or more spaced hex bytes, is withheld.
+    private static readonly Regex DiagnosticFrame = new(
+        @"(?<![0-9a-f])(?:[0-9a-f]{16,}|[0-9a-f]{2}(?:[ ,][0-9a-f]{2}){7,})(?![0-9a-f])", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
     private static readonly Regex DiagnosticSchedule = new(
         @"Cooler: schedule [^\r\n]*", RegexOptions.CultureInvariant);
 
@@ -42,7 +46,7 @@ internal sealed partial class CoolerControl
     {
         // Schedule messages include user-defined rule and curve names, including in older logs.
         tail = DiagnosticSchedule.Replace(tail, "Cooler: schedule details withheld.");
-        tail = DiagnosticAddress.Replace(DiagnosticDevicePath.Replace(tail, "<device path>"), "<address>");
+        tail = DiagnosticAddress.Replace(DiagnosticFrame.Replace(DiagnosticDevicePath.Replace(tail, "<device path>"), "<frame>"), "<address>");
         int bytes = Encoding.UTF8.GetByteCount(tail), start = 0;
         while (bytes > cap)
         {

@@ -405,7 +405,7 @@ internal sealed class CoolerChangeWindow : Window
         catch(Exception error)when(error is InvalidOperationException or OperationCanceledException){return new("Not confirmed",(failure!=null?failure+". ":"")+"The cooler could not be read back: "+error.Message+". Pathweft does not try again.",null);}
         if(after==null)return new("Not confirmed",(partly!=null?partly+" ":"")+"The hardware service did not answer the read-back. Pathweft does not try again.",null);
         if(partly!=null)return new("Partly applied",partly+(partly.EndsWith('.')?" ":". ")+"Read back from the hardware service; Pathweft does not try again.",after);
-        if(confirmed(after))return new("Confirmed","Read back from the hardware service: "+(outcome=="saved"?"saved; it applies while Pathweft controls a connected cooler.":"applied to the cooler."),after);
+        if(confirmed(after))return new("Confirmed","Read back from the hardware service: "+(outcome=="applied"?"applied to the cooler.":outcome=="saved"?"saved; it applies while Pathweft controls a connected cooler.":"the settings match; the answer was lost, so whether the cooler took them now is not known."),after);
         return new("Not confirmed",(failure??"The service answered, but the settings read back differ")+". Pathweft does not try again.",after);
     }
 }

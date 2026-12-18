@@ -49,8 +49,9 @@ internal sealed class NetworkClient(string pipeName, string serviceName = "netwo
                     timeout.CancelAfter(ReplyTimeout);
                     var bytes = Encoding.UTF8.GetBytes(line + "\n");
                     await pipe.WriteAsync(bytes, timeout.Token).ConfigureAwait(false);
-                    await pipe.FlushAsync(timeout.Token).ConfigureAwait(false);
+                    // Audit issue 156: the service acts on the newline the write delivered, so the request counts as sent here.
                     sent = true;
+                    await pipe.FlushAsync(timeout.Token).ConfigureAwait(false);
                     string answer = await reader.ReadLineAsync(timeout.Token).ConfigureAwait(false) ?? throw new IOException("the service closed the connection");
                     using var document = JsonDocument.Parse(answer);
                     var root = document.RootElement.Clone();

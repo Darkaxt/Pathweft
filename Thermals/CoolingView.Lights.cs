@@ -121,7 +121,9 @@ internal sealed partial class CoolingView
     }
 
     string lastSwatchMode;
+    // Audit issue 170: One colour with no colour saved is white, as the service draws it (CoolerLights.Program).
     string SwatchHex(int index) => index < lightColours.Count ? lightColours[index]
+        : DraftLightMode == "single" && index == 0 ? "FFFFFF"
         : index < DefaultSwatches.Length ? DefaultSwatches[index] : "000000";
 
     void RenderSwatches()
@@ -246,9 +248,9 @@ internal sealed partial class CoolingView
         discardLights.IsEnabled = !lightsApplying && lightsDirty;
         lightControls.IsEnabled = !lightsApplying;
         lightNote.Text = lightsApplying ? "Applying lights…"
-            : info?.Config == null && lightsDirty ? "Light changes are not saved. Apply again when the hardware service answers."
+            : info?.Config == null && lightsDirty ? "Light changes may not be saved. Apply again when the hardware service answers."
             : bands == null ? "Use increasing band temperatures from 0 to 110 °C."
-            : lightsDirty ? "Light changes are not saved. Select Apply lights to save them."
+            : lightsDirty ? "Light changes are not saved yet (or the save was not confirmed). Select Apply lights to save them."
             : lightApplySaved ? "Saved; it applies while Pathweft controls a connected cooler." : "";
         lightPreview.Set(DraftLightMode, draftLightSpeed, (int)brightness.Value,
             Enumerable.Range(0, SwatchCount).Select(SwatchHex).ToArray(), bands is { Length: > 0 } ? bands[Math.Max(0, active)].Preset : 1);
