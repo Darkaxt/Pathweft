@@ -120,7 +120,7 @@ THRM's device side (TIANLI0/THRM, MIT) is ported into the hardware service; the 
 command sequences follow THRM's source. Cooler control is off until the owner turns it on, and
 Pathweft leaves the cooler alone while THRM runs, so the two never drive it at once.
 
-THRM upstream reviewed through 655646ee7. A daily Reframe watch on THRM's main branch lists the newer commits worth
+THRM upstream reviewed through f402304cc. A daily Reframe watch on THRM's main branch lists the newer commits worth
 porting; update this line when a port ships.
 
 | ID | Requirement and acceptance |
