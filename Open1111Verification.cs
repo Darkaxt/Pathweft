@@ -133,8 +133,14 @@ public partial class MainWindow
             var accepted=Left.CreateDragData();var handed=(string[])accepted.GetData(DataFormats.FileDrop);
             Left.CompleteDrag(DragDropEffects.Copy);
             check(File.Exists(handed[0]),"An accepted external drag preserves the actual consumer copy");
-            var acceptedRecord=ArchiveContent.Retained().Single(r=>ArchiveContent.Location(r)==Path.GetDirectoryName(Path.GetDirectoryName(handed[0])));
-            ArchiveContent.Release(acceptedRecord);
+            ArchiveContent.ReleaseStale(_=>false,DateTime.UtcNow.AddMinutes(30));
+            check(File.Exists(handed[0]),"A handed-out copy stays for its first hour");
+            using(File.Open(handed[0],FileMode.Open,FileAccess.Read,FileShare.Read))ArchiveContent.ReleaseStale(_=>false,DateTime.UtcNow.AddHours(2));
+            check(File.Exists(handed[0]),"A stale handed-out copy stays while a program holds it open");
+            ArchiveContent.ReleaseStale(f=>f==handed[0],DateTime.UtcNow.AddHours(2));
+            check(File.Exists(handed[0]),"A stale handed-out copy stays while an editor tab owns it");
+            ArchiveContent.ReleaseStale(_=>false,DateTime.UtcNow.AddHours(2));
+            check(!Directory.Exists(Path.GetDirectoryName(Path.GetDirectoryName(handed[0]))),"A handed-out copy is released automatically after an hour once nothing holds it");
             string legacy=Path.Combine(Settings.Dir,"archive-content",Guid.NewGuid().ToString("N"));Directory.CreateDirectory(Path.Combine(legacy,"data"));
             File.WriteAllText(Path.Combine(legacy,"data","legacy.txt"),"Retained external consumer");
             var legacyRecord=new ArchiveContent.Record(Path.GetFileName(legacy),zip,"opened file",new[]{@"data\legacy.txt"},new[]{"data"});

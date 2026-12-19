@@ -121,7 +121,7 @@ public partial class MainWindow
         if (archiveCopiesWindow != null) { refreshArchiveCopies(); archiveCopiesWindow.Show(); return; }
         var list = new StackPanel();
         var panel = new DockPanel { Margin = new(20) };
-        var description = new TextBlock { Text = "Archive working copies\nClose the app or clipboard consumer before marking a copy closed. Copies remain across Pathweft exits; app-launcher exit alone cannot prove that an external consumer finished. Changes to a copy are not written back to its archive.", TextWrapping = TextWrapping.Wrap, Margin = new(0, 0, 0, 14) };
+        var description = new TextBlock { Text = "Archive working copies\nCopies given to other apps are released automatically: an hour after a copy or drag, a day after an opened file last changed, and never while a program holds them open. Release one sooner here once the app using it is closed. Changes to a copy are not written back to its archive.", TextWrapping = TextWrapping.Wrap, Margin = new(0, 0, 0, 14) };
         DockPanel.SetDock(description, Dock.Top); panel.Children.Add(description);
         panel.Children.Add(new ScrollViewer { Content = list, VerticalScrollBarVisibility = ScrollBarVisibility.Auto });
         var window = archiveCopiesWindow = new Window { Owner = this, Title = "Archive working copies", Width = 760, Height = 540, MinWidth = 420, MinHeight = 320, Content = panel, Background = Hex("#161B24"), Foreground = Foreground, FontFamily = FontFamily, ShowInTaskbar = false };

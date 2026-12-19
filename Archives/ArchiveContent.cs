@@ -4,8 +4,8 @@ using System.Text.Json;
 
 namespace FileExplorer;
 
-// Preview copies have an observable internal lifetime. Shell-open/clipboard copies
-// remain until the user declares their external consumer finished; launcher exit is insufficient.
+// Preview copies have an observable internal lifetime. Copies handed to other apps (clipboard, drag, opened files) are
+// released automatically once they are stale and nothing holds them open (ReleaseStale), or by hand before that.
 internal static class ArchiveContent
 {
     internal sealed record Record(string Id, string Source, string Purpose, string[] Files, string[] Directories)
@@ -56,6 +56,31 @@ internal static class ArchiveContent
     {
         foreach (var record in Retained().Where(r => r.Purpose == "nested archive").ToList())
             try { Release(record); } catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { }
+    }
+    /// Owner, 2026-12-19: copies given to other apps were kept until released by hand and piled up (8 GB in one case).
+    /// A copy handed out by the clipboard or a drag goes an hour after it was made, any other copy (an opened file, a
+    /// preview or nested archive left by a crash) a day after its last change. Release refuses while a program holds a
+    /// file open, and `inUse` covers Pathweft's own editor tabs. Returns how many were released.
+    internal static int ReleaseStale(Func<string, bool> inUse, DateTime? now = null)
+    {
+        int released = 0;
+        DateTime at = now ?? DateTime.UtcNow;
+        foreach (var record in Retained().ToList())
+        {
+            if (activePreviews.ContainsKey(record.Id)) continue;
+            string directory = Location(record);
+            try
+            {
+                var files = record.Files.Select(f => Path.Combine(directory, f)).Where(System.IO.File.Exists).ToList();
+                DateTime last = files.Select(System.IO.File.GetLastWriteTimeUtc).Append(System.IO.File.GetLastWriteTimeUtc(Path.Combine(directory, "lease.json"))).Max();
+                TimeSpan keep = record.Purpose is "clipboard export" or "drag export" ? TimeSpan.FromHours(1) : TimeSpan.FromDays(1);
+                if (at - last < keep || files.Any(inUse)) continue;
+                Release(record);
+                released++;
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { }
+        }
+        return released;
     }
     internal static string Reserve(out string directory)
     {

@@ -132,6 +132,12 @@ public partial class MainWindow
         }
         finally { renderingArchiveFiles = false; }
     }
+    /// Stale working copies handed to other apps are released (ArchiveContent.ReleaseStale); the copies window follows.
+    void SweepArchiveCopies()
+    {
+        try { if (ArchiveContent.ReleaseStale(EditorWindow.OwnsArchiveCopy) > 0) refreshArchiveCopies?.Invoke(); }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { }
+    }
     /// Archive items given to another app (clipboard, drag out): extracted into a working copy by a Transfers
     /// job, the same as any copy, while the asking app waits. Null when cancelled or failed (the job says why).
     internal ArchiveContent.Lease ExportArchiveItems(IReadOnlyList<string> paths, string purpose)

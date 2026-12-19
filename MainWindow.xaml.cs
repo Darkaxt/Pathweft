@@ -74,6 +74,10 @@ public partial class MainWindow : Window
         if (Settings.Profile == null) StartUpdateChecks();
 
         PaneView.ExportArchive = ExportArchiveItems; // drag out of an archive: extracted through Transfers, as Ctrl+C is
+        // Archive copies handed to other apps are released once stale and unused: at start, then every hour.
+        var archiveSweep = new System.Windows.Threading.DispatcherTimer(System.Windows.Threading.DispatcherPriority.ApplicationIdle) { Interval = TimeSpan.FromHours(1) };
+        archiveSweep.Tick += (_, _) => SweepArchiveCopies();
+        Loaded += (_, _) => { SweepArchiveCopies(); archiveSweep.Start(); };
         foreach (var p in new[] { Left, Right })
         {
             p.Activated += () => SetActive(p);
