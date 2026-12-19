@@ -2033,9 +2033,11 @@ public partial class PaneView : UserControl
     void Tabs_DragOver(object s, DragEventArgs e)
     {
         e.Handled = true;
-        e.Effects = dragTab != null && e.Data.GetDataPresent("PathweftTab") ? DragDropEffects.Move : DragDropEffects.None;
-        if (e.Effects == DragDropEffects.None) { ShowTabDropLine(-1); return; }
-        ShowTabDropLine(InsertIndexAt(e));
+        if (dragTab != null && e.Data.GetDataPresent("PathweftTab")) { e.Effects = DragDropEffects.Move; ShowTabDropLine(InsertIndexAt(e)); return; }
+        // Files dropped on a tab go into that tab's folder, as on a folder row (owner, 2026-12-19: a file dropped on a
+        // tab was ignored)
+        ShowTabDropLine(-1);
+        e.Effects = TabIndexAt(e.GetPosition(TabStrip)) is var i and >= 0 && ArchiveDragData.HasFiles(e.Data) ? FileDropEffects(e, tabs[i]) : DragDropEffects.None;
     }
 
     // DragLeave bubbles from every child, so it only counts when the pointer really left the band.
@@ -2068,6 +2070,16 @@ public partial class PaneView : UserControl
     {
         int at = dropIndex;
         ShowTabDropLine(-1);
+        if (!(dragTab != null && e.Data.GetDataPresent("PathweftTab")))
+        {
+            e.Handled = true;
+            if (TabIndexAt(e.GetPosition(TabStrip)) is not (var i and >= 0) || ArchiveDragData.Files(e.Data) is not { Length: > 0 } files) { e.Effects = DragDropEffects.None; return; }
+            var effects = FileDropEffects(e, tabs[i]);
+            if (effects == DragDropEffects.None) { e.Effects = effects; return; }
+            FilesDropped?.Invoke(files.ToList(), tabs[i], effects == DragDropEffects.Move);
+            e.Effects = DragDropEffects.Copy; // as Drop_Drop: Ferry moves the files itself
+            return;
+        }
         if (dragTab is not { } drag || at < 0) return;
         e.Handled = true;
         if (drag.Pane == this)
@@ -3467,13 +3479,17 @@ public partial class PaneView : UserControl
         // DragOver only: Drop_Drop runs this too, after it has ended both
         if (s == List && e.RoutedEvent == DragOverEvent) { WheelWhileDragging(this); ScrollAtEdge(e); }
         // onto a drive's row it goes into the drive; onto This PC itself, nowhere
-        e.Effects = DropTarget(e) is var into && into != ThisPC ? ArchiveOf(into) is { } a ? (Archive.CanChange(a.Archive) && ArchiveDragData.HasFiles(e.Data) ? DragDropEffects.Copy : DragDropEffects.None)
-                    : DropEffects(e, into) : DragDropEffects.None;
+        e.Effects = FileDropEffects(e, DropTarget(e));
         // the folder it would go into lights up, in a colour apart from the selection's
         var row = FindRow(e.OriginalSource as DependencyObject);
         ShowDropRow(e.Effects != DragDropEffects.None && row?.FolderTarget != null ? row : null);
         e.Handled = true;
     }
+
+    /// What a drop of files into `into` does: nothing onto This PC itself; into an archive a copy when it can change.
+    DragDropEffects FileDropEffects(DragEventArgs e, string into) =>
+        into != ThisPC ? ArchiveOf(into) is { } a ? (Archive.CanChange(a.Archive) && ArchiveDragData.HasFiles(e.Data) ? DragDropEffects.Copy : DragDropEffects.None)
+            : DropEffects(e, into) : DragDropEffects.None;
 
     /// What a drop of this drag into `target` would do.
     static DragDropEffects DropEffects(DragEventArgs e, string target)
