@@ -639,6 +639,8 @@ public partial class MainWindow
                 && ads?.Decision == "Blocked" && ads.Reason == "Filter: Ads small" && tracker?.Reason == "Service: Example social"
                 && redirect?.Decision == "Redirected" && redirect.Type == "AAAA" && redirect.Reason == "Custom rule: *.one.one.one.one" && unseen?.Decision == "Failed" && unseen.Reason == "Request failed",
                 "CTRLD-04 the last hour's decisions with their chips and reasons: " + rows.Length + " | " + string.Join(" | ", new[] { ads, tracker, redirect, unseen }.Select(r => r == null ? "missing" : r.Decision + ": " + r.Reason)));
+            check(PerformancePanel.ControlDReason("filter", "nrd", 0) == "Filter: New Registered Domains" && PerformancePanel.ControlDReason("filter", "ads_small", 0) == "Filter: Ads small",
+                "CTRLD-04 abbreviated filter ids get their full names: " + PerformancePanel.ControlDReason("filter", "nrd", 0));
             check(Sum(performance.ControlDSlotsForVerification) == rows.Sum(r => r.Count) && performance.ControlDChartTopForVerification > 0
                 && performance.ControlDChartRangeForVerification.Item2 > performance.ControlDChartRangeForVerification.Item1,
                 "CTRLD-04 the graph's slots add up to the list's questions, with its scale and time axis");

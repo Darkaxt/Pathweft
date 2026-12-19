@@ -537,10 +537,20 @@ internal sealed partial class PerformancePanel
     internal static string ControlDReason(string trigger,string value,int action)
     {
         string Named(string text)=>string.IsNullOrEmpty(text)?"":char.ToUpperInvariant(text[0])+text[1..].Replace('_',' ');
+        // Control D's filter ids that are abbreviations get their full names (owner, 2026-12-19: "Nrd" is New Registered Domains).
+        string Filter(string id)=>id.ToLowerInvariant() switch
+        {
+            "nrd"=>"New Registered Domains",
+            "ddns"=>"Dynamic DNS",
+            "dnsvpn"=>"DNS and VPN",
+            "iot"=>"IoT",
+            "urlshortner"=>"URL shorteners",
+            _=>Named(id),
+        };
         string t=(trigger??"").Trim().ToLowerInvariant();
         return t switch
         {
-            "filter" or "filters"=>value is {Length:>0}?"Filter: "+Named(value):"Filter",
+            "filter" or "filters"=>value is {Length:>0}?"Filter: "+Filter(value):"Filter",
             "service" or "services"=>value is {Length:>0}?"Service: "+Named(value):"Service",
             "custom" or "rule" or "custom_rule" or "customrule"=>value is {Length:>0}?"Custom rule: "+value:"Custom rule",
             "rebind" or "rebind_protection" or "rebindprotection"=>"Rebind protection",
