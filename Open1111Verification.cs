@@ -173,7 +173,17 @@ public partial class MainWindow
             ArchiveContent.ReleaseNested();
             check(!Directory.Exists(nestedDir)&&Directory.Exists(unsavedDir),"ReleaseNested removes nested archive copies but keeps UnsavedNested copies");
             foreach(string keepDir in new[]{previewDir,unsavedDir})ArchiveContent.Release(ArchiveContent.Retained().Single(r=>r.Id==Path.GetFileName(keepDir)));
-            check(!PaneView.DropTargetResolved(Path.Combine(zip,"inner.zip","sub"))&&PaneView.DropTargetResolved(folder),"DropTargetResolved refuses an unopened nested archive and accepts a plain folder");
+            string dropZip=Path.Combine(root,"drop-fixture.zip");
+            using(var archive=System.IO.Compression.ZipFile.Open(dropZip,System.IO.Compression.ZipArchiveMode.Create)){System.IO.Compression.ZipFileExtensions.CreateEntryFromFile(archive,zip,"inner.zip");System.IO.Compression.ZipFileExtensions.CreateEntryFromFile(archive,Path.Combine(folder,"image.png"),"reports.zip/image.png");}
+            check(!PaneView.DropTargetResolved(Path.Combine(dropZip,"inner.zip","sub"))&&PaneView.DropTargetResolved(Path.Combine(dropZip,"reports.zip"))&&PaneView.DropTargetResolved(folder),"DropTargetResolved refuses an unopened nested archive, accepts a folder named like an archive and a plain folder");
+            string markDir=makeLease("nested archive");string markFile=Path.Combine(markDir,"item.txt");
+            ArchiveContent.MarkUnsaved(markFile);bool marked=ArchiveContent.Retained().Single(r=>r.Id==Path.GetFileName(markDir)).Purpose==ArchiveContent.UnsavedNested;ArchiveContent.ReleaseNested();
+            bool keptMarked=Directory.Exists(markDir);ArchiveContent.MarkUnsaved(markFile,unsaved:false);ArchiveContent.ReleaseNested();
+            check(marked&&keptMarked&&!Directory.Exists(markDir),"A nested copy is protected before its edit is published and released only after its write-back is confirmed");
+            string badId=Guid.NewGuid().ToString("N"),badDir=Path.Combine(ArchiveContent.Root,badId);Directory.CreateDirectory(badDir);File.WriteAllText(Path.Combine(badDir,"item.txt"),"fixture");
+            File.WriteAllText(Path.Combine(badDir,"lease.json"),JsonSerializer.Serialize(new ArchiveContent.Record(badId,zip,"opened file",new[]{"item.txt"},new[]{"bad name"})));
+            check(!ArchiveContent.Retained().Any(r=>r.Id==badId)&&ArchiveContent.ReleaseStale(_=>false,DateTime.UtcNow.AddDays(2))>=0&&File.Exists(Path.Combine(badDir,"item.txt")),"A record naming an invalid member is skipped and left intact by the sweep");
+            Directory.Delete(badDir,true);
             check(DataFolder.ResolveBulk(root,true)==Path.Combine(root,"Runtime"),"Isolated profiles remain self-contained");
             string configured=Path.Combine(root,"storage-choice");Directory.CreateDirectory(configured);
             File.WriteAllText(Path.Combine(configured,"data-root.txt"),Path.Combine(root,"chosen-data"));
