@@ -684,7 +684,11 @@ internal static partial class Archive
             if (nested) ArchiveContent.MarkUnsaved(archive);
             File.Replace(stage, archive, null);
             WriteBack(archive, job);
-            if (nested) ArchiveContent.MarkUnsaved(archive, unsaved: false);
+            // The edit is published and written back; a copy that cannot be unprotected only stays listed in Archive
+            // working copies until released by hand (audit issue 194).
+            if (nested)
+                try { ArchiveContent.MarkUnsaved(archive, unsaved: false); }
+                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { System.Diagnostics.Trace.TraceWarning("Archive working copy kept: " + ex.Message); }
         }
         catch (SharpSevenZipException ex) { Check(job); throw new IOException("Native archive update failed; original preserved.", ex); }
         finally { passwords.TryRemove(stage, out _); Directory.Delete(temporaryDirectory, recursive: true); }

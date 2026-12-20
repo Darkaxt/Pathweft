@@ -95,9 +95,9 @@ internal static class ArchiveContent
     {
         var record = Retained().FirstOrDefault(r => r.Purpose is "nested archive" or UnsavedNested && file.StartsWith(Location(r) + "\\", StringComparison.OrdinalIgnoreCase))
             ?? throw new IOException("The working copy of this nested archive has no ownership record; the edit was not published.");
-        string lease = Path.Combine(Location(record), "lease.json"), temporary = lease + ".tmp";
-        if (Linked(lease)) throw new IOException("The working-copy record was replaced by a link; the edit was not published.");
-        using (var stream = new FileStream(temporary, FileMode.Create, FileAccess.Write, FileShare.None))
+        string lease = Path.Combine(Location(record), "lease.json"), temporary = lease + "." + Guid.NewGuid().ToString("N") + ".tmp";
+        if (LinkedChain(Location(record)) || Linked(lease)) throw new IOException("The working-copy record is reached through a link; the edit was not published.");
+        using (var stream = new FileStream(temporary, FileMode.CreateNew, FileAccess.Write, FileShare.None))
         {
             JsonSerializer.Serialize(stream, record with { Purpose = unsaved ? UnsavedNested : "nested archive" });
             stream.Flush(flushToDisk: true);
@@ -132,7 +132,7 @@ internal static class ArchiveContent
     {
         foreach (string storage in new[] { Root, Path.Combine(Settings.Dir, "archive-content") }.Distinct(StringComparer.OrdinalIgnoreCase))
         {
-            if (!Directory.Exists(storage) || Linked(storage)) continue;
+            if (!Directory.Exists(storage) || LinkedChain(storage)) continue;
             foreach (string directory in Directory.EnumerateDirectories(storage))
             {
                 Record record = null;
@@ -146,6 +146,15 @@ internal static class ArchiveContent
         }
     }
     static bool Linked(string path) => (System.IO.File.GetAttributes(path) & FileAttributes.ReparsePoint) != 0;
+    /// Whether `path` or any folder above it is a link (junction, symbolic link, mount point). A storage binding that is
+    /// redirected anywhere above archive-content could make a lease in another place look like one of ours, so such
+    /// storage is left alone entirely (audit issue 177).
+    static bool LinkedChain(string path)
+    {
+        for (var at = new DirectoryInfo(Path.GetFullPath(path)); at != null; at = at.Parent)
+            if (at.Exists && (at.Attributes & FileAttributes.ReparsePoint) != 0 && at.Parent != null) return true;
+        return false;
+    }
     /// A member name a record may hold: relative, without invalid characters (audit issue 179).
     static bool Valid(string name) => !string.IsNullOrEmpty(name) && name.IndexOfAny(Path.GetInvalidPathChars()) < 0 && name.IndexOf(':') < 0 && !Path.IsPathRooted(name);
     internal static void Release(Record record) => Release(record, null);
@@ -158,7 +167,7 @@ internal static class ArchiveContent
         if (activePreviews.ContainsKey(record.Id)) throw new IOException("Close the internal preview before releasing this copy.");
         string root = record.StorageRoot ?? Root, directory = Location(record);
         if (!Directory.Exists(directory)) return true;
-        if (Linked(root) || Linked(directory) || !string.Equals(Path.GetDirectoryName(directory), Path.TrimEndingDirectorySeparator(root), StringComparison.OrdinalIgnoreCase))
+        if (LinkedChain(directory) || !string.Equals(Path.GetDirectoryName(directory), Path.TrimEndingDirectorySeparator(root), StringComparison.OrdinalIgnoreCase))
             throw new IOException("The working-copy storage is a link or outside its folder; it was left as it is.");
         if (!record.Files.Concat(record.Directories).All(Valid)) throw new IOException("The working-copy record names an invalid member; it was left as it is.");
         string[] files = record.Files.Select(name => Checked(directory, name)).ToArray(), directories = record.Directories.Select(name => Checked(directory, name)).ToArray();

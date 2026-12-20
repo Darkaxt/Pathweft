@@ -184,6 +184,12 @@ public partial class MainWindow
             File.WriteAllText(Path.Combine(badDir,"lease.json"),JsonSerializer.Serialize(new ArchiveContent.Record(badId,zip,"opened file",new[]{"item.txt"},new[]{"bad name"})));
             check(!ArchiveContent.Retained().Any(r=>r.Id==badId)&&ArchiveContent.ReleaseStale(_=>false,DateTime.UtcNow.AddDays(2))>=0&&File.Exists(Path.Combine(badDir,"item.txt")),"A record naming an invalid member is skipped and left intact by the sweep");
             Directory.Delete(badDir,true);
+            string backup=Path.Combine(root,"link-target"),linkId=Guid.NewGuid().ToString("N"),linkCopy=Path.Combine(backup,"archive-content",linkId);Directory.CreateDirectory(linkCopy);
+            File.WriteAllText(Path.Combine(linkCopy,"item.txt"),"backup");File.WriteAllText(Path.Combine(linkCopy,"lease.json"),JsonSerializer.Serialize(new ArchiveContent.Record(linkId,zip,"opened file",new[]{"item.txt"},Array.Empty<string>())));
+            string junction=Path.Combine(root,"linked-bulk");using(var mk=Process.Start(new ProcessStartInfo("cmd.exe",$"/d /c mklink /J \"{junction}\" \"{backup}\""){UseShellExecute=false,CreateNoWindow=true,RedirectStandardOutput=true})){mk.WaitForExit();}
+            bool refused=false;try{ArchiveContent.Release(new ArchiveContent.Record(linkId,zip,"opened file",new[]{"item.txt"},Array.Empty<string>()){StorageRoot=Path.Combine(junction,"archive-content")});}catch(IOException){refused=true;}
+            check(Directory.Exists(junction)&&refused&&File.Exists(Path.Combine(linkCopy,"item.txt"))&&File.Exists(Path.Combine(linkCopy,"lease.json")),"A working copy reached through a linked storage folder is refused and its data and record survive");
+            Directory.Delete(junction);Directory.Delete(backup,true);
             check(DataFolder.ResolveBulk(root,true)==Path.Combine(root,"Runtime"),"Isolated profiles remain self-contained");
             string configured=Path.Combine(root,"storage-choice");Directory.CreateDirectory(configured);
             File.WriteAllText(Path.Combine(configured,"data-root.txt"),Path.Combine(root,"chosen-data"));
