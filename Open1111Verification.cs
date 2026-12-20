@@ -114,6 +114,7 @@ public partial class MainWindow
             }
             check(EditorWindow.IsText(Path.Combine(folder,"page.html")),"A web page stays editable with F4 and Edit");
             Settings.InternalEditor=false;
+            File.WriteAllBytes(Path.Combine(folder,"image.png"),Convert.FromBase64String("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg=="));
             string zip=Path.Combine(root,"open-fixture.zip");
             using(var archive=System.IO.Compression.ZipFile.Open(zip,System.IO.Compression.ZipArchiveMode.Create))System.IO.Compression.ZipFileExtensions.CreateEntryFromFile(archive,Path.Combine(folder,"image.png"),"image.png");
             await S1Verification.Navigate(Left,zip);var archived=Left.Items.Single(e=>e.Name=="image.png");
@@ -181,7 +182,7 @@ public partial class MainWindow
             bool keptMarked=Directory.Exists(markDir);ArchiveContent.MarkUnsaved(markFile,unsaved:false);ArchiveContent.ReleaseNested();
             check(marked&&keptMarked&&!Directory.Exists(markDir),"A nested copy is protected before its edit is published and released only after its write-back is confirmed");
             string badId=Guid.NewGuid().ToString("N"),badDir=Path.Combine(ArchiveContent.Root,badId);Directory.CreateDirectory(badDir);File.WriteAllText(Path.Combine(badDir,"item.txt"),"fixture");
-            File.WriteAllText(Path.Combine(badDir,"lease.json"),JsonSerializer.Serialize(new ArchiveContent.Record(badId,zip,"opened file",new[]{"item.txt"},new[]{"bad name"})));
+            File.WriteAllText(Path.Combine(badDir,"lease.json"),JsonSerializer.Serialize(new ArchiveContent.Record(badId,zip,"opened file",new[]{"item.txt"},new[]{"bad\0name"})));
             check(!ArchiveContent.Retained().Any(r=>r.Id==badId)&&ArchiveContent.ReleaseStale(_=>false,DateTime.UtcNow.AddDays(2))>=0&&File.Exists(Path.Combine(badDir,"item.txt")),"A record naming an invalid member is skipped and left intact by the sweep");
             Directory.Delete(badDir,true);
             string backup=Path.Combine(root,"link-target"),linkId=Guid.NewGuid().ToString("N"),linkCopy=Path.Combine(backup,"archive-content",linkId);Directory.CreateDirectory(linkCopy);
