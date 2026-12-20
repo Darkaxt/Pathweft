@@ -1,6 +1,10 @@
 # Pathweft specification
 
-Version 1.214 - 2026-12-18. Owner: Darkaxt.
+Version 1.215 - 2026-12-20. Owner: Darkaxt.
+
+### The RTSS fan overlay and accent-colour light swatches (S226)
+
+GitHub issue 67 (its RTSS overlay part) and issue 171. Owner (2026-12-18), on the cooler LEDs following Windows' accent colour: "The wiring should like be a color selector instead of a harcoded color, so that when I click on the color pickers, I get that option." Spec 1.215 adds THERM-48 (the RTSS on-screen display of the cooler fan) and THERM-49 (Windows accent colour per light swatch, with a flash-write budget because every custom light upload is saved to the cooler's flash), in docs/THERMALS-COOLER.md. The release also carries three fixes: Control D filter names in full (owner, 2026-12-19: "Filter: Nrd" => "Filter: New Registered Domains"), files dropped on a tab go into its folder, and archive working copies handed to other apps are released automatically.
 
 ### The light editor, power hints, the connection guide and Keep settings (S225)
 

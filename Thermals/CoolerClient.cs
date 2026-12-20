@@ -53,7 +53,23 @@ internal static class CoolerClient
     /// The changed fields only (snake_case, as the protocol table lists them); the answer's outcome is "applied" (the cooler
     /// took it) or "saved" (kept for when Pathweft controls a connected cooler).
     internal static async Task<CoolerAnswer> SetAsync(object fields, CancellationToken cancel)
-        => CoolerAnswer.Parse(await HardwareClient.Shared.RequestAsync("cooler_set", fields, cancel).ConfigureAwait(false));
+    {
+        var answer = CoolerAnswer.Parse(await HardwareClient.Shared.RequestAsync("cooler_set", fields, cancel).ConfigureAwait(false));
+        if (Settings.Profile == null && answer?.Config is { } config && ThermalsSettings.Read().CoolerAccent != config.UsesAccent)
+        {
+            ThermalsSettings.Set("cooleraccent", config.UsesAccent);
+            try { await Agent.ApplyAsync(Environment.ProcessPath).ConfigureAwait(false); }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidOperationException or System.Security.SecurityException or System.ComponentModel.Win32Exception)
+            {
+                ThermalsSettings.Set("cooleraccent", !config.UsesAccent);
+                throw new InvalidOperationException(PartlyApplied + "the Windows accent follower could not be changed: " + ex.Message, ex);
+            }
+        }
+        return answer;
+    }
+
+    internal static async Task PushAccentAsync(string rgb, CancellationToken cancel)
+        => _ = await HardwareClient.Shared.RequestAsync("cooler_set", new { accent_rgb = rgb }, cancel).ConfigureAwait(false);
 
     internal static async Task<CoolerAnswer> CurveAsync(object fields, CancellationToken cancel)
         => CoolerAnswer.Parse(await HardwareClient.Shared.RequestAsync("cooler_curve", fields, cancel).ConfigureAwait(false));
@@ -136,6 +152,8 @@ internal sealed record CoolerConfigInfo(
 {
     internal CoolerCurveInfo Active => Profiles.FirstOrDefault(p => p.Id == ActiveProfile) ?? Profiles.FirstOrDefault();
     internal string Level => GearLevels.GetValueOrDefault(Gear, "medium");
+    internal bool UsesAccent => Colours.Take(Lights switch { "single" => 1, "multi" => 3, "rotation" => 6, "breathing" => 5, _ => 0 }).Contains("accent");
+    internal string AccentRgb => Raw.ValueKind == JsonValueKind.Object ? HardwareClient.Text(Raw, "accent_rgb") : null;
     internal int BandHysteresis => Raw.ValueKind == JsonValueKind.Object && HardwareClient.Number(Raw, "band_hysteresis") is double d ? (int)d : 2;
     // THERM-31: the sensor and tuning settings, read from the settings as the service sent them.
     private JsonElement Tuning => Raw.ValueKind == JsonValueKind.Object && Raw.TryGetProperty("tuning", out var t) && t.ValueKind == JsonValueKind.Object ? t : default;
@@ -259,6 +277,8 @@ internal sealed record CoolerDeviceDetails((string Label, string Value)[] Rows, 
         Add("Gear speeds", table.Any(v => v > 0) ? string.Join(" / ", table.Select(v => v > 0 ? N(v) : "–")) + " RPM" : null);
         Add("Work state", T(info, "work_state"));
         Add("Lights", B(info, "lights_on") is bool on ? on ? "On" : "Off" : null);
+        if (r.TryGetProperty("light_uploads", out var uploads))
+            Add("Light uploads saved to the cooler", uploads.ValueKind == JsonValueKind.Number && uploads.TryGetInt64(out long total) ? total.ToString(CultureInfo.CurrentCulture) : "Unavailable");
         if (live.ValueKind == JsonValueKind.Object)
         {
             Add("Now", B(live, "realtime") == true ? "Speed set by Pathweft" : Num(live, "gear") is double g && g > 0 ? "Gear " + (int)g : null);

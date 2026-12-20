@@ -169,10 +169,11 @@ internal static partial class McpTools
             else if(key=="colours")
             {
                 var raw=arguments.Raw(key);
-                if(raw is not {ValueKind:JsonValueKind.Array} list||list.GetArrayLength() is <1 or >6||list.EnumerateArray().Any(x=>x.ValueKind!=JsonValueKind.String||!IsHex(x.GetString())))
-                    throw new ArgumentException("colours must be a list of 1 to 6 hex colours such as FF8000");
-                var colours=list.EnumerateArray().Select(x=>x.GetString().TrimStart('#').ToUpperInvariant()).ToArray();
-                fields[key]=colours;wanted[key]=string.Join(" ",colours);
+                if(raw is not {ValueKind:JsonValueKind.Array} list||list.GetArrayLength() is <1 or >6||list.EnumerateArray().Any(x=>x.ValueKind!=JsonValueKind.String||!IsHex(x.GetString())&&!IsAccent(x.GetString())))
+                    throw new ArgumentException("colours must be a list of 1 to 6 hex colours such as FF8000 or accent tokens");
+                var colours=list.EnumerateArray().Select(x=>x.GetString()).Select(x=>IsAccent(x)?"accent":x.TrimStart('#').ToUpperInvariant()).ToArray();
+                fields[key]=colours;wanted[key]=string.Join(" ",colours).ToUpperInvariant();
+                static bool IsAccent(string s)=>string.Equals(s,"accent",StringComparison.OrdinalIgnoreCase);
             }
             else if(key is "bands" or "gear_rpm")
             {

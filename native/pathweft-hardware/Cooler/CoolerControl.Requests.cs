@@ -10,6 +10,7 @@ internal sealed partial class CoolerControl
 {
     private object Set(JsonElement r)
     {
+        if (Str(r, "accent_rgb") is string accent) return SetAccent(r, accent);
         // Audit issue 100: the compatibility changes device entries outside the cooler, so it is changed on its own, checked before
         // anything else (a connection change or enabled included) so a refused request leaves everything as it was.
         if (r.TryGetProperty("flydigi_compat", out _) && r.EnumerateObject().Any(p => p.Name is not ("op" or "v" or "flydigi_compat")))
@@ -42,8 +43,8 @@ internal sealed partial class CoolerControl
         if (Choice(r, "light_speed", ["fast", "medium", "slow"]) is string speed) { next.LightSpeed = speed; lightsChanged = true; }
         if (r.TryGetProperty("colours", out var colours))
         {
-            if (colours.ValueKind != JsonValueKind.Array || colours.GetArrayLength() is < 1 or > 6) throw new CoolerException("colours takes 1..6 hex colours");
-            next.Colours = colours.EnumerateArray().Select(c => Rgb.Parse(c.ValueKind == JsonValueKind.String ? c.GetString() : null).ToString()).ToArray();
+            if (colours.ValueKind != JsonValueKind.Array || colours.GetArrayLength() is < 1 or > 6) throw new CoolerException("colours takes 1..6 hex colours or accent");
+            next.Colours = colours.EnumerateArray().Select(c => CoolerConfig.ParseSwatch(c.ValueKind == JsonValueKind.String ? c.GetString() : null)).ToArray();
             lightsChanged = true;
         }
         if (Int(r, "band_hysteresis", 0, 10) is int hysteresis) { next.BandHysteresis = hysteresis; lightsChanged = true; }
@@ -160,7 +161,8 @@ internal sealed partial class CoolerControl
         // Audit issue 91: "Saved, but " tells the app (CoolerClient.PartlyApplied) that the settings were saved and read back.
         if (flydigiPartial != null) throw new CoolerException("Saved, but " + char.ToLowerInvariant(flydigiPartial[0]) + flydigiPartial[1..]);
         // Settings that wait for the start-up replay (the curve, lights, gear light, start options) are saved, not yet applied.
-        bool waiting = live && !replayed && (hardware || lightsChanged || modeChanged && next.Mode == "curve");
+        bool waiting = live && (!replayed && (hardware || lightsChanged || modeChanged && next.Mode == "curve")
+            || lightsChanged && next.UsesAccent && next.AccentRgb == null);
         if (gearTableChanged && (!live || next.Mode != "gear")) return Answer("saved");
         return Answer(live && !waiting || !hardware && !modeChanged && !lightsChanged ? "applied" : "saved");
     }

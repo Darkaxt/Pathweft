@@ -53,6 +53,7 @@ public partial class MainWindow
     internal async Task VerifyThermals194(string root, Action<bool, string> check)
     {
         VerifyThermalsLearning40(check);
+        VerifyRtss48(check);
         string exe = Environment.GetEnvironmentVariable("PATHWEFT_VERIFY_HARDWARE_EXE"), pipe = Environment.GetEnvironmentVariable("PATHWEFT_VERIFY_HARDWARE_PIPE"),
             data = Environment.GetEnvironmentVariable("PATHWEFT_VERIFY_HARDWARE_DATA"), thrmPipe = Environment.GetEnvironmentVariable("PATHWEFT_VERIFY_THRM_PIPE");
         if (!File.Exists(exe) || string.IsNullOrEmpty(pipe) || string.IsNullOrEmpty(data) || string.IsNullOrEmpty(thrmPipe))

@@ -124,6 +124,8 @@ public partial class SettingsWindow
         ThermalsShortcut("Automatic control on or off", ThermalsHotkeyAutoKey, v.HotkeyAuto, FileExplorer.Thermals.CoolerHotkeys.AutoDefault);
         ThermalsShortcut("Next curve", ThermalsHotkeyCurveKey, v.HotkeyCurve, FileExplorer.Thermals.CoolerHotkeys.CurveDefault);
 
+        AddRtssSettings(v);
+
         // THERM-20: the cooler control lives in the hardware service (cooler.json), not in thermals.txt.
         coolerHeading = ThermalsHeading("Cooler");
         // THERM-34: the switch, Import THRM settings, the cooler's state, the lights, the cooler options (Laptop fans follow
@@ -180,7 +182,62 @@ public partial class SettingsWindow
     }
 
     /// The readout and the alerts: the helper starts, restarts or ends with them (as the Start menu's switch does).
-    void ThermalsHelperCheck(string label, string name, bool on, string tip)
+    void AddRtssSettings(ThermalsSettings.Values v)
+    {
+        var toggle = ThermalsHelperCheck("RTSS on-screen display", "rtss", v.Rtss,
+            "Show the cooler fan speed in RivaTuner Statistics Server");
+        var rows = new StackPanel();
+        var coordinates = new StackPanel();
+        ThermalsChoice("RTSS refresh rate", "rtssinterval", v.RtssInterval,
+            [("250 ms", 250), ("500 ms", 500), ("1000 ms", 1000), ("2000 ms", 2000)], parent: rows);
+        ThermalsChoice("RTSS position", "rtsscustom", v.RtssCustom ? 1 : 0,
+            [("Default", 0), ("Custom", 1)], parent: rows, saved: n => ShowCoordinates(n == 1));
+        var x = Axis("X", "rtssx", v.RtssX);
+        var y = Axis("Y", "rtssy", v.RtssY);
+        var reset = new Button { Content = "Reset position", HorizontalAlignment = HorizontalAlignment.Left, Margin = new Thickness(0, 4, 0, 4) };
+        reset.SetResourceReference(StyleProperty, "Ghost");
+        reset.Click += (_, _) =>
+        {
+            try { ThermalsSettings.Set(("rtssx", "0"), ("rtssy", "0")); x.Text = y.Text = "0"; }
+            catch (Exception ex) when (ex is System.IO.IOException or UnauthorizedAccessException)
+            { MessageBox.Show(this, ex.Message, "Couldn't save the thermals settings"); }
+        };
+        coordinates.Children.Add(reset);
+        rows.Children.Add(coordinates);
+        ThermalsRows.Children.Add(rows);
+        ShowCoordinates(v.RtssCustom);
+        ShowRows();
+        toggle.Checked += (_, _) => ShowRows();
+        toggle.Unchecked += (_, _) => ShowRows();
+
+        void ShowRows() => rows.Visibility = toggle.IsChecked == true ? Visibility.Visible : Visibility.Collapsed;
+        void ShowCoordinates(bool custom) => coordinates.Visibility = custom ? Visibility.Visible : Visibility.Collapsed;
+        TextBox Axis(string label, string key, int value)
+        {
+            var row = new Grid { Margin = new Thickness(0, 2, 0, 4) };
+            row.ColumnDefinitions.Add(new ColumnDefinition());
+            row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(160) });
+            row.Children.Add(new TextBlock { Text = label, VerticalAlignment = VerticalAlignment.Center });
+            var box = new TextBox { Text = value.ToString(CultureInfo.InvariantCulture), ToolTip = "-1000 to 1000" };
+            System.Windows.Automation.AutomationProperties.SetName(box, "RTSS " + label);
+            Grid.SetColumn(box, 1);
+            row.Children.Add(box);
+            coordinates.Children.Add(row);
+            box.LostKeyboardFocus += (_, _) => Save();
+            box.KeyDown += (_, e) => { if (e.Key == System.Windows.Input.Key.Enter) { e.Handled = true; Save(); } };
+            return box;
+            void Save()
+            {
+                var current = ThermalsSettings.Read();
+                int previous = key == "rtssx" ? current.RtssX : current.RtssY;
+                int next = int.TryParse(box.Text, NumberStyles.Integer, CultureInfo.InvariantCulture, out int n) ? Math.Clamp(n, -1000, 1000) : previous;
+                if (next != previous && !SaveThermals(key, next.ToString(CultureInfo.InvariantCulture))) next = previous;
+                box.Text = next.ToString(CultureInfo.InvariantCulture);
+            }
+        }
+    }
+
+    CheckBox ThermalsHelperCheck(string label, string name, bool on, string tip)
     {
         var box = new CheckBox { Content = label, IsChecked = on, Margin = new Thickness(0, 3, 0, 3), ToolTip = tip };
         box.Click += async (_, _) =>
@@ -198,9 +255,10 @@ public partial class SettingsWindow
             finally { box.IsEnabled = true; }
         };
         ThermalsRows.Children.Add(box);
+        return box;
     }
 
-    void ThermalsChoice(string label, string name, int value, (string Text, int Value)[] options, bool configure = false)
+    void ThermalsChoice(string label, string name, int value, (string Text, int Value)[] options, bool configure = false, StackPanel parent = null, Action<int> saved = null)
     {
         var row = new Grid { Margin = new Thickness(0, 2, 0, 4) };
         row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
@@ -213,14 +271,16 @@ public partial class SettingsWindow
         combo.SelectedItem = combo.Items.Cast<StartMenuChoice>().FirstOrDefault(c => c.Value == value) ?? combo.Items[0];
         combo.SelectionChanged += (_, _) =>
         {
-            if (combo.SelectedItem is not StartMenuChoice c || !SaveThermals(name, c.Value.ToString(CultureInfo.InvariantCulture)) || !configure || thermalsBuilding) return;
+            if (combo.SelectedItem is not StartMenuChoice c || !SaveThermals(name, c.Value.ToString(CultureInfo.InvariantCulture))) return;
+            saved?.Invoke(c.Value);
+            if (!configure || thermalsBuilding) return;
             // the spike levels live in the hardware service (its config.json); thermals.txt keeps them for this page
             var v = ThermalsSettings.Read();
             _ = ConfigureSpikes(v.SpikeJump, v.SpikeHot);
         };
         Grid.SetColumn(combo, 1);
         row.Children.Add(combo);
-        ThermalsRows.Children.Add(row);
+        (parent ?? ThermalsRows).Children.Add(row);
     }
 
     static async Task ConfigureSpikes(int jump, int hot)

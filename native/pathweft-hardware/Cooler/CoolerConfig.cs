@@ -83,6 +83,9 @@ internal sealed class CoolerConfig
     public string LightSpeed { get; set; } = "medium";
     public int Brightness { get; set; } = 100;
     public string[] Colours { get; set; } = ["FF0000", "00FF00", "0080FF"];
+    public string AccentRgb { get; set; }
+    internal bool UsesAccent => Colours.Take(Lights switch { "single" => 1, "multi" => 3, "rotation" => 6, "breathing" => 5, _ => 0 }).Contains("accent");
+    internal static string ParseSwatch(string colour) => string.Equals(colour, "accent", StringComparison.OrdinalIgnoreCase) ? "accent" : Rgb.Parse(colour).ToString();
     public LightBand[] Bands { get; set; } = CoolerLights.DefaultBands;
     public int BandHysteresis { get; set; } = 2;
     public bool GearLight { get; set; } = true;
@@ -203,7 +206,9 @@ internal sealed class CoolerConfig
         if (!CoolerLights.Modes.Contains(Lights)) Lights = "smart_temp";
         if (LightSpeed is not ("fast" or "medium" or "slow")) LightSpeed = "medium";
         Brightness = Math.Clamp(Brightness, 0, 100);
-        Colours = (Colours ?? []).Where(c => { try { Rgb.Parse(c); return true; } catch (CoolerException) { return false; } }).Take(6).ToArray();
+        Colours = (Colours ?? []).Select(c => { try { return ParseSwatch(c); } catch (CoolerException) { return null; } }).Where(c => c != null).Take(6).ToArray();
+        if (AccentRgb != null)
+            try { AccentRgb = Rgb.Parse(AccentRgb).ToString(); } catch (CoolerException) { AccentRgb = null; }
         Bands = CoolerLights.Normalize(Bands);
         BandHysteresis = Math.Clamp(BandHysteresis, 0, 10);
         if (!StartStop.Contains(SmartStartStop)) SmartStartStop = "off";

@@ -15,6 +15,83 @@ internal sealed partial class CoolerControl
         pendingSince = lastLightTry = 0;
     }
 
+    private sealed record LightWrites(long Total, DateOnly Day, int AccentToday);
+    private LightWrites lightWrites;
+    private bool lightWritesDirty, lightWritesUnavailable;
+    private DateOnly capReported;
+    private string LightWritesPath => Path.Combine(Path.GetDirectoryName(path)!, "cooler-light-writes.json");
+
+    private LightWrites ReadLightWrites()
+    {
+        if (lightWrites != null) return lightWrites;
+        try { return lightWrites = JsonSerializer.Deserialize<LightWrites>(File.ReadAllText(LightWritesPath), Protocol.Json) ?? throw new JsonException(); }
+        catch (FileNotFoundException) { return lightWrites = new(0, default, 0); }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or JsonException)
+        {
+            log.Write("Cooler: cannot read the light upload count: " + ex.GetType().Name);
+            lightWritesUnavailable = true;
+            return lightWrites = new(0, default, 0);
+        }
+    }
+
+    private void SaveLightWrites()
+    {
+        try
+        {
+            string tmp = LightWritesPath + ".tmp";
+            File.WriteAllText(tmp, JsonSerializer.Serialize(lightWrites, Protocol.Json));
+            FileReplace.Move(tmp, LightWritesPath);
+            lightWritesDirty = false;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            lightWritesDirty = true;
+            log.Write("Cooler: cannot save the light upload count: " + ex.GetType().Name);
+        }
+    }
+
+    private void UploadProgram(CoolerConfig cfg, bool automatic)
+    {
+        var program = CoolerLights.Program(cfg.Lights,
+            cfg.Colours.Select(c => Rgb.Parse(c == "accent" ? cfg.AccentRgb ?? "FFFFFF" : c)).ToArray(), cfg.LightSpeed, cfg.Brightness);
+        var day = DateOnly.FromDateTime(DateTime.Now);
+        var count = ReadLightWrites();
+        int today = count.Day == day ? count.AccentToday : 0;
+        if (!device.UploadLights(program, automatic ? CheckBudget : null)) return;
+        lightWrites = new(count.Total + 1, day, today + (automatic ? 1 : 0));
+        if (!lightWritesUnavailable) SaveLightWrites();
+
+        void CheckBudget()
+        {
+            if (lightWritesUnavailable) throw new CoolerException("The cooler light upload count could not be read.");
+            if (lightWritesDirty) SaveLightWrites();
+            if (lightWritesDirty) throw new CoolerException("The cooler light upload count could not be saved.");
+            if (today < 10) return;
+            if (capReported != day)
+            {
+                capReported = day;
+                log.Write("Cooler: accent light upload refused: daily limit reached.");
+            }
+            throw new CoolerException("The daily limit for accent light uploads has been reached.");
+        }
+    }
+
+    private object SetAccent(JsonElement request, string rgb)
+    {
+        if (request.EnumerateObject().Any(p => p.Name is not ("op" or "v" or "accent_rgb")))
+            throw new CoolerException("An automatic accent update must be sent on its own.");
+        string nextRgb = Rgb.Parse(rgb).ToString();
+        var current = config;
+        if (!current.UsesAccent || !current.Enabled || device == null || !device.HasLightStrip || !replayed || thrmRunning || suspended || shutDown)
+            return Answer("waiting");
+        if (nextRgb == current.AccentRgb) return Answer("applied");
+        var next = current.Clone();
+        next.AccentRgb = nextRgb;
+        UploadProgram(next, automatic: true);
+        Save(next);
+        return Answer("applied");
+    }
+
     private void ApplyLights(CoolerConfig cfg)
     {
         // THRM's HasLightStrip: only the Pro models take light commands.
@@ -50,7 +127,7 @@ internal sealed partial class CoolerControl
             try
             {
                 if (cfg.Lights == "off") device.LightsOff();
-                else device.UploadLights(CoolerLights.Program(cfg.Lights, cfg.Colours.Select(Rgb.Parse).ToArray(), cfg.LightSpeed, cfg.Brightness));
+                else if (!cfg.UsesAccent || cfg.AccentRgb != null) UploadProgram(cfg, automatic: false);
             }
             catch (CoolerException) { lightPreset = -1; throw; }
             ResetSmartLight();
@@ -102,10 +179,12 @@ internal sealed partial class CoolerControl
         var d = device;
         if (d == null) throw new CoolerException("The cooler is not connected.");
         if (request.TryGetProperty("refresh", out var r) && r.ValueKind == JsonValueKind.True) d.Query();
+        var writes = ReadLightWrites();
         var s = d.Status;
         return new
         {
             ok = true, model = d.Model, product = d.Product.ToString("X4"), info = d.Info,
+            light_uploads = lightWritesUnavailable ? (long?)null : writes.Total,
             live = s == null ? null : new
             {
                 gear = s.Gear, max_gear = s.MaxGear, realtime = s.Realtime, current_rpm = s.CurrentRpm, target_rpm = s.TargetRpm,

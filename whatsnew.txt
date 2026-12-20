@@ -1,6 +1,13 @@
 # Every release's notes, newest first, shown by What's new (WhatsNewWindow.cs).
 # "## version | date | title", then the notes: "- " a point, a line in ** ** a heading, anything else a paragraph.
 
+## 1.1.255 | 2026-12-20 | A game overlay for the cooler fan and accent-colour lights
+- **RTSS overlay** (Settings, Thermals): shows the cooler's fan speed in RivaTuner's on-screen display while you play, with its refresh rate and position.
+- **Windows accent colour** (Cooler settings, Lights): any colour swatch can follow Windows' accent colour; the cooler is updated after the colour has settled for 10 minutes, at most 10 times a day, and Device information counts the light uploads saved to the cooler.
+- **Control D** names abbreviated filters in full (New Registered Domains instead of Nrd).
+- **Tabs**: a file dropped on a tab goes into that tab's folder.
+- **Archive working copies** handed to other apps are cleaned up by themselves: an hour after a copy or drag, a day after an opened file last changed, never while a program has them open.
+
 ## 1.1.254 | 2026-12-18 | A light editor, power hints and a connection guide for the cooler
 - **Lights** (Cooler settings): pick colours with a colour picker or the Neon, Forest and Glacier presets, see the strip in a live preview, and edit the temperature bands and their hysteresis; nothing changes until Apply lights.
 - **Cooler status** says what limits the top speed (for example a charger that is too weak).

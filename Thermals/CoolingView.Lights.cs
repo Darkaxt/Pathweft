@@ -120,7 +120,8 @@ internal sealed partial class CoolingView
         UpdateLights();
     }
 
-    string lastSwatchMode;
+    string lastSwatchMode, shownAccent;
+    bool HasAccentSwatch => lightColours.Take(SwatchCount).Contains("accent");
     // Audit issue 170: One colour with no colour saved is white, as the service draws it (CoolerLights.Program).
     string SwatchHex(int index) => index < lightColours.Count ? lightColours[index]
         : DraftLightMode == "single" && index == 0 ? "FFFFFF"
@@ -129,22 +130,27 @@ internal sealed partial class CoolingView
     void RenderSwatches()
     {
         lastSwatchMode = DraftLightMode;
+        shownAccent = HasAccentSwatch ? CoolerAccent.Read() : null;
         swatchRow.Children.Clear();
         for (int i = 0; i < SwatchCount; i++)
         {
             int index = i;
-            string hex = SwatchHex(i);
+            string swatch = SwatchHex(i);
+            string hex = CoolerAccent.Resolve(swatch, shownAccent);
+            bool follows = swatch == "accent";
             var sample = new Border { Width = 24, Height = 16, CornerRadius = new(3), Background = new SolidColorBrush(LightStripPreview.Hex(hex)) };
-            var b = LightAction($"Colour {i + 1}", () =>
+            if (follows) sample.Child = new Border { Width = 7, Height = 7, CornerRadius = new(4), Background = Brushes.White,
+                BorderBrush = Brushes.Black, BorderThickness = new(1), HorizontalAlignment = HorizontalAlignment.Right, VerticalAlignment = VerticalAlignment.Bottom };
+            var b = LightAction($"Colour {i + 1}" + (follows ? ": Windows accent colour" : ""), () =>
             {
                 if (ColourPickerDialog.Choose(Window.GetWindow(this), LightStripPreview.Hex(hex)) is { } colour)
                 {
                     while (lightColours.Count <= index) lightColours.Add(SwatchHex(lightColours.Count));
-                    lightColours[index] = $"{colour.R:X2}{colour.G:X2}{colour.B:X2}";
+                    lightColours[index] = colour;
                     RenderSwatches(); EditLights();
                 }
             });
-            b.ToolTip = $"Colour {i + 1}: #{hex}"; b.Content = sample;
+            b.ToolTip = follows ? $"Colour {i + 1}: Windows accent colour" : $"Colour {i + 1}: #{hex}"; b.Content = sample;
             swatchRow.Children.Add(b);
         }
         if (SwatchCount < SwatchLimit)
@@ -251,9 +257,11 @@ internal sealed partial class CoolingView
             : info?.Config == null && lightsDirty ? "Light changes may not be saved. Apply again when the hardware service answers."
             : bands == null ? "Use increasing band temperatures from 0 to 110 °C."
             : lightsDirty ? "Light changes are not saved yet (or the save was not confirmed). Select Apply lights to save them."
+            : info?.Config is { UsesAccent: true, AccentRgb: null } ? "Waiting for the Windows accent colour to settle."
             : lightApplySaved ? "Saved; it applies while Pathweft controls a connected cooler." : "";
+        if (HasAccentSwatch && shownAccent != CoolerAccent.Read()) RenderSwatches();
         lightPreview.Set(DraftLightMode, draftLightSpeed, (int)brightness.Value,
-            Enumerable.Range(0, SwatchCount).Select(SwatchHex).ToArray(), bands is { Length: > 0 } ? bands[Math.Max(0, active)].Preset : 1);
+            Enumerable.Range(0, SwatchCount).Select(i => CoolerAccent.Resolve(SwatchHex(i), shownAccent)).ToArray(), bands is { Length: > 0 } ? bands[Math.Max(0, active)].Preset : 1);
     }
 
     bool lightApplySaved;

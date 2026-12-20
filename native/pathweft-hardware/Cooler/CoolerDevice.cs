@@ -369,16 +369,15 @@ internal sealed class CoolerDevice : IDisposable
 
     /// Custom light program: ensure enabled, 41, 47 frames 0..18 ascending, then 43 [01]. Aborts on the first failure.
     /// THERM-30 (THRM device/rgb.go): the same program as the last one committed is not sent again while the strip is on.
-    public void UploadLights(byte[] program)
+    public bool UploadLights(byte[] program, Action beforeUpload = null)
     {
         if (program.Length != CoolerLights.ProgramLength) throw new ArgumentException("light program length");
         lock (control)
         {
             lock (state)
-            {
-                if (rgbEnabled == true && lastProgram != null && lastProgram.AsSpan().SequenceEqual(program)) return;
-                lastProgram = null;
-            }
+                if (rgbEnabled == true && lastProgram != null && lastProgram.AsSpan().SequenceEqual(program)) return false;
+            beforeUpload?.Invoke();
+            lock (state) lastProgram = null;
             RgbEnable(true);
             Require(Cmd.RgbInit, [], 1);
             for (int frame = 0; frame < CoolerLights.Frames; frame++)
@@ -390,6 +389,7 @@ internal sealed class CoolerDevice : IDisposable
             }
             Require(Cmd.RgbCommit, [1], 1);
             lock (state) lastProgram = (byte[])program.Clone();
+            return true;
         }
     }
 

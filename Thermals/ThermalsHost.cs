@@ -37,6 +37,11 @@ internal sealed class ThermalsHost : IDisposable
     readonly System.Windows.Threading.Dispatcher dispatcher = System.Windows.Threading.Dispatcher.CurrentDispatcher;
     readonly System.Windows.Forms.Timer poll = new() { Interval = 1000 };
     readonly ContextMenuStrip menu = new() { ShowImageMargin = false, ShowCheckMargin = true };
+    readonly RtssPublisher rtss = new();
+    readonly AccentSettle accentSettle = new();
+    long nextAccentAttempt;
+    bool accentBusy;
+    bool suspended;
     readonly StabilityWatcher stability = new();
     readonly ThrmObserver thrm = new();
     readonly CancellationTokenSource stop = new();
@@ -81,6 +86,7 @@ internal sealed class ThermalsHost : IDisposable
     {
         menu.Opening += (_, e) => { BuildMenu(); e.Cancel = false; _ = RefreshCoolerAsync(); };
         poll.Tick += (_, _) => Poll();
+        SystemEvents.PowerModeChanged += OnPowerMode;
         watcher = new ThermalsSettingsWatcher(Apply);
         stability.Logged += ev => dispatcher.InvokeAsync(() => OnStabilityEvent(ev));
         thrm.Changed += () => dispatcher.InvokeAsync(() => form?.Show());
@@ -107,14 +113,32 @@ internal sealed class ThermalsHost : IDisposable
         else if (!settings.Readout && form != null) { form.Close(); form.Dispose(); form = null; }
         form?.ApplySettings();
         UpdateTray();
-        poll.Enabled = settings.Readout || settings.Alerts;
-        // Neither the readout nor the alerts, and nothing else for the helper to do: it ends itself (its sign-in entry too).
-        if (!settings.Readout && !settings.Alerts) Agent.RetireIfUnwanted();
+        poll.Interval = settings.Rtss ? Math.Min(settings.RtssInterval, 1000) : 1000;
+        poll.Enabled = settings.Readout || settings.Alerts || settings.Rtss || settings.CoolerAccent;
+        UpdateRtss();
+        if (!poll.Enabled) Agent.RetireIfUnwanted();
+    }
+
+    void UpdateRtss() => rtss.Update(Environment.TickCount64, settings,
+        !suspended && Cooler is { State: CoolerState.Connected } c ? c.Rpm : null);
+
+    void OnPowerMode(object sender, PowerModeChangedEventArgs e)
+    {
+        if (e.Mode is not (PowerModes.Suspend or PowerModes.Resume)) return;
+        _ = dispatcher.InvokeAsync(() =>
+        {
+            if (disposed) return;
+            suspended = e.Mode == PowerModes.Suspend;
+            if (suspended) { accentSettle.Observe(Environment.TickCount64, null); UpdateRtss(); }
+            else if (poll.Enabled) Poll();
+        });
     }
 
     async void Poll()
     {
-        if (busy || disposed) return;
+        if (disposed) return;
+        ObserveCoolerAccent();
+        if (busy || !(settings.Readout || settings.Alerts || settings.Rtss)) return;
         busy = true;
         try
         {
@@ -126,6 +150,26 @@ internal sealed class ThermalsHost : IDisposable
             if (!disposed && settings.Alerts && settings.AlertDrives && DateTime.UtcNow - drivesRead >= DrivesEvery) { drivesRead = DateTime.UtcNow; await CheckDrives(); }
         }
         finally { busy = false; }
+    }
+
+    async void ObserveCoolerAccent()
+    {
+        long now = Environment.TickCount64;
+        string stable = accentSettle.Observe(now, settings.CoolerAccent && !suspended ? CoolerAccent.Read() : null);
+        if (stable == null || accentBusy || now < nextAccentAttempt) return;
+        nextAccentAttempt = now + 60_000;
+        accentBusy = true;
+        try
+        {
+            using var timeout = CancellationTokenSource.CreateLinkedTokenSource(stop.Token);
+            timeout.CancelAfter(TimeSpan.FromSeconds(15));
+            var latest = await CoolerClient.StatusAsync(timeout.Token);
+            if (!disposed && !suspended && settings.CoolerAccent && latest is { Connected: true, Config: { UsesAccent: true } cfg }
+                && cfg.AccentRgb != stable && CoolerAccent.Read() == stable)
+                await CoolerClient.PushAccentAsync(stable, timeout.Token);
+        }
+        catch (Exception ex) when (ex is IOException or InvalidOperationException or OperationCanceledException or TimeoutException or System.Text.Json.JsonException) { }
+        finally { accentBusy = false; }
     }
 
     /// THERM-37: one notice per rise the hardware service observed and Pathweft has not told yet (events carry increasing
@@ -149,6 +193,7 @@ internal sealed class ThermalsHost : IDisposable
     void Accept(HardwareSnapshot now)
     {
         snapshot = now;
+        UpdateRtss();
         var r = Reading;
         var at = DateTime.Now;
         if (settings.Alerts && settings.AlertCpu && cpuAlert.Check(at, r.CpuTemp, settings.AlertCpuTemp, settings.AlertSeconds))
@@ -364,6 +409,8 @@ internal sealed class ThermalsHost : IDisposable
     {
         if (disposed) return;
         disposed = true;
+        SystemEvents.PowerModeChanged -= OnPowerMode;
+        rtss.Dispose();
         poll.Stop(); poll.Dispose();
         watcher?.Dispose();
         stop.Cancel();

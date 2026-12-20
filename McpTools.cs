@@ -432,7 +432,7 @@ internal static partial class McpTools
             "band_hysteresis"=>new{type="integer",minimum=0,maximum=10,description="Light band hysteresis in degrees Celsius"},
             "gear_rpm"=>new{type="array",minItems=4,maxItems=4,items=new{type="array",minItems=3,maxItems=3,items=new{type="integer"}},description="Low, Medium, High RPM in each gear; normalized to non-decreasing speeds"},
             "light_speed"=>new{type="string",@enum=new[]{"slow","medium","fast"}},
-            "colours"=>new{type="array",minItems=1,maxItems=6,items=new{type="string",pattern="^#?[0-9A-Fa-f]{6}$"},description="Light colours as hex, e.g. FF8000"},
+            "colours"=>new{type="array",minItems=1,maxItems=6,items=new{type="string",pattern="^(#?[0-9A-Fa-f]{6}|[Aa][Cc][Cc][Ee][Nn][Tt])$"},description="Hex colours such as FF8000, or accent to follow the Windows accent colour"},
             "gear_light" or "power_on_start" or "suspend_turn_off" or "follow_cooler_button" or "laptop_follow" or "learning" or "activate" or "delete" or "flydigi_compat"=>new{type="boolean"},
             "export"=>new{type="boolean",description="true: answer with every saved curve as a share code; nothing changes"},
             "import_code"=>new{type="string",maxLength=CoolerShareCodeMax,description="A share code starting with B2C1."},

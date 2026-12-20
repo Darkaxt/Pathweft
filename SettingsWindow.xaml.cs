@@ -225,7 +225,8 @@ public partial class SettingsWindow : Window
         "scale.sidebar", "scale.tabs", "scale.path", "scale.list", "singlepane", "closeemptypane", "stats", "animations", "smoothscroll",
         "autoscroll", "autoscrollx", "theme.native", "theme.mode", "theme.windowsaccent",
     };
-    internal static readonly string[] FilesKeys = { "hidden", "shortcutfolders", "internaleditor", "preview.modules.disabled", "itemtips", "tipdelay", "deletesound", "nativemenu", "newplus.folder", "newplus.hideext", "newplus.hidedigits", "newplus.variables", "hashlimit", "hashcache", "packages.filterpane", "packages.unknownupdates", "packages.autoupdate", "packages.disabled", "packages.sort" };
+    static readonly string[] RtssFilesKeys = ["rtss", "rtssinterval", "rtsscustom", "rtssx", "rtssy"];
+    internal static readonly string[] FilesKeys = ["hidden", "shortcutfolders", "internaleditor", "preview.modules.disabled", "itemtips", "tipdelay", "deletesound", "nativemenu", "newplus.folder", "newplus.hideext", "newplus.hidedigits", "newplus.variables", "hashlimit", "hashcache", "packages.filterpane", "packages.unknownupdates", "packages.autoupdate", "packages.disabled", "packages.sort", ..RtssFilesKeys];
     internal static readonly string[] TransfersKeys = { "verify", "parallel" };
     /// Choices outside these cards retain their own controls: Windows integration,
     /// history retention in System analysis, and remembered state.
@@ -245,19 +246,25 @@ public partial class SettingsWindow : Window
 
     void ResetAll_Click(object s, RoutedEventArgs e) =>
         Reset(AppearanceKeys.Concat(FilesKeys).Concat(TransfersKeys), "Reset every setting to its default?",
-              "Appearance, Files and Transfers go back to how Pathweft comes. Windows integration stays as it is, and so do your tabs, Quick access lists and folder sizes.");
+              "Appearance, Files, Transfers and RTSS go back to how Pathweft comes. Windows integration stays as it is, and so do your tabs, Quick access lists and folder sizes.");
 
     void ResetSection_Click(object s, RoutedEventArgs e)
     {
         var (keys, card) = s == ResetAppearance ? (AppearanceKeys, "Appearance") : s == ResetFiles ? (FilesKeys, "Files") : (TransfersKeys, "Transfers");
-        Reset(keys, $"Reset {card} to its defaults?", $"Only the settings in the {card} card change.");
+        Reset(s == ResetFiles ? keys.Except(RtssFilesKeys) : keys, $"Reset {card} to its defaults?", $"Only the settings in the {card} card change.");
     }
 
     void Reset(IEnumerable<string> keys, string question, string detail)
     {
         if (PromptDialog.Choose(this, question, detail, "Reset", "Cancel") != 0) return;
         bool onePane = Settings.SinglePane;
-        Settings.Reset(keys);
+        if (keys.Contains("rtss"))
+        {
+            try { Thermals.ThermalsSettings.Set(RtssFilesKeys.Select(key => (key, (string)null)).ToArray()); }
+            catch (Exception ex) when (ex is System.IO.IOException or UnauthorizedAccessException)
+            { MessageBox.Show(this, ex.Message, "Couldn't reset the RTSS settings"); return; }
+        }
+        Settings.Reset(keys.Except(RtssFilesKeys));
         // one pane or two goes through the main window, which keeps the split and moves the keyboard
         if (Settings.SinglePane != onePane) { var want = Settings.SinglePane; Settings.SinglePane = onePane; main.SetSinglePane(want); }
         Settings.Save();

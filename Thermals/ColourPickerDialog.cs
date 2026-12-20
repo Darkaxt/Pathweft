@@ -21,6 +21,7 @@ internal sealed class ColourPickerDialog : Window
     double sat, val;
     bool updating;
     Color colour;
+    bool accent;
 
     ColourPickerDialog(Window owner, Color initial)
     {
@@ -72,6 +73,10 @@ internal sealed class ColourPickerDialog : Window
             if (!ok.IsEnabled) return;
             LoadRgb(LightStripPreview.Hex(text)); RenderColour(false);
         };
+        var windowsAccent = new Button { Content = "Windows accent colour", HorizontalAlignment = HorizontalAlignment.Left, Margin = new(0, 10, 0, 0) };
+        windowsAccent.SetResourceReference(StyleProperty, "AuxiliaryAction");
+        windowsAccent.Click += (_, _) => { accent = true; DialogResult = true; };
+        panel.Children.Add(windowsAccent);
         var cancel = new Button { Content = "Cancel", IsCancel = true };
         var actions = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right, Margin = new(0, 14, 0, 0) };
         foreach (var b in new[] { cancel, ok }) { b.SetResourceReference(StyleProperty, "AuxiliaryAction"); actions.Children.Add(b); }
@@ -127,9 +132,10 @@ internal sealed class ColourPickerDialog : Window
         return Color.FromRgb(Channel(r), Channel(g), Channel(b));
     }
 
-    internal static Color? Choose(Window owner, Color initial)
+    internal static string Choose(Window owner, Color initial)
     {
         var picker = new ColourPickerDialog(owner, initial);
-        return picker.ShowDialog() == true ? picker.colour : null;
+        if (picker.ShowDialog() != true) return null;
+        return picker.accent ? "accent" : $"{picker.colour.R:X2}{picker.colour.G:X2}{picker.colour.B:X2}";
     }
 }
