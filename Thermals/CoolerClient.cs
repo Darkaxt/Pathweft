@@ -81,7 +81,9 @@ internal static class CoolerClient
         catch (Exception ex) when (LocalActivationError(ex)) { return true; }
     }
 
-    internal static Task ReconcileAccentAsync(CoolerConfigInfo config)
+    internal static Task ReconcileAccentAsync(CoolerConfigInfo config) => ReconcileAccentAsync(config, preserveSignIn: false);
+
+    internal static Task ReconcileAccentAsync(CoolerConfigInfo config, bool preserveSignIn)
     {
         if (config == null) return Task.CompletedTask;
         if (Settings.Profile != null)
@@ -96,7 +98,12 @@ internal static class CoolerClient
         }
         return ReconcileAccentAsync(config.UsesAccent, () => ThermalsSettings.Read().CoolerAccent,
             wanted => ThermalsSettings.Set("cooleraccent", wanted), () => Agent.IsRunningHere,
-            () => Agent.IsReady ? Task.CompletedTask : Agent.EnableAsync(Environment.ProcessPath));
+            () => Agent.IsReady ? Task.CompletedTask : preserveSignIn ? Agent.StartWithoutChangingSignInAsync(Environment.ProcessPath) : Agent.EnableAsync(Environment.ProcessPath));
+    }
+
+    internal sealed class AccentActivationException(string message, Exception cause, bool rollbackFailed) : InvalidOperationException(message, cause)
+    {
+        internal bool RollbackFailed { get; } = rollbackFailed;
     }
 
     internal static async Task ReconcileAccentAsync(bool wanted, Func<bool> read, Action<bool> save, Func<bool> isAgent, Func<Task> ensureAgent)
@@ -111,12 +118,17 @@ internal static class CoolerClient
         }
         catch (Exception ex) when (LocalActivationError(ex))
         {
+            bool rollbackFailed = false;
             string rollback = "";
             if (changed)
                 try { save(previous); }
-                catch (Exception restore) when (LocalActivationError(restore)) { rollback = " The previous local setting could not be restored: " + restore.Message; }
-            throw new InvalidOperationException(PartlyApplied + "the Windows accent follower could not be changed: " + ex.Message
-                + rollback + " Retry the cooler setting after correcting the local error.", ex);
+                catch (Exception restore) when (LocalActivationError(restore))
+                {
+                    rollbackFailed = true;
+                    rollback = $" The previous local setting could not be restored; the saved accent flag may still be {(wanted ? "on" : "off")}: {restore.Message}";
+                }
+            throw new AccentActivationException(PartlyApplied + "the Windows accent follower could not be changed: " + ex.Message
+                + rollback + " Retry the cooler setting after correcting the local error.", ex, rollbackFailed);
         }
     }
 

@@ -98,6 +98,7 @@ public static class Agent
         stop.Set();
     }
     public static Task EnableAsync(string exe)=>Task.Run(()=>Enable(exe));
+    internal static Task StartWithoutChangingSignInAsync(string exe)=>Task.Run(()=>Enable(exe, registerAtSignIn:false));
     /// After either setting changes: a running helper restarts with the new settings, or stops when neither is on.
     public static Task ApplyAsync(string exe)=>Task.Run(()=>
     {
@@ -105,11 +106,11 @@ public static class Agent
         if(Settings.Profile!=null&&!Trial)throw new InvalidOperationException("A test profile cannot register the Pathweft helper.");
         StopOwned();Enable(exe);
     });
-    static void Enable(string exe)
+    static void Enable(string exe, bool registerAtSignIn=true)
     {
-        if(Settings.Profile!=null&&!Trial)throw new InvalidOperationException("A test profile cannot register the Pathweft helper.");
-        using var run=Registry.CurrentUser.CreateSubKey(StartupKey);
-        var previous=run.GetValue(RunValue) as string;
+        if(Settings.Profile!=null&&!Trial)throw new InvalidOperationException("A test profile cannot start the Pathweft helper.");
+        using var run=registerAtSignIn?Registry.CurrentUser.CreateSubKey(StartupKey):Registry.CurrentUser.OpenSubKey(StartupKey);
+        var previous=run?.GetValue(RunValue) as string;
         if(previous!=null && previous!=Command(exe))
             throw new InvalidOperationException("Another Pathweft copy owns the Pathweft helper (Win+E and the Start menu). Turn them off in that copy first.");
         bool added=previous==null;
@@ -140,13 +141,13 @@ public static class Agent
                     throw new IOException($"The Pathweft helper exited before its hooks were ready (exit {process.ExitCode}).");
                 }
             }
-            run.SetValue(RunValue,Command(exe));
+            if(registerAtSignIn)run.SetValue(RunValue,Command(exe));
         }
         catch
         {
             if(launched!=null&&!launched.HasExited&&EventWaitHandle.TryOpenExisting(StopEventName,out var signal))
             {using(signal)signal.Set();launched.WaitForExit();}
-            if(added && run.GetValue(RunValue) as string==Command(exe))run.DeleteValue(RunValue,false);
+            if(registerAtSignIn && added && run.GetValue(RunValue) as string==Command(exe))run.DeleteValue(RunValue,false);
             throw;
         }
         finally{launched?.Dispose();}

@@ -206,13 +206,13 @@ internal static partial class McpTools
                 return McpReview.Answer("Nothing to change","The cooler is already set like this.",shown,readback);
 
             const string setting = "Windows accent follower";
-            const string pending = "Needs activation", active = "On (starts with Windows)";
+            const string pending = "Needs activation", active = "Armed (sign-in setting unchanged)";
             CoolerChangeWindow.Change[] localRows = [new(setting, pending, active)];
             var localReview = new { state = info.State, model = info.Model, changes = localRows.Select(r => new { setting = r.Setting, before = r.Before, proposed = r.After }).ToArray() };
             var (repair, expired) = await McpReview.Show(t => CoolerChangeWindow.AskLocalRepair(info, localRows, t), cancel);
             return repair == null
                 ? McpReview.Answer("Declined", Unanswered(expired, cancel), localReview, new Dictionary<string, string> { [setting] = pending })
-                : McpReview.Answer(repair.State, repair.Detail, localReview, repair.State == "Confirmed" ? new Dictionary<string, string> { [setting] = active } : null);
+                : McpReview.Answer(repair.State, repair.Detail, localReview, repair.LocalState == null ? null : new Dictionary<string, string> { [setting] = repair.LocalState });
         }
         var (outcome,timedOut)=await McpReview.Show(t=>CoolerChangeWindow.Ask("Change the cooler settings?",info,rows,()=>CoolerClient.SetAsync(fields,CancellationToken.None),
             after=>after.Config is {} a&&wanted.All(w=>w.Key switch
@@ -309,7 +309,7 @@ internal static partial class McpTools
 internal sealed class CoolerChangeWindow : Window
 {
     internal sealed record Change(string Setting,string Before,string After);
-    internal sealed record Outcome(string State,string Detail,CoolerInfo After)
+    internal sealed record Outcome(string State,string Detail,CoolerInfo After,string LocalState=null)
     {
         internal string Tone=>State=="Confirmed"?"NetworkAllowed":State=="Not applied"?"TransferWarn":"RiskHigh";
     }
@@ -332,16 +332,39 @@ internal sealed class CoolerChangeWindow : Window
     internal static Task<Outcome> AskLocalRepair(CoolerInfo info, Change[] changes, CancellationToken cancel)
         => Show(new CoolerChangeWindow("Repair the Windows accent follower?", info, changes, async () =>
         {
-            try
-            {
-                var current = await CoolerClient.StatusAsync(CancellationToken.None);
-                if (current?.Config?.UsesAccent != true)
-                    return new("Not applied", "The cooler no longer has a saved custom accent swatch, or its settings could not be read.", current);
-                await CoolerClient.ReconcileAccentAsync(current.Config);
-                return new("Confirmed", "The Windows accent follower is armed. No cooler setting was sent.", current);
-            }
+            CoolerInfo current;
+            try { current = await CoolerClient.StatusAsync(CancellationToken.None); }
             catch (Exception ex) when (ex is InvalidOperationException or OperationCanceledException) { return new("Not applied", ex.Message, null); }
+            if (current?.Config?.UsesAccent != true)
+                return new("Not applied", "The cooler no longer has a saved custom accent swatch, or its settings could not be read.", current);
+            return await RepairLocalAccent(current, () => CoolerClient.ReconcileAccentAsync(current.Config, preserveSignIn: true),
+                () => (ThermalsSettings.Read().CoolerAccent, Agent.IsReady, Agent.StartsWithWindows));
         }, localOnly: true), cancel);
+
+    internal static async Task<Outcome> RepairLocalAccent(CoolerInfo current, Func<Task> repair,
+        Func<(bool Flag, bool Ready, bool SignIn)> read)
+    {
+        string state = null, failure = null;
+        try { await repair(); }
+        catch (CoolerClient.AccentActivationException ex)
+        {
+            state = ex.RollbackFailed ? "Partly applied" : "Not applied";
+            failure = ex.Message;
+        }
+        try
+        {
+            var actual = read();
+            string local = $"Accent flag: {(actual.Flag ? "on" : "off")}; helper: {(actual.Ready ? "ready" : "not ready")}; Start with Windows: {(actual.SignIn ? "on" : "off")}";
+            return new(state ?? (actual.Flag && actual.Ready ? "Confirmed" : "Not confirmed"),
+                (failure == null ? "" : failure + " ") + local + ". No cooler setting was sent.", current, local);
+        }
+        catch (Exception ex) when (ex is System.IO.IOException or UnauthorizedAccessException or InvalidOperationException
+            or System.Security.SecurityException or System.ComponentModel.Win32Exception)
+        {
+            return new(state ?? "Not confirmed", (failure == null ? "" : failure + " ")
+                + "The local state could not be read back: " + ex.Message + ". No cooler setting was sent.", current);
+        }
+    }
 
     static async Task<Outcome> Show(CoolerChangeWindow window, CancellationToken cancel)
     {

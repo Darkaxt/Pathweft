@@ -140,6 +140,21 @@ public partial class MainWindow
         await CoolerClient.ReconcileAccentAsync(true, () => flag, v => flag = v, () => true,
             () => throw new InvalidOperationException("a hotkey must not restart its own agent"));
         check(flag, "THERM-49 audit 183: a running agent reconciles the flag without restarting itself");
+
+        flag = false;
+        bool ready = true, signIn = false;
+        var repaired = await CoolerChangeWindow.RepairLocalAccent(after,
+            () => CoolerClient.ReconcileAccentAsync(true, () => flag, value => flag = value, () => false,
+                () => ready ? Task.CompletedTask : throw new InvalidOperationException("unexpected start")),
+            () => (flag, ready, signIn));
+        check(repaired.State == "Confirmed" && flag && !signIn && repaired.LocalState == "Accent flag: on; helper: ready; Start with Windows: off",
+            "THERM-49 audit 193: local repair confirms a ready helper without claiming or enabling sign-in");
+
+        flag = ready = false;
+        var localPartial = await CoolerChangeWindow.RepairLocalAccent(after, () => RollbackLocked(after.Config), () => (flag, ready, signIn));
+        check(localPartial.State == "Partly applied" && flag && !signIn && localPartial.Detail.Contains("rollback locked")
+            && localPartial.LocalState == "Accent flag: on; helper: not ready; Start with Windows: off",
+            "THERM-49 audit 193: failed rollback reports a partial outcome and reads back the flag left on");
     }
 
     static async Task VerifyAccentReservationAfterRestart(string frames, Action<bool, string> check)
