@@ -97,12 +97,22 @@ internal static class ArchiveContent
             ?? throw new IOException("The working copy of this nested archive has no ownership record; the edit was not published.");
         string lease = Path.Combine(Location(record), "lease.json"), temporary = lease + "." + Guid.NewGuid().ToString("N") + ".tmp";
         if (LinkedChain(Location(record)) || Linked(lease)) throw new IOException("The working-copy record is reached through a link; the edit was not published.");
-        using (var stream = new FileStream(temporary, FileMode.CreateNew, FileAccess.Write, FileShare.None))
+        var stream = new FileStream(temporary, FileMode.CreateNew, FileAccess.Write, FileShare.None);
+        try
         {
-            JsonSerializer.Serialize(stream, record with { Purpose = unsaved ? UnsavedNested : "nested archive" });
-            stream.Flush(flushToDisk: true);
+            using (stream)
+            {
+                JsonSerializer.Serialize(stream, record with { Purpose = unsaved ? UnsavedNested : "nested archive" });
+                stream.Flush(flushToDisk: true);
+            }
+            System.IO.File.Move(temporary, lease, overwrite: true);
         }
-        System.IO.File.Move(temporary, lease, overwrite: true);
+        catch
+        {
+            // Only the temporary file this call created goes; the record and the original error stay (audit issue 195).
+            try { System.IO.File.Delete(temporary); } catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { }
+            throw;
+        }
     }
     internal static string Reserve(out string directory)
     {
