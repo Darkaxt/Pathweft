@@ -46,6 +46,18 @@ public partial class MainWindow
             using var saved = JsonDocument.Parse(File.ReadAllText(Path.Combine(fixtureData, "cooler.json")));
             check(!applied.Error && state == "Confirmed" && (await CoolerStatusNow()).Config.Colours.SequenceEqual(new[] { "accent" })
                 && saved.RootElement.GetProperty("colours")[0].GetString() == "accent" && Commits() == commits, "THERM-49 MCP and saved config preserve the accent token without uploading before it settles");
+            int beforeRepair = SharedLines(frames).Length;
+            var gearNoOp = new { name = "set_cooler", arguments = new { gear = (await CoolerStatusNow()).Config.Gear } };
+            var noOp = result(await DeclineCoolerMcp67(root, gearNoOp, accentRepairNeeded: true));
+            var declinedRepair = result(await DeclineCoolerMcp67(root, proposed, accentRepairNeeded: true));
+            string localProfile = Path.Combine(root, "mcp-cooler-decline", "thermals.txt");
+            bool noLocalWrite = !File.Exists(localProfile) || !File.ReadAllText(localProfile).Contains("cooleraccent=1");
+            var repairRows = declinedRepair.Data.ValueKind == JsonValueKind.Object && declinedRepair.Data.TryGetProperty("review", out var review)
+                ? review.GetProperty("changes").EnumerateArray().Select(row => row.GetProperty("setting").GetString()).ToArray() : [];
+            check(!noOp.Error && noOp.Data.GetProperty("state").GetString() == "Nothing to change" && !declinedRepair.Error
+                && declinedRepair.Data.GetProperty("state").GetString() == "Declined" && repairRows.SequenceEqual(new[] { "Windows accent follower" })
+                && noLocalWrite && !SharedLines(frames).Skip(beforeRepair).Any(x => x.Contains("\"cmd\":\"43\"")),
+                "THERM-49 audit 189: unrelated no-op stays inert and declining explicit local repair changes neither settings nor flash");
             var finalColour = settle.Observe(1800001, "330000");
             int atFirst = SharedLines(frames).Length;
             var first = await Set(new { accent_rgb = finalColour });
@@ -147,6 +159,29 @@ public partial class MainWindow
             catch (InvalidOperationException ex) { refused = ex.Message; }
             check(pending && refused?.Contains("daily limit") == true && Commits() == mark,
                 "THERM-49 audit 174: restarted service still refuses another commit after the uncertain tenth reservation");
+
+            const string nextDay = "2030-01-03T12:00:00";
+            await HardwareClient.Shared.RequestAsync("cooler_clock", new { now = nextDay }, CancellationToken.None);
+            var next = await Set(new { accent_rgb = "660000" });
+            await HardwareClient.Shared.RequestAsync("cooler_clock", new { now = AccentFixtureDay }, CancellationToken.None);
+            refused = null;
+            try { await Set(new { accent_rgb = "660011" }); }
+            catch (InvalidOperationException ex) { refused = ex.Message; }
+            check(next?.Outcome == "applied" && refused?.Contains("daily limit") == true && Commits() == mark + 1,
+                $"THERM-49 audit 174: after charging D+1, correcting the clock back to D retains the cap (D+1={next?.Outcome}, D={refused}, sent43={Commits() - mark})");
+
+            await HardwareClient.Shared.RequestAsync("cooler_clock", new { now = "2030-01-03T23:59:59", after_light_reservation = "2030-01-04T00:00:00" }, CancellationToken.None);
+            refused = null;
+            try { await Set(new { accent_rgb = "660022" }); }
+            catch (InvalidOperationException ex) { refused = ex.Message; }
+            string fixtureData = Environment.GetEnvironmentVariable("PATHWEFT_VERIFY_HARDWARE_DATA");
+            using var ledger = JsonDocument.Parse(File.ReadAllText(Path.Combine(fixtureData, "cooler-light-writes.json")));
+            var counts = ledger.RootElement.GetProperty("accent_by_date");
+            int oldDay = counts.GetProperty("2030-01-02").GetInt32(), reservedDay = counts.GetProperty("2030-01-03").GetInt32();
+            bool chargedNewDay = counts.TryGetProperty("2030-01-04", out _);
+            long uncertain = ledger.RootElement.GetProperty("uncertain").GetInt64();
+            check(refused?.Contains("local date changed") == true && Commits() == mark + 1 && oldDay == 10 && reservedDay == 2 && !chargedNewDay && uncertain == 2,
+                $"THERM-49 audit 174: midnight during durable reservation aborts before 43 and keeps the old-day charge (error={refused}, sent43={Commits() - mark}, D={oldDay}, D+1={reservedDay}, charged D+2={chargedNewDay}, uncertain={uncertain})");
         }
         finally
         {

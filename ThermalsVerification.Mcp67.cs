@@ -60,13 +60,14 @@ public partial class MainWindow
         await VerifyAccent49(root, call, result, check);
     }
 
-    static async Task<JsonElement> DeclineCoolerMcp67(string root, object request)
+    static async Task<JsonElement> DeclineCoolerMcp67(string root, object request, bool accentRepairNeeded = false)
     {
         var start = new ProcessStartInfo(Program.Executable) { UseShellExecute = false, CreateNoWindow = true,
             RedirectStandardInput = true, RedirectStandardOutput = true, RedirectStandardError = true };
         start.ArgumentList.Add("--performance-mcp");
         start.Environment["PATHWEFT_PROFILE"] = Path.Combine(root, "mcp-cooler-decline");
         start.Environment["PATHWEFT_VERIFY_MCP_REVIEW"] = "decline";
+        if (accentRepairNeeded) start.Environment["PATHWEFT_VERIFY_COOLER_ACCENT_REPAIR"] = "1";
         using var child = Process.Start(start)!;
         var errors = child.StandardError.ReadToEndAsync();
         async Task<JsonElement> Call(int id, string method, object parameters)

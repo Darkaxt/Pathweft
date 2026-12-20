@@ -202,9 +202,17 @@ internal static partial class McpTools
         if(rows.All(r=>r.Before==r.After))
         {
             var readback=rows.ToDictionary(r=>r.Setting,r=>r.Before);
-            try{await CoolerClient.ReconcileAccentAsync(c);}
-            catch(InvalidOperationException error){return McpReview.Answer("Partly applied",error.Message,shown,readback);}
-            return McpReview.Answer("Nothing to change","The cooler is already set like this.",shown,readback);
+            if (!(fields.ContainsKey("colours") || fields.ContainsKey("lights")) || !CoolerClient.AccentRepairNeeded(c))
+                return McpReview.Answer("Nothing to change","The cooler is already set like this.",shown,readback);
+
+            const string setting = "Windows accent follower";
+            const string pending = "Needs activation", active = "On (starts with Windows)";
+            CoolerChangeWindow.Change[] localRows = [new(setting, pending, active)];
+            var localReview = new { state = info.State, model = info.Model, changes = localRows.Select(r => new { setting = r.Setting, before = r.Before, proposed = r.After }).ToArray() };
+            var (repair, expired) = await McpReview.Show(t => CoolerChangeWindow.AskLocalRepair(info, localRows, t), cancel);
+            return repair == null
+                ? McpReview.Answer("Declined", Unanswered(expired, cancel), localReview, new Dictionary<string, string> { [setting] = pending })
+                : McpReview.Answer(repair.State, repair.Detail, localReview, repair.State == "Confirmed" ? new Dictionary<string, string> { [setting] = active } : null);
         }
         var (outcome,timedOut)=await McpReview.Show(t=>CoolerChangeWindow.Ask("Change the cooler settings?",info,rows,()=>CoolerClient.SetAsync(fields,CancellationToken.None),
             after=>after.Config is {} a&&wanted.All(w=>w.Key switch
@@ -305,7 +313,8 @@ internal sealed class CoolerChangeWindow : Window
     {
         internal string Tone=>State=="Confirmed"?"NetworkAllowed":State=="Not applied"?"TransferWarn":"RiskHigh";
     }
-    readonly Func<Task<CoolerAnswer>> send;readonly Func<CoolerInfo,bool> confirmed;
+    readonly Func<Task<Outcome>> applyChange;
+    readonly bool localOnly;
     readonly StackPanel result=new();
     readonly Button apply=new(){Content="Apply",MinHeight=34,MinWidth=110,Margin=new(0,0,8,0)},cancel=new(){Content="Cancel",MinHeight=34,MinWidth=92,IsCancel=true,IsDefault=true};
     internal Outcome Result{get;private set;}
@@ -316,9 +325,26 @@ internal sealed class CoolerChangeWindow : Window
     internal Task ApplyForVerification(){ApplyNow();return Applying;}
 #endif
 
-    internal static async Task<Outcome> Ask(string question,CoolerInfo info,Change[] changes,Func<Task<CoolerAnswer>> send,Func<CoolerInfo,bool> confirmed,CancellationToken cancel)
+    internal static Task<Outcome> Ask(string question,CoolerInfo info,Change[] changes,Func<Task<CoolerAnswer>> send,Func<CoolerInfo,bool> confirmed,CancellationToken cancel)
+        => Show(new CoolerChangeWindow(question, info, changes,
+            () => SendAndReadBack(send, () => CoolerClient.StatusAsync(CancellationToken.None), confirmed, CoolerClient.ReconcileAccentAsync)), cancel);
+
+    internal static Task<Outcome> AskLocalRepair(CoolerInfo info, Change[] changes, CancellationToken cancel)
+        => Show(new CoolerChangeWindow("Repair the Windows accent follower?", info, changes, async () =>
+        {
+            try
+            {
+                var current = await CoolerClient.StatusAsync(CancellationToken.None);
+                if (current?.Config?.UsesAccent != true)
+                    return new("Not applied", "The cooler no longer has a saved custom accent swatch, or its settings could not be read.", current);
+                await CoolerClient.ReconcileAccentAsync(current.Config);
+                return new("Confirmed", "The Windows accent follower is armed. No cooler setting was sent.", current);
+            }
+            catch (Exception ex) when (ex is InvalidOperationException or OperationCanceledException) { return new("Not applied", ex.Message, null); }
+        }, localOnly: true), cancel);
+
+    static async Task<Outcome> Show(CoolerChangeWindow window, CancellationToken cancel)
     {
-        var window=new CoolerChangeWindow(question,info,changes,send,confirmed);
 #if DEBUG
         if(ShownForVerification!=null){await ShownForVerification(window);await window.Applying;return window.Result;}
 #endif
@@ -336,9 +362,9 @@ internal sealed class CoolerChangeWindow : Window
         _=>char.ToUpperInvariant(setting[0])+setting[1..]
     };
 
-    CoolerChangeWindow(string question,CoolerInfo info,Change[] changes,Func<Task<CoolerAnswer>> send,Func<CoolerInfo,bool> confirmed)
+    CoolerChangeWindow(string question,CoolerInfo info,Change[] changes,Func<Task<Outcome>> applyChange,bool localOnly=false)
     {
-        this.send=send;this.confirmed=confirmed;
+        this.applyChange=applyChange;this.localOnly=localOnly;
         Title="Cooler — Pathweft";Width=560;MinWidth=380;SizeToContent=SizeToContent.Height;ResizeMode=ResizeMode.NoResize;
         WindowStartupLocation=WindowStartupLocation.CenterScreen;ShowInTaskbar=true;Topmost=true;
         var body=new StackPanel();var surface=new Border{Background=MainWindow.Tint(),Padding=new(20),Child=body};Content=surface;
@@ -359,7 +385,7 @@ internal sealed class CoolerChangeWindow : Window
                     MaintenanceDialogParts.Pill(c.Before??"none","Muted"),MaintenanceDialogParts.Pill("→","Muted"),MaintenanceDialogParts.Pill(c.After??"none","Accent")));
         }
         Rows=changes.Select(c=>$"{Label(c.Setting)}: {c.Before} → {c.After}").ToArray();
-        if(info.State!="connected")result.Children.Add(MaintenanceDialogParts.Callout("The cooler is not under Pathweft's control now ("+CoolerClient.StateText(info.State)+"); the settings are saved and apply when it is.","Muted"));
+        if(!localOnly&&info.State!="connected")result.Children.Add(MaintenanceDialogParts.Callout("The cooler is not under Pathweft's control now ("+CoolerClient.StateText(info.State)+"); the settings are saved and apply when it is.","Muted"));
         body.Children.Add(result);
         var buttons=new StackPanel{Orientation=Orientation.Horizontal,HorizontalAlignment=HorizontalAlignment.Right,Margin=new(0,18,0,0)};
         apply.Style=cancel.Style=Application.Current?.TryFindResource("JobAction") as Style;
@@ -379,14 +405,12 @@ internal sealed class CoolerChangeWindow : Window
     async Task ApplyAsync()
     {
         apply.IsEnabled=false;
-        var working=MaintenanceDialogParts.Callout("Sending the change to the hardware service, then reading the cooler back…","Muted");result.Children.Add(working);
-        Result=await Send();
+        var working=MaintenanceDialogParts.Callout(localOnly ? "Repairing the local Windows accent follower…" : "Sending the change to the hardware service, then reading the cooler back…","Muted");result.Children.Add(working);
+        Result=await applyChange();
         result.Children.Remove(working);
         result.Children.Add(MaintenanceDialogParts.Callout(Result.State+": "+Result.Detail,Result.Tone));
         apply.Visibility=Visibility.Collapsed;cancel.Content="Close";
     }
-
-    Task<Outcome> Send() => SendAndReadBack(send, () => CoolerClient.StatusAsync(CancellationToken.None), confirmed, CoolerClient.ReconcileAccentAsync);
 
     internal static async Task<Outcome> SendAndReadBack(Func<Task<CoolerAnswer>> send, Func<Task<CoolerInfo>> readback,
         Func<CoolerInfo,bool> confirmed, Func<CoolerConfigInfo,Task> reconcile)

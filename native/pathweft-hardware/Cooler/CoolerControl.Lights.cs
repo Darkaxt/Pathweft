@@ -15,7 +15,20 @@ internal sealed partial class CoolerControl
         pendingSince = lastLightTry = 0;
     }
 
-    private sealed record LightWrites(long Total, DateOnly Day, int AccentToday, long Uncertain = 0);
+    private sealed record LightWrites(long Total, DateOnly Day, int AccentToday, long Uncertain = 0,
+        Dictionary<string, int> AccentByDate = null)
+    {
+        // Migrate the first ledger format without dropping its last charged day. Keep every charged date.
+        static string Key(DateOnly day) => day.ToString("yyyy-MM-dd", System.Globalization.CultureInfo.InvariantCulture);
+        public int Reserved(DateOnly day) => AccentByDate?.GetValueOrDefault(Key(day)) ?? (Day == day ? AccentToday : 0);
+        public LightWrites Reserve(DateOnly day, int today)
+        {
+            var byDate = AccentByDate == null ? new Dictionary<string, int>() : new Dictionary<string, int>(AccentByDate);
+            if (AccentByDate == null && AccentToday > 0) byDate[Key(Day)] = AccentToday;
+            byDate[Key(day)] = today + 1;
+            return this with { Day = day, AccentToday = today + 1, Uncertain = Uncertain + 1, AccentByDate = byDate };
+        }
+    }
     private LightWrites lightWrites;
     private bool lightWritesDirty, lightWritesUnavailable;
     private volatile bool accentReplayPending;
@@ -67,6 +80,20 @@ internal sealed partial class CoolerControl
         lock (sync) return DateOnly.FromDateTime(clock ?? DateTime.Now);
     }
 
+    private DateOnly LightCommitDayAfterReservation()
+    {
+        lock (sync)
+        {
+            // Console fixture clock: advance at this exact boundary without racing the file flush.
+            if (clockAfterLightReservation is DateTime after)
+            {
+                clock = after;
+                clockAfterLightReservation = null;
+            }
+            return DateOnly.FromDateTime(clock ?? DateTime.Now);
+        }
+    }
+
     private void UploadProgram(CoolerConfig cfg, bool automatic)
     {
         var program = CoolerLights.Program(cfg.Lights,
@@ -90,10 +117,13 @@ internal sealed partial class CoolerControl
         {
             DateOnly day = LightCommitDay();
             int today = CheckDay(day);
-            var reserved = count with { Day = day, AccentToday = today + 1, Uncertain = count.Uncertain + 1 };
+            var reserved = count.Reserve(day, today);
             if (!SaveLightWrites(reserved)) throw new CoolerException("The accent light upload could not reserve its daily allowance.");
             lightWritesDirty = false;
             count = reserved;
+            // Recheck after the durable flush, not before. A rollover never sends a commit charged to the wrong date.
+            if (LightCommitDayAfterReservation() != day)
+                throw new CoolerException("The local date changed while reserving the accent upload; no flash commit was sent.");
         }
 
         int CheckDay(DateOnly day)
@@ -101,7 +131,7 @@ internal sealed partial class CoolerControl
             if (lightWritesUnavailable) throw new CoolerException("The cooler light upload count could not be read.");
             if (lightWritesDirty && !SaveLightWrites(count)) throw new CoolerException("The cooler light upload count could not be saved.");
             lightWritesDirty = false;
-            int today = count.Day == day ? count.AccentToday : 0;
+            int today = count.Reserved(day);
             if (today < 10) return today;
             if (capReported != day)
             {

@@ -33,7 +33,7 @@ internal sealed partial class CoolerControl : IDisposable
     private long flydigiChecked;
     private string scheduleFailure;
     /// Verification only (cooler_clock): the local time the schedule sees.
-    private DateTime? clock;
+    private DateTime? clock, clockAfterLightReservation;
     private CoolerConfig config;
     private CoolerDevice device;
     private Reading latest;

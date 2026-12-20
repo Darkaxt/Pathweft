@@ -69,11 +69,35 @@ internal static class CoolerClient
         return answer;
     }
 
+    internal static bool AccentRepairNeeded(CoolerConfigInfo config)
+    {
+        if (config?.UsesAccent != true) return false;
+#if DEBUG
+        if (Settings.Profile != null) return Environment.GetEnvironmentVariable("PATHWEFT_VERIFY_COOLER_ACCENT_REPAIR") == "1";
+#else
+        if (Settings.Profile != null) return false;
+#endif
+        try { return !ThermalsSettings.Read().CoolerAccent || !Agent.IsReady; }
+        catch (Exception ex) when (LocalActivationError(ex)) { return true; }
+    }
+
     internal static Task ReconcileAccentAsync(CoolerConfigInfo config)
-        => Settings.Profile != null || config == null ? Task.CompletedTask
-            : ReconcileAccentAsync(config.UsesAccent, () => ThermalsSettings.Read().CoolerAccent,
-                wanted => ThermalsSettings.Set("cooleraccent", wanted), () => Agent.IsRunningHere,
-                () => Agent.IsReady ? Task.CompletedTask : Agent.EnableAsync(Environment.ProcessPath));
+    {
+        if (config == null) return Task.CompletedTask;
+        if (Settings.Profile != null)
+        {
+#if DEBUG
+            // The review fixture detects local writes but cannot launch or register a real helper.
+            if (Environment.GetEnvironmentVariable("PATHWEFT_VERIFY_COOLER_ACCENT_REPAIR") == "1")
+                return ReconcileAccentAsync(config.UsesAccent, () => ThermalsSettings.Read().CoolerAccent,
+                    wanted => ThermalsSettings.Set("cooleraccent", wanted), () => false, () => Task.CompletedTask);
+#endif
+            return Task.CompletedTask;
+        }
+        return ReconcileAccentAsync(config.UsesAccent, () => ThermalsSettings.Read().CoolerAccent,
+            wanted => ThermalsSettings.Set("cooleraccent", wanted), () => Agent.IsRunningHere,
+            () => Agent.IsReady ? Task.CompletedTask : Agent.EnableAsync(Environment.ProcessPath));
+    }
 
     internal static async Task ReconcileAccentAsync(bool wanted, Func<bool> read, Action<bool> save, Func<bool> isAgent, Func<Task> ensureAgent)
     {

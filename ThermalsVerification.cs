@@ -190,6 +190,8 @@ public partial class MainWindow
             // THERM-05..07: the helper's host (the readout, its menu, the alerts), started in this process with launches intercepted.
             ThermalsHost.Start();
             var host = ThermalsHost.Current;
+            check(!host.Settings.Rtss && host.PollIntervalForVerification == 1000,
+                $"THERM-48 audit 191: a readout/alerts host starts at the normal poll interval when RTSS is off (actual {host.PollIntervalForVerification} ms)");
             bool hostReading = await Until(() => host.Readout != null && host.Reading.CpuTemp == 90);
             check(hostReading && host.Tray != null && !host.Tray.Visible, "THERM-05 the readout follows thermals.txt and reads the service; under verification its strip and tray icon stay off the taskbar");
             var sizes = new List<string>(); bool drawn = true;

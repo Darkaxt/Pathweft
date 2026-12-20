@@ -306,14 +306,15 @@ internal sealed partial class CoolerControl
 
     private object Clock(JsonElement r)
     {
-        DateTime? at = null;
-        if (Str(r, "now") is string text)
+        static DateTime? ReadTime(JsonElement request, string field)
         {
+            if (Str(request, field) is not string text) return null;
             if (!DateTime.TryParse(text, System.Globalization.CultureInfo.InvariantCulture, System.Globalization.DateTimeStyles.None, out var parsed))
-                throw new RequestException("now is a local date and time");
-            at = parsed;
+                throw new RequestException(field + " is a local date and time");
+            return parsed;
         }
-        lock (sync) clock = at;
+        DateTime? at = ReadTime(r, "now"), after = ReadTime(r, "after_light_reservation");
+        lock (sync) { clock = at; clockAfterLightReservation = after; }
         return new { ok = true };
     }
 

@@ -69,6 +69,7 @@ internal sealed class ThermalsHost : IDisposable
     internal NotifyIcon Tray => tray;
 #if DEBUG
     // Verification: the last balloon's title and text, and a reading fed without the pipe.
+    internal int PollIntervalForVerification => poll.Interval;
     internal readonly List<string> NoticesForVerification = [];
     internal void AcceptForVerification(HardwareSnapshot s) => Accept(s);
     internal string[] MenuForVerification() { BuildMenu(); return menu.Items.Cast<ToolStripItem>().Select(i => i is ToolStripSeparator ? "-" : (i is ToolStripMenuItem { Checked: true } ? "[x] " : "") + i.Text + (i.Enabled ? "" : " (info)")).ToArray(); }
@@ -113,8 +114,8 @@ internal sealed class ThermalsHost : IDisposable
         else if (!settings.Readout && form != null) { form.Close(); form.Dispose(); form = null; }
         form?.ApplySettings();
         UpdateTray();
-        poll.Interval = settings.Rtss ? Math.Min(settings.RtssInterval, 1000) : rtss.ReleasePending ? 250 : 1000;
         UpdateRtss();
+        poll.Interval = settings.Rtss ? Math.Min(settings.RtssInterval, 1000) : rtss.ReleasePending ? 250 : 1000;
         poll.Enabled = settings.Readout || settings.Alerts || settings.Rtss || settings.CoolerAccent || rtss.ReleasePending;
         if (!poll.Enabled) Agent.RetireIfUnwanted();
     }
