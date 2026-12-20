@@ -182,6 +182,7 @@ internal sealed partial class CoolerControl : IDisposable
                 control_temp = config.Mode == "curve" && controlTemp > 0 ? controlTemp : (int?)null,
                 commanded_rpm = lastTarget >= 0 ? lastTarget : (int?)null,
                 light_band = config.Lights == "smart_temp" && lightBand >= 0 && lightPreset >= 0 ? lightBand : (int?)null,
+                accent_replay_pending = accentReplayPending,
                 gear_table = d?.GearTable,
                 gear_limit = d?.GearLimit,
                 top_rpm = d?.TopRpm, max_gear = s?.MaxGear, max_code = s?.MaxCode,
@@ -460,7 +461,7 @@ internal sealed partial class CoolerControl : IDisposable
         }
         Timeline.Add(CoolerTimeline.Mode, CoolerTimeline.DeviceConnected);
         reconnectIndex = 0;
-        replayed = lightsApplied = false;
+        replayed = lightsApplied = accentReplayPending = false;
         ResetSmartLight();
         lastTarget = -1;
         connectFailure = null;

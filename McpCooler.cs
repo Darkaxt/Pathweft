@@ -199,7 +199,13 @@ internal static partial class McpTools
         if(fields.TryGetValue("level",out _)&&!fields.ContainsKey("gear"))wanted["gear"]=c.Gear;
         var rows=wanted.Where(w=>fields.ContainsKey(w.Key)).Select(w=>new CoolerChangeWindow.Change(w.Key,w.Key=="flydigi_compat"?FlydigiText(info):CoolerValue(c,w.Key),w.Value)).ToArray();
         var shown=new{state=info.State,model=info.Model,changes=rows.Select(r=>new{setting=r.Setting,before=r.Before,proposed=r.After}).ToArray()};
-        if(rows.All(r=>r.Before==r.After))return McpReview.Answer("Nothing to change","The cooler is already set like this.",shown,rows.ToDictionary(r=>r.Setting,r=>r.Before));
+        if(rows.All(r=>r.Before==r.After))
+        {
+            var readback=rows.ToDictionary(r=>r.Setting,r=>r.Before);
+            try{await CoolerClient.ReconcileAccentAsync(c);}
+            catch(InvalidOperationException error){return McpReview.Answer("Partly applied",error.Message,shown,readback);}
+            return McpReview.Answer("Nothing to change","The cooler is already set like this.",shown,readback);
+        }
         var (outcome,timedOut)=await McpReview.Show(t=>CoolerChangeWindow.Ask("Change the cooler settings?",info,rows,()=>CoolerClient.SetAsync(fields,CancellationToken.None),
             after=>after.Config is {} a&&wanted.All(w=>w.Key switch
             {
@@ -380,7 +386,10 @@ internal sealed class CoolerChangeWindow : Window
         apply.Visibility=Visibility.Collapsed;cancel.Content="Close";
     }
 
-    async Task<Outcome> Send()
+    Task<Outcome> Send() => SendAndReadBack(send, () => CoolerClient.StatusAsync(CancellationToken.None), confirmed, CoolerClient.ReconcileAccentAsync);
+
+    internal static async Task<Outcome> SendAndReadBack(Func<Task<CoolerAnswer>> send, Func<Task<CoolerInfo>> readback,
+        Func<CoolerInfo,bool> confirmed, Func<CoolerConfigInfo,Task> reconcile)
     {
         string failure=null,outcome=null,partly=null;
         try
@@ -393,18 +402,19 @@ internal sealed class CoolerChangeWindow : Window
         {
             // A refusal (THRM running, a gear the controller cannot select, an invalid curve) changes nothing.
             // Audit issue 91: a refusal after the settings were saved is a partial result: it is read back like a success.
-            if(HardwareClient.Shared.LastError==error.Message&&error.InnerException==null)
-            {
-                if(!error.Message.StartsWith(CoolerClient.PartlyApplied,StringComparison.Ordinal))return new("Not applied","The hardware service refused the change: "+error.Message,null);
-                partly=error.Message;
-            }
+            if(error.Message.StartsWith(CoolerClient.PartlyApplied,StringComparison.Ordinal))partly=error.Message;
+            else if(HardwareClient.Shared.LastError==error.Message&&error.InnerException==null)
+                return new("Not applied","The hardware service refused the change: "+error.Message,null);
             else failure=error.Message;
         }
         catch(OperationCanceledException error){failure=error.Message;}
         CoolerInfo after;
-        try{after=await CoolerClient.StatusAsync(CancellationToken.None);}
-        catch(Exception error)when(error is InvalidOperationException or OperationCanceledException){return new("Not confirmed",(failure!=null?failure+". ":"")+"The cooler could not be read back: "+error.Message+". Pathweft does not try again.",null);}
-        if(after==null)return new("Not confirmed",(partly!=null?partly+" ":"")+"The hardware service did not answer the read-back. Pathweft does not try again.",null);
+        try{after=await readback();}
+        catch(Exception error)when(error is InvalidOperationException or OperationCanceledException){return new(partly!=null?"Partly applied":"Not confirmed",(partly??failure??"")+" The cooler could not be read back: "+error.Message+". Pathweft does not try again.",null);}
+        if(after==null)return new(partly!=null?"Partly applied":"Not confirmed",(partly!=null?partly+" ":"")+"The hardware service did not answer the read-back. Pathweft does not try again.",null);
+        if(partly==null && after.Config is { } config)
+            try{await reconcile(config);}
+            catch(InvalidOperationException error){partly=error.Message;}
         if(partly!=null)return new("Partly applied",partly+(partly.EndsWith('.')?" ":". ")+"Read back from the hardware service; Pathweft does not try again.",after);
         if(confirmed(after))return new("Confirmed","Read back from the hardware service: "+(outcome=="applied"?"applied to the cooler.":outcome=="saved"?"saved; it applies while Pathweft controls a connected cooler.":"the settings match; the answer was lost, so whether the cooler took them now is not known."),after);
         return new("Not confirmed",(failure??"The service answered, but the settings read back differ")+". Pathweft does not try again.",after);

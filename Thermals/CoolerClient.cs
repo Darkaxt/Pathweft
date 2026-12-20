@@ -54,19 +54,50 @@ internal static class CoolerClient
     /// took it) or "saved" (kept for when Pathweft controls a connected cooler).
     internal static async Task<CoolerAnswer> SetAsync(object fields, CancellationToken cancel)
     {
-        var answer = CoolerAnswer.Parse(await HardwareClient.Shared.RequestAsync("cooler_set", fields, cancel).ConfigureAwait(false));
-        if (Settings.Profile == null && answer?.Config is { } config && ThermalsSettings.Read().CoolerAccent != config.UsesAccent)
+        CoolerAnswer answer;
+        try { answer = CoolerAnswer.Parse(await HardwareClient.Shared.RequestAsync("cooler_set", fields, cancel).ConfigureAwait(false)); }
+        catch (InvalidOperationException ex) when (ex.InnerException != null && Settings.Profile == null)
         {
-            ThermalsSettings.Set("cooleraccent", config.UsesAccent);
-            try { await Agent.ApplyAsync(Environment.ProcessPath).ConfigureAwait(false); }
-            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidOperationException or System.Security.SecurityException or System.ComponentModel.Win32Exception)
-            {
-                ThermalsSettings.Set("cooleraccent", !config.UsesAccent);
-                throw new InvalidOperationException(PartlyApplied + "the Windows accent follower could not be changed: " + ex.Message, ex);
-            }
+            // An unanswered mutation is never repeated. The readback can still recover local opt-in.
+            CoolerInfo readback = null;
+            try { readback = await StatusAsync(cancel).ConfigureAwait(false); }
+            catch (Exception readError) when (readError is InvalidOperationException or OperationCanceledException) { }
+            if (readback?.Config is { } saved) await ReconcileAccentAsync(saved).ConfigureAwait(false);
+            throw;
         }
+        if (answer?.Config is { } config) await ReconcileAccentAsync(config).ConfigureAwait(false);
         return answer;
     }
+
+    internal static Task ReconcileAccentAsync(CoolerConfigInfo config)
+        => Settings.Profile != null || config == null ? Task.CompletedTask
+            : ReconcileAccentAsync(config.UsesAccent, () => ThermalsSettings.Read().CoolerAccent,
+                wanted => ThermalsSettings.Set("cooleraccent", wanted), () => Agent.IsRunningHere,
+                () => Agent.IsReady ? Task.CompletedTask : Agent.EnableAsync(Environment.ProcessPath));
+
+    internal static async Task ReconcileAccentAsync(bool wanted, Func<bool> read, Action<bool> save, Func<bool> isAgent, Func<Task> ensureAgent)
+    {
+        bool previous = false, changed = false;
+        try
+        {
+            previous = read();
+            if (previous != wanted) { save(wanted); changed = true; }
+            // A running agent follows the persisted flag through its watcher; never restart the calling agent.
+            if (wanted && !isAgent()) await ensureAgent().ConfigureAwait(false);
+        }
+        catch (Exception ex) when (LocalActivationError(ex))
+        {
+            string rollback = "";
+            if (changed)
+                try { save(previous); }
+                catch (Exception restore) when (LocalActivationError(restore)) { rollback = " The previous local setting could not be restored: " + restore.Message; }
+            throw new InvalidOperationException(PartlyApplied + "the Windows accent follower could not be changed: " + ex.Message
+                + rollback + " Retry the cooler setting after correcting the local error.", ex);
+        }
+    }
+
+    static bool LocalActivationError(Exception ex) => ex is IOException or UnauthorizedAccessException or InvalidOperationException
+        or System.Security.SecurityException or System.ComponentModel.Win32Exception;
 
     internal static async Task PushAccentAsync(string rgb, CancellationToken cancel)
         => _ = await HardwareClient.Shared.RequestAsync("cooler_set", new { accent_rgb = rgb }, cancel).ConfigureAwait(false);
@@ -75,7 +106,11 @@ internal static class CoolerClient
         => CoolerAnswer.Parse(await HardwareClient.Shared.RequestAsync("cooler_curve", fields, cancel).ConfigureAwait(false));
 
     internal static async Task<CoolerAnswer> ImportAsync(string text, CancellationToken cancel)
-        => CoolerAnswer.Parse(await HardwareClient.Shared.RequestAsync("cooler_import", new { text }, cancel).ConfigureAwait(false));
+    {
+        var answer = CoolerAnswer.Parse(await HardwareClient.Shared.RequestAsync("cooler_import", new { text }, cancel).ConfigureAwait(false));
+        if (answer?.Config is { } config) await ReconcileAccentAsync(config).ConfigureAwait(false);
+        return answer;
+    }
 
     /// THERM-32 (THRM curveprofiles Export): every saved curve as a B2C1 share code.
     internal static async Task<string> ExportCodeAsync(CancellationToken cancel)
@@ -216,6 +251,7 @@ internal sealed record CoolerInfo(
     int? CurrentRpm, int? TargetRpm, bool? Realtime, string Gear, int? ControlTemp, int? CommandedRpm, int? LightBand, int[] GearTable,
     CoolerConfigInfo Config, CoolerLaptopInfo Laptop, DateTimeOffset? LearnedAt, JsonElement Raw, int? TopRpm = null, int? GearLimit = null)
 {
+    internal bool AccentReplayPending => Raw.ValueKind == JsonValueKind.Object && Raw.TryGetProperty("accent_replay_pending", out var pending) && pending.ValueKind == JsonValueKind.True;
     internal bool Connected => State == "connected";
     internal int? MaxCode => Raw.ValueKind == JsonValueKind.Object && HardwareClient.Number(Raw, "max_code") is double d ? (int)d : null;
     internal int? LightTemp => Raw.ValueKind == JsonValueKind.Object && HardwareClient.Number(Raw, "light_temp") is double d ? (int)d : null;
@@ -279,6 +315,11 @@ internal sealed record CoolerDeviceDetails((string Label, string Value)[] Rows, 
         Add("Lights", B(info, "lights_on") is bool on ? on ? "On" : "Off" : null);
         if (r.TryGetProperty("light_uploads", out var uploads))
             Add("Light uploads saved to the cooler", uploads.ValueKind == JsonValueKind.Number && uploads.TryGetInt64(out long total) ? total.ToString(CultureInfo.CurrentCulture) : "Unavailable");
+        if (r.TryGetProperty("light_uploads_uncertain", out var uncertain) && uncertain.ValueKind == JsonValueKind.Number
+            && uncertain.TryGetInt64(out long unconfirmed) && unconfirmed > 0)
+            Add("Accent uploads without a confirmed result", unconfirmed.ToString(CultureInfo.CurrentCulture));
+        if (r.TryGetProperty("light_uploads_unsaved", out var unsaved) && unsaved.ValueKind == JsonValueKind.True)
+            Add("Light upload count", "Latest confirmed total could not be saved to disk");
         if (live.ValueKind == JsonValueKind.Object)
         {
             Add("Now", B(live, "realtime") == true ? "Speed set by Pathweft" : Num(live, "gear") is double g && g > 0 ? "Gear " + (int)g : null);

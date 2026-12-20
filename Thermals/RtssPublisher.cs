@@ -13,33 +13,54 @@ internal sealed class RtssPublisher : IDisposable
     string mapping = Mapping;
     long next, lastWrite;
     string published;
-    bool ownsSlot;
+    bool releasePending = true;
+    long retryClearAt;
+    int clearAttempts;
+    internal bool ReleasePending => releasePending && clearAttempts < 20;
 #if DEBUG
     internal RtssPublisher(string mapping) => this.mapping = mapping;
 #endif
-    internal RtssPublisher() { }
+    internal RtssPublisher()
+    {
+#if DEBUG
+        if (!string.IsNullOrEmpty(Environment.GetEnvironmentVariable("PATHWEFT_VERIFY_HARDWARE_PIPE")))
+            mapping = "Pathweft-RTSS-isolated-" + Guid.NewGuid().ToString("N");
+#endif
+    }
 
     internal void Update(long now, ThermalsSettings.Values settings, int? rpm)
     {
-        if (!settings.Rtss || rpm is not >= 0) { Clear(); return; }
+        if (!settings.Rtss || rpm is not >= 0) { Clear(now); return; }
         if (now < next) return;
         string prefix = settings.RtssCustom ? FormattableString.Invariant($"<P={settings.RtssX},{settings.RtssY}>") : "";
         string text = prefix + FormattableString.Invariant($"<C><S>Cooler Fan: {rpm} RPM");
         next = now + settings.RtssInterval;
         if (text == published && now - lastWrite < 5000) return;
-        if (Access(text)) { ownsSlot = true; published = text; lastWrite = now; }
+        if (Access(text)) { releasePending = true; clearAttempts = 0; retryClearAt = 0; published = text; lastWrite = now; }
         else next = now + 2000;
     }
 
-    void Clear()
+    void Clear(long now)
     {
-        if (ownsSlot && !Access(null)) return;
-        ownsSlot = false;
+        if (ReleasePending && now >= retryClearAt)
+        {
+            clearAttempts++;
+            releasePending = !Access(null);
+            retryClearAt = now + 250;
+        }
         published = null;
         next = 0;
     }
 
-    public void Dispose() => Clear();
+    public void Dispose()
+    {
+        // Bounded final retry when the helper itself is exiting and no timer will remain.
+        for (int attempt = 0; releasePending && attempt < 20; attempt++)
+        {
+            releasePending = !Access(null);
+            if (releasePending && attempt < 19) Thread.Sleep(10);
+        }
+    }
 
     bool Access(string text)
     {
@@ -50,7 +71,8 @@ internal sealed class RtssPublisher : IDisposable
             if (view.Capacity is < 40 or > MaxSize) return text == null;
             return AccessView(view, text);
         }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException) { return text == null; }
+        catch (FileNotFoundException) { return text == null; }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException) { return false; }
     }
 
     static unsafe bool AccessView(MemoryMappedViewAccessor view, string text)
@@ -63,7 +85,7 @@ internal sealed class RtssPublisher : IDisposable
             var bytes = new Span<byte>(ptr, (int)view.Capacity);
             uint version = view.ReadUInt32(4);
             int size = view.ReadInt32(20), start = view.ReadInt32(24), count = view.ReadInt32(28);
-            if (view.ReadUInt32(0) != 0x52545353 || version < 0x00020000 || size < 512 || start < 40 || count <= 1
+            if (view.ReadUInt32(0) != 0x52545353 || version >> 16 != 2 || size < 512 || start < 40 || count <= 1
                 || start + (long)size * count > bytes.Length) return text == null;
 
             ref int flags = ref *(int*)(ptr + 36);

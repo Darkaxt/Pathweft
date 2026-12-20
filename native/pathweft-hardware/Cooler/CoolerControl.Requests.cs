@@ -143,7 +143,7 @@ internal sealed partial class CoolerControl
             if (gearLight is bool g) device.SetGearLight(g);
             if (powerOn is bool p) device.SetPowerOnStart(p);
             if (startStop != null) device.SetSmartStartStop(Array.IndexOf(CoolerConfig.StartStop, startStop));
-            if (lightsChanged) ApplyLights(next);
+            if (lightsChanged) ApplyLights(next, explicitApply: true);
         }
         else if (live && next.Mode != "curve" && (modeChanged || next.ActiveProfile != config.ActiveProfile))
         {

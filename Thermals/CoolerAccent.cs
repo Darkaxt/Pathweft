@@ -24,9 +24,12 @@ internal sealed class AccentSettle
 {
     string candidate;
     long since;
+    internal long Generation { get; private set; }
+    internal bool CanDispatch(long now, string colour, string settled, long generation)
+        => Observe(now, colour) == settled && Generation == generation;
     internal string Observe(long now, string colour)
     {
-        if (candidate != colour) { candidate = colour; since = now; }
+        if (candidate != colour) { candidate = colour; since = now; Generation++; }
         return now - since >= 600_000 ? candidate : null;
     }
 }

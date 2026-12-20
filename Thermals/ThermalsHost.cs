@@ -93,7 +93,6 @@ internal sealed class ThermalsHost : IDisposable
         _ = Task.Run(() => thrm.RunAsync(stop.Token));
         _ = Task.Run(() => stability.Start(TimeSpan.FromDays(7))).ContinueWith(_ => dispatcher.InvokeAsync(OnStabilityLoaded), TaskScheduler.Default);
         Apply();
-        poll.Start();
         Poll();
     }
 
@@ -102,6 +101,7 @@ internal sealed class ThermalsHost : IDisposable
     {
         if (disposed) return;
         settings = ThermalsSettings.Read();
+        if (!settings.CoolerAccent) accentSettle.Observe(Environment.TickCount64, null);
         if (settings.Alerts && tray == null)
         {
             tray = new NotifyIcon { Icon = Icon.ExtractAssociatedIcon(Environment.ProcessPath!), Text = "Pathweft thermals", ContextMenuStrip = menu };
@@ -113,9 +113,9 @@ internal sealed class ThermalsHost : IDisposable
         else if (!settings.Readout && form != null) { form.Close(); form.Dispose(); form = null; }
         form?.ApplySettings();
         UpdateTray();
-        poll.Interval = settings.Rtss ? Math.Min(settings.RtssInterval, 1000) : 1000;
-        poll.Enabled = settings.Readout || settings.Alerts || settings.Rtss || settings.CoolerAccent;
+        poll.Interval = settings.Rtss ? Math.Min(settings.RtssInterval, 1000) : rtss.ReleasePending ? 250 : 1000;
         UpdateRtss();
+        poll.Enabled = settings.Readout || settings.Alerts || settings.Rtss || settings.CoolerAccent || rtss.ReleasePending;
         if (!poll.Enabled) Agent.RetireIfUnwanted();
     }
 
@@ -137,6 +137,15 @@ internal sealed class ThermalsHost : IDisposable
     async void Poll()
     {
         if (disposed) return;
+        if (!settings.Rtss && rtss.ReleasePending)
+        {
+            UpdateRtss();
+            if (!rtss.ReleasePending)
+            {
+                poll.Interval = 1000;
+                if (!(settings.Readout || settings.Alerts || settings.CoolerAccent)) { poll.Stop(); Agent.RetireIfUnwanted(); }
+            }
+        }
         ObserveCoolerAccent();
         if (busy || !(settings.Readout || settings.Alerts || settings.Rtss)) return;
         busy = true;
@@ -157,6 +166,7 @@ internal sealed class ThermalsHost : IDisposable
         long now = Environment.TickCount64;
         string stable = accentSettle.Observe(now, settings.CoolerAccent && !suspended ? CoolerAccent.Read() : null);
         if (stable == null || accentBusy || now < nextAccentAttempt) return;
+        long generation = accentSettle.Generation;
         nextAccentAttempt = now + 60_000;
         accentBusy = true;
         try
@@ -165,7 +175,8 @@ internal sealed class ThermalsHost : IDisposable
             timeout.CancelAfter(TimeSpan.FromSeconds(15));
             var latest = await CoolerClient.StatusAsync(timeout.Token);
             if (!disposed && !suspended && settings.CoolerAccent && latest is { Connected: true, Config: { UsesAccent: true } cfg }
-                && cfg.AccentRgb != stable && CoolerAccent.Read() == stable)
+                && (cfg.AccentRgb != stable || latest.AccentReplayPending)
+                && accentSettle.CanDispatch(Environment.TickCount64, CoolerAccent.Read(), stable, generation))
                 await CoolerClient.PushAccentAsync(stable, timeout.Token);
         }
         catch (Exception ex) when (ex is IOException or InvalidOperationException or OperationCanceledException or TimeoutException or System.Text.Json.JsonException) { }

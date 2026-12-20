@@ -147,7 +147,7 @@ internal sealed partial class CoolingView
             gear_levels = CoolerClient.Gears.Where(cfg.GearLevels.ContainsKey).ToDictionary(key => key, key => EnumValue(cfg.GearLevels[key], CoolerClient.Levels)),
             gear_rpm = cfg.GearRpm, fixed_rpm = cfg.FixedRpm, temp_source = EnumValue(cfg.TempSource, ["max", "cpu", "gpu"]),
             lights = EnumValue(cfg.Lights, CoolerClient.Lights.Select(x => x.Id)), light_speed = EnumValue(cfg.LightSpeed, LightSpeeds), brightness = cfg.Brightness,
-            colours = cfg.Colours.Where(x => x is { Length: 6 } && x.All(Uri.IsHexDigit)).ToArray(),
+            colours = cfg.Colours.Where(x => x == "accent" || x is { Length: 6 } && x.All(Uri.IsHexDigit)).ToArray(),
             bands = cfg.Bands.Select(x => new { min_temp = x.MinTemp, preset = x.Preset }).ToArray(), band_hysteresis = cfg.BandHysteresis,
             gear_light = cfg.GearLight, power_on_start = cfg.PowerOnStart, smart_start_stop = EnumValue(cfg.SmartStartStop, CoolerClient.StartStop),
             suspend_turn_off = cfg.SuspendTurnOff, follow_cooler_button = cfg.FollowCoolerButton, laptop_follow = cfg.LaptopFollow,
@@ -160,6 +160,7 @@ internal sealed partial class CoolingView
     Task SendKeepSettings() => Send(new { follow_cooler_button = followButton.IsChecked != true });
 
 #if DEBUG
+    internal static object DiagnosticSettingsForVerification(CoolerConfigInfo config) => DiagnosticSettings(config);
     internal Func<string> DiagnosticsPathForVerification;
     // THERM-47: the Smart start/stop switch and its timing row.
     internal bool StartStopRowShownForVerification => startStopRow.Visibility == Visibility.Visible;

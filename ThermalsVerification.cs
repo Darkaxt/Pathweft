@@ -687,6 +687,8 @@ public partial class MainWindow
                     $"THERM-33 a restart that cannot read the locked event file keeps its start in memory and, once the file unlocks, merges it with the kept events instead of replacing them (issue 110): {afterLock.Length} lines");
             }
 
+            await VerifyAccentReservationAfterRestart(coolerLog, check);
+
             // THERM-28 on the restarted instance: the fan stop itself takes 800 ms to be accepted and is never answered. The stop
             // still ends within its one time limit (not 800 ms plus a full answer wait) and reports what it could not do.
             {

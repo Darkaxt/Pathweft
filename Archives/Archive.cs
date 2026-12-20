@@ -673,7 +673,8 @@ internal static partial class Archive
             using var publication = new FileStream(archive, FileMode.Open, FileAccess.Read, FileShare.Read | FileShare.Delete);
             if (Version(archive) != original) throw new IOException("The archive changed concurrently; staged edit was not published.");
             File.Replace(stage, archive, null);
-            WriteBack(archive, job);
+            try { WriteBack(archive, job); }
+            catch { ArchiveContent.MarkUnsaved(archive); throw; } // its copy now holds the only version of this change (audit issue 178)
         }
         catch (SharpSevenZipException ex) { Check(job); throw new IOException("Native archive update failed; original preserved.", ex); }
         finally { passwords.TryRemove(stage, out _); Directory.Delete(temporaryDirectory, recursive: true); }

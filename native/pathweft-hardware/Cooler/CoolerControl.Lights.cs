@@ -15,9 +15,10 @@ internal sealed partial class CoolerControl
         pendingSince = lastLightTry = 0;
     }
 
-    private sealed record LightWrites(long Total, DateOnly Day, int AccentToday);
+    private sealed record LightWrites(long Total, DateOnly Day, int AccentToday, long Uncertain = 0);
     private LightWrites lightWrites;
     private bool lightWritesDirty, lightWritesUnavailable;
+    private volatile bool accentReplayPending;
     private DateOnly capReported;
     private string LightWritesPath => Path.Combine(Path.GetDirectoryName(path)!, "cooler-light-writes.json");
 
@@ -34,39 +35,74 @@ internal sealed partial class CoolerControl
         }
     }
 
-    private void SaveLightWrites()
+    private bool SaveLightWrites(LightWrites writes)
     {
         try
         {
             string tmp = LightWritesPath + ".tmp";
-            File.WriteAllText(tmp, JsonSerializer.Serialize(lightWrites, Protocol.Json));
-            FileReplace.Move(tmp, LightWritesPath);
-            lightWritesDirty = false;
+            using (var stream = new FileStream(tmp, FileMode.Create, FileAccess.Write, FileShare.None))
+            {
+                JsonSerializer.Serialize(stream, writes, Protocol.Json);
+                stream.Flush(flushToDisk: true);
+            }
+            // Durable replacement: the acknowledgement of a reservation must survive a service restart.
+            if (!MoveFileEx(tmp, LightWritesPath, 0x1 | 0x8)) // REPLACE_EXISTING | WRITE_THROUGH
+                throw new IOException("Replacing the light upload ledger failed (Win32 " + System.Runtime.InteropServices.Marshal.GetLastPInvokeError() + ").");
+            lightWrites = writes;
+            return true;
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
-            lightWritesDirty = true;
-            log.Write("Cooler: cannot save the light upload count: " + ex.GetType().Name);
+            log.Write("Cooler: cannot save the light upload count: " + ex.Message);
+            return false;
         }
+    }
+
+    [System.Runtime.InteropServices.DllImport("kernel32.dll", EntryPoint = "MoveFileExW", CharSet = System.Runtime.InteropServices.CharSet.Unicode, SetLastError = true, ExactSpelling = true)]
+    [return: System.Runtime.InteropServices.MarshalAs(System.Runtime.InteropServices.UnmanagedType.Bool)]
+    private static extern bool MoveFileEx(string from, string to, int flags);
+
+    private DateOnly LightCommitDay()
+    {
+        lock (sync) return DateOnly.FromDateTime(clock ?? DateTime.Now);
     }
 
     private void UploadProgram(CoolerConfig cfg, bool automatic)
     {
         var program = CoolerLights.Program(cfg.Lights,
             cfg.Colours.Select(c => Rgb.Parse(c == "accent" ? cfg.AccentRgb ?? "FFFFFF" : c)).ToArray(), cfg.LightSpeed, cfg.Brightness);
-        var day = DateOnly.FromDateTime(DateTime.Now);
         var count = ReadLightWrites();
-        int today = count.Day == day ? count.AccentToday : 0;
-        if (!device.UploadLights(program, automatic ? CheckBudget : null)) return;
-        lightWrites = new(count.Total + 1, day, today + (automatic ? 1 : 0));
-        if (!lightWritesUnavailable) SaveLightWrites();
+        if (!device.UploadLights(program, automatic ? CheckBudget : null, automatic ? Reserve : null)) return;
 
-        void CheckBudget()
+        var confirmed = count with { Total = count.Total + 1, Uncertain = count.Uncertain - (automatic ? 1 : 0) };
+        if (!lightWritesUnavailable && SaveLightWrites(confirmed)) lightWritesDirty = false;
+        else if (!lightWritesUnavailable)
+        {
+            // Leave the durable reservation intact and retain this known confirmation for a later ledger save.
+            lightWrites = confirmed;
+            lightWritesDirty = true;
+            log.Write("Cooler: light upload confirmed, but its confirmed total is not yet durable.");
+        }
+
+        void CheckBudget() => CheckDay(LightCommitDay());
+
+        void Reserve()
+        {
+            DateOnly day = LightCommitDay();
+            int today = CheckDay(day);
+            var reserved = count with { Day = day, AccentToday = today + 1, Uncertain = count.Uncertain + 1 };
+            if (!SaveLightWrites(reserved)) throw new CoolerException("The accent light upload could not reserve its daily allowance.");
+            lightWritesDirty = false;
+            count = reserved;
+        }
+
+        int CheckDay(DateOnly day)
         {
             if (lightWritesUnavailable) throw new CoolerException("The cooler light upload count could not be read.");
-            if (lightWritesDirty) SaveLightWrites();
-            if (lightWritesDirty) throw new CoolerException("The cooler light upload count could not be saved.");
-            if (today < 10) return;
+            if (lightWritesDirty && !SaveLightWrites(count)) throw new CoolerException("The cooler light upload count could not be saved.");
+            lightWritesDirty = false;
+            int today = count.Day == day ? count.AccentToday : 0;
+            if (today < 10) return today;
             if (capReported != day)
             {
                 capReported = day;
@@ -82,17 +118,19 @@ internal sealed partial class CoolerControl
             throw new CoolerException("An automatic accent update must be sent on its own.");
         string nextRgb = Rgb.Parse(rgb).ToString();
         var current = config;
-        if (!current.UsesAccent || !current.Enabled || device == null || !device.HasLightStrip || !replayed || thrmRunning || suspended || shutDown)
+        if (!current.UsesAccent || !current.Enabled || device == null || !device.HasLightStrip || !replayed || !lightsApplied || thrmRunning || suspended || shutDown)
             return Answer("waiting");
-        if (nextRgb == current.AccentRgb) return Answer("applied");
+        if (nextRgb == current.AccentRgb && !accentReplayPending) return Answer("applied");
         var next = current.Clone();
         next.AccentRgb = nextRgb;
         UploadProgram(next, automatic: true);
-        Save(next);
+        if (nextRgb != current.AccentRgb) Save(next);
+        accentReplayPending = false;
+        lock (sync) lightsError = null;
         return Answer("applied");
     }
 
-    private void ApplyLights(CoolerConfig cfg)
+    private void ApplyLights(CoolerConfig cfg, bool explicitApply = false)
     {
         // THRM's HasLightStrip: only the Pro models take light commands.
         if (!device.HasLightStrip) { ResetSmartLight(); lightsApplied = true; return; }
@@ -127,11 +165,20 @@ internal sealed partial class CoolerControl
             try
             {
                 if (cfg.Lights == "off") device.LightsOff();
-                else if (!cfg.UsesAccent || cfg.AccentRgb != null) UploadProgram(cfg, automatic: false);
+                else if (cfg.UsesAccent && (!explicitApply || cfg.AccentRgb == null))
+                {
+                    // A replay must wait for the user-session host to supply a currently settled RGB.
+                    ResetSmartLight();
+                    accentReplayPending = true;
+                    lightsApplied = true;
+                    return;
+                }
+                else UploadProgram(cfg, automatic: false);
             }
             catch (CoolerException) { lightPreset = -1; throw; }
             ResetSmartLight();
         }
+        accentReplayPending = false;
         lightsApplied = true;
         lock (sync) lightsError = null;
     }
@@ -185,6 +232,8 @@ internal sealed partial class CoolerControl
         {
             ok = true, model = d.Model, product = d.Product.ToString("X4"), info = d.Info,
             light_uploads = lightWritesUnavailable ? (long?)null : writes.Total,
+            light_uploads_uncertain = writes.Uncertain,
+            light_uploads_unsaved = lightWritesDirty,
             live = s == null ? null : new
             {
                 gear = s.Gear, max_gear = s.MaxGear, realtime = s.Realtime, current_rpm = s.CurrentRpm, target_rpm = s.TargetRpm,

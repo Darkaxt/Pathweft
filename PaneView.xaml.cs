@@ -1269,6 +1269,18 @@ public partial class PaneView : UserControl
         return null;
     }
 
+    /// False when `path` goes through an archive inside an archive that has not been opened yet (audit issue 187).
+    internal static bool DropTargetResolved(string path)
+    {
+        if (ArchiveOf(path) is not { Inner.Length: > 0 } a) return true;
+        string shown = path.TrimEnd('\\'), virtualArchive = shown[..^(a.Inner.Length + 1)];
+        var parts = a.Inner.Split('/', StringSplitOptions.RemoveEmptyEntries);
+        for (int i = 0; i < parts.Length; i++)
+            if (Archive.IsArchiveName(parts[i]) && Archive.NestedCopy(virtualArchive + "\\" + string.Join('\\', parts[..(i + 1)])) == null)
+                return false;
+        return true;
+    }
+
     /// This PC and the inside of an archive: shown like folders, but nothing can be copied, moved or created "in" them.
     public static bool IsVirtual(string dir) => dir == ThisPC || RemoteAddress.IsRemote(dir) || ArchiveOf(dir) != null;
 
@@ -3488,7 +3500,7 @@ public partial class PaneView : UserControl
 
     /// What a drop of files into `into` does: nothing onto This PC itself; into an archive a copy when it can change.
     DragDropEffects FileDropEffects(DragEventArgs e, string into) =>
-        into != ThisPC ? ArchiveOf(into) is { } a ? (Archive.CanChange(a.Archive) && ArchiveDragData.HasFiles(e.Data) ? DragDropEffects.Copy : DragDropEffects.None)
+        into != ThisPC ? ArchiveOf(into) is { } a ? (DropTargetResolved(into) && Archive.CanChange(a.Archive) && ArchiveDragData.HasFiles(e.Data) ? DragDropEffects.Copy : DragDropEffects.None)
             : DropEffects(e, into) : DragDropEffects.None;
 
     /// What a drop of this drag into `target` would do.

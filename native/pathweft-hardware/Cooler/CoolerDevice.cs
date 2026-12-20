@@ -369,7 +369,7 @@ internal sealed class CoolerDevice : IDisposable
 
     /// Custom light program: ensure enabled, 41, 47 frames 0..18 ascending, then 43 [01]. Aborts on the first failure.
     /// THERM-30 (THRM device/rgb.go): the same program as the last one committed is not sent again while the strip is on.
-    public bool UploadLights(byte[] program, Action beforeUpload = null)
+    public bool UploadLights(byte[] program, Action beforeUpload = null, Action beforeCommit = null)
     {
         if (program.Length != CoolerLights.ProgramLength) throw new ArgumentException("light program length");
         lock (control)
@@ -387,7 +387,8 @@ internal sealed class CoolerDevice : IDisposable
                 Array.Copy(program, frame * 10, payload, 1, 10);
                 Require(Cmd.RgbFrame, payload, 1);
             }
-            Require(Cmd.RgbCommit, [1], 1);
+            if (Ask(Cmd.RgbCommit, [1], [1], beforeWrite: beforeCommit) == null)
+                throw new CoolerException("The cooler did not acknowledge command 43.");
             lock (state) lastProgram = (byte[])program.Clone();
             return true;
         }
@@ -417,7 +418,7 @@ internal sealed class CoolerDevice : IDisposable
     }
 
     /// Registers the waiter, writes and waits 900 ms. Returns the answer payload (ACK accepted) or null. Caller holds `control`.
-    private byte[] Ask(byte command, byte[] payload, byte[] accepted, int timeoutMs = AnswerTimeoutMs)
+    private byte[] Ask(byte command, byte[] payload, byte[] accepted, int timeoutMs = AnswerTimeoutMs, Action beforeWrite = null)
     {
         if (broken) throw new CoolerException("The cooler is disconnected.");
         if (sealedForShutdown) throw new CoolerException("The cooler is stopped for shutdown.");
@@ -433,6 +434,7 @@ internal sealed class CoolerDevice : IDisposable
         // after the write, so a slow write leaves less time for the answer).
         int writeMs = 2000;
         if (shutdownCall && (writeMs = ShutdownLeftMs()) <= 0) throw ShutdownLimit();
+        beforeWrite?.Invoke(); // reserve immediately before the commit, after flash spacing
         var answer = new TaskCompletionSource<byte[]>(TaskCreationOptions.RunContinuationsAsynchronously);
         lock (state)
         {

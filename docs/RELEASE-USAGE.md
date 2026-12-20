@@ -314,9 +314,13 @@ Roaming settings. Archive working copies, folder-size/preview caches and WebView
 runtime data belong there. A data-root.txt file in the settings folder can name
 another absolute non-system data directory; unavailable storage is reported
 without a system-drive fallback. Close consumers and verify content before
-migrating existing data. Legacy external working copies retain their original
-paths until released from Archive working copies. Cancelled/failed drag exports
-are discarded automatically; accepted external handoffs retain their lifetime.
+migrating existing data. Cancelled/failed drag exports are discarded
+automatically. Copies made for the clipboard or a drag are released
+automatically an hour after they were made, and opened files a day after their
+last change, never while a program or a Pathweft tab holds them. Previews and
+nested archives are released when closed or at exit; a nested archive whose
+change could not be written back is kept until you release it in Archive working
+copies. To keep an edited opened file, use Save As.
 
 Pathweft binaries/installer are unsigned. Verify SHA256SUMS.txt against the
 published assets. release-manifest.json identifies the source commit and each

@@ -149,6 +149,31 @@ public partial class MainWindow
             check(ArchiveContent.Location(retainedLegacy)==legacy&&File.Exists(Path.Combine(legacy,"data","legacy.txt")),"Legacy external copies keep their original paths after bulk storage changes");
             ArchiveContent.Release(retainedLegacy);
             check(!Directory.Exists(legacy),"Explicit release addresses the correct legacy copy rather than the new bulk root");
+            string makeLease(string purpose,string file="item.txt")
+            {
+                string id=Guid.NewGuid().ToString("N"),dir=Path.Combine(ArchiveContent.Root,id);
+                Directory.CreateDirectory(dir);
+                File.WriteAllText(Path.Combine(dir,file),"fixture");
+                File.WriteAllText(Path.Combine(dir,"lease.json"),JsonSerializer.Serialize(new ArchiveContent.Record(id,zip,purpose,new[]{file},Array.Empty<string>())));
+                return dir;
+            }
+            string previewDir=makeLease("preview"),nestedDir=makeLease("nested archive"),unsavedDir=makeLease(ArchiveContent.UnsavedNested),openedDir=makeLease("opened file"),dragDir=makeLease("drag export");
+            ArchiveContent.ReleaseStale(_=>false,DateTime.UtcNow.AddDays(2));
+            check(Directory.Exists(previewDir)&&Directory.Exists(nestedDir)&&Directory.Exists(unsavedDir),"ReleaseStale keeps preview, nested archive and unsaved nested copies even after a day");
+            check(!Directory.Exists(openedDir)&&!Directory.Exists(dragDir),"ReleaseStale releases old opened-file and drag-export copies");
+            string sharedDir=makeLease("opened file");
+            using(File.Open(Path.Combine(sharedDir,"item.txt"),FileMode.Open,FileAccess.Read,FileShare.ReadWrite|FileShare.Delete))ArchiveContent.ReleaseStale(_=>false,DateTime.UtcNow.AddDays(2));
+            check(Directory.Exists(sharedDir)&&File.Exists(Path.Combine(sharedDir,"item.txt")),"ReleaseStale keeps a copy held open with FileShare.ReadWrite | FileShare.Delete");
+            ArchiveContent.ReleaseStale(_=>false,DateTime.UtcNow.AddDays(2));
+            string nullFilesId=Guid.NewGuid().ToString("N"),nullFilesDir=Path.Combine(ArchiveContent.Root,nullFilesId);
+            Directory.CreateDirectory(nullFilesDir);
+            File.WriteAllText(Path.Combine(nullFilesDir,"lease.json"),$"{{\"Id\":\"{nullFilesId}\",\"Archive\":\"x.zip\",\"Purpose\":\"opened file\",\"Files\":null,\"Directories\":[]}}");
+            check(!ArchiveContent.Retained().Any(r=>r.Id==nullFilesId)&&Directory.Exists(nullFilesDir),"Retained skips a lease with null Files and leaves its folder intact");
+            Directory.Delete(nullFilesDir,true);
+            ArchiveContent.ReleaseNested();
+            check(!Directory.Exists(nestedDir)&&Directory.Exists(unsavedDir),"ReleaseNested removes nested archive copies but keeps UnsavedNested copies");
+            foreach(string keepDir in new[]{previewDir,unsavedDir})ArchiveContent.Release(ArchiveContent.Retained().Single(r=>r.Id==Path.GetFileName(keepDir)));
+            check(!PaneView.DropTargetResolved(Path.Combine(zip,"inner.zip","sub"))&&PaneView.DropTargetResolved(folder),"DropTargetResolved refuses an unopened nested archive and accepts a plain folder");
             check(DataFolder.ResolveBulk(root,true)==Path.Combine(root,"Runtime"),"Isolated profiles remain self-contained");
             string configured=Path.Combine(root,"storage-choice");Directory.CreateDirectory(configured);
             File.WriteAllText(Path.Combine(configured,"data-root.txt"),Path.Combine(root,"chosen-data"));
