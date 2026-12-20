@@ -261,9 +261,8 @@ internal sealed class FakeCoolerLink : ICoolerLink
             }) + "\n");
             byte[] p = frame.Payload;
             if (Silent || slowStop) return;
-#if DEBUG
+            // Fake-only fault injection: the app's DEBUG scenario can exercise a Release-published console service.
             if (frame.Command == Cmd.RgbCommit && File.Exists(log + ".commit-ack-lost")) return;
-#endif
             // Issue 82: while <log>.offloss exists a strip switch-off (46 00) takes effect but its answer is lost.
             if (frame.Command == Cmd.RgbEnable && p is [0, ..] && File.Exists(log + ".offloss")) { rgb = false; return; }
             if (File.Exists(log + ".lightfail") && frame.Command is Cmd.RgbInit or Cmd.RgbChunk or Cmd.RgbCommit or Cmd.RgbPreset or Cmd.RgbEnable or Cmd.RgbFrame)

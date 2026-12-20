@@ -56,18 +56,21 @@ public partial class MainWindow
             for (int i = 1; i < 9; i++) await Set(new { accent_rgb = $"33{i:X2}00" });
             string prior = (await CoolerStatusNow()).Config.AccentRgb;
             string lostAck = frames + ".commit-ack-lost";
-            bool missingAck = false;
+            string commitError = null;
+            int beforeLostAck = Commits();
             try
             {
                 File.WriteAllText(lostAck, "");
                 await Set(new { accent_rgb = "550000" });
             }
-            catch (InvalidOperationException ex) { missingAck = ex.Message.Contains("did not acknowledge command 43"); }
+            catch (InvalidOperationException ex) { commitError = ex.Message; }
             finally { File.Delete(lostAck); }
             using var ledger = JsonDocument.Parse(File.ReadAllText(Path.Combine(fixtureData, "cooler-light-writes.json")));
-            check(missingAck && ledger.RootElement.GetProperty("accent_today").GetInt32() == 10
-                && ledger.RootElement.GetProperty("uncertain").GetInt64() == 1 && ledger.RootElement.GetProperty("total").GetInt64() == uploads + 9,
-                "THERM-49 audit 174: a sent commit with lost ACK leaves its durable allowance charged without advancing confirmed total");
+            bool missingAck = commitError?.Contains("did not acknowledge command 43") == true;
+            int reserved = ledger.RootElement.GetProperty("accent_today").GetInt32(), sent = Commits() - beforeLostAck;
+            long uncertain = ledger.RootElement.GetProperty("uncertain").GetInt64(), total = ledger.RootElement.GetProperty("total").GetInt64();
+            check(missingAck && reserved == 10 && uncertain == 1 && total == uploads + 9 && sent == 1,
+                $"THERM-49 audit 174: a sent commit with lost ACK leaves its durable allowance charged without advancing confirmed total (missingAck={missingAck}, error={commitError ?? "none"}, accent_today={reserved}/10, uncertain={uncertain}/1, total={total}/{uploads + 9}, sent43={sent}/1)");
             await Set(new { follow_cooler_button = false });
             await Set(new { connection = "disconnect" });
             await Set(new { connection = "connect" });
