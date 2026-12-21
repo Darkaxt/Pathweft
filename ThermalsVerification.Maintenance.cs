@@ -79,15 +79,17 @@ public partial class MainWindow
         check(resetGear is { Outcome: "applied" } && gearReplay.Any(l => l.Contains("\"cmd\":\"26\"") || l.Contains("\"cmd\":\"08\"")),
             "THERM-50 initialize replays gear mode (sends gear frame)");
 
-        // A6: equal gear write after clear_latch is sent (cache invalidated).
-        // Identical settings are never re-sent, so leave the standard gear's slot and come back: a kept cache would select it with 0x08.
+        // A6: clear_latch drops the cached gear table; the refresh re-reads it (0x27) from the cooler before the next gear write.
+        mark = SharedLines(coolerLog).Length;
         await CoolerClient.MaintenanceAsync("clear_latch", cancel.Token);
         await CoolerClient.SetAsync(new { mode = "gear", gear = "extreme", level = "medium" }, cancel.Token);
-        mark = SharedLines(coolerLog).Length;
+        string[] afterLatch = SharedLines(coolerLog).Skip(mark).ToArray();
+        int latchAt = Array.FindIndex(afterLatch, l => l.Contains("\"cmd\":\"05\""));
+        int tableAt = latchAt < 0 ? -1 : Array.FindIndex(afterLatch, latchAt, l => l.Contains("\"cmd\":\"27\""));
+        int gearAt = tableAt < 0 ? -1 : Array.FindIndex(afterLatch, tableAt, l => l.Contains("\"cmd\":\"26\"") || l.Contains("\"cmd\":\"08\""));
+        check(latchAt >= 0 && tableAt > latchAt && gearAt > tableAt,
+            "THERM-50/A6 after clear_latch the gear table is re-read from the cooler before the next gear write");
         await CoolerClient.SetAsync(new { mode = "gear", gear = "standard", level = "medium" }, cancel.Token);
-        string[] afterLatchGear = SharedLines(coolerLog).Skip(mark).ToArray();
-        check(afterLatchGear.Any(l => l.Contains("\"cmd\":\"26\"")),
-            "THERM-50/A6 equal gear write after clear_latch sends 0x26 (cache invalidated)");
 
         // A3: no button-press handling after initialize with Follow the cooler's button on.
         await CoolerClient.SetAsync(new { mode = "fixed", rpm = 0 }, cancel.Token);
