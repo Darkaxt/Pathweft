@@ -190,7 +190,7 @@ internal sealed class ComponentsMap : FrameworkElement
         // narrow to stay in the memory slot.
         var dimms = parts.Where(p => p.Kind == "memory").ToArray();
         int sticks = dimms.Length > 0 ? dimms.Length : 2;
-        double stickPitch = sticks <= 2 ? 66 : sticks <= 4 ? 52 : 208.0 / sticks;
+        double stickPitch = sticks <= 2 ? 66 : 176.0 / Math.Max(4, sticks);
         string ram = r.RamLoad is { } used ? "In use " + P(used) : null;
         for (int i = 0; i < sticks; i++)
             list.Add(new("memory", i < dimms.Length ? dimms[i].Name : "Memory", new(384 + i * stickPitch, 90, stickPitch * 2 / 3, 260), i < dimms.Length ? dimms[i].Temp : null, (70, 85), ram));

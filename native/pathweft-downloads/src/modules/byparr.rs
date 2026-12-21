@@ -293,7 +293,8 @@ impl ByparrModule {
         solution: &ByparrSolution,
     ) -> Map<String, Value> {
         let mut new_opts = Map::new();
-        for key in ["dir", "out"] {
+        // The follow options keep a linked .torrent or .metalink a plain file (Pathweft's DL-11).
+        for key in ["dir", "out", "follow-torrent", "follow-metalink"] {
             if let Some(val) = old_opts.get(key).and_then(Value::as_str) {
                 if !val.is_empty() {
                     new_opts.insert(key.to_string(), Value::String(val.to_string()));
@@ -601,6 +602,27 @@ mod tests {
 
         let none = build_cookie_header("https://another.net/file.zip", &sol.cookies);
         assert_eq!(none, None);
+    }
+
+    #[test]
+    fn retry_keeps_folder_name_and_follow_options() {
+        let old: BTreeMap<String, Value> = [
+            ("dir", "D:/agent"),
+            ("out", "a.torrent"),
+            ("follow-torrent", "false"),
+            ("follow-metalink", "false"),
+            ("split", "5"),
+        ]
+        .into_iter()
+        .map(|(k, v)| (k.to_string(), Value::String(v.to_string())))
+        .collect();
+        let solution: ByparrSolution =
+            serde_json::from_str(r#"{"url":"http://h/a","cookies":[],"userAgent":"UA"}"#).unwrap();
+        let new = ByparrModule::build_retry_options(&old, "http://h/a.torrent", &solution);
+        for key in ["dir", "out", "follow-torrent", "follow-metalink"] {
+            assert_eq!(new.get(key), old.get(key), "{key}");
+        }
+        assert!(!new.contains_key("split"));
     }
 
     #[test]

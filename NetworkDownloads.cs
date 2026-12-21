@@ -308,7 +308,7 @@ internal sealed partial class PerformancePanel
         // The Settings folder itself is left out, so the engine's own default applies.
         if (string.Equals(req.Folder, defaultDir, StringComparison.OrdinalIgnoreCase)) req = req with { Folder = null };
         var (_, errors) = await req.AddAsync(DownloadsClientInstance);
-        if (errors.Count > 0) ShowDownloadsMessage(string.Join("; ", errors));
+        if (errors.Length > 0) ShowDownloadsMessage(string.Join("; ", errors));
         await RefreshDownloadsAsync();
     }
 

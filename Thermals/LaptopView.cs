@@ -443,7 +443,7 @@ internal sealed partial class LaptopView : ScrollViewer
 #if DEBUG
         if (Settings.Profile != null) { RestartsForVerification++; return; }
 #endif
-        try { using var _ = System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo("shutdown.exe", "/r /t 0") { UseShellExecute = false, CreateNoWindow = true }); }
+        try { using var _ = System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(System.IO.Path.Combine(Environment.SystemDirectory, "shutdown.exe"), "/r /t 0") { UseShellExecute = false, CreateNoWindow = true }); }
         catch (System.ComponentModel.Win32Exception ex) { Say("Windows did not restart: " + ex.Message, "RiskHigh"); }
     }
 

@@ -84,8 +84,9 @@ internal sealed partial class LaptopControl : IDisposable
 
     private void Guard(string what, Action action)
     {
+        // Everything: an exception left here would end the thread and with it the service.
         try { action(); }
-        catch (Exception ex) when (LenovoIo.Failed(ex) || ex is LaptopException) { Failed(what, ex); }
+        catch (Exception ex) { Failed(what, ex); }
     }
 
     private void Failed(string what, Exception ex)
@@ -133,7 +134,11 @@ internal sealed partial class LaptopControl : IDisposable
         if (!Automatic) return;
         Detect();
         if (has == null) return;
-        if (watch == null && !polled && (config.KeepPreset || config.WindowsMode)) watch = host.WatchMode(() => { if (!stopped) TryAdd(() => Guard("the power mode", ModeEvent)); });
+        if (watch == null && !polled && (config.KeepPreset || config.WindowsMode) && Stopwatch.GetTimestamp() >= nextWatch)
+        {
+            nextWatch = After(DetectRetry); // when Windows does not register the event, the 30 s check below still sees the change
+            watch = io.Do("the power mode event", h => h.WatchMode(() => { if (!stopped) TryAdd(() => Guard("the power mode", ModeEvent)); }));
+        }
         if (Due(ref resumeDue)) Resumed();
         bool settled = Due(ref sourceDue);
         if (start || settled || polled || SourceChanged()) CheckSource(start || settled);
@@ -141,7 +146,7 @@ internal sealed partial class LaptopControl : IDisposable
         if (start || polled || Due(ref modeCheck)) { modeCheck = After(TimeSpan.FromSeconds(30)); ModeEvent(); }
         else if (modeCheck == 0) modeCheck = After(TimeSpan.FromSeconds(30));
     }
-    private long modeCheck;
+    private long modeCheck, nextWatch;
 
     private bool lastAc = true;
     private bool SourceChanged()
@@ -198,6 +203,7 @@ internal sealed partial class LaptopControl : IDisposable
     /// What follows a mode change: the preset in Custom mode, the new mode's own limits on the older interface, Windows' power mode.
     private void Entered(string before, string now)
     {
+        slowAt = 0; // the limits and switches can differ in the new mode
         if (now != "custom")
         {
             bool ours = applied != null;

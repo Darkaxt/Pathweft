@@ -55,6 +55,15 @@ internal static partial class DownloadsVerification
             && MainWindow.IsDownloadDescriptor(".meta4") && !MainWindow.IsDownloadDescriptor(".txt"),
             "DL-10 Download here matches .torrent/.metalink/.meta4 files only");
 
+        await RunAgentAsync(client, profile, fixturePort, fixtureBytes, check);
+        await RunProgressAsync(client, profile, fixturePort, check);
+    }
+
+    // The .torrent the fixture server answers a .torrent link with.
+    static byte[] linkedTorrent;
+
+    static async Task RunAgentAsync(DownloadsClient client, string profile, int fixturePort, byte[] fixtureBytes, Action<bool, string> check)
+    {
         // --- DL-11: Agent folder path tricks ---
         string agentDir = Path.Combine(profile, "agent-dl");
         string outsideDir = Path.Combine(profile, "outside-dl");
@@ -66,7 +75,8 @@ internal static partial class DownloadsVerification
         bool trailingSpace = DownloadsAgent.IsInsideAgentFolder(agentDir + " ", agentDir, out _);
         bool diffCase = DownloadsAgent.IsInsideAgentFolder(agentDir.ToUpperInvariant(), agentDir, out _);
         bool newSub = DownloadsAgent.IsInsideAgentFolder(Path.Combine(agentDir, "sub", "nested"), agentDir, out _);
-        check(!parentEscape && !trailingDot && !trailingSpace && diffCase && newSub,
+        bool asGiven = DownloadsAgent.IsInsideAgentFolder(@"\\?\" + Path.Combine(agentDir, "..", "x"), agentDir, out _);
+        check(!parentEscape && !trailingDot && !trailingSpace && !asGiven && diffCase && newSub,
             "DL-11 path test rejects <agent>\\..\\X and trailing dot/space, accepts different case and new subfolder");
 
         // DL-11: junction inside agent folder pointing outside must count as outside.
@@ -81,7 +91,12 @@ internal static partial class DownloadsVerification
         // --- DL-11: MCP direct add vs review window ---
         var cfg = client.ReadSettings();
         cfg.Agent = new DownloadsAgentSettings { Enabled = true, Dir = agentDir };
+        cfg.Byparr.Enabled = true;
         client.WriteSettings(cfg);
+        string torrentFile = Path.Combine(profile, "linked-source.torrent");
+        WriteSingleFileTorrent(torrentFile, $"http://127.0.0.1:{FreePort()}/announce", "linked-payload.bin", 16384);
+        linkedTorrent = File.ReadAllBytes(torrentFile);
+        await Task.Delay(2500); // the service takes a changed settings file within 2 s
 
         int reviewShown = 0;
         DownloadChangeWindow.ShownForVerification = w => { reviewShown++; w.Close(); return Task.CompletedTask; };
@@ -103,6 +118,14 @@ internal static partial class DownloadsVerification
         await Task.Delay(500);
         check(savedAsFile && ((await client.ListAllAsync())?.Count(i => i.IsTorrent) ?? 0) == torrentsBefore,
             "DL-11 a direct link to a .torrent is saved as a file; no torrent starts without review");
+        // The same when the site first answers 403 and the link is added again through Byparr (audit issue 251).
+        await McpTools.Query("download_add", JsonDocument.Parse(JsonSerializer.Serialize(new { url = $"http://127.0.0.1:{fixturePort}/protected.torrent" })).RootElement, CancellationToken.None);
+        string retried = Path.Combine(agentDir, "protected.torrent");
+        bool retriedAsFile = await WaitUntilAsync(() => Task.FromResult(File.Exists(retried) && new FileInfo(retried).Length == linkedTorrent.Length && !File.Exists(retried + ".aria2")), TimeSpan.FromSeconds(20));
+        await Task.Delay(1000);
+        var rows = await client.ListAllAsync();
+        check(retriedAsFile && rows.Any(i => i.Name.Contains("protected.torrent") && i.ModuleNote.Contains("Through Byparr")) && rows.Count(i => i.IsTorrent) == torrentsBefore,
+            $"DL-11 a .torrent link retried through Byparr is still saved as a file: {retriedAsFile}, torrents {torrentsBefore} to {rows.Count(i => i.IsTorrent)}");
 
         // Switch on: magnet add queues a review.
         int beforeMagnet = reviewShown;
@@ -125,6 +148,10 @@ internal static partial class DownloadsVerification
         check(reviewShown == beforeOff + 1, "DL-11 turning Agent downloads off applies on the next call and queues review");
         DownloadChangeWindow.ShownForVerification = null;
 
+    }
+
+    static async Task RunProgressAsync(DownloadsClient client, string profile, int fixturePort, Action<bool, string> check)
+    {
         // --- DL-15: Explorer progress bars and zero-RPC when no pane shows a downloading file ---
         DownloadProgressWatcher.ResetForVerification(client);
         int pollsBefore = DownloadProgressWatcher.RpcPollCountForVerification;
@@ -167,7 +194,12 @@ internal static partial class DownloadsVerification
         check(slowDone && !payloadEntry.DownloadProgress.HasValue && payloadEntry.DownloadProgressVisibility == Visibility.Collapsed,
             "DL-15 bar is cleared after completion");
         // A pane needs a user interface thread with Pathweft's resources: the review windows' one.
-        await McpReview.Show(async _ => { await RunPaneBarsAsync(client, profile, fixturePort, check); return true; }, CancellationToken.None);
+        await McpReview.Show(async _ =>
+        {
+            try { await RunPaneBarsAsync(client, profile, fixturePort, check); }
+            catch (Exception ex) when (ex is InvalidOperationException or IOException) { check(false, "DL-15 the pane check stopped: " + ex.Message); }
+            return true;
+        }, CancellationToken.None);
     }
 
     // DL-15 in a real pane, off screen: the bar rises in the row by itself, pauses, goes when done, and nothing is asked of the
@@ -184,7 +216,7 @@ internal static partial class DownloadsVerification
             DownloadProgressWatcher.ResetForVerification(client);
             pane.Navigate(folder);
             await WaitUntilAsync(() => Task.FromResult(pane.Dir == folder), TimeSpan.FromSeconds(5));
-            string gid = await client.AddUriAsync($"http://127.0.0.1:{port}/slow.bin", new Dictionary<string, string> { ["dir"] = folder, ["out"] = "pane.bin" });
+            string gid = await client.AddUriAsync($"http://127.0.0.1:{port}/pane.bin", new Dictionary<string, string> { ["dir"] = folder });
             DownloadProgressWatcher.NotifyChanged();
             Entry Row() => pane.Items.FirstOrDefault(e => e.Name == "pane.bin");
             double? first = null;
@@ -201,7 +233,7 @@ internal static partial class DownloadsVerification
             check(paused && whilePaused <= 1, $"DL-15 a paused download shows the paused colour and is not polled every second ({whilePaused} calls in 3 s)");
             await client.UnpauseAsync(gid);
             DownloadProgressWatcher.NotifyChanged();
-            bool gone = await WaitUntilAsync(async () => (await client.TellStatusAsync(gid))?.Status == "complete", TimeSpan.FromSeconds(12))
+            bool gone = await WaitUntilAsync(async () => (await client.TellStatusAsync(gid))?.Status == "complete", TimeSpan.FromSeconds(40))
                 && await WaitUntilAsync(() => Task.FromResult(Row() is { DownloadProgress: null }), TimeSpan.FromSeconds(4));
             check(gone, "DL-15 the bar is gone after completion");
             pane.Navigate(quiet);

@@ -43,7 +43,8 @@ internal static class DownloadsAgent
 
         if (HasTrailingDotOrSpaceSegment(candidateFolder)) return false;
         string candFull = DownloadsClient.FullOrNull(candidateFolder);
-        if (candFull == null) return false;
+        // Windows takes a \\?\ or \\.\ path as given, dot segments included, so it is never treated as inside.
+        if (candFull == null || candFull.StartsWith(@"\\?\", StringComparison.Ordinal) || candFull.StartsWith(@"\\.\", StringComparison.Ordinal)) return false;
         string candReal = ResolveRealDirectory(candFull);
         if (candReal == null) return false;
 

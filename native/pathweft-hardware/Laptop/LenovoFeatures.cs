@@ -48,8 +48,9 @@ internal sealed class LenovoCapabilities
         int zone = Try(() => io.Feature(0x00090000), -1);
         if (zone < 0) zone = Try(() => io.OtherGet("Get_Support_LegionZone_Version", "Version"), -1);
         int supported = Try(() => io.Feature(0x00070000), 0);
-        if (supported == 0) supported = Try(() => io.OtherGet("GetSupportThermalMode", "mode"), 0);
-        bool extreme = (supported & 1 << 4) != 0 && (smartFan is 6 or 7 or 8 || zone is 3 or 4 or 5);
+        bool listed = supported != 0; // the older question does not know Extreme
+        if (!listed) supported = Try(() => io.OtherGet("GetSupportThermalMode", "mode"), 0);
+        bool extreme = listed && (supported & 1 << 4) != 0 && (smartFan is 6 or 7 or 8 || zone is 3 or 4 or 5);
         bool custom = (supported & 1 << 16) != 0;
         found.Modes = [.. new[] { "quiet", "balance", "performance" }, .. extreme ? ["extreme"] : Array.Empty<string>(), .. custom ? ["custom"] : Array.Empty<string>()];
         // The first Custom interface is broken on these firmware families before these versions (Compatibility.cs).

@@ -35,7 +35,7 @@ public partial class MainWindow
     {
         var (added, errors) = await request.AddAsync(client);
         string into = request.Folder ?? client.ReadSettings().Dir;
-        Status.Text = errors.Count == 0 ? (added == 1 ? $"Download added into {into}" : $"{added} downloads added into {into}")
-            : added > 0 ? $"Added {added}, failed {errors.Count}: {errors[0]}" : $"Download failed: {errors[0]}";
+        Status.Text = errors.Length == 0 ? (added == 1 ? $"Download added into {into}" : $"{added} downloads added into {into}")
+            : added > 0 ? $"Added {added}, failed {errors.Length}: {errors[0]}" : $"Download failed: {errors[0]}";
     }
 }

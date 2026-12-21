@@ -63,8 +63,9 @@ internal sealed class LenovoKeyboard : IDisposable
     public LenovoKeyboard(LenovoIo io, LenovoCapabilities has)
     {
         this.io = io;
-        device = Open(KeyReport);
-        if (device != null && Compatible())
+        // Several of the vendor's devices can have the long report; the keyboard is the one that says it is compatible.
+        for (int skip = 0; (device = Open(KeyReport, skip)) != null && !Compatible(); skip++) { device.Dispose(); device = null; }
+        if (device != null)
         {
             Kind = "keys";
             // Only the full layout, 9 rows of 22, has the logo on the keyboard's device (GetKeyboardLayoutAsync).
@@ -72,8 +73,7 @@ internal sealed class LenovoKeyboard : IDisposable
             catch (Exception ex) when (LenovoIo.Failed(ex)) { }
             return;
         }
-        device?.Dispose();
-        device = Open(ZoneReport);
+        device = Open(ZoneReport, 0);
         if (device != null) { Kind = "zones"; return; }
         try
         {
@@ -97,9 +97,9 @@ internal sealed class LenovoKeyboard : IDisposable
         catch (Exception ex) when (LenovoIo.Failed(ex)) { }
     }
 
-    private ILenovoLights Open(int length)
+    private ILenovoLights Open(int length, int skip)
     {
-        try { return io.Do("the keyboard", h => h.Lights(length)); }
+        try { return io.Do("the keyboard", h => h.Lights(length, skip)); }
         catch (Exception ex) when (LenovoIo.Failed(ex)) { return null; }
     }
 

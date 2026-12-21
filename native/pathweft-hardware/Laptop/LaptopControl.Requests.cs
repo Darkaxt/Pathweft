@@ -17,7 +17,7 @@ internal sealed partial class LaptopControl
             case "laptop_status":
                 bool again = r.TryGetProperty("fresh", out var fresh) && fresh.ValueKind == JsonValueKind.True;
                 lock (answerSync) if (answer != null && Stopwatch.GetElapsedTime(answerAt) < Fresh && !again) return answer;
-                return Run(Status);
+                return Run(() => Status(again));
             case "laptop_set": return Run(() => Changed(() => Set(r)));
             case "laptop_preset": return Run(() => Changed(() => Preset(r)));
             // Verification only (the fake host): the service's power events.
@@ -54,10 +54,16 @@ internal sealed partial class LaptopControl
         try { result = change(); }
         catch (LaptopException ex) { result = ("refused", ex.Message); }
         catch (Exception ex) when (LenovoIo.Failed(ex)) { result = ("failed", ex.Message); log.Write("Laptop: a change failed: " + ex.Message); }
-        return new { ok = true, result.outcome, result.message, status = Status() };
+        return new { ok = true, result.outcome, result.message, status = Status(fresh: true) };
     }
 
-    private object Status()
+    // The mode and the power source are read each time; the switches, limits and lights, some 30 firmware reads, at most every
+    // 10 seconds unless something changed or a fresh answer was asked for.
+    private static readonly TimeSpan SlowEvery = TimeSpan.FromSeconds(10);
+    private long slowAt;
+    private (object[] Features, LaptopLimit[] Limits, int[] Table, bool? Full, object Keyboard) slow;
+
+    private object Status(bool fresh)
     {
         try { Detect(); }
         catch (Exception ex) when (LenovoIo.Failed(ex)) { Failed("reading the laptop's controls", ex); }
@@ -69,25 +75,29 @@ internal sealed partial class LaptopControl
             catch (Exception ex) when (LenovoIo.Failed(ex) || ex is LaptopException) { Failed(what, ex); return otherwise; }
         }
         // A mode changed outside Pathweft is noticed here too, so an automatic part acts even before its own check.
-        Safe("the power mode", () => { if (Automatic) ModeEvent(); else { string now = ModeNow(); if (now != "custom") applied = null; } return true; }, false);
+        // On the older interface it also puts the new mode's own limits back after a preset applied by hand.
+        Safe("the power mode", () => { ModeEvent(); return true; }, false);
         source = Safe("the power source", Source, source);
         Safe("the running tools", Holder, null);
         var preset = config.ActivePreset;
+        if (fresh || slowAt == 0 || Stopwatch.GetElapsedTime(slowAt) >= SlowEvery)
+        {
+            slowAt = Stopwatch.GetTimestamp();
+            slow = (features.Select(f => (object)new { id = f.Id, state = Safe(f.Id, f.Get, null), states = f.States, restart = restart.Contains(f.Id) }).ToArray(),
+                has.Preset == null ? [] : Safe<LaptopLimit[]>("the limits", limits.Read, []),
+                fanRows.Length > 0 ? Safe<int[]>("the fan table", () => io.Do("the fan table", _ => fans.Table()), null) : null,
+                has.Preset != null ? limits.FullSpeed() : null, Safe("the keyboard backlight", () => keyboard.Snapshot(config.Zones), null));
+        }
         return Keep(new
         {
             ok = true, supported = true, modes = has.Modes, mode, source, tools,
-            features = features.Select(f =>
-            {
-                string state = Safe(f.Id, f.Get, null);
-                return new { id = f.Id, state, states = f.States, restart = restart.Contains(f.Id) };
-            }).ToArray(),
-            limits = has.Preset == null ? [] : Safe<LaptopLimit[]>("the limits", limits.Read, []),
+            features = slow.Features, limits = slow.Limits,
             fans = fanRows.Select(f => new { id = f.Id, levels = f.LevelRpm, points = f.Points }).ToArray(),
-            fan_table = fanRows.Length > 0 ? Safe<int[]>("the fan table", () => io.Do("the fan table", _ => fans.Table()), null) : null,
+            fan_table = slow.Table,
             fan_minimum = Cooler.LaptopFollow.Minimum,
-            full_speed = has.Preset != null ? limits.FullSpeed() : null,
+            full_speed = slow.Full,
             presets_supported = has.Preset != null,
-            keyboard = Safe("the keyboard backlight", () => keyboard.Snapshot(config.Zones), null),
+            keyboard = slow.Keyboard,
             precision_touchpad = features.All(f => f.Id != "touchpad_lock"),
             config = new
             {
@@ -172,11 +182,11 @@ internal sealed partial class LaptopControl
                 if (p.Value.ValueKind == JsonValueKind.String && LaptopConfig.WindowsChoices.Contains(p.Value.GetString()) && next.Windows.ContainsKey(p.Name)) next.Windows[p.Name] = p.Value.GetString();
         next.Normalize();
         bool keepOn = next.KeepPreset && !config.KeepPreset, windowsOn = next.WindowsMode && (!config.WindowsMode || !next.Windows.SequenceEqual(config.Windows)), ruleOn = next.SourceRule && !config.SourceRule;
-        bool wasAutomatic = Automatic;
+        // Turning the rule on does not change the mode by itself: it acts from the next change of the power source. Read before
+        // anything is kept, so a firmware that does not answer leaves the settings as they were.
+        if (ruleOn) next.LastSource = Source();
+        if (!Automatic) lastAc = host.SystemPower().Ac;
         config = next;
-        if (!wasAutomatic) lastAc = host.SystemPower().Ac;
-        // Turning the rule on does not change the mode by itself: it acts from the next change of the power source.
-        if (ruleOn) config.LastSource = Source();
         Save();
         if (!config.KeepPreset && !config.WindowsMode) { watch?.Dispose(); watch = null; }
         string holder = Holder();
@@ -227,7 +237,9 @@ internal sealed partial class LaptopControl
             case "import":
                 var found = LaptopConfig.FromToolkit(Text(r, "text") ?? "");
                 var allowed = limits.Read().ToDictionary(l => l.Id);
-                foreach (var preset in found.Take(LaptopConfig.MaxPresets - config.Presets.Count))
+                found = found.Take(LaptopConfig.MaxPresets - config.Presets.Count).ToList();
+                if (found.Count == 0) throw new LaptopException($"There is room for {LaptopConfig.MaxPresets} presets.");
+                foreach (var preset in found)
                 {
                     preset.Values = preset.Values.Where(v => allowed.ContainsKey(v.Key)).ToDictionary(v => v.Key, v => allowed[v.Key].Fit(v.Value));
                     preset.Name = Unique(preset.Name);

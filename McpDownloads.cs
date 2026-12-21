@@ -188,44 +188,8 @@ internal static partial class McpTools
         return await DownloadReviewWrite("Add download — Pathweft", "Add download?", rows.ToArray(), async ct =>
         {
             if (RequireEnabledAtApply() is { } off) return off;
-            var gids = new List<string>();
-            var errors = new List<string>();
-            bool unknown = false;
-            foreach (var u in list)
-            {
-                try
-                {
-                    string gid = await McpDownloadsClient.AddUriAsync(u, opts, ct);
-                    if (!string.IsNullOrEmpty(gid)) gids.Add(gid);
-                    else errors.Add($"{u}: {McpDownloadsClient.LastError ?? "no id returned"}");
-                }
-                catch (DownloadUncertainOutcomeException ex) { unknown = true; errors.Add($"{u}: {ex.Message}"); }
-                catch (Exception ex) when (ex is InvalidOperationException or IOException or ArgumentException) { errors.Add($"{u}: {ex.Message}"); }
-            }
-            if (torrent != null)
-            {
-                try
-                {
-                    string gid = await McpDownloadsClient.AddTorrentFileAsync(torrent, opts, ct);
-                    if (!string.IsNullOrEmpty(gid)) gids.Add(gid);
-                    else errors.Add($"{torrent}: {McpDownloadsClient.LastError ?? "no id returned"}");
-                }
-                catch (DownloadUncertainOutcomeException ex) { unknown = true; errors.Add($"{torrent}: {ex.Message}"); }
-                catch (Exception ex) when (ex is InvalidOperationException or IOException or ArgumentException) { errors.Add($"{torrent}: {ex.Message}"); }
-            }
-            int expected = list.Count + (torrent != null ? 1 : 0);
-            int verified = 0;
-            foreach (string gid in gids)
-                if (await McpDownloadsClient.TellStatusAsync(gid, ct) != null) verified++;
-            if (gids.Count > 0) DownloadProgressWatcher.NotifyChanged();
-            object after = new { ids = gids.ToArray(), verified, errors = errors.ToArray() };
-            if (gids.Count == expected && errors.Count == 0)
-                return verified == gids.Count
-                    ? new DownloadChangeWindow.Outcome("Confirmed", $"Added {gids.Count} download{(gids.Count == 1 ? "" : "s")}.", after)
-                    : new DownloadChangeWindow.Outcome("Accepted", $"The service accepted {gids.Count}; {verified} could be read back.", after);
-            if (gids.Count > 0)
-                return new DownloadChangeWindow.Outcome("Partly applied", $"Added {gids.Count} of {expected}" + (unknown ? " (some outcomes unknown)" : "") + ": " + string.Join("; ", errors), after);
-            return new DownloadChangeWindow.Outcome(unknown ? "Unknown" : "Not applied", string.Join("; ", errors), after);
+            var added = await DownloadAdds.AddAsync(McpDownloadsClient, list, torrent, opts, readBack: true, ct);
+            return new DownloadChangeWindow.Outcome(added.State, added.Detail(named: true), new { ids = added.Gids.ToArray(), verified = added.Verified, errors = added.Errors.Select(e => e.Source + ": " + e.Error).ToArray() });
         }, cancel);
     }
 
@@ -234,52 +198,12 @@ internal static partial class McpTools
     {
         Directory.CreateDirectory(targetDir);
         // A link to a .torrent or .metalink is saved as a file: following it would start a torrent without the review.
-        var opts = new Dictionary<string, string> { ["dir"] = targetDir, ["follow-torrent"] = "false", ["follow-metalink"] = "false" };
-        var gids = new List<string>();
-        var errors = new List<string>();
-        bool unknown = false;
-        foreach (var u in list)
-        {
-            try
-            {
-                string gid = await McpDownloadsClient.AddUriAsync(u, opts, cancel);
-                if (!string.IsNullOrEmpty(gid)) gids.Add(gid);
-                else errors.Add(McpDownloadsClient.LastError ?? "no id returned");
-            }
-            catch (DownloadUncertainOutcomeException ex) { unknown = true; errors.Add(ex.Message); }
-            catch (Exception ex) when (ex is InvalidOperationException or IOException or ArgumentException) { errors.Add(ex.Message); }
-        }
-        int verified = 0;
-        foreach (string gid in gids)
-            if (await McpDownloadsClient.TellStatusAsync(gid, cancel) != null) verified++;
-        if (gids.Count > 0) DownloadProgressWatcher.NotifyChanged();
-
-        string state, detail;
-        if (gids.Count == list.Count && errors.Count == 0)
-        {
-            state = verified == gids.Count ? "Confirmed" : "Accepted";
-            detail = $"Applied without review: added {gids.Count} download{(gids.Count == 1 ? "" : "s")} into {targetDir}.";
-        }
-        else if (gids.Count > 0)
-        {
-            state = "Partly applied";
-            detail = $"Applied without review: added {gids.Count} of {list.Count} into {targetDir}" + (unknown ? " (some outcomes unknown)" : "") + ": " + string.Join("; ", errors);
-        }
-        else
-        {
-            state = unknown ? "Unknown" : "Not applied";
-            detail = string.Join("; ", errors);
-        }
+        var added = await DownloadAdds.AddAsync(McpDownloadsClient, list, null, new() { ["dir"] = targetDir, ["follow-torrent"] = "false", ["follow-metalink"] = "false" }, readBack: true, cancel);
         return new
         {
-            enabled = true,
-            applied_without_review = true,
-            state,
-            detail,
-            folder = targetDir,
-            ids = gids.ToArray(),
-            verified,
-            errors = errors.ToArray()
+            enabled = true, applied_without_review = true, state = added.State,
+            detail = "Applied without review. " + added.Detail(named: false, " into " + targetDir),
+            folder = targetDir, ids = added.Gids.ToArray(), verified = added.Verified, errors = added.Errors.Select(e => e.Error).ToArray()
         };
     }
 

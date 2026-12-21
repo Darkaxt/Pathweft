@@ -347,6 +347,11 @@ public partial class MainWindow
         bool written = t.Log.Contains("LENOVO_CPU_METHOD.CPU_Set_LongTerm_PowerLimit value=70");
         await t.Set(new { mode = "balance" });
         check(written && t.Log[^1] == "LENOVO_CPU_METHOD.CPU_Set_LongTerm_PowerLimit value=45", "LN-03 on the older interface leaving Custom puts the new mode's own limits back: " + string.Join("; ", t.Log));
+        await t.Set(new { mode = "custom" }); await t.Preset(new { action = "apply" });
+        int mark = t.Log.Length;
+        await t.Change(s => s["wmi"]["GetSmartFanMode"] = 2);
+        await t.Status();
+        check(t.Log[mark..].SequenceEqual(["LENOVO_CPU_METHOD.CPU_Set_LongTerm_PowerLimit value=45"]), "LN-03 and so does leaving it with Fn+Q while no automatic part is on: " + string.Join("; ", t.Log[mark..]));
     }
 
     static async Task VerifyLaptopKeyboards(string root, string exe, Action<bool, string> check)

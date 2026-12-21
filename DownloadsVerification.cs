@@ -480,16 +480,16 @@ internal static partial class DownloadsVerification
                 {
                     string path = ctx.Request.Url?.AbsolutePath ?? "/";
                     if (path == "/always403.bin") { ctx.Response.StatusCode = 403; ctx.Response.Close(); return; }
-                    if (path == "/protected.bin")
+                    if (path is "/protected.bin" or "/protected.torrent")
                     {
                         string cookie = ctx.Request.Headers["Cookie"] ?? "";
                         if (!cookie.Contains("cf_clearance=ok123")) { ctx.Response.StatusCode = 403; ctx.Response.Close(); return; }
                     }
                     ctx.Response.AddHeader("Accept-Ranges", "bytes");
-                    if (path == "/slow.bin")
+                    if (path is "/slow.bin" or "/pane.bin")
                     {
-                        ctx.Response.ContentLength64 = data128k.Length * 4L;
-                        for (int i = 0; i < 16 && !cancel.IsCancellationRequested; i++)
+                        ctx.Response.ContentLength64 = data128k.Length * (path == "/pane.bin" ? 12L : 4L);
+                        for (int i = 0; i < (path == "/pane.bin" ? 48 : 16) && !cancel.IsCancellationRequested; i++)
                         {
                             await ctx.Response.OutputStream.WriteAsync(data128k.AsMemory(0, 32 * 1024), cancel);
                             await Task.Delay(250, cancel);
@@ -497,8 +497,10 @@ internal static partial class DownloadsVerification
                         ctx.Response.Close();
                         return;
                     }
-                    ctx.Response.ContentLength64 = data128k.Length;
-                    await ctx.Response.OutputStream.WriteAsync(data128k, cancel);
+                    // DL-11: a link to a .torrent answers a real one, which the engine would follow.
+                    byte[] whole = path.EndsWith(".torrent", StringComparison.Ordinal) && linkedTorrent != null ? linkedTorrent : data128k;
+                    ctx.Response.ContentLength64 = whole.Length;
+                    await ctx.Response.OutputStream.WriteAsync(whole, cancel);
                     ctx.Response.Close();
                 }
                 catch { try { ctx.Response.Abort(); } catch { } }

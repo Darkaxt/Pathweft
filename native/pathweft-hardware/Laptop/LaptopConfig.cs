@@ -35,7 +35,7 @@ internal sealed class LaptopConfig
     /// The power source the rule last acted on, so a change while the service was off is noticed.
     public string LastSource { get; set; }
 
-    public LaptopPreset ActivePreset => Presets.FirstOrDefault(p => p.Id == Active) ?? Presets.FirstOrDefault();
+    [System.Text.Json.Serialization.JsonIgnore] public LaptopPreset ActivePreset => Presets.FirstOrDefault(p => p.Id == Active) ?? Presets.FirstOrDefault();
 
     public LaptopConfig Normalize()
     {

@@ -131,7 +131,7 @@ internal sealed class FakeLenovoHost(string file) : ILenovoHost
         }
     }
 
-    public ILenovoLights Lights(int length) => (int?)Load()["lights"]?["length"] == length ? new Device(this, length) : null;
+    public ILenovoLights Lights(int length, int skip) => skip == 0 && (int?)Load()["lights"]?["length"] == length ? new Device(this, length) : null;
 
     /// The per-key device answers each request about brightness, profile and logo from "lights" and keeps what is set.
     private sealed class Device(FakeLenovoHost owner, int length) : ILenovoLights

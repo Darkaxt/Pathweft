@@ -53,7 +53,8 @@ internal interface ILenovoHost : IDisposable
     List<Dictionary<string, object>> Rows(string cls, params string[] fields);
     /// One control code of Lenovo's energy driver; throws WmiUnavailableException when the driver is missing.
     uint Energy(uint code, uint input);
-    ILenovoLights Lights(int length);
+    /// The device with this report length after skipping that many matches, or null.
+    ILenovoLights Lights(int length, int skip);
     (bool Ac, bool Saver, bool Battery) SystemPower();
     void SetWindowsMode(Guid active, Guid adapter, Guid battery);
     /// Other tools that control the same hardware and are running now.
@@ -151,7 +152,7 @@ internal sealed class LenovoHost : ILenovoHost
         }
     }
 
-    public ILenovoLights Lights(int length)
+    public ILenovoLights Lights(int length, int skip)
     {
         foreach (string path in Native.HidPaths("vid_048d"))
         {
@@ -161,7 +162,7 @@ internal sealed class LenovoHost : ILenovoHost
                 var attributes = new Native.HidAttributes { Size = Marshal.SizeOf<Native.HidAttributes>() };
                 // Four zones: product C9xx; the per-key device is told by its report length and its own compatibility answer.
                 if (Native.HidD_GetAttributes(handle, ref attributes) && attributes.VendorId == 0x048D
-                    && (length != LenovoKeyboard.ZoneReport || (attributes.ProductId & 0xFF00) == 0xC900) && Native.FeatureLength(handle) == length)
+                    && (length != LenovoKeyboard.ZoneReport || (attributes.ProductId & 0xFF00) == 0xC900) && Native.FeatureLength(handle) == length && skip-- == 0)
                     return new LightsDevice(handle, length);
             }
             handle.Dispose();
