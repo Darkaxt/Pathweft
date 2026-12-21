@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using System.Globalization;
 using System.Windows;
 using System.Windows.Automation;
@@ -16,16 +17,34 @@ namespace FileExplorer.Thermals;
 // generic layout later.
 internal sealed class ComponentsMap : FrameworkElement
 {
-    internal sealed record Box(string Kind, string Name, Rect Area, double? Temp, (int Warn, int Hot) Limits, string Detail);
+    internal sealed record Box(string Kind, string Name, Rect Area, double? Temp, (int Warn, int Hot) Limits, string Detail, string Bus = null, double? Rpm = null, double? MaxRpm = null);
+    private sealed record RotorItem(string Key, DrawingVisual Visual, RotateTransform Rotate, double DegPerSec);
 
     const double W = 1000, H = 600;
+    readonly VisualCollection visuals;
+    readonly List<RotorItem> rotors = [];
+    readonly Dictionary<string, double> rotorAngles = [];
     HardwareSnapshot now;
     CoolerSnapshot cooler;
     ThermalsSettings.Values settings = ThermalsSettings.Read();
     Box[] boxes = [];
     Box hover;
+    bool animating;
+    long lastTick;
 
-    internal ComponentsMap() { ClipToBounds = true; MinHeight = 260; AutomationProperties.SetName(this, "Components map"); }
+    internal ComponentsMap()
+    {
+        visuals = new(this);
+        ClipToBounds = true; MinHeight = 260;
+        AutomationProperties.SetName(this, "Components map");
+        IsVisibleChanged += (_, _) => UpdateAnimation();
+        Loaded += (_, _) => UpdateAnimation();
+        Unloaded += (_, _) => StopAnimation();
+    }
+
+    protected override int VisualChildrenCount => visuals.Count;
+    protected override Visual GetVisualChild(int index) => visuals[index];
+
     internal Box[] Boxes => boxes;
     /// The cool-to-hot scale with its labels and the board, as last drawn (verification).
     internal Rect LegendBounds { get; private set; } = Rect.Empty;
@@ -37,7 +56,88 @@ internal sealed class ComponentsMap : FrameworkElement
         boxes = Layout();
         // The part under the pointer now, not the first one of the same name (two drives or modules can share one).
         if (hover != null) hover = IsMouseOver ? Hit(Mouse.GetPosition(this)) : null;
+        RebuildRotors();
         InvalidateVisual();
+    }
+
+    protected override void OnRenderSizeChanged(SizeChangedInfo sizeInfo)
+    {
+        base.OnRenderSizeChanged(sizeInfo);
+        RebuildRotors();
+    }
+
+    static double RotorDegPerSec(double? rpm, double? max) => rpm is > 0 ? Math.Clamp(rpm.Value / (max is > 0 ? max.Value : 5000.0), 0, 1) * 720.0 : 0;
+
+    void RebuildRotors()
+    {
+        visuals.Clear();
+        rotors.Clear();
+        if (boxes.Length == 0 || ActualWidth < 200 || ActualHeight < 120) { UpdateAnimation(); return; }
+        Color accent = Find("Accent", Colors.SteelBlue);
+        foreach (var b in boxes)
+        {
+            if (b.Kind is not ("cooler" or "fan" or "part_fan")) continue;
+            var area = Map(b.Area);
+            double radius = b.Kind == "part_fan" ? area.Width / 2 : area.Width * 0.36;
+            if (radius < 2) continue;
+            var centre = new Point(area.X + area.Width / 2, area.Y + area.Height / 2);
+            var hubFill = new SolidColorBrush(Color.FromArgb(0x48, accent.R, accent.G, accent.B)); hubFill.Freeze();
+            var pen = new Pen(new SolidColorBrush(Color.FromArgb(b == hover ? (byte)0xFF : (byte)0xC0, accent.R, accent.G, accent.B)), b == hover ? 1.8 : 1.1); pen.Freeze();
+            var rotor = ComponentShapes.FanRotor(radius);
+            var visual = new DrawingVisual();
+            using (var dc = visual.RenderOpen())
+            {
+                if (rotor.Body != null) dc.DrawGeometry(hubFill, null, rotor.Body);
+                if (rotor.Outline != null) dc.DrawGeometry(null, pen, rotor.Outline);
+            }
+            string key = b.Kind + "|" + b.Name;
+            var rotate = new RotateTransform(rotorAngles.GetValueOrDefault(key));
+            var group = new TransformGroup();
+            group.Children.Add(rotate);
+            group.Children.Add(new TranslateTransform(centre.X, centre.Y));
+            visual.Transform = group;
+            visuals.Add(visual);
+            rotors.Add(new(key, visual, rotate, RotorDegPerSec(b.Rpm, b.MaxRpm)));
+        }
+        UpdateAnimation();
+    }
+
+    void UpdateAnimation()
+    {
+        bool enabled = SystemParameters.ClientAreaAnimation;
+#if DEBUG
+        if (AnimationsEnabledForVerification != null) enabled = AnimationsEnabledForVerification();
+#endif
+        bool want = IsVisible && IsLoaded && enabled && rotors.Any(r => r.DegPerSec > 0);
+        if (want && !animating) { animating = true; lastTick = Stopwatch.GetTimestamp(); CompositionTarget.Rendering += OnFrame; }
+        else if (!want && animating) StopAnimation();
+    }
+
+    void StopAnimation()
+    {
+        if (!animating) return;
+        animating = false;
+        CompositionTarget.Rendering -= OnFrame;
+    }
+
+    void OnFrame(object sender, EventArgs e)
+    {
+        long nowTick = Stopwatch.GetTimestamp();
+        double dt = Math.Min(0.1, Stopwatch.GetElapsedTime(lastTick, nowTick).TotalSeconds);
+        lastTick = nowTick;
+        AdvanceRotors(dt);
+    }
+
+    void AdvanceRotors(double dt)
+    {
+        if (dt <= 0) return;
+        foreach (var r in rotors)
+        {
+            if (r.DegPerSec <= 0) continue;
+            double next = (r.Rotate.Angle + r.DegPerSec * dt) % 360.0;
+            r.Rotate.Angle = next;
+            rotorAngles[r.Key] = next;
+        }
     }
 
     static string T(double? t) => t is { } v ? v.ToString("0", CultureInfo.CurrentCulture) + "°C" : null;
@@ -79,7 +179,7 @@ internal sealed class ComponentsMap : FrameworkElement
         if (cores.Length > 0)
         {
             int cols = (int)Math.Ceiling(Math.Sqrt(cores.Length)), rows = (int)Math.Ceiling(cores.Length / (double)cols);
-            double cw = 220.0 / cols, ch = 150.0 / rows;
+            double cw = 220.0 / cols, ch = 146.0 / rows;
             for (int i = 0; i < cores.Length; i++)
                 list.Add(new("cpu_core", cores[i].Name, new(100 + i % cols * cw + 2, 180 + i / cols * ch + 2, cw - 4, ch - 4), cores[i].Temp, (settings.CpuWarn, settings.CpuHot), null));
         }
@@ -103,20 +203,20 @@ internal sealed class ComponentsMap : FrameworkElement
             // A drive reports its own internal sensor (the controller under load), not the case surface you touch; a drive
             // whose USB bridge passes only its thresholds has no reading and shows none, never a threshold.
             list.Add(new("storage", DriveName(drives[i].Name, drives[i].Bus == "usb"), new(640, 90 + i * drivePitch, 300, drivePitch * 50 / 66), drives[i].Temp, (55, 70),
-                (drives[i].Temp == null ? "No temperature from the drive" : "Drive's internal sensor") + (drives[i].Bus == "usb" ? " · USB" : "")));
+                (drives[i].Temp == null ? "No temperature from the drive" : "Drive's internal sensor") + (drives[i].Bus == "usb" ? " · USB" : ""), Bus: drives[i].Bus));
         // The laptop's CPU and GPU fans sit on their own part (PartFanArea), with their speed and percent of top speed.
         foreach (var f in r.Fans)
-            if (f.Rpm is { } rpm && PartFanArea(f.Name, cores.Length > 0) is { } on) list.Add(new("part_fan", f.Name, on, null, (0, 0), Speed(rpm, f.Max)));
+            if (f.Rpm is { } rpm && PartFanArea(f.Name, cores.Length > 0) is { } on) list.Add(new("part_fan", f.Name, on, null, (0, 0), Speed(rpm, f.Max), Rpm: rpm, MaxRpm: f.Max));
         // Fans: the cooler first (Pathweft's control or THRM), then the board's other fans; up to four, spread
         // evenly and centred both ways in the Fans section, each with its speed and its percent of its top speed.
-        var fans = new List<(string Name, string Detail)>();
-        if (cooler is { State: CoolerState.Connected } c) fans.Add((c.Name, c.Rpm is int crpm ? Speed(crpm, c.TopRpm ?? CoolerClient.TopRpm) : null));
-        foreach (var f in r.Fans) if (f.Rpm is { } rpm && PartFanArea(f.Name) == null) fans.Add((f.Name, Speed(rpm, f.Max)));
+        var fans = new List<(string Name, string Detail, double? Rpm, double? Max)>();
+        if (cooler is { State: CoolerState.Connected } c) fans.Add((c.Name, c.Rpm is int crpm ? Speed(crpm, c.TopRpm ?? CoolerClient.TopRpm) : null, c.Rpm, c.TopRpm ?? CoolerClient.TopRpm));
+        foreach (var f in r.Fans) if (f.Rpm is { } rpm && PartFanArea(f.Name) == null) fans.Add((f.Name, Speed(rpm, f.Max), rpm, f.Max));
         int shown = Math.Min(4, fans.Count);
         double cell = FansArea.Width / Math.Max(1, shown), size = Math.Min(64, cell - 16), top = FansArea.Y + (FansArea.Height - size - FanLabels) / 2;
         for (int i = 0; i < shown; i++)
             list.Add(new(i == 0 && cooler is { State: CoolerState.Connected } ? "cooler" : "fan", fans[i].Name,
-                new(FansArea.X + cell * (i + 0.5) - size / 2, top, size, size), null, (0, 0), fans[i].Detail));
+                new(FansArea.X + cell * (i + 0.5) - size / 2, top, size, size), null, (0, 0), fans[i].Detail, Rpm: fans[i].Rpm, MaxRpm: fans[i].Max));
         return list.ToArray();
     }
 
@@ -146,17 +246,45 @@ internal sealed class ComponentsMap : FrameworkElement
     {
         base.OnMouseMove(e);
         var hit = Hit(e.GetPosition(this));
-        if (hit != hover) { hover = hit; InvalidateVisual(); }
+        if (hit != hover)
+        {
+            bool fanChanged = hover?.Kind is "cooler" or "fan" or "part_fan" || hit?.Kind is "cooler" or "fan" or "part_fan";
+            hover = hit;
+            if (fanChanged) RebuildRotors();
+            InvalidateVisual();
+        }
     }
     /// The part under a point; none on an empty map (a lost snapshot), where Map would scale Rect.Empty's infinite size.
     internal Box Hit(Point at) => boxes.Length == 0 ? null : boxes.Skip(1).LastOrDefault(b => Map(b.Area).Contains(at)) ?? (Map(boxes[0].Area).Contains(at) ? boxes[0] : null);
-    protected override void OnMouseLeave(MouseEventArgs e) { base.OnMouseLeave(e); if (hover != null) { hover = null; InvalidateVisual(); } }
+    protected override void OnMouseLeave(MouseEventArgs e)
+    {
+        base.OnMouseLeave(e);
+        if (hover != null)
+        {
+            bool fanChanged = hover.Kind is "cooler" or "fan" or "part_fan";
+            hover = null;
+            if (fanChanged) RebuildRotors();
+            InvalidateVisual();
+        }
+    }
 
     internal static string Describe(Box b) => string.Join(" · ", new[] { b.Name, T(b.Temp), b.Detail }.Where(s => !string.IsNullOrEmpty(s)));
+
+    static void DrawShape(DrawingContext dc, ComponentShapes.Parts shape, Point origin, Brush fill, Pen mainPen, Pen detailPen)
+    {
+        dc.PushTransform(new TranslateTransform(origin.X, origin.Y));
+        if (shape.Body != null && fill != null) dc.DrawGeometry(fill, null, shape.Body);
+        if (shape.Outline != null) dc.DrawGeometry(null, mainPen, shape.Outline);
+        if (shape.Detail != null) dc.DrawGeometry(null, detailPen, shape.Detail);
+        dc.Pop();
+    }
 
     protected override void OnRender(DrawingContext dc)
     {
         base.OnRender(dc);
+#if DEBUG
+        OnRenderCountForVerification++;
+#endif
         dc.DrawRectangle(Brushes.Transparent, null, new Rect(RenderSize));
         if (boxes.Length == 0 || ActualWidth < 200 || ActualHeight < 120) return;
         var (scale, _, _) = Fit();
@@ -178,20 +306,15 @@ internal sealed class ComponentsMap : FrameworkElement
         foreach (var b in boxes)
         {
             var area = Map(b.Area);
-            Color edge = b.Temp is { } t ? Heat(t, b.Limits) : b.Kind is "cooler" or "fan" or "part_fan" ?Find("Accent", Colors.SteelBlue) : mutedColor;
+            Color edge = b.Temp is { } t ? Heat(t, b.Limits) : b.Kind is "cooler" or "fan" or "part_fan" ? Find("Accent", Colors.SteelBlue) : mutedColor;
             byte fill = b.Kind switch { "board" => 0x14, "cpu_core" or "gpu_memory" => 0x90, _ => 0x40 };
             var brush = new SolidColorBrush(b.Temp != null || b.Kind == "cpu_core" ? Color.FromArgb(fill, edge.R, edge.G, edge.B) : Color.FromArgb(b.Kind == "board" ? (byte)0 : (byte)0x60, surface.R, surface.G, surface.B));
             var pen = new Pen(new SolidColorBrush(Color.FromArgb(b == hover ? (byte)0xFF : (byte)0xB0, edge.R, edge.G, edge.B)), b == hover ? 2 : 1);
+            var detailPen = new Pen(new SolidColorBrush(Color.FromArgb(b == hover ? (byte)0xC0 : (byte)0x78, edge.R, edge.G, edge.B)), b == hover ? 1.1 : 0.85);
             if (b.Kind is "cooler" or "fan" or "part_fan")
             {
-                var centre = new Point(area.X + area.Width / 2, area.Y + area.Height / 2); double radius = area.Width / 2;
-                dc.DrawEllipse(brush, pen, centre, radius, radius);
-                for (int k = 0; k < 3; k++)
-                {
-                    double angle = k * 2 * Math.PI / 3 + 0.4;
-                    dc.DrawLine(pen, new(centre.X + Math.Cos(angle) * radius * 0.2, centre.Y + Math.Sin(angle) * radius * 0.2), new(centre.X + Math.Cos(angle + 0.6) * radius * 0.85, centre.Y + Math.Sin(angle + 0.6) * radius * 0.85));
-                }
-                dc.DrawEllipse(pen.Brush, null, centre, radius * 0.18, radius * 0.18);
+                var centre = new Point(area.X + area.Width / 2, area.Y + area.Height / 2);
+                if (b.Kind != "part_fan") DrawShape(dc, ComponentShapes.FanFrame(area.Size), area.TopLeft, brush, pen, detailPen);
                 if (b.Kind == "part_fan")
                 {
                     // The speed centred under the fan; the name shows on hover.
@@ -203,38 +326,54 @@ internal sealed class ComponentsMap : FrameworkElement
                 if (b.Detail != null) Text(dc, b.Detail, new(centre.X, area.Bottom + 6 + font * 1.3), muted, font * 0.9, centred: true, width: labelWidth);
                 continue;
             }
-            double radiusCorner = b.Kind == "board" ? 18 * scale : 6 * scale;
-            dc.DrawRoundedRectangle(brush, pen, area, radiusCorner, radiusCorner);
             switch (b.Kind)
             {
                 case "board":
+                    dc.DrawRoundedRectangle(brush, pen, area, 18 * scale, 18 * scale);
                     Text(dc, b.Temp is { } bt ? "Board " + T(bt) : "Board", new(area.X + 16 * scale, area.Y + 12 * scale), muted, font);
                     break;
-                case "cpu" or "gpu":
-                    Text(dc, b.Name, new(area.X + 14 * scale, area.Y + 10 * scale), ink, font);
-                    Text(dc, T(b.Temp) ?? "--°C", new(area.X + 14 * scale, area.Y + 10 * scale + font * 1.4), ink, big);
-                    if (b.Detail != null) Text(dc, b.Detail, new(area.X + 14 * scale, area.Y + 14 * scale + font * 1.4 + big * 1.3), muted, font * 0.9, width: (b.Kind == "gpu" ? 230 : 230) * scale);
+                case "cpu":
+                    DrawShape(dc, ComponentShapes.CpuPackage(area.Size), area.TopLeft, brush, pen, detailPen);
+                    double padX = area.Width * 0.10, padY = area.Height * 0.09;
+                    Text(dc, b.Name, new(area.X + padX, area.Y + padY), ink, font);
+                    Text(dc, T(b.Temp) ?? "--°C", new(area.X + padX, area.Y + padY + font * 1.4), ink, big);
+                    if (b.Detail != null) Text(dc, b.Detail, new(area.X + padX, area.Y + padY + 4 * scale + font * 1.4 + big * 1.3), muted, font * 0.9, width: area.Width * 0.80);
+                    break;
+                case "gpu":
+                    DrawShape(dc, ComponentShapes.GpuBoard(area.Size), area.TopLeft, brush, pen, detailPen);
+                    Text(dc, b.Name, new(area.X + 16 * scale, area.Y + 12 * scale), ink, font);
+                    Text(dc, T(b.Temp) ?? "--°C", new(area.X + 16 * scale, area.Y + 12 * scale + font * 1.4), ink, big);
+                    if (b.Detail != null) Text(dc, b.Detail, new(area.X + 16 * scale, area.Y + 16 * scale + font * 1.4 + big * 1.3), muted, font * 0.9, width: 220 * scale);
                     break;
                 case "cpu_core":
+                    dc.DrawRoundedRectangle(brush, pen, area, 4 * scale, 4 * scale);
                     if (area.Width > 34 && area.Height > 20) Text(dc, T(b.Temp), new(area.X + area.Width / 2, area.Y + area.Height / 2 - font * 0.6), ink, font * 0.9, centred: true, width: area.Width);
                     break;
                 case "memory":
+                    DrawShape(dc, ComponentShapes.Dimm(area.Size), area.TopLeft, brush, pen, detailPen);
                     if (b == boxes.First(x => x.Kind == "memory"))
                     {
                         Text(dc, "Memory", new(area.X, area.Y - font * 1.6), ink, font);
                         if (b.Detail != null) Text(dc, b.Detail, new(area.X, Map(new Rect(0, 360, 0, 0)).Y), muted, font * 0.9, width: 200 * scale);
                     }
-                    if (b.Temp != null) Text(dc, T(b.Temp), new(area.X + area.Width / 2, area.Y + area.Height / 2), ink, font * 0.85, centred: true, width: area.Width + 20);
+                    if (b.Temp != null) Text(dc, T(b.Temp), new(area.X + area.Width / 2, area.Y + area.Height / 2 - font * 0.6), ink, font * 0.85, centred: true, width: area.Width + 20);
                     break;
                 case "storage":
-                    Text(dc, b.Name, new(area.X + 12 * scale, area.Y + area.Height / 2 - font * 0.65), ink, font, width: 200 * scale);
                     string driveTemp = T(b.Temp) ?? "--°C";
                     double tempX = area.Right - 12 * scale - Measure(driveTemp, font);
+                    bool usb = b.Bus == "usb";
+                    double leftPad = usb ? area.Width * 0.16 : 16 * scale;
+                    double rightLimit = usb ? tempX - 10 * scale - Measure("USB", font * 0.85) - 8 * scale : tempX - 8 * scale;
+                    double chipsLeft = area.Width * 0.48, chipsRight = area.Width * 0.81;
+                    bool showChips = b.Bus is not ("usb" or "sata") && leftPad + Measure(b.Name, font) + 8 * scale < chipsLeft && area.X + chipsRight + 6 * scale < tempX;
+                    DrawShape(dc, ComponentShapes.Get(ComponentShapes.DriveShape(b.Bus, showChips), area.Size), area.TopLeft, brush, pen, detailPen);
+                    double nameWidth = showChips ? Math.Max(10, chipsLeft - leftPad - 6 * scale) : Math.Max(10, rightLimit - (area.X + leftPad));
+                    Text(dc, b.Name, new(area.X + leftPad, area.Y + area.Height / 2 - font * 0.65), ink, font, width: nameWidth);
                     Text(dc, driveTemp, new(tempX, area.Y + area.Height / 2 - font * 0.65), ink, font);
-                    if (b.Detail?.EndsWith("USB", StringComparison.Ordinal) == true)
-                        Text(dc, "USB", new(tempX - 10 * scale - Measure("USB", font * 0.85), area.Y + area.Height / 2 - font * 0.55), muted, font * 0.85);
+                    if (usb) Text(dc, "USB", new(tempX - 10 * scale - Measure("USB", font * 0.85), area.Y + area.Height / 2 - font * 0.55), muted, font * 0.85);
                     break;
                 case "gpu_memory":
+                    DrawShape(dc, ComponentShapes.Chip(area.Size), area.TopLeft, brush, pen, detailPen);
                     break;
             }
         }
@@ -266,6 +405,16 @@ internal sealed class ComponentsMap : FrameworkElement
         if (width > 0) f.MaxTextWidth = Math.Max(10, width);
         dc.DrawText(f, centred ? new(at.X - Math.Min(f.Width, width > 0 ? width : f.Width) / 2, at.Y) : at);
     }
+
+#if DEBUG
+    internal Func<bool> AnimationsEnabledForVerification { get; set; }
+    internal bool IsAnimatingForVerification => animating;
+    internal int OnRenderCountForVerification { get; private set; }
+    internal int RotorCountForVerification => rotors.Count;
+    internal double RotorAngleForVerification(string key) => rotorAngles.GetValueOrDefault(key);
+    internal void StepRotorsForVerification(double seconds) { if (animating) AdvanceRotors(seconds); }
+    internal void RefreshAnimationForVerification() => UpdateAnimation();
+#endif
 }
 
 /// The Components tab: the map, read once a second while shown.

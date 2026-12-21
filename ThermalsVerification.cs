@@ -520,6 +520,7 @@ public partial class MainWindow
             var componentsMap = components.MapForVerification;
             check(!componentsMap.LegendBounds.IsEmpty && componentsMap.BoardBounds.Contains(componentsMap.LegendBounds),
                 "THERM-23 the cool-to-hot scale with its labels stays inside the board: " + componentsMap.LegendBounds + " in " + componentsMap.BoardBounds);
+            VerifyShapes57(componentsMap, check);
             CaptureNetwork("thermals-components");
             performance.ThermalsTabForVerification(3); await Settle();
             var cooling = performance.CoolingViewForVerification;

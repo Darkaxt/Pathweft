@@ -8,9 +8,9 @@ namespace Pathweft.Hardware;
 
 /// Max is the fan's top speed when the source reports it (THERM-23 shows the speed as a percent of it).
 internal sealed record Fan(string Name, float Rpm, float? Max = null);
-/// THERM-23: one component's temperature for the Components map: kind cpu_core, memory, storage or board.
-/// Bus is "usb" for a drive Windows reports as connected over USB. Temp is null for a drive that lists temperature
-/// sensors but reports none of them (a USB bridge that passes only the drive's thresholds).
+/// THERM-23, THERM-57: one component's temperature for the Components map: kind cpu_core, memory, storage or board.
+/// Bus is "nvme", "sata" or "usb" for a drive Windows identifies on that bus, else null. Temp is null for a drive that
+/// lists temperature sensors but reports none of them (a USB bridge that passes only the drive's thresholds).
 internal sealed record Part(string Kind, string Name, float? Temp, string Bus = null, int? Disk = null);
 /// THERM-31 (THRM CollectTemperatureSensors): one temperature sensor of the CPU or the chosen graphics card, as THRM keys it.
 internal sealed record TempSensor(string Key, string Name, int Temp);
@@ -315,11 +315,11 @@ internal sealed class SensorReader : IDisposable
                 float? reading = PartSensors.Drive(temperatures);
                 // THERM-36 (issue 127): a USB drive whose bridge passes no reading (no sensors, or only thresholds) takes the
                 // drive watch's fresh one for the same disk number and Windows name; LibreHardwareMonitor's own comes first.
-                if (reading == null && disk?.Usb == true && number is int usb) reading = DriveWatch.Current?.Temperature(usb, disk?.Name);
+                if (reading == null && disk?.Bus == "usb" && number is int usb) reading = DriveWatch.Current?.Temperature(usb, disk?.Name);
                 if (temperatures.Length == 0 && reading == null) continue;
                 // THERM-23: some USB bridges report a name of padding or control characters; then Windows' own name for the disk.
                 string name = CleanName(h.Name) is { Length: > 0 } own ? own : CleanName(disk?.Name);
-                parts.Add(new("storage", name, reading, disk?.Usb == true ? "usb" : null, number));
+                parts.Add(new("storage", name, reading, disk?.Bus, number));
             }
         }
         foreach (var s in boardSensors.Where(s => s.SensorType == SensorType.Temperature && Plausible(s.Value) && !PartSensors.Threshold(s.Name)))

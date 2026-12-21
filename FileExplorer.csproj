@@ -96,6 +96,8 @@
     <Compile Include="tests\UpdateProgressObserver.cs" Condition="'$(Configuration)' == 'Debug'" />
     <!-- THERM-23: the thermals scenario checks the hardware service's choice of a part's reading. -->
     <Compile Include="native\pathweft-hardware\PartSensors.cs" Condition="'$(Configuration)' == 'Debug'" />
+    <!-- THERM-57: and its STORAGE_BUS_TYPE mapping for drive shapes. -->
+    <Compile Include="native\pathweft-hardware\DiskIdentity.cs" Condition="'$(Configuration)' == 'Debug'" />
     <!-- THERM-36, THERM-37: and its drive logs and media error baseline. -->
     <Compile Include="native\pathweft-hardware\DriveData.cs" Condition="'$(Configuration)' == 'Debug'" />
     <!-- THERM-40: and its thermal response filter, steady observer and learning math. -->
