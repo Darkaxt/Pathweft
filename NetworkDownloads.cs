@@ -32,7 +32,7 @@ internal sealed partial class PerformancePanel
     internal DownloadsClient DownloadsClientInstance = DownloadsClient.Shared;
     Button downloadsCard;
     readonly TextBlock downloadsCardValue = new(), downloadsCardText = new();
-    readonly NetworkWidgetBar downloadsCardBar = new();
+    readonly Grid downloadsCardBar = new() { Height = 6, VerticalAlignment = VerticalAlignment.Center };
     readonly Grid downloadsPage = new();
     readonly ListView downloadsList = new() { BorderThickness = new Thickness(0), Background = Brushes.Transparent };
     readonly Border downloadsStoppedBanner = new() { Visibility = Visibility.Collapsed, Padding = new Thickness(12, 8, 12, 8), Margin = new Thickness(0, 0, 0, 8), CornerRadius = new CornerRadius(6) };

@@ -612,7 +612,7 @@ internal sealed class DownloadsClient
         catch (InvalidOperationException ex) { LastError = ex.Message; cleared = false; }
         var parts = new List<string>();
         if (err != null) parts.Add(err);
-        if (kept.Count > 0) parts.Add("Kept (not proven to be this download's files): " + string.Join(", ", kept.Select(Path.GetFileName)));
+        if (kept.Count > 0) parts.Add("Kept (not proven to be this download's files): " + string.Join(", ", kept.Select(k => Path.GetFileName(k))));
         if (failed.Count > 0) parts.Add("Could not delete: " + string.Join("; ", failed.Select(f => $"{Path.GetFileName(f.Path)} ({f.Error})")));
         if (!cleared) parts.Add("The download stopped but its row " + (uncertain ? "may not have been cleared" : "could not be cleared") + (LastError == null ? "." : ": " + LastError));
         return new DownloadDeleteResult(cleared, deleted.ToArray(), failed.ToArray(), parts.Count == 0 ? null : string.Join(" ", parts),

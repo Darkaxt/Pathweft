@@ -290,17 +290,17 @@ internal static class DownloadsVerification
             async Task<string> Mcp(string tool, object args) => JsonSerializer.Serialize(await McpTools.Query(tool,
                 JsonDocument.Parse(JsonSerializer.Serialize(args)).RootElement, CancellationToken.None));
             DownloadChangeWindow.ShownForVerification = w => w.ApplyForVerification();
-            string paused = await Mcp("download_pause", new { id = reviewGid });
-            bool pausedOk = paused.Contains("\"Confirmed\"") && (await client.TellStatusAsync(reviewGid))?.Status == "paused";
-            string resumed = await Mcp("download_resume", new { id = reviewGid });
-            bool resumedOk = resumed.Contains("\"Confirmed\"") && (await client.TellStatusAsync(reviewGid))?.Status is "active" or "waiting" or "complete";
+            string pauseAnswer = await Mcp("download_pause", new { id = reviewGid });
+            bool pausedOk = pauseAnswer.Contains("\"Confirmed\"") && (await client.TellStatusAsync(reviewGid))?.Status == "paused";
+            string resumeAnswer = await Mcp("download_resume", new { id = reviewGid });
+            bool resumedOk = resumeAnswer.Contains("\"Confirmed\"") && (await client.TellStatusAsync(reviewGid))?.Status is "active" or "waiting" or "complete";
             DownloadChangeWindow.ShownForVerification = _ => Task.CompletedTask;
             string removeDeclined = await Mcp("download_remove", new { id = reviewGid });
             bool stillThere = removeDeclined.Contains("\"Declined\"") && !await GoneAsync(client, reviewGid);
             DownloadChangeWindow.ShownForVerification = w => w.ApplyForVerification();
-            string removed = await Mcp("download_remove", new { id = reviewGid });
+            string removeAnswer = await Mcp("download_remove", new { id = reviewGid });
             DownloadChangeWindow.ShownForVerification = null;
-            bool removedOk = removed.Contains("\"Confirmed\"") && await GoneAsync(client, reviewGid);
+            bool removedOk = removeAnswer.Contains("\"Confirmed\"") && await GoneAsync(client, reviewGid);
             Check(pausedOk && resumedOk && stillThere && removedOk,
                 $"DL-08 MCP pause, resume and remove change the download only after Apply and read back (pause={pausedOk}, resume={resumedOk}, decline={stillThere}, remove={removedOk})");
 
