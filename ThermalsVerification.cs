@@ -1833,8 +1833,8 @@ public partial class MainWindow
             // The thermal response filter falls from the earlier hot readings with a 14 s time constant; learning starts once the
             // fan has settled at the curve's speed, so the check measures the first noise-weighted step, not the filter's start.
             CoolerInfo settledAt = null;
-            bool settled = await Until(async () => (settledAt = await CoolerStatusNow()) is { ControlTemp: 60, CommandedRpm: int rpm } && Math.Abs(rpm - 2250) <= 49, 120000);
-            check(settled, $"THERM-31 the fan settles at the noise test curve's 2,250 RPM before learning starts: {settledAt?.ControlTemp} / {settledAt?.CommandedRpm}");
+            bool noiseSettled = await Until(async () => (settledAt = await CoolerStatusNow()) is { ControlTemp: 60, CommandedRpm: int rpm } && Math.Abs(rpm - 2250) <= 49, 120000);
+            check(noiseSettled, $"THERM-31 the fan settles at the noise test curve's 2,250 RPM before learning starts: {settledAt?.ControlTemp} / {settledAt?.CommandedRpm}");
             await CoolerClient.SetAsync(new { learning = true }, CancellationToken.None);
             CoolerInfo quieter = null;
             bool stepped = await Until(async () => (quieter = await CoolerStatusNow())?.Config?.Active is { Offsets: { Length: 2 } o } && o[1] != 0, 60000);
