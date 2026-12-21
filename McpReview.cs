@@ -15,6 +15,8 @@ internal static class McpReview
     internal static TimeSpan Wait=TimeSpan.FromMinutes(10);
     internal const string Asked="Asked by an agent through Pathweft's MCP";
     static Dispatcher ui;static Thread uiThread;static readonly object sync=new();
+    // True on the review thread: its App raises Startup there too, and must not build the main window (App.OnStartup).
+    [ThreadStatic] internal static bool IsReviewThread;
 
     static Dispatcher Ui()
     {
@@ -26,6 +28,7 @@ internal static class McpReview
             {
                 try
                 {
+                    IsReviewThread=true;
                     var app=new App{ShutdownMode=ShutdownMode.OnExplicitShutdown};app.InitializeComponent();
                     Appearance.Initialize();
                     ready.SetResult(Dispatcher.CurrentDispatcher);

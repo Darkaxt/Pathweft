@@ -256,7 +256,7 @@ public partial class App : Application
         MenuIcons.Register(); // MENU-12: every Pathweft menu command has an icon
         // MCP-11: the MCP server's review windows run on an App of their own (McpReview.Ui), whose dispatcher still raises
         // Startup; that App hosts only the review windows, never the main window, indexing or the Control D collector.
-        if (e.Args.Contains("--performance-mcp")) { base.OnStartup(e); return; }
+        if (e.Args.Contains("--performance-mcp") || McpReview.IsReviewThread) { base.OnStartup(e); return; }
 
         // Window-less Win+E catcher (see Agent.cs); never opens the main window.
         if (e.Args.Contains("--agent"))
