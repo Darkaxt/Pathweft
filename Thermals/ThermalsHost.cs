@@ -103,13 +103,16 @@ internal sealed class ThermalsHost : IDisposable
         if (disposed) return;
         settings = ThermalsSettings.Read();
         if (!settings.CoolerAccent) accentSettle.Observe(Environment.TickCount64, null);
-        if (settings.Alerts && tray == null)
+        // The tray icon (left click: the thermals flyout with Quick controls; right click: the menu) is there
+        // whenever thermals runs, not only with alerts on; Alerts decides only whether warnings pop up.
+        bool wantTray = settings.Alerts || settings.Readout || settings.Rtss || settings.CoolerAccent;
+        if (wantTray && tray == null)
         {
             tray = new NotifyIcon { Icon = Icon.ExtractAssociatedIcon(Environment.ProcessPath!), Text = "Pathweft thermals", ContextMenuStrip = menu };
             tray.MouseClick += (_, e) => { if (e.Button == MouseButtons.Left) ToggleFlyout(); };
             tray.Visible = LaunchesForVerificationOff;
         }
-        else if (!settings.Alerts && tray != null) { tray.Visible = false; tray.Dispose(); tray = null; }
+        else if (!wantTray && tray != null) { tray.Visible = false; tray.Dispose(); tray = null; }
         if (settings.Readout && form == null) { form = new ReadoutForm(this); form.Show(); }
         else if (!settings.Readout && form != null) { form.Close(); form.Dispose(); form = null; }
         form?.ApplySettings();
@@ -196,7 +199,7 @@ internal sealed class ThermalsHost : IDisposable
         long seen = settings.DrivesNotified, last = drives.LastId;
         if (last < seen) seen = 0;
         var fresh = drives.Increases.Where(e => e.Id > seen).OrderBy(e => e.Id).ToArray();
-        foreach (var e in fresh) Notify(DriveAlerts.Title, DriveAlerts.Text(e), ToolTipIcon.Warning);
+        if (settings.Alerts) foreach (var e in fresh) Notify(DriveAlerts.Title, DriveAlerts.Text(e), ToolTipIcon.Warning);
         if (last != settings.DrivesNotified)
             try { ThermalsSettings.Set("drivesnotified", last.ToString(System.Globalization.CultureInfo.InvariantCulture)); settings = settings with { DrivesNotified = last }; }
             catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { }
