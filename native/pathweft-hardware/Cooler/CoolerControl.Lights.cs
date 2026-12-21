@@ -256,6 +256,11 @@ internal sealed partial class CoolerControl
         var d = device;
         if (d == null) throw new CoolerException("The cooler is not connected.");
         if (request.TryGetProperty("refresh", out var r) && r.ValueKind == JsonValueKind.True) d.Query();
+        return DeviceInfoPayload(d);
+    }
+
+    private object DeviceInfoPayload(CoolerDevice d)
+    {
         var writes = ReadLightWrites();
         var s = d.Status;
         return new

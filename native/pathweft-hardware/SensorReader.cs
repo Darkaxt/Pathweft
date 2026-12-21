@@ -19,6 +19,8 @@ internal sealed record GpuCard(string Key, string Name);
 internal sealed record Reading
 {
     public float? CpuTemp { get; init; }
+    [System.Text.Json.Serialization.JsonIgnore] public DateTimeOffset TemperatureTime { get; init; }
+    [System.Text.Json.Serialization.JsonIgnore] public bool CpuUsesPawnIo { get; init; }
     public float? CpuLoad { get; init; }
     public float? CpuPower { get; init; }
     public float? CpuClock { get; init; }
@@ -83,7 +85,8 @@ internal sealed class SensorReader : IDisposable
     private void OpenComputer()
     {
         computer = new() { IsCpuEnabled = true, IsGpuEnabled = readGpu, IsMotherboardEnabled = true, IsStorageEnabled = true, IsMemoryEnabled = true };
-        computer.Open();
+        try { computer.Open(); }
+        catch { computer.Close(); throw; }
         cpu = Hardware(HardwareType.Cpu);
         gpus = computer.Hardware.Where(h => h.HardwareType is HardwareType.GpuNvidia or HardwareType.GpuAmd or HardwareType.GpuIntel).ToArray();
         cards = gpus.Select((h, i) => new GpuCard(CardKey(h, i), h.Name?.Trim() ?? "")).ToArray();
@@ -251,6 +254,8 @@ internal sealed class SensorReader : IDisposable
             .Select(s => Clean(s.Value)).FirstOrDefault(v => v.HasValue);
         return new()
         {
+            // An in-process bridge response is stamped only when this read completes (THRM TempBridge response time).
+            TemperatureTime = DateTimeOffset.UtcNow,
             CpuTemp = cpuTemp?.Value, CpuLoad = load,
             CpuPower = Find(cpu, SensorType.Power, "CPU Package", "Package"),
             CpuClock = Sensors(cpu).Where(s => s.SensorType == SensorType.Clock && s.Name.StartsWith("Core #") && !s.Name.Contains('('))

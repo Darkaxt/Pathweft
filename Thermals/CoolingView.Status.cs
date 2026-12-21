@@ -24,6 +24,13 @@ internal sealed partial class CoolingView
             try { now = await CoolerClient.StatusAsync(cancel.Token); }
             catch (Exception ex) when (ex is InvalidOperationException or OperationCanceledException) { now = null; }
             info = now;
+            if (!settingsPage)
+            {
+                bool warning = false;
+                try { warning = now != null && (await HardwareClient.SnapshotAsync(cancel.Token))?.SensorWarning == true; }
+                catch (Exception ex) when (ex is InvalidOperationException or OperationCanceledException) { }
+                FillSensorWarning(warning);
+            }
             ShowChips();
             Fill();
             FillSensors();

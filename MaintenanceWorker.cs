@@ -277,6 +277,7 @@ internal static class MaintenanceWorker
         // Read-only program file and command line of processes only administrators may read (MONITOR-29).
         if(request.Action=="process-metadata")
             return JsonSerializer.Serialize(PerformanceProcessMetadataReader.ReadElevated(JsonSerializer.Deserialize<PerformanceProcessIdentity[]>(request.Id)??throw new InvalidDataException("Missing process identities"),cancel));
+        if(request.Action=="reinstall-pawnio")return JsonSerializer.Serialize(await Task.Run(()=>PawnIoMaintenance.Execute(cancel),cancel));
         if(request.Action=="restore-point")return await WindowsAction("RestorePoint",cancel:cancel);
         // Administrator leftovers of a removed app (MAINT-36): the worker re-scans with the same identity and
         // removes only requested items it finds again, after its own .reg backup inside the profile's folder.

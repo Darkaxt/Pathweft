@@ -117,6 +117,13 @@ internal static class Protocol
 internal sealed class ServiceLog(string directory)
 {
     private readonly object sync = new();
+    public volatile bool Verbose;
+
+    public void Debug(string message)
+    {
+        if (Verbose) Write("[debug] " + message);
+    }
+
     public void Write(string message)
     {
         lock (sync)

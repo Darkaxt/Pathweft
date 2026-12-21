@@ -134,7 +134,43 @@ public partial class SettingsWindow
         // current while the Cooling tab (or an agent) changes them.
         coolerView = new CoolingView(settingsPage: true);
         ThermalsRows.Children.Add(coolerView);
+        var debugMode = new CheckBox
+        {
+            Content = "Debug mode",
+            Margin = new Thickness(0, 6, 0, 3),
+            ToolTip = "Logs verbosely in the hardware service and keeps the last 100 HID frames of the current cooler connection for the Debug panel under Device information. Off by default.",
+        };
+        System.Windows.Automation.AutomationProperties.SetName(debugMode, "Debug mode");
+        debugMode.Click += async (_, _) =>
+        {
+            bool on = debugMode.IsChecked == true;
+            debugMode.IsEnabled = false;
+            try
+            {
+                using var cancel = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+                await CoolerClient.SetAsync(new { debug_mode = on }, cancel.Token);
+            }
+            catch (Exception ex) when (ex is InvalidOperationException or OperationCanceledException or System.IO.IOException)
+            {
+                debugMode.IsChecked = !on;
+                MessageBox.Show(this, ex.Message, "Couldn't change Debug mode");
+            }
+            finally { debugMode.IsEnabled = true; }
+        };
+        _ = LoadDebugModeAsync(debugMode);
+        ThermalsRows.Children.Add(debugMode);
         thermalsBuilding = false;
+    }
+
+    static async Task LoadDebugModeAsync(CheckBox box)
+    {
+        try
+        {
+            using var cancel = new CancellationTokenSource(TimeSpan.FromSeconds(3));
+            var status = await CoolerClient.StatusAsync(cancel.Token);
+            if (status?.Config != null) box.IsChecked = status.Config.DebugMode;
+        }
+        catch (Exception ex) when (ex is InvalidOperationException or OperationCanceledException or System.IO.IOException) { }
     }
 
     const string ThermalsHotkeyGearKey = FileExplorer.Thermals.CoolerHotkeys.GearKey, ThermalsHotkeyAutoKey = FileExplorer.Thermals.CoolerHotkeys.AutoKey,

@@ -67,6 +67,12 @@ internal sealed class CoolerDevice : IDisposable
     private readonly (long At, bool Tx, bool Valid, string Hex)[] recent = new (long, bool, bool, string)[32];
     private long lastRx, lastStatusAt, rxCount, txCount, ringAt;
 
+    // THERM-52: opt-in bounded 100-frame debug history for the current connection (never written to service.log).
+    private readonly object debugLock = new();
+    private readonly List<DebugFrame> debugFrames = new();
+    private volatile bool debugCapture;
+    private long debugSeq;
+
     public CoolerDevice(ICoolerLink link, ServiceLog log)
     {
         this.link = link;
@@ -90,6 +96,8 @@ internal sealed class CoolerDevice : IDisposable
     public string LostReason { get; private set; }
     /// THRM's HasLightStrip: only the Pro HID models have a programmable light strip.
     public bool HasLightStrip => Product is CoolerProtocol.Bs2Pro or CoolerProtocol.Bs3Pro;
+    /// THERM-50: controller maintenance is only supported on the BS2/BS3 family.
+    public bool SupportsMaintenance => Product is CoolerProtocol.Bs2 or CoolerProtocol.Bs2Pro or CoolerProtocol.Bs3 or CoolerProtocol.Bs3Pro;
     /// THERM-29 (THRM device/query.go manualGearLimitLocked): the gears this cooler can select: four slots, three on a
     /// standard BS3 (it acknowledges a fourth without switching to it), and no more than its controller tier allows.
     public int GearLimit => Math.Min(Product == CoolerProtocol.Bs3 ? 3 : 4, Tier > 0 ? CoolerProtocol.MaxGearRpmGear(Tier) : 4);
@@ -411,6 +419,97 @@ internal sealed class CoolerDevice : IDisposable
 
     public void LightsOff() { lock (control) { lock (state) lastProgram = null; Require(Cmd.RgbPreset, [0], 1); RgbEnable(false); } }
 
+    /// THERM-50 (THRM internal/device/maintenance.go): controller maintenance (initialize, clear_latch, factory_reset).
+    /// Registers the waiter before writing, rejects bad checksum/empty/unexpected status, times out at 900 ms, never retries.
+    public byte Maintenance(string action)
+    {
+        if (!SupportsMaintenance) throw new CoolerException("Controller maintenance is only supported on BS2/BS3 coolers.");
+        (byte cmd, byte[] accepted) = action switch
+        {
+            "initialize" => (Cmd.Initialize, new byte[] { 1, 5 }),
+            "clear_latch" => (Cmd.ClearLatch, new byte[] { 1 }),
+            "factory_reset" => (Cmd.FactoryReset, new byte[] { 1 }),
+            _ => throw new CoolerException("action is initialize, clear_latch or factory_reset"),
+        };
+        lock (control)
+        {
+            byte[] answer = Ask(cmd, [], accepted);
+            if (answer == null || answer.Length == 0)
+                throw new CoolerException($"The cooler did not accept {action} (command 0x{cmd:X2}).");
+            if (action is "initialize" or "factory_reset") InvalidateCaches();
+            return answer[0];
+        }
+    }
+
+    private void InvalidateCaches()
+    {
+        lock (state)
+        {
+            realtime = false;
+            commanded = null;
+            lastProgram = null;
+            rgbEnabled = null;
+            gearLight = null;
+            Array.Clear(gearTable);
+            generation++;
+        }
+    }
+
+    /// THERM-52: enable or disable bounded 100-frame capture; turning it off drops the history immediately.
+    public void SetDebugCapture(bool on)
+    {
+        debugCapture = on;
+        if (!on) lock (debugLock) debugFrames.Clear();
+    }
+
+    public DebugFrame[] GetDebugFrames()
+    {
+        lock (debugLock) return [.. debugFrames];
+    }
+
+    /// THERM-52 (THRM internal/device/debug.go SendDebugCommand): canonical parse, read-command allowlist check,
+    /// raw write under `control`, cache invalidation on mutating commands, and wait for frames seen in the window.
+    public (byte Command, bool IsRead, string FrameHex, string RawHex, int WaitMs, DebugFrame[] Frames) SendDebugCommand(string input, int waitMs, bool confirmed)
+    {
+        waitMs = Math.Clamp(waitMs, 0, CoolerDebug.MaxWaitMs);
+        var (frame, cmd, payload) = CoolerDebug.NormalizeInput(input);
+        bool isRead = CoolerDebug.IsReadCommand(cmd);
+        if (!isRead && !confirmed)
+            throw new CoolerException($"Command 0x{cmd:X2} writes to the cooler's firmware state and requires confirmation.");
+        long startSeq;
+        lock (debugLock) startSeq = debugSeq;
+        byte[] report;
+        lock (control)
+        {
+            if (broken) throw new CoolerException("The cooler is disconnected.");
+            if (sealedForShutdown) throw new CoolerException("The cooler is stopped for shutdown.");
+            if (shutdownRequested && !OnShutdownThread) throw Cancelled();
+            report = CoolerProtocol.Report(cmd, payload, CoolerProtocol.ReportLength);
+            try { link.Write(report, 2000, abort.Token); }
+            catch (IOException ex) { throw new CoolerException("Writing the debug command failed: " + ex.Message); }
+            Record(true, true, report);
+            RecordDebug(true, report);
+            if (CoolerDebug.MutatesDevice(cmd)) InvalidateCaches();
+        }
+        if (waitMs > 0) Pause(waitMs);
+        DebugFrame[] seen;
+        lock (debugLock) seen = debugFrames.Where(f => f.Id > startSeq).ToArray();
+        return (cmd, isRead, string.Join(' ', frame.Select(b => b.ToString("X2"))), string.Join(' ', report.Select(b => b.ToString("X2"))), waitMs, seen);
+    }
+
+    private void RecordDebug(bool tx, ReadOnlySpan<byte> bytes)
+    {
+        if (!debugCapture) return;
+        lock (debugLock)
+        {
+            if (!debugCapture) return;
+            long id = ++debugSeq;
+            debugFrames.Add(CoolerDebug.BuildDebugFrame(id, tx, bytes));
+            if (debugFrames.Count > CoolerDebug.MaxFrames)
+                debugFrames.RemoveRange(0, debugFrames.Count - CoolerDebug.MaxFrames);
+        }
+    }
+
     private void Require(byte command, byte[] payload, params byte[] accepted)
     {
         byte[] answer = Ask(command, payload, accepted);
@@ -447,6 +546,7 @@ internal sealed class CoolerDevice : IDisposable
             link.Write(report, writeMs, shutdownCall ? CancellationToken.None : abort.Token);
             Interlocked.Exchange(ref writeErrors, 0);
             Record(true, true, report);
+            RecordDebug(true, report);
             if (!Await(answer.Task, timeoutMs)) return null;
             byte[] result = answer.Task.Result;
             if (result.Length == 0) return null;
@@ -539,6 +639,7 @@ internal sealed class CoolerDevice : IDisposable
                     continue;
                 }
                 if (count == 0) continue;
+                RecordDebug(false, buffer.AsSpan(0, count));
                 if (!CoolerProtocol.TryParse(buffer.AsSpan(0, count), out var frame) || !frame.ChecksumOk)
                 {
                     Record(false, false, buffer.AsSpan(0, count), 0);

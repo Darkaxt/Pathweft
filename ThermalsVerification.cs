@@ -690,6 +690,7 @@ public partial class MainWindow
             }
 
             await VerifyAccentReservationAfterRestart(coolerLog, check);
+            await VerifyMaintenanceAndDebug(coolerLog, check);
 
             // THERM-28 on the restarted instance: the fan stop itself takes 800 ms to be accepted and is never answered. The stop
             // still ends within its one time limit (not 800 ms plus a full answer wait) and reports what it could not do.
@@ -1844,6 +1845,7 @@ public partial class MainWindow
             }
             static bool Has(IEnumerable<string> frames, string cmd, string payload) => frames.Any(f => f.Contains($"\"cmd\":\"{cmd}\"") && f.Contains($"\"payload\":\"{payload}"));
             string fixturePath = Path.Combine(root, "thermals-fixture.jsonl");
+            await VerifySensorMaintenance(fixturePath, Environment.GetEnvironmentVariable("PATHWEFT_VERIFY_HARDWARE_PIPE"), check); // THERM-51, before the .stall scenarios (clean cooldown)
 
             // The ramp moves once per reading: from the Quiet curve's 2,000 RPM, with the readings held, switching to the
             // Performance curve (2,600 RPM at 90 °C) steps up once, and asking for the curve again three times does not step again.

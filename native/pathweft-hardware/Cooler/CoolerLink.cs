@@ -275,6 +275,47 @@ internal sealed class FakeCoolerLink : ICoolerLink
                 Answer(frame.Command, [1]); Status();
                 return;
             }
+            if (frame.Command == Cmd.GearLight && File.Exists(log + ".gearlight-fail"))
+            {
+                Answer(frame.Command, [0]);
+                return;
+            }
+            if (frame.Command is Cmd.Initialize or Cmd.ClearLatch or Cmd.FactoryReset)
+            {
+                if (File.Exists(log + ".maint-timeout")) return;
+                if (File.Exists(log + ".maint-reject")) { Answer(frame.Command, [0]); return; }
+                if (File.Exists(log + ".maint-empty")) { Answer(frame.Command, []); return; }
+                if (File.Exists(log + ".maint-badsum"))
+                {
+                    byte[] bad = CoolerProtocol.Report(frame.Command, [1], 0)[1..];
+                    bad[^1] ^= 0xFF;
+                    answers.Enqueue(bad);
+                    return;
+                }
+                if (frame.Command == Cmd.Initialize && File.Exists(log + ".maint-already"))
+                {
+                    Answer(frame.Command, [5]);
+                    return;
+                }
+                if (frame.Command == Cmd.Initialize)
+                {
+                    realtime = false; gear = 1; target = rpm = table[0];
+                    Answer(frame.Command, [1]); Status();
+                    return;
+                }
+                if (frame.Command == Cmd.ClearLatch)
+                {
+                    Answer(frame.Command, [1]);
+                    return;
+                }
+                if (frame.Command == Cmd.FactoryReset)
+                {
+                    table[0] = 1700; table[1] = 2400; table[2] = 3000; table[3] = 4000;
+                    realtime = false; gear = 1; target = rpm = table[0]; rgb = false;
+                    Answer(frame.Command, [1]); Status();
+                    return;
+                }
+            }
             switch (frame.Command)
             {
                 case Cmd.FirmwareVersion: Answer(frame.Command, [1, 0, 2, 0, 7]); break;

@@ -74,6 +74,8 @@ internal sealed partial class CoolerControl
         if (startStop != null) { next.SmartStartStop = startStop; hardware = true; }
         if (Bool(r, "suspend_turn_off") is bool sto) next.SuspendTurnOff = sto;
         if (Bool(r, "follow_cooler_button") is bool fcb) next.FollowCoolerButton = fcb;
+        bool? debugAsked = Bool(r, "debug_mode");
+        if (debugAsked is bool dm) next.DebugMode = dm;
         if (r.TryGetProperty("schedule", out var schedule))
         {
             CoolerSchedule asked;
@@ -156,6 +158,11 @@ internal sealed partial class CoolerControl
         // Entries left unchanged are reported once the setting is saved (on: retried every 30 s; off: turning it off again).
         string flydigiPartial = flydigiAsked is bool turnOn ? FlydigiChange(turnOn) : null;
         Save(next);
+        if (debugAsked is bool debugOn)
+        {
+            log.Verbose = debugOn;
+            device?.SetDebugCapture(debugOn);
+        }
         if (next.Enabled) ArmReplayAfterSetting();
         SyncFnQ(next);
         // Audit issue 91: "Saved, but " tells the app (CoolerClient.PartlyApplied) that the settings were saved and read back.

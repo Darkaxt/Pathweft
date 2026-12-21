@@ -106,6 +106,8 @@ internal sealed class CoolerConfig
     public bool FlydigiCompat { get; set; }
     /// THERM-42 (THRM legionFnQ): the laptop's power mode (Fn+Q) picks a cooler gear. Off by default.
     public FnQConfig FnQ { get; set; } = new();
+    /// THERM-52 (THRM debugMode): verbose service logging and bounded 100-frame HID capture. Off by default.
+    public bool DebugMode { get; set; }
 
     public static int[][] DefaultCurve() =>
     [

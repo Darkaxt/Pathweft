@@ -19,6 +19,9 @@ internal static class HardwareClient
     internal static async Task<HardwareSnapshot> SnapshotAsync(CancellationToken cancel)
         => await Shared.RequestAsync("snapshot", null, cancel).ConfigureAwait(false) is { } root ? HardwareSnapshot.Parse(root) : null;
 
+    internal static Task<JsonElement?> TestSensorsAsync(CancellationToken cancel) => Shared.RequestAsync("sensor_test", null, cancel);
+    internal static Task<JsonElement?> RecoverSensorsAsync(CancellationToken cancel) => Shared.RequestAsync("sensor_recover", null, cancel);
+
     internal static async Task<HardwareHealth> HealthAsync(CancellationToken cancel)
         => await Shared.RequestAsync("health", null, cancel).ConfigureAwait(false) is { } root ? HardwareHealth.Parse(root) : null;
 
@@ -121,6 +124,7 @@ internal sealed record HardwareSpike(DateTimeOffset Time, string Reason, double?
 
 internal sealed record HardwareSnapshot(DateTimeOffset? Time, HardwareReading Reading, double? MaxCpu, double? MaxGpu, DateTimeOffset? MaxSince, HardwareSpike LastSpike, bool Stale, CoolerSnapshot Cooler = null)
 {
+    internal bool SensorWarning { get; init; }
     internal static HardwareSnapshot Parse(JsonElement root)
     {
         var reading = root.TryGetProperty("reading", out var r) ? HardwareReading.Parse(r) : HardwareReading.Empty;
@@ -131,7 +135,10 @@ internal sealed record HardwareSnapshot(DateTimeOffset? Time, HardwareReading Re
         CoolerSnapshot cooler = root.TryGetProperty("cooler", out var c) && c.ValueKind == JsonValueKind.Object && HardwareClient.Number(c, "current_rpm") is double rpm
             ? new(CoolerState.Connected, (int)rpm, CoolerSnapshot.ModelOf(HardwareClient.Text(c, "model")), FromPathweft: true,
                 HardwareClient.Number(c, "top_rpm") is double top ? (int)top : null) : null;
-        return new(HardwareClient.Time(root, "t"), reading, HardwareClient.Number(max, "cpu_temp"), HardwareClient.Number(max, "gpu_temp"), HardwareClient.Time(max, "since"), spike, stale, cooler);
+        return new(HardwareClient.Time(root, "t"), reading, HardwareClient.Number(max, "cpu_temp"), HardwareClient.Number(max, "gpu_temp"), HardwareClient.Time(max, "since"), spike, stale, cooler)
+        {
+            SensorWarning = root.TryGetProperty("sensor_warning", out var warning) && warning.ValueKind == JsonValueKind.True,
+        };
     }
 }
 

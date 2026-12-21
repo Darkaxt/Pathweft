@@ -87,6 +87,26 @@ internal static class ServiceCommands
         Check(DeleteService(service));
     }
 
+    // THERM-51: only the sampler's explicit recovery asks SYSTEM to start PawnIO.
+    internal static bool PawnIoRunning(bool startIfStopped = false)
+    {
+        using var manager = Checked(OpenSCManagerW(null, null, Connect));
+        using var driver = OpenServiceW(manager, "PawnIO", QueryStatus | (startIfStopped ? StartAccess : 0));
+        if (driver.IsInvalid)
+        {
+            int error = Marshal.GetLastPInvokeError();
+            if (error == DoesNotExist) return false;
+            throw new Win32Exception(error);
+        }
+        Check(QueryServiceStatusEx(driver, 0, out var status, Marshal.SizeOf<StatusProcess>(), out _));
+        if (status.State == 1 && startIfStopped) Check(StartServiceW(driver, 0, IntPtr.Zero));
+        return status.State == 4;
+    }
+
+    [DllImport("advapi32.dll", ExactSpelling = true, SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool StartServiceW(ScHandle service, int argc, IntPtr argv);
+
     private static void Start()
     {
         using var service = new ServiceController(Program.Service);

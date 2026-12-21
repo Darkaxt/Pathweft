@@ -174,6 +174,28 @@ internal static class CoolerClient
     internal static async Task<CoolerDeviceDetails> DeviceAsync(bool refresh, CancellationToken cancel)
         => await HardwareClient.Shared.RequestAsync("cooler_device", new { refresh }, cancel).ConfigureAwait(false) is { } root ? CoolerDeviceDetails.Parse(root) : null;
 
+    /// THERM-50: controller maintenance (initialize, clear_latch, factory_reset) on the local pipe only.
+    internal static async Task<CoolerMaintenanceResult> MaintenanceAsync(string action, CancellationToken cancel)
+        => await HardwareClient.Shared.RequestAsync("cooler_maintenance", new { action }, cancel).ConfigureAwait(false) is { } root
+            ? CoolerMaintenanceResult.Parse(root) : null;
+
+    /// THERM-52: debug mode state, details and bounded 100-frame history.
+    internal static async Task<CoolerDebugInfo> DebugAsync(CancellationToken cancel)
+        => await HardwareClient.Shared.RequestAsync("cooler_debug", null, cancel).ConfigureAwait(false) is { } root
+            ? CoolerDebugInfo.Parse(root) : null;
+
+    /// THERM-52: raw debug console command. Non-read commands require confirmed=true.
+    internal static async Task<CoolerDebugSendResult> DebugSendAsync(string input, int waitMs, bool confirmed, CancellationToken cancel)
+        => await HardwareClient.Shared.RequestAsync("cooler_debug_send", new { input, wait_ms = waitMs, confirmed }, cancel).ConfigureAwait(false) is { } root
+            ? CoolerDebugSendResult.Parse(root) : null;
+
+    internal static readonly (string Hex, string Label)[] DebugReadPresets =
+    [
+        ("01", "01 Firmware"), ("02", "02 Init state"), ("04", "04 Device ID"), ("07", "07 Capability"),
+        ("09", "09 Profile"), ("0B", "0B Identity"), ("22", "22 RPM state"), ("27", "27 Gear table"),
+        ("25", "25 Work mode"), ("45", "45 RGB status"),
+    ];
+
     /// THRM's settings file in the signed-in user's profile, read only (THERM-18).
     internal static string ThrmConfigPath
     {
@@ -241,6 +263,7 @@ internal sealed record CoolerConfigInfo(
     internal CoolerScheduleInfo Schedule => Raw.ValueKind == JsonValueKind.Object && Raw.TryGetProperty("schedule", out var s) && s.ValueKind == JsonValueKind.Object
         ? CoolerScheduleInfo.Parse(s) : new(false, []);
     internal bool FlydigiCompat => Raw.ValueKind == JsonValueKind.Object && Raw.TryGetProperty("flydigi_compat", out var f) && f.ValueKind == JsonValueKind.True;
+    internal bool DebugMode => Raw.ValueKind == JsonValueKind.Object && Raw.TryGetProperty("debug_mode", out var d) && d.ValueKind == JsonValueKind.True;
     /// THERM-42: the Lenovo Fn+Q takeover settings (fn_q: enabled, take_over, mapping mode → gear, level).
     internal bool FnQEnabled => FnQRaw is { } q && q.TryGetProperty("enabled", out var e) && e.ValueKind == JsonValueKind.True
         && q.TryGetProperty("take_over", out var t) && t.ValueKind == JsonValueKind.True;
@@ -451,4 +474,77 @@ internal sealed record CoolerFlydigiInfo(bool Supported, bool ServiceInstalled, 
         : on ? $"Set on {Applied} of {Nodes} device entries."
         : Applied > 0 ? $"Off, but {Applied} of {Nodes} device entries still carry it (THRM may have set it)."
         : "Off.";
+}
+
+/// THERM-50: controller maintenance result with per-step outcomes and refreshed device details.
+internal sealed record CoolerMaintenanceStep(string Step, bool Ok, string Error);
+
+internal sealed record CoolerMaintenanceResult(string Action, string Outcome, int Status, bool AlreadyInitialized, CoolerMaintenanceStep[] Steps, CoolerDeviceDetails Device)
+{
+    internal static CoolerMaintenanceResult Parse(JsonElement r)
+    {
+        var steps = r.TryGetProperty("steps", out var st) && st.ValueKind == JsonValueKind.Array
+            ? st.EnumerateArray().Where(x => x.ValueKind == JsonValueKind.Object).Select(x => new CoolerMaintenanceStep(
+                HardwareClient.Text(x, "step") ?? "",
+                x.TryGetProperty("ok", out var ok) && ok.ValueKind == JsonValueKind.True,
+                HardwareClient.Text(x, "error"))).ToArray()
+            : [];
+        var dev = r.TryGetProperty("device", out var d) && d.ValueKind == JsonValueKind.Object ? CoolerDeviceDetails.Parse(d) : null;
+        return new(
+            HardwareClient.Text(r, "action") ?? "",
+            HardwareClient.Text(r, "outcome") ?? "",
+            (int)(HardwareClient.Number(r, "status") ?? 0),
+            r.TryGetProperty("already_initialized", out var ai) && ai.ValueKind == JsonValueKind.True,
+            steps, dev);
+    }
+}
+
+/// THERM-52: one captured HID frame in the bounded 100-frame debug history (identity bytes already masked by service).
+internal sealed record CoolerDebugFrame(long Id, string Time, string Direction, string RawHex, string FrameHex, string Command, int? Length, string Checksum, string Decoded)
+{
+    internal static CoolerDebugFrame Parse(JsonElement f) => new(
+        f.TryGetProperty("id", out var id) && id.TryGetInt64(out long n) ? n : 0,
+        HardwareClient.Text(f, "time") ?? "",
+        HardwareClient.Text(f, "direction") ?? "",
+        HardwareClient.Text(f, "raw_hex") ?? "",
+        HardwareClient.Text(f, "frame_hex") ?? "",
+        HardwareClient.Text(f, "command") ?? "",
+        HardwareClient.Number(f, "length") is double l ? (int)l : null,
+        HardwareClient.Text(f, "checksum") ?? "",
+        HardwareClient.Text(f, "decoded") ?? "");
+}
+
+internal sealed record CoolerDebugInfo(bool DebugMode, string State, string Transport, bool LinkAlive, bool SampleReady, CoolerDebugFrame[] Frames)
+{
+    internal static CoolerDebugInfo Parse(JsonElement r)
+    {
+        var d = r.TryGetProperty("details", out var det) && det.ValueKind == JsonValueKind.Object ? det : default;
+        var frames = r.TryGetProperty("frames", out var fr) && fr.ValueKind == JsonValueKind.Array
+            ? fr.EnumerateArray().Where(x => x.ValueKind == JsonValueKind.Object).Select(CoolerDebugFrame.Parse).ToArray()
+            : [];
+        return new(
+            r.TryGetProperty("debug_mode", out var dm) && dm.ValueKind == JsonValueKind.True,
+            d.ValueKind == JsonValueKind.Object ? HardwareClient.Text(d, "state") ?? "" : "",
+            d.ValueKind == JsonValueKind.Object ? HardwareClient.Text(d, "transport") ?? "" : "",
+            d.ValueKind == JsonValueKind.Object && d.TryGetProperty("link_alive", out var la) && la.ValueKind == JsonValueKind.True,
+            d.ValueKind == JsonValueKind.Object && d.TryGetProperty("sample_ready", out var sr) && sr.ValueKind == JsonValueKind.True,
+            frames);
+    }
+}
+
+internal sealed record CoolerDebugSendResult(string Command, bool IsRead, string FrameHex, string RawHex, int WaitMs, CoolerDebugFrame[] Frames)
+{
+    internal static CoolerDebugSendResult Parse(JsonElement r)
+    {
+        var frames = r.TryGetProperty("frames", out var fr) && fr.ValueKind == JsonValueKind.Array
+            ? fr.EnumerateArray().Where(x => x.ValueKind == JsonValueKind.Object).Select(CoolerDebugFrame.Parse).ToArray()
+            : [];
+        return new(
+            HardwareClient.Text(r, "command") ?? "",
+            r.TryGetProperty("is_read", out var ir) && ir.ValueKind == JsonValueKind.True,
+            HardwareClient.Text(r, "frame_hex") ?? "",
+            HardwareClient.Text(r, "raw_hex") ?? "",
+            (int)(HardwareClient.Number(r, "wait_ms") ?? 0),
+            frames);
+    }
 }

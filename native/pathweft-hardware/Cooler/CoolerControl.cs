@@ -104,6 +104,7 @@ internal sealed partial class CoolerControl : IDisposable
         this.open = open;
         this.thrmPipe = thrmPipe;
         config = CoolerConfig.Load(path);
+        log.Verbose = config.DebugMode;
         Timeline = new CoolerTimeline(directory, log);
         Timeline.Add(CoolerTimeline.Mode, CoolerTimeline.CoreStarted);
         work.Add(() => SyncFnQ(config));
@@ -134,6 +135,9 @@ internal sealed partial class CoolerControl : IDisposable
             "cooler_curve" => Run(() => Curve(request)),
             "cooler_import" => Run(() => Import(request)),
             "cooler_device" => Run(() => DeviceInfo(request)),
+            "cooler_maintenance" => Run(() => Maintenance(request)),
+            "cooler_debug" => DebugSnapshot(),
+            "cooler_debug_send" => Run(() => DebugSend(request)),
             "cooler_timeline" => Timeline.Query(Sampler.Time(request, "from"), Sampler.Time(request, "to")),
             // Verification only (console instance with a fake THRM pipe): the service's power events.
             "cooler_power" when thrmPipe != null => Power(request),
@@ -167,6 +171,7 @@ internal sealed partial class CoolerControl : IDisposable
 
     /// THERM-31: the graphics card and GPU sensor the sampler chooses by (null: automatic) and whether it reads cards at all.
     public (string Device, string Sensor, bool Read) GpuChoice { get { lock (sync) return (config.GpuDevice, config.GpuSensor, config.ReadGpu); } }
+    public string[] CpuChoice { get { lock (sync) return config.CpuSensors; } }
 
     private object Status()
     {
@@ -434,6 +439,7 @@ internal sealed partial class CoolerControl : IDisposable
         }
         if (link == null) { SetState("no_device"); Schedule(null); return; }
         var next = new CoolerDevice(link, log);
+        lock (sync) next.SetDebugCapture(config.DebugMode);
         try { next.Query(); }
         catch (CoolerException ex)
         {
@@ -502,18 +508,8 @@ internal sealed partial class CoolerControl : IDisposable
     /// replayDeviceConfig): each step runs on its own; failures are collected and reported, and control continues.
     private void Replay(CoolerConfig cfg, bool mode = true, bool startup = false)
     {
-        var failed = new List<string>();
-        void Attempt(string what, Action action)
-        {
-            if (shutDown) return; // THERM-28: the replay stops at a shutdown.
-            try { action(); }
-            catch (CoolerException ex) { failed.Add(what + ": " + ex.Message); }
-        }
-        if (mode) Attempt("fan mode", () => ApplyMode(cfg, startup));
-        Attempt("gear light", () => device.SetGearLight(cfg.GearLight));
-        Attempt("smart start/stop", () => device.SetSmartStartStop(Array.IndexOf(CoolerConfig.StartStop, cfg.SmartStartStop)));
-        Attempt("power-on start", () => device.SetPowerOnStart(cfg.PowerOnStart));
-        replayed = true;
+        var steps = ReplayWithSteps(cfg, mode, startup, includeLights: false, explicitLights: false, preRealtimeTarget: null);
+        var failed = steps.Where(s => !s.Ok).Select(s => s.Step + ": " + s.Error).ToList();
         if (failed.Count == 0) return;
         string text = "Restoring settings failed: " + string.Join("; ", failed);
         lock (sync) error = text;

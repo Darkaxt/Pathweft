@@ -99,7 +99,8 @@ internal static class Program
         // THERM-29: the service reconnects as soon as Windows reports a cooler plugged in. The console instance registers too (it
         // opens nothing; its cooler is the fake), so the verification sees the native registration and removal succeed.
         using var arrival = Cooler.CoolerArrival.Register(cooler.DeviceArrived, log);
-        var sampler = new Sampler(directory, fixture, step, log, cooler, laptopFans, fakeLaptopFans: console && fanWmiFake != null);
+        var sampler = new Sampler(directory, fixture, step, log, cooler, laptopFans, fakeLaptopFans: console && fanWmiFake != null,
+            canStartPawnIo: !console);
         using var lifetime = CancellationTokenSource.CreateLinkedTokenSource(stop);
         Task server = Protocol.Listen(pipe, console, sampler.Dispatch, log, lifetime.Token);
         if (server.IsCompleted) { await server.ConfigureAwait(false); return; }

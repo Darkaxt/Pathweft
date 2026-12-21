@@ -237,6 +237,9 @@ internal sealed partial class CoolingView
         importCode.Click += (_, _) => _ = ImportShared();
         bottom.Children.Add(pasteCode); bottom.Children.Add(importCode);
         sharePanel.Children.Add(bottom);
+        BuildMaintenance();
+        BuildSensorMaintenance();
+        BuildDebug();
     }
 
     async Task ImportShared()
@@ -260,14 +263,31 @@ internal sealed partial class CoolingView
         }
         catch (Exception ex) when (ex is InvalidOperationException or OperationCanceledException) { failure = ex.Message; }
         finally { deviceRefresh.IsEnabled = true; deviceLoading = false; }
-        var rows = new List<(string Label, string Value)>();
-        if (details != null)
+        if (details != null) ApplyDeviceDetails(details);
+        else
         {
-            rows.AddRange(details.Rows);
-            if (details.ReadAt is DateTimeOffset at) rows.Add(("Read at", at.ToLocalTime().ToString("T", CultureInfo.CurrentCulture)));
-            if (details.Unanswered.Length > 0) rows.Add(("Not answered", string.Join(", ", details.Unanswered)));
+            deviceGrid.Children.Clear();
+            deviceGrid.RowDefinitions.Clear();
+            deviceGrid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+            var label = new TextBlock { Text = "Could not read", Margin = new(0, 1, 16, 1) };
+            label.SetResourceReference(TextBlock.ForegroundProperty, "Palette.8A97AA");
+            var value = new TextBlock { Text = failure ?? "The hardware service did not answer", Margin = new(0, 1, 0, 1), TextWrapping = TextWrapping.Wrap };
+            value.SetResourceReference(TextBlock.ForegroundProperty, "Palette.E8EEF6");
+            SetRow(label, 0); SetRow(value, 0); SetColumn(value, 1);
+            deviceGrid.Children.Add(label); deviceGrid.Children.Add(value);
+            deviceRows = ["Could not read: " + (failure ?? "The hardware service did not answer")];
         }
-        else rows.Add(("Could not read", failure ?? "The hardware service did not answer"));
+        _ = LoadDebugAsync();
+        // The connection may have changed during the read: the status decides whether the panel stays.
+        await RefreshAsync();
+    }
+
+    void ApplyDeviceDetails(CoolerDeviceDetails details)
+    {
+        var rows = new List<(string Label, string Value)>();
+        rows.AddRange(details.Rows);
+        if (details.ReadAt is DateTimeOffset at) rows.Add(("Read at", at.ToLocalTime().ToString("T", CultureInfo.CurrentCulture)));
+        if (details.Unanswered.Length > 0) rows.Add(("Not answered", string.Join(", ", details.Unanswered)));
         deviceGrid.Children.Clear();
         deviceGrid.RowDefinitions.Clear();
         for (int i = 0; i < rows.Count; i++)
@@ -281,8 +301,6 @@ internal sealed partial class CoolingView
             deviceGrid.Children.Add(label); deviceGrid.Children.Add(value);
         }
         deviceRows = rows.Select(r => r.Label + ": " + r.Value).ToArray();
-        // The connection may have changed during the read: the status decides whether the panel stays.
-        await RefreshAsync();
     }
 
     TextBlock Label(string text)

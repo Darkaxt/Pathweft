@@ -37,10 +37,25 @@ internal sealed class Sampler
     private volatile FanSample fanSample;
     private volatile bool resetLaptopFans;
     private readonly bool fakeLaptopFans;
+    private readonly bool canStartPawnIo;
+    private sealed record SensorValueResult(double? Value, string Source, double? AgeMs);
+    private sealed record SensorResult(SensorValueResult Cpu, SensorValueResult Gpu, string LastFailure, bool Warning);
+    private sealed record SensorRequest(bool Recover, TaskCompletionSource<object> Reply, long Queued);
+    private SensorRequest sensorRequest;
+    private Reading lastTemperature;
+    private long failedSince, restartStamp, readingSince;
+    private string lastFailure;
+    private DateTimeOffset temperatureBaseline;
+    private int repeatedTemperatures, failedReads;
+    private bool restartNeeded, closeFailed, temperatureStarting;
+#if DEBUG
+    private int fixtureOpened, fixtureClosed;
+#endif
 
     public Sampler(string directory, string fixture, int stepMs, ServiceLog log, Cooler.CoolerControl cooler,
-        Func<LaptopFanReader> newLaptopFans = null, bool fakeLaptopFans = false)
+        Func<LaptopFanReader> newLaptopFans = null, bool fakeLaptopFans = false, bool canStartPawnIo = false)
     {
+        this.canStartPawnIo = canStartPawnIo;
         this.newLaptopFans = newLaptopFans;
         this.fakeLaptopFans = fakeLaptopFans;
         laptopFans = newLaptopFans?.Invoke();
@@ -72,27 +87,90 @@ internal sealed class Sampler
 
     public void Run(CancellationToken stop)
     {
-        using var source = fixture == null ? null : File.OpenText(fixture);
+        StreamReader source = null;
         using var processes = new ProcessSampler();
         SensorReader reader = null;
         Reading lastFixture = new();
         Thread fanThread = null;
         if (newLaptopFans != null) (fanThread = new Thread(() => ReadLaptopFans(stop)) { IsBackground = true, Name = "Laptop fans" }).Start();
-        // THERM-28 (THRM monitoring_tick.go bridge restart): two failed reads in a row reopen the sensor reader, at most every 10 s.
-        int failures = 0;
-        long restarted = 0;
         try
         {
             while (!stop.IsCancellationRequested)
             {
                 long beginning = Stopwatch.GetTimestamp();
+                SensorRequest request;
+                lock (sync) request = sensorRequest;
+                if (request != null && Stopwatch.GetElapsedTime(request.Queued) >= TimeSpan.FromSeconds(9))
+                {
+                    Complete(request, new { ok = false, error = "The sampler did not begin the request in time." });
+                    request = null;
+                }
+                SensorResult before = null;
+                string recoveryError = null;
+                bool manual = request?.Recover == true;
+                bool coolingDown = restartStamp != 0 && Stopwatch.GetElapsedTime(restartStamp) < TimeSpan.FromSeconds(10);
+                if (manual && coolingDown)
+                {
+                    Complete(request, new { ok = false, error = "Wait ten seconds between temperature recovery attempts." });
+                    request = null;
+                    manual = false;
+                }
+                if (!coolingDown && (manual || restartNeeded))
+                {
+                    if (manual) before = TemperatureStatus();
+                    Volatile.Write(ref restartStamp, Stopwatch.GetTimestamp());
+                    temperatureBaseline = default;
+                    failedReads = repeatedTemperatures = 0;
+                    restartNeeded = false;
+                    try
+                    {
+                        reader?.Dispose(); reader = null;
+                        if (source != null)
+                        {
+                            source.Dispose(); source = null;
+#if DEBUG
+                            Interlocked.Increment(ref fixtureClosed);
+#endif
+                        }
+                        closeFailed = false;
+                    }
+                    catch (Exception ex) { recoveryError = "Could not close the temperature reader: " + ex.Message; restartNeeded = closeFailed = true; }
+                    if (manual && recoveryError == null)
+                    {
+                        if (canStartPawnIo)
+                            try { ServiceCommands.PawnIoRunning(startIfStopped: true); }
+                            catch (Exception ex) { recoveryError = "Could not start PawnIO: " + ex.Message; }
+                        stop.WaitHandle.WaitOne(250);
+                    }
+                    log.Write(manual ? "Temperature monitoring reinitialization requested." : "Temperature reader reopened after invalid reads.");
+                }
+                bool observedTemperature = false;
                 try
                 {
-                    processes.Snapshot();
-                    // Verification: while <fixture>.stall exists the fixture's sensor source fails like a stalled reader.
+                    if (stop.IsCancellationRequested) break;
+                    if (closeFailed) throw new IOException(recoveryError ?? "The previous temperature reader has not closed.");
+                    bool starting = false;
+#if DEBUG
+                    starting = fixture != null && File.Exists(fixture + ".sensor-starting");
+#endif
+                    temperatureStarting = starting;
+                    if (starting)
+                    {
+                        repeatedTemperatures = failedReads = 0;
+                        if (manual) recoveryError = "The temperature reader is still starting.";
+                        continue;
+                    }
+                    if (fixture == null) reader ??= new SensorReader(cooler?.GpuChoice.Read ?? true);
+                    else if (source == null)
+                    {
+                        source = File.OpenText(fixture);
+#if DEBUG
+                        Interlocked.Increment(ref fixtureOpened);
+#endif
+                    }
+                    // Existing verification: while <fixture>.stall exists the fake reader throws.
                     if (fixture != null && File.Exists(fixture + ".stall")) throw new IOException("Fixture stalled");
-                    if (source == null) reader ??= new SensorReader(cooler?.GpuChoice.Read ?? true);
-                    else if (source.ReadLine() is string line)
+                    if (source?.ReadLine() is string line)
                     {
                         using var json = JsonDocument.Parse(line);
                         JsonElement value = json.RootElement;
@@ -106,12 +184,32 @@ internal sealed class Sampler
                     }
                     // THERM-31: the cooler's settings choose the graphics card, or none (a sleeping laptop card stays asleep).
                     if (reader != null && cooler != null) { var (device, sensor, read) = cooler.GpuChoice; reader.Choose(device, sensor, read); }
-                    Reading reading = reader?.Read() ?? lastFixture;
+                    Reading reading;
+                    Volatile.Write(ref readingSince, Stopwatch.GetTimestamp());
+                    try { reading = reader?.Read() ?? lastFixture; }
+                    finally { Volatile.Write(ref readingSince, 0); }
                     // Verification: the fixture's GPU values follow Read the graphics card off as the reader's do.
                     if (reader == null && cooler != null && !cooler.GpuChoice.Read)
                         reading = reading with { GpuTemp = null, GpuHotspot = null, GpuLoad = null, GpuPower = null, GpuMemClock = null, GpuMemTemp = null, GpuSensors = [], Gpu = null };
                     // Verification: while <fixture>.temp exists ("cpu gpu") its temperatures replace the fixture's.
                     if (source != null && FixtureTemps(fixture + ".temp") is (float cpu, float gpu, var gpuKey)) reading = reading with { CpuTemp = cpu, GpuTemp = gpu, GpuTempKey = gpuKey ?? reading.GpuTempKey };
+                    if (source != null)
+                    {
+                        reading = reading with { TemperatureTime = DateTimeOffset.UtcNow };
+#if DEBUG
+                        if (temperatureBaseline != default && File.Exists(fixture + ".sensor-stale"))
+                            reading = reading with { TemperatureTime = temperatureBaseline };
+#endif
+                    }
+                    else if (HasTemperature(reading.CpuTemp) || reading.CpuSensors.Length > 0)
+                    {
+                        try { reading = reading with { CpuUsesPawnIo = ServiceCommands.PawnIoRunning() }; }
+                        catch (Exception ex) when (ex is System.ComponentModel.Win32Exception) { }
+                    }
+                    bool freshTemperature = TrackTemperature(reading);
+                    observedTemperature = true;
+                    if (!freshTemperature) reading = reading with { CpuTemp = null, GpuTemp = null, CpuSensors = [], GpuSensors = [] };
+                    processes.Snapshot();
                     if (fanSample is { } fans && Stopwatch.GetElapsedTime(fans.Stamp) < FanFresh) reading = reading with { Fans = [.. reading.Fans ?? [], .. fans.Fans] };
                     // THERM-36: USB drives the drive watch read; the fixture's parts by their disk number (the reader matches names).
                     if (DriveWatch.Current is { } watch) reading = reading with { Parts = watch.Fill(reading.Parts ?? [], byNumber: source != null) };
@@ -145,32 +243,127 @@ internal sealed class Sampler
                         Keep("Data size", () => dataBytes = new DirectoryInfo(directory).EnumerateFiles().Sum(f => f.Length));
                     }
                     cooler?.Sample(reading);
-                    failures = 0;
                 }
                 catch (Exception ex)
                 {
                     lock (sync) errors++;
-                    if (++failures >= 2 && reader != null && (restarted == 0 || Stopwatch.GetElapsedTime(restarted) >= TimeSpan.FromSeconds(10)))
-                    {
-                        try { reader.Dispose(); } catch (Exception dispose) { log.Write("Sensor reader dispose failed: " + dispose.Message); }
-                        reader = null;
-                        restarted = Stopwatch.GetTimestamp();
-                        failures = 0;
-                        log.Write("Sensor reader restarted after two failed reads.");
-                    }
+                    if (!observedTemperature) FailedTemperature(ex.Message);
                     long stamp = Stopwatch.GetTimestamp();
                     foreach (var old in logged.Where(p => Stopwatch.GetElapsedTime(p.Value, stamp) >= TimeSpan.FromHours(1)).Select(p => p.Key).ToArray()) logged.Remove(old);
                     if (logged.TryAdd(ex.Message, stamp)) log.Write("Sample failed: " + ex.Message);
                 }
-                int delay = Math.Max(0, stepMs - (int)Stopwatch.GetElapsedTime(beginning).TotalMilliseconds);
-                if (stop.WaitHandle.WaitOne(delay)) break;
+                finally
+                {
+                    if (request != null)
+                    {
+                        var after = TemperatureStatus();
+                        Complete(request, manual ? new { ok = true, before, after, recoveryError } : new { ok = true, reading = after });
+                    }
+                    int delay = Math.Max(0, stepMs - (int)Stopwatch.GetElapsedTime(beginning).TotalMilliseconds);
+                    stop.WaitHandle.WaitOne(delay);
+                }
             }
         }
         finally
         {
+            lock (sync) sensorRequest?.Reply.TrySetResult(new { ok = false, error = "The sampler stopped." });
             reader?.Dispose();
+            source?.Dispose();
             // The fan thread waits on stop's handle, which the caller disposes after Run returns; a read is bounded at 5 s.
             fanThread?.Join(TimeSpan.FromSeconds(15));
+        }
+    }
+
+    // THRM monitoring.go / monitoring_tick.go (695dfb5): a baseline plus three repeated timestamps,
+    // or two consecutive failures. A reader still starting does not count as either.
+    private static bool HasTemperature(float? value) => value is float v && float.IsFinite(v) && v is > 0 and < 150;
+
+    private bool TrackTemperature(Reading reading)
+    {
+        if (!HasTemperature(reading.CpuTemp) && !HasTemperature(reading.GpuTemp)
+            && reading.CpuSensors.Length == 0 && reading.GpuSensors.Length == 0)
+        {
+            FailedTemperature("No valid CPU or GPU temperature.");
+            return false;
+        }
+        failedReads = 0;
+        if (reading.TemperatureTime == temperatureBaseline)
+        {
+            if (++repeatedTemperatures >= 3)
+            {
+                restartNeeded = true;
+                NoteFailure("The temperature source timestamp stopped advancing.");
+            }
+            return false;
+        }
+        temperatureBaseline = reading.TemperatureTime;
+        repeatedTemperatures = 0;
+        restartNeeded = false;
+        lock (sync) { lastTemperature = reading; failedSince = 0; }
+        return true;
+    }
+
+    private void FailedTemperature(string reason)
+    {
+        repeatedTemperatures = 0;
+        if (++failedReads >= 2) restartNeeded = true;
+        NoteFailure(reason);
+    }
+
+    private void NoteFailure(string reason)
+    {
+        lock (sync)
+        {
+            if (failedSince == 0) failedSince = Stopwatch.GetTimestamp();
+            lastFailure = reason;
+        }
+    }
+
+    private bool TemperatureWarning => Aged(failedSince) || Aged(Volatile.Read(ref readingSince));
+    private static bool Aged(long stamp) => stamp != 0 && Stopwatch.GetElapsedTime(stamp) >= TimeSpan.FromSeconds(2);
+
+    private SensorResult TemperatureStatus()
+    {
+        // Read settings outside the sampler lock. Use the same selection routine as the cooler curve.
+        var cfg = new Cooler.CoolerConfig();
+        if (cooler != null)
+        {
+            cfg.CpuSensors = cooler.CpuChoice;
+            (cfg.GpuDevice, cfg.GpuSensor, cfg.ReadGpu) = cooler.GpuChoice;
+        }
+        lock (sync)
+        {
+            var r = lastTemperature ?? new Reading();
+            var selected = Cooler.CoolerControl.Resolve(cfg, r);
+            bool retained = failedSince != 0 || temperatureStarting || repeatedTemperatures > 0;
+            string cpu = retained ? "Fallback (last valid CPU reading)"
+                : r.CpuUsesPawnIo ? "PawnIO (LibreHardwareMonitor CPU)" : "Fallback (LibreHardwareMonitor CPU)";
+            string gpu = retained ? "Fallback (last valid GPU reading)" : "Fallback (LibreHardwareMonitor GPU)";
+            double age = (DateTimeOffset.UtcNow - r.TemperatureTime).TotalMilliseconds;
+            SensorValueResult Result(int value, string source) => value > 0 ? new(value, source, Math.Max(0, age)) : new(null, null, null);
+            return new(Result(selected.Cpu, cpu), Result(selected.Gpu, gpu), lastFailure, TemperatureWarning);
+        }
+    }
+
+    private object QueueTemperature(bool recover)
+    {
+        SensorRequest request;
+        lock (sync)
+        {
+            if (sensorRequest != null) throw new RequestException("A temperature operation is already running.");
+            sensorRequest = request = new(recover, new(TaskCreationOptions.RunContinuationsAsynchronously), Stopwatch.GetTimestamp());
+        }
+        if (!((IAsyncResult)request.Reply.Task).AsyncWaitHandle.WaitOne(TimeSpan.FromSeconds(12)))
+            throw new RequestException("The sampler did not reply. The result is unknown; do not retry automatically.");
+        return request.Reply.Task.GetAwaiter().GetResult();
+    }
+
+    private void Complete(SensorRequest request, object result)
+    {
+        lock (sync)
+        {
+            sensorRequest = null;
+            request.Reply.TrySetResult(result);
         }
     }
 
@@ -202,6 +395,8 @@ internal sealed class Sampler
 
     public object Dispatch(JsonElement request)
     {
+        string operation = request.GetProperty("op").GetString();
+        if (operation is "sensor_test" or "sensor_recover") return QueueTemperature(operation == "sensor_recover");
         // Cooler operations can wait on the device for seconds: they never hold the sampler's lock.
         if (cooler != null && request.GetProperty("op").GetString() is string op && op.StartsWith("cooler_", StringComparison.Ordinal))
             return cooler.Dispatch(request);
@@ -212,13 +407,21 @@ internal sealed class Sampler
         {
             return request.GetProperty("op").GetString() switch
             {
+#if DEBUG
+                "sensor_fixture_state" when fixture != null => new
+                {
+                    ok = true, opened = Volatile.Read(ref fixtureOpened), closed = Volatile.Read(ref fixtureClosed),
+                    cooling_down = Volatile.Read(ref restartStamp) is long attempt && attempt != 0 && Stopwatch.GetElapsedTime(attempt) < TimeSpan.FromSeconds(10),
+                },
+#endif
                 "health" => new
                 {
                     ok = true, version = Program.Version, started, uptime_s = (long)Stopwatch.GetElapsedTime(startStamp).TotalSeconds,
                     samples, errors, last_sample = sampleTime, cpu_name = cpuName, gpu_name = gpuName,
-                    pawnio = latest.CpuTemp.HasValue, data_bytes = dataBytes, laptop_fan_reader = laptopFans?.BackendName, history_error = historyError
+                    pawnio = latest.CpuTemp.HasValue && (latest.CpuUsesPawnIo || fixture != null), data_bytes = dataBytes,
+                    laptop_fan_reader = laptopFans?.BackendName, history_error = historyError
                 },
-                "snapshot" => new { ok = true, t = sampleTime, reading = latest, max, last_spike = spikes.Last, stale = sampleStamp == 0 || Stopwatch.GetElapsedTime(sampleStamp).TotalSeconds > 3, cooler = cooler?.Brief() },
+                "snapshot" => new { ok = true, t = sampleTime, reading = latest, max, last_spike = spikes.Last, stale = sampleStamp == 0 || Stopwatch.GetElapsedTime(sampleStamp).TotalSeconds > 3, cooler = cooler?.Brief(), sensor_warning = TemperatureWarning },
                 "history" => (fanHistory.Has(String(request, "metric")) ? fanHistory : history).Query(String(request, "metric"), Time(request, "from"), Time(request, "to")),
                 "sensors" => new { ok = true, hardware },
                 "spikes" => new { ok = true, rows = spikes.Latest(Limit(request)) },
