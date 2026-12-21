@@ -81,12 +81,12 @@ mod heap_count {
     #[global_allocator]
     static A: Counting = Counting;
 
-    /// Heap bytes this thread allocated and has not freed.
     /// Live heap bytes across all threads.
     pub fn total() -> isize {
         TOTAL.load(Ordering::Relaxed)
     }
 
+    /// Heap bytes this thread allocated and has not freed.
     pub fn held() -> isize {
         NET.with(|n| n.get())
     }
