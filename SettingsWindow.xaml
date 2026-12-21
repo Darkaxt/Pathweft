@@ -359,9 +359,10 @@
           <StackPanel>
             <TextBlock Text="Services" Style="{StaticResource H}"/>
             <!-- SERVICES-05: one service at a time, chosen in the segmented pill at the top (SettingsServices.cs) -->
-            <DockPanel Margin="0,0,0,10" LastChildFill="False">
-              <ContentControl x:Name="ServicesTabsHost" DockPanel.Dock="Left" Focusable="False" IsTabStop="False"/>
-              <Button x:Name="ServicesRefresh" Content="Refresh" Style="{StaticResource Tab}" Click="ServicesRefresh_Click" DockPanel.Dock="Right" VerticalAlignment="Center" ToolTip="Read every service's state again"/>
+            <!-- Refresh keeps its room; the tab pill takes the rest and shrinks to fit it (SettingsServices.cs) -->
+            <DockPanel Margin="0,0,0,10" LastChildFill="True">
+              <Button x:Name="ServicesRefresh" Content="Refresh" Style="{StaticResource Tab}" Click="ServicesRefresh_Click" DockPanel.Dock="Right" VerticalAlignment="Center" Margin="8,0,0,0" ToolTip="Read every service's state again"/>
+              <ContentControl x:Name="ServicesTabsHost" Focusable="False" IsTabStop="False" HorizontalContentAlignment="Left"/>
             </DockPanel>
             <StackPanel x:Name="ServicesIndexPane">
             <TextBlock Style="{StaticResource Hint}" Text="Pathweft's own file index answers searches and folder sizes. NTFS drives are indexed completely and kept current; other drives, network shares and folders are added as folder roots and checked again as often as they change, at least every 6 hours. Setup installs and updates the service."/>

@@ -108,7 +108,9 @@ public partial class SettingsWindow
         }
         var pill = PerformancePanel.NetworkPill(servicesTabs);
         pill.HorizontalAlignment = HorizontalAlignment.Left;
-        ServicesTabsHost.Content = pill;
+        // Five tabs: when the page is narrower than the pill (a scroll bar, a small window), the pill shrinks to fit
+        // instead of cutting off the last tab.
+        ServicesTabsHost.Content = new System.Windows.Controls.Viewbox { Child = pill, Stretch = System.Windows.Media.Stretch.Uniform, StretchDirection = System.Windows.Controls.StretchDirection.DownOnly, HorizontalAlignment = HorizontalAlignment.Left };
         ShowDownloadsSettings();
         ShowServicesSection(ServicesSection.Index);
     }

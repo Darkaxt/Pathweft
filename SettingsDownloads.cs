@@ -50,11 +50,13 @@ public partial class SettingsWindow
 
         // Download folder row with Browse button
         var dirRow = new Grid { Margin = new Thickness(0, 2, 0, 4) };
+        // The text fields use the settings' field look (AuxiliaryText) and take the row's remaining width.
+        dirRow.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(170) });
         dirRow.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-        dirRow.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(220) });
         dirRow.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
         dirRow.Children.Add(new TextBlock { Text = "Download folder", VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, 8, 0) });
         downloadsDirBox = new TextBox { VerticalContentAlignment = VerticalAlignment.Center };
+        downloadsDirBox.SetResourceReference(StyleProperty, "AuxiliaryText");
         AutomationProperties.SetName(downloadsDirBox, "Download folder");
         downloadsDirBox.LostFocus += (_, _) => SaveDownloadsSettings();
         Grid.SetColumn(downloadsDirBox, 1);
@@ -79,10 +81,11 @@ public partial class SettingsWindow
 
         downloadsByparrRow = new StackPanel { Visibility = Visibility.Collapsed };
         var urlRow = new Grid { Margin = new Thickness(0, 2, 0, 4) };
+        urlRow.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(170) });
         urlRow.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-        urlRow.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(220) });
         urlRow.Children.Add(new TextBlock { Text = "Byparr address", VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, 8, 0) });
-        downloadsByparrUrlBox = new TextBox { VerticalContentAlignment = VerticalAlignment.Center };
+        downloadsByparrUrlBox = new TextBox { VerticalContentAlignment = VerticalAlignment.Center, Tag = "http://localhost:8191" };
+        downloadsByparrUrlBox.SetResourceReference(StyleProperty, "AuxiliaryText");
         AutomationProperties.SetName(downloadsByparrUrlBox, "Byparr address");
         downloadsByparrUrlBox.LostFocus += (_, _) => SaveDownloadsSettings();
         Grid.SetColumn(downloadsByparrUrlBox, 1);
