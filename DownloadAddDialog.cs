@@ -8,7 +8,31 @@ using Microsoft.Win32;
 namespace FileExplorer;
 
 // DL-10: single Add dialog shared by New > Download… and Network > Downloads > Add.
-internal sealed record DownloadAddRequest(string[] Urls, string TorrentPath, string Folder);
+internal sealed record DownloadAddRequest(string[] Urls, string TorrentPath, string Folder)
+{
+    /// Adds every link and the torrent into Folder (null: the Settings folder), starting the service when it is not running.
+    internal async Task<(int Added, List<string> Errors)> AddAsync(DownloadsClient client)
+    {
+        if (!client.Enabled) return (0, ["Downloads is off"]);
+        if (!await client.IsAliveAsync() && !await client.StartAsync()) return (0, [client.LastError ?? "Could not start the downloads service"]);
+        var options = string.IsNullOrWhiteSpace(Folder) ? null : new Dictionary<string, string> { ["dir"] = Folder };
+        int added = 0;
+        var errors = new List<string>();
+        async Task Add(Func<Task<string>> add)
+        {
+            try
+            {
+                if (!string.IsNullOrEmpty(await add())) added++;
+                else errors.Add(client.LastError ?? "failed");
+            }
+            catch (Exception ex) when (ex is DownloadUncertainOutcomeException or InvalidOperationException or IOException or ArgumentException) { errors.Add(ex.Message); }
+        }
+        foreach (string url in Urls ?? []) await Add(() => client.AddUriAsync(url, options));
+        if (!string.IsNullOrWhiteSpace(TorrentPath)) await Add(() => client.AddTorrentFileAsync(TorrentPath, options));
+        if (added > 0) DownloadProgressWatcher.NotifyChanged();
+        return (added, errors);
+    }
+}
 
 internal sealed class DownloadAddDialog : Window
 {

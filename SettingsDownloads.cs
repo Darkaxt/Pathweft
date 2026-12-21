@@ -217,7 +217,9 @@ public partial class SettingsWindow
             Agent = new DownloadsAgentSettings
             {
                 Enabled = downloadsAgentBox.IsChecked == true,
-                Dir = downloadsAgentDirBox.Text?.Trim() ?? ""
+                // The default stays empty, so it moves with the download folder.
+                Dir = downloadsAgentDirBox.Text?.Trim() is { Length: > 0 } agentDir
+                    && !agentDir.Equals(DownloadsAgent.EffectiveDir(new() { Dir = downloadsDirBox.Text }), StringComparison.OrdinalIgnoreCase) ? agentDir : ""
             }
         };
         // #228: a failed save is shown on the service row, not swallowed.

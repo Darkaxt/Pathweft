@@ -95,6 +95,15 @@ internal static partial class DownloadsVerification
         check(reviewShown == 0 && directJson.Contains("\"applied_without_review\":true") && agentLanded,
             "DL-11 with Agent downloads on, MCP HTTP add without folder completes into agent folder with no review");
 
+        // Switch on: a link to a .torrent is saved as a file and starts no torrent.
+        int torrentsBefore = (await client.ListAllAsync())?.Count(i => i.IsTorrent) ?? 0;
+        await McpTools.Query("download_add", JsonDocument.Parse(JsonSerializer.Serialize(new { url = $"http://127.0.0.1:{fixturePort}/linked.torrent" })).RootElement, CancellationToken.None);
+        string linked = Path.Combine(agentDir, "linked.torrent");
+        bool savedAsFile = await WaitUntilAsync(() => Task.FromResult(File.Exists(linked) && !File.Exists(linked + ".aria2")), TimeSpan.FromSeconds(8));
+        await Task.Delay(500);
+        check(savedAsFile && ((await client.ListAllAsync())?.Count(i => i.IsTorrent) ?? 0) == torrentsBefore,
+            "DL-11 a direct link to a .torrent is saved as a file; no torrent starts without review");
+
         // Switch on: magnet add queues a review.
         int beforeMagnet = reviewShown;
         await McpTools.Query("download_add",
@@ -157,6 +166,50 @@ internal static partial class DownloadsVerification
         payloadEntry.SetDownloadProgress(null, null, null, null);
         check(slowDone && !payloadEntry.DownloadProgress.HasValue && payloadEntry.DownloadProgressVisibility == Visibility.Collapsed,
             "DL-15 bar is cleared after completion");
+        await RunPaneBarsAsync(client, profile, fixturePort, check);
+    }
+
+    // DL-15 in a real pane, off screen: the bar rises in the row by itself, pauses, goes when done, and nothing is asked of the
+    // service while the folder shown has no download.
+    static async Task RunPaneBarsAsync(DownloadsClient client, string profile, int port, Action<bool, string> check)
+    {
+        string folder = Path.Combine(profile, "dl-pane"), quiet = Path.Combine(profile, "dl-quiet");
+        Directory.CreateDirectory(folder); Directory.CreateDirectory(quiet);
+        var pane = new PaneView();
+        var host = new Window { Content = pane, Width = 900, Height = 500, Left = -20000, Top = -20000, ShowActivated = false, ShowInTaskbar = false, WindowStartupLocation = WindowStartupLocation.Manual };
+        try
+        {
+            host.Show();
+            DownloadProgressWatcher.ResetForVerification(client);
+            pane.Navigate(folder);
+            await WaitUntilAsync(() => Task.FromResult(pane.Dir == folder), TimeSpan.FromSeconds(5));
+            string gid = await client.AddUriAsync($"http://127.0.0.1:{port}/slow.bin", new Dictionary<string, string> { ["dir"] = folder, ["out"] = "pane.bin" });
+            DownloadProgressWatcher.NotifyChanged();
+            Entry Row() => pane.Items.FirstOrDefault(e => e.Name == "pane.bin");
+            double? first = null;
+            bool shown = await WaitUntilAsync(() => Task.FromResult((first = Row()?.DownloadProgress) is > 0), TimeSpan.FromSeconds(8));
+            bool rises = await WaitUntilAsync(() => Task.FromResult(Row()?.DownloadProgress > first), TimeSpan.FromSeconds(8));
+            check(shown && rises && pane.Items.All(e => !e.Name.EndsWith(".aria2") || e.DownloadProgress == null),
+                $"DL-15 the pane showing the download folder shows the bar rising on the file being written (from {first:0.#}%)");
+            await client.PauseAsync(gid);
+            bool paused = await WaitUntilAsync(() => Task.FromResult(Row()?.DownloadTip?.StartsWith("Paused", StringComparison.Ordinal) == true
+                && ReferenceEquals(Row().DownloadProgressBrush, Application.Current.TryFindResource("TransferWarn"))), TimeSpan.FromSeconds(6));
+            int atPause = DownloadProgressWatcher.RpcPollCountForVerification;
+            await Task.Delay(3000);
+            int whilePaused = DownloadProgressWatcher.RpcPollCountForVerification - atPause;
+            check(paused && whilePaused <= 1, $"DL-15 a paused download shows the paused colour and is not polled every second ({whilePaused} calls in 3 s)");
+            await client.UnpauseAsync(gid);
+            DownloadProgressWatcher.NotifyChanged();
+            bool gone = await WaitUntilAsync(async () => (await client.TellStatusAsync(gid))?.Status == "complete", TimeSpan.FromSeconds(12))
+                && await WaitUntilAsync(() => Task.FromResult(Row() is { DownloadProgress: null }), TimeSpan.FromSeconds(4));
+            check(gone, "DL-15 the bar is gone after completion");
+            pane.Navigate(quiet);
+            await Task.Delay(1500);
+            int before = DownloadProgressWatcher.RpcPollCountForVerification;
+            await Task.Delay(4000);
+            check(DownloadProgressWatcher.RpcPollCountForVerification - before <= 1, "DL-15 a folder without a download is not polled every second");
+        }
+        finally { host.Close(); DownloadProgressWatcher.ResetForVerification(); }
     }
 
     static bool TryCreateJunction(string linkPath, string targetPath)

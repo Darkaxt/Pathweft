@@ -305,35 +305,9 @@ internal sealed partial class PerformancePanel
         string defaultDir = DownloadsClientInstance.ReadSettings().Dir;
         var req = DownloadAddDialog.Ask(Window.GetWindow(this), defaultDir);
         if (req == null) return;
-        if (!await DownloadsClientInstance.IsAliveAsync()) await DownloadsClientInstance.StartAsync();
-        bool customDir = !string.IsNullOrWhiteSpace(req.Folder)
-            && !string.Equals(req.Folder, defaultDir, StringComparison.OrdinalIgnoreCase);
-        var opts = customDir ? new Dictionary<string, string> { ["dir"] = req.Folder } : null;
-        var errors = new List<string>();
-        int added = 0;
-        foreach (string line in req.Urls)
-        {
-            try
-            {
-                string gid = await DownloadsClientInstance.AddUriAsync(line, opts);
-                if (!string.IsNullOrEmpty(gid)) added++;
-                else errors.Add(DownloadsClientInstance.LastError ?? "failed");
-            }
-            catch (Exception ex) when (ex is DownloadUncertainOutcomeException or InvalidOperationException or IOException)
-            { errors.Add(ex.Message); }
-        }
-        if (!string.IsNullOrWhiteSpace(req.TorrentPath))
-        {
-            try
-            {
-                string gid = await DownloadsClientInstance.AddTorrentFileAsync(req.TorrentPath, opts);
-                if (!string.IsNullOrEmpty(gid)) added++;
-                else errors.Add(DownloadsClientInstance.LastError ?? "failed");
-            }
-            catch (Exception ex) when (ex is DownloadUncertainOutcomeException or InvalidOperationException or IOException)
-            { errors.Add(ex.Message); }
-        }
-        if (added > 0) DownloadProgressWatcher.NotifyChanged();
+        // The Settings folder itself is left out, so the engine's own default applies.
+        if (string.Equals(req.Folder, defaultDir, StringComparison.OrdinalIgnoreCase)) req = req with { Folder = null };
+        var (_, errors) = await req.AddAsync(DownloadsClientInstance);
         if (errors.Count > 0) ShowDownloadsMessage(string.Join("; ", errors));
         await RefreshDownloadsAsync();
     }

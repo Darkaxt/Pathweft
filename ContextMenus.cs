@@ -200,6 +200,8 @@ public partial class MainWindow
         var into = one ? first.FolderTarget : null;
         m.Items.Add(into != null ? Item("Paste into folder", "", "", () => ClipboardPaste(into), HasTransferClipboard())
                                  : Item("Paste", "", "Ctrl+V", () => ClipboardPaste(), HasTransferClipboard()));
+        if (into != null && DownloadsClient.Shared.Enabled && !PaneView.IsVirtual(into) && !RemoteAddress.IsRemote(into)) // DL-10
+            m.Items.Add(Item("Download into folder…", "", "", () => NewDownload(into)));
         m.Items.Add(Item("Copy to other pane", "", "Ctrl+F5", () => Transfer(false),!Settings.SinglePane));
         m.Items.Add(Item("Move to other pane", "", "F6", () => Transfer(true),!Settings.SinglePane));
         m.Items.Add(SendTo("Copy to", "\uE8C8", p, sel, move: false));
@@ -263,7 +265,7 @@ public partial class MainWindow
         OpenWithGroup(menu,remaining);
         Take(menu,item=>Named(item,"Run with PowerShell","Edit","Quick View"));
         menu.Items.Add(new Separator());
-        Take(menu,item=>Named(item,"Cut","Copy","Paste","Paste into folder","Rename","Rename all…","Remove from collection","Delete","Delete permanently"));
+        Take(menu,item=>Named(item,"Cut","Copy","Paste","Paste into folder","Download into folder…","Rename","Rename all…","Remove from collection","Delete","Delete permanently"));
         menu.Items.Add(new Separator());
         Group("Transfer","\uE8DE",item=>Named(item,"Copy to other pane","Move to other pane","Copy to","Move to","Group into new folder…","Add to Drop bin","Add to collection")||item.Tag as string=="shell:transfer");
         Group("Copy details","\uE8C8",item=>Named(item,"Copy path","Copy name")||item.Tag as string=="copy-detail");

@@ -233,7 +233,8 @@ internal static partial class McpTools
     static async Task<object> DownloadAddDirectAsync(List<string> list, string targetDir, CancellationToken cancel)
     {
         Directory.CreateDirectory(targetDir);
-        var opts = new Dictionary<string, string> { ["dir"] = targetDir };
+        // A link to a .torrent or .metalink is saved as a file: following it would start a torrent without the review.
+        var opts = new Dictionary<string, string> { ["dir"] = targetDir, ["follow-torrent"] = "false", ["follow-metalink"] = "false" };
         var gids = new List<string>();
         var errors = new List<string>();
         bool unknown = false;

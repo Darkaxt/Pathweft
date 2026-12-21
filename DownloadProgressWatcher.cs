@@ -14,6 +14,7 @@ internal static class DownloadProgressWatcher
     static readonly Dictionary<string, DownloadItem> ActiveFiles = new(StringComparer.OrdinalIgnoreCase);
     static DispatcherTimer fastTimer, discoveryTimer;
     static Task pollTask = Task.CompletedTask;
+    static long lastPoll;
     static bool initialized;
 
 #if DEBUG
@@ -56,7 +57,8 @@ internal static class DownloadProgressWatcher
         if (pane == null) return;
         EnsureTimers();
         ApplyToPane(pane);
-        if (HasVisibleLocalPane() && Client.Enabled && File.Exists(Client.RpcPath))
+        // A folder being written refreshes often; the last poll's files already cover every folder for a second.
+        if ((lastPoll == 0 || Environment.TickCount64 - lastPoll >= 1000) && HasVisibleLocalPane() && Client.Enabled && File.Exists(Client.RpcPath))
             TriggerPoll();
         else
             UpdateTimersAfterStateChange();
@@ -97,6 +99,7 @@ internal static class DownloadProgressWatcher
     static void TriggerPoll()
     {
         if (!pollTask.IsCompleted) return;
+        lastPoll = Environment.TickCount64;
         pollTask = PollOnceAsync();
     }
 
@@ -254,14 +257,10 @@ internal static class DownloadProgressWatcher
 
     static bool AnyVisiblePaneMatchesActive()
     {
-        if (ActiveFiles.Count == 0) return false;
-        foreach (var pane in SnapshotPanes())
-        {
-            if (!IsVisibleLocalPane(pane)) continue;
-            if (pane.Items.Any(e => !e.IsDir && ActiveFiles.ContainsKey(e.Path)))
-                return true;
-        }
-        return false;
+        // By folder, not by row: a new download's file may not be listed yet. Paused and failed ones do not move, so they
+        // keep their bar without polling; resuming in Pathweft polls at once, elsewhere within the 15 s discovery.
+        var writing = ActiveFiles.Where(f => f.Value.Status is "active" or "waiting").Select(f => Path.GetDirectoryName(f.Key)).ToHashSet(StringComparer.OrdinalIgnoreCase);
+        return writing.Count > 0 && SnapshotPanes().Any(p => IsVisibleLocalPane(p) && writing.Contains(Path.TrimEndingDirectorySeparator(p.Dir)));
     }
 
     static PaneView[] SnapshotPanes()
