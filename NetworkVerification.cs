@@ -36,7 +36,7 @@ public partial class MainWindow
                 "SERVICES-01 Settings has a Services page holding the index and its indexed contents; Windows integration links to it");
             // SERVICES-05: one service at a time, chosen in the pill at the top of the page.
             var servicesClick=new RoutedEventArgs(System.Windows.Controls.Primitives.ButtonBase.ClickEvent);
-            check(settings.ServicesShown==SettingsWindow.ServicesSection.Network&&settings.ServicesTabs.Count==4&&settings.ServicesTabs.Count(tab=>(tab.Tag as string)=="on")==1&&(settings.ServicesTabs[1].Tag as string)=="on"
+            check(settings.ServicesShown==SettingsWindow.ServicesSection.Network&&settings.ServicesTabs.Count==5&&settings.ServicesTabs.Count(tab=>(tab.Tag as string)=="on")==1&&(settings.ServicesTabs[1].Tag as string)=="on"
                 &&settings.ServicesTabs[0].IsVisible&&settings.ServicesRefresh.IsVisible&&settings.NetworkServiceChips.IsVisible&&!settings.IndexChips.IsVisible&&!settings.HardwareServiceChips.IsVisible&&!settings.ControlDBox.IsVisible,
                 "SERVICES-05 Services shows the four sub-tabs and Refresh at the top and only the chosen service (Network) below them");
             settings.ServicesTabs[2].RaiseEvent(servicesClick);await settle();

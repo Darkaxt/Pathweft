@@ -1,0 +1,57 @@
+[package]
+name = "aria2-rpc"
+version = "0.3.12"
+edition.workspace = true
+authors.workspace = true
+license.workspace = true
+repository.workspace = true
+description = "Remote control server for aria2-rust: aria2-compatible JSON-RPC 2.0, XML-RPC, and WebSocket download management"
+documentation = "https://docs.rs/aria2-rpc"
+homepage = "https://github.com/balovess/aria2_rust/"
+readme = "../README.md"
+keywords = ["rpc", "json-rpc", "xml-rpc", "websocket", "download-manager"]
+categories = ["network-programming", "web-programming::http-server"]
+include = ["src/**/*", "../README.md", "../LICENSE"]
+
+[dependencies]
+tokio.workspace = true
+futures.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+tracing.workspace = true
+bytes.workspace = true
+async-trait.workspace = true
+
+axum = { version = "0.8", default-features = false, features = ["http1", "tokio", "ws"] }
+tower-http = { version = "0.6", features = ["cors"] }
+base64.workspace = true
+quick-xml = "0.42"
+url = "2.5"
+rand.workspace = true
+hmac.workspace = true
+sha2.workspace = true
+
+# TLS/HTTPS support (use ring instead of aws-lc-rs to avoid STATUS_STACK_BUFFER_OVERRUN on Windows)
+tokio-rustls = { version = "0.26", default-features = false, features = ["ring", "tls12", "logging"] }
+rustls = { workspace = true, features = ["ring", "logging", "std", "tls12"] }
+rustls-pemfile.workspace = true
+# Low-level hyper server used to serve axum over TLS streams (axum::serve
+# only accepts plain TCP; wrapping with tokio-rustls requires hyper directly).
+hyper = "1"
+hyper-util = { version = "0.1", features = ["tokio"] }
+tower-service = "0.3"
+
+[dev-dependencies]
+reqwest = { workspace = true, features = ["json", "rustls-no-provider"] }
+tokio-tungstenite.workspace = true
+tempfile.workspace = true
+criterion.workspace = true
+
+[features]
+default = []
+# The binary crate enables protocol feature names on all of its dependencies.
+# RPC is protocol-agnostic, so these are compatibility feature names only.
+bittorrent = []
+metalink = []
+sftp = []

@@ -107,6 +107,7 @@ internal sealed partial class CoolingView
         using var cancel = new CancellationTokenSource(TimeSpan.FromSeconds(8));
         var diagnostics = await CoolerClient.DiagnosticsAsync(cancel.Token);
         if (diagnostics == null) { Show("The hardware service did not answer; no diagnostics were written", "TransferWarn"); return; }
+        int downloadsCount = await DownloadsClient.Shared.GetDiagnosticsCountAsync(cancel.Token);
         using var data = new MemoryStream();
         using (var zip = new ZipArchive(data, ZipArchiveMode.Create, leaveOpen: true))
         {
@@ -119,6 +120,7 @@ internal sealed partial class CoolingView
                 writer.WriteString("windows_version", Environment.OSVersion.VersionString);
                 writer.WriteString("cooler_state", status?.State ?? "unavailable");
                 writer.WriteString("model", status?.Model);
+                writer.WriteNumber("downloads_count", downloadsCount);
                 writer.WritePropertyName("settings");
                 JsonSerializer.Serialize(writer, DiagnosticSettings(status?.Config));
                 writer.WriteEndObject();

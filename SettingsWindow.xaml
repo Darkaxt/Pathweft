@@ -531,6 +531,8 @@
               <ComboBox x:Name="ControlDDaysBox" Width="160" Style="{StaticResource PreviewClipCombo}" SelectionChanged="ControlDDays_Changed" AutomationProperties.Name="Days of Control D's log kept" ToolTip="Control D keeps its log for a month; Pathweft keeps what it collected this long"/>
             </DockPanel>
             </StackPanel>
+            <!-- DL-04: Downloads service settings (SettingsDownloads.cs). -->
+            <StackPanel x:Name="ServicesDownloadsPane" Visibility="Collapsed"/>
           </StackPanel>
         </Border>
 

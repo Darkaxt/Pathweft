@@ -68,6 +68,8 @@ static class Program
         {Environment.ExitCode=WindowsUpdateGuestVerification.Run(args[1]).GetAwaiter().GetResult();return;}
         if(args.Length==2&&args[0]=="--verify-performance-budget")
         {Environment.ExitCode=PerformanceBudgetVerification.Run(args[1]).GetAwaiter().GetResult();return;}
+        if(args.Length==2&&args[0]=="--verify-downloads")
+        {Environment.ExitCode=DownloadsVerification.Run(args[1]).GetAwaiter().GetResult();return;}
         if(args.Contains("--verify-jump-cleanup"))
         {
             if(Settings.Profile?.StartsWith(@"D:\Temp\pathweft-s13-s9-s11\specialists-",StringComparison.OrdinalIgnoreCase)!=true)throw new ArgumentException("Owned Jump List cleanup profile required");

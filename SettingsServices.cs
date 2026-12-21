@@ -29,7 +29,7 @@ public partial class SettingsWindow
 
     internal async Task RefreshServices()
     {
-        await Task.WhenAll(RefreshIndex(), RefreshNetworkService(), RefreshHardwareService());
+        await Task.WhenAll(RefreshIndex(), RefreshNetworkService(), RefreshHardwareService(), RefreshDownloadsService());
     }
 
     internal const string HardwareServiceName = "PathweftHardware";
@@ -84,8 +84,8 @@ public partial class SettingsWindow
 
     // SERVICES-05: the page shows one service at a time, chosen in a segmented pill (the Network view's
     // NetworkPill and NetworkSegment) beside Refresh, instead of all four one under the other.
-    internal enum ServicesSection { Index, Network, Hardware, ControlD }
-    readonly System.Windows.Controls.Button[] servicesTabs = new System.Windows.Controls.Button[4];
+    internal enum ServicesSection { Index, Network, Hardware, ControlD, Downloads }
+    readonly System.Windows.Controls.Button[] servicesTabs = new System.Windows.Controls.Button[5];
     internal ServicesSection ServicesShown { get; private set; }
     internal IReadOnlyList<System.Windows.Controls.Button> ServicesTabs => servicesTabs;
 
@@ -97,6 +97,7 @@ public partial class SettingsWindow
             ("\ue968", "Network", "The network monitor"),
             ("\ue9f5", "Hardware", "The hardware service"),
             ("\uea18", "Control D", "Control D"),
+            ("\ue896", "Downloads", "The downloads service"),
         ];
         for (int i = 0; i < tabs.Length; i++)
         {
@@ -108,13 +109,14 @@ public partial class SettingsWindow
         var pill = PerformancePanel.NetworkPill(servicesTabs);
         pill.HorizontalAlignment = HorizontalAlignment.Left;
         ServicesTabsHost.Content = pill;
+        ShowDownloadsSettings();
         ShowServicesSection(ServicesSection.Index);
     }
 
     internal void ShowServicesSection(ServicesSection section)
     {
         ServicesShown = section;
-        UIElement[] panes = [ServicesIndexPane, ServicesNetworkPane, ServicesHardwarePane, ServicesControlDPane];
+        UIElement[] panes = [ServicesIndexPane, ServicesNetworkPane, ServicesHardwarePane, ServicesControlDPane, ServicesDownloadsPane];
         for (int i = 0; i < panes.Length; i++)
         {
             panes[i].Visibility = i == (int)section ? Visibility.Visible : Visibility.Collapsed;

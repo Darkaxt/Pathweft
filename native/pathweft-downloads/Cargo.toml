@@ -1,0 +1,105 @@
+[workspace]
+resolver = "2"
+members = [
+    "vendor/aria2-rust/aria2",
+    "vendor/aria2-rust/aria2-core",
+    "vendor/aria2-rust/aria2-protocol",
+    "vendor/aria2-rust/aria2-rpc",
+]
+
+[workspace.package]
+edition = "2024"
+authors = ["aria2-rust contributors"]
+license = "GPL-3.0-or-later"
+repository = "https://github.com/balovess/aria2_rust/"
+readme = "README.md"
+keywords = ["download", "bittorrent", "http", "ftp", "rpc"]
+categories = ["command-line-utilities", "network-programming", "web-programming::http-client"]
+
+[workspace.dependencies]
+tokio = { version = "1.54", default-features = false, features = [
+    "fs",
+    "io-util",
+    "macros",
+    "net",
+    "process",
+    "rt-multi-thread",
+    "signal",
+    "sync",
+    "time",
+] }
+tokio-util = "0.7"
+futures = { version = "0.3", default-features = false, features = ["std", "async-await"] }
+serde = { version = "1.0", features = ["derive"] }
+serde_json = "1.0"
+toml = "1.2"
+thiserror = "2.0"
+tracing = "0.1"
+tracing-subscriber = { version = "0.3", features = ["env-filter"] }
+bytes = "1.12"
+async-trait = "0.1"
+criterion = { version = "0.8", features = ["html_reports", "async_tokio"] }
+aria2-protocol = { path = "vendor/aria2-rust/aria2-protocol", version = "0.3" }
+aria2-core = { path = "vendor/aria2-rust/aria2-core", version = "0.3" }
+aria2-rpc = { path = "vendor/aria2-rust/aria2-rpc", version = "0.3" }
+reqwest = { version = "0.13", default-features = false }
+tokio-tungstenite = "0.29"
+base64 = "0.23"
+hex = "0.4"
+hmac = "0.13"
+sha2 = "0.11"
+aes-gcm = "0.11"
+pbkdf2 = "0.13"
+rand = "0.10"
+tempfile = "3.27"
+rustls = { version = "0.23", default-features = false }
+rustls-pemfile = "2.2"
+p12_q3 = "0.8"
+
+[package]
+name = "pathweft-downloads"
+version = "0.1.0"
+edition = "2024"
+license = "GPL-3.0-or-later"
+publish = false
+description = "Pathweft downloads service built on vendored aria2-rust (docs/DOWNLOADS.md)"
+
+[[bin]]
+name = "pathweft-downloadd"
+path = "src/main.rs"
+
+[dependencies]
+aria2 = { path = "vendor/aria2-rust/aria2", default-features = false, features = [
+    "http",
+    "bittorrent",
+    "metalink",
+    "sftp",
+    "rpc",
+    "sqlite-cookie",
+] }
+tokio.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+reqwest = { workspace = true, features = ["json", "rustls-no-provider"] }
+rustls = { workspace = true, features = ["ring"] }
+sha2.workspace = true
+hex.workspace = true
+rand.workspace = true
+url = "2.5"
+tracing.workspace = true
+async-trait.workspace = true
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.61", features = [
+    "Win32_Foundation",
+    "Win32_Security",
+    "Win32_Security_Authorization",
+    "Win32_System_Diagnostics_ToolHelp",
+    "Win32_System_Memory",
+    "Win32_System_Threading",
+] }
+
+[profile.release]
+codegen-units = 2
+lto = "thin"
+debug = "line-tables-only"
