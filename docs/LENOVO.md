@@ -29,6 +29,60 @@ cooler) is the first Lenovo control and lives in THERMALS.md.
 | LN4 | Lenovo driver and BIOS updates for the machine in Maintenance, Packages, with the same review as the other package managers. |
 | LN5 | Retirement: a parity checklist against the toolkit; retiring it (and Lenovo's other resident helpers) is the owner's call once the list is complete. |
 
+## Requirements (spec 1.220, stage S230)
+
+Owner (2026-12-21): "go ahead with the next deliverable". Ported from Lenovo Legion Toolkit
+(https://github.com/LenovoLegionToolkit-Team/LenovoLegionToolkit, ab16eb1b, the maintained continuation of
+https://github.com/BartoszCichecki/LenovoLegionToolkit): Features, Controllers/GodMode, Controllers/RGBKeyboard and
+SpectrumKeyboard, System/Management, System/Drivers, Utils/Compatibility.
+
+| ID | Requirement |
+| --- | --- |
+| LN-01 | Detection. The hardware service finds the laptop's gaming interface (LENOVO_GAMEZONE_DATA), the capability rows (LENOVO_CAPABILITY_DATA_00, 01 and LENOVO_DISCRETE_DATA, or the feature flags on older firmware), Lenovo's energy driver (\\.\EnergyDrv) and the keyboard's lighting device (HID vendor 048D). Each control is offered only when its own interface answers a read. A PC without the gaming interface gets no Laptop tab, tiles or MCP data, and the service makes no further calls there. |
+| LN-02 | Power modes. Quiet, Balance, Performance, Extreme (where supported) and Custom are shown with the current one and set with one click. The toolkit's firmware workarounds apply (Quiet to Performance through Balance on J2CN firmware; leaving Custom through an intermediate mode on K1CN). Performance, Extreme and Custom are refused on battery with the reason, unless Allow on battery is on (off by default). The state shown is read back after the change. A change made with Fn+Q shows at once (the firmware's event). |
+| LN-03 | Custom presets. The CPU limits (long, short, peak, cross loading, time window, temperature, APU sPPT), the GPU limits (power boost, configurable TGP, temperature limit, total power offset, dynamic boost), the fan table and full speed, each offered only when the firmware lists it, each within the firmware's own range and steps (a value outside is moved to the nearest allowed one; Pathweft never extends the range). Several named presets: add, rename, duplicate, delete, choose. Apply writes the chosen preset when the laptop is in Custom mode; outside it the preset is kept and written on entering Custom when Keep my preset applied is on. That switch (off by default) also writes it at service start, on resume and when Fn+Q enters Custom. Values the firmware refuses are named; the others are still applied. Import from Lenovo Legion Toolkit reads the toolkit's saved presets and adds them. While the laptop fans follow the cooler (THERM-24), the preset's fan table becomes the table restored when following ends, and following keeps the live one. |
+| LN-04 | Mode by power source, and Windows' power mode. A switch (off by default) with two dropdowns: on the power adapter, and on battery (a mode, or No change). It acts when the source changes, and at service start or resume when the source changed meanwhile; it does not undo a mode chosen by hand while the source stays the same. A low-wattage adapter counts as neither. A second switch (off by default) sets Windows' power mode with the laptop's: best power efficiency, balanced or best performance, chosen per laptop mode (default: Quiet efficiency, Balance balanced, the others performance); battery saver is left alone. |
+| LN-05 | Device switches, one row each, only those the laptop has: battery charging (Conservation, Normal, Rapid), night charging, always-on USB (Off, On while asleep, Always on), instant boot (Off, power adapter, USB-C, both), flip to start, Fn lock, Windows key lock, touchpad lock, display overdrive, graphics mode (Hybrid, Integrated only, Automatic, Discrete), Custom in the Fn+Q cycle, lid logo light, port lights, power button light brightness (1 to 4). A change that needs a restart says so and offers Restart now or Later (PromptDialog.Choose); Pathweft never restarts by itself. |
+| LN-06 | Keyboard backlight. White: its levels. Four-zone: Off or an effect (Static, Breathing, Wave left, Wave right, Smooth) with speed, brightness and four colours (ColourPickerDialog). Per-key: brightness 0 to 9, the active profile 1 to 6, the logo, and Reset this profile (asked first). The per-key effects editor is LN-12. |
+| LN-07 | Display actions, in Pathweft's own process: the built-in display's refresh rate (the rates Windows lists for its current resolution) and Turn off displays (any PC). |
+| LN-08 | Laptop tab. Performance, Thermals gets a Laptop tab beside Cooling, shown only when LN-01 finds the interface: a mode strip (NetworkSegment), the Custom preset card (preset dropdown, sliders with values, fan table editor, Apply), the power source card and the switches grouped Battery, Keyboard, Display and graphics, Lights. It reads every 2 seconds only while shown. While Lenovo Legion Toolkit or Lenovo Vantage runs, a chip names it; mode changes and switches made by hand still work, while the automatic parts (LN-03 Keep my preset applied, LN-04) and Apply wait and say so, because the toolkit writes its own preset on the same events. |
+| LN-09 | Quick controls tiles (QUICK-01): Power mode (chevron: the modes), Custom preset (chevron: the presets), Battery charging, Graphics mode, Overdrive, Fn lock, Windows key, Touchpad, Keyboard backlight, Refresh rate, Turn off displays. Each uses the same paths as the tab, appears only when supported, and new tiles are added at the end of a saved layout. |
+| LN-10 | MCP: get_laptop (mode, switches, preset values, limits) and set_laptop (mode, one switch, or a preset by name) through the existing review window. No serial number, model or machine type in the answers, the service log or the diagnostics ZIP. |
+| LN-11 | Safety. Only the hardware service writes to the firmware, one change at a time on its own thread, each logged by name and result. Nothing is written until the owner clicks or turns an automatic part on. Tests and verification use the fake firmware only (`--laptop-host-fake`), which records each WMI call, driver code and HID report; a console instance without it reports no laptop. |
+
+Deferred to stage S232 (named, required): LN-12, the per-key keyboard effects editor (the toolkit's effect list per
+profile, key selection, import and export of its profile files); LN3 automation; LN4 Lenovo updates; LN5 parity.
+
+### Interface between the service and Pathweft
+
+All through the service's pipe (protocol v1). `laptop_status` {fresh?: bool} answers from the last read (at most 1 second
+old) or reads again:
+
+`{ok, supported, modes:["quiet",...], mode, source:"adapter|low_wattage|battery", tools:["Lenovo Legion Toolkit"],
+features:[{id, state, states:[...], restart}], limits:[{id, value, min, max, step, steps:[...], default}],
+fans:[{id, levels:[10 rpm], points:[10 °C]}], fan_table:[10], fan_minimum:[10], full_speed, keyboard:{kind:"white|zones|keys", ...},
+config:{allow_on_battery, keep_preset, source_rule, adapter_mode, battery_mode, windows_mode, windows:{quiet:"efficiency",...},
+active, presets:[{id, name, values:{limit id: value}, fan_table, full_speed}]}, preset_state, last_error}`.
+
+`laptop_set` takes one of `mode`, `feature` with `value`, `keyboard` (object), or any of the config switches, and answers
+`{ok, outcome:"applied|saved|waiting|refused|failed", message, status}`. `laptop_preset` takes `action`
+(save, delete, choose, apply, import) with `preset`, `id` or `text`.
+
+### Rulings
+
+- Ruling: the toolkit's rule "leave its controls alone while it runs" is narrowed to the automatic parts and Apply - a hand-made switch or mode change is one write the toolkit simply shows, while presets and power-source rules would fight its own - if wrong, a control flips back once.
+- Ruling: only the gaming interface (LENOVO_GAMEZONE_DATA) is supported; IdeaPad and ThinkBook's ITS modes and ThinkPad charge thresholds are listed in the parity checklist as not included - no such machine to serve - a later stage can add them.
+- Ruling: the toolkit's range offsets, CPU undervolting and GPU overclocking are left out - Pathweft keeps to the ranges the firmware lists - someone who relies on them keeps the toolkit.
+- Ruling: Windows power plans are not switched, only the power mode overlay - the toolkit's default mapping does the same.
+
+### Review Focus
+
+- The adapter is unplugged while a preset is being applied: the rule's battery mode wins, no half-applied preset is reported as applied.
+- A firmware call hangs or fails: the pipe and the cooler control keep working, the row shows the error.
+- The toolkit starts while Keep my preset applied is on: the automatic parts stop within 10 seconds and say so.
+- The saved presets file is damaged or empty: defaults, the damaged file kept beside it, nothing written to the firmware.
+- The laptop fans follow the cooler and a preset is applied: the live fan table stays the cooler's.
+
 ## Parity checklist
 
 Ticked as the stages land. Done: the laptop's CPU and GPU fan speeds and their top speed on the Thermals page

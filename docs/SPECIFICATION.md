@@ -1,6 +1,10 @@
 # Pathweft specification
 
-Version 1.219 - 2026-12-21. Owner: Darkaxt.
+Version 1.220 - 2026-12-21. Owner: Darkaxt.
+
+### Lenovo laptop controls and the component shapes (S230)
+
+GitHub issue 62 (its first two stages, LN1 and LN2) and the owner's schematic sheet. Owner (2026-12-21): "go ahead with the next deliverable". Spec 1.220 adds LN-01..LN-11 in [LENOVO.md](LENOVO.md), their authority (power modes, Custom presets, mode by power source, device switches, keyboard backlight, display actions, the Laptop tab, quick controls tiles, MCP, safety), and THERM-57 (component shapes) in [THERMALS.md](THERMALS.md). They ship in S230 with DL-10, DL-11 and DL-15. LN-12, automation, Lenovo updates and the parity list are stage S232.
 
 ### Folder downloads, the agent folder, link resolution and TorBox (S230, S231)
 
