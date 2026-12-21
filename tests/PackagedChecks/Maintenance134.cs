@@ -155,9 +155,15 @@ sealed partial class PackageProbe
                     File.Exists(Path.Combine(Path.GetDirectoryName(Product.Location),"vendor","HardeningKitty","source-manifest.json")),
                     "Delivered Security check evaluates the bundled HardeningKitty list with its provenance; only not-met rows can be applied (MAINT-40/41/90)");
         }
+        var back=(Button)owner.FindName("HistoryButton");
+        bool backShown=Equals(back.Content,"\uE72B")&&AutomationProperties.GetName(back)=="Back to files";
+        back.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+        Check(backShown&&((Border)panel).Visibility==Visibility.Collapsed&&((FrameworkElement)owner.FindName("PaneArea")).Visibility==Visibility.Visible&&
+            cards.Visibility==Visibility.Visible&&Equals(back.Content,"\uE81C")&&AutomationProperties.GetName(back)=="History",
+            "Delivered Back to files caption action closes Maintenance category, restores History and retains cards");
         await (Task)Call(owner.GetType(),owner,"CloseMaintenance");
         Check(cards.Visibility==Visibility.Collapsed&&!(bool)owner.GetType().GetField("maintenanceVisible",Flags).GetValue(owner),
-            "Delivered Back to files retires Maintenance and restores browser layout");
+            "Delivered CloseMaintenance retires Maintenance and restores browser layout");
         Check(hidden.Visibility==Visibility.Visible,"Delivered browser restores its original file-visibility command after Maintenance");
         command.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));await (Task)owner.GetType().GetField("paneModeWork",Flags).GetValue(owner);
         var performanceCommand=(Button)owner.FindName("PerformanceCommand");performanceCommand.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));await (Task)owner.GetType().GetField("paneModeWork",Flags).GetValue(owner);

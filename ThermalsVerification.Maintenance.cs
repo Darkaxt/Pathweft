@@ -91,6 +91,17 @@ public partial class MainWindow
             "THERM-50/A6 after clear_latch the gear table is re-read from the cooler before the next gear write");
         await CoolerClient.SetAsync(new { mode = "gear", gear = "standard", level = "medium" }, cancel.Token);
 
+        // Issue 201: after clear_latch, setting gear_light to the value it already has still sends 0x48.
+        await CoolerClient.SetAsync(new { gear_light = true }, cancel.Token);
+        mark = SharedLines(coolerLog).Length;
+        await CoolerClient.MaintenanceAsync("clear_latch", cancel.Token);
+        await CoolerClient.SetAsync(new { gear_light = true }, cancel.Token);
+        string[] afterLightLatch = SharedLines(coolerLog).Skip(mark).ToArray();
+        int lightLatchAt = Array.FindIndex(afterLightLatch, l => l.Contains("\"cmd\":\"05\""));
+        int lightWriteAt = lightLatchAt < 0 ? -1 : Array.FindIndex(afterLightLatch, lightLatchAt, l => l.Contains("\"cmd\":\"48\""));
+        check(lightLatchAt >= 0 && lightWriteAt > lightLatchAt,
+            "THERM-50/201 after clear_latch setting gear_light to its current value sends 0x48");
+
         // A3: no button-press handling after initialize with Follow the cooler's button on.
         await CoolerClient.SetAsync(new { mode = "fixed", rpm = 0 }, cancel.Token);
         await CoolerClient.SetAsync(new { mode = "curve", follow_cooler_button = true }, cancel.Token);

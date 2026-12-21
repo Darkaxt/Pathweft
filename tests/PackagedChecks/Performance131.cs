@@ -33,9 +33,12 @@ sealed partial class PackageProbe
         // MONITOR-45: the picker shows only with more than one adapter.
         Check(picker.Style!=null&&picker.Template!=null&&picker.Visibility==(picker.Items.Count>1?Visibility.Visible:Visibility.Collapsed),
             "Delivered GPU adapter selector uses the themed application template and shows only with more than one adapter");
-        Call(panelType,panel,"Select",-1);Layout();
-        Check(((FrameworkElement)owner.FindName("PaneArea")).Visibility==Visibility.Visible&&((Button)owner.FindName("TerminalCommand")).IsEnabled,
-            "Delivered Back to files restores the live browser and file commands");
+        var back=(Button)owner.FindName("HistoryButton");
+        bool backShown=Equals(back.Content,"\uE72B")&&System.Windows.Automation.AutomationProperties.GetName(back)=="Back to files";
+        back.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));Layout();
+        Check(backShown&&((FrameworkElement)owner.FindName("PaneArea")).Visibility==Visibility.Visible&&((Button)owner.FindName("TerminalCommand")).IsEnabled&&
+            ((FrameworkElement)panel).Visibility==Visibility.Visible&&Equals(back.Content,"\uE81C")&&System.Windows.Automation.AutomationProperties.GetName(back)=="History",
+            "Delivered Back to files caption action restores the live browser, file commands, History and retains cards");
         Check(Equals(Get(pane,"ActiveTab"),tab)&&Equals(Get(pane,"Dir"),directory)&&selected.SequenceEqual(((IEnumerable)Get(pane,"Selected")).Cast<object>().Select(x=>(string)Get(x,"Path")))&&Math.Abs((scroll?.VerticalOffset??0)-offset)<1,
             "Delivered analysis preserves the selected tab, path, selection and browser scroll");
         command.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));

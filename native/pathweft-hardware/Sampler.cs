@@ -45,8 +45,7 @@ internal sealed class Sampler
     private Reading lastTemperature;
     private long failedSince, restartStamp, readingSince;
     private string lastFailure;
-    private DateTimeOffset temperatureBaseline;
-    private int repeatedTemperatures, failedReads;
+    private int failedReads;
     private bool restartNeeded, temperatureStarting, automaticReopenLogged, pawnIoRunning;
     private long pawnIoChecked, closeWarningStamp;
     // THERM-51 fake sensor source: active only with a fixture; not #if DEBUG, because checks run the Release-published service.
@@ -200,8 +199,7 @@ internal sealed class Sampler
     private string ReopenTemperatureReader(ref SensorReader reader, ref StreamReader source, bool manual, CancellationToken stop)
     {
         Volatile.Write(ref restartStamp, Stopwatch.GetTimestamp());
-        temperatureBaseline = default;
-        failedReads = repeatedTemperatures = 0;
+        failedReads = 0;
         restartNeeded = false;
         string error = null;
         try
@@ -256,7 +254,7 @@ internal sealed class Sampler
         temperatureStarting = fixture != null && File.Exists(fixture + ".sensor-starting");
         if (temperatureStarting)
         {
-            repeatedTemperatures = failedReads = 0;
+            failedReads = 0;
             return null;
         }
         if (fixture == null) reader ??= new SensorReader(cooler?.GpuChoice.Read ?? true);
@@ -286,18 +284,14 @@ internal sealed class Sampler
         if (source != null && FixtureTemps(fixture + ".temp") is (float cpu, float gpu, var gpuKey))
             reading = reading with { CpuTemp = cpu, GpuTemp = gpu, GpuTempKey = gpuKey ?? reading.GpuTempKey };
         if (source != null)
-        {
             reading = reading with { TemperatureTime = DateTimeOffset.UtcNow };
-            if (temperatureBaseline != default && File.Exists(fixture + ".sensor-stale"))
-                reading = reading with { TemperatureTime = temperatureBaseline };
-        }
         else if (HasTemperature(reading.CpuTemp) || reading.CpuSensors.Length > 0)
             reading = reading with { CpuUsesPawnIo = ReadPawnIoRunning() };
         return reading;
     }
 
-    // THRM monitoring.go / monitoring_tick.go (695dfb5): a baseline plus three repeated timestamps,
-    // or two consecutive failures. A reader still starting does not count as either.
+    // THRM monitoring.go / monitoring_tick.go (695dfb5): two consecutive failures trigger a reopen.
+    // A reader still starting does not count as a failure.
     private static bool HasTemperature(float? value) => value is float v && float.IsFinite(v) && v is > 0 and < 150;
 
     private bool TrackTemperature(Reading reading)
@@ -309,17 +303,6 @@ internal sealed class Sampler
             return false;
         }
         failedReads = 0;
-        if (reading.TemperatureTime == temperatureBaseline)
-        {
-            if (++repeatedTemperatures >= 3)
-            {
-                restartNeeded = true;
-                NoteFailure("The temperature source timestamp stopped advancing.");
-            }
-            return false;
-        }
-        temperatureBaseline = reading.TemperatureTime;
-        repeatedTemperatures = 0;
         restartNeeded = false;
         automaticReopenLogged = false;
         lock (sync) { lastTemperature = reading; failedSince = 0; }
@@ -328,7 +311,6 @@ internal sealed class Sampler
 
     private void FailedTemperature(string reason)
     {
-        repeatedTemperatures = 0;
         if (++failedReads >= 2) restartNeeded = true;
         NoteFailure(reason);
     }
@@ -360,7 +342,7 @@ internal sealed class Sampler
         {
             var r = lastTemperature ?? new Reading();
             var selected = Cooler.CoolerControl.Resolve(cfg, r);
-            bool retained = failedSince != 0 || temperatureStarting || repeatedTemperatures > 0;
+            bool retained = failedSince != 0 || temperatureStarting;
             string cpu = retained ? "Fallback (last valid CPU reading)"
                 : r.CpuUsesPawnIo ? "PawnIO (LibreHardwareMonitor CPU)" : "Fallback (LibreHardwareMonitor CPU)";
             string gpu = retained ? "Fallback (last valid GPU reading)" : "Fallback (LibreHardwareMonitor GPU)";
