@@ -44,9 +44,15 @@ mod lru;
 
 /// NET-75: test builds count the heap bytes each thread holds, to measure cache entries.
 #[cfg(all(windows, test))]
+mod soak;
+#[cfg(all(windows, test))]
 mod heap_count {
     use std::alloc::{GlobalAlloc, Layout, System};
     use std::cell::Cell;
+    use std::sync::atomic::{AtomicIsize, Ordering};
+
+    /// Live heap bytes of the whole test process.
+    static TOTAL: AtomicIsize = AtomicIsize::new(0);
 
     thread_local! {
         static NET: Cell<isize> = const { Cell::new(0) };
@@ -57,14 +63,17 @@ mod heap_count {
     unsafe impl GlobalAlloc for Counting {
         unsafe fn alloc(&self, l: Layout) -> *mut u8 {
             let _ = NET.try_with(|n| n.set(n.get() + l.size() as isize));
+            TOTAL.fetch_add(l.size() as isize, Ordering::Relaxed);
             unsafe { System.alloc(l) }
         }
         unsafe fn dealloc(&self, p: *mut u8, l: Layout) {
             let _ = NET.try_with(|n| n.set(n.get() - l.size() as isize));
+            TOTAL.fetch_sub(l.size() as isize, Ordering::Relaxed);
             unsafe { System.dealloc(p, l) }
         }
         unsafe fn realloc(&self, p: *mut u8, l: Layout, size: usize) -> *mut u8 {
             let _ = NET.try_with(|n| n.set(n.get() + size as isize - l.size() as isize));
+            TOTAL.fetch_add(size as isize - l.size() as isize, Ordering::Relaxed);
             unsafe { System.realloc(p, l, size) }
         }
     }
@@ -73,6 +82,11 @@ mod heap_count {
     static A: Counting = Counting;
 
     /// Heap bytes this thread allocated and has not freed.
+    /// Live heap bytes across all threads.
+    pub fn total() -> isize {
+        TOTAL.load(Ordering::Relaxed)
+    }
+
     pub fn held() -> isize {
         NET.with(|n| n.get())
     }
