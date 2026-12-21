@@ -48,9 +48,8 @@ internal sealed class Sampler
     private DateTimeOffset temperatureBaseline;
     private int repeatedTemperatures, failedReads;
     private bool restartNeeded, closeFailed, temperatureStarting;
-#if DEBUG
+    // THERM-51 fake sensor source: active only with a fixture; not #if DEBUG, because checks run the Release-published service.
     private int fixtureOpened, fixtureClosed;
-#endif
 
     public Sampler(string directory, string fixture, int stepMs, ServiceLog log, Cooler.CoolerControl cooler,
         Func<LaptopFanReader> newLaptopFans = null, bool fakeLaptopFans = false, bool canStartPawnIo = false)
@@ -128,9 +127,7 @@ internal sealed class Sampler
                         if (source != null)
                         {
                             source.Dispose(); source = null;
-#if DEBUG
                             Interlocked.Increment(ref fixtureClosed);
-#endif
                         }
                         closeFailed = false;
                     }
@@ -150,9 +147,7 @@ internal sealed class Sampler
                     if (stop.IsCancellationRequested) break;
                     if (closeFailed) throw new IOException(recoveryError ?? "The previous temperature reader has not closed.");
                     bool starting = false;
-#if DEBUG
                     starting = fixture != null && File.Exists(fixture + ".sensor-starting");
-#endif
                     temperatureStarting = starting;
                     if (starting)
                     {
@@ -164,9 +159,7 @@ internal sealed class Sampler
                     else if (source == null)
                     {
                         source = File.OpenText(fixture);
-#if DEBUG
                         Interlocked.Increment(ref fixtureOpened);
-#endif
                     }
                     // Existing verification: while <fixture>.stall exists the fake reader throws.
                     if (fixture != null && File.Exists(fixture + ".stall")) throw new IOException("Fixture stalled");
@@ -196,10 +189,8 @@ internal sealed class Sampler
                     if (source != null)
                     {
                         reading = reading with { TemperatureTime = DateTimeOffset.UtcNow };
-#if DEBUG
                         if (temperatureBaseline != default && File.Exists(fixture + ".sensor-stale"))
                             reading = reading with { TemperatureTime = temperatureBaseline };
-#endif
                     }
                     else if (HasTemperature(reading.CpuTemp) || reading.CpuSensors.Length > 0)
                     {
@@ -407,13 +398,11 @@ internal sealed class Sampler
         {
             return request.GetProperty("op").GetString() switch
             {
-#if DEBUG
                 "sensor_fixture_state" when fixture != null => new
                 {
                     ok = true, opened = Volatile.Read(ref fixtureOpened), closed = Volatile.Read(ref fixtureClosed),
                     cooling_down = Volatile.Read(ref restartStamp) is long attempt && attempt != 0 && Stopwatch.GetElapsedTime(attempt) < TimeSpan.FromSeconds(10),
                 },
-#endif
                 "health" => new
                 {
                     ok = true, version = Program.Version, started, uptime_s = (long)Stopwatch.GetElapsedTime(startStamp).TotalSeconds,
