@@ -37,8 +37,8 @@ sealed partial class PackageProbe
         bool backShown=Equals(back.Content,"\uE72B")&&System.Windows.Automation.AutomationProperties.GetName(back)=="Back to files";
         back.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));Layout();
         Check(backShown&&((FrameworkElement)owner.FindName("PaneArea")).Visibility==Visibility.Visible&&((Button)owner.FindName("TerminalCommand")).IsEnabled&&
-            ((FrameworkElement)panel).Visibility==Visibility.Visible&&Equals(back.Content,"\uE81C")&&System.Windows.Automation.AutomationProperties.GetName(back)=="History",
-            "Delivered Back to files caption action restores the live browser, file commands, History and retains cards");
+            Equals(Get(panel,"Selected"),-1)&&Equals(back.Content,"\uE81C")&&System.Windows.Automation.AutomationProperties.GetName(back)=="History",
+            "Delivered Back to files caption action restores the live browser, file commands and History and deselects the analysis");
         Check(Equals(Get(pane,"ActiveTab"),tab)&&Equals(Get(pane,"Dir"),directory)&&selected.SequenceEqual(((IEnumerable)Get(pane,"Selected")).Cast<object>().Select(x=>(string)Get(x,"Path")))&&Math.Abs((scroll?.VerticalOffset??0)-offset)<1,
             "Delivered analysis preserves the selected tab, path, selection and browser scroll");
         command.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
