@@ -19,12 +19,13 @@ internal sealed partial class LaptopView : ScrollViewer
     readonly WrapPanel chips = new() { Margin = new(0, 2, 0, 6) }, result = new() { Margin = new(0, 0, 0, 4) };
     readonly DispatcherTimer timer = new() { Interval = TimeSpan.FromSeconds(2) };
     // Power source card
-    readonly CheckBox sourceRule = new() { Content = "Change the mode with the power source" }, windowsMode = new() { Content = "Windows' power mode follows the laptop's" };
+    readonly CheckBox sourceRule = new() { Content = "Change the mode with the power source", Margin = new(0, 3, 0, 5) }, windowsMode = new() { Content = "Windows' power mode follows the laptop's", Margin = new(0, 3, 0, 5) };
     readonly ComboBox adapterMode = Combo("Mode on the power adapter"), batteryMode = Combo("Mode on battery");
     readonly StackPanel sourceRows = new() { Margin = new(0, 4, 0, 6) }, windowsRows = new() { Margin = new(0, 4, 0, 0) };
     readonly Dictionary<string, ComboBox> windowsChoices = [];
     // Switches and the keyboard backlight, built from what the laptop has
-    readonly WrapPanel groups = new();
+    // Two columns side by side, one under the other when the tab is narrow.
+    readonly StackPanel leftGroups = new(), rightGroups = new();
     readonly Dictionary<string, FrameworkElement> controls = [];
     readonly StackPanel keyboardPanel = new();
     string builtShape;
@@ -65,7 +66,8 @@ internal sealed partial class LaptopView : ScrollViewer
         AutomationProperties.SetName(result, "Laptop change result"); page.Children.Add(result);
         BuildPreset();
         BuildSource();
-        page.Children.Add(groups);
+        page.Children.Add(new WrapPanel { Children = { leftGroups, rightGroups } });
+        SetResourceReference(ForegroundProperty, "Palette.E8EEF6");
         timer.Tick += (_, _) => _ = RefreshAsync();
         IsVisibleChanged += (_, _) => { if (IsVisible) { timer.Start(); _ = RefreshAsync(); } else timer.Stop(); };
     }
@@ -170,9 +172,9 @@ internal sealed partial class LaptopView : ScrollViewer
         string shape = string.Join("|", info.Features.Select(f => f.Id + ":" + string.Join(",", f.States))) + "#" + info.Keyboard?.Kind + info.Keyboard?.Levels + "#" + info.PrecisionTouchpad + "#" + info.PresetsSupported;
         if (shape == builtShape) return;
         builtShape = shape;
-        groups.Children.Clear(); controls.Clear();
-        groups.Children.Add(sourceCard);
-        foreach (string group in new[] { "Battery", "Keyboard", "Display and graphics", "Lights" })
+        leftGroups.Children.Clear(); rightGroups.Children.Clear(); controls.Clear();
+        leftGroups.Children.Add(sourceCard);
+        foreach (var (group, side) in new[] { ("Battery", rightGroups), ("Keyboard", leftGroups), ("Display and graphics", rightGroups), ("Lights", leftGroups) })
         {
             var rows = new StackPanel();
             foreach (var s in LaptopClient.Switches.Where(s => s.Group == group))
@@ -191,7 +193,7 @@ internal sealed partial class LaptopView : ScrollViewer
                 if (keyboardPanel.Children.Count > 0) { (keyboardPanel.Parent as Panel)?.Children.Remove(keyboardPanel); rows.Children.Add(keyboardPanel); }
             }
             if (group == "Display and graphics") BuildDisplay(rows);
-            if (rows.Children.Count > 0) groups.Children.Add(Card(group, rows, 420));
+            if (rows.Children.Count > 0) side.Children.Add(Card(group, rows, 420));
         }
     }
 

@@ -81,8 +81,11 @@ internal sealed class ComponentsMap : FrameworkElement
             double radius = b.Kind == "part_fan" ? area.Width / 2 : area.Width * 0.36;
             if (radius < 2) continue;
             var centre = new Point(area.X + area.Width / 2, area.Y + area.Height / 2);
-            var hubFill = new SolidColorBrush(Color.FromArgb(0x48, accent.R, accent.G, accent.B)); hubFill.Freeze();
-            var pen = new Pen(new SolidColorBrush(Color.FromArgb(b == hover ? (byte)0xFF : (byte)0xC0, accent.R, accent.G, accent.B)), b == hover ? 1.8 : 1.1); pen.Freeze();
+            // A fan on the CPU or the GPU takes that part's colour, as in the owner's mock-up; the others the accent.
+            var on = b.Kind == "part_fan" ? boxes.FirstOrDefault(x => x.Kind == (b.Name.StartsWith("GPU", StringComparison.Ordinal) ? "gpu" : "cpu")) : null;
+            Color colour = on?.Temp is { } t ? Heat(t, on.Limits) : accent;
+            var hubFill = new SolidColorBrush(Color.FromArgb(0x48, colour.R, colour.G, colour.B)); hubFill.Freeze();
+            var pen = new Pen(new SolidColorBrush(Color.FromArgb(b == hover ? (byte)0xFF : (byte)0xE8, colour.R, colour.G, colour.B)), b == hover ? 2.2 : 1.6); pen.Freeze();
             var rotor = ComponentShapes.FanRotor(radius);
             var visual = new DrawingVisual();
             using (var dc = visual.RenderOpen())
@@ -160,8 +163,8 @@ internal sealed class ComponentsMap : FrameworkElement
     /// fan centred in the free part of the GPU block left of the GPU memory; the speed shows under each (owner, 2026-12-15).
     internal static Rect? PartFanArea(string name, bool cores = false) => name switch
     {
-        "CPU fan" => cores ? new Rect(250, 104, 40, 40) : new Rect(178, 188, 64, 64),
-        "GPU fan" => new Rect(253, 440, 44, 44),
+        "CPU fan" => cores ? new Rect(250, 104, 40, 40) : new Rect(160, 170, 100, 100),
+        "GPU fan" => new Rect(275, 415, 100, 100),
         _ => null,
     };
 
@@ -179,22 +182,22 @@ internal sealed class ComponentsMap : FrameworkElement
         if (cores.Length > 0)
         {
             int cols = (int)Math.Ceiling(Math.Sqrt(cores.Length)), rows = (int)Math.Ceiling(cores.Length / (double)cols);
-            double cw = 220.0 / cols, ch = 146.0 / rows;
+            double cw = 220.0 / cols, ch = 130.0 / rows; // below the load, inside the lid
             for (int i = 0; i < cores.Length; i++)
-                list.Add(new("cpu_core", cores[i].Name, new(100 + i % cols * cw + 2, 180 + i / cols * ch + 2, cw - 4, ch - 4), cores[i].Temp, (settings.CpuWarn, settings.CpuHot), null));
+                list.Add(new("cpu_core", cores[i].Name, new(100 + i % cols * cw + 2, 196 + i / cols * ch + 2, cw - 4, ch - 4), cores[i].Temp, (settings.CpuWarn, settings.CpuHot), null));
         }
         // One stick per module that reports a temperature (two unnamed sticks with the load when none does); past four they
         // narrow to stay in the memory slot.
         var dimms = parts.Where(p => p.Kind == "memory").ToArray();
         int sticks = dimms.Length > 0 ? dimms.Length : 2;
-        double stickPitch = sticks <= 4 ? 44 : 176.0 / sticks;
+        double stickPitch = sticks <= 2 ? 66 : sticks <= 4 ? 52 : 208.0 / sticks;
         string ram = r.RamLoad is { } used ? "In use " + P(used) : null;
         for (int i = 0; i < sticks; i++)
-            list.Add(new("memory", i < dimms.Length ? dimms[i].Name : "Memory", new(380 + i * stickPitch, 90, stickPitch * 28 / 44, 260), i < dimms.Length ? dimms[i].Temp : null, (70, 85), ram));
+            list.Add(new("memory", i < dimms.Length ? dimms[i].Name : "Memory", new(384 + i * stickPitch, 90, stickPitch * 2 / 3, 260), i < dimms.Length ? dimms[i].Temp : null, (70, 85), ram));
         string gpuDetail = string.Join(" · ", new[] { P(r.GpuLoad) is { } l ? "Load " + l : null, T(r.GpuHotspot) is { } h ? "Hotspot " + h : null }.Where(s => s != null));
         list.Add(new("gpu", "GPU", new(80, 400, 500, 150), now.Stale ? null : r.GpuTemp, (settings.GpuWarn, settings.GpuHot), gpuDetail.Length > 0 ? gpuDetail : null));
         if (!now.Stale && r.GpuMemTemp is { } memTemp)
-            for (int i = 0; i < 4; i++) list.Add(new("gpu_memory", "GPU memory", new(330 + i * 60, 450, 44, 44), memTemp, (85, 100), null));
+            for (int i = 0; i < 4; i++) list.Add(new("gpu_memory", "GPU memory", new(396 + i * 45, 456, 38, 38), memTemp, (85, 100), null));
         // Every drive, internal ones first and then USB ones (each group in the service's order); past four the rows narrow
         // to stay above the Fans section.
         var drives = parts.Where(p => p.Kind == "storage").OrderBy(p => p.Bus == "usb").ToArray();
@@ -213,7 +216,7 @@ internal sealed class ComponentsMap : FrameworkElement
         if (cooler is { State: CoolerState.Connected } c) fans.Add((c.Name, c.Rpm is int crpm ? Speed(crpm, c.TopRpm ?? CoolerClient.TopRpm) : null, c.Rpm, c.TopRpm ?? CoolerClient.TopRpm));
         foreach (var f in r.Fans) if (f.Rpm is { } rpm && PartFanArea(f.Name) == null) fans.Add((f.Name, Speed(rpm, f.Max), rpm, f.Max));
         int shown = Math.Min(4, fans.Count);
-        double cell = FansArea.Width / Math.Max(1, shown), size = Math.Min(64, cell - 16), top = FansArea.Y + (FansArea.Height - size - FanLabels) / 2;
+        double cell = FansArea.Width / Math.Max(1, shown), size = Math.Min(100, cell - 16), top = FansArea.Y + (FansArea.Height - size - FanLabels) / 2;
         for (int i = 0; i < shown; i++)
             list.Add(new(i == 0 && cooler is { State: CoolerState.Connected } ? "cooler" : "fan", fans[i].Name,
                 new(FansArea.X + cell * (i + 0.5) - size / 2, top, size, size), null, (0, 0), fans[i].Detail, Rpm: fans[i].Rpm, MaxRpm: fans[i].Max));
@@ -309,8 +312,8 @@ internal sealed class ComponentsMap : FrameworkElement
             Color edge = b.Temp is { } t ? Heat(t, b.Limits) : b.Kind is "cooler" or "fan" or "part_fan" ? Find("Accent", Colors.SteelBlue) : mutedColor;
             byte fill = b.Kind switch { "board" => 0x14, "cpu_core" or "gpu_memory" => 0x90, _ => 0x40 };
             var brush = new SolidColorBrush(b.Temp != null || b.Kind == "cpu_core" ? Color.FromArgb(fill, edge.R, edge.G, edge.B) : Color.FromArgb(b.Kind == "board" ? (byte)0 : (byte)0x60, surface.R, surface.G, surface.B));
-            var pen = new Pen(new SolidColorBrush(Color.FromArgb(b == hover ? (byte)0xFF : (byte)0xB0, edge.R, edge.G, edge.B)), b == hover ? 2 : 1);
-            var detailPen = new Pen(new SolidColorBrush(Color.FromArgb(b == hover ? (byte)0xC0 : (byte)0x78, edge.R, edge.G, edge.B)), b == hover ? 1.1 : 0.85);
+            var pen = new Pen(new SolidColorBrush(Color.FromArgb(b == hover ? (byte)0xFF : b.Kind == "board" ? (byte)0xB0 : (byte)0xE8, edge.R, edge.G, edge.B)), b == hover ? 2.2 : b.Kind == "board" ? 1 : 1.6);
+            var detailPen = new Pen(new SolidColorBrush(Color.FromArgb(b == hover ? (byte)0xE0 : (byte)0xA0, edge.R, edge.G, edge.B)), b == hover ? 1.4 : 1.1);
             if (b.Kind is "cooler" or "fan" or "part_fan")
             {
                 var centre = new Point(area.X + area.Width / 2, area.Y + area.Height / 2);
@@ -343,7 +346,7 @@ internal sealed class ComponentsMap : FrameworkElement
                     DrawShape(dc, ComponentShapes.GpuBoard(area.Size), area.TopLeft, brush, pen, detailPen);
                     Text(dc, b.Name, new(area.X + 16 * scale, area.Y + 12 * scale), ink, font);
                     Text(dc, T(b.Temp) ?? "--°C", new(area.X + 16 * scale, area.Y + 12 * scale + font * 1.4), ink, big);
-                    if (b.Detail != null) Text(dc, b.Detail, new(area.X + 16 * scale, area.Y + 16 * scale + font * 1.4 + big * 1.3), muted, font * 0.9, width: 220 * scale);
+                    if (b.Detail != null) Text(dc, b.Detail, new(area.X + 16 * scale, area.Y + 16 * scale + font * 1.4 + big * 1.3), muted, font * 0.9, width: (PartFanArea("GPU fan").Value.X - b.Area.X - 22) * scale);
                     break;
                 case "cpu_core":
                     dc.DrawRoundedRectangle(brush, pen, area, 4 * scale, 4 * scale);

@@ -58,6 +58,7 @@ public partial class MainWindow
             "THERM-46 Diagnostics returns a bounded log tail without the fixture's serial, device ID or identity marker");
         await VerifyCoolerReconnect67(Path.Combine(root, "cooler-frames.log"), before.FollowCoolerButton, check);
         await VerifyAccent49(root, call, result, check);
+        await VerifyLaptopMcp(root, call, result, check);
     }
 
     static async Task<JsonElement> DeclineCoolerMcp67(string root, object request, bool accentRepairNeeded = false)

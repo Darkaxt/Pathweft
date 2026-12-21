@@ -122,7 +122,7 @@ public partial class MainWindow
             await VerifyLaptopKeyboards(root, exe, check);
             await VerifyLaptopFollow(root, check);
             await VerifyLaptopView(root, check);
-            await VerifyLaptopTilesAndMcp(root, check);
+            await VerifyLaptopTiles(check);
         }
         finally { NetworkClient.AbsentFor = absent; }
     }
@@ -218,11 +218,12 @@ public partial class MainWindow
         var slow = Task.Run(async () => { try { await t.Set(new { feature = "overdrive", value = "off" }); return "answered"; } catch (InvalidOperationException ex) { return ex.Message; } });
         await Task.Delay(500);
         var clock = Stopwatch.StartNew();
-        bool healthy = await second.RequestAsync("health", null, CancellationToken.None) != null && clock.ElapsedMilliseconds < 2000;
+        bool healthy = await second.RequestAsync("health", null, CancellationToken.None) != null;
+        long took = clock.ElapsedMilliseconds;
         string outcome = await slow;
         await t.Change(s => s.Remove("hang_ms"));
         bool recovered = await UntilTrue(async () => { try { return (await t.Status()).Feature("overdrive")?.State != null; } catch (InvalidOperationException) { return false; } }, 30000);
-        check(healthy && recovered, $"LN-11 a firmware call that hangs leaves the other operations answering ({clock.ElapsedMilliseconds} ms) and the laptop's recover: {outcome}");
+        check(healthy && took < 2000 && recovered, $"LN-11 a firmware call that hangs leaves the other operations answering ({took} ms) and the laptop's recover: {outcome}");
         string log = string.Join("\n", SharedLines(Path.Combine(t.Data, "service.log")));
         check(log.Contains("Laptop: charging set to conservation") && !log.Contains("Legion Test") && !log.Contains("ZZCN"), "LN-10, LN-11 each change is in the service log by name, without the laptop's model or firmware");
     }
@@ -458,7 +459,7 @@ public partial class MainWindow
         using var file = File.Create(Path.Combine(dir, name + ".png")); png.Save(file);
     }
 
-    static async Task VerifyLaptopTilesAndMcp(string root, Action<bool, string> check)
+    static async Task VerifyLaptopTiles(Action<bool, string> check)
     {
         var sent = new List<string>();
         var info = await LaptopClient.StatusAsync(CancellationToken.None, fresh: true);
@@ -481,28 +482,26 @@ public partial class MainWindow
         info = LaptopInfo.None;
         var bare = Tiles(await controller.RefreshAsync(null, CancellationToken.None));
         check(!bare.Any(t => t.Id.StartsWith("laptop.", StringComparison.Ordinal)) && bare.Any(t => t.Id == "display.off"), "LN-09 a PC without the controls has no laptop tiles; Turn off displays stays");
+    }
 
-        async Task<JsonElement> Ask(string tool, object fields) => JsonDocument.Parse(JsonSerializer.Serialize(await McpTools.Query(tool, JsonSerializer.SerializeToElement(fields), CancellationToken.None))).RootElement.Clone();
-        static string Said(JsonElement a) => a.TryGetProperty("state", out var s) ? s.GetString() : null;
-        var got = await Ask("get_laptop", new { });
-        string text = got.GetRawText();
-        check(got.GetProperty("supported").GetBoolean() && got.GetProperty("switches").GetArrayLength() > 10 && !text.Contains("Legion Test") && !text.Contains("ZZCN") && !text.Contains("\"TEST\""), "LN-10 get_laptop answers the controls without the model, type or firmware");
-        try
-        {
-            DownloadChangeWindow.ShownForVerification = _ => Task.CompletedTask;
-            string before = got.GetProperty("mode").GetString();
-            var declined = await Ask("set_laptop", new { mode = before == "quiet" ? "balance" : "quiet" });
-            bool same = (await LaptopClient.StatusAsync(CancellationToken.None, fresh: true)).Mode == before;
-            DownloadChangeWindow.ShownForVerification = w => w.ApplyForVerification();
-            var confirmed = await Ask("set_laptop", new { @switch = "win_key_lock", value = "on" });
-            var nothing = await Ask("set_laptop", new { @switch = "win_key_lock", value = "on" });
-            bool refused = false;
-            try { await Ask("set_laptop", new { mode = "quiet", preset = "Evening" }); } catch (ArgumentException) { refused = true; }
-            check(Said(declined) == "Declined" && same && Said(confirmed) == "Confirmed" && Said(nothing) == "Nothing to change" && refused
-                && (await LaptopClient.StatusAsync(CancellationToken.None, fresh: true)).Feature("win_key_lock").State == "on",
-                $"LN-10 set_laptop changes nothing until Apply, then confirms what it read back: {Said(declined)} {Said(confirmed)} {Said(nothing)}");
-        }
-        finally { DownloadChangeWindow.ShownForVerification = null; }
+    // LN-10 through the MCP server process of VerifyMcp, whose reviews are answered Apply; a second one answers Cancel.
+    static async Task VerifyLaptopMcp(string root, Func<string, object, Task<JsonElement>> call, Func<JsonElement, (bool Error, JsonElement Data, string Text)> result, Action<bool, string> check)
+    {
+        static object Set(object fields) => new { name = "set_laptop", arguments = fields };
+        static string Said(JsonElement a) => a.ValueKind == JsonValueKind.Object && a.TryGetProperty("state", out var s) ? s.GetString() : null;
+        var got = result(await call("tools/call", new { name = "get_laptop", arguments = new { } }));
+        check(!got.Error && got.Data.GetProperty("supported").GetBoolean() && got.Data.GetProperty("switches").GetArrayLength() > 10 && !got.Text.Contains("Legion Test") && !got.Text.Contains("ZZCN") && !got.Text.Contains("\"TEST\""),
+            "LN-10 get_laptop answers the controls without the model, type or firmware");
+        string before = got.Data.GetProperty("mode").GetString();
+        var declined = result(await DeclineCoolerMcp67(root, Set(new { mode = before == "quiet" ? "balance" : "quiet" })));
+        bool same = (await LaptopClient.StatusAsync(CancellationToken.None, fresh: true)).Mode == before;
+        var confirmed = result(await call("tools/call", Set(new { @switch = "win_key_lock", value = "on" })));
+        var nothing = result(await call("tools/call", Set(new { @switch = "win_key_lock", value = "on" })));
+        var both = result(await call("tools/call", Set(new { mode = "quiet", preset = "Evening" })));
+        check(Said(declined.Data) == "Declined" && same && Said(confirmed.Data) == "Confirmed" && Said(nothing.Data) == "Nothing to change" && both.Error
+            && (await LaptopClient.StatusAsync(CancellationToken.None, fresh: true)).Feature("win_key_lock").State == "on",
+            $"LN-10 set_laptop changes nothing until Apply, then confirms what it read back: {Said(declined.Data)} {Said(confirmed.Data)} {Said(nothing.Data)} {both.Error}");
+        await LaptopClient.SetAsync(new { feature = "win_key_lock", value = "off" }, CancellationToken.None);
     }
 }
 #endif

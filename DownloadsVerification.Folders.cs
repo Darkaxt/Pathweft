@@ -166,7 +166,8 @@ internal static partial class DownloadsVerification
         payloadEntry.SetDownloadProgress(null, null, null, null);
         check(slowDone && !payloadEntry.DownloadProgress.HasValue && payloadEntry.DownloadProgressVisibility == Visibility.Collapsed,
             "DL-15 bar is cleared after completion");
-        await RunPaneBarsAsync(client, profile, fixturePort, check);
+        // A pane needs a user interface thread with Pathweft's resources: the review windows' one.
+        await McpReview.Show(async _ => { await RunPaneBarsAsync(client, profile, fixturePort, check); return true; }, CancellationToken.None);
     }
 
     // DL-15 in a real pane, off screen: the bar rises in the row by itself, pauses, goes when done, and nothing is asked of the
