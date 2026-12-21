@@ -84,9 +84,11 @@ sealed partial class PackageProbe
         static string[] ToolsOf(string type)=>(string[])typeof(FileExplorer.App).Assembly.GetType("FileExplorer."+type,true)!.GetField("Tools",System.Reflection.BindingFlags.NonPublic|System.Reflection.BindingFlags.Static)!.GetValue(null)!;
         var shipped=ToolsOf("PerformanceMcp").Concat(ToolsOf("ActivityQuery")).Concat(ToolsOf("McpTools")).ToArray();
         var advertised=tools.EnumerateArray().Select(x=>x.GetProperty("name").GetString()).ToArray();
-        Check(advertised.Order().SequenceEqual(shipped.Order())&&advertised.Contains("get_thermals")&&tools.EnumerateArray().All(x=>x.GetProperty("annotations").GetProperty("readOnlyHint").GetBoolean()==!x.GetProperty("name").GetString().StartsWith("set_"))
-            &&advertised.Where(x=>x.StartsWith("set_")).Order().SequenceEqual(new[]{"set_controld_rule","set_cooler","set_cooler_curve","set_firewall_block"}),
-            $"Delivered MCP advertises its {shipped.Length} tools (get_thermals among them), read-only except the four review-gated set_ tools (Control D rule, firewall block, cooler, cooler curve): {advertised.Length} advertised");
+        // DL-08: the downloads write tools keep the names the Coordinator gate binds (not set_), and are review-gated too.
+        string[] writes=["set_controld_rule","set_cooler","set_cooler_curve","set_firewall_block","download_add","download_pause","download_remove","download_resume","downloads_set_limits"];
+        Check(advertised.Order().SequenceEqual(shipped.Order())&&advertised.Contains("get_thermals")&&tools.EnumerateArray().All(x=>x.GetProperty("annotations").GetProperty("readOnlyHint").GetBoolean()==!writes.Contains(x.GetProperty("name").GetString()))
+            &&advertised.Where(writes.Contains).Order().SequenceEqual(writes.Order()),
+            $"Delivered MCP advertises its {shipped.Length} tools (get_thermals among them), read-only except the nine review-gated writes (Control D rule, firewall block, cooler, cooler curve, and the five downloads changes): {advertised.Length} advertised");
         // MCP-08: the index and content status tools, and search_files' locations capped at 10 with visible_only.
         var searchSchema=tools.EnumerateArray().Single(x=>x.GetProperty("name").GetString()=="search_files").GetProperty("inputSchema").GetProperty("properties");
         Check(new[]{"get_index_status","get_content_status","get_content_state"}.All(n=>tools.EnumerateArray().Any(x=>x.GetProperty("name").GetString()==n))
