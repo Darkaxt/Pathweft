@@ -2,6 +2,7 @@
 // and its vendor and product as Windows names it. LibreHardwareMonitor reads the drive behind a USB enclosure's bridge,
 // so its model can differ from the enclosure Windows shows, and some drives come back without a model at all.
 using System.Buffers.Binary;
+using System.IO; // also compiled into Pathweft's Debug build, whose implicit usings leave it out
 using System.Runtime.InteropServices;
 using System.Text;
 using Microsoft.Win32.SafeHandles;
