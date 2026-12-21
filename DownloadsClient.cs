@@ -642,7 +642,7 @@ internal sealed class DownloadsClient
         // The same file listed by another download under another spelling (a junction, a mapped path) is found by
         // its volume and file ID, checked again on the deletion handle.
         var otherIds = new HashSet<(uint, uint, uint)>();
-        if (string.IsNullOrWhiteSpace(item.Dir) || item.Files.Length == 0) return (outputs, skipped, otherIds);
+        if (item.Files.Length == 0) return (outputs, skipped, otherIds);
         var all = await ListAllPagedAsync(cancel, allowRestart: false);
         if (all == null || !all.Complete) return null;
         var others = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
@@ -667,11 +667,19 @@ internal sealed class DownloadsClient
             string full = FullOrNull(item.Files[i]);
             if (full == null) { skipped.Add((item.Files[i] ?? "", "its path is not usable")); continue; }
             string control = full + ".aria2";
-            bool hasPayload = File.Exists(full), hasControl = File.Exists(control);
+            // Missing is proven only when the lookup said "not found" on a drive that answers, and its folder is
+            // there; a refused or failed lookup is unknown, and the pair is kept and named.
+            var payloadState = FileVisibility.Probe(full, out _);
+            var controlState = FileVisibility.Probe(control, out _);
+            if (payloadState == FileVisibility.OnDisk.Unknown || controlState == FileVisibility.OnDisk.Unknown)
+            {
+                skipped.Add((full, "it could not be checked"));
+                if (controlState != FileVisibility.OnDisk.Missing) skipped.Add((control, "it could not be checked"));
+                continue;
+            }
+            bool hasPayload = payloadState == FileVisibility.OnDisk.Present, hasControl = controlState == FileVisibility.OnDisk.Present;
             if (!hasPayload && !hasControl)
             {
-                // Absent only counts as nothing to delete when its folder is reachable (not a disconnected drive
-                // or a share that refuses access).
                 if (!Directory.Exists(Path.GetDirectoryName(full))) skipped.Add((full, "its folder could not be reached"));
                 continue;
             }
@@ -680,7 +688,7 @@ internal sealed class DownloadsClient
                 if (hasPayload) skipped.Add((full, reason));
                 if (hasControl) skipped.Add((control, reason));
             }
-            if (baseDir == null || !full.StartsWith(baseDir, StringComparison.OrdinalIgnoreCase)) { Skip("outside the download folder"); continue; }
+            if (baseDir == null || !full.StartsWith(baseDir, StringComparison.OrdinalIgnoreCase)) { Skip(baseDir == null ? "the download folder is not known" : "outside the download folder"); continue; }
             if (others.Contains(full) || others.Contains(control)) { Skip("another download lists it too"); continue; }
             long expected = item.FileLengths is { } lengths && i < lengths.Length ? lengths[i] : -1;
             if (expected < 0) { Skip("the service did not give its length"); continue; }
