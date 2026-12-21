@@ -379,3 +379,180 @@ fn windows_calls() {
     });
     println!("end: private {:.1} MiB", mib(private_bytes()));
 }
+
+/// Fills a store with `hours` of simulated load on one thread; returns the end time.
+fn fill(db: &std::path::Path, hours: i64, per_second: u64) -> i64 {
+    let collector = Mutex::new(Collector::new(Box::new(FakeEnv)));
+    let mut locals = HashMap::new();
+    locals.insert(IpAddr::from([192, 168, 1, 10]), IfClass::Physical);
+    collector.lock().unwrap().set_locals(locals);
+    let mut drain = Drain { store: Store::open(db).unwrap(), days: LocalDays::default(), sources: Lru::new(1_000), rows: 0 };
+    let mut load = Load { rng: Rng(0x5DEE_CE66_D1CE_4E5B), procs: Vec::new(), conns: Vec::new(), next_pid: 1_000, next_seq: 0, fresh_host: 0, fresh_name: 0, events: 0 };
+    let t0: i64 = 1_797_000_000;
+    let end = t0 + hours * 3_600;
+    for t in t0..end {
+        load.second(&mut collector.lock().unwrap(), t, per_second);
+        if (t - t0) % 2 == 1 {
+            drain.flush(&collector, t - 3);
+        }
+    }
+    drain.flush(&collector, i64::MAX);
+    end
+}
+
+/// NET-75: private bytes of the pipe API under Pathweft's request mix (series,
+/// usage, hosts, ports, lookups, apps, health) on a filled store: one long-lived
+/// connection (as Pathweft holds them) and short-lived ones on their own threads.
+/// Run alone: cargo test --release -- --ignored api_requests --test-threads=1 --nocapture
+#[test]
+#[ignore]
+fn api_requests() {
+    let dir = std::env::temp_dir().join(format!("pathweft-network-api-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let db = dir.join("network.db");
+    let hours = env_num("SOAK_HOURS", 6);
+    let now = fill(&db, hours, env_num("SOAK_EVENTS", 1_500) as u64);
+    let size = std::fs::metadata(&db).map(|m| m.len()).unwrap_or(0);
+    let requests: Vec<Vec<u8>> = [
+        format!(r#"{{"v":1,"op":"series","start":{},"end":{now}}}"#, now - 3 * 3_600),
+        format!(r#"{{"v":1,"op":"series","start":{},"end":{now},"step":5}}"#, now - 300),
+        format!(r#"{{"v":1,"op":"usage","start":{},"end":{now}}}"#, now - 3 * 3_600),
+        format!(r#"{{"v":1,"op":"usage","start":{},"end":{now}}}"#, now - hours * 3_600),
+        format!(r#"{{"v":1,"op":"hosts","start":{},"end":{now}}}"#, now - 120),
+        format!(r#"{{"v":1,"op":"hosts","start":{},"end":{now},"app":3}}"#, now - hours * 3_600),
+        format!(r#"{{"v":1,"op":"ports","start":{},"end":{now}}}"#, now - hours * 3_600),
+        format!(r#"{{"v":1,"op":"lookups","start":{},"end":{now}}}"#, now - hours * 3_600),
+        r#"{"v":1,"op":"apps"}"#.to_string(),
+        r#"{"v":1,"op":"health"}"#.to_string(),
+    ]
+    .into_iter()
+    .map(String::into_bytes)
+    .collect();
+    let runtime = || serde_json::json!({"pid": 1});
+    let retention = Retention::default();
+    let ask = |conn: &rusqlite::Connection, rounds: usize| -> usize {
+        let ctx = crate::api::Context { retention: &retention, now, runtime: &runtime, caller_allowed: false, store_path: Some(db.as_path()), runner: &crate::protect::SystemRunner };
+        let mut bytes = 0;
+        for _ in 0..rounds {
+            for r in &requests {
+                let v = crate::api::handle(conn, r, &ctx);
+                assert!(v.get("ok").and_then(serde_json::Value::as_bool).unwrap_or(false), "{} -> {v}", String::from_utf8_lossy(r));
+                bytes += serde_json::to_vec(&v).unwrap().len();
+            }
+        }
+        bytes
+    };
+    println!("store {:.1} MiB from {hours} simulated hours; start private {:.1} MiB, rust heap {:.1} MiB, sqlite {:.1} MiB", mib(size as i64), mib(private_bytes()), mib(heap_count::total() as i64), mib(store::sqlite_memory().0));
+    let long = store::open_read(&db).unwrap();
+    for batch in 1..=10 {
+        let bytes = ask(&long, 30);
+        println!(
+            "long-lived connection, batch {batch:>2} (300 requests, {:.1} MiB answered): private {:.1} MiB, rust heap {:.1} MiB, sqlite {:.1} MiB",
+            mib(bytes as i64), mib(private_bytes()), mib(heap_count::total() as i64), mib(store::sqlite_memory().0)
+        );
+    }
+    drop(long);
+    for batch in 1..=10 {
+        for _ in 0..10 {
+            std::thread::scope(|s| {
+                s.spawn(|| {
+                    let c = store::open_read(&db).unwrap();
+                    ask(&c, 3);
+                });
+            });
+        }
+        println!(
+            "short connections, batch {batch:>2} (10 threads x 30 requests): private {:.1} MiB, rust heap {:.1} MiB, sqlite {:.1} MiB",
+            mib(private_bytes()), mib(heap_count::total() as i64), mib(store::sqlite_memory().0)
+        );
+    }
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// NET-75: private bytes of Protect's firewall readback (`protect_list` runs one
+/// `netsh advfirewall firewall show rule` per stored rule through SystemRunner).
+/// Read-only: asks for rule names that do not exist.
+/// Run alone: cargo test --release -- --ignored protect_readback --test-threads=1 --nocapture
+#[test]
+#[ignore]
+fn protect_readback() {
+    use crate::protect::{Runner, SystemRunner, NETSH};
+    println!("start: private {:.1} MiB", mib(private_bytes()));
+    for batch in 1..=4 {
+        let (h0, p0) = (heap_count::total() as i64, private_bytes());
+        let mut found = 0;
+        for i in 0..250 {
+            let args = format!(r#"advfirewall firewall show rule name="Pathweft Soak Missing {batch} {i}""#);
+            if matches!(SystemRunner.run(NETSH, &args), Ok(0)) {
+                found += 1;
+            }
+        }
+        let (h1, p1) = (heap_count::total() as i64, private_bytes());
+        println!(
+            "netsh readback batch {batch}: 250 runs ({found} found), private {:+.2} MiB ({:.1} KiB per run), now {:.1} MiB, rust heap {:+.2} MiB",
+            mib(p1 - p0), (p1 - p0) as f64 / 1024.0 / 250.0, mib(p1), mib(h1 - h0)
+        );
+    }
+    for batch in 1..=3 {
+        let p0 = private_bytes();
+        for _ in 0..3_000 {
+            if let Ok(list) = crate::ifaces::snapshot() {
+                for a in &list {
+                    std::hint::black_box(crate::ifaces::counters(a.luid));
+                }
+            }
+        }
+        let p1 = private_bytes();
+        println!("adapter batch {batch}: 3000 snapshots, private {:+.2} MiB, now {:.1} MiB", mib(p1 - p0), mib(p1));
+    }
+}
+
+/// NET-75: does private memory follow the largest answer served (heap high-water)
+/// rather than the number of requests? Fills SOAK_HOURS (default 24) of load, asks
+/// the request mix over growing windows, then over the smallest window again.
+/// Run alone: cargo test --release -- --ignored api_peaks --test-threads=1 --nocapture
+#[test]
+#[ignore]
+fn api_peaks() {
+    let dir = std::env::temp_dir().join(format!("pathweft-network-peaks-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let db = dir.join("network.db");
+    let hours = env_num("SOAK_HOURS", 24);
+    let now = fill(&db, hours, env_num("SOAK_EVENTS", 1_500) as u64);
+    let runtime = || serde_json::json!({"pid": 1});
+    let retention = Retention::default();
+    let conn = store::open_read(&db).unwrap();
+    let ctx = crate::api::Context { retention: &retention, now, runtime: &runtime, caller_allowed: false, store_path: Some(db.as_path()), runner: &crate::protect::SystemRunner };
+    println!("store {:.1} MiB from {hours} simulated hours; start private {:.1} MiB", mib(std::fs::metadata(&db).map(|m| m.len() as i64).unwrap_or(0)), mib(private_bytes()));
+    let mut windows: Vec<i64> = [1, 3, 6, 12, 24].into_iter().filter(|h| *h <= hours).collect();
+    windows.extend([1, 3]);
+    for h in windows {
+        let start = now - h * 3_600;
+        let reqs = [
+            format!(r#"{{"v":1,"op":"series","start":{start},"end":{now}}}"#),
+            format!(r#"{{"v":1,"op":"usage","start":{start},"end":{now}}}"#),
+            format!(r#"{{"v":1,"op":"hosts","start":{start},"end":{now},"limit":1000}}"#),
+            format!(r#"{{"v":1,"op":"ports","start":{start},"end":{now},"limit":500}}"#),
+            format!(r#"{{"v":1,"op":"lookups","start":{start},"end":{now},"limit":10000}}"#),
+            format!(r#"{{"v":1,"op":"rows_range","start":{start},"end":{now},"limit":10000}}"#),
+        ];
+        let mut largest = 0usize;
+        let mut largest_op = String::new();
+        for _ in 0..20 {
+            for r in &reqs {
+                let v = crate::api::handle(&conn, r.as_bytes(), &ctx);
+                assert!(v.get("ok").and_then(serde_json::Value::as_bool).unwrap_or(false), "{r} -> {v}");
+                let n = serde_json::to_vec(&v).unwrap().len();
+                if n > largest {
+                    largest = n;
+                    largest_op = r.split('"').nth(5).unwrap_or("").to_string();
+                }
+            }
+        }
+        println!("window {h:>2} h: 120 requests, largest answer {:.2} MiB ({largest_op}); private {:.1} MiB, rust heap {:.1} MiB", mib(largest as i64), mib(private_bytes()), mib(heap_count::total() as i64));
+    }
+    drop(conn);
+    let _ = std::fs::remove_dir_all(&dir);
+}
