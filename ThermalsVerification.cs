@@ -1830,6 +1830,11 @@ public partial class MainWindow
             // 1,500 RPM over the average 12 dB per 2,500 RPM = 1.53), so 67 RPM instead of 44.
             var created = await CoolerClient.CurveAsync(new { name = "Noise test", points = new[] { new[] { 30, 1500 }, new[] { 90, 3000 } }, activate = true }, CancellationToken.None);
             File.WriteAllText(temps, "60 50");
+            // The thermal response filter falls from the earlier hot readings with a 14 s time constant; learning starts once the
+            // fan has settled at the curve's speed, so the check measures the first noise-weighted step, not the filter's start.
+            CoolerInfo settledAt = null;
+            bool settled = await Until(async () => (settledAt = await CoolerStatusNow()) is { ControlTemp: 60, CommandedRpm: int rpm } && Math.Abs(rpm - 2250) <= 49, 120000);
+            check(settled, $"THERM-31 the fan settles at the noise test curve's 2,250 RPM before learning starts: {settledAt?.ControlTemp} / {settledAt?.CommandedRpm}");
             await CoolerClient.SetAsync(new { learning = true }, CancellationToken.None);
             CoolerInfo quieter = null;
             bool stepped = await Until(async () => (quieter = await CoolerStatusNow())?.Config?.Active is { Offsets: { Length: 2 } o } && o[1] != 0, 60000);
