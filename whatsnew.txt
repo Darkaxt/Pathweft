@@ -1,6 +1,11 @@
 # The recent releases' notes, newest first, shown by What's new (WhatsNewWindow.cs); older ones are in whatsnew\*.txt.
 # "## version | date | title", then the notes: "- " a point, a line in ** ** a heading, anything else a paragraph.
 
+## 1.1.258 | 2026-12-21 | Downloads
+- **Downloads** (Network window, Downloads): a download manager built into Pathweft on aria2's engine. Add links, magnet links or .torrent files; pause, resume and remove them; set speed limits. Finished files open from the list or in a Pathweft tab.
+- **Byparr**: a download refused by a site's bot check can be retried once through your Byparr service.
+- Turn it on in Settings, Services, Downloads; it is off until you do. Downloads keep going when Pathweft is closed and resume at sign-in.
+
 ## 1.1.257 | 2026-12-21 | BS1 coolers, firmware updates, the cooling-benefit test and quick controls
 - **Quick controls**: a panel like Windows quick settings, from the thermals tray menu, the thermals flyout or an optional shortcut: tiles for the cooler (automatic control, mode, smart start/stop, lights, RTSS overlay, laptop fans) and Pathweft (taskbar readout, thermal alerts, Control D, firewall Protect), a speed slider and live readings.
 - **Cooling benefit** (Cooling tab): with a steady load running, Pathweft steps the cooler from 1,000 to 4,000 RPM and shows how much each step lowers your temperatures or raises the power your PC can draw, then puts your fan mode back.
