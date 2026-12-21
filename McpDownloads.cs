@@ -142,6 +142,15 @@ internal static partial class McpTools
         return McpReview.Answer(outcome.State, outcome.Detail, rows, outcome.After);
     }
 
+    // #226: "0", "100K" and the byte count "102400" are the same limit.
+    static bool LimitMatches(string got, string sent)
+    {
+        if (got == sent) return true;
+        if (!long.TryParse(got, out long bytes)) return false;
+        if (sent == "0") return bytes == 0;
+        return sent.EndsWith('K') && long.TryParse(sent[..^1], out long k) && bytes == k * 1024;
+    }
+
     static DownloadChangeWindow.Outcome RequireEnabledAtApply() =>
         McpDownloadsClient.Enabled ? null : new DownloadChangeWindow.Outcome("Not applied", "Downloads was turned off before Apply.", null);
 
@@ -194,11 +203,16 @@ internal static partial class McpTools
                 catch (Exception ex) when (ex is InvalidOperationException or IOException or ArgumentException) { errors.Add($"{torrent}: {ex.Message}"); }
             }
             int expected = list.Count + (torrent != null ? 1 : 0);
-            object after = new { ids = gids.ToArray(), errors = errors.ToArray() };
+            int verified = 0;
+            foreach (string gid in gids)
+                if (await McpDownloadsClient.TellStatusAsync(gid, ct) != null) verified++;
+            object after = new { ids = gids.ToArray(), verified, errors = errors.ToArray() };
             if (gids.Count == expected && errors.Count == 0)
-                return new DownloadChangeWindow.Outcome("Confirmed", $"Added {gids.Count} download{(gids.Count == 1 ? "" : "s")}.", after);
+                return verified == gids.Count
+                    ? new DownloadChangeWindow.Outcome("Confirmed", $"Added {gids.Count} download{(gids.Count == 1 ? "" : "s")}.", after)
+                    : new DownloadChangeWindow.Outcome("Accepted", $"The service accepted {gids.Count}; {verified} could be read back.", after);
             if (gids.Count > 0)
-                return new DownloadChangeWindow.Outcome("Partly applied", $"Added {gids.Count} of {expected}: " + string.Join("; ", errors), after);
+                return new DownloadChangeWindow.Outcome("Partly applied", $"Added {gids.Count} of {expected}" + (unknown ? " (some outcomes unknown)" : "") + ": " + string.Join("; ", errors), after);
             return new DownloadChangeWindow.Outcome(unknown ? "Unknown" : "Not applied", string.Join("; ", errors), after);
         }, cancel);
     }
@@ -218,7 +232,8 @@ internal static partial class McpTools
                 var r = all ? await McpDownloadsClient.PauseAllAsync(ct) : await McpDownloadsClient.PauseAsync(id, ct);
                 if (r == null) return new DownloadChangeWindow.Outcome("Not applied", McpDownloadsClient.LastError ?? "The service did not answer.", null);
                 var after = all ? null : await McpDownloadsClient.TellStatusAsync(id, ct);
-                return new DownloadChangeWindow.Outcome("Confirmed", label + ".", new { paused = all ? "all" : id, status = after?.Status });
+                bool done = after?.Status == "paused";
+                return new DownloadChangeWindow.Outcome(done ? "Confirmed" : "Accepted", done ? label + "." : label + " was accepted; the new state was not read back yet.", new { paused = all ? "all" : id, status = after?.Status });
             }
             catch (DownloadUncertainOutcomeException ex) { return new DownloadChangeWindow.Outcome("Unknown", ex.Message, null); }
             catch (Exception ex) when (ex is InvalidOperationException or IOException) { return new DownloadChangeWindow.Outcome("Not applied", ex.Message, null); }
@@ -240,7 +255,8 @@ internal static partial class McpTools
                 var r = all ? await McpDownloadsClient.UnpauseAllAsync(ct) : await McpDownloadsClient.UnpauseAsync(id, ct);
                 if (r == null) return new DownloadChangeWindow.Outcome("Not applied", McpDownloadsClient.LastError ?? "The service did not answer.", null);
                 var after = all ? null : await McpDownloadsClient.TellStatusAsync(id, ct);
-                return new DownloadChangeWindow.Outcome("Confirmed", label + ".", new { resumed = all ? "all" : id, status = after?.Status });
+                bool done = after?.Status is "active" or "waiting" or "complete";
+                return new DownloadChangeWindow.Outcome(done ? "Confirmed" : "Accepted", done ? label + "." : label + " was accepted; the new state was not read back yet.", new { resumed = all ? "all" : id, status = after?.Status });
             }
             catch (DownloadUncertainOutcomeException ex) { return new DownloadChangeWindow.Outcome("Unknown", ex.Message, null); }
             catch (Exception ex) when (ex is InvalidOperationException or IOException) { return new DownloadChangeWindow.Outcome("Not applied", ex.Message, null); }
@@ -295,8 +311,10 @@ internal static partial class McpTools
             {
                 var r = id == null ? await McpDownloadsClient.ChangeGlobalOptionAsync(opts, ct) : await McpDownloadsClient.ChangeOptionAsync(id, opts, ct);
                 if (r == null) return new DownloadChangeWindow.Outcome("Not applied", McpDownloadsClient.LastError ?? "The service did not answer.", null);
-                var readBack = id == null ? await McpDownloadsClient.GetGlobalOptionAsync(ct) : null;
-                return new DownloadChangeWindow.Outcome("Confirmed", "Limits updated.", new { id, options = opts, confirmed = readBack != null || id != null });
+                var readBack = id == null ? await McpDownloadsClient.GetGlobalOptionAsync(ct) : await McpDownloadsClient.GetOptionAsync(id, ct);
+                bool confirmed = readBack is { ValueKind: System.Text.Json.JsonValueKind.Object } rb
+                    && opts.All(o => rb.TryGetProperty(o.Key, out var v) && v.ValueKind == System.Text.Json.JsonValueKind.String && LimitMatches(v.GetString(), o.Value));
+                return new DownloadChangeWindow.Outcome(confirmed ? "Confirmed" : "Accepted", confirmed ? "Limits updated." : "The service accepted the limits; they could not be read back.", new { id, options = opts, confirmed });
             }
             catch (DownloadUncertainOutcomeException ex) { return new DownloadChangeWindow.Outcome("Unknown", ex.Message, null); }
             catch (Exception ex) when (ex is InvalidOperationException or IOException) { return new DownloadChangeWindow.Outcome("Not applied", ex.Message, null); }
@@ -309,9 +327,11 @@ internal sealed class DownloadChangeWindow : Window
 {
     internal sealed record Outcome(string State, string Detail, object After)
     {
-        internal string Tone => State == "Confirmed" ? "NetworkAllowed" : State is "Partly applied" or "Unknown" ? "TransferWarn" : "RiskHigh";
+        // Confirmed = read back; Accepted = the service took it, not read back; Partly applied; Unknown; Not applied.
+        internal string Tone => State is "Confirmed" or "Accepted" ? "NetworkAllowed" : State is "Partly applied" or "Unknown" ? "TransferWarn" : "RiskHigh";
     }
     readonly Func<CancellationToken, Task<Outcome>> applyAction;
+    CancellationToken expiry;
     readonly StackPanel result = new();
     readonly Button apply = new() { Content = "Apply", MinHeight = 34, MinWidth = 110, Margin = new Thickness(0, 0, 8, 0) };
     readonly Button cancel = new() { Content = "Cancel", MinHeight = 34, MinWidth = 92, IsCancel = true, IsDefault = true };
@@ -320,11 +340,12 @@ internal sealed class DownloadChangeWindow : Window
 #if DEBUG
     internal static Func<DownloadChangeWindow, Task> ShownForVerification;
     internal Task ApplyForVerification() { ApplyNow(); return Applying; }
+    internal Task ExpireAndApplyForVerification() { expiry = new CancellationToken(true); ApplyNow(); return Applying; }
 #endif
 
     internal static async Task<Outcome> Ask(string title, string heading, string[] rows, Func<CancellationToken, Task<Outcome>> applyAction, CancellationToken cancel)
     {
-        var window = new DownloadChangeWindow(title, heading, rows, applyAction);
+        var window = new DownloadChangeWindow(title, heading, rows, applyAction) { expiry = cancel };
 #if DEBUG
         if (ShownForVerification != null) { await ShownForVerification(window); await window.Applying; return window.Result; }
 #endif
@@ -390,7 +411,10 @@ internal sealed class DownloadChangeWindow : Window
         apply.IsEnabled = false;
         try
         {
-            Result = await applyAction(CancellationToken.None);
+            // #226: the request expired (no answer in time, or the caller left): nothing is dispatched.
+            Result = expiry.IsCancellationRequested
+                ? new Outcome("Not applied", "The request expired before Apply; nothing was changed.", null)
+                : await applyAction(CancellationToken.None);
         }
         catch (Exception ex) when (ex is InvalidOperationException or IOException or ArgumentException)
         {

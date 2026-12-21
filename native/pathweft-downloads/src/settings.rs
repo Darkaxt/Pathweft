@@ -71,6 +71,10 @@ impl Default for Settings {
 }
 
 pub fn default_download_dir() -> String {
+    // #238: the Downloads known folder, which follows a relocated Downloads folder.
+    if let Some(known) = crate::win::known_downloads_folder() {
+        return known;
+    }
     if let Ok(profile) = std::env::var("USERPROFILE") {
         let candidate = PathBuf::from(profile).join("Downloads");
         return candidate.to_string_lossy().to_string();
@@ -116,15 +120,18 @@ impl Settings {
         }
     }
 
-    /// Map the seeding mode to `(seed-time, seed-ratio)` option values (#227).
-    /// - `none`: `seed-time=0` (do not seed after completion)
-    /// - `ratio1`: `seed-ratio=1.0` with no time limit (`seed-time` unset)
-    /// - `hour1`: `seed-time=60` with no ratio limit (`seed-ratio=0`)
-    pub fn seeding_options(&self) -> (Option<&'static str>, Option<&'static str>) {
+    /// Map the seeding mode to `(seed-time, seed-ratio)` (#227). Both are always set, because
+    /// aria2.changeGlobalOption only replaces the keys it is given (a previous mode's value would
+    /// otherwise stay). The engine seeds only when seed-time is not 0 and one of the two is positive
+    /// (constructor.rs), and a ratio of 0 means no ratio limit.
+    /// - `none`: seed-time 0 (no seeding after completion), ratio 0
+    /// - `ratio1`: ratio 1.0, seed-time ten years (no practical time limit)
+    /// - `hour1`: seed-time 60 minutes, ratio 0 (no ratio limit)
+    pub fn seeding_options(&self) -> (&'static str, &'static str) {
         match self.seeding.trim().to_ascii_lowercase().as_str() {
-            "ratio1" => (None, Some("1.0")),
-            "hour1" => (Some("60"), Some("0")),
-            _ => (Some("0"), None),
+            "ratio1" => ("5256000", "1.0"),
+            "hour1" => ("60", "0"),
+            _ => ("0", "0"),
         }
     }
 
@@ -176,12 +183,8 @@ impl Settings {
         }
 
         let (seed_time, seed_ratio) = self.seeding_options();
-        if let Some(st) = seed_time {
-            argv.push(format!("--seed-time={st}"));
-        }
-        if let Some(sr) = seed_ratio {
-            argv.push(format!("--seed-ratio={sr}"));
-        }
+        argv.push(format!("--seed-time={seed_time}"));
+        argv.push(format!("--seed-ratio={seed_ratio}"));
 
         argv
     }
@@ -209,12 +212,8 @@ impl Settings {
         );
 
         let (seed_time, seed_ratio) = self.seeding_options();
-        if let Some(st) = seed_time {
-            opts.insert("seed-time".to_string(), st.to_string());
-        }
-        if let Some(sr) = seed_ratio {
-            opts.insert("seed-ratio".to_string(), sr.to_string());
-        }
+        opts.insert("seed-time".to_string(), seed_time.to_string());
+        opts.insert("seed-ratio".to_string(), seed_ratio.to_string());
 
         opts
     }
@@ -279,5 +278,13 @@ mod tests {
             ..s
         };
         assert_eq!(none.to_global_options().get("seed-time").map(String::as_str), Some("0"));
+        assert_eq!(none.to_global_options().get("seed-ratio").map(String::as_str), Some("0"));
+        let ratio = Settings {
+            seeding: "ratio1".to_string(),
+            ..none
+        };
+        let opts = ratio.to_global_options();
+        assert_eq!(opts.get("seed-ratio").map(String::as_str), Some("1.0"));
+        assert_eq!(opts.get("seed-time").map(String::as_str), Some("5256000"));
     }
 }

@@ -209,7 +209,9 @@ internal sealed class DownloadsClient
             using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancel);
             timeout.CancelAfter(TimeSpan.FromSeconds(16));
             await proc.WaitForExitAsync(timeout.Token);
-            return proc.ExitCode is 0 or 3;
+            if (proc.ExitCode is 0 or 3) return true;
+            LastError = $"stop exited with code {proc.ExitCode}";
+            return false;
         }
         catch (Exception ex) when (ex is IOException or System.ComponentModel.Win32Exception or OperationCanceledException)
         {
@@ -218,16 +220,30 @@ internal sealed class DownloadsClient
         }
     }
 
+    // #219: every step's failure is reported (LastError), never swallowed; Off writes the flag first, so a
+    // service that is still starting stops itself even when `stop` finds nothing to stop yet.
     internal async Task<bool> SetEnabledAsync(bool on, CancellationToken cancel = default)
     {
-        Enabled = on;
-        SetStartupEntry(on);
-        if (on)
+        try
         {
-            if (!File.Exists(SettingsPath)) WriteSettings(ReadSettings());
-            return await StartAsync(cancel);
+            Enabled = on;
+            if (on && !File.Exists(SettingsPath)) WriteSettings(ReadSettings());
         }
-        return await StopAsync(cancel);
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            LastError = "Could not save the Downloads setting: " + ex.Message;
+            return false;
+        }
+        string startup = null;
+        try { SetStartupEntry(on); }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or System.Security.SecurityException)
+        {
+            startup = (on ? "Could not add the sign-in start entry: " : "Could not remove the sign-in start entry: ") + ex.Message;
+        }
+        bool ok = on ? await StartAsync(cancel) : await StopAsync(cancel);
+        if (!ok && !on) LastError = "The downloads service did not stop" + (LastError == null ? "." : ": " + LastError);
+        if (startup != null) { LastError = LastError == null || ok ? startup : LastError + " " + startup; return false; }
+        return ok;
     }
 
     internal (int Port, string Secret, int Pid, string Engine)? ReadRpcInfo()
@@ -278,49 +294,52 @@ internal sealed class DownloadsClient
         catch { return false; }
     }
 
-    // #218, #224: read calls may recover once per launch on stale rpc.json or transport failure; honor cancellation.
+    // #218, #224, #236: read calls may recover once per launch on stale rpc.json or transport failure; an
+    // answered RPC error or a malformed reply is not recovered. Every failure returns null with LastError set.
     internal async Task<JsonElement?> CallReadAsync(string method, object[] extraParams = null, CancellationToken cancel = default, bool allowRestart = true)
     {
-        var info = ReadRpcInfo();
-        if (info != null && IsDownloaddProcess(info.Value.Pid))
-        {
-            try
-            {
-                var res = await CallRawAsync(info.Value.Port, info.Value.Secret, method, extraParams ?? Array.Empty<object>(), cancel);
-                LastError = null;
-                recoveryAttempts = 0;
-                return res;
-            }
-            catch (OperationCanceledException) when (cancel.IsCancellationRequested) { throw; }
-            catch (Exception ex) when (ex is HttpRequestException or TaskCanceledException or IOException)
-            {
-                LastError = ex.Message;
-            }
-        }
+        var (res, transportFailed) = await TryReadOnceAsync(method, extraParams, cancel);
+        if (res != null || !transportFailed) return res;
         if (allowRestart && Enabled && recoveryAttempts < 1 && !cancel.IsCancellationRequested)
         {
             recoveryAttempts++;
+            string first = LastError;
             if (await StartAsync(cancel))
             {
-                info = ReadRpcInfo();
-                if (info != null && IsDownloaddProcess(info.Value.Pid))
-                {
-                    try
-                    {
-                        var res = await CallRawAsync(info.Value.Port, info.Value.Secret, method, extraParams ?? Array.Empty<object>(), cancel);
-                        LastError = null;
-                        recoveryAttempts = 0;
-                        return res;
-                    }
-                    catch (OperationCanceledException) when (cancel.IsCancellationRequested) { throw; }
-                    catch (Exception ex) when (ex is HttpRequestException or TaskCanceledException or IOException)
-                    {
-                        LastError = ex.Message;
-                    }
-                }
+                (res, _) = await TryReadOnceAsync(method, extraParams, cancel);
+                return res;
             }
+            LastError = LastError ?? first;
         }
         return null;
+    }
+
+    async Task<(JsonElement? Result, bool TransportFailed)> TryReadOnceAsync(string method, object[] extraParams, CancellationToken cancel)
+    {
+        var info = ReadRpcInfo();
+        if (info == null || !IsDownloaddProcess(info.Value.Pid))
+        {
+            LastError = "The downloads service is not running.";
+            return (null, true);
+        }
+        try
+        {
+            var res = await CallRawAsync(info.Value.Port, info.Value.Secret, method, extraParams ?? Array.Empty<object>(), cancel);
+            LastError = null;
+            recoveryAttempts = 0;
+            return (res, false);
+        }
+        catch (OperationCanceledException) when (cancel.IsCancellationRequested) { throw; }
+        catch (Exception ex) when (ex is HttpRequestException or TaskCanceledException or IOException)
+        {
+            LastError = ex.Message;
+            return (null, true);
+        }
+        catch (Exception ex) when (ex is JsonException or InvalidOperationException)
+        {
+            LastError = ex.Message;
+            return (null, false);
+        }
     }
 
     // #224: write calls never retry after dispatch; a lost reply throws DownloadUncertainOutcomeException.
@@ -338,19 +357,41 @@ internal sealed class DownloadsClient
             LastError = "The downloads service is not running.";
             return null;
         }
+        JsonElement? result;
         try
         {
-            var res = await CallRawAsync(info.Value.Port, info.Value.Secret, method, extraParams ?? Array.Empty<object>(), cancel);
+            result = await CallRawAsync(info.Value.Port, info.Value.Secret, method, extraParams ?? Array.Empty<object>(), cancel);
             LastError = null;
             recoveryAttempts = 0;
-            return res;
         }
-        catch (OperationCanceledException) when (cancel.IsCancellationRequested) { throw; }
-        catch (Exception ex) when (ex is HttpRequestException or TaskCanceledException or IOException)
+        catch (OperationCanceledException ex) when (cancel.IsCancellationRequested)
+        {
+            // The request may already have reached the service.
+            LastError = "Unknown outcome: cancelled";
+            throw new DownloadUncertainOutcomeException("The request was cancelled after it was sent; the outcome is unknown.", ex);
+        }
+        catch (Exception ex) when (ex is HttpRequestException or TaskCanceledException or IOException or JsonException)
         {
             LastError = "Unknown outcome: " + ex.Message;
-            throw new DownloadUncertainOutcomeException("The downloads service reply was lost; the outcome is unknown.", ex);
+            throw new DownloadUncertainOutcomeException("The downloads service reply was lost or unreadable; the outcome is unknown.", ex);
         }
+        if (CheckpointMethods.Contains(method)) await CheckpointSessionAsync(info.Value.Port, info.Value.Secret);
+        return result;
+    }
+
+    // #223: a user change is saved to the session file at once, so a crash or sign-out right after
+    // a pause/resume/add/remove does not lose it. Best effort: the service also saves periodically.
+    static readonly HashSet<string> CheckpointMethods = new(StringComparer.Ordinal)
+    {
+        "aria2.addUri", "aria2.addTorrent", "aria2.addMetalink", "aria2.pause", "aria2.unpause",
+        "aria2.pauseAll", "aria2.unpauseAll", "aria2.remove", "aria2.removeDownloadResult",
+        "aria2.purgeDownloadResult", "aria2.changeOption"
+    };
+
+    static async Task CheckpointSessionAsync(int port, string secret)
+    {
+        try { await CallRawAsync(port, secret, "aria2.saveSession", Array.Empty<object>()); }
+        catch (Exception ex) when (ex is HttpRequestException or TaskCanceledException or IOException or JsonException or InvalidOperationException) { }
     }
 
     // #222: validate JSON-RPC 2.0 envelope (id, result or error) on every call; reject redirects and invalid ports.
@@ -370,10 +411,11 @@ internal sealed class DownloadsClient
         if (!resp.IsSuccessStatusCode) throw new HttpRequestException($"HTTP {(int)resp.StatusCode}: {body}");
         using var doc = JsonDocument.Parse(body);
         var root = doc.RootElement;
-        if (root.ValueKind != JsonValueKind.Object)
-            throw new InvalidOperationException("Invalid JSON-RPC response envelope.");
+        if (root.ValueKind != JsonValueKind.Object
+            || !root.TryGetProperty("jsonrpc", out var ver) || ver.ValueKind != JsonValueKind.String || ver.GetString() != "2.0")
+            throw new JsonException("Invalid JSON-RPC 2.0 response envelope.");
         if (!root.TryGetProperty("id", out var idEl) || idEl.ValueKind != JsonValueKind.String || idEl.GetString() != reqId)
-            throw new InvalidOperationException("Mismatched JSON-RPC response id.");
+            throw new JsonException("Mismatched JSON-RPC response id.");
         bool hasErr = root.TryGetProperty("error", out var err) && err.ValueKind == JsonValueKind.Object;
         bool hasRes = root.TryGetProperty("result", out var result);
         if (hasErr)
@@ -381,8 +423,8 @@ internal sealed class DownloadsClient
             string msg = err.TryGetProperty("message", out var m) ? m.GetString() : "RPC error";
             throw new InvalidOperationException(msg);
         }
-        if (!hasRes)
-            throw new InvalidOperationException("JSON-RPC response contained neither result nor error.");
+        if (!hasRes || result.ValueKind is JsonValueKind.Null or JsonValueKind.Undefined)
+            throw new JsonException("JSON-RPC response contained neither a result nor an error.");
         return result.Clone();
     }
 
@@ -501,49 +543,89 @@ internal sealed class DownloadsClient
     internal Task<JsonElement?> ChangeOptionAsync(string gid, Dictionary<string, string> options, CancellationToken cancel = default) => CallWriteAsync("aria2.changeOption", [gid, options], cancel);
     internal Task<JsonElement?> ChangeGlobalOptionAsync(Dictionary<string, string> options, CancellationToken cancel = default) => CallWriteAsync("aria2.changeGlobalOption", [options], cancel);
     internal Task<JsonElement?> GetGlobalOptionAsync(CancellationToken cancel = default) => CallReadAsync("aria2.getGlobalOption", null, cancel);
+    internal Task<JsonElement?> GetOptionAsync(string gid, CancellationToken cancel = default) => CallReadAsync("aria2.getOption", [gid], cancel);
 
-    // #225: wait until engine reports stopped/removed, delete only listed files inside item.Dir (+ .aria2), report failures.
+    // #225: files are deleted only after the engine confirms the download stopped, only inside its folder,
+    // only paths no other download lists, and only when the full list could be read. Removed means the
+    // row is gone from the engine; every failure is reported.
     internal async Task<DownloadDeleteResult> RemoveAndDeleteAsync(string gid, bool deleteFiles, CancellationToken cancel = default)
     {
         var item = await TellStatusAsync(gid, cancel);
-        if (item == null) return new DownloadDeleteResult(false, [], [], $"Download {gid} was not found.");
+        if (item == null) return new DownloadDeleteResult(false, [], [], LastError ?? "The download was not found.");
 
         if (item.Status is "active" or "waiting" or "paused")
         {
             await RemoveAsync(gid, cancel);
-            var deadline = DateTime.UtcNow.AddSeconds(5);
-            while (DateTime.UtcNow < deadline && !cancel.IsCancellationRequested)
+            DownloadItem stopped = null;
+            var deadline = DateTime.UtcNow.AddSeconds(10);
+            while (DateTime.UtcNow < deadline)
             {
+                cancel.ThrowIfCancellationRequested();
                 var current = await TellStatusAsync(gid, cancel);
-                if (current == null || current.Status is "removed" or "complete" or "error") { item = current ?? item; break; }
-                await Task.Delay(100, cancel);
+                if (current?.Status is "removed" or "complete" or "error") { stopped = current; break; }
+                await Task.Delay(150, cancel);
             }
+            if (stopped == null)
+                return new DownloadDeleteResult(false, [], [], "The download did not confirm that it stopped; its files were kept.");
+            item = stopped;
         }
 
         var deleted = new List<string>();
         var failed = new List<(string Path, string Error)>();
-        if (deleteFiles && !string.IsNullOrWhiteSpace(item.Dir))
+        string err = null;
+        if (deleteFiles)
         {
-            string baseDir = Path.TrimEndingDirectorySeparator(Path.GetFullPath(item.Dir)) + Path.DirectorySeparatorChar;
-            foreach (string raw in item.Files)
+            var owned = await OwnedFilesAsync(item, cancel);
+            if (owned == null) err = "Files were kept: the download list could not be read completely to prove they belong only to this download.";
+            else
             {
-                if (string.IsNullOrWhiteSpace(raw)) continue;
-                string full;
-                try { full = Path.GetFullPath(raw); } catch { continue; }
-                if (!full.StartsWith(baseDir, StringComparison.OrdinalIgnoreCase)) continue;
-                foreach (string target in new[] { full, full + ".aria2" })
+                foreach (string target in owned)
                 {
-                    if (!File.Exists(target)) continue;
                     try { File.Delete(target); deleted.Add(target); }
                     catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { failed.Add((target, ex.Message)); }
                 }
             }
         }
 
-        try { await RemoveResultAsync(gid, cancel); }
-        catch (InvalidOperationException) { }
-        string err = failed.Count > 0 ? "Could not delete: " + string.Join("; ", failed.Select(f => $"{Path.GetFileName(f.Path)} ({f.Error})")) : null;
-        return new DownloadDeleteResult(true, deleted.ToArray(), failed.ToArray(), err);
+        bool cleared;
+        try { cleared = await RemoveResultAsync(gid, cancel) != null; }
+        catch (Exception ex) when (ex is DownloadUncertainOutcomeException or InvalidOperationException) { LastError = ex.Message; cleared = false; }
+        if (failed.Count > 0)
+            err = "Could not delete: " + string.Join("; ", failed.Select(f => $"{Path.GetFileName(f.Path)} ({f.Error})"));
+        if (!cleared)
+            err = (err == null ? "" : err + " ") + "The download stopped but its row could not be cleared" + (LastError == null ? "." : ": " + LastError);
+        return new DownloadDeleteResult(cleared, deleted.ToArray(), failed.ToArray(), err);
+    }
+
+    // The files of `item` that exist inside its download folder and that no other download lists
+    // (with their .aria2 control files); null when the list of downloads could not be read in full.
+    async Task<List<string>> OwnedFilesAsync(DownloadItem item, CancellationToken cancel)
+    {
+        var owned = new List<string>();
+        if (string.IsNullOrWhiteSpace(item.Dir) || item.Files.Length == 0) return owned;
+        var all = await ListAllPagedAsync(cancel, allowRestart: false);
+        if (all == null || !all.Complete) return null;
+        var others = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var other in all.Items)
+        {
+            if (other.Gid == item.Gid) continue;
+            foreach (string f in other.Files)
+                try { others.Add(Path.GetFullPath(f)); } catch (Exception ex) when (ex is ArgumentException or NotSupportedException or PathTooLongException) { }
+        }
+        string baseDir;
+        try { baseDir = Path.TrimEndingDirectorySeparator(Path.GetFullPath(item.Dir)) + Path.DirectorySeparatorChar; }
+        catch (Exception ex) when (ex is ArgumentException or NotSupportedException or PathTooLongException) { return owned; }
+        foreach (string raw in item.Files)
+        {
+            if (string.IsNullOrWhiteSpace(raw)) continue;
+            string full;
+            try { full = Path.GetFullPath(raw); }
+            catch (Exception ex) when (ex is ArgumentException or NotSupportedException or PathTooLongException) { continue; }
+            if (!full.StartsWith(baseDir, StringComparison.OrdinalIgnoreCase) || others.Contains(full)) continue;
+            foreach (string target in new[] { full, full + ".aria2" })
+                if (File.Exists(target) && !owned.Contains(target, StringComparer.OrdinalIgnoreCase)) owned.Add(target);
+        }
+        return owned;
     }
 
     // DL-09: diagnostics ZIP holds the downloads count only (no URL, no file name).

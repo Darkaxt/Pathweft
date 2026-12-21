@@ -135,13 +135,13 @@ fn is_downloads_enabled(downloads_dir: &Path) -> bool {
 
 /// Create temp file with owner+SYSTEM-only ACL at creation time, write, then rename (#221).
 fn write_rpc_json_secure(path: &Path, info: &RpcInfo) -> Result<(), String> {
-    let tmp = path.with_extension("json.tmp");
+    // A new temp name each time (CREATE_NEW refuses an existing file); std::fs::rename
+    // replaces rpc.json atomically (MoveFileExW with MOVEFILE_REPLACE_EXISTING) and the
+    // moved file keeps the restricted descriptor it was created with.
+    let tmp = path.with_extension(format!("json.{}.{}.tmp", info.pid, &generate_secret_hex()[..8]));
     let data = serde_json::to_vec_pretty(info)
         .map_err(|e| format!("failed to serialize rpc.json: {e}"))?;
     win::write_file_with_owner_system_acl(&tmp, &data)?;
-    if path.exists() {
-        let _ = std::fs::remove_file(path);
-    }
     if let Err(e) = std::fs::rename(&tmp, path) {
         let _ = std::fs::remove_file(&tmp);
         return Err(format!("failed to rename rpc.json: {e}"));
@@ -162,16 +162,20 @@ async fn wait_for_rpc_ready(rpc: &RpcClient, engine_handle: &tokio::task::JoinHa
     false
 }
 
-/// Reconcile `settings.json` against the last successfully applied settings every 2 s (#228, #244).
+/// Every 2 s (#228, #219, #244): Downloads turned off stops the service gracefully; the
+/// modules always see the current settings (their state does not wait for the engine); the
+/// engine options are applied until the engine accepts them (a failed apply is retried at the
+/// next tick, compared with what the engine last accepted, not with the file's last state).
 fn spawn_settings_reconciler(
     rpc: RpcClient,
     shared_settings: Arc<RwLock<Settings>>,
-    settings_path: PathBuf,
+    downloads_dir: PathBuf,
     initial_applied: Settings,
     mut shutdown_rx: watch::Receiver<bool>,
 ) -> tokio::task::JoinHandle<()> {
+    let settings_path = downloads_dir.join("settings.json");
     tokio::spawn(async move {
-        let mut last_applied = initial_applied;
+        let mut engine_applied = initial_applied.to_global_options();
         let mut interval = tokio::time::interval(Duration::from_secs(2));
         interval.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
         loop {
@@ -182,18 +186,26 @@ fn spawn_settings_reconciler(
                     }
                 }
                 _ = interval.tick() => {
+                    if !is_downloads_enabled(&downloads_dir) {
+                        tracing::info!("Downloads turned off: shutting down");
+                        let _ = rpc.save_session().await;
+                        let _ = rpc.shutdown().await;
+                        continue;
+                    }
                     let current = Settings::load_or_default(&settings_path);
-                    if current == last_applied {
+                    if let Ok(mut guard) = shared_settings.write() {
+                        if *guard != current {
+                            *guard = current.clone();
+                        }
+                    }
+                    let opts = current.to_global_options();
+                    if opts == engine_applied {
                         continue;
                     }
                     let _ = std::fs::create_dir_all(&current.dir);
-                    if let Ok(mut guard) = shared_settings.write() {
-                        *guard = current.clone();
-                    }
-                    let opts = current.to_global_options();
                     match rpc.change_global_option(&opts).await {
-                        Ok(_) => last_applied = current,
-                        Err(e) => tracing::warn!("settings apply failed: {e}"),
+                        Ok(_) => engine_applied = opts,
+                        Err(e) => tracing::warn!("settings apply failed, retried in 2 s: {e}"),
                     }
                 }
             }
@@ -305,24 +317,45 @@ async fn run_service(profile: PathBuf) -> i32 {
         let _ = engine_handle.await;
         return 1;
     }
+    if !is_downloads_enabled(&downloads_dir) {
+        // Turned off while starting (a `stop` then found no rpc.json): do not run on.
+        let _ = rpc.shutdown().await;
+        let _ = engine_handle.await;
+        remove_rpc_json_if_ours(&rpc_json_path, std::process::id());
+        return 0;
+    }
 
     let rt_handle = tokio::runtime::Handle::current();
     let session_end_guard = {
-        let rpc = rpc.clone();
-        win::spawn_session_end_listener(move || {
-            let rpc = rpc.clone();
-            let _ = rt_handle.block_on(async move {
-                let _ = tokio::time::timeout(Duration::from_secs(3), rpc.save_session()).await;
-                let _ = tokio::time::timeout(Duration::from_secs(3), rpc.shutdown()).await;
-            });
-        })
-        .ok()
+        let (rpc_q, rpc_e) = (rpc.clone(), rpc.clone());
+        let (rt_q, rt_e) = (rt_handle.clone(), rt_handle);
+        match win::spawn_session_end_listener(
+            move || {
+                let rpc = rpc_q.clone();
+                rt_q.block_on(async move {
+                    let _ = tokio::time::timeout(Duration::from_secs(3), rpc.save_session()).await;
+                });
+            },
+            move || {
+                let rpc = rpc_e.clone();
+                rt_e.block_on(async move {
+                    let _ = tokio::time::timeout(Duration::from_secs(3), rpc.save_session()).await;
+                    let _ = tokio::time::timeout(Duration::from_secs(2), rpc.shutdown()).await;
+                });
+            },
+        ) {
+            Ok(guard) => Some(guard),
+            Err(e) => {
+                tracing::warn!("sign-out listener unavailable, relying on periodic saves: {e}");
+                None
+            }
+        }
     };
 
     let watcher_handle = spawn_settings_reconciler(
         rpc.clone(),
         Arc::clone(&shared_settings),
-        settings_path,
+        downloads_dir.clone(),
         initial_settings,
         shutdown_rx.clone(),
     );
@@ -353,8 +386,19 @@ async fn run_service(profile: PathBuf) -> i32 {
     let _ = watcher_handle.await;
     let _ = module_handle.await;
     let _ = stop_event_handle.await;
-    let _ = std::fs::remove_file(&rpc_json_path);
+    remove_rpc_json_if_ours(&rpc_json_path, std::process::id());
     exit_code
+}
+
+/// Remove rpc.json only while it still describes `pid` (a newer instance may have replaced it).
+fn remove_rpc_json_if_ours(path: &Path, pid: u32) {
+    let ours = std::fs::read_to_string(path)
+        .ok()
+        .and_then(|raw| serde_json::from_str::<RpcInfo>(&raw).ok())
+        .is_some_and(|info| info.pid == pid);
+    if ours {
+        let _ = std::fs::remove_file(path);
+    }
 }
 
 async fn stop_service(profile: Option<PathBuf>) -> i32 {
@@ -378,8 +422,8 @@ async fn stop_service(profile: Option<PathBuf>) -> i32 {
         Err(_) => return 1,
     };
 
-    if !win::is_pid_running(info.pid) {
-        let _ = std::fs::remove_file(&rpc_json_path);
+    if win::pid_state(info.pid) == win::PidState::Gone {
+        remove_rpc_json_if_ours(&rpc_json_path, info.pid);
         return 3;
     }
 
@@ -388,23 +432,34 @@ async fn stop_service(profile: Option<PathBuf>) -> i32 {
         Err(_) => return 1,
     };
 
-    if rpc.shutdown().await.is_err() {
-        if !win::is_pid_running(info.pid) {
-            let _ = std::fs::remove_file(&rpc_json_path);
-            return 0;
-        }
-        return 1;
-    }
-
-    if !win::wait_for_pid_exit(info.pid, 15_000) {
+    // One 15 s deadline for the whole stop: graceful shutdown first, then forced.
+    let deadline = std::time::Instant::now() + Duration::from_secs(15);
+    let graceful = rpc.shutdown().await.is_ok();
+    let grace_end = if graceful {
+        deadline - Duration::from_secs(3)
+    } else {
+        std::time::Instant::now()
+    };
+    let mut gone = tokio::task::spawn_blocking({
+        let pid = info.pid;
+        move || win::wait_until_gone(pid, grace_end)
+    })
+    .await
+    .unwrap_or(false);
+    if !gone {
         let _ = rpc.force_shutdown().await;
-        let _ = win::wait_for_pid_exit(info.pid, 3_000);
+        gone = tokio::task::spawn_blocking({
+            let pid = info.pid;
+            move || win::wait_until_gone(pid, deadline)
+        })
+        .await
+        .unwrap_or(false);
     }
-
-    if win::is_pid_running(info.pid) {
+    if !gone {
+        eprintln!("the downloads service (pid {}) did not exit", info.pid);
         return 1;
     }
-    let _ = std::fs::remove_file(&rpc_json_path);
+    remove_rpc_json_if_ours(&rpc_json_path, info.pid);
     0
 }
 

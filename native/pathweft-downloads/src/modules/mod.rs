@@ -29,6 +29,15 @@ pub struct ModuleContext<'a> {
     pub shared_settings: &'a Arc<RwLock<Settings>>,
     pub shutdown_rx: &'a watch::Receiver<bool>,
     pub notes: &'a mut BTreeMap<String, ModuleNote>,
+    pub modules_json_path: &'a Path,
+}
+
+impl ModuleContext<'_> {
+    /// Write modules.json now (#230: a module reserves its retry identity durably before it
+    /// acts, so a crash or restart cannot lead to a second retry).
+    pub fn persist(&self) -> Result<(), String> {
+        write_json_atomic(self.modules_json_path, &*self.notes)
+    }
 }
 
 #[async_trait]
@@ -89,6 +98,7 @@ impl ModuleRunner {
                         shared_settings: &shared_settings,
                         shutdown_rx: &shutdown_rx,
                         notes: &mut self.notes,
+                        modules_json_path: &self.modules_json_path,
                     };
                     for module in &mut self.modules {
                         module.poll(&mut ctx).await;
@@ -129,17 +139,17 @@ fn load_notes(path: &Path) -> BTreeMap<String, ModuleNote> {
     serde_json::from_str(&raw).unwrap_or_default()
 }
 
-/// Write a JSON value atomically via temp file + rename.
+/// Write a JSON value atomically: a temp file, then a rename that replaces the target
+/// (std::fs::rename replaces an existing file on Windows), never deleting it first.
 pub fn write_json_atomic<T: Serialize>(path: &Path, value: &T) -> Result<(), String> {
-    let tmp = path.with_extension("json.tmp");
+    let tmp = path.with_extension(format!("json.{}.tmp", std::process::id()));
     let data = serde_json::to_vec_pretty(value)
         .map_err(|e| format!("failed to serialize JSON for {}: {e}", path.display()))?;
     std::fs::write(&tmp, &data)
         .map_err(|e| format!("failed to write {}: {e}", tmp.display()))?;
-    if path.exists() {
-        let _ = std::fs::remove_file(path);
+    if let Err(e) = std::fs::rename(&tmp, path) {
+        let _ = std::fs::remove_file(&tmp);
+        return Err(format!("failed to replace {}: {e}", path.display()));
     }
-    std::fs::rename(&tmp, path)
-        .map_err(|e| format!("failed to rename {} to {}: {e}", tmp.display(), path.display()))?;
     Ok(())
 }

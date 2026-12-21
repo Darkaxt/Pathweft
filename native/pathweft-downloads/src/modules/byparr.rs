@@ -108,6 +108,8 @@ pub fn build_cookie_header(url_str: &str, cookies: &[ByparrCookie]) -> Option<St
 pub struct RetryOnceTracker {
     handled_gids: HashSet<String>,
     retried_gids: HashSet<String>,
+    /// URLs already sent through Byparr once (reserved before the retry is added, #230).
+    retried_urls: HashSet<String>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -128,6 +130,21 @@ impl RetryOnceTracker {
         RetryDecision::Retry
     }
 
+    /// A failed download whose URL already went through Byparr is not retried again.
+    pub fn url_already_retried(&self, uri: &str) -> bool {
+        self.retried_urls.contains(uri)
+    }
+
+    pub fn reserve_url(&mut self, uri: &str) {
+        self.retried_urls.insert(uri.to_string());
+    }
+
+    /// The reservation is only needed until the retry is recorded by GID (or known not added),
+    /// so a link the user adds again later still gets its own Byparr retry.
+    pub fn release_url(&mut self, uri: &str) {
+        self.retried_urls.remove(uri);
+    }
+
     pub fn mark_handled(&mut self, gid: &str) {
         self.handled_gids.insert(gid.to_string());
     }
@@ -143,6 +160,11 @@ impl RetryOnceTracker {
             if note.module != "byparr" {
                 continue;
             }
+            if let Some(url) = &note.url {
+                if note.note == RESERVED_NOTE {
+                    self.retried_urls.insert(url.clone());
+                }
+            }
             if let Some(old) = &note.replaces {
                 self.handled_gids.insert(old.clone());
                 self.retried_gids.insert(gid.clone());
@@ -153,10 +175,12 @@ impl RetryOnceTracker {
     }
 }
 
+/// The note written (and persisted) on the failed download before its retry is added (#230).
+const RESERVED_NOTE: &str = "Retrying through Byparr";
+
 pub struct ByparrModule {
     http: reqwest::Client,
     tracker: RetryOnceTracker,
-    was_enabled: bool,
 }
 
 impl ByparrModule {
@@ -168,7 +192,6 @@ impl ByparrModule {
         Ok(Self {
             http,
             tracker: RetryOnceTracker::default(),
-            was_enabled: false,
         })
     }
 
@@ -211,24 +234,41 @@ impl ByparrModule {
             "maxTimeout": 60000,
         });
 
-        let mut shutdown_rx = ctx.shutdown_rx.clone();
-        let send_fut = self.http.post(&endpoint).json(&req_body).send();
-        let resp = tokio::select! {
-            _ = shutdown_rx.changed() => return Err(None),
-            res = send_fut => match res {
-                Ok(r) => r,
-                Err(_) => return Err(Some("Byparr unreachable".to_string())),
-            }
-        };
-
         if Self::is_cancelled(ctx, &byparr_url) {
             return Err(None);
         }
-
-        let body_text = match resp.text().await {
-            Ok(t) => t,
-            Err(_) => return Err(Some("Byparr unreachable".to_string())),
+        // #229: the request (send and body) is abandoned as soon as the service stops or Byparr
+        // is turned off or pointed elsewhere, checked every 250 ms.
+        let http = self.http.clone();
+        let work = async move {
+            let resp = http
+                .post(&endpoint)
+                .json(&req_body)
+                .send()
+                .await
+                .map_err(|_| "Byparr unreachable".to_string())?;
+            resp.text()
+                .await
+                .map_err(|_| "Byparr unreachable".to_string())
         };
+        tokio::pin!(work);
+        let mut tick = tokio::time::interval(Duration::from_millis(250));
+        let body_text = loop {
+            tokio::select! {
+                res = &mut work => match res {
+                    Ok(t) => break t,
+                    Err(msg) => return Err(Some(msg)),
+                },
+                _ = tick.tick() => {
+                    if Self::is_cancelled(ctx, &byparr_url) {
+                        return Err(None);
+                    }
+                }
+            }
+        };
+        if Self::is_cancelled(ctx, &byparr_url) {
+            return Err(None);
+        }
         let parsed = parse_byparr_response(&body_text).map_err(Some)?;
         if !parsed.status.eq_ignore_ascii_case("ok") {
             let msg = if parsed.message.trim().is_empty() {
@@ -341,8 +381,16 @@ impl ByparrModule {
             self.tracker.mark_handled(gid);
             return;
         };
+        if self.tracker.url_already_retried(&uri) {
+            // Its replacement was reserved before a restart but never recorded: no second retry.
+            self.tracker.mark_handled(gid);
+            return;
+        }
 
         let expected_url = ctx.settings.byparr.url.clone();
+        if Self::is_cancelled(ctx, &expected_url) {
+            return;
+        }
         let solution = match self.request_solution(ctx, &uri).await {
             Ok(sol) => sol,
             Err(None) => return, // cancelled by stop or config change
@@ -391,11 +439,38 @@ impl ByparrModule {
             return;
         };
 
+        // #230: reserve the retry durably before adding it; if that cannot be saved, no retry.
+        ctx.notes.insert(
+            gid.to_string(),
+            ModuleNote {
+                module: self.name().to_string(),
+                note: RESERVED_NOTE.to_string(),
+                replaces: None,
+                url: Some(uri.clone()),
+            },
+        );
+        if let Err(e) = ctx.persist() {
+            tracing::warn!("Byparr retry not attempted: modules.json could not be saved: {e}");
+            ctx.notes.remove(gid);
+            self.tracker.mark_handled(gid);
+            return;
+        }
+        self.tracker.reserve_url(&uri);
+        if Self::is_cancelled(ctx, &expected_url) {
+            self.tracker.mark_handled(gid);
+            // Nothing was added: drop the reservation again.
+            ctx.notes.remove(gid);
+            self.tracker.release_url(&uri);
+            let _ = ctx.persist();
+            return;
+        }
+
         let new_opts = Self::build_retry_options(&old_opts, &uri, &solution);
         match ctx.rpc.add_uri(&[uri.clone()], &new_opts).await {
             Ok(new_gid) => {
                 let _ = ctx.rpc.remove_download_result(gid).await;
                 self.tracker.record_retry(gid, &new_gid);
+                self.tracker.release_url(&uri);
                 ctx.notes.remove(gid);
                 ctx.notes.insert(
                     new_gid,
@@ -406,9 +481,13 @@ impl ByparrModule {
                         url: Some(uri),
                     },
                 );
+                if let Err(e) = ctx.persist() {
+                    tracing::warn!("modules.json could not be saved after a Byparr retry: {e}");
+                }
             }
             Err(e) => {
                 self.tracker.mark_handled(gid);
+                self.tracker.release_url(&uri);
                 ctx.notes.insert(
                     gid.to_string(),
                     ModuleNote {
@@ -434,20 +513,14 @@ impl DownloadModule for ByparrModule {
     }
 
     async fn poll(&mut self, ctx: &mut ModuleContext<'_>) {
-        if !ctx.settings.byparr.enabled {
-            self.was_enabled = false;
-            return;
-        }
-
         let stopped = match ctx.rpc.tell_stopped_all().await {
             Ok(list) => list,
             Err(_) => return,
         };
 
-        // On Off -> On transition, snapshot already-failed GIDs so failures from
-        // an Off interval are never retried (#229).
-        if !self.was_enabled {
-            self.was_enabled = true;
+        // #229: while Byparr is off, every failure seen is marked handled, so turning it on
+        // retries only downloads that fail from then on (the baseline is the last poll while off).
+        if !ctx.settings.byparr.enabled {
             for item in &stopped {
                 if item.get("status").and_then(Value::as_str) == Some("error") {
                     if let Some(gid) = item.get("gid").and_then(Value::as_str) {
@@ -545,5 +618,22 @@ mod tests {
             restored.evaluate("gid2"),
             RetryDecision::AlreadyRetriedFailed
         );
+        assert!(!restored.url_already_retried("https://example.com/a.bin"));
+
+        // A retry reserved before a crash blocks a second retry of the same link (#230).
+        persisted.insert(
+            "gid3".to_string(),
+            ModuleNote {
+                module: "byparr".to_string(),
+                note: RESERVED_NOTE.to_string(),
+                replaces: None,
+                url: Some("https://example.com/b.bin".to_string()),
+            },
+        );
+        let mut after_crash = RetryOnceTracker::default();
+        after_crash.restore_from_notes(&persisted);
+        assert!(after_crash.url_already_retried("https://example.com/b.bin"));
+        after_crash.release_url("https://example.com/b.bin");
+        assert!(!after_crash.url_already_retried("https://example.com/b.bin"));
     }
 }

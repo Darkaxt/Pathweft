@@ -56,6 +56,12 @@ impl RpcClient {
         let Some(obj) = payload.as_object() else {
             return Err(format!("RPC {method} response is not a JSON object"));
         };
+        // #222: a JSON-RPC 2.0 answer to this request, nothing else.
+        if obj.get("jsonrpc").and_then(Value::as_str) != Some("2.0")
+            || obj.get("id").and_then(Value::as_str) != Some("pathweft")
+        {
+            return Err(format!("RPC {method} answer is not a JSON-RPC 2.0 reply to this request"));
+        }
         if let Some(err) = obj.get("error") {
             return Err(format!("RPC {method} error: {err}"));
         }
@@ -66,8 +72,12 @@ impl RpcClient {
 
     pub async fn get_version(&self) -> Result<Value, String> {
         let res = self.call("aria2.getVersion", vec![]).await?;
-        if !res.is_object() {
-            return Err("aria2.getVersion result is not a JSON object".to_string());
+        let has_version = res
+            .get("version")
+            .and_then(Value::as_str)
+            .is_some_and(|v| !v.is_empty());
+        if !has_version {
+            return Err("aria2.getVersion did not return a version".to_string());
         }
         Ok(res)
     }

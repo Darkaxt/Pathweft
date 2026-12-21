@@ -118,7 +118,8 @@ fn query_process_image_path(handle: windows_sys::Win32::Foundation::HANDLE) -> O
 pub fn stop_matching_instances(timeout_ms: u64) -> Result<(), String> {
     use std::time::{Duration, Instant};
     use windows_sys::Win32::Foundation::{
-        CloseHandle, GetLastError, HANDLE, INVALID_HANDLE_VALUE, WAIT_OBJECT_0,
+        CloseHandle, ERROR_NO_MORE_FILES, GetLastError, HANDLE, INVALID_HANDLE_VALUE,
+        WAIT_OBJECT_0,
     };
     use windows_sys::Win32::System::Diagnostics::ToolHelp::{
         CreateToolhelp32Snapshot, PROCESSENTRY32W, Process32FirstW, Process32NextW,
@@ -145,7 +146,13 @@ pub fn stop_matching_instances(timeout_ms: u64) -> Result<(), String> {
     let mut entry: PROCESSENTRY32W = unsafe { std::mem::zeroed() };
     entry.dwSize = std::mem::size_of::<PROCESSENTRY32W>() as u32;
 
-    if unsafe { Process32FirstW(snap, &mut entry) } != 0 {
+    let mut enumeration_error: Option<u32> = None;
+    if unsafe { Process32FirstW(snap, &mut entry) } == 0 {
+        let err = unsafe { GetLastError() };
+        if err != ERROR_NO_MORE_FILES {
+            enumeration_error = Some(err);
+        }
+    } else {
         loop {
             let pid = entry.th32ProcessID;
             if pid != own_pid && pid != 0 {
@@ -192,12 +199,24 @@ pub fn stop_matching_instances(timeout_ms: u64) -> Result<(), String> {
                 }
             }
             if unsafe { Process32NextW(snap, &mut entry) } == 0 {
+                let err = unsafe { GetLastError() };
+                if err != ERROR_NO_MORE_FILES {
+                    enumeration_error = Some(err);
+                }
                 break;
             }
         }
     }
     unsafe {
         CloseHandle(snap);
+    }
+    if let Some(err) = enumeration_error {
+        for (_, handle) in targets {
+            unsafe {
+                CloseHandle(handle);
+            }
+        }
+        return Err(format!("process enumeration failed with Win32 error {err}"));
     }
 
     if targets.is_empty() && unresolved_pids.is_empty() {
@@ -318,20 +337,68 @@ pub fn wait_for_pid_exit(pid: u32, timeout_ms: u32) -> bool {
     wait == WAIT_OBJECT_0
 }
 
-/// Check whether a process with `pid` is still alive.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PidState {
+    /// No such process (it exited).
+    Gone,
+    /// The process is running.
+    Running,
+    /// The process exists but cannot be opened (access denied, for example): treat as running.
+    Inaccessible,
+}
+
+/// Whether the process `pid` still exists (#219): an OpenProcess failure other than
+/// ERROR_INVALID_PARAMETER (no such process) is not proof that it exited.
 #[cfg(windows)]
-pub fn is_pid_running(pid: u32) -> bool {
-    !wait_for_pid_exit(pid, 0)
+pub fn pid_state(pid: u32) -> PidState {
+    use windows_sys::Win32::Foundation::{
+        CloseHandle, ERROR_INVALID_PARAMETER, GetLastError, WAIT_OBJECT_0,
+    };
+    use windows_sys::Win32::System::Threading::{
+        OpenProcess, PROCESS_SYNCHRONIZE, WaitForSingleObject,
+    };
+    let handle = unsafe { OpenProcess(PROCESS_SYNCHRONIZE, 0, pid) };
+    if handle.is_null() {
+        return if unsafe { GetLastError() } == ERROR_INVALID_PARAMETER {
+            PidState::Gone
+        } else {
+            PidState::Inaccessible
+        };
+    }
+    let wait = unsafe { WaitForSingleObject(handle, 0) };
+    unsafe {
+        CloseHandle(handle);
+    }
+    if wait == WAIT_OBJECT_0 {
+        PidState::Gone
+    } else {
+        PidState::Running
+    }
 }
 
 #[cfg(not(windows))]
-pub fn is_pid_running(_pid: u32) -> bool {
-    false
+pub fn pid_state(_pid: u32) -> PidState {
+    PidState::Gone
 }
 
-/// Create a fresh file with a protected owner+SYSTEM-only security descriptor
-/// (`D:P(A;;FA;;;OW)(A;;FA;;;SY)`) at creation time, then write `data` to it.
-/// Deletes the file on any write failure.
+/// Wait until `pid` is gone or `deadline` passes; true only when it is confirmed gone.
+pub fn wait_until_gone(pid: u32, deadline: std::time::Instant) -> bool {
+    loop {
+        if pid_state(pid) == PidState::Gone {
+            return true;
+        }
+        let now = std::time::Instant::now();
+        if now >= deadline {
+            return false;
+        }
+        let left = (deadline - now).as_millis().min(250) as u32;
+        let _ = wait_for_pid_exit(pid, left.max(1));
+    }
+}
+
+/// Create a NEW file (CREATE_NEW: never a leftover one, whose ACL could be weaker) with a
+/// protected owner+SYSTEM-only security descriptor (`D:P(A;;FA;;;OW)(A;;FA;;;SY)`) set at
+/// creation, then write `data` to it. Deletes the file on any write failure (#221).
 #[cfg(windows)]
 pub fn write_file_with_owner_system_acl(path: &Path, data: &[u8]) -> Result<(), String> {
     use windows_sys::Win32::Foundation::{
@@ -342,8 +409,8 @@ pub fn write_file_with_owner_system_acl(path: &Path, data: &[u8]) -> Result<(), 
     };
     use windows_sys::Win32::Security::{PSECURITY_DESCRIPTOR, SECURITY_ATTRIBUTES};
     use windows_sys::Win32::Storage::FileSystem::{
-        CREATE_ALWAYS, CreateFileW, FILE_ATTRIBUTE_NORMAL, FILE_GENERIC_READ, FILE_GENERIC_WRITE,
-        WriteFile,
+        CREATE_NEW, CreateFileW, FILE_ATTRIBUTE_NORMAL, FILE_GENERIC_READ, FILE_GENERIC_WRITE,
+        FlushFileBuffers, WriteFile,
     };
 
     let sddl = to_wide_null("D:P(A;;FA;;;OW)(A;;FA;;;SY)");
@@ -375,7 +442,7 @@ pub fn write_file_with_owner_system_acl(path: &Path, data: &[u8]) -> Result<(), 
             FILE_GENERIC_READ | FILE_GENERIC_WRITE,
             0,
             &sa,
-            CREATE_ALWAYS,
+            CREATE_NEW,
             FILE_ATTRIBUTE_NORMAL,
             std::ptr::null_mut(),
         )
@@ -413,6 +480,7 @@ pub fn write_file_with_owner_system_acl(path: &Path, data: &[u8]) -> Result<(), 
         written_total += chunk_written as usize;
     }
     unsafe {
+        FlushFileBuffers(file);
         CloseHandle(file);
     }
     Ok(())
@@ -423,6 +491,9 @@ pub fn write_file_with_owner_system_acl(path: &Path, data: &[u8]) -> Result<(), 
     std::fs::write(path, data).map_err(|e| format!("failed to write {}: {e}", path.display()))
 }
 
+#[cfg(windows)]
+static SESSION_QUERY_CALLBACK: std::sync::OnceLock<Box<dyn Fn() + Send + Sync>> =
+    std::sync::OnceLock::new();
 #[cfg(windows)]
 static SESSION_END_CALLBACK: std::sync::OnceLock<Box<dyn Fn() + Send + Sync>> =
     std::sync::OnceLock::new();
@@ -450,17 +521,19 @@ impl SessionEndGuard {
 
 #[cfg(windows)]
 pub fn spawn_session_end_listener(
+    on_query_end: impl Fn() + Send + Sync + 'static,
     on_end_session: impl Fn() + Send + Sync + 'static,
 ) -> Result<SessionEndGuard, String> {
     use std::sync::mpsc;
     use windows_sys::Win32::Foundation::{HWND, LPARAM, LRESULT, WPARAM};
     use windows_sys::Win32::System::LibraryLoader::GetModuleHandleW;
     use windows_sys::Win32::UI::WindowsAndMessaging::{
-        CreateWindowExW, DefWindowProcW, DestroyWindow, DispatchMessageW, GetMessageW,
-        HWND_MESSAGE, MSG, PostQuitMessage, RegisterClassW, TranslateMessage, WM_CLOSE,
-        WM_DESTROY, WM_ENDSESSION, WM_QUERYENDSESSION, WNDCLASSW,
+        CreateWindowExW, DefWindowProcW, DestroyWindow, DispatchMessageW, GetMessageW, MSG,
+        PostQuitMessage, RegisterClassW, TranslateMessage, WM_CLOSE, WM_DESTROY, WM_ENDSESSION,
+        WM_QUERYENDSESSION, WNDCLASSW, WS_OVERLAPPED,
     };
 
+    let _ = SESSION_QUERY_CALLBACK.set(Box::new(on_query_end));
     let _ = SESSION_END_CALLBACK.set(Box::new(on_end_session));
 
     unsafe extern "system" fn wnd_proc(
@@ -471,7 +544,8 @@ pub fn spawn_session_end_listener(
     ) -> LRESULT {
         match msg {
             WM_QUERYENDSESSION => {
-                if let Some(cb) = SESSION_END_CALLBACK.get() {
+                // Sign-out may still be cancelled: save only, keep running.
+                if let Some(cb) = SESSION_QUERY_CALLBACK.get() {
                     cb();
                 }
                 1
@@ -512,20 +586,23 @@ pub fn spawn_session_end_listener(
                 lpszClassName: class_name.as_ptr(),
                 ..unsafe { std::mem::zeroed() }
             };
-            unsafe {
-                RegisterClassW(&wc);
+            if unsafe { RegisterClassW(&wc) } == 0 {
+                let _ = tx.send(Err("RegisterClassW failed".to_string()));
+                return;
             }
+            // A top-level window that is never shown: message-only windows (HWND_MESSAGE)
+            // receive no WM_QUERYENDSESSION/WM_ENDSESSION broadcasts.
             let hwnd = unsafe {
                 CreateWindowExW(
                     0,
                     class_name.as_ptr(),
                     class_name.as_ptr(),
+                    WS_OVERLAPPED,
                     0,
                     0,
                     0,
                     0,
-                    0,
-                    HWND_MESSAGE,
+                    std::ptr::null_mut(),
                     std::ptr::null_mut(),
                     hinstance,
                     std::ptr::null(),
@@ -565,6 +642,7 @@ impl SessionEndGuard {
 
 #[cfg(not(windows))]
 pub fn spawn_session_end_listener(
+    _on_query_end: impl Fn() + Send + Sync + 'static,
     _on_end_session: impl Fn() + Send + Sync + 'static,
 ) -> Result<SessionEndGuard, String> {
     Ok(SessionEndGuard)
@@ -644,6 +722,34 @@ pub fn apply_owner_system_acl(path: &Path) -> Result<(), String> {
 #[cfg(not(windows))]
 pub fn apply_owner_system_acl(_path: &Path) -> Result<(), String> {
     Ok(())
+}
+
+/// The Downloads known folder (follows a relocated Downloads folder), #238.
+#[cfg(windows)]
+pub fn known_downloads_folder() -> Option<String> {
+    use windows_sys::Win32::System::Com::CoTaskMemFree;
+    use windows_sys::Win32::UI::Shell::{FOLDERID_Downloads, SHGetKnownFolderPath};
+    let mut raw: windows_sys::core::PWSTR = std::ptr::null_mut();
+    let hr =
+        unsafe { SHGetKnownFolderPath(&FOLDERID_Downloads, 0, std::ptr::null_mut(), &mut raw) };
+    if hr < 0 || raw.is_null() {
+        if !raw.is_null() {
+            unsafe { CoTaskMemFree(raw as _) };
+        }
+        return None;
+    }
+    let mut len = 0usize;
+    while unsafe { *raw.add(len) } != 0 {
+        len += 1;
+    }
+    let path = String::from_utf16_lossy(unsafe { std::slice::from_raw_parts(raw, len) });
+    unsafe { CoTaskMemFree(raw as _) };
+    if path.is_empty() { None } else { Some(path) }
+}
+
+#[cfg(not(windows))]
+pub fn known_downloads_folder() -> Option<String> {
+    None
 }
 
 #[cfg(test)]

@@ -257,7 +257,7 @@ internal sealed partial class PerformancePanel
         networkStatus.SetResourceReference(TextBlock.ForegroundProperty,"Muted");networkStatus.SetBinding(ToolTipProperty,new Binding(nameof(TextBlock.Text)){Source=networkStatus});
         Grid.SetRow(networkStatus,2);networkView.Children.Add(networkStatus);
         BuildTraffic();BuildProtect();BuildNetworkDigest();BuildScanner();BuildControlD();BuildNetworkWidgets();
-        networkTimer.Tick+=(_,_)=>PollNetwork();
+        networkTimer.Tick+=(_,_)=>{PollNetwork();ShowDownloadsCard();PollDownloadsWidget();};// #233: the Downloads card follows its setting and stats on every visible tick
         IsVisibleChanged+=(_,_)=>{if(Showing&&networkOnly){networkTimer.Start();PollNetwork();}else networkTimer.Stop();};
         SelectNetworkTab(0);
     }

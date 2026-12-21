@@ -218,7 +218,8 @@ internal sealed partial class PerformancePanel
 
     async Task RefreshDownloadsCardAsync()
     {
-        var stat = await DownloadsClientInstance.GetGlobalStatAsync(allowRestart: false);
+        // #218: views may recover a stale descriptor once (bounded by the client's recovery counter).
+        var stat = await DownloadsClientInstance.GetGlobalStatAsync();
         if (stat == null)
         {
             downloadsCardValue.Text = "Stopped";
@@ -233,9 +234,12 @@ internal sealed partial class PerformancePanel
     internal async Task RefreshDownloadsAsync()
     {
         if (!DownloadsShown) return;
-        var result = await DownloadsClientInstance.ListAllPagedAsync(allowRestart: false);
+        var result = await DownloadsClientInstance.ListAllPagedAsync();
         if (result == null)
         {
+            // #218, #236: show why the list could not be read, with Start on the banner.
+            string why = DownloadsClientInstance.LastError;
+            downloadsStoppedText.Text = string.IsNullOrEmpty(why) ? "The downloads service stopped." : "The downloads service is not answering: " + why;
             downloadsStoppedBanner.Visibility = Visibility.Visible;
             downloadsCardValue.Text = "Stopped";
             downloadsCardText.Text = "Service not running";

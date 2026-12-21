@@ -183,9 +183,14 @@ public partial class SettingsWindow
                 Url = string.IsNullOrWhiteSpace(downloadsByparrUrlBox.Text) ? "http://localhost:8191" : downloadsByparrUrlBox.Text.Trim()
             }
         };
-        try { ServicesDownloads.WriteSettings(s); }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { }
+        // #228: a failed save is shown on the service row, not swallowed.
+        string before = downloadsProblem;
+        try { ServicesDownloads.WriteSettings(s); if (downloadsProblem?.StartsWith("Settings not saved", StringComparison.Ordinal) == true) downloadsProblem = null; }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { downloadsProblem = "Settings not saved: " + ex.Message; }
+        if (downloadsProblem != before) _ = RefreshDownloadsChips();
     }
+
+    string downloadsProblem;
 
     async void DownloadsEnable_Click(object sender, RoutedEventArgs e)
     {
@@ -195,7 +200,10 @@ public partial class SettingsWindow
         try
         {
             if (on) SaveDownloadsSettings();
-            await ServicesDownloads.SetEnabledAsync(on);
+            // #219: a failed start, stop or sign-in entry is shown on the service row.
+            if (!await ServicesDownloads.SetEnabledAsync(on))
+                downloadsProblem = ServicesDownloads.LastError ?? (on ? "The downloads service did not start." : "The downloads service did not stop.");
+            else if (downloadsProblem?.StartsWith("Settings not saved", StringComparison.Ordinal) != true) downloadsProblem = null;
             await RefreshDownloadsService();
         }
         finally { downloadsEnableBox.IsEnabled = true; }
@@ -214,16 +222,22 @@ public partial class SettingsWindow
     internal async Task RefreshDownloadsService()
     {
         ShowDownloadsSettings();
+        await RefreshDownloadsChips();
+    }
+
+    async Task RefreshDownloadsChips()
+    {
         bool on = ServicesDownloads.Enabled;
-        if (!on)
+        var chips = new List<ServiceChip>();
+        if (!on) chips.Add(new("Off", ServiceBrush("Muted")));
+        else
         {
-            downloadsChips.ItemsSource = new[] { new ServiceChip("Off", ServiceBrush("Muted")) };
-            return;
+            bool alive = await ServicesDownloads.IsAliveAsync();
+            var rpc = ServicesDownloads.ReadRpcInfo();
+            chips.Add(new(alive ? "Running" : "Stopped", ServiceBrush(alive ? "Accent" : "RiskHigh")));
+            if (alive && rpc is { Engine.Length: > 0 }) chips.Add(new(rpc.Value.Engine, null));
         }
-        bool alive = await ServicesDownloads.IsAliveAsync();
-        var rpc = ServicesDownloads.ReadRpcInfo();
-        var chips = new List<ServiceChip> { new(alive ? "Running" : "Stopped", ServiceBrush(alive ? "Accent" : "RiskHigh")) };
-        if (alive && rpc is { Engine.Length: > 0 }) chips.Add(new(rpc.Value.Engine, null));
+        if (!string.IsNullOrEmpty(downloadsProblem)) chips.Add(new(downloadsProblem, ServiceBrush("RiskHigh")));
         downloadsChips.ItemsSource = chips;
     }
 
