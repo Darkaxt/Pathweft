@@ -14,6 +14,8 @@ internal sealed partial class CoolerControl
             ?? throw new RequestException("action is status, catalogue, flash or job");
 
         bool IsDebug() { lock (sync) return config.DebugMode; }
+        // The app sends absent fields as JSON null (entry_id for a local image, local_image for a catalogue entry).
+        string Opt(string key) => r.TryGetProperty(key, out var v) && v.ValueKind == JsonValueKind.Null ? null : Str(r, key);
         (bool debug, bool connected, string model, ushort product, string version, int thrmVersion) ReadDevice()
         {
             lock (sync)
@@ -73,9 +75,9 @@ internal sealed partial class CoolerControl
                 {
                     if (shutDown) throw new RequestException("Windows is shutting down.");
                     if (suspended) throw new RequestException("The PC is asleep or waiting for you after a wake.");
-                    string entryId = Str(r, "entry_id");
-                    string localImageB64 = Str(r, "local_image");
-                    string localName = Str(r, "local_name");
+                    string entryId = Opt("entry_id");
+                    string localImageB64 = Opt("local_image");
+                    string localName = Opt("local_name");
                     byte[] localBytes = null;
                     if (!string.IsNullOrWhiteSpace(localImageB64))
                     {
@@ -90,7 +92,7 @@ internal sealed partial class CoolerControl
                 }
                 case "job":
                 {
-                    string jobId = Str(r, "job_id");
+                    string jobId = Opt("job_id");
                     var job = firmware.GetJob(IsDebug(), jobId);
                     return new { ok = true, job = job == null ? null : FormatFirmwareJob(job) };
                 }
@@ -99,7 +101,7 @@ internal sealed partial class CoolerControl
             }
         }
         catch (RequestException) { throw; }
-        catch (Exception ex) when (ex is InvalidOperationException or TimeoutException or System.IO.IOException)
+        catch (Exception ex) when (ex is InvalidOperationException or TimeoutException or System.IO.IOException or CoolerException)
         {
             throw new RequestException(ex.Message);
         }

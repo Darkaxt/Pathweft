@@ -254,7 +254,9 @@ public partial class MainWindow
             await FileExplorer.Thermals.CoolerClient.FirmwareFlashAsync(null, image, "large.bin", confirmed: false, cancel.Token);
         }
         catch (InvalidOperationException ex) { error = ex.Message; }
-        check(error != null && !error.Contains("bad request", StringComparison.OrdinalIgnoreCase),
+        // The refusal must be the flash's own (Debug mode or confirmation), not "bad request" (line dropped) or
+        // "request failed" (the handler threw on the request's null fields).
+        check(error != null && (error.Contains("Debug mode", StringComparison.Ordinal) || error.Contains("confirmation", StringComparison.Ordinal)),
             "THERM-54 a local firmware image near 2 MiB reaches the service through the pipe and is refused for its own reason: " + error);
     }
 
