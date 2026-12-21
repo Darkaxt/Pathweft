@@ -432,6 +432,22 @@ public partial class MainWindow
         await VerifyNetworkMcp112(check);
         await VerifyFirewallMcp(check);
         VerifyNetworkHelp113(check);
+        await VerifyDownloadsShowInPane(root,check);
+    }
+
+    // DL-06: Show in Pathweft (the Downloads row action) opens the file's folder in a tab of the files pane
+    // with the file selected; the real hand-off, in this real window, on a scratch file.
+    async Task VerifyDownloadsShowInPane(string root,Action<bool,string> check)
+    {
+        string dir=System.IO.Path.Combine(root,"dl-show");Directory.CreateDirectory(dir);
+        string file=System.IO.Path.Combine(dir,"finished.bin");File.WriteAllBytes(file,new byte[16]);
+        bool handed=performance.ShowDownloadFileInPathweft(file);
+        bool Selected()=>Left.Listed&&Left.Dir.Equals(dir,StringComparison.OrdinalIgnoreCase)&&!Left.InSearch
+            &&Left.List.SelectedItems.Count==1&&Left.List.SelectedItem is Entry e&&e.Name=="finished.bin";
+        var deadline=DateTime.UtcNow.AddSeconds(15);
+        while(DateTime.UtcNow<deadline&&!Selected())await Task.Delay(100);
+        check(handed&&Selected(),"DL-06 Show in Pathweft opens the download's folder in the files pane with the finished file selected");
+        if(handed)Left.CloseTab();
     }
 
     // NET-19, NET-20: Protect's table and its pills against the fake service; the Log tab.

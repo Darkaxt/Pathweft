@@ -275,10 +275,14 @@ internal static partial class McpTools
             try
             {
                 var res = await McpDownloadsClient.RemoveAndDeleteAsync(id, deleteFiles, ct);
-                object after = new { removed = res.Removed ? id : null, deleted = res.Deleted, failed = res.Failed.Select(f => new { path = f.Path, error = f.Error }).ToArray() };
-                if (!res.Removed) return new DownloadChangeWindow.Outcome("Not applied", res.Error ?? "Could not remove download.", after);
-                if (res.Failed.Length > 0) return new DownloadChangeWindow.Outcome("Partly applied", res.Error, after);
-                return new DownloadChangeWindow.Outcome("Confirmed", label + ".", after);
+                string[] kept = res.Kept ?? [];
+                object after = new { removed = res.Removed ? id : null, deleted = res.Deleted, kept, failed = res.Failed.Select(f => new { path = f.Path, error = f.Error }).ToArray(), uncertain = res.Uncertain };
+                bool filesDone = !deleteFiles || (res.Error == null && res.Failed.Length == 0 && kept.Length == 0);
+                string detail = res.Error ?? label + ".";
+                if (res.Uncertain) return new DownloadChangeWindow.Outcome(res.Deleted.Length > 0 ? "Partly applied" : "Unknown", detail, after);
+                if (res.Removed && filesDone) return new DownloadChangeWindow.Outcome("Confirmed", detail, after);
+                if (res.Removed || res.Deleted.Length > 0) return new DownloadChangeWindow.Outcome("Partly applied", detail, after);
+                return new DownloadChangeWindow.Outcome("Not applied", res.Error ?? "Could not remove download.", after);
             }
             catch (DownloadUncertainOutcomeException ex) { return new DownloadChangeWindow.Outcome("Unknown", ex.Message, null); }
             catch (Exception ex) when (ex is InvalidOperationException or IOException) { return new DownloadChangeWindow.Outcome("Not applied", ex.Message, null); }

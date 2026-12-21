@@ -27,7 +27,13 @@ impl RpcClient {
         })
     }
 
-    pub async fn call(&self, method: &str, mut params: Vec<Value>) -> Result<Value, String> {
+    pub async fn call(&self, method: &str, params: Vec<Value>) -> Result<Value, String> {
+        self.call_checked(method, params).await.map_err(|e| e.to_string())
+    }
+
+    /// Like `call`, but tells a JSON-RPC error the engine answered for this request (the request
+    /// was refused, nothing happened) from a lost or unreadable reply (the outcome is unknown).
+    pub async fn call_checked(&self, method: &str, mut params: Vec<Value>) -> Result<Value, CallError> {
         params.insert(0, Value::String(self.token.clone()));
         let body = json!({
             "jsonrpc": "2.0",
@@ -42,32 +48,34 @@ impl RpcClient {
             .json(&body)
             .send()
             .await
-            .map_err(|e| format!("RPC {method} request failed: {e}"))?;
+            .map_err(|e| CallError::Uncertain(format!("RPC {method} request failed: {e}")))?;
 
         let status = resp.status();
-        let payload: Value = resp
-            .json()
-            .await
-            .map_err(|e| format!("RPC {method} invalid JSON (HTTP {status}): {e}"))?;
-
-        if !status.is_success() {
-            return Err(format!("RPC {method} returned HTTP {status}"));
-        }
+        let payload: Value = resp.json().await.map_err(|e| {
+            CallError::Uncertain(format!("RPC {method} invalid JSON (HTTP {status}): {e}"))
+        })?;
         let Some(obj) = payload.as_object() else {
-            return Err(format!("RPC {method} response is not a JSON object"));
+            return Err(CallError::Uncertain(format!("RPC {method} response is not a JSON object")));
         };
         // #222: a JSON-RPC 2.0 answer to this request, nothing else.
         if obj.get("jsonrpc").and_then(Value::as_str) != Some("2.0")
             || obj.get("id").and_then(Value::as_str) != Some("pathweft")
         {
-            return Err(format!("RPC {method} answer is not a JSON-RPC 2.0 reply to this request"));
+            return Err(CallError::Uncertain(format!(
+                "RPC {method} answer is not a JSON-RPC 2.0 reply to this request (HTTP {status})"
+            )));
         }
-        if let Some(err) = obj.get("error") {
-            return Err(format!("RPC {method} error: {err}"));
+        // The engine answers errors with HTTP 400 and a correlated error object.
+        if let Some(err) = obj.get("error").filter(|e| e.is_object()) {
+            return Err(CallError::Rejected(format!("RPC {method} error: {err}")));
         }
-        obj.get("result")
-            .cloned()
-            .ok_or_else(|| format!("RPC {method} response missing result field"))
+        if !status.is_success() {
+            return Err(CallError::Uncertain(format!("RPC {method} returned HTTP {status}")));
+        }
+        match obj.get("result") {
+            Some(v) if !v.is_null() => Ok(v.clone()),
+            _ => Err(CallError::Uncertain(format!("RPC {method} response missing result"))),
+        }
     }
 
     pub async fn get_version(&self) -> Result<Value, String> {
@@ -150,18 +158,33 @@ impl RpcClient {
         &self,
         uris: &[String],
         options: &serde_json::Map<String, Value>,
-    ) -> Result<String, String> {
+    ) -> Result<String, CallError> {
         let val = self
-            .call("aria2.addUri", vec![json!(uris), Value::Object(options.clone())])
+            .call_checked("aria2.addUri", vec![json!(uris), Value::Object(options.clone())])
             .await?;
-        val.as_str()
-            .map(ToString::to_string)
-            .ok_or_else(|| format!("aria2.addUri returned unexpected result: {val}"))
+        val.as_str().map(ToString::to_string).ok_or_else(|| {
+            CallError::Uncertain(format!("aria2.addUri returned unexpected result: {val}"))
+        })
     }
 
     pub async fn remove_download_result(&self, gid: &str) -> Result<(), String> {
         self.call("aria2.removeDownloadResult", vec![json!(gid)])
             .await?;
         Ok(())
+    }
+}
+
+/// How a call failed: refused by the engine (nothing happened) or unknown (the reply was lost).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum CallError {
+    Rejected(String),
+    Uncertain(String),
+}
+
+impl std::fmt::Display for CallError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            CallError::Rejected(m) | CallError::Uncertain(m) => f.write_str(m),
+        }
     }
 }

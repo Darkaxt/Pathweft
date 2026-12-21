@@ -1,5 +1,7 @@
 using System.Diagnostics;
 using System.IO;
+using System.Runtime.InteropServices;
+using Microsoft.Win32.SafeHandles;
 using System.Net.Http;
 using System.Text;
 using System.Text.Json;
@@ -40,7 +42,7 @@ internal sealed record DownloadModuleNote(string Module, string Note, string Rep
 internal sealed record DownloadItem(
     string Gid, string Name, string Status, long TotalLength, long CompletedLength,
     long DownloadSpeed, long UploadSpeed, string Dir, string[] Files,
-    string ErrorCode, string ErrorMessage, bool IsTorrent, string ModuleNote)
+    string ErrorCode, string ErrorMessage, bool IsTorrent, string ModuleNote, long[] FileLengths = null)
 {
     internal double Progress => TotalLength > 0 ? Math.Clamp(CompletedLength * 100.0 / TotalLength, 0, 100) : (Status == "complete" ? 100 : 0);
     internal string FirstFile => Files.Length > 0 ? Files[0] : null;
@@ -48,7 +50,10 @@ internal sealed record DownloadItem(
 
 internal sealed record DownloadGlobalStat(long DownloadSpeed, long UploadSpeed, int NumActive, int NumWaiting, int NumStopped);
 internal sealed record DownloadListResult(List<DownloadItem> Items, bool Complete, string Error);
-internal sealed record DownloadDeleteResult(bool Removed, string[] Deleted, (string Path, string Error)[] Failed, string Error);
+// Removed: the row is gone from the engine. Kept: files not deleted because they could not be proven to be
+// this download's output. Uncertain: a step was sent but its result is unknown (stop not confirmed, lost reply).
+internal sealed record DownloadDeleteResult(bool Removed, string[] Deleted, (string Path, string Error)[] Failed, string Error,
+    string[] Kept = null, bool Uncertain = false);
 
 internal sealed class DownloadUncertainOutcomeException(string message, Exception inner = null) : IOException(message, inner);
 
@@ -289,7 +294,8 @@ internal sealed class DownloadsClient
         try
         {
             var res = await CallRawAsync(info.Value.Port, info.Value.Secret, "aria2.getVersion", Array.Empty<object>(), cancel);
-            return res.HasValue;
+            return res is { ValueKind: JsonValueKind.Object } v && v.TryGetProperty("version", out var ver)
+                && ver.ValueKind == JsonValueKind.String && !string.IsNullOrEmpty(ver.GetString());
         }
         catch { return false; }
     }
@@ -408,8 +414,10 @@ internal sealed class DownloadsClient
         if ((int)resp.StatusCode is >= 300 and < 400)
             throw new HttpRequestException($"Unexpected redirect HTTP {(int)resp.StatusCode} from loopback RPC");
         string body = await resp.Content.ReadAsStringAsync(cancel);
-        if (!resp.IsSuccessStatusCode) throw new HttpRequestException($"HTTP {(int)resp.StatusCode}: {body}");
-        using var doc = JsonDocument.Parse(body);
+        JsonDocument parsed;
+        try { parsed = JsonDocument.Parse(body); }
+        catch (JsonException) when (!resp.IsSuccessStatusCode) { throw new HttpRequestException($"HTTP {(int)resp.StatusCode} without a JSON-RPC reply"); }
+        using var doc = parsed;
         var root = doc.RootElement;
         if (root.ValueKind != JsonValueKind.Object
             || !root.TryGetProperty("jsonrpc", out var ver) || ver.ValueKind != JsonValueKind.String || ver.GetString() != "2.0")
@@ -418,11 +426,13 @@ internal sealed class DownloadsClient
             throw new JsonException("Mismatched JSON-RPC response id.");
         bool hasErr = root.TryGetProperty("error", out var err) && err.ValueKind == JsonValueKind.Object;
         bool hasRes = root.TryGetProperty("result", out var result);
+        // The engine answers errors with HTTP 400 and this correlated error object: refused, nothing happened.
         if (hasErr)
         {
             string msg = err.TryGetProperty("message", out var m) ? m.GetString() : "RPC error";
             throw new InvalidOperationException(msg);
         }
+        if (!resp.IsSuccessStatusCode) throw new HttpRequestException($"HTTP {(int)resp.StatusCode} without an error object");
         if (!hasRes || result.ValueKind is JsonValueKind.Null or JsonValueKind.Undefined)
             throw new JsonException("JSON-RPC response contained neither a result nor an error.");
         return result.Clone();
@@ -545,9 +555,11 @@ internal sealed class DownloadsClient
     internal Task<JsonElement?> GetGlobalOptionAsync(CancellationToken cancel = default) => CallReadAsync("aria2.getGlobalOption", null, cancel);
     internal Task<JsonElement?> GetOptionAsync(string gid, CancellationToken cancel = default) => CallReadAsync("aria2.getOption", [gid], cancel);
 
-    // #225: files are deleted only after the engine confirms the download stopped, only inside its folder,
-    // only paths no other download lists, and only when the full list could be read. Removed means the
-    // row is gone from the engine; every failure is reported.
+    // #225: files are deleted only after the engine confirms the download stopped, and only files proven to be
+    // its own output by the engine's record: listed by this download and by no other, inside its folder, a plain
+    // single-link file whose length fits the engine's length for it (exactly, once complete), with the .aria2
+    // control file present while unfinished and absent once complete. The check and the deletion use one handle
+    // (no-follow, no sharing), so the file checked is the file deleted. Everything else is kept and reported.
     internal async Task<DownloadDeleteResult> RemoveAndDeleteAsync(string gid, bool deleteFiles, CancellationToken cancel = default)
     {
         var item = await TellStatusAsync(gid, cancel);
@@ -566,43 +578,54 @@ internal sealed class DownloadsClient
                 await Task.Delay(150, cancel);
             }
             if (stopped == null)
-                return new DownloadDeleteResult(false, [], [], "The download did not confirm that it stopped; its files were kept.");
+                return new DownloadDeleteResult(false, [], [], "Remove was sent but the download did not confirm that it stopped; its files were kept.", Uncertain: true);
             item = stopped;
         }
 
         var deleted = new List<string>();
         var failed = new List<(string Path, string Error)>();
+        var kept = new List<string>();
         string err = null;
         if (deleteFiles)
         {
-            var owned = await OwnedFilesAsync(item, cancel);
-            if (owned == null) err = "Files were kept: the download list could not be read completely to prove they belong only to this download.";
+            var candidates = await OwnedCandidatesAsync(item, cancel);
+            if (candidates == null) err = "Files were kept: the download list could not be read completely.";
             else
             {
-                foreach (string target in owned)
+                cancel.ThrowIfCancellationRequested();
+                foreach (var (path, maxLength, exact) in candidates)
                 {
-                    try { File.Delete(target); deleted.Add(target); }
-                    catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { failed.Add((target, ex.Message)); }
+                    try
+                    {
+                        if (DeleteVerified(path, maxLength, exact)) deleted.Add(path);
+                        else kept.Add(path);
+                    }
+                    catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or System.ComponentModel.Win32Exception)
+                    { failed.Add((path, ex.Message)); }
                 }
             }
         }
 
-        bool cleared;
+        bool cleared, uncertain = false;
         try { cleared = await RemoveResultAsync(gid, cancel) != null; }
-        catch (Exception ex) when (ex is DownloadUncertainOutcomeException or InvalidOperationException) { LastError = ex.Message; cleared = false; }
-        if (failed.Count > 0)
-            err = "Could not delete: " + string.Join("; ", failed.Select(f => $"{Path.GetFileName(f.Path)} ({f.Error})"));
-        if (!cleared)
-            err = (err == null ? "" : err + " ") + "The download stopped but its row could not be cleared" + (LastError == null ? "." : ": " + LastError);
-        return new DownloadDeleteResult(cleared, deleted.ToArray(), failed.ToArray(), err);
+        catch (DownloadUncertainOutcomeException ex) { LastError = ex.Message; cleared = false; uncertain = true; }
+        catch (InvalidOperationException ex) { LastError = ex.Message; cleared = false; }
+        var parts = new List<string>();
+        if (err != null) parts.Add(err);
+        if (kept.Count > 0) parts.Add("Kept (not proven to be this download's files): " + string.Join(", ", kept.Select(Path.GetFileName)));
+        if (failed.Count > 0) parts.Add("Could not delete: " + string.Join("; ", failed.Select(f => $"{Path.GetFileName(f.Path)} ({f.Error})")));
+        if (!cleared) parts.Add("The download stopped but its row " + (uncertain ? "may not have been cleared" : "could not be cleared") + (LastError == null ? "." : ": " + LastError));
+        return new DownloadDeleteResult(cleared, deleted.ToArray(), failed.ToArray(), parts.Count == 0 ? null : string.Join(" ", parts),
+            kept.ToArray(), uncertain);
     }
 
-    // The files of `item` that exist inside its download folder and that no other download lists
-    // (with their .aria2 control files); null when the list of downloads could not be read in full.
-    async Task<List<string>> OwnedFilesAsync(DownloadItem item, CancellationToken cancel)
+    // The files that may be this download's own: its selected outputs (with the engine's length) and, while it
+    // is unfinished, their .aria2 control files; never a path another download lists, never outside its folder.
+    // Null when the list of downloads could not be read in full.
+    async Task<List<(string Path, long? MaxLength, bool Exact)>> OwnedCandidatesAsync(DownloadItem item, CancellationToken cancel)
     {
-        var owned = new List<string>();
-        if (string.IsNullOrWhiteSpace(item.Dir) || item.Files.Length == 0) return owned;
+        var result = new List<(string, long?, bool)>();
+        if (string.IsNullOrWhiteSpace(item.Dir) || item.Files.Length == 0) return result;
         var all = await ListAllPagedAsync(cancel, allowRestart: false);
         if (all == null || !all.Complete) return null;
         var others = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
@@ -610,23 +633,61 @@ internal sealed class DownloadsClient
         {
             if (other.Gid == item.Gid) continue;
             foreach (string f in other.Files)
-                try { others.Add(Path.GetFullPath(f)); } catch (Exception ex) when (ex is ArgumentException or NotSupportedException or PathTooLongException) { }
+            {
+                string full = FullOrNull(f);
+                if (full != null) { others.Add(full); others.Add(full + ".aria2"); }
+            }
         }
-        string baseDir;
-        try { baseDir = Path.TrimEndingDirectorySeparator(Path.GetFullPath(item.Dir)) + Path.DirectorySeparatorChar; }
-        catch (Exception ex) when (ex is ArgumentException or NotSupportedException or PathTooLongException) { return owned; }
-        foreach (string raw in item.Files)
+        string dir = FullOrNull(item.Dir);
+        if (dir == null) return result;
+        string baseDir = Path.TrimEndingDirectorySeparator(dir) + Path.DirectorySeparatorChar;
+        bool complete = item.Status == "complete";
+        for (int i = 0; i < item.Files.Length; i++)
         {
-            if (string.IsNullOrWhiteSpace(raw)) continue;
-            string full;
-            try { full = Path.GetFullPath(raw); }
-            catch (Exception ex) when (ex is ArgumentException or NotSupportedException or PathTooLongException) { continue; }
-            if (!full.StartsWith(baseDir, StringComparison.OrdinalIgnoreCase) || others.Contains(full)) continue;
-            foreach (string target in new[] { full, full + ".aria2" })
-                if (File.Exists(target) && !owned.Contains(target, StringComparer.OrdinalIgnoreCase)) owned.Add(target);
+            string full = FullOrNull(item.Files[i]);
+            if (full == null || !full.StartsWith(baseDir, StringComparison.OrdinalIgnoreCase)) continue;
+            string control = full + ".aria2";
+            if (others.Contains(full) || others.Contains(control)) continue;
+            long? length = item.FileLengths is { } lengths && i < lengths.Length && lengths[i] > 0 ? lengths[i] : null;
+            bool hasControl = File.Exists(control);
+            // A finished download has no control file; an unfinished one keeps it. Anything else is not proven.
+            if (complete == hasControl) { if (File.Exists(full)) result.Add((full, 0, true)); continue; }
+            if (File.Exists(full)) result.Add((full, length, complete));
+            if (hasControl) result.Add((control, null, false));
         }
-        return owned;
+        return result;
     }
+
+    static string FullOrNull(string path)
+    {
+        if (string.IsNullOrWhiteSpace(path)) return null;
+        try { return Path.GetFullPath(path); }
+        catch (Exception ex) when (ex is ArgumentException or NotSupportedException or PathTooLongException) { return null; }
+    }
+
+    // Opens without following links and without sharing, checks it is a plain single-link file of an allowed
+    // length, then deletes through the same handle. False = kept (not proven); throws when it cannot be opened.
+    // maxLength 0 with exact means "never matches" (kept); null = no length check (control files).
+    static bool DeleteVerified(string path, long? maxLength, bool exact)
+    {
+        if (maxLength == 0 && exact) return false;
+        using SafeFileHandle handle = CreateFile(path, 0x10000u | 0x80u, 0, IntPtr.Zero, 3, 0x02200000, IntPtr.Zero);
+        if (handle.IsInvalid) throw new System.ComponentModel.Win32Exception(Marshal.GetLastWin32Error(), path);
+        if (!GetFileInformationByHandle(handle, out var info)) throw new System.ComponentModel.Win32Exception(Marshal.GetLastWin32Error(), path);
+        long length = ((long)info.HighSize << 32) | info.LowSize;
+        bool plain = (info.Attributes & (uint)(FileAttributes.Directory | FileAttributes.ReparsePoint)) == 0 && info.Links == 1;
+        bool fits = maxLength is not long max || (exact ? length == max : length <= max);
+        if (!plain || !fits) return false;
+        bool disposition = true;
+        if (!SetFileInformationByHandle(handle, 4, ref disposition, 1)) throw new System.ComponentModel.Win32Exception(Marshal.GetLastWin32Error(), path);
+        return true;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    struct FileInformation { public uint Attributes, CreatedLow, CreatedHigh, AccessLow, AccessHigh, WriteLow, WriteHigh, Volume, HighSize, LowSize, Links, IndexHigh, IndexLow; }
+    [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)] static extern SafeFileHandle CreateFile(string path, uint access, uint share, IntPtr security, uint creation, uint flags, IntPtr template);
+    [DllImport("kernel32.dll", SetLastError = true)] static extern bool GetFileInformationByHandle(SafeFileHandle handle, out FileInformation information);
+    [DllImport("kernel32.dll", SetLastError = true)] static extern bool SetFileInformationByHandle(SafeFileHandle handle, int information, [MarshalAs(UnmanagedType.U1)] ref bool disposition, uint size);
 
     // DL-09: diagnostics ZIP holds the downloads count only (no URL, no file name).
     internal async Task<int> GetDiagnosticsCountAsync(CancellationToken cancel = default)
@@ -649,6 +710,7 @@ internal sealed class DownloadsClient
         string errMsg = Str(el, "errorMessage") ?? "";
         bool isTorrent = el.TryGetProperty("bittorrent", out var bt) && bt.ValueKind == JsonValueKind.Object;
         var files = new List<string>();
+        var lengths = new List<long>();
         string name = null;
         if (isTorrent && bt.TryGetProperty("info", out var info) && info.ValueKind == JsonValueKind.Object)
             name = Str(info, "name");
@@ -660,7 +722,7 @@ internal sealed class DownloadsClient
                 bool selected = !f.TryGetProperty("selected", out var sel) || sel.ValueKind != JsonValueKind.String || sel.GetString() != "false";
                 if (!string.IsNullOrEmpty(p))
                 {
-                    if (selected) files.Add(p);
+                    if (selected) { files.Add(p); lengths.Add(ParseLong(f, "length")); }
                     name ??= Path.GetFileName(p);
                 }
                 else if (name == null && f.TryGetProperty("uris", out var uris) && uris.ValueKind == JsonValueKind.Array && uris.GetArrayLength() > 0)
@@ -677,7 +739,7 @@ internal sealed class DownloadsClient
         }
         if (string.IsNullOrEmpty(name)) name = gid;
         string note = modules.TryGetValue(gid, out var mod) ? mod.Note : "";
-        return new DownloadItem(gid, name, status, total, done, down, up, dir, files.ToArray(), errCode, errMsg, isTorrent, note);
+        return new DownloadItem(gid, name, status, total, done, down, up, dir, files.ToArray(), errCode, errMsg, isTorrent, note, lengths.ToArray());
     }
 
     static string Str(JsonElement el, string prop) =>

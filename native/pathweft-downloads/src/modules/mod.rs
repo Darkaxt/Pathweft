@@ -23,6 +23,21 @@ pub struct ModuleNote {
     pub url: Option<String>,
 }
 
+/// Failed downloads present when Byparr was accepted as On (at service start or when the setting
+/// changes): they are never retried. The reconciler fills it before it publishes the On setting.
+pub type FailedBaseline = Arc<std::sync::Mutex<Vec<String>>>;
+
+/// The GIDs of every failed download right now.
+pub async fn snapshot_failed(rpc: &RpcClient) -> Result<Vec<String>, String> {
+    Ok(rpc
+        .tell_stopped_all()
+        .await?
+        .iter()
+        .filter(|item| item.get("status").and_then(Value::as_str) == Some("error"))
+        .filter_map(|item| item.get("gid").and_then(Value::as_str).map(str::to_string))
+        .collect())
+}
+
 pub struct ModuleContext<'a> {
     pub rpc: &'a RpcClient,
     pub settings: &'a Settings,
@@ -30,6 +45,7 @@ pub struct ModuleContext<'a> {
     pub shutdown_rx: &'a watch::Receiver<bool>,
     pub notes: &'a mut BTreeMap<String, ModuleNote>,
     pub modules_json_path: &'a Path,
+    pub failed_baseline: &'a FailedBaseline,
 }
 
 impl ModuleContext<'_> {
@@ -73,6 +89,7 @@ impl ModuleRunner {
         mut self,
         rpc: RpcClient,
         shared_settings: Arc<RwLock<Settings>>,
+        failed_baseline: FailedBaseline,
         mut shutdown_rx: watch::Receiver<bool>,
     ) {
         let mut interval = tokio::time::interval(Duration::from_secs(2));
@@ -99,6 +116,7 @@ impl ModuleRunner {
                         shutdown_rx: &shutdown_rx,
                         notes: &mut self.notes,
                         modules_json_path: &self.modules_json_path,
+                        failed_baseline: &failed_baseline,
                     };
                     for module in &mut self.modules {
                         module.poll(&mut ctx).await;

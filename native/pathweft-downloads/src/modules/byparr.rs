@@ -4,6 +4,7 @@
 //! Security/privacy (DL-09): cookies returned by Byparr are never logged.
 
 use crate::modules::{DownloadModule, ModuleContext, ModuleNote};
+use crate::rpc_client::CallError;
 use async_trait::async_trait;
 use serde::Deserialize;
 use serde_json::{Map, Value, json};
@@ -161,7 +162,7 @@ impl RetryOnceTracker {
                 continue;
             }
             if let Some(url) = &note.url {
-                if note.note == RESERVED_NOTE {
+                if note.note == RESERVED_NOTE || note.note == UNKNOWN_NOTE {
                     self.retried_urls.insert(url.clone());
                 }
             }
@@ -177,6 +178,9 @@ impl RetryOnceTracker {
 
 /// The note written (and persisted) on the failed download before its retry is added (#230).
 const RESERVED_NOTE: &str = "Retrying through Byparr";
+/// The add was sent but its reply was lost: the retry may exist under an unknown GID, so the
+/// reservation stays (no second retry of that link in this or a later run).
+const UNKNOWN_NOTE: &str = "Byparr retry sent, outcome unknown";
 
 pub struct ByparrModule {
     http: reqwest::Client,
@@ -439,7 +443,21 @@ impl ByparrModule {
             return;
         };
 
-        // #230: reserve the retry durably before adding it; if that cannot be saved, no retry.
+        self.dispatch_retry(ctx, gid, uri, &old_opts, &solution, &expected_url)
+            .await;
+    }
+
+    /// Reserve the retry durably, add it, and record what happened (#230).
+    async fn dispatch_retry(
+        &mut self,
+        ctx: &mut ModuleContext<'_>,
+        gid: &str,
+        uri: String,
+        old_opts: &BTreeMap<String, Value>,
+        solution: &ByparrSolution,
+        expected_url: &str,
+    ) {
+        // Reserve the retry durably before adding it; if that cannot be saved, no retry.
         ctx.notes.insert(
             gid.to_string(),
             ModuleNote {
@@ -456,48 +474,47 @@ impl ByparrModule {
             return;
         }
         self.tracker.reserve_url(&uri);
-        if Self::is_cancelled(ctx, &expected_url) {
-            self.tracker.mark_handled(gid);
+        if Self::is_cancelled(ctx, expected_url) {
             // Nothing was added: drop the reservation again.
+            self.tracker.mark_handled(gid);
             ctx.notes.remove(gid);
             self.tracker.release_url(&uri);
             let _ = ctx.persist();
             return;
         }
 
-        let new_opts = Self::build_retry_options(&old_opts, &uri, &solution);
-        match ctx.rpc.add_uri(&[uri.clone()], &new_opts).await {
+        let new_opts = Self::build_retry_options(old_opts, &uri, solution);
+        let outcome = ctx.rpc.add_uri(&[uri.clone()], &new_opts).await;
+        self.tracker.mark_handled(gid);
+        let (key, note, replaces) = match outcome {
             Ok(new_gid) => {
                 let _ = ctx.rpc.remove_download_result(gid).await;
                 self.tracker.record_retry(gid, &new_gid);
                 self.tracker.release_url(&uri);
                 ctx.notes.remove(gid);
-                ctx.notes.insert(
-                    new_gid,
-                    ModuleNote {
-                        module: self.name().to_string(),
-                        note: "Through Byparr".to_string(),
-                        replaces: Some(gid.to_string()),
-                        url: Some(uri),
-                    },
-                );
-                if let Err(e) = ctx.persist() {
-                    tracing::warn!("modules.json could not be saved after a Byparr retry: {e}");
-                }
+                (new_gid, "Through Byparr".to_string(), Some(gid.to_string()))
             }
-            Err(e) => {
-                self.tracker.mark_handled(gid);
+            Err(CallError::Rejected(e)) => {
+                // Refused by the engine: nothing was added.
                 self.tracker.release_url(&uri);
-                ctx.notes.insert(
-                    gid.to_string(),
-                    ModuleNote {
-                        module: self.name().to_string(),
-                        note: format!("Byparr retry failed: {e}"),
-                        replaces: None,
-                        url: Some(uri),
-                    },
-                );
+                (gid.to_string(), format!("Byparr retry failed: {e}"), None)
             }
+            Err(CallError::Uncertain(e)) => {
+                tracing::warn!("Byparr retry outcome unknown: {e}");
+                (gid.to_string(), UNKNOWN_NOTE.to_string(), None)
+            }
+        };
+        ctx.notes.insert(
+            key,
+            ModuleNote {
+                module: self.name().to_string(),
+                note,
+                replaces,
+                url: Some(uri),
+            },
+        );
+        if let Err(e) = ctx.persist() {
+            tracing::warn!("modules.json could not be saved after a Byparr retry: {e}");
         }
     }
 }
@@ -513,23 +530,20 @@ impl DownloadModule for ByparrModule {
     }
 
     async fn poll(&mut self, ctx: &mut ModuleContext<'_>) {
+        // #229: failures that existed when On was accepted (service start or the settings
+        // change, recorded by the reconciler before it published On) are never retried.
+        if let Ok(mut baseline) = ctx.failed_baseline.lock() {
+            for gid in baseline.drain(..) {
+                self.tracker.mark_handled(&gid);
+            }
+        }
+        if !ctx.settings.byparr.enabled {
+            return;
+        }
         let stopped = match ctx.rpc.tell_stopped_all().await {
             Ok(list) => list,
             Err(_) => return,
         };
-
-        // #229: while Byparr is off, every failure seen is marked handled, so turning it on
-        // retries only downloads that fail from then on (the baseline is the last poll while off).
-        if !ctx.settings.byparr.enabled {
-            for item in &stopped {
-                if item.get("status").and_then(Value::as_str) == Some("error") {
-                    if let Some(gid) = item.get("gid").and_then(Value::as_str) {
-                        self.tracker.mark_handled(gid);
-                    }
-                }
-            }
-            return;
-        }
 
         for item in &stopped {
             if item.get("status").and_then(Value::as_str) != Some("error") {

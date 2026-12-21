@@ -13,7 +13,7 @@ mod win;
 use aria2::app::App;
 use aria2::app::cli::CliArgs;
 use modules::byparr::ByparrModule;
-use modules::{DownloadModule, ModuleRunner};
+use modules::{DownloadModule, FailedBaseline, ModuleRunner};
 use rand::Rng;
 use rpc_client::RpcClient;
 use serde::{Deserialize, Serialize};
@@ -166,15 +166,19 @@ async fn wait_for_rpc_ready(rpc: &RpcClient, engine_handle: &tokio::task::JoinHa
 /// modules always see the current settings (their state does not wait for the engine); the
 /// engine options are applied until the engine accepts them (a failed apply is retried at the
 /// next tick, compared with what the engine last accepted, not with the file's last state).
+/// Byparr turned On (#229): the failures present now go into the baseline BEFORE the On setting
+/// is published to the modules; if they cannot be read, On waits for the next tick.
 fn spawn_settings_reconciler(
     rpc: RpcClient,
     shared_settings: Arc<RwLock<Settings>>,
+    failed_baseline: FailedBaseline,
     downloads_dir: PathBuf,
     initial_applied: Settings,
     mut shutdown_rx: watch::Receiver<bool>,
 ) -> tokio::task::JoinHandle<()> {
     let settings_path = downloads_dir.join("settings.json");
     tokio::spawn(async move {
+        let mut byparr_on = initial_applied.byparr.enabled;
         let mut engine_applied = initial_applied.to_global_options();
         let mut interval = tokio::time::interval(Duration::from_secs(2));
         interval.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
@@ -193,6 +197,20 @@ fn spawn_settings_reconciler(
                         continue;
                     }
                     let current = Settings::load_or_default(&settings_path);
+                    if current.byparr.enabled && !byparr_on {
+                        match modules::snapshot_failed(&rpc).await {
+                            Ok(gids) => {
+                                if let Ok(mut b) = failed_baseline.lock() {
+                                    b.extend(gids);
+                                }
+                            }
+                            Err(e) => {
+                                tracing::warn!("Byparr On waits: failed downloads not readable: {e}");
+                                continue;
+                            }
+                        }
+                    }
+                    byparr_on = current.byparr.enabled;
                     if let Ok(mut guard) = shared_settings.write() {
                         if *guard != current {
                             *guard = current.clone();
@@ -205,7 +223,12 @@ fn spawn_settings_reconciler(
                     let _ = std::fs::create_dir_all(&current.dir);
                     match rpc.change_global_option(&opts).await {
                         Ok(_) => engine_applied = opts,
-                        Err(e) => tracing::warn!("settings apply failed, retried in 2 s: {e}"),
+                        Err(e) => {
+                            // The engine may have taken it anyway: forget what it last accepted,
+                            // so the next tick applies the current options again (#228).
+                            engine_applied.clear();
+                            tracing::warn!("settings apply failed, retried in 2 s: {e}");
+                        }
                     }
                 }
             }
@@ -217,6 +240,7 @@ fn spawn_module_runner(
     downloads_dir: &Path,
     rpc: RpcClient,
     shared_settings: Arc<RwLock<Settings>>,
+    failed_baseline: FailedBaseline,
     shutdown_rx: watch::Receiver<bool>,
 ) -> tokio::task::JoinHandle<()> {
     let mut mods: Vec<Box<dyn DownloadModule>> = Vec::new();
@@ -225,7 +249,7 @@ fn spawn_module_runner(
     }
     let runner = ModuleRunner::new(downloads_dir, mods);
     tokio::spawn(async move {
-        runner.run(rpc, shared_settings, shutdown_rx).await;
+        runner.run(rpc, shared_settings, failed_baseline, shutdown_rx).await;
     })
 }
 
@@ -304,6 +328,13 @@ async fn run_service(profile: PathBuf) -> i32 {
         return if code == 0 { 1 } else { code };
     }
 
+    let failed_baseline: FailedBaseline = Arc::default();
+    if let Ok(gids) = modules::snapshot_failed(&rpc).await {
+        if let Ok(mut b) = failed_baseline.lock() {
+            b.extend(gids);
+        }
+    }
+
     let rpc_info = RpcInfo {
         port,
         secret,
@@ -325,36 +356,12 @@ async fn run_service(profile: PathBuf) -> i32 {
         return 0;
     }
 
-    let rt_handle = tokio::runtime::Handle::current();
-    let session_end_guard = {
-        let (rpc_q, rpc_e) = (rpc.clone(), rpc.clone());
-        let (rt_q, rt_e) = (rt_handle.clone(), rt_handle);
-        match win::spawn_session_end_listener(
-            move || {
-                let rpc = rpc_q.clone();
-                rt_q.block_on(async move {
-                    let _ = tokio::time::timeout(Duration::from_secs(3), rpc.save_session()).await;
-                });
-            },
-            move || {
-                let rpc = rpc_e.clone();
-                rt_e.block_on(async move {
-                    let _ = tokio::time::timeout(Duration::from_secs(3), rpc.save_session()).await;
-                    let _ = tokio::time::timeout(Duration::from_secs(2), rpc.shutdown()).await;
-                });
-            },
-        ) {
-            Ok(guard) => Some(guard),
-            Err(e) => {
-                tracing::warn!("sign-out listener unavailable, relying on periodic saves: {e}");
-                None
-            }
-        }
-    };
+    let session_end_guard = spawn_sign_out_listener(&rpc);
 
     let watcher_handle = spawn_settings_reconciler(
         rpc.clone(),
         Arc::clone(&shared_settings),
+        Arc::clone(&failed_baseline),
         downloads_dir.clone(),
         initial_settings,
         shutdown_rx.clone(),
@@ -363,6 +370,7 @@ async fn run_service(profile: PathBuf) -> i32 {
         &downloads_dir,
         rpc.clone(),
         Arc::clone(&shared_settings),
+        failed_baseline,
         shutdown_rx.clone(),
     );
     let stop_event_handle = {
@@ -390,6 +398,35 @@ async fn run_service(profile: PathBuf) -> i32 {
     exit_code
 }
 
+/// Sign-out (#223): a query saves the session and keeps running (it may be cancelled); the
+/// confirmed end saves and shuts down.
+fn spawn_sign_out_listener(rpc: &RpcClient) -> Option<win::SessionEndGuard> {
+    let rt_handle = tokio::runtime::Handle::current();
+    let (rpc_q, rpc_e) = (rpc.clone(), rpc.clone());
+    let (rt_q, rt_e) = (rt_handle.clone(), rt_handle);
+    match win::spawn_session_end_listener(
+        move || {
+            let rpc = rpc_q.clone();
+            rt_q.block_on(async move {
+                let _ = tokio::time::timeout(Duration::from_secs(3), rpc.save_session()).await;
+            });
+        },
+        move || {
+            let rpc = rpc_e.clone();
+            rt_e.block_on(async move {
+                let _ = tokio::time::timeout(Duration::from_secs(3), rpc.save_session()).await;
+                let _ = tokio::time::timeout(Duration::from_secs(2), rpc.shutdown()).await;
+            });
+        },
+    ) {
+        Ok(guard) => Some(guard),
+        Err(e) => {
+            tracing::warn!("sign-out listener unavailable, relying on periodic saves: {e}");
+            None
+        }
+    }
+}
+
 /// Remove rpc.json only while it still describes `pid` (a newer instance may have replaced it).
 fn remove_rpc_json_if_ours(path: &Path, pid: u32) {
     let ours = std::fs::read_to_string(path)
@@ -415,7 +452,11 @@ async fn stop_service(profile: Option<PathBuf>) -> i32 {
     let rpc_json_path = profile.join("downloads").join("rpc.json");
     let raw = match std::fs::read_to_string(&rpc_json_path) {
         Ok(s) => s,
-        Err(_) => return 3,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return 3,
+        Err(e) => {
+            eprintln!("cannot read {}: {e}", rpc_json_path.display());
+            return 1;
+        }
     };
     let info: RpcInfo = match serde_json::from_str(&raw) {
         Ok(i) => i,
@@ -434,7 +475,15 @@ async fn stop_service(profile: Option<PathBuf>) -> i32 {
 
     // One 15 s deadline for the whole stop: graceful shutdown first, then forced.
     let deadline = std::time::Instant::now() + Duration::from_secs(15);
-    let graceful = rpc.shutdown().await.is_ok();
+    let left = |reserve: u64| {
+        deadline
+            .saturating_duration_since(std::time::Instant::now())
+            .saturating_sub(Duration::from_secs(reserve))
+    };
+    let graceful = matches!(
+        tokio::time::timeout(left(3), rpc.shutdown()).await,
+        Ok(Ok(_))
+    );
     let grace_end = if graceful {
         deadline - Duration::from_secs(3)
     } else {
@@ -447,7 +496,7 @@ async fn stop_service(profile: Option<PathBuf>) -> i32 {
     .await
     .unwrap_or(false);
     if !gone {
-        let _ = rpc.force_shutdown().await;
+        let _ = tokio::time::timeout(left(1), rpc.force_shutdown()).await;
         gone = tokio::task::spawn_blocking({
             let pid = info.pid;
             move || win::wait_until_gone(pid, deadline)

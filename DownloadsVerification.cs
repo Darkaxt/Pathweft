@@ -110,22 +110,42 @@ internal static class DownloadsVerification
             }
             Check(wrongRefused, "DL-02 RPC call with wrong secret is refused as Unauthorized");
 
-            // DL-04 (#237): settings reach aria2.getGlobalOption within 2 s.
+            // DL-04 (#237): every engine setting reaches aria2.getGlobalOption; the service checks the file every
+            // 2 s, so one period plus the call (3 s) is the bound measured here.
+            string dir2 = Path.Combine(profile, "dl-out2");
+            Directory.CreateDirectory(dir2);
+            cfg.Dir = dir2;
             cfg.MaxConcurrent = 4;
             cfg.ConnectionsPerServer = 6;
             cfg.MaxDownloadKbps = 2048;
+            cfg.MaxUploadKbps = 512;
+            cfg.Seeding = "ratio1";
+            var applyClock = Stopwatch.StartNew();
             client.WriteSettings(cfg);
+            string missing = "not read";
             bool optsApplied = await WaitUntilAsync(async () =>
             {
                 var o = await client.GetGlobalOptionAsync();
-                return o is { ValueKind: JsonValueKind.Object } obj
-                    && obj.TryGetProperty("max-concurrent-downloads", out var mc) && mc.GetString() == "4"
-                    && obj.TryGetProperty("max-connection-per-server", out var cs) && cs.GetString() == "6"
-                    && obj.TryGetProperty("max-overall-download-limit", out var dl) && LimitIs(dl.GetString(), 2048);
-            }, TimeSpan.FromSeconds(4));
-            Check(optsApplied, "DL-04 changed settings.json reaches aria2.getGlobalOption (downloads, connections, speed limit)");
+                if (o is not { ValueKind: JsonValueKind.Object } obj) return false;
+                string Opt(string k) => obj.TryGetProperty(k, out var v) && v.ValueKind == JsonValueKind.String ? v.GetString() : null;
+                var wrong = new List<string>();
+                if (!string.Equals(Path.GetFullPath(Opt("dir") ?? "?"), dir2, StringComparison.OrdinalIgnoreCase)) wrong.Add("dir");
+                if (Opt("max-concurrent-downloads") != "4") wrong.Add("max-concurrent-downloads");
+                if (Opt("max-connection-per-server") != "6") wrong.Add("max-connection-per-server");
+                if (!LimitIs(Opt("max-overall-download-limit"), 2048)) wrong.Add("max-overall-download-limit");
+                if (!LimitIs(Opt("max-overall-upload-limit"), 512)) wrong.Add("max-overall-upload-limit");
+                if (!double.TryParse(Opt("seed-ratio"), System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out double ratio) || ratio != 1.0) wrong.Add("seed-ratio");
+                if (Opt("seed-time") is not { Length: > 0 } st || st == "0") wrong.Add("seed-time");
+                missing = string.Join(",", wrong);
+                return wrong.Count == 0;
+            }, TimeSpan.FromSeconds(3));
+            Check(optsApplied, $"DL-04 every engine setting in settings.json (folder, downloads, connections, both limits, seeding) reaches aria2.getGlobalOption within 3 s ({applyClock.ElapsedMilliseconds} ms; not applied: {missing})");
+            cfg.Dir = dlDir;
             cfg.MaxDownloadKbps = 0;
+            cfg.MaxUploadKbps = 0;
+            cfg.Seeding = "none";
             client.WriteSettings(cfg);
+            await Task.Delay(2500);
 
             // DL-05 (#237): add URL, download completes and bytes match fixture.
             string fastUrl = $"http://127.0.0.1:{fixturePort}/fast.bin";
@@ -145,7 +165,7 @@ internal static class DownloadsVerification
             string openPath = PerformancePanel.ResolveOpenDownloadPath(fastItem);
             Check(routed && string.Equals(shownDir, dlDir, StringComparison.OrdinalIgnoreCase) && string.Equals(shownFile, "fast.bin", StringComparison.OrdinalIgnoreCase)
                 && string.Equals(openPath, fastPath, StringComparison.OrdinalIgnoreCase),
-                "DL-06 Show in Pathweft hands the folder and file name to the pane router, and Open resolves the finished file path (the pane itself is not opened by this scenario)");
+                "DL-06 Show in Pathweft hands the folder and file name to the pane router, and Open resolves the finished file path (the pane selection itself is checked in the network scenario, in the real window)");
 
             // DL-05: add single-file .torrent via AddTorrentFileAsync, verify name & size appear, then remove.
             string torrentPath = Path.Combine(profile, "sample.torrent");
@@ -186,7 +206,7 @@ internal static class DownloadsVerification
                 bool resumed = unpRes != null && await WaitUntilAsync(async () =>
                     (await client.TellStatusAsync(restored.Gid))?.Status is "active" or "waiting" or "complete", TimeSpan.FromSeconds(3));
                 var remRes = await client.RemoveAndDeleteAsync(restored.Gid, deleteFiles: true);
-                bool gone = remRes.Removed && await client.TellStatusAsync(restored.Gid) == null;
+                bool gone = remRes.Removed && await GoneAsync(client, restored.Gid);
                 Check(limRes != null && limEffective && resumed && gone,
                     $"DL-05 per-download limit reads back, resume runs again and remove clears the row (limit={limEffective}, resumed={resumed}, removed={gone})");
             }
@@ -221,7 +241,7 @@ internal static class DownloadsVerification
                 return all?.Any(i => i.Gid != protOnGid && i.Name.Contains("protected.bin", StringComparison.OrdinalIgnoreCase)
                     && i.Status == "complete" && i.ModuleNote.Contains("Through Byparr", StringComparison.Ordinal)) == true;
             }, TimeSpan.FromSeconds(12));
-            bool replaced = protOnDone && await client.TellStatusAsync(protOnGid) == null;
+            bool replaced = protOnDone && await GoneAsync(client, protOnGid);
             Check(protOnDone && replaced && byparrHitsProtected == 1,
                 $"DL-07 Byparr retry replaces the failed download once, with the cookie, and the new row says Through Byparr (hits={byparrHitsProtected}, replaced={replaced})");
 
@@ -229,7 +249,12 @@ internal static class DownloadsVerification
             await client.AddUriAsync(loopUrl);
             await WaitUntilAsync(() => Task.FromResult(Volatile.Read(ref byparrHitsAlways403) >= 1), TimeSpan.FromSeconds(8));
             await Task.Delay(2000);
-            Check(byparrHitsAlways403 == 1, $"DL-07 second 403 produces exactly one Byparr attempt and no loop (hits={byparrHitsAlways403})");
+            var loopList = await client.ListAllPagedAsync();
+            var loopRows = loopList?.Items.Where(i => i.Name.Contains("always403.bin", StringComparison.OrdinalIgnoreCase)).ToArray() ?? [];
+            bool terminal = loopList is { Complete: true } && loopRows.Length == 1 && loopRows[0].Status == "error"
+                && loopRows[0].ModuleNote.Contains("retry failed", StringComparison.Ordinal);
+            Check(byparrHitsAlways403 == 1 && terminal,
+                $"DL-07 a second 403 makes exactly one Byparr attempt, replaces the original once and ends failed with its note (hits={byparrHitsAlways403}, rows={loopRows.Length})");
 
             // DL-08 (#226, #237): MCP read tools and write tools (decline leaves state unchanged, apply updates state).
             var listRes = JsonSerializer.Serialize(await McpTools.Query("downloads_list", JsonDocument.Parse("{}").RootElement, CancellationToken.None));
@@ -258,6 +283,26 @@ internal static class DownloadsVerification
             DownloadChangeWindow.ShownForVerification = null;
             Check(applied.Contains("\"Confirmed\"") && countAfterApply == countBefore + 1 && limApplied.Contains("\"Confirmed\""),
                 "DL-08 MCP write tools apply only after Apply and read back confirmed state");
+
+            // DL-08 (#237): the pause, resume and remove reviews act only through Apply and read back their effect.
+            string reviewGid = await client.AddUriAsync($"http://127.0.0.1:{fixturePort}/slow.bin", new Dictionary<string, string> { ["out"] = "review.bin" });
+            await WaitUntilAsync(async () => (await client.TellStatusAsync(reviewGid))?.Status == "active", TimeSpan.FromSeconds(5));
+            async Task<string> Mcp(string tool, object args) => JsonSerializer.Serialize(await McpTools.Query(tool,
+                JsonDocument.Parse(JsonSerializer.Serialize(args)).RootElement, CancellationToken.None));
+            DownloadChangeWindow.ShownForVerification = w => w.ApplyForVerification();
+            string paused = await Mcp("download_pause", new { id = reviewGid });
+            bool pausedOk = paused.Contains("\"Confirmed\"") && (await client.TellStatusAsync(reviewGid))?.Status == "paused";
+            string resumed = await Mcp("download_resume", new { id = reviewGid });
+            bool resumedOk = resumed.Contains("\"Confirmed\"") && (await client.TellStatusAsync(reviewGid))?.Status is "active" or "waiting" or "complete";
+            DownloadChangeWindow.ShownForVerification = _ => Task.CompletedTask;
+            string removeDeclined = await Mcp("download_remove", new { id = reviewGid });
+            bool stillThere = removeDeclined.Contains("\"Declined\"") && !await GoneAsync(client, reviewGid);
+            DownloadChangeWindow.ShownForVerification = w => w.ApplyForVerification();
+            string removed = await Mcp("download_remove", new { id = reviewGid });
+            DownloadChangeWindow.ShownForVerification = null;
+            bool removedOk = removed.Contains("\"Confirmed\"") && await GoneAsync(client, reviewGid);
+            Check(pausedOk && resumedOk && stillThere && removedOk,
+                $"DL-08 MCP pause, resume and remove change the download only after Apply and read back (pause={pausedOk}, resume={resumedOk}, decline={stillThere}, remove={removedOk})");
 
             // DL-09 (#237): diagnostics count equals real count, unwritable folder fails one while another continues.
             int actualCount = (await client.ListAllAsync())?.Count ?? -1;
@@ -358,6 +403,13 @@ internal static class DownloadsVerification
         Str("pieces"); Raw($"{pieceBytes.Length}:"); ms.Write(pieceBytes);
         Raw("ee");
         File.WriteAllBytes(path, ms.ToArray());
+    }
+
+    // Gone = the complete list no longer has it (a null status may only be a failed read).
+    static async Task<bool> GoneAsync(DownloadsClient client, string gid)
+    {
+        var list = await client.ListAllPagedAsync();
+        return list is { Complete: true } && list.Items.All(i => i.Gid != gid);
     }
 
     // "0", "512K" and the byte count 524288 are the same limit.
