@@ -5,11 +5,79 @@ using System.Windows.Controls;
 
 namespace FileExplorer;
 
-// DL-08: MCP read tools (downloads_list, download_status) and write tools (download_add, download_pause,
-// download_resume, download_remove, downloads_set_limits) through Pathweft's MCP review window.
+// DL-08 (#225, #226, #239, #243): MCP read/write tools and definitions for Pathweft's downloads service.
 internal static partial class McpTools
 {
     internal static DownloadsClient McpDownloadsClient = DownloadsClient.Shared;
+    static readonly string[] DownloadTools = ["downloads_list", "download_status", "download_add", "download_pause", "download_resume", "download_remove", "downloads_set_limits"];
+    static readonly Dictionary<string, string[]> DownloadAllowed = new()
+    {
+        ["downloads_list"] = [], ["download_status"] = ["id"],
+        ["download_add"] = ["url", "urls", "torrent", "folder"],
+        ["download_pause"] = ["id", "all"], ["download_resume"] = ["id", "all"],
+        ["download_remove"] = ["id", "delete_files"],
+        ["downloads_set_limits"] = ["id", "max_download_kbps", "max_upload_kbps"]
+    };
+
+    static Task<object> QueryDownload(string tool, JsonElement value, CancellationToken cancel)
+    {
+        if (value.ValueKind != JsonValueKind.Object) throw new ArgumentException("Invalid arguments");
+        var allowed = DownloadAllowed[tool];
+        if (value.EnumerateObject().Select(x => x.Name).FirstOrDefault(x => !allowed.Contains(x)) is { } unknown)
+            throw new ArgumentException("Unknown argument: " + unknown);
+        var arguments = new Arguments(value);
+        return tool switch
+        {
+            "downloads_list" => DownloadsList(cancel),
+            "download_status" => DownloadStatus(arguments, cancel),
+            "download_add" => DownloadAdd(arguments, cancel),
+            "download_pause" => DownloadPause(arguments, cancel),
+            "download_resume" => DownloadResume(arguments, cancel),
+            "download_remove" => DownloadRemove(arguments, cancel),
+            _ => DownloadsSetLimits(arguments, cancel)
+        };
+    }
+
+    // #243: keep downloads tool definitions in McpDownloads.cs so McpTools.cs stays below the size ratchet.
+    static object DownloadDefinition(string name)
+    {
+        string desc = name switch
+        {
+            "downloads_list" => "Lists downloads in Pathweft's downloads service (id, name, status, size, done, speeds, folder). Read-only; answers that Downloads is off when disabled.",
+            "download_status" => "Detailed status of one download by id (files, sizes, speeds, error, module note). Read-only.",
+            "download_add" => "Asks the owner to add one or more URLs/magnet links or a .torrent/.metalink file to Pathweft's downloads service. Nothing changes until Apply.",
+            "download_pause" => "Asks the owner to pause one download (id) or all downloads (all: true). Nothing changes until Apply.",
+            "download_resume" => "Asks the owner to resume one download (id) or all downloads (all: true). Nothing changes until Apply.",
+            "download_remove" => "Asks the owner to remove a download by id (optionally deleting its files with delete_files: true). Nothing changes until Apply.",
+            "downloads_set_limits" => "Asks the owner to set global or per-download (id) speed limits in KB/s (0 = no limit). Nothing changes until Apply.",
+            _ => null
+        };
+        if (desc == null) return null;
+        bool isWrite = name is "download_add" or "download_pause" or "download_resume" or "download_remove" or "downloads_set_limits";
+        return new
+        {
+            name,
+            description = desc,
+            inputSchema = new
+            {
+                type = "object",
+                properties = DownloadAllowed[name].ToDictionary(x => x, x => (object)(x switch
+                {
+                    "id" => new { type = "string", maxLength = 64, description = "Download id (GID)" },
+                    "url" => new { type = "string", maxLength = 8192, description = "HTTP(S), FTP, SFTP or magnet URL" },
+                    "urls" => new { type = "array", minItems = 1, maxItems = 64, items = new { type = "string", maxLength = 8192 }, description = "List of URLs or magnet links" },
+                    "torrent" => new { type = "string", maxLength = 32767, description = "Absolute path to a .torrent or .metalink file" },
+                    "folder" => new { type = "string", maxLength = 32767, description = "Absolute local or UNC path" },
+                    "all" or "delete_files" => new { type = "boolean" },
+                    "max_download_kbps" or "max_upload_kbps" => new { type = "integer", minimum = 0, description = "Speed limit in KB/s (0 = no limit)" },
+                    _ => new { type = "string" }
+                })),
+                required = name is "download_status" or "download_remove" ? new[] { "id" } : Array.Empty<string>(),
+                additionalProperties = false
+            },
+            annotations = new { readOnlyHint = !isWrite, destructiveHint = isWrite, idempotentHint = !isWrite, openWorldHint = false }
+        };
+    }
 
     static object DownloadsOff() => new
     {
@@ -20,9 +88,9 @@ internal static partial class McpTools
     static async Task<object> DownloadsList(CancellationToken cancel)
     {
         if (!McpDownloadsClient.Enabled) return DownloadsOff();
-        var items = await McpDownloadsClient.ListAllAsync(cancel)
+        var listResult = await McpDownloadsClient.ListAllPagedAsync(cancel)
             ?? throw new InvalidOperationException(McpDownloadsClient.LastError ?? "The Pathweft downloads service is not running.");
-        var rows = items.Select(i => new
+        var rows = listResult.Items.Select(i => new
         {
             id = i.Gid,
             name = i.Name,
@@ -34,7 +102,8 @@ internal static partial class McpTools
             folder = i.Dir,
             note = string.IsNullOrEmpty(i.ModuleNote) ? null : i.ModuleNote
         }).ToArray();
-        return new { enabled = true, status = $"{rows.Length} download{(rows.Length == 1 ? "" : "s")}.", count = rows.Length, rows };
+        string status = $"{rows.Length} download{(rows.Length == 1 ? "" : "s")}." + (listResult.Complete ? "" : " List incomplete: " + listResult.Error);
+        return new { enabled = true, complete = listResult.Complete, status, count = rows.Length, rows };
     }
 
     static async Task<object> DownloadStatus(Arguments arguments, CancellationToken cancel)
@@ -61,7 +130,7 @@ internal static partial class McpTools
         };
     }
 
-    static async Task<object> DownloadReviewWrite(string title, string summary, string[] rows, Func<CancellationToken, Task<object>> apply, CancellationToken cancel)
+    static async Task<object> DownloadReviewWrite(string title, string summary, string[] rows, Func<CancellationToken, Task<DownloadChangeWindow.Outcome>> apply, CancellationToken cancel)
     {
         if (!McpDownloadsClient.Enabled) return DownloadsOff();
         var (outcome, timedOut) = await McpReview.Show(token => DownloadChangeWindow.Ask(title, summary, rows, apply, token), cancel);
@@ -72,6 +141,9 @@ internal static partial class McpTools
         }
         return McpReview.Answer(outcome.State, outcome.Detail, rows, outcome.After);
     }
+
+    static DownloadChangeWindow.Outcome RequireEnabledAtApply() =>
+        McpDownloadsClient.Enabled ? null : new DownloadChangeWindow.Outcome("Not applied", "Downloads was turned off before Apply.", null);
 
     static async Task<object> DownloadAdd(Arguments arguments, CancellationToken cancel)
     {
@@ -95,18 +167,39 @@ internal static partial class McpTools
 
         return await DownloadReviewWrite("Add download — Pathweft", "Add download?", rows.ToArray(), async ct =>
         {
+            if (RequireEnabledAtApply() is { } off) return off;
             var gids = new List<string>();
+            var errors = new List<string>();
+            bool unknown = false;
             foreach (var u in list)
             {
-                string gid = await McpDownloadsClient.AddUriAsync(u, opts, ct);
-                if (!string.IsNullOrEmpty(gid)) gids.Add(gid);
+                try
+                {
+                    string gid = await McpDownloadsClient.AddUriAsync(u, opts, ct);
+                    if (!string.IsNullOrEmpty(gid)) gids.Add(gid);
+                    else errors.Add($"{u}: {McpDownloadsClient.LastError ?? "no id returned"}");
+                }
+                catch (DownloadUncertainOutcomeException ex) { unknown = true; errors.Add($"{u}: {ex.Message}"); }
+                catch (Exception ex) when (ex is InvalidOperationException or IOException or ArgumentException) { errors.Add($"{u}: {ex.Message}"); }
             }
             if (torrent != null)
             {
-                string gid = await McpDownloadsClient.AddTorrentFileAsync(torrent, opts, ct);
-                if (!string.IsNullOrEmpty(gid)) gids.Add(gid);
+                try
+                {
+                    string gid = await McpDownloadsClient.AddTorrentFileAsync(torrent, opts, ct);
+                    if (!string.IsNullOrEmpty(gid)) gids.Add(gid);
+                    else errors.Add($"{torrent}: {McpDownloadsClient.LastError ?? "no id returned"}");
+                }
+                catch (DownloadUncertainOutcomeException ex) { unknown = true; errors.Add($"{torrent}: {ex.Message}"); }
+                catch (Exception ex) when (ex is InvalidOperationException or IOException or ArgumentException) { errors.Add($"{torrent}: {ex.Message}"); }
             }
-            return new { ids = gids.ToArray() };
+            int expected = list.Count + (torrent != null ? 1 : 0);
+            object after = new { ids = gids.ToArray(), errors = errors.ToArray() };
+            if (gids.Count == expected && errors.Count == 0)
+                return new DownloadChangeWindow.Outcome("Confirmed", $"Added {gids.Count} download{(gids.Count == 1 ? "" : "s")}.", after);
+            if (gids.Count > 0)
+                return new DownloadChangeWindow.Outcome("Partly applied", $"Added {gids.Count} of {expected}: " + string.Join("; ", errors), after);
+            return new DownloadChangeWindow.Outcome(unknown ? "Unknown" : "Not applied", string.Join("; ", errors), after);
         }, cancel);
     }
 
@@ -119,9 +212,16 @@ internal static partial class McpTools
         string label = all ? "Pause all downloads" : $"Pause download {id}";
         return await DownloadReviewWrite("Pause download — Pathweft", label + "?", [label], async ct =>
         {
-            if (all) await McpDownloadsClient.PauseAllAsync(ct);
-            else await McpDownloadsClient.PauseAsync(id, ct);
-            return new { paused = all ? "all" : id };
+            if (RequireEnabledAtApply() is { } off) return off;
+            try
+            {
+                var r = all ? await McpDownloadsClient.PauseAllAsync(ct) : await McpDownloadsClient.PauseAsync(id, ct);
+                if (r == null) return new DownloadChangeWindow.Outcome("Not applied", McpDownloadsClient.LastError ?? "The service did not answer.", null);
+                var after = all ? null : await McpDownloadsClient.TellStatusAsync(id, ct);
+                return new DownloadChangeWindow.Outcome("Confirmed", label + ".", new { paused = all ? "all" : id, status = after?.Status });
+            }
+            catch (DownloadUncertainOutcomeException ex) { return new DownloadChangeWindow.Outcome("Unknown", ex.Message, null); }
+            catch (Exception ex) when (ex is InvalidOperationException or IOException) { return new DownloadChangeWindow.Outcome("Not applied", ex.Message, null); }
         }, cancel);
     }
 
@@ -134,9 +234,16 @@ internal static partial class McpTools
         string label = all ? "Resume all downloads" : $"Resume download {id}";
         return await DownloadReviewWrite("Resume download — Pathweft", label + "?", [label], async ct =>
         {
-            if (all) await McpDownloadsClient.UnpauseAllAsync(ct);
-            else await McpDownloadsClient.UnpauseAsync(id, ct);
-            return new { resumed = all ? "all" : id };
+            if (RequireEnabledAtApply() is { } off) return off;
+            try
+            {
+                var r = all ? await McpDownloadsClient.UnpauseAllAsync(ct) : await McpDownloadsClient.UnpauseAsync(id, ct);
+                if (r == null) return new DownloadChangeWindow.Outcome("Not applied", McpDownloadsClient.LastError ?? "The service did not answer.", null);
+                var after = all ? null : await McpDownloadsClient.TellStatusAsync(id, ct);
+                return new DownloadChangeWindow.Outcome("Confirmed", label + ".", new { resumed = all ? "all" : id, status = after?.Status });
+            }
+            catch (DownloadUncertainOutcomeException ex) { return new DownloadChangeWindow.Outcome("Unknown", ex.Message, null); }
+            catch (Exception ex) when (ex is InvalidOperationException or IOException) { return new DownloadChangeWindow.Outcome("Not applied", ex.Message, null); }
         }, cancel);
     }
 
@@ -148,20 +255,17 @@ internal static partial class McpTools
         string label = deleteFiles ? $"Remove download {id} and delete its files" : $"Remove download {id}";
         return await DownloadReviewWrite("Remove download — Pathweft", label + "?", [label], async ct =>
         {
-            var item = await McpDownloadsClient.TellStatusAsync(id, ct);
-            if (item != null && item.Status is "active" or "waiting" or "paused")
-                await McpDownloadsClient.RemoveAsync(id, ct);
-            await McpDownloadsClient.RemoveResultAsync(id, ct);
-            if (deleteFiles && item != null)
+            if (RequireEnabledAtApply() is { } off) return off;
+            try
             {
-                foreach (string file in item.Files)
-                {
-                    try { if (File.Exists(file)) File.Delete(file); } catch (IOException) { } catch (UnauthorizedAccessException) { }
-                    string ctrl = file + ".aria2";
-                    try { if (File.Exists(ctrl)) File.Delete(ctrl); } catch (IOException) { } catch (UnauthorizedAccessException) { }
-                }
+                var res = await McpDownloadsClient.RemoveAndDeleteAsync(id, deleteFiles, ct);
+                object after = new { removed = res.Removed ? id : null, deleted = res.Deleted, failed = res.Failed.Select(f => new { path = f.Path, error = f.Error }).ToArray() };
+                if (!res.Removed) return new DownloadChangeWindow.Outcome("Not applied", res.Error ?? "Could not remove download.", after);
+                if (res.Failed.Length > 0) return new DownloadChangeWindow.Outcome("Partly applied", res.Error, after);
+                return new DownloadChangeWindow.Outcome("Confirmed", label + ".", after);
             }
-            return new { removed = id, deleted_files = deleteFiles };
+            catch (DownloadUncertainOutcomeException ex) { return new DownloadChangeWindow.Outcome("Unknown", ex.Message, null); }
+            catch (Exception ex) when (ex is InvalidOperationException or IOException) { return new DownloadChangeWindow.Outcome("Not applied", ex.Message, null); }
         }, cancel);
     }
 
@@ -186,18 +290,28 @@ internal static partial class McpTools
         }
         return await DownloadReviewWrite("Set download limits — Pathweft", "Change download speed limits?", rows.ToArray(), async ct =>
         {
-            if (id == null) await McpDownloadsClient.ChangeGlobalOptionAsync(opts, ct);
-            else await McpDownloadsClient.ChangeOptionAsync(id, opts, ct);
-            return new { id, options = opts };
+            if (RequireEnabledAtApply() is { } off) return off;
+            try
+            {
+                var r = id == null ? await McpDownloadsClient.ChangeGlobalOptionAsync(opts, ct) : await McpDownloadsClient.ChangeOptionAsync(id, opts, ct);
+                if (r == null) return new DownloadChangeWindow.Outcome("Not applied", McpDownloadsClient.LastError ?? "The service did not answer.", null);
+                var readBack = id == null ? await McpDownloadsClient.GetGlobalOptionAsync(ct) : null;
+                return new DownloadChangeWindow.Outcome("Confirmed", "Limits updated.", new { id, options = opts, confirmed = readBack != null || id != null });
+            }
+            catch (DownloadUncertainOutcomeException ex) { return new DownloadChangeWindow.Outcome("Unknown", ex.Message, null); }
+            catch (Exception ex) when (ex is InvalidOperationException or IOException) { return new DownloadChangeWindow.Outcome("Not applied", ex.Message, null); }
         }, cancel);
     }
 }
 
-// DL-08: review window for MCP download write tools. Nothing changes until Apply is pressed.
+// DL-08 (#226, #239): review window for MCP download write tools. Scrollable details; Apply/Cancel always visible.
 internal sealed class DownloadChangeWindow : Window
 {
-    internal sealed record Outcome(string State, string Detail, object After);
-    readonly Func<CancellationToken, Task<object>> applyAction;
+    internal sealed record Outcome(string State, string Detail, object After)
+    {
+        internal string Tone => State == "Confirmed" ? "NetworkAllowed" : State is "Partly applied" or "Unknown" ? "TransferWarn" : "RiskHigh";
+    }
+    readonly Func<CancellationToken, Task<Outcome>> applyAction;
     readonly StackPanel result = new();
     readonly Button apply = new() { Content = "Apply", MinHeight = 34, MinWidth = 110, Margin = new Thickness(0, 0, 8, 0) };
     readonly Button cancel = new() { Content = "Cancel", MinHeight = 34, MinWidth = 92, IsCancel = true, IsDefault = true };
@@ -208,7 +322,7 @@ internal sealed class DownloadChangeWindow : Window
     internal Task ApplyForVerification() { ApplyNow(); return Applying; }
 #endif
 
-    internal static async Task<Outcome> Ask(string title, string heading, string[] rows, Func<CancellationToken, Task<object>> applyAction, CancellationToken cancel)
+    internal static async Task<Outcome> Ask(string title, string heading, string[] rows, Func<CancellationToken, Task<Outcome>> applyAction, CancellationToken cancel)
     {
         var window = new DownloadChangeWindow(title, heading, rows, applyAction);
 #if DEBUG
@@ -220,25 +334,46 @@ internal sealed class DownloadChangeWindow : Window
         return window.Result;
     }
 
-    DownloadChangeWindow(string title, string heading, string[] rows, Func<CancellationToken, Task<object>> applyAction)
+    DownloadChangeWindow(string title, string heading, string[] rows, Func<CancellationToken, Task<Outcome>> applyAction)
     {
         this.applyAction = applyAction;
-        Title = title; Width = 540; MinWidth = 380; SizeToContent = SizeToContent.Height; ResizeMode = ResizeMode.NoResize;
+        Title = title; Width = 540; MinWidth = 380;
+        MaxHeight = Math.Max(320, SystemParameters.WorkArea.Height - 40);
+        SizeToContent = SizeToContent.Height; ResizeMode = ResizeMode.NoResize;
         WindowStartupLocation = WindowStartupLocation.CenterScreen; ShowInTaskbar = true; Topmost = true;
-        var body = new StackPanel();
+        var body = new DockPanel();
         var surface = new Border { Background = MainWindow.Tint(), Padding = new Thickness(20), Child = body };
         Content = surface;
-        body.Children.Add(new TextBlock { Text = heading, FontSize = 18, FontWeight = FontWeights.SemiBold, TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 0, 0, 8) });
-        body.Children.Add(McpReview.Origin(McpReview.Asked));
-        foreach (string line in rows)
-            body.Children.Add(new TextBlock { Text = line, TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 2, 0, 2) });
-        body.Children.Add(result);
+
+        var top = new StackPanel();
+        top.Children.Add(new TextBlock { Text = heading, FontSize = 18, FontWeight = FontWeights.SemiBold, TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 0, 0, 8) });
+        top.Children.Add(McpReview.Origin(McpReview.Asked));
+        DockPanel.SetDock(top, Dock.Top);
+        body.Children.Add(top);
+
+        var bottom = new StackPanel();
+        bottom.Children.Add(result);
         var buttons = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right, Margin = new Thickness(0, 18, 0, 0) };
         apply.Style = cancel.Style = Application.Current?.TryFindResource("JobAction") as Style;
         apply.Click += (_, _) => ApplyNow();
         cancel.Click += (_, _) => Close();
         buttons.Children.Add(apply); buttons.Children.Add(cancel);
-        body.Children.Add(buttons);
+        bottom.Children.Add(buttons);
+        DockPanel.SetDock(bottom, Dock.Bottom);
+        body.Children.Add(bottom);
+
+        // #239: bounded ScrollViewer so long batches never push Apply/Cancel off-screen.
+        var list = new StackPanel();
+        foreach (string line in rows)
+            list.Children.Add(new TextBlock { Text = line, TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 2, 0, 2) });
+        var scroll = new ScrollViewer
+        {
+            Content = list,
+            VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
+            MaxHeight = Math.Max(160, SystemParameters.WorkArea.Height * 0.45)
+        };
+        body.Children.Add(scroll);
+
         AuxiliaryWindows.Prepare(this, surface);
         Loaded += (_, _) => cancel.Focus();
         Closing += (_, e) => { if (!Applying.IsCompleted) e.Cancel = true; };
@@ -255,13 +390,14 @@ internal sealed class DownloadChangeWindow : Window
         apply.IsEnabled = false;
         try
         {
-            var after = await applyAction(CancellationToken.None);
-            Result = new Outcome("Confirmed", "Applied.", after);
+            Result = await applyAction(CancellationToken.None);
         }
         catch (Exception ex) when (ex is InvalidOperationException or IOException or ArgumentException)
         {
             Result = new Outcome("Not applied", ex.Message, null);
         }
+        result.Children.Clear();
+        result.Children.Add(MaintenanceDialogParts.Callout(Result.State + ": " + Result.Detail, Result.Tone));
         apply.Visibility = Visibility.Collapsed;
         cancel.Content = "Close";
     }

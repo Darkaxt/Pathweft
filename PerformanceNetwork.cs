@@ -273,7 +273,7 @@ internal sealed partial class PerformancePanel
             networkOnly=value;ShowCards();
             // NET-30, NET-35: the widgets show without the Network view, so they load their own data.
             if(value){_=Task.Run(()=>{try{NetworkGeo.Country("8.8.8.8");}catch(InvalidOperationException){}});LoadNetwork();LoadProtect();if(networkDigestState==null)CheckNetworkDigest();ShowScannerCard();ShowControlDCard();ShowDownloadsCard();}
-            if(value&&Showing){networkTimer.Start();PollNetwork();}else if(!value)networkTimer.Stop();
+            if(value&&Showing){networkTimer.Start();PollNetwork();PollDownloadsWidget();}else if(!value)networkTimer.Stop();
             UpdateDownloadsTimer();
         }
     }

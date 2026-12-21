@@ -2,6 +2,7 @@
 using System.Diagnostics;
 using System.IO;
 using System.Net;
+using System.Net.NetworkInformation;
 using System.Net.Sockets;
 using System.Security.Cryptography;
 using System.Text;
@@ -16,10 +17,21 @@ internal static class DownloadsVerification
 {
     internal static async Task<int> Run(string outJsonPath)
     {
+        // #217: fail closed unless running against an owned scratch profile with explicit fixture exe.
+        string profile = Settings.Profile;
+        string exeEnv = Environment.GetEnvironmentVariable("PATHWEFT_DOWNLOADD");
+        if (string.IsNullOrWhiteSpace(profile)
+            || !File.Exists(Path.Combine(profile, ".downloads-scenario-owned"))
+            || string.IsNullOrWhiteSpace(exeEnv)
+            || !File.Exists(exeEnv))
+        {
+            return 2;
+        }
+        string expectedExe = Path.GetFullPath(exeEnv);
+
         var checks = new List<(string Criterion, bool Passed)>();
         void Check(bool ok, string criterion) => checks.Add((criterion, ok));
 
-        string profile = Settings.Dir;
         string testGuid = Guid.NewGuid().ToString("N");
         string testRunKey = $@"Software\Pathweft\Tests\{testGuid}\Run";
         DownloadsClient.RunKeyPath = testRunKey;
@@ -29,12 +41,15 @@ internal static class DownloadsVerification
         string dlDir = Path.Combine(profile, "dl-out");
         Directory.CreateDirectory(dlDir);
 
+        byte[] fixtureBytes = new byte[128 * 1024];
+        new Random(42).NextBytes(fixtureBytes);
+
         int fixturePort = FreePort();
         int byparrPort = FreePort();
         int byparrHitsProtected = 0, byparrHitsAlways403 = 0;
 
         using var fixtureCts = new CancellationTokenSource();
-        var fixtureTask = RunFixtureServer(fixturePort, fixtureCts.Token);
+        var fixtureTask = RunFixtureServer(fixturePort, fixtureBytes, fixtureCts.Token);
         var byparrTask = RunFakeByparr(byparrPort, url =>
         {
             if (url.Contains("protected.bin")) Interlocked.Increment(ref byparrHitsProtected);
@@ -64,37 +79,51 @@ internal static class DownloadsVerification
             var rpc = client.ReadRpcInfo();
             Check(started && rpc != null && client.HasStartupEntry(), "DL-03 enabling Downloads starts service, writes rpc.json and adds test Run entry");
 
+            // DL-02 (#237): listener is bound to loopback only (127.0.0.1, never 0.0.0.0).
+            bool loopbackOnly = rpc != null && IPGlobalProperties.GetIPGlobalProperties()
+                .GetActiveTcpListeners()
+                .Where(ep => ep.Port == rpc.Value.Port)
+                .All(ep => IPAddress.IsLoopback(ep.Address));
+            Check(loopbackOnly, "DL-02 RPC listener is bound to loopback only");
+
             // DL-02: second instance exits with code 2.
             int secondExit = await RunExeAsync("run", "--profile", profile);
             Check(secondExit == 2, $"DL-02 second instance exits with code 2 (got {secondExit})");
 
-            // DL-02: wrong secret is refused.
+            // DL-02 (#237): wrong secret is refused with an auth/RPC error (not a connection error).
             bool wrongRefused = false;
             if (rpc != null)
             {
                 try { await DownloadsClient.CallRawAsync(rpc.Value.Port, "0000000000000000", "aria2.getVersion", Array.Empty<object>()); }
-                catch { wrongRefused = true; }
+                catch (Exception ex) when (ex is InvalidOperationException or System.Net.Http.HttpRequestException { Message: var m } && m.Contains("HTTP 40")) { wrongRefused = true; }
+                catch (InvalidOperationException) { wrongRefused = true; }
             }
             Check(wrongRefused, "DL-02 RPC call with wrong secret is refused");
 
-            // DL-04: settings reach aria2.getGlobalOption within 2 s.
+            // DL-04 (#237): settings reach aria2.getGlobalOption within 2 s.
             cfg.MaxConcurrent = 4;
             cfg.ConnectionsPerServer = 6;
+            cfg.MaxDownloadKbps = 2048;
             client.WriteSettings(cfg);
             bool optsApplied = await WaitUntilAsync(async () =>
             {
                 var o = await client.GetGlobalOptionAsync();
                 return o is { ValueKind: JsonValueKind.Object } obj
-                    && obj.TryGetProperty("max-concurrent-downloads", out var mc) && mc.GetString() == "4";
+                    && obj.TryGetProperty("max-concurrent-downloads", out var mc) && mc.GetString() == "4"
+                    && obj.TryGetProperty("max-connection-per-server", out var cs) && cs.GetString() == "6";
             }, TimeSpan.FromSeconds(4));
             Check(optsApplied, "DL-04 changed settings.json reaches aria2.getGlobalOption");
+            cfg.MaxDownloadKbps = 0;
+            client.WriteSettings(cfg);
 
-            // DL-05: add URL, download completes.
+            // DL-05 (#237): add URL, download completes and bytes match fixture.
             string fastUrl = $"http://127.0.0.1:{fixturePort}/fast.bin";
             string fastGid = await client.AddUriAsync(fastUrl);
             bool fastDone = fastGid != null && await WaitUntilAsync(async () =>
                 (await client.TellStatusAsync(fastGid))?.Status == "complete", TimeSpan.FromSeconds(10));
-            Check(fastDone && File.Exists(Path.Combine(dlDir, "fast.bin")), "DL-05 URL download completes to configured folder");
+            string fastPath = Path.Combine(dlDir, "fast.bin");
+            bool bytesMatch = fastDone && File.Exists(fastPath) && File.ReadAllBytes(fastPath).SequenceEqual(fixtureBytes);
+            Check(bytesMatch, "DL-05 URL download completes with exact fixture bytes");
 
             // DL-06: Show in Pathweft routing and Open path resolution on the finished download (no process launched).
             var fastItem = fastGid != null ? await client.TellStatusAsync(fastGid) : null;
@@ -103,9 +132,8 @@ internal static class DownloadsVerification
             bool routed = PerformancePanel.RouteShowInPathweft(fastItem?.FirstFile);
             PerformancePanel.ShowInPathweftForVerification = null;
             string openPath = PerformancePanel.ResolveOpenDownloadPath(fastItem);
-            string expectedFast = Path.Combine(dlDir, "fast.bin");
             Check(routed && string.Equals(shownDir, dlDir, StringComparison.OrdinalIgnoreCase) && string.Equals(shownFile, "fast.bin", StringComparison.OrdinalIgnoreCase)
-                && string.Equals(openPath, expectedFast, StringComparison.OrdinalIgnoreCase),
+                && string.Equals(openPath, fastPath, StringComparison.OrdinalIgnoreCase),
                 "DL-06 Show in Pathweft routes folder and file name, and Open resolves the finished file path");
 
             // DL-05: add single-file .torrent via AddTorrentFileAsync, verify name & size appear, then remove.
@@ -121,41 +149,37 @@ internal static class DownloadsVerification
                 return torrentItem != null && string.Equals(torrentItem.Name, torrentName, StringComparison.OrdinalIgnoreCase) && torrentItem.TotalLength == torrentSize;
             }, TimeSpan.FromSeconds(6));
             Check(torrentSeen, $"DL-05 .torrent appears with name and size ({torrentItem?.Name}, {torrentItem?.TotalLength})");
-            if (torrentGid != null)
-            {
-                await client.RemoveAsync(torrentGid);
-                await client.RemoveResultAsync(torrentGid);
-            }
+            if (torrentGid != null) await client.RemoveAndDeleteAsync(torrentGid, deleteFiles: false);
 
-            // DL-05 & DL-02: pause slow download, stop and restart service, verify paused download persists, resume, per-download limit, remove.
+            // DL-05 & DL-02 (#237): pause slow download with nonzero progress, stop and restart, verify retained progress.
             string slowUrl = $"http://127.0.0.1:{fixturePort}/slow.bin";
             string slowGid = await client.AddUriAsync(slowUrl);
-            await Task.Delay(400);
+            await WaitUntilAsync(async () => (await client.TellStatusAsync(slowGid))?.CompletedLength > 0, TimeSpan.FromSeconds(5));
             if (slowGid != null) await client.PauseAsync(slowGid);
             await Task.Delay(300);
             await client.StopAsync();
             await client.StartAsync();
             var afterRestart = await client.ListAllAsync();
             var restored = afterRestart?.FirstOrDefault(i => i.Gid == slowGid || i.Name.Contains("slow.bin", StringComparison.OrdinalIgnoreCase));
-            Check(restored != null && restored.Status == "paused", "DL-02 stop and restart keeps paused download in list");
+            Check(restored != null && restored.Status == "paused" && restored.CompletedLength > 0,
+                $"DL-02 stop and restart keeps paused download with nonzero progress ({restored?.CompletedLength})");
 
             if (restored != null)
             {
-                await client.ChangeOptionAsync(restored.Gid, new Dictionary<string, string> { ["max-download-limit"] = "512K" });
-                await client.UnpauseAsync(restored.Gid);
-                await client.RemoveAsync(restored.Gid);
-                await client.RemoveResultAsync(restored.Gid);
+                var limRes = await client.ChangeOptionAsync(restored.Gid, new Dictionary<string, string> { ["max-download-limit"] = "512K" });
+                var unpRes = await client.UnpauseAsync(restored.Gid);
+                var remRes = await client.RemoveAndDeleteAsync(restored.Gid, deleteFiles: true);
+                Check(limRes != null && unpRes != null && remRes.Removed, "DL-05 per-download limit, resume and remove succeed");
             }
-            Check(restored != null, "DL-05 per-download limit, resume and remove succeed");
+            else Check(false, "DL-05 per-download limit, resume and remove succeed");
 
-            // DL-05: remove and delete files + clear finished.
+            // DL-05 (#225, #237): RemoveAndDeleteAsync deletes the file (not the test).
             string fast2Gid = await client.AddUriAsync($"http://127.0.0.1:{fixturePort}/fast2.bin");
             await WaitUntilAsync(async () => (await client.TellStatusAsync(fast2Gid))?.Status == "complete", TimeSpan.FromSeconds(10));
             string fast2File = Path.Combine(dlDir, "fast2.bin");
-            await client.RemoveResultAsync(fast2Gid);
-            if (File.Exists(fast2File)) File.Delete(fast2File);
+            var delRes = await client.RemoveAndDeleteAsync(fast2Gid, deleteFiles: true);
             await client.PurgeResultsAsync();
-            Check(!File.Exists(fast2File), "DL-05 remove-and-delete removes file and clear finished succeeds");
+            Check(delRes.Removed && delRes.Failed.Length == 0 && !File.Exists(fast2File), "DL-05 RemoveAndDeleteAsync deletes downloaded file and clear finished succeeds");
 
             // DL-07: Byparr off leaves 403.
             string protUrl = $"http://127.0.0.1:{fixturePort}/protected.bin";
@@ -164,7 +188,7 @@ internal static class DownloadsVerification
                 (await client.TellStatusAsync(protOffGid))?.Status == "error", TimeSpan.FromSeconds(8));
             Check(protOffFailed, "DL-07 Byparr off leaves HTTP 403 failed");
 
-            // DL-07: Byparr on retries once with cookie and succeeds; always-403 does not loop.
+            // DL-07 (#237): Byparr on retries once with cookie and succeeds; always-403 tries exactly once and does not loop.
             cfg.Byparr.Enabled = true;
             client.WriteSettings(cfg);
             await Task.Delay(2500);
@@ -178,27 +202,35 @@ internal static class DownloadsVerification
 
             string loopUrl = $"http://127.0.0.1:{fixturePort}/always403.bin";
             await client.AddUriAsync(loopUrl);
-            await Task.Delay(3500);
-            Check(byparrHitsAlways403 <= 1, $"DL-07 second 403 does not loop (hits={byparrHitsAlways403})");
+            await WaitUntilAsync(() => Task.FromResult(Volatile.Read(ref byparrHitsAlways403) >= 1), TimeSpan.FromSeconds(8));
+            await Task.Delay(2000);
+            Check(byparrHitsAlways403 == 1, $"DL-07 second 403 produces exactly one Byparr attempt and no loop (hits={byparrHitsAlways403})");
 
-            // DL-08: MCP read tools and write tools (decline vs apply).
+            // DL-08 (#226, #237): MCP read tools and write tools (decline leaves state unchanged, apply updates state).
             var listRes = JsonSerializer.Serialize(await McpTools.Query("downloads_list", JsonDocument.Parse("{}").RootElement, CancellationToken.None));
             Check(listRes.Contains("\"enabled\":true"), "DL-08 MCP downloads_list reads from running service");
 
+            int countBefore = (await client.ListAllAsync())?.Count ?? -1;
             DownloadChangeWindow.ShownForVerification = _ => Task.CompletedTask;
             var declined = JsonSerializer.Serialize(await McpTools.Query("download_add",
                 JsonDocument.Parse(JsonSerializer.Serialize(new { url = fastUrl })).RootElement, CancellationToken.None));
-            Check(declined.Contains("\"Declined\""), "DL-08 MCP download_add declines without changing anything when cancelled");
+            int countAfterDecline = (await client.ListAllAsync())?.Count ?? -1;
+            Check(declined.Contains("\"Declined\"") && countAfterDecline == countBefore, "DL-08 MCP download_add declines without changing anything");
 
             DownloadChangeWindow.ShownForVerification = w => w.ApplyForVerification();
             var applied = JsonSerializer.Serialize(await McpTools.Query("download_add",
                 JsonDocument.Parse(JsonSerializer.Serialize(new { url = fastUrl })).RootElement, CancellationToken.None));
-            Check(applied.Contains("\"Confirmed\""), "DL-08 MCP download_add applies only after Apply");
+            int countAfterApply = (await client.ListAllAsync())?.Count ?? -1;
+            var limApplied = JsonSerializer.Serialize(await McpTools.Query("downloads_set_limits",
+                JsonDocument.Parse(JsonSerializer.Serialize(new { max_download_kbps = 0 })).RootElement, CancellationToken.None));
             DownloadChangeWindow.ShownForVerification = null;
+            Check(applied.Contains("\"Confirmed\"") && countAfterApply == countBefore + 1 && limApplied.Contains("\"Confirmed\""),
+                "DL-08 MCP write tools apply only after Apply and read back confirmed state");
 
-            // DL-09: diagnostics count only (no URL), unwritable folder fails one while another continues.
+            // DL-09 (#237): diagnostics count equals real count, unwritable folder fails one while another continues.
+            int actualCount = (await client.ListAllAsync())?.Count ?? -1;
             int diagCount = await client.GetDiagnosticsCountAsync();
-            Check(diagCount >= 0, $"DL-09 diagnostics count reads cleanly ({diagCount})");
+            Check(actualCount >= 0 && diagCount == actualCount, $"DL-09 diagnostics count equals real count ({diagCount} == {actualCount})");
 
             string blockerFile = Path.Combine(profile, "not-a-dir");
             File.WriteAllText(blockerFile, "x");
@@ -210,16 +242,32 @@ internal static class DownloadsVerification
                 (await client.TellStatusAsync(badGid))?.Status == "error", TimeSpan.FromSeconds(8));
             Check(goodOk && badErr, "DL-09 unwritable folder fails one download while another continues");
 
-            // DL-03: crash recovery (kill pid, leave stale rpc.json, CallAsync restarts) + off removes Run key.
+            // DL-03 (#217, #237): crash recovery (kill only verified fixture exe pid, stale rpc.json restarts with new pid).
             var beforeKill = client.ReadRpcInfo();
+            bool killedOwned = false;
             if (beforeKill is { Pid: > 0 })
             {
-                try { using var p = Process.GetProcessById(beforeKill.Value.Pid); p.Kill(); p.WaitForExit(3000); }
-                catch { }
+                using var p = Process.GetProcessById(beforeKill.Value.Pid);
+                string img = p.MainModule?.FileName;
+                if (img != null && string.Equals(Path.GetFullPath(img), expectedExe, StringComparison.OrdinalIgnoreCase))
+                {
+                    p.Kill();
+                    p.WaitForExit(3000);
+                    killedOwned = true;
+                }
             }
             var afterKill = await client.GetGlobalStatAsync(allowRestart: true);
-            Check(afterKill != null, "DL-03 stale rpc.json after crash is detected and service restarts");
+            var afterRpc = client.ReadRpcInfo();
+            Check(killedOwned && afterKill != null && afterRpc != null && afterRpc.Value.Pid != beforeKill?.Pid,
+                "DL-03 stale rpc.json after crash is detected and service restarts with a new PID");
 
+            // DL-03 (#237): installer-style `stop` (no --profile) stops the scenario's own instance.
+            int installerStopExit = await RunExeAsync("stop");
+            bool stoppedByInstaller = installerStopExit == 0 && !await client.IsAliveAsync();
+            Check(stoppedByInstaller, $"DL-03 installer-style stop (no --profile) stops scenario instance (exit={installerStopExit})");
+
+            // Re-start and verify off removes Run key.
+            await client.StartAsync();
             await client.SetEnabledAsync(false);
             Check(!client.HasStartupEntry() && !await client.IsAliveAsync(), "DL-03 disabling Downloads stops service and removes test Run entry");
         }
@@ -296,7 +344,7 @@ internal static class DownloadsVerification
         foreach (string a in args) psi.ArgumentList.Add(a);
         using var p = Process.Start(psi);
         if (p == null) return -1;
-        using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+        using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(16));
         await p.WaitForExitAsync(cts.Token);
         return p.ExitCode;
     }
@@ -312,14 +360,12 @@ internal static class DownloadsVerification
         return false;
     }
 
-    static async Task RunFixtureServer(int port, CancellationToken cancel)
+    static async Task RunFixtureServer(int port, byte[] data128k, CancellationToken cancel)
     {
         using var listener = new HttpListener();
         listener.Prefixes.Add($"http://127.0.0.1:{port}/");
         listener.Start();
         using var reg = cancel.Register(() => { try { listener.Stop(); } catch { } });
-        byte[] data128k = new byte[128 * 1024];
-        new Random(42).NextBytes(data128k);
         while (!cancel.IsCancellationRequested)
         {
             HttpListenerContext ctx;
@@ -330,21 +376,11 @@ internal static class DownloadsVerification
                 try
                 {
                     string path = ctx.Request.Url?.AbsolutePath ?? "/";
-                    if (path == "/always403.bin")
-                    {
-                        ctx.Response.StatusCode = 403;
-                        ctx.Response.Close();
-                        return;
-                    }
+                    if (path == "/always403.bin") { ctx.Response.StatusCode = 403; ctx.Response.Close(); return; }
                     if (path == "/protected.bin")
                     {
                         string cookie = ctx.Request.Headers["Cookie"] ?? "";
-                        if (!cookie.Contains("cf_clearance=ok123"))
-                        {
-                            ctx.Response.StatusCode = 403;
-                            ctx.Response.Close();
-                            return;
-                        }
+                        if (!cookie.Contains("cf_clearance=ok123")) { ctx.Response.StatusCode = 403; ctx.Response.Close(); return; }
                     }
                     ctx.Response.AddHeader("Accept-Ranges", "bytes");
                     if (path == "/slow.bin")

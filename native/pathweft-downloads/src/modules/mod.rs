@@ -6,6 +6,7 @@ use crate::rpc_client::RpcClient;
 use crate::settings::Settings;
 use async_trait::async_trait;
 use serde::{Deserialize, Serialize};
+use serde_json::Value;
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, RwLock};
@@ -18,17 +19,22 @@ pub struct ModuleNote {
     pub note: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub replaces: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub url: Option<String>,
 }
 
 pub struct ModuleContext<'a> {
     pub rpc: &'a RpcClient,
     pub settings: &'a Settings,
+    pub shared_settings: &'a Arc<RwLock<Settings>>,
+    pub shutdown_rx: &'a watch::Receiver<bool>,
     pub notes: &'a mut BTreeMap<String, ModuleNote>,
 }
 
 #[async_trait]
 pub trait DownloadModule: Send + Sync {
     fn name(&self) -> &'static str;
+    fn restore(&mut self, _notes: &BTreeMap<String, ModuleNote>) {}
     async fn poll(&mut self, ctx: &mut ModuleContext<'_>);
 }
 
@@ -36,14 +42,21 @@ pub struct ModuleRunner {
     modules: Vec<Box<dyn DownloadModule>>,
     notes: BTreeMap<String, ModuleNote>,
     modules_json_path: PathBuf,
+    last_stat_signature: Option<String>,
 }
 
 impl ModuleRunner {
-    pub fn new(downloads_dir: &Path, modules: Vec<Box<dyn DownloadModule>>) -> Self {
+    pub fn new(downloads_dir: &Path, mut modules: Vec<Box<dyn DownloadModule>>) -> Self {
+        let modules_json_path = downloads_dir.join("modules.json");
+        let notes = load_notes(&modules_json_path);
+        for module in &mut modules {
+            module.restore(&notes);
+        }
         Self {
             modules,
-            notes: BTreeMap::new(),
-            modules_json_path: downloads_dir.join("modules.json"),
+            notes,
+            modules_json_path,
+            last_stat_signature: None,
         }
     }
 
@@ -64,6 +77,7 @@ impl ModuleRunner {
                     }
                 }
                 _ = interval.tick() => {
+                    self.maybe_save_session_on_state_change(&rpc).await;
                     let settings_snapshot = shared_settings
                         .read()
                         .map(|guard| guard.clone())
@@ -72,6 +86,8 @@ impl ModuleRunner {
                     let mut ctx = ModuleContext {
                         rpc: &rpc,
                         settings: &settings_snapshot,
+                        shared_settings: &shared_settings,
+                        shutdown_rx: &shutdown_rx,
                         notes: &mut self.notes,
                     };
                     for module in &mut self.modules {
@@ -84,6 +100,33 @@ impl ModuleRunner {
             }
         }
     }
+
+    /// Persist session promptly when download queue counts change (#223).
+    async fn maybe_save_session_on_state_change(&mut self, rpc: &RpcClient) {
+        let Ok(stat) = rpc.get_global_stat().await else {
+            return;
+        };
+        let sig = format!(
+            "{}:{}:{}",
+            stat.get("numActive").and_then(Value::as_str).unwrap_or(""),
+            stat.get("numWaiting").and_then(Value::as_str).unwrap_or(""),
+            stat.get("numStopped").and_then(Value::as_str).unwrap_or(""),
+        );
+        if self.last_stat_signature.as_deref() != Some(sig.as_str()) {
+            let had_prev = self.last_stat_signature.is_some();
+            self.last_stat_signature = Some(sig);
+            if had_prev {
+                let _ = rpc.save_session().await;
+            }
+        }
+    }
+}
+
+fn load_notes(path: &Path) -> BTreeMap<String, ModuleNote> {
+    let Ok(raw) = std::fs::read_to_string(path) else {
+        return BTreeMap::new();
+    };
+    serde_json::from_str(&raw).unwrap_or_default()
 }
 
 /// Write a JSON value atomically via temp file + rename.

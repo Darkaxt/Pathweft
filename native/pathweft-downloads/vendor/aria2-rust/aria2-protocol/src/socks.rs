@@ -105,15 +105,16 @@ pub fn connect_socks5<S: Read + Write>(
     }
     match reply[1] {
         0x00 => {}
-        0x02 if let Some((username, password)) = credentials => {
-            authenticate(&mut stream, username, password)?
-        }
-        0x02 => {
-            return Err(
-                "SOCKS5 server selected username/password authentication that was not offered"
-                    .to_string(),
-            );
-        }
+        // Pathweft: `if let` match guards need a newer compiler than the build gate's; same behaviour.
+        0x02 => match credentials {
+            Some((username, password)) => authenticate(&mut stream, username, password)?,
+            None => {
+                return Err(
+                    "SOCKS5 server selected username/password authentication that was not offered"
+                        .to_string(),
+                );
+            }
+        },
         method => {
             return Err(format!(
                 "SOCKS5 server returned unacceptable authentication method: 0x{method:02X}"

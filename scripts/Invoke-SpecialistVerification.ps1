@@ -69,6 +69,7 @@ if($Scenario -eq 'thermals'){
 }
 if($Scenario -eq 'downloads'){
     if(!$DownloadsService -or !(Test-Path -LiteralPath $DownloadsService -PathType Leaf)){throw 'The built downloads service (pathweft-downloadd.exe) is required.'}
+    [IO.File]::WriteAllText((Join-Path $profile '.downloads-scenario-owned'),$run)
     $start.ArgumentList.Clear()
     $start.ArgumentList.Add('--verify-downloads')
     $start.ArgumentList.Add((Join-Path $run 'results.json'))

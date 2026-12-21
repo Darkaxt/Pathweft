@@ -118,7 +118,7 @@ fn query_process_image_path(handle: windows_sys::Win32::Foundation::HANDLE) -> O
 pub fn stop_matching_instances(timeout_ms: u64) -> Result<(), String> {
     use std::time::{Duration, Instant};
     use windows_sys::Win32::Foundation::{
-        CloseHandle, GetLastError, HANDLE, INVALID_HANDLE_VALUE,
+        CloseHandle, GetLastError, HANDLE, INVALID_HANDLE_VALUE, WAIT_OBJECT_0,
     };
     use windows_sys::Win32::System::Diagnostics::ToolHelp::{
         CreateToolhelp32Snapshot, PROCESSENTRY32W, Process32FirstW, Process32NextW,
@@ -127,7 +127,7 @@ pub fn stop_matching_instances(timeout_ms: u64) -> Result<(), String> {
     use windows_sys::Win32::System::Threading::{
         EVENT_MODIFY_STATE, GetCurrentProcess, OpenEventW, OpenProcess,
         PROCESS_QUERY_LIMITED_INFORMATION, PROCESS_SYNCHRONIZE, PROCESS_TERMINATE, SetEvent,
-        TerminateProcess, WAIT_OBJECT_0, WaitForSingleObject,
+        TerminateProcess, WaitForSingleObject,
     };
 
     let own_path = query_process_image_path(unsafe { GetCurrentProcess() })
@@ -141,6 +141,7 @@ pub fn stop_matching_instances(timeout_ms: u64) -> Result<(), String> {
     }
 
     let mut targets: Vec<(u32, HANDLE)> = Vec::new();
+    let mut unresolved_pids: Vec<u32> = Vec::new();
     let mut entry: PROCESSENTRY32W = unsafe { std::mem::zeroed() };
     entry.dwSize = std::mem::size_of::<PROCESSENTRY32W>() as u32;
 
@@ -164,10 +165,10 @@ pub fn stop_matching_instances(timeout_ms: u64) -> Result<(), String> {
                             pid,
                         )
                     };
-                    if !handle.is_null() {
-                        let matches = query_process_image_path(handle)
-                            .is_some_and(|p| p.eq_ignore_ascii_case(&own_path));
-                        if matches {
+                    if handle.is_null() {
+                        unresolved_pids.push(pid);
+                    } else if let Some(img_path) = query_process_image_path(handle) {
+                        if img_path.eq_ignore_ascii_case(&own_path) {
                             let ev_name = to_wide_null(&derive_stop_event_name(pid));
                             let ev = unsafe { OpenEventW(EVENT_MODIFY_STATE, 0, ev_name.as_ptr()) };
                             if !ev.is_null() {
@@ -182,6 +183,11 @@ pub fn stop_matching_instances(timeout_ms: u64) -> Result<(), String> {
                                 CloseHandle(handle);
                             }
                         }
+                    } else {
+                        unsafe {
+                            CloseHandle(handle);
+                        }
+                        unresolved_pids.push(pid);
                     }
                 }
             }
@@ -194,7 +200,7 @@ pub fn stop_matching_instances(timeout_ms: u64) -> Result<(), String> {
         CloseHandle(snap);
     }
 
-    if targets.is_empty() {
+    if targets.is_empty() && unresolved_pids.is_empty() {
         return Ok(());
     }
 
@@ -215,14 +221,14 @@ pub fn stop_matching_instances(timeout_ms: u64) -> Result<(), String> {
         remaining = still_alive;
     }
 
-    let mut failed_pids = Vec::new();
+    let mut failed_pids = unresolved_pids;
     for (pid, handle) in remaining {
-        let terminated = unsafe { TerminateProcess(handle, 1) } != 0;
+        let _ = unsafe { TerminateProcess(handle, 1) };
         let exited = unsafe { WaitForSingleObject(handle, 3_000) } == WAIT_OBJECT_0;
         unsafe {
             CloseHandle(handle);
         }
-        if !terminated && !exited {
+        if !exited {
             failed_pids.push(pid);
         }
     }
@@ -295,9 +301,9 @@ pub fn acquire_single_instance_mutex(_name: &str) -> Result<Option<MutexGuard>, 
 /// Returns `true` if the process exited (or was already gone), `false` on timeout.
 #[cfg(windows)]
 pub fn wait_for_pid_exit(pid: u32, timeout_ms: u32) -> bool {
-    use windows_sys::Win32::Foundation::CloseHandle;
+    use windows_sys::Win32::Foundation::{CloseHandle, WAIT_OBJECT_0};
     use windows_sys::Win32::System::Threading::{
-        OpenProcess, PROCESS_SYNCHRONIZE, WAIT_OBJECT_0, WaitForSingleObject,
+        OpenProcess, PROCESS_SYNCHRONIZE, WaitForSingleObject,
     };
 
     let handle = unsafe { OpenProcess(PROCESS_SYNCHRONIZE, 0, pid) };
@@ -310,6 +316,258 @@ pub fn wait_for_pid_exit(pid: u32, timeout_ms: u32) -> bool {
         CloseHandle(handle);
     }
     wait == WAIT_OBJECT_0
+}
+
+/// Check whether a process with `pid` is still alive.
+#[cfg(windows)]
+pub fn is_pid_running(pid: u32) -> bool {
+    !wait_for_pid_exit(pid, 0)
+}
+
+#[cfg(not(windows))]
+pub fn is_pid_running(_pid: u32) -> bool {
+    false
+}
+
+/// Create a fresh file with a protected owner+SYSTEM-only security descriptor
+/// (`D:P(A;;FA;;;OW)(A;;FA;;;SY)`) at creation time, then write `data` to it.
+/// Deletes the file on any write failure.
+#[cfg(windows)]
+pub fn write_file_with_owner_system_acl(path: &Path, data: &[u8]) -> Result<(), String> {
+    use windows_sys::Win32::Foundation::{
+        CloseHandle, GetLastError, INVALID_HANDLE_VALUE, LocalFree,
+    };
+    use windows_sys::Win32::Security::Authorization::{
+        ConvertStringSecurityDescriptorToSecurityDescriptorW, SDDL_REVISION_1,
+    };
+    use windows_sys::Win32::Security::{PSECURITY_DESCRIPTOR, SECURITY_ATTRIBUTES};
+    use windows_sys::Win32::Storage::FileSystem::{
+        CREATE_ALWAYS, CreateFileW, FILE_ATTRIBUTE_NORMAL, FILE_GENERIC_READ, FILE_GENERIC_WRITE,
+        WriteFile,
+    };
+
+    let sddl = to_wide_null("D:P(A;;FA;;;OW)(A;;FA;;;SY)");
+    let mut sd: PSECURITY_DESCRIPTOR = std::ptr::null_mut();
+    let ok = unsafe {
+        ConvertStringSecurityDescriptorToSecurityDescriptorW(
+            sddl.as_ptr(),
+            SDDL_REVISION_1,
+            &mut sd,
+            std::ptr::null_mut(),
+        )
+    };
+    if ok == 0 || sd.is_null() {
+        let err = unsafe { GetLastError() };
+        return Err(format!(
+            "ConvertStringSecurityDescriptorToSecurityDescriptorW failed: {err}"
+        ));
+    }
+
+    let sa = SECURITY_ATTRIBUTES {
+        nLength: std::mem::size_of::<SECURITY_ATTRIBUTES>() as u32,
+        lpSecurityDescriptor: sd,
+        bInheritHandle: 0,
+    };
+    let wide_path = to_wide_null(&path.to_string_lossy());
+    let file = unsafe {
+        CreateFileW(
+            wide_path.as_ptr(),
+            FILE_GENERIC_READ | FILE_GENERIC_WRITE,
+            0,
+            &sa,
+            CREATE_ALWAYS,
+            FILE_ATTRIBUTE_NORMAL,
+            std::ptr::null_mut(),
+        )
+    };
+    unsafe {
+        LocalFree(sd);
+    }
+    if file == INVALID_HANDLE_VALUE || file.is_null() {
+        let err = unsafe { GetLastError() };
+        return Err(format!("CreateFileW failed with Win32 error {err}"));
+    }
+
+    let mut written_total = 0usize;
+    while written_total < data.len() {
+        let mut chunk_written: u32 = 0;
+        let remaining = &data[written_total..];
+        let to_write = remaining.len().min(u32::MAX as usize) as u32;
+        let ok = unsafe {
+            WriteFile(
+                file,
+                remaining.as_ptr(),
+                to_write,
+                &mut chunk_written,
+                std::ptr::null_mut(),
+            )
+        };
+        if ok == 0 {
+            let err = unsafe { GetLastError() };
+            unsafe {
+                CloseHandle(file);
+            }
+            let _ = std::fs::remove_file(path);
+            return Err(format!("WriteFile failed with Win32 error {err}"));
+        }
+        written_total += chunk_written as usize;
+    }
+    unsafe {
+        CloseHandle(file);
+    }
+    Ok(())
+}
+
+#[cfg(not(windows))]
+pub fn write_file_with_owner_system_acl(path: &Path, data: &[u8]) -> Result<(), String> {
+    std::fs::write(path, data).map_err(|e| format!("failed to write {}: {e}", path.display()))
+}
+
+#[cfg(windows)]
+static SESSION_END_CALLBACK: std::sync::OnceLock<Box<dyn Fn() + Send + Sync>> =
+    std::sync::OnceLock::new();
+
+#[cfg(windows)]
+pub struct SessionEndGuard {
+    hwnd: isize,
+    thread: Option<std::thread::JoinHandle<()>>,
+}
+
+#[cfg(windows)]
+impl SessionEndGuard {
+    pub fn close(mut self) {
+        use windows_sys::Win32::UI::WindowsAndMessaging::{PostMessageW, WM_CLOSE};
+        if self.hwnd != 0 {
+            unsafe {
+                PostMessageW(self.hwnd as _, WM_CLOSE, 0, 0);
+            }
+        }
+        if let Some(t) = self.thread.take() {
+            let _ = t.join();
+        }
+    }
+}
+
+#[cfg(windows)]
+pub fn spawn_session_end_listener(
+    on_end_session: impl Fn() + Send + Sync + 'static,
+) -> Result<SessionEndGuard, String> {
+    use std::sync::mpsc;
+    use windows_sys::Win32::Foundation::{HWND, LPARAM, LRESULT, WPARAM};
+    use windows_sys::Win32::System::LibraryLoader::GetModuleHandleW;
+    use windows_sys::Win32::UI::WindowsAndMessaging::{
+        CreateWindowExW, DefWindowProcW, DestroyWindow, DispatchMessageW, GetMessageW,
+        HWND_MESSAGE, MSG, PostQuitMessage, RegisterClassW, TranslateMessage, WM_CLOSE,
+        WM_DESTROY, WM_ENDSESSION, WM_QUERYENDSESSION, WNDCLASSW,
+    };
+
+    let _ = SESSION_END_CALLBACK.set(Box::new(on_end_session));
+
+    unsafe extern "system" fn wnd_proc(
+        hwnd: HWND,
+        msg: u32,
+        wparam: WPARAM,
+        lparam: LPARAM,
+    ) -> LRESULT {
+        match msg {
+            WM_QUERYENDSESSION => {
+                if let Some(cb) = SESSION_END_CALLBACK.get() {
+                    cb();
+                }
+                1
+            }
+            WM_ENDSESSION => {
+                if wparam != 0 {
+                    if let Some(cb) = SESSION_END_CALLBACK.get() {
+                        cb();
+                    }
+                }
+                0
+            }
+            WM_CLOSE => {
+                unsafe {
+                    DestroyWindow(hwnd);
+                }
+                0
+            }
+            WM_DESTROY => {
+                unsafe {
+                    PostQuitMessage(0);
+                }
+                0
+            }
+            _ => unsafe { DefWindowProcW(hwnd, msg, wparam, lparam) },
+        }
+    }
+
+    let (tx, rx) = mpsc::channel::<Result<isize, String>>();
+    let thread = std::thread::Builder::new()
+        .name("pathweft-session-end".into())
+        .spawn(move || {
+            let class_name = to_wide_null("PathweftDownloadsSessionEndWindow");
+            let hinstance = unsafe { GetModuleHandleW(std::ptr::null()) };
+            let wc = WNDCLASSW {
+                lpfnWndProc: Some(wnd_proc),
+                hInstance: hinstance,
+                lpszClassName: class_name.as_ptr(),
+                ..unsafe { std::mem::zeroed() }
+            };
+            unsafe {
+                RegisterClassW(&wc);
+            }
+            let hwnd = unsafe {
+                CreateWindowExW(
+                    0,
+                    class_name.as_ptr(),
+                    class_name.as_ptr(),
+                    0,
+                    0,
+                    0,
+                    0,
+                    0,
+                    HWND_MESSAGE,
+                    std::ptr::null_mut(),
+                    hinstance,
+                    std::ptr::null(),
+                )
+            };
+            if hwnd.is_null() {
+                let _ = tx.send(Err("CreateWindowExW failed".to_string()));
+                return;
+            }
+            let _ = tx.send(Ok(hwnd as isize));
+            let mut msg: MSG = unsafe { std::mem::zeroed() };
+            while unsafe { GetMessageW(&mut msg, std::ptr::null_mut(), 0, 0) } > 0 {
+                unsafe {
+                    TranslateMessage(&msg);
+                    DispatchMessageW(&msg);
+                }
+            }
+        })
+        .map_err(|e| format!("failed to spawn session-end thread: {e}"))?;
+
+    let hwnd = rx
+        .recv()
+        .map_err(|_| "session-end thread exited before creating window".to_string())??;
+    Ok(SessionEndGuard {
+        hwnd,
+        thread: Some(thread),
+    })
+}
+
+#[cfg(not(windows))]
+pub struct SessionEndGuard;
+
+#[cfg(not(windows))]
+impl SessionEndGuard {
+    pub fn close(self) {}
+}
+
+#[cfg(not(windows))]
+pub fn spawn_session_end_listener(
+    _on_end_session: impl Fn() + Send + Sync + 'static,
+) -> Result<SessionEndGuard, String> {
+    Ok(SessionEndGuard)
 }
 
 #[cfg(not(windows))]

@@ -52,9 +52,7 @@ fn parse_args() -> Result<Command, String> {
     let mut i = 0;
     while i < args.len() {
         match args[i].as_str() {
-            "run" => {
-                i += 1;
-            }
+            "run" => i += 1,
             "stop" => {
                 is_stop = true;
                 i += 1;
@@ -74,9 +72,7 @@ fn parse_args() -> Result<Command, String> {
                 profile = Some(PathBuf::from(val));
                 i += 1;
             }
-            other => {
-                return Err(format!("unexpected argument: {other}"));
-            }
+            other => return Err(format!("unexpected argument: {other}")),
         }
     }
 
@@ -105,7 +101,6 @@ fn generate_secret_hex() -> String {
     hex::encode(bytes)
 }
 
-/// Format current UTC time as ISO-8601 (`YYYY-MM-DDTHH:MM:SSZ`) without extra crates.
 fn utc_now_iso8601() -> String {
     let secs = SystemTime::now()
         .duration_since(UNIX_EPOCH)
@@ -117,7 +112,6 @@ fn utc_now_iso8601() -> String {
     let minute = (rem % 3600) / 60;
     let second = rem % 60;
 
-    // Howard Hinnant's civil_from_days algorithm (public domain).
     let z = days + 719_468;
     let era = if z >= 0 { z } else { z - 146_096 } / 146_097;
     let doe = (z - era * 146_097) as u64;
@@ -131,28 +125,103 @@ fn utc_now_iso8601() -> String {
     format!("{year:04}-{m:02}-{d:02}T{hour:02}:{minute:02}:{second:02}Z")
 }
 
-fn file_mtime(path: &Path) -> Option<SystemTime> {
-    std::fs::metadata(path).ok()?.modified().ok()
+/// Check `<profile>\downloads\enabled.txt`: must exist and contain `"1"` (#219).
+fn is_downloads_enabled(downloads_dir: &Path) -> bool {
+    let path = downloads_dir.join("enabled.txt");
+    std::fs::read_to_string(path)
+        .map(|s| s.trim() == "1")
+        .unwrap_or(false)
 }
 
+/// Create temp file with owner+SYSTEM-only ACL at creation time, write, then rename (#221).
 fn write_rpc_json_secure(path: &Path, info: &RpcInfo) -> Result<(), String> {
     let tmp = path.with_extension("json.tmp");
     let data = serde_json::to_vec_pretty(info)
         .map_err(|e| format!("failed to serialize rpc.json: {e}"))?;
-    std::fs::write(&tmp, &data)
-        .map_err(|e| format!("failed to write {}: {e}", tmp.display()))?;
-    win::apply_owner_system_acl(&tmp)?;
+    win::write_file_with_owner_system_acl(&tmp, &data)?;
     if path.exists() {
         let _ = std::fs::remove_file(path);
     }
-    std::fs::rename(&tmp, path)
-        .map_err(|e| format!("failed to rename rpc.json: {e}"))?;
-    win::apply_owner_system_acl(path)?;
+    if let Err(e) = std::fs::rename(&tmp, path) {
+        let _ = std::fs::remove_file(&tmp);
+        return Err(format!("failed to rename rpc.json: {e}"));
+    }
     Ok(())
+}
+
+async fn wait_for_rpc_ready(rpc: &RpcClient, engine_handle: &tokio::task::JoinHandle<i32>) -> bool {
+    for _ in 0..100 {
+        if engine_handle.is_finished() {
+            return false;
+        }
+        if rpc.get_version().await.is_ok() {
+            return true;
+        }
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    false
+}
+
+/// Reconcile `settings.json` against the last successfully applied settings every 2 s (#228, #244).
+fn spawn_settings_reconciler(
+    rpc: RpcClient,
+    shared_settings: Arc<RwLock<Settings>>,
+    settings_path: PathBuf,
+    initial_applied: Settings,
+    mut shutdown_rx: watch::Receiver<bool>,
+) -> tokio::task::JoinHandle<()> {
+    tokio::spawn(async move {
+        let mut last_applied = initial_applied;
+        let mut interval = tokio::time::interval(Duration::from_secs(2));
+        interval.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+        loop {
+            tokio::select! {
+                _ = shutdown_rx.changed() => {
+                    if *shutdown_rx.borrow() {
+                        break;
+                    }
+                }
+                _ = interval.tick() => {
+                    let current = Settings::load_or_default(&settings_path);
+                    if current == last_applied {
+                        continue;
+                    }
+                    let _ = std::fs::create_dir_all(&current.dir);
+                    if let Ok(mut guard) = shared_settings.write() {
+                        *guard = current.clone();
+                    }
+                    let opts = current.to_global_options();
+                    match rpc.change_global_option(&opts).await {
+                        Ok(_) => last_applied = current,
+                        Err(e) => tracing::warn!("settings apply failed: {e}"),
+                    }
+                }
+            }
+        }
+    })
+}
+
+fn spawn_module_runner(
+    downloads_dir: &Path,
+    rpc: RpcClient,
+    shared_settings: Arc<RwLock<Settings>>,
+    shutdown_rx: watch::Receiver<bool>,
+) -> tokio::task::JoinHandle<()> {
+    let mut mods: Vec<Box<dyn DownloadModule>> = Vec::new();
+    if let Ok(byparr) = ByparrModule::new() {
+        mods.push(Box::new(byparr));
+    }
+    let runner = ModuleRunner::new(downloads_dir, mods);
+    tokio::spawn(async move {
+        runner.run(rpc, shared_settings, shutdown_rx).await;
+    })
 }
 
 async fn run_service(profile: PathBuf) -> i32 {
     let downloads_dir = profile.join("downloads");
+    if !is_downloads_enabled(&downloads_dir) {
+        return 0;
+    }
     let logs_dir = downloads_dir.join("logs");
     if let Err(e) = std::fs::create_dir_all(&logs_dir) {
         eprintln!("failed to create {}: {e}", logs_dir.display());
@@ -184,7 +253,6 @@ async fn run_service(profile: PathBuf) -> i32 {
     let rpc_json_path = downloads_dir.join("rpc.json");
 
     let initial_settings = Settings::load_or_default(&settings_path);
-    // DL-09: create download folder if missing, but do not fail startup if unwritable.
     let _ = std::fs::create_dir_all(&initial_settings.dir);
 
     let argv = initial_settings.build_aria2_argv(port, &secret, &downloads_dir);
@@ -212,25 +280,11 @@ async fn run_service(profile: PathBuf) -> i32 {
         }
     };
 
-    let shared_settings = Arc::new(RwLock::new(initial_settings));
+    let shared_settings = Arc::new(RwLock::new(initial_settings.clone()));
     let (shutdown_tx, shutdown_rx) = watch::channel(false);
-
     let engine_handle = tokio::spawn(async move { App::new().run(cli).await });
 
-    // Poll aria2.getVersion up to 10 s until the RPC listener is ready.
-    let mut ready = false;
-    for _ in 0..100 {
-        if engine_handle.is_finished() {
-            break;
-        }
-        if rpc.get_version().await.is_ok() {
-            ready = true;
-            break;
-        }
-        tokio::time::sleep(Duration::from_millis(100)).await;
-    }
-
-    if !ready {
+    if !wait_for_rpc_ready(&rpc, &engine_handle).await {
         let _ = shutdown_tx.send(true);
         stop_event.signal();
         engine_handle.abort();
@@ -240,7 +294,7 @@ async fn run_service(profile: PathBuf) -> i32 {
 
     let rpc_info = RpcInfo {
         port,
-        secret: secret.clone(),
+        secret,
         pid: std::process::id(),
         engine: ENGINE_ID.to_string(),
         started: utc_now_iso8601(),
@@ -252,57 +306,32 @@ async fn run_service(profile: PathBuf) -> i32 {
         return 1;
     }
 
-    // Settings watcher task (every 2 s).
-    let watcher_handle = {
+    let rt_handle = tokio::runtime::Handle::current();
+    let session_end_guard = {
         let rpc = rpc.clone();
-        let shared_settings = Arc::clone(&shared_settings);
-        let settings_path = settings_path.clone();
-        let mut shutdown_rx = shutdown_rx.clone();
-        tokio::spawn(async move {
-            let mut last_mtime = file_mtime(&settings_path);
-            let mut interval = tokio::time::interval(Duration::from_secs(2));
-            interval.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
-            loop {
-                tokio::select! {
-                    _ = shutdown_rx.changed() => {
-                        if *shutdown_rx.borrow() {
-                            break;
-                        }
-                    }
-                    _ = interval.tick() => {
-                        let current_mtime = file_mtime(&settings_path);
-                        if current_mtime != last_mtime {
-                            last_mtime = current_mtime;
-                            let updated = Settings::load_or_default(&settings_path);
-                            let _ = std::fs::create_dir_all(&updated.dir);
-                            let opts = updated.to_global_options();
-                            if let Ok(mut guard) = shared_settings.write() {
-                                *guard = updated;
-                            }
-                            let _ = rpc.change_global_option(&opts).await;
-                        }
-                    }
-                }
-            }
+        win::spawn_session_end_listener(move || {
+            let rpc = rpc.clone();
+            let _ = rt_handle.block_on(async move {
+                let _ = tokio::time::timeout(Duration::from_secs(3), rpc.save_session()).await;
+                let _ = tokio::time::timeout(Duration::from_secs(3), rpc.shutdown()).await;
+            });
         })
+        .ok()
     };
 
-    // Module runner task (Byparr, etc.).
-    let module_handle = {
-        let mut mods: Vec<Box<dyn DownloadModule>> = Vec::new();
-        if let Ok(byparr) = ByparrModule::new() {
-            mods.push(Box::new(byparr));
-        }
-        let runner = ModuleRunner::new(&downloads_dir, mods);
-        let rpc = rpc.clone();
-        let shared_settings = Arc::clone(&shared_settings);
-        let shutdown_rx = shutdown_rx.clone();
-        tokio::spawn(async move {
-            runner.run(rpc, shared_settings, shutdown_rx).await;
-        })
-    };
-
-    // Stop-event watcher task (for `pathweft-downloadd.exe stop` without --profile).
+    let watcher_handle = spawn_settings_reconciler(
+        rpc.clone(),
+        Arc::clone(&shared_settings),
+        settings_path,
+        initial_settings,
+        shutdown_rx.clone(),
+    );
+    let module_handle = spawn_module_runner(
+        &downloads_dir,
+        rpc.clone(),
+        Arc::clone(&shared_settings),
+        shutdown_rx.clone(),
+    );
     let stop_event_handle = {
         let stop_event = Arc::clone(&stop_event);
         let rpc = rpc.clone();
@@ -318,6 +347,9 @@ async fn run_service(profile: PathBuf) -> i32 {
     let exit_code = engine_handle.await.unwrap_or(1);
     let _ = shutdown_tx.send(true);
     stop_event.signal();
+    if let Some(guard) = session_end_guard {
+        guard.close();
+    }
     let _ = watcher_handle.await;
     let _ = module_handle.await;
     let _ = stop_event_handle.await;
@@ -343,11 +375,13 @@ async fn stop_service(profile: Option<PathBuf>) -> i32 {
     };
     let info: RpcInfo = match serde_json::from_str(&raw) {
         Ok(i) => i,
-        Err(_) => {
-            let _ = std::fs::remove_file(&rpc_json_path);
-            return 3;
-        }
+        Err(_) => return 1,
     };
+
+    if !win::is_pid_running(info.pid) {
+        let _ = std::fs::remove_file(&rpc_json_path);
+        return 3;
+    }
 
     let rpc = match RpcClient::new(info.port, &info.secret) {
         Ok(c) => c,
@@ -355,14 +389,20 @@ async fn stop_service(profile: Option<PathBuf>) -> i32 {
     };
 
     if rpc.shutdown().await.is_err() {
-        // Stale rpc.json or already stopped.
-        let _ = std::fs::remove_file(&rpc_json_path);
-        return 3;
+        if !win::is_pid_running(info.pid) {
+            let _ = std::fs::remove_file(&rpc_json_path);
+            return 0;
+        }
+        return 1;
     }
 
     if !win::wait_for_pid_exit(info.pid, 15_000) {
         let _ = rpc.force_shutdown().await;
         let _ = win::wait_for_pid_exit(info.pid, 3_000);
+    }
+
+    if win::is_pid_running(info.pid) {
+        return 1;
     }
     let _ = std::fs::remove_file(&rpc_json_path);
     0

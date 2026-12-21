@@ -137,8 +137,8 @@ public partial class SettingsWindow
             downloadsDirBox.Text = s.Dir;
             SelectInt(downloadsConcurrentBox, s.MaxConcurrent);
             SelectInt(downloadsConnectionsBox, s.ConnectionsPerServer);
-            SelectInt(downloadsDownLimitBox, s.MaxDownloadKbps);
-            SelectInt(downloadsUpLimitBox, s.MaxUploadKbps);
+            SelectInt(downloadsDownLimitBox, s.MaxDownloadKbps, allowCustomKbps: true);
+            SelectInt(downloadsUpLimitBox, s.MaxUploadKbps, allowCustomKbps: true);
             downloadsSeedingBox.SelectedItem = downloadsSeedingBox.Items.Cast<KeyValuePair<string, string>>().FirstOrDefault(x => x.Key == s.Seeding);
             if (downloadsSeedingBox.SelectedIndex < 0) downloadsSeedingBox.SelectedIndex = 0;
             downloadsByparrBox.IsChecked = s.Byparr.Enabled;
@@ -148,9 +148,15 @@ public partial class SettingsWindow
         finally { downloadsBuilding = false; }
     }
 
-    static void SelectInt(ComboBox combo, int value)
+    static void SelectInt(ComboBox combo, int value, bool allowCustomKbps = false)
     {
-        combo.SelectedItem = combo.Items.Cast<StartMenuChoice>().FirstOrDefault(c => c.Value == value) ?? combo.Items[0];
+        var match = combo.Items.Cast<StartMenuChoice>().FirstOrDefault(c => c.Value == value);
+        if (match == null && allowCustomKbps && value > 0)
+        {
+            match = new StartMenuChoice($"{value.ToString("N0", CultureInfo.CurrentCulture)} KB/s", value);
+            combo.Items.Add(match);
+        }
+        combo.SelectedItem = match ?? combo.Items[0];
     }
 
     void UpdateDownloadsVisibility()

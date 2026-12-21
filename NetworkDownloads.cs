@@ -13,7 +13,7 @@ using Microsoft.Win32;
 
 namespace FileExplorer;
 
-// DL-05, DL-06: one row in the Network > Downloads list.
+// DL-05, DL-06 (#225, #231, #233, #234, #235, #236): one row in the Network > Downloads list.
 public sealed class DownloadRow
 {
     public string Gid { get; init; }
@@ -37,9 +37,11 @@ internal sealed partial class PerformancePanel
     readonly ListView downloadsList = new() { BorderThickness = new Thickness(0), Background = Brushes.Transparent };
     readonly Border downloadsStoppedBanner = new() { Visibility = Visibility.Collapsed, Padding = new Thickness(12, 8, 12, 8), Margin = new Thickness(0, 0, 0, 8), CornerRadius = new CornerRadius(6) };
     readonly TextBlock downloadsStoppedText = new() { Text = "The downloads service stopped.", VerticalAlignment = VerticalAlignment.Center };
+    readonly TextBlock downloadsActionStatus = new() { FontSize = 11, TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 0, 0, 6), Visibility = Visibility.Collapsed };
     readonly DispatcherTimer downloadsTimer = new() { Interval = TimeSpan.FromSeconds(1) };
-    bool downloadsBuilt;
+    bool downloadsBuilt, downloadsWindowHooked;
     Task downloadsRefreshTask = Task.CompletedTask;
+    Task downloadsCardTask = Task.CompletedTask;
 
     bool DownloadsShown => DownloadsClientInstance.Enabled;
 
@@ -49,47 +51,58 @@ internal sealed partial class PerformancePanel
         downloadsBuilt = true;
         downloadsTimer.Tick += (_, _) =>
         {
-            if (selected == Network && networkTab == 4 && Showing && downloadsRefreshTask.IsCompleted)
+            if (ShouldRunDownloadsTimer() && downloadsRefreshTask.IsCompleted)
                 downloadsRefreshTask = RefreshDownloadsAsync();
-            else if (selected != Network || networkTab != 4 || !Showing)
+            else if (!ShouldRunDownloadsTimer())
                 downloadsTimer.Stop();
         };
 
         downloadsPage.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
         downloadsPage.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+        downloadsPage.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
         downloadsPage.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
 
-        // Toolbar
-        var bar = new WrapPanel { Margin = new Thickness(0, 4, 0, 8) };
-        Button Tool(string text, RoutedEventHandler click)
+        // Toolbar (#236: every command routed through awaited RunDownloadsCommandAsync)
+        var bar = new WrapPanel { Margin = new Thickness(0, 4, 0, 6) };
+        Button Tool(string text, Func<Task> action)
         {
             var b = new Button { Content = text, Margin = new Thickness(0, 0, 6, 4) };
             b.SetResourceReference(StyleProperty, "Tab");
-            b.Click += click;
+            b.Click += async (_, _) => await RunDownloadsCommandAsync(action);
             bar.Children.Add(b);
             return b;
         }
-        Tool("Add", DownloadsAdd_Click);
-        Tool("Add torrent", DownloadsAddTorrent_Click);
-        Tool("Pause", (_, _) => _ = DownloadsActionSelectedAsync(i => DownloadsClientInstance.PauseAsync(i.Gid)));
-        Tool("Resume", (_, _) => _ = DownloadsActionSelectedAsync(i => DownloadsClientInstance.UnpauseAsync(i.Gid)));
-        Tool("Remove", (_, _) => _ = DownloadsRemoveSelectedAsync(deleteFiles: false));
-        Tool("Pause all", (_, _) => _ = DownloadsSimpleActionAsync(() => DownloadsClientInstance.PauseAllAsync()));
-        Tool("Resume all", (_, _) => _ = DownloadsSimpleActionAsync(() => DownloadsClientInstance.UnpauseAllAsync()));
-        Tool("Clear finished", (_, _) => _ = DownloadsSimpleActionAsync(() => DownloadsClientInstance.PurgeResultsAsync()));
+        Tool("Add", DownloadsAddAsync);
+        Tool("Add torrent", DownloadsAddTorrentAsync);
+        Tool("Pause", () => DownloadsActionSelectedAsync(i => DownloadsClientInstance.PauseAsync(i.Gid)));
+        Tool("Resume", () => DownloadsActionSelectedAsync(i => DownloadsClientInstance.UnpauseAsync(i.Gid)));
+        Tool("Remove", () => DownloadsRemoveSelectedAsync(deleteFiles: false));
+        Tool("Pause all", () => DownloadsSimpleActionAsync(() => DownloadsClientInstance.PauseAllAsync()));
+        Tool("Resume all", () => DownloadsSimpleActionAsync(() => DownloadsClientInstance.UnpauseAllAsync()));
+        Tool("Clear finished", () => DownloadsSimpleActionAsync(() => DownloadsClientInstance.PurgeResultsAsync()));
         downloadsPage.Children.Add(bar);
+
+        // Action status line (#236)
+        downloadsActionStatus.SetResourceReference(TextBlock.ForegroundProperty, "TransferWarn");
+        Grid.SetRow(downloadsActionStatus, 1);
+        downloadsPage.Children.Add(downloadsActionStatus);
 
         // Stopped banner (DL-03)
         var bannerGrid = new DockPanel();
         var startBtn = new Button { Content = "Start", Margin = new Thickness(12, 0, 0, 0) };
         startBtn.SetResourceReference(StyleProperty, "Tab");
-        startBtn.Click += async (_, _) => { await DownloadsClientInstance.StartAsync(); await RefreshDownloadsAsync(); };
+        startBtn.Click += async (_, _) => await RunDownloadsCommandAsync(async () =>
+        {
+            bool ok = await DownloadsClientInstance.StartAsync();
+            if (!ok) ShowDownloadsMessage(DownloadsClientInstance.LastError ?? "Could not start the downloads service.");
+            await RefreshDownloadsAsync();
+        });
         DockPanel.SetDock(startBtn, Dock.Right);
         bannerGrid.Children.Add(startBtn);
         bannerGrid.Children.Add(downloadsStoppedText);
         downloadsStoppedBanner.SetResourceReference(Border.BackgroundProperty, "SurfaceCard");
         downloadsStoppedBanner.Child = bannerGrid;
-        Grid.SetRow(downloadsStoppedBanner, 1);
+        Grid.SetRow(downloadsStoppedBanner, 2);
         downloadsPage.Children.Add(downloadsStoppedBanner);
 
         // GridView ListView (DL-05)
@@ -105,7 +118,7 @@ internal sealed partial class PerformancePanel
         AutomationProperties.SetName(downloadsList, "Downloads list");
         downloadsList.MouseDoubleClick += DownloadsList_DoubleClick;
         downloadsList.ContextMenu = BuildDownloadsContextMenu();
-        Grid.SetRow(downloadsList, 2);
+        Grid.SetRow(downloadsList, 3);
         downloadsPage.Children.Add(downloadsList);
     }
 
@@ -121,22 +134,38 @@ internal sealed partial class PerformancePanel
     ContextMenu BuildDownloadsContextMenu()
     {
         var menu = new ContextMenu();
-        MenuItem Item(string header, RoutedEventHandler click)
+        MenuItem Item(string header, Func<Task> action)
         {
             var m = new MenuItem { Header = header };
-            m.Click += click;
+            m.Click += async (_, _) => await RunDownloadsCommandAsync(action);
             menu.Items.Add(m);
             return m;
         }
-        Item("Open", (_, _) => OpenSelectedDownload());
-        Item("Show in Pathweft", (_, _) => ShowSelectedDownloadInPathweft());
-        Item("Limit speed…", (_, _) => _ = LimitSelectedDownloadSpeedAsync());
+        Item("Open", () => { OpenSelectedDownload(); return Task.CompletedTask; });
+        Item("Show in Pathweft", () => { ShowSelectedDownloadInPathweft(); return Task.CompletedTask; });
+        Item("Limit speed…", LimitSelectedDownloadSpeedAsync);
         menu.Items.Add(new Separator());
-        Item("Pause", (_, _) => _ = DownloadsActionSelectedAsync(i => DownloadsClientInstance.PauseAsync(i.Gid)));
-        Item("Resume", (_, _) => _ = DownloadsActionSelectedAsync(i => DownloadsClientInstance.UnpauseAsync(i.Gid)));
-        Item("Remove", (_, _) => _ = DownloadsRemoveSelectedAsync(deleteFiles: false));
-        Item("Remove and delete files", (_, _) => _ = DownloadsRemoveSelectedAsync(deleteFiles: true));
+        Item("Pause", () => DownloadsActionSelectedAsync(i => DownloadsClientInstance.PauseAsync(i.Gid)));
+        Item("Resume", () => DownloadsActionSelectedAsync(i => DownloadsClientInstance.UnpauseAsync(i.Gid)));
+        Item("Remove", () => DownloadsRemoveSelectedAsync(deleteFiles: false));
+        Item("Remove and delete files", () => DownloadsRemoveSelectedAsync(deleteFiles: true));
         return menu;
+    }
+
+    void ShowDownloadsMessage(string message)
+    {
+        downloadsActionStatus.Text = message ?? "";
+        downloadsActionStatus.Visibility = string.IsNullOrEmpty(message) ? Visibility.Collapsed : Visibility.Visible;
+    }
+
+    // #236: single awaited command boundary so no exception escapes WPF handlers.
+    async Task RunDownloadsCommandAsync(Func<Task> action)
+    {
+        ShowDownloadsMessage(null);
+        try { await action(); }
+        catch (DownloadUncertainOutcomeException ex) { ShowDownloadsMessage(ex.Message); }
+        catch (Exception ex) when (ex is FileNotFoundException or IOException or UnauthorizedAccessException or InvalidOperationException or ArgumentException)
+        { ShowDownloadsMessage(ex.Message); }
     }
 
     internal void ShowDownloadsCard()
@@ -149,9 +178,26 @@ internal sealed partial class PerformancePanel
         if (!on && networkTab == 4) SelectNetworkTab(0);
     }
 
+    bool ShouldRunDownloadsTimer()
+    {
+        if (selected != Network || networkTab != 4 || !Showing || !DownloadsShown) return false;
+        var win = Window.GetWindow(this);
+        return win == null || win.WindowState != WindowState.Minimized;
+    }
+
+    void EnsureDownloadsWindowHook()
+    {
+        if (downloadsWindowHooked) return;
+        var win = Window.GetWindow(this);
+        if (win == null) return;
+        downloadsWindowHooked = true;
+        win.StateChanged += (_, _) => UpdateDownloadsTimer();
+    }
+
     void UpdateDownloadsTimer()
     {
-        if (selected == Network && networkTab == 4 && Showing && DownloadsShown)
+        EnsureDownloadsWindowHook();
+        if (ShouldRunDownloadsTimer())
         {
             BuildDownloadsView();
             if (!downloadsTimer.IsEnabled) downloadsTimer.Start();
@@ -163,11 +209,32 @@ internal sealed partial class PerformancePanel
         }
     }
 
+    // #233: update the Downloads widget from aria2.getGlobalStat on the Network window's own poll even when the list is hidden.
+    internal void PollDownloadsWidget()
+    {
+        if (!DownloadsShown || downloadsCard == null || !downloadsCardTask.IsCompleted) return;
+        downloadsCardTask = RefreshDownloadsCardAsync();
+    }
+
+    async Task RefreshDownloadsCardAsync()
+    {
+        var stat = await DownloadsClientInstance.GetGlobalStatAsync(allowRestart: false);
+        if (stat == null)
+        {
+            downloadsCardValue.Text = "Stopped";
+            downloadsCardText.Text = "Service not running";
+            return;
+        }
+        int total = stat.NumActive + stat.NumWaiting + stat.NumStopped;
+        downloadsCardValue.Text = stat.NumActive > 0 ? $"{stat.NumActive} active" : $"{total}";
+        downloadsCardText.Text = stat.DownloadSpeed > 0 ? FmtSpeed(stat.DownloadSpeed) : (total == 0 ? "No downloads" : "Idle");
+    }
+
     internal async Task RefreshDownloadsAsync()
     {
         if (!DownloadsShown) return;
-        var items = await DownloadsClientInstance.ListAllAsync(allowRestart: false);
-        if (items == null)
+        var result = await DownloadsClientInstance.ListAllPagedAsync(allowRestart: false);
+        if (result == null)
         {
             downloadsStoppedBanner.Visibility = Visibility.Visible;
             downloadsCardValue.Text = "Stopped";
@@ -175,6 +242,8 @@ internal sealed partial class PerformancePanel
             return;
         }
         downloadsStoppedBanner.Visibility = Visibility.Collapsed;
+        if (!result.Complete) ShowDownloadsMessage("List incomplete: " + result.Error);
+        var items = result.Items;
         string selectedGid = (downloadsList.SelectedItem as DownloadRow)?.Gid;
         var rows = items.Select(ToDownloadRow).ToArray();
         downloadsList.ItemsSource = rows;
@@ -223,33 +292,47 @@ internal sealed partial class PerformancePanel
 
     static string FmtSpeed(long bytesPerSec) => MainWindow.Fmt(bytesPerSec) + "/s";
 
-    async void DownloadsAdd_Click(object sender, RoutedEventArgs e)
+    // #234: multiline PromptDialog so several URLs/magnets can be entered one per line.
+    async Task DownloadsAddAsync()
     {
-        string input = PromptDialog.Ask(Window.GetWindow(this), "Add downloads", "URLs or magnet links (one per line):", "", "Add");
+        string input = PromptDialog.Ask(Window.GetWindow(this), "Add downloads", "URLs or magnet links (one per line):", "", "Add", multiline: true);
         if (string.IsNullOrWhiteSpace(input)) return;
+        var errors = new List<string>();
         foreach (string line in input.Split(new[] { '\r', '\n' }, StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
-            await DownloadsClientInstance.AddUriAsync(line);
+        {
+            try
+            {
+                string gid = await DownloadsClientInstance.AddUriAsync(line);
+                if (string.IsNullOrEmpty(gid)) errors.Add($"{line}: {DownloadsClientInstance.LastError ?? "failed"}");
+            }
+            catch (Exception ex) when (ex is DownloadUncertainOutcomeException or InvalidOperationException or IOException)
+            { errors.Add($"{line}: {ex.Message}"); }
+        }
+        if (errors.Count > 0) ShowDownloadsMessage(string.Join("; ", errors));
         await RefreshDownloadsAsync();
     }
 
-    async void DownloadsAddTorrent_Click(object sender, RoutedEventArgs e)
+    async Task DownloadsAddTorrentAsync()
     {
         var dlg = new OpenFileDialog { Title = "Add torrent or metalink", Filter = "Torrent & Metalink (*.torrent;*.metalink;*.meta4)|*.torrent;*.metalink;*.meta4|All files (*.*)|*.*" };
         if (dlg.ShowDialog(Window.GetWindow(this)) != true || string.IsNullOrEmpty(dlg.FileName)) return;
-        await DownloadsClientInstance.AddTorrentFileAsync(dlg.FileName);
+        string gid = await DownloadsClientInstance.AddTorrentFileAsync(dlg.FileName);
+        if (string.IsNullOrEmpty(gid)) ShowDownloadsMessage(DownloadsClientInstance.LastError ?? "Could not add torrent.");
         await RefreshDownloadsAsync();
     }
 
-    async Task DownloadsActionSelectedAsync(Func<DownloadItem, Task> action)
+    async Task DownloadsActionSelectedAsync(Func<DownloadItem, Task<System.Text.Json.JsonElement?>> action)
     {
         if (downloadsList.SelectedItem is not DownloadRow row) return;
-        await action(row.Item);
+        var r = await action(row.Item);
+        if (r == null) ShowDownloadsMessage(DownloadsClientInstance.LastError ?? "The downloads service did not answer.");
         await RefreshDownloadsAsync();
     }
 
-    async Task DownloadsSimpleActionAsync(Func<Task> action)
+    async Task DownloadsSimpleActionAsync(Func<Task<System.Text.Json.JsonElement?>> action)
     {
-        await action();
+        var r = await action();
+        if (r == null) ShowDownloadsMessage(DownloadsClientInstance.LastError ?? "The downloads service did not answer.");
         await RefreshDownloadsAsync();
     }
 
@@ -263,18 +346,8 @@ internal sealed partial class PerformancePanel
             string d = deleteFiles ? "The downloaded file and its control file will be deleted." : "The download will be stopped and removed from the list.";
             if (PromptDialog.Choose(Window.GetWindow(this), q, d, "Remove", "Cancel") != 0) return;
         }
-        if (item.Status is "active" or "waiting" or "paused")
-            await DownloadsClientInstance.RemoveAsync(item.Gid);
-        await DownloadsClientInstance.RemoveResultAsync(item.Gid);
-        if (deleteFiles)
-        {
-            foreach (string file in item.Files)
-            {
-                try { if (File.Exists(file)) File.Delete(file); } catch (IOException) { } catch (UnauthorizedAccessException) { }
-                string ctrl = file + ".aria2";
-                try { if (File.Exists(ctrl)) File.Delete(ctrl); } catch (IOException) { } catch (UnauthorizedAccessException) { }
-            }
-        }
+        var res = await DownloadsClientInstance.RemoveAndDeleteAsync(item.Gid, deleteFiles);
+        if (!string.IsNullOrEmpty(res.Error)) ShowDownloadsMessage(res.Error);
         await RefreshDownloadsAsync();
     }
 
@@ -283,14 +356,19 @@ internal sealed partial class PerformancePanel
         if (downloadsList.SelectedItem is not DownloadRow row) return;
         string val = PromptDialog.Ask(Window.GetWindow(this), "Limit download speed", "Maximum download speed in KB/s (0 = no limit):", "0", "Set", selectAll: true);
         if (val == null || !int.TryParse(val.Trim(), NumberStyles.Integer, CultureInfo.InvariantCulture, out int kbps) || kbps < 0) return;
-        await DownloadsClientInstance.ChangeOptionAsync(row.Gid, new Dictionary<string, string> { ["max-download-limit"] = kbps == 0 ? "0" : $"{kbps}K" });
+        var r = await DownloadsClientInstance.ChangeOptionAsync(row.Gid, new Dictionary<string, string> { ["max-download-limit"] = kbps == 0 ? "0" : $"{kbps}K" });
+        if (r == null) ShowDownloadsMessage(DownloadsClientInstance.LastError ?? "Could not set speed limit.");
         await RefreshDownloadsAsync();
     }
 
+    // #235: open only when the left mouse button double-clicked an actual completed ListViewItem row.
     void DownloadsList_DoubleClick(object sender, MouseButtonEventArgs e)
     {
-        if (downloadsList.SelectedItem is DownloadRow row && row.Item.Status == "complete")
-            OpenSelectedDownload();
+        if (e.ChangedButton != MouseButton.Left) return;
+        var hit = e.OriginalSource as DependencyObject;
+        while (hit != null && hit is not ListViewItem) hit = VisualTreeHelper.GetParent(hit);
+        if (hit is ListViewItem { DataContext: DownloadRow row } && row.Item.Status == "complete")
+            OpenDownloadItem(row.Item);
     }
 
     internal static string ResolveOpenDownloadPath(DownloadItem item)
@@ -301,8 +379,12 @@ internal sealed partial class PerformancePanel
 
     void OpenSelectedDownload()
     {
-        if (downloadsList.SelectedItem is not DownloadRow row) return;
-        string file = ResolveOpenDownloadPath(row.Item);
+        if (downloadsList.SelectedItem is DownloadRow row) OpenDownloadItem(row.Item);
+    }
+
+    static void OpenDownloadItem(DownloadItem item)
+    {
+        string file = ResolveOpenDownloadPath(item);
         if (file == null) return;
         try { Process.Start(new ProcessStartInfo(file) { UseShellExecute = true }); }
         catch (Exception ex) when (ex is System.ComponentModel.Win32Exception or InvalidOperationException) { }

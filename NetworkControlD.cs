@@ -456,7 +456,7 @@ internal sealed partial class PerformancePanel
         if(controldCard==null)return;
         bool shown=ControlDShown;
         controldCard.Visibility=shown?Visibility.Visible:Visibility.Collapsed;
-        networkCards.Columns=shown?4:3;
+        networkCards.Columns=3+(shown?1:0)+(DownloadsShown?1:0);
         controldCard.Margin=new Thickness(0,0,shown?widgetGap:0,0);
         if(!shown&&networkTab==3)SelectNetworkTab(0);
         if(shown&&networkOnly)LoadControlDCard();

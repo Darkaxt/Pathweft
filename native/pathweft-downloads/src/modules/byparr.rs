@@ -7,7 +7,7 @@ use crate::modules::{DownloadModule, ModuleContext, ModuleNote};
 use async_trait::async_trait;
 use serde::Deserialize;
 use serde_json::{Map, Value, json};
-use std::collections::HashSet;
+use std::collections::{BTreeMap, HashSet};
 use std::time::Duration;
 use url::Url;
 
@@ -38,13 +38,6 @@ pub struct ByparrCookie {
 
 /// Detect whether an aria2-rust error message represents an HTTP 403, 429, or 503
 /// failure.
-///
-/// In vendored `aria2-core`:
-/// - `aria2-core/src/http/skip_response/handler.rs:320-344` formats 503 as
-///   `"Server returned error: 503"` and 403/429 as `"HTTP error: 403"` / `"HTTP error: 429"`.
-/// - `aria2-core/src/http/response_processor/processor.rs:300` formats `"HTTP error: {status_code}"`.
-/// - `aria2-core/src/http/response_processor/validate.rs:73` formats `"Unexpected HTTP status code: {status}"`.
-/// - `aria2-core/src/error.rs:101-102` formats `ServerError { code }` as `"Server returned error: {code}"`.
 pub fn detect_retryable_http_status(error_message: &str) -> Option<u16> {
     let lower = error_message.to_ascii_lowercase();
     let prefixes = [
@@ -77,7 +70,6 @@ pub fn parse_byparr_response(body: &str) -> Result<ByparrResponse, String> {
         .map_err(|e| format!("invalid Byparr JSON response: {e}"))
 }
 
-/// Check whether a cookie's domain matches the target URL's host.
 fn cookie_domain_matches(cookie_domain: &str, host: &str) -> bool {
     let host_lower = host.trim().to_ascii_lowercase();
     let domain_clean = cookie_domain
@@ -87,10 +79,7 @@ fn cookie_domain_matches(cookie_domain: &str, host: &str) -> bool {
     if domain_clean.is_empty() {
         return true;
     }
-    if host_lower == domain_clean {
-        return true;
-    }
-    host_lower.ends_with(&format!(".{domain_clean}"))
+    host_lower == domain_clean || host_lower.ends_with(&format!(".{domain_clean}"))
 }
 
 /// Build a single `Cookie` header value from Byparr cookies for the given URL's host.
@@ -114,22 +103,17 @@ pub fn build_cookie_header(url_str: &str, cookies: &[ByparrCookie]) -> Option<St
 }
 
 /// Tracks which GIDs have already been handled or created by Byparr to enforce
-/// the retry-once guarantee.
+/// the retry-once guarantee across polls and restarts (#230).
 #[derive(Debug, Default)]
 pub struct RetryOnceTracker {
-    /// Original failed GIDs already processed (retried or noted as unreachable/error).
     handled_gids: HashSet<String>,
-    /// New GIDs that were created by a Byparr retry.
     retried_gids: HashSet<String>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum RetryDecision {
-    /// First time seeing this failed GID: eligible for Byparr retry.
     Retry,
-    /// This GID was itself created by Byparr and failed again: do not retry.
     AlreadyRetriedFailed,
-    /// Already processed previously: ignore.
     Ignore,
 }
 
@@ -152,11 +136,27 @@ impl RetryOnceTracker {
         self.handled_gids.insert(old_gid.to_string());
         self.retried_gids.insert(new_gid.to_string());
     }
+
+    /// Restore persisted retry identity from `modules.json` before the first poll (#230).
+    pub fn restore_from_notes(&mut self, notes: &BTreeMap<String, ModuleNote>) {
+        for (gid, note) in notes {
+            if note.module != "byparr" {
+                continue;
+            }
+            if let Some(old) = &note.replaces {
+                self.handled_gids.insert(old.clone());
+                self.retried_gids.insert(gid.clone());
+            } else {
+                self.handled_gids.insert(gid.clone());
+            }
+        }
+    }
 }
 
 pub struct ByparrModule {
     http: reqwest::Client,
     tracker: RetryOnceTracker,
+    was_enabled: bool,
 }
 
 impl ByparrModule {
@@ -168,6 +168,7 @@ impl ByparrModule {
         Ok(Self {
             http,
             tracker: RetryOnceTracker::default(),
+            was_enabled: false,
         })
     }
 
@@ -186,6 +187,240 @@ impl ByparrModule {
         }
         None
     }
+
+    fn is_cancelled(ctx: &ModuleContext<'_>, expected_url: &str) -> bool {
+        if *ctx.shutdown_rx.borrow() {
+            return true;
+        }
+        match ctx.shared_settings.read() {
+            Ok(s) => !s.byparr.enabled || s.byparr.url != expected_url,
+            Err(_) => true,
+        }
+    }
+
+    async fn request_solution(
+        &self,
+        ctx: &ModuleContext<'_>,
+        uri: &str,
+    ) -> Result<ByparrSolution, Option<String>> {
+        let byparr_url = ctx.settings.byparr.url.clone();
+        let endpoint = format!("{}/v1", byparr_url.trim_end_matches('/'));
+        let req_body = json!({
+            "cmd": "request.get",
+            "url": uri,
+            "maxTimeout": 60000,
+        });
+
+        let mut shutdown_rx = ctx.shutdown_rx.clone();
+        let send_fut = self.http.post(&endpoint).json(&req_body).send();
+        let resp = tokio::select! {
+            _ = shutdown_rx.changed() => return Err(None),
+            res = send_fut => match res {
+                Ok(r) => r,
+                Err(_) => return Err(Some("Byparr unreachable".to_string())),
+            }
+        };
+
+        if Self::is_cancelled(ctx, &byparr_url) {
+            return Err(None);
+        }
+
+        let body_text = match resp.text().await {
+            Ok(t) => t,
+            Err(_) => return Err(Some("Byparr unreachable".to_string())),
+        };
+        let parsed = parse_byparr_response(&body_text).map_err(Some)?;
+        if !parsed.status.eq_ignore_ascii_case("ok") {
+            let msg = if parsed.message.trim().is_empty() {
+                "Byparr failed to solve challenge".to_string()
+            } else {
+                parsed.message
+            };
+            return Err(Some(msg));
+        }
+        parsed
+            .solution
+            .ok_or_else(|| Some("Byparr returned no solution".to_string()))
+    }
+
+    fn build_retry_options(
+        old_opts: &BTreeMap<String, Value>,
+        uri: &str,
+        solution: &ByparrSolution,
+    ) -> Map<String, Value> {
+        let mut new_opts = Map::new();
+        for key in ["dir", "out"] {
+            if let Some(val) = old_opts.get(key).and_then(Value::as_str) {
+                if !val.is_empty() {
+                    new_opts.insert(key.to_string(), Value::String(val.to_string()));
+                }
+            }
+        }
+
+        let mut headers: Vec<String> = Vec::new();
+        if let Some(existing_header) = old_opts.get("header") {
+            match existing_header {
+                Value::String(s) => {
+                    for line in s.lines() {
+                        if !line.trim().is_empty()
+                            && !line.to_ascii_lowercase().starts_with("cookie:")
+                        {
+                            headers.push(line.to_string());
+                        }
+                    }
+                }
+                Value::Array(arr) => {
+                    for h in arr {
+                        if let Some(s) = h.as_str() {
+                            if !s.trim().is_empty()
+                                && !s.to_ascii_lowercase().starts_with("cookie:")
+                            {
+                                headers.push(s.to_string());
+                            }
+                        }
+                    }
+                }
+                _ => {}
+            }
+        }
+        if let Some(cookie_val) = build_cookie_header(uri, &solution.cookies) {
+            headers.push(format!("Cookie: {cookie_val}"));
+        }
+        if !headers.is_empty() {
+            new_opts.insert(
+                "header".to_string(),
+                Value::Array(headers.into_iter().map(Value::String).collect()),
+            );
+        }
+
+        if !solution.user_agent.trim().is_empty() {
+            new_opts.insert(
+                "user-agent".to_string(),
+                Value::String(solution.user_agent.clone()),
+            );
+        } else if let Some(ua) = old_opts.get("user-agent").and_then(Value::as_str) {
+            if !ua.is_empty() {
+                new_opts.insert("user-agent".to_string(), Value::String(ua.to_string()));
+            }
+        }
+        new_opts
+    }
+
+    async fn handle_failed_item(&mut self, ctx: &mut ModuleContext<'_>, item: &Value) {
+        let Some(gid) = item.get("gid").and_then(Value::as_str) else {
+            return;
+        };
+        let error_msg = item
+            .get("errorMessage")
+            .and_then(Value::as_str)
+            .unwrap_or("");
+        if detect_retryable_http_status(error_msg).is_none() {
+            return;
+        }
+
+        match self.tracker.evaluate(gid) {
+            RetryDecision::Ignore => return,
+            RetryDecision::AlreadyRetriedFailed => {
+                self.tracker.mark_handled(gid);
+                let existing = ctx.notes.get(gid).cloned();
+                ctx.notes.insert(
+                    gid.to_string(),
+                    ModuleNote {
+                        module: self.name().to_string(),
+                        note: format!("Through Byparr (retry failed: {error_msg})"),
+                        replaces: existing.as_ref().and_then(|n| n.replaces.clone()),
+                        url: existing.and_then(|n| n.url),
+                    },
+                );
+                return;
+            }
+            RetryDecision::Retry => {}
+        }
+
+        let Some(uri) = Self::extract_http_uri(item) else {
+            self.tracker.mark_handled(gid);
+            return;
+        };
+
+        let expected_url = ctx.settings.byparr.url.clone();
+        let solution = match self.request_solution(ctx, &uri).await {
+            Ok(sol) => sol,
+            Err(None) => return, // cancelled by stop or config change
+            Err(Some(msg)) => {
+                self.tracker.mark_handled(gid);
+                ctx.notes.insert(
+                    gid.to_string(),
+                    ModuleNote {
+                        module: self.name().to_string(),
+                        note: msg,
+                        replaces: None,
+                        url: Some(uri),
+                    },
+                );
+                return;
+            }
+        };
+
+        if Self::is_cancelled(ctx, &expected_url) {
+            return;
+        }
+
+        // Re-verify the old GID still exists and is still in error, and getOption succeeds (#229).
+        let current = match ctx.rpc.tell_status(gid).await {
+            Ok(s) => s,
+            Err(_) => {
+                self.tracker.mark_handled(gid);
+                return;
+            }
+        };
+        if current.get("status").and_then(Value::as_str) != Some("error") {
+            self.tracker.mark_handled(gid);
+            return;
+        }
+        let Ok(old_opts) = ctx.rpc.get_option(gid).await else {
+            self.tracker.mark_handled(gid);
+            ctx.notes.insert(
+                gid.to_string(),
+                ModuleNote {
+                    module: self.name().to_string(),
+                    note: "Byparr retry skipped: could not read original options".to_string(),
+                    replaces: None,
+                    url: Some(uri),
+                },
+            );
+            return;
+        };
+
+        let new_opts = Self::build_retry_options(&old_opts, &uri, &solution);
+        match ctx.rpc.add_uri(&[uri.clone()], &new_opts).await {
+            Ok(new_gid) => {
+                let _ = ctx.rpc.remove_download_result(gid).await;
+                self.tracker.record_retry(gid, &new_gid);
+                ctx.notes.remove(gid);
+                ctx.notes.insert(
+                    new_gid,
+                    ModuleNote {
+                        module: self.name().to_string(),
+                        note: "Through Byparr".to_string(),
+                        replaces: Some(gid.to_string()),
+                        url: Some(uri),
+                    },
+                );
+            }
+            Err(e) => {
+                self.tracker.mark_handled(gid);
+                ctx.notes.insert(
+                    gid.to_string(),
+                    ModuleNote {
+                        module: self.name().to_string(),
+                        note: format!("Byparr retry failed: {e}"),
+                        replaces: None,
+                        url: Some(uri),
+                    },
+                );
+            }
+        }
+    }
 }
 
 #[async_trait]
@@ -194,231 +429,40 @@ impl DownloadModule for ByparrModule {
         "byparr"
     }
 
+    fn restore(&mut self, notes: &BTreeMap<String, ModuleNote>) {
+        self.tracker.restore_from_notes(notes);
+    }
+
     async fn poll(&mut self, ctx: &mut ModuleContext<'_>) {
         if !ctx.settings.byparr.enabled {
+            self.was_enabled = false;
             return;
         }
 
-        let stopped = match ctx.rpc.tell_stopped(0, 100).await {
+        let stopped = match ctx.rpc.tell_stopped_all().await {
             Ok(list) => list,
             Err(_) => return,
         };
 
-        for item in stopped {
-            let status = item.get("status").and_then(Value::as_str).unwrap_or("");
-            if status != "error" {
-                continue;
-            }
-            let Some(gid) = item.get("gid").and_then(Value::as_str) else {
-                continue;
-            };
-            let error_msg = item
-                .get("errorMessage")
-                .and_then(Value::as_str)
-                .unwrap_or("");
-            if detect_retryable_http_status(error_msg).is_none() {
-                continue;
-            }
-
-            match self.tracker.evaluate(gid) {
-                RetryDecision::Ignore => continue,
-                RetryDecision::AlreadyRetriedFailed => {
-                    self.tracker.mark_handled(gid);
-                    let existing_replaces = ctx.notes.get(gid).and_then(|n| n.replaces.clone());
-                    ctx.notes.insert(
-                        gid.to_string(),
-                        ModuleNote {
-                            module: self.name().to_string(),
-                            note: format!("Through Byparr (retry failed: {error_msg})"),
-                            replaces: existing_replaces,
-                        },
-                    );
-                    continue;
-                }
-                RetryDecision::Retry => {}
-            }
-
-            let Some(uri) = Self::extract_http_uri(&item) else {
-                self.tracker.mark_handled(gid);
-                continue;
-            };
-
-            let endpoint = format!(
-                "{}/v1",
-                ctx.settings.byparr.url.trim_end_matches('/')
-            );
-            let req_body = json!({
-                "cmd": "request.get",
-                "url": uri,
-                "maxTimeout": 60000,
-            });
-
-            let resp = match self.http.post(&endpoint).json(&req_body).send().await {
-                Ok(r) => r,
-                Err(_) => {
-                    self.tracker.mark_handled(gid);
-                    ctx.notes.insert(
-                        gid.to_string(),
-                        ModuleNote {
-                            module: self.name().to_string(),
-                            note: "Byparr unreachable".to_string(),
-                            replaces: None,
-                        },
-                    );
-                    continue;
-                }
-            };
-
-            let body_text = match resp.text().await {
-                Ok(t) => t,
-                Err(_) => {
-                    self.tracker.mark_handled(gid);
-                    ctx.notes.insert(
-                        gid.to_string(),
-                        ModuleNote {
-                            module: self.name().to_string(),
-                            note: "Byparr unreachable".to_string(),
-                            replaces: None,
-                        },
-                    );
-                    continue;
-                }
-            };
-
-            let parsed = match parse_byparr_response(&body_text) {
-                Ok(p) => p,
-                Err(e) => {
-                    self.tracker.mark_handled(gid);
-                    ctx.notes.insert(
-                        gid.to_string(),
-                        ModuleNote {
-                            module: self.name().to_string(),
-                            note: e,
-                            replaces: None,
-                        },
-                    );
-                    continue;
-                }
-            };
-
-            if !parsed.status.eq_ignore_ascii_case("ok") {
-                self.tracker.mark_handled(gid);
-                let msg = if parsed.message.trim().is_empty() {
-                    "Byparr failed to solve challenge".to_string()
-                } else {
-                    parsed.message
-                };
-                ctx.notes.insert(
-                    gid.to_string(),
-                    ModuleNote {
-                        module: self.name().to_string(),
-                        note: msg,
-                        replaces: None,
-                    },
-                );
-                continue;
-            }
-
-            let Some(solution) = parsed.solution else {
-                self.tracker.mark_handled(gid);
-                ctx.notes.insert(
-                    gid.to_string(),
-                    ModuleNote {
-                        module: self.name().to_string(),
-                        note: "Byparr returned no solution".to_string(),
-                        replaces: None,
-                    },
-                );
-                continue;
-            };
-
-            // Preserve dir, out, header, user-agent from the failed download.
-            let old_opts = ctx.rpc.get_option(gid).await.unwrap_or_default();
-            let mut new_opts = Map::new();
-            if let Some(dir) = old_opts.get("dir").and_then(Value::as_str) {
-                if !dir.is_empty() {
-                    new_opts.insert("dir".to_string(), Value::String(dir.to_string()));
-                }
-            }
-            if let Some(out) = old_opts.get("out").and_then(Value::as_str) {
-                if !out.is_empty() {
-                    new_opts.insert("out".to_string(), Value::String(out.to_string()));
-                }
-            }
-
-            let mut headers: Vec<String> = Vec::new();
-            if let Some(existing_header) = old_opts.get("header") {
-                match existing_header {
-                    Value::String(s) => {
-                        for line in s.lines() {
-                            if !line.trim().is_empty()
-                                && !line.to_ascii_lowercase().starts_with("cookie:")
-                            {
-                                headers.push(line.to_string());
-                            }
-                        }
+        // On Off -> On transition, snapshot already-failed GIDs so failures from
+        // an Off interval are never retried (#229).
+        if !self.was_enabled {
+            self.was_enabled = true;
+            for item in &stopped {
+                if item.get("status").and_then(Value::as_str) == Some("error") {
+                    if let Some(gid) = item.get("gid").and_then(Value::as_str) {
+                        self.tracker.mark_handled(gid);
                     }
-                    Value::Array(arr) => {
-                        for h in arr {
-                            if let Some(s) = h.as_str() {
-                                if !s.trim().is_empty()
-                                    && !s.to_ascii_lowercase().starts_with("cookie:")
-                                {
-                                    headers.push(s.to_string());
-                                }
-                            }
-                        }
-                    }
-                    _ => {}
                 }
             }
-            if let Some(cookie_val) = build_cookie_header(&uri, &solution.cookies) {
-                headers.push(format!("Cookie: {cookie_val}"));
-            }
-            if !headers.is_empty() {
-                new_opts.insert(
-                    "header".to_string(),
-                    Value::Array(headers.into_iter().map(Value::String).collect()),
-                );
-            }
+            return;
+        }
 
-            if !solution.user_agent.trim().is_empty() {
-                new_opts.insert(
-                    "user-agent".to_string(),
-                    Value::String(solution.user_agent.clone()),
-                );
-            } else if let Some(ua) = old_opts.get("user-agent").and_then(Value::as_str) {
-                if !ua.is_empty() {
-                    new_opts.insert("user-agent".to_string(), Value::String(ua.to_string()));
-                }
+        for item in &stopped {
+            if item.get("status").and_then(Value::as_str) != Some("error") {
+                continue;
             }
-
-            match ctx.rpc.add_uri(&[uri], &new_opts).await {
-                Ok(new_gid) => {
-                    let _ = ctx.rpc.remove_download_result(gid).await;
-                    self.tracker.record_retry(gid, &new_gid);
-                    ctx.notes.remove(gid);
-                    ctx.notes.insert(
-                        new_gid,
-                        ModuleNote {
-                            module: self.name().to_string(),
-                            note: "Through Byparr".to_string(),
-                            replaces: Some(gid.to_string()),
-                        },
-                    );
-                }
-                Err(e) => {
-                    self.tracker.mark_handled(gid);
-                    ctx.notes.insert(
-                        gid.to_string(),
-                        ModuleNote {
-                            module: self.name().to_string(),
-                            note: format!("Byparr retry failed: {e}"),
-                            replaces: None,
-                        },
-                    );
-                }
-            }
+            self.handle_failed_item(ctx, item).await;
         }
     }
 }
@@ -473,7 +517,7 @@ mod tests {
     }
 
     #[test]
-    fn retry_once_tracker_prevents_loops() {
+    fn retry_once_tracker_prevents_loops_and_restores_from_notes() {
         let mut tracker = RetryOnceTracker::default();
         assert_eq!(tracker.evaluate("gid1"), RetryDecision::Retry);
 
@@ -484,7 +528,22 @@ mod tests {
             RetryDecision::AlreadyRetriedFailed
         );
 
-        tracker.mark_handled("gid2");
-        assert_eq!(tracker.evaluate("gid2"), RetryDecision::Ignore);
+        let mut persisted = BTreeMap::new();
+        persisted.insert(
+            "gid2".to_string(),
+            ModuleNote {
+                module: "byparr".to_string(),
+                note: "Through Byparr".to_string(),
+                replaces: Some("gid1".to_string()),
+                url: Some("https://example.com/a.bin".to_string()),
+            },
+        );
+        let mut restored = RetryOnceTracker::default();
+        restored.restore_from_notes(&persisted);
+        assert_eq!(restored.evaluate("gid1"), RetryDecision::Ignore);
+        assert_eq!(
+            restored.evaluate("gid2"),
+            RetryDecision::AlreadyRetriedFailed
+        );
     }
 }

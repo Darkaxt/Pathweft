@@ -15,7 +15,7 @@ namespace FileExplorer;
 // make use the approved administrator session (MCP-06), never a prompt.
 internal static partial class McpTools
 {
-    internal static readonly string[] Tools=["get_maintenance","get_maintenance_changes","list_folder","get_file_details","get_folder_size","search_files","get_boots","get_system_changes","get_insights","get_index_status","get_content_status","get_content_state","get_network_usage","get_network_connections","get_controld_status","get_controld_decisions","get_controld_summary","get_controld_rule","set_controld_rule","get_firewall_blocks","set_firewall_block","get_thermals","get_cooler","set_cooler","set_cooler_curve","downloads_list","download_status","download_add","download_pause","download_resume","download_remove","downloads_set_limits"];
+    internal static readonly string[] Tools=["get_maintenance","get_maintenance_changes","list_folder","get_file_details","get_folder_size","search_files","get_boots","get_system_changes","get_insights","get_index_status","get_content_status","get_content_state","get_network_usage","get_network_connections","get_controld_status","get_controld_decisions","get_controld_summary","get_controld_rule","set_controld_rule","get_firewall_blocks","set_firewall_block","get_thermals","get_cooler","set_cooler","set_cooler_curve",..DownloadTools];
     static readonly string[] Categories=["Cleanup","Startup","Services","Windows tweaks","Windows apps","Security check"];
     static readonly string[] Ranged=["last_minutes","from","to","limit"];
     static readonly Dictionary<string,string[]> Allowed=new()
@@ -36,13 +36,7 @@ internal static partial class McpTools
         // THERM-21
         ["get_cooler"]=[],
         ["set_cooler"]=["enabled","mode","gear","level","rpm","profile","temp_source","lights","brightness","light_speed","colours","bands","band_hysteresis","gear_rpm","gear_light","power_on_start","smart_start_stop","suspend_turn_off","follow_cooler_button","laptop_follow","learning","learning_bias","schedule","flydigi_compat"],
-        ["set_cooler_curve"]=["profile","name","points","activate","delete","export","import_code"],
-        // DL-08
-        ["downloads_list"]=[],["download_status"]=["id"],
-        ["download_add"]=["url","urls","torrent","folder"],
-        ["download_pause"]=["id","all"],["download_resume"]=["id","all"],
-        ["download_remove"]=["id","delete_files"],
-        ["downloads_set_limits"]=["id","max_download_kbps","max_upload_kbps"]
+        ["set_cooler_curve"]=["profile","name","points","activate","delete","export","import_code"]
     };
     // Bounded page of rows: the total is always reported, and whether more remain.
     // MCP-09 (owner, 2026-11-24: "If you, the owner of this product, couldn't tell the pagination system in the MCP...
@@ -99,6 +93,7 @@ internal static partial class McpTools
 
     internal static async Task<object> Query(string tool,JsonElement value,CancellationToken cancel)
     {
+        if(DownloadAllowed.ContainsKey(tool))return await QueryDownload(tool,value,cancel);
         if(!Allowed.TryGetValue(tool,out var allowed)||value.ValueKind!=JsonValueKind.Object)throw new ArgumentException("Unknown tool or invalid arguments");
         if(value.EnumerateObject().Select(x=>x.Name).FirstOrDefault(x=>!allowed.Contains(x)) is {} unknown)throw new ArgumentException("Unknown argument: "+unknown);
         var arguments=new Arguments(value);
@@ -134,13 +129,6 @@ internal static partial class McpTools
             case "get_cooler":return await GetCooler(cancel);
             case "set_cooler":return await SetCooler(arguments,cancel);
             case "set_cooler_curve":return await SetCoolerCurve(arguments,cancel);
-            case "downloads_list":return await DownloadsList(cancel);
-            case "download_status":return await DownloadStatus(arguments,cancel);
-            case "download_add":return await DownloadAdd(arguments,cancel);
-            case "download_pause":return await DownloadPause(arguments,cancel);
-            case "download_resume":return await DownloadResume(arguments,cancel);
-            case "download_remove":return await DownloadRemove(arguments,cancel);
-            case "downloads_set_limits":return await DownloadsSetLimits(arguments,cancel);
             case "search_files":
             {
                 string query=arguments.Text("query",true,8192);
@@ -396,7 +384,7 @@ internal static partial class McpTools
             "Content index state of the files directly in this folder (not subfolders): pending, current, stale, failed, unsupported or unavailable; indexed is Unix seconds, 0 if never. Files outside content-indexed folders are not listed.");
     }
 
-    internal static object Definition(string name)=>new
+    internal static object Definition(string name)=>DownloadDefinition(name)??new
     {
         name,
         description=name switch
@@ -424,13 +412,6 @@ internal static partial class McpTools
             "get_cooler"=>"The cooler (Flydigi BS2, BS2 Pro, BS3, BS3 Pro) under Pathweft's own control in its hardware service: the state (off, connected, no_device, thrm_running, suspended), the model, the current and commanded fan speed, the curve temperature, and the settings (mode curve, gear or fixed; the fan curves as [°C, RPM] points with THRM's learned offsets; gear speeds; lights; device options). Read-only.",
             "set_cooler"=>"Asks the owner to change the cooler settings, as on the Cooling tab of Pathweft's Thermals page: enabled (Pathweft controls the cooler; refused while THRM runs), mode, gear and level, rpm (the fixed speed), profile (the active curve, by id or name), temp_source, lights, brightness, light_speed, colours, bands ([min_temp, preset] pairs), band_hysteresis, gear_rpm (four [low, medium, high] rows), gear_light, power_on_start, smart_start_stop, suspend_turn_off, follow_cooler_button (true: let the button turn the curve off and skip automatic reconnect replay), laptop_follow (a Lenovo laptop's own fans follow the cooler's speed, in proportion to each top speed, while the laptop is in its Custom power mode), learning (the curve's points adjust toward the target temperature, as THRM's smart learning) learning_bias (balanced, cooling: only faster, quiet: only slower), schedule (curves by day and time, as THRM's schedules: enabled and rules of name, enabled, weekdays 0..6 with Sunday 0, start and end HH:mm, a start after the end running overnight and equal ones the whole day, and profile; the first matching rule's curve becomes active, outside every rule the active curve stays) and flydigi_compat (gives the cooler's device entries THRM's access rule so Flydigi Space Station cannot open the cooler; off puts the earlier rule back; takes effect after the cooler is plugged in again; it is changed on its own, so send it without any other setting). Give only the settings to change. Pathweft shows its own review window with each setting before and after; nothing changes unless the owner presses Apply. The hardware service then applies or saves the change and Pathweft reads the cooler back: state Confirmed, Not confirmed, Partly applied (part of the change was saved and the rest could not be made; the error says which), Not applied, Nothing to change or Declined (closed, cancelled, or no answer within 10 minutes).",
             "set_cooler_curve"=>"Asks the owner to add, change or delete a fan curve, as the curve editor on the Cooling tab: points ([temp_c, rpm] pairs, rising temperatures, speeds never falling, 0 to 110 °C, 0 to 5,000 RPM), name, activate (make it the active curve) or delete (with profile only; the last curve stays). Without profile a new curve is added and needs points. Changing the points' temperatures clears THRM's learned offsets for that curve. export (alone) returns every saved curve as a B2C1. share code, as THRM's Export, without changing anything; import_code (alone) adds a share code's curves (THRM's codes too) under new ids and unique names and makes its active curve active. Same review window and states as set_cooler.",
-            "downloads_list"=>"Lists downloads in Pathweft's downloads service (id, name, status, size, done, speeds, folder). Read-only; answers that Downloads is off when disabled.",
-            "download_status"=>"Detailed status of one download by id (files, sizes, speeds, error, module note). Read-only.",
-            "download_add"=>"Asks the owner to add one or more URLs/magnet links or a .torrent/.metalink file to Pathweft's downloads service. Nothing changes until Apply.",
-            "download_pause"=>"Asks the owner to pause one download (id) or all downloads (all: true). Nothing changes until Apply.",
-            "download_resume"=>"Asks the owner to resume one download (id) or all downloads (all: true). Nothing changes until Apply.",
-            "download_remove"=>"Asks the owner to remove a download by id (optionally deleting its files with delete_files: true). Nothing changes until Apply.",
-            "downloads_set_limits"=>"Asks the owner to set global or per-download (id) speed limits in KB/s (0 = no limit). Nothing changes until Apply.",
             "get_system_changes"=>"Windows updates and driver/feature changes from Windows' logs plus installed-app changes Pathweft already saved (no new baseline is taken). Defaults to the last 30 days.",
             _=>"Derived findings as in Pathweft's Insights view: memory pressure, large memory holders, sustained CPU, slower Windows startup. Defaults to the last 30 days."
         },
@@ -486,15 +467,9 @@ internal static partial class McpTools
             "port"=>new{type="integer",minimum=0,maximum=65535,description="Remote port"},
             "iface"=>new{type="string",@enum=Interfaces},
             "after"=>new{type="integer",minimum=0,description="Row id to continue after (the previous answer's next_after)"},
-            "id"=>new{type="string",maxLength=64,description="Download id (GID)"},
-            "url"=>new{type="string",maxLength=8192,description="HTTP(S), FTP, SFTP or magnet URL"},
-            "urls"=>new{type="array",minItems=1,maxItems=64,items=new{type="string",maxLength=8192},description="List of URLs or magnet links"},
-            "torrent"=>new{type="string",maxLength=32767,description="Absolute path to a .torrent or .metalink file"},
-            "all" or "delete_files"=>new{type="boolean"},
-            "max_download_kbps" or "max_upload_kbps"=>new{type="integer",minimum=0,description="Speed limit in KB/s (0 = no limit)"},
             _=>(object)new{type="string",format="date-time"}
-        })),required=name switch{"get_maintenance"=>new[]{"category"},"list_folder" or "get_file_details"=>new[]{"path"},"get_content_state"=>new[]{"folder"},"search_files"=>new[]{"query"},"get_controld_rule"=>new[]{"domain"},"set_controld_rule"=>new[]{"domain","action"},"set_firewall_block"=>new[]{"app","direction","block"},"download_status" or "download_remove"=>new[]{"id"},_=>Array.Empty<string>()},additionalProperties=false},
-        // MCP-11: set_ tools and download write tools change things after the owner's Apply; the Control D rule tools reach Control D's service.
-        annotations=new{readOnlyHint=!(name.StartsWith("set_")||name is "download_add" or "download_pause" or "download_resume" or "download_remove" or "downloads_set_limits"),destructiveHint=name.StartsWith("set_")||name is "download_add" or "download_pause" or "download_resume" or "download_remove" or "downloads_set_limits",idempotentHint=!(name.StartsWith("set_")||name is "download_add" or "download_pause" or "download_resume" or "download_remove" or "downloads_set_limits"),openWorldHint=name is "get_controld_rule" or "set_controld_rule"}
+        })),required=name switch{"get_maintenance"=>new[]{"category"},"list_folder" or "get_file_details"=>new[]{"path"},"get_content_state"=>new[]{"folder"},"search_files"=>new[]{"query"},"get_controld_rule"=>new[]{"domain"},"set_controld_rule"=>new[]{"domain","action"},"set_firewall_block"=>new[]{"app","direction","block"},_=>Array.Empty<string>()},additionalProperties=false},
+        // MCP-11: set_ tools change things after the owner's Apply; the Control D rule tools reach Control D's service.
+        annotations=new{readOnlyHint=!name.StartsWith("set_"),destructiveHint=name.StartsWith("set_"),idempotentHint=!name.StartsWith("set_"),openWorldHint=name is "get_controld_rule" or "set_controld_rule"}
     };
 }

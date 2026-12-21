@@ -1,10 +1,12 @@
 #!/usr/bin/env python3
-"""Update vendored aria2-rust crates from an upstream git clone.
+"""Update vendored aria2-rust crates from an exact upstream git commit.
 
-Copies the four crates (aria2, aria2-core, aria2-protocol, aria2-rpc) — their
+Extracts the exact tree of the resolved commit via `git archive` into a
+temporary directory, validates all required crates before replacing anything,
+copies the four crates (aria2, aria2-core, aria2-protocol, aria2-rpc) — their
 Cargo.toml, src/, include/ and build.rs if present, dropping tests/benches/
 examples/docs — plus LICENSE and Cargo.lock into
-native/pathweft-downloads/vendor/aria2-rust/, then checks which files recorded
+native/pathweft-downloads/vendor/aria2-rust/, then prints which files recorded
 in PATHWEFT-CHANGES.md changed upstream and need Pathweft's changes re-applied.
 """
 
@@ -12,10 +14,13 @@ from __future__ import annotations
 
 import argparse
 import hashlib
+import io
 import re
 import shutil
 import subprocess
 import sys
+import tarfile
+import tempfile
 from pathlib import Path
 
 CRATES = ("aria2", "aria2-core", "aria2-protocol", "aria2-rpc")
@@ -41,6 +46,25 @@ def parse_changed_files(changes_md: Path) -> list[str]:
     return files
 
 
+def extract_commit_tree(upstream: Path, commit: str, dest: Path) -> None:
+    archive = subprocess.run(
+        ["git", "-C", str(upstream), "archive", "--format=tar", commit],
+        capture_output=True,
+    )
+    if archive.returncode != 0:
+        err = archive.stderr.decode("utf-8", errors="replace").strip()
+        raise RuntimeError(f"git archive failed for {commit}: {err}")
+    with tarfile.open(fileobj=io.BytesIO(archive.stdout), mode="r:") as tf:
+        tf.extractall(dest, filter="data")
+
+
+def validate_tree(tree_root: Path) -> None:
+    for crate in CRATES:
+        crate_dir = tree_root / crate
+        if not (crate_dir / "Cargo.toml").is_file() or not (crate_dir / "src").is_dir():
+            raise RuntimeError(f"missing required crate files in commit tree: {crate}")
+
+
 def copy_crate(src_crate: Path, dst_crate: Path) -> None:
     if dst_crate.exists():
         shutil.rmtree(dst_crate)
@@ -60,7 +84,7 @@ def copy_crate(src_crate: Path, dst_crate: Path) -> None:
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("upstream", type=Path, help="Path to local aria2-rust git clone")
-    parser.add_argument("commit", help="Commit hash or ref to verify/checkout in upstream")
+    parser.add_argument("commit", help="Commit hash or ref to extract from upstream")
     parser.add_argument(
         "--repo-root",
         type=Path,
@@ -74,9 +98,8 @@ def main() -> int:
         print(f"error: upstream directory not found: {upstream}", file=sys.stderr)
         return 1
 
-    # Verify the requested commit exists in the upstream clone.
     res = subprocess.run(
-        ["git", "-C", str(upstream), "rev-parse", "--verify", args.commit],
+        ["git", "-C", str(upstream), "rev-parse", "--verify", f"{args.commit}^{{commit}}"],
         capture_output=True,
         text=True,
     )
@@ -95,16 +118,25 @@ def main() -> int:
         if p.is_file():
             before_hashes[rel] = sha256_file(p)
 
-    vendor_root.mkdir(parents=True, exist_ok=True)
-    for crate in CRATES:
-        copy_crate(upstream / crate, vendor_root / crate)
+    with tempfile.TemporaryDirectory(prefix="aria2-rust-update-") as tmp_str:
+        tree_root = Path(tmp_str)
+        try:
+            extract_commit_tree(upstream, resolved_commit, tree_root)
+            validate_tree(tree_root)
+        except RuntimeError as exc:
+            print(f"error: {exc}", file=sys.stderr)
+            return 1
 
-    for top_file in ("LICENSE", "Cargo.lock"):
-        src_file = upstream / top_file
-        if src_file.is_file():
-            shutil.copy2(src_file, vendor_root / top_file)
+        vendor_root.mkdir(parents=True, exist_ok=True)
+        for crate in CRATES:
+            copy_crate(tree_root / crate, vendor_root / crate)
 
-    print(f"Updated {vendor_root} from {resolved_commit[:10]}.")
+        for top_file in ("LICENSE", "Cargo.lock"):
+            src_file = tree_root / top_file
+            if src_file.is_file():
+                shutil.copy2(src_file, vendor_root / top_file)
+
+    print(f"Updated {vendor_root} from exact commit {resolved_commit[:10]}.")
     print("\nFiles listed in PATHWEFT-CHANGES.md to review / re-apply:")
     collisions = 0
     for rel in tracked_files:

@@ -19,8 +19,11 @@ internal sealed class DownloadsSettings
     [JsonPropertyName("seeding")] public string Seeding { get; set; } = "none";
     [JsonPropertyName("byparr")] public DownloadsByparrSettings Byparr { get; set; } = new();
 
+    // #238: honor the Windows Downloads known folder (SHGetKnownFolderPath FOLDERID_Downloads).
     internal static string DefaultDir()
     {
+        string known = MainWindow.DownloadsFolder();
+        if (!string.IsNullOrWhiteSpace(known)) return known;
         string user = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
         return string.IsNullOrEmpty(user) ? Path.Combine(Settings.Dir, "Downloads") : Path.Combine(user, "Downloads");
     }
@@ -44,6 +47,10 @@ internal sealed record DownloadItem(
 }
 
 internal sealed record DownloadGlobalStat(long DownloadSpeed, long UploadSpeed, int NumActive, int NumWaiting, int NumStopped);
+internal sealed record DownloadListResult(List<DownloadItem> Items, bool Complete, string Error);
+internal sealed record DownloadDeleteResult(bool Removed, string[] Deleted, (string Path, string Error)[] Failed, string Error);
+
+internal sealed class DownloadUncertainOutcomeException(string message, Exception inner = null) : IOException(message, inner);
 
 internal sealed class DownloadsClient
 {
@@ -51,9 +58,14 @@ internal sealed class DownloadsClient
     internal static string RunKeyPath = @"Software\Microsoft\Windows\CurrentVersion\Run";
     internal static readonly DownloadsClient Shared = new();
 
-    static readonly HttpClient Http = new() { Timeout = TimeSpan.FromSeconds(5) };
+    // #222: loopback-only transport, no proxy, no automatic redirects on secret-bearing POSTs.
+    static readonly HttpClient Http = new(new HttpClientHandler { UseProxy = false, AllowAutoRedirect = false })
+    {
+        Timeout = TimeSpan.FromSeconds(5)
+    };
     static readonly JsonSerializerOptions JsonOpts = new() { WriteIndented = true, PropertyNameCaseInsensitive = true };
 
+    int recoveryAttempts;
     internal string ProfileDir { get; }
     internal string DownloadsDir => Path.Combine(ProfileDir, "downloads");
     internal string RpcPath => Path.Combine(DownloadsDir, "rpc.json");
@@ -122,24 +134,24 @@ internal sealed class DownloadsClient
     internal void SetStartupEntry(bool on)
     {
         if (Settings.Profile != null && RunKeyPath.Equals(@"Software\Microsoft\Windows\CurrentVersion\Run", StringComparison.OrdinalIgnoreCase))
-            return; // never touch the real Run key from an isolated test profile
+            return;
         using var key = Registry.CurrentUser.CreateSubKey(RunKeyPath);
         if (key == null) return;
-        if (on)
-        {
-            string exe = ExecutablePath();
-            key.SetValue(RunValueName, $"\"{exe}\" run --profile \"{ProfileDir}\"");
-        }
-        else
-        {
-            key.DeleteValue(RunValueName, throwOnMissingValue: false);
-        }
+        if (on) key.SetValue(RunValueName, $"\"{ExecutablePath()}\" run --profile \"{ProfileDir}\"");
+        else key.DeleteValue(RunValueName, throwOnMissingValue: false);
     }
 
     internal bool HasStartupEntry()
     {
         using var key = Registry.CurrentUser.OpenSubKey(RunKeyPath);
         return key?.GetValue(RunValueName) is string s && !string.IsNullOrEmpty(s);
+    }
+
+    // #218: start on normal app launch when Downloads is on and not running.
+    internal async Task StartIfEnabledOnLaunchAsync(CancellationToken cancel = default)
+    {
+        if (!Enabled) return;
+        if (!await IsAliveAsync(cancel)) await StartAsync(cancel);
     }
 
     internal async Task<bool> StartAsync(CancellationToken cancel = default)
@@ -170,7 +182,7 @@ internal sealed class DownloadsClient
         var deadline = DateTime.UtcNow.AddSeconds(8);
         while (DateTime.UtcNow < deadline && !cancel.IsCancellationRequested)
         {
-            if (await IsAliveAsync(cancel)) { LastError = null; return true; }
+            if (await IsAliveAsync(cancel)) { LastError = null; recoveryAttempts = 0; return true; }
             await Task.Delay(150, cancel);
         }
         LastError ??= "The downloads service did not answer after starting.";
@@ -229,7 +241,7 @@ internal sealed class DownloadsClient
             string secret = root.GetProperty("secret").GetString();
             int pid = root.TryGetProperty("pid", out var p) && p.TryGetInt32(out int v) ? v : 0;
             string engine = root.TryGetProperty("engine", out var e) ? e.GetString() : "";
-            if (port <= 0 || string.IsNullOrEmpty(secret)) return null;
+            if (port is <= 0 or > 65535 || string.IsNullOrEmpty(secret)) return null;
             return (port, secret, pid, engine);
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or JsonException or KeyNotFoundException)
@@ -238,16 +250,26 @@ internal sealed class DownloadsClient
         }
     }
 
+    // #222: verify rpc.json pid is alive and is pathweft-downloadd before sending secret-bearing RPCs.
+    internal static bool IsDownloaddProcess(int pid)
+    {
+        if (pid <= 0) return false;
+        try
+        {
+            using var p = Process.GetProcessById(pid);
+            if (p.HasExited) return false;
+            return p.ProcessName.Equals("pathweft-downloadd", StringComparison.OrdinalIgnoreCase);
+        }
+        catch (Exception ex) when (ex is ArgumentException or InvalidOperationException or System.ComponentModel.Win32Exception)
+        {
+            return false;
+        }
+    }
+
     internal async Task<bool> IsAliveAsync(CancellationToken cancel = default)
     {
         var info = ReadRpcInfo();
-        if (info == null) return false;
-        if (info.Value.Pid > 0)
-        {
-            try { using var p = Process.GetProcessById(info.Value.Pid); if (p.HasExited) return false; }
-            catch (ArgumentException) { return false; }
-            catch (InvalidOperationException) { return false; }
-        }
+        if (info == null || !IsDownloaddProcess(info.Value.Pid)) return false;
         try
         {
             var res = await CallRawAsync(info.Value.Port, info.Value.Secret, "aria2.getVersion", Array.Empty<object>(), cancel);
@@ -256,34 +278,41 @@ internal sealed class DownloadsClient
         catch { return false; }
     }
 
-    // Review Focus: stale rpc.json after a crash (dead port/pid) -> detect and restart if Enabled.
-    internal async Task<JsonElement?> CallAsync(string method, object[] extraParams = null, CancellationToken cancel = default, bool allowRestart = true)
+    // #218, #224: read calls may recover once per launch on stale rpc.json or transport failure; honor cancellation.
+    internal async Task<JsonElement?> CallReadAsync(string method, object[] extraParams = null, CancellationToken cancel = default, bool allowRestart = true)
     {
         var info = ReadRpcInfo();
-        if (info != null)
+        if (info != null && IsDownloaddProcess(info.Value.Pid))
         {
             try
             {
                 var res = await CallRawAsync(info.Value.Port, info.Value.Secret, method, extraParams ?? Array.Empty<object>(), cancel);
-                if (res.HasValue) { LastError = null; return res; }
+                LastError = null;
+                recoveryAttempts = 0;
+                return res;
             }
+            catch (OperationCanceledException) when (cancel.IsCancellationRequested) { throw; }
             catch (Exception ex) when (ex is HttpRequestException or TaskCanceledException or IOException)
             {
                 LastError = ex.Message;
             }
         }
-        if (allowRestart && Enabled)
+        if (allowRestart && Enabled && recoveryAttempts < 1 && !cancel.IsCancellationRequested)
         {
+            recoveryAttempts++;
             if (await StartAsync(cancel))
             {
                 info = ReadRpcInfo();
-                if (info != null)
+                if (info != null && IsDownloaddProcess(info.Value.Pid))
                 {
                     try
                     {
                         var res = await CallRawAsync(info.Value.Port, info.Value.Secret, method, extraParams ?? Array.Empty<object>(), cancel);
-                        if (res.HasValue) { LastError = null; return res; }
+                        LastError = null;
+                        recoveryAttempts = 0;
+                        return res;
                     }
+                    catch (OperationCanceledException) when (cancel.IsCancellationRequested) { throw; }
                     catch (Exception ex) when (ex is HttpRequestException or TaskCanceledException or IOException)
                     {
                         LastError = ex.Message;
@@ -294,23 +323,67 @@ internal sealed class DownloadsClient
         return null;
     }
 
+    // #224: write calls never retry after dispatch; a lost reply throws DownloadUncertainOutcomeException.
+    internal async Task<JsonElement?> CallWriteAsync(string method, object[] extraParams = null, CancellationToken cancel = default)
+    {
+        var info = ReadRpcInfo();
+        if ((info == null || !IsDownloaddProcess(info.Value.Pid)) && Enabled && recoveryAttempts < 1 && !cancel.IsCancellationRequested)
+        {
+            recoveryAttempts++;
+            await StartAsync(cancel);
+            info = ReadRpcInfo();
+        }
+        if (info == null || !IsDownloaddProcess(info.Value.Pid))
+        {
+            LastError = "The downloads service is not running.";
+            return null;
+        }
+        try
+        {
+            var res = await CallRawAsync(info.Value.Port, info.Value.Secret, method, extraParams ?? Array.Empty<object>(), cancel);
+            LastError = null;
+            recoveryAttempts = 0;
+            return res;
+        }
+        catch (OperationCanceledException) when (cancel.IsCancellationRequested) { throw; }
+        catch (Exception ex) when (ex is HttpRequestException or TaskCanceledException or IOException)
+        {
+            LastError = "Unknown outcome: " + ex.Message;
+            throw new DownloadUncertainOutcomeException("The downloads service reply was lost; the outcome is unknown.", ex);
+        }
+    }
+
+    // #222: validate JSON-RPC 2.0 envelope (id, result or error) on every call; reject redirects and invalid ports.
     internal static async Task<JsonElement?> CallRawAsync(int port, string secret, string method, object[] extraParams, CancellationToken cancel = default)
     {
+        if (port is <= 0 or > 65535) throw new ArgumentOutOfRangeException(nameof(port));
+        string reqId = Guid.NewGuid().ToString("N")[..12];
         var parameters = new object[(extraParams?.Length ?? 0) + 1];
         parameters[0] = "token:" + secret;
         if (extraParams != null) Array.Copy(extraParams, 0, parameters, 1, extraParams.Length);
-        string payload = JsonSerializer.Serialize(new { jsonrpc = "2.0", id = "pw", method, @params = parameters });
+        string payload = JsonSerializer.Serialize(new { jsonrpc = "2.0", id = reqId, method, @params = parameters });
         using var content = new StringContent(payload, Encoding.UTF8, "application/json");
         using var resp = await Http.PostAsync($"http://127.0.0.1:{port}/jsonrpc", content, cancel);
+        if ((int)resp.StatusCode is >= 300 and < 400)
+            throw new HttpRequestException($"Unexpected redirect HTTP {(int)resp.StatusCode} from loopback RPC");
         string body = await resp.Content.ReadAsStringAsync(cancel);
         if (!resp.IsSuccessStatusCode) throw new HttpRequestException($"HTTP {(int)resp.StatusCode}: {body}");
         using var doc = JsonDocument.Parse(body);
-        if (doc.RootElement.TryGetProperty("error", out var err) && err.ValueKind == JsonValueKind.Object)
+        var root = doc.RootElement;
+        if (root.ValueKind != JsonValueKind.Object)
+            throw new InvalidOperationException("Invalid JSON-RPC response envelope.");
+        if (!root.TryGetProperty("id", out var idEl) || idEl.ValueKind != JsonValueKind.String || idEl.GetString() != reqId)
+            throw new InvalidOperationException("Mismatched JSON-RPC response id.");
+        bool hasErr = root.TryGetProperty("error", out var err) && err.ValueKind == JsonValueKind.Object;
+        bool hasRes = root.TryGetProperty("result", out var result);
+        if (hasErr)
         {
             string msg = err.TryGetProperty("message", out var m) ? m.GetString() : "RPC error";
             throw new InvalidOperationException(msg);
         }
-        return doc.RootElement.TryGetProperty("result", out var result) ? result.Clone() : null;
+        if (!hasRes)
+            throw new InvalidOperationException("JSON-RPC response contained neither result nor error.");
+        return result.Clone();
     }
 
     internal Dictionary<string, DownloadModuleNote> ReadModules()
@@ -336,7 +409,7 @@ internal sealed class DownloadsClient
 
     internal async Task<DownloadGlobalStat> GetGlobalStatAsync(CancellationToken cancel = default, bool allowRestart = true)
     {
-        var r = await CallAsync("aria2.getGlobalStat", null, cancel, allowRestart);
+        var r = await CallReadAsync("aria2.getGlobalStat", null, cancel, allowRestart);
         if (r is not { ValueKind: JsonValueKind.Object } obj) return null;
         return new DownloadGlobalStat(
             ParseLong(obj, "downloadSpeed"),
@@ -346,63 +419,132 @@ internal sealed class DownloadsClient
             (int)ParseLong(obj, "numStopped"));
     }
 
-    internal async Task<List<DownloadItem>> ListAllAsync(CancellationToken cancel = default, bool allowRestart = true)
+    // #231: page tellActive/tellWaiting/tellStopped until all rows are read; mark incomplete if a page fails.
+    internal async Task<DownloadListResult> ListAllPagedAsync(CancellationToken cancel = default, bool allowRestart = true)
     {
-        var active = await CallAsync("aria2.tellActive", null, cancel, allowRestart);
+        var active = await CallReadAsync("aria2.tellActive", null, cancel, allowRestart);
         if (active == null) return null;
-        var waiting = await CallAsync("aria2.tellWaiting", [0, 200], cancel, false);
-        var stopped = await CallAsync("aria2.tellStopped", [0, 200], cancel, false);
         var modules = ReadModules();
         var list = new List<DownloadItem>();
-        void AddArray(JsonElement? arr)
+        bool complete = true;
+        string error = null;
+
+        void AddArray(JsonElement arr)
         {
-            if (arr is not { ValueKind: JsonValueKind.Array } a) return;
-            foreach (var el in a.EnumerateArray()) list.Add(ParseItem(el, modules));
+            foreach (var el in arr.EnumerateArray()) list.Add(ParseItem(el, modules));
         }
-        AddArray(active);
-        AddArray(waiting);
-        AddArray(stopped);
-        return list;
+
+        if (active.Value.ValueKind == JsonValueKind.Array) AddArray(active.Value);
+
+        async Task PageMethod(string method)
+        {
+            const int pageSize = 200;
+            for (int offset = 0; ; offset += pageSize)
+            {
+                var page = await CallReadAsync(method, [offset, pageSize], cancel, allowRestart: false);
+                if (page is not { ValueKind: JsonValueKind.Array } arr)
+                {
+                    complete = false;
+                    error ??= LastError ?? $"Failed to read {method} at offset {offset}.";
+                    break;
+                }
+                int count = arr.GetArrayLength();
+                AddArray(arr);
+                if (count < pageSize) break;
+            }
+        }
+
+        await PageMethod("aria2.tellWaiting");
+        await PageMethod("aria2.tellStopped");
+        return new DownloadListResult(list, complete, error);
     }
+
+    internal async Task<List<DownloadItem>> ListAllAsync(CancellationToken cancel = default, bool allowRestart = true) =>
+        (await ListAllPagedAsync(cancel, allowRestart))?.Items;
 
     internal async Task<DownloadItem> TellStatusAsync(string gid, CancellationToken cancel = default)
     {
-        var r = await CallAsync("aria2.tellStatus", [gid], cancel);
+        var r = await CallReadAsync("aria2.tellStatus", [gid], cancel);
         return r is { ValueKind: JsonValueKind.Object } obj ? ParseItem(obj, ReadModules()) : null;
     }
 
     internal async Task<string> AddUriAsync(string uri, Dictionary<string, string> options = null, CancellationToken cancel = default)
     {
         object[] args = options is { Count: > 0 } ? [new[] { uri }, options] : [new[] { uri }];
-        var r = await CallAsync("aria2.addUri", args, cancel);
+        var r = await CallWriteAsync("aria2.addUri", args, cancel);
         return r?.ValueKind == JsonValueKind.String ? r.Value.GetString() : null;
     }
 
     internal async Task<string> AddTorrentFileAsync(string path, Dictionary<string, string> options = null, CancellationToken cancel = default)
     {
+        if (!File.Exists(path)) throw new FileNotFoundException("Torrent or metalink file not found.", path);
         string b64 = Convert.ToBase64String(await File.ReadAllBytesAsync(path, cancel));
         bool metalink = path.EndsWith(".metalink", StringComparison.OrdinalIgnoreCase) || path.EndsWith(".meta4", StringComparison.OrdinalIgnoreCase);
         if (metalink)
         {
             object[] mArgs = options is { Count: > 0 } ? [b64, options] : [b64];
-            var mr = await CallAsync("aria2.addMetalink", mArgs, cancel);
+            var mr = await CallWriteAsync("aria2.addMetalink", mArgs, cancel);
             return mr?.ValueKind == JsonValueKind.Array && mr.Value.GetArrayLength() > 0 ? mr.Value[0].GetString() : null;
         }
         object[] tArgs = options is { Count: > 0 } ? [b64, Array.Empty<string>(), options] : [b64];
-        var tr = await CallAsync("aria2.addTorrent", tArgs, cancel);
+        var tr = await CallWriteAsync("aria2.addTorrent", tArgs, cancel);
         return tr?.ValueKind == JsonValueKind.String ? tr.Value.GetString() : null;
     }
 
-    internal Task<JsonElement?> PauseAsync(string gid, CancellationToken cancel = default) => CallAsync("aria2.pause", [gid], cancel);
-    internal Task<JsonElement?> UnpauseAsync(string gid, CancellationToken cancel = default) => CallAsync("aria2.unpause", [gid], cancel);
-    internal Task<JsonElement?> PauseAllAsync(CancellationToken cancel = default) => CallAsync("aria2.pauseAll", null, cancel);
-    internal Task<JsonElement?> UnpauseAllAsync(CancellationToken cancel = default) => CallAsync("aria2.unpauseAll", null, cancel);
-    internal Task<JsonElement?> RemoveAsync(string gid, CancellationToken cancel = default) => CallAsync("aria2.remove", [gid], cancel);
-    internal Task<JsonElement?> RemoveResultAsync(string gid, CancellationToken cancel = default) => CallAsync("aria2.removeDownloadResult", [gid], cancel);
-    internal Task<JsonElement?> PurgeResultsAsync(CancellationToken cancel = default) => CallAsync("aria2.purgeDownloadResult", null, cancel);
-    internal Task<JsonElement?> ChangeOptionAsync(string gid, Dictionary<string, string> options, CancellationToken cancel = default) => CallAsync("aria2.changeOption", [gid, options], cancel);
-    internal Task<JsonElement?> ChangeGlobalOptionAsync(Dictionary<string, string> options, CancellationToken cancel = default) => CallAsync("aria2.changeGlobalOption", [options], cancel);
-    internal Task<JsonElement?> GetGlobalOptionAsync(CancellationToken cancel = default) => CallAsync("aria2.getGlobalOption", null, cancel);
+    internal Task<JsonElement?> PauseAsync(string gid, CancellationToken cancel = default) => CallWriteAsync("aria2.pause", [gid], cancel);
+    internal Task<JsonElement?> UnpauseAsync(string gid, CancellationToken cancel = default) => CallWriteAsync("aria2.unpause", [gid], cancel);
+    internal Task<JsonElement?> PauseAllAsync(CancellationToken cancel = default) => CallWriteAsync("aria2.pauseAll", null, cancel);
+    internal Task<JsonElement?> UnpauseAllAsync(CancellationToken cancel = default) => CallWriteAsync("aria2.unpauseAll", null, cancel);
+    internal Task<JsonElement?> RemoveAsync(string gid, CancellationToken cancel = default) => CallWriteAsync("aria2.remove", [gid], cancel);
+    internal Task<JsonElement?> RemoveResultAsync(string gid, CancellationToken cancel = default) => CallWriteAsync("aria2.removeDownloadResult", [gid], cancel);
+    internal Task<JsonElement?> PurgeResultsAsync(CancellationToken cancel = default) => CallWriteAsync("aria2.purgeDownloadResult", null, cancel);
+    internal Task<JsonElement?> ChangeOptionAsync(string gid, Dictionary<string, string> options, CancellationToken cancel = default) => CallWriteAsync("aria2.changeOption", [gid, options], cancel);
+    internal Task<JsonElement?> ChangeGlobalOptionAsync(Dictionary<string, string> options, CancellationToken cancel = default) => CallWriteAsync("aria2.changeGlobalOption", [options], cancel);
+    internal Task<JsonElement?> GetGlobalOptionAsync(CancellationToken cancel = default) => CallReadAsync("aria2.getGlobalOption", null, cancel);
+
+    // #225: wait until engine reports stopped/removed, delete only listed files inside item.Dir (+ .aria2), report failures.
+    internal async Task<DownloadDeleteResult> RemoveAndDeleteAsync(string gid, bool deleteFiles, CancellationToken cancel = default)
+    {
+        var item = await TellStatusAsync(gid, cancel);
+        if (item == null) return new DownloadDeleteResult(false, [], [], $"Download {gid} was not found.");
+
+        if (item.Status is "active" or "waiting" or "paused")
+        {
+            await RemoveAsync(gid, cancel);
+            var deadline = DateTime.UtcNow.AddSeconds(5);
+            while (DateTime.UtcNow < deadline && !cancel.IsCancellationRequested)
+            {
+                var current = await TellStatusAsync(gid, cancel);
+                if (current == null || current.Status is "removed" or "complete" or "error") { item = current ?? item; break; }
+                await Task.Delay(100, cancel);
+            }
+        }
+
+        var deleted = new List<string>();
+        var failed = new List<(string Path, string Error)>();
+        if (deleteFiles && !string.IsNullOrWhiteSpace(item.Dir))
+        {
+            string baseDir = Path.TrimEndingDirectorySeparator(Path.GetFullPath(item.Dir)) + Path.DirectorySeparatorChar;
+            foreach (string raw in item.Files)
+            {
+                if (string.IsNullOrWhiteSpace(raw)) continue;
+                string full;
+                try { full = Path.GetFullPath(raw); } catch { continue; }
+                if (!full.StartsWith(baseDir, StringComparison.OrdinalIgnoreCase)) continue;
+                foreach (string target in new[] { full, full + ".aria2" })
+                {
+                    if (!File.Exists(target)) continue;
+                    try { File.Delete(target); deleted.Add(target); }
+                    catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { failed.Add((target, ex.Message)); }
+                }
+            }
+        }
+
+        try { await RemoveResultAsync(gid, cancel); }
+        catch (InvalidOperationException) { }
+        string err = failed.Count > 0 ? "Could not delete: " + string.Join("; ", failed.Select(f => $"{Path.GetFileName(f.Path)} ({f.Error})")) : null;
+        return new DownloadDeleteResult(true, deleted.ToArray(), failed.ToArray(), err);
+    }
 
     // DL-09: diagnostics ZIP holds the downloads count only (no URL, no file name).
     internal async Task<int> GetDiagnosticsCountAsync(CancellationToken cancel = default)
@@ -433,9 +575,10 @@ internal sealed class DownloadsClient
             foreach (var f in fl.EnumerateArray())
             {
                 string p = Str(f, "path");
+                bool selected = !f.TryGetProperty("selected", out var sel) || sel.ValueKind != JsonValueKind.String || sel.GetString() != "false";
                 if (!string.IsNullOrEmpty(p))
                 {
-                    files.Add(p);
+                    if (selected) files.Add(p);
                     name ??= Path.GetFileName(p);
                 }
                 else if (name == null && f.TryGetProperty("uris", out var uris) && uris.ValueKind == JsonValueKind.Array && uris.GetArrayLength() > 0)

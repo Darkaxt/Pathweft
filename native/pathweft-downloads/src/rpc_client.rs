@@ -16,6 +16,7 @@ impl RpcClient {
     pub fn new(port: u16, secret: &str) -> Result<Self, String> {
         let http = reqwest::Client::builder()
             .timeout(Duration::from_secs(10))
+            .redirect(reqwest::redirect::Policy::none())
             .no_proxy()
             .build()
             .map_err(|e| format!("failed to build RPC HTTP client: {e}"))?;
@@ -49,14 +50,38 @@ impl RpcClient {
             .await
             .map_err(|e| format!("RPC {method} invalid JSON (HTTP {status}): {e}"))?;
 
-        if let Some(err) = payload.get("error") {
+        if !status.is_success() {
+            return Err(format!("RPC {method} returned HTTP {status}"));
+        }
+        let Some(obj) = payload.as_object() else {
+            return Err(format!("RPC {method} response is not a JSON object"));
+        };
+        if let Some(err) = obj.get("error") {
             return Err(format!("RPC {method} error: {err}"));
         }
-        Ok(payload.get("result").cloned().unwrap_or(Value::Null))
+        obj.get("result")
+            .cloned()
+            .ok_or_else(|| format!("RPC {method} response missing result field"))
     }
 
     pub async fn get_version(&self) -> Result<Value, String> {
-        self.call("aria2.getVersion", vec![]).await
+        let res = self.call("aria2.getVersion", vec![]).await?;
+        if !res.is_object() {
+            return Err("aria2.getVersion result is not a JSON object".to_string());
+        }
+        Ok(res)
+    }
+
+    pub async fn save_session(&self) -> Result<Value, String> {
+        self.call("aria2.saveSession", vec![]).await
+    }
+
+    pub async fn get_global_stat(&self) -> Result<Value, String> {
+        self.call("aria2.getGlobalStat", vec![]).await
+    }
+
+    pub async fn tell_status(&self, gid: &str) -> Result<Value, String> {
+        self.call("aria2.tellStatus", vec![json!(gid)]).await
     }
 
     pub async fn shutdown(&self) -> Result<Value, String> {
@@ -81,6 +106,23 @@ impl RpcClient {
             .call("aria2.tellStopped", vec![json!(offset), json!(num)])
             .await?;
         Ok(val.as_array().cloned().unwrap_or_default())
+    }
+
+    /// Page through `aria2.tellStopped` until all stopped entries are retrieved (#231).
+    pub async fn tell_stopped_all(&self) -> Result<Vec<Value>, String> {
+        const PAGE_SIZE: i64 = 100;
+        let mut all = Vec::new();
+        let mut offset: i64 = 0;
+        loop {
+            let page = self.tell_stopped(offset, PAGE_SIZE).await?;
+            let count = page.len() as i64;
+            all.extend(page);
+            if count < PAGE_SIZE {
+                break;
+            }
+            offset += count;
+        }
+        Ok(all)
     }
 
     pub async fn get_option(&self, gid: &str) -> Result<BTreeMap<String, Value>, String> {

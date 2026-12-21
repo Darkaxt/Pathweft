@@ -390,6 +390,7 @@ public partial class App : Application
         sizeSaver.Tick += (_, _) => Task.Run(() => { SizeCache.SaveIfChanged(); HashCache.SaveIfChanged(); }); // off the UI thread: up to 50 000 lines
         sizeSaver.Start();
         Search.ContentIndexing.Start(); // CONTENT-04: catches up on indexed folders shortly after the window is up
+        _ = DownloadsClient.Shared.StartIfEnabledOnLaunchAsync(); // DL-03 (#218): start downloads service on launch when enabled
         ControlDCollector.Apply(); // CTRLD-03: collects Control D's activity log while it is on in Settings
         // MAINT-109: programs update by themselves; never in a test copy (PATHWEFT_PROFILE) or a verification run.
         if(string.IsNullOrEmpty(Environment.GetEnvironmentVariable("PATHWEFT_PROFILE"))&&!e.Args.Any(a=>a.StartsWith("--verify")))PackageAutoUpdate.Start();

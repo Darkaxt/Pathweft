@@ -116,11 +116,14 @@ impl Settings {
         }
     }
 
-    /// Map the seeding mode to `(seed-time, seed-ratio)` option values.
+    /// Map the seeding mode to `(seed-time, seed-ratio)` option values (#227).
+    /// - `none`: `seed-time=0` (do not seed after completion)
+    /// - `ratio1`: `seed-ratio=1.0` with no time limit (`seed-time` unset)
+    /// - `hour1`: `seed-time=60` with no ratio limit (`seed-ratio=0`)
     pub fn seeding_options(&self) -> (Option<&'static str>, Option<&'static str>) {
         match self.seeding.trim().to_ascii_lowercase().as_str() {
             "ratio1" => (None, Some("1.0")),
-            "hour1" => (Some("60"), None),
+            "hour1" => (Some("60"), Some("0")),
             _ => (Some("0"), None),
         }
     }
@@ -162,7 +165,7 @@ impl Settings {
             "--continue=true".to_string(),
             format!("--log={}", log_path.to_string_lossy()),
             "--log-max-size=5M".to_string(),
-            "--log-max-files=5".to_string(),
+            "--log-max-files=4".to_string(),
             "--quiet=true".to_string(),
             "--show-console-readout=false".to_string(),
             "--summary-interval=0".to_string(),
@@ -249,7 +252,7 @@ mod tests {
         assert!(argv.contains(&"--max-overall-upload-limit=0".to_string()));
         assert!(argv.contains(&"--seed-ratio=1.0".to_string()));
         assert!(argv.contains(&"--log-max-size=5M".to_string()));
-        assert!(argv.contains(&"--log-max-files=5".to_string()));
+        assert!(argv.contains(&"--log-max-files=4".to_string()));
     }
 
     #[test]
@@ -269,7 +272,7 @@ mod tests {
         assert_eq!(opts.get("max-overall-download-limit").map(String::as_str), Some("0"));
         assert_eq!(opts.get("max-overall-upload-limit").map(String::as_str), Some("128K"));
         assert_eq!(opts.get("seed-time").map(String::as_str), Some("60"));
-        assert!(!opts.contains_key("seed-ratio"));
+        assert_eq!(opts.get("seed-ratio").map(String::as_str), Some("0"));
 
         let none = Settings {
             seeding: "none".to_string(),
