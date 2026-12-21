@@ -179,6 +179,7 @@ internal sealed partial class CoolingView : Grid
             settingsLink.ToolTip = "The lights, the cooler options, Sensors, Schedules, Share curves, Device information and Import THRM settings, in Settings → Thermals → Cooler";
             settingsLink.Click += (_, _) => (Window.GetWindow(this) as MainWindow)?.OpenCoolerSettings();
             DockPanel.SetDock(settingsLink, Dock.Right); DockPanel.SetDock(connection, Dock.Right);
+            AddCoolingTests(bar);
             top.Children.Add(settingsLink); top.Children.Add(connection); top.Children.Add(bar);
             Children.Add(top);
         }

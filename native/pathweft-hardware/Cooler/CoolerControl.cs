@@ -14,8 +14,13 @@ internal sealed partial class CoolerControl : IDisposable
 
     private readonly string path;
     private readonly ServiceLog log;
-    private readonly Func<ICoolerLink> open;
+    private readonly CoolerOpener open;
     private readonly string thrmPipe;
+    // THERM-53: BS1 BLE address memory (in-memory only), unknown-family 15-min scan throttle, and USB unresponsive flag.
+    private static readonly TimeSpan UnknownBleScanInterval = TimeSpan.FromMinutes(15);
+    private ulong? lastBleAddress;
+    private long lastBleScanAt;
+    private bool bs1Unresponsive;
     private readonly object sync = new();
     private readonly BlockingCollection<Action> work = new();
     private readonly CancellationTokenSource stop = new();
@@ -93,7 +98,7 @@ internal sealed partial class CoolerControl : IDisposable
 
     /// open is null when no device may be opened (console mode without --cooler-fake); thrmPipe replaces the THRM process
     /// check for verification.
-    public CoolerControl(string directory, ServiceLog log, Func<ICoolerLink> open, string thrmPipe, ILaptopFirmware laptopFirmware = null,
+    public CoolerControl(string directory, ServiceLog log, CoolerOpener open, string thrmPipe, ILaptopFirmware laptopFirmware = null,
         IFlydigiHost flydigiHost = null)
     {
         if (flydigiHost != null) flydigi = new FlydigiCompat(flydigiHost, directory);
@@ -113,11 +118,12 @@ internal sealed partial class CoolerControl : IDisposable
     }
 
     /// Called by the sampler after every reading (once a second).
-    public void Sample(Reading reading)
+    public void Sample(Reading reading, string cpuName = null)
     {
         lock (sync)
         {
             latest = reading;
+            benefitSampleCpu = cpuName;
             sampleAt = Stopwatch.GetTimestamp();
             sampleSeq++;
         }
@@ -132,12 +138,15 @@ internal sealed partial class CoolerControl : IDisposable
             "cooler_test_temperature" => TestTemperature(),
             "cooler_diagnostics" => Diagnostics(),
             "cooler_set" => Run(() => Set(request)),
-            "cooler_curve" => Run(() => Curve(request)),
-            "cooler_import" => Run(() => Import(request)),
+            "cooler_curve" => Run(() => { RefuseDuringTest(); return Curve(request); }),
+            "cooler_import" => Run(() => { RefuseDuringTest(); return Import(request); }),
             "cooler_device" => Run(() => DeviceInfo(request)),
-            "cooler_maintenance" => Run(() => Maintenance(request)),
+            "cooler_maintenance" => Run(() => { RefuseDuringTest(); return Maintenance(request); }),
+            "cooler_firmware" => Firmware(request),
+            "cooler_benefit" => Run(() => BenefitRequest(request)),
+            "noise_lease" => Run(() => NoiseLeaseRequest(request)),
             "cooler_debug" => DebugSnapshot(),
-            "cooler_debug_send" => Run(() => DebugSend(request)),
+            "cooler_debug_send" => Run(() => { RefuseDuringTest(); return DebugSend(request); }),
             "cooler_timeline" => Timeline.Query(Sampler.Time(request, "from"), Sampler.Time(request, "to")),
             // Verification only (console instance with a fake THRM pipe): the service's power events.
             "cooler_power" when thrmPipe != null => Power(request),
@@ -183,6 +192,9 @@ internal sealed partial class CoolerControl : IDisposable
             {
                 ok = true, enabled = config.Enabled, state, error = Errors(), thrm_running = thrmRunning,
                 model = d?.Model, firmware = d?.Firmware, tier = d?.Tier,
+                family = d == null ? null : (d.IsBs1 ? "bs1" : "bs23"),
+                transport = d == null ? null : (d.Transport == CoolerTransport.Ble ? "ble" : "usb"),
+                bs1_unresponsive = bs1Unresponsive,
                 current_rpm = s?.CurrentRpm, target_rpm = s?.TargetRpm, realtime = s?.Realtime, gear = s?.Gear > 0 ? CoolerConfig.Gears[s.Gear - 1] : null,
                 control_temp = config.Mode == "curve" && controlTemp > 0 ? controlTemp : (int?)null,
                 commanded_rpm = lastTarget >= 0 ? lastTarget : (int?)null,
@@ -243,12 +255,13 @@ internal sealed partial class CoolerControl : IDisposable
             }
             try
             {
-                if (work.TryTake(out var action, 1000, stop.Token)) action();
+                if (work.TryTake(out var action, testLease != null ? 50 : 1000, stop.Token)) action();
                 while (work.TryTake(out action)) action();
             }
             catch (OperationCanceledException) { break; }
         }
         // THERM-28: a shutdown whose outputs were not stopped yet (no device then) is applied before the device is closed.
+        EndTest(shutDown ? "shutdown" : "service_stopped");
         if (shutDown && !outputsStopped) StopOutputs();
         SaveLearned(force: true);
         Release(handBack: false);
@@ -262,6 +275,7 @@ internal sealed partial class CoolerControl : IDisposable
         lock (sync) cfg = config;
         if (shutDown) { SetState("shutdown"); return; }
         CheckThrm();
+        if (StepTest()) return;
         cfg = ApplySchedule(cfg);
         EnsureFlydigi(cfg);
         // THERM-28 (THRM maybeRecoverFromSystemResume): a long gap between steps with no recent frame from the cooler means the
@@ -425,19 +439,52 @@ internal sealed partial class CoolerControl : IDisposable
         lock (sync) thrmRunning = running;
     }
 
-    private void Connect()
+    /// THERM-53 (THRM device.go): family-memory BLE scan permission rule.
+    internal static bool ShouldAllowBleScan(bool manual, string lastFamily, bool hasScannedBefore, TimeSpan sinceLastScan)
+    {
+        if (manual) return true;
+        if (lastFamily == "bs23") return false;
+        if (lastFamily == "bs1") return true;
+        return !hasScannedBefore || sinceLastScan >= UnknownBleScanInterval;
+    }
+
+    private void Connect(bool manual = false)
     {
         if (open == null) { connectFailure = "This instance opens no cooler."; SetState("no_device"); Schedule(null); return; }
-        ICoolerLink link;
+        string lastFamily;
+        lock (sync) lastFamily = config.LastFamily;
+        bool allowBle = ShouldAllowBleScan(manual, lastFamily, lastBleScanAt != 0,
+            lastBleScanAt == 0 ? TimeSpan.Zero : Stopwatch.GetElapsedTime(lastBleScanAt));
+        if (allowBle && !manual && lastFamily == null) lastBleScanAt = Stopwatch.GetTimestamp();
+
+        CoolerOpenResult result;
         connectFailure = "No cooler was found. Check that it is plugged in.";
-        try { link = open(); }
+        try { result = open(allowBle, lastBleAddress); }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
-            link = null;
+            result = new(null);
             connectFailure = "The cooler could not be opened: " + ex.Message;
             log.Write("Cooler: open failed: " + ex.Message);
         }
-        if (link == null) { SetState("no_device"); Schedule(null); return; }
+        if (result.Bs1Unresponsive)
+        {
+            const string msg = "The BS1 cooler over USB did not respond. Unplug and replug it.";
+            lock (sync) { bs1Unresponsive = true; error = msg; }
+            connectFailure = msg;
+            SetState("unresponsive");
+            Schedule("Cooler: BS1 USB HID did not respond to probe; unplug and replug it.");
+            return;
+        }
+        if (result.BleUnavailable)
+        {
+            lock (sync) bs1Unresponsive = false;
+            connectFailure = "Bluetooth unavailable";
+            SetState("no_device");
+            Schedule("Cooler: Bluetooth unavailable.");
+            return;
+        }
+        var link = result.Link;
+        if (link == null) { lock (sync) bs1Unresponsive = false; SetState("no_device"); Schedule(null); return; }
         var next = new CoolerDevice(link, log);
         lock (sync) next.SetDebugCapture(config.DebugMode);
         try { next.Query(); }
@@ -458,12 +505,22 @@ internal sealed partial class CoolerControl : IDisposable
             return;
         }
         if (shutDown) { next.Dispose(); return; }
+        if (result.BleAddress.HasValue) lastBleAddress = result.BleAddress;
+        string fam = next.IsBs1 ? "bs1" : "bs23";
+        bool saveFamily = false;
+        CoolerConfig snapshot = null;
         lock (sync)
         {
-            device = next; state = "connected"; error = null; lightsError = null;
+            device = next; state = "connected"; error = null; lightsError = null; bs1Unresponsive = false;
             connectedSampleSeq = sampleSeq;
             replayDeferred = !replayNextConnection && config.FollowCoolerButton;
             replayNextConnection = false;
+            if (config.LastFamily != fam) { config.LastFamily = fam; saveFamily = true; snapshot = config; }
+        }
+        if (saveFamily)
+        {
+            try { snapshot.Save(path); }
+            catch (IOException ex) { log.Write("Cooler: saving last device family failed: " + ex.Message); }
         }
         Timeline.Add(CoolerTimeline.Mode, CoolerTimeline.DeviceConnected);
         reconnectIndex = 0;
@@ -472,7 +529,7 @@ internal sealed partial class CoolerControl : IDisposable
         lastTarget = -1;
         connectFailure = null;
         connectedAt = Stopwatch.GetTimestamp();
-        log.Write($"Cooler: connected {next.Model} (firmware {next.Firmware ?? "unknown"}, tier {next.Tier}).");
+        log.Write($"Cooler: connected {next.Model} via {next.TransportName} (firmware {next.Firmware ?? "unknown"}, tier {next.Tier}).");
     }
 
     private void Schedule(string reason)
@@ -490,6 +547,7 @@ internal sealed partial class CoolerControl : IDisposable
     /// does not stay at a stale realtime speed; then closes the device.
     private void Release(bool handBack)
     {
+        EndTest("disconnected");
         var d = device;
         if (d == null) return;
         if (handBack && !d.Broken)

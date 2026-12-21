@@ -108,6 +108,8 @@ internal sealed class CoolerConfig
     public FnQConfig FnQ { get; set; } = new();
     /// THERM-52 (THRM debugMode): verbose service logging and bounded 100-frame HID capture. Off by default.
     public bool DebugMode { get; set; }
+    // THERM-53: the protocol family last connected ("bs23" or "bs1"), for THRM's reconnect rules; not the transport.
+    public string LastFamily { get; set; }
 
     public static int[][] DefaultCurve() =>
     [

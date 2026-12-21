@@ -1,6 +1,13 @@
 # The recent releases' notes, newest first, shown by What's new (WhatsNewWindow.cs); older ones are in whatsnew\*.txt.
 # "## version | date | title", then the notes: "- " a point, a line in ** ** a heading, anything else a paragraph.
 
+## 1.1.257 | 2026-12-21 | BS1 coolers, firmware updates, the cooling-benefit test and quick controls
+- **Quick controls**: a panel like Windows quick settings, from the thermals tray menu, the thermals flyout or an optional shortcut: tiles for the cooler (automatic control, mode, smart start/stop, lights, RTSS overlay, laptop fans) and Pathweft (taskbar readout, thermal alerts, Control D, firewall Protect), a speed slider and live readings.
+- **Cooling benefit** (Cooling tab): with a steady load running, Pathweft steps the cooler from 1,000 to 4,000 RPM and shows how much each step lowers your temperatures or raises the power your PC can draw, then puts your fan mode back.
+- **Noise profile** (Cooling tab): measures how much louder the cooler gets at each speed with your microphone, so learning and the cooling benefit can weigh noise.
+- **BS1 coolers**: the Flydigi BS1 works over USB and Bluetooth.
+- **Firmware update** (Device information, with Debug mode on): flashes cooler firmware from Flydigi, THRM or a file, asking before every step.
+
 ## 1.1.256 | 2026-12-21 | Cooler maintenance, sensor recovery and a debug console
 - **Cooler maintenance** (Cooler settings, Device information): Initialize, Clear initialization latch and Factory re-initialize, each asked first; afterwards Pathweft sends your cooler settings back and lists every step.
 - **Temperature monitoring**: when readings go stale or fail, Pathweft reopens its sensor reader by itself; the Cooling tab warns and offers Reinitialize temperature monitoring, and Device information has Test sensors (and Reinstall PawnIO when its installer is on the PC).

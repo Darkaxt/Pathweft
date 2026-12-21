@@ -54,6 +54,7 @@ public partial class MainWindow
     {
         VerifyThermalsLearning40(check);
         VerifyRtss48(check);
+        await VerifyFirmware54Async(check);
         string exe = Environment.GetEnvironmentVariable("PATHWEFT_VERIFY_HARDWARE_EXE"), pipe = Environment.GetEnvironmentVariable("PATHWEFT_VERIFY_HARDWARE_PIPE"),
             data = Environment.GetEnvironmentVariable("PATHWEFT_VERIFY_HARDWARE_DATA"), thrmPipe = Environment.GetEnvironmentVariable("PATHWEFT_VERIFY_THRM_PIPE");
         if (!File.Exists(exe) || string.IsNullOrEmpty(pipe) || string.IsNullOrEmpty(data) || string.IsNullOrEmpty(thrmPipe))
@@ -691,6 +692,10 @@ public partial class MainWindow
 
             await VerifyAccentReservationAfterRestart(coolerLog, check);
             await VerifyMaintenanceAndDebug(coolerLog, check);
+            await VerifyBs1(coolerLog, check);
+            await VerifyQuickControlsAsync(check);
+            VerifyCoolingTests(check);
+            await VerifyCoolingTestLease(data, check);
 
             // THERM-28 on the restarted instance: the fan stop itself takes 800 ms to be accepted and is never answered. The stop
             // still ends within its one time limit (not 800 ms plus a full answer wait) and reports what it could not do.
@@ -698,6 +703,7 @@ public partial class MainWindow
                 File.WriteAllText(coolerLog + ".slowstop", "");
                 await CoolerClient.SetAsync(new { enabled = true }, CancellationToken.None);
                 bool backOn = await UntilAsync(async () => (await CoolerStatusNow()) is { State: "connected" }, 30000);
+                var shutdownTestOwner = await BeginCoolingTestForShutdown(check); // THERM-55: a test running at shutdown
                 int stopMark = SharedLines(coolerLog).Length;
                 var stopClock = Stopwatch.StartNew();
                 using (var c = new CancellationTokenSource(10000)) await HardwareClient.Shared.RequestAsync("cooler_power", new { @event = "shutdown" }, c.Token);
@@ -705,6 +711,7 @@ public partial class MainWindow
                 CoolerInfo afterSlowStop = null;
                 bool reported = await UntilAsync(async () => (afterSlowStop = await CoolerStatusNow()) is { State: "shutdown", Error: { } e } && e.Contains("failed"), 5000);
                 bool stopSent = SharedLines(coolerLog)[stopMark..].Any(f => f.Contains("\"cmd\":\"21\"") && f.Contains("\"payload\":\"0000"));
+                await VerifyCoolingTestShutdownAfter(shutdownTestOwner, coolerLog, stopMark, check);
                 File.Delete(coolerLog + ".slowstop");
                 check(backOn && stopSent && stopTook < 1500 && reported,
                     $"THERM-28 a fan stop the cooler is slow to accept and never answers still ends within the shutdown time limit ({stopTook} ms) and is reported: " + afterSlowStop?.Error);

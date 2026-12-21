@@ -278,6 +278,8 @@ internal static class MaintenanceWorker
         if(request.Action=="process-metadata")
             return JsonSerializer.Serialize(PerformanceProcessMetadataReader.ReadElevated(JsonSerializer.Deserialize<PerformanceProcessIdentity[]>(request.Id)??throw new InvalidDataException("Missing process identities"),cancel));
         if(request.Action=="reinstall-pawnio")return JsonSerializer.Serialize(await Task.Run(()=>PawnIoMaintenance.Execute(cancel),cancel));
+        if(request.Action=="install-cooler-winusb")return JsonSerializer.Serialize(await Task.Run(()=>FileExplorer.Thermals.CoolerFirmwareDriverMaintenance.Install(),cancel));
+        if(request.Action=="remove-cooler-winusb")return JsonSerializer.Serialize(await Task.Run(()=>FileExplorer.Thermals.CoolerFirmwareDriverMaintenance.Remove(),cancel));
         if(request.Action=="restore-point")return await WindowsAction("RestorePoint",cancel:cancel);
         // Administrator leftovers of a removed app (MAINT-36): the worker re-scans with the same identity and
         // removes only requested items it finds again, after its own .reg backup inside the profile's folder.

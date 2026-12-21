@@ -231,6 +231,7 @@ public static class Agent
         });
         // THERM-43: the cooler's hotkeys, on this UI thread too.
         if(thermals.CoolerHotkeys)Thermals.CoolerHotkeys.Start();
+        Thermals.QuickControlsHotkeys.Start(); // QUICK-01: registers its shortcut only while it is on in Settings
         waiting=ThreadPool.RegisterWaitForSingleObject(stop,(_,_)=>app.Dispatcher.BeginInvoke(()=>app.Shutdown()),null,-1,true);
         app.ShutdownMode=System.Windows.ShutdownMode.OnExplicitShutdown;
         app.Exit+=(_,_)=>
@@ -238,7 +239,7 @@ public static class Agent
             ready.Reset();
             if(hookThread!=null){PostThreadMessage(hookThreadId,0x12,IntPtr.Zero,IntPtr.Zero);hookThread.Join(2000);} // WM_QUIT: unhooked on their thread
             accentWatcher.Dispose();
-            Thermals.ThermalsHost.Stop();Thermals.CoolerHotkeys.Stop();StartMenu.StartMenuHost.Stop();waiting.Unregister(null);stop.Dispose();ready.Dispose();
+            Thermals.ThermalsHost.Stop();Thermals.CoolerHotkeys.Stop();Thermals.QuickControlsHotkeys.Stop();StartMenu.StartMenuHost.Stop();waiting.Unregister(null);stop.Dispose();ready.Dispose();
             File.Delete(OwnerPath);
             single.ReleaseMutex();single.Dispose();Log("stopped");
         };

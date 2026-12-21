@@ -10,6 +10,9 @@ internal sealed partial class CoolerControl
 {
     private object Set(JsonElement r)
     {
+        if (testLease != null && Choice(r, "connection", ["connect", "disconnect"]) is "disconnect"
+            && r.EnumerateObject().All(p => p.Name is "op" or "v" or "connection")) EndTest("disconnected");
+        RefuseDuringTest();
         if (Str(r, "accent_rgb") is string accent) return SetAccent(r, accent);
         // Audit issue 100: the compatibility changes device entries outside the cooler, so it is changed on its own, checked before
         // anything else (a connection change or enabled included) so a refused request leaves everything as it was.
@@ -242,7 +245,17 @@ internal sealed partial class CoolerControl
     {
         string text = Str(r, "text") ?? throw new CoolerException("text is THRM's config.json content");
         CoolerConfig next;
-        lock (sync) next = CoolerConfig.FromThrm(text, config);
+        lock (sync)
+        {
+            next = CoolerConfig.FromThrm(text, config);
+            if (config.Tuning.NoiseProfileAt is { } measured)
+            {
+                // An import without a noise profile should not erase a Pathweft measurement; a different imported
+                // profile must not inherit the measurement time of the local points it displaced.
+                if (next.Tuning.NoiseProfile.Length == 0) next.Tuning.NoiseProfile = config.Tuning.NoiseProfile;
+                if (next.Tuning.NoiseProfile.SequenceEqual(config.Tuning.NoiseProfile)) next.Tuning.NoiseProfileAt = measured;
+            }
+        }
         bool live = device != null && next.Enabled && replayed && !shutDown;
         if (live)
         {
@@ -422,7 +435,7 @@ internal sealed partial class CoolerControl
         nextConnect = 0;
         if (device == null)
         {
-            Connect();
+            Connect(manual: true);
             if (device == null) throw new CoolerException(connectFailure ?? "No cooler was found. Check that it is plugged in.");
         }
         ArmReplayAfterSetting();

@@ -25,6 +25,7 @@ internal sealed class CoolerTuning
     public int RampDown { get; set; } = 160;
     /// THERM-31 (THRM noiseProfile, noiseWeight): the measured noise profile weights the learning's slower steps; 0 ignores it.
     public NoisePoint[] NoiseProfile { get; set; } = [];
+    public DateTimeOffset? NoiseProfileAt { get; set; }
     public int NoiseWeight { get; set; } = 4;
 }
 

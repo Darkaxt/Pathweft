@@ -57,7 +57,7 @@ internal sealed partial class CoolingView
             var chip = PerformanceDetailBar.Chip(text, tone); if (tip != null) chip.ToolTip = tip; chips.Children.Add(chip);
         }
         void Setting(string text, string tone, string tip = null) => Add(text, tone, tip, setting: true);
-        connection.Visibility = info is { Enabled: true, State: "connected" or "disconnected" or "no_device" } ? Visibility.Visible : Visibility.Collapsed;
+        connection.Visibility = info is { Enabled: true, State: "connected" or "disconnected" or "no_device" or "unresponsive" } ? Visibility.Visible : Visibility.Collapsed;
         deviceInfo.Visibility = info?.State == "connected" ? Visibility.Visible : Visibility.Collapsed;
         if (info?.State != "connected") devicePanel.Visibility = Visibility.Collapsed;
         connection.Content = info?.State == "connected" ? "Disconnect" : "Connect";
@@ -65,9 +65,12 @@ internal sealed partial class CoolingView
             : "Connects to the cooler now; if it fails, the reason shows below";
         FillRecovery();
         if (info == null) { flydigiCompat.Visibility = flydigiState.Visibility = flydigiUndo.Visibility = Visibility.Collapsed; Add("Hardware service not running", "RiskHigh", HardwareClient.Shared.LastError, both: true); return; }
-        string tone = info.State switch { "connected" => "NetworkAllowed", "thrm_running" or "no_device" => "TransferWarn", _ => "Muted" };
-        Add(CoolerClient.StateText(info.State), tone, info.State == "thrm_running" ? "Close THRM: two programs must never drive the cooler at once" : null, both: true);
+        string tone = info.State switch { "connected" => "NetworkAllowed", "thrm_running" or "no_device" => "TransferWarn", "unresponsive" => "RiskHigh", _ => "Muted" };
+        string stateTip = info.State == "thrm_running" ? "Close THRM: two programs must never drive the cooler at once"
+            : info.State == "unresponsive" ? "The BS1 cooler did not respond over USB. Unplug and replug it." : null;
+        Add(CoolerClient.StateText(info.State), tone, stateTip, both: true);
         if (info.Model != null) Add(info.Model, "Muted", info.Firmware != null ? "Firmware " + info.Firmware : null, both: true);
+        if (info.TransportLabel != null) Add(info.TransportLabel, "Muted", null, both: true);
         string N(int v) => v.ToString("N0", CultureInfo.CurrentCulture);
         if (info.CurrentRpm is int rpm) Add("Fan " + N(rpm) + " RPM", "Accent");
         if (info.TargetRpm is int target && target != info.CurrentRpm) Add("Target " + N(target) + " RPM", "Accent", "The speed the cooler is heading for");
@@ -78,7 +81,8 @@ internal sealed partial class CoolingView
         if (info.LightBand is int band && info.Config?.Bands is { } b && band < b.Length) Setting($"Lights preset {b[band].Preset}", "Muted", $"From {b[band].MinTemp}°C");
         // S207: the cooler's ceiling on its power now, as THRM reads it from the status, when it is below 4,000 RPM.
         if (info.Connected && info.TopRpm is int top && top < 4000)
-            Add($"Top {top:N0} RPM", "TransferWarn", info.Model is "BS2" or "BS3" ? "This cooler model tops out at 3,300 RPM"
+            Add($"Top {top:N0} RPM", "TransferWarn", info.IsBs1 ? "BS1 can reach up to 3,000 RPM in overclock mode."
+                : info.Model is "BS2" or "BS3" ? "This cooler model tops out at 3,300 RPM"
                 : $"On its power now the cooler reaches {top:N0} RPM; a USB-C PD charger of 27 W or more unlocks 4,000 RPM");
         if (info.Config?.LaptopFollow == true && info.Laptop is { } laptop)
         {
@@ -125,6 +129,7 @@ internal sealed partial class CoolingView
     void Fill()
     {
         var cfg = info?.Config;
+        FillFirmwareVisibility();
         foreach (UIElement child in Children) if (child != Children[0] && child != chips && child != recoveryRow) child.IsEnabled = cfg != null;
         if (settingsPage) FillLights(cfg);
         // Audit issue 115: in the settings layout the first row is the switch and Import, which need the service too.
@@ -207,6 +212,13 @@ internal sealed partial class CoolingView
             startStopOn.IsChecked = cfg.SmartStartStop is "immediate" or "delayed";
             startStopRow.Visibility = startStopOn.IsChecked == true ? Visibility.Visible : Visibility.Collapsed;
             if (startStopOn.IsChecked == true) startStop.SelectedItem = startStop.Items.Cast<Choice>().FirstOrDefault(c => c.Id == cfg.SmartStartStop);
+            // THERM-53: hide controls the BS1 lacks (lights, gear speeds, smart start/stop, gear light, maintenance).
+            bool bs1 = info?.IsBs1 == true;
+            Visibility bs23Only = bs1 ? Visibility.Collapsed : Visibility.Visible;
+            lights.Visibility = brightness.Visibility = brightnessText.Visibility = speedPill.Visibility = lightControls.Visibility = bs23Only;
+            editSpeeds.Visibility = gearLight.Visibility = startStopOn.Visibility = bs23Only;
+            maintInit.Visibility = maintClearLatch.Visibility = maintFactoryReset.Visibility = bs23Only;
+            if (bs1) { speedsPanel.Visibility = Visibility.Collapsed; startStopRow.Visibility = Visibility.Collapsed; }
         }
         finally { filling = false; }
         Buttons();

@@ -10,7 +10,7 @@
     <AssemblyName>Pathweft</AssemblyName>
     <Product>Pathweft</Product>
     <Company>Darkaxt</Company>
-    <Version>1.1.256</Version>
+    <Version>1.1.257</Version>
     <!-- WPF windows without their own Icon use this one, so every window gets it -->
     <ApplicationIcon>app.ico</ApplicationIcon>
     <ApplicationManifest>app.manifest</ApplicationManifest>
@@ -97,6 +97,15 @@
     <Compile Include="native\pathweft-hardware\DriveData.cs" Condition="'$(Configuration)' == 'Debug'" />
     <!-- THERM-40: and its thermal response filter, steady observer and learning math. -->
     <Compile Include="native\pathweft-hardware\Cooler\CoolerLearning.cs" Condition="'$(Configuration)' == 'Debug'" />
+    <!-- THERM-54: and its firmware image, catalogue, ISP protocol and job service, with fakes. -->
+    <Compile Include="native\pathweft-hardware\Cooler\CoolerFirmwareImage.cs" Condition="'$(Configuration)' == 'Debug'" />
+    <Compile Include="native\pathweft-hardware\Cooler\CoolerFirmwareCatalog.cs" Condition="'$(Configuration)' == 'Debug'" />
+    <Compile Include="native\pathweft-hardware\Cooler\CoolerFirmwareIsp.cs" Condition="'$(Configuration)' == 'Debug'" />
+    <Compile Include="native\pathweft-hardware\Cooler\CoolerFirmwareService.cs" Condition="'$(Configuration)' == 'Debug'" />
+    <!-- THERM-55, THERM-56: and its cooling-benefit run, analysis and text report. -->
+    <Compile Include="native\pathweft-hardware\Cooler\CoolerBenefitAnalysis.cs" Condition="'$(Configuration)' == 'Debug'" />
+    <Compile Include="native\pathweft-hardware\Cooler\CoolerBenefitRun.cs" Condition="'$(Configuration)' == 'Debug'" />
+    <Compile Include="native\pathweft-hardware\Cooler\CoolerBenefitText.cs" Condition="'$(Configuration)' == 'Debug'" />
     <None Include="vendor\**\*.txt" Exclude="vendor\Office\licenses\**\*" CopyToOutputDirectory="PreserveNewest" />
     <None Update="vendor\Marked\LICENSE.md" CopyToOutputDirectory="PreserveNewest" />
     <None Update="vendor\Performance\source-manifest.json" CopyToOutputDirectory="PreserveNewest" />

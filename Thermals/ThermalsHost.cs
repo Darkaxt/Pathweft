@@ -288,6 +288,7 @@ internal sealed class ThermalsHost : IDisposable
         CoolerItems();
         menu.Items.Add(new ToolStripSeparator());
         Item("Details", ToggleFlyout);
+        Item("Quick controls", () => QuickControlsWindow.Toggle(this)); // QUICK-01
         Item("Task Manager", OpenTaskManager);
         Item("Spike log", ShowSpikeLog).Enabled = File.Exists(SpikeLogPath);
         Item("Settings", () => Route(SettingsRequest));

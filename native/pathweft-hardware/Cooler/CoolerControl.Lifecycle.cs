@@ -32,6 +32,7 @@ internal sealed partial class CoolerControl
         {
             try
             {
+                EndTest("suspended");
                 CoolerConfig cfg;
                 lock (sync) cfg = config;
                 if (device != null && !device.Broken && cfg.SuspendTurnOff)
@@ -41,7 +42,7 @@ internal sealed partial class CoolerControl
                     log.Write("Cooler: going to sleep; turning the fan, lights and gear light off.");
                     if (Try("fan off before sleep", () => device.SetRpm(0))) log.Write("Cooler: fan off before sleep: done.");
                     if (device.HasLightStrip && Try("lights off before sleep", device.LightsOff)) log.Write("Cooler: lights off before sleep: done.");
-                    if (Try("gear light off before sleep", () => device.SetGearLight(false))) log.Write("Cooler: gear light off before sleep: done.");
+                    if (!device.IsBs1 && Try("gear light off before sleep", () => device.SetGearLight(false))) log.Write("Cooler: gear light off before sleep: done.");
                 }
                 else log.Write(device == null || device.Broken ? "Cooler: going to sleep with no cooler connected." : "Cooler: going to sleep; the fan and lights stay as they are (Fan and lights off while asleep is off).");
                 // THRM resumeReconnectWanted: the cooler is taken back after a wake only if Pathweft was driving it.
@@ -126,7 +127,7 @@ internal sealed partial class CoolerControl
         lastQuietTry = Stopwatch.GetTimestamp();
         if (open == null) return;
         ICoolerLink link;
-        try { link = open(); }
+        try { link = open(false, lastBleAddress)?.Link; }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { return; }
         if (link == null) return;
         using var quiet = new CoolerDevice(link, log);
@@ -153,6 +154,7 @@ internal sealed partial class CoolerControl
         {
             try
             {
+                EndTest("shutdown");
                 SaveLearned(force: true);
                 // Closed, so a later request only saves its settings and nothing drives the cooler until the service restarts.
                 Release(handBack: false);
@@ -194,6 +196,7 @@ internal sealed partial class CoolerControl
     /// on the Cooling tab (the curve or a fixed speed gives way to the gear).
     private void FnQChanged(int raw)
     {
+        if (testLease != null) return;
         CoolerConfig cfg;
         CoolerDevice d;
         lock (sync) { cfg = config; d = device; }

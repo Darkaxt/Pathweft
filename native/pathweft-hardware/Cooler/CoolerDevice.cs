@@ -73,16 +73,29 @@ internal sealed class CoolerDevice : IDisposable
     private volatile bool debugCapture;
     private long debugSeq;
 
+    // THERM-53: BS1 command-side stopped flag and 3 s heartbeat state.
+    private bool bs1Stopped;
+    private int bs1HeartbeatTick;
+    private readonly Timer bs1Heartbeat;
+
     public CoolerDevice(ICoolerLink link, ServiceLog log)
     {
         this.link = link;
         this.log = log;
         Product = link.Product;
-        Model = CoolerProtocol.Model(link.Product);
+        Family = link.Family;
+        Transport = link.Transport;
+        Model = IsBs1 ? "BS1" : CoolerProtocol.Model(link.Product);
         reader = new Thread(ReadLoop) { IsBackground = true, Name = "Cooler reader" };
         reader.Start();
+        if (IsBs1)
+            bs1Heartbeat = new Timer(_ => Bs1HeartbeatTick(), null, Bs1Protocol.HeartbeatIntervalMs, Bs1Protocol.HeartbeatIntervalMs);
     }
 
+    public CoolerFamily Family { get; }
+    public CoolerTransport Transport { get; }
+    public string TransportName => Transport == CoolerTransport.Ble ? "Bluetooth" : "USB";
+    public bool IsBs1 => Family == CoolerFamily.Bs1;
     public string Model { get; }
     public string Firmware { get; private set; }
     /// THERM-30: the last device read (Query), with its unanswered commands.
@@ -90,17 +103,17 @@ internal sealed class CoolerDevice : IDisposable
     public int Tier { get; private set; }
     public ushort Product { get; }
     /// The top speed the cooler reports it can reach on its power now (CoolerProtocol.TopRpm).
-    public int TopRpm => CoolerProtocol.TopRpm(Product, Status?.MaxCode ?? -1, GearTable);
+    public int TopRpm => IsBs1 ? 3000 : CoolerProtocol.TopRpm(Product, Status?.MaxCode ?? -1, GearTable);
     public bool Broken => broken;
     /// Why the link was given up, for the log and the status (null while it works).
     public string LostReason { get; private set; }
     /// THRM's HasLightStrip: only the Pro HID models have a programmable light strip.
-    public bool HasLightStrip => Product is CoolerProtocol.Bs2Pro or CoolerProtocol.Bs3Pro;
+    public bool HasLightStrip => !IsBs1 && Product is CoolerProtocol.Bs2Pro or CoolerProtocol.Bs3Pro;
     /// THERM-50: controller maintenance is only supported on the BS2/BS3 family.
-    public bool SupportsMaintenance => Product is CoolerProtocol.Bs2 or CoolerProtocol.Bs2Pro or CoolerProtocol.Bs3 or CoolerProtocol.Bs3Pro;
+    public bool SupportsMaintenance => !IsBs1 && Product is CoolerProtocol.Bs2 or CoolerProtocol.Bs2Pro or CoolerProtocol.Bs3 or CoolerProtocol.Bs3Pro;
     /// THERM-29 (THRM device/query.go manualGearLimitLocked): the gears this cooler can select: four slots, three on a
     /// standard BS3 (it acknowledges a fourth without switching to it), and no more than its controller tier allows.
-    public int GearLimit => Math.Min(Product == CoolerProtocol.Bs3 ? 3 : 4, Tier > 0 ? CoolerProtocol.MaxGearRpmGear(Tier) : 4);
+    public int GearLimit => IsBs1 ? 4 : Math.Min(Product == CoolerProtocol.Bs3 ? 3 : 4, Tier > 0 ? CoolerProtocol.MaxGearRpmGear(Tier) : 4);
     /// A valid frame arrived within the last 3 s (THRM's HasRecentHIDResponse).
     public bool Alive { get { lock (health) return lastRx != 0 && Stopwatch.GetElapsedTime(lastRx) <= AliveWindow; } }
     /// Issue 108: a status frame within the alive window; other frames keep the link alive but measure nothing.
@@ -114,6 +127,15 @@ internal sealed class CoolerDevice : IDisposable
     {
         lock (control)
         {
+            if (IsBs1)
+            {
+                CoolerHidInfo bs1Hid;
+                try { bs1Hid = link.Describe(); }
+                catch (Exception ex) when (ex is IOException or InvalidOperationException) { bs1Hid = null; }
+                Info = new(DateTimeOffset.UtcNow, null, null, null, null, null, null, 4, null,
+                    Status?.CurrentRpm, Status?.TargetRpm, [.. Bs1Protocol.NominalGearRpm], null, null, bs1Hid, []);
+                return;
+            }
             var errors = new List<string>();
             byte[] Read(byte command, int length)
             {
@@ -193,6 +215,7 @@ internal sealed class CoolerDevice : IDisposable
     public void SetRpm(int rpm)
     {
         if (rpm is < 0 or > MaxRpm) throw new CoolerException("RPM must be 0.." + MaxRpm);
+        if (IsBs1) { SetBs1Rpm(rpm); return; }
         lock (control)
         {
             bool fromZero, first;
@@ -312,9 +335,20 @@ internal sealed class CoolerDevice : IDisposable
     public void SelectGear(int gear, int rpm)
     {
         if (gear is < 1 or > 4) throw new CoolerException("gear must be 1..4");
-        if (rpm is < 800 or > MaxRpm) throw new CoolerException("gear RPM must be 800..5000");
+        if (!IsBs1 && rpm is < 800 or > MaxRpm) throw new CoolerException("gear RPM must be 800..5000");
         lock (control)
         {
+            if (IsBs1)
+            {
+                MarkOwnManual();
+                try
+                {
+                    WriteBs1(Bs1Protocol.GearFrame(gear));
+                    lock (state) { realtime = false; bs1Stopped = false; commanded = null; generation++; }
+                }
+                finally { MarkOwnManual(); }
+                return;
+            }
             if (gear > GearLimit)
                 throw new CoolerException(gear == 4 && GearLimit == 3 && Product == CoolerProtocol.Bs3
                     ? "This cooler has three gears." : $"This cooler's controller cannot select gear {gear}.");
@@ -349,6 +383,7 @@ internal sealed class CoolerDevice : IDisposable
 
     public void SetGearLight(bool on)
     {
+        if (IsBs1) return;
         lock (control)
         {
             lock (state) if (gearLight == on) return;
@@ -357,16 +392,24 @@ internal sealed class CoolerDevice : IDisposable
         }
     }
 
-    public void SetPowerOnStart(bool on) { lock (control) Require(Cmd.PowerOnStart, [(byte)(on ? 1 : 2)], 1); }
+    public void SetPowerOnStart(bool on)
+    {
+        lock (control)
+        {
+            if (IsBs1) { WriteBs1(Bs1Protocol.PowerOnStartFrame(on)); return; }
+            Require(Cmd.PowerOnStart, [(byte)(on ? 1 : 2)], 1);
+        }
+    }
 
     /// 0 off, 1 immediate, 2 delayed.
     public void SetSmartStartStop(int mode)
     {
+        if (IsBs1) return;
         if (mode is < 0 or > 2) throw new CoolerException("smart start/stop must be off, immediate or delayed");
         lock (control) Require(Cmd.SmartStartStop, [(byte)mode], 1);
     }
 
-    public void SetRgbEnabled(bool on) { lock (control) RgbEnable(on); }
+    public void SetRgbEnabled(bool on) { if (IsBs1) return; lock (control) RgbEnable(on); }
 
     private void RgbEnable(bool on)
     {
@@ -379,6 +422,7 @@ internal sealed class CoolerDevice : IDisposable
     /// THERM-30 (THRM device/rgb.go): the same program as the last one committed is not sent again while the strip is on.
     public bool UploadLights(byte[] program, Action beforeUpload = null, Action beforeCommit = null)
     {
+        if (IsBs1) return false;
         if (program.Length != CoolerLights.ProgramLength) throw new ArgumentException("light program length");
         lock (control)
         {
@@ -405,6 +449,7 @@ internal sealed class CoolerDevice : IDisposable
     /// Native firmware preset 1..5 (0 stops); used by the temperature-coloured light mode. Not flash-backed.
     public void SetPreset(int preset, bool activate)
     {
+        if (IsBs1) return;
         if (preset is < 0 or > 5) throw new CoolerException("preset must be 0..5");
         lock (control)
         {
@@ -417,7 +462,7 @@ internal sealed class CoolerDevice : IDisposable
         }
     }
 
-    public void LightsOff() { lock (control) { lock (state) lastProgram = null; Require(Cmd.RgbPreset, [0], 1); RgbEnable(false); } }
+    public void LightsOff() { if (IsBs1) return; lock (control) { lock (state) lastProgram = null; Require(Cmd.RgbPreset, [0], 1); RgbEnable(false); } }
 
     /// THERM-50 (THRM internal/device/maintenance.go): controller maintenance (initialize, clear_latch, factory_reset).
     /// Registers the waiter before writing, rejects bad checksum/empty/unexpected status, times out at 900 ms, never retries.
@@ -682,7 +727,7 @@ internal sealed class CoolerDevice : IDisposable
 
     private bool Silent()
     {
-        lock (health) return lastStatusAt != 0 && lastRx != 0 && Stopwatch.GetElapsedTime(lastRx) >= SilenceTimeout;
+        lock (health) return lastStatusAt != 0 && lastRx != 0 && Stopwatch.GetElapsedTime(lastRx) >= link.SilenceTimeout;
     }
 
     private void Lose(string reason)
@@ -740,7 +785,7 @@ internal sealed class CoolerDevice : IDisposable
             if (answeredAt != 0 && answeredAt <= deadline) return true;
             var elapsed = Stopwatch.GetElapsedTime(start);
             if (elapsed >= ReadyTimeout) return false;
-            if (elapsed >= TimeSpan.FromMilliseconds(350)
+            if (!IsBs1 && elapsed >= TimeSpan.FromMilliseconds(350)
                 && (lastQuery == 0 || Stopwatch.GetElapsedTime(lastQuery) >= TimeSpan.FromMilliseconds(750)))
             {
                 lastQuery = Stopwatch.GetTimestamp();
@@ -792,8 +837,16 @@ internal sealed class CoolerDevice : IDisposable
 
     private void OnStatus(byte[] p)
     {
-        int code = p[0] >> 4;
-        var next = new CoolerStatus(CoolerProtocol.SelectedGear(p[0]), (p[1] & 1) != 0, p[3] | p[4] << 8, p[5] | p[6] << 8, CoolerProtocol.MaxGearOf(code), code, DateTimeOffset.UtcNow, p[1]);
+        CoolerStatus next;
+        if (IsBs1)
+        {
+            if (!Bs1Protocol.TryDecodeStatus(p, Transport, out next)) return;
+        }
+        else
+        {
+            int code = p[0] >> 4;
+            next = new CoolerStatus(CoolerProtocol.SelectedGear(p[0]), (p[1] & 1) != 0, p[3] | p[4] << 8, p[5] | p[6] << 8, CoolerProtocol.MaxGearOf(code), code, DateTimeOffset.UtcNow, p[1]);
+        }
         List<TaskCompletionSource<CoolerStatus>> matched = new();
         lock (state)
         {
@@ -810,11 +863,92 @@ internal sealed class CoolerDevice : IDisposable
         foreach (var done in matched) done.TrySetResult(next);
     }
 
+    /// THERM-53: BS1 realtime speed with enter-realtime (23 + 50 ms) and zero-to-positive kick (max(target,1700) + 450 ms).
+    private void SetBs1Rpm(int rpm)
+    {
+        lock (control)
+        {
+            bool needEnter, fromZero;
+            lock (state)
+            {
+                if (realtime && commanded == rpm) return;
+                fromZero = bs1Stopped && rpm > 0;
+                needEnter = !realtime || fromZero;
+            }
+            try
+            {
+                if (needEnter)
+                {
+                    WriteBs1(Bs1Protocol.EnterRealtimeFrame());
+                    Pause(Bs1Protocol.EnterRealtimeWaitMs);
+                    if (broken || stopping) throw new CoolerException("BS1 disconnected during realtime entry.");
+                    if (fromZero)
+                    {
+                        int kick = Math.Max(rpm, Bs1Protocol.WakeRpm);
+                        WriteBs1(Bs1Protocol.RealtimeRpmFrame(kick));
+                        Pause(Bs1Protocol.WakeKickWaitMs);
+                        if (broken || stopping) throw new CoolerException("BS1 disconnected during zero-to-positive kick.");
+                    }
+                }
+                WriteBs1(Bs1Protocol.RealtimeRpmFrame(rpm));
+                lock (state) { realtime = true; bs1Stopped = rpm == 0; commanded = rpm; }
+            }
+            catch (CoolerException)
+            {
+                lock (state) { realtime = false; commanded = null; }
+                throw;
+            }
+        }
+    }
+
+    /// THERM-53: BS1 3 s heartbeat: in gear send 45 only; in realtime send 23 on even ticks and 45 on odd ticks.
+    private void Bs1HeartbeatTick()
+    {
+        if (stopping || broken || sealedForShutdown) return;
+        if (!Monitor.TryEnter(control, 200)) return;
+        try
+        {
+            if (stopping || broken || sealedForShutdown) return;
+            int idx = bs1HeartbeatTick++;
+            bool inRealtime;
+            lock (state) inRealtime = realtime;
+            byte[] frame = inRealtime && idx % 2 == 0 ? Bs1Protocol.EnterRealtimeFrame() : Bs1Protocol.KeepaliveFrame();
+            WriteBs1(frame);
+        }
+        catch (CoolerException ex)
+        {
+            Lose("BS1 heartbeat failed: " + ex.Message);
+        }
+        finally { Monitor.Exit(control); }
+    }
+
+    /// Sends one raw BS1 frame (wrapping in the 32-byte USB envelope when Transport == Usb). Caller holds `control`.
+    private void WriteBs1(byte[] frame)
+    {
+        if (broken) throw new CoolerException("The cooler is disconnected.");
+        if (sealedForShutdown) throw new CoolerException("The cooler is stopped for shutdown.");
+        bool shutdownCall = OnShutdownThread;
+        if (shutdownRequested && !shutdownCall) throw Cancelled();
+        int writeMs = 2000;
+        if (shutdownCall && (writeMs = ShutdownLeftMs()) <= 0) throw ShutdownLimit();
+        byte[] wire = Transport == CoolerTransport.Usb ? Bs1Protocol.BuildUsbReport(frame) : frame;
+        try
+        {
+            link.Write(wire, writeMs, shutdownCall ? CancellationToken.None : abort.Token);
+            Record(true, true, wire);
+            RecordDebug(true, wire);
+            log.Debug($"BS1 TX 0x{frame[2]:X2} ({TransportName}, {wire.Length} B)");
+        }
+        catch (IOException) when (shutdownRequested && !shutdownCall) { throw Cancelled(); }
+        catch (IOException ex) { throw new CoolerException("BS1 write failed: " + ex.Message); }
+    }
+
     private static byte[] Le16(int value) => [(byte)value, (byte)(value >> 8)];
 
     public void Dispose()
     {
         stopping = true;
-        if (Thread.CurrentThread != reader) reader.Join(3000);
+        bs1Heartbeat?.Dispose();
+        if (Thread.CurrentThread != reader) reader.Join(IsBs1 && Transport == CoolerTransport.Usb ? Bs1Protocol.HidCloseWaitMs : 3000);
     }
 }

@@ -240,6 +240,7 @@ internal sealed partial class CoolingView
         BuildMaintenance();
         BuildSensorMaintenance();
         BuildDebug();
+        BuildFirmware();
     }
 
     async Task ImportShared()

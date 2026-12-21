@@ -124,6 +124,13 @@ public partial class SettingsWindow
         ThermalsShortcut("Automatic control on or off", ThermalsHotkeyAutoKey, v.HotkeyAuto, FileExplorer.Thermals.CoolerHotkeys.AutoDefault);
         ThermalsShortcut("Next curve", ThermalsHotkeyCurveKey, v.HotkeyCurve, FileExplorer.Thermals.CoolerHotkeys.CurveDefault);
 
+        // QUICK-01: the quick controls panel's optional shortcut.
+        var qc = FileExplorer.Thermals.QuickControlsConfig.Read();
+        ThermalsHeading("Quick controls");
+        ThermalsHelperCheck("Quick controls hotkey", FileExplorer.Thermals.QuickControlsConfig.HotkeyOnKey, qc.HotkeyEnabled,
+            "A shortcut that opens the quick controls panel from any program.");
+        ThermalsShortcut("Open quick controls", FileExplorer.Thermals.QuickControlsConfig.HotkeyKey, qc.Hotkey, FileExplorer.Thermals.QuickControlsConfig.HotkeyDefault);
+
         AddRtssSettings(v);
 
         // THERM-20: the cooler control lives in the hardware service (cooler.json), not in thermals.txt.

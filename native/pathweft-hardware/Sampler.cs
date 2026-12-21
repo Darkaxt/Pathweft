@@ -164,7 +164,7 @@ internal sealed class Sampler
                         samples++;
                         Keep("Data size", () => dataBytes = new DirectoryInfo(directory).EnumerateFiles().Sum(f => f.Length));
                     }
-                    cooler?.Sample(reading);
+                    cooler?.Sample(reading, cpuName);
                 }
                 catch (Exception ex)
                 {
@@ -405,7 +405,8 @@ internal sealed class Sampler
         string operation = request.GetProperty("op").GetString();
         if (operation is "sensor_test" or "sensor_recover") return QueueTemperature(operation == "sensor_recover");
         // Cooler operations can wait on the device for seconds: they never hold the sampler's lock.
-        if (cooler != null && request.GetProperty("op").GetString() is string op && op.StartsWith("cooler_", StringComparison.Ordinal))
+        if (cooler != null && request.GetProperty("op").GetString() is string op
+            && (op.StartsWith("cooler_", StringComparison.Ordinal) || op == "noise_lease"))
             return cooler.Dispatch(request);
         // THERM-36, THERM-37: the drives the drive watch read, and the tracked media error counts; read-only.
         if (request.GetProperty("op").GetString() == "drives")

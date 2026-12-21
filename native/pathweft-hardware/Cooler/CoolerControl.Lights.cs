@@ -265,7 +265,7 @@ internal sealed partial class CoolerControl
         var s = d.Status;
         return new
         {
-            ok = true, model = d.Model, product = d.Product.ToString("X4"), info = d.Info,
+            ok = true, model = d.Model, family = d.IsBs1 ? "bs1" : "bs23", transport = d.Transport == CoolerTransport.Ble ? "ble" : "usb", product = d.Product.ToString("X4"), info = d.Info,
             light_uploads = lightWritesUnavailable ? (long?)null : writes.Total,
             light_uploads_uncertain = writes.Uncertain,
             light_uploads_unsaved = lightWritesDirty,

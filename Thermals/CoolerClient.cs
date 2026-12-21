@@ -39,8 +39,9 @@ internal static partial class CoolerClient
         => await HardwareClient.Shared.RequestAsync("cooler_diagnostics", null, cancel).ConfigureAwait(false) is { } r
             ? new(HardwareClient.Text(r, "service_version"), HardwareClient.Text(r, "log_tail")) : null;
 
-    // THERM-46: the raw nibble, not the current gear or configured speed, decides the hint.
+    // THERM-46/53: the raw nibble, not the current gear or configured speed, decides the hint; BS1 has its own hint.
     internal static string PowerHint(int? maxCode, bool connected, string model) => !connected ? null
+        : model == "BS1" ? "BS1 can reach up to 3,000 RPM in overclock mode."
         : model is "BS2" or "BS3" ? "This model's maximum fan speed is 3,300 RPM." : maxCode switch
     {
         2 or 3 or 0xA => "The current maximum is the standard gear at 2,760 RPM. Use a PD 27 W charger to unlock the upper limit.",
@@ -218,6 +219,7 @@ internal static partial class CoolerClient
         "wake_deferred" => "Waiting for you after a wake",
         "shutdown" => "Stopped for shutdown",
         "disconnected" => "Disconnected",
+        "unresponsive" => "BS1 not responding — unplug and replug",
         _ => state ?? "Unknown",
     };
 
@@ -312,6 +314,11 @@ internal sealed record CoolerInfo(
 {
     internal bool AccentReplayPending => Raw.ValueKind == JsonValueKind.Object && Raw.TryGetProperty("accent_replay_pending", out var pending) && pending.ValueKind == JsonValueKind.True;
     internal bool Connected => State == "connected";
+    internal string Family => Raw.ValueKind == JsonValueKind.Object ? HardwareClient.Text(Raw, "family") : null;
+    internal string Transport => Raw.ValueKind == JsonValueKind.Object ? HardwareClient.Text(Raw, "transport") : null;
+    internal bool IsBs1 => Family == "bs1" || Model == "BS1";
+    internal string TransportLabel => Transport switch { "ble" => "Bluetooth", "usb" => "USB", _ => null };
+    internal bool Bs1Unresponsive => State == "unresponsive" || (Raw.ValueKind == JsonValueKind.Object && Raw.TryGetProperty("bs1_unresponsive", out var u) && u.ValueKind == JsonValueKind.True);
     internal int? MaxCode => Raw.ValueKind == JsonValueKind.Object && HardwareClient.Number(Raw, "max_code") is double d ? (int)d : null;
     internal int? LightTemp => Raw.ValueKind == JsonValueKind.Object && HardwareClient.Number(Raw, "light_temp") is double d ? (int)d : null;
     internal bool SampleReady => Raw.ValueKind == JsonValueKind.Object && Raw.TryGetProperty("sample_ready", out var s) && s.ValueKind == JsonValueKind.True;
@@ -359,6 +366,7 @@ internal sealed record CoolerDeviceDetails((string Label, string Value)[] Rows, 
         int[] Ints(JsonElement e, string name) => e.ValueKind == JsonValueKind.Object && e.TryGetProperty(name, out var a) && a.ValueKind == JsonValueKind.Array
             ? a.EnumerateArray().Select(x => x.TryGetInt32(out int n) ? n : 0).ToArray() : [];
         Add("Model", HardwareClient.Text(r, "model"));
+        Add("Transport", HardwareClient.Text(r, "transport") switch { "ble" => "Bluetooth", "usb" => "USB", _ => null });
         string firmware = T(info, "firmware");
         Add("Firmware", firmware == null ? null : Num(info, "thrm_firmware") is double tf ? $"{firmware} (THRM firmware {(int)tf})" : firmware);
         Add("Setup state", T(info, "config_state"));

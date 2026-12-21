@@ -14,9 +14,15 @@ internal static class Cmd
 
 internal readonly record struct Frame(byte Command, byte[] Payload, bool ChecksumOk);
 
+/// THERM-53: explicit protocol family and session transport (never a synthetic PID).
+internal enum CoolerFamily { Bs23, Bs1 }
+
+internal enum CoolerTransport { Usb, Ble }
+
 internal static class CoolerProtocol
 {
     public const ushort VendorId = 0x37D7;
+    public const ushort Bs1VendorId = 0x04A0, Bs1ProductId = 0x2501;
     public const ushort Bs2 = 0x1001, Bs2Pro = 0x1002, Bs3 = 0x1003, Bs3Pro = 0x1004;
     /// THRM's connection priority (device.go supportedHIDProductIDs).
     public static readonly ushort[] Products = [Bs2Pro, Bs3, Bs3Pro, Bs2];

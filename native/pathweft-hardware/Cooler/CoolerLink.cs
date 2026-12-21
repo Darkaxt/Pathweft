@@ -10,6 +10,10 @@ namespace Pathweft.Hardware.Cooler;
 internal interface ICoolerLink : IDisposable
 {
     ushort Product { get; }
+    CoolerFamily Family => CoolerFamily.Bs23;
+    CoolerTransport Transport => CoolerTransport.Usb;
+    string TransportName => Transport == CoolerTransport.Ble ? "Bluetooth" : "USB";
+    TimeSpan SilenceTimeout => CoolerDevice.SilenceTimeout;
     /// Sends one output report (report ID first) within timeoutMs; cancel ends the wait early (Windows shutdown).
     /// Throws IOException when the device is gone or stalled, or the write was cancelled.
     void Write(byte[] report, int timeoutMs, CancellationToken cancel);
@@ -19,6 +23,12 @@ internal interface ICoolerLink : IDisposable
     /// THERM-30: the HID strings and release number; null fields where the device gives none.
     CoolerHidInfo Describe();
 }
+
+/// THERM-53: result of one discovery attempt (BS2/BS3 HID -> BS1 USB HID -> BS1 BLE).
+internal sealed record CoolerOpenResult(ICoolerLink Link, bool Bs1Unresponsive = false, bool BleUnavailable = false, ulong? BleAddress = null);
+
+/// THERM-53: link opener delegate with manual-override and BLE-allowed flags.
+internal delegate CoolerOpenResult CoolerOpener(bool allowBle, ulong? lastBleAddress);
 
 /// THERM-30 (THRM system_device.go device info): the HID device's own description. Serial is private to the PC.
 internal sealed record CoolerHidInfo(string Manufacturer, string ProductName, string Serial, string Release);
@@ -398,6 +408,208 @@ internal sealed class FakeCoolerLink : ICoolerLink
         Thread.Sleep(Math.Min(timeoutMs, 5));
         return 0;
     }
+
+    public void Dispose() { }
+}
+
+/// THERM-53: real discovery order: BS2/BS3 HID -> BS1 USB HID -> BS1 BLE (when allowed and BS1 USB was not unresponsive).
+internal static class CoolerDiscovery
+{
+    public static CoolerOpenResult OpenReal(bool allowBle, ulong? lastBleAddress)
+    {
+        var bs23 = HidCoolerLink.Open();
+        if (bs23 != null) return new(bs23);
+
+        var bs1Usb = Bs1HidLink.Open(out bool unresponsive);
+        if (bs1Usb != null) return new(bs1Usb);
+        if (unresponsive) return new(null, Bs1Unresponsive: true);
+
+        if (!allowBle) return new(null);
+        try
+        {
+            var bs1Ble = Bs1BleLink.Open(lastBleAddress, out ulong? addr);
+            return new(bs1Ble, BleAddress: addr);
+        }
+        catch (BleUnavailableException)
+        {
+            return new(null, BleUnavailable: true);
+        }
+    }
+
+    /// Fake discovery for `--cooler-fake <log>`: selects BS1 USB (`<log>.bs1-usb`), BS1 BLE (`<log>.bs1-ble`),
+    /// or the existing BS2/BS3 `FakeCoolerLink`.
+    public static CoolerOpenResult OpenFake(string log, bool allowBle, ulong? lastBleAddress)
+    {
+        if (File.Exists(log + ".unplugged")) throw new IOException("Fake cooler: unplugged.");
+        if (File.Exists(log + ".bs1-usb"))
+        {
+            if (File.Exists(log + ".bs1-unresponsive")) return new(null, Bs1Unresponsive: true);
+            return new(new FakeBs1Link(log, CoolerTransport.Usb));
+        }
+        if (File.Exists(log + ".bs1-ble"))
+        {
+            if (!allowBle) return new(null);
+            if (File.Exists(log + ".ble-unavailable")) return new(null, BleUnavailable: true);
+            if (File.Exists(log + ".ble-cccd-fail") || File.Exists(log + ".ble-bogus")) return new(null);
+            return new(new FakeBs1Link(log, CoolerTransport.Ble), BleAddress: lastBleAddress ?? 0x112233445566UL);
+        }
+        return new(new FakeCoolerLink(log));
+    }
+}
+
+/// THERM-53: fake BS1 USB HID / BLE link with marker-file fault injection and raw wire logging.
+internal sealed class FakeBs1Link : ICoolerLink
+{
+    private readonly object sync = new();
+    private readonly Queue<byte[]> rx = new();
+    private readonly string log;
+    private readonly CoolerTransport transport;
+    private readonly long start = Stopwatch.GetTimestamp();
+    private bool realtime, stopped;
+    private int gear = 2, rpm = 2100, target = 2100;
+    private long lastPeriodic;
+
+    public FakeBs1Link(string log, CoolerTransport transport)
+    {
+        this.log = log;
+        this.transport = transport;
+        if (Unplugged) throw new IOException("Fake BS1: unplugged.");
+        File.AppendAllText(log, "");
+        EnqueueStatus();
+    }
+
+    public ushort Product => Bs1Protocol.ProductId;
+    public CoolerFamily Family => CoolerFamily.Bs1;
+    public CoolerTransport Transport => transport;
+    public TimeSpan SilenceTimeout => transport == CoolerTransport.Usb
+        ? TimeSpan.FromMilliseconds(Bs1Protocol.HidNoDataTimeoutMs)
+        : CoolerDevice.SilenceTimeout;
+
+    private bool Unplugged => File.Exists(log + ".unplugged");
+    private bool Silent => File.Exists(log + ".silent");
+
+    public void Write(byte[] report, int timeoutMs, CancellationToken cancel)
+    {
+        if (Unplugged) throw new IOException("Fake BS1: unplugged.");
+        byte[] frameBytes;
+        if (transport == CoolerTransport.Usb)
+        {
+            if (report.Length != Bs1Protocol.UsbReportLength || report[0] != Bs1Protocol.UsbReportId)
+                throw new IOException("Fake BS1 USB: invalid 32-byte envelope.");
+            int len = report[4];
+            if (report[1] != 0x5A || report[2] != 0xA5 || len < 2 || 4 + len >= Bs1Protocol.UsbReportLength)
+                throw new IOException("Fake BS1 USB: malformed frame in envelope.");
+            frameBytes = new byte[2 + len + 1];
+            Array.Copy(report, 1, frameBytes, 0, 2 + len);
+            frameBytes[^1] = report[Bs1Protocol.UsbReportLength - 1];
+        }
+        else
+        {
+            frameBytes = report;
+        }
+        if (!Bs1Protocol.TryParseIncoming(frameBytes, out var frame) || !frame.ChecksumOk)
+            throw new IOException("Fake BS1: bad checksum or malformed frame.");
+
+        lock (sync)
+        {
+            File.AppendAllText(log, JsonSerializer.Serialize(new
+            {
+                t = (long)Stopwatch.GetElapsedTime(start).TotalMilliseconds,
+                transport = transport == CoolerTransport.Ble ? "ble" : "usb",
+                cmd = frame.Command.ToString("X2"),
+                payload = Convert.ToHexString(frame.Payload),
+                length = report.Length,
+                raw = Convert.ToHexString(report),
+            }) + "\n");
+
+            if (File.Exists(log + ".write-fail")) throw new IOException("Fake BS1: injected write failure.");
+            if (frame.Command == Cmd.RealtimeRpm && stopped && frame.Payload is [var lo, var hi, ..]
+                && (lo | (hi << 8)) >= Bs1Protocol.WakeRpm && File.Exists(log + ".disconnect-on-kick"))
+            {
+                File.WriteAllText(log + ".unplugged", "");
+                throw new IOException("Fake BS1: disconnected during kick.");
+            }
+
+            switch (frame.Command)
+            {
+                case Cmd.FixedGear when frame.Payload.Length >= 1:
+                    realtime = false;
+                    stopped = false;
+                    gear = Math.Clamp(frame.Payload[0], 1, 4);
+                    target = rpm = Bs1Protocol.NominalGearRpm[gear - 1];
+                    EnqueueStatus();
+                    break;
+                case Cmd.EnterRealtime:
+                    realtime = true;
+                    break;
+                case Cmd.RealtimeRpm when frame.Payload.Length >= 2:
+                    realtime = true;
+                    target = rpm = frame.Payload[0] | (frame.Payload[1] << 8);
+                    stopped = target == 0;
+                    EnqueueStatus();
+                    break;
+                case Cmd.RgbStatus:
+                case Cmd.PowerOnStart:
+                    break;
+            }
+        }
+    }
+
+    private void EnqueueStatus()
+    {
+        if (Silent) return;
+        byte gearByte;
+        string overrideFile = log + ".bs1-gear-byte";
+        if (File.Exists(overrideFile) && byte.TryParse(File.ReadAllText(overrideFile).Trim(), System.Globalization.NumberStyles.HexNumber, null, out byte parsed))
+        {
+            gearByte = parsed;
+        }
+        else if (transport == CoolerTransport.Ble)
+        {
+            int low = gear switch { 1 => 0x8, 2 => 0xA, 3 => 0xC, _ => 0xE };
+            gearByte = (byte)(0x60 | low); // Overclock ceiling 6 + gear nibble
+        }
+        else
+        {
+            gearByte = gear switch { 1 => 0x30, 2 => 0x32, 3 => 0x34, _ => 0x36 };
+        }
+        byte modeByte = (byte)(realtime ? 0x01 : 0x00);
+        byte[] frame = Bs1Protocol.BuildFrame(Cmd.Status, [gearByte, modeByte, 0x00, (byte)rpm, (byte)(rpm >> 8), (byte)target, (byte)(target >> 8)]);
+        if (transport == CoolerTransport.Usb)
+        {
+            var pkt = new byte[frame.Length + 1];
+            pkt[0] = 0x03;
+            frame.CopyTo(pkt, 1);
+            rx.Enqueue(pkt);
+        }
+        else
+        {
+            rx.Enqueue(frame);
+        }
+    }
+
+    public int Read(byte[] buffer, int timeoutMs)
+    {
+        if (Unplugged) throw new IOException("Fake BS1: unplugged.");
+        lock (sync)
+        {
+            if (rx.Count == 0 && !Silent && (lastPeriodic == 0 || Stopwatch.GetElapsedTime(lastPeriodic) >= TimeSpan.FromMilliseconds(500)))
+            {
+                lastPeriodic = Stopwatch.GetTimestamp();
+                EnqueueStatus();
+            }
+            if (rx.TryDequeue(out var pkt))
+            {
+                int copied = Math.Min(pkt.Length, buffer.Length);
+                Array.Copy(pkt, buffer, copied);
+                return copied;
+            }
+        }
+        Thread.Sleep(Math.Min(timeoutMs, 5));
+        return 0;
+    }
+
+    public CoolerHidInfo Describe() => new("Flydigi", "Flydigi BS1", null, "1.00");
 
     public void Dispose() { }
 }

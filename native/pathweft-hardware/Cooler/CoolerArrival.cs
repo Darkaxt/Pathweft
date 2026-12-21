@@ -11,6 +11,7 @@ internal sealed class CoolerArrival : IDisposable
     // cfgmgr32.h: CM_NOTIFY_FILTER_TYPE_DEVICEINTERFACE = 0 (1 is DEVICEHANDLE); CM_NOTIFY_ACTION_DEVICEINTERFACEARRIVAL = 0.
     private const int FilterTypeDeviceInterface = 0, ActionInterfaceArrival = 0, SymbolicLinkOffset = 24;
     private const string VendorTag = "vid_37d7&";
+    private const string Bs1DeviceTag = "vid_04a0&pid_2501";
 
     private readonly Action arrived;
     private readonly ServiceLog log;
@@ -40,7 +41,8 @@ internal sealed class CoolerArrival : IDisposable
         if (action != ActionInterfaceArrival || data == IntPtr.Zero || size <= SymbolicLinkOffset) return 0;
         string link = Marshal.PtrToStringUni(data + SymbolicLinkOffset, (size - SymbolicLinkOffset) / 2).TrimEnd('\0');
         // The work runs on the cooler's control thread; the callback only queues it (THRM runs it asynchronously).
-        if (link.Contains(VendorTag, StringComparison.OrdinalIgnoreCase)) arrived();
+        if (link.Contains(VendorTag, StringComparison.OrdinalIgnoreCase)
+            || link.Contains(Bs1DeviceTag, StringComparison.OrdinalIgnoreCase)) arrived();
         return 0;
     }
 

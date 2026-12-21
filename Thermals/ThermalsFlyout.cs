@@ -34,6 +34,12 @@ internal sealed class ThermalsFlyout : Window
         open.Click += (_, _) => { Hide(); ThermalsHost.Route(ThermalsHost.PageRequest); };
         DockPanel.SetDock(open, Dock.Right);
         head.Children.Add(open);
+        var quick = new Button { Content = "Quick controls", Padding = new Thickness(10, 5, 10, 5), Margin = new Thickness(0, 0, 8, 0) };
+        quick.SetResourceReference(StyleProperty, "Ghost");
+        AutomationProperties.SetName(quick, "Open Quick controls");
+        quick.Click += (_, _) => { Hide(); QuickControlsWindow.Toggle(host); };
+        DockPanel.SetDock(quick, Dock.Right);
+        head.Children.Add(quick);
         var title = new TextBlock { Text = "Thermals", FontSize = 15, VerticalAlignment = VerticalAlignment.Center };
         title.SetResourceReference(TextBlock.ForegroundProperty, "Palette.E8EEF6");
         head.Children.Add(title);
