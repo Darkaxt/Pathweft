@@ -1,0 +1,203 @@
+// LN-06 (docs/LENOVO.md): the keyboard backlight. Ported from Lenovo Legion Toolkit
+// (https://github.com/LenovoLegionToolkit-Team/LenovoLegionToolkit at ab16eb1b): Controllers/RGBKeyboardBacklightController.cs,
+// SpectrumKeyboardBacklightController.cs, Features/WhiteKeyboardBacklight, Native.cs.
+using System.Globalization;
+using System.Text.Json;
+
+namespace Pathweft.Hardware.Laptop;
+
+/// The four-zone keyboard's setting. The device cannot be read, so Pathweft keeps what it last set.
+internal sealed class ZoneLights
+{
+    public static readonly string[] Effects = ["off", "static", "breathing", "wave_left", "wave_right", "smooth"];
+    public string Effect { get; set; } = "static";
+    /// 1 (slowest) to 4 (fastest).
+    public int Speed { get; set; } = 2;
+    /// 1 low, 2 high.
+    public int Brightness { get; set; } = 2;
+    public string[] Colours { get; set; } = ["FFFFFF", "FFFFFF", "FFFFFF", "FFFFFF"];
+
+    public ZoneLights Normalize()
+    {
+        if (!Effects.Contains(Effect)) Effect = "static";
+        Speed = Math.Clamp(Speed, 1, 4);
+        Brightness = Math.Clamp(Brightness, 1, 2);
+        Colours = Enumerable.Range(0, 4).Select(i => Colours != null && i < Colours.Length && IsColour(Colours[i]) ? Colours[i].ToUpperInvariant() : "FFFFFF").ToArray();
+        return this;
+    }
+
+    internal static bool IsColour(string text) => text is { Length: 6 } && uint.TryParse(text, NumberStyles.AllowHexSpecifier, CultureInfo.InvariantCulture, out _);
+
+    /// The 33-byte report: CC 16, effect, speed, brightness, four colours, a zero, the wave's direction, 13 zeros.
+    public byte[] Encode()
+    {
+        var report = new byte[LenovoKeyboard.ZoneReport];
+        report[0] = 0xCC;
+        report[1] = 0x16;
+        if (Effect == "off") return report;
+        report[2] = (byte)(Effect switch { "breathing" => 3, "wave_left" or "wave_right" => 4, "smooth" => 6, _ => 1 });
+        report[3] = (byte)(Effect == "static" ? 0 : Speed);
+        report[4] = (byte)Brightness;
+        for (int zone = 0; zone < 4; zone++)
+            Convert.FromHexString(Effect is "static" or "breathing" ? Colours[zone] : "FFFFFF").CopyTo(report, 5 + zone * 3);
+        report[18] = (byte)(Effect == "wave_right" ? 1 : 0); // left to right
+        report[19] = (byte)(Effect == "wave_left" ? 1 : 0);
+        return report;
+    }
+}
+
+internal sealed class LenovoKeyboard : IDisposable
+{
+    public const int ZoneReport = 33, KeyReport = 960;
+    private const uint White = 0x83102144, Settings = 0x831020E8;
+    private readonly LenovoIo io;
+    private readonly ILenovoLights device;
+    private readonly bool panelLight;
+    private bool owned;
+
+    /// "keys", "zones", "white" or null.
+    public string Kind { get; }
+    /// The white backlight's highest level.
+    public int Levels { get; }
+
+    public LenovoKeyboard(LenovoIo io, LenovoCapabilities has)
+    {
+        this.io = io;
+        device = Open(KeyReport);
+        if (device != null && Compatible()) { Kind = "keys"; return; }
+        device?.Dispose();
+        device = Open(ZoneReport);
+        if (device != null) { Kind = "zones"; return; }
+        try
+        {
+            if (!LenovoFeatures.LightsExcluded(has.Machine)
+                && LenovoFeatures.LightRow(io.Rows("LENOVO_LIGHTING_DATA", "Lighting_ID", "Control_Interface", "Lighting_Type"), 0, 0, 1))
+            {
+                io.LightGet(0);
+                (Kind, Levels, panelLight) = ("white", 2, true);
+                return;
+            }
+        }
+        catch (Exception ex) when (LenovoIo.Failed(ex)) { }
+        try
+        {
+            uint caps = io.Energy(White, 1);
+            if ((caps & 1) != 0 && caps >> 1 >= 1) (Kind, Levels) = ("white", (int)Math.Min(caps >> 1, 7));
+        }
+        catch (Exception ex) when (LenovoIo.Failed(ex)) { }
+        if (Kind != null) return;
+        try { if ((io.Energy(Settings, 2) & 16) != 0) (Kind, Levels) = ("white", 1); }
+        catch (Exception ex) when (LenovoIo.Failed(ex)) { }
+    }
+
+    private ILenovoLights Open(int length)
+    {
+        try { return io.Do("the keyboard", h => h.Lights(length)); }
+        catch (Exception ex) when (LenovoIo.Failed(ex)) { return null; }
+    }
+
+    // --- per-key: report 7, operation, size C0, 3, then the value ---
+
+    private static byte[] Request(byte operation, byte value = 0)
+    {
+        var report = new byte[KeyReport];
+        (report[0], report[1], report[2], report[3], report[4]) = (7, operation, 0xC0, 3, value);
+        return report;
+    }
+    private int Ask(byte operation)
+    {
+        byte[] answer = io.Do("the keyboard", _ => device.Set(Request(operation)) ? device.Get() : null);
+        return answer?[4] ?? throw new InvalidOperationException("the keyboard did not answer");
+    }
+    private void Tell(byte operation, int value)
+    {
+        if (!io.Do("the keyboard", _ => device.Set(Request(operation, (byte)value)))) throw new InvalidOperationException("the keyboard refused the setting");
+    }
+    private bool Compatible()
+    {
+        try { return Ask(0xD1) == 0; }
+        catch (Exception ex) when (LenovoIo.Failed(ex)) { return false; }
+    }
+
+    private const byte GetBrightness = 0xCD, SetBrightness = 0xCE, GetProfile = 0xCA, SetProfile = 0xC8, ResetProfile = 0xC9, GetLogo = 0xA5, SetLogo = 0xA6;
+
+    // The white backlight through the driver (WhiteKeyboardDriverBacklightFeature.cs).
+    private static uint Guard(uint caps) => (caps & ~1u) << 3;
+
+    private int WhiteLevel()
+    {
+        if (panelLight) return Math.Clamp(io.LightGet(0).Level - 1, 0, Levels);
+        if (Levels == 1 && !HasWhite()) return (io.Energy(Settings, 2) & 32) != 0 ? 1 : 0;
+        uint state = io.Energy(White, Guard(io.Energy(White, 1)) | 2);
+        return (int)((state & 0xF) >> 1);
+    }
+    private bool HasWhite()
+    {
+        try { return (io.Energy(White, 1) & 1) != 0; }
+        catch (Exception ex) when (LenovoIo.Failed(ex)) { return false; }
+    }
+
+    public object Snapshot(ZoneLights zones) => Kind switch
+    {
+        "keys" => new { kind = Kind, brightness = Ask(GetBrightness), profile = Ask(GetProfile), logo = Ask(GetLogo) == 1 },
+        "zones" => new { kind = Kind, zones },
+        "white" => new { kind = Kind, level = WhiteLevel(), levels = Levels },
+        _ => null,
+    };
+
+    /// One keyboard request; the four-zone setting to keep, or null.
+    public ZoneLights Set(JsonElement r, ZoneLights now)
+    {
+        int? Number(string name, int min, int max)
+        {
+            if (!r.TryGetProperty(name, out var v)) return null;
+            return v.ValueKind == JsonValueKind.Number && v.TryGetInt32(out int n) && n >= min && n <= max ? n : throw new LaptopException($"{name} is {min} to {max}.");
+        }
+        switch (Kind)
+        {
+            case "keys":
+                if (Number("brightness", 0, 9) is int brightness) Tell(SetBrightness, brightness);
+                if (Number("profile", 1, 6) is int profile) Tell(SetProfile, profile);
+                if (r.TryGetProperty("logo", out var logo) && logo.ValueKind is JsonValueKind.True or JsonValueKind.False) Tell(SetLogo, logo.GetBoolean() ? 1 : 0);
+                if (Number("reset_profile", 1, 6) is int reset) Tell(ResetProfile, reset);
+                return null;
+            case "white":
+                if (Number("level", 0, Levels) is not int level) return null;
+                if (panelLight) io.LightSet(0, 0, level + 1);
+                else if (Levels == 1 && !HasWhite()) io.Energy(Settings, level == 1 ? 0x8u : 0x9u);
+                else io.Energy(White, Guard(io.Energy(White, 1)) | (uint)level << 16 | 3);
+                return null;
+            case "zones":
+                var next = new ZoneLights { Effect = now?.Effect ?? "static", Speed = now?.Speed ?? 2, Brightness = now?.Brightness ?? 2, Colours = [.. now?.Colours ?? new ZoneLights().Colours] };
+                if (r.TryGetProperty("effect", out var effect)) next.Effect = effect.ValueKind == JsonValueKind.String && ZoneLights.Effects.Contains(effect.GetString()) ? effect.GetString() : throw new LaptopException("No such keyboard effect.");
+                next.Speed = Number("speed", 1, 4) ?? next.Speed;
+                next.Brightness = Number("brightness", 1, 2) ?? next.Brightness;
+                if (r.TryGetProperty("colours", out var colours))
+                {
+                    if (colours.ValueKind != JsonValueKind.Array || colours.GetArrayLength() != 4 || colours.EnumerateArray().Any(c => c.ValueKind != JsonValueKind.String || !ZoneLights.IsColour(c.GetString())))
+                        throw new LaptopException("The keyboard takes four hex colours.");
+                    next.Colours = colours.EnumerateArray().Select(c => c.GetString()).ToArray();
+                }
+                Send(next.Normalize());
+                return next;
+            default: throw new LaptopException("This laptop has no keyboard backlight Pathweft can set.");
+        }
+    }
+
+    /// Sends the four-zone setting; the first time Windows' side takes the light over from the firmware.
+    public void Send(ZoneLights zones)
+    {
+        if (!owned)
+        {
+            try { io.ZoneSet("SetLightControlOwner", 1); }
+            catch (WmiUnavailableException) { }
+            owned = true;
+        }
+        if (!io.Do("the keyboard", _ => device.Set(zones.Encode()))) throw new InvalidOperationException("the keyboard refused the setting");
+    }
+
+    /// The firmware takes the light back while the laptop sleeps.
+    public void Forget() => owned = false;
+
+    public void Dispose() => device?.Dispose();
+}

@@ -368,6 +368,22 @@ internal sealed class LaptopFollow : IDisposable
         }
     }
 
+    /// LN-03: the fan table of the owner's Custom preset. While Pathweft's own table is in the firmware (the fans follow the cooler) the
+    /// preset's becomes the table restored afterwards (false); otherwise it is written now (true).
+    public bool SetBase(int[] table)
+    {
+        if (!Valid(table)) throw new ArgumentException("a fan table is ten levels 1..10 above the firmware's minimum");
+        if (ours)
+        {
+            saved = table[..10];
+            StoreSaved(saved);
+            return false;
+        }
+        firmware.SetTable(table[..10]);
+        if (firmware.Table() is int[] back && !back.SequenceEqual(table[..10])) throw new InvalidOperationException("the firmware did not keep the fan table");
+        return true;
+    }
+
     private void Write(int[] table, string next)
     {
         if (saved == null)

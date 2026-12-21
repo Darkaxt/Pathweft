@@ -1,0 +1,119 @@
+// LN-03, LN-04 (docs/LENOVO.md): the laptop settings (laptop.json in the service's data folder) and the import of Lenovo Legion
+// Toolkit's saved presets (its godmode.json, GodModeSettings.cs at ab16eb1b).
+using System.Text.Json;
+using System.Text.Json.Nodes;
+
+namespace Pathweft.Hardware.Laptop;
+
+internal sealed class LaptopPreset
+{
+    public string Id { get; set; }
+    public string Name { get; set; }
+    /// Limit id to value; a limit missing here gets the firmware's default.
+    public Dictionary<string, int> Values { get; set; } = new();
+    /// Ten levels (1..10); null keeps the fans' table as it is.
+    public int[] FanTable { get; set; }
+    public bool FullSpeed { get; set; }
+}
+
+internal sealed class LaptopConfig
+{
+    public static readonly string[] WindowsChoices = ["efficiency", "balanced", "performance"];
+    public const int MaxPresets = 20;
+
+    public bool AllowOnBattery { get; set; }
+    public bool KeepPreset { get; set; }
+    public bool SourceRule { get; set; }
+    /// The mode for each source; null: no change.
+    public string AdapterMode { get; set; }
+    public string BatteryMode { get; set; }
+    public bool WindowsMode { get; set; }
+    public Dictionary<string, string> Windows { get; set; } = new();
+    public string Active { get; set; }
+    public List<LaptopPreset> Presets { get; set; } = [];
+    public ZoneLights Zones { get; set; }
+    /// The power source the rule last acted on, so a change while the service was off is noticed.
+    public string LastSource { get; set; }
+
+    public LaptopPreset ActivePreset => Presets.FirstOrDefault(p => p.Id == Active) ?? Presets.FirstOrDefault();
+
+    public LaptopConfig Normalize()
+    {
+        static string Mode(string id) => LenovoCapabilities.AllModes.Any(m => m.Id == id) ? id : null;
+        AdapterMode = Mode(AdapterMode);
+        BatteryMode = Mode(BatteryMode);
+        var windows = new Dictionary<string, string>();
+        foreach (var (id, _) in LenovoCapabilities.AllModes)
+            windows[id] = Windows != null && Windows.TryGetValue(id, out string w) && WindowsChoices.Contains(w) ? w : id switch { "quiet" => "efficiency", "balance" => "balanced", _ => "performance" };
+        Windows = windows;
+        Presets = (Presets ?? []).Where(p => p != null).Select(Clean).DistinctBy(p => p.Id).Take(MaxPresets).ToList();
+        Active = ActivePreset?.Id;
+        Zones?.Normalize();
+        return this;
+    }
+
+    public static LaptopPreset Clean(LaptopPreset p)
+    {
+        if (string.IsNullOrWhiteSpace(p.Id) || p.Id.Length > 64) p.Id = Guid.NewGuid().ToString("N");
+        p.Name = string.IsNullOrWhiteSpace(p.Name) ? "Custom" : p.Name.Trim() is { Length: > 60 } longName ? longName[..60] : p.Name.Trim();
+        p.Values = (p.Values ?? new()).Where(v => LenovoLimits.Ids.Contains(v.Key)).ToDictionary(v => v.Key, v => v.Value);
+        if (!Cooler.LaptopFollow.Valid(p.FanTable)) p.FanTable = null;
+        else p.FanTable = p.FanTable[..10];
+        return p;
+    }
+
+    /// A damaged file is kept beside the settings as laptop.json.bad and the defaults apply; nothing is written to the firmware.
+    public static LaptopConfig Load(string path, ServiceLog log)
+    {
+        try { return (File.Exists(path) ? JsonSerializer.Deserialize<LaptopConfig>(File.ReadAllText(path), Protocol.Json) ?? new() : new()).Normalize(); }
+        catch (JsonException)
+        {
+            log.Write("Laptop: the saved settings are damaged; they are kept as laptop.json.bad and the defaults apply.");
+            try { FileReplace.Move(path, path + ".bad"); } catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { }
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { log.Write("Laptop: reading the settings failed: " + ex.Message); }
+        return new LaptopConfig().Normalize();
+    }
+
+    public void Save(string path)
+    {
+        File.WriteAllText(path + ".tmp", JsonSerializer.Serialize(this, Protocol.Json));
+        FileReplace.Move(path + ".tmp", path);
+    }
+
+    public LaptopConfig Clone() => JsonSerializer.Deserialize<LaptopConfig>(JsonSerializer.Serialize(this, Protocol.Json), Protocol.Json);
+
+    private static readonly (string Theirs, string Ours)[] Names =
+    [
+        ("CPULongTermPowerLimit", "cpu_long"), ("CPUShortTermPowerLimit", "cpu_short"), ("CPUPeakPowerLimit", "cpu_peak"), ("CPUCrossLoadingPowerLimit", "cpu_cross"),
+        ("CPUPL2Tau", "cpu_tau"), ("CPUPL1Tau", "cpu_tau"), ("APUsPPTPowerLimit", "apu_sppt"), ("CPUTemperatureLimit", "cpu_temp"), ("GPUPowerBoost", "gpu_boost"),
+        ("GPUConfigurableTGP", "gpu_tgp"), ("GPUTemperatureLimit", "gpu_temp"), ("GPUTotalProcessingPowerTargetOnAcOffsetFromBaseline", "gpu_offset"), ("GPUToCPUDynamicBoost", "gpu_to_cpu"),
+    ];
+
+    /// The toolkit's presets; the one active there first.
+    public static List<LaptopPreset> FromToolkit(string text)
+    {
+        JsonObject root;
+        try { root = JsonNode.Parse(text) as JsonObject; }
+        catch (JsonException) { root = null; }
+        if (root?["Presets"] is not JsonObject presets) throw new LaptopException("The toolkit's preset file could not be read.");
+        string active = root["ActivePresetId"] is JsonValue a && a.TryGetValue(out string id) ? id : null;
+        var found = new List<LaptopPreset>();
+        foreach (var (key, node) in presets.OrderByDescending(p => p.Key == active).Take(MaxPresets))
+        {
+            if (node is not JsonObject p) continue;
+            var preset = new LaptopPreset { Name = p["Name"] is JsonValue n && n.TryGetValue(out string name) ? name : null };
+            foreach (var (theirs, ours) in Names)
+                if (p[theirs] is JsonObject limit && limit["Value"] is JsonValue v && v.TryGetValue(out int value)) preset.Values.TryAdd(ours, value);
+            if (p["FanTable"] is JsonObject fans)
+            {
+                var table = Enumerable.Range(0, 10).Select(i => fans["FSS" + i] is JsonValue s && s.TryGetValue(out int level) ? level : 0).ToArray();
+                // The older interface allows level 0 at the cool points; Pathweft's lowest is 1.
+                preset.FanTable = table.Select((l, i) => Math.Clamp(l, Cooler.LaptopFollow.Minimum[i], 10)).ToArray();
+            }
+            preset.FullSpeed = p["FanFullSpeed"] is JsonValue f && f.TryGetValue(out bool full) && full;
+            found.Add(Clean(preset));
+        }
+        return found.Count > 0 ? found : throw new LaptopException("The toolkit has no saved preset.");
+    }
+}

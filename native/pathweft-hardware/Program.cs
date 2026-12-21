@@ -40,7 +40,7 @@ internal static class Program
         var options = new Dictionary<string, string>(StringComparer.Ordinal);
         for (int i = 2; i < args.Length; i += 2)
         {
-            if (i + 1 == args.Length || args[i] is not ("--pipe" or "--data" or "--fixture" or "--step-ms" or "--cooler-fake" or "--thrm-pipe" or "--laptop-fake" or "--flydigi-fake" or "--fan-wmi-fake" or "--drives-fake") || !options.TryAdd(args[i], args[i + 1]))
+            if (i + 1 == args.Length || args[i] is not ("--pipe" or "--data" or "--fixture" or "--step-ms" or "--cooler-fake" or "--thrm-pipe" or "--laptop-fake" or "--flydigi-fake" or "--fan-wmi-fake" or "--drives-fake" or "--laptop-host-fake") || !options.TryAdd(args[i], args[i + 1]))
                 throw new ArgumentException("Invalid console options.");
         }
         if (!options.TryGetValue("--pipe", out string pipe) || string.IsNullOrWhiteSpace(pipe) || pipe.Contains('\\') || pipe.Contains('/') ||
@@ -62,13 +62,15 @@ internal static class Program
         options.TryGetValue("--fan-wmi-fake", out string fanWmiFake);
         // Nor the drives (THERM-36, THERM-37): without --drives-fake the console instance runs no drive watch at all.
         options.TryGetValue("--drives-fake", out string drivesFake);
+        // Nor the laptop's controls (LN-11): without --laptop-host-fake the console instance reports no laptop.
+        options.TryGetValue("--laptop-host-fake", out string laptopHostFake);
         Directory.CreateDirectory(directory);
         using var stop = new CancellationTokenSource();
         ConsoleCancelEventHandler handler = (_, e) => { e.Cancel = true; stop.Cancel(); };
         Console.CancelKeyPress += handler;
         try
         {
-            var run = Run(directory, pipe, fixture, step, stop.Token, console: true, coolerFake, thrmPipe, laptopFake, flydigiFake, fanWmiFake, drivesFake);
+            var run = Run(directory, pipe, fixture, step, stop.Token, console: true, coolerFake, thrmPipe, laptopFake, flydigiFake, fanWmiFake, drivesFake, laptopHostFake);
             var input = Task.Run(() => { while (!stop.IsCancellationRequested && Console.ReadLine() != null) { } });
             Task.WhenAny(run, input).GetAwaiter().GetResult();
             stop.Cancel();
@@ -79,9 +81,11 @@ internal static class Program
 
     /// The running cooler control, for the service's power events.
     public static volatile Cooler.CoolerControl ActiveCooler;
+    /// The running laptop controls, for the service's power events and the pipe.
+    public static volatile Laptop.LaptopControl ActiveLaptop;
 
     public static async Task Run(string directory, string pipe, string fixture, int step, CancellationToken stop, bool console = false,
-        string coolerFake = null, string thrmPipe = null, string laptopFake = null, string flydigiFake = null, string fanWmiFake = null, string drivesFake = null)
+        string coolerFake = null, string thrmPipe = null, string laptopFake = null, string flydigiFake = null, string fanWmiFake = null, string drivesFake = null, string laptopHostFake = null)
     {
         var log = new ServiceLog(directory);
         Cooler.CoolerOpener open = !console ? Cooler.CoolerDiscovery.OpenReal : coolerFake == null ? null : (allowBle, lastBle) => Cooler.CoolerDiscovery.OpenFake(coolerFake, allowBle, lastBle);
@@ -96,6 +100,9 @@ internal static class Program
             };
         using var cooler = new Cooler.CoolerControl(directory, log, open, thrmPipe, laptop, flydigi);
         ActiveCooler = cooler;
+        Laptop.ILenovoHost laptopHost = !console ? new Laptop.LenovoHost() : laptopHostFake == null ? null : new Laptop.FakeLenovoHost(laptopHostFake);
+        using var controls = new Laptop.LaptopControl(directory, log, laptopHost, laptop, cooler.SetLaptopTable, polled: console);
+        ActiveLaptop = controls;
         // THERM-29: the service reconnects as soon as Windows reports a cooler plugged in. The console instance registers too (it
         // opens nothing; its cooler is the fake), so the verification sees the native registration and removal succeed.
         using var arrival = Cooler.CoolerArrival.Register(cooler.DeviceArrived, log);
@@ -114,7 +121,7 @@ internal static class Program
         {
             lifetime.Cancel();
             try { await Task.WhenAll(sample, server, watch).ConfigureAwait(false); }
-            finally { ActiveCooler = null; log.Write("Stopped"); }
+            finally { ActiveCooler = null; ActiveLaptop = null; log.Write("Stopped"); }
         }
     }
 
@@ -153,7 +160,8 @@ internal sealed class HardwareService : ServiceBase
         var cooler = Program.ActiveCooler;
         if (status == PowerBroadcastStatus.Suspend) cooler?.Suspend();
         else if (status == PowerBroadcastStatus.ResumeAutomatic) cooler?.ResumeAutomatic();
-        else if (status == PowerBroadcastStatus.ResumeSuspend) cooler?.Resume();
+        else if (status == PowerBroadcastStatus.ResumeSuspend) { cooler?.Resume(); Program.ActiveLaptop?.Resume(); }
+        else if (status == PowerBroadcastStatus.PowerStatusChange) Program.ActiveLaptop?.PowerChanged();
         return true;
     }
 
@@ -183,7 +191,7 @@ internal sealed class HardwareService : ServiceBase
         }
         else info.Create(acl);
         foreach (string name in new[] { "history-10s.bin", "history-60s.bin", "history-3600s.bin", "spikes.csv", "config.json", "service.log", "service.log.1",
-            "history-10s.bin.tmp", "history-60s.bin.tmp", "history-3600s.bin.tmp", "config.json.tmp", "cooler.json", "cooler.json.tmp",
+            "history-10s.bin.tmp", "history-60s.bin.tmp", "history-3600s.bin.tmp", "config.json.tmp", "cooler.json", "cooler.json.tmp", "laptop.json", "laptop.json.tmp", "laptop.json.bad",
             "fans-10s.bin", "fans-60s.bin", "fans-3600s.bin", "fans-10s.bin.tmp", "fans-60s.bin.tmp", "fans-3600s.bin.tmp", "timeline.jsonl", "timeline.jsonl.tmp",
             DriveWatch.FileName, DriveWatch.FileName + ".tmp", DriveWatch.FileName + ".bad" })
         {
