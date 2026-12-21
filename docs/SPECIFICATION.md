@@ -1,6 +1,10 @@
 # Pathweft specification
 
-Version 1.218 - 2026-12-21. Owner: Darkaxt.
+Version 1.219 - 2026-12-21. Owner: Darkaxt.
+
+### Folder downloads, the agent folder, link resolution and TorBox (S230, S231)
+
+Owner (2026-12-21): a Download entry in any folder's context menu instead of one fixed download folder; agent adds that skip the review window into one chosen folder; and "a new stage to review JDownloader and extend aria2c support with JDownloader main capabilities (mainly related to resolution ...) ... Torbox integration which we could leverage". Spec 1.219 adds DL-10..DL-15 in [DOWNLOADS.md](DOWNLOADS.md), their authority: New → Download… and Download here (DL-10), the agent folder (DL-11), download progress bars in the file explorer (DL-15), the JDownloader review (DL-12), the link grabber (DL-13) and TorBox (DL-14). All ship off.
 
 ### Downloads service on aria2's Rust source (S229)
 
