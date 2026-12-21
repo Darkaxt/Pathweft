@@ -5,7 +5,7 @@ using Windows.Devices.Bluetooth;
 
 namespace Pathweft.Hardware.Cooler;
 
-internal sealed class BleUnavailableException(string message, Exception inner = null) : IOException(message, inner) { }
+internal sealed class BleUnavailableException(string message, Exception inner = null) : System.IO.IOException(message, inner) { }
 
 internal readonly record struct BleCandidate(ulong Address, BluetoothAddressType AddressType, string Name);
 
