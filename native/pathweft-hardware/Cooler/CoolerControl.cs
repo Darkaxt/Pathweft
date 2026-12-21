@@ -481,6 +481,7 @@ internal sealed partial class CoolerControl : IDisposable
         int delay = ReconnectDelays[Math.Min(reconnectIndex, ReconnectDelays.Length - 1)];
         reconnectIndex++;
         nextConnect = Stopwatch.GetTimestamp() + delay * Stopwatch.Frequency;
+        log.Debug($"Cooler: next reconnect attempt in {delay} s (attempt {reconnectIndex}).");
     }
 
     private void SetState(string next) { lock (sync) state = next; }
@@ -499,6 +500,7 @@ internal sealed partial class CoolerControl : IDisposable
             catch (CoolerException ex) { log.Write("Cooler: hand back to the manual gear failed: " + ex.Message); }
         }
         d.Dispose();
+        log.Debug($"Cooler: disconnected {d.Model} (handBack={handBack}).");
         lock (sync) { device = null; lastTarget = -1; ResetSmartLight(); safeFallback = false; fallbackNotice = null; }
         ResetThermalHistory();
         Timeline.Add(CoolerTimeline.Disconnect, CoolerTimeline.DeviceDisconnected);

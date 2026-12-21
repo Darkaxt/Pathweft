@@ -158,12 +158,13 @@ internal sealed partial class CoolerControl
         // Entries left unchanged are reported once the setting is saved (on: retried every 30 s; off: turning it off again).
         string flydigiPartial = flydigiAsked is bool turnOn ? FlydigiChange(turnOn) : null;
         Save(next);
+        bool debugOnly = debugAsked != null && r.EnumerateObject().All(p => p.Name is "op" or "v" or "debug_mode");
         if (debugAsked is bool debugOn)
         {
             log.Verbose = debugOn;
             device?.SetDebugCapture(debugOn);
         }
-        if (next.Enabled) ArmReplayAfterSetting();
+        if (next.Enabled && !debugOnly) ArmReplayAfterSetting();
         SyncFnQ(next);
         // Audit issue 91: "Saved, but " tells the app (CoolerClient.PartlyApplied) that the settings were saved and read back.
         if (flydigiPartial != null) throw new CoolerException("Saved, but " + char.ToLowerInvariant(flydigiPartial[0]) + flydigiPartial[1..]);

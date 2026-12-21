@@ -125,6 +125,7 @@ internal sealed record HardwareSpike(DateTimeOffset Time, string Reason, double?
 internal sealed record HardwareSnapshot(DateTimeOffset? Time, HardwareReading Reading, double? MaxCpu, double? MaxGpu, DateTimeOffset? MaxSince, HardwareSpike LastSpike, bool Stale, CoolerSnapshot Cooler = null)
 {
     internal bool SensorWarning { get; init; }
+    internal string SensorWarningDetail { get; init; }
     internal static HardwareSnapshot Parse(JsonElement root)
     {
         var reading = root.TryGetProperty("reading", out var r) ? HardwareReading.Parse(r) : HardwareReading.Empty;
@@ -138,6 +139,7 @@ internal sealed record HardwareSnapshot(DateTimeOffset? Time, HardwareReading Re
         return new(HardwareClient.Time(root, "t"), reading, HardwareClient.Number(max, "cpu_temp"), HardwareClient.Number(max, "gpu_temp"), HardwareClient.Time(max, "since"), spike, stale, cooler)
         {
             SensorWarning = root.TryGetProperty("sensor_warning", out var warning) && warning.ValueKind == JsonValueKind.True,
+            SensorWarningDetail = HardwareClient.Text(root, "sensor_warning_detail"),
         };
     }
 }

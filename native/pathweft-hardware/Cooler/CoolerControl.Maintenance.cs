@@ -41,6 +41,7 @@ internal sealed partial class CoolerControl
         {
             ResetSmartLight();
             steps.AddRange(ReplayWithSteps(cfg, mode: true, startup: true, includeLights: true, explicitLights: true, preRealtimeTarget: preRealtimeTarget));
+            ArmReplayAfterSetting();
         }
 
         try
@@ -74,14 +75,14 @@ internal sealed partial class CoolerControl
         var steps = new List<ReplayStep>();
         void Attempt(string name, Action action)
         {
-            if (shutDown) { steps.Add(new(name, false, "Windows is shutting down.")); return; }
-            try { action(); steps.Add(new(name, true, null)); }
-            catch (CoolerException ex) { steps.Add(new(name, false, ex.Message)); }
+            if (shutDown) return; // THERM-28: the replay stops at a shutdown.
+            try { action(); steps.Add(new(name, true, null)); log.Debug($"Cooler replay {name}: ok"); }
+            catch (CoolerException ex) { steps.Add(new(name, false, ex.Message)); log.Debug($"Cooler replay {name}: failed ({ex.Message})"); }
         }
 
         if (mode)
         {
-            Attempt("mode", () =>
+            Attempt("fan mode", () =>
             {
                 if (cfg.Mode == "curve" && preRealtimeTarget is int rt)
                 {
@@ -92,11 +93,11 @@ internal sealed partial class CoolerControl
                 else ApplyMode(cfg, startup);
             });
         }
-        Attempt("gear_light", () => device.SetGearLight(cfg.GearLight));
-        Attempt("smart_start_stop", () => device.SetSmartStartStop(Array.IndexOf(CoolerConfig.StartStop, cfg.SmartStartStop)));
+        Attempt("gear light", () => device.SetGearLight(cfg.GearLight));
+        Attempt("smart start/stop", () => device.SetSmartStartStop(Array.IndexOf(CoolerConfig.StartStop, cfg.SmartStartStop)));
         if (includeLights && device.HasLightStrip)
             Attempt("lights", () => ApplyLights(cfg, explicitApply: explicitLights));
-        Attempt("power_on_start", () => device.SetPowerOnStart(cfg.PowerOnStart));
+        Attempt("power-on start", () => device.SetPowerOnStart(cfg.PowerOnStart));
         replayed = true;
         return steps;
     }

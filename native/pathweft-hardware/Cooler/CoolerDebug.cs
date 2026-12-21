@@ -37,7 +37,7 @@ internal static class CoolerDebug
             return ParseOutboundFrame(data, 0);
         byte cmd = data[0];
         byte[] payload = data.Length > 1 ? data[1..] : [];
-        CoolerProtocol.Validate(cmd, payload);
+        ValidateOutbound(cmd, payload);
         byte[] frame = BuildFrame(cmd, payload);
         return (frame, cmd, payload);
     }
@@ -48,10 +48,16 @@ internal static class CoolerDebug
             throw new CoolerException("Invalid protocol frame.");
         if (!parsed.ChecksumOk)
             throw new CoolerException("Invalid frame checksum.");
-        CoolerProtocol.Validate(parsed.Command, parsed.Payload);
+        ValidateOutbound(parsed.Command, parsed.Payload);
         int frameLen = 5 + parsed.Payload.Length;
         byte[] frame = data.AsSpan(offset, frameLen).ToArray();
         return (frame, parsed.Command, parsed.Payload);
+    }
+
+    private static void ValidateOutbound(byte command, ReadOnlySpan<byte> payload)
+    {
+        try { CoolerProtocol.Validate(command, payload); }
+        catch (ArgumentException ex) { throw new CoolerException(ex.Message); }
     }
 
     public static byte[] BuildFrame(byte command, ReadOnlySpan<byte> payload)
@@ -92,7 +98,10 @@ internal static class CoolerDebug
         string time = DateTimeOffset.UtcNow.ToString("O");
         if (!TryLocateFrame(raw, out int offset, out int frameLen, out var parsed))
         {
-            return new DebugFrame(id, time, direction, FormatHex(raw), null, null, null, null, "not protocol");
+            string unparsedHex = !tx && raw.Length > 4
+                ? FormatHex(raw[..4]) + $" (+{raw.Length - 4} bytes withheld)"
+                : FormatHex(raw);
+            return new DebugFrame(id, time, direction, unparsedHex, null, null, null, null, "not protocol");
         }
         bool maskAll = !tx && parsed.Command == Cmd.DeviceId;
         bool maskIdentityTail = !tx && parsed.Command == Cmd.IdentityBlock;

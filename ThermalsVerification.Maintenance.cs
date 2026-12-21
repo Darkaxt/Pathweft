@@ -60,7 +60,7 @@ public partial class MainWindow
         try
         {
             var partial = await CoolerClient.MaintenanceAsync("factory_reset", cancel.Token);
-            check(partial is { Outcome: "partial", Device: not null } && partial.Steps.Any(s => s.Step == "gear_light" && !s.Ok),
+            check(partial is { Outcome: "partial", Device: not null } && partial.Steps.Any(s => s.Step == "gear light" && !s.Ok),
                 "THERM-50 partial replay failure names failed step and still returns refreshed details");
         }
         finally { File.Delete(coolerLog + ".gearlight-fail"); }
@@ -73,13 +73,32 @@ public partial class MainWindow
             "THERM-50 factory_reset replays fixed mode and counts light upload as manual");
 
         await CoolerClient.SetAsync(new { mode = "gear", gear = "standard", level = "medium" }, cancel.Token);
+        mark = SharedLines(coolerLog).Length;
         var resetGear = await CoolerClient.MaintenanceAsync("initialize", cancel.Token);
-        check(resetGear is { Outcome: "applied" }, "THERM-50 initialize replays gear mode");
+        string[] gearReplay = SharedLines(coolerLog).Skip(mark).ToArray();
+        check(resetGear is { Outcome: "applied" } && gearReplay.Any(l => l.Contains("\"cmd\":\"26\"") || l.Contains("\"cmd\":\"08\"")),
+            "THERM-50 initialize replays gear mode (sends gear frame)");
 
+        // A6: equal gear write after clear_latch is sent (cache invalidated).
+        mark = SharedLines(coolerLog).Length;
+        await CoolerClient.MaintenanceAsync("clear_latch", cancel.Token);
+        await CoolerClient.SetAsync(new { mode = "gear", gear = "standard", level = "medium" }, cancel.Token);
+        string[] afterLatchGear = SharedLines(coolerLog).Skip(mark).ToArray();
+        check(afterLatchGear.Any(l => l.Contains("\"cmd\":\"26\"")),
+            "THERM-50/A6 equal gear write after clear_latch sends 0x26 (cache invalidated)");
+
+        // A3: no button-press handling after initialize with Follow the cooler's button on.
         await CoolerClient.SetAsync(new { mode = "fixed", rpm = 0 }, cancel.Token);
-        await CoolerClient.SetAsync(new { mode = "curve" }, cancel.Token);
+        await CoolerClient.SetAsync(new { mode = "curve", follow_cooler_button = true }, cancel.Token);
+        mark = SharedLines(coolerLog).Length;
         var resetZero = await CoolerClient.MaintenanceAsync("initialize", cancel.Token);
-        check(resetZero is { Outcome: "applied" }, "THERM-50 initialize replays curve/zero state");
+        string[] zeroReplay = SharedLines(coolerLog).Skip(mark).ToArray();
+        await Task.Delay(300, cancel.Token);
+        var afterInitStatus = await CoolerClient.StatusAsync(cancel.Token);
+        check(resetZero is { Outcome: "applied" } && zeroReplay.Any(l => l.Contains("\"cmd\":\"21\""))
+            && afterInitStatus?.Config?.Mode == "curve",
+            "THERM-50/A3 initialize replays curve/zero (sends 0x21) and does not trigger Follow the cooler's button");
+        await CoolerClient.SetAsync(new { follow_cooler_button = false }, cancel.Token);
 
         // THERM-50: no write when refused (disconnected).
         await CoolerClient.SetAsync(new { connection = "disconnect" }, cancel.Token);
@@ -111,10 +130,12 @@ public partial class MainWindow
         check(writeRefused && writeOk is { IsRead: false },
             "THERM-52 unconfirmed non-read command is refused; confirmed succeeds");
 
+        // Wrap at 100: send enough read commands so total captured frames exceed 100.
+        for (int i = 0; i < 55; i++) await CoolerClient.DebugSendAsync("01", 0, false, cancel.Token);
         var dbgOn = await CoolerClient.DebugAsync(cancel.Token);
-        check(dbgOn is { DebugMode: true } && dbgOn.Frames.Length is > 0 and <= 100
+        check(dbgOn is { DebugMode: true } && dbgOn.Frames.Length == 100 && dbgOn.Frames[0].Id > 1
             && dbgOn.Frames.Any(f => f.Direction == "tx") && dbgOn.Frames.Any(f => f.Direction == "rx"),
-            "THERM-52 debug history captures TX and RX frames bounded to 100");
+            "THERM-52 debug history wraps at exactly 100 frames and drops the oldest");
 
         await CoolerClient.SetAsync(new { debug_mode = false }, cancel.Token);
         var dbgCleared = await CoolerClient.DebugAsync(cancel.Token);

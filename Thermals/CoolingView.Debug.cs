@@ -119,6 +119,8 @@ internal sealed partial class CoolingView
             debugOutput.Text = $"TX {res.FrameHex} ({res.Frames.Length} frames seen in {res.WaitMs} ms)" +
                 (res.Frames.Length > 0 ? "\n" + string.Join("\n", res.Frames.Select(f => $"#{f.Id} {f.Direction.ToUpperInvariant()} {f.Command} [{f.Checksum}] {f.Decoded}")) : "");
             debugOutput.Visibility = Visibility.Visible;
+            debugBusy = false;
+            debugSend.IsEnabled = true;
             await LoadDebugAsync();
         }
         catch (InvalidOperationException ex) when (!confirmed && ex.Message.Contains("requires confirmation", StringComparison.OrdinalIgnoreCase))

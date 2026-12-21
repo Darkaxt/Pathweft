@@ -433,10 +433,18 @@ internal sealed class CoolerDevice : IDisposable
         };
         lock (control)
         {
-            byte[] answer = Ask(cmd, [], accepted);
+            MarkOwnManual();
+            bool timedOut = false;
+            byte[] answer = Ask(cmd, [], accepted, onTimeout: () => timedOut = true);
             if (answer == null || answer.Length == 0)
-                throw new CoolerException($"The cooler did not accept {action} (command 0x{cmd:X2}).");
-            if (action is "initialize" or "factory_reset") InvalidateCaches();
+            {
+                MarkOwnManual();
+                throw new CoolerException(timedOut
+                    ? $"The cooler did not answer {action} (command 0x{cmd:X2}) in time; outcome unknown."
+                    : $"The cooler did not accept {action} (command 0x{cmd:X2}).");
+            }
+            InvalidateCaches();
+            MarkOwnManual();
             return answer[0];
         }
     }
@@ -479,17 +487,20 @@ internal sealed class CoolerDevice : IDisposable
         long startSeq;
         lock (debugLock) startSeq = debugSeq;
         byte[] report;
+        bool mutates = CoolerDebug.MutatesDevice(cmd);
         lock (control)
         {
             if (broken) throw new CoolerException("The cooler is disconnected.");
             if (sealedForShutdown) throw new CoolerException("The cooler is stopped for shutdown.");
             if (shutdownRequested && !OnShutdownThread) throw Cancelled();
+            if (mutates) MarkOwnManual();
             report = CoolerProtocol.Report(cmd, payload, CoolerProtocol.ReportLength);
             try { link.Write(report, 2000, abort.Token); }
             catch (IOException ex) { throw new CoolerException("Writing the debug command failed: " + ex.Message); }
             Record(true, true, report);
             RecordDebug(true, report);
-            if (CoolerDebug.MutatesDevice(cmd)) InvalidateCaches();
+            log.Debug($"Cooler TX 0x{cmd:X2} len={2 + payload.Length} (console)");
+            if (mutates) { InvalidateCaches(); MarkOwnManual(); }
         }
         if (waitMs > 0) Pause(waitMs);
         DebugFrame[] seen;
@@ -517,7 +528,7 @@ internal sealed class CoolerDevice : IDisposable
     }
 
     /// Registers the waiter, writes and waits 900 ms. Returns the answer payload (ACK accepted) or null. Caller holds `control`.
-    private byte[] Ask(byte command, byte[] payload, byte[] accepted, int timeoutMs = AnswerTimeoutMs, Action beforeWrite = null)
+    private byte[] Ask(byte command, byte[] payload, byte[] accepted, int timeoutMs = AnswerTimeoutMs, Action beforeWrite = null, Action onTimeout = null)
     {
         if (broken) throw new CoolerException("The cooler is disconnected.");
         if (sealedForShutdown) throw new CoolerException("The cooler is stopped for shutdown.");
@@ -547,7 +558,8 @@ internal sealed class CoolerDevice : IDisposable
             Interlocked.Exchange(ref writeErrors, 0);
             Record(true, true, report);
             RecordDebug(true, report);
-            if (!Await(answer.Task, timeoutMs)) return null;
+            log.Debug($"Cooler TX 0x{command:X2} len={2 + payload.Length}");
+            if (!Await(answer.Task, timeoutMs)) { onTimeout?.Invoke(); log.Debug($"Cooler TX 0x{command:X2} timed out after {timeoutMs} ms"); return null; }
             byte[] result = answer.Task.Result;
             if (result.Length == 0) return null;
             if (accepted != null && Array.IndexOf(accepted, result[0]) < 0)
@@ -643,9 +655,11 @@ internal sealed class CoolerDevice : IDisposable
                 if (!CoolerProtocol.TryParse(buffer.AsSpan(0, count), out var frame) || !frame.ChecksumOk)
                 {
                     Record(false, false, buffer.AsSpan(0, count), 0);
+                    log.Debug($"Cooler RX unparsed/bad-checksum ({count} B)");
                     continue;
                 }
                 bool isStatus = frame.Command == Cmd.Status && frame.Payload.Length >= 7;
+                if (!isStatus) log.Debug($"Cooler RX 0x{frame.Command:X2} len={2 + frame.Payload.Length} sum=OK");
                 lock (health)
                 {
                     lastRx = Stopwatch.GetTimestamp();

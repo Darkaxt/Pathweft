@@ -110,7 +110,9 @@ internal static class PawnIoMaintenance
                             "Could not stop the hardware service; PawnIO was not changed. Check whether monitoring is running. " + stopped.Describe());
                     shouldResume = true;
                 }
-                result = Reinstall(Version, (args, timeout) => Run(installer, args, timeout, cancel, out _));
+                // After admission, settle both driver steps even if the initiating window goes away.
+                cancel.ThrowIfCancellationRequested();
+                result = Reinstall(Version, (args, timeout) => Run(installer, args, timeout, CancellationToken.None, out _));
             }
             finally
             {

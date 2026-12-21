@@ -26,10 +26,10 @@ internal sealed partial class CoolingView
             info = now;
             if (!settingsPage)
             {
-                bool warning = false;
-                try { warning = now != null && (await HardwareClient.SnapshotAsync(cancel.Token))?.SensorWarning == true; }
+                HardwareSnapshot snapshot = null;
+                try { if (now != null) snapshot = await HardwareClient.SnapshotAsync(cancel.Token); }
                 catch (Exception ex) when (ex is InvalidOperationException or OperationCanceledException) { }
-                FillSensorWarning(warning);
+                FillSensorWarning(snapshot?.SensorWarning == true, snapshot?.SensorWarningDetail);
             }
             ShowChips();
             Fill();

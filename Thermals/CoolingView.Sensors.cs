@@ -11,7 +11,7 @@ internal sealed partial class CoolingView
     const string ReinitializeSensors = "Reinitialize temperature monitoring";
     Button temperatureTest, temperatureReset, pawnIoReinstall, warningReset;
     StackPanel temperatureWarning;
-    TextBlock sensorMaintenanceResult;
+    TextBlock sensorMaintenanceResult, temperatureWarningText;
     bool sensorActionRunning;
 
     void BuildSensorMaintenance()
@@ -28,20 +28,21 @@ internal sealed partial class CoolingView
         devicePanel.Children.Add(sensorMaintenanceResult);
     }
 
-    void FillSensorWarning(bool warning)
+    void FillSensorWarning(bool warning, string detail)
     {
         if (temperatureWarning == null)
         {
             if (!warning) return;
             temperatureWarning = new();
-            var message = new TextBlock { Text = "Pathweft could not read temperature data. Try reinitializing temperature monitoring and try again.", TextWrapping = TextWrapping.Wrap };
-            message.SetResourceReference(TextBlock.ForegroundProperty, "RiskHigh");
+            temperatureWarningText = new TextBlock { TextWrapping = TextWrapping.Wrap };
+            temperatureWarningText.SetResourceReference(TextBlock.ForegroundProperty, "RiskHigh");
             warningReset = SensorButton(ReinitializeSensors, () => RunSensorAction(RecoverSelectedSensors));
             warningReset.HorizontalAlignment = HorizontalAlignment.Left;
-            temperatureWarning.Children.Add(message);
+            temperatureWarning.Children.Add(temperatureWarningText);
             temperatureWarning.Children.Add(warningReset);
             recoveryRow.Children.Insert(1, temperatureWarning);
         }
+        temperatureWarningText.Text = detail ?? "Pathweft could not read temperature data. Try reinitializing temperature monitoring and try again.";
         warningReset.IsEnabled = !sensorActionRunning;
         temperatureWarning.Visibility = warning ? Visibility.Visible : Visibility.Collapsed;
     }
