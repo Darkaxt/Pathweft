@@ -107,7 +107,7 @@ internal sealed partial class CoolingView
             ShowSensorResult("No local PawnIO installer was found.", false);
             return;
         }
-        if (!PromptDialog.Ask(Window.GetWindow(this), "Reinstall PawnIO?", PawnIoMaintenance.Confirmation, "Reinstall", "Cancel")) return;
+        if (PromptDialog.Choose(Window.GetWindow(this), "Reinstall PawnIO?", PawnIoMaintenance.Confirmation, "Reinstall", "Cancel") != 0) return;
         await using var worker = new MaintenanceClient();
         var reply = await worker.Start(new("reinstall-pawnio", null, null, null), true);
         if (!reply.Ok) { ShowSensorResult(reply.Message, false); return; }

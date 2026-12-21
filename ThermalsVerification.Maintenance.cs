@@ -69,7 +69,7 @@ public partial class MainWindow
         await CoolerClient.SetAsync(new { mode = "fixed", rpm = 2100, lights = "single", colours = new[] { "FF0000" } }, cancel.Token);
         var beforeDev = await CoolerClient.DeviceAsync(false, cancel.Token);
         var resetFixed = await CoolerClient.MaintenanceAsync("factory_reset", cancel.Token);
-        check(resetFixed is { Outcome: "applied" } && resetFixed.Device?.LightUploads > (beforeDev?.LightUploads ?? 0),
+        check(resetFixed is { Outcome: "applied" } && Uploads(resetFixed.Device) > Uploads(beforeDev),
             "THERM-50 factory_reset replays fixed mode and counts light upload as manual");
 
         await CoolerClient.SetAsync(new { mode = "gear", gear = "standard", level = "medium" }, cancel.Token);
@@ -119,6 +119,8 @@ public partial class MainWindow
         await CoolerClient.SetAsync(new { debug_mode = false }, cancel.Token);
         var dbgCleared = await CoolerClient.DebugAsync(cancel.Token);
         check(dbgCleared is { DebugMode: false, Frames.Length: 0 }, "THERM-52 turning debug mode off clears the history");
-    }
+        static long Uploads(CoolerDeviceDetails d) => d?.Rows.FirstOrDefault(r => r.Label == "Light uploads saved to the cooler").Value is { } v
+        && long.TryParse(v, System.Globalization.NumberStyles.AllowThousands, System.Globalization.CultureInfo.CurrentCulture, out long n) ? n : -1;
+}
 }
 #endif

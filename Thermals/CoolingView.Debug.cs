@@ -127,10 +127,10 @@ internal sealed partial class CoolingView
             debugSend.IsEnabled = true;
             bool ok = AskForVerification != null
                 ? AskForVerification("Send raw command", ex.Message) != null
-                : PromptDialog.Ask(Window.GetWindow(this),
+                : PromptDialog.Choose(Window.GetWindow(this),
                     "Send raw command",
                     ex.Message + " It writes to the cooler's firmware state and Pathweft does not restore its settings afterwards.",
-                    "Send", "Cancel");
+                    "Send", "Cancel") == 0;
             if (ok) await SendDebugCommandAsync(input, confirmed: true);
             return;
         }

@@ -49,7 +49,7 @@ internal sealed partial class CoolingView
         if (maintBusy) return;
         bool confirmed = AskForVerification != null
             ? AskForVerification(title, prompt) != null
-            : PromptDialog.Ask(Window.GetWindow(this), title, prompt, "Continue", "Cancel");
+            : PromptDialog.Choose(Window.GetWindow(this), title, prompt, "Continue", "Cancel") == 0;
         if (!confirmed) return;
 
         maintBusy = true;
