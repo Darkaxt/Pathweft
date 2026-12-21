@@ -35,6 +35,7 @@ files that collide with those changes.
 All files are in `<profile>\downloads\`, where `<profile>` is Pathweft's profile folder (PATHWEFT_PROFILE in tests).
 
 - Command line: `pathweft-downloadd.exe [run] --profile <profile>`; `pathweft-downloadd.exe stop --profile <profile>`; `pathweft-downloadd.exe --version`. Exit codes: 0 done, 2 already running (run), 3 not running (stop), 1 error.
+- `stop` without `--profile` (the installer's step, which cannot resolve the user's profile): every running `pathweft-downloadd.exe` whose image path equals the stopping exe's own path is signalled through its named event `Local\Pathweft.Downloads.Stop.<pid>` (created by each instance at start), shuts down gracefully (session saved), and is terminated if it has not exited after 15 s. Instances started from another path (test builds) are not touched.
 - Single instance: mutex `Local\Pathweft.Downloads.<first 16 hex of SHA-256 of the lower-cased full profile path>`.
 - `rpc.json` (written by the service after its listener is up, removed at clean exit): `{"port":N,"secret":"<64 hex>","pid":P,"engine":"aria2-rust 0.3.15 2fc9ecef50","started":"<UTC ISO-8601>"}`. Pathweft calls `http://127.0.0.1:<port>/jsonrpc` with `token:<secret>` as the first parameter (aria2's convention).
 - `settings.json` (written by Pathweft): `{"dir":"...","max_concurrent":5,"connections_per_server":8,"max_download_kbps":0,"max_upload_kbps":0,"seeding":"none|ratio1|hour1","byparr":{"enabled":false,"url":"http://localhost:8191"}}`. Missing or unreadable means the defaults.
