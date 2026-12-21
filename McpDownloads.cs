@@ -45,7 +45,7 @@ internal static partial class McpTools
         {
             "downloads_list" => "Lists downloads in Pathweft's downloads service (id, name, status, size, done, speeds, folder). Read-only; answers that Downloads is off when disabled.",
             "download_status" => "Detailed status of one download by id (files, sizes, speeds, error, module note). Read-only.",
-            "download_add" => "Asks the owner to add one or more URLs/magnet links or a .torrent/.metalink file to Pathweft's downloads service. Nothing changes until Apply.",
+            "download_add" => "Adds one or more URLs/magnet links or a .torrent/.metalink file to Pathweft's downloads service. Goes through the owner's review window unless Agent downloads is on and all links are HTTP(S)/FTP into the agent folder.",
             "download_pause" => "Asks the owner to pause one download (id) or all downloads (all: true). Nothing changes until Apply.",
             "download_resume" => "Asks the owner to resume one download (id) or all downloads (all: true). Nothing changes until Apply.",
             "download_remove" => "Asks the owner to remove a download by id (optionally deleting its files with delete_files: true). Nothing changes until Apply.",
@@ -160,13 +160,24 @@ internal static partial class McpTools
         string single = arguments.Text("url", max: 8192);
         string[] urls = arguments.Paths("urls", 64);
         string torrent = arguments.Text("torrent", max: 32767);
-        string folder = arguments.Text("folder", max: 32767);
-        if (folder != null) folder = FullPath(folder);
+        string rawFolder = arguments.Text("folder", max: 32767);
+        string folder = rawFolder != null ? FullPath(rawFolder) : null;
         var list = new List<string>();
         if (!string.IsNullOrWhiteSpace(single)) list.Add(single.Trim());
         if (urls != null) list.AddRange(urls.Where(u => !string.IsNullOrWhiteSpace(u)).Select(u => u.Trim()));
         if (torrent != null) torrent = FullPath(torrent);
         if (list.Count == 0 && torrent == null) throw new ArgumentException("Give url, urls or torrent.");
+
+        // DL-11: read the agent-folder setting at the moment of each call. Direct add applies only when
+        // enabled, all links are http/https/ftp (no magnet, no torrent/metalink), and the folder is absent
+        // or resolves inside the agent folder.
+        var settings = McpDownloadsClient.ReadSettings();
+        if (settings.Agent?.Enabled == true && torrent == null && list.Count > 0 && list.All(DownloadsAgent.IsDirectScheme))
+        {
+            string agentDir = DownloadsAgent.EffectiveDir(settings);
+            if (DownloadsAgent.IsInsideAgentFolder(rawFolder, agentDir, out string targetDir))
+                return await DownloadAddDirectAsync(list, targetDir, cancel);
+        }
 
         var opts = folder != null ? new Dictionary<string, string> { ["dir"] = folder } : null;
         var rows = new List<string>();
@@ -206,6 +217,7 @@ internal static partial class McpTools
             int verified = 0;
             foreach (string gid in gids)
                 if (await McpDownloadsClient.TellStatusAsync(gid, ct) != null) verified++;
+            if (gids.Count > 0) DownloadProgressWatcher.NotifyChanged();
             object after = new { ids = gids.ToArray(), verified, errors = errors.ToArray() };
             if (gids.Count == expected && errors.Count == 0)
                 return verified == gids.Count
@@ -215,6 +227,59 @@ internal static partial class McpTools
                 return new DownloadChangeWindow.Outcome("Partly applied", $"Added {gids.Count} of {expected}" + (unknown ? " (some outcomes unknown)" : "") + ": " + string.Join("; ", errors), after);
             return new DownloadChangeWindow.Outcome(unknown ? "Unknown" : "Not applied", string.Join("; ", errors), after);
         }, cancel);
+    }
+
+    // DL-11: direct add into the agent folder without the review window. Never logs URLs (DL-09).
+    static async Task<object> DownloadAddDirectAsync(List<string> list, string targetDir, CancellationToken cancel)
+    {
+        Directory.CreateDirectory(targetDir);
+        var opts = new Dictionary<string, string> { ["dir"] = targetDir };
+        var gids = new List<string>();
+        var errors = new List<string>();
+        bool unknown = false;
+        foreach (var u in list)
+        {
+            try
+            {
+                string gid = await McpDownloadsClient.AddUriAsync(u, opts, cancel);
+                if (!string.IsNullOrEmpty(gid)) gids.Add(gid);
+                else errors.Add(McpDownloadsClient.LastError ?? "no id returned");
+            }
+            catch (DownloadUncertainOutcomeException ex) { unknown = true; errors.Add(ex.Message); }
+            catch (Exception ex) when (ex is InvalidOperationException or IOException or ArgumentException) { errors.Add(ex.Message); }
+        }
+        int verified = 0;
+        foreach (string gid in gids)
+            if (await McpDownloadsClient.TellStatusAsync(gid, cancel) != null) verified++;
+        if (gids.Count > 0) DownloadProgressWatcher.NotifyChanged();
+
+        string state, detail;
+        if (gids.Count == list.Count && errors.Count == 0)
+        {
+            state = verified == gids.Count ? "Confirmed" : "Accepted";
+            detail = $"Applied without review: added {gids.Count} download{(gids.Count == 1 ? "" : "s")} into {targetDir}.";
+        }
+        else if (gids.Count > 0)
+        {
+            state = "Partly applied";
+            detail = $"Applied without review: added {gids.Count} of {list.Count} into {targetDir}" + (unknown ? " (some outcomes unknown)" : "") + ": " + string.Join("; ", errors);
+        }
+        else
+        {
+            state = unknown ? "Unknown" : "Not applied";
+            detail = string.Join("; ", errors);
+        }
+        return new
+        {
+            enabled = true,
+            applied_without_review = true,
+            state,
+            detail,
+            folder = targetDir,
+            ids = gids.ToArray(),
+            verified,
+            errors = errors.ToArray()
+        };
     }
 
     static async Task<object> DownloadPause(Arguments arguments, CancellationToken cancel)

@@ -159,6 +159,8 @@ public partial class MainWindow
         var shell = ShellMenu.LoadExtensions(this, sel.Select(x => x.Path).ToList());
         m.Closed += (_, _) => Dispatcher.BeginInvoke(System.Windows.Threading.DispatcherPriority.ApplicationIdle, shell.Dispose); // after a Click
         m.Items.Add(Item("Open", "", "Enter", () => p.OpenSelected()));
+        if (one && !dir && DownloadsClient.Shared.Enabled && !PaneView.IsVirtual(first.Path) && !RemoteAddress.IsRemote(first.Path) && IsDownloadDescriptor(ext))
+            m.Items.Add(Item("Download here", "\uE896", "", () => DownloadHere(first.Path)));
         if (dir)
         {
             m.Items.Add(Item("Open in new tab", "", "Middle click", () => { p.NewTab(); p.Navigate(first.Path); }));
@@ -257,7 +259,7 @@ public partial class MainWindow
         void Take(ItemsControl target,Func<MenuItem,bool> predicate){foreach(var item in remaining.Where(predicate).ToArray()){remaining.Remove(item);target.Items.Add(item);}}
         void Group(string name,string glyph,Func<MenuItem,bool> predicate){var group=Item(name,glyph,"",()=>{});Take(group,predicate);if(group.Items.Count>0)menu.Items.Add(group);}
         static bool Named(MenuItem item,params string[] labels)=>labels.Contains(item.Header as string);
-        Take(menu,item=>item.Tag==null&&(Named(item,"Open","Open in new tab","Open in other pane","Open file location")||(item.Header as string)?.StartsWith("Open at line ")==true||(item.Header as string)?.StartsWith("Open in ")==true&&item.Header as string!="Open in File Explorer"));
+        Take(menu,item=>item.Tag==null&&(Named(item,"Open","Download here","Open in new tab","Open in other pane","Open file location")||(item.Header as string)?.StartsWith("Open at line ")==true||(item.Header as string)?.StartsWith("Open in ")==true&&item.Header as string!="Open in File Explorer"));
         OpenWithGroup(menu,remaining);
         Take(menu,item=>Named(item,"Run with PowerShell","Edit","Quick View"));
         menu.Items.Add(new Separator());
@@ -354,6 +356,8 @@ public partial class MainWindow
         if (writable) foreach (var item in TemplateMenuItems()) fromTemplate.Items.Add(item);
         m.Items.Add(fromTemplate);
         m.Items.Add(Item("Link…", "\uE71B", "", () => NewLink(), writable && !RemoteAddress.IsRemote(p.Dir)));
+        if (DownloadsClient.Shared.Enabled && writable && !p.IsRemoteFolder && p.ArchiveRoot == null)
+            m.Items.Add(Item("Download…", "\uE896", "", () => NewDownload(p.Dir)));
         m.Items.Add(new Separator());
         // View, as in Explorer's own menu for a folder (the Windows menu gets the same from ShellMenu.Show)
         var view = new MenuItem { Header = $"View  ·  {p.ViewModeName}", Icon = new TextBlock { Text = "", FontFamily = new FontFamily("Segoe Fluent Icons, Segoe MDL2 Assets"), FontSize = 13 } };
@@ -416,7 +420,7 @@ public partial class MainWindow
         void Take(ItemsControl target,Func<MenuItem,bool> predicate){foreach(var item in remaining.Where(predicate).ToArray()){remaining.Remove(item);target.Items.Add(item);}}
         void Group(string name,string glyph,Func<MenuItem,bool> predicate){var group=Item(name,glyph,"",()=>{});Take(group,predicate);if(group.Items.Count>0)menu.Items.Add(group);}
         Take(menu,item=>item.Header as string is "Paste" or "Paste as file"||(item.Header as string)?.StartsWith("Undo ")==true);
-        Group("New","\uE710",item=>item.Header as string is "New folder" or "New file…" or "New from template" or "Link…");
+        Group("New","\uE710",item=>item.Header as string is "New folder" or "New file…" or "New from template" or "Link…" or "Download…");
         menu.Items.Add(new Separator());
         Take(menu,item=>(item.Header as string)?.StartsWith("View  ·")==true||(item.Header as string)?.StartsWith("Sort by  ·")==true||item.Header as string=="Save this search…");
         Group("Select","\uE762",item=>item.Header as string is "Select by pattern…" or "Invert selection");
