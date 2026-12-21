@@ -38,6 +38,8 @@ internal static class QuickControlsConfig
     [
         "cooler.auto", "cooler.mode", "cooler.smart", "cooler.lights", "cooler.rtss", "cooler.laptop",
         "pathweft.readout", "pathweft.alerts", "pathweft.controld", "pathweft.protect",
+        "laptop.mode", "laptop.preset", "laptop.charging", "laptop.graphics", "laptop.overdrive", "laptop.keyboard", "laptop.fn_lock", "laptop.win_key", "laptop.touchpad",
+        "display.rate", "display.off",
     ];
 
     internal static QuickControlsLayout Read()
@@ -85,10 +87,11 @@ internal sealed record QuickControlsSnapshot(
     bool ProtectOn,
     HardwareReading Reading,
     int? BatteryPercent,
-    bool BatteryCharging);
+    bool BatteryCharging,
+    LaptopInfo Laptop = null);
 
 /// Builds the capability-filtered tile list and executes every tile action through Pathweft's existing paths.
-internal sealed class QuickControlsController
+internal sealed partial class QuickControlsController
 {
     // Verification hooks: never touch real services, hardware or hotkeys during checks.
     internal Func<CancellationToken, Task<CoolerInfo>> CoolerStatusAsync { get; set; }
@@ -129,6 +132,7 @@ internal sealed class QuickControlsController
         catch (Exception ex) when (ex is InvalidOperationException or OperationCanceledException or IOException or TimeoutException or JsonException) { }
 
         await RefreshProtectAsync(cancel);
+        var laptop = await RefreshLaptopAsync(cancel);
 
         var thermals = ThermalsSettings.Read();
         bool hasControlDToken = ControlDHasTokenProvider?.Invoke() ?? ControlDApi.HasToken;
@@ -136,7 +140,7 @@ internal sealed class QuickControlsController
         var reading = ReadingProvider?.Invoke() ?? host?.Reading ?? HardwareReading.Empty;
         var (batPct, batChg) = BatteryProvider?.Invoke() ?? ReadBattery();
 
-        Current = new(cooler, thermals, controlDAvailable, Settings.ControlD, protect.HasValue, protect == true, reading, batPct, batChg);
+        Current = new(cooler, thermals, controlDAvailable, Settings.ControlD, protect.HasValue, protect == true, reading, batPct, batChg, laptop);
         return Current;
     }
 
@@ -193,6 +197,8 @@ internal sealed class QuickControlsController
                     }));
             }
         }
+
+        if (s != null) AddLaptopTiles(all, s);
 
         // Order according to layout.Order, appending any new tiles in their natural order.
         var byId = all.ToDictionary(t => t.Id, StringComparer.OrdinalIgnoreCase);

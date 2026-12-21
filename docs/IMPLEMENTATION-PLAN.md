@@ -3,7 +3,7 @@
 Authority: [SPECIFICATION.md](SPECIFICATION.md), version 1.30, 2026-11-16,
 including the user-authorized continued comparison requirement TRANSFER-07.
 
-Current 2026-12-21/spec1.220: S230 ACTIVE (Lenovo laptop controls, component shapes, download into any folder). S229 RELEASED 1.1.258 (the downloads service on aria2-rust, issue 172). Next: the Lenovo Legion Toolkit features (issue 62) with the Components map shapes and S230 (download into any folder, agent folder; spec 1.219), then the Lenovo quick-control tiles, then S231 (JDownloader review, link grabber, TorBox). Earlier Current lines: plan-archive/IMPLEMENTATION-PLAN-ARCHIVE.md.
+Current 2026-12-21/spec1.220: S230 ACTIVE (Lenovo laptop controls, component shapes, download into any folder). S229 RELEASED 1.1.258 (the downloads service on aria2-rust, issue 172). Next after S230: S231 (JDownloader review, link grabber, TorBox), then S232 (Lenovo keyboard effects, automation, updates). Earlier Current lines: plan-archive/IMPLEMENTATION-PLAN-ARCHIVE.md.
 
 Completed stages before S215, their execution contracts, the acceptance and historical ledgers and the earlier
 Current lines are in [plan-archive/IMPLEMENTATION-PLAN-ARCHIVE.md](plan-archive/IMPLEMENTATION-PLAN-ARCHIVE.md)

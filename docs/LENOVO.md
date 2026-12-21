@@ -85,5 +85,19 @@ active, presets:[{id, name, values:{limit id: value}, fan_table, full_speed}]}, 
 
 ## Parity checklist
 
-Ticked as the stages land. Done: the laptop's CPU and GPU fan speeds and their top speed on the Thermals page
-(THERM-23, 1.1.230); the laptop fans following the cooler (THERM-24, 1.1.232).
+Ticked as the stages land; compared with the toolkit's Features, Controllers and Automation at ab16eb1b.
+
+| Toolkit | Pathweft |
+| --- | --- |
+| Fan speeds; fans with the cooler | THERM-23 (1.1.230), THERM-24 (1.1.232) |
+| Power modes, Custom presets, their import, battery rule | LN-02, LN-03 (1.1.259) |
+| Mode on AC and battery (its most used automation) | LN-04 (1.1.259) |
+| Windows power mode mapping | LN-04 (1.1.259); switching power plans: not included |
+| Battery, USB, boot, locks, overdrive, hybrid graphics, logo, ports and power button light | LN-05 (1.1.259); flip to start through UEFI variables and ThinkPad charge thresholds: not included |
+| White, four-zone and per-key keyboards | LN-06 (1.1.259); the per-key effects editor: LN-12, S232 |
+| Refresh rate, turn off displays | LN-07 (1.1.259); dynamic refresh rate, HDR, resolution and scaling: Windows' own settings |
+| Quick actions | LN-09 tiles (1.1.259) |
+| Other automation, game detection, macros | LN3, S232 |
+| Driver and BIOS updates | LN4, S232 |
+| GPU overclock, CPU undervolt, range offsets, boot logo | not included |
+| IdeaPad, YOGA and ThinkBook modes (ITS) | not included |

@@ -1,6 +1,15 @@
 # The recent releases' notes, newest first, shown by What's new (WhatsNewWindow.cs); older ones are in whatsnew\*.txt.
 # "## version | date | title", then the notes: "- " a point, a line in ** ** a heading, anything else a paragraph.
 
+## 1.1.259 | 2026-12-22 | Lenovo laptop controls, the new component map and downloads into any folder
+- **Laptop** (Performance, Thermals): on Lenovo gaming laptops a new tab sets the power mode, your own Custom presets (CPU and GPU limits, fan table; imported from Lenovo Legion Toolkit if you have it), the battery's charging, the graphics mode, overdrive, refresh rate, key and touchpad locks, lights and the keyboard backlight.
+- It can change the mode with the power source, keep your preset applied and set Windows' power mode along. These are off until you turn them on, and wait while Lenovo Legion Toolkit runs.
+- **Quick controls** has tiles for all of it, and Turn off displays and Refresh rate on any PC.
+- **Components** (Thermals): the map draws each part in its own shape (processor, memory, graphics card, M.2, SATA and USB drives), and the fans turn with their speed.
+- **Downloads into any folder**: right-click a folder, New, Download...; or Download here on a .torrent file. Files being downloaded show their progress in the file list.
+- **Agent downloads** (Settings, Services, Downloads; off): lets AI agents save plain links into one folder you choose without asking each time.
+- **Fixed**: the text fields in the Downloads settings, and the Services tabs and Refresh button that were cut off.
+
 ## 1.1.258 | 2026-12-21 | Downloads
 - **Downloads** (Network window, Downloads): a download manager built into Pathweft on aria2's engine. Add links, magnet links or .torrent files; pause, resume and remove them; set speed limits. Finished files open from the list or in a Pathweft tab.
 - **Byparr**: a download refused by a site's bot check can be retried once through your Byparr service.

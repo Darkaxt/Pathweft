@@ -63,6 +63,7 @@ internal sealed class FakeLenovoHost(string file) : ILenovoHost
         bool write = method.StartsWith("Set", StringComparison.Ordinal) || method.Contains("_Set_") || method == "NotifyDGPUStatus";
         if (write)
         {
+            if (state["fail"] is JsonArray refused && refused.Any(f => (string)f == key)) throw new InvalidOperationException(key + " was refused (fake)");
             if (method != "NotifyDGPUStatus" && method != "SetLightControlOwner" && !wmi.ContainsKey(key)) throw new WmiUnavailableException($"{cls} has no {method}");
             Change($"{cls}.{method} " + string.Join(" ", inputs.Select(i => i.Name + "=" + i.Value)), s =>
             {
@@ -142,7 +143,7 @@ internal sealed class FakeLenovoHost(string file) : ILenovoHost
             if (report.Length != length) return false;
             last = report;
             string name = report[1] switch { 0xCE => "brightness", 0xC8 => "profile", 0xA6 => "logo", _ => null };
-            bool ask = length == LenovoKeyboard.KeyReport && report[1] is 0xD1 or 0xCD or 0xCA or 0xA5;
+            bool ask = length == LenovoKeyboard.KeyReport && report[1] is 0xD1 or 0xC4 or 0xCD or 0xCA or 0xA5;
             if (!ask)
                 owner.Change("hid " + Convert.ToHexString(report.AsSpan(0, Math.Min(33, length))), s => { if (length == LenovoKeyboard.KeyReport && name != null) s["lights"][name] = (int)report[4]; });
             return true;
@@ -153,6 +154,8 @@ internal sealed class FakeLenovoHost(string file) : ILenovoHost
             var lights = owner.Load()["lights"];
             var answer = new byte[length];
             answer[0] = 7; answer[1] = last[1];
+            if (last[1] == 0xC4) (answer[4], answer[5], answer[6]) = (7, (byte)((int?)lights["rows"] ?? 9), (byte)((int?)lights["columns"] ?? 22));
+            else
             answer[4] = (byte)((int?)lights[last[1] switch { 0xCD => "brightness", 0xCA => "profile", 0xA5 => "logo", _ => "incompatible" }] ?? 0);
             return answer;
         }

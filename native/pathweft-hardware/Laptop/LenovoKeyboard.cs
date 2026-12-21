@@ -52,7 +52,7 @@ internal sealed class LenovoKeyboard : IDisposable
     private const uint White = 0x83102144, Settings = 0x831020E8;
     private readonly LenovoIo io;
     private readonly ILenovoLights device;
-    private readonly bool panelLight;
+    private readonly bool panelLight, logo;
     private bool owned;
 
     /// "keys", "zones", "white" or null.
@@ -64,7 +64,14 @@ internal sealed class LenovoKeyboard : IDisposable
     {
         this.io = io;
         device = Open(KeyReport);
-        if (device != null && Compatible()) { Kind = "keys"; return; }
+        if (device != null && Compatible())
+        {
+            Kind = "keys";
+            // Only the full layout, 9 rows of 22, has the logo on the keyboard's device (GetKeyboardLayoutAsync).
+            try { logo = Answer(Request(0xC4, 7)) is { } count && count[5] == 9 && count[6] == 22; }
+            catch (Exception ex) when (LenovoIo.Failed(ex)) { }
+            return;
+        }
         device?.Dispose();
         device = Open(ZoneReport);
         if (device != null) { Kind = "zones"; return; }
@@ -104,11 +111,8 @@ internal sealed class LenovoKeyboard : IDisposable
         (report[0], report[1], report[2], report[3], report[4]) = (7, operation, 0xC0, 3, value);
         return report;
     }
-    private int Ask(byte operation)
-    {
-        byte[] answer = io.Do("the keyboard", _ => device.Set(Request(operation)) ? device.Get() : null);
-        return answer?[4] ?? throw new InvalidOperationException("the keyboard did not answer");
-    }
+    private byte[] Answer(byte[] request) => io.Do("the keyboard", _ => device.Set(request) ? device.Get() : null) ?? throw new InvalidOperationException("the keyboard did not answer");
+    private int Ask(byte operation) => Answer(Request(operation))[4];
     private void Tell(byte operation, int value)
     {
         if (!io.Do("the keyboard", _ => device.Set(Request(operation, (byte)value)))) throw new InvalidOperationException("the keyboard refused the setting");
@@ -139,7 +143,7 @@ internal sealed class LenovoKeyboard : IDisposable
 
     public object Snapshot(ZoneLights zones) => Kind switch
     {
-        "keys" => new { kind = Kind, brightness = Ask(GetBrightness), profile = Ask(GetProfile), logo = Ask(GetLogo) == 1 },
+        "keys" => new { kind = Kind, brightness = Ask(GetBrightness), profile = Ask(GetProfile), logo = logo ? Ask(GetLogo) == 1 : (bool?)null },
         "zones" => new { kind = Kind, zones },
         "white" => new { kind = Kind, level = WhiteLevel(), levels = Levels },
         _ => null,
@@ -158,7 +162,7 @@ internal sealed class LenovoKeyboard : IDisposable
             case "keys":
                 if (Number("brightness", 0, 9) is int brightness) Tell(SetBrightness, brightness);
                 if (Number("profile", 1, 6) is int profile) Tell(SetProfile, profile);
-                if (r.TryGetProperty("logo", out var logo) && logo.ValueKind is JsonValueKind.True or JsonValueKind.False) Tell(SetLogo, logo.GetBoolean() ? 1 : 0);
+                if (logo && r.TryGetProperty("logo", out var light) && light.ValueKind is JsonValueKind.True or JsonValueKind.False) Tell(SetLogo, light.GetBoolean() ? 1 : 0);
                 if (Number("reset_profile", 1, 6) is int reset) Tell(ResetProfile, reset);
                 return null;
             case "white":

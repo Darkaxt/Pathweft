@@ -40,7 +40,7 @@ internal sealed partial class LaptopControl
             });
         }
         catch (InvalidOperationException) { throw new RequestException("the service is stopping"); }
-        if (!((IAsyncResult)done.Task).AsyncWaitHandle.WaitOne(TimeSpan.FromSeconds(20)))
+        if (!((IAsyncResult)done.Task).AsyncWaitHandle.WaitOne(TimeSpan.FromSeconds(14)))
             throw new RequestException(Interlocked.CompareExchange(ref phase, 2, 0) == 0 ? "the laptop's firmware was busy; the change was not made" : "the laptop's firmware did not answer in time");
         return done.Task.GetAwaiter().GetResult();
     }

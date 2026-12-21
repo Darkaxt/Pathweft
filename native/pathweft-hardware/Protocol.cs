@@ -12,6 +12,8 @@ internal static class Protocol
 {
     public static readonly JsonSerializerOptions Json = new() { PropertyNamingPolicy = JsonNamingPolicy.SnakeCaseLower };
     private static readonly UTF8Encoding Utf8 = new(false, true);
+    /// Connections at once: Pathweft, its helper and each MCP process keep up to two (the readings and the laptop's controls).
+    private const int Listeners = 16;
 
     public static async Task Listen(string name, bool console, Func<JsonElement, object> dispatch, ServiceLog log, CancellationToken stop)
     {
@@ -29,7 +31,7 @@ internal static class Protocol
         using var lifetime = CancellationTokenSource.CreateLinkedTokenSource(stop);
         try
         {
-            for (int i = 0; i < 8; i++)
+            for (int i = 0; i < Listeners; i++)
                 listeners.Add(ListenOne(Create(), lifetime.Token));
             // Every listener normally stays active until cancellation. Do not mask an early listener failure.
             await await Task.WhenAny(listeners).ConfigureAwait(false);
@@ -40,7 +42,7 @@ internal static class Protocol
             await Task.WhenAll(listeners).ConfigureAwait(false);
         }
 
-        NamedPipeServerStream Create() => NamedPipeServerStreamAcl.Create(name, PipeDirection.InOut, 8,
+        NamedPipeServerStream Create() => NamedPipeServerStreamAcl.Create(name, PipeDirection.InOut, Listeners,
             PipeTransmissionMode.Byte, PipeOptions.Asynchronous, 4096, 4096, acl);
 
         async Task ListenOne(NamedPipeServerStream first, CancellationToken token)
