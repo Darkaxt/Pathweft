@@ -1,0 +1,4 @@
+[toolchain]
+# The vendored aria2-rust follows current stable Rust (its CI uses stable); pinned for this crate only.
+channel = "1.100.1"
+profile = "minimal"
