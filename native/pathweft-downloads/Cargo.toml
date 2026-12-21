@@ -40,7 +40,8 @@ bytes = "1.12"
 async-trait = "0.1"
 criterion = { version = "0.8", features = ["html_reports", "async_tokio"] }
 aria2-protocol = { path = "vendor/aria2-rust/aria2-protocol", version = "0.3" }
-aria2-core = { path = "vendor/aria2-rust/aria2-core", version = "0.3" }
+# default-features off so the aria2 crate can choose its own (cargo 1.94 refuses the override otherwise)
+aria2-core = { path = "vendor/aria2-rust/aria2-core", version = "0.3", default-features = false }
 aria2-rpc = { path = "vendor/aria2-rust/aria2-rpc", version = "0.3" }
 reqwest = { version = "0.13", default-features = false }
 tokio-tungstenite = "0.29"
