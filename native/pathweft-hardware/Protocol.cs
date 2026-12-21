@@ -67,8 +67,8 @@ internal static class Protocol
     private static async Task Serve(Stream stream, Func<JsonElement, object> dispatch, ServiceLog log, CancellationToken stop)
     {
         // A request line holds a share code of up to 200,000 characters (MCP import_code and the paste box), JSON-escaped
-        // (audit issue 96).
-        const int max = 512 * 1024;
+        // (audit issue 96), and a local cooler firmware image of up to 2 MiB as base64 (THERM-54, audit issue 214).
+        const int max = 3 * 1024 * 1024;
         byte[] buffer = new byte[4096];
         using var line = new MemoryStream();
         bool over = false;

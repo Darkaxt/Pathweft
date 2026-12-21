@@ -694,6 +694,7 @@ public partial class MainWindow
             await VerifyMaintenanceAndDebug(coolerLog, check);
             await VerifyBs1(coolerLog, check);
             await VerifyQuickControlsAsync(check);
+            await VerifyFirmwarePipeLargeImageAsync(check);
             VerifyCoolingTests(check);
             await VerifyCoolingTestLease(data, check);
 

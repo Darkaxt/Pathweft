@@ -247,7 +247,7 @@ internal sealed class CoolerFirmwareCatalog
         overall.CancelAfter(downloadTimeout);
 
         var resp = await SendWithRedirectsAsync(HttpMethod.Get, entry.Url, entry.Source, null,
-            CoolerFirmwareImage.MaxDownloadBytes, overall.Token).ConfigureAwait(false);
+            CoolerFirmwareImage.MaxDownloadBytes, overall.Token, hopFactor: 2).ConfigureAwait(false);
         if (resp.StatusCode != 200) throw new InvalidOperationException($"Firmware download failed with HTTP {resp.StatusCode}.");
         if (resp.Body == null || resp.Body.Length == 0) throw new InvalidOperationException("Downloaded firmware is empty.");
         if (resp.Body.Length > CoolerFirmwareImage.MaxDownloadBytes)
@@ -258,7 +258,7 @@ internal sealed class CoolerFirmwareCatalog
     }
 
     private async Task<CoolerFirmwareHttpResponse> SendWithRedirectsAsync(HttpMethod method, string url, string source,
-        Func<HttpContent> contentFactory, int maxBytes, CancellationToken overallCancel)
+        Func<HttpContent> contentFactory, int maxBytes, CancellationToken overallCancel, int hopFactor = 1)
     {
         ValidateUrl(source, url);
         Uri current = new(url);
@@ -267,7 +267,8 @@ internal sealed class CoolerFirmwareCatalog
         for (int hops = 0; hops <= MaxRedirects; hops++)
         {
             using var reqCancel = CancellationTokenSource.CreateLinkedTokenSource(overallCancel);
-            reqCancel.CancelAfter(perRequestTimeout);
+            // An image download gets twice the catalogue's per-request limit per hop (20 s by default; audit nit N13).
+            reqCancel.CancelAfter(perRequestTimeout * hopFactor);
 
             using var req = new HttpRequestMessage(currentMethod, current);
             if (contentFactory != null && currentMethod == HttpMethod.Post) req.Content = contentFactory();

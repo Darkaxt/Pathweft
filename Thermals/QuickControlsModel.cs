@@ -117,7 +117,8 @@ internal sealed class QuickControlsController
             else if (await NetworkClient.Shared.RequestAsync("protect_list", null, cancel) is { } r)
                 protect = !r.TryGetProperty("on", out var on) || on.ValueKind != JsonValueKind.False;
         }
-        catch (Exception ex) when (ex is InvalidOperationException or OperationCanceledException or IOException or TimeoutException or JsonException) { }
+        // A failed read is retried after 5 s instead of being kept for 30 s (audit nit N15).
+        catch (Exception ex) when (ex is InvalidOperationException or OperationCanceledException or IOException or TimeoutException or JsonException) { protectReadAt = Environment.TickCount64 - 25_000; }
     }
 
     internal async Task<QuickControlsSnapshot> RefreshAsync(ThermalsHost host, CancellationToken cancel)
@@ -144,95 +145,7 @@ internal sealed class QuickControlsController
         var all = new List<QuickControlTile>();
         if (s != null)
         {
-            var c = s.Cooler;
-            bool coolerPresent = c != null && (c.Connected || c.ThrmRunning || c.Config is { Enabled: true });
-            bool thrmOwned = c?.ThrmRunning == true;
-            string thrmReason = thrmOwned ? "Unavailable: THRM is controlling the cooler" : null;
-
-            if (coolerPresent && c.Config is { } cfg)
-            {
-                bool autoOn = cfg.Mode == "curve";
-                all.Add(new QuickControlTile(
-                    "cooler.auto", "\uE945", "Auto cooler",
-                    thrmOwned ? "THRM" : autoOn ? "Curve" : "Manual",
-                    Available: true, Active: autoOn && !thrmOwned, Unavailable: thrmOwned, UnavailableReason: thrmReason,
-                    ToggleAsync: ct => SetCoolerAsync(new { mode = autoOn ? "gear" : "curve" }, ct)));
-
-                // Mode chevron: Fan curve, Gear, Fixed speed + curves/gears.
-                var modeChoices = new List<QuickControlChoice>
-                {
-                    new("mode:curve", "Fan curve", cfg.Mode == "curve", ct => SetCoolerAsync(new { mode = "curve" }, ct)),
-                    new("mode:gear", "Gear", cfg.Mode == "gear", ct => SetCoolerAsync(new { mode = "gear" }, ct)),
-                    new("mode:fixed", "Fixed speed", cfg.Mode == "fixed", ct => SetCoolerAsync(new { mode = "fixed" }, ct)),
-                };
-                if (cfg.Profiles is { Length: > 0 })
-                    foreach (var p in cfg.Profiles)
-                    {
-                        string pid = p.Id;
-                        modeChoices.Add(new("profile:" + pid, "Curve: " + p.Name, cfg.Mode == "curve" && cfg.ActiveProfile == pid,
-                            ct => SetCoolerAsync(new { mode = "curve", profile = pid }, ct)));
-                    }
-                int gearLimit = Math.Clamp(c.GearLimit ?? CoolerClient.Gears.Length, 1, CoolerClient.Gears.Length);
-                for (int i = 0; i < gearLimit; i++)
-                {
-                    string g = CoolerClient.Gears[i];
-                    modeChoices.Add(new("gear:" + g, "Gear: " + CoolerClient.GearNames[i], cfg.Mode == "gear" && cfg.Gear == g,
-                        ct => SetCoolerAsync(new { mode = "gear", gear = g }, ct)));
-                }
-                string modeSub = thrmOwned ? "THRM" : cfg.Mode switch
-                {
-                    "curve" => cfg.Active?.Name ?? "Curve",
-                    "gear" => CoolerClient.GearName(cfg.Gear),
-                    "fixed" => $"{cfg.FixedRpm:N0} RPM",
-                    _ => cfg.Mode,
-                };
-                all.Add(new QuickControlTile(
-                    "cooler.mode", "\uE9D9", "Cooler mode", modeSub,
-                    Available: true, Active: !thrmOwned, Unavailable: thrmOwned, UnavailableReason: thrmReason,
-                    ToggleAsync: ct => SetCoolerAsync(new { mode = cfg.Mode == "curve" ? "gear" : "curve" }, ct),
-                    Choices: modeChoices.ToArray()));
-
-                bool smartOn = !string.Equals(cfg.SmartStartStop, "off", StringComparison.OrdinalIgnoreCase);
-                var smartChoices = new[]
-                {
-                    new QuickControlChoice("off", "Off", cfg.SmartStartStop == "off", ct => SetCoolerAsync(new { smart_start_stop = "off" }, ct)),
-                    new QuickControlChoice("immediate", "At once", cfg.SmartStartStop == "immediate", ct => SetCoolerAsync(new { smart_start_stop = "immediate" }, ct)),
-                    new QuickControlChoice("delayed", "Delayed", cfg.SmartStartStop == "delayed", ct => SetCoolerAsync(new { smart_start_stop = "delayed" }, ct)),
-                };
-                if (!c.IsBs1) all.Add(new QuickControlTile(
-                    "cooler.smart", "\uE7E8", "Smart stop",
-                    thrmOwned ? "THRM" : cfg.SmartStartStop switch { "immediate" => "At once", "delayed" => "Delayed", _ => "Off" },
-                    Available: true, Active: smartOn && !thrmOwned, Unavailable: thrmOwned, UnavailableReason: thrmReason,
-                    ToggleAsync: ct => SetCoolerAsync(new { smart_start_stop = smartOn ? "off" : "delayed" }, ct),
-                    Choices: smartChoices));
-
-                bool lightsOn = !string.Equals(cfg.Lights, "off", StringComparison.OrdinalIgnoreCase);
-                var lightChoices = CoolerClient.Lights.Select(l =>
-                    new QuickControlChoice(l.Id, l.Name, cfg.Lights == l.Id, ct => SetCoolerAsync(new { lights = l.Id }, ct))).ToArray();
-                if (c.Model is "BS2 Pro" or "BS3 Pro") all.Add(new QuickControlTile(
-                    "cooler.lights", "\uE706", "Cooler lights",
-                    thrmOwned ? "THRM" : CoolerClient.LightName(cfg.Lights),
-                    Available: true, Active: lightsOn && !thrmOwned, Unavailable: thrmOwned, UnavailableReason: thrmReason,
-                    ToggleAsync: ct => SetCoolerAsync(new { lights = lightsOn ? "off" : "smart_temp" }, ct),
-                    Choices: lightChoices));
-
-                all.Add(new QuickControlTile(
-                    "cooler.rtss", "\uE7F4", "RTSS overlay",
-                    s.Thermals.Rtss ? "On" : "Off",
-                    Available: true, Active: s.Thermals.Rtss, Unavailable: false, UnavailableReason: null,
-                    ToggleAsync: _ => { ThermalsSettings.Set("rtss", !s.Thermals.Rtss); return Task.CompletedTask; }));
-
-                if (c.Laptop is { Supported: true } laptop)
-                {
-                    bool laptopUnavailable = thrmOwned || laptop.OtherWriter;
-                    string laptopReason = thrmOwned ? thrmReason : laptop.OtherWriter ? "Unavailable: another fan controller is running" : null;
-                    all.Add(new QuickControlTile(
-                        "cooler.laptop", "\uE7F8", "Laptop fans",
-                        laptopUnavailable ? "Unavailable" : cfg.LaptopFollow ? "Following" : "Off",
-                        Available: true, Active: cfg.LaptopFollow && !laptopUnavailable, Unavailable: laptopUnavailable, UnavailableReason: laptopReason,
-                        ToggleAsync: ct => SetCoolerAsync(new { laptop_follow = !cfg.LaptopFollow }, ct)));
-                }
-            }
+            AddCoolerTiles(all, s);
 
             // Pathweft tiles
             all.Add(new QuickControlTile(
@@ -291,6 +204,100 @@ internal sealed class QuickControlsController
             if (byId.Remove(t.Id, out _) && (includeHidden || !layout.Hidden.Contains(t.Id)))
                 ordered.Add(t);
         return ordered.ToArray();
+    }
+
+    // The cooler's tiles (QUICK-01), split from BuildTiles (audit issue 215).
+    private void AddCoolerTiles(List<QuickControlTile> all, QuickControlsSnapshot s)
+    {
+        var c = s.Cooler;
+        bool coolerPresent = c != null && (c.Connected || c.ThrmRunning || c.Config is { Enabled: true });
+        bool thrmOwned = c?.ThrmRunning == true;
+        string thrmReason = thrmOwned ? "Unavailable: THRM is controlling the cooler" : null;
+
+        if (coolerPresent && c.Config is { } cfg)
+        {
+            bool autoOn = cfg.Mode == "curve";
+            all.Add(new QuickControlTile(
+                "cooler.auto", "\uE945", "Auto cooler",
+                thrmOwned ? "THRM" : autoOn ? "Curve" : "Manual",
+                Available: true, Active: autoOn && !thrmOwned, Unavailable: thrmOwned, UnavailableReason: thrmReason,
+                ToggleAsync: ct => SetCoolerAsync(new { mode = autoOn ? "gear" : "curve" }, ct)));
+
+            // Mode chevron: Fan curve, Gear, Fixed speed + curves/gears.
+            var modeChoices = new List<QuickControlChoice>
+            {
+                new("mode:curve", "Fan curve", cfg.Mode == "curve", ct => SetCoolerAsync(new { mode = "curve" }, ct)),
+                new("mode:gear", "Gear", cfg.Mode == "gear", ct => SetCoolerAsync(new { mode = "gear" }, ct)),
+                new("mode:fixed", "Fixed speed", cfg.Mode == "fixed", ct => SetCoolerAsync(new { mode = "fixed" }, ct)),
+            };
+            if (cfg.Profiles is { Length: > 0 })
+                foreach (var p in cfg.Profiles)
+                {
+                    string pid = p.Id;
+                    modeChoices.Add(new("profile:" + pid, "Curve: " + p.Name, cfg.Mode == "curve" && cfg.ActiveProfile == pid,
+                        ct => SetCoolerAsync(new { mode = "curve", profile = pid }, ct)));
+                }
+            int gearLimit = Math.Clamp(c.GearLimit ?? CoolerClient.Gears.Length, 1, CoolerClient.Gears.Length);
+            for (int i = 0; i < gearLimit; i++)
+            {
+                string g = CoolerClient.Gears[i];
+                modeChoices.Add(new("gear:" + g, "Gear: " + CoolerClient.GearNames[i], cfg.Mode == "gear" && cfg.Gear == g,
+                    ct => SetCoolerAsync(new { mode = "gear", gear = g }, ct)));
+            }
+            string modeSub = thrmOwned ? "THRM" : cfg.Mode switch
+            {
+                "curve" => cfg.Active?.Name ?? "Curve",
+                "gear" => CoolerClient.GearName(cfg.Gear),
+                "fixed" => $"{cfg.FixedRpm:N0} RPM",
+                _ => cfg.Mode,
+            };
+            all.Add(new QuickControlTile(
+                "cooler.mode", "\uE9D9", "Cooler mode", modeSub,
+                Available: true, Active: !thrmOwned, Unavailable: thrmOwned, UnavailableReason: thrmReason,
+                ToggleAsync: ct => SetCoolerAsync(new { mode = cfg.Mode == "curve" ? "gear" : "curve" }, ct),
+                Choices: modeChoices.ToArray()));
+
+            bool smartOn = !string.Equals(cfg.SmartStartStop, "off", StringComparison.OrdinalIgnoreCase);
+            var smartChoices = new[]
+            {
+                new QuickControlChoice("off", "Off", cfg.SmartStartStop == "off", ct => SetCoolerAsync(new { smart_start_stop = "off" }, ct)),
+                new QuickControlChoice("immediate", "At once", cfg.SmartStartStop == "immediate", ct => SetCoolerAsync(new { smart_start_stop = "immediate" }, ct)),
+                new QuickControlChoice("delayed", "Delayed", cfg.SmartStartStop == "delayed", ct => SetCoolerAsync(new { smart_start_stop = "delayed" }, ct)),
+            };
+            if (!c.IsBs1) all.Add(new QuickControlTile(
+                "cooler.smart", "\uE7E8", "Smart stop",
+                thrmOwned ? "THRM" : cfg.SmartStartStop switch { "immediate" => "At once", "delayed" => "Delayed", _ => "Off" },
+                Available: true, Active: smartOn && !thrmOwned, Unavailable: thrmOwned, UnavailableReason: thrmReason,
+                ToggleAsync: ct => SetCoolerAsync(new { smart_start_stop = smartOn ? "off" : "delayed" }, ct),
+                Choices: smartChoices));
+
+            bool lightsOn = !string.Equals(cfg.Lights, "off", StringComparison.OrdinalIgnoreCase);
+            var lightChoices = CoolerClient.Lights.Select(l =>
+                new QuickControlChoice(l.Id, l.Name, cfg.Lights == l.Id, ct => SetCoolerAsync(new { lights = l.Id }, ct))).ToArray();
+            if (c.Model is "BS2 Pro" or "BS3 Pro") all.Add(new QuickControlTile(
+                "cooler.lights", "\uE706", "Cooler lights",
+                thrmOwned ? "THRM" : CoolerClient.LightName(cfg.Lights),
+                Available: true, Active: lightsOn && !thrmOwned, Unavailable: thrmOwned, UnavailableReason: thrmReason,
+                ToggleAsync: ct => SetCoolerAsync(new { lights = lightsOn ? "off" : "smart_temp" }, ct),
+                Choices: lightChoices));
+
+            all.Add(new QuickControlTile(
+                "cooler.rtss", "\uE7F4", "RTSS overlay",
+                s.Thermals.Rtss ? "On" : "Off",
+                Available: true, Active: s.Thermals.Rtss, Unavailable: false, UnavailableReason: null,
+                ToggleAsync: _ => { ThermalsSettings.Set("rtss", !s.Thermals.Rtss); return Task.CompletedTask; }));
+
+            if (c.Laptop is { Supported: true } laptop)
+            {
+                bool laptopUnavailable = thrmOwned || laptop.OtherWriter;
+                string laptopReason = thrmOwned ? thrmReason : laptop.OtherWriter ? "Unavailable: another fan controller is running" : null;
+                all.Add(new QuickControlTile(
+                    "cooler.laptop", "\uE7F8", "Laptop fans",
+                    laptopUnavailable ? "Unavailable" : cfg.LaptopFollow ? "Following" : "Off",
+                    Available: true, Active: cfg.LaptopFollow && !laptopUnavailable, Unavailable: laptopUnavailable, UnavailableReason: laptopReason,
+                    ToggleAsync: ct => SetCoolerAsync(new { laptop_follow = !cfg.LaptopFollow }, ct)));
+            }
+        }
     }
 
     internal async Task SetCoolerAsync(object fields, CancellationToken cancel)

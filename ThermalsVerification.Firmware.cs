@@ -240,6 +240,24 @@ public partial class MainWindow
         check(secondRefused, "THERM-54 second concurrent flash is refused");
     }
 
+    // Audit issue 214: a local image near the 2 MiB limit travels as base64 through the real pipe to the fixture service.
+    // Sent unconfirmed, so the service refuses it for its own reason before any device I/O; "bad request" would mean the
+    // pipe dropped the line.
+    internal static async Task VerifyFirmwarePipeLargeImageAsync(Action<bool, string> check)
+    {
+        byte[] image = new byte[CoolerFirmwareImage.MaxDownloadBytes - 4096];
+        image.AsSpan().Fill(0x5A);
+        string error = null;
+        try
+        {
+            using var cancel = new CancellationTokenSource(TimeSpan.FromSeconds(15));
+            await FileExplorer.Thermals.CoolerClient.FirmwareFlashAsync(null, image, "large.bin", confirmed: false, cancel.Token);
+        }
+        catch (InvalidOperationException ex) { error = ex.Message; }
+        check(error != null && !error.Contains("bad request", StringComparison.OrdinalIgnoreCase),
+            "THERM-54 a local firmware image near 2 MiB reaches the service through the pipe and is refused for its own reason: " + error);
+    }
+
     private static async Task<CoolerFirmwareJobSnapshot> WaitJobAsync(CoolerFirmwareService service, string id)
     {
         for (int i = 0; i < 200; i++)

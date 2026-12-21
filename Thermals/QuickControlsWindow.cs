@@ -519,7 +519,7 @@ internal sealed class QuickControlsWindow : Window
         try
         {
             using var limit = new CancellationTokenSource(TimeSpan.FromSeconds(10));
-            await refreshing;
+            try { await refreshing; } catch (Exception) { } // a failed tick is reported by its own refresh, not by this action
             await action(limit.Token);
             await RefreshAsync(limit.Token);
             if (activeChevronTileId != null) Render();

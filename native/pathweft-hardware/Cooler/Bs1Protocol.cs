@@ -55,8 +55,13 @@ internal static class Bs1Protocol
 
     /// Parses an incoming BS1 frame (BLE raw at offset 0, or USB RX with optional leading report ID 0x03 at offset 0,
     /// magic 5A A5 at offset 0 or 1, checksum in-frame, trailing padding ignored).
+    /// One parser for the links and the checks: Bs1Logic.TryParseIncoming (audit issue 213).
     public static bool TryParseIncoming(ReadOnlySpan<byte> data, out Frame frame)
-        => CoolerProtocol.TryParse(data, out frame);
+    {
+        bool ok = Bs1Logic.TryParseIncoming(data, out byte command, out byte[] payload, out bool checksumOk);
+        frame = ok ? new Frame(command, payload, checksumOk) : default;
+        return ok;
+    }
 
     public static byte[] GearFrame(int gear)
     {
