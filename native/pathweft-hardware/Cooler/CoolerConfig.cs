@@ -252,7 +252,7 @@ internal sealed class CoolerConfig
         try { root = JsonNode.Parse(text); }
         catch (JsonException) { throw new CoolerException("THRM's settings file is not valid JSON"); }
         if (root is not JsonObject o) throw new CoolerException("THRM's settings file is not a JSON object");
-        var c = new CoolerConfig { Enabled = current.Enabled, LaptopFollow = current.LaptopFollow, FlydigiCompat = current.FlydigiCompat, DebugMode = current.DebugMode, Imported = DateTimeOffset.UtcNow, Profiles = [] };
+        var c = new CoolerConfig { Enabled = current.Enabled, LaptopFollow = current.LaptopFollow, FlydigiCompat = current.FlydigiCompat, DebugMode = current.DebugMode, LastFamily = current.LastFamily, Imported = DateTimeOffset.UtcNow, Profiles = [] };
         var smart = o["smartControl"] as JsonObject;
         var byProfile = smart?["learnedOffsetsByProfile"] as JsonObject;
         var targetByProfile = smart?["targetTempByProfile"] as JsonObject;

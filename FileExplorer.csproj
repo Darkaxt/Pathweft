@@ -106,6 +106,8 @@
     <Compile Include="native\pathweft-hardware\Cooler\CoolerBenefitAnalysis.cs" Condition="'$(Configuration)' == 'Debug'" />
     <Compile Include="native\pathweft-hardware\Cooler\CoolerBenefitRun.cs" Condition="'$(Configuration)' == 'Debug'" />
     <Compile Include="native\pathweft-hardware\Cooler\CoolerBenefitText.cs" Condition="'$(Configuration)' == 'Debug'" />
+    <!-- THERM-53: and its BS1 selection, parsing and scan rules. -->
+    <Compile Include="native\pathweft-hardware\Cooler\Bs1Logic.cs" Condition="'$(Configuration)' == 'Debug'" />
     <None Include="vendor\**\*.txt" Exclude="vendor\Office\licenses\**\*" CopyToOutputDirectory="PreserveNewest" />
     <None Update="vendor\Marked\LICENSE.md" CopyToOutputDirectory="PreserveNewest" />
     <None Update="vendor\Performance\source-manifest.json" CopyToOutputDirectory="PreserveNewest" />

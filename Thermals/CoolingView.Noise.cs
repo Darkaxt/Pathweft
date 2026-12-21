@@ -33,7 +33,6 @@ internal sealed partial class CoolingView
         bool changing = false, closeRequested = false;
         NoiseResult result = null;
         var owner = Guid.Empty;
-
         async Task StopCapture()
         {
             timer.Stop(); levels.Clear();
@@ -141,74 +140,86 @@ internal sealed partial class CoolingView
             using var cancel = new CancellationTokenSource(); running = cancel;
             owner = Guid.NewGuid(); result = null; output.Children.Clear(); Buttons();
             timer.Stop(); levels.Clear(); setup.Text = "";
-            bool requested = false, completed = false, restored = false;
-            string problem = null;
-            List<NoiseSample> samples = [];
             try
             {
-                await EnsureCapture(endpoint, cancel.Token);
-                requested = true;
-                JsonElement begun;
-                try { begun = await CoolerClient.NoiseLeaseAsync("begin", owner, cancel.Token); }
-                catch (InvalidOperationException ex) when (ex.InnerException == null && !cancel.IsCancellationRequested)
-                { requested = false; throw; }
-                NoiseRunning(begun);
-                for (int target = 1000; target <= 4000; target += 250)
-                {
-                    status.Text = $"Step {(target - 1000) / 250 + 1}/13: waiting for {target:N0} RPM";
-                    NoiseRunning(await CoolerClient.NoiseLeaseAsync("set_rpm", owner, cancel.Token, target));
-                    int actual = await WaitNoiseSpeed(owner, target, cancel.Token);
-                    await Task.Delay(1500, cancel.Token);
-                    status.Text = $"Measuring at {actual:N0} RPM";
-                    var sample = await ReadNoiseWindow(capture, cancel.Token);
-                    if (sample.Range > 6) sample = NoiseAnalysis.Choose(sample, await ReadNoiseWindow(capture, cancel.Token));
-                    samples.Add(new(target, actual, sample.Db));
-                }
-                completed = true;
-            }
-            catch (OperationCanceledException) when (cancel.IsCancellationRequested) { }
-            catch (Exception ex) when (TestError(ex))
-            {
-                problem = ex.Message;
-            }
-            finally
-            {
-                try { await StopCapture(); }
-                catch (Exception ex) when (TestError(ex)) { problem ??= ex.Message; }
-                if (requested)
-                {
-                    try
-                    {
-                        var ended = await CoolerClient.NoiseLeaseAsync("end", owner, CancellationToken.None);
-                        string restore = HardwareClient.Text(ended, "restore_error");
-                        string outcome = HardwareClient.Text(ended, "outcome");
-                        restored = restore == null && outcome == "ended";
-                        problem = restore ?? problem ?? HardwareClient.Text(ended, "test_error");
-                    }
-                    catch (Exception ex) when (TestError(ex)) { problem = "Fan restoration could not be confirmed: " + ex.Message; }
-                }
-                if (completed && restored && problem == null) result = NoiseAnalysis.Analyze(samples);
-                status.Text = problem ?? (result != null ? "Sweep complete; fan settings restored."
-                    : completed ? "No valid noise profile from this capture."
-                    : restored ? "Cancelled; fan settings restored." : "Sweep stopped.");
+                result = await SweepNoise(owner, cancel.Token, OpenSelected, StopCapture, status);
                 if (result != null) AddNoiseResult(output, result);
-                running = null; FinishChange();
             }
+            finally { running = null; FinishChange(); }
+            async Task<NoiseCapture> OpenSelected(CancellationToken token) { await EnsureCapture(endpoint, token); return capture; }
         };
         saveProfile.Click += async (_, _) =>
         {
             if (result == null) return;
             changing = true; Buttons();
-            try
-            {
-                await CoolerClient.NoiseLeaseAsync("save", owner, CancellationToken.None, points: result.Profile);
-                status.Text = "Noise profile saved.";
-                result = null;
-            }
-            catch (Exception ex) when (TestError(ex)) { status.Text = ex.Message; }
+            try { if (await SaveNoiseProfile(owner, result, status)) result = null; }
             finally { FinishChange(); }
         };
         dialog.ShowDialog();
+    }
+
+    private static async Task<NoiseResult> SweepNoise(Guid owner, CancellationToken cancel,
+        Func<CancellationToken, Task<NoiseCapture>> open, Func<Task> close, TextBlock status)
+    {
+        bool requested = false, completed = false, restored = false;
+        string problem = null;
+        List<NoiseSample> samples = [];
+        try
+        {
+            var capture = await open(cancel);
+            requested = true;
+            JsonElement begun;
+            try { begun = await CoolerClient.NoiseLeaseAsync("begin", owner, cancel); }
+            catch (InvalidOperationException ex) when (ex.InnerException == null && !cancel.IsCancellationRequested)
+            { requested = false; throw; }
+            NoiseRunning(begun);
+            for (int target = 1000; target <= 4000; target += 250)
+            {
+                status.Text = $"Step {(target - 1000) / 250 + 1}/13: waiting for {target:N0} RPM";
+                NoiseRunning(await CoolerClient.NoiseLeaseAsync("set_rpm", owner, cancel, target));
+                int actual = await WaitNoiseSpeed(owner, target, cancel);
+                await Task.Delay(1500, cancel);
+                status.Text = $"Measuring at {actual:N0} RPM";
+                var sample = await ReadNoiseWindow(capture, cancel);
+                if (sample.Range > 6) sample = NoiseAnalysis.Choose(sample, await ReadNoiseWindow(capture, cancel));
+                samples.Add(new(target, actual, sample.Db));
+            }
+            completed = true;
+        }
+        catch (OperationCanceledException) when (cancel.IsCancellationRequested) { }
+        catch (Exception ex) when (TestError(ex)) { problem = ex.Message; }
+        finally
+        {
+            try { await close(); }
+            catch (Exception ex) when (TestError(ex)) { problem ??= ex.Message; }
+            if (requested)
+            {
+                try
+                {
+                    var ended = await CoolerClient.NoiseLeaseAsync("end", owner, CancellationToken.None);
+                    string restore = HardwareClient.Text(ended, "restore_error");
+                    restored = restore == null && HardwareClient.Text(ended, "outcome") == "ended";
+                    problem = restore ?? problem ?? HardwareClient.Text(ended, "test_error");
+                }
+                catch (Exception ex) when (TestError(ex)) { problem = "Fan restoration could not be confirmed: " + ex.Message; }
+            }
+        }
+        var result = completed && restored && problem == null ? NoiseAnalysis.Analyze(samples) : null;
+        status.Text = problem ?? (result != null ? "Sweep complete; fan settings restored."
+            : completed ? "No valid noise profile from this capture."
+            : restored ? "Cancelled; fan settings restored." : "Sweep stopped.");
+        return result;
+    }
+
+    private static async Task<bool> SaveNoiseProfile(Guid owner, NoiseResult result, TextBlock status)
+    {
+        try
+        {
+            await CoolerClient.NoiseLeaseAsync("save", owner, CancellationToken.None, points: result.Profile);
+            status.Text = "Noise profile saved.";
+            return true;
+        }
+        catch (Exception ex) when (TestError(ex)) { status.Text = ex.Message; return false; }
     }
 
     private static void NoiseRunning(JsonElement response)

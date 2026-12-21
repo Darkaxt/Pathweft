@@ -83,38 +83,13 @@ internal static class Bs1Protocol
     public static bool TryDecodeStatus(ReadOnlySpan<byte> payload, CoolerTransport transport, out CoolerStatus status)
     {
         status = null;
-        if (payload.Length < 7) return false;
-        byte gearByte = payload[0];
-        byte modeByte = payload[1];
-        int actualRpm = payload[3] | (payload[4] << 8);
-        int targetRpm = payload[5] | (payload[6] << 8);
-
-        bool realtime = modeByte switch
-        {
-            0x00 or 0x02 or 0x04 or 0x06 or 0x08 or 0x0A => false,
-            0x01 or 0x03 or 0x05 or 0x07 or 0x09 or 0x0B => true,
-            _ => false,
-        };
-
-        int gear, maxGear, maxCode;
-        if (transport == CoolerTransport.Ble)
-        {
-            gear = (gearByte & 0x0F) switch { 0x8 => 1, 0xA => 2, 0xC => 3, 0xE => 4, _ => 0 };
-            int hi = gearByte >> 4;
-            maxGear = hi switch { 0x2 => 2, 0x4 => 3, 0x6 => 4, _ => 0 };
-            maxCode = maxGear > 0 ? hi : -1;
-        }
-        else
-        {
-            gear = gearByte switch { 0x30 => 1, 0x32 => 2, 0x34 => 3, 0x36 => 4, _ => 0 };
-            maxGear = 0;
-            maxCode = -1;
-        }
-
-        status = new CoolerStatus(gear, realtime, actualRpm, targetRpm, maxGear, maxCode, DateTimeOffset.UtcNow, modeByte);
+        if (!Bs1Logic.TryDecodeStatus(payload, transport == CoolerTransport.Ble, out int gear, out bool realtime,
+            out int actualRpm, out int targetRpm, out int maxGear, out int maxCode))
+            return false;
+        status = new CoolerStatus(gear, realtime, actualRpm, targetRpm, maxGear, maxCode, DateTimeOffset.UtcNow, payload[1]);
         return true;
     }
 
     public static bool IsValidHidCandidate(ushort vid, ushort pid, ushort usagePage)
-        => vid == VendorId && pid == ProductId && usagePage >= MinVendorUsagePage;
+        => Bs1Logic.IsValidHidCandidate(vid, pid, usagePage);
 }

@@ -14,6 +14,9 @@ public partial class MainWindow
         bool thrmRunning = false;
         bool coolerConnected = false;
         bool laptopSupported = false;
+        string coolerModel = "BS2 Pro";
+        int protectReads = 0;
+        bool protectOn = true;
         string mode = "curve";
         string activeProfile = "p1";
         string gear = "standard";
@@ -63,7 +66,7 @@ public partial class MainWindow
                 State: thrmRunning ? "thrm_running" : coolerConnected ? "connected" : "no_device",
                 Error: null,
                 ThrmRunning: thrmRunning,
-                Model: coolerConnected || thrmRunning ? "BS2 Pro" : null,
+                Model: coolerConnected || thrmRunning ? coolerModel : null,
                 Firmware: "1.0",
                 Tier: 3,
                 CurrentRpm: coolerConnected ? currentRpm : null,
@@ -99,8 +102,8 @@ public partial class MainWindow
                 if (r.TryGetProperty("laptop_follow", out var lf)) laptopFollow = lf.GetBoolean();
                 return Task.FromResult(new CoolerAnswer("applied", activeProfile, BuildCooler().Config));
             },
-            ProtectStatusAsync = _ => Task.FromResult<bool?>(true),
-            ProtectEnableAsync = (_, _) => Task.FromResult(true),
+            ProtectStatusAsync = _ => { protectReads++; return Task.FromResult<bool?>(protectOn); },
+            ProtectEnableAsync = (next, _) => { protectOn = next; return Task.FromResult(true); },
             ControlDHasTokenProvider = () => false,
             ReadingProvider = () => HardwareReading.Empty with { CpuTemp = cpuTemp, GpuTemp = gpuTemp },
             BatteryProvider = () => (batteryPct, false),
@@ -126,6 +129,31 @@ public partial class MainWindow
             "QUICK-01 cooler tiles shown when cooler is connected");
         check(!panel.VisibleTiles.Any(t => t.Id == "cooler.laptop"),
             "QUICK-01 laptop fans tile hidden when laptop fan control is unsupported");
+
+        coolerModel = "BS1";
+        await panel.RefreshAsync();
+        check(!panel.VisibleTiles.Any(t => t.Id is "cooler.smart" or "cooler.lights"), "QUICK-01 BS1 omits unsupported cooler tiles");
+        coolerModel = "BS2";
+        await panel.RefreshAsync();
+        check(panel.VisibleTiles.Any(t => t.Id == "cooler.smart") && !panel.VisibleTiles.Any(t => t.Id == "cooler.lights"),
+            "QUICK-01 standard cooler shows smart stop but omits strip lighting");
+        coolerModel = "BS2 Pro";
+        await panel.RefreshAsync();
+        var heldBody = panel.BodyForVerification;
+        var pending = new TaskCompletionSource<CoolerInfo>();
+        int currentReads = 0;
+        controller.CoolerStatusAsync = _ => { currentReads++; return pending.Task; };
+        var firstRefresh = panel.RefreshAsync();
+        var secondRefresh = panel.RefreshAsync();
+        pending.SetResult(BuildCooler());
+        await Task.WhenAll(firstRefresh, secondRefresh);
+        check(currentReads == 1 && ReferenceEquals(heldBody, panel.BodyForVerification) && protectReads == 1,
+            "QUICK-01 overlapping ticks share one read, retain the tile grid and reuse Protect state");
+        controller.CoolerStatusAsync = _ => Task.FromResult(BuildCooler());
+        await panel.VisibleTiles.First(t => t.Id == "pathweft.protect").ToggleAsync(CancellationToken.None);
+        await panel.RefreshAsync();
+        check(protectReads == 2 && !panel.VisibleTiles.First(t => t.Id == "pathweft.protect").Active,
+            "QUICK-01 toggling Protect invalidates the cache for immediate readback");
 
         // Laptop supported: laptop tile appears.
         laptopSupported = true;

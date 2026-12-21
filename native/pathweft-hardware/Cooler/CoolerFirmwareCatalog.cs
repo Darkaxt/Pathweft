@@ -73,8 +73,8 @@ internal sealed class CoolerFirmwareCatalog
         TimeSpan? catalogTimeout = null, TimeSpan? downloadTimeout = null)
     {
         this.http = http ?? new RealCoolerFirmwareHttp();
-        this.perRequestTimeout = perRequestTimeout ?? TimeSpan.FromSeconds(20);
-        this.catalogTimeout = catalogTimeout ?? TimeSpan.FromSeconds(25);
+        this.perRequestTimeout = perRequestTimeout ?? TimeSpan.FromSeconds(10);
+        this.catalogTimeout = catalogTimeout ?? TimeSpan.FromSeconds(10);
         this.downloadTimeout = downloadTimeout ?? TimeSpan.FromSeconds(60);
     }
 
@@ -154,35 +154,33 @@ internal sealed class CoolerFirmwareCatalog
         using var overall = CancellationTokenSource.CreateLinkedTokenSource(cancel);
         overall.CancelAfter(catalogTimeout);
 
-        var entries = new List<CoolerFirmwareEntry>();
-        async Task TryOfficial()
+        async Task<CoolerFirmwareEntry> TryOfficialAsync()
         {
-            try
-            {
-                var official = await FetchOfficialAsync(deviceCode, overall.Token).ConfigureAwait(false);
-                if (official != null) entries.Add(official);
-            }
-            catch { }
+            try { return await FetchOfficialAsync(deviceCode, overall.Token).ConfigureAwait(false); }
+            catch { return null; }
         }
-        async Task TryCustom()
+        async Task<List<CoolerFirmwareEntry>> TryCustomAsync()
         {
-            try
-            {
-                var custom = await FetchCustomAsync(deviceCode, overall.Token).ConfigureAwait(false);
-                entries.AddRange(custom);
-            }
-            catch { }
+            try { return await FetchCustomAsync(deviceCode, overall.Token).ConfigureAwait(false); }
+            catch { return []; }
         }
 
+        var officialTask = TryOfficialAsync();
+        var customTask = TryCustomAsync();
+        await Task.WhenAll(officialTask, customTask).ConfigureAwait(false);
+
+        var official = officialTask.Result;
+        var custom = customTask.Result;
+        var entries = new List<CoolerFirmwareEntry>();
         if (thrmVersion > 0)
         {
-            await TryCustom().ConfigureAwait(false);
-            await TryOfficial().ConfigureAwait(false);
+            entries.AddRange(custom);
+            if (official != null) entries.Add(official);
         }
         else
         {
-            await TryOfficial().ConfigureAwait(false);
-            await TryCustom().ConfigureAwait(false);
+            if (official != null) entries.Add(official);
+            entries.AddRange(custom);
         }
 
         if (entries.Count == 0) throw new InvalidOperationException("No firmware available.");

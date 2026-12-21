@@ -524,6 +524,8 @@ internal sealed class CoolerDevice : IDisposable
     /// raw write under `control`, cache invalidation on mutating commands, and wait for frames seen in the window.
     public (byte Command, bool IsRead, string FrameHex, string RawHex, int WaitMs, DebugFrame[] Frames) SendDebugCommand(string input, int waitMs, bool confirmed)
     {
+        // A4: debug console uses BS2/BS3 25-byte reports; refuse for BS1.
+        if (IsBs1) throw new CoolerException("The debug console supports BS2/BS3 coolers only.");
         waitMs = Math.Clamp(waitMs, 0, CoolerDebug.MaxWaitMs);
         var (frame, cmd, payload) = CoolerDebug.NormalizeInput(input);
         bool isRead = CoolerDebug.IsReadCommand(cmd);
@@ -824,7 +826,8 @@ internal sealed class CoolerDevice : IDisposable
             var done = new List<string>();
             try { SetRpm(0); done.Add("fan stopped"); }
             catch (CoolerException ex) { done.Add("stopping the fan failed: " + ex.Message); }
-            if (lights)
+            // N11: BS1 has no light strip; do not report "lights off".
+            if (lights && !IsBs1)
             {
                 try { LightsOff(); done.Add("lights off"); }
                 catch (CoolerException ex) { done.Add("turning the lights off failed: " + ex.Message); }

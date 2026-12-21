@@ -16,8 +16,8 @@ namespace FileExplorer;
 // version, first and last seen, hosts over the last 24 hours, current rates and a traffic bar, most
 // hosts first; a new program to review is marked in First Seen, and each row's menu mutes or snoozes
 // its notices (NET-42; the digest card is gone). A block is a Windows Firewall rule the network service creates for
-// the app's program path; Pathweft sends protect_set and protect_enable only from
-// these controls and protect_set from the MCP tool set_firewall_block after the owner's Apply in its review window
+// the app's program path; Pathweft sends protect_set from these controls and protect_enable from these controls
+// or the Quick controls Firewall Protect tile. It also sends protect_set from MCP set_firewall_block after Apply in its review window
 // (MCP-11), never from the command line. Rules kept from a GlassWire
 // migration and folder blocks (NetworkMigration.cs) count as Pathweft's own.
 internal sealed partial class PerformancePanel

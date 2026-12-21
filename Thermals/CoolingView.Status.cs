@@ -218,7 +218,9 @@ internal sealed partial class CoolingView
             lights.Visibility = brightness.Visibility = brightnessText.Visibility = speedPill.Visibility = lightControls.Visibility = bs23Only;
             editSpeeds.Visibility = gearLight.Visibility = startStopOn.Visibility = bs23Only;
             maintInit.Visibility = maintClearLatch.Visibility = maintFactoryReset.Visibility = bs23Only;
-            if (bs1) { speedsPanel.Visibility = Visibility.Collapsed; startStopRow.Visibility = Visibility.Collapsed; }
+            // A4: hide the BS2/BS3 debug console row for BS1.
+            debugHexInput.Visibility = debugSend.Visibility = bs23Only;
+            if (bs1) { speedsPanel.Visibility = Visibility.Collapsed; startStopRow.Visibility = Visibility.Collapsed; debugOutput.Visibility = Visibility.Collapsed; }
         }
         finally { filling = false; }
         Buttons();

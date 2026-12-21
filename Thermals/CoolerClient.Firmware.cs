@@ -1,6 +1,7 @@
 // THERM-54 (docs/THERMALS-COOLER.md): Pipe client for cooler_firmware and elevated WinUSB driver maintenance helpers.
 // Ported from THRM (https://github.com/TIANLI0/THRM, commit 695dfb5, internal/fwflash/driver_windows.go; MIT).
 using System.Diagnostics;
+using System.IO;
 using System.Runtime.InteropServices;
 using System.Text.Json;
 using Microsoft.Win32;
@@ -57,10 +58,11 @@ internal static partial class CoolerClient
         return list.ToArray();
     }
 
-    internal static async Task<CoolerFirmwareJobState> FirmwareFlashAsync(string entryId, string localPath, bool confirmed, CancellationToken cancel)
+    internal static async Task<CoolerFirmwareJobState> FirmwareFlashAsync(string entryId, byte[] localBytes, string localName, bool confirmed, CancellationToken cancel)
     {
         if (await HardwareClient.Shared.RequestAsync("cooler_firmware",
-            new { action = "flash", entry_id = entryId, local_path = localPath, confirmed }, cancel).ConfigureAwait(false) is not { } r)
+            new { action = "flash", entry_id = entryId, local_image = localBytes != null ? Convert.ToBase64String(localBytes) : null, local_name = localName, confirmed },
+            cancel).ConfigureAwait(false) is not { } r)
             return null;
         return r.TryGetProperty("job", out var j) && j.ValueKind == JsonValueKind.Object ? ParseFirmwareJob(j) : null;
     }
@@ -122,7 +124,8 @@ internal static class CoolerFirmwareDriverMaintenance
         if (count == 0) return new(false, "No cooler in download mode was found to remove.");
         if (count > 1) return new(false, "More than one cooler in download mode was found. Disconnect the other device first.");
 
-        using var proc = Process.Start(new ProcessStartInfo("pnputil.exe", $"/remove-device \"{instanceId}\"")
+        string pnputilPath = Path.Combine(Environment.SystemDirectory, "pnputil.exe");
+        using var proc = Process.Start(new ProcessStartInfo(pnputilPath, $"/remove-device \"{instanceId}\"")
         {
             UseShellExecute = false,
             CreateNoWindow = true,
@@ -130,15 +133,17 @@ internal static class CoolerFirmwareDriverMaintenance
             RedirectStandardError = true,
         });
         if (proc == null) return new(false, "Could not start pnputil.exe.");
-        string output = proc.StandardOutput.ReadToEnd() + "\n" + proc.StandardError.ReadToEnd();
+        var outTask = proc.StandardOutput.ReadToEndAsync();
+        var errTask = proc.StandardError.ReadToEndAsync();
         if (!proc.WaitForExit(30_000))
         {
             try { proc.Kill(true); } catch { }
             return new(false, "pnputil timed out while removing the device node.");
         }
+        string output = (outTask.GetAwaiter().GetResult() + "\n" + errTask.GetAwaiter().GetResult()).Trim();
         return proc.ExitCode == 0
             ? new(true, "Download-mode device node removed.")
-            : new(false, $"pnputil exited with code {proc.ExitCode}: {output.Trim()}");
+            : new(false, $"pnputil exited with code {proc.ExitCode}: {output}");
     }
 
     private static (string Hwid, string InstanceId, int Count) FindPresentIsp()

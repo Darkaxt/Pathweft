@@ -132,6 +132,23 @@ public partial class MainWindow
         catch (InvalidOperationException) { emptyRejected = true; }
         check(emptyRejected, "THERM-54 empty download is rejected");
 
+        // A6: concurrent catalogue fetch - one slow source does not delay the other past the budget.
+        var slowOfficialHttp = new FakeFirmwareHttpAsync(async (req, ct) =>
+        {
+            if (req.RequestUri.AbsoluteUri.Contains("flydigi.com"))
+            {
+                await Task.Delay(TimeSpan.FromSeconds(5), ct);
+                return new(500, null, []);
+            }
+            return new(200, null, Encoding.UTF8.GetBytes(customJson));
+        });
+        var sw = System.Diagnostics.Stopwatch.StartNew();
+        var concurrentList = await new CoolerFirmwareCatalog(slowOfficialHttp, TimeSpan.FromMilliseconds(250), TimeSpan.FromMilliseconds(250))
+            .ListAsync("bs2pro", 0, CancellationToken.None);
+        sw.Stop();
+        check(concurrentList.Count == 1 && concurrentList[0].Source == "custom" && sw.ElapsedMilliseconds < 1500,
+            "THERM-54 concurrent catalogue query returns fast source within budget when the other hangs");
+
         // 3. Intel HEX parsing & image validation before any device I/O.
         string validHex = ":040000001122334452\r\n:00000001FF\r\n";
         byte[] parsedHex = CoolerFirmwareImage.ParseBytes(Encoding.ASCII.GetBytes(validHex));
@@ -150,13 +167,18 @@ public partial class MainWindow
 
         // Debug mode off refused.
         check(!service.GetStatus(false, true, "BS2 Pro", 0x1002, "0.0.2.0", 0).DebugMode, "THERM-54 status reports debug off");
-        bool debugOffFlash = Throws(() => service.StartFlash(() => false, listOfficialFirst[0].Id, null, true));
-        bool unconfirmedFlash = Throws(() => service.StartFlash(() => true, listOfficialFirst[0].Id, null, false));
-        check(debugOffFlash && unconfirmedFlash, "THERM-54 refuses flash when debug mode off or unconfirmed");
+        bool debugOffFlash = Throws(() => service.StartFlash(() => false, listOfficialFirst[0].Id, null, null, true));
+        bool unconfirmedFlash = Throws(() => service.StartFlash(() => true, listOfficialFirst[0].Id, null, null, false));
+        bool oversizeLocal = Throws(() => service.StartFlash(() => true, null, new byte[CoolerFirmwareImage.MaxDownloadBytes + 1], "big.bin", true));
+        check(debugOffFlash && unconfirmedFlash && oversizeLocal, "THERM-54 refuses flash when debug mode off, unconfirmed, or oversized local bytes");
+
+        // A5: local bytes flash (no path passed to service).
+        var localJob = await WaitJobAsync(service, service.StartFlash(() => true, null, validBin, "custom.bin", confirmed: true).Id);
+        check(localJob is { State: "succeeded", Success: true }, "THERM-54 local bytes flash succeeds without file path");
 
         // Populate server-side cache.
         var cached = await service.ListCatalogueAsync(true, 0x1002, "BS2 Pro", 0, CancellationToken.None);
-        var started = service.StartFlash(() => true, cached[0].Id, null, confirmed: true);
+        var started = service.StartFlash(() => true, cached[0].Id, null, null, confirmed: true);
         var doneJob = await WaitJobAsync(service, started.Id);
         check(doneJob is { State: "succeeded", Success: true }, "THERM-54 happy-path flash succeeds");
 
@@ -177,41 +199,41 @@ public partial class MainWindow
 
         // 5. Faults: verify mismatch MUST NOT send reset (A2).
         fakeIsp.FailVerifyAt = 1;
-        var verifyFail = await WaitJobAsync(service, service.StartFlash(() => true, cached[0].Id, null, true).Id);
+        var verifyFail = await WaitJobAsync(service, service.StartFlash(() => true, cached[0].Id, null, null, true).Id);
         check(verifyFail is { State: "failed", Success: false } && !fakeIsp.LastTransport.SentOpcodes.Contains(0xA2),
             "THERM-54 verify mismatch fails job and never sends reset (0xA2)");
         fakeIsp.FailVerifyAt = -1;
 
         // Wrong chip and bad UID checksum.
         fakeIsp.ChipId = 0x55;
-        var badChip = await WaitJobAsync(service, service.StartFlash(() => true, cached[0].Id, null, true).Id);
+        var badChip = await WaitJobAsync(service, service.StartFlash(() => true, cached[0].Id, null, null, true).Id);
         check(badChip is { State: "failed", Success: false } && !fakeIsp.LastTransport.SentOpcodes.Contains(0xA4),
             "THERM-54 unsupported chip fails before erase");
         fakeIsp.ChipId = 0x91;
 
         fakeIsp.CorruptUid = true;
-        var badUid = await WaitJobAsync(service, service.StartFlash(() => true, cached[0].Id, null, true).Id);
+        var badUid = await WaitJobAsync(service, service.StartFlash(() => true, cached[0].Id, null, null, true).Id);
         check(badUid is { State: "failed", Success: false } && !fakeIsp.LastTransport.SentOpcodes.Contains(0xA4),
             "THERM-54 bad UID checksum fails before erase");
         fakeIsp.CorruptUid = false;
 
         // Driver missing and two ISP devices refused.
         fakeIsp.DriverBound = false;
-        var noDriver = await WaitJobAsync(service, service.StartFlash(() => true, cached[0].Id, null, true).Id);
+        var noDriver = await WaitJobAsync(service, service.StartFlash(() => true, cached[0].Id, null, null, true).Id);
         check(noDriver is { State: "failed", Success: false } && noDriver.Message.Contains("WinUSB"),
             "THERM-54 missing WinUSB driver refuses flash");
         fakeIsp.DriverBound = true;
 
         fakeIsp.PresentCount = 2;
-        var twoIsp = await WaitJobAsync(service, service.StartFlash(() => true, cached[0].Id, null, true).Id);
+        var twoIsp = await WaitJobAsync(service, service.StartFlash(() => true, cached[0].Id, null, null, true).Id);
         check(twoIsp is { State: "failed", Success: false } && twoIsp.Message.Contains("More than one"),
             "THERM-54 two ISP devices present refuses flash");
         fakeIsp.PresentCount = 1;
 
         // Second flash refused while one is running.
         fakeIsp.BlockOnErase = new ManualResetEventSlim(false);
-        var runningJob = service.StartFlash(() => true, cached[0].Id, null, true);
-        bool secondRefused = Throws(() => service.StartFlash(() => true, cached[0].Id, null, true));
+        var runningJob = service.StartFlash(() => true, cached[0].Id, null, null, true);
+        bool secondRefused = Throws(() => service.StartFlash(() => true, cached[0].Id, null, null, true));
         fakeIsp.BlockOnErase.Set();
         await WaitJobAsync(service, runningJob.Id);
         fakeIsp.BlockOnErase = null;
@@ -246,6 +268,12 @@ public partial class MainWindow
     {
         public Task<CoolerFirmwareHttpResponse> SendAsync(HttpRequestMessage request, int maxBytes, CancellationToken cancel)
             => Task.FromResult(handler(request, cancel));
+    }
+
+    private sealed class FakeFirmwareHttpAsync(Func<HttpRequestMessage, CancellationToken, Task<CoolerFirmwareHttpResponse>> handler) : ICoolerFirmwareHttp
+    {
+        public Task<CoolerFirmwareHttpResponse> SendAsync(HttpRequestMessage request, int maxBytes, CancellationToken cancel)
+            => handler(request, cancel);
     }
 
     private sealed class FakeWinUsbIsp : IWinUsbIsp

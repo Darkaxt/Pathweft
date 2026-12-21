@@ -430,7 +430,8 @@ internal static class CoolerDiscovery
             var bs1Ble = Bs1BleLink.Open(lastBleAddress, out ulong? addr);
             return new(bs1Ble, BleAddress: addr);
         }
-        catch (BleUnavailableException)
+        // A1: also catch AggregateException wrapping BleUnavailableException.
+        catch (Exception ex) when (ex is BleUnavailableException || (ex is AggregateException agg && agg.InnerExceptions.Any(e => e is BleUnavailableException)))
         {
             return new(null, BleUnavailable: true);
         }

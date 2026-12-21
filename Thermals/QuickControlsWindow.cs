@@ -52,7 +52,12 @@ internal sealed class QuickControlsWindow : Window
     bool editMode;
     int pageIndex;
     bool updatingSlider;
+    string sliderMode, sliderGear;
     bool busy;
+    Task refreshing = Task.CompletedTask;
+    readonly Dictionary<string, Action<QuickControlTile>> tileUpdates = [];
+    string[] renderedPage = [];
+    int renderedPageIndex = -1, renderedPageCount;
 
     internal long HiddenAt { get; private set; }
     internal QuickControlsController Controller => controller;
@@ -60,6 +65,9 @@ internal sealed class QuickControlsWindow : Window
     internal string FooterText => footerText.Text;
     internal bool IsEditMode => editMode;
     internal string ActiveChevronTileId => activeChevronTileId;
+#if DEBUG
+    internal object BodyForVerification => bodyHost.Content;
+#endif
 
     internal QuickControlsWindow(ThermalsHost host, QuickControlsController controller = null)
     {
@@ -190,20 +198,24 @@ internal sealed class QuickControlsWindow : Window
         };
     }
 
-    internal async Task RefreshAsync(CancellationToken cancel = default)
+    internal Task RefreshAsync(CancellationToken cancel = default)
+        => refreshing.IsCompleted ? refreshing = RefreshCoreAsync(cancel) : refreshing;
+
+    private async Task RefreshCoreAsync(CancellationToken cancel)
     {
         layout = QuickControlsConfig.Read();
         await controller.RefreshAsync(host, cancel);
-        Render();
+        Render(live: true);
     }
 
-    internal void Render()
+    internal void Render(bool live = false)
     {
         var snap = controller.Current;
         currentTiles = controller.BuildTiles(snap, layout, includeHidden: false);
         footerText.Text = QuickControlsController.FormatFooter(snap);
         statusText.Text = controller.LastError ?? "";
         statusText.Visibility = string.IsNullOrEmpty(statusText.Text) ? Visibility.Collapsed : Visibility.Visible;
+        if (live && (editMode || activeChevronTileId != null)) return;
 
         editButton.Content = editMode ? "Done" : "Edit";
         backButton.Visibility = activeChevronTileId != null ? Visibility.Visible : Visibility.Collapsed;
@@ -235,9 +247,19 @@ internal sealed class QuickControlsWindow : Window
         int pageCount = Math.Max(1, (int)Math.Ceiling(currentTiles.Length / (double)PageSize));
         pageIndex = Math.Clamp(pageIndex, 0, pageCount - 1);
 
+        var page = currentTiles.Skip(pageIndex * PageSize).Take(PageSize).ToArray();
+        var shape = page.Select(t => t.Id + (t.HasChevron ? ":choices" : "")).ToArray();
+        if (bodyHost.Content is UniformGrid && pageIndex == renderedPageIndex && pageCount == renderedPageCount
+            && renderedPage.SequenceEqual(shape))
+        {
+            foreach (var tile in page) tileUpdates[tile.Id](tile);
+            UpdateSlider(snap);
+            return;
+        }
+        renderedPage = shape; renderedPageIndex = pageIndex; renderedPageCount = pageCount;
+        tileUpdates.Clear();
         var grid = new UniformGrid { Columns = 3 };
-        foreach (var tile in currentTiles.Skip(pageIndex * PageSize).Take(PageSize))
-            grid.Children.Add(BuildTileCard(tile));
+        foreach (var tile in page) grid.Children.Add(BuildTileCard(tile));
         bodyHost.Content = grid;
 
         pageDots.Children.Clear();
@@ -280,9 +302,10 @@ internal sealed class QuickControlsWindow : Window
 
         var stack = new StackPanel { Margin = new Thickness(6, 8, 6, 8) };
         var topRow = new DockPanel();
+        Button chev = null;
         if (tile.HasChevron)
         {
-            var chev = new Button
+            chev = new Button
             {
                 Content = "\uE76C",
                 FontFamily = new FontFamily("Segoe Fluent Icons, Segoe MDL2 Assets"),
@@ -342,7 +365,18 @@ internal sealed class QuickControlsWindow : Window
             Padding = new Thickness(0),
         };
         AutomationProperties.SetName(btn, tile.Label + (tile.Unavailable ? " (unavailable)" : tile.Active ? " (on)" : " (off)"));
-        btn.Click += (_, _) => _ = RunTileActionAsync(tile.ToggleAsync);
+        btn.Click += (_, _) => _ = RunTileActionAsync(currentTiles.FirstOrDefault(t => t.Id == tile.Id)?.ToggleAsync);
+        tileUpdates[tile.Id] = next =>
+        {
+            outer.Opacity = next.Unavailable ? 0.5 : 1;
+            outer.ToolTip = next.Unavailable ? next.UnavailableReason : next.Subtitle;
+            outer.SetResourceReference(Border.BorderBrushProperty, next.Active ? "Accent" : "CardBorder");
+            outer.SetResourceReference(Border.BackgroundProperty, next.Active ? "Accent" : "Palette.252B36");
+            sub.Text = next.Unavailable ? "Unavailable" : next.Subtitle;
+            btn.IsEnabled = !next.Unavailable;
+            if (chev != null) chev.IsEnabled = !next.Unavailable;
+            AutomationProperties.SetName(btn, next.Label + (next.Unavailable ? " (unavailable)" : next.Active ? " (on)" : " (off)"));
+        };
         outer.Child = btn;
         return outer;
     }
@@ -415,12 +449,16 @@ internal sealed class QuickControlsWindow : Window
 
     void UpdateSlider(QuickControlsSnapshot snap)
     {
+        if (speedSlider.IsMouseCaptureWithin) return;
         var c = snap?.Cooler;
         if (c is not { Connected: true, ThrmRunning: false, Config: { Enabled: true } cfg } || cfg.Mode is not ("fixed" or "gear"))
         {
             sliderSection.Visibility = Visibility.Collapsed;
+            sliderMode = sliderGear = null;
             return;
         }
+        sliderMode = cfg.Mode;
+        sliderGear = cfg.Gear;
         sliderSection.Visibility = Visibility.Visible;
         updatingSlider = true;
         try
@@ -436,13 +474,11 @@ internal sealed class QuickControlsWindow : Window
             }
             else
             {
-                int gearLimit = Math.Clamp(c.GearLimit ?? CoolerClient.Gears.Length, 1, CoolerClient.Gears.Length);
                 speedSlider.Minimum = 1;
-                speedSlider.Maximum = gearLimit;
+                speedSlider.Maximum = CoolerClient.Levels.Length;
                 speedSlider.TickFrequency = 1;
-                int idx = Math.Max(0, Array.IndexOf(CoolerClient.Gears, cfg.Gear));
-                speedSlider.Value = Math.Clamp(idx + 1, 1, gearLimit);
-                sliderLabel.Text = "Cooler gear";
+                speedSlider.Value = Math.Max(0, Array.IndexOf(CoolerClient.Levels, cfg.Level)) + 1;
+                sliderLabel.Text = CoolerClient.GearName(cfg.Gear) + " gear level";
             }
             UpdateSliderLabel();
         }
@@ -451,28 +487,28 @@ internal sealed class QuickControlsWindow : Window
 
     void UpdateSliderLabel()
     {
-        var cfg = controller.Current?.Cooler?.Config;
-        if (cfg?.Mode == "fixed") sliderValue.Text = $"{(int)Math.Round(speedSlider.Value):N0} RPM";
-        else if (cfg?.Mode == "gear")
+        if (sliderMode == "fixed") sliderValue.Text = $"{(int)Math.Round(speedSlider.Value):N0} RPM";
+        else if (sliderMode == "gear")
         {
-            int idx = Math.Clamp((int)Math.Round(speedSlider.Value) - 1, 0, CoolerClient.GearNames.Length - 1);
-            sliderValue.Text = CoolerClient.GearNames[idx];
+            int idx = Math.Clamp((int)Math.Round(speedSlider.Value) - 1, 0, CoolerClient.Levels.Length - 1);
+            sliderValue.Text = char.ToUpperInvariant(CoolerClient.Levels[idx][0]) + CoolerClient.Levels[idx][1..];
         }
     }
 
     async Task CommitSliderAsync()
     {
         var cfg = controller.Current?.Cooler?.Config;
-        if (cfg == null || busy) return;
+        if (cfg == null || busy || cfg.Mode != sliderMode || cfg.Mode == "gear" && cfg.Gear != sliderGear) return;
         if (cfg.Mode == "fixed")
         {
             int rpm = (int)Math.Round(speedSlider.Value / 100.0) * 100;
-            await RunTileActionAsync(ct => controller.SetCoolerAsync(new { mode = "fixed", fixed_rpm = rpm }, ct));
+            await RunTileActionAsync(ct => controller.SetCoolerAsync(new { mode = "fixed", rpm }, ct));
         }
         else if (cfg.Mode == "gear")
         {
-            int idx = Math.Clamp((int)Math.Round(speedSlider.Value) - 1, 0, CoolerClient.Gears.Length - 1);
-            await RunTileActionAsync(ct => controller.SetCoolerAsync(new { mode = "gear", gear = CoolerClient.Gears[idx] }, ct));
+            int idx = Math.Clamp((int)Math.Round(speedSlider.Value) - 1, 0, CoolerClient.Levels.Length - 1);
+            string gear = cfg.Gear;
+            await RunTileActionAsync(ct => controller.SetCoolerAsync(new { mode = "gear", gear, level = CoolerClient.Levels[idx] }, ct));
         }
     }
 
@@ -483,8 +519,10 @@ internal sealed class QuickControlsWindow : Window
         try
         {
             using var limit = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+            await refreshing;
             await action(limit.Token);
             await RefreshAsync(limit.Token);
+            if (activeChevronTileId != null) Render();
         }
         catch (Exception ex)
         {

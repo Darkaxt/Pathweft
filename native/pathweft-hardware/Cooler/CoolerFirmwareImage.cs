@@ -39,16 +39,6 @@ internal static class CoolerFirmwareImage
         return false;
     }
 
-    internal static byte[] LoadFile(string path)
-    {
-        if (string.IsNullOrWhiteSpace(path)) throw new InvalidOperationException("No firmware file path was given.");
-        var info = new FileInfo(path);
-        if (!info.Exists) throw new InvalidOperationException("The firmware file does not exist.");
-        if (info.Length == 0) throw new InvalidOperationException("The firmware file is empty.");
-        if (info.Length > MaxDownloadBytes) throw new InvalidOperationException($"The firmware file exceeds the {MaxDownloadBytes} byte limit.");
-        return ParseBytes(File.ReadAllBytes(path));
-    }
-
     internal static byte[] ParseBytes(byte[] data)
     {
         if (data == null || data.Length == 0) throw new InvalidOperationException("Firmware image is empty.");

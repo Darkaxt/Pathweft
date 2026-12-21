@@ -40,6 +40,7 @@ internal sealed partial class CoolingView
     CoolerFirmwareStatus fwStatus;
     CoolerFirmwareItem[] fwItems = [];
     string fwLocalPath;
+    string fwLastConnectedModel;
     string fwJobId;
     bool fwChecking, fwDriverBusy, fwFlashing, fwCloseHooked;
 
@@ -124,6 +125,8 @@ internal sealed partial class CoolingView
 
     void FillFirmwareVisibility()
     {
+        if (info?.Connected == true && !string.IsNullOrWhiteSpace(info.Model))
+            fwLastConnectedModel = info.Model;
         bool show = info?.Config?.DebugMode == true;
         firmwarePanel.Visibility = show ? Visibility.Visible : Visibility.Collapsed;
         if (!show && !fwFlashing) fwTimer.Stop();
@@ -155,6 +158,8 @@ internal sealed partial class CoolingView
             var st = await CoolerClient.FirmwareStatusAsync(cancel.Token);
             if (st == null || !st.DebugMode) return;
             fwStatus = st;
+            if (st.NormalConnected && !string.IsNullOrWhiteSpace(st.ModelName))
+                fwLastConnectedModel = st.ModelName;
 
             string model = string.IsNullOrWhiteSpace(st.ModelName) ? "Unknown device" : st.ModelName;
             string code = string.IsNullOrWhiteSpace(st.DeviceCode) ? "" : $" ({st.DeviceCode})";
@@ -263,13 +268,38 @@ internal sealed partial class CoolingView
         var selectedItem = fwList.SelectedItem as CoolerFirmwareItem;
         if (selectedItem == null && string.IsNullOrWhiteSpace(fwLocalPath)) return;
 
-        string model = string.IsNullOrWhiteSpace(fwStatus.ModelName) ? (fwStatus.DeviceCode ?? "Unknown cooler") : fwStatus.ModelName;
+        string model = !string.IsNullOrWhiteSpace(fwStatus.ModelName) ? fwStatus.ModelName
+            : !string.IsNullOrWhiteSpace(selectedItem?.DeviceCode) ? selectedItem.DeviceCode
+            : !string.IsNullOrWhiteSpace(fwLastConnectedModel) ? fwLastConnectedModel
+            : !string.IsNullOrWhiteSpace(fwStatus.DeviceCode) ? fwStatus.DeviceCode
+            : "Unknown cooler";
         string imageDesc = selectedItem != null ? $"{selectedItem.Name} ({selectedItem.Version})" : Path.GetFileName(fwLocalPath);
         string sourceDesc = selectedItem != null ? selectedItem.SourceLabel : "Local file";
         string detail = $"Model: {model}\nImage: {imageDesc}\nSource: {sourceDesc}\n\n"
             + "A failed flash can leave the cooler unusable until reflashed. Do not disconnect the cooler while flashing.";
 
         if (PromptDialog.Choose(Window.GetWindow(this), "Flash cooler firmware?", detail, "Flash", "Cancel") != 0) return;
+
+        byte[] localBytes = null;
+        string localName = null;
+        if (selectedItem == null)
+        {
+            const int maxLocalBytes = 2 * 1024 * 1024;
+            try
+            {
+                var fi = new FileInfo(fwLocalPath);
+                if (!fi.Exists) { Show("The selected firmware file no longer exists.", "RiskHigh"); return; }
+                if (fi.Length == 0) { Show("The selected firmware file is empty.", "RiskHigh"); return; }
+                if (fi.Length > maxLocalBytes) { Show($"The selected firmware file exceeds the {maxLocalBytes} byte limit.", "RiskHigh"); return; }
+                localBytes = await File.ReadAllBytesAsync(fwLocalPath);
+                localName = fi.Name;
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+                Show("Could not read the selected firmware file: " + ex.Message, "RiskHigh");
+                return;
+            }
+        }
 
         fwFlashing = true;
         fwProgressBar.Value = 0;
@@ -283,7 +313,7 @@ internal sealed partial class CoolingView
         try
         {
             using var cancel = new CancellationTokenSource(TimeSpan.FromSeconds(15));
-            var job = await CoolerClient.FirmwareFlashAsync(selectedItem?.Id, selectedItem == null ? fwLocalPath : null, confirmed: true, cancel.Token);
+            var job = await CoolerClient.FirmwareFlashAsync(selectedItem?.Id, localBytes, localName, confirmed: true, cancel.Token);
             if (job == null)
             {
                 fwFlashing = false;

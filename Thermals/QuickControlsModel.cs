@@ -103,14 +103,14 @@ internal sealed class QuickControlsController
     internal QuickControlsSnapshot Current { get; private set; }
     internal string LastError { get; private set; }
 
-    internal async Task<QuickControlsSnapshot> RefreshAsync(ThermalsHost host, CancellationToken cancel)
-    {
-        LastError = null;
-        CoolerInfo cooler = null;
-        try { cooler = await (CoolerStatusAsync ?? CoolerClient.StatusAsync)(cancel); }
-        catch (Exception ex) when (ex is InvalidOperationException or OperationCanceledException or IOException or TimeoutException or JsonException) { }
+    private bool? protect;
+    private long? protectReadAt;
 
-        bool? protect = null;
+    private async Task RefreshProtectAsync(CancellationToken cancel)
+    {
+        if (protectReadAt is long last && Environment.TickCount64 - last < 30_000) return;
+        protectReadAt = Environment.TickCount64;
+        protect = null;
         try
         {
             if (ProtectStatusAsync != null) protect = await ProtectStatusAsync(cancel);
@@ -118,6 +118,16 @@ internal sealed class QuickControlsController
                 protect = !r.TryGetProperty("on", out var on) || on.ValueKind != JsonValueKind.False;
         }
         catch (Exception ex) when (ex is InvalidOperationException or OperationCanceledException or IOException or TimeoutException or JsonException) { }
+    }
+
+    internal async Task<QuickControlsSnapshot> RefreshAsync(ThermalsHost host, CancellationToken cancel)
+    {
+        LastError = null;
+        CoolerInfo cooler = null;
+        try { cooler = await (CoolerStatusAsync ?? CoolerClient.StatusAsync)(cancel); }
+        catch (Exception ex) when (ex is InvalidOperationException or OperationCanceledException or IOException or TimeoutException or JsonException) { }
+
+        await RefreshProtectAsync(cancel);
 
         var thermals = ThermalsSettings.Read();
         bool hasControlDToken = ControlDHasTokenProvider?.Invoke() ?? ControlDApi.HasToken;
@@ -189,7 +199,7 @@ internal sealed class QuickControlsController
                     new QuickControlChoice("immediate", "At once", cfg.SmartStartStop == "immediate", ct => SetCoolerAsync(new { smart_start_stop = "immediate" }, ct)),
                     new QuickControlChoice("delayed", "Delayed", cfg.SmartStartStop == "delayed", ct => SetCoolerAsync(new { smart_start_stop = "delayed" }, ct)),
                 };
-                all.Add(new QuickControlTile(
+                if (!c.IsBs1) all.Add(new QuickControlTile(
                     "cooler.smart", "\uE7E8", "Smart stop",
                     thrmOwned ? "THRM" : cfg.SmartStartStop switch { "immediate" => "At once", "delayed" => "Delayed", _ => "Off" },
                     Available: true, Active: smartOn && !thrmOwned, Unavailable: thrmOwned, UnavailableReason: thrmReason,
@@ -199,7 +209,7 @@ internal sealed class QuickControlsController
                 bool lightsOn = !string.Equals(cfg.Lights, "off", StringComparison.OrdinalIgnoreCase);
                 var lightChoices = CoolerClient.Lights.Select(l =>
                     new QuickControlChoice(l.Id, l.Name, cfg.Lights == l.Id, ct => SetCoolerAsync(new { lights = l.Id }, ct))).ToArray();
-                all.Add(new QuickControlTile(
+                if (c.Model is "BS2 Pro" or "BS3 Pro") all.Add(new QuickControlTile(
                     "cooler.lights", "\uE706", "Cooler lights",
                     thrmOwned ? "THRM" : CoolerClient.LightName(cfg.Lights),
                     Available: true, Active: lightsOn && !thrmOwned, Unavailable: thrmOwned, UnavailableReason: thrmReason,
@@ -261,8 +271,12 @@ internal sealed class QuickControlsController
                     ToggleAsync: async ct =>
                     {
                         bool next = !s.ProtectOn;
-                        if (ProtectEnableAsync != null) await ProtectEnableAsync(next, ct);
-                        else await NetworkClient.Shared.RequestAsync("protect_enable", new { on = next }, ct);
+                        try
+                        {
+                            if (ProtectEnableAsync != null) await ProtectEnableAsync(next, ct);
+                            else await NetworkClient.Shared.RequestAsync("protect_enable", new { on = next }, ct);
+                        }
+                        finally { protectReadAt = null; }
                     }));
             }
         }

@@ -1,6 +1,7 @@
 #if DEBUG
 // THRM cooling-benefit and noise-test verification (695dfb5), https://github.com/TIANLI0/THRM.
 using System.IO;
+using System.IO.Pipes;
 using System.Text.Json;
 using FileExplorer.Thermals;
 using Pathweft.Hardware.Cooler;
@@ -50,7 +51,8 @@ public partial class MainWindow
             await Noise("begin"); await Noise("set_rpm", 1000);
             await HardwareClient.Shared.RequestAsync("cooler_power", new { @event = "suspend" }, cancel);
             end = await Noise("end");
-            check(HardwareClient.Text(end, "outcome") == "suspended" && HardwareClient.Text(end, "restore_error") == null,
+            check(HardwareClient.Text(end, "outcome") == "suspended" && HardwareClient.Text(end, "restore_error") == null
+                && HardwareClient.Text(end, "test_error") == "Test stopped: the PC went to sleep.",
                 "THERM-55/56 suspend restores test settings before ordinary suspend policy");
             await HardwareClient.Shared.RequestAsync("cooler_power", new { @event = "resume" }, cancel);
             bool resumed = await UntilTrue(async () => (await CoolerStatusNow()) is { Connected: true, CurrentRpm: 1700 }, 12000);
@@ -70,11 +72,15 @@ public partial class MainWindow
             end = await Noise("end");
             check(expired && HardwareClient.Text(end, "outcome") == "client_lost" && HardwareClient.Text(end, "restore_error") == null,
                 "THERM-55/56 closing the requesting connection without release restores on heartbeat expiry");
+            await VerifyCoolingTestThrm(data, check);
             await Noise("begin"); await Noise("set_rpm", 1000);
             File.WriteAllText(unplugged, "");
-            bool lost = await UntilTrue(async () => (await CoolerStatusNow())?.State == "no_device", 10000);
-            end = await Noise("end");
-            check(lost && HardwareClient.Text(end, "outcome") == "disconnected" && HardwareClient.Text(end, "restore_error") != null,
+            bool lost = await UntilTrue(async () =>
+            {
+                end = await Noise("get"); // Read without ending or renewing the lease.
+                return HardwareClient.Text(end, "outcome") == "disconnected";
+            }, 10000);
+            check(lost && HardwareClient.Text(end, "restore_error") != null,
                 "THERM-55/56 physical disconnect distinctly reports the failed restore");
         }
         finally
@@ -83,6 +89,38 @@ public partial class MainWindow
             try { await Noise("end"); } catch (InvalidOperationException) { }
             await Set(new { enabled = before.Enabled, mode = before.Mode, rpm = before.FixedRpm });
         }
+    }
+
+    async Task VerifyCoolingTestThrm(string data, Action<bool, string> check)
+    {
+        string name = Environment.GetEnvironmentVariable("PATHWEFT_VERIFY_THRM_PIPE");
+        if (string.IsNullOrEmpty(name)) { check(false, "THERM-55/56 fake THRM pipe is configured"); return; }
+        string frames = Path.Combine(Path.GetDirectoryName(Path.GetFullPath(data))!, "cooler-frames.log");
+        var owner = Guid.NewGuid();
+        var cancel = CancellationToken.None;
+        var prior = await CoolerClient.BenefitAsync("get", null, cancel);
+        var beginning = await CoolerClient.NoiseLeaseAsync("begin", owner, cancel);
+        check(HardwareClient.Text(beginning, "outcome") == "running" && HardwareClient.Text(beginning, "test_error") == null
+            && HardwareClient.Text(beginning, "restore_error") == null, "THERM-55/56 a new test starts with clean result fields");
+        await CoolerClient.NoiseLeaseAsync("set_rpm", owner, cancel, 1000);
+        int mark = SharedLines(frames).Length;
+        using (var fakeThrm = new NamedPipeServerStream(name, PipeDirection.InOut, 1, PipeTransmissionMode.Byte, PipeOptions.Asynchronous))
+        {
+            JsonElement ended = default;
+            bool seen = await UntilTrue(async () =>
+            {
+                ended = await CoolerClient.NoiseLeaseAsync("get", owner, cancel);
+                return HardwareClient.Text(ended, "outcome") == "thrm_running";
+            }, 10000);
+            check(seen && HardwareClient.Text(ended, "test_error") == "Test stopped: THRM took control of the cooler."
+                && !SharedLines(frames)[mark..].Any(f => f.Contains("\"cmd\":\"21\"")), "THERM-55/56 THRM takeover stops the lease without a restore write");
+            var after = await CoolerClient.BenefitAsync("get", null, cancel);
+            check(new[] { "outcome", "test_error", "restore_error" }.All(key => HardwareClient.Text(prior, key) == HardwareClient.Text(after, key)),
+                "THERM-55/56 noise termination does not modify the benefit test result");
+        }
+        await CoolerClient.NoiseLeaseAsync("end", owner, cancel);
+        check(await UntilTrue(async () => (await CoolerStatusNow()) is { Connected: true, CurrentRpm: 1700 }, 12000),
+            "THERM-55/56 fake cooler resumes saved fixed mode after THRM leaves");
     }
 
     // Called around the scenario's existing final fake shutdown. The caller takes the frame mark after setup.

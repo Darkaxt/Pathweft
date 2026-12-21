@@ -3,6 +3,8 @@
 using System.IO;
 using System.Text.Json;
 using FileExplorer.Thermals;
+using Pathweft.Hardware.Cooler;
+using Windows.Devices.Bluetooth;
 
 namespace FileExplorer;
 
@@ -38,11 +40,53 @@ public partial class MainWindow
 
         try
         {
-            // 1. Power hint and state text checks.
+            // 1. Power hint, state text, and A11 direct in-process BS1 logic checks.
             check(CoolerClient.PowerHint(null, true, "BS1") == "BS1 can reach up to 3,000 RPM in overclock mode.",
                 "THERM-53 BS1 power hint text matches specification");
             check(CoolerClient.StateText("unresponsive").Contains("unplug and replug", StringComparison.OrdinalIgnoreCase),
                 "THERM-53 unresponsive state text tells user to unplug and replug");
+
+            // A11: IsValidHidCandidate (wrong VID, wrong PID, usage < 0xFF00 refused).
+            check(Bs1Logic.IsValidHidCandidate(0x04A0, 0x2501, 0xFF00)
+                && !Bs1Logic.IsValidHidCandidate(0x37D7, 0x2501, 0xFF00)
+                && !Bs1Logic.IsValidHidCandidate(0x04A0, 0x1002, 0xFF00)
+                && !Bs1Logic.IsValidHidCandidate(0x04A0, 0x2501, 0x0001),
+                "THERM-53 IsValidHidCandidate accepts 04A0:2501 >= FF00 and refuses wrong VID/PID/usage");
+
+            // A11: TryParseIncoming & TryDecodeStatus (malformed, truncated, bad checksum).
+            check(!Bs1Logic.TryParseIncoming([], out _, out _, out _)
+                && !Bs1Logic.TryParseIncoming([0x5A, 0xA5, 0xEF, 0x09, 0x32], out _, out _, out _)
+                && Bs1Logic.TryParseIncoming([0x5A, 0xA5, 0x08, 0x03, 0x02, 0xFF], out _, out _, out bool badSum) && !badSum
+                && !Bs1Logic.TryDecodeStatus([0x32, 0x00, 0x00], isBle: false, out _, out _, out _, out _, out _, out _)
+                && Bs1Logic.TryDecodeStatus([0x6A, 0x00, 0x00, 0x34, 0x08, 0x34, 0x08], isBle: true, out int bleGear, out _, out _, out _, out int bleMaxGear, out _)
+                && bleGear == 2 && bleMaxGear == 4
+                && Bs1Logic.TryDecodeStatus([0x32, 0x00, 0x00, 0x34, 0x08, 0x34, 0x08], isBle: false, out int usbGear, out _, out _, out _, out int usbMaxGear, out _)
+                && usbGear == 2 && usbMaxGear == 0,
+                "THERM-53 TryParseIncoming/TryDecodeStatus reject malformed/truncated/bad-checksum and decode BLE 6A & USB 32 as gear 2");
+
+            // A11: Bs1BleSelector (named at once, non-BS1 ignored, unnamed known address at once, unnamed after 3 s, deadline).
+            var sel = new Bs1BleSelector(0xAAAABBBBCCCCUL);
+            check(sel.Evaluate(1, BluetoothAddressType.Public, "Flydigi BS1", false, TimeSpan.Zero)?.Address == 1
+                && sel.Evaluate(2, BluetoothAddressType.Public, "bs1-lower", true, TimeSpan.Zero) == null
+                && sel.Evaluate(3, BluetoothAddressType.Public, "OtherFan", true, TimeSpan.FromSeconds(5)) == null
+                && sel.Evaluate(0xAAAABBBBCCCCUL, BluetoothAddressType.Public, "", true, TimeSpan.Zero)?.Address == 0xAAAABBBBCCCCUL
+                && sel.Evaluate(4, BluetoothAddressType.Public, "", true, TimeSpan.FromSeconds(1)) == null
+                && sel.AtDeadline()?.Address == 4
+                && sel.Evaluate(5, BluetoothAddressType.Public, "", true, TimeSpan.FromSeconds(3))?.Address == 5,
+                "THERM-53 Bs1BleSelector handles named, non-BS1, known-address, 3 s unnamed, and deadline timing");
+
+            // A11: ShouldAllowBleScan (each family and manual override).
+            check(!Bs1Logic.ShouldAllowBleScan(false, "bs23", false, TimeSpan.Zero)
+                && Bs1Logic.ShouldAllowBleScan(true, "bs23", true, TimeSpan.Zero)
+                && Bs1Logic.ShouldAllowBleScan(false, "bs1", true, TimeSpan.Zero)
+                && Bs1Logic.ShouldAllowBleScan(false, null, false, TimeSpan.Zero)
+                && !Bs1Logic.ShouldAllowBleScan(false, null, true, TimeSpan.FromMinutes(14))
+                && Bs1Logic.ShouldAllowBleScan(false, null, true, TimeSpan.FromMinutes(15)),
+                "THERM-53 ShouldAllowBleScan enforces bs23/bs1/unknown 15-min throttle and manual override");
+
+            // A11 / A1: AggregateException wrapping BleUnavailableException is classified as Bluetooth unavailable.
+            check(Bs1Logic.IsBluetoothUnavailable(new AggregateException(new BleUnavailableException("Bluetooth unavailable"))),
+                "THERM-53 A1 AggregateException wrapping BleUnavailableException is handled cleanly");
 
             // 2. BS1 USB HID unresponsive: marks state unresponsive and suppresses BLE fallback.
             await CoolerClient.SetAsync(new { connection = "disconnect" }, cancel.Token);
@@ -90,11 +134,18 @@ public partial class MainWindow
             check(!allBs1Lines.Any(l => forbidden.Any(f => l.Contains(f, StringComparison.OrdinalIgnoreCase))),
                 "THERM-53 BS1 never receives BS2/BS3-only frames");
 
-            // Maintenance is refused on BS1.
+            // Maintenance and debug console (A4) are refused on BS1.
             bool maintRefused = false;
             try { await CoolerClient.MaintenanceAsync("initialize", cancel.Token); }
             catch (InvalidOperationException) { maintRefused = true; }
             check(maintRefused, "THERM-53 controller maintenance is refused on BS1");
+
+            await CoolerClient.SetAsync(new { debug_mode = true }, cancel.Token);
+            bool debugRefused = false;
+            try { await CoolerClient.DebugSendAsync("01", 200, false, cancel.Token); }
+            catch (InvalidOperationException ex) { debugRefused = ex.Message.Contains("BS2/BS3", StringComparison.OrdinalIgnoreCase); }
+            await CoolerClient.SetAsync(new { debug_mode = false }, cancel.Token);
+            check(debugRefused, "THERM-53 A4 debug console refuses BS1 with BS2/BS3-only message");
 
             // 4. BS1 zero-to-positive kick: 21 0000 then positive target -> 23, 21 max(target,1700), 21 target.
             await CoolerClient.SetAsync(new { mode = "fixed", rpm = 0 }, cancel.Token);

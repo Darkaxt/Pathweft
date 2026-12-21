@@ -196,7 +196,7 @@ internal sealed partial class CoolerControl
     /// on the Cooling tab (the curve or a fixed speed gives way to the gear).
     private void FnQChanged(int raw)
     {
-        if (testLease != null) return;
+        if (testLease != null) { deferredTestFnQ = raw; return; } // applied when the test ends (audit N5)
         CoolerConfig cfg;
         CoolerDevice d;
         lock (sync) { cfg = config; d = device; }

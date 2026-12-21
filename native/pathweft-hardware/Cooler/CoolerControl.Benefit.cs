@@ -8,9 +8,15 @@ internal sealed partial class CoolerControl
 {
     private sealed record TestLease(Guid Owner, string Kind, CoolerConfig Previous, int? PreviousRpm, long Touched);
     private volatile TestLease testLease;
-    private Guid lastTestOwner;
+    private sealed class TestResult
+    {
+        public Guid Owner;
+        public string Outcome, Error, RestoreError;
+    }
+    private TestResult benefitResult = new(), noiseResult = new();
+    private int? deferredTestFnQ;
     private int noiseSteps;
-    private string testOutcome, testError, restoreError, benefitModel, benefitCpu, benefitGpu, benefitWorkload;
+    private string benefitModel, benefitCpu, benefitGpu, benefitWorkload;
     private CoolerBenefitRun benefitRun;
     private string BenefitPath => Path.ChangeExtension(path, "benefit.json");
     private string benefitSampleCpu;
@@ -33,9 +39,8 @@ internal sealed partial class CoolerControl
         int? previousRpm = device.Status is { Realtime: true } s ? s.TargetRpm : null;
         if (config.Mode == "curve" && previousRpm == null)
             throw new RequestException("The configured curve does not currently control the cooler.");
-        lastTestOwner = owner;
-        testOutcome = "running";
-        testError = restoreError = null;
+        var result = new TestResult { Owner = owner, Outcome = "running" };
+        if (kind == "benefit") benefitResult = result; else noiseResult = result;
         testLease = new(owner, kind, config.Clone(), previousRpm, TestTime());
         if (shutDown)
         {
@@ -56,11 +61,14 @@ internal sealed partial class CoolerControl
     {
         if (testLease is not { } lease) return;
         if (shutDown) { outcome = "shutdown"; failure = "Test aborted by Windows shutdown."; }
-        testOutcome = outcome;
-        testError = failure;
+        else if (thrmRunning) { outcome = "thrm_running"; failure = "Test stopped: THRM took control of the cooler."; }
+        else if (outcome == "suspended") failure = "Test stopped: the PC went to sleep.";
+        var result = lease.Kind == "benefit" ? benefitResult : noiseResult;
+        result.Outcome = outcome;
+        result.Error = failure;
         try
         {
-            if (outcome == "shutdown") return;
+            if (outcome is "shutdown" or "thrm_running") return;
             if (device is not { Broken: false, Alive: true }) throw new CoolerException("The cooler is disconnected.");
             if (lease.Previous.Mode == "curve")
             {
@@ -75,12 +83,26 @@ internal sealed partial class CoolerControl
         }
         catch (Exception ex) when (ex is CoolerException or IOException or InvalidOperationException)
         {
-            restoreError = "Restoring fan settings failed: " + ex.Message;
+            result.RestoreError = "Restoring fan settings failed: " + ex.Message;
             replayed = false;
             replayNextConnection = true;
             log.Write("Cooler: test ended, but restoring fan settings failed.");
         }
-        finally { benefitRun = null; testLease = null; }
+        finally
+        {
+            benefitRun = null;
+            testLease = null;
+            if (outcome is "shutdown" or "service_stopped") deferredTestFnQ = null;
+            else if (outcome is not ("thrm_running" or "suspended" or "disconnected")) ApplyDeferredTestFnQ();
+        }
+    }
+
+    private void ApplyDeferredTestFnQ()
+    {
+        if (deferredTestFnQ is not int raw || testLease != null || shutDown || suspended || thrmRunning
+            || userDisconnected || !config.Enabled || device is not { Broken: false, Alive: true }) return;
+        deferredTestFnQ = null;
+        FnQChanged(raw);
     }
 
     private bool StepTest()
@@ -101,13 +123,13 @@ internal sealed partial class CoolerControl
                     var result = new BenefitReport(DateTimeOffset.UtcNow, benefitModel, benefitCpu, benefitGpu, benefitWorkload,
                         steps, CoolerBenefitAnalysis.Analyze(steps, noise), noise);
                     EndTest("completed");
-                    if (testOutcome == "completed") SaveBenefit(result);
+                    if (benefitResult.Outcome == "completed") SaveBenefit(result);
                 }
             }
             catch (Exception ex) when (ex is CoolerException or IOException or UnauthorizedAccessException or InvalidOperationException)
             {
                 if (testLease != null) EndTest("failed", ex.Message);
-                else { testOutcome = "failed"; testError = "The report could not be saved: " + ex.Message; }
+                else { benefitResult.Outcome = "failed"; benefitResult.Error = "The report could not be saved: " + ex.Message; }
             }
         }
         return testLease != null;
@@ -184,13 +206,13 @@ internal sealed partial class CoolerControl
             case "abort":
                 var owner = TestOwner(request);
                 if (testLease is { Kind: "benefit" } running && running.Owner == owner) EndTest("cancelled");
-                else if (owner != lastTestOwner) throw new RequestException("This test does not own the cooler.");
+                else if (owner != benefitResult.Owner) throw new RequestException("This test does not own the cooler.");
                 break;
             case "get":
                 if (request.TryGetProperty("owner", out var heartbeat) && heartbeat.ValueKind == JsonValueKind.String
                     && heartbeat.TryGetGuid(out var heartbeatId))
                 {
-                    if (heartbeatId != lastTestOwner) throw new RequestException("This test no longer owns the cooler.");
+                    if (heartbeatId != benefitResult.Owner) throw new RequestException("This test no longer owns the cooler.");
                     if (testLease is { Kind: "benefit" }) TouchTest(heartbeatId, "benefit");
                 }
                 break;
@@ -205,7 +227,7 @@ internal sealed partial class CoolerControl
         }
         return new { ok = true, phase = benefitRun?.Phase, step = benefitRun?.Step, target_rpm = benefitRun?.Target,
             actual_rpm = benefitRun?.Actual, elapsed_ms = benefitRun?.ElapsedMs, busy = testLease != null,
-            outcome = testOutcome, test_error = testError, restore_error = restoreError, report = LatestBenefit() };
+            outcome = benefitResult.Outcome, test_error = benefitResult.Error, restore_error = benefitResult.RestoreError, report = LatestBenefit() };
     }
 
     private object NoiseLeaseRequest(JsonElement request)
@@ -224,13 +246,16 @@ internal sealed partial class CoolerControl
                 catch (CoolerException ex) { EndTest("failed", ex.Message); }
                 break;
             case "poll": TouchTest(owner, "noise"); break;
+            case "get":
+                if (owner != noiseResult.Owner) throw new RequestException("This test does not own the cooler.");
+                break;
             case "end":
                 if (testLease is { Kind: "noise" } lease && lease.Owner == owner) EndTest("ended");
-                else if (owner != lastTestOwner) throw new RequestException("This test does not own the cooler.");
+                else if (owner != noiseResult.Owner) throw new RequestException("This test does not own the cooler.");
                 break;
             case "save":
                 RefuseDuringTest();
-                if (owner != lastTestOwner || testOutcome != "ended" || restoreError != null || noiseSteps != 13)
+                if (owner != noiseResult.Owner || noiseResult.Outcome != "ended" || noiseResult.RestoreError != null || noiseSteps != 13)
                     throw new RequestException("Complete a noise sweep and restore the cooler first.");
                 var points = request.GetProperty("points").Deserialize<NoisePoint[]>(Protocol.Json);
                 if (points is not { Length: >= 2 and <= 13 } || points.Any(p => p == null || p.Rpm is <= 0 or > 4500
@@ -244,6 +269,6 @@ internal sealed partial class CoolerControl
                 break;
             default: throw new RequestException("Unknown noise lease action.");
         }
-        return new { ok = true, rpm = TestRpm(), outcome = testOutcome, test_error = testError, restore_error = restoreError };
+        return new { ok = true, rpm = TestRpm(), outcome = noiseResult.Outcome, test_error = noiseResult.Error, restore_error = noiseResult.RestoreError };
     }
 }

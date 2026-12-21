@@ -83,13 +83,19 @@ internal sealed class CoolerFirmwareService
         return entries;
     }
 
-    internal CoolerFirmwareJobSnapshot StartFlash(Func<bool> isDebugMode, string entryId, string localPath, bool confirmed)
+    internal CoolerFirmwareJobSnapshot StartFlash(Func<bool> isDebugMode, string entryId, byte[] localBytes, string localName, bool confirmed)
     {
         if (!isDebugMode()) throw new InvalidOperationException("Firmware updates are only available while Debug mode is on.");
         if (!confirmed) throw new InvalidOperationException("Firmware flash requires explicit confirmation.");
         bool hasEntry = !string.IsNullOrWhiteSpace(entryId);
-        bool hasLocal = !string.IsNullOrWhiteSpace(localPath);
-        if (hasEntry == hasLocal) throw new InvalidOperationException("Specify either a catalogue entry_id or a local_path.");
+        bool hasLocal = localBytes != null;
+        if (hasEntry == hasLocal) throw new InvalidOperationException("Specify either a catalogue entry_id or local_image bytes.");
+        if (hasLocal)
+        {
+            if (localBytes.Length == 0) throw new InvalidOperationException("The firmware image is empty.");
+            if (localBytes.Length > CoolerFirmwareImage.MaxDownloadBytes)
+                throw new InvalidOperationException($"The firmware image exceeds the {CoolerFirmwareImage.MaxDownloadBytes} byte limit.");
+        }
 
         CoolerFirmwareEntry resolvedEntry = null;
         JobState job;
@@ -104,7 +110,8 @@ internal sealed class CoolerFirmwareService
             currentJob = job;
         }
 
-        _ = Task.Run(() => RunFlashJobAsync(job, isDebugMode, resolvedEntry, hasLocal ? localPath.Trim() : null));
+        string safeName = string.IsNullOrWhiteSpace(localName) ? "local image" : System.IO.Path.GetFileName(localName.Trim());
+        _ = Task.Run(() => RunFlashJobAsync(job, isDebugMode, resolvedEntry, localBytes, safeName));
         return job.Snapshot();
     }
 
@@ -120,7 +127,7 @@ internal sealed class CoolerFirmwareService
         }
     }
 
-    private async Task RunFlashJobAsync(JobState job, Func<bool> isDebugMode, CoolerFirmwareEntry entry, string localPath)
+    private async Task RunFlashJobAsync(JobState job, Func<bool> isDebugMode, CoolerFirmwareEntry entry, byte[] localBytes, string localName)
     {
         void Log(string msg) { lock (gate) job.Logs.Add(msg); }
         void Progress(string phase, int done, int total)
@@ -136,10 +143,10 @@ internal sealed class CoolerFirmwareService
         try
         {
             byte[] raw;
-            if (localPath != null)
+            if (localBytes != null)
             {
-                Log($"Loading local firmware file: {System.IO.Path.GetFileName(localPath)}");
-                raw = CoolerFirmwareImage.LoadFile(localPath);
+                Log($"Parsing local firmware image: {localName} ({localBytes.Length} bytes)");
+                raw = CoolerFirmwareImage.ParseBytes(localBytes);
             }
             else
             {

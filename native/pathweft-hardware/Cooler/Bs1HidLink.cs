@@ -17,7 +17,11 @@ internal static class Bs1HidLink
         unresponsive = false;
         var link = OpenAs(out bool denied, out unresponsive);
         if (link != null || unresponsive || !denied) return link;
-        return ConsoleUser.Run(() => OpenAs(out _, out _));
+        // N2: preserve unresponsive flag from console-user retry.
+        bool retryUnresponsive = false;
+        var retry = ConsoleUser.Run(() => OpenAs(out _, out retryUnresponsive));
+        unresponsive = retryUnresponsive;
+        return retry;
     }
 
     private static ICoolerLink OpenAs(out bool denied, out bool unresponsive)
@@ -135,8 +139,9 @@ internal static class Bs1HidLink
             {
                 int left = Math.Max(1, timeoutMs - (int)Stopwatch.GetElapsedTime(start).TotalMilliseconds);
                 int count;
+                // A1: ReadRaw/pending.Wait can throw AggregateException on a faulted probe read.
                 try { count = ReadRaw(buf, Math.Min(left, Bs1Protocol.HidReadPollMs)); }
-                catch (IOException) { return false; }
+                catch (Exception ex) when (ex is IOException or AggregateException or ObjectDisposedException) { return false; }
                 if (count <= 0) continue;
                 if (Bs1Protocol.TryParseIncoming(buf.AsSpan(0, count), out var frame)
                     && frame.ChecksumOk && frame.Command == Cmd.Status && frame.Payload.Length >= 7)

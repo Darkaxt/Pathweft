@@ -10,41 +10,6 @@ using Windows.Storage.Streams;
 
 namespace Pathweft.Hardware.Cooler;
 
-internal sealed class BleUnavailableException(string message, Exception inner = null) : IOException(message, inner) { }
-
-internal readonly record struct BleCandidate(ulong Address, BluetoothAddressType AddressType, string Name);
-
-/// Pure candidate-selection state machine for BS1 BLE scanning (THRM ble.go:160-276):
-/// - Case-sensitive name containing "BS1" -> accept immediately.
-/// - Non-empty name without "BS1" -> never match by FFF0 service UUID alone.
-/// - Unnamed FFF0 candidate matching lastAddress -> accept immediately.
-/// - Otherwise remember first unnamed FFF0 candidate; accept unnamed after 3 s from scan start, or first remembered at 10 s deadline.
-internal sealed class Bs1BleSelector(ulong? lastAddress)
-{
-    public static readonly TimeSpan ScanTimeout = TimeSpan.FromSeconds(10);
-    public static readonly TimeSpan UnnamedAcceptDelay = TimeSpan.FromSeconds(3);
-
-    private BleCandidate? firstUnnamed;
-
-    public BleCandidate? Evaluate(ulong address, BluetoothAddressType addressType, string name, bool hasFff0, TimeSpan elapsed)
-    {
-        if (!string.IsNullOrEmpty(name))
-        {
-            return name.Contains("BS1", StringComparison.Ordinal)
-                ? new BleCandidate(address, addressType, name)
-                : null;
-        }
-        if (!hasFff0) return null;
-        var candidate = new BleCandidate(address, addressType, null);
-        if (lastAddress.HasValue && lastAddress.Value == address) return candidate;
-        firstUnnamed ??= candidate;
-        if (elapsed >= UnnamedAcceptDelay) return candidate;
-        return null;
-    }
-
-    public BleCandidate? AtDeadline() => firstUnnamed;
-}
-
 internal static class Bs1BleLink
 {
     public static readonly Guid ServiceUuid = new("0000fff0-0000-1000-8000-00805f9b34fb");
@@ -78,9 +43,7 @@ internal static class Bs1BleLink
         }
     }
 
-    private static bool IsBluetoothUnavailable(Exception ex) =>
-        ex is COMException or TypeLoadException or PlatformNotSupportedException or UnauthorizedAccessException or NotSupportedException
-        || (ex is AggregateException agg && agg.InnerExceptions.Any(IsBluetoothUnavailable));
+    private static bool IsBluetoothUnavailable(Exception ex) => Bs1Logic.IsBluetoothUnavailable(ex);
 
     private static BleCandidate? Scan(ulong? lastAddress, CancellationToken cancel)
     {
@@ -153,12 +116,21 @@ internal static class Bs1BleLink
             device = null;
             service = null;
 
-            if (!link.SubscribeAndWaitStatus(AdmissionStatusTimeoutMs, cancel))
+            // N10: dispose link if CCCD subscription throws after device/service ownership transferred.
+            try
+            {
+                if (!link.SubscribeAndWaitStatus(AdmissionStatusTimeoutMs, cancel))
+                {
+                    link.Dispose();
+                    return null;
+                }
+                return link;
+            }
+            catch
             {
                 link.Dispose();
-                return null;
+                throw;
             }
-            return link;
         }
         catch
         {
@@ -276,6 +248,8 @@ internal static class Bs1BleLink
                 }
                 catch (Exception ex) when (ex is not IOException)
                 {
+                    // N10: surface terminal transport failure to Read().
+                    lock (queueLock) { terminalError ??= ex; rxSignal.Set(); }
                     throw new IOException("BS1 Bluetooth write failed: " + ex.Message, ex);
                 }
             }

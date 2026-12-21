@@ -20,7 +20,7 @@ internal sealed partial class CoolerControl
             {
                 var d = device;
                 bool ok = d != null && !d.Broken;
-                return (config.DebugMode, ok, d?.Model ?? "", d?.Product ?? 0, d?.Firmware ?? "", 0);
+                return (config.DebugMode, ok, d?.Model ?? "", d?.Product ?? 0, d?.Firmware ?? "", d?.Info?.ThrmFirmware ?? 0);
             }
         }
 
@@ -74,9 +74,18 @@ internal sealed partial class CoolerControl
                     if (shutDown) throw new RequestException("Windows is shutting down.");
                     if (suspended) throw new RequestException("The PC is asleep or waiting for you after a wake.");
                     string entryId = Str(r, "entry_id");
-                    string localPath = Str(r, "local_path");
+                    string localImageB64 = Str(r, "local_image");
+                    string localName = Str(r, "local_name");
+                    byte[] localBytes = null;
+                    if (!string.IsNullOrWhiteSpace(localImageB64))
+                    {
+                        if (localImageB64.Length > ((CoolerFirmwareImage.MaxDownloadBytes + 2) / 3) * 4 + 16)
+                            throw new RequestException($"Local firmware image exceeds the {CoolerFirmwareImage.MaxDownloadBytes} byte limit.");
+                        try { localBytes = Convert.FromBase64String(localImageB64); }
+                        catch (FormatException) { throw new RequestException("local_image is not valid base64."); }
+                    }
                     bool confirmed = Bool(r, "confirmed") == true;
-                    var job = firmware.StartFlash(IsDebug, entryId, localPath, confirmed);
+                    var job = firmware.StartFlash(IsDebug, entryId, localBytes, localName, confirmed);
                     return new { ok = true, job_id = job.Id, job = FormatFirmwareJob(job) };
                 }
                 case "job":
