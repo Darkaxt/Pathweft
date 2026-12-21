@@ -1,6 +1,10 @@
 # Pathweft specification
 
-Version 1.217 - 2026-12-21. Owner: Darkaxt.
+Version 1.218 - 2026-12-21. Owner: Darkaxt.
+
+### Downloads service on aria2's Rust source (S229)
+
+GitHub issue 172. Owner (2026-12-18): "yeah aria2c, but lets see if we can add the rusted source code instead of the binary itself (so we can add more modules, integrate byparr support and son on)". Spec 1.218 adds DL-01..DL-09 in [DOWNLOADS.md](DOWNLOADS.md), which is their authority: the engine built from the vendored aria2-rust crates, a per-user service process with loopback JSON-RPC, its lifecycle and installer handling, Settings, the Downloads view in the Network window, finished downloads in the file explorer, the module interface with Byparr as the first module, MCP tools, and privacy. The option ships off.
 
 ### The BS1 cooler, firmware updates, the cooling-benefit test, quick controls and refactoring (S228)
 
