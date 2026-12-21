@@ -64,7 +64,7 @@
     <None Condition="'$(HardwareServiceRoot)' != ''" Include="native\pathweft-hardware\THIRD-PARTY-LICENSES.txt" Link="services\hardware\THIRD-PARTY-LICENSES.txt" CopyToOutputDirectory="PreserveNewest" />
     <!-- DL-01: the downloads service, built from native/pathweft-downloads (vendored aria2-rust) through the Rust gate. -->
     <None Condition="'$(DownloadsServiceRoot)' != ''" Include="$(DownloadsServiceRoot)\pathweft-downloadd.exe" Link="services\downloads\pathweft-downloadd.exe" CopyToOutputDirectory="PreserveNewest" />
-    <None Condition="'$(DownloadsServiceRoot)' != ''" Include="native\pathweft-downloadsendorria2-rust\LICENSE" Link="services\downloads\LICENSE-aria2-rust.txt" CopyToOutputDirectory="PreserveNewest" />
+    <None Condition="'$(DownloadsServiceRoot)' != ''" Include="native\pathweft-downloads\vendor\aria2-rust\LICENSE" Link="services\downloads\LICENSE-aria2-rust.txt" CopyToOutputDirectory="PreserveNewest" />
     <!-- PREVIEW-BLEND: the .blend preview converter, built from native/pathweft-blend through the Rust gate. -->
     <None Condition="'$(BlendConverterRoot)' != ''" Include="$(BlendConverterRoot)\pathweft-blend.exe" Link="Blend\pathweft-blend.exe" CopyToOutputDirectory="PreserveNewest" />
     <None Condition="'$(BlendConverterRoot)' != ''" Include="native\pathweft-blend\vendor\LICENSE-MIT" Link="Blend\LICENSE-MIT.txt" CopyToOutputDirectory="PreserveNewest" />
