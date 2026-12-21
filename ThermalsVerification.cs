@@ -548,9 +548,9 @@ public partial class MainWindow
                 ComboBox Choice(string name) => rows.OfType<Grid>().SelectMany(g => g.Children.OfType<ComboBox>()).FirstOrDefault(c => System.Windows.Automation.AutomationProperties.GetName(c) == name);
                 // THERM-43: Cooler hotkeys (off) with its three shortcut boxes, before the cooler.
                 var shortcutBoxes = rows.OfType<Grid>().Where(g => g is not CoolingView).SelectMany(g => g.Children.OfType<TextBox>()).Select(b => b.Text).ToArray();
-                check(headings.SequenceEqual(["Taskbar readout", "Colours", "Spike log", "Alerts", "Cooler hotkeys", "Cooler"]) && boxes.Contains("Show CPU and GPU readings on the taskbar") && boxes.Contains("Alerts in the notification area")
+                check(headings.SequenceEqual(["Taskbar readout", "Colours", "Spike log", "Alerts", "Cooler hotkeys", "Quick controls", "Cooler"]) && boxes.Contains("Show CPU and GPU readings on the taskbar") && boxes.Contains("Alerts in the notification area")
                     && rows.OfType<CheckBox>().Any(b => b.Content as string == "Cooler hotkeys" && b.IsChecked == false)
-                    && shortcutBoxes.SequenceEqual(["Ctrl+Alt+Shift+M", "Ctrl+Alt+Shift+A", "Ctrl+Alt+Shift+C"])
+                    && shortcutBoxes.SequenceEqual(["Ctrl+Alt+Shift+M", "Ctrl+Alt+Shift+A", "Ctrl+Alt+Shift+C", FileExplorer.Thermals.QuickControlsConfig.HotkeyDefault])
                     && Choice("CPU hot from") is { } cpuHot && cpuHot.SelectedItem?.ToString() == "85 °C" && Choice("Text size") != null && rows.OfType<WrapPanel>().First().Children.Count == ThermalsMetrics.All.Length,
                     "THERM-11 Settings, Thermals has the readout, its values, text size, colours, spike levels and alerts: " + string.Join(", ", headings));
                 var coolerView = settings.CoolerViewForVerification;
