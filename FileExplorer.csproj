@@ -181,6 +181,8 @@
     <Resource Include="vendor\Office\icons\*.ico" />
     <!-- What's new: every release's notes, read from inside the exe (WhatsNewWindow.cs) -->
     <EmbeddedResource Include="whatsnew.txt" LogicalName="whatsnew.txt" />
+    <!-- Older notes, one file per version range (audit issue 166); Load reads them all -->
+    <EmbeddedResource Include="whatsnew\*.txt" LogicalName="whatsnew-history-%(Filename).txt" />
     <!-- From 1.0.46, the banner of the month a release came out (the studio's collage, 1920 x 340) -->
     <EmbeddedResource Include="banners\month-*.png" LogicalName="whatsnew-%(Filename).png" />
   </ItemGroup>

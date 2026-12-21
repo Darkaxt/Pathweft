@@ -1,0 +1,505 @@
+# Older release notes, newest first, read with whatsnew.txt by What's new (WhatsNewWindow.cs).
+
+## 1.1.199 | 2026-12-10 | Two fixes: folder sizes, Send to
+- **Folder sizes**: when the folder-size cache could not be opened, for example with the profile on a mapped folder, Pathweft closed on the next change in the shown folder. It keeps running: sizes are remembered until it closes, and startup.log says why.
+- **Right-click menu**: Send to and other programs' submenus could be missing from the first right-click after starting Pathweft. They are always there and are filled when you open them, as in Explorer.
+
+## 1.1.198 | 2026-12-10 | Content column fix
+- **Content column**: a text file saved as UTF-16, such as a program's .ini, showed as MP3 audio; it shows as Text. Files the index already took for MP3 are read again.
+- **Leftovers**: the table fits the window without a horizontal scrollbar.
+
+## 1.1.197 | 2026-12-10 | Firewall move, uninstall and metadata dialogs
+- **GlassWire rules**: moving, undoing or adding rules shows a progress bar with the step, and the result shows as a pill with count tiles and a Check tile; changed outcomes and the rules the last move left out are listed in full under expanders, one row per rule.
+- **Uninstalling apps**: the confirmation lists each app with its source and a Quiet available chip, and uninstalling several apps ends in an Uninstall results window with a coloured pill per app instead of a message box.
+- **Package confirmations**: each package shows its manager, the version change and a Your fork pill; selected forks get a callout.
+- **Leftovers**: the confidence is a pill; after Remove, removed and skipped are pills and the skipped items are listed.
+- **Edit metadata**: the review is a table of field, new value and files, with every file left alone and why.
+- **Tags and notes**: the tags in use are chips; click one to add or remove it.
+
+## 1.1.196 | 2026-12-10 | Windows Update policies, offline scan, manual download
+- **Windows Update → Policies**: a card each for automatic updates, drivers from Windows Update and the Windows Update page in Settings, with the current state, the recommended state and why, Apply and Restore. The original values are saved before the first change. Windows 11 Home is told that it ignores them. The Windows tweak "Drivers in Windows Update" moves here.
+- **Offline scan**: a third source that searches with Microsoft's offline scan file, downloaded with a progress bar only when a newer one is published.
+- **Manual download**: an option that downloads the chosen updates' files into a folder, one per KB, and installs update files from a folder after a review, with a result for each file. A folder with skipped or failed downloads is refused.
+
+## 1.1.195 | 2026-12-10 | Windows Update
+- **Maintenance → Windows Update**: a seventh card. Available, Installed, Hidden and History tabs from one search, the updates grouped as Security, Cumulative, Drivers, Definitions, Optional and preview, and Other, each with its KB, category, maximum download size, date and coloured state pills. Install or download the ones you choose after a review card (size, license terms, restart), with an overall bar and a bar per update, and Stop. Hide and unhide updates, uninstall the ones Windows allows to be removed, read the history with coloured results and the reason for each failure, and switch to Microsoft Update to include other Microsoft products. Changes run in Pathweft's administrator session. Rebuilt from the WuMgr fork.
+
+## 1.1.194 | 2026-12-10 | Operation history card
+- **Operation history**: each operation's state is a coloured pill (green done, red failed, amber partly done or cancelled, grey undone). Below the list, a card shows the selected one: when it ran, where it came from and went to, how many items, whether Undo can still take it back, the first problem in a red box, and the affected items in a list you can open, instead of a tooltip.
+
+## 1.1.193 | 2026-12-10 | Performance detail bar and investigation table
+- **System analysis**: the line under the graph shows the time range as a pill and the states as coloured chips (amber Paused, rows cut short and lost observations, red errors, accent marker count) that never shorten to "…".
+- **Investigation table**: a red Spike or amber Growing chip marks spikes and steady growth; the process start time, handle count and an ended parent have their own columns; a RAM moment shows working sets in KB, MB and GB instead of bytes; a boot row lists its slow starters as chips.
+
+## 1.1.192 | 2026-12-09 | Maintenance status bar
+- **Maintenance**: the line under the table is a status bar. Analyze all, Clean leftovers, Apply and Restore in Security check, and Uninstall show a progress bar with the step count (3 / 10); summaries show their counts as coloured pills (green done, amber skipped, red failed or not met) instead of one grey line.
+- **Fix**: during Analyze all, the step count was replaced at once by the name of the category being analysed; it now stays.
+
+## 1.1.191 | 2026-12-09 | Coloured state and size cells in Maintenance
+- **Maintenance table**: the State, Result and Status cells start with a coloured dot (green running, enabled, applied, installed or met; red not met; amber needs attention; grey off or not checked), and the Size cells in Cleanup and Windows apps sit on a bar as long as their share of the largest row.
+
+## 1.1.190 | 2026-12-09 | Network widgets with bars
+- **Network widgets**: the Protect widget now shows a bar of allowed apps (green) against blocked apps (red) and an amber badge of the apps new this week; the Network Scanner widget shows a bar of online devices against offline ones. The plain text lines at the bottom of both widgets are gone.
+- **3D preview**: two 3D previews open at the same time no longer crash Pathweft while one renders and the other starts or closes (#47).
+
+## 1.1.189 | 2026-12-09 | Memory bar and handle types panel
+- **Performance > RAM**: the memory line is now a bar of programs, kernel pools and free memory with a legend and a system handles badge. **Handle types** for a pinned process opens a panel of bars per handle type with counts, More types for the rest, and amber or red when the total nears a leak.
+- **3D preview**: closing a 3D preview while another one opens no longer crashes Pathweft (#47).
+
+## 1.1.188 | 2026-12-09 | Firewall rules report as a card
+- **Network > Protect > Rules > Rules report**: the report is now a card instead of a wall of text: tiles for all rules, enabled, block and allow, a bar of who owns the rules with a legend, and five checks (duplicates, missing programs, overridden allows, Group Policy, stale Pathweft rules) with amber or green count badges. Remove stale sits on its check.
+
+## 1.1.187 | 2026-12-09 | Drive health at a glance
+- **Performance > Drive I/O**: the physical drive's health is now a card: its name with a coloured health pill (Healthy, Wear warning, Running hot or Back up this drive), a bar for the life remaining, a temperature bar against the drive's own warning limit, and tiles for hours powered on, data written and Windows Storage's status.
+
+## 1.1.186 | 2026-12-09 | Index services as cards
+- **Settings > Services**: the Pathweft index now shows its state as coloured chips (running, updating, roots that cannot be read) and its entries, memory and running time as tiles, like the network monitor. Each drive and folder root shows its kind, entries and a coloured state dot, with any error in red on its own line.
+- **Settings > Services > Indexed contents**: files indexed, the index size and files waiting are tiles, and each folder is a card with a progress bar of its files, coloured counts of waiting, changed, failed and not indexable files, and when it was last checked.
+
+## 1.1.185 | 2026-12-09 | HTML parser security fix
+- **HTML preview and ebook reader**: a crafted page with a tag carrying tens of thousands of attributes no longer keeps the preview busy for seconds. Pathweft now uses AngleSharp 1.11.1 and HtmlSanitizer 11.0.88, which fix AngleSharp security advisory GHSA-h5fx-ppwm-hhh5.
+
+## 1.1.184 | 2026-12-09 | Apply security check settings
+- **Security check**: select a setting that is not met (Ctrl or Shift selects several) and click Apply recommended to set it to the recommended value. Pathweft saves the original value, so Restore puts it back. Services, scheduled tasks, Defender and BitLocker findings are still only reported.
+- **Security check**: the reason for each setting is now a Why column in the table, and the Why text in the details is as easy to read as the rest.
+
+## 1.1.183 | 2026-12-09 | Slow previews say what they wait for
+- **Preview**: a preview still loading after 3 seconds now shows for how long and which step it is waiting for, with a Try again button. Slow previews are written, step by step, to preview-timing.log in the settings folder, so the next one that gets stuck shows where.
+
+## 1.1.182 | 2026-12-09 | Sort order carried into subfolders
+- **Folders**: the order you choose for a folder (say Modified, newest first) is now kept as you open the folders below it, at any depth. Sort a subfolder differently and that one, and the folders below it, keep its own order.
+
+## 1.1.181 | 2026-12-09 | Sort pinned Start menu programs
+- **Start menu**: drag a pinned program up or down to sort the pinned list, with a line showing where it lands. Drag a program from the recent programs, All Programs or a folder onto the pinned list to pin it right there. StartAllBack shows the same order.
+
+## 1.1.180 | 2026-12-09 | Maintenance details as fields
+- **Maintenance details**: a selected row in Cleanup, Startup, Services, Windows tweaks or Windows apps shows its state and facts as coloured chips and its details as labelled fields, with clickable homepages, instead of one block of text.
+- **Maintenance cards**: Cleanup, Startup, Services, Windows tweaks and Security check show their breakdown as a bar with a legend, like Windows apps, instead of a line that was cut off.
+
+## 1.1.179 | 2026-12-08 | Why each security setting
+- **Security check**: select a setting to see why it is recommended, Windows' own description of the policy, and the result and severity as coloured chips.
+- **Windows apps card**: the apps per package manager are a bar with a legend that fits the card, instead of a line that was cut off.
+
+## 1.1.178 | 2026-12-08 | Folder preview actions
+- **Folder preview**: right-click a file or folder for Windows' menu, with Show in folder and Copy path; right-click empty space for the folder's menu.
+- **Folder preview**: Enter or a double-click opens a file, Ctrl+C copies it, and you can drag it out to another folder or app.
+
+## 1.1.177 | 2026-12-08 | Toggles that stay
+- **Windows apps**: your toggles and highlighted rows stay when the package managers' lists arrive and after each operation, so Uninstall acts on them.
+- **Windows apps**: a program WinGet lists with an unknown version is one row, not two.
+- **Windows apps card**: a new line shows how many apps each package manager installed.
+
+## 1.1.176 | 2026-12-08 | One card per update
+- **Operation queue**: an update that has to uninstall and install again, a retry, or Install after a failed update stays on one card, which shows each step and keeps all their output.
+- **Updates**: WinGet apps whose installed version is unknown are left out, because WinGet offers them every time and updating them reinstalls them. "Include apps whose installed version is unknown" in the filter pane lists them again.
+- **Discover**: a result's details say Version, not Installed version.
+- **Media preview**: dragging the seek bar to the very start no longer closes Pathweft.
+
+## 1.1.175 | 2026-12-08 | Uninstall what you toggle
+- **Installed**: Uninstall, Ignore updates and Mark as my fork follow the apps you toggle, not only the highlighted row.
+- **Package-manager apps**: apps known only to npm, pip, Cargo, .NET tools or PowerShell can now be uninstalled; their manager removes them in the operation queue.
+
+## 1.1.174 | 2026-12-08 | Discover shows what is installed
+- **Discover**: a new Status column says which results are already installed, and with which version.
+- **Search**: when a package manager finds nothing, the search is tried again without hyphens, dots or spaces, so "note-pad" also finds "notepad".
+- **Status line**: Windows apps counts the changes you made instead of always saying "no changes made", and a finished card no longer says "Succeeded — Succeeded.".
+
+## 1.1.173 | 2026-12-07 | Update fixes for running and removed apps
+- **Running apps**: when an app is running, its update card offers Close, update and reopen, or Update when it closes, which waits while the next updates go on. Updates that WinGet reported as done while the app kept running, and so kept its old version, now show as not updated.
+- **Removed apps**: when an update removed the old version but the new one failed to install, the card says so and offers Install.
+- **Fewer failed updates**: an update that needs an install folder goes into the app's current folder, and an app WinGet cannot find by its ID is updated by its name.
+
+## 1.1.172 | 2026-12-07 | Windows apps loading state and a preview crash fix
+- **Fix**: double-clicking a picture no longer ends Pathweft when its preview window was last left maximized.
+- **Windows apps**: while the package managers are still listing, the Updates tab says Checking for updates instead of Everything is up to date, and the status line says what is being checked.
+
+## 1.1.171 | 2026-12-07 | Operation queue, admin session and update fixes
+- **Operation queue**: Windows apps shows each install, update and uninstall as a card with its state colour and icon, the version change, a progress bar and percentage, and the output on demand; the header counts running, queued, done and failed operations, with overall progress, Cancel all and Clear finished.
+- **No more installer UAC prompts**: WinGet changes go through Pathweft's administrator session by default; only apps installed for your account alone run without it.
+- **Update fixes**: an update with a different installer type offers Uninstall, then install; a package that needs an install folder offers Choose folder, then install; an app in use asks you to close it and retry.
+- **Faster and more consistent**: an audit's fixes for previews (PDF, database, Office, HTML, 3D, OCR, Markdown), the Performance and Network views, the file list footer and folder loads, plus theme colours, focus colours and accessible names across the app.
+
+## 1.1.170 | 2026-12-07 | Resizable picture in picture and browsing arrows
+- **Picture in picture** can be sized: drag its top-left corner or its top or left edge. The size is kept, and a double-click on the edge goes back to the automatic size.
+- **Preview arrows**: while nothing in the folder is marked, the arrows in the preview's header go to the previous or next file, also in the floating window. With marked images they step through those, as before.
+
+## 1.1.169 | 2026-12-07 | Windows apps fixes and fork detection
+- **Forks found automatically**: an update that would overwrite a fork is held. Pathweft looks for another publisher's app installed inside the app's folder, or an installer's own program replaced by a build without its version stamp, adds the app to My forks once with a "Found automatically" note and says so above the list. Remove the entry to get the update back.
+- **Faster Windows apps**: the package managers' lists start with the Windows apps scan, and installed and update lists are read at the same time.
+- **Filters** starts closed until you open it, and the select-all switch above Updates is no longer cut off.
+
+## 1.1.168 | 2026-12-07 | Windows apps package manager
+- **Windows apps**: Discover, Updates (with a count badge) and Installed views across WinGet, Scoop, Chocolatey, npm, pip, Cargo, .NET Tool, PowerShell 5 and PowerShell 7, alongside desktop programs and Store apps.
+- **Filters and options**: collapsible Sources tree with per-manager enable switches, search modes (Name or ID, Name, ID, Exact, case and special-character handling), numeric version sorting and per-package install/update options.
+- **Queue and elevation**: serialized operation queue with live output, Cancel, Retry variants, Windows Installer wait handling and typed elevation through Pathweft's administrator session.
+- **My forks and ignored updates**: mark custom forks by manager/ID or install folder so they are never offered or updated; ignore, skip a version or pause updates per package. Nothing updates by itself.
+
+## 1.1.167 | 2026-12-07 | Blender previews and column drag
+- **Blender files**: with 3D models on, a .blend file is previewed like a GLB. A small converter bundled with Pathweft turns its scene into a model F3D shows; when it has no meshes, the preview image saved in the file is shown with the reason.
+- **Columns**: drag a column header in Details to move the column. Name stays first, and the order is kept.
+- **Maintenance**: the Cleanup card is sized while Windows apps and Security check load, and each card can be clicked as soon as it is loaded.
+
+## 1.1.166 | 2026-12-07 | Traffic Monitor and Protect details
+- **Traffic Monitor**: the apps panel (Filter) starts closed, Columns too, and Pathweft remembers whether you opened it.
+- **Faster Columns**: the network service finds the hosts in one pass instead of two, the traffic types load at the same time, and each column shows as soon as its answer arrives.
+- **World map**: Live Connections is on by default and remembered.
+- **Protect**: click an app's row to expand it: the program (path, publisher, version, first and last seen, Open file location, Show in Traffic Monitor), its firewall state and its hosts of the last 24 hours. Click again to fold it.
+- After adding one missing GlassWire rule, the move card says Undo the move removes it.
+
+## 1.1.165 | 2026-12-07 | Services page redesign
+- **Network monitor**: the Services page shows the network monitor as chips and tiles: big figures for capture, writing, what it has seen and Protect, a bar for the database against its size limit, a table for how far back the history goes, and the last GlassWire move as a row with its Undo state.
+
+## 1.1.164 | 2026-12-07 | Services page
+- **Services**: Settings has a Services page for Pathweft's index and network monitor services, in one place.
+- **Pathweft index**: its state, version, uptime, entries and memory, every drive and folder it indexes with Rescan and Remove, Add folder, Install, Update and Remove, and the folders whose contents are indexed, with Add folder.
+- **Network monitor**: the service's state and memory, how it is recording, writing and growing, how far back its history goes, what it has seen, and Protect's state with the last GlassWire move; Open the Network view takes you there.
+
+## 1.1.163 | 2026-12-07 | GlassWire move repair
+- **GlassWire rules**: a program Windows does not let you read, or one on a drive or share that is not connected, no longer counts as gone, so its GlassWire rule is kept as a Pathweft rule.
+- **Repair**: if your last move left out such a rule, the card lists it as missing from the last move; Add puts it back as part of that move, and Undo the move still removes everything.
+- **Move card**: shown as a dialog, with the figures as rows, the kept and left rules in a table grouped by section, and real Move to Pathweft, Cancel and Undo buttons.
+
+## 1.1.162 | 2026-12-06 | Start menu search by use
+- **Start menu search**: the programs you open most come first, by the same count as the menu's recent programs; programs you never opened follow in name order.
+
+## 1.1.161 | 2026-12-06 | Faster network widgets and a clearer scanner
+- **Network widgets**: the Network button no longer freezes Pathweft while the widgets load the first time; a widget opens its tab at once and fills in when its data arrives.
+- **Network Scanner**: GlassWire's palette: a green dot for devices that answered the last scan and a ring for the others, online devices in bright text, offline ones muted. Devices stay online after Pathweft restarts.
+- **Protect**: the mark of a new program to review moved from First Seen to the end of the program's name.
+
+## 1.1.160 | 2026-12-06 | Graph events and GlassWire move fixes
+- **Graph pins**: click a pin for its card: when, what happened and the app; pins that sit together page through a strip of markers.
+- **Graph curves**: download and upload are drawn as soft curves through each time slice, as in GlassWire, instead of flat steps.
+- **Moving GlassWire's rules**: firewall rules limited to a Store app or to listed users no longer count for every program, so the move keeps every GlassWire block and allow that still matters; the Firewall switch leaves the kept rules on.
+
+## 1.1.159 | 2026-12-06 | Traffic Monitor fixes
+- **Apps panel**: once closed, it stays closed when you switch to the map and back to Columns; the Filter button opens it again.
+- **Map**: arrows show only while a line is drawn in (when the map shows or a country appears), on its growing tip; after that the lines stand still, and with Live Connections a country with new traffic pulses its line.
+
+## 1.1.158 | 2026-12-06 | Performance cards scroll
+- **Performance and Network cards**: the line shows the last 60 seconds and scrolls, with each new sample entering at the right, instead of squeezing the whole recorded hour into the card and redrawing it differently every second.
+
+## 1.1.157 | 2026-12-05 | Content counts follow changes
+- **Content column**: when files are added to or removed from a folder, its folder and file counts change with its size instead of keeping what they showed first.
+
+## 1.1.156 | 2026-12-05 | Map arrows, a country's hosts, collapsible app filter
+- **Columns**: the apps panel collapses with its X, giving Hosts, Traffic Type and Countries the full width; the Filter button brings it back with the chosen app kept.
+- **World map**: arrows run along the arcs (download colour coming home, upload colour going out); with Live Connections a country whose traffic changed pulses.
+- **A country's hosts**: click a country for GlassWire's list: All, then each host with its flag, the app that used it, +N other apps, download and upload. The network service is updated for it.
+- **Switch**: the graph, columns and map switch is drawn crisp, with no ring after a click.
+- **Map layout as GlassWire's**: the map fills the view under the toolbar, with country names; the count line under the switch is gone; Live Connections has its switch and zoom is one + and - pill.
+- **Start menu**: moving between right-column items no longer flashes your picture.
+- **Protect as GlassWire's**: the bar with GlassWire's switch, a Filter button and one Rules menu; each app's top host with its flag and a +N more button listing its hosts; Traffic as a 24-hour time chart; short rates; Active Apps group; unblockable apps keep their colour with a shield. The network service is updated for it.
+
+## 1.1.155 | 2026-12-05 | World map, per-app columns and device names
+- **World map**: the globe in the Traffic Monitor's pill shows the countries your internet hosts are in, with arcs from your country, host counts, Live Connections (last 2 minutes) and zoom; the gauge and the navigator stay under it.
+- **Columns as in GlassWire**: the apps list is the left column; Hosts with flags, Traffic Type and Countries for the chosen app; WAN & LAN filters the hosts, countries and map; Export saves them as CSV.
+- **Countries offline**: from tables shipped with Pathweft, nothing is looked up online. IP Geolocation by DB-IP (https://db-ip.com).
+- **Protect**: the new-apps card is gone; First Seen and Last Seen columns, Show → New apps, a mark on new programs to review, and Mute or Snooze notices from each row's right-click menu.
+- **Network Scanner**: devices get their names, makers, models, types and systems (NetBIOS, mDNS, UPnP and the IEEE registry) instead of "Generic", with a type icon, Description and System columns.
+
+## 1.1.154 | 2026-12-05 | The preview window hides instead of closing
+- **Floating preview window**: closing it turns the preview off and hides it; Alt+P shows the same window again, where you left it and at its size.
+- **Double-clicked pictures**: closing the picture's window hides it, and the preview goes back to where it was, still on or off.
+- **Network service**: an update that does not change the network service leaves it running.
+
+## 1.1.153 | 2026-12-05 | GlassWire's Network view in Pathweft's look
+- **Widgets as tabs**: the Network button shows three widgets, Traffic Monitor, Protect and Network Scanner; each opens the Network view on its tab and switches tabs while it is open. Log is gone; new apps are a card in Protect.
+- **Traffic Monitor**: opens on 24 Hours, refreshes every minute (every 5 seconds in 5 Minutes) and Pause holds it; download and upload are drawn over each other, with the gauge and the WAN, LAN and Tailscale bars under the graph and the navigator below.
+- **Protect**: GlassWire's bar (Firewall switch, Firewall Mode, Search, Show) and columns (In Connections, Out Connections, Version, Hosts); apps Windows Firewall blocks by default now show Blocked.
+- **Network Scanner**: Scan lists the devices on your network with name, IP, MAC, Last Seen and First Seen; Auto-scan is off until you turn it on.
+- **Fixed**: the Network view could open empty after a cancelled request, and the Traffic Monitor widget's graph started empty each time.
+- **Toolbar**: while only the cards or widgets show, every toolbar button works; buttons are disabled only while a Performance, Network or Maintenance view is open.
+- **Type a name**: letters typed within a second of each other make one prefix, so t then r jumps to the names starting with tr, even while a preview loads.
+- **Double-click a picture**: it opens in the preview's own window instead of the Windows app, and the arrow keys keep moving through the files while the window follows.
+- **Fixed**: Pathweft could close when the preview's floating window was closed.
+- **Folder moved or deleted elsewhere**: the pane now notices when the folder it shows is moved, deleted or sent to the Recycle Bin outside Pathweft and goes to the nearest folder that still exists; a renamed folder is followed.
+
+## 1.1.152 | 2026-12-05 | Network button like Performance
+- **Network button like Performance**: it swaps the bottom cards to the three network widgets and keeps the files in the main pane; a widget opens the Network view, and Back to files returns to the files with the widgets kept.
+- **One behaviour for Performance, Network and Maintenance**: the three buttons now work the same way, and while one of them is on, every other toolbar button is disabled.
+- **Network widgets**: the same height and number size as the performance cards; each WAN, LAN and Tailscale bar now starts right of its figure on the same line.
+
+## 1.1.151 | 2026-12-04 | Network view of its own
+- **Network on its own**: the Network button opens the Network view as its own mode; Performance shows only CPU, RAM, GPU, drive I/O and folder I/O.
+- **Three network widgets**: the Network view's bottom strip shows the Network card, a gauge with download and upload totals and rates around the range total, and WAN, LAN and Tailscale bars split into download and upload.
+- **Compact header**: the title, the Traffic Monitor, Protect and Log tabs and Back to files share one row; the graph gets the space.
+- **GlassWire-style switches**: the tabs and the graph and columns switch are segmented pills.
+- **New Network icon**: the toolbar button shows a wired-network monitor.
+
+## 1.1.150 | 2026-12-04 | GlassWire rules and folder blocks
+- **Move GlassWire's rules**: Network → Protect → GlassWire rules shows how GlassWire's firewall rules would move to Pathweft without changing what is allowed or blocked: the blocks and allows that matter become Pathweft rules with the same programs, directions and networks, each with its reason; rules that change nothing are dropped and rules limited to ports or addresses stay. Move to Pathweft does it, then checks every result against the one before.
+- **Undo the move**: puts GlassWire's rules back exactly as they were. Pathweft saves the whole firewall policy and every rule it removes first.
+- **Block folder**: block every program in a folder (outgoing, incoming or both); new programs in it are blocked within 10 minutes. Blocked folders are listed under Rules with a Remove button.
+
+## 1.1.149 | 2026-12-04 | Traffic Monitor and Protect
+- **Network button**: a Network button beside Performance in the toolbar opens the Network view directly; click it again for your files.
+- **Traffic Monitor**: a stacked download and upload graph over 5 minutes (5-second steps, live, with Pause), an hour, 24 hours, 7 days, 30 days or 12 months. Hover for any moment, see pins where apps first used the network, and drag on the graph or on the overview strip below it to zoom; totals, apps and columns follow the zoomed window.
+- **Filter, summary and columns**: Filter opens an apps panel with search and sorting; the summary shows download and upload totals with current rates and the Internet, LAN and Tailscale split; Columns ranks apps, hosts, traffic types (HTTPS, DNS, QUIC and more) and scopes.
+- **Protect**: every app with its In and Out state. Click Allowed to block an app's incoming or outgoing traffic and Blocked to allow it again. Blocks are Windows Firewall rules created by the Pathweft network service and checked after creation; Protect: on/off disables them all without forgetting them. Pathweft never blocks anything on its own, Windows components Tailscale and Pathweft itself cannot be blocked, and uninstalling Pathweft removes the rules.
+- **Rules optimizer**: Protect shows an app as Blocked whenever any Windows Firewall rule blocks it (Windows, GlassWire or yours) and names the rule. Rules reports duplicates, rules for missing programs, allow rules a block overrides and Group Policy rules; Remove stale rules clears Pathweft's own rules for programs that are gone. Rules Pathweft did not create are never changed.
+- **Log**: programs that used the network for the first time, by day, with Mute and Snooze 7 days.
+
+## 1.1.148 | 2026-12-04 | Network monitor
+- **Network monitor**: Pathweft now records every app's network traffic with its own service, measured from Windows' own network events: no driver, no packet capture, and nothing is ever blocked. History is kept for up to 12 months, with periods that were not recorded shown as gaps.
+- **Network view**: the Network card in the performance panel shows the current download and upload; its view shows each app's traffic live or over an hour, a day, a week, a month or a year, split between Internet, LAN, Tailscale and Local, and the hosts an app talked to.
+- **New apps**: programs that used the network for the first time are listed, grouped so builds and signed programs stay quiet; only an unsigned program, or one whose publisher or signature changed, is announced.
+- **MCP**: assistants can read network usage and connections through Pathweft's read-only MCP tools.
+
+## 1.1.147 | 2026-12-04 | New-program dots and counters, Default dark glass as StartAllBack's
+- **New programs in All Programs**: a new program has a small dot in your accent colour after its name, and All Programs and its folders show how many new programs they hold in a small counter. No row is filled any more: All Programs was drawn grey when nothing was new.
+- **Default dark glass**: the dark Start menu's panel is a touch lighter and its bottom band clearer, matching StartAllBack's over dark and light wallpapers.
+
+## 1.1.146 | 2026-12-04 | New programs and the Windows 7 search box as StartAllBack's
+- **New programs**: a program is highlighted as new by StartAllBack's own rule: installed at least two hours after the Start menu was first set up, in the last 7 days, and not opened yet. Packaged apps from the Store are highlighted too. On a fresh account, or right after installing, the programs that came with it are no longer all marked new.
+- **New programs in the left column**: as in StartAllBack, a new program is listed in the left column after the programs you use, newest first, while there is room, drawn as StartAllBack draws it: Windows 7's orange row under the Windows 7 style, a faint warm row under Default.
+- **Windows 7 search box**: under the Windows 7 style the search box has StartAllBack's size and its darker edge.
+
+## 1.1.145 | 2026-12-03 | Start menu glass and right column as StartAllBack's
+- **Glass**: the Start menu's glass is made exactly as StartAllBack makes it, so Windows 7 and Plain8 have its tone in light and dark, and with Blur off the menu is clear instead of dark.
+- **Right column**: Terminal shows only when Windows Terminal is installed; in a remote desktop session Windows Security follows Run...; the separators are StartAllBack's, shorter and closer to the rows.
+- **Recent Items**: files show their type's icon even when they are gone, and pointing at an item in the menu shows its icon in the picture's place. Moving from one item to the next no longer flashes your account picture between their icons.
+- **No account picture**: an account without a picture shows StartAllBack's grey contact symbol, light or dark.
+- **Styles**: the menu sits where StartAllBack's does (Default 8 pixels above the taskbar, a style's bottom band whole); under Plain8 your picture is a circle and the search box is square; the search box shows a magnifier until you type (Windows 7's own blue one); the separators, edges and arrows of Windows 7 and Plain8 have StartAllBack's shades; your picture and Sign out sit where StartAllBack's do; your name is no longer bold.
+
+## 1.1.144 | 2026-12-03 | Index service without the Visual C++ runtime
+- **Index service on any PC**: the index service no longer needs the Visual C++ runtime, so on a PC without it searches, the Start menu's file results and folder sizes work too.
+
+## 1.1.143 | 2026-12-03 | Pathweft's own Start menu styles
+- **Windows 7 and Plain8 drawn by Pathweft**: the Start menu's Windows 7 and Plain8 styles are now Pathweft's own, made to match StartAllBack's, so they work even without StartAllBack's style files.
+- **Presets**: Settings → Start menu → Look has Remastered 7, Kinda 10 and Proper 11, which set the menu as StartAllBack's presets do.
+- **Windows key mode**: "When I press the Windows key" can open Windows' own Start; Ctrl+Alt+Space still opens Pathweft's menu.
+- **Search flyout**: "Use search flyout for more results" makes See more results open Windows' search with your text.
+
+## 1.1.142 | 2026-12-03 | Content column
+- **Content column**: right-click a column header and choose Content. Folders show how many folders and files they hold at any depth, and a folder tree with no file in it is marked, so nested empty folders stand out.
+- **Admin-protected files are counted**: when part of a folder is inside folders only an administrator can open, a shield shows and the tooltip says how many folders and files that is, so the branch is not shown as empty.
+- **What a file really is**: files show what their first bytes say they are, read by the Pathweft index in the background. A file whose extension says something else, such as an .exe that holds a web page, is marked.
+
+## 1.1.141 | 2026-12-03 | Start menu settings page matches the others
+- **Start menu settings look like the rest of Settings**: the page has its title, its lists use the same rounded themed boxes as the other pages, and its buttons match theirs.
+
+## 1.1.140 | 2026-12-03 | Pathweft's own Start menu settings
+- **Start menu settings in Pathweft**: Settings has a new Start menu page with everything StartAllBack's Start Menu tab offers for the menu: recent programs' icon size and count, large icons, All Programs as a flyout, submenus on hover, the Apps folder, sort order, highlighting new programs, glyph icons, your picture, each right-column item as hidden, a link or a menu, custom folders, the power button's action, search, recent items and jump-list length, and the visual style, opacity and blur. Changes apply to the menu at once.
+- The settings were taken from StartAllBack's the first time they were needed; from now on they are Pathweft's, and changing StartAllBack does not change Pathweft's menu. **Copy from StartAllBack** takes them again. Windows integration → Customize the Start menu now opens this page.
+
+## 1.1.139 | 2026-12-03 | A folder's date is its latest change
+- **A folder's date is the latest change inside it**: a folder now shows when anything inside it last changed, at any depth, not only its own date, which Windows moves only when an entry directly inside it is added, removed or renamed. Its Date modified, age badge, date group, sorting by date and the Latest change card all use it; the tooltip also gives the folder's own date.
+- This comes from the Pathweft index, which now keeps every folder's latest change as it keeps its size, so nothing is walked. Folders the index does not cover show their own date as before.
+
+## 1.1.138 | 2026-12-03 | Smaller updates after skipped releases
+- **Light updates from earlier versions**: an update now downloads only the changed files even when you skipped releases, from any of about the last twenty, instead of the full 400 MB installer. This takes effect from the update after this one; this one already arrives as a light update.
+
+## 1.1.137 | 2026-12-02 | Centred Start menu and instant All Programs
+- **Centred like StartAllBack's**: with the taskbar's icons centred, the Start menu opens centred on the screen, as StartAllBack's does.
+- **All Programs at once**: its menu is made once in the background and kept, so it opens at once every time; it is made again only when a program is added, removed or renamed.
+- **Power menu**: the arrow's menu no longer repeats the power button's own action (Hibernate on yours), as in StartAllBack, and Hibernate has its icon when listed.
+- **Customize the Start menu**: Settings → Windows integration has a button that opens StartAllBack's settings; Pathweft's menu follows them as soon as they change.
+
+## 1.1.136 | 2026-12-02 | Clean leftover startup records
+- **Leftover startup records can be cleaned**: Windows keeps an app's startup on/off switch after the app removes its startup entry or is uninstalled. These now show as Leftover, start nothing, and Clean removes them. Select several, or type Leftover in the filter and press Ctrl+A, to clean them together; Restore puts one back.
+- **Packaged apps show their names** in Startup, such as Intel Graphics Command Center, instead of an ms-resource reference.
+
+## 1.1.135 | 2026-12-02 | Startup sources and Start search paths
+- **Startup shows more of what starts with Windows**: packaged apps' startup tasks (WhatsApp, Teams, Terminal and others), which Disable turns off as Task Manager does, and automatic services installed by other software, such as Logitech G HUB's updater, which starts G HUB even without a startup entry. An app Windows still lists as a startup app whose entry is gone shows as Not registered.
+- **Start menu search shows where each file and folder is**: the folder it is in appears under its name, so results with the same name are told apart at a glance.
+- **The filter boxes in Maintenance and Performance** show what you type where the placeholder was.
+- **Maintenance guidance and Windows tweaks work on Windows build 26300** again: after Windows updated to it, every rating showed Not assessed and tweaks could not be applied.
+
+## 1.1.134 | 2026-12-02 | Start menu power menu and process pins
+- **The Start menu's power menu matches StartAllBack's**: icons beside its items, separators between its groups, and it opens to the right of the arrow. While Windows Update waits for a restart, the power symbol shows an orange dot and the menu offers Update and shut down and Update and restart, with Windows' estimate.
+- **The All Programs button keeps its size** once the menu's programs have loaded.
+- **Processes can be pinned in the drive and folder I/O tables** too, as in the CPU and RAM tables. A pinned process stays at the top, also while it does no I/O.
+- **Command lines show for more processes.** Processes of other accounts that Windows lets you read, such as Windows Update's setup, now show their program and command line; one only administrators may read says "Needs administrator view" and shows them once administrator view is on.
+
+## 1.1.133 | 2026-12-02 | Busy folders no longer stall Pathweft
+- **A folder that another program keeps changing, such as Windows Update's own folder, no longer stops you opening other folders.** Changes made by other programs now show at most every 5 seconds, all together, and never while the folder is still being read. F5 and Pathweft's own copies, moves, deletes and renames still show at once.
+- **Quit in the notification-area menu ends Pathweft straight away**, together with its other windows.
+
+## 1.1.132 | 2026-12-02 | Start menu search waits for you to stop typing
+- **The Start menu asks the index for files and folders once you stop typing for half a second.** Programs and settings still show at once; a word typed quickly sends one search instead of one per letter.
+
+## 1.1.131 | 2026-12-02 | Start menu search reaches the index
+- **Searching in the Start menu no longer says the connection to the Pathweft index was lost.** Typing a word sent more searches at once than the index accepts; each Pathweft window now uses at most three connections and the rest wait their turn.
+
+## 1.1.130 | 2026-12-02 | The Start menu keeps its size
+- **Opening a jump list, searching or All Programs no longer makes the Start menu shorter or taller.** The menu keeps the height of its programs list; a jump list only widens it, as StartAllBack's does.
+
+## 1.1.129 | 2026-12-01 | Start menu jump lists, Quick access, Back and Forward
+- **Pathweft's jump list in the Start menu shows your Quick access folders** as Pinned, first, as File Explorer's shows its Quick access.
+- **A long jump list no longer makes the menu taller.** As in Windows 7 it shows what fits, keeping its pinned items and tasks, so switching back to the right column no longer leaves a stretched All Programs behind.
+- Opening another program's jump list never leaves the previous program's list showing, and folders on a share that is off, empty drives and missing files show Explorer's folder, drive or file-type icon instead of none.
+- The first opening after turning the Start menu on waits for the programs and their icons instead of showing an empty menu, and every opening has the icons before it shows the rows.
+- **Back and Forward are dimmed while there is nowhere to go.**
+
+## 1.1.128 | 2026-12-01 | Update checks find the newest version
+- **The update window no longer sticks to the version it first found.** Pathweft keeps checking every hour while it is open, Check for updates asks GitHub again, and a version published meanwhile replaces the one offered.
+- Clicking the update button's dot still shows its version at once, then checks again and switches to a newer one if there is.
+
+## 1.1.127 | 2026-12-01 | The quick search is now the Start menu's search
+- **Ctrl+Alt+Space opens the Start menu's search.** The separate quick search popup and the taskbar search box are gone; the shortcut now opens Pathweft's Start menu with the search box ready (Pathweft's Start menu must be on in Settings → Windows integration → Keyboard).
+- **What the popup had, the menu's search now has:** the Aa, Ab, ..\ and .* switches above the results (Alt+C, Alt+W, Alt+P, Alt+R), each file's size and date and each folder's date, a More row under each group that adds its next 20, and Space on a file or folder to see it in Pathweft's preview.
+- See more results takes the switches that are on into the This PC search tab.
+
+## 1.1.126 | 2026-12-01 | The Start menu fades in and out
+- **The Start menu fades in and out** as StartAllBack's does: the whole menu, its glass and your picture appear over about an eighth of a second when it opens and fade away a little faster when it closes, instead of popping in and out.
+- As with its other transitions, it fades only with Windows' animations on and high contrast off.
+
+## 1.1.125 | 2026-12-01 | Updates leave folder openings and the index service alone
+- **Updates leave folder openings alone.** The part Windows calls when you open a folder from Explorer or Helium's Show in folder now lives in its own integration module, beside the index service. An update replaces it only when it changed, so updating Pathweft no longer replaces what Windows calls.
+- **The index service keeps running.** An update stops and reinstalls the index service only when the service itself changed, so searches keep working while Pathweft updates.
+- While an update is installing, a folder you open waits for it and then opens in the new Pathweft instead of in Windows' explorer.
+- If an opening still does nothing, handoff.log in the settings folder now also shows what the integration module did with it.
+
+## 1.1.124 | 2026-11-30 | Back and Forward list where you have been
+- **Right-click Back** to see the folders you came through in this tab, nearest first; **right-click Forward** for the ones ahead, as in Explorer.
+- Each folder shows its icon and name, with the folder it is in at the right. A click goes straight there; middle-click opens it in a new tab.
+
+## 1.1.123 | 2026-11-30 | The Start menu changes view with StartAllBack's transition
+
+Pathweft 1.1.123: the Start menu moves between its views as StartAllBack's does instead of jumping (S90: SAB-14).
+
+- Opening or closing a program's jump list widens or narrows the menu over a fifth of a second, from the edge at the taskbar, while the old view fades into the new one; your picture moves with the right column.
+- Starting or ending a search and opening or closing All Programs in place fade the same way.
+- As StartAllBack's, it happens only with Windows' animations on (taskbar animations and "Animate controls and elements inside windows") and high contrast off.
+- Help and What's new describe it.
+
+## 1.1.122 | 2026-11-30 | Folder openings never do nothing; previews let go of files
+
+Pathweft 1.1.122: a folder opened from Explorer or another program always opens, and a file you are previewing can be moved, renamed or deleted (S89: CORE-41, PREVIEW-42).
+
+- A folder handed to the open Pathweft window waits at most 10 seconds for it. If the window doesn't take it, the folder opens in Windows' own explorer instead of nothing happening.
+- The window keeps listening for folders whatever a program does when it hands one over, and opens each in the main window.
+- handoff.log in the settings folder notes each folder the window receives and each hand-off that fails, and why, without the folders' names.
+- Moving, renaming or deleting an item that is being previewed closes its preview first and waits for the viewer to let go of the file, so it no longer fails with "being used by another process". Copying leaves the preview open.
+- Help and What's new describe it.
+
+## 1.1.121 | 2026-11-30 | All Programs opens at once; a click outside closes the Start menu
+
+Pathweft 1.1.121: All Programs no longer waits for its list, and a click outside closes the Start menu (S88: SAB-13).
+
+- All Programs opens at once from the list already read. When that list is old or a Start menu folder changed, it is read again in the background, so a program added since is listed from the following opening.
+- A click anywhere outside the Start menu and its menus closes them, even when another window took the focus first.
+- A click in the Start menu away from All Programs closes All Programs' menus and leaves the Start menu open.
+- Help and What's new describe it.
+
+## 1.1.120 | 2026-11-29 | Search lists only what is still there; every menu command has an icon
+
+- Each indexed search result is checked on disk as you search: a file the index still lists but that is no longer there (for example removed on a network share since the index last read it) is left out, and the search status says how many were. Results on a drive or share that does not answer stay listed.
+- Two folders whose names differ only in letter case (possible on a network share) are both listed, and no longer make the search say the index changed.
+- The Start menu's search leaves out such files too.
+- Every command in Pathweft's menus has an icon. Pictures other programs give their commands (such as Send with Tailscale) are drawn in the color of Pathweft's own icons, or in grey when the picture is a full square tile, so they follow light and dark.
+- A ticked menu row (columns, preview modules, sort order) shows its tick.
+
+## 1.1.119 | 2026-11-29 | Start menu: StartAllBack's All Programs, ready at once
+
+- All Programs opens as StartAllBack's classic menu: in columns as tall as the screen, never a scrollbar, in the menu's own glass, each folder opening its own menu beside it. Windows apps are in an "Apps" folder, as in StartAllBack.
+- The menu reads its icons, jump lists and All Programs in the background as soon as it is ready, so the first opening shows everything at once.
+- A jump list widens the menu as StartAllBack's does, in StartAllBack's row spacing with plain headings, and shows 13 items unless StartAllBack is set otherwise.
+- Pointing at a program, or opening its jump list, shows its icon in your picture's place.
+
+## 1.1.118 | 2026-11-29 | Start menu: no more mouse freezes, accent color
+
+- The mouse no longer freezes while the Start menu opens, builds All Programs or starts something: the helper's keyboard and mouse watch now runs on its own thread.
+- A program's jump list opens when you click its arrow, not by itself when you point at the program.
+- The menu's icons no longer blink away and back each time it opens.
+- The menu is tinted with your accent color when Windows shows the accent on Start, as StartAllBack's is, and Sleep and Hibernate show a moon on the power button.
+- Pathweft started at sign-in no longer records its start in Settings > About as a 30-second launch.
+
+## 1.1.117 | 2026-11-29 | Fixes: opening after sign-in, Start menu size
+
+- Pathweft started at sign-in with its window last maximized opens again from the notification-area icon and from Explorer, instead of showing an error, and the folder Explorer hands to it opens.
+- The Start menu grows to fit your pinned and recent programs when they change, so the list no longer shows a scrollbar.
+
+## 1.1.116 | 2026-11-28 | The Start menu looks like StartAllBack's
+
+- Pathweft's Start menu takes StartAllBack's Visual style: Default's rounded panel, or the Windows 7, Plain8 or another installed style, drawn from StartAllBack's own style file.
+- It is see-through over a blur of the desktop as StartAllBack's Transparency and Blur are set, light or dark with Windows' mode, and follows a change at once.
+- Searching fills the whole menu with the results, the first one highlighted for Enter; See more results takes All Programs' place and the search box has a clear button.
+- Pointing at a folder in the right column shows its icon where your picture is.
+
+## 1.1.115 | 2026-11-28 | Start menu jump-list arrows
+
+- The Start menu shows a jump-list arrow only beside programs whose jump list has something in it, and Pathweft's and Directory Opus's jump lists now show (their shortcuts give their ID in a form the menu didn't read).
+- Recent programs stay the ones you really use most, and newly installed programs stay highlighted, where StartAllBack's own menu does otherwise.
+
+## 1.1.114 | 2026-11-27 | The Start menu follows StartAllBack's settings
+
+- The power button does what StartAllBack's "Power button default action" says (or the Start-menu power button policy), such as Hibernate, instead of always Shut down.
+- Icon size (S, M, L) and the "Use large icons" boxes for All Programs, search and the right column's menus set the menu's icons.
+- All Programs sorts as StartAllBack's "Override sort order" says: folders first, programs first or both together.
+- The right column shows StartAllBack's glyph icons when "Display glyph icons" is on, and the user picture only when "Display user account picture" is.
+- Search leaves out programs, files or the public folders as Windows' Start-menu search settings say, and recent programs and recent items follow Windows' settings for keeping them.
+- A change in StartAllBack's configuration reaches Pathweft's menu at once, even while it is open.
+- The pinned programs are StartAllBack's, in its order, and Pin to / Unpin from Start menu changes StartAllBack's list too.
+- The right column has StartAllBack's custom folders, its names (This PC, Settings, Recent Items) and grouping, and its row height; the user picture hangs over the top edge, and the power button and search box have their glyphs.
+
+## 1.1.113 | 2026-11-27 | Pathweft's own Start menu
+
+- With StartAllBack's taskbar, Pathweft can now open its own Start menu. Turn it on in Settings → Windows integration → Keyboard; then Win, Ctrl+Esc and the Start button open Pathweft's menu at the Start button, and Esc or Win again closes it. Turning it off, or the helper ending, brings StartAllBack's menu back.
+- The left column has your pinned programs and the programs you start most. An arrow beside a program shows its jump list. All Programs opens your Start menu folders and Windows apps, with newly installed programs highlighted.
+- The right column has your folders, Computer, Control Panel, PC settings and StartAllBack's other commands, in StartAllBack's order. Folders and drives open in Pathweft, never in Explorer.
+- Type to search programs, Settings and your files from Pathweft's index. Enter opens the first result, and See more results opens a This PC tab searching for the text.
+- Right-click a program to run it as administrator, open its file location, pin it to or unpin it from the Start menu, remove it from the recent list or see its properties. Shut down offers Restart, Sleep, Hibernate, Sign out, Lock and Switch user.
+- Lists open when you move the pointer onto them, not when the menu appears under a pointer that is not moving.
+
+## 1.1.112 | 2026-11-27 | The new-tab button follows your tabs
+
+- The + that opens a new tab now sits right after your last tab. When the tabs wrap into two or more rows, it moves down with the last tab instead of staying at the top right of the header.
+
+## 1.1.111 | 2026-11-27 | Searches no longer come up empty
+
+- A search whose first results were all hidden items, such as a path search in a folder with a .git folder, showed an empty list with More results. Pathweft now loads further results by itself until it finds ones it can show.
+
+## 1.1.110 | 2026-11-27 | Web pages open in your browser
+
+- Double-clicking or pressing Enter on an .html, .htm or .svg file opens it in your browser again, as Explorer does, instead of the code editor. F4 still opens it in the editor.
+
+## 1.1.109 | 2026-11-27 | The preview uses administrator view
+
+- With administrator view on, files only administrators can read, such as C:\DumpStack.log, now preview instead of saying "Access to the path is denied", and they open in the editor too. Folders only administrators can open show their contents in the preview.
+- Turning administrator view on or off shows the open previews again with the new access.
+
+## 1.1.108 | 2026-11-26 | The preview opens inside the pane
+
+- With one pane, the preview now opens inside the pane, under its tabs: the tabs keep their place and never wrap into another row, and the path bar and files move over to make room. The preview is a card with rounded corners; drag its left edge to size it.
+- With two panes, each pane shows a preview of its own selection, as a picture-in-picture card in that pane, both at the same time. Each card has its own pin, floating window and close.
+- A double-click opens the file the first click was on, even if the files moved under the pointer between the two clicks.
+
+## 1.1.107 | 2026-11-26 | Loop in the media preview
+
+- Videos and songs in the preview have a Loop button beside Mute: on, playback starts over at the end instead of stopping. It stays on for the next files you preview until you turn it off.
+
+## 1.1.106 | 2026-11-26 | Move the window from the preview pane's top
+
+- With the preview pane open, its empty top, beside and under the window's buttons, moves the window like the tab row does: drag to move or snap, double-click to maximize, right-click for the window menu.
+
+## 1.1.105 | 2026-11-26 | Edit metadata for many files at once
+
+- Right-click → Tools → Edit metadata… changes the details stored inside photos, songs, videos and Office documents for one file or a whole selection: title, artists, album, year, track, genre, authors, tags, rating, comments and more.
+- Fields where the files differ show (multiple values) and keep each file's own value unless you type over them.
+- Dates sets or shifts the modified, created and date-taken times, for example to fix a camera clock.
+- Review shows what will change before anything is written; Stop, the per-file results and Ctrl+Z work as for other operations. Read-only and online-only cloud files are left alone.
+
+## 1.1.104 | 2026-11-26 | Copying no longer crashes when the clipboard is busy
+
+- Copy path, Copy name and Pathweft's other text copies no longer close Pathweft when another program is using the clipboard. The status bar says nothing was copied; try again a moment later.
+
+## 1.1.103 | 2026-11-25 | Updated RAR library
+
+- Pathweft's RAR library is updated to rars 0.13.0, with its fixes for reading the end of files and archives, split archives, and writing older RAR versions. RAR browsing, creating and editing work as before; damaged or cut-off RAR archives are refused and left untouched.
+
+## 1.1.102 | 2026-11-25 | Clicks no longer start drags
+
+- Clicking or double-clicking a file while the preview panel opens no longer starts a drag. The panel resizing the file list moved the file under a still pointer, which Pathweft took for a drag onto the file's own folder. A drag now starts only when the mouse itself moves.
+- Moving files into the folder they are already in does nothing, as in Explorer, instead of showing a failed transfer.
+
+## 1.1.101 | 2026-11-25 | eBook previews
+
+- EPUB, FB2, MOBI and AZW3 books now open in the preview as pages, like PDFs: the cover, title and author on top, a Contents list to jump to a chapter, and page buttons and a page number at the bottom. Turning past a chapter's last page continues with the next chapter, and links inside the book work. DRM-protected books show their details and cover.
+- Mapped network drives such as M: work in administrator view again: network folders are always read with your own access, because administrator rights don't apply to a share.
+- For AI tools using Pathweft's MCP, every paged answer now says which rows it returned and where the next page starts, so a full page is no longer mistaken for a limit.
+
+## 1.1.100 | 2026-11-24 | Live analysis is lighter with accessibility tools
+
+- The live CPU and RAM process lists reuse their rows when processes change places, build only the rows you can see and update only the values that changed, so screen readers, text and capture tools that watch Pathweft's window cost it less processor time while the live analysis is open.

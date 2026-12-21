@@ -1,0 +1,1128 @@
+# Older release notes, newest first, read with whatsnew.txt by What's new (WhatsNewWindow.cs).
+
+## 1.1.99 | 2026-11-24 | Address bar suggests %variables%
+
+- Typing % in the address bar now suggests environment variables that name a folder, as Explorer does: %Lo offers %LOCALAPPDATA% with the folder it points to. Enter or a click opens it; Tab writes %LOCALAPPDATA%\ so the folders inside are suggested next.
+
+## 1.1.98 | 2026-11-24 | Mapped network drives use the index
+
+- Browsing a mapped network drive such as M: no longer walks the network for folder sizes. The Pathweft index service knows a network share by its \\server\share name, and Pathweft never matched the drive letter to it, so every folder size, search and Analyze space on M: was measured over the network. They now come from the share's index.
+- A network share's index is saved. After a restart or an update the service answers from it at once (it used to rescan the share from scratch, about half an hour for a large one) and checks the share again in the background. Folder roots are also listed with several connections at a time, so that check is faster.
+
+## 1.1.97 | 2026-11-24 | Analyze space trusts the index; failed updates say why
+
+- Analyze space now takes every folder the Pathweft index service covers from the index, with no time limits that fell back to measuring on disk. A folder written a moment ago is read once the index has caught up (under a second) instead of being walked on disk. While the service is still loading the drive after a restart or an update, the analysis waits for it and the footer says so; Ctrl+R stops waiting and measures on disk.
+- An update that can't be installed no longer just closes Pathweft. Setup now always keeps a log; Pathweft reopens, and its update window says which version wasn't installed and why (for example a file in use), with the end of the log, Open log and Try again.
+
+## 1.1.96 | 2026-11-24 | View switch keeps Analyze space indexed
+
+- Switching between standard and administrator view with Analyze space open no longer measures the whole folder on disk again, which took minutes on a large drive. Like F5, it takes the sizes from the Pathweft index service, which measures every folder for both views. Ctrl+R still measures everything on disk.
+
+## 1.1.95 | 2026-11-24 | Administrator view keeps the index
+
+- Switching to administrator view no longer breaks indexing of other drives and network shares, such as T:, H: and mapped shares. The index service read them with the administrator view's token, which cannot see your mapped drives, so they failed with "path not found". They are now always read as you, and the administrator view and the normal view keep their own record of which folders each may open.
+
+## 1.1.94 | 2026-11-23 | Analyze space is a snapshot
+
+- Analyze space no longer follows changes on disk. It shows the sizes as they were when it was opened, like WizTree or WinDirStat, and keeps the processor quiet on a drive that changes all the time. When something changes, the footer says so; press F5 to refresh from the Pathweft index service, or Ctrl+R to measure everything on disk.
+
+## 1.1.93 | 2026-11-23 | Analyze space stays indexed
+
+- Analyze space on a drive that changes all the time, such as D:\, keeps taking folder sizes from the Pathweft index service. Before, every change measured the changed folder (sometimes the whole drive) on disk again, so the rows turned Measured, Pending or Updating… and the processor stayed busy. Ctrl+R still measures everything on disk.
+
+## 1.1.92 | 2026-11-23 | Send with Tailscale in Transfer
+
+- Right-click a file → Transfer now holds other programs' Send with entries, such as Send with Tailscale…, beside Copy to and Move to. Before, they were at the bottom of More actions.
+
+## 1.1.91 | 2026-11-23 | Folder sizes on a busy drive
+
+- A pane showing C:\ no longer keeps a processor core busy measuring folder sizes. Changed folders now take their totals from the Pathweft index service a second after the change, instead of being walked on disk again for every change.
+- Panes showing a drive root now update folder sizes when something inside them changes.
+- Analyze space takes folder sizes from the index service even when it is opened while the service is still loading after a restart or an update: it waits a few seconds instead of measuring the whole drive on disk for minutes. With administrator browsing on, it uses the index too.
+- The index service no longer loses a new file's size from its folder totals when Windows reuses a deleted file's record for a new folder.
+
+## 1.1.90 | 2026-11-23 | Lighter live analysis
+
+- The live CPU, RAM, GPU and folder I/O tables in Performance analysis now update only the rows that changed instead of rebuilding the whole table every second. That rebuilding was most of the processor time Pathweft used while analysis was open, especially with accessibility, text or capture tools running.
+
+## 1.1.89 | 2026-11-23 | Index status for agents
+
+- Agents using Pathweft's MCP can now see the index's own status: whether each drive or folder is ready, still loading or scanning, offline or in error, and which folders are content-indexed with how many files are current, pending or failed. An empty search can then be told apart from a store that is still loading.
+- Agent searches can return where content matches start in each file (line, or page and sheet for documents), never the text itself, and can ask for only the files you can open. Folder sizes can be asked for many folders at once.
+- Help (F1) has a new entry on agents and the MCP.
+
+## 1.1.88 | 2026-11-22 | Command lines in app activity
+
+- Record app activity now also keeps each program's command line and the folder it started in, so you can see what a build or script actually ran. Passwords, tokens, keys and credentials in URLs are masked before anything is saved; long command lines are shortened to 2,048 characters.
+- The activity history can now grow to 1 GB, so a week of history fits; before, a busy week filled it and the oldest days were lost early.
+- In Performance, "parent ended" is now a small badge at the end of the process name instead of text that looked like part of it.
+- This is the first update that downloads only the files that changed.
+
+## 1.1.87 | 2026-11-21 | Smaller updates
+
+- Updates now download only the files that changed, usually a few dozen megabytes instead of the whole 390 MB installer. Before downloading, Pathweft checks that its installed files are the ones of the version you have; if any differ, it downloads the full installer and says why.
+- This update itself is still downloaded whole; the update after it is the first light one.
+- Ctrl+Z and the folder menu's Undo now take back the latest operation in the folder of the tab you are in. Operations in other folders stay in History → Operation history…, which can undo any of them.
+- Help (F1) now explains the features of the last releases: content search, workspaces, linked panes, collections, path aliases, expandable and flat views, listing export, operation history, image marks and light updates.
+
+## 1.1.86 | 2026-11-20 | Workspaces, linked panes, collections and more
+
+- Workspaces (sidebar): save the open tabs of both panes under a name and bring them back later. A click replaces the unpinned tabs; a middle click adds them to the open ones.
+- Link panes (right-click a folder's background → Tools): going into a folder takes the other pane to the matching folder below its own root. If there is no matching folder, the other pane says so and stays where it is.
+- View → Expandable folders opens folders in place, indented below them. View → Flat view lists every file below the folder with its location. Copying items from folders below the one shown asks whether to keep their folder structure or put them all in one place.
+- Collections (sidebar): named lists of files from anywhere, kept between sessions. Add to collection is in the right-click menu, and the Drop bin can be saved as a collection. Removing an item from a collection never touches the file.
+- History → Operation history… lists the copies, moves, renames and deletes Pathweft carried out, with how each one ended. Each entry can open its folder, and Undo is offered while it is still possible.
+- Copy as table and Export listing… (CSV or TSV) write the rows and columns shown.
+- Path aliases: name a folder, then type @name in the address bar to go there.
+- Image marking: the preview's Mark button (M in Quick View) marks images, and the arrows beside it step through the marked ones.
+
+## 1.1.85 | 2026-11-20 | Search popup leaves your windows alone
+
+- Ctrl+Alt+Space opens the search popup without bringing the Pathweft folder window forward, and closing the popup returns you to the program you were using.
+
+## 1.1.84 | 2026-11-20 | Search inside files of the folders you choose
+
+- Index contents (command bar) indexes the text inside the files of the folder shown and its subfolders: text, logs, JSON, Word, PDF and the other documents Pathweft opens. It runs in the background at low priority and keeps up as files change.
+- Search with content:word in the address bar, together with any other filter. Results say where the word was found, and right-click → Open at line opens a text file at the matching line.
+- Files in an indexed folder show whether their contents are indexed. Settings → Windows integration lists the indexed folders with their counts and the index size; pressing Index contents again stops indexing and removes that folder's content index. Your files are never changed.
+
+## 1.1.83 | 2026-11-19 | Index service inside Pathweft's folder
+
+- The Pathweft index service now runs from Pathweft's own folder (Program Files\Pathweft\services\file_index) instead of a separate PathweftIndex copy. The update moves it, keeps your indexed folder roots and removes the old copy.
+- Analyze space is the command bar button only; the right-click menus no longer repeat it.
+- Pathweft now uses the shared Microsoft .NET 10 Desktop Runtime instead of carrying its own copy: Setup installs the runtime from Microsoft when it is missing, and the update removes the roughly 260 runtime files earlier versions placed in Pathweft's folder.
+
+## 1.1.82 | 2026-11-19 | Folder tools in the folder's own menu
+
+- Right-click a folder's empty space → Tools: Rename all… renames everything in the folder, Resize images… resizes its pictures, and What's using this? shows which programs hold it.
+- PowerToys' own Rename with PowerRename, File Locksmith and Image Resizer entries no longer repeat Pathweft's under More actions.
+- Space analysis counts files written just before it ran.
+
+## 1.1.81 | 2026-11-19 | Smarter address bar, terminal panel, remote folders
+
+- The address bar suggests open tabs, Quick access, saved searches, recent folders and matching paths as you type. Tab completes, Enter opens, Escape keeps what you typed. Settings → Privacy → Clear history empties the list.
+- Save a search and find it again in the sidebar and in suggestions.
+- Actions: your own commands under right-click → Actions, edited in Settings → Actions.
+- View → Folder view remembers a folder's view, sorting and columns, optionally for its subfolders.
+- Synchronize with other pane compares both panes and lets you choose each file's direction before anything is copied.
+- Tags, rating and comment for files and folders, as columns and in the filter (tag:, rating:, comment:).
+- View → Terminal panel (Ctrl+Shift+`) opens a terminal under the pane that follows the folder you browse, and the other way round.
+- SFTP and WebDAV folders open in a pane, with copy, move, rename and delete.
+- View → Filter (Ctrl+Shift+F) filters the current folder as you type.
+- Symbolic links, hard links and junctions: create them, see their target, and Properties shows where a link points.
+- Performance: the process filter sits at the top and filters both the graph and the table, and Pause stops refreshing while you look.
+
+## 1.1.80 | 2026-11-19 | Pathweft index only
+
+- Searches, the search popup, folder sizes and the space analyzer now use only the Pathweft index service. Pathweft no longer ships or talks to Everything; an Everything you run yourself is left alone.
+- Setup installs and updates the index service by itself. Settings → Windows integration → Pathweft index still shows its state and can repair it.
+- Search by date and folder: dm: and dc: (dm:today, dm:>=2026-11-01, dc:2024..lastmonth) and parent: for a folder's direct contents.
+- Folders on Google Drive, Tresorit or a network share are rechecked on their own schedule, so changes made elsewhere show up.
+
+## 1.1.79 | 2026-11-18 | One shell handler file
+
+- Pathweft's folder handler is now always PathweftShell-x64.dll (and -x86), without a version in its name. Updates no longer leave a new pair of handler files in the Pathweft folder each time; the old ones are removed.
+- When Explorer or another app still has the previous handler loaded, the update moves it aside and Windows deletes it at the next restart. No app is closed.
+
+## 1.1.78 | 2026-11-18 | Pathweft's own file index
+
+- Searches and folder sizes now use the Pathweft index service when it is running, and stay fast while files change. Everything is used when the service is not running.
+- Search results show which index answered, and "index updating" while a drive or folder is still being indexed.
+- Settings → Windows integration → Pathweft index shows each drive and folder, and lets you add folders (other drives, network shares), rescan them or remove them, and install, update or remove the service.
+
+## 1.1.77 | 2026-11-18 | Columns, file hashes and Copy details
+
+- Right-click a column header to choose columns, size them to fit, or pick More… from all of Windows' properties. Folders, search results, archives and the space analyzer each keep their own columns, in every tab.
+- Hash columns (CRC-32, MD5, SHA-1, SHA-256 and more) fill in as you look, quietly in the background. Large files, online-only files and network folders show a Hash link instead.
+- Right-click files → Copy SHA-1, Copy Size and so on, for every column shown, or Copy… to choose a format: lines, TSV, CSV, JSON, Markdown or a checksum file.
+- Right-click a tab → Duplicate. + and Ctrl+T open a new tab at This PC.
+- If Everything stops answering, Pathweft restarts it instead of waiting.
+
+## 1.1.76 | 2026-11-18 | Rename options, file tools and NanaZip's archive commands
+
+- Rename all (F2 on several items) has PowerRename's options: regular expressions, match case, every occurrence, ${} numbering, name or extension only, UPPERCASE, lowercase, Title Case, files or folders, and date tokens. It remembers them.
+- Right-click → What's using this? shows the programs holding a file or folder open. When a copy, move or delete fails because a file is in use, the Transfers card has What's using it?.
+- Right-click pictures → Resize images…: presets or your own size, fit, fill or stretch, quality settings, and where to save. Ctrl+Z undoes it.
+- The preview can pick out the text in a picture and copy it, and shows .reg files as a tree of keys and values.
+- Right-click an empty spot → Paste as file saves the clipboard's text, HTML or picture as a new file. New → New from template copies your own templates (Settings → Files → Templates).
+- The Archive menu now has everything NanaZip's offered: Open archive, Extract files…, Extract here, Extract to "name\", Test archive, Compress to ZIP or 7z and email, and a Checksum submenu with ten hashes. NanaZip's own entry is no longer repeated in Pathweft's menu (Ctrl+right-click still shows Windows' menu).
+- Every archive command has its icon, and Compress… is laid out in two columns, so it no longer scrolls.
+
+## 1.1.75 | 2026-11-17 | Space analysis stays with its tab
+
+- Clicking the tab you are on no longer leaves the space analysis.
+- Switch to other tabs, open new ones or close others: the analysis stays with its tab and keeps measuring. Come back and it is exactly as you left it, with the same folders expanded and the same selection.
+- Deleting in the analysis (Delete, Shift+Delete or the menu) removes the item and its space from the tree at once and selects the next one, so you can keep deleting.
+
+## 1.1.74 | 2026-11-17 | Compress… with your own settings
+
+- Archive → Compress… opens a settings window first: where to save, ZIP, 7z, RAR or TAR, the compression level and method, dictionary and word size, solid blocks, CPU threads, and splitting into volumes.
+- Protect an archive with a password (AES-256). 7z and RAR can hide the file names too; ZIP can use ZipCrypto for older programs. RAR can add a recovery record.
+- Delete files after compression sends them to the Recycle Bin once the archive is checked, and Ctrl+Z brings them back.
+- Your choices are remembered for next time, except the password.
+
+## 1.1.73 | 2026-11-17 | Open with submenu, 7z and a quieter update check
+
+- Programs that open, play or edit what you right-clicked (VS Code, Git Bash, VLC and others) are now together in one Open with submenu, and the menu icons line up.
+- Archive has Compress to 7z, beside ZIP and RAR.
+- When a new version is out, a dot appears on the update button at the top of the sidebar instead of a window popping up. Click it to see what's new and update.
+
+## 1.1.72 | 2026-11-16 | One organized right-click menu
+
+- Commands other apps add to Windows' menu (Open with Code, Git Bash here, Play with VLC, Scan with Microsoft Defender, PowerToys and more) now appear in Pathweft's menu, in its groups, without repeats.
+- Ctrl+right-click opens the standard Windows menu (or Pathweft's, if Windows' is your default). From the keyboard: Ctrl+Shift+F10 or Ctrl+Menu key. The separate "Windows menu…" item is gone.
+- The links to the old sister apps (Backup Labs, Reel, Shelf, Stash, Lume) are removed.
+
+## 1.1.71 | 2026-11-16 | Archives work like folders; copies never fail over attributes
+
+**Inside archives**
+- Items inside an archive have the same right-click commands as files on disk: Open with, Edit, Compare, Rename all, New folder and New file, Group into new folder, Compress, Checksum, Copy path and name, and Properties (Alt+Enter).
+- An archive inside an archive opens like a folder; changes to it are saved back into the outer archive.
+- An archive whose file names are encrypted asks for its password when you open it. Other passwords are asked only when a file is actually needed.
+- Copying out of an archive, Ctrl+C into another app and dragging out all run in the Transfers window, with progress, verification and the same conflict choices as other copies. The separate Extract commands are gone.
+- A read-only archive greys out its write commands and says why.
+
+**Copying**
+- A copy no longer fails because the destination can't keep a file's attributes (for example Google Drive); the job finishes with an orange note naming what wasn't kept.
+
+**Other**
+- Recycle Bin: Restore and Delete permanently are enabled only when something is selected.
+- The space analyzer measures folders on disk if Everything hasn't answered within 5 seconds, instead of waiting.
+
+## 1.1.70 | 2026-11-15 | Folder hand-off fix; Tresorit Drive commands and delete wording
+
+- Fixed: opening a folder from another app (for example JDownloader) while Pathweft was updating, or opening This PC from an app, could crash that app.
+- On Tresorit Drive, the item menu shows Tresorit's Sharing and members and Copy Tresorit Path.
+- Deleting a tresor says that only its Owner can delete it and that it goes for every member; Pathweft never deletes its contents first. Items inside a tresor are said to go to Tresorit's deleted files, where the Tresorit app can restore them.
+- Tresorit Drive's space is labelled as your Tresorit account's storage.
+
+## 1.1.69 | 2026-11-15 | Administrator-only reads use administrator access
+
+- Boot diagnostics and Insights read Windows' boot log with administrator access when it is running, instead of reporting it as unavailable.
+- The MCP server reads boot diagnostics, the Security check and folders only administrators can list through administrator access. The installed copy starts it in the background after your one approval, without a prompt, and still changes nothing.
+- Fixed: Pathweft could close with an error when System analysis looked up a process whose path Windows reports as empty.
+
+## 1.1.68 | 2026-11-15 | MCP tools for Maintenance, files and search; process table controls
+
+**System analysis**
+- The process filter, Handle types, End process and Columns now sit on a bar right above the process table instead of over the graph.
+- Right-click the table's header row to choose columns. CPU and RAM remember their own columns, also after a restart.
+- The footer under the analysis only appears when history can't be recorded.
+
+**MCP**
+- The read-only MCP server (Pathweft.exe --performance-mcp) can now also read Maintenance (including Cleanup sizes from Everything), list folders and file details, search with Everything's full syntax, and report Windows boots, system changes and insights. It never changes, cleans or elevates anything.
+
+**Preview**
+- Closing an Office preview no longer fails when another program briefly holds one of its temporary files; the leftover is removed later.
+
+## 1.1.67 | 2026-11-14 | Administrator access without prompts, handle growth and Everything recovery
+
+**Administrator access**
+- Approve Windows' prompt once more after this update; from then on the installed Pathweft starts its administrator access in the background, including at sign-in, without asking. Folder I/O, drive health, Maintenance and administrator browsing never prompt.
+- Settings › Start administrator access with Pathweft turns this off again and returns to asking when a feature needs it.
+
+**System analysis › RAM**
+- A Handle growth event marks a process that holds 250,000 handles or gains 100,000 in five minutes; leaked handles use kernel memory and can make Windows sluggish.
+- A Handles column (off by default, from Columns), kernel memory pools in the RAM details, and "parent ended" beside processes left running after their parent exited.
+- For a pinned process: Handle types shows what kind of handles it holds, and End process ends it after you confirm, only if it is still the same process.
+
+**Everything**
+- Searches no longer wait forever when Everything stops answering. If it is loading or updating its index Pathweft says so; if it has stopped answering altogether, Pathweft restarts it once.
+
+**Copying**
+- Copying a downloaded file to a drive that can't store alternate data streams (FAT, exFAT, Tresorit Drive) now works like Explorer: only the "downloaded from the internet" mark is left out. Any other alternate stream still stops the copy, so no data is lost silently.
+
+**Space analysis**
+- Expanding a folder shows a loading ring beside its name until its contents arrive, and the contents appear sooner.
+
+## 1.1.65 | 2026-11-14 | Run PowerShell scripts
+
+**Context menu**
+- A PowerShell script (.ps1) now has Run with PowerShell, which runs it in its own console from its folder, and Run as administrator under Tools. PowerShell 7 is used when installed, otherwise Windows PowerShell.
+- Double-clicking a script still opens it for editing, as in Windows, so nothing runs by accident.
+
+## 1.1.64 | 2026-11-14 | Security check, memory growth and shortcut details
+
+**Maintenance › Security check**
+- A new read-only category compares this PC with the HardeningKitty machine list: 418 settings, 335 of them checked automatically, grouped by severity with the current and recommended value side by side. Nothing is changed from this list.
+- Where a Pathweft Windows tweak changes the same setting, "Open in Windows tweaks" takes you to it.
+- Eight new Security tweaks, each with exact Restore: Defender network protection, potentially unwanted app blocking, the Defender sandbox, LSA protection, firmware-installed software (WPBT), and removing the PowerShell 2.0 engine, WMIC and VBScript. Settings with a cost are marked ▲ Caution.
+
+**System analysis**
+- Physical RAM history now flags an app whose memory keeps growing, for example "growing steadily ~1 GB/min for 23 min · 6.9 GB → 30.1 GB". App start-up bursts and builds are not flagged.
+- Usage spikes sit at their peak and name the largest app there and, for memory, the app that grew most.
+- Spike and growth markers use the caution colour; selecting one shows the apps recorded at its peak.
+
+**Preview**
+- Shortcuts (.lnk and .url) now show what they point to instead of a hex dump: target, arguments, start folder, shortcut key, icon and comment, whether the target is still there, and buttons to open it or show it in its folder.
+
+## 1.1.62 | 2026-11-13 | One administrator approval
+
+- Approving administrator access when Pathweft starts now covers Maintenance too: elevated tweaks, services, startup items for all users, protected Cleanup and restore points no longer ask Windows again, and leaving Maintenance keeps the approval until Pathweft closes.
+- Uninstalling desktop programs and Chocolatey packages uses the same approval, so their uninstallers no longer show a second Windows prompt. Store apps and Scoop packages are removed for your account as before.
+- Windows asks only if you declined or turned off the request at launch, and then once until Pathweft closes.
+- The Maintenance details panel keeps its title and × in place while the text scrolls.
+
+## 1.1.61 | 2026-11-13 | Windows apps: uninstall and leftovers
+
+- Maintenance › Windows apps now lists every installed app: desktop programs, Store apps, Scoop and Chocolatey packages, with publisher, version, size and install date, grouped by source.
+- Select one or several apps and Uninstall. Each app's own uninstaller runs, one at a time, quietly where the app supports it. A restore point is offered first, and the result is checked afterwards: Removed, Still installed or Cancelled.
+- After an uninstall, Find leftovers shows the folders, shortcuts and registry keys the app left behind, rated Likely, Possible or Unlikely. Files go to the Recycle Bin and registry keys are backed up, so Restore brings them back.
+- Store apps carry advice on what is safe to remove. Windows parts, frameworks and Pathweft itself are protected.
+- The Maintenance details panel can be closed (× or Esc) and long lists scroll smoothly.
+
+## 1.1.60 | 2026-11-13 | Windows tweaks by goal, risks marked
+
+- Maintenance › Windows tweaks has 81 more settings, 121 in all: Copilot, Recall and other AI features, Edge clutter, privacy and data-collection scheduled tasks, File Explorer, Start and taskbar, and update behaviour. Each setting is applied on its own and Restore puts back exactly what was there before.
+- A new filter picks settings by goal: Debloat, Privacy, Performance, Security or Personalize.
+- Settings with a cost are marked ▲ Caution or ◆ High in colour, and the symbol and word show the level without colour too. Applying one asks first, and No is the default. They are never counted as suggestions.
+- If another tool or Group Policy already set one of these policies, the setting shows "Set outside Pathweft". Restore Windows default removes just that rule's values and keeps them for Restore. Other policies at the same place are listed but never touched.
+
+## 1.1.59 | 2026-11-12 | Starts on every PC, quoted paths
+
+- Pathweft now starts on PCs without a D: drive. Before, a fresh install on a single-drive PC closed straight away. Its caches and working files go to the first extra internal drive, or to your local app data when Windows' drive is the only one, and stay there. If a drive you chose is missing, Pathweft says so instead of closing.
+- On PCs with UAC turned off, installing or updating no longer ends with "Update incomplete" although Pathweft and its Win+E helper were running.
+- Copy path (Ctrl+Shift+C) puts each path in double quotes, like Explorer's Copy as path, so a path with spaces pastes into a terminal as one argument.
+- Pasting a quoted path into the address bar opens it; for a file, its folder opens with the file selected.
+- With hidden files concealed, the footer shows how many items in the folder are hidden.
+
+## 1.1.58 | 2026-11-12 | One rule for the command bar
+
+- The command bar now follows what is on screen. While your folders show, including with the Performance or Maintenance cards at the bottom, every button works as usual, the administrator shield included.
+- When a Performance panel or a Maintenance category takes the place of your folders, every button is greyed out except the one that opened it, which takes you back. Transfers stays available.
+- The hidden-files button keeps showing whether hidden files are on in every mode.
+
+## 1.1.57 | 2026-11-12 | Administrator shield for files only
+
+- The administrator shield now only switches file browsing between standard and administrator access. It is greyed out in the Performance panels, which use the administrator access granted when Pathweft starts.
+- The shield no longer has an "End administrator session" menu, which also stopped Performance's detailed disk activity.
+
+## 1.1.56 | 2026-11-11 | Safer updates
+
+- Opening a folder while an update is installing no longer breaks the update; the folder opens in File Explorer until it finishes.
+- If an update is still interrupted, Pathweft now starts anyway instead of closing at once, so folders keep opening.
+- **Keep both** now keeps the file that was already there as `report.old.pdf` and gives the incoming file the real name `report.pdf`. If the transfer fails or is cancelled the old file gets its name back, and Undo puts everything back as it was.
+- New **CRC32** column (right-click a column header): shown inside zip, 7z and rar archives from their stored checksums, and available in normal folders too, where files are checksummed in the background without slowing browsing.
+
+## 1.1.55 | 2026-11-11 | Fixes for Settings and updating
+
+- Opening Settings no longer closes Pathweft.
+- Pathweft reopens by itself after an update again.
+
+## 1.1.54 | 2026-11-11 | Faster start and app activity history
+
+- Start with Windows now uses a sign-in task at normal priority, so Pathweft is ready sooner than with a registry Run entry.
+- Pathweft asks for administrator access once, right after its window appears; browsing never waits for it. You can turn this off in Settings → Startup.
+- New in Settings → Startup: Record app activity. A small recorder notes which programs ran, how they were launched and their CPU, disk and memory use, grouped into workloads such as one build. It is off until you turn it on.
+- Pathweft's performance MCP can now answer what ran, when, and what used the most.
+
+## 1.1.53 | 2026-11-11 | Smoother browsing and a refined look
+
+- Very large folders stay responsive while folder sizes come in: opening C:\Windows\WinSxS no longer freezes the window for seconds.
+- Opening and revisiting big folders such as System32 is about twice as quick to respond.
+- Summary cards, Statistics and Performance, Maintenance, Settings categories and the preview panel change with a short, soft fade and rise. Nothing waits for it, and it follows Settings → Animations and Windows' animation effects.
+- Folders use a soft Windows folder yellow in the summary cards; file-type, age and transfer colours are slightly calmer.
+- An empty folder, an empty search or a filter that matches nothing now says so.
+- Buttons show keyboard focus, pressed and disabled states; light-theme cards are lighter than the page; custom accent choices look inactive while the Windows accent is used.
+
+## 1.1.52 | 2026-11-11 | Reliability and safety fixes
+
+- Scoop cleanup keeps a version whose program is running instead of partly deleting it, and says which program is in use.
+- Maintenance, transfers, updates, Settings, drive health, archives and previews no longer close Pathweft when an expected Windows error occurs.
+- A file transfer job always finishes, so the queue never stays on a stuck running job.
+- Opening Pathweft again while it is starting no longer stops later launches from reaching the open window.
+- Multi-rename refuses names ending in a dot, which Windows cannot keep.
+- Saving a symbolically linked file in the editor writes its target and keeps the link.
+- Setup no longer waits forever if the desktop helper exits before reporting its result.
+- Maintenance accepts journals and review folders only from this profile and shares its change lock correctly between normal and administrator windows.
+
+## 1.1.51 | 2026-11-10 | Protected migration correction
+
+- Complete migration from the previous per-user installation on Windows systems that do not translate App Package ACL names into SIDs.
+- Preserve the existing folder and Win+E routes and profile when moving to Program Files.
+- Open and highlight browser downloads when Windows supplies a full shell item ID or a distinct known-folder ID.
+- Finish protected updates when the desktop app reports its integration result to the installer.
+
+## 1.1.50 | 2026-11-10 | Protected folder integration
+
+- Install Pathweft under Program Files with protected native folder routing for packaged apps.
+- Preserve opted-in folder behavior and settings when moving the existing installation.
+- Require Windows administrator consent for updates to the protected installation.
+
+## 1.1.49 | 2026-11-10 | Npm cleanup works
+- Npm Cleanup reviews the actual package cache. Npm's own logs and separate npx tools no longer make an unchanged cache fail the safety recheck.
+- The cleanup popup animates while the package manager works and labels a rejected review as a failure. The final result reports what was actually removed.
+
+## 1.1.48 | 2026-11-10 | Maintenance updates itself
+- Maintenance no longer has Refresh or generic Analyze buttons. Its cards show cached results immediately and update the selected category automatically; completed cleanup is reviewed again.
+- Cleanup Details stay short in the table. Exact cache paths and partial-access diagnostics remain in the selected assessment.
+- Recommendation appears only for Windows tweaks, whose reviewed catalog covers the displayed settings. Startup, Services and Windows apps retain their actual state and selected details without a mostly empty advice column.
+- In Maintenance, the Explorer administrator shield is disabled. Protected Cleanup review and elevated Maintenance actions use an independent administrator session; Performance can still switch modes.
+
+## 1.1.47 | 2026-11-09 | Useful package cleanup previews
+- Cleanup shows only installed package managers with a qualified cache action. Managers without a safe general action no longer occupy rows.
+- NuGet's HTTP cache shows an actual file count and size; Pip and Npm previews include cache sizes. Cleanup results report measured bytes removed when available.
+- Pip recognizes the installed Scoop Python even when Pathweft was started with an older PATH.
+
+## 1.1.46 | 2026-11-09 | Cleanup and Startup responsiveness
+- Cleanup finishes removing obsolete versions that contain ordinary ReadOnly files, including MSYS2 certificate files. It clears the bit only inside the obsolete version after Windows reports the deletion failure.
+- Current versions and persistent data remain protected; genuine locks and permission failures still show as incomplete.
+- Switching from Cleanup to Startup shows previously loaded entries immediately. Refresh and completed actions still read current Windows state.
+- Cleanup reviews Chocolatey, Npm, Pip and .NET Tool caches through their own commands, and explains why other UniGetUI manager stores are not safe generic cleanup targets.
+
+## 1.1.45 | 2026-11-09 | Scoop persistent links
+- Cleanup can remove obsolete Scoop versions containing ReadOnly links to persistent data. It removes the link names and leaves their saved data untouched.
+- Locked files and genuine access failures still leave an incomplete version with an explicit error.
+
+## 1.1.44 | 2026-11-09 | Faster Scoop cleanup
+- Clean starts removing reviewed obsolete Scoop versions immediately, without scanning their files or waiting for a Windows package-use query.
+- If Windows refuses a locked file, Clean reports that version as incomplete; its remaining files can be reviewed again. Current versions and linked persistent data stay protected.
+
+## 1.1.43 | 2026-11-09 | Search and Cleanup reliability
+- Search can submit its asynchronous Everything request while the index window is busy and display the correlated result when it arrives.
+- Maintenance Cleanup includes fast Scoop estimates, a batched consumer check, modeless deletion progress and safe cancellation between obsolete versions.
+
+## 1.1.42 | 2026-11-09 | Cleanup progress and cancellation
+- Scoop Cleanup lists obsolete versions quickly, even when Everything has no size for a folder. It checks Windows package consumers in a batch before removing obsolete versions.
+- Clean opens a progress window immediately and keeps Maintenance inspection usable. It shows the current phase and folder, completed count, skipped items and errors.
+- Cancelling stops before the next version. A version already being deleted finishes first, so a partially removed folder is not reported as complete.
+
+## 1.1.41 | 2026-11-09 | Fast Scoop estimates and usable Maintenance
+- Obsolete Scoop versions use Everything folder-size estimates without per-file inspection. Clean removes whole obsolete version folders, preserving current versions, packages in use and external persistent data.
+- The Maintenance button shows its five summary cards first. Open a section from its card, or return to files while analysis continues. Switching modes stays available while a cancelled scan drains.
+- Keep the hidden-files eye visible without its inherited active square in analysis modes. Disk-analysis toolbar updates no longer repeatedly enable and disable the button.
+
+## 1.1.40 | 2026-11-09 | Responsive Cleanup analysis
+- Inspect, sort and filter Cleanup results while analysis runs. Loaded Maintenance categories stay accessible, and Back returns to files while the cancelled scan drains.
+- Scoop analysis observes cancellation between native resource-registration batches and releases its directory handles, preserving unprocessed files and packages in use.
+- Maintenance and expanded Performance analysis hide the file-browser hidden-files eye; returning to files restores its existing state.
+
+## 1.1.39 | 2026-11-09 | Complete Maintenance tools
+- Review 40 individual Windows settings, including 24 adopted Win11Debloat controls for suggestions, Explorer, Start/taskbar, appearance and input. Restore uses your exact saved original values.
+- Core Windows services gain matched Keep enabled guidance. Unknown entries remain unassessed, and each inventory reports its guidance coverage.
+- Maintenance tables use compact summaries and complete selectable details. Explicit actions run without a second app confirmation; double-click toggles supported Startup entries.
+- Cleanup analyzes obsolete Scoop versions and completed old downloads alongside its existing categories. Current versions, persistent data, active packages and changed files are preserved.
+
+## 1.1.38 | 2026-11-08 | Categorized Maintenance
+- Windows tweaks are grouped into Privacy and suggestions, Appearance, System, File Explorer, Start and taskbar, and AI. Search or filter categories without leaving Maintenance.
+- Recommendations explain what a setting changes, which features may be lost, its Windows applicability and its source. Unmatched or unqualified entries remain Not assessed.
+- Selected services include their dependencies, service account and executable. Apply confirmations include the same context; Restore retains the exact saved original settings.
+- Unsupported Windows tweaks cannot be applied; their saved settings can still be restored. Existing cleanup, Startup and Services inventories remain available.
+- Successful updater downloads are retired after installation. Disk analysis keeps changing snapshots in a refreshing state instead of reporting a transient result as Incomplete.
+
+## 1.1.37 | 2026-11-08 | Drive activity and health
+- Drive I/O investigation combines read/write speed, latency and active time for the physical drive backing the current folder. The graphs share history, cursor and range selection.
+- Available drive health includes temperature, remaining life, powered-on hours, lifetime writes and Windows health. Virtual and network paths do not borrow measurements from the host or cache disk.
+- Protected folders show an Access denied explanation, a faint red ribbon and an action to use the shared administrator session. Disk analysis refreshes its contents when access mode changes.
+- Toolbar details follow the chosen accent while retaining neutral outlines and the original compact icons.
+
+## 1.1.36 | 2026-11-08 | Shared administrator access
+- The shield beside Hidden switches between Standard and Administrator browsing without restarting Pathweft. One approved session serves protected folders, disk analysis, Maintenance, file I/O and protected editor saves. Switching back to Standard keeps that session available; its menu can end it explicitly.
+- Opening Maintenance automatically reviews the Cleanup categories and updates the recoverable-space estimate. Nothing is deleted without reviewing and confirming the cleanup.
+- Maintenance tables sort on their column headers, including state and numeric sizes, and retain the selected row and sort direction during updates.
+- Protected editor saves use the approved session and atomically replace the file while preserving its permissions.
+
+## 1.1.35 | 2026-11-08 | Complete Maintenance inventory
+- Startup identifies Run, RunOnce, policy Run, Startup-folder files and shortcuts, and tasks triggered at startup or logon. The Type column identifies each source; supported changes preserve their original state for Restore.
+- Services shows installed Windows application services with service name, startup type and description, replacing the inherited shortlist.
+- Tables retain their theme while loading or waiting for confirmation. Maintenance and Performance switch cleanly between mutually exclusive views, with matching toolbar states.
+
+## 1.1.34 | 2026-11-08 | Maintenance and automatic history
+- The brush opens Maintenance with five summary-card tabs: Cleanup, Startup, Services, Windows tweaks and optional Windows apps. Review actual Windows state, analyze cleanup first, and confirm each change. Supported settings retain their exact original values for Restore.
+- Performance history and recent app observations collect automatically within bounded retention and storage. No recording switch is required to investigate the rolling hour.
+- Inspect per-app CPU, RAM and GPU charts, boot diagnostics, system changes and local insights. Export the selected query as CSV, JSON or HTML. Folder I/O cards show read/write rates instead of a persistent diagnostic subtitle.
+
+## 1.1.33 | 2026-11-08 | Continuous performance inspection
+- Explore the live rolling hour without enabling history recording. Selecting a range and returning to Now preserves available observations, events and gaps.
+- Choose CPU process columns, including executable path and command line. Click a process or press Space to pin it above the changing list; filter the list without hiding pinned processes.
+- Process filters and column menus match Pathweft's themes. Background collection stays shared and bounded, with detailed process queries limited to the visible analysis.
+
+## 1.1.32 | 2026-11-08 | Interactive performance investigation
+- Explore the expanded timeline with grouped events and spikes, pinned moments, zoom, pan and overview range selection. Linked tables show the recorded apps or facts for your selection.
+- Analysis keeps Pathweft's themes, keyboard controls and compact cards. Narrow windows and larger text can scroll to the full graph and its controls.
+- History recording remains optional. Missing observations stay gaps; no extra collector or MCP client is enabled.
+
+## 1.1.31 | 2026-11-07 | Integrated system analysis
+- Performance cards open a full analysis area with larger graphs, themed selectors and sortable activity tables. Back to files restores the existing browser and selection.
+- Optional history records CPU, physical RAM, individual GPUs and drive activity for 1, 7 or 30 days in your configured data folder. Explore recorded summaries, heavy apps, spikes and collection events.
+- A read-only performance MCP endpoint is included for separately configured clients. It reads recorded observations without starting another collector or enabling any client automatically.
+
+## 1.1.30 | 2026-11-07 | Compact live performance
+- CPU, physical RAM, GPU, drive I/O and folder I/O now share one compact row, matching the ordinary statistics height.
+- Graphs fill their width with the history actually collected, up to one hour. Unavailable periods remain gaps.
+- Folder I/O follows the loaded folder automatically after Windows permission, without keeping its card focused. Hiding performance pauses folder tracing; returning resumes the permitted worker.
+
+## 1.1.29 | 2026-11-07 | Upstream improvements, preserved workflows
+- Integrated the latest File Labs changes while preserving Pathweft's transfer verification, previews, search and appearance.
+- Undo history survives restarts and interrupted transfers. Undo restores only recorded arrivals, leaves later additions and changed items alone, and never overwrites a new file at the original location.
+- Batch renames recover original names on failure. Recycled files are restored from their exact Windows Recycle Bin entries, and multi-folder moves show their scope before starting.
+- Large Drop bin selections use virtualized rows. Windows 10 icon fonts have a fallback without replacing Pathweft's compact controls.
+
+## 1.1.28 | 2026-11-07 | Performance at a glance
+- Switch the lower summary area between folder statistics and CPU, GPU, drive I/O and focused-folder activity. One shared rolling hour of aggregate history continues while Pathweft is in the tray.
+- Open cards for process or file activity details. Detailed I/O starts only after explicit administrator permission; folder tracing stops when its widget loses focus. Unsupported sources and incomplete observations are labelled clearly.
+- Removed the duplicate capacity strip beneath the address field. Foreground folder/search loading now uses a quiet background inside that field, preserving typed paths and caret position. Read-only archives show a diagonal corner ribbon.
+- The changelog now has twelve distinct monthly illustrations, selected by each release's month and available across year changes.
+
+## 1.1.27 | 2026-11-07 | Clearer transfer progress
+- Transfer cards show completed and total file counts above a single progress bar. Processed bytes sit beside the speed at the top, with no redundant per-file track or verification counters.
+- Pause, Resume, Cancel and Dismiss now center their icons and labels consistently. Active-file context, replacement review and genuine errors remain available.
+
+## 1.1.26 | 2026-11-07 | More native document previews
+- Updated the embedded Word, spreadsheet and presentation cores, preserving page, sheet and slide navigation and LibreOffice recovery.
+- Added native PhotoCraft/PSD/PSB, VectorCraft/SVG/PDF-compatible AI and FigCraft document previews with artboard or frame navigation. Existing embedded Figma thumbnails keep priority when available.
+- Added an optional Craft PDF renderer; Windows PDF remains the default. The seven document cores now expose bounded text extraction with native source locations for future content indexing. Scanned pages remain image-only without OCR.
+- Enlarged the folder-and-compass icon's visible footprint while preserving Windows shortcuts and taskbar identity.
+
+## 1.1.25 | 2026-11-06 | Recover missing folder tabs
+- Tabs whose local folders disappeared open the nearest existing parent, climbing as many levels as needed, and remember the repaired path. Restored tabs retain their position, active state and pin.
+- Unavailable drives, network destinations and access-denied folders keep their destination and report availability errors. Existing archive tabs retain normal navigation.
+
+## 1.1.24 | 2026-11-05 | Focused comparisons and following previews
+- Transfer review shows only files with different sizes or modification dates, and only their differing properties. Newer destination files appear first in orange with a text warning. Show matching files reveals the rest; choices apply to every conflict.
+- PiP and floating previews follow file selection. Pin a preview to keep its item, then unpin to follow the current selection immediately. Compact header icons retain their click targets.
+- A new yellow folder and bronze compass icon gives Pathweft its own identity, with transparent Windows size variants and preserved shortcuts and taskbar pins.
+
+## 1.1.23 | 2026-11-05 | Clearer transfers and reliable analysis startup
+- Transfers use a compact comparison table for existing files, with content visible as the window grows. Single-transfer speed is shown once, and actual file errors are displayed separately from metadata notes.
+- Cancelling a transfer dismisses it after its worker stops, unless an error needs review. Cancelled Copy preserves the clipboard for another Paste.
+- Cancelling background indexed sizing no longer waits for its queued SDK callback before starting space analysis. A cancelled native IPC operation remains owned while analysis uses filesystem measurements.
+- Initial analysis shows loading activity immediately, with a static indicator when animations are disabled. Completed background refreshes remain quiet.
+- Healthy disk-capacity bars stay blue regardless of the accent color. Address, sidebar, This PC and summary bars share amber from 80% used and red from 90% used.
+
+## 1.1.22 | 2026-11-05 | Reliable analysis entry
+- Analyze space switches the pane into analysis mode immediately while previous sizing work drains.
+- Exiting or navigating during startup waits for that exact operation. An older entry can no longer resume over a newer tree and leave an empty list with valid totals.
+
+## 1.1.21 | 2026-11-05 | Stable analysis and clear toggle states
+- Hidden files, space analysis, preview and two-pane commands visibly show their current state. The hidden-files eye is crossed when off; the pane icon depicts the current layout.
+- Space analysis focuses the first row on entry, with unclipped compact tree arrows.
+- Background changes refresh affected branches without restarting the entire tree or flashing completed rows through Pending and Measuring. Existing selection stays in place.
+
+## 1.1.20 | 2026-11-05 | Quiet folder refreshes
+- Background folder updates preserve the path you are typing, its selection and editing focus.
+- Known folder totals refresh quietly without flashing measuring messages or partial-total markers.
+- Analyze space enables automatically when the active folder listing is ready.
+
+## 1.1.19 | 2026-11-05 | Space analysis and consistent windows
+- Settings, Help, What's new and other owned windows share the same themed layout and spacing.
+- Check for updates immediately shows its progress and a clear result, with Retry after a failed check.
+- Successful transfers dismiss automatically; unfinished or unsuccessful jobs remain available.
+- Analyze space beside Terminal turns this folder into an expandable size tree. Toggle it again to restore the previous view.
+- Available Everything folder totals speed up sizing; uncovered paths use filesystem metadata. Coverage remains explicit.
+- Folder sizes stay visible while refreshing. A bounded memory cache and SQLite persistence replace loading the entire size history into RAM.
+- Windows owns the taskbar/Start menu's Pinned and Frequent folder categories.
+
+## 1.1.18 | 2026-11-05 | Specialist previews and native folder destinations
+- Preview Office pages, sheets and slides with bundled document engines and LibreOffice recovery for unsupported formats or a failed primary renderer.
+- Added table, database, mail, certificate, app-package, design-thumbnail, media-info, binary, ELF, dump, prefetch, Shell-class and compiled-help previews.
+- Keep a preview in a compact in-app PiP corner or detach it into a floating window. Closing that window restores the same preview to the sidebar.
+- Folder sizes update after nested changes. Compact grouped command icons, native menu actions and search-result containing-folder/Properties commands simplify navigation.
+- Native Jump Lists expose Quick access and recent folder destinations that open Pathweft directly. Windows controls pinning, removal and recent-items privacy.
+
+## 1.1.17 | 2026-11-02 | Markdown and subtitle maintenance
+- Markdown editor previews stay responsive with malformed links containing long runs of Unicode whitespace.
+- Updated the subtitle bidirectional-text library for robustness and isolate-heavy text, preserving the existing media codecs and Dolby Vision-to-SDR rendering.
+
+## 1.1.16 | 2026-11-02 | HTML previews on mapped drives
+- HTML preview recognizes mapped-drive and network-share aliases, including Tresorit Drive, while preserving document-folder boundaries and offline static rendering.
+
+## 1.1.15 | 2026-11-02 | Smart 3D timelines and static HTML
+- GLB/glTF timelines trim a held ending automatically while keeping pauses and later movement. Right-click the timeline and switch off Trim idle tail for the full range.
+- HTML preview renders static pages with local styling, images and fonts, including resources inside archives. Scripts, online content and downloads stay disabled. Turn off HTML in Settings > Files to view source text.
+
+## 1.1.14 | 2026-11-01 | Update progress and timeline seeking
+- Updates show measured download progress and a matching themed deployment popup while Pathweft closes, installs and reopens.
+- Clicking a video or animated 3D timeline seeks immediately during playback. Dragging and keyboard seeking remain available.
+
+## 1.1.13 | 2026-11-01 | Native media previews and file highlighting
+- Video and audio now use bundled libmpv with GPU playback and Dolby Vision Profile 5/8 to SDR conversion, based on the VLC and Nuvio forks. Existing preview settings and icon controls remain available.
+- Show in folder requests preserve the selected file through native Shell folder views, including inactive tabs. Explorer navigation and virtual-folder boundaries are preserved.
+- Unlabeled drives use the same display-name fallback in Folders and Drives.
+
+## 1.1.12 | 2026-11-01 | Browser folder links
+- Windows integration now includes a Folder routes editor: enable or disable routes, add verbs, and edit or reload folder-routes.json without rebuilding Pathweft.
+- Open downloads folder requests that explicitly use Windows' Folder/explore route now use the existing opt-in Pathweft folder integration. Existing Explorer navigation and virtual folders keep their native behavior.
+- Updates extend an intact enabled registration; disabling integration restores the previous Folder/explore command and delegate.
+
+## 1.1.11 | 2026-11-01 | File opening and data location
+- Windows file associations work from the normal desktop context after installation and updates. File-open errors appear beside their file in the Message column.
+- Settings > Storage includes Change location to move settings and runtime data with verified copying and automatic restart. Bulk data and runtime scratch use a data drive; Roaming keeps only the startup pointer after relocation.
+- Cancelled and failed archive drags discard their export copies. Accepted external handoffs keep files available for their consumer.
+
+## 1.1.10 | 2026-11-01 | Responsive 3D interaction
+Camera movement now applies every mouse sample without redrawing the model for
+each one. The F3D fixed-up orbit and pole behavior are preserved, while each
+render batch produces only its explicit captured frame.
+
+## 1.1.9 | 2026-11-01 | Native 3D mouse orbit
+3D mouse gestures now use F3D's native default controller, keeping the model
+upright during circular drags and preventing flips at the poles. Pan, zoom,
+reset, animation, viewport sizing and hidden native cleanup are preserved.
+
+## 1.1.8 | 2026-10-31 | Smoother 3D and clearer settings
+- 3D previews keep updating during mouse drags and transfer raw native pixels without PNG encoding. Rendering follows the preview’s size and DPI, with anti-aliasing, ambient lighting, shadows and a reflective grid.
+- Settings uses vertical category tabs, preserving the existing content width and controls.
+- Help automatically marks the section you’re reading in bold, including scrolling and filtered results.
+
+## 1.1.7 | 2026-10-31 | Cloud capacity and useful statistics
+- Google Drive streaming mounts show their actual account storage quota instead of the cache volume’s capacity. This PC, the sidebar, folder headers and capacity cards use the cloud figures; binary units are labelled GiB/TiB.
+- If Google’s cached quota cannot be read, the drive stays accessible with an unavailable-quota message. Mount-reported cache-constrained space remains separately labelled in tooltips.
+- Empty statistics cards collapse automatically. This PC gains the space back, while useful folder, selection and capacity cards return when applicable.
+
+## 1.1.6 | 2026-10-31 | Preserve Explorer navigation
+- Opt-in folder integration distinguishes in-place folder browsing from external launches. Explorer and file dialogs retain their own navigation while external folder links open Pathweft.
+- Existing owned folder registrations upgrade without enabling disabled integration or replacing another manager. Turning integration off restores the original handlers.
+
+## 1.1.5 | 2026-10-31 | Clearer drives and native previews
+- Free-space values include percentages. Drive bars share accent/amber/red usage warnings, cloud mounts show their provider, and empty reader slots stay hidden.
+- Model and PDF preview actions use icons with tooltips. Animation selection follows the theme, and models blend into the preview background.
+- Executable previews show file and version details without running the application.
+- Native folders and virtual archive folders share an expandable tree. Native branches load when expanded, and Ctrl+H also updates preview visibility.
+- Clearing selection collapses the preview pane without disabling it; the next selection restores its saved width.
+
+## 1.1.4 | 2026-10-31 | Archive trees and interactive 3D
+- This PC shows capacity/free/usage bars, network targets and negotiated USB connection speeds. Empty file columns hide and return when metadata arrives, preserving their widths.
+- Archive previews show expandable folders, file icons and sizes instead of a flat list of repeated paths.
+- The opt-in F3D viewer supports the bundled model formats without the former 64-MiB/embedded-only restrictions. Drag to rotate, right-drag to pan, wheel to zoom, and fit or reset the camera. Animated scenes expose clip, playback and timeline controls.
+- About has an Open settings folder button instead of the Diagnostics expander and startup text.
+
+## 1.1.3 | 2026-10-31 | Dismissal and archive drag fixes
+- Clicking outside search dismisses it even when its query field retains keyboard focus. Moving into its preview keeps it open; leaving the preview dismisses both.
+- ZIP/7z drags between panes go straight to the transfer queue without unpacking on the UI thread before the drag starts. External Windows drops still receive extracted files on demand.
+- Favorites includes Downloads at its actual Windows location, including redirected folders.
+- Folder integration keeps Windows' canonical Open verb so existing Explorer windows keep their own navigation. Fully owned older registrations are upgraded; disabled integration stays off.
+
+## 1.1.2 | 2026-10-31 | Compact search popup
+- Ctrl+Alt+Space opens a clean search field and results list in Pathweft's theme. Results update while typing and load more while scrolling.
+- The extra title, navigation, destination, transfer and view/sort bars are removed. Enter opens a result; folders and archives open in the main manager. Escape dismisses, Down selects results, Ctrl+Enter opens the query in a pane, and Space previews.
+- The Restore previous folder handlers action now displays its complete label.
+
+## 1.1.1 | 2026-10-31 | Native frame and clearer settings
+- A transparent yellow-folder app icon replaces the pink tile, with contrasting two-pane list marks and native Windows sizes.
+- Sidebar content fades softly at clipped scrolling edges, while its title, footer buttons and scrollbar stay sharp.
+- When automatic editing cannot read a file, double-click opens its normal Windows application without an editor error. F4/Edit remains an explicit edit command.
+- One address/search field replaces the separate search row: Enter tries the path first, then searches Everything in this folder. Search from This PC for all indexed files. Inline switches provide Match case, Match whole word, Match path and Regex.
+- Native dark outer surfaces match the sidebar's near-black background; file panes keep their neutral gray surface.
+- Native windows close through Windows directly, avoiding the empty brown surface exposed by the old client-only fade.
+- Native windows use the Windows accent for their active outer border when colored window borders are enabled. Inactive windows return to the normal frame; caption surfaces remain neutral.
+- Settings starts with Appearance. Search instructions and compatibility details live in Help, and startup/profile details are tucked under Diagnostics.
+- The context-menu reorganization is planned as S9 and is not part of this update.
+
+## 1.1.0 | 2026-10-31 | Pathweft core integration
+Pathweft brings the file browser, indexed search, internal previews, native archives and shared transfer queue into one application.
+**Appearance and navigation**
+- Choose Original or Native in Settings > Appearance. Native supports Windows light/dark and accent colors, including the search widget and editor.
+- Use one or two panes with Ctrl+P. Ctrl+H toggles Windows-hidden files and Linux-style dot names globally.
+- Read-only entries keep readable names and show gray icons with a lock and a specific reason.
+**Integrated tools**
+- Search the existing Everything index in panes and the optional taskbar widget. Filesystem search remains an explicit scoped mode.
+- Internal preview modules include an opt-in F3D GLB prototype. No standalone QuickLook process is needed.
+- Browse and edit supported native archives; RAR editing depends on the variant and preservation preflight.
+- Copy and move through the shared REA-informed engine with direct-write cancellation cleanup and optional verification. No TeraCopy binary is dispatched.
+**Optional Windows integration**
+- Enable direct filesystem-folder routing and independent Win+E under Settings > Windows integration. Disabling restores registrations still owned by Pathweft.
+- Explicit Explorer launches, virtual Shell locations and Open/Save dialogs remain Windows behaviors. Direct Shell selection APIs are unsupported: a folder may open without selection and the calling application may receive an error.
+- StartAllBack's grouped Everything results and the broader Windows Search migration remain unfinished later stages. Windows Search is unchanged.
+**Maintenance**
+- Selected upstream filter navigation/count/clear, inclusive size-query and batch-rename rollback fixes are included.
+- .NET 10 delivery and a per-user installer preserve settings and avoid forced process termination.
+
+## 1.0.62 | 2026-10-28 | Focus where you'd expect it, and a portable copy
+A long-time tester's newest notes: everything File Labs should keep track of for you, it now does.
+**Keeping your place**
+- **Open path** in Everything or Open-Shell, and **Show in folder** in a browser, now leave the keyboard on the file in File Labs. The hidden Explorer window File Labs takes over could keep the focus and hand it back to the other app when it closed.
+- What you paste or drop is **selected where it lands**, the first of it in sight, so three new files among a hundred are easy to find.
+- **Each tab keeps its selection and how far it was scrolled** while you're in another one.
+**The selection rectangle**
+- Holding it past the top or bottom of the list now scrolls smoothly to the end. Before, the list kept jumping back to where you started, and the count went 50, 100, 50, 100.
+- It no longer runs over the column headers.
+**Transfers and archives**
+- The Transfers window is **as tall as its cards**: one copy, one card, and it grows as more start. The speed and its chart show only while something runs.
+- **Drag files out of a ZIP or TAR** to the other pane, or to any app, and Ctrl+C copies them too. They are copied, and the archive keeps them.
+- A ZIP made with tar, whose paths start with "./", now shows its files instead of a folder called ".", and a name that starts with a dot keeps it.
+**Also**
+- **Drag a folder, a shortcut to one, or a tab onto Quick access** to pin it there.
+- Text size in Settings now applies to the Settings window too.
+- What's new goes to the taskbar when minimized, like Settings.
+- No row tooltip over the empty space to the right of the columns in Details.
+**Portable**
+- A **portable zip** comes with every release: unpack it anywhere, even on a stick. It keeps its settings in a Data folder beside it, installs nothing, and leaves the installed File Labs and its links with the other apps alone.
+
+## 1.0.61 | 2026-10-27 | Small files, several at once
+**Faster copies**
+- Copying many small files is **about twice as fast** on an SSD: files under 16 MB now go four at a time. 1,200 small files on this PC's NVMe drive took 0.31–0.38 s instead of 0.56–0.62 s.
+- It happens only where it helps: when both drives are SSDs or network shares. To or from a spinning disk, files still go one by one, so the heads don't jump between them, and big files always go one by one.
+- It's on in Settings → Transfers, **Copy small files several at once**, if you ever want it off.
+
+## 1.0.60 | 2026-10-27 | Open archives like folders, mount disk images
+**Archives**
+- **Enter on a ZIP, TAR or TAR.GZ opens it like a folder**, right in the pane: go into its folders, see sizes and dates, and the path shows where you are inside it.
+- Enter on a file inside opens a copy of it. **Ctrl+F5** extracts what you selected to the other pane, or right-click → Extract to… anywhere; files already there are left as they were.
+- In a ZIP you can also **add**: drop or paste files into it. **Del** takes items out, after asking, since the Recycle Bin can't hold them.
+- Extract here and Extract to folder now work for TAR and TAR.GZ too.
+**Disk images**
+- Right-click an ISO, IMG, VHD or VHDX → **Mount**: Windows mounts it and it opens in a new tab as a drive. Eject is in that drive's right-click menu.
+
+## 1.0.59 | 2026-10-27 | Duplicates across folders, and by name
+**Find duplicates**
+- Look in **several folders at once**: select two or more folders and right-click → Find duplicates in these folders, or right-click a folder's empty space → Find duplicates here and in the other pane. In the window, the folder names at the top open a list to add another folder or take one out.
+- Choose what counts as a duplicate: **Same content** (the bytes, as before), **Same name and size**, or **Same name**. The last two read nothing, so they're instant even on a big drive, and they find look-alikes rather than proven copies; Delete says so before anything goes.
+- A file inside two of the folders you picked is counted once.
+
+## 1.0.58 | 2026-10-27 | Search by size, date, pattern and text inside files
+**Search**
+- The **funnel button** beside the filter box sets what else to look for: a size, when it was changed, a regular expression on the name, or **text inside files**. Each choice is written into the box, so you can see it and edit it.
+- Or type the terms yourself, beside the words of the name: size:>100MB, size:1MB-100MB, within:7d, after:2026-10-01, re:"^IMG_\d+", content:"invoice".
+- Typing filters the folder as before, now with sizes and dates too. Enter searches every subfolder, and that's where text inside files is read (files up to 64 MB; ones kept only in the cloud are skipped, not downloaded).
+- A term that can't be read, like a broken regular expression, is said at the bottom instead of quietly finding nothing.
+
+## 1.0.57 | 2026-10-27 | Group by date
+**New**
+- **Group by date**, in the Sort menu (the Sort button at the bottom, or Sort by in the right-click menu): files fall under Today, Yesterday, Earlier this week, Last week, Earlier this month, Last month, Earlier this year and A long time ago, newest first, each heading with how many it holds. Within a group the folder keeps its sort.
+- It's **remembered for each folder**, like its sort, so Downloads can be grouped while the rest stay as they are. Groups show in Details; turning them on in another view switches to Details.
+- A file that changes moves to Today on its own.
+
+## 1.0.56 | 2026-10-27 | Every transfer in its own colour
+The Transfers window, redrawn: the whole picture at the top, and what needs you first.
+**At a glance**
+- The **total speed** of everything running, in big figures, with each transfer's own speed beside it.
+- **One chart as wide as the window**, and it follows the window when you resize it: every running copy or move is a band in its own colour, stacked, so you see what each adds to the total.
+- Each card has a band of **the same colour** down its left edge.
+**In order**
+- Transfers sit in three groups: **Needs you** on top, then **Running**, then **Done**, and move between them on their own.
+- When files already exist, the four answers are **one row of equal buttons**, with Keep both in your accent colour. Pause, Cancel and Dismiss sit on the right of each card.
+
+## 1.0.55 | 2026-10-27 | Transfers get a window of their own
+Copies and moves no longer take room under the panes, and their buttons are easy to find.
+**Transfers**
+- Every copy and move shows in a **Transfers window** that opens with it, beside your files, while the keyboard stays in the list. When files already exist in the destination, the window comes forward with the question.
+- **Bigger buttons with names**: Pause, Cancel and Dismiss, and Keep both, Replace if newer, Replace and Skip, with Keep both in your accent colour.
+- Closing the window doesn't stop anything. The **Transfers** button at the bottom brings it back, with how many are listed.
+**This PC**
+- Right-click a drive for Windows' menu (Properties, Eject, Format…). Right-click the empty space for **Map network drive** and **Disconnect network drive**.
+- Drives in This PC can't be deleted, renamed, cut, moved or dragged away by accident, and nothing can be pasted or created in This PC itself.
+
+## 1.0.54 | 2026-10-27 | This PC, and a selection that survives scrolling
+Two fixes and six wishes from a long-time tester's newest notes.
+**Fixes**
+- **Drag a selection rectangle and scroll** with the wheel, or past the top or bottom of the list, and every file it went over stays selected. Rows that scrolled out of sight used to drop out of the selection.
+- With **Middle-click autoscroll** on, a middle click beside a folder's name in Details (its size, its date, or the space after the last column) starts the autoscroll instead of opening the folder in a new tab. A middle click on the name still opens it.
+**Sidebar**
+- **This PC** is first in Favorites: your drives, in the pane, in letter order. Up from a drive goes back to it.
+- Favorites have **Windows' own menu** on a right-click: Properties, Send to, Empty Recycle Bin and the rest.
+- A Quick access folder's menu has **Move down** next to Move up, and **Properties**. With the Windows menu chosen in Settings, it gets Windows' menu with Move up, Move down and Remove on top.
+**Also**
+- After a click on empty space clears the selection, the file you were on keeps a thin outline, so you can see where the arrow keys will carry on.
+- A column squeezed shut (Version, say) stays shut after File Labs restarts.
+- **Open path** from Everything or Open-Shell now puts the keyboard on the file it selects, so the arrow keys start right there.
+
+## 1.0.53 | 2026-10-26 | Smooth Ctrl+wheel zoom
+**Better**
+- **Ctrl+wheel zooms smoothly.** In the icon views every notch makes the icons a little bigger or smaller, from small to very large, and the tiles glide to the new size instead of the list jumping between three sizes. A quick spin no longer leaps from the smallest view to the largest: going past the smallest icons steps on to List, then Details, one at a time.
+
+## 1.0.52 | 2026-10-26 | Updates no longer leave File Labs running as administrator
+**Fixes**
+- After updating itself, File Labs started again as administrator. Windows then kept other programs from talking to it, so **Open in File Labs** in Shelf, **Open path** in Everything and dragging files in from other windows did nothing. Updates now bring File Labs back as you. This one update still comes through the old updater, so if File Labs restarted on its own, close it once and open it again.
+
+## 1.0.51 | 2026-10-25 | Find duplicates, Quick access lists, autoscroll
+Everything left on a long-time tester's list, down to the two ideas he wasn't sure were even possible.
+**New**
+- **Find duplicates**: right-click a folder's empty space → Find duplicates… lists the files that are exactly alike, in that folder or in its subfolders too. **Select extra copies** keeps the oldest of each; send the rest to the Recycle Bin or move them away. Shortcuts that open the same thing count as duplicates. It works in the background with progress and Stop, and only files of the same size are ever read.
+- **Several Quick access lists**, with names you choose. The "···" on Quick access' header, or a right-click on the header, adds, renames, reorders, deletes and switches lists, and Ctrl+D pins to the one shown. Your Quick access is the first list, and Lume still finds the folders of all of them.
+- **Middle-click autoscroll**, in Settings → Appearance: a middle click on the list's empty space leaves a round marker, and moving the mouse away scrolls the list that way, faster the further you go, smoothly at your screen's rate. A left or middle click stops it. **Up and down only** keeps a wide list from drifting sideways.
+**Right-click**
+- A drive in the sidebar, or a folder in the Folders tree, now has Windows' own menu: Properties, Eject, Format, BitLocker and the rest.
+- File Labs' own menu on a folder's empty space has **View**: XL, L and M icons, List and Details.
+**Settings**
+- **Reset to defaults** puts every setting back with one button, after asking, and each card has its own Reset. Windows integration, your tabs and Quick access stay as they are.
+- A new option closes the second pane together with its last tab. It's off unless you turn it on.
+- Tooltips wait **1.5 s** before they show, up from 1 s, and the next one waits too, so running the pointer down a list no longer pops a tooltip on every row. The wait is a slider in Settings → Files.
+**Fixes**
+- The update window minimizes to the taskbar, like Settings, and the update button brings it back up.
+- With File Labs as the default file manager, **Open path** in Everything selects the file even in a big folder, where Explorer picks it out late. File Labs used to get the folder alone, with its first file selected.
+
+## 1.0.50 | 2026-10-25 | 7-Zip, WinRAR and Open with in the menu
+More of Windows' right-click menu in File Labs' own, and six fixes from the notes of a long-time tester.
+**In the right-click menu**
+- **Open with** is now a list, as in Windows: the apps Windows suggests for the file, with their icons, then Search the Microsoft Store and Choose another app. The app you pick comes to the front, even when it was already open.
+- **7-Zip** and **WinRAR** are there when you have them, with the same commands as in Explorer: Add to archive, Add to "name.7z" or "name.rar", Compress and email and the rest. They follow your 7-Zip and WinRAR settings.
+- Files in your Google Drive folder get **Share with Google Drive**, Copy link to clipboard and Open with Google Drive; other folders get Sync or Backup this folder. They appear only with Google Drive for desktop installed.
+- **Pin to Lume** puts a file, folder or shortcut in Lume's search: type its name in Lume to open it. Unpin from Lume takes it out. It shows when Lume is installed.
+**Opening files**
+- Open with → Notepad in the Windows menu now brings Notepad to the front when it was already open, minimized or behind File Labs, instead of only lighting up its taskbar button.
+- A shortcut to a folder that no longer exists now gets Windows' own message: it says the shortcut no longer works and asks whether to delete it. Yes or No, it's your call; File Labs never removes it for you.
+**Moving around**
+- After a click on Back, Forward or Up, the arrow keys move through the files right away, starting from the folder you just came out of.
+- Pressing the gear while Settings is minimized to the taskbar brings Settings back up, in front. Help and What's new do the same.
+**Dragging**
+- When a drag scrolls the list at its top or bottom edge, the folder lit up as the drop target is always the one under the pointer. It used to stay on the row where the scrolling began and slide away with it.
+**Settings**
+- "Summary cards above the panes" now reads "below the panes", where the cards have been since the tabs moved to the top.
+
+## 1.0.49 | 2026-10-25 | Smooth, and easy to spot
+**A new icon**
+- File Labs has a new icon: a dark folder with two panes on a pink and orange tile. It fills its whole square, so it's easy to spot in the taskbar, even on a 4K screen.
+**Smooth everywhere**
+- Windows and dialogs now fade and grow in as they open, and fade out as they close. The address suggestions, the drop bin, the preview pane and the second pane fade in too.
+- Copy and move progress bars move at your screen's rate instead of a few times a second, and dragging files to the edge of a list scrolls it just as smoothly.
+- The first menu you open after starting File Labs appears at once, instead of after half a second. Settings and Help open straight away.
+- Right-clicking a backup file on a sleeping network drive no longer freezes the window.
+- Turn off animations in Settings, or in Windows, and everything appears at once, as before.
+**Easier scrolling**
+- In a folder with thousands of files, the scroll bar is never shorter than 40 pixels, so it's easy to grab.
+**What's new**
+- Every release here now has its picture.
+
+## 1.0.48 | 2026-10-23 | One home for the program, one for your settings
+All Protagonist Labs apps now live in the same two places, so they're easy to find, back up and remove. File Labs moves over by itself; nothing to do on your side.
+**Where things are now**
+- The program installs to **C:\Program Files\ProtagonistLabs\File Labs**, for everyone on this PC. Installing and updating now show the Windows permission prompt once.
+- Your settings, folder sizes, Quick access, editor tabs and the editor's browser data are all in **%AppData%\ProtagonistLabs\File Labs**, one folder instead of two.
+**Moving over**
+- The first install of this version moves your data in one step and removes the old copy from your user folder, its Start menu entry included. A desktop or taskbar shortcut you had keeps working and now opens the new copy.
+- If File Labs opens folders and Win+E for you, or starts with Windows, those keep working: they're pointed at the new copy.
+- If something held a file open during the move, nothing is copied halfway: File Labs keeps using the old folder and tries again the next time it starts.
+**Updates**
+- Updating asks for permission first. Say no and nothing changes; File Labs tells you the update wasn't installed and carries on.
+**Works with**
+- Shelf, Reel, SpaceScan and Backup Labs are found wherever they're installed, in the new shared folder or the old per-user one, and film posters from Reel's new data folder show in the preview.
+
+## 1.0.47 | 2026-10-22 | The Name line stays on the Name column
+Two small fixes from a sharp-eyed user, both about the list showing exactly what's there.
+**Details view**
+- The faint line that marks where the Name column ends now sits exactly on the column's edge at any width. With the list's text size in Settings set to anything other than 100%, it used to drift off the edge, and further the wider Name got.
+**New files**
+- A program or installer that was still being written while its folder was open, such as a fresh build, now shows its own icon and version once it's finished, instead of a plain setup icon and an empty Version cell.
+
+## 1.0.46 | 2026-10-22 | Show in folder lands on the file, and the list scrolls the way you move
+Three requests from a File Labs power user, all about getting to the right file without hunting for it.
+**Show in folder**
+- When another program asks File Labs to show a file, such as **Open path** in Everything, the file's folder opens with that file selected, in view and ready for the keyboard. Programs that send Explorer's own "/select," form work too.
+**Scrolling**
+- Settings → Appearance → **Smooth scrolling** makes the mouse wheel glide through the file list instead of jumping a few rows at a time. It stays off unless you turn it on.
+- Dragging files near the top or bottom edge of the list now scrolls it, faster the closer you get to the edge, whether the files come from File Labs or from another app. Move away from the edge and it stops.
+**Deleting**
+- **Delete permanently** (Shift+Delete) now shows the Windows progress window for anything that takes more than a moment, with Cancel, instead of working out of sight. With the delete sound off in Settings it stays silent.
+
+## 1.0.45 | 2026-10-22 | Easier to see where a selection starts, and readable renames
+Three small things that make everyday use smoother, all from your feedback.
+**Selecting**
+- In Details, a faint line now marks where the Name column ends. Press to the right of it on any row and drag to select with a rectangle; press on the name to pick the file up.
+**Renaming**
+- The selected part of a name is easy to read again with any accent colour. With a red accent it used to turn into red on red.
+**Starting with Windows**
+- Settings → Windows integration → **Start with Windows, hidden next to the clock** can be ticked straight away; it turns on the icon by the clock it needs. It stays off unless you turn it on.
+
+## 1.0.44 | 2026-10-22 | Opens up to three times faster, and can be ready before you need it
+File Labs now opens up to three times faster. A user told us the window took three to five seconds to appear on a laptop running on battery, so we timed every step of the start and moved everything that didn't need to happen before the first frame.
+**Faster from the first click**
+- On a slow, laptop-like CPU the window now appears in **1.9 s instead of 5.2 s**, and is ready to use in 2.7 s instead of 10.2 s. On a fast PC it opens in 0.8 s.
+- The folder sizes File Labs remembers are read after the window appears, and your files show up right after the first frame.
+- The folder-size file tidies itself: paths that loop through a folder link are dropped. On our PC it shrank from 277 MB to 6.6 MB.
+- Opening File Labs while it's already running (a folder double-click, Win+E) takes about **75 ms**.
+**Ready before you need it**
+- Settings → Windows integration → **Start with Windows, hidden next to the clock** (with Close to the notification area on). File Labs gets ready when you sign in, and even the first window of the day opens in under a tenth of a second.
+**See it for yourself**
+- Settings → About shows how long the last start took, to the window and to your files, and whether the PC was on battery.
+**Also**
+- Closing File Labs right after opening it no longer risks saving only part of the folder sizes.
+- What's new has new banners: twelve pictures of File Labs itself, in more colours.
+
+## 1.0.43 | 2026-10-22 | Tabs at the top, a Drop bin, history and Group into folder
+- **No more title bar.** The tabs are the top row, with minimize, maximize and close at its right end. File Labs' name moved to the top of the sidebar, and Check for updates, What's new, Help and Settings are one row of icons at its bottom. The summary cards sit under the panes.
+- **Drop bin.** Collect files from several folders (drag them onto the bin at the bottom of the sidebar, or press Ctrl+B), then Copy here or Move here sends them all at once.
+- **History.** The button left of minimize lists the folders you visited and the tabs you closed. Ctrl+Shift+T reopens the last closed tab.
+- **No duplicate tabs.** A folder opened from Explorer, another app or Win+E switches to the tab that already shows it.
+- Right-click → **Group into new folder…** moves the selection into a new folder. **Copy to / Move to** list the folders you copied or moved to lately, or let you choose one.
+- Settings → Windows integration → **Close to the notification area**: closing hides File Labs next to the clock, so it opens again at once.
+- **What's new** lists every release by month, each under its own banner, and works offline.
+- **Help** (F1) now covers everything File Labs does, by topic.
+
+## 1.0.42 | 2026-10-21 | Arrows, Delete and Paste into folder behave like Explorer
+- Arrow keys after a click on empty space carry on from the row you were on, as in Explorer.
+- After Shift+Delete (or Delete), the next file is selected instead of nothing.
+- The preview pane can no longer be dragged wider than the window.
+- Recycle Bin: drag to select several items (left or right button); Ctrl adds.
+- Open with → Notepad: a minimized or hidden Notepad window is brought forward with your file.
+- New: a View submenu (icon sizes, List, Details) at the top of the Windows menu on empty space.
+- The mouse wheel scrolls the list while you drag files.
+- The active tab has an accent line along its top.
+- Right-click a folder or a shortcut to one → Paste into folder.
+- Settings → Files: sort shortcuts to folders with the folders (off by default).
+
+## 1.0.41 | 2026-10-20 | What Reel knows about a video, above its preview
+- With Reel 1.13 installed, a video from your Reel library gets a line above its preview (and in Quick View): its poster, then for example "Heat (1995) · watched 12 Oct · Reel", or "The X-Files — S02E04 Memento Mori · not watched · Reel" for an episode.
+- "Reel" in that line opens Reel. The preview's own play button stays the only one.
+- Nothing changes for videos that aren't in Reel, or when Reel isn't installed.
+- Works with: Reel's line says it puts a film's poster and watched state above the preview.
+- Safer: File Labs never contacts a network path just to check whether another app is installed.
+
+## 1.0.40 | 2026-10-20 | Stash and Backup Labs backups previewed and opened in their apps
+- File Labs recognises Stash and Backup Labs backups (`.stash`, `.bkl`, and their older `.zip` ones). The preview shows the date, size and whether the backup is encrypted; for Stash also the mail folders and how many messages each holds, for Backup Labs the number of files and where they came from.
+- "Open in Stash" / "Open in Backup Labs" in the preview, and Enter or a double-click on the file, opens it in its app (Stash 2.1.0 or Backup Labs 1.3.0 and later). Without the app, the button leads to its page.
+- Ordinary zip files behave exactly as before.
+
+## 1.0.39 | 2026-10-18 | Folder shortcuts open and take drops, drop target lit, whiter selection, dark Windows menu
+- Shortcuts to folders behave like folders: middle-click opens the folder in a new tab, double-click opens it, and files dropped on the shortcut go into the folder.
+- While you drag, the folder the files would go into lights up, in a colour apart from the selection.
+- Selected names are whiter: a deeper selection colour, and the pane that isn't active no longer dims its selection.
+- The Windows right-click menu is dark in dark mode.
+- An app opened from the Windows menu (Open with → Notepad) can come to the front.
+- Settings minimizes to the taskbar, and a double-click on a slider's handle puts it back to its default.
+- New option under Windows integration: "Win+E opens File Labs" — switch it off to keep Win+E for File Explorer.
+- The bottom bar shows Ctrl+P One / two panes before Alt+P Preview.
+
+## 1.0.38 | 2026-10-17 | F5 refreshes, Ctrl+drag duplicates, right-drag selects, readable selection
+- **F5 now refreshes**, as in other file managers. Copy to the other pane moved to **Ctrl+F5** (F6 still moves).
+- Ctrl+drag a file or folder inside its own folder to duplicate it, as in Explorer: "name - Copy.ext", "name - Copy (2).ext". Pasting copied files into their own folder does the same, and Ctrl+Z removes the duplicate.
+- Right-drag selects with a rectangle, and letting go opens the menu for what it selected. A plain right-click works as before.
+- New "Ctrl+P One / two panes" button in the bottom bar.
+- Selected names are white on a solid selection that a bright wallpaper can no longer wash out; light accents get dark text.
+- The mouse wheel scrolls the sidebar over the Folders tree too.
+- The sideways scrollbar is as thin and rounded as the vertical one.
+
+## 1.0.37 | 2026-10-16 | Click to rename, Ctrl+drag copies, Name keeps its width, sort per folder, preview pane
+- Click to rename: a slow second click on the name of the selected file renames it, as in Explorer.
+- Ctrl+drag copies files and folders, to the other pane, Explorer or another app. Drops follow Explorer's rules: Ctrl copies, Shift moves, same drive moves, another drive copies.
+- Fixed a crash when Ctrl+dragging several files.
+- The Name column keeps the width you drag it to, also after a restart; a list wider than the pane scrolls sideways. Double-click Name's edge to let it fill the pane again.
+- Each folder remembers its own sort order.
+- New preview pane (Alt+P, or Preview in the bottom bar): the selected file of the active pane beside the panes — pictures, PDFs, text, folders and more.
+- Alt+F4 closes File Labs again instead of opening the editor.
+
+## 1.0.36 | 2026-10-16 | Checks for updates every hour; a failed check says so
+- File Labs now looks for a new version every hour while it's open, and still checks a few seconds after it starts.
+- If Check for updates can't reach GitHub (no connection, or GitHub is busy), it now says so instead of saying you have the latest version.
+
+## 1.0.35 | 2026-10-15 | Rename that behaves like Explorer, a steady rectangle and tab row
+- F2 rename works like Explorer: you can type right away, arrow keys move the cursor, a click anywhere else keeps the new name, Esc cancels, and long names scroll to their end.
+- Double-clicking a word while renaming selects the word instead of opening the file.
+- The drag-to-select rectangle is drawn under the pointer when the file list has a larger text size.
+- Esc in the file list no longer jumps to the top.
+- Hover a file to see its full name, type, size and date (can be turned off in Settings → Files).
+- The tab row no longer twitches when a pinned tab is active.
+- Details view: a wider empty strip right of the columns; right-click it for New folder, Paste, Refresh.
+- Resizing columns right of Name follows the mouse instead of jumping.
+- QuickLook previews the document behind a shortcut.
+- New option: no sound for Shift+Delete (Settings → Files).
+- "Close other tabs" in the tab menu (pinned tabs stay), and Ctrl+F5 refreshes.
+- Fixed two crashes: opening some folders with shortcuts, and a file changing in the hidden pane's folder in one-pane mode.
+
+## 1.0.34 | 2026-10-15 | Protagonist Labs ecosystem card, Quick access for Lume, Works with
+- Your Quick access folders now show up in Lume's search, and open in File Labs.
+- Settings → About has a short "Works with" list of the sister apps that add something to File Labs.
+- Fixed: "Scan with SpaceScan" on a whole drive (like D:\) now opens the right drive.
+- Everything stays on your PC: the apps share a folder in AppData, nothing is sent anywhere.
+
+## 1.0.33 | 2026-10-14 | A place to click and drop for the folder itself
+- **A place to click for "this folder".** In Details, the strip right of the last column is now empty space: a click there clears the selection, so a paste goes into the folder you are looking at, not into a subfolder that happened to be selected.
+- **Drop onto the drive strip** between the address bar and the files to put files in the folder shown, whatever is selected. It lights up while something is dragged over it; a click on it clears the selection too.
+
+## 1.0.32 | 2026-10-14 | Summary cards compact or hidden, the folder you left stays selected, the scroll track pages
+- The summary cards above the panes (drive, folder, selection) can be made compact, one line each, or hidden: Settings → Summary cards above the panes.
+- Going up to a folder, by Up, Back, a breadcrumb or a typed path, keeps the folder you just left selected, so a long listing does not start over from the top.
+- A click on the empty part of a scroll bar scrolls a page, as in Windows.
+
+## 1.0.31 | 2026-10-13 | Tabs shrink back after the window widens
+- **Tabs shrink back after the window widens.** Making the window narrow wrapped the tabs into several rows; widening it again left the tab row that tall, with stretched tabs. It now fits the tabs again.
+
+## 1.0.30 | 2026-10-10 | Text size per area, drag to reorder Quick access, middle-click on the path's empty part
+- **Text size per area**: Settings → Appearance now has a size for the sidebar, the tabs, the path bar and the file list, each from 80% to 150% on top of the window's text size. A bigger file list with a compact sidebar, for example.
+- **Reorder Quick access** by dragging a pinned folder up or down.
+- **Middle-click on the empty part of the path** opens the folder above in a new tab.
+
+## 1.0.29 | 2026-10-10 | A background image, with strength, blur and brightness
+- **Background image**: Settings → Appearance → Background image. Pick any picture; it fills the window behind the panes. Three sliders: **Strength** (how much of it shows), **Blur** and **Brightness** (darker or lighter), so the lists stay readable on any picture.
+
+## 1.0.28 | 2026-10-10 | Tabs wrap into rows instead of shrinking
+- **Tabs on several rows**: when tabs would get narrower than 120 px, they wrap into more rows instead of shrinking further. The rows stay where they are when you switch tabs, so a tab never jumps away from where you left it. Dragging to reorder works across rows.
+
+## 1.0.27 | 2026-10-10 | Space can open QuickLook
+- **QuickLook**: for QuickLook (QL-Win) users, Settings → Files → Space opens QuickLook. While it is running, Space previews in QuickLook, with all its plugins, and the preview follows the selection as you move, the way it does in Explorer. When it is not running, Space opens Quick View as before. Off by default.
+
+## 1.0.26 | 2026-10-10 | One pane, text size, pinned tabs, F1 help
+- **One pane**: hide the right pane, Explorer style. Ctrl+P switches, or Settings → One pane. F5/F6 bring the second pane back, since they copy into it.
+- **Text size**: Settings → Appearance → 100 / 115 / 130 / 150 %. The whole window grows, text, icons and rows together.
+- **Pinned tabs**: right-click a tab → Pin. Pinned tabs sit at the left, have no close button, ignore Ctrl+W and middle-click, and are remembered.
+- **Middle-click on Back, Forward, Up and any part of the path** opens that folder in a new tab, as it already did on folders, the sidebar and the tree.
+- **Sorting keeps your place**: the selected file stays in sight and keeps the keyboard after the order changes.
+- **Shift+Del, Enter** deletes permanently, as in Explorer. Yes is now the default, and Windows no longer asks a second time.
+- **Help (F1)**: every key and feature in one searchable window, also from the sidebar.
+
+## 1.0.25 | 2026-09-30 | Scripts run on Enter, like in Explorer
+- **Scripts run on Enter.** .bat and .cmd files now run when opened, like in Explorer, instead of opening in the editor. Edit (F4) in the right-click menu still edits them.
+- Files opened from File Labs start in their own folder, so scripts that use relative paths work.
+
+## 1.0.24 | 2026-09-29 | The editor gets tabs, a status bar and a memory
+The editor grows up:
+- **Tabs.** Every file opens as a tab in one editor window. Ctrl+Tab and Ctrl+PgUp/PgDn switch, Ctrl+W or a middle click closes, and a dot marks unsaved changes. Closing the window asks once for all of them.
+- **Status bar** with line and column, and the language, encoding (UTF-8, UTF-8 with BOM, UTF-16), line endings (CRLF/LF) and indentation — click any of them to change it.
+- **Changed on disk?** If another program changes an open file, a bar offers to reload it or keep what you have.
+- **Your tabs come back** the next time you open the editor, cursors where you left them.
+- **Settings** (the gear): font size, word wrap, minimap, whitespace, tabs or spaces. Ctrl+mouse wheel zooms.
+- **Markdown preview** beside the text (Ctrl+Shift+V).
+- **Compare in editor:** select two files, right-click, and see them side by side with the differences marked.
+- **Save as administrator** for files like hosts that need it.
+- The editor uses your File Labs accent colour, and its questions are in File Labs' own style.
+
+## 1.0.23 | 2026-09-29 | A built-in code editor
+- **Built-in code editor.** F4, or Edit in the right-click menu, opens a file in the editor from VS Code: colours for about 80 languages (PHP, HTML, JSON, PowerShell, Python, C#, SQL, YAML…), Format Document with Shift+Alt+F, multi-cursor, find and replace. Ctrl+S saves, keeping the file's encoding.
+- Enter or double-click on a code or text file now opens it in the editor. Prefer the app Windows has for it? Settings → Files → turn off *Open code and text files in the File Labs editor*.
+
+## 1.0.22 | 2026-09-29 | Back up with Backup Labs in the context menu
+Back up with Backup Labs, in the right-click menu.
+- **Back up with Backup Labs** on folders and files, several at once too, opens Backup Labs, our free backup app, on a new job that has them as what to back up. Pick where the backups go and it is ready. Needs Backup Labs 1.0.2 or newer.
+- The same item is in the menu of a pane's empty space, for the folder you are in.
+- If Backup Labs is not installed, the item opens its page.
+
+## 1.0.21 | 2026-09-29 | Add to Shelf and Add to Reel in the context menu
+Add to Shelf and Add to Reel, in the right-click menu.
+- **Add to Shelf** on folders and .exe files hands them to Shelf, our game library, which offers them in its Import Games list. Needs Shelf 3.59.0 or newer.
+- **Add to Reel** on folders and videos hands them to Reel, our film library, which adds a video as a film and asks what a folder is: one film, a folder of films or a folder of series. Needs Reel 1.9.11 or newer.
+- Both work whether the app is already running or not, and on several selected items at once. If the app is not installed, the item opens its page.
+
+## 1.0.20 | 2026-09-29 | "show in folder" from other apps opens File Labs
+"Show in folder" from other apps now opens File Labs.
+- qBittorrent's "Open destination folder", a browser's "Show in folder" and similar commands used to open File Explorer even with File Labs as your default. They now open File Labs, with the file selected.
+- The Explorer window they would have opened is never shown.
+- This PC, Control Panel, the Recycle Bin and other places only Explorer can show still open in Explorer.
+- "Open in File Explorer" and "Show in File Explorer" from File Labs' own menu still open Explorer.
+Requires File Labs to be your default file manager (Settings → Windows integration).
+
+## 1.0.19 | 2026-09-29 | Scan with SpaceScan in the context menu
+Right-click a folder (or the empty space in a pane) and pick **Scan with SpaceScan** to see what is filling it up. If SpaceScan is not installed, the item opens its page.
+
+## 1.0.18 | 2026-09-27 | Striped rows and a bolder age bar
+Easier to read long lists, and recent files stand out.
+- Every other row is a touch lighter, so a row is easy to follow across.
+- The age bar left of each name is a wider block in the age colour: files changed minutes or hours ago are easy to spot down a long list.
+- The age badge is more precise under a day: 4h 56' instead of 4h.
+
+## 1.0.17 | 2026-09-27 | Names sort the way Explorer sorts them
+Names sort the way Explorer sorts them.
+- Folders and files starting with a symbol (_drafts, ~temp, (old), #tags) now come first instead of last.
+- Numbers sort by value: folder2 comes before folder10.
+- The same order in the list, the Folders tree and the path bar's folder menus.
+
+## 1.0.16 | 2026-09-27 | Every folder size remembered, a new stats bar, colour wheel
+**Folder sizes are remembered — all of them**
+- Scanning a folder now remembers the size of every folder inside it. Open any folder below one that was scanned and its sizes are there at once.
+- Leave a folder while it is being measured and nothing is lost: coming back continues from where it stopped.
+- Sizes survive restarts (saved every two minutes and on exit) and load in the background, so startup doesn't wait.
+- When a folder changes, its size and every total above it are measured again.
+**A new stats bar**
+- Drive: free space, used of total, and a capacity bar that turns red and glows when the drive is over 90% full.
+- This folder: how many folders and files, and a bar showing what it's made of (images, video, archives, programs, code…).
+- Selection: its size, or — when nothing is selected — the latest change in the folder.
+**Looks**
+- Nearly full drives in the sidebar are bright red with a soft glow.
+- The active pane's edge glows in your accent colour.
+- Settings → Accent colour now has a colour wheel with a brightness slider; the app changes colour live as you drag.
+
+## 1.0.15 | 2026-09-26 | Faster folder changes, no NAS freezes, safer moves
+Faster, and safer with files.
+**Speed**
+- Changing folders or tabs is 4× faster (≈400 ms → ≈90 ms of frozen window) on PCs running password managers, Logitech Options, ShareX, ChatGPT or screen readers — most PCs.
+- A NAS or network drive that is off no longer freezes the window for 21 seconds.
+- Startup no longer waits for every drive to answer.
+- Quick View steps through large photos without freezing.
+- Win+E brings an open File Labs to the front almost instantly.
+- Thumbnail memory is capped.
+**Fixes**
+- Files that grow or change in place (downloads, logs) show their new size and date live.
+- A folder that keeps changing no longer drops your selection or scroll position.
+- Moving a folder onto a folder with the same name merges them, like Explorer.
+- Undo is no longer offered where it could remove files that were already there.
+- Junctions inside a moved folder are left alone.
+- Settings and caches can no longer be left empty by a crash or shutdown.
+- Screen readers now read file names in the list.
+- Updates are checked against GitHub's published SHA-256 before installing.
+- Settings → About: feedback email and website links.
+
+## 1.0.14 | 2026-09-24 | The accent reads as a colour, and a slider tunes it
+The accent colour was drawn at low alpha over an already translucent window, so it washed out twice and a selected row read as grey. The tints are stronger now.
+- Selected rows, the marquee and the active pane's edge are noticeably more blue.
+- Settings > Appearance has a **Strength** slider (30-250%) so the accent can be tuned without a new build.
+- The coloured file-kind glyph went from 50% to 90% opacity.
+
+## 1.0.13 | 2026-09-23 | The icon views only build what is on screen
+- **Zooming is smooth on big folders.** The icon and list views used to build every item — C:\Windows\System32 (5 001 files) in XL icons froze the window. They now build only what is on screen.
+- A wheel spin applies once instead of once per notch, and switching view rebuilds the list a single time.
+- Thumbnails are no longer re-fetched at a new size for every zoom step.
+
+## 1.0.12 | 2026-09-23 | Ctrl+wheel zooms the view
+- **Ctrl + mouse wheel** makes the thumbnails bigger and smaller: it steps through the five view modes, Details → List → M → L → XL icons, and back down again.
+
+## 1.0.11 | 2026-09-23 | Folder cache, motion, appearance settings
+- **Folders are cached**, so switching tabs or going back to a folder is instant: an unchanged folder is not re-read at all and keeps its scroll position, icons and sizes. Icons, thumbnails and sync badges are cached too, and the folders you are likely to open next (other tabs, subfolders, the sidebar's) are read in the background.
+- **Smoother scrolling**: pixel scrolling instead of jumping a row at a time.
+- **Motion**: short fades when a folder is read, when panes change, in Quick View, and a transfer card sliding in. Can be switched off in Settings.
+- **Settings → Appearance**: accent colour (8 colours or any #RRGGBB), row height (Compact / Normal / Roomy), animations on or off.
+- **Updates**: checked every 10 minutes, plus a Check for updates button in the sidebar.
+- Fixed the white selection block in the Folders tree, and the status bar losing its message every 10 seconds.
+
+## 1.0.10 | 2026-09-23 | Sorting everywhere, live drive space, multi-item properties
+- **Sorting in every view**: a Sort button in the pane footer and a Sort by submenu in the right-click menu, so the icon and list views can be sorted too. Sorting by Version now works.
+- **Drive space keeps up**: the sidebar and the figures at the top refresh every 10 seconds and right after a copy, move or delete — no restart needed.
+- **Right-click keeps the selection**: clicking a file name with several items selected no longer drops them.
+- **Properties of several items** opens Windows' combined dialog (total size, counts).
+
+## 1.0.9 | 2026-09-21 | Double-click opens folders and files again
+- Double-clicking a folder opens it again, and double-clicking a program or file launches it (broken in 1.0.8; Enter still worked).
+
+## 1.0.8 | 2026-09-21 | Search, zip, undo, Recycle Bin, sync badges and more
+- **Search in subfolders**: type in the filter box and press Enter (wildcards like *.log work, Esc goes back)
+- **Address bar** suggests folders as you type; the arrows between path segments list the folders inside
+- **Middle click**: folders open in a background tab, tabs close
+- **Drag to select** from empty space, or from the Size/Date columns in Details
+- **ZIP**: Compress to ZIP, Extract here, Extract to folder
+- **Undo (Ctrl+Z)** for renames, new files/folders, zips, shortcuts, and copies/moves without conflicts
+- **Shift+Delete** deletes permanently, always asking first
+- **Rename many** (F2 with several selected): [N] name, [C] counter, [E] extension, find/replace, live preview
+- **Selection**: Num+ by pattern, Num- to deselect, Num* invert; **Shift+F2** compares the two panes
+- **Recycle Bin** in the sidebar: restore, delete, empty
+- **Network**: \\server lists its shares
+- **Menu**: SHA-256 checksum, Create shortcut, Run as administrator
+- **Ctrl+G in Open/Save dialogs** jumps to the folder open in File Labs
+- **Folders tree** in the sidebar
+- **Quick View** shows Office, HTML, mail and more through Windows' own previewers
+- **Sync badges** from Google Drive and Nextcloud on icons, updated live
+- Fixed a crash when clicking a file name
+
+## 1.0.7 | 2026-09-21 | Typing an address works again
+- Typing an address and pressing Enter now goes to that folder (it used to stay put).
+- Paths pasted with quotes around them, like Explorer's Copy as path, are accepted.
+
+## 1.0.6 | 2026-09-20 | Browser-shaped tabs
+**Tabs have the browser shape** — rounded top corners flaring outwards at the bottom, like FilePilot's. The active tab still shows the panel's own surface, whatever opacity you set.
+
+## 1.0.5 | 2026-09-20 | Tabs you can drag and that survive a restart
+**Tabs can be dragged.** Drag a tab to reorder it, or drop it on the other panel's tab bar to move it there. A line shows where it will land.
+**Tabs survive a restart.** The open tabs of both panels, and which one was active, are remembered, so File Labs reopens in the folder you left it in.
+**Switching tabs is instant** — from about 1.2 seconds to under 20 ms. Folders you've visited are kept in memory and painted immediately while being re-read in the background, and the list no longer scrolls itself into place when there's nothing to scroll to. Sidebar and tab icons are fetched in the background, which alone could take most of a second on a network drive.
+
+## 1.0.4 | 2026-09-20 | Sidebar sections you can fold and reorder
+**The sidebar is now three panels: Quick access, Favorites and Drives.**
+- Each has its own border and header. Click a header to fold that section away.
+- Drag a header to reorder the sections. A line shows in the gap where the panel will land.
+- The order and which sections are folded are remembered between sessions.
+
+## 1.0.3 | 2026-09-20 | Rename in the list, and the version in the title bar
+**Rename in the list.** F2 turns the row into an edit box, the way Explorer does it: the extension stays out of the selection, Enter keeps the new name, Esc cancels, and clicking elsewhere keeps it. The row being renamed stays bright inside a bordered box while the rest of the list dims, so it's obvious what you're renaming. Dragging inside the box selects text instead of starting a file drag.
+**New folder** asks in File Labs' own window instead of the old Windows input box.
+**The title bar shows the version.**
+
+## 1.0.2 | 2026-09-20 | Self-update, folder-size cache, New file dialog
+**Self-update.** File Labs now updates itself: it checks shortly after launch and every 30 minutes, downloads the installer, and restarts into the new version. "Later" silences a version until the next launch, and Settings → About has a manual check.
+**Folder sizes are remembered between sessions.** Opening a full 12 TB drive used to rescan everything; now the sizes are there immediately (49 s of CPU → 1.2 s in a real measurement). A size is reused only while the folder itself is unchanged; Ctrl+R rescans.
+**Folders open without freezing the window.** Reading a folder and asking the drive for free space — slow on network drives — happen in the background.
+**New file and New folder.** Ctrl+N asks which type of file to create, using the same list Explorer's New menu shows, plus everyday types it may be missing (text, Markdown, JSON, CSV, PowerShell, batch). Ctrl+Shift+N makes a folder. Both have buttons in the bottom bar.
+**Looks.** Real Windows icons in the sidebar and on tabs, the active tab now shares the panel's surface, and a file that has been cut shows a dimmed icon.
+
+## 1.0.1 | 2026-09-19 | Speed chart in decimal MB/s, like every other figure
+- The transfer speed chart uses the same units as the rest of the app (1 MB = 1000 KB). Its axis used 1024-based units under an MB/s label, so it could disagree with the live reading next to it.
+
+## 1.0.0 | 2026-09-19 | First public release
+First public release.
+Two panes with tabs, copy and move through the Ferry engine (one scan, one conflict decision per job, pause, live speed chart, optional xxHash3 verification), Quick View on Space, folder sizes, Explorer's thumbnails and real right-click menu, and an optional switch to make it the default file manager (folders, drives, Win+E). Windows 11.
