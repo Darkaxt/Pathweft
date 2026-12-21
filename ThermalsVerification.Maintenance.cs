@@ -80,8 +80,10 @@ public partial class MainWindow
             "THERM-50 initialize replays gear mode (sends gear frame)");
 
         // A6: equal gear write after clear_latch is sent (cache invalidated).
-        mark = SharedLines(coolerLog).Length;
+        // Identical settings are never re-sent, so leave the standard gear's slot and come back: a kept cache would select it with 0x08.
         await CoolerClient.MaintenanceAsync("clear_latch", cancel.Token);
+        await CoolerClient.SetAsync(new { mode = "gear", gear = "extreme", level = "medium" }, cancel.Token);
+        mark = SharedLines(coolerLog).Length;
         await CoolerClient.SetAsync(new { mode = "gear", gear = "standard", level = "medium" }, cancel.Token);
         string[] afterLatchGear = SharedLines(coolerLog).Skip(mark).ToArray();
         check(afterLatchGear.Any(l => l.Contains("\"cmd\":\"26\"")),
