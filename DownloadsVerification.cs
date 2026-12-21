@@ -13,7 +13,7 @@ namespace FileExplorer;
 
 // DL-02..DL-09 verification (scenario "downloads"): exercises the real pathweft-downloadd.exe
 // against loopback HTTP/Byparr fixtures, a scratch PATHWEFT_PROFILE, and a test HKCU Run key.
-internal static class DownloadsVerification
+internal static partial class DownloadsVerification
 {
     internal static async Task<int> Run(string outJsonPath)
     {
@@ -350,8 +350,9 @@ internal static class DownloadsVerification
             bool stoppedByInstaller = installerStopExit == 0 && !await client.IsAliveAsync();
             Check(stoppedByInstaller, $"DL-03 installer-style stop (no --profile) stops scenario instance (exit={installerStopExit})");
 
-            // Re-start and verify off removes Run key.
+            // Re-start, run DL-10/DL-11/DL-15 checks, and verify off removes Run key.
             await client.StartAsync();
+            await RunFoldersAsync(client, profile, dlDir, fixturePort, fixtureBytes, Check);
             await client.SetEnabledAsync(false);
             Check(!client.HasStartupEntry() && !await client.IsAliveAsync(), "DL-03 disabling Downloads stops service and removes test Run entry");
         }

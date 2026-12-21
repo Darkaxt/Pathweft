@@ -20,6 +20,7 @@ internal sealed class DownloadsSettings
     [JsonPropertyName("max_upload_kbps")] public int MaxUploadKbps { get; set; }
     [JsonPropertyName("seeding")] public string Seeding { get; set; } = "none";
     [JsonPropertyName("byparr")] public DownloadsByparrSettings Byparr { get; set; } = new();
+    [JsonPropertyName("agent")] public DownloadsAgentSettings Agent { get; set; } = new();
 
     // #238: honor the Windows Downloads known folder (SHGetKnownFolderPath FOLDERID_Downloads).
     internal static string DefaultDir()
@@ -123,6 +124,7 @@ internal sealed class DownloadsClient
                     if (s.Seeding is not ("none" or "ratio1" or "hour1")) s.Seeding = "none";
                     s.Byparr ??= new();
                     if (string.IsNullOrWhiteSpace(s.Byparr.Url)) s.Byparr.Url = "http://localhost:8191";
+                    s.Agent ??= new();
                     return s;
                 }
             }
@@ -708,7 +710,7 @@ internal sealed class DownloadsClient
     }
 
     // One trailing separator, also for a drive root (a drive root already ends in one).
-    static string WithSeparator(string path) => Path.EndsInDirectorySeparator(path) ? path : path + Path.DirectorySeparatorChar;
+    internal static string WithSeparator(string path) => Path.EndsInDirectorySeparator(path) ? path : path + Path.DirectorySeparatorChar;
 
     // Volume and file ID of an existing file, links followed; null when it cannot be opened.
     static (uint Volume, uint High, uint Low)? FileId(string path)
@@ -718,7 +720,7 @@ internal sealed class DownloadsClient
         return (info.Volume, info.IndexHigh, info.IndexLow);
     }
 
-    static string FullOrNull(string path)
+    internal static string FullOrNull(string path)
     {
         if (string.IsNullOrWhiteSpace(path)) return null;
         try { return Path.GetFullPath(path); }
@@ -726,7 +728,7 @@ internal sealed class DownloadsClient
     }
 
     // The download folder as the file system resolves it (links followed), with a trailing separator.
-    static string FinalDirectoryOrNull(string dir)
+    internal static string FinalDirectoryOrNull(string dir)
     {
         string full = FullOrNull(dir);
         if (full == null) return null;

@@ -134,6 +134,12 @@
           <ContentControl Tag="ReadOnlyLock" Content="{Binding}" Style="{StaticResource ReadOnlyLockStyle}" Width="8" Height="8"/>
           <ContentControl Tag="ContentBadge" Content="{Binding}" Style="{StaticResource ContentBadgeStyle}" Width="8" Height="8"/>
         </Grid>
+        <Grid DockPanel.Dock="Right" Width="96" Margin="8,0,0,0" VerticalAlignment="Center"
+              Visibility="{Binding DownloadProgressVisibility}" ToolTip="{Binding DownloadTip}">
+          <Grid.ColumnDefinitions><ColumnDefinition/><ColumnDefinition Width="42"/></Grid.ColumnDefinitions>
+          <ProgressBar Height="4" Minimum="0" Maximum="100" Value="{Binding DownloadProgress, Mode=OneWay}" Foreground="{Binding DownloadProgressBrush}" VerticalAlignment="Center"/>
+          <TextBlock Grid.Column="1" Text="{Binding DownloadProgressText}" FontSize="11" TextAlignment="Right" VerticalAlignment="Center"/>
+        </Grid>
         <Grid>
           <!-- not hit-testable: a right-click landing on one of its Runs made the list drop a multi-selection -->
           <TextBlock TextTrimming="CharacterEllipsis" VerticalAlignment="Center" IsHitTestVisible="False"><TextBlock.Visibility><Binding Path="NotRenaming"><Binding.Converter><BooleanToVisibilityConverter/></Binding.Converter></Binding></TextBlock.Visibility><Run Text="{Binding Name, Mode=OneWay}"/><Run Text="{Binding Where, Mode=OneWay}" Foreground="{DynamicResource Palette.70FFFFFF}" FontSize="11"/></TextBlock>
@@ -205,6 +211,8 @@
                      IsVisibleChanged="Rename_Shown" PreviewKeyDown="Rename_KeyDown" LostKeyboardFocus="Rename_Done" Tag="{Binding}"/>
           </Border>
         </Grid>
+        <ProgressBar Height="3" Minimum="0" Maximum="100" Value="{Binding DownloadProgress, Mode=OneWay}" Foreground="{Binding DownloadProgressBrush}"
+                     Margin="4,3,4,0" Visibility="{Binding DownloadProgressVisibility}" ToolTip="{Binding DownloadTip}"/>
       </StackPanel>
     </DataTemplate>
     <DataTemplate x:Key="ListCell">

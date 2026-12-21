@@ -13,9 +13,9 @@ public partial class SettingsWindow
 {
     bool downloadsBuilding;
     internal DownloadsClient ServicesDownloads = DownloadsClient.Shared;
-    CheckBox downloadsEnableBox, downloadsByparrBox;
-    StackPanel downloadsOptionsPanel, downloadsByparrRow;
-    TextBox downloadsDirBox, downloadsByparrUrlBox;
+    CheckBox downloadsEnableBox, downloadsByparrBox, downloadsAgentBox;
+    StackPanel downloadsOptionsPanel, downloadsByparrRow, downloadsAgentRow;
+    TextBox downloadsDirBox, downloadsByparrUrlBox, downloadsAgentDirBox;
     ComboBox downloadsConcurrentBox, downloadsConnectionsBox, downloadsDownLimitBox, downloadsUpLimitBox, downloadsSeedingBox;
     ItemsControl downloadsChips;
 
@@ -92,6 +92,32 @@ public partial class SettingsWindow
         urlRow.Children.Add(downloadsByparrUrlBox);
         downloadsByparrRow.Children.Add(urlRow);
         downloadsOptionsPanel.Children.Add(downloadsByparrRow);
+
+        // DL-11: Agent downloads switch (off by default) and folder row with Browse button.
+        downloadsAgentBox = new CheckBox { Content = "Agent downloads", Margin = new Thickness(0, 8, 0, 4) };
+        AutomationProperties.SetName(downloadsAgentBox, "Enable agent downloads");
+        downloadsAgentBox.Click += (_, _) => { UpdateDownloadsVisibility(); SaveDownloadsSettings(); };
+        downloadsOptionsPanel.Children.Add(downloadsAgentBox);
+
+        downloadsAgentRow = new StackPanel { Visibility = Visibility.Collapsed };
+        var agentRow = new Grid { Margin = new Thickness(0, 2, 0, 4) };
+        agentRow.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(170) });
+        agentRow.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        agentRow.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        agentRow.Children.Add(new TextBlock { Text = "Agent folder", VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, 8, 0) });
+        downloadsAgentDirBox = new TextBox { VerticalContentAlignment = VerticalAlignment.Center };
+        downloadsAgentDirBox.SetResourceReference(StyleProperty, "AuxiliaryText");
+        AutomationProperties.SetName(downloadsAgentDirBox, "Agent folder");
+        downloadsAgentDirBox.LostFocus += (_, _) => SaveDownloadsSettings();
+        Grid.SetColumn(downloadsAgentDirBox, 1);
+        agentRow.Children.Add(downloadsAgentDirBox);
+        var agentBrowse = new Button { Content = "Browse…", Margin = new Thickness(6, 0, 0, 0) };
+        agentBrowse.SetResourceReference(StyleProperty, "Tab");
+        agentBrowse.Click += DownloadsAgentBrowse_Click;
+        Grid.SetColumn(agentBrowse, 2);
+        agentRow.Children.Add(agentBrowse);
+        downloadsAgentRow.Children.Add(agentRow);
+        downloadsOptionsPanel.Children.Add(downloadsAgentRow);
     }
 
     ComboBox DownloadsIntChoice(string label, (string Text, int Value)[] options)
@@ -146,6 +172,8 @@ public partial class SettingsWindow
             if (downloadsSeedingBox.SelectedIndex < 0) downloadsSeedingBox.SelectedIndex = 0;
             downloadsByparrBox.IsChecked = s.Byparr.Enabled;
             downloadsByparrUrlBox.Text = s.Byparr.Url;
+            downloadsAgentBox.IsChecked = s.Agent?.Enabled == true;
+            downloadsAgentDirBox.Text = DownloadsAgent.EffectiveDir(s);
             UpdateDownloadsVisibility();
         }
         finally { downloadsBuilding = false; }
@@ -167,6 +195,7 @@ public partial class SettingsWindow
         bool on = downloadsEnableBox.IsChecked == true;
         downloadsOptionsPanel.Visibility = on ? Visibility.Visible : Visibility.Collapsed;
         downloadsByparrRow.Visibility = on && downloadsByparrBox.IsChecked == true ? Visibility.Visible : Visibility.Collapsed;
+        downloadsAgentRow.Visibility = on && downloadsAgentBox.IsChecked == true ? Visibility.Visible : Visibility.Collapsed;
     }
 
     void SaveDownloadsSettings()
@@ -184,6 +213,11 @@ public partial class SettingsWindow
             {
                 Enabled = downloadsByparrBox.IsChecked == true,
                 Url = string.IsNullOrWhiteSpace(downloadsByparrUrlBox.Text) ? "http://localhost:8191" : downloadsByparrUrlBox.Text.Trim()
+            },
+            Agent = new DownloadsAgentSettings
+            {
+                Enabled = downloadsAgentBox.IsChecked == true,
+                Dir = downloadsAgentDirBox.Text?.Trim() ?? ""
             }
         };
         // #228: a failed save is shown on the service row, not swallowed.
@@ -222,6 +256,17 @@ public partial class SettingsWindow
         }
     }
 
+    void DownloadsAgentBrowse_Click(object sender, RoutedEventArgs e)
+    {
+        string fallback = Directory.Exists(downloadsDirBox.Text) ? downloadsDirBox.Text : DownloadsSettings.DefaultDir();
+        var dialog = new OpenFolderDialog { Title = "Choose agent download folder", InitialDirectory = Directory.Exists(downloadsAgentDirBox.Text) ? downloadsAgentDirBox.Text : fallback };
+        if (dialog.ShowDialog(this) == true && !string.IsNullOrWhiteSpace(dialog.FolderName))
+        {
+            downloadsAgentDirBox.Text = dialog.FolderName;
+            SaveDownloadsSettings();
+        }
+    }
+
     internal async Task RefreshDownloadsService()
     {
         ShowDownloadsSettings();
@@ -248,5 +293,7 @@ public partial class SettingsWindow
     internal CheckBox DownloadsEnableForVerification => downloadsEnableBox;
     internal StackPanel DownloadsOptionsForVerification => downloadsOptionsPanel;
     internal StackPanel DownloadsByparrRowForVerification => downloadsByparrRow;
+    internal CheckBox DownloadsAgentForVerification => downloadsAgentBox;
+    internal StackPanel DownloadsAgentRowForVerification => downloadsAgentRow;
 #endif
 }

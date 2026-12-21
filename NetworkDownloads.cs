@@ -18,6 +18,7 @@ public sealed class DownloadRow
 {
     public string Gid { get; init; }
     public string Name { get; init; }
+    public string Folder { get; init; }
     public string SizeText { get; init; }
     public string ProgressText { get; init; }
     public string DownSpeedText { get; init; }
@@ -75,10 +76,10 @@ internal sealed partial class PerformancePanel
         Tool("Add", DownloadsAddAsync);
         Tool("Add torrent", DownloadsAddTorrentAsync);
         Tool("Pause", () => DownloadsActionSelectedAsync(i => DownloadsClientInstance.PauseAsync(i.Gid)));
-        Tool("Resume", () => DownloadsActionSelectedAsync(i => DownloadsClientInstance.UnpauseAsync(i.Gid)));
+        Tool("Resume", () => DownloadsActionSelectedAsync(async i => { var r = await DownloadsClientInstance.UnpauseAsync(i.Gid); if (r != null) DownloadProgressWatcher.NotifyChanged(); return r; }));
         Tool("Remove", () => DownloadsRemoveSelectedAsync(deleteFiles: false));
         Tool("Pause all", () => DownloadsSimpleActionAsync(() => DownloadsClientInstance.PauseAllAsync()));
-        Tool("Resume all", () => DownloadsSimpleActionAsync(() => DownloadsClientInstance.UnpauseAllAsync()));
+        Tool("Resume all", () => DownloadsSimpleActionAsync(async () => { var r = await DownloadsClientInstance.UnpauseAllAsync(); if (r != null) DownloadProgressWatcher.NotifyChanged(); return r; }));
         Tool("Clear finished", () => DownloadsSimpleActionAsync(() => DownloadsClientInstance.PurgeResultsAsync()));
         downloadsPage.Children.Add(bar);
 
@@ -108,6 +109,7 @@ internal sealed partial class PerformancePanel
         // GridView ListView (DL-05)
         var view = new GridView();
         view.Columns.Add(new GridViewColumn { Header = "Name", CellTemplate = TextCell("Name"), Width = 260 });
+        view.Columns.Add(new GridViewColumn { Header = "Folder", CellTemplate = TextCell("Folder"), Width = 180 });
         view.Columns.Add(new GridViewColumn { Header = "Size", CellTemplate = TextCell("SizeText"), Width = 90 });
         view.Columns.Add(new GridViewColumn { Header = "Progress", CellTemplate = TextCell("ProgressText"), Width = 80 });
         view.Columns.Add(new GridViewColumn { Header = "Download", CellTemplate = ColoredTextCell("DownSpeedText", "Accent"), Width = 100 });
@@ -284,6 +286,7 @@ internal sealed partial class PerformancePanel
         {
             Gid = item.Gid,
             Name = item.Name,
+            Folder = item.Dir,
             SizeText = item.TotalLength > 0 ? MainWindow.Fmt(item.TotalLength) : "—",
             ProgressText = $"{item.Progress:0.#}%",
             DownSpeedText = item.DownloadSpeed > 0 ? FmtSpeed(item.DownloadSpeed) : "",
@@ -296,22 +299,41 @@ internal sealed partial class PerformancePanel
 
     static string FmtSpeed(long bytesPerSec) => MainWindow.Fmt(bytesPerSec) + "/s";
 
-    // #234: multiline PromptDialog so several URLs/magnets can be entered one per line.
+    // DL-10: shared Add dialog (links/magnets one per line, optional .torrent/.metalink, and folder).
     async Task DownloadsAddAsync()
     {
-        string input = PromptDialog.Ask(Window.GetWindow(this), "Add downloads", "URLs or magnet links (one per line):", "", "Add", multiline: true);
-        if (string.IsNullOrWhiteSpace(input)) return;
+        string defaultDir = DownloadsClientInstance.ReadSettings().Dir;
+        var req = DownloadAddDialog.Ask(Window.GetWindow(this), defaultDir);
+        if (req == null) return;
+        if (!await DownloadsClientInstance.IsAliveAsync()) await DownloadsClientInstance.StartAsync();
+        bool customDir = !string.IsNullOrWhiteSpace(req.Folder)
+            && !string.Equals(req.Folder, defaultDir, StringComparison.OrdinalIgnoreCase);
+        var opts = customDir ? new Dictionary<string, string> { ["dir"] = req.Folder } : null;
         var errors = new List<string>();
-        foreach (string line in input.Split(new[] { '\r', '\n' }, StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
+        int added = 0;
+        foreach (string line in req.Urls)
         {
             try
             {
-                string gid = await DownloadsClientInstance.AddUriAsync(line);
-                if (string.IsNullOrEmpty(gid)) errors.Add($"{line}: {DownloadsClientInstance.LastError ?? "failed"}");
+                string gid = await DownloadsClientInstance.AddUriAsync(line, opts);
+                if (!string.IsNullOrEmpty(gid)) added++;
+                else errors.Add(DownloadsClientInstance.LastError ?? "failed");
             }
             catch (Exception ex) when (ex is DownloadUncertainOutcomeException or InvalidOperationException or IOException)
-            { errors.Add($"{line}: {ex.Message}"); }
+            { errors.Add(ex.Message); }
         }
+        if (!string.IsNullOrWhiteSpace(req.TorrentPath))
+        {
+            try
+            {
+                string gid = await DownloadsClientInstance.AddTorrentFileAsync(req.TorrentPath, opts);
+                if (!string.IsNullOrEmpty(gid)) added++;
+                else errors.Add(DownloadsClientInstance.LastError ?? "failed");
+            }
+            catch (Exception ex) when (ex is DownloadUncertainOutcomeException or InvalidOperationException or IOException)
+            { errors.Add(ex.Message); }
+        }
+        if (added > 0) DownloadProgressWatcher.NotifyChanged();
         if (errors.Count > 0) ShowDownloadsMessage(string.Join("; ", errors));
         await RefreshDownloadsAsync();
     }
@@ -321,7 +343,8 @@ internal sealed partial class PerformancePanel
         var dlg = new OpenFileDialog { Title = "Add torrent or metalink", Filter = "Torrent & Metalink (*.torrent;*.metalink;*.meta4)|*.torrent;*.metalink;*.meta4|All files (*.*)|*.*" };
         if (dlg.ShowDialog(Window.GetWindow(this)) != true || string.IsNullOrEmpty(dlg.FileName)) return;
         string gid = await DownloadsClientInstance.AddTorrentFileAsync(dlg.FileName);
-        if (string.IsNullOrEmpty(gid)) ShowDownloadsMessage(DownloadsClientInstance.LastError ?? "Could not add torrent.");
+        if (!string.IsNullOrEmpty(gid)) DownloadProgressWatcher.NotifyChanged();
+        else ShowDownloadsMessage(DownloadsClientInstance.LastError ?? "Could not add torrent.");
         await RefreshDownloadsAsync();
     }
 

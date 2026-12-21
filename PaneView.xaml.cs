@@ -12,7 +12,7 @@ using System.Windows.Threading;
 
 namespace FileExplorer;
 
-public class Entry : INotifyPropertyChanged
+public partial class Entry : INotifyPropertyChanged
 {
     public string Name { get; init; }
     public string Path { get; init; }
@@ -470,8 +470,8 @@ public partial class PaneView : UserControl
         InitializePanePreview(); // PREVIEW-41, CORE-36
         details = List.View;
         SetSort(sortKey, sortDesc);
-        Loaded += (_, _) => { ApplyStartView(); FolderProfiles.Changed += ProfilesChanged; FileNotes.Changed += NotesChanged; FileExplorer.Search.ContentIndexing.Changed += ContentIndexChanged; };
-        Unloaded += (_, _) => { FolderProfiles.Changed -= ProfilesChanged; FileNotes.Changed -= NotesChanged; FileExplorer.Search.ContentIndexing.Changed -= ContentIndexChanged; };
+        Loaded += (_, _) => { ApplyStartView(); FolderProfiles.Changed += ProfilesChanged; FileNotes.Changed += NotesChanged; FileExplorer.Search.ContentIndexing.Changed += ContentIndexChanged; DownloadProgressWatcher.Register(this); };
+        Unloaded += (_, _) => { FolderProfiles.Changed -= ProfilesChanged; FileNotes.Changed -= NotesChanged; FileExplorer.Search.ContentIndexing.Changed -= ContentIndexChanged; DownloadProgressWatcher.Unregister(this); };
         List.GotKeyboardFocus += (_, _) => Activated?.Invoke();
         PreviewMouseDown += (_, _) => Activated?.Invoke(); // anywhere in the pane: tabs, path, list
         renameTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(GetDoubleClickTime()) };
@@ -888,6 +888,7 @@ public partial class PaneView : UserControl
             ApplyFilter();
         }
         List.ItemsSource = view;
+        DownloadProgressWatcher.NotifyPaneNavigated(this);
         // The rows just left stay in the folder cache; their thumbnails don't. Kept there, every photo
         // folder ever opened stayed in memory; coming back takes them from the thumbnail cache instead.
         if (left != list) foreach (var e in left) if (e.Thumb != null) { e.Thumb = null; e.ThumbSize = 0; }
