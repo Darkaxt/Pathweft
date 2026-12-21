@@ -132,13 +132,16 @@ internal static class DownloadsVerification
                 if (!string.Equals(Path.GetFullPath(Opt("dir") ?? "?"), dir2, StringComparison.OrdinalIgnoreCase)) wrong.Add("dir");
                 if (Opt("max-concurrent-downloads") != "4") wrong.Add("max-concurrent-downloads");
                 if (Opt("max-connection-per-server") != "6") wrong.Add("max-connection-per-server");
+                if (Opt("split") != "6") wrong.Add("split");
                 if (!LimitIs(Opt("max-overall-download-limit"), 2048)) wrong.Add("max-overall-download-limit");
                 if (!LimitIs(Opt("max-overall-upload-limit"), 512)) wrong.Add("max-overall-upload-limit");
                 if (!double.TryParse(Opt("seed-ratio"), System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out double ratio) || ratio != 1.0) wrong.Add("seed-ratio");
-                if (Opt("seed-time") is not { Length: > 0 } st || st == "0") wrong.Add("seed-time");
+                // ratio1 = ratio 1.0 with a ten-year seed time (5256000 minutes), not a time limit.
+                if (!double.TryParse(Opt("seed-time"), System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out double seedTime) || seedTime != 5256000) wrong.Add("seed-time");
                 missing = string.Join(",", wrong);
                 return wrong.Count == 0;
             }, TimeSpan.FromSeconds(3));
+            optsApplied = optsApplied && applyClock.Elapsed <= TimeSpan.FromSeconds(3);
             Check(optsApplied, $"DL-04 every engine setting in settings.json (folder, downloads, connections, both limits, seeding) reaches aria2.getGlobalOption within 3 s ({applyClock.ElapsedMilliseconds} ms; not applied: {missing})");
             cfg.Dir = dlDir;
             cfg.MaxDownloadKbps = 0;
@@ -296,13 +299,15 @@ internal static class DownloadsVerification
             bool resumedOk = resumeAnswer.Contains("\"Confirmed\"") && (await client.TellStatusAsync(reviewGid))?.Status is "active" or "waiting" or "complete";
             DownloadChangeWindow.ShownForVerification = _ => Task.CompletedTask;
             string removeDeclined = await Mcp("download_remove", new { id = reviewGid });
-            bool stillThere = removeDeclined.Contains("\"Declined\"") && !await GoneAsync(client, reviewGid);
+            bool stillThere = removeDeclined.Contains("\"Declined\"") && await PresentAsync(client, reviewGid);
+            string statusAnswer = await Mcp("download_status", new { id = reviewGid });
+            bool statusOk = statusAnswer.Contains($"\"id\":\"{reviewGid}\"") && statusAnswer.Contains("review.bin");
             DownloadChangeWindow.ShownForVerification = w => w.ApplyForVerification();
             string removeAnswer = await Mcp("download_remove", new { id = reviewGid });
             DownloadChangeWindow.ShownForVerification = null;
             bool removedOk = removeAnswer.Contains("\"Confirmed\"") && await GoneAsync(client, reviewGid);
-            Check(pausedOk && resumedOk && stillThere && removedOk,
-                $"DL-08 MCP pause, resume and remove change the download only after Apply and read back (pause={pausedOk}, resume={resumedOk}, decline={stillThere}, remove={removedOk})");
+            Check(pausedOk && resumedOk && stillThere && statusOk && removedOk,
+                $"DL-08 MCP pause, resume and remove change the download only after Apply and read back, and download_status reads it (pause={pausedOk}, resume={resumedOk}, decline={stillThere}, status={statusOk}, remove={removedOk})");
 
             // DL-09 (#237): diagnostics count equals real count, unwritable folder fails one while another continues.
             int actualCount = (await client.ListAllAsync())?.Count ?? -1;
@@ -410,6 +415,13 @@ internal static class DownloadsVerification
     {
         var list = await client.ListAllPagedAsync();
         return list is { Complete: true } && list.Items.All(i => i.Gid != gid);
+    }
+
+    // Present = the complete list has it (a failed read proves nothing).
+    static async Task<bool> PresentAsync(DownloadsClient client, string gid)
+    {
+        var list = await client.ListAllPagedAsync();
+        return list is { Complete: true } && list.Items.Any(i => i.Gid == gid);
     }
 
     // "0", "512K" and the byte count 524288 are the same limit.

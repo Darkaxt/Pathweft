@@ -167,7 +167,8 @@ async fn wait_for_rpc_ready(rpc: &RpcClient, engine_handle: &tokio::task::JoinHa
 /// engine options are applied until the engine accepts them (a failed apply is retried at the
 /// next tick, compared with what the engine last accepted, not with the file's last state).
 /// Byparr turned On (#229): the failures present now go into the baseline BEFORE the On setting
-/// is published to the modules; if they cannot be read, On waits for the next tick.
+/// is published to the modules; if they cannot be read, Byparr stays Off for the modules until a
+/// later tick reads them (the other settings still apply). Startup follows the same rule.
 fn spawn_settings_reconciler(
     rpc: RpcClient,
     shared_settings: Arc<RwLock<Settings>>,
@@ -197,6 +198,7 @@ fn spawn_settings_reconciler(
                         continue;
                     }
                     let current = Settings::load_or_default(&settings_path);
+                    let mut effective = current.clone();
                     if current.byparr.enabled && !byparr_on {
                         match modules::snapshot_failed(&rpc).await {
                             Ok(gids) => {
@@ -206,14 +208,14 @@ fn spawn_settings_reconciler(
                             }
                             Err(e) => {
                                 tracing::warn!("Byparr On waits: failed downloads not readable: {e}");
-                                continue;
+                                effective.byparr.enabled = false;
                             }
                         }
                     }
-                    byparr_on = current.byparr.enabled;
+                    byparr_on = effective.byparr.enabled;
                     if let Ok(mut guard) = shared_settings.write() {
-                        if *guard != current {
-                            *guard = current.clone();
+                        if *guard != effective {
+                            *guard = effective;
                         }
                     }
                     let opts = current.to_global_options();
@@ -316,7 +318,11 @@ async fn run_service(profile: PathBuf) -> i32 {
         }
     };
 
-    let shared_settings = Arc::new(RwLock::new(initial_settings.clone()));
+    // Byparr starts Off for the modules; it turns On once the failures present at start are in the
+    // baseline (#229), here or at a later reconciler tick.
+    let mut startup_settings = initial_settings.clone();
+    startup_settings.byparr.enabled = false;
+    let shared_settings = Arc::new(RwLock::new(startup_settings.clone()));
     let (shutdown_tx, shutdown_rx) = watch::channel(false);
     let engine_handle = tokio::spawn(async move { App::new().run(cli).await });
 
@@ -329,9 +335,18 @@ async fn run_service(profile: PathBuf) -> i32 {
     }
 
     let failed_baseline: FailedBaseline = Arc::default();
-    if let Ok(gids) = modules::snapshot_failed(&rpc).await {
-        if let Ok(mut b) = failed_baseline.lock() {
-            b.extend(gids);
+    if initial_settings.byparr.enabled {
+        match modules::snapshot_failed(&rpc).await {
+            Ok(gids) => {
+                if let Ok(mut b) = failed_baseline.lock() {
+                    b.extend(gids);
+                }
+                startup_settings.byparr.enabled = true;
+                if let Ok(mut guard) = shared_settings.write() {
+                    guard.byparr.enabled = true;
+                }
+            }
+            Err(e) => tracing::warn!("Byparr starts Off: failed downloads not readable: {e}"),
         }
     }
 
@@ -363,7 +378,7 @@ async fn run_service(profile: PathBuf) -> i32 {
         Arc::clone(&shared_settings),
         Arc::clone(&failed_baseline),
         downloads_dir.clone(),
-        initial_settings,
+        startup_settings,
         shutdown_rx.clone(),
     );
     let module_handle = spawn_module_runner(

@@ -65,9 +65,16 @@ impl RpcClient {
                 "RPC {method} answer is not a JSON-RPC 2.0 reply to this request (HTTP {status})"
             )));
         }
-        // The engine answers errors with HTTP 400 and a correlated error object.
+        // The engine answers errors with HTTP 400 and a correlated error object. Only the codes it uses
+        // before acting (parse, request, method, params, and its domain error 1) are refusals; an internal
+        // error (-32603) can follow a queued change that was never rolled back, so its outcome is unknown.
         if let Some(err) = obj.get("error").filter(|e| e.is_object()) {
-            return Err(CallError::Rejected(format!("RPC {method} error: {err}")));
+            let code = err.get("code").and_then(Value::as_i64);
+            return Err(if matches!(code, Some(1 | -32700 | -32600 | -32601 | -32602)) {
+                CallError::Rejected(format!("RPC {method} error: {err}"))
+            } else {
+                CallError::Uncertain(format!("RPC {method} error with unknown effect: {err}"))
+            });
         }
         if !status.is_success() {
             return Err(CallError::Uncertain(format!("RPC {method} returned HTTP {status}")));
@@ -123,7 +130,9 @@ impl RpcClient {
         let val = self
             .call("aria2.tellStopped", vec![json!(offset), json!(num)])
             .await?;
-        Ok(val.as_array().cloned().unwrap_or_default())
+        val.as_array()
+            .cloned()
+            .ok_or_else(|| "aria2.tellStopped did not return a list".to_string())
     }
 
     /// Page through `aria2.tellStopped` until all stopped entries are retrieved (#231).

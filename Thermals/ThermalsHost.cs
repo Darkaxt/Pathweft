@@ -151,7 +151,8 @@ internal sealed class ThermalsHost : IDisposable
             }
         }
         ObserveCoolerAccent();
-        if (busy || !(settings.Readout || settings.Alerts || settings.Rtss)) return;
+        // The tray (here with only the cooler accent on, too) shows the readings, so it samples them as well.
+        if (busy || !(settings.Readout || settings.Alerts || settings.Rtss || tray != null)) return;
         busy = true;
         try
         {
