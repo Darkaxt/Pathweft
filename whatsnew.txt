@@ -1,6 +1,11 @@
 # Every release's notes, newest first, shown by What's new (WhatsNewWindow.cs).
 # "## version | date | title", then the notes: "- " a point, a line in ** ** a heading, anything else a paragraph.
 
+## 1.1.256 | 2026-12-21 | Cooler maintenance, sensor recovery and a debug console
+- **Cooler maintenance** (Cooler settings, Device information): Initialize, Clear initialization latch and Factory re-initialize, each asked first; afterwards Pathweft sends your cooler settings back and lists every step.
+- **Temperature monitoring**: when readings go stale or fail, Pathweft reopens its sensor reader by itself; the Cooling tab warns and offers Reinitialize temperature monitoring, and Device information has Test sensors (and Reinstall PawnIO when its installer is on the PC).
+- **Debug mode** (Settings, Thermals, Cooler; off by default): the last 100 messages to and from the cooler, decoded, and a console for read commands; anything that writes asks first.
+
 ## 1.1.255 | 2026-12-20 | A game overlay for the cooler fan and accent-colour lights
 - **RTSS overlay** (Settings, Thermals): shows the cooler's fan speed in RivaTuner's on-screen display while you play, with its refresh rate and position.
 - **Windows accent colour** (Cooler settings, Lights): any colour swatch can follow Windows' accent colour; the cooler is updated after the colour has settled for 10 minutes, at most 10 times a day, and Device information counts the light uploads saved to the cooler.
