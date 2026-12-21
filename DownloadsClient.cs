@@ -608,7 +608,7 @@ internal sealed class DownloadsClient
                 foreach (var output in owned.Value.Outputs)
                 {
                     if (dirFinal == null) { KeepOutput(kept, output, "the download folder could not be resolved"); continue; }
-                    DeleteOutput(dirFinal, output, deleted, kept, failed);
+                    DeleteOutput(dirFinal, owned.Value.OtherIds, output, deleted, kept, failed);
                 }
             }
         }
@@ -635,11 +635,14 @@ internal sealed class DownloadsClient
     // The outputs that may be this download's own, and the files left alone with the reason. Never a path another
     // download lists, never outside its folder, never one whose length the engine did not give. Null when the
     // list of downloads could not be read in full.
-    async Task<(List<OwnedOutput> Outputs, List<(string Path, string Reason)> Skipped)?> OwnedCandidatesAsync(DownloadItem item, CancellationToken cancel)
+    async Task<(List<OwnedOutput> Outputs, List<(string Path, string Reason)> Skipped, HashSet<(uint, uint, uint)> OtherIds)?> OwnedCandidatesAsync(DownloadItem item, CancellationToken cancel)
     {
         var outputs = new List<OwnedOutput>();
         var skipped = new List<(string Path, string Reason)>();
-        if (string.IsNullOrWhiteSpace(item.Dir) || item.Files.Length == 0) return (outputs, skipped);
+        // The same file listed by another download under another spelling (a junction, a mapped path) is found by
+        // its volume and file ID, checked again on the deletion handle.
+        var otherIds = new HashSet<(uint, uint, uint)>();
+        if (string.IsNullOrWhiteSpace(item.Dir) || item.Files.Length == 0) return (outputs, skipped, otherIds);
         var all = await ListAllPagedAsync(cancel, allowRestart: false);
         if (all == null || !all.Complete) return null;
         var others = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
@@ -649,11 +652,15 @@ internal sealed class DownloadsClient
             foreach (string f in other.Files)
             {
                 string full = FullOrNull(f);
-                if (full != null) { others.Add(full); others.Add(full + ".aria2"); }
+                if (full == null) continue;
+                others.Add(full);
+                others.Add(full + ".aria2");
+                foreach (string path in new[] { full, full + ".aria2" })
+                    if (FileId(path) is { } id) otherIds.Add(id);
             }
         }
         string dir = FullOrNull(item.Dir);
-        string baseDir = dir == null ? null : Path.TrimEndingDirectorySeparator(dir) + Path.DirectorySeparatorChar;
+        string baseDir = dir == null ? null : WithSeparator(dir);
         bool complete = item.Status == "complete";
         for (int i = 0; i < item.Files.Length; i++)
         {
@@ -661,7 +668,13 @@ internal sealed class DownloadsClient
             if (full == null) { skipped.Add((item.Files[i] ?? "", "its path is not usable")); continue; }
             string control = full + ".aria2";
             bool hasPayload = File.Exists(full), hasControl = File.Exists(control);
-            if (!hasPayload && !hasControl) continue;
+            if (!hasPayload && !hasControl)
+            {
+                // Absent only counts as nothing to delete when its folder is reachable (not a disconnected drive
+                // or a share that refuses access).
+                if (!Directory.Exists(Path.GetDirectoryName(full))) skipped.Add((full, "its folder could not be reached"));
+                continue;
+            }
             void Skip(string reason)
             {
                 if (hasPayload) skipped.Add((full, reason));
@@ -677,13 +690,24 @@ internal sealed class DownloadsClient
             if (!hasPayload) { Skip("its payload is missing"); continue; }
             outputs.Add(new OwnedOutput(full, expected, complete, complete ? null : control));
         }
-        return (outputs, skipped);
+        return (outputs, skipped, otherIds);
     }
 
     static void KeepOutput(List<(string Path, string Reason)> kept, OwnedOutput output, string reason)
     {
         kept.Add((output.Payload, reason));
         if (output.Control != null) kept.Add((output.Control, reason));
+    }
+
+    // One trailing separator, also for a drive root (a drive root already ends in one).
+    static string WithSeparator(string path) => Path.EndsInDirectorySeparator(path) ? path : path + Path.DirectorySeparatorChar;
+
+    // Volume and file ID of an existing file, links followed; null when it cannot be opened.
+    static (uint Volume, uint High, uint Low)? FileId(string path)
+    {
+        using SafeFileHandle handle = CreateFile(path, 0x80u, 7, IntPtr.Zero, 3, 0x02000000, IntPtr.Zero);
+        if (handle.IsInvalid || !GetFileInformationByHandle(handle, out var info)) return null;
+        return (info.Volume, info.IndexHigh, info.IndexLow);
     }
 
     static string FullOrNull(string path)
@@ -701,7 +725,7 @@ internal sealed class DownloadsClient
         using SafeFileHandle handle = CreateFile(full, 0x80u, 7, IntPtr.Zero, 3, 0x02000000, IntPtr.Zero);
         if (handle.IsInvalid) return null;
         string final = FinalPath(handle);
-        return final == null ? null : Path.TrimEndingDirectorySeparator(final) + Path.DirectorySeparatorChar;
+        return final == null ? null : WithSeparator(final);
     }
 
     static string FinalPath(SafeFileHandle handle)
@@ -722,7 +746,7 @@ internal sealed class DownloadsClient
     // single-link files, resolved inside the download folder, control beside its payload, payload length equal
     // to the engine's once complete or within it while unfinished), then deletes both through those handles.
     // Anything not proven is kept and named; an open or delete failure is reported and the rest kept.
-    static void DeleteOutput(string dirFinal, OwnedOutput output, List<string> deleted, List<(string Path, string Reason)> kept, List<(string Path, string Error)> failed)
+    static void DeleteOutput(string dirFinal, HashSet<(uint, uint, uint)> otherIds, OwnedOutput output, List<string> deleted, List<(string Path, string Reason)> kept, List<(string Path, string Error)> failed)
     {
         SafeFileHandle payload = null, control = null;
         try
@@ -744,12 +768,12 @@ internal sealed class DownloadsClient
                     return;
                 }
             }
-            string reason = CheckOwned(payload, dirFinal, out string payloadFinal, out long length);
+            string reason = CheckOwned(payload, dirFinal, otherIds, out string payloadFinal, out long length);
             if (reason == null && !(output.Complete ? length == output.Expected : length <= output.Expected))
                 reason = "its size does not match the download";
             if (reason == null && control != null)
             {
-                reason = CheckOwned(control, dirFinal, out string controlFinal, out _);
+                reason = CheckOwned(control, dirFinal, otherIds, out string controlFinal, out _);
                 if (reason == null && !string.Equals(controlFinal, payloadFinal + ".aria2", StringComparison.OrdinalIgnoreCase))
                     reason = "its control file is not beside it";
             }
@@ -779,13 +803,14 @@ internal sealed class DownloadsClient
     static SafeFileHandle OpenForDelete(string path) => CreateFile(path, 0x10000u | 0x80u, 0, IntPtr.Zero, 3, 0x02200000, IntPtr.Zero);
 
     // Null when the handle is a plain single-link file resolved inside the folder; else why it is kept.
-    static string CheckOwned(SafeFileHandle handle, string dirFinal, out string final, out long length)
+    static string CheckOwned(SafeFileHandle handle, string dirFinal, HashSet<(uint, uint, uint)> otherIds, out string final, out long length)
     {
         final = null; length = 0;
         if (!GetFileInformationByHandle(handle, out var info)) return "its details could not be read";
         length = ((long)info.HighSize << 32) | info.LowSize;
         if ((info.Attributes & (uint)(FileAttributes.Directory | FileAttributes.ReparsePoint)) != 0 || info.Links != 1)
             return "it is a link or a folder";
+        if (otherIds.Contains((info.Volume, info.IndexHigh, info.IndexLow))) return "another download lists it too";
         final = FinalPath(handle);
         if (final == null || !final.StartsWith(dirFinal, StringComparison.OrdinalIgnoreCase)) return "it resolves outside the download folder";
         return null;

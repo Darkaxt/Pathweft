@@ -162,6 +162,24 @@ async fn wait_for_rpc_ready(rpc: &RpcClient, engine_handle: &tokio::task::JoinHa
     false
 }
 
+/// The failures present now go into Byparr's baseline; false when they cannot be read (#229).
+/// Byparr starts Off for the modules and turns On only after this succeeds, at start or at a
+/// later reconciler tick.
+async fn take_failed_baseline(rpc: &RpcClient, failed_baseline: &FailedBaseline) -> bool {
+    match modules::snapshot_failed(rpc).await {
+        Ok(gids) => {
+            if let Ok(mut b) = failed_baseline.lock() {
+                b.extend(gids);
+            }
+            true
+        }
+        Err(e) => {
+            tracing::warn!("Byparr stays Off for now: failed downloads not readable: {e}");
+            false
+        }
+    }
+}
+
 /// Every 2 s (#228, #219, #244): Downloads turned off stops the service gracefully; the
 /// modules always see the current settings (their state does not wait for the engine); the
 /// engine options are applied until the engine accepts them (a failed apply is retried at the
@@ -199,18 +217,11 @@ fn spawn_settings_reconciler(
                     }
                     let current = Settings::load_or_default(&settings_path);
                     let mut effective = current.clone();
-                    if current.byparr.enabled && !byparr_on {
-                        match modules::snapshot_failed(&rpc).await {
-                            Ok(gids) => {
-                                if let Ok(mut b) = failed_baseline.lock() {
-                                    b.extend(gids);
-                                }
-                            }
-                            Err(e) => {
-                                tracing::warn!("Byparr On waits: failed downloads not readable: {e}");
-                                effective.byparr.enabled = false;
-                            }
-                        }
+                    if current.byparr.enabled
+                        && !byparr_on
+                        && !take_failed_baseline(&rpc, &failed_baseline).await
+                    {
+                        effective.byparr.enabled = false;
                     }
                     byparr_on = effective.byparr.enabled;
                     if let Ok(mut guard) = shared_settings.write() {
@@ -318,8 +329,6 @@ async fn run_service(profile: PathBuf) -> i32 {
         }
     };
 
-    // Byparr starts Off for the modules; it turns On once the failures present at start are in the
-    // baseline (#229), here or at a later reconciler tick.
     let mut startup_settings = initial_settings.clone();
     startup_settings.byparr.enabled = false;
     let shared_settings = Arc::new(RwLock::new(startup_settings.clone()));
@@ -335,18 +344,10 @@ async fn run_service(profile: PathBuf) -> i32 {
     }
 
     let failed_baseline: FailedBaseline = Arc::default();
-    if initial_settings.byparr.enabled {
-        match modules::snapshot_failed(&rpc).await {
-            Ok(gids) => {
-                if let Ok(mut b) = failed_baseline.lock() {
-                    b.extend(gids);
-                }
-                startup_settings.byparr.enabled = true;
-                if let Ok(mut guard) = shared_settings.write() {
-                    guard.byparr.enabled = true;
-                }
-            }
-            Err(e) => tracing::warn!("Byparr starts Off: failed downloads not readable: {e}"),
+    if initial_settings.byparr.enabled && take_failed_baseline(&rpc, &failed_baseline).await {
+        startup_settings.byparr.enabled = true;
+        if let Ok(mut guard) = shared_settings.write() {
+            guard.byparr.enabled = true;
         }
     }
 
