@@ -181,12 +181,12 @@ internal sealed partial class LaptopView
     }
 
     /// A new preset: a copy of the one given, or the values in the laptop now.
-    async Task NewPreset(LaptopPresetInfo from)
+    async Task NewPreset(LaptopPresetInfo source)
     {
-        if (info == null || AskName("New preset", from == null ? "Custom" : from.Name + " copy") is not { } name) return;
-        await SavePreset(from == null
+        if (info == null || AskName("New preset", source == null ? "Custom" : source.Name + " copy") is not { } name) return;
+        await SavePreset(source == null
             ? new(null, name, info.Limits.ToDictionary(l => l.Id, l => l.Value), info.FanTable, info.FullSpeed == true)
-            : from with { Id = null, Name = name });
+            : source with { Id = null, Name = name });
     }
 
     async Task RenamePreset()
