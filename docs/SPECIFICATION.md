@@ -1,6 +1,10 @@
 # Pathweft specification
 
-Version 1.215 - 2026-12-20. Owner: Darkaxt.
+Version 1.216 - 2026-12-21. Owner: Darkaxt.
+
+### Cooler maintenance, sensor recovery and the debug console (S227)
+
+GitHub issue 66 (its maintenance and diagnostics parts). Owner (2026-12-15): "THRM is open source, there is no reason our replica should not be mimicking all the logic". Owner (2026-12-21): "Implement the next deliverable when possible". Spec 1.216 adds THERM-50 (the controller's maintenance commands: initialize, clear the initialization latch, factory re-initialize, with Pathweft's settings replayed), THERM-51 (testing and recovering the temperature source) and THERM-52 (debug mode: verbose logging, the decoded frame history and the debug console), in docs/THERMALS-COOLER.md. The rest of issue 66 (the BS1 cooler, firmware updates, the cooling-benefit test) follows in later stages.
 
 ### The RTSS fan overlay and accent-colour light swatches (S226)
 
