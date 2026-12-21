@@ -7,7 +7,7 @@ namespace FileExplorer.Thermals;
 // THERM-14..18 (docs/THERMALS.md): the cooler operations of the hardware service, which controls a Flydigi BS2, BS2 Pro, BS3
 // or BS3 Pro itself (ported from THRM). Pathweft only asks: cooler_status, cooler_set, cooler_curve and cooler_import. A
 // refusal (THRM running, a gear the controller cannot select, an invalid curve) comes back as the service's own message.
-internal static class CoolerClient
+internal static partial class CoolerClient
 {
     internal static readonly string[] Gears = ["quiet", "standard", "performance", "extreme"];
     internal static readonly string[] GearNames = ["Quiet", "Standard", "Performance", "Extreme"];
