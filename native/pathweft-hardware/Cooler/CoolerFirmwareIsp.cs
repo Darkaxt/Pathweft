@@ -360,9 +360,9 @@ internal static class WchIspProtocol
 
     internal static bool UidChecksumValid(ReadOnlySpan<byte> uid)
     {
-        if (uid.Length != 8) return true;
-        ushort U16(int i) => (ushort)(uid[i] | (uid[i + 1] << 8));
-        return (ushort)(U16(0) + U16(2) + U16(4)) == U16(6);
+        if (uid.Length != 8) return false;
+        int u0 = uid[0] | uid[1] << 8, u2 = uid[2] | uid[3] << 8, u4 = uid[4] | uid[5] << 8, u6 = uid[6] | uid[7] << 8;
+        return (ushort)(u0 + u2 + u4) == u6;
     }
 
     internal static byte[] ParseResponse(byte expectedCmd, byte[] raw)

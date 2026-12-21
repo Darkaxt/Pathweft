@@ -535,7 +535,7 @@ internal sealed class FakeBs1Link : ICoolerLink
                 case Cmd.FixedGear when frame.Payload.Length >= 1:
                     realtime = false;
                     stopped = false;
-                    gear = Math.Clamp(frame.Payload[0], 1, 4);
+                    gear = Math.Clamp((int)frame.Payload[0], 1, 4);
                     target = rpm = Bs1Protocol.NominalGearRpm[gear - 1];
                     EnqueueStatus();
                     break;
