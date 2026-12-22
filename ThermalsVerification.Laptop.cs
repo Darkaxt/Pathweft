@@ -434,8 +434,19 @@ public partial class MainWindow
         bool edited = view.ButtonForVerification("Save").Visibility == Visibility.Visible && view.FanTableForVerification.Levels[4] <= view.FanTableForVerification.Levels[5];
         await view.RefreshAsync();
         bool keptEdit = view.LimitForVerification("cpu_long").Value == 90;
+        // Issue 258: another preset becomes the active one while this one has unsaved changes.
+        await LaptopClient.PresetAsync(new { action = "save", preset = new { name = "Night", values = new Dictionary<string, int> { ["cpu_long"] = 70 } } }, CancellationToken.None);
+        await view.RefreshAsync();
+        bool draftStays = view.LimitForVerification("cpu_long").Value == 90 && view.PresetChipsForVerification.Contains("Active: Night") && view.PresetChipsForVerification.Contains("Not saved");
+        view.AskForVerification = (_, _) => "Dusk";
+        Click(view.ButtonForVerification("Rename")); await UntilTrue(() => Task.FromResult(view.InfoForVerification.Config.Presets.Any(p => p.Name == "Dusk")), 5000); await view.LastSend;
+        bool renamed = view.LimitForVerification("cpu_long").Value == 90 && view.PresetChipsForVerification.Contains("Not saved") && view.InfoForVerification.Config.Presets.First(p => p.Name == "Dusk").Values.GetValueOrDefault("cpu_long") != 90;
+        view.AskForVerification = (_, _) => "Evening";
+        Click(view.ButtonForVerification("Rename")); await UntilTrue(() => Task.FromResult(view.InfoForVerification.Config.Presets.Any(p => p.Name == "Evening")), 5000); await view.LastSend;
+        check(draftStays && renamed, $"LN-03 (#258) unsaved changes stay with their preset when another becomes active, and Rename keeps them: stays {draftStays}, renamed {renamed}");
         Click(view.ButtonForVerification("Apply"));
         bool applied = await UntilTrue(() => Task.FromResult(view.InfoForVerification.PresetState == "applied" && view.InfoForVerification.Config.ActivePreset.Values["cpu_long"] == 90), 6000);
+        check(view.InfoForVerification.Config.Presets.First(p => p.Name == "Night").Values["cpu_long"] == 70, "LN-03 (#258) and saving them leaves the other preset as it was");
         check(edited && keptEdit && applied && view.InfoForVerification.Limits.First(l => l.Id == "cpu_long").Value == 90, "LN-03 an edited limit survives the page's refresh, and Apply saves it and writes it to the laptop");
         Lay(340);
         var page = (FrameworkElement)view.Content;

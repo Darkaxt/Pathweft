@@ -63,7 +63,7 @@ What DL-13 resolves, from docs/DOWNLOADS-JDOWNLOADER.md:
 
 A folder listing of more than 30 files is taken as it is written, with its (rounded) sizes, and no site gets more than 3 requests at a time: a public server stopped answering after 45 quick ones on 2026-12-22.
 
-Limits: 500 links and 60 pages per request, 10 redirects per link, 8 MB per page, 20 s per connection, 3 minutes in all; what was cut off is said. A link found on a public page that points at this PC or the local network is listed but not opened.
+Limits: 500 links and 60 pages per request, 10 redirects per link, 8 MB per page, 20 s per connection, 3 minutes in all; what was cut off is said. A link found on a public page that points at this PC or the local network is listed but not opened, and no public address leads there by a redirect.
 
 ## Interface between the service and Pathweft
 
@@ -76,8 +76,8 @@ All files are in `<profile>\downloads\`, where `<profile>` is Pathweft's profile
 - `settings.json` (written by Pathweft): `{"dir":"...","max_concurrent":5,"connections_per_server":8,"max_download_kbps":0,"max_upload_kbps":0,"seeding":"none|ratio1|hour1","byparr":{"enabled":false,"url":"http://localhost:8191"}}`. Missing or unreadable means the defaults.
 - `rpc.json` also holds `"resolver": M`, a second port on 127.0.0.1 with the same secret and envelope (`/jsonrpc`, token first), served by Pathweft's own code: `pathweft.resolve` {text, files:[path], password} → {id}; `pathweft.resolveStatus` {id} → {state:"running|done", checked, total, note, packages:[{name, links:[{id, name, size, state:"online|offline|unknown", host, url, detail, torbox}]}]}; `pathweft.resolveCancel` {id}; `pathweft.addResolved` {id, links:[id], dir, subfolders, torbox, plain} → {gids, jobs, errors:[{link, error, uncertain}]}; `pathweft.jobs` → the TorBox jobs; `pathweft.jobRemove` {id}; `pathweft.pending` → the resolve ids Click'n'Load left; `pathweft.torboxCheck` → {ok, message}. Cookies and headers a link needs stay in the service.
 - `settings.json` also holds `"torbox":{"enabled":false,"use":"both|torrents|hosters"}` and `"clicknload":{"enabled":false}`.
-- `torbox.json` (written by the service): the TorBox jobs not yet handed to the engine, without the key.
-- `modules.json` (written by the service when a module note changes): `{"<gid>":{"module":"byparr|torbox|resolver","note":"Through Byparr|Through TorBox|Fresh link|<message>","replaces":"<old gid>","source":{...}}}`.
+- `links.json` (written by the service): the files waiting for their link or for TorBox, and where the downloads that came from them get a fresh link; no key, cookie or password. Pathweft reads it through `pathweft.jobs`, with the notes "Through TorBox" and "Fresh link".
+- `modules.json` (written by the service when a module note changes): `{"<gid>":{"module":"byparr","note":"Through Byparr|Byparr unreachable|<Byparr message>","replaces":"<old gid>"}}`.
 - `session.txt` (the engine's session file) and `logs\service.log`.
 
 ## Rulings

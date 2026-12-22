@@ -96,6 +96,8 @@ active, presets:[{id, name, values:{limit id: value}, fan_table, full_speed, rev
 - Ruling: the toolkit's rule "leave its controls alone while it runs" is narrowed to the automatic parts and Apply - a hand-made switch or mode change is one write the toolkit simply shows, while presets and power-source rules would fight its own - if wrong, a control flips back once.
 - Ruling: only the gaming interface (LENOVO_GAMEZONE_DATA) is supported; IdeaPad and ThinkBook's ITS modes and ThinkPad charge thresholds are listed in the parity checklist as not included - no such machine to serve - a later stage can add them.
 - Ruling: the toolkit's range offsets, CPU undervolting and GPU overclocking are left out - Pathweft keeps to the ranges the firmware lists - someone who relies on them keeps the toolkit.
+- Ruling: choosing a preset in Settings, Laptop writes it at once when the laptop is in Custom mode and Keep my preset applied is on - that is what the switch beside it says - Quick controls and MCP, where the switch is not in sight, ask to apply or only select.
+- Ruling: what is read back after Apply must equal what was sent - the firmware lists its own steps and Pathweft sends only those - a laptop that rounds would show "except" at every Apply; this has run on the fake only.
 - Ruling: Windows power plans are not switched, only the power mode overlay - the toolkit's default mapping does the same.
 
 ### Review Focus

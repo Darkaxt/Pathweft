@@ -311,7 +311,8 @@ impl Links {
                     continue;
                 }
             };
-            let unnamed = known.is_none();
+            // A share that could not be listed gave only its address, not a file's name.
+            let unnamed = known.is_none() || f.state != State::Online;
             let shown = known.unwrap_or_else(|| "download".into());
             let shown = if matches!(work, Work::File { .. }) { name(&shown) } else { shown };
             jobs.push(Job { id: new_id(), work, name: shown, size: f.size.unwrap_or(0), dir, unnamed, plain: plan.plain, step: Step::Waiting, note: String::new(), paused: false, cached: f.cached, remote: None, hash: String::new(), after: 0, tries: 0, since: now(), progress: 0.0, speed: 0, password: f.password.clone() });
@@ -576,6 +577,10 @@ impl Links {
             return;
         }
         let Ok(stopped) = self.rpc.tell_stopped_all().await else { return };
+        // A finished one needs no fresh link any more, and with none left the engine is not asked again.
+        for d in stopped.iter().filter(|d| d["status"] == "complete") {
+            if let Some(h) = d["gid"].as_str().and_then(|g| self.store().downloads.get_mut(g)) { h.refreshed = true; }
+        }
         for d in stopped.iter().filter(|d| d["status"] == "error") {
             let gid = d["gid"].as_str().unwrap_or("");
             let Some(h) = self.store().downloads.get(gid).filter(|h| !h.refreshed).cloned() else { continue };

@@ -276,6 +276,49 @@ fn spawn_module_runner(
     })
 }
 
+/// The guard that makes this the profile's one instance, or the exit code.
+fn only_instance(profile: &Path) -> Result<win::MutexGuard, i32> {
+    match win::acquire_single_instance_mutex(&win::derive_mutex_name(profile)) {
+        Ok(Some(guard)) => Ok(guard),
+        Ok(None) => {
+            eprintln!("pathweft-downloadd is already running for this profile");
+            Err(2)
+        }
+        Err(e) => {
+            eprintln!("failed to acquire single-instance mutex: {e}");
+            Err(1)
+        }
+    }
+}
+
+/// The installer's stop event (docs/DOWNLOADS.md, `stop` without a profile) shuts the engine down.
+fn spawn_stop_listener(stop_event: Arc<win::StopEvent>, rpc: RpcClient, shutdown_rx: watch::Receiver<bool>) -> tokio::task::JoinHandle<()> {
+    tokio::spawn(async move {
+        let _ = tokio::task::spawn_blocking(move || stop_event.wait_forever()).await;
+        if !*shutdown_rx.borrow() {
+            let _ = rpc.shutdown().await;
+        }
+    })
+}
+
+/// Pathweft's own part beside the engine: resolved links, the calls on the second port (its number is returned) and Click'n'Load.
+async fn start_links(
+    rpc: &RpcClient,
+    settings: &Arc<RwLock<Settings>>,
+    downloads_dir: &Path,
+    profile: &Path,
+    secret: &str,
+    owned: &OwnedGids,
+    shutdown_rx: &watch::Receiver<bool>,
+) -> Result<(u16, Vec<tokio::task::JoinHandle<()>>), String> {
+    let clients = resolver::web::Clients::new(testing::OVERRIDES.routes.clone())?;
+    let links = Links::new(rpc.clone(), clients, Arc::clone(settings), downloads_dir, Arc::clone(owned));
+    let api = server::Api::new(secret, Arc::clone(&links), win::derive_grab_event_name(profile));
+    let (port, server) = server::serve(Arc::clone(&api), shutdown_rx.clone()).await?;
+    let click = tokio::spawn(server::click_n_load_port(api, Arc::clone(settings), shutdown_rx.clone()));
+    Ok((port, vec![tokio::spawn(links.run(shutdown_rx.clone())), click, server]))
+}
+
 async fn run_service(profile: PathBuf) -> i32 {
     let downloads_dir = profile.join("downloads");
     if !is_downloads_enabled(&downloads_dir) {
@@ -287,17 +330,9 @@ async fn run_service(profile: PathBuf) -> i32 {
         return 1;
     }
 
-    let mutex_name = win::derive_mutex_name(&profile);
-    let _mutex_guard = match win::acquire_single_instance_mutex(&mutex_name) {
-        Ok(Some(guard)) => guard,
-        Ok(None) => {
-            eprintln!("pathweft-downloadd is already running for this profile");
-            return 2;
-        }
-        Err(e) => {
-            eprintln!("failed to acquire single-instance mutex: {e}");
-            return 1;
-        }
+    let _mutex_guard = match only_instance(&profile) {
+        Ok(guard) => guard,
+        Err(code) => return code,
     };
 
     let port = match pick_free_loopback_port() {
@@ -363,18 +398,7 @@ async fn run_service(profile: PathBuf) -> i32 {
 
     // The state of links.rs is read before Byparr's first look, so it leaves those downloads alone.
     let owned = OwnedGids::default();
-    let clients = match resolver::web::Clients::new(testing::OVERRIDES.routes.clone()) {
-        Ok(c) => c,
-        Err(e) => {
-            eprintln!("{e}");
-            let _ = rpc.shutdown().await;
-            let _ = engine_handle.await;
-            return 1;
-        }
-    };
-    let links = Links::new(rpc.clone(), clients, Arc::clone(&shared_settings), &downloads_dir, Arc::clone(&owned));
-    let api = server::Api::new(&secret, Arc::clone(&links), win::derive_grab_event_name(&profile));
-    let (resolver, server_handle) = match server::serve(Arc::clone(&api), shutdown_rx.clone()).await {
+    let (resolver, own_tasks) = match start_links(&rpc, &shared_settings, &downloads_dir, &profile, &secret, &owned, &shutdown_rx).await {
         Ok(s) => s,
         Err(e) => {
             eprintln!("{e}");
@@ -424,19 +448,7 @@ async fn run_service(profile: PathBuf) -> i32 {
         owned,
         shutdown_rx.clone(),
     );
-    let links_handle = tokio::spawn(links.run(shutdown_rx.clone()));
-    let click_handle = tokio::spawn(server::click_n_load_port(api, Arc::clone(&shared_settings), shutdown_rx.clone()));
-    let stop_event_handle = {
-        let stop_event = Arc::clone(&stop_event);
-        let rpc = rpc.clone();
-        let shutdown_rx = shutdown_rx.clone();
-        tokio::spawn(async move {
-            let _ = tokio::task::spawn_blocking(move || stop_event.wait_forever()).await;
-            if !*shutdown_rx.borrow() {
-                let _ = rpc.shutdown().await;
-            }
-        })
-    };
+    let stop_event_handle = spawn_stop_listener(Arc::clone(&stop_event), rpc.clone(), shutdown_rx.clone());
 
     let exit_code = engine_handle.await.unwrap_or(1);
     let _ = shutdown_tx.send(true);
@@ -446,9 +458,9 @@ async fn run_service(profile: PathBuf) -> i32 {
     }
     let _ = watcher_handle.await;
     let _ = module_handle.await;
-    let _ = links_handle.await;
-    let _ = click_handle.await;
-    let _ = server_handle.await;
+    for task in own_tasks {
+        let _ = task.await;
+    }
     let _ = stop_event_handle.await;
     remove_rpc_json_if_ours(&rpc_json_path, std::process::id());
     exit_code

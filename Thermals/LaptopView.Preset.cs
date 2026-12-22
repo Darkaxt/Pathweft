@@ -32,6 +32,7 @@ internal sealed partial class LaptopView
     internal Button ButtonForVerification(string name) => new[] { apply, save, undo, add, rename, copy, remove, importToolkit }.First(b => (string)b.Content == name);
     internal ComboBox PresetsForVerification => presetBox;
     internal CheckBox KeepForVerification => keep;
+    internal string[] PresetChipsForVerification => presetState.Children.OfType<Border>().Select(b => ((TextBlock)b.Child).Text).ToArray();
 #endif
 
     LaptopPresetInfo Shown => info?.Config?.Presets.FirstOrDefault(p => p.Id == draftId) ?? (presetDirty ? null : info?.Config?.ActivePreset);

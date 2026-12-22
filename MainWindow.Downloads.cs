@@ -73,10 +73,19 @@ public partial class MainWindow
         try
         {
             while (client.Enabled && await client.PendingAsync() is { Length: > 0 } waiting)
-                foreach (var (id, _) in waiting)
+                for (int i = 0; i < waiting.Length; i++)
                 {
                     ShowFromTray(); TakeForeground(); // the click was in the browser
-                    if (DownloadAddDialog.Ask(this, client.ReadSettings().Dir, client, list: id) is { } req) await AddDownloadsFromPaneAsync(client, req);
+                    if (DownloadAddDialog.Ask(this, client.ReadSettings().Dir, client, list: waiting[i].Id) is { } req) { await AddDownloadsFromPaneAsync(client, req); continue; }
+                    // A page that sends one request after the other is stopped with one answer.
+                    var more = waiting[(i + 1)..].Concat(await client.PendingAsync()).ToArray();
+                    if (more.Length == 0) return;
+                    if (PromptDialog.Choose(this, more.Length == 1 ? "Another page sent links" : $"{more.Length} more requests with links are waiting", "Click'n'Load can be turned off in Settings, Services, Downloads.", "Show next", "Drop all") != 0)
+                    {
+                        foreach (var (id, _) in more) await client.ForgetResolveAsync(id);
+                        return;
+                    }
+                    (waiting, i) = (more, -1);
                 }
         }
         catch (Exception ex) when (ex is IOException or InvalidOperationException) { Status.Text = "Click'n'Load: " + ex.Message; }

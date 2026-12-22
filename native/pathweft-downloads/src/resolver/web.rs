@@ -394,6 +394,7 @@ impl Web for RealWeb {
         let mut url = Url::parse(&req.url).map_err(|_| "Not a usable address".to_string())?;
         let mut method = req.method.to_string();
         let mut with_body = true;
+        let from_public = !is_private_host(&url);
         for _ in 0..=MAX_REDIRECTS {
             if !matches!(url.scheme(), "http" | "https") {
                 return Err("The site leads to an address that is not a web address".into());
@@ -405,6 +406,9 @@ impl Web for RealWeb {
                 if matches!(resp.status().as_u16(), 301..=303) && method != "HEAD" {
                     method = "GET".into();
                     with_body = false;
+                }
+                if from_public && is_private_host(&next) && !self.clients.routes.contains_key(next.host_str().unwrap_or("")) {
+                    return Err("The site leads to this PC or the local network".into());
                 }
                 url = next;
                 continue;

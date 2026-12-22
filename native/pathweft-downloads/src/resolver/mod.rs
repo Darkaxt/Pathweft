@@ -460,6 +460,10 @@ impl Sessions {
             let mut all = self.all();
             all.retain(|_, s| s.made.elapsed() < KEPT);
             if all.len() >= MAX_SESSIONS {
+                let oldest = all.iter().filter(|(_, s)| s.done()).min_by_key(|(_, s)| s.made).map(|(id, _)| id.clone());
+                oldest.and_then(|id| all.remove(&id));
+            }
+            if all.len() >= MAX_SESSIONS {
                 return Err("Too many link checks are open".into());
             }
             let id = hex::encode(rand::random::<[u8; 8]>());
@@ -518,17 +522,19 @@ async fn run(session: &Session, web: Arc<dyn Web>, public: Arc<dyn Web>, request
     queue.extend(text::links_in_text(&request.text).into_iter().enumerate().map(|(i, url)| Item { url, ..root(first + i) }));
 
     let mut seen: HashSet<String> = HashSet::new();
-    let mut running = JoinSet::new();
+    let mut running: JoinSet<Outcome> = JoinSet::new();
+    let mut open: HashMap<tokio::task::Id, (String, Item)> = HashMap::new();
     let (mut pages, mut links) = (0usize, 0usize);
     // A pasted page takes no place away from the links on it.
     let room = MAX_LINKS + queue.len().min(MAX_LINKS);
     let (mut more_links, mut more_pages) = (0usize, 0usize);
     let deadline = tokio::time::Instant::now() + MAX_TIME;
-    let host = |i: &Item| Url::parse(&i.url).ok().and_then(|u| u.host_str().map(str::to_string)).unwrap_or_default();
+    let host = |i: Item| (Url::parse(&i.url).ok().and_then(|u| u.host_str().map(str::to_string)).unwrap_or_default(), i);
+    let mut queue: VecDeque<(String, Item)> = queue.into_iter().map(host).collect();
     let mut busy: HashMap<String, usize> = HashMap::new();
     loop {
         while running.len() < AT_ONCE {
-            let Some(item) = queue.iter().position(|i| busy.get(&host(i)).is_none_or(|n| *n < AT_ONCE_PER_HOST)).and_then(|at| queue.remove(at)) else { break };
+            let Some((at, item)) = queue.iter().position(|(h, _)| busy.get(h).is_none_or(|n| *n < AT_ONCE_PER_HOST)).and_then(|i| queue.remove(i)) else { break };
             if !seen.insert(item.url.clone()) {
                 continue;
             }
@@ -540,9 +546,10 @@ async fn run(session: &Session, web: Arc<dyn Web>, public: Arc<dyn Web>, request
                 links += 1;
             }
             session.progress().total += 1;
-            let (crawl, at) = (Arc::clone(&crawl), host(&item));
             *busy.entry(at.clone()).or_default() += 1;
-            running.spawn(async move { (at, crawl.look(item).await) });
+            let (crawl, asked) = (Arc::clone(&crawl), item.clone());
+            let id = running.spawn(async move { crawl.look(asked).await }).id();
+            open.insert(id, (at, item));
         }
         if running.is_empty() {
             break;
@@ -553,13 +560,22 @@ async fn run(session: &Session, web: Arc<dyn Web>, public: Arc<dyn Web>, request
                 notes.push("Stopped after 3 minutes; some links were not checked.".into());
                 running.abort_all();
                 // What was not reached is still offered, unchecked.
-                session.progress().found.extend(queue.drain(..).take(MAX_LINKS).map(|i| Found { name: text::name_of(&i.url), detail: Some("Not checked".into()), ..i.found() }));
+                let left = open.drain().map(|(_, (_, i))| i).chain(queue.drain(..).map(|(_, i)| i).filter(|i| seen.insert(i.url.clone())).collect::<Vec<_>>());
+                let mut p = session.progress();
+                for i in left {
+                    if p.found.len() >= MAX_LINKS { more_links += 1; continue; }
+                    p.found.push(Found { name: text::name_of(&i.url), detail: Some("Not checked".into()), ..i.found() });
+                }
                 break;
             }
-            next = running.join_next() => {
-                let Some(Ok((at, out))) = next else { continue };
+            next = running.join_next_with_id() => {
+                let Some(next) = next else { continue };
+                let id = next.as_ref().map(|(id, _)| *id).unwrap_or_else(|e| e.id());
+                let Some((at, item)) = open.remove(&id) else { continue };
                 if let Some(n) = busy.get_mut(&at) { *n -= 1; }
-                queue.extend(out.next);
+                // A look that broke off still leaves its link in the list.
+                let out = next.map(|(_, out)| out).unwrap_or_else(|_| item.unknown("Could not be checked"));
+                queue.extend(out.next.into_iter().map(host));
                 let mut p = session.progress();
                 p.checked += 1;
                 for f in out.found {
@@ -582,6 +598,12 @@ async fn run(session: &Session, web: Arc<dyn Web>, public: Arc<dyn Web>, request
 /// The order links were met in, packages for split archives, mirrors marked.
 fn arrange(found: &mut Vec<Found>) {
     found.sort_by(|a, b| a.order.cmp(&b.order));
+    // One file by two addresses: a host's file is known by its own page. Torrent files have no address.
+    let mut same: HashSet<(&'static str, String)> = HashSet::new();
+    found.retain(|f| {
+        let host = if let Kind::Host(id) = f.kind { id } else { "" };
+        f.url.is_empty() || same.insert((host, f.url.clone()))
+    });
     let mut sets: HashMap<String, usize> = HashMap::new();
     let base = |f: &Found| f.name.as_deref().and_then(|n| text::split_archive(n).or_else(|| text::archive_base(n)));
     for f in found.iter().filter(|f| f.package.is_none()) {
@@ -714,7 +736,8 @@ pub mod tests {
             ("https://pixeldrain.com/api/file/abc/info", 200, r#"{"id":"abc","name":"f.7z","size":4}"#),
             ("https://a.example/empty", 200, "<title>Nothing</title>"),
         ]);
-        let v = resolve(web, text_request("https://a.example/post https://a.example/empty https://a.example/missing.zip"), TorBoxScope::default()).await;
+        // The same file by its page and by its API address is one row.
+        let v = resolve(web, text_request("https://a.example/post https://pixeldrain.com/api/file/abc https://a.example/empty https://a.example/missing.zip"), TorBoxScope::default()).await;
         assert_eq!(names(&v), ["A post||f.7z|online|4", "A post||f.7z|online|4", "A post||f.zip|offline|-", "-||empty|unknown|-", "-||missing.zip|unknown|-"]);
         let l = &v["packages"][0]["links"];
         assert_eq!((l[0]["mirror"].as_bool(), l[1]["mirror"].as_bool(), l[1]["host"].as_str()), (Some(false), Some(true), Some("Pixeldrain")));

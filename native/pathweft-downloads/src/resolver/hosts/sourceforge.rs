@@ -51,7 +51,7 @@ impl Host for SourceForge {
         let (project, path) = place(url).ok_or(Refusal::Gone)?;
         let asked = format!("/{}", path.join("/"));
         let mut feed = Url::parse(&format!("https://sourceforge.net/projects/{project}/rss")).map_err(|_| Refusal::Gone)?;
-        feed.query_pairs_mut().append_pair("path", &asked).append_pair("limit", "500");
+        feed.query_pairs_mut().append_pair("path", &asked).append_pair("limit", "100"); // the most the feed gives
         let resp = web.send(Req::get(feed).header("User-Agent", AGENT)).await?;
         if resp.gone() {
             return Err(Refusal::Gone);
@@ -100,9 +100,9 @@ mod tests {
         let folder = feed(&(one("/v1/demo a.zip", 5) + &one("/v1/docs/read.txt", 7) + &one("/v10/other.zip", 9)));
         let single = feed(&one("/v1/demo a.zip", 5));
         let web = Pages::new([
-            ("https://sourceforge.net/projects/demo/rss?path=%2Fv1&limit=500", 200, folder.as_str()),
-            ("https://sourceforge.net/projects/demo/rss?path=%2Fv1%2Fdemo+a.zip&limit=500", 200, single.as_str()),
-            ("https://sourceforge.net/projects/gone/rss?path=%2F&limit=500", 404, ""),
+            ("https://sourceforge.net/projects/demo/rss?path=%2Fv1&limit=100", 200, folder.as_str()),
+            ("https://sourceforge.net/projects/demo/rss?path=%2Fv1%2Fdemo+a.zip&limit=100", 200, single.as_str()),
+            ("https://sourceforge.net/projects/gone/rss?path=%2F&limit=100", 404, ""),
         ]);
         let list = async |a: &str| SourceForge.list(&web, &Url::parse(a).unwrap(), None).await;
         let l = list("https://sourceforge.net/projects/demo/files/v1/").await.unwrap();

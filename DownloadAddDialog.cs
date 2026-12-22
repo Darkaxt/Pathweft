@@ -266,14 +266,16 @@ internal sealed class DownloadAddDialog : Window
         listId = id;
         var list = await client.ResolvedAsync(id, new Progress<ResolvedList>(p => { if (!cancel.IsCancellationRequested && !done && listId == id) Show(p); }), cancel);
         cancel.ThrowIfCancellationRequested();
-        done = true;
         Show(list);
+        done = true;
+        Count();
     }
 
     void Show(ResolvedList now)
     {
         // The user's own choices stay while more files arrive; a finished list has its final order.
-        var chosen = rows.ToDictionary(r => (r.Link.Url, r.Link.Name), r => r.Take);
+        var chosen = new Dictionary<(string, string), bool>();
+        foreach (var r in rows) chosen[(r.Link.Url, r.Link.Name)] = r.Take;
         rows = now.Links.Select(l => new DownloadLinkRow(l)).ToArray();
         foreach (var r in rows)
         {

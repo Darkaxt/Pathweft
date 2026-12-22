@@ -99,6 +99,10 @@ impl Api {
                     return Err("The folder must be a full path".into());
                 }
                 let a = self.links.add(session.take(&chosen), plan).await;
+                // The list has done its work; one with a link that failed stays for another try.
+                if a.errors.is_empty() {
+                    self.sessions.cancel(&id);
+                }
                 Ok(json!({ "gids": a.gids, "jobs": a.jobs, "errors": a.errors.into_iter().map(|(link, error, uncertain)| json!({ "link": link, "error": error, "uncertain": uncertain })).collect::<Vec<_>>() }))
             }
             "pathweft.jobs" => {

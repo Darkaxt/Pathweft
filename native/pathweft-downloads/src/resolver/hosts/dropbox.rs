@@ -72,6 +72,10 @@ impl Host for Dropbox {
         let html = resp.text();
         unlock_if_needed(web, &resp.url, &html, password).await?;
         let mut name = title(&html).map(clean_title);
+        // A dead link is answered with an ordinary page.
+        if name.as_deref() == Some("Error") {
+            return Err(Refusal::Gone);
+        }
         // Dropbox sends a folder as one ZIP file.
         if matches!(parts(url)[..], ["sh", ..] | ["scl", "fo", ..]) {
             name = name.map(|n| n + ".zip");
@@ -102,7 +106,7 @@ mod tests {
     async fn lists_file_password_and_builds_dl1() {
         let web = Pages::new([
             ("https://www.dropbox.com/scl/fi/abc/doc.pdf?rlkey=k1&dl=0", 200, "<title>Dropbox - doc.pdf - Simplify your life</title>"),
-            ("https://www.dropbox.com/scl/fi/gone/x.zip", 404, ""),
+            ("https://www.dropbox.com/scl/fi/gone/x.zip", 200, "<title>Dropbox - Error - Simplify your life</title>"),
             ("https://www.dropbox.com/scl/fi/pw1/s.zip?content_id=cid1", 200, r#"<form id="password-form"></form>"#),
             ("https://www.dropbox.com/sm/auth", 200, r#"{"status":"authed"}"#),
         ]);

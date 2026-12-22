@@ -69,6 +69,8 @@ internal sealed partial class LaptopControl : IDisposable
     {
         // The automatic parts need the laptop at service start; otherwise it is first looked at when somebody asks.
         if (Automatic) Guard("starting", () => { Detect(); Tick(start: true); });
+        // LN-13: the service was ended while a key was held.
+        if (File.Exists(HeldMark)) Guard("turning Fn lock back on", () => { Detect(); fnHeld = true; ReleaseFnHold(); });
         while (!stopped)
         {
             try
@@ -387,10 +389,14 @@ internal sealed partial class LaptopControl : IDisposable
             // Before the write: one that times out may have worked, and the release then puts it back.
             fnHeld = true;
             fnReleaseTries = 0;
+            try { File.WriteAllText(HeldMark, ""); } catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { }
             fnLock.Set("off");
         }
         catch (Exception ex) when (LenovoIo.Failed(ex)) { }
     }
+
+    /// There while Pathweft holds Fn lock off.
+    private string HeldMark => path + ".fn-held";
 
     private void ReleaseFnHold()
     {
@@ -405,7 +411,9 @@ internal sealed partial class LaptopControl : IDisposable
             if (++fnReleaseTries >= 5) { Failed("turning Fn lock back on", ex); return; }
             fnHeld = true;
             fnHoldDue = After(TimeSpan.FromSeconds(1));
+            return;
         }
+        try { File.Delete(HeldMark); } catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { }
     }
 
     private bool TryCommit(LaptopConfig next)
