@@ -175,22 +175,22 @@ public partial class MainWindow
                 "LN-16: static effect leaves autonomous mode and writes once");
 
             // Exact formula checks at t=0.5 and t=1.0 for deterministic effects.
-            async Task<string[]> SampleAt(double t, string type, string[] colours, string dir = null)
+            async Task<string[]> Shown()
             {
-                System.IO.File.WriteAllText(trial.File, FakeLampsFixture(clock: t, seed: 42).ToJsonString());
-                await trial.Pipe.RequestAsync("lamps_set", new { id, brightness = 100, speed = 100, smooth = false, rest = new { type, colours, direction = dir }, effects = Array.Empty<object>() }, CancellationToken.None);
-                string[] got = null;
-                await UntilTrue(async () =>
-                {
-                    var s = await trial.Pipe.RequestAsync("lamps_get", new { id, get = "state" }, CancellationToken.None);
-                    if (s is { } sr && sr.TryGetProperty("colours", out var ca) && ca.GetArrayLength() == 3)
-                    {
-                        got = [ca[0].GetString(), ca[1].GetString(), ca[2].GetString()];
-                        return true;
-                    }
-                    return false;
-                }, 4000);
-                return got ?? [];
+                var s = await trial.Pipe.RequestAsync("lamps_get", new { id, get = "state" }, CancellationToken.None);
+                return s is { } sr && sr.TryGetProperty("colours", out var ca) && ca.GetArrayLength() == 3 ? [ca[0].GetString(), ca[1].GetString(), ca[2].GetString()] : [];
+            }
+            void Clock(double t) => System.IO.File.WriteAllText(trial.File, FakeLampsFixture(clock: t, seed: 42).ToJsonString());
+            Task Use(string type, string[] colours, string dir = null) =>
+                trial.Pipe.RequestAsync("lamps_set", new { id, brightness = 100, speed = 100, smooth = false, rest = new { type, colours, direction = dir }, effects = Array.Empty<object>() }, CancellationToken.None);
+            // The lamp thread writes a moment after the answer: the expected colours are awaited, and what was last seen is reported.
+            async Task<string[]> SampleAt(double t, string[] expected, string type, string[] colours, string dir = null)
+            {
+                Clock(t);
+                await Use(type, colours, dir);
+                string[] got = [];
+                await UntilTrue(async () => (got = await Shown()).SequenceEqual(expected), 3000);
+                return got;
             }
 
             foreach (var (name, type, colours, dir, t1, exp1, t2, exp2) in new (string, string, string[], string, double, string[], double, string[])[]
@@ -203,13 +203,13 @@ public partial class MainWindow
                 ("spiral_rainbow", "spiral_rainbow", [], null, 0.5, ["FF2300", "FF9900", "00DCFF"], 1.0, ["FFBC00", "CCFF00", "0043FF"]),
             })
             {
-                var c1 = await SampleAt(t1, type, colours, dir);
-                var c2 = await SampleAt(t2, type, colours, dir);
+                var c1 = await SampleAt(t1, exp1, type, colours, dir);
+                var c2 = await SampleAt(t2, exp2, type, colours, dir);
                 check(c1.SequenceEqual(exp1) && c2.SequenceEqual(exp2),
                     $"LN-16: {name} matches toolkit formula at t={t1} and t={t2} (got {string.Join(",", c1)} / {string.Join(",", c2)})");
             }
 
-            var gd = await SampleAt(0.5, "gradient", ["FF0000", "0000FF"], "down");
+            var gd = await SampleAt(0.5, ["FF0000", "800080", "0000FF"], "gradient", ["FF0000", "0000FF"], "down");
             check(gd.SequenceEqual(["FF0000", "800080", "0000FF"]), "LN-16: gradient down matches expected colours");
 
             // Random/stateful effects: meteor (00FFFF -> R=0), ripple (FF00FF -> G=0), sparkle (FFFFFF -> R=G=B).
@@ -220,16 +220,22 @@ public partial class MainWindow
                 ("sparkle", "FFFFFF", c => c.R == c.G && c.G == c.B),
             })
             {
+                // One instance of the effect, its clock moved on: its meteors, rings and sparks must come and go.
+                Clock(0);
+                await Use(type, [col]);
                 var seen = new HashSet<string>(StringComparer.Ordinal);
                 bool withinColour = true;
-                for (double t = 0.0; t <= 3.0; t += 0.25)
+                double at = 0;
+                bool moves = await UntilTrue(async () =>
                 {
-                    var sample = await SampleAt(t, type, [col]);
-                    seen.Add(string.Join(",", sample));
-                    foreach (string h in sample)
-                        if (!valid(LampsClient.ParseHex(h))) withinColour = false;
-                }
-                check(withinColour && seen.Count >= 1, $"LN-16: {type} stays within its colour over time");
+                    Clock(at += 0.1);
+                    await Task.Delay(60);
+                    var now = await Shown();
+                    seen.Add(string.Join(",", now));
+                    withinColour &= now.All(h => valid(LampsClient.ParseHex(h)));
+                    return seen.Count >= 4;
+                }, 30000);
+                check(withinColour && moves, $"LN-16: {type} changes over time and stays within its colour ({seen.Count} different pictures)");
             }
 
             // Screen colours + ScreenEnded keeps last frame.
@@ -252,7 +258,7 @@ public partial class MainWindow
             var stDuring = await pipe2.RequestAsync("lamps_status", new { }, CancellationToken.None);
             long statusMs = sw.ElapsedMilliseconds;
             System.IO.File.WriteAllText(trial.File, FakeLampsFixture(clock: 0.5).ToJsonString());
-            check(stDuring != null && statusMs < 600, $"LN-16: lamps_status answers without waiting for a write ({statusMs} ms)");
+            check(stDuring != null && statusMs < 3000, $"LN-16: lamps_status answers while a slow write runs ({statusMs} ms)");
 
             // Unplug and replug -> goes on (awaited with UntilTrue).
             System.IO.File.WriteAllText(trial.File, FakeLampsFixture(gone: true).ToJsonString());

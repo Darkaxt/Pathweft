@@ -164,6 +164,6 @@ internal sealed record LampsAnswer(bool Ok, string Outcome, string Message)
         bool ok = r.TryGetProperty("ok", out var o) && o.ValueKind == JsonValueKind.True;
         string outcome = r.TryGetProperty("outcome", out var oc) && oc.ValueKind == JsonValueKind.String ? oc.GetString() : (ok ? "applied" : "failed");
         string msg = r.TryGetProperty("message", out var m) && m.ValueKind == JsonValueKind.String ? m.GetString() : "";
-        return new(ok, outcome, msg);
+        return new(ok && outcome is "applied" or "saved", outcome, msg);
     }
 }

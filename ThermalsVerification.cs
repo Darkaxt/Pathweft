@@ -717,6 +717,7 @@ public partial class MainWindow
             await VerifyKeyboardLightsAsync(root, exe, check);
             await VerifyLightScreenAsync(check);
             await VerifyKeyboardLightsUiAsync(root, check);
+            await VerifyLampsAsync(root, exe, check);
             await VerifyFirmwarePipeLargeImageAsync(check);
             VerifyCoolingTests(check);
             await VerifyCoolingTestLease(data, check);

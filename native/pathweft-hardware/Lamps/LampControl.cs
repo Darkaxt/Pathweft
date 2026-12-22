@@ -307,11 +307,9 @@ internal sealed class LampControl : IScreenLights, IDisposable
                 try
                 {
                     m.Handle = discovery.Open(m.Descriptor);
-                    m.FailCount = 0;
                     m.NextRetryStamp = 0;
-                    m.Error = null;
                     m.Dirty = true;
-                    log.Write($"Lamps: host control active ({m.Descriptor.Attributes.Kind}).");
+                    if (m.FailCount == 0) log.Write($"Lamps: host control active ({m.Descriptor.Attributes.Kind}).");
                 }
                 catch (Exception ex)
                 {
@@ -323,15 +321,19 @@ internal sealed class LampControl : IScreenLights, IDisposable
             bool animated;
             bool needsScreen;
             bool transitioning;
+            bool dirty;
             lock (sync)
             {
+                // Cleared before the effects are looked at: a change made during the write below is written next time.
+                dirty = m.Dirty;
+                m.Dirty = false;
                 animated = (m.RestEffect?.IsAnimated == true) || m.Overrides.Values.Any(e => e.IsAnimated);
                 needsScreen = (m.RestEffect?.NeedsScreen == true) || m.Overrides.Values.Any(e => e.NeedsScreen);
                 transitioning = m.Transitioning;
             }
 
             if (animated || transitioning) anyAnimated = true;
-            if (!m.Dirty && !animated && !transitioning && !(needsScreen && hadScreenDirty)) continue;
+            if (!dirty && !animated && !transitioning && !(needsScreen && hadScreenDirty)) continue;
 
             var lamps = m.Descriptor.Lamps;
             var colours = new LampRgb[lamps.Length];
@@ -358,7 +360,7 @@ internal sealed class LampControl : IScreenLights, IDisposable
                 }
             }
 
-            bool changed = m.Dirty || m.LastSent == null || !colours.AsSpan().SequenceEqual(m.LastSent);
+            bool changed = dirty || m.LastSent == null || !colours.AsSpan().SequenceEqual(m.LastSent);
             if (!changed) continue;
 
             if (!m.Handle.SetColours(colours))
@@ -367,11 +369,10 @@ internal sealed class LampControl : IScreenLights, IDisposable
                 ScheduleRetry(m, "The light device stopped answering.");
                 continue;
             }
-            lock (sync)
-            {
-                m.LastSent = colours;
-                m.Dirty = false;
-            }
+            // Only now it works: a device that opens but refuses colours is tried less and less often, and logged once.
+            m.FailCount = 0;
+            m.Error = null;
+            lock (sync) m.LastSent = colours;
         }
 
         return anyAnimated;
@@ -536,8 +537,9 @@ internal sealed class LampControl : IScreenLights, IDisposable
         }
     }
 
-    private static object Refused(string message) => new { ok = false, outcome = "refused", message };
-    private static object Failed(string message) => new { ok = false, outcome = "failed", message };
+    // An answer, as laptop_set's: ok says that the request was understood.
+    private static object Refused(string message) => new { ok = true, outcome = "refused", message };
+    private static object Failed(string message) => new { ok = true, outcome = "failed", message };
 
     private object Set(JsonElement request)
     {

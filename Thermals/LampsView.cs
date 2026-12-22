@@ -211,10 +211,8 @@ internal sealed class LampsView : ContentControl
         {
             bool anyOn = s.Devices.Any(d => d.On);
             globalPanel.Visibility = anyOn ? Visibility.Visible : Visibility.Collapsed;
-            brightnessSlider.Value = s.Brightness;
-            brightnessText.Text = $"{s.Brightness}%";
-            speedSlider.Value = s.Speed;
-            speedText.Text = $"{s.Speed}%";
+            if (!brightnessSlider.IsMouseCaptureWithin && !later.ContainsKey("brightness")) { brightnessSlider.Value = s.Brightness; brightnessText.Text = $"{s.Brightness}%"; }
+            if (!speedSlider.IsMouseCaptureWithin && !later.ContainsKey("speed")) { speedSlider.Value = s.Speed; speedText.Text = $"{s.Speed}%"; }
             smoothBox.IsChecked = s.Smooth;
 
             var keep = new HashSet<string>(s.Devices.Select(d => d.Id), StringComparer.Ordinal);
@@ -257,7 +255,7 @@ internal sealed class LampsView : ContentControl
         enable.Click += async (_, _) =>
         {
             if (filling) return;
-            await SendSetAsync(new { id = d.Id, on = enable.IsChecked == true });
+            await SendSetAsync(new { id = d.Id, on = enable.IsChecked == true }, effects: true);
             await RefreshAsync();
         };
         root.Children.Add(enable);
@@ -481,7 +479,7 @@ internal sealed class LampsView : ContentControl
             id,
             effects = effects.Select(e => new { type = e.Type, colours = e.Colours, direction = e.Direction, lamps = e.Lamps }).ToArray(),
             rest = new { type = rest.Type, colours = rest.Colours, direction = rest.Direction },
-        });
+        }, effects: true);
         using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(10));
         await LoadDeviceDetailsAsync(id, cts.Token);
     }
@@ -545,7 +543,8 @@ internal sealed class LampsView : ContentControl
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { ShowResult(ex.Message, "RiskHigh"); }
     }
 
-    async Task SendSetAsync(object fields)
+    /// effects: the effects in use change, so the helper is told whether one shows the screen (LN-14).
+    async Task SendSetAsync(object fields, bool effects = false)
     {
         try
         {
@@ -561,9 +560,9 @@ internal sealed class LampsView : ContentControl
             {
                 if (!string.IsNullOrEmpty(ans.Message)) ShowResult(ans.Message, "NetworkAllowed");
 #if DEBUG
-                if (SetForVerification == null)
+                if (SetForVerification != null) return;
 #endif
-                    _ = LightScreen.NoteAsync(CancellationToken.None);
+                if (effects) await LightScreen.NoteAsync(cts.Token);
             }
         }
         catch (Exception ex) when (ex is InvalidOperationException or OperationCanceledException)
