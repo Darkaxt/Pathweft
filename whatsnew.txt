@@ -1,6 +1,15 @@
 # The recent releases' notes, newest first, shown by What's new (WhatsNewWindow.cs); older ones are in whatsnew\*.txt.
 # "## version | date | title", then the notes: "- " a point, a line in ** ** a heading, anything else a paragraph.
 
+## 1.1.264 | 2026-12-23 | Keyboard lights, and a supported LibreOffice
+- **Keyboard lights** (Settings, Laptop, Keyboard, **Edit effects**): on a Lenovo laptop with a per-key keyboard, choose keys on a drawing of your keyboard and give them effects, colours, speed and direction, in each of the six profiles. The drawing shows the live colours. Import and Export use Lenovo Legion Toolkit's profile files.
+- **Screen colours**: an effect that carries the colours of your screen onto the keys, also while Pathweft's window is closed.
+- **Four-zone keyboards** have four presets: switch them in Settings, with the Quick controls tile or in an automation. Legion Toolkit's presets can be imported.
+- **Lights** (new page in Settings, on any PC): keyboards, mice and light bars that support Windows' Dynamic Lighting can get their effects from Pathweft. The page is there when such a device is; everything is off until you turn it on.
+- **Automations** can switch the keyboard's preset or load a light profile file.
+- **Previews**: the LibreOffice inside Pathweft, used for older and unusual Office files, is now 26.8.4, which still gets security fixes. Excel's table colours show again.
+- **Fixed**: an automation for "external display connected" could run once by itself after signing in.
+
 ## 1.1.263 | 2026-12-22 | Automations
 - **Settings, Automation** (off): Pathweft does things for you when something happens. Pick what starts it, such as the power adapter, a game, a program, locking the PC, the lid, a display, Wi-Fi, a time or no input for a while, and what it does: power mode, refresh rate, resolution, brightness, HDR, sound, Wi-Fi, cooler, run or close a program, and more. Works on any PC; a Lenovo laptop has its own events and steps too.
 - **Run by hand**: an automation without an event has a play button, and can be a tile in **Quick controls** and a line in the icon's menu.
