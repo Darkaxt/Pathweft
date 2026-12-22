@@ -1,14 +1,13 @@
-using System.IO;
 using System.Runtime.InteropServices;
-using FileExplorer.Thermals;
 
 namespace FileExplorer.Automations;
 
-// After Lenovo Legion Toolkit's ResolutionFeature.cs, DpiScaleFeature.cs, HDRFeature.cs, AutoColorManagementFeature.cs and
-// DisplayBrightnessController.cs (https://github.com/LenovoLegionToolkit-Team/LenovoLegionToolkit at ab16eb1b).
+// After Lenovo Legion Toolkit's RefreshRateFeature.cs, ResolutionFeature.cs, DpiScaleFeature.cs, HDRFeature.cs,
+// AutoColorManagementFeature.cs and DisplayBrightnessController.cs (https://github.com/LenovoLegionToolkit-Team/LenovoLegionToolkit at ab16eb1b).
 internal static class AutomationDisplay
 {
 #if DEBUG
+    internal static (int Now, int[] Rates)? RatesForVerification;
     internal static (int Width, int Height)[] ResolutionsForVerification;
     internal static int[] ScalesForVerification;
     internal static bool? BrightnessSupportedForVerification;
@@ -18,14 +17,46 @@ internal static class AutomationDisplay
 
     static readonly int[] ScaleTable = [100, 125, 150, 175, 200, 225, 250, 300, 350, 400, 450, 500];
 
+    internal static (int Now, int[] Rates)? Rates()
+    {
+#if DEBUG
+        if (AutomationSteps.CallsForVerification != null) return RatesForVerification;
+#endif
+        if (TargetDisplay() is not { } d || Mode(d.Device, Current) is not { } now) return null;
+        var rates = new SortedSet<int>();
+        for (int i = 0; Mode(d.Device, i) is { } m; i++)
+            if (m.Width == now.Width && m.Height == now.Height && m.BitsPerPel == now.BitsPerPel && (m.DisplayFlags & Interlaced) == 0 && m.Frequency > 1)
+                rates.Add(m.Frequency);
+        return (now.Frequency, [.. rates]);
+    }
+
+    internal static string SetRate(int rate)
+    {
+        if (rate <= 1) return "Choose a valid refresh rate.";
+        if (Rates() is not { } rates || !rates.Rates.Contains(rate)) return $"This display does not support {rate} Hz.";
+#if DEBUG
+        if (AutomationSteps.CallsForVerification != null)
+        {
+            AutomationSteps.CallsForVerification.Add($"display.rate {rate}");
+            return null;
+        }
+#endif
+        if (TargetDisplay() is not { } d || Mode(d.Device, Current) is not { } mode) return "No active display was found.";
+        if (mode.Frequency == rate) return null;
+        mode.Frequency = rate;
+        mode.Fields = FrequencyField;
+        int result = ChangeDisplaySettingsEx(d.Device, ref mode, IntPtr.Zero, UpdateRegistry, IntPtr.Zero);
+        return result == 0 ? null : $"Windows refused {rate} Hz (code {result}).";
+    }
+
     internal static (int Width, int Height)[] Resolutions()
     {
 #if DEBUG
         if (AutomationSteps.CallsForVerification != null) return ResolutionsForVerification ?? [];
 #endif
-        if (BuiltIn() is not { } b || Mode(b.Device, Current) is not { } now) return [];
+        if (TargetDisplay() is not { } d || Mode(d.Device, Current) is not { } now) return [];
         var list = new HashSet<(int Width, int Height)>();
-        for (int i = 0; Mode(b.Device, i) is { } m; i++)
+        for (int i = 0; Mode(d.Device, i) is { } m; i++)
             if (m.Width >= 800 && m.Height >= 600 && m.Frequency == now.Frequency && m.BitsPerPel == now.BitsPerPel && (m.DisplayFlags & Interlaced) == (now.DisplayFlags & Interlaced))
                 list.Add((m.Width, m.Height));
         return list.OrderByDescending(r => r.Width).ThenByDescending(r => r.Height).ToArray();
@@ -34,8 +65,7 @@ internal static class AutomationDisplay
     internal static string SetResolution(int width, int height)
     {
         if (width < 800 || height < 600) return "Choose a valid resolution.";
-        var available = Resolutions();
-        if (!available.Contains((width, height))) return $"This display does not support {width} x {height}.";
+        if (!Resolutions().Contains((width, height))) return $"This display does not support {width} x {height}.";
 #if DEBUG
         if (AutomationSteps.CallsForVerification != null)
         {
@@ -43,12 +73,12 @@ internal static class AutomationDisplay
             return null;
         }
 #endif
-        if (BuiltIn() is not { } b || Mode(b.Device, Current) is not { } mode) return "The built-in display was not found.";
+        if (TargetDisplay() is not { } d || Mode(d.Device, Current) is not { } mode) return "No active display was found.";
         if (mode.Width == width && mode.Height == height) return null;
         mode.Width = width;
         mode.Height = height;
         mode.Fields = WidthField | HeightField;
-        int result = ChangeDisplaySettingsEx(b.Device, ref mode, IntPtr.Zero, UpdateRegistry, IntPtr.Zero);
+        int result = ChangeDisplaySettingsEx(d.Device, ref mode, IntPtr.Zero, UpdateRegistry, IntPtr.Zero);
         return result == 0 ? null : $"Windows refused {width} x {height} (code {result}).";
     }
 
@@ -57,7 +87,7 @@ internal static class AutomationDisplay
 #if DEBUG
         if (AutomationSteps.CallsForVerification != null) return ScalesForVerification ?? [];
 #endif
-        if (BuiltIn() is not { } b || !TryGetDpiInfo(b, out int minRel, out int maxRel)) return [];
+        if (TargetDisplay() is not { } d || !TryGetDpiInfo(d, out int minRel, out int maxRel)) return [];
         int recommended = Math.Clamp(-minRel, 0, ScaleTable.Length - 1);
         int count = Math.Clamp(recommended + maxRel + 1, 0, ScaleTable.Length);
         return ScaleTable[..count];
@@ -65,8 +95,7 @@ internal static class AutomationDisplay
 
     internal static string SetDpiScale(int percent)
     {
-        var available = DpiScales();
-        if (!available.Contains(percent)) return $"This display does not support {percent}% scaling.";
+        if (!DpiScales().Contains(percent)) return $"This display does not support {percent}% scaling.";
 #if DEBUG
         if (AutomationSteps.CallsForVerification != null)
         {
@@ -74,13 +103,13 @@ internal static class AutomationDisplay
             return null;
         }
 #endif
-        if (BuiltIn() is not { } b || !TryGetDpiInfo(b, out int minRel, out int maxRel)) return "The built-in display was not found.";
+        if (TargetDisplay() is not { } d || !TryGetDpiInfo(d, out int minRel, out int maxRel)) return "No active display was found.";
         int recommended = Math.Clamp(-minRel, 0, ScaleTable.Length - 1);
         int index = Array.IndexOf(ScaleTable, percent);
         if (index < 0) return $"This display does not support {percent}% scaling.";
         int relative = index - recommended;
         if (relative < minRel || relative > maxRel) return $"This display does not support {percent}% scaling.";
-        var set = new SetDpiScaleInfo { Type = -4, Size = Marshal.SizeOf<SetDpiScaleInfo>(), Adapter = b.SourceAdapter, Id = b.SourceId, RelativeScale = relative };
+        var set = new SetDpiScaleInfo { Type = -4, Size = Marshal.SizeOf<SetDpiScaleInfo>(), Adapter = d.SourceAdapter, Id = d.SourceId, RelativeScale = relative };
         int result = DisplayConfigSetDeviceInfo(ref set);
         return result == 0 ? null : $"Windows refused {percent}% scaling (code {result}).";
     }
@@ -119,11 +148,11 @@ internal static class AutomationDisplay
 #if DEBUG
         if (AutomationSteps.CallsForVerification != null) return HdrSupportedForVerification == true;
 #endif
-        if (BuiltIn() is not { } b) return false;
-        var info2 = new AdvancedColorInfo2 { Type = 15, Size = Marshal.SizeOf<AdvancedColorInfo2>(), Adapter = b.TargetAdapter, Id = b.TargetId };
-        if (DisplayConfigGetDeviceInfo(ref info2) == 0) return (info2.Value & 1) != 0;
-        var info = new AdvancedColorInfo { Type = 9, Size = Marshal.SizeOf<AdvancedColorInfo>(), Adapter = b.TargetAdapter, Id = b.TargetId };
-        return DisplayConfigGetDeviceInfo(ref info) == 0 && (info.Value & 1) != 0;
+        if (TargetDisplay() is not { } d) return false;
+        var info2 = new AdvancedColorInfo2 { Type = 15, Size = Marshal.SizeOf<AdvancedColorInfo2>(), Adapter = d.TargetAdapter, Id = d.TargetId };
+        if (DisplayConfigGetDeviceInfo(ref info2) == 0) return (info2.Value & HdrSupportedBit) != 0;
+        var info = new AdvancedColorInfo { Type = 9, Size = Marshal.SizeOf<AdvancedColorInfo>(), Adapter = d.TargetAdapter, Id = d.TargetId };
+        return DisplayConfigGetDeviceInfo(ref info) == 0 && (info.Value & 1u) != 0;
     }
 
     internal static string SetHdr(bool on)
@@ -136,17 +165,17 @@ internal static class AutomationDisplay
             return null;
         }
 #endif
-        if (BuiltIn() is not { } b) return "The built-in display was not found.";
-        int? rate = DisplayActions.Rates()?.Now;
-        var set2 = new SetColorState { Type = 16, Size = Marshal.SizeOf<SetColorState>(), Adapter = b.TargetAdapter, Id = b.TargetId, Value = on ? 1u : 0u };
+        if (TargetDisplay() is not { } d) return "No active display was found.";
+        int? rate = Rates()?.Now;
+        var set2 = new SetColorState { Type = 16, Size = Marshal.SizeOf<SetColorState>(), Adapter = d.TargetAdapter, Id = d.TargetId, Value = on ? 1u : 0u };
         int result = DisplayConfigSetDeviceInfo(ref set2);
         if (result != 0)
         {
-            var set1 = new SetColorState { Type = 10, Size = Marshal.SizeOf<SetColorState>(), Adapter = b.TargetAdapter, Id = b.TargetId, Value = on ? 1u : 0u };
+            var set1 = new SetColorState { Type = 10, Size = Marshal.SizeOf<SetColorState>(), Adapter = d.TargetAdapter, Id = d.TargetId, Value = on ? 1u : 0u };
             result = DisplayConfigSetDeviceInfo(ref set1);
         }
         if (result != 0) return $"Windows refused to turn HDR {(on ? "on" : "off")} (code {result}).";
-        if (rate is int hz) DisplayActions.SetRate(hz);
+        if (rate is int hz) SetRate(hz);
         return null;
     }
 
@@ -155,9 +184,9 @@ internal static class AutomationDisplay
 #if DEBUG
         if (AutomationSteps.CallsForVerification != null) return AutoColourSupportedForVerification == true;
 #endif
-        if (BuiltIn() is not { } b) return false;
-        var info2 = new AdvancedColorInfo2 { Type = 15, Size = Marshal.SizeOf<AdvancedColorInfo2>(), Adapter = b.TargetAdapter, Id = b.TargetId };
-        return DisplayConfigGetDeviceInfo(ref info2) == 0 && (info2.Value & 4) != 0;
+        if (TargetDisplay() is not { } d) return false;
+        var info2 = new AdvancedColorInfo2 { Type = 15, Size = Marshal.SizeOf<AdvancedColorInfo2>(), Adapter = d.TargetAdapter, Id = d.TargetId };
+        return DisplayConfigGetDeviceInfo(ref info2) == 0 && (info2.Value & WideColorSupportedBit) != 0;
     }
 
     internal static string SetAutoColour(bool on)
@@ -170,18 +199,18 @@ internal static class AutomationDisplay
             return null;
         }
 #endif
-        if (BuiltIn() is not { } b) return "The built-in display was not found.";
-        int? rate = DisplayActions.Rates()?.Now;
-        var set = new SetColorState { Type = 17, Size = Marshal.SizeOf<SetColorState>(), Adapter = b.TargetAdapter, Id = b.TargetId, Value = on ? 1u : 0u };
+        if (TargetDisplay() is not { } d) return "No active display was found.";
+        int? rate = Rates()?.Now;
+        var set = new SetColorState { Type = 17, Size = Marshal.SizeOf<SetColorState>(), Adapter = d.TargetAdapter, Id = d.TargetId, Value = on ? 1u : 0u };
         int result = DisplayConfigSetDeviceInfo(ref set);
         if (result != 0) return $"Windows refused to turn automatic colour management {(on ? "on" : "off")} (code {result}).";
-        if (rate is int hz) DisplayActions.SetRate(hz);
+        if (rate is int hz) SetRate(hz);
         return null;
     }
 
-    static bool TryGetDpiInfo(BuiltInDisplay b, out int minRel, out int maxRel)
+    static bool TryGetDpiInfo(DisplayTarget d, out int minRel, out int maxRel)
     {
-        var info = new GetDpiScaleInfo { Type = -3, Size = Marshal.SizeOf<GetDpiScaleInfo>(), Adapter = b.SourceAdapter, Id = b.SourceId };
+        var info = new GetDpiScaleInfo { Type = -3, Size = Marshal.SizeOf<GetDpiScaleInfo>(), Adapter = d.SourceAdapter, Id = d.SourceId };
         if (DisplayConfigGetDeviceInfo(ref info) != 0) { minRel = maxRel = 0; return false; }
         minRel = info.MinRelative;
         maxRel = info.MaxRelative;
@@ -194,23 +223,36 @@ internal static class AutomationDisplay
         return h.IsInvalid ? null : h;
     }
 
-    readonly record struct BuiltInDisplay(string Device, long SourceAdapter, uint SourceId, long TargetAdapter, uint TargetId);
+    readonly record struct DisplayTarget(string Device, long SourceAdapter, uint SourceId, long TargetAdapter, uint TargetId);
 
-    static BuiltInDisplay? BuiltIn()
+    // Built-in display first, else the primary display (source mode at position 0,0) so desktop PCs are supported too.
+    static DisplayTarget? TargetDisplay()
     {
         const uint onlyActive = 2;
         if (GetDisplayConfigBufferSizes(onlyActive, out uint paths, out uint modes) != 0) return null;
         var path = new PathInfo[paths];
         var mode = new byte[modes * 64];
         if (QueryDisplayConfig(onlyActive, ref paths, path, ref modes, mode, IntPtr.Zero) != 0) return null;
+        DisplayTarget? primary = null;
         foreach (var p in path.Take((int)paths))
         {
-            if (p.TargetTechnology is not (0x80000000 or 11 or 13)) continue;
             var name = new SourceName { Type = 1, Size = Marshal.SizeOf<SourceName>(), Adapter = p.SourceAdapter, Id = p.SourceId };
-            if (DisplayConfigGetDeviceInfo(ref name) == 0)
-                return new(name.Device, p.SourceAdapter, p.SourceId, p.TargetAdapter, p.TargetId);
+            if (DisplayConfigGetDeviceInfo(ref name) != 0) continue;
+            var target = new DisplayTarget(name.Device, p.SourceAdapter, p.SourceId, p.TargetAdapter, p.TargetId);
+            if (p.TargetTechnology is 0x80000000 or 11 or 13) return target;
+            if (primary == null && IsPrimarySource(mode, modes, p.SourceMode)) primary = target;
         }
-        return null;
+        return primary;
+    }
+
+    static bool IsPrimarySource(byte[] modeBytes, uint modeCount, uint sourceModeIndex)
+    {
+        if (sourceModeIndex >= modeCount) return false;
+        int offset = (int)sourceModeIndex * 64;
+        // DISPLAYCONFIG_MODE_INFO: infoType at +0 (1 = SOURCE); DISPLAYCONFIG_SOURCE_MODE.position (x, y) at +28 and +32.
+        return BitConverter.ToInt32(modeBytes, offset) == 1
+            && BitConverter.ToInt32(modeBytes, offset + 28) == 0
+            && BitConverter.ToInt32(modeBytes, offset + 32) == 0;
     }
 
     static DevMode? Mode(string device, int index)
@@ -219,8 +261,10 @@ internal static class AutomationDisplay
         return EnumDisplaySettingsEx(device, index, ref mode, 0) ? mode : null;
     }
 
-    const int Current = -1, UpdateRegistry = 1, Interlaced = 2, WidthField = 0x80000, HeightField = 0x100000;
+    const int Current = -1, UpdateRegistry = 1, Interlaced = 2, WidthField = 0x80000, HeightField = 0x100000, FrequencyField = 0x400000;
     const uint IoctlQueryBrightness = 0x00230494, IoctlSetBrightness = 0x0023049C;
+    // DISPLAYCONFIG_GET_ADVANCED_COLOR_INFO_2.value bits (wingdi.h): bit 4 = highDynamicRangeSupported, bit 6 = wideColorSupported.
+    const uint HdrSupportedBit = 1u << 4, WideColorSupportedBit = 1u << 6;
 
     [StructLayout(LayoutKind.Sequential, Pack = 4)]
     struct PathInfo
@@ -238,7 +282,7 @@ internal static class AutomationDisplay
     [StructLayout(LayoutKind.Sequential, Pack = 4)]
     struct AdvancedColorInfo { public int Type, Size; public long Adapter; public uint Id; public uint Value; public int ColorEncoding, BitsPerColorChannel; }
     [StructLayout(LayoutKind.Sequential, Pack = 4)]
-    struct AdvancedColorInfo2 { public int Type, Size; public long Adapter; public uint Id; public int ColorMode; public uint Value; public int ColorEncoding, BitsPerColorChannel; }
+    struct AdvancedColorInfo2 { public int Type, Size; public long Adapter; public uint Id; public uint Value; public int ColorEncoding, BitsPerColorChannel, ActiveColorMode; }
     [StructLayout(LayoutKind.Sequential, Pack = 4)]
     struct SetColorState { public int Type, Size; public long Adapter; public uint Id; public uint Value; }
     [StructLayout(LayoutKind.Sequential, Pack = 1)]

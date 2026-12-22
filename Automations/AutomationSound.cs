@@ -41,7 +41,7 @@ internal static class AutomationSound
 #if DEBUG
         if (AutomationSteps.CallsForVerification != null) return HasSpeakersForVerification == true;
 #endif
-        return CountEndpoints(FlowRender) > 0;
+        return WithDefaultRenderEndpoint(_ => 0);
     }
 
     internal static string SetSpeakersMuted(bool mute)
@@ -54,7 +54,7 @@ internal static class AutomationSound
             return null;
         }
 #endif
-        return ForEachEndpoint(FlowRender, v => v.SetMute(mute, Guid.Empty)) ? null : "The speaker state could not be changed.";
+        return WithDefaultRenderEndpoint(v => v.SetMute(mute, Guid.Empty)) ? null : "The speaker state could not be changed.";
     }
 
     internal static string SetVolume(int percent)
@@ -69,7 +69,7 @@ internal static class AutomationSound
         }
 #endif
         float scalar = Math.Clamp(percent / 100f, 0f, 1f);
-        return ForEachEndpoint(FlowRender, v => v.SetMasterVolumeLevelScalar(scalar, Guid.Empty)) ? null : "The speaker volume could not be changed.";
+        return WithDefaultRenderEndpoint(v => v.SetMasterVolumeLevelScalar(scalar, Guid.Empty)) ? null : "The speaker volume could not be changed.";
     }
 
     internal static async Task<string> PlayAsync(string path, CancellationToken cancel)
@@ -104,7 +104,30 @@ internal static class AutomationSound
             }
             finally { Marshal.ReleaseComObject(enumerator); }
         }
-        catch { return 0; }
+        catch (Exception ex) when (ex is COMException or InvalidOperationException or DllNotFoundException or EntryPointNotFoundException) { return 0; }
+    }
+
+    static bool WithDefaultRenderEndpoint(Func<IAudioEndpointVolume, int> apply)
+    {
+        try
+        {
+            var enumerator = CreateEnumerator();
+            if (enumerator == null) return false;
+            try
+            {
+                if (enumerator.GetDefaultAudioEndpoint(FlowRender, RoleMultimedia, out var device) != 0 || device == null) return false;
+                try
+                {
+                    Guid iid = typeof(IAudioEndpointVolume).GUID;
+                    if (device.Activate(ref iid, ClsctxAll, IntPtr.Zero, out var obj) != 0 || obj is not IAudioEndpointVolume volume) return false;
+                    try { return apply(volume) == 0; }
+                    finally { Marshal.ReleaseComObject(volume); }
+                }
+                finally { Marshal.ReleaseComObject(device); }
+            }
+            finally { Marshal.ReleaseComObject(enumerator); }
+        }
+        catch (Exception ex) when (ex is COMException or InvalidOperationException or DllNotFoundException or EntryPointNotFoundException) { return false; }
     }
 
     static bool ForEachEndpoint(int flow, Func<IAudioEndpointVolume, int> apply)
@@ -138,7 +161,7 @@ internal static class AutomationSound
             }
             finally { Marshal.ReleaseComObject(enumerator); }
         }
-        catch { return false; }
+        catch (Exception ex) when (ex is COMException or InvalidOperationException or DllNotFoundException or EntryPointNotFoundException) { return false; }
     }
 
     static IMMDeviceEnumerator CreateEnumerator()
@@ -147,7 +170,7 @@ internal static class AutomationSound
         return type != null ? Activator.CreateInstance(type) as IMMDeviceEnumerator : null;
     }
 
-    const int FlowRender = 0, FlowCapture = 1;
+    const int FlowRender = 0, FlowCapture = 1, RoleMultimedia = 1;
     const uint DeviceStateActive = 1, ClsctxAll = 23;
     const uint SndSync = 0x0, SndNoDefault = 0x2, SndFilename = 0x20000;
     static readonly Guid MmDeviceEnumeratorClsid = new("BCDE0395-E52F-467C-8E3D-C4579291692E");
@@ -156,6 +179,7 @@ internal static class AutomationSound
     interface IMMDeviceEnumerator
     {
         [PreserveSig] int EnumAudioEndpoints(int dataFlow, uint stateMask, out IMMDeviceCollection devices);
+        [PreserveSig] int GetDefaultAudioEndpoint(int dataFlow, int role, out IMMDevice device);
     }
     [ComImport, Guid("0BD7A1BE-7A1A-44DB-8397-CC5392387B5E"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
     interface IMMDeviceCollection

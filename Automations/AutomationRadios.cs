@@ -1,3 +1,4 @@
+using System.ComponentModel;
 using System.Runtime.InteropServices;
 
 namespace FileExplorer.Automations;
@@ -64,7 +65,7 @@ internal static class AutomationRadios
             try { return manager.GetSystemRadioState(out _, out _, out _) == 0; }
             finally { Marshal.ReleaseComObject(manager); }
         }
-        catch { return false; }
+        catch (Exception ex) when (ex is COMException or InvalidOperationException or DllNotFoundException or EntryPointNotFoundException) { return false; }
     }
 
     internal static string SetAirplaneMode(bool on)
@@ -91,7 +92,7 @@ internal static class AutomationRadios
             }
             finally { Marshal.ReleaseComObject(manager); }
         }
-        catch (Exception ex) { return $"Airplane mode could not be changed: {ex.Message}"; }
+        catch (Exception ex) when (ex is COMException or InvalidOperationException or Win32Exception) { return $"Airplane mode could not be changed: {ex.Message}"; }
     }
 
     static bool WithWlanInterfaces(Func<IntPtr, Guid[], bool> work)
@@ -118,10 +119,11 @@ internal static class AutomationRadios
             }
             finally { WlanCloseHandle(handle, IntPtr.Zero); }
         }
-        catch { return false; }
+        catch (Exception ex) when (ex is DllNotFoundException or EntryPointNotFoundException or Win32Exception or InvalidOperationException) { return false; }
     }
 
-    const uint OpcodeRadioState = 6;
+    // wlan_intf_opcode_radio_state (wlanapi.h)
+    const uint OpcodeRadioState = 4;
     static readonly Guid RadioManagerClsid = new("581333F6-28DB-41BE-BC7A-FF201F12F3F6");
 
     [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]

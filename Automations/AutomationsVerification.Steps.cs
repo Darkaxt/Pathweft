@@ -14,8 +14,8 @@ internal static partial class AutomationsVerification
         var notices = new List<string>();
         AutomationSteps.CallsForVerification = calls;
         DisplayActions.CallsForVerification = calls;
-        DisplayActions.RatesForVerification = (60, [60, 144, 240]);
         DisplayActions.TouchpadForVerification = false;
+        AutomationDisplay.RatesForVerification = (60, [60, 144, 240]);
         AutomationDisplay.ResolutionsForVerification = [(2560, 1600), (1920, 1200)];
         AutomationDisplay.ScalesForVerification = [100, 125, 150, 200];
         AutomationDisplay.BrightnessSupportedForVerification = true;
@@ -28,6 +28,9 @@ internal static partial class AutomationsVerification
         AutomationRadios.HasAirplaneModeForVerification = true;
         AutomationPrograms.ProgramExistsForVerification = p => p == @"C:\Tools\demo.exe";
         AutomationPrograms.ProgramRunningForVerification = p => p == "demo";
+        AutomationPrograms.ElevatedForVerification = false;
+        AutomationPrograms.RunWin32ErrorForVerification = null;
+        AutomationPrograms.CloseNoWindowForVerification = false;
         AutomationPrograms.CloseRefusesForVerification = false;
 
         var presets = new LaptopPresetInfo[]
@@ -46,7 +49,6 @@ internal static partial class AutomationsVerification
             Keyboard: new("keys", 5, 1, null, 0, 0, null), PrecisionTouchpad: true,
             Config: new(false, true, false, "balance", "quiet", false, [], "p1", presets),
             PresetState: "applied", PresetFailed: [], Error: null);
-        AutomationSteps.LaptopForVerification = laptop;
         AutomationSteps.LaptopResultForVerification = (fields, _) =>
         {
             string s = fields?.ToString() ?? "";
@@ -62,11 +64,12 @@ internal static partial class AutomationsVerification
             Lights: "off", LightSpeed: "medium", Brightness: 100, Colours: [], Bands: [],
             GearLight: false, PowerOnStart: false, SmartStartStop: "off", SuspendTurnOff: false,
             Imported: null, LaptopFollow: false, Learning: false, LearningBias: "balanced", Raw: default);
-        AutomationSteps.CoolerForVerification = new CoolerInfo(
+        var cooler = new CoolerInfo(
             Enabled: true, State: "connected", Error: null, ThrmRunning: false, Model: "BS2 Pro", Firmware: "1.0",
             Tier: 1, CurrentRpm: 2000, TargetRpm: 2000, Realtime: true, Gear: "standard", ControlTemp: 55,
             CommandedRpm: 2000, LightBand: null, GearTable: [], Config: coolerConfig, Laptop: null,
             LearnedAt: null, Raw: default, TopRpm: 4000, GearLimit: 3);
+        AutomationDevices.SetForVerification(laptop, cooler);
         AutomationSteps.CoolerResultForVerification = _ => new CoolerAnswer("applied", null, coolerConfig);
 
         var run = new AutomationRun(
@@ -76,8 +79,12 @@ internal static partial class AutomationsVerification
 
         try
         {
-            check(AutomationSteps.Kinds.Length == 25, $"Expected 25 step kinds, got {AutomationSteps.Kinds.Length}.");
+            int expectedKinds = 24 + LaptopClient.Switches.Length;
+            check(AutomationSteps.Kinds.Length == expectedKinds, $"Expected {expectedKinds} step kinds, got {AutomationSteps.Kinds.Length}.");
             check(AutomationSteps.Of("laptop.mode") != null && AutomationSteps.Of("unknown.step") == null, "Of() lookup works.");
+            check(AutomationSteps.Of("laptop.switch.graphics")?.Disturbs == true, "Graphics switch is marked Disturbs.");
+            check(AutomationSteps.Of("laptop.switch.charging")?.Disturbs == false, "Charging switch is not marked Disturbs.");
+            check(AutomationSteps.Of("laptop.switch.overdrive")?.Available() == false, "Unavailable switch is not offered.");
 
             var cases = new (string Id, Dictionary<string, string> Good, string ExpectedCall, Dictionary<string, string> Bad)[]
             {
@@ -85,7 +92,8 @@ internal static partial class AutomationsVerification
                 ("laptop.preset", new() { ["preset"] = "p2" }, "laptop.preset p2", new() { ["preset"] = "missing" }),
                 ("laptop.preset_next", new(), "laptop.preset_next p2", null),
                 ("laptop.full_speed", new() { ["state"] = "on" }, "laptop.full_speed on", new() { ["state"] = "turbo" }),
-                ("laptop.switch", new() { ["feature"] = "charging", ["value"] = "conservation" }, "laptop.switch charging=conservation", new() { ["feature"] = "charging", ["value"] = "invalid" }),
+                ("laptop.switch.charging", new() { ["value"] = "conservation" }, "laptop.switch.charging conservation", new() { ["value"] = "invalid" }),
+                ("laptop.switch.touchpad_lock", new() { ["value"] = "on" }, "laptop.switch.touchpad_lock on", new() { ["value"] = "invalid" }),
                 ("laptop.keyboard", new() { ["level"] = "b9" }, "laptop.keyboard b9", new() { ["level"] = "b99" }),
                 ("display.rate", new() { ["rate"] = "144" }, "display.rate 144", new() { ["rate"] = "360" }),
                 ("display.resolution", new() { ["resolution"] = "1920x1200" }, "display.resolution 1920x1200", new() { ["resolution"] = "3840x2160" }),
@@ -126,13 +134,45 @@ internal static partial class AutomationsVerification
                 }
             }
 
-            // Graphics mode change says a restart is needed.
-            string gfxMsg = await AutomationSteps.Of("laptop.switch").RunAsync(
-                new AutomationPart("laptop.switch", new() { ["feature"] = "graphics", ["value"] = "discrete" }), run, CancellationToken.None).ConfigureAwait(false);
-            check(gfxMsg != null && gfxMsg.Contains("restart", StringComparison.OrdinalIgnoreCase), $"Graphics switch reports restart needed: {gfxMsg}");
+            // Missing numbers use their fallback.
+            calls.Clear();
+            check(await AutomationSteps.Of("display.brightness").RunAsync(new AutomationPart("display.brightness"), run, CancellationToken.None).ConfigureAwait(false) == null
+                && calls.Contains("display.brightness 50"), "Missing brightness uses fallback 50.");
+            calls.Clear();
+            check(await AutomationSteps.Of("sound.volume").RunAsync(new AutomationPart("sound.volume"), run, CancellationToken.None).ConfigureAwait(false) == null
+                && calls.Contains("sound.volume 50"), "Missing volume uses fallback 50.");
+            calls.Clear();
+            check(await AutomationSteps.Of("wait").RunAsync(new AutomationPart("wait"), run, CancellationToken.None).ConfigureAwait(false) == null
+                && calls.Contains("wait 5"), "Missing wait uses fallback 5.");
+
+            // Graphics mode change notifies about restart and succeeds (returns null).
+            notices.Clear();
+            string gfxErr = await AutomationSteps.Of("laptop.switch.graphics").RunAsync(
+                new AutomationPart("laptop.switch.graphics", new() { ["value"] = "discrete" }), run, CancellationToken.None).ConfigureAwait(false);
+            check(gfxErr == null && notices.Any(n => n == "Graphics mode changes when you restart the PC."),
+                $"Graphics switch succeeded with restart notice (err={gfxErr ?? "null"}, notices={string.Join("; ", notices)}).");
+
+            // Elevated program.run and error 740 refusals, and program.close with no visible window.
+            AutomationPrograms.ElevatedForVerification = true;
+            string elevErr = await AutomationSteps.Of("program.run").RunAsync(
+                new AutomationPart("program.run", new() { ["file"] = @"C:\Tools\demo.exe" }), run, CancellationToken.None).ConfigureAwait(false);
+            check(elevErr != null && elevErr.Contains("administrator", StringComparison.OrdinalIgnoreCase), $"Elevated run refused: {elevErr}");
+            AutomationPrograms.ElevatedForVerification = false;
+
+            AutomationPrograms.RunWin32ErrorForVerification = 740;
+            string reqElevErr = await AutomationSteps.Of("program.run").RunAsync(
+                new AutomationPart("program.run", new() { ["file"] = @"C:\Tools\demo.exe" }), run, CancellationToken.None).ConfigureAwait(false);
+            check(reqElevErr != null && reqElevErr.Contains("administrator rights", StringComparison.OrdinalIgnoreCase), $"Error 740 refused: {reqElevErr}");
+            AutomationPrograms.RunWin32ErrorForVerification = null;
+
+            AutomationPrograms.CloseNoWindowForVerification = true;
+            string noWinErr = await AutomationSteps.Of("program.close").RunAsync(
+                new AutomationPart("program.close", new() { ["program"] = "demo" }), run, CancellationToken.None).ConfigureAwait(false);
+            check(noWinErr == "The program has no window to close.", $"No-window close reported: {noWinErr}");
+            AutomationPrograms.CloseNoWindowForVerification = false;
 
             // Laptop steps are refused while another tool holds the laptop.
-            AutomationSteps.LaptopForVerification = laptop with { Tools = ["Lenovo Legion Toolkit"] };
+            AutomationDevices.SetForVerification(laptop with { Tools = ["Lenovo Legion Toolkit"] }, cooler);
             string heldErr = await AutomationSteps.Of("laptop.mode").RunAsync(
                 new AutomationPart("laptop.mode", new() { ["mode"] = "quiet" }), run, CancellationToken.None).ConfigureAwait(false);
             check(heldErr != null && heldErr.Contains("Lenovo Legion Toolkit", StringComparison.Ordinal), $"Holder refusal reported: {heldErr}");
@@ -148,13 +188,12 @@ internal static partial class AutomationsVerification
         finally
         {
             AutomationSteps.CallsForVerification = null;
-            AutomationSteps.LaptopForVerification = null;
-            AutomationSteps.CoolerForVerification = null;
             AutomationSteps.LaptopResultForVerification = null;
             AutomationSteps.CoolerResultForVerification = null;
+            AutomationDevices.SetForVerification(null, null);
             DisplayActions.CallsForVerification = null;
-            DisplayActions.RatesForVerification = null;
             DisplayActions.TouchpadForVerification = null;
+            AutomationDisplay.RatesForVerification = null;
             AutomationDisplay.ResolutionsForVerification = null;
             AutomationDisplay.ScalesForVerification = null;
             AutomationDisplay.BrightnessSupportedForVerification = null;
@@ -167,6 +206,9 @@ internal static partial class AutomationsVerification
             AutomationRadios.HasAirplaneModeForVerification = null;
             AutomationPrograms.ProgramExistsForVerification = null;
             AutomationPrograms.ProgramRunningForVerification = null;
+            AutomationPrograms.ElevatedForVerification = null;
+            AutomationPrograms.RunWin32ErrorForVerification = null;
+            AutomationPrograms.CloseNoWindowForVerification = false;
             AutomationPrograms.CloseRefusesForVerification = false;
         }
     }
