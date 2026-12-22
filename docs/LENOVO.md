@@ -29,6 +29,23 @@ cooler) is the first Lenovo control and lives in THERMALS.md.
 | LN4 | Lenovo driver and BIOS updates for the machine in Maintenance, Packages, with the same review as the other package managers. |
 | LN5 | Retirement: a parity checklist against the toolkit; retiring it (and Lenovo's other resident helpers) is the owner's call once the list is complete. |
 
+## Completion rule (binding, 2026-12-22)
+
+Owner, on 2026-12-22, when the next stage was announced: "does it means you have finished with Lenovo Legion Toolkit
+and I should disable that program?". The same day he asked the auditor to compare the two feature by feature and to
+keep Pathweft from ignoring what is missing (request passed on by the auditor).
+
+- The audit compares the toolkit at ab16eb1b with v1.1.260, one item per workflow (not per class or file), and is
+  tracked under issue 62. Until it is filed, the parity checklist below is a draft: it missed at least one workflow
+  (Fn lock released while a modifier is held, now LN-13).
+- Every audited workflow ends in exactly one state: **shipped** (release and evidence), **open** (a named requirement,
+  issue or stage), or **excluded** (with the reason and who decided). An exclusion is not a match and is never counted
+  as one; a workflow checked only against the fake firmware says so.
+- Issue 62 and LN5 stay open, and no text, release note or reply calls Pathweft a replacement for the toolkit or
+  suggests retiring it, while any workflow has no state or any required one is open.
+- Until then an answer about disabling the toolkit names what would be lost, item by item.
+- The audit's reference goes into the brief of S232 and of every later Lenovo stage.
+
 ## Requirements (spec 1.220, stage S230)
 
 Owner (2026-12-21): "go ahead with the next deliverable". Ported from Lenovo Legion Toolkit
@@ -49,6 +66,12 @@ SpectrumKeyboard, System/Management, System/Drivers, Utils/Compatibility.
 | LN-09 | Quick controls tiles (QUICK-01): Power mode (chevron: the modes), Custom preset (chevron: the presets), Battery charging, Graphics mode, Overdrive, Fn lock, Windows key, Touchpad, Keyboard backlight, Refresh rate, Turn off displays. Each uses the same paths as the tab, appears only when supported, and new tiles are added at the end of a saved layout. |
 | LN-10 | MCP: get_laptop (mode, switches, preset values, limits) and set_laptop (mode, one switch, or a preset by name) through the existing review window. No serial number, model or machine type in the answers, the service log or the diagnostics ZIP. |
 | LN-11 | Safety. Only the hardware service writes to the firmware, one change at a time on its own thread, each logged by name and result. Nothing is written until the owner clicks or turns an automatic part on. Tests and verification use the fake firmware only (`--laptop-host-fake`), which records each WMI call, driver code and HID report; a console instance without it reports no laptop. |
+
+Stage S231 adds (toolkit: Controllers/SmartFnLockController.cs):
+
+| ID | Requirement |
+| --- | --- |
+| LN-13 | Fn lock released while a modifier is held. Under Fn lock in Settings, Laptop, a dropdown Release while held (Off by default; Ctrl; Shift; Alt; and their combinations as check items), shown only where Fn lock is supported. While Fn lock is on and a chosen key has been held for 180 ms, Fn lock goes off, so that key works with F1 to F12; releasing it puts Fn lock back within 150 ms. A shorter press changes nothing. Pathweft's helper listens on the key hook it already has and the hardware service writes; Fn lock comes back on by itself when the helper stops, crashes or loses the release (sleep, lock screen, an elevated prompt), and one turned off by hand meanwhile stays off. It waits while Lenovo Legion Toolkit or Vantage runs (LN-08), and the held changes are not logged one by one. Acceptance (thermals scenario, fake firmware, keys fed to the handler and never sent to Windows): a 100 ms press writes nothing; a held key writes off, then on at release; a helper that goes silent gets it back on; Fn lock off writes nothing; the toolkit running writes nothing. |
 
 Deferred to stage S232 (named, required): LN-12, the per-key keyboard effects editor (the toolkit's effect list per
 profile, key selection, import and export of its profile files); LN3 automation; LN4 Lenovo updates; LN5 parity.
@@ -85,7 +108,8 @@ active, presets:[{id, name, values:{limit id: value}, fan_table, full_speed}]}, 
 
 ## Parity checklist
 
-Ticked as the stages land; compared with the toolkit's Features, Controllers and Automation at ab16eb1b.
+Draft, ticked as the stages land; the feature audit under issue 62 replaces it (see Completion rule). Nothing here has been confirmed on real
+firmware yet beyond reads. Compared with the toolkit's Features, Controllers and Automation at ab16eb1b.
 
 | Toolkit | Pathweft |
 | --- | --- |
@@ -97,6 +121,7 @@ Ticked as the stages land; compared with the toolkit's Features, Controllers and
 | White, four-zone and per-key keyboards | LN-06 (1.1.259); the per-key effects editor: LN-12, S232 |
 | Refresh rate, turn off displays | LN-07 (1.1.259); dynamic refresh rate, HDR, resolution and scaling: Windows' own settings |
 | Quick actions | LN-09 tiles (1.1.259) |
+| Fn lock released while Ctrl, Shift or Alt is held | LN-13, S231 |
 | Other automation, game detection, macros | LN3, S232 |
 | Driver and BIOS updates | LN4, S232 |
 | GPU overclock, CPU undervolt, range offsets, boot logo | not included |
