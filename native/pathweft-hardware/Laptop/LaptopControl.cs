@@ -62,7 +62,7 @@ internal sealed partial class LaptopControl : IDisposable
         thread.Start();
     }
 
-    private bool Automatic => config.KeepPreset || config.SourceRule || config.WindowsMode || config.Zones != null;
+    private bool Automatic => config.KeepPreset || config.SourceRule || config.WindowsMode || config.ZonePresets != null;
     private bool HasHold => fnHoldDue != 0 || fnHeld;
 
     private void Loop()
@@ -84,6 +84,7 @@ internal sealed partial class LaptopControl : IDisposable
             catch (InvalidOperationException) when (work.IsAddingCompleted) { break; }
         }
         if (fnHeld) Guard("releasing Fn hold", ReleaseFnHold);
+        StopScreenIfRunning();
         watch?.Dispose();
         keyboard?.Dispose();
         host.Dispose();
@@ -150,7 +151,7 @@ internal sealed partial class LaptopControl : IDisposable
         CheckHolder();
         bool settled = Due(ref sourceDue);
         if (start || settled || polled || SourceChanged()) CheckSource(start || settled);
-        if (start && keyboard.Kind == "zones" && config.Zones != null && Holder() == null) keyboard.Send(config.Zones);
+        if (start && keyboard.Kind == "zones" && config.ZonePresets != null && Holder() == null) keyboard.Send(config.ZonePresets.ToSend());
         if (start || polled || Due(ref modeCheck)) { modeCheck = After(TimeSpan.FromSeconds(30)); ModeEvent(); }
         else if (modeCheck == 0) modeCheck = After(TimeSpan.FromSeconds(30));
     }
@@ -443,6 +444,7 @@ internal sealed partial class LaptopControl : IDisposable
     }
 
     public void PowerChanged() { if (thread != null) TryAdd(() => { if (Automatic) sourceDue = After(SourceSettle); }); }
+    public void Suspend() { if (thread != null) TryAdd(() => StopScreenIfRunning()); }
     public void Resume() { if (thread != null) TryAdd(() =>
     {
         // The firmware can come back with its own values, so no preset counts as being in it until it is written again.
@@ -455,7 +457,7 @@ internal sealed partial class LaptopControl : IDisposable
     {
         keyboard?.Forget();
         if (Holder() != null) return;
-        if (keyboard?.Kind == "zones" && config.Zones != null) keyboard.Send(config.Zones);
+        if (keyboard?.Kind == "zones" && config.ZonePresets != null) keyboard.Send(config.ZonePresets.ToSend());
         if (config.KeepPreset && has.Preset != null && ModeNow() == "custom" && config.ActivePreset is { } preset && applied?.Id != preset.Id) Apply(preset);
         sourceDue = After(TimeSpan.Zero);
     }

@@ -2,6 +2,7 @@
 // the test writes and reads: "wmi" maps "Class.GetMethod" (or "LENOVO_OTHER_METHOD.<id>") to a value, "rows" a class to its rows,
 // "energy" the driver's state words, "power", "tools" and "fail" (method names that fail, "hang_ms"). Every write changes the
 // state as the firmware would and is appended to <file>.log, one line each: a WMI call, a driver code or a keyboard report.
+using System.Buffers.Binary;
 using System.Globalization;
 using System.Text.Json.Nodes;
 
@@ -138,32 +139,149 @@ internal sealed class FakeLenovoHost(string file) : ILenovoHost
 
     public ILenovoLights Lights(int length, int skip) => skip == 0 && (int?)Load()["lights"]?["length"] == length ? new Device(this, length) : null;
 
-    /// The per-key device answers each request about brightness, profile and logo from "lights" and keeps what is set.
+    /// The per-key device answers C4, C5, CA, CC, CD, D1, A5 and a plain state read, keeps written profiles (CB), applies C8/C9.
     private sealed class Device(FakeLenovoHost owner, int length) : ILenovoLights
     {
         private byte[] last;
         public int Length => length;
+
         public bool Set(byte[] report)
         {
             if (report.Length != length) return false;
-            last = report;
-            string name = report[1] switch { 0xCE => "brightness", 0xC8 => "profile", 0xA6 => "logo", _ => null };
-            bool ask = length == LenovoKeyboard.KeyReport && report[1] is 0xD1 or 0xC4 or 0xCD or 0xCA or 0xA5;
-            if (!ask)
-                owner.Change("hid " + Convert.ToHexString(report.AsSpan(0, Math.Min(33, length))), s => { if (length == LenovoKeyboard.KeyReport && name != null) s["lights"][name] = (int)report[4]; });
+            var state = owner.Load();
+            if ((bool?)state["lights"]?["dead"] == true) return false;
+            if (length != LenovoKeyboard.KeyReport)
+            {
+                owner.Change("hid " + Convert.ToHexString(report.AsSpan(0, Math.Min(33, length))), _ => { });
+                return true;
+            }
+            byte op = report[1];
+            if (op is 0xD1 or 0xC4 or 0xC5 or 0xCD or 0xCA or 0xCC or 0xA5)
+            {
+                last = [.. report];
+                return true;
+            }
+            last = null;
+            if (op == 0xCB)
+            {
+                int used = Math.Clamp(4 + BinaryPrimitives.ReadUInt16LittleEndian(report.AsSpan(2, 2)), 7, length);
+                string hex = Convert.ToHexString(report.AsSpan(0, used));
+                int profile = report[4];
+                owner.Change("hid " + hex, s =>
+                {
+                    var lights = (JsonObject)s["lights"];
+                    var profiles = lights["profiles"] as JsonObject ?? (JsonObject)(lights["profiles"] = new JsonObject());
+                    byte[] kept = report;
+                    if ((int?)lights["refuse_effect"] is int drop && drop >= 0)
+                    {
+                        var (_, effects) = SpectrumEffects.Decode(report);
+                        if (drop < effects.Length)
+                        {
+                            var reduced = effects.Where((_, i) => i != drop).ToArray();
+                            kept = SpectrumEffects.Encode(profile, reduced, isOneZone: false);
+                        }
+                    }
+                    int keptUsed = Math.Clamp(4 + BinaryPrimitives.ReadUInt16LittleEndian(kept.AsSpan(2, 2)), 7, length);
+                    profiles[profile.ToString(CultureInfo.InvariantCulture)] = Convert.ToHexString(kept.AsSpan(0, keptUsed));
+                });
+                return true;
+            }
+            if (op == 0xD0)
+            {
+                owner.Change("hid " + Convert.ToHexString(report.AsSpan(0, 6)), _ => { });
+                return true;
+            }
+            if (op == 0xA1)
+            {
+                int pos = 4;
+                while (pos + 5 <= length && BinaryPrimitives.ReadUInt16LittleEndian(report.AsSpan(pos, 2)) != 0) pos += 5;
+                owner.Change("hid " + Convert.ToHexString(report.AsSpan(0, pos)), _ => { });
+                return true;
+            }
+            string name = op switch { 0xCE => "brightness", 0xC8 => "profile", 0xA6 => "logo", _ => null };
+            owner.Change("hid " + Convert.ToHexString(report.AsSpan(0, Math.Min(33, length))), s =>
+            {
+                if (name != null) s["lights"][name] = (int)report[4];
+                else if (op == 0xC9 && s["lights"]?["profiles"] is JsonObject profiles)
+                    profiles.Remove(report[4].ToString(CultureInfo.InvariantCulture));
+            });
             return true;
         }
+
         public byte[] Get()
         {
-            if (last == null) return null;
             var lights = owner.Load()["lights"];
+            if ((bool?)lights?["dead"] == true) return null;
             var answer = new byte[length];
-            answer[0] = 7; answer[1] = last[1];
-            if (last[1] == 0xC4) (answer[4], answer[5], answer[6]) = (7, (byte)((int?)lights["rows"] ?? 9), (byte)((int?)lights["columns"] ?? 22));
-            else
-            answer[4] = (byte)((int?)lights[last[1] switch { 0xCD => "brightness", 0xCA => "profile", 0xA5 => "logo", _ => "incompatible" }] ?? 0);
+            if (last == null)
+            {
+                // Plain feature read: live key colours.
+                (answer[0], answer[1], answer[2], answer[3]) = (7, 0, 0xC0, 3);
+                if (lights?["state"] is JsonArray items)
+                {
+                    int pos = 4;
+                    foreach (var item in items.OfType<JsonArray>())
+                    {
+                        if (item.Count < 2 || pos + 5 > length) break;
+                        ushort code = (ushort)(int)item[0];
+                        int rgb = (int)item[1];
+                        BinaryPrimitives.WriteUInt16LittleEndian(answer.AsSpan(pos, 2), code);
+                        answer[pos + 2] = (byte)((rgb >> 16) & 0xFF);
+                        answer[pos + 3] = (byte)((rgb >> 8) & 0xFF);
+                        answer[pos + 4] = (byte)(rgb & 0xFF);
+                        pos += 5;
+                    }
+                }
+                return answer;
+            }
+            byte[] req = last;
+            last = null;
+            answer[0] = 7; answer[1] = req[1];
+            int rows = (int?)lights?["rows"] ?? 9, cols = (int?)lights?["columns"] ?? 22;
+            switch (req[1])
+            {
+                case 0xC4:
+                    (answer[4], answer[5], answer[6]) = (7, (byte)rows, (byte)cols);
+                    break;
+                case 0xC5:
+                    answer[4] = req[4]; answer[5] = req[5];
+                    if (req[4] == 7)
+                    {
+                        int y = req[5];
+                        var row = lights?["grid"] is JsonArray grid && y < grid.Count ? grid[y] as JsonArray : null;
+                        for (int x = 0; x < Math.Min(cols, 32); x++)
+                        {
+                            ushort code = row != null && x < row.Count ? (ushort)(int)row[x] : (ushort)(y * cols + x + 1);
+                            answer[6 + x * 3] = (byte)x;
+                            BinaryPrimitives.WriteUInt16LittleEndian(answer.AsSpan(6 + x * 3 + 1, 2), code);
+                        }
+                    }
+                    else if (req[4] == 8 && lights?["extra"] is JsonArray extra)
+                    {
+                        for (int x = 0; x < Math.Min(extra.Count, 32); x++)
+                        {
+                            answer[6 + x * 3] = (byte)x;
+                            BinaryPrimitives.WriteUInt16LittleEndian(answer.AsSpan(6 + x * 3 + 1, 2), (ushort)(int)extra[x]);
+                        }
+                    }
+                    break;
+                case 0xCC:
+                    string key = req[4].ToString(CultureInfo.InvariantCulture);
+                    if (lights?["profiles"]?[key] is JsonValue hv && hv.TryGetValue(out string hex))
+                    {
+                        byte[] raw = Convert.FromHexString(hex);
+                        raw.AsSpan(0, Math.Min(raw.Length, length)).CopyTo(answer);
+                        answer[1] = 0xCC;
+                    }
+                    else (answer[4], answer[5], answer[6]) = (req[4], 1, 1);
+                    break;
+                default:
+                    answer[4] = (byte)((int?)lights?[req[1] switch { 0xCD => "brightness", 0xCA => "profile", 0xA5 => "logo", _ => "incompatible" }] ?? 0);
+                    break;
+            }
             return answer;
         }
+
         public void Dispose() { }
     }
 
