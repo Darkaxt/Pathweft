@@ -11,6 +11,8 @@ internal interface IScreenLights
 {
     /// How many columns and rows of colours it can use now, or null while no active effect shows the screen.
     (int Columns, int Rows)? ScreenWanted { get; }
+    /// The effect asks for stronger colours, which the helper computes.
+    bool ScreenBoost => false;
     /// Three bytes (red, green, blue) per position, row by row from the top left. Newer colours replace ones not shown yet.
     void ScreenFrame(int columns, int rows, byte[] colours);
     /// No more colours come: the device gets its own effect back.
@@ -54,7 +56,7 @@ internal sealed class ScreenColours : IDisposable
                 last = Stopwatch.GetTimestamp();
             }
         }
-        return new { ok = true, wanted = Wanted() is { } w ? new { columns = w.Columns, rows = w.Rows } : null };
+        return new { ok = true, wanted = Wanted() is { } w ? new { columns = w.Columns, rows = w.Rows, boost = lights.Any(l => l.ScreenWanted != null && l.ScreenBoost) } : null };
     }
 
     private void End()

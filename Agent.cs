@@ -77,7 +77,7 @@ public static class Agent
     }
     /// Whether the helper has anything to do: Win+E, the Start menu, the taskbar thermals readout or its alerts.
     internal static bool IsRunningHere => stop != null;
-    internal static bool Wanted=>Settings.TakeWinE||Settings.OwnStartMenu||Thermals.ThermalsSettings.Read() is {Readout:true} or {Alerts:true} or {CoolerHotkeys:true} or {Rtss:true} or {CoolerAccent:true} or {FnHold.Length:>0}||Automations.AutomationHost.Wanted;
+    internal static bool Wanted=>Settings.TakeWinE||Settings.OwnStartMenu||Thermals.ThermalsSettings.Read() is {Readout:true} or {Alerts:true} or {CoolerHotkeys:true} or {Rtss:true} or {CoolerAccent:true} or {FnHold.Length:>0} or {LightScreen:true}||Automations.AutomationHost.Wanted;
     /// THERM-06: the readout menu's "Start with Windows" is the helper's own sign-in entry (no UAC prompt).
     internal static bool StartsWithWindows=>OwnsStartup;
     internal static void SetStartsWithWindows(bool on)
@@ -191,6 +191,7 @@ public static class Agent
         var thermals=Thermals.ThermalsSettings.Read();
         bool startMenu=Settings.OwnStartMenu,keys=Settings.TakeWinE||startMenu||thermals.FnHold.Length>0;
         Thermals.LaptopFnHold.Use(thermals.FnHold);
+        Thermals.LightScreen.Use(thermals.LightScreen); // LN-14
         if(startMenu)
         {
             // the menu follows Pathweft's colours (the whole palette, as the main window has it, and its changes);
@@ -231,6 +232,7 @@ public static class Agent
                 Thermals.ThermalsHost.Start();
             }
             Thermals.LaptopFnHold.Use(Thermals.ThermalsSettings.Read().FnHold); // LN-13
+            Thermals.LightScreen.Use(Thermals.ThermalsSettings.Read().LightScreen);
         });
         // THERM-43: the cooler's hotkeys, on this UI thread too.
         if(thermals.CoolerHotkeys)Thermals.CoolerHotkeys.Start();
@@ -245,6 +247,7 @@ public static class Agent
             accentWatcher.Dispose();
             Automations.AutomationHost.Stop();
             Thermals.LaptopFnHold.Use("");
+            Thermals.LightScreen.Use(false);
             Thermals.ThermalsHost.Stop();Thermals.CoolerHotkeys.Stop();Thermals.QuickControlsHotkeys.Stop();StartMenu.StartMenuHost.Stop();waiting.Unregister(null);stop.Dispose();ready.Dispose();
             File.Delete(OwnerPath);
             single.ReleaseMutex();single.Dispose();Log("stopped");

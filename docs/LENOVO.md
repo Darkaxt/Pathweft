@@ -109,8 +109,8 @@ colour_pulse, smooth, raining, ripples, lightning, audio_bounce, audio_ripple, s
 - `laptop_lights {get:"profile", profile:1..6}`: `{ok, profile, effects:[...], revision}`; `laptop_lights {get:"state"}`: `{ok, colours:[[code, rgb], ...]}`.
 - `laptop_set {keyboard:{write_profile:{profile, effects:[...], revision}}}`: refused when `revision` is not the profile's current one (null: no check).
 - `laptop_status` keyboard kind `keys` adds `screen:"off|waiting|running"`; kind `zones` is `{kind, active:0..4, presets:[{effect, speed, brightness, colours}] (four), zones: the active one or null}`,
-  and `laptop_set {keyboard:{...}}` takes `preset:0..4`, `next:true`, `same_colour:true`, `import:"text of rgb_keyboard.json"`; effect, speed, brightness and colours edit the active preset, or the last one used when off.
-- `lights_screen {columns, rows, colours:"base64 RGB, row by row"}` from the helper, answered `{ok, wanted:{columns, rows}|null}`; sent with no colours it only asks what is wanted.
+  and `laptop_set {keyboard:{...}}` takes `preset:0..4`, `next:true`, `same_colour:true`, `on:true` (the last one used, when off), `import:"text of rgb_keyboard.json"`; effect, speed, brightness and colours edit the active preset, or the last one used when off.
+- `lights_screen {columns, rows, colours:"base64 RGB, row by row"}` from the helper, answered `{ok, wanted:{columns, rows, boost}|null}`; sent with no colours it only asks what is wanted.
 - `lamps_status {}`: `{ok, devices:[{id, name, kind:"keyboard|mouse|game_controller|peripheral|scene|notification|chassis|wearable|furniture|art|other", lamps, on, connected, error}], brightness:0..100, speed:10..500, smooth}`.
 - `lamps_get {id, get:"map"|"effects"|"state"}`: map `{ok, width, height, lamps:[{n, x, y, key}]}` in millimetres; effects `{ok, effects:[{type, colours, direction, lamps:[n]}], rest:{type, colours, direction}}`; state `{ok, colours:[rgb per lamp]}`.
 - `lamps_set` takes `brightness`, `speed`, `smooth`, or `id` with `on` or `effects` and `rest`; `lamps_file {id, text}` imports; answers as `laptop_set`, without `status`.
