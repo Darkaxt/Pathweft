@@ -50,6 +50,6 @@ Most of what is left are the sites of one shared script (316 plugins on XFileSha
 
 SourceForge is read through its public file feed instead of its pages, which ask scripts for a browser check.
 
-Tried on live pages on 2026-12-22: GitHub releases, Archive.org, SourceForge's feed, a web folder, an ordinary download page and Google Drive (listing; its two public test files were over their quota). Pixeldrain, GoFile and MediaFire answered for a file that does not exist. The other hosts were not tried.
+Tried on live pages on 2026-12-22, lists and downloads: GitHub releases, Archive.org, SourceForge, Google Drive (also a file too large for its virus scan), two web folders and an ordinary download page. Only for a share that does not exist: Pixeldrain, GoFile, MediaFire, Dropbox, WeTransfer, Filebin, SwissTransfer, Buzzheavier and Yandex Disk, which say so; Workupload asked for a browser check. The other hosts were not tried. The checks found four faults no recorded page had shown: too many requests at once, a quota page saved as the file, a feed limit and a dead link answered with an ordinary page.
 
 What a unit test shows is that each host is read as JDownloader's plugin reads it, from answers written after the plugin. Hosts change; one that no longer matches shows "did not give a download link" in the list and the row.
