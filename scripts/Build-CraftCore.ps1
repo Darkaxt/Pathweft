@@ -28,7 +28,9 @@ function Get-InputFiles {@((Join-Path $bridge 'Cargo.toml'))+@(Get-ChildItem -Li
 function Get-InputHashes {@(Get-InputFiles|ForEach-Object{(Get-FileHash -LiteralPath $_ -Algorithm SHA256).Hash}) -join ':'}
 
 function Get-Patches {
-    $json=& python -B (Join-Path $PSScriptRoot 'Apply-CraftSourcePatches.py') --engine $Engine --source $donor
+    # Only Prepare edits: a completed build must have been made with the edits.
+    $check=@(if($Phase -eq 'Complete'){'--check'})
+    $json=& python -B (Join-Path $PSScriptRoot 'Apply-CraftSourcePatches.py') --engine $Engine --source $donor @check
     if($LASTEXITCODE){throw 'A reviewed source edit does not fit the pinned source.'}
     return ,@($json|ConvertFrom-Json)
 }
