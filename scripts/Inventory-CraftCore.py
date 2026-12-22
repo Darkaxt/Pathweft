@@ -9,12 +9,12 @@ import argparse
 
 ROOT=Path(__file__).resolve().parents[1]
 parser=argparse.ArgumentParser()
-parser.add_argument('--scratch-root',type=Path,default=Path('D:/Temp/pathweft-s13-s9-s11/craft-cores'))
+parser.add_argument('--scratch-root',type=Path,default=Path('D:/Temp/pathweft-s16/craft-cores'))
 parser.add_argument('--engine',action='append',choices=['wordcraft','gridcraft','deckcraft','photocraft','vectorcraft','figcraft','pdfcraft'])
 args=parser.parse_args()
 scratch=args.scratch_root
 cache=Path('D:/BuildCache/Pathweft')
-compiler=cache/'rustup-craft/toolchains/1.95.0-x86_64-pc-windows-msvc/bin'
+compiler=cache/'rustup-craft/toolchains/1.100.0-x86_64-pc-windows-msvc/bin'
 environment=os.environ.copy()
 environment.update(CARGO_HOME=str(cache/'cargo'),RUSTUP_HOME=str(cache/'rustup-craft'),
     RUSTC=str(compiler/'rustc.exe'),TEMP=str(scratch/'temp'),TMP=str(scratch/'temp'))

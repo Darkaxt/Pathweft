@@ -1,5 +1,9 @@
 # Craft core refresh and additional preview engines
 
+The cores were refreshed on 2026-12-22 (PREVIEW-40): current pins, build steps and
+advisory review are in vendor/Office/README.md. The rest of this document is the
+S16 assessment, kept as its record.
+
 Assessment requested 2026-11-05; implementation authorized 2026-11-06. S16 is
 COMPLETE under specification0.73. The source candidates below are downloaded and
 their official tag-to-commit identities and archive digests are recorded. All

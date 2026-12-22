@@ -39,8 +39,8 @@ impl Engine {
     pub fn render(&mut self,part:u32,page:u32,_width:u32)->Result<Raster,String> {
         let layout=self.layouts.get(part as usize).ok_or("Invalid worksheet")?;
         if page as usize>=layout.pages.len() {return Err("Invalid worksheet page".into());}
-        let (pixels,count)=render_pdf(&self.workbook,std::slice::from_ref(layout),"","");
-        if count!=layout.pages.len() {return Err("Worksheet painter returned a different page count".into());}
-        Ok(Raster {width:0,height:0,format:1,pixels})
+        let printed=render_pdf(&self.workbook,std::slice::from_ref(layout),"","").map_err(|e|e.to_string())?;
+        if printed.pages!=layout.pages.len() {return Err("Worksheet painter returned a different page count".into());}
+        Ok(Raster {width:0,height:0,format:1,pixels:printed.bytes})
     }
 }
