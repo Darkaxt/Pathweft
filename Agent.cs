@@ -77,7 +77,7 @@ public static class Agent
     }
     /// Whether the helper has anything to do: Win+E, the Start menu, the taskbar thermals readout or its alerts.
     internal static bool IsRunningHere => stop != null;
-    internal static bool Wanted=>Settings.TakeWinE||Settings.OwnStartMenu||Thermals.ThermalsSettings.Read() is {Readout:true} or {Alerts:true} or {CoolerHotkeys:true} or {Rtss:true} or {CoolerAccent:true} or {FnHold.Length:>0};
+    internal static bool Wanted=>Settings.TakeWinE||Settings.OwnStartMenu||Thermals.ThermalsSettings.Read() is {Readout:true} or {Alerts:true} or {CoolerHotkeys:true} or {Rtss:true} or {CoolerAccent:true} or {FnHold.Length:>0}||Automations.AutomationHost.Wanted;
     /// THERM-06: the readout menu's "Start with Windows" is the helper's own sign-in entry (no UAC prompt).
     internal static bool StartsWithWindows=>OwnsStartup;
     internal static void SetStartsWithWindows(bool on)
@@ -131,6 +131,7 @@ public static class Agent
                         var value=Environment.GetEnvironmentVariable(name,EnvironmentVariableTarget.User)??Environment.GetEnvironmentVariable(name,EnvironmentVariableTarget.Machine);
                         if(value!=null)launch.Environment[name]=Environment.ExpandEnvironmentVariables(value);else launch.Environment.Remove(name);
                     }
+                Automations.AutomationHost.MarkSession(); // started by Pathweft, not by a sign-in (AUTO-02)
                 var process=launched=Process.Start(launch)??throw new IOException("The Pathweft helper did not start.");
                 IntPtr[] handles={signal.SafeWaitHandle.DangerousGetHandle(),process.Handle};
                 uint result=WaitForMultipleObjects(2,handles,false,uint.MaxValue);
@@ -233,6 +234,7 @@ public static class Agent
         });
         // THERM-43: the cooler's hotkeys, on this UI thread too.
         if(thermals.CoolerHotkeys)Thermals.CoolerHotkeys.Start();
+        Automations.AutomationHost.Start(); // AUTO-04
         Thermals.QuickControlsHotkeys.Start(); // QUICK-01: registers its shortcut only while it is on in Settings
         waiting=ThreadPool.RegisterWaitForSingleObject(stop,(_,_)=>app.Dispatcher.BeginInvoke(()=>app.Shutdown()),null,-1,true);
         app.ShutdownMode=System.Windows.ShutdownMode.OnExplicitShutdown;
@@ -241,6 +243,7 @@ public static class Agent
             ready.Reset();
             if(hookThread!=null){PostThreadMessage(hookThreadId,0x12,IntPtr.Zero,IntPtr.Zero);hookThread.Join(2000);} // WM_QUIT: unhooked on their thread
             accentWatcher.Dispose();
+            Automations.AutomationHost.Stop();
             Thermals.LaptopFnHold.Use("");
             Thermals.ThermalsHost.Stop();Thermals.CoolerHotkeys.Stop();Thermals.QuickControlsHotkeys.Stop();StartMenu.StartMenuHost.Stop();waiting.Unregister(null);stop.Dispose();ready.Dispose();
             File.Delete(OwnerPath);

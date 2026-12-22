@@ -112,7 +112,7 @@ internal sealed class ThermalsSettingsWatcher : IDisposable
     readonly System.Windows.Threading.DispatcherTimer settle;
     readonly FileSystemWatcher file;
 
-    internal ThermalsSettingsWatcher(Action changed)
+    internal ThermalsSettingsWatcher(Action changed, string fileName = ThermalsSettings.FileName)
     {
         settle = new() { Interval = TimeSpan.FromMilliseconds(250) };
         settle.Tick += (_, _) => { settle.Stop(); changed(); };
@@ -121,7 +121,7 @@ internal sealed class ThermalsSettingsWatcher : IDisposable
         try
         {
             Directory.CreateDirectory(Settings.Dir);
-            file = new FileSystemWatcher(Settings.Dir, ThermalsSettings.FileName) { NotifyFilter = NotifyFilters.LastWrite | NotifyFilters.FileName | NotifyFilters.Size };
+            file = new FileSystemWatcher(Settings.Dir, fileName) { NotifyFilter = NotifyFilters.LastWrite | NotifyFilters.FileName | NotifyFilters.Size };
             file.Changed += (_, _) => Poke(); file.Created += (_, _) => Poke(); file.Renamed += (_, _) => Poke(); file.Deleted += (_, _) => Poke();
             file.EnableRaisingEvents = true;
         }
