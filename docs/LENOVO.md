@@ -73,9 +73,18 @@ Stage S231 adds (toolkit: Controllers/SmartFnLockController.cs):
 | --- | --- |
 | LN-13 | Fn lock released while a modifier is held. Under Fn lock in Settings, Laptop, a dropdown Release while held (Off by default; Ctrl; Shift; Alt; and their combinations), shown only where Fn lock is supported. While Fn lock is on and a chosen key has been held for 180 ms, Fn lock goes off, so that key works with F1 to F12; releasing it puts Fn lock back within 150 ms. A shorter press changes nothing. Pathweft's helper listens on the key hook it already has and the hardware service writes; Fn lock comes back on by itself when the helper stops, crashes or loses the release (sleep, lock screen, an elevated prompt), and one turned off by hand meanwhile stays off. The choice is a setting of the helper (thermals.txt, `fnhold`), read without the service. It waits while Lenovo Legion Toolkit or Vantage runs (LN-08), and the held changes are not logged one by one. Acceptance (thermals scenario, fake firmware, keys fed to the handler and never sent to Windows): a 100 ms press writes nothing; a held key writes off, then on at release; a helper that goes silent gets it back on; Fn lock off writes nothing; the toolkit running writes nothing. |
 
-Deferred, named and required (the rows of issue 264 per stage are in [AUTOMATION.md](AUTOMATION.md)): LN3 automation, S232; LN-12,
-the per-key keyboard effects editor (the toolkit's effect list per profile, key selection, import and export of its profile files),
-S236; LN4 Lenovo updates, S237; macros, the on-screen display and LN5 parity, S238.
+Stage S236 adds the lighting (toolkit: Controllers/SpectrumKeyboardBacklightController.cs, RGBKeyboardBacklightController.cs and
+LampArrayController.cs, Utils/LampEffects, Controls/KeyboardBacklight, Pages/LampArrayRGBKeyboardPage):
+
+| ID | Requirement |
+| --- | --- |
+| LN-12 | Per-key effects. Settings, Laptop, Keyboard has Edit effects on a per-key keyboard; it opens the Keyboard lights window: the six profiles, the backlight level, the keyboard drawn with its keys and the laptop's other lights in their live colours, and the profile's effects as a list. Keys are chosen by click, Ctrl-click, a dragged rectangle, All and None. Add effect, Edit, Delete and order; an effect has its type (Always, Spiral rainbow, Rainbow wave, Colour change, Colour wave, Colour pulse, Smooth, Raining, Ripples, Lightning, Audio bounce, Audio ripple, Screen colours, Chase, Breathing, Wave), and, where the type has them, speed, direction, and one, several or random colours. The types a keyboard does not have are not offered (the toolkit's lists for one-zone, 24-zone and newer keyboards). A key belongs to one effect: a later one takes it from an earlier one; the audio and screen effects take the whole keyboard. Every change is written to the profile at once and read back; what the keyboard did not take is said. The drawing follows the detected layout (ANSI, ISO, JIS, 24 zones, one zone, with front, side, rear and logo lights where reported) and can be switched by hand between the three key layouts. Import and Export use the toolkit's profile files both ways, and Reset this profile stays. Acceptance (thermals scenario, fake keyboard): the bytes written equal the toolkit's for each type, layout and colour mode; reading back gives the same effects; a file exported by the toolkit is imported and exported again with the same content; a profile that does not fit the keyboard's 960 bytes is refused with the reason and nothing is written. |
+| LN-14 | Screen colours (the toolkit's Aurora). While the active profile has the Screen colours effect, the keys show the colours of the main display above them, about 16 times a second. Pathweft's helper reads the screen, only while such an effect is active, the display is on and the session is unlocked, and passes nothing but one colour per key position to the hardware service; no picture is stored or sent anywhere. Stronger colours (off; four values with the toolkit's defaults and Restore defaults) saturates them. The keyboard gets its own effect back when the profile changes, the helper stops or falls silent for 2 seconds, and the feature costs nothing when no profile uses it. Acceptance (fake screen, fake keyboard): each key gets the colour of its place, the start and stop reports are the toolkit's, silence ends it. |
+| LN-15 | Four-zone presets. A four-zone keyboard has Off and four presets, each with its effect, speed, brightness and colours; choosing one applies it, editing changes the chosen one, and Same colour copies the first zone's colour to the other three. The setting kept by 1.1.259 to 1.1.263 becomes preset 1 and stays lit as it was. Quick controls' Keyboard backlight tile lists them, a click on it goes to the next one, and they come back after sleep and at service start. Import reads the toolkit's saved presets. |
+| LN-16 | Lights that support Windows' Dynamic Lighting (HID LampArray): laptops whose keyboard and ambient lights use it, and any other keyboard, mouse or light bar with it, on any PC. Settings has a Lights page, listed only when such a device is found. Off until turned on per device: Pathweft then sets the lights, and turning it off or stopping the service gives the device back to its own effect. Brightness, speed, smooth changes between effects, and per light or group of lights an effect: Static, Breathing, Wave, Rainbow, Rainbow wave, Spiral rainbow, Meteor, Ripple, Sparkle, Gradient, Custom colours, Screen colours, with colours and direction where they have them. The lights are drawn where the device says they are and are chosen as in LN-12. Import and Export of the whole setting. While Windows' own Dynamic Lighting is on, the page says that it sets the same lights. The service writes at most 30 times a second, only while an effect moves or something changed. Acceptance (fake device): attributes and positions are read by the HID standard's reports, updates carry the colours the toolkit's formulas give, autonomous mode is left on start and given back at the end, a device unplugged and plugged in goes on. |
+| LN-17 | Automations: the Keyboard backlight step also takes a four-zone preset, Next preset and a level or profile as before, and a new step loads a keyboard light profile file into the active or a chosen profile. The import from Lenovo Legion Toolkit (AUTO-09) maps the steps it named as without counterpart: RGB keyboard preset and Spectrum profile file. |
+
+Deferred, named and required (the rows of issue 264 per stage are in [AUTOMATION.md](AUTOMATION.md)): LN4 Lenovo updates, S237; macros, the on-screen display and LN5 parity, S238.
 
 ### Interface between the service and Pathweft
 
@@ -92,6 +101,21 @@ active, presets:[{id, name, values:{limit id: value}, fan_table, full_speed, rev
 `{ok, outcome:"applied|saved|waiting|refused|failed", message, status}`. `laptop_preset` takes `action`
 (save, delete, choose, apply, import) with `preset`, `id`, `revision`, `write` or `text`. `laptop_hold` takes `{down: bool}` from the helper for LN-13.
 
+Lighting (S236). An effect is `{type, speed:0..3, direction:"none|up|down|left|right", turn:"none|clockwise|counterclockwise",
+colours:["RRGGBB"], random, boost, keys:[code]}`; `type` is one of always, spiral_rainbow, rainbow_wave, colour_change, colour_wave,
+colour_pulse, smooth, raining, ripples, lightning, audio_bounce, audio_ripple, screen, chase, breathing, wave.
+
+- `laptop_lights {get:"map"}`: `{ok, layout:"full|full_alternative|front|keyboard|zones24|zone1", keys:"ansi|iso|jis", grid:[[code per column] per row], extra:[code], types:[...]}`.
+- `laptop_lights {get:"profile", profile:1..6}`: `{ok, profile, effects:[...], revision}`; `laptop_lights {get:"state"}`: `{ok, colours:[[code, rgb], ...]}`.
+- `laptop_set {keyboard:{write_profile:{profile, effects:[...], revision}}}`: refused when `revision` is not the profile's current one (null: no check).
+- `laptop_status` keyboard kind `keys` adds `screen:"off|waiting|running"`; kind `zones` is `{kind, active:0..4, presets:[{effect, speed, brightness, colours}] (four), zones: the active one or null}`,
+  and `laptop_set {keyboard:{...}}` takes `preset:0..4`, `next:true`, `same_colour:true`, `import:"text of rgb_keyboard.json"`; effect, speed, brightness and colours edit the active preset, or the last one used when off.
+- `lights_screen {columns, rows, colours:"base64 RGB, row by row"}` from the helper, answered `{ok, wanted:{columns, rows}|null}`; sent with no colours it only asks what is wanted.
+- `lamps_status {}`: `{ok, devices:[{id, name, kind:"keyboard|mouse|game_controller|peripheral|scene|notification|chassis|wearable|furniture|art|other", lamps, on, connected, error}], brightness:0..100, speed:10..500, smooth}`.
+- `lamps_get {id, get:"map"|"effects"|"state"}`: map `{ok, width, height, lamps:[{n, x, y, key}]}` in millimetres; effects `{ok, effects:[{type, colours, direction, lamps:[n]}], rest:{type, colours, direction}}`; state `{ok, colours:[rgb per lamp]}`.
+- `lamps_set` takes `brightness`, `speed`, `smooth`, or `id` with `on` or `effects` and `rest`; `lamps_file {id, text}` imports; answers as `laptop_set`, without `status`.
+  Lamp effect types: static, breathing, wave, rainbow, rainbow_wave, spiral_rainbow, meteor, ripple, sparkle, gradient, custom, screen.
+
 ### Rulings
 
 - Ruling: the toolkit's rule "leave its controls alone while it runs" is narrowed to the automatic parts and Apply - a hand-made switch or mode change is one write the toolkit simply shows, while presets and power-source rules would fight its own - if wrong, a control flips back once.
@@ -101,8 +125,16 @@ active, presets:[{id, name, values:{limit id: value}, fan_table, full_speed, rev
 - Ruling: what is read back after Apply must equal what was sent - the firmware lists its own steps and Pathweft sends only those - a laptop that rounds would show "except" at every Apply; this has run on the fake only.
 - Ruling: Windows power plans are not switched, only the power mode overlay - the toolkit's default mapping does the same.
 
+- Ruling: the dynamic lighting devices are driven by the HID LampArray reports from the hardware service, not by Windows' LampArray class as in the toolkit - that class sets lights in the background only for apps with a package identity, which the toolkit's separate package exists for - a device that Windows holds on to would refuse, and the page says so.
+- Ruling: the Lights page is for any PC and any such device, not only Lenovo laptops - the standard is the same and the toolkit's fixed drawings are replaced by the positions the device reports - the toolkit's own LampArray files name lamps by number and are read for the laptop's keyboard only.
+- Ruling: the toolkit multiplies the stronger colours' brightness value (50) where a share (50%) is meant, and swaps green and blue for the additional lights of its screen effect - Pathweft uses the share and the right order - colours differ slightly from the toolkit's.
+- Ruling: writing keyboard effects is refused while Lenovo Vantage, Legion Zone or Legion Space runs, as in the toolkit, and Screen colours waits also for the toolkit itself - two programs would send pictures to one keyboard.
+
 ### Review Focus
 
+- The Keyboard lights window is open while the profile is changed with the keyboard's own key: the drawing and the list follow within 2 seconds, and an edit started on the old profile is refused instead of written into the new one.
+- Screen colours with a game in exclusive full screen, a protected video, HDR, or the display turned off: black or the last colours, no error loop, no processor load worth naming.
+- A light device is unplugged in the middle of a write, or the PC sleeps: no error loop, it goes on afterwards.
 - The adapter is unplugged while a preset is being applied: the rule's battery mode wins, no half-applied preset is reported as applied.
 - A firmware call hangs or fails: the pipe and the cooler control keep working, the row shows the error.
 - The toolkit starts while Keep my preset applied is on: the automatic parts stop within 10 seconds and say so.
@@ -121,7 +153,7 @@ firmware yet beyond reads. Compared with the toolkit's Features, Controllers and
 | Mode on AC and battery (its most used automation) | LN-04 (1.1.259) |
 | Windows power mode mapping | LN-04 (1.1.259); switching power plans: not included |
 | Battery, USB, boot, locks, overdrive, hybrid graphics, logo, ports and power button light | LN-05 (1.1.259); flip to start through UEFI variables and ThinkPad charge thresholds: not included |
-| White, four-zone and per-key keyboards | LN-06 (1.1.259); the per-key effects editor: LN-12, S236 |
+| White, four-zone and per-key keyboards | LN-06 (1.1.259); per-key effects, screen colours, four-zone presets and Dynamic Lighting devices: LN-12, LN-14 to LN-17, S236 |
 | Refresh rate, turn off displays | LN-07 (1.1.259); dynamic refresh rate, HDR, resolution and scaling: Windows' own settings |
 | Quick actions | LN-09 tiles (1.1.259) |
 | Fn lock released while Ctrl, Shift or Alt is held | LN-13 (1.1.261) |

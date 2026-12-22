@@ -2,6 +2,10 @@
 
 Version 1.225 - 2026-12-22. Owner: Darkaxt.
 
+### Keyboard and device lighting (S236)
+
+Spec 1.225 adds LN-12 and LN-14 to LN-17 in [LENOVO.md](LENOVO.md): the per-key effects editor, screen colours, four-zone presets, lights with Windows' Dynamic Lighting on any PC, and their automation steps.
+
 ### LibreOffice 26.8 behind the Office previews (S235)
 
 The included LibreOffice 26.2, which shows the documents the preview engines cannot, reached its end of life on 2026-11-30. Owner (2026-12-22): "you don't need my permission to keep upstream sync actions".
