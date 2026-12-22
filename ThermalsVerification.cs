@@ -196,7 +196,7 @@ public partial class MainWindow
             check(!host.Settings.Rtss && host.PollIntervalForVerification == 1000,
                 $"THERM-48 audit 191: a readout/alerts host starts at the normal poll interval when RTSS is off (actual {host.PollIntervalForVerification} ms)");
             bool hostReading = await Until(() => host.Readout != null && host.Reading.CpuTemp == 90);
-            check(hostReading && host.Tray != null && !host.Tray.Visible, "THERM-05 the readout follows thermals.txt and reads the service; under verification its strip and tray icon stay off the taskbar");
+            check(hostReading && host.Tray == null, "THERM-05, TRAY-01 the readout follows thermals.txt and reads the service, and there is no thermals icon beside it");
             var sizes = new List<string>(); bool drawn = true;
             foreach (int dpi in new[] { 96, 144, 192 })
                 foreach (bool light in new[] { false, true })
@@ -374,6 +374,20 @@ public partial class MainWindow
             await Until(() => host.Reading.CpuTemp == 90);
             host.ClickMenuForVerification("Turn off the readout");
             check(await Until(() => host.Readout == null) && !ThermalsSettings.Read().Readout, "THERM-06 Turn off the readout clears the setting and removes the strip");
+            {
+                // TRAY-01: one icon. The helper's stands in for the readout only while the window has none.
+                bool alone = await Until(() => host.Tray != null) && !host.Tray.Visible;
+                var window = TrayLink.AnnounceWindowIcon();
+                bool gone = await Until(() => host.Tray == null);
+                window.Dispose();
+                bool again = await Until(() => host.Tray != null);
+                var on = host.Settings;
+                check(alone && gone && again && !ThermalsHost.WantsIcon(on with { Readout = true }, false) && !ThermalsHost.WantsIcon(on with { Alerts = false, Rtss = false, CoolerAccent = false }, false),
+                    $"TRAY-01 the thermals icon shows only without the readout and without the window's icon: alone {alone}, beside the window's {!gone}, after it {again}");
+                int before = ThermalsHost.LaunchesForVerification.Count;
+                bool asked = TrayLink.ToggleQuickControls() && await Until(() => ThermalsHost.LaunchesForVerification.Skip(before).Contains("quickcontrols"));
+                check(asked && TrayLink.ThermalsRuns, "TRAY-01, QUICK-02 a click on the window's icon opens Quick controls in the helper");
+            }
 
             // THERM-09: the cooler from the fake THRM pipe, read only.
             bool cooler = await Until(() => host.Cooler is { State: CoolerState.Connected, Rpm: 3000 });
@@ -470,12 +484,13 @@ public partial class MainWindow
                 {
                     probe.Set(snapshot, null);
                     probe.Set(null, null);
-                    lost = probe.Hit(new Point(25, 575)) is null ? "none" : "a part";
+                    lost = probe.Hit(new Point(800, 110)) is null ? "none" : "a part";
                     probe.Set(snapshot, null);
-                    back = probe.Hit(new Point(25, 575))?.Kind ?? "none";
+                    back = probe.Hit(new Point(800, 110))?.Kind ?? "none";
+                    if (probe.Hit(new Point(25, 575)) is { } background) back += " and " + background.Kind;
                 }
                 catch (Exception ex) { lost = back = ex.GetType().Name; }
-                check(lost == "none" && back == "board", "THERM-23 an empty map hit-tests to nothing and the board returns with readings: " + lost + " / " + back);
+                check(lost == "none" && back == "storage", "THERM-23, THERM-58 an empty map hit-tests to nothing, a part returns with readings and the board is no part to point at: " + lost + " / " + back);
             }
             // THERM-23: a memory module's or a drive's thresholds and resolution are never its reading (the service's own selection).
             (string, float?)[] module = [("DIMM #0", 47.5f), ("Temperature Sensor Resolution", 0.25f), ("Thermal Sensor Low Limit", null), ("Thermal Sensor High Limit", 60f),

@@ -3,7 +3,7 @@ using System.Text.Json;
 
 namespace FileExplorer.Thermals;
 
-// LN-09 (docs/LENOVO.md): the laptop's tiles in the quick controls panel (QUICK-01), with the same requests as the Laptop tab, and
+// LN-09 (docs/LENOVO.md): the laptop's tiles in the quick controls panel (QUICK-01), with the same requests as the Laptop page, and
 // the display tiles any PC has.
 internal sealed partial class QuickControlsController
 {

@@ -222,19 +222,24 @@ internal sealed partial class StartMenuWindow
     /// and separator drawn from the text colour; the template is Pathweft's (App.xaml), only its brushes change.
     internal static void ThemeMenu(ContextMenu menu, StartMenuSkin skin)
     {
+        ThemeResources(menu.Resources, skin, (skin.LeftText as SolidColorBrush)?.Color ?? (skin.Dark ? Colors.White : Colors.Black));
+        menu.Foreground = menu.Resources["Palette.E8EEF6"] as Brush;
+    }
+
+    /// The same for the panels opened from the taskbar (QUICK-02).
+    internal static void ThemeResources(ResourceDictionary r, StartMenuSkin skin, Color text)
+    {
         static SolidColorBrush Solid(Color c) { var b = new SolidColorBrush(c); b.Freeze(); return b; }
         var tint = skin.Tint;
-        var text = (skin.LeftText as SolidColorBrush)?.Color ?? (skin.Dark ? Colors.White : Colors.Black);
         Color Over(byte alpha) => Color.FromArgb(alpha, text.R, text.G, text.B);
-        menu.Resources["Palette.1C2029"] = Solid(tint);
-        menu.Resources["Palette.2EFFFFFF"] = Solid(Over(0x2E));
-        menu.Resources["Palette.1FFFFFFF"] = Solid(Over(0x26));
-        menu.Resources["Palette.E8EEF6"] = Solid(text);
-        menu.Resources["Palette.8A97AA"] = Solid(Over(0xC0));
-        menu.Resources["Palette.6E7A8C"] = Solid(Over(0x99));
-        menu.Resources["AccentSelect"] = Solid(Over(0x1F));
-        menu.Resources["AccentSelectText"] = Solid(text);
-        menu.Foreground = menu.Resources["Palette.E8EEF6"] as Brush;
+        r["Palette.1C2029"] = Solid(tint);
+        r["Palette.2EFFFFFF"] = Solid(Over(0x2E));
+        r["Palette.1FFFFFFF"] = Solid(Over(0x26));
+        r["Palette.E8EEF6"] = Solid(text);
+        r["Palette.8A97AA"] = Solid(Over(0xC0));
+        r["Palette.6E7A8C"] = Solid(Over(0x99));
+        r["AccentSelect"] = Solid(Over(0x1F));
+        r["AccentSelectText"] = Solid(text);
     }
 
     /// SAB-33: each command of the item menu with its picture, as Pathweft's file menu has them: the UAC shield for Run

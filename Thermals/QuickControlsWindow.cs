@@ -1,6 +1,6 @@
-// QUICK-01 (docs/SPECIFICATION.md, issue 181): compact Windows 11 quick settings-style flyout in Pathweft's look
-// (theme, accent, Mica/Acrylic), with a 3-column tile grid, page dots, in-place chevron choices, edit mode,
-// cooler sliders, live footer readings and a Settings -> Thermals button.
+// QUICK-01, QUICK-02 (docs/SPECIFICATION.md, issue 181): a compact panel laid out like Windows 11's quick settings over the Start
+// menu's own glass (FlyoutChrome): three tiles a row with their names underneath, page dots, in-place choices, edit mode, the
+// cooler's slider and a footer band with the live readings, Edit and Settings.
 using System.Windows;
 using System.Windows.Automation;
 using System.Windows.Controls;
@@ -16,31 +16,39 @@ internal sealed class QuickControlsWindow : Window
     const int PageSize = 6; // 3 columns x 2 rows
 
     static QuickControlsWindow shared;
-    internal static void Toggle(ThermalsHost host)
+    static bool opening;
+    /// Opens over the point clicked (the window's icon), else over the readout, else by the clock; a second call closes it.
+    internal static async void Toggle(ThermalsHost host, System.Drawing.Rectangle? at = null)
     {
 #if DEBUG
         if (ThermalsHost.LaunchesForVerification != null) { ThermalsHost.LaunchesForVerification.Add("quickcontrols"); return; }
 #endif
         shared ??= new QuickControlsWindow(host);
         if (shared.IsVisible) { shared.Hide(); return; }
-        if (Environment.TickCount64 - shared.HiddenAt < 300) return;
-        var anchor = host?.Readout is { Visible: true } f
-            ? new System.Drawing.Rectangle(f.Location, f.Size)
-            : System.Drawing.Rectangle.Empty;
-        shared.ShowNear(anchor);
+        if (opening || Environment.TickCount64 - shared.HiddenAt < 300) return;
+        if (shared.controller.Current == null)
+        {
+            // The first opening waits a moment for the tiles instead of showing an empty panel.
+            opening = true;
+            try { await Task.WhenAny(shared.RefreshAsync(), Task.Delay(400)); }
+            finally { opening = false; }
+        }
+        shared.Render(); // the tiles as last read, on the page left, not a choice or edit view left open
+        shared.Chrome.Show(at ?? (host?.Readout is { Visible: true } f ? new System.Drawing.Rectangle(f.Location, f.Size) : System.Drawing.Rectangle.Empty));
     }
 
     readonly ThermalsHost host;
     readonly QuickControlsController controller;
     readonly DispatcherTimer liveTimer;
 
+    internal FlyoutChrome Chrome { get; }
+    readonly DockPanel header;
     readonly TextBlock titleText;
     readonly Button backButton;
     readonly Button editButton;
     readonly ContentControl bodyHost;
     readonly StackPanel pageDots;
     readonly Border sliderSection;
-    readonly TextBlock sliderLabel;
     readonly TextBlock sliderValue;
     readonly Slider speedSlider;
     readonly TextBlock statusText;
@@ -74,82 +82,54 @@ internal sealed class QuickControlsWindow : Window
         this.host = host;
         this.controller = controller ?? new QuickControlsController();
 
-        WindowStyle = WindowStyle.None;
-        ResizeMode = ResizeMode.NoResize;
-        ShowInTaskbar = false;
-        Topmost = true;
-        ShowActivated = true;
-        Width = 376;
+        Chrome = new FlyoutChrome(this);
+        Width = 360;
         SizeToContent = SizeToContent.Height;
         MaxHeight = 560;
         Title = "Pathweft quick controls";
-        SetResourceReference(BackgroundProperty, "Palette.1C2029");
-        SetResourceReference(BorderBrushProperty, "CardBorder");
-        BorderThickness = new Thickness(1);
-        SourceInitialized += (_, _) => MainWindow.ApplyAcrylic(this);
 
-        var root = new DockPanel { Margin = new Thickness(14, 12, 14, 12) };
+        var root = new DockPanel();
 
-        // Header
-        var header = new DockPanel { Margin = new Thickness(0, 0, 0, 10) };
-        editButton = new Button { Content = "Edit", Padding = new Thickness(10, 4, 10, 4) };
-        editButton.SetResourceReference(StyleProperty, "Ghost");
-        AutomationProperties.SetName(editButton, "Edit quick controls tiles");
-        editButton.Click += (_, _) => { editMode = !editMode; activeChevronTileId = null; Render(); };
-        DockPanel.SetDock(editButton, Dock.Right);
-        header.Children.Add(editButton);
-
-        backButton = new Button { Content = "\uE72B", FontFamily = new FontFamily("Segoe Fluent Icons, Segoe MDL2 Assets"), Padding = new Thickness(8, 4, 8, 4), Margin = new Thickness(0, 0, 6, 0), Visibility = Visibility.Collapsed };
-        backButton.SetResourceReference(StyleProperty, "Ghost");
-        AutomationProperties.SetName(backButton, "Back to quick controls");
-        backButton.Click += (_, _) => { activeChevronTileId = null; Render(); };
+        // The header shows only inside a tile's choices and while editing.
+        header = new DockPanel { Margin = new Thickness(12, 12, 16, 0), Visibility = Visibility.Collapsed };
+        backButton = IconButton("\uE72B", "Back to quick controls");
+        backButton.Click += (_, _) => { activeChevronTileId = null; editMode = false; Render(); };
         DockPanel.SetDock(backButton, Dock.Left);
         header.Children.Add(backButton);
-
-        titleText = new TextBlock { Text = "Quick controls", FontSize = 15, FontWeight = FontWeights.SemiBold, VerticalAlignment = VerticalAlignment.Center };
+        titleText = new TextBlock { FontSize = 14, FontWeight = FontWeights.SemiBold, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(6, 0, 0, 1) };
         titleText.SetResourceReference(TextBlock.ForegroundProperty, "Palette.E8EEF6");
         header.Children.Add(titleText);
         DockPanel.SetDock(header, Dock.Top);
         root.Children.Add(header);
 
-        // Footer
-        var footer = new DockPanel { Margin = new Thickness(0, 10, 0, 0) };
-        var settingsBtn = new Button
-        {
-            Content = "\uE713",
-            FontFamily = new FontFamily("Segoe Fluent Icons, Segoe MDL2 Assets"),
-            Padding = new Thickness(8, 5, 8, 5),
-            ToolTip = "Settings -> Thermals",
-        };
-        settingsBtn.SetResourceReference(StyleProperty, "Ghost");
-        AutomationProperties.SetName(settingsBtn, "Open Thermals settings");
+        // The footer band: the live readings, Edit and Settings.
+        var footer = new DockPanel { Margin = new Thickness(20, 0, 10, 0), Height = 46 };
+        var settingsBtn = IconButton("\uE713", "Open Thermals settings", "Settings, Thermals");
         settingsBtn.Click += (_, _) => { Hide(); ThermalsHost.Route(ThermalsHost.SettingsRequest); };
         DockPanel.SetDock(settingsBtn, Dock.Right);
         footer.Children.Add(settingsBtn);
-
+        editButton = IconButton("\uE70F", "Edit quick controls tiles", "Choose and order the tiles");
+        editButton.Click += (_, _) => { editMode = !editMode; activeChevronTileId = null; Render(); };
+        DockPanel.SetDock(editButton, Dock.Right);
+        footer.Children.Add(editButton);
         footerText = new TextBlock { Text = "", FontSize = 12, VerticalAlignment = VerticalAlignment.Center, TextTrimming = TextTrimming.CharacterEllipsis };
-        footerText.SetResourceReference(TextBlock.ForegroundProperty, "Palette.A8B4C4");
+        footerText.SetResourceReference(TextBlock.ForegroundProperty, "Palette.E8EEF6");
         footer.Children.Add(footerText);
-        DockPanel.SetDock(footer, Dock.Bottom);
-        root.Children.Add(footer);
+        var band = new Border { Child = footer };
+        band.SetResourceReference(Border.BackgroundProperty, "Flyout.Band");
+        DockPanel.SetDock(band, Dock.Bottom);
+        root.Children.Add(band);
 
-        // Status line (errors / feedback)
-        statusText = new TextBlock { FontSize = 11, TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 6, 0, 0), Visibility = Visibility.Collapsed };
-        statusText.SetResourceReference(TextBlock.ForegroundProperty, "Palette.A8B4C4");
+        // Errors and feedback
+        statusText = new TextBlock { FontSize = 11.5, TextWrapping = TextWrapping.Wrap, Margin = new Thickness(20, 0, 20, 10), Visibility = Visibility.Collapsed };
+        statusText.SetResourceReference(TextBlock.ForegroundProperty, "Palette.E8EEF6");
         DockPanel.SetDock(statusText, Dock.Bottom);
         root.Children.Add(statusText);
 
-        // Slider section (cooler fixed speed or gear level)
-        sliderLabel = new TextBlock { FontSize = 12, VerticalAlignment = VerticalAlignment.Center };
-        sliderLabel.SetResourceReference(TextBlock.ForegroundProperty, "Palette.E8EEF6");
-        sliderValue = new TextBlock { FontSize = 12, VerticalAlignment = VerticalAlignment.Center };
-        sliderValue.SetResourceReference(TextBlock.ForegroundProperty, "Palette.A8B4C4");
-        var sliderHead = new DockPanel { Margin = new Thickness(0, 0, 0, 4) };
-        DockPanel.SetDock(sliderValue, Dock.Right);
-        sliderHead.Children.Add(sliderValue);
-        sliderHead.Children.Add(sliderLabel);
-
-        speedSlider = new Slider { IsSnapToTickEnabled = true, TickFrequency = 100 };
+        // The cooler's fixed speed or gear level, on its own row between two lines as Windows' brightness and volume
+        sliderValue = new TextBlock { FontSize = 12, MinWidth = 58, TextAlignment = TextAlignment.Right, VerticalAlignment = VerticalAlignment.Center };
+        sliderValue.SetResourceReference(TextBlock.ForegroundProperty, "Palette.E8EEF6");
+        speedSlider = new Slider { IsSnapToTickEnabled = true, TickFrequency = 100, VerticalAlignment = VerticalAlignment.Center };
         speedSlider.ValueChanged += (_, _) =>
         {
             if (updatingSlider) return;
@@ -157,23 +137,28 @@ internal sealed class QuickControlsWindow : Window
         };
         speedSlider.PreviewMouseLeftButtonUp += (_, _) => _ = CommitSliderAsync();
         speedSlider.KeyUp += (_, e) => { if (e.Key is Key.Left or Key.Right or Key.Up or Key.Down or Key.Home or Key.End) _ = CommitSliderAsync(); };
-
-        var sliderStack = new StackPanel();
-        sliderStack.Children.Add(sliderHead);
-        sliderStack.Children.Add(speedSlider);
-        sliderSection = new Border { Margin = new Thickness(0, 10, 0, 0), Padding = new Thickness(10, 8, 10, 8), CornerRadius = new CornerRadius(8), BorderThickness = new Thickness(1), Visibility = Visibility.Collapsed, Child = sliderStack };
-        sliderSection.SetResourceReference(Border.BorderBrushProperty, "CardBorder");
+        var sliderRow = new DockPanel { Margin = new Thickness(20, 12, 20, 14) };
+        var fan = Icon("\uEC4A", 16); fan.Margin = new Thickness(0, 0, 14, 0);
+        DockPanel.SetDock(fan, Dock.Left); sliderRow.Children.Add(fan);
+        DockPanel.SetDock(sliderValue, Dock.Right); sliderRow.Children.Add(sliderValue);
+        sliderRow.Children.Add(speedSlider);
+        sliderSection = new Border { BorderThickness = new Thickness(0, 1, 0, 0), Visibility = Visibility.Collapsed, Child = sliderRow };
+        sliderSection.SetResourceReference(Border.BorderBrushProperty, "Flyout.Line");
         DockPanel.SetDock(sliderSection, Dock.Bottom);
         root.Children.Add(sliderSection);
 
-        // Main body + page dots on the right
-        var center = new DockPanel();
-        pageDots = new StackPanel { Orientation = Orientation.Vertical, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(8, 0, 0, 0), Visibility = Visibility.Collapsed };
-        DockPanel.SetDock(pageDots, Dock.Right);
-        center.Children.Add(pageDots);
-
-        bodyHost = new ContentControl();
+        // The tiles, with the page dots at their right edge
+        var center = new Grid();
+        bodyHost = new ContentControl { Focusable = false };
         center.Children.Add(bodyHost);
+        pageDots = new StackPanel { Orientation = Orientation.Vertical, Width = 18, HorizontalAlignment = HorizontalAlignment.Right, VerticalAlignment = VerticalAlignment.Center, Visibility = Visibility.Collapsed };
+        center.Children.Add(pageDots);
+        center.PreviewMouseWheel += (_, e) =>
+        {
+            if (editMode || activeChevronTileId != null || renderedPageCount < 2) return;
+            pageIndex = Math.Clamp(pageIndex + (e.Delta < 0 ? 1 : -1), 0, renderedPageCount - 1);
+            e.Handled = true; Render();
+        };
         root.Children.Add(center);
 
         Content = root;
@@ -198,6 +183,21 @@ internal sealed class QuickControlsWindow : Window
         };
     }
 
+    static TextBlock Icon(string glyph, double size)
+    {
+        var icon = new TextBlock { Text = glyph, FontFamily = new FontFamily("Segoe Fluent Icons, Segoe MDL2 Assets"), FontSize = size, HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center };
+        icon.SetResourceReference(TextBlock.ForegroundProperty, "Palette.E8EEF6");
+        return icon;
+    }
+
+    static Button IconButton(string glyph, string name, string tip = null)
+    {
+        var b = new Button { Content = Icon(glyph, 15), Width = 34, Height = 34, Padding = new Thickness(0), ToolTip = tip };
+        b.SetResourceReference(StyleProperty, "Ghost");
+        AutomationProperties.SetName(b, name);
+        return b;
+    }
+
     internal Task RefreshAsync(CancellationToken cancel = default)
         => refreshing.IsCompleted ? refreshing = RefreshCoreAsync(cancel) : refreshing;
 
@@ -217,8 +217,7 @@ internal sealed class QuickControlsWindow : Window
         statusText.Visibility = string.IsNullOrEmpty(statusText.Text) ? Visibility.Collapsed : Visibility.Visible;
         if (live && (editMode || activeChevronTileId != null)) return;
 
-        editButton.Content = editMode ? "Done" : "Edit";
-        backButton.Visibility = activeChevronTileId != null ? Visibility.Visible : Visibility.Collapsed;
+        header.Visibility = editMode || activeChevronTileId != null ? Visibility.Visible : Visibility.Collapsed;
 
         if (editMode)
         {
@@ -241,9 +240,9 @@ internal sealed class QuickControlsWindow : Window
                 return;
             }
             activeChevronTileId = null;
+            header.Visibility = Visibility.Collapsed;
         }
 
-        titleText.Text = "Quick controls";
         int pageCount = Math.Max(1, (int)Math.Ceiling(currentTiles.Length / (double)PageSize));
         pageIndex = Math.Clamp(pageIndex, 0, pageCount - 1);
 
@@ -258,8 +257,10 @@ internal sealed class QuickControlsWindow : Window
         }
         renderedPage = shape; renderedPageIndex = pageIndex; renderedPageCount = pageCount;
         tileUpdates.Clear();
-        var grid = new UniformGrid { Columns = 3 };
-        foreach (var tile in page) grid.Children.Add(BuildTileCard(tile));
+        var grid = new UniformGrid { Columns = 3, Margin = new Thickness(18, 16, 18, 4) };
+        foreach (var tile in page) grid.Children.Add(BuildTile(tile));
+        // every page as tall as a full one, so the panel doesn't change size under the pointer
+        if (pageCount > 1) while (grid.Children.Count < PageSize) grid.Children.Add(new Border());
         bodyHost.Content = grid;
 
         pageDots.Children.Clear();
@@ -269,15 +270,12 @@ internal sealed class QuickControlsWindow : Window
             for (int i = 0; i < pageCount; i++)
             {
                 int idx = i;
-                var dot = new Button
-                {
-                    Width = 8,
-                    Height = 8,
-                    Margin = new Thickness(0, 3, 0, 3),
-                    Padding = new Thickness(0),
-                    ToolTip = $"Page {i + 1} of {pageCount}",
-                };
-                dot.SetResourceReference(BackgroundProperty, i == pageIndex ? "Accent" : "CardBorder");
+                double size = i == pageIndex ? 6 : 4;
+                var spot = new System.Windows.Shapes.Ellipse { Width = size, Height = size, HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center };
+                spot.SetResourceReference(System.Windows.Shapes.Shape.FillProperty, i == pageIndex ? "Palette.E8EEF6" : "Palette.A8B4C4");
+                var dot = new Button { Content = spot, Width = 16, Height = 14, Padding = new Thickness(0), ToolTip = $"Page {i + 1} of {pageCount}" };
+                dot.SetResourceReference(StyleProperty, "Ghost");
+                AutomationProperties.SetName(dot, $"Page {i + 1} of {pageCount}");
                 dot.Click += (_, _) => { pageIndex = idx; Render(); };
                 pageDots.Children.Add(dot);
             }
@@ -287,98 +285,64 @@ internal sealed class QuickControlsWindow : Window
         UpdateSlider(snap);
     }
 
-    FrameworkElement BuildTileCard(QuickControlTile tile)
+    /// As Windows' quick settings: the button with its icon (and, beside a line, the arrow to its choices), filled with the accent's
+    /// light shade while on; the name under it, and a second line only when it says more than on or off.
+    FrameworkElement BuildTile(QuickControlTile tile)
     {
-        var outer = new Border
-        {
-            Margin = new Thickness(4),
-            CornerRadius = new CornerRadius(8),
-            BorderThickness = new Thickness(1),
-            Opacity = tile.Unavailable ? 0.5 : 1.0,
-            ToolTip = tile.Unavailable ? tile.UnavailableReason : tile.Subtitle,
-        };
-        outer.SetResourceReference(Border.BorderBrushProperty, tile.Active ? "Accent" : "CardBorder");
-        outer.SetResourceReference(Border.BackgroundProperty, tile.Active ? "Accent" : "Palette.252B36");
-
-        var stack = new StackPanel { Margin = new Thickness(6, 8, 6, 8) };
-        var topRow = new DockPanel();
+        var icon = Icon(tile.Glyph, 17);
+        var main = new Button { Content = icon, Padding = new Thickness(0), HorizontalContentAlignment = HorizontalAlignment.Center };
+        main.SetResourceReference(StyleProperty, "Ghost");
+        main.Click += (_, _) => _ = RunTileActionAsync(currentTiles.FirstOrDefault(t => t.Id == tile.Id)?.ToggleAsync);
+        var halves = new Grid();
+        halves.ColumnDefinitions.Add(new ColumnDefinition());
+        halves.Children.Add(main);
         Button chev = null;
+        TextBlock arrow = null;
+        Border line = null;
         if (tile.HasChevron)
         {
-            chev = new Button
-            {
-                Content = "\uE76C",
-                FontFamily = new FontFamily("Segoe Fluent Icons, Segoe MDL2 Assets"),
-                FontSize = 10,
-                Padding = new Thickness(4, 2, 4, 2),
-                IsEnabled = !tile.Unavailable,
-                ToolTip = "Choices",
-            };
+            halves.ColumnDefinitions.Add(new ColumnDefinition());
+            arrow = Icon("\uE76C", 11);
+            chev = new Button { Content = arrow, Padding = new Thickness(0), HorizontalContentAlignment = HorizontalAlignment.Center, ToolTip = "Choices" };
             chev.SetResourceReference(StyleProperty, "Ghost");
             AutomationProperties.SetName(chev, tile.Label + " choices");
             chev.Click += (_, e) => { e.Handled = true; activeChevronTileId = tile.Id; Render(); };
-            DockPanel.SetDock(chev, Dock.Right);
-            topRow.Children.Add(chev);
+            Grid.SetColumn(chev, 1);
+            halves.Children.Add(chev);
+            line = new Border { Width = 1, HorizontalAlignment = HorizontalAlignment.Left, IsHitTestVisible = false };
+            Grid.SetColumn(line, 1);
+            halves.Children.Add(line);
         }
+        var face = new Border { Height = 48, CornerRadius = new CornerRadius(5), BorderThickness = new Thickness(1), Child = halves, SnapsToDevicePixels = true };
 
-        var icon = new TextBlock
+        TextBlock Line(double size, string brush)
         {
-            Text = tile.Glyph,
-            FontFamily = new FontFamily("Segoe Fluent Icons, Segoe MDL2 Assets"),
-            FontSize = 18,
-            HorizontalAlignment = HorizontalAlignment.Center,
-            VerticalAlignment = VerticalAlignment.Center,
-        };
-        icon.SetResourceReference(TextBlock.ForegroundProperty, "Palette.E8EEF6");
-        topRow.Children.Add(icon);
-        stack.Children.Add(topRow);
+            var t = new TextBlock { FontSize = size, TextAlignment = TextAlignment.Center, TextTrimming = TextTrimming.CharacterEllipsis };
+            t.SetResourceReference(TextBlock.ForegroundProperty, brush);
+            return t;
+        }
+        var label = Line(12, "Palette.E8EEF6"); label.Margin = new Thickness(0, 6, 0, 0);
+        var state = Line(11, "Palette.A8B4C4");
+        var cell = new StackPanel { Margin = new Thickness(6, 0, 6, 0), Height = 98, Children = { face, label, state } };
 
-        var label = new TextBlock
+        void Paint(QuickControlTile now)
         {
-            Text = tile.Label,
-            FontSize = 11.5,
-            TextAlignment = TextAlignment.Center,
-            TextTrimming = TextTrimming.CharacterEllipsis,
-            Margin = new Thickness(0, 6, 0, 0),
-        };
-        label.SetResourceReference(TextBlock.ForegroundProperty, "Palette.E8EEF6");
-        stack.Children.Add(label);
-
-        var sub = new TextBlock
-        {
-            Text = tile.Unavailable ? "Unavailable" : tile.Subtitle,
-            FontSize = 10,
-            TextAlignment = TextAlignment.Center,
-            TextTrimming = TextTrimming.CharacterEllipsis,
-            Margin = new Thickness(0, 1, 0, 0),
-        };
-        sub.SetResourceReference(TextBlock.ForegroundProperty, "Palette.A8B4C4");
-        stack.Children.Add(sub);
-
-        var btn = new Button
-        {
-            Content = stack,
-            Background = Brushes.Transparent,
-            BorderThickness = new Thickness(0),
-            HorizontalContentAlignment = HorizontalAlignment.Stretch,
-            IsEnabled = !tile.Unavailable,
-            Padding = new Thickness(0),
-        };
-        AutomationProperties.SetName(btn, tile.Label + (tile.Unavailable ? " (unavailable)" : tile.Active ? " (on)" : " (off)"));
-        btn.Click += (_, _) => _ = RunTileActionAsync(currentTiles.FirstOrDefault(t => t.Id == tile.Id)?.ToggleAsync);
-        tileUpdates[tile.Id] = next =>
-        {
-            outer.Opacity = next.Unavailable ? 0.5 : 1;
-            outer.ToolTip = next.Unavailable ? next.UnavailableReason : next.Subtitle;
-            outer.SetResourceReference(Border.BorderBrushProperty, next.Active ? "Accent" : "CardBorder");
-            outer.SetResourceReference(Border.BackgroundProperty, next.Active ? "Accent" : "Palette.252B36");
-            sub.Text = next.Unavailable ? "Unavailable" : next.Subtitle;
-            btn.IsEnabled = !next.Unavailable;
-            if (chev != null) chev.IsEnabled = !next.Unavailable;
-            AutomationProperties.SetName(btn, next.Label + (next.Unavailable ? " (unavailable)" : next.Active ? " (on)" : " (off)"));
-        };
-        outer.Child = btn;
-        return outer;
+            bool on = now.Active && !now.Unavailable;
+            cell.Opacity = now.Unavailable ? 0.5 : 1;
+            face.SetResourceReference(Border.BackgroundProperty, on ? "Flyout.On" : "Flyout.Tile");
+            face.SetResourceReference(Border.BorderBrushProperty, on ? "Flyout.On" : "Flyout.Edge");
+            foreach (var t in new[] { icon, arrow }) t?.SetResourceReference(TextBlock.ForegroundProperty, on ? "Flyout.OnText" : "Palette.E8EEF6");
+            line?.SetResourceReference(Border.BackgroundProperty, "Flyout.Line");
+            label.Text = now.Label;
+            state.Text = now.Unavailable ? "Unavailable" : now.Subtitle is "On" or "Off" ? "" : now.Subtitle;
+            cell.ToolTip = now.Unavailable ? now.UnavailableReason : string.IsNullOrEmpty(now.Subtitle) ? now.Label : now.Label + ": " + now.Subtitle;
+            main.IsEnabled = !now.Unavailable;
+            if (chev != null) chev.IsEnabled = !now.Unavailable;
+            AutomationProperties.SetName(main, now.Label + (now.Unavailable ? " (unavailable)" : on ? " (on)" : " (off)"));
+        }
+        Paint(tile);
+        tileUpdates[tile.Id] = Paint;
+        return cell;
     }
 
     FrameworkElement BuildChoicesView(QuickControlTile tile)
@@ -386,20 +350,25 @@ internal sealed class QuickControlsWindow : Window
         var list = new StackPanel();
         foreach (var choice in tile.Choices ?? [])
         {
+            var mark = Icon("\uE73E", 12);
+            mark.Width = 22; mark.Visibility = choice.Selected ? Visibility.Visible : Visibility.Hidden;
+            var name = new TextBlock { Text = choice.Label, FontSize = 12.5, VerticalAlignment = VerticalAlignment.Center, TextTrimming = TextTrimming.CharacterEllipsis };
+            name.SetResourceReference(TextBlock.ForegroundProperty, "Palette.E8EEF6");
             var row = new Button
             {
-                Content = (choice.Selected ? "\u2713  " : "    ") + choice.Label,
-                HorizontalContentAlignment = HorizontalAlignment.Left,
-                Padding = new Thickness(10, 7, 10, 7),
-                Margin = new Thickness(0, 2, 0, 2),
+                Content = new DockPanel { Children = { mark, name } },
+                HorizontalContentAlignment = HorizontalAlignment.Stretch,
+                Padding = new Thickness(6, 8, 10, 8),
+                Margin = new Thickness(0, 1, 0, 1),
             };
-            row.SetResourceReference(StyleProperty, choice.Selected ? "AuxiliaryAction" : "Ghost");
+            row.SetResourceReference(StyleProperty, "Ghost");
+            if (choice.Selected) row.SetResourceReference(BackgroundProperty, "Flyout.Tile");
             AutomationProperties.SetName(row, choice.Label);
             var apply = choice.ApplyAsync;
             row.Click += (_, _) => _ = RunTileActionAsync(apply);
             list.Children.Add(row);
         }
-        return new ScrollViewer { Content = list, VerticalScrollBarVisibility = ScrollBarVisibility.Auto, MaxHeight = 260 };
+        return new ScrollViewer { Content = list, VerticalScrollBarVisibility = ScrollBarVisibility.Auto, MaxHeight = 300, Margin = new Thickness(14, 8, 14, 12) };
     }
 
     FrameworkElement BuildEditView(QuickControlsSnapshot snap)
@@ -437,7 +406,7 @@ internal sealed class QuickControlsWindow : Window
             row.Children.Add(check);
             list.Children.Add(row);
         }
-        return new ScrollViewer { Content = list, VerticalScrollBarVisibility = ScrollBarVisibility.Auto, MaxHeight = 280 };
+        return new ScrollViewer { Content = list, VerticalScrollBarVisibility = ScrollBarVisibility.Auto, MaxHeight = 320, Margin = new Thickness(20, 8, 14, 12) };
     }
 
     void SaveEdit(List<string> order, HashSet<string> hidden)
@@ -470,7 +439,7 @@ internal sealed class QuickControlsWindow : Window
                 speedSlider.Maximum = top;
                 speedSlider.TickFrequency = 100;
                 speedSlider.Value = Math.Clamp(cfg.FixedRpm, 1000, top);
-                sliderLabel.Text = "Fixed cooler speed";
+                SliderName("Fixed cooler speed");
             }
             else
             {
@@ -478,12 +447,14 @@ internal sealed class QuickControlsWindow : Window
                 speedSlider.Maximum = CoolerClient.Levels.Length;
                 speedSlider.TickFrequency = 1;
                 speedSlider.Value = Math.Max(0, Array.IndexOf(CoolerClient.Levels, cfg.Level)) + 1;
-                sliderLabel.Text = CoolerClient.GearName(cfg.Gear) + " gear level";
+                SliderName(CoolerClient.GearName(cfg.Gear) + " gear level");
             }
             UpdateSliderLabel();
         }
         finally { updatingSlider = false; }
     }
+
+    void SliderName(string name) { AutomationProperties.SetName(speedSlider, name); sliderSection.ToolTip = name; }
 
     void UpdateSliderLabel()
     {
@@ -530,21 +501,5 @@ internal sealed class QuickControlsWindow : Window
             statusText.Visibility = Visibility.Visible;
         }
         finally { busy = false; }
-    }
-
-    /// Above the readout (anchor in screen pixels), kept on its screen's work area; centred at the bottom without one.
-    internal void ShowNear(System.Drawing.Rectangle anchor)
-    {
-        var screen = anchor.IsEmpty ? System.Windows.Forms.Screen.PrimaryScreen : System.Windows.Forms.Screen.FromRectangle(anchor);
-        var work = screen.WorkingArea;
-        Show();
-        var dpi = VisualTreeHelper.GetDpi(this);
-        double w = ActualWidth * dpi.DpiScaleX, h = ActualHeight * dpi.DpiScaleY;
-        double x = anchor.IsEmpty ? work.Left + (work.Width - w) / 2 : anchor.Left + anchor.Width / 2.0 - w / 2;
-        double y = (anchor.IsEmpty ? work.Bottom : Math.Min(anchor.Top, work.Bottom)) - h - 8 * dpi.DpiScaleY;
-        x = Math.Clamp(x, work.Left, Math.Max(work.Left, work.Right - w));
-        y = Math.Clamp(y, work.Top, Math.Max(work.Top, work.Bottom - h));
-        Left = x / dpi.DpiScaleX; Top = y / dpi.DpiScaleY;
-        Activate();
     }
 }

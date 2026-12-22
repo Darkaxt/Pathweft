@@ -107,7 +107,7 @@ public partial class SettingsWindow
 
         ThermalsHeading("Alerts");
         ThermalsHelperCheck("Alerts in the notification area", "alerts", v.Alerts,
-            "A Pathweft icon in the notification area that tells you when the CPU or GPU stays hot, about new stability events, and when a drive's media error count rises.");
+            "A notice when the CPU or GPU stays hot, on new stability events, and when a drive's media error count rises.");
         ThermalsCheck("CPU stays hot", "alertcpu", v.AlertCpu);
         ThermalsChoice("CPU alert at", "alertcputemp", v.AlertCpuTemp, Enumerable.Range(50, 61).Select(n => (n + " °C", n)).ToArray());
         ThermalsCheck("GPU stays hot", "alertgpu", v.AlertGpu);

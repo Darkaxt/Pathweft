@@ -1,4 +1,9 @@
 #if DEBUG
+using System.Windows;
+using System.Windows.Controls;
+using System.Windows.Controls.Primitives;
+using System.Windows.Media;
+using System.Windows.Threading;
 using System.Text.Json;
 using FileExplorer.Thermals;
 
@@ -205,6 +210,41 @@ public partial class MainWindow
         var thrmAuto = panel.VisibleTiles.First(t => t.Id == "cooler.auto");
         check(thrmAuto.Unavailable && !thrmAuto.Active,
             "QUICK-01 THRM-owned cooler tiles show unavailable");
+
+        // QUICK-02: opened almost empty over the readout, the panel grows upwards as its tiles arrive and never covers the taskbar;
+        // it wears the Start menu's skin.
+        thrmRunning = false; coolerConnected = false;
+        await controller.RefreshAsync(null, CancellationToken.None);
+        var open = new QuickControlsWindow(null, controller); HiddenTrialPresentation.Prepare(open);
+        try
+        {
+            var chrome = open.Chrome; chrome.WorkForVerification = new(0, 0, 1920, 1032);
+            open.Render(); chrome.Show(new(1500, 1036, 220, 40));
+            await Dispatcher.InvokeAsync(() => { }, DispatcherPriority.ApplicationIdle);
+            double Scale() => VisualTreeHelper.GetDpi(open).DpiScaleY;
+            double Bottom() => chrome.PlacedForVerification.Y + open.ActualHeight * Scale();
+            double small = open.ActualHeight, first = Bottom();
+            coolerConnected = true; mode = "fixed";
+            await open.RefreshAsync(); await Dispatcher.InvokeAsync(open.UpdateLayout, DispatcherPriority.ApplicationIdle);
+            double limit = 1032 - FlyoutChrome.Gap * Scale(), then = Bottom();
+            check(open.ActualHeight > small + 20 && Math.Abs(first - limit) < 1.5 && Math.Abs(then - limit) < 1.5,
+                $"QUICK-02 the panel's bottom stays above the taskbar as its tiles arrive: {small:0} to {open.ActualHeight:0} tall, bottom {first:0} then {then:0} of {limit:0}");
+            var corner = FlyoutChrome.Above(new(0, 0, 1920, 1032), System.Drawing.Rectangle.Empty, 360, 400, 8);
+            var edge = FlyoutChrome.Above(new(0, 48, 1920, 984), new(1890, 0, 1, 1), 360, 400, 8);
+            check(corner == new Point(1552, 624) && edge == new Point(1552, 56), $"QUICK-02 without a place clicked it opens by the clock, and under a taskbar at the top: {corner}, {edge}");
+            var skin = chrome.Skin;
+            var fill = (open.FindResource("Flyout.On") as SolidColorBrush)?.Color;
+            check(open.Background == Brushes.Transparent && (open.FindResource("Palette.1C2029") as SolidColorBrush)?.Color == skin.Tint && fill == FlyoutChrome.AccentShade(skin.Dark),
+                $"QUICK-02 the panel wears the Start menu's glass and tint, active tiles in the accent's {(skin.Dark ? "light" : "dark")} shade");
+            LaptopPicture((FrameworkElement)open.Content, (int)open.ActualWidth, (int)Math.Ceiling(open.ActualHeight), "quick-controls", skin.Tint);
+            var grid = (UniformGrid)open.BodyForVerification;
+            Button Arrow(int cell) => ((Grid)((Border)((StackPanel)grid.Children[cell]).Children[0]).Child).Children.OfType<Button>().ElementAtOrDefault(1);
+            var arrow = Enumerable.Range(0, grid.Children.Count).Select(i => grid.Children[i] is StackPanel ? Arrow(i) : null).First(b => b != null);
+            arrow.RaiseEvent(new RoutedEventArgs(ButtonBase.ClickEvent)); await Dispatcher.InvokeAsync(open.UpdateLayout, DispatcherPriority.ApplicationIdle);
+            check(open.ActiveChevronTileId != null && open.BodyForVerification is ScrollViewer && Math.Abs(Bottom() - limit) < 1.5, "QUICK-02 a tile's arrow opens its choices in place, still above the taskbar");
+            LaptopPicture((FrameworkElement)open.Content, (int)open.ActualWidth, (int)Math.Ceiling(open.ActualHeight), "quick-controls-choices", skin.Tint);
+        }
+        finally { open.Close(); }
 
         // 8. Global hotkey is not registered while off (default).
         ThermalsSettings.Set((QuickControlsConfig.HotkeyOnKey, "0"));

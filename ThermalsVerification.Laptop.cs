@@ -412,14 +412,14 @@ public partial class MainWindow
         await view.RefreshAsync(); Lay(1100);
         string[] expected = ["charging", "usb_power", "fn_lock", "overdrive", "graphics", "logo_light", "keyboard", "refresh_rate", "displays_off"];
         check(expected.All(id => view.ControlForVerification(id) != null) && view.ModeForVerification("custom").Tag as string == "on" && view.ModeForVerification("extreme").Visibility == Visibility.Collapsed,
-            "LN-08 the Laptop tab shows the modes and the switches this laptop has");
+            "LN-08 the Laptop page shows the modes and the switches this laptop has");
         Click(view.ModeForVerification("balance")); await view.LastSend;
         check(view.InfoForVerification.Mode == "balance" && view.ModeForVerification("balance").Tag as string == "on" && view.ResultForVerification == "Applied" && !view.ButtonForVerification("Apply").IsEnabled,
             "LN-02, LN-08 a click on a mode sets it and shows it read back; Apply waits for Custom mode");
         var overdrive = (CheckBox)view.ControlForVerification("overdrive");
         bool was = overdrive.IsChecked == true;
         Click(overdrive); await view.LastSend;
-        check(view.InfoForVerification.Feature("overdrive").State == (was ? "off" : "on") && overdrive.IsChecked != was, "LN-05 a switch on the tab is written once and shows the state read back");
+        check(view.InfoForVerification.Feature("overdrive").State == (was ? "off" : "on") && overdrive.IsChecked != was, "LN-05 a switch on the page is written once and shows the state read back");
         var graphics = (ComboBox)view.ControlForVerification("graphics");
         graphics.SelectedItem = graphics.Items.Cast<LaptopView.Choice>().First(c => c.Id == "discrete"); await view.LastSend;
         bool later = view.RestartsForVerification == 0 && view.ResultForVerification == "Applies after a restart" && view.ChipsForVerification.Contains("A restart is pending");
@@ -435,14 +435,13 @@ public partial class MainWindow
         bool keptEdit = view.LimitForVerification("cpu_long").Value == 90;
         Click(view.ButtonForVerification("Apply"));
         bool applied = await UntilTrue(() => Task.FromResult(view.InfoForVerification.PresetState == "applied" && view.InfoForVerification.Config.ActivePreset.Values["cpu_long"] == 90), 6000);
-        check(edited && keptEdit && applied && view.InfoForVerification.Limits.First(l => l.Id == "cpu_long").Value == 90, "LN-03 an edited limit survives the tab's refresh, and Apply saves it and writes it to the laptop");
-        Lay(1100);
-        LaptopPicture(view, 1100, 1400, "laptop-tab");
-        Lay(620);
+        check(edited && keptEdit && applied && view.InfoForVerification.Limits.First(l => l.Id == "cpu_long").Value == 90, "LN-03 an edited limit survives the page's refresh, and Apply saves it and writes it to the laptop");
+        Lay(340);
         var page = (FrameworkElement)view.Content;
         double right = new[] { "charging", "graphics", "refresh_rate", "displays_off" }.Max(id => { var c = view.ControlForVerification(id); return c.TransformToAncestor(view).Transform(new Point(c.ActualWidth, 0)).X; });
-        check(page.ActualWidth <= 620 && right <= 620, $"LN-08 in a narrow window the cards wrap and nothing runs past the edge: page {page.ActualWidth:0}, controls to {right:0}");
-        LaptopPicture(view, 620, 1400, "laptop-tab-narrow");
+        check(page.ActualWidth <= 340 && right <= 340, $"LN-08 in the smallest Settings window nothing runs past the edge: page {page.ActualWidth:0}, controls to {right:0}");
+        LaptopPicture(view, 340, 1400, "laptop-narrow");
+        await VerifyLaptopSettings(check);
         check(view.FanTableForVerification.Describe(4).Contains("RPM"), "LN-03 the fan table says each step's temperatures and speeds: " + view.FanTableForVerification.Describe(4));
         var rate = (ComboBox)view.ControlForVerification("refresh_rate");
         rate.SelectedItem = rate.Items.Cast<LaptopView.Choice>().First(c => c.Id == "240");
@@ -450,12 +449,31 @@ public partial class MainWindow
         check(DisplayActions.CallsForVerification.Contains("rate 240") && DisplayActions.CallsForVerification.Contains("displays off"), "LN-07 the refresh rate and Turn off displays act in Pathweft's own process: " + string.Join(", ", DisplayActions.CallsForVerification));
     }
 
-    static void LaptopPicture(FrameworkElement view, int width, int height, string name)
+    /// LN-08: the page is a category of Settings, listed because the service found a laptop; Thermals has no Laptop tab.
+    async Task VerifyLaptopSettings(Action<bool, string> check)
+    {
+        var settings = new SettingsWindow(this); HiddenTrialPresentation.Prepare(settings);
+        try
+        {
+            settings.Show(); await settings.LaptopOfferForVerification; settings.Body.Visibility = Visibility.Visible;
+            bool listed = settings.LaptopListedForVerification;
+            settings.SelectLaptopForVerification();
+            bool filled = await UntilTrue(() => Task.FromResult(settings.LaptopViewForVerification is { IsVisible: true, InfoForVerification: not null }), 8000);
+            await Dispatcher.InvokeAsync(settings.UpdateLayout, System.Windows.Threading.DispatcherPriority.ApplicationIdle);
+            var view = settings.LaptopViewForVerification;
+            check(listed && filled && view.ControlForVerification("charging") is { IsVisible: true } && view.ActualWidth > 0 && settings.CategoryScroll.ScrollableHeight > 0,
+                $"LN-08 Settings lists Laptop on a laptop with the controls and shows them in its own page: listed {listed}, filled {filled}");
+            CaptureNetwork("settings-laptop", settings.Root);
+        }
+        finally { settings.Close(); }
+    }
+
+    static void LaptopPicture(FrameworkElement view, int width, int height, string name, Color? behind = null)
     {
         string dir = Environment.GetEnvironmentVariable("PATHWEFT_NETWORK_CAPTURE");
         if (string.IsNullOrEmpty(dir)) return;
         var back = new DrawingVisual();
-        using (var dc = back.RenderOpen()) dc.DrawRectangle(new SolidColorBrush(Color.FromRgb(0x14, 0x17, 0x1E)), null, new Rect(0, 0, width, height));
+        using (var dc = back.RenderOpen()) dc.DrawRectangle(new SolidColorBrush(behind ?? Color.FromRgb(0x14, 0x17, 0x1E)), null, new Rect(0, 0, width, height));
         // The view itself, not a VisualBrush of it: a brush stays attached and lays the view out again, unbounded, on its next layout.
         var bitmap = new RenderTargetBitmap(width, height, 96, 96, PixelFormats.Pbgra32); bitmap.Render(back); bitmap.Render(view);
         var png = new PngBitmapEncoder(); png.Frames.Add(BitmapFrame.Create(bitmap));

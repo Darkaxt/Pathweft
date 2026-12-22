@@ -7,15 +7,15 @@ using System.Windows.Threading;
 
 namespace FileExplorer.Thermals;
 
-// LN-08 (docs/LENOVO.md): the Thermals page's Laptop tab. It reads laptop_status every 2 seconds while shown and sends each change
+// LN-08 (docs/LENOVO.md): Settings, Laptop. It reads laptop_status every 2 seconds while shown and sends each change
 // once; the controls shown are the ones the laptop has. The Custom preset card is in LaptopView.Preset.cs.
-internal sealed partial class LaptopView : ScrollViewer
+internal sealed partial class LaptopView : ContentControl
 {
     internal sealed record Choice(string Id, string Name);
 
-    readonly StackPanel page = new() { Margin = new(0, 0, 12, 0) };
+    readonly StackPanel page = new();
     readonly Button[] modeButtons;
-    readonly CheckBox onBattery = new() { Content = "Allow on battery", VerticalAlignment = VerticalAlignment.Center, Margin = new(0, 0, 16, 6), ToolTip = "Performance, Extreme and Custom also on battery; the battery may not supply the power they ask for" };
+    readonly CheckBox onBattery = new() { Content = "Allow on battery", VerticalAlignment = VerticalAlignment.Center, Margin = new(0, 4, 0, 4), ToolTip = "Performance, Extreme and Custom also on battery; the battery may not supply the power they ask for" };
     readonly WrapPanel chips = new() { Margin = new(0, 2, 0, 6) }, result = new() { Margin = new(0, 0, 0, 4) };
     readonly DispatcherTimer timer = new() { Interval = TimeSpan.FromSeconds(2) };
     // Power source card
@@ -24,8 +24,7 @@ internal sealed partial class LaptopView : ScrollViewer
     readonly StackPanel sourceRows = new() { Margin = new(0, 4, 0, 6) }, windowsRows = new() { Margin = new(0, 4, 0, 0) };
     readonly Dictionary<string, ComboBox> windowsChoices = [];
     // Switches and the keyboard backlight, built from what the laptop has
-    // Two columns side by side, one under the other when the tab is narrow.
-    readonly StackPanel leftGroups = new(), rightGroups = new();
+    readonly StackPanel groups = new();
     readonly Dictionary<string, FrameworkElement> controls = [];
     readonly StackPanel keyboardPanel = new();
     string builtShape;
@@ -46,28 +45,26 @@ internal sealed partial class LaptopView : ScrollViewer
 
     internal LaptopView()
     {
-        VerticalScrollBarVisibility = ScrollBarVisibility.Auto;
-        HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled; // the cards wrap to the width instead of running past it
+        Focusable = false;
         Content = page;
         AutomationProperties.SetName(this, "Laptop");
         var bar = new WrapPanel();
         modeButtons = LaptopClient.Modes.Select(m =>
         {
-            var b = PerformancePanel.NetworkSegment(new Button(), m.Glyph, m.Name, "Power mode: " + m.Name);
+            var b = new Button { Content = m.Name, FontSize = 12, Padding = new(10, 4, 10, 4) };
+            b.SetResourceReference(StyleProperty, "Tab"); // the choice buttons of Settings, Appearance
+            AutomationProperties.SetName(b, "Power mode: " + m.Name);
             b.Click += (_, _) => _ = Send(new { mode = m.Id });
             return b;
         }).ToArray();
-        var pill = PerformancePanel.NetworkPill(modeButtons);
-        pill.Margin = new(0, 0, 16, 6); pill.HorizontalAlignment = HorizontalAlignment.Left;
-        bar.Children.Add(pill);
+        foreach (var b in modeButtons) bar.Children.Add(b);
         Switched(onBattery, "allow_on_battery");
-        bar.Children.Add(onBattery);
-        page.Children.Add(bar);
+        page.Children.Add(Section("Power mode", new StackPanel { Children = { bar, onBattery } }));
         AutomationProperties.SetName(chips, "Laptop state"); page.Children.Add(chips);
         AutomationProperties.SetName(result, "Laptop change result"); page.Children.Add(result);
         BuildPreset();
         BuildSource();
-        page.Children.Add(new WrapPanel { Children = { leftGroups, rightGroups } });
+        page.Children.Add(groups);
         SetResourceReference(ForegroundProperty, "Palette.E8EEF6");
         timer.Tick += (_, _) => _ = RefreshAsync();
         IsVisibleChanged += (_, _) => { if (IsVisible) { timer.Start(); _ = RefreshAsync(); } else timer.Stop(); };
@@ -75,22 +72,19 @@ internal sealed partial class LaptopView : ScrollViewer
 
     static ComboBox Combo(string name)
     {
-        var c = new ComboBox { DisplayMemberPath = "Name", MinWidth = 150 };
+        var c = new ComboBox { DisplayMemberPath = "Name", Width = 160 };
         c.SetResourceReference(StyleProperty, "PreviewClipCombo");
         AutomationProperties.SetName(c, name);
         return c;
     }
 
-    static Border Card(string heading, UIElement content, double width = double.NaN)
+    static StackPanel Section(string heading, UIElement content)
     {
-        var panel = new StackPanel();
-        var title = new TextBlock { Text = heading };
-        title.SetResourceReference(StyleProperty, "AuxiliaryHeading");
-        panel.Children.Add(title); panel.Children.Add(content);
-        var card = new Border { Child = panel, Margin = new(0, 0, 12, 12), Width = width, VerticalAlignment = VerticalAlignment.Top };
-        card.SetResourceReference(StyleProperty, "AuxiliaryCard");
-        AutomationProperties.SetName(card, heading);
-        return card;
+        var section = new StackPanel { Margin = new(0, 0, 0, 10) };
+        section.Children.Add(new TextBlock { Text = heading, FontWeight = FontWeights.SemiBold, Margin = new(0, 6, 0, 6) });
+        section.Children.Add(content);
+        AutomationProperties.SetName(section, heading);
+        return section;
     }
 
     static Grid Row(string label, FrameworkElement control, string tip = null)
@@ -98,7 +92,7 @@ internal sealed partial class LaptopView : ScrollViewer
         var row = new Grid { Margin = new(0, 2, 0, 4), ToolTip = tip };
         row.ColumnDefinitions.Add(new() { Width = new GridLength(1, GridUnitType.Star) });
         row.ColumnDefinitions.Add(new() { Width = GridLength.Auto });
-        row.Children.Add(new TextBlock { Text = label, VerticalAlignment = VerticalAlignment.Center, Margin = new(0, 0, 12, 0) });
+        row.Children.Add(new TextBlock { Text = label, TextWrapping = TextWrapping.Wrap, VerticalAlignment = VerticalAlignment.Center, Margin = new(0, 0, 12, 0) });
         Grid.SetColumn(control, 1);
         row.Children.Add(control);
         return row;
@@ -144,9 +138,8 @@ internal sealed partial class LaptopView : ScrollViewer
             windowsRows.Children.Add(Row(m.Name, combo));
         }
         panel.Children.Add(windowsRows);
-        sourceCard = Card("Power source", panel, 420);
+        page.Children.Add(Section("Power source", panel));
     }
-    Border sourceCard;
 
     static readonly Choice[] WindowsModes = [new("efficiency", "Best power efficiency"), new("balanced", "Balanced"), new("performance", "Best performance")];
 
@@ -173,9 +166,8 @@ internal sealed partial class LaptopView : ScrollViewer
         string shape = string.Join("|", info.Features.Select(f => f.Id + ":" + string.Join(",", f.States))) + "#" + info.Keyboard?.Kind + info.Keyboard?.Levels + "#" + info.PrecisionTouchpad + "#" + info.PresetsSupported;
         if (shape == builtShape) return;
         builtShape = shape;
-        leftGroups.Children.Clear(); rightGroups.Children.Clear(); controls.Clear();
-        leftGroups.Children.Add(sourceCard);
-        foreach (var (group, side) in new[] { ("Battery", rightGroups), ("Keyboard", leftGroups), ("Display and graphics", rightGroups), ("Lights", leftGroups) })
+        groups.Children.Clear(); controls.Clear();
+        foreach (string group in new[] { "Battery", "Keyboard", "Display and graphics", "Lights" })
         {
             var rows = new StackPanel();
             foreach (var s in LaptopClient.Switches.Where(s => s.Group == group))
@@ -194,7 +186,7 @@ internal sealed partial class LaptopView : ScrollViewer
                 if (keyboardPanel.Children.Count > 0) { (keyboardPanel.Parent as Panel)?.Children.Remove(keyboardPanel); rows.Children.Add(keyboardPanel); }
             }
             if (group == "Display and graphics") BuildDisplay(rows);
-            if (rows.Children.Count > 0) side.Children.Add(Card(group, rows, 420));
+            if (rows.Children.Count > 0) groups.Children.Add(Section(group, rows));
         }
     }
 

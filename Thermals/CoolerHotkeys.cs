@@ -130,14 +130,7 @@ internal sealed class CoolerHotkeys : NativeWindow, IDisposable
         if (ThermalsHost.LaunchesForVerification != null) return; // a check never shows a balloon
 #endif
         if (ThermalsHost.Current is { } host) { host.NotifyFromHotkey(title, text); return; }
-        // Without the readout's tray icon: a short-lived one carries the notice.
-        var icon = new NotifyIcon { Icon = System.Drawing.Icon.ExtractAssociatedIcon(Environment.ProcessPath), Text = "Pathweft", Visible = true };
-        icon.BalloonTipClosed += (_, _) => icon.Dispose();
-        icon.BalloonTipClicked += (_, _) => icon.Dispose();
-        icon.ShowBalloonTip(6000, title, text, ToolTipIcon.None);
-        var timer = new System.Windows.Forms.Timer { Interval = 10_000 };
-        timer.Tick += (_, _) => { timer.Dispose(); icon.Dispose(); };
-        timer.Start();
+        TrayLink.Notice(title, text, ToolTipIcon.None);
     }
 
     // ------------------------------------------------------------------ shortcuts (THRM hotkey.ParseShortcut)

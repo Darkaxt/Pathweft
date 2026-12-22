@@ -13,7 +13,7 @@ internal static class LaptopClient
     ];
     internal static string ModeName(string id) => Modes.FirstOrDefault(m => m.Id == id).Name ?? "Unknown";
 
-    /// Each switch: its group on the Laptop tab, its name and its states' names.
+    /// Each switch: its group on the Laptop page, its name and its states' names.
     internal sealed record Switch(string Id, string Group, string Name, string Tip, (string Id, string Name)[] States = null);
     static readonly (string, string)[] OffOn = [("off", "Off"), ("on", "On")];
     internal static readonly Switch[] Switches =

@@ -339,7 +339,7 @@
             <TextBlock Style="{StaticResource Hint}" Text="Opens the Start menu page: Pathweft's own Start menu settings (style, size and icons, what the left and right columns show, All Programs as a menu or in place, the power button's action and the rest), taken from StartAllBack's once and applied as soon as they change."/>
             <TextBlock Text="Startup and window behavior" FontWeight="SemiBold" Margin="0,8,0,6"/>
             <CheckBox x:Name="TrayBox" Content="Close to the notification area" Click="Tray_Click"/>
-            <TextBlock Style="{StaticResource Hint}" Text="Closing the window hides Pathweft next to the clock instead of quitting, so it opens again at once. Click its icon to bring it back; right-click the icon → Quit to really close."/>
+            <TextBlock Style="{StaticResource Hint}" Text="Closing the window hides Pathweft next to the clock instead of quitting, so it opens again at once. Double-click its icon to bring it back; right-click the icon → Quit to really close. While thermals runs, one click opens Quick controls."/>
             <CheckBox x:Name="StartupBox" Content="Start with Windows, hidden next to the clock" Click="Startup_Click" Style="{StaticResource ChildToggle}"/>
             <TextBlock Style="{StaticResource Hint}" Margin="22,2,0,4" Text="Off unless you turn it on. Pathweft starts as soon as you sign in, ahead of ordinary startup apps, and waits by the clock, so even the first window of the day opens at once; this also turns on Close to the notification area. It uses some memory while it waits."/>
             <TextBlock x:Name="StartupStatus" Style="{StaticResource Hint}" Margin="22,0,0,10"/>
@@ -551,6 +551,13 @@
           <StackPanel>
             <TextBlock Text="Thermals" Style="{StaticResource H}"/>
             <StackPanel x:Name="ThermalsRows" Margin="0,4,0,0"/>
+          </StackPanel>
+        </Border>
+
+        <Border x:Name="LaptopCard" Style="{StaticResource Card}">
+          <StackPanel>
+            <TextBlock Text="Laptop" Style="{StaticResource H}"/>
+            <ContentControl x:Name="LaptopHost" Focusable="False" Margin="0,4,0,0"/>
           </StackPanel>
         </Border>
 

@@ -12,19 +12,13 @@ internal sealed class ThermalsFlyout : Window
 {
     internal long HiddenAt { get; private set; }
     internal ThermalsView View { get; }
+    internal FlyoutChrome Chrome { get; }
 
     internal ThermalsFlyout(ThermalsHost host)
     {
-        WindowStyle = WindowStyle.None;
-        ResizeMode = ResizeMode.NoResize;
-        ShowInTaskbar = false;
-        Topmost = true;
-        ShowActivated = true;
+        Chrome = new FlyoutChrome(this);
         Width = 520; Height = 360;
         Title = "Pathweft thermals";
-        SetResourceReference(BackgroundProperty, "Palette.1C2029");
-        SetResourceReference(BorderBrushProperty, "CardBorder");
-        BorderThickness = new Thickness(1);
         View = new ThermalsView(false, host.Stability, () => host.Cooler) { Margin = new Thickness(14, 10, 14, 12) };
         var root = new DockPanel();
         var head = new DockPanel { Margin = new Thickness(14, 10, 14, 0) };
@@ -50,21 +44,5 @@ internal sealed class ThermalsFlyout : Window
         Deactivated += (_, _) => { if (IsVisible) Hide(); };
         IsVisibleChanged += (_, _) => { if (!IsVisible) HiddenAt = Environment.TickCount64; };
         PreviewKeyDown += (_, e) => { if (e.Key == System.Windows.Input.Key.Escape) Hide(); };
-    }
-
-    /// Above the readout (anchor in screen pixels), kept on its screen's work area; centred at the bottom without one.
-    internal void ShowNear(System.Drawing.Rectangle anchor)
-    {
-        var screen = anchor.IsEmpty ? System.Windows.Forms.Screen.PrimaryScreen : System.Windows.Forms.Screen.FromRectangle(anchor);
-        var work = screen.WorkingArea;
-        Show(); // the size in pixels needs the window's DPI
-        var dpi = VisualTreeHelper.GetDpi(this);
-        double w = ActualWidth * dpi.DpiScaleX, h = ActualHeight * dpi.DpiScaleY;
-        double x = anchor.IsEmpty ? work.Left + (work.Width - w) / 2 : anchor.Left + anchor.Width / 2.0 - w / 2;
-        double y = (anchor.IsEmpty ? work.Bottom : Math.Min(anchor.Top, work.Bottom)) - h - 8 * dpi.DpiScaleY;
-        x = Math.Clamp(x, work.Left, Math.Max(work.Left, work.Right - w));
-        y = Math.Clamp(y, work.Top, Math.Max(work.Top, work.Bottom - h));
-        Left = x / dpi.DpiScaleX; Top = y / dpi.DpiScaleY;
-        Activate();
     }
 }

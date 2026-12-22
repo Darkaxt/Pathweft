@@ -281,9 +281,9 @@ public partial class MainWindow
     {
         if (Settings.CloseToTray && tray == null)
         {
-            var menu = new System.Windows.Forms.ContextMenuStrip();
-            menu.Items.Add("Open Pathweft", null, (_, _) => ShowFromTray());
-            menu.Items.Add("Quit", null, (_, _) => Quit());
+            var menu = new System.Windows.Forms.ContextMenuStrip { ShowImageMargin = false };
+            TrayMenu(menu);
+            menu.Opening += (_, e) => { TrayMenu(menu); e.Cancel = false; };
             tray = new System.Windows.Forms.NotifyIcon
             {
                 Icon = System.Drawing.Icon.ExtractAssociatedIcon(Environment.ProcessPath!),
@@ -291,7 +291,11 @@ public partial class MainWindow
                 ContextMenuStrip = menu,
                 Visible = true,
             };
-            tray.MouseClick += (_, e) => { if (e.Button == System.Windows.Forms.MouseButtons.Left) ShowFromTray(); };
+            // TRAY-01: a click opens Quick controls (Pathweft itself when thermals doesn't run), a double click Pathweft.
+            tray.MouseClick += (_, e) => { if (e.Button == System.Windows.Forms.MouseButtons.Left && !TrayLink.ToggleQuickControls()) ShowFromTray(); };
+            tray.MouseDoubleClick += (_, e) => { if (e.Button == System.Windows.Forms.MouseButtons.Left) ShowFromTray(); };
+            var shown = TrayLink.AnnounceWindowIcon();
+            tray.Disposed += (_, _) => shown.Dispose();
         }
         else if (!Settings.CloseToTray && tray != null)
         {
@@ -299,6 +303,21 @@ public partial class MainWindow
             tray = null;
             if (!IsVisible) ShowFromTray(); // never leave a hidden window with no icon to bring it back
         }
+    }
+
+    void TrayMenu(System.Windows.Forms.ContextMenuStrip menu)
+    {
+        menu.Items.Clear();
+        menu.Items.Add("Open Pathweft", null, (_, _) => ShowFromTray());
+        if (TrayLink.ThermalsRuns)
+        {
+            menu.Items.Add("Quick controls", null, (_, _) => TrayLink.ToggleQuickControls());
+            menu.Items.Add("Thermals", null, (_, _) => { ShowFromTray(); OpenThermals("page"); });
+        }
+        menu.Items.Add("Settings", null, (_, _) => { ShowFromTray(); OpenSettings(); });
+        menu.Items.Add(new System.Windows.Forms.ToolStripSeparator());
+        menu.Items.Add("Quit", null, (_, _) => Quit());
+        TrayLink.Dress(menu);
     }
 
     void ShowFromTray()

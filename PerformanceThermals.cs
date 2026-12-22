@@ -23,11 +23,6 @@ internal sealed partial class PerformancePanel
     Grid thermalsPage;
     ThermalsView thermalsView;
     CoolingView coolingView;
-    LaptopView laptopView;
-    bool laptopKnown;
-#if DEBUG
-    internal LaptopView LaptopViewForVerification=>laptopView;
-#endif
     ComponentsView componentsView;
     Button[] thermalsTabs;
     int thermalsTab;
@@ -138,7 +133,6 @@ internal sealed partial class PerformancePanel
             int fresh=thermalsView.NewStabilityEvents;
             ((TextBlock)((StackPanel)thermalsTabs[2].Content).Children[1]).Text=fresh>0?$"Stability events · {fresh} new":"Stability events";
             if(!coolerKnown&&selected==Thermals)_ = CheckCooling();
-            if(!laptopKnown&&selected==Thermals)_ = CheckLaptop();
         }
         Refresh();
     }
@@ -166,17 +160,16 @@ internal sealed partial class PerformancePanel
             thermalsPage.Children.Add(heading);
             var bar=new Grid{Margin=new(0,10,0,6)};
             foreach(var width in new[]{new GridLength(1,GridUnitType.Star),GridLength.Auto,new GridLength(1,GridUnitType.Star)})bar.ColumnDefinitions.Add(new(){Width=width});
-            (string Glyph,string Label)[] tabs=[(ThermalsView.TemperatureGlyph,"Temperatures"),("\uE950","Components"),("\uE7BA","Stability events"),("\uEC4A","Cooling"),("\uE7F8","Laptop")];
+            (string Glyph,string Label)[] tabs=[(ThermalsView.TemperatureGlyph,"Temperatures"),("\uE950","Components"),("\uE7BA","Stability events"),("\uEC4A","Cooling")];
             thermalsTabs=tabs.Select((t,i)=>{var b=NetworkSegment(new Button(),t.Glyph,t.Label,"Thermals: "+t.Label);b.Click+=(_,_)=>ShowThermalsTab(i);return b;}).ToArray();
-            thermalsTabs[3].Visibility=thermalsTabs[4].Visibility=Visibility.Collapsed;
+            thermalsTabs[3].Visibility=Visibility.Collapsed;
             var pill=NetworkPill(thermalsTabs);Grid.SetColumn(pill,1);bar.Children.Add(pill);
             Grid.SetRow(bar,1);thermalsPage.Children.Add(bar);
             thermalsView=new ThermalsView(true,thermalsStability);Grid.SetRow(thermalsView,2);thermalsPage.Children.Add(thermalsView);
             componentsView=new ComponentsView{Visibility=Visibility.Collapsed};Grid.SetRow(componentsView,2);thermalsPage.Children.Add(componentsView);
             coolingView=new CoolingView{Visibility=Visibility.Collapsed};Grid.SetRow(coolingView,2);thermalsPage.Children.Add(coolingView);
-            laptopView=new LaptopView{Visibility=Visibility.Collapsed};Grid.SetRow(laptopView,2);thermalsPage.Children.Add(laptopView);
             ShowThermalsTab(0);
-            _ = CheckCooling();_ = CheckLaptop();
+            _ = CheckCooling();
         }
         details.Child=thermalsPage;
     }
@@ -193,23 +186,6 @@ internal sealed partial class PerformancePanel
         catch(Exception error)when(error is InvalidOperationException or OperationCanceledException){}
     }
 
-    // LN-08: the Laptop tab shows only on a laptop with the firmware's controls; asked until the service has a definite answer.
-    bool laptopChecking;
-    async Task CheckLaptop()
-    {
-        if(laptopKnown||laptopChecking||thermalsTabs==null)return;
-        laptopChecking=true;
-        try
-        {
-            using var cancel=new CancellationTokenSource(TimeSpan.FromSeconds(20));
-            if(await LaptopClient.StatusAsync(cancel.Token) is not {} laptop)return;
-            laptopKnown=laptop.Supported||laptop.Error==null;
-            thermalsTabs[4].Visibility=laptop.Supported?Visibility.Visible:Visibility.Collapsed;
-        }
-        catch(Exception error)when(error is InvalidOperationException or OperationCanceledException){}
-        finally{laptopChecking=false;}
-    }
-
     void ShowThermalsTab(int index)
     {
         if(index>=3&&thermalsTabs[index].Visibility!=Visibility.Visible)index=0;
@@ -219,7 +195,6 @@ internal sealed partial class PerformancePanel
         if(index is 0 or 2)thermalsView.ShowTab(index==0?0:1);
         componentsView.Visibility=index==1?Visibility.Visible:Visibility.Collapsed;
         coolingView.Visibility=index==3?Visibility.Visible:Visibility.Collapsed;
-        laptopView.Visibility=index==4?Visibility.Visible:Visibility.Collapsed;
     }
 
     void DisposeThermals(){thermalsTimer.Stop();thermalsStability?.Dispose();}

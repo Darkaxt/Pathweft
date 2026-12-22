@@ -1,6 +1,13 @@
 # The recent releases' notes, newest first, shown by What's new (WhatsNewWindow.cs); older ones are in whatsnew\*.txt.
 # "## version | date | title", then the notes: "- " a point, a line in ** ** a heading, anything else a paragraph.
 
+## 1.1.260 | 2026-12-22 | One icon, and Quick controls that match your taskbar
+- **One icon** next to the clock instead of two. Click it for **Quick controls**, double-click it for Pathweft, right-click it for both, Thermals and Settings.
+- **Quick controls** looks like Windows' quick settings in your Start menu's own glass and colours: active tiles in your accent's light shade, names underneath, one footer with the readings. The Thermals panel has the same glass.
+- **Fixed**: Quick controls opened over the taskbar and ran off the screen; it now stays above it however many tiles it has.
+- **Laptop** moved from Thermals to its own page in Settings.
+- **Components** (Thermals): the board no longer lights up when you move between the parts.
+
 ## 1.1.259 | 2026-12-22 | Lenovo laptop controls, the new component map and downloads into any folder
 - **Laptop** (Performance, Thermals): on Lenovo gaming laptops a new tab sets the power mode, your own Custom presets (CPU and GPU limits, fan table; imported from Lenovo Legion Toolkit if you have it), the battery's charging, the graphics mode, overdrive, refresh rate, key and touchpad locks, lights and the keyboard backlight.
 - It can change the mode with the power source, keep your preset applied and set Windows' power mode along. These are off until you turn them on, and wait while Lenovo Legion Toolkit runs.

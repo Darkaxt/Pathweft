@@ -1,0 +1,123 @@
+using System.Runtime.InteropServices;
+using System.Windows;
+using System.Windows.Interop;
+using System.Windows.Media;
+using FileExplorer.StartMenu;
+using Microsoft.Win32;
+using Rectangle = System.Drawing.Rectangle;
+
+namespace FileExplorer.Thermals;
+
+/// QUICK-02 (owner, 2026-12-22: "The design should be consistent with the taskbar"): the panels opened from the taskbar (Quick
+/// controls and Thermals) wear the Start menu's own glass, tint and text (StartMenuSkin, SAB-07: Pathweft's Start menu
+/// settings, which began as StartAllBack's), read again at each opening, and stand above the taskbar however tall they grow.
+internal sealed class FlyoutChrome
+{
+    internal const double Gap = 8;
+    readonly Window window;
+    Rectangle anchor;
+    bool placed;
+
+    internal StartMenuSkin Skin { get; private set; }
+#if DEBUG
+    /// Verification: the work area to use; positions are recorded here instead of moving the window onto the desktop.
+    internal Rectangle? WorkForVerification;
+    internal Point PlacedForVerification;
+#endif
+
+    internal FlyoutChrome(Window window)
+    {
+        this.window = window;
+        window.WindowStyle = WindowStyle.None;
+        window.ResizeMode = ResizeMode.NoResize;
+        window.ShowInTaskbar = false;
+        window.Topmost = true;
+        window.ShowActivated = true;
+        window.Background = Brushes.Transparent;
+        Dress();
+        window.SourceInitialized += (_, _) =>
+        {
+            var handle = new WindowInteropHelper(window).Handle;
+            HwndSource.FromHwnd(handle).CompositionTarget.BackgroundColor = Colors.Transparent;
+            var all = new Margins { Left = -1, Right = -1, Top = -1, Bottom = -1 };
+            DwmExtendFrameIntoClientArea(handle, ref all);
+            Skin.ApplyGlass(handle);
+        };
+        // The content arrives after the panel opens (tiles, a warning): it grows upwards, never down over the taskbar.
+        window.SizeChanged += (_, _) => { if (placed && window.IsVisible) Place(); };
+    }
+
+    /// The skin and its colours as resources of the window, so every control in it follows.
+    void Dress()
+    {
+        Skin = StartMenuSkin.For(StartMenuOptions.Read());
+        // The text over the bare glass (a style's left column can have a panel of its own under dark text).
+        var text = (Skin.RightText as SolidColorBrush)?.Color ?? (Skin.Dark ? Colors.White : Colors.Black);
+        SolidColorBrush Over(byte alpha) => Solid(Color.FromArgb(alpha, text.R, text.G, text.B));
+        var r = window.Resources;
+        StartMenuWindow.ThemeResources(r, Skin, text);
+        foreach (var (key, alpha) in new (string, byte)[]
+        {
+            ("Palette.D0FFFFFF", 0xD0), ("Palette.14FFFFFF", 0x14), ("Palette.10FFFFFF", 0x10), ("Palette.0DFFFFFF", 0x0D), ("Palette.1AFFFFFF", 0x40),
+            ("Palette.A8B4C4", 0xC4), ("Muted", 0xC4), ("CardBorder", 0x24), ("Palette.252B36", 0x12),
+            ("Flyout.Tile", 0x12), ("Flyout.Edge", 0x16), ("Flyout.Line", 0x1C),
+        }) r[key] = Over(alpha);
+        var on = AccentShade(Skin.Dark);
+        r["Accent"] = r["Flyout.On"] = Solid(on);
+        r["Flyout.OnText"] = Solid(on.R * 299 + on.G * 587 + on.B * 114 > 140_000 ? Colors.Black : Colors.White);
+        r["Flyout.Band"] = Solid(Color.FromArgb(Skin.Dark ? (byte)0x1E : (byte)0x0C, 0, 0, 0));
+        window.Foreground = Solid(text);
+    }
+
+    static SolidColorBrush Solid(Color c) { var b = new SolidColorBrush(c); b.Freeze(); return b; }
+
+    /// The shade Windows fills an active quick setting with: the accent's second lighter shade in dark mode, its first darker
+    /// one in light mode (Explorer\Accent's AccentPalette: eight RGBA colours, lightest first, the accent fourth).
+    internal static Color AccentShade(bool dark)
+    {
+        using var key = Registry.CurrentUser.OpenSubKey(StartMenuOptions.AccentKey);
+        if (key?.GetValue("AccentPalette") is byte[] { Length: >= 32 } p) { int i = dark ? 4 : 16; return Color.FromRgb(p[i], p[i + 1], p[i + 2]); }
+        var a = SystemParameters.WindowGlassColor;
+        byte Mix(byte v) => (byte)(dark ? v + (255 - v) * 0.6 : v * 0.8);
+        return Color.FromRgb(Mix(a.R), Mix(a.G), Mix(a.B));
+    }
+
+    /// Opens above the anchor (screen pixels), or in the corner by the clock without one.
+    internal void Show(Rectangle at)
+    {
+        anchor = at;
+        Dress();
+        if (new WindowInteropHelper(window).Handle is var handle && handle != IntPtr.Zero) Skin.ApplyGlass(handle);
+        placed = true;
+        window.Show(); // the size in pixels needs the window's DPI
+        Place();
+#if DEBUG
+        if (WorkForVerification != null) return;
+#endif
+        window.Activate();
+    }
+
+    void Place()
+    {
+        var dpi = VisualTreeHelper.GetDpi(window);
+        double w = window.ActualWidth * dpi.DpiScaleX, h = window.ActualHeight * dpi.DpiScaleY, gap = Gap * dpi.DpiScaleY;
+#if DEBUG
+        if (WorkForVerification is { } trial) { PlacedForVerification = Above(trial, anchor, w, h, gap); return; }
+#endif
+        var screen = anchor.IsEmpty ? System.Windows.Forms.Screen.PrimaryScreen : System.Windows.Forms.Screen.FromRectangle(anchor);
+        var to = Above(screen.WorkingArea, anchor, w, h, gap);
+        WindowNative.SetWindowPos(new WindowInteropHelper(window).Handle, IntPtr.Zero, (int)Math.Round(to.X), (int)Math.Round(to.Y), 0, 0, 0x0015); // no size, no z-order, no activate
+    }
+
+    /// Centred over the anchor and wholly inside the work area with the gap around it: its bottom stays above the taskbar.
+    internal static Point Above(Rectangle work, Rectangle anchor, double width, double height, double gap)
+    {
+        double x = anchor.IsEmpty ? work.Right - width - gap : anchor.Left + anchor.Width / 2.0 - width / 2;
+        double y = (anchor.IsEmpty ? work.Bottom : Math.Min(anchor.Top, work.Bottom)) - height - gap;
+        return new(Math.Clamp(x, work.Left + gap, Math.Max(work.Left + gap, work.Right - width - gap)),
+            Math.Clamp(y, work.Top + gap, Math.Max(work.Top + gap, work.Bottom - height - gap)));
+    }
+
+    [StructLayout(LayoutKind.Sequential)] struct Margins { public int Left, Right, Top, Bottom; }
+    [DllImport("dwmapi.dll")] static extern int DwmExtendFrameIntoClientArea(IntPtr h, ref Margins margins);
+}

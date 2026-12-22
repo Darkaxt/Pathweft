@@ -49,6 +49,8 @@ internal sealed class ThermalsHost : IDisposable
     ThermalsSettings.Values settings = ThermalsSettings.Read();
     ThermalsSettingsWatcher watcher;
     NotifyIcon tray;
+    EventWaitHandle quickControls; // set by the window's icon (TRAY-01)
+    RegisteredWaitHandle quickWait;
     ReadoutForm form;
     ThermalsFlyout flyout;
     HardwareSnapshot snapshot;
@@ -87,6 +89,11 @@ internal sealed class ThermalsHost : IDisposable
     {
         menu.Opening += (_, e) => { BuildMenu(); e.Cancel = false; _ = RefreshCoolerAsync(); };
         poll.Tick += (_, _) => Poll();
+        quickControls = TrayLink.ListenForQuickControls();
+        quickWait = ThreadPool.RegisterWaitForSingleObject(quickControls, (_, _) => dispatcher.InvokeAsync(() =>
+        {
+            if (!disposed) QuickControlsWindow.Toggle(this, new Rectangle(Cursor.Position, new Size(1, 1)));
+        }), null, -1, false);
         SystemEvents.PowerModeChanged += OnPowerMode;
         watcher = new ThermalsSettingsWatcher(Apply);
         stability.Logged += ev => dispatcher.InvokeAsync(() => OnStabilityEvent(ev));
@@ -103,16 +110,7 @@ internal sealed class ThermalsHost : IDisposable
         if (disposed) return;
         settings = ThermalsSettings.Read();
         if (!settings.CoolerAccent) accentSettle.Observe(Environment.TickCount64, null);
-        // The tray icon (left click: the thermals flyout with Quick controls; right click: the menu) is there
-        // whenever thermals runs, not only with alerts on; Alerts decides only whether warnings pop up.
-        bool wantTray = settings.Alerts || settings.Readout || settings.Rtss || settings.CoolerAccent;
-        if (wantTray && tray == null)
-        {
-            tray = new NotifyIcon { Icon = Icon.ExtractAssociatedIcon(Environment.ProcessPath!), Text = "Pathweft thermals", ContextMenuStrip = menu };
-            tray.MouseClick += (_, e) => { if (e.Button == MouseButtons.Left) ToggleFlyout(); };
-            tray.Visible = LaunchesForVerificationOff;
-        }
-        else if (!wantTray && tray != null) { tray.Visible = false; tray.Dispose(); tray = null; }
+        ShowTray();
         if (settings.Readout && form == null) { form = new ReadoutForm(this); form.Show(); }
         else if (!settings.Readout && form != null) { form.Close(); form.Dispose(); form = null; }
         form?.ApplySettings();
@@ -121,6 +119,21 @@ internal sealed class ThermalsHost : IDisposable
         poll.Interval = settings.Rtss ? Math.Min(settings.RtssInterval, 1000) : rtss.ReleasePending ? 250 : 1000;
         poll.Enabled = settings.Readout || settings.Alerts || settings.Rtss || settings.CoolerAccent || rtss.ReleasePending;
         if (!poll.Enabled) Agent.RetireIfUnwanted();
+    }
+
+    /// TRAY-01: thermals without the readout and without the window's icon still needs one place to click.
+    internal static bool WantsIcon(ThermalsSettings.Values s, bool windowIcon) => !s.Readout && !windowIcon && (s.Alerts || s.Rtss || s.CoolerAccent);
+
+    void ShowTray()
+    {
+        bool want = WantsIcon(settings, TrayLink.WindowIconShown);
+        if (want && tray == null)
+        {
+            tray = new NotifyIcon { Icon = Icon.ExtractAssociatedIcon(Environment.ProcessPath!), Text = "Pathweft thermals", ContextMenuStrip = menu };
+            tray.MouseClick += (_, e) => { if (e.Button == MouseButtons.Left) ToggleFlyout(); };
+            tray.Visible = LaunchesForVerificationOff;
+        }
+        else if (!want && tray != null) { tray.Visible = false; tray.Dispose(); tray = null; }
     }
 
     void UpdateRtss() => rtss.Update(Environment.TickCount64, settings,
@@ -151,6 +164,7 @@ internal sealed class ThermalsHost : IDisposable
             }
         }
         ObserveCoolerAccent();
+        ShowTray(); // the window's icon came or went
         // The tray (here with only the cooler accent on, too) shows the readings, so it samples them as well.
         if (busy || !(settings.Readout || settings.Alerts || settings.Rtss || tray != null)) return;
         busy = true;
@@ -228,7 +242,7 @@ internal sealed class ThermalsHost : IDisposable
         tray.Text = text.Length > 127 ? text[..127] : text;
     }
 
-    /// THERM-43: the cooler hotkeys' notices use the readout's tray icon when there is one.
+    /// THERM-43: the cooler hotkeys' notices, on the helper's icon when there is one.
     internal void NotifyFromHotkey(string title, string text) => Notify(title, text, ToolTipIcon.None);
 
     void Notify(string title, string text, ToolTipIcon icon)
@@ -236,7 +250,8 @@ internal sealed class ThermalsHost : IDisposable
 #if DEBUG
         NoticesForVerification.Add(title + " | " + text);
 #endif
-        if (LaunchesForVerificationOff) tray?.ShowBalloonTip(10_000, title, text, icon);
+        if (!LaunchesForVerificationOff) return;
+        if (tray != null) tray.ShowBalloonTip(10_000, title, text, icon); else TrayLink.Notice(title, text, icon);
     }
 
     // ------------------------------------------------------------------ stability (THERM-07, THERM-08)
@@ -278,9 +293,7 @@ internal sealed class ThermalsHost : IDisposable
 
     void BuildMenu()
     {
-        bool light = ReadoutNative.LightTheme();
         menu.Items.Clear();
-        menu.Renderer = light ? new ToolStripProfessionalRenderer() : new DarkMenuRenderer();
         Info(snapshot is { MaxCpu: not null } or { MaxGpu: not null }
             ? $"Maximum: CPU {ThermalsMetrics.Temp(snapshot.MaxCpu)} · GPU {ThermalsMetrics.Temp(snapshot.MaxGpu)}" + (snapshot.MaxSince is { } since ? $" since {since.ToLocalTime():t}" : "")
             : "Maximum: --");
@@ -304,7 +317,7 @@ internal sealed class ThermalsHost : IDisposable
         menu.Items.Add(startup);
         menu.Items.Add(new ToolStripSeparator());
         Item("Turn off the readout", () => ThermalsSettings.Set("readout", false)).Enabled = settings.Readout;
-        if (!light) foreach (ToolStripItem item in menu.Items) item.ForeColor = Color.White;
+        TrayLink.Dress(menu);
 
         void Info(string text) => menu.Items.Add(new ToolStripMenuItem(text) { Enabled = false });
         ToolStripItem Item(string text, Action action) => menu.Items.Add(text, null, (_, _) => Guard(action));
@@ -419,7 +432,7 @@ internal sealed class ThermalsHost : IDisposable
         // The click that deactivated (and so hid) the flyout also lands here; don't reopen it at once.
         if (Environment.TickCount64 - flyout.HiddenAt < 300) return;
         var anchor = form is { Visible: true } f ? new Rectangle(f.Location, f.Size) : Rectangle.Empty;
-        flyout.ShowNear(anchor);
+        flyout.Chrome.Show(anchor);
     }
 
     public void Dispose()
@@ -429,6 +442,7 @@ internal sealed class ThermalsHost : IDisposable
         SystemEvents.PowerModeChanged -= OnPowerMode;
         rtss.Dispose();
         poll.Stop(); poll.Dispose();
+        quickWait?.Unregister(null); quickControls?.Dispose();
         watcher?.Dispose();
         stop.Cancel();
         form?.Close(); form?.Dispose(); form = null;

@@ -17,11 +17,12 @@ internal sealed partial class LaptopView
         rename = new() { Content = "Rename" }, copy = new() { Content = "Duplicate" }, remove = new() { Content = "Delete" }, importToolkit = new() { Content = "Import from Legion Toolkit" };
     readonly CheckBox keep = new() { Content = "Keep my preset applied", Margin = new(0, 0, 0, 8), ToolTip = "Writes the preset whenever the laptop enters Custom mode, also with Fn+Q, and after sleep or a restart" },
         fullSpeed = new() { Content = "Fans at full speed", Margin = new(0, 8, 0, 6) };
-    readonly WrapPanel presetState = new() { Margin = new(0, 0, 0, 4) }, limitRows = new();
+    readonly WrapPanel presetState = new() { Margin = new(0, 0, 0, 4) };
+    readonly StackPanel limitRows = new();
     readonly Dictionary<string, (Slider Slider, TextBlock Text, LaptopLimitInfo Limit)> limitSliders = [];
     readonly FanTableChart fanTable = new() { Height = 170, Margin = new(0, 4, 0, 0) };
     readonly StackPanel presetBody = new();
-    Border presetCard;
+    StackPanel presetCard;
     string limitShape, shownPreset;
     bool presetDirty;
 
@@ -67,7 +68,7 @@ internal sealed partial class LaptopView
         presetBody.Children.Add(limitRows); presetBody.Children.Add(fullSpeed); presetBody.Children.Add(fanTable);
         var panel = new StackPanel();
         panel.Children.Add(tools); panel.Children.Add(keep); panel.Children.Add(presetState); panel.Children.Add(presetBody);
-        presetCard = Card("Custom mode", panel);
+        presetCard = Section("Custom mode", panel);
         page.Children.Add(presetCard);
     }
 
@@ -138,8 +139,7 @@ internal sealed partial class LaptopView
             text.SetResourceReference(TextBlock.ForegroundProperty, "Palette.E8EEF6");
             var both = new StackPanel { Orientation = Orientation.Horizontal, Children = { slider, text } };
             var row = Row(known.Name, both, known.Tip + (limit.Default is int d ? $". The firmware's default is {d}{known.Unit}" : ""));
-            row.Width = 470; row.Margin = new(0, 2, 24, 4);
-            limitSliders[known.Id] = (slider, text, limit);
+                        limitSliders[known.Id] = (slider, text, limit);
             slider.ValueChanged += (_, _) => { text.Text = Value(slider, limit) + known.Unit; Edit(); };
             limitRows.Children.Add(row);
         }

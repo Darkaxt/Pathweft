@@ -257,8 +257,9 @@ internal sealed class ComponentsMap : FrameworkElement
             InvalidateVisual();
         }
     }
-    /// The part under a point; none on an empty map (a lost snapshot), where Map would scale Rect.Empty's infinite size.
-    internal Box Hit(Point at) => boxes.Length == 0 ? null : boxes.Skip(1).LastOrDefault(b => Map(b.Area).Contains(at)) ?? (Map(boxes[0].Area).Contains(at) ? boxes[0] : null);
+    /// The part under a point; none on an empty map (a lost snapshot), where Map would scale Rect.Empty's infinite size. The board
+    /// (the first box) is the background: lighting it up between the parts was distracting (THERM-58).
+    internal Box Hit(Point at) => boxes.Skip(1).LastOrDefault(b => Map(b.Area).Contains(at));
     protected override void OnMouseLeave(MouseEventArgs e)
     {
         base.OnMouseLeave(e);
