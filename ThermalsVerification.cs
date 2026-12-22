@@ -714,10 +714,6 @@ public partial class MainWindow
             await VerifyBs1(coolerLog, check);
             await VerifyQuickControlsAsync(check);
             await VerifyLaptopAsync(root, exe, check);
-            await VerifyKeyboardLightsAsync(root, exe, check);
-            await VerifyLightScreenAsync(check);
-            await VerifyKeyboardLightsUiAsync(root, check);
-            await VerifyLampsAsync(root, exe, check);
             await VerifyFirmwarePipeLargeImageAsync(check);
             VerifyCoolingTests(check);
             await VerifyCoolingTestLease(data, check);

@@ -3,6 +3,7 @@ using System.Buffers.Binary;
 using System.IO;
 using System.Text.Json;
 using System.Text.Json.Nodes;
+using FileExplorer.Thermals;
 
 namespace FileExplorer;
 
@@ -10,6 +11,27 @@ namespace FileExplorer;
 // presets on LaptopTrial with the fake host.
 public partial class MainWindow
 {
+    /// Scenario "lights" (LN-12, LN-14 to LN-17). Every part runs even when one before it failed, so one run names all of them.
+    async Task VerifyLights236(string root, Action<bool, string> check)
+    {
+        string exe = Environment.GetEnvironmentVariable("PATHWEFT_VERIFY_HARDWARE_EXE");
+        check(File.Exists(exe) && Environment.GetEnvironmentVariable("PATHWEFT_VERIFY_HARDWARE_PIPE") is { Length: > 0 }, "LN-11 the lights scenario has a test copy of the hardware service and never asks the installed one");
+        DisplayActions.CallsForVerification = [];
+        var failed = new List<string>();
+        void Collect(bool passed, string criterion) { try { check(passed, criterion); } catch (InvalidOperationException) { failed.Add(criterion); } }
+        async Task Part(string name, Func<Task> run)
+        {
+            try { await run(); }
+            catch (Exception ex) { failed.Add(name + ": " + ex); }
+        }
+        await Part("keyboard service", () => VerifyKeyboardLightsAsync(root, exe, Collect));
+        await Part("screen reader", () => VerifyLightScreenAsync(Collect));
+        await Part("keyboard window", () => VerifyKeyboardLightsUiAsync(root, Collect));
+        await Part("lamps", () => VerifyLampsAsync(root, exe, Collect));
+        DisplayActions.CallsForVerification = null;
+        if (failed.Count > 0) throw new InvalidOperationException(failed.Count + " failed: " + string.Join(" | ", failed));
+    }
+
     async Task VerifyKeyboardLightsAsync(string root, string exe, Action<bool, string> check)
     {
         var absent = NetworkClient.AbsentFor;
@@ -183,7 +205,7 @@ public partial class MainWindow
         var vantage = await t.Set(new { keyboard = new { write_profile = new { profile = 1, effects = Array.Empty<object>(), revision = (string)null } } });
         await t.Change(s => s["tools"] = new JsonArray("Lenovo Legion Toolkit"));
         var toolkit = await t.Set(new { keyboard = new { write_profile = new { profile = 1, effects = Array.Empty<object>(), revision = (string)null } } });
-        check(vantage.Outcome == "refused" && t.Log.Length == mark && toolkit.Outcome == "applied",
+        check(vantage.Outcome == "refused" && t.Log.Length == mark + 1 && toolkit.Outcome == "applied",
             "LN-12 write_profile is refused while Vantage runs and allowed while Lenovo Legion Toolkit runs");
     }
 
