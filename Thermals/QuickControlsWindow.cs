@@ -28,24 +28,24 @@ internal sealed class QuickControlsWindow : Window
         if (opening || Environment.TickCount64 - shared.HiddenAt < 300) return;
         if (shared.controller.Current == null)
         {
-            // The first opening waits a moment for the tiles instead of showing an empty panel.
+            // An opening before PrepareAsync waits a moment for the tiles instead of showing an empty panel.
             opening = true;
             try { await Task.WhenAny(shared.RefreshAsync(), Task.Delay(400)); }
             finally { opening = false; }
-            if (PathweftInFront()) return; // the click was the first of a double click, which opened Pathweft meanwhile
         }
         shared.Render(); // the tiles as last read, on the page left, not a choice or edit view left open
         shared.Chrome.Show(at ?? (host?.Readout is { Visible: true } f ? new System.Drawing.Rectangle(f.Location, f.Size) : System.Drawing.Rectangle.Empty));
     }
 
-    static bool PathweftInFront()
+    /// Reads the tiles once soon after the helper starts, so the first opening shows them at once (and a double click on the icon
+    /// finds the panel open, to close it as Pathweft takes the focus).
+    internal static async Task PrepareAsync(ThermalsHost host)
     {
-        _ = GetWindowThreadProcessId(ReadoutNative.GetForegroundWindow(), out uint id);
-        if (id == 0 || id == Environment.ProcessId) return false;
-        try { using var p = System.Diagnostics.Process.GetProcessById((int)id); return p.ProcessName == "Pathweft"; }
-        catch (Exception ex) when (ex is ArgumentException or InvalidOperationException) { return false; }
+        await Task.Delay(TimeSpan.FromSeconds(5));
+        if (!ReferenceEquals(ThermalsHost.Current, host) || shared != null) return;
+        shared = new QuickControlsWindow(host);
+        await shared.RefreshAsync();
     }
-    [System.Runtime.InteropServices.DllImport("user32.dll")] static extern uint GetWindowThreadProcessId(IntPtr hwnd, out uint id);
 
     readonly ThermalsHost host;
     readonly QuickControlsController controller;

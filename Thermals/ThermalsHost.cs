@@ -102,6 +102,7 @@ internal sealed class ThermalsHost : IDisposable
         _ = Task.Run(() => stability.Start(TimeSpan.FromDays(7))).ContinueWith(_ => dispatcher.InvokeAsync(OnStabilityLoaded), TaskScheduler.Default);
         Apply();
         Poll();
+        if (LaunchesForVerificationOff) _ = QuickControlsWindow.PrepareAsync(this);
     }
 
     // thermals.txt changed (Settings in Pathweft's window, the readout's menu, a drag): follow it at once.
@@ -252,7 +253,8 @@ internal sealed class ThermalsHost : IDisposable
         if (stay) StayingForVerification.Add(title);
 #endif
         if (!LaunchesForVerificationOff) return;
-        if (tray != null) tray.ShowBalloonTip(10_000, title, text, icon); else TrayLink.Notice(title, text, icon, stay);
+        // One told once never rides on the helper's icon, which goes when the window's appears.
+        if (tray != null && !stay) tray.ShowBalloonTip(10_000, title, text, icon); else TrayLink.Notice(title, text, icon, stay);
     }
 
     // ------------------------------------------------------------------ stability (THERM-07, THERM-08)
