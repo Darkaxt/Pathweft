@@ -232,30 +232,44 @@ namespace FileExplorer
             async Task WaitFor(Func<bool> done) { for (int i = 0; i < 100 && !done(); i++) await Task.Delay(50); }
         }
 
+        /// In the MCP server's own process, as an agent's client starts it; its reviews answer themselves with the given mode.
         async Task VerifyAutomationsMcp(Action<bool, string> check)
         {
             var item = AutomationItem.New("Night copy") with { Events = [new("session.lock")], Steps = [new("program.run", new() { ["file"] = @"C:\Tools\demo.exe", ["arguments"] = "--secret 1" })] };
-            AutomationStore.Write(new(true, [item]));
-            static JsonElement Args(object o) => JsonDocument.Parse(JsonSerializer.Serialize(o)).RootElement;
-            string listed = JsonSerializer.Serialize(await McpTools.Query("get_automations", Args(new { }), CancellationToken.None));
-            var reviews = new List<string>();
-            try
-            {
-                DownloadChangeWindow.ShownForVerification = w => { reviews.Add(string.Join("\n", Texts(w))); w.Close(); return Task.CompletedTask; };
-                string declined = JsonSerializer.Serialize(await McpTools.Query("set_automation", Args(new { automation = "Night copy", action = "on" }), CancellationToken.None));
-                bool stayed = !AutomationStore.Read().Items[0].Enabled;
-                DownloadChangeWindow.ShownForVerification = w => w.ApplyForVerification();
-                string applied = JsonSerializer.Serialize(await McpTools.Query("set_automation", Args(new { automation = "Night copy", action = "on" }), CancellationToken.None));
-                check(stayed && declined.Contains("Declined") && AutomationStore.Read().Items[0].Enabled && applied.Contains("Confirmed") && reviews[0].Contains("--secret 1") && !(listed + declined + applied).Contains("--secret"),
-                    "AUTO-08 an agent's change waits for Apply; the review shows a program's arguments and the answers never do");
-            }
-            finally { DownloadChangeWindow.ShownForVerification = null; AutomationStore.Write(new(false, [])); }
+            var hand = AutomationItem.New("Pause") with { Steps = [new("wait", new() { ["seconds"] = "1" })] };
+            AutomationStore.Write(new(true, [item, hand]));
+            string listed = await AskMcp("apply", "get_automations", new { });
+            string declined = await AskMcp("decline", "set_automation", new { automation = "Night copy", action = "on" });
+            bool stayed = !AutomationStore.Read().Items[0].Enabled;
+            string applied = await AskMcp("apply", "set_automation", new { automation = "Night copy", action = "on" });
+            check(listed.Contains("Night copy") && stayed && declined.Contains("Declined") && AutomationStore.Read().Items[0].Enabled && applied.Contains("Confirmed") && !(listed + declined + applied).Contains("--secret")
+                && McpTools.AutomationReview(item, "on").Any(r => r.Contains(@"C:\Tools\demo.exe --secret 1")),
+                "AUTO-08 an agent's change waits for Apply; the review shows a program's whole command line and the answers never do");
+            string ran = await AskMcp("apply", "set_automation", new { automation = "Pause", action = "run" });
+            check(ran.Contains("Confirmed") && AutomationRuns.Read().GetValueOrDefault(hand.Id) is { By: "an agent", Failed.Length: 0 }, "AUTO-08 an agent can have one run after Apply, and the list says who started it");
+            AutomationStore.Write(new(false, []));
+        }
 
-            static IEnumerable<string> Texts(DependencyObject of)
+        static async Task<string> AskMcp(string answer, string tool, object arguments)
+        {
+            var start = new System.Diagnostics.ProcessStartInfo(Program.Executable) { UseShellExecute = false, CreateNoWindow = true, RedirectStandardInput = true, RedirectStandardOutput = true, RedirectStandardError = true };
+            start.ArgumentList.Add("--performance-mcp");
+            start.Environment["PATHWEFT_PROFILE"] = Settings.Profile;
+            start.Environment["PATHWEFT_VERIFY_MCP_REVIEW"] = answer;
+            using var child = System.Diagnostics.Process.Start(start)!;
+            var errors = child.StandardError.ReadToEndAsync();
+            async Task<string> Call(int id, string method, object parameters)
             {
-                if (of is TextBlock t) yield return t.Text;
-                foreach (var child in LogicalTreeHelper.GetChildren(of).OfType<DependencyObject>()) foreach (var x in Texts(child)) yield return x;
+                await child.StandardInput.WriteLineAsync(JsonSerializer.Serialize(new { jsonrpc = "2.0", id, method, @params = parameters }));
+                await child.StandardInput.FlushAsync();
+                return await child.StandardOutput.ReadLineAsync() ?? "";
             }
+            await Call(1, "initialize", new { protocolVersion = "2025-06-18", capabilities = new { }, clientInfo = new { name = "Pathweft AUTO-08 check", version = "1" } });
+            await child.StandardInput.WriteLineAsync("{\"jsonrpc\":\"2.0\",\"method\":\"notifications/initialized\"}");
+            string said = await Call(2, "tools/call", new { name = tool, arguments });
+            child.StandardInput.Close(); await child.WaitForExitAsync();
+            if (child.ExitCode != 0 || (await errors).Length > 0) throw new InvalidOperationException("The MCP server of the check did not exit cleanly.");
+            return said;
         }
     }
 }

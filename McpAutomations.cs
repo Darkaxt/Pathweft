@@ -60,7 +60,7 @@ internal static partial class McpTools
         if (action != "run" && item.ByHand) throw new ArgumentException("This one has no events: it only runs when it is started.");
         if (action != "run" && item.Enabled == (action == "on")) return McpReview.Answer("Nothing to change", "It is already " + action + ".", new[] { item.Name }, null);
 
-        string[] rows = [(action switch { "on" => "Turn on: ", "off" => "Turn off: ", _ => "Run now: " }) + item.Name, "When: " + AutomationText.OfEvents(item), .. item.Steps.Select(s => AutomationText.OfStep(s) + (s.Kind == "program.run" ? $"  ({s["file"]} {s["arguments"]})" : ""))];
+        string[] rows = AutomationReview(item, action);
         string[] shown = [rows[0]];
         var (outcome, timedOut) = await McpReview.Show(token => DownloadChangeWindow.Ask("Automations — Pathweft", action == "run" ? "Run this automation?" : "Change this automation?", rows, async _ =>
         {
@@ -86,6 +86,10 @@ internal static partial class McpTools
         }, token), cancel);
         return outcome == null ? McpReview.Answer("Declined", Unanswered(timedOut, cancel), shown, null) : McpReview.Answer(outcome.State, outcome.Detail, shown, outcome.After);
     }
+
+    /// What the owner sees before Apply, with a program's whole command line; only the first line goes back to the agent.
+    internal static string[] AutomationReview(AutomationItem item, string action) =>
+        [(action switch { "on" => "Turn on: ", "off" => "Turn off: ", _ => "Run now: " }) + item.Name, "When: " + AutomationText.OfEvents(item), .. item.Steps.Select(s => AutomationText.OfStep(s) + (s.Kind == "program.run" ? $"  ({s["file"]} {s["arguments"]})" : ""))];
 
     static object AutomationView(AutomationItem i, AutomationOutcome last) => new
     {
