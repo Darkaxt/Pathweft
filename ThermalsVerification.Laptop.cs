@@ -440,10 +440,10 @@ public partial class MainWindow
         Lay(1100);
         LaptopPicture(view, 1100, 1400, "laptop-tab");
         Lay(620);
-        LaptopPicture(view, 620, 1400, "laptop-tab-narrow");
         var page = (FrameworkElement)view.Content;
         double right = new[] { "charging", "graphics", "refresh_rate", "displays_off" }.Max(id => { var c = view.ControlForVerification(id); return c.TransformToAncestor(view).Transform(new Point(c.ActualWidth, 0)).X; });
         check(page.ActualWidth <= 620 && right <= 620, $"LN-08 in a narrow window the cards wrap and nothing runs past the edge: page {page.ActualWidth:0}, controls to {right:0}");
+        LaptopPicture(view, 620, 1400, "laptop-tab-narrow");
         check(view.FanTableForVerification.Describe(4).Contains("RPM"), "LN-03 the fan table says each step's temperatures and speeds: " + view.FanTableForVerification.Describe(4));
         var rate = (ComboBox)view.ControlForVerification("refresh_rate");
         rate.SelectedItem = rate.Items.Cast<LaptopView.Choice>().First(c => c.Id == "240");
@@ -459,7 +459,7 @@ public partial class MainWindow
         using (var dc = back.RenderOpen())
         {
             dc.DrawRectangle(new SolidColorBrush(Color.FromRgb(0x14, 0x17, 0x1E)), null, new Rect(0, 0, width, height));
-            dc.DrawRectangle(new VisualBrush(view) { Stretch = Stretch.None, AlignmentX = AlignmentX.Left, AlignmentY = AlignmentY.Top }, null, new Rect(0, 0, view.ActualWidth, view.ActualHeight));
+            dc.DrawRectangle(new VisualBrush(view) { AutoLayoutContent = false /* else it lays the view out again, unbounded */, Stretch = Stretch.None, AlignmentX = AlignmentX.Left, AlignmentY = AlignmentY.Top }, null, new Rect(0, 0, view.ActualWidth, view.ActualHeight));
         }
         var bitmap = new RenderTargetBitmap(width, height, 96, 96, PixelFormats.Pbgra32); bitmap.Render(back);
         var png = new PngBitmapEncoder(); png.Frames.Add(BitmapFrame.Create(bitmap));
