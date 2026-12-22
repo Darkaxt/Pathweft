@@ -40,7 +40,9 @@ internal sealed class LaptopConfig
     public Dictionary<string, string> Windows { get; set; } = new();
     public string Active { get; set; }
     public List<LaptopPreset> Presets { get; set; } = [];
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
     public ZoneLights Zones { get; set; }
+    public ZonePresets ZonePresets { get; set; }
     /// The power source the rule last acted on, so a change while the service was off is noticed.
     public string LastSource { get; set; }
 
@@ -57,7 +59,8 @@ internal sealed class LaptopConfig
         Windows = windows;
         Presets = (Presets ?? []).Where(p => p != null).Select(Clean).DistinctBy(p => p.Id).Take(MaxPresets).ToList();
         Active = ActivePreset?.Id;
-        Zones?.Normalize();
+        if (ZonePresets == null && Zones != null) { ZonePresets = ZonePresets.FromLegacy(Zones); Zones = null; }
+        ZonePresets?.Normalize();
         return this;
     }
 

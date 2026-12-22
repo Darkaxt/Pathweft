@@ -46,11 +46,12 @@ internal sealed class ZoneLights
     }
 }
 
-internal sealed class LenovoKeyboard : IDisposable
+internal sealed partial class LenovoKeyboard : IDisposable
 {
     public const int ZoneReport = 33, KeyReport = 960;
     private const uint White = 0x83102144, Settings = 0x831020E8;
     private readonly LenovoIo io;
+    private readonly LenovoMachine machine;
     private readonly ILenovoLights device;
     private readonly bool panelLight, logo;
     private bool owned;
@@ -63,6 +64,7 @@ internal sealed class LenovoKeyboard : IDisposable
     public LenovoKeyboard(LenovoIo io, LenovoCapabilities has)
     {
         this.io = io;
+        machine = has.Machine;
         // Several of the vendor's devices can have the long report; the keyboard is the one that says it is compatible.
         for (int skip = 0; (device = Open(KeyReport, skip)) != null && !Compatible(); skip++) { device.Dispose(); device = null; }
         if (device != null)
@@ -141,16 +143,20 @@ internal sealed class LenovoKeyboard : IDisposable
         catch (Exception ex) when (LenovoIo.Failed(ex)) { return false; }
     }
 
-    public object Snapshot(ZoneLights zones) => Kind switch
+    public object Snapshot(ZonePresets zonePresets, string screenState = "off")
     {
-        "keys" => new { kind = Kind, brightness = Ask(GetBrightness), profile = Ask(GetProfile), logo = logo ? Ask(GetLogo) == 1 : (bool?)null },
-        "zones" => new { kind = Kind, zones },
-        "white" => new { kind = Kind, level = WhiteLevel(), levels = Levels },
-        _ => null,
-    };
+        var zp = zonePresets ?? ZonePresets.Default();
+        return Kind switch
+        {
+            "keys" => new { kind = Kind, brightness = Ask(GetBrightness), profile = Ask(GetProfile), logo = logo ? Ask(GetLogo) == 1 : (bool?)null, screen = screenState },
+            "zones" => new { kind = Kind, active = zp.Active, presets = zp.Presets, zones = zp.Current },
+            "white" => new { kind = Kind, level = WhiteLevel(), levels = Levels },
+            _ => null,
+        };
+    }
 
-    /// One keyboard request; the four-zone setting to keep, or null.
-    public ZoneLights Set(JsonElement r, ZoneLights now)
+    /// One keyboard request; the four-zone presets to keep, or null.
+    public ZonePresets Set(JsonElement r, ZonePresets now)
     {
         int? Number(string name, int min, int max)
         {
@@ -172,17 +178,56 @@ internal sealed class LenovoKeyboard : IDisposable
                 else io.Energy(White, Guard(io.Energy(White, 1)) | (uint)level << 16 | 3);
                 return null;
             case "zones":
-                var next = new ZoneLights { Effect = now?.Effect ?? "static", Speed = now?.Speed ?? 2, Brightness = now?.Brightness ?? 2, Colours = [.. now?.Colours ?? new ZoneLights().Colours] };
-                if (r.TryGetProperty("effect", out var effect)) next.Effect = effect.ValueKind == JsonValueKind.String && ZoneLights.Effects.Contains(effect.GetString()) ? effect.GetString() : throw new LaptopException("No such keyboard effect.");
-                next.Speed = Number("speed", 1, 4) ?? next.Speed;
-                next.Brightness = Number("brightness", 1, 2) ?? next.Brightness;
+                var next = now?.Clone() ?? ZonePresets.Default();
+                if (r.TryGetProperty("import", out var importText) && importText.ValueKind == JsonValueKind.String)
+                {
+                    next = ZonePresets.FromToolkit(importText.GetString());
+                    Send(next.ToSend());
+                    return next;
+                }
+                if (r.TryGetProperty("next", out var nextFlag) && nextFlag.ValueKind == JsonValueKind.True)
+                {
+                    next.Active = (next.Active + 1) % 5;
+                    if (next.Active > 0) next.LastUsed = next.Active;
+                    Send(next.ToSend());
+                    return next;
+                }
+                if (Number("preset", 0, 4) is int preset)
+                {
+                    next.Active = preset;
+                    if (preset > 0) next.LastUsed = preset;
+                    Send(next.ToSend());
+                    return next;
+                }
+                if (r.TryGetProperty("effect", out var effect))
+                {
+                    if (effect.ValueKind != JsonValueKind.String || !ZoneLights.Effects.Contains(effect.GetString()))
+                        throw new LaptopException("No such keyboard effect.");
+                    if (effect.GetString() == "off")
+                    {
+                        next.Active = 0;
+                        Send(next.ToSend());
+                        return next;
+                    }
+                }
+                bool hasEdit = r.TryGetProperty("effect", out _) || r.TryGetProperty("speed", out _) || r.TryGetProperty("brightness", out _)
+                    || r.TryGetProperty("colours", out _) || (r.TryGetProperty("same_colour", out var sc) && sc.ValueKind == JsonValueKind.True);
+                if (!hasEdit) return null;
+                if (next.Active == 0) next.Active = next.LastUsed;
+                var target = next.Presets[next.Active - 1];
+                if (r.TryGetProperty("effect", out var ef)) target.Effect = ef.GetString();
+                target.Speed = Number("speed", 1, 4) ?? target.Speed;
+                target.Brightness = Number("brightness", 1, 2) ?? target.Brightness;
                 if (r.TryGetProperty("colours", out var colours))
                 {
                     if (colours.ValueKind != JsonValueKind.Array || colours.GetArrayLength() != 4 || colours.EnumerateArray().Any(c => c.ValueKind != JsonValueKind.String || !ZoneLights.IsColour(c.GetString())))
                         throw new LaptopException("The keyboard takes four hex colours.");
-                    next.Colours = colours.EnumerateArray().Select(c => c.GetString()).ToArray();
+                    target.Colours = colours.EnumerateArray().Select(c => c.GetString()).ToArray();
                 }
-                Send(next.Normalize());
+                if (r.TryGetProperty("same_colour", out var same) && same.ValueKind == JsonValueKind.True)
+                    target.Colours = [target.Colours[0], target.Colours[0], target.Colours[0], target.Colours[0]];
+                next.Normalize();
+                Send(next.ToSend());
                 return next;
             default: throw new LaptopException("This laptop has no keyboard backlight Pathweft can set.");
         }
