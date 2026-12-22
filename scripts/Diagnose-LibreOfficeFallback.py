@@ -18,7 +18,9 @@ import threading
 import uuid
 import pypdfium2
 
-ROOT=Path(__file__).resolve().parents[1]
+sys.path.insert(0,str(Path(__file__).resolve().parent))
+from libreoffice_pin import ROOT,RUNTIME,SCRATCH
+
 parser=argparse.ArgumentParser()
 parser.add_argument('--input',choices=['document-pages.docx','spreadsheet.xlsx','navigation-distinct.pptx'],default='document-pages.docx')
 parser.add_argument('--runtime',choices=['full','selected','app'],default='full')
@@ -27,8 +29,8 @@ parser.add_argument('--log',action='store_true')
 parser.add_argument('--program',type=Path)
 parser.add_argument('--profile-padding',type=int,default=0)
 args=parser.parse_args()
-scratch=Path('D:/Temp/pathweft-s13-s9-s11/office-fallback')
-program={'full':scratch/'runtime/program','selected':Path('D:/BuildCache/Pathweft/office/libreoffice/runtime/program'),
+scratch=SCRATCH
+program={'full':scratch/'runtime/program','selected':RUNTIME/'program',
          'app':Path('D:/Temp/pathweft-s13-s9-s11/build/artifacts/bin/FileExplorer/debug/Office/LibreOffice/program')}[args.runtime]
 if args.program:
     program=args.program.resolve()

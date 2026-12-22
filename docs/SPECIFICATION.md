@@ -1,6 +1,14 @@
 # Pathweft specification
 
-Version 1.224 - 2026-12-22. Owner: Darkaxt.
+Version 1.225 - 2026-12-22. Owner: Darkaxt.
+
+### LibreOffice 26.8 behind the Office previews (S235)
+
+The included LibreOffice 26.2, which shows the documents the preview engines cannot, reached its end of life on 2026-11-30. Owner (2026-12-22): "you don't need my permission to keep upstream sync actions".
+
+| ID | Required behavior and acceptance |
+| --- | --- |
+| PREVIEW-60 | The LibreOffice inside Pathweft is a release of a branch that still gets security fixes (26.8.4; the branch ends on 2027-06-13), taken from the official MSI as data with its published hash and signature checked, never installed. vendor/Office/libreoffice-source.json is the only place that names the version and hashes; the preparation scripts, the build and the release sources follow it. What 26.2 showed still shows: the same pages, sheets and text. The worker connects as soon as LibreOffice answers, instead of after fixed waits of 1, 3 and 5 seconds. Acceptance: every retained fallback document gives the same parts, pages and text in both versions, and each picture that differs is looked at; the office, office-formats, office-extraction and office-fallback scenarios pass on the integrated build; the packaged checks and the source verification pass on the release |
 
 ### Automations (S232)
 
@@ -56,13 +64,9 @@ GitHub issues 66 (its last parts: the BS1 cooler, firmware updates, the cooling-
 
 GitHub issue 66 (its maintenance and diagnostics parts). Owner (2026-12-15): "THRM is open source, there is no reason our replica should not be mimicking all the logic". Owner (2026-12-21): "Implement the next deliverable when possible". Spec 1.216 adds THERM-50 (the controller's maintenance commands: initialize, clear the initialization latch, factory re-initialize, with Pathweft's settings replayed), THERM-51 (testing and recovering the temperature source) and THERM-52 (debug mode: verbose logging, the decoded frame history and the debug console), in docs/THERMALS-COOLER.md. The rest of issue 66 (the BS1 cooler, firmware updates, the cooling-benefit test) follows in later stages.
 
-### The RTSS fan overlay and accent-colour light swatches (S226)
+### Earlier revisions (stages before S227)
 
-GitHub issue 67 (its RTSS overlay part) and issue 171. Owner (2026-12-18), on the cooler LEDs following Windows' accent colour: "The wiring should like be a color selector instead of a harcoded color, so that when I click on the color pickers, I get that option." Spec 1.215 adds THERM-48 (the RTSS on-screen display of the cooler fan) and THERM-49 (Windows accent colour per light swatch, with a flash-write budget because every custom light upload is saved to the cooler's flash), in docs/THERMALS-COOLER.md. The release also carries three fixes: Control D filter names in full (owner, 2026-12-19: "Filter: Nrd" => "Filter: New Registered Domains"), files dropped on a tab go into its folder, and archive working copies handed to other apps are released automatically.
-
-### Earlier revisions (stages before S226)
-
-The revision sections of stages before S226 moved verbatim to [spec-history/SPECIFICATION-HISTORY.md](spec-history/SPECIFICATION-HISTORY.md)
+The revision sections of stages before S227 moved verbatim to [spec-history/SPECIFICATION-HISTORY.md](spec-history/SPECIFICATION-HISTORY.md)
 (audit issue 165). Their requirement rows stay binding there unless a later section here revises them. Index:
 
 | Section | Requirements defined there |

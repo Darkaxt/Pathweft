@@ -60,10 +60,10 @@ MSI with the supplied Microsoft terms; other native imports are listed explicitl
 
 ## Bundled LibreOffice recovery
 
-The official LibreOffice26.2.7 Windows x64 MSI (source26.2.7.3,
-commit08dfbf04dcac895fc3a8d30dbf5a00de1b9dda5e) is hash-checked and extracted as
-data, never installed. `libreoffice-runtime-manifest.json` selects9124 members/
-637027853 bytes: all format filters, native dependencies, private Python/UNO,
+The official LibreOffice 26.8.4 Windows x64 MSI (source 26.8.4.1, commit
+5c56e20be6e87f32decd2f2b2a1193561a2fb49b) is hash-checked and extracted as
+data, never installed. `libreoffice-source.json` is the only pin of its version and
+hashes. `libreoffice-runtime-manifest.json` selects 9,069 members/645,233,950 bytes: all format filters, native dependencies, private Python/UNO,
 fonts, hyphenation and original LICENSE.html/license.txt/NOTICE are retained.
 Interactive help/authoring assets, extra UI translations/icon themes and
 spelling/thesaurus data are omitted with exact reasons/totals in the manifest.
@@ -71,7 +71,8 @@ spelling/thesaurus data are omitted with exact reasons/totals in the manifest.
 Unsupported primary formats (including legacy PPT/ODP and Visio), failed imports,
 failed renders and abnormal worker exit use this fallback once, after the old
 owned process tree exits. Cancellation/input-policy rejection cannot start it.
-The private headless pipe/profile avoids the system Office instance. Every load
+The private headless pipe/profile avoids the system Office instance; the worker
+tries the pipe four times a second, for up to a minute, while LibreOffice starts. Every load
 is read-only, uses MacroExecutionMode=NEVER_EXECUTE, UpdateDocMode=NO_UPDATE and
 abort-only interaction. Pathweft owns diagnostics/recovery; early crash dumps
 cannot write into the installed program tree. Both-engine failures stay explicit.
@@ -126,10 +127,22 @@ outlines, raster text, linked proxies and unsupported interpretation remain outs
 coverage. PDF returns interpreted glyph/line geometry; Windows PDF remains the
 default renderer. See native/office/README.md for per-core formats and limits.
 
-The official [26.2.7 announcement](https://blog.documentfoundation.org/blog/2026/11/03/libreoffice-26-2-7/)
-confirms Windows10+ and Python3.12.16. Its26.2 branch reaches end of life on
-2026-11-30; qualify a supported26.8 successor before that maintenance boundary.
-The [official advisories](https://www.libreoffice.org/security/) reviewed on
-2026-11-04 list the applicable recent link/import fixes as addressed by26.2.5
-or earlier; the selected26.2.7 contains those fixes. This is an advisory/pin
-review, not a guarantee about all unknown parser faults or optional features.
+The 26.8 branch gets fixes until 2027-06-13; move to its successor before that. The
+[official advisories](https://www.libreoffice.org/about-us/security/advisories/), read on
+2026-12-22, name 26.8.3 as the last version with a published fix, so 26.8.4 contains
+all of them. Five of them (CVE-2026-5202, -63271, -104815, -101931 and -126796) have
+no fix in 26.2, the branch bundled before. This is an advisory/pin review, not a
+guarantee about all unknown parser faults or optional features. To move to a new
+release:
+
+1. `Inspect-LibreOfficeCandidate.py <version>` lists the official files and hashes; put
+   them in `libreoffice-source.json`. Prepare-LibreOfficeRuntime.py fetches and checks
+   them; check the MSI's signature too (The Document Foundation).
+2. Extract-LibreOfficeRuntime.ps1, Prepare-LibreOfficePayload.py and
+   Select-LibreOfficePayload.py unpack it and select what ships into the build cache's
+   `libreoffice/runtime-<version>`; point LibreOfficeRuntimeRoot in FileExplorer.csproj
+   at it. Inventory-LibreOfficeSources.py and Import-PreviewRendererIcons.py renew the
+   source inventory and the icon record.
+3. Render the retained fallback documents with the old and the new folder and compare
+   pages, text and pictures; run the four office scenarios; then set the manifest's
+   status to `qualified`.

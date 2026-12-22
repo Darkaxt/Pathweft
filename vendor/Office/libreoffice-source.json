@@ -1,0 +1,22 @@
+{
+  "version": "26.8.4",
+  "sourceVersion": "26.8.4.1",
+  "commit": "5c56e20be6e87f32decd2f2b2a1193561a2fb49b",
+  "msi": {
+    "name": "LibreOffice_26.8.4_Win_x86-64.msi",
+    "url": "https://download.documentfoundation.org/libreoffice/stable/26.8.4/win/x86_64/LibreOffice_26.8.4_Win_x86-64.msi",
+    "sha256": "ee44cbdb322e78eb730ccc4f6a3363443f71918b8ac7970dd3297a44da4588db"
+  },
+  "sources": [
+    {
+      "name": "libreoffice-26.8.4.1.tar.xz",
+      "url": "https://download.documentfoundation.org/libreoffice/src/26.8.4/libreoffice-26.8.4.1.tar.xz",
+      "sha256": "3414c0f38fe853f91bf69a4cbf6266bf3f70af7067b6de2ab4eebb0f2f723cac"
+    },
+    {
+      "name": "libreoffice-dictionaries-26.8.4.1.tar.xz",
+      "url": "https://download.documentfoundation.org/libreoffice/src/26.8.4/libreoffice-dictionaries-26.8.4.1.tar.xz",
+      "sha256": "9c440a85871a97467c42694a40e9fa52b53262169220ee4b55181ca6f21cdbee"
+    }
+  ]
+}

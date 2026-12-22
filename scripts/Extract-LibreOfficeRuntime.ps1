@@ -1,11 +1,12 @@
 [CmdletBinding()]
-param([string]$ScratchRoot='D:\Temp\pathweft-s13-s9-s11\office-fallback')
+param()
 $ErrorActionPreference='Stop'
 trap { Write-Error ($_.Exception.Message+"`n"+$_.ScriptStackTrace) -ErrorAction Continue; exit 1 }
-$scratch=[IO.Path]::GetFullPath($ScratchRoot)
-if($scratch -ne 'D:\Temp\pathweft-s13-s9-s11\office-fallback'){throw 'Use the registered exact extraction root.'}
-$msi='D:\BuildCache\Pathweft\office\libreoffice\archives\LibreOffice_26.2.7_Win_x86-64.msi'
-if((Get-FileHash -LiteralPath $msi -Algorithm SHA256).Hash -ne '480fecf759fc6393bd614fbf43753eb95a8198fc1a065d41b727e3b664cd1e59'){throw 'Official MSI identity differs.'}
+$pin=Get-Content -LiteralPath (Join-Path (Split-Path -Parent $PSScriptRoot) 'vendor/Office/libreoffice-source.json') -Raw|ConvertFrom-Json
+$scratch='D:\Temp\pathweft-libreoffice-'+$pin.version   # as in libreoffice_pin.py
+[void][IO.Directory]::CreateDirectory($scratch)
+$msi=Join-Path 'D:\BuildCache\Pathweft\office\libreoffice\archives' $pin.msi.name
+if((Get-FileHash -LiteralPath $msi -Algorithm SHA256).Hash -ne $pin.msi.sha256){throw 'Official MSI identity differs.'}
 $raw=Join-Path $scratch 'cab-files';$runtime=Join-Path $scratch 'runtime'
 if((Test-Path -LiteralPath $raw) -or (Test-Path -LiteralPath $runtime)){throw 'Inspect the existing extraction before another attempt.'}
 # Read-only Windows Installer database access. No install/admin/custom action,

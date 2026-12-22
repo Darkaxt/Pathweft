@@ -1,13 +1,5 @@
 [
   {
-    "id": "libreoffice",
-    "source": "https://download.documentfoundation.org/libreoffice/stable/26.2.7/win/x86_64/LibreOffice_26.2.7_Win_x86-64.msi",
-    "member": "program/soffice.exe RT_GROUP_ICON 1",
-    "runtimeSha256": "6c55b6200376b5b6cf75971f3985606c6c0886460d7c83caa39a1ccf531142f1",
-    "sha256": "9e83d313fe5a46c276b4aff00a47f54e576b1c0065a16d3c5aff8cbc5169a25a",
-    "license": "Unmodified LibreOffice identification icon; see bundled LibreOffice LICENSE.html and NOTICE"
-  },
-  {
     "id": "wordcraft",
     "source": "https://codeload.github.com/storytold/wordcraft/zip/261c6192c03d90fe6de6ca2ccd4beae37f865159",
     "member": "assets/app-icon/wordcraft.ico",
@@ -55,5 +47,13 @@
     "member": "assets/app-icon/pdfcraft.ico",
     "sha256": "709271d66e07710a3f785ea21b0c85c5228eaf8bebe5058bc0f71f9ef20749eb",
     "license": "MIT OR Apache-2.0; see the pinned ATTRIBUTION.md app-icon entries"
+  },
+  {
+    "id": "libreoffice",
+    "source": "https://download.documentfoundation.org/libreoffice/stable/26.8.4/win/x86_64/LibreOffice_26.8.4_Win_x86-64.msi",
+    "member": "program/soffice.exe RT_GROUP_ICON 1",
+    "runtimeSha256": "8dd71df323c71c4fe7f976d8e8a20f70f4d630df1fec2cd5dd5aececd098a3b3",
+    "sha256": "9e83d313fe5a46c276b4aff00a47f54e576b1c0065a16d3c5aff8cbc5169a25a",
+    "license": "Unmodified LibreOffice identification icon; see bundled LibreOffice LICENSE.html and NOTICE"
   }
 ]

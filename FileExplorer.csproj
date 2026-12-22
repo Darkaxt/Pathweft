@@ -31,6 +31,7 @@
     <ImplicitUsings>enable</ImplicitUsings>
     <ExcludeSevenZipAssemblies>true</ExcludeSevenZipAssemblies>
     <OfficeCoreRuntimeRoot Condition="'$(OfficeCoreRuntimeRoot)' == ''">$(OfficeRuntimeRoot)\core-sets\s234-20261222</OfficeCoreRuntimeRoot>
+    <LibreOfficeRuntimeRoot Condition="'$(LibreOfficeRuntimeRoot)' == ''">$(OfficeRuntimeRoot)\libreoffice\runtime-26.8.4</LibreOfficeRuntimeRoot>
     <OfficeRuntimeManifest Condition="'$(OfficeRuntimeManifest)' == ''">$(MSBuildProjectDirectory)\vendor\Office\runtime-manifest.json</OfficeRuntimeManifest>
   </PropertyGroup>
   <ItemGroup>
@@ -76,7 +77,7 @@
     <None Include="$(MpvRuntimeRoot)\*.dll" Link="MPV\%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
     <None Include="$(MpvRuntimeRoot)\MPV-BUILDINFO.json" Link="MPV\MPV-BUILDINFO.json" CopyToOutputDirectory="PreserveNewest" />
     <None Include="$(OfficeCoreRuntimeRoot)\**\*.dll" Link="Office\cores\%(RecursiveDir)%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
-    <None Include="$(OfficeRuntimeRoot)\libreoffice\runtime\**\*" Link="Office\LibreOffice\%(RecursiveDir)%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
+    <None Include="$(LibreOfficeRuntimeRoot)\**\*" Link="Office\LibreOffice\%(RecursiveDir)%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
     <None Update="native\office\libreoffice\worker.py" Link="Office\libreoffice-worker.py" CopyToOutputDirectory="PreserveNewest" />
     <None Remove="vendor\Office\licenses\**\*" />
     <None Include="vendor\Office\licenses\**\*" Link="Office\licenses\%(RecursiveDir)%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
