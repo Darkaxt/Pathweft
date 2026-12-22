@@ -100,8 +100,8 @@ public partial class MainWindow
             """;
         var (effects, err) = LightProfileFile.Parse(toolkitJson);
         string written = effects != null ? LightProfileFile.Format(effects) : "";
-        string normIn = JsonDocument.Parse(toolkitJson).RootElement.ToString();
-        string normOut = string.IsNullOrEmpty(written) ? "" : JsonDocument.Parse(written).RootElement.ToString();
+        string normIn = JsonSerializer.Serialize(JsonDocument.Parse(toolkitJson).RootElement); // without the layout's spaces
+        string normOut = string.IsNullOrEmpty(written) ? "" : JsonSerializer.Serialize(JsonDocument.Parse(written).RootElement);
         var (_, bigErr) = LightProfileFile.Parse(new string(' ', LightProfileFile.MaxBytes + 10));
         check(err == null && effects is { Length: 1 } && normIn == normOut && bigErr != null,
             $"LN-12 LightProfileFile round-trips toolkit JSON and refuses files over 1 MB: err={err}, same={normIn == normOut}");
@@ -121,6 +121,9 @@ public partial class MainWindow
               && screen is { Speed: false, Direction: false, Colours: false, Random: false, Boost: true },
             $"LN-12 LightEffectDialog shows only the controls each effect type has: always={always}, wave={wave}, screen={screen}");
         RenderThemeCaptures((FrameworkElement)dlg.Content, 380, 320, "lights-dialog");
+        string[] eight = ["FF0000", "FF8000", "FFE000", "00C000", "00C0C0", "0060FF", "8000FF", "FFFFFF"];
+        var full = new LightEffectDialog(null, "Edit effect", KeyboardLightsClient.AllKinds, new("colour_wave", 2, "right", eight, false, false));
+        RenderThemeCaptures((FrameworkElement)full.Content, 380, 320, "lights-dialog-colours");
     }
 
     async Task VerifyKeyboardLightsWindowAsync(Action<bool, string> check)
@@ -213,7 +216,12 @@ public partial class MainWindow
                 $"LN-12 an edit or reset started on one profile is not written into another that the keyboard's key switched to meanwhile: add={addStopped}, edit={editStopped}, writes={sentWrites.Count - writes}, resets={resets}");
             await win.LoadProfileAsync(1);
 
-            RenderThemeCaptures((FrameworkElement)win.Content, 760, 560, "lights-window");
+            stored.Add(new("breathing", 2, "none", "none", ["FF0000", "00FF00"], false, false, [20, 21, 22]));
+            await win.LoadProfileAsync(1);
+            var keyboard = KeyboardLayouts.Build("full", "ansi");
+            win.MapForVerification.SetColours(keyboard.Select((s, i) => (s.Id, i)).Where(k => k.i % 7 != 0).ToDictionary(k => k.Id, k => Color.FromRgb((byte)(k.i * 2), (byte)(255 - k.i * 2), (byte)(k.i % 3 * 110))));
+            win.MapForVerification.Select(keyboard.Skip(40).Take(12).Select(s => s.Id));
+            RenderThemeCaptures((FrameworkElement)win.Content, 760, 680, "lights-window");
         }
         finally
         {

@@ -18,7 +18,7 @@ internal sealed class KeyboardLightsWindow : Window
     readonly LightMap map = new() { Margin = new(0, 6, 0, 6) };
     readonly ComboBox keyLayoutCombo = new() { DisplayMemberPath = "Name", Width = 110 };
     readonly FrameworkElement keyLayoutLabel;
-    readonly ListBox effectsList = new() { MinHeight = 110, MaxHeight = 200, Margin = new(0, 4, 0, 6), Background = Brushes.Transparent, BorderThickness = new(1) };
+    readonly ListBox effectsList = new() { MinHeight = 110, MaxHeight = 200, Margin = new(0, 4, 0, 6), Background = Brushes.Transparent, BorderThickness = new(1), HorizontalContentAlignment = HorizontalAlignment.Stretch };
     readonly WrapPanel resultPanel = new() { Margin = new(0, 4, 0, 0) };
     readonly DispatcherTimer stateTimer = new() { Interval = TimeSpan.FromMilliseconds(70) };
     readonly DispatcherTimer statusTimer = new() { Interval = TimeSpan.FromSeconds(2) };

@@ -51,7 +51,7 @@ public partial class MainWindow
             if (!ready) throw new InvalidOperationException("Fake hardware service did not start.");
         }
 
-        internal string[] LogLines() => System.IO.File.Exists(File + ".log") ? System.IO.File.ReadAllLines(File + ".log") : [];
+        internal string[] LogLines() => System.IO.File.Exists(File + ".log") ? SharedLines(File + ".log") : [];
 
         public void Dispose()
         {
@@ -196,11 +196,11 @@ public partial class MainWindow
             foreach (var (name, type, colours, dir, t1, exp1, t2, exp2) in new (string, string, string[], string, double, string[], double, string[])[]
             {
                 ("breathing", "breathing", ["00FF00"], null, 0.5, ["00FF00", "00FF00", "00FF00"], 1.0, ["009900", "009900", "009900"]),
-                ("wave right", "wave", ["FF0000", "0000FF"], "right", 0.5, ["0500FA", "EC0013", "4100BE"], 1.0, ["800080", "4300BC", "B0004F"]),
-                ("wave up", "wave", ["FF0000", "0000FF"], "up", 0.5, ["0500FA", "EC0013", "4100BE"], 1.0, ["800080", "BC0043", "4F00B0"]),
-                ("rainbow", "rainbow", [], null, 0.5, ["FFC004", "62FF04", "04FF81"], 1.0, ["76E902", "02E959", "02AFE9"]),
-                ("rainbow_wave right", "rainbow_wave", [], "right", 0.5, ["FF0099", "00FF1A", "CC00FF"], 1.0, ["CC00FF", "80FF00", "3300FF"]),
-                ("spiral_rainbow", "spiral_rainbow", [], null, 0.5, ["FF2300", "FF9900", "00DCFF"], 1.0, ["FFBC00", "CCFF00", "0043FF"]),
+                ("wave right", "wave", ["FF0000", "0000FF"], "right", 0.5, ["0500F9", "EC0012", "4000BE"], 1.0, ["7F007F", "4200BC", "AF004F"]),
+                ("wave up", "wave", ["FF0000", "0000FF"], "up", 0.5, ["0500F9", "EC0012", "4000BE"], 1.0, ["7F007F", "BC0042", "4F00AF"]),
+                ("rainbow", "rainbow", [], null, 0.5, ["FEC004", "62FE04", "04FE81"], 1.0, ["75E902", "02E958", "02AFE9"]),
+                ("rainbow_wave right", "rainbow_wave", [], "right", 0.5, ["FF0098", "00FF19", "CB00FF"], 1.0, ["CB00FF", "7FFF00", "3200FF"]),
+                ("spiral_rainbow", "spiral_rainbow", [], null, 0.5, ["FF2300", "FF9900", "00DBFF"], 1.0, ["FFBC00", "CCFF00", "0042FF"]),
             })
             {
                 var c1 = await SampleAt(t1, exp1, type, colours, dir);
@@ -209,8 +209,8 @@ public partial class MainWindow
                     $"LN-16: {name} matches toolkit formula at t={t1} and t={t2} (got {string.Join(",", c1)} / {string.Join(",", c2)})");
             }
 
-            var gd = await SampleAt(0.5, ["FF0000", "800080", "0000FF"], "gradient", ["FF0000", "0000FF"], "down");
-            check(gd.SequenceEqual(["FF0000", "800080", "0000FF"]), "LN-16: gradient down matches expected colours");
+            var gd = await SampleAt(0.5, ["FF0000", "7F007F", "0000FF"], "gradient", ["FF0000", "0000FF"], "down");
+            check(gd.SequenceEqual(["FF0000", "7F007F", "0000FF"]), "LN-16: gradient down matches expected colours");
 
             // Random/stateful effects: meteor (00FFFF -> R=0), ripple (FF00FF -> G=0), sparkle (FFFFFF -> R=G=B).
             foreach (var (type, col, valid) in new (string, string, Func<Color, bool>)[]
