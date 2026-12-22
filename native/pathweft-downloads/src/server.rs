@@ -39,7 +39,7 @@ pub struct Api {
     waiting: Mutex<Vec<(String, Option<String>)>>,
     /// Why Click'n'Load does not listen.
     problem: Mutex<Option<String>>,
-    /// Click'n'Load is on: a connection a browser kept open is refused too once it is off.
+    /// Click'n'Load is on (only_while_on).
     listening: std::sync::atomic::AtomicBool,
     /// Signalled when a web page sent links; Pathweft waits on it.
     event: String,
@@ -190,7 +190,7 @@ fn fields(body: &[u8]) -> Vec<(String, String)> {
 }
 
 async fn received(api: &Api, headers: &HeaderMap, body: &[u8], encrypted: bool) -> Response {
-    if !local(headers) || !api.listening.load(std::sync::atomic::Ordering::Relaxed) {
+    if !local(headers) {
         return StatusCode::FORBIDDEN.into_response();
     }
     let form = fields(body);
@@ -228,6 +228,11 @@ async fn preflight() -> Response {
     (StatusCode::NO_CONTENT, allow).into_response()
 }
 
+/// Closing the port leaves the connections browsers keep open: those get nothing more either.
+async fn only_while_on(State(api): State<Arc<Api>>, req: axum::extract::Request, next: axum::middleware::Next) -> Response {
+    if api.listening.load(std::sync::atomic::Ordering::Relaxed) { next.run(req).await } else { StatusCode::FORBIDDEN.into_response() }
+}
+
 fn click_n_load_routes(api: Arc<Api>) -> Router {
     async fn hello(headers: HeaderMap) -> Response {
         if local(&headers) { page("JDownloader\r\n", false) } else { StatusCode::FORBIDDEN.into_response() }
@@ -242,6 +247,7 @@ fn click_n_load_routes(api: Arc<Api>) -> Router {
         .route("/flash/add", post(async |State(api): State<Arc<Api>>, h: HeaderMap, b: axum::body::Bytes| received(&api, &h, &b, false).await).options(preflight))
         .route("/flash/addcrypted2", post(async |State(api): State<Arc<Api>>, h: HeaderMap, b: axum::body::Bytes| received(&api, &h, &b, true).await).options(preflight))
         .layer(DefaultBodyLimit::max(4 * 1024 * 1024))
+        .layer(axum::middleware::from_fn_with_state(Arc::clone(&api), only_while_on))
         .with_state(api)
 }
 

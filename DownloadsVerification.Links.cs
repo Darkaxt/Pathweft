@@ -26,7 +26,8 @@ internal static partial class DownloadsVerification
         internal readonly byte[] Data = new byte[96 * 1024];
         readonly HttpListener listener = new();
         readonly string realTarget = TorBoxKey.Target;
-        internal int FreshPages, DeadPages, SecondRangeStart = -1, Creates, Lists, DlcRequests, LinksGiven;
+        internal int FreshPages, DeadPages, SecondRangeStart = -1, Creates, Lists, DlcRequests;
+        volatile bool expired;
         internal bool KeySeenElsewhere, TorBoxDown;
         internal readonly List<string> Created = [];
 
@@ -117,7 +118,12 @@ internal static partial class DownloadsVerification
             if (page != null) await Send(c, page);
             else if (path.Contains("gone", StringComparison.Ordinal)) await Send(c, "<p>Not found</p>", 404);
             else if (path == "/challenge.html") await Send(c, "<p>Just a moment</p>", 403);
-            else if (path == "/expire/1/fresh.bin") { if (Interlocked.Increment(ref LinksGiven) <= 2) await SendFile(c, 40 * 1024); else await Send(c, "expired", 403); }
+            else if (path == "/expire/1/fresh.bin") 
+            {
+                // It works until a download was cut off in the middle, however often it was asked for before.
+                if (expired) await Send(c, "expired", 403);
+                else try { await SendFile(c, 40 * 1024); } catch (IOException) { expired = true; throw; }
+            }
             else if (path == "/expire/2/fresh.bin") { if (c.Request.Headers["Range"] is { } r && r.StartsWith("bytes=", StringComparison.Ordinal) && int.TryParse(r[6..].Split('-')[0], out int at)) SecondRangeStart = Math.Max(SecondRangeStart, at); await SendFile(c); }
             else if (path.StartsWith("/dead/", StringComparison.Ordinal)) await Send(c, "expired", 403);
             else await SendFile(c);
@@ -340,7 +346,7 @@ internal static partial class DownloadsVerification
         bool late;
         try { late = (await browser.PostAsync(click + "/flash/add", new FormUrlEncodedContent(new Dictionary<string, string> { ["urls"] = "https://a.example/x.zip" }))).IsSuccessStatusCode; }
         catch (Exception ex) when (ex is HttpRequestException or TaskCanceledException) { late = false; }
-        check(shut && !late && (await client.PendingAsync()).Length == 0, "DL-17 turned off, the port closes again, and a connection the browser kept open is refused");
+        check(shut && !late && (await client.PendingAsync()).Length == 0, "DL-17 turned off, the port closes again, and a connection the browser kept open is refused or closed");
 
         panel.RemoveKey();
         check(RemoteCredentials.Read(web.Credential) is null or "", "DL-14 Remove deletes the key from Credential Manager");

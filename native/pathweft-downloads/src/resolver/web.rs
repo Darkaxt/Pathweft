@@ -33,6 +33,8 @@ pub enum Read {
     Page,
     /// The headers; the body only when it is a page (text), so a file is never downloaded here.
     PageOrHeaders,
+    /// The headers of a file's own address. Byparr's browser never opens it: a 403 there is a link that no longer works.
+    Headers,
 }
 
 #[derive(Debug, Clone)]
@@ -66,6 +68,10 @@ impl Req {
     }
     pub fn headers_only(mut self) -> Self {
         self.read = Read::PageOrHeaders;
+        self
+    }
+    pub fn file_headers(mut self) -> Self {
+        self.read = Read::Headers;
         self
     }
 }
@@ -419,13 +425,13 @@ impl Web for RealWeb {
                 headers: resp.headers().iter().map(|(n, v)| (n.as_str().to_string(), String::from_utf8_lossy(v.as_bytes()).into_owned())).collect(),
                 ..Default::default()
             };
-            if matches!(out.status, 403 | 429 | 503) && req.method == "GET" && self.byparr.is_some() && !self.clients.routes.contains_key(url.host_str().unwrap_or("")) {
+            if matches!(out.status, 403 | 429 | 503) && req.method == "GET" && req.read != Read::Headers && self.byparr.is_some() && !self.clients.routes.contains_key(url.host_str().unwrap_or("")) {
                 return self.through_byparr(&url).await;
             }
             if !out.ok() && out.header("cf-mitigated") == Some("challenge") {
                 return Err("The site wants to check your browser first".into());
             }
-            if req.read == Read::Page || is_page(&out) {
+            if req.read == Read::Page || req.read == Read::PageOrHeaders && is_page(&out) {
                 while let Some(chunk) = resp.chunk().await.map_err(|e| describe(&e))? {
                     let room = MAX_PAGE - out.body.len();
                     out.body.extend_from_slice(&chunk[..chunk.len().min(room)]);

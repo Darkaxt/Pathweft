@@ -526,7 +526,7 @@ impl Links {
                 }
             };
             let host = matches!(source, Source::Host { .. });
-            let answer = if host || job.unnamed { web.send(Req { headers: direct.headers.clone(), ..Req::get(&direct.url).headers_only() }).await.ok() } else { None };
+            let answer = if host || job.unnamed { web.send(Req { headers: direct.headers.clone(), ..Req::get(&direct.url).file_headers() }).await.ok() } else { None };
             // A site that is out of quota or changed its pages sends a page with "200 OK": it must not end up under the file's name.
             if host && answer.as_ref().is_some_and(|a| a.ok() && is_page(a)) && !job.name.to_ascii_lowercase().contains(".htm") {
                 self.edit(&job.id, |j| { j.step = Step::Failed; j.note = "The site sent a page instead of the file".into(); });
