@@ -122,7 +122,8 @@ internal static class SpectrumEffects
         bool random = supportsColour && (e.Random || e.Colours.Length == 0);
         string[] colours = supportsColour && !random ? e.Colours.Select(c => c.ToUpperInvariant()).ToArray() : [];
         bool boost = e.Type == "screen" && e.Boost;
-        int speed = boost ? 3 : Math.Clamp(e.Speed, 0, 3);
+        // The screen effect has no speed; 3 marks its stronger colours, as Lenovo Vantage does.
+        int speed = e.Type == "screen" ? (boost ? 3 : 0) : Math.Clamp(e.Speed, 0, 3);
         int[] keys = IsAllLights(e.Type) ? [] : e.Keys;
         return new(e.Type, speed, e.Direction ?? "none", e.Turn ?? "none", colours, random, boost, keys);
     }
@@ -165,7 +166,7 @@ internal static class SpectrumEffects
         {
             var e = Normalize(effects[i]);
             byte effectType = TypeToCode[e.Type];
-            byte speed = (byte)(e.Type == "screen" && e.Boost ? 3 : e.Speed);
+            byte speed = (byte)e.Speed;
             byte direction = isOneZone ? (byte)4 : DirectionToByte(e.Direction);
             byte turn = TurnToByte(e.Turn);
             byte colourMode = SupportsColourMode(e.Type) ? (byte)(!e.Random && e.Colours.Length > 0 ? 2 : 1) : (byte)0;

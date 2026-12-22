@@ -163,8 +163,8 @@ public partial class MainWindow
         // Damaged answer (counts past the buffer end).
         var damaged = new byte[960];
         damaged[0] = 7; damaged[1] = 0xCC; damaged[4] = 2; damaged[5] = 1; damaged[6] = 1;
-        damaged[7] = 1; damaged[10] = 11; damaged[21] = 250; // 250 colours = 750 bytes + 1 key count, plus 2nd effect past end
-        await t.Change(s => s["lights"]["profiles"] = new JsonObject { ["2"] = Convert.ToHexString(damaged.AsSpan(0, 30)) });
+        damaged[7] = 1; damaged[10] = 11; damaged[21] = 255; damaged[787] = 255; // 255 colours end at 787, and 255 keys after them would end at 1298
+        await t.Change(s => s["lights"]["profiles"] = new JsonObject { ["2"] = Convert.ToHexString(damaged) });
         var parsed = await t.Ask("laptop_lights", new { get = "profile", profile = 2 });
         check(parsed.GetProperty("effects").GetArrayLength() == 0, "LN-12 a damaged profile answer with counts past the buffer ends the list safely");
 
@@ -200,6 +200,10 @@ public partial class MainWindow
             return r.TryGetProperty("wanted", out var w) && w.ValueKind == JsonValueKind.Object && w.GetProperty("columns").GetInt32() == 2 && w.GetProperty("rows").GetInt32() == 1;
         }, 5000);
         check(wanted, "LN-14 lights_screen reports wanted grid size when the active profile has Screen colours");
+        bool plain = (await t.Ask("lights_screen")).GetProperty("wanted").GetProperty("boost").ValueKind == JsonValueKind.False;
+        await t.Set(new { keyboard = new { write_profile = new { profile = 2, effects = new object[] { new { type = "screen", speed = 0, direction = "none", turn = "none", colours = Array.Empty<string>(), random = false, boost = true, keys = Array.Empty<int>() } }, revision = (string)null } } });
+        bool boosted = await UntilTrue(async () => (await t.Ask("lights_screen")).GetProperty("wanted") is { ValueKind: JsonValueKind.Object } w && w.GetProperty("boost").ValueKind == JsonValueKind.True, 5000);
+        check(plain && boosted, "LN-14 the helper is told whether the effect wants stronger colours");
 
         // Send two frames: D0 start once, A1 with key 10=(200,100,50), key 20=(100,200,150), extra 30=avg(150,150,100).
         int mark = t.Log.Length;
