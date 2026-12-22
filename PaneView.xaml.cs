@@ -344,7 +344,10 @@ class EntrySort(string key, bool desc) : IComparer
             "Name" => ExplorerOrder.Instance.Compare(x.Name, y.Name),
             _ => ColumnCatalog.Compare(x, y, key) is var o && o != 0 ? o : ExplorerOrder.Instance.Compare(x.Name, y.Name),
         };
-        return desc ? -r : r;
+        if (r != 0) return desc ? -r : r;
+        // Equal values: by name, then by path. The view's sort is not stable, so a tie would move rows at every re-order (CORE-48).
+        r = ExplorerOrder.Instance.Compare(x.Name, y.Name);
+        return r != 0 ? r : string.Compare(x.Path, y.Path, StringComparison.OrdinalIgnoreCase);
     }
 }
 
@@ -554,6 +557,7 @@ public partial class PaneView : UserControl
         List.PreviewMouseRightButtonDown += RightDrag_Down;
         List.PreviewMouseRightButtonUp += RightDrag_Up;
         List.DragOver += Drop_Over;
+        List.PreviewDragOver += (_, _) => draggedOverAt = Environment.TickCount64; // CORE-48
         List.Drop += Drop_Drop;
         List.DragLeave += (_, e) =>
         {

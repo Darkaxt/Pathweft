@@ -265,6 +265,29 @@ public partial class MainWindow
         check(Left.OrderForVerification.SequenceEqual(new[]{"a-small","b-large","c-middle","d-largest","big.txt","small.txt"}),"CORE-48 sorting by Name is not touched by sizes");
         Settings.FolderSorts.Remove(parent);
         await Left.StopSizingAsync();
+        // More rows than the sort keeps stable by itself, most of them of equal size (audit issue 255).
+        parent=Directory.CreateDirectory(Path.Combine(root,"size-ties")).FullName;
+        for(int i=0;i<30;i++)Fill($"folder {i:00}",i==17?50_000:300);
+        for(int i=0;i<40;i++)File.WriteAllBytes(Path.Combine(parent,$"file {i:00}.txt"),new byte[i%4*100]);
+        string[] files=Enumerable.Range(0,40).OrderByDescending(i=>i%4).ThenBy(i=>i).Select(i=>$"file {i:00}.txt").ToArray();
+        string[] Expected(params int[] first)=>first.Concat(Enumerable.Range(0,30).Except(first)).Select(i=>$"folder {i:00}").Concat(files).ToArray();
+        Settings.FolderSorts[parent]=("Size",true);
+        await S1Verification.Navigate(Left,parent);
+        await Sizes(Left,()=>Left.Items.All(e=>e.Size>=0));
+        bool ties=await Order(Expected(17));
+        var list=Left.ListForVerification;
+        var row=Left.Items.Single(e=>e.Name=="folder 05");
+        list.SelectedItem=row;list.UpdateLayout();
+        (list.ItemContainerGenerator.ContainerFromItem(row) as System.Windows.UIElement)?.Focus();
+        bool keyboard=list.IsKeyboardFocusWithin;double at=Left.ScrollOffsetForVerification;
+        await Task.Run(()=>File.WriteAllBytes(Path.Combine(parent,"folder 23","more.bin"),new byte[90_000]));
+        bool still=await Order(Expected(23,17));
+        await Dispatcher.InvokeAsync(()=>{},DispatcherPriority.ApplicationIdle);
+        bool same=!keyboard||ReferenceEquals((System.Windows.Input.Keyboard.FocusedElement as System.Windows.FrameworkElement)?.DataContext,row);
+        check(ties&&still,"CORE-48 rows of equal size stay in name order through a re-order: "+string.Join(", ",Left.OrderForVerification.Take(6)));
+        check(ReferenceEquals(Left.Selected.Single(),row)&&same&&Left.ScrollOffsetForVerification==at,$"CORE-48 the selection, the keyboard ({(keyboard?"on the row":"not in this window")}) and the scroll position stay through a re-order");
+        Settings.FolderSorts.Remove(parent);
+        await Left.StopSizingAsync();
     }
 
     static async Task Sizes(PaneView pane, Func<bool> predicate)

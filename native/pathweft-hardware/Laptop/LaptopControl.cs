@@ -328,15 +328,20 @@ internal sealed partial class LaptopControl : IDisposable
     }
 
     public void PowerChanged() { if (thread != null) TryAdd(() => { if (Automatic) sourceDue = After(SourceSettle); }); }
-    public void Resume() { if (thread != null) TryAdd(() => { if (Automatic) resumeDue = After(polled ? TimeSpan.Zero : TimeSpan.FromSeconds(3)); }); }
+    public void Resume() { if (thread != null) TryAdd(() =>
+    {
+        // The firmware can come back with its own values, so no preset counts as being in it until it is written again.
+        if (applied is { } a) applied = ("", a.Failed);
+        if (Automatic) resumeDue = After(polled ? TimeSpan.Zero : TimeSpan.FromSeconds(3));
+    }); }
 
-    /// The firmware can come back from sleep with its own values: the preset and the four-zone keyboard are written again.
+    /// After sleep the preset and the four-zone keyboard are written again.
     private void Resumed()
     {
         keyboard?.Forget();
         if (Holder() != null) return;
         if (keyboard?.Kind == "zones" && config.Zones != null) keyboard.Send(config.Zones);
-        if (config.KeepPreset && has.Preset != null && ModeNow() == "custom" && config.ActivePreset is { } preset) Apply(preset);
+        if (config.KeepPreset && has.Preset != null && ModeNow() == "custom" && config.ActivePreset is { } preset && applied?.Id != preset.Id) Apply(preset);
         sourceDue = After(TimeSpan.Zero);
     }
 

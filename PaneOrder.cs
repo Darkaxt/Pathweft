@@ -11,7 +11,7 @@ public partial class PaneView
 {
     static readonly TimeSpan FirstOrder = TimeSpan.FromMilliseconds(300), NextOrder = TimeSpan.FromSeconds(1);
     DispatcherTimer orderTimer;
-    long orderedAt;
+    long lookedAt, draggedOverAt;
 
     /// Values the shown order may depend on changed. The rows are looked at once shortly after, however many arrive, and at most once a second.
     void OrderSoon()
@@ -22,27 +22,33 @@ public partial class PaneView
             orderTimer = new(DispatcherPriority.Background, Dispatcher);
             orderTimer.Tick += (_, _) => { orderTimer.Stop(); KeepOrder(); };
         }
-        orderTimer.Interval = Environment.TickCount64 - orderedAt >= NextOrder.TotalMilliseconds ? FirstOrder : NextOrder;
+        orderTimer.Interval = Environment.TickCount64 - lookedAt >= NextOrder.TotalMilliseconds ? FirstOrder : NextOrder;
         orderTimer.Start();
     }
 
     void KeepOrder()
     {
+        lookedAt = Environment.TickCount64;
         if (view?.CustomSort is not { } order || indexedSearch || SpaceAnalyzing || InOrder(order)) return;
-        // Rows never move under a pressed button (a drag, a click, a rubber band) or a name being typed.
-        if (Mouse.LeftButton == MouseButtonState.Pressed || Mouse.RightButton == MouseButtonState.Pressed || items.Any(e => e.Renaming)) { OrderSoon(); return; }
-        orderedAt = Environment.TickCount64;
+        // Rows never move under a pressed button (a drag, a click, a rubber band), files dragged in from another program, or a name
+        // being typed.
+        if (Mouse.LeftButton == MouseButtonState.Pressed || Mouse.RightButton == MouseButtonState.Pressed || lookedAt - draggedOverAt < 1000 || items.Any(e => e.Renaming)) { OrderSoon(); return; }
+        // The keyboard is on a row, not on a place: containers are reused, so it is given to the same row's new container.
+        object focused = List.IsKeyboardFocusWithin ? (Keyboard.FocusedElement as FrameworkElement)?.DataContext : null;
         bool keyboard = List.IsKeyboardFocusWithin, was = bulkSelect;
+        var scroller = FindScroller(List);
+        double offset = scroller?.VerticalOffset ?? 0;
         bulkSelect = true; // the selection stays; the footer need not count it again
         try { view.Refresh(); }
         finally { bulkSelect = was; }
-        // The keyboard stays with the selected row while it is on screen, else with the list; nothing is scrolled.
-        if (keyboard)
-            Dispatcher.BeginInvoke(() =>
+        Dispatcher.BeginInvoke(() =>
+        {
+            if (keyboard && Keyboard.FocusedElement is not System.Windows.Controls.Primitives.TextBoxBase)
             {
-                if (List.IsKeyboardFocusWithin && Keyboard.FocusedElement != List) return;
-                if (List.SelectedItem is { } row && List.ItemContainerGenerator.ContainerFromItem(row) is UIElement shown) shown.Focus(); else List.Focus();
-            }, DispatcherPriority.Loaded);
+                if (focused != null && List.ItemContainerGenerator.ContainerFromItem(focused) is UIElement shown) shown.Focus(); else List.Focus();
+            }
+            if (scroller != null && scroller.VerticalOffset != offset) scroller.ScrollToVerticalOffset(offset);
+        }, DispatcherPriority.Loaded);
     }
 
     /// Whether the rows shown are in the order the header says; with date groups, each group by itself.
@@ -59,6 +65,7 @@ public partial class PaneView
     }
 
 #if DEBUG
+    internal double ScrollOffsetForVerification => FindScroller(List)?.VerticalOffset ?? 0;
     internal string[] OrderForVerification => view.Cast<Entry>().Where(e => !e.IsUp).Select(e => e.Name).ToArray();
 #endif
 }

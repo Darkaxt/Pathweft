@@ -8,7 +8,7 @@ GitHub issue 62 (its first two stages, LN1 and LN2) and the owner's schematic sh
 
 | ID | Requirement |
 | --- | --- |
-| CORE-48 | The list stays in the order its header says (owner, 2026-12-22, with a folder sorted by Size whose folders were in name order: "The sorting is not consistent, it says that it is sorting by Size but you can tell it is not"). Folder sizes, their latest change, Content counts, versions, hashes and properties arrive after the rows are listed, and files change while they are listed; when the column sorted by is one of those, the list is put in order again, at most once a second, keeping the selection, the keyboard and the scroll position, and never while a mouse button is pressed or a name is being typed. Folders stay before files. Acceptance (sizes scenario): four folders whose size order is not their name order show in size order once read; a folder that grows moves to its place and stays selected; Name order is untouched. |
+| CORE-48 | The list stays in the order its header says (owner, 2026-12-22, with a folder sorted by Size whose folders were in name order: "The sorting is not consistent, it says that it is sorting by Size but you can tell it is not"). Folder sizes, their latest change, Content counts, versions, hashes and properties arrive after the rows are listed, and files change while they are listed; when the column sorted by is one of those, the list is put in order again, at most once a second, keeping the selection, the keyboard and the scroll position, and never while a mouse button is pressed or a name is being typed. Rows of equal value are in name order. Folders stay before files. Acceptance (sizes scenario): four folders whose size order is not their name order show in size order once read; a folder that grows moves to its place and stays selected; with 70 rows of mostly equal sizes the others keep their places; Name order is untouched. |
 
 ### Folder downloads, the agent folder, link resolution and TorBox (S230, S231)
 
@@ -51,59 +51,9 @@ GitHub issue 67 (the cooler UI; its curve management, learned numbers, gear spee
 
 GitHub issues 88 (learning follows the cooler's thermal inertia), 67 (the cooler UI; its tray part) and 66 (cooler features; its Lenovo Fn+Q takeover and hotkeys part). Owner: "THRM is open source, there is no reason our replica should not be mimicking all the logic"; new options ship off. Spec 1.212 adds THERM-40, THERM-41, THERM-42 and THERM-43 (docs/THERMALS.md). The rest of issues 66 and 67 stays open for later stages.
 
-### Programs update by themselves, and the drive order (S222)
+### Earlier revisions (stages before S223)
 
-GitHub issue 125 (a UniGetUI replacement requirement, superseding the earlier manual-only rule): routine program upgrades must not need opening Maintenance, reviewing a list or clicking Update selected; the owner manages fork exceptions, not routine updates. Owner (2026-12-17): "Shouldn't the internal drives appear together on top of the external ones? Proceed with the next issue". Spec 1.211 adds MAINT-109 and THERM-39 (docs/THERMALS.md) and revises MAINT-60's "nothing updates by itself".
-
-| ID | Required behavior and acceptance |
-| --- | --- |
-| MAINT-109 | Programs update by themselves (issue 125). A background check in the app process, independent of Windows apps being open, runs about 10 minutes after start and then every 6 hours (the last check time is kept across restarts), at most one at a time, its listing bounded to 30 minutes. It covers the program managers WinGet, Scoop, Chocolatey, Cargo and .NET tools (pip, npm and PowerShell modules are libraries and stay manual) and only Ready, enabled managers. It drops forks, ignored, skipped and paused updates and natively pinned packages (as Updates does), holds detected forks (added to My forks, as in Windows apps) and entries the manager doesn't identify exactly (a shortened ID, no version), skips packages pinned to a version in Options… and ones already in the queue, and doesn't retry an update that failed or reported success for the same version within a day. A fork list that can't be read holds every automatic update with the reason. The rest go on the app's one package queue (shared by all Windows apps views and the automatic updates, so operations never run side by side) as unattended updates: each waits for its app to close; the queue's start check and the elevated worker recheck forks and ignores; an update needing administrator rights runs only in an administrator session that runs or starts silently through the registered task, and otherwise waits for the next check (state "Waiting for administrator access", no permission prompt ever); a manager saying an unattended update needs administrator rights is run once more in the session. The result of each (queued, updated, held, waiting, failed, skipped) is kept in packages-auto.json in the profile; the filter pane's "Update programs automatically" (on by default) turns it off and shows the last check's counts; failures, holds and waits show in the banner under "Automatic updates". Acceptance (maintenance-packages scenario, fixture runner, stand-in session and apps): one check without the panel queues WinGet and Chocolatey updates and no npm, pip or PowerShell module, fork or natively pinned package; without a session they wait with no elevated run and are listed as exceptions; after a restart with the session each runs once, and the next check doesn't repeat them; an update marked a fork after it was queued waits for its app, is held at start and never runs; turned off, the line says so. No live upgrade is part of verification. |
-
-### The USB drive temperature on one more bridge (S221)
-
-Owner (2026-12-17, after installing 1.1.249, with a screenshot of Components showing "--°C" for the USB SSD): "still not resolving after the update?". The drive's bridge (0781:55AF) is not in smartmontools' list, which 1.1.249 used as its only list. Spec 1.210 adds THERM-38 (docs/THERMALS.md).
-
-### USB drive temperatures, drive media errors, fork protection and the Control D settings' look (S220)
-
-Owner (2026-12-17): "When is the temperature measurement fix, and the other requests, going to be integrated? You are just focusing on a single tiny improvement at a time". One release carries the USB drive temperature (GitHub issue 127), the media error watch (issue 128), the fork list failing closed (issue 126), the elevated package path hardening (issue 39) and the Control D settings' theming (owner screenshots: a white token field, stock grey choices, Check wrapping to its own line). Spec 1.209 adds THERM-36 and THERM-37 (docs/THERMALS.md), MAINT-107, MAINT-108 and SERVICES-06.
-
-| ID | Required behavior and acceptance |
-| --- | --- |
-| MAINT-107 | The fork list fails closed (issue 126). A missing My forks file means no forks. A file that can't be read or parsed (locked, access denied, damaged, empty result) holds every install and update with "Not run: your fork list can't be read (<reason>). Installs and updates wait until it can be read; nothing was changed." at enqueue, at dispatch and inside the elevated worker; uninstalls are unaffected. Windows apps shows the reason in its partial-results banner; My forks, Mark as fork, the fork toggle and automatic fork detection never write while the list can't be read, and the file is never replaced by an empty one. Acceptance: the maintenance-packages scenario covers a missing, locked, access-denied and damaged list, a list turning unreadable after enqueue (held at dispatch), no writes while unreadable (bytes and time unchanged) and the original fork still blocked once readable. |
-| MAINT-108 | Elevated package paths (issue 39). As administrator the package worker runs a manager only from a machine-wide install: a program inside the user's folders, or in a file or folder non-administrators can change, is refused with a message saying why (WinGet uses the App Installer package's own program). A fork matched only by its install folder can't block an install from Discover; Help says so and to add the package ID. Discover search and refresh failures show in the partial-results banner. Acceptance: the worker refuses a manager from a fixture user folder and runs nothing; a Discover search failure shows in the banner. |
-| SERVICES-06 | Settings → Services → Control D in the settings' look: the token field in the folder routes' field style (fill, edge, corners, accent focus edge) with Save, Remove and Check on its row, and the endpoint and days choices in the settings' choice style. Acceptance: the Control D scenario finds the styles applied and Check on the token's row. |
-
-### The Start menu's menus with pictures and in its colours (S219)
-
-Owner (2026-12-17, with screenshots of Pathweft's file menu, Pathweft's Start menu item menu and StartAllBack's): "The start menu context button is not using any icon yet leaving icon space (I would prefer to have them in, worst case remove the padding). The context menu is also not following the theme as with the native one". Spec 1.208 adds SAB-33. The commands, their conditions and what they run are unchanged; other programs' menu commands are not added (Pathweft has its own Archive and Tools for them).
-
-| ID | Required behavior and acceptance |
-| --- | --- |
-| SAB-33 | The Start menu's item menu (right-click on a program, pinned, recent, All Programs, the right column) shows a picture beside every command: Windows' UAC shield on Run as administrator, glyphs on Open, Open file location, Pin to / Unpin from Start menu, Remove from this list and Properties. That menu and the power button's menu take the Start menu's colours: the panel's tint behind them (the accent shade when the accent shows on Start), the menu's text colour, and a hover and separators drawn from it. Acceptance: the light-update scenario finds a picture on each of the seven commands with the shield on Run as administrator, and a menu themed from a dark accent skin uses the skin's tint and white text, a light skin black text. |
-
-### Services one at a time (S218)
-
-Owner (2026-12-17): "The Services setting likely need to be rewired again, it already reads like a papyrus dumping everything inside. Likely a subtab system at the top of Services would help". Spec 1.207 adds SERVICES-05.
-
-| ID | Requirement |
-| --- | --- |
-| SERVICES-05 | Settings → Services shows one service at a time. At the top a segmented pill (the Network view's pill) offers Index, Network, Hardware and Control D, with Refresh beside it; the chosen one is filled and only its section shows below (Index also holds Indexed contents). The page opens on Index; links that open Services for one service (the Network view's checks, Control D) open that tab. The long introduction and the four section headings go, the tab names them. Acceptance: the network scenario sees four tabs, exactly one marked, Refresh visible, only the network monitor shown when Network is chosen, only the hardware service after a click on Hardware and only the index after a click on Index. |
-
-### Smart start/stop as a labelled choice; the sleep steps in the log (S217)
-
-Owner (2026-12-17): the Cooler options dropdown read "Smart start/stop off" ("Shouldn't you have just create the prompt Smart start/stop and a dropdown with off, at once, delayed?"), and the cooler kept running through a hibernate. The hibernate on 2026-12-17 was reached (Windows: target and reached state hibernate) and the hardware service ran its sleep steps with no failure logged, but it logged nothing when a step succeeded. Spec 1.206 adds THERM-35 in [THERMALS.md](THERMALS.md).
-
-### Windows apps opens once during the Maintenance overview (S216)
-
-Owner (2026-12-17, triage filed as issue 124): opening Windows apps left Pathweft unresponsive, painting incorrectly, with the pointer stuttering, and Installed already showed its lists while the footer said Reading Windows state again. A click on Windows apps while the overview was still running asked for a full refresh once the overview finished, although the overview's own last step already loads the category shown, so the Windows apps scan and every package manager ran a second time. Spec 1.205 adds MAINT-106.
-
-### Memory modules and drives show their reading, never their thresholds (S215)
-
-Owner (2026-12-17, relayed by another of his threads): Thermals, Components showed a red 85 °C memory stick, and a USB drive at 90 °C while its enclosure was not even at 40 °C. The memory modules and drives list their thresholds (High Limit, Critical High Limit, Warning, Critical) and the sensor's resolution as temperature sensors, and those were drawn as extra memory sticks or as the drive's temperature. Spec 1.204 revises THERM-23 in [THERMALS.md](THERMALS.md): one reading per memory module and per drive, never a threshold; a drive that reports only its thresholds (a USB bridge that passes nothing else) shows that it has no temperature.
-
-### Earlier revisions (stages before S215)
-
-The revision sections of stages before S215 moved verbatim to [spec-history/SPECIFICATION-HISTORY.md](spec-history/SPECIFICATION-HISTORY.md)
+The revision sections of stages before S223 moved verbatim to [spec-history/SPECIFICATION-HISTORY.md](spec-history/SPECIFICATION-HISTORY.md)
 (audit issue 165). Their requirement rows stay binding there unless a later section here revises them. Index:
 
 | Section | Requirements defined there |
