@@ -192,15 +192,14 @@ public partial class MainWindow
         {
             int mark = t.Log.Length;
             await t.Set(new { feature, value });
-            return string.Join("; ", t.Log[mark..]);
+            return string.Join("; ", t.Log[mark..].Where(l => l.StartsWith("energy", StringComparison.Ordinal))); // the graphics mode's follow-up comes on its own time
         }
         await t.Set(new { feature = "charging", value = "normal" }); await t.Set(new { feature = "usb_power", value = "off" });
         string conservation = await Sent("charging", "conservation"), rapid = await Sent("charging", "rapid"), usb = await Sent("usb_power", "always"), lockOn = await Sent("fn_lock", "on");
         check(conservation == "energy 831020F8 8; energy 831020F8 3" && rapid == "energy 831020F8 5; energy 831020F8 7" && usb == "energy 831020E8 A; energy 831020E8 13" && lockOn == "energy 831020E8 E",
             $"LN-05 the energy driver gets the toolkit's codes: {conservation} | {rapid} | {usb} | {lockOn}");
-        int marked = t.Log.Length;
-        await t.Set(new { feature = "fn_lock", value = "on" });
-        check(t.Log.Length == marked, "LN-05 a switch already set like that is not written again");
+        string again = await Sent("fn_lock", "on");
+        check(again == "", "LN-05 a switch already set like that is not written again");
         var discrete = await t.Set(new { feature = "graphics", value = "discrete" });
         bool pending = discrete.NeedsRestart && discrete.Info.Feature("graphics").Restart;
         var back = await t.Set(new { feature = "graphics", value = "hybrid" });
