@@ -60,7 +60,7 @@ internal static class AutomationEvents
             Always, p => ProgramsText("All stopped", p)),
 
         // Session
-        new("session.signin", "Session", "At sign in", [], Always, _ => "At sign in"),
+        new("session.signin", "Session", "Sign-in", [], Always, _ => "Sign-in"),
         new("session.resume", "Session", "Resumed from sleep", [], Always, _ => "Resumed from sleep"),
         new("session.lock", "Session", "Session locked", [], Always, _ => "Session locked"),
         new("session.unlock", "Session", "Session unlocked", [], Always, _ => "Session unlocked"),

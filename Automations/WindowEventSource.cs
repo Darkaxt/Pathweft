@@ -11,7 +11,7 @@ internal sealed class WindowEventSource : IAutomationSource
     static readonly string[] SupportedKinds =
     [
         "power.adapter", "power.battery", "power.weak_charger", "power.battery_below", "power.battery_above",
-        "session.signin", "session.resume", "session.lock", "session.unlock",
+        "session.resume", "session.lock", "session.unlock",
         "display.lid_closed", "display.lid_opened", "display.off", "display.on",
         "display.external_connected", "display.external_disconnected", "display.hdr_on", "display.hdr_off",
         "device.connected", "device.disconnected",

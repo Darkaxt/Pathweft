@@ -31,7 +31,8 @@ internal static partial class AutomationsVerification
         using var s4 = new IdleEventSource();
         using var s5 = new LaptopEventSource();
         var covered = new HashSet<string>(s0.Kinds.Concat(s1.Kinds).Concat(s2.Kinds).Concat(s3.Kinds).Concat(s4.Kinds).Concat(s5.Kinds));
-        check(ids.All(covered.Contains), "AUTO-02: every event kind has a source");
+        check(!covered.Contains("session.signin"), "AUTO-02: no source owns session.signin (runner raises it)");
+        check(ids.Where(id => id != "session.signin").All(covered.Contains), "AUTO-02: every other event kind has a source");
     }
 
     static void CheckBatteryAndDevice(Action<bool, string> check)
