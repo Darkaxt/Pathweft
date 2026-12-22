@@ -9,8 +9,20 @@ CLI/release hashes remain historical comparison provenance only. Qualification
 status records the source/integration gate; combined delivered-package and
 applicable installed-update checks belong to the release that ships them.
 
-The minimal bridges live separately under native/office; existing donor code and
-lock pins remain unchanged apart from the bridge package.
+The minimal bridges live separately under native/office; donor lock pins remain
+unchanged apart from the bridge package. PhotoCraft has one hash-bound source edit
+(scripts/Apply-CraftSourcePatches.py, recorded as `sourcePatches` in the manifest):
+its installed-font scan leaves out the Windows font service, which opens every
+installed face a second time and added over a second to the first text of a
+process. VectorCraft's bridge does the same through the donor's own setting. The
+font folders and the registry still name the installed fonts.
+
+VectorCraft is built with VECTORCRAFT_EMBED_FONTS=1 and VECTORCRAFT_PACKAGED=1.
+Without them a desktop build reads its fonts from a folder beside the program, else
+from the folder of the build itself, which exists only on the build machine.
+Verify-CraftCorePaths.py rejects any core that names a build folder other than in
+Rust source locations.
+
 Word/Deck return native premultiplied RGBA. Grid's
 native print painter produces an in-memory PDF display list rasterised with the
 existing Windows PDF API inside the worker, with no converter process/PDF file.
@@ -30,10 +42,15 @@ The isolated compiler is Rust 1.100.0 x86_64-pc-windows-msvc with Windows SDK
    `--manifest vendor/Craft/source-candidates.json`, extract the pinned inputs.
 3. For each core, `Build-CraftCore.ps1 -Phase Prepare` prints the cargo command,
    folder and environment; run it, then `-Phase Complete`, which rejects changed
-   upstream lock records (Verify-CraftCoreLock.py) and writes the receipt.
+   upstream lock records (Verify-CraftCoreLock.py) and build paths
+   (Verify-CraftCorePaths.py) and writes the receipt. Pass
+   `-Manifest vendor/Craft/source-candidates.json` to both: the default manifest
+   holds the old pins until step 4.
 4. Stage-CraftCandidate.py `--core-set sNNN-YYYYMMDD` adopts the builds into a new
    core set; point OfficeCoreRuntimeRoot in FileExplorer.csproj at it.
 5. Collect-CraftCoreSources.py retains the selected crate sources and notices.
+6. Run the preview scenarios with the scratch root moved away, as on any other
+   machine, and compare text in bundled and in installed fonts with the old cores.
 
 The release-pinned craft-fonts source revisions are recorded under each core's
 `fonts` entry. Selected fonts are compiled into those DLLs; original
@@ -94,8 +111,7 @@ unmaintained notices without a demonstrated vulnerability.
 PhotoCraft's and VectorCraft's graphs now contain an HTTP client (ureq, through
 the shared font store's optional downloads). The previews call no function that
 uses it: the built libraries import no network API and contain no code of the
-client or its TLS library. Both now also read installed fonts through
-DirectWrite and GDI. This is a review of these read-only previews, not of the
+client or its TLS library. This is a review of these read-only previews, not of the
 donor applications.
 
 Selected registry archives match lock checksums; exact git/font sources and all

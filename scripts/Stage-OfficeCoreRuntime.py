@@ -45,13 +45,18 @@ for app in manifest['apps']:
     receipt=json.loads((scratch/'craft-cores/receipts'/f"{app['id']}-Build.json").read_text(encoding='utf-8-sig'))
     if receipt['source']!=app['sourceCommit'] or Path(receipt['dll'])!=source:raise ValueError('Build receipt source differs')
     staged=scratch/'craft-cores/sources'/app['id']/'apps/pathweft-office-bridge'
-    inputs=[staged/'Cargo.toml',*sorted((staged/'src').glob('*'),key=lambda p:p.name)]
+    # fixtures.rs is a separate example that writes test files; it is not part of the library.
+    inputs=[staged/'Cargo.toml',*sorted((p for p in (staged/'src').glob('*') if p.name!='fixtures.rs'),key=lambda p:p.name)]
     if ':'.join(digest(p).upper() for p in inputs)!=receipt['inputHashes']:raise ValueError('Bridge inputs differ from completed build')
     current=[(ROOT/'native/office'/app['id']/'Cargo.toml',staged/'Cargo.toml')]
-    current.extend((p,staged/'src'/p.name) for folder in (ROOT/'native/office'/app['id']/'src',ROOT/'native/office/common') for p in folder.glob('*.rs'))
+    current.extend((p,staged/'src'/p.name) for folder in (ROOT/'native/office'/app['id']/'src',ROOT/'native/office/common') for p in folder.glob('*.rs') if p.name!='fixtures.rs')
     if any(digest(source_input)!=digest(staged_input) for source_input,staged_input in current):raise ValueError('Current source differs from the built bridge')
     expected=receipt['sha256']
+    patches=receipt.get('sourcePatches') or []
+    if any(digest(scratch/'craft-cores/sources'/app['id']/patch['path'])!=patch['sha256'] for patch in patches):raise ValueError('Patched source differs from the completed build')
     app.pop('compatibilityPatches',None)
+    if patches:app['sourcePatches']=patches
+    else:app.pop('sourcePatches',None)
     records=[copy_checked(source,target,expected)]
     with pefile.PE(str(source),fast_load=True) as pe:
         pe.parse_data_directories(directories=[1,13])

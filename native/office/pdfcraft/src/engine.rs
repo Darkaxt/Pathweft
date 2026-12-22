@@ -74,9 +74,13 @@ impl Engine {
 
 // Content or colours are missing. The donor's other warnings describe a malformed
 // file it recovered (an indexed image, a Type 3 font without widths): the page is
-// still shown and its text is still complete.
+// still shown and its text is still complete. Every kind is named, so one added
+// by a later PdfCraft stops the build until it is judged here.
 fn incomplete(warnings:&[RenderWarning])->bool {
-    warnings.iter().any(|w|matches!(w,RenderWarning::ContentTruncated|RenderWarning::ColourFallback))
+    warnings.iter().any(|w|match w {
+        RenderWarning::ContentTruncated|RenderWarning::ColourFallback=>true,
+        RenderWarning::MalformedIndexedImage|RenderWarning::Type3WidthsMissing=>false,
+    })
 }
 
 fn has_image(doc:&pdfcraft_cos::Document,resources:&pdfcraft_cos::Object,depth:usize,budget:&mut usize)->bool {

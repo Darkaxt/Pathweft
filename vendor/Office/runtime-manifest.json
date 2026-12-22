@@ -1,6 +1,6 @@
 {
   "status": "qualified",
-  "scope": "PREVIEW-40 source/integration-qualified native cores; final delivered-package acceptance is recorded separately",
+  "scope": "PREVIEW-59 source/integration-qualified native cores; final delivered-package acceptance is recorded separately",
   "apps": [
     {
       "id": "wordcraft",
@@ -679,14 +679,22 @@
         }
       ],
       "license": "MIT OR Apache-2.0",
+      "sourcePatches": [
+        {
+          "path": "crates/text/src/fonts.rs",
+          "originalSha256": "873daf7d679ce200718181108d65b0b5955bdb74b175868c976166ee3c6a4c1e",
+          "sha256": "1458a701b2997cf601fa0eeb59a25ef8923e477dcb8f9bf0b9bce62d5605e142",
+          "reason": "The first text of a process waits for the installed-font scan. Leave the Windows font service out of it, which opens every installed face a second time; the font folders and the registry still name the installed fonts"
+        }
+      ],
       "nativeRuntime": "Office/cores/photocraft/pathweft_photocraft.dll",
-      "nativeSha256": "f1b6d3e2531132c3f057427764d66ca18151da91bff217eeec7fef38a6beab11",
-      "nativeBytes": 88579072,
+      "nativeSha256": "c282bdfce366ff300f07871a418754102f186faf4e274b885f6e7e70fb2b286f",
+      "nativeBytes": 88580608,
       "nativeFiles": [
         {
           "path": "photocraft/pathweft_photocraft.dll",
-          "bytes": 88579072,
-          "sha256": "f1b6d3e2531132c3f057427764d66ca18151da91bff217eeec7fef38a6beab11"
+          "bytes": 88580608,
+          "sha256": "c282bdfce366ff300f07871a418754102f186faf4e274b885f6e7e70fb2b286f"
         },
         {
           "path": "photocraft/VCRUNTIME140.dll",
@@ -942,13 +950,13 @@
       ],
       "license": "MIT OR Apache-2.0",
       "nativeRuntime": "Office/cores/vectorcraft/pathweft_vectorcraft.dll",
-      "nativeSha256": "5d5bb2729aa2f92c7198ee5fa509e320d534f8c5a53b0dbe15b2d6c159c9556e",
-      "nativeBytes": 59484672,
+      "nativeSha256": "48fedb62d9f9473684ad5ca8042377aa02fa25b3ef246fa1a68bcce7bb8f5596",
+      "nativeBytes": 112828928,
       "nativeFiles": [
         {
           "path": "vectorcraft/pathweft_vectorcraft.dll",
-          "bytes": 59484672,
-          "sha256": "5d5bb2729aa2f92c7198ee5fa509e320d534f8c5a53b0dbe15b2d6c159c9556e"
+          "bytes": 112828928,
+          "sha256": "48fedb62d9f9473684ad5ca8042377aa02fa25b3ef246fa1a68bcce7bb8f5596"
         },
         {
           "path": "vectorcraft/VCRUNTIME140.dll",
@@ -1188,13 +1196,13 @@
       ],
       "license": "MIT OR Apache-2.0",
       "nativeRuntime": "Office/cores/figcraft/pathweft_figcraft.dll",
-      "nativeSha256": "5e62f25ddcd1d24c892e875ff80e9cfe59ea4082bf24cf6dc9a3bebd3f55f502",
+      "nativeSha256": "bb5ef33e7e0a1210dd09ba439e7c0be4dd5a3dcdd8041d8cb8af53f2b58a2aa0",
       "nativeBytes": 81393152,
       "nativeFiles": [
         {
           "path": "figcraft/pathweft_figcraft.dll",
           "bytes": 81393152,
-          "sha256": "5e62f25ddcd1d24c892e875ff80e9cfe59ea4082bf24cf6dc9a3bebd3f55f502"
+          "sha256": "bb5ef33e7e0a1210dd09ba439e7c0be4dd5a3dcdd8041d8cb8af53f2b58a2aa0"
         },
         {
           "path": "figcraft/VCRUNTIME140.dll",
@@ -1345,13 +1353,13 @@
       ],
       "license": "MIT OR Apache-2.0",
       "nativeRuntime": "Office/cores/pdfcraft/pathweft_pdfcraft.dll",
-      "nativeSha256": "34cd5e8afbe9f962659c9faad0b096c4dfddd4d9aa2cf2a974603bfbee5774e6",
+      "nativeSha256": "cc483f1320e7267323f8bac59e12791cfc21fe3cdc124becd1ce101933ffe01a",
       "nativeBytes": 53041664,
       "nativeFiles": [
         {
           "path": "pdfcraft/pathweft_pdfcraft.dll",
           "bytes": 53041664,
-          "sha256": "34cd5e8afbe9f962659c9faad0b096c4dfddd4d9aa2cf2a974603bfbee5774e6"
+          "sha256": "cc483f1320e7267323f8bac59e12791cfc21fe3cdc124becd1ce101933ffe01a"
         },
         {
           "path": "pdfcraft/VCRUNTIME140.dll",
