@@ -235,7 +235,8 @@ internal static partial class DownloadsVerification
             DownloadProgressWatcher.NotifyChanged();
             bool gone = await WaitUntilAsync(async () => (await client.TellStatusAsync(gid))?.Status == "complete", TimeSpan.FromSeconds(40))
                 && await WaitUntilAsync(() => Task.FromResult(Row() is { DownloadProgress: null }), TimeSpan.FromSeconds(4));
-            check(gone, "DL-15 the bar is gone after completion");
+            var ended = await client.TellStatusAsync(gid);
+            check(gone, $"DL-15 the bar is gone after completion: {ended?.Status} {ended?.Progress:0}% {ended?.ErrorMessage}");
             pane.Navigate(quiet);
             await Task.Delay(1500);
             int before = DownloadProgressWatcher.RpcPollCountForVerification;

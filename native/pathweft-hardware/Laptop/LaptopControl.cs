@@ -192,13 +192,17 @@ internal sealed partial class LaptopControl : IDisposable
     /// A mode change seen by the event, the check or after Pathweft's own change.
     private void ModeEvent()
     {
-        string before = mode, now = ModeNow();
+        string before = mode, now = ReadMode();
         if (now == before) return;
+        mode = now;
         if (before != null) log.Write($"Laptop: the power mode is now {now ?? "unknown"}.");
         Entered(before, now);
     }
 
-    private string ModeNow() => mode = LenovoCapabilities.ModeId(io.ZoneGet("GetSmartFanMode"));
+    private string ReadMode() => LenovoCapabilities.ModeId(io.ZoneGet("GetSmartFanMode"));
+
+    /// The mode now. A change first seen here is handled like any other, so nothing that follows a change is skipped.
+    private string ModeNow() { ModeEvent(); return mode; }
 
     /// What follows a mode change: the preset in Custom mode, the new mode's own limits on the older interface, Windows' power mode.
     private void Entered(string before, string now)
@@ -261,8 +265,9 @@ internal sealed partial class LaptopControl : IDisposable
         }
         io.ZoneSet("SetSmartFanMode", LenovoCapabilities.ModeRaw(wanted));
         Thread.Sleep(polled ? 10 : 100);
-        string now = ModeNow();
-        for (int i = 0; i < 5 && now != wanted; i++) { Thread.Sleep(polled ? 10 : 100); now = ModeNow(); }
+        string now = ReadMode();
+        for (int i = 0; i < 5 && now != wanted; i++) { Thread.Sleep(polled ? 10 : 100); now = ReadMode(); }
+        mode = now;
         if (now != wanted) throw new LaptopException($"The laptop stayed in {now ?? "its mode"}.");
         log.Write($"Laptop: power mode set to {wanted} ({why}).");
         lastError = null;
@@ -272,8 +277,10 @@ internal sealed partial class LaptopControl : IDisposable
     /// LN-03: writes the preset; the laptop is in Custom mode.
     private void Apply(LaptopPreset preset)
     {
-        applied = null;
-        var failed = limits.Apply(preset.Values, () => LenovoCapabilities.ModeId(io.ZoneGet("GetSmartFanMode")) != "custom");
+        applied = ("", []); // from here on something of ours may be in the firmware
+        List<string> failed;
+        try { failed = limits.Apply(preset.Values, () => ReadMode() != "custom"); }
+        catch (LaptopException) { ModeEvent(); throw; } // left Custom: the new mode's own limits go back
         void Step(string name, Action action)
         {
             try { action(); }
@@ -282,7 +289,7 @@ internal sealed partial class LaptopControl : IDisposable
         if (limits.FullSpeed() is bool full && full != preset.FullSpeed) Step("full_speed", () => limits.FullSpeed(preset.FullSpeed));
         bool live = true;
         if (!preset.FullSpeed && preset.FanTable != null && fanRows.Length > 0) Step("fan_table", () => live = fanTable(preset.FanTable));
-        if (ModeNow() != "custom") throw new LaptopException("The laptop left Custom mode while the preset was being applied.");
+        if (ReadMode() != "custom") { ModeEvent(); throw new LaptopException("The laptop left Custom mode while the preset was being applied."); }
         applied = (preset.Id, [.. failed]);
         lastError = failed.Count > 0 ? "The laptop refused part of the preset." : null;
         log.Write("Laptop: the preset was applied" + (failed.Count > 0 ? ", without " + string.Join(", ", failed) : "") + (live ? "." : "; its fan table waits while the fans follow the cooler."));

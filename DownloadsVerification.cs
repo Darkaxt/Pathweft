@@ -488,10 +488,21 @@ internal static partial class DownloadsVerification
                     ctx.Response.AddHeader("Accept-Ranges", "bytes");
                     if (path is "/slow.bin" or "/pane.bin")
                     {
-                        ctx.Response.ContentLength64 = data128k.Length * (path == "/pane.bin" ? 12L : 4L);
-                        for (int i = 0; i < (path == "/pane.bin" ? 48 : 16) && !cancel.IsCancellationRequested; i++)
+                        long total = data128k.Length * (path == "/pane.bin" ? 12L : 4L), from = 0;
+                        // A resumed download asks for the rest.
+                        if (ctx.Request.Headers["Range"] is { } range && range.StartsWith("bytes=", StringComparison.Ordinal)
+                            && long.TryParse(range["bytes=".Length..].Split('-')[0], out from) && from > 0 && from < total)
                         {
-                            await ctx.Response.OutputStream.WriteAsync(data128k.AsMemory(0, 32 * 1024), cancel);
+                            ctx.Response.StatusCode = 206;
+                            ctx.Response.AddHeader("Content-Range", $"bytes {from}-{total - 1}/{total}");
+                        }
+                        else from = 0;
+                        ctx.Response.ContentLength64 = total - from;
+                        while (from < total && !cancel.IsCancellationRequested)
+                        {
+                            int count = (int)Math.Min(32 * 1024, total - from);
+                            await ctx.Response.OutputStream.WriteAsync(data128k.AsMemory(0, count), cancel);
+                            from += count;
                             await Task.Delay(250, cancel);
                         }
                         ctx.Response.Close();

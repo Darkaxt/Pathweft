@@ -202,7 +202,7 @@ internal static partial class McpTools
         return new
         {
             enabled = true, applied_without_review = true, state = added.State,
-            detail = "Applied without review. " + added.Detail(named: false, " into " + targetDir),
+            detail = (added.Gids.Count > 0 ? "Applied without review. " : "") + added.Detail(named: false, " into " + targetDir),
             folder = targetDir, ids = added.Gids.ToArray(), verified = added.Verified, errors = added.Errors.Select(e => e.Error).ToArray()
         };
     }
