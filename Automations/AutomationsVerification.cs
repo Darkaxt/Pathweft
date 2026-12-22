@@ -64,7 +64,7 @@ namespace FileExplorer.Automations
                 "fail" => new(id, "", "Fail", [], () => true, _ => "fail", false, (_, _, _) => throw new IOException("it broke")),
                 "hold" => new(id, "", "Hold", [], () => true, _ => "hold", false, async (_, _, ct) => { lock (ran) ran.Add("holding"); await hold.Task.WaitAsync(ct); return null; }),
                 "other" => new(id, "", "Other", [], () => true, _ => "other", false, (p, run, ct) => run.RunOther(p["automation"], ct)),
-                "absent" => new(id, "", "Absent", [], () => false, _ => "absent", false, (_, _, _) => Task.FromResult<string>(null)),
+                "unseen" => new(id, "", "Unseen", [], () => false, _ => "unseen", false, (_, _, _) => { lock (ran) ran.Add("unseen"); return Task.FromResult<string>(null); }),
                 _ => null,
             };
             static AutomationPart Say(string what) => new("say", new() { ["what"] = what });
@@ -82,11 +82,11 @@ namespace FileExplorer.Automations
                 lock (ran) ran.Clear();
             }
 
-            await Use(Item("order", false, [On("fake.a")], Say("1"), new("fail"), new("absent"), new("unknown.kind"), Say("2")), Item("not", false, [On("fake.a", "2")], Say("no")), Item("off", false, [On("fake.a")], Say("off")) with { Enabled = false });
+            await Use(Item("order", false, [On("fake.a")], Say("1"), new("fail"), new("unknown.kind"), Say("2")), Item("not", false, [On("fake.a", "2")], Say("no")), Item("off", false, [On("fake.a")], Say("off")) with { Enabled = false });
             source.Raise(Signal("fake.a"));
             await Until(() => AutomationRuns.Read().GetValueOrDefault("order")?.Ended != null);
             var last = AutomationRuns.Read()["order"];
-            check(Ran().SequenceEqual(["1", "2"]) && last.Failed.Length == 3 && last.Failed[0] == "Fail: it broke" && last.Failed[1].Contains("this PC does not have it") && last.Failed[2].StartsWith("unknown.kind", StringComparison.Ordinal),
+            check(Ran().SequenceEqual(["1", "2"]) && last.Failed.Length == 2 && last.Failed[0] == "Fail: it broke" && last.Failed[1].StartsWith("unknown.kind", StringComparison.Ordinal),
                 "AUTO-04 steps run in order past the ones that fail, which are named; an event that does not match and one switched off start nothing: " + string.Join(", ", Ran()) + "; " + string.Join("; ", last.Failed));
 
             await Use(Item("both", true, [On("fake.a"), On("fake.on")], Say("both")));
@@ -128,6 +128,16 @@ namespace FileExplorer.Automations
             runner.SignedIn();
             check(await Until(() => Ran().Length == 2) && Ran().SequenceEqual(["applies", "own"]), "AUTO-02 a sign-in starts its own event and what already applies and asks for it: " + string.Join(", ", Ran()));
 
+            await Use(Item("tile", false, [], new AutomationPart("unseen")));
+            var tile = await AutomationRunner.RunByHandAsync("tile", Step, notices.Add, CancellationToken.None);
+            check(tile.Failed.Length == 0 && Ran().SequenceEqual(["unseen"]), "AUTO-07 a run asks the device itself: what the editor last knew of it does not stop a step");
+
+            await Use(Item("sleep", false, [On("fake.a")], new("hold"), Say("after sleep")));
+            hold = new();
+            source.Raise(Signal("fake.a")); await Until(() => Ran().Contains("holding"));
+            runner.DropEventRun();
+            check(await Until(() => AutomationRuns.Read().GetValueOrDefault("sleep") is { Interrupted: true }) && !Ran().Contains("after sleep"), "AUTO-04 what is left of an event's run is dropped when the PC goes to sleep");
+
             int starts = source.Starts;
             await Use(Item("edit", false, [On("fake.a")], Say("1"))); await Use(Item("edit", false, [On("fake.a")], Say("2")));
             check(source.Starts == starts + 1, "AUTO-04 changing a step leaves the sources running");
@@ -140,11 +150,12 @@ namespace FileExplorer.Automations
             Directory.CreateDirectory(folder);
             static string T(string name) => $"\"$type\":\"LenovoLegionToolkit.Lib.Automation.Pipeline.Triggers.{name}AutomationPipelineTrigger, LenovoLegionToolkit.Lib.Automation\"";
             static string S(string name) => $"\"$type\":\"LenovoLegionToolkit.Lib.Automation.Steps.{name}AutomationStep, LenovoLegionToolkit.Lib.Automation\"";
+            var nine = DateTime.Today.AddHours(9).AddMinutes(5).ToUniversalTime(); // the toolkit saves 09:05 in UTC
             File.WriteAllText(Path.Combine(folder, "automation.json"), $$"""
             {"IsEnabled":true,"Pipelines":[
               {"Id":"11111111-1111-1111-1111-111111111111","Name":null,"Trigger":{ {{T("ACAdapterDisconnected")}} },"Steps":[{ {{S("PowerMode")}},"State":"Quiet"},{ {{S("RefreshRate")}},"State":{"Frequency":60,"IsDynamic":false,"BaseFrequency":0} }],"RunOnStartup":true},
               {"Id":"22222222-2222-2222-2222-222222222222","Name":"Backup","Trigger":null,"Steps":[{ {{S("Run")}},"ScriptPath":"C:\\Tools\\demo.exe","ScriptArguments":"--all","RunSilently":true,"WaitUntilFinished":true},{ {{S("DeactivateGPU")}},"State":"KillApps"}]},
-              {"Id":"33333333-3333-3333-3333-333333333333","Name":"Weekday","Trigger":{ {{T("And")}},"Triggers":[{ {{T("Time")}},"IsSunrise":false,"IsSunset":false,"Time":{"Hour":9,"Minute":5,"Second":0},"Days":["Monday","Friday"]},{ {{T("SessionUnlock")}} }]},"Steps":[{ {{S("QuickAction")}},"PipelineId":"22222222-2222-2222-2222-222222222222"},{ {{S("Delay")}},"State":{"DelaySeconds":5} }]},
+              {"Id":"33333333-3333-3333-3333-333333333333","Name":"Weekday","Trigger":{ {{T("And")}},"Triggers":[{ {{T("Time")}},"IsSunrise":false,"IsSunset":false,"Time":{"Hour":{{nine.Hour}},"Minute":{{nine.Minute}},"Second":0},"Days":["Monday","Friday"]},{ {{T("SessionUnlock")}} }]},"Steps":[{ {{S("QuickAction")}},"PipelineId":"22222222-2222-2222-2222-222222222222"},{ {{S("Delay")}},"State":{"DelaySeconds":5} }]},
               {"Id":"44444444-4444-4444-4444-444444444444","Name":"Other mode","Trigger":{ {{T("ITSMode")}} },"Steps":[{ {{S("PowerMode")}},"State":"Balance"}]}
             ]}
             """);
@@ -153,7 +164,7 @@ namespace FileExplorer.Automations
             {
                 var (added, without) = AutomationImport.Read(AutomationImport.Source);
                 check(added.Length == 3 && added.All(a => !a.Enabled) && added[0] is { AtSignIn: true, Events: [{ Kind: "power.battery" }], Steps: [{ Kind: "laptop.mode" }, { Kind: "display.rate" }] } && added[0].Steps[1]["rate"] == "60"
-                    && added[1] is { ByHand: true, Steps: [{ Kind: "program.run" }] } && added[1].Steps[0]["arguments"] == "--all"
+                    && added[1] is { ByHand: true, InMenu: false, Steps: [{ Kind: "program.run" }] } && AutomationText.OfSteps(added[1]).Contains(@"C:\Tools\demo.exe --all") && added[1].Steps[0]["arguments"] == "--all"
                     && added[2] is { All: true, Events.Length: 2 } && added[2].Events[0]["time"] == "09:05" && added[2].Events[0]["days"] == "1|5" && added[2].Steps[0]["automation"] == added[1].Id && added[2].Steps[1]["seconds"] == "5"
                     && without.Length == 2 && without[0].Contains("DeactivateGPU") && without[1].Contains("ITSMode"),
                     "AUTO-09 the toolkit's automations come in switched off with their events, steps and links; what has no counterpart is named: " + string.Join("; ", without));
@@ -201,7 +212,7 @@ namespace FileExplorer
                 AutomationRuns.Save(hand.Id, new(DateTime.UtcNow, DateTime.UtcNow, "you", false, []));
                 await WaitFor(() => page.RowsForVerification.Length == 2);
                 string[] rows = page.RowsForVerification;
-                check(rows.Length == 2 && rows[0].StartsWith("Quiet evenings | Entered 22:00 to 07:00 (Mon, Tue, Wed, Thu, Fri) and Power adapter disconnected | Last run ", StringComparison.Ordinal) && rows[0].EndsWith("1 step failed", StringComparison.Ordinal) && rows[1].StartsWith("Focus | By hand | Last run ", StringComparison.Ordinal),
+                check(rows.Length == 2 && rows[0].StartsWith("Quiet evenings | Entered 22:00 to 07:00 (Mon, Tue, Wed, Thu, Fri) and Power adapter disconnected | Set volume to 20%, then Turn off displays | Last run ", StringComparison.Ordinal) && rows[0].EndsWith("1 step failed", StringComparison.Ordinal) && rows[1].StartsWith("Focus | By hand | Show notice: Focus, then Wait 1 s | Last run ", StringComparison.Ordinal),
                     "AUTO-06 each row says what starts it and how its last run went: " + string.Join(" // ", rows));
                 CaptureNetwork("settings-automation", settings.Content as FrameworkElement);
 

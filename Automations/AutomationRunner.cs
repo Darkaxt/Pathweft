@@ -36,9 +36,13 @@ internal sealed class AutomationGate : IDisposable
 
     internal void Touch()
     {
-        held.Position = 0;
-        held.Write(BitConverter.GetBytes(DateTime.UtcNow.Ticks));
-        held.Flush();
+        try
+        {
+            held.Position = 0;
+            held.Write(BitConverter.GetBytes(DateTime.UtcNow.Ticks));
+            held.Flush();
+        }
+        catch (IOException) { } // a full disk: the step matters more than the time it ran
     }
 
     internal static bool SteppedWithin(TimeSpan span)
@@ -49,7 +53,7 @@ internal sealed class AutomationGate : IDisposable
             var ticks = new byte[8];
             return read.ReadAtLeast(ticks, 8, throwOnEndOfStream: false) == 8 && Math.Abs(DateTime.UtcNow.Ticks - BitConverter.ToInt64(ticks)) < span.Ticks;
         }
-        catch (IOException) { return false; }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { return false; }
     }
 
     public void Dispose() => held.Dispose();
@@ -93,8 +97,10 @@ internal sealed class AutomationRunner : IDisposable
     readonly Task loop;
     AutomationItem[] items = [];
     string wantedNow = "";
+    readonly object sync = new();
     CancellationTokenSource running;
     Task run = Task.CompletedTask;
+    bool saidBroken;
 
     internal AutomationRunner(IAutomationSource[] sources, Func<string, AutomationStepKind> stepOf, Action<string> notice)
     {
@@ -136,21 +142,49 @@ internal sealed class AutomationRunner : IDisposable
         {
             await foreach (var signal in signals.Reader.ReadAllAsync(stop.Token))
             {
-                if (signal.Kind != SignIn && AutomationGate.SteppedWithin(OwnEffect)) continue;
-                long now = Environment.TickCount64;
-                var starting = items.Where(i => Starts(i, signal) && (!started.TryGetValue((i.Id, signal.Kind), out long last) || now - last >= Repeat.TotalMilliseconds)).ToArray();
-                if (starting.Length == 0) continue;
-                foreach (var i in starting) started[(i.Id, signal.Kind)] = now;
-                running?.Cancel();
-                await run;
-                running?.Dispose();
-                running = CancellationTokenSource.CreateLinkedTokenSource(stop.Token);
-                var cancel = running.Token;
-                string by = AutomationText.OfSignal(signal);
-                run = Task.Run(async () => { foreach (var i in starting) if (!cancel.IsCancellationRequested) await RunAsync(i, by, stepOf, notice, cancel); }, CancellationToken.None);
+                try { await HearAsync(signal); }
+                catch (Exception ex) when (ex is not OperationCanceledException) { Broken(ex); }
             }
         }
         catch (OperationCanceledException) { }
+    }
+
+    /// One signal or run that goes wrong is told once; the next event is heard all the same.
+    void Broken(Exception ex)
+    {
+        if (saidBroken) return;
+        saidBroken = true;
+        notice("An automation could not run: " + ex.Message);
+    }
+
+    /// The PC goes to sleep: what is left of an event's run belongs to a moment that is over when it wakes.
+    internal void DropEventRun()
+    {
+        lock (sync) running?.Cancel();
+    }
+
+    async Task HearAsync(AutomationSignal signal)
+    {
+        if (signal.Kind != SignIn && AutomationGate.SteppedWithin(OwnEffect)) return;
+        long now = Environment.TickCount64;
+        var starting = items.Where(i => Starts(i, signal) && (!started.TryGetValue((i.Id, signal.Kind), out long last) || now - last >= Repeat.TotalMilliseconds)).ToArray();
+        if (starting.Length == 0) return;
+        foreach (var i in starting) started[(i.Id, signal.Kind)] = now;
+        DropEventRun();
+        await run;
+        CancellationToken cancel;
+        lock (sync)
+        {
+            running?.Dispose();
+            running = CancellationTokenSource.CreateLinkedTokenSource(stop.Token);
+            cancel = running.Token;
+        }
+        string by = AutomationText.OfSignal(signal);
+        run = Task.Run(async () =>
+        {
+            try { foreach (var i in starting) if (!cancel.IsCancellationRequested) await RunAsync(i, by, stepOf, notice, cancel); }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { Broken(ex); } // the settings folder cannot be written
+        }, CancellationToken.None);
     }
 
     /// Runs one automation by hand, after the one that runs now.
@@ -194,7 +228,7 @@ internal sealed class AutomationRunner : IDisposable
                         var kind = stepOf(step.Kind);
                         name = kind?.Name ?? step.Kind;
                         gate.Touch();
-                        why = kind == null ? "this version of Pathweft does not know it" : !kind.Available() ? "this PC does not have it" : await kind.RunAsync(step, context, cancel);
+                        why = kind == null ? "this version of Pathweft does not know it" : await kind.RunAsync(step, context, cancel);
                     }
                     catch (OperationCanceledException) when (cancel.IsCancellationRequested) { throw; }
                     catch (Exception ex) { why = ex.Message; } // whatever a step meets, the next one still runs (AUTO-04)
@@ -225,15 +259,26 @@ internal static class AutomationHost
 {
     static AutomationRunner runner;
     static Thermals.ThermalsSettingsWatcher watcher;
-    static bool saidDamaged;
+    static bool saidDamaged, wantedBefore;
 
     /// Whether the helper is needed: something is on and waits for an event.
-    internal static bool Wanted => AutomationStore.Read() is { On: true } c && c.Items.Any(i => i.Enabled && !i.ByHand);
+    internal static bool Wanted
+    {
+        get
+        {
+            try { wantedBefore = Needs(AutomationStore.Read()); }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { } // just being written: as it was
+            return wantedBefore;
+        }
+    }
+
+    static bool Needs(AutomationStore.Contents c) => c.On && c.Items.Any(i => i.Enabled && !i.ByHand);
 
     internal static void Start()
     {
         bool signIn = MarkSession();
         watcher ??= new(Follow, Path.GetFileName(AutomationStore.FilePath));
+        Microsoft.Win32.SystemEvents.PowerModeChanged += Sleeping;
         Follow();
         if (runner == null) return;
         _ = AutomationDevices.RefreshAsync(CancellationToken.None);
@@ -249,10 +294,12 @@ internal static class AutomationHost
 
     static void Follow()
     {
-        var contents = AutomationStore.Read(out string damaged);
+        AutomationStore.Contents contents;
+        string damaged;
+        try { contents = AutomationStore.Read(out damaged); }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { return; } // just being written: its next change comes here again
         if (damaged != null && !saidDamaged) { saidDamaged = true; Notice("The saved automations could not be read. A copy is kept as " + Path.GetFileName(damaged) + "."); }
-        bool needed = contents.On && contents.Items.Any(i => i.Enabled && !i.ByHand);
-        if (!needed) { runner?.Dispose(); runner = null; return; }
+        if (!Needs(contents)) { runner?.Dispose(); runner = null; return; }
         runner ??= new(AutomationEvents.CreateSources(), AutomationSteps.Of, Notice);
         runner.Use(contents);
     }
@@ -274,7 +321,9 @@ internal static class AutomationHost
 
     internal static void Notice(string text) => System.Windows.Application.Current?.Dispatcher.BeginInvoke(() => TrayLink.Notice("Automations", text, System.Windows.Forms.ToolTipIcon.Info));
 
-    internal static void Stop() { watcher?.Dispose(); watcher = null; runner?.Dispose(); runner = null; }
+    static void Sleeping(object sender, Microsoft.Win32.PowerModeChangedEventArgs e) { if (e.Mode == Microsoft.Win32.PowerModes.Suspend) runner?.DropEventRun(); }
+
+    internal static void Stop() { Microsoft.Win32.SystemEvents.PowerModeChanged -= Sleeping; watcher?.Dispose(); watcher = null; runner?.Dispose(); runner = null; }
 }
 
 internal static class AutomationText
@@ -305,6 +354,10 @@ internal static class AutomationText
     internal static string OfSignal(AutomationSignal signal) => signal.Kind == AutomationRunner.SignIn ? "Sign-in" : AutomationEvents.Of(signal.Kind)?.Name ?? signal.Kind;
 
     internal static string OfEvents(AutomationItem item) => item.ByHand ? "By hand" : string.Join(item.All ? " and " : " or ", item.Events.Select(e => AutomationEvents.Of(e.Kind)?.Text(e) ?? $"unknown event ({e.Kind})"));
+
+    /// What it does, with a program's whole command line: seen before an imported one is turned on (AUTO-09).
+    internal static string OfSteps(AutomationItem item) => string.Join(", then ", item.Steps.Select(s => OfStep(s) + CommandLine(s)));
+    internal static string CommandLine(AutomationPart step) => step.Kind == "program.run" ? $" ({step["file"]} {step["arguments"]})".Replace(" )", ")") : "";
 
     internal static string OfStep(AutomationPart step) => AutomationSteps.Of(step.Kind)?.Text(step) ?? $"Unknown step ({step.Kind})";
 }

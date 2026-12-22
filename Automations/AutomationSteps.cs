@@ -28,174 +28,183 @@ internal static class AutomationSteps
 
     internal static AutomationStepKind Of(string id) => Kinds.FirstOrDefault(k => k.Id == id);
 
-    static AutomationStepKind[] BuildKinds()
+    static AutomationStepKind[] BuildKinds() => [.. LaptopKinds(), .. SwitchKinds(), .. DisplayKinds(), .. SoundAndNetworkKinds(), .. OtherKinds()];
+
+    static AutomationStepKind[] LaptopKinds() =>
+    [
+        new("laptop.mode", "Laptop", "Power mode",
+            [new("mode", "Mode", AutomationInput.Choice, LaptopModeChoices)],
+            () => AutomationDevices.Laptop is { Supported: true, Modes.Length: > 0 },
+            p => $"Set power mode to {LaptopClient.ModeName(p["mode"])}",
+            false, RunLaptopModeAsync),
+
+        new("laptop.preset", "Laptop", "Custom preset",
+            [new("preset", "Preset", AutomationInput.Choice, LaptopPresetChoices)],
+            () => AutomationDevices.Laptop is { Supported: true, PresetsSupported: true, Config.Presets.Length: > 0 },
+            p => $"Use Custom preset {PresetName(p["preset"])}",
+            false, RunLaptopPresetAsync),
+
+        new("laptop.preset_next", "Laptop", "Next Custom preset",
+            [],
+            () => AutomationDevices.Laptop is { Supported: true, PresetsSupported: true, Config.Presets.Length: > 1 },
+            _ => "Switch to the next Custom preset",
+            false, RunLaptopPresetNextAsync),
+
+        new("laptop.full_speed", "Laptop", "Fans at full speed",
+            [new("state", "State", AutomationInput.Choice, () => OnOff, "on")],
+            () => AutomationDevices.Laptop is { Supported: true, FullSpeed: not null },
+            p => p["state"] == "off" ? "Turn fans at full speed off" : "Turn fans at full speed on",
+            false, RunLaptopFullSpeedAsync),
+
+        new("laptop.keyboard", "Laptop", "Keyboard backlight",
+            [new("level", "Setting", AutomationInput.Choice, LaptopKeyboardChoices)],
+            () => AutomationDevices.Laptop?.Keyboard != null,
+            p => $"Set keyboard backlight to {KeyboardChoiceName(p["level"])}",
+            false, RunLaptopKeyboardAsync),
+    ];
+
+    static AutomationStepKind[] DisplayKinds() =>
+    [
+        new("display.rate", "Display", "Refresh rate",
+            [new("rate", "Refresh rate", AutomationInput.Choice, RateChoices)],
+            () => AutomationDisplay.Rates() is { Rates.Length: > 1 },
+            p => $"Set refresh rate to {p["rate"]} Hz",
+            false, RunDisplayRateAsync),
+
+        new("display.resolution", "Display", "Resolution",
+            [new("resolution", "Resolution", AutomationInput.Choice, ResolutionChoices)],
+            () => AutomationDisplay.Resolutions().Length > 1,
+            p => $"Set resolution to {(p["resolution"] ?? "").Replace("x", " x ")}",
+            false, RunDisplayResolutionAsync),
+
+        new("display.scale", "Display", "Scaling",
+            [new("scale", "Scale", AutomationInput.Choice, ScaleChoices)],
+            () => AutomationDisplay.DpiScales().Length > 1,
+            p => $"Set display scaling to {p["scale"]}%",
+            false, RunDisplayScaleAsync),
+
+        new("display.brightness", "Display", "Brightness",
+            [new("level", "Brightness", AutomationInput.Number, null, "50", 0, 100, "%")],
+            AutomationDisplay.BrightnessSupported,
+            p => $"Set display brightness to {p.Number("level", 50)}%",
+            false, RunDisplayBrightnessAsync),
+
+        new("display.hdr", "Display", "HDR",
+            [new("state", "State", AutomationInput.Choice, () => OnOff, "on")],
+            AutomationDisplay.HdrSupported,
+            p => p["state"] == "off" ? "Turn HDR off" : "Turn HDR on",
+            false, RunDisplayHdrAsync),
+
+        new("display.colour", "Display", "Automatic colour management",
+            [new("state", "State", AutomationInput.Choice, () => OnOff, "on")],
+            AutomationDisplay.AutoColourSupported,
+            p => p["state"] == "off" ? "Turn automatic colour management off" : "Turn automatic colour management on",
+            false, RunDisplayColourAsync),
+
+        new("display.off", "Display", "Turn off displays",
+            [],
+            () => true,
+            _ => "Turn off displays",
+            false, RunDisplayOffAsync),
+    ];
+
+    static AutomationStepKind[] SoundAndNetworkKinds() =>
+    [
+        new("sound.microphone", "Sound", "Microphone",
+            [new("state", "State", AutomationInput.Choice, () => MuteUnmute, "mute")],
+            AutomationSound.HasMicrophone,
+            p => p["state"] == "unmute" ? "Unmute the microphone" : "Mute the microphone",
+            false, RunSoundMicrophoneAsync),
+
+        new("sound.speakers", "Sound", "Speakers",
+            [new("state", "State", AutomationInput.Choice, () => MuteUnmute, "mute")],
+            AutomationSound.HasSpeakers,
+            p => p["state"] == "unmute" ? "Unmute the speakers" : "Mute the speakers",
+            false, RunSoundSpeakersAsync),
+
+        new("sound.volume", "Sound", "Volume",
+            [new("level", "Volume", AutomationInput.Number, null, "50", 0, 100, "%")],
+            AutomationSound.HasSpeakers,
+            p => $"Set volume to {p.Number("level", 50)}%",
+            false, RunSoundVolumeAsync),
+
+        new("sound.play", "Sound", "Play a sound",
+            [new("file", "Sound file", AutomationInput.SoundFile)],
+            () => true,
+            p => $"Play sound {Path.GetFileName(p["file"] ?? "")}",
+            false, (p, _, ct) => AutomationSound.PlayAsync(p["file"], ct)),
+
+        new("network.wifi", "Network", "Wi-Fi",
+            [new("state", "State", AutomationInput.Choice, () => OnOff, "on")],
+            AutomationRadios.HasWiFi,
+            p => p["state"] == "off" ? "Turn Wi-Fi off" : "Turn Wi-Fi on",
+            false, RunNetworkWiFiAsync),
+
+        new("network.airplane", "Network", "Airplane mode",
+            [new("state", "State", AutomationInput.Choice, () => OnOff, "on")],
+            AutomationRadios.HasAirplaneMode,
+            p => p["state"] == "off" ? "Turn airplane mode off" : "Turn airplane mode on",
+            false, RunNetworkAirplaneAsync),
+    ];
+
+    static AutomationStepKind[] OtherKinds() =>
+    [
+        new("cooler.mode", "Cooler", "Cooler mode",
+            [new("target", "Mode", AutomationInput.Choice, CoolerChoices)],
+            () => AutomationDevices.Cooler is { Config: not null } c && (c.Connected || c.ThrmRunning || c.Config.Enabled),
+            p => $"Set cooler to {CoolerTargetName(p["target"])}",
+            false, RunCoolerModeAsync),
+
+        new("program.run", "Programs", "Run a program",
+            [
+                new("file", "Program", AutomationInput.Program),
+                new("arguments", "Arguments", AutomationInput.Text),
+                new("hidden", "Window", AutomationInput.Choice, () => ShownHidden, "0"),
+                new("wait", "Wait until it ends", AutomationInput.Choice, () => NoYes, "0"),
+            ],
+            () => true,
+            p => $"Run {Path.GetFileName(p["file"] ?? "")}",
+            true, (p, _, ct) => AutomationPrograms.RunAsync(p["file"], p["arguments"], p["hidden"] == "1", p["wait"] == "1", ct)),
+
+        new("program.close", "Programs", "Close a program",
+            [new("program", "Program", AutomationInput.Program)],
+            () => true,
+            p => $"Close {Path.GetFileName(p["program"] ?? "")}",
+            false, (p, _, ct) => AutomationPrograms.CloseAsync(p["program"], ct)),
+
+        new("notice", "Pathweft", "Show a notice",
+            [new("text", "Message", AutomationInput.Text)],
+            () => true,
+            p => $"Show notice: {p["text"]}",
+            false, RunNoticeAsync),
+
+        new("wait", "Pathweft", "Wait",
+            [new("seconds", "Seconds", AutomationInput.Number, null, "5", 1, 3600, "s")],
+            () => true,
+            p => $"Wait {p.Number("seconds", 5)} s",
+            false, RunWaitAsync),
+
+        new("automation.run", "Pathweft", "Run another automation",
+            [new("automation", "Automation", AutomationInput.Automation)],
+            () => true,
+            p => $"Run automation {AutomationName(p["automation"])}",
+            false, RunOtherAutomationAsync),
+    ];
+
+    static IEnumerable<AutomationStepKind> SwitchKinds()
     {
-        var list = new List<AutomationStepKind>
-        {
-            new("laptop.mode", "Laptop", "Power mode",
-                [new("mode", "Mode", AutomationInput.Choice, LaptopModeChoices)],
-                () => AutomationDevices.Laptop is { Supported: true, Modes.Length: > 0 },
-                p => $"Set power mode to {LaptopClient.ModeName(p["mode"])}",
-                false, RunLaptopModeAsync),
-
-            new("laptop.preset", "Laptop", "Custom preset",
-                [new("preset", "Preset", AutomationInput.Choice, LaptopPresetChoices)],
-                () => AutomationDevices.Laptop is { Supported: true, PresetsSupported: true, Config.Presets.Length: > 0 },
-                p => $"Use Custom preset {PresetName(p["preset"])}",
-                false, RunLaptopPresetAsync),
-
-            new("laptop.preset_next", "Laptop", "Next Custom preset",
-                [],
-                () => AutomationDevices.Laptop is { Supported: true, PresetsSupported: true, Config.Presets.Length: > 1 },
-                _ => "Switch to the next Custom preset",
-                false, RunLaptopPresetNextAsync),
-
-            new("laptop.full_speed", "Laptop", "Fans at full speed",
-                [new("state", "State", AutomationInput.Choice, () => OnOff, "on")],
-                () => AutomationDevices.Laptop is { Supported: true, FullSpeed: not null },
-                p => p["state"] == "off" ? "Turn fans at full speed off" : "Turn fans at full speed on",
-                false, RunLaptopFullSpeedAsync),
-
-            new("laptop.keyboard", "Laptop", "Keyboard backlight",
-                [new("level", "Setting", AutomationInput.Choice, LaptopKeyboardChoices)],
-                () => AutomationDevices.Laptop?.Keyboard != null,
-                p => $"Set keyboard backlight to {KeyboardChoiceName(p["level"])}",
-                false, RunLaptopKeyboardAsync),
-
-            new("display.rate", "Display", "Refresh rate",
-                [new("rate", "Refresh rate", AutomationInput.Choice, RateChoices)],
-                () => AutomationDisplay.Rates() is { Rates.Length: > 1 },
-                p => $"Set refresh rate to {p["rate"]} Hz",
-                false, RunDisplayRateAsync),
-
-            new("display.resolution", "Display", "Resolution",
-                [new("resolution", "Resolution", AutomationInput.Choice, ResolutionChoices)],
-                () => AutomationDisplay.Resolutions().Length > 1,
-                p => $"Set resolution to {(p["resolution"] ?? "").Replace("x", " x ")}",
-                false, RunDisplayResolutionAsync),
-
-            new("display.scale", "Display", "Scaling",
-                [new("scale", "Scale", AutomationInput.Choice, ScaleChoices)],
-                () => AutomationDisplay.DpiScales().Length > 1,
-                p => $"Set display scaling to {p["scale"]}%",
-                false, RunDisplayScaleAsync),
-
-            new("display.brightness", "Display", "Brightness",
-                [new("level", "Brightness", AutomationInput.Number, null, "50", 0, 100, "%")],
-                AutomationDisplay.BrightnessSupported,
-                p => $"Set display brightness to {p.Number("level", 50)}%",
-                false, RunDisplayBrightnessAsync),
-
-            new("display.hdr", "Display", "HDR",
-                [new("state", "State", AutomationInput.Choice, () => OnOff, "on")],
-                AutomationDisplay.HdrSupported,
-                p => p["state"] == "off" ? "Turn HDR off" : "Turn HDR on",
-                false, RunDisplayHdrAsync),
-
-            new("display.colour", "Display", "Automatic colour management",
-                [new("state", "State", AutomationInput.Choice, () => OnOff, "on")],
-                AutomationDisplay.AutoColourSupported,
-                p => p["state"] == "off" ? "Turn automatic colour management off" : "Turn automatic colour management on",
-                false, RunDisplayColourAsync),
-
-            new("display.off", "Display", "Turn off displays",
-                [],
-                () => true,
-                _ => "Turn off displays",
-                false, RunDisplayOffAsync),
-
-            new("sound.microphone", "Sound", "Microphone",
-                [new("state", "State", AutomationInput.Choice, () => MuteUnmute, "mute")],
-                AutomationSound.HasMicrophone,
-                p => p["state"] == "unmute" ? "Unmute the microphone" : "Mute the microphone",
-                false, RunSoundMicrophoneAsync),
-
-            new("sound.speakers", "Sound", "Speakers",
-                [new("state", "State", AutomationInput.Choice, () => MuteUnmute, "mute")],
-                AutomationSound.HasSpeakers,
-                p => p["state"] == "unmute" ? "Unmute the speakers" : "Mute the speakers",
-                false, RunSoundSpeakersAsync),
-
-            new("sound.volume", "Sound", "Volume",
-                [new("level", "Volume", AutomationInput.Number, null, "50", 0, 100, "%")],
-                AutomationSound.HasSpeakers,
-                p => $"Set volume to {p.Number("level", 50)}%",
-                false, RunSoundVolumeAsync),
-
-            new("sound.play", "Sound", "Play a sound",
-                [new("file", "Sound file", AutomationInput.SoundFile)],
-                () => true,
-                p => $"Play sound {Path.GetFileName(p["file"] ?? "")}",
-                false, (p, _, ct) => AutomationSound.PlayAsync(p["file"], ct)),
-
-            new("network.wifi", "Network", "Wi-Fi",
-                [new("state", "State", AutomationInput.Choice, () => OnOff, "on")],
-                AutomationRadios.HasWiFi,
-                p => p["state"] == "off" ? "Turn Wi-Fi off" : "Turn Wi-Fi on",
-                false, RunNetworkWiFiAsync),
-
-            new("network.airplane", "Network", "Airplane mode",
-                [new("state", "State", AutomationInput.Choice, () => OnOff, "on")],
-                AutomationRadios.HasAirplaneMode,
-                p => p["state"] == "off" ? "Turn airplane mode off" : "Turn airplane mode on",
-                false, RunNetworkAirplaneAsync),
-
-            new("cooler.mode", "Cooler", "Cooler mode",
-                [new("target", "Mode", AutomationInput.Choice, CoolerChoices)],
-                () => AutomationDevices.Cooler is { Config: not null } c && (c.Connected || c.ThrmRunning || c.Config.Enabled),
-                p => $"Set cooler to {CoolerTargetName(p["target"])}",
-                false, RunCoolerModeAsync),
-
-            new("program.run", "Programs", "Run a program",
-                [
-                    new("file", "Program", AutomationInput.Program),
-                    new("arguments", "Arguments", AutomationInput.Text),
-                    new("hidden", "Window", AutomationInput.Choice, () => ShownHidden, "0"),
-                    new("wait", "Wait until it ends", AutomationInput.Choice, () => NoYes, "0"),
-                ],
-                () => true,
-                p => $"Run {Path.GetFileName(p["file"] ?? "")}",
-                true, (p, _, ct) => AutomationPrograms.RunAsync(p["file"], p["arguments"], p["hidden"] == "1", p["wait"] == "1", ct)),
-
-            new("program.close", "Programs", "Close a program",
-                [new("program", "Program", AutomationInput.Program)],
-                () => true,
-                p => $"Close {Path.GetFileName(p["program"] ?? "")}",
-                false, (p, _, ct) => AutomationPrograms.CloseAsync(p["program"], ct)),
-
-            new("notice", "Pathweft", "Show a notice",
-                [new("text", "Message", AutomationInput.Text)],
-                () => true,
-                p => $"Show notice: {p["text"]}",
-                false, RunNoticeAsync),
-
-            new("wait", "Pathweft", "Wait",
-                [new("seconds", "Seconds", AutomationInput.Number, null, "5", 1, 3600, "s")],
-                () => true,
-                p => $"Wait {p.Number("seconds", 5)} s",
-                false, RunWaitAsync),
-
-            new("automation.run", "Pathweft", "Run another automation",
-                [new("automation", "Automation", AutomationInput.Automation)],
-                () => true,
-                p => $"Run automation {AutomationName(p["automation"])}",
-                false, RunOtherAutomationAsync),
-        };
-
         foreach (var sw in LaptopClient.Switches)
         {
             var s = sw;
             var states = s.States ?? OffOn;
-            list.Add(new(
+            yield return new(
                 "laptop.switch." + s.Id, "Laptop", s.Name,
                 [new("value", "State", AutomationInput.Choice, () => LaptopSwitchChoicesFor(s.Id, states), states[0].Id)],
                 () => SwitchAvailable(s.Id),
                 p => $"Set {s.Name} to {LaptopClient.StateName(s.Id, p["value"])}",
                 s.Id == "graphics",
-                (p, run, ct) => RunLaptopSwitchAsync(s, p["value"], run, ct)));
+                (p, run, ct) => RunLaptopSwitchAsync(s, p["value"], run, ct));
         }
-
-        return list.ToArray();
     }
 
     static bool SwitchAvailable(string id)
@@ -217,9 +226,7 @@ internal static class AutomationSteps
 #if DEBUG
         if (CallsForVerification != null) return AutomationDevices.Laptop;
 #endif
-        try { return await LaptopClient.StatusAsync(cancel).ConfigureAwait(false); }
-        catch (OperationCanceledException) { throw; }
-        catch (Exception ex) when (ex is InvalidOperationException or IOException or TimeoutException or JsonException) { return null; }
+        return (await AutomationDevices.TryAsync(LaptopClient.StatusAsync(cancel)).ConfigureAwait(false)).Answer;
     }
 
     static async Task<CoolerInfo> CoolerAsync(CancellationToken cancel)
@@ -227,9 +234,7 @@ internal static class AutomationSteps
 #if DEBUG
         if (CallsForVerification != null) return AutomationDevices.Cooler;
 #endif
-        try { return await CoolerClient.StatusAsync(cancel).ConfigureAwait(false); }
-        catch (OperationCanceledException) { throw; }
-        catch (Exception ex) when (ex is InvalidOperationException or IOException or TimeoutException or JsonException) { return null; }
+        return (await AutomationDevices.TryAsync(CoolerClient.StatusAsync(cancel)).ConfigureAwait(false)).Answer;
     }
 
     static async Task<string> SendLaptopAsync(string call, string label, object fields, bool preset, AutomationRun run, CancellationToken cancel)
@@ -243,18 +248,8 @@ internal static class AutomationSteps
             return null;
         }
 #endif
-        try
-        {
-            var answer = preset
-                ? await LaptopClient.PresetAsync(fields, cancel).ConfigureAwait(false)
-                : await LaptopClient.SetAsync(fields, cancel).ConfigureAwait(false);
-            return InterpretLaptopAnswer(answer, label, run);
-        }
-        catch (OperationCanceledException) { throw; }
-        catch (Exception ex) when (ex is InvalidOperationException or IOException or TimeoutException or JsonException)
-        {
-            return $"The hardware service could not apply the change: {ex.Message}";
-        }
+        var (answer, error) = await AutomationDevices.TryAsync(preset ? LaptopClient.PresetAsync(fields, cancel) : LaptopClient.SetAsync(fields, cancel)).ConfigureAwait(false);
+        return error != null ? $"The hardware service could not apply the change: {error}" : InterpretLaptopAnswer(answer, label, run);
     }
 
     static string InterpretLaptopAnswer(LaptopAnswer answer, string label, AutomationRun run)
@@ -279,17 +274,10 @@ internal static class AutomationSteps
             return null;
         }
 #endif
-        try
-        {
-            var answer = await CoolerClient.SetAsync(fields, cancel).ConfigureAwait(false);
-            if (answer == null) return "The hardware service did not confirm the change.";
-            return answer.Outcome is "applied" or "saved" ? null : answer.Outcome ?? "Refused.";
-        }
-        catch (OperationCanceledException) { throw; }
-        catch (Exception ex) when (ex is InvalidOperationException or IOException or TimeoutException or JsonException)
-        {
-            return $"The hardware service could not apply the cooler change: {ex.Message}";
-        }
+        var (answer, error) = await AutomationDevices.TryAsync(CoolerClient.SetAsync(fields, cancel)).ConfigureAwait(false);
+        if (error != null) return $"The hardware service could not apply the cooler change: {error}";
+        if (answer == null) return "The hardware service did not confirm the change.";
+        return answer.Outcome is "applied" or "saved" ? null : answer.Outcome ?? "Refused.";
     }
 
     static string CheckLaptopReady(LaptopInfo l)

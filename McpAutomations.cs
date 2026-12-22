@@ -68,7 +68,7 @@ internal static partial class McpTools
             {
                 if (action == "run")
                 {
-                    await AutomationDevices.RefreshAsync(token);
+                    if (AutomationStore.Read().Items.FirstOrDefault(i => i.Id == item.Id) is not { } still || !AutomationReview(still, action).SequenceEqual(rows)) return new("Not applied", "The automation was changed meanwhile.", null);
                     var run = await AutomationRunner.RunByHandAsync(item.Id, AutomationSteps.Of, AutomationHost.Notice, token, "an agent");
                     return new(run.Failed.Length > 0 ? "Partly applied" : "Confirmed", run.Failed.Length > 0 ? string.Join(" ", run.Failed) : "It ran.", AutomationView(item, run));
                 }
@@ -76,7 +76,7 @@ internal static partial class McpTools
                 var now = AutomationStore.Read();
                 var there = now.Items.FirstOrDefault(i => i.Id == item.Id);
                 if (there == null) return new("Not applied", "The automation is no longer there.", null);
-                if (!there.Steps.Select(s => AutomationText.OfStep(s)).SequenceEqual(item.Steps.Select(s => AutomationText.OfStep(s)))) return new("Not applied", "The automation was changed meanwhile.", null);
+                if (!AutomationReview(there, action).SequenceEqual(rows)) return new("Not applied", "The automation was changed meanwhile.", null);
                 var changed = there with { Enabled = action == "on" };
                 AutomationStore.Write(now with { Items = [.. now.Items.Select(i => i.Id == item.Id ? changed : i)] });
                 await AutomationHost.SettleHelperAsync();
@@ -89,7 +89,18 @@ internal static partial class McpTools
 
     /// What the owner sees before Apply, with a program's whole command line; only the first line goes back to the agent.
     internal static string[] AutomationReview(AutomationItem item, string action) =>
-        [(action switch { "on" => "Turn on: ", "off" => "Turn off: ", _ => "Run now: " }) + item.Name, "When: " + AutomationText.OfEvents(item), .. item.Steps.Select(s => AutomationText.OfStep(s) + (s.Kind == "program.run" ? $"  ({s["file"]} {s["arguments"]})" : ""))];
+        [(action switch { "on" => "Turn on: ", "off" => "Turn off: ", _ => "Run now: " }) + item.Name, "When: " + AutomationText.OfEvents(item), .. ReviewSteps(item, [item.Id])];
+
+    /// The steps of an automation it runs are shown under it, so no command line stays unseen.
+    static IEnumerable<string> ReviewSteps(AutomationItem item, HashSet<string> shown)
+    {
+        foreach (var s in item.Steps)
+        {
+            yield return AutomationText.OfStep(s) + AutomationText.CommandLine(s);
+            if (s.Kind == "automation.run" && shown.Add(s["automation"] ?? "") && AutomationStore.Read().Items.FirstOrDefault(i => i.Id == s["automation"]) is { } other)
+                foreach (string inner in ReviewSteps(other, shown)) yield return "    " + inner;
+        }
+    }
 
     static object AutomationView(AutomationItem i, AutomationOutcome last) => new
     {

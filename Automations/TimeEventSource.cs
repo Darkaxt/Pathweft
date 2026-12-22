@@ -36,6 +36,7 @@ internal sealed class TimeEventSource : IAutomationSource
             if (!timeChangedHooked)
             {
                 SystemEvents.TimeChanged += OnSystemTimeChanged;
+                SystemEvents.PowerModeChanged += OnPowerModeChanged; // a timer does not run on while the PC sleeps
                 timeChangedHooked = true;
             }
             ScheduleNextLocked(DateTimeOffset.Now);
@@ -47,7 +48,7 @@ internal sealed class TimeEventSource : IAutomationSource
         if (wanted == null || signal == null || wanted.Kind != signal.Kind) return false;
         if (!DateTimeOffset.TryParse(signal["at"], CultureInfo.InvariantCulture, DateTimeStyles.RoundtripKind, out var at))
             return false;
-        return MatchesMoment(wanted, at, TimeZoneInfo.Local, GetCachedSun(DateOnly.FromDateTime(at.LocalDateTime)), signal["edge"]);
+        return Occurs(wanted, at, TimeZoneInfo.Local, GetCachedSun(DateOnly.FromDateTime(at.LocalDateTime)));
     }
 
     public bool? Holds(AutomationPart wanted)
@@ -114,40 +115,8 @@ internal sealed class TimeEventSource : IAutomationSource
         return false;
     }
 
-    internal static bool MatchesMoment(AutomationPart wanted, DateTimeOffset at, TimeZoneInfo tz, (TimeOnly? Sunrise, TimeOnly? Sunset) sun, string edge)
-    {
-        var local = TimeZoneInfo.ConvertTime(at, tz).DateTime;
-        var t = new TimeOnly(local.Hour, local.Minute);
-        var days = ParseDays(wanted);
-        bool dayOk = days.Length == 0 || days.Contains(local.DayOfWeek);
-
-        return wanted.Kind switch
-        {
-            "time.at" => dayOk && ParseTime(wanted["time"], new(9, 0)) == t,
-            "time.sunrise" => dayOk && sun.Sunrise is { } sr && new TimeOnly(sr.Hour, sr.Minute) == t,
-            "time.sunset" => dayOk && sun.Sunset is { } ss && new TimeOnly(ss.Hour, ss.Minute) == t,
-            "time.every" => (local.Hour * 60 + local.Minute) % Math.Clamp(wanted.Number("minutes", 30), 1, 1440) == 0,
-            "time.range" => MatchesRangeEdge(wanted, local, edge),
-            _ => false,
-        };
-    }
-
-    static bool MatchesRangeEdge(AutomationPart wanted, DateTime local, string edge)
-    {
-        string wantEdge = wanted["edge"] == "left" ? "left" : "entered";
-        if (edge != null && edge != wantEdge) return false;
-        var t = new TimeOnly(local.Hour, local.Minute);
-        var days = ParseDays(wanted);
-        bool allDays = days.Length == 0;
-        var start = ParseTime(wanted["start"], new(22, 0));
-        var end = ParseTime(wanted["end"], new(7, 0));
-
-        if (wantEdge == "entered")
-            return t == start && (allDays || days.Contains(local.DayOfWeek));
-
-        var checkDay = start <= end ? local.DayOfWeek : (DayOfWeek)(((int)local.DayOfWeek + 6) % 7);
-        return t == end && (allDays || days.Contains(checkDay));
-    }
+    /// Whether the event falls on exactly this moment, by the same rule that schedules it (also in the hour the clock skips or repeats).
+    internal static bool Occurs(AutomationPart part, DateTimeOffset at, TimeZoneInfo tz, (TimeOnly? Sunrise, TimeOnly? Sunset) sun) => NextOccurrence(part, at.AddSeconds(-1), tz, sun) == at;
 
     internal static DateTimeOffset? NextOccurrence(AutomationPart part, DateTimeOffset after, TimeZoneInfo tz, (TimeOnly? Sunrise, TimeOnly? Sunset) sun)
     {
@@ -158,7 +127,9 @@ internal sealed class TimeEventSource : IAutomationSource
             int nowMin = localAfter.Hour * 60 + localAfter.Minute;
             int nextMin = Math.Min(((nowMin / mins) + 1) * mins, 1440);
             var date = localAfter.Date.AddMinutes(nextMin);
-            return ToDateTimeOffsetSafe(date, tz);
+            var next = ToDateTimeOffsetSafe(date, tz);
+            // In the hour that comes twice in autumn the first one can be over already.
+            return next > after || !tz.IsAmbiguousTime(date) ? next : new DateTimeOffset(date, tz.GetAmbiguousTimeOffsets(date).Min());
         }
 
         TimeOnly? target = part.Kind switch
@@ -188,8 +159,8 @@ internal sealed class TimeEventSource : IAutomationSource
         return null;
     }
 
-    internal static DateTimeOffset EffectiveTickTime(DateTimeOffset now, DateTimeOffset scheduled)
-        => now < scheduled && (scheduled - now) < TimeSpan.FromSeconds(2) ? scheduled : now;
+    /// The timer's tick for a scheduled moment: a little early or late still counts, one that comes after a sleep does not.
+    internal static bool InTime(DateTimeOffset now, DateTimeOffset scheduled) => (now - scheduled).Duration() < TimeSpan.FromSeconds(now < scheduled ? 2 : 60);
 
     /// Resolves a local wall-clock time across DST gaps (spring forward) and folds (fall back).
     static DateTimeOffset ToDateTimeOffsetSafe(DateTime local, TimeZoneInfo tz)
@@ -269,25 +240,18 @@ internal sealed class TimeEventSource : IAutomationSource
         lock (sync)
         {
             if (disposed || raise == null) return;
-            var now = EffectiveTickTime(DateTimeOffset.Now, scheduled);
+            var now = DateTimeOffset.Now;
             var tz = TimeZoneInfo.Local;
-            var sun = GetCachedSun(DateOnly.FromDateTime(now.LocalDateTime));
-            var emittedKinds = new HashSet<string>(StringComparer.Ordinal);
-
-            foreach (var w in wanted)
-            {
-                string edge = w.Kind == "time.range" ? (w["edge"] == "left" ? "left" : "entered") : null;
-                if (!MatchesMoment(w, now, tz, sun, edge)) continue;
-                string key = w.Kind + "|" + (edge ?? "");
-                if (!emittedKinds.Add(key)) continue;
-                var about = new Dictionary<string, string> { ["at"] = now.ToString("O", CultureInfo.InvariantCulture) };
-                if (edge != null) about["edge"] = edge;
-                toEmit.Add(new AutomationSignal(w.Kind, about));
-            }
-            ScheduleNextLocked(now.AddSeconds(1));
+            var sun = GetCachedSun(DateOnly.FromDateTime(scheduled.LocalDateTime));
+            if (InTime(now, scheduled))
+                foreach (string kind in wanted.Where(w => Occurs(w, scheduled, tz, sun)).Select(w => w.Kind).Distinct())
+                    toEmit.Add(new AutomationSignal(kind, new() { ["at"] = scheduled.ToString("O", CultureInfo.InvariantCulture) }));
+            ScheduleNextLocked(toEmit.Count > 0 && scheduled > now ? scheduled : now);
         }
         foreach (var sig in toEmit) raise?.Invoke(sig);
     }
+
+    void OnPowerModeChanged(object sender, PowerModeChangedEventArgs e) { if (e.Mode == PowerModes.Resume) OnSystemTimeChanged(sender, e); }
 
     void OnSystemTimeChanged(object sender, EventArgs e)
     {
@@ -322,6 +286,7 @@ internal sealed class TimeEventSource : IAutomationSource
             if (timeChangedHooked)
             {
                 SystemEvents.TimeChanged -= OnSystemTimeChanged;
+                SystemEvents.PowerModeChanged -= OnPowerModeChanged;
                 timeChangedHooked = false;
             }
         }

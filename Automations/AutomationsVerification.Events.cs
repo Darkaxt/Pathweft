@@ -124,8 +124,14 @@ internal static partial class AutomationsVerification
 
         // Early timer tick within 2 seconds snaps to scheduled moment.
         var sched = new DateTimeOffset(2026, 12, 21, 9, 30, 0, TimeSpan.Zero);
-        check(TimeEventSource.EffectiveTickTime(sched.AddMilliseconds(-50), sched) == sched, "AUTO-02: early timer tick within 2s snaps to scheduled");
-        check(TimeEventSource.EffectiveTickTime(sched.AddSeconds(-5), sched) == sched.AddSeconds(-5), "AUTO-02: tick more than 2s early does not snap");
+        check(TimeEventSource.InTime(sched.AddMilliseconds(-50), sched) && TimeEventSource.InTime(sched.AddSeconds(20), sched), "AUTO-02: a tick a little early or late still counts");
+        check(!TimeEventSource.InTime(sched.AddHours(8), sched) && !TimeEventSource.InTime(sched.AddSeconds(-5), sched), "AUTO-02: a tick that comes after a sleep starts nothing");
+        check(nextDst != null && TimeEventSource.Occurs(gapPart, nextDst.Value, dstTz, (null, null)), "AUTO-02: a time in the hour the clock skips runs once, at the first valid minute");
+        var half = new AutomationPart("time.every", new() { ["minutes"] = "30" });
+        var secondHour = new DateTimeOffset(2026, 10, 25, 1, 10, 0, TimeSpan.Zero); // 02:10 for the second time
+        check(TimeEventSource.NextOccurrence(half, secondHour, dstTz, (null, null)) is { } again && again > secondHour && again - secondHour <= TimeSpan.FromHours(1), "AUTO-02: every 30 minutes goes on in the hour that comes twice");
+        check(TimeEventSource.Occurs(atPart, new DateTimeOffset(2026, 12, 21, 9, 30, 0, TimeSpan.Zero), tz, (null, null)) && !TimeEventSource.Occurs(atPart, new DateTimeOffset(2026, 12, 22, 9, 30, 0, TimeSpan.Zero), tz, (null, null)), "AUTO-02: a time matches on its own days only");
+        check(WindowEventSource.IsBuiltIn(0x80000000) && WindowEventSource.IsBuiltIn(11) && WindowEventSource.IsBuiltIn(6) && !WindowEventSource.IsBuiltIn(5) && !WindowEventSource.IsBuiltIn(10), "AUTO-02: a laptop's own panel is no external display");
     }
 
     static void CheckGames(Action<bool, string> check)

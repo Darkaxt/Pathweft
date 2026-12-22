@@ -49,7 +49,7 @@ internal sealed class WifiEventSource : IAutomationSource
     {
         if (wanted == null || signal == null || wanted.Kind != signal.Kind) return false;
         if (wanted.Kind == "wifi.disconnected") return true;
-        return SsidMatches(wanted.List("networks"), signal["ssid"]);
+        return SsidMatches(wanted.List("networks"), signal["ssid"]) || SsidMatches(wanted.List("networks"), signal["profile"]);
     }
 
     public bool? Holds(AutomationPart wanted)
@@ -107,8 +107,8 @@ internal sealed class WifiEventSource : IAutomationSource
             // WLAN_CONNECTION_NOTIFICATION_DATA: wlanConnectionMode(4) + strProfileName(512) + dot11Ssid(36) + dot11BssType(4) + bSecurityEnabled(4) + wlanReasonCode(offset 560)
             if (data.DataSize >= 564 && Marshal.ReadInt32(data.DataPtr, 560) != 0) return;
             string ssid = ReadSsid(IntPtr.Add(data.DataPtr, 516));
-            if (string.IsNullOrEmpty(ssid)) ssid = Marshal.PtrToStringUni(IntPtr.Add(data.DataPtr, 4)) ?? "";
-            raise?.Invoke(new AutomationSignal("wifi.connected", new Dictionary<string, string> { ["ssid"] = ssid }));
+            string profile = Marshal.PtrToStringUni(IntPtr.Add(data.DataPtr, 4)) ?? ""; // what Holds can see, usually the same name
+            raise?.Invoke(new AutomationSignal("wifi.connected", new Dictionary<string, string> { ["ssid"] = ssid, ["profile"] = profile }));
         }
         else if (data.NotificationCode == WlanNotificationAcmDisconnected)
         {

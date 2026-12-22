@@ -51,7 +51,7 @@ internal static class AutomationImport
                 foreach (var s in list.EnumerateArray())
                     if (Step(s, presets) is { } step) steps.Add(step); else without.Add(Named(name, "the step " + Kind(s, "AutomationStep")));
             if (steps.Count == 0) continue;
-            var item = AutomationItem.New("") with { All = all, AtSignIn = p.TryGetProperty("RunOnStartup", out var startup) && startup.ValueKind == JsonValueKind.True, InMenu = events.Count == 0, Events = [.. events], Steps = [.. steps] };
+            var item = AutomationItem.New("") with { All = all, AtSignIn = p.TryGetProperty("RunOnStartup", out var startup) && startup.ValueKind == JsonValueKind.True, Events = [.. events], Steps = [.. steps] };
             read.Add((Text(p, "Id"), item with { Name = name ?? AutomationText.OfEvents(item) }));
         }
         // A step that runs another one names it by the toolkit's id.
@@ -202,7 +202,9 @@ internal static class AutomationImport
 
     static int? Minutes(JsonElement t, string name) => Text(t, name) is { } text && TimeSpan.TryParse(text, CultureInfo.InvariantCulture, out var span) ? (int)Math.Round(span.TotalMinutes) : null;
 
-    static string Clock(JsonElement t, string name) => t.TryGetProperty(name, out var at) && at.ValueKind == JsonValueKind.Object && Whole(at, "Hour") is { } hour && Whole(at, "Minute") is { } minute ? $"{hour:00}:{minute:00}" : null;
+    /// The toolkit saves a picked time in UTC (its days as they were picked) and compares in UTC, so it is read with today's offset.
+    static string Clock(JsonElement t, string name) => t.TryGetProperty(name, out var at) && at.ValueKind == JsonValueKind.Object && Whole(at, "Hour") is >= 0 and < 24 and { } hour && Whole(at, "Minute") is >= 0 and < 60 and { } minute
+        ? DateTime.SpecifyKind(DateTime.UtcNow.Date.AddHours(hour).AddMinutes(minute), DateTimeKind.Utc).ToLocalTime().ToString("HH:mm", CultureInfo.InvariantCulture) : null;
 
     static string Joined(JsonElement e, string name) => e.TryGetProperty(name, out var list) && list.ValueKind == JsonValueKind.Array && list.GetArrayLength() > 0 ? string.Join('|', list.EnumerateArray().Select(x => x.GetString())) : null;
 

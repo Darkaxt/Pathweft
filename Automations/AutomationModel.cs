@@ -81,7 +81,7 @@ internal static class AutomationStore
         }
         catch (JsonException) { }
         damaged = FilePath + ".damaged";
-        File.Copy(FilePath, damaged, overwrite: true);
+        if (File.GetLastWriteTimeUtc(damaged) != File.GetLastWriteTimeUtc(FilePath)) File.Copy(FilePath, damaged, overwrite: true); // once per damaged file
         return new(false, []);
     }
 

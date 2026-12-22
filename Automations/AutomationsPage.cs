@@ -86,8 +86,8 @@ internal sealed class AutomationsPage : ContentControl
 
         var text = new StackPanel { VerticalAlignment = VerticalAlignment.Center };
         text.Children.Add(new TextBlock { Text = item.Name, TextTrimming = TextTrimming.CharacterEllipsis });
-        string what = AutomationText.OfEvents(item), does = string.Join(", then ", item.Steps.Select(AutomationText.OfStep));
-        text.Children.Add(Small(what, what + "\n" + does));
+        text.Children.Add(Small(AutomationText.OfEvents(item)));
+        text.Children.Add(Small(AutomationText.OfSteps(item)));
         if (running.Contains(item.Id)) text.Children.Add(Small("Running…"));
         else if (last != null)
         {

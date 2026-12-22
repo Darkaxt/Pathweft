@@ -30,7 +30,7 @@ internal sealed class WindowEventSource : IAutomationSource
     bool wantPower, wantBattery, wantLid, wantDisplayPower, wantSession, wantDevices, wantMonitors, wantHdr;
     bool? lastOnAc, lastLidOpen, lastDisplayOn, lastHdrOn;
     int lastBatteryPercent = -1;
-    WndProcDelegate wndProcKeepAlive;
+    HashSet<(long, uint)> lastExternal = [];
 
     internal sealed record PowerReading(bool OnAc, bool HasBattery, int Percent);
 
@@ -59,6 +59,7 @@ internal sealed class WindowEventSource : IAutomationSource
         lastDisplayOn = null;
         lastBatteryPercent = power.HasBattery ? power.Percent : -1;
         lastHdrOn = wantHdr ? QueryHdrOn() : null;
+        lastExternal = wantMonitors ? ExternalDisplays() : [];
 
         using var ready = new ManualResetEventSlim(false);
         thread = new Thread(() => RunMessageLoop(ready)) { IsBackground = true, Name = "Automation window events" };
@@ -93,8 +94,8 @@ internal sealed class WindowEventSource : IAutomationSource
             "display.lid_opened" => lastLidOpen,
             "display.off" => lastDisplayOn is { } on ? !on : null,
             "display.on" => lastDisplayOn,
-            "display.external_connected" => HasExternalDisplay(),
-            "display.external_disconnected" => !HasExternalDisplay(),
+            "display.external_connected" => ExternalDisplays().Count > 0,
+            "display.external_disconnected" => ExternalDisplays().Count == 0,
             "display.hdr_on" => QueryHdrOn(),
             "display.hdr_off" => QueryHdrOn() is { } hdr ? !hdr : null,
             _ => null,
@@ -133,17 +134,17 @@ internal sealed class WindowEventSource : IAutomationSource
 
     void RunMessageLoop(ManualResetEventSlim ready)
     {
-        IntPtr hDev = IntPtr.Zero, hLid = IntPtr.Zero, hDisp = IntPtr.Zero, hBatt = IntPtr.Zero;
+        IntPtr h = IntPtr.Zero, hDev = IntPtr.Zero, hLid = IntPtr.Zero, hDisp = IntPtr.Zero, hBatt = IntPtr.Zero;
         bool wtsRegistered = false;
         string className = "Pathweft_AutoWindow_" + Guid.NewGuid().ToString("N");
-        wndProcKeepAlive = WndProc;
+        WndProcDelegate procedure = WndProc; // this thread's own: one that outlives a restart keeps its callback
 
         try
         {
             var wc = new WndClassEx
             {
                 Size = (uint)Marshal.SizeOf<WndClassEx>(),
-                WndProc = Marshal.GetFunctionPointerForDelegate(wndProcKeepAlive),
+                WndProc = Marshal.GetFunctionPointerForDelegate(procedure),
                 Instance = GetModuleHandle(null),
                 ClassName = className,
             };
@@ -155,7 +156,7 @@ internal sealed class WindowEventSource : IAutomationSource
             }
 
             // Hidden top-level window (not HWND_MESSAGE) so WM_POWERBROADCAST, WM_DISPLAYCHANGE and WTS notifications arrive.
-            IntPtr h = CreateWindowEx(0, className, "Pathweft_AutoEvents", 0, 0, 0, 0, 0, IntPtr.Zero, IntPtr.Zero, wc.Instance, IntPtr.Zero);
+            h = CreateWindowEx(0, className, "Pathweft_AutoEvents", 0, 0, 0, 0, 0, IntPtr.Zero, IntPtr.Zero, wc.Instance, IntPtr.Zero);
             if (h == IntPtr.Zero)
             {
                 LogOnce("Could not create the automation event window.");
@@ -170,7 +171,7 @@ internal sealed class WindowEventSource : IAutomationSource
             if (wantDisplayPower) hDisp = RegisterPowerSettingNotification(h, ref GuidConsoleDisplay, 0);
             if (wantBattery) hBatt = RegisterPowerSettingNotification(h, ref GuidBatteryPercentage, 0);
             if (wantSession) wtsRegistered = WTSRegisterSessionNotification(h, 0);
-            if (wantDevices || wantMonitors) hDev = RegisterAllDeviceNotifications(h);
+            if (wantDevices) hDev = RegisterAllDeviceNotifications(h);
 
             ready.Set();
 
@@ -187,8 +188,7 @@ internal sealed class WindowEventSource : IAutomationSource
         }
         finally
         {
-            IntPtr h;
-            lock (sync) { h = hwnd; hwnd = IntPtr.Zero; threadId = 0; }
+            lock (sync) if (hwnd == h) { hwnd = IntPtr.Zero; threadId = 0; }
             if (hDev != IntPtr.Zero) UnregisterDeviceNotification(hDev);
             if (hLid != IntPtr.Zero) UnregisterPowerSettingNotification(hLid);
             if (hDisp != IntPtr.Zero) UnregisterPowerSettingNotification(hDisp);
@@ -196,6 +196,7 @@ internal sealed class WindowEventSource : IAutomationSource
             if (wtsRegistered && h != IntPtr.Zero) WTSUnRegisterSessionNotification(h);
             if (h != IntPtr.Zero) DestroyWindow(h);
             UnregisterClass(className, GetModuleHandle(null));
+            GC.KeepAlive(procedure);
         }
     }
 
@@ -292,13 +293,13 @@ internal sealed class WindowEventSource : IAutomationSource
     void HandleDeviceChange(IntPtr wParam, IntPtr lParam)
     {
         int ev = wParam.ToInt32();
+        if (ev == DbtDevNodesChanged) { HandleMonitors(); return; } // sent to every window: a display that is plugged in without being used
         if (ev != DbtDeviceArrival && ev != DbtDeviceRemoveComplete) return;
         if (lParam == IntPtr.Zero) return;
 
         int devType = Marshal.ReadInt32(lParam, 4);
         if (devType != DbtDevTypDeviceInterface) return;
 
-        var classGuid = Marshal.PtrToStructure<Guid>(IntPtr.Add(lParam, 12));
         string name = Marshal.PtrToStringUni(IntPtr.Add(lParam, 28));
         bool arrived = ev == DbtDeviceArrival;
 
@@ -307,15 +308,22 @@ internal sealed class WindowEventSource : IAutomationSource
             string id = ConvertDevicePathToInstanceId(name) ?? name;
             Emit(arrived ? "device.connected" : "device.disconnected", new Dictionary<string, string> { ["device"] = id });
         }
+    }
 
-        if (wantMonitors && classGuid == GuidDevInterfaceMonitor)
-        {
-            Emit(arrived ? "display.external_connected" : "display.external_disconnected");
-        }
+    /// By the displays that are there, so the built-in one (which comes and goes with the lid and the graphics mode) counts for neither.
+    void HandleMonitors()
+    {
+        if (!wantMonitors) return;
+        var now = ExternalDisplays();
+        bool came = now.Except(lastExternal).Any(), went = lastExternal.Except(now).Any();
+        lastExternal = now;
+        if (came) Emit("display.external_connected");
+        if (went) Emit("display.external_disconnected");
     }
 
     void HandleDisplayChange()
     {
+        HandleMonitors();
         if (!wantHdr) return;
         bool? hdr = QueryHdrOn();
         if (hdr is { } now && StateChanged(lastHdrOn, now))
@@ -376,9 +384,8 @@ internal sealed class WindowEventSource : IAutomationSource
 
     static bool? QuerySessionLocked()
     {
-        uint sid = WTSGetActiveConsoleSessionId();
-        if (sid == 0xFFFFFFFF) return null;
-        if (!WTSQuerySessionInformation(IntPtr.Zero, sid, WtsSessionInfoEx, out var buf, out uint bytes)) return null;
+        const uint ownSession = 0xFFFFFFFF;
+        if (!WTSQuerySessionInformation(IntPtr.Zero, ownSession, WtsSessionInfoEx, out var buf, out uint bytes)) return null;
         try
         {
             if (bytes < 20) return null;
@@ -386,21 +393,22 @@ internal sealed class WindowEventSource : IAutomationSource
             if (level != 1) return null;
             // WTSINFOEX_LEVEL1.SessionFlags is at offset 16 (Level:4, Reserved:4, SessionId:4, SessionState:4, SessionFlags:4).
             int flags = Marshal.ReadInt32(buf, 16);
-            return flags == 0; // WTS_SESSIONSTATE_LOCK == 0
+            return flags switch { 0 => true, 1 => false, _ => null }; // WTS_SESSIONSTATE_LOCK, _UNLOCK, _UNKNOWN
         }
         finally { WTSFreeMemory(buf); }
     }
 
-    static bool HasExternalDisplay()
+    /// Built in: internal, LVDS, embedded DisplayPort and embedded UDI.
+    internal static bool IsBuiltIn(uint technology) => technology is 0x80000000 or 6 or 11 or 13;
+
+    static HashSet<(long, uint)> ExternalDisplays()
     {
-        const uint onlyActive = 2;
-        if (GetDisplayConfigBufferSizes(onlyActive, out uint paths, out uint modes) != 0) return false;
+        const uint allPaths = 1;
+        if (GetDisplayConfigBufferSizes(allPaths, out uint paths, out uint modes) != 0) return [];
         var path = new DisplayPathInfo[paths];
         var mode = new byte[modes * 64];
-        if (QueryDisplayConfig(onlyActive, ref paths, path, ref modes, mode, IntPtr.Zero) != 0) return false;
-        foreach (var p in path.Take((int)paths))
-            if (p.TargetTechnology is not (0x80000000 or 11 or 13)) return true;
-        return false;
+        if (QueryDisplayConfig(allPaths, ref paths, path, ref modes, mode, IntPtr.Zero) != 0) return [];
+        return path.Take((int)paths).Where(p => p.Available != 0 && !IsBuiltIn(p.TargetTechnology)).Select(p => (p.TargetAdapter, p.TargetId)).ToHashSet();
     }
 
     static bool? QueryHdrOn()
@@ -413,6 +421,14 @@ internal sealed class WindowEventSource : IAutomationSource
         bool anySupported = false;
         foreach (var p in path.Take((int)paths))
         {
+            // Automatic colour management is an advanced colour mode too; where Windows tells them apart, only HDR counts.
+            var newer = new DisplayConfigGetAdvancedColorInfo2 { Type = 15, Size = Marshal.SizeOf<DisplayConfigGetAdvancedColorInfo2>(), Adapter = p.TargetAdapter, Id = p.TargetId };
+            if (DisplayConfigGetDeviceInfo(ref newer) == 0)
+            {
+                if ((newer.Value & 16) != 0) anySupported = true;
+                if (newer.ActiveColorMode == 2) return true;
+                continue;
+            }
             var info = new DisplayConfigGetAdvancedColorInfo { Type = 9, Size = Marshal.SizeOf<DisplayConfigGetAdvancedColorInfo>(), Adapter = p.TargetAdapter, Id = p.TargetId };
             if (DisplayConfigGetDeviceInfo(ref info) != 0) continue;
             if ((info.Value & 1) != 0) anySupported = true;
@@ -442,13 +458,12 @@ internal sealed class WindowEventSource : IAutomationSource
     const uint WmQuit = 0x0012, WmDisplayChange = 0x007E, WmPowerBroadcast = 0x0218, WmDeviceChange = 0x0219, WmWtsSessionChange = 0x02B1;
     const int PbtApmPowerStatusChange = 0x000A, PbtApmResumeAutomatic = 0x0012, PbtPowerSettingChange = 0x8013;
     const int WtsSessionLock = 7, WtsSessionUnlock = 8, WtsSessionInfoEx = 25;
-    const int DbtDeviceArrival = 0x8000, DbtDeviceRemoveComplete = 0x8004, DbtDevTypDeviceInterface = 5;
+    const int DbtDevNodesChanged = 7, DbtDeviceArrival = 0x8000, DbtDeviceRemoveComplete = 0x8004, DbtDevTypDeviceInterface = 5;
     const uint DeviceNotifyWindowHandle = 0, DeviceNotifyAllInterfaceClasses = 4;
 
     static Guid GuidLidSwitch = new("BA3E0F4D-B817-4094-A2D1-D56379E6A0F3");
     static Guid GuidConsoleDisplay = new("6FE69556-704A-47A0-8F24-C28D936FDA47");
     static Guid GuidBatteryPercentage = new("A7AD8041-B45A-4CAE-87A3-EECBB468A9E1");
-    static readonly Guid GuidDevInterfaceMonitor = new("E6F07B5F-EE97-4A90-B076-33F57BF4EAA7");
 
     delegate IntPtr WndProcDelegate(IntPtr h, uint msg, IntPtr wParam, IntPtr lParam);
 
@@ -484,11 +499,13 @@ internal sealed class WindowEventSource : IAutomationSource
     }
     [StructLayout(LayoutKind.Sequential, Pack = 4)]
     struct DisplayConfigGetAdvancedColorInfo { public int Type, Size; public long Adapter; public uint Id, Value, ColorEncoding, BitsPerColorChannel; }
+    [StructLayout(LayoutKind.Sequential, Pack = 4)]
+    struct DisplayConfigGetAdvancedColorInfo2 { public int Type, Size; public long Adapter; public uint Id, Value, ColorEncoding, BitsPerColorChannel, ActiveColorMode; }
 
     [DllImport("kernel32.dll", CharSet = CharSet.Unicode)] static extern IntPtr GetModuleHandle(string name);
     [DllImport("kernel32.dll")] static extern uint GetCurrentThreadId();
     [DllImport("kernel32.dll")] static extern bool GetSystemPowerStatus(out SystemPowerStatus status);
-    [DllImport("powrprof.dll")] static extern bool GetPwrCapabilities(out SystemPowerCapabilities cap);
+    [DllImport("powrprof.dll")] [return: MarshalAs(UnmanagedType.U1)] static extern bool GetPwrCapabilities(out SystemPowerCapabilities cap);
     [DllImport("user32.dll", CharSet = CharSet.Unicode, EntryPoint = "RegisterClassExW")] static extern ushort RegisterClassEx(ref WndClassEx wc);
     [DllImport("user32.dll", CharSet = CharSet.Unicode, EntryPoint = "UnregisterClassW")] static extern bool UnregisterClass(string name, IntPtr instance);
     [DllImport("user32.dll", CharSet = CharSet.Unicode, EntryPoint = "CreateWindowExW")] static extern IntPtr CreateWindowEx(uint exStyle, string cls, string title, uint style, int x, int y, int w, int h, IntPtr parent, IntPtr menu, IntPtr inst, IntPtr param);
@@ -505,9 +522,9 @@ internal sealed class WindowEventSource : IAutomationSource
     [DllImport("user32.dll")] static extern int GetDisplayConfigBufferSizes(uint flags, out uint paths, out uint modes);
     [DllImport("user32.dll")] static extern int QueryDisplayConfig(uint flags, ref uint paths, [Out] DisplayPathInfo[] path, ref uint modes, [Out] byte[] mode, IntPtr topology);
     [DllImport("user32.dll")] static extern int DisplayConfigGetDeviceInfo(ref DisplayConfigGetAdvancedColorInfo info);
+    [DllImport("user32.dll")] static extern int DisplayConfigGetDeviceInfo(ref DisplayConfigGetAdvancedColorInfo2 info);
     [DllImport("wtsapi32.dll")] static extern bool WTSRegisterSessionNotification(IntPtr h, uint flags);
     [DllImport("wtsapi32.dll")] static extern bool WTSUnRegisterSessionNotification(IntPtr h);
-    [DllImport("kernel32.dll")] static extern uint WTSGetActiveConsoleSessionId();
     [DllImport("wtsapi32.dll", CharSet = CharSet.Unicode, EntryPoint = "WTSQuerySessionInformationW")] static extern bool WTSQuerySessionInformation(IntPtr server, uint sid, int infoClass, out IntPtr buffer, out uint bytes);
     [DllImport("wtsapi32.dll")] static extern void WTSFreeMemory(IntPtr memory);
 }

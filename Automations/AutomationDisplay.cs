@@ -239,7 +239,7 @@ internal static class AutomationDisplay
             var name = new SourceName { Type = 1, Size = Marshal.SizeOf<SourceName>(), Adapter = p.SourceAdapter, Id = p.SourceId };
             if (DisplayConfigGetDeviceInfo(ref name) != 0) continue;
             var target = new DisplayTarget(name.Device, p.SourceAdapter, p.SourceId, p.TargetAdapter, p.TargetId);
-            if (p.TargetTechnology is 0x80000000 or 11 or 13) return target;
+            if (WindowEventSource.IsBuiltIn(p.TargetTechnology)) return target;
             if (primary == null && IsPrimarySource(mode, modes, p.SourceMode)) primary = target;
         }
         return primary;

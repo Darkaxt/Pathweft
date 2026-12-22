@@ -82,7 +82,7 @@ internal static class DisplayActions
         if (QueryDisplayConfig(onlyActive, ref paths, path, ref modes, mode, IntPtr.Zero) != 0) return null;
         foreach (var p in path.Take((int)paths))
         {
-            if (p.TargetTechnology is not (0x80000000 or 11 or 13)) continue;
+            if (!Automations.WindowEventSource.IsBuiltIn(p.TargetTechnology)) continue;
             var name = new SourceName { Type = 1, Size = Marshal.SizeOf<SourceName>(), Adapter = p.SourceAdapter, Id = p.SourceId };
             if (DisplayConfigGetDeviceInfo(ref name) == 0) return name.Device;
         }

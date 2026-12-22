@@ -20,18 +20,14 @@ internal static class AutomationDevices
     {
         // A test copy asks only its own service (LN-11).
         if (Settings.Profile != null && string.IsNullOrEmpty(Environment.GetEnvironmentVariable("PATHWEFT_VERIFY_HARDWARE_PIPE"))) return;
-        try
-        {
-            if (await LaptopClient.StatusAsync(cancel).ConfigureAwait(false) is { } laptop) Laptop = laptop;
-        }
-        catch (OperationCanceledException) { throw; }
-        catch (Exception ex) when (ex is InvalidOperationException or IOException or TimeoutException or JsonException) { }
+        if ((await TryAsync(LaptopClient.StatusAsync(cancel)).ConfigureAwait(false)).Answer is { } laptop) Laptop = laptop;
+        if ((await TryAsync(CoolerClient.StatusAsync(cancel)).ConfigureAwait(false)).Answer is { } cooler) Cooler = cooler;
+    }
 
-        try
-        {
-            if (await CoolerClient.StatusAsync(cancel).ConfigureAwait(false) is { } cooler) Cooler = cooler;
-        }
-        catch (OperationCanceledException) { throw; }
-        catch (Exception ex) when (ex is InvalidOperationException or IOException or TimeoutException or JsonException) { }
+    /// The hardware service's answer, or why there is none: it is not running, busy, or a newer or older one.
+    internal static async Task<(T Answer, string Error)> TryAsync<T>(Task<T> asked) where T : class
+    {
+        try { return (await asked.ConfigureAwait(false), null); }
+        catch (Exception ex) when (ex is InvalidOperationException or IOException or TimeoutException or JsonException) { return (null, ex.Message); }
     }
 }

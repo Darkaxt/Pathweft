@@ -23,7 +23,6 @@ internal sealed class LaptopEventSource : IAutomationSource
     CancellationTokenSource stop;
     Task loop;
     bool disposed;
-    bool failedLogged;
 
     string lastMode, lastPreset, lastGraphics, lastSource;
 
@@ -110,7 +109,7 @@ internal sealed class LaptopEventSource : IAutomationSource
             bool answered = false;
             try
             {
-                var info = await LaptopClient.StatusAsync(ct).ConfigureAwait(false);
+                var info = (await AutomationDevices.TryAsync(LaptopClient.StatusAsync(ct)).ConfigureAwait(false)).Answer;
                 if (info != null)
                 {
                     answered = true;
@@ -161,10 +160,6 @@ internal sealed class LaptopEventSource : IAutomationSource
                 }
             }
             catch (OperationCanceledException) { return; }
-            catch (IOException ex)
-            {
-                if (!failedLogged) { failedLogged = true; Trace.WriteLine($"Laptop event source read failed: {ex.Message}"); }
-            }
 
             var delay = !answered && unansweredSince.Elapsed >= SlowAfter ? SlowPoll : FastPoll;
             try { await Task.Delay(delay, ct).ConfigureAwait(false); }
