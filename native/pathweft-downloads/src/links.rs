@@ -509,7 +509,8 @@ impl Links {
         let busy = active.len() + waiting.iter().filter(|d| d["status"] == "waiting").count();
         for _ in busy..self.settings().max_concurrent.max(1) as usize {
             let Some(mut job) = self.store().jobs.iter().find(ready).cloned() else { return };
-            let Work::File { source } = &job.work.clone() else { return };
+            let work = job.work.clone();
+            let Work::File { source } = &work else { return };
             let (direct, web) = match self.direct(source, job.password.as_deref()).await {
                 Ok(d) => d,
                 Err((message, retry)) => {

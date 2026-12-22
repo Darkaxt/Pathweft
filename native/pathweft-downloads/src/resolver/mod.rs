@@ -434,7 +434,7 @@ impl Sessions {
     where
         S: Future<Output = TorBoxScope> + Send + 'static,
         F: FnOnce(Vec<String>) -> R + Send + 'static,
-        R: Future<Output = HashSet<String>> + Send,
+        R: Future<Output = HashSet<String>> + Send + 'static,
     {
         let id = {
             let mut all = self.all();
