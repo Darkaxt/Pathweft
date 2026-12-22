@@ -138,6 +138,41 @@ public partial class MainWindow
             check(imp.Ok && imp.Message.Contains("ExtraParam") && effAfter.Rest.Type == "static" && effAfter.Rest.Colours[0] == "336699" && effAfter.Effects.Length == 1 && effAfter.Effects[0].Type == "wave",
                 "LN-16: toolkit LampArraySettings file imported and left-out parameter named");
 
+            // All 12 effect types accepted and produce valid colours (including screen colours via lights_screen).
+            await trial.Pipe.RequestAsync("lamps_set", new { brightness = 100, speed = 100, smooth = false }, CancellationToken.None);
+            foreach (var (type, colours, dir) in new (string, string[], string)[]
+            {
+                ("static", ["FF0000"], null),
+                ("breathing", ["00FF00"], null),
+                ("wave", ["FF0000", "0000FF"], "left"),
+                ("rainbow", Array.Empty<string>(), null),
+                ("rainbow_wave", Array.Empty<string>(), "left"),
+                ("spiral_rainbow", Array.Empty<string>(), null),
+                ("meteor", ["00FFFF"], null),
+                ("ripple", ["FF00FF"], null),
+                ("sparkle", ["FFFFFF"], null),
+                ("gradient", ["FF0000", "0000FF"], "left"),
+                ("custom", ["112233", "445566", "778899"], null),
+                ("screen", Array.Empty<string>(), null),
+            })
+            {
+                await trial.Pipe.RequestAsync("lamps_set", new { id, rest = new { type, colours, direction = dir }, effects = Array.Empty<object>() }, CancellationToken.None);
+                if (type == "screen")
+                {
+                    var px = new byte[32 * 18 * 3];
+                    for (int i = 0; i < px.Length; i += 3) { px[i] = 0x12; px[i + 1] = 0x34; px[i + 2] = 0x56; }
+                    await trial.Pipe.RequestAsync("lights_screen", new { columns = 32, rows = 18, colours = Convert.ToBase64String(px) }, CancellationToken.None);
+                }
+                await Task.Delay(80);
+                var state = await trial.Pipe.RequestAsync("lamps_get", new { id, get = "state" }, CancellationToken.None);
+                bool ok = state is { } sr && sr.TryGetProperty("colours", out var ca) && ca.GetArrayLength() == 3;
+                if (type == "static") ok &= ca[0].GetString() == "FF0000" && ca[2].GetString() == "FF0000";
+                else if (type == "gradient") ok &= ca[0].GetString() == "FF0000" && ca[2].GetString() == "0000FF";
+                else if (type == "custom") ok &= ca[0].GetString() == "112233" && ca[1].GetString() == "445566" && ca[2].GetString() == "778899";
+                else if (type == "screen") ok &= ca[0].GetString() == "123456" && ca[2].GetString() == "123456";
+                check(ok, $"LN-16: effect '{type}' renders expected colours");
+            }
+
             // Turn off -> autonomous 1 restored.
             await trial.Pipe.RequestAsync("lamps_set", new { id, on = false }, CancellationToken.None);
             await Task.Delay(250);
@@ -171,7 +206,9 @@ public partial class MainWindow
                 SetForVerification = f => { sentRequests.Add(JsonSerializer.Serialize(f)); return Task.FromResult(new LampsAnswer(true, "applied", "")); },
             };
             await view.RefreshNowForVerification();
-            check(view.StatusNowForVerification?.Devices.Length == 1, "LN-16: LampsView loads device status, map, and effects");
+            view.SetBrightnessForVerification(65);
+            check(view.StatusNowForVerification?.Devices.Length == 1 && sentRequests.Any(r => r.Contains("\"brightness\":65")),
+                "LN-16: LampsView loads device status, map, effects, and sends lamps_set");
             RenderToPng(view, Path.Combine(root, "lamps-dark.png"));
             RenderToPng(view, Path.Combine(root, "lamps-light.png"));
             check(System.IO.File.Exists(Path.Combine(root, "lamps-dark.png")) && System.IO.File.Exists(Path.Combine(root, "lamps-light.png")),

@@ -5,6 +5,7 @@
 // Controllers/LampArrayController.cs.
 using System.Diagnostics;
 using System.Globalization;
+using System.Runtime.InteropServices;
 using System.Text.Json;
 
 namespace Pathweft.Hardware.Lamps;
@@ -23,6 +24,7 @@ internal sealed class LampControl : IScreenLights, IDisposable
     private readonly AutoResetEvent wake = new(false);
     private readonly Thread thread;
     private readonly Stopwatch clock = Stopwatch.StartNew();
+    private readonly IDisposable hidArrival;
 
     private LampConfig config;
     private readonly Dictionary<string, ManagedDevice> devices = new(StringComparer.Ordinal);
@@ -59,6 +61,8 @@ internal sealed class LampControl : IScreenLights, IDisposable
         this.log = log;
         this.discovery = discovery;
         config = LampConfig.Load(configPath, log);
+        if (discovery is RealLampArrayDiscovery)
+            hidArrival = HidArrivalWatch.Register(DeviceArrived, log);
         if (discovery != null && config.Devices.Values.Any(d => d.On))
             discoverRequested = true;
         thread = new Thread(RunLoop) { IsBackground = true, Name = "LampArray" };
@@ -566,6 +570,57 @@ internal sealed class LampControl : IScreenLights, IDisposable
         disposed = true;
         wake.Set();
         if (!thread.Join(TimeSpan.FromSeconds(5))) CloseAllHandles();
+        hidArrival?.Dispose();
         wake.Dispose();
+    }
+
+    private sealed class HidArrivalWatch : IDisposable
+    {
+        private static readonly Guid HidInterface = new("4d1e55b2-f16f-11cf-88cb-001111000030");
+        private const int FilterTypeDeviceInterface = 0, ActionArrival = 0, ActionRemoval = 1;
+        private readonly Action changed;
+        private readonly Callback callback;
+        private IntPtr handle;
+
+        private HidArrivalWatch(Action changed) { this.changed = changed; callback = OnNotify; }
+
+        public static HidArrivalWatch Register(Action changed, ServiceLog log)
+        {
+            var watch = new HidArrivalWatch(changed);
+            var filter = new Filter { Size = Marshal.SizeOf<Filter>(), FilterType = FilterTypeDeviceInterface, ClassGuid = HidInterface };
+            int res = CM_Register_Notification(ref filter, IntPtr.Zero, watch.callback, out watch.handle);
+            if (res == 0) return watch;
+            log.Write($"Lamps: HID device-change notices unavailable (CONFIGRET {res}).");
+            return null;
+        }
+
+        private int OnNotify(IntPtr notify, IntPtr context, int action, IntPtr data, int size)
+        {
+            if (action is ActionArrival or ActionRemoval) changed();
+            return 0;
+        }
+
+        public void Dispose()
+        {
+            if (handle == IntPtr.Zero) return;
+            CM_Unregister_Notification(handle);
+            handle = IntPtr.Zero;
+        }
+
+        [UnmanagedFunctionPointer(CallingConvention.Winapi)]
+        private delegate int Callback(IntPtr notify, IntPtr context, int action, IntPtr data, int size);
+
+        [StructLayout(LayoutKind.Explicit, Size = 416)]
+        private struct Filter
+        {
+            [FieldOffset(0)] public int Size;
+            [FieldOffset(4)] public int Flags;
+            [FieldOffset(8)] public int FilterType;
+            [FieldOffset(12)] public int Reserved;
+            [FieldOffset(16)] public Guid ClassGuid;
+        }
+
+        [DllImport("cfgmgr32.dll")] private static extern int CM_Register_Notification(ref Filter filter, IntPtr context, Callback callback, out IntPtr notify);
+        [DllImport("cfgmgr32.dll")] private static extern int CM_Unregister_Notification(IntPtr notify);
     }
 }

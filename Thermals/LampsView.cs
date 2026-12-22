@@ -42,6 +42,7 @@ internal sealed class LampsView : ContentControl
     internal Func<bool> DynamicLightingOnForVerification;
     internal LampsStatusInfo StatusNowForVerification => status;
     internal Task RefreshNowForVerification() => RefreshAsync();
+    internal void SetBrightnessForVerification(int value) => brightnessSlider.Value = value;
 #endif
 
     sealed class DeviceSection
@@ -128,7 +129,7 @@ internal sealed class LampsView : ContentControl
         bool winOn = IsWindowsDynamicLightingOn();
 #endif
         if (!winOn) return;
-        chips.Children.Add(PerformanceDetailBar.Chip("Windows Dynamic Lighting is on and sets the same lights."));
+        chips.Children.Add(PerformanceDetailBar.Chip("Windows Dynamic Lighting is on and sets the same lights.", "TransferWarn"));
         var open = new Button { Content = "Windows Dynamic Lighting", Margin = new(6, 0, 0, 0), Padding = new(8, 2, 8, 2) };
         open.SetResourceReference(StyleProperty, "AuxiliaryAction");
         AutomationProperties.SetName(open, "Open Windows Dynamic Lighting settings");
@@ -454,11 +455,11 @@ internal sealed class LampsView : ContentControl
         finally { pollingState = false; }
     }
 
-    void ShowResult(string message)
+    void ShowResult(string message, string tone = "NetworkAllowed")
     {
         result.Children.Clear();
         if (!string.IsNullOrWhiteSpace(message))
-            result.Children.Add(PerformanceDetailBar.Chip(message));
+            result.Children.Add(PerformanceDetailBar.Chip(message, tone));
     }
 
     static Button ActionButton(string text, string name, Action click)
