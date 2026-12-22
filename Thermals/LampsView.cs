@@ -4,8 +4,8 @@ using System.Text.Json;
 using System.Windows;
 using System.Windows.Automation;
 using System.Windows.Controls;
+using System.Windows.Input;
 using System.Windows.Media;
-using System.Windows.Shapes;
 using System.Windows.Threading;
 using Microsoft.Win32;
 
@@ -16,6 +16,8 @@ namespace FileExplorer.Thermals;
 // Pages/LampArrayRGBKeyboardPage.xaml.cs.
 internal sealed class LampsView : ContentControl
 {
+    const long MaxImportBytes = 1024 * 1024;
+
     readonly StackPanel page = new();
     readonly WrapPanel chips = new() { Margin = new(0, 0, 0, 8) };
     readonly WrapPanel result = new() { Margin = new(0, 0, 0, 6) };
@@ -27,10 +29,12 @@ internal sealed class LampsView : ContentControl
     readonly CheckBox smoothBox = new() { Content = "Smooth changes", Margin = new(0, 4, 0, 0) };
     readonly StackPanel devicesPanel = new();
     readonly DispatcherTimer stateTimer = new() { Interval = TimeSpan.FromMilliseconds(70) };
+    readonly DispatcherTimer statusTimer = new() { Interval = TimeSpan.FromSeconds(2) };
+    readonly Dictionary<string, DispatcherTimer> later = [];
 
     readonly Dictionary<string, DeviceSection> sections = new(StringComparer.Ordinal);
     LampsStatusInfo status;
-    bool filling, pollingState;
+    bool filling, pollingState, refreshing;
 
 #if DEBUG
     internal Func<Task<LampsStatusInfo>> StatusForVerification;
@@ -49,6 +53,7 @@ internal sealed class LampsView : ContentControl
     {
         public string Id;
         public StackPanel Root;
+        public WrapPanel StatusChips;
         public CheckBox EnableBox;
         public StackPanel Body;
         public LightMap Map;
@@ -74,11 +79,21 @@ internal sealed class LampsView : ContentControl
         page.Children.Add(devicesPanel);
 
         stateTimer.Tick += (_, _) => _ = PollStateAsync();
+        statusTimer.Tick += (_, _) => _ = RefreshStatusOnlyAsync();
         IsVisibleChanged += (_, _) =>
         {
-            if (IsVisible) _ = RefreshAsync();
-            else stateTimer.Stop();
+            if (IsVisible) { statusTimer.Start(); _ = RefreshAsync(); }
+            else { statusTimer.Stop(); stateTimer.Stop(); }
         };
+    }
+
+    void Later(string key, Action action)
+    {
+        if (later.Remove(key, out var running)) running.Stop();
+        var wait = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(350) };
+        wait.Tick += (_, _) => { wait.Stop(); later.Remove(key); action(); };
+        later[key] = wait;
+        wait.Start();
     }
 
     void BuildGlobalControls()
@@ -89,13 +104,15 @@ internal sealed class LampsView : ContentControl
 
         brightnessSlider.ValueChanged += (_, _) =>
         {
-            brightnessText.Text = $"{(int)Math.Round(brightnessSlider.Value)}%";
-            if (!filling) _ = SendSetAsync(new { brightness = (int)Math.Round(brightnessSlider.Value) });
+            int val = (int)Math.Round(brightnessSlider.Value);
+            brightnessText.Text = $"{val}%";
+            if (!filling) Later("brightness", () => _ = SendSetAsync(new { brightness = val }));
         };
         speedSlider.ValueChanged += (_, _) =>
         {
-            speedText.Text = $"{(int)Math.Round(speedSlider.Value)}%";
-            if (!filling) _ = SendSetAsync(new { speed = (int)Math.Round(speedSlider.Value) });
+            int val = (int)Math.Round(speedSlider.Value);
+            speedText.Text = $"{val}%";
+            if (!filling) Later("speed", () => _ = SendSetAsync(new { speed = val }));
         };
         smoothBox.Click += (_, _) =>
         {
@@ -136,9 +153,31 @@ internal sealed class LampsView : ContentControl
         open.Click += (_, _) =>
         {
             try { Process.Start(new ProcessStartInfo("ms-settings:personalization-lighting") { UseShellExecute = true }); }
-            catch (Exception ex) { ShowResult("Could not open Windows Settings: " + ex.Message); }
+            catch (Exception ex) { ShowResult("Could not open Windows Settings: " + ex.Message, "RiskHigh"); }
         };
         chips.Children.Add(open);
+    }
+
+    async Task RefreshStatusOnlyAsync()
+    {
+        if (refreshing) return;
+        refreshing = true;
+        try
+        {
+            UpdateDynamicLightingChip();
+            using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+#if DEBUG
+            var s = StatusForVerification != null ? await StatusForVerification() : await LampsClient.StatusAsync(cts.Token);
+#else
+            var s = await LampsClient.StatusAsync(cts.Token);
+#endif
+            if (s == null) return;
+            status = s;
+            ApplyStatus(s);
+            UpdatePolling();
+        }
+        catch (Exception ex) when (ex is InvalidOperationException or OperationCanceledException) { }
+        finally { refreshing = false; }
     }
 
     async Task RefreshAsync()
@@ -161,7 +200,7 @@ internal sealed class LampsView : ContentControl
         }
         catch (Exception ex) when (ex is InvalidOperationException or OperationCanceledException)
         {
-            ShowResult(ex.Message);
+            ShowResult(ex.Message, "RiskHigh");
         }
     }
 
@@ -193,6 +232,11 @@ internal sealed class LampsView : ContentControl
                     sections[d.Id] = sec;
                     devicesPanel.Children.Add(sec.Root);
                 }
+                sec.StatusChips.Children.Clear();
+                if (!d.Connected)
+                    sec.StatusChips.Children.Add(PerformanceDetailBar.Chip("Disconnected", "TransferWarn"));
+                if (!string.IsNullOrWhiteSpace(d.Error))
+                    sec.StatusChips.Children.Add(PerformanceDetailBar.Chip(d.Error, "RiskHigh"));
                 sec.EnableBox.IsChecked = d.On;
                 sec.Body.Visibility = d.On ? Visibility.Visible : Visibility.Collapsed;
             }
@@ -203,7 +247,11 @@ internal sealed class LampsView : ContentControl
     DeviceSection BuildDeviceSection(LampDeviceInfo d)
     {
         var root = new StackPanel { Margin = new(0, 0, 0, 14) };
-        root.Children.Add(new TextBlock { Text = d.Name, FontWeight = FontWeights.SemiBold, Margin = new(0, 6, 0, 6) });
+        root.Children.Add(new TextBlock { Text = d.Name, FontWeight = FontWeights.SemiBold, Margin = new(0, 6, 0, 4) });
+        var statusChips = new WrapPanel { Margin = new(0, 0, 0, 4) };
+        AutomationProperties.SetName(statusChips, $"{d.Name} status");
+        root.Children.Add(statusChips);
+
         var enable = new CheckBox { Content = "Set by Pathweft", Margin = new(0, 2, 0, 6) };
         AutomationProperties.SetName(enable, $"Set {d.Name} by Pathweft");
         enable.Click += async (_, _) =>
@@ -220,16 +268,11 @@ internal sealed class LampsView : ContentControl
         body.Children.Add(map);
 
         var selBar = new WrapPanel { Margin = new(0, 0, 0, 8) };
-        var allBtn = ActionButton("All", $"Select all lights on {d.Name}", () => map.SelectAll());
-        var noneBtn = ActionButton("None", $"Clear light selection on {d.Name}", () => map.SelectNone());
-        var addBtn = ActionButton("Add effect", $"Add effect for chosen lights on {d.Name}", () => _ = AddEffectAsync(d.Id));
-        var importBtn = ActionButton("Import", $"Import lighting file for {d.Name}", () => _ = ImportAsync(d.Id));
-        var exportBtn = ActionButton("Export", $"Export lighting file for {d.Name}", () => Export(d.Id));
-        selBar.Children.Add(allBtn);
-        selBar.Children.Add(noneBtn);
-        selBar.Children.Add(addBtn);
-        selBar.Children.Add(importBtn);
-        selBar.Children.Add(exportBtn);
+        selBar.Children.Add(ActionButton("All", $"Select all lights on {d.Name}", () => map.SelectAll()));
+        selBar.Children.Add(ActionButton("None", $"Clear light selection on {d.Name}", () => map.SelectNone()));
+        selBar.Children.Add(ActionButton("Add effect", $"Add effect for chosen lights on {d.Name}", () => _ = AddEffectAsync(d.Id)));
+        selBar.Children.Add(ActionButton("Import", $"Import lighting file for {d.Name}", () => _ = ImportAsync(d.Id)));
+        selBar.Children.Add(ActionButton("Export", $"Export lighting file for {d.Name}", () => Export(d.Id)));
         body.Children.Add(selBar);
 
         var effectsList = new StackPanel();
@@ -238,7 +281,7 @@ internal sealed class LampsView : ContentControl
 
         root.Children.Add(body);
         AutomationProperties.SetName(root, d.Name);
-        return new() { Id = d.Id, Root = root, EnableBox = enable, Body = body, Map = map, EffectsList = effectsList };
+        return new() { Id = d.Id, Root = root, StatusChips = statusChips, EnableBox = enable, Body = body, Map = map, EffectsList = effectsList };
     }
 
     async Task LoadDeviceDetailsAsync(string id, CancellationToken cancel)
@@ -254,8 +297,7 @@ internal sealed class LampsView : ContentControl
         if (map != null)
         {
             sec.MapInfo = map;
-            var spots = map.Lamps.Select(l => new LightSpot(l.N, l.X, l.Y, 12, 12)).ToList();
-            sec.Map.SetSpots(spots);
+            sec.Map.SetSpots(BuildSpots(map.Lamps));
         }
         if (eff != null)
         {
@@ -263,6 +305,71 @@ internal sealed class LampsView : ContentControl
             RenderEffects(sec);
         }
     }
+
+    /// Sizes each spot from the distance to its nearest neighbour (4..18 mm) and centers it on its position.
+    static List<LightSpot> BuildSpots(LampPointInfo[] lamps)
+    {
+        var spots = new List<LightSpot>(lamps.Length);
+        for (int i = 0; i < lamps.Length; i++)
+        {
+            double nearest = double.MaxValue;
+            for (int j = 0; j < lamps.Length; j++)
+            {
+                if (i == j) continue;
+                double dx = lamps[i].X - lamps[j].X;
+                double dy = lamps[i].Y - lamps[j].Y;
+                double dist = Math.Sqrt(dx * dx + dy * dy);
+                if (dist > 0.1 && dist < nearest) nearest = dist;
+            }
+            double size = nearest < double.MaxValue ? Math.Clamp(nearest * 0.85, 4, 18) : 12;
+            spots.Add(new LightSpot(lamps[i].N, lamps[i].X - size / 2.0, lamps[i].Y - size / 2.0, size, size, KeyLabel(lamps[i].Key)));
+        }
+        return spots;
+    }
+
+    /// HID Keyboard/Keypad usage code (Page 0x07) to short key label.
+    static string KeyLabel(int usage) => usage switch
+    {
+        >= 0x04 and <= 0x1D => ((char)('A' + (usage - 0x04))).ToString(),
+        >= 0x1E and <= 0x26 => ((char)('1' + (usage - 0x1E))).ToString(),
+        0x27 => "0",
+        0x28 => "Enter",
+        0x29 => "Esc",
+        0x2A => "Bksp",
+        0x2B => "Tab",
+        0x2C => "Space",
+        0x2D => "-",
+        0x2E => "=",
+        0x2F => "[",
+        0x30 => "]",
+        0x31 => "\\",
+        0x33 => ";",
+        0x34 => "'",
+        0x35 => "`",
+        0x36 => ",",
+        0x37 => ".",
+        0x38 => "/",
+        0x39 => "Caps",
+        >= 0x3A and <= 0x45 => "F" + (usage - 0x39),
+        0x46 => "PrtSc",
+        0x47 => "ScrLk",
+        0x48 => "Pause",
+        0x49 => "Ins",
+        0x4A => "Home",
+        0x4B => "PgUp",
+        0x4C => "Del",
+        0x4D => "End",
+        0x4E => "PgDn",
+        0x4F => "→",
+        0x50 => "←",
+        0x51 => "↓",
+        0x52 => "↑",
+        0xE0 or 0xE4 => "Ctrl",
+        0xE1 or 0xE5 => "Shift",
+        0xE2 or 0xE6 => "Alt",
+        0xE3 or 0xE7 => "Win",
+        _ => null,
+    };
 
     void RenderEffects(DeviceSection sec)
     {
@@ -272,15 +379,26 @@ internal sealed class LampsView : ContentControl
         {
             int idx = i;
             var e = sec.EffectsInfo.Effects[i];
-            sec.EffectsList.Children.Add(EffectRow(sec.Id, e, $"{e.Lamps?.Length ?? 0} lights", isRest: false, idx));
+            sec.EffectsList.Children.Add(EffectRow(sec, e, $"{e.Lamps?.Length ?? 0} lights", isRest: false, idx));
         }
-        sec.EffectsList.Children.Add(EffectRow(sec.Id, sec.EffectsInfo.Rest, "All other lights", isRest: true, -1));
+        sec.EffectsList.Children.Add(EffectRow(sec, sec.EffectsInfo.Rest, "All other lights", isRest: true, -1));
     }
 
-    Border EffectRow(string id, LampEffectItem e, string countText, bool isRest, int index)
+    Border EffectRow(DeviceSection sec, LampEffectItem e, string countText, bool isRest, int index)
     {
-        var border = new Border { BorderThickness = new(1), CornerRadius = new(6), Padding = new(8, 6, 8, 6), Margin = new(0, 0, 0, 6) };
+        var border = new Border { BorderThickness = new(1), CornerRadius = new(6), Padding = new(8, 6, 8, 6), Margin = new(0, 0, 0, 6), Cursor = Cursors.Hand };
         border.SetResourceReference(Border.BorderBrushProperty, "CardBorder");
+        border.MouseLeftButtonDown += (_, args) =>
+        {
+            if (args.OriginalSource is DependencyObject dep && FindParentButton(dep) != null) return;
+            if (!isRest) sec.Map.Select(e.Lamps ?? []);
+            else if (sec.MapInfo != null && sec.EffectsInfo != null)
+            {
+                var used = new HashSet<int>(sec.EffectsInfo.Effects.SelectMany(x => x.Lamps ?? []));
+                sec.Map.Select(sec.MapInfo.Lamps.Select(l => l.N).Where(n => !used.Contains(n)));
+            }
+        };
+
         var grid = new Grid();
         grid.ColumnDefinitions.Add(new() { Width = new GridLength(1, GridUnitType.Star) });
         grid.ColumnDefinitions.Add(new() { Width = GridLength.Auto });
@@ -300,25 +418,31 @@ internal sealed class LampsView : ContentControl
         grid.Children.Add(left);
 
         var right = new StackPanel { Orientation = Orientation.Horizontal };
-        var edit = ActionButton("Edit", $"Edit {LampsClient.EffectName(e.Type)} effect", () => _ = EditEffectAsync(id, isRest, index));
-        right.Children.Add(edit);
+        right.Children.Add(ActionButton("Edit", $"Edit {LampsClient.EffectName(e.Type)} effect", () => _ = EditEffectAsync(sec.Id, isRest, index)));
         if (!isRest)
-        {
-            var del = ActionButton("Delete", $"Delete {LampsClient.EffectName(e.Type)} effect", () => _ = DeleteEffectAsync(id, index));
-            right.Children.Add(del);
-        }
+            right.Children.Add(ActionButton("Delete", $"Delete {LampsClient.EffectName(e.Type)} effect", () => _ = DeleteEffectAsync(sec.Id, index)));
         Grid.SetColumn(right, 1);
         grid.Children.Add(right);
         border.Child = grid;
         return border;
     }
 
+    static Button FindParentButton(DependencyObject obj)
+    {
+        while (obj != null)
+        {
+            if (obj is Button b) return b;
+            obj = VisualTreeHelper.GetParent(obj);
+        }
+        return null;
+    }
+
     async Task AddEffectAsync(string id)
     {
         if (!sections.TryGetValue(id, out var sec) || sec.EffectsInfo == null) return;
         var chosen = sec.Map.Selected.OrderBy(n => n).ToArray();
-        if (chosen.Length == 0) { ShowResult("Select at least one light first."); return; }
-        var choice = LightEffectDialog.Choose(Window.GetWindow(this), "Add effect", LampsClient.EffectKinds, new("static", 0, "left", ["FFFFFF"], false, false));
+        if (chosen.Length == 0) { ShowResult("Select at least one light first.", "TransferWarn"); return; }
+        var choice = LightEffectDialog.Choose(Window.GetWindow(this), "Add effect", LampsClient.EffectKinds, new("static", 0, "right", ["FFFFFF"], false, false));
         if (choice == null) return;
         var next = sec.EffectsInfo.Effects.Append(new LampEffectItem(choice.Type, choice.Colours, choice.Direction, chosen)).ToArray();
         await SaveEffectsAsync(id, next, sec.EffectsInfo.Rest);
@@ -329,7 +453,7 @@ internal sealed class LampsView : ContentControl
         if (!sections.TryGetValue(id, out var sec) || sec.EffectsInfo == null) return;
         var cur = isRest ? sec.EffectsInfo.Rest : sec.EffectsInfo.Effects[index];
         var choice = LightEffectDialog.Choose(Window.GetWindow(this), "Edit effect", LampsClient.EffectKinds,
-            new(cur.Type, 0, cur.Direction ?? "left", cur.Colours ?? ["FFFFFF"], false, false));
+            new(cur.Type, 0, cur.Direction ?? "right", cur.Colours ?? ["FFFFFF"], false, false));
         if (choice == null) return;
         if (isRest)
         {
@@ -368,6 +492,12 @@ internal sealed class LampsView : ContentControl
         if (dlg.ShowDialog(Window.GetWindow(this)) != true) return;
         try
         {
+            var fi = new FileInfo(dlg.FileName);
+            if (fi.Length > MaxImportBytes)
+            {
+                ShowResult("The selected file is larger than 1 MB.", "RiskHigh");
+                return;
+            }
             string text = File.ReadAllText(dlg.FileName);
             using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(10));
 #if DEBUG
@@ -375,12 +505,22 @@ internal sealed class LampsView : ContentControl
 #else
             var ans = await LampsClient.FileAsync(id, text, cts.Token);
 #endif
-            ShowResult(string.IsNullOrEmpty(ans.Message) ? "Imported." : ans.Message);
+            string tone = !ans.Ok || ans.Outcome is "refused" or "failed" ? "RiskHigh"
+                : ans.Message.Contains("left out", StringComparison.OrdinalIgnoreCase) ? "TransferWarn"
+                : "NetworkAllowed";
+            ShowResult(string.IsNullOrEmpty(ans.Message) ? "Imported." : ans.Message, tone);
+            if (ans.Ok)
+            {
+#if DEBUG
+                if (FileForVerification == null)
+#endif
+                    _ = LightScreen.NoteAsync(CancellationToken.None);
+            }
             await RefreshAsync();
         }
-        catch (Exception ex) when (ex is IOException or InvalidOperationException or OperationCanceledException)
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidOperationException or OperationCanceledException)
         {
-            ShowResult(ex.Message);
+            ShowResult(ex.Message, "RiskHigh");
         }
     }
 
@@ -400,9 +540,9 @@ internal sealed class LampsView : ContentControl
                 rest = new { type = sec.EffectsInfo.Rest.Type, colours = sec.EffectsInfo.Rest.Colours, direction = sec.EffectsInfo.Rest.Direction },
             };
             File.WriteAllText(dlg.FileName, JsonSerializer.Serialize(payload, new JsonSerializerOptions { WriteIndented = true }));
-            ShowResult("Exported.");
+            ShowResult("Exported.", "NetworkAllowed");
         }
-        catch (IOException ex) { ShowResult(ex.Message); }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { ShowResult(ex.Message, "RiskHigh"); }
     }
 
     async Task SendSetAsync(object fields)
@@ -415,11 +555,20 @@ internal sealed class LampsView : ContentControl
 #else
             var ans = await LampsClient.SetAsync(fields, cts.Token);
 #endif
-            if (!ans.Ok || !string.IsNullOrEmpty(ans.Message)) ShowResult(ans.Message);
+            if (!ans.Ok || ans.Outcome is "refused" or "failed")
+                ShowResult(string.IsNullOrEmpty(ans.Message) ? "The change was refused." : ans.Message, "RiskHigh");
+            else
+            {
+                if (!string.IsNullOrEmpty(ans.Message)) ShowResult(ans.Message, "NetworkAllowed");
+#if DEBUG
+                if (SetForVerification == null)
+#endif
+                    _ = LightScreen.NoteAsync(CancellationToken.None);
+            }
         }
         catch (Exception ex) when (ex is InvalidOperationException or OperationCanceledException)
         {
-            ShowResult(ex.Message);
+            ShowResult(ex.Message, "RiskHigh");
         }
     }
 
@@ -455,7 +604,7 @@ internal sealed class LampsView : ContentControl
         finally { pollingState = false; }
     }
 
-    void ShowResult(string message, string tone = "NetworkAllowed")
+    void ShowResult(string message, string tone)
     {
         result.Children.Clear();
         if (!string.IsNullOrWhiteSpace(message))

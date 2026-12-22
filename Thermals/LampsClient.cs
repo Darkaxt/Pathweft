@@ -11,7 +11,7 @@ internal static class LampsClient
 {
     static readonly (string Id, string Name)[] FourDirs =
     [
-        ("left", "Left to right"), ("right", "Right to left"), ("down", "Top to bottom"), ("up", "Bottom to top"),
+        ("right", "Left to right"), ("left", "Right to left"), ("down", "Top to bottom"), ("up", "Bottom to top"),
     ];
 
     internal static readonly LightEffectKind[] EffectKinds =
@@ -26,7 +26,6 @@ internal static class LampsClient
         new("ripple", "Ripple", LightColours.One),
         new("sparkle", "Sparkle", LightColours.One),
         new("gradient", "Gradient", LightColours.Several, Directions: FourDirs),
-        new("custom", "Custom colours", LightColours.Several),
         new("screen", "Screen colours", LightColours.None),
     ];
 
