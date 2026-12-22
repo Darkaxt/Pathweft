@@ -180,13 +180,13 @@ public partial class MainWindow
                 var s = await trial.Pipe.RequestAsync("lamps_get", new { id, get = "state" }, CancellationToken.None);
                 return s is { } sr && sr.TryGetProperty("colours", out var ca) && ca.GetArrayLength() == 3 ? [ca[0].GetString(), ca[1].GetString(), ca[2].GetString()] : [];
             }
-            void Clock(double t) => System.IO.File.WriteAllText(trial.File, FakeLampsFixture(clock: t, seed: 42).ToJsonString());
+            Task Clock(double t) => WriteFixture(trial.File, FakeLampsFixture(clock: t, seed: 42).ToJsonString());
             Task Use(string type, string[] colours, string dir = null) =>
                 trial.Pipe.RequestAsync("lamps_set", new { id, brightness = 100, speed = 100, smooth = false, rest = new { type, colours, direction = dir }, effects = Array.Empty<object>() }, CancellationToken.None);
             // The lamp thread writes a moment after the answer: the expected colours are awaited, and what was last seen is reported.
             async Task<string[]> SampleAt(double t, string[] expected, string type, string[] colours, string dir = null)
             {
-                Clock(t);
+                await Clock(t);
                 await Use(type, colours, dir);
                 string[] got = [];
                 await UntilTrue(async () => (got = await Shown()).SequenceEqual(expected), 3000);
@@ -221,14 +221,14 @@ public partial class MainWindow
             })
             {
                 // One instance of the effect, its clock moved on: its meteors, rings and sparks must come and go.
-                Clock(0);
+                await Clock(0);
                 await Use(type, [col]);
                 var seen = new HashSet<string>(StringComparer.Ordinal);
                 bool withinColour = true;
                 double at = 0;
                 bool moves = await UntilTrue(async () =>
                 {
-                    Clock(at += 0.1);
+                    await Clock(at += 0.1);
                     await Task.Delay(60);
                     var now = await Shown();
                     seen.Add(string.Join(",", now));
@@ -251,23 +251,23 @@ public partial class MainWindow
             check(gotScreen, "LN-16: screen effect displays colours from lights_screen");
 
             // lamps_status answers while a write is in progress (no deadlock).
-            System.IO.File.WriteAllText(trial.File, FakeLampsFixture(clock: 0.5, writeMs: 700).ToJsonString());
+            await WriteFixture(trial.File, FakeLampsFixture(clock: 0.5, writeMs: 700).ToJsonString());
             await trial.Pipe.RequestAsync("lamps_set", new { id, rest = new { type = "static", colours = new[] { "AABBCC" } }, effects = Array.Empty<object>() }, CancellationToken.None);
             using var pipe2 = new NetworkClient(trial.Pipe.PipeName, "hardware service");
             var sw = Stopwatch.StartNew();
             var stDuring = await pipe2.RequestAsync("lamps_status", new { }, CancellationToken.None);
             long statusMs = sw.ElapsedMilliseconds;
-            System.IO.File.WriteAllText(trial.File, FakeLampsFixture(clock: 0.5).ToJsonString());
+            await WriteFixture(trial.File, FakeLampsFixture(clock: 0.5).ToJsonString());
             check(stDuring != null && statusMs < 3000, $"LN-16: lamps_status answers while a slow write runs ({statusMs} ms)");
 
             // Unplug and replug -> goes on (awaited with UntilTrue).
-            System.IO.File.WriteAllText(trial.File, FakeLampsFixture(gone: true).ToJsonString());
+            await WriteFixture(trial.File, FakeLampsFixture(gone: true).ToJsonString());
             bool wentGone = await UntilTrue(async () =>
             {
                 var cur = LampsStatusInfo.Parse((await trial.Pipe.RequestAsync("lamps_status", new { }, CancellationToken.None))!.Value);
                 return cur.Devices.Length == 1 && !cur.Devices[0].Connected;
             }, 9000);
-            System.IO.File.WriteAllText(trial.File, FakeLampsFixture(gone: false).ToJsonString());
+            await WriteFixture(trial.File, FakeLampsFixture(gone: false).ToJsonString());
             bool cameBack = await UntilTrue(async () =>
             {
                 var cur = LampsStatusInfo.Parse((await trial.Pipe.RequestAsync("lamps_status", new { }, CancellationToken.None))!.Value);
@@ -293,8 +293,9 @@ public partial class MainWindow
             check(again, "LN-16: after sleep a light that is on is taken over and written again");
 
             // Turn off -> autonomous 1 restored.
+            int beforeOff = trial.LogLines().Length;
             await trial.Pipe.RequestAsync("lamps_set", new { id, on = false }, CancellationToken.None);
-            bool restored = await UntilTrue(() => Task.FromResult(trial.LogLines().Contains("autonomous fake-kb-1 1")), 4000);
+            bool restored = await UntilTrue(() => Task.FromResult(trial.LogLines()[beforeOff..].Contains("autonomous fake-kb-1 1")), 4000);
             check(restored, "LN-16: turning off gives autonomous mode back");
         }
 
@@ -337,10 +338,10 @@ public partial class MainWindow
             var view = new LampsView
             {
                 DynamicLightingOnForVerification = () => true,
-                StatusForVerification = () => Task.FromResult(new LampsStatusInfo([new("lamp-1", "Fake Keyboard", "keyboard", 3, true, true, null)], 80, 120, true)),
-                MapForVerification = _ => Task.FromResult(new LampMapInfo(450, 150, [new(0, 0, 0, 0x04), new(1, 225, 75, 0x05), new(2, 450, 150, 0x06)])),
-                EffectsForVerification = _ => Task.FromResult(new LampEffectsInfo([new("wave", ["FF0000", "0000FF"], "right", [0, 1])], new("static", ["FFFFFF"], null, null))),
-                StateForVerification = _ => Task.FromResult(new[] { Colors.Red, Colors.Blue, Colors.White }),
+                StatusForVerification = () => Task.FromResult(new LampsStatusInfo([new("lamp-1", "Fake Keyboard", "keyboard", 70, true, true, null)], 80, 120, true)),
+                MapForVerification = _ => Task.FromResult(new LampMapInfo(280, 100, Enumerable.Range(0, 70).Select(n => new LampPointInfo(n, 10 + n % 14 * 20, 10 + n / 14 * 20, 4 + n)).ToArray())),
+                EffectsForVerification = _ => Task.FromResult(new LampEffectsInfo([new("wave", ["FF0000", "0000FF"], "right", Enumerable.Range(0, 28).ToArray())], new("static", ["FFFFFF"], null, null))),
+                StateForVerification = _ => Task.FromResult(Enumerable.Range(0, 70).Select(n => n < 28 ? Color.FromRgb((byte)(255 - n * 9), 0, (byte)(n * 9)) : Colors.White).ToArray()),
                 SetForVerification = f => { sentRequests.Add(JsonSerializer.Serialize(f)); return Task.FromResult(new LampsAnswer(true, "applied", "")); },
             };
             await view.RefreshNowForVerification();
@@ -349,6 +350,8 @@ public partial class MainWindow
             check(view.StatusNowForVerification?.Devices.Length == 1 && sentBrightness,
                 "LN-16: LampsView loads device status, map, effects, and sends debounced lamps_set");
 
+            await view.PollNowForVerification();
+            Settings.NativeTheme = true; Settings.NativeMode = "dark"; ApplyAppearance();
             view.Measure(new Size(640, 600)); view.Arrange(new Rect(0, 0, 640, 600)); view.UpdateLayout();
             LaptopPicture(view, 640, 600, "lights-dark");
 

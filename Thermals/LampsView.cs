@@ -46,6 +46,7 @@ internal sealed class LampsView : ContentControl
     internal Func<bool> DynamicLightingOnForVerification;
     internal LampsStatusInfo StatusNowForVerification => status;
     internal Task RefreshNowForVerification() => RefreshAsync();
+    internal Task PollNowForVerification() => PollStateAsync();
     internal void SetBrightnessForVerification(int value) => brightnessSlider.Value = value;
 #endif
 

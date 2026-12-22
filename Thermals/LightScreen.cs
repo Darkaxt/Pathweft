@@ -92,8 +92,8 @@ internal sealed class LightScreen : IDisposable
         while (!cancel.IsCancellationRequested)
         {
             Request wanted = displayOn() ? Send(null, null) : null;
-            var strength = ThermalsSettings.Read();
-            long readAt = Stopwatch.GetTimestamp();
+            ThermalsSettings.Values strength = null;
+            long readAt = 0;
             var next = Ask;
             while (wanted != null && !cancel.IsCancellationRequested)
             {
@@ -104,7 +104,7 @@ internal sealed class LightScreen : IDisposable
                 if (colours == null) { next = Retry; break; }
                 if (wanted.Boost)
                 {
-                    if (Stopwatch.GetElapsedTime(readAt) >= Ask) { strength = ThermalsSettings.Read(); readAt = Stopwatch.GetTimestamp(); }
+                    if (strength == null || Stopwatch.GetElapsedTime(readAt) >= Ask) { strength = ThermalsSettings.Read(); readAt = Stopwatch.GetTimestamp(); }
                     Stronger(colours, strength);
                 }
                 var took = Stopwatch.GetElapsedTime(began);
