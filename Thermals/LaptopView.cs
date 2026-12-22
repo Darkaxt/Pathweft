@@ -1,4 +1,5 @@
 using System.Globalization;
+using System.IO;
 using System.Windows;
 using System.Windows.Automation;
 using System.Windows.Controls;
@@ -27,6 +28,8 @@ internal sealed partial class LaptopView : ContentControl
     readonly StackPanel groups = new();
     readonly Dictionary<string, FrameworkElement> controls = [];
     readonly StackPanel keyboardPanel = new();
+    Button fnHoldButton;
+    MenuItem[] fnHoldItems = [];
     string builtShape;
     LaptopInfo info;
     bool busy, filling;
@@ -171,7 +174,11 @@ internal sealed partial class LaptopView : ContentControl
         {
             var rows = new StackPanel();
             foreach (var s in LaptopClient.Switches.Where(s => s.Group == group))
-                if (info.Feature(s.Id) is { } f) rows.Children.Add(SwitchRow(s, f));
+                if (info.Feature(s.Id) is { } f)
+                {
+                    rows.Children.Add(SwitchRow(s, f));
+                    if (s.Id == "fn_lock") rows.Children.Add(BuildFnHoldRow());
+                }
             if (group == "Keyboard")
             {
                 if (info.PrecisionTouchpad && DisplayActions.TouchpadLocked() != null)
@@ -188,6 +195,45 @@ internal sealed partial class LaptopView : ContentControl
             if (group == "Display and graphics") BuildDisplay(rows);
             if (rows.Children.Count > 0) groups.Children.Add(Section(group, rows));
         }
+    }
+
+    FrameworkElement BuildFnHoldRow()
+    {
+        var menu = new ContextMenu();
+        var choices = new[] { ("ctrl", "Ctrl"), ("shift", "Shift"), ("alt", "Alt") };
+        fnHoldItems = choices.Select(c =>
+        {
+            var item = new MenuItem { Header = c.Item2, Tag = c.Item1, IsCheckable = true, StaysOpenOnClick = true };
+            item.Click += (_, _) => _ = SendFnHold();
+            menu.Items.Add(item);
+            return item;
+        }).ToArray();
+        fnHoldButton = new Button { Content = "Off", Width = 160, HorizontalContentAlignment = HorizontalAlignment.Left };
+        fnHoldButton.SetResourceReference(StyleProperty, "AuxiliaryAction");
+        AutomationProperties.SetName(fnHoldButton, "Release while held");
+        fnHoldButton.Click += (_, _) => { menu.PlacementTarget = fnHoldButton; menu.IsOpen = true; };
+        controls["fn_hold"] = fnHoldButton;
+        return Row("Release while held", fnHoldButton, "Temporarily turns Fn lock off while a chosen modifier key is held so it works with F1 to F12");
+    }
+
+    async Task SendFnHold()
+    {
+        // The helper listens to the keys, so this is its setting, not the service's.
+        ThermalsSettings.Set(ThermalsSettings.FnHoldKey, string.Join(",", fnHoldItems.Where(i => i.IsChecked).Select(i => (string)i.Tag)));
+        ShowFnHold();
+        // A helper with the Start menu or Win+E has its key hook already and sees the file change.
+        if (Settings.Profile != null || Settings.OwnStartMenu || Settings.TakeWinE) return;
+        try { await Agent.ApplyAsync(Environment.ProcessPath); }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or System.Security.SecurityException or InvalidOperationException or System.ComponentModel.Win32Exception) { Say(ex.Message, "RiskHigh"); }
+    }
+
+    void ShowFnHold()
+    {
+        if (fnHoldButton == null) return;
+        string[] hold = ThermalsSettings.Read().FnHold.Split(',');
+        foreach (var item in fnHoldItems) item.IsChecked = hold.Contains((string)item.Tag, StringComparer.OrdinalIgnoreCase);
+        var names = fnHoldItems.Where(i => i.IsChecked).Select(i => (string)i.Header).ToArray();
+        fnHoldButton.Content = names.Length == 0 ? "Off" : string.Join(", ", names);
     }
 
     FrameworkElement SwitchRow(LaptopClient.Switch s, LaptopFeatureInfo f)
@@ -380,6 +426,7 @@ internal sealed partial class LaptopView : ContentControl
             if (controls.GetValueOrDefault("refresh_rate") is ComboBox { IsDropDownOpen: false } rate && DisplayActions.Rates() is { } rates)
                 rate.SelectedItem = rate.Items.Cast<Choice>().FirstOrDefault(c => c.Id == rates.Now.ToString(CultureInfo.InvariantCulture));
             ShowSource(now.Config);
+            ShowFnHold();
             ShowKeyboard();
             ShowPreset();
         }
@@ -419,7 +466,12 @@ internal sealed partial class LaptopView : ContentControl
         return answer;
     }
 
-    void Say(string text, string tone) { result.Children.Clear(); result.Children.Add(PerformanceDetailBar.Chip(text, tone)); }
+    void Say(string text, string tone)
+    {
+        result.Children.Clear();
+        foreach (string line in (text ?? "").Split('\n', StringSplitOptions.RemoveEmptyEntries))
+            result.Children.Add(PerformanceDetailBar.Chip(line, tone));
+    }
 
     int Choose(string question, string detail, params string[] buttons)
     {

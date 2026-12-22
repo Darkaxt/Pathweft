@@ -54,7 +54,7 @@ internal static partial class McpTools
         mode = l.Mode, modes = l.Modes, power_source = l.Source, other_tools = l.Tools,
         switches = l.Features.Select(f => new { id = f.Id, name = LaptopClient.Of(f.Id)?.Name ?? f.Id, state = f.State, states = f.States, restart_pending = f.Restart }).ToArray(),
         presets = l.Config.Presets.Select(p => new { name = p.Name, chosen = p.Id == l.Config.ActivePreset?.Id, limits = p.Values, fan_table = p.FanTable, full_speed = p.FullSpeed }).ToArray(),
-        preset_state = l.PresetState, keep_preset = l.Config.KeepPreset, allow_on_battery = l.Config.AllowOnBattery,
+        preset_state = l.PresetState, preset_failed = l.PresetFailed, preset_unverified = l.PresetUnverified ?? [], keep_preset = l.Config.KeepPreset, allow_on_battery = l.Config.AllowOnBattery,
         limits = l.Limits.Select(x => new { id = x.Id, name = LaptopClient.LimitName(x.Id), value = x.Value, min = x.Steps.Length > 0 ? x.Steps[0] : x.Min, max = x.Steps.Length > 0 ? x.Steps[^1] : x.Max }).ToArray(),
         last_error = l.Error
     };
@@ -67,6 +67,7 @@ internal static partial class McpTools
         string setting, before, after;
         Func<Task<LaptopAnswer>> send;
         Func<LaptopInfo, bool> done;
+        bool wroteHardware = true;
         if (mode != null)
         {
             if (!now.Modes.Contains(mode)) throw new ArgumentException("mode must be one of " + string.Join(", ", now.Modes));
@@ -84,10 +85,16 @@ internal static partial class McpTools
         }
         else
         {
-            var p = now.Config.Presets.FirstOrDefault(x => string.Equals(x.Name, preset, StringComparison.OrdinalIgnoreCase)) ?? throw new ArgumentException("preset must be one of " + string.Join(", ", now.Config.Presets.Select(x => x.Name)));
+            var matches = now.Config.Presets.Where(x => string.Equals(x.Name, preset, StringComparison.OrdinalIgnoreCase)).ToArray();
+            if (matches.Length == 0) throw new ArgumentException("preset must be one of " + string.Join(", ", now.Config.Presets.Select(x => x.Name)));
+            if (matches.Length > 1) throw new ArgumentException($"More than one preset is named \"{preset}\" (ids: {string.Join(", ", matches.Select(x => x.Id))}). Rename one first.");
+            var p = matches[0];
             bool live = now.Mode == "custom" && now.Holder == null;
+            wroteHardware = live;
             (setting, before, after) = (live ? "Custom preset, written to the laptop" : "Custom preset", now.Config.ActivePreset?.Name ?? "none", p.Name);
-            send = () => LaptopClient.PresetAsync(new { action = live ? "apply" : "choose", id = p.Id }, CancellationToken.None);
+            send = () => LaptopClient.PresetAsync(live
+                ? (object)new { action = "apply", id = p.Id, revision = p.Revision }
+                : new { action = "choose", id = p.Id, revision = p.Revision, write = false }, CancellationToken.None);
             done = l => l.Config.Active == p.Id && (!live || l.PresetState == "applied");
             if (live) before += now.PresetState == "applied" ? " (in the laptop)" : " (not in the laptop)";
         }
@@ -100,10 +107,22 @@ internal static partial class McpTools
                 var answer = await send();
                 if (answer == null) return new("Unknown", LaptopClient.Pipe.LastError ?? "The hardware service did not answer.", null);
                 var l = answer.Info ?? await LaptopClient.StatusAsync(CancellationToken.None, fresh: true);
-                object state = l is { Supported: true } ? new { mode = l.Mode, switches = l.Features.ToDictionary(f => f.Id, f => f.State), preset = l.Config.ActivePreset?.Name, preset_state = l.PresetState } : null;
+                object state = l is { Supported: true } ? new { mode = l.Mode, switches = l.Features.ToDictionary(f => f.Id, f => f.State), preset = l.Config.ActivePreset?.Name, preset_state = l.PresetState, preset_failed = l.PresetFailed, preset_unverified = l.PresetUnverified ?? [] } : null;
                 if (answer.NeedsRestart) return new("Accepted", "The change applies after a restart, which the owner does.", state);
-                if (!answer.Done) return new(answer.Outcome == "failed" && l?.PresetState == "partial" ? "Partly applied" : "Not applied", answer.Message ?? "The laptop refused the change.", state);
-                return l is { Supported: true } && done(l) ? new("Confirmed", answer.Message ?? "Read back from the laptop.", state) : new("Accepted", "The laptop took the change; it could not be read back.", state);
+                if (!answer.Done)
+                {
+                    if (answer.Outcome == "failed" && l?.PresetState == "partial" && l.PresetFailed.Length > 0)
+                        return new("Partly applied", "In the laptop, except " + string.Join(", ", l.PresetFailed.Select(LaptopClient.LimitName)) + ".", state);
+                    return new(answer.Outcome == "failed" && l?.PresetState == "partial" ? "Partly applied" : "Not applied", answer.Message ?? "The laptop refused the change.", state);
+                }
+                if (preset != null && !wroteHardware)
+                    return new("Confirmed", "Saved as the active Custom preset.", state);
+                if (preset != null && l?.PresetState == "partial")
+                {
+                    if (l.PresetFailed.Length > 0) return new("Partly applied", "In the laptop, except " + string.Join(", ", l.PresetFailed.Select(LaptopClient.LimitName)) + ".", state);
+                    if (l.PresetUnverified is { Length: > 0 } unv) return new("Accepted", "Set; " + string.Join(", ", unv.Select(LaptopClient.LimitName)) + " could not be checked.", state);
+                }
+                return l is { Supported: true } && done(l) ? new("Confirmed", answer.Message ?? (preset != null ? "In the laptop." : "Read back from the laptop."), state) : new("Accepted", "The laptop took the change; it could not be read back.", state);
             }
             catch (Exception ex) when (ex is InvalidOperationException or OperationCanceledException) { return new("Unknown", ex.Message, null); }
         }, token), cancel);

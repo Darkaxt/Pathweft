@@ -77,7 +77,7 @@ public static class Agent
     }
     /// Whether the helper has anything to do: Win+E, the Start menu, the taskbar thermals readout or its alerts.
     internal static bool IsRunningHere => stop != null;
-    internal static bool Wanted=>Settings.TakeWinE||Settings.OwnStartMenu||Thermals.ThermalsSettings.Read() is {Readout:true} or {Alerts:true} or {CoolerHotkeys:true} or {Rtss:true} or {CoolerAccent:true};
+    internal static bool Wanted=>Settings.TakeWinE||Settings.OwnStartMenu||Thermals.ThermalsSettings.Read() is {Readout:true} or {Alerts:true} or {CoolerHotkeys:true} or {Rtss:true} or {CoolerAccent:true} or {FnHold.Length:>0};
     /// THERM-06: the readout menu's "Start with Windows" is the helper's own sign-in entry (no UAC prompt).
     internal static bool StartsWithWindows=>OwnsStartup;
     internal static void SetStartsWithWindows(bool on)
@@ -187,8 +187,9 @@ public static class Agent
         if(!first){single.Dispose();single=null;return 0;}
         stop=new EventWaitHandle(false,EventResetMode.AutoReset,StopEventName);
         ready=new EventWaitHandle(false,EventResetMode.ManualReset,ReadyEventName);
-        bool startMenu=Settings.OwnStartMenu,keys=Settings.TakeWinE||startMenu;
         var thermals=Thermals.ThermalsSettings.Read();
+        bool startMenu=Settings.OwnStartMenu,keys=Settings.TakeWinE||startMenu||thermals.FnHold.Length>0;
+        Thermals.LaptopFnHold.Use(thermals.FnHold);
         if(startMenu)
         {
             // the menu follows Pathweft's colours (the whole palette, as the main window has it, and its changes);
@@ -228,6 +229,7 @@ public static class Agent
                 if (!startMenu) Appearance.Initialize();
                 Thermals.ThermalsHost.Start();
             }
+            Thermals.LaptopFnHold.Use(Thermals.ThermalsSettings.Read().FnHold); // LN-13
         });
         // THERM-43: the cooler's hotkeys, on this UI thread too.
         if(thermals.CoolerHotkeys)Thermals.CoolerHotkeys.Start();
@@ -239,6 +241,7 @@ public static class Agent
             ready.Reset();
             if(hookThread!=null){PostThreadMessage(hookThreadId,0x12,IntPtr.Zero,IntPtr.Zero);hookThread.Join(2000);} // WM_QUIT: unhooked on their thread
             accentWatcher.Dispose();
+            Thermals.LaptopFnHold.Use("");
             Thermals.ThermalsHost.Stop();Thermals.CoolerHotkeys.Stop();Thermals.QuickControlsHotkeys.Stop();StartMenu.StartMenuHost.Stop();waiting.Unregister(null);stop.Dispose();ready.Dispose();
             File.Delete(OwnerPath);
             single.ReleaseMutex();single.Dispose();Log("stopped");
@@ -252,6 +255,11 @@ public static class Agent
     internal static bool Matches(bool windows,bool control,bool alt,bool shift)=>windows&&!control&&!alt&&!shift;
     static IntPtr Hook(int code,IntPtr message,IntPtr data)
     {
+        if(code>=0 && Thermals.LaptopFnHold.Current is { } fnHold)
+        {
+            bool down=message==(IntPtr)0x100||message==(IntPtr)0x104,up=message==(IntPtr)0x101||message==(IntPtr)0x105;
+            if(down||up)fnHold.OnKey(Marshal.ReadInt32(data),down);
+        }
         if(code>=0&&Settings.OwnStartMenu)
         {
             bool pressed=message==(IntPtr)0x100||message==(IntPtr)0x104,released=message==(IntPtr)0x101||message==(IntPtr)0x105;

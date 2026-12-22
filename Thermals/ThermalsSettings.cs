@@ -12,6 +12,7 @@ internal static class ThermalsSettings
     internal const string FileName = "thermals.txt";
     internal static string FilePath => Path.Combine(Settings.Dir, FileName);
     static readonly object gate = new();
+    internal const string FnHoldKey = "fnhold";
 
     internal static readonly string[] DefaultMetrics = ["cpu.temp", "cpu.load", "gpu.temp", "gpu.load", "cooler.speed"];
 
@@ -25,7 +26,9 @@ internal static class ThermalsSettings
         // THERM-43: the cooler's hotkeys (off by default) and their shortcuts (THRM's defaults).
         bool CoolerHotkeys = false, string HotkeyGear = FileExplorer.Thermals.CoolerHotkeys.GearDefault, string HotkeyAuto = FileExplorer.Thermals.CoolerHotkeys.AutoDefault,
         string HotkeyCurve = FileExplorer.Thermals.CoolerHotkeys.CurveDefault,
-        bool Rtss = false, int RtssInterval = 1000, bool RtssCustom = false, int RtssX = 0, int RtssY = 0, bool CoolerAccent = false)
+        bool Rtss = false, int RtssInterval = 1000, bool RtssCustom = false, int RtssX = 0, int RtssY = 0, bool CoolerAccent = false,
+        // LN-13: ctrl, shift, alt: while one is held, Fn lock is released. The helper listens; empty is off.
+        string FnHold = "")
     {
         internal (int Warn, int Hot)? Thresholds(string metric) => metric switch
         {
@@ -57,7 +60,8 @@ internal static class ThermalsSettings
             Bool("coolerhotkeys", false), Shortcut(CoolerHotkeys.GearKey, CoolerHotkeys.GearDefault), Shortcut(CoolerHotkeys.AutoKey, CoolerHotkeys.AutoDefault),
             Shortcut(CoolerHotkeys.CurveKey, CoolerHotkeys.CurveDefault), Bool("rtss", false),
             Int("rtssinterval", 1000, 0, int.MaxValue) is 250 or 500 or 1000 or 2000 ? Int("rtssinterval", 1000, 0, int.MaxValue) : 1000,
-            Bool("rtsscustom", false), Int("rtssx", 0, -1000, 1000), Int("rtssy", 0, -1000, 1000), Bool("cooleraccent", false));
+            Bool("rtsscustom", false), Int("rtssx", 0, -1000, 1000), Int("rtssy", 0, -1000, 1000), Bool("cooleraccent", false),
+            map.TryGetValue(FnHoldKey, out var hold) ? string.Join(",", hold.Split(',', StringSplitOptions.TrimEntries).Where(k => k is "ctrl" or "shift" or "alt").Distinct()) : "");
         // THRM normalizeHotkeyConfig: a shortcut that doesn't parse goes back to its default.
         string Shortcut(string name, string fallback) => map.TryGetValue(name, out var s) && CoolerHotkeys.Parse(s) != null ? s : fallback;
     }

@@ -53,10 +53,12 @@ internal sealed partial class QuickControlsController
             {
                 // Outside Custom mode, or while the toolkit runs, picking a preset only makes it the one to use.
                 bool live = l.Mode == "custom" && l.Holder == null;
-                Task Use(string id, CancellationToken ct) => SendLaptopAsync(new { action = live ? "apply" : "choose", id }, true, ct);
+                Task Use(LaptopPresetInfo p, CancellationToken ct) => SendLaptopAsync(live
+                    ? (object)new { action = "apply", id = p.Id, revision = p.Revision }
+                    : new { action = "choose", id = p.Id, revision = p.Revision, write = false }, true, ct);
                 bool applied = l.PresetState is "applied" or "partial";
-                Add("laptop.preset", "\uE9E9", "Custom preset", c.ActivePreset.Name, applied, ct => Use(c.ActivePreset.Id, ct),
-                    c.Presets.Select(p => new QuickControlChoice(p.Id, p.Name, p.Id == c.Active, ct => Use(p.Id, ct))).ToArray());
+                Add("laptop.preset", "\uE9E9", "Custom preset", c.ActivePreset.Name, applied, ct => Use(c.ActivePreset, ct),
+                    c.Presets.Select(p => new QuickControlChoice(p.Id, p.Name, p.Id == c.Active, ct => Use(p, ct))).ToArray());
             }
             foreach (var (tile, glyph, label, id, on, off) in LaptopSwitches)
             {

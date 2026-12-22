@@ -65,6 +65,11 @@ internal sealed class FakeLenovoHost(string file) : ILenovoHost
         {
             if (state["fail"] is JsonArray refused && refused.Any(f => (string)f == key)) throw new InvalidOperationException(key + " was refused (fake)");
             if (method != "NotifyDGPUStatus" && method != "SetLightControlOwner" && !wmi.ContainsKey(key)) throw new WmiUnavailableException($"{cls} has no {method}");
+            if (state["ignore"] is JsonArray ignored && (ignored.Any(f => (string)f == method) || ignored.Any(f => (string)f == key)))
+            {
+                lock (sync) File.AppendAllText(file + ".log", $"{cls}.{method} " + string.Join(" ", inputs.Select(i => i.Name + "=" + i.Value)) + "\n");
+                return output == null ? null : 1;
+            }
             Change($"{cls}.{method} " + string.Join(" ", inputs.Select(i => i.Name + "=" + i.Value)), s =>
             {
                 var target = (JsonObject)s["wmi"];

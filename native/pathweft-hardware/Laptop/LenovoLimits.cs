@@ -142,6 +142,23 @@ internal sealed class LenovoLimits(LenovoIo io, LenovoCapabilities has)
         return failed;
     }
 
+    /// Compares readable limits against the effective wanted values; adds mismatches to failed and unreadable ones to unverified.
+    public void Verify(IReadOnlyDictionary<string, int> values, List<string> failed, List<string> unverified)
+    {
+        foreach (var limit in Read())
+        {
+            if (failed.Contains(limit.Id)) continue;
+            int? wanted = values.TryGetValue(limit.Id, out int v) ? v : limit.Default;
+            if (wanted is not int target) continue;
+            int effective = limit.Fit(target);
+            try
+            {
+                if (Current(limit.Id) != effective) failed.Add(limit.Id);
+            }
+            catch (Exception ex) when (LenovoIo.Failed(ex)) { unverified.Add(limit.Id); }
+        }
+    }
+
     /// The older interface's limits stay in force outside Custom, so the new mode's own values are written back
     /// (RestoreDefaultsLegacyAsync). The current interface keeps them per mode.
     public void Restore(int mode)

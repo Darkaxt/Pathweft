@@ -4,6 +4,8 @@ using System.Text.Json;
 
 namespace Pathweft.Hardware.Laptop;
 
+internal sealed class LaptopSaveException(string message) : Exception(message);
+
 internal sealed partial class LaptopControl
 {
     private static readonly TimeSpan Fresh = TimeSpan.FromSeconds(1);
@@ -20,6 +22,7 @@ internal sealed partial class LaptopControl
                 return Run(() => Status(again));
             case "laptop_set": return Run(() => Changed(() => Set(r)));
             case "laptop_preset": return Run(() => Changed(() => Preset(r)));
+            case "laptop_hold": return Run(() => { HandleFnHold(Flag(r, "down") == true); return new { ok = true }; });
             // Verification only (the fake host): the service's power events.
             case "laptop_resume" when polled: Resume(); return new { ok = true };
             default: throw new RequestException("unknown op");
@@ -53,6 +56,7 @@ internal sealed partial class LaptopControl
         (string outcome, string message) result;
         try { result = change(); }
         catch (LaptopException ex) { result = ("refused", ex.Message); }
+        catch (LaptopSaveException ex) { result = ("failed", ex.Message); }
         catch (Exception ex) when (LenovoIo.Failed(ex)) { result = ("failed", ex.Message); log.Write("Laptop: a change failed: " + ex.Message); }
         return new { ok = true, result.outcome, result.message, status = Status(fresh: true) };
     }
@@ -78,7 +82,7 @@ internal sealed partial class LaptopControl
         // On the older interface it also puts the new mode's own limits back after a preset applied by hand.
         Safe("the power mode", () => { ModeEvent(); return true; }, false);
         source = Safe("the power source", Source, source);
-        Safe("the running tools", Holder, null);
+        Safe("the running tools", () => { CheckHolder(); return true; }, false);
         var preset = config.ActivePreset;
         if (fresh || slowAt == 0 || Stopwatch.GetElapsedTime(slowAt) >= SlowEvery)
         {
@@ -102,10 +106,12 @@ internal sealed partial class LaptopControl
             config = new
             {
                 allow_on_battery = config.AllowOnBattery, keep_preset = config.KeepPreset, source_rule = config.SourceRule, adapter_mode = config.AdapterMode,
-                battery_mode = config.BatteryMode, windows_mode = config.WindowsMode, windows = config.Windows, active = config.Active, presets = config.Presets,
+                battery_mode = config.BatteryMode, windows_mode = config.WindowsMode, windows = config.Windows, active = config.Active,
+                presets = config.Presets.Select(p => new { id = p.Id, name = p.Name, values = p.Values, fan_table = p.FanTable, full_speed = p.FullSpeed, revision = p.Revision() }).ToArray(),
             },
-            preset_state = applied is { } a ? (a.Failed.Length > 0 ? "partial" : a.Id == preset?.Id ? "applied" : "other") : mode != "custom" ? "outside_custom" : tools.Length > 0 && config.KeepPreset ? "held" : "not_applied",
+            preset_state = applied is { } a ? (a.Failed.Length > 0 || a.Unverified.Length > 0 ? "partial" : a.Id == preset?.Id ? "applied" : "other") : mode != "custom" ? "outside_custom" : tools.Length > 0 && config.KeepPreset ? "held" : "not_applied",
             preset_failed = applied?.Failed ?? [],
+            preset_unverified = applied?.Unverified ?? [],
             last_error = lastError,
         });
     }
@@ -136,7 +142,12 @@ internal sealed partial class LaptopControl
         }
         if (r.TryGetProperty("keyboard", out var lights) && lights.ValueKind == JsonValueKind.Object)
         {
-            if (keyboard.Set(lights, config.Zones) is { } zones) { config.Zones = zones; Save(); }
+            if (keyboard.Set(lights, config.Zones) is { } zones)
+            {
+                var next = config.Clone();
+                next.Zones = zones;
+                Commit(next, "The keyboard backlight was set");
+            }
             log.Write("Laptop: the keyboard backlight was set.");
             return ("applied", null);
         }
@@ -145,6 +156,7 @@ internal sealed partial class LaptopControl
 
     private (string, string) SetFeature(LaptopFeature feature, string value)
     {
+        if (feature.Id == "fn_lock") { fnHeld = false; fnHoldDue = 0; } // the choice made by hand stands
         string before = feature.Get();
         if (before == value) return ("applied", null);
         feature.Set(value);
@@ -185,9 +197,10 @@ internal sealed partial class LaptopControl
         // Turning the rule on does not change the mode by itself: it acts from the next change of the power source. Read before
         // anything is kept, so a firmware that does not answer leaves the settings as they were.
         if (ruleOn) next.LastSource = Source();
-        if (!Automatic) lastAc = host.SystemPower().Ac;
-        config = next;
-        Save();
+        bool wasAuto = Automatic;
+        Commit(next);
+        if (!wasAuto) lastAc = host.SystemPower().Ac;
+        if (!config.SourceRule) deferredSource = null;
         if (!config.KeepPreset && !config.WindowsMode) { watch?.Dispose(); watch = null; }
         string holder = Holder();
         if ((keepOn || windowsOn || ruleOn) && holder != null) return ("waiting", holder + " is running; this starts when it is closed.");
@@ -217,41 +230,84 @@ internal sealed partial class LaptopControl
                 var known = limits.Read().ToDictionary(l => l.Id);
                 wanted.Values = (wanted.Values ?? new()).Where(v => known.ContainsKey(v.Key)).ToDictionary(v => v.Key, v => known[v.Key].Fit(v.Value));
                 LaptopConfig.Clean(wanted);
-                int at = config.Presets.FindIndex(x => x.Id == wanted.Id);
-                if (at < 0 && config.Presets.Count >= LaptopConfig.MaxPresets) throw new LaptopException($"There is room for {LaptopConfig.MaxPresets} presets.");
-                if (at < 0) { config.Presets.Add(wanted); config.Active = wanted.Id; } else config.Presets[at] = wanted;
-                if (applied?.Id == wanted.Id) applied = ("", applied.Value.Failed); // what is in the firmware is its earlier version
-                Save();
+                var next = config.Clone();
+                int at = next.Presets.FindIndex(x => x.Id == wanted.Id);
+                if (at < 0 && next.Presets.Count >= LaptopConfig.MaxPresets) throw new LaptopException($"There is room for {LaptopConfig.MaxPresets} presets.");
+                if (at < 0) { next.Presets.Add(wanted); next.Active = wanted.Id; } else next.Presets[at] = wanted;
+                Commit(next);
+                if (applied?.Id == wanted.Id) applied = ("", applied.Value.Failed, applied.Value.Unverified); // what is in the firmware is its earlier version
                 return ("saved", null);
             case "delete":
-                config.Presets.Remove(Find());
-                config.Normalize();
-                Save();
+                var delTarget = Find();
+                var afterDel = config.Clone();
+                afterDel.Presets.RemoveAll(p => p.Id == delTarget.Id);
+                afterDel.Normalize();
+                Commit(afterDel);
                 return ("saved", null);
             case "choose":
-                config.Active = Find().Id;
-                Save();
-                return config.KeepPreset && ModeNow() == "custom" && Holder() == null && applied?.Id != config.Active ? ApplyActive() : ("saved", null);
+                var chooseTarget = Find();
+                if (Text(r, "revision") is string chooseRev && !string.Equals(chooseRev, chooseTarget.Revision(), StringComparison.OrdinalIgnoreCase))
+                    throw new LaptopException("The preset changed since; look at it again.");
+                bool? wantWrite = Flag(r, "write");
+                bool willWrite = config.KeepPreset && ModeNow() == "custom" && Holder() == null && applied?.Id != chooseTarget.Id;
+                if (wantWrite == false && willWrite)
+                    throw new LaptopException("The laptop is in Custom mode now, so this would also write the preset; confirm again.");
+                if (wantWrite == true && !willWrite)
+                {
+                    if (Holder() is string h) throw new LaptopException($"{h} is running and writes its own preset. Close it first.");
+                    if (ModeNow() != "custom") throw new LaptopException("The laptop is not in Custom mode.");
+                }
+                var afterChoose = config.Clone();
+                afterChoose.Active = chooseTarget.Id;
+                Commit(afterChoose);
+                return willWrite ? ApplyActive() : ("saved", null);
             case "apply":
-                if (id != null) { config.Active = Find().Id; Save(); }
-                if (config.ActivePreset == null) throw new LaptopException("There is no preset to apply.");
+                var applyTarget = id != null ? Find() : config.ActivePreset ?? throw new LaptopException("There is no preset to apply.");
+                if (Text(r, "revision") is string applyRev && !string.Equals(applyRev, applyTarget.Revision(), StringComparison.OrdinalIgnoreCase))
+                    throw new LaptopException("The preset changed since; look at it again.");
                 if (Holder() is string holder) throw new LaptopException($"{holder} is running and writes its own preset. Close it first.");
                 if (ModeNow() != "custom") throw new LaptopException("The laptop is not in Custom mode.");
+                if (id != null && config.Active != applyTarget.Id)
+                {
+                    var afterApplyChoose = config.Clone();
+                    afterApplyChoose.Active = applyTarget.Id;
+                    Commit(afterApplyChoose);
+                }
                 return ApplyActive();
             case "import":
                 var found = LaptopConfig.FromToolkit(Text(r, "text") ?? "");
                 var allowed = limits.Read().ToDictionary(l => l.Id);
-                found = found.Take(LaptopConfig.MaxPresets - config.Presets.Count).ToList();
-                if (found.Count == 0) throw new LaptopException($"There is room for {LaptopConfig.MaxPresets} presets.");
-                foreach (var preset in found)
+                var afterImport = config.Clone();
+                if (afterImport.Presets.Count >= LaptopConfig.MaxPresets) throw new LaptopException($"There is room for {LaptopConfig.MaxPresets} presets.");
+                var report = new List<string>();
+                foreach (var item in found)
                 {
-                    preset.Values = preset.Values.Where(v => allowed.ContainsKey(v.Key)).ToDictionary(v => v.Key, v => allowed[v.Key].Fit(v.Value));
-                    preset.Name = Unique(preset.Name);
-                    config.Presets.Add(preset);
+                    var preset = item.Preset;
+                    if (afterImport.Presets.Count >= LaptopConfig.MaxPresets)
+                    {
+                        report.Add($"{preset.Name}: skipped (no free place)");
+                        continue;
+                    }
+                    var dropped = preset.Values.Keys.Where(k => !allowed.ContainsKey(k)).ToList();
+                    var fitted = new Dictionary<string, int>();
+                    var moved = new List<string>();
+                    foreach (var (k, v) in preset.Values)
+                    {
+                        if (!allowed.TryGetValue(k, out var lim)) continue;
+                        int fit = lim.Fit(v);
+                        fitted[k] = fit;
+                        if (fit != v) moved.Add(k);
+                    }
+                    preset.Values = fitted;
+                    if (dropped.Count > 0) item.Notes.Add("left out: " + string.Join(", ", dropped));
+                    if (moved.Count > 0) item.Notes.Add("adjusted: " + string.Join(", ", moved));
+                    preset.Name = Unique(afterImport.Presets, preset.Name);
+                    afterImport.Presets.Add(preset);
+                    report.Add(item.Notes.Count == 0 ? $"{preset.Name}: imported" : $"{preset.Name}: imported ({string.Join("; ", item.Notes)})");
                 }
-                config.Normalize();
-                Save();
-                return ("saved", found.Count == 1 ? "1 preset imported." : $"{found.Count} presets imported.");
+                afterImport.Normalize();
+                Commit(afterImport);
+                return ("saved", string.Join("\n", report));
             default: throw new LaptopException("action is save, delete, choose, apply or import.");
         }
     }
@@ -262,10 +318,10 @@ internal sealed partial class LaptopControl
         return (applied?.Failed.Length > 0 ? "failed" : "applied", lastError);
     }
 
-    private string Unique(string name)
+    private static string Unique(List<LaptopPreset> presets, string name)
     {
         string wanted = name;
-        for (int n = 2; config.Presets.Any(p => p.Name == wanted); n++) wanted = $"{name} {n}";
+        for (int n = 2; presets.Any(p => p.Name == wanted); n++) wanted = $"{name} {n}";
         return wanted;
     }
 }

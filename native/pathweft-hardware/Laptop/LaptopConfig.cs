@@ -1,5 +1,7 @@
 // LN-03, LN-04 (docs/LENOVO.md): the laptop settings (laptop.json in the service's data folder) and the import of Lenovo Legion
 // Toolkit's saved presets (its godmode.json, GodModeSettings.cs at ab16eb1b).
+using System.Security.Cryptography;
+using System.Text;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 
@@ -14,6 +16,13 @@ internal sealed class LaptopPreset
     /// Ten levels (1..10); null keeps the fans' table as it is.
     public int[] FanTable { get; set; }
     public bool FullSpeed { get; set; }
+
+    /// Short hash of the preset's content so choose and apply can verify the user saw the same preset.
+    public string Revision()
+    {
+        string canonical = $"{Name}|{string.Join(",", (Values ?? new()).OrderBy(v => v.Key).Select(v => v.Key + "=" + v.Value))}|{string.Join(",", FanTable ?? [])}|{FullSpeed}";
+        return Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(canonical)))[..8].ToLowerInvariant();
+    }
 }
 
 internal sealed class LaptopConfig
@@ -90,29 +99,44 @@ internal sealed class LaptopConfig
         ("GPUConfigurableTGP", "gpu_tgp"), ("GPUTemperatureLimit", "gpu_temp"), ("GPUTotalProcessingPowerTargetOnAcOffsetFromBaseline", "gpu_offset"), ("GPUToCPUDynamicBoost", "gpu_to_cpu"),
     ];
 
+    internal sealed record ImportedPreset(LaptopPreset Preset, List<string> Notes);
+
     /// The toolkit's presets; the one active there first.
-    public static List<LaptopPreset> FromToolkit(string text)
+    public static List<ImportedPreset> FromToolkit(string text)
     {
         JsonObject root;
         try { root = JsonNode.Parse(text) as JsonObject; }
         catch (JsonException) { root = null; }
         if (root?["Presets"] is not JsonObject presets) throw new LaptopException("The toolkit's preset file could not be read.");
         string active = root["ActivePresetId"] is JsonValue a && a.TryGetValue(out string id) ? id : null;
-        var found = new List<LaptopPreset>();
-        foreach (var (key, node) in presets.OrderByDescending(p => p.Key == active).Take(MaxPresets))
+        var found = new List<ImportedPreset>();
+        foreach (var (key, node) in presets.OrderByDescending(p => p.Key == active))
         {
             if (node is not JsonObject p) continue;
+            var notes = new List<string>();
             var preset = new LaptopPreset { Name = p["Name"] is JsonValue n && n.TryGetValue(out string name) ? name : null };
             foreach (var (theirs, ours) in Names)
                 if (p[theirs] is JsonObject limit && limit["Value"] is JsonValue v && v.TryGetValue(out int value)) preset.Values.TryAdd(ours, value);
             if (p["FanTable"] is JsonObject fans)
             {
-                var table = Enumerable.Range(0, 10).Select(i => fans["FSS" + i] is JsonValue s && s.TryGetValue(out int level) ? level : 0).ToArray();
-                // The older interface allows level 0 at the cool points; Pathweft's lowest is 1.
-                preset.FanTable = table.Select((l, i) => Math.Clamp(l, Cooler.LaptopFollow.Minimum[i], 10)).ToArray();
+                var raw = new int[10];
+                bool valid = true;
+                for (int i = 0; i < 10; i++)
+                {
+                    if (fans["FSS" + i] is JsonValue s && s.TryGetValue(out int level) && level is >= 0 and <= 10) raw[i] = level;
+                    else { valid = false; break; }
+                }
+                if (!valid) notes.Add("fan table left out");
+                else
+                {
+                    // The older interface allows level 0 at the cool points; Pathweft's lowest is 1.
+                    var fitted = raw.Select((l, i) => Math.Clamp(l, Cooler.LaptopFollow.Minimum[i], 10)).ToArray();
+                    if (!fitted.SequenceEqual(raw)) notes.Add("fan table adjusted");
+                    preset.FanTable = fitted;
+                }
             }
             preset.FullSpeed = p["FanFullSpeed"] is JsonValue f && f.TryGetValue(out bool full) && full;
-            found.Add(Clean(preset));
+            found.Add(new(Clean(preset), notes));
         }
         return found.Count > 0 ? found : throw new LaptopException("The toolkit has no saved preset.");
     }

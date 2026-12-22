@@ -71,7 +71,7 @@ Stage S231 adds (toolkit: Controllers/SmartFnLockController.cs):
 
 | ID | Requirement |
 | --- | --- |
-| LN-13 | Fn lock released while a modifier is held. Under Fn lock in Settings, Laptop, a dropdown Release while held (Off by default; Ctrl; Shift; Alt; and their combinations as check items), shown only where Fn lock is supported. While Fn lock is on and a chosen key has been held for 180 ms, Fn lock goes off, so that key works with F1 to F12; releasing it puts Fn lock back within 150 ms. A shorter press changes nothing. Pathweft's helper listens on the key hook it already has and the hardware service writes; Fn lock comes back on by itself when the helper stops, crashes or loses the release (sleep, lock screen, an elevated prompt), and one turned off by hand meanwhile stays off. It waits while Lenovo Legion Toolkit or Vantage runs (LN-08), and the held changes are not logged one by one. Acceptance (thermals scenario, fake firmware, keys fed to the handler and never sent to Windows): a 100 ms press writes nothing; a held key writes off, then on at release; a helper that goes silent gets it back on; Fn lock off writes nothing; the toolkit running writes nothing. |
+| LN-13 | Fn lock released while a modifier is held. Under Fn lock in Settings, Laptop, a dropdown Release while held (Off by default; Ctrl; Shift; Alt; and their combinations as check items), shown only where Fn lock is supported. While Fn lock is on and a chosen key has been held for 180 ms, Fn lock goes off, so that key works with F1 to F12; releasing it puts Fn lock back within 150 ms. A shorter press changes nothing. Pathweft's helper listens on the key hook it already has and the hardware service writes; Fn lock comes back on by itself when the helper stops, crashes or loses the release (sleep, lock screen, an elevated prompt), and one turned off by hand meanwhile stays off. The choice is a setting of the helper (thermals.txt, `fnhold`), read without the service. It waits while Lenovo Legion Toolkit or Vantage runs (LN-08), and the held changes are not logged one by one. Acceptance (thermals scenario, fake firmware, keys fed to the handler and never sent to Windows): a 100 ms press writes nothing; a held key writes off, then on at release; a helper that goes silent gets it back on; Fn lock off writes nothing; the toolkit running writes nothing. |
 
 Deferred to stage S232 (named, required): LN-12, the per-key keyboard effects editor (the toolkit's effect list per
 profile, key selection, import and export of its profile files); LN3 automation; LN4 Lenovo updates; LN5 parity.
@@ -85,11 +85,11 @@ old) or reads again:
 features:[{id, state, states:[...], restart}], limits:[{id, value, min, max, step, steps:[...], default}],
 fans:[{id, levels:[10 rpm], points:[10 °C]}], fan_table:[10], fan_minimum:[10], full_speed, keyboard:{kind:"white|zones|keys", ...},
 config:{allow_on_battery, keep_preset, source_rule, adapter_mode, battery_mode, windows_mode, windows:{quiet:"efficiency",...},
-active, presets:[{id, name, values:{limit id: value}, fan_table, full_speed}]}, preset_state, last_error}`.
+active, presets:[{id, name, values:{limit id: value}, fan_table, full_speed, revision}]}, preset_state, preset_failed, preset_unverified, last_error}`.
 
 `laptop_set` takes one of `mode`, `feature` with `value`, `keyboard` (object), or any of the config switches, and answers
 `{ok, outcome:"applied|saved|waiting|refused|failed", message, status}`. `laptop_preset` takes `action`
-(save, delete, choose, apply, import) with `preset`, `id` or `text`.
+(save, delete, choose, apply, import) with `preset`, `id`, `revision`, `write` or `text`. `laptop_hold` takes `{down: bool}` from the helper for LN-13.
 
 ### Rulings
 

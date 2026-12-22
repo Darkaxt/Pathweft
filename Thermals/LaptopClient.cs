@@ -83,12 +83,14 @@ internal static class LaptopClient
         => LaptopAnswer.Parse(await Pipe.RequestAsync("laptop_set", fields, cancel).ConfigureAwait(false));
     internal static async Task<LaptopAnswer> PresetAsync(object fields, CancellationToken cancel)
         => LaptopAnswer.Parse(await Pipe.RequestAsync("laptop_preset", fields, cancel).ConfigureAwait(false));
+    internal static async Task HoldAsync(bool down, CancellationToken cancel)
+        => await Pipe.RequestAsync("laptop_hold", new { down }, cancel).ConfigureAwait(false);
 }
 
 internal sealed record LaptopFeatureInfo(string Id, string State, string[] States, bool Restart);
 internal sealed record LaptopLimitInfo(string Id, int Value, int Min, int Max, int Step, int[] Steps, int? Default);
 internal sealed record LaptopFanInfo(int Id, int[] Levels, int[] Points);
-internal sealed record LaptopPresetInfo(string Id, string Name, Dictionary<string, int> Values, int[] FanTable, bool FullSpeed);
+internal sealed record LaptopPresetInfo(string Id, string Name, Dictionary<string, int> Values, int[] FanTable, bool FullSpeed, string Revision = null);
 /// Kind keys: Brightness 0..9, Profile, Logo (null without a logo light). Kind white: Level of Levels. Kind zones: Zones.
 internal sealed record LaptopKeyboardInfo(string Kind, int Brightness, int Profile, bool? Logo, int Level, int Levels, LaptopZonesInfo Zones);
 internal sealed record LaptopZonesInfo(string Effect, int Speed, int Brightness, string[] Colours)
@@ -101,9 +103,9 @@ internal sealed record LaptopConfigInfo(bool AllowOnBattery, bool KeepPreset, bo
 }
 
 internal sealed record LaptopInfo(bool Supported, string[] Modes, string Mode, string Source, string[] Tools, LaptopFeatureInfo[] Features, LaptopLimitInfo[] Limits, LaptopFanInfo[] Fans, int[] FanTable, int[] FanMinimum,
-    bool? FullSpeed, bool PresetsSupported, LaptopKeyboardInfo Keyboard, bool PrecisionTouchpad, LaptopConfigInfo Config, string PresetState, string[] PresetFailed, string Error)
+    bool? FullSpeed, bool PresetsSupported, LaptopKeyboardInfo Keyboard, bool PrecisionTouchpad, LaptopConfigInfo Config, string PresetState, string[] PresetFailed, string Error, string[] PresetUnverified = null)
 {
-    internal static readonly LaptopInfo None = new(false, [], null, null, [], [], [], [], null, [], null, false, null, false, null, null, [], null);
+    internal static readonly LaptopInfo None = new(false, [], null, null, [], [], [], [], null, [], null, false, null, false, null, null, [], null, []);
     internal LaptopFeatureInfo Feature(string id) => Features.FirstOrDefault(f => f.Id == id);
     /// The other tool that writes presets on the same events (LN-08), or null.
     internal string Holder => Tools.FirstOrDefault();
@@ -136,7 +138,7 @@ internal sealed record LaptopInfo(bool Supported, string[] Modes, string Mode, s
             Flag(r, "precision_touchpad"),
             new(Flag(c, "allow_on_battery"), Flag(c, "keep_preset"), Flag(c, "source_rule"), HardwareClient.Text(c, "adapter_mode"), HardwareClient.Text(c, "battery_mode"), Flag(c, "windows_mode"), windows,
                 HardwareClient.Text(c, "active"), List(c, "presets").Select(Preset).ToArray()),
-            HardwareClient.Text(r, "preset_state"), Texts(r, "preset_failed"), HardwareClient.Text(r, "last_error"));
+            HardwareClient.Text(r, "preset_state"), Texts(r, "preset_failed"), HardwareClient.Text(r, "last_error"), Texts(r, "preset_unverified"));
     }
 
     static LaptopPresetInfo Preset(JsonElement p)
@@ -144,7 +146,7 @@ internal sealed record LaptopInfo(bool Supported, string[] Modes, string Mode, s
         var values = new Dictionary<string, int>();
         if (Child(p, "values") is { ValueKind: JsonValueKind.Object } v)
             foreach (var x in v.EnumerateObject()) if (x.Value.ValueKind == JsonValueKind.Number && x.Value.TryGetInt32(out int n)) values[x.Name] = n;
-        return new(HardwareClient.Text(p, "id"), HardwareClient.Text(p, "name"), values, Ten(p, "fan_table"), Flag(p, "full_speed"));
+        return new(HardwareClient.Text(p, "id"), HardwareClient.Text(p, "name"), values, Ten(p, "fan_table"), Flag(p, "full_speed"), HardwareClient.Text(p, "revision"));
     }
 }
 

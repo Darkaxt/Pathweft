@@ -23,7 +23,7 @@ internal sealed partial class LaptopView
     readonly FanTableChart fanTable = new() { Height = 170, Margin = new(0, 4, 0, 0) };
     readonly StackPanel presetBody = new();
     StackPanel presetCard;
-    string limitShape, shownPreset;
+    string limitShape, shownPreset, draftId, draftName, draftBaseStamp;
     bool presetDirty;
 
 #if DEBUG
@@ -34,13 +34,15 @@ internal sealed partial class LaptopView
     internal CheckBox KeepForVerification => keep;
 #endif
 
-    LaptopPresetInfo Shown => info?.Config?.ActivePreset;
+    LaptopPresetInfo Shown => info?.Config?.Presets.FirstOrDefault(p => p.Id == draftId) ?? (presetDirty ? null : info?.Config?.ActivePreset);
+
+    static string PresetStamp(LaptopPresetInfo p) => p == null ? "" : p.Id + "|" + p.Name + "|" + string.Join(",", p.Values.OrderBy(v => v.Key).Select(v => v.Key + "=" + v.Value)) + "|" + string.Join(",", p.FanTable ?? []) + "|" + p.FullSpeed;
 
     void BuildPreset()
     {
         var tools = new WrapPanel();
         presetBox.MinWidth = 180; presetBox.Margin = new(0, 0, 8, 6);
-        Picked(presetBox, id => { if (id != Shown?.Id) { presetDirty = false; _ = Preset(new { action = "choose", id }); } });
+        Picked(presetBox, id => _ = PickPreset(id));
         tools.Children.Add(presetBox);
         foreach (var b in new[] { apply, save, undo, add, rename, copy, remove, importToolkit })
         {
@@ -53,12 +55,12 @@ internal sealed partial class LaptopView
         save.ToolTip = "Keeps the changes without writing them to the laptop";
         importToolkit.ToolTip = "Adds the presets saved in Lenovo Legion Toolkit";
         apply.Click += (_, _) => _ = ApplyPreset();
-        save.Click += (_, _) => _ = SavePreset(Edited());
-        undo.Click += (_, _) => { presetDirty = false; shownPreset = null; if (info != null) Show(info); };
+        save.Click += (_, _) => _ = SaveDraft(Edited());
+        undo.Click += (_, _) => { presetDirty = false; shownPreset = null; draftId = null; if (info != null) Show(info); };
         add.Click += (_, _) => _ = NewPreset(null);
         copy.Click += (_, _) => _ = NewPreset(Edited());
         rename.Click += (_, _) => _ = RenamePreset();
-        remove.Click += (_, _) => { if (Shown is { } p && Choose($"Delete the preset \"{p.Name}\"?", "The laptop keeps the values it has now.", "Delete", "Cancel") == 0) { presetDirty = false; _ = Preset(new { action = "delete", id = p.Id }); } };
+        remove.Click += (_, _) => { if (Shown is { } p && Choose($"Delete the preset \"{p.Name}\"?", "The laptop keeps the values it has now.", "Delete", "Cancel") == 0) { presetDirty = false; draftId = null; _ = Preset(new { action = "delete", id = p.Id }); } };
         importToolkit.Click += (_, _) => _ = ImportPresets();
         Switched(keep, "keep_preset");
         AutomationProperties.SetName(fullSpeed, "Fans at full speed");
@@ -77,20 +79,27 @@ internal sealed partial class LaptopView
     void PresetButtons()
     {
         var p = Shown;
+        bool hasDraft = p != null || presetDirty && draftId != null;
         bool held = info?.Holder != null, custom = info?.Mode == "custom";
         save.Visibility = undo.Visibility = presetDirty ? Visibility.Visible : Visibility.Collapsed;
         foreach (var b in new[] { rename, copy, remove }) b.Visibility = p != null ? Visibility.Visible : Visibility.Collapsed;
-        apply.Visibility = presetBody.Visibility = keep.Visibility = p != null ? Visibility.Visible : Visibility.Collapsed;
+        apply.Visibility = presetBody.Visibility = keep.Visibility = hasDraft ? Visibility.Visible : Visibility.Collapsed;
         apply.IsEnabled = custom && !held;
         importToolkit.Visibility = LaptopClient.ToolkitPresets is { } file && File.Exists(file) ? Visibility.Visible : Visibility.Collapsed;
         presetState.Children.Clear();
-        if (p == null) return;
+        if (!hasDraft) return;
         void Chip(string text, string tone) => presetState.Children.Add(PerformanceDetailBar.Chip(text, tone));
         if (presetDirty) Chip("Not saved", "TransferWarn");
+        if (presetDirty && p == null) Chip("Deleted elsewhere", "TransferWarn");
+        if (presetDirty && info?.Config?.ActivePreset is { } active && active.Id != draftId) Chip("Active: " + active.Name, "Muted");
         switch (info.PresetState)
         {
             case "applied": Chip("In the laptop", "NetworkAllowed"); break;
-            case "partial": Chip("Partly in the laptop", "TransferWarn"); foreach (string id in info.PresetFailed) Chip("Refused: " + LaptopClient.LimitName(id), "RiskHigh"); break;
+            case "partial":
+                if (info.PresetFailed.Length > 0) Chip("In the laptop, except " + string.Join(", ", info.PresetFailed.Select(LaptopClient.LimitName)), "RiskHigh");
+                if (info.PresetUnverified is { Length: > 0 } unv) Chip("Set; " + string.Join(", ", unv.Select(LaptopClient.LimitName)) + " could not be checked", "TransferWarn");
+                if (info.PresetFailed.Length == 0 && (info.PresetUnverified == null || info.PresetUnverified.Length == 0)) Chip("Partly in the laptop", "TransferWarn");
+                break;
             case "held": Chip("Waits until " + info.Holder + " is closed", "TransferWarn"); break;
             case "outside_custom": Chip("Used in Custom mode", "Muted"); break;
             default: Chip("Not in the laptop yet", "Muted"); break;
@@ -103,15 +112,19 @@ internal sealed partial class LaptopView
         if (!info.PresetsSupported) return;
         BuildLimits();
         var c = info.Config;
+        if (!presetDirty) draftId = c.ActivePreset?.Id;
         var names = c.Presets.Select(p => new Choice(p.Id, p.Name)).ToArray();
-        if (!presetBox.IsDropDownOpen) Fill(presetBox, names, Shown?.Id);
+        if (!presetBox.IsDropDownOpen) Fill(presetBox, names, draftId ?? c.ActivePreset?.Id);
         presetBox.Visibility = names.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
         keep.IsChecked = c.KeepPreset;
-        // The preset's own content: a stamp of what was last put in the controls, so a poll never overwrites an edit.
-        string stamp = Shown is { } s ? s.Id + "|" + string.Join(",", s.Values.OrderBy(v => v.Key).Select(v => v.Key + v.Value)) + "|" + string.Join(",", s.FanTable ?? []) + s.FullSpeed : "";
-        if (Shown is { } preset && !presetDirty && stamp != shownPreset)
+        var preset = Shown;
+        string stamp = PresetStamp(preset);
+        if (preset != null && !presetDirty && stamp != shownPreset)
         {
             shownPreset = stamp;
+            draftId = preset.Id;
+            draftName = preset.Name;
+            draftBaseStamp = stamp;
             foreach (var (id, row) in limitSliders)
                 SetLimit(row, preset.Values.TryGetValue(id, out int v) ? v : row.Limit.Default ?? row.Limit.Value);
             fullSpeed.IsChecked = preset.FullSpeed;
@@ -153,23 +166,73 @@ internal sealed partial class LaptopView
         row.Text.Text = Value(row.Slider, row.Limit) + unit;
     }
 
-    LaptopPresetInfo Edited() => new(Shown?.Id, Shown?.Name ?? "Custom", limitSliders.ToDictionary(l => l.Key, l => Value(l.Value.Slider, l.Value.Limit)), info.Fans.Length > 0 ? fanTable.Levels : null, fullSpeed.IsChecked == true);
+    LaptopPresetInfo Edited() => new(draftId ?? Shown?.Id, draftName ?? Shown?.Name ?? "Custom", limitSliders.ToDictionary(l => l.Key, l => Value(l.Value.Slider, l.Value.Limit)), info.Fans.Length > 0 ? fanTable.Levels : null, fullSpeed.IsChecked == true);
 
     Task<LaptopAnswer> Preset(object fields) => Change(cancel => LaptopClient.PresetAsync(fields, cancel));
 
-    async Task<bool> SavePreset(LaptopPresetInfo p)
+    void RestorePresetSelection()
+    {
+        filling = true;
+        try { presetBox.SelectedItem = presetBox.Items.Cast<Choice>().FirstOrDefault(c => c.Id == draftId); }
+        finally { filling = false; }
+    }
+
+    async Task PickPreset(string id)
+    {
+        if (id == draftId) return;
+        if (presetDirty)
+        {
+            int choice = Choose($"Save changes to \"{draftName ?? "Custom"}\"?", "You have unsaved changes to this preset.", "Save", "Discard", "Cancel");
+            if (choice == 0) { if (await SaveDraft(Edited()) == null) { RestorePresetSelection(); return; } }
+            else if (choice == 1) { presetDirty = false; shownPreset = null; }
+            else { RestorePresetSelection(); return; }
+        }
+        draftId = id;
+        string rev = info?.Config?.Presets.FirstOrDefault(x => x.Id == id)?.Revision;
+        await Preset(new { action = "choose", id, revision = rev });
+    }
+
+    async Task<LaptopPresetInfo> SaveDraft(LaptopPresetInfo p)
+    {
+        if (p.Id != null)
+        {
+            var current = info?.Config?.Presets.FirstOrDefault(x => x.Id == p.Id);
+            if (current == null || PresetStamp(current) != draftBaseStamp)
+            {
+                string title = current == null ? $"\"{p.Name}\" was deleted elsewhere." : $"\"{p.Name}\" changed elsewhere.";
+                string detail = current == null ? "Save your changes as a new preset?" : "Overwrite it with your changes?";
+                int choice = Choose(title, detail, "Save", "Discard", "Cancel");
+                if (choice == 1) { presetDirty = false; shownPreset = null; draftId = null; if (info != null) Show(info); return null; }
+                if (choice != 0) return null;
+            }
+        }
+        return await SavePreset(p);
+    }
+
+    async Task<LaptopPresetInfo> SavePreset(LaptopPresetInfo p, bool keepDirty = false)
     {
         var answer = await Preset(new { action = "save", preset = new { id = p.Id, name = p.Name, values = p.Values, fan_table = p.FanTable, full_speed = p.FullSpeed } });
-        if (answer?.Done != true) return false;
-        presetDirty = false; shownPreset = null;
+        if (answer?.Done != true) return null;
+        var saved = answer.Info?.Config?.Presets.FirstOrDefault(x => x.Id == p.Id) ?? answer.Info?.Config?.ActivePreset;
+        if (saved != null) { draftId = saved.Id; draftName = saved.Name; draftBaseStamp = PresetStamp(saved); }
+        if (!keepDirty) { presetDirty = false; shownPreset = null; }
         if (answer.Info != null) Show(answer.Info);
-        return true;
+        return saved;
     }
 
     async Task ApplyPreset()
     {
-        if (Shown == null || presetDirty && !await SavePreset(Edited())) return;
-        await Preset(new { action = "apply", id = Shown.Id });
+        string targetId = draftId ?? Shown?.Id;
+        if (targetId == null) return;
+        string targetRev = Shown?.Revision;
+        if (presetDirty)
+        {
+            var saved = await SaveDraft(Edited());
+            if (saved == null) return;
+            targetId = saved.Id;
+            targetRev = saved.Revision;
+        }
+        await Preset(new { action = "apply", id = targetId, revision = targetRev });
     }
 
     string AskName(string title, string name)
@@ -191,8 +254,8 @@ internal sealed partial class LaptopView
 
     async Task RenamePreset()
     {
-        if (Shown is not { } p || AskName("Rename preset", p.Name) is not { } name || name == p.Name) return;
-        await SavePreset(p with { Name = name });
+        if (Shown is not { } p || AskName("Rename preset", draftName ?? p.Name) is not { } name || name == (draftName ?? p.Name)) return;
+        await SavePreset(p with { Name = name }, keepDirty: presetDirty);
     }
 
     async Task ImportPresets()
