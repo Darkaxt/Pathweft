@@ -1,9 +1,139 @@
 // LN-14 (docs/LENOVO.md): the per-key keyboard shows the screen's colours. ScreenColours calls these on pipe threads.
+using System.Diagnostics;
+
 namespace Pathweft.Hardware.Laptop;
 
 internal sealed partial class LaptopControl : IScreenLights
 {
-    public (int Columns, int Rows)? ScreenWanted => null;
-    public void ScreenFrame(int columns, int rows, byte[] colours) { }
-    public void ScreenEnded() { }
+    private static readonly TimeSpan ScreenRefreshEvery = TimeSpan.FromSeconds(2);
+    private readonly object screenSync = new();
+    private (int Columns, int Rows)? screenWanted;
+    private long screenWantedAt;
+    private int screenRefreshing, frameQueued;
+    private (int Columns, int Rows, byte[] Colours)? pendingFrame;
+    // Owned by the control thread.
+    private bool screenRunning;
+    private int screenProfile;
+
+    private string ScreenState
+    {
+        get
+        {
+            if (screenRunning) return "running";
+            lock (screenSync) return screenWanted != null ? "waiting" : "off";
+        }
+    }
+
+    public (int Columns, int Rows)? ScreenWanted
+    {
+        get
+        {
+            if (host == null || stopped) return null;
+            (int Columns, int Rows)? cached;
+            bool stale;
+            lock (screenSync)
+            {
+                cached = screenWanted;
+                stale = screenWantedAt == 0 || Stopwatch.GetElapsedTime(screenWantedAt) >= ScreenRefreshEvery;
+            }
+            if (stale && Interlocked.CompareExchange(ref screenRefreshing, 1, 0) == 0)
+                TryAdd(RefreshScreenWanted);
+            return cached;
+        }
+    }
+
+    public void ScreenFrame(int columns, int rows, byte[] colours)
+    {
+        if (host == null || stopped) return;
+        lock (screenSync) pendingFrame = (columns, rows, colours);
+        if (Interlocked.CompareExchange(ref frameQueued, 1, 0) == 0)
+            TryAdd(SendPendingFrame);
+    }
+
+    public void ScreenEnded()
+    {
+        lock (screenSync) pendingFrame = null;
+        if (host != null && !stopped) TryAdd(() => StopScreenIfRunning());
+    }
+
+    private void RefreshScreenWanted()
+    {
+        try { RefreshScreenWantedNow(); }
+        finally { Interlocked.Exchange(ref screenRefreshing, 0); }
+    }
+
+    private void RefreshScreenWantedNow()
+    {
+        (int Columns, int Rows)? wanted = null;
+        try
+        {
+            Detect();
+            if (has != null && keyboard?.Kind == "keys" && Holder() == null)
+            {
+                int profile = keyboard.ActiveProfile();
+                if (screenRunning && profile != screenProfile) StopScreenIfRunning(profile);
+                var (effects, _) = keyboard.ReadProfile(profile);
+                if (effects.Any(e => e.Type == "screen"))
+                {
+                    var m = keyboard.Map();
+                    if (m.Columns > 0 && m.Rows > 0)
+                    {
+                        wanted = (m.Columns, m.Rows);
+                        screenProfile = profile;
+                    }
+                }
+                else StopScreenIfRunning(profile);
+            }
+            else StopScreenIfRunning();
+        }
+        catch (Exception ex) when (LenovoIo.Failed(ex) || ex is LaptopException) { StopScreenIfRunning(); }
+        lock (screenSync)
+        {
+            screenWanted = wanted;
+            screenWantedAt = Stopwatch.GetTimestamp();
+        }
+    }
+
+    private void SendPendingFrame()
+    {
+        (int Columns, int Rows, byte[] Colours)? frame;
+        lock (screenSync)
+        {
+            frame = pendingFrame;
+            pendingFrame = null;
+            Interlocked.Exchange(ref frameQueued, 0);
+        }
+        if (frame is not { } f || stopped) return;
+        try
+        {
+            Detect();
+            if (has == null || keyboard?.Kind != "keys") { StopScreenIfRunning(); return; }
+            if (Holder() != null) { lock (screenSync) screenWanted = null; StopScreenIfRunning(); return; }
+            lock (screenSync) if (screenWanted == null) return;
+            if (!screenRunning)
+            {
+                int profile = keyboard.ActiveProfile();
+                keyboard.ScreenStart(profile);
+                screenRunning = true;
+                screenProfile = profile;
+            }
+            keyboard.ScreenBitmap(f.Columns, f.Rows, f.Colours);
+        }
+        catch (Exception ex) when (LenovoIo.Failed(ex) || ex is LaptopException)
+        {
+            screenRunning = false;
+            lock (screenSync) screenWanted = null;
+        }
+    }
+
+    private void StopScreenIfRunning(int? profile = null)
+    {
+        if (!screenRunning) return;
+        screenRunning = false;
+        try
+        {
+            if (keyboard?.Kind == "keys") keyboard.ScreenStop(profile ?? keyboard.ActiveProfile());
+        }
+        catch (Exception ex) when (LenovoIo.Failed(ex) || ex is LaptopException) { }
+    }
 }
