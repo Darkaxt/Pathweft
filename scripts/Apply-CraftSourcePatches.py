@@ -1,7 +1,9 @@
 """Apply the exact, hash-bound source edits a pinned Craft core needs; print their record.
 
 Each edit names the pinned file's hash, so a new pin stops here until the edit is
-reviewed again. Only what no public setting of the donor can do belongs here.
+reviewed again. With --check nothing is written, and a missing edit is an error: a
+finished build cannot be recorded with an edit it was not built with. Only what no
+public setting of the donor can do belongs here.
 """
 import argparse
 import hashlib
@@ -26,6 +28,7 @@ PATCHES={'photocraft':[dict(
 parser=argparse.ArgumentParser()
 parser.add_argument('--engine',required=True)
 parser.add_argument('--source',required=True,type=Path)
+parser.add_argument('--check',action='store_true',help='Require the edits to be in place already')
 args=parser.parse_args()
 records=[]
 for patch in PATCHES.get(args.engine,[]):
@@ -38,6 +41,8 @@ for patch in PATCHES.get(args.engine,[]):
     for old,new in patch['edits']:
         if after.count(old.encode())!=1:raise ValueError('Expected one place to edit in '+patch['path'])
         after=after.replace(old.encode(),new.encode())
-    if current!=after:path.write_bytes(after)
+    if current!=after:
+        if args.check:raise ValueError('The source was not patched before this build: '+patch['path'])
+        path.write_bytes(after)
     records.append(dict(path=patch['path'],originalSha256=patch['sha256'],sha256=hashlib.sha256(after).hexdigest(),reason=patch['reason']))
 print(json.dumps(records))
