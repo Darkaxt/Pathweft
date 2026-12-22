@@ -18,6 +18,7 @@ public partial class SettingsWindow
     TextBox downloadsDirBox, downloadsByparrUrlBox, downloadsAgentDirBox;
     ComboBox downloadsConcurrentBox, downloadsConnectionsBox, downloadsDownLimitBox, downloadsUpLimitBox, downloadsSeedingBox;
     ItemsControl downloadsChips;
+    DownloadsLinksPanel downloadsLinks;
 
     static readonly (string Text, int Value)[] SpeedLimitChoices =
     [
@@ -93,7 +94,8 @@ public partial class SettingsWindow
         downloadsByparrRow.Children.Add(urlRow);
         downloadsOptionsPanel.Children.Add(downloadsByparrRow);
 
-        BuildDownloadsLinks();
+        downloadsLinks = new(() => ServicesDownloads, SaveDownloadsSettings);
+        downloadsOptionsPanel.Children.Add(downloadsLinks);
 
         // DL-11: Agent downloads switch (off by default) and folder row with Browse button.
         downloadsAgentBox = new CheckBox { Content = "Agent downloads", Margin = new Thickness(0, 8, 0, 4) };
@@ -176,7 +178,7 @@ public partial class SettingsWindow
             downloadsByparrUrlBox.Text = s.Byparr.Url;
             downloadsAgentBox.IsChecked = s.Agent?.Enabled == true;
             downloadsAgentDirBox.Text = DownloadsAgent.EffectiveDir(s);
-            ShowDownloadsLinks(s);
+            downloadsLinks.Show(s);
             UpdateDownloadsVisibility();
         }
         finally { downloadsBuilding = false; }
@@ -198,7 +200,6 @@ public partial class SettingsWindow
         bool on = downloadsEnableBox.IsChecked == true;
         downloadsOptionsPanel.Visibility = on ? Visibility.Visible : Visibility.Collapsed;
         downloadsByparrRow.Visibility = on && downloadsByparrBox.IsChecked == true ? Visibility.Visible : Visibility.Collapsed;
-        downloadsTorBoxPanel.Visibility = on && downloadsTorBoxBox.IsChecked == true ? Visibility.Visible : Visibility.Collapsed;
         downloadsAgentRow.Visibility = on && downloadsAgentBox.IsChecked == true ? Visibility.Visible : Visibility.Collapsed;
     }
 
@@ -218,8 +219,6 @@ public partial class SettingsWindow
                 Enabled = downloadsByparrBox.IsChecked == true,
                 Url = string.IsNullOrWhiteSpace(downloadsByparrUrlBox.Text) ? "http://localhost:8191" : downloadsByparrUrlBox.Text.Trim()
             },
-            TorBox = new() { Enabled = downloadsTorBoxBox.IsChecked == true, Use = downloadsTorBoxUse.SelectedItem is KeyValuePair<string, string> use ? use.Key : "both" },
-            ClickNLoad = new() { Enabled = downloadsClickBox.IsChecked == true },
             Agent = new DownloadsAgentSettings
             {
                 Enabled = downloadsAgentBox.IsChecked == true,
@@ -228,6 +227,7 @@ public partial class SettingsWindow
                     && !agentDir.Equals(DownloadsAgent.EffectiveDir(new() { Dir = downloadsDirBox.Text }), StringComparison.OrdinalIgnoreCase) ? agentDir : ""
             }
         };
+        downloadsLinks.Write(s);
         // #228: a failed save is shown on the service row, not swallowed.
         string before = downloadsProblem;
         try { ServicesDownloads.WriteSettings(s); if (downloadsProblem?.StartsWith("Settings not saved", StringComparison.Ordinal) == true) downloadsProblem = null; }

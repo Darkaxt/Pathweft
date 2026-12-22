@@ -261,18 +261,17 @@ internal static partial class DownloadsVerification
         check(gaveUp && web.DeadPages == 2, $"DL-16 a link that stays dead is asked for again once, not in a loop (asked {web.DeadPages} times)");
 
         // --- DL-14: TorBox ---
-        var settings = new SettingsWindow(null) { ServicesDownloads = client };
-        await settings.RefreshDownloadsService();
-        check(settings.DownloadsTorBoxForVerification.IsChecked == false && settings.DownloadsTorBoxPanelForVerification.Visibility == Visibility.Collapsed, "DL-14 TorBox is off by default, with nothing of it shown");
-        settings.DownloadsTorBoxForVerification.IsChecked = true;
-        settings.DownloadsTorBoxForVerification.RaiseEvent(new RoutedEventArgs(System.Windows.Controls.Primitives.ButtonBase.ClickEvent));
-        settings.DownloadsTorBoxSaveForVerification("wrong-key");
-        await settings.DownloadsTorBoxWork;
-        string[] refused = settings.DownloadsTorBoxChipsForVerification;
-        settings.DownloadsTorBoxSaveForVerification(TestKey);
-        await settings.DownloadsTorBoxWork;
-        string[] accepted = settings.DownloadsTorBoxChipsForVerification;
-        check(refused.Contains("TorBox: The provided token is invalid.") && accepted.SequenceEqual(["Key saved", "Pro plan"]) && settings.DownloadsTorBoxKeyEmptyForVerification && RemoteCredentials.Read(web.Credential) == TestKey,
+        var saved = client.ReadSettings();
+        DownloadsLinksPanel panel = null;
+        panel = new(() => client, () => { var s = client.ReadSettings(); panel.Write(s); client.WriteSettings(s); });
+        panel.Show(saved);
+        check(!saved.TorBox.Enabled && !saved.ClickNLoad.Enabled && panel.TorBoxForVerification.IsChecked == false && !panel.DetailsShownForVerification, "DL-14, DL-17 TorBox and Click'n'Load are off by default, with nothing of TorBox shown");
+        panel.ClickTorBoxForVerification();
+        await panel.SaveKeyForVerification("wrong-key");
+        string[] refused = panel.ChipsForVerification;
+        await panel.SaveKeyForVerification(TestKey);
+        string[] accepted = panel.ChipsForVerification;
+        check(panel.DetailsShownForVerification && client.ReadSettings().TorBox is { Enabled: true, Use: "both" } && refused.Contains("TorBox: The provided token is invalid.") && accepted.SequenceEqual(["Key saved", "Pro plan"]) && panel.KeyBoxEmptyForVerification && RemoteCredentials.Read(web.Credential) == TestKey,
             $"DL-14 a rejected key shows TorBox's message, a good one its plan, and the box is cleared: {string.Join(", ", refused)}; {string.Join(", ", accepted)}");
         await Task.Delay(2500); // the service takes changed settings within 2 s
 
@@ -338,9 +337,8 @@ internal static partial class DownloadsVerification
         client.WriteSettings(cfg);
         check(await WaitUntilAsync(() => Refused(browser, click), TimeSpan.FromSeconds(8)), "DL-17 turned off, the port closes again");
 
-        settings.DownloadsTorBoxRemoveForVerification();
+        panel.RemoveKey();
         check(RemoteCredentials.Read(web.Credential) is null or "", "DL-14 Remove deletes the key from Credential Manager");
-        settings.Close();
     }
 
     static async Task<bool> Refused(HttpClient browser, string address)
