@@ -31,8 +31,12 @@ namespace FileExplorer.Automations
             return done();
         }
 
-        /// Lets an event count again at once: the lock file then says the last step was long ago.
-        static void ForgetSteps() => File.WriteAllBytes(Path.Combine(Settings.Dir, "automations.lock"), new byte[8]);
+        /// Lets an event count again at once: after the run that holds the lock file, it says the last step was long ago.
+        static async Task ForgetStepsAsync()
+        {
+            using (await AutomationGate.EnterAsync(CancellationToken.None)) { }
+            File.WriteAllBytes(Path.Combine(Settings.Dir, "automations.lock"), new byte[8]);
+        }
 
         internal static void CheckStore(Action<bool, string> check)
         {
@@ -68,33 +72,38 @@ namespace FileExplorer.Automations
             static AutomationSignal Signal(string kind, string which = "1") => new(kind, new() { ["which"] = which });
             static AutomationItem Item(string id, bool all, AutomationPart[] events, params AutomationPart[] steps) => new(id, id, true, all, false, false, events, steps);
             string[] Ran() { lock (ran) return [.. ran]; }
-            void Clear() { lock (ran) ran.Clear(); ForgetSteps(); }
 
             using var runner = new AutomationRunner([source], Step, notices.Add);
-            void Use(params AutomationItem[] items) { var c = new AutomationStore.Contents(true, items); AutomationStore.Write(c); runner.Use(c); Clear(); }
+            async Task Use(params AutomationItem[] items)
+            {
+                var c = new AutomationStore.Contents(true, items);
+                AutomationStore.Write(c); runner.Use(c);
+                await ForgetStepsAsync();
+                lock (ran) ran.Clear();
+            }
 
-            Use(Item("order", false, [On("fake.a")], Say("1"), new("fail"), new("absent"), new("unknown.kind"), Say("2")), Item("not", false, [On("fake.a", "2")], Say("no")), Item("off", false, [On("fake.a")], Say("off")) with { Enabled = false });
+            await Use(Item("order", false, [On("fake.a")], Say("1"), new("fail"), new("absent"), new("unknown.kind"), Say("2")), Item("not", false, [On("fake.a", "2")], Say("no")), Item("off", false, [On("fake.a")], Say("off")) with { Enabled = false });
             source.Raise(Signal("fake.a"));
             await Until(() => AutomationRuns.Read().GetValueOrDefault("order")?.Ended != null);
             var last = AutomationRuns.Read()["order"];
             check(Ran().SequenceEqual(["1", "2"]) && last.Failed.Length == 3 && last.Failed[0] == "Fail: it broke" && last.Failed[1].Contains("this PC does not have it") && last.Failed[2].StartsWith("unknown.kind", StringComparison.Ordinal),
                 "AUTO-04 steps run in order past the ones that fail, which are named; an event that does not match and one switched off start nothing: " + string.Join(", ", Ran()) + "; " + string.Join("; ", last.Failed));
 
-            Use(Item("both", true, [On("fake.a"), On("fake.on")], Say("both")));
+            await Use(Item("both", true, [On("fake.a"), On("fake.on")], Say("both")));
             source.Raise(Signal("fake.a")); await Task.Delay(300);
             bool waited = Ran().Length == 0;
             source.True.Add("fake.on"); await Task.Delay(2100); source.Raise(Signal("fake.a"));
             check(waited && await Until(() => Ran().SequenceEqual(["both"])), "AUTO-02 All needs every condition true at that moment");
 
-            Use(Item("long", false, [On("fake.a")], new("hold"), Say("after")), Item("next", false, [On("fake.b")], Say("next")));
-            source.Raise(Signal("fake.a")); await Until(() => Ran().Contains("holding")); ForgetSteps();
-            // The gate's file is held while a run is on, so its own last step is what counts: wait it out.
+            await Use(Item("long", false, [On("fake.a")], new("hold"), Say("after")), Item("next", false, [On("fake.b")], Say("next")));
+            source.Raise(Signal("fake.a")); await Until(() => Ran().Contains("holding"));
+            // An event right after a step would count as caused by it: wait that out.
             await Task.Delay(AutomationRunner.OwnEffect + TimeSpan.FromMilliseconds(300));
             source.Raise(Signal("fake.b"));
             bool cut = await Until(() => Ran().Contains("next")) && !Ran().Contains("after") && AutomationRuns.Read()["long"].Interrupted;
             check(cut, "AUTO-04 a new event ends what is left of the run before it: " + string.Join(", ", Ran()));
 
-            Use(Item("hand", false, [], new("hold"), Say("hand done")), Item("event", false, [On("fake.a")], Say("event")));
+            await Use(Item("hand", false, [], new("hold"), Say("hand done")), Item("event", false, [On("fake.a")], Say("event")));
             hold = new();
             var byHand = AutomationRunner.RunByHandAsync("hand", Step, notices.Add, CancellationToken.None);
             await Until(() => Ran().Contains("holding")); await Task.Delay(AutomationRunner.OwnEffect + TimeSpan.FromMilliseconds(300));
@@ -105,22 +114,22 @@ namespace FileExplorer.Automations
             check(queued && !handed.Interrupted && await Until(() => Ran().SequenceEqual(["holding", "hand done", "event"])), "AUTO-04 a run started by hand is not interrupted; the event's comes after it: " + string.Join(", ", Ran()));
 
             // Each step makes the event the other one waits for.
-            Use(Item("ping", false, [On("fake.a")], Say("ping")), Item("pong", false, [On("fake.b")], Say("pong")));
+            await Use(Item("ping", false, [On("fake.a")], Say("ping")), Item("pong", false, [On("fake.b")], Say("pong")));
             raisedByStep = Signal("fake.b");
             source.Raise(Signal("fake.a")); await Task.Delay(1500);
             raisedByStep = null;
             check(Ran().SequenceEqual(["ping"]), "AUTO-04 an event that a step causes starts nothing, so two automations cannot switch each other for ever: " + string.Join(", ", Ran()));
 
-            Use(Item("a", false, [], Say("a"), new("other", new() { ["automation"] = "b" })), Item("b", false, [], Say("b"), new("other", new() { ["automation"] = "a" })));
+            await Use(Item("a", false, [], Say("a"), new("other", new() { ["automation"] = "b" })), Item("b", false, [], Say("b"), new("other", new() { ["automation"] = "a" })));
             var circle = await AutomationRunner.RunByHandAsync("a", Step, notices.Add, CancellationToken.None);
             check(Ran().SequenceEqual(["a", "b"]) && circle.Failed.Length == 1 && circle.Failed[0].Contains("already part of this run"), "AUTO-03 an automation runs another one inside itself, and a circle ends: " + string.Join("; ", circle.Failed));
 
-            Use(Item("signin", false, [On("fake.on")], Say("applies")) with { AtSignIn = true }, Item("plain", false, [On("fake.on")], Say("plain")), Item("own", false, [new(AutomationRunner.SignIn)], Say("own")));
+            await Use(Item("signin", false, [On("fake.on")], Say("applies")) with { AtSignIn = true }, Item("plain", false, [On("fake.on")], Say("plain")), Item("own", false, [new(AutomationRunner.SignIn)], Say("own")));
             runner.SignedIn();
             check(await Until(() => Ran().Length == 2) && Ran().SequenceEqual(["applies", "own"]), "AUTO-02 a sign-in starts its own event and what already applies and asks for it: " + string.Join(", ", Ran()));
 
             int starts = source.Starts;
-            Use(Item("edit", false, [On("fake.a")], Say("1"))); Use(Item("edit", false, [On("fake.a")], Say("2")));
+            await Use(Item("edit", false, [On("fake.a")], Say("1"))); await Use(Item("edit", false, [On("fake.a")], Say("2")));
             check(source.Starts == starts + 1, "AUTO-04 changing a step leaves the sources running");
             AutomationStore.Write(new(false, []));
         }
