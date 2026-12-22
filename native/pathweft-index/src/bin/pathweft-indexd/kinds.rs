@@ -190,6 +190,17 @@ fn next_jobs(p: &mut Progress) -> Vec<Job> {
     jobs
 }
 
+/// Forgets unreadable files that are gone, changed (they are tried again
+/// anyway) or have a kind by now, so the list does not grow with every file
+/// that ever failed. Run once per pass.
+fn forget_gone(p: &mut Progress) {
+    let st = p.store.read().unwrap();
+    p.failed.retain(|&r, &mut (size, mtime)| st.kind(r) == 0 && st.get(r).is_some_and(|rec| !rec.is_dir() && (rec.size, rec.mtime) == (size, mtime)));
+    if p.failed.capacity() > 4 * p.failed.len() + 1024 {
+        p.failed.shrink_to_fit();
+    }
+}
+
 /// Reads `jobs` and records their kinds. Empty files need no read.
 fn read_jobs(store: &Arc<RwLock<Store>>, jobs: &[Job], failed: &mut HashMap<u32, (u64, u64)>) -> usize {
     let found: Vec<(u32, u64, u64, u8)> = jobs
@@ -261,6 +272,7 @@ pub fn run(svc: Arc<Service>) {
             if jobs.is_empty() {
                 if p.cursor >= p.store.read().unwrap().recs.len() as u32 {
                     p.cursor = 0;
+                    forget_gone(p);
                     p.resting_until = Some(Instant::now() + PASS_PAUSE);
                 }
                 continue;
@@ -316,6 +328,40 @@ pub fn read_now(token: &Handle, store: &Arc<RwLock<Store>>, r: u32, deadline: In
     Some(kind)
 }
 
+/// The worker's pass over one store, for `memory_tests`.
+#[cfg(test)]
+pub struct FailedPass(Progress);
+
+#[cfg(test)]
+impl FailedPass {
+    pub fn new(store: Arc<RwLock<Store>>) -> FailedPass {
+        FailedPass(Progress { store, cursor: 0, failed: HashMap::new(), resting_until: None })
+    }
+
+    /// One full pass; returns how many files are kept as unreadable.
+    pub fn run(&mut self) -> usize {
+        self.0.cursor = 0;
+        loop {
+            let jobs = next_jobs(&mut self.0);
+            let store = self.0.store.clone();
+            read_jobs(&store, &jobs, &mut self.0.failed);
+            if self.0.cursor >= store.read().unwrap().recs.len() as u32 {
+                forget_gone(&mut self.0);
+                return self.0.failed.len();
+            }
+        }
+    }
+
+    pub fn kept(&self) -> usize {
+        self.0.failed.len()
+    }
+
+    /// Bytes of the list's table (a power of two of buckets, 7/8 usable).
+    pub fn table_bytes(&self) -> usize {
+        (self.0.failed.capacity() / 7 * 8).next_power_of_two() * (std::mem::size_of::<(u32, (u64, u64))>() + 1)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -343,6 +389,31 @@ mod tests {
         assert!(load(&PathBuf::from("Z:/no/such/file.pwkinds")).is_empty());
         let _ = std::fs::remove_file(old);
         let _ = std::fs::remove_file(new);
+    }
+
+    #[test]
+    fn unreadable_files_are_forgotten_once_they_are_gone_or_changed() {
+        use pathweft_index::store::Entry;
+        let file = |name: &str, size: u64| Entry { parent: 5, name: name.into(), size, mtime: 7, ctime: 1, attrs: 0x20, sec: 0 };
+        let mut st = Store::new(5, "Q:", 8);
+        for (key, name) in [(100, "kept.bin"), (101, "deleted.bin"), (102, "changed.bin"), (103, "known.bin")] {
+            st.set(key, Some(&file(name, 10)));
+        }
+        let at = |st: &Store, key: u32| st.index_of(key).unwrap();
+        let mut p = Progress { cursor: 0, failed: HashMap::new(), resting_until: None, store: Arc::new(RwLock::new(st)) };
+        {
+            let mut st = p.store.write().unwrap();
+            for key in 100..104 {
+                p.failed.insert(at(&st, key), (10, 7));
+            }
+            st.set(101, None);
+            st.set(102, Some(&file("changed.bin", 11)));
+            let known = at(&st, 103);
+            assert!(st.set_kind(known, 10, 7, magic::kind("text")));
+        }
+        forget_gone(&mut p);
+        let kept = at(&p.store.read().unwrap(), 100);
+        assert_eq!(p.failed.into_iter().collect::<Vec<_>>(), vec![(kept, (10, 7))], "only the file that is still there and unchanged");
     }
 
     #[test]
