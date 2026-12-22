@@ -1,7 +1,7 @@
 using System.Diagnostics;
 using System.Runtime.InteropServices;
 using System.Text;
-using System.Threading;
+using Windows.Networking.Connectivity;
 
 namespace FileExplorer.Automations;
 
@@ -41,10 +41,8 @@ internal sealed class WifiEventSource : IAutomationSource
             }
             lock (sync) wlanHandle = handle;
         }
-        catch (Exception ex)
-        {
-            LogOnce($"Wi-Fi event source failed to start: {ex.Message}");
-        }
+        catch (DllNotFoundException ex) { LogOnce($"Wi-Fi service unavailable: {ex.Message}"); }
+        catch (EntryPointNotFoundException ex) { LogOnce($"Wi-Fi service unavailable: {ex.Message}"); }
     }
 
     public bool Matches(AutomationPart wanted, AutomationSignal signal)
@@ -57,16 +55,16 @@ internal sealed class WifiEventSource : IAutomationSource
     public bool? Holds(AutomationPart wanted)
     {
         if (wanted == null) return null;
-        string ssid = QueryConnectedSsid();
-        if (wanted.Kind == "wifi.disconnected") return ssid == null;
-        if (wanted.Kind == "wifi.connected") return ssid != null && SsidMatches(wanted.List("networks"), ssid);
+        var (connected, name) = QueryConnection();
+        if (wanted.Kind == "wifi.disconnected") return !connected;
+        if (wanted.Kind == "wifi.connected") return connected && SsidMatches(wanted.List("networks"), name);
         return null;
     }
 
     internal static bool SsidMatches(string[] wantedNetworks, string ssid)
     {
-        if (string.IsNullOrEmpty(ssid)) return false;
         if (wantedNetworks == null || wantedNetworks.Length == 0) return true;
+        if (string.IsNullOrEmpty(ssid)) return false;
         return wantedNetworks.Any(n => string.Equals(n, ssid, StringComparison.OrdinalIgnoreCase));
     }
 
@@ -83,61 +81,39 @@ internal sealed class WifiEventSource : IAutomationSource
             }
             finally { WlanCloseHandle(handle, IntPtr.Zero); }
         }
-        catch { return false; }
+        catch (DllNotFoundException) { return false; }
     }
 
-    static string QueryConnectedSsid()
+    static (bool Connected, string Name) QueryConnection()
     {
         try
         {
-            if (WlanOpenHandle(2, IntPtr.Zero, out _, out IntPtr handle) != 0) return null;
-            try
+            foreach (var profile in NetworkInformation.GetConnectionProfiles())
             {
-                if (WlanEnumInterfaces(handle, IntPtr.Zero, out IntPtr listPtr) != 0 || listPtr == IntPtr.Zero) return null;
-                try
-                {
-                    int count = Marshal.ReadInt32(listPtr, 0);
-                    for (int i = 0; i < count; i++)
-                    {
-                        IntPtr item = IntPtr.Add(listPtr, 8 + i * WlanInterfaceInfoSize);
-                        var guid = Marshal.PtrToStructure<Guid>(item);
-                        int state = Marshal.ReadInt32(item, 16 + 512);
-                        if (state != 1) continue; // wlan_interface_state_connected
-                        if (WlanQueryInterface(handle, ref guid, WlanIntfOpcodeCurrentConnection, IntPtr.Zero, out uint size, out IntPtr dataPtr, IntPtr.Zero) != 0 || dataPtr == IntPtr.Zero) continue;
-                        try
-                        {
-                            // WLAN_CONNECTION_ATTRIBUTES: isState(4) + wlanConnectionMode(4) + strProfileName(512) + wlanAssociationAttributes.dot11Ssid(offset 520)
-                            if (size >= 524) return ReadSsid(IntPtr.Add(dataPtr, 520));
-                        }
-                        finally { WlanFreeMemory(dataPtr); }
-                    }
-                    return null;
-                }
-                finally { WlanFreeMemory(listPtr); }
+                if (profile.IsWlanConnectionProfile && profile.GetNetworkConnectivityLevel() != NetworkConnectivityLevel.None)
+                    return (true, profile.ProfileName ?? "");
             }
-            finally { WlanCloseHandle(handle, IntPtr.Zero); }
         }
-        catch { return null; }
+        catch (COMException) { }
+        return (false, null);
     }
 
     void OnWlanNotification(IntPtr dataPtr, IntPtr context)
     {
         if (dataPtr == IntPtr.Zero) return;
-        try
+        var data = Marshal.PtrToStructure<L2NotificationData>(dataPtr);
+        if (data.NotificationCode == WlanNotificationAcmConnectionComplete && data.DataPtr != IntPtr.Zero)
         {
-            var data = Marshal.PtrToStructure<L2NotificationData>(dataPtr);
-            if (data.NotificationCode == WlanNotificationAcmConnectionComplete && data.DataPtr != IntPtr.Zero)
-            {
-                // WLAN_CONNECTION_NOTIFICATION_DATA: wlanConnectionMode(4) + strProfileName(512) + dot11Ssid(offset 516)
-                string ssid = ReadSsid(IntPtr.Add(data.DataPtr, 516));
-                Emit("wifi.connected", new Dictionary<string, string> { ["ssid"] = ssid });
-            }
-            else if (data.NotificationCode == WlanNotificationAcmDisconnected)
-            {
-                Emit("wifi.disconnected");
-            }
+            // WLAN_CONNECTION_NOTIFICATION_DATA: wlanConnectionMode(4) + strProfileName(512) + dot11Ssid(36) + dot11BssType(4) + bSecurityEnabled(4) + wlanReasonCode(offset 560)
+            if (data.DataSize >= 564 && Marshal.ReadInt32(data.DataPtr, 560) != 0) return;
+            string ssid = ReadSsid(IntPtr.Add(data.DataPtr, 516));
+            if (string.IsNullOrEmpty(ssid)) ssid = Marshal.PtrToStringUni(IntPtr.Add(data.DataPtr, 4)) ?? "";
+            raise?.Invoke(new AutomationSignal("wifi.connected", new Dictionary<string, string> { ["ssid"] = ssid }));
         }
-        catch { }
+        else if (data.NotificationCode == WlanNotificationAcmDisconnected)
+        {
+            raise?.Invoke(new AutomationSignal("wifi.disconnected"));
+        }
     }
 
     static string ReadSsid(IntPtr dot11SsidPtr)
@@ -147,17 +123,6 @@ internal sealed class WifiEventSource : IAutomationSource
         byte[] bytes = new byte[len];
         Marshal.Copy(IntPtr.Add(dot11SsidPtr, 4), bytes, 0, len);
         return Encoding.UTF8.GetString(bytes);
-    }
-
-    void Emit(string kind, Dictionary<string, string> about = null)
-    {
-        var cb = raise;
-        if (cb == null) return;
-        ThreadPool.QueueUserWorkItem(_ =>
-        {
-            try { cb(new AutomationSignal(kind, about)); }
-            catch { }
-        });
     }
 
     void LogOnce(string message)
@@ -172,12 +137,8 @@ internal sealed class WifiEventSource : IAutomationSource
         IntPtr handle;
         lock (sync) { handle = wlanHandle; wlanHandle = IntPtr.Zero; raise = null; }
         if (handle == IntPtr.Zero) return;
-        try
-        {
-            WlanRegisterNotification(handle, 0, true, null, IntPtr.Zero, IntPtr.Zero, IntPtr.Zero);
-            WlanCloseHandle(handle, IntPtr.Zero);
-        }
-        catch { }
+        WlanRegisterNotification(handle, 0, true, null, IntPtr.Zero, IntPtr.Zero, IntPtr.Zero);
+        WlanCloseHandle(handle, IntPtr.Zero);
     }
 
     public void Dispose()
@@ -190,8 +151,6 @@ internal sealed class WifiEventSource : IAutomationSource
     const uint WlanNotificationSourceAcm = 0x00000008;
     const uint WlanNotificationAcmConnectionComplete = 0x0A;
     const uint WlanNotificationAcmDisconnected = 0x15;
-    const int WlanIntfOpcodeCurrentConnection = 7;
-    const int WlanInterfaceInfoSize = 532; // Guid(16) + Description[256](512) + State(4)
 
     delegate void WlanCallbackDelegate(IntPtr data, IntPtr context);
 
@@ -208,6 +167,5 @@ internal sealed class WifiEventSource : IAutomationSource
     [DllImport("wlanapi.dll")] static extern uint WlanCloseHandle(IntPtr clientHandle, IntPtr reserved);
     [DllImport("wlanapi.dll")] static extern uint WlanRegisterNotification(IntPtr clientHandle, uint source, bool ignoreDuplicate, WlanCallbackDelegate callback, IntPtr context, IntPtr reserved, IntPtr prevSource);
     [DllImport("wlanapi.dll")] static extern uint WlanEnumInterfaces(IntPtr clientHandle, IntPtr reserved, out IntPtr interfaceList);
-    [DllImport("wlanapi.dll")] static extern uint WlanQueryInterface(IntPtr clientHandle, ref Guid interfaceGuid, int opCode, IntPtr reserved, out uint dataSize, out IntPtr data, IntPtr valueType);
     [DllImport("wlanapi.dll")] static extern void WlanFreeMemory(IntPtr memory);
 }

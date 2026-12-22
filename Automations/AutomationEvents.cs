@@ -12,6 +12,7 @@ internal static class AutomationEvents
     static readonly Func<bool> HasLid = () => WindowEventSource.HasLidSwitch();
     static readonly Func<bool> HasWifi = () => WifiEventSource.IsAvailable();
     static readonly Func<bool> HasLaptop = () => LaptopEventSource.IsAvailable();
+    static readonly Func<bool> HasLocation = () => TimeEventSource.HasLocation();
 
     static readonly (string Id, string Name)[] RangeEdges = [("entered", "Entered"), ("left", "Left")];
 
@@ -20,7 +21,7 @@ internal static class AutomationEvents
         // Power
         new("power.adapter", "Power", "Power adapter connected", [], Always, _ => "Power adapter connected"),
         new("power.battery", "Power", "Power adapter disconnected", [], HasBattery, _ => "Power adapter disconnected"),
-        new("power.weak_charger", "Power", "Weak charger connected", [], HasBattery, _ => "Weak charger connected"),
+        new("power.weak_charger", "Power", "Weak charger connected", [], HasLaptop, _ => "Weak charger connected"),
         new("power.battery_below", "Power", "Battery at or below",
             [new("percent", "Battery level", AutomationInput.Number, Fallback: "20", Min: 1, Max: 100, Unit: "%")],
             HasBattery, p => $"Battery at or below {p.Number("percent", 20)}%"),
@@ -112,10 +113,10 @@ internal static class AutomationEvents
             Always, TimeRangeText),
         new("time.sunrise", "Time", "At sunrise",
             [new("days", "Days", AutomationInput.Days)],
-            Always, p => DaysSuffix("At sunrise", p)),
+            HasLocation, p => DaysSuffix("At sunrise", p)),
         new("time.sunset", "Time", "At sunset",
             [new("days", "Days", AutomationInput.Days)],
-            Always, p => DaysSuffix("At sunset", p)),
+            HasLocation, p => DaysSuffix("At sunset", p)),
         new("time.every", "Time", "Every so many minutes",
             [new("minutes", "Interval", AutomationInput.Number, Fallback: "30", Min: 1, Max: 1440, Unit: "min")],
             Always, p => $"Every {p.Number("minutes", 30)} min"),

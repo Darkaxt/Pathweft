@@ -35,8 +35,16 @@ internal sealed class IdleEventSource : IAutomationSource
                 .ToArray();
             triggered.Clear();
             if (thresholdsMs.Length == 0) return;
-            ScheduleNextLocked(GetIdleMilliseconds());
+            long idleMs = GetIdleMilliseconds();
+            SeedTriggered(idleMs, thresholdsMs, triggered);
+            ScheduleNextLocked(idleMs);
         }
+    }
+
+    internal static void SeedTriggered(long idleMs, int[] thresholds, HashSet<int> activeTriggered)
+    {
+        foreach (int t in thresholds)
+            if (idleMs >= t) activeTriggered.Add(t);
     }
 
     public bool Matches(AutomationPart wanted, AutomationSignal signal)
@@ -111,18 +119,7 @@ internal sealed class IdleEventSource : IAutomationSource
             timer?.Dispose();
             timer = new Timer(_ => OnTick(), null, nextDelay, Timeout.Infinite);
         }
-        foreach (var s in signals) Emit(s);
-    }
-
-    void Emit(AutomationSignal signal)
-    {
-        var cb = raise;
-        if (cb == null) return;
-        ThreadPool.QueueUserWorkItem(_ =>
-        {
-            try { cb(signal); }
-            catch { }
-        });
+        foreach (var s in signals) raise?.Invoke(s);
     }
 
     static long GetIdleMilliseconds()

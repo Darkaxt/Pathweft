@@ -10,7 +10,7 @@ internal sealed class WindowEventSource : IAutomationSource
 {
     static readonly string[] SupportedKinds =
     [
-        "power.adapter", "power.battery", "power.weak_charger", "power.battery_below", "power.battery_above",
+        "power.adapter", "power.battery", "power.battery_below", "power.battery_above",
         "session.resume", "session.lock", "session.unlock",
         "display.lid_closed", "display.lid_opened", "display.off", "display.on",
         "display.external_connected", "display.external_disconnected", "display.hdr_on", "display.hdr_off",
@@ -28,11 +28,11 @@ internal sealed class WindowEventSource : IAutomationSource
     bool failedLogged;
 
     bool wantPower, wantBattery, wantLid, wantDisplayPower, wantSession, wantDevices, wantMonitors, wantHdr;
-    bool? lastOnAc, lastWeakCharger, lastLidOpen, lastDisplayOn, lastHdrOn;
+    bool? lastOnAc, lastLidOpen, lastDisplayOn, lastHdrOn;
     int lastBatteryPercent = -1;
     WndProcDelegate wndProcKeepAlive;
 
-    internal sealed record PowerReading(bool OnAc, bool HasBattery, int Percent, bool WeakCharger);
+    internal sealed record PowerReading(bool OnAc, bool HasBattery, int Percent);
 
     public void Start(IReadOnlyList<AutomationPart> wanted, Action<AutomationSignal> raise)
     {
@@ -40,7 +40,7 @@ internal sealed class WindowEventSource : IAutomationSource
         if (wanted == null || wanted.Count == 0) return;
 
         var kinds = new HashSet<string>(wanted.Select(w => w.Kind), StringComparer.Ordinal);
-        wantPower = kinds.Contains("power.adapter") || kinds.Contains("power.battery") || kinds.Contains("power.weak_charger") || kinds.Contains("session.resume");
+        wantPower = kinds.Contains("power.adapter") || kinds.Contains("power.battery") || kinds.Contains("session.resume");
         wantBattery = kinds.Contains("power.battery_below") || kinds.Contains("power.battery_above");
         wantLid = kinds.Contains("display.lid_closed") || kinds.Contains("display.lid_opened");
         wantDisplayPower = kinds.Contains("display.off") || kinds.Contains("display.on");
@@ -55,9 +55,10 @@ internal sealed class WindowEventSource : IAutomationSource
         this.raise = raise;
         var power = QueryPowerStatus();
         lastOnAc = power.OnAc;
-        lastWeakCharger = power.WeakCharger;
+        lastLidOpen = null;
+        lastDisplayOn = null;
         lastBatteryPercent = power.HasBattery ? power.Percent : -1;
-        if (wantHdr) lastHdrOn = QueryHdrOn();
+        lastHdrOn = wantHdr ? QueryHdrOn() : null;
 
         using var ready = new ManualResetEventSlim(false);
         thread = new Thread(() => RunMessageLoop(ready)) { IsBackground = true, Name = "Automation window events" };
@@ -84,7 +85,6 @@ internal sealed class WindowEventSource : IAutomationSource
         {
             "power.adapter" => QueryPowerStatus().OnAc,
             "power.battery" => !QueryPowerStatus().OnAc,
-            "power.weak_charger" => QueryPowerStatus().WeakCharger,
             "power.battery_below" => QueryPowerStatus() is { HasBattery: true } p ? p.Percent <= wanted.Number("percent", 20) : false,
             "power.battery_above" => QueryPowerStatus() is { HasBattery: true } p ? p.Percent >= wanted.Number("percent", 80) : false,
             "session.lock" => QuerySessionLocked(),
@@ -201,24 +201,20 @@ internal sealed class WindowEventSource : IAutomationSource
 
     IntPtr WndProc(IntPtr h, uint msg, IntPtr wParam, IntPtr lParam)
     {
-        try
+        switch (msg)
         {
-            switch (msg)
-            {
-                case WmPowerBroadcast: HandlePowerBroadcast(wParam, lParam); break;
-                case WmWtsSessionChange: HandleSessionChange(wParam); break;
-                case WmDeviceChange: HandleDeviceChange(wParam, lParam); break;
-                case WmDisplayChange: HandleDisplayChange(); break;
-            }
+            case WmPowerBroadcast: HandlePowerBroadcast(wParam, lParam); break;
+            case WmWtsSessionChange: HandleSessionChange(wParam); break;
+            case WmDeviceChange: HandleDeviceChange(wParam, lParam); break;
+            case WmDisplayChange: HandleDisplayChange(); break;
         }
-        catch { }
         return DefWindowProc(h, msg, wParam, lParam);
     }
 
     void HandlePowerBroadcast(IntPtr wParam, IntPtr lParam)
     {
         int code = wParam.ToInt32();
-        if (code == PbtApmResumeAutomatic || code == PbtApmResumeSuspend)
+        if (code == PbtApmResumeAutomatic)
         {
             Emit("session.resume");
             CheckPowerChanges();
@@ -237,14 +233,14 @@ internal sealed class WindowEventSource : IAutomationSource
         if (setting.PowerSetting == GuidLidSwitch)
         {
             bool open = value != 0;
-            bool changed = lastLidOpen != open;
+            bool changed = StateChanged(lastLidOpen, open);
             lastLidOpen = open;
             if (changed) Emit(open ? "display.lid_opened" : "display.lid_closed");
         }
         else if (setting.PowerSetting == GuidConsoleDisplay)
         {
             bool on = value != 0;
-            bool changed = lastDisplayOn != on;
+            bool changed = StateChanged(lastDisplayOn, on);
             lastDisplayOn = on;
             if (changed) Emit(on ? "display.on" : "display.off");
         }
@@ -254,22 +250,19 @@ internal sealed class WindowEventSource : IAutomationSource
         }
     }
 
+    internal static bool StateChanged(bool? previous, bool current) => previous is { } before && before != current;
+
     void CheckPowerChanges()
     {
         var p = QueryPowerStatus();
-        if (lastOnAc != p.OnAc || lastWeakCharger != p.WeakCharger)
+        if (StateChanged(lastOnAc, p.OnAc))
         {
             lastOnAc = p.OnAc;
-            lastWeakCharger = p.WeakCharger;
-            if (p.OnAc)
-            {
-                Emit("power.adapter");
-                if (p.WeakCharger) Emit("power.weak_charger");
-            }
-            else
-            {
-                Emit("power.battery");
-            }
+            Emit(p.OnAc ? "power.adapter" : "power.battery");
+        }
+        else
+        {
+            lastOnAc = p.OnAc;
         }
         if (wantBattery && p.HasBattery) EmitBatteryChange(p.Percent);
     }
@@ -325,23 +318,18 @@ internal sealed class WindowEventSource : IAutomationSource
     {
         if (!wantHdr) return;
         bool? hdr = QueryHdrOn();
-        if (hdr is { } now && lastHdrOn != now)
+        if (hdr is { } now && StateChanged(lastHdrOn, now))
         {
             lastHdrOn = now;
             Emit(now ? "display.hdr_on" : "display.hdr_off");
         }
+        else if (hdr.HasValue)
+        {
+            lastHdrOn = hdr;
+        }
     }
 
-    void Emit(string kind, Dictionary<string, string> about = null)
-    {
-        var cb = raise;
-        if (cb == null) return;
-        ThreadPool.QueueUserWorkItem(_ =>
-        {
-            try { cb(new AutomationSignal(kind, about)); }
-            catch { }
-        });
-    }
+    void Emit(string kind, Dictionary<string, string> about = null) => raise?.Invoke(new AutomationSignal(kind, about));
 
     void LogOnce(string message)
     {
@@ -374,13 +362,11 @@ internal sealed class WindowEventSource : IAutomationSource
 
     internal static PowerReading QueryPowerStatus()
     {
-        if (!GetSystemPowerStatus(out var s)) return new(true, false, 100, false);
+        if (!GetSystemPowerStatus(out var s)) return new(true, false, 100);
         bool onAc = s.ACLineStatus == 1;
         bool hasBattery = (s.BatteryFlag & 128) == 0 && s.BatteryLifePercent <= 100;
         int pct = hasBattery ? s.BatteryLifePercent : 100;
-        // On AC with battery not charging and discharging flag, or unknown low wattage; Windows does not expose wattage directly.
-        bool weak = onAc && hasBattery && s.BatteryFlag == 0 && pct < 95;
-        return new(onAc, hasBattery, pct, weak);
+        return new(onAc, hasBattery, pct);
     }
 
     internal static bool HasLidSwitch()
@@ -454,7 +440,7 @@ internal sealed class WindowEventSource : IAutomationSource
     static int? ParseInt(string s) => int.TryParse(s, out int n) ? n : null;
 
     const uint WmQuit = 0x0012, WmDisplayChange = 0x007E, WmPowerBroadcast = 0x0218, WmDeviceChange = 0x0219, WmWtsSessionChange = 0x02B1;
-    const int PbtApmResumeSuspend = 0x0007, PbtApmPowerStatusChange = 0x000A, PbtApmResumeAutomatic = 0x0012, PbtPowerSettingChange = 0x8013;
+    const int PbtApmPowerStatusChange = 0x000A, PbtApmResumeAutomatic = 0x0012, PbtPowerSettingChange = 0x8013;
     const int WtsSessionLock = 7, WtsSessionUnlock = 8, WtsSessionInfoEx = 25;
     const int DbtDeviceArrival = 0x8000, DbtDeviceRemoveComplete = 0x8004, DbtDevTypDeviceInterface = 5;
     const uint DeviceNotifyWindowHandle = 0, DeviceNotifyAllInterfaceClasses = 4;

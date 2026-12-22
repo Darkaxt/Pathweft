@@ -37,6 +37,10 @@ internal static partial class AutomationsVerification
 
     static void CheckBatteryAndDevice(Action<bool, string> check)
     {
+        check(!WindowEventSource.StateChanged(null, true), "AUTO-02: initial unknown state does not count as changed");
+        check(!WindowEventSource.StateChanged(true, true), "AUTO-02: same state does not count as changed");
+        check(WindowEventSource.StateChanged(true, false), "AUTO-02: known state flipping counts as changed");
+
         check(WindowEventSource.BatteryCrossedBelow(20, 21, 20), "AUTO-02: battery crossing down to 20% matches");
         check(!WindowEventSource.BatteryCrossedBelow(20, 19, 18), "AUTO-02: battery already below 20% does not re-trigger");
         check(WindowEventSource.BatteryCrossedAbove(80, 79, 80), "AUTO-02: battery crossing up to 80% matches");
@@ -52,6 +56,7 @@ internal static partial class AutomationsVerification
     static void CheckWifiAndLaptop(Action<bool, string> check)
     {
         check(WifiEventSource.SsidMatches([], "HomeNet"), "AUTO-02: empty Wi-Fi filter matches any network");
+        check(WifiEventSource.SsidMatches([], ""), "AUTO-02: empty Wi-Fi filter matches even without a name");
         check(WifiEventSource.SsidMatches(["HomeNet", "Office"], "homenet"), "AUTO-02: named Wi-Fi network matches");
         check(!WifiEventSource.SsidMatches(["HomeNet"], "CoffeeShop"), "AUTO-02: unlisted Wi-Fi network does not match");
 
@@ -76,6 +81,11 @@ internal static partial class AutomationsVerification
 
         var (s4, _) = IdleEventSource.Evaluate(1_000, thresholds, triggered, true);
         check(s4.Count == 1 && s4[0].Kind == "idle.active", "AUTO-02: input again fires idle.active");
+
+        var seeded = new HashSet<int>();
+        IdleEventSource.SeedTriggered(400_000, thresholds, seeded);
+        var (s5, _) = IdleEventSource.Evaluate(405_000, thresholds, seeded, false);
+        check(s5.Count == 0, "AUTO-02: already-idle threshold seeded at start does not fire on first tick");
     }
 
     static void CheckTime(Action<bool, string> check)
@@ -105,6 +115,17 @@ internal static partial class AutomationsVerification
 
         var (sr, ss) = TimeEventSource.CalculateSunTimes(new DateOnly(2026, 6, 21), 51.5, 0.0, TimeSpan.FromHours(1));
         check(sr is { Hour: >= 4 and <= 5 } && ss is { Hour: >= 20 and <= 22 }, "AUTO-02: NOAA sunrise/sunset computes plausible summer times");
+
+        // time.every caps at midnight (1440) so 00:00 is not skipped.
+        var everyPart = new AutomationPart("time.every", new() { ["minutes"] = "40" });
+        var late = new DateTimeOffset(2026, 12, 21, 23, 30, 0, TimeSpan.Zero);
+        var nextEvery = TimeEventSource.NextOccurrence(everyPart, late, tz, (null, null));
+        check(nextEvery == new DateTimeOffset(2026, 12, 22, 0, 0, 0, TimeSpan.Zero), "AUTO-02: time.every caps at midnight 00:00");
+
+        // Early timer tick within 2 seconds snaps to scheduled moment.
+        var sched = new DateTimeOffset(2026, 12, 21, 9, 30, 0, TimeSpan.Zero);
+        check(TimeEventSource.EffectiveTickTime(sched.AddMilliseconds(-50), sched) == sched, "AUTO-02: early timer tick within 2s snaps to scheduled");
+        check(TimeEventSource.EffectiveTickTime(sched.AddSeconds(-5), sched) == sched.AddSeconds(-5), "AUTO-02: tick more than 2s early does not snap");
     }
 
     static void CheckGames(Action<bool, string> check)
@@ -116,6 +137,10 @@ internal static partial class AutomationsVerification
 
         check(ProcessEventSource.IsGame(new(100, "space", @"C:\Games\SpaceGame\space.exe"), knownPaths, knownNames, included, excluded),
             "AUTO-05: GameConfigStore game is detected");
+        check(!ProcessEventSource.IsGame(new(100, "space", @"C:\Other\space.exe"), knownPaths, knownNames, included, excluded),
+            "AUTO-05: known game name with a different readable path is not detected");
+        check(ProcessEventSource.IsGame(new(100, "space", null), knownPaths, knownNames, included, excluded),
+            "AUTO-05: known game name counts when path cannot be read");
         check(ProcessEventSource.IsGame(new(101, "mycustomgame", null), knownPaths, knownNames, included, excluded),
             "AUTO-05: user-included game is detected");
         check(ProcessEventSource.IsGame(new(102, "fullscreenapp", null, IsFullScreenGameMode: true), knownPaths, knownNames, included, excluded),

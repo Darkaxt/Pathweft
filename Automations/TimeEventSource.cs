@@ -1,7 +1,6 @@
-using System.Diagnostics;
 using System.Globalization;
-using System.Net.Http;
-using System.Text.Json;
+using System.Runtime.InteropServices;
+using System.Text;
 using System.Threading;
 using Microsoft.Win32;
 
@@ -21,10 +20,8 @@ internal sealed class TimeEventSource : IAutomationSource
     Timer timer;
     bool timeChangedHooked;
     bool disposed;
-    bool failedLogged;
 
     DateOnly cachedSunDate;
-    (double Lat, double Lon)? cachedCoords;
     (TimeOnly? Sunrise, TimeOnly? Sunset) cachedSun;
 
     public void Start(IReadOnlyList<AutomationPart> wanted, Action<AutomationSignal> raise)
@@ -41,8 +38,6 @@ internal sealed class TimeEventSource : IAutomationSource
                 SystemEvents.TimeChanged += OnSystemTimeChanged;
                 timeChangedHooked = true;
             }
-            if (this.wanted.Any(w => w.Kind is "time.sunrise" or "time.sunset"))
-                ThreadPool.QueueUserWorkItem(_ => RefreshSunTimesAndReschedule());
             ScheduleNextLocked(DateTimeOffset.Now);
         }
     }
@@ -57,11 +52,32 @@ internal sealed class TimeEventSource : IAutomationSource
 
     public bool? Holds(AutomationPart wanted)
     {
-        if (wanted == null) return null;
-        if (wanted.Kind != "time.range") return null;
+        if (wanted == null || wanted.Kind != "time.range") return null;
         var local = DateTime.Now;
         bool inside = InRange(ParseTime(wanted["start"], new(22, 0)), ParseTime(wanted["end"], new(7, 0)), ParseDays(wanted), local);
         return wanted["edge"] == "left" ? !inside : inside;
+    }
+
+    internal static bool HasLocation() => QueryWindowsLocation() != null;
+
+    internal static (double Lat, double Lon)? QueryWindowsLocation()
+    {
+        int geoId = GetUserGeoID(GeoClassNation);
+        if (geoId == -1) return null;
+        string latText = ReadGeoInfo(geoId, GeoLatitude);
+        string lonText = ReadGeoInfo(geoId, GeoLongitude);
+        if (double.TryParse(latText, NumberStyles.Float, CultureInfo.InvariantCulture, out double lat)
+            && double.TryParse(lonText, NumberStyles.Float, CultureInfo.InvariantCulture, out double lon))
+            return (lat, lon);
+        return null;
+    }
+
+    static string ReadGeoInfo(int geoId, int geoType)
+    {
+        int len = GetGeoInfo(geoId, geoType, null, 0, 0);
+        if (len <= 1) return null;
+        var sb = new StringBuilder(len);
+        return GetGeoInfo(geoId, geoType, sb, len, 0) > 0 ? sb.ToString() : null;
     }
 
     internal static TimeOnly ParseTime(string text, TimeOnly fallback)
@@ -140,7 +156,7 @@ internal sealed class TimeEventSource : IAutomationSource
         {
             int mins = Math.Clamp(part.Number("minutes", 30), 1, 1440);
             int nowMin = localAfter.Hour * 60 + localAfter.Minute;
-            int nextMin = ((nowMin / mins) + 1) * mins;
+            int nextMin = Math.Min(((nowMin / mins) + 1) * mins, 1440);
             var date = localAfter.Date.AddMinutes(nextMin);
             return ToDateTimeOffsetSafe(date, tz);
         }
@@ -172,12 +188,14 @@ internal sealed class TimeEventSource : IAutomationSource
         return null;
     }
 
+    internal static DateTimeOffset EffectiveTickTime(DateTimeOffset now, DateTimeOffset scheduled)
+        => now < scheduled && (scheduled - now) < TimeSpan.FromSeconds(2) ? scheduled : now;
+
     /// Resolves a local wall-clock time across DST gaps (spring forward) and folds (fall back).
     static DateTimeOffset ToDateTimeOffsetSafe(DateTime local, TimeZoneInfo tz)
     {
         if (tz.IsInvalidTime(local))
         {
-            // Spring-forward gap: advance to the first valid local minute after the gap.
             while (tz.IsInvalidTime(local)) local = local.AddMinutes(1);
         }
         var offset = tz.IsAmbiguousTime(local) ? tz.GetAmbiguousTimeOffsets(local).Max() : tz.GetUtcOffset(local);
@@ -225,10 +243,17 @@ internal sealed class TimeEventSource : IAutomationSource
         var tz = TimeZoneInfo.Local;
         var sun = GetCachedSun(DateOnly.FromDateTime(now.LocalDateTime));
         DateTimeOffset? soonest = null;
+        bool hasSun = false;
         foreach (var w in wanted)
         {
+            if (w.Kind is "time.sunrise" or "time.sunset") hasSun = true;
             var next = NextOccurrence(w, now, tz, sun);
             if (next is { } n && (soonest == null || n < soonest.Value)) soonest = n;
+        }
+        if (hasSun)
+        {
+            var nextMidnight = ToDateTimeOffsetSafe(now.LocalDateTime.Date.AddDays(1).AddSeconds(1), tz);
+            if (soonest == null || nextMidnight < soonest.Value) soonest = nextMidnight;
         }
         if (soonest is not { } target) return;
 
@@ -244,7 +269,7 @@ internal sealed class TimeEventSource : IAutomationSource
         lock (sync)
         {
             if (disposed || raise == null) return;
-            var now = DateTimeOffset.Now;
+            var now = EffectiveTickTime(DateTimeOffset.Now, scheduled);
             var tz = TimeZoneInfo.Local;
             var sun = GetCachedSun(DateOnly.FromDateTime(now.LocalDateTime));
             var emittedKinds = new HashSet<string>(StringComparer.Ordinal);
@@ -261,11 +286,12 @@ internal sealed class TimeEventSource : IAutomationSource
             }
             ScheduleNextLocked(now.AddSeconds(1));
         }
-        foreach (var sig in toEmit) Emit(sig);
+        foreach (var sig in toEmit) raise?.Invoke(sig);
     }
 
     void OnSystemTimeChanged(object sender, EventArgs e)
     {
+        TimeZoneInfo.ClearCachedData();
         lock (sync)
         {
             cachedSunDate = default;
@@ -276,48 +302,13 @@ internal sealed class TimeEventSource : IAutomationSource
     (TimeOnly? Sunrise, TimeOnly? Sunset) GetCachedSun(DateOnly date)
     {
         if (cachedSunDate == date) return cachedSun;
-        if (cachedCoords is { } c)
+        if (QueryWindowsLocation() is { } c)
         {
             cachedSun = CalculateSunTimes(date, c.Lat, c.Lon, TimeZoneInfo.Local.GetUtcOffset(date.ToDateTime(new TimeOnly(12, 0))));
             cachedSunDate = date;
             return cachedSun;
         }
         return (null, null);
-    }
-
-    void RefreshSunTimesAndReschedule()
-    {
-        try
-        {
-            using var http = new HttpClient { Timeout = TimeSpan.FromSeconds(5) };
-            string json = http.GetStringAsync("http://ip-api.com/json?fields=lat,lon").GetAwaiter().GetResult();
-            using var doc = JsonDocument.Parse(json);
-            if (doc.RootElement.TryGetProperty("lat", out var latEl) && doc.RootElement.TryGetProperty("lon", out var lonEl)
-                && latEl.TryGetDouble(out double lat) && lonEl.TryGetDouble(out double lon))
-            {
-                lock (sync)
-                {
-                    cachedCoords = (lat, lon);
-                    cachedSunDate = default;
-                    ScheduleNextLocked(DateTimeOffset.Now);
-                }
-            }
-        }
-        catch (Exception ex)
-        {
-            if (!failedLogged) { failedLogged = true; Trace.WriteLine($"Could not fetch sunrise and sunset location: {ex.Message}"); }
-        }
-    }
-
-    void Emit(AutomationSignal signal)
-    {
-        var cb = raise;
-        if (cb == null) return;
-        ThreadPool.QueueUserWorkItem(_ =>
-        {
-            try { cb(signal); }
-            catch { }
-        });
     }
 
     void Stop()
@@ -343,4 +334,9 @@ internal sealed class TimeEventSource : IAutomationSource
         disposed = true;
         Stop();
     }
+
+    const int GeoClassNation = 16, GeoLatitude = 2, GeoLongitude = 3;
+
+    [DllImport("kernel32.dll")] static extern int GetUserGeoID(int geoClass);
+    [DllImport("kernel32.dll", CharSet = CharSet.Unicode, EntryPoint = "GetGeoInfoW")] static extern int GetGeoInfo(int location, int geoType, StringBuilder data, int count, ushort langId);
 }

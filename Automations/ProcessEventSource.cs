@@ -159,9 +159,9 @@ internal sealed class ProcessEventSource : IAutomationSource
         if (excluded != null && excluded.Contains(name)) return false;
         if (DefaultExcludedGames.Contains(name)) return false;
         if (p.IsFullScreenGameMode) return true;
-        if (!string.IsNullOrEmpty(p.Path) && knownPaths != null && knownPaths.Contains(p.Path)) return true;
-        if (knownNames != null && knownNames.Contains(name)) return true;
-        return false;
+        if (!string.IsNullOrEmpty(p.Path))
+            return knownPaths != null && knownPaths.Contains(p.Path);
+        return knownNames != null && knownNames.Contains(name);
     }
 
     /// Pure game state machine: tracks active PIDs and applies the 5-second restart grace window.
@@ -172,7 +172,9 @@ internal sealed class ProcessEventSource : IAutomationSource
         bool running;
 
         internal bool IsRunning => running;
+        internal bool IsStopPending => stopPendingSince != null;
         internal int ActiveCount => active.Count;
+        internal IReadOnlyCollection<int> ActivePids => active;
 
         internal string Seed(IEnumerable<int> initialPids)
         {
@@ -234,20 +236,21 @@ internal sealed class ProcessEventSource : IAutomationSource
             try
             {
                 int pid = proc.Id;
-                if (pid <= 4 || proc.HasExited) continue;
+                if (pid <= 4) continue;
                 string name = proc.ProcessName;
-                string path = TryGetProcessPath(proc);
+                string norm = NormalizeName(name);
+                string path = wantGames && knownGameNames.Contains(norm) ? TryGetProcessPath(proc) : null;
                 var snap = new ProcessSnapshot(pid, name, path, pid == fgPid);
                 live[pid] = snap;
 
                 bool isGame = wantGames && IsGame(snap, knownGamePaths, knownGameNames, includedGames, excludedGames);
-                bool isProg = wantPrograms && watchedPrograms.Contains(NormalizeName(name));
+                bool isProg = wantPrograms && watchedPrograms.Contains(norm);
                 if ((isGame || isProg) && !exitedHooks.ContainsKey(pid))
                 {
                     keep = TryAttachExit(proc, pid);
                 }
             }
-            catch { }
+            catch (InvalidOperationException) { }
             finally
             {
                 if (!keep) proc.Dispose();
@@ -272,12 +275,14 @@ internal sealed class ProcessEventSource : IAutomationSource
                     string ev = gameTracker.OnStarted(pid, now);
                     if (ev != null) Emit(ev);
                 }
-                foreach (int pid in exitedHooks.Keys.Where(id => !live.ContainsKey(id)).ToArray())
+                bool anyStopped = false;
+                foreach (int pid in gameTracker.ActivePids.Where(id => !live.ContainsKey(id)).ToArray())
                 {
                     RemoveHook(pid);
                     gameTracker.OnStopped(pid, now);
+                    anyStopped = true;
                 }
-                ScheduleGraceFlush();
+                if (anyStopped && gameTracker.IsStopPending) ScheduleGraceFlush();
             }
         }
 
@@ -309,7 +314,8 @@ internal sealed class ProcessEventSource : IAutomationSource
             exitedHooks[pid] = proc;
             return true;
         }
-        catch { return false; }
+        catch (System.ComponentModel.Win32Exception) { return false; }
+        catch (InvalidOperationException) { return false; }
     }
 
     void OnProcessExited(int pid)
@@ -320,7 +326,7 @@ internal sealed class ProcessEventSource : IAutomationSource
             if (wantGames)
             {
                 gameTracker.OnStopped(pid, DateTimeOffset.UtcNow);
-                ScheduleGraceFlush();
+                if (gameTracker.IsStopPending) ScheduleGraceFlush();
             }
             if (wantPrograms && runningPrograms.Remove(pid, out string name))
             {
@@ -344,11 +350,7 @@ internal sealed class ProcessEventSource : IAutomationSource
 
     void RemoveHook(int pid)
     {
-        if (exitedHooks.Remove(pid, out var p))
-        {
-            try { p.Dispose(); }
-            catch { }
-        }
+        if (exitedHooks.Remove(pid, out var p)) p.Dispose();
     }
 
     bool AnyWatchedRunning(string[] list)
@@ -435,8 +437,8 @@ internal sealed class ProcessEventSource : IAutomationSource
 
     void OnEffectivePowerModeChanged(int mode, IntPtr context)
     {
-        // EffectivePowerModeGameMode == 4
-        bool active = mode == 4;
+        // EffectivePowerModeGameMode == 5 (MaxPerformance is 4).
+        bool active = mode == 5;
         lock (sync)
         {
             gameModeActive = active;
@@ -475,16 +477,7 @@ internal sealed class ProcessEventSource : IAutomationSource
         catch { return null; }
     }
 
-    void Emit(string kind, Dictionary<string, string> about = null)
-    {
-        var cb = raise;
-        if (cb == null) return;
-        ThreadPool.QueueUserWorkItem(_ =>
-        {
-            try { cb(new AutomationSignal(kind, about)); }
-            catch { }
-        });
-    }
+    void Emit(string kind, Dictionary<string, string> about = null) => raise?.Invoke(new AutomationSignal(kind, about));
 
     void LogOnce(string message)
     {
@@ -507,14 +500,14 @@ internal sealed class ProcessEventSource : IAutomationSource
             rs = regStop; regStop = null;
             rt = regThread; regThread = null;
             raise = null;
-            foreach (var p in exitedHooks.Values) { try { p.Dispose(); } catch { } }
+            foreach (var p in exitedHooks.Values) p.Dispose();
             exitedHooks.Clear();
             runningPrograms.Clear();
         }
         pt?.Dispose();
         gt?.Dispose();
-        if (gm != IntPtr.Zero) { try { PowerUnregisterFromEffectivePowerModeNotifications(gm); } catch { } }
-        if (rs != null) { try { rs.Cancel(); } catch { } }
+        if (gm != IntPtr.Zero) PowerUnregisterFromEffectivePowerModeNotifications(gm);
+        rs?.Cancel();
         if (rt != null && rt != Thread.CurrentThread) rt.Join(1500);
         rs?.Dispose();
     }
