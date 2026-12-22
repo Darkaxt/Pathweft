@@ -1,14 +1,17 @@
 // LN-16 (docs/LENOVO.md): HID LampArray devices (HID Usage Tables 1.6, Lighting and Illumination Page 0x59;
-// Microsoft Dynamic Lighting devices specification).
+// Microsoft Dynamic Lighting devices specification; github.com/microsoft/ArduinoHidForWindows LampArrayReportDescriptor.h).
 // after Lenovo Legion Toolkit (https://github.com/LenovoLegionToolkit-Team/LenovoLegionToolkit at ab16eb1b):
 // Controllers/LampArrayController.cs.
 using System.Diagnostics;
+using System.IO;
 using System.Runtime.InteropServices;
 using Microsoft.Win32.SafeHandles;
 
 namespace Pathweft.Hardware.Lamps;
 
 internal readonly record struct LampRgb(byte R, byte G, byte B);
+
+internal readonly record struct HidField(int Bit, int Size);
 
 internal sealed record LampInfo(
     int Index,
@@ -91,29 +94,61 @@ internal sealed class RealLampArrayDiscovery : ILampArrayDiscovery
     internal const ushort UsageLampArrayControlReport = 0x70;
     internal const ushort UsageAutonomousMode = 0x71;
 
+    private readonly Dictionary<string, LampDeviceDescriptor> cache = new(StringComparer.OrdinalIgnoreCase);
+
     public List<LampDeviceDescriptor> Discover()
     {
         var found = new List<LampDeviceDescriptor>();
+        var present = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+
         foreach (string path in HidNative.HidPaths())
         {
+            present.Add(path);
+            if (cache.TryGetValue(path, out var cached))
+            {
+                found.Add(cached);
+                continue;
+            }
+
+            // Open with access 0 first to inspect caps without touching non-LampArray HID devices.
+            bool isLampArray = false;
+            using (var probe = HidNative.CreateFile(path, 0, HidNative.FileShareReadWrite, IntPtr.Zero, HidNative.OpenExisting, 0, IntPtr.Zero))
+            {
+                if (!probe.IsInvalid && HidNative.HidD_GetPreparsedData(probe, out IntPtr preparsed))
+                {
+                    try
+                    {
+                        isLampArray = HidNative.TryGetCaps(preparsed, out var caps)
+                            && caps.UsagePage == LightingPage && caps.Usage == UsageLampArray;
+                    }
+                    finally { HidNative.HidD_FreePreparsedData(preparsed); }
+                }
+            }
+            if (!isLampArray) continue;
+
             using var handle = HidNative.CreateFile(path, HidNative.GenericRead, HidNative.FileShareReadWrite, IntPtr.Zero, HidNative.OpenExisting, 0, IntPtr.Zero);
             if (handle.IsInvalid) continue;
-            if (!HidNative.HidD_GetPreparsedData(handle, out IntPtr preparsed)) continue;
+            if (!HidNative.HidD_GetPreparsedData(handle, out IntPtr data)) continue;
             try
             {
-                if (!HidNative.TryGetCaps(preparsed, out var caps)) continue;
-                if (caps.UsagePage != LightingPage || caps.Usage != UsageLampArray) continue;
-                var layout = HidLampLayout.Inspect(preparsed, caps);
+                if (!HidNative.TryGetCaps(data, out var caps)) continue;
+                var layout = HidLampLayout.Inspect(data, caps);
                 if (layout == null) continue;
                 var attrs = new HidNative.HidAttributes { Size = Marshal.SizeOf<HidNative.HidAttributes>() };
                 if (!HidNative.HidD_GetAttributes(handle, ref attrs)) continue;
                 string name = HidNative.GetProductString(handle) ?? $"Light device ({attrs.VendorId:X4}:{attrs.ProductId:X4})";
-                if (!HidLampProtocol.ReadAttributes(handle, preparsed, layout, out var arrayAttrs)) continue;
-                if (!HidLampProtocol.ReadLamps(handle, preparsed, layout, arrayAttrs.LampCount, out var lamps)) continue;
-                found.Add(new(path, attrs.VendorId, attrs.ProductId, name, arrayAttrs, lamps));
+                if (!HidLampProtocol.ReadAttributes(handle, data, layout, out var arrayAttrs)) continue;
+                if (!HidLampProtocol.ReadLamps(handle, data, layout, arrayAttrs.LampCount, out var lamps)) continue;
+                var desc = new LampDeviceDescriptor(path, attrs.VendorId, attrs.ProductId, name, arrayAttrs, lamps);
+                cache[path] = desc;
+                found.Add(desc);
             }
-            finally { HidNative.HidD_FreePreparsedData(preparsed); }
+            finally { HidNative.HidD_FreePreparsedData(data); }
         }
+
+        foreach (string gone in cache.Keys.Where(k => !present.Contains(k)).ToList())
+            cache.Remove(gone);
+
         return found;
     }
 
@@ -166,45 +201,99 @@ internal sealed class HidLampLayout
     public byte MultiUpdateReportId { get; init; }
     public byte RangeUpdateReportId { get; init; }
     public byte ControlReportId { get; init; }
-    public int MultiCapacity { get; init; }
-    public int MultiLampIdBitSize { get; init; }
-    public int MultiRedBitSize { get; init; }
-    public int MultiGreenBitSize { get; init; }
-    public int MultiBlueBitSize { get; init; }
-    public int MultiIntensityBitSize { get; init; }
+
+    public HidField MultiLampCount { get; init; }
+    public HidField MultiFlags { get; init; }
+    public HidField[] MultiLampId { get; init; } = [];
+    public HidField[] MultiRed { get; init; } = [];
+    public HidField[] MultiGreen { get; init; } = [];
+    public HidField[] MultiBlue { get; init; } = [];
+    public HidField[] MultiIntensity { get; init; } = [];
+    public int MultiCapacity => Math.Min(MultiLampId.Length, Math.Min(MultiRed.Length, Math.Min(MultiGreen.Length, Math.Min(MultiBlue.Length, MultiIntensity.Length))));
+
+    public HidField? RangeFlags { get; init; }
+    public HidField? RangeStart { get; init; }
+    public HidField? RangeEnd { get; init; }
+    public HidField? RangeRed { get; init; }
+    public HidField? RangeGreen { get; init; }
+    public HidField? RangeBlue { get; init; }
+    public HidField? RangeIntensity { get; init; }
+    public bool HasRange => RangeUpdateReportId != 0 && RangeFlags != null && RangeStart != null && RangeEnd != null
+        && RangeRed != null && RangeGreen != null && RangeBlue != null && RangeIntensity != null;
 
     public static HidLampLayout Inspect(IntPtr preparsed, HidNative.HidCaps caps)
     {
-        if (caps.FeatureReportByteLength <= 0 || caps.NumberFeatureValueCaps == 0) return null;
+        if (caps.FeatureReportByteLength <= 1 || caps.NumberFeatureValueCaps == 0) return null;
         var values = HidNative.GetFeatureValueCaps(preparsed, caps.NumberFeatureValueCaps);
+        if (values == null) return null;
+
         byte attrId = 0, reqId = 0, respId = 0, multiId = 0, rangeId = 0, ctrlId = 0;
-        int multiCap = 0, multiLampBits = 16, multiRedBits = 8, multiGreenBits = 8, multiBlueBits = 8, multiIntBits = 8;
+        HidField? multiCount = null, multiFlags = null;
+        var multiIds = new List<HidField>();
+        var multiR = new List<HidField>();
+        var multiG = new List<HidField>();
+        var multiB = new List<HidField>();
+        var multiI = new List<HidField>();
+
+        HidField? rangeFlags = null, rangeStart = null, rangeEnd = null, rangeR = null, rangeG = null, rangeB = null, rangeI = null;
+        var probe = new byte[caps.FeatureReportByteLength];
 
         foreach (var v in values)
         {
-            if (v.UsagePage != RealLampArrayDiscovery.LightingPage) continue;
-            if (v.LinkUsagePage == RealLampArrayDiscovery.LightingPage)
+            if (v.UsagePage != RealLampArrayDiscovery.LightingPage || v.LinkUsagePage != RealLampArrayDiscovery.LightingPage) continue;
+            switch (v.LinkUsage)
             {
-                switch (v.LinkUsage)
-                {
-                    case RealLampArrayDiscovery.UsageLampArrayAttributesReport: attrId = v.ReportID; break;
-                    case RealLampArrayDiscovery.UsageLampAttributesRequestReport: reqId = v.ReportID; break;
-                    case RealLampArrayDiscovery.UsageLampAttributesResponseReport: respId = v.ReportID; break;
-                    case RealLampArrayDiscovery.UsageLampMultiUpdateReport:
-                        multiId = v.ReportID;
-                        if (v.Usage == RealLampArrayDiscovery.UsageLampId) { multiCap = v.ReportCount; multiLampBits = v.BitSize; }
-                        else if (v.Usage == RealLampArrayDiscovery.UsageRedUpdateChannel) multiRedBits = v.BitSize;
-                        else if (v.Usage == RealLampArrayDiscovery.UsageGreenUpdateChannel) multiGreenBits = v.BitSize;
-                        else if (v.Usage == RealLampArrayDiscovery.UsageBlueUpdateChannel) multiBlueBits = v.BitSize;
-                        else if (v.Usage == RealLampArrayDiscovery.UsageIntensityUpdateChannel) multiIntBits = v.BitSize;
-                        break;
-                    case RealLampArrayDiscovery.UsageLampRangeUpdateReport: rangeId = v.ReportID; break;
-                    case RealLampArrayDiscovery.UsageLampArrayControlReport: ctrlId = v.ReportID; break;
-                }
+                case RealLampArrayDiscovery.UsageLampArrayAttributesReport: attrId = v.ReportID; break;
+                case RealLampArrayDiscovery.UsageLampAttributesRequestReport: reqId = v.ReportID; break;
+                case RealLampArrayDiscovery.UsageLampAttributesResponseReport: respId = v.ReportID; break;
+                case RealLampArrayDiscovery.UsageLampArrayControlReport: ctrlId = v.ReportID; break;
+                case RealLampArrayDiscovery.UsageLampMultiUpdateReport:
+                    multiId = v.ReportID;
+                    if (!ProbeCap(preparsed, v, probe, out var mFields)) return null;
+                    foreach (var (usage, field) in mFields)
+                    {
+                        switch (usage)
+                        {
+                            case RealLampArrayDiscovery.UsageLampCount: multiCount = field; break;
+                            case RealLampArrayDiscovery.UsageLampUpdateFlags: multiFlags = field; break;
+                            case RealLampArrayDiscovery.UsageLampId: multiIds.Add(field); break;
+                            case RealLampArrayDiscovery.UsageRedUpdateChannel: multiR.Add(field); break;
+                            case RealLampArrayDiscovery.UsageGreenUpdateChannel: multiG.Add(field); break;
+                            case RealLampArrayDiscovery.UsageBlueUpdateChannel: multiB.Add(field); break;
+                            case RealLampArrayDiscovery.UsageIntensityUpdateChannel: multiI.Add(field); break;
+                        }
+                    }
+                    break;
+                case RealLampArrayDiscovery.UsageLampRangeUpdateReport:
+                    rangeId = v.ReportID;
+                    if (!ProbeCap(preparsed, v, probe, out var rFields)) return null;
+                    foreach (var (usage, field) in rFields)
+                    {
+                        switch (usage)
+                        {
+                            case RealLampArrayDiscovery.UsageLampUpdateFlags: rangeFlags = field; break;
+                            case RealLampArrayDiscovery.UsageLampIdStart: rangeStart = field; break;
+                            case RealLampArrayDiscovery.UsageLampIdEnd: rangeEnd = field; break;
+                            case RealLampArrayDiscovery.UsageRedUpdateChannel: rangeR = field; break;
+                            case RealLampArrayDiscovery.UsageGreenUpdateChannel: rangeG = field; break;
+                            case RealLampArrayDiscovery.UsageBlueUpdateChannel: rangeB = field; break;
+                            case RealLampArrayDiscovery.UsageIntensityUpdateChannel: rangeI = field; break;
+                        }
+                    }
+                    break;
             }
         }
-        if (attrId == 0 || reqId == 0 || respId == 0 || multiId == 0 || ctrlId == 0 || multiCap <= 0) return null;
-        return new()
+
+        multiIds.Sort((a, b) => a.Bit.CompareTo(b.Bit));
+        multiR.Sort((a, b) => a.Bit.CompareTo(b.Bit));
+        multiG.Sort((a, b) => a.Bit.CompareTo(b.Bit));
+        multiB.Sort((a, b) => a.Bit.CompareTo(b.Bit));
+        multiI.Sort((a, b) => a.Bit.CompareTo(b.Bit));
+
+        if (attrId == 0 || reqId == 0 || respId == 0 || multiId == 0 || ctrlId == 0 || multiCount == null || multiFlags == null)
+            return null;
+
+        var layout = new HidLampLayout
         {
             FeatureLength = caps.FeatureReportByteLength,
             AttributesReportId = attrId,
@@ -213,13 +302,139 @@ internal sealed class HidLampLayout
             MultiUpdateReportId = multiId,
             RangeUpdateReportId = rangeId,
             ControlReportId = ctrlId,
-            MultiCapacity = multiCap,
-            MultiLampIdBitSize = multiLampBits,
-            MultiRedBitSize = multiRedBits,
-            MultiGreenBitSize = multiGreenBits,
-            MultiBlueBitSize = multiBlueBits,
-            MultiIntensityBitSize = multiIntBits,
+            MultiLampCount = multiCount.Value,
+            MultiFlags = multiFlags.Value,
+            MultiLampId = multiIds.ToArray(),
+            MultiRed = multiR.ToArray(),
+            MultiGreen = multiG.ToArray(),
+            MultiBlue = multiB.ToArray(),
+            MultiIntensity = multiI.ToArray(),
+            RangeFlags = rangeFlags,
+            RangeStart = rangeStart,
+            RangeEnd = rangeEnd,
+            RangeRed = rangeR,
+            RangeGreen = rangeG,
+            RangeBlue = rangeB,
+            RangeIntensity = rangeI,
         };
+        return layout.MultiCapacity > 0 ? layout : null;
+    }
+
+    private static bool ProbeCap(IntPtr preparsed, HidNative.HidValueCap cap, byte[] report, out List<(ushort Usage, HidField Field)> fields)
+    {
+        fields = [];
+        if (cap.BitSize == 0 || cap.BitSize > 32) return false;
+        uint mask = cap.BitSize == 32 ? uint.MaxValue : (1u << cap.BitSize) - 1;
+
+        if (cap.IsRange != 0)
+        {
+            for (ushort u = cap.UsageMin; u <= cap.UsageMax; u++)
+            {
+                ushort dataIndex = (ushort)(cap.DataIndexMin + (u - cap.UsageMin));
+                if (!ProbeDataIndex(preparsed, cap.ReportID, dataIndex, mask, report, out int bit)) return false;
+                fields.Add((u, new HidField(bit, cap.BitSize)));
+            }
+            return true;
+        }
+
+        if (cap.ReportCount <= 1)
+        {
+            if (!ProbeDataIndex(preparsed, cap.ReportID, cap.DataIndexMin, mask, report, out int bit)) return false;
+            fields.Add((cap.UsageMin, new HidField(bit, cap.BitSize)));
+            return true;
+        }
+
+        // ReportCount > 1: probe with HidP_SetUsageValueArray setting only element 0 to all ones.
+        int arrayBytes = (cap.BitSize * cap.ReportCount + 7) / 8;
+        var buf = new byte[arrayBytes];
+        WriteBits(buf, 0, cap.BitSize, mask);
+        Array.Clear(report);
+        report[0] = cap.ReportID;
+        if (HidNative.HidP_SetUsageValueArray(HidNative.ReportTypeFeature, cap.UsagePage, cap.LinkCollection, cap.UsageMin,
+            buf, (ushort)buf.Length, preparsed, report, (uint)report.Length) != HidNative.HidpStatusSuccess)
+            return false;
+        int firstBit = FirstSetBit(report);
+        if (firstBit < 8) return false;
+        for (int i = 0; i < cap.ReportCount; i++)
+            fields.Add((cap.UsageMin, new HidField(firstBit + i * cap.BitSize, cap.BitSize)));
+        return true;
+    }
+
+    private static bool ProbeDataIndex(IntPtr preparsed, byte reportId, ushort dataIndex, uint mask, byte[] report, out int bit)
+    {
+        bit = -1;
+        Array.Clear(report);
+        report[0] = reportId;
+        var data = new HidNative.HidpData[] { new() { DataIndex = dataIndex, RawValue = mask } };
+        uint len = 1;
+        if (HidNative.HidP_SetData(HidNative.ReportTypeFeature, data, ref len, preparsed, report, (uint)report.Length) != HidNative.HidpStatusSuccess)
+            return false;
+        bit = FirstSetBit(report);
+        return bit >= 8;
+    }
+
+    private static int FirstSetBit(byte[] report)
+    {
+        for (int b = 1; b < report.Length; b++)
+        {
+            byte v = report[b];
+            if (v == 0) continue;
+            for (int k = 0; k < 8; k++)
+                if ((v & (1 << k)) != 0) return b * 8 + k;
+        }
+        return -1;
+    }
+
+    /// Writes `size` bits (1..32) of `value` LSB-first at bit offset `bit` in `report`.
+    internal static void WriteBits(byte[] report, int bit, int size, uint value)
+    {
+        for (int i = 0; i < size; i++)
+        {
+            int pos = bit + i;
+            int byteIndex = pos >> 3;
+            int bitIndex = pos & 7;
+            if (byteIndex >= report.Length) break;
+            if (((value >> i) & 1u) != 0) report[byteIndex] |= (byte)(1 << bitIndex);
+            else report[byteIndex] &= (byte)~(1 << bitIndex);
+        }
+    }
+
+    internal static uint Scale(byte channel, int levels)
+        => levels <= 1 ? 0u : (uint)Math.Round(channel * (levels - 1) / 255.0);
+
+    internal static uint Intensity(LampRgb c, int levels)
+        => (c.R | c.G | c.B) == 0 ? 0u : levels <= 1 ? 1u : (uint)(levels - 1);
+
+    internal static void BuildRangeReport(HidLampLayout layout, LampInfo first, int lampCount, LampRgb c, byte[] report)
+    {
+        Array.Clear(report);
+        report[0] = layout.RangeUpdateReportId;
+        WriteBits(report, layout.RangeFlags!.Value.Bit, layout.RangeFlags.Value.Size, 1);
+        WriteBits(report, layout.RangeStart!.Value.Bit, layout.RangeStart.Value.Size, 0);
+        WriteBits(report, layout.RangeEnd!.Value.Bit, layout.RangeEnd.Value.Size, (uint)(lampCount - 1));
+        WriteBits(report, layout.RangeRed!.Value.Bit, layout.RangeRed.Value.Size, Scale(c.R, first.RedLevels));
+        WriteBits(report, layout.RangeGreen!.Value.Bit, layout.RangeGreen.Value.Size, Scale(c.G, first.GreenLevels));
+        WriteBits(report, layout.RangeBlue!.Value.Bit, layout.RangeBlue.Value.Size, Scale(c.B, first.BlueLevels));
+        WriteBits(report, layout.RangeIntensity!.Value.Bit, layout.RangeIntensity.Value.Size, Intensity(c, first.IntensityLevels));
+    }
+
+    internal static void BuildMultiReport(HidLampLayout layout, LampInfo[] lamps, LampRgb[] colours, int offset, int count, bool last, byte[] report)
+    {
+        Array.Clear(report);
+        report[0] = layout.MultiUpdateReportId;
+        WriteBits(report, layout.MultiLampCount.Bit, layout.MultiLampCount.Size, (uint)count);
+        WriteBits(report, layout.MultiFlags.Bit, layout.MultiFlags.Size, last ? 1u : 0u);
+        for (int i = 0; i < count; i++)
+        {
+            int idx = offset + i;
+            var c = colours[idx];
+            var l = lamps[idx];
+            WriteBits(report, layout.MultiLampId[i].Bit, layout.MultiLampId[i].Size, (uint)idx);
+            WriteBits(report, layout.MultiRed[i].Bit, layout.MultiRed[i].Size, Scale(c.R, l.RedLevels));
+            WriteBits(report, layout.MultiGreen[i].Bit, layout.MultiGreen[i].Size, Scale(c.G, l.GreenLevels));
+            WriteBits(report, layout.MultiBlue[i].Bit, layout.MultiBlue[i].Size, Scale(c.B, l.BlueLevels));
+            WriteBits(report, layout.MultiIntensity[i].Bit, layout.MultiIntensity[i].Size, Intensity(c, l.IntensityLevels));
+        }
     }
 }
 
@@ -288,19 +503,6 @@ internal static class HidLampProtocol
 
     public static bool SetVal(IntPtr preparsed, byte[] report, ushort usage, uint value)
         => HidNative.HidP_SetUsageValue(HidNative.ReportTypeFeature, RealLampArrayDiscovery.LightingPage, 0, usage, value, preparsed, report, (uint)report.Length) == HidNative.HidpStatusSuccess;
-
-    public static bool SetArray(IntPtr preparsed, byte[] report, ushort usage, uint[] values, int bitSize)
-    {
-        int bytesPerItem = Math.Max(1, (bitSize + 7) / 8);
-        var buf = new byte[values.Length * bytesPerItem];
-        for (int i = 0; i < values.Length; i++)
-        {
-            uint v = values[i];
-            for (int b = 0; b < bytesPerItem; b++)
-                buf[i * bytesPerItem + b] = (byte)((v >> (b * 8)) & 0xFF);
-        }
-        return HidNative.HidP_SetUsageValueArray(HidNative.ReportTypeFeature, RealLampArrayDiscovery.LightingPage, 0, usage, buf, (ushort)buf.Length, preparsed, report, (uint)report.Length) == HidNative.HidpStatusSuccess;
-    }
 }
 
 internal sealed class RealLampArrayDevice : ILampArrayDevice
@@ -338,7 +540,7 @@ internal sealed class RealLampArrayDevice : ILampArrayDevice
     {
         if (disposed || colours.Length != Lamps.Length || colours.Length == 0) return false;
         RespectMinInterval();
-        bool ok = AllEqual(colours) && layout.RangeUpdateReportId != 0
+        bool ok = AllEqual(colours) && layout.HasRange
             ? SendRange(colours[0])
             : SendMulti(colours);
         lastUpdateStamp = Stopwatch.GetTimestamp();
@@ -364,61 +566,20 @@ internal sealed class RealLampArrayDevice : ILampArrayDevice
         return true;
     }
 
-    private static uint Scale(byte channel, int levels)
-        => levels <= 1 ? 0u : (uint)Math.Round(channel * (levels - 1) / 255.0);
-
-    private static uint Intensity(LampRgb c, int levels)
-        => (c.R | c.G | c.B) == 0 ? 0u : levels <= 1 ? 1u : (uint)(levels - 1);
-
     private bool SendRange(LampRgb c)
     {
-        var first = Lamps[0];
-        Array.Clear(report);
-        report[0] = layout.RangeUpdateReportId;
-        HidLampProtocol.SetVal(preparsed, report, RealLampArrayDiscovery.UsageLampUpdateFlags, 1);
-        HidLampProtocol.SetVal(preparsed, report, RealLampArrayDiscovery.UsageLampIdStart, 0);
-        HidLampProtocol.SetVal(preparsed, report, RealLampArrayDiscovery.UsageLampIdEnd, (uint)(Lamps.Length - 1));
-        HidLampProtocol.SetVal(preparsed, report, RealLampArrayDiscovery.UsageRedUpdateChannel, Scale(c.R, first.RedLevels));
-        HidLampProtocol.SetVal(preparsed, report, RealLampArrayDiscovery.UsageGreenUpdateChannel, Scale(c.G, first.GreenLevels));
-        HidLampProtocol.SetVal(preparsed, report, RealLampArrayDiscovery.UsageBlueUpdateChannel, Scale(c.B, first.BlueLevels));
-        HidLampProtocol.SetVal(preparsed, report, RealLampArrayDiscovery.UsageIntensityUpdateChannel, Intensity(c, first.IntensityLevels));
+        HidLampLayout.BuildRangeReport(layout, Lamps[0], Lamps.Length, c, report);
         return HidNative.HidD_SetFeature(handle, report, report.Length);
     }
 
     private bool SendMulti(LampRgb[] colours)
     {
         int cap = layout.MultiCapacity;
-        var ids = new uint[cap];
-        var rs = new uint[cap];
-        var gs = new uint[cap];
-        var bs = new uint[cap];
-        var ints = new uint[cap];
-
         for (int offset = 0; offset < colours.Length; offset += cap)
         {
             int count = Math.Min(cap, colours.Length - offset);
             bool last = offset + count >= colours.Length;
-            Array.Clear(ids); Array.Clear(rs); Array.Clear(gs); Array.Clear(bs); Array.Clear(ints);
-            for (int i = 0; i < count; i++)
-            {
-                int idx = offset + i;
-                var c = colours[idx];
-                var l = Lamps[idx];
-                ids[i] = (uint)idx;
-                rs[i] = Scale(c.R, l.RedLevels);
-                gs[i] = Scale(c.G, l.GreenLevels);
-                bs[i] = Scale(c.B, l.BlueLevels);
-                ints[i] = Intensity(c, l.IntensityLevels);
-            }
-            Array.Clear(report);
-            report[0] = layout.MultiUpdateReportId;
-            HidLampProtocol.SetVal(preparsed, report, RealLampArrayDiscovery.UsageLampCount, (uint)count);
-            HidLampProtocol.SetVal(preparsed, report, RealLampArrayDiscovery.UsageLampUpdateFlags, last ? 1u : 0u);
-            HidLampProtocol.SetArray(preparsed, report, RealLampArrayDiscovery.UsageLampId, ids, layout.MultiLampIdBitSize);
-            HidLampProtocol.SetArray(preparsed, report, RealLampArrayDiscovery.UsageRedUpdateChannel, rs, layout.MultiRedBitSize);
-            HidLampProtocol.SetArray(preparsed, report, RealLampArrayDiscovery.UsageGreenUpdateChannel, gs, layout.MultiGreenBitSize);
-            HidLampProtocol.SetArray(preparsed, report, RealLampArrayDiscovery.UsageBlueUpdateChannel, bs, layout.MultiBlueBitSize);
-            HidLampProtocol.SetArray(preparsed, report, RealLampArrayDiscovery.UsageIntensityUpdateChannel, ints, layout.MultiIntensityBitSize);
+            HidLampLayout.BuildMultiReport(layout, Lamps, colours, offset, count, last, report);
             if (!HidNative.HidD_SetFeature(handle, report, report.Length)) return false;
         }
         return true;
@@ -445,10 +606,13 @@ internal static class HidNative
 
     [StructLayout(LayoutKind.Sequential)] public struct HidAttributes { public int Size; public ushort VendorId, ProductId, Version; }
     [StructLayout(LayoutKind.Sequential)] private struct InterfaceData { public int Size; public Guid Class; public int Flags; public IntPtr Reserved; }
+    [StructLayout(LayoutKind.Sequential)] public struct HidpData { public ushort DataIndex; public ushort Reserved; public uint RawValue; }
 
     internal readonly record struct HidCaps(ushort Usage, ushort UsagePage, ushort InputReportByteLength, ushort OutputReportByteLength, ushort FeatureReportByteLength, ushort NumberFeatureValueCaps);
 
-    internal readonly record struct HidValueCap(ushort UsagePage, byte ReportID, ushort LinkUsage, ushort LinkUsagePage, ushort BitSize, ushort ReportCount, ushort Usage);
+    internal readonly record struct HidValueCap(
+        ushort UsagePage, byte ReportID, ushort LinkCollection, ushort LinkUsage, ushort LinkUsagePage,
+        byte IsRange, ushort BitSize, ushort ReportCount, ushort UsageMin, ushort UsageMax, ushort DataIndexMin, ushort DataIndexMax);
 
     [DllImport("kernel32.dll", SetLastError = true, CharSet = CharSet.Unicode, EntryPoint = "CreateFileW")]
     public static extern SafeFileHandle CreateFile(string name, uint access, uint share, IntPtr security, uint creation, uint flags, IntPtr template);
@@ -464,6 +628,7 @@ internal static class HidNative
     [DllImport("hid.dll")] public static extern int HidP_GetUsageValue(int reportType, ushort usagePage, ushort linkCollection, ushort usage, out uint usageValue, IntPtr preparsed, byte[] report, uint reportLength);
     [DllImport("hid.dll")] public static extern int HidP_SetUsageValue(int reportType, ushort usagePage, ushort linkCollection, ushort usage, uint usageValue, IntPtr preparsed, byte[] report, uint reportLength);
     [DllImport("hid.dll")] public static extern int HidP_SetUsageValueArray(int reportType, ushort usagePage, ushort linkCollection, ushort usage, byte[] usageValue, ushort usageValueByteLength, IntPtr preparsed, byte[] report, uint reportLength);
+    [DllImport("hid.dll")] public static extern int HidP_SetData(int reportType, [In] HidpData[] dataList, ref uint dataLength, IntPtr preparsed, byte[] report, uint reportLength);
     [DllImport("setupapi.dll", SetLastError = true, CharSet = CharSet.Unicode, EntryPoint = "SetupDiGetClassDevsW")]
     private static extern IntPtr SetupDiGetClassDevs(ref Guid guid, IntPtr enumerator, IntPtr parent, int flags);
     [DllImport("setupapi.dll", SetLastError = true)]
@@ -496,22 +661,27 @@ internal static class HidNative
 
     public static List<HidValueCap> GetFeatureValueCaps(IntPtr preparsed, ushort count)
     {
-        var list = new List<HidValueCap>();
-        if (count == 0) return list;
+        if (count == 0) return [];
         ushort len = count;
         var buf = new byte[count * 72];
-        if (HidP_GetValueCaps(ReportTypeFeature, buf, ref len, preparsed) != HidpStatusSuccess) return list;
+        if (HidP_GetValueCaps(ReportTypeFeature, buf, ref len, preparsed) != HidpStatusSuccess) return null;
+        var list = new List<HidValueCap>(len);
         for (int i = 0; i < len; i++)
         {
             int o = i * 72;
             list.Add(new(
                 BitConverter.ToUInt16(buf, o + 0),
                 buf[o + 2],
+                BitConverter.ToUInt16(buf, o + 6),
                 BitConverter.ToUInt16(buf, o + 8),
                 BitConverter.ToUInt16(buf, o + 10),
+                buf[o + 12],
                 BitConverter.ToUInt16(buf, o + 18),
                 BitConverter.ToUInt16(buf, o + 20),
-                BitConverter.ToUInt16(buf, o + 56)));
+                BitConverter.ToUInt16(buf, o + 56),
+                BitConverter.ToUInt16(buf, o + 58),
+                BitConverter.ToUInt16(buf, o + 68),
+                BitConverter.ToUInt16(buf, o + 70)));
         }
         return list;
     }

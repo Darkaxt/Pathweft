@@ -1,7 +1,7 @@
 // LN-16 (docs/LENOVO.md): persisted Dynamic Lighting settings (lamps.json) and import of Lenovo Legion Toolkit's
 // LampArraySettings files.
 // after Lenovo Legion Toolkit (https://github.com/LenovoLegionToolkit-Team/LenovoLegionToolkit at ab16eb1b):
-// Settings/LampArraySettings.cs, Pages/LampArrayRGBKeyboardPage.xaml.cs.
+// Settings/LampArraySettings.cs, Controllers/LampArrayController.cs, Enums.cs, Pages/LampArrayRGBKeyboardPage.xaml.cs.
 using System.Globalization;
 using System.Security.Cryptography;
 using System.Text;
@@ -24,9 +24,11 @@ internal sealed class LampEffectSpec
             .Select(c => LampEffects.ToHex(LampEffects.ParseHex(c, new(255, 255, 255))))
             .Take(16)
             .ToArray();
-        if (colours.Length == 0 && type is "static" or "breathing" or "meteor" or "ripple" or "sparkle" or "custom")
+        if (colours.Length == 0 && type is "static" or "breathing" or "meteor" or "ripple" or "sparkle")
             colours = ["FFFFFF"];
-        else if (colours.Length < 2 && type is "wave" or "gradient")
+        else if (type == "wave" && colours.Length < 2)
+            colours = colours.Length == 1 ? [colours[0], "000000"] : ["FFFFFF", "000000"];
+        else if (type == "gradient" && colours.Length < 2)
             colours = colours.Length == 1 ? [colours[0], "0080FF"] : ["FFFFFF", "0080FF"];
         string dir = Direction is "left" or "right" or "up" or "down" ? Direction : null;
         int[] lamps = allowLamps ? (Lamps ?? []).Where(n => n >= 0).Distinct().OrderBy(n => n).ToArray() : null;
@@ -156,14 +158,21 @@ internal sealed class LampConfig
             if (!string.IsNullOrWhiteSpace(type)) leftOut.Add($"effect '{type}'");
             return null;
         }
-        var colours = obj["colours"] is JsonArray ca
-            ? ca.Select(v => (string)v).Where(v => !string.IsNullOrWhiteSpace(v)).ToArray()
-            : [];
+        var colours = new List<string>();
+        if (obj["colours"] is JsonArray ca)
+        {
+            foreach (var v in ca)
+            {
+                string s = (string)v;
+                if (LampEffects.TryParseHex(s, out var rgb)) colours.Add(LampEffects.ToHex(rgb));
+                else if (!string.IsNullOrWhiteSpace(s)) leftOut.Add($"colour '{s}'");
+            }
+        }
         string dir = (string)obj["direction"];
         int[] lamps = allowLamps && obj["lamps"] is JsonArray la
             ? la.Select(v => v is JsonValue jv && jv.TryGetValue(out int n) ? n : -1).Where(n => n >= 0).ToArray()
             : null;
-        return new LampEffectSpec { Type = type, Colours = colours, Direction = dir, Lamps = lamps }.Normalize(allowLamps);
+        return new LampEffectSpec { Type = type, Colours = colours.ToArray(), Direction = dir, Lamps = lamps }.Normalize(allowLamps);
     }
 
     private static ImportResult FromToolkit(JsonObject root)
@@ -173,23 +182,37 @@ internal sealed class LampConfig
         int? speed = root["Speed"] is JsonValue s && s.TryGetValue(out double sd) ? Math.Clamp((int)Math.Round(sd * 100), 10, 500) : null;
         bool? smooth = root["SmoothTransition"] is JsonValue sm && sm.TryGetValue(out bool smv) ? smv : null;
 
-        var rest = root["DefaultEffect"] is JsonObject def
-            ? MapToolkitEffect(def, leftOut) ?? new LampEffectSpec().Normalize(false)
-            : new LampEffectSpec().Normalize(false);
-
         var grouped = new Dictionary<string, (LampEffectSpec Spec, List<int> Lamps)>(StringComparer.Ordinal);
+        void AddGroup(LampEffectSpec spec, int lampIdx)
+        {
+            string sig = $"{spec.Type}|{spec.Direction}|{string.Join(",", spec.Colours ?? [])}";
+            if (!grouped.TryGetValue(sig, out var entry))
+                grouped[sig] = entry = (spec, []);
+            entry.Lamps.Add(lampIdx);
+        }
+
+        LampEffectSpec rest = new LampEffectSpec().Normalize(false);
+        if (root["DefaultEffect"] is JsonObject def)
+        {
+            if (IsToolkitCustomPattern(def))
+                ImportToolkitCustomPattern(def, AddGroup, leftOut);
+            else if (MapToolkitEffect(def, leftOut) is { } mapped)
+                rest = mapped;
+        }
+
         if (root["PerLampEffects"] is JsonObject perLamp)
         {
             foreach (var (key, node) in perLamp)
             {
                 if (!int.TryParse(key, NumberStyles.Integer, CultureInfo.InvariantCulture, out int lampIdx) || lampIdx < 0) continue;
                 if (node is not JsonObject effObj) continue;
+                if (IsToolkitCustomPattern(effObj))
+                {
+                    ImportToolkitCustomPattern(effObj, AddGroup, leftOut);
+                    continue;
+                }
                 var spec = MapToolkitEffect(effObj, leftOut);
-                if (spec == null) continue;
-                string sig = $"{spec.Type}|{spec.Direction}|{string.Join(",", spec.Colours ?? [])}";
-                if (!grouped.TryGetValue(sig, out var entry))
-                    grouped[sig] = entry = (spec, []);
-                entry.Lamps.Add(lampIdx);
+                if (spec != null) AddGroup(spec, lampIdx);
             }
         }
 
@@ -204,8 +227,27 @@ internal sealed class LampConfig
         return new(brightness, speed, smooth, effects, rest, leftOut.Distinct().ToList());
     }
 
+    private static bool IsToolkitCustomPattern(JsonObject obj)
+        => obj["EffectType"]?.ToString()?.Trim() is "8" or "CustomPattern" or "Custom";
+
+    private static void ImportToolkitCustomPattern(JsonObject obj, Action<LampEffectSpec, int> add, List<string> leftOut)
+    {
+        if (obj["Parameters"] is not JsonObject p) return;
+        foreach (var (k, v) in p)
+        {
+            if (!int.TryParse(k, NumberStyles.Integer, CultureInfo.InvariantCulture, out int lampIdx) || lampIdx < 0) continue;
+            if (TryToolkitColour(v, out string hex))
+                add(new LampEffectSpec { Type = "static", Colours = [hex] }.Normalize(false), lampIdx);
+            else
+                leftOut.Add($"colour for lamp {lampIdx}");
+        }
+    }
+
     private static LampEffectSpec MapToolkitEffect(JsonObject obj, List<string> leftOut)
     {
+        // Matches LenovoLegionToolkit.Lib/Enums.cs LampEffectType:
+        // 0 Static, 1 Breathe, 2 Wave, 3 Rainbow, 4 Meteor, 5 Ripple, 6 Sparkle, 7 Gradient,
+        // 8 CustomPattern, 9 RainbowWave, 10 SpiralRainbow, 11 AuroraSync.
         string rawType = obj["EffectType"]?.ToString()?.Trim();
         string type = rawType switch
         {
@@ -217,43 +259,59 @@ internal sealed class LampConfig
             "5" or "Ripple" => "ripple",
             "6" or "Sparkle" => "sparkle",
             "7" or "Gradient" => "gradient",
-            "8" or "CustomPattern" or "Custom" => "custom",
-            "9" or "AuroraSync" or "Screen" => "screen",
-            "10" or "RainbowWave" => "rainbow_wave",
-            "11" or "SpiralRainbow" => "spiral_rainbow",
+            "9" or "RainbowWave" => "rainbow_wave",
+            "10" or "SpiralRainbow" => "spiral_rainbow",
+            "11" or "AuroraSync" or "Screen" => "screen",
             _ => null,
         };
         if (type == null)
         {
-            if (!string.IsNullOrWhiteSpace(rawType)) leftOut.Add($"toolkit effect '{rawType}'");
+            if (!string.IsNullOrWhiteSpace(rawType)) leftOut.Add($"effect '{rawType}'");
             return null;
         }
         var colours = new List<string>();
         string direction = null;
         if (obj["Parameters"] is JsonObject p)
         {
-            if (TryToolkitColour(p["Color"], out string c)) colours.Add(c);
-            if (TryToolkitColour(p["Color1"], out string c1)) colours.Add(c1);
-            if (TryToolkitColour(p["Color2"], out string c2)) colours.Add(c2);
-            if (p["Colors"] is JsonArray ca)
+            ReadToolkitColourParam(p, "Color", colours, leftOut);
+            ReadToolkitColourParam(p, "Color1", colours, leftOut);
+            ReadToolkitColourParam(p, "Color2", colours, leftOut);
+            if (p["Colors"] is JsonValue cv && cv.TryGetValue(out string joined))
+            {
+                foreach (string part in joined.Split(';', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
+                {
+                    if (TryParseToolkitColourString(part, out string ci)) colours.Add(ci);
+                    else leftOut.Add($"colour '{part}'");
+                }
+            }
+            else if (p["Colors"] is JsonArray ca)
+            {
                 foreach (var item in ca)
+                {
                     if (TryToolkitColour(item, out string ci)) colours.Add(ci);
+                    else leftOut.Add($"colour '{item}'");
+                }
+            }
             if (p["Direction"] is { } dirNode)
             {
                 direction = dirNode.ToString() switch
                 {
-                    "0" or "LeftToRight" => "left",
-                    "1" or "RightToLeft" => "right",
+                    "0" or "LeftToRight" => "right",
+                    "1" or "RightToLeft" => "left",
                     "2" or "TopToBottom" => "down",
                     "3" or "BottomToTop" => "up",
                     _ => null,
                 };
             }
-            foreach (var (k, _) in p)
-                if (k is not ("Color" or "Color1" or "Color2" or "Colors" or "Direction"))
-                    leftOut.Add($"parameter '{k}'");
         }
         return new LampEffectSpec { Type = type, Colours = colours.ToArray(), Direction = direction }.Normalize(false);
+    }
+
+    private static void ReadToolkitColourParam(JsonObject p, string key, List<string> colours, List<string> leftOut)
+    {
+        if (!p.TryGetPropertyValue(key, out var node) || node == null) return;
+        if (TryToolkitColour(node, out string hex)) colours.Add(hex);
+        else leftOut.Add($"colour '{node}'");
     }
 
     private static bool TryToolkitColour(JsonNode node, out string hex)
@@ -261,19 +319,41 @@ internal sealed class LampConfig
         hex = null;
         if (node == null) return false;
         if (node is JsonValue v && v.TryGetValue(out string s))
-        {
-            s = s.Trim().TrimStart('#');
-            if (s.Length == 8) s = s[2..]; // AARRGGBB -> RRGGBB
-            if (s.Length == 6 && uint.TryParse(s, NumberStyles.HexNumber, CultureInfo.InvariantCulture, out _))
-            {
-                hex = s.ToUpperInvariant();
-                return true;
-            }
-        }
+            return TryParseToolkitColourString(s, out hex);
         if (node is JsonObject o && o["R"] is JsonValue rv && o["G"] is JsonValue gv && o["B"] is JsonValue bv
             && rv.TryGetValue(out int r) && gv.TryGetValue(out int g) && bv.TryGetValue(out int b))
         {
             hex = $"{Math.Clamp(r, 0, 255):X2}{Math.Clamp(g, 0, 255):X2}{Math.Clamp(b, 0, 255):X2}";
+            return true;
+        }
+        return false;
+    }
+
+    /// Parses toolkit's "A,R,G,B" decimal format (ConfigFromEffect / EffectFromConfig) or hex #RRGGBB / #AARRGGBB.
+    private static bool TryParseToolkitColourString(string raw, out string hex)
+    {
+        hex = null;
+        if (string.IsNullOrWhiteSpace(raw)) return false;
+        string s = raw.Trim();
+        if (s.Contains(','))
+        {
+            string[] parts = s.Split(',');
+            if (parts.Length == 4
+                && byte.TryParse(parts[0].Trim(), NumberStyles.Integer, CultureInfo.InvariantCulture, out _)
+                && byte.TryParse(parts[1].Trim(), NumberStyles.Integer, CultureInfo.InvariantCulture, out byte r)
+                && byte.TryParse(parts[2].Trim(), NumberStyles.Integer, CultureInfo.InvariantCulture, out byte g)
+                && byte.TryParse(parts[3].Trim(), NumberStyles.Integer, CultureInfo.InvariantCulture, out byte b))
+            {
+                hex = $"{r:X2}{g:X2}{b:X2}";
+                return true;
+            }
+            return false;
+        }
+        s = s.TrimStart('#');
+        if (s.Length == 8) s = s[2..];
+        if (s.Length == 6 && uint.TryParse(s, NumberStyles.HexNumber, CultureInfo.InvariantCulture, out _))
+        {
+            hex = s.ToUpperInvariant();
             return true;
         }
         return false;

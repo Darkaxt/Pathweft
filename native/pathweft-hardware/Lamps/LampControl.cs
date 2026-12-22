@@ -1,10 +1,9 @@
 // LN-16 (docs/LENOVO.md): Dynamic Lighting (HID LampArray) service controller.
-// One thread, at most 30 updates/s only while moving, a screen frame arrived, or something changed; still pictures are
-// written once. Never opens a device for writing before it is turned on.
+// One thread owns all device I/O (discover, open, close, set), at most 30 updates/s only while moving, a screen frame
+// arrived, or something changed; still pictures are written once. Never opens a device for writing before it is turned on.
 // after Lenovo Legion Toolkit (https://github.com/LenovoLegionToolkit-Team/LenovoLegionToolkit at ab16eb1b):
 // Controllers/LampArrayController.cs.
 using System.Diagnostics;
-using System.Globalization;
 using System.Runtime.InteropServices;
 using System.Text.Json;
 
@@ -29,11 +28,14 @@ internal sealed class LampControl : IScreenLights, IDisposable
     private LampConfig config;
     private readonly Dictionary<string, ManagedDevice> devices = new(StringComparer.Ordinal);
     private readonly Dictionary<string, string> idToKey = new(StringComparer.Ordinal);
+    private readonly List<ManualResetEventSlim> discoverWaiters = [];
     private LampScreenFrame screenFrame;
     private long lastDiscoverStamp;
     private bool discoverRequested;
+    private bool listStale;
     private bool screenDirty;
-    private bool disposed;
+    private string lastLoopError;
+    private volatile bool disposed;
 
     private sealed class ManagedDevice
     {
@@ -98,19 +100,28 @@ internal sealed class LampControl : IScreenLights, IDisposable
 
     public void ScreenEnded()
     {
-        lock (sync)
-        {
-            screenFrame = null;
-            screenDirty = true;
-        }
-        wake.Set();
+        // Keep the last screenFrame colours so the lights do not drop to black when frames pause.
     }
 
     public void DeviceArrived()
     {
         if (discovery == null) return;
-        lock (sync) discoverRequested = true;
-        wake.Set();
+        bool wakeNow;
+        lock (sync)
+        {
+            bool anyOn = config.Devices.Values.Any(d => d.On);
+            if (anyOn)
+            {
+                discoverRequested = true;
+                wakeNow = true;
+            }
+            else
+            {
+                listStale = true;
+                wakeNow = false;
+            }
+        }
+        if (wakeNow) wake.Set();
     }
 
     public void Resume() => DeviceArrived();
@@ -119,41 +130,70 @@ internal sealed class LampControl : IScreenLights, IDisposable
     {
         while (!disposed)
         {
-            bool doDiscover;
-            lock (sync)
+            try
             {
-                doDiscover = discoverRequested;
-                discoverRequested = false;
-            }
-            if (doDiscover && discovery != null)
-                DiscoverDevices();
+                bool doDiscover;
+                lock (sync)
+                {
+                    doDiscover = discoverRequested;
+                    discoverRequested = false;
+                }
+                if (doDiscover && discovery != null)
+                {
+                    DiscoverDevices();
+                    SignalDiscoverWaiters();
+                }
 
-            long frameStart = Stopwatch.GetTimestamp();
-            bool anyAnimated = TickDevices();
-            int waitMs = anyAnimated
-                ? Math.Max(1, (int)(MinFrameInterval - Stopwatch.GetElapsedTime(frameStart)).TotalMilliseconds)
-                : NextRetryWaitMs();
-            wake.WaitOne(waitMs);
+                long frameStart = Stopwatch.GetTimestamp();
+                bool anyAnimated = TickDevices();
+                int waitMs = anyAnimated
+                    ? Math.Max(1, (int)(MinFrameInterval - Stopwatch.GetElapsedTime(frameStart)).TotalMilliseconds)
+                    : NextWaitMs();
+                lastLoopError = null;
+                wake.WaitOne(waitMs);
+            }
+            catch (Exception ex)
+            {
+                SignalDiscoverWaiters();
+                if (ex.Message != lastLoopError)
+                {
+                    lastLoopError = ex.Message;
+                    log.Write("Lamps: loop error: " + ex.Message);
+                }
+                wake.WaitOne(2000);
+            }
         }
+        SignalDiscoverWaiters();
         CloseAllHandles();
     }
 
-    private int NextRetryWaitMs()
+    private void SignalDiscoverWaiters()
     {
         lock (sync)
         {
-            int best = 5000;
+            foreach (var w in discoverWaiters)
+            {
+                try { w.Set(); } catch (ObjectDisposedException) { }
+            }
+            discoverWaiters.Clear();
+        }
+    }
+
+    private int NextWaitMs()
+    {
+        lock (sync)
+        {
+            if (!config.Devices.Values.Any(d => d.On)) return Timeout.Infinite;
+            int best = Timeout.Infinite;
             long now = Stopwatch.GetTimestamp();
             foreach (var d in devices.Values)
             {
                 if (!d.Connected || d.Handle != null || !config.ForDevice(d.Key).On || d.NextRetryStamp == 0) continue;
-                int rem = (int)Math.Ceiling(TimeSpan.FromTicks(Math.Max(0, d.NextRetryStamp - now)).TotalMilliseconds);
-                // Use Stopwatch frequency conversion safely:
                 double ms = (d.NextRetryStamp - now) * 1000.0 / Stopwatch.Frequency;
-                rem = ms <= 0 ? 10 : (int)Math.Ceiling(ms);
-                if (rem < best) best = rem;
+                int rem = ms <= 0 ? 10 : Math.Min(30000, (int)Math.Ceiling(ms));
+                if (best == Timeout.Infinite || rem < best) best = rem;
             }
-            return Math.Clamp(best, 10, 5000);
+            return best;
         }
     }
 
@@ -163,9 +203,12 @@ internal sealed class LampControl : IScreenLights, IDisposable
         try { found = discovery.Discover(); }
         catch (Exception ex) { log.Write("Lamps: discovery failed: " + ex.Message); return; }
 
+        int? seed = discovery is FakeLampArrayDiscovery fake ? fake.ReadOverrides().Seed : null;
+
         lock (sync)
         {
             lastDiscoverStamp = Stopwatch.GetTimestamp();
+            listStale = false;
             var seenKeys = new HashSet<string>(StringComparer.Ordinal);
             var ordinalByVp = new Dictionary<(ushort, ushort), int>();
 
@@ -191,7 +234,7 @@ internal sealed class LampControl : IScreenLights, IDisposable
                         Dirty = true,
                     };
                     devices[key] = m;
-                    RebuildEffects(m, config.ForDevice(key), smooth: false);
+                    RebuildEffects(m, config.ForDevice(key), smooth: false, seed);
                     log.Write($"Lamps: device connected ({desc.Attributes.Kind}, {desc.Attributes.LampCount} lamps).");
                 }
                 else
@@ -226,6 +269,7 @@ internal sealed class LampControl : IScreenLights, IDisposable
     private bool TickDevices()
     {
         bool anyAnimated = false;
+        double? fakeClock = discovery is FakeLampArrayDiscovery fake ? fake.ReadOverrides().Clock : null;
         double time;
         int brightness;
         LampScreenFrame frame;
@@ -234,7 +278,8 @@ internal sealed class LampControl : IScreenLights, IDisposable
         List<ManagedDevice> snapshot;
         lock (sync)
         {
-            time = clock.Elapsed.TotalSeconds * (config.Speed / 100.0);
+            double baseSeconds = fakeClock ?? clock.Elapsed.TotalSeconds;
+            time = baseSeconds * (config.Speed / 100.0);
             brightness = config.Brightness;
             frame = screenFrame;
             hadScreenDirty = screenDirty;
@@ -296,7 +341,7 @@ internal sealed class LampControl : IScreenLights, IDisposable
             {
                 if (m.Transitioning)
                 {
-                    double elapsed = clock.Elapsed.TotalSeconds - m.TransitionStart;
+                    double elapsed = (fakeClock ?? clock.Elapsed.TotalSeconds) - m.TransitionStart;
                     if (elapsed >= TransitionDuration.TotalSeconds) { m.Transitioning = false; m.PreviousColours = null; }
                     else transitionT = Math.Clamp(elapsed / TransitionDuration.TotalSeconds, 0, 1);
                 }
@@ -305,9 +350,11 @@ internal sealed class LampControl : IScreenLights, IDisposable
                 {
                     var eff = m.Overrides.TryGetValue(i, out var ov) ? ov : m.RestEffect;
                     var raw = eff != null ? eff.Sample(i, lamps[i].X, lamps[i].Y, time, m.Bounds, frame) : default;
+                    // Apply brightness before blending with PreviousColours (which already have brightness applied).
+                    var lit = LampEffects.ApplyBrightness(raw, brightness);
                     if (m.Transitioning && m.PreviousColours != null && i < m.PreviousColours.Length)
-                        raw = LampEffects.Blend(m.PreviousColours[i], raw, transitionT);
-                    colours[i] = LampEffects.ApplyBrightness(raw, brightness);
+                        lit = LampEffects.Blend(m.PreviousColours[i], lit, transitionT);
+                    colours[i] = lit;
                 }
             }
 
@@ -353,14 +400,13 @@ internal sealed class LampControl : IScreenLights, IDisposable
 
     private void CloseAllHandles()
     {
-        lock (sync)
-        {
-            foreach (var m in devices.Values)
-                CloseHandle(m, logChange: false);
-        }
+        List<ManagedDevice> all;
+        lock (sync) all = devices.Values.ToList();
+        foreach (var m in all)
+            CloseHandle(m, logChange: false);
     }
 
-    private void RebuildEffects(ManagedDevice m, LampDeviceConfig cfg, bool smooth)
+    private void RebuildEffects(ManagedDevice m, LampDeviceConfig cfg, bool smooth, int? seed)
     {
         if (smooth && config.Smooth && m.LastSent != null)
         {
@@ -373,11 +419,11 @@ internal sealed class LampControl : IScreenLights, IDisposable
             m.Transitioning = false;
             m.PreviousColours = null;
         }
-        m.RestEffect = LampEffects.Create(cfg.Rest);
+        m.RestEffect = LampEffects.Create(cfg.Rest, seed);
         m.Overrides = [];
         foreach (var spec in cfg.Effects)
         {
-            var inst = LampEffects.Create(spec);
+            var inst = LampEffects.Create(spec, seed);
             foreach (int lamp in spec.Lamps ?? [])
                 m.Overrides[lamp] = inst;
         }
@@ -401,9 +447,24 @@ internal sealed class LampControl : IScreenLights, IDisposable
     {
         if (discovery != null)
         {
-            bool shouldDiscover;
-            lock (sync) shouldDiscover = lastDiscoverStamp == 0 || Stopwatch.GetElapsedTime(lastDiscoverStamp) >= StatusDiscoverCooldown;
-            if (shouldDiscover) DiscoverDevices();
+            ManualResetEventSlim waiter = null;
+            lock (sync)
+            {
+                bool shouldDiscover = listStale || lastDiscoverStamp == 0 || Stopwatch.GetElapsedTime(lastDiscoverStamp) >= StatusDiscoverCooldown;
+                if (shouldDiscover)
+                {
+                    discoverRequested = true;
+                    waiter = new ManualResetEventSlim(false);
+                    discoverWaiters.Add(waiter);
+                }
+            }
+            if (waiter != null)
+            {
+                wake.Set();
+                waiter.Wait(TimeSpan.FromSeconds(4));
+                lock (sync) discoverWaiters.Remove(waiter);
+                waiter.Dispose();
+            }
         }
         lock (sync)
         {
@@ -475,54 +536,95 @@ internal sealed class LampControl : IScreenLights, IDisposable
         }
     }
 
+    private static object Refused(string message) => new { ok = false, outcome = "refused", message };
+    private static object Failed(string message) => new { ok = false, outcome = "failed", message };
+
     private object Set(JsonElement request)
     {
+        int? seed = discovery is FakeLampArrayDiscovery fake ? fake.ReadOverrides().Seed : null;
         lock (sync)
         {
-            bool changed = false;
-            if (request.TryGetProperty("brightness", out var b) && b.ValueKind == JsonValueKind.Number && b.TryGetInt32(out int bv))
+            int? nextBrightness = null;
+            int? nextSpeed = null;
+            bool? nextSmooth = null;
+            ManagedDevice target = null;
+            bool? nextOn = null;
+            List<LampEffectSpec> nextEffects = null;
+            LampEffectSpec nextRest = null;
+
+            if (request.TryGetProperty("brightness", out var b))
             {
-                config.Brightness = Math.Clamp(bv, 0, 100);
-                foreach (var d in devices.Values) d.Dirty = true;
-                changed = true;
+                if (b.ValueKind != JsonValueKind.Number || !b.TryGetInt32(out int bv) || bv is < 0 or > 100)
+                    return Refused("Brightness must be between 0 and 100.");
+                nextBrightness = bv;
             }
-            if (request.TryGetProperty("speed", out var s) && s.ValueKind == JsonValueKind.Number && s.TryGetInt32(out int sv))
+            if (request.TryGetProperty("speed", out var s))
             {
-                config.Speed = Math.Clamp(sv, 10, 500);
-                changed = true;
+                if (s.ValueKind != JsonValueKind.Number || !s.TryGetInt32(out int sv) || sv is < 10 or > 500)
+                    return Refused("Speed must be between 10 and 500.");
+                nextSpeed = sv;
             }
-            if (request.TryGetProperty("smooth", out var sm) && sm.ValueKind is JsonValueKind.True or JsonValueKind.False)
+            if (request.TryGetProperty("smooth", out var sm))
             {
-                config.Smooth = sm.GetBoolean();
-                changed = true;
+                if (sm.ValueKind is not (JsonValueKind.True or JsonValueKind.False))
+                    return Refused("Smooth changes must be true or false.");
+                nextSmooth = sm.GetBoolean();
             }
             if (request.TryGetProperty("id", out _))
             {
-                var m = RequireDevice(request);
-                var cfg = config.ForDevice(m.Key);
-                if (request.TryGetProperty("on", out var onEl) && onEl.ValueKind is JsonValueKind.True or JsonValueKind.False)
+                target = RequireDevice(request);
+                int lampCount = target.Descriptor.Lamps.Length;
+                if (request.TryGetProperty("on", out var onEl))
                 {
-                    bool nextOn = onEl.GetBoolean();
-                    cfg.On = nextOn;
-                    if (nextOn) { m.FailCount = 0; m.NextRetryStamp = 0; m.Error = null; m.Dirty = true; }
+                    if (onEl.ValueKind is not (JsonValueKind.True or JsonValueKind.False))
+                        return Refused("Device on state must be true or false.");
+                    nextOn = onEl.GetBoolean();
+                }
+                if (request.TryGetProperty("effects", out var effEl))
+                {
+                    if (effEl.ValueKind != JsonValueKind.Array)
+                        return Refused("Effects must be a list.");
+                    nextEffects = [];
+                    foreach (var item in effEl.EnumerateArray())
+                    {
+                        if (!TryValidateEffect(item, allowLamps: true, lampCount, out var spec, out string err))
+                            return Refused(err);
+                        nextEffects.Add(spec);
+                    }
+                }
+                if (request.TryGetProperty("rest", out var restEl))
+                {
+                    if (!TryValidateEffect(restEl, allowLamps: false, lampCount, out nextRest, out string err))
+                        return Refused(err);
+                }
+            }
+
+            bool changed = false;
+            if (nextBrightness is int nb) { config.Brightness = nb; foreach (var d in devices.Values) d.Dirty = true; changed = true; }
+            if (nextSpeed is int ns) { config.Speed = ns; changed = true; }
+            if (nextSmooth is bool nsm) { config.Smooth = nsm; changed = true; }
+            if (target != null)
+            {
+                var cfg = config.ForDevice(target.Key);
+                if (nextOn is bool onVal)
+                {
+                    cfg.On = onVal;
+                    if (onVal) { target.FailCount = 0; target.NextRetryStamp = 0; target.Error = null; target.Dirty = true; }
                     changed = true;
                 }
-                if (request.TryGetProperty("effects", out var effEl) || request.TryGetProperty("rest", out _))
+                if (nextEffects != null || nextRest != null)
                 {
-                    if (effEl.ValueKind == JsonValueKind.Array)
-                    {
-                        var list = new List<LampEffectSpec>();
-                        foreach (var item in effEl.EnumerateArray())
-                            list.Add(ParseEffectElement(item, allowLamps: true));
-                        cfg.Effects = list.Where(e => e.Lamps is { Length: > 0 }).ToList();
-                    }
-                    if (request.TryGetProperty("rest", out var restEl) && restEl.ValueKind == JsonValueKind.Object)
-                        cfg.Rest = ParseEffectElement(restEl, allowLamps: false);
-                    RebuildEffects(m, cfg, smooth: true);
+                    if (nextEffects != null) cfg.Effects = nextEffects;
+                    if (nextRest != null) cfg.Rest = nextRest;
+                    RebuildEffects(target, cfg, smooth: true, seed);
                     changed = true;
                 }
             }
-            if (changed) config.Save(configPath);
+            if (changed)
+            {
+                try { config.Save(configPath); }
+                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { return Failed("Could not save lighting settings: " + ex.Message); }
+            }
         }
         wake.Set();
         return new { ok = true, outcome = "applied", message = "" };
@@ -531,18 +633,23 @@ internal sealed class LampControl : IScreenLights, IDisposable
     private object ImportFile(JsonElement request)
     {
         string text = request.TryGetProperty("text", out var t) && t.ValueKind == JsonValueKind.String ? t.GetString() : throw new RequestException("missing text");
+        int? seed = discovery is FakeLampArrayDiscovery fake ? fake.ReadOverrides().Seed : null;
         lock (sync)
         {
             var m = RequireDevice(request);
-            var imported = LampConfig.Import(text, m.Descriptor.Attributes.Kind);
+            LampConfig.ImportResult imported;
+            try { imported = LampConfig.Import(text, m.Descriptor.Attributes.Kind); }
+            catch (RequestException ex) { return Refused(ex.Message); }
+
             if (imported.Brightness is int b) config.Brightness = b;
             if (imported.Speed is int s) config.Speed = s;
             if (imported.Smooth is bool sm) config.Smooth = sm;
             var cfg = config.ForDevice(m.Key);
             cfg.Effects = imported.Effects;
             cfg.Rest = imported.Rest;
-            RebuildEffects(m, cfg, smooth: true);
-            config.Save(configPath);
+            RebuildEffects(m, cfg, smooth: true, seed);
+            try { config.Save(configPath); }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { return Failed("Could not save lighting settings: " + ex.Message); }
             wake.Set();
             string msg = imported.LeftOut.Count > 0
                 ? "Imported; left out: " + string.Join(", ", imported.LeftOut) + "."
@@ -551,17 +658,68 @@ internal sealed class LampControl : IScreenLights, IDisposable
         }
     }
 
-    private static LampEffectSpec ParseEffectElement(JsonElement el, bool allowLamps)
+    private static bool TryValidateEffect(JsonElement el, bool allowLamps, int lampCount, out LampEffectSpec spec, out string error)
     {
-        string type = el.TryGetProperty("type", out var tv) && tv.ValueKind == JsonValueKind.String ? tv.GetString() : "static";
-        string[] colours = el.TryGetProperty("colours", out var cv) && cv.ValueKind == JsonValueKind.Array
-            ? cv.EnumerateArray().Where(x => x.ValueKind == JsonValueKind.String).Select(x => x.GetString()).ToArray()
-            : [];
-        string dir = el.TryGetProperty("direction", out var dv) && dv.ValueKind == JsonValueKind.String ? dv.GetString() : null;
-        int[] lamps = allowLamps && el.TryGetProperty("lamps", out var lv) && lv.ValueKind == JsonValueKind.Array
-            ? lv.EnumerateArray().Where(x => x.ValueKind == JsonValueKind.Number && x.TryGetInt32(out _)).Select(x => x.GetInt32()).ToArray()
-            : null;
-        return new LampEffectSpec { Type = type, Colours = colours, Direction = dir, Lamps = lamps }.Normalize(allowLamps);
+        spec = null;
+        error = null;
+        if (el.ValueKind != JsonValueKind.Object) { error = "Effect must be an object."; return false; }
+        if (!el.TryGetProperty("type", out var tv) || tv.ValueKind != JsonValueKind.String || !LampEffects.Types.Contains(tv.GetString()))
+        {
+            error = "Unknown lighting effect type.";
+            return false;
+        }
+        string type = tv.GetString();
+
+        var colours = new List<string>();
+        if (el.TryGetProperty("colours", out var cv) && cv.ValueKind != JsonValueKind.Null)
+        {
+            if (cv.ValueKind != JsonValueKind.Array) { error = "Effect colours must be a list."; return false; }
+            foreach (var item in cv.EnumerateArray())
+            {
+                if (item.ValueKind != JsonValueKind.String || !LampEffects.TryParseHex(item.GetString(), out var rgb))
+                {
+                    error = "Invalid lighting colour.";
+                    return false;
+                }
+                colours.Add(LampEffects.ToHex(rgb));
+            }
+        }
+
+        string dir = null;
+        if (el.TryGetProperty("direction", out var dv) && dv.ValueKind != JsonValueKind.Null)
+        {
+            if (dv.ValueKind != JsonValueKind.String || dv.GetString() is not ("left" or "right" or "up" or "down"))
+            {
+                error = "Invalid lighting direction.";
+                return false;
+            }
+            dir = dv.GetString();
+        }
+
+        int[] lamps = null;
+        if (allowLamps)
+        {
+            if (!el.TryGetProperty("lamps", out var lv) || lv.ValueKind != JsonValueKind.Array)
+            {
+                error = "Effect must list lamp numbers.";
+                return false;
+            }
+            var lampList = new List<int>();
+            foreach (var item in lv.EnumerateArray())
+            {
+                if (item.ValueKind != JsonValueKind.Number || !item.TryGetInt32(out int n) || n < 0 || n >= lampCount)
+                {
+                    error = "Lamp number is out of range.";
+                    return false;
+                }
+                lampList.Add(n);
+            }
+            if (lampList.Count == 0) { error = "Effect must select at least one lamp."; return false; }
+            lamps = lampList.Distinct().OrderBy(n => n).ToArray();
+        }
+
+        spec = new LampEffectSpec { Type = type, Colours = colours.ToArray(), Direction = dir, Lamps = lamps }.Normalize(allowLamps);
+        return true;
     }
 
     public void Dispose()
@@ -569,7 +727,7 @@ internal sealed class LampControl : IScreenLights, IDisposable
         if (disposed) return;
         disposed = true;
         wake.Set();
-        if (!thread.Join(TimeSpan.FromSeconds(5))) CloseAllHandles();
+        thread.Join(TimeSpan.FromSeconds(5));
         hidArrival?.Dispose();
         wake.Dispose();
     }

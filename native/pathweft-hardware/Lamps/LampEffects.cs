@@ -1,7 +1,7 @@
-// LN-16 (docs/LENOVO.md): the twelve LampArray effects and smooth transitions.
+// LN-16 (docs/LENOVO.md): the eleven LampArray effects and smooth transitions.
 // after Lenovo Legion Toolkit (https://github.com/LenovoLegionToolkit-Team/LenovoLegionToolkit at ab16eb1b):
-// Utils/LampEffects/BaseLampEffect.cs, BasicEffects.cs, AdvancedEffects.cs, AuroraSyncEffect.cs, CustomPatternEffect.cs,
-// Controllers/LampArrayController.cs.
+// Utils/LampEffects/BaseLampEffect.cs, BasicEffects.cs, AdvancedEffects.cs, AuroraSyncEffect.cs,
+// Controllers/LampArrayController.cs, Pages/LampArrayRGBKeyboardPage.xaml.cs.
 using System.Globalization;
 
 namespace Pathweft.Hardware.Lamps;
@@ -84,17 +84,24 @@ internal static class LampEffects
     public static readonly string[] Types =
     [
         "static", "breathing", "wave", "rainbow", "rainbow_wave", "spiral_rainbow",
-        "meteor", "ripple", "sparkle", "gradient", "custom", "screen"
+        "meteor", "ripple", "sparkle", "gradient", "screen"
     ];
 
-    public static LampRgb ParseHex(string hex, LampRgb fallback)
+    public static bool TryParseHex(string hex, out LampRgb rgb)
     {
-        if (string.IsNullOrWhiteSpace(hex)) return fallback;
+        rgb = default;
+        if (string.IsNullOrWhiteSpace(hex)) return false;
         string s = hex.Trim().TrimStart('#');
         if (s.Length == 6 && uint.TryParse(s, NumberStyles.HexNumber, CultureInfo.InvariantCulture, out uint v))
-            return new((byte)(v >> 16), (byte)(v >> 8), (byte)v);
-        return fallback;
+        {
+            rgb = new((byte)(v >> 16), (byte)(v >> 8), (byte)v);
+            return true;
+        }
+        return false;
     }
+
+    public static LampRgb ParseHex(string hex, LampRgb fallback)
+        => TryParseHex(hex, out var rgb) ? rgb : fallback;
 
     public static string ToHex(LampRgb c) => $"{c.R:X2}{c.G:X2}{c.B:X2}";
 
@@ -113,12 +120,12 @@ internal static class LampEffects
             (byte)(a.B + (b.B - a.B) * t));
     }
 
-    public static LampEffectInstance Create(LampEffectSpec spec, int seed = 0)
+    public static LampEffectInstance Create(LampEffectSpec spec, int? seed = null)
     {
         var colours = (spec.Colours ?? []).Select(h => ParseHex(h, new(255, 255, 255))).ToArray();
         var c1 = colours.Length > 0 ? colours[0] : new LampRgb(255, 255, 255);
-        var c2 = colours.Length > 1 ? colours[1] : new LampRgb(0, 128, 255);
-        string dir = spec.Direction ?? "left";
+        var c2 = colours.Length > 1 ? colours[1] : new LampRgb(0, 0, 0);
+        string dir = spec.Direction ?? "right";
         return spec.Type switch
         {
             "static" => new StaticLampEffect(c1),
@@ -130,8 +137,7 @@ internal static class LampEffects
             "meteor" => new MeteorLampEffect(c1, seed),
             "ripple" => new RippleLampEffect(c1, seed),
             "sparkle" => new SparkleLampEffect(c1, seed),
-            "gradient" => new GradientLampEffect(colours.Length > 0 ? colours : [c1, c2], dir),
-            "custom" => new CustomLampEffect(colours),
+            "gradient" => new GradientLampEffect(colours.Length > 0 ? colours : [c1, new LampRgb(0, 128, 255)], dir),
             "screen" => new ScreenLampEffect(),
             _ => new StaticLampEffect(c1),
         };
@@ -145,7 +151,8 @@ internal static class LampEffects
 
     private sealed class BreathingLampEffect(LampRgb colour) : LampEffectInstance
     {
-        private const double Period = 3.0;
+        // Matches toolkit's LampArrayRGBKeyboardPage.xaml.cs (period 2.0 s).
+        private const double Period = 2.0;
         public override bool IsAnimated => true;
         public override LampRgb Sample(int index, double x, double y, double time, LampBounds bounds, LampScreenFrame screen)
         {
@@ -168,10 +175,10 @@ internal static class LampEffects
             double v = (y - bounds.MinY) / bounds.Height;
             double pos = direction switch
             {
-                "right" => -u,
-                "down" => v,
-                "up" => -v,
-                _ => u,
+                "left" => u,
+                "down" => -v,
+                "up" => v,
+                _ => -u, // "right": phase moves left-to-right as time increases
             };
             double wave1 = Math.Sin((time / Period + pos) * Math.PI * 2) * 0.5 + 0.5;
             double wave2 = Math.Sin((time / Period + pos * 0.625) * Math.PI * 2) * 0.3 + 0.5;
@@ -182,11 +189,12 @@ internal static class LampEffects
 
     private sealed class RainbowLampEffect : LampEffectInstance
     {
-        private const double Period = 5.0;
+        // Matches toolkit's LampArrayRGBKeyboardPage.xaml.cs (period 4.0 s); positions in mm so the spatial spread matches.
+        private const double Period = 4.0;
         public override bool IsAnimated => true;
         public override LampRgb Sample(int index, double x, double y, double time, LampBounds bounds, LampScreenFrame screen)
         {
-            double hue = time / Period * 360.0 + x / 5.0 + y / 10.0;
+            double hue = time / Period * 360.0 + (x * 1000.0) / 5.0 + (y * 1000.0) / 10.0;
             double sat = 0.9 + Math.Sin(time * 2) * 0.1;
             double val = 0.9 + Math.Sin(time * 3) * 0.1;
             return HsvToRgb(hue, sat, val);
@@ -201,10 +209,10 @@ internal static class LampEffects
         {
             double pos = direction switch
             {
-                "right" => -x,
+                "left" => -x,
                 "down" => y,
                 "up" => -y,
-                _ => x,
+                _ => x, // "right" (toolkit LeftToRight): constant hue moves right as time increases
             };
             double hueVal = -time * Speed * 0.2 + pos * ScaleFactor;
             double hue = ((hueVal % 1.0) + 1.0) % 1.0 * 360.0;
@@ -228,13 +236,14 @@ internal static class LampEffects
         }
     }
 
-    private sealed class MeteorLampEffect(LampRgb colour, int seed) : LampEffectInstance
+    private sealed class MeteorLampEffect(LampRgb colour, int? seed) : LampEffectInstance
     {
         private sealed class Meteor { public double StartTime, StartY, Speed; }
-        private readonly Random random = seed == 0 ? new() : new(seed);
+        private readonly Random random = seed is int s ? new(s) : new();
         private readonly List<Meteor> meteors = [];
-        private const int Count = 5;
-        private const double BaseSpeed = 0.5;
+        // Matches toolkit's LampArrayRGBKeyboardPage.xaml.cs (3 meteors, speed 2.0).
+        private const int Count = 3;
+        private const double BaseSpeed = 2.0;
         public override bool IsAnimated => true;
 
         public override LampRgb Sample(int index, double x, double y, double time, LampBounds bounds, LampScreenFrame screen)
@@ -273,12 +282,13 @@ internal static class LampEffects
         }
     }
 
-    private sealed class RippleLampEffect(LampRgb colour, int seed) : LampEffectInstance
+    private sealed class RippleLampEffect(LampRgb colour, int? seed) : LampEffectInstance
     {
         private sealed class Ripple { public double StartTime, CenterX, CenterY; }
-        private readonly Random random = seed == 0 ? new() : new(seed);
+        private readonly Random random = seed is int s ? new(s) : new();
         private readonly List<Ripple> ripples = [];
-        private const double Period = 1.5;
+        // Matches toolkit's LampArrayRGBKeyboardPage.xaml.cs (period 2.0 s).
+        private const double Period = 2.0;
         private const int MaxRipples = 3;
         public override bool IsAnimated => true;
 
@@ -312,11 +322,12 @@ internal static class LampEffects
         }
     }
 
-    private sealed class SparkleLampEffect(LampRgb colour, int seed) : LampEffectInstance
+    private sealed class SparkleLampEffect(LampRgb colour, int? seed) : LampEffectInstance
     {
-        private readonly Random random = seed == 0 ? new() : new(seed);
+        private readonly Random random = seed is int s ? new(s) : new();
         private readonly Dictionary<int, double> sparkles = [];
-        private const double Density = 0.1;
+        // Matches toolkit's LampArrayRGBKeyboardPage.xaml.cs (density 0.5).
+        private const double Density = 0.5;
         public override bool IsAnimated => true;
 
         public override LampRgb Sample(int index, double x, double y, double time, LampBounds bounds, LampScreenFrame screen)
@@ -346,23 +357,16 @@ internal static class LampEffects
             double v = Math.Clamp((y - bounds.MinY) / bounds.Height, 0, 1);
             double pos = direction switch
             {
-                "right" => 1.0 - u,
+                "left" => 1.0 - u,
                 "down" => v,
                 "up" => 1.0 - v,
-                _ => u,
+                _ => u, // "right" (toolkit LeftToRight)
             };
             double segSize = 1.0 / (colours.Length - 1);
             int segIdx = Math.Clamp((int)(pos / segSize), 0, colours.Length - 2);
             double segPos = (pos - segIdx * segSize) / segSize;
             return Lerp(colours[segIdx], colours[segIdx + 1], segPos);
         }
-    }
-
-    private sealed class CustomLampEffect(LampRgb[] colours) : LampEffectInstance
-    {
-        public override bool IsAnimated => false;
-        public override LampRgb Sample(int index, double x, double y, double time, LampBounds bounds, LampScreenFrame screen)
-            => colours.Length == 0 ? default : colours[index % colours.Length];
     }
 
     private sealed class ScreenLampEffect : LampEffectInstance

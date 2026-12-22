@@ -1,7 +1,6 @@
 // LN-16 (docs/LENOVO.md): fake HID LampArray devices for console-mode verification (--lamps-fake <file>).
-// State is a JSON file: { devices: [{ path, vid, pid, name, kind, width_um, height_um, depth_um, min_interval_us, gone, fail, lamps: [{ x_um, y_um, z_um, key }] }] }.
+// State is a JSON file: { clock?, seed?, write_ms?, devices: [{ path, vid, pid, name, kind, width_um, height_um, depth_um, min_interval_us, gone, fail, lamps: [{ x_um, y_um, z_um, key }] }] }.
 // Autonomous mode changes and each update's colours are appended to <file>.log.
-using System.Globalization;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 
@@ -25,9 +24,19 @@ internal sealed class FakeLampArrayDiscovery(string file) : ILampArrayDiscovery
         lock (sync) File.AppendAllText(file + ".log", line + "\n");
     }
 
-    internal JsonObject FindDeviceNode(string path)
+    internal (double? Clock, int? Seed) ReadOverrides()
+    {
+        if (!File.Exists(file)) return (null, null);
+        var state = Load();
+        double? clock = state["clock"] is JsonValue cv && cv.TryGetValue(out double c) ? c : null;
+        int? seed = state["seed"] is JsonValue sv && sv.TryGetValue(out int s) ? s : null;
+        return (clock, seed);
+    }
+
+    internal JsonObject FindDeviceNode(string path, out int writeMs)
     {
         var state = Load();
+        writeMs = state["write_ms"] is JsonValue wv && wv.TryGetValue(out int w) ? w : 0;
         if (state["devices"] is not JsonArray arr) return null;
         return arr.OfType<JsonObject>().FirstOrDefault(d => (string)d["path"] == path);
     }
@@ -76,7 +85,7 @@ internal sealed class FakeLampArrayDiscovery(string file) : ILampArrayDiscovery
 
     public ILampArrayDevice Open(LampDeviceDescriptor descriptor)
     {
-        var node = FindDeviceNode(descriptor.Path);
+        var node = FindDeviceNode(descriptor.Path, out _);
         if (node == null || (bool?)node["gone"] == true || (bool?)node["fail"] == true)
             throw new IOException("Fake light device is unavailable.");
         var dev = new FakeLampArrayDevice(this, descriptor);
@@ -94,23 +103,24 @@ internal sealed class FakeLampArrayDiscovery(string file) : ILampArrayDiscovery
         public LampArrayAttributes Attributes => descriptor.Attributes;
         public LampInfo[] Lamps => descriptor.Lamps;
 
-        private bool IsAvailable()
+        private bool IsAvailable(out int writeMs)
         {
-            var node = owner.FindDeviceNode(descriptor.Path);
+            var node = owner.FindDeviceNode(descriptor.Path, out writeMs);
             return node != null && (bool?)node["gone"] != true && (bool?)node["fail"] != true;
         }
 
         public bool SetAutonomousMode(bool autonomous)
         {
             if (disposed) return false;
-            if (!IsAvailable()) return false;
+            if (!IsAvailable(out _)) return false;
             owner.AppendLog($"autonomous {descriptor.Path} {(autonomous ? 1 : 0)}");
             return true;
         }
 
         public bool SetColours(LampRgb[] colours)
         {
-            if (disposed || !IsAvailable()) return false;
+            if (disposed || !IsAvailable(out int writeMs)) return false;
+            if (writeMs > 0) Thread.Sleep(writeMs);
             string hexes = string.Join(",", colours.Select(LampEffects.ToHex));
             owner.AppendLog($"update {descriptor.Path} {hexes}");
             return true;
