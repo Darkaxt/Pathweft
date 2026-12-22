@@ -83,6 +83,8 @@ internal static class Program
     public static volatile Cooler.CoolerControl ActiveCooler;
     /// The running laptop controls, for the service's power events and the pipe.
     public static volatile Laptop.LaptopControl ActiveLaptop;
+    /// LN-14: the screen's colours for the lights that show them.
+    public static volatile ScreenColours ActiveScreen;
 
     public static async Task Run(string directory, string pipe, string fixture, int step, CancellationToken stop, bool console = false,
         string coolerFake = null, string thrmPipe = null, string laptopFake = null, string flydigiFake = null, string fanWmiFake = null, string drivesFake = null, string laptopHostFake = null)
@@ -103,6 +105,8 @@ internal static class Program
         Laptop.ILenovoHost laptopHost = !console ? new Laptop.LenovoHost() : laptopHostFake == null ? null : new Laptop.FakeLenovoHost(laptopHostFake);
         using var controls = new Laptop.LaptopControl(directory, log, laptopHost, laptop, cooler.SetLaptopTable, polled: console);
         ActiveLaptop = controls;
+        using var screen = new ScreenColours(controls);
+        ActiveScreen = screen;
         // THERM-29: the service reconnects as soon as Windows reports a cooler plugged in. The console instance registers too (it
         // opens nothing; its cooler is the fake), so the verification sees the native registration and removal succeed.
         using var arrival = Cooler.CoolerArrival.Register(cooler.DeviceArrived, log);
@@ -121,7 +125,7 @@ internal static class Program
         {
             lifetime.Cancel();
             try { await Task.WhenAll(sample, server, watch).ConfigureAwait(false); }
-            finally { ActiveCooler = null; ActiveLaptop = null; log.Write("Stopped"); }
+            finally { ActiveCooler = null; ActiveLaptop = null; ActiveScreen = null; log.Write("Stopped"); }
         }
     }
 
