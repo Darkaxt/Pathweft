@@ -302,12 +302,23 @@ internal sealed class KeyboardLightsWindow : Window
         return new(c.Type, c.Speed, dir, turn, c.Colours ?? [], c.Random, c.Boost, targetKeys);
     }
 
+    /// The profile an edit is started on. The keyboard's own key can switch it while a dialog is open.
+    (int Profile, string Revision, List<KeyboardLightEffect> Effects) Started() => (activeProfile, revision, effects.ToList());
+
+    bool Changed((int Profile, string Revision, List<KeyboardLightEffect> Effects) started)
+    {
+        if (started.Profile == activeProfile && started.Revision == revision) return false;
+        Say("The profile changed meanwhile; nothing was written.", "TransferWarn");
+        return true;
+    }
+
     internal async Task AddEffectAsync()
     {
-        var choice = PickEffect("Add effect", null);
-        if (choice == null) return;
+        var started = Started();
         int[] keys = map.Selected.Count > 0 ? map.Selected.ToArray() : spots.Select(s => s.Id).ToArray();
-        var next = effects.ToList();
+        var choice = PickEffect("Add effect", null);
+        if (choice == null || Changed(started)) return;
+        var next = started.Effects;
         next.Add(FromChoice(choice, keys));
         await CommitProfileAsync(next);
     }
@@ -315,10 +326,11 @@ internal sealed class KeyboardLightsWindow : Window
     internal async Task EditEffectAsync(int index)
     {
         if (index < 0 || index >= effects.Count) return;
+        var started = Started();
         var cur = effects[index];
         var choice = PickEffect("Edit effect", ToChoice(cur));
-        if (choice == null) return;
-        var next = effects.ToList();
+        if (choice == null || Changed(started)) return;
+        var next = started.Effects;
         next[index] = FromChoice(choice, cur.Keys);
         await CommitProfileAsync(next);
     }
@@ -377,14 +389,15 @@ internal sealed class KeyboardLightsWindow : Window
         if (answer is { Done: false }) Say(answer.Message ?? "Refused", "TransferWarn");
     }
 
-    async Task ResetProfileAsync()
+    internal async Task ResetProfileAsync()
     {
+        var started = Started();
         int choice =
 #if DEBUG
             ChooseForVerification != null ? ChooseForVerification($"Reset keyboard light profile {activeProfile}?", ["Reset", "Cancel"]) :
 #endif
             PromptDialog.Choose(this, $"Reset keyboard light profile {activeProfile}?", "Its effects are replaced by the factory ones.", "Reset", "Cancel");
-        if (choice != 0) return;
+        if (choice != 0 || Changed(started)) return;
         using var cancel = new CancellationTokenSource(TimeSpan.FromSeconds(10));
         var answer = await KeyboardLightsClient.SetKeyboardAsync(new { reset_profile = activeProfile }, cancel.Token);
         if (effects.Any(e => e.Type == "screen")) await LightScreen.NoteAsync(cancel.Token);
@@ -394,20 +407,23 @@ internal sealed class KeyboardLightsWindow : Window
 
     async Task ImportAsync()
     {
+        var started = Started();
         var dlg = new OpenFileDialog { Title = "Import keyboard light profile", Filter = "JSON files (*.json)|*.json|All files (*.*)|*.*" };
         if (dlg.ShowDialog(this) != true) return;
         var (imported, error) = LightProfileFile.ReadFile(dlg.FileName);
         if (error != null) { Say(error, "RiskHigh"); return; }
+        if (Changed(started)) return;
         await CommitProfileAsync([.. imported]);
     }
 
     void Export()
     {
+        var shown = effects.ToArray(); // as named in the dialog
         var dlg = new SaveFileDialog { Title = "Export keyboard light profile", Filter = "JSON files (*.json)|*.json", FileName = $"profile-{activeProfile}.json" };
         if (dlg.ShowDialog(this) != true) return;
         try
         {
-            File.WriteAllText(dlg.FileName, LightProfileFile.Format(effects));
+            File.WriteAllText(dlg.FileName, LightProfileFile.Format(shown));
             Say("Exported", "NetworkAllowed");
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { Say(ex.Message, "RiskHigh"); }

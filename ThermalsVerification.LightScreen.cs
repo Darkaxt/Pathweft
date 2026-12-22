@@ -20,7 +20,7 @@ public partial class MainWindow
 
         var values = ThermalsSettings.Read() with { BoostFloor = 20, BoostTarget = 80, BoostWhite = 224, BoostBright = 50 };
         byte[] One(byte r, byte g, byte b, ThermalsSettings.Values v = null) { byte[] c = [r, g, b]; LightScreen.Stronger(c, v ?? values); return c; }
-        check(One(19, 10, 0).SequenceEqual(new byte[] { 0, 0, 0 }), "LN-14 stronger colours: darker than the floor goes out");
+        check(One(0, 0, 0, values with { BoostFloor = 0 }).SequenceEqual(new byte[] { 0, 0, 0 }) && One(19, 10, 0).SequenceEqual(new byte[] { 0, 0, 0 }), "LN-14 stronger colours: darker than the floor goes out, and black stays black with a floor of 0");
         check(One(100, 98, 99).SequenceEqual(new byte[] { 100, 100, 100 }) && One(230, 228, 229).SequenceEqual(new byte[] { 255, 255, 255 }), "LN-14 stronger colours: a grey stays grey, and from the white value on it is white");
         check(One(200, 40, 40).SequenceEqual(new byte[] { 255, 0, 0 }) && One(0, 0, 90).SequenceEqual(new byte[] { 0, 0, 255 }), "LN-14 stronger colours: from the target on a colour is pure and at full brightness");
         // Halfway between floor and target: the least is 20 + 235 * 50% = 137.5, half the way to 255 is 196.25.

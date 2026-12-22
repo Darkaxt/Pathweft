@@ -195,12 +195,12 @@ internal static class HidCoolerLink
         [DllImport("kernel32.dll", SetLastError = true, CharSet = CharSet.Unicode)]
         public static extern SafeFileHandle CreateFile(string name, uint access, uint share, IntPtr security, uint creation, uint flags, IntPtr template);
         [DllImport("hid.dll")] public static extern void HidD_GetHidGuid(out Guid guid);
-        [DllImport("hid.dll")] public static extern bool HidD_GetAttributes(SafeFileHandle device, ref HiddAttributes attributes);
-        [DllImport("hid.dll")] public static extern bool HidD_GetPreparsedData(SafeFileHandle device, out IntPtr data);
-        [DllImport("hid.dll")] public static extern bool HidD_GetManufacturerString(SafeFileHandle device, byte[] buffer, int length);
-        [DllImport("hid.dll")] public static extern bool HidD_GetProductString(SafeFileHandle device, byte[] buffer, int length);
-        [DllImport("hid.dll")] public static extern bool HidD_GetSerialNumberString(SafeFileHandle device, byte[] buffer, int length);
-        [DllImport("hid.dll")] public static extern bool HidD_FreePreparsedData(IntPtr data);
+        [DllImport("hid.dll")] [return: MarshalAs(UnmanagedType.U1)] public static extern bool HidD_GetAttributes(SafeFileHandle device, ref HiddAttributes attributes);
+        [DllImport("hid.dll")] [return: MarshalAs(UnmanagedType.U1)] public static extern bool HidD_GetPreparsedData(SafeFileHandle device, out IntPtr data);
+        [DllImport("hid.dll")] [return: MarshalAs(UnmanagedType.U1)] public static extern bool HidD_GetManufacturerString(SafeFileHandle device, byte[] buffer, int length);
+        [DllImport("hid.dll")] [return: MarshalAs(UnmanagedType.U1)] public static extern bool HidD_GetProductString(SafeFileHandle device, byte[] buffer, int length);
+        [DllImport("hid.dll")] [return: MarshalAs(UnmanagedType.U1)] public static extern bool HidD_GetSerialNumberString(SafeFileHandle device, byte[] buffer, int length);
+        [DllImport("hid.dll")] [return: MarshalAs(UnmanagedType.U1)] public static extern bool HidD_FreePreparsedData(IntPtr data);
         [DllImport("hid.dll")] public static extern int HidP_GetCaps(IntPtr data, out HidpCaps caps);
         [DllImport("setupapi.dll", SetLastError = true, CharSet = CharSet.Unicode)]
         public static extern IntPtr SetupDiGetClassDevs(ref Guid guid, IntPtr enumerator, IntPtr parent, int flags);

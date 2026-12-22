@@ -120,7 +120,7 @@ public partial class MainWindow
             RangeBlue = new(64, 8),
             RangeIntensity = new(72, 8),
         };
-        var lamps = Enumerable.Range(0, 3).Select(i => new LampInfo(i, 0, 0, 0, 1, 0, 256, 256, 256, 256, true, 0)).ToArray();
+        var lamps = Enumerable.Range(0, 3).Select(i => new LampInfo(i, 0, 0, 0, 1, 0, 255, 255, 255, 255, true, 0)).ToArray();
 
         var rangeBuf = new byte[10];
         HidLampLayout.BuildRangeReport(layout, lamps[0], lamps.Length, new(0x12, 0x34, 0x56), rangeBuf);
@@ -283,6 +283,14 @@ public partial class MainWindow
                 && effAfter.Rest.Colours.SequenceEqual(["FF0000", "0000FF"])
                 && effAfter.Effects.Any(e => e.Type == "static" && e.Colours.SequenceEqual(["112233"]) && e.Lamps.SequenceEqual([0])),
                 "LN-16: toolkit LampArraySettings imported with decimal A,R,G,B, enum IDs, CustomPattern as static, and unknown effect named");
+
+            // After sleep the device may be back in its own effect: it is taken over and written again, a still picture too.
+            await Use("static", ["445566"]);
+            await UntilTrue(() => Task.FromResult(trial.LogLines().Contains("update fake-kb-1 445566,445566,445566")), 4000);
+            int before = trial.LogLines().Length;
+            await trial.Pipe.RequestAsync("lamps_resume", null, CancellationToken.None);
+            bool again = await UntilTrue(() => Task.FromResult(trial.LogLines()[before..] is var l && l.Contains("autonomous fake-kb-1 0") && l.Contains("update fake-kb-1 445566,445566,445566")), 4000);
+            check(again, "LN-16: after sleep a light that is on is taken over and written again");
 
             // Turn off -> autonomous 1 restored.
             await trial.Pipe.RequestAsync("lamps_set", new { id, on = false }, CancellationToken.None);

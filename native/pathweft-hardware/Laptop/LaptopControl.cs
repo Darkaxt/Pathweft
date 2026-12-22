@@ -76,7 +76,7 @@ internal sealed partial class LaptopControl : IDisposable
             try
             {
                 int wait = !Automatic && cardDue == 0 && !HasHold ? Timeout.Infinite : polled || HasHold ? 100 : 1000;
-                if (work.TryTake(out var action, wait)) action();
+                if (work.TryTake(out var action, wait)) Guard("a queued change", action);
                 if (stopped) break;
                 if (HasHold && Due(ref fnHoldDue)) Guard("releasing Fn hold", ReleaseFnHold);
                 if (Automatic || cardDue != 0) Guard("the laptop's automatic settings", () => Tick(start: false));

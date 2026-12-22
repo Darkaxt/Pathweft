@@ -197,6 +197,22 @@ public partial class MainWindow
             check(noPollHidden && sentWrites.Count == 5 && sentWrites[0] == ("rev-1", 2, "always") && sentWrites[2].FirstType == "rainbow_wave" && refusedReloaded,
                 $"LN-12 KeyboardLightsWindow sends add/edit/order/delete with revision, reloads on refusal, and does not poll while hidden: hidden={noPollHidden}, writes={sentWrites.Count}, refused={refusedReloaded}");
 
+            // The keyboard's own key switches the profile while a dialog or question is open.
+            int writes = sentWrites.Count, resets = 0;
+            win.PickEffectForVerification = (_, _, _) => { win.LoadProfileAsync(2).GetAwaiter().GetResult(); return new LightEffectChoice("always", 0, null, ["0000FF"], false, false); };
+            await win.LoadProfileAsync(1); await win.AddEffectAsync();
+            bool addStopped = win.ResultForVerification.Contains("changed meanwhile");
+            await win.LoadProfileAsync(1); await win.EditEffectAsync(0);
+            bool editStopped = win.ResultForVerification.Contains("changed meanwhile");
+            var answer = KeyboardLightsClient.RequestForVerification;
+            KeyboardLightsClient.RequestForVerification = (op, fields, cancel) => { if (JsonSerializer.Serialize(fields).Contains("reset_profile")) resets++; return answer(op, fields, cancel); };
+            win.ChooseForVerification = (_, _) => { win.LoadProfileAsync(2).GetAwaiter().GetResult(); return 0; };
+            await win.LoadProfileAsync(1); await win.ResetProfileAsync();
+            KeyboardLightsClient.RequestForVerification = answer;
+            check(addStopped && editStopped && sentWrites.Count == writes && resets == 0,
+                $"LN-12 an edit or reset started on one profile is not written into another that the keyboard's key switched to meanwhile: add={addStopped}, edit={editStopped}, writes={sentWrites.Count - writes}, resets={resets}");
+            await win.LoadProfileAsync(1);
+
             RenderThemeCaptures((FrameworkElement)win.Content, 760, 560, "lights-window");
         }
         finally

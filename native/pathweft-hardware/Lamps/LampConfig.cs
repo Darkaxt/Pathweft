@@ -44,7 +44,7 @@ internal sealed class LampDeviceConfig
 
     public LampDeviceConfig Normalize()
     {
-        Effects = (Effects ?? []).Where(e => e != null).Select(e => e.Normalize(allowLamps: true)).Where(e => e.Lamps is { Length: > 0 }).Take(64).ToList();
+        Effects = (Effects ?? []).Where(e => e != null).Select(e => e.Normalize(allowLamps: true)).Where(e => e.Lamps is { Length: > 0 }).Take(LampConfig.MaxEffects).ToList();
         Rest = (Rest ?? new()).Normalize(allowLamps: false);
         return this;
     }
@@ -52,6 +52,7 @@ internal sealed class LampDeviceConfig
 
 internal sealed class LampConfig
 {
+    public const int MaxEffects = 64;
     public int Brightness { get; set; } = 100;
     public int Speed { get; set; } = 100;
     public bool Smooth { get; set; } = true;
@@ -150,9 +151,11 @@ internal sealed class LampConfig
         return new(brightness, speed, smooth, effects, rest, leftOut);
     }
 
+    private static string Text(JsonNode node) => node is JsonValue v && v.TryGetValue(out string text) ? text : null;
+
     private static LampEffectSpec ParseSpec(JsonObject obj, bool allowLamps, List<string> leftOut)
     {
-        string type = (string)obj["type"];
+        string type = Text(obj["type"]);
         if (string.IsNullOrWhiteSpace(type) || !LampEffects.Types.Contains(type))
         {
             if (!string.IsNullOrWhiteSpace(type)) leftOut.Add($"effect '{type}'");
@@ -163,12 +166,12 @@ internal sealed class LampConfig
         {
             foreach (var v in ca)
             {
-                string s = (string)v;
+                string s = Text(v);
                 if (LampEffects.TryParseHex(s, out var rgb)) colours.Add(LampEffects.ToHex(rgb));
                 else if (!string.IsNullOrWhiteSpace(s)) leftOut.Add($"colour '{s}'");
             }
         }
-        string dir = (string)obj["direction"];
+        string dir = Text(obj["direction"]);
         int[] lamps = allowLamps && obj["lamps"] is JsonArray la
             ? la.Select(v => v is JsonValue jv && jv.TryGetValue(out int n) ? n : -1).Where(n => n >= 0).ToArray()
             : null;

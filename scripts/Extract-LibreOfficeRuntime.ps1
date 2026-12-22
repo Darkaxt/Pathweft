@@ -7,6 +7,8 @@ $scratch='D:\Temp\pathweft-libreoffice-'+$pin.version   # as in libreoffice_pin.
 [void][IO.Directory]::CreateDirectory($scratch)
 $msi=Join-Path 'D:\BuildCache\Pathweft\office\libreoffice\archives' $pin.msi.name
 if((Get-FileHash -LiteralPath $msi -Algorithm SHA256).Hash -ne $pin.msi.sha256){throw 'Official MSI identity differs.'}
+$signature=Get-AuthenticodeSignature -LiteralPath $msi
+if($signature.Status -ne 'Valid' -or $signature.SignerCertificate.Subject -notmatch '^CN=The Document Foundation,'){throw 'The MSI is not signed by The Document Foundation.'}
 $raw=Join-Path $scratch 'cab-files';$runtime=Join-Path $scratch 'runtime'
 if((Test-Path -LiteralPath $raw) -or (Test-Path -LiteralPath $runtime)){throw 'Inspect the existing extraction before another attempt.'}
 # Read-only Windows Installer database access. No install/admin/custom action,

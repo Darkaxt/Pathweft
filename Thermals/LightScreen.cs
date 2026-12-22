@@ -92,6 +92,8 @@ internal sealed class LightScreen : IDisposable
         while (!cancel.IsCancellationRequested)
         {
             Request wanted = displayOn() ? Send(null, null) : null;
+            var strength = ThermalsSettings.Read();
+            long readAt = Stopwatch.GetTimestamp();
             var next = Ask;
             while (wanted != null && !cancel.IsCancellationRequested)
             {
@@ -100,7 +102,11 @@ internal sealed class LightScreen : IDisposable
                 byte[] colours = read(wanted.Columns, wanted.Rows);
                 // Locked, another session's desktop or a program that forbids it: the service gives the lights back after 2 seconds.
                 if (colours == null) { next = Retry; break; }
-                if (wanted.Boost) Stronger(colours, ThermalsSettings.Read());
+                if (wanted.Boost)
+                {
+                    if (Stopwatch.GetElapsedTime(readAt) >= Ask) { strength = ThermalsSettings.Read(); readAt = Stopwatch.GetTimestamp(); }
+                    Stronger(colours, strength);
+                }
                 var took = Stopwatch.GetElapsedTime(began);
                 wanted = Send(wanted, colours);
                 // A slow read is made less often, so this never takes more than about an eighth of one core.
@@ -135,7 +141,7 @@ internal sealed class LightScreen : IDisposable
         for (int i = 0; i + 2 < colours.Length; i += 3)
         {
             int r = colours[i], g = colours[i + 1], b = colours[i + 2], most = Math.Max(r, Math.Max(g, b)), before = most;
-            if (most < floor) { colours[i] = colours[i + 1] = colours[i + 2] = 0; continue; }
+            if (most == 0 || most < floor) { colours[i] = colours[i + 1] = colours[i + 2] = 0; continue; }
             if (most < target)
             {
                 double scale = (double)target / most;

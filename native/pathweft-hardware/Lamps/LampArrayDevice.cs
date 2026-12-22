@@ -388,6 +388,7 @@ internal sealed class HidLampLayout
     /// Writes `size` bits (1..32) of `value` LSB-first at bit offset `bit` in `report`.
     internal static void WriteBits(byte[] report, int bit, int size, uint value)
     {
+        if (size < 32) value = Math.Min(value, (1u << size) - 1);
         for (int i = 0; i < size; i++)
         {
             int pos = bit + i;
@@ -399,11 +400,10 @@ internal sealed class HidLampLayout
         }
     }
 
-    internal static uint Scale(byte channel, int levels)
-        => levels <= 1 ? 0u : (uint)Math.Round(channel * (levels - 1) / 255.0);
+    /// A level count is the highest value: Microsoft's reference declares 255 and takes 0 to 255, and 1 is on or off.
+    internal static uint Scale(byte channel, int levels) => (uint)Math.Round(channel * (double)Math.Max(1, levels) / 255.0);
 
-    internal static uint Intensity(LampRgb c, int levels)
-        => (c.R | c.G | c.B) == 0 ? 0u : levels <= 1 ? 1u : (uint)(levels - 1);
+    internal static uint Intensity(LampRgb c, int levels) => (c.R | c.G | c.B) == 0 ? 0u : (uint)Math.Max(1, levels);
 
     internal static void BuildRangeReport(HidLampLayout layout, LampInfo first, int lampCount, LampRgb c, byte[] report)
     {
@@ -554,7 +554,7 @@ internal sealed class RealLampArrayDevice : ILampArrayDevice
         if (elapsedUs < Attributes.MinUpdateIntervalUs)
         {
             int waitMs = (int)Math.Ceiling((Attributes.MinUpdateIntervalUs - elapsedUs) / 1000.0);
-            if (waitMs > 0) Thread.Sleep(waitMs);
+            if (waitMs > 0) Thread.Sleep(Math.Min(waitMs, 1000)); // the device's own word, within reason
         }
     }
 
@@ -617,12 +617,12 @@ internal static class HidNative
     [DllImport("kernel32.dll", SetLastError = true, CharSet = CharSet.Unicode, EntryPoint = "CreateFileW")]
     public static extern SafeFileHandle CreateFile(string name, uint access, uint share, IntPtr security, uint creation, uint flags, IntPtr template);
     [DllImport("hid.dll")] private static extern void HidD_GetHidGuid(out Guid guid);
-    [DllImport("hid.dll")] public static extern bool HidD_GetAttributes(SafeFileHandle device, ref HidAttributes attributes);
-    [DllImport("hid.dll", CharSet = CharSet.Unicode)] private static extern bool HidD_GetProductString(SafeFileHandle device, byte[] buffer, int length);
-    [DllImport("hid.dll")] public static extern bool HidD_SetFeature(SafeFileHandle device, byte[] report, int length);
-    [DllImport("hid.dll")] public static extern bool HidD_GetFeature(SafeFileHandle device, byte[] report, int length);
-    [DllImport("hid.dll")] public static extern bool HidD_GetPreparsedData(SafeFileHandle device, out IntPtr data);
-    [DllImport("hid.dll")] public static extern bool HidD_FreePreparsedData(IntPtr data);
+    [DllImport("hid.dll")] [return: MarshalAs(UnmanagedType.U1)] public static extern bool HidD_GetAttributes(SafeFileHandle device, ref HidAttributes attributes);
+    [DllImport("hid.dll", CharSet = CharSet.Unicode)] [return: MarshalAs(UnmanagedType.U1)] private static extern bool HidD_GetProductString(SafeFileHandle device, byte[] buffer, int length);
+    [DllImport("hid.dll")] [return: MarshalAs(UnmanagedType.U1)] public static extern bool HidD_SetFeature(SafeFileHandle device, byte[] report, int length);
+    [DllImport("hid.dll")] [return: MarshalAs(UnmanagedType.U1)] public static extern bool HidD_GetFeature(SafeFileHandle device, byte[] report, int length);
+    [DllImport("hid.dll")] [return: MarshalAs(UnmanagedType.U1)] public static extern bool HidD_GetPreparsedData(SafeFileHandle device, out IntPtr data);
+    [DllImport("hid.dll")] [return: MarshalAs(UnmanagedType.U1)] public static extern bool HidD_FreePreparsedData(IntPtr data);
     [DllImport("hid.dll")] private static extern int HidP_GetCaps(IntPtr data, byte[] caps);
     [DllImport("hid.dll")] private static extern int HidP_GetValueCaps(int reportType, byte[] valueCaps, ref ushort length, IntPtr preparsed);
     [DllImport("hid.dll")] public static extern int HidP_GetUsageValue(int reportType, ushort usagePage, ushort linkCollection, ushort usage, out uint usageValue, IntPtr preparsed, byte[] report, uint reportLength);

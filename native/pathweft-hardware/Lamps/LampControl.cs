@@ -33,6 +33,8 @@ internal sealed class LampControl : IScreenLights, IDisposable
     private long lastDiscoverStamp;
     private bool discoverRequested;
     private bool listStale;
+    private bool reopen;
+    private long lastTick;
     private bool screenDirty;
     private string lastLoopError;
     private volatile bool disposed;
@@ -124,7 +126,14 @@ internal sealed class LampControl : IScreenLights, IDisposable
         if (wakeNow) wake.Set();
     }
 
-    public void Resume() => DeviceArrived();
+    private object Resumed() { Resume(); return new { ok = true }; }
+
+    /// After sleep a device may have lost power and be back in its own effect: it is taken over again (LN-16).
+    public void Resume()
+    {
+        lock (sync) reopen = true;
+        DeviceArrived();
+    }
 
     private void RunLoop()
     {
@@ -132,19 +141,22 @@ internal sealed class LampControl : IScreenLights, IDisposable
         {
             try
             {
-                bool doDiscover;
+                bool doDiscover, takeAgain;
                 lock (sync)
                 {
-                    doDiscover = discoverRequested;
-                    discoverRequested = false;
+                    (doDiscover, takeAgain) = (discoverRequested, reopen);
+                    discoverRequested = reopen = false;
                 }
+                if (takeAgain) CloseAllHandles();
                 if (doDiscover && discovery != null)
                 {
                     DiscoverDevices();
                     SignalDiscoverWaiters();
                 }
 
-                long frameStart = Stopwatch.GetTimestamp();
+                // A request or a screen frame wakes the loop early; the lights still get no more than 30 updates a second.
+                if (lastTick != 0 && MinFrameInterval - Stopwatch.GetElapsedTime(lastTick) is var early && early > TimeSpan.Zero) Thread.Sleep(early);
+                long frameStart = lastTick = Stopwatch.GetTimestamp();
                 bool anyAnimated = TickDevices();
                 int waitMs = anyAnimated
                     ? Math.Max(1, (int)(MinFrameInterval - Stopwatch.GetElapsedTime(frameStart)).TotalMilliseconds)
@@ -440,6 +452,8 @@ internal sealed class LampControl : IScreenLights, IDisposable
             "lamps_get" => Get(request),
             "lamps_set" => Set(request),
             "lamps_file" => ImportFile(request),
+            // Verification only (the fake devices): the service's power event.
+            "lamps_resume" when discovery is FakeLampArrayDiscovery => Resumed(),
             _ => throw new RequestException("unknown op"),
         };
     }
@@ -586,6 +600,7 @@ internal sealed class LampControl : IScreenLights, IDisposable
                 {
                     if (effEl.ValueKind != JsonValueKind.Array)
                         return Refused("Effects must be a list.");
+                    if (effEl.GetArrayLength() > LampConfig.MaxEffects) return Refused($"There is room for {LampConfig.MaxEffects} effects.");
                     nextEffects = [];
                     foreach (var item in effEl.EnumerateArray())
                     {

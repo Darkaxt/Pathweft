@@ -137,7 +137,7 @@ release:
 
 1. `Inspect-LibreOfficeCandidate.py <version>` lists the official files and hashes; put
    them in `libreoffice-source.json`. Prepare-LibreOfficeRuntime.py fetches and checks
-   them; check the MSI's signature too (The Document Foundation).
+   them; the extraction also checks the MSI's signature (The Document Foundation).
 2. Extract-LibreOfficeRuntime.ps1, Prepare-LibreOfficePayload.py and
    Select-LibreOfficePayload.py unpack it and select what ships into the build cache's
    `libreoffice/runtime-<version>`; point LibreOfficeRuntimeRoot in FileExplorer.csproj

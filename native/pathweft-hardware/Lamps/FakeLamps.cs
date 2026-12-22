@@ -72,7 +72,7 @@ internal sealed class FakeLampArrayDiscovery(string file) : ILampArrayDiscovery
                     double y = ((double?)l["y_um"] ?? 0) / 1_000_000.0;
                     double z = ((double?)l["z_um"] ?? 0) / 1_000_000.0;
                     ushort key = (ushort)((int?)l["key"] ?? 0);
-                    lamps.Add(new(li, x, y, z, 1, 0, 256, 256, 256, 256, true, key));
+                    lamps.Add(new(li, x, y, z, 1, 0, 255, 255, 255, 255, true, key));
                     li++;
                 }
             }

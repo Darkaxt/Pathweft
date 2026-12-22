@@ -128,6 +128,7 @@ colour_pulse, smooth, raining, ripples, lightning, audio_bounce, audio_ripple, s
 - Ruling: the dynamic lighting devices are driven by the HID LampArray reports from the hardware service, not by Windows' LampArray class as in the toolkit - that class sets lights in the background only for apps with a package identity, which the toolkit's separate package exists for - a device that Windows holds on to would refuse, and the page says so.
 - Ruling: the Lights page is for any PC and any such device, not only Lenovo laptops - the standard is the same and the toolkit's fixed drawings are replaced by the positions the device reports - the toolkit's own LampArray files name lamps by number and are read for the laptop's keyboard only.
 - Ruling: the toolkit multiplies the stronger colours' brightness value (50) where a share (50%) is meant, and swaps green and blue for the additional lights of its screen effect - Pathweft uses the share and the right order - colours differ slightly from the toolkit's.
+- Ruling: a light device's settings are kept by vendor, product and a number for equal ones, without its serial number - serial numbers stay out of Pathweft's files - with two equal devices, unplugging the first gives its settings to the second until it is back.
 - Ruling: writing keyboard effects is refused while Lenovo Vantage, Legion Zone or Legion Space runs, as in the toolkit, and Screen colours waits also for the toolkit itself - two programs would send pictures to one keyboard.
 
 ### Review Focus

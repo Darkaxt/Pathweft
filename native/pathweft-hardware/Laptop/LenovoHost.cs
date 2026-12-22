@@ -276,11 +276,11 @@ internal sealed class LenovoHost : ILenovoHost
         [DllImport("kernel32.dll")] public static extern bool GetSystemPowerStatus(out PowerStatus status);
         [DllImport("powrprof.dll")] public static extern uint PowerSetActiveOverlayScheme(Guid scheme);
         [DllImport("hid.dll")] private static extern void HidD_GetHidGuid(out Guid guid);
-        [DllImport("hid.dll")] public static extern bool HidD_GetAttributes(SafeFileHandle device, ref HidAttributes attributes);
-        [DllImport("hid.dll")] public static extern bool HidD_SetFeature(SafeFileHandle device, byte[] report, int length);
-        [DllImport("hid.dll")] public static extern bool HidD_GetFeature(SafeFileHandle device, byte[] report, int length);
-        [DllImport("hid.dll")] private static extern bool HidD_GetPreparsedData(SafeFileHandle device, out IntPtr data);
-        [DllImport("hid.dll")] private static extern bool HidD_FreePreparsedData(IntPtr data);
+        [DllImport("hid.dll")] [return: MarshalAs(UnmanagedType.U1)] public static extern bool HidD_GetAttributes(SafeFileHandle device, ref HidAttributes attributes);
+        [DllImport("hid.dll")] [return: MarshalAs(UnmanagedType.U1)] public static extern bool HidD_SetFeature(SafeFileHandle device, byte[] report, int length);
+        [DllImport("hid.dll")] [return: MarshalAs(UnmanagedType.U1)] public static extern bool HidD_GetFeature(SafeFileHandle device, byte[] report, int length);
+        [DllImport("hid.dll")] [return: MarshalAs(UnmanagedType.U1)] private static extern bool HidD_GetPreparsedData(SafeFileHandle device, out IntPtr data);
+        [DllImport("hid.dll")] [return: MarshalAs(UnmanagedType.U1)] private static extern bool HidD_FreePreparsedData(IntPtr data);
         [DllImport("hid.dll")] private static extern int HidP_GetCaps(IntPtr data, byte[] caps);
         [DllImport("setupapi.dll", SetLastError = true, CharSet = CharSet.Unicode, EntryPoint = "SetupDiGetClassDevsW")]
         private static extern IntPtr SetupDiGetClassDevs(ref Guid guid, IntPtr enumerator, IntPtr parent, int flags);
