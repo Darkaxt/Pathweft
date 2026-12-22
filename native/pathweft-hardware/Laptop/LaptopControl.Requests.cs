@@ -193,7 +193,11 @@ internal sealed partial class LaptopControl
         if ((keepOn || windowsOn || ruleOn) && holder != null) return ("waiting", holder + " is running; this starts when it is closed.");
         ModeNow();
         if (windowsOn && mode != null) SetWindows(mode);
-        if (keepOn && mode == "custom" && config.ActivePreset is { } preset && has.Preset != null) { Apply(preset); return (applied?.Failed.Length > 0 ? "failed" : "applied", lastError); }
+        if (keepOn && mode == "custom" && config.ActivePreset is { } preset && has.Preset != null) 
+        {
+            if (applied?.Id != preset.Id) Apply(preset); // not again when the look at the mode above has just written it
+            return (applied?.Failed.Length > 0 ? "failed" : "applied", lastError);
+        }
         return ("saved", null);
     }
 
@@ -227,7 +231,7 @@ internal sealed partial class LaptopControl
             case "choose":
                 config.Active = Find().Id;
                 Save();
-                return config.KeepPreset && ModeNow() == "custom" && Holder() == null ? ApplyActive() : ("saved", null);
+                return config.KeepPreset && ModeNow() == "custom" && Holder() == null && applied?.Id != config.Active ? ApplyActive() : ("saved", null);
             case "apply":
                 if (id != null) { config.Active = Find().Id; Save(); }
                 if (config.ActivePreset == null) throw new LaptopException("There is no preset to apply.");

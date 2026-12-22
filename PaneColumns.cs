@@ -365,6 +365,7 @@ public partial class PaneView
             Action[] batch;
             lock(postGate){batch=posts.ToArray();posts.Clear();postScheduled=false;}
             foreach(var a in batch)a();
+            OrderSoon(); // CORE-48: the cells may be what the list is sorted by
         },DispatcherPriority.Background);
     }
 

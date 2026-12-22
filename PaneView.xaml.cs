@@ -1050,6 +1050,7 @@ public partial class PaneView : UserControl
         if (rethumb) StartThumbs();
         if (reversion) StartVersions();
         if (reicon.Count > 0) StartIcons(reicon);
+        OrderSoon();
         return true;
     }
 
@@ -1401,7 +1402,7 @@ public partial class PaneView : UserControl
                     v = (fvi.FileVersion ?? fvi.ProductVersion ?? "").Split(' ')[0]; // some add " (build info)"
                 }
                 catch (FileNotFoundException) { continue; }
-                if (v != "") ui.Add(() => e.Version = v);
+                if (v != "") ui.Add(() => { e.Version = v; OrderSoon(); });
             }
             }
         }, token);
@@ -1546,6 +1547,7 @@ public partial class PaneView : UserControl
     {
         if(sizeArrival)
         {
+            OrderSoon();
             if(statsTimer==null){statsTimer=new(DispatcherPriority.Normal,Dispatcher){Interval=TimeSpan.FromMilliseconds(100)};statsTimer.Tick+=(_,_)=>{statsTimer.Stop();StatsSoon();};}
             if(!statsTimer.IsEnabled)statsTimer.Start();
             return;

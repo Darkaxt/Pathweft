@@ -8,6 +8,7 @@
 - **Components** (Thermals): the map draws each part in its own shape (processor, memory, graphics card, M.2, SATA and USB drives), and the fans turn with their speed.
 - **Downloads into any folder**: right-click a folder, New, Download...; or Download here on a .torrent file. Files being downloaded show their progress in the file list.
 - **Agent downloads** (Settings, Services, Downloads; off): lets AI agents save plain links into one folder you choose without asking each time.
+- **Fixed**: sorted by Size (or Date modified, or Content), folders are now in that order too; before, they stayed in name order because their sizes are read after the list is sorted.
 - **Fixed**: the text fields in the Downloads settings, and the Services tabs and Refresh button that were cut off.
 
 ## 1.1.258 | 2026-12-21 | Downloads

@@ -4,7 +4,11 @@ Version 1.220 - 2026-12-21. Owner: Darkaxt.
 
 ### Lenovo laptop controls and the component shapes (S230)
 
-GitHub issue 62 (its first two stages, LN1 and LN2) and the owner's schematic sheet. Owner (2026-12-21): "go ahead with the next deliverable". Spec 1.220 adds LN-01..LN-11 in [LENOVO.md](LENOVO.md), their authority (power modes, Custom presets, mode by power source, device switches, keyboard backlight, display actions, the Laptop tab, quick controls tiles, MCP, safety), and THERM-57 (component shapes) in [THERMALS.md](THERMALS.md). They ship in S230 with DL-10, DL-11 and DL-15. LN-12, automation, Lenovo updates and the parity list are stage S232.
+GitHub issue 62 (its first two stages, LN1 and LN2) and the owner's schematic sheet. Owner (2026-12-21): "go ahead with the next deliverable". Spec 1.220 adds LN-01..LN-11 in [LENOVO.md](LENOVO.md), their authority (power modes, Custom presets, mode by power source, device switches, keyboard backlight, display actions, the Laptop tab, quick controls tiles, MCP, safety), and THERM-57 (component shapes) in [THERMALS.md](THERMALS.md). They ship in S230 with DL-10, DL-11, DL-15 and CORE-48. LN-12, automation, Lenovo updates and the parity list are stage S232.
+
+| ID | Requirement |
+| --- | --- |
+| CORE-48 | The list stays in the order its header says (owner, 2026-12-22, with a folder sorted by Size whose folders were in name order: "The sorting is not consistent, it says that it is sorting by Size but you can tell it is not"). Folder sizes, their latest change, Content counts, versions, hashes and properties arrive after the rows are listed, and files change while they are listed; when the column sorted by is one of those, the list is put in order again, at most once a second, keeping the selection, the keyboard and the scroll position, and never while a mouse button is pressed or a name is being typed. Folders stay before files. Acceptance (sizes scenario): four folders whose size order is not their name order show in size order once read; a folder that grows moves to its place and stays selected; Name order is untouched. |
 
 ### Folder downloads, the agent folder, link resolution and TorBox (S230, S231)
 

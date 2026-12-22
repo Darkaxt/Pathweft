@@ -267,8 +267,9 @@ internal sealed partial class LaptopControl : IDisposable
         Thread.Sleep(polled ? 10 : 100);
         string now = ReadMode();
         for (int i = 0; i < 5 && now != wanted; i++) { Thread.Sleep(polled ? 10 : 100); now = ReadMode(); }
+        // Refused, perhaps halfway through the detour: what follows the mode it is in now still happens.
+        if (now != wanted) { ModeEvent(); throw new LaptopException($"The laptop stayed in {now ?? "its mode"}."); }
         mode = now;
-        if (now != wanted) throw new LaptopException($"The laptop stayed in {now ?? "its mode"}.");
         log.Write($"Laptop: power mode set to {wanted} ({why}).");
         lastError = null;
         Entered(before, now);

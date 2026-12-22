@@ -238,6 +238,35 @@ public partial class MainWindow
         await Left.StopSizingAsync();
     }
 
+    // CORE-48: sorted by Size, the folders come in the order of the sizes that arrive after the listing.
+    async Task VerifySizeOrder48(string root, Action<bool,string> check)
+    {
+        string parent=Directory.CreateDirectory(Path.Combine(root,"size-order")).FullName;
+        void Fill(string name,int bytes){string folder=Directory.CreateDirectory(Path.Combine(parent,name)).FullName;File.WriteAllBytes(Path.Combine(folder,"data.bin"),new byte[bytes]);}
+        Fill("a-small",100);Fill("b-large",90_000);Fill("c-middle",5_000);Fill("d-largest",200_000);
+        File.WriteAllBytes(Path.Combine(parent,"small.txt"),new byte[10]);File.WriteAllBytes(Path.Combine(parent,"big.txt"),new byte[1_000]);
+        SetActive(Left);Settings.FolderSorts[parent]=("Size",true);
+        await S1Verification.Navigate(Left,parent);
+        async Task<bool> Order(params string[] names)
+        {
+            var clock=System.Diagnostics.Stopwatch.StartNew();
+            while(!Left.OrderForVerification.SequenceEqual(names)){if(clock.ElapsedMilliseconds>10_000)return false;await Task.Delay(100);}
+            return true;
+        }
+        await Sizes(Left,()=>Left.Items.All(e=>e.Size>=0));
+        bool sorted=await Order("d-largest","b-large","c-middle","a-small","big.txt","small.txt");
+        check(sorted&&Left.SortKey=="Size"&&Left.SortDescending,"CORE-48 sorted by Size, folders are in size order once their sizes are read: "+string.Join(", ",Left.OrderForVerification));
+        var chosen=Left.Items.Single(e=>e.Name=="a-small");
+        Left.ListForVerification.SelectedItem=chosen;
+        await Task.Run(()=>File.WriteAllBytes(Path.Combine(parent,"a-small","more.bin"),new byte[400_000]));
+        bool grown=await Order("a-small","d-largest","b-large","c-middle","big.txt","small.txt");
+        check(grown&&ReferenceEquals(Left.Selected.Single(),chosen),"CORE-48 a folder that grows moves to its place and stays selected: "+string.Join(", ",Left.OrderForVerification));
+        Left.SetSort("Name",false);
+        check(Left.OrderForVerification.SequenceEqual(new[]{"a-small","b-large","c-middle","d-largest","big.txt","small.txt"}),"CORE-48 sorting by Name is not touched by sizes");
+        Settings.FolderSorts.Remove(parent);
+        await Left.StopSizingAsync();
+    }
+
     static async Task Sizes(PaneView pane, Func<bool> predicate)
     {
         if(predicate())return;
