@@ -125,7 +125,7 @@ firmware yet beyond reads. Compared with the toolkit's Features, Controllers and
 | Refresh rate, turn off displays | LN-07 (1.1.259); dynamic refresh rate, HDR, resolution and scaling: Windows' own settings |
 | Quick actions | LN-09 tiles (1.1.259) |
 | Fn lock released while Ctrl, Shift or Alt is held | LN-13 (1.1.261) |
-| Other automation, game detection | LN3, S232 (AUTOMATION.md); macros: S238 |
+| Other automation, game detection | LN3 (1.1.263, AUTOMATION.md), checked with fakes only; macros: S238 |
 | Driver and BIOS updates | LN4, S237 |
 | GPU overclock, CPU undervolt, range offsets, boot logo | not included |
 | IdeaPad, YOGA and ThinkBook modes (ITS) | not included |
