@@ -138,9 +138,12 @@ namespace FileExplorer.Automations
             runner.DropEventRun();
             check(await Until(() => AutomationRuns.Read().GetValueOrDefault("sleep") is { Interrupted: true }) && !Ran().Contains("after sleep"), "AUTO-04 what is left of an event's run is dropped when the PC goes to sleep");
 
+            await Use(Item("edit", false, [On("fake.b")], Say("1")));
             int starts = source.Starts;
-            await Use(Item("edit", false, [On("fake.a")], Say("1"))); await Use(Item("edit", false, [On("fake.a")], Say("2")));
-            check(source.Starts == starts + 1, "AUTO-04 changing a step leaves the sources running");
+            await Use(Item("edit", false, [On("fake.b")], Say("2")));
+            bool left = source.Starts == starts;
+            await Use(Item("edit", false, [On("fake.a")], Say("2")));
+            check(left && source.Starts == starts + 1, "AUTO-04 changing a step leaves the sources running; changing an event starts them again");
             AutomationStore.Write(new(false, []));
         }
 
