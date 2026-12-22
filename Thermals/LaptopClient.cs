@@ -69,8 +69,20 @@ internal static class LaptopClient
             return Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "LenovoLegionToolkit", "godmode.json");
         }
     }
+    /// Lenovo Legion Toolkit's saved four-zone presets, beside godmode.json.
+    internal static string ToolkitRgbKeyboard
+    {
+        get
+        {
+#if DEBUG
+            if (ToolkitRgbKeyboardForVerification != null || Settings.Profile != null) return ToolkitRgbKeyboardForVerification;
+#endif
+            return Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "LenovoLegionToolkit", "rgb_keyboard.json");
+        }
+    }
 #if DEBUG
     internal static string ToolkitPresetsForVerification;
+    internal static string ToolkitRgbKeyboardForVerification;
 #endif
 
     /// Its own connection: a slow firmware answer never holds up the temperature readings on HardwareClient's.
@@ -91,8 +103,10 @@ internal sealed record LaptopFeatureInfo(string Id, string State, string[] State
 internal sealed record LaptopLimitInfo(string Id, int Value, int Min, int Max, int Step, int[] Steps, int? Default);
 internal sealed record LaptopFanInfo(int Id, int[] Levels, int[] Points);
 internal sealed record LaptopPresetInfo(string Id, string Name, Dictionary<string, int> Values, int[] FanTable, bool FullSpeed, string Revision = null);
-/// Kind keys: Brightness 0..9, Profile, Logo (null without a logo light). Kind white: Level of Levels. Kind zones: Zones.
-internal sealed record LaptopKeyboardInfo(string Kind, int Brightness, int Profile, bool? Logo, int Level, int Levels, LaptopZonesInfo Zones);
+/// Kind keys: Brightness 0..9, Profile, Logo (null without a logo light), Screen (off|waiting|running).
+/// Kind white: Level of Levels. Kind zones: Active (0=Off, 1..4=Preset), Presets (four), Zones (active one or null).
+internal sealed record LaptopKeyboardInfo(string Kind, int Brightness, int Profile, bool? Logo, int Level, int Levels, LaptopZonesInfo Zones,
+    int Active = 0, LaptopZonesInfo[] Presets = null, string Screen = null);
 internal sealed record LaptopZonesInfo(string Effect, int Speed, int Brightness, string[] Colours)
 {
     internal static readonly LaptopZonesInfo Default = new("static", 2, 2, ["FFFFFF", "FFFFFF", "FFFFFF", "FFFFFF"]);
@@ -134,12 +148,15 @@ internal sealed record LaptopInfo(bool Supported, string[] Modes, string Mode, s
             Ten(r, "fan_table"), Ten(r, "fan_minimum") ?? [1, 1, 1, 1, 1, 1, 1, 1, 3, 5],
             Child(r, "full_speed").ValueKind switch { JsonValueKind.True => true, JsonValueKind.False => false, _ => null }, Flag(r, "presets_supported"),
             HardwareClient.Text(k, "kind") is { } kind ? new(kind, Number(k, "brightness"), Number(k, "profile"), Child(k, "logo").ValueKind is JsonValueKind.True or JsonValueKind.False ? Flag(k, "logo") : null, Number(k, "level"), Number(k, "levels"),
-                z.ValueKind == JsonValueKind.Object ? new(HardwareClient.Text(z, "effect"), Number(z, "speed"), Number(z, "brightness"), Texts(z, "colours")) : null) : null,
+                ParseZones(z), Number(k, "active"), List(k, "presets").Select(ParseZones).Where(p => p != null).ToArray(), HardwareClient.Text(k, "screen")) : null,
             Flag(r, "precision_touchpad"),
             new(Flag(c, "allow_on_battery"), Flag(c, "keep_preset"), Flag(c, "source_rule"), HardwareClient.Text(c, "adapter_mode"), HardwareClient.Text(c, "battery_mode"), Flag(c, "windows_mode"), windows,
                 HardwareClient.Text(c, "active"), List(c, "presets").Select(Preset).ToArray()),
             HardwareClient.Text(r, "preset_state"), Texts(r, "preset_failed"), HardwareClient.Text(r, "last_error"), Texts(r, "preset_unverified"));
     }
+
+    static LaptopZonesInfo ParseZones(JsonElement z) =>
+        z.ValueKind == JsonValueKind.Object ? new(HardwareClient.Text(z, "effect"), Number(z, "speed"), Number(z, "brightness"), Texts(z, "colours")) : null;
 
     static LaptopPresetInfo Preset(JsonElement p)
     {
