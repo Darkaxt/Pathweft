@@ -9,7 +9,7 @@ from pathlib import Path
 ROOT=Path(__file__).resolve().parents[1]
 parser=argparse.ArgumentParser()
 parser.add_argument('--engine',required=True)
-parser.add_argument('--scratch-root',default='D:/Temp/pathweft-s13-s9-s11/craft-cores')
+parser.add_argument('--scratch-root',default='D:/Temp/pathweft-s16/craft-cores')
 parser.add_argument('--manifest',type=Path,default=ROOT/'vendor/Office/runtime-manifest.json')
 parser.add_argument('--archives-root',type=Path,default=Path('D:/BuildCache/Pathweft/office/sources'))
 args=parser.parse_args()

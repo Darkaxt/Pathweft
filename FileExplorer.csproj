@@ -30,7 +30,7 @@
     <StartupObject>FileExplorer.Program</StartupObject>
     <ImplicitUsings>enable</ImplicitUsings>
     <ExcludeSevenZipAssemblies>true</ExcludeSevenZipAssemblies>
-    <OfficeCoreRuntimeRoot Condition="'$(OfficeCoreRuntimeRoot)' == ''">$(OfficeRuntimeRoot)\core-sets\s16-20261106</OfficeCoreRuntimeRoot>
+    <OfficeCoreRuntimeRoot Condition="'$(OfficeCoreRuntimeRoot)' == ''">$(OfficeRuntimeRoot)\core-sets\s234-20261222</OfficeCoreRuntimeRoot>
     <OfficeRuntimeManifest Condition="'$(OfficeRuntimeManifest)' == ''">$(MSBuildProjectDirectory)\vendor\Office\runtime-manifest.json</OfficeRuntimeManifest>
   </PropertyGroup>
   <ItemGroup>

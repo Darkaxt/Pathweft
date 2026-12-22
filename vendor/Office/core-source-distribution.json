@@ -2,6 +2,13 @@
   "scope": "Exact feature/Windows-target selected normal and build dependency source archives; native bridge and donor workspace sources are listed separately in runtime-manifest.json",
   "archives": [
     {
+      "name": "accesskit-0.25.2.crate",
+      "cache": "cargo/registry/cache/index.crates.io-1949cf8c6b5b557f/accesskit-0.25.2.crate",
+      "sha256": "4e883d1d28c5fd5568c79ed2d2bd48d9f2fd3945c8974ed0f53690ceddb051be",
+      "bytes": 41312,
+      "url": "https://crates.io/api/v1/crates/accesskit/0.25.2/download"
+    },
+    {
       "name": "adler2-2.0.1.crate",
       "cache": "cargo/registry/cache/index.crates.io-1949cf8c6b5b557f/adler2-2.0.1.crate",
       "sha256": "320119579fcad9c21884f5c4861d16174d0e06250625266f50fe6898340abefa",
@@ -37,11 +44,32 @@
       "url": "https://crates.io/api/v1/crates/alloc-no-stdlib/2.0.4/download"
     },
     {
+      "name": "alloc-no-stdlib-3.0.0.crate",
+      "cache": "cargo/registry/cache/index.crates.io-1949cf8c6b5b557f/alloc-no-stdlib-3.0.0.crate",
+      "sha256": "c2fb6cfd47bf496ff64095c20eaba0c201404ee38714d4142fcfa1dc334fcc7a",
+      "bytes": 10450,
+      "url": "https://crates.io/api/v1/crates/alloc-no-stdlib/3.0.0/download"
+    },
+    {
       "name": "alloc-stdlib-0.2.4.crate",
       "cache": "cargo/registry/cache/index.crates.io-1949cf8c6b5b557f/alloc-stdlib-0.2.4.crate",
       "sha256": "0e76a019e91224d279006ff972f1e984179a6e9feb050adba6ce8274aef23195",
       "bytes": 6730,
       "url": "https://crates.io/api/v1/crates/alloc-stdlib/0.2.4/download"
+    },
+    {
+      "name": "alloc-stdlib-0.3.0.crate",
+      "cache": "cargo/registry/cache/index.crates.io-1949cf8c6b5b557f/alloc-stdlib-0.3.0.crate",
+      "sha256": "0b5c1865780388bfa186411ab5f247819487fc4864c6e9c3106611fa347586e1",
+      "bytes": 6922,
+      "url": "https://crates.io/api/v1/crates/alloc-stdlib/0.3.0/download"
+    },
+    {
+      "name": "ambient-authority-0.0.2.crate",
+      "cache": "cargo/registry/cache/index.crates.io-1949cf8c6b5b557f/ambient-authority-0.0.2.crate",
+      "sha256": "e9d4ee0d472d1cd2e28c97dfa124b3d8d992e10eb0a035f33f5d12e3a177ba3b",
+      "bytes": 14867,
+      "url": "https://crates.io/api/v1/crates/ambient-authority/0.0.2/download"
     },
     {
       "name": "archery-1.2.3.crate",
@@ -100,18 +128,11 @@
       "url": "https://crates.io/api/v1/crates/bit-vec/0.8.0/download"
     },
     {
-      "name": "bit_field-0.10.3.crate",
-      "cache": "cargo/registry/cache/index.crates.io-1949cf8c6b5b557f/bit_field-0.10.3.crate",
-      "sha256": "1e4b40c7323adcfc0a41c4b88143ed58346ff65a288fc144329c5c45e05d70c6",
-      "bytes": 11173,
-      "url": "https://crates.io/api/v1/crates/bit_field/0.10.3/download"
-    },
-    {
-      "name": "bitflags-1.3.2.crate",
-      "cache": "cargo/registry/cache/index.crates.io-1949cf8c6b5b557f/bitflags-1.3.2.crate",
-      "sha256": "bef38d45163c2f1dde094a7dfd33ccf595c92905c8f8f4fdc18d06fb1037718a",
-      "bytes": 23021,
-      "url": "https://crates.io/api/v1/crates/bitflags/1.3.2/download"
+      "name": "bit_field-0.10.4.crate",
+      "cache": "cargo/registry/cache/index.crates.io-1949cf8c6b5b557f/bit_field-0.10.4.crate",
+      "sha256": "cb2907cc03d08cdb1c6724ad0670ce67c4a71e1c45a6d7635224011714cfc4b1",
+      "bytes": 11780,
+      "url": "https://crates.io/api/v1/crates/bit_field/0.10.4/download"
     },
     {
       "name": "bitflags-2.13.2.crate",
@@ -156,11 +177,32 @@
       "url": "https://crates.io/api/v1/crates/brotli/8.0.4/download"
     },
     {
+      "name": "brotli-9.1.3.crate",
+      "cache": "cargo/registry/cache/index.crates.io-1949cf8c6b5b557f/brotli-9.1.3.crate",
+      "sha256": "9071f285ed78f04f37d675abaaef5de7689e2f30a216c8dc6795465d81910a13",
+      "bytes": 764127,
+      "url": "https://crates.io/api/v1/crates/brotli/9.1.3/download"
+    },
+    {
       "name": "brotli-decompressor-5.0.3.crate",
       "cache": "cargo/registry/cache/index.crates.io-1949cf8c6b5b557f/brotli-decompressor-5.0.3.crate",
       "sha256": "3a32acac15fe1967bc3986b2a6347dffc965602354ea6f450ad07e8bfd253583",
       "bytes": 197262,
       "url": "https://crates.io/api/v1/crates/brotli-decompressor/5.0.3/download"
+    },
+    {
+      "name": "brotli-decompressor-6.3.1.crate",
+      "cache": "cargo/registry/cache/index.crates.io-1949cf8c6b5b557f/brotli-decompressor-6.3.1.crate",
+      "sha256": "75c74c9c51b9140663e196b5fb88bc94c334d7a497c8311cb759d8557874747f",
+      "bytes": 299310,
+      "url": "https://crates.io/api/v1/crates/brotli-decompressor/6.3.1/download"
+    },
+    {
+      "name": "brotli-decompressor-6.3.2.crate",
+      "cache": "cargo/registry/cache/index.crates.io-1949cf8c6b5b557f/brotli-decompressor-6.3.2.crate",
+      "sha256": "cc031cd87c6529082b0b65c604e86af0ed7744841b17ccfe60b1e31fa606179e",
+      "bytes": 299869,
+      "url": "https://crates.io/api/v1/crates/brotli-decompressor/6.3.2/download"
     },
     {
       "name": "bumpalo-3.20.3.crate",
@@ -198,6 +240,20 @@
       "url": "https://crates.io/api/v1/crates/bytes/1.12.1/download"
     },
     {
+      "name": "calendrical_calculations-0.2.4.crate",
+      "cache": "cargo/registry/cache/index.crates.io-1949cf8c6b5b557f/calendrical_calculations-0.2.4.crate",
+      "sha256": "5abbd6eeda6885048d357edc66748eea6e0268e3dd11f326fff5bd248d779c26",
+      "bytes": 68875,
+      "url": "https://crates.io/api/v1/crates/calendrical_calculations/0.2.4/download"
+    },
+    {
+      "name": "cap-primitives-4.0.3.crate",
+      "cache": "cargo/registry/cache/index.crates.io-1949cf8c6b5b557f/cap-primitives-4.0.3.crate",
+      "sha256": "8b5f74729fd2f44701d1a8eb47e906cdb3ccd9ec0f02baad85a744b791940b18",
+      "bytes": 93618,
+      "url": "https://crates.io/api/v1/crates/cap-primitives/4.0.3/download"
+    },
+    {
       "name": "cbc-0.2.1.crate",
       "cache": "cargo/registry/cache/index.crates.io-1949cf8c6b5b557f/cbc-0.2.1.crate",
       "sha256": "ce2dc9ee5f88d11e0beb842c88b33c8a5cf0d1329c4b19494af42b07dbfe8896",
@@ -205,18 +261,18 @@
       "url": "https://crates.io/api/v1/crates/cbc/0.2.1/download"
     },
     {
-      "name": "cc-1.5.1.crate",
-      "cache": "cargo/registry/cache/index.crates.io-1949cf8c6b5b557f/cc-1.5.1.crate",
-      "sha256": "f360145194ee8e21db5ee7f3fcd4fe52210864c75c985dae33218202c8bbe040",
-      "bytes": 108103,
-      "url": "https://crates.io/api/v1/crates/cc/1.5.1/download"
+      "name": "cc-1.11.1.crate",
+      "cache": "cargo/registry/cache/index.crates.io-1949cf8c6b5b557f/cc-1.11.1.crate",
+      "sha256": "4ff2a8126fff0f8c839080d619675a585e61720bb12d2baceae45769fd66f155",
+      "bytes": 150373,
+      "url": "https://crates.io/api/v1/crates/cc/1.11.1/download"
     },
     {
-      "name": "cfb-0.15.0.crate",
-      "cache": "cargo/registry/cache/index.crates.io-1949cf8c6b5b557f/cfb-0.15.0.crate",
-      "sha256": "0f13298d9178622b7916ec5d01d470425c04273c8ed07e87b1c38b34c4f4612b",
-      "bytes": 109716,
-      "url": "https://crates.io/api/v1/crates/cfb/0.15.0/download"
+      "name": "cc-1.9.0.crate",
+      "cache": "cargo/registry/cache/index.crates.io-1949cf8c6b5b557f/cc-1.9.0.crate",
+      "sha256": "877bf67ac8e52449eb2f9e98a344ea163beb70dd1f9eebe3cc5357dcfeaee4df",
+      "bytes": 147091,
+      "url": "https://crates.io/api/v1/crates/cc/1.9.0/download"
     },
     {
       "name": "cfg-if-1.0.5.crate",
@@ -268,6 +324,13 @@
       "url": "https://crates.io/api/v1/crates/cmov/0.5.4/download"
     },
     {
+      "name": "cobs-0.3.0.crate",
+      "cache": "cargo/registry/cache/index.crates.io-1949cf8c6b5b557f/cobs-0.3.0.crate",
+      "sha256": "0fa961b519f0b462e3a3b4a34b64d119eeaca1d59af726fe450bbba07a9fc0a1",
+      "bytes": 15639,
+      "url": "https://crates.io/api/v1/crates/cobs/0.3.0/download"
+    },
+    {
       "name": "color-0.3.3.crate",
       "cache": "cargo/registry/cache/index.crates.io-1949cf8c6b5b557f/color-0.3.3.crate",
       "sha256": "2ec7c5eb7a16992b1904d76c517d170ab353b0e0b3d5a0c81a8a0cd1037893cf",
@@ -289,11 +352,32 @@
       "url": "https://crates.io/api/v1/crates/const-oid/0.10.2/download"
     },
     {
+      "name": "const-oid-0.10.3.crate",
+      "cache": "cargo/registry/cache/index.crates.io-1949cf8c6b5b557f/const-oid-0.10.3.crate",
+      "sha256": "be95d4a884358a21a199689323c29e9256b4a1b315e22f183d155422041d3a9a",
+      "bytes": 61984,
+      "url": "https://crates.io/api/v1/crates/const-oid/0.10.3/download"
+    },
+    {
       "name": "constant_time_eq-0.4.2.crate",
       "cache": "cargo/registry/cache/index.crates.io-1949cf8c6b5b557f/constant_time_eq-0.4.2.crate",
       "sha256": "3d52eff69cd5e647efe296129160853a42795992097e8af39800e1060caeea9b",
       "bytes": 25831,
       "url": "https://crates.io/api/v1/crates/constant_time_eq/0.4.2/download"
+    },
+    {
+      "name": "constant_time_eq-0.6.1.crate",
+      "cache": "cargo/registry/cache/index.crates.io-1949cf8c6b5b557f/constant_time_eq-0.6.1.crate",
+      "sha256": "9eb6feb175df65d0a3ccd3e73484e940d0ac664e8034f0519fd49a93db3071d9",
+      "bytes": 26199,
+      "url": "https://crates.io/api/v1/crates/constant_time_eq/0.6.1/download"
+    },
+    {
+      "name": "constant_time_eq-0.6.2.crate",
+      "cache": "cargo/registry/cache/index.crates.io-1949cf8c6b5b557f/constant_time_eq-0.6.2.crate",
+      "sha256": "144e7f1de087984240b7816d47f698b414979faa6f40839c5b86d6bd47db57b7",
+      "bytes": 26315,
+      "url": "https://crates.io/api/v1/crates/constant_time_eq/0.6.2/download"
     },
     {
       "name": "core_detect-1.0.0.crate",
@@ -345,6 +429,20 @@
       "url": "https://crates.io/api/v1/crates/crc32fast/1.5.3/download"
     },
     {
+      "name": "crc32fast-1.5.5.crate",
+      "cache": "cargo/registry/cache/index.crates.io-1949cf8c6b5b557f/crc32fast-1.5.5.crate",
+      "sha256": "2b929dd2a135771f40afabd1073f85eed59c800b7c61901e5c254270497dad64",
+      "bytes": 57364,
+      "url": "https://crates.io/api/v1/crates/crc32fast/1.5.5/download"
+    },
+    {
+      "name": "crc32fast-1.5.6.crate",
+      "cache": "cargo/registry/cache/index.crates.io-1949cf8c6b5b557f/crc32fast-1.5.6.crate",
+      "sha256": "fd9ae8fcb3ea71b0b26338b4ffb13006bb175de8fd07921089a906ce7e5e6945",
+      "bytes": 57837,
+      "url": "https://crates.io/api/v1/crates/crc32fast/1.5.6/download"
+    },
+    {
       "name": "crossbeam-channel-0.5.17.crate",
       "cache": "cargo/registry/cache/index.crates.io-1949cf8c6b5b557f/crossbeam-channel-0.5.17.crate",
       "sha256": "98b0cc327b5bc766e7fda9c9260cc0fa81b43a8e240440422dff70788e3f9ef1",
@@ -394,6 +492,13 @@
       "url": "https://crates.io/api/v1/crates/ctutils/0.4.7/download"
     },
     {
+      "name": "ctutils-0.4.8.crate",
+      "cache": "cargo/registry/cache/index.crates.io-1949cf8c6b5b557f/ctutils-0.4.8.crate",
+      "sha256": "261af4dc7a06ea8a527a8717d8cbba3417530d6ea14e1edb3de6b67806be474f",
+      "bytes": 37135,
+      "url": "https://crates.io/api/v1/crates/ctutils/0.4.8/download"
+    },
+    {
       "name": "data-url-0.3.2.crate",
       "cache": "cargo/registry/cache/index.crates.io-1949cf8c6b5b557f/data-url-0.3.2.crate",
       "sha256": "be1e0bca6c3637f992fc1cc7cbc52a78c1ef6db076dbf1059c4323d6a2048376",
@@ -413,6 +518,20 @@
       "sha256": "f1dd6dbb5841937940781866fa1281a1ff7bd3bf827091440879f9994983d5c2",
       "bytes": 28955,
       "url": "https://crates.io/api/v1/crates/digest/0.11.3/download"
+    },
+    {
+      "name": "dirs-7.0.0.crate",
+      "cache": "cargo/registry/cache/index.crates.io-1949cf8c6b5b557f/dirs-7.0.0.crate",
+      "sha256": "8d57d423b3c82e89b9a24ca3091fee61f456a26edbd28d26c65906f4bc1dcd8f",
+      "bytes": 13798,
+      "url": "https://crates.io/api/v1/crates/dirs/7.0.0/download"
+    },
+    {
+      "name": "dirs-sys-0.5.0.crate",
+      "cache": "cargo/registry/cache/index.crates.io-1949cf8c6b5b557f/dirs-sys-0.5.0.crate",
+      "sha256": "e01a3366d27ee9890022452ee61b2b63a67e6f13f58900b651ff5665f0bb1fab",
+      "bytes": 10157,
+      "url": "https://crates.io/api/v1/crates/dirs-sys/0.5.0/download"
     },
     {
       "name": "displaydoc-0.2.7.crate",
@@ -450,6 +569,13 @@
       "url": "https://crates.io/api/v1/crates/encoding_rs/0.8.42/download"
     },
     {
+      "name": "encoding_rs-0.8.44.crate",
+      "cache": "cargo/registry/cache/index.crates.io-1949cf8c6b5b557f/encoding_rs-0.8.44.crate",
+      "sha256": "89253175e704ab869b04f9db224d38630e0211a53841a79181deae0889e169f5",
+      "bytes": 554960,
+      "url": "https://crates.io/api/v1/crates/encoding_rs/0.8.44/download"
+    },
+    {
       "name": "equivalent-1.0.2.crate",
       "cache": "cargo/registry/cache/index.crates.io-1949cf8c6b5b557f/equivalent-1.0.2.crate",
       "sha256": "877a4ace8713b0bcf2a4e7eec82529c029f1d0619886d18145fea96c3ffe5c0f",
@@ -471,11 +597,11 @@
       "url": "https://crates.io/api/v1/crates/euclid/0.22.14/download"
     },
     {
-      "name": "exr-1.74.2.crate",
-      "cache": "cargo/registry/cache/index.crates.io-1949cf8c6b5b557f/exr-1.74.2.crate",
-      "sha256": "711fe42c9964295e01ee3fba3f9fe0e1d24b98886950d68efe81b1c76e21adf3",
-      "bytes": 289861,
-      "url": "https://crates.io/api/v1/crates/exr/1.74.2/download"
+      "name": "exr-1.74.3.crate",
+      "cache": "cargo/registry/cache/index.crates.io-1949cf8c6b5b557f/exr-1.74.3.crate",
+      "sha256": "cb29d0be702adf92c645d9b2f93472906ba83d400e59f98adb3770ce5c18c2f6",
+      "bytes": 285091,
+      "url": "https://crates.io/api/v1/crates/exr/1.74.3/download"
     },
     {
       "name": "fancy-regex-0.14.0.crate",
@@ -492,25 +618,11 @@
       "url": "https://crates.io/api/v1/crates/fastrand/2.5.0/download"
     },
     {
-      "name": "fax-0.2.6.crate",
-      "cache": "cargo/registry/cache/index.crates.io-1949cf8c6b5b557f/fax-0.2.6.crate",
-      "sha256": "f05de7d48f37cd6730705cbca900770cab77a89f413d23e100ad7fad7795a0ab",
-      "bytes": 13279,
-      "url": "https://crates.io/api/v1/crates/fax/0.2.6/download"
-    },
-    {
       "name": "fax-0.2.7.crate",
       "cache": "cargo/registry/cache/index.crates.io-1949cf8c6b5b557f/fax-0.2.7.crate",
       "sha256": "caf1079563223d5d59d83c85886a56e586cfd5c1a26292e971a0fa266531ac5a",
       "bytes": 25616,
       "url": "https://crates.io/api/v1/crates/fax/0.2.7/download"
-    },
-    {
-      "name": "fax_derive-0.2.0.crate",
-      "cache": "cargo/registry/cache/index.crates.io-1949cf8c6b5b557f/fax_derive-0.2.0.crate",
-      "sha256": "a0aca10fb742cb43f9e7bb8467c91aa9bcb8e3ffbc6a6f7389bb93ffc920577d",
-      "bytes": 4442,
-      "url": "https://crates.io/api/v1/crates/fax_derive/0.2.0/download"
     },
     {
       "name": "fdeflate-0.3.7.crate",
@@ -527,11 +639,25 @@
       "url": "https://crates.io/api/v1/crates/fearless_simd/0.4.1/download"
     },
     {
-      "name": "find-msvc-tools-0.1.14.crate",
-      "cache": "cargo/registry/cache/index.crates.io-1949cf8c6b5b557f/find-msvc-tools-0.1.14.crate",
-      "sha256": "aedcfb3409746eddb02b9e19ebda1c3394f759a152e48ee875a0844d1b955484",
-      "bytes": 31390,
-      "url": "https://crates.io/api/v1/crates/find-msvc-tools/0.1.14/download"
+      "name": "filetime-0.2.29.crate",
+      "cache": "cargo/registry/cache/index.crates.io-1949cf8c6b5b557f/filetime-0.2.29.crate",
+      "sha256": "5c287a33c7f0a620c38e641e7f60827713987b3c0f26e8ddc9462cc69cf75759",
+      "bytes": 16977,
+      "url": "https://crates.io/api/v1/crates/filetime/0.2.29/download"
+    },
+    {
+      "name": "find-msvc-tools-0.1.15.crate",
+      "cache": "cargo/registry/cache/index.crates.io-1949cf8c6b5b557f/find-msvc-tools-0.1.15.crate",
+      "sha256": "1c66915cc5391097de7a2b0b972e8505aa33c0df401fd3a6811dbdb32881ba48",
+      "bytes": 31634,
+      "url": "https://crates.io/api/v1/crates/find-msvc-tools/0.1.15/download"
+    },
+    {
+      "name": "fixed_decimal-0.7.3.crate",
+      "cache": "cargo/registry/cache/index.crates.io-1949cf8c6b5b557f/fixed_decimal-0.7.3.crate",
+      "sha256": "2214fb00f669ee96bee5bb29dfb1ddabe058b2bc426817efc79afa03c9bc55ae",
+      "bytes": 49903,
+      "url": "https://crates.io/api/v1/crates/fixed_decimal/0.7.3/download"
     },
     {
       "name": "flate2-1.1.10.crate",
@@ -541,18 +667,18 @@
       "url": "https://crates.io/api/v1/crates/flate2/1.1.10/download"
     },
     {
+      "name": "flate2-1.1.11.crate",
+      "cache": "cargo/registry/cache/index.crates.io-1949cf8c6b5b557f/flate2-1.1.11.crate",
+      "sha256": "626d4928326b646e70f65ed36fc7cf9f206bdb68a0019ee7c6b4709da4e084c4",
+      "bytes": 89270,
+      "url": "https://crates.io/api/v1/crates/flate2/1.1.11/download"
+    },
+    {
       "name": "float-cmp-0.9.0.crate",
       "cache": "cargo/registry/cache/index.crates.io-1949cf8c6b5b557f/float-cmp-0.9.0.crate",
       "sha256": "98de4bbd547a563b716d8dfa9aad1cb19bfab00f4fa09a6a4ed21dbcf44ce9c4",
       "bytes": 10102,
       "url": "https://crates.io/api/v1/crates/float-cmp/0.9.0/download"
-    },
-    {
-      "name": "fnv-1.0.7.crate",
-      "cache": "cargo/registry/cache/index.crates.io-1949cf8c6b5b557f/fnv-1.0.7.crate",
-      "sha256": "3f9eec918d3f24069decb9af1554cad7c880e2da24a9afd88aca000531ab82c1",
-      "bytes": 11266,
-      "url": "https://crates.io/api/v1/crates/fnv/1.0.7/download"
     },
     {
       "name": "foldhash-0.2.0.crate",
@@ -590,11 +716,11 @@
       "url": "https://crates.io/api/v1/crates/font-types/0.12.7/download"
     },
     {
-      "name": "fontdb-0.23.0.crate",
-      "cache": "cargo/registry/cache/index.crates.io-1949cf8c6b5b557f/fontdb-0.23.0.crate",
-      "sha256": "457e789b3d1202543297a350643cf459f836cade38934e7a4cf6a39e7cde2905",
-      "bytes": 108324,
-      "url": "https://crates.io/api/v1/crates/fontdb/0.23.0/download"
+      "name": "fontdb-0.24.0.crate",
+      "cache": "cargo/registry/cache/index.crates.io-1949cf8c6b5b557f/fontdb-0.24.0.crate",
+      "sha256": "2660c5e9157bf76d2db1294e4a9feba604ef610819a3b591088d0d8392a3290f",
+      "bytes": 119122,
+      "url": "https://crates.io/api/v1/crates/fontdb/0.24.0/download"
     },
     {
       "name": "fontique-0.11.1.crate",
@@ -604,11 +730,32 @@
       "url": "https://crates.io/api/v1/crates/fontique/0.11.1/download"
     },
     {
+      "name": "form_urlencoded-1.2.3.crate",
+      "cache": "cargo/registry/cache/index.crates.io-1949cf8c6b5b557f/form_urlencoded-1.2.3.crate",
+      "sha256": "afa489199eaffb1211795df1c6236ce1ad0d41a6fa45250add73e3b02420f06e",
+      "bytes": 9323,
+      "url": "https://crates.io/api/v1/crates/form_urlencoded/1.2.3/download"
+    },
+    {
+      "name": "fs-set-times-0.20.3.crate",
+      "cache": "cargo/registry/cache/index.crates.io-1949cf8c6b5b557f/fs-set-times-0.20.3.crate",
+      "sha256": "94e7099f6313ecacbe1256e8ff9d617b75d1bcb16a6fddef94866d225a01a14a",
+      "bytes": 15964,
+      "url": "https://crates.io/api/v1/crates/fs-set-times/0.20.3/download"
+    },
+    {
       "name": "generic-array-0.14.7.crate",
       "cache": "cargo/registry/cache/index.crates.io-1949cf8c6b5b557f/generic-array-0.14.7.crate",
       "sha256": "85649ca51fd72272d7821adaf274ad91c288277713d9c18820d8499a7ff69e9a",
       "bytes": 15950,
       "url": "https://crates.io/api/v1/crates/generic-array/0.14.7/download"
+    },
+    {
+      "name": "getrandom-0.2.17.crate",
+      "cache": "cargo/registry/cache/index.crates.io-1949cf8c6b5b557f/getrandom-0.2.17.crate",
+      "sha256": "ff2abc00be7fca6ebc474524697ae276ad847ad0a6b3faa4bcb027e9a4614ad0",
+      "bytes": 40780,
+      "url": "https://crates.io/api/v1/crates/getrandom/0.2.17/download"
     },
     {
       "name": "getrandom-0.3.4.crate",
@@ -623,13 +770,6 @@
       "sha256": "300e883d756b2e4ec94e02791f39b04b522276138852cfc41d9fb7e904106099",
       "bytes": 52437,
       "url": "https://crates.io/api/v1/crates/getrandom/0.4.3/download"
-    },
-    {
-      "name": "gif-0.13.3.crate",
-      "cache": "cargo/registry/cache/index.crates.io-1949cf8c6b5b557f/gif-0.13.3.crate",
-      "sha256": "4ae047235e33e2829703574b54fdec96bfbad892062d97fed2f76022287de61b",
-      "bytes": 36010,
-      "url": "https://crates.io/api/v1/crates/gif/0.13.3/download"
     },
     {
       "name": "gif-0.14.2.crate",
@@ -674,6 +814,13 @@
       "url": "https://crates.io/api/v1/crates/harfrust/0.13.3/download"
     },
     {
+      "name": "harfrust-0.15.0.crate",
+      "cache": "cargo/registry/cache/index.crates.io-1949cf8c6b5b557f/harfrust-0.15.0.crate",
+      "sha256": "865dcc4105d51c323d8fedbb2d75b5e9c8ecddf5613f74c82f851d0afbc97114",
+      "bytes": 356317,
+      "url": "https://crates.io/api/v1/crates/harfrust/0.15.0/download"
+    },
+    {
       "name": "hashbrown-0.17.1.crate",
       "cache": "cargo/registry/cache/index.crates.io-1949cf8c6b5b557f/hashbrown-0.17.1.crate",
       "sha256": "ed5909b6e89a2db4456e54cd5f673791d7eca6732202bbf2a9cc504fe2f9b84a",
@@ -688,11 +835,32 @@
       "url": "https://crates.io/api/v1/crates/hayro-ccitt/0.3.0/download"
     },
     {
+      "name": "hayro-cmap-0.1.1.crate",
+      "cache": "cargo/registry/cache/index.crates.io-1949cf8c6b5b557f/hayro-cmap-0.1.1.crate",
+      "sha256": "a14afde3344be69225fec4f6f44f6a219a3a492f9d8301eb25ef608fe4b7014c",
+      "bytes": 278036,
+      "url": "https://crates.io/api/v1/crates/hayro-cmap/0.1.1/download"
+    },
+    {
       "name": "hayro-jpeg2000-0.3.5.crate",
       "cache": "cargo/registry/cache/index.crates.io-1949cf8c6b5b557f/hayro-jpeg2000-0.3.5.crate",
       "sha256": "c75ab947623ef4ccaa7acf0579edf7cbb5a73838e3839a7be73335e522f433a1",
       "bytes": 88790,
       "url": "https://crates.io/api/v1/crates/hayro-jpeg2000/0.3.5/download"
+    },
+    {
+      "name": "hayro-postscript-0.2.0.crate",
+      "cache": "cargo/registry/cache/index.crates.io-1949cf8c6b5b557f/hayro-postscript-0.2.0.crate",
+      "sha256": "bc2d80da85f31c3fdc0366431f44cfd645a9da1e242ed1f4a61f213d9765660f",
+      "bytes": 16889,
+      "url": "https://crates.io/api/v1/crates/hayro-postscript/0.2.0/download"
+    },
+    {
+      "name": "heic-rs-0.1.4.crate",
+      "cache": "cargo/registry/cache/index.crates.io-1949cf8c6b5b557f/heic-rs-0.1.4.crate",
+      "sha256": "8883c3bfa6b4ff19a40e52a6dc051c5612cbe21bf408fc6d4875e8dfd777cb66",
+      "bytes": 209012,
+      "url": "https://crates.io/api/v1/crates/heic-rs/0.1.4/download"
     },
     {
       "name": "hmac-0.13.0.crate",
@@ -702,6 +870,20 @@
       "url": "https://crates.io/api/v1/crates/hmac/0.13.0/download"
     },
     {
+      "name": "http-1.5.0.crate",
+      "cache": "cargo/registry/cache/index.crates.io-1949cf8c6b5b557f/http-1.5.0.crate",
+      "sha256": "918d3568bebf352712bc2ef3d46a8bcf1a75b373be6539de198e9105cbbf9ce0",
+      "bytes": 111161,
+      "url": "https://crates.io/api/v1/crates/http/1.5.0/download"
+    },
+    {
+      "name": "httparse-1.10.1.crate",
+      "cache": "cargo/registry/cache/index.crates.io-1949cf8c6b5b557f/httparse-1.10.1.crate",
+      "sha256": "6dbf3de79e51f3d586ab4cb9d5c3e2c14aa28ed23d180cf89b4df0454a69cc87",
+      "bytes": 45190,
+      "url": "https://crates.io/api/v1/crates/httparse/1.10.1/download"
+    },
+    {
       "name": "hybrid-array-0.4.15.crate",
       "cache": "cargo/registry/cache/index.crates.io-1949cf8c6b5b557f/hybrid-array-0.4.15.crate",
       "sha256": "27f864f10dfb56725ce5ce5472bc52252c8f93a4ab86327122cebf62c5f59a17",
@@ -709,11 +891,32 @@
       "url": "https://crates.io/api/v1/crates/hybrid-array/0.4.15/download"
     },
     {
+      "name": "icu_calendar-2.3.0.crate",
+      "cache": "cargo/registry/cache/index.crates.io-1949cf8c6b5b557f/icu_calendar-2.3.0.crate",
+      "sha256": "58655df2f728e46e4eee80bddebefacf52ec3e77cdb925014b47c5a5905eb55c",
+      "bytes": 818150,
+      "url": "https://crates.io/api/v1/crates/icu_calendar/2.3.0/download"
+    },
+    {
       "name": "icu_collections-2.3.0.crate",
       "cache": "cargo/registry/cache/index.crates.io-1949cf8c6b5b557f/icu_collections-2.3.0.crate",
       "sha256": "fa68d21081c4a05d5a901a1c62add574c77048b6a1c67be3b50ce0b60d4ca513",
       "bytes": 87970,
       "url": "https://crates.io/api/v1/crates/icu_collections/2.3.0/download"
+    },
+    {
+      "name": "icu_datetime-2.3.0.crate",
+      "cache": "cargo/registry/cache/index.crates.io-1949cf8c6b5b557f/icu_datetime-2.3.0.crate",
+      "sha256": "c44df99c4c5297b05653d1a1629f13bdc9fd4044acfbbaf30b15194a1eed4cd6",
+      "bytes": 244904,
+      "url": "https://crates.io/api/v1/crates/icu_datetime/2.3.0/download"
+    },
+    {
+      "name": "icu_decimal-2.3.0.crate",
+      "cache": "cargo/registry/cache/index.crates.io-1949cf8c6b5b557f/icu_decimal-2.3.0.crate",
+      "sha256": "9eb8f655bba2d0c0459e43a5b0e6cd3cd388109898fb3d85d048165e8b0abd08",
+      "bytes": 29577,
+      "url": "https://crates.io/api/v1/crates/icu_decimal/2.3.0/download"
     },
     {
       "name": "icu_locale_core-2.3.0.crate",
@@ -751,6 +954,27 @@
       "url": "https://crates.io/api/v1/crates/icu_normalizer_data/2.3.0/download"
     },
     {
+      "name": "icu_pattern-0.5.0.crate",
+      "cache": "cargo/registry/cache/index.crates.io-1949cf8c6b5b557f/icu_pattern-0.5.0.crate",
+      "sha256": "2b3db611446bd92c246b03e4aa0bafa71ddb194af431ddbb42b9d70e4bfce1a0",
+      "bytes": 33144,
+      "url": "https://crates.io/api/v1/crates/icu_pattern/0.5.0/download"
+    },
+    {
+      "name": "icu_pattern-0.5.1.crate",
+      "cache": "cargo/registry/cache/index.crates.io-1949cf8c6b5b557f/icu_pattern-0.5.1.crate",
+      "sha256": "bc43ce0e76ee8cb0482dc6e2dbb9b76278e8038f45daabf2a2877577e2ceb18f",
+      "bytes": 33072,
+      "url": "https://crates.io/api/v1/crates/icu_pattern/0.5.1/download"
+    },
+    {
+      "name": "icu_plurals-2.3.0.crate",
+      "cache": "cargo/registry/cache/index.crates.io-1949cf8c6b5b557f/icu_plurals-2.3.0.crate",
+      "sha256": "e475e6766ef87b1d3c1f97be6363995b0bfaeddbc789671615df598a97ff0593",
+      "bytes": 51049,
+      "url": "https://crates.io/api/v1/crates/icu_plurals/2.3.0/download"
+    },
+    {
       "name": "icu_properties-2.3.0.crate",
       "cache": "cargo/registry/cache/index.crates.io-1949cf8c6b5b557f/icu_properties-2.3.0.crate",
       "sha256": "7e7ca276ad3145661a65914e6daf131ca5120cd3dcee8f8f3214b8875184a148",
@@ -772,6 +996,20 @@
       "url": "https://crates.io/api/v1/crates/icu_provider/2.3.1/download"
     },
     {
+      "name": "icu_provider_adapters-2.3.0.crate",
+      "cache": "cargo/registry/cache/index.crates.io-1949cf8c6b5b557f/icu_provider_adapters-2.3.0.crate",
+      "sha256": "df887bc4f55dbc773c7c45a0c7dfa75be886f7b7812830a71ab7271cc1801820",
+      "bytes": 14889,
+      "url": "https://crates.io/api/v1/crates/icu_provider_adapters/2.3.0/download"
+    },
+    {
+      "name": "icu_provider_blob-2.3.0.crate",
+      "cache": "cargo/registry/cache/index.crates.io-1949cf8c6b5b557f/icu_provider_blob-2.3.0.crate",
+      "sha256": "5916b44fac319d3f58e4d8d805a627df19e27937b582cd99fcde3bb6b7ce1b0e",
+      "bytes": 21355,
+      "url": "https://crates.io/api/v1/crates/icu_provider_blob/2.3.0/download"
+    },
+    {
       "name": "icu_segmenter-2.3.0.crate",
       "cache": "cargo/registry/cache/index.crates.io-1949cf8c6b5b557f/icu_segmenter-2.3.0.crate",
       "sha256": "82d07aafccd67af15d02512a6adf5896fbc5ed00f2e99b471d2efa14016db3db",
@@ -786,6 +1024,27 @@
       "url": "https://crates.io/api/v1/crates/icu_segmenter_data/2.3.0/download"
     },
     {
+      "name": "icu_time-2.3.0.crate",
+      "cache": "cargo/registry/cache/index.crates.io-1949cf8c6b5b557f/icu_time-2.3.0.crate",
+      "sha256": "af37e1c3b9f3ab564b619fdf4b22de169f6381eb0f7048e3ca454290c438126b",
+      "bytes": 49552,
+      "url": "https://crates.io/api/v1/crates/icu_time/2.3.0/download"
+    },
+    {
+      "name": "idna-1.1.0.crate",
+      "cache": "cargo/registry/cache/index.crates.io-1949cf8c6b5b557f/idna-1.1.0.crate",
+      "sha256": "3b0875f23caa03898994f6ddc501886a45c7d3d62d04d2d90788d47be1b1e4de",
+      "bytes": 148747,
+      "url": "https://crates.io/api/v1/crates/idna/1.1.0/download"
+    },
+    {
+      "name": "idna_adapter-1.2.2.crate",
+      "cache": "cargo/registry/cache/index.crates.io-1949cf8c6b5b557f/idna_adapter-1.2.2.crate",
+      "sha256": "cb68373c0d6620ef8105e855e7745e18b0d00d3bdb07fb532e434244cdb9a714",
+      "bytes": 10444,
+      "url": "https://crates.io/api/v1/crates/idna_adapter/1.2.2/download"
+    },
+    {
       "name": "image-0.25.10.crate",
       "cache": "cargo/registry/cache/index.crates.io-1949cf8c6b5b557f/image-0.25.10.crate",
       "sha256": "85ab80394333c02fe689eaf900ab500fbd0c2213da414687ebf995a65d5a6104",
@@ -798,13 +1057,6 @@
       "sha256": "525e9ff3e1a4be2fbea1fdf0e98686a6d98b4d8f937e1bf7402245af1909e8c3",
       "bytes": 68478,
       "url": "https://crates.io/api/v1/crates/image-webp/0.2.4/download"
-    },
-    {
-      "name": "imagesize-0.13.0.crate",
-      "cache": "cargo/registry/cache/index.crates.io-1949cf8c6b5b557f/imagesize-0.13.0.crate",
-      "sha256": "edcd27d72f2f071c64249075f42e205ff93c9a4c5f6c6da53e79ed9f9832c285",
-      "bytes": 17033,
-      "url": "https://crates.io/api/v1/crates/imagesize/0.13.0/download"
     },
     {
       "name": "imagesize-0.14.0.crate",
@@ -856,6 +1108,34 @@
       "url": "https://crates.io/api/v1/crates/inout/0.2.2/download"
     },
     {
+      "name": "io-extras-0.19.0.crate",
+      "cache": "cargo/registry/cache/index.crates.io-1949cf8c6b5b557f/io-extras-0.19.0.crate",
+      "sha256": "20fd6de4ccfcc187e38bc21cfa543cb5a302cb86a8b114eb7f0bf0dc9f8ac00f",
+      "bytes": 34951,
+      "url": "https://crates.io/api/v1/crates/io-extras/0.19.0/download"
+    },
+    {
+      "name": "io-lifetimes-2.0.4.crate",
+      "cache": "cargo/registry/cache/index.crates.io-1949cf8c6b5b557f/io-lifetimes-2.0.4.crate",
+      "sha256": "06432fb54d3be7964ecd3649233cddf80db2832f47fec34c01f65b3d9d774983",
+      "bytes": 28501,
+      "url": "https://crates.io/api/v1/crates/io-lifetimes/2.0.4/download"
+    },
+    {
+      "name": "io-lifetimes-3.0.1.crate",
+      "cache": "cargo/registry/cache/index.crates.io-1949cf8c6b5b557f/io-lifetimes-3.0.1.crate",
+      "sha256": "2f0fb0570afe1fed943c5c3d4102d5358592d8625fda6a0007fdbe65a92fba96",
+      "bytes": 28589,
+      "url": "https://crates.io/api/v1/crates/io-lifetimes/3.0.1/download"
+    },
+    {
+      "name": "ipnet-2.12.2.crate",
+      "cache": "cargo/registry/cache/index.crates.io-1949cf8c6b5b557f/ipnet-2.12.2.crate",
+      "sha256": "791930b43c0d5973160d90a8f3894509f2b273430f5c5c73b668636d0287c5c0",
+      "bytes": 30804,
+      "url": "https://crates.io/api/v1/crates/ipnet/2.12.2/download"
+    },
+    {
       "name": "itoa-1.0.18.crate",
       "cache": "cargo/registry/cache/index.crates.io-1949cf8c6b5b557f/itoa-1.0.18.crate",
       "sha256": "8f42a60cbdf9a97f5d2305f08a87dc4e09308d1276d28c869c684d7777685682",
@@ -863,11 +1143,25 @@
       "url": "https://crates.io/api/v1/crates/itoa/1.0.18/download"
     },
     {
+      "name": "itoa-1.0.19.crate",
+      "cache": "cargo/registry/cache/index.crates.io-1949cf8c6b5b557f/itoa-1.0.19.crate",
+      "sha256": "3bd1574e617a9a6c1f8f8181bd7e841e1f20e4277607ef28945765188d6284d4",
+      "bytes": 16014,
+      "url": "https://crates.io/api/v1/crates/itoa/1.0.19/download"
+    },
+    {
       "name": "jpeg-encoder-0.6.1.crate",
       "cache": "cargo/registry/cache/index.crates.io-1949cf8c6b5b557f/jpeg-encoder-0.6.1.crate",
       "sha256": "b454d911ac55068f53495488d8ccd0646eaa540c033a28ee15b07838afafb01f",
       "bytes": 36836,
       "url": "https://crates.io/api/v1/crates/jpeg-encoder/0.6.1/download"
+    },
+    {
+      "name": "jpeg-encoder-0.7.1.crate",
+      "cache": "cargo/registry/cache/index.crates.io-1949cf8c6b5b557f/jpeg-encoder-0.7.1.crate",
+      "sha256": "a0370574b86f7eca156b9f298392b5e69a23f8c86f3f865add60bbc2e79467a6",
+      "bytes": 41296,
+      "url": "https://crates.io/api/v1/crates/jpeg-encoder/0.7.1/download"
     },
     {
       "name": "jxl-bitstream-1.1.0.crate",
@@ -961,13 +1255,6 @@
       "url": "https://crates.io/api/v1/crates/jxl-vardct/0.11.1/download"
     },
     {
-      "name": "kurbo-0.11.3.crate",
-      "cache": "cargo/registry/cache/index.crates.io-1949cf8c6b5b557f/kurbo-0.11.3.crate",
-      "sha256": "c62026ae44756f8a599ba21140f350303d4f08dcdcc71b5ad9c9bb8128c13c62",
-      "bytes": 137586,
-      "url": "https://crates.io/api/v1/crates/kurbo/0.11.3/download"
-    },
-    {
       "name": "kurbo-0.13.1.crate",
       "cache": "cargo/registry/cache/index.crates.io-1949cf8c6b5b557f/kurbo-0.13.1.crate",
       "sha256": "4b60dfc32f652b926df6192e55525b16d186c69d47876c3ead4da5cc9f8450e2",
@@ -1003,13 +1290,6 @@
       "url": "https://crates.io/api/v1/crates/linebender_resource_handle/0.1.1/download"
     },
     {
-      "name": "linesweeper-0.4.0.crate",
-      "cache": "cargo/registry/cache/index.crates.io-1949cf8c6b5b557f/linesweeper-0.4.0.crate",
-      "sha256": "9c19728333c060c6569a53c9a0e56c4be0df52cb4e6e07a8fbe16084cecce769",
-      "bytes": 601355,
-      "url": "https://crates.io/api/v1/crates/linesweeper/0.4.0/download"
-    },
-    {
       "name": "linesweeper-0.5.0.crate",
       "cache": "cargo/registry/cache/index.crates.io-1949cf8c6b5b557f/linesweeper-0.5.0.crate",
       "sha256": "a25df1b0c5432893f41bba817150e323703ee5f6d974f3a6808ac7fd7f046d18",
@@ -1031,11 +1311,25 @@
       "url": "https://crates.io/api/v1/crates/log/0.4.34/download"
     },
     {
+      "name": "log-0.4.35.crate",
+      "cache": "cargo/registry/cache/index.crates.io-1949cf8c6b5b557f/log-0.4.35.crate",
+      "sha256": "5d15f86d12da44cd8d4ec3c73984537eb7f4cadcb9776a575a0a8a05ca11005c",
+      "bytes": 54093,
+      "url": "https://crates.io/api/v1/crates/log/0.4.35/download"
+    },
+    {
       "name": "lz4_flex-0.11.6.crate",
       "cache": "cargo/registry/cache/index.crates.io-1949cf8c6b5b557f/lz4_flex-0.11.6.crate",
       "sha256": "373f5eceeeab7925e0c1098212f2fbc4d416adec9d35051a6ab251e824c1854a",
       "bytes": 43470,
       "url": "https://crates.io/api/v1/crates/lz4_flex/0.11.6/download"
+    },
+    {
+      "name": "maybe-owned-0.3.4.crate",
+      "cache": "cargo/registry/cache/index.crates.io-1949cf8c6b5b557f/maybe-owned-0.3.4.crate",
+      "sha256": "4facc753ae494aeb6e3c22f839b158aebd4f9270f55cd3c79906c45476c47ab4",
+      "bytes": 14308,
+      "url": "https://crates.io/api/v1/crates/maybe-owned/0.3.4/download"
     },
     {
       "name": "md-5-0.10.6.crate",
@@ -1052,11 +1346,25 @@
       "url": "https://crates.io/api/v1/crates/md-5/0.11.0/download"
     },
     {
+      "name": "md4-0.11.0.crate",
+      "cache": "cargo/registry/cache/index.crates.io-1949cf8c6b5b557f/md4-0.11.0.crate",
+      "sha256": "bd76fb0fd6b2e4be62a73f8e0858ca97f81babcb1af322dcaca196f735f17f80",
+      "bytes": 10594,
+      "url": "https://crates.io/api/v1/crates/md4/0.11.0/download"
+    },
+    {
       "name": "memchr-2.8.3.crate",
       "cache": "cargo/registry/cache/index.crates.io-1949cf8c6b5b557f/memchr-2.8.3.crate",
       "sha256": "cf8baf1c55e62ffcace7a9f06f4bd9cd3f0c4beb022d3b367256b91b87513d98",
       "bytes": 99165,
       "url": "https://crates.io/api/v1/crates/memchr/2.8.3/download"
+    },
+    {
+      "name": "memchr-2.8.4.crate",
+      "cache": "cargo/registry/cache/index.crates.io-1949cf8c6b5b557f/memchr-2.8.4.crate",
+      "sha256": "4566d79b1fa17cb1520b5ec00f8d8865b2121b8e2e27a6ebbac504f45d86eb36",
+      "bytes": 99413,
+      "url": "https://crates.io/api/v1/crates/memchr/2.8.4/download"
     },
     {
       "name": "memmap2-0.9.11.crate",
@@ -1094,6 +1402,20 @@
       "url": "https://crates.io/api/v1/crates/moxcms/0.8.1/download"
     },
     {
+      "name": "multiversion-0.8.1.crate",
+      "cache": "cargo/registry/cache/index.crates.io-1949cf8c6b5b557f/multiversion-0.8.1.crate",
+      "sha256": "eb8a68be21d0755f83bfe47e79b896cc732687cf1903f0e50585e8d6ecc53076",
+      "bytes": 16727,
+      "url": "https://crates.io/api/v1/crates/multiversion/0.8.1/download"
+    },
+    {
+      "name": "multiversion-macros-0.8.1.crate",
+      "cache": "cargo/registry/cache/index.crates.io-1949cf8c6b5b557f/multiversion-macros-0.8.1.crate",
+      "sha256": "a05e0c3c3e4edaa21d87c645852ed0b0c3663752bcc6ec43353bd6189dce35e1",
+      "bytes": 15277,
+      "url": "https://crates.io/api/v1/crates/multiversion-macros/0.8.1/download"
+    },
+    {
       "name": "multiversion_no_op-1.0.0.crate",
       "cache": "cargo/registry/cache/index.crates.io-1949cf8c6b5b557f/multiversion_no_op-1.0.0.crate",
       "sha256": "743fb55ba31b18fb1ecef6bdc9aa2743314978ac084044301a7eee33fb99a20d",
@@ -1106,6 +1428,20 @@
       "sha256": "df9761775871bdef83bee530e60050f7e54b1105350d6884eb0fb4f46c2f9405",
       "bytes": 135590,
       "url": "https://crates.io/api/v1/crates/nom/8.0.0/download"
+    },
+    {
+      "name": "notify-9.0.0.crate",
+      "cache": "cargo/registry/cache/index.crates.io-1949cf8c6b5b557f/notify-9.0.0.crate",
+      "sha256": "5482d5bd11b91a337521980e5d52fe115bdccfb4c217099daaf0abd69159dc4e",
+      "bytes": 185471,
+      "url": "https://crates.io/api/v1/crates/notify/9.0.0/download"
+    },
+    {
+      "name": "notify-types-2.3.1.crate",
+      "cache": "cargo/registry/cache/index.crates.io-1949cf8c6b5b557f/notify-types-2.3.1.crate",
+      "sha256": "cbd044e85df3d939d8e32a1c35a3b737c7d0a4eeb7acd737bd207644e00f4e5f",
+      "bytes": 25171,
+      "url": "https://crates.io/api/v1/crates/notify-types/2.3.1/download"
     },
     {
       "name": "ntapi-0.4.3.crate",
@@ -1143,18 +1479,18 @@
       "url": "https://crates.io/api/v1/crates/once_cell/1.21.4/download"
     },
     {
+      "name": "option-ext-0.2.0.crate",
+      "cache": "cargo/registry/cache/index.crates.io-1949cf8c6b5b557f/option-ext-0.2.0.crate",
+      "sha256": "04744f49eae99ab78e0d5c0b603ab218f515ea8cfe5a456d7629ad883a3b6e7d",
+      "bytes": 7345,
+      "url": "https://crates.io/api/v1/crates/option-ext/0.2.0/download"
+    },
+    {
       "name": "ordered-channel-1.2.0.crate",
       "cache": "cargo/registry/cache/index.crates.io-1949cf8c6b5b557f/ordered-channel-1.2.0.crate",
       "sha256": "95be4d57809897b5a7539fc15a7dfe0e84141bc3dfaa2e9b1b27caa90acf61ab",
       "bytes": 4423,
       "url": "https://crates.io/api/v1/crates/ordered-channel/1.2.0/download"
-    },
-    {
-      "name": "parlance-0.1.0.crate",
-      "cache": "cargo/registry/cache/index.crates.io-1949cf8c6b5b557f/parlance-0.1.0.crate",
-      "sha256": "4b6937eda350acc1a5d05872c3cbf99fe78619c269096e2be3d4a350058639d5",
-      "bytes": 24400,
-      "url": "https://crates.io/api/v1/crates/parlance/0.1.0/download"
     },
     {
       "name": "parlance-0.1.1.crate",
@@ -1178,13 +1514,6 @@
       "url": "https://crates.io/api/v1/crates/parley_data/0.11.1/download"
     },
     {
-      "name": "paste-1.0.15.crate",
-      "cache": "cargo/registry/cache/index.crates.io-1949cf8c6b5b557f/paste-1.0.15.crate",
-      "sha256": "57c0d7b74b563b49d38dae00a0c37d4d6de9b432382b2892f0574ddcae73fd0a",
-      "bytes": 18374,
-      "url": "https://crates.io/api/v1/crates/paste/1.0.15/download"
-    },
-    {
       "name": "pdf-writer-0.15.0.crate",
       "cache": "cargo/registry/cache/index.crates.io-1949cf8c6b5b557f/pdf-writer-0.15.0.crate",
       "sha256": "f5e456864a7a304047bff84977dc6fb162bd956475d40ba50b2dcecaada7f753",
@@ -1197,6 +1526,13 @@
       "sha256": "839c8299360d2e998bdb106dc0a6cd71dcc5f4df51df1b620361bf50e283cca6",
       "bytes": 21265,
       "url": "https://crates.io/api/v1/crates/peniko/0.6.1/download"
+    },
+    {
+      "name": "percent-encoding-2.3.2.crate",
+      "cache": "cargo/registry/cache/index.crates.io-1949cf8c6b5b557f/percent-encoding-2.3.2.crate",
+      "sha256": "9b4f627cb1b25917193a259e49bdad08f671f8d9708acfd5fe0a8c1455d87220",
+      "bytes": 11583,
+      "url": "https://crates.io/api/v1/crates/percent-encoding/2.3.2/download"
     },
     {
       "name": "phf-0.11.3.crate",
@@ -1276,13 +1612,6 @@
       "url": "https://crates.io/api/v1/crates/pin-project-lite/0.2.17/download"
     },
     {
-      "name": "png-0.17.16.crate",
-      "cache": "cargo/registry/cache/index.crates.io-1949cf8c6b5b557f/png-0.17.16.crate",
-      "sha256": "82151a2fc869e011c153adc57cf2789ccb8d9906ce52c0b39a6b5697749d7526",
-      "bytes": 117975,
-      "url": "https://crates.io/api/v1/crates/png/0.17.16/download"
-    },
-    {
       "name": "png-0.18.1.crate",
       "cache": "cargo/registry/cache/index.crates.io-1949cf8c6b5b557f/png-0.18.1.crate",
       "sha256": "60769b8b31b2a9f263dae2776c37b1b28ae246943cf719eb6946a1db05128a61",
@@ -1295,6 +1624,13 @@
       "sha256": "50596ddc09eb5ad5f75cacd40209568e66df71baf86e1499a0e99c4cff12a5a6",
       "bytes": 22738,
       "url": "https://crates.io/api/v1/crates/polycool/0.4.0/download"
+    },
+    {
+      "name": "postcard-1.1.3.crate",
+      "cache": "cargo/registry/cache/index.crates.io-1949cf8c6b5b557f/postcard-1.1.3.crate",
+      "sha256": "6764c3b5dd454e283a30e6dfe78e9b31096d9e32036b5d1eaac7a6119ccb9a24",
+      "bytes": 43968,
+      "url": "https://crates.io/api/v1/crates/postcard/1.1.3/download"
     },
     {
       "name": "potential_utf-0.1.6.crate",
@@ -1311,25 +1647,18 @@
       "url": "https://crates.io/api/v1/crates/primal-check/0.3.4/download"
     },
     {
+      "name": "proc-macro-crate-3.5.0.crate",
+      "cache": "cargo/registry/cache/index.crates.io-1949cf8c6b5b557f/proc-macro-crate-3.5.0.crate",
+      "sha256": "e67ba7e9b2b56446f1d419b1d807906278ffa1a658a8a5d8a39dcb1f5a78614f",
+      "bytes": 12709,
+      "url": "https://crates.io/api/v1/crates/proc-macro-crate/3.5.0/download"
+    },
+    {
       "name": "proc-macro2-1.0.107.crate",
       "cache": "cargo/registry/cache/index.crates.io-1949cf8c6b5b557f/proc-macro2-1.0.107.crate",
       "sha256": "985e7ec9bb745e6ce6535b544d84d6cd6f7ad8bd711c398938ae983b91a766d9",
       "bytes": 59588,
       "url": "https://crates.io/api/v1/crates/proc-macro2/1.0.107/download"
-    },
-    {
-      "name": "pulp-0.22.3.crate",
-      "cache": "cargo/registry/cache/index.crates.io-1949cf8c6b5b557f/pulp-0.22.3.crate",
-      "sha256": "046aa45b989642ec2e4717c8e72d677b13edd831a4d3b6cf37d9a3e54912496a",
-      "bytes": 147931,
-      "url": "https://crates.io/api/v1/crates/pulp/0.22.3/download"
-    },
-    {
-      "name": "pulp-wasm-simd-flag-0.1.1.crate",
-      "cache": "cargo/registry/cache/index.crates.io-1949cf8c6b5b557f/pulp-wasm-simd-flag-0.1.1.crate",
-      "sha256": "1d8f70e07b9c3962945a74e59ca1c511bba65b6419468acc217c457d93f3c740",
-      "bytes": 2308,
-      "url": "https://crates.io/api/v1/crates/pulp-wasm-simd-flag/0.1.1/download"
     },
     {
       "name": "pxfm-0.1.30.crate",
@@ -1451,11 +1780,11 @@
       "url": "https://crates.io/api/v1/crates/ratex-types/0.1.14/download"
     },
     {
-      "name": "raw-cpuid-11.6.0.crate",
-      "cache": "cargo/registry/cache/index.crates.io-1949cf8c6b5b557f/raw-cpuid-11.6.0.crate",
-      "sha256": "498cd0dc59d73224351ee52a95fee0f1a617a2eae0e7d9d720cc622c73a54186",
-      "bytes": 117569,
-      "url": "https://crates.io/api/v1/crates/raw-cpuid/11.6.0/download"
+      "name": "raw-window-handle-0.6.2.crate",
+      "cache": "cargo/registry/cache/index.crates.io-1949cf8c6b5b557f/raw-window-handle-0.6.2.crate",
+      "sha256": "20675572f6f24e9e76ef639bc5552774ed45f1c30e2951e1e99c59888861c539",
+      "bytes": 20234,
+      "url": "https://crates.io/api/v1/crates/raw-window-handle/0.6.2/download"
     },
     {
       "name": "rayon-1.12.0.crate",
@@ -1500,11 +1829,11 @@
       "url": "https://crates.io/api/v1/crates/read-fonts/0.44.0/download"
     },
     {
-      "name": "reborrow-0.5.5.crate",
-      "cache": "cargo/registry/cache/index.crates.io-1949cf8c6b5b557f/reborrow-0.5.5.crate",
-      "sha256": "03251193000f4bd3b042892be858ee50e8b3719f2b08e5833ac4353724632430",
-      "bytes": 3789,
-      "url": "https://crates.io/api/v1/crates/reborrow/0.5.5/download"
+      "name": "read-fonts-0.46.0.crate",
+      "cache": "cargo/registry/cache/index.crates.io-1949cf8c6b5b557f/read-fonts-0.46.0.crate",
+      "sha256": "bdaa4fffe9ff3ca2c353fa9729792805b9b3e324695ff5a081f860612e81b330",
+      "bytes": 920708,
+      "url": "https://crates.io/api/v1/crates/read-fonts/0.46.0/download"
     },
     {
       "name": "regex-1.13.1.crate",
@@ -1535,11 +1864,11 @@
       "url": "https://crates.io/api/v1/crates/regex-syntax/0.8.11/download"
     },
     {
-      "name": "resvg-0.45.1.crate",
-      "cache": "cargo/registry/cache/index.crates.io-1949cf8c6b5b557f/resvg-0.45.1.crate",
-      "sha256": "a8928798c0a55e03c9ca6c4c6846f76377427d2c1e1f7e6de3c06ae57942df43",
-      "bytes": 78002,
-      "url": "https://crates.io/api/v1/crates/resvg/0.45.1/download"
+      "name": "resvg-0.48.1.crate",
+      "cache": "cargo/registry/cache/index.crates.io-1949cf8c6b5b557f/resvg-0.48.1.crate",
+      "sha256": "67e3803f97b999e80cbf7c6ecdd07a8102204d92e1633cf48783720c521196bd",
+      "bytes": 78696,
+      "url": "https://crates.io/api/v1/crates/resvg/0.48.1/download"
     },
     {
       "name": "rgb-0.8.53.crate",
@@ -1549,18 +1878,11 @@
       "url": "https://crates.io/api/v1/crates/rgb/0.8.53/download"
     },
     {
-      "name": "roxmltree-0.20.0.crate",
-      "cache": "cargo/registry/cache/index.crates.io-1949cf8c6b5b557f/roxmltree-0.20.0.crate",
-      "sha256": "6c20b6793b5c2fa6553b250154b78d6d0db37e72700ae35fad9387a46f487c97",
-      "bytes": 54594,
-      "url": "https://crates.io/api/v1/crates/roxmltree/0.20.0/download"
-    },
-    {
-      "name": "roxmltree-0.21.1.crate",
-      "cache": "cargo/registry/cache/index.crates.io-1949cf8c6b5b557f/roxmltree-0.21.1.crate",
-      "sha256": "f1964b10c76125c36f8afe190065a4bf9a87bf324842c05701330bba9f1cacbb",
-      "bytes": 56837,
-      "url": "https://crates.io/api/v1/crates/roxmltree/0.21.1/download"
+      "name": "ring-0.17.14.crate",
+      "cache": "cargo/registry/cache/index.crates.io-1949cf8c6b5b557f/ring-0.17.14.crate",
+      "sha256": "a4689e6c2294d81e88dc6261c768b63bc4fcdb852be6d1352498b114f61383b7",
+      "bytes": 1502610,
+      "url": "https://crates.io/api/v1/crates/ring/0.17.14/download"
     },
     {
       "name": "roxmltree-0.21.2.crate",
@@ -1584,18 +1906,39 @@
       "url": "https://crates.io/api/v1/crates/rustfft/6.4.1/download"
     },
     {
+      "name": "rustls-0.23.46.crate",
+      "cache": "cargo/registry/cache/index.crates.io-1949cf8c6b5b557f/rustls-0.23.46.crate",
+      "sha256": "48e13bd8c0e9365c43cfa5c9e8f9ad49d3c8444926c9aac819e0e4dc503c8fdf",
+      "bytes": 386227,
+      "url": "https://crates.io/api/v1/crates/rustls/0.23.46/download"
+    },
+    {
+      "name": "rustls-pki-types-1.15.1.crate",
+      "cache": "cargo/registry/cache/index.crates.io-1949cf8c6b5b557f/rustls-pki-types-1.15.1.crate",
+      "sha256": "2f4925028c7eb5d1fcdaf196971378ed9d2c1c4efc7dc5d011256f76c99c0a96",
+      "bytes": 39322,
+      "url": "https://crates.io/api/v1/crates/rustls-pki-types/1.15.1/download"
+    },
+    {
+      "name": "rustls-pki-types-1.16.0.crate",
+      "cache": "cargo/registry/cache/index.crates.io-1949cf8c6b5b557f/rustls-pki-types-1.16.0.crate",
+      "sha256": "102f35f7de7b06d8c61f1cff6592f5253e0dea431c74867aad5dfd70f44663fb",
+      "bytes": 40077,
+      "url": "https://crates.io/api/v1/crates/rustls-pki-types/1.16.0/download"
+    },
+    {
+      "name": "rustls-webpki-0.103.16.crate",
+      "cache": "cargo/registry/cache/index.crates.io-1949cf8c6b5b557f/rustls-webpki-0.103.16.crate",
+      "sha256": "4443b1b6d39d7c663139942cc4558262562d2c84123bb6282ef177009ca8b281",
+      "bytes": 89984,
+      "url": "https://crates.io/api/v1/crates/rustls-webpki/0.103.16/download"
+    },
+    {
       "name": "rustversion-1.0.23.crate",
       "cache": "cargo/registry/cache/index.crates.io-1949cf8c6b5b557f/rustversion-1.0.23.crate",
       "sha256": "cf54715a573b99ac80df0bc206da022bcd442c974952c7b9720069370852e21f",
       "bytes": 21013,
       "url": "https://crates.io/api/v1/crates/rustversion/1.0.23/download"
-    },
-    {
-      "name": "rustybuzz-0.20.1.crate",
-      "cache": "cargo/registry/cache/index.crates.io-1949cf8c6b5b557f/rustybuzz-0.20.1.crate",
-      "sha256": "fd3c7c96f8a08ee34eff8857b11b49b07d71d1c3f4e88f8a88d4c9e9f90b1702",
-      "bytes": 272721,
-      "url": "https://crates.io/api/v1/crates/rustybuzz/0.20.1/download"
     },
     {
       "name": "ruzstd-0.9.1.crate",
@@ -1617,6 +1960,13 @@
       "sha256": "96b02de82ddbe1b636e6170c21be622223aea188ef2e139be0a5b219ec215323",
       "bytes": 74564,
       "url": "https://crates.io/api/v1/crates/safe_arch/0.7.4/download"
+    },
+    {
+      "name": "same-file-1.0.6.crate",
+      "cache": "cargo/registry/cache/index.crates.io-1949cf8c6b5b557f/same-file-1.0.6.crate",
+      "sha256": "93fc1dc3aaa9bfed95e02e6eadabb4baf7e3078b0bd1b4d7b6b0b68378900502",
+      "bytes": 10183,
+      "url": "https://crates.io/api/v1/crates/same-file/1.0.6/download"
     },
     {
       "name": "scopeguard-1.2.0.crate",
@@ -1654,11 +2004,32 @@
       "url": "https://crates.io/api/v1/crates/serde_json/1.0.154/download"
     },
     {
-      "name": "serde_spanned-1.1.1.crate",
-      "cache": "cargo/registry/cache/index.crates.io-1949cf8c6b5b557f/serde_spanned-1.1.1.crate",
-      "sha256": "6662b5879511e06e8999a8a235d848113e942c9124f211511b16466ee2995f26",
-      "bytes": 11025,
-      "url": "https://crates.io/api/v1/crates/serde_spanned/1.1.1/download"
+      "name": "serde_json-1.0.157.crate",
+      "cache": "cargo/registry/cache/index.crates.io-1949cf8c6b5b557f/serde_json-1.0.157.crate",
+      "sha256": "debc07d7854b58dfc9e9b75c1ed833dbc8fa7e5a1458fc0c7e33d217567eb9cc",
+      "bytes": 160492,
+      "url": "https://crates.io/api/v1/crates/serde_json/1.0.157/download"
+    },
+    {
+      "name": "serde_spanned-1.1.2.crate",
+      "cache": "cargo/registry/cache/index.crates.io-1949cf8c6b5b557f/serde_spanned-1.1.2.crate",
+      "sha256": "4e7523beb55eece201a2356bee0bbca0d1ab466c14c07703b2e0ee6d42cb0c2c",
+      "bytes": 11124,
+      "url": "https://crates.io/api/v1/crates/serde_spanned/1.1.2/download"
+    },
+    {
+      "name": "serde_spanned-1.1.3.crate",
+      "cache": "cargo/registry/cache/index.crates.io-1949cf8c6b5b557f/serde_spanned-1.1.3.crate",
+      "sha256": "9c187e0a369471c550af028cba56d4f4fa2a489ad28151ae95a4d340a2a8b782",
+      "bytes": 11176,
+      "url": "https://crates.io/api/v1/crates/serde_spanned/1.1.3/download"
+    },
+    {
+      "name": "sha1-0.10.7.crate",
+      "cache": "cargo/registry/cache/index.crates.io-1949cf8c6b5b557f/sha1-0.10.7.crate",
+      "sha256": "a978451301f4db1d02937a4ab3ccce137717b81826e79b7d49ffe3244a13c3b8",
+      "bytes": 14582,
+      "url": "https://crates.io/api/v1/crates/sha1/0.10.7/download"
     },
     {
       "name": "sha1-0.11.0.crate",
@@ -1759,6 +2130,13 @@
       "url": "https://crates.io/api/v1/crates/smallvec/1.16.4/download"
     },
     {
+      "name": "smallvec-1.16.5.crate",
+      "cache": "cargo/registry/cache/index.crates.io-1949cf8c6b5b557f/smallvec-1.16.5.crate",
+      "sha256": "149309498a5f7334b12ddae0cad8aba81ce785fe91755068867e017cf98fee46",
+      "bytes": 34819,
+      "url": "https://crates.io/api/v1/crates/smallvec/1.16.5/download"
+    },
+    {
       "name": "spin-0.9.9.crate",
       "cache": "cargo/registry/cache/index.crates.io-1949cf8c6b5b557f/spin-0.9.9.crate",
       "sha256": "3763264f6b73151db08c50ff20d7d8a0b8796e021cdea7ceedad07b80155fa0e",
@@ -1773,46 +2151,67 @@
       "url": "https://crates.io/api/v1/crates/stable_deref_trait/1.2.1/download"
     },
     {
-      "name": "storytold-craft-libs-01315d9c92b5b0e69082d35ca56099461a1efd45.zip",
-      "cache": "office/sources/storytold-craft-libs-01315d9c92b5b0e69082d35ca56099461a1efd45.zip",
-      "sha256": "045923893dfb980a75ed2a4457bc2369d5140c804dd53b5694b6d104e885975b",
-      "bytes": 7717822,
-      "url": "https://codeload.github.com/storytold/craft-libs/zip/01315d9c92b5b0e69082d35ca56099461a1efd45"
+      "name": "storytold-craft-libs-21804e1e7e523b7d17d6ad6b80d401eee3e14320.zip",
+      "cache": "office/sources/storytold-craft-libs-21804e1e7e523b7d17d6ad6b80d401eee3e14320.zip",
+      "sha256": "9a639e6faf02757fdceba2af3a5ce76029fb0c71454aca0f6486dd676ec44572",
+      "bytes": 45703700,
+      "url": "https://codeload.github.com/storytold/craft-libs/zip/21804e1e7e523b7d17d6ad6b80d401eee3e14320"
     },
     {
-      "name": "storytold-craft-libs-9be9a63782298ab59cd9b7a42ee9cba4f42a5ccb.zip",
-      "cache": "office/sources/storytold-craft-libs-9be9a63782298ab59cd9b7a42ee9cba4f42a5ccb.zip",
-      "sha256": "14aa1354bc262ba72883fd46346902818acca14d97a26b6174c50a2fa4b40a13",
-      "bytes": 7647421,
-      "url": "https://codeload.github.com/storytold/craft-libs/zip/9be9a63782298ab59cd9b7a42ee9cba4f42a5ccb"
+      "name": "storytold-craft-libs-5645472602bd6021c93542c3706c83d58ee1795d.zip",
+      "cache": "office/sources/storytold-craft-libs-5645472602bd6021c93542c3706c83d58ee1795d.zip",
+      "sha256": "5ed403f3a18d4ee8cf61a47ae653b9cc9c33948ab9cabaa61fe66eabfc61875b",
+      "bytes": 47158116,
+      "url": "https://codeload.github.com/storytold/craft-libs/zip/5645472602bd6021c93542c3706c83d58ee1795d"
     },
     {
-      "name": "storytold-craft-libs-b8f7d93b00dfb8f172938f3d2d796ae62dcfe123.zip",
-      "cache": "office/sources/storytold-craft-libs-b8f7d93b00dfb8f172938f3d2d796ae62dcfe123.zip",
-      "sha256": "e9fbcd3db8dcc480341dd5c0ec71fa32caa4228f106fd0915a7beb14d67ff64a",
-      "bytes": 6830357,
-      "url": "https://codeload.github.com/storytold/craft-libs/zip/b8f7d93b00dfb8f172938f3d2d796ae62dcfe123"
+      "name": "storytold-craft-libs-6086036ba1adcaca4dc460da2810a870b02a837a.zip",
+      "cache": "office/sources/storytold-craft-libs-6086036ba1adcaca4dc460da2810a870b02a837a.zip",
+      "sha256": "f115aac753e6d30566e55c9be416f40a86285b64a983791b00ad871dd0a1090b",
+      "bytes": 47055414,
+      "url": "https://codeload.github.com/storytold/craft-libs/zip/6086036ba1adcaca4dc460da2810a870b02a837a"
     },
     {
-      "name": "storytold-craft-libs-c5a1cbfb5f9049f9270955caffb5bee5997aebf7.zip",
-      "cache": "office/sources/storytold-craft-libs-c5a1cbfb5f9049f9270955caffb5bee5997aebf7.zip",
-      "sha256": "3a5c88c2751fbb6d2d34a648e0b0ab3bd79034d579a3f151b5bdb35209a3d2dc",
-      "bytes": 6767321,
-      "url": "https://codeload.github.com/storytold/craft-libs/zip/c5a1cbfb5f9049f9270955caffb5bee5997aebf7"
+      "name": "storytold-craft-libs-8fa4db64a9bb943520259ea95331a303ba788f21.zip",
+      "cache": "office/sources/storytold-craft-libs-8fa4db64a9bb943520259ea95331a303ba788f21.zip",
+      "sha256": "4c49a6e3356cac109148ce0d6b365a5fd51e8f29ecfb81e6769a8949313790b8",
+      "bytes": 36530144,
+      "url": "https://codeload.github.com/storytold/craft-libs/zip/8fa4db64a9bb943520259ea95331a303ba788f21"
     },
     {
-      "name": "storytold-craft-libs-e11f9d9aebea5f6b8e74643c1ea1ed172ba5f545.zip",
-      "cache": "office/sources/storytold-craft-libs-e11f9d9aebea5f6b8e74643c1ea1ed172ba5f545.zip",
-      "sha256": "c0ee2d28c737b4212596087507cc72b9b83a75d547518de1e3663710061d68cc",
-      "bytes": 6641954,
-      "url": "https://codeload.github.com/storytold/craft-libs/zip/e11f9d9aebea5f6b8e74643c1ea1ed172ba5f545"
+      "name": "storytold-craft-libs-9888a585552d872ec94734daf064f96a0a25c41e.zip",
+      "cache": "office/sources/storytold-craft-libs-9888a585552d872ec94734daf064f96a0a25c41e.zip",
+      "sha256": "b22e841b5158731c24286f31b36741c506725e9136e03a784da9387e14b14e45",
+      "bytes": 35089142,
+      "url": "https://codeload.github.com/storytold/craft-libs/zip/9888a585552d872ec94734daf064f96a0a25c41e"
     },
     {
-      "name": "storytold-egui-6d518fc799681571963842f95b55a6b68431b15a.zip",
-      "cache": "office/sources/storytold-egui-6d518fc799681571963842f95b55a6b68431b15a.zip",
-      "sha256": "8bfda562c32e08bcdb05171b1fd3ccdf601f67570164f437c31a45a8f133fd80",
-      "bytes": 4568289,
-      "url": "https://codeload.github.com/storytold/egui/zip/6d518fc799681571963842f95b55a6b68431b15a"
+      "name": "storytold-craft-libs-98f178f25fc331ed06c91f17f8c5dab3624b22d8.zip",
+      "cache": "office/sources/storytold-craft-libs-98f178f25fc331ed06c91f17f8c5dab3624b22d8.zip",
+      "sha256": "71ee929261da3653960353e70cad3b387c75294b087085418a30d4277fcec43f",
+      "bytes": 51105940,
+      "url": "https://codeload.github.com/storytold/craft-libs/zip/98f178f25fc331ed06c91f17f8c5dab3624b22d8"
+    },
+    {
+      "name": "storytold-egui-327a96f97134fe6b677b902a02534d4583043c4c.zip",
+      "cache": "office/sources/storytold-egui-327a96f97134fe6b677b902a02534d4583043c4c.zip",
+      "sha256": "7f6796ba45d21daac1e779b5a25aeb69cde11f171dda373016a8ce501153389b",
+      "bytes": 4734075,
+      "url": "https://codeload.github.com/storytold/egui/zip/327a96f97134fe6b677b902a02534d4583043c4c"
+    },
+    {
+      "name": "storytold-egui-b9770908e0f304896f9658d239a7b29cf8af1564.zip",
+      "cache": "office/sources/storytold-egui-b9770908e0f304896f9658d239a7b29cf8af1564.zip",
+      "sha256": "e377cd5fd14f937726a10e190a7a068dd5c4fedf9257e1900c9f1bbd0c67e7fe",
+      "bytes": 4621175,
+      "url": "https://codeload.github.com/storytold/egui/zip/b9770908e0f304896f9658d239a7b29cf8af1564"
+    },
+    {
+      "name": "storytold-egui-c4550042e06a4bb43b2c453464b21e247e295dff.zip",
+      "cache": "office/sources/storytold-egui-c4550042e06a4bb43b2c453464b21e247e295dff.zip",
+      "sha256": "7ac68dd48c63d874e2e783d9125dd71389427ad206eb142dd17a10d637cb5b7b",
+      "bytes": 4700732,
+      "url": "https://codeload.github.com/storytold/egui/zip/c4550042e06a4bb43b2c453464b21e247e295dff"
     },
     {
       "name": "strength_reduce-0.2.4.crate",
@@ -1843,11 +2242,11 @@
       "url": "https://crates.io/api/v1/crates/subsetter/0.2.6/download"
     },
     {
-      "name": "svgtypes-0.15.3.crate",
-      "cache": "cargo/registry/cache/index.crates.io-1949cf8c6b5b557f/svgtypes-0.15.3.crate",
-      "sha256": "68c7541fff44b35860c1a7a47a7cadf3e4a304c457b58f9870d9706ece028afc",
-      "bytes": 43696,
-      "url": "https://crates.io/api/v1/crates/svgtypes/0.15.3/download"
+      "name": "subtle-2.6.1.crate",
+      "cache": "cargo/registry/cache/index.crates.io-1949cf8c6b5b557f/subtle-2.6.1.crate",
+      "sha256": "13c2bddecc57b384dee18652358fb23172facb8a2c51ccc10d74c157bdea3292",
+      "bytes": 14562,
+      "url": "https://crates.io/api/v1/crates/subtle/2.6.1/download"
     },
     {
       "name": "svgtypes-0.16.1.crate",
@@ -1857,11 +2256,25 @@
       "url": "https://crates.io/api/v1/crates/svgtypes/0.16.1/download"
     },
     {
+      "name": "svgtypes-0.16.2.crate",
+      "cache": "cargo/registry/cache/index.crates.io-1949cf8c6b5b557f/svgtypes-0.16.2.crate",
+      "sha256": "9f12b12995e3638c70618c1facb1ce65302f6a6f706b675f07c58a5d7391120e",
+      "bytes": 46605,
+      "url": "https://crates.io/api/v1/crates/svgtypes/0.16.2/download"
+    },
+    {
       "name": "syn-2.0.119.crate",
       "cache": "cargo/registry/cache/index.crates.io-1949cf8c6b5b557f/syn-2.0.119.crate",
       "sha256": "872831b642d1a07999a962a351ed35b955ea2cfc8f3862091e2a240a84f17297",
       "bytes": 307407,
       "url": "https://crates.io/api/v1/crates/syn/2.0.119/download"
+    },
+    {
+      "name": "syn-3.0.10.crate",
+      "cache": "cargo/registry/cache/index.crates.io-1949cf8c6b5b557f/syn-3.0.10.crate",
+      "sha256": "4ae9ccbea3a7b0b09443036490c8f34a8b1b760fd345e5c0dae0aac718faea79",
+      "bytes": 314214,
+      "url": "https://crates.io/api/v1/crates/syn/3.0.10/download"
     },
     {
       "name": "syn-3.0.6.crate",
@@ -1885,11 +2298,32 @@
       "url": "https://crates.io/api/v1/crates/synstructure/0.14.0/download"
     },
     {
+      "name": "sys-locale-0.3.2.crate",
+      "cache": "cargo/registry/cache/index.crates.io-1949cf8c6b5b557f/sys-locale-0.3.2.crate",
+      "sha256": "8eab9a99a024a169fe8a903cf9d4a3b3601109bcc13bd9e3c6fff259138626c4",
+      "bytes": 15072,
+      "url": "https://crates.io/api/v1/crates/sys-locale/0.3.2/download"
+    },
+    {
       "name": "sysinfo-0.40.1.crate",
       "cache": "cargo/registry/cache/index.crates.io-1949cf8c6b5b557f/sysinfo-0.40.1.crate",
       "sha256": "0e8a3edbe0394ce115f3917a00349dd242be09eb5a091ed509eaf67b55cfb8a8",
       "bytes": 307849,
       "url": "https://crates.io/api/v1/crates/sysinfo/0.40.1/download"
+    },
+    {
+      "name": "tar-0.4.46.crate",
+      "cache": "cargo/registry/cache/index.crates.io-1949cf8c6b5b557f/tar-0.4.46.crate",
+      "sha256": "3f6221d9a6003c78398e3b239969f352578258df48c8eb051caadae0015bc840",
+      "bytes": 70809,
+      "url": "https://crates.io/api/v1/crates/tar/0.4.46/download"
+    },
+    {
+      "name": "target-features-0.1.6.crate",
+      "cache": "cargo/registry/cache/index.crates.io-1949cf8c6b5b557f/target-features-0.1.6.crate",
+      "sha256": "c1bbb9f3c5c463a01705937a24fdabc5047929ac764b2d5b9cf681c1f5041ed5",
+      "bytes": 18915,
+      "url": "https://crates.io/api/v1/crates/target-features/0.1.6/download"
     },
     {
       "name": "thiserror-1.0.69.crate",
@@ -1934,25 +2368,11 @@
       "url": "https://crates.io/api/v1/crates/tiff/0.11.3/download"
     },
     {
-      "name": "tiny-skia-0.11.4.crate",
-      "cache": "cargo/registry/cache/index.crates.io-1949cf8c6b5b557f/tiny-skia-0.11.4.crate",
-      "sha256": "83d13394d44dae3207b52a326c0c85a8bf87f1541f23b0d143811088497b09ab",
-      "bytes": 201082,
-      "url": "https://crates.io/api/v1/crates/tiny-skia/0.11.4/download"
-    },
-    {
       "name": "tiny-skia-0.12.0.crate",
       "cache": "cargo/registry/cache/index.crates.io-1949cf8c6b5b557f/tiny-skia-0.12.0.crate",
       "sha256": "47ffee5eaaf5527f630fb0e356b90ebdec84d5d18d937c5e440350f88c5a91ea",
       "bytes": 268071,
       "url": "https://crates.io/api/v1/crates/tiny-skia/0.12.0/download"
-    },
-    {
-      "name": "tiny-skia-path-0.11.4.crate",
-      "cache": "cargo/registry/cache/index.crates.io-1949cf8c6b5b557f/tiny-skia-path-0.11.4.crate",
-      "sha256": "9c9e7fc0c2e86a30b117d0462aa261b72b7a99b7ebd7deb3a14ceda95c5bdc93",
-      "bytes": 47764,
-      "url": "https://crates.io/api/v1/crates/tiny-skia-path/0.11.4/download"
     },
     {
       "name": "tiny-skia-path-0.12.0.crate",
@@ -1983,25 +2403,60 @@
       "url": "https://crates.io/api/v1/crates/tinyvec/1.13.3/download"
     },
     {
-      "name": "toml-1.1.6+spec-1.1.0.crate",
-      "cache": "cargo/registry/cache/index.crates.io-1949cf8c6b5b557f/toml-1.1.6+spec-1.1.0.crate",
-      "sha256": "920602543f0911ab71da12c50d59701da54c196d1a2bf5cb4b75667f137a406a",
-      "bytes": 55947,
-      "url": "https://crates.io/api/v1/crates/toml/1.1.6+spec-1.1.0/download"
+      "name": "toml-1.1.8+spec-1.1.0.crate",
+      "cache": "cargo/registry/cache/index.crates.io-1949cf8c6b5b557f/toml-1.1.8+spec-1.1.0.crate",
+      "sha256": "20489e00e4d8741d6be680764cc12e270655e375a20d1011e844a9c3379e678d",
+      "bytes": 56518,
+      "url": "https://crates.io/api/v1/crates/toml/1.1.8+spec-1.1.0/download"
     },
     {
-      "name": "toml_datetime-1.1.1+spec-1.1.0.crate",
-      "cache": "cargo/registry/cache/index.crates.io-1949cf8c6b5b557f/toml_datetime-1.1.1+spec-1.1.0.crate",
-      "sha256": "3165f65f62e28e0115a00b2ebdd37eb6f3b641855f9d636d3cd4103767159ad7",
-      "bytes": 17982,
-      "url": "https://crates.io/api/v1/crates/toml_datetime/1.1.1+spec-1.1.0/download"
+      "name": "toml_datetime-1.1.2+spec-1.1.0.crate",
+      "cache": "cargo/registry/cache/index.crates.io-1949cf8c6b5b557f/toml_datetime-1.1.2+spec-1.1.0.crate",
+      "sha256": "2b86d767906c6c42421dcba507eb9d203e779497710a47782a224bb871653053",
+      "bytes": 18204,
+      "url": "https://crates.io/api/v1/crates/toml_datetime/1.1.2+spec-1.1.0/download"
     },
     {
-      "name": "toml_parser-1.1.3+spec-1.1.0.crate",
-      "cache": "cargo/registry/cache/index.crates.io-1949cf8c6b5b557f/toml_parser-1.1.3+spec-1.1.0.crate",
-      "sha256": "1d38ac1cf9b95face32296c0a3ede1fdc270627c9d9c02a7274dd6d960dc4d56",
-      "bytes": 35888,
-      "url": "https://crates.io/api/v1/crates/toml_parser/1.1.3+spec-1.1.0/download"
+      "name": "toml_datetime-1.1.3+spec-1.1.0.crate",
+      "cache": "cargo/registry/cache/index.crates.io-1949cf8c6b5b557f/toml_datetime-1.1.3+spec-1.1.0.crate",
+      "sha256": "173f25c883cd2176a2d8212155638c0a60d484a9d84546d270866f40f56b6e49",
+      "bytes": 18227,
+      "url": "https://crates.io/api/v1/crates/toml_datetime/1.1.3+spec-1.1.0/download"
+    },
+    {
+      "name": "toml_edit-0.25.17+spec-1.1.0.crate",
+      "cache": "cargo/registry/cache/index.crates.io-1949cf8c6b5b557f/toml_edit-0.25.17+spec-1.1.0.crate",
+      "sha256": "e3641d5bbb5349a79e1020a242d251efbc546ad8048d133958323ce9c40a9c9c",
+      "bytes": 68812,
+      "url": "https://crates.io/api/v1/crates/toml_edit/0.25.17+spec-1.1.0/download"
+    },
+    {
+      "name": "toml_edit-0.25.19+spec-1.1.0.crate",
+      "cache": "cargo/registry/cache/index.crates.io-1949cf8c6b5b557f/toml_edit-0.25.19+spec-1.1.0.crate",
+      "sha256": "dd43688c4858d7264ae1cf9a9f874a67c3feb74a883b1cd7bebd6a4ea8307218",
+      "bytes": 69036,
+      "url": "https://crates.io/api/v1/crates/toml_edit/0.25.19+spec-1.1.0/download"
+    },
+    {
+      "name": "toml_parser-1.1.5+spec-1.1.0.crate",
+      "cache": "cargo/registry/cache/index.crates.io-1949cf8c6b5b557f/toml_parser-1.1.5+spec-1.1.0.crate",
+      "sha256": "baa693a8032d7e1cada7d0041e96126df243179ff061456783ac7f12bda4744c",
+      "bytes": 36159,
+      "url": "https://crates.io/api/v1/crates/toml_parser/1.1.5+spec-1.1.0/download"
+    },
+    {
+      "name": "toml_parser-1.1.7+spec-1.1.0.crate",
+      "cache": "cargo/registry/cache/index.crates.io-1949cf8c6b5b557f/toml_parser-1.1.7+spec-1.1.0.crate",
+      "sha256": "0bb28d6e049a9766c3bd91a8326e6179f5b132dec87906bb97018ef7a2f3431a",
+      "bytes": 36690,
+      "url": "https://crates.io/api/v1/crates/toml_parser/1.1.7+spec-1.1.0/download"
+    },
+    {
+      "name": "toml_writer-1.2.0+spec-1.1.0.crate",
+      "cache": "cargo/registry/cache/index.crates.io-1949cf8c6b5b557f/toml_writer-1.2.0+spec-1.1.0.crate",
+      "sha256": "009dbb7700f11c55ef83aebbe4c0e9cf1f1ac0844bd8d6f00dc38f302026e13a",
+      "bytes": 19388,
+      "url": "https://crates.io/api/v1/crates/toml_writer/1.2.0+spec-1.1.0/download"
     },
     {
       "name": "tracing-0.1.44.crate",
@@ -2032,11 +2487,11 @@
       "url": "https://crates.io/api/v1/crates/ttf-parser/0.25.1/download"
     },
     {
-      "name": "twox-hash-2.1.4.crate",
-      "cache": "cargo/registry/cache/index.crates.io-1949cf8c6b5b557f/twox-hash-2.1.4.crate",
-      "sha256": "5283634e518fe9e82c7b20520bb4bc209009fd16c82077c802f8111ecbb0117a",
-      "bytes": 37026,
-      "url": "https://crates.io/api/v1/crates/twox-hash/2.1.4/download"
+      "name": "typed-path-0.13.0.crate",
+      "cache": "cargo/registry/cache/index.crates.io-1949cf8c6b5b557f/typed-path-0.13.0.crate",
+      "sha256": "9ce898823d8cd0f028662d2f349694b1af0a5cc9be83f1d213a00d3147445e1e",
+      "bytes": 122136,
+      "url": "https://crates.io/api/v1/crates/typed-path/0.13.0/download"
     },
     {
       "name": "typenum-1.20.1.crate",
@@ -2051,20 +2506,6 @@
       "sha256": "5c1cb5db39152898a79168971543b1cb5020dff7fe43c8dc468b0885f5e29df5",
       "bytes": 58300,
       "url": "https://crates.io/api/v1/crates/unicode-bidi/0.3.18/download"
-    },
-    {
-      "name": "unicode-bidi-mirroring-0.4.0.crate",
-      "cache": "cargo/registry/cache/index.crates.io-1949cf8c6b5b557f/unicode-bidi-mirroring-0.4.0.crate",
-      "sha256": "5dfa6e8c60bb66d49db113e0125ee8711b7647b5579dc7f5f19c42357ed039fe",
-      "bytes": 8169,
-      "url": "https://crates.io/api/v1/crates/unicode-bidi-mirroring/0.4.0/download"
-    },
-    {
-      "name": "unicode-ccc-0.4.0.crate",
-      "cache": "cargo/registry/cache/index.crates.io-1949cf8c6b5b557f/unicode-ccc-0.4.0.crate",
-      "sha256": "ce61d488bcdc9bc8b5d1772c404828b17fc481c0a582b5581e95fb233aef503e",
-      "bytes": 8942,
-      "url": "https://crates.io/api/v1/crates/unicode-ccc/0.4.0/download"
     },
     {
       "name": "unicode-general-category-1.1.0.crate",
@@ -2116,11 +2557,25 @@
       "url": "https://crates.io/api/v1/crates/unicode-properties/0.1.4/download"
     },
     {
+      "name": "unicode-properties-0.1.5.crate",
+      "cache": "cargo/registry/cache/index.crates.io-1949cf8c6b5b557f/unicode-properties-0.1.5.crate",
+      "sha256": "993ad287eb20e8ba755312801cfe1413e0f25d604075863acaddca10b04c1833",
+      "bytes": 40636,
+      "url": "https://crates.io/api/v1/crates/unicode-properties/0.1.5/download"
+    },
+    {
       "name": "unicode-script-0.5.8.crate",
       "cache": "cargo/registry/cache/index.crates.io-1949cf8c6b5b557f/unicode-script-0.5.8.crate",
       "sha256": "383ad40bb927465ec0ce7720e033cb4ca06912855fc35db31b5755d0de75b1ee",
       "bytes": 48253,
       "url": "https://crates.io/api/v1/crates/unicode-script/0.5.8/download"
+    },
+    {
+      "name": "unicode-script-0.5.9.crate",
+      "cache": "cargo/registry/cache/index.crates.io-1949cf8c6b5b557f/unicode-script-0.5.9.crate",
+      "sha256": "aa04c955db05429d464c74d495c1ee677e1866e783a4c3747f9c0cef7756cabf",
+      "bytes": 48814,
+      "url": "https://crates.io/api/v1/crates/unicode-script/0.5.9/download"
     },
     {
       "name": "unicode-segmentation-1.13.3.crate",
@@ -2137,11 +2592,46 @@
       "url": "https://crates.io/api/v1/crates/unicode-vo/0.1.0/download"
     },
     {
-      "name": "usvg-0.45.1.crate",
-      "cache": "cargo/registry/cache/index.crates.io-1949cf8c6b5b557f/usvg-0.45.1.crate",
-      "sha256": "80be9b06fbae3b8b303400ab20778c80bbaf338f563afe567cf3c9eea17b47ef",
-      "bytes": 136945,
-      "url": "https://crates.io/api/v1/crates/usvg/0.45.1/download"
+      "name": "untrusted-0.9.0.crate",
+      "cache": "cargo/registry/cache/index.crates.io-1949cf8c6b5b557f/untrusted-0.9.0.crate",
+      "sha256": "8ecb6da28b8a351d773b68d5825ac39017e680750f980f3a1a85cd8dd28a47c1",
+      "bytes": 14447,
+      "url": "https://crates.io/api/v1/crates/untrusted/0.9.0/download"
+    },
+    {
+      "name": "ureq-3.5.0.crate",
+      "cache": "cargo/registry/cache/index.crates.io-1949cf8c6b5b557f/ureq-3.5.0.crate",
+      "sha256": "cde93ff05758a36a851a398a772b0b79a82fbe3c186a46f2696baaeaf84c966b",
+      "bytes": 185417,
+      "url": "https://crates.io/api/v1/crates/ureq/3.5.0/download"
+    },
+    {
+      "name": "ureq-3.5.1.crate",
+      "cache": "cargo/registry/cache/index.crates.io-1949cf8c6b5b557f/ureq-3.5.1.crate",
+      "sha256": "e7be76686bdf7198002062423ca0d8cf9b75a27c8e1de804513b97e97b555d9d",
+      "bytes": 186237,
+      "url": "https://crates.io/api/v1/crates/ureq/3.5.1/download"
+    },
+    {
+      "name": "ureq-proto-0.6.5.crate",
+      "cache": "cargo/registry/cache/index.crates.io-1949cf8c6b5b557f/ureq-proto-0.6.5.crate",
+      "sha256": "841583fc36089d7d59419568ae157f43a5a03a2e5a81ba87c77d1596ef46e922",
+      "bytes": 72775,
+      "url": "https://crates.io/api/v1/crates/ureq-proto/0.6.5/download"
+    },
+    {
+      "name": "ureq-proto-0.7.1.crate",
+      "cache": "cargo/registry/cache/index.crates.io-1949cf8c6b5b557f/ureq-proto-0.7.1.crate",
+      "sha256": "622dce33c252115466d83f63e9744a18f12b4406aae51a01c15ad8fcf1185eb3",
+      "bytes": 74855,
+      "url": "https://crates.io/api/v1/crates/ureq-proto/0.7.1/download"
+    },
+    {
+      "name": "url-2.5.9.crate",
+      "cache": "cargo/registry/cache/index.crates.io-1949cf8c6b5b557f/url-2.5.9.crate",
+      "sha256": "f00cd2407bb42c0ef17be88d4cf020f5cceffd121665bac9b8b9493a369b3b1a",
+      "bytes": 89968,
+      "url": "https://crates.io/api/v1/crates/url/2.5.9/download"
     },
     {
       "name": "usvg-0.48.1.crate",
@@ -2151,6 +2641,27 @@
       "url": "https://crates.io/api/v1/crates/usvg/0.48.1/download"
     },
     {
+      "name": "utf16_iter-1.0.5.crate",
+      "cache": "cargo/registry/cache/index.crates.io-1949cf8c6b5b557f/utf16_iter-1.0.5.crate",
+      "sha256": "c8232dd3cdaed5356e0f716d285e4b40b932ac434100fe9b7e0e8e935b9e6246",
+      "bytes": 9736,
+      "url": "https://crates.io/api/v1/crates/utf16_iter/1.0.5/download"
+    },
+    {
+      "name": "utf16_iter-1.1.0.crate",
+      "cache": "cargo/registry/cache/index.crates.io-1949cf8c6b5b557f/utf16_iter-1.1.0.crate",
+      "sha256": "1c7de35d9d8757dbc1f5125dc8b51438c68b4430546a735c3a9b91aaaaf9a18a",
+      "bytes": 11267,
+      "url": "https://crates.io/api/v1/crates/utf16_iter/1.1.0/download"
+    },
+    {
+      "name": "utf8-zero-0.8.1.crate",
+      "cache": "cargo/registry/cache/index.crates.io-1949cf8c6b5b557f/utf8-zero-0.8.1.crate",
+      "sha256": "b8c0a043c9540bae7c578c88f91dda8bd82e59ae27c21baca69c8b191aaf5a6e",
+      "bytes": 13984,
+      "url": "https://crates.io/api/v1/crates/utf8-zero/0.8.1/download"
+    },
+    {
       "name": "utf8_iter-1.0.4.crate",
       "cache": "cargo/registry/cache/index.crates.io-1949cf8c6b5b557f/utf8_iter-1.0.4.crate",
       "sha256": "b6c140620e7ffbb22c2dee59cafe6084a59b5ffc27a8859a5f0d494b5d52b6be",
@@ -2158,11 +2669,32 @@
       "url": "https://crates.io/api/v1/crates/utf8_iter/1.0.4/download"
     },
     {
-      "name": "uuid-1.27.0.crate",
-      "cache": "cargo/registry/cache/index.crates.io-1949cf8c6b5b557f/uuid-1.27.0.crate",
-      "sha256": "97277d36b9c3ace13e58fa6e753f8b0bbbf302a18dd193240d70f9e29681059a",
-      "bytes": 66335,
-      "url": "https://crates.io/api/v1/crates/uuid/1.27.0/download"
+      "name": "utf8_iter-1.1.0.crate",
+      "cache": "cargo/registry/cache/index.crates.io-1949cf8c6b5b557f/utf8_iter-1.1.0.crate",
+      "sha256": "af3bd9d3e571c26fcce9d033b87ea5ab061b8d2ffe9b7a5675d810d68f03edf0",
+      "bytes": 14981,
+      "url": "https://crates.io/api/v1/crates/utf8_iter/1.1.0/download"
+    },
+    {
+      "name": "utf_types-1.0.0.crate",
+      "cache": "cargo/registry/cache/index.crates.io-1949cf8c6b5b557f/utf_types-1.0.0.crate",
+      "sha256": "3a3b425286980a367278453f3b6d28cdcb134b574e5a35824a6ff5eebad50bb6",
+      "bytes": 19371,
+      "url": "https://crates.io/api/v1/crates/utf_types/1.0.0/download"
+    },
+    {
+      "name": "uuid-1.28.0.crate",
+      "cache": "cargo/registry/cache/index.crates.io-1949cf8c6b5b557f/uuid-1.28.0.crate",
+      "sha256": "7cc1186384beb7dd8eedea376413fd654937285ea6c9cfbb928dc3043ea4b606",
+      "bytes": 67313,
+      "url": "https://crates.io/api/v1/crates/uuid/1.28.0/download"
+    },
+    {
+      "name": "uuid-1.29.2.crate",
+      "cache": "cargo/registry/cache/index.crates.io-1949cf8c6b5b557f/uuid-1.29.2.crate",
+      "sha256": "bed99139f7dac9b5cfe5f17be4d66dc7079a34dee1d74bcc77217119240e267c",
+      "bytes": 69968,
+      "url": "https://crates.io/api/v1/crates/uuid/1.29.2/download"
     },
     {
       "name": "vello_common-0.2.0.crate",
@@ -2186,32 +2718,39 @@
       "url": "https://crates.io/api/v1/crates/version_check/0.9.5/download"
     },
     {
-      "name": "wasmi-2.0.0.crate",
-      "cache": "cargo/registry/cache/index.crates.io-1949cf8c6b5b557f/wasmi-2.0.0.crate",
-      "sha256": "78693fcdd618e0fc34af59c6b8efa9ac5d58c68df940beff4bedddb6acfe7c27",
-      "bytes": 300979,
-      "url": "https://crates.io/api/v1/crates/wasmi/2.0.0/download"
+      "name": "walkdir-2.5.0.crate",
+      "cache": "cargo/registry/cache/index.crates.io-1949cf8c6b5b557f/walkdir-2.5.0.crate",
+      "sha256": "29790946404f91d9c5d06f9874efddea1dc06c5efe94541a7d6863108e3a5e4b",
+      "bytes": 23951,
+      "url": "https://crates.io/api/v1/crates/walkdir/2.5.0/download"
     },
     {
-      "name": "wasmi_collections-2.0.0.crate",
-      "cache": "cargo/registry/cache/index.crates.io-1949cf8c6b5b557f/wasmi_collections-2.0.0.crate",
-      "sha256": "8a8be2aa467cf2d29e96ff759472c36eeb44a3c81c67fc9cb76c9a24c519c557",
-      "bytes": 26085,
-      "url": "https://crates.io/api/v1/crates/wasmi_collections/2.0.0/download"
+      "name": "wasmi-2.0.5.crate",
+      "cache": "cargo/registry/cache/index.crates.io-1949cf8c6b5b557f/wasmi-2.0.5.crate",
+      "sha256": "406e07c65b4c51dfeea29dda06f71ea75e1ae25b94bace2796c49ccfac6e09fe",
+      "bytes": 306307,
+      "url": "https://crates.io/api/v1/crates/wasmi/2.0.5/download"
     },
     {
-      "name": "wasmi_core-2.0.0.crate",
-      "cache": "cargo/registry/cache/index.crates.io-1949cf8c6b5b557f/wasmi_core-2.0.0.crate",
-      "sha256": "69372d5fda3ea3d1e0aa6603c7888110e0187e88ea17cd8fc2e2df0a0e1f37fa",
-      "bytes": 52091,
-      "url": "https://crates.io/api/v1/crates/wasmi_core/2.0.0/download"
+      "name": "wasmi_collections-2.0.5.crate",
+      "cache": "cargo/registry/cache/index.crates.io-1949cf8c6b5b557f/wasmi_collections-2.0.5.crate",
+      "sha256": "11dbb1e7017984d2592ffd5f9b2f9bf8ed7b7b23ec156d3642600d69bd5e92c2",
+      "bytes": 26093,
+      "url": "https://crates.io/api/v1/crates/wasmi_collections/2.0.5/download"
     },
     {
-      "name": "wasmi_ir-2.0.0.crate",
-      "cache": "cargo/registry/cache/index.crates.io-1949cf8c6b5b557f/wasmi_ir-2.0.0.crate",
-      "sha256": "8f17b774caa13c618c7244f1ee51fe23c5e7b8538a471fa46d9949779758aed6",
-      "bytes": 37055,
-      "url": "https://crates.io/api/v1/crates/wasmi_ir/2.0.0/download"
+      "name": "wasmi_core-2.0.5.crate",
+      "cache": "cargo/registry/cache/index.crates.io-1949cf8c6b5b557f/wasmi_core-2.0.5.crate",
+      "sha256": "dff91fd40890cd8320b85e33c8fcb0568da7c50faef718d193aa4415c68e4e91",
+      "bytes": 53192,
+      "url": "https://crates.io/api/v1/crates/wasmi_core/2.0.5/download"
+    },
+    {
+      "name": "wasmi_ir-2.0.5.crate",
+      "cache": "cargo/registry/cache/index.crates.io-1949cf8c6b5b557f/wasmi_ir-2.0.5.crate",
+      "sha256": "98aba37942d3cdf12c2abfa986dd4f7f7c47bec56c6d2e550cff86b5c27e0d5a",
+      "bytes": 37050,
+      "url": "https://crates.io/api/v1/crates/wasmi_ir/2.0.5/download"
     },
     {
       "name": "wasmparser-0.228.0.crate",
@@ -2226,6 +2765,13 @@
       "sha256": "5a6580f308b1fad9207618087a65c04e7a10bc77e02c8e84e9b00dd4b12fa0bb",
       "bytes": 18026,
       "url": "https://crates.io/api/v1/crates/web-time/1.1.0/download"
+    },
+    {
+      "name": "webpki-roots-1.0.12.crate",
+      "cache": "cargo/registry/cache/index.crates.io-1949cf8c6b5b557f/webpki-roots-1.0.12.crate",
+      "sha256": "7265c9301c16a8711c992c2d8da90ee77ef54b1ed51482d6dfeb00dc756b1297",
+      "bytes": 200391,
+      "url": "https://crates.io/api/v1/crates/webpki-roots/1.0.12/download"
     },
     {
       "name": "weezl-0.1.12.crate",
@@ -2254,6 +2800,13 @@
       "sha256": "5c839a674fcd7a98952e593242ea400abe93992746761e38641405d28b00f419",
       "bytes": 1200382,
       "url": "https://crates.io/api/v1/crates/winapi/0.3.9/download"
+    },
+    {
+      "name": "winapi-util-0.1.11.crate",
+      "cache": "cargo/registry/cache/index.crates.io-1949cf8c6b5b557f/winapi-util-0.1.11.crate",
+      "sha256": "c2a7b1c03c876122aa43f3020e6c3c3ee5c05081c9a00739faf7503aeba10d22",
+      "bytes": 13368,
+      "url": "https://crates.io/api/v1/crates/winapi-util/0.1.11/download"
     },
     {
       "name": "windows-0.62.2.crate",
@@ -2333,11 +2886,67 @@
       "url": "https://crates.io/api/v1/crates/windows-strings/0.5.1/download"
     },
     {
+      "name": "windows-sys-0.52.0.crate",
+      "cache": "cargo/registry/cache/index.crates.io-1949cf8c6b5b557f/windows-sys-0.52.0.crate",
+      "sha256": "282be5f36a8ce781fad8c8ae18fa3f9beff57ec1b52cb3de0789201425d9a33d",
+      "bytes": 2576877,
+      "url": "https://crates.io/api/v1/crates/windows-sys/0.52.0/download"
+    },
+    {
+      "name": "windows-sys-0.59.0.crate",
+      "cache": "cargo/registry/cache/index.crates.io-1949cf8c6b5b557f/windows-sys-0.59.0.crate",
+      "sha256": "1e38bc4d79ed67fd075bcc251a1c39b32a1776bbe92e5bef1f0bf1f8c531853b",
+      "bytes": 2387323,
+      "url": "https://crates.io/api/v1/crates/windows-sys/0.59.0/download"
+    },
+    {
+      "name": "windows-sys-0.60.2.crate",
+      "cache": "cargo/registry/cache/index.crates.io-1949cf8c6b5b557f/windows-sys-0.60.2.crate",
+      "sha256": "f2f500e4d28234f72040990ec9d39e3a6b950f9f22d3dba18416c35882612bcb",
+      "bytes": 2518479,
+      "url": "https://crates.io/api/v1/crates/windows-sys/0.60.2/download"
+    },
+    {
+      "name": "windows-sys-0.61.2.crate",
+      "cache": "cargo/registry/cache/index.crates.io-1949cf8c6b5b557f/windows-sys-0.61.2.crate",
+      "sha256": "ae137229bcbd6cdf0f7b80a31df61766145077ddf49416a728b02cb3921ff3fc",
+      "bytes": 2517186,
+      "url": "https://crates.io/api/v1/crates/windows-sys/0.61.2/download"
+    },
+    {
+      "name": "windows-targets-0.52.6.crate",
+      "cache": "cargo/registry/cache/index.crates.io-1949cf8c6b5b557f/windows-targets-0.52.6.crate",
+      "sha256": "9b724f72796e036ab90c1021d4780d4d3d648aca59e491e6b98e725b84e99973",
+      "bytes": 6403,
+      "url": "https://crates.io/api/v1/crates/windows-targets/0.52.6/download"
+    },
+    {
+      "name": "windows-targets-0.53.5.crate",
+      "cache": "cargo/registry/cache/index.crates.io-1949cf8c6b5b557f/windows-targets-0.53.5.crate",
+      "sha256": "4945f9f551b88e0d65f3db0bc25c33b8acea4d9e41163edf90dcd0b19f9069f3",
+      "bytes": 7126,
+      "url": "https://crates.io/api/v1/crates/windows-targets/0.53.5/download"
+    },
+    {
       "name": "windows-threading-0.2.1.crate",
       "cache": "cargo/registry/cache/index.crates.io-1949cf8c6b5b557f/windows-threading-0.2.1.crate",
       "sha256": "3949bd5b99cafdf1c7ca86b43ca564028dfe27d66958f2470940f73d86d75b37",
       "bytes": 9686,
       "url": "https://crates.io/api/v1/crates/windows-threading/0.2.1/download"
+    },
+    {
+      "name": "windows_x86_64_msvc-0.52.6.crate",
+      "cache": "cargo/registry/cache/index.crates.io-1949cf8c6b5b557f/windows_x86_64_msvc-0.52.6.crate",
+      "sha256": "589f6da84c646204747d1270a2a5661ea66ed1cced2631d546fdfb155959f9ec",
+      "bytes": 832564,
+      "url": "https://crates.io/api/v1/crates/windows_x86_64_msvc/0.52.6/download"
+    },
+    {
+      "name": "windows_x86_64_msvc-0.53.1.crate",
+      "cache": "cargo/registry/cache/index.crates.io-1949cf8c6b5b557f/windows_x86_64_msvc-0.53.1.crate",
+      "sha256": "d6bbff5f0aada427a1e5a6da5f1f98158182f26556f345ac9e04d36d0ebed650",
+      "bytes": 837950,
+      "url": "https://crates.io/api/v1/crates/windows_x86_64_msvc/0.53.1/download"
     },
     {
       "name": "winnow-1.0.4.crate",
@@ -2347,11 +2956,25 @@
       "url": "https://crates.io/api/v1/crates/winnow/1.0.4/download"
     },
     {
+      "name": "winnow-1.0.5.crate",
+      "cache": "cargo/registry/cache/index.crates.io-1949cf8c6b5b557f/winnow-1.0.5.crate",
+      "sha256": "8c3b93199df0ab874cdf0c6a94f0a0dc3423fe41f1cafb62b8bd7b1deb277aef",
+      "bytes": 188758,
+      "url": "https://crates.io/api/v1/crates/winnow/1.0.5/download"
+    },
+    {
       "name": "winsafe-0.0.29.crate",
       "cache": "cargo/registry/cache/index.crates.io-1949cf8c6b5b557f/winsafe-0.0.29.crate",
       "sha256": "9ef0ffc427f045c0cc9ebffd6f4f91153dcd2a1547b5c3c29ee3f541e16e95c6",
       "bytes": 609336,
       "url": "https://crates.io/api/v1/crates/winsafe/0.0.29/download"
+    },
+    {
+      "name": "winx-0.36.4.crate",
+      "cache": "cargo/registry/cache/index.crates.io-1949cf8c6b5b557f/winx-0.36.4.crate",
+      "sha256": "3f3fd376f71958b862e7afb20cfe5a22830e1963462f3a17f49d82a6c1d1f42d",
+      "bytes": 13838,
+      "url": "https://crates.io/api/v1/crates/winx/0.36.4/download"
     },
     {
       "name": "write-fonts-0.48.1.crate",
@@ -2361,11 +2984,25 @@
       "url": "https://crates.io/api/v1/crates/write-fonts/0.48.1/download"
     },
     {
+      "name": "write16-1.0.0.crate",
+      "cache": "cargo/registry/cache/index.crates.io-1949cf8c6b5b557f/write16-1.0.0.crate",
+      "sha256": "d1890f4022759daae28ed4fe62859b1236caebfc61ede2f63ed4e695f3f6d936",
+      "bytes": 7218,
+      "url": "https://crates.io/api/v1/crates/write16/1.0.0/download"
+    },
+    {
       "name": "writeable-0.6.4.crate",
       "cache": "cargo/registry/cache/index.crates.io-1949cf8c6b5b557f/writeable-0.6.4.crate",
       "sha256": "3ad82d2a33cdc9674dc7465672f271e096168fcdbe0f799d9e6db8c5892679dc",
       "bytes": 31222,
       "url": "https://crates.io/api/v1/crates/writeable/0.6.4/download"
+    },
+    {
+      "name": "wuff-0.2.10.crate",
+      "cache": "cargo/registry/cache/index.crates.io-1949cf8c6b5b557f/wuff-0.2.10.crate",
+      "sha256": "f6a992b57b3d1ee972b2e3fd9225e44793104d49818836dd812d5459187712dd",
+      "bytes": 27122,
+      "url": "https://crates.io/api/v1/crates/wuff/0.2.10/download"
     },
     {
       "name": "wuff-0.2.9.crate",
@@ -2389,6 +3026,13 @@
       "url": "https://crates.io/api/v1/crates/xmp-writer/0.3.3/download"
     },
     {
+      "name": "xxhash-rust-0.8.21.crate",
+      "cache": "cargo/registry/cache/index.crates.io-1949cf8c6b5b557f/xxhash-rust-0.8.21.crate",
+      "sha256": "40de123dbb523ebcc00d61ec01840ad192578afc378d859f3429caa38308fad5",
+      "bytes": 24141,
+      "url": "https://crates.io/api/v1/crates/xxhash-rust/0.8.21/download"
+    },
+    {
       "name": "yoke-0.8.3.crate",
       "cache": "cargo/registry/cache/index.crates.io-1949cf8c6b5b557f/yoke-0.8.3.crate",
       "sha256": "709fe23a0424b6a435d82152b1bd3fdfb0833487d5fa90d05d42762a9891fef5",
@@ -2403,25 +3047,11 @@
       "url": "https://crates.io/api/v1/crates/yoke/0.8.4/download"
     },
     {
-      "name": "yoke-derive-0.8.3.crate",
-      "cache": "cargo/registry/cache/index.crates.io-1949cf8c6b5b557f/yoke-derive-0.8.3.crate",
-      "sha256": "33811428bee40dbceb6d545e95754741d17a6aef9a4849f0fd62e2ba4f412a78",
-      "bytes": 15106,
-      "url": "https://crates.io/api/v1/crates/yoke-derive/0.8.3/download"
-    },
-    {
       "name": "yoke-derive-0.8.4.crate",
       "cache": "cargo/registry/cache/index.crates.io-1949cf8c6b5b557f/yoke-derive-0.8.4.crate",
       "sha256": "ec8ebde2db3681e8c9980cc27822030e68752690ddfa9473e739aeb4dbde6d71",
       "bytes": 15054,
       "url": "https://crates.io/api/v1/crates/yoke-derive/0.8.4/download"
-    },
-    {
-      "name": "zerocopy-0.8.59.crate",
-      "cache": "cargo/registry/cache/index.crates.io-1949cf8c6b5b557f/zerocopy-0.8.59.crate",
-      "sha256": "6df92bf3d9227be3d53173901ddbffac2babc27ae50f397776ffd6dc33f800cb",
-      "bytes": 287462,
-      "url": "https://crates.io/api/v1/crates/zerocopy/0.8.59/download"
     },
     {
       "name": "zerocopy-0.8.61.crate",
@@ -2436,13 +3066,6 @@
       "sha256": "e5fe1f8f1b06191a00962174c61aa5005e0bb391a6d80d07e24d115c01a92ed8",
       "bytes": 333272,
       "url": "https://crates.io/api/v1/crates/zerocopy/0.8.63/download"
-    },
-    {
-      "name": "zerocopy-derive-0.8.59.crate",
-      "cache": "cargo/registry/cache/index.crates.io-1949cf8c6b5b557f/zerocopy-derive-0.8.59.crate",
-      "sha256": "ac4f328cf2f05d084e496c3e9c3f33ed0a183656a16e1fcec4d464d8373aec82",
-      "bytes": 137212,
-      "url": "https://crates.io/api/v1/crates/zerocopy-derive/0.8.59/download"
     },
     {
       "name": "zerocopy-derive-0.8.61.crate",
@@ -2473,11 +3096,25 @@
       "url": "https://crates.io/api/v1/crates/zerofrom-derive/0.1.8/download"
     },
     {
+      "name": "zeroize-1.9.0.crate",
+      "cache": "cargo/registry/cache/index.crates.io-1949cf8c6b5b557f/zeroize-1.9.0.crate",
+      "sha256": "e13c156562582aa81c60cb29407084cdb54c4164760106ab78e6c5b0858cf64e",
+      "bytes": 24480,
+      "url": "https://crates.io/api/v1/crates/zeroize/1.9.0/download"
+    },
+    {
       "name": "zeroize-1.9.1.crate",
       "cache": "cargo/registry/cache/index.crates.io-1949cf8c6b5b557f/zeroize-1.9.1.crate",
       "sha256": "e13084392c5e4bc371903e2935a5eaeed24905a7511356b883835e18a78f6879",
       "bytes": 25043,
       "url": "https://crates.io/api/v1/crates/zeroize/1.9.1/download"
+    },
+    {
+      "name": "zeroize_derive-1.5.0.crate",
+      "cache": "cargo/registry/cache/index.crates.io-1949cf8c6b5b557f/zeroize_derive-1.5.0.crate",
+      "sha256": "3c50655cbb0fe3fc43170059e702f1ce5e19b84cec58dc87b037a09935c2f328",
+      "bytes": 12034,
+      "url": "https://crates.io/api/v1/crates/zeroize_derive/1.5.0/download"
     },
     {
       "name": "zerotrie-0.2.5.crate",
@@ -2515,18 +3152,25 @@
       "url": "https://crates.io/api/v1/crates/zerovec-derive/0.11.7/download"
     },
     {
-      "name": "zip-2.6.1.crate",
-      "cache": "cargo/registry/cache/index.crates.io-1949cf8c6b5b557f/zip-2.6.1.crate",
-      "sha256": "1dcb24d0152526ae49b9b96c1dcf71850ca1e0b882e4e28ed898a93c41334744",
-      "bytes": 112133,
-      "url": "https://crates.io/api/v1/crates/zip/2.6.1/download"
+      "name": "zip-9.1.0.crate",
+      "cache": "cargo/registry/cache/index.crates.io-1949cf8c6b5b557f/zip-9.1.0.crate",
+      "sha256": "2886b00003a72c4ccee3f42cfc34908d33b2508a74d827dc2a4244706475c704",
+      "bytes": 206058,
+      "url": "https://crates.io/api/v1/crates/zip/9.1.0/download"
     },
     {
-      "name": "zip-3.0.0.crate",
-      "cache": "cargo/registry/cache/index.crates.io-1949cf8c6b5b557f/zip-3.0.0.crate",
-      "sha256": "12598812502ed0105f607f941c386f43d441e00148fce9dec3ca5ffb0bde9308",
-      "bytes": 112450,
-      "url": "https://crates.io/api/v1/crates/zip/3.0.0/download"
+      "name": "zip-9.5.1.crate",
+      "cache": "cargo/registry/cache/index.crates.io-1949cf8c6b5b557f/zip-9.5.1.crate",
+      "sha256": "e3476fd497ac8af5b1ec7b51acab7bef380f7e8dd8e0487595bafd839417a302",
+      "bytes": 237963,
+      "url": "https://crates.io/api/v1/crates/zip/9.5.1/download"
+    },
+    {
+      "name": "zip-9.8.2.crate",
+      "cache": "cargo/registry/cache/index.crates.io-1949cf8c6b5b557f/zip-9.8.2.crate",
+      "sha256": "2d8dbe089cf6b0448b78f5fc50139ab5aaa40d08ac07cdc1baf2c13add35fcce",
+      "bytes": 261709,
+      "url": "https://crates.io/api/v1/crates/zip/9.8.2/download"
     },
     {
       "name": "zlib-rs-0.6.8.crate",
@@ -2550,20 +3194,6 @@
       "url": "https://crates.io/api/v1/crates/zopfli/0.8.3/download"
     },
     {
-      "name": "zopfli-0.8.4.crate",
-      "cache": "cargo/registry/cache/index.crates.io-1949cf8c6b5b557f/zopfli-0.8.4.crate",
-      "sha256": "aaf7fc5d30c28483d93805c4a5e12b05bbb52407fa67c5f8bd552374cd01fb11",
-      "bytes": 52551,
-      "url": "https://crates.io/api/v1/crates/zopfli/0.8.4/download"
-    },
-    {
-      "name": "zune-core-0.4.12.crate",
-      "cache": "cargo/registry/cache/index.crates.io-1949cf8c6b5b557f/zune-core-0.4.12.crate",
-      "sha256": "3f423a2c17029964870cfaabb1f13dfab7d092a62a29a89264f4d36990ca414a",
-      "bytes": 17355,
-      "url": "https://crates.io/api/v1/crates/zune-core/0.4.12/download"
-    },
-    {
       "name": "zune-core-0.5.3.crate",
       "cache": "cargo/registry/cache/index.crates.io-1949cf8c6b5b557f/zune-core-0.5.3.crate",
       "sha256": "d56377fd46368984a170bc5aac5567e52ca5da874caa60bea39fcbca78fb658b",
@@ -2571,18 +3201,18 @@
       "url": "https://crates.io/api/v1/crates/zune-core/0.5.3/download"
     },
     {
+      "name": "zune-core-0.5.4.crate",
+      "cache": "cargo/registry/cache/index.crates.io-1949cf8c6b5b557f/zune-core-0.5.4.crate",
+      "sha256": "c1a65ee146f41cb456b005bc898af3ab1495ded4ee61ac3637103f40ccacac18",
+      "bytes": 30963,
+      "url": "https://crates.io/api/v1/crates/zune-core/0.5.4/download"
+    },
+    {
       "name": "zune-inflate-0.2.54.crate",
       "cache": "cargo/registry/cache/index.crates.io-1949cf8c6b5b557f/zune-inflate-0.2.54.crate",
       "sha256": "73ab332fe2f6680068f3582b16a24f90ad7096d5d39b974d1c0aff0125116f02",
       "bytes": 37973,
       "url": "https://crates.io/api/v1/crates/zune-inflate/0.2.54/download"
-    },
-    {
-      "name": "zune-jpeg-0.4.21.crate",
-      "cache": "cargo/registry/cache/index.crates.io-1949cf8c6b5b557f/zune-jpeg-0.4.21.crate",
-      "sha256": "29ce2c8a9384ad323cf564b67da86e21d3cfdff87908bc1223ed5c99bc792713",
-      "bytes": 68268,
-      "url": "https://crates.io/api/v1/crates/zune-jpeg/0.4.21/download"
     },
     {
       "name": "zune-jpeg-0.5.15.crate",

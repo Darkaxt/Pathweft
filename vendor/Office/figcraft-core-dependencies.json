@@ -4,7 +4,7 @@
   "target": "x86_64-pc-windows-msvc",
   "edges": "normal,build",
   "scope": "Feature/target-selected build graph. Build-time packages are included; this is not a claim that all code is linked.",
-  "sourceLockSha256": "cdf47ee40dc617529648ab0746554de89451259ef85f31e90fcfab8d1de76da7",
+  "sourceLockSha256": "d0d6ba67a70e6c7ced11e7ff49918ec4668b0c72356134ece035d0a1a37799fa",
   "packages": [
     {
       "name": "adler2",
@@ -12,6 +12,34 @@
       "license": "0BSD OR MIT OR Apache-2.0",
       "source": "registry+https://github.com/rust-lang/crates.io-index",
       "checksum": "320119579fcad9c21884f5c4861d16174d0e06250625266f50fe6898340abefa"
+    },
+    {
+      "name": "alloc-no-stdlib",
+      "version": "2.0.4",
+      "license": "BSD-3-Clause",
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "checksum": "cc7bb162ec39d46ab1ca8c77bf72e890535becd1751bb45f64c597edb4c8c6b3"
+    },
+    {
+      "name": "alloc-no-stdlib",
+      "version": "3.0.0",
+      "license": "BSD-3-Clause",
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "checksum": "c2fb6cfd47bf496ff64095c20eaba0c201404ee38714d4142fcfa1dc334fcc7a"
+    },
+    {
+      "name": "alloc-stdlib",
+      "version": "0.2.4",
+      "license": "BSD-3-Clause",
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "checksum": "0e76a019e91224d279006ff972f1e984179a6e9feb050adba6ce8274aef23195"
+    },
+    {
+      "name": "alloc-stdlib",
+      "version": "0.3.0",
+      "license": "BSD-3-Clause",
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "checksum": "0b5c1865780388bfa186411ab5f247819487fc4864c6e9c3106611fa347586e1"
     },
     {
       "name": "archery",
@@ -42,6 +70,13 @@
       "checksum": "f2032f911046de80f0a198e0901378627c33f59ea0ac00e363d481118bd70a53"
     },
     {
+      "name": "bit_field",
+      "version": "0.10.4",
+      "license": "MIT OR Apache-2.0",
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "checksum": "cb2907cc03d08cdb1c6724ad0670ce67c4a71e1c45a6d7635224011714cfc4b1"
+    },
+    {
       "name": "bitflags",
       "version": "2.13.2",
       "license": "MIT OR Apache-2.0",
@@ -63,11 +98,18 @@
       "checksum": "d2f6c7dbe95a6ed67ad9f18e57daf93a2f034c524b99fd2b76d18fdfeb6660aa"
     },
     {
-      "name": "bumpalo",
-      "version": "3.20.3",
-      "license": "MIT OR Apache-2.0",
+      "name": "brotli-decompressor",
+      "version": "5.0.3",
+      "license": "BSD-3-Clause/MIT",
       "source": "registry+https://github.com/rust-lang/crates.io-index",
-      "checksum": "72f5acc6cb2ba439de613abc23857ec3d78374d8ed5ac84e9d11336e87da8649"
+      "checksum": "3a32acac15fe1967bc3986b2a6347dffc965602354ea6f450ad07e8bfd253583"
+    },
+    {
+      "name": "brotli-decompressor",
+      "version": "6.3.2",
+      "license": "BSD-3-Clause/MIT",
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "checksum": "cc031cd87c6529082b0b65c604e86af0ed7744841b17ccfe60b1e31fa606179e"
     },
     {
       "name": "bytemuck",
@@ -98,6 +140,13 @@
       "checksum": "4e7648175b45a9a48536d676f68d918270699102aa8dab5496df06904c914600"
     },
     {
+      "name": "chrono",
+      "version": "0.4.45",
+      "license": "MIT OR Apache-2.0",
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "checksum": "1aa79e62e7697b8e29b513a68abacf485adcd1fe8284a4316c5ae868e6633327"
+    },
+    {
       "name": "color_quant",
       "version": "1.1.0",
       "license": "MIT",
@@ -110,6 +159,13 @@
       "license": "Apache-2.0 OR MIT",
       "source": "registry+https://github.com/rust-lang/crates.io-index",
       "checksum": "a6ef517f0926dd24a1582492c791b6a4818a4d94e789a334894aa15b0d12f55c"
+    },
+    {
+      "name": "constant_time_eq",
+      "version": "0.6.2",
+      "license": "CC0-1.0 OR MIT-0 OR Apache-2.0",
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "checksum": "144e7f1de087984240b7816d47f698b414979faa6f40839c5b86d6bd47db57b7"
     },
     {
       "name": "cpufeatures",
@@ -126,10 +182,172 @@
       "checksum": "5ca28b0ae3115b884660db4118d803791fd6756b6e88f39c0f3f7859060d7566"
     },
     {
+      "name": "craft-audio",
+      "version": "0.1.0",
+      "license": "MIT OR Apache-2.0",
+      "source": "git+https://github.com/storytold/craft-libs?rev=6086036ba1adcaca4dc460da2810a870b02a837a#6086036ba1adcaca4dc460da2810a870b02a837a"
+    },
+    {
+      "name": "craft-cms",
+      "version": "0.1.0",
+      "license": "MIT OR Apache-2.0",
+      "source": "git+https://github.com/storytold/craft-libs?rev=6086036ba1adcaca4dc460da2810a870b02a837a#6086036ba1adcaca4dc460da2810a870b02a837a"
+    },
+    {
+      "name": "craft-color",
+      "version": "0.1.0",
+      "license": "MIT OR Apache-2.0",
+      "source": "git+https://github.com/storytold/craft-libs?rev=6086036ba1adcaca4dc460da2810a870b02a837a#6086036ba1adcaca4dc460da2810a870b02a837a"
+    },
+    {
+      "name": "craft-color-transform",
+      "version": "0.1.0",
+      "license": "MIT OR Apache-2.0",
+      "source": "git+https://github.com/storytold/craft-libs?rev=6086036ba1adcaca4dc460da2810a870b02a837a#6086036ba1adcaca4dc460da2810a870b02a837a"
+    },
+    {
+      "name": "craft-crop-geom",
+      "version": "0.1.0",
+      "license": "MIT OR Apache-2.0",
+      "source": "git+https://github.com/storytold/craft-libs?rev=6086036ba1adcaca4dc460da2810a870b02a837a#6086036ba1adcaca4dc460da2810a870b02a837a"
+    },
+    {
+      "name": "craft-crw",
+      "version": "0.1.0",
+      "license": "MIT OR Apache-2.0",
+      "source": "git+https://github.com/storytold/craft-libs?rev=6086036ba1adcaca4dc460da2810a870b02a837a#6086036ba1adcaca4dc460da2810a870b02a837a"
+    },
+    {
+      "name": "craft-dds",
+      "version": "0.1.0",
+      "license": "MIT OR Apache-2.0",
+      "source": "git+https://github.com/storytold/craft-libs?rev=6086036ba1adcaca4dc460da2810a870b02a837a#6086036ba1adcaca4dc460da2810a870b02a837a"
+    },
+    {
+      "name": "craft-develop",
+      "version": "0.1.0",
+      "license": "MIT OR Apache-2.0",
+      "source": "git+https://github.com/storytold/craft-libs?rev=6086036ba1adcaca4dc460da2810a870b02a837a#6086036ba1adcaca4dc460da2810a870b02a837a"
+    },
+    {
+      "name": "craft-develop-model",
+      "version": "0.1.0",
+      "license": "MIT OR Apache-2.0",
+      "source": "git+https://github.com/storytold/craft-libs?rev=6086036ba1adcaca4dc460da2810a870b02a837a#6086036ba1adcaca4dc460da2810a870b02a837a"
+    },
+    {
+      "name": "craft-fig",
+      "version": "0.1.0",
+      "license": "MIT OR Apache-2.0",
+      "source": "git+https://github.com/storytold/craft-libs?rev=6086036ba1adcaca4dc460da2810a870b02a837a#6086036ba1adcaca4dc460da2810a870b02a837a"
+    },
+    {
+      "name": "craft-figcraft-format",
+      "version": "0.1.0",
+      "license": "MIT OR Apache-2.0",
+      "source": "git+https://github.com/storytold/craft-libs?rev=6086036ba1adcaca4dc460da2810a870b02a837a#6086036ba1adcaca4dc460da2810a870b02a837a"
+    },
+    {
+      "name": "craft-figma-rest",
+      "version": "0.1.0",
+      "license": "MIT OR Apache-2.0",
+      "source": "git+https://github.com/storytold/craft-libs?rev=6086036ba1adcaca4dc460da2810a870b02a837a#6086036ba1adcaca4dc460da2810a870b02a837a"
+    },
+    {
       "name": "craft-font-catalog",
       "version": "0.1.0",
       "license": "MIT OR Apache-2.0",
-      "source": "git+https://github.com/storytold/craft-libs?rev=e11f9d9aebea5f6b8e74643c1ea1ed172ba5f545#e11f9d9aebea5f6b8e74643c1ea1ed172ba5f545"
+      "source": "git+https://github.com/storytold/craft-libs?rev=6086036ba1adcaca4dc460da2810a870b02a837a#6086036ba1adcaca4dc460da2810a870b02a837a"
+    },
+    {
+      "name": "craft-font-os-windows",
+      "version": "0.1.0",
+      "license": "MIT OR Apache-2.0",
+      "source": "git+https://github.com/storytold/craft-libs?rev=6086036ba1adcaca4dc460da2810a870b02a837a#6086036ba1adcaca4dc460da2810a870b02a837a"
+    },
+    {
+      "name": "craft-gif",
+      "version": "0.1.0",
+      "license": "MIT OR Apache-2.0",
+      "source": "git+https://github.com/storytold/craft-libs?rev=6086036ba1adcaca4dc460da2810a870b02a837a#6086036ba1adcaca4dc460da2810a870b02a837a"
+    },
+    {
+      "name": "craft-heif",
+      "version": "0.1.0",
+      "license": "MIT OR Apache-2.0",
+      "source": "git+https://github.com/storytold/craft-libs?rev=6086036ba1adcaca4dc460da2810a870b02a837a#6086036ba1adcaca4dc460da2810a870b02a837a"
+    },
+    {
+      "name": "craft-image-codecs",
+      "version": "0.1.0",
+      "license": "MIT OR Apache-2.0",
+      "source": "git+https://github.com/storytold/craft-libs?rev=6086036ba1adcaca4dc460da2810a870b02a837a#6086036ba1adcaca4dc460da2810a870b02a837a"
+    },
+    {
+      "name": "craft-jpeg",
+      "version": "0.1.0",
+      "license": "MIT OR Apache-2.0",
+      "source": "git+https://github.com/storytold/craft-libs?rev=6086036ba1adcaca4dc460da2810a870b02a837a#6086036ba1adcaca4dc460da2810a870b02a837a"
+    },
+    {
+      "name": "craft-kiwi",
+      "version": "0.1.0",
+      "license": "MIT OR Apache-2.0",
+      "source": "git+https://github.com/storytold/craft-libs?rev=6086036ba1adcaca4dc460da2810a870b02a837a#6086036ba1adcaca4dc460da2810a870b02a837a"
+    },
+    {
+      "name": "craft-media",
+      "version": "0.1.0",
+      "license": "MIT OR Apache-2.0",
+      "source": "git+https://github.com/storytold/craft-libs?rev=6086036ba1adcaca4dc460da2810a870b02a837a#6086036ba1adcaca4dc460da2810a870b02a837a"
+    },
+    {
+      "name": "craft-metadata",
+      "version": "0.1.0",
+      "license": "MIT OR Apache-2.0",
+      "source": "git+https://github.com/storytold/craft-libs?rev=6086036ba1adcaca4dc460da2810a870b02a837a#6086036ba1adcaca4dc460da2810a870b02a837a"
+    },
+    {
+      "name": "craft-penpot",
+      "version": "0.1.0",
+      "license": "MIT OR Apache-2.0",
+      "source": "git+https://github.com/storytold/craft-libs?rev=6086036ba1adcaca4dc460da2810a870b02a837a#6086036ba1adcaca4dc460da2810a870b02a837a"
+    },
+    {
+      "name": "craft-raw",
+      "version": "0.1.0",
+      "license": "MIT OR Apache-2.0",
+      "source": "git+https://github.com/storytold/craft-libs?rev=6086036ba1adcaca4dc460da2810a870b02a837a#6086036ba1adcaca4dc460da2810a870b02a837a"
+    },
+    {
+      "name": "craft-sketch",
+      "version": "0.1.0",
+      "license": "MIT OR Apache-2.0",
+      "source": "git+https://github.com/storytold/craft-libs?rev=6086036ba1adcaca4dc460da2810a870b02a837a#6086036ba1adcaca4dc460da2810a870b02a837a"
+    },
+    {
+      "name": "craft-tiff",
+      "version": "0.1.0",
+      "license": "MIT OR Apache-2.0",
+      "source": "git+https://github.com/storytold/craft-libs?rev=6086036ba1adcaca4dc460da2810a870b02a837a#6086036ba1adcaca4dc460da2810a870b02a837a"
+    },
+    {
+      "name": "craft-video",
+      "version": "0.1.0",
+      "license": "MIT OR Apache-2.0",
+      "source": "git+https://github.com/storytold/craft-libs?rev=6086036ba1adcaca4dc460da2810a870b02a837a#6086036ba1adcaca4dc460da2810a870b02a837a"
+    },
+    {
+      "name": "craft-xml",
+      "version": "0.1.0",
+      "license": "MIT OR Apache-2.0",
+      "source": "git+https://github.com/storytold/craft-libs?rev=6086036ba1adcaca4dc460da2810a870b02a837a#6086036ba1adcaca4dc460da2810a870b02a837a"
+    },
+    {
+      "name": "craft-zip",
+      "version": "0.1.0",
+      "license": "MIT OR Apache-2.0",
+      "source": "git+https://github.com/storytold/craft-libs?rev=6086036ba1adcaca4dc460da2810a870b02a837a#6086036ba1adcaca4dc460da2810a870b02a837a"
     },
     {
       "name": "crc32fast",
@@ -209,6 +427,13 @@
       "checksum": "00d174d5400e5e8fd687ad1049e2f578285fa914201b1af7e8b112a4546bd826"
     },
     {
+      "name": "exr",
+      "version": "1.74.3",
+      "license": "BSD-3-Clause",
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "checksum": "cb29d0be702adf92c645d9b2f93472906ba83d400e59f98adb3770ce5c18c2f6"
+    },
+    {
       "name": "fax",
       "version": "0.2.7",
       "license": "MIT",
@@ -223,43 +448,50 @@
       "checksum": "1e6853b52649d4ac5c0bd02320cddc5ba956bdb407c4b75a2c6b75bf51500f8c"
     },
     {
+      "name": "fearless_simd",
+      "version": "0.4.1",
+      "license": "Apache-2.0 OR MIT",
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "checksum": "b97b65636e5b9ef369943878ac74335ba1c55c1cb6adbf1e2c293c624248d693"
+    },
+    {
       "name": "figcraft-color",
-      "version": "0.15.1",
+      "version": "0.21.0",
       "license": "MIT OR Apache-2.0"
     },
     {
       "name": "figcraft-doc",
-      "version": "0.15.1",
+      "version": "0.21.0",
       "license": "MIT OR Apache-2.0"
     },
     {
       "name": "figcraft-format",
-      "version": "0.15.1",
+      "version": "0.21.0",
       "license": "MIT OR Apache-2.0"
     },
     {
       "name": "figcraft-geom",
-      "version": "0.15.1",
+      "version": "0.21.0",
       "license": "MIT OR Apache-2.0"
     },
     {
       "name": "figcraft-layout",
-      "version": "0.15.1",
+      "version": "0.21.0",
       "license": "MIT OR Apache-2.0"
     },
     {
       "name": "figcraft-pathops",
-      "version": "0.15.1",
+      "version": "0.21.0",
       "license": "MIT OR Apache-2.0"
     },
     {
       "name": "figcraft-render",
-      "version": "0.15.1",
+      "version": "0.21.0",
       "license": "MIT OR Apache-2.0"
     },
     {
       "name": "figcraft-text",
-      "version": "0.15.1",
+      "version": "0.21.0",
       "license": "MIT OR Apache-2.0"
     },
     {
@@ -298,6 +530,13 @@
       "checksum": "85649ca51fd72272d7821adaf274ad91c288277713d9c18820d8499a7ff69e9a"
     },
     {
+      "name": "getrandom",
+      "version": "0.4.3",
+      "license": "MIT OR Apache-2.0",
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "checksum": "300e883d756b2e4ec94e02791f39b04b522276138852cfc41d9fb7e904106099"
+    },
+    {
       "name": "gif",
       "version": "0.14.2",
       "license": "MIT OR Apache-2.0",
@@ -324,6 +563,20 @@
       "license": "MIT OR Apache-2.0",
       "source": "registry+https://github.com/rust-lang/crates.io-index",
       "checksum": "ed5909b6e89a2db4456e54cd5f673791d7eca6732202bbf2a9cc504fe2f9b84a"
+    },
+    {
+      "name": "hayro-jpeg2000",
+      "version": "0.3.5",
+      "license": "Apache-2.0 OR MIT",
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "checksum": "c75ab947623ef4ccaa7acf0579edf7cbb5a73838e3839a7be73335e522f433a1"
+    },
+    {
+      "name": "heic-rs",
+      "version": "0.1.4",
+      "license": "MIT OR Apache-2.0",
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "checksum": "8883c3bfa6b4ff19a40e52a6dc051c5612cbe21bf408fc6d4875e8dfd777cb66"
     },
     {
       "name": "hybrid-array",
@@ -424,11 +677,116 @@
       "checksum": "8f42a60cbdf9a97f5d2305f08a87dc4e09308d1276d28c869c684d7777685682"
     },
     {
+      "name": "jpeg-encoder",
+      "version": "0.7.1",
+      "license": "(MIT OR Apache-2.0) AND IJG",
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "checksum": "a0370574b86f7eca156b9f298392b5e69a23f8c86f3f865add60bbc2e79467a6"
+    },
+    {
+      "name": "jxl-bitstream",
+      "version": "1.1.0",
+      "license": "MIT OR Apache-2.0",
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "checksum": "b480e752277e29eb4054f69546887a9b84656fe78c08f54ba5850ced98a378fe"
+    },
+    {
+      "name": "jxl-coding",
+      "version": "1.0.1",
+      "license": "MIT OR Apache-2.0",
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "checksum": "cd972bcd125e776f1eb241ac50e39f956095a1c2770c64736c968f8946bd9a3c"
+    },
+    {
+      "name": "jxl-color",
+      "version": "0.11.0",
+      "license": "MIT OR Apache-2.0",
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "checksum": "f316b1358c1711755b3ee8e8cb5c4a1dad12e796233088a7a513440782de80b2"
+    },
+    {
+      "name": "jxl-frame",
+      "version": "0.13.3",
+      "license": "MIT OR Apache-2.0",
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "checksum": "2d967c6fd669c7c01060b5022d8835fa82fd46b06ffc98b549f17600a097c2b3"
+    },
+    {
+      "name": "jxl-grid",
+      "version": "0.6.2",
+      "license": "MIT OR Apache-2.0",
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "checksum": "01671307879a033bfa52e6e8784b941aca770b3f3a7d33830b455b6844f793fb"
+    },
+    {
+      "name": "jxl-image",
+      "version": "0.13.0",
+      "license": "MIT OR Apache-2.0",
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "checksum": "c5f752d62577c702a94dbbce4045caf08cb58639e8a4d56464b40ecf33ffe565"
+    },
+    {
+      "name": "jxl-jbr",
+      "version": "0.2.1",
+      "license": "MIT OR Apache-2.0",
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "checksum": "e35d032bcec660647828527ff42c6f5776d2fd44b8357f9f6d9ac6dc07218e46"
+    },
+    {
+      "name": "jxl-modular",
+      "version": "0.11.3",
+      "license": "MIT OR Apache-2.0",
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "checksum": "2a2f045b24c738dd91d482be385512b512721ae08a671bd4b27bf1c47f215235"
+    },
+    {
+      "name": "jxl-oxide",
+      "version": "0.12.6",
+      "license": "MIT OR Apache-2.0",
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "checksum": "d36c662923f47586880211f3bc7c0d83fb3a9b410d278c7bde93450748abeef3"
+    },
+    {
+      "name": "jxl-oxide-common",
+      "version": "1.0.0",
+      "license": "MIT OR Apache-2.0",
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "checksum": "b62394c5021b3a9e7e0dbb2d639d555d019090c9946c39f6d3b09d390db4157b"
+    },
+    {
+      "name": "jxl-render",
+      "version": "0.12.4",
+      "license": "MIT OR Apache-2.0",
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "checksum": "d34386bfdb6a19b5a30cc9beb4d475d537422c31ae8c39bb69640fcce3fcaf19"
+    },
+    {
+      "name": "jxl-threadpool",
+      "version": "1.0.0",
+      "license": "MIT OR Apache-2.0",
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "checksum": "25f15eb830aa77a7f21148d72e153562a26bfe570139bd4922eab1908dd499d3"
+    },
+    {
+      "name": "jxl-vardct",
+      "version": "0.11.1",
+      "license": "MIT OR Apache-2.0",
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "checksum": "ce72a18c6d3a47172ab6c479be2bdb56f22066b5d7092663f03b4490820b4511"
+    },
+    {
       "name": "kurbo",
       "version": "0.13.1",
       "license": "Apache-2.0 OR MIT",
       "source": "registry+https://github.com/rust-lang/crates.io-index",
       "checksum": "4b60dfc32f652b926df6192e55525b16d186c69d47876c3ead4da5cc9f8450e2"
+    },
+    {
+      "name": "lebe",
+      "version": "0.5.3",
+      "license": "BSD-3-Clause",
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "checksum": "7a79a3332a6609480d7d0c9eab957bca6b455b91bb84e66d19f5ff66294b85b8"
     },
     {
       "name": "linebender_resource_handle",
@@ -439,10 +797,10 @@
     },
     {
       "name": "linesweeper",
-      "version": "0.4.0",
+      "version": "0.5.0",
       "license": "MIT OR Apache-2.0",
       "source": "registry+https://github.com/rust-lang/crates.io-index",
-      "checksum": "9c19728333c060c6569a53c9a0e56c4be0df52cb4e6e07a8fbe16084cecce769"
+      "checksum": "a25df1b0c5432893f41bba817150e323703ee5f6d974f3a6808ac7fd7f046d18"
     },
     {
       "name": "litemap",
@@ -457,6 +815,13 @@
       "license": "MIT OR Apache-2.0",
       "source": "registry+https://github.com/rust-lang/crates.io-index",
       "checksum": "f9f8bd3e56ce4dfc153cf470fffbfa98c7620958b312ca5c3a4b8d5181fd13c6"
+    },
+    {
+      "name": "md-5",
+      "version": "0.10.6",
+      "license": "MIT OR Apache-2.0",
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "checksum": "d89e7ee0cfbedfc4da3340218492196241d89eefb6dab27de5df917a6d2e78cf"
     },
     {
       "name": "memchr",
@@ -494,6 +859,20 @@
       "checksum": "bb85c154ba489f01b25c0d36ae69a87e4a1c73a72631fc6c0eb6dde34a73e44b"
     },
     {
+      "name": "multiversion",
+      "version": "0.8.1",
+      "license": "MIT OR Apache-2.0",
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "checksum": "eb8a68be21d0755f83bfe47e79b896cc732687cf1903f0e50585e8d6ecc53076"
+    },
+    {
+      "name": "multiversion-macros",
+      "version": "0.8.1",
+      "license": "MIT OR Apache-2.0",
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "checksum": "a05e0c3c3e4edaa21d87c645852ed0b0c3663752bcc6ec43353bd6189dce35e1"
+    },
+    {
       "name": "num-traits",
       "version": "0.2.19",
       "license": "MIT OR Apache-2.0",
@@ -518,6 +897,13 @@
       "name": "pathweft-figcraft",
       "version": "0.1.0",
       "license": "MIT"
+    },
+    {
+      "name": "pin-project-lite",
+      "version": "0.2.17",
+      "license": "Apache-2.0 OR MIT",
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "checksum": "a89322df9ebe1c1578d689c92318e070967d1042b512afbe49518723f4e6d5cd"
     },
     {
       "name": "png",
@@ -555,11 +941,25 @@
       "checksum": "d55d956fa96f5ec02be2e13af0e20391a5aa83d6a074e3ad368959d0fab299ea"
     },
     {
+      "name": "qoi",
+      "version": "0.4.1",
+      "license": "MIT/Apache-2.0",
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "checksum": "7f6d64c71eb498fe9eae14ce4ec935c555749aef511cca85b5568910d6e48001"
+    },
+    {
       "name": "quick-error",
       "version": "2.0.1",
       "license": "MIT/Apache-2.0",
       "source": "registry+https://github.com/rust-lang/crates.io-index",
       "checksum": "a993555f31e5a609f617c12db6250dedcac1b0a85076912c436e6fc9b2c8e6a3"
+    },
+    {
+      "name": "quick-xml",
+      "version": "0.41.0",
+      "license": "MIT",
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "checksum": "e660451e55124f798a69a5af3f49ccfbefbd41910eefd25caf2393e1f3473ec1"
     },
     {
       "name": "quote",
@@ -623,6 +1023,13 @@
       "license": "Apache-2.0 OR MIT",
       "source": "registry+https://github.com/rust-lang/crates.io-index",
       "checksum": "6b1e7f9a428571be2dc5bc0505c13fb6bf936822b894ec87abf8a08a4e51742d"
+    },
+    {
+      "name": "rustversion",
+      "version": "1.0.23",
+      "license": "MIT OR Apache-2.0",
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "checksum": "cf54715a573b99ac80df0bc206da022bcd442c974952c7b9720069370852e21f"
     },
     {
       "name": "ruzstd",
@@ -737,6 +1144,13 @@
       "checksum": "901704edd0dfe137f1987838ee4f259e4e063c31371bdb423f7ae38ec6f77f02"
     },
     {
+      "name": "target-features",
+      "version": "0.1.6",
+      "license": "MIT OR Apache-2.0",
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "checksum": "c1bbb9f3c5c463a01705937a24fdabc5047929ac764b2d5b9cf681c1f5041ed5"
+    },
+    {
       "name": "thiserror",
       "version": "2.0.21",
       "license": "MIT OR Apache-2.0",
@@ -777,6 +1191,27 @@
       "license": "Unicode-3.0",
       "source": "registry+https://github.com/rust-lang/crates.io-index",
       "checksum": "abc840c238154d58f9e86b2792261edfde565a17696e1cda1a449de27979801a"
+    },
+    {
+      "name": "tracing",
+      "version": "0.1.44",
+      "license": "MIT",
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "checksum": "63e71662fa4b2a2c3a26f570f037eb95bb1f85397f3cd8076caed2f026a6d100"
+    },
+    {
+      "name": "tracing-core",
+      "version": "0.1.36",
+      "license": "MIT",
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "checksum": "db97caf9d906fbde555dd62fa95ddba9eecfd14cb388e4f491a66d74cd5fb79a"
+    },
+    {
+      "name": "typed-path",
+      "version": "0.13.0",
+      "license": "MIT OR Apache-2.0",
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "checksum": "9ce898823d8cd0f028662d2f349694b1af0a5cc9be83f1d213a00d3147445e1e"
     },
     {
       "name": "typenum",
@@ -912,6 +1347,13 @@
       "checksum": "7837d08f69c77cf6b07689544538e017c1bfcf57e34b4c0ff58e6c2cd3b37091"
     },
     {
+      "name": "windows-sys",
+      "version": "0.61.2",
+      "license": "MIT OR Apache-2.0",
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "checksum": "ae137229bcbd6cdf0f7b80a31df61766145077ddf49416a728b02cb3921ff3fc"
+    },
+    {
       "name": "windows-threading",
       "version": "0.2.1",
       "license": "MIT OR Apache-2.0",
@@ -968,6 +1410,20 @@
       "checksum": "f75b4683f6c7f45248d4d64056a24298c6281e0993356d7d1b4a1a962ef10d4a"
     },
     {
+      "name": "zeroize",
+      "version": "1.9.1",
+      "license": "Apache-2.0 OR MIT",
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "checksum": "e13084392c5e4bc371903e2935a5eaeed24905a7511356b883835e18a78f6879"
+    },
+    {
+      "name": "zeroize_derive",
+      "version": "1.5.0",
+      "license": "Apache-2.0 OR MIT",
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "checksum": "3c50655cbb0fe3fc43170059e702f1ce5e19b84cec58dc87b037a09935c2f328"
+    },
+    {
       "name": "zerotrie",
       "version": "0.2.5",
       "license": "Unicode-3.0",
@@ -990,10 +1446,17 @@
     },
     {
       "name": "zip",
-      "version": "2.6.1",
+      "version": "9.8.2",
       "license": "MIT",
       "source": "registry+https://github.com/rust-lang/crates.io-index",
-      "checksum": "1dcb24d0152526ae49b9b96c1dcf71850ca1e0b882e4e28ed898a93c41334744"
+      "checksum": "2d8dbe089cf6b0448b78f5fc50139ab5aaa40d08ac07cdc1baf2c13add35fcce"
+    },
+    {
+      "name": "zlib-rs",
+      "version": "0.6.8",
+      "license": "Zlib",
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "checksum": "b268e58e7c693d7c271f93ffc4ba3b380412554231c85bf61ca7af91042a4112"
     },
     {
       "name": "zmij",
@@ -1003,13 +1466,6 @@
       "checksum": "29666d0abbfad1e3dc4dcf6144730dd3a3ab225bbbdac83319345b1b44ccfc1b"
     },
     {
-      "name": "zopfli",
-      "version": "0.8.4",
-      "license": "Apache-2.0",
-      "source": "registry+https://github.com/rust-lang/crates.io-index",
-      "checksum": "aaf7fc5d30c28483d93805c4a5e12b05bbb52407fa67c5f8bd552374cd01fb11"
-    },
-    {
       "name": "zune-core",
       "version": "0.5.3",
       "license": "MIT OR Apache-2.0 OR Zlib",
@@ -1017,11 +1473,25 @@
       "checksum": "d56377fd46368984a170bc5aac5567e52ca5da874caa60bea39fcbca78fb658b"
     },
     {
+      "name": "zune-inflate",
+      "version": "0.2.54",
+      "license": "MIT OR Apache-2.0 OR Zlib",
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "checksum": "73ab332fe2f6680068f3582b16a24f90ad7096d5d39b974d1c0aff0125116f02"
+    },
+    {
       "name": "zune-jpeg",
       "version": "0.5.15",
       "license": "MIT OR Apache-2.0 OR Zlib",
       "source": "registry+https://github.com/rust-lang/crates.io-index",
       "checksum": "27bc9d5b815bc103f142aa054f561d9187d191692ec7c2d1e2b4737f8dbd7296"
+    },
+    {
+      "name": "zune-jpegxl",
+      "version": "0.5.2",
+      "license": "MIT OR Apache-2.0 OR Zlib",
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "checksum": "cba11ecd07cc23351500e840ae03841b7e4997923ec8e4832ee3ae199ea0b6b4"
     }
   ]
 }

@@ -1,14 +1,14 @@
 {
-  "status": "source-integration-qualified",
-  "scope": "Reviewed source pins adopted into vendor/Office/runtime-manifest.json; final delivered-package acceptance is recorded separately",
+  "status": "qualification-pending",
+  "scope": "Selected source pins; adopted into vendor/Office/runtime-manifest.json only by a completed build",
   "apps": [
     {
       "id": "wordcraft",
-      "version": "0.15.2",
-      "sourceCommit": "edfea68101220c9bdc4b2b0ccf4acd9612bedb6e",
-      "sourceArchive": "wordcraft-edfea68101220c9bdc4b2b0ccf4acd9612bedb6e.zip",
-      "sourceUrl": "https://codeload.github.com/storytold/wordcraft/zip/edfea68101220c9bdc4b2b0ccf4acd9612bedb6e",
-      "sourceSha256": "5bf985365d5cd6e06a564cd1f79fc7fd672820f000c83bc018e1d43df5e191ab",
+      "version": "0.21.0",
+      "sourceCommit": "261c6192c03d90fe6de6ca2ccd4beae37f865159",
+      "sourceArchive": "wordcraft-261c6192c03d90fe6de6ca2ccd4beae37f865159.zip",
+      "sourceUrl": "https://codeload.github.com/storytold/wordcraft/zip/261c6192c03d90fe6de6ca2ccd4beae37f865159",
+      "sourceSha256": "a54b0e2b855951bebeba40514494b987867e3e4e637750bb8fa62342b7f9495a",
       "fonts": {
         "sourceCommit": "b076417b5880bd4154bd22f00695b1d28c6bea83",
         "archive": "craft-fonts-b076417b5880bd4154bd22f00695b1d28c6bea83.zip",
@@ -84,19 +84,91 @@
     },
     {
       "id": "gridcraft",
-      "version": "0.16.1",
-      "sourceCommit": "e581bc95b2a17d2a744a115478a20a1c2ad1ef72",
-      "sourceArchive": "gridcraft-e581bc95b2a17d2a744a115478a20a1c2ad1ef72.zip",
-      "sourceUrl": "https://codeload.github.com/storytold/gridcraft/zip/e581bc95b2a17d2a744a115478a20a1c2ad1ef72",
-      "sourceSha256": "89d8e912420b914f48dafd7d06f2a82505f67176b97694dbd0e38315c1a28a66"
+      "version": "0.20.0",
+      "sourceCommit": "fc9fd456b70041e7beced6d295085b83349c3ea3",
+      "sourceArchive": "gridcraft-fc9fd456b70041e7beced6d295085b83349c3ea3.zip",
+      "sourceUrl": "https://codeload.github.com/storytold/gridcraft/zip/fc9fd456b70041e7beced6d295085b83349c3ea3",
+      "sourceSha256": "e5ed947943c5c02b1a921878296d6b0f264fc091a35cd0579b852557744790a3",
+      "fonts": {
+        "sourceCommit": "b076417b5880bd4154bd22f00695b1d28c6bea83",
+        "archive": "craft-fonts-b076417b5880bd4154bd22f00695b1d28c6bea83.zip",
+        "archiveUrl": "https://codeload.github.com/storytold/craft-fonts/zip/b076417b5880bd4154bd22f00695b1d28c6bea83",
+        "archiveSha256": "f5b09678d7212ccdc47884d3ce50e66dcab0fa07c7603a32ac0b4a826a5d6415",
+        "notices": [
+          {
+            "path": "vendor/Office/licenses/gridcraft/craft-fonts/ATTRIBUTION.md",
+            "sha256": "aa2aa7eec68c32ac2da6ff7162ca9100ab3680e4c7b98365fc7c74ddd4167d07"
+          },
+          {
+            "path": "vendor/Office/licenses/gridcraft/craft-fonts/LICENSE-APACHE",
+            "sha256": "0d542e0c8804e39aa7f37eb00da5a762149dc682d7829451287e11b938e94594"
+          },
+          {
+            "path": "vendor/Office/licenses/gridcraft/craft-fonts/LICENSE-MIT",
+            "sha256": "e360d6f5941863521687517eee951fac3328ee9f379fcb11bb5031fe6614fc8f"
+          },
+          {
+            "path": "vendor/Office/licenses/gridcraft/craft-fonts/fonts/biz-ud-mincho/OFL.txt",
+            "sha256": "ef0ed524b3bd012f37015e986809eed6f67905456ebfc1ebd7fcc2765282ee01"
+          },
+          {
+            "path": "vendor/Office/licenses/gridcraft/craft-fonts/fonts/biz-ud-pgothic/OFL.txt",
+            "sha256": "e753d7155d53c747d037a445e584c8ecfca6dd79846db610417e282a736b28bc"
+          },
+          {
+            "path": "vendor/Office/licenses/gridcraft/craft-fonts/fonts/lxgw-wenkai-lite/OFL.txt",
+            "sha256": "0333a85fe077b6849f8e417acc44e8bd879442ceb681e271acf93e2d57fd4e2e"
+          },
+          {
+            "path": "vendor/Office/licenses/gridcraft/craft-fonts/fonts/nanum-gothic/OFL.txt",
+            "sha256": "eeacf16032901d0ed0456876ec77b8f0fda6b3fecec7d972f8543eb602e6c30f"
+          },
+          {
+            "path": "vendor/Office/licenses/gridcraft/craft-fonts/fonts/noto-sans-arabic/OFL.txt",
+            "sha256": "07fc70bfeb985cc1a87a8587d0a0c80bab11c86c9dc3fd95b6f0cb332f983e96"
+          },
+          {
+            "path": "vendor/Office/licenses/gridcraft/craft-fonts/fonts/noto-sans-cjk-sc/OFL.txt",
+            "sha256": "6a73f9541c2de74158c0e7cf6b0a58ef774f5a780bf191f2d7ec9cc53efe2bf2"
+          },
+          {
+            "path": "vendor/Office/licenses/gridcraft/craft-fonts/fonts/noto-sans-devanagari/OFL.txt",
+            "sha256": "a216f6f8d85c7228093e0ee5e258d9d377e6671f68acb4db1930b29583d0f331"
+          },
+          {
+            "path": "vendor/Office/licenses/gridcraft/craft-fonts/fonts/noto-sans-georgian/OFL.txt",
+            "sha256": "8c02263c5d73d40544f9ed91e30c4e947407057a3cc430d7b786189aeceff6df"
+          },
+          {
+            "path": "vendor/Office/licenses/gridcraft/craft-fonts/fonts/noto-sans-hebrew/OFL.txt",
+            "sha256": "9b9fe028b5ba74d231659a1bbaf0ed09b11e759d1ca6a070999e16d151616b47"
+          },
+          {
+            "path": "vendor/Office/licenses/gridcraft/craft-fonts/fonts/noto-sans-symbols-2/OFL.txt",
+            "sha256": "b118dd41337806a5d4797052c77caf3bd096aed783e5eb21b4d11154351e1ac0"
+          },
+          {
+            "path": "vendor/Office/licenses/gridcraft/craft-fonts/fonts/noto-sans-symbols/OFL.txt",
+            "sha256": "b118dd41337806a5d4797052c77caf3bd096aed783e5eb21b4d11154351e1ac0"
+          },
+          {
+            "path": "vendor/Office/licenses/gridcraft/craft-fonts/fonts/noto-sans-thai/OFL.txt",
+            "sha256": "2e98fd23a52d253db8612cd5942c8f2ff4111b21d2367050fdca91d8ccc374a0"
+          },
+          {
+            "path": "vendor/Office/licenses/gridcraft/craft-fonts/fonts/shippori-mincho/OFL.txt",
+            "sha256": "41fba056279be5f45ff9a99e44b7b53897b42732f5806d8e666e0ab49ac6bd38"
+          }
+        ]
+      }
     },
     {
       "id": "deckcraft",
-      "version": "0.15.1",
-      "sourceCommit": "9bac60ff53029039c82083ee574c22d74c1541f1",
-      "sourceArchive": "deckcraft-9bac60ff53029039c82083ee574c22d74c1541f1.zip",
-      "sourceUrl": "https://codeload.github.com/storytold/deckcraft/zip/9bac60ff53029039c82083ee574c22d74c1541f1",
-      "sourceSha256": "3da4e673d1addcff9207f79a285471767deec109f46764532d3c7d98566c7f80",
+      "version": "0.20.0",
+      "sourceCommit": "99f845c691382f9d6e38d224cd19b617ac49096d",
+      "sourceArchive": "deckcraft-99f845c691382f9d6e38d224cd19b617ac49096d.zip",
+      "sourceUrl": "https://codeload.github.com/storytold/deckcraft/zip/99f845c691382f9d6e38d224cd19b617ac49096d",
+      "sourceSha256": "0d036ecc9031e5a9e914bf756ddebb60577fd9dd80ef001f6fa0b71e4767c1f7",
       "fonts": {
         "sourceCommit": "37827adc41fd165f9a9234ac40f94dbad353aa69",
         "archive": "craft-fonts-37827adc41fd165f9a9234ac40f94dbad353aa69.zip",
@@ -236,20 +308,20 @@
     },
     {
       "id": "photocraft",
-      "version": "0.20.2",
-      "sourceCommit": "7c12f647150f8e7b2e07718f7993b1fcaa57fefe",
-      "sourceArchive": "photocraft-7c12f647150f8e7b2e07718f7993b1fcaa57fefe.zip",
-      "sourceUrl": "https://codeload.github.com/storytold/photocraft/zip/7c12f647150f8e7b2e07718f7993b1fcaa57fefe",
-      "sourceSha256": "c25c9d0998792e29ff55ff00a740445142751233f1988c93cebeee22a27b3581",
+      "version": "0.24.6",
+      "sourceCommit": "3d66f4ef4448acd3ff969884df052d4b8cacf2f7",
+      "sourceArchive": "photocraft-3d66f4ef4448acd3ff969884df052d4b8cacf2f7.zip",
+      "sourceUrl": "https://codeload.github.com/storytold/photocraft/zip/3d66f4ef4448acd3ff969884df052d4b8cacf2f7",
+      "sourceSha256": "a633be65307568008ab65e85882b11e69541329582ec1249285d4fdb2dce3864",
       "fonts": {
-        "sourceCommit": "b076417b5880bd4154bd22f00695b1d28c6bea83",
-        "archive": "craft-fonts-b076417b5880bd4154bd22f00695b1d28c6bea83.zip",
-        "archiveUrl": "https://codeload.github.com/storytold/craft-fonts/zip/b076417b5880bd4154bd22f00695b1d28c6bea83",
-        "archiveSha256": "f5b09678d7212ccdc47884d3ce50e66dcab0fa07c7603a32ac0b4a826a5d6415",
+        "sourceCommit": "cc9269cd8d8258785dac603fba3122e5d2556795",
+        "archive": "craft-fonts-cc9269cd8d8258785dac603fba3122e5d2556795.zip",
+        "archiveUrl": "https://codeload.github.com/storytold/craft-fonts/zip/cc9269cd8d8258785dac603fba3122e5d2556795",
+        "archiveSha256": "b301e46a0c5214df4776e9054aaaed05c8e73ae4013dee1c62df594361c6a070",
         "notices": [
           {
             "path": "vendor/Office/licenses/photocraft/craft-fonts/ATTRIBUTION.md",
-            "sha256": "aa2aa7eec68c32ac2da6ff7162ca9100ab3680e4c7b98365fc7c74ddd4167d07"
+            "sha256": "7d7649200cf5fa8e6311972e580675c30634c8173fff346c233cfe391a8fd182"
           },
           {
             "path": "vendor/Office/licenses/photocraft/craft-fonts/LICENSE-APACHE",
@@ -268,8 +340,44 @@
             "sha256": "e753d7155d53c747d037a445e584c8ecfca6dd79846db610417e282a736b28bc"
           },
           {
+            "path": "vendor/Office/licenses/photocraft/craft-fonts/fonts/caladea/OFL.txt",
+            "sha256": "ccdab61d371d8c8683a128a92cd7d498dbdb1d37689f7cb21f1bf6b16658d213"
+          },
+          {
+            "path": "vendor/Office/licenses/photocraft/craft-fonts/fonts/carlito/OFL.txt",
+            "sha256": "58402f82a7c332a700294988fe7554fbb0a63a8d27ccc1ee3bbc640311990a00"
+          },
+          {
+            "path": "vendor/Office/licenses/photocraft/craft-fonts/fonts/inter/OFL.txt",
+            "sha256": "262481e844521b326f5ecd053e59b98c8b2da78c8ee1bdbb6e8174305e54935a"
+          },
+          {
+            "path": "vendor/Office/licenses/photocraft/craft-fonts/fonts/lato/OFL.txt",
+            "sha256": "74ba064d03f1f1c4a952da936c3eb71866c34404916734de3cae73b34357e59e"
+          },
+          {
+            "path": "vendor/Office/licenses/photocraft/craft-fonts/fonts/liberation-mono/OFL.txt",
+            "sha256": "93fed46019c38bbe566b479d22148e2e8a1e85ada614accb0211c37b2c61c19b"
+          },
+          {
+            "path": "vendor/Office/licenses/photocraft/craft-fonts/fonts/liberation-sans/OFL.txt",
+            "sha256": "93fed46019c38bbe566b479d22148e2e8a1e85ada614accb0211c37b2c61c19b"
+          },
+          {
+            "path": "vendor/Office/licenses/photocraft/craft-fonts/fonts/liberation-serif/OFL.txt",
+            "sha256": "93fed46019c38bbe566b479d22148e2e8a1e85ada614accb0211c37b2c61c19b"
+          },
+          {
             "path": "vendor/Office/licenses/photocraft/craft-fonts/fonts/lxgw-wenkai-lite/OFL.txt",
             "sha256": "0333a85fe077b6849f8e417acc44e8bd879442ceb681e271acf93e2d57fd4e2e"
+          },
+          {
+            "path": "vendor/Office/licenses/photocraft/craft-fonts/fonts/merriweather/OFL.txt",
+            "sha256": "a7ba785ad99b6eae0444ab89910e512d4af9865937fddbcb5c72c4f59f55d6ad"
+          },
+          {
+            "path": "vendor/Office/licenses/photocraft/craft-fonts/fonts/montserrat/OFL.txt",
+            "sha256": "8b7141c03fa4f8d44e6345d5d4931709290f0f67875e452e95ac1fd3a027802e"
           },
           {
             "path": "vendor/Office/licenses/photocraft/craft-fonts/fonts/nanum-gothic/OFL.txt",
@@ -278,6 +386,10 @@
           {
             "path": "vendor/Office/licenses/photocraft/craft-fonts/fonts/noto-sans-arabic/OFL.txt",
             "sha256": "07fc70bfeb985cc1a87a8587d0a0c80bab11c86c9dc3fd95b6f0cb332f983e96"
+          },
+          {
+            "path": "vendor/Office/licenses/photocraft/craft-fonts/fonts/noto-sans-bengali/OFL.txt",
+            "sha256": "754f0e221aa7d5a915489f3bf1f20fe53ddc35ab2834a4d91656d78f9622de70"
           },
           {
             "path": "vendor/Office/licenses/photocraft/craft-fonts/fonts/noto-sans-cjk-sc/OFL.txt",
@@ -292,8 +404,28 @@
             "sha256": "8c02263c5d73d40544f9ed91e30c4e947407057a3cc430d7b786189aeceff6df"
           },
           {
+            "path": "vendor/Office/licenses/photocraft/craft-fonts/fonts/noto-sans-gujarati/OFL.txt",
+            "sha256": "c0b88977aa18b5e4fd05d646d560da89fde61b6581fa4507cb00dd90bd1bf7d4"
+          },
+          {
+            "path": "vendor/Office/licenses/photocraft/craft-fonts/fonts/noto-sans-gurmukhi/OFL.txt",
+            "sha256": "3f7451b7e2c8381be0c5712f7b0dd5c2d75fe787ae16a99f18b7fa45627a0fde"
+          },
+          {
             "path": "vendor/Office/licenses/photocraft/craft-fonts/fonts/noto-sans-hebrew/OFL.txt",
             "sha256": "9b9fe028b5ba74d231659a1bbaf0ed09b11e759d1ca6a070999e16d151616b47"
+          },
+          {
+            "path": "vendor/Office/licenses/photocraft/craft-fonts/fonts/noto-sans-kannada/OFL.txt",
+            "sha256": "9d49a4e56df9b36403b139f48bf07fd87cc5e716cb3203c54b04b674adb16238"
+          },
+          {
+            "path": "vendor/Office/licenses/photocraft/craft-fonts/fonts/noto-sans-malayalam/OFL.txt",
+            "sha256": "1df18163a0bf60f02131401ba1609df90051f40c4047684dda1c8a2e9586f7f2"
+          },
+          {
+            "path": "vendor/Office/licenses/photocraft/craft-fonts/fonts/noto-sans-oriya/OFL.txt",
+            "sha256": "c90ff15ade263a49148e35af34e9c177c6d56881e81260b29f10123e9e227eca"
           },
           {
             "path": "vendor/Office/licenses/photocraft/craft-fonts/fonts/noto-sans-symbols-2/OFL.txt",
@@ -304,32 +436,68 @@
             "sha256": "b118dd41337806a5d4797052c77caf3bd096aed783e5eb21b4d11154351e1ac0"
           },
           {
+            "path": "vendor/Office/licenses/photocraft/craft-fonts/fonts/noto-sans-tamil/OFL.txt",
+            "sha256": "f8ff8ce7d0a81bf8d5e121c635ef027250c531f2fd37d5988b8dd6e45f19d7f1"
+          },
+          {
+            "path": "vendor/Office/licenses/photocraft/craft-fonts/fonts/noto-sans-telugu/OFL.txt",
+            "sha256": "481c72a8f1b4f645a7e6b10326be41b2da2c15cb470ff48a07fab773eed00102"
+          },
+          {
             "path": "vendor/Office/licenses/photocraft/craft-fonts/fonts/noto-sans-thai/OFL.txt",
             "sha256": "2e98fd23a52d253db8612cd5942c8f2ff4111b21d2367050fdca91d8ccc374a0"
           },
           {
+            "path": "vendor/Office/licenses/photocraft/craft-fonts/fonts/nunito-sans/OFL.txt",
+            "sha256": "efbb0c9e864cef973982d9a17567e6be5c3d1759695574586f3f18c7ecca064b"
+          },
+          {
+            "path": "vendor/Office/licenses/photocraft/craft-fonts/fonts/open-sans/OFL.txt",
+            "sha256": "fbbbcfef55318de350562559b671360de6d597112ecc5c73881b05092db89602"
+          },
+          {
+            "path": "vendor/Office/licenses/photocraft/craft-fonts/fonts/playfair-display/OFL.txt",
+            "sha256": "566be814f8e96e93dfa16101331557eb6b5467e9e03f627c0910fe93ca12300e"
+          },
+          {
+            "path": "vendor/Office/licenses/photocraft/craft-fonts/fonts/poppins/OFL.txt",
+            "sha256": "6be04893d770899a015649c7aa3b582f871b272f8747a92b78b17c3e5c8b2573"
+          },
+          {
+            "path": "vendor/Office/licenses/photocraft/craft-fonts/fonts/roboto/OFL.txt",
+            "sha256": "061402327a96aadb0bfb694a960ed289ecd38d383e396243831ab81feb109c41"
+          },
+          {
             "path": "vendor/Office/licenses/photocraft/craft-fonts/fonts/shippori-mincho/OFL.txt",
             "sha256": "41fba056279be5f45ff9a99e44b7b53897b42732f5806d8e666e0ab49ac6bd38"
+          },
+          {
+            "path": "vendor/Office/licenses/photocraft/craft-fonts/fonts/source-sans-3/OFL.txt",
+            "sha256": "89ad2c4f66dd29127527493e729c31e731f111cf10faf5774c3db9275ed0c22c"
+          },
+          {
+            "path": "vendor/Office/licenses/photocraft/craft-fonts/fonts/source-serif-4/OFL.txt",
+            "sha256": "75784a295293a8992f5a8d99210566e0064a012e6dab6731305e3787f15896c7"
           }
         ]
       }
     },
     {
       "id": "vectorcraft",
-      "version": "0.21.1",
-      "sourceCommit": "f6aa4309b4e11a6844e156120560b4beabf17fe9",
-      "sourceArchive": "vectorcraft-f6aa4309b4e11a6844e156120560b4beabf17fe9.zip",
-      "sourceUrl": "https://codeload.github.com/storytold/vectorcraft/zip/f6aa4309b4e11a6844e156120560b4beabf17fe9",
-      "sourceSha256": "8014f09e85602c7bd62f0a9490e3a687631cc3ecd3b591790029394a70faf424",
+      "version": "0.27.0",
+      "sourceCommit": "afcec8a0331eda50a9f2fd5063b6bf8b846bb099",
+      "sourceArchive": "vectorcraft-afcec8a0331eda50a9f2fd5063b6bf8b846bb099.zip",
+      "sourceUrl": "https://codeload.github.com/storytold/vectorcraft/zip/afcec8a0331eda50a9f2fd5063b6bf8b846bb099",
+      "sourceSha256": "69895b0a572bfd6b5cb0bd685a6d9b7e0a4910c628d6f16d2e53e8c38a23697f",
       "fonts": {
-        "sourceCommit": "b076417b5880bd4154bd22f00695b1d28c6bea83",
-        "archive": "craft-fonts-b076417b5880bd4154bd22f00695b1d28c6bea83.zip",
-        "archiveUrl": "https://codeload.github.com/storytold/craft-fonts/zip/b076417b5880bd4154bd22f00695b1d28c6bea83",
-        "archiveSha256": "f5b09678d7212ccdc47884d3ce50e66dcab0fa07c7603a32ac0b4a826a5d6415",
+        "sourceCommit": "16bbfc3d451fad51971ca3f2a28c1e69e279b67c",
+        "archive": "craft-fonts-16bbfc3d451fad51971ca3f2a28c1e69e279b67c.zip",
+        "archiveUrl": "https://codeload.github.com/storytold/craft-fonts/zip/16bbfc3d451fad51971ca3f2a28c1e69e279b67c",
+        "archiveSha256": "6c5c7e6cc642a6cc6edbbe606cf5fa6290b613fb0eba8e64e34780a769b9cf70",
         "notices": [
           {
             "path": "vendor/Office/licenses/vectorcraft/craft-fonts/ATTRIBUTION.md",
-            "sha256": "aa2aa7eec68c32ac2da6ff7162ca9100ab3680e4c7b98365fc7c74ddd4167d07"
+            "sha256": "a8bc693910a5d790e43f9d35d28937d1bd2bb57d285d835b685da8d7838f0f86"
           },
           {
             "path": "vendor/Office/licenses/vectorcraft/craft-fonts/LICENSE-APACHE",
@@ -348,8 +516,44 @@
             "sha256": "e753d7155d53c747d037a445e584c8ecfca6dd79846db610417e282a736b28bc"
           },
           {
+            "path": "vendor/Office/licenses/vectorcraft/craft-fonts/fonts/caladea/OFL.txt",
+            "sha256": "ccdab61d371d8c8683a128a92cd7d498dbdb1d37689f7cb21f1bf6b16658d213"
+          },
+          {
+            "path": "vendor/Office/licenses/vectorcraft/craft-fonts/fonts/carlito/OFL.txt",
+            "sha256": "58402f82a7c332a700294988fe7554fbb0a63a8d27ccc1ee3bbc640311990a00"
+          },
+          {
+            "path": "vendor/Office/licenses/vectorcraft/craft-fonts/fonts/inter/OFL.txt",
+            "sha256": "262481e844521b326f5ecd053e59b98c8b2da78c8ee1bdbb6e8174305e54935a"
+          },
+          {
+            "path": "vendor/Office/licenses/vectorcraft/craft-fonts/fonts/lato/OFL.txt",
+            "sha256": "74ba064d03f1f1c4a952da936c3eb71866c34404916734de3cae73b34357e59e"
+          },
+          {
+            "path": "vendor/Office/licenses/vectorcraft/craft-fonts/fonts/liberation-mono/OFL.txt",
+            "sha256": "93fed46019c38bbe566b479d22148e2e8a1e85ada614accb0211c37b2c61c19b"
+          },
+          {
+            "path": "vendor/Office/licenses/vectorcraft/craft-fonts/fonts/liberation-sans/OFL.txt",
+            "sha256": "93fed46019c38bbe566b479d22148e2e8a1e85ada614accb0211c37b2c61c19b"
+          },
+          {
+            "path": "vendor/Office/licenses/vectorcraft/craft-fonts/fonts/liberation-serif/OFL.txt",
+            "sha256": "93fed46019c38bbe566b479d22148e2e8a1e85ada614accb0211c37b2c61c19b"
+          },
+          {
             "path": "vendor/Office/licenses/vectorcraft/craft-fonts/fonts/lxgw-wenkai-lite/OFL.txt",
             "sha256": "0333a85fe077b6849f8e417acc44e8bd879442ceb681e271acf93e2d57fd4e2e"
+          },
+          {
+            "path": "vendor/Office/licenses/vectorcraft/craft-fonts/fonts/merriweather/OFL.txt",
+            "sha256": "a7ba785ad99b6eae0444ab89910e512d4af9865937fddbcb5c72c4f59f55d6ad"
+          },
+          {
+            "path": "vendor/Office/licenses/vectorcraft/craft-fonts/fonts/montserrat/OFL.txt",
+            "sha256": "8b7141c03fa4f8d44e6345d5d4931709290f0f67875e452e95ac1fd3a027802e"
           },
           {
             "path": "vendor/Office/licenses/vectorcraft/craft-fonts/fonts/nanum-gothic/OFL.txt",
@@ -360,8 +564,16 @@
             "sha256": "07fc70bfeb985cc1a87a8587d0a0c80bab11c86c9dc3fd95b6f0cb332f983e96"
           },
           {
+            "path": "vendor/Office/licenses/vectorcraft/craft-fonts/fonts/noto-sans-bengali/OFL.txt",
+            "sha256": "754f0e221aa7d5a915489f3bf1f20fe53ddc35ab2834a4d91656d78f9622de70"
+          },
+          {
             "path": "vendor/Office/licenses/vectorcraft/craft-fonts/fonts/noto-sans-cjk-sc/OFL.txt",
             "sha256": "6a73f9541c2de74158c0e7cf6b0a58ef774f5a780bf191f2d7ec9cc53efe2bf2"
+          },
+          {
+            "path": "vendor/Office/licenses/vectorcraft/craft-fonts/fonts/noto-sans-condensed/OFL.txt",
+            "sha256": "cee9892f9f0cc8fe882c9e9537ee6a89621d86ee7ceaf70b02e2b2b1c25c061a"
           },
           {
             "path": "vendor/Office/licenses/vectorcraft/craft-fonts/fonts/noto-sans-devanagari/OFL.txt",
@@ -372,8 +584,32 @@
             "sha256": "8c02263c5d73d40544f9ed91e30c4e947407057a3cc430d7b786189aeceff6df"
           },
           {
+            "path": "vendor/Office/licenses/vectorcraft/craft-fonts/fonts/noto-sans-gujarati/OFL.txt",
+            "sha256": "c0b88977aa18b5e4fd05d646d560da89fde61b6581fa4507cb00dd90bd1bf7d4"
+          },
+          {
+            "path": "vendor/Office/licenses/vectorcraft/craft-fonts/fonts/noto-sans-gurmukhi/OFL.txt",
+            "sha256": "3f7451b7e2c8381be0c5712f7b0dd5c2d75fe787ae16a99f18b7fa45627a0fde"
+          },
+          {
             "path": "vendor/Office/licenses/vectorcraft/craft-fonts/fonts/noto-sans-hebrew/OFL.txt",
             "sha256": "9b9fe028b5ba74d231659a1bbaf0ed09b11e759d1ca6a070999e16d151616b47"
+          },
+          {
+            "path": "vendor/Office/licenses/vectorcraft/craft-fonts/fonts/noto-sans-kannada/OFL.txt",
+            "sha256": "9d49a4e56df9b36403b139f48bf07fd87cc5e716cb3203c54b04b674adb16238"
+          },
+          {
+            "path": "vendor/Office/licenses/vectorcraft/craft-fonts/fonts/noto-sans-lao/OFL.txt",
+            "sha256": "0b5cc007c576ae54b95b3578ac56e9150ec0e0687063712a58aea642083649d5"
+          },
+          {
+            "path": "vendor/Office/licenses/vectorcraft/craft-fonts/fonts/noto-sans-malayalam/OFL.txt",
+            "sha256": "1df18163a0bf60f02131401ba1609df90051f40c4047684dda1c8a2e9586f7f2"
+          },
+          {
+            "path": "vendor/Office/licenses/vectorcraft/craft-fonts/fonts/noto-sans-oriya/OFL.txt",
+            "sha256": "c90ff15ade263a49148e35af34e9c177c6d56881e81260b29f10123e9e227eca"
           },
           {
             "path": "vendor/Office/licenses/vectorcraft/craft-fonts/fonts/noto-sans-symbols-2/OFL.txt",
@@ -384,32 +620,68 @@
             "sha256": "b118dd41337806a5d4797052c77caf3bd096aed783e5eb21b4d11154351e1ac0"
           },
           {
+            "path": "vendor/Office/licenses/vectorcraft/craft-fonts/fonts/noto-sans-tamil/OFL.txt",
+            "sha256": "f8ff8ce7d0a81bf8d5e121c635ef027250c531f2fd37d5988b8dd6e45f19d7f1"
+          },
+          {
+            "path": "vendor/Office/licenses/vectorcraft/craft-fonts/fonts/noto-sans-telugu/OFL.txt",
+            "sha256": "481c72a8f1b4f645a7e6b10326be41b2da2c15cb470ff48a07fab773eed00102"
+          },
+          {
             "path": "vendor/Office/licenses/vectorcraft/craft-fonts/fonts/noto-sans-thai/OFL.txt",
             "sha256": "2e98fd23a52d253db8612cd5942c8f2ff4111b21d2367050fdca91d8ccc374a0"
           },
           {
+            "path": "vendor/Office/licenses/vectorcraft/craft-fonts/fonts/nunito-sans/OFL.txt",
+            "sha256": "efbb0c9e864cef973982d9a17567e6be5c3d1759695574586f3f18c7ecca064b"
+          },
+          {
+            "path": "vendor/Office/licenses/vectorcraft/craft-fonts/fonts/open-sans/OFL.txt",
+            "sha256": "fbbbcfef55318de350562559b671360de6d597112ecc5c73881b05092db89602"
+          },
+          {
+            "path": "vendor/Office/licenses/vectorcraft/craft-fonts/fonts/playfair-display/OFL.txt",
+            "sha256": "566be814f8e96e93dfa16101331557eb6b5467e9e03f627c0910fe93ca12300e"
+          },
+          {
+            "path": "vendor/Office/licenses/vectorcraft/craft-fonts/fonts/poppins/OFL.txt",
+            "sha256": "6be04893d770899a015649c7aa3b582f871b272f8747a92b78b17c3e5c8b2573"
+          },
+          {
+            "path": "vendor/Office/licenses/vectorcraft/craft-fonts/fonts/roboto/OFL.txt",
+            "sha256": "061402327a96aadb0bfb694a960ed289ecd38d383e396243831ab81feb109c41"
+          },
+          {
             "path": "vendor/Office/licenses/vectorcraft/craft-fonts/fonts/shippori-mincho/OFL.txt",
             "sha256": "41fba056279be5f45ff9a99e44b7b53897b42732f5806d8e666e0ab49ac6bd38"
+          },
+          {
+            "path": "vendor/Office/licenses/vectorcraft/craft-fonts/fonts/source-sans-3/OFL.txt",
+            "sha256": "89ad2c4f66dd29127527493e729c31e731f111cf10faf5774c3db9275ed0c22c"
+          },
+          {
+            "path": "vendor/Office/licenses/vectorcraft/craft-fonts/fonts/source-serif-4/OFL.txt",
+            "sha256": "75784a295293a8992f5a8d99210566e0064a012e6dab6731305e3787f15896c7"
           }
         ]
       }
     },
     {
       "id": "figcraft",
-      "version": "0.15.1",
-      "sourceCommit": "9ab2c65ae23b66c10d6e4b1d282df9b28c692bf9",
-      "sourceArchive": "figcraft-9ab2c65ae23b66c10d6e4b1d282df9b28c692bf9.zip",
-      "sourceUrl": "https://codeload.github.com/storytold/figcraft/zip/9ab2c65ae23b66c10d6e4b1d282df9b28c692bf9",
-      "sourceSha256": "308cfa3ce074e24152e44856bc6d0bc6a147d973980c8c3bd5275030138914d9",
+      "version": "0.21.0",
+      "sourceCommit": "8484515ecdaaeb1da86e4a452cad52b4d9bd5857",
+      "sourceArchive": "figcraft-8484515ecdaaeb1da86e4a452cad52b4d9bd5857.zip",
+      "sourceUrl": "https://codeload.github.com/storytold/figcraft/zip/8484515ecdaaeb1da86e4a452cad52b4d9bd5857",
+      "sourceSha256": "8bcb3a99dd1d7543b716d5b234964f365db29bb557b2f6c8d6a21968da77d576",
       "fonts": {
-        "sourceCommit": "37827adc41fd165f9a9234ac40f94dbad353aa69",
-        "archive": "craft-fonts-37827adc41fd165f9a9234ac40f94dbad353aa69.zip",
-        "archiveUrl": "https://codeload.github.com/storytold/craft-fonts/zip/37827adc41fd165f9a9234ac40f94dbad353aa69",
-        "archiveSha256": "6fb4b49f8ad2916c66f27ddfad2ddc2c567daefc56f36802045f836147ffb88e",
+        "sourceCommit": "24784f1552471dad877558495d2f3acfc50430c5",
+        "archive": "craft-fonts-24784f1552471dad877558495d2f3acfc50430c5.zip",
+        "archiveUrl": "https://codeload.github.com/storytold/craft-fonts/zip/24784f1552471dad877558495d2f3acfc50430c5",
+        "archiveSha256": "19decda4309824a9bfc5fdef38b44f3150843c7de2c4bfebc583bc43409d9c5d",
         "notices": [
           {
             "path": "vendor/Office/licenses/figcraft/craft-fonts/ATTRIBUTION.md",
-            "sha256": "5ffc2bfba3b480451cb98c5dd50887999b81168022f8fb005c46c1cb2ea7c37a"
+            "sha256": "c85062f8d16ce6aec2fced0832e97fc46503dad333c8e03a53040313744dacdf"
           },
           {
             "path": "vendor/Office/licenses/figcraft/craft-fonts/LICENSE-APACHE",
@@ -434,6 +706,10 @@
           {
             "path": "vendor/Office/licenses/figcraft/craft-fonts/fonts/carlito/OFL.txt",
             "sha256": "58402f82a7c332a700294988fe7554fbb0a63a8d27ccc1ee3bbc640311990a00"
+          },
+          {
+            "path": "vendor/Office/licenses/figcraft/craft-fonts/fonts/figtree/OFL.txt",
+            "sha256": "140d37233e7f3ce7313798befa9600893bcceaf41a55fa0fa5ad52f7f657a268"
           },
           {
             "path": "vendor/Office/licenses/figcraft/craft-fonts/fonts/inter/OFL.txt",
@@ -476,8 +752,16 @@
             "sha256": "07fc70bfeb985cc1a87a8587d0a0c80bab11c86c9dc3fd95b6f0cb332f983e96"
           },
           {
+            "path": "vendor/Office/licenses/figcraft/craft-fonts/fonts/noto-sans-bengali/OFL.txt",
+            "sha256": "754f0e221aa7d5a915489f3bf1f20fe53ddc35ab2834a4d91656d78f9622de70"
+          },
+          {
             "path": "vendor/Office/licenses/figcraft/craft-fonts/fonts/noto-sans-cjk-sc/OFL.txt",
             "sha256": "6a73f9541c2de74158c0e7cf6b0a58ef774f5a780bf191f2d7ec9cc53efe2bf2"
+          },
+          {
+            "path": "vendor/Office/licenses/figcraft/craft-fonts/fonts/noto-sans-condensed/OFL.txt",
+            "sha256": "cee9892f9f0cc8fe882c9e9537ee6a89621d86ee7ceaf70b02e2b2b1c25c061a"
           },
           {
             "path": "vendor/Office/licenses/figcraft/craft-fonts/fonts/noto-sans-devanagari/OFL.txt",
@@ -488,8 +772,32 @@
             "sha256": "8c02263c5d73d40544f9ed91e30c4e947407057a3cc430d7b786189aeceff6df"
           },
           {
+            "path": "vendor/Office/licenses/figcraft/craft-fonts/fonts/noto-sans-gujarati/OFL.txt",
+            "sha256": "c0b88977aa18b5e4fd05d646d560da89fde61b6581fa4507cb00dd90bd1bf7d4"
+          },
+          {
+            "path": "vendor/Office/licenses/figcraft/craft-fonts/fonts/noto-sans-gurmukhi/OFL.txt",
+            "sha256": "3f7451b7e2c8381be0c5712f7b0dd5c2d75fe787ae16a99f18b7fa45627a0fde"
+          },
+          {
             "path": "vendor/Office/licenses/figcraft/craft-fonts/fonts/noto-sans-hebrew/OFL.txt",
             "sha256": "9b9fe028b5ba74d231659a1bbaf0ed09b11e759d1ca6a070999e16d151616b47"
+          },
+          {
+            "path": "vendor/Office/licenses/figcraft/craft-fonts/fonts/noto-sans-kannada/OFL.txt",
+            "sha256": "9d49a4e56df9b36403b139f48bf07fd87cc5e716cb3203c54b04b674adb16238"
+          },
+          {
+            "path": "vendor/Office/licenses/figcraft/craft-fonts/fonts/noto-sans-lao/OFL.txt",
+            "sha256": "0b5cc007c576ae54b95b3578ac56e9150ec0e0687063712a58aea642083649d5"
+          },
+          {
+            "path": "vendor/Office/licenses/figcraft/craft-fonts/fonts/noto-sans-malayalam/OFL.txt",
+            "sha256": "1df18163a0bf60f02131401ba1609df90051f40c4047684dda1c8a2e9586f7f2"
+          },
+          {
+            "path": "vendor/Office/licenses/figcraft/craft-fonts/fonts/noto-sans-oriya/OFL.txt",
+            "sha256": "c90ff15ade263a49148e35af34e9c177c6d56881e81260b29f10123e9e227eca"
           },
           {
             "path": "vendor/Office/licenses/figcraft/craft-fonts/fonts/noto-sans-symbols-2/OFL.txt",
@@ -498,6 +806,14 @@
           {
             "path": "vendor/Office/licenses/figcraft/craft-fonts/fonts/noto-sans-symbols/OFL.txt",
             "sha256": "b118dd41337806a5d4797052c77caf3bd096aed783e5eb21b4d11154351e1ac0"
+          },
+          {
+            "path": "vendor/Office/licenses/figcraft/craft-fonts/fonts/noto-sans-tamil/OFL.txt",
+            "sha256": "f8ff8ce7d0a81bf8d5e121c635ef027250c531f2fd37d5988b8dd6e45f19d7f1"
+          },
+          {
+            "path": "vendor/Office/licenses/figcraft/craft-fonts/fonts/noto-sans-telugu/OFL.txt",
+            "sha256": "481c72a8f1b4f645a7e6b10326be41b2da2c15cb470ff48a07fab773eed00102"
           },
           {
             "path": "vendor/Office/licenses/figcraft/craft-fonts/fonts/noto-sans-thai/OFL.txt",
@@ -540,11 +856,11 @@
     },
     {
       "id": "pdfcraft",
-      "version": "0.18.2",
-      "sourceCommit": "7faa4f35cefb0dea04137ec475bdc770945c22cd",
-      "sourceArchive": "pdfcraft-7faa4f35cefb0dea04137ec475bdc770945c22cd.zip",
-      "sourceUrl": "https://codeload.github.com/storytold/pdfcraft/zip/7faa4f35cefb0dea04137ec475bdc770945c22cd",
-      "sourceSha256": "95776ed84bdb9e824863e5abb8dc21cf2e224569eb5044eb8d6fe2e16e0124a6",
+      "version": "0.23.2",
+      "sourceCommit": "1955e5635f37405e001a086eb00f06762d3296a7",
+      "sourceArchive": "pdfcraft-1955e5635f37405e001a086eb00f06762d3296a7.zip",
+      "sourceUrl": "https://codeload.github.com/storytold/pdfcraft/zip/1955e5635f37405e001a086eb00f06762d3296a7",
+      "sourceSha256": "3f8df36449d39875ab976993e0491c363dd1b00a57b89d70bf348f90a00ee337",
       "fonts": {
         "sourceCommit": "b076417b5880bd4154bd22f00695b1d28c6bea83",
         "archive": "craft-fonts-b076417b5880bd4154bd22f00695b1d28c6bea83.zip",
