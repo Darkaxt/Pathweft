@@ -47,6 +47,7 @@ internal sealed partial class LaptopView : ScrollViewer
     internal LaptopView()
     {
         VerticalScrollBarVisibility = ScrollBarVisibility.Auto;
+        HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled; // the cards wrap to the width instead of running past it
         Content = page;
         AutomationProperties.SetName(this, "Laptop");
         var bar = new WrapPanel();

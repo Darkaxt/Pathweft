@@ -441,6 +441,9 @@ public partial class MainWindow
         LaptopPicture(view, 1100, 1400, "laptop-tab");
         Lay(620);
         LaptopPicture(view, 620, 1400, "laptop-tab-narrow");
+        var page = (FrameworkElement)view.Content;
+        double right = new[] { "charging", "graphics", "refresh_rate", "displays_off" }.Max(id => { var c = view.ControlForVerification(id); return c.TransformToAncestor(view).Transform(new Point(c.ActualWidth, 0)).X; });
+        check(page.ActualWidth <= 620 && right <= 620, $"LN-08 in a narrow window the cards wrap and nothing runs past the edge: page {page.ActualWidth:0}, controls to {right:0}");
         check(view.FanTableForVerification.Describe(4).Contains("RPM"), "LN-03 the fan table says each step's temperatures and speeds: " + view.FanTableForVerification.Describe(4));
         var rate = (ComboBox)view.ControlForVerification("refresh_rate");
         rate.SelectedItem = rate.Items.Cast<LaptopView.Choice>().First(c => c.Id == "240");
