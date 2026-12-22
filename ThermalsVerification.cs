@@ -376,16 +376,16 @@ public partial class MainWindow
             check(await Until(() => host.Readout == null) && !ThermalsSettings.Read().Readout, "THERM-06 Turn off the readout clears the setting and removes the strip");
             {
                 // TRAY-01: one icon. The helper's stands in for the readout only while the window has none.
-                bool alone = await Until(() => host.Tray != null) && !host.Tray.Visible;
+                bool lone = await Until(() => host.Tray != null) && !host.Tray.Visible;
                 var window = TrayLink.AnnounceWindowIcon();
-                bool gone = await Until(() => host.Tray == null);
+                bool withdrawn = await Until(() => host.Tray == null);
                 window.Dispose();
                 bool again = await Until(() => host.Tray != null);
                 var on = host.Settings;
-                check(alone && gone && again && !ThermalsHost.WantsIcon(on with { Readout = true }, false) && !ThermalsHost.WantsIcon(on with { Alerts = false, Rtss = false, CoolerAccent = false }, false),
-                    $"TRAY-01 the thermals icon shows only without the readout and without the window's icon: alone {alone}, beside the window's {!gone}, after it {again}");
-                int before = ThermalsHost.LaunchesForVerification.Count;
-                bool asked = TrayLink.ToggleQuickControls() && await Until(() => ThermalsHost.LaunchesForVerification.Skip(before).Contains("quickcontrols"));
+                check(lone && withdrawn && again && !ThermalsHost.WantsIcon(on with { Readout = true }, false) && !ThermalsHost.WantsIcon(on with { Alerts = false, Rtss = false, CoolerAccent = false }, false),
+                    $"TRAY-01 the thermals icon shows only without the readout and without the window's icon: lone {lone}, beside the window's {!withdrawn}, after it {again}");
+                int launched = ThermalsHost.LaunchesForVerification.Count;
+                bool asked = TrayLink.ToggleQuickControls() && await Until(() => ThermalsHost.LaunchesForVerification.Skip(launched).Contains("quickcontrols"));
                 check(asked && TrayLink.ThermalsRuns, "TRAY-01, QUICK-02 a click on the window's icon opens Quick controls in the helper");
             }
 
