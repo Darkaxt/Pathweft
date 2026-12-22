@@ -115,6 +115,7 @@ internal sealed partial class LenovoKeyboard
     }
 
     public int ActiveProfile() => Ask(GetProfile);
+    public int Brightness() => Ask(GetBrightness);
 
     public (SpectrumEffect[] Effects, string Revision) ReadProfile(int profile)
     {

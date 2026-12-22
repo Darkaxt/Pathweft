@@ -1,7 +1,5 @@
 // LN-12, LN-14 (docs/LENOVO.md), after Lenovo Legion Toolkit (https://github.com/LenovoLegionToolkit-Team/LenovoLegionToolkit at ab16eb1b):
 // LenovoLegionToolkit.WPF/Windows/KeyboardBacklight/Spectrum/SpectrumKeyboardBacklightEditEffectWindow.xaml.cs.
-using System.Globalization;
-using System.IO;
 using System.Text.Json;
 using System.Windows.Media;
 
@@ -105,7 +103,11 @@ internal static class KeyboardLightsClient
         return map;
     }
 
-    internal static async Task<LaptopAnswer> WriteProfileAsync(int profile, KeyboardLightEffect[] effects, string revision, CancellationToken cancel)
+    internal static async Task<LaptopAnswer> WriteProfileAsync(int profile, KeyboardLightEffect[] effects, string revision, CancellationToken cancel) =>
+        LaptopAnswer.Parse(await RequestAsync("laptop_set", new { keyboard = WriteFields(profile, effects, revision) }, cancel).ConfigureAwait(false));
+
+    /// The request's keyboard part; revision null: whatever the profile holds now is replaced.
+    internal static object WriteFields(int profile, KeyboardLightEffect[] effects, string revision)
     {
         var list = effects.Select(e => new
         {
@@ -118,15 +120,15 @@ internal static class KeyboardLightsClient
             boost = e.Boost,
             keys = e.Keys ?? [],
         }).ToArray();
-        var root = await RequestAsync("laptop_set", new { keyboard = new { write_profile = new { profile, effects = list, revision } } }, cancel).ConfigureAwait(false);
-        return LaptopAnswer.Parse(root);
+        return new { write_profile = new { profile, effects = list, revision } };
     }
 
     internal static async Task<LaptopAnswer> SetKeyboardAsync(object keyboardFields, CancellationToken cancel) =>
         LaptopAnswer.Parse(await RequestAsync("laptop_set", new { keyboard = keyboardFields }, cancel).ConfigureAwait(false));
 
-    internal static async Task<LaptopInfo> StatusAsync(CancellationToken cancel) =>
-        await RequestAsync("laptop_status", new { fresh = false }, cancel).ConfigureAwait(false) is { } r ? LaptopInfo.Parse(r) : null;
+    /// The profile and level now, read from the keyboard, so a change made with its own keys shows.
+    internal static async Task<(int Profile, int Brightness)?> ActiveAsync(CancellationToken cancel) =>
+        await RequestAsync("laptop_lights", new { get = "active" }, cancel).ConfigureAwait(false) is { } r ? (Int(r, "profile", 0), Int(r, "brightness", 0)) : null;
 
     static KeyboardLightEffect ParseEffect(JsonElement e)
     {
@@ -135,43 +137,6 @@ internal static class KeyboardLightsClient
         if (string.IsNullOrEmpty(type)) return null;
         return new(type, Int(e, "speed", 0), Text(e, "direction") ?? "none", Text(e, "turn") ?? "none",
             Texts(e, "colours"), Flag(e, "random"), Flag(e, "boost"), Numbers(e, "keys"));
-    }
-
-    // Settings stored in thermals.txt (keys: keylayout, boostfloor, boosttarget, boostwhite, boostbright).
-    internal static (int Floor, int Target, int White, int Brightness) ReadBoost()
-    {
-        var map = ReadThermalsMap();
-        int Read(string key, int def, int max) =>
-            map.TryGetValue(key, out var s) && int.TryParse(s, NumberStyles.Integer, CultureInfo.InvariantCulture, out int v) ? Math.Clamp(v, 0, max) : def;
-        return (Read("boostfloor", 20, 255), Read("boosttarget", 80, 255), Read("boostwhite", 224, 255), Read("boostbright", 50, 100));
-    }
-
-    internal static void WriteBoost(int floor, int target, int white, int brightness) =>
-        ThermalsSettings.Set(
-            ("boostfloor", Math.Clamp(floor, 0, 255).ToString(CultureInfo.InvariantCulture)),
-            ("boosttarget", Math.Clamp(target, 0, 255).ToString(CultureInfo.InvariantCulture)),
-            ("boostwhite", Math.Clamp(white, 0, 255).ToString(CultureInfo.InvariantCulture)),
-            ("boostbright", Math.Clamp(brightness, 0, 100).ToString(CultureInfo.InvariantCulture)));
-
-    internal static string ReadKeyLayout()
-    {
-        var map = ReadThermalsMap();
-        return map.TryGetValue("keylayout", out var v) && v is "ansi" or "iso" or "jis" ? v : null;
-    }
-
-    internal static void WriteKeyLayout(string layout) => ThermalsSettings.Set("keylayout", layout);
-
-    static Dictionary<string, string> ReadThermalsMap()
-    {
-        var values = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
-        try
-        {
-            foreach (var line in File.ReadAllLines(ThermalsSettings.FilePath))
-                if (!line.StartsWith('#') && line.IndexOf('=') is int at and > 0)
-                    values[line[..at].Trim()] = line[(at + 1)..].Trim();
-        }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { }
-        return values;
     }
 
     static bool Flag(JsonElement e, string name) => e.ValueKind == JsonValueKind.Object && e.TryGetProperty(name, out var v) && v.ValueKind == JsonValueKind.True;

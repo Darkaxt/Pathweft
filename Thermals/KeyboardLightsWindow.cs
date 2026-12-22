@@ -64,7 +64,7 @@ internal sealed class KeyboardLightsWindow : Window
         AutomationProperties.SetName(brightnessSlider, "Keyboard backlight");
         brightnessSlider.Value = Math.Clamp(initialBrightness, 0, 9);
         brightnessSlider.ValueChanged += (_, _) => { if (!filling) { brightDebounce.Stop(); brightDebounce.Start(); } };
-        brightDebounce.Tick += (_, _) => { brightDebounce.Stop(); _ = SendBrightnessAsync((int)brightnessSlider.Value); };
+        brightDebounce.Tick += (_, _) => { brightDebounce.Stop(); Run(SendBrightnessAsync((int)brightnessSlider.Value)); };
         brightBox.Children.Add(brightnessSlider);
         DockPanel.SetDock(brightBox, Dock.Right);
         topBar.Children.Add(brightBox);
@@ -76,7 +76,7 @@ internal sealed class KeyboardLightsWindow : Window
             var b = new Button { Content = "Profile " + p, FontSize = 12, Padding = new(10, 4, 10, 4) };
             b.SetResourceReference(StyleProperty, "Tab");
             AutomationProperties.SetName(b, "Profile " + p);
-            b.Click += (_, _) => _ = SwitchProfileAsync(p);
+            b.Click += (_, _) => Run(SwitchProfileAsync(p));
             profileButtons[i] = b;
             profBar.Children.Add(b);
         }
@@ -94,7 +94,7 @@ internal sealed class KeyboardLightsWindow : Window
         keyLayoutCombo.SelectionChanged += (_, _) =>
         {
             if (filling || keyLayoutCombo.SelectedItem is not Choice c) return;
-            KeyboardLightsClient.WriteKeyLayout(c.Id);
+            ThermalsSettings.Set(ThermalsSettings.KeyLayoutKey, c.Id);
             RebuildSpots();
         };
         layoutBox.Children.Add(keyLayoutLabel);
@@ -112,7 +112,7 @@ internal sealed class KeyboardLightsWindow : Window
 
         // Effects list header + list
         var effHead = new DockPanel { Margin = new(0, 2, 0, 4) };
-        var addBtn = ActionButton("Add effect", "Add effect", () => _ = AddEffectAsync());
+        var addBtn = ActionButton("Add effect", "Add effect", () => Run(AddEffectAsync()));
         DockPanel.SetDock(addBtn, Dock.Right);
         effHead.Children.Add(addBtn);
         effHead.Children.Add(new TextBlock { Text = "Effects", FontWeight = FontWeights.SemiBold, VerticalAlignment = VerticalAlignment.Center });
@@ -131,9 +131,9 @@ internal sealed class KeyboardLightsWindow : Window
 
         // Bottom bar: Import, Export, Reset this profile
         var foot = new StackPanel { Orientation = Orientation.Horizontal, Margin = new(0, 4, 0, 0) };
-        foot.Children.Add(ActionButton("Import", "Import profile file", () => _ = ImportAsync()));
+        foot.Children.Add(ActionButton("Import", "Import profile file", () => Run(ImportAsync())));
         var exp = ActionButton("Export", "Export profile file", Export); exp.Margin = new(6, 0, 0, 0); foot.Children.Add(exp);
-        var rst = ActionButton("Reset this profile", "Reset this profile", () => _ = ResetProfileAsync()); rst.Margin = new(6, 0, 0, 0); foot.Children.Add(rst);
+        var rst = ActionButton("Reset this profile", "Reset this profile", () => Run(ResetProfileAsync())); rst.Margin = new(6, 0, 0, 0); foot.Children.Add(rst);
         panel.Children.Add(foot);
         AutomationProperties.SetName(resultPanel, "Keyboard lights result");
         panel.Children.Add(resultPanel);
@@ -145,8 +145,18 @@ internal sealed class KeyboardLightsWindow : Window
         statusTimer.Tick += (_, _) => _ = PollStatusAsync();
         IsVisibleChanged += (_, _) => SyncTimers();
         StateChanged += (_, _) => SyncTimers();
-        Loaded += (_, _) => { SyncTimers(); _ = LoadInitialAsync(); };
+        Loaded += (_, _) => { SyncTimers(); Run(LoadInitialAsync()); };
         Closed += (_, _) => { closed = true; stateTimer.Stop(); statusTimer.Stop(); brightDebounce.Stop(); };
+    }
+
+    /// A button's work: what the service refuses or does not answer is shown.
+    async void Run(Task work)
+    {
+        try { await work; }
+        catch (Exception ex) when (ex is InvalidOperationException or OperationCanceledException or IOException)
+        {
+            if (!closed) Say(ex is OperationCanceledException ? "The hardware service did not answer; the change may or may not have been made." : ex.Message, "RiskHigh");
+        }
     }
 
     static Button ActionButton(string text, string name, Action click)
@@ -181,8 +191,8 @@ internal sealed class KeyboardLightsWindow : Window
             string layout = lightMap?.Layout ?? "keyboard";
             bool showKeyChoice = layout is not ("zones24" or "zone1");
             keyLayoutLabel.Visibility = keyLayoutCombo.Visibility = showKeyChoice ? Visibility.Visible : Visibility.Collapsed;
-            string saved = KeyboardLightsClient.ReadKeyLayout();
-            string keys = saved ?? lightMap?.Keys ?? "ansi";
+            string saved = ThermalsSettings.Read().KeyLayout;
+            string keys = saved.Length > 0 ? saved : lightMap?.Keys ?? "ansi";
             keyLayoutCombo.SelectedItem = KeyLayouts.FirstOrDefault(k => k.Id == keys) ?? KeyLayouts[0];
         }
         finally { filling = false; }
@@ -213,6 +223,8 @@ internal sealed class KeyboardLightsWindow : Window
         revision = p.Revision;
         effects = [.. p.Effects];
         RebuildEffectsList();
+        // One set in Lenovo Legion Toolkit is found here.
+        if (effects.Any(e => e.Type == "screen") && !ThermalsSettings.Read().LightScreen) await LightScreen.NoteAsync(cancel.Token);
     }
 
     void RebuildEffectsList()
@@ -227,10 +239,10 @@ internal sealed class KeyboardLightsWindow : Window
                 var e = effects[i];
                 var row = new DockPanel { Margin = new(2, 3, 2, 3) };
                 var btns = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
-                var edit = SmallBtn("Edit", $"Edit effect {idx + 1}", () => _ = EditEffectAsync(idx));
-                var del = SmallBtn("Delete", $"Delete effect {idx + 1}", () => _ = DeleteEffectAsync(idx));
-                var up = SmallBtn("↑", $"Move effect {idx + 1} up", () => _ = MoveEffectAsync(idx, -1));
-                var down = SmallBtn("↓", $"Move effect {idx + 1} down", () => _ = MoveEffectAsync(idx, 1));
+                var edit = SmallBtn("Edit", $"Edit effect {idx + 1}", () => Run(EditEffectAsync(idx)));
+                var del = SmallBtn("Delete", $"Delete effect {idx + 1}", () => Run(DeleteEffectAsync(idx)));
+                var up = SmallBtn("↑", $"Move effect {idx + 1} up", () => Run(MoveEffectAsync(idx, -1)));
+                var down = SmallBtn("↓", $"Move effect {idx + 1} down", () => Run(MoveEffectAsync(idx, 1)));
                 up.IsEnabled = idx > 0;
                 down.IsEnabled = idx < effects.Count - 1;
                 foreach (var b in new[] { edit, del, up, down }) { b.Margin = new(4, 0, 0, 0); btns.Children.Add(b); }
@@ -285,7 +297,7 @@ internal sealed class KeyboardLightsWindow : Window
         string dir = c.Type == "spiral_rainbow" ? "none" : c.Direction ?? "none";
         string turn = c.Type == "spiral_rainbow" ? c.Direction ?? "none" : "none";
         int[] targetKeys = KeyboardLightsClient.IsAllLights(c.Type) ? []
-            : KeyboardLightsClient.IsWholeKeyboard(c.Type) ? spots.Select(s => s.Id).ToArray()
+            : KeyboardLightsClient.IsWholeKeyboard(c.Type) ? spots.Select(s => s.Id).Where(id => id < 0x100).ToArray() // the keys, not the lights around them
             : keys;
         return new(c.Type, c.Speed, dir, turn, c.Colours ?? [], c.Random, c.Boost, targetKeys);
     }
@@ -345,7 +357,9 @@ internal sealed class KeyboardLightsWindow : Window
             return;
         }
         Say(answer.Message ?? "Applied", "NetworkAllowed");
+        bool screen = effects.Concat(next).Any(e => e.Type == "screen");
         await LoadProfileAsync(activeProfile);
+        if (screen) await LightScreen.NoteAsync(cancel.Token); // LN-14: the helper reads the screen only while an effect shows it
     }
 
     async Task SwitchProfileAsync(int profile)
@@ -373,6 +387,7 @@ internal sealed class KeyboardLightsWindow : Window
         if (choice != 0) return;
         using var cancel = new CancellationTokenSource(TimeSpan.FromSeconds(10));
         var answer = await KeyboardLightsClient.SetKeyboardAsync(new { reset_profile = activeProfile }, cancel.Token);
+        if (effects.Any(e => e.Type == "screen")) await LightScreen.NoteAsync(cancel.Token);
         Say(answer?.Done == true ? "Profile reset" : answer?.Message ?? "Refused", answer?.Done == true ? "NetworkAllowed" : "TransferWarn");
         await LoadProfileAsync(activeProfile);
     }
@@ -419,16 +434,15 @@ internal sealed class KeyboardLightsWindow : Window
         try
         {
             using var cancel = new CancellationTokenSource(TimeSpan.FromSeconds(5));
-            if (await KeyboardLightsClient.StatusAsync(cancel.Token) is { Keyboard.Kind: "keys" } status && !closed)
+            if (await KeyboardLightsClient.ActiveAsync(cancel.Token) is { } now && !closed)
             {
                 if (!brightnessSlider.IsMouseCaptureWithin && !brightDebounce.IsEnabled)
                 {
                     filling = true;
-                    try { brightnessSlider.Value = Math.Clamp(status.Keyboard.Brightness, 0, 9); }
+                    try { brightnessSlider.Value = Math.Clamp(now.Brightness, 0, 9); }
                     finally { filling = false; }
                 }
-                if (status.Keyboard.Profile is >= 1 and <= 6 && status.Keyboard.Profile != activeProfile)
-                    await LoadProfileAsync(status.Keyboard.Profile);
+                if (now.Profile is >= 1 and <= 6 && now.Profile != activeProfile) await LoadProfileAsync(now.Profile);
             }
         }
         catch (Exception ex) when (ex is InvalidOperationException or OperationCanceledException) { }

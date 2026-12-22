@@ -74,6 +74,8 @@ public partial class MainWindow
 
             var live = await t.Ask("laptop_lights", new { get = "state" });
             var cols = live.GetProperty("colours");
+            var active = await t.Ask("laptop_lights", new { get = "active" });
+            check(active.GetProperty("profile").GetInt32() == 2 && active.GetProperty("brightness").GetInt32() == 5, "LN-12 the profile and level now are read from the keyboard, so its own keys show");
             check(cols.GetArrayLength() == 2 && cols[0][0].GetInt32() == 1 && cols[0][1].GetInt32() == 0xFF0000,
                 "LN-12 laptop_lights state returns live key colours from a plain feature read");
 

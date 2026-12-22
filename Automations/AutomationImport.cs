@@ -170,6 +170,7 @@ internal static class AutomationImport
             case "RGBKeyboardBacklight": return Part("laptop.keyboard", ("level", state switch { "Off" => "off", "One" => "z1", "Two" => "z2", "Three" => "z3", "Four" => "z4", _ => null }));
             case "SpectrumKeyboardBacklightBrightness": return Part("laptop.keyboard", ("level", Whole(s, "State") is { } b ? "b" + b : null));
             case "SpectrumKeyboardBacklightProfile": return Part("laptop.keyboard", ("level", Whole(s, "State") is { } profile ? "p" + profile : null));
+            case "SpectrumKeyboardBacklightImportProfile": return Part("laptop.light_file", ("file", Text(s, "Path")));
             case "RefreshRate": return Part("display.rate", ("rate", value.ValueKind == JsonValueKind.Object && True(value, "IsDynamic") ? null : Number(In("Frequency"))));
             case "Resolution": return Part("display.resolution", ("resolution", In("Width") is { } w && In("Height") is { } h ? $"{w}x{h}" : null));
             case "DpiScale": return Part("display.scale", ("scale", Number(In("Scale"))));

@@ -20,10 +20,12 @@ internal sealed partial class LaptopControl
                     throw new RequestException("profile is 1 to 6");
                 var (effects, revision) = keyboard.ReadProfile(profile);
                 return new { ok = true, profile, effects = effects.Select(SpectrumEffects.ToJson).ToArray(), revision };
+            case "active":
+                return new { ok = true, profile = keyboard.ActiveProfile(), brightness = keyboard.Brightness() };
             case "state":
                 return new { ok = true, colours = keyboard.ReadState() };
             default:
-                throw new RequestException("get is map, profile or state");
+                throw new RequestException("get is map, profile, active or state");
         }
     }
 

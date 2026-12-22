@@ -54,7 +54,9 @@ internal sealed class LightScreen : IDisposable
     /// that does not answer leaves the setting as it is.
     internal static async Task NoteAsync(CancellationToken cancel)
     {
-        bool? wanted = await AnyAsync(LaptopClient.Pipe, cancel);
+        bool? wanted;
+        try { wanted = await AnyAsync(LaptopClient.Pipe, cancel); }
+        catch (InvalidOperationException) { return; } // asked again at the next change
         if (wanted is not { } on || on == ThermalsSettings.Read().LightScreen) return;
         ThermalsSettings.Set(ThermalsSettings.LightScreenKey, on);
         if (Settings.Profile != null) return;

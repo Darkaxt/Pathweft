@@ -63,11 +63,11 @@ internal sealed class LightEffectDialog : Window
         coloursRow = Row("Colours", swatchesPanel); panel.Children.Add(coloursRow);
         panel.Children.Add(boostBox);
 
-        var boost = KeyboardLightsClient.ReadBoost();
-        floorSlider = BoostSlider("Floor", 0, 255, boost.Floor, floorText);
-        targetSlider = BoostSlider("Target", 0, 255, boost.Target, targetText);
-        whiteSlider = BoostSlider("White threshold", 0, 255, boost.White, whiteText);
-        brightSlider = BoostSlider("Brightness", 0, 100, boost.Brightness, brightText);
+        var set = ThermalsSettings.Read();
+        floorSlider = BoostSlider("Floor", 0, 255, set.BoostFloor, floorText);
+        targetSlider = BoostSlider("Target", 0, 255, set.BoostTarget, targetText);
+        whiteSlider = BoostSlider("White threshold", 0, 255, set.BoostWhite, whiteText);
+        brightSlider = BoostSlider("Brightness", 0, 100, set.BoostBright, brightText);
         var restore = new Button { Content = "Restore defaults", HorizontalAlignment = HorizontalAlignment.Left, Margin = new(0, 6, 0, 0) };
         restore.SetResourceReference(StyleProperty, "AuxiliaryAction");
         AutomationProperties.SetName(restore, "Restore defaults");
@@ -148,7 +148,7 @@ internal sealed class LightEffectDialog : Window
             string prev = selectDir ?? (dirCombo.SelectedItem as Item)?.Id;
             dirCombo.Items.Clear();
             foreach (var (id, name) in k.Directions) dirCombo.Items.Add(new Item(id, name));
-            dirCombo.SelectedItem = dirCombo.Items.Cast<Item>().FirstOrDefault(i => i.Id == prev) ?? dirCombo.Items[0];
+            dirCombo.SelectedItem = dirCombo.Items.Cast<Item>().FirstOrDefault(i => i.Id == prev) ?? dirCombo.Items.Cast<Item>().FirstOrDefault(i => i.Id == "right") ?? dirCombo.Items[0];
         }
         randomBox.Visibility = k.Random ? Visibility.Visible : Visibility.Collapsed;
         bool showColours = k.Colours != LightColours.None && !(k.Random && randomBox.IsChecked == true);
@@ -204,8 +204,11 @@ internal sealed class LightEffectDialog : Window
         bool rand = k.Random && randomBox.IsChecked == true;
         string[] cols = k.Colours == LightColours.None || rand ? [] : k.Colours == LightColours.One ? [colours[0]] : [.. colours];
         bool boost = k.Boost && boostBox.IsChecked == true;
-        if (k.Boost)
-            KeyboardLightsClient.WriteBoost((int)floorSlider.Value, (int)targetSlider.Value, (int)whiteSlider.Value, (int)brightSlider.Value);
+        if (boost)
+        {
+            string Of(Slider s) => ((int)s.Value).ToString(CultureInfo.InvariantCulture);
+            ThermalsSettings.Set((ThermalsSettings.BoostFloorKey, Of(floorSlider)), (ThermalsSettings.BoostTargetKey, Of(targetSlider)), (ThermalsSettings.BoostWhiteKey, Of(whiteSlider)), (ThermalsSettings.BoostBrightKey, Of(brightSlider)));
+        }
         result = new(k.Id, speed, dir, cols, rand, boost);
     }
 

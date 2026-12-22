@@ -25,7 +25,7 @@ internal sealed record AutomationItem(string Id, string Name, bool Enabled, bool
 }
 
 /// What a choice of an event or step is, so the editor can show it with Pathweft's own controls.
-internal enum AutomationInput { Choice, Number, Time, Days, Text, Program, Programs, SoundFile, Device, Networks, Automation }
+internal enum AutomationInput { Choice, Number, Time, Days, Text, Program, Programs, SoundFile, LightFile, Device, Networks, Automation }
 
 /// Choices is asked when the editor opens (the laptop's modes, the display's rates); Unit stands behind a number.
 internal sealed record AutomationOption(string Id, string Name, AutomationInput Input, Func<(string Id, string Name)[]> Choices = null, string Fallback = null, int Min = 0, int Max = 0, string Unit = null);

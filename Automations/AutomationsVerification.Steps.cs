@@ -1,4 +1,5 @@
 #if DEBUG
+using System.IO;
 using System.Threading;
 using System.Threading.Tasks;
 using FileExplorer.Thermals;
@@ -77,9 +78,11 @@ internal static partial class AutomationsVerification
             text => notices.Add(text),
             (id, _) => Task.FromResult(id == "other-1" ? null : "The target automation was not found."));
 
+        string lightFile = Path.Combine(Path.GetTempPath(), "pathweft-light-" + Guid.NewGuid().ToString("N") + ".json");
+        File.WriteAllText(lightFile, "[{\"Type\":\"Always\",\"Speed\":\"None\",\"Colors\":[{\"R\":1,\"G\":2,\"B\":3}],\"Keys\":[1,2],\"ColorMode\":\"ColorList\"}]");
         try
         {
-            int expectedKinds = 24 + LaptopClient.Switches.Length;
+            int expectedKinds = 25 + LaptopClient.Switches.Length;
             check(AutomationSteps.Kinds.Length == expectedKinds, $"Expected {expectedKinds} step kinds, got {AutomationSteps.Kinds.Length}.");
             check(AutomationSteps.Of("laptop.mode") != null && AutomationSteps.Of("unknown.step") == null, "Of() lookup works.");
             check(AutomationSteps.Of("laptop.switch.graphics")?.Disturbs == true, "Graphics switch is marked Disturbs.");
@@ -95,6 +98,7 @@ internal static partial class AutomationsVerification
                 ("laptop.switch.charging", new() { ["value"] = "conservation" }, "laptop.switch.charging conservation", new() { ["value"] = "invalid" }),
                 ("laptop.switch.touchpad_lock", new() { ["value"] = "on" }, "laptop.switch.touchpad_lock on", new() { ["value"] = "invalid" }),
                 ("laptop.keyboard", new() { ["level"] = "b9" }, "laptop.keyboard b9", new() { ["level"] = "b99" }),
+                ("laptop.light_file", new() { ["file"] = lightFile, ["profile"] = "4" }, "laptop.light_file 4 1", new() { ["file"] = lightFile + ".missing" }),
                 ("display.rate", new() { ["rate"] = "144" }, "display.rate 144", new() { ["rate"] = "360" }),
                 ("display.resolution", new() { ["resolution"] = "1920x1200" }, "display.resolution 1920x1200", new() { ["resolution"] = "3840x2160" }),
                 ("display.scale", new() { ["scale"] = "150" }, "display.scale 150", new() { ["scale"] = "300" }),
@@ -133,6 +137,23 @@ internal static partial class AutomationsVerification
                     check(!string.IsNullOrWhiteSpace(badErr), $"Step {c.Id} invalid run returned a reason.");
                 }
             }
+
+            calls.Clear();
+            check(await AutomationSteps.Of("laptop.light_file").RunAsync(new AutomationPart("laptop.light_file", new() { ["file"] = lightFile }), run, CancellationToken.None).ConfigureAwait(false) == null
+                && calls.SequenceEqual(["laptop.light_file 1 1"]), "LN-17 a light profile file goes into the active profile when none is chosen: " + string.Join(", ", calls));
+
+            // LN-17: a four-zone keyboard's presets, and the steps saved before there were any.
+            AutomationDevices.SetForVerification(laptop with { Keyboard = new("zones", 0, 0, null, 0, 0, null, Active: 2) }, cooler);
+            var sentZones = new List<string>();
+            var answers = AutomationSteps.LaptopResultForVerification;
+            AutomationSteps.LaptopResultForVerification = (fields, _) => { sentZones.Add(System.Text.Json.JsonSerializer.Serialize(fields)); return new LaptopAnswer("applied", null, null); };
+            foreach (string level in new[] { "off", "static", "z3", "next" })
+                await AutomationSteps.Of("laptop.keyboard").RunAsync(new AutomationPart("laptop.keyboard", new() { ["level"] = level }), run, CancellationToken.None).ConfigureAwait(false);
+            string wrongZone = await AutomationSteps.Of("laptop.keyboard").RunAsync(new AutomationPart("laptop.keyboard", new() { ["level"] = "z7" }), run, CancellationToken.None).ConfigureAwait(false);
+            check(sentZones.SequenceEqual(["{\"keyboard\":{\"preset\":0}}", "{\"keyboard\":{\"on\":true}}", "{\"keyboard\":{\"preset\":3}}", "{\"keyboard\":{\"next\":true}}"]) && wrongZone != null,
+                "LN-17 the keyboard step switches a four-zone keyboard's presets: " + string.Join(" ", sentZones));
+            AutomationSteps.LaptopResultForVerification = answers;
+            AutomationDevices.SetForVerification(laptop, cooler);
 
             // Missing numbers use their fallback.
             calls.Clear();
@@ -187,6 +208,7 @@ internal static partial class AutomationsVerification
         }
         finally
         {
+            File.Delete(lightFile);
             AutomationSteps.CallsForVerification = null;
             AutomationSteps.LaptopResultForVerification = null;
             AutomationSteps.CoolerResultForVerification = null;

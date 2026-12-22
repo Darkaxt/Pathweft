@@ -157,7 +157,7 @@ namespace FileExplorer.Automations
             File.WriteAllText(Path.Combine(folder, "automation.json"), $$"""
             {"IsEnabled":true,"Pipelines":[
               {"Id":"11111111-1111-1111-1111-111111111111","Name":null,"Trigger":{ {{T("ACAdapterDisconnected")}} },"Steps":[{ {{S("PowerMode")}},"State":"Quiet"},{ {{S("RefreshRate")}},"State":{"Frequency":60,"IsDynamic":false,"BaseFrequency":0} }],"RunOnStartup":true},
-              {"Id":"22222222-2222-2222-2222-222222222222","Name":"Backup","Trigger":null,"Steps":[{ {{S("Run")}},"ScriptPath":"C:\\Tools\\demo.exe","ScriptArguments":"--all","RunSilently":true,"WaitUntilFinished":true},{ {{S("DeactivateGPU")}},"State":"KillApps"}]},
+              {"Id":"22222222-2222-2222-2222-222222222222","Name":"Backup","Trigger":null,"Steps":[{ {{S("Run")}},"ScriptPath":"C:\\Tools\\demo.exe","ScriptArguments":"--all","RunSilently":true,"WaitUntilFinished":true},{ {{S("DeactivateGPU")}},"State":"KillApps"},{ {{S("RGBKeyboardBacklight")}},"State":"Two"},{ {{S("SpectrumKeyboardBacklightImportProfile")}},"Path":"C:\\Lights\\red.json"}]},
               {"Id":"33333333-3333-3333-3333-333333333333","Name":"Weekday","Trigger":{ {{T("And")}},"Triggers":[{ {{T("Time")}},"IsSunrise":false,"IsSunset":false,"Time":{"Hour":{{nine.Hour}},"Minute":{{nine.Minute}},"Second":0},"Days":["Monday","Friday"]},{ {{T("SessionUnlock")}} }]},"Steps":[{ {{S("QuickAction")}},"PipelineId":"22222222-2222-2222-2222-222222222222"},{ {{S("Delay")}},"State":{"DelaySeconds":5} }]},
               {"Id":"44444444-4444-4444-4444-444444444444","Name":"Other mode","Trigger":{ {{T("ITSMode")}} },"Steps":[{ {{S("PowerMode")}},"State":"Balance"}]}
             ]}
@@ -167,7 +167,7 @@ namespace FileExplorer.Automations
             {
                 var (added, without) = AutomationImport.Read(AutomationImport.Source);
                 check(added.Length == 3 && added.All(a => !a.Enabled) && added[0] is { AtSignIn: true, Events: [{ Kind: "power.battery" }], Steps: [{ Kind: "laptop.mode" }, { Kind: "display.rate" }] } && added[0].Steps[1]["rate"] == "60"
-                    && added[1] is { ByHand: true, InMenu: false, Steps: [{ Kind: "program.run" }] } && AutomationText.OfSteps(added[1]).Contains(@"C:\Tools\demo.exe --all") && added[1].Steps[0]["arguments"] == "--all"
+                    && added[1] is { ByHand: true, InMenu: false, Steps: [{ Kind: "program.run" }, { Kind: "laptop.keyboard" }, { Kind: "laptop.light_file" }] } && added[1].Steps[1]["level"] == "z2" && added[1].Steps[2]["file"] == @"C:\Lights\red.json" && AutomationText.OfSteps(added[1]).Contains(@"C:\Tools\demo.exe --all") && added[1].Steps[0]["arguments"] == "--all"
                     && added[2] is { All: true, Events.Length: 2 } && added[2].Events[0]["time"] == "09:05" && added[2].Events[0]["days"] == "1|5" && added[2].Steps[0]["automation"] == added[1].Id && added[2].Steps[1]["seconds"] == "5"
                     && without.Length == 2 && without[0].Contains("DeactivateGPU") && without[1].Contains("ITSMode"),
                     "AUTO-09 the toolkit's automations come in switched off with their events, steps and links; what has no counterpart is named: " + string.Join("; ", without));

@@ -14,8 +14,6 @@ internal sealed class LightMap : FrameworkElement
     const double Pad = 6;
     static readonly Brush DarkText = Freeze(new SolidColorBrush(Color.FromRgb(0x14, 0x17, 0x1E)));
     static readonly Brush LightText = Freeze(new SolidColorBrush(Color.FromRgb(0xF0, 0xF4, 0xFA)));
-    static readonly Brush DragFill = Freeze(new SolidColorBrush(Color.FromArgb(0x38, 0x4C, 0x9F, 0xFF)));
-    static readonly Pen DragPen = Freeze(new Pen(new SolidColorBrush(Color.FromRgb(0x4C, 0x9F, 0xFF)), 1));
     static readonly Pen HaloDark = Freeze(new Pen(new SolidColorBrush(Color.FromArgb(0xCC, 0x10, 0x13, 0x1A)), 4));
     static readonly Pen FocusPen = Freeze(new Pen(Brushes.White, 1.5) { DashStyle = DashStyles.Dash });
     static readonly Typeface Font = new(new FontFamily("Segoe UI Variable Text, Segoe UI"), FontStyles.Normal, FontWeights.Normal, FontStretches.Normal);
@@ -166,7 +164,8 @@ internal sealed class LightMap : FrameworkElement
         if (dragging)
         {
             var r = new Rect(dragStart, dragNow);
-            dc.DrawRectangle(DragFill, DragPen, r);
+            dc.PushOpacity(0.25); dc.DrawRectangle(accent, null, r); dc.Pop();
+            dc.DrawRectangle(null, new Pen(accent, 1), r);
         }
     }
 

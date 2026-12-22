@@ -61,6 +61,13 @@ internal static class AutomationSteps
             () => AutomationDevices.Laptop?.Keyboard != null,
             p => $"Set keyboard backlight to {KeyboardChoiceName(p["level"])}",
             false, RunLaptopKeyboardAsync),
+
+        // LN-17: a profile file of the Keyboard lights window or of Lenovo Legion Toolkit.
+        new("laptop.light_file", "Laptop", "Keyboard light profile file",
+            [new("file", "File", AutomationInput.LightFile), new("profile", "Load it into", AutomationInput.Choice, () => LightProfiles, "0")],
+            () => AutomationDevices.Laptop?.Keyboard?.Kind == "keys",
+            p => $"Load keyboard lights from {Path.GetFileName(p["file"] ?? "")}" + (p["profile"] is null or "0" ? "" : $" into profile {p["profile"]}"),
+            false, RunLightFileAsync),
     ];
 
     static AutomationStepKind[] DisplayKinds() =>
@@ -391,6 +398,26 @@ internal static class AutomationSteps
         }
         if (fields == null) return "That keyboard backlight setting is not supported on this laptop.";
         return await SendLaptopAsync($"laptop.keyboard {choice}", "Keyboard backlight", new { keyboard = fields }, false, run, ct).ConfigureAwait(false);
+    }
+
+    static readonly (string Id, string Name)[] LightProfiles = [("0", "The active profile"), .. Enumerable.Range(1, 6).Select(n => (n.ToString(CultureInfo.InvariantCulture), $"Profile {n}"))];
+
+    static async Task<string> RunLightFileAsync(AutomationPart p, AutomationRun run, CancellationToken ct)
+    {
+        var l = await LaptopAsync(ct).ConfigureAwait(false);
+        if (CheckLaptopReady(l) is { } err) return err;
+        if (l.Keyboard is not { Kind: "keys" } k) return "This laptop has no keyboard with light profiles.";
+        if (!TryReadNumber(p, "profile", 0, out int profile) || profile is < 0 or > 6) return "Choose a light profile.";
+        if (profile == 0) profile = k.Profile;
+        var (effects, problem) = LightProfileFile.ReadFile(p["file"] ?? "");
+        if (problem != null) return problem;
+        string failed = await SendLaptopAsync($"laptop.light_file {profile} {effects.Length}", "Keyboard lights", new { keyboard = KeyboardLightsClient.WriteFields(profile, effects, null) }, false, run, ct).ConfigureAwait(false);
+#if DEBUG
+        if (CallsForVerification != null) return failed;
+#endif
+        // The profile may have shown the screen's colours before, or show them now (LN-14).
+        if (failed == null) await LightScreen.NoteAsync(ct).ConfigureAwait(false);
+        return failed;
     }
 
     static Task<string> RunDisplayRateAsync(AutomationPart p, AutomationRun _, CancellationToken __)

@@ -238,6 +238,7 @@ internal sealed class AutomationEditor : Window
                     return o.Unit == null ? small : new StackPanel { Orientation = Orientation.Horizontal, Children = { small, new TextBlock { Text = o.Unit, VerticalAlignment = VerticalAlignment.Center, Margin = new(6, 0, 0, 0) } } };
                 case AutomationInput.Program: return WithBrowse(Text(o, now, 230), "Programs|*.exe;*.cmd;*.bat|All files|*.*", (box, path) => box.Text = path);
                 case AutomationInput.SoundFile: return WithBrowse(Text(o, now, 230), "Sounds|*.wav", (box, path) => box.Text = path);
+                case AutomationInput.LightFile: return WithBrowse(Text(o, now, 230), "Keyboard light profiles|*.json", (box, path) => box.Text = path);
                 case AutomationInput.Programs or AutomationInput.Networks:
                     var list = Text(o, string.Join("; ", now.Split('|', StringSplitOptions.RemoveEmptyEntries)), 230);
                     list.ToolTip = "Several are separated by ;";

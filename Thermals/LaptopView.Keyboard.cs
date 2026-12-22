@@ -61,15 +61,6 @@ internal sealed partial class LaptopView
                 };
                 controls["edit_effects"] = edit;
                 actions.Children.Add(edit);
-                var reset = new Button { Content = "Reset this profile", ToolTip = "Puts the factory effects back in the profile shown" };
-                reset.SetResourceReference(StyleProperty, "AuxiliaryAction");
-                AutomationProperties.SetName(reset, "Reset this profile");
-                reset.Click += (_, _) =>
-                {
-                    if (info?.Keyboard is { } now && Choose($"Reset keyboard light profile {now.Profile}?", "Its effects are replaced by the factory ones.", "Reset", "Cancel") == 0) Lights(new { reset_profile = now.Profile });
-                };
-                controls["reset_profile"] = reset;
-                actions.Children.Add(reset);
                 keyboardPanel.Children.Add(actions);
                 return;
 
