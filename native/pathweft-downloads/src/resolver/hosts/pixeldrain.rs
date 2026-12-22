@@ -57,7 +57,7 @@ impl Host for Pixeldrain {
                 Ok(Listing { package: v["title"].as_str().map(str::to_string), files: v["files"].as_array().into_iter().flatten().map(file).collect(), ..Default::default() })
             }
             ["d", ..] | ["api", "filesystem", ..] => {
-                let path = url.path().trim_start_matches("/api/filesystem").trim_start_matches("/d").to_string();
+                let path = url.path().strip_prefix("/api/filesystem").or_else(|| url.path().strip_prefix("/d")).unwrap_or("").to_string();
                 let v = answer(web.send(Req::get(format!("{API}/filesystem{path}?stat"))).await?)?;
                 let at = |c: &Value| {
                     // The API gives the path as text; Url encodes it.

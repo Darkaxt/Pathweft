@@ -500,6 +500,8 @@ async fn run(session: &Session, web: Arc<dyn Web>, public: Arc<dyn Web>, request
     let mut seen: HashSet<String> = HashSet::new();
     let mut running = JoinSet::new();
     let (mut pages, mut links) = (0usize, 0usize);
+    // A pasted page takes no place away from the links on it.
+    let room = MAX_LINKS + queue.len().min(MAX_LINKS);
     let (mut more_links, mut more_pages) = (0usize, 0usize);
     let deadline = tokio::time::Instant::now() + MAX_TIME;
     loop {
@@ -512,7 +514,7 @@ async fn run(session: &Session, web: Arc<dyn Web>, public: Arc<dyn Web>, request
                 if pages >= MAX_PAGES { more_pages += 1; continue; }
                 pages += 1;
             } else {
-                if links >= MAX_LINKS { more_links += 1; continue; }
+                if links >= room { more_links += 1; continue; }
                 links += 1;
             }
             session.progress().total += 1;
