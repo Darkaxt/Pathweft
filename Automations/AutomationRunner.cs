@@ -235,8 +235,16 @@ internal static class AutomationHost
         bool signIn = MarkSession();
         watcher ??= new(Follow, Path.GetFileName(AutomationStore.FilePath));
         Follow();
+        if (runner == null) return;
+        _ = AutomationDevices.RefreshAsync(CancellationToken.None);
         // The sources need a moment before they can say what already applies (the laptop's mode, the network).
         if (signIn && runner is { } first) _ = Task.Delay(5000).ContinueWith(_ => { if (ReferenceEquals(runner, first)) first.SignedIn(); }, TaskScheduler.Default);
+    }
+
+    /// The running helper follows the file by itself; it only has to be started when it is needed now, or ended when nothing needs it.
+    internal static async Task SettleHelperAsync()
+    {
+        if (Settings.Profile == null && (Wanted ? !Agent.IsReady : Agent.IsReady && !Agent.Wanted)) await Agent.ApplyAsync(Environment.ProcessPath);
     }
 
     static void Follow()
@@ -271,6 +279,28 @@ internal static class AutomationHost
 
 internal static class AutomationText
 {
+    /// What Quick controls and the icons' menus offer; nothing while automations are off or their file cannot be read.
+    internal static AutomationItem[] ForMenus()
+    {
+        try { return AutomationStore.Read() is { On: true } c ? [.. c.Items.Where(i => i.ByHand && i.InMenu)] : []; }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { return []; }
+    }
+
+    /// Those lines in a menu of the notification area; a failure comes as a notice.
+    internal static void AddTo(System.Windows.Forms.ContextMenuStrip menu)
+    {
+        foreach (var item in ForMenus())
+            menu.Items.Add(item.Name, null, async (_, _) =>
+            {
+                try
+                {
+                    var run = await AutomationRunner.RunByHandAsync(item.Id, AutomationSteps.Of, AutomationHost.Notice, CancellationToken.None);
+                    if (run.Failed.Length > 0) AutomationHost.Notice($"{item.Name}. {string.Join(" ", run.Failed)}");
+                }
+                catch (Exception ex) when (ex is IOException or InvalidOperationException or UnauthorizedAccessException) { AutomationHost.Notice(ex.Message); }
+            });
+    }
+
     /// What started a run, for the list: "Power adapter connected".
     internal static string OfSignal(AutomationSignal signal) => signal.Kind == AutomationRunner.SignIn ? "Sign-in" : AutomationEvents.Of(signal.Kind)?.Name ?? signal.Kind;
 

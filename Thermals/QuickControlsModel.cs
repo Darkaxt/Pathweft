@@ -199,6 +199,7 @@ internal sealed partial class QuickControlsController
         }
 
         if (s != null) AddLaptopTiles(all, s);
+        AddAutomationTiles(all);
 
         // Order according to layout.Order, appending any new tiles in their natural order.
         var byId = all.ToDictionary(t => t.Id, StringComparer.OrdinalIgnoreCase);

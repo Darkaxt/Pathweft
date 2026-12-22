@@ -25,19 +25,7 @@ internal sealed class LaptopEventSource : IAutomationSource
     bool disposed;
     bool failedLogged;
 
-    static LaptopInfo lastInfo;
     string lastMode, lastPreset, lastGraphics, lastSource;
-
-    internal static async Task RefreshAsync(CancellationToken cancel)
-    {
-        try
-        {
-            var info = await LaptopClient.StatusAsync(cancel).ConfigureAwait(false);
-            if (info != null) lastInfo = info;
-        }
-        catch (OperationCanceledException) { }
-        catch (IOException) { }
-    }
 
     public void Start(IReadOnlyList<AutomationPart> wanted, Action<AutomationSignal> raise)
     {
@@ -69,7 +57,7 @@ internal sealed class LaptopEventSource : IAutomationSource
     public bool? Holds(AutomationPart wanted)
     {
         if (wanted == null) return null;
-        var info = lastInfo;
+        var info = AutomationDevices.Laptop;
         if (info == null || !info.Supported) return false;
         return wanted.Kind switch
         {
@@ -81,11 +69,11 @@ internal sealed class LaptopEventSource : IAutomationSource
         };
     }
 
-    internal static bool IsAvailable() => lastInfo?.Supported == true;
+    internal static bool IsAvailable() => AutomationDevices.Laptop?.Supported == true;
 
     internal static (string Id, string Name)[] ModeChoices()
     {
-        var info = lastInfo;
+        var info = AutomationDevices.Laptop;
         if (info?.Supported == true && info.Modes.Length > 0)
             return info.Modes.Select(id => (id, LaptopClient.ModeName(id))).ToArray();
         return LaptopClient.Modes.Select(m => (m.Id, m.Name)).ToArray();
@@ -93,7 +81,7 @@ internal sealed class LaptopEventSource : IAutomationSource
 
     internal static (string Id, string Name)[] PresetChoices()
     {
-        var presets = lastInfo?.Config?.Presets;
+        var presets = AutomationDevices.Laptop?.Config?.Presets;
         if (presets == null || presets.Length == 0) return [];
         return presets.Select(p => (p.Id, string.IsNullOrWhiteSpace(p.Name) ? p.Id : p.Name)).ToArray();
     }
@@ -101,7 +89,7 @@ internal sealed class LaptopEventSource : IAutomationSource
     internal static string PresetName(string id)
     {
         if (string.IsNullOrWhiteSpace(id)) return "Custom preset";
-        var presets = lastInfo?.Config?.Presets;
+        var presets = AutomationDevices.Laptop?.Config?.Presets;
         var found = presets?.FirstOrDefault(p => string.Equals(p.Id, id, StringComparison.OrdinalIgnoreCase));
         return found?.Name ?? id;
     }
@@ -127,7 +115,7 @@ internal sealed class LaptopEventSource : IAutomationSource
                 {
                     answered = true;
                     unansweredSince.Restart();
-                    lastInfo = info;
+                    AutomationDevices.Laptop = info;
                     if (!info.Supported) return;
 
                     string mode = info.Mode;

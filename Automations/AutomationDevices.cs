@@ -6,10 +6,10 @@ using FileExplorer.Thermals;
 
 namespace FileExplorer.Automations;
 
-// AUTO-03 (docs/AUTOMATION.md): cached laptop and cooler snapshots so step availability, choices and texts never block the UI thread.
+// AUTO-03 (docs/AUTOMATION.md): what the laptop and the cooler last answered, so the window never waits for them to show an event or step.
 internal static class AutomationDevices
 {
-    internal static LaptopInfo Laptop { get; private set; }
+    internal static LaptopInfo Laptop { get; set; }
     internal static CoolerInfo Cooler { get; private set; }
 
 #if DEBUG
@@ -18,6 +18,8 @@ internal static class AutomationDevices
 
     internal static async Task RefreshAsync(CancellationToken cancel)
     {
+        // A test copy asks only its own service (LN-11).
+        if (Settings.Profile != null && string.IsNullOrEmpty(Environment.GetEnvironmentVariable("PATHWEFT_VERIFY_HARDWARE_PIPE"))) return;
         try
         {
             if (await LaptopClient.StatusAsync(cancel).ConfigureAwait(false) is { } laptop) Laptop = laptop;

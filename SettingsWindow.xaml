@@ -574,6 +574,13 @@
           </StackPanel>
         </Border>
 
+        <Border x:Name="AutomationCard" Style="{StaticResource Card}">
+          <StackPanel>
+            <TextBlock Text="Automation" Style="{StaticResource H}"/>
+            <ContentControl x:Name="AutomationPage" Focusable="False" Margin="0,4,0,0"/>
+          </StackPanel>
+        </Border>
+
         <Border x:Name="PrivacyCard" Style="{StaticResource Card}">
           <StackPanel>
             <TextBlock Text="Privacy" Style="{StaticResource H}"/>

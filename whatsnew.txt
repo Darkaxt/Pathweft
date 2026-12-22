@@ -1,6 +1,12 @@
 # The recent releases' notes, newest first, shown by What's new (WhatsNewWindow.cs); older ones are in whatsnew\*.txt.
 # "## version | date | title", then the notes: "- " a point, a line in ** ** a heading, anything else a paragraph.
 
+## 1.1.263 | 2026-12-23 | Automations
+- **Settings, Automation** (off): Pathweft does things for you when something happens. Pick what starts it, such as the power adapter, a game, a program, locking the PC, the lid, a display, Wi-Fi, a time or no input for a while, and what it does: power mode, refresh rate, resolution, brightness, HDR, sound, Wi-Fi, cooler, run or close a program, and more. Works on any PC; a Lenovo laptop has its own events and steps too.
+- **Run by hand**: an automation without an event has a play button, and can be a tile in **Quick controls** and a line in the icon's menu.
+- **Import** takes over your automations from Lenovo Legion Toolkit, switched off, and tells you what has no counterpart.
+- **Fixed**: the file index kept a small note of every file it could not read, even after the file was deleted.
+
 ## 1.1.262 | 2026-12-22 | Previews open files from the newest Craft apps
 - **Previews** of documents, spreadsheets, slides, pictures, drawings, designs and PDFs use the newest Word, Grid, Deck, Photo, Vector, Fig and PdfCraft engines. Drawings saved by the current VectorCraft open again.
 

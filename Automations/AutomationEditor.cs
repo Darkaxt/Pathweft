@@ -59,6 +59,7 @@ internal sealed class AutomationEditor : Window
         body.Children.Add(byHand); body.Children.Add(combine); body.Children.Add(events);
         body.Children.Add(Adder("Add event…", AutomationEvents.Kinds.Where(k => k.Available()).Select(k => (k.Id, k.Group, k.Name)), id => { Add(events, eventRows, new(id), false); Arrange(); }));
         atSignIn.IsChecked = item.AtSignIn; inMenu.IsChecked = item.InMenu;
+        atSignIn.Click += (_, _) => Arrange();
         body.Children.Add(atSignIn); body.Children.Add(inMenu);
 
         body.Children.Add(Heading("Do"));
@@ -109,8 +110,9 @@ internal sealed class AutomationEditor : Window
         byHand.Visibility = inMenu.Visibility = any ? Visibility.Collapsed : Visibility.Visible;
         combine.Visibility = eventRows.Count > 1 ? Visibility.Visible : Visibility.Collapsed;
         atSignIn.Visibility = eventRows.Any(r => r.Part.Kind != AutomationRunner.SignIn) ? Visibility.Visible : Visibility.Collapsed;
+        bool unattended = any && atSignIn.IsChecked == true || eventRows.Any(r => r.Part.Kind == AutomationRunner.SignIn);
         foreach (var rows in new[] { eventRows, stepRows })
-            for (int i = 0; i < rows.Count; i++) rows[i].Place(i, rows.Count);
+            for (int i = 0; i < rows.Count; i++) rows[i].Place(i, rows.Count, unattended);
     }
 
     void Add(StackPanel to, List<PartRow> rows, AutomationPart part, bool step)
@@ -150,6 +152,7 @@ internal sealed class AutomationEditor : Window
         readonly Dictionary<string, Func<string>> read = [];
         readonly Button up, down;
         readonly string title;
+        readonly TextBlock unattendedNote;
         internal AutomationPart Part { get; }
         internal Border View { get; }
 
@@ -169,6 +172,12 @@ internal sealed class AutomationEditor : Window
             head.Children.Add(new TextBlock { Text = title, VerticalAlignment = VerticalAlignment.Center, TextTrimming = TextTrimming.CharacterEllipsis });
             var content = new StackPanel { Children = { head } };
             foreach (var o in options) content.Children.Add(Row(o.Name, Control(o)));
+            if (stepKind?.Disturbs == true)
+            {
+                unattendedNote = new TextBlock { Text = "This also runs at sign-in, before you see the desktop.", TextWrapping = TextWrapping.Wrap, Margin = new(2, 2, 0, 4) };
+                unattendedNote.SetResourceReference(TextBlock.ForegroundProperty, "TransferWarn");
+                content.Children.Add(unattendedNote);
+            }
             View = new Border { Child = content, Margin = new(0, 0, 0, 6), Padding = new(10, 4, 6, 4), CornerRadius = new(6) };
             View.SetResourceReference(Border.BackgroundProperty, "Palette.14FFFFFF");
             AutomationProperties.SetName(View, title);
@@ -183,7 +192,11 @@ internal sealed class AutomationEditor : Window
             }
         }
 
-        internal void Place(int at, int count) { if (up != null) (up.IsEnabled, down.IsEnabled) = (at > 0, at < count - 1); }
+        internal void Place(int at, int count, bool unattended)
+        {
+            if (up != null) (up.IsEnabled, down.IsEnabled) = (at > 0, at < count - 1);
+            if (unattendedNote != null) unattendedNote.Visibility = unattended ? Visibility.Visible : Visibility.Collapsed;
+        }
 
         /// Choices of a newer version that this one has no control for stay as they were.
         internal AutomationPart Value()

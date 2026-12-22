@@ -314,6 +314,7 @@ public partial class MainWindow
             menu.Items.Add("Quick controls", null, (_, _) => TrayLink.ToggleQuickControls());
             menu.Items.Add("Thermals", null, (_, _) => { ShowFromTray(); OpenThermals("page"); });
         }
+        Automations.AutomationText.AddTo(menu); // AUTO-07
         menu.Items.Add("Settings", null, (_, _) => { ShowFromTray(); OpenSettings(); });
         menu.Items.Add(new System.Windows.Forms.ToolStripSeparator());
         menu.Items.Add("Quit", null, (_, _) => Quit());

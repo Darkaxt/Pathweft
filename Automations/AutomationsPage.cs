@@ -199,11 +199,9 @@ internal sealed class AutomationsPage : ContentControl
         _ = HelperAsync();
     }
 
-    /// The running helper follows the file by itself; it only has to be started when it is needed now, or ended when nothing needs it.
     async Task HelperAsync()
     {
-        if (Settings.Profile != null) return;
-        try { if (AutomationHost.Wanted ? !Agent.IsReady : Agent.IsReady && !Agent.Wanted) await Agent.ApplyAsync(Environment.ProcessPath); }
+        try { await AutomationHost.SettleHelperAsync(); }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or System.Security.SecurityException or InvalidOperationException or System.ComponentModel.Win32Exception) { status.Text = ex.Message; }
     }
 

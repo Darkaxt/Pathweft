@@ -160,15 +160,15 @@ internal static class AutomationImport
             case "InstantBoot": return Switch("instant_boot", state switch { "Off" => "off", "AcAdapter" => "adapter", "UsbPowerDelivery" => "usb_c", "AcAdapterAndUsbPowerDelivery" => "both", _ => null });
             case "FlipToStart": return Switch("flip_to_start", on);
             case "FnLock": return Switch("fn_lock", on);
-            case "WinKey": return Switch("win_key_lock", on == null ? null : on == "on" ? "off" : "on"); // the toolkit's On is a working key
+            case "WinKey": return Switch("win_key_lock", on);
             case "TouchpadLock": return Switch("touchpad_lock", on);
             case "OverDrive": return Switch("overdrive", on);
             case "HybridMode": return Switch("graphics", Graphics(state));
             case "PanelLogoBacklight": return Switch("logo_light", on);
             case "PortsBacklight": return Switch("port_lights", on);
             case "WhiteKeyboardBacklight" or "OneLevelWhiteKeyboardBacklight": return Part("laptop.keyboard", ("level", state switch { "Off" => "l0", "Low" or "On" => "l1", "High" => "l2", _ => null }));
-            case "SpectrumKeyboardBacklightBrightness": return Part("laptop.keyboard", ("level", Whole(s, "Brightness") is { } b ? "b" + b : null));
-            case "SpectrumKeyboardBacklightProfile": return Part("laptop.keyboard", ("level", Whole(s, "Profile") is { } profile ? "p" + profile : null));
+            case "SpectrumKeyboardBacklightBrightness": return Part("laptop.keyboard", ("level", Whole(s, "State") is { } b ? "b" + b : null));
+            case "SpectrumKeyboardBacklightProfile": return Part("laptop.keyboard", ("level", Whole(s, "State") is { } profile ? "p" + profile : null));
             case "RefreshRate": return Part("display.rate", ("rate", value.ValueKind == JsonValueKind.Object && True(value, "IsDynamic") ? null : Number(In("Frequency"))));
             case "Resolution": return Part("display.resolution", ("resolution", In("Width") is { } w && In("Height") is { } h ? $"{w}x{h}" : null));
             case "DpiScale": return Part("display.scale", ("scale", Number(In("Scale"))));

@@ -15,7 +15,7 @@ namespace FileExplorer;
 // make use the approved administrator session (MCP-06), never a prompt.
 internal static partial class McpTools
 {
-    internal static readonly string[] Tools=["get_maintenance","get_maintenance_changes","list_folder","get_file_details","get_folder_size","search_files","get_boots","get_system_changes","get_insights","get_index_status","get_content_status","get_content_state","get_network_usage","get_network_connections","get_controld_status","get_controld_decisions","get_controld_summary","get_controld_rule","set_controld_rule","get_firewall_blocks","set_firewall_block","get_thermals","get_cooler","set_cooler","set_cooler_curve",..DownloadTools,..LaptopTools];
+    internal static readonly string[] Tools=["get_maintenance","get_maintenance_changes","list_folder","get_file_details","get_folder_size","search_files","get_boots","get_system_changes","get_insights","get_index_status","get_content_status","get_content_state","get_network_usage","get_network_connections","get_controld_status","get_controld_decisions","get_controld_summary","get_controld_rule","set_controld_rule","get_firewall_blocks","set_firewall_block","get_thermals","get_cooler","set_cooler","set_cooler_curve",..DownloadTools,..LaptopTools,..AutomationTools];
     static readonly string[] Categories=["Cleanup","Startup","Services","Windows tweaks","Windows apps","Security check"];
     static readonly string[] Ranged=["last_minutes","from","to","limit"];
     static readonly Dictionary<string,string[]> Allowed=new()
@@ -78,7 +78,7 @@ internal static partial class McpTools
 
     internal static async Task<object> Query(string tool,JsonElement value,CancellationToken cancel)
     {
-        if(DownloadAllowed.ContainsKey(tool))return await QueryDownload(tool,value,cancel);if(LaptopTools.Contains(tool))return await QueryLaptop(tool,value,cancel);
+        if(DownloadAllowed.ContainsKey(tool))return await QueryDownload(tool,value,cancel);if(LaptopTools.Contains(tool))return await QueryLaptop(tool,value,cancel);if(AutomationTools.Contains(tool))return await QueryAutomation(tool,value,cancel);
         if(!Allowed.TryGetValue(tool,out var allowed)||value.ValueKind!=JsonValueKind.Object)throw new ArgumentException("Unknown tool or invalid arguments");
         if(value.EnumerateObject().Select(x=>x.Name).FirstOrDefault(x=>!allowed.Contains(x)) is {} unknown)throw new ArgumentException("Unknown argument: "+unknown);
         var arguments=new Arguments(value);
@@ -369,7 +369,7 @@ internal static partial class McpTools
             "Content index state of the files directly in this folder (not subfolders): pending, current, stale, failed, unsupported or unavailable; indexed is Unix seconds, 0 if never. Files outside content-indexed folders are not listed.");
     }
 
-    internal static object Definition(string name)=>DownloadDefinition(name)??LaptopDefinition(name)??new
+    internal static object Definition(string name)=>DownloadDefinition(name)??LaptopDefinition(name)??AutomationDefinition(name)??new
     {
         name,
         description=name switch
