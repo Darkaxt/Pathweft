@@ -5,7 +5,7 @@
 use crate::modules::byparr::http_status;
 use crate::modules::{OwnedGids, write_json_atomic};
 use crate::resolver::hosts::Direct;
-use crate::resolver::web::{Clients, RealWeb, Req, Web};
+use crate::resolver::web::{Clients, RealWeb, Req, Web, is_page};
 use crate::resolver::{Found, Kind, State, TorBoxScope, host_by_id, host_for, text};
 use crate::rpc_client::{CallError, RpcClient};
 use crate::settings::Settings;
@@ -481,9 +481,10 @@ impl Links {
     fn engine_options(&self, dir: &Path, name: &str, plain: bool, direct: &Direct, web: &RealWeb, source: &Source) -> Map<String, Value> {
         let mut o = options(dir, plain);
         o.insert("out".into(), json!(name));
-        let mut headers: Vec<String> = direct.headers.iter().map(|(n, v)| format!("{n}: {v}")).collect();
+        let own_agent = direct.headers.iter().find(|(n, _)| n.eq_ignore_ascii_case("user-agent")).map(|(_, v)| v.clone());
+        let mut headers: Vec<String> = direct.headers.iter().filter(|(n, _)| !n.eq_ignore_ascii_case("user-agent")).map(|(n, v)| format!("{n}: {v}")).collect();
         if matches!(source, Source::Host { .. }) {
-            o.insert("user-agent".into(), json!(web.user_agent(&direct.url)));
+            o.insert("user-agent".into(), json!(own_agent.unwrap_or_else(|| web.user_agent(&direct.url))));
             if let Some(c) = web.cookie_header(&direct.url) {
                 headers.push(format!("Cookie: {c}"));
             }
@@ -523,8 +524,15 @@ impl Links {
                     continue;
                 }
             };
+            let host = matches!(source, Source::Host { .. });
+            let answer = if host || job.unnamed { web.send(Req { headers: direct.headers.clone(), ..Req::get(&direct.url).headers_only() }).await.ok() } else { None };
+            // A site that is out of quota or changed its pages sends a page with "200 OK": it must not end up under the file's name.
+            if host && answer.as_ref().is_some_and(|a| a.ok() && is_page(a)) && !job.name.to_ascii_lowercase().contains(".htm") {
+                self.edit(&job.id, |j| { j.step = Step::Failed; j.note = "The site sent a page instead of the file".into(); });
+                let _ = self.save();
+                continue;
+            }
             if job.unnamed {
-                let answer = web.send(Req { headers: direct.headers.clone(), ..Req::get(&direct.url).headers_only() }).await.ok();
                 let wanted = direct.name.clone().or_else(|| answer.as_ref().and_then(text::name_from_answer)).map(|n| text::safe_name(&n));
                 if let Some(n) = wanted {
                     let mut s = self.store();

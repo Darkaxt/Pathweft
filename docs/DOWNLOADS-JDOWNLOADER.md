@@ -48,4 +48,8 @@ Taken when the plugin's free path needs no account, no CAPTCHA and no check of t
 
 Most of what is left are the sites of one shared script (316 plugins on XFileSharing, 85 on YetiShare) whose free path has a CAPTCHA or a wait by site, and video sites.
 
+SourceForge is read through its public file feed instead of its pages, which ask scripts for a browser check.
+
+Tried on live pages on 2026-12-22: GitHub releases, Archive.org, SourceForge's feed, a web folder, an ordinary download page and Google Drive (listing; its two public test files were over their quota). Pixeldrain, GoFile and MediaFire answered for a file that does not exist. The other hosts were not tried.
+
 What a unit test shows is that each host is read as JDownloader's plugin reads it, from answers written after the plugin. Hosts change; one that no longer matches shows "did not give a download link" in the list and the row.

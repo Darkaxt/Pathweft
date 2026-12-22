@@ -67,7 +67,7 @@ internal static partial class DownloadsVerification
             c.Response.StatusCode = status;
             c.Response.ContentType = kind ?? (text.StartsWith('{') ? "application/json" : "text/html");
             c.Response.ContentLength64 = b.Length;
-            await c.Response.OutputStream.WriteAsync(b);
+            if (c.Request.HttpMethod != "HEAD") await c.Response.OutputStream.WriteAsync(b);
         }
 
         async Task SendFile(HttpListenerContext c, int cutAt = int.MaxValue)
@@ -117,7 +117,7 @@ internal static partial class DownloadsVerification
             if (page != null) await Send(c, page);
             else if (path.Contains("gone", StringComparison.Ordinal)) await Send(c, "<p>Not found</p>", 404);
             else if (path == "/challenge.html") await Send(c, "<p>Just a moment</p>", 403);
-            else if (path == "/expire/1/fresh.bin") { if (Interlocked.Increment(ref LinksGiven) == 1) await SendFile(c, 40 * 1024); else await Send(c, "expired", 403); }
+            else if (path == "/expire/1/fresh.bin") { if (Interlocked.Increment(ref LinksGiven) <= 2) await SendFile(c, 40 * 1024); else await Send(c, "expired", 403); }
             else if (path == "/expire/2/fresh.bin") { if (c.Request.Headers["Range"] is { } r && r.StartsWith("bytes=", StringComparison.Ordinal) && int.TryParse(r[6..].Split('-')[0], out int at)) SecondRangeStart = Math.Max(SecondRangeStart, at); await SendFile(c); }
             else if (path.StartsWith("/dead/", StringComparison.Ordinal)) await Send(c, "expired", 403);
             else await SendFile(c);

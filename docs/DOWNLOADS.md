@@ -61,6 +61,8 @@ What DL-13 resolves, from docs/DOWNLOADS-JDOWNLOADER.md:
 - Container files (.dlc, .ccf, .rsdf), pasted as a link or chosen with Browse. A DLC's key comes from JDownloader's own key service, as in JDownloader, so opening one contacts service.jdownloader.org with the file's key part only.
 - Parts of a split archive form one package named after the archive; the same file from two hosts is listed once per host, with only the first checked.
 
+A folder listing of more than 30 files is taken as it is written, with its (rounded) sizes, and no site gets more than 3 requests at a time: a public server stopped answering after 45 quick ones on 2026-12-22.
+
 Limits: 500 links and 60 pages per request, 10 redirects per link, 8 MB per page, 20 s per connection, 3 minutes in all; what was cut off is said. A link found on a public page that points at this PC or the local network is listed but not opened.
 
 ## Interface between the service and Pathweft

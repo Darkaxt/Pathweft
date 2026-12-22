@@ -22,6 +22,10 @@ pub const MAX_LINKS: usize = 500;
 const MAX_PAGES: usize = 60;
 const MAX_DEPTH: u8 = 5;
 const AT_ONCE: usize = 8;
+/// A server that is asked for more at a time may stop answering at all.
+const AT_ONCE_PER_HOST: usize = 3;
+/// A longer folder listing is believed as it is instead of asking for every file.
+const CHECKED_IN_LISTING: usize = 30;
 const MAX_TIME: Duration = Duration::from_secs(180);
 const KEPT: Duration = Duration::from_secs(1800);
 const MAX_SESSIONS: usize = 40;
@@ -96,6 +100,8 @@ struct Item {
     package: Option<String>,
     folder: Vec<String>,
     referer: Option<String>,
+    /// A file by where it was found (a folder listing), whatever its ending.
+    name_known: bool,
     depth: u8,
 }
 
@@ -107,7 +113,7 @@ impl Item {
     fn child(&self, url: impl Into<String>, index: usize) -> Item {
         let mut order = self.order.clone();
         order.push(index as u32);
-        Item { url: url.into(), order, explicit: false, listing: None, depth: self.depth + 1, ..self.clone() }
+        Item { url: url.into(), order, explicit: false, listing: None, name_known: false, depth: self.depth + 1, ..self.clone() }
     }
     fn found(&self) -> Found {
         Found { url: self.url.clone(), package: self.package.clone(), folder: self.folder.clone(), referer: self.referer.clone(), order: self.order.clone(), ..Default::default() }
@@ -185,9 +191,14 @@ impl Crawl {
         if text::is_container(&item.url) {
             return self.container_link(web.as_ref(), req, item).await;
         }
-        let resp = match web.send(req.headers_only()).await {
-            Ok(r) => r,
-            Err(e) => return item.unknown(e),
+        // A link that names a file is asked for its headers only; not every server answers that.
+        let head = if text::looks_like_file(&item.url) || item.name_known { web.send(Req { headers: req.headers.clone(), ..Req::head(&item.url) }).await.ok().filter(text::is_file_answer) } else { None };
+        let resp = match head {
+            Some(r) => r,
+            None => match web.send(req.headers_only()).await {
+                Ok(r) => r,
+                Err(e) => return item.unknown(e),
+            },
         };
         let name = text::name_from_answer(&resp).or_else(|| text::name_of(&item.url));
         if resp.gone() {
@@ -309,7 +320,7 @@ impl Crawl {
         }
         let own = text::percent_decode(base.path().trim_end_matches('/').rsplit('/').next().unwrap_or(""));
         let package = item.package.clone().or_else(|| Some(own).filter(|n| !n.is_empty()).or_else(|| base.host_str().map(str::to_string)));
-        let mut next = Vec::new();
+        let (mut next, mut files) = (Vec::new(), Vec::new());
         for (i, l) in text::links_in_page(page, &base).into_iter().enumerate() {
             let Ok(u) = Url::parse(&l) else { continue };
             // Only what lies directly in this folder; the column headers' sort links have a query.
@@ -325,10 +336,19 @@ impl Crawl {
                     next.push(Item { listing: Some(l), folder, ..child });
                 }
             } else {
-                next.push(child);
+                files.push(Item { name_known: true, ..child });
             }
         }
-        if next.is_empty() && item.listing.is_none() { item.unknown("The folder is empty") } else { Outcome { found: Vec::new(), next } }
+        if next.is_empty() && files.is_empty() && item.listing.is_none() {
+            return item.unknown("The folder is empty");
+        }
+        if files.len() <= CHECKED_IN_LISTING {
+            next.extend(files);
+            return Outcome { found: Vec::new(), next };
+        }
+        let sizes = text::listing_sizes(page, &base);
+        let found = files.into_iter().map(|f| Found { state: State::Online, name: text::name_of(&f.url), size: sizes.get(&f.url).copied(), ..f.found() }).collect();
+        Outcome { found, next }
     }
 }
 
@@ -504,9 +524,11 @@ async fn run(session: &Session, web: Arc<dyn Web>, public: Arc<dyn Web>, request
     let room = MAX_LINKS + queue.len().min(MAX_LINKS);
     let (mut more_links, mut more_pages) = (0usize, 0usize);
     let deadline = tokio::time::Instant::now() + MAX_TIME;
+    let host = |i: &Item| Url::parse(&i.url).ok().and_then(|u| u.host_str().map(str::to_string)).unwrap_or_default();
+    let mut busy: HashMap<String, usize> = HashMap::new();
     loop {
         while running.len() < AT_ONCE {
-            let Some(item) = queue.pop_front() else { break };
+            let Some(item) = queue.iter().position(|i| busy.get(&host(i)).is_none_or(|n| *n < AT_ONCE_PER_HOST)).and_then(|at| queue.remove(at)) else { break };
             if !seen.insert(item.url.clone()) {
                 continue;
             }
@@ -518,8 +540,9 @@ async fn run(session: &Session, web: Arc<dyn Web>, public: Arc<dyn Web>, request
                 links += 1;
             }
             session.progress().total += 1;
-            let crawl = Arc::clone(&crawl);
-            running.spawn(async move { crawl.look(item).await });
+            let (crawl, at) = (Arc::clone(&crawl), host(&item));
+            *busy.entry(at.clone()).or_default() += 1;
+            running.spawn(async move { (at, crawl.look(item).await) });
         }
         if running.is_empty() {
             break;
@@ -534,7 +557,8 @@ async fn run(session: &Session, web: Arc<dyn Web>, public: Arc<dyn Web>, request
                 break;
             }
             next = running.join_next() => {
-                let Some(Ok(out)) = next else { continue };
+                let Some(Ok((at, out))) = next else { continue };
+                if let Some(n) = busy.get_mut(&at) { *n -= 1; }
                 queue.extend(out.next);
                 let mut p = session.progress();
                 p.checked += 1;
@@ -667,6 +691,19 @@ pub mod tests {
         ]);
         let v = resolve(web, text_request("https://a.example/pub/"), TorBoxScope::default()).await;
         assert_eq!(names(&v), ["pub||a.zip|online|5", "pub||gone.zip|offline|-", "pub|sub|b.bin|online|3"]);
+    }
+
+    #[tokio::test]
+    async fn a_long_listing_is_not_asked_file_by_file() {
+        let rows: String = (0..60).map(|i| format!("<a href=\"f{i}.bin\">f{i}.bin</a>  2026-01-01 10:00  {}\n", if i == 0 { "1.5K".into() } else { i.to_string() })).collect();
+        let web = Arc::new(Pages::new([("https://a.example/long/", 200, &format!("<title>Index of /long</title><pre>{rows}</pre>"))]));
+        let sessions = Sessions::default();
+        let id = sessions.start(web.clone(), web.clone(), text_request("https://a.example/long/"), async { TorBoxScope::default() }, |_| async { HashSet::new() }).unwrap();
+        while !sessions.get(&id).unwrap().done() {
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+        let v = names(&sessions.get(&id).unwrap().status());
+        assert_eq!((v.len(), v[0].as_str(), v[7].as_str(), web.sent().len()), (60, "long||f0.bin|online|1536", "long||f7.bin|online|7", 1));
     }
 
     #[tokio::test]

@@ -203,6 +203,21 @@ pub fn is_listing(page: &str) -> bool {
     LISTING.is_match(page)
 }
 
+/// The sizes a web server's listing writes after each file: "1536" is exact, "1.5K" rounded.
+pub fn listing_sizes(page: &str, base: &Url) -> std::collections::HashMap<String, u64> {
+    static ROW: LazyLock<Regex> = LazyLock::new(|| rx(r#"(?is)<a\s[^>]*?href="([^"]+)"[^>]*>.*?</a>(.*?)(?:</tr>|\n|$)"#));
+    static TAG: LazyLock<Regex> = LazyLock::new(|| rx(r"<[^>]*>"));
+    static LAST: LazyLock<Regex> = LazyLock::new(|| rx(r"(?i)(?:^|\s)(\d+(?:\.\d+)?)([KMGT]?)(?:i?B)?\s*$"));
+    ROW.captures_iter(page)
+        .filter_map(|c| {
+            let rest = TAG.replace_all(&c[2], " ").replace("&nbsp;", " ");
+            let n = LAST.captures(&rest)?;
+            let power = match n[2].to_ascii_uppercase().as_str() { "K" => 1, "M" => 2, "G" => 3, "T" => 4, _ => 0 };
+            Some((base.join(&decode_entities(&c[1])).ok()?.to_string(), (n[1].parse::<f64>().ok()? * 1024f64.powi(power)).round() as u64))
+        })
+        .collect()
+}
+
 /// The last part of the path, decoded.
 pub fn name_of(link: &str) -> Option<String> {
     let u = Url::parse(link).ok()?;

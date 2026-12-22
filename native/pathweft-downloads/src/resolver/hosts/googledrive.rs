@@ -52,6 +52,26 @@ fn clean_title(raw: String) -> String {
     raw
 }
 
+fn refused(html: &str) -> Refusal {
+    let over = html.contains("Quota exceeded") || html.contains("too many users have viewed or downloaded");
+    Refusal::Other(if over { "the file is over its download limit; Google allows it again within a day" } else { "no download link was given" }.into())
+}
+
+/// The address of the "Download anyway" button.
+fn confirmed(html: &str, at: &str) -> Result<String, Refusal> {
+    static FORM: LazyLock<Regex> = LazyLock::new(|| Regex::new(r#"(?s)<form[^>]*id="download-form"[^>]*action="([^"]+)"[^>]*>(.*?)</form>"#).expect("valid pattern"));
+    static FIELD: LazyLock<Regex> = LazyLock::new(|| Regex::new(r#"type="hidden"\s+name="([^"]+)"\s+value="([^"]*)""#).expect("valid pattern"));
+    static LINK: LazyLock<Regex> = LazyLock::new(|| Regex::new(r#""([^"]*?/uc[^"]+export=download[^<>"]*?confirm=[^<>"]+)""#).expect("valid pattern"));
+    let base = Url::parse(at).map_err(|_| Refusal::Gone)?;
+    if let Some(f) = FORM.captures(html) {
+        let mut u = base.join(&decode_entities(&f[1])).map_err(|_| refused(html))?;
+        u.query_pairs_mut().clear().extend_pairs(FIELD.captures_iter(&f[2]).map(|c| (c[1].to_string(), decode_entities(&c[2]))));
+        return Ok(u.to_string());
+    }
+    let link = LINK.captures(html).ok_or_else(|| refused(html))?;
+    base.join(&decode_entities(&link[1])).map(|u| u.to_string()).map_err(|_| refused(html))
+}
+
 #[async_trait]
 impl Host for GoogleDrive {
     fn id(&self) -> &'static str {
@@ -121,24 +141,10 @@ impl Host for GoogleDrive {
         if is_file_answer(&resp) {
             return Ok(Direct { url: resp.url, connections: Some(6), ..Default::default() });
         }
-        let html = resp.text();
-        if html.contains("Quota exceeded") || html.contains("too many users have viewed or downloaded") {
-            return Err(Refusal::Other("Google Drive says this file hit its download quota".into()));
-        }
-        static CONFIRM: LazyLock<Regex> = LazyLock::new(|| Regex::new(r#""([^"]*?/uc[^"]+export=download[^<>"]*?confirm=[^<>"]+)""#).expect("valid"));
-        if let Some(c) = CONFIRM.captures(&html) {
-            let link = decode_entities(&c[1]);
-            let full = Url::parse(&resp.url).ok().and_then(|b| b.join(&link).ok()).map(|u| u.to_string()).unwrap_or(link);
-            return Ok(Direct { url: full, connections: Some(6), ..Default::default() });
-        }
-        if html.contains("download-form") || html.contains("virus scan") {
-            let mut u = format!("https://drive.usercontent.google.com/download?id={id}&export=download&confirm=t");
-            if let Some(k) = &rk {
-                u.push_str(&format!("&resourcekey={k}"));
-            }
-            return Ok(Direct { url: u, connections: Some(6), ..Default::default() });
-        }
-        Err(Refusal::Other("Google Drive did not give a download link".into()))
+        // Too large for Google's virus scan: the page's own form leads on.
+        let url = confirmed(&resp.text(), &resp.url)?;
+        let last = web.send(Req::get(&url).headers_only()).await?;
+        if is_file_answer(&last) { Ok(Direct { url, connections: Some(6), ..Default::default() }) } else { Err(refused(&last.text())) }
     }
 }
 
@@ -157,15 +163,18 @@ mod tests {
                 200,
                 r#"<title>Docs - Google Drive</title><a href="https://drive.google.com/file/d/f1/view"><div class="flip-entry-title">a.txt</div></a><a href="https://drive.google.com/drive/folders/sub1"><div class="flip-entry-title">Sub</div></a>"#,
             ),
-            ("https://drive.google.com/uc?id=id1&export=download", 200, r#"<form id="download-form">virus scan</form>"#),
-        ])
-        .with_header("https://drive.google.com/uc?id=id1&export=download", "content-type", "text/html");
+            ("https://drive.google.com/uc?id=id1&export=download", 200, r#"<form id="download-form" action="https://drive.usercontent.google.com/download" method="get"><input type="submit" value="Download anyway"/><input type="hidden" name="id" value="id1"><input type="hidden" name="confirm" value="t"></form>"#),
+            ("https://drive.usercontent.google.com/download?id=id1&confirm=t", 200, "data"),
+            ("https://drive.google.com/uc?id=busy&export=download", 200, "<title>Google Drive - Quota exceeded</title>"),
+        ]);
         let list = async |a: &str| GoogleDrive.list(&web, &Url::parse(a).unwrap(), None).await;
         assert_eq!(list("https://drive.google.com/file/d/id1/view").await.unwrap(), Listing::file("https://drive.google.com/file/d/id1/view", Some("Report.pdf".into()), None));
         assert_eq!(list("https://drive.google.com/file/d/gone/view").await, Err(Refusal::Gone));
         let dir = list("https://drive.google.com/drive/folders/fld1").await.unwrap();
         assert_eq!((dir.package.as_deref(), dir.files.len(), dir.folders.len()), (Some("Docs"), 1, 1));
         let dl = GoogleDrive.direct(&web, &Url::parse("https://drive.google.com/file/d/id1/view").unwrap(), None).await.unwrap();
-        assert_eq!((dl.url.as_str(), dl.connections), ("https://drive.usercontent.google.com/download?id=id1&export=download&confirm=t", Some(6)));
+        assert_eq!((dl.url.as_str(), dl.connections), ("https://drive.usercontent.google.com/download?id=id1&confirm=t", Some(6)));
+        let busy = GoogleDrive.direct(&web, &Url::parse("https://drive.google.com/file/d/busy/view").unwrap(), None).await;
+        assert!(matches!(busy, Err(Refusal::Other(m)) if m.contains("download limit")));
     }
 }

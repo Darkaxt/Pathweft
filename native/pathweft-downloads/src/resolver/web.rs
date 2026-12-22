@@ -52,6 +52,10 @@ impl Req {
     pub fn post(url: impl Into<String>, body: Body) -> Self {
         Self { method: "POST", body, ..Self::get(url) }
     }
+    /// The headers alone: for a link that looks like a file, so no download is started and cut off.
+    pub fn head(url: impl Into<String>) -> Self {
+        Self { method: "HEAD", read: Read::PageOrHeaders, ..Self::get(url) }
+    }
     pub fn header(mut self, name: &str, value: impl Into<String>) -> Self {
         self.headers.push((name.to_string(), value.into()));
         self
@@ -413,6 +417,9 @@ impl Web for RealWeb {
             };
             if matches!(out.status, 403 | 429 | 503) && req.method == "GET" && self.byparr.is_some() && !self.clients.routes.contains_key(url.host_str().unwrap_or("")) {
                 return self.through_byparr(&url).await;
+            }
+            if !out.ok() && out.header("cf-mitigated") == Some("challenge") {
+                return Err("The site wants to check your browser first".into());
             }
             if req.read == Read::Page || is_page(&out) {
                 while let Some(chunk) = resp.chunk().await.map_err(|e| describe(&e))? {

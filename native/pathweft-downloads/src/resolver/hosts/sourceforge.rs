@@ -1,27 +1,37 @@
-//! SourceForge: project files and folders. After JDownloader's hoster/SourceForgeNet.java and decrypter/SourceForgeNetCrawler.java.
+//! SourceForge: the files of a project folder and single files, from the project's public feed; its pages ask browsers for a check.
+//! Addresses after JDownloader's hoster/SourceForgeNet.java and decrypter/SourceForgeNetCrawler.java.
 
 use super::{Direct, Host, HostFile, Listing, Refusal, on, parts};
-use crate::resolver::text::{decode_entities, name_of};
+use crate::resolver::text::{decode_entities, percent_decode};
 use crate::resolver::web::{Req, Web};
 use async_trait::async_trait;
 use regex::Regex;
 use std::sync::LazyLock;
 use url::Url;
 
-const DOMAINS: [&str; 1] = ["sourceforge.net"];
+const AGENT: &str = "Pathweft";
 
 pub struct SourceForge;
 
-fn is_file_url(url: &Url) -> bool {
+/// The project and the decoded path below its files; empty for all of them.
+fn place(url: &Url) -> Option<(String, Vec<String>)> {
     let p = parts(url);
-    p.last() == Some(&"download") || matches!(p[..], ["projects", _, "files", ..] if !url.path().ends_with('/'))
+    let rest = match p[..] {
+        ["projects", _, "files", ref rest @ ..] | ["project", _, ref rest @ ..] => rest,
+        _ => return None,
+    };
+    let mut rest: Vec<String> = rest.iter().map(|s| percent_decode(s)).collect();
+    if rest.last().is_some_and(|l| l == "download") {
+        rest.pop();
+    }
+    Some((p[1].to_string(), rest))
 }
 
-fn extract_mirror(html: &str) -> Option<String> {
-    static PLEASE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r#"Please use this[\s]*<a href="([^"]+)""#).expect("valid"));
-    static MIRROR: LazyLock<Regex> = LazyLock::new(|| Regex::new(r#""(https?://downloads\.sourceforge\.net/project/[^"]+use_mirror=[^"]+)""#).expect("valid"));
-    static DIRECT: LazyLock<Regex> = LazyLock::new(|| Regex::new(r#"<a href="(https?://downloads\.sourceforge\.net/[^"]+)" class="direct-download""#).expect("valid"));
-    PLEASE.captures(html).or_else(|| MIRROR.captures(html)).or_else(|| DIRECT.captures(html)).map(|c| decode_entities(&c[1]))
+/// The address SourceForge's own links use; it picks a mirror.
+fn stable(project: &str, path: &str) -> String {
+    let mut u = Url::parse("https://downloads.sourceforge.net/").expect("valid address");
+    u.set_path(&format!("/project/{project}/{}", path.trim_start_matches('/')));
+    u.to_string()
 }
 
 #[async_trait]
@@ -34,46 +44,47 @@ impl Host for SourceForge {
     }
 
     fn takes(&self, url: &Url) -> bool {
-        on(url, &DOMAINS) && matches!(parts(url)[..], ["projects", _, "files", ..] | ["project", _, ..])
+        on(url, &["sourceforge.net"]) && place(url).is_some()
     }
 
     async fn list(&self, web: &dyn Web, url: &Url, _password: Option<&str>) -> Result<Listing, Refusal> {
-        let resp = web.send(Req::get(url.as_str())).await?;
-        if resp.gone() || resp.status == 403 {
+        let (project, path) = place(url).ok_or(Refusal::Gone)?;
+        let asked = format!("/{}", path.join("/"));
+        let mut feed = Url::parse(&format!("https://sourceforge.net/projects/{project}/rss")).map_err(|_| Refusal::Gone)?;
+        feed.query_pairs_mut().append_pair("path", &asked).append_pair("limit", "500");
+        let resp = web.send(Req::get(feed).header("User-Agent", AGENT)).await?;
+        if resp.gone() {
             return Err(Refusal::Gone);
         }
-        let html = resp.text();
-        if html.contains("Error 404") || html.contains("The page you were looking for cannot be found") {
-            return Err(Refusal::Gone);
+        if !resp.ok() {
+            return Err(Refusal::Other("SourceForge did not list the files".into()));
         }
-        if is_file_url(url) {
-            let name = parts(url).iter().rev().find(|&&s| s != "download").map(|s| (*s).to_string()).or_else(|| name_of(url.as_str()));
-            return Ok(Listing::file(url.as_str(), name, None));
-        }
-        static ROW: LazyLock<Regex> = LazyLock::new(|| Regex::new(r#"href="(https?://sourceforge\.net/projects/[^"]+/files/[^"]+/download)""#).expect("valid"));
-        let mut out = Listing { package: parts(url).get(1).map(|s| (*s).to_string()), ..Default::default() };
-        for c in ROW.captures_iter(&html) {
-            if out.files.len() >= 500 {
-                break;
-            }
-            let link = decode_entities(&c[1]);
-            let name = Url::parse(&link).ok().and_then(|u| parts(&u).iter().rev().find(|&&s| s != "download").map(|s| (*s).to_string()));
-            out.files.push(HostFile { page: link, name, ..Default::default() });
+        static ITEM: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?s)<item>(.*?)</item>").expect("valid pattern"));
+        static TITLE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?s)<title>\s*(?:<!\[CDATA\[(.*?)\]\]>|(.*?))\s*</title>").expect("valid pattern"));
+        static SIZE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r#"fileSize="(\d+)""#).expect("valid pattern"));
+        let page = resp.text();
+        let mut out = Listing::default();
+        for item in ITEM.captures_iter(&page) {
+            let Some(title) = TITLE.captures(&item[1]) else { continue };
+            let full = title.get(1).map(|m| m.as_str().to_string()).or_else(|| title.get(2).map(|m| decode_entities(m.as_str()))).unwrap_or_default();
+            // The feed gives everything below the path; a file is its own path.
+            let below = if full == asked { full.rsplit('/').next().unwrap_or("") } else { full.strip_prefix(asked.trim_end_matches('/')).filter(|r| r.starts_with('/')).unwrap_or("") };
+            let mut folder: Vec<String> = below.split('/').filter(|s| !s.is_empty()).map(str::to_string).collect();
+            let Some(name) = folder.pop() else { continue };
+            out.files.push(HostFile { page: stable(&project, &full), name: Some(name), size: SIZE.captures(&item[1]).and_then(|c| c[1].parse().ok()), folder, gone: false });
         }
         if out.files.is_empty() {
             return Err(Refusal::Gone);
         }
+        if out.files.len() > 1 {
+            out.package = Some(path.last().cloned().unwrap_or(project));
+        }
         Ok(out)
     }
 
-    async fn direct(&self, web: &dyn Web, page: &Url, _password: Option<&str>) -> Result<Direct, Refusal> {
-        let resp = web.send(Req::get(page.as_str())).await?;
-        if resp.gone() || resp.status == 403 {
-            return Err(Refusal::Gone);
-        }
-        let html = resp.text();
-        let url = extract_mirror(&html).ok_or("SourceForge did not give a mirror link")?;
-        Ok(Direct { url, headers: vec![("Referer".into(), resp.url)], connections: Some(2), ..Default::default() })
+    async fn direct(&self, _web: &dyn Web, page: &Url, _password: Option<&str>) -> Result<Direct, Refusal> {
+        // A browser's name brings the page with the check instead of the file.
+        Ok(Direct { url: page.to_string(), headers: vec![("User-Agent".into(), AGENT.into())], connections: Some(2), name: None })
     }
 }
 
@@ -83,26 +94,24 @@ mod tests {
     use crate::resolver::tests::Pages;
 
     #[tokio::test]
-    async fn lists_file_folder_and_mirror() {
+    async fn lists_a_folder_and_a_file_from_the_feed() {
+        let feed = |items: &str| format!("<rss><channel><title>Demo</title>{items}</channel></rss>");
+        let one = |path: &str, size: u32| format!("<item><title><![CDATA[{path}]]></title><media:content url=\"x\" fileSize=\"{size}\"></media:content></item>");
+        let folder = feed(&(one("/v1/demo a.zip", 5) + &one("/v1/docs/read.txt", 7) + &one("/v10/other.zip", 9)));
+        let single = feed(&one("/v1/demo a.zip", 5));
         let web = Pages::new([
-            (
-                "https://sourceforge.net/projects/app/files/v1/app.zip/download",
-                200,
-                r#"Please use this <a href="https://downloads.sourceforge.net/project/app/v1/app.zip?ts=1&amp;use_mirror=netix">link</a>"#,
-            ),
-            ("https://sourceforge.net/projects/app/files/gone/download", 404, ""),
-            (
-                "https://sourceforge.net/projects/app/files/v1/",
-                200,
-                r#"<a href="https://sourceforge.net/projects/app/files/v1/a.zip/download">a.zip</a>"#,
-            ),
+            ("https://sourceforge.net/projects/demo/rss?path=%2Fv1&limit=500", 200, folder.as_str()),
+            ("https://sourceforge.net/projects/demo/rss?path=%2Fv1%2Fdemo+a.zip&limit=500", 200, single.as_str()),
+            ("https://sourceforge.net/projects/gone/rss?path=%2F&limit=500", 404, ""),
         ]);
         let list = async |a: &str| SourceForge.list(&web, &Url::parse(a).unwrap(), None).await;
-        assert_eq!(list("https://sourceforge.net/projects/app/files/v1/app.zip/download").await.unwrap(), Listing::file("https://sourceforge.net/projects/app/files/v1/app.zip/download", Some("app.zip".into()), None));
-        assert_eq!(list("https://sourceforge.net/projects/app/files/gone/download").await, Err(Refusal::Gone));
-        let dir = list("https://sourceforge.net/projects/app/files/v1/").await.unwrap();
-        assert_eq!((dir.package.as_deref(), dir.files.len()), (Some("app"), 1));
-        let dl = SourceForge.direct(&web, &Url::parse("https://sourceforge.net/projects/app/files/v1/app.zip/download").unwrap(), None).await.unwrap();
-        assert_eq!((dl.url.as_str(), dl.connections), ("https://downloads.sourceforge.net/project/app/v1/app.zip?ts=1&use_mirror=netix", Some(2)));
+        let l = list("https://sourceforge.net/projects/demo/files/v1/").await.unwrap();
+        assert_eq!((l.package.as_deref(), l.files.len()), (Some("v1"), 2));
+        assert_eq!((l.files[0].page.as_str(), l.files[0].size), ("https://downloads.sourceforge.net/project/demo/v1/demo%20a.zip", Some(5)));
+        assert_eq!((l.files[1].folder.join("/"), l.files[1].name.as_deref()), ("docs".to_string(), Some("read.txt")));
+        let f = list("https://sourceforge.net/projects/demo/files/v1/demo%20a.zip/download").await.unwrap();
+        assert_eq!((f.package, f.files[0].name.as_deref()), (None, Some("demo a.zip")));
+        assert_eq!(list("https://sourceforge.net/projects/gone/files/").await, Err(Refusal::Gone));
+        assert!(!SourceForge.takes(&Url::parse("https://sourceforge.net/projects/demo/").unwrap()));
     }
 }
