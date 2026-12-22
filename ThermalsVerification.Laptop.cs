@@ -456,12 +456,9 @@ public partial class MainWindow
         string dir = Environment.GetEnvironmentVariable("PATHWEFT_NETWORK_CAPTURE");
         if (string.IsNullOrEmpty(dir)) return;
         var back = new DrawingVisual();
-        using (var dc = back.RenderOpen())
-        {
-            dc.DrawRectangle(new SolidColorBrush(Color.FromRgb(0x14, 0x17, 0x1E)), null, new Rect(0, 0, width, height));
-            dc.DrawRectangle(new VisualBrush(view) { AutoLayoutContent = false /* else it lays the view out again, unbounded */, Stretch = Stretch.None, AlignmentX = AlignmentX.Left, AlignmentY = AlignmentY.Top }, null, new Rect(0, 0, view.ActualWidth, view.ActualHeight));
-        }
-        var bitmap = new RenderTargetBitmap(width, height, 96, 96, PixelFormats.Pbgra32); bitmap.Render(back);
+        using (var dc = back.RenderOpen()) dc.DrawRectangle(new SolidColorBrush(Color.FromRgb(0x14, 0x17, 0x1E)), null, new Rect(0, 0, width, height));
+        // The view itself, not a VisualBrush of it: a brush stays attached and lays the view out again, unbounded, on its next layout.
+        var bitmap = new RenderTargetBitmap(width, height, 96, 96, PixelFormats.Pbgra32); bitmap.Render(back); bitmap.Render(view);
         var png = new PngBitmapEncoder(); png.Frames.Add(BitmapFrame.Create(bitmap));
         Directory.CreateDirectory(dir);
         using var file = File.Create(Path.Combine(dir, name + ".png")); png.Save(file);
