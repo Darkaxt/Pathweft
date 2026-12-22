@@ -169,7 +169,7 @@ internal sealed class HardwareService : ServiceBase
     protected override bool OnPowerEvent(PowerBroadcastStatus status)
     {
         var cooler = Program.ActiveCooler;
-        if (status == PowerBroadcastStatus.Suspend) cooler?.Suspend();
+        if (status == PowerBroadcastStatus.Suspend) { cooler?.Suspend(); Program.ActiveLaptop?.Suspend(); }
         else if (status == PowerBroadcastStatus.ResumeAutomatic) cooler?.ResumeAutomatic();
         else if (status == PowerBroadcastStatus.ResumeSuspend) { cooler?.Resume(); Program.ActiveLaptop?.Resume(); Program.ActiveLamps?.Resume(); }
         else if (status == PowerBroadcastStatus.PowerStatusChange) Program.ActiveLaptop?.PowerChanged();

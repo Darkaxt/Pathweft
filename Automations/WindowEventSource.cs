@@ -30,7 +30,7 @@ internal sealed class WindowEventSource : IAutomationSource
     bool wantPower, wantBattery, wantLid, wantDisplayPower, wantSession, wantDevices, wantMonitors, wantHdr;
     bool? lastOnAc, lastLidOpen, lastDisplayOn, lastHdrOn;
     int lastBatteryPercent = -1;
-    HashSet<(long, uint)> lastExternal = [];
+    HashSet<(long, uint)> lastExternal; // null until Windows has answered once
 
     internal sealed record PowerReading(bool OnAc, bool HasBattery, int Percent);
 
@@ -59,7 +59,7 @@ internal sealed class WindowEventSource : IAutomationSource
         lastDisplayOn = null;
         lastBatteryPercent = power.HasBattery ? power.Percent : -1;
         lastHdrOn = wantHdr ? QueryHdrOn() : null;
-        lastExternal = wantMonitors ? ExternalDisplays() ?? [] : [];
+        lastExternal = wantMonitors ? ExternalDisplays() : null;
 
         using var ready = new ManualResetEventSlim(false);
         thread = new Thread(() => RunMessageLoop(ready)) { IsBackground = true, Name = "Automation window events" };
@@ -315,6 +315,7 @@ internal sealed class WindowEventSource : IAutomationSource
     {
         if (!wantMonitors) return;
         if (ExternalDisplays() is not { } now) return; // Windows is still changing them: its next notice asks again
+        if (lastExternal == null) { lastExternal = now; return; } // the first answer is the state at the start, not a change
         bool came = now.Except(lastExternal).Any(), went = lastExternal.Except(now).Any();
         lastExternal = now;
         if (came) Emit("display.external_connected");

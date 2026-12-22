@@ -22,6 +22,7 @@ internal sealed partial class LaptopControl
                 return Run(() => Status(again));
             case "laptop_set": return Run(() => Changed(() => Set(r)));
             case "laptop_preset": return Run(() => Changed(() => Preset(r)));
+            case "laptop_lights": return Run(() => Lights(r));
             case "laptop_hold": return Run(() => { HandleFnHold(Flag(r, "down") == true); return new { ok = true }; });
             // Verification only (the fake host): the service's power events.
             case "laptop_resume" when polled: Resume(); return new { ok = true };
@@ -90,7 +91,7 @@ internal sealed partial class LaptopControl
             slow = (features.Select(f => (object)new { id = f.Id, state = Safe(f.Id, f.Get, null), states = f.States, restart = restart.Contains(f.Id) }).ToArray(),
                 has.Preset == null ? [] : Safe<LaptopLimit[]>("the limits", limits.Read, []),
                 fanRows.Length > 0 ? Safe<int[]>("the fan table", () => io.Do("the fan table", _ => fans.Table()), null) : null,
-                has.Preset != null ? limits.FullSpeed() : null, Safe("the keyboard backlight", () => keyboard.Snapshot(config.Zones), null));
+                has.Preset != null ? limits.FullSpeed() : null, Safe("the keyboard backlight", () => keyboard.Snapshot(config.ZonePresets, ScreenState), null));
         }
         return Keep(new
         {
@@ -142,12 +143,21 @@ internal sealed partial class LaptopControl
         }
         if (r.TryGetProperty("keyboard", out var lights) && lights.ValueKind == JsonValueKind.Object)
         {
-            if (keyboard.Set(lights, config.Zones) is { } zones)
+            if (lights.TryGetProperty("write_profile", out var wp) && wp.ValueKind == JsonValueKind.Object)
+                return WriteKeyboardProfile(wp);
+            if (keyboard.Kind == "keys" && (lights.TryGetProperty("profile", out _) || lights.TryGetProperty("reset_profile", out _)))
+            {
+                StopScreenIfRunning();
+                lock (screenSync) screenWantedAt = 0;
+            }
+            if (keyboard.Set(lights, config.ZonePresets) is { } zonePresets)
             {
                 var next = config.Clone();
-                next.Zones = zones;
+                next.ZonePresets = zonePresets;
                 Commit(next, "The keyboard backlight was set");
             }
+            if (keyboard.Kind == "keys" && (lights.TryGetProperty("profile", out _) || lights.TryGetProperty("reset_profile", out _)))
+                RefreshScreenWantedNow();
             log.Write("Laptop: the keyboard backlight was set.");
             return ("applied", null);
         }

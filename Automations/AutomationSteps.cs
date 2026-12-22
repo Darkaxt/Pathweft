@@ -383,7 +383,11 @@ internal static class AutomationSteps
         }
         else
         {
-            if (choice is "off" or "static") fields = new { effect = choice };
+            // LN-17: "off" and "static" are steps saved before there were presets.
+            if (choice is "off" or "z0") fields = new { preset = 0 };
+            else if (choice == "static") fields = new { on = true };
+            else if (choice == "next") fields = new { next = true };
+            else if (choice is ['z', >= '1' and <= '4']) fields = new { preset = choice[1] - '0' };
         }
         if (fields == null) return "That keyboard backlight setting is not supported on this laptop.";
         return await SendLaptopAsync($"laptop.keyboard {choice}", "Keyboard backlight", new { keyboard = fields }, false, run, ct).ConfigureAwait(false);
@@ -553,7 +557,7 @@ internal static class AutomationSteps
             "keys" => Enumerable.Range(0, 10).Select(b => ("b" + b, b == 0 ? "Off" : $"Brightness {b}"))
                 .Concat(Enumerable.Range(1, 6).Select(p => ("p" + p, $"Profile {p}"))).ToArray(),
             "white" => Enumerable.Range(0, k.Levels + 1).Select(n => ("l" + n, n == 0 ? "Off" : $"Level {n}")).ToArray(),
-            _ => [("off", "Off"), ("static", "On")],
+            _ => [("off", "Off"), ("static", "On"), .. Enumerable.Range(1, 4).Select(n => ("z" + n, $"Preset {n}")), ("next", "Next preset")],
         };
     }
 
@@ -589,6 +593,8 @@ internal static class AutomationSteps
         null or "" => "setting",
         "off" => "Off",
         "static" => "On",
+        "next" => "the next preset",
+        _ when choice.StartsWith('z') => choice == "z0" ? "Off" : $"Preset {choice[1..]}",
         _ when choice.StartsWith('b') => choice == "b0" ? "Off" : $"Brightness {choice[1..]}",
         _ when choice.StartsWith('p') => $"Profile {choice[1..]}",
         _ when choice.StartsWith('l') => choice == "l0" ? "Off" : $"Level {choice[1..]}",
