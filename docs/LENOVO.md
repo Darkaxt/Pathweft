@@ -73,8 +73,9 @@ Stage S231 adds (toolkit: Controllers/SmartFnLockController.cs):
 | --- | --- |
 | LN-13 | Fn lock released while a modifier is held. Under Fn lock in Settings, Laptop, a dropdown Release while held (Off by default; Ctrl; Shift; Alt; and their combinations), shown only where Fn lock is supported. While Fn lock is on and a chosen key has been held for 180 ms, Fn lock goes off, so that key works with F1 to F12; releasing it puts Fn lock back within 150 ms. A shorter press changes nothing. Pathweft's helper listens on the key hook it already has and the hardware service writes; Fn lock comes back on by itself when the helper stops, crashes or loses the release (sleep, lock screen, an elevated prompt), and one turned off by hand meanwhile stays off. The choice is a setting of the helper (thermals.txt, `fnhold`), read without the service. It waits while Lenovo Legion Toolkit or Vantage runs (LN-08), and the held changes are not logged one by one. Acceptance (thermals scenario, fake firmware, keys fed to the handler and never sent to Windows): a 100 ms press writes nothing; a held key writes off, then on at release; a helper that goes silent gets it back on; Fn lock off writes nothing; the toolkit running writes nothing. |
 
-Deferred to stage S232 (named, required): LN-12, the per-key keyboard effects editor (the toolkit's effect list per
-profile, key selection, import and export of its profile files); LN3 automation; LN4 Lenovo updates; LN5 parity.
+Deferred, named and required (the rows of issue 264 per stage are in [AUTOMATION.md](AUTOMATION.md)): LN3 automation, S232; LN-12,
+the per-key keyboard effects editor (the toolkit's effect list per profile, key selection, import and export of its profile files),
+S236; LN4 Lenovo updates, S237; macros, the on-screen display and LN5 parity, S238.
 
 ### Interface between the service and Pathweft
 
@@ -120,11 +121,11 @@ firmware yet beyond reads. Compared with the toolkit's Features, Controllers and
 | Mode on AC and battery (its most used automation) | LN-04 (1.1.259) |
 | Windows power mode mapping | LN-04 (1.1.259); switching power plans: not included |
 | Battery, USB, boot, locks, overdrive, hybrid graphics, logo, ports and power button light | LN-05 (1.1.259); flip to start through UEFI variables and ThinkPad charge thresholds: not included |
-| White, four-zone and per-key keyboards | LN-06 (1.1.259); the per-key effects editor: LN-12, S232 |
+| White, four-zone and per-key keyboards | LN-06 (1.1.259); the per-key effects editor: LN-12, S236 |
 | Refresh rate, turn off displays | LN-07 (1.1.259); dynamic refresh rate, HDR, resolution and scaling: Windows' own settings |
 | Quick actions | LN-09 tiles (1.1.259) |
-| Fn lock released while Ctrl, Shift or Alt is held | LN-13, S231 |
-| Other automation, game detection, macros | LN3, S232 |
-| Driver and BIOS updates | LN4, S232 |
+| Fn lock released while Ctrl, Shift or Alt is held | LN-13 (1.1.261) |
+| Other automation, game detection | LN3, S232 (AUTOMATION.md); macros: S238 |
+| Driver and BIOS updates | LN4, S237 |
 | GPU overclock, CPU undervolt, range offsets, boot logo | not included |
 | IdeaPad, YOGA and ThinkBook modes (ITS) | not included |

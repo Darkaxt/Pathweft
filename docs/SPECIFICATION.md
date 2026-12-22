@@ -1,6 +1,10 @@
 # Pathweft specification
 
-Version 1.223 - 2026-12-22. Owner: Darkaxt.
+Version 1.224 - 2026-12-22. Owner: Darkaxt.
+
+### Automations (S232)
+
+Spec 1.224 adds [AUTOMATION.md](AUTOMATION.md) with AUTO-01 to AUTO-10 (LN3: the toolkit's automations and quick actions, for any PC), and splits the rest of the Lenovo list of audit issue 264 over the stages S236, S237 and S238.
 
 ### The preview engines at their current releases (S234)
 
