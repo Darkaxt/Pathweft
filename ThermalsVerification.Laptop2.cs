@@ -99,10 +99,10 @@ public partial class MainWindow
         // Close the toolkit without changing mode.
         await t.Change(s => s["tools"] = new JsonArray());
         bool appliedOnce = await UntilTrue(async () => (await t.Status()).PresetState == "applied", 5000);
-        int writesAfterApply = t.Log.Count(l => l.Contains("01020000"));
+        int writesAfterApply = t.Log.Count(l => l.Contains($"IDs={0x01020000} "));
         await Task.Delay(500);
-        int writesLater = t.Log.Count(l => l.Contains("01020000"));
-        check(heldFirst && appliedOnce && writesAfterApply >= 1 && writesLater == writesAfterApply,
+        int writesLater = t.Log.Count(l => l.Contains($"IDs={0x01020000} "));
+        check(heldFirst && appliedOnce && writesAfterApply == 1 && writesLater == writesAfterApply,
             $"LN-03 (#262) closing Toolkit applies held preset once without repeating: held={heldFirst}, applied={appliedOnce}, writes={writesAfterApply}->{writesLater}");
     }
 
