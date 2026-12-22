@@ -8,6 +8,7 @@ internal sealed partial class LaptopControl : IScreenLights
     private static readonly TimeSpan ScreenRefreshEvery = TimeSpan.FromSeconds(2);
     private readonly object screenSync = new();
     private (int Columns, int Rows)? screenWanted;
+    private bool screenBoost;
     private long screenWantedAt;
     private int screenRefreshing, frameQueued;
     private (int Columns, int Rows, byte[] Colours)? pendingFrame;
@@ -42,6 +43,15 @@ internal sealed partial class LaptopControl : IScreenLights
         }
     }
 
+    public bool ScreenBoost
+    {
+        get
+        {
+            if (host == null || stopped) return false;
+            lock (screenSync) return screenWanted != null && screenBoost;
+        }
+    }
+
     public void ScreenFrame(int columns, int rows, byte[] colours)
     {
         if (host == null || stopped) return;
@@ -65,6 +75,7 @@ internal sealed partial class LaptopControl : IScreenLights
     private void RefreshScreenWantedNow()
     {
         (int Columns, int Rows)? wanted = null;
+        bool boost = false;
         try
         {
             Detect();
@@ -73,12 +84,13 @@ internal sealed partial class LaptopControl : IScreenLights
                 int profile = keyboard.ActiveProfile();
                 if (screenRunning && profile != screenProfile) StopScreenIfRunning(profile);
                 var (effects, _) = keyboard.ReadProfile(profile);
-                if (effects.Any(e => e.Type == "screen"))
+                if (effects.FirstOrDefault(e => e.Type == "screen") is { } screen)
                 {
                     var m = keyboard.Map();
                     if (m.Columns > 0 && m.Rows > 0)
                     {
                         wanted = (m.Columns, m.Rows);
+                        boost = screen.Boost;
                         screenProfile = profile;
                     }
                 }
@@ -90,6 +102,7 @@ internal sealed partial class LaptopControl : IScreenLights
         lock (screenSync)
         {
             screenWanted = wanted;
+            screenBoost = boost;
             screenWantedAt = Stopwatch.GetTimestamp();
         }
     }

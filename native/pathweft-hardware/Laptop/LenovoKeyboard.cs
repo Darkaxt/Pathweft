@@ -192,6 +192,13 @@ internal sealed partial class LenovoKeyboard : IDisposable
                     Send(next.ToSend());
                     return next;
                 }
+                if (r.TryGetProperty("on", out var onFlag) && onFlag.ValueKind == JsonValueKind.True)
+                {
+                    if (next.Active > 0) return null;
+                    next.Active = next.LastUsed;
+                    Send(next.ToSend());
+                    return next;
+                }
                 if (Number("preset", 0, 4) is int preset)
                 {
                     next.Active = preset;

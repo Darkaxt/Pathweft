@@ -254,6 +254,18 @@ public partial class MainWindow
             }
             check(seq.SequenceEqual([2, 3, 4, 0, 1]), "LN-15 next cycles through presets 1..4 and off: " + string.Join(",", seq));
 
+            // on:true switches last used preset back on when off, and changes nothing when active.
+            await t.Ask("laptop_set", new { keyboard = new { preset = 3 } });
+            await t.Ask("laptop_set", new { keyboard = new { preset = 0 } });
+            var onFromOff = await t.Ask("laptop_set", new { keyboard = new { on = true } });
+            int markOn = t.Log.Length;
+            var onWhenActive = await t.Ask("laptop_set", new { keyboard = new { on = true } });
+            check(onFromOff.GetProperty("status").GetProperty("keyboard").GetProperty("active").GetInt32() == 3
+                && onWhenActive.GetProperty("status").GetProperty("keyboard").GetProperty("active").GetInt32() == 3
+                && t.Log.Length == markOn,
+                "LN-15 keyboard on:true restores the last used preset when off and writes nothing when already active");
+            await t.Ask("laptop_set", new { keyboard = new { preset = 1 } });
+
             // same_colour copies zone 1 to all four.
             var same = await t.Ask("laptop_set", new { keyboard = new { same_colour = true } });
             var c = same.GetProperty("status").GetProperty("keyboard").GetProperty("zones").GetProperty("colours");
