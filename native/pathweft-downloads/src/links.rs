@@ -579,7 +579,7 @@ impl Links {
         let Ok(stopped) = self.rpc.tell_stopped_all().await else { return };
         // A finished one needs no fresh link any more, and with none left the engine is not asked again.
         for d in stopped.iter().filter(|d| d["status"] == "complete") {
-            if let Some(h) = d["gid"].as_str().and_then(|g| self.store().downloads.get_mut(g)) { h.refreshed = true; }
+            if let Some(h) = self.store().downloads.get_mut(d["gid"].as_str().unwrap_or("")) { h.refreshed = true; }
         }
         for d in stopped.iter().filter(|d| d["status"] == "error") {
             let gid = d["gid"].as_str().unwrap_or("");
