@@ -107,7 +107,7 @@ public partial class MainWindow
             $"LN-12 LightProfileFile round-trips toolkit JSON and refuses files over 1 MB: err={err}, same={normIn == normOut}");
     }
 
-    static void VerifyLightEffectDialog(Action<bool, string> check)
+    void VerifyLightEffectDialog(Action<bool, string> check)
     {
         var dlg = new LightEffectDialog(null, "Add effect", KeyboardLightsClient.AllKinds, null);
         dlg.SelectTypeForVerification("always");
@@ -123,7 +123,7 @@ public partial class MainWindow
         RenderThemeCaptures((FrameworkElement)dlg.Content, 380, 320, "lights-dialog");
     }
 
-    static async Task VerifyKeyboardLightsWindowAsync(Action<bool, string> check)
+    async Task VerifyKeyboardLightsWindowAsync(Action<bool, string> check)
     {
         var sentWrites = new List<(string Revision, int Count, string FirstType)>();
         int statePolls = 0, profileReads = 0;
@@ -205,7 +205,7 @@ public partial class MainWindow
         }
     }
 
-    static async Task VerifyZonePresetsAsync(string root, Action<bool, string> check)
+    async Task VerifyZonePresetsAsync(string root, Action<bool, string> check)
     {
         var sent = new List<string>();
         var presets = Enumerable.Range(0, 4).Select(_ => LaptopZonesInfo.Default).ToArray();
@@ -251,13 +251,22 @@ public partial class MainWindow
         }
     }
 
-    static void RenderThemeCaptures(FrameworkElement element, int width, int height, string name)
+    void RenderThemeCaptures(FrameworkElement element, int width, int height, string name)
     {
-        element.Measure(new Size(width, height));
-        element.Arrange(new Rect(0, 0, width, height));
-        element.UpdateLayout();
-        LaptopPicture(element, width, height, name + "-dark", Color.FromRgb(0x14, 0x17, 0x1E));
-        LaptopPicture(element, width, height, name + "-light", Color.FromRgb(0xF3, 0xF5, 0xF8));
+        var (native, mode) = (Settings.NativeTheme, Settings.NativeMode);
+        try
+        {
+            foreach (string theme in new[] { "dark", "light" })
+            {
+                Settings.NativeTheme = true; Settings.NativeMode = theme; ApplyAppearance();
+                element.InvalidateMeasure();
+                element.Measure(new Size(width, height));
+                element.Arrange(new Rect(0, 0, width, height));
+                element.UpdateLayout();
+                LaptopPicture(element, width, height, name + "-" + theme, theme == "dark" ? Color.FromRgb(0x14, 0x17, 0x1E) : Color.FromRgb(0xF3, 0xF5, 0xF8));
+            }
+        }
+        finally { Settings.NativeTheme = native; Settings.NativeMode = mode; ApplyAppearance(); }
     }
 }
 #endif

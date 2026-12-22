@@ -344,13 +344,13 @@ public partial class MainWindow
             view.Measure(new Size(640, 600)); view.Arrange(new Rect(0, 0, 640, 600)); view.UpdateLayout();
             LaptopPicture(view, 640, 600, "lights-dark");
 
-            Settings.NativeTheme = true; Settings.NativeMode = "light"; ApplySettings();
+            Settings.NativeTheme = true; Settings.NativeMode = "light"; ApplyAppearance();
             view.Measure(new Size(640, 600)); view.Arrange(new Rect(0, 0, 640, 600)); view.UpdateLayout();
             LaptopPicture(view, 640, 600, "lights-light", Color.FromRgb(0xF3, 0xF3, 0xF3));
         }
         finally
         {
-            Settings.NativeTheme = prevNative; Settings.NativeMode = prevMode; ApplySettings();
+            Settings.NativeTheme = prevNative; Settings.NativeMode = prevMode; ApplyAppearance();
             win.Close();
         }
     }
