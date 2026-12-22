@@ -1,6 +1,14 @@
 # The recent releases' notes, newest first, shown by What's new (WhatsNewWindow.cs); older ones are in whatsnew\*.txt.
 # "## version | date | title", then the notes: "- " a point, a line in ** ** a heading, anything else a paragraph.
 
+## 1.1.261 | 2026-12-23 | Download links that lead somewhere, TorBox, and safer laptop presets
+- **Add download** now looks at what you paste: a page, a shared folder or a file host's link becomes a list of its files with sizes, and links that are dead are shown before you add them. Works with Google Drive, MediaFire, Pixeldrain, GoFile, Dropbox, OneDrive, GitHub releases and 23 more, web folders, and .dlc, .ccf and .rsdf files.
+- **Links that expire** are asked for again once, and the file goes on where it stopped.
+- **TorBox** (Settings, Services, Downloads; off): torrents, magnet links and file hosts' links are fetched by your TorBox account, then downloaded from there. Your key stays in Windows Credential Manager.
+- **Click'n'Load** (same place; off): a web page's Click'n'Load button opens the Add box with its links.
+- **Laptop**: under Fn lock, **Release while held** turns Fn lock off while you hold Ctrl, Shift or Alt.
+- **Fixed** (Laptop): changes to one Custom preset could be saved into another; "In the laptop" could be shown for values the laptop had not taken; settings that could not be written were called saved; a preset waiting for Lenovo Legion Toolkit to close did not start when it closed; importing presets could leave some out without saying so.
+
 ## 1.1.260 | 2026-12-22 | One icon, and Quick controls that match your taskbar
 - **One icon** next to the clock instead of two. Click it for **Quick controls**, double-click it for Pathweft, right-click it for both, Thermals and Settings.
 - **Quick controls** looks like Windows' quick settings in your Start menu's own glass and colours: active tiles in your accent's light shade, names underneath, one footer with the readings. The Thermals panel has the same glass.

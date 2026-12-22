@@ -396,6 +396,7 @@ public partial class App : Application
         if(string.IsNullOrEmpty(Environment.GetEnvironmentVariable("PATHWEFT_PROFILE"))&&!e.Args.Any(a=>a.StartsWith("--verify")))PackageAutoUpdate.Start();
         base.OnStartup(e);
         var window = new MainWindow(); // opened here, not via StartupUri, so --agent etc. never build it
+        if (!e.Args.Any(a => a.StartsWith("--verify"))) window.WatchClickNLoad(DownloadsClient.Shared); // DL-17
         if(e.Args.Contains("--storage-result"))window.ContentRendered+=(_,_)=>window.OpenStorageSettings();
         if(folderUpgradeIssue!=null&&window.FindName("Status") is System.Windows.Controls.TextBlock status)status.Text=folderUpgradeIssue;
 #if DEBUG

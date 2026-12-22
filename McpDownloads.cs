@@ -9,10 +9,11 @@ namespace FileExplorer;
 internal static partial class McpTools
 {
     internal static DownloadsClient McpDownloadsClient = DownloadsClient.Shared;
-    static readonly string[] DownloadTools = ["downloads_list", "download_status", "download_add", "download_pause", "download_resume", "download_remove", "downloads_set_limits"];
+    static readonly string[] DownloadTools = ["downloads_list", "download_status", "find_download_links", "download_add", "download_pause", "download_resume", "download_remove", "downloads_set_limits"];
     static readonly Dictionary<string, string[]> DownloadAllowed = new()
     {
         ["downloads_list"] = [], ["download_status"] = ["id"],
+        ["find_download_links"] = ["text", "file", "password"],
         ["download_add"] = ["url", "urls", "torrent", "folder"],
         ["download_pause"] = ["id", "all"], ["download_resume"] = ["id", "all"],
         ["download_remove"] = ["id", "delete_files"],
@@ -30,6 +31,7 @@ internal static partial class McpTools
         {
             "downloads_list" => DownloadsList(cancel),
             "download_status" => DownloadStatus(arguments, cancel),
+            "find_download_links" => FindDownloadLinks(arguments, cancel),
             "download_add" => DownloadAdd(arguments, cancel),
             "download_pause" => DownloadPause(arguments, cancel),
             "download_resume" => DownloadResume(arguments, cancel),
@@ -45,7 +47,8 @@ internal static partial class McpTools
         {
             "downloads_list" => "Lists downloads in Pathweft's downloads service (id, name, status, size, done, speeds, folder). Read-only; answers that Downloads is off when disabled.",
             "download_status" => "Detailed status of one download by id (files, sizes, speeds, error, module note). Read-only.",
-            "download_add" => "Adds one or more URLs/magnet links or a .torrent/.metalink file to Pathweft's downloads service. Goes through the owner's review window unless Agent downloads is on and all links are HTTP(S)/FTP into the agent folder.",
+            "find_download_links" => "Lists the files that links lead to, without downloading: direct links, pages, public shares of file hosts (Google Drive, MediaFire, Pixeldrain, GoFile, Dropbox, OneDrive, GitHub releases and others), folder listings and DLC/CCF/RSDF containers, with name, size and whether each is there. Takes up to 3 minutes.",
+            "download_add" => "Adds links or magnet links, or a .torrent, .metalink or container file, to Pathweft's downloads service; pages and shares are resolved to their files as find_download_links does. Goes through the owner's review window unless Agent downloads is on and the links are HTTP(S)/FTP, lead to at most 64 files and go into the agent folder.",
             "download_pause" => "Asks the owner to pause one download (id) or all downloads (all: true). Nothing changes until Apply.",
             "download_resume" => "Asks the owner to resume one download (id) or all downloads (all: true). Nothing changes until Apply.",
             "download_remove" => "Asks the owner to remove a download by id (optionally deleting its files with delete_files: true). Nothing changes until Apply.",
@@ -66,7 +69,10 @@ internal static partial class McpTools
                     "id" => new { type = "string", maxLength = 64, description = "Download id (GID)" },
                     "url" => new { type = "string", maxLength = 8192, description = "HTTP(S), FTP, SFTP or magnet URL" },
                     "urls" => new { type = "array", minItems = 1, maxItems = 64, items = new { type = "string", maxLength = 8192 }, description = "List of URLs or magnet links" },
-                    "torrent" => new { type = "string", maxLength = 32767, description = "Absolute path to a .torrent or .metalink file" },
+                    "torrent" => new { type = "string", maxLength = 32767, description = "Absolute path to a .torrent, .metalink, .dlc, .ccf or .rsdf file" },
+                    "file" => new { type = "string", maxLength = 32767, description = "Absolute path to a .torrent, .metalink, .dlc, .ccf or .rsdf file" },
+                    "text" => new { type = "string", maxLength = 65536, description = "Links, or any text with links in it" },
+                    "password" => new { type = "string", maxLength = 256, description = "Password of a protected share" },
                     "folder" => new { type = "string", maxLength = 32767, description = "Absolute local or UNC path" },
                     "all" or "delete_files" => new { type = "boolean" },
                     "max_download_kbps" or "max_upload_kbps" => new { type = "integer", minimum = 0, description = "Speed limit in KB/s (0 = no limit)" },
@@ -75,7 +81,7 @@ internal static partial class McpTools
                 required = name is "download_status" or "download_remove" ? new[] { "id" } : Array.Empty<string>(),
                 additionalProperties = false
             },
-            annotations = new { readOnlyHint = !isWrite, destructiveHint = isWrite, idempotentHint = !isWrite, openWorldHint = false }
+            annotations = new { readOnlyHint = !isWrite, destructiveHint = isWrite, idempotentHint = !isWrite, openWorldHint = name == "find_download_links" }
         };
     }
 
@@ -172,33 +178,61 @@ internal static partial class McpTools
         // enabled, all links are http/https/ftp (no magnet, no torrent/metalink), and the folder is absent
         // or resolves inside the agent folder.
         var settings = McpDownloadsClient.ReadSettings();
-        if (settings.Agent?.Enabled == true && torrent == null && list.Count > 0 && list.All(DownloadsAgent.IsDirectScheme))
-        {
-            string agentDir = DownloadsAgent.EffectiveDir(settings);
-            if (DownloadsAgent.IsInsideAgentFolder(rawFolder, agentDir, out string targetDir))
-                return await DownloadAddDirectAsync(list, targetDir, cancel);
-        }
+        string targetDir = null;
+        bool direct = settings.Agent?.Enabled == true && torrent == null && list.Count > 0 && list.All(DownloadsAgent.IsDirectScheme)
+            && DownloadsAgent.IsInsideAgentFolder(rawFolder, DownloadsAgent.EffectiveDir(settings), out targetDir);
 
-        var opts = folder != null ? new Dictionary<string, string> { ["dir"] = folder } : null;
+        // DL-13: what the links lead to, looked at before anybody is asked.
+        var (id, found) = await DownloadAdds.LookAsync(McpDownloadsClient, list, torrent, null, cancel);
+        var files = found.Links.Where(l => l.Wanted).ToArray();
+        if (files.Length == 0) throw new InvalidOperationException("Nothing to download: " + (found.Links.FirstOrDefault()?.Detail ?? found.Note ?? "no links found"));
+        // Without a review nothing goes through TorBox, and a page cannot bring a whole site.
+        if (direct && files.Length <= 64 && files.All(l => DownloadsAgent.IsDirectScheme(l.Url) && l.Host != null && !OnlyTorBox(l)))
+            return await DownloadAddDirectAsync(id, files, targetDir, cancel);
+
         var rows = new List<string>();
-        foreach (var u in list) rows.Add("Add URL: " + u);
-        if (torrent != null) rows.Add("Add torrent: " + torrent);
+        foreach (var l in files.Take(200)) rows.Add((l.Size is { } size ? MainWindow.Fmt(size) + "  " : "") + l.ShownName + "  (" + l.Url + ")" + (l.TorBox != "no" ? "  through TorBox" : ""));
+        if (files.Length > 200) rows.Add($"and {files.Length - 200} more");
+        if (found.Links.Length > files.Length) rows.Add($"Left out: {found.Links.Length - files.Length} that are gone or listed twice");
+        if (found.Note != null) rows.Add(found.Note);
         if (folder != null) rows.Add("Folder: " + folder);
 
-        return await DownloadReviewWrite("Add download — Pathweft", "Add download?", rows.ToArray(), async ct =>
+        return await DownloadReviewWrite("Add download — Pathweft", files.Length == 1 ? "Add download?" : $"Add {files.Length} downloads?", rows.ToArray(), async ct =>
         {
             if (RequireEnabledAtApply() is { } off) return off;
-            var added = await DownloadAdds.AddAsync(McpDownloadsClient, list, torrent, opts, readBack: true, ct);
+            var added = await DownloadAdds.AddAsync(McpDownloadsClient, id, files, folder, torBox: true, plain: false, readBack: true, ct);
             return new DownloadChangeWindow.Outcome(added.State, added.Detail(named: true), new { ids = added.Gids.ToArray(), verified = added.Verified, errors = added.Errors.Select(e => e.Source + ": " + e.Error).ToArray() });
         }, cancel);
     }
 
+    /// No resolver of Pathweft's own: only TorBox could fetch it.
+    static bool OnlyTorBox(ResolvedLink l) => l.TorBox != "no" && l.State == "unknown" && l.Size == null;
+
+    /// DL-13: the same list the Add box shows, read-only.
+    static async Task<object> FindDownloadLinks(Arguments arguments, CancellationToken cancel)
+    {
+        if (!McpDownloadsClient.Enabled) return DownloadsOff();
+        string text = arguments.Text("text", max: 65536), file = arguments.Text("file", max: 32767);
+        if (string.IsNullOrWhiteSpace(text) && file == null) throw new ArgumentException("Give text or file.");
+        var (id, found) = await DownloadAdds.LookAsync(McpDownloadsClient, text == null ? [] : [text], file == null ? null : FullPath(file), arguments.Text("password", max: 256), cancel);
+        _ = McpDownloadsClient.ForgetResolveAsync(id);
+        return new
+        {
+            enabled = true, count = found.Links.Length, note = found.Note,
+            packages = found.Links.GroupBy(l => l.Package).Select(g => new
+            {
+                name = g.Key,
+                files = g.Select(l => new { name = l.Name, folder = l.Folder.Length > 0 ? l.Folder : null, size = l.Size, state = l.State, host = l.Host, url = l.Url, detail = l.Detail, torbox = l.TorBox == "no" ? null : l.TorBox, duplicate = l.Mirror ? true : (bool?)null })
+            })
+        };
+    }
+
     // DL-11: direct add into the agent folder without the review window. Never logs URLs (DL-09).
-    static async Task<object> DownloadAddDirectAsync(List<string> list, string targetDir, CancellationToken cancel)
+    static async Task<object> DownloadAddDirectAsync(string id, ResolvedLink[] files, string targetDir, CancellationToken cancel)
     {
         Directory.CreateDirectory(targetDir);
         // A link to a .torrent or .metalink is saved as a file: following it would start a torrent without the review.
-        var added = await DownloadAdds.AddAsync(McpDownloadsClient, list, null, new() { ["dir"] = targetDir, ["follow-torrent"] = "false", ["follow-metalink"] = "false" }, readBack: true, cancel);
+        var added = await DownloadAdds.AddAsync(McpDownloadsClient, id, files, targetDir, torBox: false, plain: true, readBack: true, cancel);
         return new
         {
             enabled = true, applied_without_review = true, state = added.State,

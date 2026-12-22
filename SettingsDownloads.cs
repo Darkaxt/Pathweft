@@ -93,6 +93,8 @@ public partial class SettingsWindow
         downloadsByparrRow.Children.Add(urlRow);
         downloadsOptionsPanel.Children.Add(downloadsByparrRow);
 
+        BuildDownloadsLinks();
+
         // DL-11: Agent downloads switch (off by default) and folder row with Browse button.
         downloadsAgentBox = new CheckBox { Content = "Agent downloads", Margin = new Thickness(0, 8, 0, 4) };
         AutomationProperties.SetName(downloadsAgentBox, "Enable agent downloads");
@@ -174,6 +176,7 @@ public partial class SettingsWindow
             downloadsByparrUrlBox.Text = s.Byparr.Url;
             downloadsAgentBox.IsChecked = s.Agent?.Enabled == true;
             downloadsAgentDirBox.Text = DownloadsAgent.EffectiveDir(s);
+            ShowDownloadsLinks(s);
             UpdateDownloadsVisibility();
         }
         finally { downloadsBuilding = false; }
@@ -195,6 +198,7 @@ public partial class SettingsWindow
         bool on = downloadsEnableBox.IsChecked == true;
         downloadsOptionsPanel.Visibility = on ? Visibility.Visible : Visibility.Collapsed;
         downloadsByparrRow.Visibility = on && downloadsByparrBox.IsChecked == true ? Visibility.Visible : Visibility.Collapsed;
+        downloadsTorBoxPanel.Visibility = on && downloadsTorBoxBox.IsChecked == true ? Visibility.Visible : Visibility.Collapsed;
         downloadsAgentRow.Visibility = on && downloadsAgentBox.IsChecked == true ? Visibility.Visible : Visibility.Collapsed;
     }
 
@@ -214,6 +218,8 @@ public partial class SettingsWindow
                 Enabled = downloadsByparrBox.IsChecked == true,
                 Url = string.IsNullOrWhiteSpace(downloadsByparrUrlBox.Text) ? "http://localhost:8191" : downloadsByparrUrlBox.Text.Trim()
             },
+            TorBox = new() { Enabled = downloadsTorBoxBox.IsChecked == true, Use = downloadsTorBoxUse.SelectedItem is KeyValuePair<string, string> use ? use.Key : "both" },
+            ClickNLoad = new() { Enabled = downloadsClickBox.IsChecked == true },
             Agent = new DownloadsAgentSettings
             {
                 Enabled = downloadsAgentBox.IsChecked == true,
@@ -286,6 +292,11 @@ public partial class SettingsWindow
             var rpc = ServicesDownloads.ReadRpcInfo();
             chips.Add(new(alive ? "Running" : "Stopped", ServiceBrush(alive ? "Accent" : "RiskHigh")));
             if (alive && rpc is { Engine.Length: > 0 }) chips.Add(new(rpc.Value.Engine, null));
+            if (alive && ServicesDownloads.ReadSettings().ClickNLoad.Enabled)
+            {
+                await ServicesDownloads.ListAllPagedAsync(allowRestart: false); // brings Click'n'Load's state
+                if (ServicesDownloads.ClickNLoadProblem is { } busy) chips.Add(new(busy, ServiceBrush("RiskHigh")));
+            }
         }
         if (!string.IsNullOrEmpty(downloadsProblem)) chips.Add(new(downloadsProblem, ServiceBrush("RiskHigh")));
         downloadsChips.ItemsSource = chips;

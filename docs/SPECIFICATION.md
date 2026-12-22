@@ -1,6 +1,10 @@
 # Pathweft specification
 
-Version 1.221 - 2026-12-22. Owner: Darkaxt.
+Version 1.222 - 2026-12-22. Owner: Darkaxt.
+
+### Link resolution, TorBox and the laptop preset fixes (S231)
+
+Spec 1.222 adds DL-16 and DL-17 to [DOWNLOADS.md](DOWNLOADS.md) beside DL-12..DL-14, LN-13 and the completion rule for parity with Lenovo Legion Toolkit to [LENOVO.md](LENOVO.md) (audit issue 264), and fixes audit issues 258 to 263. Next: S232 (the rest of the Lenovo features) and S234 (Craft preview cores refresh, PREVIEW-40).
 
 ### One icon, Quick controls in the taskbar's look, Laptop in Settings (S233)
 

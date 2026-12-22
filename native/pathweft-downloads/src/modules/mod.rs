@@ -46,7 +46,11 @@ pub struct ModuleContext<'a> {
     pub notes: &'a mut BTreeMap<String, ModuleNote>,
     pub modules_json_path: &'a Path,
     pub failed_baseline: &'a FailedBaseline,
+    pub owned: &'a OwnedGids,
 }
+
+/// The downloads links.rs looks after (DL-16): Byparr leaves them alone.
+pub type OwnedGids = Arc<RwLock<std::collections::HashSet<String>>>;
 
 impl ModuleContext<'_> {
     /// Write modules.json now (#230: a module reserves its retry identity durably before it
@@ -90,6 +94,7 @@ impl ModuleRunner {
         rpc: RpcClient,
         shared_settings: Arc<RwLock<Settings>>,
         failed_baseline: FailedBaseline,
+        owned: OwnedGids,
         mut shutdown_rx: watch::Receiver<bool>,
     ) {
         let mut interval = tokio::time::interval(Duration::from_secs(2));
@@ -117,6 +122,7 @@ impl ModuleRunner {
                         notes: &mut self.notes,
                         modules_json_path: &self.modules_json_path,
                         failed_baseline: &failed_baseline,
+                        owned: &owned,
                     };
                     for module in &mut self.modules {
                         module.poll(&mut ctx).await;

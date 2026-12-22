@@ -53,6 +53,8 @@ internal static partial class DownloadsVerification
         byte[] fixtureBytes = new byte[128 * 1024];
         new Random(42).NextBytes(fixtureBytes);
 
+        // Before the service first starts: it reads the test routes from its environment.
+        using var links = new LinksFixture();
         int fixturePort = FreePort();
         int byparrPort = FreePort();
         int byparrHitsProtected = 0, byparrHitsAlways403 = 0;
@@ -353,6 +355,7 @@ internal static partial class DownloadsVerification
             // Re-start, run DL-10/DL-11/DL-15 checks, and verify off removes Run key.
             await client.StartAsync();
             await RunFoldersAsync(client, profile, dlDir, fixturePort, fixtureBytes, Check);
+            await RunLinksAsync(client, links, profile, Path.GetDirectoryName(Path.GetFullPath(outJsonPath)), Check);
             await client.SetEnabledAsync(false);
             Check(!client.HasStartupEntry() && !await client.IsAliveAsync(), "DL-03 disabling Downloads stops service and removes test Run entry");
         }

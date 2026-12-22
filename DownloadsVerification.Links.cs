@@ -1,0 +1,370 @@
+#if DEBUG
+using System.Diagnostics;
+using System.IO;
+using System.Net;
+using System.Net.Http;
+using System.Security.Cryptography;
+using System.Text;
+using System.Text.Json;
+using System.Windows;
+using System.Windows.Media;
+using System.Windows.Media.Imaging;
+
+namespace FileExplorer;
+
+// DL-13, DL-14, DL-16, DL-17: pages, shares, containers, TorBox and Click'n'Load, all answered from this PC
+// (native/pathweft-downloads/src/testing.rs). The TorBox key is a made-up one under a test credential.
+internal static partial class DownloadsVerification
+{
+    const string TestKey = "test-key-0123456789";
+
+    /// The web of these checks: one server that plays every host.
+    sealed class LinksFixture : IDisposable
+    {
+        internal readonly int Port = FreePort(), ClickPort = FreePort();
+        internal readonly string Credential = "Pathweft/TorBox/Test/" + Guid.NewGuid().ToString("N");
+        internal readonly byte[] Data = new byte[96 * 1024];
+        readonly HttpListener listener = new();
+        readonly string realTarget = TorBoxKey.Target;
+        internal int FreshPages, DeadPages, SecondRangeStart = -1, Creates, Lists, DlcRequests, LinksGiven;
+        internal bool KeySeenElsewhere, TorBoxDown;
+        internal readonly List<string> Created = [];
+
+        internal LinksFixture()
+        {
+            new Random(9).NextBytes(Data);
+            listener.Prefixes.Add($"http://127.0.0.1:{Port}/");
+            listener.Start();
+            _ = Task.Run(Serve);
+            TorBoxKey.Target = Credential;
+            Environment.SetEnvironmentVariable("PATHWEFT_DOWNLOADS_TEST", JsonSerializer.Serialize(new
+            {
+                credential = Credential, clicknload = ClickPort,
+                routes = new Dictionary<string, int> { ["api.torbox.app"] = Port, ["www.mediafire.com"] = Port, ["service.jdownloader.org"] = Port }
+            }));
+        }
+
+        internal string At(string path) => $"http://127.0.0.1:{Port}{path}";
+
+        async Task Serve()
+        {
+            while (true)
+            {
+                HttpListenerContext c;
+                try { c = await listener.GetContextAsync(); }
+                catch (Exception ex) when (ex is HttpListenerException or ObjectDisposedException or InvalidOperationException) { return; }
+                _ = Task.Run(async () =>
+                {
+                    try { await Answer(c); c.Response.Close(); }
+                    catch (Exception ex) when (ex is HttpListenerException or IOException or ObjectDisposedException or InvalidOperationException) { try { c.Response.Abort(); } catch (ObjectDisposedException) { } }
+                });
+            }
+        }
+
+        static async Task Send(HttpListenerContext c, string text, int status = 200, string kind = null)
+        {
+            byte[] b = Encoding.UTF8.GetBytes(text);
+            c.Response.StatusCode = status;
+            c.Response.ContentType = kind ?? (text.StartsWith('{') ? "application/json" : "text/html");
+            c.Response.ContentLength64 = b.Length;
+            await c.Response.OutputStream.WriteAsync(b);
+        }
+
+        async Task SendFile(HttpListenerContext c, int cutAt = int.MaxValue)
+        {
+            int from = 0;
+            c.Response.AddHeader("Accept-Ranges", "bytes");
+            c.Response.ContentType = "application/octet-stream";
+            if (c.Request.Headers["Range"] is { } range && range.StartsWith("bytes=", StringComparison.Ordinal) && int.TryParse(range[6..].Split('-')[0], out from) && from > 0)
+            {
+                c.Response.StatusCode = 206;
+                c.Response.AddHeader("Content-Range", $"bytes {from}-{Data.Length - 1}/{Data.Length}");
+            }
+            c.Response.ContentLength64 = Data.Length - from;
+            if (c.Request.HttpMethod == "HEAD") return;
+            int until = Math.Min(Data.Length, cutAt);
+            for (int at = from; at < until; at += 8192)
+            {
+                await c.Response.OutputStream.WriteAsync(Data.AsMemory(at, Math.Min(8192, until - at)));
+                await c.Response.OutputStream.FlushAsync();
+                if (cutAt < Data.Length) await Task.Delay(120);
+            }
+            if (until < Data.Length) throw new IOException("the link stops working here");
+        }
+
+        async Task Answer(HttpListenerContext c)
+        {
+            string host = c.Request.Headers["X-Pathweft-Host"] ?? "", path = c.Request.Url!.AbsolutePath;
+            string body = c.Request.HasEntityBody ? await new StreamReader(c.Request.InputStream, Encoding.Latin1).ReadToEndAsync() : "";
+            string everything = c.Request.RawUrl + body + string.Concat(c.Request.Headers.AllKeys.Select(k => c.Request.Headers[k]));
+            if (host != "api.torbox.app" && everything.Contains(TestKey, StringComparison.Ordinal)) KeySeenElsewhere = true;
+            switch (host)
+            {
+                case "api.torbox.app": await TorBox(c, path, body); return;
+                case "service.jdownloader.org":
+                    DlcRequests++;
+                    await Send(c, $"<rc>{Convert.ToBase64String(Ecb(Convert.FromHexString("447e787351e60e2c6a96b3964be0c9bd"), Encoding.ASCII.GetBytes(Convert.ToBase64String(DlcKey))))}</rc>");
+                    return;
+                case "www.mediafire.com": await MediaFire(c, path); return;
+            }
+            string page = path switch
+            {
+                "/share/" => "<html><head><title>Index of /share</title></head><body><a href=\"?C=N\">Name</a><a href=\"../\">Parent Directory</a><a href=\"a.bin\">a.bin</a><a href=\"gone.bin\">gone.bin</a><a href=\"sub/\">sub/</a></body></html>",
+                "/share/sub/" => "<html><head><title>Index of /share/sub</title></head><body><a href=\"../\">Parent Directory</a><a href=\"b.bin\">b.bin</a></body></html>",
+                "/post.html" => "<html><head><title>Fixture post</title></head><body><a href=\"/about.html\">About</a><a href=\"/files/one.zip\">One</a><a href=\"https://www.mediafire.com/file/freshkey/fresh.bin/file\">Mirror</a></body></html>",
+                _ => null
+            };
+            if (page != null) await Send(c, page);
+            else if (path.Contains("gone", StringComparison.Ordinal)) await Send(c, "<p>Not found</p>", 404);
+            else if (path == "/challenge.html") await Send(c, "<p>Just a moment</p>", 403);
+            else if (path == "/expire/1/fresh.bin") { if (Interlocked.Increment(ref LinksGiven) == 1) await SendFile(c, 40 * 1024); else await Send(c, "expired", 403); }
+            else if (path == "/expire/2/fresh.bin") { if (c.Request.Headers["Range"] is { } r && r.StartsWith("bytes=", StringComparison.Ordinal) && int.TryParse(r[6..].Split('-')[0], out int at)) SecondRangeStart = Math.Max(SecondRangeStart, at); await SendFile(c); }
+            else if (path.StartsWith("/dead/", StringComparison.Ordinal)) await Send(c, "expired", 403);
+            else await SendFile(c);
+        }
+
+        async Task MediaFire(HttpListenerContext c, string path)
+        {
+            if (path.EndsWith("/file/get_info.php", StringComparison.Ordinal))
+            {
+                string key = c.Request.QueryString["quick_key"];
+                await Send(c, JsonSerializer.Serialize(new { response = new { result = "Success", file_info = new { quickkey = key, filename = key == "deadkey" ? "dead.bin" : "fresh.bin", size = Data.Length.ToString(), privacy = "public" } } }));
+                return;
+            }
+            bool dead = path.Contains("deadkey", StringComparison.Ordinal);
+            int n = dead ? Interlocked.Increment(ref DeadPages) : Interlocked.Increment(ref FreshPages);
+            await Send(c, $"<html><a class=\"input\" href=\"{At(dead ? $"/dead/{n}/dead.bin" : $"/expire/{Math.Min(n, 2)}/fresh.bin")}\" id=\"downloadButton\">Download</a></html>");
+        }
+
+        async Task TorBox(HttpListenerContext c, string path, string body)
+        {
+            if (TorBoxDown) throw new IOException("TorBox is down");
+            bool allowed = c.Request.Headers["Authorization"] == "Bearer " + TestKey || path.EndsWith("/requestdl", StringComparison.Ordinal) && c.Request.QueryString["token"] == TestKey;
+            if (!allowed) { await Send(c, "{\"success\":false,\"error\":\"BAD_TOKEN\",\"detail\":\"The provided token is invalid.\",\"data\":null}", 401); return; }
+            object data;
+            string[] created;
+            lock (Created) created = [.. Created];
+            switch (path["/v1/api".Length..])
+            {
+                case "/user/me": data = new { plan = 2 }; break;
+                case "/webdl/hosters": data = new[] { new { name = "Fixture host", domains = new[] { "rapid-fixture.example" }, status = true, type = "hoster" } }; break;
+                case "/torrents/checkcached": data = new Dictionary<string, object> { [MagnetHash] = new { name = "Fixture film" } }; break;
+                case "/queued/getqueued": data = Array.Empty<object>(); break;
+                case "/torrents/createtorrent":
+                    Interlocked.Increment(ref Creates);
+                    lock (Created) Created.Add("torrent");
+                    data = new { torrent_id = 71, hash = MagnetHash };
+                    break;
+                case "/webdl/createwebdownload":
+                    Interlocked.Increment(ref Creates);
+                    lock (Created) Created.Add("web");
+                    data = new { webdownload_id = 72, hash = "abcd" };
+                    break;
+                case "/torrents/mylist":
+                    // First still fetching, then ready.
+                    bool ready = Interlocked.Increment(ref Lists) > 3;
+                    data = !created.Contains("torrent") ? [] : new object[] { new { id = 71, hash = MagnetHash, name = "Fixture film", size = Data.Length * 2, progress = ready ? 1.0 : 0.5, download_speed = 1000, download_state = ready ? "completed" : "downloading", download_present = ready, download_finished = ready,
+                        files = ready ? new[] { new { id = 0, name = "Fixture film/film.bin", short_name = "film.bin", size = Data.Length }, new { id = 1, name = "Fixture film/extras/notes.bin", short_name = "notes.bin", size = Data.Length } } : null } };
+                    break;
+                case "/webdl/mylist":
+                    data = !created.Contains("web") ? [] : new object[] { new { id = 72, hash = "abcd", original_url = "https://rapid-fixture.example/file/9/hosted.bin", name = "hosted.bin", size = Data.Length, progress = 1.0, download_state = "cached", cached = true, download_present = true, download_finished = true, files = new[] { new { id = 0, name = "hosted.bin", short_name = "hosted.bin", size = Data.Length } } } };
+                    break;
+                case "/torrents/requestdl" or "/webdl/requestdl": data = At($"/cdn/{c.Request.QueryString["torrent_id"] ?? c.Request.QueryString["web_id"]}-{c.Request.QueryString["file_id"]}.bin"); break;
+                default: await Send(c, "{\"success\":false,\"error\":\"ENDPOINT_NOT_FOUND\",\"detail\":\"" + path + "\"}", 404); return;
+            }
+            await Send(c, JsonSerializer.Serialize(new { success = true, error = (string)null, detail = "", data }));
+        }
+
+        public void Dispose()
+        {
+            Environment.SetEnvironmentVariable("PATHWEFT_DOWNLOADS_TEST", null);
+            try { RemoteCredentials.Delete(Credential); } catch (System.ComponentModel.Win32Exception) { }
+            TorBoxKey.Target = realTarget;
+            listener.Close();
+        }
+    }
+
+    const string MagnetHash = "00112233445566778899aabbccddeeff00112233";
+    static readonly byte[] DlcKey = "fedcba9876543210"u8.ToArray();
+
+    static byte[] Zeroed(byte[] b) { Array.Resize(ref b, (b.Length + 15) / 16 * 16); return b; }
+    static byte[] Ecb(byte[] key, byte[] data) { using var aes = Aes.Create(); aes.Key = key; return aes.EncryptEcb(Zeroed(data), PaddingMode.None); }
+    static byte[] Cbc(byte[] key, byte[] data) { using var aes = Aes.Create(); aes.Key = key; return aes.EncryptCbc(Zeroed(data), key, PaddingMode.None); }
+
+    static string MakeDlc(string package, params string[] links)
+    {
+        static string B(string s) => Convert.ToBase64String(Encoding.UTF8.GetBytes(s));
+        string xml = $"<dlc><content><package name=\"{B(package)}\">{string.Concat(links.Select(l => $"<file><url>{B(l)}</url></file>"))}</package></content></dlc>";
+        return Convert.ToBase64String(Cbc(DlcKey, Encoding.ASCII.GetBytes(B(xml)))) + new string('K', 88);
+    }
+
+    static async Task<JsonElement> ToolAsync(string tool, object args) =>
+        JsonDocument.Parse(JsonSerializer.Serialize(await McpTools.Query(tool, JsonDocument.Parse(JsonSerializer.Serialize(args)).RootElement, CancellationToken.None))).RootElement;
+
+    static string Shape(IEnumerable<ResolvedLink> links) => string.Join("; ", links.Select(l => $"{l.Package}|{l.ShownName}|{l.State}|{l.Size}"));
+
+    static async Task RunLinksAsync(DownloadsClient client, LinksFixture web, string profile, string pictures, Action<bool, string> check)
+    {
+        string outDir = Path.Combine(profile, "links-out");
+        Directory.CreateDirectory(outDir);
+        int size = web.Data.Length;
+        async Task<(string Id, ResolvedList List)> Look(string text, string file = null) => await DownloadAdds.LookAsync(client, [text], file);
+        bool Whole(string path) => File.Exists(path) && !File.Exists(path + ".aria2") && File.ReadAllBytes(path).AsSpan().SequenceEqual(web.Data);
+        async Task<DownloadItem[]> Rows() => [.. (await client.ListAllAsync()) ?? []];
+
+        // --- DL-13: what links lead to ---
+        var (shareId, share) = await Look(web.At("/share/"));
+        check(Shape(share.Links) == $"share|a.bin|online|{size}; share|gone.bin|offline|; share|sub\\b.bin|online|{size}" && share.Links.Count(l => l.Wanted) == 2,
+            "DL-13 a folder page lists its files with sizes, its subfolder, and a dead link as gone: " + Shape(share.Links));
+
+        var added = await client.AddResolvedAsync(shareId, share.Links.Where(l => l.Wanted).ToArray(), outDir, subfolders: true, torBox: false);
+        check(added.Gids.Count == 2 && await WaitUntilAsync(() => Task.FromResult(Whole(Path.Combine(outDir, "share", "a.bin")) && Whole(Path.Combine(outDir, "share", "sub", "b.bin"))), TimeSpan.FromSeconds(15)),
+            "DL-13 the chosen files land in a folder for the package, subfolders kept");
+
+        string dlc = Path.Combine(profile, "set.dlc");
+        File.WriteAllText(dlc, MakeDlc("Fixture set", web.At("/files/one.zip"), web.At("/files/two.zip")));
+        var (_, container) = await Look("", dlc);
+        check(container.Links.Length == 2 && container.Links.All(l => l.Package == "Fixture set" && l.State == "offline" && l.Detail.Contains("local network")) && web.DlcRequests == 1,
+            "DL-13 a DLC gives its package and links, and a link in it to this PC is listed but not opened: " + Shape(container.Links));
+
+        var tool = await ToolAsync("find_download_links", new { text = web.At("/post.html") + " " + web.At("/plain/direct.bin") });
+        var files = tool.GetProperty("packages").EnumerateArray().SelectMany(p => p.GetProperty("files").EnumerateArray().Select(f => (Package: p.GetProperty("name").GetString(), Name: f.GetProperty("name").GetString(), Host: f.GetProperty("host").GetString()))).ToArray();
+        check(files.Length == 3 && files.Contains(("Fixture post", "one.zip", "127.0.0.1")) && files.Contains(("Fixture post", "fresh.bin", "MediaFire")) && files.Contains((null, "direct.bin", "127.0.0.1")),
+            $"DL-13 find_download_links lists a page's files, a host's file and a plain link, and adds nothing: {string.Join("; ", files)}");
+
+        // --- DL-13: the Add box ---
+        var dialog = DownloadAddDialog.MakeForVerification(client, outDir);
+        dialog.Show();
+        dialog.LinksForVerification.Text = web.At("/share/") + "\n" + web.At("/post.html") + "\nmagnet:?xt=urn:btih:" + MagnetHash + "&dn=Fixture+film";
+        bool looked = await WaitUntilAsync(() => Task.FromResult(dialog.DoneForVerification && dialog.RowsForVerification.Length == 6), TimeSpan.FromSeconds(20));
+        await Picture(dialog, Path.Combine(pictures, "downloads-add-box.png"));
+        var boxRows = dialog.RowsForVerification;
+        check(looked && boxRows.Single(r => r.Name == "gone.bin") is { Take: false } && boxRows.Count(r => r.Take) == 5 && dialog.SummaryForVerification.StartsWith("5 files chosen", StringComparison.Ordinal) && dialog.SubfoldersForVerification.Visibility == Visibility.Visible
+            && dialog.TorBoxForVerification.Visibility == Visibility.Collapsed && dialog.PasswordRowForVerification == Visibility.Collapsed,
+            $"DL-13 the Add box shows the files as they are typed, a dead one not taken, and only the choices that apply: {dialog.SummaryForVerification}");
+        foreach (var r in boxRows) r.Take = r.Name == "one.zip";
+        await dialog.AddForVerification();
+        check(dialog.Request is { Links.Length: 1 } one && one.Links[0].Name == "one.zip" && one.Folder == outDir, "DL-13 Add takes only the files left checked");
+        dialog.Close();
+        var boxAdded = await dialog.Request.AddAsync(client);
+        check(boxAdded.Gids.Count == 1 && await WaitUntilAsync(() => Task.FromResult(Whole(Path.Combine(outDir, "one.zip"))), TimeSpan.FromSeconds(15)), "DL-13 and it lands in the chosen folder");
+
+        // --- DL-16: links that expire ---
+        var (freshId, fresh) = await Look("https://www.mediafire.com/file/freshkey/fresh.bin/file https://www.mediafire.com/file/deadkey/dead.bin/file");
+        await client.AddResolvedAsync(freshId, fresh.Links, outDir, subfolders: false, torBox: false);
+        bool resumed = await WaitUntilAsync(() => Task.FromResult(Whole(Path.Combine(outDir, "fresh.bin"))), TimeSpan.FromSeconds(60));
+        bool noted = (await Rows()).Any(i => i.Name == "fresh.bin" && i.Status == "complete" && i.ModuleNote == "Fresh link");
+        check(resumed && noted && web.FreshPages == 2 && web.SecondRangeStart > 0,
+            $"DL-16 a link that stops working is asked for again once and the file goes on where it was (asked {web.FreshPages} times, went on at {web.SecondRangeStart})");
+        bool gaveUp = await WaitUntilAsync(async () => web.DeadPages == 2 && (await Rows()).Any(i => i.Name == "dead.bin" && i.Status == "error"), TimeSpan.FromSeconds(30));
+        await Task.Delay(5000);
+        check(gaveUp && web.DeadPages == 2, $"DL-16 a link that stays dead is asked for again once, not in a loop (asked {web.DeadPages} times)");
+
+        // --- DL-14: TorBox ---
+        var settings = new SettingsWindow(null) { ServicesDownloads = client };
+        await settings.RefreshDownloadsService();
+        check(settings.DownloadsTorBoxForVerification.IsChecked == false && settings.DownloadsTorBoxPanelForVerification.Visibility == Visibility.Collapsed, "DL-14 TorBox is off by default, with nothing of it shown");
+        settings.DownloadsTorBoxForVerification.IsChecked = true;
+        settings.DownloadsTorBoxForVerification.RaiseEvent(new RoutedEventArgs(System.Windows.Controls.Primitives.ButtonBase.ClickEvent));
+        settings.DownloadsTorBoxSaveForVerification("wrong-key");
+        await settings.DownloadsTorBoxWork;
+        string[] refused = settings.DownloadsTorBoxChipsForVerification;
+        settings.DownloadsTorBoxSaveForVerification(TestKey);
+        await settings.DownloadsTorBoxWork;
+        string[] accepted = settings.DownloadsTorBoxChipsForVerification;
+        check(refused.Contains("TorBox: The provided token is invalid.") && accepted.SequenceEqual(["Key saved", "Pro plan"]) && settings.DownloadsTorBoxKeyEmptyForVerification && RemoteCredentials.Read(web.Credential) == TestKey,
+            $"DL-14 a rejected key shows TorBox's message, a good one its plan, and the box is cleared: {string.Join(", ", refused)}; {string.Join(", ", accepted)}");
+        await Task.Delay(2500); // the service takes changed settings within 2 s
+
+        string magnet = "magnet:?xt=urn:btih:" + MagnetHash + "&dn=Fixture+film", hosted = "https://rapid-fixture.example/file/9/hosted.bin";
+        var (torId, tor) = await Look(magnet + " " + hosted);
+        check(tor.Links.Length == 2 && tor.Links[0] is { TorBox: "cached", Name: "Fixture film" } && tor.Links[1] is { TorBox: "yes", Name: "hosted.bin" }, "DL-14 a magnet TorBox has already and a link of one of its hosts are marked: " + string.Join(", ", tor.Links.Select(l => l.Name + "=" + l.TorBox)));
+        await client.AddResolvedAsync(torId, tor.Links, outDir, subfolders: false, torBox: true);
+        bool showed = await WaitUntilAsync(async () => (await Rows()).Any(i => DownloadsClient.IsJob(i.Gid) && i.Status == "active" && i.ModuleNote.StartsWith("Through TorBox", StringComparison.Ordinal) && i.Progress is > 49 and < 51), TimeSpan.FromSeconds(20));
+        // The service stops while TorBox is still fetching: the job goes on, and is not sent twice.
+        await client.StopAsync();
+        await client.StartAsync();
+        string film = Path.Combine(outDir, "Fixture film", "film.bin"), notes = Path.Combine(outDir, "Fixture film", "extras", "notes.bin"), hostedFile = Path.Combine(outDir, "hosted.bin");
+        bool landed = await WaitUntilAsync(() => Task.FromResult(Whole(film) && Whole(notes) && Whole(hostedFile)), TimeSpan.FromSeconds(60));
+        var after = await Rows();
+        check(showed && landed && web.Creates == 2 && after.Any(i => i.Name == "film.bin" && i.ModuleNote == "Through TorBox") && !after.Any(i => DownloadsClient.IsJob(i.Gid)),
+            $"DL-14 a magnet and a hoster link complete through TorBox into their folders, also over a restart of the service (progress shown {showed}, landed {landed}, sent {web.Creates})");
+
+        web.TorBoxDown = true;
+        var (downId, down) = await Look("https://rapid-fixture.example/file/10/other.bin");
+        // Its host list is remembered from before, so the add starts at TorBox and finds it unreachable.
+        if (down.Links.Length == 1 && down.Links[0].TorBox == "yes") await client.AddResolvedAsync(downId, down.Links, outDir, false, true);
+        bool said = await WaitUntilAsync(async () => (await Rows()).Any(i => i.Name == "other.bin" && i.Status == "error" && i.ErrorMessage.Contains("could not be reached")), TimeSpan.FromSeconds(25));
+        if ((await Rows()).FirstOrDefault(i => i.Name == "other.bin") is { } failedJob) await client.RemoveAndDeleteAsync(failedJob.Gid, false);
+        check(said && !(await Rows()).Any(i => i.Name == "other.bin"), "DL-14 with TorBox unreachable the row says so, and Remove takes it off");
+        web.TorBoxDown = false;
+
+        string leaked = string.Join(", ", Directory.EnumerateFiles(client.DownloadsDir, "*", SearchOption.AllDirectories).Where(f => ReadShared(f).Contains(TestKey, StringComparison.Ordinal)).Select(Path.GetFileName));
+        check(leaked.Length == 0 && !web.KeySeenElsewhere, "DL-14 the key is in no file of the service and went to no other site" + (leaked.Length > 0 ? ": " + leaked : ""));
+
+        // --- DL-17: Click'n'Load ---
+        using var browser = new HttpClient { Timeout = TimeSpan.FromSeconds(5) };
+        string click = $"http://127.0.0.1:{web.ClickPort}";
+        bool closed = await Refused(browser, click);
+        var cfg = client.ReadSettings();
+        cfg.ClickNLoad.Enabled = true;
+        cfg.TorBox.Enabled = false;
+        client.WriteSettings(cfg);
+        bool open = await WaitUntilAsync(async () => (await browser.GetStringAsync(click + "/jdcheck.js")).Contains("jdownloader=true"), TimeSpan.FromSeconds(8));
+        using var signal = new EventWaitHandle(false, EventResetMode.AutoReset, client.GrabEventName);
+        int before = (await Rows()).Length;
+        var plain = await browser.PostAsync(click + "/flash/add", new FormUrlEncodedContent(new Dictionary<string, string> { ["urls"] = "https://www.mediafire.com/file/freshkey/fresh.bin/file", ["package"] = "From a page", ["source"] = "https://site.example/x" }));
+        bool signalled = await Task.Run(() => signal.WaitOne(5000));
+        byte[] key = "0123456789abcdef"u8.ToArray();
+        string crypted = Convert.ToBase64String(Cbc(key, Encoding.ASCII.GetBytes("https://www.mediafire.com/file/deadkey/dead.bin/file\r\n" + web.At("/files/one.zip"))));
+        var secret = await browser.PostAsync(click + "/flash/addcrypted2", new FormUrlEncodedContent(new Dictionary<string, string> { ["crypted"] = crypted, ["jk"] = $"function f(){{ return '{Convert.ToHexString(key)}'; }}" }));
+        var foreign = new HttpRequestMessage(HttpMethod.Post, click + "/flash/add") { Content = new FormUrlEncodedContent(new Dictionary<string, string> { ["urls"] = "https://a.example/x.zip" }) };
+        foreign.Headers.Host = "site.example";
+        var rebound = await browser.SendAsync(foreign);
+        var pending = await client.PendingAsync();
+        check(closed && open && signalled && (await plain.Content.ReadAsStringAsync()).StartsWith("success", StringComparison.Ordinal) && (await secret.Content.ReadAsStringAsync()).StartsWith("success", StringComparison.Ordinal) && rebound.StatusCode == HttpStatusCode.Forbidden && pending.Length == 2,
+            $"DL-17 off, the port is closed; on, a plain and an encrypted request are taken and Pathweft is told, one through a foreign name is refused (closed {closed}, open {open}, told {signalled}, waiting {pending.Length})");
+        if (pending.Length == 2)
+        {
+            var one1 = DownloadAddDialog.MakeForVerification(client, outDir, pending[0].Id);
+            var two = DownloadAddDialog.MakeForVerification(client, outDir, pending[1].Id);
+            bool shown = await WaitUntilAsync(() => Task.FromResult(one1.DoneForVerification && two.DoneForVerification), TimeSpan.FromSeconds(15));
+            check(shown && one1.RowsForVerification is [{ Package: "From a page", Name: "fresh.bin", Take: true }] && two.RowsForVerification is [{ Name: "dead.bin" }, { Name: "one.zip", Take: false }] && (await Rows()).Length == before && (await client.PendingAsync()).Length == 0,
+                "DL-17 each opens the Add box with its links and package name, a link to this PC is not taken, and nothing is added before Add");
+            one1.Close();
+            two.Close();
+        }
+        cfg.ClickNLoad.Enabled = false;
+        client.WriteSettings(cfg);
+        check(await WaitUntilAsync(() => Refused(browser, click), TimeSpan.FromSeconds(8)), "DL-17 turned off, the port closes again");
+
+        settings.DownloadsTorBoxRemoveForVerification();
+        check(RemoteCredentials.Read(web.Credential) is null or "", "DL-14 Remove deletes the key from Credential Manager");
+        settings.Close();
+    }
+
+    static async Task<bool> Refused(HttpClient browser, string address)
+    {
+        try { using var r = await browser.GetAsync(address + "/jdcheck.js"); return false; }
+        catch (Exception ex) when (ex is HttpRequestException or TaskCanceledException) { return true; }
+    }
+
+    static string ReadShared(string file)
+    {
+        using var s = new FileStream(file, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
+        return new StreamReader(s, Encoding.Latin1).ReadToEnd();
+    }
+
+    static async Task Picture(Window window, string path)
+    {
+        await window.Dispatcher.InvokeAsync(() => { }, System.Windows.Threading.DispatcherPriority.ApplicationIdle);
+        var content = (FrameworkElement)window.Content;
+        var dpi = VisualTreeHelper.GetDpi(content);
+        var image = new RenderTargetBitmap((int)(content.ActualWidth * dpi.DpiScaleX), (int)(content.ActualHeight * dpi.DpiScaleY), dpi.PixelsPerInchX, dpi.PixelsPerInchY, PixelFormats.Pbgra32);
+        image.Render(content);
+        var png = new PngBitmapEncoder { Frames = { BitmapFrame.Create(image) } };
+        using var file = File.Create(path);
+        png.Save(file);
+    }
+}
+#endif

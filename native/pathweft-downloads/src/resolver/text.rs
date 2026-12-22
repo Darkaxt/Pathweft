@@ -1,0 +1,411 @@
+//! Links in text and pages, and the names of files and packages (DL-13). After JDownloader's
+//! jd/parser/html/HTMLParser.java, jd/plugins/hoster/DirectHTTP.java (ENDINGS), LinkCrawlerDeepInspector.java
+//! and LinknameCleaner.java (https://jdownloader.org, revision of 2026-12-22).
+
+use super::web::Resp;
+use regex::Regex;
+use std::collections::HashSet;
+use std::sync::LazyLock;
+use url::Url;
+
+fn rx(p: &str) -> Regex {
+    Regex::new(p).expect("valid pattern")
+}
+
+static PLAIN: LazyLock<Regex> = LazyLock::new(|| rx(r#"(?i)(?:https?|ftp|sftp)://[^\s<>"'`\\|{}^]+|magnet:\?[^\s<>"'`\\]+"#));
+static ATTRIBUTE: LazyLock<Regex> =
+    LazyLock::new(|| rx(r#"(?is)\b(?:href|src|action|data-[\w-]+)\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'<>]+))"#));
+static BASE: LazyLock<Regex> = LazyLock::new(|| rx(r#"(?is)<\s*base\b[^>]*?\bhref\s*=\s*["']?([^"'\s>]+)"#));
+static BBCODE: LazyLock<Regex> = LazyLock::new(|| rx(r"(?is)\[(?:url|link)(?:=[^\]]*)?\](.*?)\[/(?:url|link)\]"));
+static CODED: LazyLock<Regex> = LazyLock::new(|| rx(r"[A-Za-z0-9+/_-]{24,}={0,2}"));
+static HEXED: LazyLock<Regex> = LazyLock::new(|| rx(r"\b(?:[0-9a-fA-F]{2}){14,}\b"));
+static TITLE: LazyLock<Regex> = LazyLock::new(|| rx(r"(?is)<title[^>]*>(.*?)</title>"));
+static ENDING: LazyLock<Regex> = LazyLock::new(|| {
+    rx(r"(?i)\.(?:3gp|7zip|7z|abr|ac3|ace|aiff|aifc|aif|ai|au|avi|avif|appimage|apk|azw3|azw|adf|asc|ape|bin|ass|bat|bz2|cbr|csv|cab|cbz|chm|cr2|cso|cue|cpio|cvd|c\d{2,4}|chd|dta|deb|diz|divx|djvu|dmg|dms|doc|docx|dot|dx2|eps|epub|exe|ff|flv|flac|f4v|gsd|gpg|gpx|gz|gp|gguf|hqx|iwd|idx|iso|img|ipa|ipsw|jar|jp2|lha|lzh|m2ts|m4v|m4a|m4b|md5|midi?|mkv|mp2|mo3|mp3|mp4|mobi|mov|movie|mpeg|mpe|mpg|mpq|msi|msix|msixbundle|msu|msp|mv|mws|nfo|npk|nfs|odt|ods|odp|oga|ogg|ogm|ogv|opus|otrkey|par2|pak|pkg|pdf|pptx?|ppsx?|ppz|pdb|pot|psd|ps|qt|rmvb|rm|rar|ra|rev|rnd|rpm|run|reg|rtf|shnf|sha1|sha256|ssa|smi|sig|sub|srt|snd|sfv|sfx|sit|safetensors|tar\.(?:gz|bz2|xz|zst)|tar|tgz|txz|tiff?|torrent|metalink|meta4|vhdx?|viv|vivo|vob|vtt|webm|wav|wad|whl|wmv|wma|wpt|xapk|xla|xlsx?|xpi|xtm|xz|zeno|zipx?|zst|[r-z]\d{2}|\d{3})$")
+});
+static CONTAINER: LazyLock<Regex> = LazyLock::new(|| rx(r"(?i)\.(?:dlc|ccf|rsdf)$"));
+static LISTING: LazyLock<Regex> =
+    LazyLock::new(|| rx(r#"(?is)<title>\s*(?:Index of|Directory listing for)|<h1>\s*(?:Index of|Directory listing for)|>\s*\[?(?:To )?Parent Directory\]?\s*<|<a href="\.\./">\.\./</a>"#));
+
+pub fn decode_entities(s: &str) -> String {
+    static ENTITY: LazyLock<Regex> = LazyLock::new(|| rx(r"&(?:#(\d{1,7})|#[xX]([0-9a-fA-F]{1,6})|(amp|lt|gt|quot|apos|nbsp|auml|ouml|uuml|Auml|Ouml|Uuml|szlig));"));
+    if !s.contains('&') {
+        return s.to_string();
+    }
+    ENTITY
+        .replace_all(s, |c: &regex::Captures<'_>| {
+            let code = c.get(1).and_then(|m| m.as_str().parse().ok()).or_else(|| c.get(2).and_then(|m| u32::from_str_radix(m.as_str(), 16).ok()));
+            if let Some(n) = code {
+                return char::from_u32(n).unwrap_or('\u{FFFD}').to_string();
+            }
+            match &c[3] {
+                "amp" => "&", "lt" => "<", "gt" => ">", "quot" => "\"", "apos" => "'", "nbsp" => " ", "auml" => "ä", "ouml" => "ö",
+                "uuml" => "ü", "Auml" => "Ä", "Ouml" => "Ö", "Uuml" => "Ü", _ => "ß",
+            }
+            .to_string()
+        })
+        .into_owned()
+}
+
+/// `%41` and, for a query value, `+`.
+pub fn percent_decode(s: &str) -> String {
+    let b = s.as_bytes();
+    let mut out = Vec::with_capacity(b.len());
+    let mut i = 0;
+    while i < b.len() {
+        if b[i] == b'%' && i + 2 < b.len() {
+            if let Some(v) = s.get(i + 1..i + 3).and_then(|h| u8::from_str_radix(h, 16).ok()) {
+                out.push(v);
+                i += 3;
+                continue;
+            }
+        }
+        out.push(b[i]);
+        i += 1;
+    }
+    String::from_utf8(out).unwrap_or_else(|_| s.to_string())
+}
+
+pub fn base64_any(s: &str) -> Option<Vec<u8>> {
+    use base64::Engine;
+    let clean: String = s.chars().filter(|c| !c.is_whitespace()).map(|c| match c { '-' => '+', '_' => '/', c => c }).collect();
+    base64::engine::general_purpose::STANDARD_NO_PAD.decode(clean.trim_end_matches('=')).ok()
+}
+
+/// Punctuation a sentence put after a link; a closing bracket goes only without its opening one.
+fn trimmed(link: &str) -> &str {
+    let mut s = link;
+    while let Some(c) = s.chars().last() {
+        let open = match c { ')' => '(', ']' => '[', _ => '\0' };
+        let drop = matches!(c, '.' | ',' | ';' | ':' | '!' | '\'' | '*') || open != '\0' && s.matches(c).count() > s.matches(open).count();
+        if !drop {
+            break;
+        }
+        s = &s[..s.len() - c.len_utf8()];
+    }
+    s
+}
+
+struct Links {
+    seen: HashSet<String>,
+    list: Vec<String>,
+}
+
+impl Links {
+    fn add(&mut self, link: &str, magnet_too: bool) {
+        let link = trimmed(link.trim());
+        let kept = if link.get(..8).is_some_and(|s| s.eq_ignore_ascii_case("magnet:?")) {
+            if !magnet_too || !link.to_ascii_lowercase().contains("xt=urn:") { return; }
+            link.to_string()
+        } else {
+            let Ok(mut u) = Url::parse(link) else { return };
+            if !matches!(u.scheme(), "http" | "https" | "ftp" | "sftp") || u.host_str().is_none_or(|h| h.is_empty()) { return; }
+            if u.fragment() == Some("") { u.set_fragment(None); }
+            u.to_string()
+        };
+        if self.seen.insert(kept.clone()) {
+            self.list.push(kept);
+        }
+    }
+
+    fn plain(&mut self, text: &str) {
+        for m in PLAIN.find_iter(text) {
+            // Two links written without a space between them.
+            let mut rest = m.as_str();
+            while let Some(at) = next_scheme(rest) {
+                self.add(&rest[..at], true);
+                rest = &rest[at..];
+            }
+            self.add(rest, true);
+        }
+    }
+}
+
+/// Where a second link starts inside one found (`http://a/xhttp://b/y`), but not one passed as a parameter or path.
+fn next_scheme(s: &str) -> Option<usize> {
+    ["http://", "https://", "magnet:?"].iter().filter_map(|p| s.get(1..)?.find(p).map(|i| i + 1)).filter(|&i| s[..i].chars().last().is_some_and(|c| c.is_alphanumeric())).min()
+}
+
+/// Every link in pasted text: plain, escaped (`http:\/\/`, `\u002F`), percent-encoded, in tags, in Base64 or hex.
+pub fn links_in_text(text: &str) -> Vec<String> {
+    let mut links = Links { seen: HashSet::new(), list: Vec::new() };
+    let clean = unescape(&decode_entities(text));
+    links.plain(&clean);
+    for c in BBCODE.captures_iter(&clean) {
+        links.add(&c[1], true);
+    }
+    for c in ATTRIBUTE.captures_iter(&clean) {
+        if let Some(v) = c.get(1).or(c.get(2)).or(c.get(3)) {
+            links.add(v.as_str(), true);
+        }
+    }
+    // `www.example.com/file.zip` on a line of its own.
+    for line in clean.lines().map(str::trim) {
+        if line.len() > 7 && line.get(..4).is_some_and(|w| w.eq_ignore_ascii_case("www.")) && !line.contains(char::is_whitespace) {
+            links.add(&format!("https://{line}"), true);
+        }
+    }
+    // The coded forms only when nothing was readable: a plain link's own parameters are left alone.
+    if links.list.is_empty() {
+        let decoded = percent_decode(&clean);
+        if decoded != clean {
+            links.plain(&decoded);
+        }
+        for m in CODED.find_iter(&clean) {
+            if let Some(t) = base64_any(m.as_str()).and_then(|b| String::from_utf8(b).ok()) {
+                links.plain(&t);
+            }
+        }
+        for m in HEXED.find_iter(&clean) {
+            if let Some(t) = hex::decode(m.as_str()).ok().and_then(|b| String::from_utf8(b).ok()) {
+                links.plain(&t);
+            }
+        }
+    }
+    links.list
+}
+
+fn unescape(s: &str) -> String {
+    if !s.contains('\\') {
+        return s.to_string();
+    }
+    s.replace("\\/", "/").replace("\\u002F", "/").replace("\\u002f", "/").replace("\\u003A", ":").replace("\\u003a", ":").replace("\\u0026", "&").replace("\\u003D", "=").replace("\\u003d", "=").replace("\\x2F", "/").replace("\\x2f", "/").replace("\\x3A", ":").replace("\\x3a", ":")
+}
+
+/// Every link of a page, made absolute.
+pub fn links_in_page(page: &str, address: &Url) -> Vec<String> {
+    let page = unescape(page);
+    let base = BASE.captures(&page).and_then(|c| address.join(&decode_entities(&c[1])).ok()).unwrap_or_else(|| address.clone());
+    let mut links = Links { seen: HashSet::new(), list: Vec::new() };
+    for c in ATTRIBUTE.captures_iter(&page) {
+        let Some(v) = c.get(1).or(c.get(2)).or(c.get(3)) else { continue };
+        let v = decode_entities(v.as_str().trim());
+        if v.is_empty() || v.starts_with('#') || v.starts_with("javascript:") || v.starts_with("data:") || v.starts_with("mailto:") {
+            continue;
+        }
+        if v.get(..8).is_some_and(|s| s.eq_ignore_ascii_case("magnet:?")) {
+            links.add(&v, true);
+        } else if let Ok(u) = base.join(&v) {
+            links.add(u.as_str(), true);
+        }
+    }
+    links.plain(&decode_entities(&page));
+    links.list
+}
+
+pub fn title(page: &str) -> Option<String> {
+    let t = decode_entities(&TITLE.captures(page)?[1]);
+    let t = t.split_whitespace().collect::<Vec<_>>().join(" ");
+    (!t.is_empty()).then_some(t)
+}
+
+pub fn is_listing(page: &str) -> bool {
+    LISTING.is_match(page)
+}
+
+/// The last part of the path, decoded.
+pub fn name_of(link: &str) -> Option<String> {
+    let u = Url::parse(link).ok()?;
+    let last = u.path_segments()?.next_back()?;
+    let n = percent_decode(last);
+    (!n.trim().is_empty()).then_some(n)
+}
+
+/// A link that names a file by its ending (DirectHTTP.ENDINGS), so it is worth taking from an ordinary page.
+pub fn looks_like_file(link: &str) -> bool {
+    let Ok(u) = Url::parse(link) else { return false };
+    // example.com/ has no file name, and a page's own script and style files are not downloads.
+    u.path().len() > 1 && (ENDING.is_match(&percent_decode(u.path())) || u.query().is_some_and(|q| q.split('&').filter_map(|p| p.split_once('=')).any(|(k, v)| matches!(k, "file" | "filename" | "f" | "name") && ENDING.is_match(&percent_decode(v)))))
+}
+
+pub fn is_container(link: &str) -> bool {
+    Url::parse(link).is_ok_and(|u| CONTAINER.is_match(&percent_decode(u.path())))
+}
+
+/// LinkCrawlerDeepInspector.looksLikeDownloadableContent: a file rather than a page.
+pub fn is_file_answer(resp: &Resp) -> bool {
+    if !matches!(resp.status, 200 | 206) {
+        return false;
+    }
+    let kind = resp.header("content-type").unwrap_or("").to_ascii_lowercase();
+    let html = kind.contains("text/html") || kind.contains("application/xhtml+xml");
+    if let Some(d) = resp.header("content-disposition") {
+        let inline = d.trim_start().to_ascii_lowercase().starts_with("inline");
+        return !(inline && html);
+    }
+    let length = resp.header("content-length").and_then(|v| v.trim().parse::<u64>().ok());
+    if length == Some(0) || html {
+        return false;
+    }
+    if kind.contains("mpegurl") || kind.contains("dash+xml") {
+        return false;
+    }
+    let text = kind.starts_with("text/") || !kind.contains("vnd") && kind.starts_with("application/") && (kind.contains("json") || kind.contains("xml"));
+    if text {
+        // A text file asked for by name (a .txt, .srt or .nfo) is a file; an API's answer is not.
+        return looks_like_file(&resp.url) || length.is_some_and(|n| n > 2 * 1024 * 1024);
+    }
+    !kind.is_empty() || length.is_some()
+}
+
+/// The name a server gives: Content-Disposition's filename*, filename, then the address.
+pub fn name_from_answer(resp: &Resp) -> Option<String> {
+    static STAR: LazyLock<Regex> = LazyLock::new(|| rx(r#"(?i)filename\*\s*=\s*"?([\w-]*)'[^']*'([^";]+)"#));
+    static PLAIN_NAME: LazyLock<Regex> = LazyLock::new(|| rx(r#"(?i)filename\s*=\s*(?:"((?:[^"\\]|\\.)*)"|([^;]+))"#));
+    if let Some(d) = resp.header("content-disposition") {
+        if let Some(c) = STAR.captures(d) {
+            let n = percent_decode(&c[2]);
+            if !n.trim().is_empty() { return Some(n.trim().to_string()); }
+        }
+        if let Some(c) = PLAIN_NAME.captures(d) {
+            let n = c.get(1).or(c.get(2)).map_or("", |m| m.as_str()).trim().replace("\\\"", "\"");
+            let n = if n.contains('%') { percent_decode(&n) } else { n };
+            if !n.is_empty() { return Some(n); }
+        }
+    }
+    name_of(&resp.url)
+}
+
+/// The whole length, also of a partial answer.
+pub fn size_from_answer(resp: &Resp) -> Option<u64> {
+    if let Some(all) = resp.header("content-range").and_then(|r| r.rsplit_once('/')).and_then(|(_, n)| n.trim().parse().ok()) {
+        return Some(all);
+    }
+    resp.header("content-length").and_then(|v| v.trim().parse().ok()).filter(|_| resp.status == 200)
+}
+
+/// "1.5 GB", "734,2 MB" or "1024 bytes" in bytes, as pages write sizes.
+pub fn parse_size(text: &str) -> Option<u64> {
+    static SIZE: LazyLock<Regex> = LazyLock::new(|| rx(r"(?i)(\d[\d.,\s]*)\s*(bytes?|[kmgtp]i?b|[kmgtp]o|b|o)\b"));
+    let c = SIZE.captures(text)?;
+    let mut n: String = c[1].chars().filter(|c| !c.is_whitespace()).collect();
+    n = n.trim_end_matches([',', '.']).to_string();
+    // The last mark is the decimal one when both are used, or when one or two digits follow it.
+    let last = n.rfind([',', '.']);
+    let decimals = last.is_some_and(|i| n.len() - i <= 3) || n.contains(',') && n.contains('.');
+    let digits: String = match last {
+        Some(i) if decimals => format!("{}.{}", n[..i].replace([',', '.'], ""), &n[i + 1..]),
+        _ => n.replace([',', '.'], ""),
+    };
+    let unit = c[2].to_ascii_lowercase();
+    let power = match unit.as_bytes()[0] { b'k' => 1, b'm' => 2, b'g' => 3, b't' => 4, b'p' => 5, _ => 0 };
+    Some((digits.parse::<f64>().ok()? * 1024f64.powi(power)).round() as u64)
+}
+
+/// A name Windows takes: no reserved characters, no reserved device names, no trailing dot or space, at most 200 characters
+/// with its extension kept.
+pub fn safe_name(name: &str) -> String {
+    let mut s: String = name
+        .chars()
+        .map(|c| match c {
+            '/' | '\\' | '|' => '_',
+            ':' => '-',
+            '"' => '\'',
+            '<' => '(',
+            '>' => ')',
+            '*' | '?' => '_',
+            c if (c as u32) < 32 || matches!(c, '\u{200E}' | '\u{200F}' | '\u{202A}'..='\u{202E}' | '\u{2066}'..='\u{2069}') => ' ',
+            c => c,
+        })
+        .collect::<String>()
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ");
+    if s.chars().count() > 200 {
+        let ext: String = s.rsplit_once('.').map(|(_, e)| e).filter(|e| e.chars().count() <= 12).map(|e| format!(".{e}")).unwrap_or_default();
+        let keep = 200 - ext.chars().count();
+        s = s.chars().take(keep).collect::<String>() + &ext;
+    }
+    let s = s.trim_end_matches(['.', ' ']).trim_start().to_string();
+    let stem = s.split('.').next().unwrap_or("").trim_end().to_ascii_uppercase();
+    let device = matches!(stem.as_str(), "CON" | "PRN" | "AUX" | "NUL")
+        || stem.len() == 4 && (stem.starts_with("COM") || stem.starts_with("LPT")) && stem.as_bytes()[3].is_ascii_digit();
+    match s.as_str() {
+        "" | "." | ".." => "download".into(),
+        _ if device => format!("_{s}"),
+        _ => s,
+    }
+}
+
+/// The archive a part belongs to: `Film.part03.rar`, `Film.r07`, `Film.z01`, `Film.7z.002` → `Film`; None for a file that is
+/// no part of a split archive.
+pub fn split_archive(name: &str) -> Option<String> {
+    static PARTS: LazyLock<Vec<Regex>> = LazyLock::new(|| {
+        [
+            r"(?i)^(.+?)[._-]pa?r?t?\.?\d+\.(?:rar|rev|exe)$",
+            r"(?i)^(.+)\.r\d{2,}$",
+            r"(?i)^(.+)\.z\d{2,}$",
+            r"(?i)^(.+)\.(?:7z|zip|rar|tar|tar\.gz)\.\d{3,}$",
+            r"(?i)^(.+)\.\d{3}$",
+            r"(?i)^(.+?)(?:\.vol\d+[+-]\d+)?\.par2$",
+        ]
+        .iter()
+        .map(|p| rx(p))
+        .collect()
+    });
+    PARTS.iter().find_map(|p| p.captures(name).map(|c| c[1].to_string()))
+}
+
+/// `Film.rar`, `Film.zip` → `Film`: the last or only volume of a set.
+pub fn archive_base(name: &str) -> Option<String> {
+    static WHOLE: LazyLock<Regex> = LazyLock::new(|| rx(r"(?i)^(.+)\.(?:rar|zip|7z|exe|sfv|nfo)$"));
+    WHOLE.captures(name).map(|c| c[1].to_string())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn finds_links_however_they_are_written() {
+        let t = "See https://a.example/f.zip, (http://b.example/x_(1).rar) and http://c.example/1http://c.example/2\nftp://d.example/file\nwww.e.example/g.7z\nmagnet:?xt=urn:btih:ABC&dn=n.\nhttps://a.example/f.zip";
+        assert_eq!(
+            links_in_text(t),
+            ["https://a.example/f.zip", "http://b.example/x_(1).rar", "http://c.example/1", "http://c.example/2", "ftp://d.example/file", "magnet:?xt=urn:btih:ABC&dn=n", "https://www.e.example/g.7z"]
+        );
+        assert_eq!(links_in_text(r#"{"u":"https:\/\/a.example\/f.zip"}"#), ["https://a.example/f.zip"]);
+        assert_eq!(links_in_text("https%3A%2F%2Fa.example%2Ff.zip"), ["https://a.example/f.zip"]);
+        assert_eq!(links_in_text("aHR0cHM6Ly9hLmV4YW1wbGUvZi56aXA="), ["https://a.example/f.zip"]);
+        assert_eq!(links_in_text("https://a.example/go?to=https://b.example/f"), ["https://a.example/go?to=https://b.example/f"]);
+        assert!(links_in_text("nothing here, javascript:alert(1) file:///c:/x").is_empty());
+    }
+
+    #[test]
+    fn finds_a_pages_links() {
+        let base = Url::parse("https://a.example/dir/page.html").unwrap();
+        let page = r##"<a href="one.zip">1</a><a href='/two.rar?x=1&amp;y=2'>2</a><a href=#top>t</a><script>var u="https:\/\/b.example\/three.7z"</script>"##;
+        assert_eq!(links_in_page(page, &base), ["https://a.example/dir/one.zip", "https://a.example/two.rar?x=1&y=2", "https://b.example/three.7z"]);
+        assert!(looks_like_file("https://a.example/two.rar?x=1") && looks_like_file("https://a.example/dl?file=x.iso") && !looks_like_file("https://a.example/page.html") && !looks_like_file("https://a.example.zip/"));
+        assert!(is_listing("<html><head><title>Index of /pub</title>") && !is_listing("<title>News</title>"));
+    }
+
+    #[test]
+    fn names_and_sizes() {
+        assert_eq!(safe_name("a/b:c*?.txt"), "a_b-c__.txt");
+        assert_eq!(safe_name("..\\..\\x.exe"), ".._.._x.exe");
+        assert_eq!(safe_name(".."), "download");
+        assert_eq!(safe_name("con.txt"), "_con.txt");
+        assert_eq!(safe_name("photo\u{202E}gpj.exe"), "photo gpj.exe");
+        assert_eq!(safe_name(&("x".repeat(300) + ".mkv")).chars().count(), 200);
+        for (t, n) in [("1.5 GB", 1_610_612_736), ("734,2 MB", 769_864_499), ("1,024 bytes", 1024), ("12 KiB", 12288), ("1.234,5 KB", 1_264_128)] {
+            assert_eq!(parse_size(t), Some(n), "{t}");
+        }
+        for (n, b) in [("Film.part03.rar", "Film"), ("Film.r07", "Film"), ("Film.7z.002", "Film"), ("Film.z01", "Film"), ("Film.vol03+04.par2", "Film")] {
+            assert_eq!(split_archive(n).as_deref(), Some(b), "{n}");
+        }
+        assert_eq!(split_archive("Film.rar"), None);
+        assert_eq!(archive_base("Film.rar").as_deref(), Some("Film"));
+    }
+
+    #[test]
+    fn tells_files_from_pages() {
+        let resp = |headers: &[(&str, &str)], url: &str| Resp { status: 200, url: url.into(), headers: headers.iter().map(|(a, b)| (a.to_string(), b.to_string())).collect(), ..Default::default() };
+        assert!(is_file_answer(&resp(&[("content-type", "application/zip"), ("content-length", "9")], "http://a.example/x")));
+        assert!(!is_file_answer(&resp(&[("content-type", "text/html; charset=utf-8")], "http://a.example/x.zip")));
+        assert!(!is_file_answer(&resp(&[("content-type", "application/json"), ("content-length", "20")], "http://a.example/api")));
+        assert!(is_file_answer(&resp(&[("content-type", "text/plain"), ("content-length", "20")], "http://a.example/x.srt")));
+        let named = resp(&[("content-disposition", "attachment; filename=\"x.zip\"; filename*=UTF-8''%C3%A4.zip")], "http://a.example/x");
+        assert!(is_file_answer(&named));
+        assert_eq!(name_from_answer(&named).as_deref(), Some("ä.zip"));
+    }
+}

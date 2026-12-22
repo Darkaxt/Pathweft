@@ -38,6 +38,41 @@ fn default_seeding() -> String {
     "none".to_string()
 }
 
+/// DL-14: `use` is both, torrents or hosters. The key is in Credential Manager only.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TorBoxSettings {
+    #[serde(default)]
+    pub enabled: bool,
+    #[serde(default = "default_torbox_use", rename = "use")]
+    pub for_what: String,
+}
+
+fn default_torbox_use() -> String {
+    "both".to_string()
+}
+
+impl Default for TorBoxSettings {
+    fn default() -> Self {
+        Self { enabled: false, for_what: default_torbox_use() }
+    }
+}
+
+impl TorBoxSettings {
+    pub fn torrents(&self) -> bool {
+        self.enabled && self.for_what != "hosters"
+    }
+    pub fn hosters(&self) -> bool {
+        self.enabled && self.for_what != "torrents"
+    }
+}
+
+/// DL-17.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ClickNLoadSettings {
+    #[serde(default)]
+    pub enabled: bool,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Settings {
     #[serde(default)]
@@ -54,6 +89,10 @@ pub struct Settings {
     pub seeding: String,
     #[serde(default)]
     pub byparr: ByparrSettings,
+    #[serde(default)]
+    pub torbox: TorBoxSettings,
+    #[serde(default)]
+    pub clicknload: ClickNLoadSettings,
 }
 
 impl Default for Settings {
@@ -66,6 +105,8 @@ impl Default for Settings {
             max_upload_kbps: 0,
             seeding: default_seeding(),
             byparr: ByparrSettings::default(),
+            torbox: TorBoxSettings::default(),
+            clicknload: ClickNLoadSettings::default(),
         }
     }
 }
@@ -236,6 +277,7 @@ mod tests {
                 enabled: true,
                 url: "http://127.0.0.1:8191".to_string(),
             },
+            ..Default::default()
         };
         s.normalize();
         let argv = s.build_aria2_argv(45678, "deadbeef", Path::new(r"D:\Profile\downloads"));
@@ -264,6 +306,7 @@ mod tests {
             max_upload_kbps: 128,
             seeding: "hour1".to_string(),
             byparr: ByparrSettings::default(),
+            ..Default::default()
         };
         let opts = s.to_global_options();
         assert_eq!(opts.get("max-connection-per-server").map(String::as_str), Some("16"));

@@ -1,0 +1,285 @@
+//! Pathweft's own calls beside aria2's (docs/DOWNLOADS.md, the interface), on a second loopback port with the same secret and
+//! envelope, and Click'n'Load's port (DL-17).
+
+use crate::links::{Links, Plan};
+use crate::resolver::containers::click_n_load;
+use crate::resolver::web::Web;
+use crate::resolver::{Request, Sessions};
+use crate::settings::Settings;
+use crate::testing::OVERRIDES;
+use axum::extract::{DefaultBodyLimit, State};
+use axum::http::{HeaderMap, StatusCode, header};
+use axum::response::{IntoResponse, Response};
+use axum::routing::{get, post};
+use axum::{Json, Router};
+use serde_json::{Value, json};
+use std::path::PathBuf;
+use std::sync::{Arc, Mutex, RwLock};
+use std::time::Duration;
+use subtle_eq::same;
+use tokio::sync::watch;
+use tokio::task::JoinHandle;
+
+const MAX_BODY: usize = 24 * 1024 * 1024;
+const MAX_FILE: u64 = 16 * 1024 * 1024;
+const MAX_WAITING: usize = 20;
+
+mod subtle_eq {
+    /// Compares without stopping at the first difference.
+    pub fn same(a: &str, b: &str) -> bool {
+        a.len() == b.len() && a.bytes().zip(b.bytes()).fold(0, |d, (x, y)| d | (x ^ y)) == 0
+    }
+}
+
+pub struct Api {
+    token: String,
+    links: Arc<Links>,
+    sessions: Sessions,
+    /// Resolves a web page asked for, not yet shown by Pathweft: id and package name.
+    waiting: Mutex<Vec<(String, Option<String>)>>,
+    /// Why Click'n'Load does not listen.
+    problem: Mutex<Option<String>>,
+    /// Signalled when a web page sent links; Pathweft waits on it.
+    event: String,
+}
+
+impl Api {
+    pub fn new(secret: &str, links: Arc<Links>, event: String) -> Arc<Self> {
+        Arc::new(Self { token: format!("token:{secret}"), links, sessions: Sessions::default(), waiting: Mutex::default(), problem: Mutex::default(), event })
+    }
+
+    fn waiting(&self) -> std::sync::MutexGuard<'_, Vec<(String, Option<String>)>> {
+        self.waiting.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    fn resolve(&self, request: Request) -> Result<String, String> {
+        let web = self.links.web();
+        let public: Arc<dyn Web> = Arc::new(web.public());
+        let (scoped, links) = (Arc::clone(&self.links), Arc::clone(&self.links));
+        let web: Arc<dyn Web> = if request.from_page { Arc::clone(&public) } else { Arc::new(web) };
+        self.sessions.start(web, public, request, async move { scoped.scope().await }, move |hashes| async move { links.cached(hashes).await })
+    }
+
+    async fn call(&self, method: &str, p: &Value) -> Result<Value, String> {
+        let text = |name: &str| p[name].as_str().map(str::to_string).filter(|s| !s.trim().is_empty());
+        let flag = |name: &str| p[name] == true;
+        match method {
+            "pathweft.resolve" => {
+                let mut files = Vec::new();
+                for f in p["files"].as_array().into_iter().flatten().filter_map(Value::as_str) {
+                    let path = PathBuf::from(f);
+                    let name = path.file_name().and_then(|n| n.to_str()).unwrap_or("file").to_string();
+                    let size = tokio::fs::metadata(&path).await.map_err(|e| format!("{name}: {e}"))?.len();
+                    if size > MAX_FILE {
+                        return Err(format!("{name} is too large for a torrent or container file"));
+                    }
+                    files.push((name.clone(), tokio::fs::read(&path).await.map_err(|e| format!("{name}: {e}"))?));
+                }
+                let request = Request { text: text("text").unwrap_or_default(), files, password: text("password"), ..Default::default() };
+                if request.text.is_empty() && request.files.is_empty() {
+                    return Err("Nothing to look at".into());
+                }
+                Ok(json!({ "id": self.resolve(request)? }))
+            }
+            "pathweft.resolveStatus" => self.sessions.get(&text("id").unwrap_or_default()).map(|s| s.status()).ok_or_else(|| "This list is no longer kept; look again".into()),
+            "pathweft.resolveCancel" => {
+                let id = text("id").unwrap_or_default();
+                self.waiting().retain(|(w, _)| *w != id);
+                Ok(json!({ "cancelled": self.sessions.cancel(&id) }))
+            }
+            "pathweft.addResolved" => {
+                let id = text("id").unwrap_or_default();
+                let session = self.sessions.get(&id).ok_or("This list is no longer kept; look again")?;
+                if !session.done() {
+                    return Err("The links are still being checked".into());
+                }
+                let chosen: Vec<usize> = p["links"].as_array().into_iter().flatten().filter_map(|v| v.as_u64().map(|n| n as usize)).collect();
+                let plan = Plan { dir: text("dir").map(PathBuf::from), subfolders: flag("subfolders"), torbox: flag("torbox"), plain: flag("plain") };
+                if plan.dir.as_ref().is_some_and(|d| !d.is_absolute()) {
+                    return Err("The folder must be a full path".into());
+                }
+                let a = self.links.add(session.take(&chosen), plan).await;
+                Ok(json!({ "gids": a.gids, "jobs": a.jobs, "errors": a.errors.into_iter().map(|(link, error, uncertain)| json!({ "link": link, "error": error, "uncertain": uncertain })).collect::<Vec<_>>() }))
+            }
+            "pathweft.jobs" => {
+                let mut v = self.links.view();
+                v["clicknload"] = json!(self.problem.lock().unwrap_or_else(|e| e.into_inner()).clone());
+                Ok(v)
+            }
+            "pathweft.jobRemove" => Ok(json!({ "removed": self.links.remove(&text("id").unwrap_or_default()) })),
+            "pathweft.jobPause" => Ok(json!({ "changed": self.links.pause(text("id").as_deref(), flag("paused")) })),
+            // Each is handed out once.
+            "pathweft.pending" => {
+                let taken: Vec<_> = std::mem::take(&mut *self.waiting());
+                Ok(json!(taken.into_iter().map(|(id, package)| json!({ "id": id, "package": package })).collect::<Vec<_>>()))
+            }
+            "pathweft.torboxCheck" => Ok(match self.links.torbox_account() {
+                None => json!({ "ok": false, "message": "No key saved" }),
+                Some(t) => match t.account().await {
+                    Ok(plan) => json!({ "ok": true, "message": plan }),
+                    Err(e) => json!({ "ok": false, "message": e.message }),
+                },
+            }),
+            _ => Err(UNKNOWN.into()),
+        }
+    }
+}
+
+const UNKNOWN: &str = "Unknown method";
+
+async fn rpc(State(api): State<Arc<Api>>, headers: HeaderMap, body: axum::body::Bytes) -> Response {
+    // A web page can post here without asking: only this envelope with the secret is answered, and never to a page.
+    if headers.contains_key(header::ORIGIN) {
+        return StatusCode::FORBIDDEN.into_response();
+    }
+    let Ok(v) = serde_json::from_slice::<Value>(&body) else { return StatusCode::BAD_REQUEST.into_response() };
+    let fail = |code: i64, message: &str| (StatusCode::BAD_REQUEST, Json(json!({ "jsonrpc": "2.0", "id": v["id"], "error": { "code": code, "message": message } }))).into_response();
+    if !v["params"][0].as_str().is_some_and(|t| same(t, &api.token)) {
+        return fail(1, "Unauthorized");
+    }
+    match api.call(v["method"].as_str().unwrap_or(""), &v["params"][1]).await {
+        Ok(result) => Json(json!({ "jsonrpc": "2.0", "id": v["id"], "result": result })).into_response(),
+        Err(e) if e == UNKNOWN => fail(-32601, &e),
+        Err(e) => fail(1, &e),
+    }
+}
+
+/// Listens on a free loopback port and gives its number.
+pub async fn serve(api: Arc<Api>, mut shutdown: watch::Receiver<bool>) -> Result<(u16, JoinHandle<()>), String> {
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.map_err(|e| format!("failed to open the resolver's port: {e}"))?;
+    let port = listener.local_addr().map_err(|e| e.to_string())?.port();
+    let app = Router::new().route("/jsonrpc", post(rpc)).layer(DefaultBodyLimit::max(MAX_BODY)).with_state(api);
+    let task = tokio::spawn(async move {
+        // Ends with the service; an open request is not waited for.
+        tokio::select! {
+            _ = async { axum::serve(listener, app).await } => {}
+            _ = stopped(&mut shutdown) => {}
+        }
+    });
+    Ok((port, task))
+}
+
+async fn stopped(shutdown: &mut watch::Receiver<bool>) {
+    while !*shutdown.borrow_and_update() {
+        if shutdown.changed().await.is_err() {
+            return;
+        }
+    }
+}
+
+// --- Click'n'Load ---
+
+fn page(text: &str, script: bool) -> Response {
+    let kind = if script { "application/javascript" } else { "text/html" };
+    ([(header::CONTENT_TYPE, kind), (header::ACCESS_CONTROL_ALLOW_ORIGIN, "*")], text.to_string()).into_response()
+}
+
+/// A request that came through a name other than this PC's was sent by DNS rebinding.
+fn local(headers: &HeaderMap) -> bool {
+    headers.get(header::HOST).and_then(|h| h.to_str().ok()).is_some_and(|h| matches!(h.split(':').next(), Some("127.0.0.1" | "localhost")))
+}
+
+fn fields(body: &[u8]) -> Vec<(String, String)> {
+    url::form_urlencoded::parse(body).into_owned().collect()
+}
+
+async fn received(api: &Api, headers: &HeaderMap, body: &[u8], encrypted: bool) -> Response {
+    if !local(headers) {
+        return StatusCode::FORBIDDEN.into_response();
+    }
+    let form = fields(body);
+    let field = |name: &str| form.iter().find(|(n, v)| n == name && !v.trim().is_empty()).map(|(_, v)| v.as_str());
+    let text = if encrypted {
+        match click_n_load(field("crypted").unwrap_or(""), field("jk").unwrap_or(""), field("k").unwrap_or("")) {
+            Ok(l) => l.join("\n"),
+            Err(e) => return page(&format!("failed {e}\r\n"), false),
+        }
+    } else {
+        field("urls").unwrap_or("").to_string()
+    };
+    if crate::resolver::text::links_in_text(&text).is_empty() {
+        return page("failed\r\n", false);
+    }
+    if api.waiting().len() >= MAX_WAITING {
+        return page("failed: too many requests are waiting in Pathweft\r\n", false);
+    }
+    let source = field("source").and_then(|s| url::Url::parse(s).ok()).and_then(|u| u.host_str().map(str::to_string));
+    let package = field("package").map(str::to_string);
+    let request = Request { text, package: package.clone(), from_page: true, ..Default::default() };
+    match api.resolve(request) {
+        Ok(id) => {
+            api.waiting().push((id, package.or(source)));
+            crate::win::signal_event(&api.event);
+            page("success\r\n", false)
+        }
+        Err(e) => page(&format!("failed: {e}\r\n"), false),
+    }
+}
+
+/// Browsers ask first before a public page may reach this PC.
+async fn preflight() -> Response {
+    let allow = [("Access-Control-Allow-Origin", "*"), ("Access-Control-Allow-Methods", "GET, POST, OPTIONS"), ("Access-Control-Allow-Headers", "*"), ("Access-Control-Allow-Private-Network", "true")];
+    (StatusCode::NO_CONTENT, allow).into_response()
+}
+
+fn click_n_load_routes(api: Arc<Api>) -> Router {
+    async fn hello(headers: HeaderMap) -> Response {
+        if local(&headers) { page("JDownloader\r\n", false) } else { StatusCode::FORBIDDEN.into_response() }
+    }
+    Router::new()
+        .route("/", get(hello))
+        .route("/flash", get(hello))
+        .route("/flash/", get(hello))
+        // The words pages look for before they show their button.
+        .route("/jdcheck.js", get(async || page("jdownloader=true;\r\nvar version='Pathweft';\r\n", true)).options(preflight))
+        .route("/crossdomain.xml", get(async || page("<?xml version=\"1.0\"?><cross-domain-policy><allow-access-from domain=\"*\" /></cross-domain-policy>", false)))
+        .route("/flash/add", post(async |State(api): State<Arc<Api>>, h: HeaderMap, b: axum::body::Bytes| received(&api, &h, &b, false).await).options(preflight))
+        .route("/flash/addcrypted2", post(async |State(api): State<Arc<Api>>, h: HeaderMap, b: axum::body::Bytes| received(&api, &h, &b, true).await).options(preflight))
+        .layer(DefaultBodyLimit::max(4 * 1024 * 1024))
+        .with_state(api)
+}
+
+/// Opens and closes Click'n'Load's port with its switch (DL-17).
+pub async fn click_n_load_port(api: Arc<Api>, settings: Arc<RwLock<Settings>>, mut shutdown: watch::Receiver<bool>) {
+    let mut open: Option<JoinHandle<()>> = None;
+    loop {
+        let on = settings.read().is_ok_and(|s| s.clicknload.enabled);
+        if on && open.is_none() {
+            let problem = match tokio::net::TcpListener::bind(("127.0.0.1", OVERRIDES.click_n_load)).await {
+                Ok(l) => {
+                    let app = click_n_load_routes(Arc::clone(&api));
+                    open = Some(tokio::spawn(async move { let _ = axum::serve(l, app).await; }));
+                    None
+                }
+                Err(_) => Some(format!("Click'n'Load: port {} is in use, by JDownloader for example", OVERRIDES.click_n_load)),
+            };
+            *api.problem.lock().unwrap_or_else(|e| e.into_inner()) = problem;
+        } else if !on {
+            if let Some(t) = open.take() {
+                t.abort();
+            }
+            *api.problem.lock().unwrap_or_else(|e| e.into_inner()) = None;
+        }
+        tokio::select! {
+            _ = tokio::time::sleep(Duration::from_secs(2)) => {}
+            _ = stopped(&mut shutdown) => {
+                if let Some(t) = open.take() { t.abort(); }
+                return;
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_this_pc_is_answered() {
+        let with = |h: &str| HeaderMap::from_iter([(header::HOST, h.parse().unwrap())]);
+        assert!(local(&with("127.0.0.1:9666")) && local(&with("localhost:9666")));
+        assert!(!local(&with("evil.example:9666")) && !local(&HeaderMap::new()));
+        assert!(same("abc", "abc") && !same("abc", "abd") && !same("abc", "ab"));
+        assert_eq!(fields(b"urls=http%3A%2F%2Fa.example%2F1&package=My+set"), [("urls".to_string(), "http://a.example/1".to_string()), ("package".into(), "My set".into())]);
+    }
+}

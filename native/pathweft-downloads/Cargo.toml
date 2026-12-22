@@ -89,6 +89,12 @@ rand.workspace = true
 url = "2.5"
 tracing.workspace = true
 async-trait.workspace = true
+base64.workspace = true
+aria2-protocol.workspace = true
+# DL-13, DL-17: container files, links in pages, and Pathweft's own loopback calls.
+aes = "0.9"
+regex = "1"
+axum = { version = "0.8", default-features = false, features = ["http1", "tokio", "json"] }
 
 [target.'cfg(windows)'.dependencies]
 windows-sys = { version = "0.61", features = [
@@ -96,6 +102,7 @@ windows-sys = { version = "0.61", features = [
     "Win32_Graphics_Gdi",
     "Win32_Security",
     "Win32_Security_Authorization",
+    "Win32_Security_Credentials",
     "Win32_Storage_FileSystem",
     "Win32_System_Com",
     "Win32_System_Diagnostics_ToolHelp",

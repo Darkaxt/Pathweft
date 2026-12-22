@@ -1,4 +1,6 @@
 using System.IO;
+using System.Threading;
+using System.Windows;
 
 namespace FileExplorer;
 
@@ -8,7 +10,11 @@ public partial class MainWindow
     internal static bool IsDownloadDescriptor(string ext) =>
         ext.Equals(".torrent", StringComparison.OrdinalIgnoreCase)
         || ext.Equals(".metalink", StringComparison.OrdinalIgnoreCase)
-        || ext.Equals(".meta4", StringComparison.OrdinalIgnoreCase);
+        || ext.Equals(".meta4", StringComparison.OrdinalIgnoreCase)
+        || IsLinkContainer(ext);
+
+    /// DL-13: a list of links rather than one download; it opens in the Add box.
+    static bool IsLinkContainer(string ext) => ext.ToLowerInvariant() is ".dlc" or ".ccf" or ".rsdf";
 
     void NewDownload(string targetDir)
     {
@@ -28,14 +34,52 @@ public partial class MainWindow
         if (!DownloadsClient.Shared.Enabled || string.IsNullOrWhiteSpace(descriptorPath)) return;
         string folder = Path.GetDirectoryName(descriptorPath);
         if (string.IsNullOrWhiteSpace(folder)) return;
-        _ = AddDownloadsFromPaneAsync(DownloadsClient.Shared, new DownloadAddRequest([], descriptorPath, folder));
+        if (IsLinkContainer(Path.GetExtension(descriptorPath)))
+        {
+            if (DownloadAddDialog.Ask(this, folder, file: descriptorPath) is { } req) _ = AddDownloadsFromPaneAsync(DownloadsClient.Shared, req);
+            return;
+        }
+        _ = ShowAddedAsync(DownloadAdds.AddFileAsync(DownloadsClient.Shared, descriptorPath, folder), folder);
     }
 
-    async Task AddDownloadsFromPaneAsync(DownloadsClient client, DownloadAddRequest request)
+    Task AddDownloadsFromPaneAsync(DownloadsClient client, DownloadAddRequest request) => ShowAddedAsync(request.AddAsync(client), request.Folder ?? client.ReadSettings().Dir);
+
+    async Task ShowAddedAsync(Task<DownloadAddResult> adding, string into)
     {
-        var (added, errors) = await request.AddAsync(client);
-        string into = request.Folder ?? client.ReadSettings().Dir;
-        Status.Text = errors.Length == 0 ? (added == 1 ? $"Download added into {into}" : $"{added} downloads added into {into}")
-            : added > 0 ? $"Added {added}, failed {errors.Length}: {errors[0]}" : $"Download failed: {errors[0]}";
+        var result = await adding;
+        int added = result.Gids.Count;
+        Status.Text = result.Errors.Count == 0 ? (added == 1 ? $"Download added into {into}" : $"{added} downloads added into {into}")
+            : added > 0 ? $"Added {added}, failed {result.Errors.Count}: {result.Errors[0].Error}" : $"Download failed: {result.Errors[0].Error}";
+    }
+
+    RegisteredWaitHandle grabWait;
+    EventWaitHandle grabEvent;
+    bool grabOpen;
+
+    /// DL-17: a page sent links to the service; the Add box opens with them, one after the other.
+    internal void WatchClickNLoad(DownloadsClient client)
+    {
+        if (grabWait != null) return;
+        grabEvent = new EventWaitHandle(false, EventResetMode.AutoReset, client.GrabEventName);
+        grabWait = ThreadPool.RegisterWaitForSingleObject(grabEvent, (_, _) => Dispatcher.BeginInvoke(() => _ = ShowGrabbedAsync(client)), null, -1, false);
+        Closed += (_, _) => { grabWait.Unregister(null); grabEvent.Dispose(); };
+        if (client.Enabled && client.ReadSettings().ClickNLoad.Enabled) _ = ShowGrabbedAsync(client); // sent while Pathweft was closed
+    }
+
+    async Task ShowGrabbedAsync(DownloadsClient client)
+    {
+        if (grabOpen) return;
+        grabOpen = true;
+        try
+        {
+            while (client.Enabled && await client.PendingAsync() is { Length: > 0 } waiting)
+                foreach (var (id, _) in waiting)
+                {
+                    ShowFromTray(); TakeForeground(); // the click was in the browser
+                    if (DownloadAddDialog.Ask(this, client.ReadSettings().Dir, client, list: id) is { } req) await AddDownloadsFromPaneAsync(client, req);
+                }
+        }
+        catch (Exception ex) when (ex is IOException or InvalidOperationException) { Status.Text = "Click'n'Load: " + ex.Message; }
+        finally { grabOpen = false; }
     }
 }

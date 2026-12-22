@@ -303,12 +303,12 @@ internal sealed partial class PerformancePanel
     async Task DownloadsAddAsync()
     {
         string defaultDir = DownloadsClientInstance.ReadSettings().Dir;
-        var req = DownloadAddDialog.Ask(Window.GetWindow(this), defaultDir);
+        var req = DownloadAddDialog.Ask(Window.GetWindow(this), defaultDir, DownloadsClientInstance);
         if (req == null) return;
         // The Settings folder itself is left out, so the engine's own default applies.
         if (string.Equals(req.Folder, defaultDir, StringComparison.OrdinalIgnoreCase)) req = req with { Folder = null };
-        var (_, errors) = await req.AddAsync(DownloadsClientInstance);
-        if (errors.Length > 0) ShowDownloadsMessage(string.Join("; ", errors));
+        var result = await req.AddAsync(DownloadsClientInstance);
+        if (result.Errors.Count > 0) ShowDownloadsMessage(result.Detail(named: true));
         await RefreshDownloadsAsync();
     }
 
@@ -316,9 +316,8 @@ internal sealed partial class PerformancePanel
     {
         var dlg = new OpenFileDialog { Title = "Add torrent or metalink", Filter = "Torrent & Metalink (*.torrent;*.metalink;*.meta4)|*.torrent;*.metalink;*.meta4|All files (*.*)|*.*" };
         if (dlg.ShowDialog(Window.GetWindow(this)) != true || string.IsNullOrEmpty(dlg.FileName)) return;
-        string gid = await DownloadsClientInstance.AddTorrentFileAsync(dlg.FileName);
-        if (!string.IsNullOrEmpty(gid)) DownloadProgressWatcher.NotifyChanged();
-        else ShowDownloadsMessage(DownloadsClientInstance.LastError ?? "Could not add torrent.");
+        var result = await DownloadAdds.AddFileAsync(DownloadsClientInstance, dlg.FileName, null);
+        if (result.Errors.Count > 0) ShowDownloadsMessage(result.Detail(named: false));
         await RefreshDownloadsAsync();
     }
 
@@ -355,6 +354,7 @@ internal sealed partial class PerformancePanel
     async Task LimitSelectedDownloadSpeedAsync()
     {
         if (downloadsList.SelectedItem is not DownloadRow row) return;
+        if (DownloadsClient.IsJob(row.Gid)) { ShowDownloadsMessage("Its speed can be limited once it has started."); return; }
         string val = PromptDialog.Ask(Window.GetWindow(this), "Limit download speed", "Maximum download speed in KB/s (0 = no limit):", "0", "Set", selectAll: true);
         if (val == null || !int.TryParse(val.Trim(), NumberStyles.Integer, CultureInfo.InvariantCulture, out int kbps) || kbps < 0) return;
         var r = await DownloadsClientInstance.ChangeOptionAsync(row.Gid, new Dictionary<string, string> { ["max-download-limit"] = kbps == 0 ? "0" : $"{kbps}K" });

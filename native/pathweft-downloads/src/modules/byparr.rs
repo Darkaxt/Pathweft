@@ -40,6 +40,11 @@ pub struct ByparrCookie {
 /// Detect whether an aria2-rust error message represents an HTTP 403, 429, or 503
 /// failure.
 pub fn detect_retryable_http_status(error_message: &str) -> Option<u16> {
+    http_status(error_message).filter(|code| matches!(code, 403 | 429 | 503))
+}
+
+/// The HTTP status an aria2-rust error message names.
+pub fn http_status(error_message: &str) -> Option<u16> {
     let lower = error_message.to_ascii_lowercase();
     let prefixes = [
         "http error:",
@@ -55,9 +60,7 @@ pub fn detect_retryable_http_status(error_message: &str) -> Option<u16> {
             let digits: String = rest.chars().take_while(|c| c.is_ascii_digit()).collect();
             if digits.len() == 3 {
                 if let Ok(code) = digits.parse::<u16>() {
-                    if matches!(code, 403 | 429 | 503) {
-                        return Some(code);
-                    }
+                    return Some(code);
                 }
             }
         }
@@ -360,6 +363,10 @@ impl ByparrModule {
             .and_then(Value::as_str)
             .unwrap_or("");
         if detect_retryable_http_status(error_msg).is_none() {
+            return;
+        }
+        // Resolved links and TorBox files get a fresh link instead (DL-16).
+        if ctx.owned.read().is_ok_and(|o| o.contains(gid)) {
             return;
         }
 

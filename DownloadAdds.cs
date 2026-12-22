@@ -12,7 +12,7 @@ internal sealed record DownloadAddResult(int Expected, List<string> Gids, List<(
     /// named: whether each error says which link or file it is about.
     internal string Detail(bool named, string into = "")
     {
-        string errors = string.Join("; ", Errors.Select(e => named ? e.Source + ": " + e.Error : e.Error));
+        string errors = string.Join("; ", Errors.Select(e => named && e.Source.Length > 0 ? e.Source + ": " + e.Error : e.Error));
         string count = $"{Gids.Count}" + (Gids.Count == Expected ? "" : $" of {Expected}") + (Expected == 1 ? " download" : " downloads") + into;
         return State switch
         {
@@ -24,32 +24,41 @@ internal sealed record DownloadAddResult(int Expected, List<string> Gids, List<(
     }
 }
 
-// DL-05, DL-08, DL-10, DL-11: the one way links and a .torrent or .metalink file are added, for the menus, the Downloads view and MCP.
+// DL-08, DL-13: adds without the Add box (Download here, Add torrent, MCP): everything is looked at first, as in the box.
 internal static class DownloadAdds
 {
-    internal static async Task<DownloadAddResult> AddAsync(DownloadsClient client, IReadOnlyCollection<string> urls, string torrent, Dictionary<string, string> options, bool readBack, CancellationToken cancel = default)
+    /// The finished list of what the links and files lead to.
+    internal static async Task<(string Id, ResolvedList List)> LookAsync(DownloadsClient client, IEnumerable<string> links, string file, string password = null, CancellationToken cancel = default)
     {
-        var gids = new List<string>();
-        var errors = new List<(string, string)>();
-        bool unknown = false;
-        async Task Add(string source, Func<Task<string>> add)
-        {
-            try
-            {
-                string gid = await add();
-                if (!string.IsNullOrEmpty(gid)) gids.Add(gid);
-                else errors.Add((source, client.LastError ?? "no id returned"));
-            }
-            catch (DownloadUncertainOutcomeException ex) { unknown = true; errors.Add((source, ex.Message)); }
-            catch (Exception ex) when (ex is InvalidOperationException or IOException or ArgumentException or UnauthorizedAccessException) { errors.Add((source, ex.Message)); }
-        }
-        foreach (string url in urls) await Add(url, () => client.AddUriAsync(url, options, cancel));
-        if (torrent != null) await Add(torrent, () => client.AddTorrentFileAsync(torrent, options, cancel));
+        string id = await client.ResolveAsync(string.Join("\n", links ?? []), file == null ? [] : [file], password, cancel);
+        try { return (id, await client.ResolvedAsync(id, null, cancel)); }
+        catch (OperationCanceledException) { _ = client.ForgetResolveAsync(id); throw; }
+    }
+
+    /// Adds what is there; the ids are read back when asked for (DL-08).
+    internal static async Task<DownloadAddResult> AddAsync(DownloadsClient client, string id, ResolvedLink[] links, string folder, bool torBox, bool plain, bool readBack, CancellationToken cancel = default)
+    {
+        DownloadAddResult result;
+        try { result = await client.AddResolvedAsync(id, links, folder, subfolders: false, torBox, plain, cancel); }
+        catch (DownloadUncertainOutcomeException ex) { return new(links.Length, [], [("", ex.Message)], true, 0); }
+        catch (Exception ex) when (ex is InvalidOperationException or IOException) { return new(links.Length, [], [("", ex.Message)], false, 0); }
         int verified = 0;
         if (readBack)
-            foreach (string gid in gids)
+            foreach (string gid in result.Gids)
                 if (await client.TellStatusAsync(gid, cancel) != null) verified++;
-        if (gids.Count > 0) DownloadProgressWatcher.NotifyChanged();
-        return new(urls.Count + (torrent != null ? 1 : 0), gids, errors, unknown, verified);
+        return result with { Verified = verified };
+    }
+
+    /// Download here and Add torrent: the file's contents into this folder (null: the Settings folder).
+    internal static async Task<DownloadAddResult> AddFileAsync(DownloadsClient client, string file, string folder)
+    {
+        try
+        {
+            var (id, list) = await LookAsync(client, null, file);
+            var links = list.Links.Where(l => l.Wanted).ToArray();
+            if (links.Length == 0) return new(1, [], [(file, list.Links.FirstOrDefault()?.Detail ?? list.Note ?? "Nothing to download in this file")], false, 0);
+            return await AddAsync(client, id, links, folder, torBox: true, plain: false, readBack: false);
+        }
+        catch (Exception ex) when (ex is InvalidOperationException or IOException) { return new(1, [], [(file, ex.Message)], false, 0); }
     }
 }

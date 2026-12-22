@@ -752,6 +752,53 @@ pub fn known_downloads_folder() -> Option<String> {
     None
 }
 
+/// A generic credential's text (Credential Manager), as Pathweft writes it: UTF-16 without a terminator.
+#[cfg(windows)]
+pub fn read_credential(target: &str) -> Option<String> {
+    use windows_sys::Win32::Security::Credentials::{CRED_TYPE_GENERIC, CREDENTIALW, CredFree, CredReadW};
+    let wide = to_wide_null(target);
+    let mut found: *mut CREDENTIALW = std::ptr::null_mut();
+    if unsafe { CredReadW(wide.as_ptr(), CRED_TYPE_GENERIC, 0, &mut found) } == 0 || found.is_null() {
+        return None;
+    }
+    // CredReadW gave a valid structure that lives until CredFree.
+    unsafe {
+        let c = &*found;
+        let bytes = if c.CredentialBlob.is_null() { &[][..] } else { std::slice::from_raw_parts(c.CredentialBlob, c.CredentialBlobSize as usize) };
+        let text = String::from_utf16_lossy(&bytes.chunks_exact(2).map(|b| u16::from_le_bytes([b[0], b[1]])).collect::<Vec<_>>());
+        CredFree(found.cast());
+        Some(text)
+    }
+}
+
+#[cfg(not(windows))]
+pub fn read_credential(_target: &str) -> Option<String> {
+    None
+}
+
+/// The event Pathweft waits on for links a web page sent (DL-17).
+pub fn derive_grab_event_name(profile_dir: &Path) -> String {
+    derive_mutex_name(profile_dir).replace("Pathweft.Downloads.", "Pathweft.Downloads.Grab.")
+}
+
+/// Sets an event somebody else made; nothing happens when nobody waits.
+#[cfg(windows)]
+pub fn signal_event(name: &str) {
+    use windows_sys::Win32::Foundation::CloseHandle;
+    use windows_sys::Win32::System::Threading::{EVENT_MODIFY_STATE, OpenEventW, SetEvent};
+    let wide = to_wide_null(name);
+    unsafe {
+        let h = OpenEventW(EVENT_MODIFY_STATE, 0, wide.as_ptr());
+        if !h.is_null() {
+            SetEvent(h);
+            CloseHandle(h);
+        }
+    }
+}
+
+#[cfg(not(windows))]
+pub fn signal_event(_name: &str) {}
+
 #[cfg(test)]
 mod tests {
     use super::*;

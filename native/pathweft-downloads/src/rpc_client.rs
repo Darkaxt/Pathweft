@@ -152,6 +152,34 @@ impl RpcClient {
         Ok(all)
     }
 
+    pub async fn tell_active(&self) -> Result<Vec<Value>, String> {
+        let val = self.call("aria2.tellActive", vec![]).await?;
+        val.as_array().cloned().ok_or_else(|| "aria2.tellActive did not return a list".to_string())
+    }
+
+    /// Waiting and paused downloads, all pages.
+    pub async fn tell_waiting_all(&self) -> Result<Vec<Value>, String> {
+        let mut all = Vec::new();
+        loop {
+            let val = self.call("aria2.tellWaiting", vec![json!(all.len()), json!(200)]).await?;
+            let page = val.as_array().cloned().ok_or_else(|| "aria2.tellWaiting did not return a list".to_string())?;
+            let count = page.len();
+            all.extend(page);
+            if count < 200 {
+                return Ok(all);
+            }
+        }
+    }
+
+    /// `aria2.addTorrent` or `aria2.addMetalink` with the file's bytes in Base64; the first download's id.
+    pub async fn add_file(&self, metalink: bool, base64: String, options: &serde_json::Map<String, Value>) -> Result<String, CallError> {
+        let options = Value::Object(options.clone());
+        let (method, params) = if metalink { ("aria2.addMetalink", vec![json!(base64), options]) } else { ("aria2.addTorrent", vec![json!(base64), json!([]), options]) };
+        let val = self.call_checked(method, params).await?;
+        let gid = if metalink { val.get(0).and_then(Value::as_str) } else { val.as_str() };
+        gid.map(ToString::to_string).ok_or_else(|| CallError::Uncertain(format!("{method} returned no id")))
+    }
+
     pub async fn get_option(&self, gid: &str) -> Result<BTreeMap<String, Value>, String> {
         let val = self.call("aria2.getOption", vec![json!(gid)]).await?;
         let mut map = BTreeMap::new();

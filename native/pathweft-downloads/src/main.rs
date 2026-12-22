@@ -5,15 +5,21 @@
 
 #![windows_subsystem = "windows"]
 
+mod links;
 mod modules;
+mod resolver;
 mod rpc_client;
+mod server;
 mod settings;
+mod testing;
+mod torbox;
 mod win;
 
 use aria2::app::App;
 use aria2::app::cli::CliArgs;
 use modules::byparr::ByparrModule;
-use modules::{DownloadModule, FailedBaseline, ModuleRunner};
+use links::Links;
+use modules::{DownloadModule, FailedBaseline, ModuleRunner, OwnedGids};
 use rand::Rng;
 use rpc_client::RpcClient;
 use serde::{Deserialize, Serialize};
@@ -29,6 +35,9 @@ const ENGINE_ID: &str = "aria2-rust 0.3.15 2fc9ecef50";
 #[derive(Debug, Clone, Serialize, Deserialize)]
 struct RpcInfo {
     port: u16,
+    /// Pathweft's own calls (server.rs), with the same secret.
+    #[serde(default)]
+    resolver: u16,
     secret: String,
     pid: u32,
     engine: String,
@@ -254,6 +263,7 @@ fn spawn_module_runner(
     rpc: RpcClient,
     shared_settings: Arc<RwLock<Settings>>,
     failed_baseline: FailedBaseline,
+    owned: OwnedGids,
     shutdown_rx: watch::Receiver<bool>,
 ) -> tokio::task::JoinHandle<()> {
     let mut mods: Vec<Box<dyn DownloadModule>> = Vec::new();
@@ -262,7 +272,7 @@ fn spawn_module_runner(
     }
     let runner = ModuleRunner::new(downloads_dir, mods);
     tokio::spawn(async move {
-        runner.run(rpc, shared_settings, failed_baseline, shutdown_rx).await;
+        runner.run(rpc, shared_settings, failed_baseline, owned, shutdown_rx).await;
     })
 }
 
@@ -351,8 +361,32 @@ async fn run_service(profile: PathBuf) -> i32 {
         }
     }
 
+    // The state of links.rs is read before Byparr's first look, so it leaves those downloads alone.
+    let owned = OwnedGids::default();
+    let clients = match resolver::web::Clients::new(testing::OVERRIDES.routes.clone()) {
+        Ok(c) => c,
+        Err(e) => {
+            eprintln!("{e}");
+            let _ = rpc.shutdown().await;
+            let _ = engine_handle.await;
+            return 1;
+        }
+    };
+    let links = Links::new(rpc.clone(), clients, Arc::clone(&shared_settings), &downloads_dir, Arc::clone(&owned));
+    let api = server::Api::new(&secret, Arc::clone(&links), win::derive_grab_event_name(&profile));
+    let (resolver, server_handle) = match server::serve(Arc::clone(&api), shutdown_rx.clone()).await {
+        Ok(s) => s,
+        Err(e) => {
+            eprintln!("{e}");
+            let _ = rpc.shutdown().await;
+            let _ = engine_handle.await;
+            return 1;
+        }
+    };
+
     let rpc_info = RpcInfo {
         port,
+        resolver,
         secret,
         pid: std::process::id(),
         engine: ENGINE_ID.to_string(),
@@ -387,8 +421,11 @@ async fn run_service(profile: PathBuf) -> i32 {
         rpc.clone(),
         Arc::clone(&shared_settings),
         failed_baseline,
+        owned,
         shutdown_rx.clone(),
     );
+    let links_handle = tokio::spawn(links.run(shutdown_rx.clone()));
+    let click_handle = tokio::spawn(server::click_n_load_port(api, Arc::clone(&shared_settings), shutdown_rx.clone()));
     let stop_event_handle = {
         let stop_event = Arc::clone(&stop_event);
         let rpc = rpc.clone();
@@ -409,6 +446,9 @@ async fn run_service(profile: PathBuf) -> i32 {
     }
     let _ = watcher_handle.await;
     let _ = module_handle.await;
+    let _ = links_handle.await;
+    let _ = click_handle.await;
+    let _ = server_handle.await;
     let _ = stop_event_handle.await;
     remove_rpc_json_if_ours(&rpc_json_path, std::process::id());
     exit_code
