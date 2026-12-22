@@ -411,6 +411,8 @@ internal sealed class Sampler
         // LN-01..LN-06: the laptop's controls run on their own thread and can wait on the firmware for seconds.
         if (operation.StartsWith("laptop_", StringComparison.Ordinal) && operation != "laptop_fans_reset")
             return Program.ActiveLaptop?.Dispatch(request) ?? throw new RequestException("unknown op");
+        if (operation.StartsWith("lamps_", StringComparison.Ordinal))
+            return Program.ActiveLamps?.Dispatch(request) ?? throw new RequestException("unknown op");
         if (operation == "lights_screen") return Program.ActiveScreen?.Dispatch(request) ?? throw new RequestException("unknown op");
         // THERM-36, THERM-37: the drives the drive watch read, and the tracked media error counts; read-only.
         if (request.GetProperty("op").GetString() == "drives")

@@ -561,6 +561,13 @@
           </StackPanel>
         </Border>
 
+        <Border x:Name="LightsCard" Style="{StaticResource Card}">
+          <StackPanel>
+            <TextBlock Text="Lights" Style="{StaticResource H}"/>
+            <ContentControl x:Name="LightsHost" Focusable="False" Margin="0,4,0,0"/>
+          </StackPanel>
+        </Border>
+
         <Border x:Name="ActionsCard" Style="{StaticResource Card}">
           <StackPanel>
             <TextBlock Text="Actions" Style="{StaticResource H}"/>

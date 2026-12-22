@@ -14,7 +14,7 @@ public partial class SettingsWindow : Window
         Width=Math.Min(SystemParameters.WorkArea.Width,740*Math.Max(1,Settings.TextScale));
         MinWidth=Math.Min(Width,620*Math.Max(1,Settings.TextScale));
         Height=Math.Min(SystemParameters.WorkArea.Height,640*Math.Max(1,Settings.TextScale));
-        foreach(var (title,card) in new[]{("Appearance",AppearanceCard),("Files",FilesCard),("Transfers",TransfersCard),("Windows integration",IntegrationCard),("Services",ServicesCard),("Start menu",StartMenuCard),("Thermals",ThermalsCard),("Laptop",LaptopCard),("Actions",ActionsCard),("Automation",AutomationCard),("Privacy",PrivacyCard),("Storage",StorageCard),("Defaults",DefaultsCard),("About",AboutCard)})
+        foreach(var (title,card) in new[]{("Appearance",AppearanceCard),("Files",FilesCard),("Transfers",TransfersCard),("Windows integration",IntegrationCard),("Services",ServicesCard),("Start menu",StartMenuCard),("Thermals",ThermalsCard),("Laptop",LaptopCard),("Lights",LightsCard),("Actions",ActionsCard),("Automation",AutomationCard),("Privacy",PrivacyCard),("Storage",StorageCard),("Defaults",DefaultsCard),("About",AboutCard)})
             SettingsCategories.Items.Add(new System.Windows.Controls.ListBoxItem{Content=title,Tag=card});
         SettingsCategories.SelectionChanged+=(_,_)=>
         {
@@ -22,6 +22,7 @@ public partial class SettingsWindow : Window
             if(ReferenceEquals(selected,StartMenuCard))ShowStartMenuPage();
             if(ReferenceEquals(selected,ThermalsCard))ShowThermalsPage();
             if(ReferenceEquals(selected,LaptopCard))LaptopHost.Content??=new Thermals.LaptopView();
+            if(ReferenceEquals(selected,LightsCard))LightsHost.Content??=new Thermals.LampsView();
             if(ReferenceEquals(selected,AutomationCard))AutomationPage.Content??=NewAutomationsPage();
             if(ReferenceEquals(selected,ServicesCard)&&IsLoaded)_=RefreshServices();
             foreach(System.Windows.UIElement card in SettingsCards.Children)card.Visibility=ReferenceEquals(card,selected)?Visibility.Visible:Visibility.Collapsed;
@@ -30,6 +31,7 @@ public partial class SettingsWindow : Window
         };
         SettingsCategories.SelectedIndex=0;
         _=OfferLaptop();
+        _=OfferLights();
         BuildServicesTabs();
 #if DEBUG
         HiddenTrialPresentation.Prepare(this);
