@@ -1,6 +1,6 @@
 # Craft core refresh and additional preview engines
 
-The cores were refreshed on 2026-12-22 (PREVIEW-40): current pins, build steps and
+The cores were refreshed on 2026-12-22 (PREVIEW-59): current pins, build steps and
 advisory review are in vendor/Office/README.md. The rest of this document is the
 S16 assessment, kept as its record.
 

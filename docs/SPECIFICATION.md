@@ -1,10 +1,18 @@
 # Pathweft specification
 
-Version 1.222 - 2026-12-22. Owner: Darkaxt.
+Version 1.223 - 2026-12-22. Owner: Darkaxt.
+
+### The preview engines at their current releases (S234)
+
+Owner (2026-12-22, through the Craft apps thread): "As part of "Craft apps update" schedule task, I think we should audit Pathweft Craft cores and mantain them".
+
+| ID | Required behavior and acceptance |
+| --- | --- |
+| PREVIEW-59 | The seven Craft preview cores (Word, Grid, Deck, Photo, Vector, Fig, Pdf) are at the newest stable upstream releases, built from their pinned sources with their tests of the bridges, and what they previewed or extracted before still works. A file saved by the current VectorCraft (file version 5) opens in the preview. A PDF page is refused only when content or colours are missing; a malformed part the reader recovered from does not hide the page. Each refresh reviews the advisories of the selected crates (vendor/Office/README.md) and lands in a new core set, never in a published one. Acceptance: the office, office-formats, office-extraction, office-fallback, photo-core, vector-core, fig-core, pdf-core and content-index scenarios pass on the integrated build; the packaged checks and the source verification pass on the release |
 
 ### Link resolution, TorBox and the laptop preset fixes (S231)
 
-Spec 1.222 adds DL-16 and DL-17 to [DOWNLOADS.md](DOWNLOADS.md) beside DL-12..DL-14, LN-13 and the completion rule for parity with Lenovo Legion Toolkit to [LENOVO.md](LENOVO.md) (audit issue 264), and fixes audit issues 258 to 263. Next: S232 (the rest of the Lenovo features) and S234 (Craft preview cores refresh, PREVIEW-40).
+Spec 1.222 adds DL-16 and DL-17 to [DOWNLOADS.md](DOWNLOADS.md) beside DL-12..DL-14, LN-13 and the completion rule for parity with Lenovo Legion Toolkit to [LENOVO.md](LENOVO.md) (audit issue 264), and fixes audit issues 258 to 263. Next: S232 (the rest of the Lenovo features) and S234 (Craft preview cores refresh).
 
 ### One icon, Quick controls in the taskbar's look, Laptop in Settings (S233)
 
@@ -48,13 +56,9 @@ GitHub issue 66 (its maintenance and diagnostics parts). Owner (2026-12-15): "TH
 
 GitHub issue 67 (its RTSS overlay part) and issue 171. Owner (2026-12-18), on the cooler LEDs following Windows' accent colour: "The wiring should like be a color selector instead of a harcoded color, so that when I click on the color pickers, I get that option." Spec 1.215 adds THERM-48 (the RTSS on-screen display of the cooler fan) and THERM-49 (Windows accent colour per light swatch, with a flash-write budget because every custom light upload is saved to the cooler's flash), in docs/THERMALS-COOLER.md. The release also carries three fixes: Control D filter names in full (owner, 2026-12-19: "Filter: Nrd" => "Filter: New Registered Domains"), files dropped on a tab go into its folder, and archive working copies handed to other apps are released automatically.
 
-### The light editor, power hints, the connection guide and Keep settings (S225)
+### Earlier revisions (stages before S226)
 
-GitHub issue 67 (the cooler UI; its light editor, MCP bands and gear speeds, power-limit hints, connection recovery guide and keep-config parts). Owner (2026-12-18): "Focus on finishing all the cooler related issues and jump into the refactoring issue". Owner (2026-12-18), on Smart start/stop's dropdown with Off, At once and Delayed: "The UI controls are now clearer but still suboptimal", with the Alerts switches as the model (toggle + dropdown). Spec 1.214 adds THERM-45, THERM-46 and THERM-47 (docs/THERMALS.md). The release also carries the size splits of audit issues 122 and 143-147 (Help topics, Windows apps, the Start menu window, the Cooling tab, the cooler control and the thermals host), which change no behaviour.
-
-### Earlier revisions (stages before S225)
-
-The revision sections of stages before S225 moved verbatim to [spec-history/SPECIFICATION-HISTORY.md](spec-history/SPECIFICATION-HISTORY.md)
+The revision sections of stages before S226 moved verbatim to [spec-history/SPECIFICATION-HISTORY.md](spec-history/SPECIFICATION-HISTORY.md)
 (audit issue 165). Their requirement rows stay binding there unless a later section here revises them. Index:
 
 | Section | Requirements defined there |

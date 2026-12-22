@@ -1,6 +1,9 @@
 # The recent releases' notes, newest first, shown by What's new (WhatsNewWindow.cs); older ones are in whatsnew\*.txt.
 # "## version | date | title", then the notes: "- " a point, a line in ** ** a heading, anything else a paragraph.
 
+## 1.1.262 | 2026-12-23 | Previews open files from the newest Craft apps
+- **Previews** of documents, spreadsheets, slides, pictures, drawings, designs and PDFs use the newest Word, Grid, Deck, Photo, Vector, Fig and PdfCraft engines. Drawings saved by the current VectorCraft open again.
+
 ## 1.1.261 | 2026-12-22 | Download links that lead somewhere, TorBox, and safer laptop presets
 - **Add download** now looks at what you paste: a page, a shared folder or a file host's link becomes a list of its files with sizes, and links that are dead are shown before you add them. Works with Google Drive, MediaFire, Pixeldrain, GoFile, Dropbox, OneDrive, GitHub releases and 23 more, web folders, and .dlc, .ccf and .rsdf files.
 - **Links that expire** are asked for again once, and the file goes on where it stopped.

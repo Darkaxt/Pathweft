@@ -1,7 +1,11 @@
 # Specification history
 
-Revision sections of stages before S225, moved verbatim from [SPECIFICATION.md](../SPECIFICATION.md) (audit issue 165), newest first.
+Revision sections of stages before S226, moved verbatim from [SPECIFICATION.md](../SPECIFICATION.md) (audit issue 165), newest first.
 Requirement rows here stay binding unless a later section of SPECIFICATION.md revises them.
+
+### The light editor, power hints, the connection guide and Keep settings (S225)
+
+GitHub issue 67 (the cooler UI; its light editor, MCP bands and gear speeds, power-limit hints, connection recovery guide and keep-config parts). Owner (2026-12-18): "Focus on finishing all the cooler related issues and jump into the refactoring issue". Owner (2026-12-18), on Smart start/stop's dropdown with Off, At once and Delayed: "The UI controls are now clearer but still suboptimal", with the Alerts switches as the model (toggle + dropdown). Spec 1.214 adds THERM-45, THERM-46 and THERM-47 (docs/THERMALS.md). The release also carries the size splits of audit issues 122 and 143-147 (Help topics, Windows apps, the Start menu window, the Cooling tab, the cooler control and the thermals host), which change no behaviour.
 
 ### Cooling tab curves and gears, the Maintenance order, network service memory (S224)
 
