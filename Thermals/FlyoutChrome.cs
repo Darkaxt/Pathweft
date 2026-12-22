@@ -67,7 +67,38 @@ internal sealed class FlyoutChrome
         r["Accent"] = r["Flyout.On"] = Solid(on);
         r["Flyout.OnText"] = Solid(on.R * 299 + on.G * 587 + on.B * 114 > 140_000 ? Colors.Black : Colors.White);
         r["Flyout.Band"] = Solid(Color.FromArgb(Skin.Dark ? (byte)0x1E : (byte)0x0C, 0, 0, 0));
+        // Readings and graphs lie on a darker (lighter in light mode) inset, where the status colours keep their hue; one that would
+        // still be hard to read moves towards the text colour until it isn't.
+        var inset = Skin.Dark ? Color.FromArgb(0x80, 0, 0, 0) : Color.FromArgb(0xB0, 0xFF, 0xFF, 0xFF);
+        r["Flyout.Inset"] = Solid(inset);
+        Surface = Mix(Skin.Tint, Color.FromRgb(inset.R, inset.G, inset.B), inset.A / 255.0);
+        foreach (string key in StatusColours)
+            if (Application.Current.TryFindResource(key) is SolidColorBrush { Color: var c }) r[key] = Solid(Legible(c, Surface, text));
         window.Foreground = Solid(text);
+    }
+
+    internal static readonly string[] StatusColours = ["RiskHigh", "TransferWarn", "NetworkAllowed"];
+    /// What the inset looks like over the glass at its full tint.
+    internal Color Surface { get; private set; }
+
+    static Color Mix(Color a, Color b, double f) => Color.FromRgb((byte)(a.R + (b.R - a.R) * f), (byte)(a.G + (b.G - a.G) * f), (byte)(a.B + (b.B - a.B) * f));
+
+    /// WCAG's contrast ratio of two colours; 4.5 is its minimum for text.
+    internal static double Contrast(Color a, Color b)
+    {
+        static double Light(Color c)
+        {
+            static double Part(byte v) { double x = v / 255.0; return x <= 0.03928 ? x / 12.92 : Math.Pow((x + 0.055) / 1.055, 2.4); }
+            return 0.2126 * Part(c.R) + 0.7152 * Part(c.G) + 0.0722 * Part(c.B);
+        }
+        double x = Light(a), y = Light(b);
+        return (Math.Max(x, y) + 0.05) / (Math.Min(x, y) + 0.05);
+    }
+
+    static Color Legible(Color c, Color over, Color text)
+    {
+        for (double f = 0; f < 1; f += 0.05) if (Contrast(Mix(c, text, f), over) >= 4.5) return Mix(c, text, f);
+        return text;
     }
 
     static SolidColorBrush Solid(Color c) { var b = new SolidColorBrush(c); b.Freeze(); return b; }

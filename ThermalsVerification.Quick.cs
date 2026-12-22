@@ -239,6 +239,8 @@ public partial class MainWindow
             // Readable over the glass in every style and mode (audit issue 257).
             var ink = (open.FindResource("Palette.E8EEF6") as SolidColorBrush)?.Color;
             check(ink == (skin.Dark ? Colors.White : Colors.Black), $"QUICK-02 the panel's text is {(skin.Dark ? "white on dark" : "black on light")} glass whatever the Start menu's style: {ink}");
+            var contrasts = FlyoutChrome.StatusColours.Select(key => (Key: key, Ratio: FlyoutChrome.Contrast(((SolidColorBrush)open.FindResource(key)).Color, chrome.Surface))).ToArray();
+            check(contrasts.All(c => c.Ratio >= 4.45), "QUICK-02 the warning colours are readable on the panel's inset: " + string.Join(", ", contrasts.Select(c => $"{c.Key} {c.Ratio:0.0}")));
             LaptopPicture((FrameworkElement)open.Content, (int)open.ActualWidth, (int)Math.Ceiling(open.ActualHeight), "quick-controls", skin.Tint);
             var grid = (UniformGrid)open.BodyForVerification;
             Button Arrow(int cell) => ((Grid)((Border)((StackPanel)grid.Children[cell]).Children[0]).Child).Children.OfType<Button>().ElementAtOrDefault(1);

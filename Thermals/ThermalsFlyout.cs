@@ -17,9 +17,9 @@ internal sealed class ThermalsFlyout : Window
     internal ThermalsFlyout(ThermalsHost host)
     {
         Chrome = new FlyoutChrome(this);
-        Width = 520; Height = 360;
+        Width = 560; Height = 450;
         Title = "Pathweft thermals";
-        View = new ThermalsView(false, host.Stability, () => host.Cooler) { Margin = new Thickness(14, 10, 14, 12) };
+        View = new ThermalsView(false, host.Stability, () => host.Cooler) { Margin = new Thickness(12, 10, 12, 10) };
         var root = new DockPanel();
         var head = new DockPanel { Margin = new Thickness(14, 10, 14, 0) };
         var open = new Button { Content = "Open Thermals page", Padding = new Thickness(10, 5, 10, 5) };
@@ -39,7 +39,9 @@ internal sealed class ThermalsFlyout : Window
         head.Children.Add(title);
         DockPanel.SetDock(head, Dock.Top);
         root.Children.Add(head);
-        root.Children.Add(View);
+        var inset = new Border { Child = View, CornerRadius = new CornerRadius(8), Margin = new Thickness(12, 10, 12, 12) };
+        inset.SetResourceReference(Border.BackgroundProperty, "Flyout.Inset");
+        root.Children.Add(inset);
         Content = root;
         Deactivated += (_, _) => { if (IsVisible) Hide(); };
         IsVisibleChanged += (_, _) => { if (!IsVisible) HiddenAt = Environment.TickCount64; };
