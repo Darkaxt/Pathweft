@@ -83,7 +83,7 @@ public partial class MainWindow
                     if (PromptDialog.Choose(this, more.Length == 1 ? "Another page sent links" : $"{more.Length} more requests with links are waiting", "Click'n'Load can be turned off in Settings, Services, Downloads.", "Show next", "Drop all") != 0)
                     {
                         foreach (var (id, _) in more) await client.ForgetResolveAsync(id);
-                        return;
+                        break; // one that came meanwhile is asked about, not left waiting unseen
                     }
                     (waiting, i) = (more, -1);
                 }

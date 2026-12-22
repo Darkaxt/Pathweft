@@ -61,7 +61,7 @@ internal static class ThermalsSettings
             Shortcut(CoolerHotkeys.CurveKey, CoolerHotkeys.CurveDefault), Bool("rtss", false),
             Int("rtssinterval", 1000, 0, int.MaxValue) is 250 or 500 or 1000 or 2000 ? Int("rtssinterval", 1000, 0, int.MaxValue) : 1000,
             Bool("rtsscustom", false), Int("rtssx", 0, -1000, 1000), Int("rtssy", 0, -1000, 1000), Bool("cooleraccent", false),
-            map.TryGetValue(FnHoldKey, out var hold) ? string.Join(",", hold.Split(',', StringSplitOptions.TrimEntries).Where(k => k is "ctrl" or "shift" or "alt").Distinct()) : "");
+            map.TryGetValue(FnHoldKey, out var hold) ? string.Join(",", new[] { "ctrl", "shift", "alt" }.Intersect(hold.Split(',', StringSplitOptions.TrimEntries))) : "");
         // THRM normalizeHotkeyConfig: a shortcut that doesn't parse goes back to its default.
         string Shortcut(string name, string fallback) => map.TryGetValue(name, out var s) && CoolerHotkeys.Parse(s) != null ? s : fallback;
     }

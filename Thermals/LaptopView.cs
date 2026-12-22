@@ -28,8 +28,6 @@ internal sealed partial class LaptopView : ContentControl
     readonly StackPanel groups = new();
     readonly Dictionary<string, FrameworkElement> controls = [];
     readonly StackPanel keyboardPanel = new();
-    Button fnHoldButton;
-    MenuItem[] fnHoldItems = [];
     string builtShape;
     LaptopInfo info;
     bool busy, filling;
@@ -197,30 +195,25 @@ internal sealed partial class LaptopView : ContentControl
         }
     }
 
+    /// The keys as the setting writes them, in its order (ThermalsSettings.FnHoldKey).
+    static readonly Choice[] FnHolds =
+    [
+        new("", "Off"), new("ctrl", "Ctrl"), new("shift", "Shift"), new("alt", "Alt"), new("ctrl,shift", "Ctrl or Shift"), new("ctrl,alt", "Ctrl or Alt"), new("shift,alt", "Shift or Alt"), new("ctrl,shift,alt", "Any of the three"),
+    ];
+
     FrameworkElement BuildFnHoldRow()
     {
-        var menu = new ContextMenu();
-        var choices = new[] { ("ctrl", "Ctrl"), ("shift", "Shift"), ("alt", "Alt") };
-        fnHoldItems = choices.Select(c =>
-        {
-            var item = new MenuItem { Header = c.Item2, Tag = c.Item1, IsCheckable = true, StaysOpenOnClick = true };
-            item.Click += (_, _) => _ = SendFnHold();
-            menu.Items.Add(item);
-            return item;
-        }).ToArray();
-        fnHoldButton = new Button { Content = "Off", Width = 160, HorizontalContentAlignment = HorizontalAlignment.Left };
-        fnHoldButton.SetResourceReference(StyleProperty, "AuxiliaryAction");
-        AutomationProperties.SetName(fnHoldButton, "Release while held");
-        fnHoldButton.Click += (_, _) => { menu.PlacementTarget = fnHoldButton; menu.IsOpen = true; };
-        controls["fn_hold"] = fnHoldButton;
-        return Row("Release while held", fnHoldButton, "Temporarily turns Fn lock off while a chosen modifier key is held so it works with F1 to F12");
+        var hold = Combo("Release while held");
+        controls["fn_hold"] = hold;
+        ShowFnHold();
+        Picked(hold, id => _ = SendFnHold(id));
+        return Row("Release while held", hold, "While you hold the key, Fn lock is off, so it works with F1 to F12; it is back on when you let go");
     }
 
-    async Task SendFnHold()
+    async Task SendFnHold(string keys)
     {
         // The helper listens to the keys, so this is its setting, not the service's.
-        ThermalsSettings.Set(ThermalsSettings.FnHoldKey, string.Join(",", fnHoldItems.Where(i => i.IsChecked).Select(i => (string)i.Tag)));
-        ShowFnHold();
+        ThermalsSettings.Set(ThermalsSettings.FnHoldKey, keys);
         // A helper with the Start menu or Win+E has its key hook already and sees the file change.
         if (Settings.Profile != null || Settings.OwnStartMenu || Settings.TakeWinE) return;
         try { await Agent.ApplyAsync(Environment.ProcessPath); }
@@ -229,11 +222,11 @@ internal sealed partial class LaptopView : ContentControl
 
     void ShowFnHold()
     {
-        if (fnHoldButton == null) return;
-        string[] hold = ThermalsSettings.Read().FnHold.Split(',');
-        foreach (var item in fnHoldItems) item.IsChecked = hold.Contains((string)item.Tag, StringComparer.OrdinalIgnoreCase);
-        var names = fnHoldItems.Where(i => i.IsChecked).Select(i => (string)i.Header).ToArray();
-        fnHoldButton.Content = names.Length == 0 ? "Off" : string.Join(", ", names);
+        if (controls.GetValueOrDefault("fn_hold") is not ComboBox { IsDropDownOpen: false } hold) return;
+        bool was = filling;
+        filling = true;
+        try { Fill(hold, FnHolds, ThermalsSettings.Read().FnHold); }
+        finally { filling = was; }
     }
 
     FrameworkElement SwitchRow(LaptopClient.Switch s, LaptopFeatureInfo f)

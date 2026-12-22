@@ -39,13 +39,15 @@ pub struct Api {
     waiting: Mutex<Vec<(String, Option<String>)>>,
     /// Why Click'n'Load does not listen.
     problem: Mutex<Option<String>>,
+    /// Click'n'Load is on: a connection a browser kept open is refused too once it is off.
+    listening: std::sync::atomic::AtomicBool,
     /// Signalled when a web page sent links; Pathweft waits on it.
     event: String,
 }
 
 impl Api {
     pub fn new(secret: &str, links: Arc<Links>, event: String) -> Arc<Self> {
-        Arc::new(Self { token: format!("token:{secret}"), links, sessions: Sessions::default(), waiting: Mutex::default(), problem: Mutex::default(), event })
+        Arc::new(Self { token: format!("token:{secret}"), links, sessions: Sessions::default(), waiting: Mutex::default(), problem: Mutex::default(), listening: Default::default(), event })
     }
 
     fn waiting(&self) -> std::sync::MutexGuard<'_, Vec<(String, Option<String>)>> {
@@ -188,7 +190,7 @@ fn fields(body: &[u8]) -> Vec<(String, String)> {
 }
 
 async fn received(api: &Api, headers: &HeaderMap, body: &[u8], encrypted: bool) -> Response {
-    if !local(headers) {
+    if !local(headers) || !api.listening.load(std::sync::atomic::Ordering::Relaxed) {
         return StatusCode::FORBIDDEN.into_response();
     }
     let form = fields(body);
@@ -248,6 +250,7 @@ pub async fn click_n_load_port(api: Arc<Api>, settings: Arc<RwLock<Settings>>, m
     let mut open: Option<JoinHandle<()>> = None;
     loop {
         let on = settings.read().is_ok_and(|s| s.clicknload.enabled);
+        api.listening.store(on, std::sync::atomic::Ordering::Relaxed);
         if on && open.is_none() {
             let problem = match tokio::net::TcpListener::bind(("127.0.0.1", OVERRIDES.click_n_load)).await {
                 Ok(l) => {

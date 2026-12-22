@@ -164,7 +164,7 @@ public partial class MainWindow
         keyDown = false;
         bool missedRelease = await UntilTrue(async () => (await t.Status()).Feature("fn_lock").State == "on", 1500);
         ThermalsSettings.Set(ThermalsSettings.FnHoldKey, "alt, ctrl,win");
-        bool setting = ThermalsSettings.Read().FnHold == "alt,ctrl";
+        bool setting = ThermalsSettings.Read().FnHold == "ctrl,alt";
         ThermalsSettings.Set((ThermalsSettings.FnHoldKey, null));
 
         // 3. Helper goes silent -> service restores Fn lock on after timeout.

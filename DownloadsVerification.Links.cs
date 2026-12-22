@@ -289,6 +289,7 @@ internal static partial class DownloadsVerification
         check(showed && landed && web.Creates == 2 && after.Any(i => i.Name == "film.bin" && i.ModuleNote == "Through TorBox") && !after.Any(i => DownloadsClient.IsJob(i.Gid)),
             $"DL-14 a magnet and a hoster link complete through TorBox into their folders, also over a restart of the service (progress shown {showed}, landed {landed}, sent {web.Creates})");
 
+        await Look("https://rapid-fixture.example/file/11/x.bin"); // after its restart the service asks for the host list again
         web.TorBoxDown = true;
         var (downId, down) = await Look("https://rapid-fixture.example/file/10/other.bin");
         // Its host list is remembered from before, so the add starts at TorBox and finds it unreachable.
@@ -335,7 +336,11 @@ internal static partial class DownloadsVerification
         }
         cfg.ClickNLoad.Enabled = false;
         client.WriteSettings(cfg);
-        check(await WaitUntilAsync(() => Refused(browser, click), TimeSpan.FromSeconds(8)), "DL-17 turned off, the port closes again");
+        bool shut = await WaitUntilAsync(() => Refused(browser, click), TimeSpan.FromSeconds(8));
+        bool late;
+        try { late = (await browser.PostAsync(click + "/flash/add", new FormUrlEncodedContent(new Dictionary<string, string> { ["urls"] = "https://a.example/x.zip" }))).IsSuccessStatusCode; }
+        catch (Exception ex) when (ex is HttpRequestException or TaskCanceledException) { late = false; }
+        check(shut && !late && (await client.PendingAsync()).Length == 0, "DL-17 turned off, the port closes again, and a connection the browser kept open is refused");
 
         panel.RemoveKey();
         check(RemoteCredentials.Read(web.Credential) is null or "", "DL-14 Remove deletes the key from Credential Manager");
@@ -343,7 +348,9 @@ internal static partial class DownloadsVerification
 
     static async Task<bool> Refused(HttpClient browser, string address)
     {
-        try { using var r = await browser.GetAsync(address + "/jdcheck.js"); return false; }
+        // Its own connection: one a browser kept open is not a port that is open.
+        using var fresh = new HttpClient { Timeout = browser.Timeout };
+        try { using var r = await fresh.GetAsync(address + "/jdcheck.js"); return false; }
         catch (Exception ex) when (ex is HttpRequestException or TaskCanceledException) { return true; }
     }
 

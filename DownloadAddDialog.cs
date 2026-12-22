@@ -61,7 +61,7 @@ internal sealed class DownloadAddDialog : Window
     DownloadLinkRow[] rows = [];
     CancellationTokenSource looking;
     string listId;
-    bool done, adding, showing;
+    bool done, adding, showing, modal;
     internal DownloadAddRequest Request { get; private set; }
 
     DownloadAddDialog(Window owner, string initialFolder, DownloadsClient client)
@@ -326,7 +326,7 @@ internal sealed class DownloadAddDialog : Window
             string folder = string.IsNullOrWhiteSpace(folderBox.Text) ? null : folderBox.Text.Trim();
             if (folder != null && !Path.IsPathFullyQualified(folder)) { summary.Text = "Choose a full folder path, such as C:\\Downloads"; found.Visibility = Visibility.Visible; return; }
             Request = new(listId, links, folder, subfolders.Visibility == Visibility.Visible && subfolders.IsChecked == true, torBox.Visibility == Visibility.Visible && torBox.IsChecked == true);
-            if (IsVisible) DialogResult = true;
+            if (modal) DialogResult = true;
         }
         finally
         {
@@ -364,6 +364,7 @@ internal sealed class DownloadAddDialog : Window
     internal static DownloadAddRequest Ask(Window owner, string initialFolder, DownloadsClient client = null, string file = null, string list = null)
     {
         var dialog = Make(owner, initialFolder, client ?? DownloadsClient.Shared, file, list);
+        dialog.modal = true;
         return dialog.ShowDialog() == true ? dialog.Request : null;
     }
 

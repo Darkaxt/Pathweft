@@ -356,7 +356,12 @@ internal static partial class DownloadsVerification
             await client.StartAsync();
             await RunFoldersAsync(client, profile, dlDir, fixturePort, fixtureBytes, Check);
             // The Add box and the Settings page need a UI thread: the MCP review's own.
-            await McpReview.Show(async _ => { await RunLinksAsync(client, links, profile, Path.GetDirectoryName(Path.GetFullPath(outJsonPath)), Check); return true; }, CancellationToken.None);
+            await McpReview.Show(async _ =>
+            {
+                try { await RunLinksAsync(client, links, profile, Path.GetDirectoryName(Path.GetFullPath(outJsonPath)), Check); }
+                catch (Exception ex) { Check(false, "The link checks stopped: " + ex); }
+                return true;
+            }, CancellationToken.None);
             await client.SetEnabledAsync(false);
             Check(!client.HasStartupEntry() && !await client.IsAliveAsync(), "DL-03 disabling Downloads stops service and removes test Run entry");
         }
