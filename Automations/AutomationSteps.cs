@@ -1,0 +1,629 @@
+using System.Globalization;
+using System.IO;
+using System.Threading;
+using System.Threading.Tasks;
+using FileExplorer.Thermals;
+
+namespace FileExplorer.Automations;
+
+// AUTO-03 (docs/AUTOMATION.md): the steps an automation can run, their options, availability and execution.
+// After Lenovo Legion Toolkit's LenovoLegionToolkit.Lib.Automation/Steps (https://github.com/LenovoLegionToolkit-Team/LenovoLegionToolkit at ab16eb1b).
+internal static class AutomationSteps
+{
+#if DEBUG
+    /// Verification: records every call that would change the PC instead of making it.
+    internal static List<string> CallsForVerification;
+    internal static LaptopInfo LaptopForVerification;
+    internal static CoolerInfo CoolerForVerification;
+    internal static Func<object, bool, LaptopAnswer> LaptopResultForVerification;
+    internal static Func<object, CoolerAnswer> CoolerResultForVerification;
+#endif
+
+    static readonly (string Id, string Name)[] OnOff = [("on", "On"), ("off", "Off")];
+    static readonly (string Id, string Name)[] MuteUnmute = [("mute", "Mute"), ("unmute", "Unmute")];
+    static readonly (string Id, string Name)[] ShownHidden = [("0", "Shown"), ("1", "Hidden")];
+    static readonly (string Id, string Name)[] NoYes = [("0", "No"), ("1", "Yes")];
+
+    internal static readonly AutomationStepKind[] Kinds =
+    [
+        new("laptop.mode", "Laptop", "Power mode",
+            [new("mode", "Mode", AutomationInput.Choice, LaptopModeChoices)],
+            () => Laptop() is { Supported: true, Modes.Length: > 0 },
+            p => $"Set power mode to {LaptopClient.ModeName(p["mode"])}",
+            false, RunLaptopModeAsync),
+
+        new("laptop.preset", "Laptop", "Custom preset",
+            [new("preset", "Preset", AutomationInput.Choice, LaptopPresetChoices)],
+            () => Laptop() is { Supported: true, PresetsSupported: true, Config.Presets.Length: > 0 },
+            p => $"Use Custom preset {PresetName(p["preset"])}",
+            false, RunLaptopPresetAsync),
+
+        new("laptop.preset_next", "Laptop", "Next Custom preset",
+            [],
+            () => Laptop() is { Supported: true, PresetsSupported: true, Config.Presets.Length: > 1 },
+            _ => "Switch to the next Custom preset",
+            false, RunLaptopPresetNextAsync),
+
+        new("laptop.full_speed", "Laptop", "Fans at full speed",
+            [new("state", "State", AutomationInput.Choice, () => OnOff, "on")],
+            () => Laptop() is { Supported: true, FullSpeed: not null },
+            p => p["state"] == "off" ? "Turn fans at full speed off" : "Turn fans at full speed on",
+            false, RunLaptopFullSpeedAsync),
+
+        new("laptop.switch", "Laptop", "Laptop switch",
+            [new("feature", "Switch", AutomationInput.Choice, LaptopSwitchChoices), new("value", "State", AutomationInput.Choice, LaptopSwitchStateChoices, "on")],
+            () => LaptopSwitchChoices().Length > 0,
+            p => $"Set {LaptopClient.Of(p["feature"])?.Name ?? p["feature"] ?? "switch"} to {LaptopClient.StateName(p["feature"], p["value"])}",
+            true, RunLaptopSwitchAsync),
+
+        new("laptop.keyboard", "Laptop", "Keyboard backlight",
+            [new("level", "Setting", AutomationInput.Choice, LaptopKeyboardChoices)],
+            () => Laptop()?.Keyboard != null,
+            p => $"Set keyboard backlight to {KeyboardChoiceName(p["level"])}",
+            false, RunLaptopKeyboardAsync),
+
+        new("display.rate", "Display", "Refresh rate",
+            [new("rate", "Refresh rate", AutomationInput.Choice, RateChoices)],
+            () => DisplayActions.Rates() is { Rates.Length: > 1 },
+            p => $"Set refresh rate to {p["rate"]} Hz",
+            false, RunDisplayRateAsync),
+
+        new("display.resolution", "Display", "Resolution",
+            [new("resolution", "Resolution", AutomationInput.Choice, ResolutionChoices)],
+            () => AutomationDisplay.Resolutions().Length > 1,
+            p => $"Set resolution to {(p["resolution"] ?? "").Replace("x", " x ")}",
+            false, RunDisplayResolutionAsync),
+
+        new("display.scale", "Display", "Scaling",
+            [new("scale", "Scale", AutomationInput.Choice, ScaleChoices)],
+            () => AutomationDisplay.DpiScales().Length > 1,
+            p => $"Set display scaling to {p["scale"]}%",
+            false, RunDisplayScaleAsync),
+
+        new("display.brightness", "Display", "Brightness",
+            [new("level", "Brightness", AutomationInput.Number, null, "50", 0, 100, "%")],
+            AutomationDisplay.BrightnessSupported,
+            p => $"Set display brightness to {p.Number("level", 50)}%",
+            false, RunDisplayBrightnessAsync),
+
+        new("display.hdr", "Display", "HDR",
+            [new("state", "State", AutomationInput.Choice, () => OnOff, "on")],
+            AutomationDisplay.HdrSupported,
+            p => p["state"] == "off" ? "Turn HDR off" : "Turn HDR on",
+            false, RunDisplayHdrAsync),
+
+        new("display.colour", "Display", "Automatic colour management",
+            [new("state", "State", AutomationInput.Choice, () => OnOff, "on")],
+            AutomationDisplay.AutoColourSupported,
+            p => p["state"] == "off" ? "Turn automatic colour management off" : "Turn automatic colour management on",
+            false, RunDisplayColourAsync),
+
+        new("display.off", "Display", "Turn off displays",
+            [],
+            () => true,
+            _ => "Turn off displays",
+            false, RunDisplayOffAsync),
+
+        new("sound.microphone", "Sound", "Microphone",
+            [new("state", "State", AutomationInput.Choice, () => MuteUnmute, "mute")],
+            AutomationSound.HasMicrophone,
+            p => p["state"] == "unmute" ? "Unmute the microphone" : "Mute the microphone",
+            false, RunSoundMicrophoneAsync),
+
+        new("sound.speakers", "Sound", "Speakers",
+            [new("state", "State", AutomationInput.Choice, () => MuteUnmute, "mute")],
+            AutomationSound.HasSpeakers,
+            p => p["state"] == "unmute" ? "Unmute the speakers" : "Mute the speakers",
+            false, RunSoundSpeakersAsync),
+
+        new("sound.volume", "Sound", "Volume",
+            [new("level", "Volume", AutomationInput.Number, null, "50", 0, 100, "%")],
+            AutomationSound.HasSpeakers,
+            p => $"Set volume to {p.Number("level", 50)}%",
+            false, RunSoundVolumeAsync),
+
+        new("sound.play", "Sound", "Play a sound",
+            [new("file", "Sound file", AutomationInput.SoundFile)],
+            () => true,
+            p => $"Play sound {Path.GetFileName(p["file"] ?? "")}",
+            false, (p, _, ct) => AutomationSound.PlayAsync(p["file"], ct)),
+
+        new("network.wifi", "Network", "Wi-Fi",
+            [new("state", "State", AutomationInput.Choice, () => OnOff, "on")],
+            AutomationRadios.HasWiFi,
+            p => p["state"] == "off" ? "Turn Wi-Fi off" : "Turn Wi-Fi on",
+            false, RunNetworkWiFiAsync),
+
+        new("network.airplane", "Network", "Airplane mode",
+            [new("state", "State", AutomationInput.Choice, () => OnOff, "on")],
+            AutomationRadios.HasAirplaneMode,
+            p => p["state"] == "off" ? "Turn airplane mode off" : "Turn airplane mode on",
+            false, RunNetworkAirplaneAsync),
+
+        new("cooler.mode", "Cooler", "Cooler mode",
+            [new("target", "Mode", AutomationInput.Choice, CoolerChoices)],
+            () => Cooler() is { Config: not null } c && (c.Connected || c.ThrmRunning || c.Config.Enabled),
+            p => $"Set cooler to {CoolerTargetName(p["target"])}",
+            false, RunCoolerModeAsync),
+
+        new("program.run", "Programs", "Run a program",
+            [
+                new("file", "Program", AutomationInput.Program),
+                new("arguments", "Arguments", AutomationInput.Text),
+                new("hidden", "Window", AutomationInput.Choice, () => ShownHidden, "0"),
+                new("wait", "Wait until it ends", AutomationInput.Choice, () => NoYes, "0"),
+            ],
+            () => true,
+            p => $"Run {Path.GetFileName(p["file"] ?? "")}",
+            true, (p, _, ct) => AutomationPrograms.RunAsync(p["file"], p["arguments"], p["hidden"] == "1", p["wait"] == "1", ct)),
+
+        new("program.close", "Programs", "Close a program",
+            [new("program", "Program", AutomationInput.Program)],
+            () => true,
+            p => $"Close {Path.GetFileName(p["program"] ?? "")}",
+            false, (p, _, ct) => AutomationPrograms.CloseAsync(p["program"], ct)),
+
+        new("notice", "Pathweft", "Show a notice",
+            [new("text", "Message", AutomationInput.Text)],
+            () => true,
+            p => $"Show notice: {p["text"]}",
+            false, RunNoticeAsync),
+
+        new("wait", "Pathweft", "Wait",
+            [new("seconds", "Seconds", AutomationInput.Number, null, "5", 1, 3600, "s")],
+            () => true,
+            p => $"Wait {p.Number("seconds", 5)} s",
+            false, RunWaitAsync),
+
+        new("automation.run", "Pathweft", "Run another automation",
+            [new("automation", "Automation", AutomationInput.Automation)],
+            () => true,
+            p => $"Run automation {AutomationName(p["automation"])}",
+            false, RunOtherAutomationAsync),
+    ];
+
+    internal static AutomationStepKind Of(string id) => Kinds.FirstOrDefault(k => k.Id == id);
+
+    static LaptopInfo Laptop()
+    {
+#if DEBUG
+        if (CallsForVerification != null) return LaptopForVerification;
+#endif
+        try
+        {
+            using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(2));
+            return LaptopClient.StatusAsync(cts.Token).GetAwaiter().GetResult();
+        }
+        catch { return null; }
+    }
+
+    static async Task<LaptopInfo> LaptopAsync(CancellationToken cancel)
+    {
+#if DEBUG
+        if (CallsForVerification != null) return LaptopForVerification;
+#endif
+        try { return await LaptopClient.StatusAsync(cancel).ConfigureAwait(false); }
+        catch (OperationCanceledException) { throw; }
+        catch { return null; }
+    }
+
+    static CoolerInfo Cooler()
+    {
+#if DEBUG
+        if (CallsForVerification != null) return CoolerForVerification;
+#endif
+        try
+        {
+            using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(2));
+            return CoolerClient.StatusAsync(cts.Token).GetAwaiter().GetResult();
+        }
+        catch { return null; }
+    }
+
+    static async Task<CoolerInfo> CoolerAsync(CancellationToken cancel)
+    {
+#if DEBUG
+        if (CallsForVerification != null) return CoolerForVerification;
+#endif
+        try { return await CoolerClient.StatusAsync(cancel).ConfigureAwait(false); }
+        catch (OperationCanceledException) { throw; }
+        catch { return null; }
+    }
+
+    static async Task<string> SendLaptopAsync(string call, object fields, bool preset, CancellationToken cancel)
+    {
+#if DEBUG
+        if (CallsForVerification != null)
+        {
+            CallsForVerification.Add(call);
+            if (LaptopResultForVerification?.Invoke(fields, preset) is { } fake)
+                return fake.NeedsRestart ? "The graphics mode changes when you restart the PC." : fake.Done ? null : fake.Message ?? fake.Outcome ?? "Refused.";
+            return null;
+        }
+#endif
+        try
+        {
+            var answer = preset
+                ? await LaptopClient.PresetAsync(fields, cancel).ConfigureAwait(false)
+                : await LaptopClient.SetAsync(fields, cancel).ConfigureAwait(false);
+            if (answer == null) return "The hardware service did not confirm the change.";
+            if (answer.NeedsRestart) return "The graphics mode changes when you restart the PC.";
+            return answer.Done ? null : answer.Message ?? answer.Outcome ?? "Refused.";
+        }
+        catch (OperationCanceledException) { throw; }
+        catch (Exception ex) { return $"The hardware service could not apply the change: {ex.Message}"; }
+    }
+
+    static async Task<string> SendCoolerAsync(string call, object fields, CancellationToken cancel)
+    {
+#if DEBUG
+        if (CallsForVerification != null)
+        {
+            CallsForVerification.Add(call);
+            if (CoolerResultForVerification?.Invoke(fields) is { } fake)
+                return fake.Outcome is "applied" or "saved" ? null : fake.Outcome ?? "Refused.";
+            return null;
+        }
+#endif
+        try
+        {
+            var answer = await CoolerClient.SetAsync(fields, cancel).ConfigureAwait(false);
+            if (answer == null) return "The hardware service did not confirm the change.";
+            return answer.Outcome is "applied" or "saved" ? null : answer.Outcome ?? "Refused.";
+        }
+        catch (OperationCanceledException) { throw; }
+        catch (Exception ex) { return $"The hardware service could not apply the cooler change: {ex.Message}"; }
+    }
+
+    static string CheckLaptopReady(LaptopInfo l)
+    {
+        if (l is not { Supported: true }) return "This PC does not have Lenovo laptop controls.";
+        if (l.Holder != null) return $"Refused while {l.Holder} is running.";
+        return null;
+    }
+
+    static async Task<string> RunLaptopModeAsync(AutomationPart p, AutomationRun _, CancellationToken ct)
+    {
+        var l = await LaptopAsync(ct).ConfigureAwait(false);
+        if (CheckLaptopReady(l) is { } err) return err;
+        string mode = p["mode"];
+        if (string.IsNullOrEmpty(mode) || !l.Modes.Contains(mode)) return $"Power mode {mode ?? ""} is not supported on this laptop.";
+        return await SendLaptopAsync($"laptop.mode {mode}", new { mode }, false, ct).ConfigureAwait(false);
+    }
+
+    static async Task<string> RunLaptopPresetAsync(AutomationPart p, AutomationRun _, CancellationToken ct)
+    {
+        var l = await LaptopAsync(ct).ConfigureAwait(false);
+        if (CheckLaptopReady(l) is { } err) return err;
+        if (!l.PresetsSupported || l.Config is not { Presets.Length: > 0 }) return "Custom presets are not available on this laptop.";
+        var preset = l.Config.Presets.FirstOrDefault(x => x.Id == p["preset"]);
+        if (preset == null) return "The chosen Custom preset was not found.";
+        object fields = l.Mode == "custom"
+            ? new { action = "apply", id = preset.Id, revision = preset.Revision }
+            : new { action = "choose", id = preset.Id, revision = preset.Revision, write = false };
+        return await SendLaptopAsync($"laptop.preset {preset.Id}", fields, true, ct).ConfigureAwait(false);
+    }
+
+    static async Task<string> RunLaptopPresetNextAsync(AutomationPart _, AutomationRun __, CancellationToken ct)
+    {
+        var l = await LaptopAsync(ct).ConfigureAwait(false);
+        if (CheckLaptopReady(l) is { } err) return err;
+        if (!l.PresetsSupported || l.Config is not { Presets.Length: > 1 } c) return "At least two Custom presets are needed to cycle them.";
+        int idx = Array.FindIndex(c.Presets, x => x.Id == c.Active);
+        var next = c.Presets[(idx + 1) % c.Presets.Length];
+        object fields = l.Mode == "custom"
+            ? new { action = "apply", id = next.Id, revision = next.Revision }
+            : new { action = "choose", id = next.Id, revision = next.Revision, write = false };
+        return await SendLaptopAsync($"laptop.preset_next {next.Id}", fields, true, ct).ConfigureAwait(false);
+    }
+
+    static async Task<string> RunLaptopFullSpeedAsync(AutomationPart p, AutomationRun _, CancellationToken ct)
+    {
+        var l = await LaptopAsync(ct).ConfigureAwait(false);
+        if (CheckLaptopReady(l) is { } err) return err;
+        if (l.FullSpeed == null) return "Fans at full speed is not supported on this laptop.";
+        string state = p["state"];
+        if (state is not ("on" or "off")) return "Choose On or Off for fans at full speed.";
+        return await SendLaptopAsync($"laptop.full_speed {state}", new { full_speed = state == "on" }, false, ct).ConfigureAwait(false);
+    }
+
+    static async Task<string> RunLaptopSwitchAsync(AutomationPart p, AutomationRun _, CancellationToken ct)
+    {
+        var l = await LaptopAsync(ct).ConfigureAwait(false);
+        if (CheckLaptopReady(l) is { } err) return err;
+        string feature = p["feature"], value = p["value"];
+        if (string.IsNullOrEmpty(feature) || LaptopClient.Of(feature) == null) return "That laptop switch is not supported.";
+        if (l.Feature(feature) is { } f)
+        {
+            if (string.IsNullOrEmpty(value) || !f.States.Contains(value)) return $"State {value ?? ""} is not supported for {LaptopClient.Of(feature).Name}.";
+            return await SendLaptopAsync($"laptop.switch {feature}={value}", new { feature, value }, false, ct).ConfigureAwait(false);
+        }
+        if (feature == "touchpad_lock" && l.PrecisionTouchpad && DisplayActions.TouchpadLocked() is bool locked)
+        {
+            if (value is not ("on" or "off")) return "Choose On or Off for touchpad lock.";
+            bool want = value == "on";
+#if DEBUG
+            if (CallsForVerification != null)
+            {
+                CallsForVerification.Add($"laptop.switch touchpad_lock={value}");
+                return null;
+            }
+#endif
+            if (locked != want) DisplayActions.ToggleTouchpad();
+            return null;
+        }
+        return $"{LaptopClient.Of(feature).Name} is not available on this laptop.";
+    }
+
+    static async Task<string> RunLaptopKeyboardAsync(AutomationPart p, AutomationRun _, CancellationToken ct)
+    {
+        var l = await LaptopAsync(ct).ConfigureAwait(false);
+        if (CheckLaptopReady(l) is { } err) return err;
+        if (l.Keyboard is not { } k) return "Keyboard backlight control is not available on this laptop.";
+        string choice = p["level"] ?? "";
+        object fields = null;
+        if (k.Kind == "keys")
+        {
+            if (choice.StartsWith('b') && int.TryParse(choice[1..], out int b) && b is >= 0 and <= 9) fields = new { brightness = b };
+            else if (choice.StartsWith('p') && int.TryParse(choice[1..], out int prof) && prof is >= 1 and <= 6) fields = new { profile = prof };
+        }
+        else if (k.Kind == "white")
+        {
+            if (choice.StartsWith('l') && int.TryParse(choice[1..], out int lvl) && lvl >= 0 && lvl <= k.Levels) fields = new { level = lvl };
+        }
+        else
+        {
+            if (choice is "off" or "static") fields = new { effect = choice };
+        }
+        if (fields == null) return "That keyboard backlight setting is not supported on this laptop.";
+        return await SendLaptopAsync($"laptop.keyboard {choice}", new { keyboard = fields }, false, ct).ConfigureAwait(false);
+    }
+
+    static Task<string> RunDisplayRateAsync(AutomationPart p, AutomationRun _, CancellationToken __)
+    {
+        if (!int.TryParse(p["rate"], out int hz) || hz <= 1) return Task.FromResult("Choose a valid refresh rate.");
+        if (DisplayActions.Rates() is not { } rates || !rates.Rates.Contains(hz)) return Task.FromResult($"This display does not support {hz} Hz.");
+#if DEBUG
+        if (CallsForVerification != null) { CallsForVerification.Add($"display.rate {hz}"); return Task.FromResult<string>(null); }
+#endif
+        return Task.FromResult(DisplayActions.SetRate(hz));
+    }
+
+    static Task<string> RunDisplayResolutionAsync(AutomationPart p, AutomationRun _, CancellationToken __)
+    {
+        string[] parts = (p["resolution"] ?? "").Split('x', StringSplitOptions.TrimEntries);
+        if (parts.Length != 2 || !int.TryParse(parts[0], out int w) || !int.TryParse(parts[1], out int h))
+            return Task.FromResult("Choose a valid resolution.");
+        return Task.FromResult(AutomationDisplay.SetResolution(w, h));
+    }
+
+    static Task<string> RunDisplayScaleAsync(AutomationPart p, AutomationRun _, CancellationToken __)
+    {
+        if (!int.TryParse(p["scale"], out int scale)) return Task.FromResult("Choose a valid display scale.");
+        return Task.FromResult(AutomationDisplay.SetDpiScale(scale));
+    }
+
+    static Task<string> RunDisplayBrightnessAsync(AutomationPart p, AutomationRun _, CancellationToken __)
+    {
+        if (!int.TryParse(p["level"], out int level)) return Task.FromResult("Choose a brightness between 0 and 100%.");
+        return Task.FromResult(AutomationDisplay.SetBrightness(level));
+    }
+
+    static Task<string> RunDisplayHdrAsync(AutomationPart p, AutomationRun _, CancellationToken __)
+    {
+        string state = p["state"];
+        if (state is not ("on" or "off")) return Task.FromResult("Choose On or Off for HDR.");
+        return Task.FromResult(AutomationDisplay.SetHdr(state == "on"));
+    }
+
+    static Task<string> RunDisplayColourAsync(AutomationPart p, AutomationRun _, CancellationToken __)
+    {
+        string state = p["state"];
+        if (state is not ("on" or "off")) return Task.FromResult("Choose On or Off for automatic colour management.");
+        return Task.FromResult(AutomationDisplay.SetAutoColour(state == "on"));
+    }
+
+    static Task<string> RunDisplayOffAsync(AutomationPart _, AutomationRun __, CancellationToken ___)
+    {
+#if DEBUG
+        if (CallsForVerification != null) { CallsForVerification.Add("display.off"); return Task.FromResult<string>(null); }
+#endif
+        DisplayActions.TurnOff();
+        return Task.FromResult<string>(null);
+    }
+
+    static Task<string> RunSoundMicrophoneAsync(AutomationPart p, AutomationRun _, CancellationToken __)
+    {
+        string state = p["state"];
+        if (state is not ("mute" or "unmute")) return Task.FromResult("Choose Mute or Unmute for the microphone.");
+        return Task.FromResult(AutomationSound.SetMicrophoneMuted(state == "mute"));
+    }
+
+    static Task<string> RunSoundSpeakersAsync(AutomationPart p, AutomationRun _, CancellationToken __)
+    {
+        string state = p["state"];
+        if (state is not ("mute" or "unmute")) return Task.FromResult("Choose Mute or Unmute for the speakers.");
+        return Task.FromResult(AutomationSound.SetSpeakersMuted(state == "mute"));
+    }
+
+    static Task<string> RunSoundVolumeAsync(AutomationPart p, AutomationRun _, CancellationToken __)
+    {
+        if (!int.TryParse(p["level"], out int level)) return Task.FromResult("Choose a volume between 0 and 100%.");
+        return Task.FromResult(AutomationSound.SetVolume(level));
+    }
+
+    static Task<string> RunNetworkWiFiAsync(AutomationPart p, AutomationRun _, CancellationToken __)
+    {
+        string state = p["state"];
+        if (state is not ("on" or "off")) return Task.FromResult("Choose On or Off for Wi-Fi.");
+        return Task.FromResult(AutomationRadios.SetWiFi(state == "on"));
+    }
+
+    static Task<string> RunNetworkAirplaneAsync(AutomationPart p, AutomationRun _, CancellationToken __)
+    {
+        string state = p["state"];
+        if (state is not ("on" or "off")) return Task.FromResult("Choose On or Off for airplane mode.");
+        return Task.FromResult(AutomationRadios.SetAirplaneMode(state == "on"));
+    }
+
+    static async Task<string> RunCoolerModeAsync(AutomationPart p, AutomationRun _, CancellationToken ct)
+    {
+        var c = await CoolerAsync(ct).ConfigureAwait(false);
+        if (c?.Config is not { } cfg || !(c.Connected || c.ThrmRunning || cfg.Enabled)) return "No cooler is available.";
+        if (c.ThrmRunning) return "Refused while THRM is controlling the cooler.";
+        string target = p["target"] ?? "";
+        object fields = null;
+        if (target.StartsWith("mode:", StringComparison.Ordinal))
+        {
+            string mode = target[5..];
+            if (CoolerClient.Modes.Contains(mode)) fields = new { mode };
+        }
+        else if (target.StartsWith("profile:", StringComparison.Ordinal))
+        {
+            string id = target[8..];
+            if (cfg.Profiles.Any(x => x.Id == id)) fields = new { mode = "curve", profile = id };
+        }
+        else if (target.StartsWith("gear:", StringComparison.Ordinal))
+        {
+            string g = target[5..];
+            int limit = Math.Clamp(c.GearLimit ?? CoolerClient.Gears.Length, 1, CoolerClient.Gears.Length);
+            if (Array.IndexOf(CoolerClient.Gears, g) is int idx and >= 0 && idx < limit) fields = new { mode = "gear", gear = g };
+        }
+        if (fields == null) return "That cooler mode, curve or gear is not available.";
+        return await SendCoolerAsync($"cooler.mode {target}", fields, ct).ConfigureAwait(false);
+    }
+
+    static Task<string> RunNoticeAsync(AutomationPart p, AutomationRun run, CancellationToken _)
+    {
+        string text = p["text"];
+        if (string.IsNullOrWhiteSpace(text)) return Task.FromResult("Enter a message for the notice.");
+#if DEBUG
+        if (CallsForVerification != null) CallsForVerification.Add($"notice {text}");
+#endif
+        run?.Notice?.Invoke(text);
+        return Task.FromResult<string>(null);
+    }
+
+    static async Task<string> RunWaitAsync(AutomationPart p, AutomationRun _, CancellationToken ct)
+    {
+        if (!int.TryParse(p["seconds"], out int seconds) || seconds < 1 || seconds > 3600)
+            return "Wait time must be between 1 and 3600 seconds.";
+#if DEBUG
+        if (CallsForVerification != null)
+        {
+            ct.ThrowIfCancellationRequested();
+            CallsForVerification.Add($"wait {seconds}");
+            return null;
+        }
+#endif
+        await Task.Delay(TimeSpan.FromSeconds(seconds), ct).ConfigureAwait(false);
+        return null;
+    }
+
+    static async Task<string> RunOtherAutomationAsync(AutomationPart p, AutomationRun run, CancellationToken ct)
+    {
+        string id = p["automation"];
+        if (string.IsNullOrWhiteSpace(id)) return "Choose an automation to run.";
+        if (run?.Item != null && string.Equals(id, run.Item.Id, StringComparison.OrdinalIgnoreCase))
+            return "An automation cannot run itself.";
+#if DEBUG
+        if (CallsForVerification != null) CallsForVerification.Add($"automation.run {id}");
+#endif
+        if (run?.RunOther == null) return "The automation runner is not available.";
+        return await run.RunOther(id, ct).ConfigureAwait(false);
+    }
+
+    static (string Id, string Name)[] LaptopModeChoices() =>
+        Laptop() is { Supported: true } l ? l.Modes.Select(m => (m, LaptopClient.ModeName(m))).ToArray() : [];
+
+    static (string Id, string Name)[] LaptopPresetChoices() =>
+        Laptop() is { Supported: true, Config.Presets: { } ps } ? ps.Select(p => (p.Id, p.Name)).ToArray() : [];
+
+    static (string Id, string Name)[] LaptopSwitchChoices()
+    {
+        if (Laptop() is not { Supported: true } l) return [];
+        bool touchpad = l.PrecisionTouchpad && DisplayActions.TouchpadLocked() != null;
+        return LaptopClient.Switches
+            .Where(s => l.Feature(s.Id) != null || (s.Id == "touchpad_lock" && touchpad))
+            .Select(s => (s.Id, s.Name))
+            .ToArray();
+    }
+
+    static (string Id, string Name)[] LaptopSwitchStateChoices()
+    {
+        var seen = new HashSet<string>();
+        var list = new List<(string Id, string Name)>();
+        void Add(string id, string name) { if (seen.Add(id)) list.Add((id, name)); }
+        Add("on", "On");
+        Add("off", "Off");
+        if (Laptop() is { Supported: true } l)
+            foreach (var f in l.Features)
+                foreach (var s in f.States) Add(s, LaptopClient.StateName(f.Id, s));
+        return list.ToArray();
+    }
+
+    static (string Id, string Name)[] LaptopKeyboardChoices()
+    {
+        if (Laptop()?.Keyboard is not { } k) return [];
+        return k.Kind switch
+        {
+            "keys" => Enumerable.Range(0, 10).Select(b => ("b" + b, b == 0 ? "Off" : $"Brightness {b}"))
+                .Concat(Enumerable.Range(1, 6).Select(p => ("p" + p, $"Profile {p}"))).ToArray(),
+            "white" => Enumerable.Range(0, k.Levels + 1).Select(n => ("l" + n, n == 0 ? "Off" : $"Level {n}")).ToArray(),
+            _ => [("off", "Off"), ("static", "On")],
+        };
+    }
+
+    static (string Id, string Name)[] RateChoices() =>
+        DisplayActions.Rates() is { } r ? r.Rates.Select(hz => (hz.ToString(CultureInfo.InvariantCulture), hz + " Hz")).ToArray() : [];
+
+    static (string Id, string Name)[] ResolutionChoices() =>
+        AutomationDisplay.Resolutions().Select(r => ($"{r.Width}x{r.Height}", $"{r.Width} x {r.Height}")).ToArray();
+
+    static (string Id, string Name)[] ScaleChoices() =>
+        AutomationDisplay.DpiScales().Select(s => (s.ToString(CultureInfo.InvariantCulture), s + "%")).ToArray();
+
+    static (string Id, string Name)[] CoolerChoices()
+    {
+        if (Cooler() is not { Config: { } cfg } c) return [];
+        var list = new List<(string Id, string Name)>
+        {
+            ("mode:curve", "Fan curve"),
+            ("mode:gear", "Gear"),
+            ("mode:fixed", "Fixed speed"),
+        };
+        foreach (var p in cfg.Profiles) list.Add(("profile:" + p.Id, "Curve: " + p.Name));
+        int limit = Math.Clamp(c.GearLimit ?? CoolerClient.Gears.Length, 1, CoolerClient.Gears.Length);
+        for (int i = 0; i < limit; i++) list.Add(("gear:" + CoolerClient.Gears[i], "Gear: " + CoolerClient.GearNames[i]));
+        return list.ToArray();
+    }
+
+    static string PresetName(string id) =>
+        Laptop()?.Config?.Presets.FirstOrDefault(p => p.Id == id)?.Name ?? id ?? "preset";
+
+    static string KeyboardChoiceName(string choice) => choice switch
+    {
+        null or "" => "setting",
+        "off" => "Off",
+        "static" => "On",
+        _ when choice.StartsWith('b') => choice == "b0" ? "Off" : $"Brightness {choice[1..]}",
+        _ when choice.StartsWith('p') => $"Profile {choice[1..]}",
+        _ when choice.StartsWith('l') => choice == "l0" ? "Off" : $"Level {choice[1..]}",
+        _ => choice,
+    };
+
+    static string CoolerTargetName(string target) => target switch
+    {
+        "mode:curve" => "Fan curve",
+        "mode:gear" => "Gear",
+        "mode:fixed" => "Fixed speed",
+        _ when target != null && target.StartsWith("profile:", StringComparison.Ordinal) =>
+            "Curve: " + (Cooler()?.Config?.Profiles.FirstOrDefault(p => p.Id == target[8..])?.Name ?? target[8..]),
+        _ when target != null && target.StartsWith("gear:", StringComparison.Ordinal) =>
+            "Gear: " + CoolerClient.GearName(target[5..]),
+        _ => target ?? "mode",
+    };
+
+    static string AutomationName(string id) =>
+        AutomationStore.Read().Items.FirstOrDefault(i => i.Id == id)?.Name ?? id ?? "automation";
+}
