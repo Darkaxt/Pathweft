@@ -4,7 +4,7 @@ using System.Text.Json.Serialization;
 using System.Threading;
 using System.Threading.Tasks;
 
-namespace FileExplorer.Automation;
+namespace FileExplorer.Automations;
 
 // AUTO-01 (docs/AUTOMATION.md): what an automation is, its file, and the contract between events, steps and the runner. After Lenovo
 // Legion Toolkit's LenovoLegionToolkit.Lib.Automation (https://github.com/LenovoLegionToolkit-Team/LenovoLegionToolkit at ab16eb1b).
