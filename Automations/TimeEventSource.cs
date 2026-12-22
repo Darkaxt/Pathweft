@@ -36,7 +36,6 @@ internal sealed class TimeEventSource : IAutomationSource
             if (!timeChangedHooked)
             {
                 SystemEvents.TimeChanged += OnSystemTimeChanged;
-                SystemEvents.PowerModeChanged += OnPowerModeChanged; // a timer does not run on while the PC sleeps
                 timeChangedHooked = true;
             }
             ScheduleNextLocked(DateTimeOffset.Now);
@@ -159,6 +158,10 @@ internal sealed class TimeEventSource : IAutomationSource
         return null;
     }
 
+    /// A timer stands still while the PC sleeps, and Windows does not tell every program of every wake: with a look at the clock each
+    /// minute, a time that comes soon after waking is not missed.
+    static readonly TimeSpan LongestWait = TimeSpan.FromMinutes(1);
+
     /// The timer's tick for a scheduled moment: a little early or late still counts, one that comes after a sleep does not.
     internal static bool InTime(DateTimeOffset now, DateTimeOffset scheduled) => (now - scheduled).Duration() < TimeSpan.FromSeconds(now < scheduled ? 2 : 60);
 
@@ -230,7 +233,7 @@ internal sealed class TimeEventSource : IAutomationSource
 
         var delay = target - now;
         if (delay < TimeSpan.FromMilliseconds(200)) delay = TimeSpan.FromMilliseconds(200);
-        if (delay > TimeSpan.FromHours(12)) delay = TimeSpan.FromHours(12);
+        if (delay > LongestWait) delay = LongestWait;
         timer = new Timer(_ => OnTimerTick(target), null, delay, Timeout.InfiniteTimeSpan);
     }
 
@@ -250,8 +253,6 @@ internal sealed class TimeEventSource : IAutomationSource
         }
         foreach (var sig in toEmit) raise?.Invoke(sig);
     }
-
-    void OnPowerModeChanged(object sender, PowerModeChangedEventArgs e) { if (e.Mode == PowerModes.Resume) OnSystemTimeChanged(sender, e); }
 
     void OnSystemTimeChanged(object sender, EventArgs e)
     {
@@ -286,7 +287,6 @@ internal sealed class TimeEventSource : IAutomationSource
             if (timeChangedHooked)
             {
                 SystemEvents.TimeChanged -= OnSystemTimeChanged;
-                SystemEvents.PowerModeChanged -= OnPowerModeChanged;
                 timeChangedHooked = false;
             }
         }

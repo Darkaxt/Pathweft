@@ -183,7 +183,7 @@ internal sealed class AutomationRunner : IDisposable
         run = Task.Run(async () =>
         {
             try { foreach (var i in starting) if (!cancel.IsCancellationRequested) await RunAsync(i, by, stepOf, notice, cancel); }
-            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { Broken(ex); } // the settings folder cannot be written
+            catch (Exception ex) { Broken(ex); } // the settings folder cannot be written; the next event must still find this run ended
         }, CancellationToken.None);
     }
 

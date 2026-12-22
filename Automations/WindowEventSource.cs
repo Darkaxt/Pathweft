@@ -59,7 +59,7 @@ internal sealed class WindowEventSource : IAutomationSource
         lastDisplayOn = null;
         lastBatteryPercent = power.HasBattery ? power.Percent : -1;
         lastHdrOn = wantHdr ? QueryHdrOn() : null;
-        lastExternal = wantMonitors ? ExternalDisplays() : [];
+        lastExternal = wantMonitors ? ExternalDisplays() ?? [] : [];
 
         using var ready = new ManualResetEventSlim(false);
         thread = new Thread(() => RunMessageLoop(ready)) { IsBackground = true, Name = "Automation window events" };
@@ -94,8 +94,8 @@ internal sealed class WindowEventSource : IAutomationSource
             "display.lid_opened" => lastLidOpen,
             "display.off" => lastDisplayOn is { } on ? !on : null,
             "display.on" => lastDisplayOn,
-            "display.external_connected" => ExternalDisplays().Count > 0,
-            "display.external_disconnected" => ExternalDisplays().Count == 0,
+            "display.external_connected" => ExternalDisplays() is { } there ? there.Count > 0 : null,
+            "display.external_disconnected" => ExternalDisplays() is { } none ? none.Count == 0 : null,
             "display.hdr_on" => QueryHdrOn(),
             "display.hdr_off" => QueryHdrOn() is { } hdr ? !hdr : null,
             _ => null,
@@ -314,7 +314,7 @@ internal sealed class WindowEventSource : IAutomationSource
     void HandleMonitors()
     {
         if (!wantMonitors) return;
-        var now = ExternalDisplays();
+        if (ExternalDisplays() is not { } now) return; // Windows is still changing them: its next notice asks again
         bool came = now.Except(lastExternal).Any(), went = lastExternal.Except(now).Any();
         lastExternal = now;
         if (came) Emit("display.external_connected");
@@ -401,13 +401,21 @@ internal sealed class WindowEventSource : IAutomationSource
     /// Built in: internal, LVDS, embedded DisplayPort and embedded UDI.
     internal static bool IsBuiltIn(uint technology) => technology is 0x80000000 or 6 or 11 or 13;
 
+    /// Null when Windows does not say, as while they change between its two answers.
     static HashSet<(long, uint)> ExternalDisplays()
     {
         const uint allPaths = 1;
-        if (GetDisplayConfigBufferSizes(allPaths, out uint paths, out uint modes) != 0) return [];
-        var path = new DisplayPathInfo[paths];
-        var mode = new byte[modes * 64];
-        if (QueryDisplayConfig(allPaths, ref paths, path, ref modes, mode, IntPtr.Zero) != 0) return [];
+        const int tooSmall = 122; // ERROR_INSUFFICIENT_BUFFER
+        DisplayPathInfo[] path;
+        uint paths;
+        for (int again = 0; ; again++)
+        {
+            if (GetDisplayConfigBufferSizes(allPaths, out paths, out uint modes) != 0) return null;
+            path = new DisplayPathInfo[paths];
+            int result = QueryDisplayConfig(allPaths, ref paths, path, ref modes, new byte[modes * 64], IntPtr.Zero);
+            if (result == 0) break;
+            if (result != tooSmall || again == 2) return null;
+        }
         return path.Take((int)paths).Where(p => p.Available != 0 && !IsBuiltIn(p.TargetTechnology)).Select(p => (p.TargetAdapter, p.TargetId)).ToHashSet();
     }
 
