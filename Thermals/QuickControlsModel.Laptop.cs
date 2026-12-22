@@ -93,7 +93,8 @@ internal sealed partial class QuickControlsController
                     .Concat(Enumerable.Range(1, 6).Select(p => new QuickControlChoice("p" + p, "Profile " + p, p == k.Profile, ct => Send(new { profile = p }, ct)))).ToArray()),
             "white" => (k.Level == 0 ? "Off" : $"{k.Level} of {k.Levels}", k.Level > 0, ct => Send(new { level = k.Level > 0 ? 0 : k.Levels }, ct),
                 k.Levels < 2 ? null : Enumerable.Range(0, k.Levels + 1).Select(n => new QuickControlChoice("l" + n, n == 0 ? "Off" : $"Level {n}", n == k.Level, ct => Send(new { level = n }, ct))).ToArray()),
-            _ => (k.Zones == null ? "Not set" : k.Zones.Effect == "off" ? "Off" : "On", k.Zones is { Effect: not "off" }, ct => Send(new { effect = k.Zones is { Effect: not "off" } ? "off" : "static" }, ct), null),
+            _ => (k.Active == 0 ? "Off" : "Preset " + k.Active, k.Active > 0, ct => Send(new { next = true }, ct),
+                Enumerable.Range(0, 5).Select(p => new QuickControlChoice("z" + p, p == 0 ? "Off" : "Preset " + p, p == k.Active, ct => Send(new { preset = p }, ct))).ToArray()),
         };
         return new("laptop.keyboard", "\uE765", "Keyboard light", t.State, Available: true, Active: t.On, Unavailable: false, UnavailableReason: null, t.Toggle, t.Choices);
     }
