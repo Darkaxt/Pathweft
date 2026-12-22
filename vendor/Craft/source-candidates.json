@@ -1,6 +1,6 @@
 {
-  "status": "qualification-pending",
-  "scope": "Selected source pins; adopted into vendor/Office/runtime-manifest.json only by a completed build",
+  "status": "source-integration-qualified",
+  "scope": "Reviewed source pins adopted into vendor/Office/runtime-manifest.json; final delivered-package acceptance is recorded separately",
   "apps": [
     {
       "id": "wordcraft",

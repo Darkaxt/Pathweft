@@ -8,9 +8,9 @@ fn main()->Result<(),Box<dyn std::error::Error>> {
         document.node_mut(frame).ok_or("Missing fixture frame")?.fills=vec![Paint::solid(color)];
         let mut text=TextData{characters:if index==0{"Located é 子 😀 \"quoted\"\n".repeat(100)}else{"Second frame".into()},..Default::default()};
         text.style.fills=Some(vec![Paint::solid(Color::WHITE)]);
-        document.create(frame,NodeKind::Text(text),"Located text",12.0,25.0,180.0,100.0)?;
+        document.create(frame,NodeKind::Text(text.into()),"Located text",12.0,25.0,180.0,100.0)?;
     }
-    let hidden=document.create(page,NodeKind::Text(TextData{characters:"Hidden note".into(),..Default::default()}),"Hidden type",0.0,200.0,100.0,30.0)?;
+    let hidden=document.create(page,NodeKind::Text(TextData{characters:"Hidden note".into(),..Default::default()}.into()),"Hidden type",0.0,200.0,100.0,30.0)?;
     document.node_mut(hidden).ok_or("Missing hidden fixture")?.visible=false;
     fs::write(root.join("frames.figcraft"),figcraft_format::save_bytes(&document,None)?)?;
     let (fig,notes)=figcraft_format::fig::export(&document,None)?;fs::write(root.join("frames.fig"),fig)?;

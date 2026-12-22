@@ -1,6 +1,6 @@
 {
-  "status": "qualification-pending",
-  "scope": "S16 source/integration-qualified native cores; final delivered-package acceptance is recorded separately",
+  "status": "qualified",
+  "scope": "PREVIEW-40 source/integration-qualified native cores; final delivered-package acceptance is recorded separately",
   "apps": [
     {
       "id": "wordcraft",
