@@ -351,6 +351,7 @@ public partial class MainWindow
                     "THERM-06 the panel shows the current values, fans, maximums, the cooler and the history graph: " + string.Join(", ", chips));
                 // The window paints the palette background, the capture takes only the content, and the hidden presentation clears the window's own.
                 if (flyout.Content is System.Windows.Controls.Panel { Background: null } flyoutRoot) flyoutRoot.Background = flyout.TryFindResource("Palette.1C2029") as System.Windows.Media.Brush;
+                await Settle(); flyout.UpdateLayout();
                 CaptureNetwork("thermals-flyout", flyout.Content as FrameworkElement);
                 var open = ((DockPanel)((DockPanel)flyout.Content).Children[0]).Children.OfType<Button>().First();
                 open.RaiseEvent(new RoutedEventArgs(System.Windows.Controls.Primitives.ButtonBase.ClickEvent));

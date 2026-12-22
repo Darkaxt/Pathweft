@@ -105,6 +105,7 @@ public partial class MainWindow
         File.WriteAllText(fake, FakeDrives(UsbSsd(3), NativeNvme()));
         bool told = await until(() => Task.FromResult(host.NoticesForVerification.Skip(before).Any(n => n.StartsWith(DriveAlerts.Title))), 10000);
         await Task.Delay(2500);
+        check(host.StayingForVerification.Contains(DriveAlerts.Title), "TRAY-01 a drive's error notice stays by the clock until it is clicked");
         var notices = host.NoticesForVerification.Skip(before).Where(n => n.StartsWith(DriveAlerts.Title)).ToArray();
         check(unavailable && told && notices.Length == 1 && notices[0].Contains("from 1 to 3 (+2)") && notices[0].Contains("Back up") && !notices[0].Contains("TESTSERIAL")
             && ThermalsSettings.Read().DrivesNotified >= 1,

@@ -20,7 +20,9 @@ public partial class SettingsWindow
     Task OfferLaptop()
     {
         LaptopItem.Visibility = laptopHere ? Visibility.Visible : Visibility.Collapsed;
-        var asked = AskLaptop();
+        // A test copy asks only its own service (LN-11).
+        bool testCopy = Settings.Profile != null && string.IsNullOrEmpty(Environment.GetEnvironmentVariable("PATHWEFT_VERIFY_HARDWARE_PIPE"));
+        var asked = testCopy ? Task.CompletedTask : AskLaptop();
 #if DEBUG
         LaptopOfferForVerification = asked;
 #endif

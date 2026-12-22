@@ -32,10 +32,20 @@ internal sealed class QuickControlsWindow : Window
             opening = true;
             try { await Task.WhenAny(shared.RefreshAsync(), Task.Delay(400)); }
             finally { opening = false; }
+            if (PathweftInFront()) return; // the click was the first of a double click, which opened Pathweft meanwhile
         }
         shared.Render(); // the tiles as last read, on the page left, not a choice or edit view left open
         shared.Chrome.Show(at ?? (host?.Readout is { Visible: true } f ? new System.Drawing.Rectangle(f.Location, f.Size) : System.Drawing.Rectangle.Empty));
     }
+
+    static bool PathweftInFront()
+    {
+        _ = GetWindowThreadProcessId(ReadoutNative.GetForegroundWindow(), out uint id);
+        if (id == 0 || id == Environment.ProcessId) return false;
+        try { using var p = System.Diagnostics.Process.GetProcessById((int)id); return p.ProcessName == "Pathweft"; }
+        catch (Exception ex) when (ex is ArgumentException or InvalidOperationException) { return false; }
+    }
+    [System.Runtime.InteropServices.DllImport("user32.dll")] static extern uint GetWindowThreadProcessId(IntPtr hwnd, out uint id);
 
     readonly ThermalsHost host;
     readonly QuickControlsController controller;

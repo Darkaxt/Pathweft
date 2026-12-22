@@ -1,7 +1,19 @@
 # Specification history
 
-Revision sections of stages before S223, moved verbatim from [SPECIFICATION.md](../SPECIFICATION.md) (audit issue 165), newest first.
+Revision sections of stages before S225, moved verbatim from [SPECIFICATION.md](../SPECIFICATION.md) (audit issue 165), newest first.
 Requirement rows here stay binding unless a later section of SPECIFICATION.md revises them.
+
+### Cooling tab curves and gears, the Maintenance order, network service memory (S224)
+
+GitHub issue 67 (the cooler UI; its curve management, learned numbers, gear speeds and fixed-speed warning part). Owner (2026-12-17), on the Maintenance cards: "Consider swapping the Maintenace widgets so that they appear as" the order Windows Update, Windows apps, Cleanup, Startup, Services, Windows tweaks, Security check. The network service's memory growth found on the owner's PC is bounded by NET-75. Spec 1.213 adds MAINT-110, NET-75 and THERM-44 (docs/THERMALS.md).
+
+| ID | Required behavior and acceptance |
+| --- | --- |
+| MAINT-110 | Maintenance's cards are in the order Windows Update, Windows apps, Cleanup, Startup, Services, Windows tweaks, Security check; Cleanup stays the card selected when Maintenance opens. Acceptance (packaged checks): the card order follows this list and the Windows Update checks find their card first. |
+
+### THRM parity: learning inertia, the tray, Fn+Q and hotkeys (S223)
+
+GitHub issues 88 (learning follows the cooler's thermal inertia), 67 (the cooler UI; its tray part) and 66 (cooler features; its Lenovo Fn+Q takeover and hotkeys part). Owner: "THRM is open source, there is no reason our replica should not be mimicking all the logic"; new options ship off. Spec 1.212 adds THERM-40, THERM-41, THERM-42 and THERM-43 (docs/THERMALS.md). The rest of issues 66 and 67 stays open for later stages.
 
 ### Programs update by themselves, and the drive order (S222)
 

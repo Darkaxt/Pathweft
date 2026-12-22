@@ -45,14 +45,15 @@ internal sealed class FlyoutChrome
         };
         // The content arrives after the panel opens (tiles, a warning): it grows upwards, never down over the taskbar.
         window.SizeChanged += (_, _) => { if (placed && window.IsVisible) Place(); };
+        window.DpiChanged += (_, _) => window.Dispatcher.BeginInvoke(() => { if (placed && window.IsVisible) Place(); }); // moved onto a screen of another scale
     }
 
     /// The skin and its colours as resources of the window, so every control in it follows.
     void Dress()
     {
         Skin = StartMenuSkin.For(StartMenuOptions.Read());
-        // The text over the bare glass (a style's left column can have a panel of its own under dark text).
-        var text = (Skin.RightText as SolidColorBrush)?.Color ?? (Skin.Dark ? Colors.White : Colors.Black);
+        // The panels are the bare glass: a style's own text colours belong on the images it draws over the Start menu's.
+        var text = Skin.Dark ? Colors.White : Colors.Black;
         SolidColorBrush Over(byte alpha) => Solid(Color.FromArgb(alpha, text.R, text.G, text.B));
         var r = window.Resources;
         StartMenuWindow.ThemeResources(r, Skin, text);

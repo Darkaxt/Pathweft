@@ -8,7 +8,7 @@ Owner (2026-12-22) on 1.1.259, with screenshots: two Pathweft icons by the clock
 
 | ID | Requirement |
 | --- | --- |
-| TRAY-01 | One Pathweft icon in the notification area. The window's icon (Close to the notification area) is it: a click opens or closes Quick controls while thermals runs, else Pathweft; a double click opens Pathweft; its menu, in the taskbar's colours, has Open Pathweft, Quick controls and Thermals (while thermals runs), Settings and Quit. The helper's thermals icon shows only while thermals runs with neither the readout nor the window's icon there, and goes within a second of either appearing; it returns when the window's process ends, however it ends. Notices without an icon use a short-lived one. Acceptance (thermals scenario): no thermals icon beside the readout or beside the window's icon, one without both; the window's request opens the panel in the helper. |
+| TRAY-01 | One Pathweft icon in the notification area. The window's icon (Close to the notification area) is it: a click opens or closes Quick controls while thermals runs, else Pathweft; a double click opens Pathweft; its menu, in the taskbar's colours, has Open Pathweft, Quick controls and Thermals (while thermals runs), Settings and Quit. The helper's thermals icon shows only while thermals runs with neither the readout nor the window's icon there, and goes within a second of either appearing; it returns when the window's process ends, however it ends. Notices without an icon use a short-lived one; one told only once (a drive's media errors, a stability event) leaves a warning sign until it is clicked, which opens the Thermals page. Acceptance (thermals scenario): no thermals icon beside the readout or beside the window's icon, one without both; the window's request opens the panel in the helper. |
 | QUICK-02 | Quick controls look and stand as Windows' quick settings do on this taskbar (revises QUICK-01's look): the Start menu's own glass, tint, translucency and corners (SAB-07's settings, read at each opening); three tiles a row, each a button with its icon and, beside a line, the arrow to its choices, filled with the accent's light shade while on (its dark shade in light mode), the name underneath and a second line only when it says more than on or off; page dots at the right edge and the mouse wheel between pages; the cooler's slider on its own row; a footer band with the readings, Edit and Settings. The header shows only inside choices and editing. The panel opens over the place clicked, 8 pixels above the taskbar, inside the screen's work area, and keeps its bottom there while its content grows or shrinks. The Thermals panel opened from the readout has the same glass and placement. Acceptance (thermals scenario): opened nearly empty, its bottom stays above the taskbar as tiles and the slider arrive and as choices open; its colours are the Start menu skin's. |
 
 ### Lenovo laptop controls and the component shapes (S230)
@@ -48,21 +48,9 @@ GitHub issue 67 (its RTSS overlay part) and issue 171. Owner (2026-12-18), on th
 
 GitHub issue 67 (the cooler UI; its light editor, MCP bands and gear speeds, power-limit hints, connection recovery guide and keep-config parts). Owner (2026-12-18): "Focus on finishing all the cooler related issues and jump into the refactoring issue". Owner (2026-12-18), on Smart start/stop's dropdown with Off, At once and Delayed: "The UI controls are now clearer but still suboptimal", with the Alerts switches as the model (toggle + dropdown). Spec 1.214 adds THERM-45, THERM-46 and THERM-47 (docs/THERMALS.md). The release also carries the size splits of audit issues 122 and 143-147 (Help topics, Windows apps, the Start menu window, the Cooling tab, the cooler control and the thermals host), which change no behaviour.
 
-### Cooling tab curves and gears, the Maintenance order, network service memory (S224)
+### Earlier revisions (stages before S225)
 
-GitHub issue 67 (the cooler UI; its curve management, learned numbers, gear speeds and fixed-speed warning part). Owner (2026-12-17), on the Maintenance cards: "Consider swapping the Maintenace widgets so that they appear as" the order Windows Update, Windows apps, Cleanup, Startup, Services, Windows tweaks, Security check. The network service's memory growth found on the owner's PC is bounded by NET-75. Spec 1.213 adds MAINT-110, NET-75 and THERM-44 (docs/THERMALS.md).
-
-| ID | Required behavior and acceptance |
-| --- | --- |
-| MAINT-110 | Maintenance's cards are in the order Windows Update, Windows apps, Cleanup, Startup, Services, Windows tweaks, Security check; Cleanup stays the card selected when Maintenance opens. Acceptance (packaged checks): the card order follows this list and the Windows Update checks find their card first. |
-
-### THRM parity: learning inertia, the tray, Fn+Q and hotkeys (S223)
-
-GitHub issues 88 (learning follows the cooler's thermal inertia), 67 (the cooler UI; its tray part) and 66 (cooler features; its Lenovo Fn+Q takeover and hotkeys part). Owner: "THRM is open source, there is no reason our replica should not be mimicking all the logic"; new options ship off. Spec 1.212 adds THERM-40, THERM-41, THERM-42 and THERM-43 (docs/THERMALS.md). The rest of issues 66 and 67 stays open for later stages.
-
-### Earlier revisions (stages before S223)
-
-The revision sections of stages before S223 moved verbatim to [spec-history/SPECIFICATION-HISTORY.md](spec-history/SPECIFICATION-HISTORY.md)
+The revision sections of stages before S225 moved verbatim to [spec-history/SPECIFICATION-HISTORY.md](spec-history/SPECIFICATION-HISTORY.md)
 (audit issue 165). Their requirement rows stay binding there unless a later section here revises them. Index:
 
 | Section | Requirements defined there |

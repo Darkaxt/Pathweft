@@ -236,6 +236,9 @@ public partial class MainWindow
             var fill = (open.FindResource("Flyout.On") as SolidColorBrush)?.Color;
             check(open.Background == Brushes.Transparent && (open.FindResource("Palette.1C2029") as SolidColorBrush)?.Color == skin.Tint && fill == FlyoutChrome.AccentShade(skin.Dark),
                 $"QUICK-02 the panel wears the Start menu's glass and tint, active tiles in the accent's {(skin.Dark ? "light" : "dark")} shade");
+            // Readable over the glass in every style and mode (audit issue 257).
+            var ink = (open.FindResource("Palette.E8EEF6") as SolidColorBrush)?.Color;
+            check(ink == (skin.Dark ? Colors.White : Colors.Black), $"QUICK-02 the panel's text is {(skin.Dark ? "white on dark" : "black on light")} glass whatever the Start menu's style: {ink}");
             LaptopPicture((FrameworkElement)open.Content, (int)open.ActualWidth, (int)Math.Ceiling(open.ActualHeight), "quick-controls", skin.Tint);
             var grid = (UniformGrid)open.BodyForVerification;
             Button Arrow(int cell) => ((Grid)((Border)((StackPanel)grid.Children[cell]).Children[0]).Child).Children.OfType<Button>().ElementAtOrDefault(1);

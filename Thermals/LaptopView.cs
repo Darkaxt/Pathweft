@@ -431,6 +431,7 @@ internal sealed partial class LaptopView : ContentControl
 
     void OfferRestart()
     {
+        if (Window.GetWindow(this) is { IsVisible: false }) return; // Settings was closed meanwhile: the result chip and the service keep the pending restart
         // Later is the default button: Enter never restarts the PC.
         if (Choose("Restart now?", "The graphics mode changes when Windows restarts. Save your work first.", "Later", "Restart now") != 1) return;
 #if DEBUG

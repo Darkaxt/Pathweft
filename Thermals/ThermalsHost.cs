@@ -72,7 +72,7 @@ internal sealed class ThermalsHost : IDisposable
 #if DEBUG
     // Verification: the last balloon's title and text, and a reading fed without the pipe.
     internal int PollIntervalForVerification => poll.Interval;
-    internal readonly List<string> NoticesForVerification = [];
+    internal readonly List<string> NoticesForVerification = [], StayingForVerification = [];
     internal void AcceptForVerification(HardwareSnapshot s) => Accept(s);
     internal string[] MenuForVerification() { BuildMenu(); return menu.Items.Cast<ToolStripItem>().Select(i => i is ToolStripSeparator ? "-" : (i is ToolStripMenuItem { Checked: true } ? "[x] " : "") + i.Text + (i.Enabled ? "" : " (info)")).ToArray(); }
     internal void ClickMenuForVerification(string text) { BuildMenu(); menu.Items.Cast<ToolStripItem>().First(i => i.Text == text).PerformClick(); }
@@ -165,8 +165,8 @@ internal sealed class ThermalsHost : IDisposable
         }
         ObserveCoolerAccent();
         ShowTray(); // the window's icon came or went
-        // The tray (here with only the cooler accent on, too) shows the readings, so it samples them as well.
-        if (busy || !(settings.Readout || settings.Alerts || settings.Rtss || tray != null)) return;
+        // The icon or Quick controls show the readings with only the cooler accent on, too, so it samples them as well.
+        if (busy || !(settings.Readout || settings.Alerts || settings.Rtss || settings.CoolerAccent)) return;
         busy = true;
         try
         {
@@ -214,7 +214,7 @@ internal sealed class ThermalsHost : IDisposable
         long seen = settings.DrivesNotified, last = drives.LastId;
         if (last < seen) seen = 0;
         var fresh = drives.Increases.Where(e => e.Id > seen).OrderBy(e => e.Id).ToArray();
-        if (settings.Alerts) foreach (var e in fresh) Notify(DriveAlerts.Title, DriveAlerts.Text(e), ToolTipIcon.Warning);
+        if (settings.Alerts) foreach (var e in fresh) Notify(DriveAlerts.Title, DriveAlerts.Text(e), ToolTipIcon.Warning, stay: true);
         if (last != settings.DrivesNotified)
             try { ThermalsSettings.Set("drivesnotified", last.ToString(System.Globalization.CultureInfo.InvariantCulture)); settings = settings with { DrivesNotified = last }; }
             catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { }
@@ -245,13 +245,14 @@ internal sealed class ThermalsHost : IDisposable
     /// THERM-43: the cooler hotkeys' notices, on the helper's icon when there is one.
     internal void NotifyFromHotkey(string title, string text) => Notify(title, text, ToolTipIcon.None);
 
-    void Notify(string title, string text, ToolTipIcon icon)
+    void Notify(string title, string text, ToolTipIcon icon, bool stay = false)
     {
 #if DEBUG
         NoticesForVerification.Add(title + " | " + text);
+        if (stay) StayingForVerification.Add(title);
 #endif
         if (!LaunchesForVerificationOff) return;
-        if (tray != null) tray.ShowBalloonTip(10_000, title, text, icon); else TrayLink.Notice(title, text, icon);
+        if (tray != null) tray.ShowBalloonTip(10_000, title, text, icon); else TrayLink.Notice(title, text, icon, stay);
     }
 
     // ------------------------------------------------------------------ stability (THERM-07, THERM-08)
@@ -265,7 +266,7 @@ internal sealed class ThermalsHost : IDisposable
         DateTimeOffset? since = Later(settings.StabilityAck, settings.StabilityNotified);
         var fresh = stability.Since(since).Where(e => e.Serious).ToArray();
         if (settings.Alerts && settings.AlertStability && fresh.Length > 0)
-            Notify("Stability events", fresh.Length == 1 ? $"{fresh[0].Title} at {fresh[0].Time.ToLocalTime():g}." : $"{fresh.Length} since the last notice; the newest: {fresh[0].Title} at {fresh[0].Time.ToLocalTime():g}.", ToolTipIcon.Error);
+            Notify("Stability events", fresh.Length == 1 ? $"{fresh[0].Title} at {fresh[0].Time.ToLocalTime():g}." : $"{fresh.Length} since the last notice; the newest: {fresh[0].Title} at {fresh[0].Time.ToLocalTime():g}.", ToolTipIcon.Error, stay: true);
         MarkNotified();
     }
 
@@ -275,7 +276,7 @@ internal sealed class ThermalsHost : IDisposable
         if (settings.Alerts && settings.AlertStability && ev.Serious && DateTime.Now - lastStabilityNotice > TimeSpan.FromMinutes(10))
         {
             lastStabilityNotice = DateTime.Now;
-            Notify("Stability event", $"{ev.Title} at {ev.Time.ToLocalTime():g}.", ToolTipIcon.Error);
+            Notify("Stability event", $"{ev.Title} at {ev.Time.ToLocalTime():g}.", ToolTipIcon.Error, stay: true);
         }
         MarkNotified();
     }
@@ -443,6 +444,7 @@ internal sealed class ThermalsHost : IDisposable
         rtss.Dispose();
         poll.Stop(); poll.Dispose();
         quickWait?.Unregister(null); quickControls?.Dispose();
+        TrayLink.DropNotice();
         watcher?.Dispose();
         stop.Cancel();
         form?.Close(); form?.Dispose(); form = null;
