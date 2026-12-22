@@ -355,7 +355,8 @@ internal static partial class DownloadsVerification
             // Re-start, run DL-10/DL-11/DL-15 checks, and verify off removes Run key.
             await client.StartAsync();
             await RunFoldersAsync(client, profile, dlDir, fixturePort, fixtureBytes, Check);
-            await RunLinksAsync(client, links, profile, Path.GetDirectoryName(Path.GetFullPath(outJsonPath)), Check);
+            // The Add box and the Settings page need a UI thread: the MCP review's own.
+            await McpReview.Show(async _ => { await RunLinksAsync(client, links, profile, Path.GetDirectoryName(Path.GetFullPath(outJsonPath)), Check); return true; }, CancellationToken.None);
             await client.SetEnabledAsync(false);
             Check(!client.HasStartupEntry() && !await client.IsAliveAsync(), "DL-03 disabling Downloads stops service and removes test Run entry");
         }
