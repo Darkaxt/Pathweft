@@ -7,6 +7,14 @@ use crate::ffi::*;
 use crate::net;
 use std::collections::HashMap;
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
+use std::sync::atomic::{AtomicBool, Ordering};
+
+// PC-27: updated each time the adapter snapshot is refreshed.
+static TAILSCALE_PRESENT: AtomicBool = AtomicBool::new(false);
+
+pub fn tailscale_present() -> bool {
+    TAILSCALE_PRESENT.load(Ordering::Relaxed)
+}
 
 #[derive(Clone, Debug, serde::Serialize)]
 pub struct Adapter {
@@ -19,15 +27,20 @@ pub struct Adapter {
     pub addresses: Vec<IpAddr>,
 }
 
-/// Class of an adapter. Tailscale is recognised by its addresses (100.64/10,
-/// fd7a:115c:a1e0::/48); Hyper-V/WSL virtual adapters by their description
-/// unless they carry the default gateway (an external switch is the host's
-/// uplink, so it counts as physical).
+/// Class of an adapter (PC-27). Tailscale is recognised by its adapter
+/// description/alias or its own IPv6 ULA on a tunnel interface — never by
+/// 100.64.0.0/10 alone, which carriers and other VPNs also use.
 pub fn classify(if_type: u32, description: &str, alias: &str, has_gateway: bool, addresses: &[IpAddr]) -> IfClass {
     if if_type == IF_TYPE_SOFTWARE_LOOPBACK {
         return IfClass::Loopback;
     }
-    if addresses.iter().any(net::is_tailnet) {
+    let desc_lc = description.to_ascii_lowercase();
+    let alias_lc = alias.to_ascii_lowercase();
+    let is_tunnel = matches!(if_type, 53 | 131); // IF_TYPE_PROP_VIRTUAL, IF_TYPE_TUNNEL
+    if desc_lc.contains("tailscale")
+        || alias_lc.contains("tailscale")
+        || (is_tunnel && addresses.iter().any(net::is_tailscale_ula))
+    {
         return IfClass::Tailscale;
     }
     let hyperv = description.starts_with("Hyper-V Virtual Ethernet") || alias.starts_with("vEthernet");
@@ -94,6 +107,7 @@ pub fn snapshot() -> Result<Vec<Adapter>, String> {
             a = ad.Next;
         }
     }
+    TAILSCALE_PRESENT.store(out.iter().any(|a| a.class == IfClass::Tailscale), Ordering::Relaxed);
     Ok(out)
 }
 
@@ -132,6 +146,11 @@ mod tests {
         assert_eq!(classify(6, "Hyper-V Virtual Ethernet Adapter #2", "vEthernet (External)", true, &[ip("192.168.1.10")]), IfClass::Physical);
         assert_eq!(classify(6, "Intel(R) Ethernet Controller", "Ethernet", true, &[ip("192.168.1.10")]), IfClass::Physical);
         assert_eq!(classify(53, "Some VPN", "VPN", false, &[ip("10.8.0.2")]), IfClass::Other);
+        // PC-27: 100.64.0.0/10 on a carrier or unrelated VPN adapter is NOT Tailscale.
+        assert_eq!(classify(6, "Carrier Ethernet", "Ethernet", true, &[ip("100.64.12.34")]), IfClass::Physical);
+        assert_eq!(classify(53, "Other VPN Tunnel", "WorkVPN", false, &[ip("100.100.0.5")]), IfClass::Other);
+        // Tailscale's own IPv6 ULA on a tunnel adapter still identifies Tailscale even if renamed.
+        assert_eq!(classify(53, "Renamed Tunnel", "Mesh", false, &[ip("100.64.0.2"), ip("fd7a:115c:a1e0::1")]), IfClass::Tailscale);
     }
 
     #[test]

@@ -560,11 +560,14 @@ internal static class ControlDCollector
         using var store=ControlDStore.Open();
         store.SetStatus("account",JsonSerializer.Serialize(account));
         store.SetStatus("account.read",Now().ToUnixTimeSeconds().ToString(CultureInfo.InvariantCulture));
-        if(account.Endpoints.Length>0&&!account.Endpoints.Any(e=>e.Id==Settings.ControlDEndpoint)){Settings.ControlDEndpoint=account.Endpoints[0].Id;Settings.Save();}
+        // PC-26: only auto-assign the endpoint when there is exactly one; never silently pick the first of several.
+        if(account.Endpoints.Length==1&&Settings.ControlDEndpoint!=account.Endpoints[0].Id){Settings.ControlDEndpoint=account.Endpoints[0].Id;Settings.Save();}
     }
 
+    // PC-26: confirm this PC's endpoint only when saved and still present, or when the account has a single endpoint.
     internal static string MainEndpoint(ControlDAccount account)=>
-        account?.Endpoints.FirstOrDefault(e=>e.Id==Settings.ControlDEndpoint)?.Id??account?.Endpoints.FirstOrDefault()?.Id;
+        account?.Endpoints.FirstOrDefault(e=>e.Id==Settings.ControlDEndpoint)?.Id
+        ??(account?.Endpoints.Length==1?account.Endpoints[0].Id:null);
 
     // One round: plan what is missing, then read at most 16 windows, newest first. Returns the number
     // of log requests made. A failure ends the round; the next round waits for any retry time.

@@ -605,10 +605,10 @@ internal sealed partial class PerformancePanel
             catch(Exception error)when(error is Microsoft.Data.Sqlite.SqliteException or System.IO.IOException){return(Array.Empty<ControlDDecision>(),Array.Empty<(long,long)>(),(int[,])null);}
         },cancel);
         if(cancel.IsCancellationRequested||disposed)return;
-        // CTRLD-05: the network monitor's hosts over the same range name the apps per DNS name.
+        // CTRLD-05 / PC-26: join local apps only when this PC's endpoint is confirmed.
         var apps=new Dictionary<string,string>(StringComparer.OrdinalIgnoreCase);bool monitor=true;
         var groups=ControlDGroups(decisions.Take(ControlDListLimit));var lookedUp=new string[groups.Count];
-        if(decisions.Length>0)
+        if(decisions.Length>0&&main!=null)
         {
             try
             {
@@ -621,7 +621,7 @@ internal sealed partial class PerformancePanel
                 // CTRLD-12: a name no app connected to (a blocked one never leads to a connection) is matched to the
                 // app whose DNS lookup of it came within seconds of the decision. Only this PC's questions (the main
                 // endpoint); provider-only rows are never given an app.
-                var wanted=groups.Where(g=>(main==null||g.Items[0].Endpoint==main)&&!apps.ContainsKey(g.Items[0].Domain)).Select(g=>g.Items[0].Domain)
+                var wanted=groups.Where(g=>g.Items[0].Endpoint==main&&!apps.ContainsKey(g.Items[0].Domain)).Select(g=>g.Items[0].Domain)
                     .Distinct(StringComparer.OrdinalIgnoreCase).Take(ControlDLookupNames).ToArray();
                 if(wanted.Length>0&&await networkClient.RequestAsync("lookups",new{start=from/1000-LookupMatchSeconds,end=to/1000,names=wanted,detail=true},cancel) is {} looked)
                 {
@@ -632,7 +632,7 @@ internal sealed partial class PerformancePanel
                     for(int i=0;i<groups.Count;i++)
                     {
                         var g=groups[i];var d=g.Items[0];
-                        if((main!=null&&d.Endpoint!=main)||!wantedSet.Contains(d.Domain))continue;
+                        if(d.Endpoint!=main||!wantedSet.Contains(d.Domain))continue;
                         lookedUp[i]=LookupApp(d.Domain,g.Items.Select(x=>x.Type),g.Items.Select(x=>x.At/1000),byName[d.Domain].ToArray(),names);
                     }
                 }
@@ -652,8 +652,8 @@ internal sealed partial class PerformancePanel
             return new ControlDRow{At=d.At,Time=DateTimeOffset.FromUnixTimeMilliseconds(d.At).ToLocalTime().ToString(span.TotalHours>24?"ddd HH:mm:ss":"HH:mm:ss",CultureInfo.CurrentCulture),
                 Domain=d.Domain,Type=string.Join(" ",g.Items.Select(x=>x.Type).Where(t=>!string.IsNullOrEmpty(t)).Distinct().OrderBy(t=>t.Length).ThenBy(t=>t,StringComparer.Ordinal)),
                 Decision=text,Class=g.Class,Reason=g.Reason,
-                // CTRLD-10: the network monitor sees only this PC, the main endpoint; another device's questions name no app.
-                App=main!=null&&d.Endpoint!=main?"Another device":apps.GetValueOrDefault(d.Domain)??lookedUp[index]??(monitor?"Not seen by the network monitor":"Network monitor not answering"),
+                // CTRLD-10 / PC-26: join local apps only when this PC's endpoint is confirmed.
+                App=main==null?"Choose this PC's endpoint in Settings":d.Endpoint!=main?"Another device":apps.GetValueOrDefault(d.Domain)??lookedUp[index]??(monitor?"Not seen by the network monitor":"Network monitor not answering"),
                 // CTRLD-13: the provider's own trigger, identifier and category; "unavailable" where the log or the policy has none.
                 Details=ControlDDetails(d.Trigger,d.Value,policy),
                 Device=d.Endpoint==null?"":devices.GetValueOrDefault(d.Endpoint)??d.Endpoint,
@@ -743,7 +743,13 @@ internal sealed partial class PerformancePanel
         if(state.Error!=null)pills.Add(new(state.Error+(state.Retry is {} retry&&retry>DateTimeOffset.UtcNow?" · retries at "+retry.ToLocalTime().ToString("HH:mm",CultureInfo.CurrentCulture):""),"RiskHigh"));
         if(state.Pending>0)pills.Add(new($"{state.Pending:N0} windows still to read","Muted"));
         string note="";
-        if(controldChangeResult.Text!=null){pills.Add(new(controldChangeResult.Text,controldChangeResult.Tone));note=controldChangeResult.Note;}
+        var currentAccount=ControlDCollector.CachedAccount();
+        if(currentAccount?.Endpoints.Length>1&&ControlDCollector.MainEndpoint(currentAccount)==null)
+        {
+            pills.Add(new("Choose this PC's endpoint","RiskCaution"));
+            note="Multiple Control D endpoints exist; choose which one is this PC in Settings > Services > Control D to match local apps.";
+        }
+        if(controldChangeResult.Text!=null){pills.Add(new(controldChangeResult.Text,controldChangeResult.Tone));note=note.Length>0?note+" · "+controldChangeResult.Note:controldChangeResult.Note;}
         if(controldGaps.Length>0)
         {
             pills.Add(new(controldGaps.Length==1?"1 gap":$"{controldGaps.Length:N0} gaps","TransferWarn"));

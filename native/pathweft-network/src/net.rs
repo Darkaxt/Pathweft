@@ -90,18 +90,31 @@ pub fn is_loopback(ip: &IpAddr) -> bool {
     canonical(*ip).is_loopback()
 }
 
-/// Tailscale's CGNAT range 100.64.0.0/10 and ULA prefix fd7a:115c:a1e0::/48.
-pub fn is_tailnet(ip: &IpAddr) -> bool {
+/// Shared CGNAT IPv4 range 100.64.0.0/10 (RFC 6598).
+pub fn is_cgnat(ip: &IpAddr) -> bool {
     match canonical(*ip) {
         IpAddr::V4(v4) => {
             let o = v4.octets();
             o[0] == 100 && (64..=127).contains(&o[1])
         }
+        IpAddr::V6(_) => false,
+    }
+}
+
+/// Tailscale's own ULA IPv6 prefix fd7a:115c:a1e0::/48.
+pub fn is_tailscale_ula(ip: &IpAddr) -> bool {
+    match canonical(*ip) {
         IpAddr::V6(v6) => {
             let s = v6.segments();
             s[0] == 0xfd7a && s[1] == 0x115c && s[2] == 0xa1e0
         }
+        IpAddr::V4(_) => false,
     }
+}
+
+/// Tailscale's CGNAT range 100.64.0.0/10 and ULA prefix fd7a:115c:a1e0::/48.
+pub fn is_tailnet(ip: &IpAddr) -> bool {
+    is_cgnat(ip) || is_tailscale_ula(ip)
 }
 
 /// Multicast, broadcast or unspecified: never a host's own unicast address,
@@ -113,14 +126,23 @@ pub fn is_group(ip: &IpAddr) -> bool {
     }
 }
 
-/// Scope of a remote address for the Local/LAN/Internet/Tailscale split (NET-10).
+/// Scope of a remote address for the Local/LAN/Internet/Tailscale/Shared split (NET-10, PC-27).
 pub fn scope(ip: &IpAddr) -> &'static str {
+    scope_with_tailscale(ip, crate::ifaces::tailscale_present())
+}
+
+/// PC-27: 100.64.0.0/10 is "tailscale" only when a Tailscale adapter is present;
+/// otherwise it is "shared" (carrier-grade NAT or another VPN).
+pub fn scope_with_tailscale(ip: &IpAddr, tailscale_present: bool) -> &'static str {
     let ip = canonical(*ip);
     if ip.is_loopback() {
         return "local";
     }
-    if is_tailnet(&ip) {
+    if is_tailscale_ula(&ip) {
         return "tailscale";
+    }
+    if is_cgnat(&ip) {
+        return if tailscale_present { "tailscale" } else { "shared" };
     }
     match ip {
         IpAddr::V4(v4) => {
@@ -268,11 +290,14 @@ mod tests {
         assert!(is_tailnet(&ip("100.100.100.100")));
         assert!(is_tailnet(&ip("fd7a:115c:a1e0::53")));
         assert!(!is_tailnet(&ip("100.128.0.1")));
-        assert_eq!(scope(&ip("192.168.1.1")), "lan");
-        assert_eq!(scope(&ip("fe80::1")), "lan");
-        assert_eq!(scope(&ip("::ffff:8.8.8.8")), "internet");
-        assert_eq!(scope(&ip("100.64.0.10")), "tailscale");
-        assert_eq!(scope(&ip("::1")), "local");
+        assert_eq!(scope_with_tailscale(&ip("192.168.1.1"), false), "lan");
+        assert_eq!(scope_with_tailscale(&ip("fe80::1"), false), "lan");
+        assert_eq!(scope_with_tailscale(&ip("::ffff:8.8.8.8"), false), "internet");
+        // PC-27: 100.64.0.0/10 is tailscale only when a Tailscale adapter is confirmed.
+        assert_eq!(scope_with_tailscale(&ip("100.64.0.10"), true), "tailscale");
+        assert_eq!(scope_with_tailscale(&ip("100.64.0.10"), false), "shared");
+        assert_eq!(scope_with_tailscale(&ip("fd7a:115c:a1e0::53"), false), "tailscale");
+        assert_eq!(scope_with_tailscale(&ip("::1"), false), "local");
     }
 
     #[test]

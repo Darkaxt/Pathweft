@@ -41,8 +41,15 @@ public partial class SettingsWindow
         {
             var endpoints = account?.Endpoints ?? [];
             ControlDEndpointBox.ItemsSource = endpoints;
-            ControlDEndpointBox.SelectedItem = endpoints.FirstOrDefault(e => e.Id == Settings.ControlDEndpoint) ?? endpoints.FirstOrDefault();
+            // PC-26: never silently select the first of several endpoints as this PC.
+            var confirmed = endpoints.FirstOrDefault(e => e.Id == Settings.ControlDEndpoint) ?? (endpoints.Length == 1 ? endpoints[0] : null);
+            ControlDEndpointBox.SelectedItem = confirmed;
             ControlDEndpointBox.IsEnabled = endpoints.Length > 1;
+            if (endpoints.Length > 1 && confirmed == null)
+            {
+                chips.Add(new("Choose which endpoint is this PC", ServiceBrush("RiskCaution")));
+                ControlDChips.ItemsSource = chips;
+            }
         }
         finally { controlDShowing = was; }
     }
