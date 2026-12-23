@@ -66,6 +66,7 @@ internal static partial class DownloadsVerification
 
         // --- DL-23: Details pane tabs stay open over refreshes, closed pane does not fetch ---
         var panel = new PerformancePanel { DownloadsClientInstance = client };
+        panel.BuildDownloadsForVerification();
         await panel.RefreshDownloadsAsync();
         var okRow = panel.DownloadsListForVerification.Items.OfType<DownloadRow>().FirstOrDefault(r => r.Gid == gidOk);
         panel.DownloadsListForVerification.SelectedItem = okRow;

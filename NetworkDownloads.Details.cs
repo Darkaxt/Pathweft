@@ -490,6 +490,7 @@ internal sealed partial class PerformancePanel
 
 #if DEBUG
     internal bool DownloadsDetailsVisibleForVerification => downloadsDetailsPane.Visibility == Visibility.Visible;
+    internal void BuildDownloadsForVerification() => BuildDownloadsView();
     internal int ActiveDetailsTabForVerification => (int)activeDetailsTab;
     internal void SelectDetailsTabForVerification(int index) => SelectDetailsTab((DetailsTab)index);
     internal void CloseDetailsForVerification() { downloadsDetailsOpen = false; UpdateDetailsVisibility(); }

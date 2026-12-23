@@ -320,6 +320,7 @@ mod tests {
     #[test]
     fn detects_scheme_specific_auth_failures_only() {
         assert!(is_auth_failure("https", "HTTP error: 401"));
+        assert!(is_auth_failure("http", "Recoverable error: HTTP authentication failed: Authentication failed: HTTP 401"));
         assert!(!is_auth_failure("https", "HTTP error: 403"));
         assert!(!is_auth_failure("https", "530 Login incorrect"));
         assert!(is_auth_failure("ftp", "FTP error: 530 Login incorrect"));

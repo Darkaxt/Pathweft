@@ -192,9 +192,9 @@ internal static partial class DownloadsVerification
             check(failed && client.ReadSettings().Sites is [{ Host: "127.0.0.1", User: SignInFixture.User }] && RemoteCredentials.Read(DownloadsSecrets.SiteTarget("127.0.0.1")) == SignInFixture.Password && !File.ReadAllText(client.SettingsPath).Contains(SignInFixture.Password, StringComparison.Ordinal),
                 "DL-21 without a sign-in the download fails; saving one keeps the password in Credential Manager only");
             await Task.Delay(2500); // the service takes changed settings within 2 s
-            await Add(site.At("/private/file.bin"), "file.bin");
-            bool signedIn = await WaitUntilAsync(() => Task.FromResult(Is("file.bin", site.Data)), TimeSpan.FromSeconds(30));
-            check(signedIn && (await ByName("file.bin"))?.ModuleNote == "Signed in", "DL-21 a site that asks gets the saved sign-in, and the row says so: " + (await ByName("file.bin"))?.ModuleNote);
+            await Add(site.At("/private/file.bin"), "signed.bin");
+            bool signedIn = await WaitUntilAsync(() => Task.FromResult(Is("signed.bin", site.Data)), TimeSpan.FromSeconds(30));
+            check(signedIn && (await ByName("signed.bin"))?.ModuleNote == "Signed in", "DL-21 a site that asks gets the saved sign-in, and the row says so: " + (await ByName("signed.bin"))?.ModuleNote);
             await Add(site.At("/private/moved.bin"), "moved.bin");
             check(await WaitUntilAsync(() => Task.FromResult(Is("moved.bin", site.Data)), TimeSpan.FromSeconds(30)) && site.MovedAsked > 0 && site.MovedWithSignIn == 0, $"DL-21 a link that moves to another host arrives there without the sign-in (asked {site.MovedAsked} times, {site.MovedWithSignIn} with it)");
 

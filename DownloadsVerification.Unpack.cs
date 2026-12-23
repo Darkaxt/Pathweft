@@ -59,7 +59,7 @@ internal static partial class DownloadsVerification
             {
                 HttpListenerContext ctx;
                 try { ctx = await listener.GetContextAsync(); }
-                catch { return; }
+                catch (Exception ex) when (ex is HttpListenerException or ObjectDisposedException or InvalidOperationException) { return; }
                 byte[] data = ctx.Request.Url!.AbsolutePath switch
                 {
                     "/pre.zip" or "/sample.zip" or "/while-off.zip" => sampleBytes,
@@ -70,9 +70,13 @@ internal static partial class DownloadsVerification
                     "/split.zip.003" => p3,
                     _ => []
                 };
-                ctx.Response.ContentLength64 = data.Length;
-                await ctx.Response.OutputStream.WriteAsync(data);
-                ctx.Response.Close();
+                try
+                {
+                    ctx.Response.ContentLength64 = data.Length;
+                    if (ctx.Request.HttpMethod != "HEAD") await ctx.Response.OutputStream.WriteAsync(data);
+                    ctx.Response.Close();
+                }
+                catch (Exception ex) when (ex is HttpListenerException or IOException or ObjectDisposedException or InvalidOperationException) { }
             }
         });
 

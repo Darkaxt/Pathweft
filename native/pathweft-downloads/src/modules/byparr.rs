@@ -48,6 +48,8 @@ pub fn http_status(error_message: &str) -> Option<u16> {
     let lower = error_message.to_ascii_lowercase();
     let prefixes = [
         "http error:",
+        // aria2-rust on a refused sign-in: "HTTP authentication failed: Authentication failed: HTTP 401"
+        "authentication failed: http",
         "server returned error:",
         "unexpected http status code:",
         "http status",
