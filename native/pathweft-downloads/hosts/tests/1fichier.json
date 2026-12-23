@@ -189,5 +189,22 @@
       }
     ],
     "error": { "kind": "error" }
+  },
+  {
+    "name": "direct file whose owner pays for the traffic",
+    "call": "direct",
+    "url": "https://1fichier.com/?abcde12345",
+    "web": [
+      {
+        "method": "GET",
+        "url": "https://1fichier.com/?abcde12345&lg=en",
+        "headers": { "content-type": "application/octet-stream" },
+        "finalUrl": "https://a-5.1fichier.com/d1234567890",
+        "text": ""
+      }
+    ],
+    "captchas": [],
+    "waits": [],
+    "result": { "url": "https://a-5.1fichier.com/d1234567890" }
   }
 ]

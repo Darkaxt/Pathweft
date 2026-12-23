@@ -250,6 +250,9 @@ host({
     const pageUrl = `https://${url.host}/?${fid}&lg=en`;
     const res = await pw.get(pageUrl);
     if (res.gone) throw pw.gone();
+    // A file whose owner pays for its traffic is answered at once, without a page.
+    const isFile = /attachment/i.test(res.headers["content-disposition"] || "") || (res.ok && !/^(text\/|$)/i.test(res.headers["content-type"] || ""));
+    if (isFile) return { url: res.url, headers: {}, connections: 1, name: null };
     checkWebsiteErrors(res);
 
     const form = pw.forms(res.text)[0];
