@@ -67,7 +67,7 @@ internal sealed partial class PerformancePanel : StackPanel,IAsyncDisposable
             button.Click+=(_,_)=>{if(index==Network)OpenNetworkTab(0);else Select(index);};(i==Network?networkCards:cards).Children.Add(button);
         }
         Children.Add(cards);Children.Add(networkCards);
-        BuildAnalysis();BuildNetwork();BuildThermals();
+        BuildAnalysis();BuildNetwork();BuildThermals();BuildBattery();
         int density=-1;
         SizeChanged+=(_,_)=>
         {
@@ -116,7 +116,7 @@ internal sealed partial class PerformancePanel : StackPanel,IAsyncDisposable
     }
     internal void Select(int index)
     {
-        HangLog.Doing(index switch{Cpu=>"Performance: CPU",Ram=>"Performance: memory",Gpu=>"Performance: graphics",Drive=>"Performance: drive",Folder=>"Performance: folder",Network=>"Performance: network",Thermals=>"Performance: thermals",_=>"Performance: closed"});
+        HangLog.Doing(index switch{Cpu=>"Performance: CPU",Ram=>"Performance: memory",Gpu=>"Performance: graphics",Drive=>"Performance: drive",Folder=>"Performance: folder",Network=>"Performance: network",Thermals=>"Performance: thermals",Battery=>"Performance: battery",_=>"Performance: closed"});
         bool hadFocus=IsKeyboardFocusWithin;int previous=selected;
         if(index!=previous){hoverCancel?.Cancel();ClearInvestigation();Unpause();}
         selected=index;details.Visibility=index<0?Visibility.Collapsed:Visibility.Visible;
@@ -126,14 +126,15 @@ internal sealed partial class PerformancePanel : StackPanel,IAsyncDisposable
         SetDetailKind();
         for(int i=0;i<6;i++)buttons[i].Tag=i==index?"on":null;
         thermalsCard.Tag=index==Thermals?"on":null;
-        if(index==Network)ShowNetwork();else{networkCancel?.Cancel();if(!networkOnly)protectCancel?.Cancel();if(index==Thermals)ShowThermals();else if(details.Child!=analysisScroll)details.Child=analysisScroll;}
+        batteryCard.Tag=index==Battery?"on":null;
+        if(index==Network)ShowNetwork();else{networkCancel?.Cancel();if(!networkOnly)protectCancel?.Cancel();if(index==Thermals)ShowThermals();else if(index==Battery)ShowBattery();else if(details.Child!=analysisScroll)details.Child=analysisScroll;}
         MarkNetworkWidgets();
         ConfigureTable();Refresh();_ = UpdateScope();
         AnalysisChanged?.Invoke();
-        if(index>=0&&index!=Network&&index!=Thermals){if(index==Drive&&analysisView==2)analysisView=0;ChangedAnalysis();}
-        if(index<0||index is Network or Thermals){historyCancel?.Cancel();followTimer.Stop();}
+        if(index>=0&&index!=Network&&index!=Thermals&&index!=Battery){if(index==Drive&&analysisView==2)analysisView=0;ChangedAnalysis();}
+        if(index<0||index is Network or Thermals or Battery){historyCancel?.Cancel();followTimer.Stop();}
         if(index>=0&&index!=previous)Motion.Swap(details);
-        if(hadFocus){if(index>=0)table.Focus();else if(previous==Thermals)thermalsCard.Focus();else if(previous>=0)buttons[previous].Focus();}
+        if(hadFocus){if(index>=0)table.Focus();else if(previous==Thermals)thermalsCard.Focus();else if(previous==Battery)batteryCard.Focus();else if(previous>=0)buttons[previous].Focus();}
     }
     void ConfigureTable()
     {
@@ -201,7 +202,7 @@ internal sealed partial class PerformancePanel : StackPanel,IAsyncDisposable
         graphs[Drive].Set(recent.Select(x=>{var d=WindowsPerformanceCounters.ForDisk(x,diskNumber);return(x.Time,d?.Read+d?.Write);}).ToArray());
         graphs[Folder].Set(folderHistory.ToArray());
         RefreshNetworkCard();
-        if(selected<0||selected is Network or Thermals)return;
+        if(selected<0||selected is Network or Thermals or Battery)return;
         columnsButton.Visibility=selected is Cpu or Ram&&!Historical?Visibility.Visible:Visibility.Collapsed;
         processFilter.Visibility=selected is Cpu or Ram||selected==Gpu&&analysisView==2?Visibility.Visible:Visibility.Collapsed;
         UpdateNavigation();
