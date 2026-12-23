@@ -183,7 +183,9 @@ impl SiteAuthModule {
         let Some(site) = find_site(&ctx.settings.sites, host) else {
             return;
         };
-        let cred_target = OVERRIDES.site_credential(&site.host);
+        let Some(cred_target) = OVERRIDES.site_credential(&site.host) else {
+            return;
+        };
         let Some(password) = crate::win::read_credential(&cred_target) else {
             return;
         };

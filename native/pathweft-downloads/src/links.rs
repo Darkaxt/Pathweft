@@ -456,6 +456,102 @@ impl Links {
         json!({ "jobs": jobs, "notes": notes })
     }
 
+    /// DL-26: "Try again" on a failed download (`pathweft.again`).
+    pub async fn try_again(&self, gid: &str) -> Result<String, String> {
+        let status = self.rpc.tell_status(gid).await?;
+        if status["status"] != "error" {
+            return Err("Only a failed download can be tried again".into());
+        }
+        let old_opts = self.rpc.get_option(gid).await.unwrap_or_default();
+        let global_opts = self.rpc.get_global_option().await.unwrap_or_default();
+
+        // A download that came from a resolver or TorBox asks its source for a fresh link even
+        // when its one automatic DL-16 try was already used.
+        if let Some(h) = self.store().downloads.get(gid).cloned() {
+            let path = status["files"][0]["path"]
+                .as_str()
+                .map(PathBuf::from)
+                .ok_or_else(|| "The download's file path is unknown".to_string())?;
+            let (Some(dir), Some(name)) = (path.parent(), path.file_name().and_then(|n| n.to_str())) else {
+                return Err("The download's file path is unknown".into());
+            };
+            let (direct, web) = self.direct(&h.source, h.password.as_deref()).await.map_err(|(e, _)| e)?;
+            let plain = old_opts.get("follow-torrent").and_then(Value::as_str) == Some("false");
+            let mut o = preserved_download_options(&old_opts, &global_opts);
+            o.remove("header");
+            let fresh = self.engine_options(dir, name, plain, &direct, &web, &h.source);
+            for (k, v) in fresh {
+                o.insert(k, v);
+            }
+            let new_gid = self.rpc.add_uri(&[direct.url], &o).await.map_err(|e| match e {
+                CallError::Rejected(m) => plain_error(&m),
+                CallError::Uncertain(_) => "The engine's answer was lost".into(),
+            })?;
+            let _ = self.rpc.remove_download_result(gid).await;
+            {
+                let mut s = self.store();
+                s.downloads.remove(gid);
+                s.downloads.insert(new_gid.clone(), Handed { refreshed: true, ..h });
+            }
+            self.share_owned();
+            let _ = self.save();
+            let _ = self.rpc.save_session().await;
+            return Ok(new_gid);
+        }
+
+        let mut o = preserved_download_options(&old_opts, &global_opts);
+        let uris: Vec<String> = if let Some(info_hash) = status.get("infoHash").and_then(Value::as_str).filter(|s| !s.is_empty()) {
+            let mut magnet = format!("magnet:?xt=urn:btih:{info_hash}");
+            if let Some(name) = status["bittorrent"]["info"]["name"].as_str().filter(|s| !s.is_empty()) {
+                let encoded = url::form_urlencoded::byte_serialize(name.as_bytes()).collect::<String>();
+                magnet.push_str(&format!("&dn={encoded}"));
+            }
+            if let Some(tiers) = status["bittorrent"]["announceList"].as_array() {
+                for tier in tiers {
+                    for tr in tier.as_array().into_iter().flatten().filter_map(Value::as_str) {
+                        if !tr.is_empty() {
+                            let encoded = url::form_urlencoded::byte_serialize(tr.as_bytes()).collect::<String>();
+                            magnet.push_str(&format!("&tr={encoded}"));
+                        }
+                    }
+                }
+            }
+            // Preserve file selection from status if not already in options.
+            if !o.contains_key("select-file") {
+                if let Some(files) = status["files"].as_array() {
+                    let selected: Vec<String> = files
+                        .iter()
+                        .filter(|f| f["selected"] == "true")
+                        .filter_map(|f| f["index"].as_str().map(str::to_string))
+                        .collect();
+                    if !selected.is_empty() && selected.len() < files.len() {
+                        o.insert("select-file".into(), json!(selected.join(",")));
+                    }
+                }
+            }
+            vec![magnet]
+        } else {
+            let list: Vec<String> = status["files"][0]["uris"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .filter_map(|u| u["uri"].as_str().map(str::to_string))
+                .collect();
+            if list.is_empty() {
+                return Err("This download has no address to try again".into());
+            }
+            list
+        };
+
+        let new_gid = self.rpc.add_uri(&uris, &o).await.map_err(|e| match e {
+            CallError::Rejected(m) => plain_error(&m),
+            CallError::Uncertain(_) => "The engine's answer was lost".into(),
+        })?;
+        let _ = self.rpc.remove_download_result(gid).await;
+        let _ = self.rpc.save_session().await;
+        Ok(new_gid)
+    }
+
     /// Takes the job off the list. What TorBox already has stays in the account.
     pub fn remove(&self, id: &str) -> bool {
         let gone = {

@@ -163,6 +163,11 @@ impl Api {
                     "notes": notes,
                 }))
             }
+            "pathweft.again" => {
+                let gid = text("gid").ok_or("Missing download id")?;
+                let new_gid = self.links.try_again(&gid).await?;
+                Ok(json!({ "gid": new_gid }))
+            }
             "pathweft.jobs" => {
                 let mut v = self.links.view();
                 v["clicknload"] = json!(self.problem.lock().unwrap_or_else(|e| e.into_inner()).clone());

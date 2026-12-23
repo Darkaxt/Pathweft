@@ -207,7 +207,8 @@ fn read_proxy_password(settings: &Settings) -> Option<String> {
     if !settings.proxy.enabled || settings.proxy.address.trim().is_empty() {
         return None;
     }
-    win::read_credential(&testing::OVERRIDES.proxy_credential)
+    let target = testing::OVERRIDES.proxy_credential()?;
+    win::read_credential(&target)
 }
 
 fn proxy_config_from(settings: &Settings, password: Option<String>) -> Option<ProxyConfig> {
