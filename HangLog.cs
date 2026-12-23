@@ -16,7 +16,7 @@ static class HangLog
     static readonly ConcurrentQueue<(long At, string What)> steps = new();
     static readonly object gate = new();
     static Dispatcher ui;
-    static Timer timer;
+    static System.Threading.Timer timer;
     static volatile DispatcherOperation running;
     static bool asking, noted;
     static long asked, memory;
@@ -36,7 +36,7 @@ static class HangLog
         ui = dispatcher;
         ui.Hooks.OperationStarted += (_, e) => running = e.Operation;
         ui.Hooks.OperationCompleted += (_, e) => { if (ReferenceEquals(running, e.Operation)) running = null; };
-        timer = new Timer(_ => Check(), null, CheckMs, CheckMs);
+        timer = new System.Threading.Timer(_ => Check(), null, CheckMs, CheckMs);
     }
 
     static void Check()
