@@ -20,7 +20,7 @@ Owner (2026-12-23), on power plans, processor tuning and graphics overclocking: 
 - Ruling: Windows' power mode is still set by the laptop service whatever plan is active - the plan changes a moment after the mode, so leaving it out would lose it when the plan becomes Balanced - on other plans Windows makes no use of it.
 - Ruling: processor states and energy preference are written for every kind of core Windows keeps apart (efficiency classes 0 to 2), the page shows the first - a limit on one kind only would look set and not work.
 - Ruling: ranges only from the driver, not the toolkit's fallbacks (-500 to 500, -3000 to 3000 MHz) - an unknown range is no permission - cards whose driver reports none cannot be set.
-- Ruling: TUNE-07 is the last part of the stage; none of the test PCs has such a processor, so it can only be checked with fakes and says so in the release notes.
+- Ruling: TUNE-07 is a stage of its own (S245), after S240 - a feature apart from the others, on a driver of its own (PawnIO, inside the hardware service) - it ships later than the rest. None of the test PCs has such a processor: it can only be checked with fakes, and the release notes say so.
 
 ## Safety of the checks
 
