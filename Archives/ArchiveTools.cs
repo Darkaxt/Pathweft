@@ -37,7 +37,7 @@ public partial class MainWindow
     void AddArchiveOpeners(ContextMenu m, PaneView p, List<Entry> sel)
     {
         var first = sel[0];
-        if (sel.Count == 1 && !first.IsDir && Archive.IsArchiveName(first.Path) && File.Exists(first.Path))
+        if (sel.Count == 1 && !first.IsDir && Archive.IsArchiveName(first.Path) && BrowsedPath.Ask(() => File.Exists(first.Path), true))
         {
             string archive = first.Path;
             m.Items.Add(Item("Open archive", "", "", () => p.Navigate(archive)));

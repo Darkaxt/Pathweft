@@ -109,7 +109,9 @@ public partial class MainWindow
         {
             var a = Selected;
             rename.IsEnabled = retarget.IsEnabled = remove.IsEnabled = a != null;
-            note.Text = a == null ? "" : Directory.Exists(a.Target) ? $"@{a.Name} → {a.Target}" : $"@{a.Name} points to a folder that is missing or offline now: {a.Target}";
+            note.Text = a == null ? "" : $"@{a.Name} → {a.Target}";
+            if (a != null && !BrowsedPath.Ask(() => Directory.Exists(a.Target), true, there => { if (!there && Selected == a) Missing(); })) Missing(); // CORE-50
+            void Missing() => note.Text = $"@{a.Name} points to a folder that is missing or offline now: {a.Target}";
         }
 
         void Rename()

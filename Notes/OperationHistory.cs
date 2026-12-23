@@ -250,7 +250,7 @@ public partial class MainWindow
         void OpenFolder()
         {
             if (Selected?.Folder is not { } folder) return;
-            if (!Directory.Exists(folder)) { message.Text = "That folder is not there now: " + folder; return; }
+            if (!BrowsedPath.Ask(() => Directory.Exists(folder), true)) { message.Text = "That folder is not there now: " + folder; return; }
             main.active.Navigate(folder); main.active.FocusList(); Close();
         }
 

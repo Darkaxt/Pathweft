@@ -1466,7 +1466,7 @@ public partial class MainWindow : Window
         if (pattern != null) active.SelectMatching(pattern, select);
     }
 
-    void MkDir()
+    async void MkDir()
     {
         if (active.ArchiveRoot != null) { ArchiveNewFolder(active); return; }
         if (active.IsRemoteFolder) { active.RemoteNewFolder(); return; }
@@ -1482,11 +1482,12 @@ public partial class MainWindow : Window
         }
         else name = PromptDialog.Ask(this, "New folder", "Folder name", "New folder", "Create");
         if (name == null) return;
-        var path = Path.Combine(active.Dir, name);
-        bool existed = Directory.Exists(path);
-        if (Run(() => Directory.CreateDirectory(path)) && !existed)
+        var pane = active;
+        string dir = pane.Dir, path = Path.Combine(dir, name);
+        bool existed = false;
+        if (await RunSoon(() => { existed = Directory.Exists(path); Directory.CreateDirectory(path); }) && !existed)
             Remember($"new folder {name}", new UndoStep("rmdir", path)); // only while still empty
-        active.Navigate(active.Dir, name, record: false);
+        if (pane.Dir == dir) pane.Navigate(dir, name, record: false);
     }
 
     // BROWSE-11: New > Link… (and Create link… on an item): a symbolic link, hard link or junction in this folder.
@@ -1499,19 +1500,19 @@ public partial class MainWindow : Window
     }
 
     // Ctrl+N: pick a type (Explorer's own New list), then the name.
-    void NewFile()
+    async void NewFile()
     {
         if (active.ArchiveRoot != null) { ArchiveNewFile(active); return; }
         if (PaneView.IsVirtual(active.Dir)) return;
         var dialog = NewFileDialog.Ask(this, Templates());
         if (dialog == null) return;
         if (dialog.ChosenTemplate is { } template) { _ = CreateFromTemplate(template); return; }
-        string created = null;
-        Run(() => created = dialog.Create(active.Dir));
-        if (created == null) return;
-        var path = Path.Combine(active.Dir, created);
+        var pane = active;
+        string created = null, dir = pane.Dir;
+        if (!await RunSoon(() => created = dialog.Create(dir)) || created == null) return;
+        var path = Path.Combine(dir, created);
         Remember($"new file {created}", Made(path));
-        active.Navigate(active.Dir, created, record: false);
+        if (pane.Dir == dir) pane.Navigate(dir, created, record: false);
     }
 
     async void EditSelected()
@@ -1544,16 +1545,18 @@ public partial class MainWindow : Window
         var renamed = Path.Combine(Path.GetDirectoryName(entry.Path), name);
         var released = ReleasePreviews(new[] { entry.Path }); // PREVIEW-42
         if (released != null) await released;
-        bool done = Run(() =>
+        string dir = pane.Dir;
+        long stamp = 0;
+        bool done = await RunSoon(() =>
             {
-                try { RenamePath(entry.Path, name); }
+                try { RenamePath(entry.Path, name); stamp = Ferry.Stamp(renamed); }
                 catch (Exception ex) when (ex is IOException or UnauthorizedAccessException && CloudVolumes.IsTresor(entry.Path))
                 { throw new IOException(CloudVolumes.TresorOwnerOnly + "\n\n" + ex.Message, ex); } // TRES-06
             });
         if (released != null) EndPreviewHold(new[] { entry.Path });
-        if (done) Remember($"rename to {name}", new UndoStep("rename", renamed, entry.Name, Ferry.Stamp(renamed)));
+        if (done) Remember($"rename to {name}", new UndoStep("rename", renamed, entry.Name, stamp));
         if (pane.InSearch) pane.Refresh();
-        else pane.Navigate(pane.Dir, name, record: false);
+        else if (pane.Dir == dir) pane.Navigate(dir, name, record: false);
     }
 
     /// Runs a file operation, shows its error if it fails, refreshes both panes. True when it worked.
@@ -1566,6 +1569,14 @@ public partial class MainWindow : Window
         Left.Refresh(); Right.Refresh();
         RefreshDrives();
         return ok;
+    }
+
+    /// CORE-50: the same for an operation on a drive that may answer late: it runs on a worker, and a quick one still ends at once.
+    async Task<bool> RunSoon(Action a)
+    {
+        var work = BrowsedPath.Soon(() => { a(); return true; });
+        await Task.WhenAny(work);
+        return Run(() => work.GetAwaiter().GetResult());
     }
 
     void OpenTerminal()

@@ -79,6 +79,33 @@ public partial class MainWindow
             check(await Until(() => Left.Dir == slow && Left.Listed), "CORE-50: a missing folder on a slow drive ends at the nearest one that exists: " + (Left.Dir == slow));
             BrowsedPath.SlowForVerification = null;
 
+            // Rename all: names are asked together on a worker, and Rename waits for the answer.
+            {
+                string many = Directory.CreateDirectory(Path.Combine(place, "many")).FullName;
+                foreach (string name in new[] { "a.txt", "b.txt", "taken-b.txt" }) File.WriteAllText(Path.Combine(many, name), name);
+                await S1Verification.Navigate(Left, many);
+                var two = Left.Items.Where(e => e.Name is "a.txt" or "b.txt").ToList();
+                BrowsedPath.SlowForVerification = () => Thread.Sleep(900);
+                MultiRenameDialog.VerificationAnswer = d => { d.NameBox.Text = "taken-[N]"; return true; };
+                var plan = MultiRenameDialog.Ask(this, two);
+                BrowsedPath.SlowForVerification = null; MultiRenameDialog.VerificationAnswer = null;
+                check(MultiRenameDialog.VerificationWaited && plan == null && MultiRenameDialog.VerificationLast.Problem.Contains("already exists"),
+                    "CORE-50: Rename all on a slow drive waits for its answer and still refuses a name that exists: " + MultiRenameDialog.VerificationLast.Problem);
+
+                // Renaming one file: the window goes on, the new name and its Undo arrive.
+                var one = Left.Items.Single(e => e.Name == "a.txt");
+                BrowsedPath.SlowForVerification = () => Thread.Sleep(900);
+                clock.Restart();
+                RenameCommitted(Left, one, "renamed.txt");
+                held = clock.ElapsedMilliseconds;
+                BrowsedPath.SlowForVerification = null;
+                check(held < 600, $"CORE-50: renaming a file there holds the window {held} ms");
+                check(await Until(() => File.Exists(Path.Combine(many, "renamed.txt")) && undo.LastOrDefault()?.What == "rename to renamed.txt"), "CORE-50: the rename is done and can be undone");
+                Undo(undo.Last()); await undoCompletion;
+                check(File.Exists(Path.Combine(many, "a.txt")) && !File.Exists(Path.Combine(many, "renamed.txt")), "CORE-50: Undo puts the name back");
+                await S1Verification.Navigate(Left, slow);
+            }
+
             // Google Drive: no file is marked as online, so none is read unasked.
             CloudVolumes.GoogleDrivesForVerification(Path.GetPathRoot(place));
             var file = Left.Items.First(e => e.Name == "one.txt");

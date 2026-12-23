@@ -14,7 +14,8 @@ public partial class CompressDialog : Window
     readonly IReadOnlyList<string> sources; // null inside an archive: nothing there to delete afterwards
     readonly string folder, stem;
     string extension, suggested;
-    bool loading, modal;
+    bool loading, modal, closed, checking;
+    protected override void OnClosed(EventArgs e) { closed = true; base.OnClosed(e); }
 #if DEBUG
     /// Verification answers the dialog instead of a person: it sets the controls and calls Accept.
     internal static Action<CompressDialog> VerificationAnswer;
@@ -247,7 +248,7 @@ public partial class CompressDialog : Window
     void Compress_Click(object s, RoutedEventArgs e) => Accept();
 
     /// Compress: the dialog stays open, saying why, while something can't be written as asked.
-    internal void Accept()
+    internal async void Accept()
     {
         string Fail(string why) { Problem.Text = why; Problem.Visibility = Visibility.Visible; return null; }
         Problem.Visibility = Visibility.Collapsed;
@@ -257,13 +258,25 @@ public partial class CompressDialog : Window
         try { path = options.PathFor(Target(PathBox.Text)); }
         catch (Exception ex) when (ex is ArgumentException or NotSupportedException or PathTooLongException) { Fail("That isn't a valid file name or path."); return; }
         if (Path.GetFileNameWithoutExtension(path).Length == 0) { Fail("Give the archive a name."); return; }
-        if (Archive.NameTaken(path)) { Fail($"{Path.GetFileName(path)} already exists there. Choose another name."); return; }
+        // CORE-50: the drive may answer late; the dialog waits for it, not the window
+        if (checking) return;
+        checking = true;
+        bool taken, inside;
+        try
+        {
+            (taken, inside) = await BrowsedPath.Soon(() => (Archive.NameTaken(path), options.DeleteAfter
+                && sources.Any(source => Directory.Exists(source) && path.StartsWith(source.TrimEnd('\\') + "\\", StringComparison.OrdinalIgnoreCase))));
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { Fail(ex.Message); return; }
+        finally { checking = false; }
+        if (closed) return;
+        if (taken) { Fail($"{Path.GetFileName(path)} already exists there. Choose another name."); return; }
         if (Tag(SplitBox, 0L) == -1 && options.VolumeSize == 0) { Fail("Type a volume size of at least 64 KB, such as 700M or 4G."); return; }
         if (ShowBox.IsChecked != true && PasswordBox.Password != RepeatBox.Password) { Fail("The passwords don't match."); return; }
         // 7-Zip's ZIP writer takes only printable ASCII passwords (its own dialog says so); other formats take any
         if (options.Encrypted && Format == "zip" && options.Password.Any(c => c < ' ' || c > '~'))
         { Fail("A ZIP password can only use English letters, digits, spaces and symbols. Use 7z to keep this password."); return; }
-        if (options.DeleteAfter && sources.Any(source => Directory.Exists(source) && path.StartsWith(source.TrimEnd('\\') + "\\", StringComparison.OrdinalIgnoreCase)))
+        if (inside)
         { Fail("The archive can't go inside a folder that is deleted after compression."); return; }
         Settings.Compress = options.Serialize();
         Settings.Save();

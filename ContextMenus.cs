@@ -503,17 +503,18 @@ public partial class MainWindow
 
     /// Makes a folder beside the selection and moves the selection into it (one Ferry move, undoable with Ctrl+Z);
     /// the new folder is selected afterwards. An existing name is refused rather than merged into.
-    void GroupIntoFolder(PaneView p, List<Entry> sel)
+    async void GroupIntoFolder(PaneView p, List<Entry> sel)
     {
         var name = PromptDialog.Ask(this, "Group into new folder", $"Move the {(sel.Count == 1 ? "selected item" : $"{sel.Count} selected items")} into a new folder named", "New folder", "Group");
         if (string.IsNullOrWhiteSpace(name)) return;
         name = name.Trim();
         if (name.IndexOfAny(Path.GetInvalidFileNameChars()) >= 0) { MessageBox.Show(this, $"A folder name can't contain {string.Join(" ", Path.GetInvalidFileNameChars().Where(c => c >= ' '))}", "Group into new folder"); return; }
-        var folder = Path.Combine(p.Dir, name);
-        if (Directory.Exists(folder) || File.Exists(folder)) { MessageBox.Show(this, $"“{name}” already exists here.", "Group into new folder"); return; }
-        if (!Run(() => Directory.CreateDirectory(folder))) return;
+        string dir = p.Dir, folder = Path.Combine(dir, name);
+        bool taken = false;
+        if (!await RunSoon(() => { taken = Directory.Exists(folder) || File.Exists(folder); if (!taken) Directory.CreateDirectory(folder); })) return;
+        if (taken) { MessageBox.Show(this, $"“{name}” already exists here.", "Group into new folder"); return; }
         Submit(sel.Select(x => x.Path).ToList(), folder, move: true);
-        p.Navigate(p.Dir, name, record: false);
+        if (p.Dir == dir) p.Navigate(dir, name, record: false);
     }
 
     // Notepad++ path from its installer's registry entries (App Paths, then its own key), or null if not installed.

@@ -187,6 +187,7 @@ public partial class MainWindow
         int gone = 0, changed = 0, missing = 0;
         // Off the UI thread: what was changed since is set aside, names go back (all together, so names swapped among
         // themselves don't collide), deleted items come back from the Recycle Bin, each the very item that was deleted.
+        List<string> recycle = null; List<UndoStep> moved = null;
         var ready = await Task.Run(() =>
         {
             var kept = new List<UndoStep>();
@@ -206,11 +207,12 @@ public partial class MainWindow
             foreach (var s in kept.Where(s => s.Kind == "meta")) // the earlier details and dates, written back through the same handlers
                 if (!File.Exists(s.Path)) missing++;
                 else if (EmbeddedMetadata.Restore(s.Path, s.To) is { } why) { left.Add(s with { Stamp = Ferry.Stamp(s.Path) }); error ??= Path.GetFileName(s.Path) + ": " + why; }
+            recycle = kept.Where(s => s.Kind == "recycle" && Exists(s.Path)).Select(s => s.Path).ToList();
+            moved = kept.Where(s => s.Kind == "move" && Exists(s.Path)).ToList();
             return kept;
         });
         // then through the shell and through transfers (each item to its exact old path); the folders it made go last, once emptied
-        var recycle = ready.Where(s => s.Kind == "recycle" && Exists(s.Path)).Select(s => s.Path).ToList();
-        var moves = ready.Where(s => s.Kind == "move" && Exists(s.Path)).GroupBy(s => Path.GetDirectoryName(s.To)).ToList();
+        var moves = moved.GroupBy(s => Path.GetDirectoryName(s.To)).ToList();
         int waiting = (recycle.Count > 0 ? 1 : 0) + moves.Count;
         void OneDone() { if (--waiting == 0) Finish(); }
         async void Finish()
@@ -248,8 +250,7 @@ public partial class MainWindow
         {
             try
             {
-                TransferFile.RequirePlainDestination(back.Key);
-                Directory.CreateDirectory(back.Key);
+                await Task.Run(() => { TransferFile.RequirePlainDestination(back.Key); Directory.CreateDirectory(back.Key); });
                 if (Submit(back.Select(s => s.Path).ToList(), back.Key, move: true, ask: false, names: back.ToDictionary(s => s.Path, s => Path.GetFileName(s.To), StringComparer.OrdinalIgnoreCase), journal: false) is { } job)
                 {
                     // Undo never overwrites an item created at the original location since the move.

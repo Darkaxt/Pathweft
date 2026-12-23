@@ -66,10 +66,12 @@ public partial class MainWindow
         foreach (var (pane, saved) in new[] { (Left, workspace.Left), (Right, workspace.Right) })
         {
             if (saved.Tabs.Count == 0 || pane == Right && Settings.SinglePane && saved.Tabs.All(t => Right.FindTab(t) >= 0)) continue;
-            int gone = saved.Tabs.Count(t => t != PaneView.ThisPC && !PaneView.IsVirtual(t) && !RemoteAddress.IsRemote(t) && !Directory.Exists(t));
+            void Say(int count) => pane.ShowNotice($"Workspace “{workspace.Name}”: {count:N0} folder{(count == 1 ? " is" : "s are")} missing and opened at the nearest folder that exists");
+            int gone = BrowsedPath.Ask(() => saved.Tabs.Count(t => t != PaneView.ThisPC && !PaneView.IsVirtual(t) && !RemoteAddress.IsRemote(t) && !Directory.Exists(t)),
+                0, late: count => { if (count > 0) Say(count); }); // CORE-50
             pane.OpenTabSet(saved.Tabs, saved.Active, saved.Pinned, replace);
             // in the pane, which keeps it while it shows this folder (the status bar is replaced by the folder's path)
-            if (gone > 0) pane.ShowNotice($"Workspace “{workspace.Name}”: {gone:N0} folder{(gone == 1 ? " is" : "s are")} missing and opened at the nearest folder that exists");
+            if (gone > 0) Say(gone);
             missing += gone;
         }
         var target = workspace.ActivePane == "Right" && !Settings.SinglePane ? Right : Left;

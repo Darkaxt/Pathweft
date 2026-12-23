@@ -8,12 +8,16 @@ internal sealed record LenovoMachine(string Maker, string Model, string MachineT
 {
     internal bool IsLenovo => Maker.StartsWith("LENOVO", StringComparison.OrdinalIgnoreCase);
 
+#if DEBUG
     /// Set by checks: a made-up machine in place of this one.
     internal static LenovoMachine ForVerification;
+#endif
 
     internal static LenovoMachine Read()
     {
+#if DEBUG
         if (ForVerification != null) return ForVerification;
+#endif
         using var key = Registry.LocalMachine.OpenSubKey(@"HARDWARE\DESCRIPTION\System\BIOS");
         string Text(string name) => (key?.GetValue(name) as string ?? "").Trim();
         string product = Text("SystemProductName");

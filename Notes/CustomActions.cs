@@ -76,7 +76,7 @@ internal sealed class CustomAction
             var start=new ProcessStartInfo(Environment.ExpandEnvironmentVariables(Executable))
             {
                 Arguments=Expand(Arguments,paths,folder),UseShellExecute=true,
-                WorkingDirectory=Directory.Exists(work)?work:folder??"",
+                WorkingDirectory=BrowsedPath.Ask(()=>Directory.Exists(work),true)?work:folder??"", // CORE-50
             };
             Process.Start(start)?.Dispose();return null;
         }
