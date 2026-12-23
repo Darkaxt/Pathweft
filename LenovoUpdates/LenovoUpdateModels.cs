@@ -100,8 +100,9 @@ internal sealed record LenovoMachineFacts(
     {
         if (string.IsNullOrWhiteSpace(bios)) return (null, null);
         var p = BiosPrefixRx.Match(bios);
-        var v = BiosVersionRx.Match(bios);
-        if (!p.Success || !v.Success || !int.TryParse(v.Value, NumberStyles.Integer, CultureInfo.InvariantCulture, out int num))
+        // After the prefix: a ThinkPad's prefix has digits of its own (N32E T75W is version 75, not 32).
+        var v = p.Success ? BiosVersionRx.Match(bios, p.Length) : Match.Empty;
+        if (!v.Success || !int.TryParse(v.Value, NumberStyles.Integer, CultureInfo.InvariantCulture, out int num))
             return (null, null);
         return (p.Value.ToUpperInvariant(), num);
     }

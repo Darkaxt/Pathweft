@@ -100,7 +100,7 @@ public sealed class EditorWindow : Window
     {
         path = Path.GetFullPath(path);
         (string Text, string Encoding)? prepared = null;
-        if (!OwnsArchiveCopy(path)) // CORE-50: read on a worker
+        if (!OwnsArchiveCopy(path) && instance?.docs.Values.Any(d => string.Equals(d.Path, path, StringComparison.OrdinalIgnoreCase)) != true) // CORE-50: read on a worker
         {
             var (read, refused) = await BrowsedPath.Soon(() => ReadFile(path));
             if (read == null) { Refuse(refused); return; }

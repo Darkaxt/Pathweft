@@ -84,7 +84,7 @@ public partial class MainWindow
         var lastStart = t0.AddMinutes(-10);
         var allTime = BatteryReader.ComputeOnBatterySince(events, false, lastStart);
         var sinceStart = BatteryReader.ComputeOnBatterySince(events, true, lastStart);
-        check(allTime == t0.AddMinutes(-20) && sinceStart == t0.AddMinutes(-5),
+        check(allTime == t0.AddMinutes(-20) && sinceStart == lastStart,
             "LN-23 on battery since stops at adapter event and respects last-start switch");
 
         check(BatteryReader.ComputeOnBatterySince([(t0.AddMinutes(-20), false)], true, lastStart) == lastStart
@@ -96,6 +96,43 @@ public partial class MainWindow
         var blocks = BatteryReader.ParseLenovoBlocks(doc.RootElement);
         check(blocks.Length == 1 && blocks[0].TemperatureC == 32.5 && blocks[0].Manufactured == "2024-03-15" && blocks[0].FirstUsed == null,
             "LN-23 service battery block parses temperature, dates and nulls");
+    }
+
+    /// <summary>LN-23 in the Performance strip itself: no battery, no card; a battery, the card and its page.</summary>
+    async Task VerifyBatteryCard237Async(Action<bool, string> check)
+    {
+        async Task<bool> PolledUntil(Func<bool> done)
+        {
+            for (int i = 0; i < 40 && !done(); i++) { await performance.BatteryPollForVerification(); await Task.Delay(50); }
+            await Dispatcher.InvokeAsync(UpdateLayout, DispatcherPriority.ApplicationIdle);
+            return done();
+        }
+        static string[] Texts(System.Windows.Controls.Panel body) => body.Children.OfType<System.Windows.Controls.Grid>()
+            .Select(g => string.Join(": ", g.Children.OfType<System.Windows.Controls.TextBlock>().Select(t => t.Text))).ToArray();
+        var src = new FakeBatterySource();
+        performance.SetBatterySourceForVerification(src);
+        try
+        {
+            check(await PolledUntil(() => performance.BatterySnapshotForVerification?.Batteries.Length == 0) && !performance.BatteryCardShownForVerification,
+                "LN-23 a PC without a battery shows no Battery card");
+            src.Batteries = [new("bat1", 0, 80000, 76000, 5000, 20, BatteryReader.Discharging, 57000, -12500, 7500)];
+            src.Blocks = [new(32.5, "2024-03-15", "2024-04-02")];
+            src.Since = DateTime.Now.AddMinutes(-75);
+            check(await PolledUntil(() => performance.BatteryCardShownForVerification) && performance.BatteryCardForVerification == "75% | Discharging -12.50 W",
+                "LN-23 a laptop's battery gets a card in Performance: " + performance.BatteryCardForVerification);
+            performance.Select(PerformancePanel.Battery);
+            // Lenovo's own part arrives after Windows' values and never delays them.
+            await PolledUntil(() => Texts(performance.BatteryBodyForVerification).Contains("Temperature: 32.5 °C"));
+            var rows = Texts(performance.BatteryBodyForVerification);
+            check(performance.Selected == PerformancePanel.Battery && new[] { "Charge: 75%", "Time left: 2 h 5 min", "Temperature: 32.5 °C", "Health: 95.0%", "Cycle count: 20", "Manufactured: 2024-03-15", "First used: 2024-04-02" }.All(rows.Contains)
+                && rows.Any(r => r.StartsWith("On battery since: ") && r.EndsWith("(1 h 15 min)")),
+                "LN-23 the Battery page lists charge, time, temperature, health, cycles and dates: " + string.Join("; ", rows));
+            CaptureNetwork("battery-page");
+            src.Batteries = [];
+            check(await PolledUntil(() => !performance.BatteryCardShownForVerification) && performance.Selected != PerformancePanel.Battery,
+                "LN-23 a battery that is taken out closes its card and page");
+        }
+        finally { performance.SetBatterySourceForVerification(null); }
     }
 }
 #endif

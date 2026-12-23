@@ -1,5 +1,6 @@
 using System.Globalization;
 using System.Net.Http;
+using System.Runtime.InteropServices;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using System.Xml;
@@ -30,11 +31,12 @@ internal sealed class VantageCatalogSource(Func<HttpMessageHandler> handlerFacto
         string catalogUrl = $"{CatalogBaseUrl}/{machineType}_{osString}.xml";
 
         using var client = LenovoUpdateHttp.CreateClient(handlerFactory?.Invoke());
+        const string noList = "Lenovo's update catalogue has no list for this machine type and Windows version. The support site may have one.";
         string catalogXml;
         try { catalogXml = await LenovoUpdateHttp.GetStringCappedAsync(client, catalogUrl, cancel).ConfigureAwait(false); }
         catch (LenovoCatalogException ex) when (ex.Kind == LenovoCatalogErrorKind.NotFound)
         {
-            throw new LenovoCatalogException(LenovoCatalogErrorKind.NotFound, "Lenovo's update catalogue has no list for this machine type and Windows version. The support site may have one.", ex);
+            throw new LenovoCatalogException(LenovoCatalogErrorKind.NotFound, noList, ex);
         }
 
         XmlDocument catalogDoc;
@@ -59,8 +61,11 @@ internal sealed class VantageCatalogSource(Func<HttpMessageHandler> handlerFacto
 
         int total = defs.Count;
         progress?.Report((0, total));
+        // A machine type the catalogue does not know is answered with an empty list (<packages count="0" />), not with 404.
         if (total == 0)
-            return new LenovoCatalogResult([], 0, Name);
+            throw nodes is { Count: > 0 }
+                ? new LenovoCatalogException(LenovoCatalogErrorKind.Unreadable, "Lenovo's update catalogue could not be read.")
+                : new LenovoCatalogException(LenovoCatalogErrorKind.NotFound, noList);
 
         var packages = new LenovoPackage[total];
         int done = 0;
@@ -188,7 +193,9 @@ internal sealed class PcSupportCatalogSource(Func<HttpMessageHandler> handlerFac
 
         if (root is not JsonObject answer)
             throw new LenovoCatalogException(LenovoCatalogErrorKind.Unreadable, "Lenovo's support site returned an unexpected answer.");
-        if ((answer["body"] as JsonObject)?["DownloadItems"] is not JsonArray items)
+        // The site answers a machine type it does not know with no items and no product.
+        var body = answer["body"] as JsonObject;
+        if (body?["DownloadItems"] is not JsonArray items || items.Count == 0 && string.IsNullOrEmpty(body["ProductId"]?.ToString()))
             throw new LenovoCatalogException(LenovoCatalogErrorKind.NotFound, "Lenovo's support site lists nothing for this machine type.");
 
         var packages = new List<LenovoPackage>();
@@ -263,7 +270,11 @@ internal sealed class PcSupportCatalogSource(Func<HttpMessageHandler> handlerFac
         foreach (var key in osKeys)
         {
             string val = key?.ToString();
-            if (!string.IsNullOrEmpty(val) && val.StartsWith(osString, StringComparison.OrdinalIgnoreCase))
+            if (string.IsNullOrEmpty(val)) continue;
+            if (val.Equals("OS Independent", StringComparison.OrdinalIgnoreCase)) return true;
+            // "Windows 11 ARM (64-bit)" is another processor's package.
+            if (val.StartsWith(osString, StringComparison.OrdinalIgnoreCase)
+                && val.Contains(" ARM", StringComparison.OrdinalIgnoreCase) == (RuntimeInformation.OSArchitecture == Architecture.Arm64))
                 return true;
         }
         return false;

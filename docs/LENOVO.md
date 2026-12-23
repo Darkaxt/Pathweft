@@ -107,6 +107,8 @@ Rulings:
 - Ruling: a package whose dependencies element is missing is Can't tell (the toolkit: no update) - missing data is not an answer - a few more rows in All packages.
 - Ruling: the China-only warranty service is used only for the models sold there (the toolkit's list), whatever Windows' language - otherwise the lookup finds nothing.
 - Ruling: a driver list Windows does not give, or a version that cannot be compared, makes a rule Can't tell - the toolkit says no update - an update would be hidden without a word.
+- Ruling: an empty list from the update catalogue, or from the support site without a product, means the machine type is not known there - both servers answer 200, not 404 - a known type without packages gets the same message.
+- Ruling: a BIOS version is read after the four-character prefix, and a level with a wildcard after letters (N32ETA1*) is Can't tell - a ThinkPad's prefix has digits of its own - those BIOS packages have no definite state.
 - Ruling: a package of the support site that is not a program is downloaded and its folder opened - only a signed program is started - archives are unpacked by hand.
 
 Review focus: a machine type the catalogue does not know; the connection lost in the middle of a download; a package listed twice under both catalogues; a PC with two batteries or none; a value that Windows reports as unknown (-1 or 0x80000000).

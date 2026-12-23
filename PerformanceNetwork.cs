@@ -171,7 +171,7 @@ internal sealed partial class PerformancePanel
         double barMid=bar.TranslatePoint(new Point(0,bar.ActualHeight/2),row).Y;
         return barLeft>valueRight&&barMid>0&&barMid<row.ActualHeight;
     });
-    internal bool PerformanceCardsShownForVerification=>cards.Visibility==Visibility.Visible&&cards.Children.Count-(cards.Children.Contains(thermalsCard)?1:0)==5&&!cards.Children.Contains(buttons[Network]);
+    internal bool PerformanceCardsShownForVerification=>cards.Visibility==Visibility.Visible&&cards.Children.Count-(cards.Children.Contains(thermalsCard)?1:0)-(cards.Children.Contains(batteryCard)?1:0)==5&&!cards.Children.Contains(buttons[Network]);
     internal string NetworkGaugeForVerification=>$"{gaugeDown.Text}|{gaugeDownRate.Text}|{gaugeTotal.Text}|{gaugeUp.Text}|{gaugeUpRate.Text}|{networkGauge.Down}/{networkGauge.Up}";
     internal string NetworkScopesForVerification=>string.Join(" · ",networkScopeRows.Children.OfType<FrameworkElement>().Select(AutomationProperties.GetName));
     internal FrameworkElement NetworkHeaderForVerification=>(FrameworkElement)networkView.Children[0];

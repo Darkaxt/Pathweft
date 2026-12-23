@@ -20,6 +20,9 @@ internal static class LenovoUpdatesVerification
     static HttpResponseMessage OkText(string content, string mediaType = "application/xml") =>
         new(HttpStatusCode.OK) { Content = new StringContent(content, Encoding.UTF8, mediaType) };
 
+    /// Lenovo's own files start with a byte order mark.
+    static HttpResponseMessage OkMarked(string content) => OkBytes([0xEF, 0xBB, 0xBF, .. Encoding.UTF8.GetBytes(content)]);
+
     static HttpResponseMessage OkBytes(byte[] bytes) =>
         new(HttpStatusCode.OK) { Content = new ByteArrayContent(bytes) };
 
@@ -116,9 +119,11 @@ internal static class LenovoUpdatesVerification
         var handler = new FakeHandler((req, _) =>
         {
             string url = req.RequestUri.AbsoluteUri;
-            if (url == "https://download.lenovo.com/catalog/99ZZ_win11.xml") return Task.FromResult(OkText(catalogXml));
+            if (url == "https://download.lenovo.com/catalog/99ZZ_win11.xml") return Task.FromResult(OkMarked("<?xml version=\"1.0\" encoding=\"utf-8\"?>" + catalogXml));
+            if (url == "https://download.lenovo.com/catalog/9999_win11.xml") return Task.FromResult(OkMarked("<?xml version=\"1.0\" encoding=\"utf-8\"?><packages count=\"0\" />"));
+            if (url.EndsWith("/drivers?productId=9999", StringComparison.Ordinal)) return Task.FromResult(OkText("""{"message":"succeed","body":{"DownloadItems":[],"ProductId":null}}""", "application/json"));
             if (url == "https://download.lenovo.com/catalog/0000_win11.xml") return Task.FromResult(new HttpResponseMessage(HttpStatusCode.NotFound));
-            if (url == "https://download.lenovo.com/p/good.xml") return Task.FromResult(OkText(goodPkgXml));
+            if (url == "https://download.lenovo.com/p/good.xml") return Task.FromResult(OkMarked(goodPkgXml));
             if (url == "https://download.lenovo.com/p/bios.xml") return Task.FromResult(OkText(biosPkgXml));
             if (url == "https://download.lenovo.com/p/broken.xml") return Task.FromResult(OkText("<not-valid-xml"));
             if (url == "https://download.lenovo.com/p/dtd.xml") return Task.FromResult(OkText(dtdPkgXml));
@@ -134,7 +139,10 @@ internal static class LenovoUpdatesVerification
                        "Files":[{"TypeString":"EXE","URL":"https://download.lenovo.com/s/audio.exe","Size":"4.5 MB","SHA256":"AABB","Date":{"Unix":1767225600000}}]},
                       {"ID":"DS101","Title":"Old OS Only","Summary":"Win7","Category":{"Name":"Audio"},
                        "SummaryInfo":{"Version":"1.0"},"OperatingSystemKeys":["Windows 7"],
-                       "Files":[{"TypeString":"EXE","URL":"https://download.lenovo.com/s/old.exe","Size":"1 MB","SHA256":"CCDD","Date":{"Unix":1767225600000}}]}
+                       "Files":[{"TypeString":"EXE","URL":"https://download.lenovo.com/s/old.exe","Size":"1 MB","SHA256":"CCDD","Date":{"Unix":1767225600000}}]},
+                      {"ID":"DS102","Title":"Another processor","Summary":"ARM","Category":{"Name":"Audio"},
+                       "SummaryInfo":{"Version":"1.0"},"OperatingSystemKeys":["Windows 11 ARM (64-bit)"],
+                       "Files":[{"TypeString":"EXE","URL":"https://download.lenovo.com/s/arm.exe","Size":"1 MB","SHA256":"EEFF","Date":{"Unix":1767225600000}}]}
                     ]}}
                     """;
                 return Task.FromResult(OkText(json, "application/json"));
@@ -155,6 +163,15 @@ internal static class LenovoUpdatesVerification
         check(gotNotFound, "LN-19 unknown machine type (404) throws NotFound");
 
         var pcSupport = new PcSupportCatalogSource(() => handler);
+        async Task<LenovoCatalogErrorKind?> Kind(ILenovoCatalogSource source)
+        {
+            try { await source.GetPackagesAsync("9999", LenovoOs.Windows11, facts, null, default); return null; }
+            catch (LenovoCatalogException ex) { return ex.Kind; }
+        }
+        check(await Kind(vantage) == LenovoCatalogErrorKind.NotFound && await Kind(pcSupport) == LenovoCatalogErrorKind.NotFound,
+            "LN-19 a machine type answered with an empty list is said to be missing from the catalogue, in both sources");
+        check(LenovoMachineFacts.ParseBios("N32ET75W") == ("N32E", 75) && LenovoMachineFacts.ParseBios("ZZCN40WW") == ("ZZCN", 40) && LenovoMachineFacts.ParseBios("N32ETA1*").Version == null,
+            "LN-20 a BIOS version is read after its prefix, which can have digits of its own");
         var supRes = await pcSupport.GetPackagesAsync("99ZZ", LenovoOs.Windows11, facts, null, default);
         check(supRes.Packages.Length == 1 && supRes.Packages[0].Id == "DS100" && supRes.Packages[0].State == LenovoPackageState.None,
             $"LN-19 support site JSON filters by OS and returns version-only packages (got {supRes.Packages.Length})");
@@ -307,6 +324,7 @@ internal static class LenovoUpdatesVerification
         await view.SearchTaskForVerification;
         check(view.TabCountsForVerification.SequenceEqual(["2", "2", "0"]) && view.RowCountForVerification == 2,
             $"LN-21 LenovoUpdatesView shows its tabs and counts ({string.Join(",", view.TabCountsForVerification)})");
+        System.Windows.Application.Current.Windows.OfType<MainWindow>().First().RenderThemeCaptures(view, 900, 420, "lenovo-updates");
         view.Retire();
     }
 }

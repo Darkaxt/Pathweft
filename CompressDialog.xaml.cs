@@ -258,6 +258,11 @@ public partial class CompressDialog : Window
         try { path = options.PathFor(Target(PathBox.Text)); }
         catch (Exception ex) when (ex is ArgumentException or NotSupportedException or PathTooLongException) { Fail("That isn't a valid file name or path."); return; }
         if (Path.GetFileNameWithoutExtension(path).Length == 0) { Fail("Give the archive a name."); return; }
+        if (Tag(SplitBox, 0L) == -1 && options.VolumeSize == 0) { Fail("Type a volume size of at least 64 KB, such as 700M or 4G."); return; }
+        if (ShowBox.IsChecked != true && PasswordBox.Password != RepeatBox.Password) { Fail("The passwords don't match."); return; }
+        // 7-Zip's ZIP writer takes only printable ASCII passwords (its own dialog says so); other formats take any
+        if (options.Encrypted && Format == "zip" && options.Password.Any(c => c < ' ' || c > '~'))
+        { Fail("A ZIP password can only use English letters, digits, spaces and symbols. Use 7z to keep this password."); return; }
         // CORE-50: the drive may answer late; the dialog waits for it, not the window
         if (checking) return;
         checking = true;
@@ -271,11 +276,6 @@ public partial class CompressDialog : Window
         finally { checking = false; }
         if (closed) return;
         if (taken) { Fail($"{Path.GetFileName(path)} already exists there. Choose another name."); return; }
-        if (Tag(SplitBox, 0L) == -1 && options.VolumeSize == 0) { Fail("Type a volume size of at least 64 KB, such as 700M or 4G."); return; }
-        if (ShowBox.IsChecked != true && PasswordBox.Password != RepeatBox.Password) { Fail("The passwords don't match."); return; }
-        // 7-Zip's ZIP writer takes only printable ASCII passwords (its own dialog says so); other formats take any
-        if (options.Encrypted && Format == "zip" && options.Password.Any(c => c < ' ' || c > '~'))
-        { Fail("A ZIP password can only use English letters, digits, spaces and symbols. Use 7z to keep this password."); return; }
         if (inside)
         { Fail("The archive can't go inside a folder that is deleted after compression."); return; }
         Settings.Compress = options.Serialize();

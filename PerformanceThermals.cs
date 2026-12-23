@@ -114,8 +114,8 @@ internal sealed partial class PerformancePanel
         bool shown=now!=null;
         if(shown!=cards.Children.Contains(thermalsCard))
         {
-            if(shown)cards.Children.Add(thermalsCard);else{cards.Children.Remove(thermalsCard);thermalsLine.Clear();thermalsLineLoaded=false;coolerRefused=false;if(selected==Thermals)Select(-1);}
-            cards.Columns=shown?6:5;
+            if(shown){int battery=cards.Children.IndexOf(batteryCard);cards.Children.Insert(battery<0?cards.Children.Count:battery,thermalsCard);}else{cards.Children.Remove(thermalsCard);thermalsLine.Clear();thermalsLineLoaded=false;coolerRefused=false;if(selected==Thermals)Select(-1);}
+            cards.Columns=cards.Children.Count;
         }
         if(!shown){Refresh();return;}
         var r=now.Reading;var settings=ThermalsSettings.Read();

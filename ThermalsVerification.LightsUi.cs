@@ -275,7 +275,7 @@ public partial class MainWindow
         }
     }
 
-    void RenderThemeCaptures(FrameworkElement element, int width, int height, string name)
+    internal void RenderThemeCaptures(FrameworkElement element, int width, int height, string name)
     {
         var (native, mode) = (Settings.NativeTheme, Settings.NativeMode);
         try

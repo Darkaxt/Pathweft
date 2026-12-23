@@ -110,7 +110,7 @@ internal static class LenovoUpdateHttp
     {
         using var resp = await SendGetAsync(client, url, cancel, referrer).ConfigureAwait(false);
         if (resp.Content.Headers.ContentLength is long len && len > maxBytes)
-            throw new LenovoCatalogException(LenovoCatalogErrorKind.Unreadable, "Response exceeded the 8 MB limit.");
+            throw new LenovoCatalogException(LenovoCatalogErrorKind.Unreadable, "Lenovo's answer is larger than Pathweft reads.");
 
         await using var stream = await resp.Content.ReadAsStreamAsync(cancel).ConfigureAwait(false);
         using var ms = new MemoryStream();
@@ -122,10 +122,11 @@ internal static class LenovoUpdateHttp
             if (read == 0) break;
             total += read;
             if (total > maxBytes)
-                throw new LenovoCatalogException(LenovoCatalogErrorKind.Unreadable, "Response exceeded the 8 MB limit.");
+                throw new LenovoCatalogException(LenovoCatalogErrorKind.Unreadable, "Lenovo's answer is larger than Pathweft reads.");
             ms.Write(buffer, 0, read);
         }
-        return Encoding.UTF8.GetString(ms.GetBuffer(), 0, (int)ms.Length);
+        // Lenovo's catalogue and package files start with a byte order mark, which the XML reader refuses as text.
+        return Encoding.UTF8.GetString(ms.GetBuffer(), 0, (int)ms.Length).TrimStart('\uFEFF');
     }
 
     /// One read of an answer's body: HttpClient's own limit ends with the headers, so a connection that goes quiet is given up here.

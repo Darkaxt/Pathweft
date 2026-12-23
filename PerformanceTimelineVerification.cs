@@ -248,6 +248,12 @@ internal sealed partial class PerformancePanel
         table.SelectedItem=row;table.ScrollIntoView(row);
         await Dispatcher.InvokeAsync(table.UpdateLayout,DispatcherPriority.ApplicationIdle);
         var container=(System.Windows.Controls.ListViewItem)table.ItemContainerGenerator.ContainerFromItem(row);
+        // The live sampler can move the unpinned row out of view between the scroll and this lookup.
+        for(int i=0;i<20&&container==null;i++)
+        {
+            table.ScrollIntoView(row);await Dispatcher.InvokeAsync(table.UpdateLayout,DispatcherPriority.ApplicationIdle);
+            container=(System.Windows.Controls.ListViewItem)table.ItemContainerGenerator.ContainerFromItem(row);
+        }
         check(container!=null,"Pinned process has a rendered row for the mouse action");
         container.RaiseEvent(new MouseButtonEventArgs(Mouse.PrimaryDevice,0,MouseButton.Left){RoutedEvent=Mouse.MouseUpEvent});
         check(row.Pinned,"Actual row mouse-up pins the process through the normal table handler");

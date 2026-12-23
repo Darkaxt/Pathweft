@@ -55,6 +55,7 @@ public partial class MainWindow
             string settingsText = File.Exists(ThermalsSettings.FilePath) ? File.ReadAllText(ThermalsSettings.FilePath) : "";
             check(foundHandler.Requests == 1 && about.WarrantyTextForVerification.Contains("2025-01-01") && !settingsText.Contains("FAKE-SN-001"),
                 "LN-24 warranty found shows dates and never writes serial number to settings");
+            RenderThemeCaptures(about, 560, 330, "laptop-about");
 
             var notFound = await LenovoWarranty.LookupAsync("FAKE-SN-001", "82XX", false,
                 new FakeWarrantyHandler(_ => new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent("{\"code\":1}", Encoding.UTF8, "application/json") }));

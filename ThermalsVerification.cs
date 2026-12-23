@@ -414,6 +414,7 @@ public partial class MainWindow
             await Until(() => performance.CpuSubtitleForVerification.StartsWith("90°C · ") && performance.GpuSubtitleForVerification.StartsWith("86°C · "), 4000);
             check(performance.CpuSubtitleForVerification.StartsWith("90°C · ") && performance.GpuSubtitleForVerification.StartsWith("86°C · "),
                 "THERM-10 the CPU and GPU cards show their temperatures in their subtitles: " + performance.CpuSubtitleForVerification + " / " + performance.GpuSubtitleForVerification);
+            await VerifyBatteryCard237Async(check);
             OpenThermals("page");
             check(await Until(() => performance.Selected == PerformancePanel.Thermals && performance.ThermalsViewForVerification != null), "THERM-06 the page request opens Performance, Thermals in Pathweft's window");
             var view = performance.ThermalsViewForVerification;

@@ -205,12 +205,14 @@ internal sealed class LenovoUpdatesView : Grid
         Render();
     }
 
-    void ChooseFolder()
+    async void ChooseFolder()
     {
+        string folder = await Task.Run(settings.EffectiveDownloadFolder); // it may be on a slow drive
+        if (disposed) return;
         var dialog = new Microsoft.Win32.OpenFolderDialog
         {
             Title = "Choose the folder for Lenovo update packages",
-            InitialDirectory = settings.EffectiveDownloadFolder(),
+            InitialDirectory = folder,
         };
         if (dialog.ShowDialog(Window.GetWindow(this)) == true)
         {
@@ -517,10 +519,9 @@ internal sealed class LenovoUpdatesView : Grid
                 bar.IsIndeterminate = p.Total <= 0;
                 if (p.Total > 0) bar.Value = Math.Min(100, p.Received * 100.0 / p.Total);
             });
-            string folder = settings.EffectiveDownloadFolder();
             var token = stop.Token;
             // Off the window's thread from its first step: the folder may be on a slow drive.
-            var (path, sha) = await Task.Run(() => LenovoUpdateDownloader.DownloadAsync(pkg, folder, progress, token, HandlerForDownload()));
+            var (path, sha) = await Task.Run(() => LenovoUpdateDownloader.DownloadAsync(pkg, settings.EffectiveDownloadFolder(), progress, token, HandlerForDownload()));
             downloaded[pkg.HideKey] = (path, sha);
             if (!disposed) status.Text = $"Downloaded {pkg.Title} to {path}.";
         }
