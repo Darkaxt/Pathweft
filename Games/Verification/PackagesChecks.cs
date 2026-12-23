@@ -267,6 +267,9 @@ internal static class PackagesChecks
         BinaryPrimitives.WriteUInt16BigEndian(chd.AsSpan(MapAt + 10), ChdImage.Crc16Ccitt(map));
         chd[MapAt + 12] = 12; chd[MapAt + 13] = 1; chd[MapAt + 14] = 1;
         body.CopyTo(chd, MapAt + 16);
+        var counted = new GameStream(new MemoryStream(chd, false), CancellationToken.None);
+        check(ChdImage.TooLargeForAPicture(counted) && counted.Used <= 64 && !ChdImage.TooLargeForAPicture(Mem(ChdHeader(256, 0, 1800L << 20, 128, 0, Hunk, 2048))) && !ChdImage.TooLargeForAPicture(Mem(new byte[256])),
+            "CHD: a list leaves a DVD's image alone after its header; one of a PSP disc's size is read");
         long started = Environment.TickCount64;
         var image = ChdImage.TryOpen(Mem(chd));
         long took = Environment.TickCount64 - started;

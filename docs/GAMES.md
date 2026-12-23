@@ -23,6 +23,7 @@ What rom-properties 2.9 has: titles for nearly every console below, icons for 3D
 - Ruling: no keys are shipped or asked for - what an encrypted file hides stays hidden, and the card says so.
 - Ruling: a CHD image is read up to about 10 GB in hunks of 4,096 bytes (a map of 10 MB) - larger maps would use up what may be read of one file - such an image keeps its earlier view.
 - Ruling: in an archive a Dreamcast `.cue` set shows no card - which track holds the game stands in the sheet, and unpacking it first is not worth it - a `.gdi` set, and a `.cue` in a folder, do show it.
+- Ruling: in an archive a lone `.md`, `.bin`, `.iso` or `.img` counts as a game only when its size is whole blocks (512 or 2,352 bytes) - nearly every README.md is told apart without unpacking - a trimmed dump of odd size shows no card there.
 - Ruling: lists read only types whose readers can give a picture, and keep the small pictures within 64 MB - enlarged ones took up to 790 MB for one folder - after more than that a folder is read again.
 - Ruling: covers from the internet, No-Intro and Redump names, columns and search are later work.
 

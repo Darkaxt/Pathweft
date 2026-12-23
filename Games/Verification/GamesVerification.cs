@@ -87,6 +87,9 @@ public partial class MainWindow
     {
         static BitmapSource Icon() { var b = BitmapSource.Create(48, 48, 96, 96, PixelFormats.Bgra32, null, new byte[48 * 48 * 4], 48 * 4); b.Freeze(); return b; }
         long one = new GameImages(Icon(), null).Bytes;
+        var wide = BitmapSource.Create(144, 80, 96, 96, PixelFormats.Bgra32, null, new byte[144 * 80 * 4], 144 * 4); wide.Freeze();
+        var images = new GameImages(wide, null);
+        check(images.Row.PixelWidth == 48 && ReferenceEquals(images.Row, images.Row) && images.Bytes > new GameImages(null, null).Bytes + 144 * 80 * 4, "GAME-08: a larger icon is made smaller once for the rows, and counted");
         var cache = new PictureCache(one * 100);
         long most = 0;
         for (int i = 0; i < 1000; i++) { cache.Add("file " + i, new(Icon(), null)); cache.Get("file 0"); most = Math.Max(most, cache.Bytes); }

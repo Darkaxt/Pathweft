@@ -34,7 +34,8 @@ internal static class GameFiles
     internal static bool MayHavePicture(string path) => Pictured.Contains(Path.GetExtension(path)) && IsGameName(path);
 
     /// The game a file holds, or null. A file that only looks like one, a damaged one and one that asks for too much give null too.
-    internal static GameInfo Read(string path, CancellationToken cancel)
+    /// forPicture: for a list, which leaves alone what would cost much and give no picture.
+    internal static GameInfo Read(string path, CancellationToken cancel, bool forPicture = false)
     {
         string file = path;
         if (Sheets.Contains(Path.GetExtension(path)))
@@ -43,7 +44,8 @@ internal static class GameFiles
             if (file == null) return null;
         }
         using var stream = new FileStream(file, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete, 4096, FileOptions.RandomAccess);
-        return Read(new GameStream(stream, cancel), Path.GetFileName(path));
+        var bytes = new GameStream(stream, cancel);
+        return forPicture && ChdImage.TooLargeForAPicture(bytes) ? null : Read(bytes, Path.GetFileName(path));
     }
 
     /// name: the file's own name; its extension chooses the readers.

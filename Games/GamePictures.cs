@@ -70,10 +70,10 @@ internal static class GamePictures
 #if DEBUG
                 Interlocked.Increment(ref ReadsForVerification);
 #endif
-                var read = GameFiles.Read(entry.Path, cancel);
+                var read = GameFiles.Read(entry.Path, cancel, forPicture: true);
                 known.Add(key, game = new(Small(Bitmap(read?.Icon)), Small(Bitmap(read?.Banner))));
             }
-            var picture = Fit(size > 32 ? game.Banner ?? game.Icon : game.Icon, size > 32 ? size : 48);
+            var picture = size > 32 ? Fit(game.Banner ?? game.Icon, size) : game.Row;
             if (picture != null) own.AddOrUpdate(picture, known);
             return picture;
         }
@@ -92,8 +92,10 @@ internal static class GamePictures
 internal sealed record GameImages(BitmapSource Icon, BitmapSource Banner)
 {
     static long Of(BitmapSource b) => b == null ? 0 : (long)b.PixelWidth * b.PixelHeight * 4;
+    /// For a list's row: the same object each time, so that a row shown again is not set again.
+    internal BitmapSource Row { get; } = GamePictures.Fit(Icon, 48);
     /// With the key and the objects around it, so that files without a picture count too.
-    internal long Bytes { get; } = 1024 + Of(Icon) + Of(Banner);
+    internal long Bytes => 1024 + Of(Icon) + Of(Banner) + (ReferenceEquals(Row, Icon) ? 0 : Of(Row));
 }
 
 /// Bounded by bytes, as Thumbnails is: over the budget the least recently used go until a quarter of it is free.
