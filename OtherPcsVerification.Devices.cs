@@ -436,7 +436,7 @@ public partial class MainWindow
                         if (idA != null)
                         {
                             using var cts = new CancellationTokenSource(3000);
-                            await c12.RequestAsync("lamps_device", new { id = idA, on = true }, cts.Token);
+                            await c12.RequestAsync("lamps_set", new { id = idA, on = true }, cts.Token);
                         }
                         // Remove A, leaving only B
                         File.WriteAllText(lampsState, """
@@ -445,10 +445,9 @@ public partial class MainWindow
                               {"path":"fake-lamp-b","vid":4617,"pid":1,"name":"Strip","kind":"chassis","lamps":[{"x_um":0,"y_um":0}]}
                             ]}
                             """);
-                        using (var cts = new CancellationTokenSource(3000))
-                            await c12.RequestAsync("lamps_refresh", null, cts.Token);
+                        await Task.Delay(5300); // the service looks for devices at most every 5 s
                         JsonElement? stAfter = null;
-                        using (var cts = new CancellationTokenSource(3000))
+                        using (var cts = new CancellationTokenSource(6000))
                             stAfter = await c12.RequestAsync("lamps_status", null, cts.Token);
                         bool bNotTaken = stAfter is { } r2 && r2.TryGetProperty("devices", out var d2)
                             && d2.EnumerateArray().Where(x => x.GetProperty("connected").GetBoolean()).All(x => !x.GetProperty("on").GetBoolean());
