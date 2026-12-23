@@ -76,7 +76,7 @@ public partial class MainWindow
             menu.Items.Add(new Separator());
             menu.Items.Add(Item("Rename…", "", "", () => RenameCollection(c)));
             menu.Items.Add(Item("Forget missing items", "", "", () => ForgetMissing(c)));
-            menu.Items.Add(Item("Remove collection", "", "", () => { Collections.Store.Remove(c); Status.Text = $"Removed collection “{c.Name}” (no files were touched)"; }));
+            menu.Items.Add(Item("Remove collection", "", "", () => { Status.Text = Collections.Store.Remove(c) ?? $"Removed collection “{c.Name}” (no files were touched)"; }));
             button.ContextMenu = menu;
             CollectionList.Children.Add(button);
         }
@@ -96,7 +96,7 @@ public partial class MainWindow
         if (name == null || name == c.Name) return;
         name = name.Trim();
         if (name.Length == 0 || Collections.Find(name) is { } other && other != c) { Status.Text = $"A collection named “{name}” already exists"; return; }
-        Collections.Store.Put(new FileCollection { Name = name, Items = c.Items }, c);
+        if (Collections.Store.Put(new FileCollection { Name = name, Items = c.Items }, c) is { } error) Status.Text = error;
     }
 
     async void ForgetMissing(FileCollection c)
@@ -104,7 +104,8 @@ public partial class MainWindow
         // offline members (their drive or share is not connected) stay: they are not known to be gone
         var gone = await Task.Run(() => c.Items.Where(p => Path.GetPathRoot(p) is { Length: > 0 } root && Directory.Exists(root) && !File.Exists(p) && !Directory.Exists(p)).ToList());
         int removed = Collections.Remove(c.Name, gone);
-        Status.Text = removed == 0 ? $"Every item of “{c.Name}” is still there (or on a drive not connected now)" : $"Forgot {removed:N0} missing item(s) of “{c.Name}”";
+        Status.Text = Collections.Store.LoadError is { } err && Collections.Store.HasUnsavedChanges ? "Not saved yet: " + err
+            : removed == 0 ? $"Every item of “{c.Name}” is still there (or on a drive not connected now)" : $"Forgot {removed:N0} missing item(s) of “{c.Name}”";
     }
 
     /// The item menu's Add to collection submenu: each collection, then New collection….
@@ -115,7 +116,7 @@ public partial class MainWindow
         foreach (var saved in Collections.All)
         {
             var name = saved.Name;
-            menu.Items.Add(Item(name, "\uE8F1", "", () => { int n = Collections.Add(name, paths); Status.Text = n == 0 ? $"Already in “{name}”" : $"Added {n:N0} item(s) to “{name}”"; }));
+            menu.Items.Add(Item(name, "\uE8F1", "", () => { int n = Collections.Add(name, paths); Status.Text = Collections.Store.HasUnsavedChanges ? $"Not saved yet: {Collections.Store.LoadError}" : n == 0 ? $"Already in “{name}”" : $"Added {n:N0} item(s) to “{name}”"; }));
         }
         if (Collections.All.Count > 0) menu.Items.Add(new Separator());
         menu.Items.Add(Item("New collection…", "", "", () => NewCollection(paths)));
@@ -128,14 +129,14 @@ public partial class MainWindow
         if (string.IsNullOrEmpty(name)) return;
         bool existed = Collections.Find(name) != null;
         int n = Collections.Add(name, paths);
-        Status.Text = existed ? $"Added {n:N0} item(s) to “{name}”" : $"Created collection “{name}” with {n:N0} item(s)";
+        Status.Text = Collections.Store.HasUnsavedChanges ? $"Not saved yet: {Collections.Store.LoadError}" : existed ? $"Added {n:N0} item(s) to “{name}”" : $"Created collection “{name}” with {n:N0} item(s)";
     }
 
     void RemoveFromCollection(PaneView p, List<Entry> sel)
     {
         if (p.ShownCollection is not { } name) return;
         int n = Collections.Remove(name, sel.Select(e => e.Path));
-        Status.Text = $"Removed {n:N0} item(s) from “{name}” (the files were not touched)";
+        Status.Text = Collections.Store.HasUnsavedChanges ? $"Not saved yet: {Collections.Store.LoadError}" : $"Removed {n:N0} item(s) from “{name}” (the files were not touched)";
     }
 
     // The Drop bin's Save as collection: what it holds now, kept after the session.

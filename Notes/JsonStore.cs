@@ -3,53 +3,105 @@ using System.Text.Json;
 
 namespace FileExplorer;
 
-/// S22 / PC-04: the side files the workflow features keep (workspaces.json, collections.json, aliases.json,
-/// history.json, saved-searches.json, actions.json), read once and written whole to a temporary file that
-/// then replaces the old one. Distinguishes missing from unreadable: while a file cannot be read, nothing
-/// is written over it; changes are held in memory and merged once the file can be read. A damaged file is
-/// copied aside as .bad before a new one is written.
-internal sealed class JsonStore<T> where T : class
+internal interface IJsonFlushable
+{
+    bool HasUnsavedChanges { get; }
+    string TryFlush();
+}
+
+// PC-04: one shared timer across all JSON stores retries held changes every 5 seconds,
+// and App.Exit calls FlushAll() once more before Pathweft closes.
+internal static class JsonStoreRegistry
+{
+    static readonly object gate = new();
+    static readonly HashSet<IJsonFlushable> pending = new();
+    static Timer timer;
+
+    internal static void Track(IJsonFlushable store)
+    {
+        lock (gate)
+        {
+            pending.Add(store);
+            timer ??= new Timer(_ => FlushAll(), null, TimeSpan.FromSeconds(5), TimeSpan.FromSeconds(5));
+        }
+    }
+
+    internal static void Untrack(IJsonFlushable store)
+    {
+        lock (gate)
+        {
+            pending.Remove(store);
+            if (pending.Count == 0) { timer?.Dispose(); timer = null; }
+        }
+    }
+
+    internal static void FlushAll()
+    {
+        IJsonFlushable[] snapshot;
+        lock (gate) snapshot = pending.ToArray();
+        foreach (var store in snapshot)
+        {
+            store.TryFlush();
+            if (!store.HasUnsavedChanges) Untrack(store);
+        }
+    }
+
+    internal static int PendingStoreCount { get { lock (gate) return pending.Count; } }
+}
+
+/// PC-04: shared reading, holding, merging, backup (.bad..bad5) and atomic writing for JSON stores.
+internal sealed class JsonDocumentStore<TDoc> : IJsonFlushable where TDoc : class
 {
     static readonly JsonSerializerOptions defaultJson = new() { WriteIndented = true };
     readonly Func<string> path;
-    readonly Func<List<T>, List<T>> clean;
+    readonly Func<TDoc> createEmpty;
+    readonly Func<TDoc, TDoc> clean;
+    readonly Func<TDoc, TDoc> clone;
     readonly JsonSerializerOptions options;
     readonly bool watchExternal;
-    readonly List<Action<List<T>>> pending = new();
-    List<T> all;
+    readonly List<Action<TDoc>> pending = new();
+    TDoc doc;
     bool baselineKnown;
     DateTime loadedStamp;
 
     internal event Action Changed;
     internal string LoadError { get; private set; }
-    internal bool HasUnsavedChanges => pending.Count > 0;
+    public bool HasUnsavedChanges => pending.Count > 0;
     internal bool IsBaselineKnown => baselineKnown;
 
-    internal JsonStore(Func<string> path, Func<List<T>, List<T>> clean = null, JsonSerializerOptions options = null, bool watchExternal = false)
+    internal JsonDocumentStore(
+        Func<string> path,
+        Func<TDoc> createEmpty,
+        Func<TDoc, TDoc> clean,
+        Func<TDoc, TDoc> clone,
+        JsonSerializerOptions options = null,
+        bool watchExternal = false)
     {
         this.path = path;
-        this.clean = clean ?? (list => list);
+        this.createEmpty = createEmpty;
+        this.clean = clean;
+        this.clone = clone;
         this.options = options ?? defaultJson;
         this.watchExternal = watchExternal;
     }
 
     internal string FilePath => path();
 
-    internal IReadOnlyList<T> All
+    internal TDoc Current
     {
         get
         {
-            if (baselineKnown && all != null)
+            if (baselineKnown && doc != null)
             {
                 if (watchExternal)
                 {
                     var stamp = File.Exists(FilePath) ? File.GetLastWriteTimeUtc(FilePath) : default;
                     if (stamp != loadedStamp) TryLoadBaseline();
                 }
-                return all;
+                return doc;
             }
             TryLoadBaseline();
-            return all ??= new();
+            return doc ??= createEmpty();
         }
     }
 
@@ -59,158 +111,103 @@ internal sealed class JsonStore<T> where T : class
         LoadError = null;
         try
         {
-            if (!File.Exists(file))
-            {
-                baselineKnown = true;
-                loadedStamp = default;
-                var list = new List<T>();
-                ApplyPending(list);
-                all = clean(list.Where(x => x != null).ToList());
-                if (pending.Count > 0) FlushLoaded();
-                return true;
-            }
-
-            string text = File.ReadAllText(file);
-            var parsed = JsonSerializer.Deserialize<List<T>>(text, options) ?? new();
+            if (!File.Exists(file)) return FinishEmpty();
+            var parsed = JsonSerializer.Deserialize<TDoc>(File.ReadAllText(file), options) ?? createEmpty();
             baselineKnown = true;
             loadedStamp = File.GetLastWriteTimeUtc(file);
-            var merged = clean(parsed.Where(x => x != null).ToList());
+            var merged = clean(parsed);
             if (pending.Count > 0)
             {
-                ApplyPending(merged);
-                all = clean(merged.Where(x => x != null).ToList());
+                foreach (var op in pending) op(merged);
+                doc = clean(merged);
                 FlushLoaded();
             }
-            else
-            {
-                all = merged;
-            }
+            else doc = merged;
             return true;
         }
-        catch (Exception ex) when (ex is FileNotFoundException or DirectoryNotFoundException)
-        {
-            baselineKnown = true;
-            loadedStamp = default;
-            var list = new List<T>();
-            ApplyPending(list);
-            all = clean(list.Where(x => x != null).ToList());
-            if (pending.Count > 0) FlushLoaded();
-            return true;
-        }
+        catch (Exception ex) when (ex is FileNotFoundException or DirectoryNotFoundException) { return FinishEmpty(); }
         catch (JsonException ex)
         {
-            // PC-04: keep a damaged file aside under another name before allowing a new one to be written.
-            if (TryBackupDamaged(file))
+            if (TryBackupDamaged(file) is { } backupName)
             {
-                baselineKnown = true;
-                loadedStamp = default;
-                var list = new List<T>();
-                ApplyPending(list);
-                all = clean(list.Where(x => x != null).ToList());
-                if (pending.Count > 0) FlushLoaded();
-                LoadError = $"{Path.GetFileName(file)} was damaged and kept aside as {Path.GetFileName(file)}.bad: {ex.Message}";
+                FinishEmpty();
+                LoadError = $"{Path.GetFileName(file)} was damaged and kept aside as {backupName}: {ex.Message}";
                 return true;
             }
             baselineKnown = false;
             LoadError = $"{Path.GetFileName(file)} is damaged and could not be backed up: {ex.Message}";
-            all ??= new();
+            doc ??= createEmpty();
             return false;
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
             baselineKnown = false;
             LoadError = $"{Path.GetFileName(file)} could not be read: {ex.Message}";
-            all ??= new();
+            doc ??= createEmpty();
             return false;
         }
     }
 
-    void ApplyPending(List<T> list)
+    bool FinishEmpty()
     {
-        foreach (var op in pending) op(list);
+        baselineKnown = true;
+        loadedStamp = default;
+        var empty = createEmpty();
+        foreach (var op in pending) op(empty);
+        doc = clean(empty);
+        if (pending.Count > 0) FlushLoaded();
+        return true;
     }
 
     string FlushLoaded()
     {
-        string error = WriteFile(all);
-        if (error == null) pending.Clear();
+        string error = WriteFile(doc);
+        if (error == null) { pending.Clear(); JsonStoreRegistry.Untrack(this); }
         return error;
     }
 
-    internal string Put(T item, T replacing = null)
-    {
-        return Mutate(list =>
-        {
-            int at = replacing != null ? list.IndexOf(replacing) : -1;
-            if (at >= 0) list[at] = item; else list.Add(item);
-        });
-    }
-
-    internal string Remove(T item) => Mutate(list => list.Remove(item));
-
-    internal string Replace(List<T> list)
-    {
-        var copy = list.ToList();
-        return Mutate(target =>
-        {
-            if (baselineKnown && pending.Count == 0)
-            {
-                target.Clear();
-                target.AddRange(copy);
-            }
-            else
-            {
-                // Held while unreadable: preserve earlier entries and append new ones.
-                foreach (var item in copy)
-                    if (!target.Contains(item)) target.Add(item);
-            }
-        });
-    }
-
-    string Mutate(Action<List<T>> op)
+    internal string Mutate(Action<TDoc> op, bool notify = true)
     {
         if (!baselineKnown) TryLoadBaseline();
         if (!baselineKnown)
         {
-            all ??= new();
-            op(all);
-            all = clean(all.Where(x => x != null).ToList());
+            doc ??= createEmpty();
+            op(doc);
+            doc = clean(doc);
             pending.Add(op);
-            Changed?.Invoke();
+            JsonStoreRegistry.Track(this);
+            if (notify) Changed?.Invoke();
             return $"Not saved yet: {LoadError ?? Path.GetFileName(FilePath) + " could not be read"}.";
         }
-        var next = (all ?? new()).ToList();
+        var next = clone(doc ?? createEmpty());
         op(next);
-        next = clean(next.Where(x => x != null).ToList());
-        return Write(next);
+        next = clean(next);
+        return Write(next, notify);
     }
 
-    /// Returns the error, or null once the file is in place. Listeners hear of it either way: the list
-    /// they show is the one in memory.
-    internal string Write(List<T> list)
+    internal string Write(TDoc next, bool notify = true)
     {
         if (!baselineKnown && !TryLoadBaseline())
         {
-            all = list;
-            pending.Add(target => { foreach (var item in list) if (!target.Contains(item)) target.Add(item); });
-            Changed?.Invoke();
+            doc = next;
+            if (notify) Changed?.Invoke();
             return $"Not saved yet: {LoadError ?? Path.GetFileName(FilePath) + " could not be read"}.";
         }
-        string error = WriteFile(list);
-        if (error == null) pending.Clear();
-        all = list;
-        Changed?.Invoke();
+        string error = WriteFile(next);
+        if (error == null) { pending.Clear(); JsonStoreRegistry.Untrack(this); }
+        doc = next;
+        if (notify) Changed?.Invoke();
         return error;
     }
 
-    string WriteFile(List<T> list)
+    string WriteFile(TDoc value)
     {
         try
         {
             var file = FilePath;
             Directory.CreateDirectory(Path.GetDirectoryName(file));
             var temp = file + ".tmp";
-            File.WriteAllText(temp, JsonSerializer.Serialize(list, options));
+            File.WriteAllText(temp, JsonSerializer.Serialize(value, options));
             File.Move(temp, file, true);
             loadedStamp = File.GetLastWriteTimeUtc(file);
             LoadError = null;
@@ -223,183 +220,109 @@ internal sealed class JsonStore<T> where T : class
         }
     }
 
-    internal string TryFlush()
+    public string TryFlush()
     {
         if (!baselineKnown && !TryLoadBaseline())
             return $"Not saved yet: {LoadError ?? Path.GetFileName(FilePath) + " could not be read"}.";
-        if (pending.Count == 0) return null;
+        if (pending.Count == 0) { JsonStoreRegistry.Untrack(this); return null; }
         string error = FlushLoaded();
         Changed?.Invoke();
         return error;
     }
 
-    /// Forgets the copy in memory (a test profile switched, or the file was cleared from Settings).
-    internal void Reload() { all = null; baselineKnown = false; pending.Clear(); LoadError = null; loadedStamp = default; Changed?.Invoke(); }
+    internal void Reload()
+    {
+        doc = null; baselineKnown = false; pending.Clear(); LoadError = null; loadedStamp = default;
+        JsonStoreRegistry.Untrack(this);
+        Changed?.Invoke();
+    }
 
-    internal static bool TryBackupDamaged(string file)
+    // PC-04: use .bad, .bad2 .. .bad5; once 5 exist, overwrite .bad5 so the oldest (.bad) is kept.
+    internal static string TryBackupDamaged(string file)
     {
         try
         {
-            File.Copy(file, file + ".bad", overwrite: true);
-            return true;
+            string target = file + ".bad";
+            if (File.Exists(target))
+            {
+                target = null;
+                for (int i = 2; i <= 5; i++)
+                {
+                    string candidate = file + ".bad" + i;
+                    if (!File.Exists(candidate)) { target = candidate; break; }
+                }
+                target ??= file + ".bad5";
+            }
+            File.Copy(file, target, overwrite: true);
+            return Path.GetFileName(target);
         }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { return false; }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { return null; }
     }
 }
 
-/// PC-04: dictionary-backed JSON store (folder-profiles.json) with the same read/backup/hold/merge rule.
+/// S22 / PC-04: list-backed JSON store (workspaces, collections, aliases, history, saved searches, custom actions).
+internal sealed class JsonStore<T> where T : class
+{
+    readonly JsonDocumentStore<List<T>> core;
+    internal event Action Changed { add => core.Changed += value; remove => core.Changed -= value; }
+    internal string FilePath => core.FilePath;
+    internal string LoadError => core.LoadError;
+    internal bool HasUnsavedChanges => core.HasUnsavedChanges;
+    internal bool IsBaselineKnown => core.IsBaselineKnown;
+    internal IReadOnlyList<T> All => core.Current;
+
+    internal JsonStore(Func<string> path, Func<List<T>, List<T>> clean = null, JsonSerializerOptions options = null, bool watchExternal = false)
+    {
+        var cleaner = clean ?? (list => list);
+        core = new(path, () => new List<T>(), list => cleaner(list.Where(x => x != null).ToList()), list => list.ToList(), options, watchExternal);
+    }
+
+    internal string Put(T item, T replacing = null) => core.Mutate(list =>
+    {
+        int at = replacing != null ? list.IndexOf(replacing) : -1;
+        if (at >= 0) list[at] = item; else list.Add(item);
+    });
+    internal string Remove(T item) => core.Mutate(list => list.Remove(item));
+    internal string Replace(List<T> list)
+    {
+        var copy = list.ToList();
+        return core.Mutate(target =>
+        {
+            if (core.IsBaselineKnown && !core.HasUnsavedChanges) { target.Clear(); target.AddRange(copy); }
+            else { foreach (var item in copy) if (!target.Contains(item)) target.Add(item); }
+        });
+    }
+    internal string Write(List<T> list) => Replace(list);
+    internal string TryFlush() => core.TryFlush();
+    internal void Reload() => core.Reload();
+}
+
+/// PC-04: dictionary-backed JSON store (folder-profiles.json).
 internal sealed class JsonMapStore<T> where T : class
 {
-    static readonly JsonSerializerOptions defaultJson = new() { WriteIndented = true };
-    readonly Func<string> path;
-    readonly List<Action<Dictionary<string, T>>> pending = new();
-    Dictionary<string, T> all;
-    bool baselineKnown;
+    readonly JsonDocumentStore<Dictionary<string, T>> core;
+    internal event Action Changed { add => core.Changed += value; remove => core.Changed -= value; }
+    internal string FilePath => core.FilePath;
+    internal string LoadError => core.LoadError;
+    internal bool HasUnsavedChanges => core.HasUnsavedChanges;
+    internal Dictionary<string, T> All => core.Current;
 
-    internal event Action Changed;
-    internal string LoadError { get; private set; }
-    internal bool HasUnsavedChanges => pending.Count > 0;
-    internal bool IsBaselineKnown => baselineKnown;
-
-    internal JsonMapStore(Func<string> path) { this.path = path; }
-    internal string FilePath => path();
-
-    internal Dictionary<string, T> All
+    internal JsonMapStore(Func<string> path)
     {
-        get
-        {
-            if (baselineKnown && all != null) return all;
-            TryLoadBaseline();
-            return all ??= new(StringComparer.OrdinalIgnoreCase);
-        }
+        core = new(
+            path,
+            () => new Dictionary<string, T>(StringComparer.OrdinalIgnoreCase),
+            map => new Dictionary<string, T>(map, StringComparer.OrdinalIgnoreCase),
+            map => new Dictionary<string, T>(map, StringComparer.OrdinalIgnoreCase));
     }
 
-    bool TryLoadBaseline()
-    {
-        var file = FilePath;
-        LoadError = null;
-        try
-        {
-            if (!File.Exists(file))
-            {
-                baselineKnown = true;
-                all = new(StringComparer.OrdinalIgnoreCase);
-                ApplyPending(all);
-                if (pending.Count > 0) FlushLoaded();
-                return true;
-            }
-            var parsed = JsonSerializer.Deserialize<Dictionary<string, T>>(File.ReadAllText(file), defaultJson);
-            baselineKnown = true;
-            all = new Dictionary<string, T>(parsed ?? new(), StringComparer.OrdinalIgnoreCase);
-            if (pending.Count > 0)
-            {
-                ApplyPending(all);
-                FlushLoaded();
-            }
-            return true;
-        }
-        catch (Exception ex) when (ex is FileNotFoundException or DirectoryNotFoundException)
-        {
-            baselineKnown = true;
-            all = new(StringComparer.OrdinalIgnoreCase);
-            ApplyPending(all);
-            if (pending.Count > 0) FlushLoaded();
-            return true;
-        }
-        catch (JsonException ex)
-        {
-            if (JsonStore<T>.TryBackupDamaged(file))
-            {
-                baselineKnown = true;
-                all = new(StringComparer.OrdinalIgnoreCase);
-                ApplyPending(all);
-                if (pending.Count > 0) FlushLoaded();
-                LoadError = $"{Path.GetFileName(file)} was damaged and kept aside as {Path.GetFileName(file)}.bad: {ex.Message}";
-                return true;
-            }
-            baselineKnown = false;
-            LoadError = $"{Path.GetFileName(file)} is damaged and could not be backed up: {ex.Message}";
-            all ??= new(StringComparer.OrdinalIgnoreCase);
-            return false;
-        }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
-        {
-            baselineKnown = false;
-            LoadError = $"{Path.GetFileName(file)} could not be read: {ex.Message}";
-            all ??= new(StringComparer.OrdinalIgnoreCase);
-            return false;
-        }
-    }
-
-    void ApplyPending(Dictionary<string, T> map) { foreach (var op in pending) op(map); }
-
-    string FlushLoaded()
-    {
-        string error = WriteFile(all);
-        if (error == null) pending.Clear();
-        return error;
-    }
-
-    internal string Set(string key, T value, bool notify = true)
-        => Mutate(map => map[key] = value, notify);
-
+    internal string Set(string key, T value, bool notify = true) => core.Mutate(map => map[key] = value, notify);
     internal (bool Removed, string Error) Remove(string key, bool notify = true)
     {
-        bool existed = All.ContainsKey(key);
-        if (!existed) return (false, null);
-        string error = Mutate(map => map.Remove(key), notify);
-        return (true, error);
+        if (!All.ContainsKey(key)) return (false, null);
+        return (true, core.Mutate(map => map.Remove(key), notify));
     }
-
-    internal string Save(bool notify = true)
-    {
-        if (!baselineKnown && !TryLoadBaseline())
-        {
-            if (notify) Changed?.Invoke();
-            return $"Not saved yet: {LoadError ?? Path.GetFileName(FilePath) + " could not be read"}.";
-        }
-        string error = WriteFile(all ?? new(StringComparer.OrdinalIgnoreCase));
-        if (error == null) pending.Clear();
-        if (notify) Changed?.Invoke();
-        return error;
-    }
-
-    string Mutate(Action<Dictionary<string, T>> op, bool notify)
-    {
-        if (!baselineKnown) TryLoadBaseline();
-        if (!baselineKnown)
-        {
-            all ??= new(StringComparer.OrdinalIgnoreCase);
-            op(all);
-            pending.Add(op);
-            if (notify) Changed?.Invoke();
-            return $"Not saved yet: {LoadError ?? Path.GetFileName(FilePath) + " could not be read"}.";
-        }
-        op(all);
-        string error = WriteFile(all);
-        if (error == null) pending.Clear();
-        if (notify) Changed?.Invoke();
-        return error;
-    }
-
-    string WriteFile(Dictionary<string, T> map)
-    {
-        try
-        {
-            var file = FilePath;
-            Directory.CreateDirectory(Path.GetDirectoryName(file));
-            var temp = file + ".tmp";
-            File.WriteAllText(temp, JsonSerializer.Serialize(map, defaultJson));
-            File.Move(temp, file, true);
-            LoadError = null;
-            return null;
-        }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
-        {
-            LoadError = ex.Message;
-            return $"Not saved yet: {ex.Message}";
-        }
-    }
-
-    internal void Reload() { all = null; baselineKnown = false; pending.Clear(); LoadError = null; Changed?.Invoke(); }
+    internal string Save(bool notify = true) => core.Write(All, notify);
+    internal string TryFlush() => core.TryFlush();
+    internal void Reload() => core.Reload();
 }
