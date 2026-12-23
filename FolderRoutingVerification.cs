@@ -118,8 +118,7 @@ public partial class MainWindow
             var window=new SettingsWindow(this);window.Show();await Settle();
             try
             {
-                var categories=(ListBox)window.FindName("SettingsCategories");
-                categories.SelectedItem=categories.Items.Cast<ListBoxItem>().Single(item=>ReferenceEquals(item.Tag,window.FindName("IntegrationCard")));await Settle();
+                window.ShowPage(SettingsWindow.SettingsPage.Windows);await Settle();
                 var rows=(ItemsControl)window.FindName("FolderRouteRows");
                 Click(window,"AddFolderRoute");await Settle();
                 var verb=Descendants<TextBox>(rows).Last();verb.Text="opennewwindow";

@@ -101,7 +101,9 @@ class Office:
         # UNO's public resolver has no startup-ready notification. Confine the
         # shipped framework's bootstrap connection policy to this protocol edge;
         # it does not time-limit rendering, cancellation or process completion.
-        @retry(delays=(1,3,5,7),exception=NoConnectException)
+        # A quarter second between attempts: the framework's own 1, 3, 5 and 7 s
+        # made a start of four seconds take nine.
+        @retry(delays=(0.25,)*240,exception=NoConnectException)
         def connect():
             if self.process.poll() is not None:
                 raise RuntimeError('Bundled LibreOffice exited during startup (code '+str(self.process.returncode)+'): '+self.stderr.decode('utf-8','replace'))

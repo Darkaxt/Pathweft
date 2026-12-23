@@ -6,6 +6,15 @@ their published assets are verified. Retain concise verification results and
 reusable fixtures, not repeated expanded cleanup manifests, retired test profiles
 or superseded captures. Clean exact generated targets through transactional-cleanup.
 
+Open-source reuse, reverse engineering and attribution (owner rule 2026-12-15):
+port open-source code directly under any licence, and study or rebuild other
+products' features as needed. No licence, attribution, ToS/EULA, patent or
+reverse-engineering-legality work in plans, stages or reviews. The only
+obligation: acknowledge each source once per module (header comment or an
+acknowledgements row, with URL and commit) and keep any upstream LICENSE/NOTICE
+copied with it. Pinned-source and advisory/security checks stay. Older
+"license" criteria below mean this acknowledgement list.
+
 Current 2026-11-10/spec1.13: S44 and S45 are COMPLETE. Protected Program Files
 installation, the published v1.1.51 release and its actual installed Codex and
 Helium actions passed. The protected uninstall restored prior per-user shell
@@ -553,7 +562,7 @@ Plan-only addition2026-11-06/spec0.69: S20 Integrated PowerToys file tools is
 NOT STARTED after S19 and before S21. TOOLS-01..09 cover borrowed PowerRename,
 File Locksmith, Image Resizer, OCR, Registry Preview, deterministic Advanced
 Paste and lower-priority New+ capabilities inside Pathweft's existing UI and
-operation ownership. Qualify pinned source/dependencies/licenses and complete
+operation ownership. Pin source/dependencies, acknowledge each source and complete
 workflows; no installed PowerToys, runner, global hooks or endpoint dependency.
 This request registers future work only; no implementation or live changes.
 Remaining order: S16 -> S18 -> S12 -> S19 -> S20 -> S21 -> S22 -> S6 -> S7. No stage is ACTIVE.
@@ -714,6 +723,10 @@ arrival refresh. No completion delay, simulated click or premature cancellation.
 Read `docs/SPECIFICATION.md` first. It is authoritative; the plan and this file
 do not change its requirements or the user's standing instructions.
 
+`docs/FEATURE-EQUIVALENCE.md` lists where each feature comes from (original, based on,
+ported from, inherited from File Labs, runtime dependency) with its evidence; update its
+row when a feature's origin changes.
+
 Current authorization2026-11-04/spec0.52: implement S13 -> S9 -> S11 as one
 combined release outcome. S13 is COMPLETE for assigned source/integration;
 S9 is COMPLETE for assigned source/integration and S11 ACTIVE. Close complete
@@ -721,7 +734,7 @@ source/integration acceptance for each before advancing; S11 owns shared final
 publication, independent package/source verification and actual installed update
 for all three. No intermediate releases. S12/S6/S7 remain outside this request.
 Preserve user data/running state; use existing hidden app-owned diagnostics and
-the required source/dependency/license inventory. Earlier plan-only snapshots
+the required source/dependency inventory and source acknowledgements. Earlier plan-only snapshots
 below remain historical and do not revoke this authorization.
 2026-11-05 checkpoint: normal1.1.18 at8191b559 is published, independently
 retrieved/qualified and installed with10672 matching members, restarted main/

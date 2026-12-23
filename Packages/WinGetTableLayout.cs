@@ -5,7 +5,7 @@ using System.Text.RegularExpressions;
 
 namespace FileExplorer;
 
-internal sealed record WinGetParsedTable(WinGetTableLayout Layout, IReadOnlyList<string> Rows);
+internal sealed record WinGetParsedTable(WinGetTableLayout Layout, IReadOnlyList<string> Rows, string PrecedingLine = "", string FollowingLine = "", int SkippedRows = 0);
 
 internal sealed partial class WinGetTableLayout
 {
@@ -79,32 +79,72 @@ internal sealed partial class WinGetTableLayout
 
     internal static IEnumerable<WinGetParsedTable> ReadTables(IEnumerable<string> rawLines)
     {
-        string previousLine = "";
+        var lines = rawLines.Select(CleanLine).ToList();
+        var tables = new List<(WinGetTableLayout Layout, List<string> Rows, int HeaderIdx, int AfterLastRow, int EndIdx, int SkippedRows)>();
         WinGetTableLayout layout = null;
         List<string> rows = [];
+        List<int> skipped = [];
+        int headerIdx = -1, sepIdx = -1, lastRowIdx = -1;
 
-        foreach (string raw in rawLines)
+        void Finish(int endIdx)
         {
-            string line = CleanLine(raw);
+            if (layout == null) return;
+            int afterLast = lastRowIdx >= 0 ? lastRowIdx + 1 : sepIdx + 1;
+            int skippedBetween = skipped.Count(idx => idx < lastRowIdx);
+            tables.Add((layout.MergeContinuationColumns(rows), rows, headerIdx, afterLast, endIdx, skippedBetween));
+            layout = null;
+            rows = [];
+            skipped = [];
+            lastRowIdx = -1;
+        }
+
+        for (int i = 0; i < lines.Count; i++)
+        {
+            string line = lines[i];
             if (IsSeparatorLine(line))
             {
-                if (layout != null) yield return new(layout.MergeContinuationColumns(rows), rows);
-                layout = Parse(previousLine, line);
+                Finish(i - 1);
+                headerIdx = i - 1;
+                sepIdx = i;
+                layout = Parse(i > 0 ? lines[i - 1] : "", line);
                 rows = [];
+                skipped = [];
+                lastRowIdx = -1;
             }
             else if (string.IsNullOrWhiteSpace(line))
             {
-                if (layout != null) yield return new(layout.MergeContinuationColumns(rows), rows);
-                layout = null;
-                rows = [];
+                Finish(i);
             }
-            else if (layout != null && layout.IsRowReaching(line, VersionColumn) && !layout.StraddlesColumn(line, IdColumn))
+            else if (layout != null)
             {
-                rows.Add(line);
+                if (layout.IsRowReaching(line, VersionColumn) && !layout.StraddlesColumn(line, IdColumn))
+                {
+                    rows.Add(line);
+                    lastRowIdx = i;
+                }
+                else
+                {
+                    skipped.Add(i);
+                }
             }
-            previousLine = line;
         }
-        if (layout != null) yield return new(layout.MergeContinuationColumns(rows), rows);
+        Finish(lines.Count);
+
+        for (int t = 0; t < tables.Count; t++)
+        {
+            var cur = tables[t];
+            int prevEnd = t > 0 ? tables[t - 1].EndIdx : 0;
+            string preceding = "";
+            for (int i = cur.HeaderIdx - 1; i >= prevEnd; i--)
+                if (!string.IsNullOrWhiteSpace(lines[i])) { preceding = lines[i]; break; }
+
+            int nextHeader = t + 1 < tables.Count ? tables[t + 1].HeaderIdx : lines.Count;
+            string following = "";
+            for (int i = cur.AfterLastRow; i < nextHeader; i++)
+                if (!string.IsNullOrWhiteSpace(lines[i])) { following = lines[i]; break; }
+
+            yield return new(cur.Layout, cur.Rows, preceding, following, cur.SkippedRows);
+        }
     }
 
     internal static WinGetTableLayout Parse(string headerLine, string separatorLine)

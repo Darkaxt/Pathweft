@@ -99,12 +99,6 @@ not evidence of universal Figma fidelity. CPU frames fit a4096-pixel longest sid
 Editable text returns page/tree order with node paths, identities, transforms
 and effective visibility. Comments, history, outlined text and OCR are excluded.
 
-The pinned FigCraft source uses an unstable unsigned low-bit API. The tracked
-`scripts/Apply-CraftCompatibility.py` verifies the original source hash and
-replaces its two uses with the stable equivalent `i & i.wrapping_neg()`.
-Sweep budgets and behavior are unchanged; the build/runtime manifest records
-the original and patched hashes for reproducible corresponding sources.
-
 ## PdfCraft
 
 PdfCraft's selected COS/model/font/text/render libraries provide an optional
@@ -118,5 +112,7 @@ The cursor encodes page and line; consumers must follow returned tokens.
 Blank pages report empty; pages without glyphs that have image resources report
 image-only. Resource inspection is bounded to16 levels/10,000 dictionary objects
 per page. Failure to identify an image resource is not proof the page is blank.
-Interpreter truncation warnings reject extraction rather than implying complete
-text. Document scripts, linked resources, OCR and editing APIs are not exposed.
+Interpreter truncation and colour-fallback warnings reject a page or its
+extraction rather than implying complete content. Warnings about malformed input
+the interpreter recovered from (an indexed image, a Type 3 font without widths)
+do not: the page is shown and its text is complete. Document scripts, linked resources, OCR and editing APIs are not exposed.

@@ -78,9 +78,8 @@ public partial class MainWindow
                 try
                 {
                     await Render(settings,"settings",true);
-                    var categories=(ListBox)settings.FindName("SettingsCategories");
-                    categories.SelectedIndex=categories.Items.Count-1;await Settle();
-                    check(((Border)((ListBoxItem)categories.SelectedItem).Tag).IsVisible,"Settings still switches to the actual About category: "+theme+scale);
+                    settings.ShowPage(SettingsWindow.SettingsPage.About);await Settle();
+                    check(((Border)settings.FindName("AboutCard")).IsVisible,"Settings still switches to the actual About category: "+theme+scale);
                 }finally{settings.Close();}
                 var help=new HelpWindow(this);
                 try
@@ -229,7 +228,7 @@ public partial class MainWindow
             var settings=new SettingsWindow(this);HiddenTrialPresentation.Prepare(settings);settings.Show();await Settle();
             try
             {
-                ((ListBox)settings.FindName("SettingsCategories")).SelectedIndex=6;
+                settings.ShowPage(SettingsWindow.SettingsPage.About);
                 ((Button)settings.FindName("UpdateCheck")).RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
                 check(ReferenceEquals(work,updateCheck)&&ReferenceEquals(surface,updateDialog),"Actual Settings and sidebar actions share the original HTTP task and visible surface");
                 feed.Respond(200,Updater.Current);await work;await feed.Completion;await Settle();

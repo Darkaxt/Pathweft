@@ -1,6 +1,6 @@
 {
-  "version": "26.2.7.3",
-  "sourceArchive": "libreoffice-26.2.7.3.tar.xz",
+  "version": "26.8.4.1",
+  "sourceArchive": "libreoffice-26.8.4.1.tar.xz",
   "scope": "Exact distributed PE imports plus official external build source table. Static linkage is described by the shipped upstream license; the download table includes unused/platform/build-only components and is not a linked SBOM.",
   "externalSources": [
     {
@@ -17,14 +17,14 @@
     },
     {
       "id": "boost",
-      "archive": "boost_1_89_0.tar.xz",
-      "sha256": "b3a976c659961f1d7fae9a8e58d6729a11f5473abaf2ef0e623f53777c86475d",
+      "archive": "boost_1_91_0.tar.xz",
+      "sha256": "2f975c10da79511c2f218189fc8a12eef1a92e3bd18206e9841d406296d065eb",
       "version": null
     },
     {
       "id": "box2d",
-      "archive": "box2d-2.4.1.tar.gz",
-      "sha256": "d6b4650ff897ee1ead27cf77a5933ea197cbeef6705638dd181adc2e816b23c2",
+      "archive": "box2d-3.1.1.tar.gz",
+      "sha256": "fb6ef914b50f4312d7d921a600eabc12318bb3c55a0b8c0b90608fa4488ef2e4",
       "version": null
     },
     {
@@ -53,8 +53,8 @@
     },
     {
       "id": "cdr",
-      "archive": "libcdr-0.1.9.tar.xz",
-      "sha256": "f7bb6abdd7f226820f288a93dd8d07759833c0250d9e202af90f9b312c4665a3",
+      "archive": "libcdr-0.1.11.tar.xz",
+      "sha256": "63943c9777deab7c67cb82d117e7d68f712239469bedf053e1baea96fd484b2d",
       "version": null
     },
     {
@@ -71,8 +71,8 @@
     },
     {
       "id": "fast_float",
-      "archive": "fast_float-8.2.2.tar.gz",
-      "sha256": "e64b5fff88e04959154adbd5fb83331d91f2e04ac06454671cdfcbdff172b158",
+      "archive": "fast_float-8.2.10.tar.gz",
+      "sha256": "76f958dd97b1cf4d8862d1f0986a47d4bdfa8845252bae15ef0f40de3b95961f",
       "version": null
     },
     {
@@ -95,14 +95,14 @@
     },
     {
       "id": "curl",
-      "archive": "curl-8.23.0.tar.xz",
-      "sha256": "8dadd7d2536a314f982ad05a651b713f426bf7d02cc2c76cffb9796f2218e6c5",
+      "archive": "curl-8.24.0.tar.xz",
+      "sha256": "fc2186817a3966cc99567da5d7284bcd5ed0538d654a634f666ebeeeebe4b174",
       "version": null
     },
     {
       "id": "ebook",
-      "archive": "libe-book-0.1.4.tar.xz",
-      "sha256": "104b7e791b6632745898e9b6a0037b7540235771a4d8c3bde2c764466ad912f1",
+      "archive": "libe-book-0.1.5.tar.xz",
+      "sha256": "ca91df988c43a6742f0f5bd5c70b293b54d570f5b9b7eca7fa0d3bc76308f6f8",
       "version": null
     },
     {
@@ -119,32 +119,32 @@
     },
     {
       "id": "epubgen",
-      "archive": "libepubgen-0.1.1.tar.xz",
-      "sha256": "03e084b994cbeffc8c3dd13303b2cb805f44d8f2c3b79f7690d7e3fc7f6215ad",
+      "archive": "libepubgen-0.1.2.tar.xz",
+      "sha256": "196c4bf9380463a3b40eb82c7dbf8a8b6a954987b4abbefe55467c215996eb7e",
       "version": null
     },
     {
       "id": "etonyek",
-      "archive": "libetonyek-0.1.13.tar.xz",
-      "sha256": "032b71cb597edd92a0b270b916188281bc35be55296b263f6817b29adbcb1709",
+      "archive": "libetonyek-0.1.15.tar.xz",
+      "sha256": "ba81a37e1be25dcaf73035c4a3cc4787a1e053b3272b2383ed3dec899c6a884f",
       "version": null
     },
     {
       "id": "expat",
-      "archive": "expat-2.9.0.tar.xz",
-      "sha256": "1e6371862cc31999b368c3b89b49994f0677e1bab5f1b2b85ae3741f5d803051",
+      "archive": "expat-2.11.0.tar.xz",
+      "sha256": "61e7614b602201c28a189dafee78f5bceaee192bbde46a930752ff09cf5542fa",
       "version": null
     },
     {
       "id": "firebird",
-      "archive": "Firebird-3.0.7.33374-0.tar.bz2",
-      "sha256": "acb85cedafa10ce106b1823fb236b1b3e5d942a5741e8f8435cc8ccfec0afe76",
+      "archive": "Firebird-3.0.14.33856-0.tar.bz2",
+      "sha256": "dce3f26c0f015b3c40f36085f8cc21de58dd568e0f347fdd0fcc7942deda8cff",
       "version": null
     },
     {
       "id": "fontconfig",
-      "archive": "fontconfig-2.18.0.tar.xz",
-      "sha256": "e7064a4725431ddba06ff8b971ec5a4b422e23b0169ce215747beedcb30e9073",
+      "archive": "fontconfig-2.18.4.tar.xz",
+      "sha256": "95013637eff5f81d4871dd16cd098c273264c16d0f9f0b27cc43b81b2794bee3",
       "version": null
     },
     {
@@ -163,12 +163,6 @@
       "id": "font_dejavu",
       "archive": "33e1e61fab06a547851ed308b4ffef42-dejavu-fonts-ttf-2.37.zip",
       "sha256": "7576310b219e04159d35ff61dd4a4ec4cdba4f35c00e002a136f00e96a908b0a",
-      "version": null
-    },
-    {
-      "id": "font_gentium",
-      "archive": "1725634df4bb3dcb1b2c91a6175f8789-GentiumBasic_1102.zip",
-      "sha256": "2f1a2c5491d7305dffd3520c6375d2f3e14931ee35c6d8ae1e8f098bf1a7b3cc",
       "version": null
     },
     {
@@ -389,8 +383,8 @@
     },
     {
       "id": "harfbuzz",
-      "archive": "harfbuzz-12.3.2.tar.xz",
-      "sha256": "6f6db164359a2da5a84ef826615b448b33e6306067ad829d85d5b0bf936f1bb8",
+      "archive": "harfbuzz-14.2.1.tar.xz",
+      "sha256": "a54a5d8e9380a41fbb762ce367bcbf7704792dfca0d93f1bbca86c5a57902e0e",
       "version": null
     },
     {
@@ -401,8 +395,8 @@
     },
     {
       "id": "hunspell",
-      "archive": "hunspell-1.7.5.tar.gz",
-      "sha256": "2e559f0c2a592ba48e421477f58e9bf7e01062277a4a7821afb52fc9401010ae",
+      "archive": "hunspell-1.7.6.tar.gz",
+      "sha256": "9c650ace31d4d8cc1da925a9507c3de1d50f1a54857af2f72429f517d5d53467",
       "version": null
     },
     {
@@ -509,14 +503,14 @@
     },
     {
       "id": "langtagreg",
-      "archive": "language-subtag-registry-2026-9-17.tar.bz2",
-      "sha256": "10223cc8c219427c86a4c66ce98282a00c7f4d9b0609355146282344783007f2",
+      "archive": "language-subtag-registry-2026-11-30.tar.bz2",
+      "sha256": "4811ab0400770e6e845c974f73da496bb7bc7682b6dfa26935fa94008d93b2ac",
       "version": null
     },
     {
       "id": "lcms2",
-      "archive": "lcms2-2.19.1.tar.gz",
-      "sha256": "bfc54f7bab59fbc921012014a8032e4cba4abd46db47d46b76416a8c0b2815c8",
+      "archive": "lcms2-2.20.tar.gz",
+      "sha256": "18ff5504fa9cc8a2b1f3591180d90ead16c8a2ea78e530523b46eab70e1ca6b9",
       "version": null
     },
     {
@@ -533,26 +527,26 @@
     },
     {
       "id": "libeot",
-      "archive": "libeot-0.01.tar.bz2",
-      "sha256": "cf5091fa8e7dcdbe667335eb90a2cfdd0a3fe8f8c7c8d1ece44d9d055736a06a",
+      "archive": "libeot-0.0.4.tar.xz",
+      "sha256": "38e99b743aa45f2ecf510154a936b77ed5f44b144e8aed3005dc444fd55d514e",
       "version": null
     },
     {
       "id": "libexttextcat",
-      "archive": "libexttextcat-3.4.8.tar.xz",
-      "sha256": "93eb89fd4fc8f565806354e100e778b3ac9a24e5fc04c24e6a83fb1e9b6c9d59",
+      "archive": "libexttextcat-3.4.9.tar.xz",
+      "sha256": "71e9a3cc6c4a270efd61d76281664341e1fb0412b591f1939516413a992d1e87",
       "version": null
     },
     {
       "id": "libffi",
-      "archive": "libffi-3.5.2.tar.gz",
-      "sha256": "f3a3082a23b37c293a4fcd1053147b371f2ff91fa7ea1b2a52e335676bac82dc",
+      "archive": "libffi-3.8.3.tar.gz",
+      "sha256": "ec4eced49619165c5a18a66b00a0a501250e74eb1b0e7b6547c8beabf95a98e2",
       "version": null
     },
     {
       "id": "libgpgerror",
-      "archive": "libgpg-error-1.61.tar.bz2",
-      "sha256": "7a85413f2bc354f4f8aa832b718af122e48965e9e0eb9012ee659c13c6385c93",
+      "archive": "libgpg-error-1.62.tar.bz2",
+      "sha256": "d83366a8b18ed79fcd8225bf5711bf7091edde40728b6a490b8ad0a7c012efd7",
       "version": null
     },
     {
@@ -605,26 +599,26 @@
     },
     {
       "id": "lxml",
-      "archive": "lxml-6.1.3.tar.gz",
-      "sha256": "45222d94ddd511536f3b2f7d9deae3b2339b4ce0f075f1ca25703b07cad9dd21",
+      "archive": "lxml-6.2.1.tar.gz",
+      "sha256": "6cb01e7459e7a99d0e446ef323ec4e2c50549407d606756d1ed5f3e0dc82b8c6",
       "version": null
     },
     {
       "id": "lzma",
-      "archive": "xz-5.8.4.tar.gz",
-      "sha256": "0014c7886930454fe8bd4228665b51af55eeae560ea135c9c4cd33f55b2591d9",
+      "archive": "xz-5.8.5.tar.gz",
+      "sha256": "7393bd41ebac79c9817547f27b599a55db5574978f5902453f5a9e6665fec789",
       "version": null
     },
     {
       "id": "mariadb_connector_c",
-      "archive": "mariadb-connector-c-3.3.21-src.tar.gz",
-      "sha256": "720245934c8f2582a1b2d85bfafad6d42f1a07d4d5de8062f5dc2841a8843a39",
+      "archive": "mariadb-connector-c-3.4.12.tar.gz",
+      "sha256": "afcd5365edf3e50cf008bc83ad75e16f414229636560d963d5bbbe08a6bf5a65",
       "version": null
     },
     {
       "id": "mdds",
-      "archive": "mdds-3.1.0.tar.xz",
-      "sha256": "ca295f4c86968a7eb1f5d503ff7ae180e6605210cfb26d01658be42048c0924c",
+      "archive": "mdds-3.2.1.tar.xz",
+      "sha256": "673f5bb94612dbba581fc92b99b5e5dd1a53e29496a5dbc936432f6b0687c112",
       "version": null
     },
     {
@@ -641,8 +635,8 @@
     },
     {
       "id": "mspub",
-      "archive": "libmspub-0.1.5.tar.xz",
-      "sha256": "3671095f5a10bee8a755052a30576952c5b16d8b0f2ba9f2fb998338c18cb119",
+      "archive": "libmspub-0.1.6.tar.xz",
+      "sha256": "408eb742b172a0ccbd128a0ff6402eee495839cd905198ce2b3f2607bba617f4",
       "version": null
     },
     {
@@ -653,20 +647,20 @@
     },
     {
       "id": "mythes",
-      "archive": "mythes-1.2.6.tar.xz",
-      "sha256": "97bd2ba5738aebdba1bc31f30f1be42f1404386c94105ad5990d839a1311c8a5",
+      "archive": "mythes-1.2.7.tar.xz",
+      "sha256": "861af73ad57ee240647a79a64e31f214de6d63ea53e406d2d4c1f730706dd921",
       "version": null
     },
     {
       "id": "nss",
-      "archive": "nss-3.132-with-nspr-4.39.tar.gz",
-      "sha256": "c220ea83378e55f2e4d7f7d83477756d622f79b5b91d1ff4157d5e3f494d2b49",
+      "archive": "nss-3.133-with-nspr-4.39.tar.gz",
+      "sha256": "21a9fa95043631db5331ad9202d8c7e7475f7d8d94fdf92c01624563c88502b4",
       "version": null
     },
     {
       "id": "odfgen",
-      "archive": "libodfgen-0.1.8.tar.xz",
-      "sha256": "55200027fd46623b9bdddd38d275e7452d1b0ff8aeddcad6f9ae6dc25f610625",
+      "archive": "libodfgen-0.1.9.tar.xz",
+      "sha256": "b68ec10c23b8ac7abed8dfeb181b8592714c1e5bd33997ced0ee8bd6c4612bc5",
       "version": null
     },
     {
@@ -677,14 +671,14 @@
     },
     {
       "id": "openldap",
-      "archive": "openldap-2.6.16.tgz",
-      "sha256": "8d8452bc3f56aa7a392c62dd377733f83d1314eed6c52fe44028439a3bb4df18",
+      "archive": "openldap-2.7.2.tgz",
+      "sha256": "aad731aa22118ff327b9b4ddfc4b6f18ef9476586205da88a532e90940b523d2",
       "version": null
     },
     {
       "id": "openssl",
-      "archive": "openssl-3.5.9.tar.gz",
-      "sha256": "603f5602e2eef00d77fbd429d34dcd5822bb301757a1bc9cdb24c670f1eb859a",
+      "archive": "openssl-3.5.10.tar.gz",
+      "sha256": "809c73022dfbda5dc7c6c6908cb838d59cbbace61c02f4e6b5cbf0b3c456ca03",
       "version": null
     },
     {
@@ -695,14 +689,14 @@
     },
     {
       "id": "pagemaker",
-      "archive": "libpagemaker-0.0.4.tar.xz",
-      "sha256": "66adacd705a7d19895e08eac46d1e851332adf2e736c566bef1164e7a442519d",
+      "archive": "libpagemaker-0.0.5.tar.xz",
+      "sha256": "6411553abd9fc717a2ef3c62ac2e44b53eb3de59d2e86cd76fe1fea1185e7d84",
       "version": null
     },
     {
       "id": "pdfium",
-      "archive": "pdfium-7471.tar.bz2",
-      "sha256": "7144b0fa78fd408997e7b84ffd3c257db602e392a1bb1584828d80e60b6b27c5",
+      "archive": "pdfium-8073.tar.bz2",
+      "sha256": "a3624f6f0ac46a7e190969d405aa7a07dbc342baf69f81192487575bf64055a5",
       "version": null
     },
     {
@@ -737,8 +731,8 @@
     },
     {
       "id": "poppler",
-      "archive": "poppler-26.06.0.tar.xz",
-      "sha256": "4cb4e5a3dc8cb5eec751c8a23c8ba19f61f96dedc0cd07d2aee6b0c8e2cf6ba4",
+      "archive": "poppler-26.12.0.tar.xz",
+      "sha256": "1c15f3b4ce790e30bc3c4d32d98efb068a4d48701820ea377d257ced083be024",
       "version": null
     },
     {
@@ -749,14 +743,20 @@
     },
     {
       "id": "postgresql",
-      "archive": "postgresql-15.19.tar.bz2",
-      "sha256": "e1a64a87a46b825b88c082e4518161a47aab53c45694964f8ba1df28f7859f89",
+      "archive": "postgresql-15.20.tar.bz2",
+      "sha256": "30e65cbbb771a39b553ed2df7e65622e65647aed55dbc19bd0fe853ff0a08442",
       "version": null
     },
     {
       "id": "python",
-      "archive": "Python-3.12.16.tar.xz",
-      "sha256": "b5796915dc45ff745cfb4e990a7e7c93d6f546328a102ce31448d69ebc37575c",
+      "archive": "Python-3.13.18.tar.xz",
+      "sha256": "abb0102e6d4ae027509bcb82327d9dd85515b44a3ba8ad538cfc5e9847029f68",
+      "version": null
+    },
+    {
+      "id": "quickjs",
+      "archive": "quickjs-0.18.0-amalgam.zip",
+      "sha256": "6c05066a6b62b483e2ba0f83d7a16688c6958182b214bfd693529434cef84a9e",
       "version": null
     },
     {
@@ -791,14 +791,14 @@
     },
     {
       "id": "revenge",
-      "archive": "librevenge-0.0.6.tar.bz2",
-      "sha256": "52a65e904d255dbdd97a8b7bb28d6574e14f999eb01416aff004502406d0904d",
+      "archive": "librevenge-0.0.7.tar.bz2",
+      "sha256": "53b8a75d40f3161d912406d5f43db3ee0324f8563b1bc37d108c7700e46faaee",
       "version": null
     },
     {
       "id": "md4c",
-      "archive": "md4c-release-0.5.3.tar.gz",
-      "sha256": "353c346f376b87c954a13f3415ede2d51264cc61dc5abcd38ff1d2aa0d059b9e",
+      "archive": "md4c-0.6.0.tar.gz",
+      "sha256": "4d151298125a81da3b2efa2e0eed8bdb7a9318569804e4fa4d7a2375ab83ef70",
       "version": null
     },
     {
@@ -809,14 +809,14 @@
     },
     {
       "id": "skia",
-      "archive": "skia-m142-f4ed99d2443962782cf5f8b4dd27179f131e7cbe.tar.xz",
-      "sha256": "45ae58e84fa2d1e261bfc980e1c5b7bbfaf83887e3813795bd343d3786f4d0bc",
+      "archive": "skia-m147-ad8ecedbfdef9f4ae4b1e73347b6dd56e6637d38.tar.xz",
+      "sha256": "92f613b60126f9068af02c5eb29abef6931e343888f027d87da100ddf2a003a1",
       "version": null
     },
     {
       "id": "sqlite3",
-      "archive": "sqlite-amalgamation-3540100.zip",
-      "sha256": "0a9c8e34352dad46006aa82836d5383bff9dc6bc9ce5a60553c05aa30e6ad1f9",
+      "archive": "sqlite-amalgamation-3550000.zip",
+      "sha256": "c3408626159420e3096ff78825648787eb92e3e1250ecbae1ea096cfeb1fd782",
       "version": null
     },
     {
@@ -833,8 +833,8 @@
     },
     {
       "id": "visio",
-      "archive": "libvisio-0.1.11.tar.xz",
-      "sha256": "2a6efd40b6d9dbcb70fba3be53112366882ba97b57151df3698dfa478c8d8dd3",
+      "archive": "libvisio-0.1.12.tar.xz",
+      "sha256": "f59fa2e3baf95475256fe84ea0aa1214f43940bae94424f4026b2d633933df01",
       "version": null
     },
     {
@@ -845,14 +845,14 @@
     },
     {
       "id": "wpg",
-      "archive": "libwpg-0.3.4.tar.xz",
-      "sha256": "b55fda9440d1e070630eb2487d8b8697cf412c214a27caee9df69cec7c004de3",
+      "archive": "libwpg-0.3.5.tar.xz",
+      "sha256": "c877a89043fd8b7683e16debc78f53bf6bb0a8995575ac0d9e59cd134de44ddb",
       "version": null
     },
     {
       "id": "wps",
-      "archive": "libwps-0.4.14.tar.xz",
-      "sha256": "365b968e270e85a8469c6b160aa6af5619a4e6c995dbb04c1ecc1b4dd13e80de",
+      "archive": "libwps-0.4.15.tar.xz",
+      "sha256": "5b29f1ccd5a0f0737d0f8ff49a1f1c01f5988833c028e7882525136c40674ccc",
       "version": null
     },
     {
@@ -869,20 +869,20 @@
     },
     {
       "id": "zlib",
-      "archive": "zlib-1.3.2.tar.xz",
-      "sha256": "d7a0654783a4da529d1bb793b7ad9c3318020af77667bcae35f95d0e42a792f3",
+      "archive": "zlib-1.4.tar.xz",
+      "sha256": "4f11c512053d7bab8d9e9b89bde3575add3e4c50a383b42ef6cb837035fc5a7c",
       "version": null
     },
     {
       "id": "zstd",
-      "archive": "zstd-1.5.7.tar.gz",
-      "sha256": "eb33e51f49a15e023950cd7825ca74a4a2b43db8354825ac24fc1b7ee09e6fa3",
+      "archive": "zstd-1.6.0.tar.gz",
+      "sha256": "2ba599ae2a257976278e7e71e998433a387bfd18aa7b78678229fd5d84f5e9b8",
       "version": null
     },
     {
       "id": "zmf",
-      "archive": "libzmf-0.0.2.tar.xz",
-      "sha256": "27051a30cb057fdb5d5de65a1f165c7153dc76e27fe62251cbb86639eb2caf22",
+      "archive": "libzmf-0.0.3.tar.xz",
+      "sha256": "bc1c07fc8187676717e5921134e266c8871165f42b0bb2c6c6e9e605a2f56d09",
       "version": null
     },
     {
@@ -893,15 +893,15 @@
     },
     {
       "id": "zxing",
-      "archive": "zxing-cpp-2.3.0.tar.gz",
-      "sha256": "64e4139103fdbc57752698ee15b5f0b0f7af9a0331ecbdc492047e0772c417ba",
+      "archive": "zxing-cpp-3.1.1.tar.gz",
+      "sha256": "c3c02c29c0b519de7bd4e25b376e606e87f0761befd1282815642a2246613d14",
       "version": null
     }
   ],
   "peImports": [
     {
       "path": "program/abplo.dll",
-      "sha256": "1188cc407580ad0a3c130493d66da8a1d58a3d2928c9a685d823cfbb445b1d5b",
+      "sha256": "b2ac85c91cd92e51d88b490c6c44bea2882b56131a998dc91a22872932f23646",
       "imports": [
         "KERNEL32.dll",
         "MSVCP140.dll",
@@ -917,7 +917,7 @@
     },
     {
       "path": "program/affine_uno_uno.dll",
-      "sha256": "a1617681283011afad02e07959fb9f245c06ccbab655f755bc14f4de95794c14",
+      "sha256": "1c15f688632d66f71cf22379b6d9e0b33a92703fc55e1d016b7902cdffa76178",
       "imports": [
         "KERNEL32.dll",
         "MSVCP140.dll",
@@ -931,7 +931,7 @@
     },
     {
       "path": "program/Argon2OptDll.dll",
-      "sha256": "08b6ade6dbaa3e5f6d8899ec9711f8cb914f6f9c0551d5d49462c1bbe351672d",
+      "sha256": "96aa25b8fdc3b6294429fcaeedad5011ee279a4729d8c248f2b535ecbcc3b603",
       "imports": [
         "KERNEL32.dll",
         "VCRUNTIME140.dll",
@@ -943,7 +943,7 @@
     },
     {
       "path": "program/binaryurplo.dll",
-      "sha256": "b62928b72a04b34e6e4afd7f71495467d89fd6bfea3ee062be7e7ed0c4e05ba6",
+      "sha256": "997a01cfe891d1301446c50c5fc0ec569f929c6ee5f8ec0272513fc56ae6ddab",
       "imports": [
         "KERNEL32.dll",
         "MSVCP140.dll",
@@ -959,7 +959,7 @@
     },
     {
       "path": "program/bootstraplo.dll",
-      "sha256": "4b918bf7a6252451234e90ad32eff87c4e84914a190ac6f2813108419c2bb900",
+      "sha256": "259cf2f702dd9999fdb91322180c8f715699f7e5a26d6037f72e376748e33b91",
       "imports": [
         "KERNEL32.dll",
         "MSVCP140.dll",
@@ -977,7 +977,7 @@
     },
     {
       "path": "program/calclo.dll",
-      "sha256": "804d72b0420dd160d6e6cebd79abe8c83a8a33804dcc20552eacabcc68d9ef3d",
+      "sha256": "7e40a4c20828f77732deb321cef9bda5bc57a1764fafce4febe34d7d74899ea1",
       "imports": [
         "KERNEL32.dll",
         "MSVCP140.dll",
@@ -995,7 +995,7 @@
     },
     {
       "path": "program/clewlo.dll",
-      "sha256": "42e770843e53ce943f0a281a148a60e82d4d40890516c36107bab687bf893cb2",
+      "sha256": "d05e87719d9116d2cadf36961cd1c5459ae8188bb634d0a77944fbefc9cee167",
       "imports": [
         "KERNEL32.dll",
         "VCRUNTIME140.dll",
@@ -1004,14 +1004,14 @@
     },
     {
       "path": "program/cli_basetypes.dll",
-      "sha256": "49afa28f14ab0c67c7c4e079e99479a42a3e775d450ca8540ca4e5d688c3aaaa",
+      "sha256": "bd8651f18346fee87ebeddf58ab1f0823599435935f23497a6c44ffa1759d661",
       "imports": [
         "mscoree.dll"
       ]
     },
     {
       "path": "program/cli_cppuhelper.dll",
-      "sha256": "061f86413b5a2ea5462b48a66ecd11cdac05fadc13d52c51b02335abfe808f8a",
+      "sha256": "183a32d785febbb8354c7f7ec0cf0588da2eedbe568751f1ad42cf60cb9f3aa7",
       "imports": [
         "ADVAPI32.dll",
         "KERNEL32.dll",
@@ -1027,14 +1027,14 @@
     },
     {
       "path": "program/cli_oootypes.dll",
-      "sha256": "729013842dd7581e1efe9f4566a309dbea69b901157e02b8a1896f9d818af166",
+      "sha256": "2f4c9230835419518313f9aaf70a2be34846db396419ae67ffc02cd557aa1c80",
       "imports": [
         "mscoree.dll"
       ]
     },
     {
       "path": "program/cli_uno.dll",
-      "sha256": "a35ce90716ce0028db6c1c2a4c8f5478b662adc95858f9d419b11114116da859",
+      "sha256": "97340875dd6282ea16203abd712387e43125ef2bfcad695a94107e77f18f2eeb",
       "imports": [
         "KERNEL32.dll",
         "MSVCP140.dll",
@@ -1048,21 +1048,21 @@
     },
     {
       "path": "program/cli_ure.dll",
-      "sha256": "af1beb7b655c3c17f0e45a4148cfb172ebad76b976daf9000fd1d4fe94d7c609",
+      "sha256": "7f45e7a7f310bc358d2a9c27644fc3a4eb3927dd50657175292cec31c14b44f3",
       "imports": [
         "mscoree.dll"
       ]
     },
     {
       "path": "program/cli_uretypes.dll",
-      "sha256": "b18ad0207d4858a6f7e27a94eecad00a7f40254d2fcb52c64c7499e21813f0aa",
+      "sha256": "f0cbe58129be759ff1a52930e015fa00d2ef6cf67b913f4656a2e1b9e884fde1",
       "imports": [
         "mscoree.dll"
       ]
     },
     {
       "path": "program/clucene.dll",
-      "sha256": "6d49e81be42a842d6711498ba08f9d3f59e200dd1d9f9893be83663ff3348aed",
+      "sha256": "2e5b024c3a829038b9160ce1b4bd47c63d5862f4fb0093ec55536717cfd3f9c6",
       "imports": [
         "KERNEL32.dll",
         "MSVCP140.dll",
@@ -1082,7 +1082,7 @@
     },
     {
       "path": "program/CoinMP.dll",
-      "sha256": "0164ab9468fad09f68a93438e0868b5a9cd693e232d3cf11064071f6fd7a8b84",
+      "sha256": "3cc8f56dd30d4328aeba5bc517a83fa6dca923f333837d7aa2260c8b170dca2a",
       "imports": [
         "KERNEL32.dll",
         "MSVCP140.dll",
@@ -1117,7 +1117,7 @@
     },
     {
       "path": "program/cppu3.dll",
-      "sha256": "79d7eefdbd04cde1cc16744c851a0c983d1187cd9d2677a5be608757b5a5fc50",
+      "sha256": "e4e00a7d03810794523bef66d4ae5f52b961c0f4fce447abe3bcf1f89a3b6562",
       "imports": [
         "KERNEL32.dll",
         "MSVCP140.dll",
@@ -1133,7 +1133,7 @@
     },
     {
       "path": "program/cppuhelper3MSC.dll",
-      "sha256": "752176271bd1cafc3ae68007906281bcecd43ed896742b07ec3f3d737d071d18",
+      "sha256": "8f51f0476122777d3ec14be7c1e5e859cb0b31a31349a2017132359f6fdcfca5",
       "imports": [
         "ADVAPI32.dll",
         "KERNEL32.dll",
@@ -1156,7 +1156,7 @@
     },
     {
       "path": "program/dbplo.dll",
-      "sha256": "f4322f42d90bb0f3ffae31dd4e3dc8f38b53034593cc8f4e50dc80d37f3cbb1b",
+      "sha256": "337626f892c63b9e38d54401495af2448f2f808216d3541cbf29d6df7db79844",
       "imports": [
         "KERNEL32.dll",
         "MSVCP140.dll",
@@ -1172,7 +1172,7 @@
     },
     {
       "path": "program/deploymentgui.dll",
-      "sha256": "bceef1caeb8936de4e6083268f96ead57856f79750cd3e21620896eac0df3726",
+      "sha256": "9d4eb67774249aa2b2bbd1c049e50089495664a356b3699793666d5c428fc829",
       "imports": [
         "KERNEL32.dll",
         "MSVCP140.dll",
@@ -1191,7 +1191,7 @@
     },
     {
       "path": "program/Engine12.dll",
-      "sha256": "902b9b249f607dccc76f6f25df40927178ad86fcbac66b3e770364a9080427de",
+      "sha256": "f43ef3eb6a9f77cbbec59d677f71bb9b3d8899f74052eee861f96f9ccf1e24ae",
       "imports": [
         "ADVAPI32.dll",
         "KERNEL32.dll",
@@ -1216,7 +1216,7 @@
     },
     {
       "path": "program/epoxy.dll",
-      "sha256": "7614a500442f41a0e0cdae198dd0ee16c3dd02819f501827ea293201cc0d65da",
+      "sha256": "6c60b0e6beb4283d62fac279a98fa15fec664757f1159fa791f53db34c73730c",
       "imports": [
         "KERNEL32.dll",
         "VCRUNTIME140.dll",
@@ -1227,7 +1227,7 @@
     },
     {
       "path": "program/etonyek.dll",
-      "sha256": "41d675e3e6859b11cbbd8878fc99a659cebd8d7d7d2835eeed17d6d410d9f113",
+      "sha256": "87b76ba557586ce5b008a4bbbf025e7506c6bb16f3c184e0b2a27bdf7a14fa4d",
       "imports": [
         "KERNEL32.dll",
         "MSVCP140.dll",
@@ -1245,7 +1245,7 @@
     },
     {
       "path": "program/freebl3.dll",
-      "sha256": "fd39f12116c75311a8364aa02cfc3cc26f121e96fd96f97176d9a508f6377d32",
+      "sha256": "c7282ac7c1991f5990956da06a52cd77ea6d49ad9c2b58e28abf971d9a4744ac",
       "imports": [
         "ADVAPI32.dll",
         "KERNEL32.dll",
@@ -1262,7 +1262,7 @@
     },
     {
       "path": "program/gengal.exe",
-      "sha256": "21c61e2ac0f4c21a1cc2d73f1a4b6ab43d74eceb518ef384efedf9230685c766",
+      "sha256": "28457d67371f59f404ae0860f2574ca715a5f908aee5c25372225285a165793a",
       "imports": [
         "KERNEL32.dll",
         "MSVCP140.dll",
@@ -1282,7 +1282,7 @@
     },
     {
       "path": "program/gpgme-w32spawn.exe",
-      "sha256": "0705117ccd0a70430eb4ebd5efddc37f79714ec67850a78a7c755e70aeb2174a",
+      "sha256": "99036b91699b032c1c91cf844f6dd5df7e3e84f8e76b54f6c3c0f51ffdbdb315",
       "imports": [
         "KERNEL32.dll",
         "VCRUNTIME140.dll",
@@ -1297,7 +1297,7 @@
     },
     {
       "path": "program/gpgmepp.dll",
-      "sha256": "60621316dfbaceaa0a37899fe47fd5e6569a5369d0daec1ed21bf831dc9aae53",
+      "sha256": "9fdb6a47818a75134a09fc8764d602b9a63d2e464c3a3ada2d0c8842987d1d56",
       "imports": [
         "ADVAPI32.dll",
         "KERNEL32.dll",
@@ -1320,7 +1320,7 @@
     },
     {
       "path": "program/hsqldb.dll",
-      "sha256": "a5c05b7c97ccb104490c2e883b1374dd68d81fc6ac926326955cc9e2beb78f64",
+      "sha256": "2559c7ecfa986f5af4384ce5ab151f27fa52df09637b6d4fef40721678e6b748",
       "imports": [
         "KERNEL32.dll",
         "MSVCP140.dll",
@@ -1339,7 +1339,7 @@
     },
     {
       "path": "program/i18nlangtag.dll",
-      "sha256": "6794da90725c1334e6473ed1ddcabdb9dac2d0f6ccbeb4f307f0ecab666ac49b",
+      "sha256": "a1a39404d7c33b523f315cb539c6bedb60bcf7405b957db442c22b7b601225f8",
       "imports": [
         "KERNEL32.dll",
         "MSVCP140.dll",
@@ -1360,12 +1360,12 @@
     },
     {
       "path": "program/icudt78.dll",
-      "sha256": "2320aa096d9a13d931eeaf12d76c25ebee90c93d766bd4c9d6f26d2f97ffb528",
+      "sha256": "48fea25fc546bd43cef61bad1acba85a7d7750ceb28afeed3ab5fba64697e69f",
       "imports": []
     },
     {
       "path": "program/icuin78.dll",
-      "sha256": "beb151c5c1a637bf55c1f4cf72cc6943bc70392690bc5e87f1539137eeca7897",
+      "sha256": "20f18788022c8bf52abd08cd432ebc393d1f4dc98443a082356789604a84c314",
       "imports": [
         "KERNEL32.dll",
         "MSVCP140.dll",
@@ -1384,7 +1384,7 @@
     },
     {
       "path": "program/icuuc78.dll",
-      "sha256": "39f29ad5ec1aade175e020695af1708213971143354e885faa4f76bd2c002e61",
+      "sha256": "93d6e97e5999efdb28184cba8c603dc77227212f2bf5325b96f4a9aa4b926485",
       "imports": [
         "ADVAPI32.dll",
         "KERNEL32.dll",
@@ -1405,7 +1405,7 @@
     },
     {
       "path": "program/ifbclient.dll",
-      "sha256": "a1db848411c316c92453e9c6492e0c77b78764ae7d738b145ef5f86068924a2b",
+      "sha256": "ab045bbcf213c82d38781dc117124d8b47ef6b43d0e9180c25f59b24ba5939d0",
       "imports": [
         "ADVAPI32.dll",
         "KERNEL32.dll",
@@ -1430,7 +1430,7 @@
     },
     {
       "path": "program/inprocserv.dll",
-      "sha256": "6da809e63a7228ea41cc962aedebd7592eb916a0f905923074532c8d8d44895d",
+      "sha256": "4fcce8564b9705709051395cd1fd08beb86ac05ff0f358b5b8ccf82f9ca7a2d4",
       "imports": [
         "ADVAPI32.dll",
         "KERNEL32.dll",
@@ -1444,7 +1444,7 @@
     },
     {
       "path": "program/introspectionlo.dll",
-      "sha256": "08c011bdc11c4f789572a62c18386a4640687e8662e025a97649a02b044c026c",
+      "sha256": "c00b1b6262d364c873238591e3cca93a07fc630af6421c7793bc20cd6e30d9a5",
       "imports": [
         "KERNEL32.dll",
         "MSVCP140.dll",
@@ -1461,7 +1461,7 @@
     },
     {
       "path": "program/invocadaptlo.dll",
-      "sha256": "803aa39815a7f08102be46e8676a0f9aab2242c34d5d49eadf14a88d429ad1d7",
+      "sha256": "74675369fe1c6198458737d1bc638d6df7d4e526762061305f1390b3fb5c27fb",
       "imports": [
         "KERNEL32.dll",
         "MSVCP140.dll",
@@ -1477,7 +1477,7 @@
     },
     {
       "path": "program/invocationlo.dll",
-      "sha256": "b4300722616ad6eb2872ef15383f9e2705c71f629d97af2137c9407579e9dec3",
+      "sha256": "19eb4073711cbfeaada708debb4f511df2a8dfeefeb86aa5d10fb66b2f218a9a",
       "imports": [
         "KERNEL32.dll",
         "MSVCP140.dll",
@@ -1492,7 +1492,7 @@
     },
     {
       "path": "program/iolo.dll",
-      "sha256": "e3dab6fa343d095e79fc7d5e989c83d3804e7c169a0ba50c36dc298ac2e6db3f",
+      "sha256": "cacc1aae98e7bb2ad9ecdede11a69afc05c8685d7b12d10ef097886fddf24427",
       "imports": [
         "KERNEL32.dll",
         "MSVCP140.dll",
@@ -1508,7 +1508,7 @@
     },
     {
       "path": "program/javaloaderlo.dll",
-      "sha256": "da3dc91e86be5363b9396a705f1c916b66867b8cd4a9d5e1572c0337101adbb3",
+      "sha256": "91d72a2dc529d5b86cdc42a159c8bef75635e3a54a15f0e9c6f5398d44dcb00d",
       "imports": [
         "KERNEL32.dll",
         "MSVCP140.dll",
@@ -1525,7 +1525,7 @@
     },
     {
       "path": "program/javavmlo.dll",
-      "sha256": "aefb91896b579ad8f5e6f7f74b615bc4e2b2c676985880e8445d88c99e894a17",
+      "sha256": "3cf6f2c62912a3eb321c2dd7c675f6640687d66d684a1aabe030ce2d215df6f9",
       "imports": [
         "KERNEL32.dll",
         "MSVCP140.dll",
@@ -1546,7 +1546,7 @@
     },
     {
       "path": "program/java_uno.dll",
-      "sha256": "50d6179f12ee09fb49ed7c6d74790be84367ed11e9130d6b5e63175cf528cc0f",
+      "sha256": "a03bf23aa652cfa20b00609b69fca89af9488dddc4ffea97755e317ea498d106",
       "imports": [
         "KERNEL32.dll",
         "MSVCP140.dll",
@@ -1563,7 +1563,7 @@
     },
     {
       "path": "program/jdbclo.dll",
-      "sha256": "0bb2a046c168642beffd6ae6b688a3b77960c0dfd449352147ebba3c181a409b",
+      "sha256": "eff80a5ae0ff97c65f597bba17df2e0b4f1f8797af3a54281f252915d8e483d5",
       "imports": [
         "KERNEL32.dll",
         "MSVCP140.dll",
@@ -1583,7 +1583,7 @@
     },
     {
       "path": "program/jpipe.dll",
-      "sha256": "61a0b3192a2198ad9797519e00c9b6e21c34d01247191a225b7f685a2fea28be",
+      "sha256": "c43d3f4e242334e9f4259d26b52bfc36c06be2af5367c2614cec9b01675daa96",
       "imports": [
         "KERNEL32.dll",
         "VCRUNTIME140.dll",
@@ -1592,7 +1592,7 @@
     },
     {
       "path": "program/jpipx.dll",
-      "sha256": "5828db13facf7c3a52dcfb6a0c9c3826087700594a03ec6ffe9d84146dfa5411",
+      "sha256": "74b96389f33e904718bf5244e5bf1095e3b4dd86bd5d07004e0d6ecb191f77e1",
       "imports": [
         "KERNEL32.dll",
         "VCRUNTIME140.dll",
@@ -1603,7 +1603,7 @@
     },
     {
       "path": "program/juh.dll",
-      "sha256": "db6be4f67722010ac0c62bf85f68c9e2fbd664b3af17846237991a41b1c8ae24",
+      "sha256": "7327d0198f5b4fc6cd9c1ba368778bc0e9de71d140e7e28e03fcbf188eb2eb26",
       "imports": [
         "KERNEL32.dll",
         "VCRUNTIME140.dll",
@@ -1614,7 +1614,7 @@
     },
     {
       "path": "program/juhx.dll",
-      "sha256": "00a1a26168bb86dd05189fc999103f246523c15daca742ce0d7d7f0b34368a03",
+      "sha256": "ea89700eabf3330d642ad17359c3dc0fb1dd2890436e51c46940f379ed0e0152",
       "imports": [
         "KERNEL32.dll",
         "MSVCP140.dll",
@@ -1631,7 +1631,7 @@
     },
     {
       "path": "program/jumplistlo.dll",
-      "sha256": "22ee093068d61c266446aeb2e598191b2a268e805fbc8e25ae6907d0a0d1ba28",
+      "sha256": "bab181c5eaeff57058dc5c1f2d23907d51cf5039402daf8f5d3e797f0515b7f3",
       "imports": [
         "KERNEL32.dll",
         "MSVCP140.dll",
@@ -1648,7 +1648,7 @@
     },
     {
       "path": "program/jvmaccesslo.dll",
-      "sha256": "04a12feda930a4c7296441ab2a28a95b477a6bf1f7253bacca0d6f400e3b36a2",
+      "sha256": "03d96bcd6ec4636efcd86fde87256a0d39d45d0fbecd8ad677f8c20bddd72a36",
       "imports": [
         "KERNEL32.dll",
         "MSVCP140.dll",
@@ -1664,20 +1664,19 @@
     },
     {
       "path": "program/jvmfwklo.dll",
-      "sha256": "8250ccb79cfb8f72dd94c8cfe51e2da35904b9ebd95c53b290787450c5c2fb0a",
+      "sha256": "c28352af3f4f8eaff6b6d38806422a63779c5abac30d289336ee7061c8927424",
       "imports": [
         "ADVAPI32.dll",
         "KERNEL32.dll",
         "MSVCP140.dll",
         "VCRUNTIME140.dll",
         "VCRUNTIME140_1.dll",
-        "api-ms-win-crt-convert-l1-1-0.dll",
         "api-ms-win-crt-environment-l1-1-0.dll",
         "api-ms-win-crt-filesystem-l1-1-0.dll",
         "api-ms-win-crt-heap-l1-1-0.dll",
+        "api-ms-win-crt-math-l1-1-0.dll",
         "api-ms-win-crt-runtime-l1-1-0.dll",
         "api-ms-win-crt-stdio-l1-1-0.dll",
-        "api-ms-win-crt-string-l1-1-0.dll",
         "libxml2.dll",
         "sal3.dll",
         "salhelper3MSC.dll"
@@ -1685,7 +1684,7 @@
     },
     {
       "path": "program/LanguageToollo.dll",
-      "sha256": "b3cd7d1563b9748be35f8e062c1dd3db218b1e3134aaa257653ff0c73215b742",
+      "sha256": "b2b6958c119e72eea0fd64743f59de745cf6cd76cdf4fd4f738a466f39d35702",
       "imports": [
         "KERNEL32.dll",
         "MSVCP140.dll",
@@ -1706,14 +1705,14 @@
     },
     {
       "path": "program/lcms2.dll",
-      "sha256": "5a13a885c6db8b43a2c218977ae31066ed2e538499d0fabe75ae2b9fa6cf43e6",
+      "sha256": "de3961aee716e70dd98a4856f831077d7f45c0743b4cefa8013168d01509c5b9",
       "imports": [
         "KERNEL32.dll"
       ]
     },
     {
       "path": "program/libcrypto-3.dll",
-      "sha256": "32586629ad48dcdec4a98d742ef78efb7c84407b49f7a513beacb53b95df1433",
+      "sha256": "61f1215d7cbba8ae8c0dd26f833eec13ed71a6282af5be647ea17d42ebe9252e",
       "imports": [
         "ADVAPI32.dll",
         "CRYPT32.dll",
@@ -1734,9 +1733,8 @@
     },
     {
       "path": "program/libcurl.dll",
-      "sha256": "108130425ea64763ad42293c585803a4dce53bddc5b3a9f7d60fd8d82ebe8a3d",
+      "sha256": "4724f5fbd37f26b8c9dcc4b2356d2b0711af61b33f2ca225eaef2336afe496ce",
       "imports": [
-        "ADVAPI32.dll",
         "CRYPT32.dll",
         "IPHLPAPI.DLL",
         "KERNEL32.dll",
@@ -1758,7 +1756,7 @@
     },
     {
       "path": "program/libexslt.dll",
-      "sha256": "592d0485b79891ba6402e5631ddef860074eec4beb838cf325b352579f183363",
+      "sha256": "6a8b9a9835df8d1039d8f92498dc18b583c6f7640923a30d4eb261a4cccc5dbd",
       "imports": [
         "ADVAPI32.dll",
         "KERNEL32.dll",
@@ -1775,7 +1773,7 @@
     },
     {
       "path": "program/libpq.dll",
-      "sha256": "22743ea3eafbc4574281f025a5ad93c8d0bd2bc9d9f5da5614954b3401774b10",
+      "sha256": "c13dad3bf8b7c6b9ace4f49f7eefc06e33f40ce183523a345314920c1c0c664e",
       "imports": [
         "ADVAPI32.dll",
         "KERNEL32.dll",
@@ -1801,7 +1799,7 @@
     },
     {
       "path": "program/librdf.dll",
-      "sha256": "3dcd031f3432b6d2586177bee29969d3b7006aed131633f357ec48c7f3ef2802",
+      "sha256": "82a8b2145ef937c161b306190d06c50fb5d33170f0f84870c6b260822eacdd13",
       "imports": [
         "KERNEL32.dll",
         "VCRUNTIME140.dll",
@@ -1818,7 +1816,7 @@
     },
     {
       "path": "program/libssl-3.dll",
-      "sha256": "cf71614673514c9e793b0bbcaafaa04e8d50edc66e59a248d30f79e18cd13d39",
+      "sha256": "3e14a11e1f1be4b83e2748b86f5174dc16c0e3170d130f7c98499cc334e4c6eb",
       "imports": [
         "KERNEL32.dll",
         "VCRUNTIME140.dll",
@@ -1836,7 +1834,7 @@
     },
     {
       "path": "program/libxml2.dll",
-      "sha256": "4c56297dca411652c5feaf39291769cb27d19e29224ce138880c4bef0450c9f9",
+      "sha256": "9c5bdf6b9d1a3acd2e36fa35ba4dde83c7293b5fc7839d185a8ad3b3e6aebff3",
       "imports": [
         "KERNEL32.dll",
         "VCRUNTIME140.dll",
@@ -1855,7 +1853,7 @@
     },
     {
       "path": "program/libxmlsec-mscng.dll",
-      "sha256": "2e663e5de1126a2e9ce92feaf3df35e9d9ac06cf1876a923bc50450f2be85903",
+      "sha256": "0ef98f57af1b54142e66c086b8cfb72c5e1685eddae10860a8ca21c82da3b179",
       "imports": [
         "CRYPT32.dll",
         "KERNEL32.dll",
@@ -1871,7 +1869,7 @@
     },
     {
       "path": "program/libxmlsec.dll",
-      "sha256": "98d2ce93dfffff8bcf074d81b95bd0e35e6d846bdc8397d05747f63580c98d9f",
+      "sha256": "c4e6797d28e8bb8cb4196833d0ddc987d7e9d693da0a75e68b8aed7858967380",
       "imports": [
         "KERNEL32.dll",
         "VCRUNTIME140.dll",
@@ -1886,7 +1884,7 @@
     },
     {
       "path": "program/libxslt.dll",
-      "sha256": "a6e114a5e85ecdbc7d32ae164841b5e08e71df833deb9a59e4966e04f39621fe",
+      "sha256": "a31b6300b68fea31cffe02119da3da68242047e4db0331f3ff6290b21415f03c",
       "imports": [
         "KERNEL32.dll",
         "VCRUNTIME140.dll",
@@ -1900,7 +1898,7 @@
     },
     {
       "path": "program/localedata_en.dll",
-      "sha256": "da8dded6488a4b7937b9f322eb0e0142db4db8249041d9617118c634925b1ce8",
+      "sha256": "c073449bf1cf7b6008aacfa4d56267a9b19ce46bc12d6452ad871fa6596ac319",
       "imports": [
         "KERNEL32.dll",
         "VCRUNTIME140.dll",
@@ -1911,7 +1909,7 @@
     },
     {
       "path": "program/localedata_es.dll",
-      "sha256": "309724aad4693e1a8a9f38a011ef51e688ddcc66504a8ceddb806bc2023cf0fa",
+      "sha256": "bcfbdbe56bcd2b6b453774c3a36e6fec47d92ed213aab3a86f334b04f3e6164a",
       "imports": [
         "KERNEL32.dll",
         "VCRUNTIME140.dll",
@@ -1923,7 +1921,7 @@
     },
     {
       "path": "program/localedata_euro.dll",
-      "sha256": "eaa62ed81f56a04819287f8cf689975ef18f663d4ec2452d3987994c2f4b1cc1",
+      "sha256": "3e89c274c63bd8b6f1c2f31d4fc9cc0c352fabafdaf811695e0cfa1bc573356f",
       "imports": [
         "KERNEL32.dll",
         "MSVCP140.dll",
@@ -1937,7 +1935,7 @@
     },
     {
       "path": "program/localedata_others.dll",
-      "sha256": "c33d7e86a7cd4f15c7ad863438b95c52b39a9f778e2a8fbaf35be6de1d1cc6cb",
+      "sha256": "252ab29725dc4ad4a34f95bc573366a749a24cf5bcf158bc5f505c6133e72319",
       "imports": [
         "KERNEL32.dll",
         "MSVCP140.dll",
@@ -1951,7 +1949,7 @@
     },
     {
       "path": "program/log_uno_uno.dll",
-      "sha256": "f008eab2c6c6c8c083d42532546a16cb2e8eb65ddbbe0475fee4b18c1f406ab1",
+      "sha256": "d7c8bfee5d3828c6b37d5020f8e6fc5cba1812d08097c49ea9b01623b079add8",
       "imports": [
         "KERNEL32.dll",
         "MSVCP140.dll",
@@ -1966,7 +1964,7 @@
     },
     {
       "path": "program/lpsolve55.dll",
-      "sha256": "4208276a53679b7107855406400869067bd266502ffb6e5c633925faeac24134",
+      "sha256": "0da40e3d6899310dcc6e7476b0fa0cb2e08ff875d39c473fa6172757fff1bd3b",
       "imports": [
         "KERNEL32.dll",
         "VCRUNTIME140.dll",
@@ -1984,7 +1982,7 @@
     },
     {
       "path": "program/mar.exe",
-      "sha256": "37713de96109b025a7dda583ab792e370dc806eb34f17b89f1366b03b102d06b",
+      "sha256": "3d6e091f98798b98277d09f083db111fd608ef8186dfd6010048a69868c352f7",
       "imports": [
         "ADVAPI32.dll",
         "CRYPT32.dll",
@@ -2005,7 +2003,7 @@
     },
     {
       "path": "program/mergedlo.dll",
-      "sha256": "48485a159c4c5be1abc9148ce6f05c4cc8f6a83af4b769b6d83cae817a2ca9a9",
+      "sha256": "e9654841862186e8cfb8d6ebee11462242103e00667987c0e0ff71144bf13032",
       "imports": [
         "ADVAPI32.dll",
         "Argon2OptDll.dll",
@@ -2065,9 +2063,11 @@
         "jvmaccesslo.dll",
         "jvmfwklo.dll",
         "lcms2.dll",
+        "libcrypto-3.dll",
         "libcurl.dll",
         "libexslt.dll",
         "librdf.dll",
+        "libssl-3.dll",
         "libxml2.dll",
         "libxmlsec-mscng.dll",
         "libxmlsec.dll",
@@ -2096,7 +2096,7 @@
     },
     {
       "path": "program/migrationoo2lo.dll",
-      "sha256": "3dee15ba3d03674a381e963e4cc48f32d050dad97b07ebb14b9a3616c886ff9e",
+      "sha256": "fb2b40d89c480cbdd2f3b261e4885d91a44c3ca7932c674155973a4530e5639c",
       "imports": [
         "KERNEL32.dll",
         "MSVCP140.dll",
@@ -2113,7 +2113,7 @@
     },
     {
       "path": "program/migrationoo3lo.dll",
-      "sha256": "209d377d83b6200b18ffaf5f698178d807327396be42e5c5a1b253ceef710505",
+      "sha256": "9a6a60228ed058f488ca1adb818c7985945ab89eff8a26350a2af85d4ea27e27",
       "imports": [
         "KERNEL32.dll",
         "MSVCP140.dll",
@@ -2129,7 +2129,7 @@
     },
     {
       "path": "program/minidump_upload.exe",
-      "sha256": "26d641626683540719f744b0c22d92e07c3c5421b5ebff5ef8edb0b3726f19dc",
+      "sha256": "c443bebceb36a3677382351fd269dc806089f12ea9da3676643045a943fbcd30",
       "imports": [
         "KERNEL32.dll",
         "MSVCP140.dll",
@@ -2145,7 +2145,7 @@
     },
     {
       "path": "program/mscx_uno.dll",
-      "sha256": "8e1be67d45d01c81700381a0c71119736a93e7f123ee7a9da7fd1ef8ba721d4a",
+      "sha256": "228b2404aa21e2e1599329363ef701e0bc65aa7b080510addc7cdc92c4ca4d49",
       "imports": [
         "KERNEL32.dll",
         "MSVCP140.dll",
@@ -2231,7 +2231,7 @@
     },
     {
       "path": "program/mswordlo.dll",
-      "sha256": "93d55f281a892a490daddd06152c0ef54f50e3da71bdfdaa4b1f81e7b0bb91ef",
+      "sha256": "70cf667f6b38ae9fcd73c97e53da3f289da3c040afef1eebce763c075adf05c6",
       "imports": [
         "KERNEL32.dll",
         "MSVCP140.dll",
@@ -2254,7 +2254,7 @@
     },
     {
       "path": "program/mwaw.dll",
-      "sha256": "e4c5358cd10f2e330c6fde3d35837e9855fad4304da7eec422b14c1dd7f74ce3",
+      "sha256": "b39bc3475979b0f47cebdc0b8ae87e4f114de57863e020f5f5ca6251f91733ed",
       "imports": [
         "KERNEL32.dll",
         "MSVCP140.dll",
@@ -2271,7 +2271,7 @@
     },
     {
       "path": "program/namingservicelo.dll",
-      "sha256": "169b910ecfda9205a058c92b4dad900b6e2cfd7a962a6c0b98b4761a4fd49f43",
+      "sha256": "93973e6ad151e2ac21ed992818f203323324f1e8809d41c4d785fffd8a06e36e",
       "imports": [
         "KERNEL32.dll",
         "MSVCP140.dll",
@@ -2287,7 +2287,7 @@
     },
     {
       "path": "program/nspr4.dll",
-      "sha256": "16bd91419df64f8bc6c4c94cd78c4d62c5953a771fbda60a58b867799341eba0",
+      "sha256": "43cfaa28a562a9088b70dd5e8e9283c626d2cd57e7ff48d139979983889f70aa",
       "imports": [
         "ADVAPI32.dll",
         "KERNEL32.dll",
@@ -2308,7 +2308,7 @@
     },
     {
       "path": "program/nss3.dll",
-      "sha256": "3021928898dc49c2f8fc8d6a75ce7527cef2210fed8a77ef21db7beeae25f718",
+      "sha256": "32e713135e82f9a84150a5dc00495136c902d158602af1d558cca2b1ce9ed84d",
       "imports": [
         "KERNEL32.dll",
         "VCRUNTIME140.dll",
@@ -2325,7 +2325,7 @@
     },
     {
       "path": "program/nssckbi.dll",
-      "sha256": "65ae330c42c4bac7aad94a6954c4b738d0f8f11dc251df9b40220118b71f837c",
+      "sha256": "fa78d6f3d1434050c9c0834435b50d8671ac5de981c28fbf9ba0faf1bcf441ad",
       "imports": [
         "KERNEL32.dll",
         "VCRUNTIME140.dll",
@@ -2337,7 +2337,7 @@
     },
     {
       "path": "program/nssdbm3.dll",
-      "sha256": "b6edbdda7490167dbfc83f22aa7d38281a92dd49c1de68658f9470d49fb31c5f",
+      "sha256": "ef0561bff34cae609b71ba69d1db80f454169765329ae53cf5468bb24f838a3c",
       "imports": [
         "KERNEL32.dll",
         "VCRUNTIME140.dll",
@@ -2354,7 +2354,7 @@
     },
     {
       "path": "program/nssutil3.dll",
-      "sha256": "271eb1079543dcce80e71365a90f85cf5b13b8a03d1434399fe058859b82d9f0",
+      "sha256": "51cf6185ca59de60898b021d6040c02d0ed5f6fa5cc6270bed9b714056903531",
       "imports": [
         "KERNEL32.dll",
         "VCRUNTIME140.dll",
@@ -2371,7 +2371,7 @@
     },
     {
       "path": "program/odbcconfig.exe",
-      "sha256": "ba0b4a9f5206098f8b44a67936fadc559c4b51a2cbb8979f6cd4c97cdd54a595",
+      "sha256": "7e3ea8902be7f89d56ba47942cc550dae2bb2d0c4a35a949fed9a3cc5f7036f0",
       "imports": [
         "KERNEL32.dll",
         "USER32.dll",
@@ -2386,7 +2386,7 @@
     },
     {
       "path": "program/odfgen.dll",
-      "sha256": "38f5f00f6c28e0529d231f5d222ec479739630edca45d35260ab5b3671b7f032",
+      "sha256": "4d58d9f5bdd5c3047a17424d71db9525bf7d9ebeb421f844f58713185e6e45f8",
       "imports": [
         "KERNEL32.dll",
         "MSVCP140.dll",
@@ -2403,7 +2403,7 @@
     },
     {
       "path": "program/officebean.dll",
-      "sha256": "a7c67f7a91d12ac023c05d71a733e6158cb2eb0c2ab52436cf630c4adb66471f",
+      "sha256": "94c7f85ad482f91b2b59507f8bdb8b2fb7f0f89a34eb493d0090e21feaca3f6f",
       "imports": [
         "KERNEL32.dll",
         "USER32.dll",
@@ -2414,7 +2414,7 @@
     },
     {
       "path": "program/oleautobridgelo.dll",
-      "sha256": "9a7052cbdc833bd36173f0991131e2500ff83d763d173c86e404058450a47dd7",
+      "sha256": "f74e3f71ddac908876858a163f7ea4eba0b47bddfbdd281cfc1461aa4bd1c2cc",
       "imports": [
         "ADVAPI32.dll",
         "KERNEL32.dll",
@@ -2436,7 +2436,7 @@
     },
     {
       "path": "program/opencltest.exe",
-      "sha256": "02d8f15df6e416879bf0f73fa5b58c623c08f1798a1896730fd86d5b7ea3cff1",
+      "sha256": "2ec4f1ad4dec15dffab2fb09abbea1b34fe1c78ff22fa62dc44b480ec34c00d9",
       "imports": [
         "KERNEL32.dll",
         "MSVCP140.dll",
@@ -2453,7 +2453,7 @@
     },
     {
       "path": "program/orcus-parser.dll",
-      "sha256": "506eb2dbf9052bdd19f2763978de3e65f08032cf500851150d4cf7cca035c778",
+      "sha256": "4312d495201a04bd925be26eb4bffe5acb34d5d25a55640affe8f7e10e14d14e",
       "imports": [
         "ADVAPI32.dll",
         "KERNEL32.dll",
@@ -2471,7 +2471,7 @@
     },
     {
       "path": "program/orcus.dll",
-      "sha256": "0e23bf2e3b12bfe4f715af2084901100a4806ad1bf299cfc6855d0ee38315261",
+      "sha256": "ee2d78bf72a4bb672e0a522548114f2468ef3a64fbd3faa1a3d9548d95a5f1ef",
       "imports": [
         "KERNEL32.dll",
         "MSVCP140.dll",
@@ -2489,7 +2489,7 @@
     },
     {
       "path": "program/pcrlo.dll",
-      "sha256": "c39907cc30e42f08abd61e604e3c523baddc100bdb2c6ba9ce1d8cdff6536ea3",
+      "sha256": "879e4e61d811d6f329dd471c0525edaf5544adce26106e5520bcf421ff68bc3d",
       "imports": [
         "KERNEL32.dll",
         "MSVCP140.dll",
@@ -2508,7 +2508,7 @@
     },
     {
       "path": "program/pdfimportlo.dll",
-      "sha256": "0409df330315950af92c1bd2ac68bf02278722e8a6b33b83336c4c54697ba520",
+      "sha256": "6e14854f17c4566458d59445a858b32a61f2d17f9daafe4ce5af4b2f4ee17b11",
       "imports": [
         "KERNEL32.dll",
         "MSVCP140.dll",
@@ -2526,7 +2526,7 @@
     },
     {
       "path": "program/pdfiumlo.dll",
-      "sha256": "a93ce3748825b52ea587e66d09a7c4feb6bb8bee8c57b18abe798c8ea56063d2",
+      "sha256": "242ffe3fe78bb574f07727e55a66c148ab4f1b46739059fb99714b20206e1e28",
       "imports": [
         "ADVAPI32.dll",
         "GDI32.dll",
@@ -2550,7 +2550,7 @@
     },
     {
       "path": "program/plc4.dll",
-      "sha256": "f67c35fdb80d9a10f96fe30b8ac24f888fc7053cf91a398f6260c51598d5e717",
+      "sha256": "1972d645e1141e4e65a68e718a9c0e37b31a21076f2e86251a4385c97c5b5f34",
       "imports": [
         "KERNEL32.dll",
         "VCRUNTIME140.dll",
@@ -2562,7 +2562,7 @@
     },
     {
       "path": "program/plds4.dll",
-      "sha256": "761a5bd0af171e449d854cd3e4312d804e2a0cac25365ce9f6bbfcc616bbc02f",
+      "sha256": "f226890f7682f4d847824d8a8d8091d5878472d30ce691b7d24bc0e23f756ea8",
       "imports": [
         "KERNEL32.dll",
         "VCRUNTIME140.dll",
@@ -2573,42 +2573,42 @@
     },
     {
       "path": "program/policy.1.0.cli_basetypes.dll",
-      "sha256": "c7f40578fc077e42a004fc708843fb1dab301caf02c8dfdf4ceeac70113b76c2",
+      "sha256": "75f8ff149af789f269fcff01e260caeebb2496c9612aeb51eb6117222542c5c6",
       "imports": [
         "mscoree.dll"
       ]
     },
     {
       "path": "program/policy.1.0.cli_cppuhelper.dll",
-      "sha256": "c11f6edf41399c73c0aae2a8bad2d8ef1e1e7fcd55ad74a178aa9f16f95808de",
+      "sha256": "92f107b8c38044f99f4924ec1d6dc3be11720d97311129b91c5711dacce8ac0b",
       "imports": [
         "mscoree.dll"
       ]
     },
     {
       "path": "program/policy.1.0.cli_oootypes.dll",
-      "sha256": "2e08742f7ba272c5d54c4eade04acdd1b40ec1272b07bc9ec7065162852da49a",
+      "sha256": "191920ae190a045ae429200c0393cfa737c2918e995b28cb0c93294ea7b9292d",
       "imports": [
         "mscoree.dll"
       ]
     },
     {
       "path": "program/policy.1.0.cli_ure.dll",
-      "sha256": "e6cc8a5f8d57a7bc5610876a5771234cf09f656335dadc9c7e0379a067e2bf5d",
+      "sha256": "99476e9e339dc1b62e148c8f240e1f365277d38a645e161e8abcd2752c705faa",
       "imports": [
         "mscoree.dll"
       ]
     },
     {
       "path": "program/policy.1.0.cli_uretypes.dll",
-      "sha256": "8c8fb37fe2c34c3c0936520ee7f148a8abc7105c004921383c6a445be07a36be",
+      "sha256": "6cc81002c028a32cf7647578497263c2f2f5b8836db2f6ce82794c36ca89aa23",
       "imports": [
         "mscoree.dll"
       ]
     },
     {
       "path": "program/postgresql-sdbc-impllo.dll",
-      "sha256": "56da6655d1396a36ff4e41859ab9e367473c4052a60a7de8cab080730376f937",
+      "sha256": "f5d91701f08d5cb964f02627a5201ac94c9ca0fc70383e8a7b697750e2db719f",
       "imports": [
         "KERNEL32.dll",
         "LIBPQ.dll",
@@ -2629,7 +2629,7 @@
     },
     {
       "path": "program/PresentationMinimizerlo.dll",
-      "sha256": "dfda49dca39a964f6b62bfdfcfdb2189b2b8a241a954837292a04cb837864def",
+      "sha256": "4cd9d60c255463f6fb2cd39b6ccff1355d580d096397a6a35cf751b4b64ae84a",
       "imports": [
         "KERNEL32.dll",
         "MSVCP140.dll",
@@ -2646,7 +2646,7 @@
     },
     {
       "path": "program/proxyfaclo.dll",
-      "sha256": "67c90755053a2feaf8717df43e17a87dc4c350efe4161a67f4cefcab3a1771a0",
+      "sha256": "2b368e786122f19061a94072d7cde4f00273834e7944e06e588c56a5ccc6910f",
       "imports": [
         "KERNEL32.dll",
         "MSVCP140.dll",
@@ -2661,7 +2661,7 @@
     },
     {
       "path": "program/purpenvhelper3MSC.dll",
-      "sha256": "f6ef42289e0f48d268c65f14d81be7cc8a94597065a5f896b9eb8c9bcb2999b1",
+      "sha256": "a05ab3444633685a28b7f194308794d8aac4ac55ba3323feabe9c9fb239dcebb",
       "imports": [
         "KERNEL32.dll",
         "MSVCP140.dll",
@@ -2675,7 +2675,7 @@
     },
     {
       "path": "program/python.exe",
-      "sha256": "28f6fc214ac989f6720011b64da9e401c5238f2baa4c62bc95d55255e5dab7a1",
+      "sha256": "f2ade20c567bebc9aa152921caa7f3417320e99304884aa9714a0428d5eabea3",
       "imports": [
         "KERNEL32.dll",
         "MSVCP140.dll",
@@ -2690,12 +2690,12 @@
     },
     {
       "path": "program/python3.dll",
-      "sha256": "4ebebbd1988ef68d02019a72b341e6a8dfa8ff5cca2322c5c67ce9f7348d514d",
+      "sha256": "580d83b9090e4b8bd1c53d17889706aa4eb29ee60d476a7513a920d108164e2c",
       "imports": []
     },
     {
-      "path": "program/python312.dll",
-      "sha256": "b500f070022641084355691065451bb90bed38f26bec828ae048726de8162624",
+      "path": "program/python313.dll",
+      "sha256": "0ab8d7d2491fd904f694346ce954605a87e1165300fb46aedb9eb3da6fe0ede1",
       "imports": [
         "ADVAPI32.dll",
         "KERNEL32.dll",
@@ -2720,7 +2720,7 @@
     },
     {
       "path": "program/pythonloaderlo.dll",
-      "sha256": "b628569afe74077a19c29e3382d0865dcef45e0bb505980538420ca9d31ed5c5",
+      "sha256": "14dc64c70071ba91db9bbe3ea7c1c72a84daecb44caf5dd15e08387d155846b8",
       "imports": [
         "KERNEL32.dll",
         "MSVCP140.dll",
@@ -2731,14 +2731,14 @@
         "api-ms-win-crt-string-l1-1-0.dll",
         "cppu3.dll",
         "mergedlo.dll",
-        "python312.dll",
+        "python313.dll",
         "pyuno.pyd",
         "sal3.dll"
       ]
     },
     {
       "path": "program/pyuno.pyd",
-      "sha256": "2826896eddf685103e9ab62b598f7e384a490a0286fd2e440e4cb2ff59bf40fe",
+      "sha256": "4871c625a66ef193209ec031b6dae2e24f3a41f6e39cf6c8dcd0d0b13020c158",
       "imports": [
         "KERNEL32.dll",
         "MSVCP140.dll",
@@ -2752,14 +2752,14 @@
         "api-ms-win-crt-string-l1-1-0.dll",
         "cppu3.dll",
         "cppuhelper3MSC.dll",
-        "python312.dll",
+        "python313.dll",
         "sal3.dll",
         "salhelper3MSC.dll"
       ]
     },
     {
       "path": "program/quickstart.exe",
-      "sha256": "035e33dedf148152aa0fb8bb24aa50a5be0e7b64cd0ab1245c6fb6ab33e73703",
+      "sha256": "e6d12e48859893f95c0d7fb59f96db87e040a30c0acb0a91e4ee437bb3bfe009",
       "imports": [
         "KERNEL32.dll",
         "USER32.dll",
@@ -2774,7 +2774,7 @@
     },
     {
       "path": "program/raptor2.dll",
-      "sha256": "c9bddeaa5bb7fbf8b0890d5952792521552102df9128e5676e74a33fbe23027b",
+      "sha256": "cdb74765443f59ec71126492828871163f2fb742cb42057180a0ddfe3e64043e",
       "imports": [
         "KERNEL32.dll",
         "VCRUNTIME140.dll",
@@ -2791,7 +2791,7 @@
     },
     {
       "path": "program/rasqal.dll",
-      "sha256": "12d58e40df0ae95d82b84559de78b5d1ca7e6d5671bf4473b5907131a5b74494",
+      "sha256": "ebf6291efbc3da5b093b12e9ffddbb83d216f376c7414264813abc6e11881fe9",
       "imports": [
         "KERNEL32.dll",
         "VCRUNTIME140.dll",
@@ -2808,7 +2808,7 @@
     },
     {
       "path": "program/reflectionlo.dll",
-      "sha256": "189fddf799a75eb9f61af9a92c2f7f79961fca23fe954f95800570e88ad23fb5",
+      "sha256": "09ff15f955951fa27172f456cf4cc16229f2ac08a1e0832563671eaec0e708b6",
       "imports": [
         "KERNEL32.dll",
         "MSVCP140.dll",
@@ -2824,7 +2824,7 @@
     },
     {
       "path": "program/reglo.dll",
-      "sha256": "d986a29568d23f748264d3d486230cd869b34d857ec5e93c73760bc5a6340747",
+      "sha256": "cf17c46568cf181916dcdee8fcbee6586bb7d085e5f081031749051ffae91de9",
       "imports": [
         "KERNEL32.dll",
         "MSVCP140.dll",
@@ -2841,7 +2841,7 @@
     },
     {
       "path": "program/regview.exe",
-      "sha256": "723aa3ec5721d339d223439a0fc7c37edc71b01da91a0b99da778fee112a141b",
+      "sha256": "b62dbeed41b46a27ff5e6f7f6fd5a91b62bee6ef23750feec4267a1fbadaf8ca",
       "imports": [
         "KERNEL32.dll",
         "MSVCP140.dll",
@@ -2859,12 +2859,13 @@
     },
     {
       "path": "program/revenge.dll",
-      "sha256": "e6ff1fabff9bd323716bed61d5b12b3b8e5ef0a997f4bcd237f0ccef48fa2c59",
+      "sha256": "a42627919a51abb1f58defdacc0171702499e903a6de7bcaa110477dbe9f3e66",
       "imports": [
         "KERNEL32.dll",
         "MSVCP140.dll",
         "VCRUNTIME140.dll",
         "VCRUNTIME140_1.dll",
+        "api-ms-win-crt-filesystem-l1-1-0.dll",
         "api-ms-win-crt-heap-l1-1-0.dll",
         "api-ms-win-crt-locale-l1-1-0.dll",
         "api-ms-win-crt-math-l1-1-0.dll",
@@ -2875,7 +2876,7 @@
     },
     {
       "path": "program/sal3.dll",
-      "sha256": "857ca60078f4641ebc1c1eeea54e8e79526e3575bc346bffe2c4fb4c84babd26",
+      "sha256": "289f41a04adad0a33035435f229dca9e5045813166d714fc10dfe4e17586aaf2",
       "imports": [
         "ADVAPI32.dll",
         "KERNEL32.dll",
@@ -2906,7 +2907,7 @@
     },
     {
       "path": "program/salhelper3MSC.dll",
-      "sha256": "ef53e58c99876188a0b3502316466976802abe33bd89a76a2236806e762b24fc",
+      "sha256": "2687027a5bfd24ae57915b6f5c5f89bbbb7897e994848bac7eb377af783f8c20",
       "imports": [
         "KERNEL32.dll",
         "MSVCP140.dll",
@@ -2919,7 +2920,7 @@
     },
     {
       "path": "program/sal_textenclo.dll",
-      "sha256": "c3dd0082ee84f42f6b6fa2057a3a1f594d47b6bdd000f16e79e6f55b0e0919fe",
+      "sha256": "687741758a77396b0211cded3326addb363c0ac5890880e1be9704cabb975ba4",
       "imports": [
         "KERNEL32.dll",
         "VCRUNTIME140.dll",
@@ -2931,7 +2932,7 @@
     },
     {
       "path": "program/sbase.exe",
-      "sha256": "9b2a21855ee8e9a8a7be21d91ee288d1a9d079a5a4a576adf5756a1fb3aed64d",
+      "sha256": "4341f9e2877c5e021ef925f07c3543143fa0b8312ba4d3fe4c5003d4d98182b5",
       "imports": [
         "KERNEL32.dll",
         "MSVCP140.dll",
@@ -2947,7 +2948,7 @@
     },
     {
       "path": "program/scalc.exe",
-      "sha256": "274181a12b3337e008f07b55b9c086871f4195fadeff4dd4aa58a5f3bc447d82",
+      "sha256": "ac6a2b6a1dce144ef132557fee82cca7dd10844169bf1dcfefdc89f3daa58ce9",
       "imports": [
         "KERNEL32.dll",
         "MSVCP140.dll",
@@ -2963,13 +2964,14 @@
     },
     {
       "path": "program/scdlo.dll",
-      "sha256": "3bfe03e085f0c27779ffc1f6bac3c5494d250ce9af07941335687a1d3e5f4ed8",
+      "sha256": "85b3645d3614f55a52aaba76cdfe604dfadd2e94be3284efcab9af0dbbfa8723",
       "imports": [
         "KERNEL32.dll",
         "MSVCP140.dll",
         "VCRUNTIME140.dll",
         "VCRUNTIME140_1.dll",
         "api-ms-win-crt-heap-l1-1-0.dll",
+        "api-ms-win-crt-math-l1-1-0.dll",
         "api-ms-win-crt-runtime-l1-1-0.dll",
         "cppu3.dll",
         "cppuhelper3MSC.dll",
@@ -2979,7 +2981,7 @@
     },
     {
       "path": "program/scfiltlo.dll",
-      "sha256": "2dbf9f824ec7f4856a2785c5f0973fb4cd45a4e221ca41392b2e76401966c065",
+      "sha256": "a0f4cde624f7ee32d5c5cf76c061856ec01eb146b02094e05733ebf3bd91d996",
       "imports": [
         "KERNEL32.dll",
         "MSVCP140.dll",
@@ -3005,7 +3007,7 @@
     },
     {
       "path": "program/sclo.dll",
-      "sha256": "ff672712abb58778e782eda5b5edc7fd40c766041702009276c73698102fc053",
+      "sha256": "bf799b6e3c13dfbfa2b785398c29f965216e9b31ce84fb7a286700001d3afb65",
       "imports": [
         "clewlo.dll",
         "cppu3.dll",
@@ -3016,7 +3018,7 @@
     },
     {
       "path": "program/scnlo.dll",
-      "sha256": "4f33217d62a5ee27a784459d7f7202c8acf796939602596ed04fafaceeb324a0",
+      "sha256": "68223820ed66db13f0f34d7b0bdda79c6bc3ead1a1f721e9b74ba4b2336aebe5",
       "imports": [
         "KERNEL32.dll",
         "MSVCP140.dll",
@@ -3034,7 +3036,7 @@
     },
     {
       "path": "program/scuilo.dll",
-      "sha256": "fcdd682ea7b382b2f48701c3a95228482875f00822f2be68ff838323d05e3474",
+      "sha256": "64c5ff2db15a7cdfcec189fd9b86ac480acfd6f7a6e88b90d8edc217b25261cd",
       "imports": [
         "KERNEL32.dll",
         "MSVCP140.dll",
@@ -3053,7 +3055,7 @@
     },
     {
       "path": "program/sddlo.dll",
-      "sha256": "c61b21ce79fbd580be06c3655703f9c9c2cd3d082ea34cf4896ca58e5565cef4",
+      "sha256": "727d9daac3599d0353c7a8e317975a46224588e0bedd1ecd0fa1ac736e97746e",
       "imports": [
         "KERNEL32.dll",
         "MSVCP140.dll",
@@ -3069,7 +3071,7 @@
     },
     {
       "path": "program/sdlo.dll",
-      "sha256": "3b88fbf42b8a69cb21f06ad3e04e7e836919b6c1a96863f132b1366a31cab2af",
+      "sha256": "3cece1f12ec4a1e417fe6f5f7dcad84f1f04d94506d35754c12bb0dfa41ab5e7",
       "imports": [
         "cppu3.dll",
         "cppuhelper3MSC.dll",
@@ -3079,7 +3081,7 @@
     },
     {
       "path": "program/sdraw.exe",
-      "sha256": "2d231a59122375c6863db661f5aa06937520e59e6162dbfac0567bd0e3a60b10",
+      "sha256": "88cf77e9ab8bee1fc199905d3f467b249d81c8be46d311e8f5f2a18ed981336d",
       "imports": [
         "KERNEL32.dll",
         "MSVCP140.dll",
@@ -3095,7 +3097,7 @@
     },
     {
       "path": "program/sduilo.dll",
-      "sha256": "1099655d9ac9e282eeb907b67470a7300539d22ba6e2dc44e3ca6c477b17ef68",
+      "sha256": "652f1724d29cc9c25a115b61345a7898467912730a0b8f8edc707a0d5fd13b40",
       "imports": [
         "KERNEL32.dll",
         "MSVCP140.dll",
@@ -3116,7 +3118,7 @@
     },
     {
       "path": "program/senddoc.exe",
-      "sha256": "3f6cb23513e43d0f91651804c144629b149645f5c7606ec36e61058891faafc3",
+      "sha256": "efb33f3fa5345906c7713f9de5d197480fe9d0e8ebd433d6e0dafaa27223d872",
       "imports": [
         "ADVAPI32.dll",
         "KERNEL32.dll",
@@ -3137,7 +3139,7 @@
     },
     {
       "path": "program/simpress.exe",
-      "sha256": "f3c1065fdf2104e0f8cc969a18028583df78d4f24b45651eab2d3b4c0b37655a",
+      "sha256": "317f83c0f765f3db43f660a5d95e7590180dfb7220ada978c83e3176189c65d1",
       "imports": [
         "KERNEL32.dll",
         "MSVCP140.dll",
@@ -3152,8 +3154,25 @@
       ]
     },
     {
+      "path": "program/singleprovlo.dll",
+      "sha256": "e78557bb7f38e4f8f969dc77bdb36ce670751f861b266193a77a1e3aad137b6b",
+      "imports": [
+        "KERNEL32.dll",
+        "MSVCP140.dll",
+        "SHELL32.dll",
+        "SHLWAPI.dll",
+        "VCRUNTIME140.dll",
+        "VCRUNTIME140_1.dll",
+        "api-ms-win-crt-heap-l1-1-0.dll",
+        "api-ms-win-crt-runtime-l1-1-0.dll",
+        "cppu3.dll",
+        "cppuhelper3MSC.dll",
+        "sal3.dll"
+      ]
+    },
+    {
       "path": "program/skialo.dll",
-      "sha256": "720be0725837e6d0173d2baa3c42e199039620d800a59c9f86e7d62ce009d876",
+      "sha256": "ad4eb9e626882154d6605e4a22254255c7238561c48f77101fd7d8871577c67c",
       "imports": [
         "FONTSUB.dll",
         "GDI32.dll",
@@ -3177,7 +3196,7 @@
     },
     {
       "path": "program/smath.exe",
-      "sha256": "0b29e66f19b318fe7fb4a0a891418b23c9d5802365e69b6437a87c0e215d1b11",
+      "sha256": "356b6112cde93fb47f0d1372d08cdb559378d1fbe07a93b1f218b1154fb945e8",
       "imports": [
         "KERNEL32.dll",
         "MSVCP140.dll",
@@ -3193,7 +3212,7 @@
     },
     {
       "path": "program/smdlo.dll",
-      "sha256": "b187c8a57784f1a5133789181c25eefb24e62ba280d4101c5014de9333f4b635",
+      "sha256": "5ce2a7d5b55b78037c48d0fbb4971035da7651c5b0c6a1c030c35aac6a5e5a11",
       "imports": [
         "KERNEL32.dll",
         "MSVCP140.dll",
@@ -3210,7 +3229,7 @@
     },
     {
       "path": "program/smime3.dll",
-      "sha256": "f428a5d51adc5a9811321eb21fb354dab30f6190f65ba798416402f048af18f9",
+      "sha256": "9b337dbebd1fcf5c02fa7478fdcfb6046b9135c9b55cb49e3d73e3ee151c4565",
       "imports": [
         "KERNEL32.dll",
         "VCRUNTIME140.dll",
@@ -3225,7 +3244,7 @@
     },
     {
       "path": "program/smlo.dll",
-      "sha256": "208cca5bc9dcacba54ab2beb355fef6eb52622adba1846763beed7f3d41a3cfa",
+      "sha256": "aeba48ed734e3d3199783c975054ecbdcae1a3c13014c60a76c708b1ca1b0375",
       "imports": [
         "KERNEL32.dll",
         "MSVCP140.dll",
@@ -3245,7 +3264,7 @@
     },
     {
       "path": "program/soffice.bin",
-      "sha256": "e27dc61286423f575308eab8163ada9ebcfead7a6dc36a17441b4dd15d4cfe8d",
+      "sha256": "655d3283e86cf6fc9ffdee5edbc592722fb4381085aa447db4ae669eb03b7b3d",
       "imports": [
         "KERNEL32.dll",
         "VCRUNTIME140.dll",
@@ -3260,7 +3279,7 @@
     },
     {
       "path": "program/soffice.exe",
-      "sha256": "6c55b6200376b5b6cf75971f3985606c6c0886460d7c83caa39a1ccf531142f1",
+      "sha256": "8dd71df323c71c4fe7f976d8e8a20f70f4d630df1fec2cd5dd5aececd098a3b3",
       "imports": [
         "KERNEL32.dll",
         "MSVCP140.dll",
@@ -3280,7 +3299,7 @@
     },
     {
       "path": "program/soffice_safe.exe",
-      "sha256": "e843a41c8ca99ee753ffced02bb2d97f1783cc4978f7a18476e5672398830c49",
+      "sha256": "f0a2e1ee19b917ed4de4eb63bbbdcb7413b7c05a76b38e64f142dc101d7e72bb",
       "imports": [
         "KERNEL32.dll",
         "MSVCP140.dll",
@@ -3296,7 +3315,7 @@
     },
     {
       "path": "program/softokn3.dll",
-      "sha256": "c5bb7052722244059441b8968a3c0c24297555fa08219476ccda5665abf10190",
+      "sha256": "6d230e109cb715352069e76c7e97962267ec44d334a1d28dbd2414f8668d2342",
       "imports": [
         "KERNEL32.dll",
         "VCRUNTIME140.dll",
@@ -3317,7 +3336,7 @@
     },
     {
       "path": "program/so_activex.dll",
-      "sha256": "3a5827b9ef4246f4110d03a204553376dbacfe5bddf0cb0cbac4e1f2fca66dc8",
+      "sha256": "d7d4b0a244e4bed5c8d0877c346a6ea1442db4d97ce31cc3c911ca84c6fa7ab1",
       "imports": [
         "ADVAPI32.dll",
         "GDI32.dll",
@@ -3336,7 +3355,7 @@
     },
     {
       "path": "program/spsupp_helper.exe",
-      "sha256": "7762eeff815c59c6e4b8dcccbc7d948ec60047b5c5f5b4aedf103686ba53b1c1",
+      "sha256": "147ebcf4c0219aa8901d2227c46b552761ff96eaa6665fb2dbf1a4dbc63521c7",
       "imports": [
         "KERNEL32.dll",
         "MSVCP140.dll",
@@ -3356,7 +3375,7 @@
     },
     {
       "path": "program/spsupp_x64.dll",
-      "sha256": "c6bf1657a1479cf9db7a47a8bf8593ea2c39ad548632711d9e5d345dda2c29b5",
+      "sha256": "c88b6cae9668897e4484b267e48122d7c7dc0228648f1402c5b858cb99686ca1",
       "imports": [
         "ADVAPI32.dll",
         "KERNEL32.dll",
@@ -3373,7 +3392,7 @@
     },
     {
       "path": "program/spsupp_x86.dll",
-      "sha256": "3d0968462df7aaef615d5ecf9edc63478625e3d23eb2adcba5937fb5c3781826",
+      "sha256": "33ef1bdc95e5b61992d8a52e24b34cbd0c7ba4f03a5d6946b64e513ceadb12b8",
       "imports": [
         "ADVAPI32.dll",
         "KERNEL32.dll",
@@ -3389,7 +3408,7 @@
     },
     {
       "path": "program/sqlite3.dll",
-      "sha256": "9cbc3461b6ce333bb372363c3393c17a7cdcc5e34be38a7f73e45cdc7f1da143",
+      "sha256": "d7b74bdae40b001d835387b0915015cbc0c911182d4dab65a6b5d3b01aff5e6f",
       "imports": [
         "KERNEL32.dll",
         "VCRUNTIME140.dll",
@@ -3401,7 +3420,7 @@
     },
     {
       "path": "program/ssl3.dll",
-      "sha256": "81ac1e567e314f2b0667950ffc072774dfca3c0971ed9dffc8428d5aa53bbe96",
+      "sha256": "aaf3a38739da4256455a5b094f7a85254ed82c1dc2ba43842825d84addbcaa6f",
       "imports": [
         "KERNEL32.dll",
         "VCRUNTIME140.dll",
@@ -3415,7 +3434,7 @@
     },
     {
       "path": "program/staroffice.dll",
-      "sha256": "5be102e94023cbf58ebc266522ae64fa82c8d7ec1f676949af75126c650d2365",
+      "sha256": "395add54e124756e3650fe8efd0e4d190ba6d705e330d2ad96f503852c7c1e34",
       "imports": [
         "KERNEL32.dll",
         "MSVCP140.dll",
@@ -3430,7 +3449,7 @@
     },
     {
       "path": "program/stocserviceslo.dll",
-      "sha256": "0b15e8f2a8a1857d4c8a6aa410eed6902ca00f5e790a9e838dfd8ccecfca08dc",
+      "sha256": "0f97275a910a0b12671bc99faa1530dd0ba880cf901665527993fe994e5497f4",
       "imports": [
         "KERNEL32.dll",
         "MSVCP140.dll",
@@ -3446,7 +3465,7 @@
     },
     {
       "path": "program/storelo.dll",
-      "sha256": "e8a86d8c36a00c329116d22abae12727ff84e951d0842d6e37f56031a6987305",
+      "sha256": "40062d2608cd10de2936c52be67f93e28120419a11949fbc586c1a564708d00a",
       "imports": [
         "KERNEL32.dll",
         "MSVCP140.dll",
@@ -3461,7 +3480,7 @@
     },
     {
       "path": "program/swdlo.dll",
-      "sha256": "b0e51a82d7ff10b4f09650b0f7338f750f9acd654841e5eed31ce5c2d944ef8f",
+      "sha256": "75f4bab9cd00dd825e6cecdebce58fe94db5505b4e5b22af7f51f842b700cc2c",
       "imports": [
         "KERNEL32.dll",
         "MSVCP140.dll",
@@ -3477,7 +3496,7 @@
     },
     {
       "path": "program/sweb.exe",
-      "sha256": "af3119ea08f93e27aa443d84e77f9968fd5516667e9894949a99e84907de044d",
+      "sha256": "ab52d17009ff79488402c173652eb80c0dbb7185993ddcd2f9a3cdb7fa07982d",
       "imports": [
         "KERNEL32.dll",
         "MSVCP140.dll",
@@ -3493,7 +3512,7 @@
     },
     {
       "path": "program/swlo.dll",
-      "sha256": "a977c080bcdad2ef6c92c6d5cc33a2ac0f060bc92a07b61086b8f8390991635b",
+      "sha256": "7196a79b9376e48765901dd30785bfc96f9b70ae8e378d286f9a99a0c6b84147",
       "imports": [
         "cppu3.dll",
         "cppuhelper3MSC.dll",
@@ -3503,7 +3522,7 @@
     },
     {
       "path": "program/swriter.exe",
-      "sha256": "b0e7493b084e8fb918d13f997831b2b82d1e05e0ca6e16ee465d4f201608775a",
+      "sha256": "48152a6b584110430533add73dc24037f7833baedfd5987666b9ffae7fa112ca",
       "imports": [
         "KERNEL32.dll",
         "MSVCP140.dll",
@@ -3519,7 +3538,7 @@
     },
     {
       "path": "program/swuilo.dll",
-      "sha256": "5fe6b9eceb6b0c4e58052d78f9ed94c0cb4106eb6e70516e825e098489d46f08",
+      "sha256": "0739beeae8e6e330bd112ea8c9c336685e698d6ba824f8137c811b01bd19aa46",
       "imports": [
         "KERNEL32.dll",
         "MSVCP140.dll",
@@ -3539,7 +3558,7 @@
     },
     {
       "path": "program/sw_writerfilterlo.dll",
-      "sha256": "2f93b2ecf2c295e2432a1db180257f381de3cd4ac37794179b32ebeafde0160a",
+      "sha256": "b88ddd65f64f22a13cde393b86e4bd8c6d83403afdac13124eb62ae92cc8d234",
       "imports": [
         "KERNEL32.dll",
         "MSVCP140.dll",
@@ -3562,7 +3581,7 @@
     },
     {
       "path": "program/twain32shim.exe",
-      "sha256": "c510ba9b5ce6a8b763bd9ea5ce3f030b3d61d9e45ab8417019e40ec42c5674b7",
+      "sha256": "f582945d82e9d55f36efc8dd2263aa038130178a4f1304066f3445c836b536b8",
       "imports": [
         "KERNEL32.dll",
         "MSVCP140.dll",
@@ -3580,7 +3599,7 @@
     },
     {
       "path": "program/UAccCOM.dll",
-      "sha256": "3109b504adbd7977f0699a177fb2ff9c0ce483503242d5735e68aa2ae06559c5",
+      "sha256": "3ab6476968ebbefb6fbb1b0a6a8b1ad8987278ba62bb26a4c5e14ba2725c81b4",
       "imports": [
         "ADVAPI32.dll",
         "KERNEL32.dll",
@@ -3601,7 +3620,7 @@
     },
     {
       "path": "program/uno.exe",
-      "sha256": "240343b3e960b2266ce7edd468e3f541a0f0ae9592d8fde41ff3d8b71167d47a",
+      "sha256": "108857ac6df119af5025926b8d9fb982158737350d73ac08cc020147f2f1e22f",
       "imports": [
         "KERNEL32.dll",
         "MSVCP140.dll",
@@ -3619,7 +3638,7 @@
     },
     {
       "path": "program/unoidllo.dll",
-      "sha256": "3813a925d353362bc13c724247aef32dfa5539df50819237e6e8e3f565637b4d",
+      "sha256": "620b2147746b94b8eefb2003c07a3702e6658b6e8c77eb09a503b1a59fe5349f",
       "imports": [
         "KERNEL32.dll",
         "MSVCP140.dll",
@@ -3635,7 +3654,7 @@
     },
     {
       "path": "program/unoinfo.exe",
-      "sha256": "d016b8f52664067f139e013540eb58e7102ee2ce411db2049d77aeff4f343cf8",
+      "sha256": "98066f3baf0ecdd96a5205e0f9938c1005165640fbb54db80bc1235ce458ef45",
       "imports": [
         "KERNEL32.dll",
         "MSVCP140.dll",
@@ -3650,7 +3669,7 @@
     },
     {
       "path": "program/unopkg.bin",
-      "sha256": "fa68675b6feb0a400bc961bebd0d2c5b06a7363785376674238a608257323588",
+      "sha256": "a91824e868e14de61e97de12ae811ab04ea48090d1c80c6a0e93af7dc2bcb3bd",
       "imports": [
         "KERNEL32.dll",
         "VCRUNTIME140.dll",
@@ -3665,7 +3684,7 @@
     },
     {
       "path": "program/unopkg.exe",
-      "sha256": "55374218e54e759cdef01233d67a299fe966f00e3f3c7e485a2cfea7a6e52a6c",
+      "sha256": "2fc81f8a2788304a630d527c14a5657a7f3a3aaa6569584c409acfde57556b57",
       "imports": [
         "KERNEL32.dll",
         "MSVCP140.dll",
@@ -3685,7 +3704,7 @@
     },
     {
       "path": "program/unopkgapp.dll",
-      "sha256": "a63a2cdb8ab7bf31664eec5df55462d47947bb8a8a412c4466cda5307e164d43",
+      "sha256": "21c0ce89b045f7ea24ae852c3e6adeeb95da6f6ad1e80e648892814d88ed9f1b",
       "imports": [
         "KERNEL32.dll",
         "MSVCP140.dll",
@@ -3702,7 +3721,7 @@
     },
     {
       "path": "program/unsafe_uno_uno.dll",
-      "sha256": "8ed9cf24dbfc0859613b6526a02a21e3bf05edc0b82eec9796c1112909e58e0f",
+      "sha256": "60af2b0f8a7ad18be2c5f1fd5f54c397673f2088d5e1c150ace2ddd2e200cf16",
       "imports": [
         "KERNEL32.dll",
         "MSVCP140.dll",
@@ -3716,7 +3735,7 @@
     },
     {
       "path": "program/updatecheckuilo.dll",
-      "sha256": "dc6a23793ee80af552068100398366f33d4a8d2be155bb61fa3ae01843f82a2f",
+      "sha256": "029af063fcddb4a3a0b5fa1af9a73e022243c24ba9baf11f5ccccd264cb93036",
       "imports": [
         "KERNEL32.dll",
         "MSVCP140.dll",
@@ -3732,7 +3751,7 @@
     },
     {
       "path": "program/updater.exe",
-      "sha256": "55b63e5bb95009361b297230c21d132c73afd102d0f9a638bed871d4f157d6bd",
+      "sha256": "ba028e60347b9eed8b20a7f9d05fb4b245b73d2d2009548aa0742123d2de77a8",
       "imports": [
         "ADVAPI32.dll",
         "COMCTL32.dll",
@@ -3764,7 +3783,7 @@
     },
     {
       "path": "program/update_service.exe",
-      "sha256": "f038a54421a7fdde279221faf71fedb1aa422e81ea72c18d8c1fbe296eb7ccba",
+      "sha256": "9ce91b21b27685be85fd743974af49269dcf75af03093479fb59cd2ab1e87222",
       "imports": [
         "ADVAPI32.dll",
         "CRYPT32.dll",
@@ -3793,7 +3812,7 @@
     },
     {
       "path": "program/updchklo.dll",
-      "sha256": "56ecf8fabc63e627c87a70651bb137a6339cd27619de1508067dd13591135961",
+      "sha256": "226c5d27adf4b20abf5f3363b90bbfc286e869508c620beca9e26bd9ad47711e",
       "imports": [
         "KERNEL32.dll",
         "MSVCP140.dll",
@@ -3815,7 +3834,7 @@
     },
     {
       "path": "program/uuresolverlo.dll",
-      "sha256": "92e96aa6bfddf95511efddd6e33d214b8251f1f8180cb9d7832ef404cb93379a",
+      "sha256": "16256b910f3f0d9e72a60cee53c774b0654cc4aa82a8ab45600fb44ddce5156b",
       "imports": [
         "KERNEL32.dll",
         "MSVCP140.dll",
@@ -3830,7 +3849,7 @@
     },
     {
       "path": "program/vbaobjlo.dll",
-      "sha256": "2bc0015ef7fcd4621551a0849c20afd131f4c6ed152dd951dfab6292b88828e9",
+      "sha256": "72bf449b4289c623b5735822690ba75950821134d6ff8cd9cb826de49a064111",
       "imports": [
         "KERNEL32.dll",
         "MSVCP140.dll",
@@ -3848,7 +3867,7 @@
     },
     {
       "path": "program/vbaswobjlo.dll",
-      "sha256": "fbe240f1e2669b047e5fe3a9d00d4a6b94251497a581db596c8ee59e437986e5",
+      "sha256": "f32dead1b8b4fe7f42d1059e70fd0e1a89dadc3b4907fe2beb87dcf1de74ebbc",
       "imports": [
         "ADVAPI32.dll",
         "KERNEL32.dll",
@@ -3888,7 +3907,7 @@
     },
     {
       "path": "program/vclplug_winlo.dll",
-      "sha256": "396e770397d8a0916541959fcf3e2e41b27be3c3cc66a9203d32fd610e3409fd",
+      "sha256": "924e35c3f1f2e78c9375a724f7ee2c5e458cbf0c943f0672ab1076bb62939820",
       "imports": [
         "ADVAPI32.dll",
         "DWrite.dll",
@@ -3961,7 +3980,7 @@
     },
     {
       "path": "program/winaccessibility.dll",
-      "sha256": "2184431c7142219a9cd442b6943e2617306986b486ccf484d9b4e439b66488b2",
+      "sha256": "d6964f6ae9b566b6e1a4045ec210c27c214a477057009ef98d4ed234a99aa247",
       "imports": [
         "KERNEL32.dll",
         "MSVCP140.dll",
@@ -3980,7 +3999,7 @@
     },
     {
       "path": "program/WinUserInfoBelo.dll",
-      "sha256": "1d5d23db083b6058e5c9d13742fe817a8a04e7d68ba6a1da27a77e24a15c8858",
+      "sha256": "b468a28ca233eb793070b0726c2b9068c52e8cc961767f07c5f569b18f576708",
       "imports": [
         "ACTIVEDS.dll",
         "ADVAPI32.dll",
@@ -4001,7 +4020,7 @@
     },
     {
       "path": "program/wpd.dll",
-      "sha256": "f4b57887079398d48e8987a54aaf661673e1a57b8f80c1a3361e07632bdee7ac",
+      "sha256": "0a3c26122613607ee67f536c2709c273b45903baebbc747e9d912151405d0cdf",
       "imports": [
         "KERNEL32.dll",
         "MSVCP140.dll",
@@ -4018,7 +4037,7 @@
     },
     {
       "path": "program/wpg.dll",
-      "sha256": "0b7cbbe33bf170423643434c3bd32afc49ee8a4c34cb9e359b68ed838f36e762",
+      "sha256": "90fef58c8e3b3ee57f024d5fc363a38a18a85c8ebd32dbc2dea3a36a20e93fc9",
       "imports": [
         "KERNEL32.dll",
         "MSVCP140.dll",
@@ -4033,7 +4052,7 @@
     },
     {
       "path": "program/wps.dll",
-      "sha256": "f99e44c4342d5946432bc367ce735b3b040a9e3cecc29ca3e3eda3a93b4908f5",
+      "sha256": "43f51fa341263dff4b2cf2cf9a6ce44e283b307aa4da941fc7b197715d037678",
       "imports": [
         "KERNEL32.dll",
         "MSVCP140.dll",
@@ -4050,7 +4069,7 @@
     },
     {
       "path": "program/writerlo.dll",
-      "sha256": "a67e2b184458ceeeac9951e0d456e9c2e6a32f9047a783111c455a1099790382",
+      "sha256": "047586bc4df0e34f8a4b9e20074d657d92026356ff393babad7868a4adca295d",
       "imports": [
         "KERNEL32.dll",
         "MSVCP140.dll",
@@ -4067,7 +4086,7 @@
     },
     {
       "path": "program/xmlreaderlo.dll",
-      "sha256": "12188b88000987b05a96874b18cc5d6e27e51b3b8347eecac198378fad3502f7",
+      "sha256": "595687fc84a379dc152a5aaa8b21b58cd714cd4f877f6f2fea65871f9869145b",
       "imports": [
         "KERNEL32.dll",
         "MSVCP140.dll",
@@ -4081,7 +4100,7 @@
     },
     {
       "path": "program/xpdfimport.exe",
-      "sha256": "fc3fee2a9c24485598418f3489e39ae660cf11aac769531f1ae8bad0c6fcee32",
+      "sha256": "31a05cb13a5b7325150d789876b1dc3fb0a1f07782ad691cace3483a6d08fa98",
       "imports": [
         "ADVAPI32.dll",
         "KERNEL32.dll",
@@ -4102,7 +4121,7 @@
     },
     {
       "path": "program/intl/fbintl.dll",
-      "sha256": "dc479009e6b0fcc8695fc281ef495f6c86426514b147e88d78b22a72b968e8fa",
+      "sha256": "06cf55d4524926927cb30d40074dc86c2987100d9ca2e54d46b287aebd486a73",
       "imports": [
         "ADVAPI32.dll",
         "KERNEL32.dll",
@@ -4126,8 +4145,520 @@
       ]
     },
     {
+      "path": "program/python-core-3.13.18/bin/python.exe",
+      "sha256": "02f619835d73f6c83c46478e5eec9c0370b2cf4d91594881ed85ad833377a400",
+      "imports": [
+        "KERNEL32.dll",
+        "VCRUNTIME140.dll",
+        "api-ms-win-crt-heap-l1-1-0.dll",
+        "api-ms-win-crt-locale-l1-1-0.dll",
+        "api-ms-win-crt-math-l1-1-0.dll",
+        "api-ms-win-crt-runtime-l1-1-0.dll",
+        "api-ms-win-crt-stdio-l1-1-0.dll",
+        "python313.dll"
+      ]
+    },
+    {
+      "path": "program/python-core-3.13.18/bin/pythonw.exe",
+      "sha256": "84ea28f1c649751c3066d07cd92912281190b494f92f948ccb88ef762b94c0e1",
+      "imports": [
+        "KERNEL32.dll",
+        "VCRUNTIME140.dll",
+        "api-ms-win-crt-heap-l1-1-0.dll",
+        "api-ms-win-crt-locale-l1-1-0.dll",
+        "api-ms-win-crt-math-l1-1-0.dll",
+        "api-ms-win-crt-runtime-l1-1-0.dll",
+        "api-ms-win-crt-stdio-l1-1-0.dll",
+        "python313.dll"
+      ]
+    },
+    {
+      "path": "program/python-core-3.13.18/bin/venvlauncher.exe",
+      "sha256": "d6114957c686e934fbd0e7a00eaa19c632c91138025e20cd2770afdb4b2e94a8",
+      "imports": [
+        "KERNEL32.dll",
+        "api-ms-win-core-path-l1-1-0.dll"
+      ]
+    },
+    {
+      "path": "program/python-core-3.13.18/lib/libcrypto-3.dll",
+      "sha256": "ddab45e53852be748f9d1f3e22c040ec366faa8a126439109bbaffb6b16e16f1",
+      "imports": [
+        "ADVAPI32.dll",
+        "CRYPT32.dll",
+        "KERNEL32.dll",
+        "USER32.dll",
+        "VCRUNTIME140.dll",
+        "WS2_32.dll",
+        "api-ms-win-crt-convert-l1-1-0.dll",
+        "api-ms-win-crt-environment-l1-1-0.dll",
+        "api-ms-win-crt-filesystem-l1-1-0.dll",
+        "api-ms-win-crt-heap-l1-1-0.dll",
+        "api-ms-win-crt-runtime-l1-1-0.dll",
+        "api-ms-win-crt-stdio-l1-1-0.dll",
+        "api-ms-win-crt-string-l1-1-0.dll",
+        "api-ms-win-crt-time-l1-1-0.dll",
+        "api-ms-win-crt-utility-l1-1-0.dll"
+      ]
+    },
+    {
+      "path": "program/python-core-3.13.18/lib/libffi-8.dll",
+      "sha256": "a118dce9c02a12be2cdcc82c97e4bb92d4a9ad1e44940bc073886f0319247adb",
+      "imports": [
+        "KERNEL32.dll",
+        "VCRUNTIME140.dll",
+        "api-ms-win-crt-heap-l1-1-0.dll",
+        "api-ms-win-crt-runtime-l1-1-0.dll"
+      ]
+    },
+    {
+      "path": "program/python-core-3.13.18/lib/libssl-3.dll",
+      "sha256": "1e478fcd3a4ea5ec5547e9eb378a636473ecfdf552824abd31d849cb433be860",
+      "imports": [
+        "KERNEL32.dll",
+        "VCRUNTIME140.dll",
+        "WS2_32.dll",
+        "api-ms-win-crt-convert-l1-1-0.dll",
+        "api-ms-win-crt-environment-l1-1-0.dll",
+        "api-ms-win-crt-filesystem-l1-1-0.dll",
+        "api-ms-win-crt-heap-l1-1-0.dll",
+        "api-ms-win-crt-runtime-l1-1-0.dll",
+        "api-ms-win-crt-string-l1-1-0.dll",
+        "api-ms-win-crt-time-l1-1-0.dll",
+        "api-ms-win-crt-utility-l1-1-0.dll",
+        "libcrypto-3.dll"
+      ]
+    },
+    {
+      "path": "program/python-core-3.13.18/lib/pyexpat.pyd",
+      "sha256": "f38cc03d2b1f52f98cff387adf03aa36753fed5a8122d9c84ee508e195ebdd7f",
+      "imports": [
+        "KERNEL32.dll",
+        "VCRUNTIME140.dll",
+        "api-ms-win-crt-convert-l1-1-0.dll",
+        "api-ms-win-crt-environment-l1-1-0.dll",
+        "api-ms-win-crt-heap-l1-1-0.dll",
+        "api-ms-win-crt-runtime-l1-1-0.dll",
+        "api-ms-win-crt-stdio-l1-1-0.dll",
+        "api-ms-win-crt-string-l1-1-0.dll",
+        "python313.dll"
+      ]
+    },
+    {
+      "path": "program/python-core-3.13.18/lib/select.pyd",
+      "sha256": "34e875bc879890aa6911cedc5c830973e2bec250f724dfd99e1192058a409934",
+      "imports": [
+        "KERNEL32.dll",
+        "VCRUNTIME140.dll",
+        "WS2_32.dll",
+        "api-ms-win-crt-runtime-l1-1-0.dll",
+        "python313.dll"
+      ]
+    },
+    {
+      "path": "program/python-core-3.13.18/lib/sqlite3.dll",
+      "sha256": "ae1e4e82ad62599ddb587403671ad28b8d0efb20fe030ced100a7ad277409650",
+      "imports": [
+        "KERNEL32.dll",
+        "VCRUNTIME140.dll",
+        "api-ms-win-crt-heap-l1-1-0.dll",
+        "api-ms-win-crt-math-l1-1-0.dll",
+        "api-ms-win-crt-runtime-l1-1-0.dll",
+        "api-ms-win-crt-string-l1-1-0.dll",
+        "api-ms-win-crt-time-l1-1-0.dll",
+        "api-ms-win-crt-utility-l1-1-0.dll"
+      ]
+    },
+    {
+      "path": "program/python-core-3.13.18/lib/unicodedata.pyd",
+      "sha256": "4af6b32470343e5f73d7bb5c67ce698fa7d18d69e80288a069f218eb59a4e9f4",
+      "imports": [
+        "KERNEL32.dll",
+        "VCRUNTIME140.dll",
+        "api-ms-win-crt-runtime-l1-1-0.dll",
+        "api-ms-win-crt-stdio-l1-1-0.dll",
+        "api-ms-win-crt-string-l1-1-0.dll",
+        "python313.dll"
+      ]
+    },
+    {
+      "path": "program/python-core-3.13.18/lib/winsound.pyd",
+      "sha256": "f98b508b585cf2647e845143aaa29f66303861d03595d828ff0c45be9f451d08",
+      "imports": [
+        "KERNEL32.dll",
+        "USER32.dll",
+        "VCRUNTIME140.dll",
+        "WINMM.dll",
+        "api-ms-win-crt-runtime-l1-1-0.dll",
+        "python313.dll"
+      ]
+    },
+    {
+      "path": "program/python-core-3.13.18/lib/_asyncio.pyd",
+      "sha256": "9e335c0b513dbb9b044cf670de232e46ac03c07d9813f21ef9a0f677fcc260a6",
+      "imports": [
+        "KERNEL32.dll",
+        "VCRUNTIME140.dll",
+        "api-ms-win-crt-runtime-l1-1-0.dll",
+        "python313.dll"
+      ]
+    },
+    {
+      "path": "program/python-core-3.13.18/lib/_bz2.pyd",
+      "sha256": "ca1b11cc7d10b9b362c53462f9ab85633852aa540af2802295c93e3450a8fe4a",
+      "imports": [
+        "KERNEL32.dll",
+        "VCRUNTIME140.dll",
+        "api-ms-win-crt-heap-l1-1-0.dll",
+        "api-ms-win-crt-runtime-l1-1-0.dll",
+        "api-ms-win-crt-stdio-l1-1-0.dll",
+        "python313.dll"
+      ]
+    },
+    {
+      "path": "program/python-core-3.13.18/lib/_ctypes.pyd",
+      "sha256": "20d3c89b8d0dc0ab9cdd5745ef3b82f4c698b5c08122b59c579fee37b433634a",
+      "imports": [
+        "KERNEL32.dll",
+        "OLEAUT32.dll",
+        "VCRUNTIME140.dll",
+        "api-ms-win-crt-runtime-l1-1-0.dll",
+        "api-ms-win-crt-stdio-l1-1-0.dll",
+        "api-ms-win-crt-string-l1-1-0.dll",
+        "libffi-8.dll",
+        "ole32.dll",
+        "python313.dll"
+      ]
+    },
+    {
+      "path": "program/python-core-3.13.18/lib/_decimal.pyd",
+      "sha256": "cb251c71022de9aa73a97eb6bc5cfabea64a4e271b813ccc2b803c310cf33b55",
+      "imports": [
+        "KERNEL32.dll",
+        "VCRUNTIME140.dll",
+        "api-ms-win-crt-convert-l1-1-0.dll",
+        "api-ms-win-crt-heap-l1-1-0.dll",
+        "api-ms-win-crt-locale-l1-1-0.dll",
+        "api-ms-win-crt-math-l1-1-0.dll",
+        "api-ms-win-crt-runtime-l1-1-0.dll",
+        "api-ms-win-crt-stdio-l1-1-0.dll",
+        "api-ms-win-crt-string-l1-1-0.dll",
+        "python313.dll"
+      ]
+    },
+    {
+      "path": "program/python-core-3.13.18/lib/_elementtree.pyd",
+      "sha256": "4ac0746c01b9fdcf520db6919c72f83a02eb0f33b523ae4609063a68a8a6098d",
+      "imports": [
+        "KERNEL32.dll",
+        "VCRUNTIME140.dll",
+        "api-ms-win-crt-runtime-l1-1-0.dll",
+        "api-ms-win-crt-string-l1-1-0.dll",
+        "python313.dll"
+      ]
+    },
+    {
+      "path": "program/python-core-3.13.18/lib/_hashlib.pyd",
+      "sha256": "436f71f450e5103b9f21e7c6140b623337cb919bcd9b639f52ee540c3986e2c8",
+      "imports": [
+        "KERNEL32.dll",
+        "VCRUNTIME140.dll",
+        "api-ms-win-crt-runtime-l1-1-0.dll",
+        "api-ms-win-crt-string-l1-1-0.dll",
+        "libcrypto-3.dll",
+        "python313.dll"
+      ]
+    },
+    {
+      "path": "program/python-core-3.13.18/lib/_lzma.pyd",
+      "sha256": "8a47b8a3fe9169207c5ed4f46a9dcc31e71e6d12b1455c223e611d79eeff6dd6",
+      "imports": [
+        "KERNEL32.dll",
+        "VCRUNTIME140.dll",
+        "api-ms-win-crt-heap-l1-1-0.dll",
+        "api-ms-win-crt-runtime-l1-1-0.dll",
+        "python313.dll"
+      ]
+    },
+    {
+      "path": "program/python-core-3.13.18/lib/_multiprocessing.pyd",
+      "sha256": "a94b379ac86228c4349cf989dd5c9821d8d7a1b882a199e7462512e7b969b590",
+      "imports": [
+        "KERNEL32.dll",
+        "VCRUNTIME140.dll",
+        "WS2_32.dll",
+        "api-ms-win-crt-runtime-l1-1-0.dll",
+        "python313.dll"
+      ]
+    },
+    {
+      "path": "program/python-core-3.13.18/lib/_overlapped.pyd",
+      "sha256": "6dba42f3a9ec81245bf8d942906baad2e6515a64d2be16501738d444d49058c4",
+      "imports": [
+        "KERNEL32.dll",
+        "VCRUNTIME140.dll",
+        "WS2_32.dll",
+        "api-ms-win-crt-runtime-l1-1-0.dll",
+        "api-ms-win-crt-string-l1-1-0.dll",
+        "python313.dll"
+      ]
+    },
+    {
+      "path": "program/python-core-3.13.18/lib/_queue.pyd",
+      "sha256": "4e148ff2de6ac7682e110b12af19f208c056712ea79d2aa3993b007c907f7de1",
+      "imports": [
+        "KERNEL32.dll",
+        "VCRUNTIME140.dll",
+        "api-ms-win-crt-runtime-l1-1-0.dll",
+        "python313.dll"
+      ]
+    },
+    {
+      "path": "program/python-core-3.13.18/lib/_socket.pyd",
+      "sha256": "caf515a5c9e98ec9cd1354a4753f7d106d771a4b05f4524fb845f45a47155f1a",
+      "imports": [
+        "IPHLPAPI.DLL",
+        "KERNEL32.dll",
+        "RPCRT4.dll",
+        "VCRUNTIME140.dll",
+        "WS2_32.dll",
+        "api-ms-win-crt-runtime-l1-1-0.dll",
+        "api-ms-win-crt-stdio-l1-1-0.dll",
+        "api-ms-win-crt-string-l1-1-0.dll",
+        "python313.dll"
+      ]
+    },
+    {
+      "path": "program/python-core-3.13.18/lib/_sqlite3.pyd",
+      "sha256": "f294b9b795e89ace184698acef4d6088ac684d15a9e9d7b63e0c5de54b511b9f",
+      "imports": [
+        "KERNEL32.dll",
+        "VCRUNTIME140.dll",
+        "api-ms-win-crt-runtime-l1-1-0.dll",
+        "api-ms-win-crt-string-l1-1-0.dll",
+        "python313.dll",
+        "sqlite3.dll"
+      ]
+    },
+    {
+      "path": "program/python-core-3.13.18/lib/_ssl.pyd",
+      "sha256": "9018de0bddc81591f572123b1bfc86b99f5ae134ff891b617173a2604df03a0e",
+      "imports": [
+        "CRYPT32.dll",
+        "KERNEL32.dll",
+        "VCRUNTIME140.dll",
+        "WS2_32.dll",
+        "api-ms-win-crt-runtime-l1-1-0.dll",
+        "api-ms-win-crt-stdio-l1-1-0.dll",
+        "api-ms-win-crt-string-l1-1-0.dll",
+        "libcrypto-3.dll",
+        "libssl-3.dll",
+        "python313.dll"
+      ]
+    },
+    {
+      "path": "program/python-core-3.13.18/lib/_uuid.pyd",
+      "sha256": "ddbf6d6405755683a3cf8f1bfcfccdf8753a1613b4c38c11c6ab720024b089f7",
+      "imports": [
+        "KERNEL32.dll",
+        "RPCRT4.dll",
+        "VCRUNTIME140.dll",
+        "api-ms-win-crt-runtime-l1-1-0.dll",
+        "python313.dll"
+      ]
+    },
+    {
+      "path": "program/python-core-3.13.18/lib/_zoneinfo.pyd",
+      "sha256": "17ec1f1c1cc018cea1b69a5b7438f3bfd66fa07a13454d619a9062d8382b1d93",
+      "imports": [
+        "KERNEL32.dll",
+        "VCRUNTIME140.dll",
+        "api-ms-win-crt-runtime-l1-1-0.dll",
+        "python313.dll"
+      ]
+    },
+    {
+      "path": "program/python-core-3.13.18/lib/pip/_vendor/distlib/t32.exe",
+      "sha256": "6b4195e640a85ac32eb6f9628822a622057df1e459df7c17a12f97aeabc9415b",
+      "imports": [
+        "KERNEL32.dll",
+        "SHLWAPI.dll"
+      ]
+    },
+    {
+      "path": "program/python-core-3.13.18/lib/pip/_vendor/distlib/t64-arm.exe",
+      "sha256": "ebc4c06b7d95e74e315419ee7e88e1d0f71e9e9477538c00a93a9ff8c66a6cfc",
+      "imports": [
+        "KERNEL32.dll",
+        "SHLWAPI.dll"
+      ]
+    },
+    {
+      "path": "program/python-core-3.13.18/lib/pip/_vendor/distlib/t64.exe",
+      "sha256": "81a618f21cb87db9076134e70388b6e9cb7c2106739011b6a51772d22cae06b7",
+      "imports": [
+        "KERNEL32.dll",
+        "SHLWAPI.dll"
+      ]
+    },
+    {
+      "path": "program/python-core-3.13.18/lib/pip/_vendor/distlib/w32.exe",
+      "sha256": "47872cc77f8e18cf642f868f23340a468e537e64521d9a3a416c8b84384d064b",
+      "imports": [
+        "KERNEL32.dll",
+        "SHLWAPI.dll",
+        "USER32.dll"
+      ]
+    },
+    {
+      "path": "program/python-core-3.13.18/lib/pip/_vendor/distlib/w64-arm.exe",
+      "sha256": "c5dc9884a8f458371550e09bd396e5418bf375820a31b9899f6499bf391c7b2e",
+      "imports": [
+        "KERNEL32.dll",
+        "SHLWAPI.dll",
+        "USER32.dll"
+      ]
+    },
+    {
+      "path": "program/python-core-3.13.18/lib/pip/_vendor/distlib/w64.exe",
+      "sha256": "7a319ffaba23a017d7b1e18ba726ba6c54c53d6446db55f92af53c279894f8ad",
+      "imports": [
+        "KERNEL32.dll",
+        "SHLWAPI.dll",
+        "USER32.dll"
+      ]
+    },
+    {
+      "path": "program/python-core-3.13.18/lib/setuptools/cli-32.exe",
+      "sha256": "32acc1bc543116cbe2cff10cb867772df2f254ff2634c870aef0b46c4b696fdb",
+      "imports": [
+        "KERNEL32.dll",
+        "VCRUNTIME140.dll",
+        "api-ms-win-crt-filesystem-l1-1-0.dll",
+        "api-ms-win-crt-heap-l1-1-0.dll",
+        "api-ms-win-crt-locale-l1-1-0.dll",
+        "api-ms-win-crt-math-l1-1-0.dll",
+        "api-ms-win-crt-process-l1-1-0.dll",
+        "api-ms-win-crt-runtime-l1-1-0.dll",
+        "api-ms-win-crt-stdio-l1-1-0.dll",
+        "api-ms-win-crt-string-l1-1-0.dll"
+      ]
+    },
+    {
+      "path": "program/python-core-3.13.18/lib/setuptools/cli-64.exe",
+      "sha256": "bbb3de5707629e6a60a0c238cd477b28f07f0066982fda953fa6fcec39073a4a",
+      "imports": [
+        "KERNEL32.dll",
+        "VCRUNTIME140.dll",
+        "api-ms-win-crt-filesystem-l1-1-0.dll",
+        "api-ms-win-crt-heap-l1-1-0.dll",
+        "api-ms-win-crt-locale-l1-1-0.dll",
+        "api-ms-win-crt-math-l1-1-0.dll",
+        "api-ms-win-crt-process-l1-1-0.dll",
+        "api-ms-win-crt-runtime-l1-1-0.dll",
+        "api-ms-win-crt-stdio-l1-1-0.dll",
+        "api-ms-win-crt-string-l1-1-0.dll"
+      ]
+    },
+    {
+      "path": "program/python-core-3.13.18/lib/setuptools/cli-arm64.exe",
+      "sha256": "b9a7d08da880dfac8bcf548eba4b06fb59b6f09b17d33148a0f6618328926c61",
+      "imports": [
+        "KERNEL32.dll",
+        "VCRUNTIME140.dll",
+        "api-ms-win-crt-filesystem-l1-1-0.dll",
+        "api-ms-win-crt-heap-l1-1-0.dll",
+        "api-ms-win-crt-locale-l1-1-0.dll",
+        "api-ms-win-crt-math-l1-1-0.dll",
+        "api-ms-win-crt-process-l1-1-0.dll",
+        "api-ms-win-crt-runtime-l1-1-0.dll",
+        "api-ms-win-crt-stdio-l1-1-0.dll",
+        "api-ms-win-crt-string-l1-1-0.dll"
+      ]
+    },
+    {
+      "path": "program/python-core-3.13.18/lib/setuptools/cli.exe",
+      "sha256": "32acc1bc543116cbe2cff10cb867772df2f254ff2634c870aef0b46c4b696fdb",
+      "imports": [
+        "KERNEL32.dll",
+        "VCRUNTIME140.dll",
+        "api-ms-win-crt-filesystem-l1-1-0.dll",
+        "api-ms-win-crt-heap-l1-1-0.dll",
+        "api-ms-win-crt-locale-l1-1-0.dll",
+        "api-ms-win-crt-math-l1-1-0.dll",
+        "api-ms-win-crt-process-l1-1-0.dll",
+        "api-ms-win-crt-runtime-l1-1-0.dll",
+        "api-ms-win-crt-stdio-l1-1-0.dll",
+        "api-ms-win-crt-string-l1-1-0.dll"
+      ]
+    },
+    {
+      "path": "program/python-core-3.13.18/lib/setuptools/gui-32.exe",
+      "sha256": "85dae1e95d77845f2cb59bcac3d4afe74bbe4c91a9bcc5bf4a71cd43104dbe7c",
+      "imports": [
+        "KERNEL32.dll",
+        "VCRUNTIME140.dll",
+        "api-ms-win-crt-filesystem-l1-1-0.dll",
+        "api-ms-win-crt-heap-l1-1-0.dll",
+        "api-ms-win-crt-locale-l1-1-0.dll",
+        "api-ms-win-crt-math-l1-1-0.dll",
+        "api-ms-win-crt-process-l1-1-0.dll",
+        "api-ms-win-crt-runtime-l1-1-0.dll",
+        "api-ms-win-crt-stdio-l1-1-0.dll",
+        "api-ms-win-crt-string-l1-1-0.dll"
+      ]
+    },
+    {
+      "path": "program/python-core-3.13.18/lib/setuptools/gui-64.exe",
+      "sha256": "3471b6140eadc6412277dbbefe3fef8c345a0f1a59776086b80a3618c3a83e3b",
+      "imports": [
+        "KERNEL32.dll",
+        "VCRUNTIME140.dll",
+        "api-ms-win-crt-filesystem-l1-1-0.dll",
+        "api-ms-win-crt-heap-l1-1-0.dll",
+        "api-ms-win-crt-locale-l1-1-0.dll",
+        "api-ms-win-crt-math-l1-1-0.dll",
+        "api-ms-win-crt-process-l1-1-0.dll",
+        "api-ms-win-crt-runtime-l1-1-0.dll",
+        "api-ms-win-crt-stdio-l1-1-0.dll",
+        "api-ms-win-crt-string-l1-1-0.dll"
+      ]
+    },
+    {
+      "path": "program/python-core-3.13.18/lib/setuptools/gui-arm64.exe",
+      "sha256": "e694f4743405c8b5926ff457db6fe7f1a12dec7c16a9c3864784d3f4e07ae097",
+      "imports": [
+        "KERNEL32.dll",
+        "VCRUNTIME140.dll",
+        "api-ms-win-crt-filesystem-l1-1-0.dll",
+        "api-ms-win-crt-heap-l1-1-0.dll",
+        "api-ms-win-crt-locale-l1-1-0.dll",
+        "api-ms-win-crt-math-l1-1-0.dll",
+        "api-ms-win-crt-process-l1-1-0.dll",
+        "api-ms-win-crt-runtime-l1-1-0.dll",
+        "api-ms-win-crt-stdio-l1-1-0.dll",
+        "api-ms-win-crt-string-l1-1-0.dll"
+      ]
+    },
+    {
+      "path": "program/python-core-3.13.18/lib/setuptools/gui.exe",
+      "sha256": "85dae1e95d77845f2cb59bcac3d4afe74bbe4c91a9bcc5bf4a71cd43104dbe7c",
+      "imports": [
+        "KERNEL32.dll",
+        "VCRUNTIME140.dll",
+        "api-ms-win-crt-filesystem-l1-1-0.dll",
+        "api-ms-win-crt-heap-l1-1-0.dll",
+        "api-ms-win-crt-locale-l1-1-0.dll",
+        "api-ms-win-crt-math-l1-1-0.dll",
+        "api-ms-win-crt-process-l1-1-0.dll",
+        "api-ms-win-crt-runtime-l1-1-0.dll",
+        "api-ms-win-crt-stdio-l1-1-0.dll",
+        "api-ms-win-crt-string-l1-1-0.dll"
+      ]
+    },
+    {
       "path": "program/shlxthdl/ooofilt.dll",
-      "sha256": "ce71268f6de4f84a6d793f18e7b1965931f905cbda23a42da9ad3c0270b4a448",
+      "sha256": "9f52962911e1d6be91ae1b16ad1b54c04b630c6d5a8b622874c517d79e976ecf",
       "imports": [
         "KERNEL32.dll",
         "MSVCP140.dll",
@@ -4146,7 +4677,7 @@
     },
     {
       "path": "program/shlxthdl/propertyhdl.dll",
-      "sha256": "1c535145b94b1c3cdff31ab1c03c45659a2c01e58537c7cd7655566cfa12633d",
+      "sha256": "073d67424dc035c773628430d00d57487547024d42d19277c1718f3163414487",
       "imports": [
         "KERNEL32.dll",
         "MSVCP140.dll",
@@ -4167,7 +4698,7 @@
     },
     {
       "path": "program/shlxthdl/shlxthdl.dll",
-      "sha256": "fa6dade437c827f2007425dd0e1845dade076921879da6b9bd3216735768bbeb",
+      "sha256": "9cda6b2a886046755d66048bb2f6f7656236c0b25848e956902c7e9d67687e4a",
       "imports": [
         "ADVAPI32.dll",
         "GDI32.dll",
@@ -4188,545 +4719,16 @@
         "gdiplus.dll",
         "ole32.dll"
       ]
-    },
-    {
-      "path": "program/python-core-3.12.16/bin/python.exe",
-      "sha256": "6c3ef5805798b1be9df9df7151596b4589384d4a09e6cb9aa80d0827457781b2",
-      "imports": [
-        "KERNEL32.dll",
-        "VCRUNTIME140.dll",
-        "api-ms-win-crt-heap-l1-1-0.dll",
-        "api-ms-win-crt-locale-l1-1-0.dll",
-        "api-ms-win-crt-math-l1-1-0.dll",
-        "api-ms-win-crt-runtime-l1-1-0.dll",
-        "api-ms-win-crt-stdio-l1-1-0.dll",
-        "python312.dll"
-      ]
-    },
-    {
-      "path": "program/python-core-3.12.16/bin/pythonw.exe",
-      "sha256": "662ab220d9063592f650a39ef0378534a68cab3c2be7bb5767618573c45dfc8a",
-      "imports": [
-        "KERNEL32.dll",
-        "VCRUNTIME140.dll",
-        "api-ms-win-crt-heap-l1-1-0.dll",
-        "api-ms-win-crt-locale-l1-1-0.dll",
-        "api-ms-win-crt-math-l1-1-0.dll",
-        "api-ms-win-crt-runtime-l1-1-0.dll",
-        "api-ms-win-crt-stdio-l1-1-0.dll",
-        "python312.dll"
-      ]
-    },
-    {
-      "path": "program/python-core-3.12.16/bin/venvlauncher.exe",
-      "sha256": "031185f5f7c2a10780f2a4a244a83b49e4e70d6e2ffe575b1e026b216fe76d14",
-      "imports": [
-        "KERNEL32.dll",
-        "VERSION.dll"
-      ]
-    },
-    {
-      "path": "program/python-core-3.12.16/lib/libcrypto-3.dll",
-      "sha256": "04f41017787032a19c32e2b5fe95748b42695222655500807bf5919c7a24a615",
-      "imports": [
-        "ADVAPI32.dll",
-        "CRYPT32.dll",
-        "KERNEL32.dll",
-        "USER32.dll",
-        "VCRUNTIME140.dll",
-        "WS2_32.dll",
-        "api-ms-win-crt-convert-l1-1-0.dll",
-        "api-ms-win-crt-environment-l1-1-0.dll",
-        "api-ms-win-crt-filesystem-l1-1-0.dll",
-        "api-ms-win-crt-heap-l1-1-0.dll",
-        "api-ms-win-crt-runtime-l1-1-0.dll",
-        "api-ms-win-crt-stdio-l1-1-0.dll",
-        "api-ms-win-crt-string-l1-1-0.dll",
-        "api-ms-win-crt-time-l1-1-0.dll",
-        "api-ms-win-crt-utility-l1-1-0.dll"
-      ]
-    },
-    {
-      "path": "program/python-core-3.12.16/lib/libffi-8.dll",
-      "sha256": "fcc89400770a31386f5a02ddf6848ff50847c12799eb8acfd436bf1fcaa36222",
-      "imports": [
-        "KERNEL32.dll",
-        "VCRUNTIME140.dll",
-        "api-ms-win-crt-runtime-l1-1-0.dll"
-      ]
-    },
-    {
-      "path": "program/python-core-3.12.16/lib/libssl-3.dll",
-      "sha256": "48cdcb5fcc4201e7e1e5876b68ba2f7acee428f8db1a39660cc2ae174fa0ad6a",
-      "imports": [
-        "KERNEL32.dll",
-        "VCRUNTIME140.dll",
-        "WS2_32.dll",
-        "api-ms-win-crt-convert-l1-1-0.dll",
-        "api-ms-win-crt-environment-l1-1-0.dll",
-        "api-ms-win-crt-filesystem-l1-1-0.dll",
-        "api-ms-win-crt-heap-l1-1-0.dll",
-        "api-ms-win-crt-runtime-l1-1-0.dll",
-        "api-ms-win-crt-string-l1-1-0.dll",
-        "api-ms-win-crt-time-l1-1-0.dll",
-        "api-ms-win-crt-utility-l1-1-0.dll",
-        "libcrypto-3.dll"
-      ]
-    },
-    {
-      "path": "program/python-core-3.12.16/lib/pyexpat.pyd",
-      "sha256": "eb1e5615cd55ffa5571f066be30eb45bd4de6c3ffcddd2bc89ace2cef0dee93f",
-      "imports": [
-        "KERNEL32.dll",
-        "VCRUNTIME140.dll",
-        "api-ms-win-crt-convert-l1-1-0.dll",
-        "api-ms-win-crt-environment-l1-1-0.dll",
-        "api-ms-win-crt-heap-l1-1-0.dll",
-        "api-ms-win-crt-runtime-l1-1-0.dll",
-        "api-ms-win-crt-stdio-l1-1-0.dll",
-        "api-ms-win-crt-string-l1-1-0.dll",
-        "python312.dll"
-      ]
-    },
-    {
-      "path": "program/python-core-3.12.16/lib/select.pyd",
-      "sha256": "8be00513bef77cc2a562df1be00ab10c645fd9ae02edd199b0091c783dee1bcf",
-      "imports": [
-        "KERNEL32.dll",
-        "VCRUNTIME140.dll",
-        "WS2_32.dll",
-        "api-ms-win-crt-runtime-l1-1-0.dll",
-        "python312.dll"
-      ]
-    },
-    {
-      "path": "program/python-core-3.12.16/lib/sqlite3.dll",
-      "sha256": "b64426aa4adbdcd66475d4ee0e9eacd749e461243f3276dfcaa9d3519840d8c5",
-      "imports": [
-        "KERNEL32.dll",
-        "VCRUNTIME140.dll",
-        "api-ms-win-crt-heap-l1-1-0.dll",
-        "api-ms-win-crt-math-l1-1-0.dll",
-        "api-ms-win-crt-runtime-l1-1-0.dll",
-        "api-ms-win-crt-string-l1-1-0.dll",
-        "api-ms-win-crt-time-l1-1-0.dll",
-        "api-ms-win-crt-utility-l1-1-0.dll"
-      ]
-    },
-    {
-      "path": "program/python-core-3.12.16/lib/unicodedata.pyd",
-      "sha256": "f2704bb58fd9eec1af3d70afbacb77508f700655c6216a76c7ab01a6b3161ae0",
-      "imports": [
-        "KERNEL32.dll",
-        "VCRUNTIME140.dll",
-        "api-ms-win-crt-runtime-l1-1-0.dll",
-        "api-ms-win-crt-stdio-l1-1-0.dll",
-        "api-ms-win-crt-string-l1-1-0.dll",
-        "python312.dll"
-      ]
-    },
-    {
-      "path": "program/python-core-3.12.16/lib/winsound.pyd",
-      "sha256": "80ac41d6b1da7a22c8b88d70f0ae51b66db8e5fc01a565e34251ef51189b01cd",
-      "imports": [
-        "KERNEL32.dll",
-        "USER32.dll",
-        "VCRUNTIME140.dll",
-        "WINMM.dll",
-        "api-ms-win-crt-runtime-l1-1-0.dll",
-        "python312.dll"
-      ]
-    },
-    {
-      "path": "program/python-core-3.12.16/lib/_asyncio.pyd",
-      "sha256": "db469dd05ea062e5f1c5e33c9ad71e6217cae18b82d6515cf6f4d1c4f12ada64",
-      "imports": [
-        "KERNEL32.dll",
-        "VCRUNTIME140.dll",
-        "api-ms-win-crt-runtime-l1-1-0.dll",
-        "python312.dll"
-      ]
-    },
-    {
-      "path": "program/python-core-3.12.16/lib/_bz2.pyd",
-      "sha256": "8825f2bd6e9a00f5c9e1c47694027e3fd1bc1b4d9870e7286f386b91a58c79a8",
-      "imports": [
-        "KERNEL32.dll",
-        "VCRUNTIME140.dll",
-        "api-ms-win-crt-heap-l1-1-0.dll",
-        "api-ms-win-crt-runtime-l1-1-0.dll",
-        "api-ms-win-crt-stdio-l1-1-0.dll",
-        "python312.dll"
-      ]
-    },
-    {
-      "path": "program/python-core-3.12.16/lib/_ctypes.pyd",
-      "sha256": "71add13aba730ff926e63da40fbc51e91d24a5b820d8fffc233f7db43c0ce250",
-      "imports": [
-        "KERNEL32.dll",
-        "OLEAUT32.dll",
-        "VCRUNTIME140.dll",
-        "api-ms-win-crt-runtime-l1-1-0.dll",
-        "api-ms-win-crt-stdio-l1-1-0.dll",
-        "api-ms-win-crt-string-l1-1-0.dll",
-        "libffi-8.dll",
-        "ole32.dll",
-        "python312.dll"
-      ]
-    },
-    {
-      "path": "program/python-core-3.12.16/lib/_decimal.pyd",
-      "sha256": "505de19489b518f813e1e1570e4476f79018e14228ffda0578a3c3ddce0381b0",
-      "imports": [
-        "KERNEL32.dll",
-        "VCRUNTIME140.dll",
-        "api-ms-win-crt-convert-l1-1-0.dll",
-        "api-ms-win-crt-heap-l1-1-0.dll",
-        "api-ms-win-crt-locale-l1-1-0.dll",
-        "api-ms-win-crt-math-l1-1-0.dll",
-        "api-ms-win-crt-runtime-l1-1-0.dll",
-        "api-ms-win-crt-stdio-l1-1-0.dll",
-        "api-ms-win-crt-string-l1-1-0.dll",
-        "python312.dll"
-      ]
-    },
-    {
-      "path": "program/python-core-3.12.16/lib/_elementtree.pyd",
-      "sha256": "67ce66debc9e72c6f4c6c02715a8ee830be81ce6597b9fa13ded68f8893daf69",
-      "imports": [
-        "KERNEL32.dll",
-        "VCRUNTIME140.dll",
-        "api-ms-win-crt-runtime-l1-1-0.dll",
-        "api-ms-win-crt-string-l1-1-0.dll",
-        "python312.dll"
-      ]
-    },
-    {
-      "path": "program/python-core-3.12.16/lib/_hashlib.pyd",
-      "sha256": "192cdccc43d87d8a9c6cabe04f2d1a3746a7d5901cfe83f83f06548d2d2c80e0",
-      "imports": [
-        "KERNEL32.dll",
-        "VCRUNTIME140.dll",
-        "api-ms-win-crt-runtime-l1-1-0.dll",
-        "api-ms-win-crt-string-l1-1-0.dll",
-        "libcrypto-3.dll",
-        "python312.dll"
-      ]
-    },
-    {
-      "path": "program/python-core-3.12.16/lib/_lzma.pyd",
-      "sha256": "969636202d498725324e771803717c54517f67718cc444f81d5f1b953402fa33",
-      "imports": [
-        "KERNEL32.dll",
-        "VCRUNTIME140.dll",
-        "api-ms-win-crt-heap-l1-1-0.dll",
-        "api-ms-win-crt-runtime-l1-1-0.dll",
-        "python312.dll"
-      ]
-    },
-    {
-      "path": "program/python-core-3.12.16/lib/_msi.pyd",
-      "sha256": "87147b9975c54cc87e2ee86f459a3faa51cfc351a2acda8fe120b3228cfc7c7a",
-      "imports": [
-        "Cabinet.dll",
-        "KERNEL32.dll",
-        "RPCRT4.dll",
-        "VCRUNTIME140.dll",
-        "api-ms-win-crt-filesystem-l1-1-0.dll",
-        "api-ms-win-crt-heap-l1-1-0.dll",
-        "api-ms-win-crt-runtime-l1-1-0.dll",
-        "api-ms-win-crt-stdio-l1-1-0.dll",
-        "api-ms-win-crt-string-l1-1-0.dll",
-        "msi.dll",
-        "python312.dll"
-      ]
-    },
-    {
-      "path": "program/python-core-3.12.16/lib/_multiprocessing.pyd",
-      "sha256": "7cab496b53462a58cce7e0451a306b6d3d97ca4a2d8aba0f4f18a61b4b2e5294",
-      "imports": [
-        "KERNEL32.dll",
-        "VCRUNTIME140.dll",
-        "WS2_32.dll",
-        "api-ms-win-crt-runtime-l1-1-0.dll",
-        "python312.dll"
-      ]
-    },
-    {
-      "path": "program/python-core-3.12.16/lib/_overlapped.pyd",
-      "sha256": "f4b60a430c44fca631af336d5c7249a7db36d5151d6da3dbdd7cfc1d1308e067",
-      "imports": [
-        "KERNEL32.dll",
-        "VCRUNTIME140.dll",
-        "WS2_32.dll",
-        "api-ms-win-crt-runtime-l1-1-0.dll",
-        "api-ms-win-crt-string-l1-1-0.dll",
-        "python312.dll"
-      ]
-    },
-    {
-      "path": "program/python-core-3.12.16/lib/_queue.pyd",
-      "sha256": "41cf88d57baad3399248f650db826abafb8ecec4d23a27e64cf04fb307f3ebf1",
-      "imports": [
-        "KERNEL32.dll",
-        "VCRUNTIME140.dll",
-        "api-ms-win-crt-runtime-l1-1-0.dll",
-        "python312.dll"
-      ]
-    },
-    {
-      "path": "program/python-core-3.12.16/lib/_socket.pyd",
-      "sha256": "1d7d041e02b25b92246d222c89f8e91cda944da9ffbe7cc3bda8d87204cbfa13",
-      "imports": [
-        "IPHLPAPI.DLL",
-        "KERNEL32.dll",
-        "RPCRT4.dll",
-        "VCRUNTIME140.dll",
-        "WS2_32.dll",
-        "api-ms-win-crt-runtime-l1-1-0.dll",
-        "api-ms-win-crt-stdio-l1-1-0.dll",
-        "api-ms-win-crt-string-l1-1-0.dll",
-        "python312.dll"
-      ]
-    },
-    {
-      "path": "program/python-core-3.12.16/lib/_sqlite3.pyd",
-      "sha256": "41fdcc6cc0500fc8076de5be61fb0cb2a514abaed75614da2228b85e431330d4",
-      "imports": [
-        "KERNEL32.dll",
-        "VCRUNTIME140.dll",
-        "api-ms-win-crt-runtime-l1-1-0.dll",
-        "api-ms-win-crt-string-l1-1-0.dll",
-        "python312.dll",
-        "sqlite3.dll"
-      ]
-    },
-    {
-      "path": "program/python-core-3.12.16/lib/_ssl.pyd",
-      "sha256": "0a9a322b2dd37f11f751805de8944b354fbee0926fd840382a7dc7656a7b91e5",
-      "imports": [
-        "CRYPT32.dll",
-        "KERNEL32.dll",
-        "VCRUNTIME140.dll",
-        "WS2_32.dll",
-        "api-ms-win-crt-runtime-l1-1-0.dll",
-        "api-ms-win-crt-stdio-l1-1-0.dll",
-        "api-ms-win-crt-string-l1-1-0.dll",
-        "libcrypto-3.dll",
-        "libssl-3.dll",
-        "python312.dll"
-      ]
-    },
-    {
-      "path": "program/python-core-3.12.16/lib/_uuid.pyd",
-      "sha256": "00cd0f73153a87b55277ab200c779ee9b903a32249e1fb327f86e5fd35c02073",
-      "imports": [
-        "KERNEL32.dll",
-        "RPCRT4.dll",
-        "VCRUNTIME140.dll",
-        "api-ms-win-crt-runtime-l1-1-0.dll",
-        "python312.dll"
-      ]
-    },
-    {
-      "path": "program/python-core-3.12.16/lib/_zoneinfo.pyd",
-      "sha256": "d06012f2cbb71eedfbebbd55c3907c931ea4291b10a9418cbd9bba4895417296",
-      "imports": [
-        "KERNEL32.dll",
-        "VCRUNTIME140.dll",
-        "api-ms-win-crt-runtime-l1-1-0.dll",
-        "api-ms-win-crt-string-l1-1-0.dll",
-        "python312.dll"
-      ]
-    },
-    {
-      "path": "program/python-core-3.12.16/lib/setuptools/cli-32.exe",
-      "sha256": "32acc1bc543116cbe2cff10cb867772df2f254ff2634c870aef0b46c4b696fdb",
-      "imports": [
-        "KERNEL32.dll",
-        "VCRUNTIME140.dll",
-        "api-ms-win-crt-filesystem-l1-1-0.dll",
-        "api-ms-win-crt-heap-l1-1-0.dll",
-        "api-ms-win-crt-locale-l1-1-0.dll",
-        "api-ms-win-crt-math-l1-1-0.dll",
-        "api-ms-win-crt-process-l1-1-0.dll",
-        "api-ms-win-crt-runtime-l1-1-0.dll",
-        "api-ms-win-crt-stdio-l1-1-0.dll",
-        "api-ms-win-crt-string-l1-1-0.dll"
-      ]
-    },
-    {
-      "path": "program/python-core-3.12.16/lib/setuptools/cli-64.exe",
-      "sha256": "bbb3de5707629e6a60a0c238cd477b28f07f0066982fda953fa6fcec39073a4a",
-      "imports": [
-        "KERNEL32.dll",
-        "VCRUNTIME140.dll",
-        "api-ms-win-crt-filesystem-l1-1-0.dll",
-        "api-ms-win-crt-heap-l1-1-0.dll",
-        "api-ms-win-crt-locale-l1-1-0.dll",
-        "api-ms-win-crt-math-l1-1-0.dll",
-        "api-ms-win-crt-process-l1-1-0.dll",
-        "api-ms-win-crt-runtime-l1-1-0.dll",
-        "api-ms-win-crt-stdio-l1-1-0.dll",
-        "api-ms-win-crt-string-l1-1-0.dll"
-      ]
-    },
-    {
-      "path": "program/python-core-3.12.16/lib/setuptools/cli-arm64.exe",
-      "sha256": "b9a7d08da880dfac8bcf548eba4b06fb59b6f09b17d33148a0f6618328926c61",
-      "imports": [
-        "KERNEL32.dll",
-        "VCRUNTIME140.dll",
-        "api-ms-win-crt-filesystem-l1-1-0.dll",
-        "api-ms-win-crt-heap-l1-1-0.dll",
-        "api-ms-win-crt-locale-l1-1-0.dll",
-        "api-ms-win-crt-math-l1-1-0.dll",
-        "api-ms-win-crt-process-l1-1-0.dll",
-        "api-ms-win-crt-runtime-l1-1-0.dll",
-        "api-ms-win-crt-stdio-l1-1-0.dll",
-        "api-ms-win-crt-string-l1-1-0.dll"
-      ]
-    },
-    {
-      "path": "program/python-core-3.12.16/lib/setuptools/cli.exe",
-      "sha256": "32acc1bc543116cbe2cff10cb867772df2f254ff2634c870aef0b46c4b696fdb",
-      "imports": [
-        "KERNEL32.dll",
-        "VCRUNTIME140.dll",
-        "api-ms-win-crt-filesystem-l1-1-0.dll",
-        "api-ms-win-crt-heap-l1-1-0.dll",
-        "api-ms-win-crt-locale-l1-1-0.dll",
-        "api-ms-win-crt-math-l1-1-0.dll",
-        "api-ms-win-crt-process-l1-1-0.dll",
-        "api-ms-win-crt-runtime-l1-1-0.dll",
-        "api-ms-win-crt-stdio-l1-1-0.dll",
-        "api-ms-win-crt-string-l1-1-0.dll"
-      ]
-    },
-    {
-      "path": "program/python-core-3.12.16/lib/setuptools/gui-32.exe",
-      "sha256": "85dae1e95d77845f2cb59bcac3d4afe74bbe4c91a9bcc5bf4a71cd43104dbe7c",
-      "imports": [
-        "KERNEL32.dll",
-        "VCRUNTIME140.dll",
-        "api-ms-win-crt-filesystem-l1-1-0.dll",
-        "api-ms-win-crt-heap-l1-1-0.dll",
-        "api-ms-win-crt-locale-l1-1-0.dll",
-        "api-ms-win-crt-math-l1-1-0.dll",
-        "api-ms-win-crt-process-l1-1-0.dll",
-        "api-ms-win-crt-runtime-l1-1-0.dll",
-        "api-ms-win-crt-stdio-l1-1-0.dll",
-        "api-ms-win-crt-string-l1-1-0.dll"
-      ]
-    },
-    {
-      "path": "program/python-core-3.12.16/lib/setuptools/gui-64.exe",
-      "sha256": "3471b6140eadc6412277dbbefe3fef8c345a0f1a59776086b80a3618c3a83e3b",
-      "imports": [
-        "KERNEL32.dll",
-        "VCRUNTIME140.dll",
-        "api-ms-win-crt-filesystem-l1-1-0.dll",
-        "api-ms-win-crt-heap-l1-1-0.dll",
-        "api-ms-win-crt-locale-l1-1-0.dll",
-        "api-ms-win-crt-math-l1-1-0.dll",
-        "api-ms-win-crt-process-l1-1-0.dll",
-        "api-ms-win-crt-runtime-l1-1-0.dll",
-        "api-ms-win-crt-stdio-l1-1-0.dll",
-        "api-ms-win-crt-string-l1-1-0.dll"
-      ]
-    },
-    {
-      "path": "program/python-core-3.12.16/lib/setuptools/gui-arm64.exe",
-      "sha256": "e694f4743405c8b5926ff457db6fe7f1a12dec7c16a9c3864784d3f4e07ae097",
-      "imports": [
-        "KERNEL32.dll",
-        "VCRUNTIME140.dll",
-        "api-ms-win-crt-filesystem-l1-1-0.dll",
-        "api-ms-win-crt-heap-l1-1-0.dll",
-        "api-ms-win-crt-locale-l1-1-0.dll",
-        "api-ms-win-crt-math-l1-1-0.dll",
-        "api-ms-win-crt-process-l1-1-0.dll",
-        "api-ms-win-crt-runtime-l1-1-0.dll",
-        "api-ms-win-crt-stdio-l1-1-0.dll",
-        "api-ms-win-crt-string-l1-1-0.dll"
-      ]
-    },
-    {
-      "path": "program/python-core-3.12.16/lib/setuptools/gui.exe",
-      "sha256": "85dae1e95d77845f2cb59bcac3d4afe74bbe4c91a9bcc5bf4a71cd43104dbe7c",
-      "imports": [
-        "KERNEL32.dll",
-        "VCRUNTIME140.dll",
-        "api-ms-win-crt-filesystem-l1-1-0.dll",
-        "api-ms-win-crt-heap-l1-1-0.dll",
-        "api-ms-win-crt-locale-l1-1-0.dll",
-        "api-ms-win-crt-math-l1-1-0.dll",
-        "api-ms-win-crt-process-l1-1-0.dll",
-        "api-ms-win-crt-runtime-l1-1-0.dll",
-        "api-ms-win-crt-stdio-l1-1-0.dll",
-        "api-ms-win-crt-string-l1-1-0.dll"
-      ]
-    },
-    {
-      "path": "program/python-core-3.12.16/lib/pip/_vendor/distlib/t32.exe",
-      "sha256": "6b4195e640a85ac32eb6f9628822a622057df1e459df7c17a12f97aeabc9415b",
-      "imports": [
-        "KERNEL32.dll",
-        "SHLWAPI.dll"
-      ]
-    },
-    {
-      "path": "program/python-core-3.12.16/lib/pip/_vendor/distlib/t64-arm.exe",
-      "sha256": "ebc4c06b7d95e74e315419ee7e88e1d0f71e9e9477538c00a93a9ff8c66a6cfc",
-      "imports": [
-        "KERNEL32.dll",
-        "SHLWAPI.dll"
-      ]
-    },
-    {
-      "path": "program/python-core-3.12.16/lib/pip/_vendor/distlib/t64.exe",
-      "sha256": "81a618f21cb87db9076134e70388b6e9cb7c2106739011b6a51772d22cae06b7",
-      "imports": [
-        "KERNEL32.dll",
-        "SHLWAPI.dll"
-      ]
-    },
-    {
-      "path": "program/python-core-3.12.16/lib/pip/_vendor/distlib/w32.exe",
-      "sha256": "47872cc77f8e18cf642f868f23340a468e537e64521d9a3a416c8b84384d064b",
-      "imports": [
-        "KERNEL32.dll",
-        "SHLWAPI.dll",
-        "USER32.dll"
-      ]
-    },
-    {
-      "path": "program/python-core-3.12.16/lib/pip/_vendor/distlib/w64-arm.exe",
-      "sha256": "c5dc9884a8f458371550e09bd396e5418bf375820a31b9899f6499bf391c7b2e",
-      "imports": [
-        "KERNEL32.dll",
-        "SHLWAPI.dll",
-        "USER32.dll"
-      ]
-    },
-    {
-      "path": "program/python-core-3.12.16/lib/pip/_vendor/distlib/w64.exe",
-      "sha256": "7a319ffaba23a017d7b1e18ba726ba6c54c53d6446db55f92af53c279894f8ad",
-      "imports": [
-        "KERNEL32.dll",
-        "SHLWAPI.dll",
-        "USER32.dll"
-      ]
     }
   ],
   "recipes": [
     {
       "path": "README.md",
-      "sha256": "f71d591cabb3f688c54a6fac7b4af822728113967b0f443c4f32d69494fcd919"
+      "sha256": "eff8891d8410465ea388d655502a74c90d13cec61cd8301c5fbd61241790f657"
     },
     {
       "path": "RepositoryExternal.mk",
-      "sha256": "d6f99c0e8b80495cc9953e0f93bd287e499c51fe129dbe5381d1d758cf8ff56b"
+      "sha256": "d0eb96ae61cdb36512b30399c3c072bb2966ca3f675e0fb5033f056fb8e3f77b"
     },
     {
       "path": "distro-configs/LibreOfficeWin64.conf",
@@ -4734,7 +4736,7 @@
     },
     {
       "path": "download.lst",
-      "sha256": "1d6007d01b7f0fe01464f3801c368c7c0d7221504ce52728422307e82a9a5dfd"
+      "sha256": "667b97bb92c519526704018b8631d79898956066b280ee9f1881a615489fca8d"
     },
     {
       "path": "external/IAccessible2/ExternalProject_IAccessible2.mk",
@@ -4750,7 +4752,7 @@
     },
     {
       "path": "external/Module_external.mk",
-      "sha256": "42396acd0823dcded3fd370f8181f03a3171a737a04b092af19a9531a606fb78"
+      "sha256": "481d0bdcfd9a394bd010cc4b2213cf6c37a68e91a69a7a5b59b9ab8e1526b840"
     },
     {
       "path": "external/afdko/Module_afdko.mk",
@@ -4778,7 +4780,7 @@
     },
     {
       "path": "external/afdko/extern_tx.patch",
-      "sha256": "4d9ee1339729356335f0a68567b58322619cdda72a1ff11ce4ca51e230c2c8d4"
+      "sha256": "6d6815cecdcd14c07ddfa12c4d371573c0f713ea24d9662347e63f2fe09b1371"
     },
     {
       "path": "external/afdko/extern_tx_shared.patch",
@@ -4834,7 +4836,7 @@
     },
     {
       "path": "external/beanshell/UnpackedTarball_beanshell.mk",
-      "sha256": "802f18b8fc39e57529cc996bc4c4143d8fba55c359164b17cc2a3260be2da38b"
+      "sha256": "0f54652b167036ae7e2f36a8313169013c956e387a48d3c8238972ee736f8818"
     },
     {
       "path": "external/beanshell/beanshell-invoke.patch",
@@ -4843,6 +4845,10 @@
     {
       "path": "external/beanshell/bsh-2.0b1-src.patch",
       "sha256": "1ae939579ec914196d861e3c5896ad9fde8377cb616cb08ab1a9c95bad5f508d"
+    },
+    {
+      "path": "external/boost/0001-Allow-fallthrough-of-Android-to-128-bit-float.patch.1",
+      "sha256": "2a4ca16effd68ecca2b7ac8bda617067b1a3890e82d4517f332236b3c5ffc5aa"
     },
     {
       "path": "external/boost/Module_boost.mk",
@@ -4866,7 +4872,7 @@
     },
     {
       "path": "external/boost/UnpackedTarball_boost.mk",
-      "sha256": "75e1d0b59dd5825c52df10b5bcbc96f3af54ee602d26263c0014936e54c5855d"
+      "sha256": "77822b0990aa5896277213242a96a71bddecd5b2f326ba918849163b37740014"
     },
     {
       "path": "external/boost/boost.6142.warnings.patch.1",
@@ -4901,16 +4907,24 @@
       "sha256": "4f4d31dc65d69977ebffda42243c8a419782588b9737b38804eacb0fd8e7f314"
     },
     {
+      "path": "external/boost/unreachable_code.patch.1",
+      "sha256": "00ce1c2f087b348a8396917e2faf29abac017476c04a773e2747f5cf97852173"
+    },
+    {
       "path": "external/box2d/Module_box2d.mk",
       "sha256": "d5cf96ec8ad4aac05a6894efc39e0980022150e85e857d494ba8489fe172cfe7"
     },
     {
       "path": "external/box2d/StaticLibrary_box2d.mk",
-      "sha256": "68a52174785bfdee4e62ae5911c0fb8ec12802de81953e94faa5dc8e8fb04133"
+      "sha256": "96450b8624632556622a1e06f0236568401cbc91078687f789c9f1913737de32"
     },
     {
       "path": "external/box2d/UnpackedTarball_box2d.mk",
-      "sha256": "4f74c00f61805c083b3ebf830628407eb1ee67dba7a4b5fa6417aa5759c80aae"
+      "sha256": "f57ade50173b88da866b13e15946c9f986642e326b6a248e95596620eb727baf"
+    },
+    {
+      "path": "external/box2d/wasm.patch",
+      "sha256": "5dc5c0f4212b627eef0dc0dcad0755b1f0a7dc84ad12d702e80e45e635c93c8d"
     },
     {
       "path": "external/breakpad/0001-Handle-race-between-ExceptionHandler-SignalHandler-a.patch.1",
@@ -4934,7 +4948,7 @@
     },
     {
       "path": "external/breakpad/UnpackedTarball_breakpad.mk",
-      "sha256": "4a1cade774627a9b617a74af796435e8fc8330e5bbcf6e2774e5734f86cdf49b"
+      "sha256": "de22e815969601c540aa652ea6c4f68a6d4ce55477b5293389cdedbffd530a21"
     },
     {
       "path": "external/breakpad/breakpad-dump_syms.patch.1",
@@ -4963,6 +4977,10 @@
     {
       "path": "external/breakpad/include.patch",
       "sha256": "51b04b6bb828956ec47e66ac02773bbb91e55d6ca24f37c72877109d6f4c39f3"
+    },
+    {
+      "path": "external/breakpad/no-checked_array_iterator.patch",
+      "sha256": "ac4bfdd3402875590f10a4bdd006c5042126bd2f041c9dddaa93ba30779f7ceb"
     },
     {
       "path": "external/breakpad/sanitizer.patch",
@@ -5001,16 +5019,32 @@
       "sha256": "9acbaeb8d24b12467f0db3a536119f3310294565e6b5121fa2548cb11797c06d"
     },
     {
+      "path": "external/cairo/Library_cairo.mk",
+      "sha256": "213337f7f21b9cc35101796ad3d97f5f41a89136dd9339de780ca2d4c95f514a"
+    },
+    {
       "path": "external/cairo/Module_cairo.mk",
-      "sha256": "b3764a4b7563a49c0d21746d25610e76fa0ac51e3cca1c2b6ef5f2d9de250633"
+      "sha256": "fbf60131801666023faf61cccff31a08e0c31cf06622914c0e26b3868b3b1a09"
+    },
+    {
+      "path": "external/cairo/Package_cairo.mk",
+      "sha256": "9c414f1a76dc2c8a9145f61afcd85d31c75b040a118c3888f42ae1d1c832818a"
+    },
+    {
+      "path": "external/cairo/Package_pixman.mk",
+      "sha256": "bfff2d7313d755114f8ed0c9cf6396f3b0b646b86adc7ac6e680e07927356b59"
+    },
+    {
+      "path": "external/cairo/StaticLibrary_pixman.mk",
+      "sha256": "b1148f365facc272a96223758f52538addf21e940a977512f5f6601a185bec28"
     },
     {
       "path": "external/cairo/UnpackedTarball_cairo.mk",
-      "sha256": "0c36d314cf8d049d4e04c9d6eb706ee8de0146656be3149a01c1007ea94f3c06"
+      "sha256": "a01450d284a195785ec8dbfb201836f5bd1223af5a1d7b4a2144344fefb44f00"
     },
     {
       "path": "external/cairo/UnpackedTarball_pixman.mk",
-      "sha256": "fd5a58c81ee89ec5547dc4d6cfaf1c128e71cec4f648850839c9b654b133b233"
+      "sha256": "46a1d9f6bc1efc7dfd888fa5477022ac159013f05a74ac3e7b776a719e0178b2"
     },
     {
       "path": "external/cairo/cairo/avoid-negative-left-shift.patch.1",
@@ -5369,10 +5403,6 @@
       "sha256": "defb4bb9ab44654d63c0f563bd5d6fb4b045d73b4e1d865a5eac4eda13a6ecdc"
     },
     {
-      "path": "external/expat/0001-fix-XML_GE-is-not-defined-evaluates-to-0-Werror-unde.patch",
-      "sha256": "a10044467a50570dbc8d9bb42d1dc730d0fb5af14f79cc26d213cb3b6b91ceef"
-    },
-    {
       "path": "external/expat/ExternalProject_expat.mk",
       "sha256": "935faa1867785641e21e48fd77e2ee772a07296fed23ab4218dd8e4812685eed"
     },
@@ -5382,11 +5412,11 @@
     },
     {
       "path": "external/expat/StaticLibrary_expat.mk",
-      "sha256": "4de21c8f949c3fd189b4cc4f3aef1f557eeba9ff6e575290199b0ff14065e541"
+      "sha256": "b90eed0937759eafbc5f7e44a8e65d2ca3a0d217ae7f9478416002ac2953e426"
     },
     {
       "path": "external/expat/UnpackedTarball_expat.mk",
-      "sha256": "e476ca9f36714efef53fafb3fb7e0c83574a876b0b85639d715ae8f0996a3ed9"
+      "sha256": "918d8216244f35a34ad93cf7e831d4508a4a7b167de9a690dbe7c2d2e11c7f9e"
     },
     {
       "path": "external/expat/expat-winapi.patch",
@@ -5398,23 +5428,19 @@
     },
     {
       "path": "external/fast_float/UnpackedTarball_fast_float.mk",
-      "sha256": "9b3fde789cb8af15a6523d704ada40892ac369b64cac341b655fecf728f451ae"
-    },
-    {
-      "path": "external/firebird/0001-Fix-checks-for-null-HANDLE-in-Windows-only-code.patch.1",
-      "sha256": "d911c475b60b68ad96c2393e27fa69f0b77fe0d7ce591e48e63fa7f43f1b9fbf"
-    },
-    {
-      "path": "external/firebird/0001-Fix-warning-on-Win64-build-231.patch.1",
-      "sha256": "39b948a709e745f89f5f16e0726e05ebb97a68d8a9183a5162981c2052b178f6"
+      "sha256": "f496a5539d00396bb78039a32cfaa3fe326a4dea6f0a6f7fa3c1730810a4e861"
     },
     {
       "path": "external/firebird/0001-Make-comparison-operator-member-functions-const.patch.1",
       "sha256": "a91b2fb08e7245b7c6b77177868f6fb844eb53f52501656832bb829f161c5b42"
     },
     {
-      "path": "external/firebird/0001-extern-cloop-Missing-dependencies-of-compilations-on.patch.1",
-      "sha256": "75314add968cc6cf8150c91a87608ac229ec13d7e14aa0766623de90b9cba83f"
+      "path": "external/firebird/0001-Revert-Backported-fix-for-7122-Invalid-state-of-mapp.patch.1",
+      "sha256": "ca25cdd33f1da8e7d491c369b0209f210a571c6d7438f8dd0bdb3976c365e00a"
+    },
+    {
+      "path": "external/firebird/0001-Revert-Fix-for-most-cases-of-7522-7828.patch.1",
+      "sha256": "0aab74070278e410daccaa8c00ae22a03a39c68d1573b1d15e58cb4c45332e5b"
     },
     {
       "path": "external/firebird/0001-extern-cloop-Missing-dependency-of-BIN_DIR-cloop-on-.patch.1",
@@ -5422,11 +5448,11 @@
     },
     {
       "path": "external/firebird/ExternalPackage_firebird.mk",
-      "sha256": "01375bd01bd1971e2053fb7907550eaf53d790cd85039982de1f21d44155a9e4"
+      "sha256": "71efd146d609679af0f3bb9676e98cb52c5d58dd882db07f5f9df260517bed7a"
     },
     {
       "path": "external/firebird/ExternalProject_firebird.mk",
-      "sha256": "905c2920d788ed29e9efca37e8ec8bb0434998fa572d083afc1e9fbeb6ccc90d"
+      "sha256": "416e06cd2b0210321c29f7ad2e8bece165641baa000ec5df9f6c8d5dc66ec3e4"
     },
     {
       "path": "external/firebird/Module_firebird.mk",
@@ -5434,7 +5460,7 @@
     },
     {
       "path": "external/firebird/UnpackedTarball_firebird.mk",
-      "sha256": "5417de716a413a4fc01e179b125bdcddea340278a6577ac2578df2f41d2db5bf"
+      "sha256": "8b66548039e92e12ee5ad728a8da3d578633d45b49a5ee8255ffae38663e6555"
     },
     {
       "path": "external/firebird/Wincompatible-function-pointer-types.patch",
@@ -5442,11 +5468,11 @@
     },
     {
       "path": "external/firebird/asan.patch",
-      "sha256": "930782c36462684e41b08a4077a39441d98531eddad7eb59bc1cb063ce0f76c7"
+      "sha256": "470a0f8095c69d23e967d1252bacf78fdcab762a5d201e114b6c59b872f33e60"
     },
     {
       "path": "external/firebird/c++17.patch",
-      "sha256": "079406989d06b26cf6d03bdba7a2ee5a24814c5bdcb53ec53be4496628059fe4"
+      "sha256": "a19f105de72fe38bd9b9f98523c4f9382fd86ffa0e03f6e894bd933bc1d4e391"
     },
     {
       "path": "external/firebird/c++20.patch",
@@ -5455,10 +5481,6 @@
     {
       "path": "external/firebird/c++26.patch",
       "sha256": "f5909f7e86c56d5b76b17803c8c64f08d9f522520567475fc7619e34fb6e131a"
-    },
-    {
-      "path": "external/firebird/configure-c99.patch",
-      "sha256": "dd33b5a267fb5867d05c1fad12a2d2d53308bfd25f3ac3f6870e7a110b8cc58b"
     },
     {
       "path": "external/firebird/firebird-307.patch.1",
@@ -5474,19 +5496,15 @@
     },
     {
       "path": "external/firebird/firebird-cygwin-msvc-warnings.patch",
-      "sha256": "dd997991a162585e3d1720c85ba70b7fe46f7c29aa1c06e8829f393f25def3a8"
+      "sha256": "cef159ffb8f05a0727c4d9d8245e48662054926c66d93e617ca711335bd0d6fd"
     },
     {
       "path": "external/firebird/firebird-cygwin-msvc.patch",
-      "sha256": "dd8bc7e34520571dc9746c37a86c42790e126a10d2e55b8f4642cbea359771e2"
-    },
-    {
-      "path": "external/firebird/firebird-macosx-sandbox.patch.1",
-      "sha256": "d0e0ad31102227ac52c28b6242fe5a1c962d40588f17dbdc3ff2935e987cb1d5"
+      "sha256": "b987e9fd34286087e13e056480ac5643f619f3983adeddc3cdb9e82fdb552e80"
     },
     {
       "path": "external/firebird/firebird-macosx.patch.1",
-      "sha256": "a485bc0f106d847833add3a0ba03a9450cdb0cb17b386ae93f71e968b30e7794"
+      "sha256": "d3f6c7a4c3e82b50307d860193d5474203d4d21d9f9bf19037820ddb7f8d00a9"
     },
     {
       "path": "external/firebird/firebird-nbak-difference-file-access.patch.1",
@@ -5497,10 +5515,6 @@
       "sha256": "55961f10507b6c9481bcda177267e0de39e8bad2c1c88768e96f999cc02af9f0"
     },
     {
-      "path": "external/firebird/firebird-vs2017.patch.1",
-      "sha256": "88a9e70c926207da463716591877272b87b0d83ee82fbfa16b9591928b815943"
-    },
-    {
       "path": "external/firebird/firebird.disable-ib-util-not-found.patch.1",
       "sha256": "4128b2633f30e58551b50fc3fffb0962275bc593336ac15cd486b78edd049d11"
     },
@@ -5509,20 +5523,28 @@
       "sha256": "d6fd074a31606971b169cf64051c53fc48a66d0c011bd1d5d2812e8d5614fd3e"
     },
     {
+      "path": "external/firebird/mold.patch",
+      "sha256": "c34d532a17b7adb50b4851418b02142ef2df7812e02de1cb660242a26a6ba0c6"
+    },
+    {
       "path": "external/firebird/msvc.patch",
       "sha256": "45e676ce24e7272a476935d7b56df5876cc1585907ca1aa8da9f08e964273f28"
     },
     {
       "path": "external/firebird/sanitizer-rtti.patch",
-      "sha256": "d427564afb7ccca66e1e07a20ef1b55b4071b1acbd3a0f69dc5ddb9dee3d31bf"
+      "sha256": "30efb3864d89cc3ebb5314311aa5efa1cc30853ca50c4e4e92158838add98299"
+    },
+    {
+      "path": "external/firebird/sanitizer-undefs.patch",
+      "sha256": "bd8894ddcd5451b218d2459bf8d31501804f24219c1d3d11327463fbd032a632"
     },
     {
       "path": "external/firebird/sanitizer.patch",
-      "sha256": "0230b1fa6fb58d485a421be158e85affd7c7bb79f4a06794687caa58c68a1ddb"
+      "sha256": "69f9ff9c314647d99cc144b99d2c1447a52c2a320f06d8ec539ca00e85875d2e"
     },
     {
       "path": "external/firebird/ubsan.patch",
-      "sha256": "fdb40195d028a8075a4e4668934ba52ffcedc8e01eb4e01b1324944cb50c245a"
+      "sha256": "5d2ba079ae1546a3b90d785b24af92333793796431d380dbd4cbac77acba3662"
     },
     {
       "path": "external/firebird/wnt-dbgutil.patch",
@@ -5538,19 +5560,27 @@
     },
     {
       "path": "external/fontconfig/ExternalPackage_fontconfig_data.mk",
-      "sha256": "0237a0be4024fcfb70ca3578295bb8b69f3a0caa1b3482a4d469e938fe663a1f"
+      "sha256": "2db951b685472ffec2b626a25638085878295a003f3307cb19b35357e34a6de2"
     },
     {
       "path": "external/fontconfig/ExternalProject_fontconfig.mk",
-      "sha256": "fa4104117cf953fff9ed3c98e4939826d995981b510243ea3b9cd02f249ad816"
+      "sha256": "32656adc4122d966d1753a71b4dffee1a5ffc50aa8d2b4aa18adafe4fdaad5ac"
     },
     {
       "path": "external/fontconfig/Module_fontconfig.mk",
-      "sha256": "90f3dccb2425c4ce51fa8c532b5e5efba152098fd65dcf699f56eef6f30342cc"
+      "sha256": "871bfd9d4d3f42ca62246371d0f95331bcda6b7e9997ee67080b79b9212a30bb"
+    },
+    {
+      "path": "external/fontconfig/StaticLibrary_fontconfig.mk",
+      "sha256": "03350d78b760a652e178a2a3d4ddae3412916a911bda8335b63f8b2e250a1c23"
     },
     {
       "path": "external/fontconfig/UnpackedTarball_fontconfig.mk",
-      "sha256": "7196bdd22bd3fd54209f0c07cf84d4d10c897720b60a9df947f3eaf1d4cf4509"
+      "sha256": "2fc8e1144da16b4a78adba2c935871cd60c02647fa575083b132b057fe088c12"
+    },
+    {
+      "path": "external/fontconfig/apple-xlocale.patch.1",
+      "sha256": "6ea59ed2d6f5a39c29af76725307ce7fb1260eee422f54d1830432cafe8faf39"
     },
     {
       "path": "external/fontconfig/fontconfig-2.12.1.patch.1",
@@ -5561,16 +5591,24 @@
       "sha256": "907f00b57322b509b7c38740d1b5950ffda9fa2dcc87435ef5173b86fa8a53a5"
     },
     {
+      "path": "external/fontconfig/windowsfonts.patch",
+      "sha256": "e3d418362f1184dd870ea6530110b0bb9ba4f28944b69f1893744cc67a26a4a6"
+    },
+    {
       "path": "external/freetype/ExternalProject_freetype.mk",
       "sha256": "e7d8bb752816830cfc7582b1fe34a5b98c1f3b6b7d220428878409aba5b3e046"
     },
     {
       "path": "external/freetype/Module_freetype.mk",
-      "sha256": "ddf7e7bc7f3b3e22e1d93e9673a687d8da3331c5ed2e786159168cdd5610d7da"
+      "sha256": "d237f88493b38808f7762f6e8276932803592ac16a031f6a55e4e91b77a71357"
+    },
+    {
+      "path": "external/freetype/StaticLibrary_freetype.mk",
+      "sha256": "e56ba762eb9146982a7d726374efbf5e79523748a92f69caaec5f5f8feb623f7"
     },
     {
       "path": "external/freetype/UnpackedTarball_freetype.mk",
-      "sha256": "90752a2e6c15752090c6fd187d4e15f81b35cd9c80ec16d183d546d1ffb66a4f"
+      "sha256": "3e1379b336664062d17fc79c513356832254011118c070216f8cc4a9332841a6"
     },
     {
       "path": "external/freetype/freetype-2.6.5.patch.1",
@@ -5579,6 +5617,10 @@
     {
       "path": "external/freetype/ubsan.patch",
       "sha256": "9fe236108dafef1eb41f58daaef7550126c2a6b179b43d04d20ce37c2e18bf05"
+    },
+    {
+      "path": "external/freetype/windows.patch",
+      "sha256": "562c13d58edce4d8c6f856663513a884b9da2ab33eadf364306970117e8eb84b"
     },
     {
       "path": "external/frozen/Module_frozen.mk",
@@ -5714,7 +5756,7 @@
     },
     {
       "path": "external/harfbuzz/ExternalProject_harfbuzz.mk",
-      "sha256": "651c6248dc66fc43fafc4842365713915ed22728fe9d935c81df4b445ff433ab"
+      "sha256": "2e85211865e09766b1bc8b0664aa152a2e98277a0af572150902786b3ceefc50"
     },
     {
       "path": "external/harfbuzz/Module_harfbuzz.mk",
@@ -5734,7 +5776,7 @@
     },
     {
       "path": "external/hsqldb/ExternalProject_hsqldb.mk",
-      "sha256": "ee5471aee2c918a0b8ea2eb95db56d47ca0aa01cabfe410786bde9d945efbfab"
+      "sha256": "dcb699541b8271d31f7d5d3aab69d6d9f4194395761cdf59241cb3fb74883293"
     },
     {
       "path": "external/hsqldb/Module_hsqldb.mk",
@@ -5742,7 +5784,7 @@
     },
     {
       "path": "external/hsqldb/UnpackedTarball_hsqldb.mk",
-      "sha256": "bc1c80735178153421ded2c0637a244a05421c439e34a60c05dedfe92b70e435"
+      "sha256": "d7ad49a547a041df5e0c97f5db5e0361ea82b5fda01021b14775feb6638b52f6"
     },
     {
       "path": "external/hsqldb/patches/abstract.patch",
@@ -6238,7 +6280,7 @@
     },
     {
       "path": "external/lcms2/ExternalPackage_lcms2.mk",
-      "sha256": "fce3623a7e237561c42d35f2311d46b0118b87ced983ccb642e123989aa06358"
+      "sha256": "a1e3f50656ed994567d97d0951bb0b67501dbf595aa1b5d137344334b2f15562"
     },
     {
       "path": "external/lcms2/ExternalProject_lcms2.mk",
@@ -6250,7 +6292,7 @@
     },
     {
       "path": "external/lcms2/UnpackedTarball_lcms2.mk",
-      "sha256": "c7374ea09aafc33f879b41897139fd58900fa3e1140896042ff51eb3525bea0e"
+      "sha256": "a9936e87a3fc6ffe4ffe60172a77b5692855796cf0046053b0763f6d2b55bd73"
     },
     {
       "path": "external/lcms2/lcms2-2.4-windows.patch",
@@ -6326,7 +6368,7 @@
     },
     {
       "path": "external/libcdr/ExternalProject_libcdr.mk",
-      "sha256": "4136133b35c754edb2bc7f04f6000623aeb960564e9dd9d9ddd3c367e5a89642"
+      "sha256": "58d9f319b5e66a527a3583885981eff09629a7754270d4637e57aecc012a19b6"
     },
     {
       "path": "external/libcdr/Module_libcdr.mk",
@@ -6365,20 +6407,8 @@
       "sha256": "5afcc52f5d33c18f5fcd5f2f323ec6b9401d21eea14ac5020ba77aed0638fef2"
     },
     {
-      "path": "external/libeot/0001-const-up-tripletEncodings.patch",
-      "sha256": "d6746d443455d0735b57cecd1d398efdc0218c11411dcd260b87c4192422d429"
-    },
-    {
-      "path": "external/libeot/0001-remove-unused-err.h.patch",
-      "sha256": "0cbde498292f78ededbff81528f3000e2af49cd4f55a5d06f090d965bac8819e"
-    },
-    {
-      "path": "external/libeot/ExternalProject_libeot.mk",
-      "sha256": "c21bed33309d3e395717499c0330869c7e9da337cc63b4092741f0de9385b8ad"
-    },
-    {
       "path": "external/libeot/Module_libeot.mk",
-      "sha256": "8e4c520ebd7fe63872c2820081c1b64e563235122c59776c4c589c59c4f522d2"
+      "sha256": "a8e0c4ec847be31714e83a16076234be31382e33a4c68c07569164ee1e6069b2"
     },
     {
       "path": "external/libeot/StaticLibrary_libeot.mk",
@@ -6386,11 +6416,11 @@
     },
     {
       "path": "external/libeot/UnpackedTarball_libeot.mk",
-      "sha256": "03c8907e9666cba6ab2d3a22079cb00a0896ae9c99c935b9c159758ca396a423"
+      "sha256": "74c28aa4b7a3d7de1ba38965f60de5adb9c6890aa640cbadde68b40694d0d0c6"
     },
     {
       "path": "external/libepubgen/ExternalProject_libepubgen.mk",
-      "sha256": "5c237ba1848fe087fe880e9a2dea13d6c585545dbd1c0bf767ced7fa0478a618"
+      "sha256": "138db894d4f28224cc047840caaf90b2f094691f64a957271aae92b04b809f74"
     },
     {
       "path": "external/libepubgen/Module_libepubgen.mk",
@@ -6398,11 +6428,7 @@
     },
     {
       "path": "external/libepubgen/UnpackedTarball_libepubgen.mk",
-      "sha256": "00c23562aacfbabd8736a0712036e95d88783f79020467382e177e599bcefd69"
-    },
-    {
-      "path": "external/libepubgen/tdf-120491.patch",
-      "sha256": "c75bf7c3949d0843f991a1c708bad9bd0290d9d876697a17e4f4cec288a42718"
+      "sha256": "41c6184d117d730162246f31f4f476f6d40f66d1435d5c6003914cdec91d0a00"
     },
     {
       "path": "external/libetonyek/ExternalPackage_libetonyek.mk",
@@ -6410,11 +6436,11 @@
     },
     {
       "path": "external/libetonyek/ExternalProject_libetonyek.mk",
-      "sha256": "387ed12b2a801375aa0c968e97adb9b93f12a056afbf5ce8e37b116e02161a26"
+      "sha256": "a16bc5c362423d94790f0a83c426219976ee259c5dc92da6b81159977dbf48d9"
     },
     {
       "path": "external/libetonyek/Library_etonyek.mk",
-      "sha256": "4036a546fd56d3a5e95392f709830be03f3f395608772447ba169bbc56ecf9f8"
+      "sha256": "b74e9d7ceca0c1dd44e44e0167fd9fb1c7a0ec55cd52954c5064417a3ed59002"
     },
     {
       "path": "external/libetonyek/Module_libetonyek.mk",
@@ -6422,23 +6448,11 @@
     },
     {
       "path": "external/libetonyek/UnpackedTarball_libetonyek.mk",
-      "sha256": "109958f6799274686477bde451d9c9f80b1747497d75cf8b75a745e573e8be8f"
-    },
-    {
-      "path": "external/libetonyek/enumarith.patch",
-      "sha256": "b03247c97273a5dc10ae2ce494353ea83cd54e6cccbce524fccaa4b978bdbc3a"
-    },
-    {
-      "path": "external/libetonyek/mdds3.0.patch.1",
-      "sha256": "46a8fe5a3d3b5b05dea919752489a884c1886e889c2396cef1f988d0965639b9"
+      "sha256": "e0f1e23d095b4db176159f4f20acd26f495980e23dc1340ae0e3654afb83d8e5"
     },
     {
       "path": "external/libetonyek/rpath.patch",
       "sha256": "4d3f2c888edb1f693c34456f674bafe38b158f735ce96e6b16cbdde66feddb1a"
-    },
-    {
-      "path": "external/libetonyek/ubsan.patch",
-      "sha256": "d5dd14bef090b35074b1393e6921cacbc5be0a1677f6c6a4620a3e3f7cf3fa51"
     },
     {
       "path": "external/libetonyek/win_build.patch.1",
@@ -6446,7 +6460,7 @@
     },
     {
       "path": "external/libexttextcat/ExternalPackage_fingerprint.mk",
-      "sha256": "22306a5231b3f2293909eea48805941f9131ed9266cf73c6ff67cb088c99a20d"
+      "sha256": "2bd11152e30354907b634dc17b712d823abd0afd50fe3c080fa932f3cb1cb661"
     },
     {
       "path": "external/libexttextcat/ExternalProject_libexttextcat.mk",
@@ -6498,7 +6512,7 @@
     },
     {
       "path": "external/libgpg-error/ExternalPackage_libgpg-error.mk",
-      "sha256": "4b1184c1094b73657cf7e88b8597b5d906e2bd1d924f15ac00d8232500221262"
+      "sha256": "9d784bf56636fb1e9ecc8239c034c4d877a5a400431e76aaf0a645af8c5f6f39"
     },
     {
       "path": "external/libgpg-error/ExternalProject_libgpg-error.mk",
@@ -6534,7 +6548,7 @@
     },
     {
       "path": "external/libgpg-error/w32-build-fixes-5.patch",
-      "sha256": "e9054f5e51dad2bcd334d6fb52e40c046106d184a1dd3be44c63286ad5d0d9e2"
+      "sha256": "780e30f760627523c6a67d48856bb7cf24fc8241ddb394406524f87103eaaa77"
     },
     {
       "path": "external/libgpg-error/w32-build-fixes-6.patch",
@@ -6590,7 +6604,7 @@
     },
     {
       "path": "external/libmspub/ExternalProject_libmspub.mk",
-      "sha256": "12aac95547fed6e914755c81ced51bc73cc7171ac1af96112f3fbb5d9a97a998"
+      "sha256": "ad0258f4105637d524de1996479f54ec869bbfc29487370bf84c1474fd43acef"
     },
     {
       "path": "external/libmspub/Module_libmspub.mk",
@@ -6634,7 +6648,7 @@
     },
     {
       "path": "external/libnumbertext/ExternalProject_libnumbertext.mk",
-      "sha256": "1adbc557f5e4b5e059f3dc4b51859b5f50dc5cb55d21eb0f07c36fc94490c7f3"
+      "sha256": "7a17919d8e5350be699b027482a5caceeb7a1997bf897961c860d4f63a434612"
     },
     {
       "path": "external/libnumbertext/MSVCNonBMPBug.patch",
@@ -6650,19 +6664,31 @@
     },
     {
       "path": "external/libnumbertext/UnpackedTarball_libnumbertext.mk",
-      "sha256": "9735a262f7cda01bcec771a1d34a6f9e03189a1d93711dc3603d2260153d7ed5"
+      "sha256": "f1c09d06f283b8fb118d2e7f19d70c78b5137891be604e8531bbb7831ec96245"
     },
     {
       "path": "external/libnumbertext/WinUnicodePath.patch",
       "sha256": "e9ffa7b2a2dabcb2c38d982b8b527107a48cd2694d57048e711955fd89d6cfac"
     },
     {
-      "path": "external/libodfgen/0001-Missing-include.patch.1",
-      "sha256": "35c76b37a227fc868acce419264e285fcc73d1d9fb046746bfdcc722612805ff"
+      "path": "external/libnumbertext/libnumbertext-call-limit.patch.1",
+      "sha256": "5d9bdad0c0fb9d37e6983c91a30ff787b83000020ef04edf8aad675227c25c66"
     },
     {
-      "path": "external/libodfgen/0001-const-up-libodfgen.patch.1",
-      "sha256": "10abb63a3dd7789480fce0f00753fa160a351c8fd2d8e1d621b1df640259fa0e"
+      "path": "external/libnumbertext/libnumbertext-catch-exceptions.patch.1",
+      "sha256": "2b513386d414d0feb85e9b38b145f6a92b1ad62ff335c4949103dbdb62337438"
+    },
+    {
+      "path": "external/libnumbertext/libnumbertext-depth-abort.patch.1",
+      "sha256": "4f8b5a919323ddda8719ac7097084a159793a1294cac959d1da5d2ee2f1efdc7"
+    },
+    {
+      "path": "external/libnumbertext/libnumbertext-input-check.patch.1",
+      "sha256": "2f5ab0e81792a111aa505e96f698c412201869587e3e5371493471a2e593c072"
+    },
+    {
+      "path": "external/libnumbertext/libnumbertext-module-cache.patch.1",
+      "sha256": "a460ad2abacb33ba961bbc9fa44d1a218f84f913e3dd4423819562d57abaa773"
     },
     {
       "path": "external/libodfgen/ExternalPackage_libodfgen.mk",
@@ -6670,7 +6696,7 @@
     },
     {
       "path": "external/libodfgen/ExternalProject_libodfgen.mk",
-      "sha256": "daa6c1465f114f8eb5dbc3e8be9318850ff39980e49b50f64dc563d20adb3c5e"
+      "sha256": "6e1f1f6ee2b51ee67916f39bb2bcaef2cc85558d4c8b0ab44b7a1fadd927dfbe"
     },
     {
       "path": "external/libodfgen/Library_odfgen.mk",
@@ -6682,11 +6708,7 @@
     },
     {
       "path": "external/libodfgen/UnpackedTarball_libodfgen.mk",
-      "sha256": "cfe3e9b5ea6d04ebc7ab0939ece693e87b72bb892518cb2263b3321b6c2afb8b"
-    },
-    {
-      "path": "external/libodfgen/ellipticalarc.patch",
-      "sha256": "d73447cd236f5c20fceefdb278c856af2f05a185782ad2bdb23a220d38ac0a9c"
+      "sha256": "21f26a62cef02d404c930fbc34399d5ff0ab36ac3c7364b85798a19405919aae"
     },
     {
       "path": "external/libodfgen/rpath.patch",
@@ -6698,7 +6720,7 @@
     },
     {
       "path": "external/liborcus/ExternalProject_liborcus.mk",
-      "sha256": "74ffc90eb3ef655297efe561e00151c117986c8b6ce630d61f4af4b1904c1633"
+      "sha256": "771893ef247ff8f9456f998f59bca9c6e1c52b181de324cc1a212903f78f0e76"
     },
     {
       "path": "external/liborcus/Library_orcus-parser.mk",
@@ -6714,7 +6736,11 @@
     },
     {
       "path": "external/liborcus/UnpackedTarball_liborcus.mk",
-      "sha256": "0086b06e3bc44df5ad9dc8744c5b0e9d78579e063fa5ab5152b0cbb9f5efa57b"
+      "sha256": "c5b9f6295fee72f61638281af7ad4e0f9ec922f173edd0771db4309a79b75f90"
+    },
+    {
+      "path": "external/liborcus/add-lt-operator.patch.1",
+      "sha256": "7da6066eecd5343e062991098e4e57c744b73bb483428fa3e373759de5fb8737"
     },
     {
       "path": "external/liborcus/windows-constants-hack.patch",
@@ -6722,7 +6748,7 @@
     },
     {
       "path": "external/libpagemaker/ExternalProject_libpagemaker.mk",
-      "sha256": "574ea7847db6bafd8d353752aa2efa1554f771891a92845b3989e722d7de5d1f"
+      "sha256": "d2a166c4d40515cd35cc9fc52c94084b6d4aab07e8844b8a928b8fe835257638"
     },
     {
       "path": "external/libpagemaker/Module_libpagemaker.mk",
@@ -6730,11 +6756,7 @@
     },
     {
       "path": "external/libpagemaker/UnpackedTarball_libpagemaker.mk",
-      "sha256": "c42ac3d76739bc4f9d8e4e4074a663d38742698db2e855dd6f5d963e834fc493"
-    },
-    {
-      "path": "external/libpagemaker/includes.patch.1",
-      "sha256": "b85dd5427dbff9f975afc908758f75dc734fbacbb3dcb57b9627d8cff45fb07a"
+      "sha256": "5f11c92d64d45e487dc5b11eb86a67f672553d8fc433d7c13f93e57fefe0eeaf"
     },
     {
       "path": "external/libpng/Module_libpng.mk",
@@ -6765,16 +6787,20 @@
       "sha256": "a7c5b5ccb1e4e71c8e27d35f978be5f708be6603f8f664dae5be38bdf94067e3"
     },
     {
+      "path": "external/librevenge/0001-fix-build-on-i686.patch",
+      "sha256": "958e630c1465068cd023891e90af40e0b371cd9936f1419cddca66fefec353a5"
+    },
+    {
       "path": "external/librevenge/ExternalPackage_librevenge.mk",
-      "sha256": "8ab35eaf1c330968e42987e430bdd376cc617416c02f872b2a7d18023367f0b9"
+      "sha256": "7fee24866636e66b343391cf85856aa49af903088c51dba46da336180aaa5a3c"
     },
     {
       "path": "external/librevenge/ExternalProject_librevenge.mk",
-      "sha256": "07039052f7cdba0b2f6dd6e6f4f604de55db8ead1f1b486174a935164cd62367"
+      "sha256": "8c380418c7d3dacbc1c401499ef4cd2770f7779ad24b1d51a217be737c37d5f6"
     },
     {
       "path": "external/librevenge/Library_revenge.mk",
-      "sha256": "b6def29a133cf4ea19a4b42a9f5dde9eb9166745008542ba22543b69f0145a9f"
+      "sha256": "59727aab33d9db6e16c022508f5ce0171967fd32ca8909f4608623903d1702f6"
     },
     {
       "path": "external/librevenge/Module_librevenge.mk",
@@ -6782,7 +6808,7 @@
     },
     {
       "path": "external/librevenge/UnpackedTarball_librevenge.mk",
-      "sha256": "31a13b0145328f86591d96e1cd66f4c240028b691adea82066b4b53692fa454c"
+      "sha256": "0d14a9f2e2207f3be31d9f659f034abc3f007653156e7deba9ffc44c38d48287"
     },
     {
       "path": "external/librevenge/rpath.patch",
@@ -6846,7 +6872,7 @@
     },
     {
       "path": "external/libvisio/ExternalProject_libvisio.mk",
-      "sha256": "8639901fb9067d75c3a5af0757b8356a447fedafd901e424689e58eb236a4bc2"
+      "sha256": "a39e98620fb276766939d5ec66c2f64867afcdf4310c5a3967f6459e5726dd79"
     },
     {
       "path": "external/libvisio/Module_libvisio.mk",
@@ -6917,16 +6943,12 @@
       "sha256": "067183f7360b236c4aa432223b35424ada0609d556defea058d68dfab5642420"
     },
     {
-      "path": "external/libwpg/0001-const-up-mimeTypesMap.patch.1",
-      "sha256": "19fad16a47b30d8d1e21719e0c2b02932e85f93201de8812eb4d3d2037971843"
-    },
-    {
       "path": "external/libwpg/ExternalPackage_libwpg.mk",
       "sha256": "e71a9703f866c18e77393a8dd5e4699b9715caeb784e11ea31a9127fce4488f6"
     },
     {
       "path": "external/libwpg/ExternalProject_libwpg.mk",
-      "sha256": "48043ca96ddd393ce1f50843d2c2e382b4cfe220b94c3cb6f8854691fc7d25b1"
+      "sha256": "7deee66295549afef493b5a49ab6bf1ec366cf76d0c3bae4d9ed7c7dce03e1ca"
     },
     {
       "path": "external/libwpg/Library_wpg.mk",
@@ -6938,15 +6960,15 @@
     },
     {
       "path": "external/libwpg/UnpackedTarball_libwpg.mk",
-      "sha256": "186e533e154a0c7dfd106519d8fe7155c0a56067d07cdb11ec5b5ec474737712"
+      "sha256": "b092f6884c51757bb0cb0294b7db6e4de633f50f0d87ab00680dc9442ed7e899"
     },
     {
       "path": "external/libwpg/rpath.patch",
       "sha256": "767e75eaaf26439a8685f8ef97083a09aec22d53c15279714329d28233ae65ef"
     },
     {
-      "path": "external/libwps/0001-const-up-some-things.patch.1",
-      "sha256": "d37957e9bcd538266cf81a9d247cf4e74beacccbbf2f6b28403a131e328f3e0f"
+      "path": "external/libwps/0001-use-the-long-double-overloads-of-ldexp-and-pow.patch.1",
+      "sha256": "00f27bbbd74e0cd53b6f7ee90022464c0ae0a2c61c7f2ec6af11fd627db4175f"
     },
     {
       "path": "external/libwps/ExternalPackage_libwps.mk",
@@ -6954,11 +6976,11 @@
     },
     {
       "path": "external/libwps/ExternalProject_libwps.mk",
-      "sha256": "99901bc961eeee543410f12f3577f30c142d12125a79fda0c2b3597f4570c78d"
+      "sha256": "55ecc6847541c535a77ca35b2c8a5b5657012fa636c47c929cf6a33eafa84927"
     },
     {
       "path": "external/libwps/Library_wps.mk",
-      "sha256": "fe84f5232be1aeac3513fc20b7d335e47ea3b5bd5ece922d197ae95520cb1fdf"
+      "sha256": "5c6e61e5b805949ec02afe6686a4acabbf12f747d5bcc469ea95a3da1f854e0a"
     },
     {
       "path": "external/libwps/Module_libwps.mk",
@@ -6966,7 +6988,7 @@
     },
     {
       "path": "external/libwps/UnpackedTarball_libwps.mk",
-      "sha256": "99f8c37ee366ca1058405fb96d48b6ba27924fcbc46f441543a70e578b124313"
+      "sha256": "8caca843d6ea5ef47dfd7ad997b3d047efa7d4b9bbc0774da568f055ed594d2e"
     },
     {
       "path": "external/libwps/enumarith.patch",
@@ -7034,7 +7056,7 @@
     },
     {
       "path": "external/libzmf/ExternalProject_libzmf.mk",
-      "sha256": "56d4b0a93e3c96a2ba36acd0cd4eee2b0e588f0e1aa47dc4437a963ceb705573"
+      "sha256": "d5535b570d9dbb962481acd21da4b4a4e826ef384cd987fd59086832d2db313d"
     },
     {
       "path": "external/libzmf/Module_libzmf.mk",
@@ -7118,7 +7140,7 @@
     },
     {
       "path": "external/mariadb-connector-c/StaticLibrary_mariadb-connector-c.mk",
-      "sha256": "834c8d8a1a262a80172f98ccbfde5c2487e834e7d5423b57a4f289e7bd592a6d"
+      "sha256": "3fd8cb2c7a08c4577638059845a64de8fc539ee5e4d95435c5ee660af90ca402"
     },
     {
       "path": "external/mariadb-connector-c/UnpackedTarball_mariadb-connector-c.mk",
@@ -7211,10 +7233,6 @@
     {
       "path": "external/more_fonts/ExternalPackage_dejavu.mk",
       "sha256": "271482ed2e4474dfc29f60e1e94f0dc501a9261d0b530c643698d726c0ddb996"
-    },
-    {
-      "path": "external/more_fonts/ExternalPackage_gentium.mk",
-      "sha256": "8901d6b06984993845e59c6e0287d8aaf3f2ef164507011d7275d012f0d0591e"
     },
     {
       "path": "external/more_fonts/ExternalPackage_liberation.mk",
@@ -7310,7 +7328,7 @@
     },
     {
       "path": "external/more_fonts/Module_more_fonts.mk",
-      "sha256": "5e87de1b9aa6043194d066294c3522ddd1e85168d0dde18903c98809c1613659"
+      "sha256": "3317859b36cb4a8e298e7bc4be8b649835255bdaccac4982a4ea426a3420505b"
     },
     {
       "path": "external/more_fonts/UnpackedTarball_agdasima.mk",
@@ -7351,10 +7369,6 @@
     {
       "path": "external/more_fonts/UnpackedTarball_dejavu.mk",
       "sha256": "f55adece118d144496b77537eea12e355bfdd0441658b313d617366f19fd00f7"
-    },
-    {
-      "path": "external/more_fonts/UnpackedTarball_gentium.mk",
-      "sha256": "36c0f3d56670ec198ff0a728264bba2a6cd600232c56cfb151b562b140072763"
     },
     {
       "path": "external/more_fonts/UnpackedTarball_liberation.mk",
@@ -7478,7 +7492,7 @@
     },
     {
       "path": "external/nss/UnpackedTarball_nss.mk",
-      "sha256": "fba082f085cc6350616ec90fd3751d3693ff0b5a46e0117c7b5d9220574c6228"
+      "sha256": "03391a678062ae361d07949d6bb514ae8cdcdf87c92687a512d6ba7cf52a1737"
     },
     {
       "path": "external/nss/asan.patch.1",
@@ -7574,7 +7588,7 @@
     },
     {
       "path": "external/onlineupdate/Library_install_updateservice.mk",
-      "sha256": "d048f1de9d17ec967e235e65ddc22c1073b9664fe232d1986edcf77d099be55e"
+      "sha256": "2e56b511bbbe38fc55e53690e8a0bd9f4dfcbe906c17f6cd755f7d30d4a06cb3"
     },
     {
       "path": "external/onlineupdate/Module_onlineupdate.mk",
@@ -7666,7 +7680,7 @@
     },
     {
       "path": "external/pdfium/Library_pdfium.mk",
-      "sha256": "a71e48b1edd6e09cbdb37e8ffc8fdde101a87bdae1f27c21eea0c0665606cb84"
+      "sha256": "d5a435682d14911c1d80093b3f2e283dd7bbcb1c21ba17f23aa6a767d2dda4e8"
     },
     {
       "path": "external/pdfium/Module_pdfium.mk",
@@ -7674,11 +7688,11 @@
     },
     {
       "path": "external/pdfium/UnpackedTarball_pdfium.mk",
-      "sha256": "7a74ee555454ecde7ee7587cc63435318c42f7b06b8b9427278479736d33537e"
+      "sha256": "a9b1a789bb11495d860d29ea85b73a59222f26c8b702a56d65badb3b8fb4740c"
     },
     {
       "path": "external/pdfium/build.patch.1",
-      "sha256": "84ae28c0b21770945235471f816773963a3d77624eea847d2b2106d80f2e9b1f"
+      "sha256": "2b7dec7a2919fa31144c13dcb92d4954073b9ccc0c7d097d895bf950e8691542"
     },
     {
       "path": "external/pdfium/c++20-comparison.patch",
@@ -7689,12 +7703,12 @@
       "sha256": "3731d693acf77cca4bee25759560a9af372645f0b25605d5ddcc2a145eb9959b"
     },
     {
-      "path": "external/pdfium/extractpatterns.patch",
-      "sha256": "f748afda1017f915c79cc1f44bdf418559440fd90a49cb66a9b19c6955273a45"
-    },
-    {
       "path": "external/pdfium/freebsd.patch",
       "sha256": "991e7ccbdcf677b95fd516a7512c0dcb20ccec9a753788114adf3ebc0b3cf0b0"
+    },
+    {
+      "path": "external/pdfium/freetype-hidden-visibility.patch",
+      "sha256": "681dadb85e0e93416cab7aae1c123d8b02c33943d2d70ffbbf5573ced70208f6"
     },
     {
       "path": "external/pdfium/getfontdictobjnum.patch.1",
@@ -7726,15 +7740,11 @@
     },
     {
       "path": "external/poppler/UnpackedTarball_poppler.mk",
-      "sha256": "00d367723a94748fab190cf598fed0911829f7fa80f27466d7edc3f1282fba7b"
+      "sha256": "64e46353b155e3a3700197e223799dd587b59fabc6d320666cb525bc8c955cc2"
     },
     {
       "path": "external/poppler/UnpackedTarball_poppler_data.mk",
       "sha256": "5afdf5e16e859315b869c716e5bac22931dbac0ec08503214b87d059f5708370"
-    },
-    {
-      "path": "external/poppler/clang-std-ranges.patch.1",
-      "sha256": "bdcad1325c19ae640af11b1fc7894ccf3a588e61e34ecbfd01be40efc7f95841"
     },
     {
       "path": "external/poppler/disable-freetype.patch.1",
@@ -7742,7 +7752,7 @@
     },
     {
       "path": "external/poppler/poppler-config.patch.1",
-      "sha256": "c057c9bc3114763f4223244f1c30ae4c4f6cf71bc2840a9a6bda8161d59ab7f6"
+      "sha256": "8a038245702b4be3b684fe992f176865a705cf19426496a033b0a11126385059"
     },
     {
       "path": "external/poppler/sanitizer.patch",
@@ -7774,11 +7784,11 @@
     },
     {
       "path": "external/python3/ExternalPackage_python3.mk",
-      "sha256": "766ac7bcae9399040f38e9c72f07c155c8fa5088a05c988fb93ef3977d5fbb33"
+      "sha256": "ab1072bb01c6ac0725a4657b3f7bdd725b22966fe925e1f9959b0a3f69bb8431"
     },
     {
       "path": "external/python3/ExternalProject_python3.mk",
-      "sha256": "9f0dd973eba00bc4e631ac3600d8eb8542d1b5f33dbdf477b248485c29dba4ef"
+      "sha256": "b31e4d779484a4d153155b025daf8b03678e1984abde4fe5c6c038ccb7d43445"
     },
     {
       "path": "external/python3/GeneratedPackage_python3.mk",
@@ -7790,7 +7800,15 @@
     },
     {
       "path": "external/python3/UnpackedTarball_python3.mk",
-      "sha256": "f38e5a01babe07d7f777238206b0ba1592fd67fda16e5b9eec92aabd40ca702c"
+      "sha256": "56fb81fbdf1fadf7f1ae4b42bf6f208095c7348abdd5af7f49c67c966c9bfd48"
+    },
+    {
+      "path": "external/python3/decimal.patch.1",
+      "sha256": "785fb3d1ca6f8afe35459cb35fa008607b12d88a2d37f6cb953b5e9416b86095"
+    },
+    {
+      "path": "external/python3/destdir-darwin.patch.1",
+      "sha256": "e3fa28db28ccc3aab525b615c08eedae1ed86940f2a54bdb669162fa27c2561b"
     },
     {
       "path": "external/python3/i100492-freebsd.patch.1",
@@ -7802,15 +7820,15 @@
     },
     {
       "path": "external/python3/python-3.3.0-darwin.patch.1",
-      "sha256": "3a0d7f24b97c99589d69709f9f136972aa3a72a8ca7c3063073169f0287336d2"
+      "sha256": "6e135971af1c44db26540091fa93ba8d306f4649a8a644dd71106b241026d0d4"
     },
     {
       "path": "external/python3/python-3.3.3-elf-rpath.patch.1",
-      "sha256": "2acd7fc5c8664cdab409e4895b1845faf2438d78df5ec05be298368c085be569"
+      "sha256": "08aed24056c036b5ed39fc79bc7451fe96d6aea67b4bd9d2410c3805cb7e58dd"
     },
     {
       "path": "external/python3/python-3.5.4-msvc-disable.patch.1",
-      "sha256": "736e9aa399b95febf8d4703de69ab27cd75e64dc3a78ec9f8828902ed4bb136d"
+      "sha256": "19a01c74d321ad0fe238d02f1b80d29b3072f718ff8df3f7aeabd93cfac4a27b"
     },
     {
       "path": "external/python3/python-3.7.6-msvc-ssl.patch.1",
@@ -7823,6 +7841,22 @@
     {
       "path": "external/python3/sqlite3.patch.1",
       "sha256": "2b509bfad459619a8514df480e230faef6b20c2c40039a955040134bcde483ae"
+    },
+    {
+      "path": "external/quickjs/ExternalProject_quickjs.mk",
+      "sha256": "ab33a39a596acd5e645c99b9595dc1b60856683fa6d1eeba9629730308cdf6b9"
+    },
+    {
+      "path": "external/quickjs/Module_quickjs.mk",
+      "sha256": "072b57fc5cb7a9097b82640c152cfd25cb77ffd667d488caff72865b12355083"
+    },
+    {
+      "path": "external/quickjs/StaticLibrary_quickjs.mk",
+      "sha256": "f0f223b3be768fc8154846aac23ef6263b85cd561e638482f74fe7e05f38c27e"
+    },
+    {
+      "path": "external/quickjs/UnpackedTarball_quickjs.mk",
+      "sha256": "c5026a4a313206c064d25d1d2c05c2b2602b2e13e04e0b38c9e6a8d4c3b1210c"
     },
     {
       "path": "external/redland/ExternalPackage_raptor.mk",
@@ -8034,7 +8068,7 @@
     },
     {
       "path": "external/skia/0003-loong64-Fix-missing-rounding-in-loong64-scaled_mult-.patch",
-      "sha256": "e7b8df66bbb5708f1666a41615850bc21ebdab1844b1bd501fc33792d27e95b5"
+      "sha256": "c233395c9aaac77605687c3273576061b52d521a229ef6c6ee10522b35500cca"
     },
     {
       "path": "external/skia/0004-loong64-Fix-the-remaining-implicit-vector-casts.patch",
@@ -8042,7 +8076,7 @@
     },
     {
       "path": "external/skia/Library_skia.mk",
-      "sha256": "2467164d57ddddd3830f95ed37e2744a4d1fbc9ad8ae76505b00fa74c9d2d502"
+      "sha256": "2b8e3b7a7aff893af26c16d50c78c953b877b917968ea12517bac1650e057ac9"
     },
     {
       "path": "external/skia/Module_skia.mk",
@@ -8050,7 +8084,7 @@
     },
     {
       "path": "external/skia/UnpackedTarball_skia.mk",
-      "sha256": "f8ae2aaa79deae4fbe4a81e4f7f0df3ab29826891b265d1ea4519338eb533755"
+      "sha256": "34402c060a8c0f56b4ecb7da41451e79bfdc185774a84d14daf0fee5bb318f0b"
     },
     {
       "path": "external/skia/allow-no-es2restrictions.patch.1",
@@ -8062,15 +8096,11 @@
     },
     {
       "path": "external/skia/fix-SkDebugf-link-error.patch.1",
-      "sha256": "1da52b3a925471262ede6b0b61039d91f54df89fcda9c37da2a62c43d888c1f7"
+      "sha256": "915bd712f85228fd6fc097bf6ca4aee5337e650e2095d225bf162236258d0e59"
     },
     {
       "path": "external/skia/fix-alpha-difference-copy.patch.1",
       "sha256": "5e588dd4eba2ba6ffc95d2963ccd8cba86c565e509345b64cde07b65f637613f"
-    },
-    {
-      "path": "external/skia/fix-ddi.patch",
-      "sha256": "e597d8822d5ac2a646ac6c5efab6d9e58a53629bf5880be27ab2e39f3ffc1714"
     },
     {
       "path": "external/skia/fix-pch.patch.1",
@@ -8083,10 +8113,6 @@
     {
       "path": "external/skia/fix-warnings.patch.1",
       "sha256": "2438998c92910e7491cc892f0cf8800642d303131790ec859b79fc0339568be5"
-    },
-    {
-      "path": "external/skia/fix-windows-dwrite.patch.1",
-      "sha256": "8ff4f3a977d0b7df2200e985d98b3fc10e9938830278e5981e5038a2d2463980"
     },
     {
       "path": "external/skia/fix-without-gl.patch.1",
@@ -8102,15 +8128,15 @@
     },
     {
       "path": "external/skia/help-msvc-analyzer.patch",
-      "sha256": "47aaf193357a40ee8095ff6c1622809e924240e86c03ca0b68390e8f4fb25e7a"
+      "sha256": "782f1f4f63da39a9b71748e14cb6177921e831746c8e52776d23f0e1697a5415"
     },
     {
       "path": "external/skia/macosmetal.patch.1",
-      "sha256": "82a1f619f43a3f5dfcecbcff67c2f6fbcdfbe40183c819ebf820bc7b122f243e"
+      "sha256": "381b2afcb0fed76ca56bff387024df18f078ab2ada14728ddb50df72d809aae7"
     },
     {
       "path": "external/skia/make-api-visible.patch.1",
-      "sha256": "2ff4eb399fc15962573af717a2cb1aa82f56131e21aea3b0363ed32c939863d6"
+      "sha256": "b9069140ebe2a1772f13275a81a468d25725fe95b13389f26e92cbed0a8442a3"
     },
     {
       "path": "external/skia/msvc-unknown-attributes.patch.1",
@@ -8122,11 +8148,11 @@
     },
     {
       "path": "external/skia/share-grcontext.patch.1",
-      "sha256": "2f9bd572c1b60283e0e64370c095928b7bed00da52b279a6d190885d36978ea1"
+      "sha256": "7f9d6a4ae1bc9393c25fad9a3d4f911027b048567df88aae2b9e10d51531c0ee"
     },
     {
       "path": "external/skia/swap-buffers-rect.patch.1",
-      "sha256": "3c65a90b60bb2d0e5a38a98b18d7f51efc6d9d4e938ac4b3d510177288eade4e"
+      "sha256": "ddbc326e58b8fb28bc59365a59be582befb11c82bd6abb9b5cfe888a2fafa283"
     },
     {
       "path": "external/skia/ubsan-missing-typeinfo.patch.1",
@@ -8138,11 +8164,11 @@
     },
     {
       "path": "external/skia/vk_mem_alloc.patch.1",
-      "sha256": "b4e3f03bff8a26662caf4ac9f03484392ca4dd5db476535a7b1393fe87c2ccc8"
+      "sha256": "8b45dd0a8487028cb24f6863db5482dce73d12efa1341706519c864b6ef32434"
     },
     {
       "path": "external/skia/windows-define-conflict.patch.1",
-      "sha256": "42682472fee61fd1be4dd9d5fcf5d1e753039d818f749130eaa7ca573aadb09e"
+      "sha256": "63839a2d6032d5031f852b4298e8fd5035fd3e2838de86a50eb2ac18d7b56891"
     },
     {
       "path": "external/skia/windows-libraries-system32.patch.1",
@@ -8190,7 +8216,11 @@
     },
     {
       "path": "external/xmlsec/UnpackedTarball_xmlsec.mk",
-      "sha256": "3309e509abdac7c27bbfbe533a5adb3d4327246307f4c4f0e9bce28a03332270"
+      "sha256": "cac553e9462762a367e4c07e8028e840dfb72c5a01479a124dcce1e66c636011"
+    },
+    {
+      "path": "external/xmlsec/mscng-privkey-without-key-spec.patch.1",
+      "sha256": "2f731601e56f540d5f20190ad2838a6166482fa290565b9d537353a2c536dd14"
     },
     {
       "path": "external/xsltml/Module_xsltml.mk",
@@ -8270,11 +8300,7 @@
     },
     {
       "path": "external/zxing/0001-add-ZXVersion-h.patch",
-      "sha256": "61a8ab8d8391bd63aacf9f9e39d0040e16f935787017304344fe07fd08c6ba4d"
-    },
-    {
-      "path": "external/zxing/0001-const-up-some-symbols.patch",
-      "sha256": "18cae8240b1f19e6c0e44262b45033e9c750419df7749676809c82cc3fd4f13e"
+      "sha256": "c2a02d86009205a49df321c0b1ea7ec5868c58f5b52e9b79d7908cc250265f6a"
     },
     {
       "path": "external/zxing/Module_zxing.mk",
@@ -8282,11 +8308,11 @@
     },
     {
       "path": "external/zxing/StaticLibrary_zxing.mk",
-      "sha256": "ba0c442381715685d4e82e0160c354ae6a8299a1e0a8e80926af21c651b2c64f"
+      "sha256": "31fee0727aa921884bbc7c4381bc87f04f1dd39539562ab7f546e46f10656eb6"
     },
     {
       "path": "external/zxing/UnpackedTarball_zxing.mk",
-      "sha256": "82f7cc75c6b14f320cddb4f3ed2ed5facf6b7c55471121c09e50f0948cdd40b4"
+      "sha256": "518e8ea33444d8132b5ce2b78e2c8d78208065c4f412fb2558baa8931712d387"
     }
   ]
 }

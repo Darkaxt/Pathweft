@@ -108,7 +108,9 @@ internal sealed partial class PerformancePanel
     readonly TextBlock protectCardValue=new(),protectCardText=new(),scannerCardValue=new(),scannerCardText=new();
     readonly Grid networkHeading=new(){Margin=new(0,0,0,8)};
     // NET-27: the window's caption buttons overlay the card's top-right corner; the one-row header keeps clear of them.
-    internal double CaptionInset{set=>networkHeading.Margin=new Thickness(0,0,Math.Max(0,value),8);}
+    // The window's caption buttons sit over the top right of the Network and Thermals pages; their headers keep clear of them.
+    double captionInset;
+    internal double CaptionInset{set{captionInset=Math.Max(0,value);networkHeading.Margin=new Thickness(0,0,captionInset,8);}}
     bool networkOnly;
     readonly Border networkAppsPanel=new(){Width=300,Margin=new(0,0,12,0),Padding=new(0,0,10,0),BorderThickness=new(0,0,1,0),Visibility=Visibility.Collapsed};
     readonly TextBox networkAppSearch=new(){Margin=new(0,0,0,6),Visibility=Visibility.Collapsed};
@@ -128,8 +130,6 @@ internal sealed partial class PerformancePanel
     CancellationTokenSource networkCancel;Task networkLoad=Task.CompletedTask;
     long? networkApp;string networkAppName,networkAppKind;bool networkChoosing,networkPaused,networkColumnsShown;
     (DateTimeOffset From,DateTimeOffset To)? networkZoom;DateTimeOffset networkLoadedAt;
-    // NET-34: GlassWire's ranges; the view opens on 24 Hours.
-    internal static readonly string[] NetworkRanges={"5 Minutes","1 Hour","24 Hours","7 Days","30 Days","12 Months"};
     static readonly (string Label,double Bytes)[] NetworkScales={("Auto",0),("1 MB",1e6),("10 MB",1e7),("100 MB",1e8),("1 GB",1e9),("10 GB",1e10)};
     // #50 item 8 (NET-71): the graph's legend row: resolution, gaps (a list on click), Recorded since and the zoom with its clear.
     readonly WrapPanel networkLegend=new(){Margin=new(0,6,0,0)};
@@ -149,6 +149,7 @@ internal sealed partial class PerformancePanel
     internal (DateTimeOffset Time,double? Value)[] NetworkHistoryForVerification=>networkHistory.ToArray();
     internal int NetworkRangeIndexForVerification=>networkRange.SelectedIndex;
     internal string NetworkRangeTextForVerification=>networkRange.SelectedItem as string;
+    internal string[] NetworkRangesForVerification=>(string[])networkRange.ItemsSource;
     internal string ProtectCardForVerification=>protectCardValue.Text+" | "+protectCardText.Text;
     internal string ScannerCardForVerification=>scannerCardValue.Text+" | "+scannerCardText.Text;
     internal DockPanel NetworkToolbarForVerification=>(DockPanel)networkFilter.Parent;
@@ -170,7 +171,7 @@ internal sealed partial class PerformancePanel
         double barMid=bar.TranslatePoint(new Point(0,bar.ActualHeight/2),row).Y;
         return barLeft>valueRight&&barMid>0&&barMid<row.ActualHeight;
     });
-    internal bool PerformanceCardsShownForVerification=>cards.Visibility==Visibility.Visible&&cards.Children.Count==5&&!cards.Children.Contains(buttons[Network]);
+    internal bool PerformanceCardsShownForVerification=>cards.Visibility==Visibility.Visible&&cards.Children.Count-(cards.Children.Contains(thermalsCard)?1:0)-(cards.Children.Contains(batteryCard)?1:0)==5&&!cards.Children.Contains(buttons[Network]);
     internal string NetworkGaugeForVerification=>$"{gaugeDown.Text}|{gaugeDownRate.Text}|{gaugeTotal.Text}|{gaugeUp.Text}|{gaugeUpRate.Text}|{networkGauge.Down}/{networkGauge.Up}";
     internal string NetworkScopesForVerification=>string.Join(" · ",networkScopeRows.Children.OfType<FrameworkElement>().Select(AutomationProperties.GetName));
     internal FrameworkElement NetworkHeaderForVerification=>(FrameworkElement)networkView.Children[0];
@@ -182,7 +183,7 @@ internal sealed partial class PerformancePanel
     internal bool NetworkMapLiveOnForVerification=>networkMapLive&&networkMap.Live;
     internal bool NetworkFilterButtonShownForVerification=>networkFilter.Visibility==Visibility.Visible;
     internal bool NetworkFilterPanelShownForVerification=>networkAppsPanel.Visibility==Visibility.Visible;
-    internal void NetworkRangeForVerification(int index)=>networkRange.SelectedIndex=index;
+    internal void NetworkRangeForVerification(string label)=>TimeWindows.Select(networkRange,label);
     internal void NetworkAppForVerification(int index)=>networkApps.SelectedIndex=index+1;
     internal Task NetworkPollNowForVerification(){PollNetwork();return networkPoll;}
     internal void NetworkPauseForVerification(bool on)=>PauseNetwork(on);
@@ -227,14 +228,14 @@ internal sealed partial class PerformancePanel
 
     // NET-27: GlassWire's segmented pill (its graph/columns/map switch): NetworkSegment buttons
     // inside one NetworkPill border; the selected segment has Tag "on".
-    static Border NetworkPill(params Button[] segments)
+    internal static Border NetworkPill(params Button[] segments)
     {
         var row=new StackPanel{Orientation=Orientation.Horizontal};
         foreach(var segment in segments){segment.SetResourceReference(StyleProperty,"NetworkSegment");row.Children.Add(segment);}
         var pill=new Border{Child=row,VerticalAlignment=VerticalAlignment.Center,HorizontalAlignment=HorizontalAlignment.Center};pill.SetResourceReference(StyleProperty,"NetworkPill");
         return pill;
     }
-    static Button NetworkSegment(Button button,string glyph,string label,string name)
+    internal static Button NetworkSegment(Button button,string glyph,string label,string name)
     {
         var content=new StackPanel{Orientation=Orientation.Horizontal};
         content.Children.Add(new TextBlock{Text=glyph,FontFamily=new("Segoe Fluent Icons"),FontSize=14,VerticalAlignment=VerticalAlignment.Center});
@@ -247,18 +248,16 @@ internal sealed partial class PerformancePanel
     void BuildNetwork()
     {
         foreach(var height in new[]{GridLength.Auto,new GridLength(1,GridUnitType.Star),GridLength.Auto})networkView.RowDefinitions.Add(new(){Height=height});
-        // NET-27, NET-35: one header row, the title at the left and Back to files at the right. The
-        // three widgets in the bottom strip are the tab selectors, so the header has no tabs.
+        // NET-35: one header row with the title, beside the caption buttons, where Back to files is (issue 112).
+        // The three widgets in the bottom strip are the tab selectors, so the header has no tabs.
         var heading=networkHeading;
-        foreach(var width in new[]{new GridLength(1,GridUnitType.Star),GridLength.Auto,new GridLength(1,GridUnitType.Star)})heading.ColumnDefinitions.Add(new(){Width=width});
         networkTitle.FontSize=16;networkTitle.VerticalAlignment=VerticalAlignment.Center;networkTitle.TextTrimming=TextTrimming.CharacterEllipsis;heading.Children.Add(networkTitle);
-        var back=Action("Back to files",()=>Select(-1));back.HorizontalAlignment=HorizontalAlignment.Right;back.VerticalAlignment=VerticalAlignment.Center;Grid.SetColumn(back,2);heading.Children.Add(back);
         networkView.Children.Add(heading);
         Grid.SetRow(networkPage,1);networkView.Children.Add(networkPage);
         networkStatus.SetResourceReference(TextBlock.ForegroundProperty,"Muted");networkStatus.SetBinding(ToolTipProperty,new Binding(nameof(TextBlock.Text)){Source=networkStatus});
         Grid.SetRow(networkStatus,2);networkView.Children.Add(networkStatus);
-        BuildTraffic();BuildProtect();BuildNetworkDigest();BuildScanner();BuildNetworkWidgets();
-        networkTimer.Tick+=(_,_)=>PollNetwork();
+        BuildTraffic();BuildProtect();BuildNetworkDigest();BuildScanner();BuildControlD();BuildNetworkWidgets();
+        networkTimer.Tick+=(_,_)=>{PollNetwork();ShowDownloadsCard();PollDownloadsWidget();};// #233: the Downloads card follows its setting and stats on every visible tick
         IsVisibleChanged+=(_,_)=>{if(Showing&&networkOnly){networkTimer.Start();PollNetwork();}else networkTimer.Stop();};
         SelectNetworkTab(0);
     }
@@ -273,8 +272,9 @@ internal sealed partial class PerformancePanel
             if(networkOnly==value)return;
             networkOnly=value;ShowCards();
             // NET-30, NET-35: the widgets show without the Network view, so they load their own data.
-            if(value){_=Task.Run(()=>{try{NetworkGeo.Country("8.8.8.8");}catch(InvalidOperationException){}});LoadNetwork();LoadProtect();if(networkDigestState==null)CheckNetworkDigest();ShowScannerCard();}
-            if(value&&Showing){networkTimer.Start();PollNetwork();}else if(!value)networkTimer.Stop();
+            if(value){_=Task.Run(()=>{try{NetworkGeo.Country("8.8.8.8");}catch(InvalidOperationException){}});LoadNetwork();LoadProtect();if(networkDigestState==null)CheckNetworkDigest();ShowScannerCard();ShowControlDCard();ShowDownloadsCard();}
+            if(value&&Showing){networkTimer.Start();PollNetwork();PollDownloadsWidget();}else if(!value)networkTimer.Stop();
+            UpdateDownloadsTimer();
         }
     }
     void ShowCards()
@@ -298,19 +298,24 @@ internal sealed partial class PerformancePanel
             text.FontSize=11;text.TextTrimming=TextTrimming.CharacterEllipsis;text.SetResourceReference(TextBlock.ForegroundProperty,"Muted");
             // The foot row (NET-68: a bar) takes the place of the performance cards' graph, so the widgets keep their height (NET-31).
             var body=new StackPanel();body.Children.Add(header);body.Children.Add(text);body.Children.Add(foot);
-            var button=new Button{Content=body,Padding=new Thickness(12,9,14,9),Margin=new Thickness(0,0,tab==2?0:10,0),Focusable=true,HorizontalContentAlignment=HorizontalAlignment.Stretch,VerticalContentAlignment=VerticalAlignment.Stretch};
+            var button=new Button{Content=body,Padding=new Thickness(12,9,14,9),Margin=new Thickness(0,0,tab>=2?0:10,0),Focusable=true,HorizontalContentAlignment=HorizontalAlignment.Stretch,VerticalContentAlignment=VerticalAlignment.Stretch};
             button.SetResourceReference(StyleProperty,"PerformanceCard");AutomationProperties.SetName(button,title);
             button.Click+=(_,_)=>OpenNetworkTab(tab);
             networkCards.Children.Add(button);return button;
         }
         protectCard=Widget("Protect",protectCardValue,protectCardText,WidgetFoot(protectCardBar,protectCardBadge),1);
+        // CTRLD-02 (owner: "move the ControlD widget to the left of Network Scanner"): Control D between Protect and
+        // Network Scanner, while it is on in Settings and a token is saved; Network Scanner stays last.
+        controldCard=Widget("Control D",controldCardValue,controldCardText,WidgetFoot(controldCardBar,null),3);
         scannerCard=Widget("Network Scanner",scannerCardValue,scannerCardText,WidgetFoot(scannerCardBar,null),2);
+        downloadsCard=Widget("Downloads",downloadsCardValue,downloadsCardText,WidgetFoot(downloadsCardBar,null),4);downloadsCard.Margin=new Thickness(0);
+        ShowControlDCard();ShowDownloadsCard();
         RefreshProtectCard();ShowScannerCard();ShowScannerAuto(); // NET-38: a saved Auto-scan resumes when Pathweft starts.
         ShowNetworkSummary();
     }
     void DensifyNetworkWidgets(bool compact,bool tight)
     {
-        foreach(var (card,value,text) in new[]{(protectCard,protectCardValue,protectCardText),(scannerCard,scannerCardValue,scannerCardText)})
+        foreach(var (card,value,text) in new[]{(protectCard,protectCardValue,protectCardText),(scannerCard,scannerCardValue,scannerCardText),(controldCard,controldCardValue,controldCardText),(downloadsCard,downloadsCardValue,downloadsCardText)})
         {
             var header=(Grid)value.Parent;header.MinHeight=compact?42:27;
             Grid.SetRow(value,compact?1:0);Grid.SetColumn(value,compact?0:1);Grid.SetColumnSpan(value,compact?2:1);
@@ -319,8 +324,11 @@ internal sealed partial class PerformancePanel
             text.Visibility=compact?Visibility.Collapsed:Visibility.Visible;
             card.Padding=tight?new Thickness(6,9,6,9):new Thickness(12,9,14,9);
         }
-        protectCard.Margin=new Thickness(0,0,tight?4:10,0);
+        widgetGap=tight?4:10;
+        protectCard.Margin=new Thickness(0,0,widgetGap,0);
+        controldCard.Margin=new Thickness(0,0,controldCard.Visibility==Visibility.Visible?widgetGap:0,0);scannerCard.Margin=new Thickness(0);
     }
+    double widgetGap=10;
 
     // NET-35: a widget opens the Network view on its tab.
     void OpenNetworkTab(int tab)
@@ -331,21 +339,25 @@ internal sealed partial class PerformancePanel
 
     void SelectNetworkTab(int tab)
     {
+        HangLog.Doing("Network: "+tab switch{1=>"Protect",2=>"Scanner",3=>"Control D",4=>"Downloads",_=>"Traffic"});
         networkTab=tab;
-        networkPage.Content=tab switch{1=>protectPage,2=>scannerPage,_=>trafficPage};
-        ShowNetworkStatus();ShowNetworkTitle();MarkNetworkWidgets();
+        if(tab==3&&!ControlDShown)tab=networkTab=0;
+        if(tab==4&&!DownloadsShown)tab=networkTab=0;
+        if(tab==4)BuildDownloadsView();
+        networkPage.Content=tab switch{1=>protectPage,2=>scannerPage,3=>controldPage,4=>downloadsPage,_=>trafficPage};
+        ShowNetworkStatus();ShowNetworkTitle();MarkNetworkWidgets();UpdateDownloadsTimer();
         if(selected!=Network)return;
         // NET-57: the tab opens at once with what the widgets already loaded; a load still running
         // finishes into it instead of being cancelled and started again.
-        if(tab==0){if(networkLoad.IsCompleted)LoadNetwork();}else if(tab==1){if(protectLoad.IsCompleted)LoadProtect();}else LoadScanner();
+        if(tab==0){if(networkLoad.IsCompleted)LoadNetwork();}else if(tab==1){if(protectLoad.IsCompleted)LoadProtect();}else if(tab==3)LoadControlD();else if(tab==4){if(downloadsRefreshTask.IsCompleted)downloadsRefreshTask=RefreshDownloadsAsync();}else LoadScanner();
     }
-    void ShowNetworkTitle()=>networkTitle.Text=networkTab switch{1=>"Protect",2=>"Network Scanner",_=>networkAppName==null?"Traffic Monitor":"Traffic Monitor · "+networkAppName};
+    void ShowNetworkTitle()=>networkTitle.Text=networkTab switch{1=>"Protect",2=>"Network Scanner",3=>"Control D",4=>"Downloads",_=>networkAppName==null?"Traffic Monitor":"Traffic Monitor · "+networkAppName};
     // The status line belongs to the Traffic Monitor and shows only an error or an absent service.
     void ShowNetworkStatus()=>networkStatus.Visibility=networkTab==0&&networkStatusError?Visibility.Visible:Visibility.Collapsed;
     void MarkNetworkWidgets()
     {
         if(protectCard==null)return;
-        foreach(var (card,tab) in new[]{(buttons[Network],0),(protectCard,1),(scannerCard,2)})
+        foreach(var (card,tab) in new[]{(buttons[Network],0),(protectCard,1),(scannerCard,2),(controldCard,3),(downloadsCard,4)})
         {
             bool on=selected==Network&&networkTab==tab;
             card.Tag=on?"on":null;AutomationProperties.SetItemStatus(card,on?"Selected":"");
@@ -361,7 +373,7 @@ internal sealed partial class PerformancePanel
         int review=networkDigest.Count(i=>i.Reason!=null&&digestState?.Quiet(i.App.Target,now)!=true);
         protectCardValue.Text=protectLoaded?(protectOn?"On":"Off"):"—";
         if(protectLoaded)protectCardValue.SetResourceReference(TextBlock.ForegroundProperty,protectOn?"NetworkAllowed":"RiskHigh");else protectCardValue.ClearValue(TextBlock.ForegroundProperty);
-        protectCardText.Text=protectLoaded?$"{blocked:N0} of {protectRows.Length:N0} app{(protectRows.Length==1?"":"s")} blocked":"Waiting for the network service";
+        protectCardText.Text=protectLoaded?$"{blocked:N0} of {protectRows.Length:N0} app{(protectRows.Length==1?"":"s")} {(protectRows.Any(x=>x.FirewallInactive||x.PolicyOnly)?"with block rules":"blocked")}":"Waiting for the network service";
         ShowProtectWidgetBar(protectRows.Length-blocked,blocked,fresh,review);
         string text=$"Protect {protectCardValue.Text} · {protectCardText.Text} · {fresh:N0} new this week";
         AutomationProperties.SetName(protectCard,text);protectCard.ToolTip=text+(review>0?$", {review:N0} to review":"")+"\nPathweft's firewall table: block or allow each app's incoming and outgoing traffic.";
@@ -435,7 +447,7 @@ internal sealed partial class PerformancePanel
         var bar=new DockPanel();main.Children.Add(bar);
         NetworkToggle(networkFilter,"Filter","Show the apps panel","");networkFilter.Click+=(_,_)=>ShowAppsPanel(true,remember:true);
         DockPanel.SetDock(networkFilter,Dock.Left);bar.Children.Add(networkFilter);ShowAppsPanel(Settings.NetworkAppsPanel);
-        networkRange.ItemsSource=NetworkRanges;networkRange.SelectedIndex=2;networkRange.MinHeight=32;networkRange.Margin=new Thickness(6,0,0,6);
+        TimeWindows.Fill(networkRange,TimeSpan.FromDays(365));networkRange.MinHeight=32;networkRange.Margin=new Thickness(6,0,0,6);
         networkRange.SetResourceReference(StyleProperty,"PreviewClipCombo");AutomationProperties.SetName(networkRange,"Network time range");networkRange.ToolTip="Network time range";
         networkRange.SelectionChanged+=(_,_)=>{networkApp=null;networkAppName=null;networkAppKind=null;networkZoom=null;LoadNetwork();};
         DockPanel.SetDock(networkRange,Dock.Right);bar.Children.Add(networkRange);
@@ -446,7 +458,9 @@ internal sealed partial class PerformancePanel
         NetworkSegment(networkGraphMode,"",null,"Show the traffic graph");networkGraphMode.Click+=(_,_)=>ShowNetworkMode(0);
         NetworkSegment(networkColumnsMode,"",null,"Show hosts, traffic types and countries in columns");networkColumnsMode.Click+=(_,_)=>ShowNetworkMode(1);
         NetworkSegment(networkMapMode,"\uE774",null,"Show the world map");networkMapMode.Click+=(_,_)=>ShowNetworkMode(2);
-        var modes=NetworkPill(networkGraphMode,networkColumnsMode,networkMapMode);modes.Margin=new Thickness(0,0,0,6);bar.Children.Add(modes);
+        // NET-77: the DNS lookups per app, failed ones included.
+        NetworkSegment(networkLookupsMode,"\uE721",null,"Show the DNS lookups per app");networkLookupsMode.Click+=(_,_)=>ShowNetworkMode(3);
+        var modes=NetworkPill(networkGraphMode,networkColumnsMode,networkMapMode,networkLookupsMode);modes.Margin=new Thickness(0,0,0,6);bar.Children.Add(modes);
         networkGraphMode.Tag="on";
         // NET-36: the scale as "<top> ⌄" at the plot's top-left and Pause at its top-right.
         var chartHost=new Grid();Grid.SetRow(chartHost,1);main.Children.Add(chartHost);
@@ -488,6 +502,7 @@ internal sealed partial class PerformancePanel
         Grid.SetRow(columnsScroll,1);main.Children.Add(columnsScroll);
         networkColumns.Tag=columnsScroll;networkColumns.Visibility=Visibility.Visible;
         for(int i=0;i<3;i++)networkColumns.ColumnDefinitions.Add(new(){Width=new GridLength(1,GridUnitType.Star)});
+        BuildNetworkLookups(main);
         // NET-35: the gauge and the WAN, LAN and Tailscale bars under the graph, then the navigator.
         BuildNetworkSummary();Grid.SetRow(networkSummary,2);main.Children.Add(networkSummary);
         Grid.SetRow(networkNavigator,3);main.Children.Add(networkNavigator);
@@ -551,15 +566,16 @@ internal sealed partial class PerformancePanel
     }
 
     void ShowNetworkColumns(bool on)=>ShowNetworkMode(on?1:0);
-    // The pill: graph (0), columns (1) or map (2).
+    // The pill: graph (0), columns (1), map (2) or lookups (3, NET-77).
     void ShowNetworkMode(int mode)
     {
-        networkColumnsShown=mode==1;networkMapShown=mode==2;
-        networkGraphMode.Tag=mode==0?"on":null;networkColumnsMode.Tag=mode==1?"on":null;networkMapMode.Tag=mode==2?"on":null;
+        networkColumnsShown=mode==1;networkMapShown=mode==2;networkLookupsShown=mode==3;
+        networkGraphMode.Tag=mode==0?"on":null;networkColumnsMode.Tag=mode==1?"on":null;networkMapMode.Tag=mode==2?"on":null;networkLookupsMode.Tag=mode==3?"on":null;
         // NET-36: Columns keeps the navigator; the graph with its scale and pause and the gauge row step aside.
         // NET-39: the gauge row and the navigator stay under the map.
         ((FrameworkElement)networkChart.Parent).Visibility=mode==0?Visibility.Visible:Visibility.Collapsed;
-        networkSummary.Visibility=mode==1?Visibility.Collapsed:Visibility.Visible;
+        networkSummary.Visibility=mode is 1 or 3?Visibility.Collapsed:Visibility.Visible;
+        networkLookupsList.Visibility=mode==3?Visibility.Visible:Visibility.Collapsed;
         ((ScrollViewer)networkColumns.Tag).Visibility=mode==1?Visibility.Visible:Visibility.Collapsed;
         networkMapHost.Visibility=mode==2?Visibility.Visible:Visibility.Collapsed;
         networkExport.Visibility=mode==1?Visibility.Visible:Visibility.Collapsed;
@@ -878,7 +894,9 @@ internal sealed partial class PerformancePanel
         LoadNetwork(series:false);
     }
 
-    bool NetworkLive=>networkRange.SelectedIndex<=0;
+    // MONITOR-46: 5 minutes is the live view; up to 15 minutes the graph reads 5-second buckets and reloads every 5 seconds.
+    bool NetworkLive=>TimeWindows.Span(networkRange)<=TimeSpan.FromMinutes(5);
+    bool NetworkFine=>TimeWindows.Span(networkRange)<=TimeSpan.FromMinutes(15);
 
     // The card polls live(10) every 2 s while the panel shows (NET-15, NET-33).
     void PollNetwork()
@@ -907,7 +925,7 @@ internal sealed partial class PerformancePanel
             if(networkOnly)RefreshNetworkCard();else Refresh();
             // NET-34: the graph follows the clock, every 5 seconds on the 5-minute range and every minute on
             // the others, unless it is paused or narrowed.
-            if(!networkPaused&&networkZoom==null&&now-networkLoadedAt>=TimeSpan.FromSeconds(NetworkLive||networkMapShown&&networkMapLive?5:60)&&networkLoad.IsCompleted)LoadNetwork();
+            if(!networkPaused&&networkZoom==null&&now-networkLoadedAt>=TimeSpan.FromSeconds(NetworkFine||networkMapShown&&networkMapLive?5:60)&&networkLoad.IsCompleted)LoadNetwork();
             ShowNetworkSummary();
         }
         finally{networkPolling=false;}
@@ -972,7 +990,7 @@ internal sealed partial class PerformancePanel
     (DateTimeOffset Start,DateTimeOffset End) NetworkWindow()
     {
         var end=DateTimeOffset.UtcNow;
-        return(end-(networkRange.SelectedIndex switch{0=>TimeSpan.FromMinutes(5),1=>TimeSpan.FromHours(1),2=>TimeSpan.FromHours(24),3=>TimeSpan.FromDays(7),4=>TimeSpan.FromDays(30),_=>TimeSpan.FromDays(365)}),end);
+        return(end-TimeWindows.Span(networkRange),end);
     }
 
     async Task<NetworkIdentity[]> NetworkIdentitiesAsync(CancellationToken token)
@@ -997,6 +1015,8 @@ internal sealed partial class PerformancePanel
             // NET-65: Columns' traffic types are asked for at once on their own connection; the service answers them
             // while it reads the hosts, and the column shows as soon as they are in.
             var portsLoad=networkColumnsShown?LoadNetworkPortsAsync(f,t,networkApp,token):null;
+            // NET-77: the lookups, on the same second connection.
+            var lookupsLoad=networkLookupsShown&&portsLoad==null?LoadNetworkLookupsAsync(f,t,identities,token):null;
             if(appsToo||networkZoom!=null)
             {
                 bool live=NetworkLive&&networkZoom==null;
@@ -1018,7 +1038,7 @@ internal sealed partial class PerformancePanel
             if(withSeries)
             {
                 long s0=start.ToUnixTimeSeconds(),s1=end.ToUnixTimeSeconds();
-                seriesAnswer=NetworkLive
+                seriesAnswer=NetworkFine
                     ?await networkClient.RequestAsync("series",new{start=s0,end=s1,step=5,app=networkApp},token)
                     :await networkClient.RequestAsync("series",new{start=s0,end=s1,app=networkApp},token);
                 if(token.IsCancellationRequested)return;
@@ -1039,9 +1059,10 @@ internal sealed partial class PerformancePanel
             if(token.IsCancellationRequested)return;
             var scopes=hosts.Value.TryGetProperty("scopes",out var sc)?sc:default;
             NetworkTraffic Scope(string name)=>scopes.ValueKind==JsonValueKind.Object&&scopes.TryGetProperty(name,out var v)?NetworkTraffic.Of(v):new(0,0);
-            foreach(var name in new[]{"internet","lan","tailscale"})networkScopes[name]=Scope(name);
+            foreach(var name in new[]{"internet","lan","tailscale","shared"})networkScopes[name]=Scope(name);
             string Pair(NetworkTraffic x)=>$"↓ {MainWindow.Fmt(x.In)} ↑ {MainWindow.Fmt(x.Out)}";
             var split=$"Internet {Pair(Scope("internet"))} · LAN {Pair(Scope("lan"))} · Tailscale {Pair(Scope("tailscale"))}";
+            if(networkScopes.TryGetValue("shared",out var shared)&&shared.Total>0)split+=$" · Shared or VPN address {Pair(shared)}";
             if(networkScopes.TryGetValue("local",out var local)&&local.Total>0&&!NetworkLive)split+=$" · Local {Pair(local)}";
             networkSplit=split;
             if(networkMapShown)
@@ -1066,6 +1087,7 @@ internal sealed partial class PerformancePanel
                 if(portsLoad!=null)await portsLoad;
                 if(token.IsCancellationRequested)return;
             }
+            if(lookupsLoad!=null){await lookupsLoad;if(token.IsCancellationRequested)return;}
             ShowNetworkSummary();
             if(seriesAnswer is {} sa)
             {
@@ -1106,6 +1128,7 @@ internal sealed partial class PerformancePanel
         networkApps.ItemsSource=null;networkAppRows=[];networkHostRows=[];networkPortRows=[];networkSplit="";networkTotals=new(0,0);networkScopes.Clear();
         foreach(var chart in new[]{networkChart,networkNavigator})chart.Set([],"minute");
         networkMapHosts=[];ShowNetworkSummary();if(networkColumnsShown)ShowNetworkColumnsData();if(networkMapShown)ShowNetworkMap();
+        networkLookupRows=[];ShowNetworkLookups();
         networkStatus.Text=(networkClient.LastError??"The network monitor service is not running.")+" The Network view reads the Pathweft network monitor service installed with Pathweft.";
         networkChart.CoverageText=networkStatus.Text;networkStatusError=true;ShowNetworkStatus();
     }
@@ -1141,7 +1164,7 @@ internal sealed partial class PerformancePanel
         double inRate,outRate;
         if(networkApp is {} app){var live=networkLive.FirstOrDefault(r=>r.App==app);inRate=live?.InRate??0;outRate=live?.OutRate??0;}
         else{inRate=networkRate?.In??0;outRate=networkRate?.Out??0;}
-        string range=networkZoom is {} z?$"{z.From.ToLocalTime():g}–{z.To.ToLocalTime():t}":NetworkRanges[Math.Max(0,networkRange.SelectedIndex)];
+        string range=networkZoom is {} z?$"{z.From.ToLocalTime():g}–{z.To.ToLocalTime():t}":networkRange.SelectedItem as string??"";
         gaugeCaption.Text=(networkApp==null?"All apps":networkAppName)+" · "+range;
         gaugeDown.Text=MainWindow.Fmt(networkTotals.In);gaugeUp.Text=MainWindow.Fmt(networkTotals.Out);
         gaugeDownRate.Text=Rate(inRate);gaugeUpRate.Text=Rate(outRate);
@@ -1149,11 +1172,17 @@ internal sealed partial class PerformancePanel
         string gauge=$"{gaugeCaption.Text}: download {gaugeDown.Text}, {gaugeDownRate.Text} now; upload {gaugeUp.Text}, {gaugeUpRate.Text} now; total {gaugeTotal.Text}";
         AutomationProperties.SetName(networkSummary,gauge);networkSummary.ToolTip=gauge+"\n"+networkSplit+"\nLoopback and Tailscale tunnel overhead are not counted.";
         // The scope rows change only with a load or the range, not with the 2-second polls.
-        string scopes=range+"|"+string.Join("|",new[]{"internet","lan","tailscale"}.Select(n=>networkScopes.TryGetValue(n,out var s)?$"{s.In},{s.Out}":"-"));
+        // PC-27: show "Shared or VPN address" for 100.64.0.0/10 when not on a Tailscale adapter.
+        bool hasShared=networkScopes.TryGetValue("shared",out var sharedScope)&&sharedScope.Total>0;
+        bool hasTailscale=networkScopes.TryGetValue("tailscale",out var tailscaleScope)&&tailscaleScope.Total>0;
+        var scopeDefs=new List<(string Key,string Label)>{("internet","WAN"),("lan","LAN")};
+        if(hasTailscale||!hasShared)scopeDefs.Add(("tailscale","Tailscale"));
+        if(hasShared)scopeDefs.Add(("shared","Shared or VPN address"));
+        string scopes=range+"|"+string.Join("|",scopeDefs.Select(d=>networkScopes.TryGetValue(d.Key,out var s)?$"{d.Key}:{s.In},{s.Out}":$"{d.Key}:-"));
         if(scopes==shownScopes&&networkScopeRows.Children.Count>0)return;
         shownScopes=scopes;networkScopeRows.Children.Clear();
-        long largest=Math.Max(1,new[]{"internet","lan","tailscale"}.Select(n=>networkScopes.TryGetValue(n,out var s)?s.Total:0).Max());
-        foreach(var (key,label) in new[]{("internet","WAN"),("lan","LAN"),("tailscale","Tailscale")})
+        long largest=Math.Max(1,scopeDefs.Select(d=>networkScopes.TryGetValue(d.Key,out var s)?s.Total:0).Max());
+        foreach(var (key,label) in scopeDefs)
         {
             var s=networkScopes.TryGetValue(key,out var x)?x:new(0,0);
             // NET-31: one line per scope, as in the reference: label, figure, then the bar to their right.
@@ -1397,7 +1426,17 @@ internal sealed class NetworkChart : FrameworkElement
     internal bool Zoomed=>buckets.Length>0&&(a>0.001||b<buckets.Length-0.001);
     internal Pin[] Pins=>pins;
     internal int PinGroupsForVerification=>groups.Count;
-    internal void ClickPinForVerification(int index){var g=groups[index];PinsClicked?.Invoke(g.Items,g.Bounds);}
+    internal void ClickPinForVerification(int index){var g=groups[index];pinPress=true;PinRelease(new Point(g.Bounds.X+g.Bounds.Width/2,g.Bounds.Y+g.Bounds.Height/2));}
+    internal void PressPinForVerification()=>pinPress=true;
+    // A pin's card opens when the button is released over the pin, as the analysis graph's markers (NET-53, S206).
+    bool pinPress;
+    bool PinRelease(Point p)
+    {
+        if(!pinPress)return false;
+        pinPress=false;var hit=groups.FirstOrDefault(g=>g.Bounds.Contains(p));
+        if(hit.Items!=null)PinsClicked?.Invoke(hit.Items,hit.Bounds);
+        return true;
+    }
     internal bool OverviewOnly
     {
         get=>overviewOnly;
@@ -1492,13 +1531,16 @@ internal sealed class NetworkChart : FrameworkElement
     };
 
     Brush Find(string key,Brush fallback)=>TryFindResource(key) as Brush??fallback;
-    static Brush Tint(Brush brush,byte alpha){var c=(brush as SolidColorBrush)?.Color??Colors.Gray;var b=new SolidColorBrush(Color.FromArgb(alpha,c.R,c.G,c.B));b.Freeze();return b;}
-    void Text(DrawingContext dc,string text,Point where,Brush brush,double size=11,double? width=null)
+    internal static Brush Tint(Brush brush,byte alpha){var c=(brush as SolidColorBrush)?.Color??Colors.Gray;var b=new SolidColorBrush(Color.FromArgb(alpha,c.R,c.G,c.B));b.Freeze();return b;}
+    void Text(DrawingContext dc,string text,Point where,Brush brush,double size=11,double? width=null)=>DrawText(this,dc,text,where,brush,size,width);
+    double TextWidth(string text,double size)=>MeasureText(this,text,size);
+    // Shared with the Control D graph (CTRLD-04), which draws in this graph's style.
+    internal static void DrawText(FrameworkElement owner,DrawingContext dc,string text,Point where,Brush brush,double size=11,double? width=null)
     {
-        var formatted=new FormattedText(text,CultureInfo.CurrentCulture,FlowDirection.LeftToRight,new Typeface("Segoe UI"),size,brush,VisualTreeHelper.GetDpi(this).PixelsPerDip){MaxTextWidth=Math.Max(1,Math.Min(width??double.MaxValue,ActualWidth-where.X)),MaxLineCount=1,Trimming=TextTrimming.CharacterEllipsis};
+        var formatted=new FormattedText(text,CultureInfo.CurrentCulture,FlowDirection.LeftToRight,new Typeface("Segoe UI"),size,brush,VisualTreeHelper.GetDpi(owner).PixelsPerDip){MaxTextWidth=Math.Max(1,Math.Min(width??double.MaxValue,owner.ActualWidth-where.X)),MaxLineCount=1,Trimming=TextTrimming.CharacterEllipsis};
         dc.DrawText(formatted,where);
     }
-    double TextWidth(string text,double size)=>new FormattedText(text,CultureInfo.CurrentCulture,FlowDirection.LeftToRight,new Typeface("Segoe UI"),size,Brushes.Black,VisualTreeHelper.GetDpi(this).PixelsPerDip).Width;
+    internal static double MeasureText(FrameworkElement owner,string text,double size)=>new FormattedText(text,CultureInfo.CurrentCulture,FlowDirection.LeftToRight,new Typeface("Segoe UI"),size,Brushes.Black,VisualTreeHelper.GetDpi(owner).PixelsPerDip).Width;
     string Format=>tier is "fine"?"T":tier is "minute" or "hour"?"g":tier=="day"?"d":"Y";
     (float[] Downs,float[] Ups) Series()
     {
@@ -1552,7 +1594,7 @@ internal sealed class NetworkChart : FrameworkElement
     static readonly TimeSpan[] Steps=[TimeSpan.FromSeconds(5),TimeSpan.FromSeconds(10),TimeSpan.FromSeconds(15),TimeSpan.FromSeconds(30),TimeSpan.FromMinutes(1),TimeSpan.FromMinutes(2),
         TimeSpan.FromMinutes(5),TimeSpan.FromMinutes(10),TimeSpan.FromMinutes(15),TimeSpan.FromMinutes(30),TimeSpan.FromHours(1),TimeSpan.FromHours(2),TimeSpan.FromHours(3),
         TimeSpan.FromHours(6),TimeSpan.FromHours(12),TimeSpan.FromDays(1),TimeSpan.FromDays(2),TimeSpan.FromDays(7),TimeSpan.FromDays(14)];
-    void Ticks(DrawingContext dc,DateTimeOffset from,DateTimeOffset to,Func<DateTimeOffset,double> x,double width,double y,Brush muted)
+    internal static void Ticks(FrameworkElement owner,DrawingContext dc,DateTimeOffset from,DateTimeOffset to,Func<DateTimeOffset,double> x,double width,double y,Brush muted)
     {
         if(to<=from||width<60)return;
         int most=Math.Max(2,(int)(width/90));var span=to-from;
@@ -1570,10 +1612,10 @@ internal sealed class NetworkChart : FrameworkElement
             if(at>to)break;
             if(at>=from)
             {
-                double px=x(at);string label=t.ToString(format,CultureInfo.CurrentCulture);double w=TextWidth(label,10);
+                double px=x(at);string label=t.ToString(format,CultureInfo.CurrentCulture);double w=MeasureText(owner,label,10);
                 double lx=Math.Clamp(px-w/2,0,Math.Max(0,width-w));
                 dc.DrawLine(pen,new(px,y),new(px,y+4));
-                if(lx>lastRight+6){Text(dc,label,new(lx,y+3),muted,10);lastRight=lx+w;}
+                if(lx>lastRight+6){DrawText(owner,dc,label,new(lx,y+3),muted,10);lastRight=lx+w;}
             }
             t=months>0?t.AddMonths(months):step>=TimeSpan.FromDays(1)?t.AddDays(step.TotalDays):t+step;
         }
@@ -1639,7 +1681,7 @@ internal sealed class NetworkChart : FrameworkElement
             double hx=X(h);dc.DrawLine(new Pen(Tint(ink,0x90),1){DashStyle=DashStyles.Dash},new(hx,plot.Top),new(hx,plot.Bottom));
             if(hoverApps is {Length:>0} apps&&pressed==null)HoverCard(dc,apps,hx,plot,ink,muted,down,up);
         }
-        Ticks(dc,TimeOf(a),TimeOf(b),t=>X(IndexOf(t)),plot.Width,plot.Bottom,muted);
+        Ticks(this,dc,TimeOf(a),TimeOf(b),t=>X(IndexOf(t)),plot.Width,plot.Bottom,muted);
         if(IsKeyboardFocused)dc.DrawRectangle(null,new Pen(down,1){DashStyle=DashStyles.Dot},new Rect(1,0,Math.Max(0,ActualWidth-2),Math.Max(0,ActualHeight-1)));
     }
 
@@ -1692,7 +1734,7 @@ internal sealed class NetworkChart : FrameworkElement
             dc.DrawLine(edge,new(x,nav.Top),new(x,nav.Bottom));
             dc.DrawEllipse(down,edge,new(Math.Clamp(x,6,Math.Max(6,nav.Width-6)),nav.Top+nav.Height/2),5,5);
         }
-        Ticks(dc,TimeOf(0),TimeOf(buckets.Length),t=>NavX(IndexOf(t)),nav.Width,nav.Bottom,muted);
+        Ticks(this,dc,TimeOf(0),TimeOf(buckets.Length),t=>NavX(IndexOf(t)),nav.Width,nav.Bottom,muted);
         if(IsKeyboardFocused)dc.DrawRectangle(null,new Pen(down,1){DashStyle=DashStyles.Dot},new Rect(1,0,Math.Max(0,ActualWidth-2),Math.Max(0,ActualHeight-1)));
     }
 
@@ -1728,9 +1770,9 @@ internal sealed class NetworkChart : FrameworkElement
     protected override void OnMouseLeave(MouseEventArgs e){base.OnMouseLeave(e);hover=null;Hovered(-1);InvalidateVisual();}
     protected override void OnMouseLeftButtonDown(MouseButtonEventArgs e)
     {
-        base.OnMouseLeftButtonDown(e);Focus();if(buckets.Length==0)return;var p=e.GetPosition(this);
+        base.OnMouseLeftButtonDown(e);Focus();pinPress=false;if(buckets.Length==0)return;var p=e.GetPosition(this);
         var hit=groups.FirstOrDefault(g=>g.Bounds.Contains(p));
-        if(!overviewOnly&&hit.Items!=null){PinsClicked?.Invoke(hit.Items,hit.Bounds);e.Handled=true;return;}
+        if(!overviewOnly&&hit.Items!=null){pinPress=true;e.Handled=true;return;}
         if(e.ClickCount>=2){Reset();e.Handled=true;return;}
         if(overviewOnly){overviewDrag=true;moving=Zoomed&&NavF(p.X)>=a&&NavF(p.X)<=b;grab=NavF(p.X)-a;}
         else if(Plot.Contains(p)){overviewDrag=false;dragFrom=dragTo=F(p.X);}
@@ -1739,7 +1781,7 @@ internal sealed class NetworkChart : FrameworkElement
     }
     protected override void OnMouseLeftButtonUp(MouseButtonEventArgs e)
     {
-        base.OnMouseLeftButtonUp(e);if(pressed is not {} start)return;
+        base.OnMouseLeftButtonUp(e);if(PinRelease(e.GetPosition(this))){e.Handled=true;return;}if(pressed is not {} start)return;
         var end=e.GetPosition(this);pressed=null;ReleaseMouseCapture();
         if(overviewDrag){if(Math.Abs(end.X-start.X)>3||moving)Choose(a,b);}
         else if(Math.Abs(end.X-start.X)>5)Choose(Math.Min(dragFrom,dragTo),Math.Max(dragFrom,dragTo));

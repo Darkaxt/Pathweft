@@ -158,7 +158,7 @@ internal static class HashCache
         var (key, attributes) = Inspect(path);
         var known = key is { } k ? Get(k) : new(StringComparer.Ordinal);
         var missing = names.Where(n => !known.ContainsKey(n) && Checksums.Unavailable(n) == null).ToList();
-        if (missing.Count > 0 && (recall || !IsPlaceholder(attributes)))
+        if (missing.Count > 0 && (recall || !CloudVolumes.OnlineOnly(path, attributes)))
         {
             Interlocked.Increment(ref Reads);
 #if DEBUG

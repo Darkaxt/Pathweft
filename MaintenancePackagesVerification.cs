@@ -256,6 +256,91 @@ public partial class MainWindow
             var taggedGate = PackageGate.Check(PackageManagerId.WinGet, "Jeff.Player", "1.17.0", "", PackageOperationKind.Update, PackagePolicyStore.LoadForks(testProfile), []);
             check(taggedHeld.Length == 2 && !taggedGate.Allowed, "MAINT-105 a tagged fork is added to My forks and its update is refused");
 
+            // Issue 126: the fork list fails closed. Owned fixture profiles under the scenario root; no real package names.
+            {
+                ForkEntry testFork = new("WinGet", "Test.Fork", "", "Test Fork");
+                PackageEntry otherEntry = new(PackageManagerId.WinGet, "Test.Other", "Test Other", "1.0.0", NewVersion: "2.0.0", Source: "winget");
+                string Profile(string name) { string d = Path.Combine(root, "fork-policy-" + name); Directory.CreateDirectory(d); return d; }
+                string unreadable = "Not run: your fork list can't be read (";
+                var forkQueue = new PackageQueue(id => detected.FirstOrDefault(st => st.Id == id), maxConcurrent: 1, probeInstallerBusy: () => false,
+                    runningApps: runningStandIn, appPollInterval: TimeSpan.FromMilliseconds(25));
+
+                string missingProfile = Profile("missing");
+                var missingForks = PackagePolicyStore.LoadForks(missingProfile);
+                var missingGate = PackageGate.CheckStored(PackageManagerId.WinGet, "Test.Other", "2.0.0", "", PackageOperationKind.Install, missingProfile);
+                check(missingForks.Length == 0 && missingGate.Allowed && !File.Exists(PackagePolicyStore.ForksPath(missingProfile)),
+                    "Issue 126 a missing fork list means no forks and installs proceed");
+
+                // Locked, access-denied (the path is a folder) and malformed fork lists.
+                string lockedProfile = Profile("locked"), deniedProfile = Profile("denied"), malformedProfile = Profile("malformed");
+                PackagePolicyStore.SaveForks([testFork], lockedProfile);
+                Directory.CreateDirectory(PackagePolicyStore.ForksPath(deniedProfile));
+                File.WriteAllText(PackagePolicyStore.ForksPath(malformedProfile), "[{\"Manager\":\"WinGet\",\"PackageId\":\"Test.Fork\"");
+                string lockedPath = PackagePolicyStore.ForksPath(lockedProfile), malformedPath = PackagePolicyStore.ForksPath(malformedProfile);
+                byte[] lockedBytes = File.ReadAllBytes(lockedPath), malformedBytes = File.ReadAllBytes(malformedPath);
+                DateTime lockedStamp = File.GetLastWriteTimeUtc(lockedPath), malformedStamp = File.GetLastWriteTimeUtc(malformedPath);
+
+                bool HeldAll(string profile, string reason)
+                {
+                    var install = PackageGate.CheckStored(PackageManagerId.WinGet, "Test.Other", "2.0.0", "", PackageOperationKind.Install, profile);
+                    var update = PackageGate.CheckStored(PackageManagerId.WinGet, "Test.Other", "2.0.0", "", PackageOperationKind.Update, profile);
+                    var uninstall = PackageGate.CheckStored(PackageManagerId.WinGet, "Test.Fork", "", "", PackageOperationKind.Uninstall, profile);
+                    string expected = $"Not run: your fork list can't be read ({reason}). Installs and updates wait until it can be read; nothing was changed.";
+                    return !install.Allowed && install.Outcome == PackageOperationOutcome.BlockedFork && install.Reason == expected
+                        && !update.Allowed && update.Reason == expected && uninstall.Allowed;
+                }
+                bool lockedHeld, lockedQueueHeld, lockedWorkerHeld, lockedDialogOff, lockedDetectorNoop;
+                using (new FileStream(lockedPath, FileMode.Open, FileAccess.Read, FileShare.None))
+                {
+                    lockedHeld = HeldAll(lockedProfile, "the file is locked");
+                    var lockedItem = forkQueue.Enqueue(otherEntry, PackageOperationKind.Install, new(), lockedProfile);
+                    lockedQueueHeld = lockedItem.State == PackageQueueState.BlockedFork && lockedItem.Message.StartsWith(unreadable, StringComparison.Ordinal);
+                    var w = await PackageOperationWorker.ExecuteAsync(PackageOperationWorker.SerializeRequest(PackageManagerId.WinGet, "Test.Other", PackageOperationKind.Update, new(), "1.0.0", "", "2.0.0"), lockedProfile, default);
+                    lockedWorkerHeld = w.Outcome == PackageOperationOutcome.BlockedFork && w.Message.StartsWith(unreadable, StringComparison.Ordinal);
+                    var dlg = new MyForksWindow(this, null, lockedProfile);
+                    lockedDialogOff = dlg.LoadProblem == "your fork list can't be read (the file is locked)";
+                    dlg.Close();
+                    lockedDetectorNoop = PackageForkDetector.Apply([new PackageForkDetector.Finding(otherEntry, "Found automatically: Test Fork")], lockedProfile).Length == 0;
+                }
+                check(lockedHeld && lockedQueueHeld && lockedWorkerHeld,
+                    "Issue 126 a locked fork list holds installs and updates with the reason at the queue and in the elevated worker; uninstall is unaffected");
+                check(HeldAll(deniedProfile, "access was denied"), "Issue 126 an access-denied fork list holds installs and updates; uninstall is unaffected");
+                check(HeldAll(malformedProfile, "it is damaged"), "Issue 126 a damaged fork list holds installs and updates; uninstall is unaffected");
+                PackageForkDetector.Apply([new PackageForkDetector.Finding(otherEntry, "Found automatically: Test Fork")], malformedProfile);
+
+                // Readable at enqueue, unreadable at dispatch: the operation waits for a (fake) open app, then the list is locked.
+                runningStandIn.Open = [new RunningApp(4243, "Test Other", @"C:\Fixture\TestOther\test-other.exe", "", true)];
+                var lateItem = forkQueue.Enqueue(otherEntry, PackageOperationKind.Update, new(), lockedProfile, PackageAppAction.WaitForClose);
+                for (int i = 0; i < 40 && lateItem.State != PackageQueueState.WaitingForApp; i++) await Task.Delay(25);
+                PackageOperationResult lateResult;
+                using (new FileStream(lockedPath, FileMode.Open, FileAccess.Read, FileShare.None))
+                {
+                    runningStandIn.Open = [];
+                    lateResult = await lateItem.Completion.Task;
+                }
+                check(lateResult.Outcome == PackageOperationOutcome.BlockedFork && lateResult.Message.StartsWith(unreadable, StringComparison.Ordinal),
+                    $"Issue 126 a fork list that becomes unreadable after enqueue holds the operation at dispatch ({lateResult.Message})");
+
+                var recovered = PackageGate.CheckStored(PackageManagerId.WinGet, "Test.Fork", "2.0.0", "", PackageOperationKind.Update, lockedProfile);
+                check(lockedDialogOff && lockedDetectorNoop
+                    && File.ReadAllBytes(lockedPath).SequenceEqual(lockedBytes) && File.GetLastWriteTimeUtc(lockedPath) == lockedStamp
+                    && File.ReadAllBytes(malformedPath).SequenceEqual(malformedBytes) && File.GetLastWriteTimeUtc(malformedPath) == malformedStamp
+                    && Directory.Exists(PackagePolicyStore.ForksPath(deniedProfile)),
+                    "Issue 126 nothing writes the fork list while it can't be read (My forks editing is off, detection adds nothing; bytes and timestamps unchanged)");
+                check(!recovered.Allowed && recovered.Reason == "Not run: marked as your fork",
+                    "Issue 126 once the fork list can be read again the original fork is still blocked");
+
+                // Issue 39: the elevated worker refuses a manager resolved from a user-writable folder (the fixture folder stands in).
+                int mutBeforeElevated = PackageRunner.RecordedMutationsForVerification.Count;
+                var elevated = await PackageOperationWorker.ExecuteAsync(
+                    PackageOperationWorker.SerializeRequest(PackageManagerId.WinGet, "Test.Other", PackageOperationKind.Install, new()),
+                    missingProfile, default, [@"C:\Fixture"]);
+                check(elevated.Outcome == PackageOperationOutcome.Failed && elevated.Message.StartsWith("Not run as administrator: WinGet was found in your user folders", StringComparison.Ordinal)
+                    && PackageRunner.RecordedMutationsForVerification.Count == mutBeforeElevated
+                    && PackageOperationWorker.ElevatedExecutableProblem(@"C:\Fixture\winget.exe", [@"D:\Elsewhere"]) == "",
+                    $"Issue 39 the elevated worker refuses a manager found in a user-writable folder and runs nothing ({elevated.Message})");
+            }
+
             // 6. Elevated request validation (malformed manager, quotes/&, path-like id, unknown field, unknown source)
             string[] badRequests =
             [
@@ -570,6 +655,50 @@ public partial class MainWindow
                 && ctrl.UpdateEntries.Select(e => e.Key).Order().SequenceEqual(plainUpdates),
                 "MAINT-66 the manager lists started alongside the Windows scan give the same Installed and Updates lists");
 
+            // Issue 124: one Windows apps click during the overview (after its apps were read, while Cleanup is still sized) runs one
+            // Windows scan and one manager pass, and Windows apps keeps its own rows, not the category shown before.
+            {
+                await maintenance.CategoryForVerification("Services");
+                var services = (maintenance.LoadedRowsForVerification("Services") ?? []).Select(r => r.Id).ToHashSet(StringComparer.OrdinalIgnoreCase);
+                ctrl.UnloadForVerification();
+                var reached = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+                var resume = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+                maintenance.AnalyzeStepForVerification = async index => { if (index == 0) { reached.TrySetResult(); await resume.Task; } };
+                int reads = maintenance.AppReadsForVerification, passes = ctrl.ManagerPassesForVerification;
+                var overview = maintenance.Show();
+                bool held = await Task.WhenAny(reached.Task, Task.Delay(30000)) == reached.Task;
+                await maintenance.OverviewReadsForVerification;
+                bool during = held && !overview.IsCompleted;
+                maintenance.SelectCategoryForVerification("Windows apps");
+                resume.TrySetResult();
+                await maintenance.SettledForVerification();
+                maintenance.AnalyzeStepForVerification = null;
+                int r = maintenance.AppReadsForVerification - reads, p = ctrl.ManagerPassesForVerification - passes;
+                var appRows = maintenance.LoadedRowsForVerification("Windows apps") ?? [];
+                bool own = appRows.Length > 0 && !appRows.Any(a => services.Contains(a.Id));
+                check(during && r == 1 && p == 1 && ctrl.IsLoaded && maintenance.Category == "Windows apps" && own,
+                    $"Issue 124 one Windows apps click during the overview runs one Windows scan and one manager pass and keeps its own rows (during overview {during}; {r} scans; {p} manager passes; loaded {ctrl.IsLoaded}; own rows {own})");
+            }
+
+            // Issue 124: the UI-thread steps after the managers answer, timed on a large synthetic inventory (reported, loose bound).
+            {
+                var many = Enumerable.Range(0, 3000).Select(i => new PackageEntry(i % 2 == 0 ? PackageManagerId.WinGet : PackageManagerId.Npm, $"Test.Package{i}", $"Test package {i}", "1.0." + i)).ToArray();
+                var newer = many.Where((_, i) => i % 5 == 0).Select(e => e with { NewVersion = "2.0" }).ToArray();
+                var clock = System.Diagnostics.Stopwatch.StartNew();
+                var bigList = PackageEngine.MergeInstalled([], many);
+                long mergeMs = clock.ElapsedMilliseconds; clock.Restart();
+                var (filtered, _) = PackageEngine.FilterUpdates([new PackageListResult(PackageManagerId.WinGet, newer.Where(e => e.Manager == PackageManagerId.WinGet).ToArray()), new PackageListResult(PackageManagerId.Npm, newer.Where(e => e.Manager == PackageManagerId.Npm).ToArray())], bigList, PackagePolicyStore.LoadForks(), PackagePolicyStore.LoadIgnores());
+                long filterMs = clock.ElapsedMilliseconds; clock.Restart();
+                ctrl.SwitchTab(WindowsAppsTab.Installed);
+                ctrl.ShowInstalledForVerification(bigList);
+                UpdateLayout();
+                long renderMs = clock.ElapsedMilliseconds;
+                int shownRows = maintenance.TableForVerification.Items.Count;
+                await ctrl.LoadAllAsync([], default);
+                check(bigList.Length == 3000 && filtered.Length > 0 && shownRows > 0 && mergeMs + filterMs + renderMs < 3000,
+                    $"Issue 124 3,000 packages: merge {mergeMs} ms, update filter {filterMs} ms, rows and layout {renderMs} ms on the UI thread ({shownRows} rows)");
+            }
+
             // MAINT-73: an empty Updates list while the managers are still listing is not "up to date"
             ctrl.SwitchTab(WindowsAppsTab.Updates);
             var (loadingTitle, loadedTitle) = ctrl.EmptyUpdatesBannersForVerification();
@@ -742,6 +871,13 @@ public partial class MainWindow
             var joinedRow = ctrl.RowsForVerification.FirstOrDefault(r => r.PackageId == "Contoso.Tool");
             check(joinedRow != null && joinedRow.State == "Installed 1.2.0",
                 $"MAINT-78 a search WinGet does not match with separators is retried without them, and an installed result shows as installed in Discover ({joinedRow?.State ?? "not found"})");
+
+            // Issue 39: a failing Discover search shows in the partial-results banner instead of leaving old results silently.
+            ctrl.DiscoverFailureForVerification = new InvalidOperationException("Test search failure");
+            try { await ctrl.RunDiscoverSearchAsync(); }
+            finally { ctrl.DiscoverFailureForVerification = null; }
+            check(ctrl.WarningTextForVerification.Contains("Search failed: Test search failure", StringComparison.Ordinal) && ctrl.DiscoverEntries.Length == 0,
+                $"Issue 39 a Discover search failure shows in the partial-results banner ({ctrl.WarningTextForVerification})");
             check(PackageQueueView.StatusLine(PackageQueueState.Succeeded, "Succeeded", "Succeeded.") == "Succeeded"
                 && PackageQueueView.StatusLine(PackageQueueState.Failed, "Failed", "WinGet exited with 0x1.") == "Failed — WinGet exited with 0x1."
                 && MaintenancePanel.WindowsAppsStatus(456, 0, 0) == "456 items · no changes made"
@@ -1117,6 +1253,9 @@ public partial class MainWindow
                 "MAINT-92 a fixture Cleanup table's Size bars are in proportion to the largest row: " + string.Join(", ", cellFills.Select(f => $"{f.Width:0.#}/{f.Inner:0.#}")));
             cellsWindow.Close();
 
+            // MAINT-109 the automatic updates on the fixture
+            await VerifyPackageAutoUpdate(check);
+
             // MAINT-94 the uninstall, results, package and leftovers windows from fixtures
             await VerifyMaintenanceDialogs94(root, check);
 
@@ -1126,6 +1265,7 @@ public partial class MainWindow
             Width = 1400;
             Height = 850;
             await CloseMaintenance();
+            await LenovoUpdatesVerification.VerifyAsync(root, check);
         }
         finally
         {

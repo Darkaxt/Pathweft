@@ -17,7 +17,7 @@ internal static class IndexedSearch
 {
     internal const string SizeSource = "Pathweft index · unindexed folders are measured";
     internal static bool IsIndexSource(string source) => source == SizeSource;
-    internal const string Absent = "The Pathweft index service is not running. Install or start it in Settings → Windows integration → Pathweft index.";
+    internal const string Absent = "The Pathweft index service is not running. Install or start it in Settings → File index → Pathweft index.";
 #if DEBUG
     // Verification profiles query the installed service read-only, like the
     // product; scenarios that need a controlled service substitute one here.

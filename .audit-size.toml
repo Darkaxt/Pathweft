@@ -1,0 +1,3 @@
+# Size ratchet settings for the pre-deployment audit. Frozen archives moved verbatim out of the live docs
+# (audit issues 164, 165, 166) are history, not maintained source.
+exclude = ["docs/plan-archive/**", "docs/spec-history/**", "whatsnew/**"]

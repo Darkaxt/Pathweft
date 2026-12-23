@@ -365,6 +365,7 @@ public partial class PaneView
             Action[] batch;
             lock(postGate){batch=posts.ToArray();posts.Clear();postScheduled=false;}
             foreach(var a in batch)a();
+            OrderSoon(); // CORE-48: the cells may be what the list is sorted by
         },DispatcherPriority.Background);
     }
 
@@ -390,7 +391,7 @@ public partial class PaneView
     {
         long limit=Math.Max(1,Settings.HashLimitMB)*(1L<<20);
         if(e.Size>limit)return $"Over {Settings.HashLimitMB:N0} MB";
-        if(HashCache.IsPlaceholder(e.Attributes))return "Online-only";
+        if(CloudVolumes.OnlineOnly(e.Path,e.Attributes))return "Online-only";
         if(OnNetwork(e.Path))return "Network";
         return null;
     }
@@ -515,7 +516,7 @@ public partial class PaneView
                 {var fvi=System.Diagnostics.FileVersionInfo.GetVersionInfo(path);versionText=(fvi.FileVersion??fvi.ProductVersion??"").Split(' ')[0];}
             }
             if(properties.Count>0)
-                read=ShellProperties.Read(path,properties,cachedOnly:HashCache.IsPlaceholder(attrs==0&&info.Exists?info.Attributes:attrs)); // a placeholder: cached properties only
+                read=ShellProperties.Read(path,properties,cachedOnly:CloudVolumes.OnlineOnly(path,attrs==0&&info.Exists?info.Attributes:attrs)); // a placeholder: cached properties only
         }
         catch(Exception error) when(error is IOException or UnauthorizedAccessException or ArgumentException){}
         return new(created,accessed,attrs,ownerText,versionText,read??new(),properties);

@@ -33,8 +33,8 @@ public partial class MainWindow
             Height = 850;
             UpdateLayout();
             var before = maintenance.CardForVerification("Windows Update");
-            check(MaintenancePanel.Categories.Length == 7 && MaintenancePanel.Categories[6] == "Windows Update" && before.Value == "—" && before.Subtitle == "Open to check" && fake.Searches == 0,
-                $"WU-01 Maintenance has a seventh card, Windows Update, which does not search before it is opened ({before.Value}, {before.Subtitle}, {fake.Searches} searches)");
+            check(MaintenancePanel.Categories.Length == 7 && MaintenancePanel.Categories[0] == "Windows Update" && before.Value == "—" && before.Subtitle == "Open to check" && fake.Searches == 0,
+                $"WU-01 Maintenance has a Windows Update card, first since MAINT-110, which does not search before it is opened ({before.Value}, {before.Subtitle}, {fake.Searches} searches)");
 
             // Opening shows the page at once and searches afterwards, with the searching strip and Stop.
             var searchHold = fake.SearchHold = new TaskCompletionSource();

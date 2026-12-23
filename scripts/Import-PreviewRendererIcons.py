@@ -6,8 +6,11 @@ import struct
 import zipfile
 import pefile
 import argparse
+import sys
 
-ROOT=Path(__file__).resolve().parents[1]
+sys.path.insert(0,str(Path(__file__).resolve().parent))
+from libreoffice_pin import ROOT,RUNTIME
+
 vendor=ROOT/'vendor/Office/icons';vendor.mkdir(exist_ok=True)
 manifest=json.loads((ROOT/'vendor/Office/runtime-manifest.json').read_text())
 parser=argparse.ArgumentParser()
@@ -36,7 +39,7 @@ if args.engine:
     print(json.dumps(records))
     raise SystemExit(0)
 
-runtime=Path('D:/BuildCache/Pathweft/office/libreoffice/runtime/program/soffice.exe')
+runtime=RUNTIME/'program/soffice.exe'
 fallback=json.loads((ROOT/'vendor/Office/libreoffice-runtime-manifest.json').read_text())
 expected=next(f for f in fallback['files'] if f['path']=='program/soffice.exe')['sha256']
 if hashlib.sha256(runtime.read_bytes()).hexdigest()!=expected:raise ValueError('LibreOffice icon input differs')

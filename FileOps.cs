@@ -187,6 +187,7 @@ public partial class MainWindow
         int gone = 0, changed = 0, missing = 0;
         // Off the UI thread: what was changed since is set aside, names go back (all together, so names swapped among
         // themselves don't collide), deleted items come back from the Recycle Bin, each the very item that was deleted.
+        List<string> recycle = null; List<UndoStep> moved = null;
         var ready = await Task.Run(() =>
         {
             var kept = new List<UndoStep>();
@@ -206,11 +207,12 @@ public partial class MainWindow
             foreach (var s in kept.Where(s => s.Kind == "meta")) // the earlier details and dates, written back through the same handlers
                 if (!File.Exists(s.Path)) missing++;
                 else if (EmbeddedMetadata.Restore(s.Path, s.To) is { } why) { left.Add(s with { Stamp = Ferry.Stamp(s.Path) }); error ??= Path.GetFileName(s.Path) + ": " + why; }
+            recycle = kept.Where(s => s.Kind == "recycle" && Exists(s.Path)).Select(s => s.Path).ToList();
+            moved = kept.Where(s => s.Kind == "move" && Exists(s.Path)).ToList();
             return kept;
         });
         // then through the shell and through transfers (each item to its exact old path); the folders it made go last, once emptied
-        var recycle = ready.Where(s => s.Kind == "recycle" && Exists(s.Path)).Select(s => s.Path).ToList();
-        var moves = ready.Where(s => s.Kind == "move" && Exists(s.Path)).GroupBy(s => Path.GetDirectoryName(s.To)).ToList();
+        var moves = moved.GroupBy(s => Path.GetDirectoryName(s.To)).ToList();
         int waiting = (recycle.Count > 0 ? 1 : 0) + moves.Count;
         void OneDone() { if (--waiting == 0) Finish(); }
         async void Finish()
@@ -248,8 +250,7 @@ public partial class MainWindow
         {
             try
             {
-                TransferFile.RequirePlainDestination(back.Key);
-                Directory.CreateDirectory(back.Key);
+                await Task.Run(() => { TransferFile.RequirePlainDestination(back.Key); Directory.CreateDirectory(back.Key); });
                 if (Submit(back.Select(s => s.Path).ToList(), back.Key, move: true, ask: false, names: back.ToDictionary(s => s.Path, s => Path.GetFileName(s.To), StringComparer.OrdinalIgnoreCase), journal: false) is { } job)
                 {
                     // Undo never overwrites an item created at the original location since the move.
@@ -509,20 +510,60 @@ public partial class MainWindow
     // ---- Compare the two panes (Shift+F2), Total Commander style ----
     // Selects, on each side, what is missing on the other side or newer than its twin (same date but a
     // different size selects both). Folders are compared by name only. F5 then copies the selection over.
-    void ComparePanes()
+    // PC-02: infer case ambiguity from the two listings themselves (no filesystem query). A name with
+    // case-only siblings on either side matches exact names and leaves leftovers unselected; all other
+    // names match ignoring case, as before.
+    internal static (HashSet<string> LeftDiff, HashSet<string> RightDiff) CompareEntryLists(
+        IReadOnlyList<Entry> leftItems, IReadOnlyList<Entry> rightItems)
     {
-        if (Left.InSearch || Right.InSearch) { Status.Text = "Compare works on two folders, not on search results"; return; }
-        var l = Left.Items.ToDictionary(e => e.Name, StringComparer.OrdinalIgnoreCase);
-        var r = Right.Items.ToDictionary(e => e.Name, StringComparer.OrdinalIgnoreCase);
-        static bool Differs(Entry a, Dictionary<string, Entry> other)
+        var leftGroups = leftItems.GroupBy(e => e.Name, StringComparer.OrdinalIgnoreCase)
+            .ToDictionary(g => g.Key, g => g.ToList(), StringComparer.OrdinalIgnoreCase);
+        var rightGroups = rightItems.GroupBy(e => e.Name, StringComparer.OrdinalIgnoreCase)
+            .ToDictionary(g => g.Key, g => g.ToList(), StringComparer.OrdinalIgnoreCase);
+
+        static bool EntryDiffers(Entry a, Entry b)
         {
-            if (!other.TryGetValue(a.Name, out var b) || a.IsDir != b.IsDir) return true;
+            if (b == null || a.IsDir != b.IsDir) return true;
             if (a.IsDir) return false;
             var seconds = (a.Modified - b.Modified).TotalSeconds;
             return seconds > 2 || Math.Abs(seconds) <= 2 && a.Size != b.Size; // 2 s: FAT and some shares round times
         }
-        Left.SetSelection(e => Differs(e, r));
-        Right.SetSelection(e => Differs(e, l));
+
+        var leftDiff = new HashSet<string>(StringComparer.Ordinal);
+        var rightDiff = new HashSet<string>(StringComparer.Ordinal);
+
+        foreach (var key in leftGroups.Keys.Union(rightGroups.Keys, StringComparer.OrdinalIgnoreCase))
+        {
+            leftGroups.TryGetValue(key, out var lg);
+            rightGroups.TryGetValue(key, out var rg);
+            lg ??= []; rg ??= [];
+
+            if (lg.Count <= 1 && rg.Count <= 1)
+            {
+                var x = lg.FirstOrDefault();
+                var y = rg.FirstOrDefault();
+                if (x != null && EntryDiffers(x, y)) leftDiff.Add(x.Name);
+                if (y != null && EntryDiffers(y, x)) rightDiff.Add(y.Name);
+            }
+            else
+            {
+                var rByExact = rg.GroupBy(e => e.Name, StringComparer.Ordinal).ToDictionary(g => g.Key, g => g.First(), StringComparer.Ordinal);
+                var lByExact = lg.GroupBy(e => e.Name, StringComparer.Ordinal).ToDictionary(g => g.Key, g => g.First(), StringComparer.Ordinal);
+                foreach (var x in lg)
+                    if (rByExact.TryGetValue(x.Name, out var y) && EntryDiffers(x, y)) leftDiff.Add(x.Name);
+                foreach (var y in rg)
+                    if (lByExact.TryGetValue(y.Name, out var x) && EntryDiffers(y, x)) rightDiff.Add(y.Name);
+            }
+        }
+        return (leftDiff, rightDiff);
+    }
+
+    void ComparePanes()
+    {
+        if (Left.InSearch || Right.InSearch) { Status.Text = "Compare works on two folders, not on search results"; return; }
+        var (leftDiff, rightDiff) = CompareEntryLists([.. Left.Items], [.. Right.Items]);
+        Left.SetSelection(e => leftDiff.Contains(e.Name));
+        Right.SetSelection(e => rightDiff.Contains(e.Name));
         int nl = Left.Selected.Count, nr = Right.Selected.Count;
         Status.Text = nl + nr == 0 ? "The two folders have the same files" : $"Different: {nl} on the left, {nr} on the right  ·  Ctrl+F5 copies the selection across";
     }

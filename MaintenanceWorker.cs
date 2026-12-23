@@ -19,7 +19,7 @@ internal sealed class MaintenanceClient : IAsyncDisposable
     Task disposal;
     readonly CancellationTokenSource stopped=new();
     internal bool Connected=>writer!=null;
-    internal async Task<MaintenanceReply> Start(MaintenanceRequest request,bool elevated,CancellationToken cancel=default)
+    internal async Task<MaintenanceReply> Start(MaintenanceRequest request,bool elevated,CancellationToken cancel=default,bool prompt=true)
     {
         string name="Pathweft-Maintenance-"+Environment.ProcessId+"-"+Guid.NewGuid().ToString("N");
         pipe=new(name,PipeDirection.InOut,1,PipeTransmissionMode.Byte,PipeOptions.Asynchronous|PipeOptions.CurrentUserOnly);
@@ -30,7 +30,7 @@ internal sealed class MaintenanceClient : IAsyncDisposable
         {
             if(elevated)
             {
-                session=await AdministratorSession.Open(name,"maintenance",cancel,enable:request.Action is not ("list" or "space" or "copy-file" or "disk-health" or "security-check" or "boots" or "process-metadata")).ConfigureAwait(false);
+                session=await AdministratorSession.Open(name,"maintenance",cancel,enable:prompt&&request.Action is not ("list" or "space" or "copy-file" or "disk-health" or "security-check" or "boots" or "process-metadata")).ConfigureAwait(false);
                 sessionStop=session.Stopped.Register(()=>{stopped.Cancel();pipe.Dispose();});
             }
             else
@@ -277,13 +277,18 @@ internal static class MaintenanceWorker
         // Read-only program file and command line of processes only administrators may read (MONITOR-29).
         if(request.Action=="process-metadata")
             return JsonSerializer.Serialize(PerformanceProcessMetadataReader.ReadElevated(JsonSerializer.Deserialize<PerformanceProcessIdentity[]>(request.Id)??throw new InvalidDataException("Missing process identities"),cancel));
+        if(request.Action=="reinstall-pawnio")return JsonSerializer.Serialize(await Task.Run(()=>PawnIoMaintenance.Execute(cancel),cancel));
+        if(request.Action=="restart-gpu")return JsonSerializer.Serialize(await Task.Run(()=>FileExplorer.GraphicsCards.SystemGraphicsCardActions.RestartHere(request.Id,cancel),cancel));
+        if(request.Action=="lenovo-programs")return await Task.Run(()=>FileExplorer.Thermals.LenovoPrograms.Elevated(request.Id,request.Journal),cancel);
+        if(request.Action=="install-cooler-winusb")return JsonSerializer.Serialize(await Task.Run(()=>FileExplorer.Thermals.CoolerFirmwareDriverMaintenance.Install(),cancel));
+        if(request.Action=="remove-cooler-winusb")return JsonSerializer.Serialize(await Task.Run(()=>FileExplorer.Thermals.CoolerFirmwareDriverMaintenance.Remove(),cancel));
         if(request.Action=="restore-point")return await WindowsAction("RestorePoint",cancel:cancel);
         // Administrator leftovers of a removed app (MAINT-36): the worker re-scans with the same identity and
         // removes only requested items it finds again, after its own .reg backup inside the profile's folder.
         if(request.Action=="remove-leftovers")
         {
             var data=JsonSerializer.Deserialize<MaintenanceLeftovers.Request>(request.Id)??throw new InvalidDataException("Missing leftovers request");
-            return JsonSerializer.Serialize(await Task.Run(()=>MaintenanceLeftovers.Remove(data.App,data.Items,true,request.Journal,cancel),cancel));
+            return JsonSerializer.Serialize(await Task.Run(()=>MaintenanceLeftovers.Remove(data.App,data.Items,true,request.Journal,cancel,data.Permanent),cancel));
         }
         if(request.Action=="restore-leftovers"){await MaintenanceLeftovers.Restore(request.Journal,cancel);return "Registry backup restored.";}
         // Desktop programs and Chocolatey packages uninstall from the approved session, so their uninstallers

@@ -129,25 +129,33 @@ internal static class PackageForkDetector
     internal static Finding[] Apply(Finding[] findings, string profileDir = null)
     {
         if (findings.Length == 0) return [];
+        // Issue 126: an unreadable fork list is never rewritten; nothing is added (installs and updates are held anyway).
+        // Audit issue 139: the additions go to the list as stored now, under the fork list's write lock.
         var detected = LoadDetected(profileDir);
-        var forks = PackagePolicyStore.LoadForks(profileDir).ToList();
         bool changed = false;
         List<Finding> protectedNow = [];
-        foreach (var f in findings)
+        try
         {
-            string key = f.Entry.Key;
-            bool listed = PackageGate.MatchesFork(f.Entry.Manager, f.Entry.Id, f.Entry.InstallLocation, forks);
-            if (!listed && detected.Add(key))
+            PackagePolicyStore.UpdateForks(forks =>
             {
-                forks.Add(new(f.Entry.Manager.ToString(), f.Entry.Id, "", f.Reason));
-                listed = true;
-                changed = true;
-            }
-            if (listed) protectedNow.Add(f);
+                foreach (var f in findings)
+                {
+                    string key = f.Entry.Key;
+                    bool listed = PackageGate.MatchesFork(f.Entry.Manager, f.Entry.Id, f.Entry.InstallLocation, forks);
+                    if (!listed && detected.Add(key))
+                    {
+                        forks.Add(new(f.Entry.Manager.ToString(), f.Entry.Id, "", f.Reason));
+                        listed = true;
+                        changed = true;
+                    }
+                    if (listed) protectedNow.Add(f);
+                }
+                return changed;
+            }, profileDir);
         }
+        catch (ForkPolicyUnreadableException) { return []; }
         if (changed)
         {
-            PackagePolicyStore.SaveForks(forks, profileDir);
             string path = DetectedPath(profileDir);
             Directory.CreateDirectory(Path.GetDirectoryName(path));
             File.WriteAllText(path, JsonSerializer.Serialize(detected.Order(StringComparer.OrdinalIgnoreCase).ToArray()));

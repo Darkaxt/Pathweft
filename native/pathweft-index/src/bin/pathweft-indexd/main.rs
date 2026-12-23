@@ -16,6 +16,44 @@ fn main() {
     std::process::exit(1);
 }
 
+/// Counts the test process's live heap bytes for `memory_tests`.
+#[cfg(all(test, windows))]
+mod heap_count {
+    use std::alloc::{GlobalAlloc, Layout, System};
+    use std::sync::atomic::{AtomicIsize, Ordering};
+
+    static TOTAL: AtomicIsize = AtomicIsize::new(0);
+
+    pub struct Counting;
+
+    unsafe impl GlobalAlloc for Counting {
+        unsafe fn alloc(&self, l: Layout) -> *mut u8 {
+            TOTAL.fetch_add(l.size() as isize, Ordering::Relaxed);
+            unsafe { System.alloc(l) }
+        }
+        unsafe fn alloc_zeroed(&self, l: Layout) -> *mut u8 {
+            TOTAL.fetch_add(l.size() as isize, Ordering::Relaxed);
+            unsafe { System.alloc_zeroed(l) }
+        }
+        unsafe fn dealloc(&self, p: *mut u8, l: Layout) {
+            TOTAL.fetch_sub(l.size() as isize, Ordering::Relaxed);
+            unsafe { System.dealloc(p, l) }
+        }
+        unsafe fn realloc(&self, p: *mut u8, l: Layout, size: usize) -> *mut u8 {
+            TOTAL.fetch_add(size as isize - l.size() as isize, Ordering::Relaxed);
+            unsafe { System.realloc(p, l, size) }
+        }
+    }
+
+    #[global_allocator]
+    static A: Counting = Counting;
+
+    /// Live heap bytes across all threads.
+    pub fn total() -> isize {
+        TOTAL.load(Ordering::Relaxed)
+    }
+}
+
 #[cfg(windows)]
 mod log;
 #[cfg(windows)]
@@ -26,6 +64,8 @@ mod content;
 mod install;
 #[cfg(windows)]
 mod kinds;
+#[cfg(all(test, windows))]
+mod memory_tests;
 #[cfg(windows)]
 mod ntfs;
 #[cfg(windows)]

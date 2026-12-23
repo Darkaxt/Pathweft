@@ -8,8 +8,11 @@ namespace FileExplorer;
 // Windows 95 dialog in the middle of a dark window.
 public partial class PromptDialog : Window
 {
-    PromptDialog(Window owner, string title, string label, string text, string okText, bool selectAll)
+    readonly bool multiline;
+
+    PromptDialog(Window owner, string title, string label, string text, string okText, bool selectAll, bool multiline = false)
     {
+        this.multiline = multiline;
         InitializeComponent();
         AuxiliaryWindows.Prepare(this,Root);
         Owner = owner;
@@ -17,6 +20,15 @@ public partial class PromptDialog : Window
         Label.Text = label;
         OkButton.Content = okText;
         Input.Text = text;
+        if (multiline)
+        {
+            Input.AcceptsReturn = true;
+            Input.TextWrapping = TextWrapping.Wrap;
+            Input.VerticalScrollBarVisibility = System.Windows.Controls.ScrollBarVisibility.Auto;
+            Input.MinHeight = 84;
+            Input.MaxHeight = 200;
+            Input.VerticalContentAlignment = VerticalAlignment.Top;
+        }
         SourceInitialized += (_, _) => MainWindow.ApplyAcrylic(this);
         Root.Background = MainWindow.Tint();
         Loaded += (_, _) =>
@@ -33,9 +45,9 @@ public partial class PromptDialog : Window
 
     /// The text the user entered, or null if cancelled or left empty. `selectAll` for text that isn't a
     /// file name (a pattern, a hash), where keeping the "extension" out of the selection makes no sense.
-    public static string Ask(Window owner, string title, string label, string text, string okText, bool selectAll = false)
+    public static string Ask(Window owner, string title, string label, string text, string okText, bool selectAll = false, bool multiline = false)
     {
-        var dialog = new PromptDialog(owner, title, label, text, okText, selectAll);
+        var dialog = new PromptDialog(owner, title, label, text, okText, selectAll, multiline);
         return dialog.ShowDialog() == true && dialog.Input.Text.Trim() != "" ? dialog.Input.Text.Trim() : null;
     }
 
@@ -85,7 +97,7 @@ public partial class PromptDialog : Window
 
     void Input_KeyDown(object s, KeyEventArgs e)
     {
-        if (e.Key == Key.Enter) DialogResult = true;
+        if (e.Key == Key.Enter && (!multiline || Keyboard.Modifiers == ModifierKeys.Control)) DialogResult = true;
         else if (e.Key == Key.Escape) Close();
     }
 }

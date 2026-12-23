@@ -65,6 +65,7 @@ public sealed class EditorWindow : Window
         public bool Dirty;
         public DateTime KnownWrite;      // the file's stamp when we last read or wrote it
         public FileSystemWatcher Watcher;
+        public bool Saving; public int Saves; // our own write: its change events are not another program's
     }
 
     readonly WebView2 web = new() { DefaultBackgroundColor = System.Drawing.Color.FromArgb(0x0f, 0x13, 0x1b) };
@@ -95,24 +96,45 @@ public sealed class EditorWindow : Window
         => OpenPrepared(path);
 
     /// <summary>CONTENT-05: opens a file at a line (a content search match), or moves its open tab's cursor there.</summary>
-    public static void OpenAt(string path, int line)
+    public static async void OpenAt(string path, int line)
     {
+        path = Path.GetFullPath(path);
+        (string Text, string Encoding)? prepared = null;
+        if (!OwnsArchiveCopy(path) && instance?.docs.Values.Any(d => string.Equals(d.Path, path, StringComparison.OrdinalIgnoreCase)) != true) // CORE-50: read on a worker
+        {
+            var (read, refused) = await BrowsedPath.Soon(() => ReadFile(path));
+            if (read == null) { Refuse(refused); return; }
+            prepared = read;
+        }
         var fresh = instance == null;
         if (fresh) { instance = new EditorWindow(); instance.RestoreSession(except: path); }
-        instance.AddFile(path, activate: true, line: Math.Max(1, line), column: 1, quiet: false, reveal: true);
+        instance.AddFile(path, activate: true, line: Math.Max(1, line), column: 1, quiet: false, prepared, reveal: true);
         Show(fresh);
     }
 
     /// <summary>Automatic open: let the Windows association handle files this editor cannot read.</summary>
     public static bool TryOpen(string path)
     {
-        if (!IsText(path) || OpensInViewer(path)) return false;
+        if (!Takes(path)) return false;
         path = Path.GetFullPath(path);
         // Keep an existing document, including unsaved edits, rather than re-reading it.
         if (OwnsArchiveCopy(path)) { Open(path); return true; }
         if (Read(path, quiet: true) is not { } read) return false;
         OpenPrepared(path, read);
         return true;
+    }
+
+    /// CORE-50: whether a double-click opens this file here; asks no disk.
+    internal static bool Takes(string path) => IsText(path) && !OpensInViewer(path);
+    /// A file read before, on a worker. An open document keeps its unsaved edits.
+    internal static void OpenRead(string path, (string Text, string Encoding) read) => OpenPrepared(Path.GetFullPath(path), read);
+    /// Edit (F4): the file is read on a worker, then shown; one that can't be read says why.
+    internal static async Task OpenAsync(string path)
+    {
+        path = Path.GetFullPath(path);
+        if (OwnsArchiveCopy(path)) { Open(path); return; }
+        var (read, refused) = await BrowsedPath.Soon(() => ReadFile(path));
+        if (read is { } ready) OpenPrepared(path, ready); else Refuse(refused);
     }
 
     static void OpenPrepared(string path, (string Text, string Encoding)? prepared = null)
@@ -128,15 +150,13 @@ public sealed class EditorWindow : Window
     }
 
     /// <summary>Two files side by side, differences marked, in a read-only tab.</summary>
-    public static void Compare(string left, string right)
+    public static async void Compare(string left, string right)
     {
+        var (first, second) = await BrowsedPath.Soon(() => (ReadFile(left), ReadFile(right)));
+        if (first.Read is not { } l) { Refuse(first.Refused); return; }
+        if (second.Read is not { } r) { Refuse(second.Refused); return; }
         var fresh = instance == null;
         instance ??= new EditorWindow();
-        if (Read(left, quiet: false) is not { } l || Read(right, quiet: false) is not { } r)
-        {
-            if (fresh) instance = null;
-            return;
-        }
         instance.Post(new JsonObject
         {
             ["type"] = "diff", ["id"] = instance.nextId++,
@@ -240,7 +260,8 @@ public sealed class EditorWindow : Window
         if ((prepared ?? Read(path, quiet)) is not { } read) return;
         var (text, encoding) = read;
         var id = nextId++;
-        var doc = new Doc { Path = path, Encoding = encoding, KnownWrite = Stamp(path) };
+        var doc = new Doc { Path = path, Encoding = encoding };
+        doc.KnownWrite = BrowsedPath.Ask(() => Stamp(path), default, late: stamp => { if (doc.Saves == 0) doc.KnownWrite = stamp; });
         docs[id] = doc;
         Watch(id, doc);
         Post(new JsonObject
@@ -261,21 +282,21 @@ public sealed class EditorWindow : Window
 
     internal static (string Text, string Encoding)? Read(string path, bool quiet) // internal for the ACCESS-10 check
     {
+        var (read, refused) = ReadFile(path);
+        if (read == null && !quiet) Refuse(refused);
+        return read;
+    }
+    static void Refuse(string message) => PromptDialog.Choose(instance is { IsVisible: true } ? instance : Application.Current.MainWindow, "The editor can't open this file", message, "OK");
+
+    /// The text, or why there is none. Shows nothing, so it runs on any thread.
+    internal static ((string Text, string Encoding)? Read, string Refused) ReadFile(string path)
+    {
         try
         {
-            if (new FileInfo(path).Length > MaxBytes) return Refuse($"{Path.GetFileName(path)} is over 20 MB, too big for the editor.");
-            return Decode(ReadBytes(path)) is { } decoded ? decoded : Refuse($"{Path.GetFileName(path)} isn't a text file.");
+            if (new FileInfo(path).Length > MaxBytes) return (null, $"{Path.GetFileName(path)} is over 20 MB, too big for the editor.");
+            return Decode(ReadBytes(path)) is { } decoded ? (decoded, null) : (null, $"{Path.GetFileName(path)} isn't a text file.");
         }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
-        {
-            return Refuse(ex.Message);
-        }
-
-        (string, string)? Refuse(string message)
-        {
-            if (!quiet) PromptDialog.Choose(instance is { IsVisible: true } ? instance : Application.Current.MainWindow, "The editor can't open this file", message, "OK");
-            return null;
-        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { return (null, ex.Message); }
     }
 
     static DateTime Stamp(string path) => File.Exists(path) ? File.GetLastWriteTimeUtc(path) : DateTime.MinValue;
@@ -304,25 +325,36 @@ public sealed class EditorWindow : Window
 
     // Another program changing the file shows a bar in its tab: Reload, or keep what's in the editor.
     // Our own saves update KnownWrite first, so they don't count.
-    void Watch(int id, Doc doc)
+    async void Watch(int id, Doc doc)
     {
-        try
+        var watcher = await BrowsedPath.Soon(() =>
         {
-            doc.Watcher = new FileSystemWatcher(Path.GetDirectoryName(doc.Path)!, Path.GetFileName(doc.Path))
+            try
             {
-                NotifyFilter = NotifyFilters.LastWrite | NotifyFilters.Size | NotifyFilters.FileName,
-                EnableRaisingEvents = true,
-            };
-        }
-        catch (Exception ex) when (ex is ArgumentException or IOException or UnauthorizedAccessException)
+                return new FileSystemWatcher(Path.GetDirectoryName(doc.Path)!, Path.GetFileName(doc.Path))
+                {
+                    NotifyFilter = NotifyFilters.LastWrite | NotifyFilters.Size | NotifyFilters.FileName,
+                    EnableRaisingEvents = true,
+                };
+            }
+            catch (Exception ex) when (ex is ArgumentException or IOException or UnauthorizedAccessException)
+            {
+                return null; // a share that won't be watched: the file still edits, just without the bar
+            }
+        });
+        if (watcher == null) return;
+        if (instance != this || !docs.ContainsKey(id)) { watcher.Dispose(); return; } // closed meanwhile
+        doc.Watcher = watcher;
+        void Changed() => Dispatcher.BeginInvoke(async () =>
         {
-            return; // a share that won't be watched: the file still edits, just without the bar
-        }
-        void Changed() => Dispatcher.BeginInvoke(() =>
-        {
-            if (!docs.ContainsKey(id)) return;
-            var stamp = Stamp(doc.Path);
-            if (stamp == doc.KnownWrite) return;
+            DateTime stamp; int saves;
+            do
+            {
+                if (!docs.ContainsKey(id) || doc.Saving) return;
+                saves = doc.Saves;
+                stamp = await BrowsedPath.Soon(() => Stamp(doc.Path));
+            } while (saves != doc.Saves); // saved here while the drive answered: that stamp is old
+            if (!docs.ContainsKey(id) || stamp == doc.KnownWrite) return;
             doc.KnownWrite = stamp;
             Post(new JsonObject { ["type"] = "diskChanged", ["id"] = id, ["deleted"] = stamp == DateTime.MinValue });
         });
@@ -425,9 +457,14 @@ public sealed class EditorWindow : Window
     {
         await previous;
         var d = docs[id];
-        if (!await Write(d.Path, Encode(text, encoding))) return false;
+        d.Saving = true; d.Saves++;
+        try
+        {
+            if (!await Write(d.Path, Encode(text, encoding))) return false;
+            d.KnownWrite = await BrowsedPath.Soon(() => Stamp(d.Path));
+        }
+        finally { d.Saving = false; }
         d.Encoding = encoding;
-        d.KnownWrite = Stamp(d.Path);
         d.Dirty = false;
         Post(new JsonObject { ["type"] = "saved", ["id"] = id, ["version"] = version, ["encoding"] = encoding });
         return true;
@@ -438,6 +475,20 @@ public sealed class EditorWindow : Window
     // (hosts, anything under Program Files) uses the approved helper's atomic save.
     async Task<bool> Write(string path, byte[] bytes)
     {
+        var (final, error) = await BrowsedPath.Soon(() => Swap(path, bytes)); // CORE-50
+        path = final;
+        if (error == null) return true;
+        if (error is UnauthorizedAccessException)
+            return PromptDialog.Choose(this, $"Save {Path.GetFileName(path)} as administrator?",
+                AdministratorSession.Available?"Use the approved administrator session to save this file.":"You don't have permission to change this file. Windows will ask to confirm.", "Save as administrator", "Cancel") == 0
+                && await WriteElevated(path, bytes);
+        PromptDialog.Choose(this, $"Couldn't save {Path.GetFileName(path)}", error.Message, "OK");
+        return false;
+    }
+
+    /// The file really written, and why it could not be.
+    static (string Path, Exception Error) Swap(string path, byte[] bytes)
+    {
         // Swapping in a new file would replace a symbolic link itself; save its final target.
         try { if (new FileInfo(path) is { LinkTarget: not null } link && link.ResolveLinkTarget(true) is { } target) path = target.FullName; }
         catch (IOException) { }
@@ -447,21 +498,9 @@ public sealed class EditorWindow : Window
             using(var output=new FileStream(temp,FileMode.CreateNew,FileAccess.Write,FileShare.None))
             {output.Write(bytes);output.Flush(true);}
             if (File.Exists(path)) File.Replace(temp, path, null); else File.Move(temp, path);
-            return true;
+            return (path, null);
         }
-        catch (UnauthorizedAccessException)
-        {
-            TryDelete(temp);
-            return PromptDialog.Choose(this, $"Save {Path.GetFileName(path)} as administrator?",
-                AdministratorSession.Available?"Use the approved administrator session to save this file.":"You don't have permission to change this file. Windows will ask to confirm.", "Save as administrator", "Cancel") == 0
-                && await WriteElevated(path, bytes);
-        }
-        catch (IOException ex)
-        {
-            TryDelete(temp);
-            PromptDialog.Choose(this, $"Couldn't save {Path.GetFileName(path)}", ex.Message, "OK");
-            return false;
-        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { TryDelete(temp); return (path, ex); }
     }
 
     // Reuse the approved session; its fixed save operation verifies the staged
@@ -484,13 +523,15 @@ public sealed class EditorWindow : Window
         try { File.Delete(path); } catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { }
     }
 
-    void Reload(int id)
+    async void Reload(int id)
     {
         var d = docs[id];
-        if (Read(d.Path, quiet: false) is not { } read) return;
-        var (text, encoding) = read;
+        var (stamp, (read, refused)) = await BrowsedPath.Soon(() => (Stamp(d.Path), ReadFile(d.Path)));
+        if (!docs.ContainsKey(id)) return;
+        if (read is not { } now) { Refuse(refused); return; }
+        var (text, encoding) = now;
         d.Encoding = encoding;
-        d.KnownWrite = Stamp(d.Path);
+        d.KnownWrite = stamp;
         Post(new JsonObject { ["type"] = "reloaded", ["id"] = id, ["text"] = text, ["encoding"] = encoding });
     }
 
@@ -532,7 +573,7 @@ public sealed class EditorWindow : Window
                     if (!await SaveTab((int)t!["id"], (string)t["text"], (string)t["encoding"], -1)) return;
         }
         var session = JsonNode.Parse(await web.CoreWebView2.ExecuteScriptAsync("sessionState()"));
-        SaveState(settings: null, session: session);
+        SaveState(settings: null, session: restoring ? null : session); // tabs still being read are not lost
         closing = true;
         Close();
     }
@@ -567,14 +608,18 @@ public sealed class EditorWindow : Window
 
     // The tabs open when the editor was last closed come back, cursors where they were. Files since
     // deleted or unreadable are skipped without a message.
-    void RestoreSession(string except)
+    // CORE-50: they are read together on a worker, so one on a slow drive does not hold the window.
+    bool restoring;
+    async void RestoreSession(string except)
     {
         if (LoadState()?["session"]?["files"] is not JsonArray files) return;
-        foreach (var f in files)
-        {
-            var path = (string)f?["path"];
-            if (path == null || !File.Exists(path) || string.Equals(Path.GetFullPath(path), Path.GetFullPath(except), StringComparison.OrdinalIgnoreCase)) continue;
-            AddFile(path, activate: false, line: (int?)f["line"] ?? 1, column: (int?)f["column"] ?? 1, quiet: true);
-        }
+        var wanted = files.Select(f => (Path: (string)f?["path"], Line: (int?)f?["line"] ?? 1, Column: (int?)f?["column"] ?? 1))
+            .Where(f => f.Path != null && !string.Equals(Path.GetFullPath(f.Path), Path.GetFullPath(except), StringComparison.OrdinalIgnoreCase)).ToList();
+        restoring = true;
+        var texts = await BrowsedPath.Soon(() => wanted.Select(f => File.Exists(f.Path) ? ReadFile(f.Path).Read : null).ToList());
+        restoring = false;
+        if (closing || instance != null && instance != this) return;
+        foreach (var (f, text) in wanted.Zip(texts))
+            if (text != null) AddFile(f.Path, activate: false, f.Line, f.Column, quiet: true, prepared: text);
     }
 }

@@ -46,6 +46,9 @@ internal static class StartMenuSearch
 
     internal static void Forget() => loading = null;
 
+    /// Programs and Settings have been read once; a search uses them while a newer read runs.
+    internal static bool Ready => programs != null && settings != null;
+
     /// SAB-30: Windows' launch counts read again as the menu opens, so a program just opened moves up in the search.
     internal static Task RefreshUsage(StartMenuOptions options) => ShellWorker.Run(() => { usage = StartMenuItems.Usage(options); });
 

@@ -163,6 +163,12 @@ internal static partial class Archive
         Edit(outer, new() { [entry.Index] = null }, new(StringComparer.OrdinalIgnoreCase) { [nest.Entry] = copy }, job);
         nest.OuterVersion = Version(outer);
     }
+    /// Whether `entry` is a file (not an explicit or implied folder) in `archive`; true when it cannot be read.
+    internal static bool IsFileEntry(string archive, string entry)
+    {
+        try { return Read(archive).Any(e => !e.IsDir && e.Path.Equals(entry, StringComparison.OrdinalIgnoreCase)); }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or SharpSevenZipException) { return true; }
+    }
     /// Whether a path exists: on disk, or as an entry (or implied folder) inside an archive.
     internal static bool Exists(string path)
     {
@@ -672,8 +678,17 @@ internal static partial class Archive
             validateSources?.Invoke();
             using var publication = new FileStream(archive, FileMode.Open, FileAccess.Read, FileShare.Read | FileShare.Delete);
             if (Version(archive) != original) throw new IOException("The archive changed concurrently; staged edit was not published.");
+            // A nested archive's copy is protected before it takes the edit and released for cleanup only once the outer
+            // archive holds the change too; until then it may be the only copy of it (audit issue 178).
+            bool nested = OwnerOf(archive) != null;
+            if (nested) ArchiveContent.MarkUnsaved(archive);
             File.Replace(stage, archive, null);
             WriteBack(archive, job);
+            // The edit is published and written back; a copy that cannot be unprotected only stays listed in Archive
+            // working copies until released by hand (audit issue 194).
+            if (nested)
+                try { ArchiveContent.MarkUnsaved(archive, unsaved: false); }
+                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { System.Diagnostics.Trace.TraceWarning("Archive working copy kept: " + ex.Message); }
         }
         catch (SharpSevenZipException ex) { Check(job); throw new IOException("Native archive update failed; original preserved.", ex); }
         finally { passwords.TryRemove(stage, out _); Directory.Delete(temporaryDirectory, recursive: true); }

@@ -1,0 +1,210 @@
+[
+  {
+    "name": "takes file on alias domain",
+    "call": "takes",
+    "url": "https://alterupload.com/?abcde12345",
+    "result": true
+  },
+  {
+    "name": "takes folder url",
+    "call": "takes",
+    "url": "https://1fichier.com/en/dir/Folder99",
+    "result": true
+  },
+  {
+    "name": "rejects non-file page",
+    "call": "takes",
+    "url": "https://1fichier.com/register.pl",
+    "result": false
+  },
+  {
+    "name": "list name and size",
+    "call": "list",
+    "url": "https://1fichier.com/?abcde12345",
+    "web": [
+      {
+        "method": "POST",
+        "url": "https://1fichier.com/check_links.pl",
+        "form": { "links[]": "https://1fichier.com/?abcde12345" },
+        "text": "abcde12345;sample-archive.zip;1048576\n"
+      }
+    ],
+    "result": {
+      "package": null,
+      "files": [
+        {
+          "page": "https://1fichier.com/?abcde12345",
+          "name": "sample-archive.zip",
+          "size": 1048576,
+          "folder": [],
+          "gone": false
+        }
+      ],
+      "folders": [],
+      "links": []
+    }
+  },
+  {
+    "name": "list gone file",
+    "call": "list",
+    "url": "https://1fichier.com/?deadbeef99",
+    "web": [
+      {
+        "method": "POST",
+        "url": "https://1fichier.com/check_links.pl",
+        "form": { "links[]": "https://1fichier.com/?deadbeef99" },
+        "text": "deadbeef99;;;NOT FOUND\n"
+      }
+    ],
+    "error": { "kind": "gone" }
+  },
+  {
+    "name": "list folder with files and subfolder",
+    "call": "list",
+    "url": "https://1fichier.com/dir/AbCd1234",
+    "web": [
+      {
+        "method": "GET",
+        "url": "https://1fichier.com/dir/AbCd1234?json=1",
+        "headers": { "content-type": "application/json; charset=utf-8" },
+        "text": "[{\"filename\":\"part1.zip\",\"size\":2048,\"link\":\"https://1fichier.com/?file00001\",\"password\":0,\"acl\":0}]"
+      },
+      {
+        "method": "GET",
+        "url": "https://1fichier.com/dir/AbCd1234?lg=en",
+        "text": "<h1>Shared folder My Release</h1><a href=\"/dir/SubDir99\">Extras</a>"
+      }
+    ],
+    "result": {
+      "package": "My Release",
+      "files": [
+        {
+          "page": "https://1fichier.com/?file00001",
+          "name": "part1.zip",
+          "size": 2048,
+          "folder": [],
+          "gone": false
+        }
+      ],
+      "folders": [
+        ["https://1fichier.com/dir/SubDir99", "Extras"]
+      ],
+      "links": []
+    }
+  },
+  {
+    "name": "direct path with wait",
+    "call": "direct",
+    "url": "https://1fichier.com/?abcde12345",
+    "web": [
+      {
+        "method": "GET",
+        "url": "https://1fichier.com/?abcde12345&lg=en",
+        "text": "<div class=\"ct_warn\">Please wait 5 seconds</div><form method=\"POST\" action=\"/?abcde12345\"><input type=\"hidden\" name=\"adz\" value=\"tok1\"><input type=\"hidden\" name=\"save\" value=\"1\"></form>"
+      },
+      {
+        "method": "POST",
+        "url": "https://1fichier.com/?abcde12345",
+        "form": { "adz": "tok1", "did": "1" },
+        "text": "<a href=\"https://a-1.1fichier.com/c123456\" class=\"ok\">Click here to download the file</a>"
+      }
+    ],
+    "waits": [5],
+    "result": {
+      "url": "https://a-1.1fichier.com/c123456",
+      "connections": 1
+    }
+  },
+  {
+    "name": "direct wait between downloads",
+    "call": "direct",
+    "url": "https://1fichier.com/?abcde12345",
+    "web": [
+      {
+        "method": "GET",
+        "url": "https://1fichier.com/?abcde12345&lg=en",
+        "text": "<div class=\"ct_warn\">Warning! you must wait at least 15 minutes between each downloads</div>"
+      }
+    ],
+    "error": { "kind": "retry", "seconds": 900 }
+  },
+  {
+    "name": "direct password required",
+    "call": "direct",
+    "url": "https://1fichier.com/?locked1234",
+    "web": [
+      {
+        "method": "GET",
+        "url": "https://1fichier.com/?locked1234&lg=en",
+        "text": "<form method=\"POST\" action=\"/?locked1234\"><input type=\"password\" name=\"pass\" value=\"\"></form>"
+      }
+    ],
+    "error": { "kind": "password" }
+  },
+  {
+    "name": "direct with password",
+    "call": "direct",
+    "url": "https://1fichier.com/?locked1234",
+    "password": "secret",
+    "web": [
+      {
+        "method": "GET",
+        "url": "https://1fichier.com/?locked1234&lg=en",
+        "text": "<form method=\"POST\" action=\"/?locked1234\"><input type=\"password\" name=\"pass\" value=\"\"></form>"
+      },
+      {
+        "method": "POST",
+        "url": "https://1fichier.com/?locked1234",
+        "form": { "pass": "secret", "did": "1" },
+        "text": "<a href=\"https://a-2.1fichier.com/c999\">Start your download</a>"
+      }
+    ],
+    "result": {
+      "url": "https://a-2.1fichier.com/c999",
+      "connections": 1
+    }
+  },
+  {
+    "name": "direct blocked on VPN",
+    "call": "direct",
+    "url": "https://1fichier.com/?abcde12345",
+    "web": [
+      {
+        "method": "GET",
+        "url": "https://1fichier.com/?abcde12345&lg=en",
+        "text": "<div class=\"bloc2\">This IP address has been identified as belonging to a server, proxy, VPN, relay network.</div>"
+      }
+    ],
+    "error": { "kind": "error" }
+  },
+  {
+    "name": "direct page no longer matches",
+    "call": "direct",
+    "url": "https://1fichier.com/?abcde12345",
+    "web": [
+      {
+        "method": "GET",
+        "url": "https://1fichier.com/?abcde12345&lg=en",
+        "text": "<html><body>Unexpected layout</body></html>"
+      }
+    ],
+    "error": { "kind": "error" }
+  },
+  {
+    "name": "direct file whose owner pays for the traffic",
+    "call": "direct",
+    "url": "https://1fichier.com/?abcde12345",
+    "web": [
+      {
+        "method": "GET",
+        "url": "https://1fichier.com/?abcde12345&lg=en",
+        "headers": { "content-type": "application/octet-stream" },
+        "finalUrl": "https://a-5.1fichier.com/d1234567890",
+        "text": ""
+      }
+    ],
+    "captchas": [],
+    "waits": [],
+    "result": { "url": "https://a-5.1fichier.com/d1234567890" }
+  }
+]

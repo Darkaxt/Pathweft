@@ -79,7 +79,7 @@ Word/Deck use direct donor raster APIs; Grid retains its native workbook and
 uses its existing in-memory print painter with Windows PDF rasterisation inside
 the worker. No CLI converter participates in the new primary path. Preserve
 Grid's import warnings, including skipped embedded objects. The official
-LibreOffice26.2.7 MSI matches its published hash and is extracted as data without
+LibreOffice26.2.7 MSI (since 2026-12-22 its successor 26.8.4, PREVIEW-60) matches its published hash and is extracted as data without
 installation. Actual legacy PPT/ODP/Visio and forced-primary-exit recovery pass;
 combined error, cancellation/policy exclusion and process/workspace cleanup are
 verified. See vendor/Office for source/license/lock provenance. Final source/

@@ -8,10 +8,12 @@ import hashlib
 import json
 from pathlib import Path
 import shutil
+import sys
 from collections import defaultdict
 
-ROOT=Path(__file__).resolve().parents[1]
-scratch=Path('D:/Temp/pathweft-s13-s9-s11/office-fallback')
+sys.path.insert(0,str(Path(__file__).resolve().parent))
+from libreoffice_pin import EVIDENCE,PIN,SCRATCH as scratch
+
 layout=json.loads((scratch/'msi-layout.json').read_text(encoding='utf-8-sig'))
 runtime=scratch/'runtime'
 members=[]
@@ -34,7 +36,7 @@ for path in runtime.rglob('*'):
     if path.is_file():
         parts=path.relative_to(runtime).parts
         sizes['/'.join(parts[:min(2,len(parts)-1)]) or '/']+=path.stat().st_size
-report=dict(msi='LibreOffice_26.2.7_Win_x86-64.msi',appLocalAdditions=members,
+report=dict(msi=PIN['msi']['name'],appLocalAdditions=members,
     totalBytes=sum(sizes.values()),directories=sorted(sizes.items(),key=lambda item:item[1],reverse=True))
-(ROOT/'.local/evidence/2026-11-04-specialists/libreoffice-payload.json').write_text(json.dumps(report,indent=2)+'\n')
+(EVIDENCE/'libreoffice-payload.json').write_text(json.dumps(report,indent=2)+'\n')
 print(json.dumps(dict(additions=len(members),bytes=report['totalBytes'],directories=report['directories'][:20])))

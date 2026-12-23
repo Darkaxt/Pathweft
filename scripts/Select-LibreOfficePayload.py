@@ -3,18 +3,19 @@
 Keep all native format filters, locale data, fonts and hyphenation dictionaries.
 Omit interactive help/templates/gallery, extra UI translations/icon themes, and
 spelling/thesaurus data that cannot participate in PDF preview rendering. The
-complete extracted candidate remains available for qualified comparisons until
-the selected payload has passed the real fallback workflows.
+selection becomes the build cache's runtime-<version> folder; an earlier
+version's folder stays until the new one has been released.
 """
 import hashlib
 import json
 from pathlib import Path
 import shutil
+import sys
 
-ROOT=Path(__file__).resolve().parents[1]
-scratch=Path('D:/Temp/pathweft-s13-s9-s11/office-fallback')
-source=scratch/'runtime'
-target=scratch/'payload'
+sys.path.insert(0,str(Path(__file__).resolve().parent))
+from libreoffice_pin import PIN,ROOT,RUNTIME as target,SCRATCH
+
+source=SCRATCH/'runtime'
 if target.exists():raise FileExistsError('Preserve the existing selected payload')
 target.mkdir()
 selected=[]
@@ -44,10 +45,8 @@ for path in source.rglob('*'):
     shutil.copyfile(path,output)
     with output.open('rb') as stream:checksum=hashlib.file_digest(stream,'sha256').hexdigest()
     selected.append(dict(path=relative.as_posix(),bytes=output.stat().st_size,sha256=checksum))
-manifest=dict(status='candidate; selected-payload qualification required',version='26.2.7',sourceVersion='26.2.7.3',
-    sourceUrl='https://download.documentfoundation.org/libreoffice/src/26.2.7/libreoffice-26.2.7.3.tar.xz',
-    msiUrl='https://download.documentfoundation.org/libreoffice/stable/26.2.7/win/x86_64/LibreOffice_26.2.7_Win_x86-64.msi',
-    msiSha256='480fecf759fc6393bd614fbf43753eb95a8198fc1a065d41b727e3b664cd1e59',
+manifest=dict(status='candidate; selected-payload qualification required',version=PIN['version'],sourceVersion=PIN['sourceVersion'],sourceUrl=PIN['sources'][0]['url'],
+    msiUrl=PIN['msi']['url'],msiSha256=PIN['msi']['sha256'],sources=PIN['sources'],
     profile='Private en-US UI; system/document content locale retained; OpenCL disabled only for the owned process; read-only, no macro execution or link updates',
     files=selected,omitted=omitted)
 (ROOT/'vendor/Office/libreoffice-runtime-manifest.json').write_text(json.dumps(manifest,indent=2)+'\n',encoding='utf-8',newline='\n')

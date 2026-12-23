@@ -24,17 +24,23 @@ public class WhatsNewWindow : Window
 
     internal static List<Release> Load()
     {
-        using var stream = typeof(WhatsNewWindow).Assembly.GetManifestResourceStream("whatsnew.txt");
-        using var reader = new System.IO.StreamReader(stream!);
+        // whatsnew.txt holds the recent releases, whatsnew\*.txt the older ones by version range (audit issue 166)
+        var assembly = typeof(WhatsNewWindow).Assembly;
+        var text = new System.Text.StringBuilder();
+        foreach (var name in assembly.GetManifestResourceNames().Where(n => n == "whatsnew.txt" || n.StartsWith("whatsnew-history-", StringComparison.Ordinal) && n.EndsWith(".txt", StringComparison.Ordinal)))
+        {
+            using var reader = new System.IO.StreamReader(assembly.GetManifestResourceStream(name)!);
+            text.Append(reader.ReadToEnd()).Append('\n');
+        }
         var list = new List<Release>();
-        foreach (var line in reader.ReadToEnd().Split('\n').Select(l => l.TrimEnd('\r')))
+        foreach (var line in text.ToString().Split('\n').Select(l => l.TrimEnd('\r')))
         {
             if (line.StartsWith("## ") && line[3..].Split(" | ", 3) is [var v, var d, var t])
                 list.Add(new Release(v.Trim(), DateTime.ParseExact(d.Trim(), "yyyy-MM-dd", null), t.Trim(), new()));
             else if (line.StartsWith("# ") || line.Trim() == "" || list.Count == 0) continue; // comments, blank lines
             else list[^1].Lines.Add(line);
         }
-        return list;
+        return list.OrderByDescending(r => Version.Parse(r.Version)).ToList();
     }
 
     public WhatsNewWindow(Window owner)

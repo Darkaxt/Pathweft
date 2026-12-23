@@ -1,6 +1,6 @@
 use crate::Raster;
 use std::{cell::RefCell,sync::Arc};
-use pdfcraft_render::{PageRenderer,RenderConfig,RenderRequest,RequestKind,PageText};
+use pdfcraft_render::{PageRenderer,RenderConfig,RenderRequest,RenderWarning,RequestKind,PageText};
 use serde_json::{json,Value};
 
 struct PageCache {page:usize,text:Arc<PageText>,lines:Vec<std::ops::Range<usize>>}
@@ -36,7 +36,7 @@ impl Engine {
         let &(w,h)=self.pages.get(page as usize).ok_or("Invalid PDF page")?;
         let result=self.renderer.borrow_mut().render(RenderRequest{page:page as usize,scale:width.min(4096) as f32/w.max(h),..Default::default()});
         if let Some(error)=result.error{return Err(error);}
-        if !result.warnings.is_empty(){return Err(format!("PDF rendering is incomplete: {:?}",result.warnings));}
+        if incomplete(&result.warnings){return Err(format!("PDF rendering is incomplete: {:?}",result.warnings));}
         Ok(Raster{width:result.width,height:result.height,format:0,pixels:result.rgba.to_vec()})
     }
     pub fn extract(&self,unit:u64,offset:usize,limit:usize)->Result<Value,String> {
@@ -46,7 +46,7 @@ impl Engine {
         if cache.as_ref().is_none_or(|c|c.page!=page) {
             let result=self.renderer.borrow_mut().render(RenderRequest{page,kind:RequestKind::Text,..Default::default()});
             if let Some(error)=result.error{return Err(error);}
-            if !result.warnings.is_empty(){return Err(format!("PDF text interpretation is incomplete: {:?}",result.warnings));}
+            if incomplete(&result.warnings){return Err(format!("PDF text interpretation is incomplete: {:?}",result.warnings));}
             let text=result.text.ok_or("PDF text interpreter returned no result")?;
             let mut lines=Vec::new();let mut start=0;
             while start<text.glyphs.len() {
@@ -70,6 +70,17 @@ impl Engine {
         if current.text.is_empty()&&self.image_resources.get(page)==Some(&true){result["status"]=json!("image-only");}
         Ok(result)
     }
+}
+
+// Content or colours are missing. The donor's other warnings describe a malformed
+// file it recovered (an indexed image, a Type 3 font without widths): the page is
+// still shown and its text is still complete. Every kind is named, so one added
+// by a later PdfCraft stops the build until it is judged here.
+fn incomplete(warnings:&[RenderWarning])->bool {
+    warnings.iter().any(|w|match w {
+        RenderWarning::ContentTruncated|RenderWarning::ColourFallback=>true,
+        RenderWarning::MalformedIndexedImage|RenderWarning::Type3WidthsMissing=>false,
+    })
 }
 
 fn has_image(doc:&pdfcraft_cos::Document,resources:&pdfcraft_cos::Object,depth:usize,budget:&mut usize)->bool {

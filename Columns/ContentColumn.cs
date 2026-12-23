@@ -78,17 +78,19 @@ public partial class PaneView
     {
         if (folders.Count == 0) return;
         var counts = new Dictionary<string, FolderCounts>(StringComparer.OrdinalIgnoreCase);
-        try { await IndexedSearch.FolderSizesAsync(folders.Select(e => e.Path), token, counts: counts); }
+        // a junction or folder link shows what the folder it points to holds
+        var sources = folders.ToDictionary(e => e, e => Path.TrimEndingDirectorySeparator(e.SourcePath));
+        try { await IndexedSearch.FolderSizesAsync(sources.Values.Distinct(StringComparer.OrdinalIgnoreCase), token, counts: counts); }
         catch (Exception ex) when (ex is InvalidOperationException or System.ComponentModel.Win32Exception or IOException) { } // counted on disk below
         foreach (var e in folders)
         {
             token.ThrowIfCancellationRequested();
-            if (counts.TryGetValue(Path.TrimEndingDirectorySeparator(e.Path), out var c))
+            if (counts.TryGetValue(sources[e], out var c))
             {
                 Post(() => ShowFolder(e, c.Files, c.Dirs, c.HiddenFiles, c.HiddenDirs, 0, false));
                 continue;
             }
-            var (files, dirs, unreadable, partial) = CountTree(e.Path, token);
+            var (files, dirs, unreadable, partial) = CountTree(sources[e], token);
             Post(() => ShowFolder(e, files, dirs, 0, 0, unreadable, partial));
         }
     }
@@ -132,6 +134,7 @@ public partial class PaneView
         // an empty tree: folders, and no file anywhere inside (files you cannot see are counted)
         bool empty = files == 0 && dirs > 0 && !partial && unreadable == 0;
         if (empty) tip.Add("An empty folder tree: no file in it at any depth");
+        if (e.LinkNote is { } link) tip.Add(link);
         e.SetCell(ContentCopyKey, $"{dirs:N0}{more} folders | {files:N0}{more} files");
         e.SetCell(ContentTipKey, string.Join("\n", tip));
         e.SetCell(ContentKey, text, (long)files * 16_777_216L + Math.Min(dirs, 16_777_215));

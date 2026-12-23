@@ -114,6 +114,7 @@ public partial class MainWindow
             }
             check(EditorWindow.IsText(Path.Combine(folder,"page.html")),"A web page stays editable with F4 and Edit");
             Settings.InternalEditor=false;
+            File.WriteAllBytes(Path.Combine(folder,"image.png"),Convert.FromBase64String("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg=="));
             string zip=Path.Combine(root,"open-fixture.zip");
             using(var archive=System.IO.Compression.ZipFile.Open(zip,System.IO.Compression.ZipArchiveMode.Create))System.IO.Compression.ZipFileExtensions.CreateEntryFromFile(archive,Path.Combine(folder,"image.png"),"image.png");
             await S1Verification.Navigate(Left,zip);var archived=Left.Items.Single(e=>e.Name=="image.png");
@@ -133,8 +134,14 @@ public partial class MainWindow
             var accepted=Left.CreateDragData();var handed=(string[])accepted.GetData(DataFormats.FileDrop);
             Left.CompleteDrag(DragDropEffects.Copy);
             check(File.Exists(handed[0]),"An accepted external drag preserves the actual consumer copy");
-            var acceptedRecord=ArchiveContent.Retained().Single(r=>ArchiveContent.Location(r)==Path.GetDirectoryName(Path.GetDirectoryName(handed[0])));
-            ArchiveContent.Release(acceptedRecord);
+            ArchiveContent.ReleaseStale(_=>false,DateTime.UtcNow.AddMinutes(30));
+            check(File.Exists(handed[0]),"A handed-out copy stays for its first hour");
+            using(File.Open(handed[0],FileMode.Open,FileAccess.Read,FileShare.Read))ArchiveContent.ReleaseStale(_=>false,DateTime.UtcNow.AddHours(2));
+            check(File.Exists(handed[0]),"A stale handed-out copy stays while a program holds it open");
+            ArchiveContent.ReleaseStale(f=>f==handed[0],DateTime.UtcNow.AddHours(2));
+            check(File.Exists(handed[0]),"A stale handed-out copy stays while an editor tab owns it");
+            ArchiveContent.ReleaseStale(_=>false,DateTime.UtcNow.AddHours(2));
+            check(!Directory.Exists(Path.GetDirectoryName(Path.GetDirectoryName(handed[0]))),"A handed-out copy is released automatically after an hour once nothing holds it");
             string legacy=Path.Combine(Settings.Dir,"archive-content",Guid.NewGuid().ToString("N"));Directory.CreateDirectory(Path.Combine(legacy,"data"));
             File.WriteAllText(Path.Combine(legacy,"data","legacy.txt"),"Retained external consumer");
             var legacyRecord=new ArchiveContent.Record(Path.GetFileName(legacy),zip,"opened file",new[]{@"data\legacy.txt"},new[]{"data"});
@@ -143,6 +150,47 @@ public partial class MainWindow
             check(ArchiveContent.Location(retainedLegacy)==legacy&&File.Exists(Path.Combine(legacy,"data","legacy.txt")),"Legacy external copies keep their original paths after bulk storage changes");
             ArchiveContent.Release(retainedLegacy);
             check(!Directory.Exists(legacy),"Explicit release addresses the correct legacy copy rather than the new bulk root");
+            string makeLease(string purpose,string file="item.txt")
+            {
+                string id=Guid.NewGuid().ToString("N"),dir=Path.Combine(ArchiveContent.Root,id);
+                Directory.CreateDirectory(dir);
+                File.WriteAllText(Path.Combine(dir,file),"fixture");
+                File.WriteAllText(Path.Combine(dir,"lease.json"),JsonSerializer.Serialize(new ArchiveContent.Record(id,zip,purpose,new[]{file},Array.Empty<string>())));
+                return dir;
+            }
+            string previewDir=makeLease("preview"),nestedDir=makeLease("nested archive"),unsavedDir=makeLease(ArchiveContent.UnsavedNested),openedDir=makeLease("opened file"),dragDir=makeLease("drag export");
+            ArchiveContent.ReleaseStale(_=>false,DateTime.UtcNow.AddDays(2));
+            check(Directory.Exists(previewDir)&&Directory.Exists(nestedDir)&&Directory.Exists(unsavedDir),"ReleaseStale keeps preview, nested archive and unsaved nested copies even after a day");
+            check(!Directory.Exists(openedDir)&&!Directory.Exists(dragDir),"ReleaseStale releases old opened-file and drag-export copies");
+            string sharedDir=makeLease("opened file");
+            using(File.Open(Path.Combine(sharedDir,"item.txt"),FileMode.Open,FileAccess.Read,FileShare.ReadWrite|FileShare.Delete))ArchiveContent.ReleaseStale(_=>false,DateTime.UtcNow.AddDays(2));
+            check(Directory.Exists(sharedDir)&&File.Exists(Path.Combine(sharedDir,"item.txt")),"ReleaseStale keeps a copy held open with FileShare.ReadWrite | FileShare.Delete");
+            ArchiveContent.ReleaseStale(_=>false,DateTime.UtcNow.AddDays(2));
+            string nullFilesId=Guid.NewGuid().ToString("N"),nullFilesDir=Path.Combine(ArchiveContent.Root,nullFilesId);
+            Directory.CreateDirectory(nullFilesDir);
+            File.WriteAllText(Path.Combine(nullFilesDir,"lease.json"),$"{{\"Id\":\"{nullFilesId}\",\"Archive\":\"x.zip\",\"Purpose\":\"opened file\",\"Files\":null,\"Directories\":[]}}");
+            check(!ArchiveContent.Retained().Any(r=>r.Id==nullFilesId)&&Directory.Exists(nullFilesDir),"Retained skips a lease with null Files and leaves its folder intact");
+            Directory.Delete(nullFilesDir,true);
+            ArchiveContent.ReleaseNested();
+            check(!Directory.Exists(nestedDir)&&Directory.Exists(unsavedDir),"ReleaseNested removes nested archive copies but keeps UnsavedNested copies");
+            foreach(string keepDir in new[]{previewDir,unsavedDir})ArchiveContent.Release(ArchiveContent.Retained().Single(r=>r.Id==Path.GetFileName(keepDir)));
+            string dropZip=Path.Combine(root,"drop-fixture.zip");
+            using(var archive=System.IO.Compression.ZipFile.Open(dropZip,System.IO.Compression.ZipArchiveMode.Create)){System.IO.Compression.ZipFileExtensions.CreateEntryFromFile(archive,zip,"inner.zip");System.IO.Compression.ZipFileExtensions.CreateEntryFromFile(archive,Path.Combine(folder,"image.png"),"reports.zip/image.png");}
+            check(!PaneView.DropTargetResolved(Path.Combine(dropZip,"inner.zip","sub"))&&PaneView.DropTargetResolved(Path.Combine(dropZip,"reports.zip"))&&PaneView.DropTargetResolved(folder),"DropTargetResolved refuses an unopened nested archive, accepts a folder named like an archive and a plain folder");
+            string markDir=makeLease("nested archive");string markFile=Path.Combine(markDir,"item.txt");
+            ArchiveContent.MarkUnsaved(markFile);bool marked=ArchiveContent.Retained().Single(r=>r.Id==Path.GetFileName(markDir)).Purpose==ArchiveContent.UnsavedNested;ArchiveContent.ReleaseNested();
+            bool keptMarked=Directory.Exists(markDir);ArchiveContent.MarkUnsaved(markFile,unsaved:false);ArchiveContent.ReleaseNested();
+            check(marked&&keptMarked&&!Directory.Exists(markDir),"A nested copy is protected before its edit is published and released only after its write-back is confirmed");
+            string badId=Guid.NewGuid().ToString("N"),badDir=Path.Combine(ArchiveContent.Root,badId);Directory.CreateDirectory(badDir);File.WriteAllText(Path.Combine(badDir,"item.txt"),"fixture");
+            File.WriteAllText(Path.Combine(badDir,"lease.json"),JsonSerializer.Serialize(new ArchiveContent.Record(badId,zip,"opened file",new[]{"item.txt"},new[]{"bad\0name"})));
+            check(!ArchiveContent.Retained().Any(r=>r.Id==badId)&&ArchiveContent.ReleaseStale(_=>false,DateTime.UtcNow.AddDays(2))>=0&&File.Exists(Path.Combine(badDir,"item.txt")),"A record naming an invalid member is skipped and left intact by the sweep");
+            Directory.Delete(badDir,true);
+            string backup=Path.Combine(root,"link-target"),linkId=Guid.NewGuid().ToString("N"),linkCopy=Path.Combine(backup,"archive-content",linkId);Directory.CreateDirectory(linkCopy);
+            File.WriteAllText(Path.Combine(linkCopy,"item.txt"),"backup");File.WriteAllText(Path.Combine(linkCopy,"lease.json"),JsonSerializer.Serialize(new ArchiveContent.Record(linkId,zip,"opened file",new[]{"item.txt"},Array.Empty<string>())));
+            string junction=Path.Combine(root,"linked-bulk");using(var mk=Process.Start(new ProcessStartInfo("cmd.exe",$"/d /c mklink /J \"{junction}\" \"{backup}\""){UseShellExecute=false,CreateNoWindow=true,RedirectStandardOutput=true})){mk.WaitForExit();}
+            bool refused=false;try{ArchiveContent.Release(new ArchiveContent.Record(linkId,zip,"opened file",new[]{"item.txt"},Array.Empty<string>()){StorageRoot=Path.Combine(junction,"archive-content")});}catch(IOException){refused=true;}
+            check(Directory.Exists(junction)&&refused&&File.Exists(Path.Combine(linkCopy,"item.txt"))&&File.Exists(Path.Combine(linkCopy,"lease.json")),"A working copy reached through a linked storage folder is refused and its data and record survive");
+            Directory.Delete(junction);Directory.Delete(backup,true);
             check(DataFolder.ResolveBulk(root,true)==Path.Combine(root,"Runtime"),"Isolated profiles remain self-contained");
             string configured=Path.Combine(root,"storage-choice");Directory.CreateDirectory(configured);
             File.WriteAllText(Path.Combine(configured,"data-root.txt"),Path.Combine(root,"chosen-data"));

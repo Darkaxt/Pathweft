@@ -29,13 +29,16 @@ sealed partial class PackageProbe
             "Delivered CPU widget opens analysis in the main browser region");
         Check(!((Button)owner.FindName("TerminalCommand")).IsEnabled,"Delivered main analysis disables hidden file commands");
         Call(panelType,panel,"Select",2);Layout();
-        var picker=Descendants<ComboBox>(analysis).Single(x=>x.DisplayMemberPath=="Name");
+        var picker=(ComboBox)panelType.GetField("gpuPicker",Flags).GetValue(panel); // the tuning cards have drop-downs too
         // MONITOR-45: the picker shows only with more than one adapter.
         Check(picker.Style!=null&&picker.Template!=null&&picker.Visibility==(picker.Items.Count>1?Visibility.Visible:Visibility.Collapsed),
             "Delivered GPU adapter selector uses the themed application template and shows only with more than one adapter");
-        Call(panelType,panel,"Select",-1);Layout();
-        Check(((FrameworkElement)owner.FindName("PaneArea")).Visibility==Visibility.Visible&&((Button)owner.FindName("TerminalCommand")).IsEnabled,
-            "Delivered Back to files restores the live browser and file commands");
+        var back=(Button)owner.FindName("HistoryButton");
+        bool backShown=Equals(back.Content,"\uE72B")&&System.Windows.Automation.AutomationProperties.GetName(back)=="Back to files";
+        back.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));Layout();
+        Check(backShown&&((FrameworkElement)owner.FindName("PaneArea")).Visibility==Visibility.Visible&&((Button)owner.FindName("TerminalCommand")).IsEnabled&&
+            Equals(Get(panel,"Selected"),-1)&&Equals(back.Content,"\uE81C")&&System.Windows.Automation.AutomationProperties.GetName(back)=="History",
+            "Delivered Back to files caption action restores the live browser, file commands and History and deselects the analysis");
         Check(Equals(Get(pane,"ActiveTab"),tab)&&Equals(Get(pane,"Dir"),directory)&&selected.SequenceEqual(((IEnumerable)Get(pane,"Selected")).Cast<object>().Select(x=>(string)Get(x,"Path")))&&Math.Abs((scroll?.VerticalOffset??0)-offset)<1,
             "Delivered analysis preserves the selected tab, path, selection and browser scroll");
         command.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
@@ -75,8 +78,17 @@ sealed partial class PackageProbe
         Check(init.GetProperty("result").GetProperty("protocolVersion").GetString()=="2025-06-18","Delivered stdio MCP negotiates its actual supported protocol");
         await process.StandardInput.WriteLineAsync("{\"jsonrpc\":\"2.0\",\"method\":\"notifications/initialized\"}");await process.StandardInput.FlushAsync();
         var tools=(await Send("tools/list",new{})).GetProperty("result").GetProperty("tools");
-        Check(tools.GetArrayLength()==25&&tools.EnumerateArray().All(x=>x.GetProperty("annotations").GetProperty("readOnlyHint").GetBoolean()),
-            "Delivered MCP advertises exactly twenty-five read-only tools");
+        // MCP-11 (S189): read-only except the two review-gated set_ tools. The expected names are the delivered assembly's own
+        // tool lists (PerformanceMcp, ActivityQuery and McpTools, which tools/list concatenates), so a release that adds a tool
+        // (get_thermals, THERM-12) does not need a new count here.
+        static string[] ToolsOf(string type)=>(string[])typeof(FileExplorer.App).Assembly.GetType("FileExplorer."+type,true)!.GetField("Tools",System.Reflection.BindingFlags.NonPublic|System.Reflection.BindingFlags.Static)!.GetValue(null)!;
+        var shipped=ToolsOf("PerformanceMcp").Concat(ToolsOf("ActivityQuery")).Concat(ToolsOf("McpTools")).ToArray();
+        var advertised=tools.EnumerateArray().Select(x=>x.GetProperty("name").GetString()).ToArray();
+        // DL-08: the downloads write tools keep the names the Coordinator gate binds (not set_), and are review-gated too.
+        string[] writes=["set_controld_rule","set_cooler","set_cooler_curve","set_firewall_block","download_add","download_pause","download_remove","download_resume","downloads_set_limits","set_laptop","set_automation"];
+        Check(advertised.Order().SequenceEqual(shipped.Order())&&advertised.Contains("get_thermals")&&tools.EnumerateArray().All(x=>x.GetProperty("annotations").GetProperty("readOnlyHint").GetBoolean()==!writes.Contains(x.GetProperty("name").GetString()))
+            &&advertised.Where(writes.Contains).Order().SequenceEqual(writes.Order()),
+            $"Delivered MCP advertises its {shipped.Length} tools (get_thermals among them), read-only except the eleven review-gated writes (Control D rule, firewall block, cooler, cooler curve, laptop, automation, and the five downloads changes): {advertised.Length} advertised");
         // MCP-08: the index and content status tools, and search_files' locations capped at 10 with visible_only.
         var searchSchema=tools.EnumerateArray().Single(x=>x.GetProperty("name").GetString()=="search_files").GetProperty("inputSchema").GetProperty("properties");
         Check(new[]{"get_index_status","get_content_status","get_content_state"}.All(n=>tools.EnumerateArray().Any(x=>x.GetProperty("name").GetString()==n))

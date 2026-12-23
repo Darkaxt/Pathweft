@@ -19,6 +19,8 @@ internal enum PackageQueueState
     RestartRequired,
     BlockedFork,
     BlockedIgnored,
+    // MAINT-109: an automatic update that needs administrator rights while no approved session runs; the next check tries again.
+    Deferred,
 }
 
 internal sealed class PackageQueueItem : INotifyPropertyChanged
@@ -52,6 +54,7 @@ internal sealed class PackageQueueItem : INotifyPropertyChanged
         PackageQueueState.RestartRequired => "Restart required",
         PackageQueueState.BlockedFork => "Not run: marked as your fork",
         PackageQueueState.BlockedIgnored => "Not run: updates ignored",
+        PackageQueueState.Deferred => "Waiting for administrator access",
         _ => State.ToString(),
     };
 
@@ -120,7 +123,9 @@ internal sealed class PackageQueueItem : INotifyPropertyChanged
     };
 
     public bool CanCancel => State is PackageQueueState.Queued or PackageQueueState.WaitingForInstaller or PackageQueueState.WaitingForApp or PackageQueueState.Running;
-    public bool CanRetry => State is PackageQueueState.Failed or PackageQueueState.Cancelled;
+    public bool CanRetry => State is PackageQueueState.Failed or PackageQueueState.Cancelled or PackageQueueState.Deferred;
+    // MAINT-109: started by the automatic updates, not by the owner: it never asks for administrator permission.
+    internal bool Unattended { get; init; }
     public bool RetryAsAdmin { get; internal set; }
     public bool RetryInteractive { get; internal set; }
     public bool RetrySkipHash { get; internal set; }
@@ -177,6 +182,20 @@ internal sealed class PackageQueue
 #endif
     internal event Action Changed;
 
+    // MAINT-109: one queue for the whole app, so the automatic updates and the owner's own operations never run side by
+    // side. Its managers' states come from whoever detected them last (Windows apps or the automatic check).
+    // Audit issue 142: created once, whichever thread asks first.
+    static readonly Lazy<PackageQueue> shared = new(() => new(id => StatusesNow.FirstOrDefault(s => s.Id == id), id => { ManagerCompleted?.Invoke(id); return Task.CompletedTask; }));
+    internal static PackageManagerStatus[] StatusesNow { get; set; } = [];
+    internal static event Action<PackageManagerId> ManagerCompleted;
+    internal static PackageQueue Shared => shared.Value;
+    // The thread Items belongs to (the app's UI thread when there is one); background callers change the queue through it.
+    readonly System.Windows.Threading.Dispatcher owner = System.Windows.Application.Current?.Dispatcher;
+    internal T OnQueueThread<T>(Func<T> action) => owner == null || owner.CheckAccess() || owner.HasShutdownStarted ? action() : owner.Invoke(action);
+    /// The queue's live (not finished) operations for this package.
+    internal bool Pending(string key) => Items.ToArray().Any(i => i.Entry.Key.Equals(key, StringComparison.OrdinalIgnoreCase)
+        && i.State is PackageQueueState.Queued or PackageQueueState.WaitingForInstaller or PackageQueueState.WaitingForApp or PackageQueueState.Running);
+
     internal PackageQueue(
         Func<PackageManagerId, PackageManagerStatus> statusLookup,
         Func<PackageManagerId, Task> onManagerCompleted = null,
@@ -200,18 +219,16 @@ internal sealed class PackageQueue
     }
 
     internal PackageQueueItem Enqueue(PackageEntry entry, PackageOperationKind operation, PackageOperationOptions options, string profileDir = null, PackageAppAction appAction = PackageAppAction.None,
-        PackageQueueItem replaces = null, string step = "")
+        PackageQueueItem replaces = null, string step = "", bool unattended = false)
     {
-        var item = new PackageQueueItem(entry, operation, options) { AppAction = appAction, Origin = replaces?.Shown, Step = step ?? "" };
+        var item = new PackageQueueItem(entry, operation, options) { AppAction = appAction, Origin = replaces?.Shown, Step = step ?? "", Unattended = unattended };
         int at = replaces != null ? Items.IndexOf(replaces) : -1;
         if (at >= 0) { item.SeedOutput(replaces.Output); Items[at] = item; }
         else Items.Add(item);
 
         // MAINT-59 point (2): Hard gate at queue time.
-        var forks = PackagePolicyStore.LoadForks(profileDir);
-        var ignores = PackagePolicyStore.LoadIgnores(profileDir);
         string targetVer = !string.IsNullOrWhiteSpace(item.Options.Version) ? item.Options.Version : entry.NewVersion;
-        var decision = PackageGate.Check(entry.Manager, entry.Id, targetVer, entry.InstallLocation, operation, forks, ignores);
+        var decision = PackageGate.CheckStored(entry.Manager, entry.Id, targetVer, entry.InstallLocation, operation, profileDir);
         if (!decision.Allowed)
         {
             item.State = decision.Outcome == PackageOperationOutcome.BlockedFork
@@ -348,10 +365,8 @@ internal sealed class PackageQueue
             mgrHeld = true;
 
             // MAINT-59 point (3): Re-apply hard gate at operation start.
-            var forks = PackagePolicyStore.LoadForks(profileDir);
-            var ignores = PackagePolicyStore.LoadIgnores(profileDir);
             string targetVer = !string.IsNullOrWhiteSpace(item.Options.Version) ? item.Options.Version : item.Entry.NewVersion;
-            var decision = PackageGate.Check(item.Manager, item.PackageId, targetVer, item.InstallLocation, item.Operation, forks, ignores);
+            var decision = PackageGate.CheckStored(item.Manager, item.PackageId, targetVer, item.InstallLocation, item.Operation, profileDir);
             if (!decision.Allowed)
             {
                 Finish(item, new(decision.Outcome, -1, decision.Reason));
@@ -396,6 +411,13 @@ internal sealed class PackageQueue
                 }
             }
 
+            // Audit issue 131: after the waits, an unattended update checks again that it may still run now.
+            if (item.Unattended && UnattendedBlock(item, targetVer, profileDir) is { } block)
+            {
+                Finish(item, block);
+                return;
+            }
+
             item.State = PackageQueueState.Running;
             item.Message = $"{item.ActionLabel} running…";
             Changed?.Invoke();
@@ -415,7 +437,8 @@ internal sealed class PackageQueue
             if (item.Operation == PackageOperationKind.Update && item.Manager == PackageManagerId.WinGet)
             {
                 string folder = item.InstallLocation.Length > 0 ? item.InstallLocation : item.Entry.DesktopApp?.Location ?? "";
-                if (result.Resolution == PackageResolution.MatchByName && string.IsNullOrEmpty(item.Options.MatchName) && item.PackageName.Length > 0)
+                // Audit issue 130: never unattended: a name match may be another package than the ID that was checked.
+                if (result.Resolution == PackageResolution.MatchByName && !item.Unattended && string.IsNullOrEmpty(item.Options.MatchName) && item.PackageName.Length > 0)
                 {
                     item.AppendOutput($"WinGet could not find the app by its ID; retrying by its name ({item.PackageName}).");
                     item.Options = item.Options with { MatchName = item.PackageName };
@@ -427,6 +450,14 @@ internal sealed class PackageQueue
                     item.Options = item.Options with { Location = folder };
                     result = await ExecuteAsync(item, adapter, status, targetVer, profileDir, cancel).ConfigureAwait(false);
                 }
+            }
+            // MAINT-109: an unattended update a manager says needs administrator rights runs once more in the session (silently
+            // started, or waiting for the next check), as Retry as administrator would.
+            if (item.Unattended && result.Outcome == PackageOperationOutcome.NeedsAdmin && result.RetryAsAdmin && !item.Options.RunAsAdministrator)
+            {
+                item.AppendOutput("Needs administrator rights; running it in the administrator session.");
+                item.Options = item.Options with { RunAsAdministrator = true };
+                result = await ExecuteAsync(item, adapter, status, targetVer, profileDir, cancel).ConfigureAwait(false);
             }
             if (result.Resolution == PackageResolution.MatchByName) result = result with { Resolution = PackageResolution.None };
             result = await CheckAfterUpdateAsync(item, adapter, status, result, cancel).ConfigureAwait(false);
@@ -455,11 +486,42 @@ internal sealed class PackageQueue
         }
     }
 
+    /// Audit issue 131: automatic updates still on, the manager still enabled and ready, the app still closed, and the forks,
+    /// ignores and version pins as stored now (an unreadable list holds it). Null when the update may start.
+    PackageOperationResult UnattendedBlock(PackageQueueItem item, string targetVer, string profileDir)
+    {
+        if (!AutoUpdateOn())
+            return new(PackageOperationOutcome.Cancelled, -1, "Automatic updates were turned off.");
+        if (!PackageEngine.IsManagerEnabled(item.Manager) || statusLookup(item.Manager) is not { State: PackageManagerState.Ready })
+            return new(PackageOperationOutcome.Cancelled, -1, "The package manager was turned off or is no longer ready.");
+        if (item.AppAction == PackageAppAction.WaitForClose && runningApps.Find(item.Entry, item.InstalledVersion).Count > 0)
+            return new(PackageOperationOutcome.Cancelled, -1, "The app was opened again; the next check updates it.");
+        var ignores = PackagePolicyStore.TryLoadIgnores(out string ignoreProblem, profileDir);
+        var options = PackagePolicyStore.TryLoadOptions(out string optionsProblem, profileDir);
+        if (ignoreProblem.Length > 0 || optionsProblem.Length > 0)
+            return new(PackageOperationOutcome.Cancelled, -1, (ignoreProblem.Length > 0 ? ignoreProblem : optionsProblem) + "; not updated automatically.");
+        if (options.TryGetValue(PackagePolicyStore.OptionKey(item.Manager, item.PackageId), out var saved) && (saved.Version.Length > 0 || saved.Interactive || saved.SkipHashCheck))
+            return new(PackageOperationOutcome.Cancelled, -1, "Its saved options changed; update it from Windows apps.");
+        if (ignores.Any(i => i.Manager == item.Manager && i.PackageId.Equals(item.PackageId, StringComparison.OrdinalIgnoreCase) && i.Covers(targetVer, DateTime.UtcNow)))
+            return new(PackageOperationOutcome.BlockedIgnored, -1, "This update was ignored meanwhile.");
+        var decision = PackageGate.CheckStored(item.Manager, item.PackageId, targetVer, item.InstallLocation, item.Operation, profileDir);
+        return decision.Allowed ? null : new(decision.Outcome, -1, decision.Reason);
+    }
+    /// Whether automatic updates are on now (verification points it at its own switch).
+    internal Func<bool> AutoUpdateOn = () => Settings.PackagesAutoUpdate;
+
     async Task<PackageOperationResult> ExecuteAsync(PackageQueueItem item, IPackageManagerAdapter adapter, PackageManagerStatus status, string targetVer, string profileDir, CancellationToken cancel)
     {
+            // Audit issue 131: each run of an unattended update (its retries included) checks again that it may run now.
+            if (item.Unattended && UnattendedBlock(item, targetVer, profileDir) is { } blocked) return blocked;
             bool elevated = adapter.NeedsElevation(item.Operation, item.Options, item.Entry);
             PackageOperationResult result;
-            if (elevated)
+            if (elevated && item.Unattended && !await (SilentAdminForVerification ?? (c => AdministratorSession.Enable(c, prompt: false)))(cancel).ConfigureAwait(false))
+                // MAINT-109: an unattended operation uses the session only if it runs, or the registered task starts it silently.
+                result = new(PackageOperationOutcome.NeedsAdmin, -1, NoAdminSession);
+            else if (elevated && item.Unattended && UnattendedBlock(item, targetVer, profileDir) is { } late)
+                result = late; // changed while the administrator session started
+            else if (elevated)
             {
                 string payload = PackageOperationWorker.SerializeRequest(item.Manager, item.PackageId, item.Operation, item.Options, item.InstalledVersion, item.InstallLocation, targetVer);
 #if DEBUG
@@ -471,7 +533,7 @@ internal sealed class PackageQueue
                 }
                 else
 #endif
-                result = await RunElevated(payload, profileDir, cancel).ConfigureAwait(false);
+                result = await RunElevated(payload, profileDir, item.Unattended, cancel).ConfigureAwait(false);
                 foreach (string line in (result.Output ?? "").Split('\n')) item.AppendOutput(line.TrimEnd('\r'));
             }
             else
@@ -532,10 +594,15 @@ internal sealed class PackageQueue
     }
 
     // MAINT-57/70: the typed request runs in Pathweft's approved administrator session.
-    static async Task<PackageOperationResult> RunElevated(string payload, string profileDir, CancellationToken cancel)
+    // MAINT-109: an unattended operation never shows a permission prompt; without a session it waits for the next automatic check.
+    internal static Func<CancellationToken, Task<bool>> SilentAdminForVerification;
+    const string NoAdminSession = "Needs administrator access and no administrator session is running; the next automatic check tries again.";
+    static async Task<PackageOperationResult> RunElevated(string payload, string profileDir, bool unattended, CancellationToken cancel)
     {
         await using var client = new MaintenanceClient();
-        var reply = await client.Start(new("package-operation", payload, profileDir ?? Settings.Dir, null), elevated: true, cancel).ConfigureAwait(false);
+        MaintenanceReply reply;
+        try { reply = await client.Start(new("package-operation", payload, profileDir ?? Settings.Dir, null), elevated: true, cancel, prompt: !unattended).ConfigureAwait(false); }
+        catch (IOException) when (unattended) { return new(PackageOperationOutcome.NeedsAdmin, -1, NoAdminSession); }
         if (!reply.Ok)
         {
             bool adminCancelled = reply.Message.Contains("Administrator permission cancelled", StringComparison.OrdinalIgnoreCase);
@@ -559,6 +626,7 @@ internal sealed class PackageQueue
             PackageOperationOutcome.Cancelled or PackageOperationOutcome.AdminCancelled => PackageQueueState.Cancelled,
             PackageOperationOutcome.BlockedFork => PackageQueueState.BlockedFork,
             PackageOperationOutcome.BlockedIgnored => PackageQueueState.BlockedIgnored,
+            PackageOperationOutcome.NeedsAdmin when item.Unattended => PackageQueueState.Deferred,
             _ => PackageQueueState.Failed,
         };
         item.Completion.TrySetResult(result);

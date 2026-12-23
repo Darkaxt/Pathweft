@@ -253,7 +253,7 @@ internal static class PerformanceInvestigation
     static (SpikeShare[] Rows,string Note) Ended(DateTimeOffset time,CancellationToken cancel,string activitySource)
     {
         string path=activitySource??ActivityRecorder.FilePath;
-        if(!File.Exists(path))return([],"Turn on Record app activity (Settings > Startup) to also list programs that ended around a spike.");
+        if(!File.Exists(path))return([],"Turn on Record app activity (Settings > Windows) to also list programs that ended around a spike.");
         try
         {
             using var db=ActivityRecorder.Open(path,true);

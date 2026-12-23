@@ -66,10 +66,14 @@ public partial class MainWindow
         foreach (var (pane, saved) in new[] { (Left, workspace.Left), (Right, workspace.Right) })
         {
             if (saved.Tabs.Count == 0 || pane == Right && Settings.SinglePane && saved.Tabs.All(t => Right.FindTab(t) >= 0)) continue;
-            int gone = saved.Tabs.Count(t => t != PaneView.ThisPC && !PaneView.IsVirtual(t) && !RemoteAddress.IsRemote(t) && !Directory.Exists(t));
+            void Say(int count) => pane.ShowNotice($"Workspace “{workspace.Name}”: {count:N0} folder{(count == 1 ? " is" : "s are")} missing and opened at the nearest folder that exists");
+            string opened = null;
+            int gone = BrowsedPath.Ask(() => saved.Tabs.Count(t => t != PaneView.ThisPC && !PaneView.IsVirtual(t) && !RemoteAddress.IsRemote(t) && !Directory.Exists(t)),
+                0, late: count => { if (count > 0 && pane.Dir == opened) Say(count); }); // CORE-50
             pane.OpenTabSet(saved.Tabs, saved.Active, saved.Pinned, replace);
+            opened = pane.Dir;
             // in the pane, which keeps it while it shows this folder (the status bar is replaced by the folder's path)
-            if (gone > 0) pane.ShowNotice($"Workspace “{workspace.Name}”: {gone:N0} folder{(gone == 1 ? " is" : "s are")} missing and opened at the nearest folder that exists");
+            if (gone > 0) Say(gone);
             missing += gone;
         }
         var target = workspace.ActivePane == "Right" && !Settings.SinglePane ? Right : Left;
@@ -84,14 +88,15 @@ public partial class MainWindow
         var name = PromptDialog.Ask(this, "Rename workspace", "New name", workspace.Name, "Rename", selectAll: true);
         if (name == null || name == workspace.Name) return;
         if (Workspaces.Find(name) is { } other && other != workspace) { Status.Text = $"A workspace named “{other.Name}” already exists"; return; }
-        Workspaces.Store.Put(new Workspace { Name = name, Left = workspace.Left, Right = workspace.Right, ActivePane = workspace.ActivePane, LinkLeft = workspace.LinkLeft, LinkRight = workspace.LinkRight }, workspace);
+        if (Workspaces.Store.Put(new Workspace { Name = name, Left = workspace.Left, Right = workspace.Right, ActivePane = workspace.ActivePane, LinkLeft = workspace.LinkLeft, LinkRight = workspace.LinkRight }, workspace) is { } error)
+            Status.Text = error;
     }
 
     void UpdateWorkspace(Workspace workspace)
     {
         var updated = CaptureWorkspace(workspace.Name);
-        Workspaces.Store.Put(updated, workspace);
-        Status.Text = $"Workspace “{workspace.Name}” now holds the open tabs";
+        var error = Workspaces.Store.Put(updated, workspace);
+        Status.Text = error ?? $"Workspace “{workspace.Name}” now holds the open tabs";
     }
 
     /// The sidebar's Workspaces section: click opens (replacing), the menu has the rest.
@@ -110,7 +115,7 @@ public partial class MainWindow
             menu.Items.Add(new Separator());
             menu.Items.Add(Item("Update with open tabs", "", "", () => UpdateWorkspace(w)));
             menu.Items.Add(Item("Rename…", "", "", () => RenameWorkspace(w)));
-            menu.Items.Add(Item("Remove", "", "", () => { Workspaces.Store.Remove(w); Status.Text = $"Removed workspace “{w.Name}” (no folders or files were touched)"; }));
+            menu.Items.Add(Item("Remove", "", "", () => { Status.Text = Workspaces.Store.Remove(w) ?? $"Removed workspace “{w.Name}” (no folders or files were touched)"; }));
             button.ContextMenu = menu;
             WorkspaceList.Children.Add(button);
         }

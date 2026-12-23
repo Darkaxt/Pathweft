@@ -98,7 +98,7 @@ needs a file. Internal previews release their copies after actual viewer work
 finishes. External opens, drag exports and clipboard exports retain an ownership
 record under the current Pathweft profile's `archive-content` directory.
 
-Settings → Files → Archive working copies lists the source, entry names and
+Settings → Previews → Archive working copies lists the source, entry names and
 purpose. After closing the consuming application or finishing the clipboard /
 drag operation, choose **Mark closed and release**. The action refuses an active
 internal preview, open editor tab, locked file or substituted link. Unknown

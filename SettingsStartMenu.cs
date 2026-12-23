@@ -16,6 +16,13 @@ public partial class SettingsWindow
     void ShowStartMenuPage()
     {
         startMenuBuilding = true;
+        // PC-09: offer "Copy from StartAllBack" only when StartAllBack's settings are present,
+        // and use neutral wording when no other Start menu is known.
+        bool hasSab = StartMenuSettings.HasStartAllBackSettings();
+        StartMenuCopy.Visibility = hasSab ? Visibility.Visible : Visibility.Collapsed;
+        StartMenuBox.ToolTip = hasSab
+            ? "For StartAllBack's taskbar. Turning this off gives you StartAllBack's menu again."
+            : "Turning this off gives you the usual Start menu again.";
         StartMenuRows.Children.Clear();
         Dictionary<string, string> values;
         try { values = StartMenuSettings.Values(); }
@@ -144,7 +151,7 @@ public partial class SettingsWindow
         StartMenuRows.Children.Add(row);
     }
 
-    sealed record StartMenuChoice(string Text, int Value);
+    sealed record StartMenuChoice(string Text, int Value) { public override string ToString() => Text; }
 
     /// Default, Pathweft's own Windows 7 and Plain8 (SAB-27, under StartAllBack's file names so its values carry over),
     /// then any other style file in StartAllBack's Styles folder (AlterStyle).
@@ -241,7 +248,16 @@ public partial class SettingsWindow
 
     void StartMenuCopy_Click(object s, RoutedEventArgs e)
     {
-        try { StartMenuSettings.CopyFromStartAllBack(); StartMenuPageStatus.Text = "Taken from StartAllBack's settings."; }
+        try
+        {
+            if (!StartMenuSettings.CopyFromStartAllBack())
+            {
+                StartMenuCopy.Visibility = Visibility.Collapsed;
+                StartMenuPageStatus.Text = "StartAllBack's settings were not found; Pathweft's settings were kept.";
+                return;
+            }
+            StartMenuPageStatus.Text = "Taken from StartAllBack's settings.";
+        }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { StartMenuPageStatus.Text = "The Start menu settings could not be saved: " + ex.Message; return; }
         ShowStartMenuPage();
     }

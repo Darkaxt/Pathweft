@@ -491,4 +491,6 @@ public sealed record ProtectExtra(string Rule,string Origin,string Action,int Pr
 {
     public bool Block=>Action=="block";
     public bool Migration=>Origin.StartsWith("migration:",StringComparison.Ordinal);
+    // NET-76: Pathweft's allow rule for a program Windows Firewall's default blocks.
+    public bool Allowed=>Origin.StartsWith("allow:",StringComparison.Ordinal);
 }

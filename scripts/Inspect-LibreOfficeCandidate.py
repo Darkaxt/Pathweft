@@ -1,12 +1,13 @@
-"""Retrieve official candidate metadata only; no installation or native launch."""
+"""Retrieve official candidate metadata of the version given as argument; no installation or native launch."""
 import json
 import re
+import sys
 import urllib.request
 from pathlib import Path
 
 ROOT=Path(__file__).resolve().parents[1]
-EVIDENCE=ROOT/'.local/evidence/2026-11-04-specialists'
-VERSION='26.2.7'
+VERSION=sys.argv[1]
+EVIDENCE=ROOT/'.local/evidence'/('libreoffice-'+VERSION)
 URL=f'https://download.documentfoundation.org/libreoffice/stable/{VERSION}/win/x86_64/'
 request=urllib.request.Request(URL,headers={'User-Agent':'Pathweft dependency qualification'})
 with urllib.request.urlopen(request) as response:

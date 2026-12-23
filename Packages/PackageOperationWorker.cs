@@ -1,4 +1,6 @@
 using System.IO;
+using System.Security.AccessControl;
+using System.Security.Principal;
 using System.Text.Json;
 using System.Text.Json.Serialization;
 using System.Text.RegularExpressions;
@@ -99,26 +101,105 @@ internal sealed partial class PackageOperationWorker
         return req;
     }
 
-    internal static async Task<PackageOperationResult> ExecuteAsync(string requestJson, string profileDir, CancellationToken cancel)
+    // userWritableRootsForVerification: tests pass fixture folders here; null means the real user-profile folders.
+    internal static async Task<PackageOperationResult> ExecuteAsync(string requestJson, string profileDir, CancellationToken cancel,
+        IEnumerable<string> userWritableRootsForVerification = null)
     {
         var req = ParseAndValidate(requestJson, out var adapter, out var operation, out var options);
 
         // MAINT-57 & MAINT-59: Re-apply the fork and ignore hard gate in the worker from the profile's own files.
-        var forks = PackagePolicyStore.LoadForks(profileDir);
-        var ignores = PackagePolicyStore.LoadIgnores(profileDir);
+        // Issue 126: an unreadable fork list holds installs and updates here too.
         string gateVersion = !string.IsNullOrWhiteSpace(options.Version) ? options.Version : (req.TargetVersion ?? "").Trim();
-        var gate = PackageGate.Check(adapter.Id, req.PackageId, gateVersion, req.InstallLocation, operation, forks, ignores);
+        var gate = PackageGate.CheckStored(adapter.Id, req.PackageId, gateVersion, req.InstallLocation, operation, profileDir);
         if (!gate.Allowed)
             return new(gate.Outcome, -1, gate.Reason);
 
-        var runner = PackageRunner.Current;
+        // Issue 39: detection resolves managers through PATH, which includes user-writable folders. As administrator,
+        // run only a manager whose program sits outside the user's folders and cannot be changed by non-administrators.
+        // Audit issue 129: every launch goes through the guard, so detection's own version probe never runs such a program.
+        var roots = userWritableRootsForVerification?.ToArray();
+        var runner = new ElevatedGuard(PackageRunner.Current, roots);
         var status = await adapter.DetectAsync(runner, cancel).ConfigureAwait(false);
+        string problem = status.State == PackageManagerState.Ready && !string.IsNullOrWhiteSpace(status.ExecutablePath)
+            ? ElevatedExecutableProblem(status.ExecutablePath, roots) : runner.Refused ?? "";
+        // WinGet on PATH is the per-user app alias; use the App Installer package's own program instead.
+        if ((problem.Length > 0 || status.State != PackageManagerState.Ready) && adapter.Id == PackageManagerId.WinGet
+            && WinGetAdapter.MachineWideExecutable(runner) is { Length: > 0 } packaged
+            && ElevatedExecutableProblem(packaged, roots).Length == 0)
+        {
+            status = status with { State = PackageManagerState.Ready, ExecutablePath = packaged };
+            problem = "";
+        }
+        if (problem.Length > 0)
+            return new(PackageOperationOutcome.Failed, -1, $"Not run as administrator: {adapter.DisplayName} {problem}. Run it without administrator rights, or install it for all users.");
         if (status.State != PackageManagerState.Ready || string.IsNullOrWhiteSpace(status.ExecutablePath))
             throw new FileNotFoundException(adapter.DisplayName + " is not available on this computer.");
 
         var procReq = adapter.BuildOperationRequest(status, req.PackageId, operation, options, req.InstalledVersion ?? "");
         var response = await runner.RunAsync(procReq, cancel).ConfigureAwait(false);
         return adapter.ClassifyOperationResult(operation, response);
+    }
+
+    /// Audit issue 129: refuses (without starting it) any program that is not safe to run as administrator.
+    sealed class ElevatedGuard(IPackageProcessRunner inner, IEnumerable<string> roots) : IPackageProcessRunner
+    {
+        internal string Refused { get; private set; }
+        public Task<PackageProcessResponse> RunAsync(PackageProcessRequest request, CancellationToken cancel, Action<string> onOutput = null)
+        {
+            string problem = ElevatedExecutableProblem(request.Executable, roots);
+            if (problem.Length == 0) return inner.RunAsync(request, cancel, onOutput);
+            Refused ??= problem;
+            return Task.FromResult(new PackageProcessResponse(-1, "", "Not run as administrator: the program " + problem + "."));
+        }
+        public Task<string> HttpGetAsync(string url, string accept, CancellationToken cancel) => inner.HttpGetAsync(url, accept, cancel);
+        public bool FileExists(string path) => inner.FileExists(path);
+        public string FindOnPath(string fileName) => inner.FindOnPath(fileName);
+    }
+
+    // "" when the path is safe to run elevated, otherwise a short reason (path-free).
+    internal static string ElevatedExecutableProblem(string path, IEnumerable<string> userWritableRoots = null)
+    {
+        if (string.IsNullOrWhiteSpace(path) || !Path.IsPathFullyQualified(path))
+            return "was not found at a full path";
+        string full = Path.GetFullPath(path);
+        foreach (string root in userWritableRoots ?? DefaultUserWritableRoots())
+            if (!string.IsNullOrWhiteSpace(root) && Path.IsPathFullyQualified(root) && MaintenanceApps.Inside(full, root))
+                return "was found in your user folders, which programs without administrator rights can change";
+        if (File.Exists(full) && (WritableByNonAdmins(new FileInfo(full).GetAccessControl()) || WritableByNonAdmins(new DirectoryInfo(Path.GetDirectoryName(full)).GetAccessControl())))
+            return "was found in a folder that programs without administrator rights can change";
+        return "";
+    }
+
+    static IEnumerable<string> DefaultUserWritableRoots() =>
+    [
+        Environment.GetFolderPath(Environment.SpecialFolder.UserProfile),
+        Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
+        Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData),
+        Path.GetTempPath(),
+        Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData) is { Length: > 0 } pd ? Path.Combine(pd, "scoop") : "",
+    ];
+
+    static readonly SecurityIdentifier[] NonAdminSids =
+    [
+        new(WellKnownSidType.WorldSid, null),
+        new(WellKnownSidType.AuthenticatedUserSid, null),
+        new(WellKnownSidType.BuiltinUsersSid, null),
+        new(WellKnownSidType.InteractiveSid, null),
+    ];
+
+    const FileSystemRights WriteRights = FileSystemRights.WriteData | FileSystemRights.AppendData | FileSystemRights.Delete
+        | FileSystemRights.ChangePermissions | FileSystemRights.TakeOwnership | FileSystemRights.WriteAttributes | FileSystemRights.WriteExtendedAttributes;
+
+    static bool WritableByNonAdmins(FileSystemSecurity acl)
+    {
+        string current = WindowsIdentity.GetCurrent().User?.Value;
+        foreach (FileSystemAccessRule rule in acl.GetAccessRules(true, true, typeof(SecurityIdentifier)))
+        {
+            if (rule.AccessControlType != AccessControlType.Allow || (rule.FileSystemRights & WriteRights) == 0) continue;
+            var sid = (SecurityIdentifier)rule.IdentityReference;
+            if (NonAdminSids.Contains(sid) || sid.Value == current) return true;
+        }
+        return false;
     }
 
     internal static string SerializeRequest(PackageManagerId manager, string packageId, PackageOperationKind operation, PackageOperationOptions options, string installedVersion = "", string installLocation = "", string targetVersion = "") =>

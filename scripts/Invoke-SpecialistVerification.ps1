@@ -3,7 +3,7 @@
 param(
     [Parameter(Mandatory)][string]$Executable,
     [string]$ScratchRoot='D:\Temp\pathweft-s13-s9-s11',
-    [ValidateSet('full','drive','administrator','maintenance','performance-adoption','performance','performance-ui','performance-analysis','performance-timeline','performance-native','network','office','office-extraction','office-reference','office-fallback','office-formats','photo-core','vector-core','fig-core','pdf-core','policies','formats','runtime','sizes','space','space-entry','space-refresh','space-ui','indexed-sizes','live-indexed-sizes','index-service','content-index','content-live','existing','pdf','ebook','modes','preview-selection','shortcuts','missing-tabs','browse-120','icons','menus','menus-ui','menus-properties','menus-shell','jump-lists','windows','transfers','transfer-progress','transfer-differences','transfers-clipboard','tools','browse','workflows-22','light-update','maintenance-packages')][string]$Scenario='full',
+    [ValidateSet('full','drive','administrator','maintenance','performance-adoption','performance','performance-ui','performance-analysis','performance-timeline','performance-native','network','settings','downloads','office','office-extraction','office-reference','office-fallback','office-formats','photo-core','vector-core','fig-core','pdf-core','policies','formats','runtime','sizes','space','space-entry','space-refresh','space-ui','indexed-sizes','live-indexed-sizes','index-service','content-index','content-live','existing','pdf','ebook','modes','preview-selection','shortcuts','missing-tabs','browse-120','icons','menus','menus-ui','menus-properties','menus-shell','jump-lists','windows','transfers','transfer-progress','transfer-differences','transfers-clipboard','tools','browse','workflows-22','light-update','maintenance-packages','thermals','lights','automations','other-pcs')][string]$Scenario='full',
     [string]$MenuDesktop,
     [string]$FixtureSource,
     [string]$MediaInputs,
@@ -11,6 +11,10 @@ param(
     [string]$EbookLibrary,
     # Design review only: a folder the network scenario renders its screens into.
     [string]$NetworkCapture,
+    # THERM: the published hardware service, run in console mode on a test pipe with a scratch data folder.
+    [string]$HardwareService,
+    # DL: the built downloads service (pathweft-downloadd.exe) for the downloads scenario.
+    [string]$DownloadsService,
     [switch]$WithoutMediaInfo
 )
 $ErrorActionPreference='Stop'
@@ -55,6 +59,26 @@ if($NetworkCapture){$start.Environment['PATHWEFT_NETWORK_CAPTURE']=[IO.Path]::Ge
 if($MediaInputs){$start.Environment['PATHWEFT_SPECIALIST_MEDIA_INPUTS']=[IO.Path]::GetFullPath($MediaInputs)}
 if($Scenario -eq 'browse'){$start.Environment['PATHWEFT_RCLONE']=(Get-Command rclone -CommandType Application -ErrorAction Stop|Select-Object -First 1).Source}
 if($Scenario -eq 'performance-native'){$start.Environment['PATHWEFT_PERFORMANCE_LOAD']=Join-Path (Split-Path -Parent $MenuDesktop) 'PerformanceLoad.exe'}
+if($Scenario -in 'thermals','lights'){
+    if(!$HardwareService -or !(Test-Path -LiteralPath $HardwareService -PathType Leaf)){throw 'The published hardware service (pathweft-hardwared.exe) is required.'}
+    $id=[guid]::NewGuid().ToString('N')
+    $start.Environment['PATHWEFT_VERIFY_HARDWARE_EXE']=[IO.Path]::GetFullPath($HardwareService)
+    $start.Environment['PATHWEFT_VERIFY_HARDWARE_PIPE']='Pathweft.Hardware.Verify.'+$id
+    $start.Environment['PATHWEFT_VERIFY_THRM_PIPE']='THRM-Verify-'+$id
+    $start.Environment['PATHWEFT_VERIFY_HARDWARE_DATA']=Join-Path $run 'hardware-data'
+}
+if($Scenario -eq 'other-pcs'){
+    if(!$HardwareService -or !(Test-Path -LiteralPath $HardwareService -PathType Leaf)){throw 'The published hardware service (pathweft-hardwared.exe) is required.'}
+    $start.Environment['PATHWEFT_VERIFY_HARDWARE_EXE']=[IO.Path]::GetFullPath($HardwareService)
+}
+if($Scenario -eq 'downloads'){
+    if(!$DownloadsService -or !(Test-Path -LiteralPath $DownloadsService -PathType Leaf)){throw 'The built downloads service (pathweft-downloadd.exe) is required.'}
+    [IO.File]::WriteAllText((Join-Path $profile '.downloads-scenario-owned'),$run)
+    $start.ArgumentList.Clear()
+    $start.ArgumentList.Add('--verify-downloads')
+    $start.ArgumentList.Add((Join-Path $run 'results.json'))
+    $start.Environment['PATHWEFT_DOWNLOADD']=[IO.Path]::GetFullPath($DownloadsService)
+}
 if($Scenario -eq 'existing'){
     if(!$MediaInputs){throw 'Actual SDR/audio/DV fixture inventory required.'}
     $start.Environment['PATHWEFT_MEDIA113_INPUTS']=[IO.Path]::GetFullPath($MediaInputs)

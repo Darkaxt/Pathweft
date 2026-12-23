@@ -103,14 +103,35 @@ internal static class StartMenuSettings
         }
     }
 
-    /// "Copy from StartAllBack": every value taken from StartAllBack and Windows again.
-    internal static void CopyFromStartAllBack()
+    /// PC-09: true only when StartAllBack's own registry key has at least one recognized setting (or custom folders).
+    internal static bool HasStartAllBackSettings(string keyPath = null, bool includeCustomFolders = true)
     {
-        lock (gate) Write(FromStartAllBack());
+        using var k = Registry.CurrentUser.OpenSubKey(keyPath ?? StartMenuOptions.Key);
+        if (k != null)
+        {
+            foreach (var name in StartAllBackNames.Concat(StartMenuOptions.Items.Select(i => i.Name)))
+            {
+                var value = k.GetValue(name);
+                if (value is int || (value is string && name == "AlterStyle")) return true;
+            }
+        }
+        return includeCustomFolders && keyPath == null && StartMenuItems.StartAllBackCustomFolders().Count > 0;
+    }
+
+    /// "Copy from StartAllBack": every value taken from StartAllBack and Windows again.
+    /// PC-09: returns false and leaves startmenu.txt untouched byte-for-byte when StartAllBack's settings are absent.
+    internal static bool CopyFromStartAllBack(string keyPath = null, string advancedKeyPath = null, bool includeCustomFolders = true)
+    {
+        lock (gate)
+        {
+            if (!HasStartAllBackSettings(keyPath, includeCustomFolders)) return false;
+            Write(FromStartAllBack(keyPath, advancedKeyPath, includeCustomFolders));
+            return true;
+        }
     }
 
     /// StartAllBack's and Windows' current values; absent ones are left out.
-    internal static Dictionary<string, string> FromStartAllBack()
+    internal static Dictionary<string, string> FromStartAllBack(string keyPath = null, string advancedKeyPath = null, bool includeCustomFolders = true)
     {
         var values = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
         void From(string key, IEnumerable<string> names)
@@ -124,10 +145,13 @@ internal static class StartMenuSettings
                     case string s when name == "AlterStyle": values[name] = s; break;
                 }
         }
-        From(StartMenuOptions.Key, StartAllBackNames.Concat(StartMenuOptions.Items.Select(i => i.Name)));
-        From(StartMenuOptions.AdvancedKey, AdvancedNames);
-        var folders = StartMenuItems.StartAllBackCustomFolders();
-        if (folders.Count > 0) values[CustomFoldersName] = string.Join("|", folders);
+        From(keyPath ?? StartMenuOptions.Key, StartAllBackNames.Concat(StartMenuOptions.Items.Select(i => i.Name)));
+        From(advancedKeyPath ?? StartMenuOptions.AdvancedKey, AdvancedNames);
+        if (includeCustomFolders && keyPath == null)
+        {
+            var folders = StartMenuItems.StartAllBackCustomFolders();
+            if (folders.Count > 0) values[CustomFoldersName] = string.Join("|", folders);
+        }
         return values;
     }
 

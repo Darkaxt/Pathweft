@@ -21,40 +21,103 @@ internal sealed record FileNote(string[] Tags,int Rating,string Comment)
 
 internal static class FileNotes
 {
-    static string FilePath=>Path.Combine(Settings.Dir,"notes.sqlite");
+    static string FilePath=>filePathOverride??Path.Combine(Settings.Dir,"notes.sqlite");
+    static string filePathOverride;
     static readonly object gate=new();
     static Dictionary<string,(FileNote Note,ulong Volume,string Id)> notes;
+    static Dictionary<string,List<string>> byInsensitive;
     static List<string> stale=new();
     /// A note changed (path), or null after a reload/heal: panes refresh the cells they show.
     internal static event Action<string> Changed;
 
+    internal static void SetFilePathForTests(string path){lock(gate){filePathOverride=path;notes=null;byInsensitive=null;stale=new();}}
+
     static SqliteConnection Open()
     {
-        SqliteRuntime.Ensure();Directory.CreateDirectory(Settings.Dir);
+        SqliteRuntime.Ensure();Directory.CreateDirectory(Path.GetDirectoryName(FilePath));
         var db=new SqliteConnection(new SqliteConnectionStringBuilder{DataSource=FilePath,Mode=SqliteOpenMode.ReadWriteCreate,Pooling=false}.ToString());db.Open();
         using var setup=db.CreateCommand();
-        setup.CommandText="CREATE TABLE IF NOT EXISTS notes(path TEXT PRIMARY KEY COLLATE NOCASE,volume INTEGER NOT NULL DEFAULT 0,fileid TEXT,tags TEXT NOT NULL DEFAULT '',rating INTEGER NOT NULL DEFAULT 0,comment TEXT NOT NULL DEFAULT ''); CREATE INDEX IF NOT EXISTS notes_identity ON notes(volume,fileid);";
-        setup.ExecuteNonQuery();return db;
+        // PC-05: exact-case PRIMARY KEY so case siblings in case-sensitive folders stay apart.
+        // Identical columns and index so older Pathweft (1.1.265) can still open the database.
+        setup.CommandText="CREATE TABLE IF NOT EXISTS notes(path TEXT PRIMARY KEY,volume INTEGER NOT NULL DEFAULT 0,fileid TEXT,tags TEXT NOT NULL DEFAULT '',rating INTEGER NOT NULL DEFAULT 0,comment TEXT NOT NULL DEFAULT ''); CREATE INDEX IF NOT EXISTS notes_identity ON notes(volume,fileid);";
+        setup.ExecuteNonQuery();
+        MigrateCaseSensitivePrimaryKey(db);
+        return db;
+    }
+    static void MigrateCaseSensitivePrimaryKey(SqliteConnection db)
+    {
+        using var check=db.CreateCommand();
+        check.CommandText="SELECT sql FROM sqlite_master WHERE type='table' AND name='notes'";
+        if(check.ExecuteScalar() is not string sql||sql.IndexOf("COLLATE NOCASE",StringComparison.OrdinalIgnoreCase)<0)return;
+        using var tx=db.BeginTransaction();
+        using var cmd=db.CreateCommand();
+        cmd.Transaction=tx;
+        cmd.CommandText="""
+            CREATE TABLE notes_pc05(path TEXT PRIMARY KEY,volume INTEGER NOT NULL DEFAULT 0,fileid TEXT,tags TEXT NOT NULL DEFAULT '',rating INTEGER NOT NULL DEFAULT 0,comment TEXT NOT NULL DEFAULT '');
+            INSERT OR REPLACE INTO notes_pc05(path,volume,fileid,tags,rating,comment) SELECT path,volume,fileid,tags,rating,comment FROM notes;
+            DROP TABLE notes;
+            ALTER TABLE notes_pc05 RENAME TO notes;
+            CREATE INDEX IF NOT EXISTS notes_identity ON notes(volume,fileid);
+            """;
+        cmd.ExecuteNonQuery();
+        tx.Commit();
+    }
+    static void AddIndex(string path)
+    {
+        if(!byInsensitive.TryGetValue(path,out var list))byInsensitive[path]=list=new();
+        if(!list.Contains(path,StringComparer.Ordinal))list.Add(path);
+    }
+    static void RemoveIndex(string path)
+    {
+        if(!byInsensitive.TryGetValue(path,out var list))return;
+        list.Remove(path);
+        if(list.Count==0)byInsensitive.Remove(path);
     }
     static void Load()
     {
         if(notes!=null)return;
-        notes=new(StringComparer.OrdinalIgnoreCase);
+        notes=new(StringComparer.Ordinal);
+        byInsensitive=new(StringComparer.OrdinalIgnoreCase);
         if(!File.Exists(FilePath))return;
         try
         {
             using var db=Open();using var read=db.CreateCommand();read.CommandText="SELECT path,volume,fileid,tags,rating,comment FROM notes";
             using var r=read.ExecuteReader();
-            while(r.Read())notes[r.GetString(0)]=(new FileNote(FileNote.SplitTags(r.GetString(3)),r.GetInt32(4),r.GetString(5)),(ulong)r.GetInt64(1),r.IsDBNull(2)?null:r.GetString(2));
+            while(r.Read())
+            {
+                string p=r.GetString(0);
+                notes[p]=(new FileNote(FileNote.SplitTags(r.GetString(3)),r.GetInt32(4),r.GetString(5)),(ulong)r.GetInt64(1),r.IsDBNull(2)?null:r.GetString(2));
+                AddIndex(p);
+            }
         }
         catch(SqliteException){}
+    }
+    static string ResolveKey(string path)
+    {
+        if(notes.ContainsKey(path))return path;
+        // PC-05: look in byInsensitive first; only ask FolderCaseSensitivity when another spelling exists.
+        // Unknown (null) ignores case as before so network drives keep working.
+        if(byInsensitive.TryGetValue(path,out var matches)&&matches.Count==1
+            &&FolderCaseSensitivity.IsCaseSensitive(Path.GetDirectoryName(path))!=true)
+            return matches[0];
+        return path;
     }
     internal static bool Any{get{lock(gate){Load();return notes.Count>0;}}}
     /// In memory only: cheap enough for every cell and every live-filter keystroke.
     internal static FileNote Find(string path)
     {
         if(path==null)return null;
-        lock(gate){Load();return notes.Count>0&&notes.TryGetValue(path,out var hit)?hit.Note:null;}
+        lock(gate)
+        {
+            Load();
+            if(notes.Count==0)return null;
+            if(notes.TryGetValue(path,out var hit))return hit.Note;
+            if(byInsensitive.TryGetValue(path,out var matches)&&matches.Count==1
+                &&FolderCaseSensitivity.IsCaseSensitive(Path.GetDirectoryName(path))!=true
+                &&notes.TryGetValue(matches[0],out var folded))
+                return folded.Note;
+            return null;
+        }
     }
     internal static void Set(string path,FileNote note)
     {
@@ -62,17 +125,19 @@ internal static class FileNotes
         lock(gate)
         {
             Load();
+            string key=ResolveKey(path);
             using var db=Open();using var write=db.CreateCommand();
-            write.Parameters.AddWithValue("$path",path);
-            if(note==null||note.Empty){write.CommandText="DELETE FROM notes WHERE path=$path";notes.Remove(path);}
+            write.Parameters.AddWithValue("$path",key);
+            if(note==null||note.Empty){write.CommandText="DELETE FROM notes WHERE path=$path";notes.Remove(key);RemoveIndex(key);}
             else
             {
                 write.CommandText="INSERT INTO notes(path,volume,fileid,tags,rating,comment) VALUES($path,$volume,$id,$tags,$rating,$comment) ON CONFLICT(path) DO UPDATE SET volume=$volume,fileid=$id,tags=$tags,rating=$rating,comment=$comment";
                 write.Parameters.AddWithValue("$volume",(long)volume);write.Parameters.AddWithValue("$id",(object)id??DBNull.Value);
                 write.Parameters.AddWithValue("$tags",note.TagText);write.Parameters.AddWithValue("$rating",Math.Clamp(note.Rating,0,5));write.Parameters.AddWithValue("$comment",note.Comment??"");
-                notes[path]=(note with{Rating=Math.Clamp(note.Rating,0,5)},volume,id);
+                notes[key]=(note with{Rating=Math.Clamp(note.Rating,0,5)},volume,id);
+                AddIndex(key);
             }
-            write.ExecuteNonQuery();stale.Remove(path);
+            write.ExecuteNonQuery();stale.Remove(key);
         }
         Changed?.Invoke(path);
     }
@@ -100,9 +165,11 @@ internal static class FileNotes
                 using var db=Open();
                 foreach(var (from,to) in moved)
                 {
-                    if(!notes.Remove(from,out var record)||notes.ContainsKey(to))continue;notes[to]=record;
+                    string fromKey=ResolveKey(from);
+                    if(!notes.Remove(fromKey,out var record)||notes.ContainsKey(to))continue;
+                    RemoveIndex(fromKey);notes[to]=record;AddIndex(to);
                     using var update=db.CreateCommand();update.CommandText="UPDATE notes SET path=$to WHERE path=$from";
-                    update.Parameters.AddWithValue("$to",to);update.Parameters.AddWithValue("$from",from);update.ExecuteNonQuery();
+                    update.Parameters.AddWithValue("$to",to);update.Parameters.AddWithValue("$from",fromKey);update.ExecuteNonQuery();
                 }
             }
             stale=gone;
@@ -118,8 +185,9 @@ internal static class FileNotes
             Load();using var db=Open();
             foreach(var path in stale.Where(path=>!Exists(path)))
             {
-                using var delete=db.CreateCommand();delete.CommandText="DELETE FROM notes WHERE path=$path";delete.Parameters.AddWithValue("$path",path);
-                removed+=delete.ExecuteNonQuery();notes.Remove(path);
+                string key=ResolveKey(path);
+                using var delete=db.CreateCommand();delete.CommandText="DELETE FROM notes WHERE path=$path";delete.Parameters.AddWithValue("$path",key);
+                removed+=delete.ExecuteNonQuery();notes.Remove(key);RemoveIndex(key);
             }
             stale=new();
         }

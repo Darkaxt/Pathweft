@@ -74,6 +74,10 @@ public partial class MainWindow : Window
         if (Settings.Profile == null) StartUpdateChecks();
 
         PaneView.ExportArchive = ExportArchiveItems; // drag out of an archive: extracted through Transfers, as Ctrl+C is
+        // Archive copies handed to other apps are released once stale and unused: at start, then every hour.
+        var archiveSweep = new System.Windows.Threading.DispatcherTimer(System.Windows.Threading.DispatcherPriority.ApplicationIdle) { Interval = TimeSpan.FromHours(1) };
+        archiveSweep.Tick += (_, _) => SweepArchiveCopies();
+        Loaded += (_, _) => { SweepArchiveCopies(); archiveSweep.Start(); };
         foreach (var p in new[] { Left, Right })
         {
             p.Activated += () => SetActive(p);
@@ -199,40 +203,6 @@ public partial class MainWindow : Window
         };
     }
 
-    // Acrylic behind the whole window (Branding → Aplicatii, WPF section).
-    [DllImport("dwmapi.dll")] static extern int DwmSetWindowAttribute(IntPtr h, int attr, ref int val, int size);
-    [DllImport("dwmapi.dll")] static extern int DwmExtendFrameIntoClientArea(IntPtr h, ref Margins m);
-    struct Margins { public int L, R, T, B; }
-    [DllImport("user32.dll")] static extern uint SendInput(uint count, byte[] inputs, int size);
-
-    // Windows only lets a window it didn't see clicked come to the front if its process has just had
-    // input. An empty mouse event is input and does nothing else (PowerToys does the same). The Alt tap
-    // used before could reach this window once it was already in front, and the next Space then opened
-    // its system menu instead of Quick View.
-    void TakeForeground()
-    {
-        int size = IntPtr.Size == 8 ? 40 : 28; // one INPUT; all zero = a mouse event that moves nothing
-        SendInput(1, new byte[size], size);
-        SetForegroundWindow(new WindowInteropHelper(this).Handle);
-    }
-    [DllImport("user32.dll")] static extern bool SetForegroundWindow(IntPtr hwnd);
-
-    public static void ApplyAcrylic(Window w)
-    {
-        var hwnd = new WindowInteropHelper(w).Handle;
-        // Default is opaque black: partial-alpha pixels would be composed over it and look muddy.
-        HwndSource.FromHwnd(hwnd).CompositionTarget.BackgroundColor = Colors.Transparent;
-        var m = new Margins { L = -1, R = -1, T = -1, B = -1 };
-        DwmExtendFrameIntoClientArea(hwnd, ref m);
-        int dark = Appearance.Light ? 0 : 1, backdrop = Appearance.Native ? 1 : Settings.Backdrop;
-        DwmSetWindowAttribute(hwnd, 20, ref dark, sizeof(int));     // dark title bar
-        DwmSetWindowAttribute(hwnd, 38, ref backdrop, sizeof(int)); // DWMWA_SYSTEMBACKDROP_TYPE: 1 none, 2 mica, 3 acrylic
-        w.Activated+=Appearance.FrameActivityChanged;
-        w.Deactivated+=Appearance.FrameActivityChanged;
-        Appearance.ApplyFrame(w,w.IsActive);
-    }
-
-    // Sync apps announce status changes through SHChangeNotify ("this item's icon changed"), which is
     // how Explorer's badges update live. We listen for the same notices and let the panes re-ask.
     const int WM_SHELLNOTIFY = 0x0400 + 0x51; // WM_USER-based, private to this window
     const int SHCNE_ATTRIBUTES = 0x800, SHCNE_UPDATEDIR = 0x1000, SHCNE_UPDATEITEM = 0x2000;
@@ -272,126 +242,6 @@ public partial class MainWindow : Window
     [DllImport("shell32.dll")] static extern bool SHChangeNotification_Unlock(IntPtr lk);
     [DllImport("shell32.dll", CharSet = CharSet.Unicode)] static extern bool SHGetPathFromIDListEx(IntPtr pidl, System.Text.StringBuilder path, int cch, int flags);
     [DllImport("shell32.dll")] static extern int SHGetSpecialFolderLocation(IntPtr hwnd, int folder, out IntPtr pidl);
-
-    // Appearance lives in Settings; this applies it to a window.
-    /// The background picture, read once per path: the opacity slider re-applies the appearance on
-    /// every step. Decoded at most 2560 px wide, enough for a window and far less memory than a photo.
-    static string bgPath;
-    static ImageSource bgImage;
-    static ImageSource BackgroundPicture(string path)
-    {
-        if (path == bgPath) return bgImage;
-        bgPath = path; bgImage = null;
-        if (path == "" || !File.Exists(path)) return null;
-        try
-        {
-            var b = new System.Windows.Media.Imaging.BitmapImage();
-            b.BeginInit();
-            b.UriSource = new Uri(path);
-            b.CacheOption = System.Windows.Media.Imaging.BitmapCacheOption.OnLoad; // the file is not kept open
-            b.DecodePixelWidth = 2560;
-            b.EndInit();
-            b.Freeze();
-            bgImage = b;
-        }
-        catch (Exception ex) when (ex is IOException or NotSupportedException or UnauthorizedAccessException or ArgumentException) { } // not a picture after all
-        return bgImage;
-    }
-
-    public static Brush Tint() => Appearance.WindowBrush();
-
-    public static void SetBackdrop(Window w)
-    {
-        var h = new WindowInteropHelper(w).Handle;
-        if (h == IntPtr.Zero) return;
-        int b = Appearance.Native ? 1 : Settings.Backdrop;
-        DwmSetWindowAttribute(h, 38, ref b, sizeof(int));
-        int dark = Appearance.Light ? 0 : 1;
-        DwmSetWindowAttribute(h, 20, ref dark, sizeof(int));
-        Appearance.ApplyFrame(w,w.IsActive);
-    }
-
-    public void ApplyAppearance()
-    {
-        Appearance.Apply();
-        Root.Background = Tint();
-        SidebarPanel.Background=Appearance.Native?Brushes.Transparent:Hex("#40000000");
-        UpdateSidebarFade();
-        SetBackdrop(this);
-        Application.Current.Resources["ItemTips"] = Settings.ItemTips; // the rows' tooltips (App.xaml)
-        if (quick != null) SetBackdrop(quick);
-        EditorWindow.AccentChanged();
-        ApplyAccent();
-        Application.Current.Resources["RowPad"] = new Thickness(4, Settings.RowPad, 4, Settings.RowPad);
-        // Scaling the whole window rather than each font: sizes are set in many places, and icons,
-        // rows and buttons have to grow with the text or it gets clipped.
-        Root.LayoutTransform = Settings.TextScale > 1 ? new ScaleTransform(Settings.TextScale, Settings.TextScale) : null;
-        SidebarPanel.LayoutTransform = Settings.SidebarScale != 1 ? new ScaleTransform(Settings.SidebarScale, Settings.SidebarScale) : null;
-        Left.ApplyScales(); Right.ApplyScales();
-        Left.RefreshAppearance(); Right.RefreshAppearance();
-        ApplyPreviewAppearance();
-        UpdateCommandStates();
-        ApplyArchiveAppearance();
-        BgImage.Source = BackgroundPicture(Settings.BackgroundImage);
-        BgLayer.Visibility = !Appearance.Native && BgImage.Source != null ? Visibility.Visible : Visibility.Collapsed;
-        BgLayer.Opacity = Settings.ImageOpacity / 100;
-        // a blur fades towards transparent at the picture's edges, so the picture is made larger by
-        // the radius and the overflow clipped
-        BgImage.Effect = Settings.ImageBlur > 0 ? new System.Windows.Media.Effects.BlurEffect { Radius = Settings.ImageBlur, KernelType = System.Windows.Media.Effects.KernelType.Gaussian } : null;
-        BgImage.Margin = new Thickness(-Settings.ImageBlur);
-        BgShade.Fill = Settings.ImageBrightness < 0 ? Brushes.Black : Brushes.White;
-        BgShade.Opacity = Math.Abs(Settings.ImageBrightness) / 100;
-        // the pane edge is painted by hand, so a new accent has to be painted on by hand
-        Left.SetActive(active == Left); Right.SetActive(active == Right);
-    }
-
-    /// Replaces the four accent brushes, at their four transparencies. WPF freezes brushes declared in
-    /// XAML, so the colour cannot be changed in place — the resource itself is swapped, and everything
-    /// that asks for it with a DynamicResource repaints. Selection, bars, the active pane's edge.
-    public static void ApplyAccent()
-    {
-        var c = AccentColor;
-        Shade("Accent", 0xFF); Shade("AccentEdge", 0xA6); Shade("AccentSoft", 0x45);
-        var (fill, text) = Appearance.Selection(c);
-        Put("AccentSelect", fill); Put("AccentSelectText", text);
-        void Shade(string key, byte alpha)
-        {
-            // "Accent" itself is the solid fill for bars and must stay opaque; the tints follow the slider.
-            if (key != "Accent") alpha = (byte)Math.Clamp(alpha * Settings.AccentStrength, 12, 255);
-            Put(key, Color.FromArgb(alpha, c.R, c.G, c.B));
-        }
-        static void Put(string key, Color color)
-        {
-            Appearance.SetBrush(key,color);
-        }
-    }
-
-    /// The selection fill and the text on it. The fill is the accent tint laid on a dark ground (#181A20) and
-    /// opaque: a see-through one took on whatever the glass showed behind it, and over a bright wallpaper the
-    /// selected name washed out. The ground was the panes' surface (#2C2E35) until 1.0.38; on it the default
-    /// accent gave a mid blue (#3A5990, 6.97:1) on which white still read as grey. The text is white, or black
-    /// where black reads better (a light accent at a high strength); one of the two always reaches 4.5:1 (WCAG AA).
-    internal static (Color Fill, Color Text) Selection(Color accent, double strength)
-    {
-        double a = Math.Clamp(0x73 * strength, 12, 255) / 255;
-        byte Mix(byte x, byte ground) => (byte)Math.Round(x * a + ground * (1 - a));
-        var fill = Color.FromRgb(Mix(accent.R, 0x18), Mix(accent.G, 0x1A), Mix(accent.B, 0x20));
-        return (fill, Contrast(Colors.White, fill) >= Contrast(Colors.Black, fill) ? Colors.White : Colors.Black);
-    }
-
-    /// WCAG contrast ratio of two opaque colours, 1 to 21.
-    internal static double Contrast(Color x, Color y)
-    {
-        static double Lum(Color c)
-        {
-            static double Lin(byte v) { var s = v / 255.0; return s <= 0.04045 ? s / 12.92 : Math.Pow((s + 0.055) / 1.055, 2.4); }
-            return 0.2126 * Lin(c.R) + 0.7152 * Lin(c.G) + 0.0722 * Lin(c.B);
-        }
-        double lx = Lum(x), ly = Lum(y);
-        return (Math.Max(lx, ly) + 0.05) / (Math.Min(lx, ly) + 0.05);
-    }
-
-    public static Color AccentColor => Appearance.Accent;
 
     public void RefreshPanes()
     {
@@ -470,42 +320,6 @@ public partial class MainWindow : Window
     }
     void WhatsNew_Click(object s, RoutedEventArgs e) => OpenWhatsNew();
 
-    /// An open Settings, Help, What's new or update offer to the front. Activate alone leaves a window minimized to the taskbar
-    /// where it is, so the gear did nothing then (1.0.48 report).
-    static void Bring(Window w)
-    {
-#if DEBUG
-        if(HiddenTrialPresentation.SuppressFocus(w))return;
-#endif
-        if (w.WindowState == WindowState.Minimized) SystemCommands.RestoreWindow(w); // as its taskbar button does: maximized again if it was
-        w.Activate();
-    }
-
-    SettingsWindow settingsWindow;
-    void OpenSettings()
-    {
-        if (settingsWindow != null) { Bring(settingsWindow); return; }
-        settingsWindow = new SettingsWindow(this);
-        settingsWindow.Closed += (_, _) => settingsWindow = null;
-        settingsWindow.Show();
-    }
-    void Settings_Click(object s, RoutedEventArgs e) => OpenSettings();
-    internal void OpenStorageSettings()
-    {
-        OpenSettings();
-        settingsWindow.SelectStorage();
-    }
-
-    HelpWindow helpWindow;
-    internal void OpenHelp()
-    {
-        if (helpWindow != null) { Bring(helpWindow); return; }
-        helpWindow = new HelpWindow(this);
-        helpWindow.Closed += (_, _) => helpWindow = null;
-        helpWindow.Show();
-    }
-    void Help_Click(object s, RoutedEventArgs e) => OpenHelp();
-
     // Both entry points share the visible checker and the same in-flight task.
     async void CheckUpdates_Click(object s, RoutedEventArgs e)
     {
@@ -520,112 +334,6 @@ public partial class MainWindow : Window
     // A second launch sent us a folder → new tab in the active pane; a file → its folder, with the file selected
     // and the keyboard on it (PaneView.Navigate selects once the folder is read). Sent nothing (Win+E, Start menu,
     // taskbar) → just bring the existing window to the front, like switching to it.
-    public void OpenFromOutside(string path)
-    {
-#if DEBUG
-        if(S8ShellTrial.Enabled&&path=="--s8-close"){Quit();return;}
-#endif
-        if (startHidden) FinishHiddenStart(); // opened before the sign-in start finished drawing
-        // SAB-09: a Start menu result previewed with Space: the preview window alone comes to the front
-        if (path != null && path.StartsWith(PreviewRequest, StringComparison.Ordinal)) { PreviewFound(path[PreviewRequest.Length..]); return; }
-        if (!IsVisible) Show(); // hidden to the notification area
-        if (!string.IsNullOrEmpty(path)) OpenPath(active, path);
-#if DEBUG
-        if(S8ShellTrial.Enabled){CaptureShellRequest(path);return;}
-        if(HiddenTrialPresentation.SuppressFocus(this))return;
-#endif
-        if (WindowState == WindowState.Minimized) WindowState = WindowState.Normal;
-        // Win+E arrives straight from the agent now, which can't pass on the right to take focus (a
-        // process started only to relay it could, at ~175 ms a press).
-        TakeForeground();
-        // a brief Topmost flip gets the window above others even when Windows refuses a plain Activate
-        Topmost = true; Topmost = false;
-        Activate();
-        active.FocusList();
-    }
-
-    /// SAB-06: "?search=<text>" opens a new This PC tab searching the index for the text.
-    internal const string SearchRequest = "?search=";
-    /// SAB-09: the Start menu's See more results with its match toggles on: "?search-match=<flags>;<text>".
-    internal const string MatchedSearchRequest = "?search-match=";
-    /// SAB-09: Space on a Start menu search result: "?preview=<path>" shows it in Pathweft's preview window.
-    internal const string PreviewRequest = "?preview=";
-    internal static string SearchRequestFor(string text, FileExplorer.Search.SearchMatchOptions match) =>
-        match == FileExplorer.Search.SearchMatchOptions.None ? SearchRequest + text : MatchedSearchRequest + (int)match + ";" + text;
-
-    /// A folder opens as a new tab; a file opens its folder with the file selected — what "show in
-    /// folder" asks for (the agent passes those on from Explorer windows other programs open). A folder
-    /// already open in a tab, in either pane, is switched to instead of opened twice.
-    void OpenPath(PaneView pane, string path)
-    {
-        // SAB-06 (S6b): the Start menu's Computer and "See more results" ('?' is never in a path)
-        if (path == PaneView.ThisPC) { pane.NewStartTab(); SetActive(pane); return; }
-        if (path.StartsWith(SearchRequest, StringComparison.Ordinal))
-        {
-            pane.NewStartTab(); SetActive(pane);
-            if (path.Length > SearchRequest.Length) pane.Search(path[SearchRequest.Length..]);
-            return;
-        }
-        if (path.StartsWith(MatchedSearchRequest, StringComparison.Ordinal))
-        {
-            var rest = path[MatchedSearchRequest.Length..];
-            int semi = rest.IndexOf(';');
-            if (semi <= 0 || !int.TryParse(rest[..semi], out int flags)) return;
-            pane.NewStartTab(); SetActive(pane);
-            if (rest.Length > semi + 1) pane.SearchMatching(rest[(semi + 1)..], (FileExplorer.Search.SearchMatchOptions)(flags & 15));
-            return;
-        }
-        // at a first start the window is shown first, so the preview opens over it
-        if (path.StartsWith(PreviewRequest, StringComparison.Ordinal))
-        {
-            var target = path[PreviewRequest.Length..];
-            Dispatcher.BeginInvoke(() => PreviewFound(target), System.Windows.Threading.DispatcherPriority.ApplicationIdle);
-            return;
-        }
-        string folder, select = null;
-        try
-        {
-            if (File.Exists(path)) { folder = Path.GetDirectoryName(Path.GetFullPath(path)); select = Path.GetFileName(path); }
-            else if (PaneView.IsRemote(path) || Directory.Exists(path)) folder = Path.GetFullPath(path);
-            else { Status.Text="Location unavailable: "+path;return; }
-        }
-        catch (Exception ex) when (ex is ArgumentException or NotSupportedException or PathTooLongException) { return; }
-        if (TabShowing(folder) is var (open, i))
-        {
-            open.ShowTab(i, select);
-            SetActive(open);
-            return;
-        }
-        pane.NewTab();
-        pane.Navigate(folder, select);
-    }
-
-    /// SAB-09: a file or folder the Start menu's search found, in the preview window (Space or Esc closes it). Owned by
-    /// the main window only while that is on screen, so a preview from the menu shows when Pathweft is hidden or minimized.
-    void PreviewFound(string target)
-    {
-        int missing = 0;
-        var entry = PaneView.MemberEntry(target, ref missing);
-        if (missing > 0) { if (IsVisible) Status.Text = entry.Message + ": " + target; return; }
-        InspectShellClass(active, entry, IsVisible && WindowState != WindowState.Minimized ? this : null, standalone: true);
-    }
-
-    /// A file found elsewhere in Pathweft (Find duplicates): its folder, with it selected, in the active pane.
-    internal void ShowFile(string path)
-    {
-        OpenPath(active, path);
-#if DEBUG
-        if (!HiddenTrialPresentation.Enabled)
-#endif
-        { active.FocusList(); Activate(); }
-    }
-
-    /// Find duplicates in this folder (and its subfolders, if asked in the window), in a window of its own.
-    void FindDuplicates(params string[] folders) => new DuplicatesWindow(this, folders).Show();
-
-    // An explicit Explorer action bypasses the default folder verb; no watcher takes it over.
-    static void OpenInExplorer(string arguments) => Process.Start("explorer.exe", arguments);
-
     void SidebarSplitter_DragCompleted(object s, System.Windows.Controls.Primitives.DragCompletedEventArgs e)
     {
         Settings.SidebarWidth = SidebarColumn.ActualWidth;
@@ -843,13 +551,23 @@ public partial class MainWindow : Window
         BuildQuickAccess();
     }
 
+    // CORE-50: which pins are gone is asked on a worker (a pinned folder can lie on a drive that is slow to answer).
+    HashSet<string> missingPins = new(StringComparer.OrdinalIgnoreCase);
+    async void CheckPins()
+    {
+        var pins = pinned.ToList();
+        var gone = await BrowsedPath.Soon(() => pins.Where(p => !PaneView.IsRemote(p) && !Directory.Exists(p)).ToHashSet(StringComparer.OrdinalIgnoreCase));
+        if (gone.SetEquals(missingPins)) return;
+        missingPins = gone;
+        BuildQuickAccess();
+    }
     void BuildQuickAccess()
     {
         QuickAccess.Children.Clear();
         foreach (var path in pinned)
         {
             var name = Path.GetFileName(path.TrimEnd('\\'));
-            var b = SideButton(PaneView.IsRemote(path) || Directory.Exists(path) ? "\uE718" : "\uE7BA", name == "" ? path : name, path); // pin / warning if gone
+            var b = SideButton(missingPins.Contains(path) ? "\uE7BA" : "\uE718", name == "" ? path : name, path); // pin / warning if gone
             void Move(int by) { int i = pinned.IndexOf(path); if (i + by >= 0 && i + by < pinned.Count) { pinned.RemoveAt(i); pinned.Insert(i + by, path); SaveQuickAccess(); } }
             (string, Action)[] own = { ("Move &up", () => Move(-1)), ("Move &down", () => Move(1)), ("&Remove from Quick access", () => { pinned.Remove(path); SaveQuickAccess(); }) };
             var menu = new ContextMenu();
@@ -860,7 +578,7 @@ public partial class MainWindow : Window
             // Settings → Right-click menu → Windows: Windows' menu for the folder, with these three on top (Rico, 1.0.53)
             b.PreviewMouseRightButtonUp += (_, e) =>
             {
-                if (!Settings.NativeMenu || !(PaneView.IsRemote(path) || Directory.Exists(path))) return;
+                if (!Settings.NativeMenu || missingPins.Contains(path)) return;
                 e.Handled = true;
                 ShellMenu.Show(this, Path.GetDirectoryName(path.TrimEnd('\\')) ?? path, new[] { path }, rename: false, top: own);
             };
@@ -876,6 +594,7 @@ public partial class MainWindow : Window
             QuickAccess.Children.Add(b);
         }
         QuickHint.Visibility = pinned.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
+        CheckPins();
     }
 
     void SaveQuickAccess()
@@ -1110,7 +829,7 @@ public partial class MainWindow : Window
         StatFolder.Text = unknown ? active.FolderTotal>0?Fmt(active.FolderTotal)+"+":"measuring…" : Fmt(active.FolderTotal);
         StatFolderSub.Text = $"{folders} folder{(folders == 1 ? "" : "s")} · {all.Count - folders} file{(all.Count - folders == 1 ? "" : "s")}"
                              + (unknown ? " · measuring…" : "");
-        var kinds = all.Where(e => e.DisplaySize > 0).GroupBy(e => e.KindColor).Select(g => (Color: g.Key, Bytes: g.Sum(e => e.DisplaySize)))
+        var kinds = all.Where(e => e.DisplaySize > 0 && !e.IsLinkFolder).GroupBy(e => e.KindColor).Select(g => (Color: g.Key, Bytes: g.Sum(e => e.DisplaySize)))
                        .OrderByDescending(k => k.Bytes).ToList();
         long total = kinds.Sum(k => k.Bytes);
         var signature = string.Join("|", kinds.Select(k => $"{k.Color}:{k.Bytes * 200 / Math.Max(1, total)}"));
@@ -1138,7 +857,8 @@ public partial class MainWindow : Window
         if (sel.Count > 0)
         {
             SelectionCard.Visibility=Visibility.Visible;
-            long bytes = sel.Sum(e => Math.Max(0, e.DisplaySize)), folder = active.FolderTotal;
+            // one row: its own size (a link folder's is the folder it points to); several: what they add to this folder
+            long bytes = sel.Count == 1 ? Math.Max(0, sel[0].DisplaySize) : sel.Sum(e => e.CountedSize), folder = active.FolderTotal;
             SelIcon.Text = "\uE8B3";
             SelTitle.Text = sel.Count == 1 ? "Selected" : $"{sel.Count} selected";
             SelValue.Text = sel.Any(e => e.DisplaySize == -1) ? (sel.Count == 1 ? "measuring…" : Fmt(bytes) + "+") : Fmt(bytes); // retain the last known number while refreshing
@@ -1746,7 +1466,7 @@ public partial class MainWindow : Window
         if (pattern != null) active.SelectMatching(pattern, select);
     }
 
-    void MkDir()
+    async void MkDir()
     {
         if (active.ArchiveRoot != null) { ArchiveNewFolder(active); return; }
         if (active.IsRemoteFolder) { active.RemoteNewFolder(); return; }
@@ -1762,11 +1482,12 @@ public partial class MainWindow : Window
         }
         else name = PromptDialog.Ask(this, "New folder", "Folder name", "New folder", "Create");
         if (name == null) return;
-        var path = Path.Combine(active.Dir, name);
-        bool existed = Directory.Exists(path);
-        if (Run(() => Directory.CreateDirectory(path)) && !existed)
+        var pane = active;
+        string dir = pane.Dir, path = Path.Combine(dir, name);
+        bool existed = false;
+        if (await RunSoon(() => { existed = Directory.Exists(path); Directory.CreateDirectory(path); }) && !existed)
             Remember($"new folder {name}", new UndoStep("rmdir", path)); // only while still empty
-        active.Navigate(active.Dir, name, record: false);
+        if (pane.Dir == dir) pane.Navigate(dir, name, record: false);
     }
 
     // BROWSE-11: New > Link… (and Create link… on an item): a symbolic link, hard link or junction in this folder.
@@ -1779,22 +1500,22 @@ public partial class MainWindow : Window
     }
 
     // Ctrl+N: pick a type (Explorer's own New list), then the name.
-    void NewFile()
+    async void NewFile()
     {
         if (active.ArchiveRoot != null) { ArchiveNewFile(active); return; }
         if (PaneView.IsVirtual(active.Dir)) return;
         var dialog = NewFileDialog.Ask(this, Templates());
         if (dialog == null) return;
         if (dialog.ChosenTemplate is { } template) { _ = CreateFromTemplate(template); return; }
-        string created = null;
-        Run(() => created = dialog.Create(active.Dir));
-        if (created == null) return;
-        var path = Path.Combine(active.Dir, created);
+        var pane = active;
+        string created = null, dir = pane.Dir;
+        if (!await RunSoon(() => created = dialog.Create(dir)) || created == null) return;
+        var path = Path.Combine(dir, created);
         Remember($"new file {created}", Made(path));
-        active.Navigate(active.Dir, created, record: false);
+        if (pane.Dir == dir) pane.Navigate(dir, created, record: false);
     }
 
-    void EditSelected()
+    async void EditSelected()
     {
         if (active.ArchiveRoot != null)
         {
@@ -1803,7 +1524,7 @@ public partial class MainWindow : Window
             else if (files.Count > 1) ArchiveEdit(active, files);
             return;
         }
-        foreach (var e in active.Selected.Where(x => !x.IsDir && !x.IsUp).Take(10)) EditorWindow.Open(e.Path);
+        foreach (var e in active.Selected.Where(x => !x.IsDir && !x.IsUp).Take(10).ToList()) await EditorWindow.OpenAsync(e.Path);
     }
 
     void Rename()
@@ -1824,16 +1545,18 @@ public partial class MainWindow : Window
         var renamed = Path.Combine(Path.GetDirectoryName(entry.Path), name);
         var released = ReleasePreviews(new[] { entry.Path }); // PREVIEW-42
         if (released != null) await released;
-        bool done = Run(() =>
+        string dir = pane.Dir;
+        long stamp = 0;
+        bool done = await RunSoon(() =>
             {
-                try { RenamePath(entry.Path, name); }
+                try { RenamePath(entry.Path, name); stamp = Ferry.Stamp(renamed); }
                 catch (Exception ex) when (ex is IOException or UnauthorizedAccessException && CloudVolumes.IsTresor(entry.Path))
                 { throw new IOException(CloudVolumes.TresorOwnerOnly + "\n\n" + ex.Message, ex); } // TRES-06
             });
         if (released != null) EndPreviewHold(new[] { entry.Path });
-        if (done) Remember($"rename to {name}", new UndoStep("rename", renamed, entry.Name, Ferry.Stamp(renamed)));
+        if (done) Remember($"rename to {name}", new UndoStep("rename", renamed, entry.Name, stamp));
         if (pane.InSearch) pane.Refresh();
-        else pane.Navigate(pane.Dir, name, record: false);
+        else if (pane.Dir == dir) pane.Navigate(dir, name, record: false);
     }
 
     /// Runs a file operation, shows its error if it fails, refreshes both panes. True when it worked.
@@ -1846,6 +1569,14 @@ public partial class MainWindow : Window
         Left.Refresh(); Right.Refresh();
         RefreshDrives();
         return ok;
+    }
+
+    /// CORE-50: the same for an operation on a drive that may answer late: it runs on a worker, and a quick one still ends at once.
+    async Task<bool> RunSoon(Action a)
+    {
+        var work = BrowsedPath.Soon(() => { a(); return true; });
+        await Task.WhenAny(work);
+        return Run(() => work.GetAwaiter().GetResult());
     }
 
     void OpenTerminal()
@@ -1892,11 +1623,19 @@ public partial class MainWindow : Window
         e.Handled = true;
     }
 
+    protected override void OnKeyDown(KeyEventArgs e)
+    {
+        base.OnKeyDown(e);
+        if(!e.Handled&&e.Key==Key.Escape&&maintenanceVisible&&maintenance?.Expanded==true){BackToFiles();e.Handled=true;}
+    }
+
     protected override void OnPreviewKeyDown(KeyEventArgs e)
     {
         if(AnalysisVisible)
         {
-            if(e.Key==Key.Escape){performance.Select(-1);e.Handled=true;}
+            // Audit issue 117: in an expanded Maintenance category Escape first closes its details (the table's own
+            // key handler), then goes back (OnKeyDown, once nothing inside took it).
+            if(e.Key==Key.Escape&&!(maintenanceVisible&&maintenance?.Expanded==true)){BackToFiles();e.Handled=true;}
             else base.OnPreviewKeyDown(e);
             return;
         }

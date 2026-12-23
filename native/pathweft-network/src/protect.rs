@@ -5,6 +5,9 @@
 //! every stored rule on or off without forgetting it. Rules kept from a
 //! GlassWire migration and folder blocks live in `rules` (migrate.rs,
 //! folders.rs); the switch covers their block rules, never an allow rule.
+//! NET-76: Allow on a program that Windows Firewall's default blocks adds
+//! Pathweft's own allow rule `Pathweft Protect a<app> <dir>`, kept in `rules`
+//! with origin `allow:<app>`; Block removes it before adding the block.
 
 use rusqlite::{Connection, OptionalExtension};
 use serde_json::{json, Value};
@@ -60,6 +63,14 @@ fn yes_no(on: bool) -> &'static str {
 
 fn add_args(rule: &str, dir: &str, path: &str, enable: bool) -> String {
     format!(r#"advfirewall firewall add rule name="{rule}" dir={dir} action=block program="{path}" enable={} description="Blocked in Pathweft Protect""#, yes_no(enable))
+}
+
+fn allow_args(rule: &str, dir: &str, path: &str) -> String {
+    format!(r#"advfirewall firewall add rule name="{rule}" dir={dir} action=allow program="{path}" enable=yes description="Allowed in Pathweft Protect""#)
+}
+
+pub fn allow_name(app: i64, dir: &str) -> String {
+    format!("Pathweft Protect a{app} {dir}")
 }
 
 fn delete_args(rule: &str) -> String {
@@ -145,6 +156,62 @@ pub fn list(conn: &Connection, runner: &dyn Runner) -> Result<Value, String> {
 
 /// `protect_set(app, dir, block)` on a writable connection.
 pub fn set(conn: &Connection, runner: &dyn Runner, app: i64, dir: &str, block: bool, now: i64) -> Result<Value, String> {
+    change(conn, runner, app, dir, block, false, now)
+}
+
+/// The program path of an ordinary app, for a firewall rule.
+fn program(conn: &Connection, app: i64, verb: &str) -> Result<String, String> {
+    let found: Option<(String, Option<String>)> = conn.query_row("SELECT kind, path FROM apps WHERE id=?1", [app], |r| Ok((r.get(0)?, r.get(1)?))).optional().map_err(err)?;
+    let Some((kind, path)) = found else {
+        return Err(format!("unknown app {app}"));
+    };
+    if kind != "app" {
+        return Err(format!("only ordinary apps can be {verb}; app {app} is of kind {kind}"));
+    }
+    let path = path.ok_or_else(|| format!("app {app} has no program path to {}", if verb == "blocked" { "block" } else { "allow" }))?;
+    check_path(&path)?;
+    Ok(path)
+}
+
+/// Removes Pathweft's allow rule for the app and direction, when it has one.
+fn remove_allow(conn: &Connection, runner: &dyn Runner, app: i64, dir: &str) -> Result<(), String> {
+    let rule = allow_name(app, dir);
+    let known: Option<i64> = conn.query_row("SELECT id FROM rules WHERE rule=?1", [&rule], |r| r.get(0)).optional().map_err(err)?;
+    if known.is_none() {
+        return Ok(());
+    }
+    let _ = runner.run(NETSH, &delete_args(&rule))?;
+    if present(runner, &rule) {
+        return Err(format!("the firewall rule {rule} is still present after deleting it"));
+    }
+    conn.execute("DELETE FROM rules WHERE rule=?1", [&rule]).map_err(err)?;
+    Ok(())
+}
+
+/// NET-76: Pathweft's allow rule, added after its block is gone; read back like a block.
+fn add_allow(conn: &Connection, runner: &dyn Runner, app: i64, dir: &str, now: i64) -> Result<Value, String> {
+    let path = program(conn, app, "allowed")?;
+    let rule = allow_name(app, dir);
+    let _ = runner.run(NETSH, &delete_args(&rule))?;
+    let code = runner.run(NETSH, &allow_args(&rule, dir, &path))?;
+    if code != 0 {
+        return Err(format!("netsh could not add the firewall rule {rule} (exit {code})"));
+    }
+    if !present(runner, &rule) {
+        let _ = runner.run(NETSH, &delete_args(&rule));
+        return Err(format!("the firewall rule {rule} was not found after adding it; removed it again"));
+    }
+    conn.execute(
+        "INSERT OR REPLACE INTO rules(rule, path, dir, action, profiles, origin, created) VALUES(?1, ?2, ?3, 'allow', 7, ?4, ?5)",
+        rusqlite::params![rule, path, dir, format!("allow:{app}"), now],
+    )
+    .map_err(err)?;
+    Ok(json!({"app": app, "dir": dir, "rule": rule, "path": path, "blocked": false, "allowed": true}))
+}
+
+/// `protect_set(app, dir, block, allow)`: block adds Pathweft's block (removing its allow first);
+/// unblock removes the block and, with `allow`, adds Pathweft's allow rule (NET-76).
+pub fn change(conn: &Connection, runner: &dyn Runner, app: i64, dir: &str, block: bool, allow: bool, now: i64) -> Result<Value, String> {
     if dir != "in" && dir != "out" {
         return Err("dir must be \"in\" or \"out\"".into());
     }
@@ -155,20 +222,16 @@ pub fn set(conn: &Connection, runner: &dyn Runner, app: i64, dir: &str, block: b
             return Err(format!("the firewall rule {rule} is still present after deleting it"));
         }
         conn.execute("DELETE FROM protect WHERE app=?1 AND dir=?2", rusqlite::params![app, dir]).map_err(err)?;
+        if allow {
+            return add_allow(conn, runner, app, dir, now);
+        }
         return Ok(json!({"app": app, "dir": dir, "rule": rule, "blocked": false}));
     }
-    let found: Option<(String, Option<String>)> = conn.query_row("SELECT kind, path FROM apps WHERE id=?1", [app], |r| Ok((r.get(0)?, r.get(1)?))).optional().map_err(err)?;
-    let Some((kind, path)) = found else {
-        return Err(format!("unknown app {app}"));
-    };
-    if kind != "app" {
-        return Err(format!("only ordinary apps can be blocked; app {app} is of kind {kind}"));
-    }
-    let path = path.ok_or_else(|| format!("app {app} has no program path to block"))?;
-    check_path(&path)?;
+    let path = program(conn, app, "blocked")?;
     if never_block(&path) {
         return Err(format!("{} is never blocked: Windows, Tailscale or Pathweft depend on it", file_name(&path)));
     }
+    remove_allow(conn, runner, app, dir)?;
     let on = protect_on(conn);
     // netsh allows several rules with one name; start from none.
     let _ = runner.run(NETSH, &delete_args(&rule))?;
@@ -326,6 +389,54 @@ pub mod tests {
         set(&s.conn, &f, a, "out", false, 101).unwrap();
         assert_eq!(f.calls.borrow()[0], netsh(delete_args(&rule_name(a, "out"))));
         assert_eq!(list(&s.conn, &f).unwrap()["rules"].as_array().unwrap().len(), 0);
+    }
+
+    #[test]
+    fn allow_adds_pathweft_allow_rule_and_block_replaces_it() {
+        let (s, a, _, svc) = setup("allow");
+        let f = Fake::default();
+        // delete ok, the block reads back gone, then the allow: delete, add, read back.
+        f.codes.borrow_mut().extend([0, 1]);
+        let r = change(&s.conn, &f, a, "in", false, true, 100).unwrap();
+        assert_eq!(r["allowed"], true, "{r}");
+        let allow = allow_name(a, "in");
+        assert_eq!(
+            *f.calls.borrow(),
+            vec![
+                netsh(delete_args(&rule_name(a, "in"))),
+                // The block is gone (show fails), then the allow is added and read back.
+                netsh(show_args(&rule_name(a, "in"))),
+                netsh(delete_args(&allow)),
+                netsh(allow_args(&allow, "in", r"C:\Tools\curl.exe")),
+                netsh(show_args(&allow)),
+            ]
+        );
+        assert!(f.calls.borrow()[3].contains("action=allow") && f.calls.borrow()[3].contains("Allowed in Pathweft Protect"));
+        let l = list(&s.conn, &f).unwrap();
+        assert_eq!(l["extra"][0]["rule"], allow);
+        assert_eq!(l["extra"][0]["action"], "allow");
+        assert_eq!(l["extra"][0]["origin"], format!("allow:{a}"));
+        // Protect's switch never touches an allow rule.
+        f.calls.borrow_mut().clear();
+        enable(&s.conn, &f, false).unwrap();
+        assert!(f.calls.borrow().iter().all(|c| !c.contains(&allow)));
+        // Block removes Pathweft's allow first, then adds the block.
+        f.calls.borrow_mut().clear();
+        f.codes.borrow_mut().extend([0, 1]);
+        change(&s.conn, &f, a, "in", true, false, 101).unwrap();
+        assert_eq!(f.calls.borrow()[0], netsh(delete_args(&allow)));
+        assert_eq!(f.calls.borrow()[1], netsh(show_args(&allow)));
+        let n: i64 = s.conn.query_row("SELECT COUNT(*) FROM rules WHERE origin LIKE 'allow:%'", [], |r| r.get(0)).unwrap();
+        assert_eq!(n, 0);
+        // A service has no program of its own to allow; reset sweeps the allow rules with the rest.
+        f.codes.borrow_mut().extend([0, 1]);
+        assert!(change(&s.conn, &f, svc, "in", false, true, 0).unwrap_err().contains("kind service"));
+        f.codes.borrow_mut().clear();
+        f.codes.borrow_mut().extend([0, 1]);
+        change(&s.conn, &f, a, "out", false, true, 102).unwrap();
+        f.calls.borrow_mut().clear();
+        reset(Some(&s.conn), &f);
+        assert!(f.calls.borrow().iter().any(|c| *c == netsh(delete_args(&allow_name(a, "out")))));
     }
 
     #[test]

@@ -7,13 +7,15 @@ import hashlib
 import json
 from pathlib import Path
 import re
+import sys
 import tarfile
 import pefile
 
-ROOT=Path(__file__).resolve().parents[1]
-cache=Path('D:/BuildCache/Pathweft/office/libreoffice')
+sys.path.insert(0,str(Path(__file__).resolve().parent))
+from libreoffice_pin import CACHE,EVIDENCE,PIN,ROOT,RUNTIME
+
 manifest=json.loads((ROOT/'vendor/Office/libreoffice-runtime-manifest.json').read_text())
-source=cache/'sources'/next(x['name'] for x in manifest['sources'] if x['name'].startswith('libreoffice-26.'))
+source=CACHE/'sources'/PIN['sources'][0]['name']
 selected={}
 with tarfile.open(source,'r|xz') as archive:
     for item in archive:
@@ -33,7 +35,7 @@ for name,value in values.items():
 imports=[]
 for file in manifest['files']:
     if Path(file['path']).suffix.lower() not in ('.dll','.exe','.bin','.pyd'):continue
-    path=cache/'runtime'/file['path']
+    path=RUNTIME/file['path']
     with path.open('rb') as stream:
         if stream.read(2)!=b'MZ':continue
     with pefile.PE(str(path),fast_load=True) as pe:
@@ -45,7 +47,7 @@ report=dict(version=manifest['sourceVersion'],sourceArchive=source.name,
     externalSources=records,peImports=imports,recipes=[dict(path=path,sha256=hashlib.sha256(data).hexdigest()) for path,data in sorted(selected.items())])
 output=ROOT/'vendor/Office/libreoffice-dependencies.json'
 output.write_text(json.dumps(report,indent=2)+'\n',encoding='utf-8')
-evidence=ROOT/'.local/evidence/2026-11-04-specialists/libreoffice-source-recipes'
+evidence=EVIDENCE/'libreoffice-source-recipes'
 for path,data in selected.items():
     target=evidence/path;target.parent.mkdir(parents=True,exist_ok=True);target.write_bytes(data)
 print(json.dumps(dict(peFiles=len(imports),externalBuildSources=len(records),missingHashes=[r for r in records if not r['sha256']],manifest=str(output))))

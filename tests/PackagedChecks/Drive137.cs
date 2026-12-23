@@ -38,7 +38,7 @@ sealed partial class PackageProbe
         Call(panelType,panel,"SetFolder",root);
         await(Task)panelType.GetField("mapping",Flags).GetValue(panel);
         await owner.Dispatcher.InvokeAsync(()=>{},DispatcherPriority.ApplicationIdle);
-        var range=(ComboBox)panelType.GetField("range",Flags).GetValue(panel);range.SelectedIndex=0;
+        var range=(ComboBox)panelType.GetField("range",Flags).GetValue(panel);range.SelectedIndex=1;
         Call(panelType,panel,"Select",3);Call(panelType,panel,"Refresh");
         // MONITOR-36: the drive graph is read from history (the saved and in-memory samples) with its window.
         await(Task)panelType.GetField("historyQuery",Flags).GetValue(panel);

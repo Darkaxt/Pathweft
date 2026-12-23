@@ -81,11 +81,11 @@ impl Engine {
         if part!=0||page!=0 {return Err("Invalid photo composite".into());}
         let mut buffer=photocraft_compose::thumbnail_buffer(&self.document,width.min(4096));
         let profile=photocraft_io::pcraft_full_composite_icc(&self.document);
-        let source=photocraft_cms::Profile::parse(&profile).map_err(|e|e.to_string())?;
-        let target=photocraft_cms::Builtin::Srgb.profile();
+        let source=craft_cms::Profile::parse(&profile).map_err(|e|e.to_string())?;
+        let target=craft_cms::Builtin::Srgb.profile();
         if !source.same_colors(target) {
-            let transform=photocraft_cms::Transform::new(&source,target,photocraft_cms::Intent::RelativeColorimetric,true).map_err(|e|e.to_string())?;
-            transform.apply(buffer.px.as_flattened_mut(),4);
+            let transform=craft_cms::Transform::new(&source,target,craft_cms::Intent::RelativeColorimetric,true).map_err(|e|e.to_string())?;
+            transform.apply(buffer.px.as_flattened_mut(),4).map_err(|e|e.to_string())?;
         }
         let mut image=buffer.to_rgba8();
         for pixel in image.pixels.chunks_exact_mut(4) {let alpha=u16::from(pixel[3]);for channel in &mut pixel[..3]{*channel=((u16::from(*channel)*alpha+127)/255) as u8;}}

@@ -80,8 +80,14 @@ internal sealed class PackageQueueView
     }
 
     // Structural update: rows added or removed, states changed. Runs on the UI thread.
+    bool retired;
+
+    /// Audit issue 141: the window closed; the timer stops and later renders do nothing.
+    internal void Retire() { retired = true; timer.Stop(); }
+
     internal void Sync()
     {
+        if (retired) return;
         var items = queue.Items.ToArray();
         foreach (var gone in rows.Keys.Except(items).ToArray()) rows.Remove(gone);
         list.Children.Clear();
@@ -102,6 +108,7 @@ internal sealed class PackageQueueView
 
     void Tick()
     {
+        if (retired) { timer.Stop(); return; }
         foreach (var (item, row) in rows)
             if (item.State is PackageQueueState.Running or PackageQueueState.WaitingForInstaller or PackageQueueState.WaitingForApp) row.Update();
         UpdateSummary(queue.Items.ToArray());

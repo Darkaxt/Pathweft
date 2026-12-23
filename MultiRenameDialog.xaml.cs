@@ -61,6 +61,13 @@ public partial class MultiRenameDialog : Window
         {
             bool accept = answer(d);
             d.Update();
+            VerificationWaited = d.looking;
+            if (d.looking)
+            {
+                var frame = new System.Windows.Threading.DispatcherFrame();
+                d.looked = () => frame.Continue = false;
+                System.Windows.Threading.Dispatcher.PushFrame(frame);
+            }
             accept &= d.OkButton.IsEnabled;
             VerificationLast = (d.Problem.Text, d.rows);
             if (accept) d.Remember();
@@ -77,6 +84,8 @@ public partial class MultiRenameDialog : Window
     // Verification answers the dialog without showing it: set the fields, return true to press Rename (only if allowed).
     internal static Func<MultiRenameDialog, bool> VerificationAnswer;
     internal static (string Problem, List<Row> Rows) VerificationLast;
+    internal static bool VerificationWaited; // the drive had not answered when the preview was first shown
+    Action looked;
 #endif
 
     void Remember() { Settings.RenameOptions = (int)Flags(); Settings.Save(); }
@@ -100,6 +109,10 @@ public partial class MultiRenameDialog : Window
     readonly System.Windows.Threading.DispatcherTimer typing = new() { Interval = TimeSpan.FromMilliseconds(150) };
     readonly Dictionary<string, bool> onDisk = new(StringComparer.OrdinalIgnoreCase);
     readonly Dictionary<(string, RenameTime), DateTime> times = new();
+    // CORE-50: what a preview needs from the disk is asked together, on a worker; Rename waits for the answer.
+    readonly HashSet<string> askNames = new(StringComparer.OrdinalIgnoreCase);
+    readonly Dictionary<(string, RenameTime), Entry> askTimes = new();
+    bool looking;
 
     void Option_Changed(object s, RoutedEventArgs e) { if (IsLoaded) Update(); }
     void Choice_Changed(object s, SelectionChangedEventArgs e) { if (IsLoaded) Update(); }
@@ -108,18 +121,48 @@ public partial class MultiRenameDialog : Window
     DateTime TimeOf(Entry e, RenameTime kind)
     {
         if (times.TryGetValue((e.Path, kind), out var t)) return t;
+        askTimes[(e.Path, kind)] = e;
+        return e.Modified;
+    }
+
+    static DateTime ReadTime(Entry e, RenameTime kind)
+    {
         try
         {
             FileSystemInfo info = e.IsDir ? new DirectoryInfo(e.Path) : new FileInfo(e.Path);
-            t = !info.Exists ? e.Modified : kind switch
+            return !info.Exists ? e.Modified : kind switch
             {
                 RenameTime.Modified => info.LastWriteTime,
                 RenameTime.Accessed => info.LastAccessTime,
                 _ => info.CreationTime,
             };
         }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException) { t = e.Modified; }
-        return times[(e.Path, kind)] = t;
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException) { return e.Modified; }
+    }
+
+    /// Asks what the preview still misses. True while the answer is not there; then the preview is made again.
+    bool Look()
+    {
+        if (askNames.Count + askTimes.Count == 0) return looking;
+        if (looking) return true;
+        var names = askNames.ToList(); var dates = askTimes.ToList();
+        looking = true;
+        var found = BrowsedPath.Ask(() => (Names: names.Select(p => (p, File.Exists(p) || Directory.Exists(p))).ToList(),
+            Times: dates.Select(d => (d.Key, ReadTime(d.Value, d.Key.Item2))).ToList()), default, late: Take);
+        if (found.Names == null) return true;
+        Take(found);
+        return true;
+
+        void Take((List<(string, bool)> Names, List<((string, RenameTime), DateTime)> Times) answer)
+        {
+            foreach (var (path, there) in answer.Names) onDisk[path] = there;
+            foreach (var (key, time) in answer.Times) times[key] = time;
+            looking = false;
+            Update();
+#if DEBUG
+            if (!looking) looked?.Invoke();
+#endif
+        }
     }
 
     void Changed(object s, System.Windows.Controls.TextChangedEventArgs e)
@@ -132,6 +175,7 @@ public partial class MultiRenameDialog : Window
 
     void Update()
     {
+        askNames.Clear(); askTimes.Clear();
         int.TryParse(StartBox.Text, out int counter);
         var flags = Flags();
         var rule = new RenameRule(FindBox.Text, ReplaceBox.Text, flags);
@@ -173,6 +217,14 @@ public partial class MultiRenameDialog : Window
             rows.Add(new Row(e.Name, name, bad != null ? (Brush)FindResource("TransferError") : MainWindow.Hex(name == e.Name ? "#8A97AA" : "#E8EEF6"), bad != null));
             if (name != e.Name) plan.Add((e.Path, name));
         }
+        if (Look()) // answered at once: this preview was made again already
+        {
+            if (!looking) return;
+            Preview.ItemsSource = rows;
+            OkButton.IsEnabled = false;
+            Problem.Text = "Checking the names on the drive…"; Problem.Foreground = MainWindow.Hex("#8A97AA");
+            return;
+        }
         Preview.ItemsSource = rows;
         Problem.Text = problem ?? (plan.Count == 0 ? "Nothing changes yet" : $"{plan.Count} of {items.Count} will be renamed");
         Problem.Foreground = problem != null ? (Brush)FindResource("TransferError") : MainWindow.Hex("#8A97AA");
@@ -183,8 +235,9 @@ public partial class MultiRenameDialog : Window
     bool ExistsElsewhere(string path, HashSet<string> ours)
     {
         if (ours.Contains(path)) return false;
-        if (!onDisk.TryGetValue(path, out var there)) onDisk[path] = there = File.Exists(path) || Directory.Exists(path);
-        return there;
+        if (onDisk.TryGetValue(path, out var there)) return there;
+        askNames.Add(path);
+        return false;
     }
 
     void Ok_Click(object s, RoutedEventArgs e) => DialogResult = true;

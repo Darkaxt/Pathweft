@@ -6,11 +6,11 @@ using System.Text.Json.Nodes;
 
 namespace FileExplorer;
 
-// NET-07 client: the network monitor service's local pipe (docs/NETWORK-MONITOR.md
+// NET-07 client: the network monitor service's local pipe (THERM-01: also the hardware service's, HardwareClient) (docs/NETWORK-MONITOR.md
 // section 5). One JSON request per line, one JSON answer per line, on one kept
 // connection; requests take turns. A pipe that does not connect within
 // ConnectTimeout means "absent" (null), remembered for AbsentFor.
-internal sealed class NetworkClient(string pipeName) : IDisposable
+internal sealed class NetworkClient(string pipeName, string serviceName = "network monitor service") : IDisposable
 {
     internal const string ServicePipe = "Pathweft.Network.v1";
 #if DEBUG
@@ -41,7 +41,7 @@ internal sealed class NetworkClient(string pipeName) : IDisposable
         {
             for (int attempt = 0; ; attempt++)
             {
-                bool fresh = pipe == null;
+                bool fresh = pipe == null, sent = false;
                 if (fresh && !await ConnectAsync(token).ConfigureAwait(false)) return null;
                 try
                 {
@@ -49,6 +49,8 @@ internal sealed class NetworkClient(string pipeName) : IDisposable
                     timeout.CancelAfter(ReplyTimeout);
                     var bytes = Encoding.UTF8.GetBytes(line + "\n");
                     await pipe.WriteAsync(bytes, timeout.Token).ConfigureAwait(false);
+                    // Audit issue 156: the service acts on the newline the write delivered, so the request counts as sent here.
+                    sent = true;
                     await pipe.FlushAsync(timeout.Token).ConfigureAwait(false);
                     string answer = await reader.ReadLineAsync(timeout.Token).ConfigureAwait(false) ?? throw new IOException("the service closed the connection");
                     using var document = JsonDocument.Parse(answer);
@@ -68,8 +70,10 @@ internal sealed class NetworkClient(string pipeName) : IDisposable
                     // NET-32: a request cancelled by its caller leaves its answer unread on the kept connection;
                     // reusing it would hand every later request the previous request's answer.
                     if (token.IsCancellationRequested) throw;
-                    // A kept connection may have been closed by a service restart: retry once on a new one.
-                    if (fresh || attempt > 0) { LastError = error is OperationCanceledException ? "The network service did not answer in time." : error.Message; throw new InvalidOperationException(LastError, error); }
+                    // A kept connection may have been closed by a service restart: retry once on a new one, but only when the
+                    // request never reached the pipe; once sent, a lost answer is reported, never sent again (audit issue 156: a
+                    // repeated cooler change or curve would be applied twice).
+                    if (fresh || attempt > 0 || sent) { LastError = error is OperationCanceledException ? $"The {serviceName} did not answer in time." : error.Message; throw new InvalidOperationException(LastError, error); }
                 }
             }
         }
@@ -78,7 +82,10 @@ internal sealed class NetworkClient(string pipeName) : IDisposable
 
     async Task<bool> ConnectAsync(CancellationToken token)
     {
-        var client = new NamedPipeClientStream(".", pipeName, PipeDirection.InOut, PipeOptions.Asynchronous);
+        // Read and write only: an InOut client asks GENERIC_WRITE, which includes creating a pipe instance, and the hardware
+        // service grants Authenticated Users read/write without it (THERM-01). Identification: the service may learn who
+        // asks but cannot act as them.
+        var client = new NamedPipeClientStream(".", pipeName, PipeAccessRights.ReadWrite, PipeOptions.Asynchronous, System.Security.Principal.TokenImpersonationLevel.Identification, HandleInheritability.None);
         try
         {
             await client.ConnectAsync((int)ConnectTimeout.TotalMilliseconds, token).ConfigureAwait(false);
@@ -86,7 +93,7 @@ internal sealed class NetworkClient(string pipeName) : IDisposable
         catch (Exception error) when (error is TimeoutException or IOException or UnauthorizedAccessException)
         {
             client.Dispose();
-            LastError = error is UnauthorizedAccessException ? "Access to the network service was denied for this user." : "The network monitor service is not running.";
+            LastError = error is UnauthorizedAccessException ? $"Access to the {serviceName} was denied for this user." : $"The {serviceName} is not running.";
             Interlocked.Exchange(ref absentUntil, Environment.TickCount64 + (long)AbsentFor.TotalMilliseconds);
             return false;
         }

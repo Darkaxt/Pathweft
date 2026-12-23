@@ -21,6 +21,8 @@ internal sealed partial class PerformancePanel
     readonly TextBox threshold=new(){Width=150,Text="80",Tag="%",ToolTip="Events lists the moments the usage went over this value; press Enter to apply"};
     DockPanel detailBar;PerformanceDetailBar detailView;
     readonly TextBlock historyStatus=new(){TextWrapping=TextWrapping.Wrap,FontSize=11,Margin=new(0,8,0,0)};
+    readonly FileExplorer.GraphicsCards.GraphicsCardView graphicsCardView=new();
+    readonly FileExplorer.Tuning.TuningCards tuning=new();
     CancellationTokenSource historyCancel;Task historyQuery=Task.CompletedTask,historyWork=Task.CompletedTask;
     CancellationTokenSource hoverCancel;Task hoverQuery=Task.CompletedTask,hoverWork=Task.CompletedTask;
     bool ready;string sortProperty;ListSortDirection sortDirection;
@@ -72,6 +74,7 @@ internal sealed partial class PerformancePanel
     internal int RangeMinutesForVerification(int index){changingRange=true;try{range.SelectedIndex=index;}finally{changingRange=false;}return RangeMinutes();}
     internal bool AnalysisLayoutForVerification=>analysisGraph.ActualHeight>=60&&table.ActualHeight>=80&&table.ActualHeight<details.ActualHeight;
     internal PerformanceTimeline TimelineForVerification=>analysisGraph;
+    internal double TuningHeightForVerification=>tuning.ActualHeight;
     internal void SetHistorySourceForVerification(string source,bool live=false){historySource=source;includeLiveHistory=source==null||live;eventsContext=default;}
     internal Task InvestigationReadyForVerification=>historyQuery;
     internal Task HoverReadyForVerification=>hoverQuery;
@@ -116,9 +119,9 @@ internal sealed partial class PerformancePanel
     {
         details.SetResourceReference(StyleProperty,"StatCard");details.Padding=new Thickness(16,48,16,14);
         var grid=new Grid();
-        foreach(var height in new[]{GridLength.Auto,GridLength.Auto,new GridLength(3,GridUnitType.Star),GridLength.Auto,new GridLength(2,GridUnitType.Star),GridLength.Auto})grid.RowDefinitions.Add(new(){Height=height});
+        foreach(var height in new[]{GridLength.Auto,GridLength.Auto,new GridLength(3,GridUnitType.Star),GridLength.Auto,GridLength.Auto,new GridLength(2,GridUnitType.Star),GridLength.Auto})grid.RowDefinitions.Add(new(){Height=height});
+        // Back to files is the window's caption button (issue 112).
         var heading=new DockPanel();
-        var back=Action("Back to files",()=>Select(-1));DockPanel.SetDock(back,Dock.Right);back.VerticalAlignment=VerticalAlignment.Top;heading.Children.Add(back);
         detailTitle.FontSize=18;detailTitle.VerticalAlignment=VerticalAlignment.Center;
         var title=new StackPanel();var category=new TextBlock{Text="System analysis",FontSize=11};category.SetResourceReference(TextBlock.ForegroundProperty,"Muted");title.Children.Add(category);title.Children.Add(detailTitle);BuildDriveHeader(title);BuildProcessHeader(title);heading.Children.Add(title);
         grid.Children.Add(heading);
@@ -153,7 +156,7 @@ internal sealed partial class PerformancePanel
         Add(right,Glyph("",()=>MoveHistory(1)),"Next time range");
         nowButton=Action("Now",ResetInvestigation);Add(right,nowButton,"Clear the selection and follow now");
         pauseButton=Glyph("",()=>{if(paused)Unpause();else Pause();if(selected==Folder)Refresh();else _ = LoadHistory();});Add(right,pauseButton,"Pause the analysis");
-        range.ItemsSource=Ranges;range.SelectedIndex=LastHourRange;Add(right,range,"Performance time range");
+        FillRanges();Add(right,range,"Performance time range");
         // One Export menu instead of three buttons.
         exportButton=Glyph("",()=>{});var exportMenu=new ContextMenu();
         foreach(string format in new[]{"CSV","JSON","HTML"}){var item=new MenuItem{Header=format};item.Click+=(_,_)=>ExportAnalysis(format);exportMenu.Items.Add(item);}
@@ -165,7 +168,9 @@ internal sealed partial class PerformancePanel
         foreach(int days in new[]{1,7,30})
         {
             var item=new MenuItem{Header=days==1?"1 day":days+" days",IsCheckable=true,IsChecked=Settings.PerformanceRetention==days};keep.Items.Add(item);
-            item.Click+=(_,_)=>{Settings.PerformanceRetention=days;foreach(MenuItem sibling in keep.Items)sibling.IsChecked=ReferenceEquals(sibling,item);Settings.Save();UpdateHistoryStatus();};
+            item.Click+=(_,_)=>{Settings.PerformanceRetention=days;foreach(MenuItem sibling in keep.Items)sibling.IsChecked=ReferenceEquals(sibling,item);Settings.Save();UpdateHistoryStatus();
+                string before=range.SelectedItem as string;changingRange=true;try{FillRanges();}finally{changingRange=false;}
+                if(range.SelectedItem as string!=before){ClearInvestigation();historyEnd=null;ChangedAnalysis();}};
         }
         var settings=Glyph("",()=>{});settings.ToolTip="History settings";
         settings.Click+=(_,_)=>{historyMenu.PlacementTarget=settings;historyMenu.IsOpen=true;};Add(right,settings,"History retention; collection and saving are automatic");
@@ -216,16 +221,17 @@ internal sealed partial class PerformancePanel
             else if(table.ItemsSource is PerformanceIoTableRow[])property=property switch{"ReadText"=>"Read","WriteText"=>"Write","TotalText"=>"Total",_=>property};
             sortDirection=sortProperty==property&&sortDirection==ListSortDirection.Descending?ListSortDirection.Ascending:ListSortDirection.Descending;sortProperty=property;SortRows();
         }));
-        Grid.SetRow(table,4);grid.Children.Add(table);
-        historyStatus.SetResourceReference(TextBlock.ForegroundProperty,"Muted");Grid.SetRow(historyStatus,5);grid.Children.Add(historyStatus);
+        tuning.Children.Insert(0,graphicsCardView);Grid.SetRow(tuning,4);grid.Children.Add(tuning);
+        Grid.SetRow(table,5);grid.Children.Add(table);
+        historyStatus.SetResourceReference(TextBlock.ForegroundProperty,"Muted");Grid.SetRow(historyStatus,6);grid.Children.Add(historyStatus);
         historyStatus.TextWrapping=TextWrapping.NoWrap;historyStatus.TextTrimming=TextTrimming.CharacterEllipsis;
         void FitAnalysis()
         {
             // Star rows need a finite height even inside the small-window
             // scroller, preserving table virtualization and the whole timeline.
-            grid.Height=Math.Max(analysisScroll.ActualHeight,(appCharts.IsVisible||selected==Drive?290:180)+110+heading.ActualHeight+bar.ActualHeight+detailBar.ActualHeight+historyStatus.ActualHeight+48);
+            grid.Height=Math.Max(analysisScroll.ActualHeight,(appCharts.IsVisible||selected==Drive?290:180)+110+heading.ActualHeight+bar.ActualHeight+detailBar.ActualHeight+historyStatus.ActualHeight+48)+tuning.ActualHeight; // its cards push the table down, not the chart together
         }
-        analysisScroll.Content=grid;analysisScroll.SizeChanged+=(_,_)=>FitAnalysis();bar.SizeChanged+=(_,_)=>FitAnalysis();
+        analysisScroll.Content=grid;analysisScroll.SizeChanged+=(_,_)=>FitAnalysis();bar.SizeChanged+=(_,_)=>FitAnalysis();tuning.SizeChanged+=(_,_)=>FitAnalysis();
         details.Child=analysisScroll;ready=true;MarkViews();MarkTableMode();ChangedAnalysis();
     }
     static Button Action(string label,Action click)
@@ -426,11 +432,11 @@ internal sealed partial class PerformancePanel
         }
         SetDetailKind();_ = LoadHistory();
     }
-    // MONITOR-36: the ranges; every one follows now.
-    static readonly string[] Ranges=["Last 15 minutes","Last 30 minutes","Last hour","Last 3 hours","Last 8 hours","Last 24 hours","Last 7 days","Last 30 days"];
-    static readonly int[] Minutes=[15,30,60,180,480,1440,10080,43200];
+    // MONITOR-36, MONITOR-46: the shared windows up to the days the history keeps; every one follows now, and the
+    // picker opens on 3 hours.
+    void FillRanges()=>TimeWindows.Fill(range,TimeSpan.FromDays(Math.Clamp(Settings.PerformanceRetention,1,30)));
     internal const int LastHourRange=2;
-    int RangeMinutes()=>Minutes[Math.Clamp(range.SelectedIndex,0,Minutes.Length-1)];
+    int RangeMinutes()=>(int)TimeWindows.Span(range).TotalMinutes;
     // A selection within this distance of the window's end is "at now".
     TimeSpan FollowSlack=>TimeSpan.FromSeconds(Math.Max(15,RangeMinutes()*60/300d));
     // Read again every window/720 seconds: 2 s for 15 minutes, 5 s for the hour, a minute from 12 hours.

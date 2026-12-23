@@ -1,0 +1,24 @@
+# Pathweft changes to vendored aria2-rust
+
+Base: `https://github.com/balovess/aria2_rust` at commit `2fc9ecef50` (release `0.3.15`).
+
+Every change made to files under `native/pathweft-downloads/vendor/aria2-rust/` is recorded here so
+`scripts/update-aria2-rust.py` can detect upstream collisions when updating the vendored tree.
+
+| File | What | Why |
+| --- | --- | --- |
+| `aria2/Cargo.toml` | Removed `[[test]]` entries (`test_rpc_api_compatibility`, `test_rpc_bt_live_snapshots`, `test_cli_options`, `test_config_file`, `test_rpc_notifications`). | Integration `tests/` directory is dropped during vendoring. |
+| `aria2-core/Cargo.toml` | Removed all `[[bench]]` entries. | `benches/` directory is dropped during vendoring. |
+| `aria2-protocol/Cargo.toml` | Removed `[[bench]]` entries (`protocol_bench`, `bitfield_bench`). | `benches/` directory is dropped during vendoring. |
+| `aria2-rpc/Cargo.toml` | Removed `[[bench]]` entry (`rpc_bench`). | `benches/` directory is dropped during vendoring. |
+| `aria2/src/app/mod.rs` | Removed the `update_check::spawn(interval_days)` block in `App::run`. | DL-01: the upstream self-update path and its update helper must never be reachable from `pathweft-downloadd`. |
+| `aria2-core/src/session/session_entry/options/lifecycle.rs` | Omitted `http-passwd` and `ftp-passwd` when writing session entries. | DL-22: `session.txt` must never store passwords. |
+| `aria2-core/src/session/session_entry/options/network.rs` | Omitted `http-proxy-passwd`, `all-proxy-passwd`, `https-proxy-passwd`, and `ftp-proxy-passwd` when writing session entries. | DL-22: `session.txt` must never store passwords. |
+| `aria2-core/src/http/auth.rs` | Required `http_passwd` / `ftp_passwd` to be `Some` when resolving CLI `http_user` / `ftp_user`. | DL-22: a restored download with `http-user` but no password must not send an empty password, so the site sign-ins module (DL-21) supplies it. |
+| `aria2/src/app/session.rs` | A restored download takes `all-proxy`, `all-proxy-user`, `all-proxy-passwd` and `no-proxy` from the running engine's options instead of its session entry. | DL-20, DL-22: the entry has no password, and the proxy may have changed while the service was off. |
+| `aria2-rpc/src/types/status.rs`, `aria2-rpc/src/handlers/status.rs`, `aria2/src/app/rpc_backend/query.rs` | `tellStatus` has `stopping: "true"` while a paused download still has running commands. | DL-20, DL-24, DL-26: resumed before that, it goes on with its old connections, so a changed proxy or option would not take effect. |
+| `aria2-core/src/session/session_serialize_impl.rs` | An option of several lines is written as one line each and read back as one value. | DL-22: with two or more headers (or a bypass list) the second line was read as the address, and the download was lost at the next start. |
+| `aria2-core/src/request/request_group_man/mod.rs` | The first id of a run comes from the clock instead of 1. | DL-16: ids repeated after a restart, so a new download got the notes and the source of an old one. |
+| `aria2-core/src/engine/bittorrent/download/command/constructor.rs` | A resumed torrent takes the choice of files from its options when it changed. | DL-24: the choice of the first start stayed in force. |
+| `aria2-core/src/engine/http/download_command/execute.rs` | A single-connection download sends its sign-in to the first address also when the HEAD request was sent on to another host. | DL-21: a protected link that leads to another host always failed with 401. |
+| `aria2-core/src/request/request_group/options/from_strings.rs` | Headers are split at line breaks only. | DL-26: a header with a comma in its value was cut at the comma when a download was added or restored (issue 328). |

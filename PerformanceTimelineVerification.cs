@@ -73,6 +73,7 @@ public partial class MainWindow
         check(PerformanceInvestigation.Moment(query with{Metric="ram"},start.AddSeconds(20),source:path).Apps.Single().Average==1024,"RAM investigation returns recorded working sets");
         check(PerformanceInvestigation.Moment(query with{Metric="disk"},start.AddSeconds(20),source:path).Apps.Length==0,"Drive history never claims recorded per-process I/O attribution");
         VerifyMemoryGrowth(root,check);
+        VerifyPerformanceCards238(check);
         var range=PerformanceHistory.Query(query with{Tool="get_top_processes",From=start.AddSeconds(1250),To=start.AddSeconds(1350)},source:path);
         check(range.Rows.Length==1&&range.Rows[0].Name=="observed-second","Selected-range app queries exclude observations outside the interval");
         performance.SetHistorySourceForVerification(path);performance.Select(PerformancePanel.Cpu);await performance.HistoryForVerification(0);UpdateLayout();
@@ -245,9 +246,17 @@ internal sealed partial class PerformancePanel
         table.SelectedItem=row;Space();check(!row.Pinned,"Space unpins the selected process");
         var mismatch=await Task.Run(()=>PerformanceProcessMetadataReader.Read([(identity.Pid,identity.Started+TimeSpan.TicksPerSecond)],CancellationToken.None));
         check(mismatch.Count==0,"Metadata cannot be attached to a mismatched process creation identity");
-        table.SelectedItem=row;table.ScrollIntoView(row);
+        // Unpinned, the row goes with the first live sample that lacks it: it is put back before each look.
+        void Back(){RefreshProcessRows([identity,other]);row=processRows[(identity.Pid,identity.Started)];table.SelectedItem=row;table.ScrollIntoView(row);}
+        Back();
         await Dispatcher.InvokeAsync(table.UpdateLayout,DispatcherPriority.ApplicationIdle);
         var container=(System.Windows.Controls.ListViewItem)table.ItemContainerGenerator.ContainerFromItem(row);
+        // The live sampler can move the unpinned row out of view between the scroll and this lookup.
+        for(int i=0;i<20&&container==null;i++)
+        {
+            Back();await Dispatcher.InvokeAsync(table.UpdateLayout,DispatcherPriority.ApplicationIdle);
+            container=(System.Windows.Controls.ListViewItem)table.ItemContainerGenerator.ContainerFromItem(row);
+        }
         check(container!=null,"Pinned process has a rendered row for the mouse action");
         container.RaiseEvent(new MouseButtonEventArgs(Mouse.PrimaryDevice,0,MouseButton.Left){RoutedEvent=Mouse.MouseUpEvent});
         check(row.Pinned,"Actual row mouse-up pins the process through the normal table handler");

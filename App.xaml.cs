@@ -12,7 +12,7 @@ static class Program
     internal static string Executable=>Path.Combine(AppContext.BaseDirectory,"Pathweft.exe");
     /// The folder of a portable copy: the exe's own, when a portable.txt sits beside it (the portable zip has one).
     /// Before PipeName, which reads it: static fields start in the order they are written.
-    internal static readonly string PortableDir = File.Exists(Path.Combine(AppContext.BaseDirectory, "portable.txt")) ? AppContext.BaseDirectory.TrimEnd('\\') : null;
+    internal static readonly string PortableDir = File.Exists(Path.Combine(AppContext.BaseDirectory, "portable.txt")) ? StartupStorage.NormalizePortableDir(AppContext.BaseDirectory) : null;
 
     // a test copy (PATHWEFT_PROFILE) gets a single instance per profile folder, so two test copies don't hand off to each
     // other. Read from the environment here, not from Settings, whose types would load WPF.
@@ -36,6 +36,8 @@ static class Program
         {Environment.ExitCode=ActivityRecorder.Run();return;}
         if(args.Length==1&&args[0]=="--performance-mcp")
         {Environment.ExitCode=PerformanceMcp.Run().GetAwaiter().GetResult();return;}
+        if(CommandLine.Handles(args))
+        {Environment.ExitCode=CommandLine.Run(args);return;}
         if(args.Length==4&&args[0]=="--performance-io-worker")
         {Environment.ExitCode=PerformanceIoWorker.Run(args[1],int.Parse(args[2]),long.Parse(args[3])).GetAwaiter().GetResult();return;}
         if(args.Length is 2 or 3&&args[0]=="--content-index-worker")
@@ -51,6 +53,8 @@ static class Program
         {Environment.ExitCode=Preview.OfficeWorker.Run().GetAwaiter().GetResult();return;}
         if(args.FirstOrDefault(a=>a.StartsWith("--relocate-profile=")) is { } relocation)
         { Environment.ExitCode=StorageLocation.Run(relocation["--relocate-profile=".Length..]);return; }
+        if(args.Length==1&&args[0].StartsWith("--restore-settings="))
+        { Environment.ExitCode=SettingsBackup.Run(args[0]["--restore-settings=".Length..]);return; }
 #if DEBUG
         if(args.Length==3&&args[0]=="--verify-administrator-owner")
         {Environment.ExitCode=AdministratorOwnerVerification.Run(args[1],args[2]).GetAwaiter().GetResult();return;}
@@ -68,6 +72,8 @@ static class Program
         {Environment.ExitCode=WindowsUpdateGuestVerification.Run(args[1]).GetAwaiter().GetResult();return;}
         if(args.Length==2&&args[0]=="--verify-performance-budget")
         {Environment.ExitCode=PerformanceBudgetVerification.Run(args[1]).GetAwaiter().GetResult();return;}
+        if(args.Length==2&&args[0]=="--verify-downloads")
+        {Environment.ExitCode=DownloadsVerification.Run(args[1]).GetAwaiter().GetResult();return;}
         if(args.Contains("--verify-jump-cleanup"))
         {
             if(Settings.Profile?.StartsWith(@"D:\Temp\pathweft-s13-s9-s11\specialists-",StringComparison.OrdinalIgnoreCase)!=true)throw new ArgumentException("Owned Jump List cleanup profile required");
@@ -252,6 +258,10 @@ public partial class App : Application
     {
         if (e.Args.Contains("--selftest")) { Shutdown(SelfTest()); return; }
         MenuIcons.Register(); // MENU-12: every Pathweft menu command has an icon
+        TextMenu.Register(); // BROWSE-18
+        // MCP-11: the MCP server's review windows run on an App of their own (McpReview.Ui), whose dispatcher still raises
+        // Startup; that App hosts only the review windows, never the main window, indexing or the Control D collector.
+        if (e.Args.Contains("--performance-mcp") || McpReview.IsReviewThread) { base.OnStartup(e); return; }
 
         // Window-less Win+E catcher (see Agent.cs); never opens the main window.
         if (e.Args.Contains("--agent"))
@@ -335,7 +345,7 @@ public partial class App : Application
         // Single instance: a second launch (folder double-click, Win+E) hands its path to the
         // running window, which opens it as a new tab, then exits.
         instance = new Mutex(true, Program.PipeName, out bool first);
-        bool hidden = e.Args.Contains("--tray"); // started at sign-in (Settings → Windows integration)
+        bool hidden = e.Args.Contains("--tray"); // started at sign-in (Settings → Windows)
         if (!first && hidden) { Shutdown(); return; } // already running: nothing to start
         if (!first)
         {
@@ -349,28 +359,15 @@ public partial class App : Application
         {
             listening = Listen();
         }
-        Settings.Load(); // before any window: the panes read column widths while being built
+        // PC-06, PC-07: profile resolution, settings load and bulk storage setup share one retryable handler.
+        if (!StartupStorage.Initialize(hidden)) { Shutdown(1); return; }
         ShellIdentity.Apply(); // stable process/shortcut identity, before creating any HWND
-        if(Settings.Profile==null)
-        {
-            // This app and its children own their runtime scratch on the data drive.
-            // Explicit verification profiles keep their caller's isolated scratch.
-            string runtimeTemp;
-            try{runtimeTemp=Directory.CreateDirectory(Path.Combine(DataFolder.Bulk,"Temp")).FullName;}
-            catch(Exception error)when(error is IOException or UnauthorizedAccessException)
-            {
-                // A chosen data drive that is missing (an unplugged external disk): say so instead of crashing.
-                if(!hidden)MessageBox.Show(error.Message+"\n\nReconnect the drive, or edit data-root.txt in "+Settings.Dir+".","Pathweft",MessageBoxButton.OK,MessageBoxImage.Error);
-                Shutdown(1);return;
-            }
-            Environment.SetEnvironmentVariable("TEMP",runtimeTemp);Environment.SetEnvironmentVariable("TMP",runtimeTemp);
-        }
         // LAUNCH-01: an installed copy started by the earlier Run value moves to the logon task.
         _ = Task.Run(()=>{try{StartupTasks.MigrateRunValue();}catch(Exception error)when(error is IOException or UnauthorizedAccessException or System.Runtime.InteropServices.COMException or System.Security.SecurityException){}});
         string folderUpgradeIssue=null;
         try{WindowsIntegration.UpgradeOwnedRegistration();}
         catch(Exception error)when(error is IOException or UnauthorizedAccessException or InvalidOperationException or System.Security.SecurityException)
-        {folderUpgradeIssue="Folder integration could not be updated. Review Settings > Windows integration.";}
+        {folderUpgradeIssue="Folder integration could not be updated. Review Settings > Windows.";}
         Appearance.Initialize();
         updateRetirement=Task.Run(()=>UpdateDownloads.RetireAsync(updateRetirementCancellation.Token));
 #if DEBUG
@@ -378,15 +375,21 @@ public partial class App : Application
         { Shutdown(2); return; } // fail before constructing a window when a hidden trial profile is unrecognized
 #endif
         UseTipDelay();
+        HangLog.Start(Dispatcher); // CORE-49
         ShellMenu.FollowSystemTheme(); // the Windows right-click menu dark in dark mode
         // folder sizes from previous sessions are read after the first frame, or on first need (SizeCache.StartLoading)
-        Exit += (_, _) => SizeCache.Save();
+        Exit += (_, _) => { SizeCache.Save(); JsonStoreRegistry.FlushAll(); };
         var sizeSaver = new System.Windows.Threading.DispatcherTimer { Interval = TimeSpan.FromMinutes(2) };
         sizeSaver.Tick += (_, _) => Task.Run(() => { SizeCache.SaveIfChanged(); HashCache.SaveIfChanged(); }); // off the UI thread: up to 50 000 lines
         sizeSaver.Start();
         Search.ContentIndexing.Start(); // CONTENT-04: catches up on indexed folders shortly after the window is up
+        _ = DownloadsClient.Shared.StartIfEnabledOnLaunchAsync(); // DL-03 (#218): start downloads service on launch when enabled
+        ControlDCollector.Apply(); // CTRLD-03: collects Control D's activity log while it is on in Settings
+        // MAINT-109: programs update by themselves; never in a test copy (PATHWEFT_PROFILE) or a verification run.
+        if(string.IsNullOrEmpty(Environment.GetEnvironmentVariable("PATHWEFT_PROFILE"))&&!e.Args.Any(a=>a.StartsWith("--verify")))PackageAutoUpdate.Start();
         base.OnStartup(e);
         var window = new MainWindow(); // opened here, not via StartupUri, so --agent etc. never build it
+        if (!e.Args.Any(a => a.StartsWith("--verify"))) window.WatchClickNLoad(DownloadsClient.Shared); // DL-17
         if(e.Args.Contains("--storage-result"))window.ContentRendered+=(_,_)=>window.OpenStorageSettings();
         if(folderUpgradeIssue!=null&&window.FindName("Status") is System.Windows.Controls.TextBlock status)status.Text=folderUpgradeIssue;
 #if DEBUG
@@ -424,6 +427,7 @@ public partial class App : Application
 
     protected override void OnExit(ExitEventArgs e)
     {
+        PackageAutoUpdate.Stop();
         updateRetirementCancellation.Cancel();
         try{updateRetirement.GetAwaiter().GetResult();}catch(OperationCanceledException)when(updateRetirementCancellation.IsCancellationRequested){}
         updateRetirementCancellation.Dispose();
@@ -649,7 +653,7 @@ public partial class App : Application
             FileExplorer.MainWindow.SaveShortcut(folderLnk, dst, dst);
             Check(FileExplorer.MainWindow.ShortcutFolder(folderLnk) == dst && FileExplorer.MainWindow.ShortcutFolder(lnk) == null
                 && FileExplorer.MainWindow.ShortcutFolder(dst) == null && new Entry { Name = "dst.lnk", Path = folderLnk }.FolderTarget == dst, "shortcut to a folder");
-            // Settings → Files → "Sort shortcuts to folders with the folders": off, the shortcut sorts with the files
+            // Settings → Browsing → "Sort shortcuts to folders with the folders": off, the shortcut sorts with the files
             string Sorted(bool shortcutsWithFolders)
             {
                 Settings.ShortcutsWithFolders = shortcutsWithFolders;
@@ -859,9 +863,9 @@ public partial class App : Application
             Check(PaneView.ArchiveOf(Path.Combine(zipPath, "docs")) is ({ } za, "docs") && za == zipPath && PaneView.ArchiveOf(arch) == null,
                   "archives: a path running through a ZIP is found, a plain folder isn't");
 
-            // 1.0.51 Reset to defaults: every setting belongs to a card that resets it, or is knowingly kept (Windows
+            // 1.0.51 Reset to defaults: every setting belongs to a page that resets it (SETTINGS-04), or is knowingly kept (Windows
             // integration, what Pathweft remembers by itself); a reset puts back the defaults and touches nothing else
-            var resettable = SettingsWindow.AppearanceKeys.Concat(SettingsWindow.FilesKeys).Concat(SettingsWindow.TransfersKeys).ToList();
+            var resettable = SettingsWindow.AllResettableKeys.ToList();
             var defaults = Settings.DefaultKeys.ToHashSet();
             Check(defaults.All(k => resettable.Contains(k) || SettingsWindow.NotReset.Contains(k)), "reset: every setting is in a card or kept on purpose, missing "
                   + string.Join(",", defaults.Where(k => !resettable.Contains(k) && !SettingsWindow.NotReset.Contains(k))));
@@ -869,13 +873,13 @@ public partial class App : Application
             Settings.PerformanceRetention=30;
             (Settings.Accent, Settings.TipDelay, Settings.Autoscroll, Settings.CloseEmptyPane, Settings.ShowHidden, Settings.Verify, Settings.CloseToTray, Settings.RowPad)
                 = ("#FF0000", 2500, true, true, true, true, true, 6);
-            Settings.Reset(SettingsWindow.AppearanceKeys);
-            Check(Settings.Accent == "#4C8DFF" && Settings.RowPad == 3 && !Settings.Autoscroll && !Settings.CloseEmptyPane
-                  && Settings.TipDelay == 2500 && Settings.ShowHidden && Settings.Verify && Settings.CloseToTray, "reset: one card, and only that card");
+            Settings.Reset(SettingsWindow.LayoutKeys);
+            Check(Settings.RowPad == 3 && !Settings.CloseEmptyPane && Settings.Accent == "#FF0000" && Settings.Autoscroll
+                  && Settings.TipDelay == 2500 && Settings.ShowHidden && Settings.Verify && Settings.CloseToTray, "reset: one page, and only that page");
             Settings.Reset(resettable);
             Check(Settings.PerformanceRetention==30,"reset: unrelated cards preserve performance retention");
             Settings.PerformanceRetention=7;
-            Check(Settings.TipDelay == 1500 && !Settings.ShowHidden && !Settings.Verify && Settings.CloseToTray && Settings.AutoscrollSideways, "reset: all three cards; Windows integration kept");
+            Check(Settings.Accent == "#4C8DFF" && !Settings.Autoscroll && Settings.TipDelay == 1500 && !Settings.ShowHidden && !Settings.Verify && Settings.CloseToTray && Settings.AutoscrollSideways, "reset: all pages; Windows settings kept");
             Settings.CloseToTray = false;
 
             // 1.0.51 Quick access lists: the file of 1.0.50 and before is one list, written back exactly as it was

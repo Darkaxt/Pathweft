@@ -26,7 +26,7 @@ public partial class MainWindow
         linkPaused = false;
         // a workspace's link: each pane goes to its root when it is not already below it
         foreach (var (pane, root) in new[] { (Left, paneLink.Value.Left), (Right, paneLink.Value.Right) })
-            if (Relative(root, pane.Dir) == null && Directory.Exists(root)) { followingLink = true; try { pane.Navigate(root); } finally { followingLink = false; } }
+            if (Relative(root, pane.Dir) == null && BrowsedPath.Ask(() => Directory.Exists(root), true)) { followingLink = true; try { pane.Navigate(root); } finally { followingLink = false; } }
         if (!quiet) Status.Text = $"Panes linked: {paneLink.Value.Left}  ⇄  {paneLink.Value.Right}";
     }
 
@@ -63,7 +63,7 @@ public partial class MainWindow
         if (Relative(otherRoot, other.Dir) == null) return; // the other pane is elsewhere (another tab): it is left alone
         var target = rel.Length == 0 ? otherRoot : Path.Combine(otherRoot, rel);
         if (other.Dir.TrimEnd('\\').Equals(target, StringComparison.OrdinalIgnoreCase)) return;
-        if (!Directory.Exists(target)) { other.ShowNotice($"No matching folder: {target}"); return; }
+        if (!BrowsedPath.Ask(() => Directory.Exists(target), true)) { other.ShowNotice($"No matching folder: {target}"); return; }
         followingLink = true;
         try { other.Navigate(target); }
         finally { followingLink = false; }

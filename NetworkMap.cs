@@ -21,6 +21,7 @@ internal sealed class NetworkMap : FrameworkElement
     internal string Home{get;set;}
     internal double Zoom{get;private set;}=1;
     internal event Action<string,Point> CountryClicked;
+    internal Func<string,CountryTraffic,string> Describe;
     Vector pan;Point? dragFrom;Vector dragPan;string hovered;bool dragged;
     const double MaxZoom=12;
     // NET-52: an arc takes Grow to draw in; a pulse lasts PulseTime.
@@ -237,6 +238,8 @@ internal sealed class NetworkMap : FrameworkElement
     {
         if(code==null){ToolTip=null;return;}
         var c=Countries.FirstOrDefault(x=>x.Code==code);
+        // CTRLD-06: the Control D map describes a country by its questions instead of its traffic.
+        if(Describe!=null){ToolTip=Describe(code,c);return;}
         ToolTip=c==null?NetworkGeo.Name(code)+(code==Home?" · home":"")+"\nNo traffic in this range"
             :$"{NetworkGeo.Name(code)}{(code==Home?" · home":"")}\n{c.Hosts} host{(c.Hosts==1?"":"s")} · ↓ {MainWindow.Fmt(c.In)} ↑ {MainWindow.Fmt(c.Out)}"+(c.TopHosts.Length>0?"\n"+string.Join("\n",c.TopHosts)+"\nClick for every host":"");
     }

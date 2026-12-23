@@ -2,7 +2,7 @@
 
 Source inventory through S16. Runtime acceptance is tracked separately in the stage plan.
 Modules are compiled in, selected lazily and controlled by one persisted disabled
-module set in Pathweft Settings → Files → Preview modules. Space, the side pane
+module set in Pathweft Settings → Previews. Space, the side pane
 and taskbar Preview/Space share the same selection and lifecycle implementation.
 
 | Module | Included formats and behavior | Bounds / dependencies | Source |
@@ -40,7 +40,7 @@ archive); links/reparse paths and unsupported resource types are rejected.
 Archives stream only requested entries without extracting working copies.
 Documents are limited to16MiB, individual assets64MiB and the preview's total
 resource budget128MiB. Missing WebView2 or load failures are explicit; disabling
-HTML in Settings > Files returns to source text. Source styling remains intact.
+HTML in Settings > Previews returns to source text. Source styling remains intact.
 Selection/close observes browser exit before deleting its unique cache profile.
 
 GLB/glTF animation timelines inspect stored curves once at load and trim a held

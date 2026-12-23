@@ -269,22 +269,32 @@ internal sealed partial class PackageOptionsWindow : Window
 // MAINT-58: Editable "My forks" dialog (cloned from SettingsWindow / NetworkMigration styles).
 internal sealed class MyForksWindow : Window
 {
-    readonly List<ForkEntry> entries;
+    List<ForkEntry> entries;
     readonly ListView list;
     readonly ComboBox managerBox = new() { MinWidth = 130, Margin = new(0, 0, 8, 8) };
     readonly TextBox idBox, folderBox, noteBox;
     readonly string profileDir;
+    // Issue 126: set when the stored list can't be read; editing and saving are then disabled.
+    internal string LoadProblem { get; } = "";
 
     internal MyForksWindow(Window owner, ForkEntry prefill = null, string profileDir = null)
     {
         this.profileDir = profileDir;
-        entries = [.. PackagePolicyStore.LoadForks(profileDir)];
+        try { entries = [.. PackagePolicyStore.LoadForks(profileDir)]; }
+        catch (ForkPolicyUnreadableException ex)
+        {
+            entries = [];
+            LoadProblem = ex.Message;
+        }
 
         var (_, body) = PackageDialogChrome.BuildShell(this, owner, "My forks — Pathweft", width: 760, minWidth: 460);
 
         body.Children.Add(PackageDialogChrome.Heading("My forks"));
         body.Children.Add(PackageDialogChrome.Hint(
             "Packages matching an entry here are never offered on Updates and Pathweft refuses to install or update them. Stored in your Pathweft profile only."));
+        if (LoadProblem.Length > 0)
+            body.Children.Add(PackageDialogChrome.Hint(
+                char.ToUpperInvariant(LoadProblem[0]) + LoadProblem[1..] + ". Installs and updates wait until it can be read. Editing is off so your rules aren't replaced; close other programs using it or fix the file, then open My forks again."));
 
         list = PackageDialogChrome.DialogTable(200, "My forks list");
         var gv = new GridView { AllowsColumnReorder = false };
@@ -326,23 +336,23 @@ internal sealed class MyForksWindow : Window
         var add = PackageDialogChrome.PrimaryButton("Add", () =>
         {
             string id = idBox.Text.Trim(), folder = folderBox.Text.Trim(), note = noteBox.Text.Trim();
-            if (id.Length == 0 && folder.Length == 0) return;
+            if (id.Length == 0 && folder.Length == 0 || LoadProblem.Length > 0) return;
             string mgr = managerBox.SelectedItem as string ?? "Any";
-            entries.RemoveAll(e => e.Manager.Equals(mgr, StringComparison.OrdinalIgnoreCase) && e.PackageId.Equals(id, StringComparison.OrdinalIgnoreCase) && e.InstallFolder.Equals(folder, StringComparison.OrdinalIgnoreCase));
-            entries.Add(new(mgr, id, folder, note));
-            PackagePolicyStore.SaveForks(entries, profileDir);
+            if (!Update(list =>
+            {
+                list.RemoveAll(e => e.Manager.Equals(mgr, StringComparison.OrdinalIgnoreCase) && e.PackageId.Equals(id, StringComparison.OrdinalIgnoreCase) && e.InstallFolder.Equals(folder, StringComparison.OrdinalIgnoreCase));
+                list.Add(new(mgr, id, folder, note));
+                return true;
+            })) return;
             idBox.Clear(); folderBox.Clear(); noteBox.Clear();
-            RefreshList();
         });
         add.MinWidth = 76;
         add.Margin = new(0, 0, 8, 8);
 
         var remove = PackageDialogChrome.SecondaryButton("Remove selected", () =>
         {
-            if (list.SelectedItem is not ForkEntry selected) return;
-            entries.Remove(selected);
-            PackagePolicyStore.SaveForks(entries, profileDir);
-            RefreshList();
+            if (list.SelectedItem is not ForkEntry selected || LoadProblem.Length > 0) return;
+            Update(stored => stored.RemoveAll(e => e == selected) > 0);
         });
         remove.Margin = new(0, 0, 0, 8);
 
@@ -353,7 +363,22 @@ internal sealed class MyForksWindow : Window
         form.Children.Add(noteFrame);
         form.Children.Add(add);
         form.Children.Add(remove);
+        form.IsEnabled = LoadProblem.Length == 0;
         body.Children.Add(form);
+
+        // Audit issue 139: each change goes to the list as stored now (forks detected meanwhile stay) and the table shows it.
+        bool Update(Func<List<ForkEntry>, bool> change)
+        {
+            try { entries = [.. PackagePolicyStore.UpdateForks(change, profileDir)]; }
+            catch (ForkPolicyUnreadableException ex)
+            {
+                body.Children.Insert(2, PackageDialogChrome.Hint(char.ToUpperInvariant(ex.Message[0]) + ex.Message[1..] + ". Nothing was changed; close other programs using it or fix the file, then open My forks again."));
+                form.IsEnabled = false;
+                return false;
+            }
+            RefreshList();
+            return true;
+        }
 
         var footer = new DockPanel { Margin = new(0, 10, 0, 0), LastChildFill = false };
         var close = PackageDialogChrome.SecondaryButton("Close", Close, isCancel: true, isDefault: true);
@@ -375,12 +400,15 @@ internal sealed class IgnoredUpdatesWindow : Window
     internal IgnoredUpdatesWindow(Window owner, string profileDir = null)
     {
         this.profileDir = profileDir;
-        entries = [.. PackagePolicyStore.LoadIgnores(profileDir)];
+        // Audit issue 152: an unreadable list is shown as such and never rewritten from here.
+        entries = [.. PackagePolicyStore.TryLoadIgnores(out string problem, profileDir)];
 
         var (_, body) = PackageDialogChrome.BuildShell(this, owner, "Ignored updates — Pathweft", width: 640, minWidth: 400);
 
         body.Children.Add(PackageDialogChrome.Heading("Ignored updates"));
-        body.Children.Add(PackageDialogChrome.Hint("Updates covered by these rules are hidden and refused. Paused and skipped versions expire automatically."));
+        body.Children.Add(PackageDialogChrome.Hint(problem.Length > 0
+            ? char.ToUpperInvariant(problem[0]) + problem[1..] + ". Updates wait until it can be read; nothing here can change it until then."
+            : "Updates covered by these rules are hidden and refused. Paused and skipped versions expire automatically."));
 
         list = PackageDialogChrome.DialogTable(220, "Ignored updates list");
         var gv = new GridView { AllowsColumnReorder = false };
@@ -395,10 +423,17 @@ internal sealed class IgnoredUpdatesWindow : Window
         var remove = PackageDialogChrome.SecondaryButton("Remove", () =>
         {
             if (list.SelectedItem is not IgnoreEntry sel) return;
-            entries.Remove(sel);
-            PackagePolicyStore.SaveIgnores(entries, profileDir);
+            var saved = PackagePolicyStore.UpdateIgnores(stored => stored.RemoveAll(i => i == sel) > 0, out string removeProblem, profileDir);
+            if (saved == null)
+            {
+                MessageBox.Show(this, char.ToUpperInvariant(removeProblem[0]) + removeProblem[1..] + ". Nothing was changed.", "Ignored updates", MessageBoxButton.OK, MessageBoxImage.Warning);
+                return;
+            }
+            entries.Clear();
+            entries.AddRange(saved);
             list.ItemsSource = entries.ToArray();
         });
+        remove.IsEnabled = problem.Length == 0;
         DockPanel.SetDock(remove, Dock.Left);
         footer.Children.Add(remove);
 

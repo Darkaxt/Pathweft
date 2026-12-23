@@ -8,7 +8,7 @@ using System.Text.RegularExpressions;
 namespace FileExplorer;
 
 // Explicit stdio only. Never installed into an MCP client automatically and
-// never starts WPF, a prompt, a network listener or another sampler; reads only administrators may
+// never starts WPF (except MCP-11's review windows for the set_ tools), a prompt, a network listener or another sampler; reads only administrators may
 // make use the administrator session the installed task starts silently (MCP-06).
 internal static class PerformanceMcp
 {
@@ -18,8 +18,11 @@ internal static class PerformanceMcp
         Settings.Load();
         // MCP-06: reads only administrators may make use the session the installed task starts without a prompt.
         ElevatedReads.StartSilently=true;
+#if DEBUG
+        McpReview.UseVerification();
+#endif
         try{return await Serve();}
-        finally{await AdministratorSession.End();}
+        finally{McpReview.Shutdown();await AdministratorSession.End();}
     }
     static async Task<int> Serve()
     {
@@ -48,7 +51,7 @@ internal static class PerformanceMcp
                     if(initialized)throw new ArgumentException("Already initialized");
                     string proposed=request.GetProperty("params").GetProperty("protocolVersion").GetString();
                     string selected=proposed is "2025-06-18" or "2024-11-05"?proposed:"2025-06-18";
-                    result=new{protocolVersion=selected,capabilities=new{tools=new{listChanged=false}},serverInfo=new{name="Pathweft",version=typeof(PerformanceMcp).Assembly.GetName().Version?.ToString()},instructions="Read-only Pathweft data. Performance: saved local observations; Pathweft collects and saves automatically while running, and the optional app activity recorder adds program runs, workloads and per-executable usage; this endpoint does not start collection, and missing or stale observations are not live usage. Also per-app network usage and connection rows recorded by the Pathweft network monitor service, Maintenance rows and Cleanup sizes, file and folder metadata, Pathweft index search, Windows boots, system changes and insights. Nothing is changed, cleaned or uninstalled, and file contents are never read; reads only administrators may make (boot diagnostics, Security check, protected folders) use Pathweft's approved administrator session when the installed copy has one, without a prompt."};initialized=true;
+                    result=new{protocolVersion=selected,capabilities=new{tools=new{listChanged=false}},serverInfo=new{name="Pathweft",version=typeof(PerformanceMcp).Assembly.GetName().Version?.ToString()},instructions="Pathweft data, read-only except the review-gated write tools (set_ tools and download write tools). Performance: saved local observations; Pathweft collects and saves automatically while running, and the optional app activity recorder adds program runs, workloads and per-executable usage; this endpoint does not start collection, and missing or stale observations are not live usage. Also per-app network usage and connection rows recorded by the Pathweft network monitor service, Maintenance rows and Cleanup sizes, file and folder metadata, Pathweft index search, Windows boots, system changes and insights, Control D's DNS decisions and rules, Pathweft's own firewall blocks, and Pathweft's downloads service. Only set_controld_rule, set_firewall_block, set_cooler, set_cooler_curve, download_add, download_pause, download_resume, download_remove and downloads_set_limits change anything, and only after the owner presses Apply in the review window Pathweft shows on his desktop (unanswered windows close after 10 minutes); the Control D token is never exposed. Nothing is cleaned or uninstalled, and file contents are never read, except a torrent or metalink file that download_add was asked to add, and download_remove with delete_files deletes that download's own files after the owner approves; reads only administrators may make (boot diagnostics, Security check, protected folders) use Pathweft's approved administrator session when the installed copy has one, without a prompt."};initialized=true;
                 }
                 else if(method=="ping")result=new{};
                 else if(!ready){response=Error(id,-32002,"Initialize and send notifications/initialized first");await output.WriteLineAsync(response.ToJsonString());continue;}

@@ -1,7 +1,6 @@
 using System.IO;
 using System.Windows;
 using System.Windows.Controls;
-using VbFs = Microsoft.VisualBasic.FileIO.FileSystem;
 
 namespace FileExplorer;
 
@@ -19,9 +18,6 @@ public partial class MainWindow
         var job = Ferry.SubmitRemote(sources, dest, move, description, j => RunRemoteTransfer(j));
         TrackSubmittedJob(job);
     }
-
-    sealed class Bytes(Action<long> report) : IProgress<long> { public void Report(long value) => report(value); }
-    sealed record Planned(string Source, string Relative, bool IsDir, long Size, string Top);
 
     void RunRemoteTransfer(Job job)
     {
@@ -57,131 +53,62 @@ public partial class MainWindow
                 return;
             }
 
-            // What travels: each source with everything inside it.
-            var plan = new List<Planned>();
-            foreach (var source in job.Sources)
-            {
-                token.ThrowIfCancellationRequested();
-                if (RemoteAddress.TryParse(source, out var at))
+            // PC-01: member-by-member copy/verify/delete (no recursive source deletion).
+            long fileStartBytes = 0;
+            var outcome = RemoteMoveEngine.Execute(
+                job.Sources,
+                job.Destination,
+                job.IsMove,
+                Client,
+                (clashes, isRemoteDest) =>
                 {
-                    var fs = Client(at);
-                    string top = RemotePath.Name(at.Path);
-                    var parent = fs.List(RemotePath.Parent(at.Path), token).GetAwaiter().GetResult().FirstOrDefault(i => i.Name == top)
-                        ?? throw new IOException($"{top} is no longer on the server.");
-                    plan.Add(new(source, top, parent.IsDir, Math.Max(0, parent.Size), top));
-                    if (parent.IsDir) Walk(fs, at, at.Path, top, top);
-                }
-                else if (Directory.Exists(source))
+                    job.Phase = Phase.Conflicts;
+                    int answer = Dispatcher.Invoke(() => PromptDialog.Choose(
+                        this,
+                        clashes.Count == 1 ? $"“{clashes[0]}” is already there" : $"{clashes.Count:N0} of these are already there",
+                        "Replace the files with the same names, or skip them? Folders are merged either way."
+                            + (isRemoteDest ? " Replaced files on the server cannot be brought back." : ""),
+                        "Replace", "Skip them", "Cancel"));
+                    if (answer is < 0 or 2) { job.Cancel(); return null; }
+                    return answer == 0;
+                },
+                token,
+                onPlanReady: (totalFiles, totalBytes) =>
                 {
-                    string top = Path.GetFileName(source.TrimEnd('\\'));
-                    plan.Add(new(source, top, true, 0, top));
-                    foreach (var path in Directory.EnumerateFileSystemEntries(source, "*", new EnumerationOptions { RecurseSubdirectories = true, IgnoreInaccessible = true, AttributesToSkip = FileAttributes.ReparsePoint }))
-                    {
-                        bool dir = Directory.Exists(path);
-                        plan.Add(new(path, top + "/" + Path.GetRelativePath(source, path).Replace('\\', '/'), dir, dir ? 0 : new FileInfo(path).Length, top));
-                    }
-                }
-                else if (File.Exists(source)) { string top = Path.GetFileName(source); plan.Add(new(source, top, false, new FileInfo(source).Length, top)); }
-                else job.Errors.Enqueue($"{source} no longer exists.");
-            }
-            void Walk(IRemoteFileSystem fs, RemoteAddress root, string folder, string relative, string top)
-            {
-                foreach (var item in fs.List(folder, token).GetAwaiter().GetResult())
-                {
-                    token.ThrowIfCancellationRequested();
-                    string rel = relative + "/" + item.Name;
-                    plan.Add(new(RemoteConnections.Resolve(root).Address(item.Path), rel, item.IsDir, Math.Max(0, item.Size), top));
-                    if (item.IsDir) Walk(fs, root, item.Path, rel, top);
-                }
-            }
-            job.TotalFiles = plan.Count(p => !p.IsDir); job.TotalBytes = plan.Where(p => !p.IsDir).Sum(p => p.Size);
-
-            // Names already there: one question for all of them.
-            var tops = plan.Select(p => p.Top).Distinct(StringComparer.Ordinal).ToList();
-            var existing = destRemote ? destFs.List(destAt.Path, token).GetAwaiter().GetResult().Select(i => i.Name).ToHashSet(StringComparer.Ordinal)
-                                      : tops.Where(t => Path.Exists(Path.Combine(job.Destination, t))).ToHashSet(StringComparer.OrdinalIgnoreCase);
-            var clashes = tops.Where(existing.Contains).ToList();
-            bool replace = false;
-            if (clashes.Count > 0)
-            {
-                job.Phase = Phase.Conflicts;
-                int answer = Dispatcher.Invoke(() => PromptDialog.Choose(this, clashes.Count == 1 ? $"“{clashes[0]}” is already there" : $"{clashes.Count:N0} of these are already there",
-                    "Replace the files with the same names, or skip them? Folders are merged either way." + (destRemote ? " Replaced files on the server cannot be brought back." : ""), "Replace", "Skip them", "Cancel"));
-                if (answer is < 0 or 2) { job.Cancel(); return; }
-                replace = answer == 0;
-            }
-            job.Phase = Phase.Copying;
-
-            var failedTops = new HashSet<string>(StringComparer.Ordinal);
-            foreach (var item in plan)
-            {
-                token.ThrowIfCancellationRequested(); job.WaitUntilResumed(); token.ThrowIfCancellationRequested();
-                string name = item.Relative.Split('/')[^1];
-                job.Current = name; job.CurrentSize = item.Size; job.CurrentDone = 0;
-                long before = job.DoneBytes;
-                var progress = new Bytes(done => { job.CurrentDone = done; Interlocked.Exchange(ref job.DoneBytes, before + done); });
-                try
-                {
-                    if (destRemote)
-                    {
-                        string target = RemotePath.Combine(destAt.Path, item.Relative);
-                        if (item.IsDir) { if (!(clashes.Contains(item.Top) && item.Relative == item.Top)) TryCreate(destFs, target); continue; }
-                        string local = item.Source;
-                        if (RemoteAddress.TryParse(item.Source, out var from))
-                        {
-                            // server to server: through this run's temp copies
-                            local = RemoteTempCopies.Fetch(Client(from), new RemoteItem(name, from.Path, false, item.Size, default), null, token).GetAwaiter().GetResult();
-                        }
-                        try { destFs.Upload(local, target, replace, progress, token).GetAwaiter().GetResult(); job.CopiedFiles++; }
-                        catch (IOException) when (!replace) { job.SkippedFiles++; }
-                    }
-                    else
-                    {
-                        string target = Path.Combine(job.Destination, item.Relative.Replace('/', '\\'));
-                        if (item.IsDir) { Directory.CreateDirectory(target); continue; }
-                        if (File.Exists(target) && !replace) { job.SkippedFiles++; continue; }
-                        RemoteAddress.TryParse(item.Source, out var from);
-                        Client(from).Download(from.Path, target, progress, token).GetAwaiter().GetResult();
-                        job.CopiedFiles++;
-                    }
-                }
-                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or System.Net.Http.HttpRequestException or Renci.SshNet.Common.SshException)
-                {
-                    job.Errors.Enqueue($"{item.Relative}: {ex.Message}"); failedTops.Add(item.Top);
-                }
-                finally
-                {
-                    if (!item.IsDir) { Interlocked.Exchange(ref job.DoneBytes, before + item.Size); job.DoneFiles++; }
+                    job.TotalFiles = totalFiles;
+                    job.TotalBytes = totalBytes;
+                    job.Phase = Phase.Copying;
                     job.Refresh();
-                }
-            }
-            job.Arrivals = tops.Where(t => !failedTops.Contains(t)).ToList();
-
-            // A move removes each source only once all of it arrived.
-            if (job.IsMove && !job.IsCancelled)
-                foreach (var source in job.Sources)
+                },
+                onFileProgress: (item, done) =>
                 {
-                    string top = RemoteAddress.TryParse(source, out var at) ? RemotePath.Name(at.Path) : Path.GetFileName(source.TrimEnd('\\'));
-                    if (failedTops.Contains(top) || job.SkippedFiles > 0 && clashes.Contains(top)) continue; // something stayed behind: the source stays too
-                    try
+                    job.Current = item.Relative.Split('/')[^1];
+                    job.CurrentSize = item.Size;
+                    job.CurrentDone = done;
+                    Interlocked.Exchange(ref job.DoneBytes, fileStartBytes + done);
+                    job.Refresh();
+                },
+                onFileDone: item =>
+                {
+                    if (!item.IsDir)
                     {
-                        if (at != null) Client(at).Delete(at.Path, plan.First(p => p.Top == top).IsDir, recursive: true, token).GetAwaiter().GetResult();
-                        else if (Directory.Exists(source)) VbFs.DeleteDirectory(source, Microsoft.VisualBasic.FileIO.UIOption.OnlyErrorDialogs, Microsoft.VisualBasic.FileIO.RecycleOption.SendToRecycleBin);
-                        else VbFs.DeleteFile(source, Microsoft.VisualBasic.FileIO.UIOption.OnlyErrorDialogs, Microsoft.VisualBasic.FileIO.RecycleOption.SendToRecycleBin);
+                        fileStartBytes += Math.Max(0, item.Size); // -1: the server does not tell
+                        Interlocked.Exchange(ref job.DoneBytes, fileStartBytes);
+                        job.DoneFiles++;
                     }
-                    catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or OperationCanceledException or System.Net.Http.HttpRequestException or Renci.SshNet.Common.SshException)
-                    { job.Errors.Enqueue($"{top} arrived, but the source could not be removed: {ex.Message}"); }
-                }
+                    job.Refresh();
+                },
+                waitWhilePaused: job.WaitUntilResumed);
+
+            job.CopiedFiles = outcome.CopiedFiles;
+            job.SkippedFiles = outcome.SkippedFiles;
+            foreach (var err in outcome.Errors) job.Errors.Enqueue(err);
+            var failedTops = outcome.Members.Where(m => m.State != RemoteMoveEngine.MemberState.Moved).Select(m => m.Top).ToHashSet(StringComparer.Ordinal);
+            job.Arrivals = outcome.Members.Select(m => m.Top).Distinct(StringComparer.Ordinal).Where(t => !failedTops.Contains(t)).ToList();
         }
         catch (OperationCanceledException) when (job.IsCancelled || token.IsCancellationRequested) { job.Cancel(); }
         catch (Exception ex) when (RemoteSessions.IsConnectionFailure(ex)) { job.Errors.Enqueue(ex.Message); }
         finally { foreach (var fs in clients.Values) fs.Dispose(); }
-
-        static void TryCreate(IRemoteFileSystem fs, string folder)
-        {
-            try { fs.CreateFolder(folder, CancellationToken.None).GetAwaiter().GetResult(); }
-            catch (IOException) { } // already there: merged into
-        }
     }
 
     internal const long RemotePreviewLimit = 64L << 20;

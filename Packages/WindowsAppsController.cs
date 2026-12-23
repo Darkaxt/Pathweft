@@ -20,13 +20,15 @@ internal enum WindowsAppsTab
 
 // MAINT-50..MAINT-59: Controls the Discover / Updates / Installed views, collapsible filter pane,
 // Sources tree, search options, queue panel, and actions inside MaintenancePanel's Windows apps category.
-internal sealed class WindowsAppsController
+internal sealed partial class WindowsAppsController
 {
     readonly MaintenancePanel host;
     readonly ListView table;
 
     internal WindowsAppsTab ActiveTab { get; private set; } = WindowsAppsTab.Installed;
-    internal PackageManagerStatus[] Statuses { get; private set; } = [];
+    // MAINT-109: the app's one queue looks the managers up here too.
+    internal PackageManagerStatus[] Statuses { get => statuses; private set => PackageQueue.StatusesNow = statuses = value ?? []; }
+    PackageManagerStatus[] statuses = [];
     internal PackageEntry[] DiscoverEntries { get; private set; } = [];
     internal PackageEntry[] UpdateEntries { get; private set; } = [];
     internal PackageEntry[] InstalledEntries { get; private set; } = [];
@@ -53,6 +55,10 @@ internal sealed class WindowsAppsController
     readonly CheckBox searchAsTypeBox = new() { Content = "Search as I type", IsChecked = true, Margin = new(0, 2, 0, 6) };
     readonly CheckBox unknownUpdatesBox = new() { Content = "Include apps whose installed version is unknown", Margin = new(0, 2, 0, 6),
         ToolTip = "WinGet cannot read these apps' installed version, so it offers them as an update every time, and updating them reinstalls them." };
+    // MAINT-109: programs update by themselves unless turned off; the line under it says what the last check did.
+    readonly CheckBox autoUpdateBox = new() { Content = "Update programs automatically", Margin = new(0, 2, 0, 2),
+        ToolTip = "WinGet, Scoop, Chocolatey, Cargo and .NET tools programs update in the background every 6 hours. Forks, ignored and pinned apps are never updated; updates that need administrator access wait for the administrator session." };
+    readonly TextBlock autoUpdateSummary = new() { TextWrapping = TextWrapping.Wrap, FontSize = 11, Margin = new(22, 0, 0, 6) };
     readonly StackPanel searchInPanel = new() { Visibility = Visibility.Collapsed, Margin = new(0, 6, 0, 0) };
     readonly WrapPanel searchInChecks = new();
     readonly Dictionary<PackageManagerId, CheckBox> searchInBoxes = [];
@@ -77,6 +83,8 @@ internal sealed class WindowsAppsController
     readonly Dictionary<string, PackageDetails> detailsCache = new(StringComparer.OrdinalIgnoreCase);
     DateTime? updatesLoadedAt, installedLoadedAt;
     string[] currentWarnings = [];
+    // Issue 126: set when the fork list exists but can't be read; shown in the warning banner, writers refuse.
+    string forkProblem = "";
     readonly WrapPanel warningChips = new();
     string warningJoined = "";
     bool updatingChecks;
@@ -87,18 +95,35 @@ internal sealed class WindowsAppsController
     internal bool IsLoaded { get; private set; }
     internal bool FilterPaneOpen { get => Settings.PackagesFilterPane; set { Settings.PackagesFilterPane = value; Settings.Save(); UpdateFilterPaneVisibility(); } }
 
+    readonly Action<PackageManagerId> onManagerCompleted;
+    readonly Action onAutoUpdateChanged, onQueueChanged;
+
+    /// Audit issue 141: unhooks this window from the app-wide queue and automatic updates.
+    internal void Detach()
+    {
+        PackageQueue.ManagerCompleted -= onManagerCompleted;
+        PackageAutoUpdate.Changed -= onAutoUpdateChanged;
+        Queue.Changed -= onQueueChanged;
+        queueView.Retire();
+        loadCts.Cancel();
+    }
+
     internal WindowsAppsController(MaintenancePanel host, ListView table)
     {
         this.host = host;
         this.table = table;
         LoadSavedSorts();
 
-        Queue = new PackageQueue(
-            id => Statuses.FirstOrDefault(s => s.Id == id),
-            async mgr => await host.Dispatcher.InvokeAsync(async () => await RefreshAfterMutationAsync(mgr))
-        );
+        // MAINT-109: the app's one queue, shared with the automatic updates; a finished operation refreshes a loaded list.
+        Queue = PackageQueue.Shared;
+        // Audit issue 141: the shared queue and the automatic updates outlive this window; Detach unhooks it when it closes.
+        onManagerCompleted = mgr => host.Dispatcher.InvokeAsync(async () => { if (IsLoaded) await RefreshAfterMutationAsync(mgr); });
+        onAutoUpdateChanged = () => host.Dispatcher.InvokeAsync(ShowAutoUpdate);
+        onQueueChanged = () => host.Dispatcher.InvokeAsync(RenderQueue);
+        PackageQueue.ManagerCompleted += onManagerCompleted;
+        PackageAutoUpdate.Changed += onAutoUpdateChanged;
         queueView = new PackageQueueView(Queue, item => _ = Queue.Reinstall(item));
-        Queue.Changed += () => host.Dispatcher.InvokeAsync(RenderQueue);
+        Queue.Changed += onQueueChanged;
 
         // Top tab strip (MAINT-50)
         var tabRow = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
@@ -216,6 +241,12 @@ internal sealed class WindowsAppsController
         unknownUpdatesBox.IsChecked = Settings.PackagesUnknownUpdates;
         unknownUpdatesBox.Click += (_, _) => { Settings.PackagesUnknownUpdates = unknownUpdatesBox.IsChecked == true; Settings.Save(); _ = ReloadAfterEnableToggleAsync(); };
         filterBody.Children.Add(unknownUpdatesBox);
+        autoUpdateBox.IsChecked = Settings.PackagesAutoUpdate;
+        autoUpdateBox.Click += (_, _) => { Settings.PackagesAutoUpdate = autoUpdateBox.IsChecked == true; Settings.Save(); ShowAutoUpdate(); };
+        autoUpdateSummary.SetResourceReference(TextBlock.ForegroundProperty, "Muted");
+        filterBody.Children.Add(autoUpdateBox);
+        filterBody.Children.Add(autoUpdateSummary);
+        ShowAutoUpdate();
 
         filterScroll.Content = filterBody;
         FilterPane.Child = filterScroll;
@@ -304,6 +335,7 @@ internal sealed class WindowsAppsController
 #endif
         if (prefetch is { IsCanceled: false, IsFaulted: false }) return true;
         prefetch = StartManagerWork(cancel);
+        ManagerPassesForVerification++;
         managersLoading = true;
         return true;
     }
@@ -316,6 +348,13 @@ internal sealed class WindowsAppsController
         var (_, rawInstalled, _, _) = await work;
         return PackageEngine.MergeInstalled(s47bApps ?? [], rawInstalled);
     }
+
+    // Issue 124: how many times the managers were asked for their lists (verification).
+    internal int ManagerPassesForVerification;
+#if DEBUG
+    internal void UnloadForVerification() { IsLoaded = false; prefetch = null; }
+    internal void ShowInstalledForVerification(PackageEntry[] installed) { InstalledEntries = installed; RenderCurrentTab(); }
+#endif
 
     // MAINT-73: true from the start of the managers' work until LoadAllAsync has their lists.
     bool managersLoading;
@@ -367,6 +406,7 @@ internal sealed class WindowsAppsController
 #endif
 
         // MAINT-66: the managers' work started with the Windows apps scan (StartPrefetch); a refresh starts it here.
+        if (prefetch == null) ManagerPassesForVerification++;
         var work = prefetch ?? StartManagerWork(token);
         prefetch = null;
         var (statuses, rawInstalled, instWarn, rawUpdates) = await work;
@@ -377,10 +417,13 @@ internal sealed class WindowsAppsController
         installedLoadedAt = DateTime.Now;
 
         var ignores = PackagePolicyStore.LoadIgnores();
-        var (updates, updWarn) = PackageEngine.FilterUpdates(rawUpdates, InstalledEntries, PackagePolicyStore.LoadForks(), ignores);
+        var loadedForks = PackagePolicyStore.TryLoadForks(out forkProblem);
+        var (updates, updWarn) = PackageEngine.FilterUpdates(rawUpdates, InstalledEntries, loadedForks, ignores);
         // MAINT-67: an update that would overwrite a fork of the app is added to My forks and held.
+        // Issue 126: not while the fork list can't be read (nothing is written; installs and updates are held).
         var installedNow = InstalledEntries;
-        var held = await Task.Run(() => PackageForkDetector.Apply(PackageForkDetector.Detect(updates, installedNow, s47bApps ?? [])), token);
+        var held = forkProblem.Length > 0 ? Array.Empty<PackageForkDetector.Finding>()
+            : await Task.Run(() => PackageForkDetector.Apply(PackageForkDetector.Detect(updates, installedNow, s47bApps ?? [])), token);
         if (held.Length > 0)
         {
             var heldKeys = held.Select(f => f.Entry.Key).ToHashSet(StringComparer.OrdinalIgnoreCase);
@@ -404,9 +447,29 @@ internal sealed class WindowsAppsController
         string q = SearchBox.Text.Trim();
         if (q.Length == 0) { DiscoverEntries = []; RenderCurrentTab(); return; }
         var selectedManagers = searchInBoxes.Where(kv => kv.Value.IsChecked == true).Select(kv => kv.Key).ToArray();
-        var (entries, warnings) = await PackageEngine.SearchAsync(PackageRunner.Current, Statuses, q, selectedManagers, loadCts.Token);
-        DiscoverEntries = entries;
-        currentWarnings = warnings;
+        // Issue 39: started fire-and-forget, so a failure is shown here instead of leaving the old results silently.
+        try
+        {
+#if DEBUG
+            if (DiscoverFailureForVerification != null) throw DiscoverFailureForVerification;
+#endif
+            var (entries, warnings) = await PackageEngine.SearchAsync(PackageRunner.Current, Statuses, q, selectedManagers, loadCts.Token);
+            DiscoverEntries = entries;
+            currentWarnings = warnings;
+        }
+        catch (OperationCanceledException) { return; }
+        catch (Exception ex)
+        {
+            DiscoverEntries = [];
+            currentWarnings = ["Search failed: " + ex.Message];
+        }
+        RenderCurrentTab();
+    }
+
+    void ShowRefreshFailure(Exception ex)
+    {
+        managersLoading = false;
+        currentWarnings = [.. currentWarnings, "Refresh failed: " + ex.Message];
         RenderCurrentTab();
     }
 
@@ -422,6 +485,7 @@ internal sealed class WindowsAppsController
             await LoadAllAsync(s47b, token);
         }
         catch (OperationCanceledException) { }
+        catch (Exception ex) { ShowRefreshFailure(ex); }
     }
 
     void UpdateBadge()
@@ -432,143 +496,12 @@ internal sealed class WindowsAppsController
         updatesBadge.Visibility = Visibility.Visible;
     }
 
-    void BuildSourcesTree()
-    {
-        sourcesPanel.Children.Clear();
-        sourceTreeBoxes.Clear();
-        searchInChecks.Children.Clear();
-        searchInBoxes.Clear();
-
-        foreach (var status in Statuses)
-        {
-            string stateText = status.State switch
-            {
-                PackageManagerState.Ready => string.IsNullOrWhiteSpace(status.Version) ? "Ready" : $"Ready · {status.Version}",
-                PackageManagerState.Disabled => "Disabled",
-                _ => "Not found",
-            };
-
-            // Two-column row: column 0 has manager name + muted state/version line; column 1 has the Settings-style enable toggle.
-            var mgrRow = new Grid { Margin = new(0, 5, 0, 2) };
-            mgrRow.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-            mgrRow.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-
-            var labelStack = new StackPanel { VerticalAlignment = VerticalAlignment.Center };
-            labelStack.Children.Add(new TextBlock
-            {
-                Text = status.DisplayName,
-                FontWeight = FontWeights.SemiBold,
-                TextTrimming = TextTrimming.CharacterEllipsis,
-            });
-            var stateLine = new TextBlock
-            {
-                Text = stateText,
-                FontSize = 11,
-                TextTrimming = TextTrimming.CharacterEllipsis,
-                Margin = new(0, 1, 0, 0),
-            };
-            stateLine.SetResourceReference(TextBlock.ForegroundProperty, "Palette.8A97AA");
-            labelStack.Children.Add(stateLine);
-
-            var parentCheck = new CheckBox
-            {
-                Content = labelStack,
-                IsChecked = true,
-                IsThreeState = true,
-                VerticalAlignment = VerticalAlignment.Center,
-                ToolTip = $"{status.DisplayName} — {stateText}",
-            };
-            sourceTreeBoxes[status.Id.ToString()] = parentCheck;
-
-            var enableToggle = new CheckBox
-            {
-                IsChecked = status.State != PackageManagerState.Disabled,
-                ToolTip = $"Enable {status.DisplayName} ({stateText})",
-                VerticalAlignment = VerticalAlignment.Top,
-                Margin = new(8, 2, 0, 0),
-            };
-            AutomationProperties.SetName(enableToggle, $"Enable {status.DisplayName}");
-            var stCapture = status;
-            enableToggle.Click += (_, _) =>
-            {
-                PackageEngine.SetManagerEnabled(stCapture.Id, enableToggle.IsChecked == true);
-                _ = ReloadAfterEnableToggleAsync();
-            };
-
-            var childPanel = new StackPanel { Margin = new(22, 0, 0, 4) };
-            var childChecks = new List<CheckBox>();
-            var sources = status.SourceList.Concat(InstalledEntries.Concat(UpdateEntries).Concat(DiscoverEntries).Where(e => e.Manager == status.Id && e.Source.Length > 0).Select(e => e.Source))
-                .Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
-            foreach (string src in sources)
-            {
-                var cb = new CheckBox { Content = src, IsChecked = true, Margin = new(0, 1, 0, 1) };
-                string key = $"{status.Id}:{src}";
-                sourceTreeBoxes[key] = cb;
-                childChecks.Add(cb);
-                cb.Click += (_, _) =>
-                {
-                    if (updatingChecks) return;
-                    updatingChecks = true;
-                    bool allOn = childChecks.All(c => c.IsChecked == true);
-                    bool allOff = childChecks.All(c => c.IsChecked == false);
-                    parentCheck.IsChecked = allOn ? true : allOff ? false : null;
-                    updatingChecks = false;
-                    ApplyViewFilter();
-                };
-                childPanel.Children.Add(cb);
-            }
-
-            parentCheck.Click += (_, _) =>
-            {
-                if (updatingChecks) return;
-                bool target = parentCheck.IsChecked == true;
-                updatingChecks = true;
-                foreach (var cb in childChecks) cb.IsChecked = target;
-                updatingChecks = false;
-                ApplyViewFilter();
-            };
-
-            Grid.SetColumn(parentCheck, 0);
-            Grid.SetColumn(enableToggle, 1);
-            mgrRow.Children.Add(parentCheck);
-            mgrRow.Children.Add(enableToggle);
-            sourcesPanel.Children.Add(mgrRow);
-            if (childChecks.Count > 0) sourcesPanel.Children.Add(childPanel);
-
-            if (status.State == PackageManagerState.Ready)
-            {
-                var si = new CheckBox { Content = status.DisplayName, IsChecked = true, Margin = new(0, 2, 8, 2) };
-                searchInBoxes[status.Id] = si;
-                searchInChecks.Children.Add(si);
-            }
-        }
-    }
-
-    async Task ReloadAfterEnableToggleAsync()
-    {
-        try
-        {
-            var token = hostToken;
-            var s47b = await Task.Run(() => MaintenanceApps.Read(token), token);
-            await LoadAllAsync(s47b, token);
-        }
-        catch (OperationCanceledException) { }
-    }
-
-    void SetAllSourcesChecked(bool value)
-    {
-        updatingChecks = true;
-        foreach (var cb in sourceTreeBoxes.Values) cb.IsChecked = value;
-        updatingChecks = false;
-        ApplyViewFilter();
-    }
-
     internal void RenderCurrentTab()
     {
         if (host.Category != "Windows apps") return;
         BuildColumns();
 
-        var forks = PackagePolicyStore.LoadForks();
+        var forks = PackagePolicyStore.TryLoadForks(out forkProblem);
         PackageEntry[] sourceEntries = ActiveTab switch
         {
             WindowsAppsTab.Discover => DiscoverEntries,
@@ -652,11 +585,17 @@ internal sealed class WindowsAppsController
     void UpdateBanners(MaintenanceRow[] allRows)
     {
         bool noManagers = Statuses.Length > 0 && Statuses.All(s => s.State != PackageManagerState.Ready);
-        if (currentWarnings.Length > 0)
+        string[] shown = forkProblem.Length > 0
+            ? [ForkProblemWarning(forkProblem), .. currentWarnings]
+            : currentWarnings;
+        // MAINT-109: the automatic updates' exceptions follow, under their own heading when nothing else is wrong.
+        warningText.Text = shown.Length > 0 ? "Partial results" : "Automatic updates";
+        shown = [.. shown, .. autoWarnings];
+        if (shown.Length > 0)
         {
-            warningJoined = "Partial results — " + string.Join("; ", currentWarnings);
+            warningJoined = warningText.Text + " — " + string.Join("; ", shown);
             warningChips.Children.Clear(); warningChips.Children.Add(warningText);
-            foreach (var warning in currentWarnings)
+            foreach (var warning in shown)
             {
                 string first = warning.Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries).FirstOrDefault() ?? warning;
                 var chip = PerformanceDetailBar.Chip(first.Length > 60 ? first[..57] + "…" : first.TrimEnd('.'), "TransferWarn");
@@ -854,220 +793,6 @@ internal sealed class WindowsAppsController
     // MAINT-79: package-manager apps that are not in the Windows apps list (npm, pip, Cargo...) uninstall through their manager in the queue.
     internal void UninstallPackages(MaintenanceRow[] rows) => RunOperation(rows, PackageOperationKind.Uninstall, new());
 
-    internal void RebuildActionBar()
-    {
-        host.RefreshActions();
-        ActionBar.Children.Clear();
-        if (host.Category != "Windows apps") return;
-        var checkedRows = CheckedRows();
-        var focused = FocusedRow() ?? (checkedRows.Length == 1 ? checkedRows[0] : null);
-        var caps = focused?.Entry != null ? PackageEngine.GetAdapter(focused.Entry.Manager).Capabilities : new PackageCapabilities();
-
-        Button Btn(string label, Action click, bool enabled = true)
-        {
-            var b = new Button { Content = label, MinHeight = 32, Margin = new(0, 0, 8, 6), IsEnabled = enabled };
-            b.SetResourceReference(FrameworkElement.StyleProperty, "AuxiliaryAction");
-            AutomationProperties.SetName(b, label);
-            b.Click += (_, _) => click();
-            ActionBar.Children.Add(b);
-            return b;
-        }
-
-        if (ActiveTab == WindowsAppsTab.Discover)
-        {
-            Btn("Install", () => RunOperation([focused], PackageOperationKind.Install, new()), focused?.Entry != null);
-            Btn($"Install selected ({checkedRows.Length})", () => RunOperation(checkedRows, PackageOperationKind.Install, new()), checkedRows.Length > 0);
-            if (caps.SupportsAdmin) Btn("Install as administrator", () => RunOperation([focused], PackageOperationKind.Install, new(RunAsAdministrator: true)), focused?.Entry != null);
-            if (caps.SupportsInteractive) Btn("Install interactive", () => RunOperation([focused], PackageOperationKind.Install, new(Interactive: true)), focused?.Entry != null);
-            if (caps.SupportsSkipHash) Btn("Install skipping hash", () => RunOperation([focused], PackageOperationKind.Install, new(SkipHashCheck: true)), focused?.Entry != null);
-            Btn("Install options…", () => _ = OpenOptionsAsync(focused, PackageOperationKind.Install), focused?.Entry != null);
-        }
-        else if (ActiveTab == WindowsAppsTab.Updates)
-        {
-            Btn("Update", () => RunOperation([focused], PackageOperationKind.Update, new()), focused?.Entry != null);
-            Btn($"Update selected ({checkedRows.Length})", () => RunOperation(checkedRows, PackageOperationKind.Update, new()), checkedRows.Length > 0);
-            if (caps.SupportsAdmin) Btn("Update as administrator", () => RunOperation([focused], PackageOperationKind.Update, new(RunAsAdministrator: true)), focused?.Entry != null);
-            if (caps.SupportsInteractive) Btn("Update interactive", () => RunOperation([focused], PackageOperationKind.Update, new(Interactive: true)), focused?.Entry != null);
-            if (caps.SupportsSkipHash) Btn("Update skipping hash", () => RunOperation([focused], PackageOperationKind.Update, new(SkipHashCheck: true)), focused?.Entry != null);
-            Btn("Update options…", () => _ = OpenOptionsAsync(focused, PackageOperationKind.Update), focused?.Entry != null);
-            Btn("Ignore updates", () => AddIgnore(focused, IgnoreKind.Permanent), focused?.Entry != null);
-            Btn("Skip this version", () => AddIgnore(focused, IgnoreKind.SkipVersion), focused?.Entry != null && !string.IsNullOrWhiteSpace(focused.NewVersion));
-            Btn("Pause updates…", () => ShowPauseMenu(focused), focused?.Entry != null);
-            Btn("Manage ignored updates…", () => OpenIgnoredDialog());
-            Btn("Mark as my fork", () => ToggleFork(focused), focused?.Entry != null);
-            Btn("My forks…", () => OpenForksDialog(null));
-        }
-        else // Installed — S47b Uninstall… / Find leftovers… stay in host's action row to avoid duplicating Uninstall….
-        {
-            var updateMatch = focused?.Entry != null ? UpdateEntries.FirstOrDefault(u => u.Key == focused.Entry.Key) : null;
-            if (updateMatch != null) Btn("Update", () => RunOperation([focused with { NewVersion = updateMatch.NewVersion, Entry = updateMatch }], PackageOperationKind.Update, new()));
-            Btn("Ignore updates", () => AddIgnore(focused, IgnoreKind.Permanent), focused?.Entry != null);
-            Btn(focused?.IsFork == true ? "Unmark fork" : "Mark as my fork", () => ToggleFork(focused), focused?.Entry != null);
-            Btn("My forks…", () => OpenForksDialog(null));
-            // Audit M10: no disk check on every selection; the folder is checked when the button is used.
-            if (!string.IsNullOrWhiteSpace(focused?.Entry?.InstallLocation) && Path.IsPathFullyQualified(focused.Entry.InstallLocation))
-                Btn("Open install location", () => { if (Directory.Exists(focused.Entry.InstallLocation)) Process.Start(new ProcessStartInfo("explorer.exe", focused.Entry.InstallLocation) { UseShellExecute = true }); });
-        }
-    }
-
-    void RunOperation(MaintenanceRow[] rows, PackageOperationKind op, PackageOperationOptions baseOptions)
-    {
-        var entries = rows.Where(r => r?.Entry != null).Select(r => r.Entry).ToArray();
-        if (entries.Length == 0) return;
-        var forks = PackagePolicyStore.LoadForks();
-        var savedOpts = PackagePolicyStore.LoadOptions();
-
-        var confirmList = entries.Select(e =>
-        {
-            string key = PackagePolicyStore.OptionKey(e.Manager, e.Id);
-            var opts = savedOpts.TryGetValue(key, out var s) ? MergeOptions(s, baseOptions) : baseOptions;
-            string ver = !string.IsNullOrWhiteSpace(opts.Version) ? opts.Version : e.NewVersion;
-            bool isFork = PackageGate.MatchesFork(e.Manager, e.Id, e.InstallLocation, forks);
-            return (e, ver, isFork);
-        }).ToArray();
-
-        if (!PackageConfirmWindow.Ask(Window.GetWindow(host), op, confirmList)) return;
-
-        foreach (var (entry, _, _) in confirmList)
-        {
-            string key = PackagePolicyStore.OptionKey(entry.Manager, entry.Id);
-            var opts = savedOpts.TryGetValue(key, out var s) ? MergeOptions(s, baseOptions) : baseOptions;
-            if (string.IsNullOrWhiteSpace(opts.Source) && !string.IsNullOrWhiteSpace(entry.Source))
-                opts = opts with { Source = entry.Source };
-            Queue.Enqueue(entry, op, opts);
-        }
-    }
-
-    internal void RunUninstall(MaintenanceRow[] rows)
-    {
-        var valid = rows.Where(r => r != null && r.CanChange).ToArray();
-        if (valid.Length == 0) return;
-        // S47b flow for desktop programs, Store and Chocolatey stays as is; other managers use their adapter in the queue.
-        var s47bRows = valid.Where(r => r.Entry?.DesktopApp != null && r.Entry.DesktopApp.Source is MaintenanceApps.Desktop or MaintenanceApps.Store or MaintenanceApps.Chocolatey).ToArray();
-        var pkgRows = valid.Except(s47bRows).ToArray();
-        if (s47bRows.Length > 0) host.TriggerS47bUninstall(s47bRows);
-        if (pkgRows.Length > 0) RunOperation(pkgRows, PackageOperationKind.Uninstall, new());
-    }
-
-    static PackageOperationOptions MergeOptions(PackageOperationOptions saved, PackageOperationOptions overrideOpts) =>
-        saved with
-        {
-            RunAsAdministrator = saved.RunAsAdministrator || overrideOpts.RunAsAdministrator,
-            Interactive = saved.Interactive || overrideOpts.Interactive,
-            SkipHashCheck = saved.SkipHashCheck || overrideOpts.SkipHashCheck,
-        };
-
-    async Task OpenOptionsAsync(MaintenanceRow row, PackageOperationKind op)
-    {
-        if (row?.Entry == null) return;
-        var entry = row.Entry;
-        var adapter = PackageEngine.GetAdapter(entry.Manager);
-        var status = Statuses.FirstOrDefault(s => s.Id == entry.Manager);
-        string[] versions = [];
-        if (adapter.Capabilities.SupportsVersions && status?.State == PackageManagerState.Ready)
-        {
-            try { versions = await adapter.GetVersionsAsync(PackageRunner.Current, status, entry, loadCts.Token); }
-            catch (Exception ex) when (ex is not OperationCanceledException) { }
-        }
-        var saved = PackagePolicyStore.LoadOptions();
-        string key = PackagePolicyStore.OptionKey(entry.Manager, entry.Id);
-        var current = saved.GetValueOrDefault(key, new PackageOperationOptions(Source: entry.Source));
-        var dlg = new PackageOptionsWindow(Window.GetWindow(host), entry, adapter.Capabilities, current, versions, op == PackageOperationKind.Install ? "Install options" : "Update options");
-        if (dlg.ShowDialog() == true && dlg.Result != null)
-        {
-            if (dlg.WasReset) saved.Remove(key);
-            else saved[key] = dlg.Result;
-            PackagePolicyStore.SaveOptions(saved);
-            RunOperation([row], op, dlg.Result);
-        }
-    }
-
-    internal void ApplyPolicyFiltersNow()
-    {
-        var forks = PackagePolicyStore.LoadForks();
-        var ignores = PackagePolicyStore.LoadIgnores();
-        UpdateEntries = UpdateEntries.Where(u => !PackageGate.IsUpdateHidden(u, forks, ignores)).ToArray();
-        UpdateBadge();
-        RenderCurrentTab();
-    }
-
-    internal void MarkForkNow(MaintenanceRow row, string note = "")
-    {
-        if (row?.Entry == null) return;
-        var e = row.Entry;
-        var forks = PackagePolicyStore.LoadForks().ToList();
-        forks.RemoveAll(f => f.Manager.Equals(e.Manager.ToString(), StringComparison.OrdinalIgnoreCase)
-            && f.PackageId.Equals(e.Id, StringComparison.OrdinalIgnoreCase));
-        forks.Add(new ForkEntry(e.Manager.ToString(), e.Id, e.InstallLocation, note));
-        PackagePolicyStore.SaveForks(forks);
-        ApplyPolicyFiltersNow();
-    }
-
-    internal void AddIgnore(MaintenanceRow row, IgnoreKind kind, TimeSpan? pauseDuration = null)
-    {
-        if (row?.Entry == null) return;
-        var e = row.Entry;
-        var ignores = PackagePolicyStore.LoadIgnores().ToList();
-        ignores.RemoveAll(i => i.Manager == e.Manager && i.PackageId.Equals(e.Id, StringComparison.OrdinalIgnoreCase));
-        ignores.Add(new(e.Manager, e.Id, kind, kind == IgnoreKind.SkipVersion ? e.NewVersion : "", pauseDuration.HasValue ? DateTime.UtcNow + pauseDuration.Value : null));
-        PackagePolicyStore.SaveIgnores(ignores);
-        ApplyPolicyFiltersNow();
-    }
-
-    void ShowPauseMenu(MaintenanceRow row)
-    {
-        if (row?.Entry == null) return;
-        var menu = new ContextMenu();
-        (string Label, TimeSpan Span)[] durations =
-        [
-            ("1 day", TimeSpan.FromDays(1)),
-            ("3 days", TimeSpan.FromDays(3)),
-            ("1 week", TimeSpan.FromDays(7)),
-            ("2 weeks", TimeSpan.FromDays(14)),
-            ("1 month", TimeSpan.FromDays(30)),
-            ("3 months", TimeSpan.FromDays(90)),
-            ("6 months", TimeSpan.FromDays(180)),
-            ("12 months", TimeSpan.FromDays(365)),
-        ];
-        foreach (var (label, span) in durations)
-        {
-            var mi = new MenuItem { Header = "Pause updates for " + label };
-            mi.Click += (_, _) => AddIgnore(row, IgnoreKind.PauseUntil, span);
-            menu.Items.Add(mi);
-        }
-        menu.IsOpen = true;
-    }
-
-    void OpenIgnoredDialog()
-    {
-        new IgnoredUpdatesWindow(Window.GetWindow(host)).ShowDialog();
-        _ = ReloadAfterEnableToggleAsync();
-    }
-
-    void ToggleFork(MaintenanceRow row)
-    {
-        if (row?.Entry == null) return;
-        var e = row.Entry;
-        var forks = PackagePolicyStore.LoadForks().ToList();
-        if (row.IsFork)
-        {
-            forks.RemoveAll(f => (f.Manager.Equals("Any", StringComparison.OrdinalIgnoreCase) || f.Manager.Equals(e.Manager.ToString(), StringComparison.OrdinalIgnoreCase))
-                && (f.PackageId.Equals(e.Id, StringComparison.OrdinalIgnoreCase) || (!string.IsNullOrWhiteSpace(f.InstallFolder) && !string.IsNullOrWhiteSpace(e.InstallLocation) && MaintenanceApps.Inside(e.InstallLocation, f.InstallFolder))));
-            PackagePolicyStore.SaveForks(forks);
-            ApplyPolicyFiltersNow();
-        }
-        else
-        {
-            OpenForksDialog(new ForkEntry(e.Manager.ToString(), e.Id, e.InstallLocation, ""));
-        }
-    }
-
-    void OpenForksDialog(ForkEntry prefill)
-    {
-        new MyForksWindow(Window.GetWindow(host), prefill).ShowDialog();
-        ApplyPolicyFiltersNow();
-    }
-
     internal async Task<string> LoadDetailsTextAsync(MaintenanceRow row)
     {
         if (row?.Entry == null) return row?.Details ?? "";
@@ -1139,6 +864,9 @@ internal sealed class WindowsAppsController
             ApplyViewFilter();
         }
     }
+    internal Exception DiscoverFailureForVerification;
+    internal string ForkProblemForVerification => forkProblem;
+    internal void MarkForkForVerification(MaintenanceRow row) => MarkForkNow(row);
     internal void SetAllSourcesCheckedForVerification(bool value) => SetAllSourcesChecked(value);
     internal void SetSearchInForVerification(PackageManagerId id, bool isChecked)
     {

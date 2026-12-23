@@ -199,6 +199,23 @@ internal static class StartMenuShell
         finally { DestroyIcon(icons[0]); }
     }
 
+    /// SAB-33: Windows' UAC shield (SIID_SHIELD), the picture its own menus give Run as administrator; null when the
+    /// Shell has none.
+    internal static BitmapSource ShieldIcon(int pixels)
+    {
+        var stock = new SHSTOCKICONINFO { cbSize = (uint)Marshal.SizeOf<SHSTOCKICONINFO>() };
+        if (SHGetStockIconInfo(77, 0, ref stock) != 0) return null; // SIID_SHIELD, SHGSI_ICONLOCATION
+        var icons = new IntPtr[1];
+        if (PrivateExtractIcons(stock.szPath, stock.iIcon, pixels, pixels, icons, null, 1, 0) != 1 || icons[0] == IntPtr.Zero) return null;
+        try
+        {
+            var image = Imaging.CreateBitmapSourceFromHIcon(icons[0], System.Windows.Int32Rect.Empty, BitmapSizeOptions.FromEmptyOptions());
+            image.Freeze();
+            return image;
+        }
+        finally { DestroyIcon(icons[0]); }
+    }
+
     /// A file type's icon from the Shell's system image list, at the smallest list size that holds the pixels.
     static BitmapSource TypeIcon(string extension, int pixels)
     {

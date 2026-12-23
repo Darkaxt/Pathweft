@@ -21,12 +21,12 @@ public static class Updater
 {
     public const string Repo = "Darkaxt/Pathweft";
 
-    public record Release(Version Version, string Tag, string Notes, string AssetUrl, long AssetSize, string Sha256, LightAsset Light = null)
+    public record Release(Version Version, string Tag, string Notes, string AssetUrl, long AssetSize, string Sha256, LightAsset Light = null, LightAsset Older = null)
     {
         public Package Full => new(AssetUrl, AssetSize, Sha256, $"Pathweft-{Version}-setup.exe", false);
     }
-    /// LIGHT-01: the release's light package and its description (base version, base file list hash).
-    public record LightAsset(string InfoUrl, string Url, long Size, string Sha256);
+    /// LIGHT-01: a light package of the release and its description (base versions, their file list hashes).
+    public record LightAsset(string Name, string InfoUrl, string Url, long Size, string Sha256);
     /// What gets downloaded and run: the full installer or the light package.
     public record Package(string Url, long Size, string Sha256, string FileName, bool Light);
     /// LIGHT-02: the package chosen before downloading, and why the full installer when it is the full one.
@@ -78,28 +78,40 @@ public static class Updater
         // GitHub publishes each asset's SHA-256 as "sha256:<hex>"; older assets have none
         static string Digest(JsonElement a) => a.TryGetProperty("digest", out var d) && d.ValueKind == JsonValueKind.String && d.GetString() is { } value && value.StartsWith("sha256:") ? value[7..] : null;
         JsonElement Named(string name) => root.GetProperty("assets").EnumerateArray().FirstOrDefault(a => string.Equals(a.GetProperty("name").GetString(), name, StringComparison.OrdinalIgnoreCase));
-        LightAsset light = null;
-        var info = Named($"Pathweft-{version}-update.json");
-        var package = Named($"Pathweft-{version}-update.exe");
-        if (info.ValueKind == JsonValueKind.Object && package.ValueKind == JsonValueKind.Object)
-            light = new(info.GetProperty("browser_download_url").GetString(), package.GetProperty("browser_download_url").GetString(), package.GetProperty("size").GetInt64(), Digest(package));
+        LightAsset Light(string name)
+        {
+            var info = Named(name + ".json");
+            var package = Named(name + ".exe");
+            return info.ValueKind == JsonValueKind.Object && package.ValueKind == JsonValueKind.Object
+                ? new(name + ".exe", info.GetProperty("browser_download_url").GetString(), package.GetProperty("browser_download_url").GetString(), package.GetProperty("size").GetInt64(), Digest(package)) : null;
+        }
         return new Release(version, tag, root.GetProperty("body").GetString() ?? "",
                            asset.GetProperty("browser_download_url").GetString(), asset.GetProperty("size").GetInt64(),
-                           Digest(asset), light);
+                           Digest(asset), Light($"Pathweft-{version}-update"), Light($"Pathweft-{version}-update-older"));
     }
 
     /// LIGHT-02: decide before downloading. The light package only when this installation is exactly one of the
     /// releases it was built from (LIGHT-05: its "bases", the previous release and earlier ones, so a skipped release
     /// still gets it): the same version, the same release-manifest.json and every file it lists unchanged.
     /// Anything else means the full installer, with the reason. Only cancellation throws.
+    /// LIGHT-06: the normal light package updates the newest releases, the older one those before them.
     public static async Task<Choice> Choose(Release release, IProgress<DownloadProgress> progress, CancellationToken token)
     {
         if (release.Light == null) return new(release.Full, "no light update was published for this release");
-        if (release.Light.Sha256 == null) return new(release.Full, "the light update has no published checksum");
+        var (choice, listed) = await Choose(release, release.Light, progress, token);
+        if (!listed && release.Older != null) (choice, _) = await Choose(release, release.Older, progress, token);
+        return choice;
+    }
+
+    /// Listed: false only when the package's description was read and does not name the installed version.
+    static async Task<(Choice Choice, bool Listed)> Choose(Release release, LightAsset light, IProgress<DownloadProgress> progress, CancellationToken token)
+    {
+        (Choice, bool) Full(string reason, bool listed = true) => (new(release.Full, reason), listed);
+        if (light.Sha256 == null) return Full("the light update has no published checksum");
         JsonElement description;
         try
         {
-            using var request = new HttpRequestMessage(HttpMethod.Get, release.Light.InfoUrl);
+            using var request = new HttpRequestMessage(HttpMethod.Get, light.InfoUrl);
             request.Headers.UserAgent.ParseAdd("Pathweft");
             using var response = await http.SendAsync(request, token);
             response.EnsureSuccessStatusCode();
@@ -107,11 +119,11 @@ public static class Updater
             description = json.RootElement.Clone();
         }
         catch (Exception error) when (error is HttpRequestException or JsonException || (error is TaskCanceledException && !token.IsCancellationRequested))
-        { return new(release.Full, "the light update's description couldn't be read"); }
+        { return Full("the light update's description couldn't be read"); }
         string baseText, manifestSha, installer, sha; long bytes;
         try
         {
-            if (description.GetProperty("version").GetString() != release.Version.ToString()) return new(release.Full, "the light update describes another release");
+            if (description.GetProperty("version").GetString() != release.Version.ToString()) return Full("the light update describes another release");
             baseText = description.GetProperty("base").GetString(); manifestSha = description.GetProperty("baseManifestSha256").GetString();
             installer = description.GetProperty("installer").GetString(); sha = description.GetProperty("sha256").GetString(); bytes = description.GetProperty("bytes").GetInt64();
             // LIGHT-05: every release the package updates; this installation's own entry when it is one of them
@@ -120,20 +132,20 @@ public static class Updater
                 var offered = bases.EnumerateArray().Select(b => (Version: b.GetProperty("version").GetString(), Sha: b.GetProperty("manifestSha256").GetString())).ToList();
                 var mine = offered.FirstOrDefault(b => Version.TryParse(b.Version, out var v) && v == Current);
                 if (mine.Version == null)
-                    return new(release.Full, offered.Count == 1 ? $"the light update only updates {offered[0].Version}" : $"the light update updates {offered[^1].Version} to {offered[0].Version}, not {Current}");
+                    return Full(offered.Count == 1 ? $"the light update only updates {offered[0].Version}" : $"the light update updates {offered[^1].Version} to {offered[0].Version}, not {Current}", listed: false);
                 baseText = mine.Version; manifestSha = mine.Sha;
             }
         }
         catch (Exception error) when (error is KeyNotFoundException or InvalidOperationException)
-        { return new(release.Full, "the light update's description is incomplete"); }
-        if (!Version.TryParse(baseText, out var from) || installer != $"Pathweft-{release.Version}-update.exe" || bytes != release.Light.Size || !string.Equals(sha, release.Light.Sha256, StringComparison.OrdinalIgnoreCase))
-            return new(release.Full, "the light update's description doesn't match its download");
-        if (from != Current) return new(release.Full, $"the light update only updates {from}");
+        { return Full("the light update's description is incomplete"); }
+        if (!Version.TryParse(baseText, out var from) || installer != light.Name || bytes != light.Size || !string.Equals(sha, light.Sha256, StringComparison.OrdinalIgnoreCase))
+            return Full("the light update's description doesn't match its download");
+        if (from != Current) return Full($"the light update only updates {from}", listed: false);
         string listed = Path.Combine(InstalledRoot, "release-manifest.json");
-        if (!File.Exists(listed)) return new(release.Full, "this installation has no file list");
+        if (!File.Exists(listed)) return Full("this installation has no file list");
         byte[] manifest = await File.ReadAllBytesAsync(listed, token);
         if (!Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(manifest)).Equals(manifestSha, StringComparison.OrdinalIgnoreCase))
-            return new(release.Full, $"the installed file list isn't the one of Pathweft {from}");
+            return Full($"the installed file list isn't the one of Pathweft {from}");
         var files = new List<(string Path, long Bytes, string Sha256)>();
         try
         {
@@ -142,7 +154,7 @@ public static class Updater
                 files.Add((file.GetProperty("path").GetString(), file.GetProperty("bytes").GetInt64(), file.GetProperty("sha256").GetString()));
         }
         catch (Exception error) when (error is JsonException or KeyNotFoundException or InvalidOperationException)
-        { return new(release.Full, "the installed file list can't be read"); }
+        { return Full("the installed file list can't be read"); }
         string root = Path.GetFullPath(InstalledRoot);
         long total = files.Sum(file => file.Bytes), done = 0, reported = -1;
         string differs = null;
@@ -165,9 +177,9 @@ public static class Updater
             });
         }
         catch (OperationCanceledException) when (differs != null && !token.IsCancellationRequested) { }
-        catch (Exception error) when (error is IOException or UnauthorizedAccessException) { return new(release.Full, "an installed file couldn't be read"); }
-        if (differs != null) return new(release.Full, $"an installed file differs from Pathweft {from} ({differs})");
-        return new(new(release.Light.Url, release.Light.Size, release.Light.Sha256, installer, true), null);
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException) { return Full("an installed file couldn't be read"); }
+        if (differs != null) return Full($"an installed file differs from Pathweft {from} ({differs})");
+        return (new(new(light.Url, light.Size, light.Sha256, installer, true), null), true);
     }
 
 

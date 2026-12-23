@@ -38,7 +38,7 @@ internal static class ActivityQuery
     internal static object Query(Request request,string source=null)
     {
         string path=source??ActivityRecorder.FilePath;
-        if(!File.Exists(path))return new{status="App activity recording is off: no recorder store exists. Turn on Settings > Startup > Record app activity (Program Files installation).",rows=Array.Empty<object>(),truncated=false};
+        if(!File.Exists(path))return new{status="App activity recording is off: no recorder store exists. Turn on Settings > Windows > Record app activity (Program Files installation).",rows=Array.Empty<object>(),truncated=false};
         using var db=ActivityRecorder.Open(path,true);
         var meta=new Dictionary<string,object>();
         using(var command=db.CreateCommand()){command.CommandText="SELECT key,value FROM meta";using var reader=command.ExecuteReader();while(reader.Read())meta[reader.GetString(0)]=reader.GetValue(1);}

@@ -10,11 +10,12 @@ using Microsoft.Data.Sqlite;
 namespace FileExplorer;
 
 // S48 (MCP-01..04): read-only Maintenance, file metadata, search and boot/change tools
-// served by --performance-mcp. Nothing here applies, restores or deletes; reads only administrators may
+// served by --performance-mcp. Nothing here applies, restores or deletes (MCP-11's set_ tools in McpControlD.cs change
+// a Control D rule or a firewall block only after the owner's Apply in Pathweft's review window); reads only administrators may
 // make use the approved administrator session (MCP-06), never a prompt.
 internal static partial class McpTools
 {
-    internal static readonly string[] Tools=["get_maintenance","get_maintenance_changes","list_folder","get_file_details","get_folder_size","search_files","get_boots","get_system_changes","get_insights","get_index_status","get_content_status","get_content_state","get_network_usage","get_network_connections"];
+    internal static readonly string[] Tools=["get_maintenance","get_maintenance_changes","list_folder","get_file_details","get_folder_size","search_files","get_boots","get_system_changes","get_insights","get_index_status","get_content_status","get_content_state","get_network_usage","get_network_connections","get_controld_status","get_controld_decisions","get_controld_summary","get_controld_rule","set_controld_rule","get_firewall_blocks","set_firewall_block","get_thermals","get_cooler","set_cooler","set_cooler_curve",..DownloadTools,..LaptopTools,..AutomationTools];
     static readonly string[] Categories=["Cleanup","Startup","Services","Windows tweaks","Windows apps","Security check"];
     static readonly string[] Ranged=["last_minutes","from","to","limit"];
     static readonly Dictionary<string,string[]> Allowed=new()
@@ -25,23 +26,18 @@ internal static partial class McpTools
         ["get_index_status"]=[],["get_content_status"]=[],["get_content_state"]=["folder","offset","limit"],
         ["get_boots"]=Ranged,["get_system_changes"]=Ranged,["get_insights"]=Ranged,
         ["get_network_usage"]=["last_minutes","from","to","app","offset","limit"],
-        ["get_network_connections"]=["last_minutes","from","to","app","ip","port","iface","after","limit"]
+        ["get_network_connections"]=["last_minutes","from","to","app","ip","port","iface","after","limit"],
+        // MCP-10, MCP-11
+        ["get_controld_status"]=[],["get_controld_decisions"]=["last_minutes","from","to","endpoint","domain","decision","offset","limit"],
+        ["get_controld_summary"]=["last_minutes","from","to","endpoint"],["get_controld_rule"]=["domain","endpoint"],
+        ["set_controld_rule"]=["domain","action","endpoint","enabled","folder","comment"],
+        ["get_firewall_blocks"]=[],["set_firewall_block"]=["app","direction","block"],
+        ["get_thermals"]=["metric","last_minutes","from","to","limit"], // THERM-12
+        // THERM-21
+        ["get_cooler"]=[],
+        ["set_cooler"]=["enabled","mode","gear","level","rpm","profile","temp_source","lights","brightness","light_speed","colours","bands","band_hysteresis","gear_rpm","gear_light","power_on_start","smart_start_stop","suspend_turn_off","follow_cooler_button","laptop_follow","learning","learning_bias","schedule","flydigi_compat"],
+        ["set_cooler_curve"]=["profile","name","points","activate","delete","export","import_code"]
     };
-    // Bounded page of rows: the total is always reported, and whether more remain.
-    // MCP-09 (owner, 2026-11-24: "If you, the owner of this product, couldn't tell the pagination system in the MCP...
-    // something needs improvement there"): every paged tool answers in one shape that says which rows it returned
-    // and where the next page starts, so a full page of `limit` rows is never mistaken for a cap.
-    internal sealed record Page(string Status,object[] Rows,int Total,int Offset,int Limit)
-    {
-        [JsonPropertyName("status")] public string Status{get;}=Paging(Status,Total,Offset,Rows.Length,Limit);
-        [JsonPropertyName("rows")] public object[] Rows{get;}=Rows;
-        [JsonPropertyName("total")] public int Total{get;}=Total;
-        [JsonPropertyName("offset")] public int Offset{get;}=Offset;
-        [JsonPropertyName("limit")] public int Limit{get;}=Limit;
-        [JsonPropertyName("returned")] public int Returned=>Rows.Length;
-        [JsonPropertyName("has_more")] public bool HasMore=>Offset+Rows.Length<Total;
-        [JsonPropertyName("next_offset")] public int? NextOffset=>HasMore?Offset+Rows.Length:null;
-    }
     // "Rows 1-100 of 247. More rows: call again with offset 100 (limit up to 500)."
     internal static string Paging(string status,long total,long offset,int returned,int limit)
     {
@@ -71,6 +67,7 @@ internal static partial class McpTools
             return number;
         }
         internal bool Has(string key)=>value.TryGetProperty(key,out _);
+        internal JsonElement? Raw(string key)=>value.TryGetProperty(key,out var item)?item:null;
         internal string[] Paths(string key,int max)
         {
             if(!value.TryGetProperty(key,out var item))return null;
@@ -81,6 +78,7 @@ internal static partial class McpTools
 
     internal static async Task<object> Query(string tool,JsonElement value,CancellationToken cancel)
     {
+        if(DownloadAllowed.ContainsKey(tool))return await QueryDownload(tool,value,cancel);if(LaptopTools.Contains(tool))return await QueryLaptop(tool,value,cancel);if(AutomationTools.Contains(tool))return await QueryAutomation(tool,value,cancel);
         if(!Allowed.TryGetValue(tool,out var allowed)||value.ValueKind!=JsonValueKind.Object)throw new ArgumentException("Unknown tool or invalid arguments");
         if(value.EnumerateObject().Select(x=>x.Name).FirstOrDefault(x=>!allowed.Contains(x)) is {} unknown)throw new ArgumentException("Unknown argument: "+unknown);
         var arguments=new Arguments(value);
@@ -105,6 +103,17 @@ internal static partial class McpTools
             case "get_content_state":return await ContentState(FullPath(arguments.Text("folder",true)),offset,limit,cancel);
             case "get_network_usage":return await NetworkUsage(arguments,offset,limit,cancel);
             case "get_network_connections":return await NetworkConnections(arguments,limit,cancel);
+            case "get_controld_status":return ControlDStatus();
+            case "get_controld_decisions":return ControlDDecisions(arguments,offset,limit);
+            case "get_controld_summary":return ControlDSummary(arguments);
+            case "get_controld_rule":return await ControlDRuleOf(arguments,cancel);
+            case "set_controld_rule":return await SetControlDRule(arguments,cancel);
+            case "get_firewall_blocks":return await FirewallBlocks(cancel);
+            case "get_thermals":return await ThermalsAnswer(arguments,arguments.Integer("limit",20,1,500),cancel);
+            case "set_firewall_block":return await SetFirewallBlock(arguments,cancel);
+            case "get_cooler":return await GetCooler(cancel);
+            case "set_cooler":return await SetCooler(arguments,cancel);
+            case "set_cooler_curve":return await SetCoolerCurve(arguments,cancel);
             case "search_files":
             {
                 string query=arguments.Text("query",true,8192);
@@ -360,7 +369,7 @@ internal static partial class McpTools
             "Content index state of the files directly in this folder (not subfolders): pending, current, stale, failed, unsupported or unavailable; indexed is Unix seconds, 0 if never. Files outside content-indexed folders are not listed.");
     }
 
-    internal static object Definition(string name)=>new
+    internal static object Definition(string name)=>DownloadDefinition(name)??LaptopDefinition(name)??AutomationDefinition(name)??new
     {
         name,
         description=name switch
@@ -377,13 +386,50 @@ internal static partial class McpTools
             "get_boots"=>"Recorded Windows starts from Windows' boot diagnostics: seconds to desktop, settled seconds, startup apps, and what slowed it. Defaults to the last 30 days.",
             "get_network_usage"=>"Network traffic per app from the Pathweft network monitor service: bytes received and sent over a range (default the last 60 minutes, up to 366 days), split by interface class (physical, tailscale, vethernet, loopback, other), with the network total, the tier used (minute, hour, day, month), how far back that tier reaches and recorded gaps. app limits it to one identity id. Paged like the other tools. Read-only; nothing is blocked or changed.",
             "get_network_connections"=>"Fine-tier network rows from the Pathweft network monitor service: time, app (id and name), remote address, port, protocol, interface class, bytes in and out, and the DNS name with how it was matched. Filters: app, ip, port, iface, a range (default the last 60 minutes). Oldest first; continue with after = the previous answer's next_after. Fine rows are kept for a limited time (retention_from); loopback is not recorded at this tier. Read-only.",
+            "get_controld_status"=>"Pathweft's Control D integration: on or off, whether a token is saved (the token itself is never given), whether Control D refused a change because the token can only read, the account's endpoints and the main one, the days of activity log kept, the last collection and any error.",
+            "get_controld_decisions"=>"Control D's DNS decisions as Pathweft collected them from Control D's activity log: time, endpoint, domain, query type, decision (blocked, allowed, redirected, failed), what decided it, country and answers. Filters: endpoint (id or name), domain (with its subdomains), decision, a range (default the last 60 minutes). Newest first; paged with total, has_more and next_offset. gaps are periods whose log could not be read. Read-only.",
+            "get_controld_summary"=>"Counts of Control D's decisions per class over a range (default the last 60 minutes) and the 20 domains asked most often in each, from the log Pathweft collected. Read-only.",
+            "get_controld_rule"=>"A domain's custom rule in the Control D profile an endpoint uses (default the main endpoint), read from Control D now with the token saved in Pathweft: block, allow, spoof or redirect, on or off, folder and comment, plus the profile's folders. Read-only.",
+            "set_controld_rule"=>"Asks the owner to block, allow (bypass) or remove a domain's custom rule in the Control D profile an endpoint uses (default the main endpoint); enabled, folder (a folder name, empty for none) and comment adjust a block or allow rule. Pathweft shows its own review window on the owner's desktop; nothing changes unless the owner presses Apply. Pathweft then writes the rule with its saved token, reads it back and answers state: Confirmed, Not confirmed, Not applied, Write token needed, Nothing to change or Declined (closed, cancelled, or no answer within 10 minutes). The token is never exposed. Spoof and redirect rules are not changed.",
+            "get_firewall_blocks"=>"Pathweft's own firewall blocks: per app (id and name) and direction (in, out) whether a Windows Defender Firewall rule made by Pathweft blocks it and whether that rule is still present, whether Protect is on, folder blocks and the count of migrated rules. Other firewall rules are not listed. Read-only.",
+            "set_firewall_block"=>"Asks the owner to block or allow again one app's incoming (in) or outgoing (out) traffic with Pathweft's own firewall rule, the same as the Protect switches in Pathweft's Network view; app is an identity id from get_network_usage. Pathweft shows its own review window on the owner's desktop; nothing changes unless the owner presses Apply. The network service then changes the rule and Pathweft reads its rules back: state Confirmed, Not confirmed, Not applied, Nothing to change or Declined (closed, cancelled, or no answer within 10 minutes). Windows, Tailscale and Pathweft programs are never blocked.",
+            "get_thermals"=>"Temperatures and more from the Pathweft hardware service, the one sensor reader behind the taskbar readout and the Thermals page: the latest reading (CPU and GPU temperature, usage, power and clocks, voltages, GPU memory, RAM, network and disk rates, fans; null is unreadable, never 0), the maximum CPU and GPU temperature since the last reset, the service's health (uptime, samples, PawnIO for CPU temperature), the history of one metric (default cpu_temp; cooler_rpm, cpu_fan_rpm and gpu_fan_rpm are the cooler's and the laptop's fan speeds in RPM) over a range (default the last 60 minutes, up to 366 days; [unix ms, average, maximum] points), the cooler events in that range (connected, disconnected, automatic control on or off, fan curve switched, sleep, resume, service started), the newest spikes (limit, default 20) and the stability events (hardware errors, blue screens, unexpected shutdowns) of the last 7 days with whether each is new. Read-only.",
+            "get_cooler"=>"The cooler (Flydigi BS2, BS2 Pro, BS3, BS3 Pro) under Pathweft's own control in its hardware service: the state (off, connected, no_device, thrm_running, suspended), the model, the current and commanded fan speed, the curve temperature, and the settings (mode curve, gear or fixed; the fan curves as [°C, RPM] points with THRM's learned offsets; gear speeds; lights; device options). Read-only.",
+            "set_cooler"=>"Asks the owner to change the cooler settings, as on the Cooling tab of Pathweft's Thermals page: enabled (Pathweft controls the cooler; refused while THRM runs), mode, gear and level, rpm (the fixed speed), profile (the active curve, by id or name), temp_source, lights, brightness, light_speed, colours, bands ([min_temp, preset] pairs), band_hysteresis, gear_rpm (four [low, medium, high] rows), gear_light, power_on_start, smart_start_stop, suspend_turn_off, follow_cooler_button (true: let the button turn the curve off and skip automatic reconnect replay), laptop_follow (a Lenovo laptop's own fans follow the cooler's speed, in proportion to each top speed, while the laptop is in its Custom power mode), learning (the curve's points adjust toward the target temperature, as THRM's smart learning) learning_bias (balanced, cooling: only faster, quiet: only slower), schedule (curves by day and time, as THRM's schedules: enabled and rules of name, enabled, weekdays 0..6 with Sunday 0, start and end HH:mm, a start after the end running overnight and equal ones the whole day, and profile; the first matching rule's curve becomes active, outside every rule the active curve stays) and flydigi_compat (gives the cooler's device entries THRM's access rule so Flydigi Space Station cannot open the cooler; off puts the earlier rule back; takes effect after the cooler is plugged in again; it is changed on its own, so send it without any other setting). Give only the settings to change. Pathweft shows its own review window with each setting before and after; nothing changes unless the owner presses Apply. The hardware service then applies or saves the change and Pathweft reads the cooler back: state Confirmed, Not confirmed, Partly applied (part of the change was saved and the rest could not be made; the error says which), Not applied, Nothing to change or Declined (closed, cancelled, or no answer within 10 minutes).",
+            "set_cooler_curve"=>"Asks the owner to add, change or delete a fan curve, as the curve editor on the Cooling tab: points ([temp_c, rpm] pairs, rising temperatures, speeds never falling, 0 to 110 °C, 0 to 5,000 RPM), name, activate (make it the active curve) or delete (with profile only; the last curve stays). Without profile a new curve is added and needs points. Changing the points' temperatures clears THRM's learned offsets for that curve. export (alone) returns every saved curve as a B2C1. share code, as THRM's Export, without changing anything; import_code (alone) adds a share code's curves (THRM's codes too) under new ids and unique names and makes its active curve active. Same review window and states as set_cooler.",
             "get_system_changes"=>"Windows updates and driver/feature changes from Windows' logs plus installed-app changes Pathweft already saved (no new baseline is taken). Defaults to the last 30 days.",
             _=>"Derived findings as in Pathweft's Insights view: memory pressure, large memory holders, sustained CPU, slower Windows startup. Defaults to the last 30 days."
         },
         inputSchema=new{type="object",properties=Allowed[name].ToDictionary(x=>x,x=>(object)(x switch
         {
             "category"=>new{type="string",@enum=Categories},
+            "metric"=>new{type="string",@enum=Thermals.HardwareClient.HistoryMetrics,description="History metric (default cpu_temp)"},
             "target"=>new{type="string",maxLength=200,description="Cleanup target id, e.g. user-temp"},
+            "enabled" when name=="set_cooler"=>new{type="boolean",description="true: Pathweft controls the cooler (close THRM first); false: control off, the cooler is released"},
+            "mode"=>new{type="string",@enum=Thermals.CoolerClient.Modes,description="curve follows the active fan curve; gear uses the gear and level; fixed holds rpm"},
+            "gear"=>new{type="string",@enum=Thermals.CoolerClient.Gears},
+            "level"=>new{type="string",@enum=Thermals.CoolerClient.Levels,description="Speed level within the gear (the given gear, else the current one)"},
+            "rpm"=>new{type="integer",minimum=0,maximum=Thermals.CoolerClient.MaxRpm,description="Fixed fan speed in RPM"},
+            "profile"=>new{type="string",maxLength=64,description="Fan curve id or name, as in get_cooler config.profiles"},
+            "temp_source"=>new{type="string",@enum=new[]{"max","cpu","gpu"},description="Which temperature drives the curve (max: the hotter of CPU and GPU)"},
+            "lights"=>new{type="string",@enum=Thermals.CoolerClient.Lights.Select(l=>l.Id).ToArray()},
+            "brightness"=>new{type="integer",minimum=0,maximum=100,description="Light brightness in percent"},
+            "bands"=>new{type="array",items=new{type="array",minItems=2,maxItems=2,items=new{type="integer"}},description="[min_temp, preset] pairs; normalized to up to five rising bands"},
+            "band_hysteresis"=>new{type="integer",minimum=0,maximum=10,description="Light band hysteresis in degrees Celsius"},
+            "gear_rpm"=>new{type="array",minItems=4,maxItems=4,items=new{type="array",minItems=3,maxItems=3,items=new{type="integer"}},description="Low, Medium, High RPM in each gear; normalized to non-decreasing speeds"},
+            "light_speed"=>new{type="string",@enum=new[]{"slow","medium","fast"}},
+            "colours"=>new{type="array",minItems=1,maxItems=6,items=new{type="string",pattern="^(#?[0-9A-Fa-f]{6}|[Aa][Cc][Cc][Ee][Nn][Tt])$"},description="Hex colours such as FF8000, or accent to follow the Windows accent colour"},
+            "gear_light" or "power_on_start" or "suspend_turn_off" or "follow_cooler_button" or "laptop_follow" or "learning" or "activate" or "delete" or "flydigi_compat"=>new{type="boolean"},
+            "export"=>new{type="boolean",description="true: answer with every saved curve as a share code; nothing changes"},
+            "import_code"=>new{type="string",maxLength=CoolerShareCodeMax,description="A share code starting with B2C1."},
+            "schedule"=>new{type="object",description="The whole schedule; it replaces the saved one",properties=new{enabled=new{type="boolean"},rules=new{type="array",items=new{type="object",properties=new{
+                name=new{type="string",maxLength=32},enabled=new{type="boolean"},weekdays=new{type="array",items=new{type="integer",minimum=0,maximum=6},description="0 Sunday .. 6 Saturday; none: every day"},
+                start=new{type="string",pattern="^[0-9]{1,2}:[0-9]{2}$"},end=new{type="string",pattern="^[0-9]{1,2}:[0-9]{2}$"},profile=new{type="string",maxLength=64,description="Fan curve id or name"}}}}}},
+            "learning_bias"=>new{type="string",@enum=Thermals.CoolerClient.LearningBiases,description="Which way learning may move the curve: balanced, cooling (only faster) or quiet (only slower)"},
+            "smart_start_stop"=>new{type="string",@enum=Thermals.CoolerClient.StartStop},
+            "name" when name=="set_cooler_curve"=>new{type="string",maxLength=40,description="Curve name"},
+            "points"=>new{type="array",minItems=2,maxItems=32,items=new{type="array",minItems=2,maxItems=2,items=new{type="integer"}},description="[temp_c, rpm] pairs"},
+            "folder" when name=="set_controld_rule"=>new{type="string",maxLength=200,description="Rule folder name in the profile; empty for no folder (default: the rule's current folder)"},
             "path" or "folder"=>new{type="string",maxLength=32767,description="Absolute local or UNC path"},
             "paths"=>new{type="array",minItems=1,maxItems=1024,items=new{type="string",maxLength=32767},description="Absolute local or UNC folder paths"},
             "locations"=>new{type="integer",minimum=0,maximum=10,description="Match locations per content hit (default 0)"},
@@ -392,14 +438,23 @@ internal static partial class McpTools
             "match_path" or "match_case" or "whole_word" or "regex" or "descending" or "visible_only"=>new{type="boolean"},
             "offset"=>new{type="integer",minimum=0,description="Rows to skip (default 0). Continue a listing with the previous answer's next_offset"},
             "limit"=>new{type="integer",minimum=1,maximum=500,description="Rows per page (default 100, at most 500). A full page is not a cap: total, has_more and next_offset tell whether more rows follow"},
-            "last_minutes"=>new{type="integer",minimum=1,maximum=name.StartsWith("get_network_")?NetworkMaxMinutes:43200},
+            "last_minutes"=>new{type="integer",minimum=1,maximum=name.StartsWith("get_network_")||name.StartsWith("get_controld_")||name=="get_thermals"?NetworkMaxMinutes:43200},
             "app"=>new{type="integer",minimum=1,description="Network app identity id, as in get_network_usage rows (app)"},
+            "endpoint"=>new{type="string",maxLength=200,description="Control D endpoint id or name, as in get_controld_status"},
+            "domain"=>new{type="string",maxLength=253,description="Domain name, e.g. example.com"},
+            "decision"=>new{type="string",@enum=Decisions},
+            "action"=>new{type="string",@enum=new[]{"block","allow","remove"}},
+            "enabled"=>new{type="boolean",description="Whether the rule is on (default true)"},
+            "comment"=>new{type="string",maxLength=64,description="Rule comment, at most 64 characters"},
+            "direction"=>new{type="string",@enum=new[]{"in","out"},description="in: incoming traffic; out: outgoing traffic"},
+            "block"=>new{type="boolean",description="true blocks; false removes Pathweft's block"},
             "ip"=>new{type="string",maxLength=64,description="Remote IPv4 or IPv6 address"},
             "port"=>new{type="integer",minimum=0,maximum=65535,description="Remote port"},
             "iface"=>new{type="string",@enum=Interfaces},
             "after"=>new{type="integer",minimum=0,description="Row id to continue after (the previous answer's next_after)"},
             _=>(object)new{type="string",format="date-time"}
-        })),required=name switch{"get_maintenance"=>new[]{"category"},"list_folder" or "get_file_details"=>new[]{"path"},"get_content_state"=>new[]{"folder"},"search_files"=>new[]{"query"},_=>Array.Empty<string>()},additionalProperties=false},
-        annotations=new{readOnlyHint=true,destructiveHint=false,idempotentHint=true,openWorldHint=false}
+        })),required=name switch{"get_maintenance"=>new[]{"category"},"list_folder" or "get_file_details"=>new[]{"path"},"get_content_state"=>new[]{"folder"},"search_files"=>new[]{"query"},"get_controld_rule"=>new[]{"domain"},"set_controld_rule"=>new[]{"domain","action"},"set_firewall_block"=>new[]{"app","direction","block"},_=>Array.Empty<string>()},additionalProperties=false},
+        // MCP-11: set_ tools change things after the owner's Apply; the Control D rule tools reach Control D's service.
+        annotations=new{readOnlyHint=!name.StartsWith("set_"),destructiveHint=name.StartsWith("set_"),idempotentHint=!name.StartsWith("set_"),openWorldHint=name is "get_controld_rule" or "set_controld_rule"}
     };
 }

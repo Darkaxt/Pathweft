@@ -6,6 +6,10 @@ use vectorcraft_render::{Renderer,RenderOptions};
 pub struct Engine { document:Document, renderer:Renderer, notes:Vec<String> }
 impl Engine {
     pub fn open(bytes:&[u8],extension:&str)->Result<Self,String> {
+        // The first text of a process waits for the installed-font scan. Leave the
+        // Windows font service out of it, which opens every installed face a second
+        // time; the font folders and the registry still name the installed fonts.
+        vectorcraft_text::set_platform_font_files_complete(Vec::new);
         let (document,mut notes)=match extension {
             "vectorcraft"|"drawcraft"=>{
                 let native=vectorcraft_format::load_file(bytes).map_err(|e|e.to_string())?;

@@ -331,12 +331,13 @@ sealed partial class PackageProbe
             var settings=new SettingsWindow(owner);
             var categories=(ListBox)settings.FindName("SettingsCategories");
             var cards=(StackPanel)settings.FindName("SettingsCards");
-            Check(categories.Items.Count==11&&settings.FindName("ServicesCard") is Border&&settings.FindName("StartMenuCard") is Border&&settings.FindName("ActionsCard") is Border&&settings.FindName("PrivacyCard") is Border&&settings.Width>=740&&settings.FindName("ChangeDataLocation") is Button,"Delivered Settings includes Services, Start menu, Actions, Privacy, Storage and its Change location action with the preserved content width");
+            Check(categories.Items.Count>=17&&settings.FindName("LightsCard") is Border&&settings.FindName("NoticesCard") is Border&&settings.FindName("AutomationCard") is Border&&settings.FindName("LaptopCard") is Border&&settings.FindName("IndexCard") is Border&&settings.FindName("DownloadsCard") is Border&&settings.FindName("NetworkCard") is Border&&settings.FindName("ControlDCard") is Border&&settings.FindName("StartMenuCard") is Border&&settings.FindName("ThermalsCard") is Border&&settings.FindName("ActionsCard") is Border&&settings.FindName("HistoryCard") is Border&&settings.FindName("DataCard") is Border&&settings.Width>=700&&settings.FindName("ChangeDataLocation") is Button,"Delivered Settings includes grouped pages (Index, Downloads, Network, Control D, Start menu, Thermals, Actions, Tags and history, Data and reset) and Change location action");
             Check(settings.FindName("FolderRouteRows") is ItemsControl routesEditor&&routesEditor.Items.Count==5&&new[]{"AddFolderRoute","ApplyFolderRoutes","ReloadFolderRoutes","OpenFolderRoutesJson"}.All(name=>settings.FindName(name) is Button),"Delivered Windows integration includes the persisted route editor and Add/Apply/Reload/Open JSON actions");
-            foreach(ListBoxItem item in categories.Items)
+            foreach(var item in categories.Items)
             {
                 categories.SelectedItem=item;
-                Check(cards.Children.OfType<Border>().Count(c=>c.Visibility==Visibility.Visible)==1&&((Border)item.Tag).Visibility==Visibility.Visible,"Delivered Settings category selects its existing controls: "+item.Content);
+                var card=(Border)item.GetType().GetProperty("Card").GetValue(item);
+                Check(cards.Children.OfType<Border>().Count(c=>c.Visibility==Visibility.Visible)==1&&card.Visibility==Visibility.Visible,"Delivered Settings category selects its existing controls: "+item);
             }
             var guide=new HelpWindow(owner);
             Check(((StackPanel)guide.FindName("Topics")).Children.OfType<Button>().Any(),"Delivered Help retains its searchable category navigation");

@@ -102,6 +102,66 @@ pub struct Val {
     pub dns_match: u8,
 }
 
+/// Outcome of a DNS-Client completion, not a determination that it was blocked.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[repr(i64)]
+pub enum LookupOutcome {
+    Answered = 0,
+    Zero = 1,
+    Empty = 2,
+    NxDomain = 3,
+    Refused = 4,
+    Timeout = 5,
+    Failed = 6,
+}
+
+impl LookupOutcome {
+    fn classify(status: u32, ips: &[IpAddr]) -> Self {
+        match status {
+            0 if ips.is_empty() => Self::Empty,
+            0 if ips.iter().all(|ip| net::canonical(*ip).is_unspecified()) => Self::Zero,
+            0 => Self::Answered,
+            9003 => Self::NxDomain,
+            9005 => Self::Refused,
+            1460 => Self::Timeout,
+            _ => Self::Failed,
+        }
+    }
+
+    pub fn label(value: i64) -> &'static str {
+        match value {
+            0 => "answered",
+            1 => "zero",
+            2 => "empty",
+            3 => "nxdomain",
+            4 => "refused",
+            5 => "timeout",
+            _ => "failed",
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub struct LookupKey {
+    pub t: i64,
+    pub src: Source,
+    pub name: Arc<str>,
+    pub qtype: u32,
+    pub outcome: LookupOutcome,
+}
+
+#[derive(Clone, Debug)]
+pub struct LookupSpan {
+    pub count: u64,
+    pub first: i64,
+    pub last: i64,
+}
+
+pub struct Batch {
+    pub traffic: Vec<(Key, Val)>,
+    pub lookups: Vec<(LookupKey, LookupSpan)>,
+}
+
 /// The Windows lookups the collector needs.
 pub trait Env: Send {
     /// Win32 image path of a running process.
@@ -123,6 +183,8 @@ struct Proc {
     svchost: bool,
     services_known: bool,
     exited_at: Option<i64>,
+    /// ETW FILETIME of the observed start (not rounded to seconds).
+    started_at: Option<i64>,
 }
 
 struct Answer {
@@ -137,6 +199,7 @@ struct PidDns {
 }
 
 const DNS_PER_PID: usize = 4096;
+const PENDING_LOOKUPS_MAX: usize = 32_768;
 /// An exited process stays known this long for late network events.
 const EXITED_KEEP_S: i64 = 120;
 /// Event ordering slack between providers.
@@ -151,11 +214,14 @@ pub struct Stats {
     pub process_starts: u64,
     pub process_stops: u64,
     pub dns_answers: u64,
+    pub lookups_dropped: u64,
     pub unresolved_ends: u64,
     pub unknown_process_events: u64,
     pub last_event: i64,
     /// Bytes counted since start per interface class: [rx, tx].
     pub bytes: [[u64; 2]; 5],
+    /// NET-75: pending seconds stamped over a minute ahead of the clock, moved to the current second.
+    pub restamped_ahead: u64,
 }
 
 pub struct Collector {
@@ -163,6 +229,7 @@ pub struct Collector {
     dns: HashMap<u32, PidDns>,
     locals: HashMap<IpAddr, IfClass>,
     pending: HashMap<Key, Val>,
+    pending_lookups: HashMap<LookupKey, LookupSpan>,
     pub stats: Stats,
     pub dns_max_age: i64,
     env: Box<dyn Env>,
@@ -202,6 +269,7 @@ impl Collector {
             dns: HashMap::new(),
             locals: HashMap::new(),
             pending: HashMap::new(),
+            pending_lookups: HashMap::new(),
             stats: Stats::default(),
             dns_max_age: 6 * 3600,
             env,
@@ -230,13 +298,19 @@ impl Collector {
             path_known: false,
             source: if name.is_empty() { Source::Unknown } else { Source::ImageName(name.into()) },
             exited_at: None,
+            started_at: None,
         }
     }
 
     /// Kernel process start (classic process event, opcode 1). `name` is the
     /// kernel's image name (at most 15 characters); the path follows with the
     /// image load of the executable.
-    pub fn process_start(&mut self, pid: u32, seq: u64, name: &str) {
+    #[cfg(test)]
+    fn process_start(&mut self, pid: u32, seq: u64, name: &str) {
+        self.process_start_at(pid, seq, name, 0);
+    }
+
+    pub fn process_start_at(&mut self, pid: u32, seq: u64, name: &str, stamp: i64) {
         self.stats.process_starts += 1;
         // A new process with this PID: the old one's lookups are not its own.
         self.dns.remove(&pid);
@@ -244,10 +318,13 @@ impl Collector {
             // The executable's image load arrived first (no key yet): same process.
             if p.seq == 0 && p.path_known && p.exited_at.is_none() && name_matches(&p.source, name) {
                 p.seq = seq;
+                p.started_at = Some(stamp);
                 return;
             }
         }
-        self.procs.insert(pid, Collector::proc_named(name, seq));
+        let mut p = Collector::proc_named(name, seq);
+        p.started_at = Some(stamp);
+        self.procs.insert(pid, p);
     }
 
     /// A process already running when the session started (opcode 3); the
@@ -320,6 +397,50 @@ impl Collector {
                 table.answers.insert(ip, Answer { name: name.clone(), t, method });
             }
         }
+    }
+
+    /// Save a completion under the observed process identity, never a PID to
+    /// be resolved later. Out-of-order completions before a reused PID's
+    /// start cannot be assigned to that new process.
+    pub fn record_lookup(&mut self, pid: u32, name: &str, qtype: u32, status: u32, ips: &[IpAddr], t: i64, stamp: i64) {
+        let name = name.trim_end_matches('.');
+        if status == 87 || name.is_empty() {
+            return;
+        }
+        let src = match pid {
+            4 => Source::System,
+            0 => Source::Unknown,
+            _ => self.procs.get(&pid)
+                .filter(|p| p.exited_at.is_none() && p.started_at.is_none_or(|start| stamp > start))
+                .map_or(Source::Unknown, |p| p.source.clone()),
+        };
+        let key = LookupKey {
+            t: t.div_euclid(60) * 60, src, name: name.to_ascii_lowercase().into(),
+            qtype, outcome: LookupOutcome::classify(status, ips),
+        };
+        if let Some(span) = self.pending_lookups.get_mut(&key) {
+            span.count += 1;
+            span.first = span.first.min(t);
+            span.last = span.last.max(t);
+        } else if self.pending_lookups.len() < PENDING_LOOKUPS_MAX {
+            self.pending_lookups.insert(key, LookupSpan { count: 1, first: t, last: t });
+        } else {
+            self.stats.lookups_dropped += 1;
+        }
+    }
+
+    /// Drained under the same lock as traffic. Keep ahead-of-clock stamps for
+    /// correlation, but flush them rather than waiting for the clock to catch up.
+    fn take_lookups(&mut self, before: i64) -> Vec<(LookupKey, LookupSpan)> {
+        let keys: Vec<_> = self.pending_lookups.iter()
+            .filter(|(_, v)| v.last < before || v.last > before.saturating_add(AHEAD_S))
+            .map(|(k, _)| k.clone()).collect();
+        let rows = keys.into_iter().map(|k| {
+            let v = self.pending_lookups.remove(&k).expect("listed");
+            (k, v)
+        }).collect();
+        trim(&mut self.pending_lookups);
+        rows
     }
 
     fn dns_lookup(&self, pid: u32, ip: &IpAddr, t: i64) -> Option<(Arc<str>, u8)> {
@@ -398,9 +519,27 @@ impl Collector {
         p.source.clone()
     }
 
+    pub fn take(&mut self, before: i64) -> Batch {
+        Batch { traffic: self.take_traffic(before), lookups: self.take_lookups(before) }
+    }
+
     /// Removes and returns the seconds before `before`; unidentified sources
     /// are resolved from what is known now (a late stop event names them).
-    pub fn take(&mut self, before: i64) -> Vec<(Key, Val)> {
+    fn take_traffic(&mut self, before: i64) -> Vec<(Key, Val)> {
+        // NET-75: a second stamped far ahead (the clock moved back) would wait unwritten until the clock
+        // caught up; it is written now, at the last second before `before`, keeping its bytes.
+        let ahead: Vec<Key> = self.pending.keys().filter(|k| k.t > before.saturating_add(AHEAD_S)).cloned().collect();
+        for k in ahead {
+            let v = self.pending.remove(&k).expect("listed");
+            self.stats.restamped_ahead += 1;
+            let e = self.pending.entry(Key { t: before - 1, ..k }).or_default();
+            e.rx += v.rx;
+            e.tx += v.tx;
+            if e.dns.is_none() && v.dns.is_some() {
+                e.dns = v.dns;
+                e.dns_match = v.dns_match;
+            }
+        }
         let keys: Vec<Key> = self.pending.keys().filter(|k| k.t < before).cloned().collect();
         let mut out: HashMap<Key, Val> = HashMap::with_capacity(keys.len());
         for k in keys {
@@ -427,6 +566,13 @@ impl Collector {
             d.answers.retain(|_, a| a.t > dns_horizon);
         }
         self.dns.retain(|_, d| !d.answers.is_empty());
+        // NET-75: maps that grew in a burst give their memory back once they are mostly empty.
+        trim(&mut self.procs);
+        trim(&mut self.dns);
+        trim(&mut self.pending);
+        for d in self.dns.values_mut() {
+            trim(&mut d.answers);
+        }
         let mut v: Vec<(Key, Val)> = out.into_iter().collect();
         v.sort_by_key(|(k, _)| k.t);
         v
@@ -435,6 +581,21 @@ impl Collector {
     /// Number of (second, connection) entries not drained yet.
     pub fn pending_len(&self) -> usize {
         self.pending.len()
+    }
+
+    /// NET-75: entries per map, for the health report.
+    pub fn map_sizes(&self) -> serde_json::Value {
+        serde_json::json!({"procs": self.procs.len(), "dns_pids": self.dns.len(), "dns_answers": self.dns.values().map(|d| d.answers.len()).sum::<usize>(), "locals": self.locals.len(), "pending": self.pending.len(), "pending_lookups": self.pending_lookups.len()})
+    }
+}
+
+/// A pending second more than this far past the drain point is stamped ahead of the clock.
+const AHEAD_S: i64 = 60;
+
+/// Shrinks a map whose capacity is over four times what it holds (and over 1,024 entries).
+fn trim<K: std::hash::Hash + Eq, V>(map: &mut HashMap<K, V>) {
+    if map.capacity() > 1024 && map.capacity() > map.len() * 4 {
+        map.shrink_to(map.len() * 2);
     }
 }
 
@@ -493,14 +654,33 @@ mod tests {
         c.dns_answer(999, "other.example", &[ip("198.51.100.20")], 100, MATCH_SAME_PID);
         c.network(101, &ev(7201, 5000, PROTO_TCP, Direction::Send, "198.51.100.20", "192.168.1.10", 443, 50000));
         c.network(101, &ev(7201, 2000, PROTO_TCP, Direction::Receive, "198.51.100.20", "192.168.1.10", 443, 50000));
-        let rows = c.take(102);
+        let rows = c.take_traffic(102);
         assert_eq!(rows.len(), 1);
         let (k, v) = &rows[0];
         assert_eq!(k.src, Source::Image { path: r"C:\Windows\System32\curl.exe".into(), service: None });
         assert_eq!((k.port, k.iface, v.tx, v.rx), (443, IfClass::Physical, 5000, 2000));
         assert_eq!(v.dns.as_deref(), Some("speed.cloudflare.com"));
         assert_eq!(v.dns_match, MATCH_SAME_PID);
-        assert!(c.take(200).is_empty());
+        assert!(c.take_traffic(200).is_empty());
+    }
+
+    #[test]
+    fn seconds_stamped_ahead_of_the_clock_are_written_now_with_their_bytes() {
+        let mut c = collector();
+        c.process_start(7201, 101, "curl.exe");
+        assert!(c.image_exe(7201, r"\Device\HarddiskVolume3\Windows\System32\curl.exe"));
+        // The clock moved back an hour: an event stamped 3,700 s past the drain point.
+        c.network(3800, &ev(7201, 900, PROTO_TCP, Direction::Send, "198.51.100.20", "192.168.1.10", 443, 50000));
+        c.network(101, &ev(7201, 100, PROTO_TCP, Direction::Send, "198.51.100.20", "192.168.1.10", 443, 50000));
+        let rows = c.take_traffic(102);
+        assert_eq!(rows.len(), 1);
+        assert_eq!((rows[0].0.t, rows[0].1.tx), (101, 1000));
+        assert_eq!(c.stats.restamped_ahead, 1);
+        assert_eq!(c.pending_len(), 0);
+        // Within a minute ahead stays where it is.
+        c.network(150, &ev(7201, 10, PROTO_TCP, Direction::Send, "198.51.100.20", "192.168.1.10", 443, 50000));
+        assert!(c.take_traffic(102).is_empty());
+        assert_eq!(c.pending_len(), 1);
     }
 
     #[test]
@@ -512,7 +692,7 @@ mod tests {
         c.process_start(50, 2, r"\Device\HarddiskVolume3\b.exe");
         c.dns_answer(51, "x.example", &[ip("1.1.1.1")], 7 * 3600, MATCH_SAME_PID);
         c.network(7 * 3600, &ev(50, 1, PROTO_TCP, Direction::Send, "1.1.1.1", "192.168.1.10", 443, 1));
-        let rows = c.take(i64::MAX);
+        let rows = c.take_traffic(i64::MAX);
         assert_eq!(rows.len(), 2);
         assert!(rows.iter().all(|(_, v)| v.dns.is_none() && v.dns_match == MATCH_NONE));
     }
@@ -529,7 +709,7 @@ mod tests {
         c.network(10, &ev(7102, 60, PROTO_UDP, Direction::Send, "100.100.100.100", "100.64.0.2", 53, 60000));
         // Loopback.
         c.network(10, &ev(7101, 70, PROTO_TCP, Direction::Send, "127.0.0.1", "127.0.0.1", 41112, 5000));
-        let rows = c.take(11);
+        let rows = c.take_traffic(11);
         let find = |src: &Source, iface: IfClass| rows.iter().find(|(k, _)| &k.src == src && k.iface == iface).map(|(_, v)| v.clone());
         assert_eq!(find(&Source::System, IfClass::Tailscale).unwrap().rx, 4096);
         assert_eq!(find(&Source::TunnelOverhead, IfClass::Physical).unwrap().rx, 1200);
@@ -547,7 +727,7 @@ mod tests {
         c.network(20, &ev(7202, 20_000, PROTO_TCP, Direction::Receive, "2001:db8::20", "192.168.1.10", 443, 50000));
         c.network(20, &ev(777, 10, PROTO_TCP, Direction::Receive, "1.2.3.4", "192.168.1.10", 443, 50000));
         c.process_stop(7202, 55, "curl.exe", 21);
-        let rows = c.take(22);
+        let rows = c.take_traffic(22);
         assert!(rows.iter().any(|(k, v)| k.src == Source::ImageName("curl.exe".into()) && v.rx == 20_000));
         assert!(rows.iter().any(|(k, _)| k.src == Source::Unknown));
         assert_eq!(c.stats.unknown_process_events, 2);
@@ -567,7 +747,7 @@ mod tests {
         for pid in [800, 7101, 900] {
             c.network(30, &ev(pid, 10, PROTO_TCP, Direction::Send, "1.2.3.4", "192.168.1.10", 443, 1));
         }
-        let rows = c.take(31);
+        let rows = c.take_traffic(31);
         let has = |src: &Source| rows.iter().any(|(k, _)| &k.src == src);
         assert!(has(&Source::Image { path: r"C:\Tools\long-name-client.exe".into(), service: None }));
         assert!(has(&Source::TunnelOverhead));
@@ -576,13 +756,63 @@ mod tests {
     }
 
     #[test]
+    fn lookups_aggregate_by_type_and_skip_invalid_parameters() {
+        let mut c = collector();
+        c.process_start_at(60, 1, "example.exe", 10);
+        c.record_lookup(60, "Example.COM.", 1, 0, &[ip("192.0.2.1")], 63, 63);
+        c.record_lookup(60, "example.com", 1, 0, &[ip("192.0.2.1")], 61, 61);
+        c.record_lookup(60, "example.com", 28, 0, &[ip("2001:db8::1")], 62, 62);
+        c.record_lookup(60, "example.com", 1, 87, &[], 62, 62);
+        c.record_lookup(60, ".", 1, 9003, &[], 62, 62);
+        let rows = c.take(65).lookups;
+        assert_eq!(rows.len(), 2);
+        assert!(rows.iter().all(|(k, _)| k.t == 60 && k.name.as_ref() == "example.com"));
+        let (_, a) = rows.iter().find(|(k, _)| k.qtype == 1).unwrap();
+        assert_eq!((a.count, a.first, a.last), (2, 61, 63));
+        let (_, aaaa) = rows.iter().find(|(k, _)| k.qtype == 28).unwrap();
+        assert_eq!(aaaa.count, 1);
+    }
+
+    #[test]
+    fn lookup_outcome_distinguishes_empty_zero_and_failures() {
+        use LookupOutcome::*;
+        for (status, results, expected) in [
+            (0, "192.0.2.1;::;", Answered), (0, "0.0.0.0;::;", Zero),
+            (0, "type: 5 example.com;", Empty), (9003, "", NxDomain),
+            (9005, "", Refused), (1460, "", Timeout), (1, "", Failed),
+        ] {
+            assert_eq!(LookupOutcome::classify(status, &net::parse_query_results(results)), expected);
+        }
+    }
+
+    #[test]
+    fn late_lookups_are_not_attributed_to_a_reused_pid() {
+        let mut c = collector();
+        c.record_lookup(60, "unknown.example.com", 1, 9003, &[], 40, 100);
+        c.process_start_at(60, 1, "first.exe", 101);
+        c.record_lookup(60, "first.example.com", 1, 9003, &[], 40, 102);
+        c.process_stop(60, 1, "first.exe", 40);
+        c.record_lookup(60, "exited.example.com", 1, 9003, &[], 40, 104);
+        c.process_start_at(60, 2, "second.exe", 105);
+        c.record_lookup(60, "late.example.com", 1, 9003, &[], 40, 103);
+        c.record_lookup(60, "second.example.com", 1, 9003, &[], 40, 106);
+        let rows = c.take(41).lookups;
+        let source = |name| rows.iter().find(|(k, _)| k.name.as_ref() == name).unwrap().0.src.clone();
+        assert_eq!(source("unknown.example.com"), Source::Unknown);
+        assert_eq!(source("exited.example.com"), Source::Unknown);
+        assert_eq!(source("late.example.com"), Source::Unknown);
+        assert_eq!(source("first.example.com"), Source::ImageName("first.exe".into()));
+        assert_eq!(source("second.example.com"), Source::ImageName("second.exe".into()));
+    }
+
+    #[test]
     fn exited_processes_are_forgotten_after_the_keep_window() {
         let mut c = collector();
         c.process_start(60, 1, r"\Device\HarddiskVolume3\x.exe");
         c.process_stop(60, 1, "x.exe", 100);
-        c.take(150);
+        c.take_traffic(150);
         assert!(c.procs.contains_key(&60));
-        c.take(100 + EXITED_KEEP_S + 1);
+        c.take_traffic(100 + EXITED_KEEP_S + 1);
         assert!(!c.procs.contains_key(&60));
     }
 }

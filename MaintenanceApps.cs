@@ -296,12 +296,16 @@ internal static class MaintenanceApps
         if(!File.Exists(file))return "Uninstaller not found: "+file;
         int trust=Verify(file);
         if(trust==unchecked((int)0x800B0100))return "Uninstaller is not signed";
-        string signer="";
-        try{var subject=System.Security.Cryptography.X509Certificates.X509Certificate.CreateFromSignedFile(file).Subject;signer=Regex.Match(subject,@"CN=(""[^""]+""|[^,]+)").Groups[1].Value.Trim('"');}
-        catch(System.Security.Cryptography.CryptographicException){}
+        string signer=Signer(file);
         return trust==0?"Uninstaller signed by "+(signer.Length>0?signer:"a trusted publisher"):"Uninstaller signature is not valid"+(signer.Length>0?" ("+signer+")":"");
     }
-    static int Verify(string file)
+    // The name in the file's certificate, or empty; whether it is trusted is Verify's answer (0 = trusted).
+    internal static string Signer(string file)
+    {
+        try{var subject=System.Security.Cryptography.X509Certificates.X509Certificate.CreateFromSignedFile(file).Subject;return Regex.Match(subject,@"CN=(""[^""]+""|[^,]+)").Groups[1].Value.Trim('"');}
+        catch(System.Security.Cryptography.CryptographicException){return "";}
+    }
+    internal static int Verify(string file)
     {
         var fileInfo=new TrustFile{Size=(uint)Marshal.SizeOf<TrustFile>(),Path=file};
         IntPtr info=Marshal.AllocHGlobal(Marshal.SizeOf<TrustFile>());

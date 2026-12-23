@@ -1,4 +1,4 @@
-"""Pin inert format fixtures from the fallback's own exact upstream revision."""
+"""Pin inert format fixtures from one exact upstream revision; it stays the same so that LibreOffice versions are compared on the same inputs."""
 import argparse
 import hashlib
 import json

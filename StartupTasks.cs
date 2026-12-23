@@ -155,7 +155,7 @@ internal static class StartupTasks
     {
         string sid=SecurityElement.Escape(Sid),exe=SecurityElement.Escape(Program.Executable);
         string description=!trigger?"Starts Pathweft's administrator session without a prompt when Pathweft asks for it (Settings > Start administrator access with Pathweft).":
-            elevated?"Records app activity for Pathweft's performance history (Settings > Record app activity).":"Starts Pathweft in the notification area at sign-in (Settings > Start with Windows).";
+            elevated?"Records app activity for Pathweft's performance history (Settings > Windows > Record app activity).":"Starts Pathweft in the notification area at sign-in (Settings > Start with Windows).";
         // No delay, priority 4 (normal CPU, I/O and memory priority), one instance, no time limit:
         // both run for the signed-in session and end at sign-out.
         return $"""

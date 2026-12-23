@@ -1,0 +1,174 @@
+[
+  {
+    "name": "takes download url on dead domain",
+    "call": "takes",
+    "url": "https://multiup.org/download/d249b81f92d7789a1233e500a0319906/sample.zip",
+    "result": true
+  },
+  {
+    "name": "takes project url",
+    "call": "takes",
+    "url": "https://multiup.io/en/project/0123456789abcdef0123456789abcdef",
+    "result": true
+  },
+  {
+    "name": "rejects non-file page",
+    "call": "takes",
+    "url": "https://multiup.io/en/premium",
+    "result": false
+  },
+  {
+    "name": "list mirrors skipping invalid ones",
+    "call": "list",
+    "url": "https://multiup.org/download/d249b81f92d7789a1233e500a0319906/sample.zip",
+    "web": [
+      {
+        "method": "GET",
+        "url": "https://multiup.io/download/d249b81f92d7789a1233e500a0319906/sample.zip",
+        "text": "<title>Download sample.zip - Mirror</title><input type=\"hidden\" name=\"_csrf_token\" value=\"csrf123\">"
+      },
+      {
+        "method": "POST",
+        "url": "https://multiup.io/en/mirror/d249b81f92d7789a1233e500a0319906/sample.zip",
+        "form": { "_csrf_token": "csrf123" },
+        "text": "<button link=\"https://1fichier.com/?ok11111\" validity=\"valid\">1Fichier</button><button link=\"https://deadhost.example/x\" validity=\"invalid\">Dead</button><button link=\"/en/redirect-to-host/abc\" validity=\"valid\">Host2</button>"
+      },
+      {
+        "method": "GET",
+        "url": "https://multiup.io/en/redirect-to-host/abc",
+        "status": 302,
+        "headers": { "location": "https://mediafire.com/file/xyz/sample.zip" }
+      }
+    ],
+    "result": {
+      "package": "sample.zip",
+      "files": [],
+      "folders": [],
+      "links": [
+        "https://1fichier.com/?ok11111",
+        "https://mediafire.com/file/xyz/sample.zip"
+      ]
+    }
+  },
+  {
+    "name": "list gone file",
+    "call": "list",
+    "url": "https://multiup.io/en/mirror/d249b81f92d7789a1233e500a0319906/missing.zip",
+    "web": [
+      {
+        "method": "GET",
+        "url": "https://multiup.io/en/mirror/d249b81f92d7789a1233e500a0319906/missing.zip",
+        "text": "<p>The file does not exist any more.</p>"
+      }
+    ],
+    "error": { "kind": "gone" }
+  },
+  {
+    "name": "list project gives every file mirrors",
+    "call": "list",
+    "url": "https://multiup.io/en/project/0123456789abcdef0123456789abcdef",
+    "web": [
+      {
+        "method": "GET",
+        "url": "https://multiup.io/en/project/0123456789abcdef0123456789abcdef",
+        "text": "<meta name=\"description\" content=\"Show files in the project My Pack (0123456789abcdef0123456789abcdef)\"><a href=\"/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\">f1</a><a href=\"/bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb\">f2</a>"
+      },
+      {
+        "method": "GET",
+        "url": "https://multiup.io/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "text": "<input name=\"_csrf_token\" value=\"t1\">"
+      },
+      {
+        "method": "POST",
+        "url": "https://multiup.io/en/mirror/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "form": { "_csrf_token": "t1" },
+        "text": "<button link=\"https://1fichier.com/?part1\" validity=\"valid\">1Fichier</button>"
+      },
+      {
+        "method": "GET",
+        "url": "https://multiup.io/bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+        "text": "<input name=\"_csrf_token\" value=\"t2\">"
+      },
+      {
+        "method": "POST",
+        "url": "https://multiup.io/en/mirror/bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+        "form": { "_csrf_token": "t2" },
+        "text": "<button link=\"https://1fichier.com/?part2\" validity=\"valid\">1Fichier</button>"
+      }
+    ],
+    "result": {
+      "package": "My Pack",
+      "files": [],
+      "folders": [],
+      "links": [
+        "https://1fichier.com/?part1",
+        "https://1fichier.com/?part2"
+      ]
+    }
+  },
+  {
+    "name": "list refuses captcha",
+    "call": "list",
+    "url": "https://multiup.io/en/mirror/d249b81f92d7789a1233e500a0319906/cap.zip",
+    "web": [
+      {
+        "method": "GET",
+        "url": "https://multiup.io/en/mirror/d249b81f92d7789a1233e500a0319906/cap.zip",
+        "text": "<form action=\"/en/mirror/d249b81f92d7789a1233e500a0319906\"><div class=\"cf-turnstile\" data-sitekey=\"k\"></div></form>"
+      }
+    ],
+    "error": { "kind": "error" }
+  },
+  {
+    "name": "list page no longer matches",
+    "call": "list",
+    "url": "https://multiup.io/en/mirror/d249b81f92d7789a1233e500a0319906/broken.zip",
+    "web": [
+      {
+        "method": "GET",
+        "url": "https://multiup.io/en/mirror/d249b81f92d7789a1233e500a0319906/broken.zip",
+        "text": "<html><body>No mirrors here</body></html>"
+      }
+    ],
+    "error": { "kind": "error" }
+  },
+  {
+    "name": "list project leaves out a file that is gone",
+    "call": "list",
+    "url": "https://multiup.io/en/project/0123456789abcdef0123456789abcdef",
+    "web": [
+      {
+        "method": "GET",
+        "url": "https://multiup.io/en/project/0123456789abcdef0123456789abcdef",
+        "text": "<meta name=\"description\" content=\"Show files in the project My Pack (0123456789abcdef0123456789abcdef)\"><a href=\"/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\">f1</a><a href=\"/bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb\">f2</a>"
+      },
+      {
+        "method": "GET",
+        "url": "https://multiup.io/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "status": 404,
+        "text": "<p>Not found</p>"
+      },
+      {
+        "method": "GET",
+        "url": "https://multiup.io/bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+        "text": "<input name=\"_csrf_token\" value=\"t2\">"
+      },
+      {
+        "method": "POST",
+        "url": "https://multiup.io/en/mirror/bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+        "form": {
+          "_csrf_token": "t2"
+        },
+        "text": "<button link=\"https://1fichier.com/?part2\" validity=\"valid\">1Fichier</button>"
+      }
+    ],
+    "result": {
+      "package": "My Pack",
+      "files": [],
+      "folders": [],
+      "links": [
+        "https://1fichier.com/?part2"
+      ]
+    }
+  }
+]

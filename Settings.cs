@@ -15,8 +15,9 @@ public static class Settings
     // .NET may load this class before that line runs. Every path below the data folder is derived at call time too.
     public static string Dir => dir ??= Profile ?? Portable ?? DataFolder.Current;
     /// A portable copy keeps everything in Data beside the exe, so the folder can travel on a stick (Rico, 1.0.61).
-    public static readonly string Portable = Program.PortableDir is { } d ? Path.Combine(d, "Data") : null;
+    public static readonly string Portable = Program.PortableDir is { } d ? StartupStorage.ResolvePortableDataDir(d) : null;
     static string dir;
+    internal static void ResetCachedDir() => dir = null;
     internal static string FilePath => Path.Combine(Dir, "settings.txt");
 
     public static int Backdrop = 3;          // 1 solid, 2 mica, 3 acrylic
@@ -35,6 +36,7 @@ public static class Settings
     public static double PipWidth, PipHeight; // PREVIEW-47: the picture-in-picture card's size as dragged; 0 = automatic
     public static int Stats = 2;             // the cards below the panes: 2 full, 1 compact (one line each), 0 hidden
     public static double TerminalHeight = 220; // BROWSE-08: the panes' terminal panel
+    public static double DownloadsDetailsHeight = 240; // DL-23: the details pane under the downloads list
     public static double SidebarScale = 1, TabsScale = 1, PathScale = 1, ListScale = 1; // per area, on top of TextScale: 0.8–1.5
     public static HashSet<string> DisabledPreviewModules = new(new[] { "f3d" }, StringComparer.Ordinal);
     public static volatile int PerformanceRetention=7;
@@ -58,6 +60,7 @@ public static class Settings
     public static string LastSeenVersion = "";   // What's new is shown once per version
     public static bool NativeMenu;          // right-click shows the Windows menu instead of ours
     public static bool TakeWinE;         // with Windows integration on, Win+E opens Pathweft; off = File Explorer
+    public static bool CommandLine;      // MOVE-04: Pathweft.exe --laptop and --automation answer on the console; off by default
     public static bool OwnStartMenu;     // Win, Ctrl+Esc and the Start button open Pathweft's Start menu (S6, beside StartAllBack); off = StartAllBack's
     public static bool PreviewLoop;             // the media preview starts each video or song over at its end (its Loop button)
     public static bool CloseToTray;             // closing hides the window to the notification area; the next open is instant
@@ -70,10 +73,16 @@ public static class Settings
     public static int QuickList;                // which Quick access list the sidebar shows (MainWindow.QuickLists)
     public static bool NetworkAppsPanel;        // NET-63: the Traffic Monitor's apps panel (Filter) is open; closed by default
     public static bool NetworkMapLive = true;   // NET-64: the map's Live Connections switch; on by default
+    public static bool ControlD;                // CTRLD-01: the Control D widget, tab and log collection; off by default
+    public static string ControlDEndpoint = ""; // CTRLD-01: the main endpoint (its Control D PK)
+    public static int ControlDDays = 7;         // CTRLD-03: days of the activity log kept (1, 3, 7, 14 or 30)
     public static bool PackagesFilterPane = false; // MAINT-51, MAINT-64: Windows apps collapsible filter pane, closed until opened
     public static bool PackagesUnknownUpdates;  // MAINT-82: list WinGet updates whose installed version is unknown; off by default
+    public static bool PackagesAutoUpdate = true; // MAINT-109: programs update by themselves (issue 125: required, on by default)
     public static HashSet<string> PackagesDisabledManagers = new(StringComparer.OrdinalIgnoreCase); // MAINT-53: disabled package managers
     public static string PackagesViewSorts = ""; // MAINT-51: remembered sort per Windows apps view (Discover/Updates/Installed)
+    public static string PerformanceCardOrder = ""; // OSD-04: comma-separated card IDs for the Performance strip
+    public static string PerformanceCardHidden = ""; // OSD-04: comma-separated hidden card IDs for the Performance strip
 
     // Started at sign-in, hidden in the notification area (needs CloseToTray). The logon task (installed copy) or the
     // Run value (other copies) is the truth; a test copy (PATHWEFT_PROFILE) never writes either.
@@ -123,7 +132,7 @@ public static class Settings
 
     public static void Load()
     {
-        if (File.Exists(FilePath)) Apply(File.ReadAllLines(FilePath));
+        if (File.Exists(FilePath)) Apply(StartupStorage.ReadSettingsLines(FilePath));
     }
 
     /// Settings → Reset to defaults: these keys back to how Pathweft comes. Not saved here.
@@ -166,6 +175,7 @@ public static class Settings
                 case "scale.tabs" when double.TryParse(v, CultureInfo.InvariantCulture, out var s2) && double.IsFinite(s2): TabsScale = Math.Clamp(s2, 0.8, 1.5); break;
                 case "scale.path" when double.TryParse(v, CultureInfo.InvariantCulture, out var s3) && double.IsFinite(s3): PathScale = Math.Clamp(s3, 0.8, 1.5); break;
                 case "terminal.height" when double.TryParse(v, CultureInfo.InvariantCulture, out var th) && double.IsFinite(th): TerminalHeight = Math.Clamp(th, 120, 2000); break;
+                case "downloads.detailsheight" when double.TryParse(v, CultureInfo.InvariantCulture, out var dh) && double.IsFinite(dh): DownloadsDetailsHeight = Math.Clamp(dh, 120, 600); break;
                 case "scale.list" when double.TryParse(v, CultureInfo.InvariantCulture, out var s4) && double.IsFinite(s4): ListScale = Math.Clamp(s4, 0.8, 1.5); break;
                 case "preview.modules.disabled": DisabledPreviewModules = new(v.Split(',', StringSplitOptions.RemoveEmptyEntries), StringComparer.Ordinal); break;
                 case "itemtips": ItemTips = v == "1"; break;
@@ -186,6 +196,7 @@ public static class Settings
                 case "shortcutfolders": ShortcutsWithFolders = v == "1"; break;
                 case "nativemenu": NativeMenu = v == "1"; break;
                 case "wine": TakeWinE = v != "0"; break;
+                case "commandline": CommandLine = v == "1"; break;
                 case "startmenu": OwnStartMenu = v == "1"; break;
                 case "lastseen": LastSeenVersion = v; break;
                 case "tray": CloseToTray = v == "1"; break;
@@ -194,10 +205,16 @@ public static class Settings
                 case "networkmaplive": NetworkMapLive = v != "0"; break;
                 case "packages.filterpane": PackagesFilterPane = v != "0"; break;
                 case "packages.unknownupdates": PackagesUnknownUpdates = v == "1"; break;
+                case "packages.autoupdate": PackagesAutoUpdate = v != "0"; break;
                 case "packages.disabled": PackagesDisabledManagers = new(v.Split(',', StringSplitOptions.RemoveEmptyEntries), StringComparer.OrdinalIgnoreCase); break;
                 case "packages.sort": PackagesViewSorts = v; break;
+                case "performance.cards.order": PerformanceCardOrder = v; break;
+                case "performance.cards.hidden": PerformanceCardHidden = v; break;
                 case "adminatstart": AdminAtStart = v != "0"; break;
                 case "closeemptypane": CloseEmptyPane = v == "1"; break;
+                case "controld": ControlD = v == "1"; break;
+                case "controld.endpoint": ControlDEndpoint = v; break;
+                case "controld.days": ControlDDays = int.TryParse(v, out var cdDays) && cdDays is 1 or 3 or 7 or 14 or 30 ? cdDays : 7; break;
                 case "newplus.folder": NewPlusFolder = v; break;
                 case "newplus.hideext": NewPlusHideExtension = v != "0"; break;
                 case "newplus.hidedigits": NewPlusHideDigits = v != "0"; break;
@@ -276,6 +293,7 @@ public static class Settings
             $"scale.path={PathScale.ToString(CultureInfo.InvariantCulture)}",
             $"scale.list={ListScale.ToString(CultureInfo.InvariantCulture)}",
             $"terminal.height={TerminalHeight.ToString(CultureInfo.InvariantCulture)}",
+            $"downloads.detailsheight={DownloadsDetailsHeight.ToString(CultureInfo.InvariantCulture)}",
             $"preview.modules.disabled={string.Join(",", DisabledPreviewModules.OrderBy(id => id, StringComparer.Ordinal))}",
             $"itemtips={(ItemTips ? 1 : 0)}",
             $"deletesound={(DeleteSound ? 1 : 0)}",
@@ -295,6 +313,7 @@ public static class Settings
             $"shortcutfolders={(ShortcutsWithFolders ? 1 : 0)}",
             $"nativemenu={(NativeMenu ? 1 : 0)}",
             $"wine={(TakeWinE ? 1 : 0)}",
+            $"commandline={(CommandLine ? 1 : 0)}",
             $"startmenu={(OwnStartMenu ? 1 : 0)}",
             $"lastseen={LastSeenVersion}",
             $"tray={(CloseToTray ? 1 : 0)}",
@@ -303,10 +322,16 @@ public static class Settings
             $"networkmaplive={(NetworkMapLive ? 1 : 0)}",
             $"packages.filterpane={(PackagesFilterPane ? 1 : 0)}",
             $"packages.unknownupdates={(PackagesUnknownUpdates ? 1 : 0)}",
+            $"packages.autoupdate={(PackagesAutoUpdate ? 1 : 0)}",
             $"packages.disabled={string.Join(",", PackagesDisabledManagers.OrderBy(id => id, StringComparer.OrdinalIgnoreCase))}",
             $"packages.sort={PackagesViewSorts}",
+            $"performance.cards.order={PerformanceCardOrder}",
+            $"performance.cards.hidden={PerformanceCardHidden}",
             $"adminatstart={(AdminAtStart ? 1 : 0)}",
             $"closeemptypane={(CloseEmptyPane ? 1 : 0)}",
+            $"controld={(ControlD ? 1 : 0)}",
+            $"controld.endpoint={ControlDEndpoint}",
+            $"controld.days={ControlDDays}",
             $"newplus.folder={NewPlusFolder}",
             $"newplus.hideext={(NewPlusHideExtension ? 1 : 0)}",
             $"newplus.hidedigits={(NewPlusHideDigits ? 1 : 0)}",
@@ -357,35 +382,34 @@ static class DataFolder
 {
     internal static readonly string New = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "Pathweft");
     internal static string LocationFile => Path.Combine(New, "location.txt");
-    internal static string Current => File.Exists(LocationFile) ? Path.GetFullPath(File.ReadAllText(LocationFile).Trim()) : New;
+    internal static string Current => StartupStorage.ReadLocationPointer(LocationFile, New);
     // Small settings stay in Roaming. Bulk/cache data must never silently spill
     // onto the system volume. Explicit test/portable profiles remain self-contained.
-    static readonly Lazy<string> bulk = new(() => ResolveBulk(Settings.Dir, Settings.Profile != null || Settings.Portable != null));
-    internal static string Bulk => bulk.Value;
-    internal static string ResolveBulk(string settings, bool isolated)
+    static string bulk;
+    internal static void ResetCachedBulk() => bulk = null;
+    internal static string Bulk => bulk ??= ResolveBulk(Settings.Dir, Settings.Profile != null || Settings.Portable != null);
+    internal static string ResolveAndProvision(Func<string> chooseFolder)
+        => bulk ??= ResolveBulk(Settings.Dir, Settings.Profile != null || Settings.Portable != null, chooseFolder);
+    internal static string ResolveBulk(string settings, bool isolated, Func<string> chooseFolder = null)
     {
         if (isolated) return Path.Combine(settings, "Runtime");
-        string choice = Path.Combine(settings, "data-root.txt");
-        if (!File.Exists(choice))
+        string sid = System.Security.Principal.WindowsIdentity.GetCurrent().User.Value;
+        string legacy = Path.Combine(@"D:\AppData\Pathweft", sid);
+        var drives = DriveInfo.GetDrives().Select(d =>
         {
-            // First start (CORE-17, 2026-11-12): the first local data drive, or the user's local
-            // application data only when the PC has no drive besides Windows'. Recorded, so a
-            // drive added or removed later never silently moves the data elsewhere.
-            string legacy = Path.Combine(@"D:\AppData\Pathweft", System.Security.Principal.WindowsIdentity.GetCurrent().User.Value);
-            string chosen = Directory.Exists(legacy) ? legacy // installs before this rule already keep their data here
-                : DefaultBulk(Path.GetPathRoot(Environment.SystemDirectory), DriveInfo.GetDrives());
-            try { Directory.CreateDirectory(settings); File.WriteAllText(choice, chosen); }
-            catch (Exception error) when (error is IOException or UnauthorizedAccessException) { }
-            return chosen;
-        }
-        string root = File.ReadAllText(choice).Trim();
-        if (!Path.IsPathFullyQualified(root)) throw new IOException("Pathweft's data-root.txt must name an absolute folder on a data drive.");
-        root = Path.GetFullPath(root);
-        if (Path.GetPathRoot(root).Equals(Path.GetPathRoot(Environment.SystemDirectory), StringComparison.OrdinalIgnoreCase)
-            && !root.TrimEnd('\\').Equals(SystemFallback, StringComparison.OrdinalIgnoreCase))
-            throw new IOException("Pathweft bulk storage must use a data drive, not the Windows system drive. Set data-root.txt in the settings folder.");
-        if (!Directory.Exists(Path.GetPathRoot(root))) throw new IOException("Pathweft's data drive is unavailable: " + Path.GetPathRoot(root));
-        return root;
+            try { return new DataDriveCandidate(d.Name, d.DriveType, d.IsReady); }
+            catch (Exception error) when (error is IOException or UnauthorizedAccessException)
+            { return new DataDriveCandidate(d.Name, DriveType.Unknown, false); }
+        });
+        return StartupStorage.SelectAndProvisionBulk(
+            settings,
+            Path.GetPathRoot(Environment.SystemDirectory),
+            SystemFallback,
+            sid,
+            drives,
+            StartupStorage.TryProvisionTemp,
+            chooseFolder,
+            legacy);
     }
     // Only for a PC whose sole local drive is the Windows drive.
     internal static string SystemFallback => Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Pathweft");

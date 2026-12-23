@@ -105,6 +105,7 @@ public partial class MainWindow
     bool AnalysisVisible=>maintenanceVisible&&maintenance?.Expanded==true||performance?.Selected>=0&&(PerformanceMode||NetworkMode);
     void ShowAnalysis()
     {
+        UpdateHistoryButton();
         if(performance==null)return;
         bool show=AnalysisVisible&&!maintenanceVisible;
         performance.Analysis.Visibility=show?Visibility.Visible:Visibility.Collapsed;
@@ -125,6 +126,26 @@ public partial class MainWindow
         }
         UpdateSpaceCommandState();
         UpdateAdministrator();
+    }
+    // Issue 112: while a view replaces the files (an analysis, the Network view, Thermals, a Maintenance
+    // category) the caption's History button is Back to files, in the same place in every view; with the
+    // files shown (cards only included) it is History again.
+    const string HistoryTip="Recent folders and closed tabs (Ctrl+Shift+T reopens the last closed tab)";
+    void UpdateHistoryButton()
+    {
+        bool back=AnalysisVisible;
+        HistoryButton.Content=back?"\uE72B":"\uE81C";
+        HistoryButton.ToolTip=back?"Back to files":HistoryTip;
+        AutomationProperties.SetName(HistoryButton,back?"Back to files":"History");
+        // Audit issue 117: Back to files is reachable with Tab (the views' own buttons were); History stays out of the tab order.
+        HistoryButton.Focusable=back;
+    }
+    // Back to files keeps the mode's cards: Maintenance collapses its category, the analyses deselect.
+    void BackToFiles()
+    {
+        if(maintenanceVisible&&maintenance?.Expanded==true)maintenance.GoBack();
+        // Audit issue 116: Select(-1) puts the keyboard back on the card when it was in the panel; the files take it.
+        else{performance?.Select(-1);active?.FocusList();}
     }
     void EnsureMaintenance()
     {

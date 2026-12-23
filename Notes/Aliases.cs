@@ -53,8 +53,8 @@ public partial class MainWindow
             var name = PromptDialog.Ask(this, "Add alias", label, suggested, "Add", selectAll: true)?.Trim().TrimStart('@');
             if (name == null) return;
             if (Aliases.Problem(name) is { } problem) { label = problem + ". Try another name."; suggested = name; continue; }
-            Aliases.Store.Put(new PathAlias { Name = name, Target = folder.TrimEnd('\\') is { Length: > 2 } t ? t : folder });
-            Status.Text = $"@{name} goes to {folder}";
+            var error = Aliases.Store.Put(new PathAlias { Name = name, Target = folder.TrimEnd('\\') is { Length: > 2 } t ? t : folder });
+            Status.Text = error ?? $"@{name} goes to {folder}";
             return;
         }
     }
@@ -109,7 +109,9 @@ public partial class MainWindow
         {
             var a = Selected;
             rename.IsEnabled = retarget.IsEnabled = remove.IsEnabled = a != null;
-            note.Text = a == null ? "" : Directory.Exists(a.Target) ? $"@{a.Name} → {a.Target}" : $"@{a.Name} points to a folder that is missing or offline now: {a.Target}";
+            note.Text = a == null ? "" : $"@{a.Name} → {a.Target}";
+            if (a != null && !BrowsedPath.Ask(() => Directory.Exists(a.Target), true, there => { if (!there && Selected == a) Missing(); })) Missing(); // CORE-50
+            void Missing() => note.Text = $"@{a.Name} points to a folder that is missing or offline now: {a.Target}";
         }
 
         void Rename()
@@ -118,7 +120,8 @@ public partial class MainWindow
             var name = PromptDialog.Ask(this, "Rename alias", "New name", a.Name, "Rename", selectAll: true)?.Trim().TrimStart('@');
             if (name == null || name == a.Name) return;
             if (Aliases.Problem(name, a) is { } problem) { note.Text = problem; return; }
-            Aliases.Store.Put(new PathAlias { Name = name, Target = a.Target }, a); Fill();
+            var error = Aliases.Store.Put(new PathAlias { Name = name, Target = a.Target }, a); Fill();
+            if (error != null) note.Text = error;
         }
 
         void Retarget()
@@ -126,13 +129,15 @@ public partial class MainWindow
             if (Selected is not { } a) return;
             var dir = main.active.Dir;
             if (dir == PaneView.ThisPC || PaneView.IsVirtual(dir)) { note.Text = "Open a folder in the active pane first"; return; }
-            Aliases.Store.Put(new PathAlias { Name = a.Name, Target = dir }, a); Fill();
+            var error = Aliases.Store.Put(new PathAlias { Name = a.Name, Target = dir }, a); Fill();
+            if (error != null) note.Text = error;
         }
 
         void Remove()
         {
             if (Selected is not { } a) return;
-            Aliases.Store.Remove(a); Fill();
+            var error = Aliases.Store.Remove(a); Fill();
+            if (error != null) note.Text = error;
         }
     }
 }

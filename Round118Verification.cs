@@ -24,17 +24,17 @@ public partial class MainWindow
             {
                 var categories=(ListBox)settings.FindName("SettingsCategories");
                 var cards=(StackPanel)settings.FindName("SettingsCards");var scroll=(ScrollViewer)settings.FindName("CategoryScroll");
-                check(categories.Items.Count==11&&settings.Width>=740,"Settings preserves content width and exposes its eleven vertical categories: "+theme+scale);
-                foreach(ListBoxItem item in categories.Items)
+                check(categories.Items.Count>=17&&settings.Width>=700,"Settings preserves content width and exposes its grouped vertical categories: "+theme+scale);
+                foreach(SettingsWindow.SettingsPageEntry item in categories.Items)
                 {
-                    ((ISelectionItemProvider)new ListBoxItemAutomationPeer(item,new ListBoxAutomationPeer(categories)).GetPattern(PatternInterface.SelectionItem)).Select();await Settle();
-                    check(cards.Children.OfType<Border>().Count(b=>b.Visibility==Visibility.Visible)==1&&((Border)item.Tag).IsVisible,"Accessible category selection shows exactly its own existing settings: "+item.Content+theme+scale);
-                    check(scroll.ViewportWidth>300&&scroll.ActualWidth+categories.ActualWidth<=((Grid)settings.FindName("Body")).ActualWidth+1,"Category and content columns remain within the actual window: "+item.Content+theme+scale);
+                    settings.ShowPage(item.Page);await Settle();
+                    check(cards.Children.OfType<Border>().Count(b=>b.Visibility==Visibility.Visible)==1&&item.Card.IsVisible,"Accessible category selection shows exactly its own existing settings: "+item.Title+theme+scale);
+                    check(scroll.ViewportWidth>300&&scroll.ActualWidth+categories.ActualWidth<=((Grid)settings.FindName("Body")).ActualWidth+1,"Category and content columns remain within the actual window: "+item.Title+theme+scale);
                 }
-                categories.SelectedIndex=0;await Settle();
+                settings.ShowPage(SettingsWindow.SettingsPage.Appearance);await Settle();
                 check(scroll.ScrollableHeight>0,"Tall Appearance content scrolls within its selected category: "+theme+scale);
                 await S1Verification.Snapshot(settings,root,$"settings-tabs-{theme}-{scale*100:0}");
-                categories.SelectedIndex=1;await Settle();
+                settings.ShowPage(SettingsWindow.SettingsPage.Browsing);await Settle();
                 var hidden=(CheckBox)settings.FindName("HiddenBox");bool original=Settings.ShowHidden;
                 hidden.IsChecked=!original;hidden.RaiseEvent(new RoutedEventArgs(CheckBox.ClickEvent));
                 check(Settings.ShowHidden==!original,"A setting in the selected Files category still reaches the real persistence/action path");

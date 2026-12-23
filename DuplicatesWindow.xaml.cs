@@ -51,6 +51,7 @@ public partial class DuplicatesWindow : Window
         var buffer = new byte[1 << 20]; // one for every file: a fresh megabyte each was 300 MB of garbage for 300 files
         foreach (var folder in folders)
         {
+            if (match == Match.Content && CloudVolumes.OnGoogleDrive(folder)) continue; // CORE-51: comparing would download it all
             var all = new FileSystemEnumerable<DupFile>(folder, (ref FileSystemEntry e) => new DupFile(e.ToFullPath(), e.Length, e.LastWriteTimeUtc.LocalDateTime), options)
             {
                 ShouldIncludePredicate = (ref FileSystemEntry e) => !e.IsDirectory && (e.Attributes & InCloud) == 0 && FileVisibility.Visible(e.FileName, e.Attributes, hidden),
@@ -223,8 +224,10 @@ public partial class DuplicatesWindow : Window
     {
         if (running != null) return;
         var groups = rows.Select(r => r.Group).Distinct().ToList();
-        Summary.Text = groups.Count == 0 ? "No duplicates here."
-            : $"{groups.Count} group{(groups.Count == 1 ? "" : "s")} of duplicates  ·  {MainWindow.Fmt(groups.Sum(g => g.Wasted))} could be freed";
+        // CORE-51: said here, or an unread drive would look free of duplicates
+        bool unread = match == Match.Content && folders.Any(CloudVolumes.OnGoogleDrive);
+        Summary.Text = groups.Count == 0 ? unread ? "Google Drive's files are online and are not downloaded to compare them. Choose Same name and size." : "No duplicates here."
+            : $"{groups.Count} group{(groups.Count == 1 ? "" : "s")} of duplicates  ·  {MainWindow.Fmt(groups.Sum(g => g.Wasted))} could be freed" + (unread ? "  ·  Google Drive left out" : "");
     }
 
     void Subfolders_Click(object s, RoutedEventArgs e) => Search();

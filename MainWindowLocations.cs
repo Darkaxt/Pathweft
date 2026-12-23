@@ -10,7 +10,7 @@ public partial class MainWindow
     {
         Show();
         if(WindowState==System.Windows.WindowState.Minimized)WindowState=System.Windows.WindowState.Normal;
-        if(Archive.IsArchiveName(path)&&File.Exists(path)){active.NewTab();active.Navigate(path);}
+        if(Archive.IsArchiveName(path)&&BrowsedPath.Ask(()=>File.Exists(path),true)){active.NewTab();active.Navigate(path);}
         else OpenPath(active,path);
 #if DEBUG
         if(!HiddenTrialPresentation.Enabled)

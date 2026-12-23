@@ -7,6 +7,45 @@ use crate::ffi::*;
 use crate::net;
 use std::collections::HashMap;
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
+use std::sync::atomic::{AtomicU8, Ordering};
+
+// PC-27: 0 = uninitialized, 1 = not present, 2 = present (updated on snapshot and lazily before first snapshot).
+static TAILSCALE_PRESENT: AtomicU8 = AtomicU8::new(0);
+
+const HKEY_LOCAL_MACHINE: isize = 0x8000_0002u32 as i32 as isize;
+const KEY_READ: u32 = 0x20019;
+
+#[link(name = "advapi32")]
+extern "system" {
+    fn RegOpenKeyExW(hkey: isize, subkey: *const u16, options: u32, sam: u32, result: *mut isize) -> i32;
+    fn RegCloseKey(hkey: isize) -> i32;
+}
+
+/// PC-27: true when Tailscale's Windows service key exists, so historical 100.64.0.0/10 rows
+/// stay classified as "tailscale" even before the first snapshot or while Tailscale is off.
+pub fn tailscale_service_installed() -> bool {
+    let subkey: Vec<u16> = "SYSTEM\\CurrentControlSet\\Services\\Tailscale\0".encode_utf16().collect();
+    let mut hkey: isize = 0;
+    let rc = unsafe { RegOpenKeyExW(HKEY_LOCAL_MACHINE, subkey.as_ptr(), 0, KEY_READ, &mut hkey) };
+    if rc == 0 {
+        unsafe { RegCloseKey(hkey) };
+        true
+    } else {
+        false
+    }
+}
+
+pub fn tailscale_present() -> bool {
+    match TAILSCALE_PRESENT.load(Ordering::Relaxed) {
+        2 => true,
+        1 => false,
+        _ => {
+            let present = tailscale_service_installed();
+            TAILSCALE_PRESENT.store(if present { 2 } else { 1 }, Ordering::Relaxed);
+            present
+        }
+    }
+}
 
 #[derive(Clone, Debug, serde::Serialize)]
 pub struct Adapter {
@@ -19,15 +58,20 @@ pub struct Adapter {
     pub addresses: Vec<IpAddr>,
 }
 
-/// Class of an adapter. Tailscale is recognised by its addresses (100.64/10,
-/// fd7a:115c:a1e0::/48); Hyper-V/WSL virtual adapters by their description
-/// unless they carry the default gateway (an external switch is the host's
-/// uplink, so it counts as physical).
+/// Class of an adapter (PC-27). Tailscale is recognised by its adapter
+/// description/alias or its own IPv6 ULA on a tunnel interface — never by
+/// 100.64.0.0/10 alone, which carriers and other VPNs also use.
 pub fn classify(if_type: u32, description: &str, alias: &str, has_gateway: bool, addresses: &[IpAddr]) -> IfClass {
     if if_type == IF_TYPE_SOFTWARE_LOOPBACK {
         return IfClass::Loopback;
     }
-    if addresses.iter().any(net::is_tailnet) {
+    let desc_lc = description.to_ascii_lowercase();
+    let alias_lc = alias.to_ascii_lowercase();
+    let is_tunnel = matches!(if_type, 53 | 131); // IF_TYPE_PROP_VIRTUAL, IF_TYPE_TUNNEL
+    if desc_lc.contains("tailscale")
+        || alias_lc.contains("tailscale")
+        || (is_tunnel && addresses.iter().any(net::is_tailscale_ula))
+    {
         return IfClass::Tailscale;
     }
     let hyperv = description.starts_with("Hyper-V Virtual Ethernet") || alias.starts_with("vEthernet");
@@ -94,6 +138,8 @@ pub fn snapshot() -> Result<Vec<Adapter>, String> {
             a = ad.Next;
         }
     }
+    let present = out.iter().any(|a| a.class == IfClass::Tailscale) || tailscale_service_installed();
+    TAILSCALE_PRESENT.store(if present { 2 } else { 1 }, Ordering::Relaxed);
     Ok(out)
 }
 
@@ -132,6 +178,11 @@ mod tests {
         assert_eq!(classify(6, "Hyper-V Virtual Ethernet Adapter #2", "vEthernet (External)", true, &[ip("192.168.1.10")]), IfClass::Physical);
         assert_eq!(classify(6, "Intel(R) Ethernet Controller", "Ethernet", true, &[ip("192.168.1.10")]), IfClass::Physical);
         assert_eq!(classify(53, "Some VPN", "VPN", false, &[ip("10.8.0.2")]), IfClass::Other);
+        // PC-27: 100.64.0.0/10 on a carrier or unrelated VPN adapter is NOT Tailscale.
+        assert_eq!(classify(6, "Carrier Ethernet", "Ethernet", true, &[ip("100.64.12.34")]), IfClass::Physical);
+        assert_eq!(classify(53, "Other VPN Tunnel", "WorkVPN", false, &[ip("100.100.0.5")]), IfClass::Other);
+        // Tailscale's own IPv6 ULA on a tunnel adapter still identifies Tailscale even if renamed.
+        assert_eq!(classify(53, "Renamed Tunnel", "Mesh", false, &[ip("100.64.0.2"), ip("fd7a:115c:a1e0::1")]), IfClass::Tailscale);
     }
 
     #[test]

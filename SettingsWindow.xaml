@@ -1,7 +1,7 @@
 <Window x:Class="FileExplorer.SettingsWindow"
         xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
-        Title="Settings — Pathweft" Width="740" Height="640" MinWidth="620" MinHeight="400"
+        Title="Settings — Pathweft" Width="860" Height="760" MinWidth="700" MinHeight="400"
         WindowStartupLocation="CenterOwner" ShowInTaskbar="True" Background="Transparent"
         Foreground="{DynamicResource Palette.E8EEF6}" FontFamily="Segoe UI Variable Text, Segoe UI" FontSize="12">
   <Window.Resources>
@@ -55,17 +55,64 @@
   <Grid x:Name="Root" Background="{DynamicResource Palette.B30A0D13}">
     <!-- shown once the empty window is on screen (SettingsWindow.xaml.cs) -->
     <Grid x:Name="Body" Visibility="Collapsed" Margin="{StaticResource AuxiliaryMargin}">
-      <Grid.ColumnDefinitions><ColumnDefinition Width="180"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
-      <ListBox x:Name="SettingsCategories" BorderThickness="0" Background="Transparent" Margin="0,0,16,0"
-               ItemContainerStyle="{StaticResource SettingsCategory}" ScrollViewer.HorizontalScrollBarVisibility="Disabled"
-               AutomationProperties.Name="Settings categories"/>
+      <Grid.ColumnDefinitions><ColumnDefinition Width="200"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
+      <DockPanel Margin="0,0,16,0">
+        <!-- SETTINGS-02: search field above the page list (Ctrl+F focuses, Escape clears). -->
+        <TextBox x:Name="SettingsSearchBox" DockPanel.Dock="Top" Style="{StaticResource AuxiliaryText}" Tag="Search settings"
+                 Margin="0,0,0,8" AutomationProperties.Name="Search settings" TextChanged="SettingsSearch_TextChanged" KeyDown="SettingsSearch_KeyDown"/>
+        <Grid>
+          <ListBox x:Name="SettingsCategories" BorderThickness="0" Background="Transparent"
+                   ItemContainerStyle="{StaticResource SettingsCategory}" ScrollViewer.HorizontalScrollBarVisibility="Disabled"
+                   AutomationProperties.Name="Settings categories">
+            <ListBox.GroupStyle>
+              <GroupStyle>
+                <GroupStyle.ContainerStyle>
+                  <Style TargetType="GroupItem">
+                    <Setter Property="Template">
+                      <Setter.Value>
+                        <ControlTemplate TargetType="GroupItem">
+                          <StackPanel>
+                            <TextBlock Text="{Binding Name}" Style="{StaticResource ServiceGroup}" Margin="10,10,0,4"
+                                       AutomationProperties.HeadingLevel="Level2"/>
+                            <ItemsPresenter/>
+                          </StackPanel>
+                        </ControlTemplate>
+                      </Setter.Value>
+                    </Setter>
+                  </Style>
+                </GroupStyle.ContainerStyle>
+              </GroupStyle>
+            </ListBox.GroupStyle>
+            <ListBox.ItemTemplate>
+              <DataTemplate>
+                <TextBlock Text="{Binding Title}" TextTrimming="CharacterEllipsis"/>
+              </DataTemplate>
+            </ListBox.ItemTemplate>
+          </ListBox>
+          <ListBox x:Name="SettingsSearchResults" BorderThickness="0" Background="Transparent" Visibility="Collapsed"
+                   ItemContainerStyle="{StaticResource SettingsCategory}" ScrollViewer.HorizontalScrollBarVisibility="Disabled"
+                   AutomationProperties.Name="Search results" SelectionChanged="SettingsSearchResults_SelectionChanged">
+            <ListBox.ItemTemplate>
+              <DataTemplate>
+                <StackPanel Margin="0,1">
+                  <TextBlock Text="{Binding Text}" TextTrimming="CharacterEllipsis" Foreground="{DynamicResource Palette.E8EEF6}"/>
+                  <TextBlock Text="{Binding Location}" FontSize="11" TextTrimming="CharacterEllipsis" Foreground="{DynamicResource Palette.8A97AA}"/>
+                </StackPanel>
+              </DataTemplate>
+            </ListBox.ItemTemplate>
+          </ListBox>
+          <TextBlock x:Name="SettingsSearchEmpty" Text="No setting found" Style="{StaticResource Hint}" Margin="10,8,0,0" Visibility="Collapsed"
+                     AutomationProperties.LiveSetting="Polite"/>
+        </Grid>
+      </DockPanel>
       <ScrollViewer x:Name="CategoryScroll" Grid.Column="1" VerticalScrollBarVisibility="Auto" Padding="0,0,8,0">
       <StackPanel x:Name="SettingsCards">
+        <!-- General: Appearance -->
         <Border x:Name="AppearanceCard" Style="{StaticResource Card}">
           <StackPanel>
             <DockPanel>
               <Button x:Name="ResetAppearance" DockPanel.Dock="Right" Content="Reset" Style="{StaticResource Tab}" VerticalAlignment="Top" Click="ResetSection_Click"
-                      ToolTip="Put this card's settings back to their defaults"/>
+                      ToolTip="Put this page's settings back to their defaults"/>
               <TextBlock Text="Appearance" Style="{StaticResource H}"/>
             </DockPanel>
             <TextBlock Text="Theme"/>
@@ -91,13 +138,13 @@
               <Button x:Name="BdMica" Content="Tint" Style="{StaticResource Tab}" Click="Backdrop_Click"/>
               <Button x:Name="BdSolid" Content="Solid" Style="{StaticResource Tab}" Click="Backdrop_Click"/>
             </StackPanel>
-            <TextBlock Style="{StaticResource Hint}" Text="Blur: frosted acrylic of whatever is behind the window. Tint: the wallpaper's color, no blur. Solid: no transparency. Blur strength is set by Windows."/>
+            <TextBlock Style="{StaticResource Hint}" Text="Blur: frosted acrylic. Tint: wallpaper color, no blur. Solid: no transparency."/>
             <DockPanel>
               <TextBlock x:Name="OpacityText" DockPanel.Dock="Right" Width="40" TextAlignment="Right" Foreground="{DynamicResource Palette.8A97AA}" Typography.NumeralAlignment="Tabular"/>
               <TextBlock Text="Opacity" Width="70" VerticalAlignment="Center"/>
-              <Slider x:Name="OpacitySlider" Minimum="30" Maximum="100" VerticalAlignment="Center" ValueChanged="Opacity_Changed"/>
+              <Slider x:Name="OpacitySlider" Minimum="30" Maximum="100" VerticalAlignment="Center" ValueChanged="Opacity_Changed" AutomationProperties.Name="Opacity"/>
             </DockPanel>
-            <TextBlock Style="{StaticResource Hint}" Text="How dark the layer over the backdrop is. Stops at 30% so text stays readable on bright wallpapers."/>
+            <TextBlock Style="{StaticResource Hint}" Text="How dark the layer over the backdrop is. Stops at 30% so text stays readable."/>
 
             <TextBlock Text="Background image"/>
             <StackPanel Orientation="Horizontal" Margin="0,6,0,2">
@@ -107,25 +154,24 @@
             <DockPanel Margin="0,6,0,0">
               <TextBlock x:Name="BgOpacityText" DockPanel.Dock="Right" Width="40" TextAlignment="Right" Foreground="{DynamicResource Palette.8A97AA}" Typography.NumeralAlignment="Tabular"/>
               <TextBlock Text="Strength" Width="70" VerticalAlignment="Center"/>
-              <Slider x:Name="BgOpacitySlider" Minimum="5" Maximum="100" VerticalAlignment="Center" ValueChanged="BgOpacity_Changed"/>
+              <Slider x:Name="BgOpacitySlider" Minimum="5" Maximum="100" VerticalAlignment="Center" ValueChanged="BgOpacity_Changed" AutomationProperties.Name="Background image strength"/>
             </DockPanel>
             <DockPanel Margin="0,6,0,0">
               <TextBlock x:Name="BgBlurText" DockPanel.Dock="Right" Width="40" TextAlignment="Right" Foreground="{DynamicResource Palette.8A97AA}" Typography.NumeralAlignment="Tabular"/>
               <TextBlock Text="Blur" Width="70" VerticalAlignment="Center"/>
-              <Slider x:Name="BgBlurSlider" Minimum="0" Maximum="40" VerticalAlignment="Center" ValueChanged="BgBlur_Changed"/>
+              <Slider x:Name="BgBlurSlider" Minimum="0" Maximum="40" VerticalAlignment="Center" ValueChanged="BgBlur_Changed" AutomationProperties.Name="Background image blur"/>
             </DockPanel>
             <DockPanel Margin="0,6,0,0">
               <TextBlock x:Name="BgBrightText" DockPanel.Dock="Right" Width="40" TextAlignment="Right" Foreground="{DynamicResource Palette.8A97AA}" Typography.NumeralAlignment="Tabular"/>
               <TextBlock Text="Brightness" Width="70" VerticalAlignment="Center"/>
-              <Slider x:Name="BgBrightSlider" Minimum="-100" Maximum="100" VerticalAlignment="Center" ValueChanged="BgBright_Changed"/>
+              <Slider x:Name="BgBrightSlider" Minimum="-100" Maximum="100" VerticalAlignment="Center" ValueChanged="BgBright_Changed" AutomationProperties.Name="Background image brightness"/>
             </DockPanel>
-            <TextBlock Style="{StaticResource Hint}" Text="A picture behind the panes, cropped to fill the window. Strength is how much of it shows, Blur softens it, Brightness darkens or lightens it. A darker, softer picture keeps the lists readable."/>
-
             </StackPanel>
-            <TextBlock Text="Accent color"/>
+
+            <TextBlock Text="Accent color" Margin="0,10,0,0"/>
             <DockPanel x:Name="CustomAccentRow" Margin="0,6,0,2">
               <Border DockPanel.Dock="Right" Background="{DynamicResource Palette.12FFFFFF}" CornerRadius="5" Padding="8,4" BorderBrush="{DynamicResource Palette.2EFFFFFF}" BorderThickness="1" Margin="8,0,0,0">
-                <TextBox x:Name="AccentHex" Style="{StaticResource Bare}" Width="72" KeyDown="AccentHex_KeyDown" ToolTip="Any color as #RRGGBB, then Enter"/>
+                <TextBox x:Name="AccentHex" Style="{StaticResource Bare}" Width="72" KeyDown="AccentHex_KeyDown" ToolTip="Any color as #RRGGBB, then Enter" AutomationProperties.Name="Accent color hex"/>
               </Border>
               <WrapPanel x:Name="Swatches"/>
             </DockPanel>
@@ -143,27 +189,28 @@
               </Grid>
               <StackPanel Margin="18,0,0,0" Width="170" VerticalAlignment="Center">
                 <TextBlock Text="Brightness" FontSize="11"/>
-                <Slider x:Name="ValueSlider" Minimum="25" Maximum="100" Margin="0,4,0,0" ValueChanged="Value_Changed"/>
+                <Slider x:Name="ValueSlider" Minimum="25" Maximum="100" Margin="0,4,0,0" ValueChanged="Value_Changed" AutomationProperties.Name="Accent brightness"/>
                 <Border x:Name="AccentPreview" Height="28" CornerRadius="7" Margin="0,12,0,0"/>
               </StackPanel>
             </StackPanel>
-            <TextBlock Style="{StaticResource Hint}" Text="Used for the selection, the drive bars, the progress bars and the active pane's edge."/>
-
             <DockPanel Margin="0,10,0,2">
               <TextBlock x:Name="StrengthText" DockPanel.Dock="Right" Foreground="{DynamicResource Muted}" FontSize="11" Width="40" TextAlignment="Right" Typography.NumeralAlignment="Tabular"/>
               <TextBlock Text="Strength" FontSize="11" Width="60" VerticalAlignment="Center"/>
-              <Slider x:Name="StrengthSlider" Minimum="30" Maximum="250" ValueChanged="Strength_Changed" VerticalAlignment="Center"/>
+              <Slider x:Name="StrengthSlider" Minimum="30" Maximum="250" ValueChanged="Strength_Changed" VerticalAlignment="Center" AutomationProperties.Name="Accent strength"/>
             </DockPanel>
-            <TextBlock Style="{StaticResource Hint}" Text="How strongly the accent tints the selected rows and the pane edge. Higher is bolder, lower is washed out."/>
+            <CheckBox x:Name="AnimationsBox" Content="Animations" Click="Animations_Click" Margin="0,10,0,0" ToolTip="Short fades when folders load, panes change and transfers appear"/>
+          </StackPanel>
+        </Border>
 
-            <TextBlock Text="Row height"/>
-            <StackPanel Orientation="Horizontal" Margin="0,6,0,2">
-              <Button x:Name="RowCompact" Content="Compact" Style="{StaticResource Tab}" Click="RowHeight_Click"/>
-              <Button x:Name="RowNormal" Content="Normal" Style="{StaticResource Tab}" Click="RowHeight_Click"/>
-              <Button x:Name="RowRoomy" Content="Roomy" Style="{StaticResource Tab}" Click="RowHeight_Click"/>
-            </StackPanel>
-            <TextBlock Style="{StaticResource Hint}" Text="How much room each row takes in Details and List. Compact fits more on screen."/>
-
+        <!-- General: Layout -->
+        <Border x:Name="LayoutCard" Style="{StaticResource Card}" Visibility="Collapsed">
+          <StackPanel>
+            <DockPanel>
+              <Button x:Name="ResetLayout" DockPanel.Dock="Right" Content="Reset" Style="{StaticResource Tab}" VerticalAlignment="Top" Click="ResetSection_Click"
+                      ToolTip="Put this page's settings back to their defaults"/>
+              <TextBlock Text="Layout" Style="{StaticResource H}"/>
+            </DockPanel>
+            <TextBlock Text="Sizes" FontWeight="SemiBold" Margin="0,0,0,6"/>
             <TextBlock Text="Text size"/>
             <StackPanel Orientation="Horizontal" Margin="0,6,0,2">
               <Button x:Name="Text100" Content="100%" Style="{StaticResource Tab}" Click="TextSize_Click"/>
@@ -171,137 +218,54 @@
               <Button x:Name="Text130" Content="130%" Style="{StaticResource Tab}" Click="TextSize_Click"/>
               <Button x:Name="Text150" Content="150%" Style="{StaticResource Tab}" Click="TextSize_Click"/>
             </StackPanel>
-            <TextBlock Style="{StaticResource Hint}" Text="Makes the whole window larger, text, icons and rows together, on top of Windows' own scaling."/>
+            <TextBlock Style="{StaticResource Hint}" Text="Scales text, icons and rows together on top of Windows scaling."/>
+
+            <TextBlock Text="Row height"/>
+            <StackPanel Orientation="Horizontal" Margin="0,6,0,2">
+              <Button x:Name="RowCompact" Content="Compact" Style="{StaticResource Tab}" Click="RowHeight_Click"/>
+              <Button x:Name="RowNormal" Content="Normal" Style="{StaticResource Tab}" Click="RowHeight_Click"/>
+              <Button x:Name="RowRoomy" Content="Roomy" Style="{StaticResource Tab}" Click="RowHeight_Click"/>
+            </StackPanel>
+            <TextBlock Style="{StaticResource Hint}" Text="Room each row takes in Details and List."/>
+
             <DockPanel Margin="0,4,0,0">
               <TextBlock x:Name="ScaleSidebarText" DockPanel.Dock="Right" Width="40" TextAlignment="Right" Foreground="{DynamicResource Palette.8A97AA}" Typography.NumeralAlignment="Tabular"/>
               <TextBlock Text="Sidebar" Width="70" VerticalAlignment="Center"/>
-              <Slider x:Name="ScaleSidebar" Minimum="80" Maximum="150" TickFrequency="5" IsSnapToTickEnabled="True" VerticalAlignment="Center" ValueChanged="Scale_Changed"/>
+              <Slider x:Name="ScaleSidebar" Minimum="80" Maximum="150" TickFrequency="5" IsSnapToTickEnabled="True" VerticalAlignment="Center" ValueChanged="Scale_Changed" AutomationProperties.Name="Sidebar scale"/>
             </DockPanel>
             <DockPanel Margin="0,6,0,0">
               <TextBlock x:Name="ScaleTabsText" DockPanel.Dock="Right" Width="40" TextAlignment="Right" Foreground="{DynamicResource Palette.8A97AA}" Typography.NumeralAlignment="Tabular"/>
               <TextBlock Text="Tabs" Width="70" VerticalAlignment="Center"/>
-              <Slider x:Name="ScaleTabs" Minimum="80" Maximum="150" TickFrequency="5" IsSnapToTickEnabled="True" VerticalAlignment="Center" ValueChanged="Scale_Changed"/>
+              <Slider x:Name="ScaleTabs" Minimum="80" Maximum="150" TickFrequency="5" IsSnapToTickEnabled="True" VerticalAlignment="Center" ValueChanged="Scale_Changed" AutomationProperties.Name="Tabs scale"/>
             </DockPanel>
             <DockPanel Margin="0,6,0,0">
               <TextBlock x:Name="ScalePathText" DockPanel.Dock="Right" Width="40" TextAlignment="Right" Foreground="{DynamicResource Palette.8A97AA}" Typography.NumeralAlignment="Tabular"/>
               <TextBlock Text="Path bar" Width="70" VerticalAlignment="Center"/>
-              <Slider x:Name="ScalePath" Minimum="80" Maximum="150" TickFrequency="5" IsSnapToTickEnabled="True" VerticalAlignment="Center" ValueChanged="Scale_Changed"/>
+              <Slider x:Name="ScalePath" Minimum="80" Maximum="150" TickFrequency="5" IsSnapToTickEnabled="True" VerticalAlignment="Center" ValueChanged="Scale_Changed" AutomationProperties.Name="Path bar scale"/>
             </DockPanel>
             <DockPanel Margin="0,6,0,0">
               <TextBlock x:Name="ScaleListText" DockPanel.Dock="Right" Width="40" TextAlignment="Right" Foreground="{DynamicResource Palette.8A97AA}" Typography.NumeralAlignment="Tabular"/>
               <TextBlock Text="File list" Width="70" VerticalAlignment="Center"/>
-              <Slider x:Name="ScaleList" Minimum="80" Maximum="150" TickFrequency="5" IsSnapToTickEnabled="True" VerticalAlignment="Center" ValueChanged="Scale_Changed"/>
+              <Slider x:Name="ScaleList" Minimum="80" Maximum="150" TickFrequency="5" IsSnapToTickEnabled="True" VerticalAlignment="Center" ValueChanged="Scale_Changed" AutomationProperties.Name="File list scale"/>
             </DockPanel>
-            <TextBlock Style="{StaticResource Hint}" Text="Each area on its own, on top of the size above: a bigger file list with a compact sidebar, for example."/>
 
-            <CheckBox x:Name="SinglePaneBox" Content="One pane" Click="SinglePane_Click" Margin="0,4,0,0"/>
-            <TextBlock Style="{StaticResource Hint}" Text="Hides the right pane, Explorer style. Ctrl+P (or its button at the bottom) switches. Ctrl+F5 and F6 bring the second pane back, since they copy into it."/>
-            <CheckBox x:Name="CloseEmptyPaneBox" Content="Close the second pane with its last tab" Click="CloseEmptyPane_Click" Margin="0,4,0,0"/>
-            <TextBlock Style="{StaticResource Hint}" Text="Closing the right pane's last tab (its x, Ctrl+W or a middle click) hides the pane, as Ctrl+P does; Ctrl+P brings it back with that tab. Off: a pane's last tab can't be closed."/>
+            <TextBlock Text="Panes" FontWeight="SemiBold" Margin="0,14,0,6"/>
+            <CheckBox x:Name="SinglePaneBox" Content="One pane" Click="SinglePane_Click" Margin="0,4,0,0" ToolTip="Hides the right pane, Explorer style. Ctrl+P switches."/>
+            <CheckBox x:Name="CloseEmptyPaneBox" Content="Close the second pane with its last tab" Click="CloseEmptyPane_Click" Margin="0,6,0,0" ToolTip="Closing the right pane's last tab hides the pane instead of keeping it open."/>
 
-            <CheckBox x:Name="StatsBox" Content="Summary cards below the panes" Click="Stats_Click" Margin="0,4,0,0"/>
+            <TextBlock Text="Summary cards" FontWeight="SemiBold" Margin="0,14,0,6"/>
+            <CheckBox x:Name="StatsBox" Content="Summary cards below the panes" Click="Stats_Click" Margin="0,4,0,0" ToolTip="Shows drive, folder and selection summary cards below the file panes."/>
             <CheckBox x:Name="StatsCompactBox" Content="Compact: one line each" Click="Stats_Click" Style="{StaticResource ChildToggle}"/>
-            <TextBlock Style="{StaticResource Hint}" Text="The drive, the folder and the selection. Compact keeps the figures and drops the icons, bars and second lines; off gives the panes the whole height."/>
-
-            <CheckBox x:Name="AnimationsBox" Content="Animations" Click="Animations_Click" Margin="0,4,0,0"/>
-            <TextBlock Style="{StaticResource Hint}" Text="Short fades when a folder is read, when panes change and when a transfer appears. Off means everything switches instantly."/>
-            <CheckBox x:Name="SmoothScrollBox" Content="Smooth scrolling" Click="SmoothScroll_Click" Margin="0,4,0,0"/>
-            <TextBlock Style="{StaticResource Hint}" Text="The mouse wheel glides the file list instead of jumping a few rows at a time."/>
-            <CheckBox x:Name="AutoscrollBox" Content="Middle-click autoscroll" Click="Autoscroll_Click" Margin="0,4,0,0"/>
-            <TextBlock Style="{StaticResource Hint}" Text="A middle click on the list's empty space puts a round marker there, as in a browser: move the mouse away from it and the list scrolls that way, faster the further you go. A left or middle click stops it, and so does letting go if you held the button down. A middle click on a folder still opens it in a new tab."/>
-            <CheckBox x:Name="AutoscrollUpDownBox" Content="Up and down only" Click="Autoscroll_Click" Style="{StaticResource ChildToggle}"/>
-            <TextBlock Style="{StaticResource Hint}" Margin="22,2,0,10" Text="Sideways movement is ignored, so a wide Details list doesn't drift left or right."/>
           </StackPanel>
         </Border>
 
-        <Border x:Name="FilesCard" Style="{StaticResource Card}">
+        <!-- General: Windows -->
+        <Border x:Name="WindowsCard" Style="{StaticResource Card}" Visibility="Collapsed">
           <StackPanel>
-            <DockPanel>
-              <Button x:Name="ResetFiles" DockPanel.Dock="Right" Content="Reset" Style="{StaticResource Tab}" VerticalAlignment="Top" Click="ResetSection_Click"
-                      ToolTip="Put this card's settings back to their defaults"/>
-              <TextBlock Text="Files" Style="{StaticResource H}"/>
-            </DockPanel>
-            <CheckBox x:Name="HiddenBox" Content="Show hidden and dot-prefixed files" Click="Hidden_Click"/>
-            <TextBlock Style="{StaticResource Hint}" Text="Also Ctrl+H."/>
-            <CheckBox x:Name="ShortcutFoldersBox" Content="Sort shortcuts to folders with the folders" Click="ShortcutFolders_Click"/>
-            <TextBlock Style="{StaticResource Hint}" Text="A shortcut that opens a folder is listed among the folders, at the top, instead of among the files."/>
-            <CheckBox x:Name="EditorBox" Content="Open code and text files in the Pathweft editor" Click="Editor_Click"/>
-            <TextBlock Style="{StaticResource Hint}" Text="Enter or double-click on a .txt, .json, .py, .php, .html, .ps1 and every other code or text file opens it in the built-in editor. Off: it opens in the app Windows has for it. F4 always opens the built-in editor."/>
-            <TextBlock Text="Templates" FontWeight="SemiBold" Margin="0,14,0,4"/>
-            <DockPanel Margin="0,2,0,2">
-              <Button x:Name="TemplatesOpen" DockPanel.Dock="Right" Content="Open folder" Style="{StaticResource Tab}" Click="TemplatesOpen_Click"/>
-              <Button x:Name="TemplatesBrowse" DockPanel.Dock="Right" Content="Browse…" Style="{StaticResource Tab}" Click="TemplatesBrowse_Click"/>
-              <TextBlock x:Name="TemplatesFolderText" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" Foreground="{DynamicResource Palette.8A97AA}"/>
-            </DockPanel>
-            <CheckBox x:Name="TemplatesHideExtBox" Content="Hide template extensions" Click="Templates_Click"/>
-            <CheckBox x:Name="TemplatesHideDigitsBox" Content="Hide leading numbers (01. Report)" Click="Templates_Click"/>
-            <CheckBox x:Name="TemplatesVariablesBox" Content="Replace variables such as $YYYY, $MM, $DD and %USERNAME% in names" Click="Templates_Click"/>
-            <TextBlock Style="{StaticResource Hint}" Text="Files and folders in this folder are offered by New file (Ctrl+N), New folder and the right-click menu's New from template. They are copied as they are, never opened; leading numbers only set their order."/>
-            <TextBlock Text="Preview modules" FontWeight="SemiBold" Margin="0,14,0,4"/>
-            <TextBlock Style="{StaticResource Hint}" Text="Space, the preview pane and taskbar previews use these built-in modules. Changes apply to open previews immediately. Markdown takes priority over plain text; a disabled format may still have a readable text alternative."/>
-            <StackPanel x:Name="PreviewModulesPanel" Margin="0,4,0,8"/>
-            <Button x:Name="ArchiveWorkingCopiesButton" Content="Archive working copies…" Style="{StaticResource Ghost}" Click="ArchiveWorkingCopies_Click" HorizontalAlignment="Left" Padding="10,6" Margin="0,4,0,4"/>
-            <TextBlock Style="{StaticResource Hint}" Text="Release extracted files after their editor, player or clipboard consumer has finished. Copies opened outside Pathweft are retained until you mark them closed."/>
-            <CheckBox x:Name="ItemTipsBox" Content="Show details when hovering a file" Click="ItemTips_Click"/>
-            <TextBlock Style="{StaticResource Hint}" Text="A tooltip with the full name, type, size and date, as in Explorer."/>
-            <DockPanel Margin="0,2,0,0">
-              <TextBlock x:Name="TipDelayText" DockPanel.Dock="Right" Width="40" TextAlignment="Right" Foreground="{DynamicResource Palette.8A97AA}" Typography.NumeralAlignment="Tabular"/>
-              <TextBlock Text="Tooltip delay" Width="90" VerticalAlignment="Center"/>
-              <Slider x:Name="TipDelaySlider" Minimum="0" Maximum="3000" TickFrequency="100" IsSnapToTickEnabled="True" VerticalAlignment="Center" ValueChanged="TipDelay_Changed"/>
-            </DockPanel>
-            <TextBlock Style="{StaticResource Hint}" Text="How long the pointer rests on something before its tooltip shows, for every tooltip in Pathweft, the next one too: running the pointer down a list no longer pops one on every row. 1.5 s unless you change it (1 s before 1.0.51). Takes effect the next time Pathweft starts."/>
-            <TextBlock Text="Hash columns" FontWeight="SemiBold" Margin="0,14,0,4"/>
-            <DockPanel Margin="0,2,0,0">
-              <TextBlock x:Name="HashLimitText" DockPanel.Dock="Right" Width="56" TextAlignment="Right" Foreground="{DynamicResource Palette.8A97AA}" Typography.NumeralAlignment="Tabular"/>
-              <TextBlock Text="Hash files up to" Width="110" VerticalAlignment="Center"/>
-              <Slider x:Name="HashLimitSlider" Minimum="16" Maximum="4096" TickFrequency="16" IsSnapToTickEnabled="True" VerticalAlignment="Center" ValueChanged="HashLimit_Changed"/>
-            </DockPanel>
-            <TextBlock Style="{StaticResource Hint}" Text="Hash columns (CRC-32, SHA-256 and the others, from a column header's Hashes) fill in by themselves for files up to this size. Bigger files show Hash instead, to calculate on a click. Online-only files and network folders are never read by themselves."/>
-            <DockPanel Margin="0,2,0,0">
-              <TextBlock x:Name="HashCacheText" DockPanel.Dock="Right" Width="56" TextAlignment="Right" Foreground="{DynamicResource Palette.8A97AA}" Typography.NumeralAlignment="Tabular"/>
-              <TextBlock Text="Remember up to" Width="110" VerticalAlignment="Center"/>
-              <Slider x:Name="HashCacheSlider" Minimum="10" Maximum="1000" TickFrequency="10" IsSnapToTickEnabled="True" VerticalAlignment="Center" ValueChanged="HashCache_Changed"/>
-            </DockPanel>
-            <DockPanel Margin="0,4,0,0">
-              <Button x:Name="HashCacheClear" DockPanel.Dock="Right" Content="Clear" Style="{StaticResource Tab}" Click="HashCacheClear_Click" ToolTip="Forget every remembered hash"/>
-              <TextBlock x:Name="HashCacheUsed" VerticalAlignment="Center" Foreground="{DynamicResource Palette.8A97AA}"/>
-            </DockPanel>
-            <TextBlock Style="{StaticResource Hint}" Text="Calculated hashes are kept in Pathweft's data folder, never in the files, and shared with Checksum: a file that hasn't changed is not read again. The least recently used go first when the limit is reached."/>
-            <CheckBox x:Name="DeleteSoundBox" Content="Play a sound when deleting permanently" Click="DeleteSound_Click"/>
-            <TextBlock Style="{StaticResource Hint}" Text="Shift+Delete: the warning when it asks, and Windows' recycle sound when it deletes. Off: both are silent."/>
-            <TextBlock Text="Right-click menu"/>
-            <StackPanel Orientation="Horizontal" Margin="0,6,0,2">
-              <Button x:Name="MenuOwn" Content="Pathweft" Style="{StaticResource Tab}" Click="Menu_Click"/>
-              <Button x:Name="MenuWin" Content="Windows" Style="{StaticResource Tab}" Click="Menu_Click"/>
-            </StackPanel>
-            <TextBlock Style="{StaticResource Hint}" Text="Pathweft: one organized menu that matches the app, including what other apps add to Windows' menu. Windows: the full Explorer menu. Ctrl+right-click opens the other one."/>
-          </StackPanel>
-        </Border>
-
-        <Border x:Name="TransfersCard" Style="{StaticResource Card}">
-          <StackPanel>
-            <DockPanel>
-              <Button x:Name="ResetTransfers" DockPanel.Dock="Right" Content="Reset" Style="{StaticResource Tab}" VerticalAlignment="Top" Click="ResetSection_Click"
-                      ToolTip="Put this card's settings back to their defaults"/>
-              <TextBlock Text="Transfers" Style="{StaticResource H}"/>
-            </DockPanel>
-            <CheckBox x:Name="VerifyBox" Content="Verify copies after transfer" Click="Verify_Click"/>
-            <TextBlock Style="{StaticResource Hint}" Text="Checks the copied data. Moves always verify before removing the source."/>
-            <CheckBox x:Name="ParallelBox" Content="Copy small files several at once" Margin="0,10,0,0" Click="Parallel_Click"/>
-            <TextBlock Style="{StaticResource Hint}" Text="Improves small-file transfers on SSDs and network drives."/>
-          </StackPanel>
-        </Border>
-
-        <Border x:Name="IntegrationCard" Style="{StaticResource Card}">
-          <StackPanel>
-            <TextBlock Text="Windows integration" Style="{StaticResource H}"/>
+            <TextBlock Text="Windows" Style="{StaticResource H}"/>
             <TextBlock Text="Folders" FontWeight="SemiBold" Margin="0,0,0,6"/>
-            <CheckBox x:Name="DefaultBox" Content="Open filesystem folders and drives in Pathweft" Click="Default_Click"/>
-            <TextBlock Style="{StaticResource Hint}">
-              Opens supported folder links in Pathweft. Navigation inside Explorer stays there. Switching off restores your previous handler.
-            </TextBlock>
+            <CheckBox x:Name="DefaultBox" Content="Open filesystem folders and drives in Pathweft" Click="Default_Click" ToolTip="Opens supported folder links in Pathweft. Switching off restores your previous handler."/>
             <TextBlock x:Name="FolderIntegrationStatus" Style="{StaticResource Hint}"/>
-            <TextBlock Style="{StaticResource Hint}" Text="Virtual folders and Open/Save dialogs remain in Explorer. Some apps' Show in folder requests cannot preserve file selection."/>
             <Button x:Name="RestoreFolderHandlers" Style="{StaticResource Ghost}" FontSize="11" Padding="9,3" HorizontalAlignment="Left"
                     AutomationProperties.Name="Restore previous folder handlers" Click="RestoreFolderHandlers_Click">
               <TextBlock Text="Restore previous folder handlers" TextWrapping="Wrap"/>
@@ -328,40 +292,128 @@
               <Button x:Name="OpenFolderRoutesJson" Content="Open JSON" Style="{StaticResource Tab}" Click="OpenFolderRoutesJson_Click"/>
             </WrapPanel>
             <TextBlock x:Name="FolderRoutesStatus" Style="{StaticResource Hint}" Margin="0,6,0,0" AutomationProperties.LiveSetting="Polite"/>
+
             <TextBlock Text="Keyboard" FontWeight="SemiBold" Margin="0,12,0,6"/>
-            <CheckBox x:Name="WinEBox" Content="Win+E opens Pathweft" Click="WinE_Click"/>
-            <TextBlock Style="{StaticResource Hint}" Text="Works independently of folder integration. Turning it off returns Win+E to Explorer."/>
+            <CheckBox x:Name="WinEBox" Content="Win+E opens Pathweft" Click="WinE_Click" ToolTip="Works independently of folder integration. Turning it off returns Win+E to Explorer."/>
             <TextBlock x:Name="WinEStatus" Style="{StaticResource Hint}"/>
-            <CheckBox x:Name="StartMenuBox" Content="Win, Ctrl+Esc and the Start button open Pathweft's Start menu; Ctrl+Alt+Space opens its search" Margin="0,8,0,0" Click="StartMenu_Click"/>
-            <TextBlock Style="{StaticResource Hint}" Text="For StartAllBack's taskbar. Pathweft's helper catches the Win key, Ctrl+Esc and a click on the Start button and opens its own menu at the button; Win key shortcuts such as Win+R keep working. Nothing of StartAllBack or Explorer is changed: turning this off, or Pathweft's helper ending, gives you StartAllBack's menu again."/>
-            <TextBlock x:Name="StartMenuStatus" Style="{StaticResource Hint}"/>
-            <Button x:Name="StartMenuCustomize" Content="Customize the Start menu…" Style="{StaticResource Ghost}" Click="StartMenuCustomize_Click" HorizontalAlignment="Left" Padding="10,6" Margin="0,4,0,0"/>
-            <TextBlock Style="{StaticResource Hint}" Text="Opens the Start menu page: Pathweft's own Start menu settings (style, size and icons, what the left and right columns show, All Programs as a menu or in place, the power button's action and the rest), taken from StartAllBack's once and applied as soon as they change."/>
-            <TextBlock Text="Startup and window behavior" FontWeight="SemiBold" Margin="0,8,0,6"/>
-            <CheckBox x:Name="TrayBox" Content="Close to the notification area" Click="Tray_Click"/>
-            <TextBlock Style="{StaticResource Hint}" Text="Closing the window hides Pathweft next to the clock instead of quitting, so it opens again at once. Click its icon to bring it back; right-click the icon → Quit to really close."/>
-            <CheckBox x:Name="StartupBox" Content="Start with Windows, hidden next to the clock" Click="Startup_Click" Style="{StaticResource ChildToggle}"/>
-            <TextBlock Style="{StaticResource Hint}" Margin="22,2,0,4" Text="Off unless you turn it on. Pathweft starts as soon as you sign in, ahead of ordinary startup apps, and waits by the clock, so even the first window of the day opens at once; this also turns on Close to the notification area. It uses some memory while it waits."/>
+
+            <TextBlock Text="Startup and window" FontWeight="SemiBold" Margin="0,8,0,6"/>
+            <CheckBox x:Name="TrayBox" Content="Close to the notification area" Click="Tray_Click" ToolTip="Closing the window hides Pathweft next to the clock instead of quitting."/>
+            <CheckBox x:Name="StartupBox" Content="Start with Windows, hidden next to the clock" Click="Startup_Click" Style="{StaticResource ChildToggle}" ToolTip="Starts at sign-in and waits by the clock; also turns on Close to the notification area."/>
             <TextBlock x:Name="StartupStatus" Style="{StaticResource Hint}" Margin="22,0,0,10"/>
-            <CheckBox x:Name="AdminAtStartBox" Content="Start administrator access with Pathweft" Click="AdminAtStart_Click"/>
-            <TextBlock Style="{StaticResource Hint}" Text="Approve one Windows prompt; after that the installed Pathweft starts its administrator session in the background each time it starts, with no prompt, so folder I/O, drive health, Maintenance and administrator browsing never ask. Turning it off removes that and asks again when a feature needs it."/>
+            <CheckBox x:Name="AdminAtStartBox" Content="Start administrator access with Pathweft" Click="AdminAtStart_Click" Margin="0,6,0,0" ToolTip="Starts the administrator session in the background without a prompt each time Pathweft opens."/>
             <TextBlock x:Name="AdminAtStartStatus" Style="{StaticResource Hint}" AutomationProperties.LiveSetting="Polite"/>
-            <CheckBox x:Name="ActivityBox" Content="Record app activity" Click="Activity_Click" Margin="0,8,0,0"/>
-            <TextBlock Style="{StaticResource Hint}" Text="Records which programs run, from sign-in to sign-out, with their CPU, memory and disk use, for performance history and its MCP tools. Runs as an elevated sign-in task, approved with administrator access. Keeps each program's path, command line (passwords, tokens and keys masked) and starting folder; no file contents or network."/>
+
+            <TextBlock Text="Activity" FontWeight="SemiBold" Margin="0,8,0,6"/>
+            <CheckBox x:Name="ActivityBox" Content="Record app activity" Click="Activity_Click" ToolTip="Records which programs run with their CPU, memory and disk use for performance history."/>
             <TextBlock x:Name="ActivityStatus" Style="{StaticResource Hint}" AutomationProperties.LiveSetting="Polite"/>
-            <TextBlock Text="Services" FontWeight="SemiBold" Margin="0,12,0,6"/>
-            <TextBlock Style="{StaticResource Hint}" Text="The Pathweft index (searches, folder sizes and indexed contents) and the network monitor (the Network view and Protect) are on the Services page, with their state, figures and settings."/>
-            <Button x:Name="IntegrationServices" Content="Open Services" Style="{StaticResource Ghost}" Click="OpenServices_Click" HorizontalAlignment="Left" Padding="10,6" Margin="0,0,0,4"/>
           </StackPanel>
         </Border>
 
-        <Border x:Name="ServicesCard" Style="{StaticResource Card}">
+        <!-- General: Start menu -->
+        <Border x:Name="StartMenuCard" Style="{StaticResource Card}" Visibility="Collapsed">
           <StackPanel>
-            <TextBlock Text="Services" Style="{StaticResource H}"/>
-            <TextBlock Style="{StaticResource Hint}" Text="Pathweft's background services: the index answers searches, folder sizes and searches inside files; the network monitor records which programs use the network for the Network view and applies Protect's firewall rules. Their state, figures and settings, in one place."/>
-            <Button x:Name="ServicesRefresh" Content="Refresh" Style="{StaticResource Tab}" Click="ServicesRefresh_Click" HorizontalAlignment="Left" Margin="0,0,0,8"/>
-            <TextBlock Text="Pathweft index" FontWeight="SemiBold" Margin="0,4,0,6"/>
-            <TextBlock Style="{StaticResource Hint}" Text="Pathweft's own file index answers searches and folder sizes. NTFS drives are indexed completely and kept current; other drives, network shares and folders are added as folder roots and checked again as often as they change, at least every 6 hours. Setup installs and updates the service."/>
+            <TextBlock Text="Start menu" Style="{StaticResource H}"/>
+            <CheckBox x:Name="StartMenuBox" Content="Win, Ctrl+Esc and the Start button open Pathweft's Start menu; Ctrl+Alt+Space opens its search" Click="StartMenu_Click" ToolTip="For StartAllBack's taskbar. Turning this off gives you StartAllBack's menu again."/>
+            <TextBlock x:Name="StartMenuStatus" Style="{StaticResource Hint}"/>
+            <Button x:Name="StartMenuCopy" Content="Copy from StartAllBack" Style="{StaticResource Ghost}" Click="StartMenuCopy_Click" HorizontalAlignment="Left" Padding="10,6" Margin="0,4,0,4"/>
+            <TextBlock x:Name="StartMenuPageStatus" Style="{StaticResource Hint}"/>
+            <StackPanel x:Name="StartMenuRows" Margin="0,8,0,0"/>
+          </StackPanel>
+        </Border>
+
+        <!-- Files: Browsing -->
+        <Border x:Name="BrowsingCard" Style="{StaticResource Card}" Visibility="Collapsed">
+          <StackPanel>
+            <DockPanel>
+              <Button x:Name="ResetBrowsing" DockPanel.Dock="Right" Content="Reset" Style="{StaticResource Tab}" VerticalAlignment="Top" Click="ResetSection_Click"
+                      ToolTip="Put this page's settings back to their defaults"/>
+              <TextBlock Text="Browsing" Style="{StaticResource H}"/>
+            </DockPanel>
+            <TextBlock Text="Lists" FontWeight="SemiBold" Margin="0,0,0,6"/>
+            <CheckBox x:Name="HiddenBox" Content="Show hidden and dot-prefixed files" Click="Hidden_Click" ToolTip="Also Ctrl+H."/>
+            <CheckBox x:Name="ShortcutFoldersBox" Content="Sort shortcuts to folders with the folders" Click="ShortcutFolders_Click" Margin="0,6,0,0" ToolTip="Lists folder shortcuts at the top among folders."/>
+            <CheckBox x:Name="SmoothScrollBox" Content="Smooth scrolling" Click="SmoothScroll_Click" Margin="0,6,0,0" ToolTip="The mouse wheel glides the file list instead of jumping rows."/>
+            <CheckBox x:Name="AutoscrollBox" Content="Middle-click autoscroll" Click="Autoscroll_Click" Margin="0,6,0,0" ToolTip="Middle-click empty space in the list to scroll by moving the mouse."/>
+            <CheckBox x:Name="AutoscrollUpDownBox" Content="Up and down only" Click="Autoscroll_Click" Style="{StaticResource ChildToggle}" ToolTip="Ignores sideways movement in wide Details lists."/>
+
+            <TextBlock Text="Tooltips" FontWeight="SemiBold" Margin="0,14,0,6"/>
+            <CheckBox x:Name="ItemTipsBox" Content="Show details when hovering a file" Click="ItemTips_Click" ToolTip="Shows full name, type, size and date on hover."/>
+            <DockPanel Margin="0,6,0,0">
+              <TextBlock x:Name="TipDelayText" DockPanel.Dock="Right" Width="40" TextAlignment="Right" Foreground="{DynamicResource Palette.8A97AA}" Typography.NumeralAlignment="Tabular"/>
+              <TextBlock Text="Tooltip delay" Width="90" VerticalAlignment="Center"/>
+              <Slider x:Name="TipDelaySlider" Minimum="0" Maximum="3000" TickFrequency="100" IsSnapToTickEnabled="True" VerticalAlignment="Center" ValueChanged="TipDelay_Changed" AutomationProperties.Name="Tooltip delay"/>
+            </DockPanel>
+            <TextBlock Style="{StaticResource Hint}" Text="Takes effect the next time Pathweft starts."/>
+
+            <TextBlock Text="New files" FontWeight="SemiBold" Margin="0,14,0,4"/>
+            <DockPanel Margin="0,2,0,2">
+              <Button x:Name="TemplatesOpen" DockPanel.Dock="Right" Content="Open folder" Style="{StaticResource Tab}" Click="TemplatesOpen_Click"/>
+              <Button x:Name="TemplatesBrowse" DockPanel.Dock="Right" Content="Browse…" Style="{StaticResource Tab}" Click="TemplatesBrowse_Click"/>
+              <TextBlock x:Name="TemplatesFolderText" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" Foreground="{DynamicResource Palette.8A97AA}"/>
+            </DockPanel>
+            <CheckBox x:Name="TemplatesHideExtBox" Content="Hide template extensions" Click="Templates_Click" Margin="0,4,0,0"/>
+            <CheckBox x:Name="TemplatesHideDigitsBox" Content="Hide leading numbers (01. Report)" Click="Templates_Click" Margin="0,4,0,0"/>
+            <CheckBox x:Name="TemplatesVariablesBox" Content="Replace variables such as $YYYY, $MM, $DD and %USERNAME% in names" Click="Templates_Click" Margin="0,4,0,0"/>
+
+            <TextBlock Text="Hash columns" FontWeight="SemiBold" Margin="0,14,0,4"/>
+            <DockPanel Margin="0,2,0,0">
+              <TextBlock x:Name="HashLimitText" DockPanel.Dock="Right" Width="56" TextAlignment="Right" Foreground="{DynamicResource Palette.8A97AA}" Typography.NumeralAlignment="Tabular"/>
+              <TextBlock Text="Hash files up to" Width="110" VerticalAlignment="Center"/>
+              <Slider x:Name="HashLimitSlider" Minimum="16" Maximum="4096" TickFrequency="16" IsSnapToTickEnabled="True" VerticalAlignment="Center" ValueChanged="HashLimit_Changed" AutomationProperties.Name="Hash files up to"/>
+            </DockPanel>
+            <DockPanel Margin="0,6,0,0">
+              <TextBlock x:Name="HashCacheText" DockPanel.Dock="Right" Width="56" TextAlignment="Right" Foreground="{DynamicResource Palette.8A97AA}" Typography.NumeralAlignment="Tabular"/>
+              <TextBlock Text="Remember up to" Width="110" VerticalAlignment="Center"/>
+              <Slider x:Name="HashCacheSlider" Minimum="10" Maximum="1000" TickFrequency="10" IsSnapToTickEnabled="True" VerticalAlignment="Center" ValueChanged="HashCache_Changed" AutomationProperties.Name="Remember hashes up to"/>
+            </DockPanel>
+            <DockPanel Margin="0,4,0,0">
+              <Button x:Name="HashCacheClear" DockPanel.Dock="Right" Content="Clear" Style="{StaticResource Tab}" Click="HashCacheClear_Click" ToolTip="Forget every remembered hash"/>
+              <TextBlock x:Name="HashCacheUsed" VerticalAlignment="Center" Foreground="{DynamicResource Palette.8A97AA}"/>
+            </DockPanel>
+
+            <TextBlock Text="Right-click menu" FontWeight="SemiBold" Margin="0,14,0,4"/>
+            <StackPanel Orientation="Horizontal" Margin="0,4,0,2">
+              <Button x:Name="MenuOwn" Content="Pathweft" Style="{StaticResource Tab}" Click="Menu_Click"/>
+              <Button x:Name="MenuWin" Content="Windows" Style="{StaticResource Tab}" Click="Menu_Click"/>
+            </StackPanel>
+            <TextBlock Style="{StaticResource Hint}" Text="Ctrl+right-click opens the other one."/>
+          </StackPanel>
+        </Border>
+
+        <!-- Files: Previews -->
+        <Border x:Name="PreviewsCard" Style="{StaticResource Card}" Visibility="Collapsed">
+          <StackPanel>
+            <DockPanel>
+              <Button x:Name="ResetPreviews" DockPanel.Dock="Right" Content="Reset" Style="{StaticResource Tab}" VerticalAlignment="Top" Click="ResetSection_Click"
+                      ToolTip="Put this page's settings back to their defaults"/>
+              <TextBlock Text="Previews" Style="{StaticResource H}"/>
+            </DockPanel>
+            <CheckBox x:Name="EditorBox" Content="Open code and text files in the Pathweft editor" Click="Editor_Click" ToolTip="Enter or double-click opens code and text files in the built-in editor. F4 always opens it."/>
+            <TextBlock Text="Preview modules" FontWeight="SemiBold" Margin="0,14,0,4"/>
+            <StackPanel x:Name="PreviewModulesPanel" Margin="0,4,0,8"/>
+            <Button x:Name="ArchiveWorkingCopiesButton" Content="Archive working copies…" Style="{StaticResource Ghost}" Click="ArchiveWorkingCopies_Click" HorizontalAlignment="Left" Padding="10,6" Margin="0,4,0,4" ToolTip="Release extracted files after their editor, player or clipboard consumer has finished."/>
+          </StackPanel>
+        </Border>
+
+        <!-- Files: Transfers -->
+        <Border x:Name="TransfersCard" Style="{StaticResource Card}" Visibility="Collapsed">
+          <StackPanel>
+            <DockPanel>
+              <Button x:Name="ResetTransfers" DockPanel.Dock="Right" Content="Reset" Style="{StaticResource Tab}" VerticalAlignment="Top" Click="ResetSection_Click"
+                      ToolTip="Put this page's settings back to their defaults"/>
+              <TextBlock Text="Transfers" Style="{StaticResource H}"/>
+            </DockPanel>
+            <CheckBox x:Name="VerifyBox" Content="Verify copies after transfer" Click="Verify_Click" ToolTip="Checks copied data. Moves always verify before removing the source."/>
+            <CheckBox x:Name="ParallelBox" Content="Copy small files several at once" Margin="0,8,0,0" Click="Parallel_Click" ToolTip="Improves small-file transfers on SSDs and network drives."/>
+            <CheckBox x:Name="DeleteSoundBox" Content="Play a sound when deleting permanently" Margin="0,8,0,0" Click="DeleteSound_Click" ToolTip="Shift+Delete warning and Windows recycle sound."/>
+          </StackPanel>
+        </Border>
+
+        <!-- Files: File index -->
+        <Border x:Name="IndexCard" Style="{StaticResource Card}" Visibility="Collapsed">
+          <StackPanel>
+            <TextBlock Text="File index" Style="{StaticResource H}"/>
             <ItemsControl x:Name="IndexChips" ItemTemplate="{StaticResource ServiceChipTemplate}" ItemsPanel="{StaticResource ServiceChipPanel}" Margin="0,6,0,2" AutomationProperties.Name="Pathweft index state"/>
             <TextBlock x:Name="IndexStatus" TextWrapping="Wrap" Margin="0,2,0,4" AutomationProperties.Name="Pathweft index status" AutomationProperties.LiveSetting="Polite"/>
             <ItemsControl x:Name="IndexTiles" ItemTemplate="{StaticResource ServiceTileTemplate}" ItemsPanel="{StaticResource ServiceTilePanel}" Margin="0,4,-8,0" Visibility="Collapsed" AutomationProperties.Name="Pathweft index figures"/>
@@ -397,7 +449,6 @@
             <TextBlock x:Name="IndexActionStatus" Style="{StaticResource Hint}" Margin="0,6,0,0" TextWrapping="Wrap" AutomationProperties.LiveSetting="Polite"/>
             <StackPanel x:Name="ContentIndexPanel" Visibility="Collapsed">
               <TextBlock Text="Indexed contents" FontWeight="SemiBold" Margin="0,12,0,6"/>
-              <TextBlock Style="{StaticResource Hint}" Text="Folders whose file contents are searchable with content:word in the address bar. Add a folder here or with the Index contents button on the bottom bar; the button beside a folder stops indexing it. Pathweft reads the files in the background, fetching cloud files once; the index keeps words and their locations, not the text."/>
               <TextBlock x:Name="ContentIndexStatus" TextWrapping="Wrap" Margin="0,6,0,4" AutomationProperties.Name="Content index status" AutomationProperties.LiveSetting="Polite"/>
               <ItemsControl x:Name="ContentTiles" ItemTemplate="{StaticResource ServiceTileTemplate}" ItemsPanel="{StaticResource ServiceTilePanel}" Margin="0,6,-8,0" Visibility="Collapsed" AutomationProperties.Name="Content index figures"/>
               <ItemsControl x:Name="ContentScopes" AutomationProperties.Name="Folders with indexed contents">
@@ -424,8 +475,42 @@
                 <Button x:Name="ContentScopeAdd" Content="Add folder…" Style="{StaticResource Tab}" Click="ContentScopeAdd_Click"/>
               </WrapPanel>
             </StackPanel>
-            <TextBlock Text="Network monitor" FontWeight="SemiBold" Margin="0,16,0,6"/>
-            <TextBlock Style="{StaticResource Hint}" Text="The Windows service (PathweftNetwork) that records which programs use the network, how much and with which hosts, for the Network view, its widgets and the MCP tools, and that creates and removes Protect's firewall rules. Setup installs and updates it."/>
+          </StackPanel>
+        </Border>
+
+        <!-- Files: Tags and history -->
+        <Border x:Name="HistoryCard" Style="{StaticResource Card}" Visibility="Collapsed">
+          <StackPanel>
+            <TextBlock Text="Tags and history" Style="{StaticResource H}"/>
+            <TextBlock Text="Recent folders" FontWeight="SemiBold" Margin="0,0,0,6"/>
+            <TextBlock x:Name="HistoryStatus" Style="{StaticResource Hint}" AutomationProperties.LiveSetting="Polite"/>
+            <Button x:Name="ClearHistory" Content="Clear history" Style="{StaticResource Tab}" HorizontalAlignment="Left" Click="ClearHistory_Click" ToolTip="Forgets recent folders and recently closed tabs."/>
+            <TextBlock Text="Operation history" FontWeight="SemiBold" Margin="0,12,0,6"/>
+            <TextBlock x:Name="OperationsStatus" Style="{StaticResource Hint}" AutomationProperties.LiveSetting="Polite"/>
+            <Button x:Name="ClearOperations" Content="Clear operation history" Style="{StaticResource Tab}" HorizontalAlignment="Left" Click="ClearOperations_Click" ToolTip="Forgets the record of copies, moves, renames and deletes."/>
+            <TextBlock Text="Tags, ratings and comments" FontWeight="SemiBold" Margin="0,12,0,6"/>
+            <TextBlock x:Name="NotesStatus" Style="{StaticResource Hint}" AutomationProperties.LiveSetting="Polite"/>
+            <ItemsControl x:Name="StaleNotes" AutomationProperties.Name="Records whose file is gone" Margin="0,0,0,6">
+              <ItemsControl.ItemTemplate><DataTemplate>
+                <TextBlock Text="{Binding}" TextTrimming="CharacterEllipsis" ToolTip="{Binding}" Margin="0,0,0,2"/>
+              </DataTemplate></ItemsControl.ItemTemplate>
+            </ItemsControl>
+            <Button x:Name="PruneNotes" Content="Forget missing" Style="{StaticResource Tab}" HorizontalAlignment="Left" Click="PruneNotes_Click"/>
+          </StackPanel>
+        </Border>
+
+        <!-- Internet: Downloads -->
+        <Border x:Name="DownloadsCard" Style="{StaticResource Card}" Visibility="Collapsed">
+          <StackPanel>
+            <TextBlock Text="Downloads" Style="{StaticResource H}"/>
+            <ContentControl x:Name="DownloadsHost" Focusable="False"/>
+          </StackPanel>
+        </Border>
+
+        <!-- Internet: Network monitor -->
+        <Border x:Name="NetworkCard" Style="{StaticResource Card}" Visibility="Collapsed">
+          <StackPanel>
+            <TextBlock Text="Network monitor" Style="{StaticResource H}"/>
             <TextBlock x:Name="NetworkServiceStatus" TextWrapping="Wrap" Margin="0,6,0,4" AutomationProperties.Name="Network monitor status" AutomationProperties.LiveSetting="Polite"/>
             <ItemsControl x:Name="NetworkServiceChips" ItemTemplate="{StaticResource ServiceChipTemplate}" ItemsPanel="{StaticResource ServiceChipPanel}" Margin="0,0,0,2" AutomationProperties.Name="Network monitor state"/>
             <StackPanel x:Name="NetworkServiceDetails" Visibility="Collapsed" Margin="0,0,-8,0">
@@ -494,73 +579,119 @@
           </StackPanel>
         </Border>
 
-        <Border x:Name="StartMenuCard" Style="{StaticResource Card}">
+        <!-- Internet: Control D -->
+        <Border x:Name="ControlDCard" Style="{StaticResource Card}" Visibility="Collapsed">
           <StackPanel>
-            <TextBlock Text="Start menu" Style="{StaticResource H}"/>
-            <TextBlock Style="{StaticResource Hint}" Text="Pathweft's own Start menu settings, used when Win, Ctrl+Esc and the Start button open Pathweft's Start menu (Windows integration). They were taken from StartAllBack's once; changes here apply to the menu at once and do not change StartAllBack."/>
-            <Button x:Name="StartMenuCopy" Content="Copy from StartAllBack" Style="{StaticResource Ghost}" Click="StartMenuCopy_Click" HorizontalAlignment="Left" Padding="10,6" Margin="0,4,0,4"/>
-            <TextBlock x:Name="StartMenuPageStatus" Style="{StaticResource Hint}"/>
-            <StackPanel x:Name="StartMenuRows" Margin="0,8,0,0"/>
+            <TextBlock Text="Control D" Style="{StaticResource H}"/>
+            <CheckBox x:Name="ControlDBox" Content="Show Control D in the Network view" Click="ControlD_Click" ToolTip="A Control D widget and tab beside Traffic Monitor, Protect and Network Scanner, with Control D's DNS decisions collected in the background every minute"/>
+            <Grid Margin="0,10,0,0">
+              <Grid.ColumnDefinitions><ColumnDefinition Width="110"/><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+              <TextBlock Text="API token" VerticalAlignment="Center"/>
+              <PasswordBox x:Name="ControlDToken" Grid.Column="1" Style="{StaticResource SettingsSecret}" AutomationProperties.Name="Control D API token" ToolTip="A Read or Write token from Control D's Preferences, API (a Write token also reads). Pathweft keeps it in Windows Credential Manager only."/>
+              <StackPanel Grid.Column="2" Orientation="Horizontal" Margin="6,0,0,0">
+                <Button x:Name="ControlDSave" Content="Save" Style="{StaticResource Tab}" Click="ControlDSave_Click"/>
+                <Button x:Name="ControlDRemove" Content="Remove" Style="{StaticResource Tab}" Click="ControlDRemove_Click"/>
+                <Button x:Name="ControlDCheck" Content="Check" Style="{StaticResource Tab}" Click="ControlDCheck_Click" ToolTip="Read the account and its endpoints from Control D"/>
+              </StackPanel>
+            </Grid>
+            <ItemsControl x:Name="ControlDChips" ItemTemplate="{StaticResource ServiceChipTemplate}" ItemsPanel="{StaticResource ServiceChipPanel}" Margin="0,6,0,2" AutomationProperties.Name="Control D state" AutomationProperties.LiveSetting="Polite"/>
+            <DockPanel Margin="0,4,0,0" LastChildFill="False">
+              <TextBlock Text="Main endpoint" Width="110" VerticalAlignment="Center"/>
+              <ComboBox x:Name="ControlDEndpointBox" Width="260" Style="{StaticResource PreviewClipCombo}" SelectionChanged="ControlDEndpoint_Changed" AutomationProperties.Name="Main Control D endpoint" ToolTip="Its log is collected over the kept days; the other endpoints over the last 2 hours">
+                <ComboBox.ItemTemplate><DataTemplate><TextBlock Text="{Binding Name}" TextTrimming="CharacterEllipsis"/></DataTemplate></ComboBox.ItemTemplate>
+              </ComboBox>
+            </DockPanel>
+            <DockPanel Margin="0,6,0,0" LastChildFill="False">
+              <TextBlock Text="Keep the log" Width="110" VerticalAlignment="Center"/>
+              <ComboBox x:Name="ControlDDaysBox" Width="160" Style="{StaticResource PreviewClipCombo}" SelectionChanged="ControlDDays_Changed" AutomationProperties.Name="Days of Control D's log kept" ToolTip="Control D keeps its log for a month; Pathweft keeps what it collected this long"/>
+            </DockPanel>
           </StackPanel>
         </Border>
 
-        <Border x:Name="ActionsCard" Style="{StaticResource Card}">
+        <!-- Hardware: Thermals -->
+        <Border x:Name="ThermalsCard" Style="{StaticResource Card}" Visibility="Collapsed">
+          <StackPanel>
+            <TextBlock Text="Thermals" Style="{StaticResource H}"/>
+            <StackPanel x:Name="ThermalsRows" Margin="0,4,0,0"/>
+            <!-- THERM-12, SETTINGS-03: the hardware service at the end of Thermals. -->
+            <DockPanel Margin="0,14,0,6">
+              <Button x:Name="HardwareServiceRefresh" DockPanel.Dock="Right" Content="Refresh" Style="{StaticResource Tab}" Click="HardwareServiceRefresh_Click" ToolTip="Read the hardware service's state again"/>
+              <TextBlock Text="Hardware service" FontWeight="SemiBold" VerticalAlignment="Center"/>
+            </DockPanel>
+            <TextBlock x:Name="HardwareServiceStatus" TextWrapping="Wrap" Margin="0,2,0,4" AutomationProperties.Name="Hardware service status" AutomationProperties.LiveSetting="Polite"/>
+            <ItemsControl x:Name="HardwareServiceChips" ItemTemplate="{StaticResource ServiceChipTemplate}" ItemsPanel="{StaticResource ServiceChipPanel}" Margin="0,0,0,2" AutomationProperties.Name="Hardware service state" ToolTip="The Windows service (PathweftHardware) that reads temperatures, power, clocks and fans once a second."/>
+            <ItemsControl x:Name="HardwareServiceTiles" ItemTemplate="{StaticResource ServiceTileTemplate}" ItemsPanel="{StaticResource ServiceTilePanel}" Margin="0,4,-8,0" Visibility="Collapsed" AutomationProperties.Name="Hardware service figures"/>
+          </StackPanel>
+        </Border>
+
+        <!-- Hardware: Laptop -->
+        <Border x:Name="LaptopCard" Style="{StaticResource Card}" Visibility="Collapsed">
+          <StackPanel>
+            <TextBlock Text="Laptop" Style="{StaticResource H}"/>
+            <ContentControl x:Name="LaptopHost" Focusable="False" Margin="0,4,0,0"/>
+          </StackPanel>
+        </Border>
+
+        <!-- Hardware: Lights -->
+        <Border x:Name="LightsCard" Style="{StaticResource Card}" Visibility="Collapsed">
+          <StackPanel>
+            <TextBlock Text="Lights" Style="{StaticResource H}"/>
+            <ContentControl x:Name="LightsHost" Focusable="False" Margin="0,4,0,0"/>
+          </StackPanel>
+        </Border>
+
+        <!-- Automation: Actions -->
+        <Border x:Name="ActionsCard" Style="{StaticResource Card}" Visibility="Collapsed">
           <StackPanel>
             <TextBlock Text="Actions" Style="{StaticResource H}"/>
-            <TextBlock Style="{StaticResource Hint}" Text="Your own commands, in Pathweft's menu under Actions for the files and folders they apply to. They run only when you click them. Kept in actions.json in the settings folder; see docs/CUSTOM-ACTIONS.md."/>
+            <TextBlock Style="{StaticResource Hint}" Text="Your own commands, in Pathweft's menu under Actions. Kept in actions.json in the settings folder."/>
             <StackPanel x:Name="ActionRows" AutomationProperties.Name="Custom actions"/>
             <WrapPanel Margin="0,2,0,0">
               <Button x:Name="AddAction" Content="Add action…" Style="{StaticResource Tab}" Click="AddAction_Click"/>
               <Button x:Name="OpenActionsJson" Content="Open JSON" Style="{StaticResource Tab}" Click="OpenActionsJson_Click"/>
             </WrapPanel>
             <TextBlock x:Name="ActionsStatus" Style="{StaticResource Hint}" Margin="0,6,0,0" AutomationProperties.LiveSetting="Polite"/>
+            <TextBlock Text="Macros" FontWeight="SemiBold" Margin="0,12,0,6"/>
+            <ContentControl x:Name="MacrosHost" Focusable="False"/>
           </StackPanel>
         </Border>
 
-        <Border x:Name="PrivacyCard" Style="{StaticResource Card}">
+        <!-- Automation: Automation -->
+        <Border x:Name="AutomationCard" Style="{StaticResource Card}" Visibility="Collapsed">
           <StackPanel>
-            <TextBlock Text="Privacy" Style="{StaticResource H}"/>
-            <TextBlock Text="History" FontWeight="SemiBold" Margin="0,0,0,6"/>
-            <TextBlock x:Name="HistoryStatus" Style="{StaticResource Hint}" AutomationProperties.LiveSetting="Polite"/>
-            <Button x:Name="ClearHistory" Content="Clear history" Style="{StaticResource Tab}" HorizontalAlignment="Left" Click="ClearHistory_Click"/>
-            <TextBlock Style="{StaticResource Hint}" Text="Forgets the recent folders that the address suggestions and the history menu offer, and the recently closed tabs. Folders, Quick access, saved searches and open tabs stay."/>
-            <TextBlock Text="Operation history" FontWeight="SemiBold" Margin="0,8,0,6"/>
-            <TextBlock x:Name="OperationsStatus" Style="{StaticResource Hint}" AutomationProperties.LiveSetting="Polite"/>
-            <Button x:Name="ClearOperations" Content="Clear operation history" Style="{StaticResource Tab}" HorizontalAlignment="Left" Click="ClearOperations_Click"/>
-            <TextBlock Style="{StaticResource Hint}" Text="Forgets the record of copies, moves, renames and deletes (kept up to 500 operations or 90 days). Files and the Undo history stay."/>
-            <TextBlock Text="Tags, ratings and comments" FontWeight="SemiBold" Margin="0,8,0,6"/>
-            <TextBlock x:Name="NotesStatus" Style="{StaticResource Hint}" AutomationProperties.LiveSetting="Polite"/>
-            <ItemsControl x:Name="StaleNotes" AutomationProperties.Name="Records whose file is gone" Margin="0,0,0,6">
-              <ItemsControl.ItemTemplate><DataTemplate>
-                <TextBlock Text="{Binding}" TextTrimming="CharacterEllipsis" ToolTip="{Binding}" Margin="0,0,0,2"/>
-              </DataTemplate></ItemsControl.ItemTemplate>
-            </ItemsControl>
-            <Button x:Name="PruneNotes" Content="Forget missing" Style="{StaticResource Tab}" HorizontalAlignment="Left" Click="PruneNotes_Click"/>
-            <TextBlock Style="{StaticResource Hint}" Text="Kept in notes.sqlite in Pathweft's settings folder, never written into your files. A record follows its file when it is renamed or moved on the same NTFS or ReFS drive; elsewhere a rename loses it, and it is listed here."/>
+            <TextBlock Text="Automation" Style="{StaticResource H}"/>
+            <ContentControl x:Name="AutomationPage" Focusable="False" Margin="0,4,0,0"/>
           </StackPanel>
         </Border>
 
-        <Border x:Name="StorageCard" Style="{StaticResource Card}">
+        <!-- General: Notices -->
+        <Border x:Name="NoticesCard" Style="{StaticResource Card}" Visibility="Collapsed">
           <StackPanel>
-            <TextBlock Text="Storage" Style="{StaticResource H}"/>
-            <TextBlock Text="Data location" Margin="0,4,0,6"/>
+            <TextBlock Text="Notices" Style="{StaticResource H}"/>
+            <ContentControl x:Name="NoticesHost" Focusable="False" Margin="0,4,0,0"/>
+          </StackPanel>
+        </Border>
+
+        <!-- Pathweft: Data and reset -->
+        <Border x:Name="DataCard" Style="{StaticResource Card}" Visibility="Collapsed">
+          <StackPanel>
+            <TextBlock Text="Data and reset" Style="{StaticResource H}"/>
+            <TextBlock Text="Data location" FontWeight="SemiBold" Margin="0,4,0,6"/>
             <TextBlock x:Name="DataLocation" TextWrapping="Wrap" TextTrimming="CharacterEllipsis" AutomationProperties.Name="Current data location"/>
             <TextBlock x:Name="SettingsLocation" Style="{StaticResource Hint}" Margin="0,6,0,10"/>
             <Button x:Name="ChangeDataLocation" Content="Change location…" Style="{StaticResource Tab}" Padding="12,6" HorizontalAlignment="Left" Click="ChangeDataLocation_Click" AutomationProperties.Name="Change data location"/>
             <TextBlock Style="{StaticResource Hint}" Margin="0,10,0,0" Text="Moves your settings, cache and working files to an empty folder on a data drive. Pathweft restarts when the move is complete."/>
             <TextBlock x:Name="StorageStatus" Style="{StaticResource Hint}" Margin="0,10,0,0" AutomationProperties.LiveSetting="Polite"/>
-          </StackPanel>
-        </Border>
-
-        <Border x:Name="DefaultsCard" Style="{StaticResource Card}">
-          <StackPanel>
-            <TextBlock Text="Defaults" Style="{StaticResource H}"/>
+            <TextBlock Text="Settings backup" FontWeight="SemiBold" Margin="0,14,0,6"/>
+            <ContentControl x:Name="BackupHost" Focusable="False"/>
+            <TextBlock Text="Reset" FontWeight="SemiBold" Margin="0,14,0,6"/>
             <Button x:Name="ResetAll" Content="Reset to defaults…" Style="{StaticResource Tab}" HorizontalAlignment="Left" Padding="12,6" Click="ResetAll_Click"/>
-            <TextBlock Style="{StaticResource Hint}" Margin="0,6,0,0" Text="Appearance, Files and Transfers go back to how Pathweft comes, after you confirm. Windows integration stays as it is, and so do your tabs, Quick access lists and folder sizes. Each card's own Reset does just that card."/>
+            <TextBlock Style="{StaticResource Hint}" Margin="0,6,0,0" Text="Appearance, Layout, Browsing, Previews and Transfers go back to defaults. Windows, services, automations and remembered state stay."/>
           </StackPanel>
         </Border>
 
-        <Border x:Name="AboutCard" Style="{StaticResource Card}">
+        <!-- Pathweft: About -->
+        <Border x:Name="AboutCard" Style="{StaticResource Card}" Visibility="Collapsed">
           <StackPanel>
             <TextBlock Text="About" Style="{StaticResource H}"/>
             <TextBlock x:Name="AboutText" Foreground="{DynamicResource Palette.8A97AA}" TextWrapping="Wrap"/>

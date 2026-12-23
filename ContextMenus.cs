@@ -11,7 +11,7 @@ using Clipboard = System.Windows.Forms.Clipboard;
 
 namespace FileExplorer;
 
-// Right-click: Pathweft' own menu, or the real Windows one (Settings → Files → Context menu).
+// Right-click: Pathweft' own menu, or the real Windows one (Settings → Browsing → Right-click menu).
 public partial class MainWindow
 {
 #if DEBUG
@@ -34,6 +34,7 @@ public partial class MainWindow
             SetActive(p);
             // COLS-01: a column header opens its own menu (the columns), never the folder's
             if (InColumnHeader(e.OriginalSource as DependencyObject, p.List)) return;
+            if (PaneView.InTextBox(e.OriginalSource)) return; // BROWSE-18: a name being typed has its own menu
             // right-click on empty space (in Details also right of the columns) = the folder itself, not
             // whatever is still selected
             var row = p.RowAt(e.OriginalSource as DependencyObject);
@@ -107,7 +108,7 @@ public partial class MainWindow
             return;
         }
         var sel = p.Selected;
-        // Settings → Files → Context menu picks the right-click menu; Ctrl+right-click opens the other one (archives
+        // Settings → Browsing → Right-click menu picks the right-click menu; Ctrl+right-click opens the other one (archives
         // and This PC above have only one)
         if ((Settings.NativeMenu ^ ctrl) && ShellMenu.CanShowItems(sel.Select(entry=>entry.Path).ToArray()))
         {
@@ -159,6 +160,8 @@ public partial class MainWindow
         var shell = ShellMenu.LoadExtensions(this, sel.Select(x => x.Path).ToList());
         m.Closed += (_, _) => Dispatcher.BeginInvoke(System.Windows.Threading.DispatcherPriority.ApplicationIdle, shell.Dispose); // after a Click
         m.Items.Add(Item("Open", "", "Enter", () => p.OpenSelected()));
+        if (one && !dir && DownloadsClient.Shared.Enabled && !PaneView.IsVirtual(first.Path) && !RemoteAddress.IsRemote(first.Path) && IsDownloadDescriptor(ext))
+            m.Items.Add(Item("Download here", "\uE896", "", () => DownloadHere(first.Path)));
         if (dir)
         {
             m.Items.Add(Item("Open in new tab", "", "Middle click", () => { p.NewTab(); p.Navigate(first.Path); }));
@@ -172,7 +175,7 @@ public partial class MainWindow
             m.Items.Add(Item("Open with…", "", "", () => OpenWith(first.Path)));
         if (one && !dir)
         {
-            if (ext.Equals(".ps1", StringComparison.OrdinalIgnoreCase) && File.Exists(first.Path))
+            if (ext.Equals(".ps1", StringComparison.OrdinalIgnoreCase))
             {
                 m.Items.Add(Item("Run with PowerShell", "", "", () => RunScript(first.Path, false)));
                 m.Items.Add(Item("Run as administrator", "", "", () => RunScript(first.Path, true)));
@@ -183,7 +186,7 @@ public partial class MainWindow
             m.Items.Add(Item("Open file location", "", "", () => { p.Navigate(Path.GetDirectoryName(first.Path), first.Name); p.FocusList(); }));
         // CONTENT-05: a content hit in a text file opens in the editor at each matching line.
         if (p.InSearch && one && !dir && first.Matches is { Count: > 0 } matches && EditorWindow.IsText(first.Path))
-            foreach (int line in Search.ContentExtractors.ExactLines(first.Path, matches.Select(Search.ContentExtractors.Line).OfType<int>(), first.MatchTerms).Take(5))
+            foreach (int line in BrowsedPath.Ask(() => Search.ContentExtractors.ExactLines(first.Path, matches.Select(Search.ContentExtractors.Line).OfType<int>(), first.MatchTerms), []).Take(5))
                 m.Items.Add(Item($"Open at line {line}", "", "", () => EditorWindow.OpenAt(first.Path, line)));
         if (sel.Any(x => !x.IsDir)) m.Items.Add(Item("Edit", "", "F4", EditSelected));
         if (sel.Count == 2 && sel.All(x => !x.IsDir)) m.Items.Add(Item("Compare in editor", "", "", () => EditorWindow.Compare(sel[0].Path, sel[1].Path)));
@@ -198,6 +201,8 @@ public partial class MainWindow
         var into = one ? first.FolderTarget : null;
         m.Items.Add(into != null ? Item("Paste into folder", "", "", () => ClipboardPaste(into), HasTransferClipboard())
                                  : Item("Paste", "", "Ctrl+V", () => ClipboardPaste(), HasTransferClipboard()));
+        if (into != null && DownloadsClient.Shared.Enabled && !PaneView.IsVirtual(into) && !RemoteAddress.IsRemote(into)) // DL-10
+            m.Items.Add(Item("Download into folder…", "", "", () => NewDownload(into)));
         m.Items.Add(Item("Copy to other pane", "", "Ctrl+F5", () => Transfer(false),!Settings.SinglePane));
         m.Items.Add(Item("Move to other pane", "", "F6", () => Transfer(true),!Settings.SinglePane));
         m.Items.Add(SendTo("Copy to", "\uE8C8", p, sel, move: false));
@@ -257,11 +262,11 @@ public partial class MainWindow
         void Take(ItemsControl target,Func<MenuItem,bool> predicate){foreach(var item in remaining.Where(predicate).ToArray()){remaining.Remove(item);target.Items.Add(item);}}
         void Group(string name,string glyph,Func<MenuItem,bool> predicate){var group=Item(name,glyph,"",()=>{});Take(group,predicate);if(group.Items.Count>0)menu.Items.Add(group);}
         static bool Named(MenuItem item,params string[] labels)=>labels.Contains(item.Header as string);
-        Take(menu,item=>item.Tag==null&&(Named(item,"Open","Open in new tab","Open in other pane","Open file location")||(item.Header as string)?.StartsWith("Open at line ")==true||(item.Header as string)?.StartsWith("Open in ")==true&&item.Header as string!="Open in File Explorer"));
+        Take(menu,item=>item.Tag==null&&(Named(item,"Open","Download here","Open in new tab","Open in other pane","Open file location")||(item.Header as string)?.StartsWith("Open at line ")==true||(item.Header as string)?.StartsWith("Open in ")==true&&item.Header as string!="Open in File Explorer"));
         OpenWithGroup(menu,remaining);
         Take(menu,item=>Named(item,"Run with PowerShell","Edit","Quick View"));
         menu.Items.Add(new Separator());
-        Take(menu,item=>Named(item,"Cut","Copy","Paste","Paste into folder","Rename","Rename all…","Remove from collection","Delete","Delete permanently"));
+        Take(menu,item=>Named(item,"Cut","Copy","Paste","Paste into folder","Download into folder…","Rename","Rename all…","Remove from collection","Delete","Delete permanently"));
         menu.Items.Add(new Separator());
         Group("Transfer","\uE8DE",item=>Named(item,"Copy to other pane","Move to other pane","Copy to","Move to","Group into new folder…","Add to Drop bin","Add to collection")||item.Tag as string=="shell:transfer");
         Group("Copy details","\uE8C8",item=>Named(item,"Copy path","Copy name")||item.Tag as string=="copy-detail");
@@ -319,15 +324,15 @@ public partial class MainWindow
         else if (n.Fill != null)
         {
             // MENU-13 (#11): filled when it opens. Until then it holds one disabled row so WPF shows it as a submenu;
-            // a submenu the shell leaves empty says so, as Explorer's "(Empty)" does.
-            mi.Items.Add(new MenuItem { Header = "(Empty)", IsEnabled = false });
+            // a submenu the shell leaves empty says so, as Explorer's "(Empty)" does, and asks again the next time it opens.
+            mi.Items.Add(new MenuItem { Header = n.Waiting ?? "(Empty)", IsEnabled = false });
             bool filled = false;
             mi.SubmenuOpened += (_, e) =>
             {
                 if (filled || e.OriginalSource != mi) return;
-                filled = true;
                 var children = n.Fill();
                 if (children.Count == 0) return;
+                filled = true;
                 mi.Items.Clear();
                 foreach (var c in children) mi.Items.Add(ShellItem(c));
             };
@@ -354,6 +359,8 @@ public partial class MainWindow
         if (writable) foreach (var item in TemplateMenuItems()) fromTemplate.Items.Add(item);
         m.Items.Add(fromTemplate);
         m.Items.Add(Item("Link…", "\uE71B", "", () => NewLink(), writable && !RemoteAddress.IsRemote(p.Dir)));
+        if (DownloadsClient.Shared.Enabled && writable && !p.IsRemoteFolder && p.ArchiveRoot == null)
+            m.Items.Add(Item("Download…", "\uE896", "", () => NewDownload(p.Dir)));
         m.Items.Add(new Separator());
         // View, as in Explorer's own menu for a folder (the Windows menu gets the same from ShellMenu.Show)
         var view = new MenuItem { Header = $"View  ·  {p.ViewModeName}", Icon = new TextBlock { Text = "", FontFamily = new FontFamily("Segoe Fluent Icons, Segoe MDL2 Assets"), FontSize = 13 } };
@@ -416,7 +423,7 @@ public partial class MainWindow
         void Take(ItemsControl target,Func<MenuItem,bool> predicate){foreach(var item in remaining.Where(predicate).ToArray()){remaining.Remove(item);target.Items.Add(item);}}
         void Group(string name,string glyph,Func<MenuItem,bool> predicate){var group=Item(name,glyph,"",()=>{});Take(group,predicate);if(group.Items.Count>0)menu.Items.Add(group);}
         Take(menu,item=>item.Header as string is "Paste" or "Paste as file"||(item.Header as string)?.StartsWith("Undo ")==true);
-        Group("New","\uE710",item=>item.Header as string is "New folder" or "New file…" or "New from template" or "Link…");
+        Group("New","\uE710",item=>item.Header as string is "New folder" or "New file…" or "New from template" or "Link…" or "Download…");
         menu.Items.Add(new Separator());
         Take(menu,item=>(item.Header as string)?.StartsWith("View  ·")==true||(item.Header as string)?.StartsWith("Sort by  ·")==true||item.Header as string=="Save this search…");
         Group("Select","\uE762",item=>item.Header as string is "Select by pattern…" or "Invert selection");
@@ -476,8 +483,8 @@ public partial class MainWindow
     MenuItem SendTo(string header, string glyph, PaneView p, List<Entry> sel, bool move)
     {
         var sub = Item(header, glyph, "", () => { });
-        foreach (var dest in Settings.RecentDestinations.Where(d => !d.Equals(p.Dir, StringComparison.OrdinalIgnoreCase)
-                                                                   && (PaneView.IsRemote(d) || Directory.Exists(d))))
+        var recent = Settings.RecentDestinations.Where(d => !d.Equals(p.Dir, StringComparison.OrdinalIgnoreCase)).ToList();
+        foreach (var dest in BrowsedPath.Ask(() => recent.Where(d => PaneView.IsRemote(d) || Directory.Exists(d)).ToList(), recent)) // CORE-50: unanswered, all are offered
         {
             var target = dest;
             var mi = Item(Path.GetFileName(dest.TrimEnd('\\')) is { Length: > 0 } n ? n : dest, "", "", () => SubmitShaped(p, sel, target, move));
@@ -497,17 +504,18 @@ public partial class MainWindow
 
     /// Makes a folder beside the selection and moves the selection into it (one Ferry move, undoable with Ctrl+Z);
     /// the new folder is selected afterwards. An existing name is refused rather than merged into.
-    void GroupIntoFolder(PaneView p, List<Entry> sel)
+    async void GroupIntoFolder(PaneView p, List<Entry> sel)
     {
         var name = PromptDialog.Ask(this, "Group into new folder", $"Move the {(sel.Count == 1 ? "selected item" : $"{sel.Count} selected items")} into a new folder named", "New folder", "Group");
         if (string.IsNullOrWhiteSpace(name)) return;
         name = name.Trim();
         if (name.IndexOfAny(Path.GetInvalidFileNameChars()) >= 0) { MessageBox.Show(this, $"A folder name can't contain {string.Join(" ", Path.GetInvalidFileNameChars().Where(c => c >= ' '))}", "Group into new folder"); return; }
-        var folder = Path.Combine(p.Dir, name);
-        if (Directory.Exists(folder) || File.Exists(folder)) { MessageBox.Show(this, $"“{name}” already exists here.", "Group into new folder"); return; }
-        if (!Run(() => Directory.CreateDirectory(folder))) return;
+        string dir = p.Dir, folder = Path.Combine(dir, name);
+        bool taken = false;
+        if (!await RunSoon(() => { taken = Directory.Exists(folder) || File.Exists(folder); if (!taken) Directory.CreateDirectory(folder); })) return;
+        if (taken) { MessageBox.Show(this, $"“{name}” already exists here.", "Group into new folder"); return; }
         Submit(sel.Select(x => x.Path).ToList(), folder, move: true);
-        p.Navigate(p.Dir, name, record: false);
+        if (p.Dir == dir) p.Navigate(dir, name, record: false);
     }
 
     // Notepad++ path from its installer's registry entries (App Paths, then its own key), or null if not installed.
@@ -550,7 +558,7 @@ public partial class MainWindow
 #if DEBUG
         if(PropertiesForVerification is {} dispatch){dispatch(owner,paths);return true;}
 #endif
-        if (paths.Count == 1 && LinkDescription(paths[0]) is { Length: > 0 } link)
+        if (paths.Count == 1 && BrowsedPath.Ask(() => LinkDescription(paths[0]), "") is { Length: > 0 } link)
         {
             string target = Links.Target(paths[0]);
             switch (LinkPropertiesDialog.Show(owner, paths[0], link, target))

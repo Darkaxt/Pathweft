@@ -175,10 +175,37 @@ public partial class MainWindow
             SizeCache.OpenFailure=null;SizeCache.ResetForVerification();SizeCache.StartLoading();
         }
         check(SizeCache.Get(kept,keptStamp)==41&&SizeCache.Unavailable==null,"The cache opens normally again once the failure is gone");
+        await VerifyLinkFolderSizes(root,check);
         check(HiddenTrialPresentation.ForegroundViolations==0,"Live folder-size qualification caused no foreground activation");
     }
 
     static async Task<bool> CompletesWithin(Task task,TimeSpan limit)=>await Task.WhenAny(task,Task.Delay(limit))==task;
+
+    // A directory junction's row shows the size of the folder it points to (owner 2026-12-14: it showed 0 bytes and
+    // "0 | 0"), marked as a link, and adds nothing to the folder holding it.
+    async Task VerifyLinkFolderSizes(string root,Action<bool,string> check)
+    {
+        string target=Directory.CreateDirectory(Path.Combine(root,"link-target","inner")).Parent.FullName;
+        File.WriteAllBytes(Path.Combine(target,"a.bin"),new byte[300]);
+        File.WriteAllBytes(Path.Combine(target,"inner","b.bin"),new byte[200]);
+        string holder=Directory.CreateDirectory(Path.Combine(root,"link-holder")).FullName;
+        File.WriteAllBytes(Path.Combine(holder,"own.bin"),new byte[10]);
+        string link=Path.Combine(holder,"linked");
+        using(var mklink=System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo("cmd.exe"){ArgumentList={"/d","/c","mklink","/J",link,target},CreateNoWindow=true,UseShellExecute=false}))
+            mklink.WaitForExit();
+        check(Directory.Exists(link),"The link-folder fixture junction was created");
+        await S1Verification.Navigate(Left,holder);
+        await Sizes(Left,()=>Left.Items.Where(e=>e.IsDir&&!e.IsUp).All(e=>e.Size>=0));
+        var row=Left.Items.Single(e=>e.Name=="linked");
+        check(row.IsLinkFolder&&string.Equals(Path.TrimEndingDirectorySeparator(row.SourcePath),Path.TrimEndingDirectorySeparator(target),StringComparison.OrdinalIgnoreCase),"A junction row resolves the folder it points to");
+        check(row.Size==500&&row.SizeText.StartsWith("→ "),"A junction row shows the size of the folder it points to, marked as a link (got "+row.Size+", "+row.SizeText+")");
+        check(Left.FolderTotal==10,"The folder holding a junction does not count the folder it points to (total "+Left.FolderTotal+")");
+        check(row.Tip.Contains("Link to "+row.SourcePath),"The junction row's tooltip names the folder it points to");
+        Left.ListForVerification.SelectedItem=row;
+        for(int i=0;i<30&&SelValue.Text!=Fmt(500);i++)await Task.Delay(100);
+        check(SelValue.Text==Fmt(500),"Selecting the junction alone shows the size of the folder it points to (got "+SelValue.Text+")");
+        Left.ListForVerification.SelectedItem=null;
+    }
 
     // CORE-28: a folder whose contents change all the time (C:\Users, ProgramData) must still get a
     // total, without walking it again for every change.
@@ -208,6 +235,58 @@ public partial class MainWindow
             check(updated,"A row whose contents change continuously takes the index's newer totals while the changes go on ("+first+" then "+row.Size+", "+row.SizeSource+")");
         }
         finally{writing.Cancel();try{await writer;}catch(IOException){}}
+        await Left.StopSizingAsync();
+    }
+
+    // CORE-48: sorted by Size, the folders come in the order of the sizes that arrive after the listing.
+    async Task VerifySizeOrder48(string root, Action<bool,string> check)
+    {
+        string parent=Directory.CreateDirectory(Path.Combine(root,"size-order")).FullName;
+        void Fill(string name,int bytes){string folder=Directory.CreateDirectory(Path.Combine(parent,name)).FullName;File.WriteAllBytes(Path.Combine(folder,"data.bin"),new byte[bytes]);}
+        Fill("a-small",100);Fill("b-large",90_000);Fill("c-middle",5_000);Fill("d-largest",200_000);
+        File.WriteAllBytes(Path.Combine(parent,"small.txt"),new byte[10]);File.WriteAllBytes(Path.Combine(parent,"big.txt"),new byte[1_000]);
+        SetActive(Left);Settings.FolderSorts[parent]=("Size",true);
+        await S1Verification.Navigate(Left,parent);
+        async Task<bool> Order(params string[] names)
+        {
+            var clock=System.Diagnostics.Stopwatch.StartNew();
+            while(!Left.OrderForVerification.SequenceEqual(names)){if(clock.ElapsedMilliseconds>10_000)return false;await Task.Delay(100);}
+            return true;
+        }
+        await Sizes(Left,()=>Left.Items.All(e=>e.Size>=0));
+        bool sorted=await Order("d-largest","b-large","c-middle","a-small","big.txt","small.txt");
+        check(sorted&&Left.SortKey=="Size"&&Left.SortDescending,"CORE-48 sorted by Size, folders are in size order once their sizes are read: "+string.Join(", ",Left.OrderForVerification));
+        var chosen=Left.Items.Single(e=>e.Name=="a-small");
+        Left.ListForVerification.SelectedItem=chosen;
+        await Task.Run(()=>File.WriteAllBytes(Path.Combine(parent,"a-small","more.bin"),new byte[400_000]));
+        bool grown=await Order("a-small","d-largest","b-large","c-middle","big.txt","small.txt");
+        check(grown&&ReferenceEquals(Left.Selected.Single(),chosen),"CORE-48 a folder that grows moves to its place and stays selected: "+string.Join(", ",Left.OrderForVerification));
+        Left.SetSort("Name",false);
+        check(Left.OrderForVerification.SequenceEqual(new[]{"a-small","b-large","c-middle","d-largest","big.txt","small.txt"}),"CORE-48 sorting by Name is not touched by sizes");
+        Settings.FolderSorts.Remove(parent);
+        await Left.StopSizingAsync();
+        // More rows than the sort keeps stable by itself, most of them of equal size (audit issue 255).
+        parent=Directory.CreateDirectory(Path.Combine(root,"size-ties")).FullName;
+        for(int i=0;i<30;i++)Fill($"folder {i:00}",i==17?50_000:300);
+        for(int i=0;i<40;i++)File.WriteAllBytes(Path.Combine(parent,$"file {i:00}.txt"),new byte[i%4*100]);
+        string[] files=Enumerable.Range(0,40).OrderByDescending(i=>i%4).ThenBy(i=>i).Select(i=>$"file {i:00}.txt").ToArray();
+        string[] Expected(params int[] first)=>first.Concat(Enumerable.Range(0,30).Except(first)).Select(i=>$"folder {i:00}").Concat(files).ToArray();
+        Settings.FolderSorts[parent]=("Size",true);
+        await S1Verification.Navigate(Left,parent);
+        await Sizes(Left,()=>Left.Items.All(e=>e.Size>=0));
+        bool ties=await Order(Expected(17));
+        var list=Left.ListForVerification;
+        var row=Left.Items.Single(e=>e.Name=="folder 05");
+        list.SelectedItem=row;list.UpdateLayout();
+        (list.ItemContainerGenerator.ContainerFromItem(row) as System.Windows.UIElement)?.Focus();
+        bool keyboard=list.IsKeyboardFocusWithin;double at=Left.ScrollOffsetForVerification;
+        await Task.Run(()=>File.WriteAllBytes(Path.Combine(parent,"folder 23","more.bin"),new byte[90_000]));
+        bool still=await Order(Expected(23,17));
+        await Dispatcher.InvokeAsync(()=>{},DispatcherPriority.ApplicationIdle);
+        bool same=!keyboard||ReferenceEquals((System.Windows.Input.Keyboard.FocusedElement as System.Windows.FrameworkElement)?.DataContext,row);
+        check(ties&&still,"CORE-48 rows of equal size stay in name order through a re-order: "+string.Join(", ",Left.OrderForVerification.Take(6)));
+        check(ReferenceEquals(Left.Selected.Single(),row)&&same&&Left.ScrollOffsetForVerification==at,$"CORE-48 the selection, the keyboard ({(keyboard?"on the row":"not in this window")}) and the scroll position stay through a re-order");
+        Settings.FolderSorts.Remove(parent);
         await Left.StopSizingAsync();
     }
 

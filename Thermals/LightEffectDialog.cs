@@ -1,0 +1,230 @@
+// LN-12, LN-14, LN-16 (docs/LENOVO.md), after Lenovo Legion Toolkit (https://github.com/LenovoLegionToolkit-Team/LenovoLegionToolkit at ab16eb1b):
+// LenovoLegionToolkit.WPF/Windows/KeyboardBacklight/Spectrum/SpectrumKeyboardBacklightEditEffectWindow.xaml.cs.
+using System.Globalization;
+using System.Windows;
+using System.Windows.Automation;
+using System.Windows.Controls;
+using System.Windows.Media;
+
+namespace FileExplorer.Thermals;
+
+/// Shared dialog for adding or editing a light effect on a per-key keyboard or Dynamic Lighting device.
+internal sealed class LightEffectDialog : Window
+{
+    readonly LightEffectKind[] kinds;
+    readonly ComboBox typeCombo = new() { DisplayMemberPath = "Name", Width = 180 };
+    readonly ComboBox speedCombo = new() { DisplayMemberPath = "Name", Width = 180 };
+    readonly ComboBox dirCombo = new() { DisplayMemberPath = "Name", Width = 180 };
+    readonly CheckBox randomBox = new() { Content = "Random colours", Margin = new(0, 4, 0, 4) };
+    readonly CheckBox boostBox = new() { Content = "Stronger colours", Margin = new(0, 4, 0, 4) };
+    readonly Grid speedRow, dirRow, coloursRow;
+    readonly StackPanel swatchesPanel = new() { Orientation = Orientation.Horizontal };
+    readonly StackPanel boostPanel = new() { Margin = new(0, 4, 0, 6) };
+    readonly Slider floorSlider, targetSlider, whiteSlider, brightSlider;
+    readonly TextBlock floorText = new(), targetText = new(), whiteText = new(), brightText = new();
+    readonly List<string> colours = [];
+    bool filling;
+    LightEffectChoice result;
+
+    sealed record Item(string Id, string Name);
+    static readonly Item[] Speeds = [new("1", "Slow"), new("2", "Medium"), new("3", "Fast")];
+
+    internal LightEffectDialog(Window owner, string title, LightEffectKind[] kinds, LightEffectChoice now)
+    {
+        this.kinds = kinds;
+        Owner = owner; Title = title; Width = 380; SizeToContent = SizeToContent.Height; ResizeMode = ResizeMode.NoResize;
+        WindowStartupLocation = owner == null ? WindowStartupLocation.CenterScreen : WindowStartupLocation.CenterOwner;
+        ShowInTaskbar = false; Background = Brushes.Transparent;
+        SetResourceReference(ForegroundProperty, "Palette.E8EEF6");
+        FontFamily = new("Segoe UI Variable Text, Segoe UI"); FontSize = 12;
+        SourceInitialized += (_, _) => MainWindow.ApplyAcrylic(this);
+
+        var root = new Grid { Background = MainWindow.Tint() };
+        var panel = new StackPanel { Margin = (Thickness)Application.Current.FindResource("AuxiliaryMargin") };
+        root.Children.Add(panel); Content = root;
+        AuxiliaryWindows.Prepare(this, root);
+
+        typeCombo.SetResourceReference(StyleProperty, "PreviewClipCombo");
+        speedCombo.SetResourceReference(StyleProperty, "PreviewClipCombo");
+        dirCombo.SetResourceReference(StyleProperty, "PreviewClipCombo");
+        AutomationProperties.SetName(typeCombo, "Effect type");
+        AutomationProperties.SetName(speedCombo, "Effect speed");
+        AutomationProperties.SetName(dirCombo, "Effect direction");
+        AutomationProperties.SetName(randomBox, "Random colours");
+        AutomationProperties.SetName(boostBox, "Stronger colours");
+
+        foreach (var k in kinds) typeCombo.Items.Add(new Item(k.Id, k.Name));
+        foreach (var s in Speeds) speedCombo.Items.Add(s);
+
+        panel.Children.Add(Row("Effect", typeCombo));
+        speedRow = Row("Speed", speedCombo); panel.Children.Add(speedRow);
+        dirRow = Row("Direction", dirCombo); panel.Children.Add(dirRow);
+        panel.Children.Add(randomBox);
+        coloursRow = Row("Colours", swatchesPanel); panel.Children.Add(coloursRow);
+        panel.Children.Add(boostBox);
+
+        var set = ThermalsSettings.Read();
+        floorSlider = BoostSlider("Floor", 0, 255, set.BoostFloor, floorText);
+        targetSlider = BoostSlider("Target", 0, 255, set.BoostTarget, targetText);
+        whiteSlider = BoostSlider("White threshold", 0, 255, set.BoostWhite, whiteText);
+        brightSlider = BoostSlider("Brightness", 0, 100, set.BoostBright, brightText);
+        var restore = new Button { Content = "Restore defaults", HorizontalAlignment = HorizontalAlignment.Left, Margin = new(0, 6, 0, 0) };
+        restore.SetResourceReference(StyleProperty, "AuxiliaryAction");
+        AutomationProperties.SetName(restore, "Restore defaults");
+        restore.Click += (_, _) => { floorSlider.Value = 20; targetSlider.Value = 80; whiteSlider.Value = 224; brightSlider.Value = 50; };
+        boostPanel.Children.Add(restore);
+        panel.Children.Add(boostPanel);
+
+        var cancel = new Button { Content = "Cancel", IsCancel = true };
+        var ok = new Button { Content = "Apply", IsDefault = true, Tag = "on", Margin = new(8, 0, 0, 0) };
+        foreach (var b in new[] { cancel, ok }) b.SetResourceReference(StyleProperty, "AuxiliaryAction");
+        AutomationProperties.SetName(cancel, "Cancel");
+        AutomationProperties.SetName(ok, "Apply");
+        ok.Click += (_, _) => { BuildResult(); DialogResult = true; };
+        panel.Children.Add(new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right, Margin = new(0, 14, 0, 0), Children = { cancel, ok } });
+
+        typeCombo.SelectionChanged += (_, _) => { if (!filling) RefreshVisibility(); };
+        randomBox.Click += (_, _) => RefreshVisibility();
+        boostBox.Click += (_, _) => RefreshVisibility();
+
+        Load(now);
+    }
+
+    Slider BoostSlider(string label, int min, int max, int value, TextBlock valueText)
+    {
+        var head = new Grid { Margin = new(0, 4, 0, 2) };
+        head.ColumnDefinitions.Add(new() { Width = new GridLength(1, GridUnitType.Star) });
+        head.ColumnDefinitions.Add(new() { Width = GridLength.Auto });
+        head.Children.Add(new TextBlock { Text = label });
+        valueText.Text = value.ToString(CultureInfo.InvariantCulture);
+        Grid.SetColumn(valueText, 1); head.Children.Add(valueText);
+        var s = new Slider { Minimum = min, Maximum = max, Value = value, TickFrequency = 1, IsSnapToTickEnabled = true };
+        AutomationProperties.SetName(s, label);
+        s.ValueChanged += (_, _) => valueText.Text = ((int)s.Value).ToString(CultureInfo.InvariantCulture);
+        boostPanel.Children.Add(head);
+        boostPanel.Children.Add(s);
+        return s;
+    }
+
+    static Grid Row(string label, FrameworkElement control)
+    {
+        var g = new Grid { Margin = new(0, 3, 0, 5) };
+        g.ColumnDefinitions.Add(new() { Width = new GridLength(1, GridUnitType.Star) });
+        g.ColumnDefinitions.Add(new() { Width = GridLength.Auto });
+        g.Children.Add(new TextBlock { Text = label, VerticalAlignment = VerticalAlignment.Center, Margin = new(0, 0, 12, 0) });
+        Grid.SetColumn(control, 1); g.Children.Add(control);
+        return g;
+    }
+
+    LightEffectKind CurrentKind() =>
+        typeCombo.SelectedItem is Item it ? kinds.FirstOrDefault(k => k.Id == it.Id) ?? kinds[0] : kinds[0];
+
+    void Load(LightEffectChoice now)
+    {
+        filling = true;
+        try
+        {
+            var kind = now != null ? kinds.FirstOrDefault(k => k.Id == now.Type) ?? kinds[0] : kinds[0];
+            typeCombo.SelectedItem = typeCombo.Items.Cast<Item>().FirstOrDefault(i => i.Id == kind.Id) ?? typeCombo.Items[0];
+            speedCombo.SelectedIndex = Math.Clamp((now?.Speed ?? 2) - 1, 0, 2);
+            randomBox.IsChecked = now?.Random == true;
+            boostBox.IsChecked = now?.Boost == true;
+            colours.Clear();
+            if (now?.Colours is { Length: > 0 }) colours.AddRange(now.Colours.Take(8));
+            else colours.Add("FFFFFF");
+            RefreshVisibility(now?.Direction);
+        }
+        finally { filling = false; }
+    }
+
+    void RefreshVisibility(string selectDir = null)
+    {
+        var k = CurrentKind();
+        speedRow.Visibility = k.Speed ? Visibility.Visible : Visibility.Collapsed;
+        bool hasDir = k.Directions is { Length: > 0 };
+        dirRow.Visibility = hasDir ? Visibility.Visible : Visibility.Collapsed;
+        if (hasDir)
+        {
+            string prev = selectDir ?? (dirCombo.SelectedItem as Item)?.Id;
+            dirCombo.Items.Clear();
+            foreach (var (id, name) in k.Directions) dirCombo.Items.Add(new Item(id, name));
+            dirCombo.SelectedItem = dirCombo.Items.Cast<Item>().FirstOrDefault(i => i.Id == prev) ?? dirCombo.Items.Cast<Item>().FirstOrDefault(i => i.Id == "right") ?? dirCombo.Items[0];
+        }
+        randomBox.Visibility = k.Random ? Visibility.Visible : Visibility.Collapsed;
+        bool showColours = k.Colours != LightColours.None && !(k.Random && randomBox.IsChecked == true);
+        coloursRow.Visibility = showColours ? Visibility.Visible : Visibility.Collapsed;
+        if (showColours) RebuildSwatches(k.Colours == LightColours.Several);
+        boostBox.Visibility = k.Boost ? Visibility.Visible : Visibility.Collapsed;
+        boostPanel.Visibility = k.Boost && boostBox.IsChecked == true ? Visibility.Visible : Visibility.Collapsed;
+    }
+
+    void RebuildSwatches(bool multi)
+    {
+        swatchesPanel.Children.Clear();
+        if (colours.Count == 0) colours.Add("FFFFFF");
+        int count = multi ? colours.Count : 1;
+        for (int i = 0; i < count; i++)
+        {
+            int idx = i;
+            var b = new Button { Width = 26, Height = 24, Margin = new(0, 0, 4, 0), Background = new SolidColorBrush(LightStripPreview.Hex(colours[idx])) };
+            AutomationProperties.SetName(b, $"Colour {idx + 1}");
+            b.Click += (_, _) =>
+            {
+                string picked = ColourPickerDialog.Choose(this, LightStripPreview.Hex(colours[idx]));
+                if (picked == null) return;
+                if (picked == "accent" && TryFindResource("Accent") is SolidColorBrush a) picked = $"{a.Color.R:X2}{a.Color.G:X2}{a.Color.B:X2}";
+                colours[idx] = picked;
+                b.Background = new SolidColorBrush(LightStripPreview.Hex(picked));
+            };
+            swatchesPanel.Children.Add(b);
+        }
+        if (multi && colours.Count < 8)
+        {
+            var add = new Button { Content = "+", Width = 24, Height = 24, Margin = new(2, 0, 0, 0), Padding = new(0) };
+            add.SetResourceReference(StyleProperty, "AuxiliaryAction");
+            AutomationProperties.SetName(add, "Add colour");
+            add.Click += (_, _) => { colours.Add("FFFFFF"); RebuildSwatches(true); };
+            swatchesPanel.Children.Add(add);
+        }
+        if (multi && colours.Count > 1)
+        {
+            var rem = new Button { Content = "-", Width = 24, Height = 24, Margin = new(4, 0, 0, 0), Padding = new(0) };
+            rem.SetResourceReference(StyleProperty, "AuxiliaryAction");
+            AutomationProperties.SetName(rem, "Remove colour");
+            rem.Click += (_, _) => { colours.RemoveAt(colours.Count - 1); RebuildSwatches(true); };
+            swatchesPanel.Children.Add(rem);
+        }
+    }
+
+    void BuildResult()
+    {
+        var k = CurrentKind();
+        int speed = k.Speed && speedCombo.SelectedItem is Item s ? int.Parse(s.Id, CultureInfo.InvariantCulture) : 0;
+        string dir = k.Directions is { Length: > 0 } && dirCombo.SelectedItem is Item d ? d.Id : null;
+        bool rand = k.Random && randomBox.IsChecked == true;
+        string[] cols = k.Colours == LightColours.None || rand ? [] : k.Colours == LightColours.One ? [colours[0]] : [.. colours];
+        bool boost = k.Boost && boostBox.IsChecked == true;
+        if (boost)
+        {
+            string Of(Slider s) => ((int)s.Value).ToString(CultureInfo.InvariantCulture);
+            ThermalsSettings.Set((ThermalsSettings.BoostFloorKey, Of(floorSlider)), (ThermalsSettings.BoostTargetKey, Of(targetSlider)), (ThermalsSettings.BoostWhiteKey, Of(whiteSlider)), (ThermalsSettings.BoostBrightKey, Of(brightSlider)));
+        }
+        result = new(k.Id, speed, dir, cols, rand, boost);
+    }
+
+    internal static LightEffectChoice Choose(Window owner, string title, LightEffectKind[] kinds, LightEffectChoice now)
+    {
+        var d = new LightEffectDialog(owner, title, kinds, now);
+        return d.ShowDialog() == true ? d.result : null;
+    }
+
+#if DEBUG
+    internal void SelectTypeForVerification(string id)
+    {
+        typeCombo.SelectedItem = typeCombo.Items.Cast<Item>().FirstOrDefault(i => i.Id == id);
+    }
+    internal (bool Speed, bool Direction, bool Colours, bool Random, bool Boost) VisibleForVerification =>
+        (speedRow.Visibility == Visibility.Visible, dirRow.Visibility == Visibility.Visible, coloursRow.Visibility == Visibility.Visible,
+         randomBox.Visibility == Visibility.Visible, boostBox.Visibility == Visibility.Visible);
+#endif
+}

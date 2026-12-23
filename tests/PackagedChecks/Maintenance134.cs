@@ -75,7 +75,9 @@ sealed partial class PackageProbe
         string[] categories=["Cleanup","Startup","Services","Windows tweaks","Windows apps","Security check"];
         for(int i=0;i<categories.Length;i++)
         {
-            var card=(Button)cards.Children[i];
+            // MAINT-110: the cards follow the panel's own order (Windows Update and Windows apps first).
+            var order=(string[])type.GetField("Categories",System.Reflection.BindingFlags.Static|System.Reflection.BindingFlags.NonPublic|System.Reflection.BindingFlags.Public).GetValue(null);
+            var card=(Button)cards.Children[Array.IndexOf(order,categories[i])];
             card.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
             await (Task)type.GetProperty("Ready",Flags).GetValue(panel);
             Check(((Border)panel).Visibility==Visibility.Visible&&hidden.Visibility==Visibility.Visible&&hidden.Tag==null,"Delivered card opens the main analysis without hiding or selecting the eye");
@@ -153,9 +155,15 @@ sealed partial class PackageProbe
                     File.Exists(Path.Combine(Path.GetDirectoryName(Product.Location),"vendor","HardeningKitty","source-manifest.json")),
                     "Delivered Security check evaluates the bundled HardeningKitty list with its provenance; only not-met rows can be applied (MAINT-40/41/90)");
         }
+        var back=(Button)owner.FindName("HistoryButton");
+        bool backShown=Equals(back.Content,"\uE72B")&&AutomationProperties.GetName(back)=="Back to files";
+        back.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+        Check(backShown&&((Border)panel).Visibility==Visibility.Collapsed&&((FrameworkElement)owner.FindName("PaneArea")).Visibility==Visibility.Visible&&
+            cards.Visibility==Visibility.Visible&&Equals(back.Content,"\uE81C")&&AutomationProperties.GetName(back)=="History",
+            "Delivered Back to files caption action closes Maintenance category, restores History and retains cards");
         await (Task)Call(owner.GetType(),owner,"CloseMaintenance");
         Check(cards.Visibility==Visibility.Collapsed&&!(bool)owner.GetType().GetField("maintenanceVisible",Flags).GetValue(owner),
-            "Delivered Back to files retires Maintenance and restores browser layout");
+            "Delivered CloseMaintenance retires Maintenance and restores browser layout");
         Check(hidden.Visibility==Visibility.Visible,"Delivered browser restores its original file-visibility command after Maintenance");
         command.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));await (Task)owner.GetType().GetField("paneModeWork",Flags).GetValue(owner);
         var performanceCommand=(Button)owner.FindName("PerformanceCommand");performanceCommand.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));await (Task)owner.GetType().GetField("paneModeWork",Flags).GetValue(owner);

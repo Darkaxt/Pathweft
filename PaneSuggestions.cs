@@ -223,7 +223,7 @@ public partial class PaneView
         {
             case SuggestionKind.Tab: TabRequested?.Invoke(s.Pane, s.TabIndex); return;
             case SuggestionKind.SavedSearch: SavedSearchRequested?.Invoke(s.Search); return;
-            case SuggestionKind.Alias when !Directory.Exists(s.Path): Error?.Invoke($"Alias {s.Name} points to {s.Path}, which is missing or offline now"); return;
+            case SuggestionKind.Alias when !BrowsedPath.Ask(() => Directory.Exists(s.Path), true): Error?.Invoke($"Alias {s.Name} points to {s.Path}, which is missing or offline now"); return;
             default: Navigate(s.Path); FocusList(); return;
         }
     }

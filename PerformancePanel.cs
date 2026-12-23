@@ -67,28 +67,32 @@ internal sealed partial class PerformancePanel : StackPanel,IAsyncDisposable
             button.Click+=(_,_)=>{if(index==Network)OpenNetworkTab(0);else Select(index);};(i==Network?networkCards:cards).Children.Add(button);
         }
         Children.Add(cards);Children.Add(networkCards);
-        BuildAnalysis();BuildNetwork();
-        int density=-1;
-        SizeChanged+=(_,_)=>
-        {
-            // the card layout changes only at the two width thresholds, not at every resize step
-            int now=ActualWidth<600?2:ActualWidth<900?1:0;
-            if(now!=density)for(int i=0;i<6;i++)
-            {
-                bool compact=ActualWidth<900,tight=ActualWidth<600;
-                var header=(Grid)values[i].Parent;header.MinHeight=compact?42:27;
-                Grid.SetRow(values[i],compact?1:0);Grid.SetColumn(values[i],compact?0:1);Grid.SetColumnSpan(values[i],compact?2:1);
-                values[i].FontSize=tight?11:compact?16:20;values[i].Margin=new Thickness(compact?0:5,0,0,0);
-                subtitles[i].Visibility=compact?Visibility.Collapsed:Visibility.Visible;
-                buttons[i].Padding=tight?new Thickness(6,9,6,9):new Thickness(12,9,14,9);
-                buttons[i].Margin=new Thickness(0,0,i==Folder?0:tight?4:10,0);
-            }
-            if(now!=density)DensifyNetworkWidgets(ActualWidth<900,ActualWidth<600);
-            density=now;
-            Refresh();
-        };
+        BuildAnalysis();BuildNetwork();BuildThermals();BuildBattery();
+        InitPerformanceCards();
+        SizeChanged+=(_,_)=>Densify();
         IsVisibleChanged+=async(_,_)=>{presented=Showing;SetDetailKind();Refresh();await UpdateScope();MaybeEnableIo();};
         monitor.Changed+=Updated;
+    }
+
+    int density=-1;
+    /// The cards stack their value under the heading below this width; the seven cards of a laptop need more room than five or six.
+    double CompactWidth=>cards.Children.Count>6?1300:900;
+    void Densify()
+    {
+        bool compact=ActualWidth<CompactWidth,tight=ActualWidth<600;
+        // the card layout changes only at the width thresholds (the network widgets keep their own, 900), not at every resize step
+        int now=(tight?2:compact?1:0)+(ActualWidth<900?4:0);
+        if(now!=density)for(int i=0;i<6;i++)
+        {
+            var header=(Grid)values[i].Parent;header.MinHeight=compact?42:27;
+            Grid.SetRow(values[i],compact?1:0);Grid.SetColumn(values[i],compact?0:1);Grid.SetColumnSpan(values[i],compact?2:1);
+            values[i].FontSize=tight?11:compact?16:20;values[i].Margin=new Thickness(compact?0:5,0,0,0);
+            subtitles[i].Visibility=compact?Visibility.Collapsed:Visibility.Visible;
+            buttons[i].Padding=tight?new Thickness(6,9,6,9):new Thickness(12,9,14,9);
+        }
+        if(now!=density){UpdateCardMargins(tight);DensifyNetworkWidgets(ActualWidth<900,tight);DensifyThermalsCard(compact,tight);DensifyBatteryCard(compact,tight);}
+        density=now;
+        Refresh();
     }
     internal void SetFolder(string path)
     {
@@ -116,6 +120,7 @@ internal sealed partial class PerformancePanel : StackPanel,IAsyncDisposable
     }
     internal void Select(int index)
     {
+        HangLog.Doing(index switch{Cpu=>"Performance: CPU",Ram=>"Performance: memory",Gpu=>"Performance: graphics",Drive=>"Performance: drive",Folder=>"Performance: folder",Network=>"Performance: network",Thermals=>"Performance: thermals",Battery=>"Performance: battery",_=>"Performance: closed"});
         bool hadFocus=IsKeyboardFocusWithin;int previous=selected;
         if(index!=previous){hoverCancel?.Cancel();ClearInvestigation();Unpause();}
         selected=index;details.Visibility=index<0?Visibility.Collapsed:Visibility.Visible;
@@ -124,14 +129,17 @@ internal sealed partial class PerformancePanel : StackPanel,IAsyncDisposable
         details.Padding=new Thickness(16,index==Network?12:48,16,14);
         SetDetailKind();
         for(int i=0;i<6;i++)buttons[i].Tag=i==index?"on":null;
-        if(index==Network)ShowNetwork();else{networkCancel?.Cancel();if(!networkOnly)protectCancel?.Cancel();if(details.Child!=analysisScroll)details.Child=analysisScroll;}
+        thermalsCard.Tag=index==Thermals?"on":null;
+        batteryCard.Tag=index==Battery?"on":null;
+        if(index==Network)ShowNetwork();else{networkCancel?.Cancel();if(!networkOnly)protectCancel?.Cancel();if(index==Thermals)ShowThermals();else if(index==Battery)ShowBattery();else if(details.Child!=analysisScroll)details.Child=analysisScroll;}
+        graphicsCardView.SetActive(index==Gpu);tuning.Show(index==Cpu,index==Gpu);
         MarkNetworkWidgets();
         ConfigureTable();Refresh();_ = UpdateScope();
         AnalysisChanged?.Invoke();
-        if(index>=0&&index!=Network){if(index==Drive&&analysisView==2)analysisView=0;ChangedAnalysis();}
-        if(index<0||index==Network){historyCancel?.Cancel();followTimer.Stop();}
+        if(index>=0&&index!=Network&&index!=Thermals&&index!=Battery){if(index==Drive&&analysisView==2)analysisView=0;ChangedAnalysis();}
+        if(index<0||index is Network or Thermals or Battery){historyCancel?.Cancel();followTimer.Stop();}
         if(index>=0&&index!=previous)Motion.Swap(details);
-        if(hadFocus){if(index>=0)table.Focus();else if(previous>=0)buttons[previous].Focus();}
+        if(hadFocus){if(index>=0)table.Focus();else if(previous==Thermals)thermalsCard.Focus();else if(previous==Battery)batteryCard.Focus();else if(previous>=0)buttons[previous].Focus();}
     }
     void ConfigureTable()
     {
@@ -165,19 +173,19 @@ internal sealed partial class PerformancePanel : StackPanel,IAsyncDisposable
         var adapter=sample?.Gpus.FirstOrDefault(g=>g.Id==gpu)??sample?.Gpus.FirstOrDefault();gpu=adapter?.Id;
         var disk=WindowsPerformanceCounters.ForDisk(sample,diskNumber);
         values[0].Text=sample?.Cpu is {} cpu?$"{cpu:0}%":"—";
-        subtitles[Cpu].Text=sample?.Issue??Observed(history);
+        subtitles[Cpu].Text=sample?.CpuSingleGroupOnly==true?"Primary processor group only":sample?.Issue??Observed(history);
         values[Ram].Text=sample?.Ram is {} ram?$"{ram.Usage:0}%":"—";
         subtitles[Ram].Text=sample?.Ram is {} memory?$"{MainWindow.Fmt(memory.Used)} of {MainWindow.Fmt(memory.Total)}":"Memory counters unavailable";
         values[Gpu].Text=adapter?.Usage is {} busy?$"{busy:0}%":"—";
         headings[Gpu].Text="GPU";
         subtitles[Gpu].Text=adapter==null?"GPU counters unavailable":adapter.Memory is {} bytes?$"{MainWindow.Fmt(bytes)}"+(adapter.Capacity>0?$" of {MainWindow.Fmt(adapter.Capacity)}":"")+" VRAM":"Memory counters unavailable";
         values[Drive].Text=disk is {Read:{} read,Write:{} write}?CardRate(read+write):"—";
-        headings[Drive].Text=ActualWidth<900?"Drive":"Drive I/O";
+        headings[Drive].Text=ActualWidth<CompactWidth?"Drive":"Drive I/O";
         subtitles[Drive].Text=disk==null?"No physical-drive measurement":disk.Busy is {} activity?$"{disk.Id} · {activity:0}% active":$"{disk.Id} · waiting for a sample";
         bool folderCollecting=traceActive&&traceScope==traceFolder&&traceFolder!=null;
         var report=folderCollecting?io?.Latest:null;
         values[Folder].Text=report is {Running:true}?(report.Lost>0?"≥ ":"")+CardRate(report.Rows.Sum(x=>x.Total)):"—";
-        headings[Folder].Text=ActualWidth<900?"Folder":"Folder I/O";
+        headings[Folder].Text=ActualWidth<CompactWidth?"Folder":"Folder I/O";
         subtitles[Folder].Text=report is {Running:true}?$"Read {CardRate(report.Rows.Sum(x=>x.Read))} · Write {CardRate(report.Rows.Sum(x=>x.Write))}":traceFolder==null?"File I/O unavailable for this path":enabling?"Waiting for permission":io?.Latest.State??"Windows permission required";
         if(Showing&&report!=null&&!ReferenceEquals(lastReport,report))
         {
@@ -185,6 +193,7 @@ internal sealed partial class PerformancePanel : StackPanel,IAsyncDisposable
             while(folderHistory.Count>0&&(folderHistory.Count>=3600||now-folderHistory.Peek().Time>=TimeSpan.FromHours(1)))folderHistory.Dequeue();
             folderHistory.Enqueue((now,report.Running?report.Rows.Sum(x=>x.Total):null));
         }
+        ThermalsSubtitles();
         buttons[Cpu].ToolTip="CPU · "+values[Cpu].Text+" · "+subtitles[Cpu].Text;
         buttons[Ram].ToolTip="Physical system RAM · "+values[Ram].Text+" · "+subtitles[Ram].Text;
         buttons[Gpu].ToolTip=(adapter?.Name??"GPU unavailable")+" · "+subtitles[Gpu].Text;
@@ -198,7 +207,7 @@ internal sealed partial class PerformancePanel : StackPanel,IAsyncDisposable
         graphs[Drive].Set(recent.Select(x=>{var d=WindowsPerformanceCounters.ForDisk(x,diskNumber);return(x.Time,d?.Read+d?.Write);}).ToArray());
         graphs[Folder].Set(folderHistory.ToArray());
         RefreshNetworkCard();
-        if(selected<0||selected==Network)return;
+        if(selected<0||selected is Network or Thermals or Battery)return;
         columnsButton.Visibility=selected is Cpu or Ram&&!Historical?Visibility.Visible:Visibility.Collapsed;
         processFilter.Visibility=selected is Cpu or Ram||selected==Gpu&&analysisView==2?Visibility.Visible:Visibility.Collapsed;
         UpdateNavigation();
@@ -220,7 +229,7 @@ internal sealed partial class PerformancePanel : StackPanel,IAsyncDisposable
         if(paused){ShowDetail();return;}
         if(selected<Drive)
         {
-            liveNote=selected==Cpu?"CPU usage across all logical processors · inaccessible processes omitted":selected==Ram?"Process working sets may share pages; their sum is not system RAM usage":"Busiest GPU engine · "+adapter?.Name;
+            liveNote=selected==Cpu?(sample?.CpuSingleGroupOnly==true?"CPU usage for primary processor group only · all-group counters unavailable":"CPU usage across all logical processors · inaccessible processes omitted"):selected==Ram?"Process working sets may share pages; their sum is not system RAM usage":"Busiest GPU engine · "+adapter?.Name;
             if(GraphFilter is {Length:>0} filter)liveNote=$"Graph sums sampled processes matching “{filter}”"+(selected==Ram?" as a share of physical RAM":"");
             if(selected is Cpu or Ram)RefreshProcessRows(monitor.Details);
             else {var details=monitor.Details;ShowRows(details,$"{selected}|{gpu}",()=>selected==Gpu?details.Where(x=>x.Adapter==gpu).ToArray():details.OrderByDescending(x=>x.Memory).ToArray());}
@@ -288,7 +297,7 @@ internal sealed partial class PerformancePanel : StackPanel,IAsyncDisposable
     static async Task Retire(PerformanceIoClient client,Task previous){await previous.ConfigureAwait(false);await client.DisposeAsync().ConfigureAwait(false);}
     public async ValueTask DisposeAsync()
     {
-        disposed=true;filterDelay.Stop();followTimer.Stop();networkTimer.Stop();networkDigestTimer.Stop();scannerTimer.Stop();scannerCancel?.Cancel();networkCancel?.Cancel();historyCancel?.Cancel();hoverCancel?.Cancel();metadataStopped.Cancel();appChartCancel?.Cancel();
+        disposed=true;DisposeThermals();ControlDCollector.Changed-=ControlDChanged;controldCancel?.Cancel();filterDelay.Stop();followTimer.Stop();networkTimer.Stop();networkDigestTimer.Stop();scannerTimer.Stop();scannerCancel?.Cancel();networkCancel?.Cancel();historyCancel?.Cancel();hoverCancel?.Cancel();metadataStopped.Cancel();appChartCancel?.Cancel();
         // Closed can synchronously drain us on the UI thread. Wait only for
         // native/background reads, never their UI presentation continuation.
         try{await Task.WhenAll(historyWork,hoverWork,metadataRead,appChartRead,healthWork,handleWork).ConfigureAwait(false);}
