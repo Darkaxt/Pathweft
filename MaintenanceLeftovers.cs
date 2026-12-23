@@ -205,9 +205,82 @@ internal static class MaintenanceLeftovers
         catch(Exception error)when(error is COMException or UnauthorizedAccessException or IOException or ArgumentException){return "";}
         finally{Marshal.FreeHGlobal(buffer);Marshal.ReleaseComObject(shell);}
     }
+    internal enum RecycleEligibility { Recyclable, NoRecycleBin, BinDisabled, TooLarge }
+    internal static Func<string, RecycleEligibility> TestRecycleEligibility;
+    internal static Func<IReadOnlyList<string>, (int InBin, string Error, IReadOnlyList<string> RecycledPaths)> TestShellRecycle;
+    internal static Func<string, bool> TestPermanentDelete;
+
+    // PC-03: check whether a file/folder can actually go to the Recycle Bin before promising it.
+    internal static RecycleEligibility CheckRecycleEligibility(string path)
+    {
+        if (TestRecycleEligibility != null) return TestRecycleEligibility(path);
+        if (string.IsNullOrWhiteSpace(path) || path.StartsWith(@"\\") || !Path.IsPathFullyQualified(path))
+            return RecycleEligibility.NoRecycleBin;
+        try
+        {
+            string root = Path.GetPathRoot(path);
+            if (string.IsNullOrEmpty(root) || new DriveInfo(root).DriveType != DriveType.Fixed)
+                return RecycleEligibility.NoRecycleBin;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException)
+        {
+            return RecycleEligibility.NoRecycleBin;
+        }
+        if (MainWindow.BinIsOff(path)) return RecycleEligibility.BinDisabled;
+        long maxBytes = VolumeBinMaxBytes(path);
+        if (maxBytes > 0 && ExceedsSize(path, maxBytes)) return RecycleEligibility.TooLarge;
+        return RecycleEligibility.Recyclable;
+    }
+
+    internal static string PermanentDeleteReason(RecycleEligibility eligibility) => eligibility switch
+    {
+        RecycleEligibility.NoRecycleBin => "Would be deleted for good (volume has no Recycle Bin)",
+        RecycleEligibility.BinDisabled => "Would be deleted for good (Recycle Bin is off)",
+        RecycleEligibility.TooLarge => "Would be deleted for good (too large for the Recycle Bin)",
+        _ => ""
+    };
+
+    static long VolumeBinMaxBytes(string path)
+    {
+        try
+        {
+            var mount = new StringBuilder(32768);
+            var volume = new StringBuilder(64);
+            if (!GetVolumePathNameW(path, mount, mount.Capacity) || !GetVolumeNameForVolumeMountPointW(mount.ToString(), volume, 64))
+                return 0;
+            string guid = volume.ToString().Replace(@"\\?\Volume", "").TrimEnd('\\');
+            using var key = Registry.CurrentUser.OpenSubKey(@"Software\Microsoft\Windows\CurrentVersion\Explorer\BitBucket\Volume\" + guid);
+            if (key?.GetValue("MaxCapacity") is int mb && mb > 0) return (long)mb * 1024L * 1024L;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or System.Security.SecurityException) { }
+        return 0;
+    }
+
+    static bool ExceedsSize(string path, long limit)
+    {
+        try
+        {
+            if (File.Exists(path)) return new FileInfo(path).Length > limit;
+            if (!Directory.Exists(path)) return false;
+            long total = 0;
+            foreach (var file in Directory.EnumerateFiles(path, "*", new EnumerationOptions { IgnoreInaccessible = true, RecurseSubdirectories = true }))
+            {
+                try { total += new FileInfo(file).Length; } catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { }
+                if (total > limit) return true;
+            }
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { }
+        return false;
+    }
+
+    [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+    static extern bool GetVolumePathNameW(string path, StringBuilder volumePath, int capacity);
+    [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+    static extern bool GetVolumeNameForVolumeMountPointW(string mountPoint, StringBuilder volumeName, int capacity);
+
     // Re-scans with the same identity and removes only requested items it finds again. Registry keys and
-    // values are exported to a .reg backup first; files and folders go to the Recycle Bin.
-    internal static LeftoverOutcome Remove(InstalledApp app,IEnumerable<string> requested,bool administrator,string backupFolder,CancellationToken cancel)
+    // values are exported to a .reg backup first; files and folders go to the Recycle Bin unless allowPermanent.
+    internal static LeftoverOutcome Remove(InstalledApp app,IEnumerable<string> requested,bool administrator,string backupFolder,CancellationToken cancel,bool allowPermanent=false)
     {
         RequireBackupFolder(backupFolder);
         var wanted=requested.ToHashSet(StringComparer.OrdinalIgnoreCase);
@@ -235,15 +308,92 @@ internal static class MaintenanceLeftovers
             {skipped++;details.AppendLine(item.Display+": "+error.Message);}
         }
         var files=items.Where(x=>x.Kind is "Folder" or "Shortcut").Select(x=>x.Path).Where(p=>Directory.Exists(p)||File.Exists(p)).ToList();
-        if(files.Count>0)
+        var (filesRemoved,filesSkipped,fileDetails)=RemoveFiles(files,allowPermanent,cancel);
+        removed+=filesRemoved;skipped+=filesSkipped;
+        if(fileDetails.Length>0)details.AppendLine(fileDetails);
+        return new(removed,skipped,backup,details.ToString().Trim());
+    }
+
+    // PC-03: remove file/folder targets respecting Recycle Bin eligibility and counting only what actually landed in the bin.
+    internal static (int Removed, int Skipped, string Details) RemoveFiles(IReadOnlyList<string> files, bool allowPermanent, CancellationToken cancel)
+    {
+        int removed = 0, skipped = 0;
+        var details = new StringBuilder();
+        var recyclable = new List<string>();
+        var permanent = new List<(string Path, RecycleEligibility Reason)>();
+        foreach (string path in files)
+        {
+            var eligibility = CheckRecycleEligibility(path);
+            if (eligibility == RecycleEligibility.Recyclable) recyclable.Add(path);
+            else permanent.Add((path, eligibility));
+        }
+
+        if (recyclable.Count > 0)
         {
             cancel.ThrowIfCancellationRequested();
-            // FOF_ALLOWUNDO | FOF_NOCONFIRMATION | FOF_SILENT | FOF_NOERRORUI: the Recycle Bin, no shell prompts.
-            string error=MainWindow.ShellDelete(IntPtr.Zero,files,0x40|0x10|0x4|0x400);
-            foreach(string path in files)
-                if(Directory.Exists(path)||File.Exists(path)){skipped++;details.AppendLine(path+": still present"+(error!=null?" ("+error+")":""));}else removed++;
+            if (TestShellRecycle != null)
+            {
+                var (inBin, error, recycledPaths) = TestShellRecycle(recyclable);
+                var recycledSet = (recycledPaths ?? []).ToHashSet(StringComparer.OrdinalIgnoreCase);
+                removed += inBin;
+                foreach (string path in recyclable)
+                {
+                    if (recycledSet.Contains(path)) continue;
+                    skipped++;
+                    details.AppendLine(path + ": not in Recycle Bin" + (error != null ? " (" + error + ")" : ""));
+                }
+            }
+            else
+            {
+                var when = DateTime.Now.AddSeconds(-2);
+                // FOF_ALLOWUNDO | FOF_NOCONFIRMATION | FOF_SILENT | FOF_NOERRORUI: Recycle Bin, no shell prompts.
+                string error = MainWindow.ShellDelete(IntPtr.Zero, recyclable, 0x40 | 0x10 | 0x4 | 0x400);
+                var gone = recyclable.Where(p => !Directory.Exists(p) && !File.Exists(p)).ToList();
+                var inBin = gone.Count > 0 ? RecycleBinWindow.Find(gone, when) : new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+                foreach (string path in recyclable)
+                {
+                    if (inBin.ContainsKey(path)) removed++;
+                    else
+                    {
+                        skipped++;
+                        string why = (Directory.Exists(path) || File.Exists(path)) ? "still present" : "not confirmed in Recycle Bin";
+                        details.AppendLine(path + ": " + why + (error != null ? " (" + error + ")" : ""));
+                    }
+                }
+            }
         }
-        return new(removed,skipped,backup,details.ToString().Trim());
+
+        foreach (var (path, reason) in permanent)
+        {
+            cancel.ThrowIfCancellationRequested();
+            if (!allowPermanent)
+            {
+                skipped++;
+                details.AppendLine(path + ": " + PermanentDeleteReason(reason));
+                continue;
+            }
+            try
+            {
+                if (TestPermanentDelete != null)
+                {
+                    if (TestPermanentDelete(path)) removed++;
+                    else { skipped++; details.AppendLine(path + ": could not be deleted"); }
+                }
+                else
+                {
+                    MainWindow.DeleteQuietly(path);
+                    if (Directory.Exists(path) || File.Exists(path)) { skipped++; details.AppendLine(path + ": still present"); }
+                    else removed++;
+                }
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+                skipped++;
+                details.AppendLine(path + ": " + ex.Message);
+            }
+        }
+
+        return (removed, skipped, details.ToString().Trim());
     }
     internal static void RequireBackupFolder(string folder)
     {

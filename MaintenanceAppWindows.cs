@@ -143,14 +143,27 @@ internal sealed class UninstallResultsWindow : Window
 // the skipped items in an expander.
 internal sealed class LeftoversWindow : Window
 {
-    internal sealed class Item(Leftover leftover)
+    internal sealed class Item
     {
-        internal Leftover Leftover{get;}=leftover;
-        public bool Selected{get;set;}=leftover.Confidence==MaintenanceLeftovers.Likely;
+        internal Leftover Leftover{get;}
+        internal MaintenanceLeftovers.RecycleEligibility Eligibility{get;}
+        public bool Selected{get;set;}
         public string Confidence=>Leftover.Confidence;
         public string Kind=>Leftover.Kind+(Leftover.Administrator?" · admin":"");
         public string Location=>Leftover.Display;
-        public string Reason=>Leftover.Reason;
+        public string Reason=>Eligibility==MaintenanceLeftovers.RecycleEligibility.Recyclable
+            ?Leftover.Reason
+            :Leftover.Reason+" — "+MaintenanceLeftovers.PermanentDeleteReason(Eligibility);
+        internal Item(Leftover leftover)
+        {
+            Leftover=leftover;
+            Eligibility=leftover.Kind is "Folder" or "Shortcut"
+                ?MaintenanceLeftovers.CheckRecycleEligibility(leftover.Path)
+                :MaintenanceLeftovers.RecycleEligibility.Recyclable;
+            // PC-03: never preselect items that would be deleted permanently.
+            Selected=leftover.Confidence==MaintenanceLeftovers.Likely
+                &&Eligibility==MaintenanceLeftovers.RecycleEligibility.Recyclable;
+        }
     }
     readonly InstalledApp app;readonly Item[] items;readonly string backupFolder;
     readonly TextBlock status=new(){TextWrapping=TextWrapping.Wrap,Margin=new(0,10,0,0)};
@@ -231,15 +244,39 @@ internal sealed class LeftoversWindow : Window
     void SetStatus(string text){status.Text=statusShown=text;status.Visibility=Visibility.Visible;outcome.Visibility=Visibility.Collapsed;}
     async Task RemoveSelected()
     {
-        var chosen=items.Where(x=>x.Selected).Select(x=>x.Leftover).ToArray();if(chosen.Length==0){SetStatus("Select the items to remove.");return;}
-        SetStatus("Removing…");int removed=0,skipped=0;var details=new List<string>();
-        var user=chosen.Where(x=>!x.Administrator).Select(x=>x.Identity).ToArray();
-        if(user.Length>0)
+        var chosenItems=items.Where(x=>x.Selected).ToArray();if(chosenItems.Length==0){SetStatus("Select the items to remove.");return;}
+        var normal=chosenItems.Where(x=>x.Eligibility==MaintenanceLeftovers.RecycleEligibility.Recyclable).Select(x=>x.Leftover).ToArray();
+        var permanent=chosenItems.Where(x=>x.Eligibility!=MaintenanceLeftovers.RecycleEligibility.Recyclable).Select(x=>x.Leftover).ToArray();
+        bool allowPermanent=false;
+        if(permanent.Length>0)
         {
-            var result=await Task.Run(()=>MaintenanceLeftovers.Remove(app,user,false,backupFolder,CancellationToken.None));
+            string body=$"{permanent.Length:N0} selected item(s) cannot go to the Recycle Bin and would be deleted for good:\n"
+                +string.Join("\n",permanent.Take(5).Select(p=>p.Display))
+                +(permanent.Length>5?$"\n… and {permanent.Length-5:N0} more":"");
+            allowPermanent=PromptDialog.Choose(this,"Delete permanently?",body,"Delete for good","Skip") == 0;
+        }
+        SetStatus("Removing…");int removed=0,skipped=0;var details=new List<string>();
+        var userNormal=normal.Where(x=>!x.Administrator).Select(x=>x.Identity).ToArray();
+        if(userNormal.Length>0)
+        {
+            var result=await Task.Run(()=>MaintenanceLeftovers.Remove(app,userNormal,false,backupFolder,CancellationToken.None,allowPermanent:false));
             removed+=result.Removed;skipped+=result.Skipped;if(result.Backup!=null)backups.Add(result.Backup);if(result.Details.Length>0)details.Add(result.Details);
         }
-        var machine=chosen.Where(x=>x.Administrator).Select(x=>x.Identity).ToArray();
+        var userPermanent=permanent.Where(x=>!x.Administrator).Select(x=>x.Identity).ToArray();
+        if(userPermanent.Length>0)
+        {
+            if(allowPermanent)
+            {
+                var result=await Task.Run(()=>MaintenanceLeftovers.Remove(app,userPermanent,false,backupFolder,CancellationToken.None,allowPermanent:true));
+                removed+=result.Removed;skipped+=result.Skipped;if(result.Backup!=null)backups.Add(result.Backup);if(result.Details.Length>0)details.Add(result.Details);
+            }
+            else
+            {
+                skipped+=userPermanent.Length;
+                foreach(var p in permanent.Where(x=>!x.Administrator))details.Add(p.Display+": skipped (would be deleted for good)");
+            }
+        }
+        var machine=normal.Where(x=>x.Administrator).Select(x=>x.Identity).ToArray();
         if(machine.Length>0)
         {
             await using var client=new MaintenanceClient();
@@ -250,6 +287,12 @@ internal sealed class LeftoversWindow : Window
                 var result=JsonSerializer.Deserialize<LeftoverOutcome>(reply.Message)??throw new InvalidDataException("Invalid leftovers result");
                 removed+=result.Removed;skipped+=result.Skipped;if(result.Backup!=null)backups.Add(result.Backup);if(result.Details.Length>0)details.Add(result.Details);
             }
+        }
+        var machinePermanent=permanent.Where(x=>x.Administrator).ToArray();
+        if(machinePermanent.Length>0)
+        {
+            skipped+=machinePermanent.Length;
+            foreach(var p in machinePermanent)details.Add(p.Display+": skipped (elevated permanent removal requires separate worker support)");
         }
         foreach(var item in items.Where(x=>x.Selected))item.Selected=false;list.Items.Refresh();
         ShowOutcome(removed,skipped,details.SelectMany(d=>d.Split('\n',StringSplitOptions.RemoveEmptyEntries|StringSplitOptions.TrimEntries)).ToArray());
