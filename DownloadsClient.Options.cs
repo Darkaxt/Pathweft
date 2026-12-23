@@ -1,0 +1,127 @@
+using System.IO;
+using System.Text;
+using System.Text.Json;
+
+namespace FileExplorer;
+
+// DL-18, DL-19, DL-27: engine options catalogue, option validation, service state and restart over the resolver port.
+internal sealed record EngineOption(
+    string Name, string Type, string Default, string[] Values,
+    double? Min, double? Max, string Description, string Group, bool Live);
+
+internal sealed record DownloadsScheduleState(bool On, string Until);
+
+internal sealed record DownloadsState(
+    string[] Restart,
+    Dictionary<string, string> Refused,
+    DownloadsScheduleState Schedule,
+    Dictionary<string, string> Notes);
+
+internal sealed partial class DownloadsClient
+{
+#if DEBUG
+    internal Func<string, object, Task<JsonElement>> ResolverOverrideForVerification;
+#endif
+
+    async Task<JsonElement> CallOptionsRpcAsync(string method, object args, CancellationToken cancel)
+    {
+#if DEBUG
+        if (ResolverOverrideForVerification != null) return await ResolverOverrideForVerification(method, args);
+#endif
+        return await CallLinksAsync(method, args, false, cancel);
+    }
+
+    internal DownloadsSettings ReadSettingsMerged()
+    {
+        try
+        {
+            if (File.Exists(SettingsPath))
+            {
+                var s = JsonSerializer.Deserialize<DownloadsSettings>(File.ReadAllText(SettingsPath), JsonOpts);
+                if (s != null) { s.Normalize(); return s; }
+            }
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or JsonException) { }
+        var fresh = new DownloadsSettings();
+        fresh.Normalize();
+        return fresh;
+    }
+
+    /// Reads the current settings.json from disk, applies mutate, and writes atomically so unknown fields and engine options survive.
+    internal DownloadsSettings UpdateSettings(Action<DownloadsSettings> mutate)
+    {
+        var current = ReadSettingsMerged();
+        mutate(current);
+        current.Normalize();
+        Directory.CreateDirectory(DownloadsDir);
+        string tmp = SettingsPath + ".tmp";
+        File.WriteAllText(tmp, JsonSerializer.Serialize(current, JsonOpts), new UTF8Encoding(false));
+        File.Move(tmp, SettingsPath, overwrite: true);
+        return current;
+    }
+
+    internal async Task<EngineOption[]> EngineOptionsAsync(CancellationToken cancel = default)
+    {
+        var r = await CallOptionsRpcAsync("pathweft.engineOptions", new { }, cancel);
+        var list = new List<EngineOption>();
+        if (r.TryGetProperty("options", out var arr) && arr.ValueKind == JsonValueKind.Array)
+        {
+            foreach (var o in arr.EnumerateArray())
+            {
+                string[] values = o.TryGetProperty("values", out var v) && v.ValueKind == JsonValueKind.Array
+                    ? v.EnumerateArray().Select(x => x.GetString() ?? "").ToArray() : [];
+                double? min = o.TryGetProperty("min", out var mn) && mn.ValueKind == JsonValueKind.Number ? mn.GetDouble() : null;
+                double? max = o.TryGetProperty("max", out var mx) && mx.ValueKind == JsonValueKind.Number ? mx.GetDouble() : null;
+                bool live = !o.TryGetProperty("live", out var lv) || lv.ValueKind != JsonValueKind.False;
+                list.Add(new EngineOption(
+                    Str(o, "name") ?? "",
+                    Str(o, "type") ?? "text",
+                    Str(o, "default") ?? "",
+                    values, min, max,
+                    Str(o, "description") ?? "",
+                    Str(o, "group") ?? "general",
+                    live));
+            }
+        }
+        return list.ToArray();
+    }
+
+    internal async Task<Dictionary<string, string>> CheckOptionsAsync(IReadOnlyDictionary<string, string> options, string scope = "engine", CancellationToken cancel = default)
+    {
+        var r = await CallOptionsRpcAsync("pathweft.checkOptions", new { options, scope }, cancel);
+        var errors = new Dictionary<string, string>(StringComparer.Ordinal);
+        if (r.TryGetProperty("errors", out var e) && e.ValueKind == JsonValueKind.Object)
+            foreach (var p in e.EnumerateObject())
+                errors[p.Name] = p.Value.GetString() ?? "Invalid value";
+        return errors;
+    }
+
+    internal async Task<DownloadsState> StateAsync(CancellationToken cancel = default)
+    {
+        var r = await CallOptionsRpcAsync("pathweft.state", new { }, cancel);
+        string[] restart = r.TryGetProperty("restart", out var rs) && rs.ValueKind == JsonValueKind.Array
+            ? rs.EnumerateArray().Select(x => x.GetString() ?? "").Where(x => x.Length > 0).ToArray() : [];
+        var refused = new Dictionary<string, string>(StringComparer.Ordinal);
+        if (r.TryGetProperty("refused", out var rf) && rf.ValueKind == JsonValueKind.Object)
+            foreach (var p in rf.EnumerateObject()) refused[p.Name] = p.Value.GetString() ?? "";
+        DownloadsScheduleState schedule = new(false, null);
+        if (r.TryGetProperty("schedule", out var sc) && sc.ValueKind == JsonValueKind.Object)
+            schedule = new(sc.TryGetProperty("on", out var on) && on.ValueKind == JsonValueKind.True, Str(sc, "until"));
+        var notes = new Dictionary<string, string>(StringComparer.Ordinal);
+        if (r.TryGetProperty("notes", out var nt) && nt.ValueKind == JsonValueKind.Object)
+            foreach (var p in nt.EnumerateObject()) notes[p.Name] = p.Value.GetString() ?? "";
+        return new DownloadsState(restart, refused, schedule, notes);
+    }
+
+    internal async Task<bool> RestartAsync(CancellationToken cancel = default)
+    {
+        await StopAsync(cancel);
+        if (!await StartAsync(cancel)) return false;
+        for (int i = 0; i < 20; i++)
+        {
+            if (await IsAliveAsync(cancel)) return true;
+            await Task.Delay(250, cancel);
+        }
+        return await IsAliveAsync(cancel);
+    }
+}

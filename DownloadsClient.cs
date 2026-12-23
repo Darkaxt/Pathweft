@@ -8,35 +8,8 @@ using Microsoft.Win32;
 
 namespace FileExplorer;
 
-// DL-02..DL-09: client, settings and lifecycle for the per-user downloads service (pathweft-downloadd.exe).
-internal sealed class DownloadsSettings
-{
-    [JsonPropertyName("dir")] public string Dir { get; set; } = DefaultDir();
-    [JsonPropertyName("max_concurrent")] public int MaxConcurrent { get; set; } = 5;
-    [JsonPropertyName("connections_per_server")] public int ConnectionsPerServer { get; set; } = 8;
-    [JsonPropertyName("max_download_kbps")] public int MaxDownloadKbps { get; set; }
-    [JsonPropertyName("max_upload_kbps")] public int MaxUploadKbps { get; set; }
-    [JsonPropertyName("seeding")] public string Seeding { get; set; } = "none";
-    [JsonPropertyName("byparr")] public DownloadsByparrSettings Byparr { get; set; } = new();
-    [JsonPropertyName("agent")] public DownloadsAgentSettings Agent { get; set; } = new();
-    [JsonPropertyName("torbox")] public DownloadsTorBoxSettings TorBox { get; set; } = new();
-    [JsonPropertyName("clicknload")] public DownloadsClickNLoadSettings ClickNLoad { get; set; } = new();
-
-    // #238: honor the Windows Downloads known folder (SHGetKnownFolderPath FOLDERID_Downloads).
-    internal static string DefaultDir()
-    {
-        string known = MainWindow.DownloadsFolder();
-        if (!string.IsNullOrWhiteSpace(known)) return known;
-        string user = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
-        return string.IsNullOrEmpty(user) ? Path.Combine(Settings.Dir, "Downloads") : Path.Combine(user, "Downloads");
-    }
-}
-
-internal sealed class DownloadsByparrSettings
-{
-    [JsonPropertyName("enabled")] public bool Enabled { get; set; }
-    [JsonPropertyName("url")] public string Url { get; set; } = "http://localhost:8191";
-}
+// DL-02..DL-09: client and lifecycle for the per-user downloads service (pathweft-downloadd.exe).
+// Settings classes live in DownloadsSettings.cs.
 
 internal sealed record DownloadModuleNote(string Module, string Note, string Replaces);
 

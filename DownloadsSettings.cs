@@ -1,0 +1,145 @@
+using System.IO;
+using System.Text.Json;
+using System.Text.Json.Serialization;
+
+namespace FileExplorer;
+
+// DL-04, DL-11, DL-14, DL-17..DL-21, DL-27..DL-29: settings.json schema and Credential Manager helpers for Downloads.
+internal sealed class DownloadsSettings
+{
+    [JsonPropertyName("dir")] public string Dir { get; set; } = DefaultDir();
+    [JsonPropertyName("max_concurrent")] public int MaxConcurrent { get; set; } = 5;
+    [JsonPropertyName("connections_per_server")] public int ConnectionsPerServer { get; set; } = 8;
+    [JsonPropertyName("max_download_kbps")] public int MaxDownloadKbps { get; set; }
+    [JsonPropertyName("max_upload_kbps")] public int MaxUploadKbps { get; set; }
+    [JsonPropertyName("seeding")] public string Seeding { get; set; } = "none";
+    [JsonPropertyName("seed_ratio")] public double SeedRatio { get; set; } = 1.0;
+    [JsonPropertyName("seed_minutes")] public int SeedMinutes { get; set; } = 60;
+    [JsonPropertyName("engine")] public Dictionary<string, string> Engine { get; set; } = new(StringComparer.Ordinal);
+    [JsonPropertyName("byparr")] public DownloadsByparrSettings Byparr { get; set; } = new();
+    [JsonPropertyName("agent")] public DownloadsAgentSettings Agent { get; set; } = new();
+    [JsonPropertyName("torbox")] public DownloadsTorBoxSettings TorBox { get; set; } = new();
+    [JsonPropertyName("clicknload")] public DownloadsClickNLoadSettings ClickNLoad { get; set; } = new();
+    [JsonPropertyName("proxy")] public DownloadsProxySettings Proxy { get; set; } = new();
+    [JsonPropertyName("sites")] public List<DownloadsSiteSignIn> Sites { get; set; } = [];
+    [JsonPropertyName("schedule")] public DownloadsScheduleSettings Schedule { get; set; } = new();
+    [JsonPropertyName("folders")] public DownloadsFoldersSettings Folders { get; set; } = new();
+    [JsonPropertyName("unpack")] public DownloadsUnpackSettings Unpack { get; set; } = new();
+    [JsonExtensionData] public Dictionary<string, JsonElement> Extra { get; set; }
+
+    // #238: honor the Windows Downloads known folder (SHGetKnownFolderPath FOLDERID_Downloads).
+    internal static string DefaultDir()
+    {
+        string known = MainWindow.DownloadsFolder();
+        if (!string.IsNullOrWhiteSpace(known)) return known;
+        string user = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
+        return string.IsNullOrEmpty(user) ? Path.Combine(Settings.Dir, "Downloads") : Path.Combine(user, "Downloads");
+    }
+
+    internal static List<DownloadsFolderRule> DefaultFolderRules() =>
+    [
+        new() { Name = "Video", Types = ["mkv", "mp4", "avi", "mov", "wmv", "webm", "m4v"], Dir = "Video" },
+        new() { Name = "Audio", Types = ["mp3", "flac", "wav", "aac", "ogg", "m4a", "opus"], Dir = "Audio" },
+        new() { Name = "Images", Types = ["jpg", "jpeg", "png", "gif", "webp", "bmp", "svg"], Dir = "Images" },
+        new() { Name = "Documents", Types = ["pdf", "doc", "docx", "xls", "xlsx", "ppt", "pptx", "txt", "epub"], Dir = "Documents" },
+        new() { Name = "Archives", Types = ["zip", "rar", "7z", "tar", "gz", "xz", "bz2", "iso"], Dir = "Archives" },
+        new() { Name = "Programs", Types = ["exe", "msi", "msix", "appx", "bat", "ps1"], Dir = "Programs" },
+        new() { Name = "Torrents", Types = ["torrent"], Dir = "Torrents" },
+    ];
+
+    internal void Normalize()
+    {
+        Dir = string.IsNullOrWhiteSpace(Dir) ? DefaultDir() : Dir;
+        MaxConcurrent = Math.Clamp(MaxConcurrent, 1, 16);
+        ConnectionsPerServer = Math.Clamp(ConnectionsPerServer, 1, 16);
+        MaxDownloadKbps = Math.Max(0, MaxDownloadKbps);
+        MaxUploadKbps = Math.Max(0, MaxUploadKbps);
+        if (Seeding is not ("none" or "ratio1" or "hour1" or "until" or "always")) Seeding = "none";
+        SeedRatio = Math.Max(0, SeedRatio);
+        SeedMinutes = Math.Max(0, SeedMinutes);
+        Engine ??= new(StringComparer.Ordinal);
+        Byparr ??= new();
+        if (string.IsNullOrWhiteSpace(Byparr.Url)) Byparr.Url = "http://localhost:8191";
+        Agent ??= new();
+        TorBox ??= new();
+        if (TorBox.Use is not ("both" or "torrents" or "hosters")) TorBox.Use = "both";
+        ClickNLoad ??= new();
+        Proxy ??= new();
+        Proxy.Bypass ??= [];
+        Sites ??= [];
+        Schedule ??= new();
+        Schedule.Days ??= [1, 2, 3, 4, 5];
+        Folders ??= new();
+        Folders.Rules ??= [];
+        Unpack ??= new();
+    }
+}
+
+internal sealed class DownloadsByparrSettings
+{
+    [JsonPropertyName("enabled")] public bool Enabled { get; set; }
+    [JsonPropertyName("url")] public string Url { get; set; } = "http://localhost:8191";
+}
+
+internal sealed class DownloadsProxySettings
+{
+    [JsonPropertyName("enabled")] public bool Enabled { get; set; }
+    [JsonPropertyName("address")] public string Address { get; set; } = "";
+    [JsonPropertyName("user")] public string User { get; set; } = "";
+    [JsonPropertyName("bypass")] public List<string> Bypass { get; set; } = [];
+}
+
+internal sealed class DownloadsSiteSignIn
+{
+    [JsonPropertyName("host")] public string Host { get; set; } = "";
+    [JsonPropertyName("user")] public string User { get; set; } = "";
+}
+
+internal sealed class DownloadsScheduleSettings
+{
+    [JsonPropertyName("enabled")] public bool Enabled { get; set; }
+    [JsonPropertyName("days")] public List<int> Days { get; set; } = [1, 2, 3, 4, 5];
+    [JsonPropertyName("from")] public string From { get; set; } = "08:00";
+    [JsonPropertyName("to")] public string To { get; set; } = "18:00";
+    [JsonPropertyName("max_download_kbps")] public int MaxDownloadKbps { get; set; } = 1024;
+    [JsonPropertyName("max_upload_kbps")] public int MaxUploadKbps { get; set; } = 256;
+}
+
+internal sealed class DownloadsFoldersSettings
+{
+    [JsonPropertyName("enabled")] public bool Enabled { get; set; }
+    [JsonPropertyName("rules")] public List<DownloadsFolderRule> Rules { get; set; } = [];
+}
+
+internal sealed class DownloadsFolderRule
+{
+    [JsonPropertyName("name")] public string Name { get; set; } = "";
+    [JsonPropertyName("types")] public List<string> Types { get; set; } = [];
+    [JsonPropertyName("dir")] public string Dir { get; set; } = "";
+}
+
+internal sealed class DownloadsUnpackSettings
+{
+    [JsonPropertyName("enabled")] public bool Enabled { get; set; }
+    [JsonPropertyName("recycle")] public bool Recycle { get; set; }
+}
+
+/// DL-20, DL-21: Credential Manager storage for Downloads proxy and site passwords (never written to settings.json or logs).
+internal static class DownloadsSecrets
+{
+    internal static string TargetPrefix = "Pathweft/Downloads/";
+
+    internal static string ProxyTarget => TargetPrefix + "Proxy/v1";
+    internal static string SiteTarget(string host) => TargetPrefix + "Site/" + (host ?? "").Trim().ToLowerInvariant() + "/v1";
+
+    internal static bool Saved(string target)
+    {
+        try { return RemoteCredentials.Read(target) is { Length: > 0 }; }
+        catch (System.ComponentModel.Win32Exception) { return false; }
+    }
+
+    internal static void Save(string target, string user, string secret) =>
+        RemoteCredentials.Write(target, string.IsNullOrWhiteSpace(user) ? "Downloads" : user.Trim(), secret);
+
+    internal static void Remove(string target) => RemoteCredentials.Delete(target);
+}

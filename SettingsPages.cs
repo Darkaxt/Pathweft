@@ -129,15 +129,23 @@ public partial class SettingsWindow
         if (PageEntry(SettingsPage.Lights).Visible && LightsHost.Content == null) LightsHost.Content = new Thermals.LampsView();
     }
 
+    internal DownloadsClient ServicesDownloads = DownloadsClient.Shared;
+    internal DownloadsSettingsView DownloadsView => DownloadsHost.Content as DownloadsSettingsView;
+
+    internal Task RefreshDownloadsService()
+    {
+        EnsureDownloadsView();
+        return DownloadsView.RefreshAsync();
+    }
+
     void OpenDownloadsPage()
     {
         EnsureDownloadsView();
-        if (IsLoaded) _ = RefreshDownloadsService();
+        if (IsLoaded) _ = DownloadsView.RefreshAsync();
     }
 
     void EnsureDownloadsView()
     {
-        // Part 2 replaces ServicesDownloadsPane with DownloadsSettingsView in DownloadsHost.
-        if (DownloadsHost.Content == null) BuildDownloadsSettings();
+        DownloadsHost.Content ??= new DownloadsSettingsView(this);
     }
 }
