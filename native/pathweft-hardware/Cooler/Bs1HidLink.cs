@@ -12,23 +12,30 @@ internal sealed class Bs1HidUnresponsiveException(string message) : IOException(
 
 internal static class Bs1HidLink
 {
-    public static ICoolerLink Open(out bool unresponsive)
+    /// PC-11: the BS1 coolers on USB, without opening one for control.
+    public static CoolerUnit[] Units()
+    {
+        var found = Candidates(out bool denied);
+        if (found.Count == 0 && denied) found = ConsoleUser.Run(() => Candidates(out _)) ?? [];
+        return found.GroupBy(c => CoolerUnit.OfPath(c.Path)).Select(g => new CoolerUnit(g.Key, "BS1", "usb", Bs1Protocol.ProductId, g.First().Path)).ToArray();
+    }
+
+    public static ICoolerLink Open(string unitId, out bool unresponsive)
     {
         unresponsive = false;
-        var link = OpenAs(out bool denied, out unresponsive);
+        var link = OpenAs(unitId, out bool denied, out unresponsive);
         if (link != null || unresponsive || !denied) return link;
         // N2: preserve unresponsive flag from console-user retry.
         bool retryUnresponsive = false;
-        var retry = ConsoleUser.Run(() => OpenAs(out _, out retryUnresponsive));
+        var retry = ConsoleUser.Run(() => OpenAs(unitId, out _, out retryUnresponsive));
         unresponsive = retryUnresponsive;
         return retry;
     }
 
-    private static ICoolerLink OpenAs(out bool denied, out bool unresponsive)
+    private static List<(string Path, bool Preferred)> Candidates(out bool denied)
     {
         denied = false;
-        unresponsive = false;
-        string preferred = null, fallback = null;
+        var list = new List<(string, bool)>();
         foreach (string path in HidPaths())
         {
             using var probe = Native.CreateFile(path, 0, Native.ShareReadWrite, IntPtr.Zero, Native.OpenExisting, 0, IntPtr.Zero);
@@ -50,12 +57,16 @@ internal static class Bs1HidLink
             if (!Bs1Protocol.IsValidHidCandidate(attrs.VendorId, attrs.ProductId, usagePage)) continue;
 
             string productName = ReadString(probe, Native.HidD_GetProductString);
-            if (preferred == null && productName != null && productName.Contains(Bs1Protocol.ProductNameMatch, StringComparison.Ordinal))
-                preferred = path;
-            fallback ??= path;
+            list.Add((path, productName != null && productName.Contains(Bs1Protocol.ProductNameMatch, StringComparison.Ordinal)));
         }
+        return list;
+    }
 
-        string chosen = preferred ?? fallback;
+    private static ICoolerLink OpenAs(string unitId, out bool denied, out bool unresponsive)
+    {
+        unresponsive = false;
+        var mine = Candidates(out denied).Where(c => CoolerUnit.OfPath(c.Path) == unitId).ToArray();
+        string chosen = mine.FirstOrDefault(c => c.Preferred).Path ?? mine.FirstOrDefault().Path;
         if (chosen == null) return null;
 
         var handle = Native.CreateFile(chosen, Native.GenericRead | Native.GenericWrite, Native.ShareReadWrite, IntPtr.Zero,

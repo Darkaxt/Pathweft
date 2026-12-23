@@ -127,7 +127,9 @@ internal sealed partial class CoolerControl
         lastQuietTry = Stopwatch.GetTimestamp();
         if (open == null) return;
         ICoolerLink link;
-        try { link = open(false, lastBleAddress)?.Link; }
+        string wanted;
+        lock (sync) wanted = config.SelectedUnit; // PC-11
+        try { link = open(false, lastBleAddress, wanted)?.Link; }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { return; }
         if (link == null) return;
         using var quiet = new CoolerDevice(link, log);

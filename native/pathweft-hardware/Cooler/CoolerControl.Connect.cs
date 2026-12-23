@@ -47,32 +47,16 @@ internal sealed partial class CoolerControl
             return;
         }
         var link = result.Link;
-        // PC-11: opener already applied MatchUnit; Units without Link means the user must choose.
-        if (result.Units is { Length: > 0 } units)
+        // PC-11: the opener opened the chosen cooler or none.
+        lock (sync) { presentUnits = result.Units ?? []; unitChoiceNeeded = result.NeedsChoice; }
+        if (result.NeedsChoice)
         {
-            lock (sync) presentUnits = units;
-            if (link == null)
-            {
-                lock (sync) { unitChoiceNeeded = true; bs1Unresponsive = false; }
-                SetState("choose_unit");
-                Schedule(null);
-                return;
-            }
-            if (string.IsNullOrEmpty(wantedUnit) && result.OpenedUnitId != null)
-            {
-                CoolerConfig bound;
-                lock (sync) { config.SelectedUnit = result.OpenedUnitId; unitChoiceNeeded = false; bound = config; }
-                try { bound.Save(path); }
-                catch (IOException ex) { log.Write("Cooler: saving selected unit failed: " + ex.Message); }
-            }
-            else
-            {
-                lock (sync) unitChoiceNeeded = false;
-            }
-        }
-        else
-        {
-            lock (sync) { presentUnits = []; unitChoiceNeeded = false; }
+            link?.Dispose();
+            lock (sync) bs1Unresponsive = false;
+            connectFailure = "Choose which cooler to use.";
+            SetState("choose_unit");
+            Schedule(null);
+            return;
         }
         if (link == null) { lock (sync) bs1Unresponsive = false; SetState("no_device"); Schedule(null); return; }
         var next = new CoolerDevice(link, log);
@@ -106,6 +90,8 @@ internal sealed partial class CoolerControl
             replayDeferred = !replayNextConnection && config.FollowCoolerButton;
             replayNextConnection = false;
             if (config.LastFamily != fam) { config.LastFamily = fam; saveFamily = true; snapshot = config; }
+            // PC-11: the first cooler that answers is the user's own, also after an update from a version without a choice.
+            if (string.IsNullOrEmpty(config.SelectedUnit) && result.OpenedUnitId != null) { config.SelectedUnit = result.OpenedUnitId; saveFamily = true; snapshot = config; }
         }
         if (saveFamily)
         {
