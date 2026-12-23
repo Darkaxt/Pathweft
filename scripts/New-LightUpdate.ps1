@@ -46,7 +46,7 @@ $bases=@($bases|Select-Object -First 20)
 $union=[Collections.Generic.HashSet[string]]::new();[long]$size=0;[long]$first=0;$recent=0
 foreach($b in $bases){
     foreach($path in $next.files.Keys){if((!$b.files.ContainsKey($path) -or $b.files[$path].sha256 -ne $next.files[$path].sha256) -and $union.Add($path)){$size+=[long]$next.files[$path].bytes}}
-    if($recent -eq 0){$first=$size}elseif($size -gt [Math]::Max(2*$first,$first+64MB)){break}
+    if($recent -eq 0){$first=$size}elseif($size -gt [Math]::Max(1.25*$first,$first+64MB)){break}
     $recent++
 }
 $bases=@(if($Older){$bases|Select-Object -Skip $recent}else{$bases|Select-Object -First $recent})
