@@ -225,9 +225,9 @@ public partial class MainWindow
         fakeIsp.DriverBound = true;
 
         fakeIsp.PresentCount = 2;
-        var twoIsp = await WaitJobAsync(service, service.StartFlash(() => true, cached[0].Id, null, null, true).Id);
-        check(twoIsp is { State: "failed", Success: false } && twoIsp.Message.Contains("More than one"),
-            "THERM-54 two ISP devices present refuses flash");
+        string twoIsp = null; // PC-10: refused before there is a job
+        try { service.StartFlash(() => true, cached[0].Id, null, null, true); } catch (InvalidOperationException ex) { twoIsp = ex.Message; }
+        check(twoIsp?.Contains("More than one") == true, "THERM-54 two ISP devices present refuses flash");
         fakeIsp.PresentCount = 1;
 
         // Second flash refused while one is running.

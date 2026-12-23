@@ -87,7 +87,7 @@ public partial class MainWindow
             var content = DuplicatesWindow.Find([slow], true, false, null, CancellationToken.None);
             var named = DuplicatesWindow.Find([place], true, false, null, CancellationToken.None, DuplicatesWindow.Match.NameAndSize);
             check(PaneView.HashSkipReason(file) == "Online-only" && !unasked.ContainsKey("SHA-256") && HashCache.Reads == reads && content.Count == 0,
-                "CORE-51: on Google Drive neither a hash column nor the duplicate finder reads a file by itself");
+                $"CORE-51: on Google Drive neither a hash column nor the duplicate finder reads a file by itself ({PaneView.HashSkipReason(file)}, {unasked.Count}, {HashCache.Reads - reads} reads, {content.Count} groups)");
             check(HashCache.OfFile(file.Path, ["SHA-256"], CancellationToken.None, recall: true).ContainsKey("SHA-256") && named != null, "CORE-51: a hash asked for is still calculated");
 
             // The right-click menu there: other programs answer on their own thread, late ones in a submenu.

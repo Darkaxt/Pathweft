@@ -307,10 +307,14 @@ public partial class MainWindow
                         // (b) A out, only B in -> choose_unit, nothing sent to B
                         File.WriteAllText(unitsFile, "unit-b 1002\n");
                         File.WriteAllText(coolerLog, "");
-                        using (var c = new CancellationTokenSource(3000))
-                            await client.RequestAsync("cooler_set", new { connection = "disconnect" }, c.Token);
-                        using (var c = new CancellationTokenSource(3000))
-                            await client.RequestAsync("cooler_set", new { connection = "connect" }, c.Token);
+                        async Task Connection(string to)
+                        {
+                            using var c = new CancellationTokenSource(3000);
+                            try { await client.RequestAsync("cooler_set", new { connection = to }, c.Token); }
+                            catch (InvalidOperationException) { } // Connect says why it did not: "Choose which cooler to use."
+                        }
+                        await Connection("disconnect");
+                        await Connection("connect");
                         for (int i = 0; i < 20 && ((st = await Status())?.State != "choose_unit"); i++) await Task.Delay(150);
                         string logB = File.Exists(coolerLog) ? File.ReadAllText(coolerLog) : "";
                         check(st?.State == "choose_unit" && st.UnitChoiceNeeded && !logB.Contains("unit-b", StringComparison.OrdinalIgnoreCase),
@@ -319,8 +323,7 @@ public partial class MainWindow
                         // (c) A and B present with B first -> only A gets reports
                         File.WriteAllText(unitsFile, "unit-b 1002\nunit-a 1002\n");
                         File.WriteAllText(coolerLog, "");
-                        using (var c = new CancellationTokenSource(3000))
-                            await client.RequestAsync("cooler_set", new { connection = "connect" }, c.Token);
+                        await Connection("connect");
                         for (int i = 0; i < 30 && ((st = await Status())?.State != "connected"); i++) await Task.Delay(150);
                         string logAB = File.Exists(coolerLog) ? File.ReadAllText(coolerLog) : "";
                         check(st?.State == "connected" && logAB.Contains("unit-a", StringComparison.OrdinalIgnoreCase) && !logAB.Contains("unit-b", StringComparison.OrdinalIgnoreCase),
@@ -339,8 +342,8 @@ public partial class MainWindow
                         async Task<CoolerInfo> With(string unit, string state)
                         {
                             File.WriteAllText(unitsFile, unit + " 1002\n");
-                            foreach (string to in new[] { "disconnect", "connect" })
-                                using (var c = new CancellationTokenSource(3000)) await client.RequestAsync("cooler_set", new { connection = to }, c.Token);
+                            await Connection("disconnect");
+                            await Connection("connect");
                             CoolerInfo now = null;
                             for (int i = 0; i < 30 && ((now = await Status())?.State != state); i++) await Task.Delay(150);
                             return now;

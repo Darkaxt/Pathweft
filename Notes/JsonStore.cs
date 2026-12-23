@@ -198,7 +198,7 @@ internal sealed class JsonDocumentStore<TDoc> : IJsonFlushable where TDoc : clas
         if (!baselineKnown) TryLoadBaseline();
         if (!baselineKnown)
         {
-            doc ??= createEmpty();
+            doc = clone(doc ?? createEmpty()); // a list handed out before stays as it was
             Merging = true;
             op(doc);
             doc = clean(doc);

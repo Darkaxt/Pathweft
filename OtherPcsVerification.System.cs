@@ -254,6 +254,7 @@ public partial class MainWindow
 
         // CORE-49: a blocked window leaves its trace, and names no path.
         {
+            HangLog.Start(Dispatcher); // the app starts it itself; a verification run may not have
             HangLog.Doing("check: blocked on purpose");
             await Task.Delay(1500);
             Thread.Sleep(3600); // the window's own thread

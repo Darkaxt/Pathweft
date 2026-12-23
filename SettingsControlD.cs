@@ -47,7 +47,7 @@ public partial class SettingsWindow
             ControlDEndpointBox.IsEnabled = endpoints.Length > 1;
             if (endpoints.Length > 1 && confirmed == null)
             {
-                chips.Add(new("Choose which endpoint is this PC", ServiceBrush("RiskCaution")));
+                chips.Add(new(ChooseEndpoint, ServiceBrush("RiskCaution")));
                 ControlDChips.ItemsSource = chips;
             }
         }
@@ -98,10 +98,12 @@ public partial class SettingsWindow
         ControlDCollector.Apply();
     }
 
+    const string ChooseEndpoint = "Choose which endpoint is this PC";
     void ControlDEndpoint_Changed(object s, SelectionChangedEventArgs e)
     {
         if (controlDShowing || ControlDEndpointBox.SelectedItem is not ControlDEndpoint endpoint || endpoint.Id == Settings.ControlDEndpoint) return;
         Settings.ControlDEndpoint = endpoint.Id; Settings.Save(); ControlDCollector.Apply();
+        ControlDChips.ItemsSource = (ControlDChips.ItemsSource as IEnumerable<ServiceChip> ?? []).Where(c => c.Text != ChooseEndpoint).ToArray(); // answered
     }
 
     void ControlDDays_Changed(object s, SelectionChangedEventArgs e)

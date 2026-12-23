@@ -138,15 +138,16 @@ public partial class MainWindow
         foreach (string dir in new[] { "/src", "/src/Box", "/src/box" }) from.AddDir(dir);
         var to = new FakeRemoteFs("pc01-case-dst", "127.0.0.2", ignoresCase: true);
         to.AddDir("/dst");
+        to.AddDir("/dst/src"); // there already: the files are replaced
         var threads = new List<int>();
         bool paused = false;
         var moved = RemoteMoveEngine.Execute([from.Connection.Address("/src")], to.Connection.Address("/dst"), isMove: true, at => at.Host == "127.0.0.1" ? from : to,
             (_, _) => true, CancellationToken.None, onFileProgress: (_, _) => threads.Add(Environment.CurrentManagedThreadId), waitWhilePaused: () => paused = true);
         check(from.Has("/src/Case.txt") && from.Has("/src/case.txt") && from.Has("/src/Box/x.txt") && from.Has("/src/box/x.txt") && !from.Has("/src/single.txt")
               && moved.Errors.Count(e => e.Contains("apart by case", StringComparison.Ordinal)) == 4,
-            "PC-01: on a server that ignores case, files whose names or folders differ only in case keep their sources; others move");
+            "PC-01: on a server that ignores case, files whose names or folders differ only in case keep their sources; others move: " + string.Join(" / ", moved.Errors));
         check(paused && threads.Count == 5 && threads.All(t => t == Environment.CurrentManagedThreadId),
-            "PC-01: progress is reported on the transferring thread before Execute returns, so Pause holds the transfer");
+            $"PC-01: progress is reported on the transferring thread before Execute returns, so Pause holds the transfer ({threads.Count})");
 
         string keep = Path.Combine(work, "keep");
         Directory.CreateDirectory(keep);
@@ -271,7 +272,7 @@ public partial class MainWindow
             var initial = store.All;
             string err = store.Put("second");
             check(initial.Count == 0 && err != null && err.Contains("Not saved yet", StringComparison.Ordinal) && store.HasUnsavedChanges && JsonStoreRegistry.PendingStoreCount > 0,
-                "PC-04: locked list is not overwritten, reports Not saved yet, and registers for retry");
+                $"PC-04: locked list is not overwritten, reports Not saved yet, and registers for retry ({initial.Count}, {err}, {store.HasUnsavedChanges}, {JsonStoreRegistry.PendingStoreCount})");
         }
         // FlushAll (timer / exit path) merges and writes without needing another read first.
         JsonStoreRegistry.FlushAll();

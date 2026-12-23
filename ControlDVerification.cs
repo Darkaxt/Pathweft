@@ -525,9 +525,11 @@ public partial class MainWindow
             settings.ControlDSaveForVerification(FakeControlD.Token); await settings.ControlDCheckWork; await settle();
             var chips = settings.ControlDChipsForVerification;
             string file = Shared(Settings.FilePath), store = Shared(ControlDStore.FilePath) + Shared(ControlDStore.FilePath + "-wal");
-            check(chips.SequenceEqual(["Token saved", "Analytics region: fixture", "2 endpoints"]) && settings.ControlDEndpointsForVerification.SequenceEqual(["Home PC", "Phone"]),
+            check(chips.SequenceEqual(["Token saved", "Analytics region: fixture", "2 endpoints", "Choose which endpoint is this PC"]) && settings.ControlDEndpointBox.SelectedItem == null && settings.ControlDEndpointsForVerification.SequenceEqual(["Home PC", "Phone"]),
                 "CTRLD-01 Check shows the account's region and endpoint count as chips and fills the endpoint picker: " + string.Join(", ", chips) + " | " + string.Join(", ", settings.ControlDEndpointsForVerification));
-            check(RemoteCredentials.Read(ControlDApi.TokenTarget) == FakeControlD.Token && settings.ControlDTokenBoxForVerification.Length == 0 && file.Contains("controld.endpoint=fixturehome")
+            settings.ControlDEndpointBox.SelectedIndex = 0; await settle(); // PC-26: the user says which one this PC is
+            file = Shared(Settings.FilePath);
+            check(RemoteCredentials.Read(ControlDApi.TokenTarget) == FakeControlD.Token && settings.ControlDTokenBoxForVerification.Length == 0 && file.Contains("controld.endpoint=fixturehome") && settings.ControlDChipsForVerification.Length == 3
                 && !file.Contains(FakeControlD.Token) && !store.Contains(FakeControlD.Token),
                 "CTRLD-01 the token is read back from Credential Manager and is in neither the settings file nor controld.db");
             settings.ControlDRemoveForVerification(); await settle();
