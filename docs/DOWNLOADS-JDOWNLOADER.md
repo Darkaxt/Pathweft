@@ -23,7 +23,7 @@ Read: JDownloader 2 (https://jdownloader.org; source at https://svn.jdownloader.
 | Mirrors of the same file | jd/controlling/downloadcontroller (mirror IDs) | Adopt in part | DL-13: the second is shown unticked. Switching mirrors by itself is left out. |
 | TorBox | jd/plugins/hoster/TorboxApp.java, decrypter/TorboxAppCrawler.java | Adopt | DL-14, torbox.rs: hoster links as JDownloader does them (look in the account first, create, wait, one link per file, waits taken from Retry-After), torrents and magnets from TorBox's API. Its Usenet part and account notifications are left out. |
 | Other multihosters and host accounts | about 40 multihoster plugins, account manager | Skip | Credentials; out of the owner's scope. |
-| CAPTCHA dialogs and solvers | org/jdownloader/captcha | Skip | Out of scope; such hosts say so in the list, and TorBox or the browser remain. |
+| CAPTCHA dialogs | org/jdownloader/captcha | Adopt | HOST-05 (docs/DOWNLOADS-HOSTS.md): shown over the Downloads view, answered by the user. Solving services: skipped. |
 | Link crawler rules written by the user | LinkCrawlerRule.java | Skip | A page gives its files without a rule; nothing asked for yet. |
 | Extraction after download, archive passwords | org/jdownloader/extensions/extraction | Skip | Pathweft extracts archives itself; not resolution. |
 | Clipboard watching | org/jdownloader/controlling/ClipboardMonitoring | Skip | It reads everything copied; Click'n'Load and the Add box cover the need. |
@@ -39,7 +39,8 @@ Taken when the plugin's free path needs no account, no CAPTCHA and no check of t
 | Files and folders | Pixeldrain, GoFile, MediaFire, Google Drive, OneDrive (personal), Archive.org, SourceForge, Buzzheavier, WeTransfer, SwissTransfer, Yandex Disk, pCloud, Mail.ru Cloud, FromSmash, Filemail, TransferNow |
 | Single files, or a folder as one ZIP | Dropbox, FuckingFast, Box, Icedrive, Files.fm, Filebin, Qiwi, Workupload, GigaFile, SendGB, Ranoz, Rootz, Send.now |
 | Not in JDownloader | GitHub releases (GitHub's public API) |
-| CAPTCHA, so not taken | KrakenFiles, Sendspace, Datanodes, Vikingfile, Ufile |
+| Host files with a CAPTCHA or a wait (docs/DOWNLOADS-HOSTS.md) | 1Fichier, DataNodes, FileKeeper, MultiUp |
+| CAPTCHA, not taken yet | KrakenFiles, Sendspace, Vikingfile, Ufile |
 | Account needed | TeraBox, private Google Drive, Dropbox, OneDrive and Box items |
 | A wait between free downloads | 1Fichier (TorBox lists it) |
 | Encrypted files | Mega: the engine cannot decrypt while it downloads |

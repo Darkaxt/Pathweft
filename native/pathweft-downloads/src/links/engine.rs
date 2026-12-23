@@ -107,6 +107,9 @@ impl DirectHooks for JobHooks {
             });
         }
         self.links.edit(&self.job_id, |j| j.note = "Answer the CAPTCHA".into());
+        if let Some(event) = self.links.ask_event.get() {
+            crate::win::signal_event(event);
+        }
 
         let res = tokio::select! {
             ans = rx => match ans {

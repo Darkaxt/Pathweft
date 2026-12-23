@@ -43,7 +43,7 @@ internal static partial class DownloadsVerification
             Environment.SetEnvironmentVariable("PATHWEFT_DOWNLOADS_TEST", JsonSerializer.Serialize(new
             {
                 credential = Credential, clicknload = ClickPort, secrets = Secrets,
-                routes = new Dictionary<string, int> { ["api.torbox.app"] = Port, ["www.mediafire.com"] = Port, ["service.jdownloader.org"] = Port }
+                routes = new Dictionary<string, int> { ["api.torbox.app"] = Port, ["www.mediafire.com"] = Port, ["service.jdownloader.org"] = Port, [AskingHost] = Port }
             }));
         }
 
@@ -109,6 +109,11 @@ internal static partial class DownloadsVerification
                     await Send(c, $"<rc>{Convert.ToBase64String(Ecb(Convert.FromHexString("447e787351e60e2c6a96b3964be0c9bd"), Encoding.ASCII.GetBytes(Convert.ToBase64String(DlcKey))))}</rc>");
                     return;
                 case "www.mediafire.com": await MediaFire(c, path); return;
+                case AskingHost:
+                    if (path == "/picture.png") { byte[] png = Convert.FromBase64String(AskedPicture); c.Response.ContentType = "image/png"; c.Response.ContentLength64 = png.Length; await c.Response.OutputStream.WriteAsync(png); }
+                    else if (path == "/answer") await Send(c, body == "text=AB12" ? At("/files/asked.bin") : "wrong", body == "text=AB12" ? 200 : 403, "text/plain");
+                    else await Send(c, "<p>Not found</p>", 404);
+                    return;
             }
             string page = path switch
             {

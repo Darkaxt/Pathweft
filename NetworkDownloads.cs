@@ -177,6 +177,7 @@ internal sealed partial class PerformancePanel
         downloadsPage.Children.Add(downloadsList);
 
         BuildDownloadDetailsPane();
+        BuildCaptchaPanel();
     }
 
     static DataTemplate ColoredTextCell(string property, string brushKey)
@@ -236,7 +237,7 @@ internal sealed partial class PerformancePanel
             bool anyWaiting = sel.Any(r => r.Item.Status == "waiting" && !DownloadsClient.IsJob(r.Gid));
             forceStart.IsEnabled = any && sel.Any(r => r.Item.Status is "waiting" or "paused" && !DownloadsClient.IsJob(r.Gid));
             moveTop.IsEnabled = moveUp.IsEnabled = moveDown.IsEnabled = moveBottom.IsEnabled = anyWaiting;
-            tryAgain.Visibility = sel.Any(r => r.Item.Status == "error" && !DownloadsClient.IsJob(r.Gid)) ? Visibility.Visible : Visibility.Collapsed;
+            tryAgain.Visibility = sel.Any(r => r.Item.Status == "error") ? Visibility.Visible : Visibility.Collapsed;
             copyLink.IsEnabled = single && !DownloadsClient.IsJob(first.Gid);
             addAgain.IsEnabled = single && !DownloadsClient.IsJob(first.Gid);
         };
@@ -329,7 +330,7 @@ internal sealed partial class PerformancePanel
         int total = stat.NumActive + stat.NumWaiting + stat.NumStopped;
         downloadsCardValue.Text = stat.NumActive > 0 ? $"{stat.NumActive} active" : $"{total}";
         string speed = stat.DownloadSpeed > 0 ? FmtSpeed(stat.DownloadSpeed) : (total == 0 ? "No downloads" : "Idle");
-        downloadsCardText.Text = string.IsNullOrEmpty(sched) ? speed : $"{speed} · {sched}";
+        ShowDownloadsCardText(string.IsNullOrEmpty(sched) ? speed : $"{speed} · {sched}", (await DownloadsClientInstance.CaptchasAsync()).Length > 0);
     }
 
     async Task<string> GetScheduleBadgeAsync()
@@ -414,7 +415,8 @@ internal sealed partial class PerformancePanel
         long totalDown = items.Sum(i => i.DownloadSpeed);
         downloadsCardValue.Text = active > 0 ? $"{active} active" : $"{items.Count}";
         string speed = totalDown > 0 ? FmtSpeed(totalDown) : (items.Count == 0 ? "No downloads" : "Idle");
-        downloadsCardText.Text = string.IsNullOrEmpty(schedBadge) ? speed : $"{speed} · {schedBadge}";
+        ShowDownloadsCardText(string.IsNullOrEmpty(schedBadge) ? speed : $"{speed} · {schedBadge}", items.Any(i => i.ModuleNote == DownloadsClient.CaptchaNote));
+        await RefreshCaptchasAsync(items);
 
         await RefreshDownloadDetailsAsync();
     }
@@ -545,9 +547,13 @@ internal sealed partial class PerformancePanel
     // DL-26: Try again on failed downloads through pathweft.again (keeps all original options).
     async Task TryAgainSelectedAsync()
     {
-        var failed = SelectedDownloadRows().Where(r => r.Item.Status == "error" && !DownloadsClient.IsJob(r.Gid)).ToArray();
+        var failed = SelectedDownloadRows().Where(r => r.Item.Status == "error").ToArray();
         foreach (var row in failed)
-            await DownloadsClientInstance.AgainAsync(row.Gid);
+        {
+            // A row that never became a download starts its look-up, wait and CAPTCHA anew.
+            if (DownloadsClient.IsJob(row.Gid)) await DownloadsClientInstance.UnpauseAsync(row.Gid);
+            else await DownloadsClientInstance.AgainAsync(row.Gid);
+        }
         DownloadProgressWatcher.NotifyChanged();
         await RefreshDownloadsAsync();
     }
@@ -605,8 +611,9 @@ internal sealed partial class PerformancePanel
         if (e.ChangedButton != MouseButton.Left) return;
         var hit = e.OriginalSource as DependencyObject;
         while (hit != null && hit is not ListViewItem) hit = VisualTreeHelper.GetParent(hit);
-        if (hit is ListViewItem { DataContext: DownloadRow row } && row.Item.Status == "complete")
-            OpenDownloadItem(row.Item);
+        if (hit is not ListViewItem { DataContext: DownloadRow row }) return;
+        if (row.Item.Status == "complete") OpenDownloadItem(row.Item);
+        else captchaPanel?.ShowJob(row.Gid);
     }
 
     internal static string ResolveOpenDownloadPath(DownloadItem item)

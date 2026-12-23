@@ -1,0 +1,121 @@
+#if DEBUG
+using System.IO;
+using System.Windows.Controls;
+using FileExplorer.Preview;
+
+namespace FileExplorer;
+
+// HOST-01, HOST-02, HOST-04, HOST-05 (docs/DOWNLOADS-HOSTS.md): a host file put in the folder of the running service, whose CAPTCHA the
+// downloads panel shows. The host is made up and answered from this PC; no CAPTCHA provider is reached.
+internal static partial class DownloadsVerification
+{
+    const string AskingHost = "captcha-fixture.example";
+    const string AskedPicture = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==";
+
+    static async Task RunHostsAsync(DownloadsClient client, LinksFixture web, string profile, string pictures, Action<bool, string> check)
+    {
+        string folder = Path.Combine(client.DownloadsDir, "hosts"), outDir = Path.Combine(profile, "hosts-out");
+        Directory.CreateDirectory(folder); Directory.CreateDirectory(outDir);
+        async Task<DownloadItem> Row() => ((await client.ListAllAsync()) ?? []).FirstOrDefault(i => i.Name == "asked.bin");
+        bool Whole() => Path.Combine(outDir, "asked.bin") is var file && File.Exists(file) && !File.Exists(file + ".aria2") && File.ReadAllBytes(file).AsSpan().SequenceEqual(web.Data);
+
+        File.WriteAllText(Path.Combine(folder, "fixture.js"), $$"""
+            // Made up for the checks.
+            host({
+              id: "fixture", name: "Fixture host", version: 1, domains: ["{{AskingHost}}"],
+              async list(url) { return { package: null, files: [{ page: url.href, name: "asked.bin", size: {{web.Data.Length}}, folder: [], gone: false }], folders: [], links: [] }; },
+              async direct(url) {
+                const text = await pw.captcha({ kind: "image", page: url.href, image: "https://{{AskingHost}}/picture.png" });
+                const answer = await pw.post("https://{{AskingHost}}/answer", { text });
+                if (!answer.ok) throw pw.error("Fixture host did not take the answer");
+                return { url: answer.text.trim(), headers: {}, connections: 1, name: "asked.bin" };
+              },
+            });
+            """);
+        File.WriteAllText(Path.Combine(folder, "broken.js"), "// Made up for the checks.\nhost({ id: \"broken\", ");
+        DownloadHost[] hosts = [];
+        bool listed = await WaitUntilAsync(async () => (hosts = await client.HostsAsync()).Any(h => h.Id == "fixture"), TimeSpan.FromSeconds(15));
+        check(listed && hosts.Single(h => h.Id == "fixture") is { Script: true, Origin: "folder", Version: 1, Problem: null } && hosts.Count(h => h.Origin == "folder" && h.Problem != null) == 1
+            && new[] { "1fichier", "datanodes", "filekeeper", "multiup" }.All(id => hosts.Any(h => h.Id == id && h.Script && h.Origin == "built-in" && h.Problem == null)) && hosts.Any(h => h.Name == "Pixeldrain" && !h.Script),
+            "HOST-01/HOST-02 a host file put in the folder works at once, a damaged one is named with its reason, and the built-in ones stay: " + string.Join("; ", hosts.Where(h => h.Script || h.Problem != null).Select(h => $"{h.Id} {h.Origin} {h.Problem}")));
+
+        var (id, found) = await DownloadAdds.LookAsync(client, [$"https://{AskingHost}/f/1"], null);
+        check(found.Links is { Length: 1 } && found.Links[0].Name == "asked.bin" && (await client.CaptchasAsync()).Length == 0, "HOST-05 listing a link asks for no CAPTCHA: " + Shape(found.Links));
+        await client.AddResolvedAsync(id, found.Links, outDir, subfolders: false, torBox: false);
+
+        var panel = new PerformancePanel { DownloadsClientInstance = client };
+        panel.BuildDownloadsForVerification();
+        async Task<bool> Asked() => await WaitUntilAsync(async () => { await panel.RefreshDownloadsAsync(); return panel.CaptchaPanelForVerification.Shown != null; }, TimeSpan.FromSeconds(20));
+        bool asked = await Asked();
+        var captcha = panel.CaptchaPanelForVerification;
+        check(asked && captcha.TitleForVerification == "Fixture host · asked.bin" && captcha.BodyForVerification is DockPanel && (await Row())?.ModuleNote == DownloadsClient.CaptchaNote && panel.DownloadsCardTextForVerification == DownloadsClient.CaptchaNote,
+            $"HOST-05 the row, the Downloads entry and the panel show the waiting CAPTCHA with host and file: {captcha.TitleForVerification}");
+
+        await captcha.SettleAsync(null);
+        DownloadItem row = null;
+        bool failed = await WaitUntilAsync(async () => (row = await Row())?.Status == "error", TimeSpan.FromSeconds(15));
+        check(failed && captcha.Shown == null && (row.ErrorMessage + row.ModuleNote).Contains("The CAPTCHA was not answered", StringComparison.Ordinal), $"HOST-05 closing the panel stops the download and says why: {row?.Status} {row?.ErrorMessage}{row?.ModuleNote}");
+
+        if (row != null) await client.UnpauseAsync(row.Gid);
+        bool again = await Asked();
+        check(again, "HOST-05 Try again asks anew");
+        await captcha.SettleAsync("AB12");
+        check(await WaitUntilAsync(() => Task.FromResult(Whole()), TimeSpan.FromSeconds(20)) && (await client.CaptchasAsync()).Length == 0, "HOST-04/HOST-05 once answered, the download goes on and arrives whole");
+
+        await CaptchaLineAsync(pictures, check);
+        CaptchaPages(check);
+        File.Delete(Path.Combine(folder, "fixture.js")); File.Delete(Path.Combine(folder, "broken.js"));
+        check(await WaitUntilAsync(async () => (await client.HostsAsync()).All(h => h.Origin != "folder"), TimeSpan.FromSeconds(15)), "HOST-02 a host file taken away is gone from the list");
+    }
+
+    /// Several at once: one panel, the others in line; a row brings its own to the front.
+    static async Task CaptchaLineAsync(string pictures, Action<bool, string> check)
+    {
+        string scratch = Path.Combine(Path.GetTempPath(), "pathweft-captcha-" + Guid.NewGuid().ToString("N"));
+        var calls = new List<string>();
+        var client = new DownloadsClient(scratch)
+        {
+            ResolverOverrideForVerification = (method, args) =>
+            {
+                calls.Add(method + " " + System.Text.Json.JsonSerializer.Serialize(args));
+                return Task.FromResult(System.Text.Json.JsonDocument.Parse("""{ "accepted": true }""").RootElement.Clone());
+            }
+        };
+        CaptchaAsk Ask(int n) => new($"cap-{n}", $"job-{n}", "Fixture host", $"file {n}.bin", "image", null, $"https://{AskingHost}/f/{n}", null, false, AskedPicture);
+        int finished = 0;
+        var panel = new CaptchaPanel(() => client, () => finished++);
+        var window = new System.Windows.Window { Width = 900, Height = 600, Content = new Grid { Children = { panel } } };
+        HiddenTrialPresentation.Prepare(window);
+        window.Show();
+        try
+        {
+            panel.Show([Ask(1), Ask(2), Ask(3)]);
+            await Picture(window, Path.Combine(pictures, "downloads-captcha.png"));
+            bool first = panel.Shown?.Id == "cap-1" && panel.TitleForVerification == "Fixture host · file 1.bin · 2 more" && panel.ActualWidth is > 300 and < 500;
+            bool fetched = panel.ShowJob("job-3") && panel.Shown?.Id == "cap-3" && !panel.ShowJob("job-9");
+            await panel.SettleAsync("x");
+            bool next = panel.Shown?.Id == "cap-1";
+            panel.Show([Ask(1), Ask(2), Ask(3)]); // the service still lists the one just answered
+            bool kept = panel.TitleForVerification == "Fixture host · file 1.bin · 1 more";
+            panel.Show([Ask(2)]);
+            bool gone = panel.Shown?.Id == "cap-2";
+            await panel.SettleAsync(null);
+            check(first && fetched && next && kept && gone && panel.Shown == null && panel.Visibility == System.Windows.Visibility.Collapsed && finished == 2
+                && calls.SequenceEqual(["pathweft.captchaAnswer {\"id\":\"cap-3\",\"answer\":\"x\"}", "pathweft.captchaCancel {\"id\":\"cap-2\"}"]),
+                $"HOST-05 several CAPTCHAs wait in line in one panel: {first} {fetched} {next} {kept} {gone} {finished} {string.Join("; ", calls)}");
+        }
+        finally { window.Close(); }
+    }
+
+    static void CaptchaPages(Action<bool, string> check)
+    {
+        CaptchaAsk Ask(string kind, string key = "10000000-ffff-ffff-ffff-000000000001", string page = "https://captcha-fixture.example/f/1?a=b#c", string action = null, bool invisible = false) => new("c", "j", "Fixture host", "f", kind, key, page, action, invisible, null);
+        string v2 = CaptchaPage.Html(Ask("recaptcha2")), v3 = CaptchaPage.Html(Ask("recaptcha3", action: "download")), h = CaptchaPage.Html(Ask("hcaptcha", invisible: true)), t = CaptchaPage.Html(Ask("turnstile", action: "get"));
+        check(v2.Contains("class=\"g-recaptcha\"") && !v2.Contains("id=\"go\" disabled") && v3.Contains("action: \"download\"") && v3.Contains("id=\"go\" disabled") && h.Contains("data-size=\"invisible\"") && h.Contains("id=\"go\" disabled") && t.Contains("data-action=\"get\"")
+            && CaptchaPage.Address(Ask("hcaptcha").Page) == "https://captcha-fixture.example/f/1?a=b",
+            "HOST-05 each kind has its box, at the host's own address, and one without a box waits for Continue");
+        check(CaptchaPage.Html(Ask("other")) == null && CaptchaPage.Html(Ask("recaptcha2", key: "\"><script>")) == null && CaptchaPage.Html(Ask("recaptcha2", page: "file:///x")) == null && !CaptchaPage.Html(Ask("turnstile", action: "\"><script>")).Contains("\"><script>"),
+            "HOST-05 a key, address or kind that is none is refused, so a host page cannot put its own code in the panel");
+    }
+}
+#endif

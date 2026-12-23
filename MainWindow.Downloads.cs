@@ -61,10 +61,23 @@ public partial class MainWindow
     {
         if (grabWait != null) return;
         grabEvent = new EventWaitHandle(false, EventResetMode.AutoReset, client.GrabEventName);
-        grabWait = ThreadPool.RegisterWaitForSingleObject(grabEvent, (_, _) => Dispatcher.BeginInvoke(() => _ = ShowGrabbedAsync(client)), null, -1, false);
+        grabWait = ThreadPool.RegisterWaitForSingleObject(grabEvent, (_, _) => Dispatcher.BeginInvoke(() => { _ = ShowGrabbedAsync(client); _ = TellCaptchasAsync(client); }), null, -1, false);
         Closed += (_, _) => { grabWait.Unregister(null); grabEvent.Dispose(); };
         if (client.Enabled && client.ReadSettings().ClickNLoad.Enabled) _ = ShowGrabbedAsync(client); // sent while Pathweft was closed
         DownloadUnpack.StartShared(client, this);
+    }
+
+    readonly HashSet<string> captchasTold = new(StringComparer.Ordinal);
+
+    /// HOST-05: a host asks for a CAPTCHA. The open Downloads view shows it; elsewhere a notice says so.
+    async Task TellCaptchasAsync(DownloadsClient client)
+    {
+        if (!client.Enabled) return;
+        var asks = await client.CaptchasAsync();
+        captchasTold.RemoveWhere(id => asks.All(a => a.Id != id));
+        foreach (var ask in asks)
+            if (captchasTold.Add(ask.Id) && !PerformancePanel.DownloadsInView)
+                Notices.ScreenNotice.Show("downloads", ask.Host, "Asks for a CAPTCHA: Network, Downloads");
     }
 
     async Task ShowGrabbedAsync(DownloadsClient client)

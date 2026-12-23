@@ -115,6 +115,7 @@ internal sealed partial class DownloadsSettingsView : StackPanel
         BuildBitTorrentSection();
         BuildConnectionSection();
         BuildLinksSection();
+        BuildHostsSection();
         BuildSitesSection();
         BuildUnpackSection();
         BuildAgentSection();
@@ -132,7 +133,7 @@ internal sealed partial class DownloadsSettingsView : StackPanel
     /// Reads service state (and optionally engine option catalogue) without overwriting fields being edited.
     internal async Task RefreshStateAsync(bool loadCatalogue = false)
     {
-        bool on = Client.Enabled;
+        bool on = Client.Enabled, running = false;
         var chips = new List<SettingsWindow.ServiceChip>();
         restartButton.Visibility = Visibility.Collapsed;
         if (!on)
@@ -142,7 +143,7 @@ internal sealed partial class DownloadsSettingsView : StackPanel
         }
         else
         {
-            bool alive = await Client.IsAliveAsync();
+            bool alive = running = await Client.IsAliveAsync();
             var rpc = Client.ReadRpcInfo();
             chips.Add(new(alive ? "Running" : "Stopped", Tone(alive ? "Accent" : "RiskHigh")));
             if (alive && rpc is { Engine.Length: > 0 }) chips.Add(new(rpc.Value.Engine, null));
@@ -192,6 +193,7 @@ internal sealed partial class DownloadsSettingsView : StackPanel
         if (!string.IsNullOrEmpty(Client.DamagedSettingsNotice)) chips.Add(new(Client.DamagedSettingsNotice, Tone("RiskCaution")));
         if (!string.IsNullOrEmpty(problem)) chips.Add(new(problem, Tone("RiskHigh")));
         stateChips.ItemsSource = chips;
+        if (loadCatalogue || running != hostsUpdate.IsEnabled) await ShowHostsAsync(running);
     }
 
     void SetCatalogue(EngineOption[] options)

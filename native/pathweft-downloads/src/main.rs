@@ -403,7 +403,9 @@ async fn start_links(
 ) -> Result<(u16, Vec<tokio::task::JoinHandle<()>>), String> {
     resolver::ext::init(downloads_dir);
     let links = Links::new(rpc.clone(), clients, Arc::clone(settings), downloads_dir, Arc::clone(owned));
-    let api = server::Api::new(secret, Arc::clone(&links), state, win::derive_grab_event_name(profile));
+    let event = win::derive_grab_event_name(profile);
+    let _ = links.ask_event.set(event.clone());
+    let api = server::Api::new(secret, Arc::clone(&links), state, event);
     let (port, server) = server::serve(Arc::clone(&api), shutdown_rx.clone()).await?;
     let click = tokio::spawn(server::click_n_load_port(api, Arc::clone(settings), shutdown_rx.clone()));
     let daily = spawn_daily_host_updater(Arc::clone(&links), Arc::clone(settings), shutdown_rx.clone());

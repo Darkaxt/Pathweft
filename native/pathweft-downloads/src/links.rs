@@ -168,6 +168,8 @@ pub struct Links {
     in_flight: Mutex<HashMap<String, watch::Sender<bool>>>,
     /// Pending user CAPTCHAs (HOST-05).
     captchas: Mutex<Vec<PendingCaptcha>>,
+    /// The event of Pathweft's window, set when a CAPTCHA waits.
+    pub(crate) ask_event: std::sync::OnceLock<String>,
     wake: Notify,
 }
 
@@ -215,7 +217,7 @@ impl Links {
             }),
             Err(_) => Store::default(),
         };
-        let links = Self { rpc, clients, settings, dir: downloads_dir.to_path_buf(), owned, store: Mutex::new(store), hosters: Mutex::default(), again: Mutex::default(), started_gids: Mutex::default(), in_flight: Mutex::default(), captchas: Mutex::default(), wake: Notify::new() };
+        let links = Self { rpc, clients, settings, dir: downloads_dir.to_path_buf(), owned, store: Mutex::new(store), hosters: Mutex::default(), again: Mutex::default(), started_gids: Mutex::default(), in_flight: Mutex::default(), captchas: Mutex::default(), ask_event: std::sync::OnceLock::new(), wake: Notify::new() };
         links.share_owned();
         Arc::new(links)
     }
