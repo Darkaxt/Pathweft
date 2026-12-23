@@ -13,6 +13,7 @@ internal static class ThermalsSettings
     internal static string FilePath => Path.Combine(Settings.Dir, FileName);
     static readonly object gate = new();
     internal const string FnHoldKey = "fnhold", LightScreenKey = "lightscreen", KeyLayoutKey = "keylayout", BoostFloorKey = "boostfloor", BoostTargetKey = "boosttarget", BoostWhiteKey = "boostwhite", BoostBrightKey = "boostbright";
+    internal const string HwinfoKey = "hwinfo", BatterySinceStartKey = "batterysincestart", WarrantyStartKey = "warrantystart", WarrantyEndKey = "warrantyend";
 
     internal static readonly string[] DefaultMetrics = ["cpu.temp", "cpu.load", "gpu.temp", "gpu.load", "cooler.speed"];
 
@@ -32,7 +33,9 @@ internal static class ThermalsSettings
         // LN-14: an effect shows the screen's colours, so the helper reads them; the stronger colours' values (the toolkit's defaults).
         bool LightScreen = false, int BoostFloor = 20, int BoostTarget = 80, int BoostWhite = 224, int BoostBright = 50,
         // LN-12: ansi, iso or jis as chosen by hand; empty follows the keyboard.
-        string KeyLayout = "")
+        string KeyLayout = "",
+        // LN-23..LN-25: battery on-battery-since switch, cached warranty dates (never the serial number), HWiNFO sensors.
+        bool BatterySinceStart = false, string WarrantyStart = "", string WarrantyEnd = "", bool Hwinfo = false)
     {
         internal (int Warn, int Hot)? Thresholds(string metric) => metric switch
         {
@@ -67,7 +70,11 @@ internal static class ThermalsSettings
             Bool("rtsscustom", false), Int("rtssx", 0, -1000, 1000), Int("rtssy", 0, -1000, 1000), Bool("cooleraccent", false),
             map.TryGetValue(FnHoldKey, out var hold) ? string.Join(",", new[] { "ctrl", "shift", "alt" }.Intersect(hold.Split(',', StringSplitOptions.TrimEntries))) : "",
             Bool(LightScreenKey, false), Int(BoostFloorKey, 20, 0, 254), Int(BoostTargetKey, 80, 1, 255), Int(BoostWhiteKey, 224, 0, 255), Int(BoostBrightKey, 50, 0, 100),
-            map.TryGetValue(KeyLayoutKey, out var layout) && layout is "ansi" or "iso" or "jis" ? layout : "");
+            map.TryGetValue(KeyLayoutKey, out var layout) && layout is "ansi" or "iso" or "jis" ? layout : "",
+            Bool(BatterySinceStartKey, false),
+            map.TryGetValue(WarrantyStartKey, out var ws) ? ws : "",
+            map.TryGetValue(WarrantyEndKey, out var we) ? we : "",
+            Bool(HwinfoKey, false));
         // THRM normalizeHotkeyConfig: a shortcut that doesn't parse goes back to its default.
         string Shortcut(string name, string fallback) => map.TryGetValue(name, out var s) && CoolerHotkeys.Parse(s) != null ? s : fallback;
     }
