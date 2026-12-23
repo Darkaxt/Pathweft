@@ -9,7 +9,7 @@ use regex::Regex;
 use async_trait::async_trait;
 use rquickjs::function::Async;
 use rquickjs::{AsyncContext, AsyncRuntime, CatchResultExt, CaughtError, Ctx, Function, Object, Promise, Value};
-use serde::{Deserialize, Serialize};
+use serde::Deserialize;
 use serde_json::{Map, Value as Json, json};
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -495,8 +495,7 @@ async fn run_call_inner(
         _ => return Err(Refusal::Other("Invalid script call".into())),
     };
 
-    let result_str = ctx
-        .async_with(async |ctx| -> Result<String, Refusal> {
+    let result: Result<String, Refusal> = rquickjs::async_with!(ctx => |ctx| {
             install_helpers(
                 &ctx,
                 Some(web),
@@ -532,9 +531,9 @@ async fn run_call_inner(
                 .map_err(|e| caught_to_refusal(&ctx, e, &clock))?;
             Ok(out)
         })
-        .await?;
+        .await;
 
-    serde_json::from_str(&result_str)
+    serde_json::from_str(&result?)
         .map_err(|e| Refusal::Other(format!("{host_name} returned unreadable data: {e}")))
 }
 
