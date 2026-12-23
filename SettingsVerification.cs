@@ -114,6 +114,27 @@ public partial class MainWindow
             check(settings.CurrentPage == SettingsWindow.SettingsPage.Browsing && ReferenceEquals(settings.LastHighlightedForVerification, settings.HiddenBox),
                 "SETTINGS-02: choosing a result opens its page and marks the control");
 
+            settings.SettingsSearchBox.Text = "row height";
+            await Settle(settings);
+            var rowHeightHits = settings.SearchResultsForVerification;
+            check(rowHeightHits.Any(h => h.Page == SettingsWindow.SettingsPage.Layout),
+                "SETTINGS-02: searching a plain row label ('row height') finds the Layout page");
+
+            settings.SettingsSearchBox.Text = "RTSS refresh rate";
+            await Settle(settings);
+            var hiddenHits = settings.SearchResultsForVerification;
+            var hiddenHit = hiddenHits.FirstOrDefault(h => h.Page == SettingsWindow.SettingsPage.Thermals);
+            check(hiddenHit != null, "SETTINGS-02: searching a hidden setting under an off switch finds it on Thermals");
+            if (hiddenHit != null)
+            {
+                settings.OpenSearchResult(hiddenHit);
+                await Settle(settings);
+                await Task.Delay(50);
+                await Settle(settings);
+                check(settings.LastHighlightedForVerification is CheckBox cb && (cb.Content as string) == "RTSS on-screen display",
+                    "SETTINGS-02: choosing a hidden setting marks the switch that reveals it");
+            }
+
             settings.SettingsSearchBox.Text = "zzzzno-such-setting-xyz";
             await Settle(settings);
             check(settings.SettingsSearchEmpty.Visibility == Visibility.Visible && settings.SearchResultsForVerification.Count == 0,

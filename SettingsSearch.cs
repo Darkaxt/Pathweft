@@ -21,11 +21,12 @@ public partial class SettingsWindow
         public string PageTitle { get; init; }
         public string Tooltip { get; init; }
         public FrameworkElement Element { get; init; }
-        public string Searchable { get; init; }
+        public string Searchable { get; set; }
         public string Location => string.IsNullOrEmpty(Heading) ? PageTitle : $"{PageTitle} · {Heading}";
     }
 
     List<SearchEntry> searchIndex;
+    bool latePagesBuilt;
     Adorner activeHighlight;
     AdornerLayer activeHighlightLayer;
 
@@ -73,7 +74,7 @@ public partial class SettingsWindow
             SettingsSearchResults.ItemsSource = null;
             return;
         }
-        if (searchIndex == null) BuildSearchIndex();
+        BuildSearchIndex();
         var words = query.Split(' ', StringSplitOptions.RemoveEmptyEntries);
         var compare = CultureInfo.CurrentCulture.CompareInfo;
         const CompareOptions opts = CompareOptions.IgnoreCase | CompareOptions.IgnoreNonSpace;
@@ -99,22 +100,22 @@ public partial class SettingsWindow
         if (SettingsSearchResults.SelectedItem is SearchEntry entry) OpenSearchResult(entry);
     }
 
-    internal void InvalidateSearchIndex() => searchIndex = null;
-
     void BuildSearchIndex()
     {
-        EnsureLatePagesBuilt();
+        if (!latePagesBuilt) { EnsureLatePagesBuilt(); latePagesBuilt = true; }
+        var hintStyle = TryFindResource("Hint") as Style;
         searchIndex = [];
         foreach (var page in pageEntries)
         {
             if (!page.Visible) continue;
             string currentHeading = "";
+            SearchEntry lastEntry = null;
             var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-            WalkLogical(page.Card, page, ref currentHeading, seen);
+            WalkLogical(page.Card, page, hintStyle, ref currentHeading, ref lastEntry, seen);
         }
     }
 
-    void WalkLogical(DependencyObject node, SettingsPageEntry page, ref string heading, HashSet<string> seen)
+    void WalkLogical(DependencyObject node, SettingsPageEntry page, Style hintStyle, ref string heading, ref SearchEntry lastEntry, HashSet<string> seen)
     {
         if (node == null) return;
         if (node is FrameworkElement fe)
@@ -125,34 +126,38 @@ public partial class SettingsWindow
                 string t = tb.Text?.Trim() ?? "";
                 if (t.Length > 0)
                 {
-                    if (tb.FontWeight == FontWeights.SemiBold && t != page.Title)
+                    if (hintStyle != null && ReferenceEquals(tb.Style, hintStyle))
+                    {
+                        if (lastEntry != null) lastEntry.Searchable += " " + t;
+                    }
+                    else if (tb.FontWeight == FontWeights.SemiBold && t != page.Title)
                         heading = t;
-                    else if (tip.Length > 0 && seen.Add(t + "|" + heading))
-                        AddEntry(t, heading, page, tip, fe);
+                    else if (string.IsNullOrEmpty(tb.Name) && t.Length <= 60 && t != page.Title && seen.Add(t + "|" + heading))
+                        lastEntry = AddEntry(t, heading, page, tip, tb);
                 }
             }
             else if (fe is CheckBox cb)
             {
                 string label = ExtractLabel(cb.Content, cb);
                 if (label.Length > 0 && seen.Add(label + "|" + heading))
-                    AddEntry(label, heading, page, tip, cb);
+                    lastEntry = AddEntry(label, heading, page, tip, cb);
             }
             else if (fe is Button btn)
             {
                 string label = ExtractLabel(btn.Content, btn);
                 if (label.Length > 0 && label != "Reset" && seen.Add(label + "|" + heading))
-                    AddEntry(label, heading, page, tip, btn);
+                    lastEntry = AddEntry(label, heading, page, tip, btn);
             }
             else if (fe is ComboBox or Slider or TextBox or PasswordBox)
             {
                 string label = AutomationProperties.GetName(fe)?.Trim() ?? "";
                 if (label.Length > 0 && seen.Add(label + "|" + heading))
-                    AddEntry(label, heading, page, tip, fe);
+                    lastEntry = AddEntry(label, heading, page, tip, fe);
             }
         }
         foreach (var child in LogicalTreeHelper.GetChildren(node))
             if (child is DependencyObject dep)
-                WalkLogical(dep, page, ref heading, seen);
+                WalkLogical(dep, page, hintStyle, ref heading, ref lastEntry, seen);
     }
 
     static string ExtractLabel(object content, DependencyObject fe)
@@ -162,9 +167,9 @@ public partial class SettingsWindow
         return AutomationProperties.GetName(fe)?.Trim() ?? "";
     }
 
-    void AddEntry(string text, string heading, SettingsPageEntry page, string tooltip, FrameworkElement element)
+    SearchEntry AddEntry(string text, string heading, SettingsPageEntry page, string tooltip, FrameworkElement element)
     {
-        searchIndex.Add(new SearchEntry
+        var entry = new SearchEntry
         {
             Text = text,
             Heading = heading,
@@ -173,7 +178,9 @@ public partial class SettingsWindow
             Tooltip = tooltip,
             Element = element,
             Searchable = $"{text} {heading} {page.Title} {tooltip}",
-        });
+        };
+        searchIndex.Add(entry);
+        return entry;
     }
 
     internal void OpenSearchResult(SearchEntry entry)
