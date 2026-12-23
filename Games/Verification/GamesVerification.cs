@@ -177,7 +177,12 @@ public partial class MainWindow
             check(session.ModuleId == "archive" && GameTexts(body.Content).Contains("Orbit Example") && GameParts<TreeView>((DependencyObject)body.Content).Any(t => t.Items.Count == 3),
                 $"GAME-06: a {type} with one game shows that game above its tree");
         }
-        LoosePicture((FrameworkElement)body.Content, 360, "game-archive");
+        var above = (FrameworkElement)body.Content; var tree = GameParts<TreeView>(above).Single();
+        PreviewBody.Content = null; body.Content = null; // laid out by itself, in the size of a small preview
+        for (int i = 0; i < 2; i++) { above.Measure(new Size(300, 290)); above.Arrange(new Rect(0, 0, 300, 290)); above.UpdateLayout(); }
+        check(tree.ActualHeight >= 100, $"GAME-06: in a small preview the archive's tree keeps its room ({tree.ActualHeight:0})");
+        LaptopPicture(above, 300, 290, "game-archive");
+        PreviewBody.Content = body;
         await Show(Pack("two.7z", ("a.3dsx", SampleGame3ds("Orbit Example")), ("b.3dsx", SampleGame3ds("Second Example"))));
         check(body.Content is TreeView, "GAME-06: an archive with several games shows its tree alone");
         await Show(Pack("none.zip", ("readme.txt", text)));

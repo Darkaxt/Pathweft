@@ -25,12 +25,13 @@ internal sealed class GameViewer(Entry entry) : IViewer
     }
     public void Cleanup() { }
 
-    internal static StackPanel Card(GameInfo game, BitmapSource picture, long size)
+    /// brief: above an archive's tree, with a smaller picture.
+    internal static StackPanel Card(GameInfo game, BitmapSource picture, long size, bool brief = false)
     {
         var card = new StackPanel();
         if (picture != null)
         {
-            var image = new Image { Source = GamePictures.Fit(picture, picture.PixelWidth > picture.PixelHeight ? 288 : 144), Stretch = Stretch.Uniform, StretchDirection = StretchDirection.DownOnly, MaxHeight = 200, Margin = new(16, 16, 16, 0) };
+            var image = new Image { Source = GamePictures.Fit(picture, (picture.PixelWidth > picture.PixelHeight ? 288 : 144) / (brief ? 3 : 1)), Stretch = Stretch.Uniform, StretchDirection = StretchDirection.DownOnly, MaxHeight = 200, Margin = new(16, 16, 16, 0) };
             AutomationProperties.SetName(image, "Picture of the game");
             card.Children.Add(image);
         }
@@ -41,11 +42,13 @@ internal sealed class GameViewer(Entry entry) : IViewer
             card.Children.Add(title);
         }
         var chips = new WrapPanel { HorizontalAlignment = HorizontalAlignment.Center, Margin = new(16, 10, 16, 0) };
-        chips.Children.Add(PerformanceDetailBar.Chip(game.Console, "Accent"));
+        var console = PerformanceDetailBar.Chip(game.Console, "Accent");
+        console.Margin = new(3, 0, 3, 0);
+        chips.Children.Add(console);
         if (game.Encrypted)
         {
             var locked = PerformanceDetailBar.Chip("Encrypted", "Muted");
-            locked.Margin = new(6, 0, 0, 0);
+            locked.Margin = new(3, 0, 3, 0);
             locked.ToolTip = "The rest of this file can only be read with the console's keys.";
             chips.Children.Add(locked);
         }
@@ -66,8 +69,9 @@ internal sealed class GameViewer(Entry entry) : IViewer
         {
             entry = await PreviewThread.Run(() => GameInArchive.Find(archive), context.Token);
             if (entry == null) return false;
-            var place = new ContentControl { Focusable = false };
+            var place = new ScrollViewer { Focusable = false, VerticalScrollBarVisibility = ScrollBarVisibility.Auto, HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled };
             var panel = new DockPanel();
+            panel.SizeChanged += (_, _) => place.MaxHeight = panel.ActualHeight * 0.6; // the tree keeps its room in a small preview
             DockPanel.SetDock(place, Dock.Top);
             panel.Children.Add(place); panel.Children.Add(tree);
             context.ViewerContent = panel;
@@ -76,7 +80,7 @@ internal sealed class GameViewer(Entry entry) : IViewer
                 var found = GameInArchive.Read(archive, entry, context.Token);
                 return (found, GamePictures.Bitmap(found?.Banner ?? found?.Icon));
             }, context.Token);
-            if (game != null && context.IsCurrent) place.Content = Card(game, picture, entry.Size);
+            if (game != null && context.IsCurrent) place.Content = Card(game, picture, entry.Size, brief: true);
             return true;
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { return entry != null; } // the tree is still the answer

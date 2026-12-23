@@ -61,7 +61,7 @@ internal static class GamePictures
         if (entry.IsDir || entry.IsUp || !GameFiles.MayHavePicture(entry.Name) || entry.Size == 0) return null;
         string key = $"{entry.Path}|{entry.Modified.Ticks}|{entry.Size}|{size}";
         if (known.TryGetValue(key, out var picture)) return picture;
-        if (!System.IO.Path.IsPathFullyQualified(entry.Path) || PaneView.ArchiveOf(entry.Path) != null) return null;
+        if (!System.IO.Path.IsPathFullyQualified(entry.Path) || PaneView.ArchiveOf(System.IO.Path.GetDirectoryName(entry.Path)) != null) return null; // inside an archive; a disc image itself is one too
         if (CloudVolumes.OnlineOnly(entry.Path, entry.Attributes)) return null; // CORE-51: nothing is downloaded for a list
         try
         {

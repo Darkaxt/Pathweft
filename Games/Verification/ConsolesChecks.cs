@@ -232,7 +232,7 @@ internal static class ConsolesChecks
         BinaryPrimitives.WriteUInt32LittleEndian(bps.AsSpan(12), 0x9ABCDEF0);
         var bpsInfo = fmt.Read(Mem(bps), "test.bps");
         check(bpsInfo is not null && bpsInfo.Console == "BPS patch" &&
-              Row(bpsInfo, "Source size") == "100 B" && Row(bpsInfo, "Target size") == "200 B" &&
+              Row(bpsInfo, "Source size") == "100 bytes" && Row(bpsInfo, "Target size") == "200 bytes" &&
               Row(bpsInfo, "Source CRC-32") == "12345678" && Row(bpsInfo, "Target CRC-32") == "9ABCDEF0", "Patch: good BPS");
         // Cut off BPS
         check(fmt.Read(Mem(bps[..10]), "cut.bps") is null, "Patch: cut off BPS");

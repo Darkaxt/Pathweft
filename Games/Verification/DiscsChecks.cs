@@ -52,21 +52,22 @@ internal static class DiscsChecks
         byte[] gb0 = gczDisc.Take(0, 4);
         check(gb0 is not null && gb0[0] == 0x5A && gczTrack.MaxOffsetRead <= 56 + z0.Length, "GczReader reads only needed block");
 
-        // 3. WbfsReader: 2 WBFS sectors (2 MB each? use 32 KB = shift 15 for compact in-memory test).
-        var wbfs = new byte[3 * 0x8000];
+        // 3. WbfsReader: 2 WBFS sectors of 2 MB, as real files have.
+        const int Sector = 2 << 20;
+        var wbfs = new byte[2 * Sector + 0x100];
         Encoding.ASCII.GetBytes("WBFS").CopyTo(wbfs, 0);
         BinaryPrimitives.WriteUInt32BigEndian(wbfs.AsSpan(4), (uint)(wbfs.Length / 512));
         wbfs[8] = 9;  // hd_sec_sz = 512
-        wbfs[9] = 15; // wbfs_sec_sz = 32768
+        wbfs[9] = 21; // wbfs_sec_sz = 2 MB
         wbfs[12] = 1; // disc 0 present
         // disc_info at offset 512; wlba_table at 512 + 0x100
         BinaryPrimitives.WriteUInt16BigEndian(wbfs.AsSpan(512 + 0x100), 1);     // block 0 -> phys 1
         BinaryPrimitives.WriteUInt16BigEndian(wbfs.AsSpan(512 + 0x102), 2);     // block 1 -> phys 2
-        wbfs[0x8000] = 0x77; wbfs[0x10000] = 0x88;
+        wbfs[Sector] = 0x77; wbfs[2 * Sector] = 0x88;
         var wbfsTrack = new CountingBytes(wbfs);
         GameBytes wbfsDisc = DiscImages.Open(wbfsTrack);
         byte[] wb0 = wbfsDisc.Take(0, 4);
-        check(wb0 is not null && wb0[0] == 0x77 && wbfsTrack.MaxOffsetRead <= 0x10000, "WbfsReader reads only needed block");
+        check(wb0 is not null && wb0[0] == 0x77 && wbfsTrack.MaxOffsetRead <= 2 * Sector, "WbfsReader reads only needed block");
 
         // 4. WuxReader: 2 sectors (256 bytes each).
         var wux = new byte[256 + 2 * 256];
