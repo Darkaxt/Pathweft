@@ -272,13 +272,13 @@ public partial class MainWindow
         await t.Change(s => { s["tools"] = new JsonArray(); s["wmi"]["GetSmartFanMode"] = 2; });
         var outside = await t.Preset(new { action = "apply" });
         check(outside.Outcome == "refused" && outside.Info.PresetState == "outside_custom", "LN-03 a preset is not written outside Custom mode: " + outside.Message);
-        // The toolkit's file, with its older name for the burst time and levels below Pathweft's lowest.
+        // The toolkit's file, with its older name for the burst time, a power above the range and fan levels below the platform's lowest.
         string toolkit = "{\"ActivePresetId\":\"b\",\"Presets\":{\"a\":{\"Name\":\"Second\",\"CPULongTermPowerLimit\":{\"Value\":45}},\"b\":{\"Name\":\"Test\",\"CPULongTermPowerLimit\":{\"Value\":65,\"Min\":0,\"Max\":500},\"CPUPL1Tau\":{\"Value\":20},"
             + "\"GPUConfigurableTGP\":{\"Value\":150},\"CPUPeakPowerLimit\":null,\"FanTable\":{\"FSS0\":0,\"FSS1\":2,\"FSS2\":3,\"FSS3\":4,\"FSS4\":5,\"FSS5\":6,\"FSS6\":7,\"FSS7\":8,\"FSS8\":9,\"FSS9\":10},\"FanFullSpeed\":true}}}";
         var imported = await t.Preset(new { action = "import", text = toolkit });
         var names = imported.Info.Config.Presets;
-        check(imported.Outcome == "saved" && names.Select(x => x.Name).SequenceEqual(["Test", "Test 2", "Second"]) && names[1] is { FullSpeed: true } two && two.Values["cpu_long"] == 65 && two.Values["cpu_tau"] == 20 && two.Values["gpu_tgp"] == 90
-            && two.FanTable.SequenceEqual([1, 2, 3, 4, 5, 6, 7, 8, 9, 10]), "LN-03 the toolkit's presets are imported within the firmware's ranges, the active one first: " + string.Join(", ", names.Select(x => x.Name)));
+        check(imported.Outcome == "saved" && names.Select(x => x.Name).SequenceEqual(["Test", "Test 2", "Second"]) && names[1] is { FullSpeed: true } two && two.Values["cpu_long"] == 65 && two.Values["cpu_tau"] == 20 && !two.Values.ContainsKey("gpu_tgp")
+            && two.FanTable == null && imported.Message.Contains("gpu_tgp=150") && imported.Message.Contains("fan table"), "MODE-02 the toolkit's presets are imported, the active one first; what the firmware does not allow is named and left out: " + imported.Message);
         var broken = await t.Preset(new { action = "import", text = "{" });
         await t.Preset(new { action = "choose", id = names[2].Id });
         var deleted = await t.Preset(new { action = "delete", id = names[2].Id });
