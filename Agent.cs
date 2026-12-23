@@ -80,7 +80,7 @@ public static class Agent
     }
     /// Whether the helper has anything to do: Win+E, the Start menu, the taskbar thermals readout or its alerts.
     internal static bool IsRunningHere => stop != null;
-    internal static bool Wanted=>Settings.TakeWinE||Settings.OwnStartMenu||Thermals.ThermalsSettings.Read() is {Readout:true} or {Alerts:true} or {CoolerHotkeys:true} or {Rtss:true} or {Hwinfo:true} or {CoolerAccent:true} or {FnHold.Length:>0} or {LightScreen:true} or {KeepAwake:true} or {SyncBrightness:true} or {GameBalance:true}||Overlay.OsdSettings.Read().Enabled||Automations.AutomationHost.Wanted||Thermals.SpecialKeyStore.Read().On||Macros.MacroStore.Read().On||Notices.NoticeSettings.Read().On;
+    internal static bool Wanted=>Settings.TakeWinE||Settings.OwnStartMenu||Thermals.ThermalsSettings.Read() is {Readout:true} or {Alerts:true} or {CoolerHotkeys:true} or {Rtss:true} or {Hwinfo:true} or {CoolerAccent:true} or {FnHold.Length:>0} or {LightScreen:true} or {KeepAwake:true} or {SyncBrightness:true} or {GameBalance:true}||Overlay.OsdSettings.Read().Enabled||Automations.AutomationHost.Wanted||Thermals.SpecialKeyStore.Read().On||Macros.MacroStore.Read().On||Notices.NoticeSettings.Read().On||Tuning.ModePlansHost.Wanted||Tuning.GraphicsTuneHost.Wanted;
     /// THERM-06: the readout menu's "Start with Windows" is the helper's own sign-in entry (no UAC prompt).
     internal static bool StartsWithWindows=>OwnsStartup;
     internal static void SetStartsWithWindows(bool on)
@@ -223,6 +223,9 @@ public static class Agent
         Thermals.LaptopFnHold.Use(thermals.FnHold);
         Thermals.LightScreen.Use(thermals.LightScreen); // LN-14
         GraphicsCards.KeepAwakeHost.Use(thermals); // GPU-03
+        Tuning.ModePlansHost.Use(Tuning.ModePlansHost.Wanted); // TUNE-02
+        var planWatcher = new Thermals.ThermalsSettingsWatcher(() => Tuning.ModePlansHost.Use(Tuning.ModePlansHost.Wanted), "power-plans.json");
+        Tuning.GraphicsTuneHost.Start(); // TUNE-04: idle until something is asked or kept
         Thermals.GameBalance.Use(thermals.GameBalance); // MODE-01
         Automations.BrightnessSync.Use(thermals.SyncBrightness); // MODE-04
         if(startMenu)
@@ -274,6 +277,9 @@ public static class Agent
             Macros.MacroPlayer.Stop();
             if(hookThread!=null){PostThreadMessage(hookThreadId,0x12,IntPtr.Zero,IntPtr.Zero);hookThread.Join(2000);} // WM_QUIT: unhooked on their thread
             accentWatcher.Dispose();
+            planWatcher.Dispose();
+            Tuning.ModePlansHost.Use(false);
+            Tuning.GraphicsTuneHost.Stop(); // a trial goes back
             soundMuteWatch.Dispose();
             Notices.ScreenNotice.Stop();
             Thermals.SpecialKeys.Stop();
@@ -340,7 +346,7 @@ public static class Agent
         input[0].key=input[1].key=0xe8;input[1].flags=2;
         SendInput(2,input,Marshal.SizeOf<INPUT>());
     }
-    static void Log(string state)
+    internal static void Log(string state)
     {
         try
         {

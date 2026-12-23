@@ -24,6 +24,8 @@ internal sealed partial class LaptopView
     readonly Dictionary<string, (Slider Slider, TextBlock Text, LaptopLimitInfo Limit)> limitSliders = [];
     readonly FanTableChart fanTable = new() { Height = 170, Margin = new(0, 4, 0, 0) };
     readonly StackPanel presetBody = new();
+    readonly Border presetPlan = new();
+    string presetPlanFor;
     StackPanel presetCard;
     string limitShape, shownPreset, draftId, draftName, draftBaseStamp;
     bool presetDirty;
@@ -63,7 +65,7 @@ internal sealed partial class LaptopView
         add.Click += (_, _) => _ = NewPreset(null);
         copy.Click += (_, _) => _ = NewPreset(Edited());
         rename.Click += (_, _) => _ = RenamePreset();
-        remove.Click += (_, _) => { if (Shown is { } p && Choose($"Delete the preset \"{p.Name}\"?", "The laptop keeps the values it has now.", "Delete", "Cancel") == 0) { presetDirty = false; draftId = null; _ = Preset(new { action = "delete", id = p.Id }); } };
+        remove.Click += (_, _) => { if (Shown is { } p && Choose($"Delete the preset \"{p.Name}\"?", "The laptop keeps the values it has now.", "Delete", "Cancel") == 0) { presetDirty = false; draftId = null; _ = DeletePreset(p.Id); } };
         importToolkit.Click += (_, _) => _ = ImportPresets();
         Switched(keep, "keep_preset");
         AutomationProperties.SetName(fullSpeed, "Fans at full speed");
@@ -85,7 +87,7 @@ internal sealed partial class LaptopView
         presetExtras.Children.Add(startFromBox);
         presetExtras.Children.Add(resetFans);
         AutomationProperties.SetName(presetState, "Preset state");
-        presetBody.Children.Add(limitRows); presetBody.Children.Add(presetExtras); presetBody.Children.Add(fullSpeed); presetBody.Children.Add(fanTable);
+        presetBody.Children.Add(limitRows); presetBody.Children.Add(presetPlan); presetBody.Children.Add(presetExtras); presetBody.Children.Add(fullSpeed); presetBody.Children.Add(fanTable);
         var panel = new StackPanel();
         panel.Children.Add(tools); panel.Children.Add(keep); panel.Children.Add(presetState); panel.Children.Add(presetBody);
         presetCard = Section("Custom mode", panel);
@@ -189,6 +191,11 @@ internal sealed partial class LaptopView
             fanTable.Set(preset.FanTable ?? info.FanTable ?? [1, 2, 3, 4, 5, 6, 7, 8, 9, 10], info.FanMinimum, info.Fans);
             fanTable.IsEnabled = !preset.FullSpeed;
         }
+        if (presetPlanFor != draftId)
+        {
+            presetPlanFor = draftId;
+            presetPlan.Child = draftId == null ? null : modePlans.CreatePresetPlanRow(draftId);
+        }
         fanTable.Visibility = info.Fans.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
         fullSpeed.Visibility = info.FullSpeed != null ? Visibility.Visible : Visibility.Collapsed;
         PresetButtons();
@@ -227,6 +234,11 @@ internal sealed partial class LaptopView
     LaptopPresetInfo Edited() => new(draftId ?? Shown?.Id, draftName ?? Shown?.Name ?? "Custom", limitSliders.ToDictionary(l => l.Key, l => Value(l.Value.Slider, l.Value.Limit)), info.Fans.Length > 0 ? fanTable.Levels : null, fullSpeed.IsChecked == true);
 
     Task<LaptopAnswer> Preset(object fields) => Change(cancel => LaptopClient.PresetAsync(fields, cancel));
+
+    async Task DeletePreset(string id)
+    {
+        if ((await Preset(new { action = "delete", id }))?.Done == true) modePlans.Forget(id);
+    }
 
     void RestorePresetSelection()
     {

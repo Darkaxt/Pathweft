@@ -461,6 +461,7 @@ public partial class MainWindow
         bool applied = await UntilTrue(() => Task.FromResult(view.InfoForVerification.PresetState == "applied" && view.InfoForVerification.Config.ActivePreset.Values["cpu_long"] == 90), 6000);
         check(view.InfoForVerification.Config.Presets.First(p => p.Name == "Night").Values["cpu_long"] == 70, "LN-03 (#258) and saving them leaves the other preset as it was");
         check(edited && keptEdit && applied && view.InfoForVerification.Limits.First(l => l.Id == "cpu_long").Value == 90, "LN-03 an edited limit survives the page's refresh, and Apply saves it and writes it to the laptop");
+        await VerifyLaptopPlans240(view, check);
         Lay(340);
         var page = (FrameworkElement)view.Content;
         double right = new[] { "charging", "graphics", "refresh_rate", "displays_off" }.Max(id => { var c = view.ControlForVerification(id); return c.TransformToAncestor(view).Transform(new Point(c.ActualWidth, 0)).X; });

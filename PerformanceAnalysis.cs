@@ -22,6 +22,7 @@ internal sealed partial class PerformancePanel
     DockPanel detailBar;PerformanceDetailBar detailView;
     readonly TextBlock historyStatus=new(){TextWrapping=TextWrapping.Wrap,FontSize=11,Margin=new(0,8,0,0)};
     readonly FileExplorer.GraphicsCards.GraphicsCardView graphicsCardView=new();
+    readonly FileExplorer.Tuning.TuningCards tuning=new();
     CancellationTokenSource historyCancel;Task historyQuery=Task.CompletedTask,historyWork=Task.CompletedTask;
     CancellationTokenSource hoverCancel;Task hoverQuery=Task.CompletedTask,hoverWork=Task.CompletedTask;
     bool ready;string sortProperty;ListSortDirection sortDirection;
@@ -219,7 +220,7 @@ internal sealed partial class PerformancePanel
             else if(table.ItemsSource is PerformanceIoTableRow[])property=property switch{"ReadText"=>"Read","WriteText"=>"Write","TotalText"=>"Total",_=>property};
             sortDirection=sortProperty==property&&sortDirection==ListSortDirection.Descending?ListSortDirection.Ascending:ListSortDirection.Descending;sortProperty=property;SortRows();
         }));
-        Grid.SetRow(graphicsCardView,4);grid.Children.Add(graphicsCardView);
+        tuning.Children.Insert(0,graphicsCardView);Grid.SetRow(tuning,4);grid.Children.Add(tuning);
         Grid.SetRow(table,5);grid.Children.Add(table);
         historyStatus.SetResourceReference(TextBlock.ForegroundProperty,"Muted");Grid.SetRow(historyStatus,6);grid.Children.Add(historyStatus);
         historyStatus.TextWrapping=TextWrapping.NoWrap;historyStatus.TextTrimming=TextTrimming.CharacterEllipsis;

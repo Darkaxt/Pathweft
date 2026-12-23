@@ -33,6 +33,7 @@ internal sealed partial class LaptopView : ContentControl
     // Switches and the keyboard backlight, built from what the laptop has
     readonly StackPanel groups = new();
     readonly LaptopAbout about = new();
+    readonly Tuning.ModePlansSection modePlans = new(); // TUNE-02
     readonly Dictionary<string, FrameworkElement> controls = [];
     readonly StackPanel keyboardPanel = new();
     string builtShape;
@@ -50,6 +51,8 @@ internal sealed partial class LaptopView : ContentControl
     internal string[] ChipsForVerification => chips.Children.OfType<Border>().Select(b => ((TextBlock)b.Child).Text).ToArray();
     internal string ResultForVerification => string.Join("; ", result.Children.OfType<Border>().Select(b => ((TextBlock)b.Child).Text));
     internal LaptopAbout AboutForVerification => about;
+    internal Tuning.ModePlansSection ModePlansForVerification => modePlans;
+    internal ComboBox PresetPlanForVerification => (presetPlan.Child as Grid)?.Children.OfType<ComboBox>().FirstOrDefault();
 #endif
 
     internal LaptopView()
@@ -74,6 +77,8 @@ internal sealed partial class LaptopView : ContentControl
         AutomationProperties.SetName(result, "Laptop change result"); page.Children.Add(result);
         BuildPreset();
         BuildSource();
+        page.Children.Add(modePlans);
+        modePlans.Changed += () => _ = FollowHelper();
         BuildGraphicsCardSection();
         page.Children.Add(groups);
         BuildSpecialKeys();
@@ -274,6 +279,11 @@ internal sealed partial class LaptopView : ContentControl
     {
         ThermalsSettings.Set(key, value);
         ShowHelperOptions();
+        await FollowHelper();
+    }
+
+    async Task FollowHelper()
+    {
         if (Settings.Profile != null) return;
         try { if (await Task.Run(() => Agent.IsReady != Agent.Wanted)) await Agent.ApplyAsync(Environment.ProcessPath); }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or System.Security.SecurityException or InvalidOperationException or System.ComponentModel.Win32Exception) { Say(ex.Message, "RiskHigh"); }
@@ -419,6 +429,7 @@ internal sealed partial class LaptopView : ContentControl
         }
         info = now;
         about.UpdateCapabilities(now);
+        modePlans.Update(now.Modes);
         filling = true;
         try
         {

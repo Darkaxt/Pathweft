@@ -55,6 +55,7 @@ public partial class MainWindow
         VerifyThermalsLearning40(check);
         VerifyRtss48(check);
         VerifyOsd238(check);
+        await VerifyTuning240Async(check);
         await VerifyBattery237Async(check);
         await VerifyAboutAndHwinfo237Async(check);
         await VerifyKeysAndNotices238Async(check);

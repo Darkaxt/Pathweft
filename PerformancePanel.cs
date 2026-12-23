@@ -132,7 +132,7 @@ internal sealed partial class PerformancePanel : StackPanel,IAsyncDisposable
         thermalsCard.Tag=index==Thermals?"on":null;
         batteryCard.Tag=index==Battery?"on":null;
         if(index==Network)ShowNetwork();else{networkCancel?.Cancel();if(!networkOnly)protectCancel?.Cancel();if(index==Thermals)ShowThermals();else if(index==Battery)ShowBattery();else if(details.Child!=analysisScroll)details.Child=analysisScroll;}
-        graphicsCardView.SetActive(index==Gpu);
+        graphicsCardView.SetActive(index==Gpu);tuning.Show(index==Cpu,index==Gpu);
         MarkNetworkWidgets();
         ConfigureTable();Refresh();_ = UpdateScope();
         AnalysisChanged?.Invoke();
