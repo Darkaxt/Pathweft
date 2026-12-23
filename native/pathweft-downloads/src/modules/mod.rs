@@ -1,6 +1,7 @@
 //! Service-side download module interface and runner (DL-07).
 
 pub mod byparr;
+pub mod site_auth;
 
 use crate::rpc_client::RpcClient;
 use crate::settings::Settings;
@@ -154,6 +155,36 @@ impl ModuleRunner {
             }
         }
     }
+}
+
+/// Keep all per-download options of `old_opts` that differ from `global_opts` (plus `dir`, `out`,
+/// `follow-torrent`, `follow-metalink` when set), excluding `gid`, `pause`, every `*-passwd`, and
+/// every proxy option (DL-26, DL-21, DL-07, DL-16).
+pub fn preserved_download_options(
+    old_opts: &BTreeMap<String, Value>,
+    global_opts: &BTreeMap<String, Value>,
+) -> serde_json::Map<String, Value> {
+    let mut out = serde_json::Map::new();
+    for (k, v) in old_opts {
+        if matches!(k.as_str(), "gid" | "pause")
+            || k.ends_with("-passwd")
+            || k.contains("proxy")
+            || v.is_null()
+        {
+            continue;
+        }
+        let always_keep = matches!(k.as_str(), "dir" | "out" | "follow-torrent" | "follow-metalink");
+        if always_keep {
+            if v.as_str().is_none_or(|s| !s.is_empty()) {
+                out.insert(k.clone(), v.clone());
+            }
+            continue;
+        }
+        if global_opts.get(k) != Some(v) {
+            out.insert(k.clone(), v.clone());
+        }
+    }
+    out
 }
 
 fn load_notes(path: &Path) -> BTreeMap<String, ModuleNote> {

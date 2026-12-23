@@ -3,7 +3,7 @@
 //!
 //! Security/privacy (DL-09): cookies returned by Byparr are never logged.
 
-use crate::modules::{DownloadModule, ModuleContext, ModuleNote};
+use crate::modules::{DownloadModule, ModuleContext, ModuleNote, preserved_download_options};
 use crate::rpc_client::CallError;
 use async_trait::async_trait;
 use serde::Deserialize;
@@ -292,18 +292,12 @@ impl ByparrModule {
 
     fn build_retry_options(
         old_opts: &BTreeMap<String, Value>,
+        global_opts: &BTreeMap<String, Value>,
         uri: &str,
         solution: &ByparrSolution,
     ) -> Map<String, Value> {
-        let mut new_opts = Map::new();
-        // The follow options keep a linked .torrent or .metalink a plain file (Pathweft's DL-11).
-        for key in ["dir", "out", "follow-torrent", "follow-metalink"] {
-            if let Some(val) = old_opts.get(key).and_then(Value::as_str) {
-                if !val.is_empty() {
-                    new_opts.insert(key.to_string(), Value::String(val.to_string()));
-                }
-            }
-        }
+        let mut new_opts = preserved_download_options(old_opts, global_opts);
+        new_opts.remove("header");
 
         let mut headers: Vec<String> = Vec::new();
         if let Some(existing_header) = old_opts.get("header") {
@@ -491,7 +485,8 @@ impl ByparrModule {
             return;
         }
 
-        let new_opts = Self::build_retry_options(old_opts, &uri, solution);
+        let global_opts = ctx.rpc.get_global_option().await.unwrap_or_default();
+        let new_opts = Self::build_retry_options(old_opts, &global_opts, &uri, solution);
         let outcome = ctx.rpc.add_uri(&[uri.clone()], &new_opts).await;
         self.tracker.mark_handled(gid);
         let (key, note, replaces) = match outcome {
@@ -623,9 +618,13 @@ mod tests {
         .into_iter()
         .map(|(k, v)| (k.to_string(), Value::String(v.to_string())))
         .collect();
+        let global: BTreeMap<String, Value> = [("split", "5")]
+            .into_iter()
+            .map(|(k, v)| (k.to_string(), Value::String(v.to_string())))
+            .collect();
         let solution: ByparrSolution =
             serde_json::from_str(r#"{"url":"http://h/a","cookies":[],"userAgent":"UA"}"#).unwrap();
-        let new = ByparrModule::build_retry_options(&old, "http://h/a.torrent", &solution);
+        let new = ByparrModule::build_retry_options(&old, &global, "http://h/a.torrent", &solution);
         for key in ["dir", "out", "follow-torrent", "follow-metalink"] {
             assert_eq!(new.get(key), old.get(key), "{key}");
         }

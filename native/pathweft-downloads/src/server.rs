@@ -12,7 +12,8 @@ use axum::http::{HeaderMap, StatusCode, header};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
 use axum::{Json, Router};
-use serde_json::{Value, json};
+use serde_json::{Map, Value, json};
+use std::collections::{BTreeMap, HashMap};
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex, RwLock};
 use std::time::Duration;
@@ -31,9 +32,20 @@ mod subtle_eq {
     }
 }
 
+/// Live service state exposed through `pathweft.state` (S239).
+#[derive(Debug, Clone, Default)]
+pub struct ServiceState {
+    pub restart: Vec<String>,
+    pub refused: BTreeMap<String, String>,
+    pub schedule_on: bool,
+    pub schedule_until: Option<String>,
+    pub proxy_warning: Option<String>,
+}
+
 pub struct Api {
     token: String,
     links: Arc<Links>,
+    state: Arc<RwLock<ServiceState>>,
     sessions: Sessions,
     /// Resolves a web page asked for, not yet shown by Pathweft: id and package name.
     waiting: Mutex<Vec<(String, Option<String>)>>,
@@ -46,15 +58,16 @@ pub struct Api {
 }
 
 impl Api {
-    pub fn new(secret: &str, links: Arc<Links>, event: String) -> Arc<Self> {
-        Arc::new(Self { token: format!("token:{secret}"), links, sessions: Sessions::default(), waiting: Mutex::default(), problem: Mutex::default(), listening: Default::default(), event })
+    pub fn new(secret: &str, links: Arc<Links>, state: Arc<RwLock<ServiceState>>, event: String) -> Arc<Self> {
+        Arc::new(Self { token: format!("token:{secret}"), links, state, sessions: Sessions::default(), waiting: Mutex::default(), problem: Mutex::default(), listening: Default::default(), event })
     }
 
     fn waiting(&self) -> std::sync::MutexGuard<'_, Vec<(String, Option<String>)>> {
         self.waiting.lock().unwrap_or_else(|e| e.into_inner())
     }
 
-    fn resolve(&self, request: Request) -> Result<String, String> {
+    fn resolve(&self, mut request: Request) -> Result<String, String> {
+        request.sites = self.links.sites();
         let web = self.links.web();
         let public: Arc<dyn Web> = Arc::new(web.public());
         let (scoped, links) = (Arc::clone(&self.links), Arc::clone(&self.links));
@@ -96,7 +109,30 @@ impl Api {
                     return Err("The links are still being checked".into());
                 }
                 let chosen: Vec<usize> = p["links"].as_array().into_iter().flatten().filter_map(|v| v.as_u64().map(|n| n as usize)).collect();
-                let plan = Plan { dir: text("dir").map(PathBuf::from), subfolders: flag("subfolders"), torbox: flag("torbox"), plain: flag("plain") };
+                let options: Map<String, Value> = p["options"].as_object().cloned().unwrap_or_default();
+                if !options.is_empty() {
+                    if options.contains_key("out") && chosen.len() > 1 {
+                        return Err("File name (out) can only be set for a single link".into());
+                    }
+                    let errs = crate::options::check_options(&options, "download");
+                    if let Some((k, msg)) = errs.into_iter().next() {
+                        return Err(format!("{k}: {msg}"));
+                    }
+                }
+                let mut files: HashMap<usize, Vec<usize>> = HashMap::new();
+                if let Some(obj) = p["files"].as_object() {
+                    for (k, v) in obj {
+                        if let Ok(link_id) = k.parse::<usize>() {
+                            let list: Vec<usize> = v.as_array().into_iter().flatten().filter_map(|n| n.as_u64().map(|x| x as usize)).filter(|&x| x > 0).collect();
+                            if list.is_empty() {
+                                return Err("Choose at least one file".into());
+                            }
+                            files.insert(link_id, list);
+                        }
+                    }
+                }
+                let start = text("start").unwrap_or_else(|| "now".to_string());
+                let plan = Plan { dir: text("dir").map(PathBuf::from), subfolders: flag("subfolders"), torbox: flag("torbox"), plain: flag("plain"), options, files, start };
                 if plan.dir.as_ref().is_some_and(|d| !d.is_absolute()) {
                     return Err("The folder must be a full path".into());
                 }
@@ -106,6 +142,31 @@ impl Api {
                     self.sessions.cancel(&id);
                 }
                 Ok(json!({ "gids": a.gids, "jobs": a.jobs, "errors": a.errors.into_iter().map(|(link, error, uncertain)| json!({ "link": link, "error": error, "uncertain": uncertain })).collect::<Vec<_>>() }))
+            }
+            "pathweft.engineOptions" => Ok(crate::options::catalogue()),
+            "pathweft.checkOptions" => {
+                let options = p["options"].as_object().cloned().unwrap_or_default();
+                let scope = text("scope").unwrap_or_else(|| "engine".to_string());
+                Ok(json!({ "errors": crate::options::check_options(&options, &scope) }))
+            }
+            "pathweft.state" => {
+                let st = self.state.read().map(|s| s.clone()).unwrap_or_default();
+                let notes = self.links.paused_metadata_notes().await;
+                let mut refused = st.refused;
+                if let Some(warn) = st.proxy_warning {
+                    refused.insert("proxy".to_string(), warn);
+                }
+                Ok(json!({
+                    "restart": st.restart,
+                    "refused": refused,
+                    "schedule": { "on": st.schedule_on, "until": st.schedule_until },
+                    "notes": notes,
+                }))
+            }
+            "pathweft.again" => {
+                let gid = text("gid").ok_or("Missing download id")?;
+                let new_gid = self.links.try_again(&gid).await?;
+                Ok(json!({ "gid": new_gid }))
             }
             "pathweft.jobs" => {
                 let mut v = self.links.view();

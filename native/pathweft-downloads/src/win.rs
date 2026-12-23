@@ -799,6 +799,27 @@ pub fn signal_event(name: &str) {
 #[cfg(not(windows))]
 pub fn signal_event(_name: &str) {}
 
+/// Current local wall-clock time (DL-27).
+#[cfg(windows)]
+pub fn local_time() -> crate::schedule::LocalTime {
+    use windows_sys::Win32::Foundation::SYSTEMTIME;
+    use windows_sys::Win32::System::SystemInformation::GetLocalTime;
+    let mut st: SYSTEMTIME = unsafe { std::mem::zeroed() };
+    unsafe { GetLocalTime(&mut st) };
+    // SYSTEMTIME.wDayOfWeek: 0 = Sunday, 1 = Monday .. 6 = Saturday.
+    let weekday = if st.wDayOfWeek == 0 { 7 } else { st.wDayOfWeek as u8 };
+    crate::schedule::LocalTime {
+        weekday,
+        hour: st.wHour as u8,
+        minute: st.wMinute as u8,
+    }
+}
+
+#[cfg(not(windows))]
+pub fn local_time() -> crate::schedule::LocalTime {
+    crate::schedule::LocalTime { weekday: 1, hour: 0, minute: 0 }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

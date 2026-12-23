@@ -10,6 +10,7 @@ use self::hosts::{Host, Refusal};
 use self::web::{Req, Web, is_page, is_private_host};
 use aria2_protocol::bittorrent::magnet::MagnetLink;
 use aria2_protocol::bittorrent::torrent::parser::TorrentMeta;
+use aria2_protocol::metalink::parser::MetalinkDocument;
 use serde_json::{Value, json};
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::sync::{Arc, LazyLock, Mutex};
@@ -63,6 +64,14 @@ pub enum Kind {
     Metalink(Vec<u8>),
 }
 
+/// One file inside a torrent or metalink (1-based index matching aria2 `select-file`, DL-24).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LinkFile {
+    pub index: usize,
+    pub path: String,
+    pub size: u64,
+}
+
 #[derive(Debug, Clone, Default)]
 pub struct Found {
     pub kind: Kind,
@@ -83,6 +92,8 @@ pub struct Found {
     pub cached: bool,
     /// The same file (name and size) as an earlier one.
     pub mirror: bool,
+    /// Files inside a torrent or metalink (DL-24).
+    pub files: Vec<LinkFile>,
     order: Vec<u32>,
 }
 
@@ -140,6 +151,8 @@ pub struct Request {
     pub package: Option<String>,
     /// Links a web page sent (Click'n'Load): nothing private is opened.
     pub from_page: bool,
+    /// Configured site sign-ins so 401 checks can say "Sign-in saved" (DL-21).
+    pub sites: Vec<crate::settings::SiteSignIn>,
 }
 
 /// What TorBox can take right now (DL-14).
@@ -161,6 +174,7 @@ struct Crawl {
     public: Arc<dyn Web>,
     password: Option<String>,
     torbox: TorBoxScope,
+    sites: Vec<crate::settings::SiteSignIn>,
 }
 
 impl Crawl {
@@ -208,6 +222,15 @@ impl Crawl {
         if text::is_file_answer(&resp) {
             // The address asked for is kept, not the one it leads to: that one may expire.
             let f = Found { state: State::Online, name, size: text::size_from_answer(&resp), cookie: web.cookie_header(&item.url), ..item.found() };
+            return Outcome { found: vec![f], next: Vec::new() };
+        }
+        if resp.status == 401 {
+            // DL-21: report 401 as "Sign-in saved" when a site sign-in matches, else "Needs a sign-in".
+            let saved = url
+                .host_str()
+                .is_some_and(|h| crate::modules::site_auth::find_site(&self.sites, h).is_some());
+            let detail = if saved { "Sign-in saved" } else { "Needs a sign-in" };
+            let f = Found { state: State::Unknown, name, detail: Some(detail.into()), ..item.found() };
             return Outcome { found: vec![f], next: Vec::new() };
         }
         if !resp.ok() {
@@ -413,6 +436,14 @@ impl Session {
                 "detail": f.detail,
                 "torbox": if f.cached { "cached" } else if f.torbox { "yes" } else { "no" },
                 "mirror": f.mirror,
+                "kind": match &f.kind {
+                    Kind::Direct => "file",
+                    Kind::Torrent(_) => "torrent",
+                    Kind::Magnet => "magnet",
+                    Kind::Metalink(_) => "metalink",
+                    Kind::Host(_) | Kind::TorBoxOnly => "host",
+                },
+                "files": f.files.iter().map(|lf| json!({ "index": lf.index, "path": lf.path, "size": lf.size })).collect::<Vec<_>>(),
             });
             let name = f.package.as_deref();
             match packages.iter_mut().find(|(n, _)| *n == name) {
@@ -495,8 +526,38 @@ pub fn magnet_hash(f: &Found) -> Option<String> {
     }
 }
 
+fn torrent_files(m: &TorrentMeta) -> Vec<LinkFile> {
+    if let Some(files) = &m.info.files {
+        files
+            .iter()
+            .enumerate()
+            .map(|(i, f)| LinkFile {
+                index: i + 1,
+                path: f.path.join("/"),
+                size: f.length,
+            })
+            .collect()
+    } else if let Some(files) = &m.info.v2_files {
+        files
+            .iter()
+            .enumerate()
+            .map(|(i, f)| LinkFile {
+                index: i + 1,
+                path: f.path.join("/"),
+                size: f.length,
+            })
+            .collect()
+    } else {
+        vec![LinkFile {
+            index: 1,
+            path: m.info.name.clone(),
+            size: m.total_size(),
+        }]
+    }
+}
+
 async fn run(session: &Session, web: Arc<dyn Web>, public: Arc<dyn Web>, request: Request, torbox: TorBoxScope, mut cancelled: watch::Receiver<bool>) {
-    let crawl = Arc::new(Crawl { web, public, password: request.password.clone(), torbox });
+    let crawl = Arc::new(Crawl { web, public, password: request.password.clone(), torbox, sites: request.sites.clone() });
     let mut queue: VecDeque<Item> = VecDeque::new();
     let mut notes: Vec<String> = Vec::new();
     let root = |i: usize| Item { order: vec![i as u32], explicit: true, public: request.from_page, package: request.package.clone(), ..Default::default() };
@@ -505,12 +566,27 @@ async fn run(session: &Session, web: Arc<dyn Web>, public: Arc<dyn Web>, request
         let lower = name.to_ascii_lowercase();
         if lower.ends_with(".torrent") {
             let f = match TorrentMeta::parse(bytes) {
-                Ok(m) => Found { size: Some(m.total_size()), name: Some(m.info.name.clone()), state: State::Online, torbox: crawl.torbox.torrents, kind: Kind::Torrent(bytes.clone()), ..at.found() },
+                Ok(m) => {
+                    let files = torrent_files(&m);
+                    Found { size: Some(m.total_size()), name: Some(m.info.name.clone()), state: State::Online, torbox: crawl.torbox.torrents, kind: Kind::Torrent(bytes.clone()), files, ..at.found() }
+                }
                 Err(_) => Found { name: Some(name.clone()), state: State::Offline, detail: Some("This torrent file is damaged".into()), kind: Kind::Torrent(Vec::new()), ..at.found() },
             };
             session.progress().found.push(f);
         } else if lower.ends_with(".metalink") || lower.ends_with(".meta4") {
-            session.progress().found.push(Found { name: Some(name.clone()), kind: Kind::Metalink(bytes.clone()), ..at.found() });
+            let (files, size, state) = match MetalinkDocument::parse(bytes, None) {
+                Ok(doc) => {
+                    let list: Vec<LinkFile> = doc.files.iter().enumerate().map(|(idx, f)| LinkFile {
+                        index: idx + 1,
+                        path: f.name.clone(),
+                        size: f.size.unwrap_or(0),
+                    }).collect();
+                    let total: u64 = list.iter().map(|f| f.size).sum();
+                    (list, (total > 0).then_some(total), State::Online)
+                }
+                Err(_) => (Vec::new(), None, State::Unknown),
+            };
+            session.progress().found.push(Found { name: Some(name.clone()), size, state, kind: Kind::Metalink(bytes.clone()), files, ..at.found() });
         } else {
             match containers::open(crawl.web.as_ref(), name, bytes).await {
                 Ok(c) => queue.extend(contents(c, &at)),

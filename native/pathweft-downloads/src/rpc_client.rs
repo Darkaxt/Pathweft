@@ -191,6 +191,17 @@ impl RpcClient {
         Ok(map)
     }
 
+    pub async fn get_global_option(&self) -> Result<BTreeMap<String, Value>, String> {
+        let val = self.call("aria2.getGlobalOption", vec![]).await?;
+        let mut map = BTreeMap::new();
+        if let Some(obj) = val.as_object() {
+            for (k, v) in obj {
+                map.insert(k.clone(), v.clone());
+            }
+        }
+        Ok(map)
+    }
+
     pub async fn add_uri(
         &self,
         uris: &[String],
@@ -208,6 +219,11 @@ impl RpcClient {
         self.call("aria2.removeDownloadResult", vec![json!(gid)])
             .await?;
         Ok(())
+    }
+
+    pub async fn change_position(&self, gid: &str, pos: i64, how: &str) -> Result<Value, String> {
+        self.call("aria2.changePosition", vec![json!(gid), json!(pos), json!(how)])
+            .await
     }
 }
 

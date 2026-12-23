@@ -219,13 +219,22 @@ pub fn is_private_host(url: &Url) -> bool {
     }
 }
 
-/// Resolves names to public addresses only.
-struct PublicOnly;
+/// Resolves names to public addresses only, except an optional configured proxy host (DL-20).
+struct PublicOnly {
+    proxy_host: Option<String>,
+}
 
 impl reqwest::dns::Resolve for PublicOnly {
     fn resolve(&self, name: reqwest::dns::Name) -> reqwest::dns::Resolving {
+        let allow_private = self
+            .proxy_host
+            .as_deref()
+            .is_some_and(|h| name.as_str().eq_ignore_ascii_case(h));
         Box::pin(async move {
-            let found: Vec<SocketAddr> = tokio::net::lookup_host((name.as_str(), 0)).await?.filter(|a| !is_private(a.ip())).collect();
+            let found: Vec<SocketAddr> = tokio::net::lookup_host((name.as_str(), 0))
+                .await?
+                .filter(|a| allow_private || !is_private(a.ip()))
+                .collect();
             if found.is_empty() {
                 return Err("the name has no public address".into());
             }
@@ -234,24 +243,91 @@ impl reqwest::dns::Resolve for PublicOnly {
     }
 }
 
+/// Proxy configuration for resolver and TorBox HTTP clients (DL-20).
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct ProxyConfig {
+    pub enabled: bool,
+    pub address: String,
+    pub user: String,
+    pub password: Option<String>,
+    pub bypass: Vec<String>,
+}
+
 /// The connections every resolve shares.
 #[derive(Clone)]
 pub struct Clients {
     any: reqwest::Client,
     public: reqwest::Client,
     byparr: reqwest::Client,
+    /// When proxy is enabled but unusable, every non-loopback request is refused with this message.
+    proxy_error: Option<String>,
     /// Verification only (testing.rs): host name → loopback address that answers for it.
     routes: Arc<HashMap<String, String>>,
 }
 
 impl Clients {
     pub fn new(routes: HashMap<String, String>) -> Result<Self, String> {
-        let base = || reqwest::Client::builder().redirect(reqwest::redirect::Policy::none()).connect_timeout(REQUEST_TIMEOUT).read_timeout(REQUEST_TIMEOUT);
+        Self::new_with_proxy(routes, None)
+    }
+
+    pub fn new_with_proxy(
+        routes: HashMap<String, String>,
+        proxy: Option<ProxyConfig>,
+    ) -> Result<Self, String> {
+        let mut proxy_error: Option<String> = None;
+        let mut proxy_host: Option<String> = None;
+        let reqwest_proxy = match proxy {
+            Some(cfg) if cfg.enabled => {
+                let addr = cfg.address.trim();
+                if addr.is_empty() || aria2_protocol::proxy::ProxyUrl::parse(addr).is_err() {
+                    proxy_error = Some("The proxy address is not usable".to_string());
+                    None
+                } else {
+                    match reqwest::Proxy::all(addr) {
+                        Ok(mut p) => {
+                            proxy_host = Url::parse(addr)
+                                .ok()
+                                .and_then(|u| u.host_str().map(str::to_ascii_lowercase));
+                            if !cfg.user.trim().is_empty() {
+                                p = p.basic_auth(cfg.user.trim(), cfg.password.as_deref().unwrap_or(""));
+                            }
+                            let mut no_proxy_list = vec!["localhost".to_string(), "127.0.0.1".to_string(), "::1".to_string()];
+                            for host in &cfg.bypass {
+                                let h = host.trim();
+                                if !h.is_empty() {
+                                    no_proxy_list.push(h.to_string());
+                                }
+                            }
+                            if let Some(np) = reqwest::NoProxy::from_string(&no_proxy_list.join(",")) {
+                                p = p.no_proxy(Some(np));
+                            }
+                            Some(p)
+                        }
+                        Err(_) => {
+                            proxy_error = Some("The proxy address is not usable".to_string());
+                            None
+                        }
+                    }
+                }
+            }
+            _ => None,
+        };
+        let base = || {
+            let mut b = reqwest::Client::builder()
+                .redirect(reqwest::redirect::Policy::none())
+                .connect_timeout(REQUEST_TIMEOUT)
+                .read_timeout(REQUEST_TIMEOUT);
+            if let Some(p) = reqwest_proxy.clone() {
+                b = b.proxy(p);
+            }
+            b
+        };
         let fail = |e: reqwest::Error| format!("failed to build the resolver's HTTP client: {e}");
         Ok(Self {
             any: base().build().map_err(fail)?,
-            public: base().dns_resolver(Arc::new(PublicOnly)).build().map_err(fail)?,
-            byparr: reqwest::Client::builder().timeout(Duration::from_secs(70)).build().map_err(fail)?,
+            public: base().dns_resolver(Arc::new(PublicOnly { proxy_host })).build().map_err(fail)?,
+            byparr: reqwest::Client::builder().no_proxy().timeout(Duration::from_secs(70)).build().map_err(fail)?,
+            proxy_error,
             routes: Arc::new(routes),
         })
     }
@@ -286,6 +362,11 @@ impl RealWeb {
 
     async fn once(&self, method: &str, url: &Url, req: &Req, with_body: bool) -> Result<(reqwest::Response, bool), String> {
         let route = url.host_str().and_then(|h| self.clients.routes.get(h)).cloned();
+        if route.is_none() {
+            if let Some(err) = &self.clients.proxy_error {
+                return Err(err.clone());
+            }
+        }
         if route.is_none() && self.public_only && is_private_host(url) {
             return Err("The link points at this PC or the local network".into());
         }

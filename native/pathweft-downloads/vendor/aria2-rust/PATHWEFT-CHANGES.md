@@ -12,3 +12,6 @@ Every change made to files under `native/pathweft-downloads/vendor/aria2-rust/` 
 | `aria2-protocol/Cargo.toml` | Removed `[[bench]]` entries (`protocol_bench`, `bitfield_bench`). | `benches/` directory is dropped during vendoring. |
 | `aria2-rpc/Cargo.toml` | Removed `[[bench]]` entry (`rpc_bench`). | `benches/` directory is dropped during vendoring. |
 | `aria2/src/app/mod.rs` | Removed the `update_check::spawn(interval_days)` block in `App::run`. | DL-01: the upstream self-update path and its update helper must never be reachable from `pathweft-downloadd`. |
+| `aria2-core/src/session/session_entry/options/lifecycle.rs` | Omitted `http-passwd` and `ftp-passwd` when writing session entries. | DL-22: `session.txt` must never store passwords. |
+| `aria2-core/src/session/session_entry/options/network.rs` | Omitted `http-proxy-passwd`, `all-proxy-passwd`, `https-proxy-passwd`, and `ftp-proxy-passwd` when writing session entries. | DL-22: `session.txt` must never store passwords. |
+| `aria2-core/src/http/auth.rs` | Required `http_passwd` / `ftp_passwd` to be `Some` when resolving CLI `http_user` / `ftp_user`. | DL-22: a restored download with `http-user` but no password must not send an empty password, so the site sign-ins module (DL-21) supplies it. |

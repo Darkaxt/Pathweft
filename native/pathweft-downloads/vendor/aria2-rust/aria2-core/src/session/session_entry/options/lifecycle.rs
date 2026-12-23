@@ -41,14 +41,9 @@ pub(super) fn apply(opts: &DownloadOptions, map: &mut HashMap<String, String>) {
     if let Some(ref v) = opts.http_user {
         map.insert("http-user".to_string(), v.clone());
     }
-    if let Some(ref v) = opts.http_passwd {
-        map.insert("http-passwd".to_string(), v.clone());
-    }
+    // DL-22: passwords are never written to session.txt.
     if let Some(ref v) = opts.ftp_user {
         map.insert("ftp-user".to_string(), v.clone());
-    }
-    if let Some(ref v) = opts.ftp_passwd {
-        map.insert("ftp-passwd".to_string(), v.clone());
     }
     if opts.no_netrc {
         map.insert("no-netrc".to_string(), "true".to_string());

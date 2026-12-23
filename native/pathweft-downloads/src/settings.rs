@@ -1,9 +1,17 @@
 //! Settings schema (`downloads\settings.json`) and mapping to aria2-rust
-//! CLI arguments and `aria2.changeGlobalOption` payloads (DL-04).
+//! CLI arguments and `aria2.changeGlobalOption` payloads (DL-04, DL-18..DL-28).
 
-use serde::{Deserialize, Serialize};
-use std::collections::BTreeMap;
+use crate::options;
+use crate::schedule::ScheduleState;
+use aria2_core::config::runtime::is_global_option_changeable;
+use aria2_protocol::proxy::ProxyUrl;
+use serde::{Deserialize, Deserializer, Serialize};
+use serde_json::{Map, Value};
+use std::collections::{BTreeMap, HashSet};
 use std::path::{Path, PathBuf};
+
+/// Blackhole proxy given to the engine when proxy is enabled but unusable (DL-20).
+pub const BLOCKED_PROXY_URL: &str = "http://127.0.0.1:1";
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ByparrSettings {
@@ -36,6 +44,14 @@ fn default_connections_per_server() -> u32 {
 
 fn default_seeding() -> String {
     "none".to_string()
+}
+
+fn default_seed_ratio() -> f64 {
+    1.0
+}
+
+fn default_seed_minutes() -> u64 {
+    60
 }
 
 /// DL-14: `use` is both, torrents or hosters. The key is in Credential Manager only.
@@ -73,7 +89,113 @@ pub struct ClickNLoadSettings {
     pub enabled: bool,
 }
 
+/// DL-20: proxy settings. Password is kept in Credential Manager only.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ProxySettings {
+    #[serde(default)]
+    pub enabled: bool,
+    #[serde(default)]
+    pub address: String,
+    #[serde(default)]
+    pub user: String,
+    #[serde(default)]
+    pub bypass: Vec<String>,
+}
+
+/// DL-21: site sign-in entry. Password is kept in Credential Manager only.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SiteSignIn {
+    #[serde(default)]
+    pub host: String,
+    #[serde(default)]
+    pub user: String,
+}
+
+/// DL-27: speed limit schedule (1 = Monday .. 7 = Sunday).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ScheduleSettings {
+    #[serde(default)]
+    pub enabled: bool,
+    #[serde(default = "default_schedule_days")]
+    pub days: Vec<u8>,
+    #[serde(default = "default_schedule_from")]
+    pub from: String,
+    #[serde(default = "default_schedule_to")]
+    pub to: String,
+    #[serde(default = "default_schedule_down")]
+    pub max_download_kbps: u64,
+    #[serde(default = "default_schedule_up")]
+    pub max_upload_kbps: u64,
+}
+
+fn default_schedule_days() -> Vec<u8> { vec![1, 2, 3, 4, 5] }
+fn default_schedule_from() -> String { "08:00".to_string() }
+fn default_schedule_to() -> String { "18:00".to_string() }
+fn default_schedule_down() -> u64 { 1024 }
+fn default_schedule_up() -> u64 { 256 }
+
+impl Default for ScheduleSettings {
+    fn default() -> Self {
+        Self {
+            enabled: false,
+            days: default_schedule_days(),
+            from: default_schedule_from(),
+            to: default_schedule_to(),
+            max_download_kbps: default_schedule_down(),
+            max_upload_kbps: default_schedule_up(),
+        }
+    }
+}
+
+/// DL-28: one folder-by-type rule.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct FolderRule {
+    #[serde(default)]
+    pub name: String,
+    #[serde(default)]
+    pub types: Vec<String>,
+    #[serde(default)]
+    pub dir: String,
+}
+
+/// DL-28: folders by type.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct FoldersSettings {
+    #[serde(default)]
+    pub enabled: bool,
+    #[serde(default)]
+    pub rules: Vec<FolderRule>,
+}
+
+/// Leniently deserialize `engine` so numbers/booleans become strings and non-scalar values
+/// do not reset the entire `settings.json` to defaults.
+fn deserialize_engine_map<'de, D>(deserializer: D) -> Result<BTreeMap<String, String>, D::Error>
+where
+    D: Deserializer<'de>,
+{
+    let raw: Option<BTreeMap<String, Value>> = Option::deserialize(deserializer)?;
+    let mut out = BTreeMap::new();
+    for (k, v) in raw.unwrap_or_default() {
+        match v {
+            Value::String(s) => {
+                out.insert(k, s);
+            }
+            Value::Number(n) => {
+                out.insert(k, n.to_string());
+            }
+            Value::Bool(b) => {
+                out.insert(k, b.to_string());
+            }
+            _ => {
+                // Marked with a sentinel that validate_engine_options refuses cleanly.
+                out.insert(k, "\0__bad_type__".to_string());
+            }
+        }
+    }
+    Ok(out)
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Settings {
     #[serde(default)]
     pub dir: String,
@@ -87,12 +209,26 @@ pub struct Settings {
     pub max_upload_kbps: u64,
     #[serde(default = "default_seeding")]
     pub seeding: String,
+    #[serde(default = "default_seed_ratio")]
+    pub seed_ratio: f64,
+    #[serde(default = "default_seed_minutes")]
+    pub seed_minutes: u64,
+    #[serde(default, deserialize_with = "deserialize_engine_map")]
+    pub engine: BTreeMap<String, String>,
     #[serde(default)]
     pub byparr: ByparrSettings,
     #[serde(default)]
     pub torbox: TorBoxSettings,
     #[serde(default)]
     pub clicknload: ClickNLoadSettings,
+    #[serde(default)]
+    pub proxy: ProxySettings,
+    #[serde(default)]
+    pub sites: Vec<SiteSignIn>,
+    #[serde(default)]
+    pub schedule: ScheduleSettings,
+    #[serde(default)]
+    pub folders: FoldersSettings,
 }
 
 impl Default for Settings {
@@ -104,9 +240,16 @@ impl Default for Settings {
             max_download_kbps: 0,
             max_upload_kbps: 0,
             seeding: default_seeding(),
+            seed_ratio: default_seed_ratio(),
+            seed_minutes: default_seed_minutes(),
+            engine: BTreeMap::new(),
             byparr: ByparrSettings::default(),
             torbox: TorBoxSettings::default(),
             clicknload: ClickNLoadSettings::default(),
+            proxy: ProxySettings::default(),
+            sites: Vec::new(),
+            schedule: ScheduleSettings::default(),
+            folders: FoldersSettings::default(),
         }
     }
 }
@@ -128,14 +271,43 @@ pub fn default_download_dir() -> String {
 }
 
 impl Settings {
-    /// Load `settings.json`, falling back to defaults if missing or unreadable.
-    pub fn load_or_default(path: &Path) -> Self {
+    /// Load `settings.json`, validating `engine` options and returning any refused ones (DL-19).
+    /// Refused options are logged by name only (never their value) and removed so the service starts.
+    pub fn load_or_default_with_refused(path: &Path) -> (Self, BTreeMap<String, String>) {
         let Ok(raw) = std::fs::read_to_string(path) else {
-            return Self::default();
+            return (Self::default(), BTreeMap::new());
         };
         let mut parsed: Settings = serde_json::from_str(&raw).unwrap_or_default();
         parsed.normalize();
-        parsed
+        let refused = parsed.validate_engine_options();
+        (parsed, refused)
+    }
+
+    /// Load `settings.json`, falling back to defaults if missing or unreadable.
+    pub fn load_or_default(path: &Path) -> Self {
+        Self::load_or_default_with_refused(path).0
+    }
+
+    /// Validate `self.engine` against the engine registry and Pathweft's owned list (DL-19).
+    pub fn validate_engine_options(&mut self) -> BTreeMap<String, String> {
+        if self.engine.is_empty() {
+            return BTreeMap::new();
+        }
+        let mut refused = BTreeMap::new();
+        let mut map = Map::new();
+        for (k, v) in &self.engine {
+            if v == "\0__bad_type__" {
+                refused.insert(k.clone(), "Option value must be text, a number, or a boolean".to_string());
+            } else {
+                map.insert(k.clone(), Value::String(v.clone()));
+            }
+        }
+        refused.extend(options::check_options(&map, "engine"));
+        for name in refused.keys() {
+            self.engine.remove(name);
+            tracing::warn!("ignoring refused engine option '{name}'");
+        }
+        refused
     }
 
     /// Normalize out-of-range values and empty paths.
@@ -147,6 +319,9 @@ impl Settings {
             self.max_concurrent = default_max_concurrent();
         }
         self.connections_per_server = self.connections_per_server.clamp(1, 16);
+        if !self.seed_ratio.is_finite() || self.seed_ratio < 0.0 {
+            self.seed_ratio = 0.0;
+        }
         if self.byparr.url.trim().is_empty() {
             self.byparr.url = default_byparr_url();
         }
@@ -161,18 +336,70 @@ impl Settings {
         }
     }
 
-    /// Map the seeding mode to `(seed-time, seed-ratio)` (#227). Both are always set, because
-    /// aria2.changeGlobalOption only replaces the keys it is given (a previous mode's value would
-    /// otherwise stay). The engine seeds only when seed-time is not 0 and one of the two is positive
-    /// (constructor.rs), and a ratio of 0 means no ratio limit.
+    /// Map the seeding mode to `(seed-time, seed-ratio)` (#227, DL-18). Both are always set,
+    /// because `aria2.changeGlobalOption` only replaces the keys it is given (a previous mode's
+    /// value would otherwise stay). The engine seeds only when `seed-time` is not 0 and one of
+    /// the two is positive (constructor.rs), and a ratio of 0 means no ratio limit.
     /// - `none`: seed-time 0 (no seeding after completion), ratio 0
     /// - `ratio1`: ratio 1.0, seed-time ten years (no practical time limit)
     /// - `hour1`: seed-time 60 minutes, ratio 0 (no ratio limit)
-    pub fn seeding_options(&self) -> (&'static str, &'static str) {
+    /// - `always`: seed-time ten years, ratio 0 (no limit in either)
+    /// - `until`: `seed_minutes` (0 = ten years) and `seed_ratio` (0 = no ratio limit)
+    pub fn seeding_options(&self) -> (String, String) {
         match self.seeding.trim().to_ascii_lowercase().as_str() {
-            "ratio1" => ("5256000", "1.0"),
-            "hour1" => ("60", "0"),
-            _ => ("0", "0"),
+            "ratio1" => ("5256000".to_string(), "1.0".to_string()),
+            "hour1" => ("60".to_string(), "0".to_string()),
+            "always" => ("5256000".to_string(), "0".to_string()),
+            "until" => {
+                let time = if self.seed_minutes == 0 {
+                    "5256000".to_string()
+                } else {
+                    self.seed_minutes.to_string()
+                };
+                let ratio = if self.seed_ratio <= 0.0 {
+                    "0".to_string()
+                } else {
+                    format!("{}", self.seed_ratio)
+                };
+                (time, ratio)
+            }
+            _ => ("0".to_string(), "0".to_string()),
+        }
+    }
+
+    /// Validate the proxy address against the engine's own `ProxyUrl::parse` (DL-20).
+    /// Returns `Some(message)` when proxy is enabled but unusable.
+    pub fn proxy_engine_warning(&self) -> Option<String> {
+        if !self.proxy.enabled {
+            return None;
+        }
+        let addr = self.proxy.address.trim();
+        if addr.is_empty() || ProxyUrl::parse(addr).is_err() {
+            Some("The proxy address is not usable".to_string())
+        } else {
+            None
+        }
+    }
+
+    fn no_proxy_value(&self) -> String {
+        let mut hosts = vec!["localhost".to_string(), "127.0.0.1".to_string()];
+        for h in &self.proxy.bypass {
+            let trimmed = h.trim();
+            if !trimmed.is_empty() && !hosts.iter().any(|x| x.eq_ignore_ascii_case(trimmed)) {
+                hosts.push(trimmed.to_string());
+            }
+        }
+        hosts.join(",")
+    }
+
+    fn effective_limits(&self, sched: &ScheduleState) -> (u64, u64) {
+        if sched.on {
+            (
+                sched.max_download_kbps.unwrap_or(self.max_download_kbps),
+                sched.max_upload_kbps.unwrap_or(self.max_upload_kbps),
+            )
+        } else {
+            (self.max_download_kbps, self.max_upload_kbps)
         }
     }
 
@@ -182,11 +409,15 @@ impl Settings {
         port: u16,
         secret: &str,
         downloads_dir: &Path,
+        proxy_passwd: Option<&str>,
+        sched: &ScheduleState,
+        include_engine: bool,
     ) -> Vec<String> {
         let session_path = downloads_dir.join("session.txt");
         let log_path = downloads_dir.join("logs").join("service.log");
         let conn = self.connections_per_server.clamp(1, 16);
         let max_concurrent = self.max_concurrent.max(1);
+        let (down_kbps, up_kbps) = self.effective_limits(sched);
 
         let mut argv = vec![
             "aria2c".to_string(),
@@ -199,14 +430,13 @@ impl Settings {
             format!("--dir={}", self.dir),
             format!("--max-concurrent-downloads={max_concurrent}"),
             format!("--max-connection-per-server={conn}"),
-            format!("--split={conn}"),
             format!(
                 "--max-overall-download-limit={}",
-                Self::format_limit_kbps(self.max_download_kbps)
+                Self::format_limit_kbps(down_kbps)
             ),
             format!(
                 "--max-overall-upload-limit={}",
-                Self::format_limit_kbps(self.max_upload_kbps)
+                Self::format_limit_kbps(up_kbps)
             ),
             format!("--save-session={}", session_path.to_string_lossy()),
             "--save-session-interval=60".to_string(),
@@ -219,6 +449,11 @@ impl Settings {
             "--summary-interval=0".to_string(),
         ];
 
+        // Keep split tied to connections_per_server unless `engine` names split (DL-18).
+        if !(include_engine && self.engine.contains_key("split")) {
+            argv.push(format!("--split={conn}"));
+        }
+
         if session_path.exists() {
             argv.push(format!("--input-file={}", session_path.to_string_lossy()));
         }
@@ -227,36 +462,108 @@ impl Settings {
         argv.push(format!("--seed-time={seed_time}"));
         argv.push(format!("--seed-ratio={seed_ratio}"));
 
+        // DL-20: proxy for the engine. An enabled but unusable proxy closes the way out.
+        if self.proxy.enabled {
+            if self.proxy_engine_warning().is_none() {
+                argv.push(format!("--all-proxy={}", self.proxy.address.trim()));
+                if !self.proxy.user.trim().is_empty() {
+                    argv.push(format!("--all-proxy-user={}", self.proxy.user.trim()));
+                }
+                if let Some(pw) = proxy_passwd.filter(|p| !p.is_empty()) {
+                    argv.push(format!("--all-proxy-passwd={pw}"));
+                }
+                argv.push(format!("--no-proxy={}", self.no_proxy_value()));
+            } else {
+                argv.push(format!("--all-proxy={BLOCKED_PROXY_URL}"));
+                argv.push("--no-proxy=localhost,127.0.0.1".to_string());
+            }
+        }
+
+        // DL-18, DL-19: user-configured engine options.
+        if include_engine {
+            for (k, v) in &self.engine {
+                if options::owned_reason(k).is_none() {
+                    argv.push(format!("--{k}={v}"));
+                }
+            }
+        }
+
         argv
     }
 
     /// Build the option map for `aria2.changeGlobalOption` when `settings.json` changes.
-    pub fn to_global_options(&self) -> BTreeMap<String, String> {
+    /// `seen_engine_keys` is the monotonically growing set of all engine option keys seen since start.
+    /// Returns `(options_to_apply, options_requiring_restart)`.
+    pub fn to_global_options(
+        &self,
+        proxy_passwd: Option<&str>,
+        sched: &ScheduleState,
+        startup_engine: &BTreeMap<String, String>,
+        seen_engine_keys: &HashSet<String>,
+    ) -> (BTreeMap<String, String>, Vec<String>) {
         let mut opts = BTreeMap::new();
+        let mut restart = Vec::new();
         let conn = self.connections_per_server.clamp(1, 16);
         let max_concurrent = self.max_concurrent.max(1);
+        let (down_kbps, up_kbps) = self.effective_limits(sched);
 
         opts.insert("dir".to_string(), self.dir.clone());
-        opts.insert(
-            "max-concurrent-downloads".to_string(),
-            max_concurrent.to_string(),
-        );
+        opts.insert("max-concurrent-downloads".to_string(), max_concurrent.to_string());
         opts.insert("max-connection-per-server".to_string(), conn.to_string());
-        opts.insert("split".to_string(), conn.to_string());
-        opts.insert(
-            "max-overall-download-limit".to_string(),
-            Self::format_limit_kbps(self.max_download_kbps),
-        );
-        opts.insert(
-            "max-overall-upload-limit".to_string(),
-            Self::format_limit_kbps(self.max_upload_kbps),
-        );
+        if !self.engine.contains_key("split") {
+            opts.insert("split".to_string(), conn.to_string());
+        }
+        opts.insert("max-overall-download-limit".to_string(), Self::format_limit_kbps(down_kbps));
+        opts.insert("max-overall-upload-limit".to_string(), Self::format_limit_kbps(up_kbps));
 
         let (seed_time, seed_ratio) = self.seeding_options();
-        opts.insert("seed-time".to_string(), seed_time.to_string());
-        opts.insert("seed-ratio".to_string(), seed_ratio.to_string());
+        opts.insert("seed-time".to_string(), seed_time);
+        opts.insert("seed-ratio".to_string(), seed_ratio);
 
-        opts
+        // DL-20: proxy options (fail closed if enabled but unusable).
+        if self.proxy.enabled {
+            if self.proxy_engine_warning().is_none() {
+                opts.insert("all-proxy".to_string(), self.proxy.address.trim().to_string());
+                opts.insert("all-proxy-user".to_string(), self.proxy.user.trim().to_string());
+                opts.insert("all-proxy-passwd".to_string(), proxy_passwd.unwrap_or("").to_string());
+                opts.insert("no-proxy".to_string(), self.no_proxy_value());
+            } else {
+                opts.insert("all-proxy".to_string(), BLOCKED_PROXY_URL.to_string());
+                opts.insert("all-proxy-user".to_string(), String::new());
+                opts.insert("all-proxy-passwd".to_string(), String::new());
+                opts.insert("no-proxy".to_string(), "localhost,127.0.0.1".to_string());
+            }
+        } else {
+            opts.insert("all-proxy".to_string(), String::new());
+            opts.insert("all-proxy-user".to_string(), String::new());
+            opts.insert("all-proxy-passwd".to_string(), String::new());
+            opts.insert("no-proxy".to_string(), "localhost,127.0.0.1".to_string());
+        }
+
+        // DL-19: evaluate every key currently set or previously seen since start.
+        let mut all_keys: HashSet<&str> = seen_engine_keys.iter().map(String::as_str).collect();
+        all_keys.extend(self.engine.keys().map(String::as_str));
+
+        for k in all_keys {
+            if options::owned_reason(k).is_some() {
+                continue;
+            }
+            if is_global_option_changeable(k) {
+                if let Some(v) = self.engine.get(k) {
+                    opts.insert(k.to_string(), v.clone());
+                } else if let Some(def) = options::default_wire_value(k) {
+                    opts.insert(k.to_string(), def);
+                } else {
+                    restart.push(k.to_string());
+                }
+            } else if self.engine.get(k) != startup_engine.get(k) {
+                restart.push(k.to_string());
+            }
+        }
+
+        restart.sort();
+        restart.dedup();
+        (opts, restart)
     }
 }
 
@@ -280,7 +587,7 @@ mod tests {
             ..Default::default()
         };
         s.normalize();
-        let argv = s.build_aria2_argv(45678, "deadbeef", Path::new(r"D:\Profile\downloads"));
+        let argv = s.build_aria2_argv(45678, "deadbeef", Path::new(r"D:\Profile\downloads"), None, &ScheduleState::default(), true);
         assert!(argv.contains(&"--enable-rpc=true".to_string()));
         assert!(argv.contains(&"--rpc-listen-port=45678".to_string()));
         assert!(argv.contains(&"--rpc-listen-all=false".to_string()));
@@ -308,7 +615,10 @@ mod tests {
             byparr: ByparrSettings::default(),
             ..Default::default()
         };
-        let opts = s.to_global_options();
+        let empty = BTreeMap::new();
+        let empty_keys = HashSet::new();
+        let (opts, restart) = s.to_global_options(None, &ScheduleState::default(), &empty, &empty_keys);
+        assert!(restart.is_empty());
         assert_eq!(opts.get("max-connection-per-server").map(String::as_str), Some("16"));
         assert_eq!(opts.get("split").map(String::as_str), Some("16"));
         assert_eq!(opts.get("max-overall-download-limit").map(String::as_str), Some("0"));
@@ -316,18 +626,56 @@ mod tests {
         assert_eq!(opts.get("seed-time").map(String::as_str), Some("60"));
         assert_eq!(opts.get("seed-ratio").map(String::as_str), Some("0"));
 
-        let none = Settings {
-            seeding: "none".to_string(),
-            ..s
+        let none = Settings { seeding: "none".into(), ..s.clone() };
+        assert_eq!(none.seeding_options(), ("0".to_string(), "0".to_string()));
+        let ratio = Settings { seeding: "ratio1".into(), ..s.clone() };
+        assert_eq!(ratio.seeding_options(), ("5256000".to_string(), "1.0".to_string()));
+        let until = Settings { seeding: "until".into(), seed_ratio: 2.5, seed_minutes: 0, ..s.clone() };
+        assert_eq!(until.seeding_options(), ("5256000".to_string(), "2.5".to_string()));
+        let always = Settings { seeding: "always".into(), ..s };
+        assert_eq!(always.seeding_options(), ("5256000".to_string(), "0".to_string()));
+    }
+
+    #[test]
+    fn restart_list_persists_until_reverted_to_startup_value() {
+        let startup = BTreeMap::from([("listen-port".to_string(), "6881".to_string())]);
+        let mut seen: HashSet<String> = startup.keys().cloned().collect();
+        let mut s = Settings::default();
+        // Change non-live option -> restart needed.
+        s.engine.insert("listen-port".into(), "6999".into());
+        seen.insert("listen-port".into());
+        let (_, r1) = s.to_global_options(None, &ScheduleState::default(), &startup, &seen);
+        assert_eq!(r1, vec!["listen-port"]);
+        // Remove non-live option -> still differs from startup, so still in restart.
+        s.engine.remove("listen-port");
+        let (_, r2) = s.to_global_options(None, &ScheduleState::default(), &startup, &seen);
+        assert_eq!(r2, vec!["listen-port"]);
+        // Revert to startup value -> cleared.
+        s.engine.insert("listen-port".into(), "6881".into());
+        let (_, r3) = s.to_global_options(None, &ScheduleState::default(), &startup, &seen);
+        assert!(r3.is_empty());
+    }
+
+    #[test]
+    fn lenient_engine_deserialization_preserves_other_settings() {
+        let json = r#"{"dir":"D:\\Keep","engine":{"max-tries":7,"remote-time":true,"bad":{"nested":1}}}"#;
+        let mut s: Settings = serde_json::from_str(json).expect("deserializes leniently");
+        assert_eq!(s.dir, r"D:\Keep");
+        assert_eq!(s.engine.get("max-tries").map(String::as_str), Some("7"));
+        assert_eq!(s.engine.get("remote-time").map(String::as_str), Some("true"));
+        let refused = s.validate_engine_options();
+        assert!(refused.contains_key("bad"));
+        assert!(!s.engine.contains_key("bad"));
+    }
+
+    #[test]
+    fn bad_proxy_fails_closed_for_engine() {
+        let s = Settings {
+            proxy: ProxySettings { enabled: true, address: "not a url".into(), ..Default::default() },
+            ..Default::default()
         };
-        assert_eq!(none.to_global_options().get("seed-time").map(String::as_str), Some("0"));
-        assert_eq!(none.to_global_options().get("seed-ratio").map(String::as_str), Some("0"));
-        let ratio = Settings {
-            seeding: "ratio1".to_string(),
-            ..none
-        };
-        let opts = ratio.to_global_options();
-        assert_eq!(opts.get("seed-ratio").map(String::as_str), Some("1.0"));
-        assert_eq!(opts.get("seed-time").map(String::as_str), Some("5256000"));
+        assert!(s.proxy_engine_warning().is_some());
+        let (opts, _) = s.to_global_options(None, &ScheduleState::default(), &BTreeMap::new(), &HashSet::new());
+        assert_eq!(opts.get("all-proxy").map(String::as_str), Some(BLOCKED_PROXY_URL));
     }
 }
