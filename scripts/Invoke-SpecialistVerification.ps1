@@ -3,7 +3,7 @@
 param(
     [Parameter(Mandatory)][string]$Executable,
     [string]$ScratchRoot='D:\Temp\pathweft-s13-s9-s11',
-    [ValidateSet('full','drive','administrator','maintenance','performance-adoption','performance','performance-ui','performance-analysis','performance-timeline','performance-native','network','settings','downloads','office','office-extraction','office-reference','office-fallback','office-formats','photo-core','vector-core','fig-core','pdf-core','policies','formats','runtime','sizes','space','space-entry','space-refresh','space-ui','indexed-sizes','live-indexed-sizes','index-service','content-index','content-live','existing','pdf','ebook','modes','preview-selection','shortcuts','missing-tabs','browse-120','icons','menus','menus-ui','menus-properties','menus-shell','jump-lists','windows','transfers','transfer-progress','transfer-differences','transfers-clipboard','tools','browse','workflows-22','light-update','maintenance-packages','thermals','lights','automations')][string]$Scenario='full',
+    [ValidateSet('full','drive','administrator','maintenance','performance-adoption','performance','performance-ui','performance-analysis','performance-timeline','performance-native','network','settings','downloads','office','office-extraction','office-reference','office-fallback','office-formats','photo-core','vector-core','fig-core','pdf-core','policies','formats','runtime','sizes','space','space-entry','space-refresh','space-ui','indexed-sizes','live-indexed-sizes','index-service','content-index','content-live','existing','pdf','ebook','modes','preview-selection','shortcuts','missing-tabs','browse-120','icons','menus','menus-ui','menus-properties','menus-shell','jump-lists','windows','transfers','transfer-progress','transfer-differences','transfers-clipboard','tools','browse','workflows-22','light-update','maintenance-packages','thermals','lights','automations','other-pcs')][string]$Scenario='full',
     [string]$MenuDesktop,
     [string]$FixtureSource,
     [string]$MediaInputs,
@@ -66,6 +66,10 @@ if($Scenario -in 'thermals','lights'){
     $start.Environment['PATHWEFT_VERIFY_HARDWARE_PIPE']='Pathweft.Hardware.Verify.'+$id
     $start.Environment['PATHWEFT_VERIFY_THRM_PIPE']='THRM-Verify-'+$id
     $start.Environment['PATHWEFT_VERIFY_HARDWARE_DATA']=Join-Path $run 'hardware-data'
+}
+if($Scenario -eq 'other-pcs'){
+    if(!$HardwareService -or !(Test-Path -LiteralPath $HardwareService -PathType Leaf)){throw 'The published hardware service (pathweft-hardwared.exe) is required.'}
+    $start.Environment['PATHWEFT_VERIFY_HARDWARE_EXE']=[IO.Path]::GetFullPath($HardwareService)
 }
 if($Scenario -eq 'downloads'){
     if(!$DownloadsService -or !(Test-Path -LiteralPath $DownloadsService -PathType Leaf)){throw 'The built downloads service (pathweft-downloadd.exe) is required.'}

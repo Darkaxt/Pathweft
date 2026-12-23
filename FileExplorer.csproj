@@ -108,6 +108,8 @@
     <Compile Include="native\pathweft-hardware\Cooler\CoolerFirmwareCatalog.cs" Condition="'$(Configuration)' == 'Debug'" />
     <Compile Include="native\pathweft-hardware\Cooler\CoolerFirmwareIsp.cs" Condition="'$(Configuration)' == 'Debug'" />
     <Compile Include="native\pathweft-hardware\Cooler\CoolerFirmwareService.cs" Condition="'$(Configuration)' == 'Debug'" />
+    <!-- PC-11: and what tells one cooler from another. -->
+    <Compile Include="native\pathweft-hardware\Cooler\CoolerUnits.cs" Condition="'$(Configuration)' == 'Debug'" />
     <!-- THERM-55, THERM-56: and its cooling-benefit run, analysis and text report. -->
     <Compile Include="native\pathweft-hardware\Cooler\CoolerBenefitAnalysis.cs" Condition="'$(Configuration)' == 'Debug'" />
     <Compile Include="native\pathweft-hardware\Cooler\CoolerBenefitRun.cs" Condition="'$(Configuration)' == 'Debug'" />
