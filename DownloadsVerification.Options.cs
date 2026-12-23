@@ -67,6 +67,7 @@ internal static partial class DownloadsVerification
                 Interlocked.Increment(ref MovedAsked);
                 if (sent != null) Interlocked.Increment(ref MovedWithSignIn);
             }
+            if (path == "/plain/listed.bin") LastHeader = c.Request.Headers["X-Pathweft-Check"] + "+" + c.Request.Headers["X-Second"];
             if (path == "/later.bin")
             {
                 LastHeader = c.Request.Headers["X-Pathweft-Check"];
@@ -237,7 +238,7 @@ internal static partial class DownloadsVerification
             bool restarted = await client.RestartAsync();
             state = await client.StateAsync();
             check(restarted && state.Restart.Length == 0 && await Global("max-tries") == "9", "DL-18 after Restart nothing is due any more and the options are still in force");
-            client.UpdateSettings(s => { s.Engine.Clear(); s.Seeding = "none"; });
+            client.UpdateSettings(s => { foreach (string own in new[] { "max-tries", "listen-port", "on-download-complete" }) s.Engine.Remove(own); s.Seeding = "none"; });
             string standard = options.Single(o => o.Name == "max-tries").Default;
             check(await WaitUntilAsync(async () => await Global("max-tries") == standard, TimeSpan.FromSeconds(6)) && (await client.StateAsync()).Restart.SequenceEqual(["listen-port"]), "DL-19 Reset puts the engine's default back");
             await client.RestartAsync();
@@ -329,7 +330,7 @@ internal static partial class DownloadsVerification
             check(begun && moved && proxy.Served.Any(l => l.Contains("running.bin")), $"DL-20 a download under way takes a proxy that is switched on (begun {begun}, {(await ByName("running.bin"))?.Status} {(await ByName("running.bin"))?.ErrorMessage})");
             check(moved && !stall.Asked.Any(l => l.Contains("queued.bin")), $"DL-20 one that waited never asks directly, also when it gets the place of the one that is changed ({(await ByName("queued.bin"))?.Status}, {stall.Asked.Count} direct requests)");
             bool stillResting = (await Item(resting))?.Status == "paused";
-            await client.AddUriAsync(site.At("/plain/listed.bin"), new Dictionary<string, string> { ["dir"] = outDir, ["out"] = "listed.bin", ["pause"] = "true" });
+            await client.AddUriAsync(site.At("/plain/listed.bin"), new Dictionary<string, string> { ["dir"] = outDir, ["out"] = "listed.bin", ["pause"] = "true", ["header"] = "X-Pathweft-Check: kept\nX-Second: line" });
             await client.StopAsync();
             string keptEntry = File.ReadAllText(Path.Combine(client.DownloadsDir, "session.txt"));
             await client.StartAsync();
@@ -340,7 +341,7 @@ internal static partial class DownloadsVerification
 
             string listed = (await ByName("listed.bin"))?.Gid;
             if (listed != null) await client.UnpauseAsync(listed);
-            check(await WaitUntilAsync(() => Task.FromResult(Is("listed.bin", site.Data)), TimeSpan.FromSeconds(30)) && !proxy.Served.Any(l => l.Contains("listed.bin")), $"DL-20 a restored download still goes around the proxy for a host on the bypass list ({(await ByName("listed.bin"))?.Status} {(await ByName("listed.bin"))?.ErrorMessage})");
+            check(await WaitUntilAsync(() => Task.FromResult(Is("listed.bin", site.Data)), TimeSpan.FromSeconds(30)) && !proxy.Served.Any(l => l.Contains("listed.bin")) && site.LastHeader == "kept+line", $"DL-20, DL-22 a restored download keeps its address and both headers, and still goes around the proxy for a host on the bypass list (headers {site.LastHeader}, {(await ByName("listed.bin"))?.Status} {(await ByName("listed.bin"))?.ErrorMessage})");
 
             // --- DL-18: a file that cannot be read changes nothing ---
             string good = File.ReadAllText(client.SettingsPath);

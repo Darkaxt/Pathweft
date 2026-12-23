@@ -111,7 +111,13 @@ impl RequestGroupMan {
             lifecycle_lock: std::sync::Mutex::new(()),
             stopped: StoppedResults::new(),
             max_concurrent: AtomicU32::new(5), // Default matching aria2
-            next_gid: AtomicU64::new(1),
+            // Pathweft DL-16: ids never repeat from one run to the next (C++ aria2 draws them at random). Counted from 1, a new
+            // download got the id of an old one, and with it that one's notes and source.
+            next_gid: AtomicU64::new(
+                std::time::SystemTime::now()
+                    .duration_since(std::time::UNIX_EPOCH)
+                    .map_or(1, |now| now.as_secs() << 20),
+            ),
             event_scope_id: NEXT_EVENT_SCOPE_ID.fetch_add(1, Ordering::Relaxed),
             global_download_limit: std::sync::RwLock::new(None),
             global_upload_limit: std::sync::RwLock::new(None),

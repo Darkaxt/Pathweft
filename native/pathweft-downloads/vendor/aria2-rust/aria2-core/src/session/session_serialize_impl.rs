@@ -85,8 +85,15 @@ impl SessionEntry {
         }
 
         // User-defined options
+        // Pathweft DL-22: a value of several lines (headers, the bypass list) is one line each. Written as it is, its second line
+        // has no leading space, and the reader takes it for the entry's address: the download was lost at the next start.
         for (key, value) in &self.options {
-            lines.push_str(&format!(" {}={}\n", key, value));
+            for line in value.lines() {
+                lines.push_str(&format!(" {}={}\n", key, line));
+            }
+            if value.is_empty() {
+                lines.push_str(&format!(" {}=\n", key));
+            }
         }
 
         // Progress & status fields
@@ -267,8 +274,16 @@ impl SessionEntry {
                 }
             }
             // User-defined options (not progress fields)
+            // Pathweft DL-22: the same name again is the next line of its value.
             _ => {
-                entry.options.insert(key.to_string(), value.to_string());
+                entry
+                    .options
+                    .entry(key.to_string())
+                    .and_modify(|present| {
+                        present.push('\n');
+                        present.push_str(value);
+                    })
+                    .or_insert_with(|| value.to_string());
             }
         }
     }

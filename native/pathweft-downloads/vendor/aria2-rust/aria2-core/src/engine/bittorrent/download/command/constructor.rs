@@ -80,9 +80,19 @@ impl BtDownloadCommand {
         let live_max_peers = group.recover().bt_max_peers_limit();
         let mut command = Self::new_with_policy(gid, torrent_bytes, options, output_dir, policy)?;
         let current_info_hash = command.group.recover().get_bt_info_hash_hex();
+        // Pathweft DL-24: the context of the last run has the choice of files of that run. When select-file was changed since, the
+        // one just made from the options is taken.
+        let chosen_now = command.group.recover().get_download_context();
+        let choice_changed = |context: &crate::download::DownloadContext| {
+            let choice = |c: &crate::download::DownloadContext| -> Vec<bool> {
+                c.get_file_entries().iter().map(|file| file.is_requested()).collect()
+            };
+            options.select_file.is_some()
+                && chosen_now.as_ref().is_some_and(|now| choice(now) != choice(context))
+        };
         let existing_context = group.recover().get_download_context();
         let parsed_context = if existing_context.as_ref().is_some_and(|context| {
-            context.get_bt_info_hash_hex().is_some_and(|info_hash| {
+            !choice_changed(context) && context.get_bt_info_hash_hex().is_some_and(|info_hash| {
                 current_info_hash
                     .as_deref()
                     .is_some_and(|current| info_hash.eq_ignore_ascii_case(current))

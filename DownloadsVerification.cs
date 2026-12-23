@@ -83,6 +83,8 @@ internal static partial class DownloadsVerification
                 MaxDownloadKbps = 0,
                 MaxUploadKbps = 0,
                 Seeding = "none",
+                // The fixtures' torrents exist only here: nothing of them goes to public trackers, DHT or the local network.
+                Engine = new(StringComparer.Ordinal) { ["enable-public-trackers"] = "false", ["enable-dht"] = "false", ["enable-dht6"] = "false", ["bt-enable-lpd"] = "false" },
                 Byparr = new DownloadsByparrSettings { Enabled = false, Url = $"http://127.0.0.1:{byparrPort}" }
             };
             client.WriteSettings(cfg);

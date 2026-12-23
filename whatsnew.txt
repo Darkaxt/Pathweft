@@ -10,6 +10,7 @@
 - **Add → Options**: file name, connections, headers, cookies, sign-in and checksum.
 - **Unpack when finished** (off): archives, also in parts, are unpacked into a folder of their own.
 - Passwords are kept only in Windows Credential Manager; the engine's own list of unfinished downloads no longer holds any.
+- **Fixed**: an unfinished download that went through Byparr could lose its address when the PC restarted, and a new download could show the note of an old one.
 - **Light updates are light again**: the last two brought 223 and 342 MB because the package carried everything since 1.1.147. It now holds what changed in the newest releases; a second one is there for older versions.
 
 ## 1.1.264 | 2026-12-23 | Keyboard lights, and a supported LibreOffice
