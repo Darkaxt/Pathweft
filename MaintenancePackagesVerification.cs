@@ -1265,6 +1265,7 @@ public partial class MainWindow
             Width = 1400;
             Height = 850;
             await CloseMaintenance();
+            await LenovoUpdatesVerification.VerifyAsync(root, check);
         }
         finally
         {
