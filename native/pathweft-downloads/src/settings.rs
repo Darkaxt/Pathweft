@@ -4,7 +4,6 @@
 use crate::options;
 use crate::schedule::ScheduleState;
 use aria2_core::config::runtime::is_global_option_changeable;
-use aria2_protocol::proxy::ProxyUrl;
 use serde::{Deserialize, Deserializer, Serialize};
 use serde_json::{Map, Value};
 use std::collections::{BTreeMap, HashSet};
@@ -370,21 +369,13 @@ impl Settings {
         }
     }
 
-    /// Validate the proxy address against the engine's own `ProxyUrl::parse` (DL-20).
+    /// Why the proxy cannot be used while it is on (DL-20).
     /// Returns `Some(message)` when proxy is enabled but unusable.
     pub fn proxy_engine_warning(&self) -> Option<String> {
         if !self.proxy.enabled {
             return None;
         }
-        let addr = self.proxy.address.trim();
-        if url::Url::parse(addr).is_ok_and(|u| !u.username().is_empty() || u.password().is_some()) {
-            // It would end up in the engine's session file.
-            Some("The proxy's user name and password belong in their own fields, not in the address".to_string())
-        } else if addr.is_empty() || ProxyUrl::parse(addr).is_err() {
-            Some("The proxy address is not usable".to_string())
-        } else {
-            None
-        }
+        crate::resolver::web::proxy_address_problem(self.proxy.address.trim()).map(str::to_string)
     }
 
     fn no_proxy_value(&self) -> String {

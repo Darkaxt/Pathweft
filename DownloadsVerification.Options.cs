@@ -156,7 +156,7 @@ internal static partial class DownloadsVerification
     sealed class StallFixture : IDisposable
     {
         internal const string Address = "127.0.0.2";
-        internal int Asked;
+        internal readonly System.Collections.Concurrent.ConcurrentQueue<string> Asked = new();
         internal int Port => ((IPEndPoint)listener.LocalEndpoint).Port;
         readonly TcpListener listener = new(IPAddress.Parse(Address), 0);
         readonly CancellationTokenSource end = new();
@@ -192,7 +192,7 @@ internal static partial class DownloadsVerification
                 if (await stream.ReadAsync(one) == 0) return;
                 head.Append((char)one[0]);
             }
-            Interlocked.Increment(ref Asked);
+            Asked.Enqueue(head.ToString().Split('\r')[0]);
             await stream.WriteAsync(Encoding.ASCII.GetBytes($"HTTP/1.1 200 OK\r\nAccept-Ranges: bytes\r\nContent-Type: application/octet-stream\r\nContent-Length: {data.Length}\r\nConnection: close\r\n\r\n"));
             if (head.ToString().StartsWith("HEAD", StringComparison.Ordinal)) return;
             await stream.WriteAsync(data.AsMemory(0, 4096));
@@ -306,11 +306,14 @@ internal static partial class DownloadsVerification
             check(limited && scheduled.On && scheduled.Until == now.AddMinutes(30).ToString("HH:mm") && back && !(await client.StateAsync()).Schedule.On, $"DL-27 the schedule's limits are in force in its hours and the normal ones outside (until {scheduled.Until})");
 
             // --- DL-20: proxy ---
-            // Two downloads that were there before the proxy: one under way, one resting.
+            // Three downloads that were there before the proxy: one under way, one waiting for its place, one paused.
+            client.UpdateSettings(s => s.MaxConcurrent = 1);
+            await WaitUntilAsync(async () => await Global("max-concurrent-downloads") == "1", TimeSpan.FromSeconds(6));
             using var stall = new StallFixture(proxy.Data);
             await Add($"http://{StallFixture.Address}:{stall.Port}/running.bin", "running.bin");
             string resting = await client.AddUriAsync("http://files.pathweft.invalid/resting.bin", new Dictionary<string, string> { ["dir"] = outDir, ["out"] = "resting.bin", ["pause"] = "true" });
-            bool begun = await WaitUntilAsync(async () => await ByName("running.bin") is { Status: "active" } && stall.Asked > 0, TimeSpan.FromSeconds(20));
+            await Add($"http://{StallFixture.Address}:{stall.Port}/queued.bin", "queued.bin");
+            bool begun = await WaitUntilAsync(async () => await ByName("running.bin") is { Status: "active" } && await ByName("queued.bin") is { Status: "waiting" } && !stall.Asked.IsEmpty, TimeSpan.FromSeconds(20));
             DownloadsSecrets.Save(DownloadsSecrets.ProxyTarget, ProxyFixture.User, ProxyFixture.Password);
             client.UpdateSettings(s => { s.Schedule.Enabled = false; s.MaxDownloadKbps = 0; s.Proxy = new() { Enabled = true, Address = $"http://127.0.0.1:{proxy.Port}", User = ProxyFixture.User, Bypass = ["bypassed.invalid"] }; });
             await WaitUntilAsync(async () => (await Global("all-proxy"))?.Contains(proxy.Port.ToString()) == true, TimeSpan.FromSeconds(6));
@@ -322,9 +325,11 @@ internal static partial class DownloadsVerification
             string shownError = (await ByName("through.bin"))?.ErrorMessage;
             check(through && proxy.Served.Any(l => l.Contains("through.bin")) && looked.Links is [{ State: "online" }] && proxy.Served.Any(l => l.Contains("looked.bin")), $"DL-20 downloads and link checks go through the proxy with its sign-in (download {through} {shownError}, check {looked.Links.FirstOrDefault()?.State} {looked.Links.FirstOrDefault()?.Detail})");
             check(direct && !proxy.Served.Any(l => l.Contains("bypassed")), "DL-20 a host on the bypass list does not go through the proxy");
-            bool moved = await WaitUntilAsync(() => Task.FromResult(Is("running.bin", proxy.Data)), TimeSpan.FromSeconds(30));
-            check(begun && moved && proxy.Served.Any(l => l.Contains("running.bin")), $"DL-20 a download under way takes a proxy that is switched on ({(await ByName("running.bin"))?.Status} {(await ByName("running.bin"))?.ErrorMessage}, asked directly {stall.Asked} times)");
+            bool moved = await WaitUntilAsync(() => Task.FromResult(Is("running.bin", proxy.Data) && Is("queued.bin", proxy.Data)), TimeSpan.FromSeconds(30));
+            check(begun && moved && proxy.Served.Any(l => l.Contains("running.bin")), $"DL-20 a download under way takes a proxy that is switched on (begun {begun}, {(await ByName("running.bin"))?.Status} {(await ByName("running.bin"))?.ErrorMessage})");
+            check(moved && !stall.Asked.Any(l => l.Contains("queued.bin")), $"DL-20 one that waited never asks directly, also when it gets the place of the one that is changed ({(await ByName("queued.bin"))?.Status}, {stall.Asked.Count} direct requests)");
             bool stillResting = (await Item(resting))?.Status == "paused";
+            await client.AddUriAsync(site.At("/plain/listed.bin"), new Dictionary<string, string> { ["dir"] = outDir, ["out"] = "listed.bin", ["pause"] = "true" });
             await client.StopAsync();
             string keptEntry = File.ReadAllText(Path.Combine(client.DownloadsDir, "session.txt"));
             await client.StartAsync();
@@ -332,6 +337,10 @@ internal static partial class DownloadsVerification
             if (restored != null) await client.UnpauseAsync(restored);
             check(stillResting && keptEntry.Contains("resting.bin", StringComparison.Ordinal) && !keptEntry.Contains(ProxyFixture.Password, StringComparison.Ordinal) && await WaitUntilAsync(() => Task.FromResult(Is("resting.bin", proxy.Data)), TimeSpan.FromSeconds(30)),
                 $"DL-20, DL-22 a paused download stays paused, takes the proxy, and after a restart signs in to it with a password the session file does not hold ({(await ByName("resting.bin"))?.Status} {(await ByName("resting.bin"))?.ErrorMessage})");
+
+            string listed = (await ByName("listed.bin"))?.Gid;
+            if (listed != null) await client.UnpauseAsync(listed);
+            check(await WaitUntilAsync(() => Task.FromResult(Is("listed.bin", site.Data)), TimeSpan.FromSeconds(30)) && !proxy.Served.Any(l => l.Contains("listed.bin")), $"DL-20 a restored download still goes around the proxy for a host on the bypass list ({(await ByName("listed.bin"))?.Status} {(await ByName("listed.bin"))?.ErrorMessage})");
 
             // --- DL-18: a file that cannot be read changes nothing ---
             string good = File.ReadAllText(client.SettingsPath);

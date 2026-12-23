@@ -1,75 +1,141 @@
 //! A changed proxy reaches the downloads that exist (DL-20). The engine copies the proxy into each download when it is added, so
 //! changing the global options alone would leave the others on the old way out while the page says something else.
 
-use crate::rpc_client::RpcClient;
+use crate::rpc_client::{CallError, RpcClient};
 use serde_json::{Value, json};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashSet};
+use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 const PROXY_OPTIONS: [&str; 4] = ["all-proxy", "all-proxy-user", "all-proxy-passwd", "no-proxy"];
 
+type Options = BTreeMap<String, String>;
+
 /// The proxy's part of the engine's options.
-pub fn part(options: &BTreeMap<String, String>) -> BTreeMap<String, String> {
+fn part(options: &Options) -> Options {
     PROXY_OPTIONS.iter().filter_map(|n| options.get(*n).map(|v| (n.to_string(), v.clone()))).collect()
 }
 
-/// Gives every unfinished download the proxy in force. A running one is paused for it, which also ends its open connections, and
-/// goes on at once. Ok when every one took it; otherwise it is tried again. `held` names the ones paused here that do not run
-/// again yet, so that a pause of ours never stays, whatever fails in between.
-pub async fn apply(rpc: &RpcClient, proxy: &BTreeMap<String, String>, held: &mut Vec<String>) -> Result<(), String> {
-    let gid = |d: &Value| d["gid"].as_str().map(str::to_string);
-    let running: Vec<String> = rpc.tell_active().await?.iter().filter_map(gid).collect();
-    let resting: Vec<String> = rpc.tell_waiting_all().await?.iter().filter_map(gid).collect();
-    let mut problem = None;
-    for g in &running {
-        if !held.contains(g) {
-            held.push(g.clone()); // also when the answer is lost: the pause may have arrived
-        }
-        if let Err(e) = rpc.call("aria2.pause", vec![json!(g)]).await {
-            problem = Some(e);
-        }
+pub struct ProxySync {
+    /// What every download has.
+    applied: Options,
+    /// What they are being given, and the ones that have it.
+    target: Options,
+    took: HashSet<String>,
+    /// Names the one download that is paused here at this moment, so that the next start takes the pause back when the service
+    /// ends in between.
+    held_file: PathBuf,
+    left_paused: Option<String>,
+}
+
+impl ProxySync {
+    pub fn new(downloads_dir: &Path, engine_options: &Options) -> Self {
+        let held_file = downloads_dir.join("proxy-held.txt");
+        let left_paused = std::fs::read_to_string(&held_file).ok().map(|g| g.trim().to_string());
+        let applied = part(engine_options);
+        Self { target: applied.clone(), applied, took: HashSet::new(), held_file, left_paused }
     }
-    for g in &running {
-        for _ in 0..100 {
-            match rpc.tell_status(g).await {
-                Ok(s) if s["status"] == "active" => tokio::time::sleep(Duration::from_millis(100)).await,
-                _ => break,
+
+    /// Gives the unfinished downloads the proxy in force when it is another one than they have. What could not be reached is
+    /// tried again at the next call.
+    pub async fn follow(&mut self, rpc: &RpcClient, engine_options: &Options) -> Result<(), String> {
+        if let Some(gid) = self.left_paused.take() {
+            self.go_on(rpc, gid).await?;
+        }
+        let proxy = part(engine_options);
+        if proxy == self.applied {
+            return Ok(());
+        }
+        if proxy != self.target {
+            self.target = proxy;
+            self.took.clear();
+        }
+        // The resting ones first, they take it at once: one that gets the place of a paused download must not start the old way.
+        for gid in gids(rpc.tell_waiting_all().await?) {
+            self.give(rpc, &gid).await?;
+        }
+        // The last one first: each goes back to the front, so they end in their old order.
+        for gid in gids(rpc.tell_active().await?).into_iter().rev().filter(|g| !self.took.contains(g)).collect::<Vec<_>>() {
+            // Paused for it, which also ends its open connections.
+            std::fs::write(&self.held_file, &gid).map_err(|e| format!("the pause could not be noted: {e}"))?;
+            if let Err(CallError::Rejected(_)) = rpc.call_checked("aria2.pause", vec![json!(gid)]).await {
+                // It ended or was paused meanwhile; the next call sees which.
+                let _ = std::fs::remove_file(&self.held_file);
+                return Err("a download could not be paused".into());
             }
+            let given = match wait_while(rpc, &gid, "active").await {
+                Ok(state) if state == "active" => Err("a download did not pause".into()),
+                Ok(_) => self.give(rpc, &gid).await,
+                Err(e) => Err(e),
+            };
+            self.go_on(rpc, gid).await?;
+            given?;
         }
+        self.applied = self.target.clone();
+        self.took.clear();
+        Ok(())
     }
-    for g in running.iter().chain(&resting) {
-        let changed = rpc.call("aria2.changeOption", vec![json!(g), json!(proxy)]).await;
-        // One that ended meanwhile needs no proxy any more; one that still runs keeps its old connections.
-        match (rpc.tell_status(g).await.ok().and_then(|s| s["status"].as_str().map(str::to_string)).as_deref(), changed) {
-            (Some("active"), Ok(_)) => problem = Some("a download did not pause".into()),
-            (Some("active" | "waiting" | "paused"), Err(e)) => problem = Some(e),
-            _ => {}
+
+    /// One download that does not run at this moment gets the proxy.
+    async fn give(&mut self, rpc: &RpcClient, gid: &str) -> Result<(), String> {
+        if self.took.contains(gid) {
+            return Ok(());
         }
-    }
-    let mut left = Vec::new();
-    for (at, g) in std::mem::take(held).into_iter().enumerate() {
-        match rpc.tell_status(&g).await.map(|s| s["status"].as_str().unwrap_or_default().to_string()).as_deref() {
-            Ok("paused") => match rpc.call("aria2.unpause", vec![json!(g)]).await {
-                Ok(_) => {
-                    let _ = rpc.change_position(&g, at as i64, "POS_SET").await;
-                }
-                Err(e) => {
-                    problem = Some(e);
-                    left.push(g);
-                }
-            },
-            // Its pause may still land.
-            Ok("active") if problem.is_some() => left.push(g),
-            Ok(_) => {}
-            Err(e) => {
-                // A download the engine no longer knows is gone; without an answer it stays noted.
-                if !e.to_ascii_lowercase().contains("not found") {
-                    problem = Some(e.clone());
-                    left.push(g);
-                }
+        let changed = rpc.call("aria2.changeOption", vec![json!(gid), json!(self.target)]).await;
+        match status(rpc, gid).await?.as_str() {
+            // It started meanwhile, perhaps the old way: it is paused with the running ones.
+            "active" => Ok(()),
+            "waiting" | "paused" => {
+                changed?;
+                self.took.insert(gid.to_string());
+                Ok(())
             }
+            _ => Ok(()), // ended or gone
         }
     }
-    *held = left;
-    problem.map_or(Ok(()), Err)
+
+    /// Takes our pause back. Without an answer it stays noted for the next call or the next start.
+    async fn go_on(&mut self, rpc: &RpcClient, gid: String) -> Result<(), String> {
+        let outcome: Result<(), String> = async {
+            // A pause that has not landed yet may still do so; after ten seconds there was none.
+            if wait_while(rpc, &gid, "active").await? == "paused" {
+                rpc.call("aria2.unpause", vec![json!(gid)]).await?;
+                let _ = rpc.change_position(&gid, 0, "POS_SET").await;
+            }
+            Ok(())
+        }
+        .await;
+        match outcome {
+            Ok(()) => {
+                let _ = std::fs::remove_file(&self.held_file);
+            }
+            Err(_) => self.left_paused = Some(gid),
+        }
+        outcome
+    }
+}
+
+fn gids(downloads: Vec<Value>) -> Vec<String> {
+    downloads.iter().filter_map(|d| d["gid"].as_str().map(str::to_string)).collect()
+}
+
+/// The engine's word for the download's state; empty when it does not know it any more.
+async fn status(rpc: &RpcClient, gid: &str) -> Result<String, String> {
+    match rpc.call_checked("aria2.tellStatus", vec![json!(gid)]).await {
+        Ok(d) => Ok(d["status"].as_str().unwrap_or_default().to_string()),
+        Err(CallError::Rejected(_)) => Ok(String::new()),
+        Err(CallError::Uncertain(e)) => Err(e),
+    }
+}
+
+/// Waits up to ten seconds for another state, and gives the last one.
+async fn wait_while(rpc: &RpcClient, gid: &str, state: &str) -> Result<String, String> {
+    for _ in 0..100 {
+        let now = status(rpc, gid).await?;
+        if now != state {
+            return Ok(now);
+        }
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    Ok(state.to_string())
 }

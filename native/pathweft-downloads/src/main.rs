@@ -250,8 +250,7 @@ fn spawn_settings_reconciler(
             &startup_engine,
             &seen_engine_keys,
         );
-        let mut proxy_applied = proxy_sync::part(&engine_applied);
-        let mut held = Vec::new();
+        let mut proxy = proxy_sync::ProxySync::new(&downloads_dir, &engine_applied);
         let mut usable = (initial_applied, BTreeMap::new());
         let mut interval = tokio::time::interval(Duration::from_secs(2));
         interval.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
@@ -322,12 +321,8 @@ fn spawn_settings_reconciler(
                         st.proxy_warning = current.proxy_engine_warning();
                     }
                     if opts == engine_applied {
-                        let proxy = proxy_sync::part(&opts);
-                        if proxy != proxy_applied {
-                            match proxy_sync::apply(&rpc, &proxy, &mut held).await {
-                                Ok(()) => proxy_applied = proxy,
-                                Err(e) => tracing::warn!("the changed proxy did not reach every download, retried in 2 s: {e}"),
-                            }
+                        if let Err(e) = proxy.follow(&rpc, &opts).await {
+                            tracing::warn!("the changed proxy did not reach every download, retried in 2 s: {e}");
                         }
                         continue;
                     }

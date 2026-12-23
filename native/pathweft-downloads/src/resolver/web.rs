@@ -253,6 +253,18 @@ pub struct ProxyConfig {
     pub bypass: Vec<String>,
 }
 
+/// Why a proxy address cannot be used, for the engine and the resolver alike.
+pub fn proxy_address_problem(address: &str) -> Option<&'static str> {
+    if Url::parse(address).is_ok_and(|u| !u.username().is_empty() || u.password().is_some()) {
+        // It would end up in the engine's session file.
+        Some("The proxy's user name and password belong in their own fields, not in the address")
+    } else if address.is_empty() || aria2_protocol::proxy::ProxyUrl::parse(address).is_err() {
+        Some("The proxy address is not usable")
+    } else {
+        None
+    }
+}
+
 /// The connections every resolve shares.
 #[derive(Clone)]
 pub struct Clients {
@@ -281,8 +293,8 @@ impl Clients {
         let reqwest_proxy = match proxy {
             Some(cfg) if cfg.enabled => {
                 let addr = cfg.address.trim();
-                if addr.is_empty() || aria2_protocol::proxy::ProxyUrl::parse(addr).is_err() {
-                    proxy_error = Some("The proxy address is not usable".to_string());
+                if let Some(problem) = proxy_address_problem(addr) {
+                    proxy_error = Some(problem.to_string());
                     None
                 } else {
                     match reqwest::Proxy::all(addr) {
