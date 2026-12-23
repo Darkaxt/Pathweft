@@ -613,6 +613,7 @@ mod tests {
 
     #[tokio::test]
     async fn a_hosts_link_never_points_home() {
+        let _ = rustls::crypto::ring::default_provider().install_default();
         let web = |routes: &[(&str, &str)]| RealWeb::new(Clients::new(routes.iter().map(|(h, b)| (h.to_string(), b.to_string())).collect()).unwrap(), None).public();
         let real = web(&[]);
         for address in ["http://127.0.0.1:81/f", "http://192.168.1.1/f", "http://nas.local/f", "http://localhost/f", "not an address"] {
