@@ -99,6 +99,7 @@ internal sealed record LenovoMachineFacts(
     internal static (string Prefix, int? Version) ParseBios(string bios)
     {
         if (string.IsNullOrWhiteSpace(bios)) return (null, null);
+        bios = bios.Trim().Split(' ', '(')[0]; // the registry adds another version in brackets: N32ETA1W (1.61 )
         var p = BiosPrefixRx.Match(bios);
         // After the prefix: a ThinkPad's prefix has digits of its own (N32E T75W is version 75, not 32).
         var v = p.Success ? BiosVersionRx.Match(bios, p.Length) : Match.Empty;

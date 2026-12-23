@@ -77,8 +77,8 @@ internal sealed class LenovoUpdatesView : Grid
         top.Children.Add(Pill(tabs));
 
         catalogCombo.SetResourceReference(StyleProperty, "PreviewClipCombo");
-        catalogCombo.Items.Add("Lenovo update catalogue");
-        catalogCombo.Items.Add("Lenovo support site");
+        catalogCombo.Items.Add("Update catalogue");
+        catalogCombo.Items.Add("Support site");
         catalogCombo.SelectedIndex = settings.Source == "pcsupport" ? 1 : 0;
         AutomationProperties.SetName(catalogCombo, "Lenovo update source");
         catalogCombo.SelectionChanged += (_, _) =>
@@ -118,7 +118,7 @@ internal sealed class LenovoUpdatesView : Grid
         folderButton.SetResourceReference(StyleProperty, "AuxiliaryAction");
         AutomationProperties.SetName(folderButton, "Choose download folder");
         folderButton.ToolTip = "Choose the folder where downloaded Lenovo packages are saved";
-        folderButton.Click += (_, _) => ChooseFolder();
+        folderButton.Click += async (_, _) => { folderButton.IsEnabled = false; try { await ChooseFolderAsync(); } finally { folderButton.IsEnabled = true; } };
         top.Children.Add(folderButton);
         Children.Add(top);
 
@@ -205,7 +205,7 @@ internal sealed class LenovoUpdatesView : Grid
         Render();
     }
 
-    async void ChooseFolder()
+    async Task ChooseFolderAsync()
     {
         string folder = await Task.Run(settings.EffectiveDownloadFolder); // it may be on a slow drive
         if (disposed) return;
@@ -476,7 +476,7 @@ internal sealed class LenovoUpdatesView : Grid
             pills.Children.Add(WindowsUpdateView.Chip("Restart may be needed", "Muted"));
 
         var facts = new List<string>();
-        if (!string.IsNullOrWhiteSpace(pkg.Version)) facts.Add("v" + pkg.Version);
+        if (!string.IsNullOrWhiteSpace(pkg.Version)) facts.Add(char.IsDigit(pkg.Version[0]) ? "v" + pkg.Version : pkg.Version);
         if (pkg.ReleaseDate > DateTime.MinValue) facts.Add(pkg.ReleaseDate.ToString("yyyy-MM-dd"));
         if (!string.IsNullOrWhiteSpace(pkg.FileSize)) facts.Add(pkg.FileSize);
         if (facts.Count > 0)

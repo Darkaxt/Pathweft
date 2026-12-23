@@ -19,7 +19,7 @@ internal sealed partial class PerformancePanel
     readonly PerformanceGraph batteryGraph = new() { Height = 18, Margin = new(0, 5, 0, 0), Window = PerformanceGraph.CardWindow };
     readonly Queue<(DateTimeOffset Time, double? Value)> batteryLine = new();
     readonly DispatcherTimer batteryTimer = new() { Interval = TimeSpan.FromSeconds(2) };
-    readonly BatteryTracker batteryTracker = new();
+    BatteryTracker batteryTracker = new();
     Button batteryCard;
     ScrollViewer batteryPage;
     StackPanel batteryBody;
@@ -32,7 +32,7 @@ internal sealed partial class PerformancePanel
     internal string BatteryCardForVerification => batteryValue.Text + " | " + batterySubtitle.Text;
     internal BatterySnapshot BatterySnapshotForVerification => batterySnapshot;
     internal StackPanel BatteryBodyForVerification => batteryBody;
-    internal void SetBatterySourceForVerification(IBatterySource source) { batterySource = source ?? BatteryReader.Shared; batterySnapshot = null; }
+    internal void SetBatterySourceForVerification(IBatterySource source) { batterySource = source ?? BatteryReader.Shared; batteryTracker = new(); batterySnapshot = null; }
     internal Task BatteryPollForVerification() => PollBatteryAsync();
 #endif
 
@@ -66,16 +66,16 @@ internal sealed partial class PerformancePanel
         batteryCard.Click += (_, _) => Select(Battery);
         batteryTimer.Tick += (_, _) => _ = PollBatteryAsync();
         IsVisibleChanged += (_, _) => { if (Showing) { batteryTimer.Start(); _ = PollBatteryAsync(); } else batteryTimer.Stop(); };
-        SizeChanged += (_, _) =>
-        {
-            bool compact = ActualWidth < 900, tight = ActualWidth < 600;
-            var head = (Grid)batteryValue.Parent; head.MinHeight = compact ? 42 : 27;
-            Grid.SetRow(batteryValue, compact ? 1 : 0); Grid.SetColumn(batteryValue, compact ? 0 : 1); Grid.SetColumnSpan(batteryValue, compact ? 2 : 1);
-            batteryValue.FontSize = tight ? 11 : compact ? 16 : 20; batteryValue.Margin = new Thickness(compact ? 0 : 5, 0, 0, 0);
-            batterySubtitle.Visibility = compact ? Visibility.Collapsed : Visibility.Visible;
-            batteryCard.Padding = tight ? new Thickness(6, 9, 6, 9) : new Thickness(12, 9, 14, 9);
-            batteryCard.Margin = new Thickness(tight ? 4 : 10, 0, 0, 0);
-        };
+    }
+
+    void DensifyBatteryCard(bool compact, bool tight)
+    {
+        var head = (Grid)batteryValue.Parent; head.MinHeight = compact ? 42 : 27;
+        Grid.SetRow(batteryValue, compact ? 1 : 0); Grid.SetColumn(batteryValue, compact ? 0 : 1); Grid.SetColumnSpan(batteryValue, compact ? 2 : 1);
+        batteryValue.FontSize = tight ? 11 : compact ? 16 : 20; batteryValue.Margin = new Thickness(compact ? 0 : 5, 0, 0, 0);
+        batterySubtitle.Visibility = compact ? Visibility.Collapsed : Visibility.Visible;
+        batteryCard.Padding = tight ? new Thickness(6, 9, 6, 9) : new Thickness(12, 9, 14, 9);
+        batteryCard.Margin = new Thickness(tight ? 4 : 10, 0, 0, 0);
     }
 
     async Task PollBatteryAsync()
@@ -87,8 +87,8 @@ internal sealed partial class PerformancePanel
         if (disposed || snap == null) return;
         batterySnapshot = snap;
         bool hasBattery = snap.Batteries.Length > 0;
-        if (hasBattery && !cards.Children.Contains(batteryCard)) { cards.Children.Add(batteryCard); cards.Columns = cards.Children.Count; }
-        else if (!hasBattery && cards.Children.Contains(batteryCard)) { cards.Children.Remove(batteryCard); cards.Columns = cards.Children.Count; if (selected == Battery) Select(-1); }
+        if (hasBattery && !cards.Children.Contains(batteryCard)) { cards.Children.Add(batteryCard); cards.Columns = cards.Children.Count; Densify(); }
+        else if (!hasBattery && cards.Children.Contains(batteryCard)) { cards.Children.Remove(batteryCard); cards.Columns = cards.Children.Count; Densify(); if (selected == Battery) Select(-1); }
         if (!hasBattery) return;
 
         var first = snap.Batteries[0];

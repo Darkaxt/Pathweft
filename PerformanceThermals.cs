@@ -71,15 +71,15 @@ internal sealed partial class PerformancePanel
         thermalsCard.Click+=(_,_)=>Select(Thermals);
         thermalsTimer.Tick+=async(_,_)=>await PollThermals();
         IsVisibleChanged+=(_,_)=>{if(Showing){thermalsTimer.Start();_ = PollThermals();}else thermalsTimer.Stop();};
-        SizeChanged+=(_,_)=>
-        {
-            bool compact=ActualWidth<900,tight=ActualWidth<600;
-            var head=(Grid)thermalsValue.Parent;head.MinHeight=compact?42:27;
-            Grid.SetRow(thermalsValue,compact?1:0);Grid.SetColumn(thermalsValue,compact?0:1);Grid.SetColumnSpan(thermalsValue,compact?2:1);
-            thermalsValue.FontSize=tight?11:compact?16:20;thermalsValue.Margin=new Thickness(compact?0:5,0,0,0);
-            thermalsSubtitle.Visibility=compact?Visibility.Collapsed:Visibility.Visible;
-            thermalsCard.Padding=tight?new Thickness(6,9,6,9):new Thickness(12,9,14,9);thermalsCard.Margin=new Thickness(tight?4:10,0,0,0);
-        };
+    }
+
+    void DensifyThermalsCard(bool compact,bool tight)
+    {
+        var head=(Grid)thermalsValue.Parent;head.MinHeight=compact?42:27;
+        Grid.SetRow(thermalsValue,compact?1:0);Grid.SetColumn(thermalsValue,compact?0:1);Grid.SetColumnSpan(thermalsValue,compact?2:1);
+        thermalsValue.FontSize=tight?11:compact?16:20;thermalsValue.Margin=new Thickness(compact?0:5,0,0,0);
+        thermalsSubtitle.Visibility=compact?Visibility.Collapsed:Visibility.Visible;
+        thermalsCard.Padding=tight?new Thickness(6,9,6,9):new Thickness(12,9,14,9);thermalsCard.Margin=new Thickness(tight?4:10,0,0,0);
     }
 
     async Task PollThermals()
@@ -115,7 +115,7 @@ internal sealed partial class PerformancePanel
         if(shown!=cards.Children.Contains(thermalsCard))
         {
             if(shown){int battery=cards.Children.IndexOf(batteryCard);cards.Children.Insert(battery<0?cards.Children.Count:battery,thermalsCard);}else{cards.Children.Remove(thermalsCard);thermalsLine.Clear();thermalsLineLoaded=false;coolerRefused=false;if(selected==Thermals)Select(-1);}
-            cards.Columns=cards.Children.Count;
+            cards.Columns=cards.Children.Count;Densify();
         }
         if(!shown){Refresh();return;}
         var r=now.Reading;var settings=ThermalsSettings.Read();

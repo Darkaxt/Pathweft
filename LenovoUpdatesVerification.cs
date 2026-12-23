@@ -170,7 +170,8 @@ internal static class LenovoUpdatesVerification
         }
         check(await Kind(vantage) == LenovoCatalogErrorKind.NotFound && await Kind(pcSupport) == LenovoCatalogErrorKind.NotFound,
             "LN-19 a machine type answered with an empty list is said to be missing from the catalogue, in both sources");
-        check(LenovoMachineFacts.ParseBios("N32ET75W") == ("N32E", 75) && LenovoMachineFacts.ParseBios("ZZCN40WW") == ("ZZCN", 40) && LenovoMachineFacts.ParseBios("N32ETA1*").Version == null,
+        check(LenovoMachineFacts.ParseBios("N32ET75W") == ("N32E", 75) && LenovoMachineFacts.ParseBios("ZZCN40WW") == ("ZZCN", 40) && LenovoMachineFacts.ParseBios("N32ETA1*").Version == null
+            && LenovoMachineFacts.ParseBios("N32ET75W (1.51 )") == ("N32E", 75) && LenovoMachineFacts.ParseBios("N32ETA1W (1.61 )").Version == null,
             "LN-20 a BIOS version is read after its prefix, which can have digits of its own");
         var supRes = await pcSupport.GetPackagesAsync("99ZZ", LenovoOs.Windows11, facts, null, default);
         check(supRes.Packages.Length == 1 && supRes.Packages[0].Id == "DS100" && supRes.Packages[0].State == LenovoPackageState.None,

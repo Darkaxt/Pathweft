@@ -283,6 +283,7 @@ public partial class MainWindow
             foreach (string theme in new[] { "dark", "light" })
             {
                 Settings.NativeTheme = true; Settings.NativeMode = theme; ApplyAppearance();
+                System.Windows.Documents.TextElement.SetForeground(element, (Brush)FindResource("Palette.E8EEF6")); // the window's text colour, which a part on its own does not inherit
                 element.InvalidateMeasure();
                 element.Measure(new Size(width, height));
                 element.Arrange(new Rect(0, 0, width, height));

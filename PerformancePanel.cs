@@ -68,27 +68,31 @@ internal sealed partial class PerformancePanel : StackPanel,IAsyncDisposable
         }
         Children.Add(cards);Children.Add(networkCards);
         BuildAnalysis();BuildNetwork();BuildThermals();BuildBattery();
-        int density=-1;
-        SizeChanged+=(_,_)=>
-        {
-            // the card layout changes only at the two width thresholds, not at every resize step
-            int now=ActualWidth<600?2:ActualWidth<900?1:0;
-            if(now!=density)for(int i=0;i<6;i++)
-            {
-                bool compact=ActualWidth<900,tight=ActualWidth<600;
-                var header=(Grid)values[i].Parent;header.MinHeight=compact?42:27;
-                Grid.SetRow(values[i],compact?1:0);Grid.SetColumn(values[i],compact?0:1);Grid.SetColumnSpan(values[i],compact?2:1);
-                values[i].FontSize=tight?11:compact?16:20;values[i].Margin=new Thickness(compact?0:5,0,0,0);
-                subtitles[i].Visibility=compact?Visibility.Collapsed:Visibility.Visible;
-                buttons[i].Padding=tight?new Thickness(6,9,6,9):new Thickness(12,9,14,9);
-                buttons[i].Margin=new Thickness(0,0,i==Folder?0:tight?4:10,0);
-            }
-            if(now!=density)DensifyNetworkWidgets(ActualWidth<900,ActualWidth<600);
-            density=now;
-            Refresh();
-        };
+        SizeChanged+=(_,_)=>Densify();
         IsVisibleChanged+=async(_,_)=>{presented=Showing;SetDetailKind();Refresh();await UpdateScope();MaybeEnableIo();};
         monitor.Changed+=Updated;
+    }
+
+    int density=-1;
+    /// The cards stack their value under the heading below this width; the seven cards of a laptop need more room than five or six.
+    double CompactWidth=>cards.Children.Count>6?1300:900;
+    void Densify()
+    {
+        bool compact=ActualWidth<CompactWidth,tight=ActualWidth<600;
+        // the card layout changes only at the width thresholds (the network widgets keep their own, 900), not at every resize step
+        int now=(tight?2:compact?1:0)+(ActualWidth<900?4:0);
+        if(now!=density)for(int i=0;i<6;i++)
+        {
+            var header=(Grid)values[i].Parent;header.MinHeight=compact?42:27;
+            Grid.SetRow(values[i],compact?1:0);Grid.SetColumn(values[i],compact?0:1);Grid.SetColumnSpan(values[i],compact?2:1);
+            values[i].FontSize=tight?11:compact?16:20;values[i].Margin=new Thickness(compact?0:5,0,0,0);
+            subtitles[i].Visibility=compact?Visibility.Collapsed:Visibility.Visible;
+            buttons[i].Padding=tight?new Thickness(6,9,6,9):new Thickness(12,9,14,9);
+            buttons[i].Margin=new Thickness(0,0,i==Folder?0:tight?4:10,0);
+        }
+        if(now!=density){DensifyNetworkWidgets(ActualWidth<900,tight);DensifyThermalsCard(compact,tight);DensifyBatteryCard(compact,tight);}
+        density=now;
+        Refresh();
     }
     internal void SetFolder(string path)
     {
@@ -175,12 +179,12 @@ internal sealed partial class PerformancePanel : StackPanel,IAsyncDisposable
         headings[Gpu].Text="GPU";
         subtitles[Gpu].Text=adapter==null?"GPU counters unavailable":adapter.Memory is {} bytes?$"{MainWindow.Fmt(bytes)}"+(adapter.Capacity>0?$" of {MainWindow.Fmt(adapter.Capacity)}":"")+" VRAM":"Memory counters unavailable";
         values[Drive].Text=disk is {Read:{} read,Write:{} write}?CardRate(read+write):"—";
-        headings[Drive].Text=ActualWidth<900?"Drive":"Drive I/O";
+        headings[Drive].Text=ActualWidth<CompactWidth?"Drive":"Drive I/O";
         subtitles[Drive].Text=disk==null?"No physical-drive measurement":disk.Busy is {} activity?$"{disk.Id} · {activity:0}% active":$"{disk.Id} · waiting for a sample";
         bool folderCollecting=traceActive&&traceScope==traceFolder&&traceFolder!=null;
         var report=folderCollecting?io?.Latest:null;
         values[Folder].Text=report is {Running:true}?(report.Lost>0?"≥ ":"")+CardRate(report.Rows.Sum(x=>x.Total)):"—";
-        headings[Folder].Text=ActualWidth<900?"Folder":"Folder I/O";
+        headings[Folder].Text=ActualWidth<CompactWidth?"Folder":"Folder I/O";
         subtitles[Folder].Text=report is {Running:true}?$"Read {CardRate(report.Rows.Sum(x=>x.Read))} · Write {CardRate(report.Rows.Sum(x=>x.Write))}":traceFolder==null?"File I/O unavailable for this path":enabling?"Waiting for permission":io?.Latest.State??"Windows permission required";
         if(Showing&&report!=null&&!ReferenceEquals(lastReport,report))
         {
