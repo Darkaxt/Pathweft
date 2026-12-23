@@ -61,6 +61,9 @@ internal sealed class QuickControlsWindow : Window
     readonly Border sliderSection;
     readonly TextBlock sliderValue;
     readonly Slider speedSlider;
+    readonly Border brightnessSection;
+    readonly TextBlock brightnessValue;
+    readonly Slider brightnessSlider;
     readonly TextBlock statusText;
     readonly TextBlock footerText;
 
@@ -85,6 +88,8 @@ internal sealed class QuickControlsWindow : Window
     internal string ActiveChevronTileId => activeChevronTileId;
 #if DEBUG
     internal object BodyForVerification => bodyHost.Content;
+    internal Slider BrightnessSliderForVerification => brightnessSlider;
+    internal bool BrightnessVisibleForVerification => brightnessSection.Visibility == Visibility.Visible;
 #endif
 
     internal QuickControlsWindow(ThermalsHost host, QuickControlsController controller = null)
@@ -157,6 +162,26 @@ internal sealed class QuickControlsWindow : Window
         DockPanel.SetDock(sliderSection, Dock.Bottom);
         root.Children.Add(sliderSection);
 
+        // MODE-04: display brightness slider where the display supports it (read asynchronously in RefreshCoreAsync).
+        brightnessValue = new TextBlock { Text = "", FontSize = 12, MinWidth = 42, TextAlignment = TextAlignment.Right, VerticalAlignment = VerticalAlignment.Center };
+        brightnessValue.SetResourceReference(TextBlock.ForegroundProperty, "Palette.E8EEF6");
+        brightnessSlider = new Slider { Minimum = 0, Maximum = 100, Value = 50, IsSnapToTickEnabled = true, TickFrequency = 1, VerticalAlignment = VerticalAlignment.Center };
+        AutomationProperties.SetName(brightnessSlider, "Display brightness");
+        brightnessSlider.ValueChanged += (_, _) => brightnessValue.Text = $"{(int)Math.Round(brightnessSlider.Value)}%";
+        brightnessSlider.PreviewMouseLeftButtonUp += (_, _) => CommitBrightness();
+        brightnessSlider.PreviewMouseWheel += (_, _) => Dispatcher.BeginInvoke(CommitBrightness);
+        brightnessSlider.PreviewTouchUp += (_, _) => CommitBrightness();
+        brightnessSlider.KeyUp += (_, e) => { if (e.Key is Key.Left or Key.Right or Key.Up or Key.Down or Key.Home or Key.End) CommitBrightness(); };
+        var brightnessRow = new DockPanel { Margin = new Thickness(20, 12, 20, 14) };
+        var sun = Icon("\uE706", 16); sun.Margin = new Thickness(0, 0, 14, 0);
+        DockPanel.SetDock(sun, Dock.Left); brightnessRow.Children.Add(sun);
+        DockPanel.SetDock(brightnessValue, Dock.Right); brightnessRow.Children.Add(brightnessValue);
+        brightnessRow.Children.Add(brightnessSlider);
+        brightnessSection = new Border { BorderThickness = new Thickness(0, 1, 0, 0), Visibility = Visibility.Collapsed, Child = brightnessRow };
+        brightnessSection.SetResourceReference(Border.BorderBrushProperty, "Flyout.Line");
+        DockPanel.SetDock(brightnessSection, Dock.Bottom);
+        root.Children.Add(brightnessSection);
+
         // The tiles, with the page dots at their right edge
         var center = new Grid();
         bodyHost = new ContentControl { Focusable = false };
@@ -214,7 +239,19 @@ internal sealed class QuickControlsWindow : Window
     private async Task RefreshCoreAsync(CancellationToken cancel)
     {
         layout = QuickControlsConfig.Read();
+        var brightTask = Task.Run(() =>
+        {
+            bool sup = Automations.AutomationDisplay.BrightnessSupported();
+            return (Supported: sup, Level: sup ? Automations.AutomationDisplay.GetBrightness() : null);
+        }, cancel);
         await controller.RefreshAsync(host, cancel);
+        var bright = await brightTask;
+        brightnessSection.Visibility = bright.Supported ? Visibility.Visible : Visibility.Collapsed;
+        if (bright.Supported && bright.Level is int lvl && !brightnessSlider.IsMouseCaptureWithin)
+        {
+            brightnessSlider.Value = Math.Clamp(lvl, 0, 100);
+            brightnessValue.Text = $"{Math.Clamp(lvl, 0, 100)}%";
+        }
         Render(live: true);
     }
 
@@ -511,5 +548,14 @@ internal sealed class QuickControlsWindow : Window
             statusText.Visibility = Visibility.Visible;
         }
         finally { busy = false; }
+    }
+
+    async void CommitBrightness()
+    {
+        int value = (int)Math.Round(brightnessSlider.Value);
+        string error = await Task.Run(() => Automations.AutomationDisplay.SetBrightness(value));
+        if (string.IsNullOrWhiteSpace(error)) return;
+        statusText.Text = error;
+        statusText.Visibility = Visibility.Visible;
     }
 }

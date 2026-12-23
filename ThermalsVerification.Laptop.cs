@@ -120,6 +120,7 @@ public partial class MainWindow
             await VerifyLaptopPresets(root, exe, check);
             await VerifyLaptopAutomatic(root, exe, check);
             await VerifyLaptopS231(root, exe, check);
+            await VerifyModes238PipeAsync(root, exe, check);
             await VerifyLaptopOlder(root, exe, check);
             await VerifyLaptopKeyboards(root, exe, check);
             await VerifyLaptopFollow(root, check);

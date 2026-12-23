@@ -17,6 +17,12 @@ internal sealed partial class LaptopView : ContentControl
     readonly StackPanel page = new();
     readonly Button[] modeButtons;
     readonly CheckBox onBattery = new() { Content = "Allow on battery", VerticalAlignment = VerticalAlignment.Center, Margin = new(0, 4, 0, 4), ToolTip = "Performance, Extreme and Custom also on battery; the battery may not supply the power they ask for" };
+    readonly CheckBox aiMode = new() { Content = "Balance with games", VerticalAlignment = VerticalAlignment.Center, Margin = new(0, 2, 0, 4), Visibility = Visibility.Collapsed, ToolTip = "In Balance mode on mains power, applies the firmware's game sub-mode while a game runs" };
+    readonly TextBlock graphicsNotifyNote = new() { FontSize = 11, Margin = new(0, 0, 0, 6), Visibility = Visibility.Collapsed, TextWrapping = TextWrapping.Wrap };
+    readonly CheckBox keepAwakeBox = new() { Content = "Keep graphics card awake", Margin = new(0, 3, 0, 5) };
+    readonly CheckBox keepAwakeBatteryBox = new() { Content = "Also on battery", Margin = new(0, 2, 0, 5) };
+    readonly ComboBox keepAwakePinBox = Combo("Performance state");
+    readonly CheckBox syncBrightnessBox = new() { Content = "One brightness for all power plans", Margin = new(0, 4, 0, 5) };
     readonly WrapPanel chips = new() { Margin = new(0, 2, 0, 6) }, result = new() { Margin = new(0, 0, 0, 4) };
     readonly DispatcherTimer timer = new() { Interval = TimeSpan.FromSeconds(2) };
     // Power source card
@@ -62,12 +68,15 @@ internal sealed partial class LaptopView : ContentControl
         }).ToArray();
         foreach (var b in modeButtons) bar.Children.Add(b);
         Switched(onBattery, "allow_on_battery");
-        page.Children.Add(Section("Power mode", new StackPanel { Children = { bar, onBattery } }));
+        Switched(aiMode, "ai_mode");
+        page.Children.Add(Section("Power mode", new StackPanel { Children = { bar, onBattery, aiMode } }));
         AutomationProperties.SetName(chips, "Laptop state"); page.Children.Add(chips);
         AutomationProperties.SetName(result, "Laptop change result"); page.Children.Add(result);
         BuildPreset();
         BuildSource();
+        BuildGraphicsCardSection();
         page.Children.Add(groups);
+        BuildSpecialKeys();
         BuildPrograms();
         page.Children.Add(about);
         SetResourceReference(ForegroundProperty, "Palette.E8EEF6");
@@ -168,7 +177,8 @@ internal sealed partial class LaptopView : ContentControl
     /// Builds the groups again only when what the laptop has changes, so a poll never takes the focus or closes a list.
     void BuildGroups()
     {
-        string shape = string.Join("|", info.Features.Select(f => f.Id + ":" + string.Join(",", f.States))) + "#" + info.Keyboard?.Kind + info.Keyboard?.Levels + "#" + info.PrecisionTouchpad + "#" + info.PresetsSupported;
+        string shape = string.Join("|", info.Features.Select(f => f.Id + ":" + string.Join(",", f.States))) + "#" + info.Keyboard?.Kind + info.Keyboard?.Levels + "#" + info.PrecisionTouchpad + "#" + info.PresetsSupported
+            + "#" + string.Join(",", facts.Rates?.Rates ?? []) + facts.Dynamic + facts.Brightness;
         if (shape == builtShape) return;
         builtShape = shape;
         groups.Children.Clear(); controls.Clear();
@@ -233,6 +243,67 @@ internal sealed partial class LaptopView : ContentControl
         finally { filling = was; }
     }
 
+    static readonly Choice[] KeepAwakePins =
+    [
+        new("", "Automatic"), new("lowest", "Lowest"), new("highest", "Highest"),
+    ];
+
+    FrameworkElement keepAwakePinRow, graphicsCardSection;
+
+    void BuildGraphicsCardSection()
+    {
+        var panel = new StackPanel();
+        AutomationProperties.SetName(keepAwakeBox, "Keep graphics card awake");
+        AutomationProperties.SetName(keepAwakeBatteryBox, "Keep graphics card awake also on battery");
+        AutomationProperties.SetName(syncBrightnessBox, "One brightness for all power plans");
+        Fill(keepAwakePinBox, KeepAwakePins, "");
+        void Saved(CheckBox box, string key) => box.Click += (_, _) => _ = SaveHelperSetting(key, box.IsChecked == true ? "1" : "0");
+        Saved(keepAwakeBox, ThermalsSettings.KeepAwakeKey);
+        Saved(keepAwakeBatteryBox, ThermalsSettings.KeepAwakeBatteryKey);
+        Saved(syncBrightnessBox, ThermalsSettings.SyncBrightnessKey);
+        Picked(keepAwakePinBox, id => _ = SaveHelperSetting(ThermalsSettings.KeepAwakePinKey, id));
+        panel.Children.Add(keepAwakeBox);
+        panel.Children.Add(keepAwakeBatteryBox);
+        panel.Children.Add(keepAwakePinRow = Row("Performance state", keepAwakePinBox));
+        page.Children.Add(graphicsCardSection = Section("Graphics card", panel));
+    }
+
+    /// The helper does these. A running one follows the file; it is started or ended only when that changes with the setting.
+    async Task SaveHelperSetting(string key, string value)
+    {
+        ThermalsSettings.Set(key, value);
+        ShowHelperOptions();
+        if (Settings.Profile != null) return;
+        try { if (await Task.Run(() => Agent.IsReady != Agent.Wanted)) await Agent.ApplyAsync(Environment.ProcessPath); }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or System.Security.SecurityException or InvalidOperationException or System.ComponentModel.Win32Exception) { Say(ex.Message, "RiskHigh"); }
+    }
+
+    void ShowHelperOptions()
+    {
+        bool was = filling;
+        filling = true;
+        try
+        {
+            var t = ThermalsSettings.Read();
+            keepAwakeBox.IsChecked = t.KeepAwake;
+            keepAwakeBatteryBox.IsChecked = t.KeepAwakeBattery;
+            keepAwakeBatteryBox.Visibility = keepAwakePinRow.Visibility = t.KeepAwake ? Visibility.Visible : Visibility.Collapsed;
+            graphicsCardSection.Visibility = t.KeepAwake || facts.Nvidia ? Visibility.Visible : Visibility.Collapsed;
+            if (!keepAwakePinBox.IsDropDownOpen) Fill(keepAwakePinBox, KeepAwakePins, t.KeepAwakePin);
+            syncBrightnessBox.IsChecked = t.SyncBrightness;
+        }
+        finally { filling = was; }
+    }
+
+    /// What Windows says about the display and the graphics card, read away from the window's thread.
+    sealed record DisplayFacts((int Now, int[] Rates)? Rates, bool Dynamic, bool DynamicNow, bool Brightness, bool Nvidia)
+    {
+        static bool? nvidia; // a laptop's card does not change while Pathweft runs
+        internal static DisplayFacts Read() => new(DisplayActions.Rates(), DisplayActions.DynamicRateSupported(), DisplayActions.IsDynamicRateActive(),
+            Automations.AutomationDisplay.BrightnessSupported(), nvidia ??= Graphics.NvapiGraphicsCardReader.HasActiveNvidiaDisplayAdapter(out _) != false);
+    }
+    DisplayFacts facts = new(null, false, false, false, false);
+
     FrameworkElement SwitchRow(LaptopClient.Switch s, LaptopFeatureInfo f)
     {
         if (f.States.Length == 2 && f.States.Contains("on"))
@@ -252,14 +323,14 @@ internal sealed partial class LaptopView : ContentControl
 
     void BuildDisplay(StackPanel rows)
     {
-        if (DisplayActions.Rates() is { Rates.Length: > 1 } rates)
-        {
-            var combo = Combo("Refresh rate");
-            foreach (int rate in rates.Rates) combo.Items.Add(new Choice(rate.ToString(CultureInfo.InvariantCulture), rate + " Hz"));
-            Picked(combo, id => { if (DisplayActions.SetRate(int.Parse(id, CultureInfo.InvariantCulture)) is string error) Say(error, "RiskHigh"); else Say("Applied", "NetworkAllowed"); });
-            controls["refresh_rate"] = combo;
-            rows.Children.Add(Row("Refresh rate", combo, "The built-in display"));
-        }
+        graphicsNotifyNote.SetResourceReference(TextBlock.ForegroundProperty, "Muted");
+        (graphicsNotifyNote.Parent as Panel)?.Children.Remove(graphicsNotifyNote);
+        rows.Children.Add(graphicsNotifyNote);
+
+        if (facts.Rates is { Rates.Length: > 1 } rates) BuildRates(rows, rates.Rates, facts.Dynamic);
+
+        (syncBrightnessBox.Parent as Panel)?.Children.Remove(syncBrightnessBox);
+        if (facts.Brightness) rows.Children.Add(syncBrightnessBox);
         var off = new Button { Content = "Turn off displays", HorizontalAlignment = HorizontalAlignment.Left, Margin = new(0, 4, 0, 0), ToolTip = "Every display goes dark until you move the mouse or press a key" };
         off.SetResourceReference(StyleProperty, "AuxiliaryAction");
         AutomationProperties.SetName(off, "Turn off displays");
@@ -267,6 +338,54 @@ internal sealed partial class LaptopView : ContentControl
         off.Click += async (_, _) => { await Task.Delay(500); DisplayActions.TurnOff(); };
         controls["displays_off"] = off;
         rows.Children.Add(off);
+    }
+
+    void BuildRates(StackPanel rows, int[] rates, bool dyn)
+    {
+        var combo = Combo("Refresh rate");
+        foreach (int rate in rates) combo.Items.Add(new Choice(rate.ToString(CultureInfo.InvariantCulture), rate + " Hz"));
+        if (dyn) combo.Items.Add(new Choice("dynamic", "Dynamic"));
+        Picked(combo, id =>
+        {
+            string error = id == "dynamic"
+                ? DisplayActions.SetDynamicRate(true)
+                : DisplayActions.SetRate(int.Parse(id, CultureInfo.InvariantCulture));
+            if (error != null) Say(error, "RiskHigh"); else Say("Applied", "NetworkAllowed");
+        });
+        controls["refresh_rate"] = combo;
+        rows.Children.Add(Row("Refresh rate", combo, "The built-in display"));
+
+        // MODE-03: left-out rates for Quick controls and Fn+R (at least one must stay).
+        var cyclePanel = new WrapPanel { Margin = new(0, 2, 0, 6) };
+        var (excluded, skipDyn) = DisplayActions.LoadExcludedRates();
+        var boxes = new List<(string Token, CheckBox Box)>();
+        foreach (int rate in rates)
+        {
+            string token = rate.ToString(CultureInfo.InvariantCulture);
+            var cb = new CheckBox { Content = rate + " Hz", IsChecked = !excluded.Contains(rate), Margin = new(0, 0, 12, 4) };
+            boxes.Add((token, cb));
+            cyclePanel.Children.Add(cb);
+        }
+        if (dyn)
+        {
+            var cb = new CheckBox { Content = "Dynamic", IsChecked = !skipDyn, Margin = new(0, 0, 12, 4) };
+            boxes.Add(("dynamic", cb));
+            cyclePanel.Children.Add(cb);
+        }
+        foreach (var (token, cb) in boxes)
+        {
+            cb.Click += (_, _) =>
+            {
+                var nextExcluded = boxes.Where(x => x.Token != "dynamic" && x.Box.IsChecked != true).Select(x => int.Parse(x.Token, CultureInfo.InvariantCulture)).ToArray();
+                bool nextSkipDyn = boxes.Any(x => x.Token == "dynamic" && x.Box.IsChecked != true);
+                if (!DisplayActions.SetExcludedRates(nextExcluded, nextSkipDyn))
+                {
+                    cb.IsChecked = true;
+                    Say("At least one refresh rate must stay available.", "TransferWarn");
+                }
+            };
+        }
+        rows.Children.Add(Row("Include in Fn+R and Quick controls", cyclePanel));
     }
 
     // Keyboard backlight controls live in LaptopView.Keyboard.cs (LN-06, LN-12, LN-15).
@@ -283,6 +402,7 @@ internal sealed partial class LaptopView : ContentControl
             LaptopInfo now;
             try { now = await LaptopClient.StatusAsync(cancel.Token); }
             catch (Exception ex) when (ex is InvalidOperationException or OperationCanceledException) { now = null; }
+            if (now is { Supported: true }) facts = await Task.Run(DisplayFacts.Read);
             if (sending == 0) Show(now);
         }
         finally { busy = false; }
@@ -307,6 +427,19 @@ internal sealed partial class LaptopView : ContentControl
                 modeButtons[i].Tag = LaptopClient.Modes[i].Id == now.Mode ? "on" : null;
             }
             onBattery.IsChecked = now.Config.AllowOnBattery;
+            aiMode.Visibility = now.AiSupported ? Visibility.Visible : Visibility.Collapsed;
+            aiMode.IsChecked = now.AiMode;
+            // The helper names the running game while the service's switch is on, so it has a copy of it.
+            if (now.AiMode != ThermalsSettings.Read().GameBalance) _ = SaveHelperSetting(ThermalsSettings.GameBalanceKey, now.AiMode ? "1" : "0");
+            if (now.GraphicsNotify is { Message.Length: > 0 } gn && gn.State != "idle")
+            {
+                graphicsNotifyNote.Text = gn.Message;
+                graphicsNotifyNote.Visibility = Visibility.Visible;
+            }
+            else
+            {
+                graphicsNotifyNote.Visibility = Visibility.Collapsed;
+            }
             chips.Children.Add(PerformanceDetailBar.Chip(now.Source switch { "adapter" => "On the power adapter", "low_wattage" => "Low-wattage charger", "battery" => "On battery", _ => "Power source unknown" }, now.Source == "adapter" ? "NetworkAllowed" : "TransferWarn"));
             foreach (string tool in now.Tools)
             {
@@ -324,9 +457,13 @@ internal sealed partial class LaptopView : ContentControl
                     case ComboBox combo when !combo.IsDropDownOpen: combo.SelectedItem = combo.Items.Cast<Choice>().FirstOrDefault(c => c.Id == f.State); combo.IsEnabled = f.State != null; break;
                 }
             if (controls.GetValueOrDefault("precision_touchpad") is CheckBox pad) pad.IsChecked = DisplayActions.TouchpadLocked() == true;
-            if (controls.GetValueOrDefault("refresh_rate") is ComboBox { IsDropDownOpen: false } rate && DisplayActions.Rates() is { } rates)
-                rate.SelectedItem = rate.Items.Cast<Choice>().FirstOrDefault(c => c.Id == rates.Now.ToString(CultureInfo.InvariantCulture));
+            if (controls.GetValueOrDefault("refresh_rate") is ComboBox { IsDropDownOpen: false } rate && facts.Rates is { } rates)
+            {
+                string activeId = facts.DynamicNow ? "dynamic" : rates.Now.ToString(CultureInfo.InvariantCulture);
+                rate.SelectedItem = rate.Items.Cast<Choice>().FirstOrDefault(c => c.Id == activeId);
+            }
             ShowSource(now.Config);
+            ShowHelperOptions();
             ShowFnHold();
             ShowKeyboard();
             ShowPreset();

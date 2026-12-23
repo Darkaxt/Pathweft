@@ -23,10 +23,26 @@ internal sealed partial class LaptopControl
                 lock (answerSync) if (answer != null && Stopwatch.GetElapsedTime(answerAt) < Fresh && !again) return answer;
                 return Run(() => Status(again));
             case "laptop_set": return Run(() => Changed(() => Set(r)));
-            case "laptop_preset": return Run(() => Changed(() => Preset(r)));
+            case "laptop_preset":
+                if (Text(r, "action") == "defaults")
+                    return Run(() =>
+                    {
+                        Detect();
+                        if (has == null || has.Preset == null) throw new LaptopException("Custom presets are not supported.");
+                        return new { ok = true, outcome = "applied", values = limits.DefaultsForMode(Text(r, "mode")), fan_table = Cooler.LaptopFollow.Default };
+                    });
+                return Run(() => Changed(() => Preset(r)));
             case "laptop_lights": return Run(() => Lights(r));
             case "laptop_battery": return Run(Battery);
             case "laptop_hold": return Run(() => { HandleFnHold(Flag(r, "down") == true); return new { ok = true }; });
+            case "laptop_ai": return Run(() => HandleAiMode(Flag(r, "on"), Text(r, "game"), r.TryGetProperty("game", out _)));
+            case "laptop_keys":
+                long after = r.TryGetProperty("after", out var av) && av.ValueKind == JsonValueKind.Number && av.TryGetInt64(out long a) ? a : 0;
+                return specialKeys.Wait(after);
+            case "laptop_key_light":
+                string keyName = r.TryGetProperty("key", out var kn) && kn.ValueKind == JsonValueKind.String ? kn.GetString() : null;
+                bool lightOn = Flag(r, "on") == true;
+                return Run(() => SetKeyLight(keyName, lightOn));
             // Verification only (the fake host): the service's power events.
             case "laptop_resume" when polled: Resume(); return new { ok = true };
             default: throw new RequestException("unknown op");
@@ -102,20 +118,24 @@ internal sealed partial class LaptopControl
             features = slow.Features, limits = slow.Limits,
             fans = fanRows.Select(f => new { id = f.Id, levels = f.LevelRpm, points = f.Points }).ToArray(),
             fan_table = slow.Table,
-            fan_minimum = Cooler.LaptopFollow.Minimum,
+            fan_minimum = LenovoLimits.PlatformFanMinimum(has),
+            default_modes = limits.AvailableDefaultModes(),
+            ai_supported = aiMode?.IsSupported() ?? false,
+            ai_mode = config.AiMode,
             full_speed = slow.Full,
             presets_supported = has.Preset != null,
             keyboard = slow.Keyboard,
             precision_touchpad = features.All(f => f.Id != "touchpad_lock"),
             config = new
             {
-                allow_on_battery = config.AllowOnBattery, keep_preset = config.KeepPreset, source_rule = config.SourceRule, adapter_mode = config.AdapterMode,
+                allow_on_battery = config.AllowOnBattery, keep_preset = config.KeepPreset, ai_mode = config.AiMode, source_rule = config.SourceRule, adapter_mode = config.AdapterMode,
                 battery_mode = config.BatteryMode, windows_mode = config.WindowsMode, windows = config.Windows, active = config.Active,
                 presets = config.Presets.Select(p => new { id = p.Id, name = p.Name, values = p.Values, fan_table = p.FanTable, full_speed = p.FullSpeed, revision = p.Revision() }).ToArray(),
             },
             preset_state = applied is { } a ? (a.Failed.Length > 0 || a.Unverified.Length > 0 ? "partial" : a.Id == preset?.Id ? "applied" : "other") : mode != "custom" ? "outside_custom" : tools.Length > 0 && config.KeepPreset ? "held" : "not_applied",
             preset_failed = applied?.Failed ?? [],
             preset_unverified = applied?.Unverified ?? [],
+            graphics_notify = graphicsNotify?.LastResult is { } gn ? new { state = gn.State, attempts = gn.Attempts, @interface = gn.Interface, message = gn.Message } : null,
             last_error = lastError,
         });
     }
@@ -234,6 +254,12 @@ internal sealed partial class LaptopControl
         var next = config.Clone();
         next.AllowOnBattery = Flag(r, "allow_on_battery") ?? next.AllowOnBattery;
         next.KeepPreset = Flag(r, "keep_preset") ?? next.KeepPreset;
+        if (Flag(r, "ai_mode") is bool aiOn)
+        {
+            next.AiMode = aiOn;
+            aiMode ??= new AiMode(io);
+            aiMode.Apply(aiOn, null, ReadMode(), Power().Source, updateGame: false);
+        }
         next.SourceRule = Flag(r, "source_rule") ?? next.SourceRule;
         next.WindowsMode = Flag(r, "windows_mode") ?? next.WindowsMode;
         string Mode(string name, string now)
@@ -247,7 +273,7 @@ internal sealed partial class LaptopControl
         if (r.TryGetProperty("windows", out var windows) && windows.ValueKind == JsonValueKind.Object)
             foreach (var p in windows.EnumerateObject())
                 if (p.Value.ValueKind == JsonValueKind.String && LaptopConfig.WindowsChoices.Contains(p.Value.GetString()) && next.Windows.ContainsKey(p.Name)) next.Windows[p.Name] = p.Value.GetString();
-        next.Normalize();
+        next.Normalize(LenovoLimits.PlatformFanMinimum(has));
         bool keepOn = next.KeepPreset && !config.KeepPreset, windowsOn = next.WindowsMode && (!config.WindowsMode || !next.Windows.SequenceEqual(config.Windows)), ruleOn = next.SourceRule && !config.SourceRule;
         // Turning the rule on does not change the mode by itself: it acts from the next change of the power source. Read before
         // anything is kept, so a firmware that does not answer leaves the settings as they were.
@@ -281,10 +307,11 @@ internal sealed partial class LaptopControl
                 try { wanted = r.TryGetProperty("preset", out var p) ? p.Deserialize<LaptopPreset>(Protocol.Json) : null; }
                 catch (JsonException) { wanted = null; }
                 if (wanted == null) throw new LaptopException("The preset is not valid.");
-                if (wanted.FanTable != null && !Cooler.LaptopFollow.Valid(wanted.FanTable)) throw new LaptopException("A fan table is ten levels from the firmware's lowest to 10.");
+                int[] minTable = LenovoLimits.PlatformFanMinimum(has);
+                if (wanted.FanTable != null && !Cooler.LaptopFollow.Valid(wanted.FanTable, minTable)) throw new LaptopException("A fan table is ten levels from the platform's lowest to 10.");
                 var known = limits.Read().ToDictionary(l => l.Id);
                 wanted.Values = (wanted.Values ?? new()).Where(v => known.ContainsKey(v.Key)).ToDictionary(v => v.Key, v => known[v.Key].Fit(v.Value));
-                LaptopConfig.Clean(wanted);
+                LaptopConfig.Clean(wanted, minTable);
                 var next = config.Clone();
                 int at = next.Presets.FindIndex(x => x.Id == wanted.Id);
                 if (at < 0 && next.Presets.Count >= LaptopConfig.MaxPresets) throw new LaptopException($"There is room for {LaptopConfig.MaxPresets} presets.");
@@ -296,7 +323,7 @@ internal sealed partial class LaptopControl
                 var delTarget = Find();
                 var afterDel = config.Clone();
                 afterDel.Presets.RemoveAll(p => p.Id == delTarget.Id);
-                afterDel.Normalize();
+                afterDel.Normalize(LenovoLimits.PlatformFanMinimum(has));
                 Commit(afterDel);
                 return ("saved", null);
             case "choose":
@@ -330,7 +357,8 @@ internal sealed partial class LaptopControl
                 }
                 return ApplyActive();
             case "import":
-                var found = LaptopConfig.FromToolkit(Text(r, "text") ?? "");
+                int[] importMin = LenovoLimits.PlatformFanMinimum(has);
+                var found = LaptopConfig.FromToolkit(Text(r, "text") ?? "", importMin);
                 var allowed = limits.Read().ToDictionary(l => l.Id);
                 var afterImport = config.Clone();
                 if (afterImport.Presets.Count >= LaptopConfig.MaxPresets) throw new LaptopException($"There is room for {LaptopConfig.MaxPresets} presets.");
@@ -345,25 +373,29 @@ internal sealed partial class LaptopControl
                     }
                     var dropped = preset.Values.Keys.Where(k => !allowed.ContainsKey(k)).ToList();
                     var fitted = new Dictionary<string, int>();
-                    var moved = new List<string>();
+                    var outOfRange = new List<string>();
                     foreach (var (k, v) in preset.Values)
                     {
                         if (!allowed.TryGetValue(k, out var lim)) continue;
-                        int fit = lim.Fit(v);
-                        fitted[k] = fit;
-                        if (fit != v) moved.Add(k);
+                        bool valid = lim.Steps.Length > 0 ? lim.Steps.Contains(v) : v >= lim.Min && v <= lim.Max;
+                        if (!valid)
+                        {
+                            outOfRange.Add($"{k}={v} (allowed {lim.Min}..{lim.Max})");
+                            continue;
+                        }
+                        fitted[k] = lim.Fit(v);
                     }
                     preset.Values = fitted;
                     if (dropped.Count > 0) item.Notes.Add("left out: " + string.Join(", ", dropped));
-                    if (moved.Count > 0) item.Notes.Add("adjusted: " + string.Join(", ", moved));
+                    if (outOfRange.Count > 0) item.Notes.Add("out of range, not applied: " + string.Join(", ", outOfRange));
                     preset.Name = Unique(afterImport.Presets, preset.Name);
                     afterImport.Presets.Add(preset);
                     report.Add(item.Notes.Count == 0 ? $"{preset.Name}: imported" : $"{preset.Name}: imported ({string.Join("; ", item.Notes)})");
                 }
-                afterImport.Normalize();
+                afterImport.Normalize(importMin);
                 Commit(afterImport);
                 return ("saved", string.Join("\n", report));
-            default: throw new LaptopException("action is save, delete, choose, apply or import.");
+            default: throw new LaptopException("action is save, delete, choose, apply, import or defaults.");
         }
     }
 

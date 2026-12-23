@@ -115,6 +115,68 @@ internal sealed class LenovoLimits(LenovoIo io, LenovoCapabilities has)
         else io.Write(s.Class, s.Set, (s.Input, value));
     }
 
+    /// MODE-02: firmware defaults for Quiet, Balance or Performance where listed.
+    /// Matches GodModeController.cs:895-925 (Legacy: LENOVO_DEFAULT_VALUE_IN_DIFFERENT_MODE_DATA)
+    /// and GodModeController.cs:1326-1341 (Legion: (CapabilityID & 0xFFFF00FF) + ((mode + 1) << 8)).
+    public Dictionary<string, int> DefaultsForMode(string mode)
+    {
+        int modeNum = mode?.ToLowerInvariant() switch
+        {
+            "quiet" => 1,
+            "balance" => 2,
+            "performance" => 3,
+            _ => 0
+        };
+        var result = new Dictionary<string, int>(StringComparer.Ordinal);
+        if (modeNum == 0) return result;
+        try
+        {
+            if (has.Preset == "values")
+            {
+                uint modeByte = (uint)modeNum << 8;
+                var rows = io.Rows("LENOVO_CAPABILITY_DATA_01", "IDs", "DefaultValue")
+                    .Where(r => r.Values.All(v => v != null))
+                    .GroupBy(r => unchecked((uint)Convert.ToInt64(r["IDs"], CultureInfo.InvariantCulture)))
+                    .ToDictionary(g => g.Key, g => g.First());
+                foreach (var s in Sources)
+                {
+                    uint id = (s.Capability & ModeMask) + modeByte;
+                    if (rows.TryGetValue(id, out var row))
+                    {
+                        int val = Number(row["DefaultValue"]);
+                        if (val >= 0) result[s.Id] = val;
+                    }
+                }
+            }
+            else if (has.Preset == "methods")
+            {
+                string[] fields = ["Mode", .. Sources.Where(s => s.ByMode != null).Select(s => s.ByMode).Distinct()];
+                var rows = io.Rows("LENOVO_DEFAULT_VALUE_IN_DIFFERENT_MODE_DATA", fields);
+                var row = rows.FirstOrDefault(r => r.TryGetValue("Mode", out var m) && m != null && Number(m) == modeNum);
+                if (row != null)
+                {
+                    foreach (var s in Sources.Where(s => s.ByMode != null))
+                        if (row.TryGetValue(s.ByMode, out var v) && v != null)
+                            result[s.Id] = Number(v);
+                }
+            }
+        }
+        catch (Exception ex) when (LenovoIo.Failed(ex)) { }
+        return result;
+    }
+
+    private string[] defaultModes;
+    /// Read once: the firmware's tables do not change while the service runs.
+    public string[] AvailableDefaultModes() =>
+        defaultModes ??= new[] { "quiet", "balance", "performance" }.Where(m => DefaultsForMode(m).Count > 0).ToArray();
+
+    /// MODE-02: platform minimum fan table for Custom presets (GodModeController.cs:1054, Compatibility.cs:481).
+    /// LegacyLegion (Preset == "methods"): [0, 0, 0, 0, 0, 0, 0, 1, 3, 5]; all other platforms: [1, 1, 1, 1, 1, 1, 1, 1, 3, 5].
+    public static int[] PlatformFanMinimum(LenovoCapabilities has) =>
+        has?.Preset == "methods"
+            ? Cooler.LaptopFollow.OlderMinimum
+            : Cooler.LaptopFollow.Minimum;
+
     public bool? FullSpeed() => Try<bool?>(() => has.Preset == "values" && has.Has(FullSpeedId) ? io.Feature(FullSpeedId) != 0 : io.Read("LENOVO_FAN_METHOD", "Fan_Get_FullSpeed", "Status") != 0, null);
     public void FullSpeed(bool on)
     {

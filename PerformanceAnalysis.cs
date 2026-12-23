@@ -21,6 +21,7 @@ internal sealed partial class PerformancePanel
     readonly TextBox threshold=new(){Width=150,Text="80",Tag="%",ToolTip="Events lists the moments the usage went over this value; press Enter to apply"};
     DockPanel detailBar;PerformanceDetailBar detailView;
     readonly TextBlock historyStatus=new(){TextWrapping=TextWrapping.Wrap,FontSize=11,Margin=new(0,8,0,0)};
+    readonly FileExplorer.Graphics.GraphicsCardView graphicsCardView=new();
     CancellationTokenSource historyCancel;Task historyQuery=Task.CompletedTask,historyWork=Task.CompletedTask;
     CancellationTokenSource hoverCancel;Task hoverQuery=Task.CompletedTask,hoverWork=Task.CompletedTask;
     bool ready;string sortProperty;ListSortDirection sortDirection;
@@ -116,7 +117,7 @@ internal sealed partial class PerformancePanel
     {
         details.SetResourceReference(StyleProperty,"StatCard");details.Padding=new Thickness(16,48,16,14);
         var grid=new Grid();
-        foreach(var height in new[]{GridLength.Auto,GridLength.Auto,new GridLength(3,GridUnitType.Star),GridLength.Auto,new GridLength(2,GridUnitType.Star),GridLength.Auto})grid.RowDefinitions.Add(new(){Height=height});
+        foreach(var height in new[]{GridLength.Auto,GridLength.Auto,new GridLength(3,GridUnitType.Star),GridLength.Auto,GridLength.Auto,new GridLength(2,GridUnitType.Star),GridLength.Auto})grid.RowDefinitions.Add(new(){Height=height});
         // Back to files is the window's caption button (issue 112).
         var heading=new DockPanel();
         detailTitle.FontSize=18;detailTitle.VerticalAlignment=VerticalAlignment.Center;
@@ -218,8 +219,9 @@ internal sealed partial class PerformancePanel
             else if(table.ItemsSource is PerformanceIoTableRow[])property=property switch{"ReadText"=>"Read","WriteText"=>"Write","TotalText"=>"Total",_=>property};
             sortDirection=sortProperty==property&&sortDirection==ListSortDirection.Descending?ListSortDirection.Ascending:ListSortDirection.Descending;sortProperty=property;SortRows();
         }));
-        Grid.SetRow(table,4);grid.Children.Add(table);
-        historyStatus.SetResourceReference(TextBlock.ForegroundProperty,"Muted");Grid.SetRow(historyStatus,5);grid.Children.Add(historyStatus);
+        Grid.SetRow(graphicsCardView,4);grid.Children.Add(graphicsCardView);
+        Grid.SetRow(table,5);grid.Children.Add(table);
+        historyStatus.SetResourceReference(TextBlock.ForegroundProperty,"Muted");Grid.SetRow(historyStatus,6);grid.Children.Add(historyStatus);
         historyStatus.TextWrapping=TextWrapping.NoWrap;historyStatus.TextTrimming=TextTrimming.CharacterEllipsis;
         void FitAnalysis()
         {

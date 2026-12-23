@@ -65,7 +65,7 @@ internal sealed class FakeLenovoHost(string file) : ILenovoHost
         if (write)
         {
             if (state["fail"] is JsonArray refused && refused.Any(f => (string)f == key)) throw new InvalidOperationException(key + " was refused (fake)");
-            if (method != "NotifyDGPUStatus" && method != "SetLightControlOwner" && !wmi.ContainsKey(key)) throw new WmiUnavailableException($"{cls} has no {method}");
+            if (method != "NotifyDGPUStatus" && method != "SetLightControlOwner" && method != "SetFeature" && !wmi.ContainsKey(key)) throw new WmiUnavailableException($"{cls} has no {method}");
             if (state["ignore"] is JsonArray ignored && (ignored.Any(f => (string)f == method) || ignored.Any(f => (string)f == key)))
             {
                 lock (sync) File.AppendAllText(file + ".log", $"{cls}.{method} " + string.Join(" ", inputs.Select(i => i.Name + "=" + i.Value)) + "\n");
@@ -99,7 +99,8 @@ internal sealed class FakeLenovoHost(string file) : ILenovoHost
     public List<Dictionary<string, object>> Rows(string cls, params string[] fields)
     {
         if (Ready(cls)["rows"]?[cls] is not JsonArray rows) throw new WmiUnavailableException(cls + " is not available");
-        return rows.OfType<JsonObject>().Select(r => fields.ToDictionary(f => f, f => (object)(int?)(long?)r[f])).ToList();
+        return rows.OfType<JsonObject>().Select(r => fields.ToDictionary(f => f, f =>
+            r[f]?.GetValueKind() == System.Text.Json.JsonValueKind.String ? (object)(string)r[f] : (object)(int?)(long?)r[f])).ToList();
     }
 
     /// The energy driver's codes, as the real one answers them (Features/*.cs of the toolkit).
@@ -333,5 +334,51 @@ internal sealed class FakeLenovoHost(string file) : ILenovoHost
     public string[] Tools() => Load()["tools"] is JsonArray t ? t.Select(x => (string)x).ToArray() : [];
     public bool DiscretePresent(string vendor, string device) => (bool?)Load()["discrete"] ?? true;
     public IDisposable WatchMode(Action changed) => null; // polled
+    public IDisposable WatchKeys(Action<int> pressed) => new FakeKeyWatch(this, pressed);
     public void Dispose() { }
+
+    private sealed class FakeKeyWatch : IDisposable
+    {
+        private readonly FakeLenovoHost host;
+        private readonly Action<int> pressed;
+        private readonly CancellationTokenSource stop = new();
+        private readonly Thread thread;
+        private int seen;
+
+        public FakeKeyWatch(FakeLenovoHost host, Action<int> pressed)
+        {
+            this.host = host;
+            this.pressed = pressed;
+            thread = new Thread(Run) { IsBackground = true, Name = "Fake laptop keys" };
+            thread.Start();
+        }
+
+        private void Run()
+        {
+            while (!stop.IsCancellationRequested)
+            {
+                try
+                {
+                    if (host.Load()["keys"] is JsonArray arr)
+                    {
+                        if (arr.Count < seen) seen = 0;
+                        while (seen < arr.Count)
+                        {
+                            int val = (int)(long)arr[seen++];
+                            pressed(val);
+                        }
+                    }
+                }
+                catch (Exception) { }
+                stop.Token.WaitHandle.WaitOne(50);
+            }
+        }
+
+        public void Dispose()
+        {
+            stop.Cancel();
+            thread.Join(500);
+            stop.Dispose();
+        }
+    }
 }

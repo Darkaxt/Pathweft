@@ -75,7 +75,7 @@ internal static class AutomationSteps
         new("display.rate", "Display", "Refresh rate",
             [new("rate", "Refresh rate", AutomationInput.Choice, RateChoices)],
             () => AutomationDisplay.Rates() is { Rates.Length: > 1 },
-            p => $"Set refresh rate to {p["rate"]} Hz",
+            p => string.Equals(p["rate"], "dynamic", StringComparison.OrdinalIgnoreCase) ? "Set refresh rate to Dynamic" : $"Set refresh rate to {p["rate"]} Hz",
             false, RunDisplayRateAsync),
 
         new("display.resolution", "Display", "Resolution",
@@ -208,6 +208,12 @@ internal static class AutomationSteps
             () => true,
             _ => "Hide on-screen display",
             false, (_, _, _) => RunOsdAsync(false)),
+
+        new("macro.play", "Pathweft", "Play a macro",
+            [new("digit", "Numpad key", AutomationInput.Choice, () => Enumerable.Range(0, 10).Select(i => (i.ToString(), $"Numpad {i}")).ToArray(), "0")],
+            () => true,
+            p => $"Play macro Numpad {p.Number("digit", 0)}",
+            false, RunMacroAsync),
     ];
 
     static Task<string> RunOsdAsync(bool show)
@@ -219,9 +225,24 @@ internal static class AutomationSteps
             return Task.FromResult<string>(null);
         }
 #endif
-        if (show) Overlay.OsdHost.Current?.ShowOverlay();
-        else Overlay.OsdHost.Current?.HideOverlay();
-        return Task.FromResult<string>(null);
+        return Task.FromResult(Overlay.OsdHost.Request(show) ? null : "The on-screen display belongs to Pathweft's helper, which is not running. Turn on Settings, Thermals, On-screen display.");
+    }
+
+    static async Task<string> RunMacroAsync(AutomationPart part, AutomationRun _, CancellationToken cancel)
+    {
+        int digit = Math.Clamp(part.Number("digit", 0), 0, 9);
+#if DEBUG
+        if (CallsForVerification != null)
+        {
+            CallsForVerification.Add($"macro.play {digit}");
+            return null;
+        }
+#endif
+        var data = Macros.MacroStore.Read();
+        var seq = Macros.MacroStore.ForDigit(data, digit);
+        if (seq.Steps.Length == 0) return $"No macro is recorded for Numpad {digit}.";
+        await Macros.MacroPlayer.PlayAsync(seq, cancel).ConfigureAwait(false);
+        return null;
     }
 
     static IEnumerable<AutomationStepKind> SwitchKinds()
@@ -448,6 +469,8 @@ internal static class AutomationSteps
 
     static Task<string> RunDisplayRateAsync(AutomationPart p, AutomationRun _, CancellationToken __)
     {
+        if (string.Equals(p["rate"], "dynamic", StringComparison.OrdinalIgnoreCase))
+            return Task.FromResult(AutomationDisplay.SetRateDynamic());
         if (!int.TryParse(p["rate"], out int hz)) return Task.FromResult("Choose a valid refresh rate.");
         return Task.FromResult(AutomationDisplay.SetRate(hz));
     }
@@ -614,8 +637,12 @@ internal static class AutomationSteps
         };
     }
 
-    static (string Id, string Name)[] RateChoices() =>
-        AutomationDisplay.Rates() is { } r ? r.Rates.Select(hz => (hz.ToString(CultureInfo.InvariantCulture), hz + " Hz")).ToArray() : [];
+    static (string Id, string Name)[] RateChoices()
+    {
+        var list = AutomationDisplay.Rates() is { } r ? r.Rates.Select(hz => (hz.ToString(CultureInfo.InvariantCulture), hz + " Hz")).ToList() : [];
+        if (Thermals.DisplayActions.DynamicRateSupported()) list.Add(("dynamic", "Dynamic"));
+        return [.. list];
+    }
 
     static (string Id, string Name)[] ResolutionChoices() =>
         AutomationDisplay.Resolutions().Select(r => ($"{r.Width}x{r.Height}", $"{r.Width} x {r.Height}")).ToArray();

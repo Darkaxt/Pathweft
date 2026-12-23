@@ -32,6 +32,7 @@ internal sealed class LaptopConfig
 
     public bool AllowOnBattery { get; set; }
     public bool KeepPreset { get; set; }
+    public bool AiMode { get; set; }
     public bool SourceRule { get; set; }
     /// The mode for each source; null: no change.
     public string AdapterMode { get; set; }
@@ -48,7 +49,7 @@ internal sealed class LaptopConfig
 
     [System.Text.Json.Serialization.JsonIgnore] public LaptopPreset ActivePreset => Presets.FirstOrDefault(p => p.Id == Active) ?? Presets.FirstOrDefault();
 
-    public LaptopConfig Normalize()
+    public LaptopConfig Normalize(int[] fanMinimum = null)
     {
         static string Mode(string id) => LenovoCapabilities.AllModes.Any(m => m.Id == id) ? id : null;
         AdapterMode = Mode(AdapterMode);
@@ -57,34 +58,38 @@ internal sealed class LaptopConfig
         foreach (var (id, _) in LenovoCapabilities.AllModes)
             windows[id] = Windows != null && Windows.TryGetValue(id, out string w) && WindowsChoices.Contains(w) ? w : id switch { "quiet" => "efficiency", "balance" => "balanced", _ => "performance" };
         Windows = windows;
-        Presets = (Presets ?? []).Where(p => p != null).Select(Clean).DistinctBy(p => p.Id).Take(MaxPresets).ToList();
+        int[] min = fanMinimum ?? Cooler.LaptopFollow.Minimum;
+        Presets = (Presets ?? []).Where(p => p != null).Select(p => Clean(p, min)).DistinctBy(p => p.Id).Take(MaxPresets).ToList();
         Active = ActivePreset?.Id;
         if (ZonePresets == null && Zones != null) { ZonePresets = ZonePresets.FromLegacy(Zones); Zones = null; }
         ZonePresets?.Normalize();
         return this;
     }
 
-    public static LaptopPreset Clean(LaptopPreset p)
+    public static LaptopPreset Clean(LaptopPreset p, int[] fanMinimum = null)
     {
         if (string.IsNullOrWhiteSpace(p.Id) || p.Id.Length > 64) p.Id = Guid.NewGuid().ToString("N");
         p.Name = string.IsNullOrWhiteSpace(p.Name) ? "Custom" : p.Name.Trim() is { Length: > 60 } longName ? longName[..60] : p.Name.Trim();
         p.Values = (p.Values ?? new()).Where(v => LenovoLimits.Ids.Contains(v.Key)).ToDictionary(v => v.Key, v => v.Value);
-        if (!Cooler.LaptopFollow.Valid(p.FanTable)) p.FanTable = null;
+        if (!Cooler.LaptopFollow.Valid(p.FanTable, fanMinimum ?? Cooler.LaptopFollow.Minimum)) p.FanTable = null;
         else p.FanTable = p.FanTable[..10];
         return p;
     }
 
     /// A damaged file is kept beside the settings as laptop.json.bad and the defaults apply; nothing is written to the firmware.
+    /// Passes permissive minimum [0,0,0,0,0,0,0,1,3,5] on initial load before platform detection so legacy zeros are not dropped;
+    /// Detect() re-normalizes with the detected platform's exact minimum.
     public static LaptopConfig Load(string path, ServiceLog log)
     {
-        try { return (File.Exists(path) ? JsonSerializer.Deserialize<LaptopConfig>(File.ReadAllText(path), Protocol.Json) ?? new() : new()).Normalize(); }
+        int[] initialMin = Cooler.LaptopFollow.OlderMinimum;
+        try { return (File.Exists(path) ? JsonSerializer.Deserialize<LaptopConfig>(File.ReadAllText(path), Protocol.Json) ?? new() : new()).Normalize(initialMin); }
         catch (JsonException)
         {
             log.Write("Laptop: the saved settings are damaged; they are kept as laptop.json.bad and the defaults apply.");
             try { FileReplace.Move(path, path + ".bad"); } catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { }
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { log.Write("Laptop: reading the settings failed: " + ex.Message); }
-        return new LaptopConfig().Normalize();
+        return new LaptopConfig().Normalize(initialMin);
     }
 
     public void Save(string path)
@@ -105,7 +110,7 @@ internal sealed class LaptopConfig
     internal sealed record ImportedPreset(LaptopPreset Preset, List<string> Notes);
 
     /// The toolkit's presets; the one active there first.
-    public static List<ImportedPreset> FromToolkit(string text)
+    public static List<ImportedPreset> FromToolkit(string text, int[] fanMinimum = null)
     {
         JsonObject root;
         try { root = JsonNode.Parse(text) as JsonObject; }
@@ -120,6 +125,9 @@ internal sealed class LaptopConfig
             var preset = new LaptopPreset { Name = p["Name"] is JsonValue n && n.TryGetValue(out string name) ? name : null };
             foreach (var (theirs, ours) in Names)
                 if (p[theirs] is JsonObject limit && limit["Value"] is JsonValue v && v.TryGetValue(out int value)) preset.Values.TryAdd(ours, value);
+            // MODE-02: name the toolkit's alternative graphics power field (GodModeSettings.cs / GodModeController.cs) at import and do not apply it.
+            if (p["GPUTotalProcessingPowerTargetOnAcOffsetFromBaselineNVAPI"] != null)
+                notes.Add("GPUTotalProcessingPowerTargetOnAcOffsetFromBaselineNVAPI not applied");
             if (p["FanTable"] is JsonObject fans)
             {
                 var raw = new int[10];
@@ -132,14 +140,15 @@ internal sealed class LaptopConfig
                 if (!valid) notes.Add("fan table left out");
                 else
                 {
-                    // The older interface allows level 0 at the cool points; Pathweft's lowest is 1.
-                    var fitted = raw.Select((l, i) => Math.Clamp(l, Cooler.LaptopFollow.Minimum[i], 10)).ToArray();
-                    if (!fitted.SequenceEqual(raw)) notes.Add("fan table adjusted");
-                    preset.FanTable = fitted;
+                    int[] min = fanMinimum ?? Cooler.LaptopFollow.Minimum;
+                    if (!Cooler.LaptopFollow.Valid(raw, min))
+                        notes.Add("fan table below platform minimum, not applied");
+                    else
+                        preset.FanTable = raw[..10];
                 }
             }
             preset.FullSpeed = p["FanFullSpeed"] is JsonValue f && f.TryGetValue(out bool full) && full;
-            found.Add(new(Clean(preset), notes));
+            found.Add(new(Clean(preset, fanMinimum), notes));
         }
         return found.Count > 0 ? found : throw new LaptopException("The toolkit has no saved preset.");
     }

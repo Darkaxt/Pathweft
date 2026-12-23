@@ -57,6 +57,9 @@ public partial class MainWindow
         VerifyOsd238(check);
         await VerifyBattery237Async(check);
         await VerifyAboutAndHwinfo237Async(check);
+        await VerifyKeysAndNotices238Async(check);
+        await VerifyGraphics238Async(check);
+        await VerifyModes238Async(check);
         await VerifyFirmware54Async(check);
         string exe = Environment.GetEnvironmentVariable("PATHWEFT_VERIFY_HARDWARE_EXE"), pipe = Environment.GetEnvironmentVariable("PATHWEFT_VERIFY_HARDWARE_PIPE"),
             data = Environment.GetEnvironmentVariable("PATHWEFT_VERIFY_HARDWARE_DATA"), thrmPipe = Environment.GetEnvironmentVariable("PATHWEFT_VERIFY_THRM_PIPE");

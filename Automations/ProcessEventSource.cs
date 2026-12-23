@@ -46,6 +46,7 @@ internal sealed class ProcessEventSource : IAutomationSource
     HashSet<string> knownGameNames = new(StringComparer.OrdinalIgnoreCase);
 
     GameStateTracker gameTracker = new();
+    string gameName;
     readonly Dictionary<int, string> runningPrograms = [];
     readonly Dictionary<int, Process> exitedHooks = [];
 
@@ -214,6 +215,9 @@ internal sealed class ProcessEventSource : IAutomationSource
         }
     }
 
+    /// MODE-01: the name of a game that runs now, or null.
+    internal string RunningGame { get { lock (sync) return gameTracker.IsRunning ? gameName : null; } }
+
     void PollTick()
     {
         lock (sync)
@@ -264,6 +268,7 @@ internal sealed class ProcessEventSource : IAutomationSource
                 .Where(s => IsGame(s, knownGamePaths, knownGameNames, includedGames, excludedGames))
                 .Select(s => s.Pid)
                 .ToList();
+            if (gamePids.Count > 0) gameName = live[gamePids[0]].Name;
             if (initial)
             {
                 gameTracker.Seed(gamePids);
@@ -445,6 +450,8 @@ internal sealed class ProcessEventSource : IAutomationSource
             if (active && wantGames && raise != null) ScanProcesses(initial: false);
         }
     }
+
+    internal static bool IsForegroundFullScreen() => ForegroundFullScreenPid() != 0;
 
     static int ForegroundFullScreenPid()
     {

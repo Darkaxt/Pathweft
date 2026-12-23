@@ -68,6 +68,23 @@ internal static class AutomationRadios
         catch (Exception ex) when (ex is COMException or InvalidOperationException or DllNotFoundException or EntryPointNotFoundException) { return false; }
     }
 
+    internal static bool? IsAirplaneModeOn()
+    {
+#if DEBUG
+        if (AutomationSteps.CallsForVerification != null) return false;
+#endif
+        try
+        {
+            var type = Type.GetTypeFromCLSID(RadioManagerClsid);
+            if (type == null) return null;
+            var manager = (IRadioManager)Activator.CreateInstance(type);
+            if (manager == null) return null;
+            try { return manager.GetSystemRadioState(out bool enabled, out _, out _) == 0 ? enabled : null; }
+            finally { Marshal.ReleaseComObject(manager); }
+        }
+        catch (Exception ex) when (ex is COMException or InvalidOperationException or DllNotFoundException or EntryPointNotFoundException) { return null; }
+    }
+
     internal static string SetAirplaneMode(bool on)
     {
         if (!HasAirplaneMode()) return "Airplane mode is not available on this PC.";
