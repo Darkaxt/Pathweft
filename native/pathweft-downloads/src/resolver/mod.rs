@@ -151,6 +151,8 @@ pub struct Request {
     pub package: Option<String>,
     /// Links a web page sent (Click'n'Load): nothing private is opened.
     pub from_page: bool,
+    /// Configured site sign-ins so 401 checks can say "Sign-in saved" (DL-21).
+    pub sites: Vec<crate::settings::SiteSignIn>,
 }
 
 /// What TorBox can take right now (DL-14).
@@ -172,6 +174,7 @@ struct Crawl {
     public: Arc<dyn Web>,
     password: Option<String>,
     torbox: TorBoxScope,
+    sites: Vec<crate::settings::SiteSignIn>,
 }
 
 impl Crawl {
@@ -222,8 +225,12 @@ impl Crawl {
             return Outcome { found: vec![f], next: Vec::new() };
         }
         if resp.status == 401 {
-            // DL-21: report 401 as needing a sign-in rather than a generic HTTP error.
-            let f = Found { state: State::Unknown, name, detail: Some("Needs a sign-in".into()), ..item.found() };
+            // DL-21: report 401 as "Sign-in saved" when a site sign-in matches, else "Needs a sign-in".
+            let saved = url
+                .host_str()
+                .is_some_and(|h| crate::modules::site_auth::find_site(&self.sites, h).is_some());
+            let detail = if saved { "Sign-in saved" } else { "Needs a sign-in" };
+            let f = Found { state: State::Unknown, name, detail: Some(detail.into()), ..item.found() };
             return Outcome { found: vec![f], next: Vec::new() };
         }
         if !resp.ok() {
@@ -550,7 +557,7 @@ fn torrent_files(m: &TorrentMeta) -> Vec<LinkFile> {
 }
 
 async fn run(session: &Session, web: Arc<dyn Web>, public: Arc<dyn Web>, request: Request, torbox: TorBoxScope, mut cancelled: watch::Receiver<bool>) {
-    let crawl = Arc::new(Crawl { web, public, password: request.password.clone(), torbox });
+    let crawl = Arc::new(Crawl { web, public, password: request.password.clone(), torbox, sites: request.sites.clone() });
     let mut queue: VecDeque<Item> = VecDeque::new();
     let mut notes: Vec<String> = Vec::new();
     let root = |i: usize| Item { order: vec![i as u32], explicit: true, public: request.from_page, package: request.package.clone(), ..Default::default() };

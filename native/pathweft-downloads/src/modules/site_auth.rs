@@ -4,7 +4,7 @@
 //! Security/privacy (DL-09, DL-21): passwords are never logged or written to disk.
 
 use crate::modules::byparr::http_status;
-use crate::modules::{DownloadModule, ModuleContext, ModuleNote};
+use crate::modules::{DownloadModule, ModuleContext, ModuleNote, preserved_download_options};
 use crate::rpc_client::CallError;
 use crate::settings::SiteSignIn;
 use crate::testing::OVERRIDES;
@@ -13,20 +13,45 @@ use serde_json::{Map, Value};
 use std::collections::{BTreeMap, HashSet};
 use url::Url;
 
-/// Whether an engine error message indicates an HTTP 401, FTP, or SFTP sign-in failure.
-pub fn is_auth_failure(error_message: &str) -> bool {
-    if http_status(error_message) == Some(401) {
-        return true;
+const RESERVED_NOTE: &str = "Signing in";
+const UNKNOWN_NOTE: &str = "Sign-in retry sent, outcome unknown";
+const REFUSED_NOTE: &str = "The site refused the sign-in";
+
+fn has_standalone_530(text: &str) -> bool {
+    let bytes = text.as_bytes();
+    let mut i = 0;
+    while i + 3 <= bytes.len() {
+        if &bytes[i..i + 3] == b"530" {
+            let left_ok = i == 0 || !bytes[i - 1].is_ascii_digit();
+            let right_ok = i + 3 == bytes.len() || !bytes[i + 3].is_ascii_digit();
+            if left_ok && right_ok {
+                return true;
+            }
+        }
+        i += 1;
     }
-    let lower = error_message.to_ascii_lowercase();
-    // FTP 530 / USER or PASS rejection, and SFTP AuthFailed / NoCredentials.
-    lower.contains("530")
-        || lower.contains("authentication failed")
-        || lower.contains("no valid credentials")
-        || lower.contains("no authentication credentials")
-        || lower.contains("login incorrect")
-        || (lower.contains("pass") && lower.contains("rejected"))
-        || (lower.contains("user") && lower.contains("rejected"))
+    false
+}
+
+/// Whether an engine error message indicates an auth failure for the given URL scheme.
+pub fn is_auth_failure(scheme: &str, error_message: &str) -> bool {
+    match scheme {
+        "http" | "https" => http_status(error_message) == Some(401),
+        "ftp" => {
+            let lower = error_message.to_ascii_lowercase();
+            has_standalone_530(&lower)
+                || lower.contains("login incorrect")
+                || lower.contains("ftp command 'pass' rejected")
+                || lower.contains("ftp command 'user' rejected")
+        }
+        "sftp" => {
+            let lower = error_message.to_ascii_lowercase();
+            lower.contains("authentication failed")
+                || lower.contains("no valid credentials")
+                || lower.contains("no authentication credentials")
+        }
+        _ => false,
+    }
 }
 
 /// Match a URL host against a configured site entry (exact or `*.host` for subdomains).
@@ -54,6 +79,7 @@ pub fn find_site<'a>(sites: &'a [SiteSignIn], host: &str) -> Option<&'a SiteSign
 pub struct SiteAuthModule {
     handled_gids: HashSet<String>,
     retried_gids: HashSet<String>,
+    reserved_urls: HashSet<String>,
 }
 
 impl SiteAuthModule {
@@ -61,6 +87,7 @@ impl SiteAuthModule {
         Self {
             handled_gids: HashSet::new(),
             retried_gids: HashSet::new(),
+            reserved_urls: HashSet::new(),
         }
     }
 
@@ -86,30 +113,12 @@ impl SiteAuthModule {
 
     fn build_retry_options(
         old_opts: &BTreeMap<String, Value>,
+        global_opts: &BTreeMap<String, Value>,
         is_ftp_or_sftp: bool,
         user: &str,
         password: &str,
     ) -> Map<String, Value> {
-        let mut new_opts = Map::new();
-        for key in [
-            "dir",
-            "out",
-            "follow-torrent",
-            "follow-metalink",
-            "user-agent",
-            "referer",
-        ] {
-            if let Some(val) = old_opts.get(key).and_then(Value::as_str) {
-                if !val.is_empty() {
-                    new_opts.insert(key.to_string(), Value::String(val.to_string()));
-                }
-            }
-        }
-        if let Some(header) = old_opts.get("header") {
-            if !header.is_null() {
-                new_opts.insert("header".to_string(), header.clone());
-            }
-        }
+        let mut new_opts = preserved_download_options(old_opts, global_opts);
         if is_ftp_or_sftp {
             new_opts.insert("ftp-user".to_string(), Value::String(user.to_string()));
             new_opts.insert("ftp-passwd".to_string(), Value::String(password.to_string()));
@@ -127,11 +136,17 @@ impl SiteAuthModule {
         if self.handled_gids.contains(gid) {
             return;
         }
+        let Some(uri) = Self::extract_uri(item) else {
+            return;
+        };
+        let Ok(parsed) = Url::parse(&uri) else {
+            return;
+        };
         let error_msg = item
             .get("errorMessage")
             .and_then(Value::as_str)
             .unwrap_or("");
-        if !is_auth_failure(error_msg) {
+        if !is_auth_failure(parsed.scheme(), error_msg) {
             return;
         }
         // Do not overlap with links.rs (DL-16) or another module (Byparr).
@@ -149,22 +164,18 @@ impl SiteAuthModule {
                 gid.to_string(),
                 ModuleNote {
                     module: self.name().to_string(),
-                    note: "The site refused the sign-in".to_string(),
+                    note: REFUSED_NOTE.to_string(),
                     replaces,
                     url: None,
                 },
             );
             return;
         }
+        if self.reserved_urls.contains(&uri) {
+            self.handled_gids.insert(gid.to_string());
+            return;
+        }
 
-        let Some(uri) = Self::extract_uri(item) else {
-            self.handled_gids.insert(gid.to_string());
-            return;
-        };
-        let Ok(parsed) = Url::parse(&uri) else {
-            self.handled_gids.insert(gid.to_string());
-            return;
-        };
         let Some(host) = parsed.host_str() else {
             self.handled_gids.insert(gid.to_string());
             return;
@@ -179,15 +190,35 @@ impl SiteAuthModule {
         let Ok(old_opts) = ctx.rpc.get_option(gid).await else {
             return;
         };
+        let global_opts = ctx.rpc.get_global_option().await.unwrap_or_default();
+
+        // Reserve durably before adding so a crash or uncertain reply never retries twice.
+        ctx.notes.insert(
+            gid.to_string(),
+            ModuleNote {
+                module: self.name().to_string(),
+                note: RESERVED_NOTE.to_string(),
+                replaces: None,
+                url: Some(uri.clone()),
+            },
+        );
+        if let Err(e) = ctx.persist() {
+            tracing::warn!("site sign-in retry not attempted: modules.json could not be saved: {e}");
+            ctx.notes.remove(gid);
+            self.handled_gids.insert(gid.to_string());
+            return;
+        }
+        self.reserved_urls.insert(uri.clone());
 
         let is_ftp_or_sftp = matches!(parsed.scheme(), "ftp" | "sftp");
-        let new_opts = Self::build_retry_options(&old_opts, is_ftp_or_sftp, &site.user, &password);
+        let new_opts = Self::build_retry_options(&old_opts, &global_opts, is_ftp_or_sftp, &site.user, &password);
         self.handled_gids.insert(gid.to_string());
 
-        match ctx.rpc.add_uri(&[uri], &new_opts).await {
+        match ctx.rpc.add_uri(&[uri.clone()], &new_opts).await {
             Ok(new_gid) => {
                 let _ = ctx.rpc.remove_download_result(gid).await;
                 self.retried_gids.insert(new_gid.clone());
+                self.reserved_urls.remove(&uri);
                 ctx.notes.remove(gid);
                 ctx.notes.insert(
                     new_gid,
@@ -201,6 +232,7 @@ impl SiteAuthModule {
                 let _ = ctx.persist();
             }
             Err(CallError::Rejected(e)) => {
+                self.reserved_urls.remove(&uri);
                 ctx.notes.insert(
                     gid.to_string(),
                     ModuleNote {
@@ -210,8 +242,20 @@ impl SiteAuthModule {
                         url: None,
                     },
                 );
+                let _ = ctx.persist();
             }
-            Err(CallError::Uncertain(_)) => {}
+            Err(CallError::Uncertain(_)) => {
+                ctx.notes.insert(
+                    gid.to_string(),
+                    ModuleNote {
+                        module: self.name().to_string(),
+                        note: UNKNOWN_NOTE.to_string(),
+                        replaces: None,
+                        url: Some(uri),
+                    },
+                );
+                let _ = ctx.persist();
+            }
         }
     }
 }
@@ -223,15 +267,21 @@ impl DownloadModule for SiteAuthModule {
     }
 
     fn restore(&mut self, notes: &BTreeMap<String, ModuleNote>) {
+        // After a service restart, an unfinished "Signed in" download comes back without its
+        // password (DL-22), so it must NOT be placed in `retried_gids`: it gets the password again.
         for (gid, note) in notes {
             if note.module != self.name() {
                 continue;
             }
-            if let Some(old) = &note.replaces {
-                self.handled_gids.insert(old.clone());
-                self.retried_gids.insert(gid.clone());
-            } else {
+            if note.note == RESERVED_NOTE || note.note == UNKNOWN_NOTE {
+                if let Some(url) = &note.url {
+                    self.reserved_urls.insert(url.clone());
+                }
                 self.handled_gids.insert(gid.clone());
+            } else if note.note == REFUSED_NOTE {
+                self.handled_gids.insert(gid.clone());
+            } else if let Some(old) = &note.replaces {
+                self.handled_gids.insert(old.clone());
             }
         }
     }
@@ -266,11 +316,32 @@ mod tests {
     }
 
     #[test]
-    fn detects_http_ftp_and_sftp_auth_failures() {
-        assert!(is_auth_failure("HTTP error: 401"));
-        assert!(is_auth_failure("FTP error: 530 Login incorrect"));
-        assert!(is_auth_failure("Authentication failed (password)"));
-        assert!(!is_auth_failure("HTTP error: 403"));
-        assert!(!is_auth_failure("HTTP error: 404"));
+    fn detects_scheme_specific_auth_failures_only() {
+        assert!(is_auth_failure("https", "HTTP error: 401"));
+        assert!(!is_auth_failure("https", "HTTP error: 403"));
+        assert!(!is_auth_failure("https", "530 Login incorrect"));
+        assert!(is_auth_failure("ftp", "FTP error: 530 Login incorrect"));
+        assert!(!is_auth_failure("ftp", "transferred 1530 bytes"));
+        assert!(is_auth_failure("sftp", "Authentication failed (password)"));
+        assert!(!is_auth_failure("https", "Authentication failed (password)"));
+    }
+
+    #[test]
+    fn restore_allows_signed_in_downloads_to_reauthenticate_after_restart() {
+        let mut m = SiteAuthModule::new();
+        let mut notes = BTreeMap::new();
+        notes.insert(
+            "gid2".into(),
+            ModuleNote {
+                module: "site_auth".into(),
+                note: "Signed in".into(),
+                replaces: Some("gid1".into()),
+                url: None,
+            },
+        );
+        m.restore(&notes);
+        assert!(m.handled_gids.contains("gid1"));
+        assert!(!m.retried_gids.contains("gid2"));
+        assert!(!m.handled_gids.contains("gid2"));
     }
 }

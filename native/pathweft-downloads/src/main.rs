@@ -211,10 +211,11 @@ fn read_proxy_password(settings: &Settings) -> Option<String> {
 }
 
 fn proxy_config_from(settings: &Settings, password: Option<String>) -> Option<ProxyConfig> {
-    if !settings.proxy.enabled || settings.proxy.address.trim().is_empty() {
+    if !settings.proxy.enabled {
         return None;
     }
     Some(ProxyConfig {
+        enabled: true,
         address: settings.proxy.address.trim().to_string(),
         user: settings.proxy.user.trim().to_string(),
         password,
@@ -237,14 +238,15 @@ fn spawn_settings_reconciler(
     let settings_path = downloads_dir.join("settings.json");
     tokio::spawn(async move {
         let startup_engine: BTreeMap<String, String> = initial_applied.engine.clone();
-        let mut prev_engine_keys: HashSet<String> = initial_applied.engine.keys().cloned().collect();
+        // Monotonically growing set of all engine keys seen since start (so removed options keep their restart state).
+        let mut seen_engine_keys: HashSet<String> = initial_applied.engine.keys().cloned().collect();
         let mut byparr_on = initial_applied.byparr.enabled;
         let mut last_proxy_cfg = proxy_config_from(&initial_applied, initial_proxy_pw.clone());
         let (mut engine_applied, _) = initial_applied.to_global_options(
             initial_proxy_pw.as_deref(),
             &initial_sched,
             &startup_engine,
-            &prev_engine_keys,
+            &seen_engine_keys,
         );
         let mut interval = tokio::time::interval(Duration::from_secs(2));
         interval.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
@@ -292,11 +294,12 @@ fn spawn_settings_reconciler(
                         }
                     }
 
+                    seen_engine_keys.extend(current.engine.keys().cloned());
                     let (opts, restart) = current.to_global_options(
                         proxy_pw.as_deref(),
                         &sched,
                         &startup_engine,
-                        &prev_engine_keys,
+                        &seen_engine_keys,
                     );
                     if let Ok(mut st) = shared_state.write() {
                         st.restart = restart;
@@ -312,7 +315,6 @@ fn spawn_settings_reconciler(
                     match rpc.change_global_option(&opts).await {
                         Ok(_) => {
                             engine_applied = opts;
-                            prev_engine_keys = current.engine.keys().cloned().collect();
                         }
                         Err(e) => {
                             // The engine may have taken it anyway: forget what it last accepted,
@@ -417,7 +419,7 @@ async fn run_service(profile: PathBuf) -> i32 {
     let settings_path = downloads_dir.join("settings.json");
     let rpc_json_path = downloads_dir.join("rpc.json");
 
-    let (initial_settings, initial_refused) = Settings::load_or_default_with_refused(&settings_path);
+    let (mut initial_settings, mut initial_refused) = Settings::load_or_default_with_refused(&settings_path);
     let _ = std::fs::create_dir_all(&initial_settings.dir);
     let initial_sched = schedule::evaluate(&initial_settings.schedule, win::local_time());
     let initial_proxy_pw = read_proxy_password(&initial_settings);
@@ -431,13 +433,6 @@ async fn run_service(profile: PathBuf) -> i32 {
             return 1;
         }
     };
-    let shared_state = Arc::new(RwLock::new(ServiceState {
-        restart: Vec::new(),
-        refused: initial_refused,
-        schedule_on: initial_sched.on,
-        schedule_until: initial_sched.until.clone(),
-        proxy_warning: initial_settings.proxy_engine_warning(),
-    }));
 
     let argv = initial_settings.build_aria2_argv(
         port,
@@ -445,14 +440,47 @@ async fn run_service(profile: PathBuf) -> i32 {
         &downloads_dir,
         initial_proxy_pw.as_deref(),
         &initial_sched,
+        true,
     );
     let cli = match CliArgs::try_parse_from(argv) {
         Ok(c) => c,
+        Err(e) if !initial_settings.engine.is_empty() => {
+            // Last guard (DL-19): an engine option must never prevent the service from starting.
+            let reason = e.to_string().lines().next().unwrap_or("Refused by the engine").trim().to_string();
+            for k in initial_settings.engine.keys() {
+                tracing::warn!("ignoring engine option '{k}' after CLI parse failure");
+                initial_refused.insert(k.clone(), reason.clone());
+            }
+            initial_settings.engine.clear();
+            let fallback_argv = initial_settings.build_aria2_argv(
+                port,
+                &secret,
+                &downloads_dir,
+                initial_proxy_pw.as_deref(),
+                &initial_sched,
+                false,
+            );
+            match CliArgs::try_parse_from(fallback_argv) {
+                Ok(c) => c,
+                Err(e2) => {
+                    eprintln!("failed to parse internal aria2 arguments: {e2}");
+                    return 1;
+                }
+            }
+        }
         Err(e) => {
             eprintln!("failed to parse internal aria2 arguments: {e}");
             return 1;
         }
     };
+
+    let shared_state = Arc::new(RwLock::new(ServiceState {
+        restart: Vec::new(),
+        refused: initial_refused,
+        schedule_on: initial_sched.on,
+        schedule_until: initial_sched.until.clone(),
+        proxy_warning: initial_settings.proxy_engine_warning(),
+    }));
 
     let rpc = match RpcClient::new(port, &secret) {
         Ok(c) => c,

@@ -66,7 +66,8 @@ impl Api {
         self.waiting.lock().unwrap_or_else(|e| e.into_inner())
     }
 
-    fn resolve(&self, request: Request) -> Result<String, String> {
+    fn resolve(&self, mut request: Request) -> Result<String, String> {
+        request.sites = self.links.sites();
         let web = self.links.web();
         let public: Arc<dyn Web> = Arc::new(web.public());
         let (scoped, links) = (Arc::clone(&self.links), Arc::clone(&self.links));
@@ -123,9 +124,10 @@ impl Api {
                     for (k, v) in obj {
                         if let Ok(link_id) = k.parse::<usize>() {
                             let list: Vec<usize> = v.as_array().into_iter().flatten().filter_map(|n| n.as_u64().map(|x| x as usize)).filter(|&x| x > 0).collect();
-                            if !list.is_empty() {
-                                files.insert(link_id, list);
+                            if list.is_empty() {
+                                return Err("Choose at least one file".into());
                             }
+                            files.insert(link_id, list);
                         }
                     }
                 }

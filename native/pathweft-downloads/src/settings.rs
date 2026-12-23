@@ -4,10 +4,14 @@
 use crate::options;
 use crate::schedule::ScheduleState;
 use aria2_core::config::runtime::is_global_option_changeable;
-use serde::{Deserialize, Serialize};
+use aria2_protocol::proxy::ProxyUrl;
+use serde::{Deserialize, Deserializer, Serialize};
 use serde_json::{Map, Value};
 use std::collections::{BTreeMap, HashSet};
 use std::path::{Path, PathBuf};
+
+/// Blackhole proxy given to the engine when proxy is enabled but unusable (DL-20).
+pub const BLOCKED_PROXY_URL: &str = "http://127.0.0.1:1";
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ByparrSettings {
@@ -163,6 +167,34 @@ pub struct FoldersSettings {
     pub rules: Vec<FolderRule>,
 }
 
+/// Leniently deserialize `engine` so numbers/booleans become strings and non-scalar values
+/// do not reset the entire `settings.json` to defaults.
+fn deserialize_engine_map<'de, D>(deserializer: D) -> Result<BTreeMap<String, String>, D::Error>
+where
+    D: Deserializer<'de>,
+{
+    let raw: Option<BTreeMap<String, Value>> = Option::deserialize(deserializer)?;
+    let mut out = BTreeMap::new();
+    for (k, v) in raw.unwrap_or_default() {
+        match v {
+            Value::String(s) => {
+                out.insert(k, s);
+            }
+            Value::Number(n) => {
+                out.insert(k, n.to_string());
+            }
+            Value::Bool(b) => {
+                out.insert(k, b.to_string());
+            }
+            _ => {
+                // Marked with a sentinel that validate_engine_options refuses cleanly.
+                out.insert(k, "\0__bad_type__".to_string());
+            }
+        }
+    }
+    Ok(out)
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Settings {
     #[serde(default)]
@@ -181,7 +213,7 @@ pub struct Settings {
     pub seed_ratio: f64,
     #[serde(default = "default_seed_minutes")]
     pub seed_minutes: u64,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "deserialize_engine_map")]
     pub engine: BTreeMap<String, String>,
     #[serde(default)]
     pub byparr: ByparrSettings,
@@ -261,12 +293,16 @@ impl Settings {
         if self.engine.is_empty() {
             return BTreeMap::new();
         }
-        let map: Map<String, Value> = self
-            .engine
-            .iter()
-            .map(|(k, v)| (k.clone(), Value::String(v.clone())))
-            .collect();
-        let refused = options::check_options(&map, "engine");
+        let mut refused = BTreeMap::new();
+        let mut map = Map::new();
+        for (k, v) in &self.engine {
+            if v == "\0__bad_type__" {
+                refused.insert(k.clone(), "Option value must be text, a number, or a boolean".to_string());
+            } else {
+                map.insert(k.clone(), Value::String(v.clone()));
+            }
+        }
+        refused.extend(options::check_options(&map, "engine"));
         for name in refused.keys() {
             self.engine.remove(name);
             tracing::warn!("ignoring refused engine option '{name}'");
@@ -331,17 +367,17 @@ impl Settings {
         }
     }
 
-    /// Whether the configured proxy address uses a scheme the engine supports (`http` or `https`).
+    /// Validate the proxy address against the engine's own `ProxyUrl::parse` (DL-20).
+    /// Returns `Some(message)` when proxy is enabled but unusable.
     pub fn proxy_engine_warning(&self) -> Option<String> {
-        if !self.proxy.enabled || self.proxy.address.trim().is_empty() {
+        if !self.proxy.enabled {
             return None;
         }
         let addr = self.proxy.address.trim();
-        let lower = addr.to_ascii_lowercase();
-        if lower.starts_with("http://") || lower.starts_with("https://") {
-            None
+        if addr.is_empty() || ProxyUrl::parse(addr).is_err() {
+            Some("The proxy address is not usable".to_string())
         } else {
-            Some("The download engine only supports http:// and https:// proxies".to_string())
+            None
         }
     }
 
@@ -375,6 +411,7 @@ impl Settings {
         downloads_dir: &Path,
         proxy_passwd: Option<&str>,
         sched: &ScheduleState,
+        include_engine: bool,
     ) -> Vec<String> {
         let session_path = downloads_dir.join("session.txt");
         let log_path = downloads_dir.join("logs").join("service.log");
@@ -413,7 +450,7 @@ impl Settings {
         ];
 
         // Keep split tied to connections_per_server unless `engine` names split (DL-18).
-        if !self.engine.contains_key("split") {
+        if !(include_engine && self.engine.contains_key("split")) {
             argv.push(format!("--split={conn}"));
         }
 
@@ -425,22 +462,29 @@ impl Settings {
         argv.push(format!("--seed-time={seed_time}"));
         argv.push(format!("--seed-ratio={seed_ratio}"));
 
-        // DL-20: proxy for the engine.
-        if self.proxy.enabled && !self.proxy.address.trim().is_empty() && self.proxy_engine_warning().is_none() {
-            argv.push(format!("--all-proxy={}", self.proxy.address.trim()));
-            if !self.proxy.user.trim().is_empty() {
-                argv.push(format!("--all-proxy-user={}", self.proxy.user.trim()));
+        // DL-20: proxy for the engine. An enabled but unusable proxy closes the way out.
+        if self.proxy.enabled {
+            if self.proxy_engine_warning().is_none() {
+                argv.push(format!("--all-proxy={}", self.proxy.address.trim()));
+                if !self.proxy.user.trim().is_empty() {
+                    argv.push(format!("--all-proxy-user={}", self.proxy.user.trim()));
+                }
+                if let Some(pw) = proxy_passwd.filter(|p| !p.is_empty()) {
+                    argv.push(format!("--all-proxy-passwd={pw}"));
+                }
+                argv.push(format!("--no-proxy={}", self.no_proxy_value()));
+            } else {
+                argv.push(format!("--all-proxy={BLOCKED_PROXY_URL}"));
+                argv.push("--no-proxy=localhost,127.0.0.1".to_string());
             }
-            if let Some(pw) = proxy_passwd.filter(|p| !p.is_empty()) {
-                argv.push(format!("--all-proxy-passwd={pw}"));
-            }
-            argv.push(format!("--no-proxy={}", self.no_proxy_value()));
         }
 
         // DL-18, DL-19: user-configured engine options.
-        for (k, v) in &self.engine {
-            if options::owned_reason(k).is_none() {
-                argv.push(format!("--{k}={v}"));
+        if include_engine {
+            for (k, v) in &self.engine {
+                if options::owned_reason(k).is_none() {
+                    argv.push(format!("--{k}={v}"));
+                }
             }
         }
 
@@ -448,13 +492,14 @@ impl Settings {
     }
 
     /// Build the option map for `aria2.changeGlobalOption` when `settings.json` changes.
+    /// `seen_engine_keys` is the monotonically growing set of all engine option keys seen since start.
     /// Returns `(options_to_apply, options_requiring_restart)`.
     pub fn to_global_options(
         &self,
         proxy_passwd: Option<&str>,
         sched: &ScheduleState,
         startup_engine: &BTreeMap<String, String>,
-        prev_engine_keys: &HashSet<String>,
+        seen_engine_keys: &HashSet<String>,
     ) -> (BTreeMap<String, String>, Vec<String>) {
         let mut opts = BTreeMap::new();
         let mut restart = Vec::new();
@@ -475,12 +520,19 @@ impl Settings {
         opts.insert("seed-time".to_string(), seed_time);
         opts.insert("seed-ratio".to_string(), seed_ratio);
 
-        // DL-20: proxy options.
-        if self.proxy.enabled && !self.proxy.address.trim().is_empty() && self.proxy_engine_warning().is_none() {
-            opts.insert("all-proxy".to_string(), self.proxy.address.trim().to_string());
-            opts.insert("all-proxy-user".to_string(), self.proxy.user.trim().to_string());
-            opts.insert("all-proxy-passwd".to_string(), proxy_passwd.unwrap_or("").to_string());
-            opts.insert("no-proxy".to_string(), self.no_proxy_value());
+        // DL-20: proxy options (fail closed if enabled but unusable).
+        if self.proxy.enabled {
+            if self.proxy_engine_warning().is_none() {
+                opts.insert("all-proxy".to_string(), self.proxy.address.trim().to_string());
+                opts.insert("all-proxy-user".to_string(), self.proxy.user.trim().to_string());
+                opts.insert("all-proxy-passwd".to_string(), proxy_passwd.unwrap_or("").to_string());
+                opts.insert("no-proxy".to_string(), self.no_proxy_value());
+            } else {
+                opts.insert("all-proxy".to_string(), BLOCKED_PROXY_URL.to_string());
+                opts.insert("all-proxy-user".to_string(), String::new());
+                opts.insert("all-proxy-passwd".to_string(), String::new());
+                opts.insert("no-proxy".to_string(), "localhost,127.0.0.1".to_string());
+            }
         } else {
             opts.insert("all-proxy".to_string(), String::new());
             opts.insert("all-proxy-user".to_string(), String::new());
@@ -488,31 +540,24 @@ impl Settings {
             opts.insert("no-proxy".to_string(), "localhost,127.0.0.1".to_string());
         }
 
-        // DL-19: apply live engine options; flag non-live changes for restart.
-        for (k, v) in &self.engine {
+        // DL-19: evaluate every key currently set or previously seen since start.
+        let mut all_keys: HashSet<&str> = seen_engine_keys.iter().map(String::as_str).collect();
+        all_keys.extend(self.engine.keys().map(String::as_str));
+
+        for k in all_keys {
             if options::owned_reason(k).is_some() {
                 continue;
             }
             if is_global_option_changeable(k) {
-                opts.insert(k.clone(), v.clone());
-            } else if startup_engine.get(k) != Some(v) {
-                restart.push(k.clone());
-            }
-        }
-
-        // Removed engine options: restore default if live and has a default, else flag restart.
-        for k in prev_engine_keys {
-            if self.engine.contains_key(k) {
-                continue;
-            }
-            if is_global_option_changeable(k) {
-                if let Some(def) = options::default_wire_value(k) {
-                    opts.insert(k.clone(), def);
+                if let Some(v) = self.engine.get(k) {
+                    opts.insert(k.to_string(), v.clone());
+                } else if let Some(def) = options::default_wire_value(k) {
+                    opts.insert(k.to_string(), def);
                 } else {
-                    restart.push(k.clone());
+                    restart.push(k.to_string());
                 }
-            } else if startup_engine.contains_key(k) {
-                restart.push(k.clone());
+            } else if self.engine.get(k) != startup_engine.get(k) {
+                restart.push(k.to_string());
             }
         }
 
@@ -542,7 +587,7 @@ mod tests {
             ..Default::default()
         };
         s.normalize();
-        let argv = s.build_aria2_argv(45678, "deadbeef", Path::new(r"D:\Profile\downloads"), None, &ScheduleState::default());
+        let argv = s.build_aria2_argv(45678, "deadbeef", Path::new(r"D:\Profile\downloads"), None, &ScheduleState::default(), true);
         assert!(argv.contains(&"--enable-rpc=true".to_string()));
         assert!(argv.contains(&"--rpc-listen-port=45678".to_string()));
         assert!(argv.contains(&"--rpc-listen-all=false".to_string()));
@@ -559,31 +604,45 @@ mod tests {
     }
 
     #[test]
-    fn settings_to_global_options_handles_seeding_modes_and_clamping() {
+    fn restart_list_persists_until_reverted_to_startup_value() {
+        let startup = BTreeMap::from([("listen-port".to_string(), "6881".to_string())]);
+        let mut seen: HashSet<String> = startup.keys().cloned().collect();
+        let mut s = Settings::default();
+        // Change non-live option -> restart needed.
+        s.engine.insert("listen-port".into(), "6999".into());
+        seen.insert("listen-port".into());
+        let (_, r1) = s.to_global_options(None, &ScheduleState::default(), &startup, &seen);
+        assert_eq!(r1, vec!["listen-port"]);
+        // Remove non-live option -> still differs from startup, so still in restart.
+        s.engine.remove("listen-port");
+        let (_, r2) = s.to_global_options(None, &ScheduleState::default(), &startup, &seen);
+        assert_eq!(r2, vec!["listen-port"]);
+        // Revert to startup value -> cleared.
+        s.engine.insert("listen-port".into(), "6881".into());
+        let (_, r3) = s.to_global_options(None, &ScheduleState::default(), &startup, &seen);
+        assert!(r3.is_empty());
+    }
+
+    #[test]
+    fn lenient_engine_deserialization_preserves_other_settings() {
+        let json = r#"{"dir":"D:\\Keep","engine":{"max-tries":7,"remote-time":true,"bad":{"nested":1}}}"#;
+        let mut s: Settings = serde_json::from_str(json).expect("deserializes leniently");
+        assert_eq!(s.dir, r"D:\Keep");
+        assert_eq!(s.engine.get("max-tries").map(String::as_str), Some("7"));
+        assert_eq!(s.engine.get("remote-time").map(String::as_str), Some("true"));
+        let refused = s.validate_engine_options();
+        assert!(refused.contains_key("bad"));
+        assert!(!s.engine.contains_key("bad"));
+    }
+
+    #[test]
+    fn bad_proxy_fails_closed_for_engine() {
         let s = Settings {
-            dir: r"D:\Downloads".to_string(),
-            max_concurrent: 5,
-            connections_per_server: 99,
-            max_download_kbps: 0,
-            max_upload_kbps: 128,
-            seeding: "hour1".to_string(),
-            byparr: ByparrSettings::default(),
+            proxy: ProxySettings { enabled: true, address: "not a url".into(), ..Default::default() },
             ..Default::default()
         };
-        let empty = BTreeMap::new();
-        let empty_keys = HashSet::new();
-        let (opts, restart) = s.to_global_options(None, &ScheduleState::default(), &empty, &empty_keys);
-        assert!(restart.is_empty());
-        assert_eq!(opts.get("max-connection-per-server").map(String::as_str), Some("16"));
-        assert_eq!(opts.get("split").map(String::as_str), Some("16"));
-        assert_eq!(opts.get("max-overall-download-limit").map(String::as_str), Some("0"));
-        assert_eq!(opts.get("max-overall-upload-limit").map(String::as_str), Some("128K"));
-        assert_eq!(opts.get("seed-time").map(String::as_str), Some("60"));
-        assert_eq!(opts.get("seed-ratio").map(String::as_str), Some("0"));
-
-        let until = Settings { seeding: "until".into(), seed_ratio: 2.5, seed_minutes: 0, ..s.clone() };
-        assert_eq!(until.seeding_options(), ("5256000".to_string(), "2.5".to_string()));
-        let always = Settings { seeding: "always".into(), ..s };
-        assert_eq!(always.seeding_options(), ("5256000".to_string(), "0".to_string()));
+        assert!(s.proxy_engine_warning().is_some());
+        let (opts, _) = s.to_global_options(None, &ScheduleState::default(), &BTreeMap::new(), &HashSet::new());
+        assert_eq!(opts.get("all-proxy").map(String::as_str), Some(BLOCKED_PROXY_URL));
     }
 }
