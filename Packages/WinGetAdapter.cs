@@ -197,26 +197,30 @@ internal sealed partial class WinGetAdapter : IPackageManagerAdapter
     internal static PackageEntry[] WithoutUnknown(PackageEntry[] entries, bool include) =>
         include ? entries : entries.Where(e => !PackageVersionComparer.IsUnknown(e.Version)).ToArray();
 
-    // PC-29: in microsoft/winget-cli (UpdateFlow.cpp / ReportListResult), normal upgrades appear in the first table
-    // with no colon-terminated section notice before the header; explicit-only / pinned upgrades appear in a subsequent
-    // table (or a single table preceded by a localized notice ending in ':' / '：'). Any table that cannot be proven
-    // normal is marked with ExplicitOnlyReason so unattended auto-updates hold it.
+    // PC-29: in microsoft/winget-cli (src/AppInstallerCLICore/Workflows/ShowFlow.cpp ReportListResult and
+    // UpdateFlow.cpp SelectLatestApplicableUpdate), normal upgrades are printed in the first table followed
+    // by the localized UpgradesAvailable count line ("{0} upgrades available.", with ASCII digits in every
+    // locale). Explicit-only/pinned upgrades are printed in a separate table with no count line after it
+    // and a notice line before its header. Proof: table 0 is eligible iff the next non-empty line after it
+    // holds a number equal to its row count, or (when no line follows with any number) no text line stands
+    // before its header. Everything else is held.
     internal static PackageEntry[] ParseUpdates(IEnumerable<string> lines)
     {
         List<PackageEntry> list = [];
         int tableIndex = 0;
         foreach (var table in WinGetTableLayout.ReadTables(lines))
         {
-            string preceding = (table.PrecedingLine ?? "").Trim();
-            bool hasNotice = preceding.EndsWith(':') || preceding.EndsWith('：')
-                || preceding.Contains("have pins", StringComparison.OrdinalIgnoreCase)
-                || preceding.Contains("require explicit targeting", StringComparison.OrdinalIgnoreCase);
-            string heldReason = tableIndex > 0 || hasNotice
-                ? "WinGet requires explicit targeting for this upgrade (held from automatic updates)"
-                : "";
-            tableIndex++;
             var layout = table.Layout;
-            if (layout.ColumnCount < 4) continue;
+            if (layout.ColumnCount < 4) { tableIndex++; continue; }
+            var numbers = ExtractNumbers(table.FollowingLine);
+            bool eligible = tableIndex == 0
+                && (numbers.Count > 0
+                    ? numbers.Contains(table.Rows.Count)
+                    : string.IsNullOrWhiteSpace(table.PrecedingLine));
+            string heldReason = eligible
+                ? ""
+                : "WinGet requires explicit targeting for this upgrade (held from automatic updates)";
+            tableIndex++;
             foreach (string row in table.Rows)
             {
                 if (!layout.IsRowReaching(row, WinGetTableLayout.AvailableColumn)) continue;
@@ -232,6 +236,24 @@ internal sealed partial class WinGetAdapter : IPackageManagerAdapter
             }
         }
         return [.. list];
+    }
+
+    static List<int> ExtractNumbers(string text)
+    {
+        var result = new List<int>();
+        if (string.IsNullOrEmpty(text)) return result;
+        int i = 0;
+        while (i < text.Length)
+        {
+            if (text[i] is >= '0' and <= '9')
+            {
+                int start = i;
+                while (i < text.Length && text[i] is >= '0' and <= '9') i++;
+                if (int.TryParse(text[start..i], out int n)) result.Add(n);
+            }
+            else i++;
+        }
+        return result;
     }
 
     public async Task<PackageDetails> GetDetailsAsync(IPackageProcessRunner runner, PackageManagerStatus status, PackageEntry entry, CancellationToken cancel)

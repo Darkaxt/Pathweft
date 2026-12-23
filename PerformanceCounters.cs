@@ -125,9 +125,9 @@ internal sealed class WindowsPerformanceCounters : IDisposable
     readonly IntPtr query;
     readonly IntPtr engines,memory,reads,writes,idle,latency;
     Dictionary<string,double> lastEngines=new();
-    Dictionary<string,(string Name,long Capacity)> adapters=GpuAdapters.Read();
-    DateTimeOffset lastAdapterRefresh=DateTimeOffset.UtcNow;
-    static readonly TimeSpan AdapterRefreshCadence=TimeSpan.FromSeconds(10);
+    readonly GpuAdapterCache adapterCache=new();
+    DateTimeOffset lastAdapterCheck=DateTimeOffset.UtcNow;
+    static readonly TimeSpan AdapterCheckCadence=TimeSpan.FromSeconds(10);
     readonly CpuGroupSampler cpuGroups=new();
     DateTimeOffset previousTime;
     static readonly Regex gpuId=new(@"luid_(0x[0-9a-f]+)_(0x[0-9a-f]+)_phys_(\d+)",RegexOptions.Compiled|RegexOptions.IgnoreCase);
@@ -154,15 +154,15 @@ internal sealed class WindowsPerformanceCounters : IDisposable
         // MONITOR-33: the processes' share of this same window, read right after the total.
         var (cpuApps,cpuProcesses)=cpuTracker.Read(window);
         previousTime=now;
-        // PC-24: refresh DXGI adapter inventory periodically so hot-plugged/removed GPUs appear and retire.
-        if(now-lastAdapterRefresh>=AdapterRefreshCadence)
+        // PC-24: check IDXGIFactory1.IsCurrent() periodically; re-enumerate only when topology changed.
+        if(now-lastAdapterCheck>=AdapterCheckCadence)
         {
-            adapters=GpuAdapters.Read();
-            lastAdapterRefresh=now;
+            adapterCache.RefreshIfChanged();
+            lastAdapterCheck=now;
         }
         uint status=query==IntPtr.Zero?0xC0000BBD:PdhCollectQueryData(query);
         var gpuValues=lastEngines=Values(engines);var mem=Values(memory);
-        var gpus=GpuInventory.BuildReadings(adapters,gpuValues,mem,continuous);
+        var gpus=GpuInventory.BuildReadings(adapterCache.Current,gpuValues,mem,continuous);
         var r=Values(reads);var w=Values(writes);var quiet=Values(idle);var delays=Values(latency);
         var disks=r.Keys.Concat(w.Keys).Distinct().Where(x=>x!="_Total").Select(id=>new DiskReading(id,
             continuous&&r.TryGetValue(id,out var rv)?rv:null,continuous&&w.TryGetValue(id,out var wv)?wv:null,
@@ -273,7 +273,7 @@ internal sealed class WindowsPerformanceCounters : IDisposable
     [DllImport("kernel32.dll",CharSet=CharSet.Unicode,EntryPoint="CreateFileW",SetLastError=true)]static extern SafeFileHandle CreateFile(string path,uint access,uint share,IntPtr security,uint creation,uint flags,IntPtr template);
     [DllImport("kernel32.dll",SetLastError=true)]static extern bool DeviceIoControl(SafeFileHandle file,uint code,IntPtr input,uint inputLength,byte[] output,uint outputLength,out uint returned,IntPtr overlapped);
     readonly CpuTracker cpuTracker=new();
-    public void Dispose(){if(query!=IntPtr.Zero)PdhCloseQuery(query);cpuTracker.Dispose();cpuGroups.Dispose();}
+    public void Dispose(){if(query!=IntPtr.Zero)PdhCloseQuery(query);cpuTracker.Dispose();cpuGroups.Dispose();adapterCache.Dispose();}
 }
 
 // PC-23: group-aware CPU time aggregation across all active processor groups.
@@ -372,8 +372,8 @@ internal sealed class CpuGroupSampler : IDisposable
     [DllImport("ntdll.dll")]static extern int NtQuerySystemInformationEx(int kind,ref ushort input,int inputLength,IntPtr buffer,int length,out int needed);
 }
 
-// PC-24: build GPU readings strictly against the current DXGI hardware inventory so removed
-// adapters' lingering PDH counters never stay and newly attached adapters appear immediately.
+// PC-24: build GPU readings from counter instances whose adapter is in the current DXGI
+// inventory (preserving counter order) so removed adapters' lingering counters retire.
 internal static class GpuInventory
 {
     internal static GpuReading[] BuildReadings(
@@ -382,9 +382,8 @@ internal static class GpuInventory
         IReadOnlyDictionary<string,double> mem,
         bool continuous)
     {
-        string[] names=adapters.Count>0
-            ?adapters.Keys.ToArray()
-            :gpuValues.Keys.Concat(mem.Keys).Select(WindowsPerformanceCounters.Id).Where(x=>x!=null).Distinct().ToArray();
+        var names=gpuValues.Keys.Concat(mem.Keys).Select(WindowsPerformanceCounters.Id)
+            .Where(x=>x!=null&&(adapters.Count==0||adapters.ContainsKey(x))).Distinct().ToArray();
         return names.Select(id=>
         {
             var busy=gpuValues.Where(x=>WindowsPerformanceCounters.Id(x.Key)==id)
@@ -395,6 +394,23 @@ internal static class GpuInventory
                 mem.Where(x=>WindowsPerformanceCounters.Id(x.Key)==id).Select(x=>(long?)x.Value).FirstOrDefault(),identity.Capacity);
         }).ToArray();
     }
+}
+
+// PC-24: keeps one IDXGIFactory1 and checks IsCurrent() before re-enumerating adapters,
+// avoiding unnecessary DXGI enumeration that could wake a sleeping laptop GPU.
+internal sealed class GpuAdapterCache : IDisposable
+{
+    IntPtr factory;
+    Dictionary<string,(string Name,long Capacity)> current;
+    internal IReadOnlyDictionary<string,(string Name,long Capacity)> Current=>current;
+    internal GpuAdapterCache(){current=GpuAdapters.Read(out factory);}
+    internal void RefreshIfChanged()
+    {
+        if(factory!=IntPtr.Zero&&GpuAdapters.IsCurrent(factory))return;
+        if(factory!=IntPtr.Zero){Marshal.Release(factory);factory=IntPtr.Zero;}
+        current=GpuAdapters.Read(out factory);
+    }
+    public void Dispose(){if(factory!=IntPtr.Zero){Marshal.Release(factory);factory=IntPtr.Zero;}}
 }
 
 // MONITOR-33: every process's CPU time over the same one-second window as the total, from one
@@ -502,27 +518,37 @@ internal static class GpuAdapters
     }
     [UnmanagedFunctionPointer(CallingConvention.StdCall)]delegate int Enumerate(IntPtr self,uint index,out IntPtr adapter);
     [UnmanagedFunctionPointer(CallingConvention.StdCall)]delegate int Describe(IntPtr self,out Description description);
+    [UnmanagedFunctionPointer(CallingConvention.StdCall)]delegate int IsCurrentFn(IntPtr self);
     [DllImport("dxgi.dll")]static extern int CreateDXGIFactory1(ref Guid id,out IntPtr factory);
+    internal static bool IsCurrent(IntPtr factory)
+    {
+        if(factory==IntPtr.Zero)return false;
+        // IDXGIFactory1::IsCurrent is vtable slot 13.
+        var fn=Marshal.GetDelegateForFunctionPointer<IsCurrentFn>(Marshal.ReadIntPtr(Marshal.ReadIntPtr(factory),13*IntPtr.Size));
+        return fn(factory)!=0;
+    }
     internal static Dictionary<string,(string Name,long Capacity)> Read()
+    {
+        var result=Read(out var factory);
+        if(factory!=IntPtr.Zero)Marshal.Release(factory);
+        return result;
+    }
+    internal static Dictionary<string,(string Name,long Capacity)> Read(out IntPtr factory)
     {
         var result=new Dictionary<string,(string,long)>();
         var iid=new Guid("770aae78-f26f-4dba-a829-253c83d1b387");
-        if(CreateDXGIFactory1(ref iid,out var factory)<0)return result;
-        try
+        if(CreateDXGIFactory1(ref iid,out factory)<0){factory=IntPtr.Zero;return result;}
+        var enumerate=Marshal.GetDelegateForFunctionPointer<Enumerate>(Marshal.ReadIntPtr(Marshal.ReadIntPtr(factory),12*IntPtr.Size));
+        for(uint i=0;enumerate(factory,i,out var adapter)==0;i++)
         {
-            var enumerate=Marshal.GetDelegateForFunctionPointer<Enumerate>(Marshal.ReadIntPtr(Marshal.ReadIntPtr(factory),12*IntPtr.Size));
-            for(uint i=0;enumerate(factory,i,out var adapter)==0;i++)
+            try
             {
-                try
-                {
-                    var describe=Marshal.GetDelegateForFunctionPointer<Describe>(Marshal.ReadIntPtr(Marshal.ReadIntPtr(adapter),10*IntPtr.Size));
-                    if(describe(adapter,out var desc)==0&&(desc.Flags&2)==0)
-                        result[$"luid_0x{desc.High:x8}_0x{desc.Low:x8}_phys_0"]=(desc.Name,(long)desc.Video.ToUInt64());
-                }
-                finally{Marshal.Release(adapter);}
+                var describe=Marshal.GetDelegateForFunctionPointer<Describe>(Marshal.ReadIntPtr(Marshal.ReadIntPtr(adapter),10*IntPtr.Size));
+                if(describe(adapter,out var desc)==0&&(desc.Flags&2)==0)
+                    result[$"luid_0x{desc.High:x8}_0x{desc.Low:x8}_phys_0"]=(desc.Name,(long)desc.Video.ToUInt64());
             }
+            finally{Marshal.Release(adapter);}
         }
-        finally{Marshal.Release(factory);}
         return result;
     }
 }

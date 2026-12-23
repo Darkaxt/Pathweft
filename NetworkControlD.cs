@@ -653,7 +653,7 @@ internal sealed partial class PerformancePanel
                 Domain=d.Domain,Type=string.Join(" ",g.Items.Select(x=>x.Type).Where(t=>!string.IsNullOrEmpty(t)).Distinct().OrderBy(t=>t.Length).ThenBy(t=>t,StringComparer.Ordinal)),
                 Decision=text,Class=g.Class,Reason=g.Reason,
                 // CTRLD-10 / PC-26: join local apps only when this PC's endpoint is confirmed.
-                App=main==null?"Choose this PC's endpoint in Settings":d.Endpoint!=main?"Another device":apps.GetValueOrDefault(d.Domain)??lookedUp[index]??(monitor?"Not seen by the network monitor":"Network monitor not answering"),
+                App=main==null?"Choose this PC's endpoint in Settings, Control D":d.Endpoint!=main?"Another device":apps.GetValueOrDefault(d.Domain)??lookedUp[index]??(monitor?"Not seen by the network monitor":"Network monitor not answering"),
                 // CTRLD-13: the provider's own trigger, identifier and category; "unavailable" where the log or the policy has none.
                 Details=ControlDDetails(d.Trigger,d.Value,policy),
                 Device=d.Endpoint==null?"":devices.GetValueOrDefault(d.Endpoint)??d.Endpoint,
@@ -745,11 +745,8 @@ internal sealed partial class PerformancePanel
         string note="";
         var currentAccount=ControlDCollector.CachedAccount();
         if(currentAccount?.Endpoints.Length>1&&ControlDCollector.MainEndpoint(currentAccount)==null)
-        {
-            pills.Add(new("Choose this PC's endpoint","RiskCaution"));
-            note="Multiple Control D endpoints exist; choose which one is this PC in Settings > Services > Control D to match local apps.";
-        }
-        if(controldChangeResult.Text!=null){pills.Add(new(controldChangeResult.Text,controldChangeResult.Tone));note=note.Length>0?note+" · "+controldChangeResult.Note:controldChangeResult.Note;}
+            pills.Add(new("Choose this PC's endpoint in Settings, Control D","RiskCaution"));
+        if(controldChangeResult.Text!=null){pills.Add(new(controldChangeResult.Text,controldChangeResult.Tone));note=controldChangeResult.Note;}
         if(controldGaps.Length>0)
         {
             pills.Add(new(controldGaps.Length==1?"1 gap":$"{controldGaps.Length:N0} gaps","TransferWarn"));

@@ -420,7 +420,7 @@ internal sealed partial class PerformancePanel
                     InRules=mine.Where(x=>x.Dir=="in").Select(x=>(x.App,x.Present)).ToArray(),OutRules=mine.Where(x=>x.Dir=="out").Select(x=>(x.App,x.Present)).ToArray(),
                     InForeign=path==null?[]:firewall.ForeignBlocks(path,"in"),OutForeign=path==null?[]:firewall.ForeignBlocks(path,"out"),CurrentProfiles=firewall.CurrentProfiles,
                     InDefault=path!=null&&firewall.DefaultBlocks(path,"in"),OutDefault=path!=null&&firewall.DefaultBlocks(path,"out"),
-                    FirewallNotice=firewall.EnforcementNotice,
+                    FirewallNotice=firewall.EnforcementNotice,FirewallInactive=firewall.EnforcementInactive,
                     InExtra=kept.Where(x=>x.Dir=="in").Select(x=>x.Rule).ToArray(),OutExtra=kept.Where(x=>x.Dir=="out").Select(x=>x.Rule).ToArray()
                 };
             }).ToArray();
@@ -440,14 +440,18 @@ internal sealed partial class PerformancePanel
             if(token.IsCancellationRequested)return;
             int blocked=rows.Count(x=>x.InBlocked||x.OutBlocked),missing=rows.Sum(x=>x.InRules.Concat(x.OutRules).Count(y=>!y.Present));
             string notice=firewall.EnforcementNotice;
+            string gpNote=firewall.GroupPolicyManaged?"Group Policy manages some of these rules":"";
             string warnings=(notice!=null?notice:"")
                 +(missing>0?(notice!=null?" · ":"")+$"{missing} rule{(missing==1?" is":"s are")} missing from Windows Firewall (click Blocked, then block again to recreate)":"")
                 +(firewall.Error!=null?(notice!=null||missing>0?" · ":"")+firewall.Error:"");
             protectSummary=(notice!=null?notice:protectOn?"Protect is on":"Protect is off: block rules are kept but disabled")
-                +$" · {blocked} app{(blocked==1?"":"s")} with "+(notice!=null?"block rules":"blocks")
+                +$" · {blocked} app{(blocked==1?"":"s")} with "+(firewall.EnforcementInactive?"block rules":"blocks")
+                +(gpNote.Length>0?" · "+gpNote:"")
                 +(protectStale.Length>0?$" · {protectStale.Length} stale Pathweft rule{(protectStale.Length==1?"":"s")} (Rules menu)":"")
                 +" · The state includes every enabled Windows Firewall block rule; Rules shows the report";
             if(missing>0)ProtectSay(warnings,"Choose Allow, then Block, in the pill's menu to recreate."+(firewall.Error!=null?" "+firewall.Error:""),Said($"{missing:N0} rule{(missing==1?"":"s")} missing","TransferWarn"));
+            else if(notice!=null)ProtectSay(warnings,gpNote,Said(notice,"RiskCaution"));
+            else if(gpNote.Length>0)ProtectSay(gpNote,"",Said(gpNote,"Muted"));
             else if(warnings.Length>0)protectStatus.Text=warnings;
             ShowProtectSwitch();
             protectLoaded=true;RefreshProtectCard();
@@ -867,23 +871,25 @@ public sealed class ProtectRow
     // NET-37: Windows Firewall's default for the direction blocks this program on the current network (no enabled allow rule).
     public bool InDefault{get;init;}
     public bool OutDefault{get;init;}
-    // PC-25: non-null when Windows Firewall is off, managed by another program/policy, or unknown.
+    // PC-25: non-null when Windows Firewall is off, managed by another program, or unknown;
+    // FirewallInactive is true only when off or managed by another program (not when unknown or Group Policy).
     public string FirewallNotice{get;init;}
+    public bool FirewallInactive{get;init;}
     public double TrafficWidth{get;set;}
     public bool Changeable=>Refusal==null;
     public bool InBlocked=>InRules.Length>0||InForeign.Length>0||InExtra.Any(x=>x.Block);
     public bool OutBlocked=>OutRules.Length>0||OutForeign.Length>0||OutExtra.Any(x=>x.Block);
     public bool InDefaultOnly=>!InBlocked&&InDefault;
     public bool OutDefaultOnly=>!OutBlocked&&OutDefault;
-    public string InText=>FirewallEnforcement.PillText(InRules,InForeign,InExtra,InDefault,FirewallNotice);
-    public string OutText=>FirewallEnforcement.PillText(OutRules,OutForeign,OutExtra,OutDefault,FirewallNotice);
-    public string InState=>FirewallNotice==null&&(InBlocked||InDefault)?"blocked":"allowed";
-    public string OutState=>FirewallNotice==null&&(OutBlocked||OutDefault)?"blocked":"allowed";
+    public string InText=>FirewallEnforcement.PillText(InRules,InForeign,InExtra,InDefault,FirewallInactive);
+    public string OutText=>FirewallEnforcement.PillText(OutRules,OutForeign,OutExtra,OutDefault,FirewallInactive);
+    public string InState=>!FirewallInactive&&(InBlocked||InDefault)?"blocked":"allowed";
+    public string OutState=>!FirewallInactive&&(OutBlocked||OutDefault)?"blocked":"allowed";
     public bool Fixed=>Refusal!=null;
     public string InName=>$"{Name} incoming: {InText}";
     public string OutName=>$"{Name} outgoing: {OutText}";
-    public string InTip=>FirewallNotice!=null?FirewallEnforcement.InactiveTip(FirewallNotice,"incoming",InBlocked):Full(InRules,InForeign,InExtra,"incoming",InDefaultOnly);
-    public string OutTip=>FirewallNotice!=null?FirewallEnforcement.InactiveTip(FirewallNotice,"outgoing",OutBlocked):Full(OutRules,OutForeign,OutExtra,"outgoing",OutDefaultOnly);
+    public string InTip=>FirewallInactive?FirewallEnforcement.InactiveTip(FirewallNotice,"incoming",InBlocked):Full(InRules,InForeign,InExtra,"incoming",InDefaultOnly);
+    public string OutTip=>FirewallInactive?FirewallEnforcement.InactiveTip(FirewallNotice,"outgoing",OutBlocked):Full(OutRules,OutForeign,OutExtra,"outgoing",OutDefaultOnly);
     string Full((long App,bool Present)[] rules,FirewallRule[] foreign,ProtectExtra[] extra,string dir,bool defaultOnly)=>
         Refusal==null&&defaultOnly?$"Blocked by Windows Firewall's default for {dir} traffic on this network: no enabled rule allows this program. Choose Allow in its menu to add Pathweft's allow rule."
         :Refusal==null&&rules.Length==0&&foreign.Length==0&&extra.Any(x=>x.Block)?"Blocked."+Kept(extra,dir):Tip(rules,foreign,dir)+Kept(extra,dir);

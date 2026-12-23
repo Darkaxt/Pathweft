@@ -1058,9 +1058,10 @@ internal sealed partial class PerformancePanel
             if(token.IsCancellationRequested)return;
             var scopes=hosts.Value.TryGetProperty("scopes",out var sc)?sc:default;
             NetworkTraffic Scope(string name)=>scopes.ValueKind==JsonValueKind.Object&&scopes.TryGetProperty(name,out var v)?NetworkTraffic.Of(v):new(0,0);
-            foreach(var name in new[]{"internet","lan","tailscale"})networkScopes[name]=Scope(name);
+            foreach(var name in new[]{"internet","lan","tailscale","shared"})networkScopes[name]=Scope(name);
             string Pair(NetworkTraffic x)=>$"↓ {MainWindow.Fmt(x.In)} ↑ {MainWindow.Fmt(x.Out)}";
             var split=$"Internet {Pair(Scope("internet"))} · LAN {Pair(Scope("lan"))} · Tailscale {Pair(Scope("tailscale"))}";
+            if(networkScopes.TryGetValue("shared",out var shared)&&shared.Total>0)split+=$" · Shared or VPN address {Pair(shared)}";
             if(networkScopes.TryGetValue("local",out var local)&&local.Total>0&&!NetworkLive)split+=$" · Local {Pair(local)}";
             networkSplit=split;
             if(networkMapShown)

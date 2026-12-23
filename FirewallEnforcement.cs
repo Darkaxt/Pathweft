@@ -44,6 +44,15 @@ internal static class FirewallEnforcement
         return null;
     }
 
+    /// <summary>True only when Windows Firewall is known to be off for the active profile(s) or replaced by another firewall program.</summary>
+    internal static bool Inactive(int currentProfiles,int? enabledProfiles,string managedBy)
+    {
+        if(!string.IsNullOrWhiteSpace(managedBy))return true;
+        if(enabledProfiles is not {} enabled)return false;
+        int mask=currentProfiles==0?FirewallRule.All:currentProfiles&FirewallRule.All;
+        return (enabled&mask)!=mask;
+    }
+
     internal static string Notice(int currentProfiles,int? enabledProfiles,string managedBy)
     {
         if(!string.IsNullOrWhiteSpace(managedBy))return $"Windows Firewall is managed by {managedBy}";
@@ -53,11 +62,11 @@ internal static class FirewallEnforcement
         return null;
     }
 
-    internal static string PillText((long App,bool Present)[] own,FirewallRule[] foreign,ProtectExtra[] extra,bool byDefault,string notice)
+    internal static string PillText((long App,bool Present)[] own,FirewallRule[] foreign,ProtectExtra[] extra,bool byDefault,bool inactive)
     {
         var kept=extra.Where(x=>x.Block).ToArray();
         bool hasRule=own.Length>0||foreign.Length>0||kept.Length>0;
-        if(notice!=null)
+        if(inactive)
         {
             if(!hasRule)return "No rule";
             if(own.Length>0)return "Block rule";

@@ -12,8 +12,31 @@ use std::sync::atomic::{AtomicBool, Ordering};
 // PC-27: updated each time the adapter snapshot is refreshed.
 static TAILSCALE_PRESENT: AtomicBool = AtomicBool::new(false);
 
+const HKEY_LOCAL_MACHINE: isize = 0x8000_0002u32 as isize;
+const KEY_READ: u32 = 0x20019;
+
+#[link(name = "advapi32")]
+extern "system" {
+    fn RegOpenKeyExW(hkey: isize, subkey: *const u16, options: u32, sam: u32, result: *mut isize) -> i32;
+    fn RegCloseKey(hkey: isize) -> i32;
+}
+
+/// PC-27: true when Tailscale's Windows service key exists, so historical 100.64.0.0/10 rows
+/// stay classified as "tailscale" even before the first snapshot or while Tailscale is off.
+pub fn tailscale_service_installed() -> bool {
+    let subkey: Vec<u16> = "SYSTEM\\CurrentControlSet\\Services\\Tailscale\0".encode_utf16().collect();
+    let mut hkey: isize = 0;
+    let rc = unsafe { RegOpenKeyExW(HKEY_LOCAL_MACHINE, subkey.as_ptr(), 0, KEY_READ, &mut hkey) };
+    if rc == 0 {
+        unsafe { RegCloseKey(hkey) };
+        true
+    } else {
+        false
+    }
+}
+
 pub fn tailscale_present() -> bool {
-    TAILSCALE_PRESENT.load(Ordering::Relaxed)
+    TAILSCALE_PRESENT.load(Ordering::Relaxed) || tailscale_service_installed()
 }
 
 #[derive(Clone, Debug, serde::Serialize)]

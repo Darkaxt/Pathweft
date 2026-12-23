@@ -5,7 +5,7 @@ using System.Text.RegularExpressions;
 
 namespace FileExplorer;
 
-internal sealed record WinGetParsedTable(WinGetTableLayout Layout, IReadOnlyList<string> Rows, string PrecedingLine = "");
+internal sealed record WinGetParsedTable(WinGetTableLayout Layout, IReadOnlyList<string> Rows, string PrecedingLine = "", string FollowingLine = "");
 
 internal sealed partial class WinGetTableLayout
 {
@@ -79,36 +79,58 @@ internal sealed partial class WinGetTableLayout
 
     internal static IEnumerable<WinGetParsedTable> ReadTables(IEnumerable<string> rawLines)
     {
-        string previousLine = "";
-        string beforeHeader = "";
-        string tablePreceding = "";
+        var lines = rawLines.Select(CleanLine).ToList();
+        var tables = new List<(WinGetTableLayout Layout, List<string> Rows, int HeaderIdx, int EndIdx)>();
         WinGetTableLayout layout = null;
         List<string> rows = [];
+        int headerIdx = -1;
 
-        foreach (string raw in rawLines)
+        for (int i = 0; i < lines.Count; i++)
         {
-            string line = CleanLine(raw);
+            string line = lines[i];
             if (IsSeparatorLine(line))
             {
-                if (layout != null) yield return new(layout.MergeContinuationColumns(rows), rows, tablePreceding);
-                layout = Parse(previousLine, line);
-                tablePreceding = beforeHeader;
+                if (layout != null) tables.Add((layout.MergeContinuationColumns(rows), rows, headerIdx, i - 1));
+                headerIdx = i - 1;
+                layout = Parse(i > 0 ? lines[i - 1] : "", line);
                 rows = [];
             }
             else if (string.IsNullOrWhiteSpace(line))
             {
-                if (layout != null) yield return new(layout.MergeContinuationColumns(rows), rows, tablePreceding);
+                if (layout != null) tables.Add((layout.MergeContinuationColumns(rows), rows, headerIdx, i));
                 layout = null;
                 rows = [];
             }
-            else if (layout != null && layout.IsRowReaching(line, VersionColumn) && !layout.StraddlesColumn(line, IdColumn))
+            else if (layout != null)
             {
-                rows.Add(line);
+                if (layout.IsRowReaching(line, VersionColumn) && !layout.StraddlesColumn(line, IdColumn))
+                    rows.Add(line);
+                else
+                {
+                    // First non-row line after the table (e.g., "{0} upgrades available.") ends the table.
+                    tables.Add((layout.MergeContinuationColumns(rows), rows, headerIdx, i));
+                    layout = null;
+                    rows = [];
+                }
             }
-            if (!string.IsNullOrWhiteSpace(previousLine)) beforeHeader = previousLine;
-            previousLine = line;
         }
-        if (layout != null) yield return new(layout.MergeContinuationColumns(rows), rows, tablePreceding);
+        if (layout != null) tables.Add((layout.MergeContinuationColumns(rows), rows, headerIdx, lines.Count));
+
+        for (int t = 0; t < tables.Count; t++)
+        {
+            var cur = tables[t];
+            int prevEnd = t > 0 ? tables[t - 1].EndIdx : 0;
+            string preceding = "";
+            for (int i = cur.HeaderIdx - 1; i >= prevEnd; i--)
+                if (!string.IsNullOrWhiteSpace(lines[i])) { preceding = lines[i]; break; }
+
+            int nextHeader = t + 1 < tables.Count ? tables[t + 1].HeaderIdx : lines.Count;
+            string following = "";
+            for (int i = cur.EndIdx; i < nextHeader; i++)
+                if (!string.IsNullOrWhiteSpace(lines[i])) { following = lines[i]; break; }
+
+            yield return new(cur.Layout, cur.Rows, preceding, following);
+        }
     }
 
     internal static WinGetTableLayout Parse(string headerLine, string separatorLine)
