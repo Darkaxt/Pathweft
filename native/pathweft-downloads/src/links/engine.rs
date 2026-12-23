@@ -1,12 +1,12 @@
 //! From a stored source to the engine: direct links are asked for, handed over, renewed when they stop working (DL-16) and
 //! added once more when the user says so (DL-26).
 
-use super::{Handed, Job, Links, Source, Step, Work, key_of, now, options, path_key, plain_error};
+use super::{Handed, Job, Links, Source, Step, Work, key_of, now, options, path_key, plain_error, unique};
 use crate::modules::byparr::http_status;
 use crate::modules::preserved_download_options;
-use crate::resolver::host_by_id;
+use crate::resolver::{host_by_id, text};
 use crate::resolver::hosts::Direct;
-use crate::resolver::web::RealWeb;
+use crate::resolver::web::{RealWeb, Req, Web, is_page};
 use crate::rpc_client::CallError;
 use serde_json::{Map, Value, json};
 use std::collections::HashSet;
@@ -121,7 +121,7 @@ impl Links {
         Ok(self.everything().await?.iter().find(|d| d["files"][0]["path"].as_str().is_some_and(|p| key_of(p) == wanted)).and_then(|d| d["gid"].as_str().map(str::to_string)))
     }
 
-    fn handed(&self, job: &Job, gid: String) {
+    pub(super) fn handed(&self, job: &Job, gid: String) {
         let Work::File { source } = &job.work else { return };
         let note = if matches!(source, Source::TorBox { .. }) { "Through TorBox" } else { "" };
         {

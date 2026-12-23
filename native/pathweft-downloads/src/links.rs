@@ -3,7 +3,7 @@
 //! One task owns the state in links.json; the service's other parts talk to it through `Links`.
 
 use crate::modules::{OwnedGids, write_json_atomic};
-use crate::resolver::web::{Clients, RealWeb, Req, Web, is_page};
+use crate::resolver::web::{Clients, RealWeb};
 use crate::resolver::{Found, Kind, State, TorBoxScope, host_for, text};
 use crate::rpc_client::{CallError, RpcClient};
 use crate::settings::Settings;
