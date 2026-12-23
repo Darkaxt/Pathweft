@@ -2188,6 +2188,13 @@ public partial class PaneView : UserControl
                 ui.Add(() => e.SmallIcon = img);
             }
             ui.Flush();
+            // GAME-08: then the games' own icons, over the icon of their type
+            foreach (var e in todo)
+            {
+                if (cts.IsCancellationRequested) return;
+                if (Games.GamePictures.For(e, 32, cts.Token) is { } own && !ReferenceEquals(own, e.SmallIcon)) ui.Add(() => e.SmallIcon = own);
+            }
+            ui.Flush();
             FetchOverlays(todo, cts.Token, ui); // after all the icons: badges are per file, so slower
             }
         }) { IsBackground = true };
@@ -2285,7 +2292,7 @@ public partial class PaneView : UserControl
                 {
                     if (cts.IsCancellationRequested) return;
                     if (e.Thumb != null && e.ThumbSize >= size) continue; // the one we have is big enough
-                    var img = Thumbnails.Get(e.Path, size, stamp: e.Modified.Ticks);
+                    var img = Games.GamePictures.For(e, size, cts.Token) ?? Thumbnails.Get(e.Path, size, stamp: e.Modified.Ticks); // GAME-08
                     if (img != null) ui.Add(() => { e.ThumbSize = size; e.Thumb = img; });
                 }
             }

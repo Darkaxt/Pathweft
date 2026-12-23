@@ -17,6 +17,8 @@ internal static class PreviewModules
     // Fixed inventory: no reflection, downloaded plugins or donor product services.
     internal static readonly PreviewModule[] All =
     {
+        // above Markdown, media and hexadecimal: it takes a file only when its content is a game (GAME-07)
+        new("game", "Game files", "Console games and patches: picture, title, console, product code and region, from the file itself. An archive with one game shows it above its tree.", 105, [.. Games.GameFiles.Extensions]),
         new("csv", "Delimited tables", "Read-only CSV, TSV and PSV tables with headers and row navigation.", 95, new[] { ".csv", ".tsv", ".psv" }),
         new("database", "Databases", "Read-only SQLite and LiteDB tables, collections and row navigation.", 95, new[]{".sqlite",".sqlite3",".db",".db3",".sdb",".litedb",".lite"}),
         new("mail", "Mail messages", "EML and MSG headers, isolated message body and attachment names.",95,new[]{".eml",".msg"}),

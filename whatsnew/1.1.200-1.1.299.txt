@@ -1,5 +1,29 @@
 # Older release notes, newest first, read with whatsnew.txt by What's new (WhatsNewWindow.cs).
 
+## 1.1.216 | 2026-12-13 | Change Control D rules from the log
+- **Control D tab**: right-click a decision or press the … button next to its domain to Block, Allow, Edit or Remove the domain's rule. A review shows the profile, the endpoints using it and the rule now and after; nothing changes until Apply, and the result is read back from Control D as Confirmed or Not confirmed.
+- **Control D**: changes need a Write token; with a token that can only read, the menu says Write token needed.
+- **Index service**: the remaining QA fixes: clearer refusals (an overlapping folder, a lone !), ext: matches files only, and a safer first start.
+
+## 1.1.215 | 2026-12-13 | Control D tidied up, a leaner index service
+- **Control D**: the token box takes a Read or a Write token (a Write token also reads; Pathweft still only reads). Save starts reading the log at once.
+- **Control D tab**: laid out like the Traffic Monitor: search on the left, the decision pill in the middle, endpoint and range on the right, then the graph with its scale, time axis and Pause, the chips and the list. A question repeated within a minute is one row with ×N and its record types, and rules in a folder are named Folder rule.
+- **Network view**: the Control D widget says "N of M questions blocked in 24 hours", and "so far" while it is still reading those hours.
+- **Index service**: uses less memory while following changes, answers file-kind searches only with files you may read, and fixes some folder size counts.
+
+## 1.1.214 | 2026-12-13 | Control D in the Network view
+- **Control D**: Settings → Services → Control D takes a Read token from Control D (kept only in Windows Credential Manager), Check lists your endpoints, and Show Control D in the Network view turns it on. It is off until you turn it on.
+- **Network view**: a fourth widget shows the share of DNS questions Control D blocked over the last 24 hours. Its tab lists every decision with a coloured chip, the reason (filter, service, custom rule or profile default) and the app the network monitor saw using that name, under a graph of the range. Pick the range and endpoint, filter with the decision pill or search; Follow keeps the newest on top.
+- Pathweft reads the log every minute and keeps it 1 to 30 days. It only reads from Control D and changes nothing there.
+- **Drop-down lists**: a closed list whose entries are named items, such as the Start menu choices in Settings, shows the chosen entry's name instead of a technical description.
+
+## 1.1.213 | 2026-12-13 | Terminal as administrator, Protect's Allow / Block menu
+- **Start menu**: right-click Terminal, or any Store app that allows it, for Run as administrator, as on a desktop program.
+- **Network view → Protect**: an app's In or Out pill now opens a menu with Allow and Block, the current state checked, instead of switching on the click. The one-entry Firewall Mode list is gone.
+
+## 1.1.212 | 2026-12-13 | Your own builds are recognised by their version
+- **Windows apps**: an app whose installed version carries a custom build tag, such as 1.15.1-ba.42, is now treated as your fork: its update is added to My forks with a note saying so and never offered or installed. Normal beta, rc and build numbers don't count.
+
 ## 1.1.211 | 2026-12-12 | Archive passwords: a wrong one is rejected
 - **Archives**: a wrong password no longer opens an archive as an empty folder. Pathweft says it didn't work and asks again, also for an archive inside a password-protected archive, where it now asks for the right one.
 - **Archives**: if you cancel the password, the pane shows Password needed with an Enter password button, not "This folder is empty". A wrong password given for extracting or previewing is forgotten, so the next try asks again.

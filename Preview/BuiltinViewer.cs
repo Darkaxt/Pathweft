@@ -54,7 +54,11 @@ internal sealed class BuiltinViewer(PreviewModule module, MainWindow owner, Entr
                     content = ArchiveTree.View(await PreviewThread.Run(() => ArchiveTree.Read(location.Archive, location.Inner, context.Token), context.Token), context);
                     break;
                 }
-                if (!entry.IsDir) content = ArchiveTree.View(await PreviewThread.Run(() => ArchiveTree.Read(path, "", context.Token), context.Token), context);
+                if (!entry.IsDir)
+                {
+                    content = ArchiveTree.View(await PreviewThread.Run(() => ArchiveTree.Read(path, "", context.Token), context.Token), context);
+                    if (PreviewModules.All.First(m => m.Id == "game").Enabled && await GameViewer.AboveTree(path, content, context)) return;
+                }
                 else content = ArchiveTree.View(await PreviewThread.Run(() => ArchiveTree.ReadDirectory(path, context.Token, PaneView.ShowHidden), context.Token), context);
                 break;
             case "font": await ReadBytes(path, 16L << 20, context.Token); content = Font(path); break; // read before the window's thread needs it (CORE-50)

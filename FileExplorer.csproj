@@ -10,7 +10,7 @@
     <AssemblyName>Pathweft</AssemblyName>
     <Product>Pathweft</Product>
     <Company>Darkaxt</Company>
-    <Version>1.1.270</Version>
+    <Version>1.1.271</Version>
     <!-- WPF windows without their own Icon use this one, so every window gets it -->
     <ApplicationIcon>app.ico</ApplicationIcon>
     <ApplicationManifest>app.manifest</ApplicationManifest>
@@ -155,6 +155,7 @@
     <PackageReference Include="OpenMcdf" Version="3.1.4" />
     <PackageReference Include="RtfPipe" Version="2.0.7677.4303" />
     <PackageReference Include="ELFSharp" Version="2.17.3" />
+    <PackageReference Include="ZstdSharp.Port" Version="0.8.6" />
     <PackageReference Include="Prefetch" Version="2026.5.2" />
     <PackageReference Include="QuickLook.MediaInfo" Version="26.5.0" />
     <!-- The donor netstandard asset omits its required public.xml resource.

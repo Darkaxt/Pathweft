@@ -30,6 +30,7 @@ internal sealed class PreviewSession : IDisposable
     internal string RendererId {get;private set;}
     internal string RendererDescription {get;private set;}
     string preferredModule;
+    string gamePath; // the last file whose content was a game: the menu offers the card for a shared type (.md, .iso) only then
     internal ContextMenu Menu {get;}=new();
 
     // PREVIEW-53 (owner on 1.1.182: "normally it is instantaneous, but some times it just gets stuck... maybe system
@@ -177,6 +178,7 @@ internal sealed class PreviewSession : IDisposable
                     "f3d"=>new F3dViewer(owner),"html"=>new HtmlViewer(entry),"csv"=>new CsvViewer(owner),
                     "database"=>new DatabaseViewer(owner),"mail"=>new MailViewer(entry),"certificate"=>new CertificateViewer(owner),"ebook"=>new Ebook.EbookViewer(owner,entry),
                     "design"=>new DesignThumbnailViewer(),"binary"=>new BinaryViewer(owner),"office"=>new OfficeViewer(owner,entry),"photocraft"=>new OfficeViewer(owner,entry,"photocraft"),"vectorcraft"=>new OfficeViewer(owner,entry,"vectorcraft"),"figcraft"=>new OfficeViewer(owner,entry,"figcraft"),"pdfcraft"=>new OfficeViewer(owner,entry,"pdfcraft"),"chm"=>new CompiledHelpViewer(owner,entry),"shortcut"=>new ShortcutViewer(owner),"registry"=>new RegistryViewer(owner),
+                    "game"=>new GameViewer(entry),
                     "app" or "elf" or "dump" or "prefetch" or "clsid" or "mediainfo"=>new InspectionViewer(module.Id),
                     _=>new BuiltinViewer(module, owner, entry)
                 };
@@ -184,6 +186,7 @@ internal sealed class PreviewSession : IDisposable
                 if (!Current() || token.IsCancellationRequested) { candidate.Cleanup(); return; }
                 selected = viewer = candidate;
                 ModuleId = module.Id;
+                if (module.Id == "game") gamePath = entry.Path;
                 RendererId=module.Id;RendererDescription=module.Name;
                 Initializations[module.Id] = Initializations.GetValueOrDefault(module.Id) + 1;
                 candidate.Init();
@@ -246,6 +249,7 @@ internal sealed class PreviewSession : IDisposable
         long current=generation;
         foreach(var module in PreviewModules.Candidates(entry))
         {
+            if(module.Id=="game"&&gamePath!=entry.Path&&Games.GameFiles.SharedType(entry.Path))continue;
             var item=new MenuItem{Header=module.Name,IsCheckable=true,IsChecked=ModuleId==module.Id};
             item.Click+=(_,_)=>{if(!disposed&&current==generation)Show(entry,module.Id);};Menu.Items.Add(item);
         }
