@@ -1,7 +1,3 @@
-using System.Diagnostics;
-using System.IO;
-using System.Threading;
-using System.Threading.Tasks;
 using FileExplorer.Thermals;
 
 namespace FileExplorer.Automations;
@@ -20,8 +16,7 @@ internal sealed class LaptopEventSource : IAutomationSource
 
     readonly object sync = new();
     Action<AutomationSignal> raise;
-    CancellationTokenSource stop;
-    Task loop;
+    IDisposable reading;
     bool disposed;
 
     string lastMode, lastPreset, lastGraphics, lastSource;
@@ -34,9 +29,7 @@ internal sealed class LaptopEventSource : IAutomationSource
         lock (sync)
         {
             this.raise = raise;
-            stop = new CancellationTokenSource();
-            var ct = stop.Token;
-            loop = Task.Run(() => PollLoopAsync(ct), ct);
+            reading = LaptopPoll.Read(Observe);
         }
     }
 
@@ -126,73 +119,39 @@ internal sealed class LaptopEventSource : IAutomationSource
         return TimeSpan.FromSeconds(seconds);
     }
 
-    async Task PollLoopAsync(CancellationToken ct)
+    void Observe(LaptopInfo info)
     {
-        int detectionFailures = 0;
-        var unansweredSince = Stopwatch.StartNew();
-
-        while (!ct.IsCancellationRequested)
+        if (!info.Supported)
         {
-            LaptopInfo info = null;
-            try
-            {
-                info = (await AutomationDevices.TryAsync(LaptopClient.StatusAsync(ct)).ConfigureAwait(false)).Answer;
-                if (info != null)
-                {
-                    unansweredSince.Restart();
-                    if (info.Supported)
-                    {
-                        AutomationDevices.Laptop = info;
-                        detectionFailures = 0;
-                        string mode = info.Mode;
-                        string preset = info.Config?.Active;
-                        string graphics = info.Feature("graphics")?.State;
-                        string source = string.Equals(info.Source, "unknown", StringComparison.OrdinalIgnoreCase) ? null : info.Source;
-
-                        if (ObserveState(ref lastMode, mode))
-                            raise?.Invoke(new AutomationSignal("laptop.mode", new Dictionary<string, string> { ["mode"] = mode }));
-                        if (ObserveState(ref lastPreset, preset))
-                            raise?.Invoke(new AutomationSignal("laptop.preset", new Dictionary<string, string> { ["preset"] = preset }));
-                        if (ObserveState(ref lastGraphics, graphics))
-                            raise?.Invoke(new AutomationSignal("laptop.graphics", new Dictionary<string, string> { ["mode"] = graphics }));
-                        if (ObserveState(ref lastSource, source) && string.Equals(source, "low_wattage", StringComparison.OrdinalIgnoreCase))
-                            raise?.Invoke(new AutomationSignal("power.weak_charger"));
-                    }
-                    else if (!string.IsNullOrEmpty(info.Error))
-                    {
-                        // PC-15: keep the last good answer so a transient detection error does not hide laptop events.
-                        if (AutomationDevices.Laptop?.Supported != true) AutomationDevices.Laptop = info;
-                        detectionFailures++;
-                    }
-                    else
-                    {
-                        AutomationDevices.Laptop = info;
-                    }
-                }
-            }
-            catch (OperationCanceledException) { return; }
-
-            var delay = NextDelay(info, detectionFailures, unansweredSince.Elapsed);
-            if (delay is not { } wait) return;
-            try { await Task.Delay(wait, ct).ConfigureAwait(false); }
-            catch (OperationCanceledException) { return; }
+            // PC-15: keep the last good answer so a transient detection error does not hide laptop events.
+            if (string.IsNullOrEmpty(info.Error) || AutomationDevices.Laptop?.Supported != true) AutomationDevices.Laptop = info;
+            return;
         }
+        AutomationDevices.Laptop = info;
+        string mode = info.Mode;
+        string preset = info.Config?.Active;
+        string graphics = info.Feature("graphics")?.State;
+        string source = string.Equals(info.Source, "unknown", StringComparison.OrdinalIgnoreCase) ? null : info.Source;
+
+        if (ObserveState(ref lastMode, mode))
+            raise?.Invoke(new AutomationSignal("laptop.mode", new Dictionary<string, string> { ["mode"] = mode }));
+        if (ObserveState(ref lastPreset, preset))
+            raise?.Invoke(new AutomationSignal("laptop.preset", new Dictionary<string, string> { ["preset"] = preset }));
+        if (ObserveState(ref lastGraphics, graphics))
+            raise?.Invoke(new AutomationSignal("laptop.graphics", new Dictionary<string, string> { ["mode"] = graphics }));
+        if (ObserveState(ref lastSource, source) && string.Equals(source, "low_wattage", StringComparison.OrdinalIgnoreCase))
+            raise?.Invoke(new AutomationSignal("power.weak_charger"));
     }
 
     void Stop()
     {
-        CancellationTokenSource cts;
+        IDisposable ending;
         lock (sync)
         {
-            cts = stop; stop = null;
+            ending = reading; reading = null;
             raise = null;
-            loop = null;
         }
-        if (cts != null)
-        {
-            cts.Cancel();
-            cts.Dispose();
-        }
+        ending?.Dispose();
     }
 
     public void Dispose()

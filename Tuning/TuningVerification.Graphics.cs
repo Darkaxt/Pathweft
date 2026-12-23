@@ -9,7 +9,8 @@ internal static partial class TuningVerification
         internal readonly List<string> Calls = [];
         internal Action OnApply;
         internal GraphicsTunerState Now = GraphicsTunerState.Ready;
-        internal bool Refuses;
+        internal bool Refuses, KeepsValues;
+        internal int Reads;
         internal int Applied => Calls.Count(c => c.StartsWith("apply"));
         internal int Resets => Calls.Count(c => c == "reset");
 
@@ -17,7 +18,7 @@ internal static partial class TuningVerification
         public GraphicsTuneRanges Ranges { get; } = new(new(-200, 200), new(-500, 1000), new(700, 1100));
         public GraphicsTune Current { get; internal set; } = GraphicsTune.Zero;
         public bool CardIsOn => Now == GraphicsTunerState.Ready;
-        public void Refresh() { }
+        public void Refresh() => Reads++;
 
         public bool Apply(GraphicsTune tune)
         {
@@ -33,6 +34,7 @@ internal static partial class TuningVerification
         {
             if (Now != GraphicsTunerState.Ready) throw new InvalidOperationException("written while the card is off");
             Calls.Add("reset");
+            if (KeepsValues) return false;
             Current = GraphicsTune.Zero;
             return true;
         }
@@ -42,7 +44,13 @@ internal static partial class TuningVerification
     {
         internal GraphicsTuneState Data = new();
         public GraphicsTuneState Read() => Data;
-        public void Write(GraphicsTuneState state) => Data = state;
+        internal int Writes;
+        internal bool Fails;
+        public void Write(GraphicsTuneState state)
+        {
+            if (Fails) throw new System.IO.IOException("no room");
+            Writes++; Data = state;
+        }
     }
 
     /// A PC with a pretend card and clock.
@@ -205,6 +213,36 @@ internal static partial class TuningVerification
         bool waits = late.Card.Calls.Count == 0 && late.State.Owed;
         late.Card.Now = GraphicsTunerState.Ready; late.Pass(5);
         check(waits && late.Card.Current == KeptTune, "TUNE-05 a card asleep at sign-in gets the kept values when it is on");
+
+        // Waiting costs one question to the card every 15 s: no reading of its values, nothing written to the disk.
+        foreach (bool other in new[] { false, true })
+        {
+            var idle = new Bench(kept) { Other = other ? "Lenovo Vantage" : null };
+            if (!other) idle.Card.Now = GraphicsTunerState.Asleep;
+            idle.Engine.Start();
+            int saved = idle.Store.Writes, reads = idle.Card.Reads;
+            for (int i = 0; i < 20; i++) { idle.Pass(15); idle.Engine.CardReturned(); }
+            check(idle.State.Owed && idle.Store.Writes == saved && idle.Card.Reads == reads && idle.Engine.NextTick() == TimeSpan.FromSeconds(15), "TUNE-05 while it waits nothing is written and the card is left in peace, " + (other ? "another program running" : "card asleep"));
+        }
+
+        var stuck = new Bench(kept);
+        stuck.Engine.Start(); stuck.Card.KeepsValues = true; stuck.Do("off");
+        for (int i = 0; i < 10; i++) stuck.Pass(5);
+        check(stuck.Card.Resets == 5 && stuck.State is { NeedsHelper: false, Note: GraphicsTuneEngine.NotPutBack }, "TUNE-05 a driver that does not put the card back is asked five times, then it is said");
+
+        // The crash rule comes before anything else, also when its note could not be written at first.
+        var full = new Bench(kept with { ActiveSinceUtcTicks = 1 }) { EndedBadly = true };
+        full.Store.Fails = true;
+        try { full.Engine.Start(); } catch (System.IO.IOException) { }
+        full.Store.Fails = false;
+        full.Engine.CardReturned();
+        bool untouched = full.Card.Calls.Count == 0 && full.Engine.NextTick() != null;
+        full.Pass(5);
+        check(untouched && full.Card.Calls.Count == 0 && full.State is { Enabled: false, Note: GraphicsTuneEngine.AfterCrash }, "TUNE-05 after a crash nothing is set before the rule was carried out");
+
+        var asked = new DateTime(2026, 12, 23, 12, 0, 0, DateTimeKind.Utc);
+        check(new GraphicsTuneAsk("try", Tried, asked.Ticks).TooLate(asked.AddMinutes(2)) && !new GraphicsTuneAsk("try", Tried, asked.Ticks).TooLate(asked.AddSeconds(5))
+            && !new GraphicsTuneAsk("off", null, asked.Ticks).TooLate(asked.AddDays(1)), "TUNE-04 a try left behind is not carried out later; taking values back is");
     }
 
     static void CheckOtherProgram(Action<bool, string> check)

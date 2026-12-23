@@ -590,19 +590,25 @@ internal static unsafe class NvapiNative
         }
     }
 
-    internal static IntPtr GetLaptopGpu()
+    /// For the calls another file declares.
+    internal static T Function<T>(uint id) where T : Delegate => EnsureInitialized() ? Resolve<T>(id) : null;
+
+    /// The card Pathweft shows and sets: the laptop's own, else the first.
+    internal static bool TryGetGpu(out IntPtr gpu, out bool laptop)
     {
-        if (!EnsureInitialized() || fnEnumGpus == null || fnGetSystemType == null) return IntPtr.Zero;
+        gpu = IntPtr.Zero;
+        laptop = false;
+        if (!EnsureInitialized() || fnEnumGpus == null) return false;
         IntPtr* handles = stackalloc IntPtr[(int)MaxPhysicalGpus];
-        if (fnEnumGpus(handles, out uint count) != NvapiOk || count == 0) return IntPtr.Zero;
+        if (fnEnumGpus(handles, out uint count) != NvapiOk || count == 0) return false;
+        gpu = handles[0];
         uint limit = Math.Min(count, MaxPhysicalGpus);
-        for (uint i = 0; i < limit; i++)
-        {
-            if (fnGetSystemType(handles[i], out uint sysType) == NvapiOk && sysType == SystemTypeLaptop)
-                return handles[i];
-        }
-        return IntPtr.Zero;
+        for (uint i = 0; i < limit && !laptop && fnGetSystemType != null; i++)
+            if (fnGetSystemType(handles[i], out uint sysType) == NvapiOk && sysType == SystemTypeLaptop) { gpu = handles[i]; laptop = true; }
+        return true;
     }
+
+    internal static IntPtr GetLaptopGpu() => TryGetGpu(out var gpu, out bool laptop) && laptop ? gpu : IntPtr.Zero;
 
     internal static CoprocQueryState QueryCoprocState(IntPtr gpu)
     {

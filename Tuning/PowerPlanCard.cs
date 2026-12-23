@@ -48,7 +48,7 @@ internal sealed class PowerPlanCard : Border
     void ShowProcessor()
     {
         processorRows.Visibility = opened ? Visibility.Visible : Visibility.Collapsed;
-        moreButton.Content = opened ? "Hide processor settings" : "Processor settings";
+        moreButton.Content = opened ? "Processor settings ▾" : "Processor settings ▸";
     }
 
     readonly DispatcherTimer pollTimer = new() { Interval = TimeSpan.FromSeconds(5) };
@@ -68,12 +68,12 @@ internal sealed class PowerPlanCard : Border
 #endif
 
     internal PowerPlanCard(
-        IPowerPlans plans = null,
+        IPowerPlans pretend = null,
         Func<PlanSettingsData> readSettings = null,
         Action<PlanSettingsData> writeSettings = null,
         Func<bool> hasBattery = null)
     {
-        source = new(() => plans ?? ModePlansSection.Source());
+        source = new(() => pretend ?? ModePlansSection.Source());
         this.readSettings = readSettings ?? PlanSettings.Read;
         this.writeSettings = writeSettings ?? PlanSettings.Write;
         this.hasBattery = hasBattery ?? DetectBattery;

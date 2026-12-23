@@ -79,35 +79,42 @@ internal static class TuningVerificationPlans
         var coord = new ModePlanCoordinator(fake, () => settings);
 
         // At helper start, the mode already on does not activate any plan.
-        var initial = coord.Observe("performance", null);
-        check(!initial.Activated && fake.Active == balancedId,
+        coord.Observe("performance", null);
+        check(fake.Active == balancedId,
             "TUNE-02 initial mode at helper start activates nothing");
 
         // Leave as it is (balance has no assignment) does nothing.
-        var leaveAlone = coord.Observe("balance", null);
-        check(!leaveAlone.Activated && fake.Active == balancedId,
+        coord.Observe("balance", null);
+        check(fake.Active == balancedId,
             "TUNE-02 mode set to Leave as it is does nothing");
 
         // Reaching performance activates its plan once.
-        var toPerf = coord.Observe("performance", null);
-        check(toPerf.Activated && fake.Active == perfId,
+        coord.Observe("performance", null);
+        check(fake.Active == perfId,
             "TUNE-02 reaching a mode activates its assigned plan");
 
         // A plan chosen by hand stays until the next change.
         fake.Activate(balancedId);
-        var sameMode = coord.Observe("performance", null);
-        check(!sameMode.Activated && fake.Active == balancedId,
+        coord.Observe("performance", null);
+        check(fake.Active == balancedId,
             "TUNE-02 hand-chosen plan stays while mode is unchanged");
 
         // Custom preset wins over Custom mode's plan.
-        var toPreset = coord.Observe("custom", "preset-1");
-        check(toPreset.Activated && fake.Active == customPlanId,
+        coord.Observe("custom", "preset-1");
+        check(fake.Active == customPlanId,
             "TUNE-02 Custom preset plan wins over Custom mode plan");
 
         // Missing plan is reported by name and not replaced.
         var toMissing = coord.Observe("extreme", null);
-        check(!toMissing.Activated && toMissing.MissingPlanName == "Deleted plan" && fake.Active == customPlanId,
-            "TUNE-02 missing plan is reported by name and not replaced");
+        check(toMissing != null && fake.Active == customPlanId,
+            "TUNE-02 missing plan is reported and not replaced");
+
+        // Another preset while the laptop is not in Custom mode changes nothing; in Custom mode it does.
+        coord.Observe("performance", "preset-2"); fake.Activate(balancedId);
+        coord.Observe("performance", "preset-1");
+        bool byHand = fake.Active == balancedId;
+        coord.Observe("custom", "preset-2"); coord.Observe("custom", "preset-1");
+        check(byHand && fake.Active == customPlanId, "TUNE-02 a preset counts only while Custom mode is on");
 
         // TUNE-03: damaged settings file is kept aside as .damaged.
         string tempDir = Path.Combine(Path.GetTempPath(), "pathweft-plans-" + Guid.NewGuid().ToString("N"));

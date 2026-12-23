@@ -10,10 +10,6 @@ namespace FileExplorer.Tuning;
 internal static unsafe class NvapiTuning
 {
     internal const int NvapiOk = 0;
-    internal const int NvapiDeviceNotFound = -6;
-    internal const int NvapiHandleInvalidated = -8;
-    internal const int NvapiPortIdNotFound = -105;
-    internal const int NvapiGpuNotPowered = -220;
 
     internal const uint PublicClockGraphics = 0;
     internal const uint PublicClockMemory = 4;
@@ -21,12 +17,8 @@ internal static unsafe class NvapiTuning
     internal const uint PStateP0 = 0;
     internal const uint ClockLockModeNone = 0;   // ClockLockMode.cs
     internal const uint ClockLockModeManual = 3; // ClockLockMode.cs
-    internal const uint SystemTypeLaptop = 1;
-    internal const int MaxPhysicalGpus = 64;
 
     // Exact function IDs from NvAPIWrapper/Native/Helpers/FunctionId.cs (e6758b9a).
-    internal const uint IdEnumPhysicalGpus = 0xE5AC921F;
-    internal const uint IdGetSystemType = 0xBAAABFCC;
     internal const uint IdGetPstates20 = 0x6FF81213;
     internal const uint IdSetPstates20 = 0x0F4DAE6B;
     internal const uint IdEnableOverclockedPStates = 0xB23B70EE;
@@ -38,9 +30,6 @@ internal static unsafe class NvapiTuning
     internal const uint IdGetClockBoostLock = 0xE440B867;
     internal const uint IdSetClockBoostLock = 0x39442CFB;
 
-    [UnmanagedFunctionPointer(CallingConvention.Cdecl)] delegate IntPtr NvQueryInterfaceDelegate(uint id);
-    [UnmanagedFunctionPointer(CallingConvention.Cdecl)] delegate int NvEnumPhysicalGpusDelegate(IntPtr* handles, out uint count);
-    [UnmanagedFunctionPointer(CallingConvention.Cdecl)] delegate int NvGetSystemTypeDelegate(IntPtr gpu, out uint systemType);
     [UnmanagedFunctionPointer(CallingConvention.Cdecl)] delegate int NvGetPstates20Delegate(IntPtr gpu, ref PerformanceStates20InfoV1 info);
     [UnmanagedFunctionPointer(CallingConvention.Cdecl)] delegate int NvSetPstates20Delegate(IntPtr gpu, ref PerformanceStates20InfoV1 info);
     [UnmanagedFunctionPointer(CallingConvention.Cdecl)] delegate int NvEnableOverclockedPStatesDelegate(IntPtr gpu);
@@ -262,11 +251,7 @@ internal static unsafe class NvapiTuning
     }
 
     static readonly object Gate = new();
-    static IntPtr library;
     static bool resolved;
-    static NvQueryInterfaceDelegate fnQueryInterface;
-    static NvEnumPhysicalGpusDelegate fnEnumGpus;
-    static NvGetSystemTypeDelegate fnGetSystemType;
     static NvGetPstates20Delegate fnGetPstates20;
     static NvSetPstates20Delegate fnSetPstates20;
     static NvEnableOverclockedPStatesDelegate fnEnableOcPStates;
@@ -278,59 +263,27 @@ internal static unsafe class NvapiTuning
     static NvGetClockBoostLockDelegate fnGetLock;
     static NvSetClockBoostLockDelegate fnSetLock;
 
-    static T Resolve<T>(uint id) where T : Delegate
-    {
-        if (fnQueryInterface == null) return null;
-        IntPtr ptr = fnQueryInterface(id);
-        return ptr == IntPtr.Zero ? null : Marshal.GetDelegateForFunctionPointer<T>(ptr);
-    }
-
     internal static bool EnsureResolved()
     {
-        if (!NvapiNative.EnsureInitialized()) return false;
         lock (Gate)
         {
-            if (resolved) return fnQueryInterface != null;
-            resolved = true;
-            try
-            {
-                string dllPath = Path.Combine(Environment.SystemDirectory, "nvapi64.dll");
-                if (!NativeLibrary.TryLoad(dllPath, out library)) return false;
-                if (!NativeLibrary.TryGetExport(library, "nvapi_QueryInterface", out IntPtr qiPtr)) return false;
-                fnQueryInterface = Marshal.GetDelegateForFunctionPointer<NvQueryInterfaceDelegate>(qiPtr);
-                fnEnumGpus = Resolve<NvEnumPhysicalGpusDelegate>(IdEnumPhysicalGpus);
-                fnGetSystemType = Resolve<NvGetSystemTypeDelegate>(IdGetSystemType);
-                fnGetPstates20 = Resolve<NvGetPstates20Delegate>(IdGetPstates20);
-                fnSetPstates20 = Resolve<NvSetPstates20Delegate>(IdSetPstates20);
-                fnEnableOcPStates = Resolve<NvEnableOverclockedPStatesDelegate>(IdEnableOverclockedPStates);
-                fnGetRanges = Resolve<NvGetClockBoostRangesDelegate>(IdGetClockBoostRanges);
-                fnGetMask = Resolve<NvGetClockBoostMaskDelegate>(IdGetClockBoostMask);
-                fnGetTable = Resolve<NvGetClockBoostTableDelegate>(IdGetClockBoostTable);
-                fnSetTable = Resolve<NvSetClockBoostTableDelegate>(IdSetClockBoostTable);
-                fnGetVfPoints = Resolve<NvGetClientClkVFPointsStatusDelegate>(IdGetClientClkVFPointsStatus);
-                fnGetLock = Resolve<NvGetClockBoostLockDelegate>(IdGetClockBoostLock);
-                fnSetLock = Resolve<NvSetClockBoostLockDelegate>(IdSetClockBoostLock);
-                return true;
-            }
-            catch { return false; }
+            if (resolved) return true;
+            if (!NvapiNative.EnsureInitialized()) return false;
+            fnGetPstates20 = NvapiNative.Function<NvGetPstates20Delegate>(IdGetPstates20);
+            fnSetPstates20 = NvapiNative.Function<NvSetPstates20Delegate>(IdSetPstates20);
+            fnEnableOcPStates = NvapiNative.Function<NvEnableOverclockedPStatesDelegate>(IdEnableOverclockedPStates);
+            fnGetRanges = NvapiNative.Function<NvGetClockBoostRangesDelegate>(IdGetClockBoostRanges);
+            fnGetMask = NvapiNative.Function<NvGetClockBoostMaskDelegate>(IdGetClockBoostMask);
+            fnGetTable = NvapiNative.Function<NvGetClockBoostTableDelegate>(IdGetClockBoostTable);
+            fnSetTable = NvapiNative.Function<NvSetClockBoostTableDelegate>(IdSetClockBoostTable);
+            fnGetVfPoints = NvapiNative.Function<NvGetClientClkVFPointsStatusDelegate>(IdGetClientClkVFPointsStatus);
+            fnGetLock = NvapiNative.Function<NvGetClockBoostLockDelegate>(IdGetClockBoostLock);
+            fnSetLock = NvapiNative.Function<NvSetClockBoostLockDelegate>(IdSetClockBoostLock);
+            return resolved = true;
         }
     }
 
-    internal static bool TryGetGpu(out IntPtr gpu, out bool isLaptop)
-    {
-        gpu = IntPtr.Zero;
-        isLaptop = false;
-        if (!EnsureResolved()) return false;
-        IntPtr laptop = NvapiNative.GetLaptopGpu();
-        if (laptop != IntPtr.Zero) { gpu = laptop; isLaptop = true; return true; }
-        if (fnEnumGpus == null) return false;
-        IntPtr* handles = stackalloc IntPtr[MaxPhysicalGpus];
-        if (fnEnumGpus(handles, out uint count) != NvapiOk || count == 0) return false;
-        gpu = handles[0];
-        if (fnGetSystemType != null && fnGetSystemType(gpu, out uint sysType) == NvapiOk)
-            isLaptop = sysType == SystemTypeLaptop;
-        return true;
-    }
+    internal static bool TryGetGpu(out IntPtr gpu, out bool isLaptop) => NvapiNative.TryGetGpu(out gpu, out isLaptop) && EnsureResolved();
 
     internal static uint MakeVersion(int version, int size) => ((uint)version << 16) | (uint)size;
 

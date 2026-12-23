@@ -47,7 +47,7 @@ What does not need a Lenovo laptop works on any PC. Everything new is off, or do
 | A04 game detection | In Pathweft: Windows' list of games, Game Mode, own lists of programs. Not included: every program on the discrete card counts as a game |
 | T02, E01 | In Pathweft: power mode, preset, graphics mode, full fan speed, Balance with games. ITS mode belongs to P08 |
 | E03 | In Pathweft: the locks and Play a macro. Not included: a step that turns all macros on or off |
-| E04 | In Pathweft: the graphics mode. Not included: closing programs on the card and restarting it from an automation; both ask first (GPU-02). Overclocking: planned, S240 |
+| E04 | In Pathweft: the graphics mode. Not included: closing programs on the card and restarting it from an automation; both ask first (GPU-02). Overclocking is in Performance, GPU (TUNE-04), not a step |
 | E10 | In Pathweft: show and hide the on-screen display. Not included: sensor reading on or off (it runs only while something shows it), locking the position |
 | E12 | In Pathweft: Run a program, wait, only when it is not running, `{output}` in a notice. Not included: the toolkit's LLT_ environment values; a script asks `Pathweft.exe --laptop get` |
 | E13 | Not included: the toolkit's own window |
@@ -74,7 +74,8 @@ What does not need a Lenovo laptop works on any PC. Everything new is off, or do
 | T01, T03 to T10 events | In Pathweft since 1.1.263 (AUTO-02) |
 | E02, E06, E08, E09 device switches, lights, sound, Wi-Fi and airplane mode | In Pathweft since 1.1.263 (AUTO-03) |
 | E11 wait, another automation, a notice | In Pathweft since 1.1.263 (AUTO-03, AUTO-04) |
-| P06, P19, P20 | Planned: S240 |
+| P06, P20 Windows power plans, graphics overclocking | In Pathweft since 1.1.270: Performance, CPU and GPU, and Settings, Laptop (docs/TUNING.md) |
+| P19 processor tuning | Windows' own processor settings since 1.1.270 (TUNE-03); AMD processors: planned, S245 |
 | B12 boot logo | Not included unless the owner asks |
 | P08, B03, B11 | Not included: machines without the gaming interface |
 

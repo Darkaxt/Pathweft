@@ -21,7 +21,11 @@ internal sealed record GraphicsTuneState(
     internal bool NeedsHelper => Enabled || Trial != null || Owed;
 }
 
-internal sealed record GraphicsTuneAsk(string Command, GraphicsTune Tune = null);
+internal sealed record GraphicsTuneAsk(string Command, GraphicsTune Tune = null, long AskedUtcTicks = 0)
+{
+    /// Nobody watches a trial asked for a minute ago; taking values back is never too late.
+    internal bool TooLate(DateTime utcNow) => Command is "try" or "keep" && Math.Abs(utcNow.Ticks - AskedUtcTicks) > TimeSpan.TicksPerMinute;
+}
 
 internal interface IGraphicsTuneStore
 {
@@ -63,7 +67,7 @@ internal sealed class GraphicsTuneSettings : IGraphicsTuneStore
         lock (Sync) lastGood = state;
     }
 
-    internal static void Ask(GraphicsTuneAsk ask) => Save(AskPath, ask);
+    internal static void Ask(GraphicsTuneAsk ask) => Save(AskPath, ask with { AskedUtcTicks = DateTime.UtcNow.Ticks });
 
     internal static bool Asked => File.Exists(AskPath);
 
@@ -72,9 +76,12 @@ internal sealed class GraphicsTuneSettings : IGraphicsTuneStore
     {
         try
         {
-            string text = File.ReadAllText(AskPath);
-            File.Delete(AskPath);
-            return JsonSerializer.Deserialize<GraphicsTuneAsk>(text, Format);
+            string taken = AskPath + ".taken"; // moved first: a request written meanwhile is the next one
+            File.Move(AskPath, taken, overwrite: true);
+            string text = File.ReadAllText(taken);
+            File.Delete(taken);
+            var ask = JsonSerializer.Deserialize<GraphicsTuneAsk>(text, Format);
+            return ask?.TooLate(DateTime.UtcNow) == true ? null : ask;
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or JsonException) { return null; }
     }

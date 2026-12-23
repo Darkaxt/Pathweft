@@ -335,9 +335,9 @@ internal sealed unsafe class NvidiaTuner : IGraphicsTuner
         {
             var r = raw.ClockBoostRanges[i];
             if (r.ClockDomain == NvapiTuning.PublicClockGraphics && r.LastPointIndex > 0)
-                graphics = new CurveRange(r.FirstPointIndex, r.LastPointIndex, r.RangeMinimumInkHz, r.RangeMaximumInkHz);
+                graphics ??= new CurveRange(r.FirstPointIndex, r.LastPointIndex, r.RangeMinimumInkHz, r.RangeMaximumInkHz);
             else if (r.ClockDomain == NvapiTuning.PublicClockMemory && r.LastPointIndex > 0)
-                memory = new CurveRange(r.FirstPointIndex, r.LastPointIndex, r.RangeMinimumInkHz, r.RangeMaximumInkHz);
+                memory ??= new CurveRange(r.FirstPointIndex, r.LastPointIndex, r.RangeMinimumInkHz, r.RangeMaximumInkHz);
         }
         return graphics is null ? (null, null) : (graphics, memory);
     }

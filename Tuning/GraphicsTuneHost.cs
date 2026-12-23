@@ -15,9 +15,14 @@ internal sealed class GraphicsTuneEngine(IGraphicsTuner tuner, IGraphicsTuneStor
 {
     internal static readonly TimeSpan TrialTime = TimeSpan.FromSeconds(30);
     internal const string AfterCrash = "Windows did not end properly while the card was overclocked. Overclocking was turned off.",
-        Refused = "The driver did not take these values.", CardOff = "The graphics card is off.";
+        Refused = "The driver did not take these values.", CardOff = "The graphics card is off.",
+        NotPutBack = "The driver did not put the card's own values back. Restarting Windows does.";
+    const int ResetTries = 5;
 
     bool? cardOn;
+    bool started; // the crash rule has been looked at: nothing is set before
+    bool waiting; // for the card to be on, or for another program to end
+    int resets;
 
     internal void Start()
     {
@@ -26,14 +31,17 @@ internal sealed class GraphicsTuneEngine(IGraphicsTuner tuner, IGraphicsTuneStor
         {
             // The restart itself put the card back.
             store.Write(s with { Enabled = false, Trial = null, TrialEndsUtcTicks = 0, ActiveSinceUtcTicks = 0, Applied = null, Owed = false, Note = AfterCrash });
+            started = true;
             return;
         }
+        started = true;
         // A trial still in the file was cut off: the helper ended in the middle of it.
         if (s.Trial != null || s.Enabled) Settle(s with { Trial = null, TrialEndsUtcTicks = 0, Owed = true });
     }
 
     internal void Do(GraphicsTuneAsk ask)
     {
+        if (!started) Start();
         switch (ask?.Command)
         {
             case "try" when ask.Tune != null: Try(ask.Tune); break;
@@ -66,6 +74,7 @@ internal sealed class GraphicsTuneEngine(IGraphicsTuner tuner, IGraphicsTuneStor
 
     internal void EndTrial()
     {
+        if (!started) return;
         var s = store.Read();
         if (s.Trial != null) Settle(s with { Trial = null, TrialEndsUtcTicks = 0, Owed = true });
     }
@@ -73,12 +82,14 @@ internal sealed class GraphicsTuneEngine(IGraphicsTuner tuner, IGraphicsTuneStor
     /// The card may have lost its values: after sleep, a driver restart, another graphics mode.
     internal void CardReturned()
     {
+        if (!started) return; // Tick starts it
         var s = store.Read();
         if (s.Enabled && s.Trial == null) Settle(s with { Owed = true });
     }
 
     internal void Tick()
     {
+        if (!started) { Start(); return; }
         var s = store.Read();
         if (s.Trial != null)
         {
@@ -97,20 +108,26 @@ internal sealed class GraphicsTuneEngine(IGraphicsTuner tuner, IGraphicsTuneStor
     /// How long until Tick has something to look at; null while there is nothing.
     internal TimeSpan? NextTick()
     {
+        if (!started) return TimeSpan.FromSeconds(5);
         var s = store.Read();
-        return s.Trial != null ? TimeSpan.FromMilliseconds(500) : s.Owed ? TimeSpan.FromSeconds(5) : s.Enabled ? TimeSpan.FromSeconds(15) : null;
+        return s.Trial != null ? TimeSpan.FromMilliseconds(500) : s.Owed ? TimeSpan.FromSeconds(waiting ? 15 : 5) : s.Enabled ? TimeSpan.FromSeconds(15) : null;
     }
 
     /// Brings the card to what is wanted, or leaves it owed until the card is on and nobody else writes to it.
     void Settle(GraphicsTuneState s)
     {
-        tuner.Refresh();
-        bool ready = tuner.State == GraphicsTunerState.Ready;
-        // Pathweft's own values are taken back also while another program runs; anybody else's are left alone.
-        bool own = s.Applied != null && tuner.Current == s.Applied;
-        if (!ready || otherProgram() != null && !(own && !s.Enabled))
+        // The cheap questions first: this is asked again every 15 s while it waits.
+        waiting = !tuner.CardIsOn || s.Enabled && otherProgram() != null;
+        if (!waiting)
         {
-            store.Write(s);
+            tuner.Refresh();
+            // Pathweft's own values are taken back also while another program runs; anybody else's are left alone.
+            bool own = s.Applied != null && tuner.Current == s.Applied;
+            waiting = tuner.State != GraphicsTunerState.Ready || !s.Enabled && !own && otherProgram() != null;
+        }
+        if (waiting)
+        {
+            Save(s);
             return;
         }
         if (s.Enabled)
@@ -123,9 +140,13 @@ internal sealed class GraphicsTuneEngine(IGraphicsTuner tuner, IGraphicsTuneStor
         else
         {
             bool free = tuner.Reset();
-            store.Write(free ? s with { Applied = null, Owed = false, ActiveSinceUtcTicks = 0 } : s);
+            if (!free && ++resets < ResetTries) { Save(s); return; }
+            resets = 0;
+            store.Write(s with { Applied = null, Owed = false, ActiveSinceUtcTicks = 0, Note = free ? s.Note : NotPutBack });
         }
     }
+
+    void Save(GraphicsTuneState s) { if (s != store.Read()) store.Write(s); } // a write reaches the disk
 }
 
 /// What the page shows of the card itself, read without waking it.
@@ -178,7 +199,14 @@ internal static class GraphicsTuneHost
     {
         GraphicsTuneSettings.Ask(new(command, tune));
         if (EventWaitHandle.TryOpenExisting(EventName, out var signal)) using (signal) signal.Set();
-        else await Agent.ApplyAsync(Environment.ProcessPath);
+        else
+        {
+            await Agent.ApplyAsync(Environment.ProcessPath);
+            if (command is "try" or "keep") return;
+            // The helper may have done this and ended before its sign-in entry was written.
+            for (int i = 0; i < 50 && (GraphicsTuneSettings.Asked || GraphicsTuneSettings.Default.Read() is { Trial: not null } or { Owed: true }); i++) await Task.Delay(100);
+            if (!Agent.Wanted) await Agent.ApplyAsync(Environment.ProcessPath);
+        }
     }
 
     internal static Func<GraphicsTuneLive> Live = ReadLive;
@@ -196,14 +224,15 @@ internal static class GraphicsTuneHost
         WaitHandle[] all = [end, asked, back];
         try
         {
+            bool busy = Wanted;
             Guarded(engine.Start);
             while (true)
             {
-                if (GraphicsTuneSettings.TakeAsk() is { } ask)
-                {
-                    Guarded(() => engine.Do(ask));
-                    if (!Wanted) Agent.RetireIfUnwanted();
-                }
+                if (GraphicsTuneSettings.TakeAsk() is { } ask) { busy = true; Guarded(() => engine.Do(ask)); }
+                // Also when a trial went back by itself: a helper started only for it ends, with its sign-in entry.
+                bool wanted = Wanted;
+                if (busy && !wanted) Agent.RetireIfUnwanted();
+                busy = wanted;
                 TimeSpan wait = Timeout.InfiniteTimeSpan;
                 Guarded(() => wait = engine.NextTick() ?? Timeout.InfiniteTimeSpan);
                 int at = WaitHandle.WaitAny(all, wait);

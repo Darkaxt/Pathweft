@@ -74,6 +74,19 @@ public partial class MainWindow
             check(await Soon(() => card.StatusTextForVerification.Contains("refused")), "TUNE-03 a refused value is said");
         }
         finally { card.OpenForVerification(false); card.SetActive(false); }
+
+        // As Performance builds it: without plans handed in.
+        var windows = PretendPlans(); ModePlansSection.Source = () => windows;
+        var bare = new PowerPlanCard();
+        bare.SetActive(true);
+        try
+        {
+            var box = bare.PlanBoxForVerification;
+            bool filled = await Soon(() => box.Items.Count == 2);
+            if (filled) box.SelectedIndex = 1;
+            check(filled && await Soon(() => windows.ActiveId == FastPlan) && bare.StatusTextForVerification == "", "TUNE-01 choosing a plan works on the card as Performance builds it");
+        }
+        finally { bare.SetActive(false); ModePlansSection.Source = PretendPlans; }
     }
 
     async Task VerifyGraphicsTune240(Action<bool, string> check)
