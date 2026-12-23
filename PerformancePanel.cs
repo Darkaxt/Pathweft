@@ -166,7 +166,7 @@ internal sealed partial class PerformancePanel : StackPanel,IAsyncDisposable
         var adapter=sample?.Gpus.FirstOrDefault(g=>g.Id==gpu)??sample?.Gpus.FirstOrDefault();gpu=adapter?.Id;
         var disk=WindowsPerformanceCounters.ForDisk(sample,diskNumber);
         values[0].Text=sample?.Cpu is {} cpu?$"{cpu:0}%":"—";
-        subtitles[Cpu].Text=sample?.Issue??Observed(history);
+        subtitles[Cpu].Text=sample?.CpuSingleGroupOnly==true?"Primary processor group only":sample?.Issue??Observed(history);
         values[Ram].Text=sample?.Ram is {} ram?$"{ram.Usage:0}%":"—";
         subtitles[Ram].Text=sample?.Ram is {} memory?$"{MainWindow.Fmt(memory.Used)} of {MainWindow.Fmt(memory.Total)}":"Memory counters unavailable";
         values[Gpu].Text=adapter?.Usage is {} busy?$"{busy:0}%":"—";
@@ -222,7 +222,7 @@ internal sealed partial class PerformancePanel : StackPanel,IAsyncDisposable
         if(paused){ShowDetail();return;}
         if(selected<Drive)
         {
-            liveNote=selected==Cpu?"CPU usage across all logical processors · inaccessible processes omitted":selected==Ram?"Process working sets may share pages; their sum is not system RAM usage":"Busiest GPU engine · "+adapter?.Name;
+            liveNote=selected==Cpu?(sample?.CpuSingleGroupOnly==true?"CPU usage for primary processor group only · all-group counters unavailable":"CPU usage across all logical processors · inaccessible processes omitted"):selected==Ram?"Process working sets may share pages; their sum is not system RAM usage":"Busiest GPU engine · "+adapter?.Name;
             if(GraphFilter is {Length:>0} filter)liveNote=$"Graph sums sampled processes matching “{filter}”"+(selected==Ram?" as a share of physical RAM":"");
             if(selected is Cpu or Ram)RefreshProcessRows(monitor.Details);
             else {var details=monitor.Details;ShowRows(details,$"{selected}|{gpu}",()=>selected==Gpu?details.Where(x=>x.Adapter==gpu).ToArray():details.OrderByDescending(x=>x.Memory).ToArray());}
