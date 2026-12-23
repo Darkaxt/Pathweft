@@ -237,11 +237,12 @@ impl AuthConfigFactory {
         // Explicit HTTP options take precedence over machine entries. This
         // keeps a task's explicit credentials from being shadowed by ambient
         // process configuration in `.netrc`.
-        if let Some(ref user) = opts.http_user
+        // DL-22: a restored download with http-user but no http-passwd must not send an empty password.
+        if let (Some(user), Some(passwd)) = (&opts.http_user, &opts.http_passwd)
             && !user.is_empty()
         {
             debug!("Resolved HTTP auth for {} from CLI options", host);
-            return AuthConfig::new(user.clone(), opts.http_passwd.clone().unwrap_or_default());
+            return AuthConfig::new(user.clone(), passwd.clone());
         }
 
         // HTTP auth intentionally ignores the .netrc `default` entry, matching
@@ -299,12 +300,11 @@ impl AuthConfigFactory {
             debug!("Resolved FTP auth for {} from Netrc", host);
             return AuthConfig::new(entry.login.clone(), entry.password.clone());
         }
-        // CLI fallback
-        if let Some(ref user) = opts.ftp_user
+        // CLI fallback (DL-22: require ftp-passwd when ftp-user is restored from session)
+        if let (Some(user), Some(passwd)) = (&opts.ftp_user, &opts.ftp_passwd)
             && !user.is_empty()
         {
-            let passwd = opts.ftp_passwd.clone().unwrap_or_default();
-            return AuthConfig::new(user.clone(), passwd);
+            return AuthConfig::new(user.clone(), passwd.clone());
         }
         // FTP anonymous default
         debug!("Resolved FTP auth for {} as anonymous (default)", host);
