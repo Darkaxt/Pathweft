@@ -131,7 +131,7 @@ internal sealed class OsdHost : NativeWindow, IDisposable
     private void BindHotkey()
     {
         if (hotkeyRegistered) { UnregisterHotKey(Handle, HotkeyId); hotkeyRegistered = false; }
-        if (string.IsNullOrWhiteSpace(config.Shortcut)) return;
+        if (!config.Enabled || string.IsNullOrWhiteSpace(config.Shortcut)) return;
         if (CoolerHotkeys.Parse(config.Shortcut) is { } key)
             hotkeyRegistered = RegisterHotKey(Handle, HotkeyId, key.Modifiers | 0x4000, key.Key);
     }

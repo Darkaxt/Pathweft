@@ -236,21 +236,17 @@ internal static class AutomationSteps
         return Task.FromResult(Overlay.OsdHost.Request(show) ? null : "The on-screen display belongs to Pathweft's helper, which is not running. Turn on Settings, Thermals, On-screen display.");
     }
 
-    static async Task<string> RunMacroAsync(AutomationPart part, AutomationRun _, CancellationToken cancel)
+    static Task<string> RunMacroAsync(AutomationPart part, AutomationRun _, CancellationToken cancel)
     {
         int digit = Math.Clamp(part.Number("digit", 0), 0, 9);
 #if DEBUG
         if (CallsForVerification != null)
         {
             CallsForVerification.Add($"macro.play {digit}");
-            return null;
+            return Task.FromResult<string>(null);
         }
 #endif
-        var data = Macros.MacroStore.Read();
-        var seq = Macros.MacroStore.ForDigit(data, digit);
-        if (seq.Steps.Length == 0) return $"No macro is recorded for Numpad {digit}.";
-        await Macros.MacroPlayer.PlayAsync(seq, cancel).ConfigureAwait(false);
-        return null;
+        return Macros.MacroRequests.PlayAsync(digit, cancel);
     }
 
     static IEnumerable<AutomationStepKind> SwitchKinds()

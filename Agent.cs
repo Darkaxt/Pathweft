@@ -256,6 +256,7 @@ public static class Agent
         Automations.AutomationHost.Start(); // AUTO-04
         Thermals.SpecialKeys.Start(); // KEY-01
         Macros.MacroPlayer.Start(); // KEY-02
+        Macros.MacroRequests.Start();
         Notices.ScreenNotice.Start(); // KEY-04
         var soundMuteWatch = Automations.AutomationSound.WatchMuteChanges((key, muted) => // KEY-03, KEY-04
         {
@@ -269,6 +270,7 @@ public static class Agent
         {
             ready.Reset();
             // KEY-02: release any held macro keys before unhooking the keyboard hook.
+            Macros.MacroRequests.Stop();
             Macros.MacroPlayer.Stop();
             if(hookThread!=null){PostThreadMessage(hookThreadId,0x12,IntPtr.Zero,IntPtr.Zero);hookThread.Join(2000);} // WM_QUIT: unhooked on their thread
             accentWatcher.Dispose();

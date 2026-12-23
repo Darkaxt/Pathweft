@@ -218,13 +218,14 @@ internal static class SpecialKeys
         lock (Sync)
         {
             cachedStore = store;
-            if (store.On && loopStop == null)
+            bool wanted = store.On || Notices.ScreenNotice.WantsKeys;
+            if (wanted && loopStop == null)
             {
                 loopStop = new CancellationTokenSource();
                 var token = loopStop.Token;
                 _ = Task.Run(() => PollLoopAsync(token), token);
             }
-            else if (!store.On && loopStop != null)
+            else if (!wanted && loopStop != null)
             {
                 CancelPendingLocked();
                 loopStop.Cancel();
@@ -317,10 +318,11 @@ internal static class SpecialKeys
     {
         SpecialKeyStore.Contents store;
         lock (Sync) store = cachedStore;
-        if (!store.On || IsDiscovering() || IsLenovoHotkeysRunning()) return;
+        if (IsDiscovering() || IsLenovoHotkeysRunning()) return;
 
-        // Show status notice if this is a status key, but still allow any bound automation to run.
+        // The notices have a switch of their own (KEY-04); what a key does belongs to this one.
         ShowKeyNotice(key);
+        if (!store.On) return;
 
         var binding = store.Keys.FirstOrDefault(b => b.Key == key);
         string single = binding?.Single;

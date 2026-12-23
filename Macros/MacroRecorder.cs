@@ -127,7 +127,7 @@ internal sealed class MacroRecorder : IDisposable
     internal bool RecordKey(uint vk, uint scan, bool extended, bool down, int? delayMs = null, uint flags = 0)
     {
         if ((flags & LlkhfInjected) != 0) return false;
-        if (down && vk == VkEscape) { ThreadPool.QueueUserWorkItem(_ => Stop()); return true; }
+        if (vk == VkEscape) { if (down) ThreadPool.QueueUserWorkItem(_ => Stop()); return down; }
         bool reachedLimit = false;
         lock (sync)
         {

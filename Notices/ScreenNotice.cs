@@ -96,7 +96,12 @@ internal static class ScreenNotice
         cached = data;
         if (data.On && Agent.IsRunningHere) Agent.EnsureKeyboardHook();
         SyncLaptopWatcher(data);
+        if (Agent.IsRunningHere) Thermals.SpecialKeys.SyncLoop(); // five kinds come from the laptop's keys
     }
+
+    /// A kind that only the laptop's special keys report is on.
+    internal static bool WantsKeys => cached is { On: true } data && KeyKinds.Any(data.IsKindEnabled);
+    static readonly string[] KeyKinds = ["fn_lock", "camera", "touchpad", "airplane_mode", "keyboard_light"];
 
     static void SyncLaptopWatcher(NoticeData data)
     {
@@ -308,6 +313,12 @@ internal static class ScreenNotice
         var muted = new SolidColorBrush(Color.FromArgb(0xC4, fg.Color.R, fg.Color.G, fg.Color.B));
         muted.Freeze();
 
+        var tint = skin.Tint;
+        var fill = new SolidColorBrush(Color.FromArgb(0xEE, tint.R, tint.G, tint.B));
+        fill.Freeze();
+        var edge = new SolidColorBrush(Color.FromArgb(0x30, fg.Color.R, fg.Color.G, fg.Color.B));
+        edge.Freeze();
+
         var stack = new StackPanel { Margin = new(18, 12, 18, 12) };
         if (!string.IsNullOrEmpty(title))
             stack.Children.Add(new TextBlock { Text = title, FontSize = 14, FontWeight = FontWeights.SemiBold, Foreground = fg, HorizontalAlignment = HorizontalAlignment.Center });
@@ -316,6 +327,8 @@ internal static class ScreenNotice
 
         var win = new Window
         {
+            // Layered: only then does Windows give the clicks to what is below.
+            AllowsTransparency = true,
             WindowStyle = WindowStyle.None,
             ResizeMode = ResizeMode.NoResize,
             ShowInTaskbar = false,
@@ -325,7 +338,7 @@ internal static class ScreenNotice
             IsHitTestVisible = false,
             SizeToContent = SizeToContent.WidthAndHeight,
             Background = Brushes.Transparent,
-            Content = stack,
+            Content = new Border { CornerRadius = new(8), Background = fill, BorderBrush = edge, BorderThickness = new(1), Child = stack },
         };
 
         win.SourceInitialized += (_, _) =>
@@ -333,11 +346,6 @@ internal static class ScreenNotice
             var hwnd = new WindowInteropHelper(win).Handle;
             int ex = GetWindowLong(hwnd, GwlExStyle);
             SetWindowLong(hwnd, GwlExStyle, ex | WsExNoActivate | WsExTransparent | WsExToolWindow);
-            if (HwndSource.FromHwnd(hwnd)?.CompositionTarget is { } target)
-                target.BackgroundColor = Colors.Transparent;
-            var margins = new Margins { Left = -1, Right = -1, Top = -1, Bottom = -1 };
-            DwmExtendFrameIntoClientArea(hwnd, ref margins);
-            skin.ApplyGlass(hwnd);
         };
 
         win.Loaded += (_, _) =>
@@ -410,7 +418,6 @@ internal static class ScreenNotice
     }
 
     [StructLayout(LayoutKind.Sequential)] struct PointStruct { public int X, Y; }
-    [StructLayout(LayoutKind.Sequential)] struct Margins { public int Left, Right, Top, Bottom; }
 
     [DllImport("user32.dll")] static extern short GetKeyState(int vk);
     [DllImport("user32.dll")] static extern bool GetCursorPos(out PointStruct pt);
@@ -419,6 +426,5 @@ internal static class ScreenNotice
     [DllImport("user32.dll")] static extern bool SetWindowPos(IntPtr hwnd, IntPtr after, int x, int y, int cx, int cy, uint flags);
     [DllImport("user32.dll")] static extern IntPtr MonitorFromPoint(PointStruct pt, uint flags);
     [DllImport("shcore.dll")] static extern int GetDpiForMonitor(IntPtr monitor, int dpiType, out uint dpiX, out uint dpiY);
-    [DllImport("dwmapi.dll")] static extern int DwmExtendFrameIntoClientArea(IntPtr hwnd, ref Margins margins);
     [DllImport("shell32.dll")] static extern int SHQueryUserNotificationState(out int state);
 }

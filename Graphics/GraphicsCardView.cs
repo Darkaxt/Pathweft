@@ -336,6 +336,9 @@ internal sealed class GraphicsCardView : Border
                 "Restart card", "Cancel") != 0)
                 return;
 
+            current = await reader.ReadAsync(hybrid, CancellationToken.None); // it may have gone off, or got a display, while the question was open
+            if (current.State == GraphicsCardState.Off || current.DisplayConnected != false) { ApplyStatus(current); ShowActionStatus("The graphics card changed meanwhile. Nothing was restarted."); return; }
+
             var (ok, message) = await actions.RestartCardAsync(current.DeviceId, CancellationToken.None);
             ShowActionStatus(ok ? message : $"Restart failed: {message}");
             ApplyStatus(await reader.ReadAsync(hybrid, CancellationToken.None));

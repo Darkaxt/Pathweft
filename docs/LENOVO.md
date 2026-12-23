@@ -174,23 +174,6 @@ colour_pulse, smooth, raining, ripples, lightning, audio_bounce, audio_ripple, s
 - The saved presets file is damaged or empty: defaults, the damaged file kept beside it, nothing written to the firmware.
 - The laptop fans follow the cooler and a preset is applied: the live fan table stays the cooler's.
 
-## Parity checklist
+## Parity with the toolkit
 
-Draft, ticked as the stages land; the feature audit under issue 62 replaces it (see Completion rule). Nothing here has been confirmed on real
-firmware yet beyond reads. Compared with the toolkit's Features, Controllers and Automation at ab16eb1b.
-
-| Toolkit | Pathweft |
-| --- | --- |
-| Fan speeds; fans with the cooler | THERM-23 (1.1.230), THERM-24 (1.1.232) |
-| Power modes, Custom presets, their import, battery rule | LN-02, LN-03 (1.1.259) |
-| Mode on AC and battery (its most used automation) | LN-04 (1.1.259) |
-| Windows power mode mapping | LN-04 (1.1.259); switching power plans: not included |
-| Battery, USB, boot, locks, overdrive, hybrid graphics, logo, ports and power button light | LN-05 (1.1.259); flip to start through UEFI variables and ThinkPad charge thresholds: not included |
-| White, four-zone and per-key keyboards | LN-06 (1.1.259); per-key effects, screen colours, four-zone presets and Dynamic Lighting devices: LN-12, LN-14 to LN-17 (1.1.264), checked with fakes only |
-| Refresh rate, turn off displays | LN-07 (1.1.259); dynamic refresh rate, HDR, resolution and scaling: Windows' own settings |
-| Quick actions | LN-09 tiles (1.1.259) |
-| Fn lock released while Ctrl, Shift or Alt is held | LN-13 (1.1.261) |
-| Other automation, game detection | LN3 (1.1.263, AUTOMATION.md), checked with fakes only; macros: S238 |
-| Driver and BIOS updates | LN4, S237 |
-| GPU overclock, CPU undervolt, range offsets, boot logo | not included |
-| IdeaPad, YOGA and ThinkBook modes (ITS) | not included |
+The list is issue 264; the state of each of its rows is the table in [TOOLKIT.md](TOOLKIT.md). It replaces the draft that stood here.

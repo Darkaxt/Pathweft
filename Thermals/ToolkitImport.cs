@@ -240,18 +240,20 @@ internal static class ToolkitImport
         ["MemoryUtilization"] = "ram.load", ["MemoryTemperature"] = "ram.temp", ["Disk1Temperature"] = "disk.temp", ["Disk2Temperature"] = "disk.temp", ["MotherboardTemperature"] = "board.temp",
     };
 
+    static bool Has(JsonElement r, string name) => r.ValueKind == JsonValueKind.Object && r.TryGetProperty(name, out var v) && v.ValueKind != JsonValueKind.Null;
+
     static string Display(JsonElement r)
     {
         var left = new List<string>();
         string[] items = [.. Items(r, "Items").Where(i => i.ValueKind == JsonValueKind.String).Select(i => i.GetString()).Select(i => { if (DisplayValues.TryGetValue(i, out string ours)) return ours; left.Add("the value " + i); return null; }).Where(i => i != null).Distinct()];
         OsdSettings.Update(c => c with
         {
-            Style = Whole(r, "SelectedStyleIndex", 0) == 1 ? "bar" : "panel",
+            Style = Number(r, "SelectedStyleIndex") is { } style ? style == 1 ? "bar" : "panel" : c.Style,
             Items = items.Length > 0 ? items : c.Items,
             RefreshMs = Number(r, "OsdRefreshInterval") is { } s and > 0 and < 60 ? (int)(s * 1000) : c.RefreshMs,
             Opacity = Number(r, "BackgroundOpacity") ?? c.Opacity,
             FontSize = Whole(r, "FontSize", c.FontSize),
-            Locked = Flag(r, "IsLocked"),
+            Locked = Has(r, "IsLocked") ? Flag(r, "IsLocked") : c.Locked,
             CpuWarn = Whole(r, "TempThresholdWarning", c.CpuWarn), GpuWarn = Whole(r, "TempThresholdWarning", c.GpuWarn),
             CpuHot = Whole(r, "TempThresholdCritical", c.CpuHot), GpuHot = Whole(r, "TempThresholdCritical", c.GpuHot),
             NormalColor = Text(r, "ValueColor") ?? c.NormalColor, WarnColor = Text(r, "WarningColor") ?? c.WarnColor, HotColor = Text(r, "CriticalColor") ?? c.HotColor,
@@ -271,14 +273,14 @@ internal static class ToolkitImport
         var now = NoticeSettings.Read();
         var kinds = now.Kinds == null ? [] : new Dictionary<string, bool>(now.Kinds);
         var theirs = Get(r, "Notifications", JsonValueKind.Object) ?? default;
-        foreach (var (name, ours, usual) in NoticeKinds) kinds[ours] = Flag(theirs, name, usual);
+        foreach (var (name, ours, usual) in NoticeKinds) if (Has(theirs, name)) kinds[ours] = Flag(theirs, name, usual);
         NoticeSettings.Write(now with
         {
             Kinds = kinds,
-            Position = Enum.TryParse<NoticePosition>(Text(r, "NotificationPosition"), out var at) && Enum.IsDefined(at) ? at : NoticePosition.BottomCenter,
-            DurationSeconds = Text(r, "NotificationDuration") == "Long" ? 3 : 1, // half a second, one, and two and a half
+            Position = Enum.TryParse<NoticePosition>(Text(r, "NotificationPosition"), out var at) && Enum.IsDefined(at) ? at : now.Position,
+            DurationSeconds = Text(r, "NotificationDuration") switch { null => now.DurationSeconds, "Long" => 3, _ => 1 }, // half a second, one, and two and a half
             Display = Flag(r, "NotificationOnAllScreens") ? NoticeDisplay.All : now.Display,
-            ShowOverFullscreen = Flag(r, "NotificationAlwaysOnTop"),
+            ShowOverFullscreen = Has(r, "NotificationAlwaysOnTop") ? Flag(r, "NotificationAlwaysOnTop") : now.ShowOverFullscreen,
         });
         var left = new List<string>();
         if (new[] { "IconOverrides", "ColorOverrides", "TextColorOverrides", "PositionOverrides", "DurationOverrides" }.Any(o => Members(theirs, o).Length > 0)) left.Add("an own icon, colour, place or time for one kind");
