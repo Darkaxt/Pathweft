@@ -233,6 +233,9 @@ public partial class MainWindow
         LaptopPicture(this, (int)ActualWidth, (int)ActualHeight, "game-tiles");
         Left.SetView(PaneView.ViewMode.Details);
         // CORE-51: on a cloud drive nothing is read for a list
+        GamePictures.ForgetForVerification();
+        var left = new Entry { Path = Path.Combine(folder, "orbit.3dsx"), Name = "orbit.3dsx", Size = 100, Modified = DateTime.Now };
+        check(GamePictures.For(left, 32, new CancellationToken(true)) == null && GamePictures.For(left, 32, CancellationToken.None) != null, "GAME-08: a folder left while its icons are read ends that quietly, and the file is asked again later");
         CloudVolumes.GoogleDrivesForVerification(Path.GetPathRoot(folder));
         try
         {

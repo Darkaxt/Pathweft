@@ -80,8 +80,8 @@ internal interface IGameFormat
 
 internal static class GameText
 {
-    static GameText() => Encoding.RegisterProvider(CodePagesEncodingProvider.Instance);
-    internal static readonly Encoding ShiftJis = Encoding.GetEncoding(932), Western = Encoding.GetEncoding(1252);
+    // From the provider itself: whether it is registered yet depends on who came first.
+    internal static readonly Encoding ShiftJis = CodePagesEncodingProvider.Instance.GetEncoding(932), Western = CodePagesEncodingProvider.Instance.GetEncoding(1252);
 
     /// Up to the first zero, without control characters, trimmed; null when nothing is left.
     internal static string Clean(ReadOnlySpan<byte> bytes, Encoding encoding)

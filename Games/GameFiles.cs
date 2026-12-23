@@ -55,7 +55,7 @@ internal static class GameFiles
             try { if (format.Read(bytes, name) is { } game) return game; }
             catch (InvalidDataException) { }
             // a reader's own slip on a hostile file must not cost the window more than this card (GAME-07)
-            catch (Exception ex) when (ex is ArgumentException or IndexOutOfRangeException or OverflowException or EndOfStreamException or ArithmeticException) { }
+            catch (Exception ex) when (ex is EndOfStreamException or not (OperationCanceledException or IOException or UnauthorizedAccessException or OutOfMemoryException)) { }
         }
         return null;
     }

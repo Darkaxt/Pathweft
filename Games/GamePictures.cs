@@ -71,7 +71,8 @@ internal static class GamePictures
             var game = GameFiles.Read(entry.Path, cancel);
             picture = Fit(Bitmap(size > 32 ? game?.Banner ?? game?.Icon : game?.Icon), size > 32 ? size : 48);
         }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { return null; } // in use or gone: asked again next time
+        // In use, gone, or the folder was left meanwhile: asked again next time. The lists' threads are bare: whatever leaves here would end Pathweft.
+        catch (Exception ex) when (ex is not OutOfMemoryException) { return null; }
         if (known.Count >= MostKnown) known.Clear();
         return known[key] = picture;
     }
