@@ -122,6 +122,9 @@ struct Job {
     /// Start mode ("now", "next", "paused") carried to hand_over (DL-25).
     #[serde(default)]
     start: String,
+    /// It was in the engine before; its link stopped working or the user tried it again.
+    #[serde(default)]
+    again: bool,
     /// Never written: after a restart the share asks for it again.
     #[serde(skip)]
     password: Option<String>,
@@ -274,8 +277,10 @@ impl Links {
 
     /// Pending CAPTCHAs for `pathweft.captchas` (HOST-05).
     pub fn captchas(&self) -> Value {
+        let files: HashMap<String, String> = self.store().jobs.iter().map(|j| (j.id.clone(), j.name.clone())).collect();
         let list = self.captchas.lock().unwrap_or_else(|e| e.into_inner());
         json!(list.iter().map(|c| json!({
+            "file": files.get(&c.job),
             "id": c.id,
             "job": c.job,
             "host": c.host,
@@ -317,18 +322,8 @@ impl Links {
         if let Some(tx) = self.in_flight.lock().unwrap_or_else(|e| e.into_inner()).get(job_id) {
             let _ = tx.send(true);
         }
-        let mut list = self.captchas.lock().unwrap_or_else(|e| e.into_inner());
-        let mut i = 0;
-        while i < list.len() {
-            if list[i].job == job_id {
-                let mut cap = list.remove(i);
-                if let Some(tx) = cap.tx.take() {
-                    let _ = tx.send(None);
-                }
-            } else {
-                i += 1;
-            }
-        }
+        // Dropping its sender answers "not answered".
+        self.captchas.lock().unwrap_or_else(|e| e.into_inner()).retain(|c| c.job != job_id);
     }
 
     /// DL-24: paused magnet child torrents waiting for file selection when `pause-metadata` is on.
@@ -508,7 +503,7 @@ impl Links {
                 .filter(|(k, _)| !k.ends_with("-passwd") && *k != "out")
                 .map(|(k, v)| (k.clone(), v.clone()))
                 .collect();
-            jobs.push(Job { id: new_id(), work, name: shown, size: f.size.unwrap_or(0), dir, unnamed, plain: plan.plain, step: Step::Waiting, note: String::new(), paused: plan.start == "paused", cached: f.cached, remote: None, hash: String::new(), after: 0, tries: 0, since: now(), progress: 0.0, speed: 0, selected_paths, options: job_opts, start: plan.start.clone(), password: f.password.clone() });
+            jobs.push(Job { id: new_id(), work, name: shown, size: f.size.unwrap_or(0), dir, unnamed, plain: plan.plain, step: Step::Waiting, note: String::new(), paused: plan.start == "paused", cached: f.cached, remote: None, hash: String::new(), after: 0, tries: 0, since: now(), progress: 0.0, speed: 0, selected_paths, options: job_opts, start: plan.start.clone(), again: false, password: f.password.clone() });
         }
         if !jobs.is_empty() {
             // What TorBox has already comes first (DL-14).
@@ -594,7 +589,16 @@ impl Links {
 
     // --- the task ---
 
-    pub async fn run(self: Arc<Self>, mut shutdown: watch::Receiver<bool>) {
+    pub async fn run(self: Arc<Self>, shutdown: watch::Receiver<bool>) {
+        self.rounds(shutdown).await;
+        // Waits and CAPTCHAs sit on their own threads: they must not hold up the service's stop.
+        let open: Vec<String> = self.in_flight.lock().unwrap_or_else(|e| e.into_inner()).keys().cloned().collect();
+        for id in open {
+            self.cancel_in_flight(&id);
+        }
+    }
+
+    async fn rounds(self: &Arc<Self>, mut shutdown: watch::Receiver<bool>) {
         self.after_restart().await;
         let mut torbox_at = Instant::now() - TORBOX_EVERY;
         let mut pruned = Instant::now();
@@ -824,7 +828,7 @@ impl Links {
             Job {
                 id: new_id(), work: Work::File { source: Source::TorBox { section, id: e.id, file: f.id } }, name, size: f.size, dir, unnamed: false, plain: job.plain, step: Step::Waiting,
                 note: if f.infected { "Through TorBox; TorBox says this file is infected. Resume downloads it anyway".into() } else { "Through TorBox".into() },
-                paused: f.infected, cached: false, remote: None, hash: String::new(), after: 0, tries: 0, since: now(), progress: 0.0, speed: 0, selected_paths: Vec::new(), options: job.options.clone(), start: job.start.clone(), password: None,
+                paused: f.infected, cached: false, remote: None, hash: String::new(), after: 0, tries: 0, since: now(), progress: 0.0, speed: 0, selected_paths: Vec::new(), options: job.options.clone(), start: job.start.clone(), again: false, password: None,
             }
         }).collect();
         if let Some(at) = s.jobs.iter().position(|j| j.id == job.id) {
@@ -936,7 +940,7 @@ mod tests {
 
     #[test]
     fn the_store_keeps_no_password() {
-        let job = Job { id: "job-1".into(), work: Work::File { source: Source::Host { host: "mediafire".into(), page: "https://a.example/1".into() } }, name: "a".into(), size: 1, dir: "D:\\Out".into(), unnamed: false, plain: false, step: Step::Adding, note: String::new(), paused: false, cached: false, remote: Some(3), hash: "ab".into(), after: 0, tries: 0, since: 5, progress: 0.5, speed: 9, selected_paths: Vec::new(), options: Map::new(), start: String::new(), password: Some("secret".into()) };
+        let job = Job { id: "job-1".into(), work: Work::File { source: Source::Host { host: "mediafire".into(), page: "https://a.example/1".into() } }, name: "a".into(), size: 1, dir: "D:\\Out".into(), unnamed: false, plain: false, step: Step::Adding, note: String::new(), paused: false, cached: false, remote: Some(3), hash: "ab".into(), after: 0, tries: 0, since: 5, progress: 0.5, speed: 9, selected_paths: Vec::new(), options: Map::new(), start: String::new(), again: false, password: Some("secret".into()) };
         let handed = Handed { source: Source::TorBox { section: Section::Webdl, id: 1, file: 2 }, note: "Through TorBox".into(), refreshed: true, password: Some("secret".into()) };
         let text = serde_json::to_string(&Store { jobs: vec![job], downloads: BTreeMap::from([("g1".to_string(), handed)]) }).unwrap();
         assert!(!text.contains("secret"));

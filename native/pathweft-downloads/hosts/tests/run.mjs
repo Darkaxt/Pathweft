@@ -2,6 +2,7 @@
 import { readFileSync, readdirSync, existsSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { files, kept } from "../index.mjs";
 
 const here = dirname(fileURLToPath(import.meta.url)), root = join(here, "..");
 const refusal = (kind, text, seconds) => Object.assign(new Error(text ?? kind), { refusal: { kind, text, seconds } });
@@ -75,5 +76,6 @@ for (const file of readdirSync(root).filter(f => f.endsWith(".js") && (!process.
   if (!existsSync(tests)) { console.log(`FAIL ${file}: no tests`); failed++; continue; }
   for (const t of JSON.parse(readFileSync(tests, "utf8"))) try { await run(file, t); passed++; } catch (e) { failed++; console.log(`FAIL ${file} "${t.name}": ${e.message}`); }
 }
+if (JSON.stringify(files()) !== JSON.stringify(kept().files)) { failed++; console.log("FAIL index.json is older than the scripts: node hosts/index.mjs"); }
 console.log(`${passed} passed, ${failed} failed`);
 process.exit(failed ? 1 : 0);

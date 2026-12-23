@@ -114,6 +114,10 @@ pub trait Host: Send + Sync {
     async fn list(&self, web: &dyn Web, url: &Url, password: Option<&str>) -> Result<Listing, Refusal>;
     /// The direct link of one HostFile.page.
     async fn direct(&self, web: &dyn Web, page: &Url, password: Option<&str>) -> Result<Direct, Refusal>;
+    /// `direct` may make the user wait or answer a CAPTCHA.
+    fn may_ask(&self) -> bool {
+        false
+    }
     /// The direct link of one HostFile.page with wait/CAPTCHA hooks.
     async fn direct_with(
         &self,

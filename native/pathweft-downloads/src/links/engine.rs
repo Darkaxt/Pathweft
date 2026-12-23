@@ -20,6 +20,19 @@ use url::Url;
 
 const CAPTCHA_TIMEOUT: Duration = Duration::from_secs(300);
 
+/// A job's place in `Links::in_flight`, given back however its hand-over ends.
+struct Flight {
+    links: Arc<Links>,
+    job_id: String,
+}
+
+impl Drop for Flight {
+    fn drop(&mut self) {
+        self.links.in_flight.lock().unwrap_or_else(|e| e.into_inner()).remove(&self.job_id);
+        self.links.wake.notify_one();
+    }
+}
+
 struct JobHooks {
     links: Arc<Links>,
     job_id: String,
@@ -38,11 +51,7 @@ impl DirectHooks for JobHooks {
             self.links.edit(&self.job_id, |j| j.note = format!("{host_name}: {remaining} s"));
             tokio::select! {
                 _ = tokio::time::sleep(Duration::from_secs(1)) => {}
-                _ = cancel.changed() => {
-                    if *cancel.borrow() {
-                        return Err(Refusal::Other("Cancelled".into()));
-                    }
-                }
+                _ = cancel.changed() => return Err(Refusal::Other("Cancelled".into())),
             }
         }
         self.links.edit(&self.job_id, |j| j.note.clear());
@@ -97,7 +106,7 @@ impl DirectHooks for JobHooks {
                 tx: Some(tx),
             });
         }
-        self.links.edit(&self.job_id, |j| j.note = format!("{host_name}: Waiting for CAPTCHA"));
+        self.links.edit(&self.job_id, |j| j.note = "Answer the CAPTCHA".into());
 
         let res = tokio::select! {
             ans = rx => match ans {
@@ -148,6 +157,9 @@ impl Links {
             let (Some(dir), Some(name)) = (path.parent(), path.file_name().and_then(|n| n.to_str())) else {
                 return Err("The download's file path is unknown".into());
             };
+            if may_ask(&h.source) {
+                return Ok(self.back_to_waiting(gid, h, dir, name, preserved_download_options(&old_opts, &global_opts)).await);
+            }
             let (direct, web) = self.direct(&h.source, h.password.as_deref(), None).await.map_err(|(e, _)| e)?;
             let plain = old_opts.get("follow-torrent").and_then(Value::as_str) == Some("false");
             let o = with_own_options(preserved_download_options(&old_opts, &global_opts), self.engine_options(dir, name, plain, &direct, &web, &h.source));
@@ -220,6 +232,24 @@ impl Links {
         Ok(new_gid)
     }
 
+    /// A download whose host may make the user wait or answer a CAPTCHA (HOST-04, HOST-05) asks for its new link as a waiting row
+    /// again and goes on with the file it has. Gives the row's id.
+    async fn back_to_waiting(&self, gid: &str, h: Handed, dir: &Path, name: &str, options: Map<String, Value>) -> String {
+        let id = super::new_id();
+        let plain = options.get("follow-torrent").and_then(Value::as_str) == Some("false");
+        {
+            let mut s = self.store();
+            s.downloads.remove(gid);
+            s.jobs.push(Job { id: id.clone(), work: Work::File { source: h.source }, name: name.into(), size: 0, dir: dir.into(), unnamed: false, plain, step: Step::Waiting, note: String::new(), paused: false, cached: false, remote: None, hash: String::new(), after: 0, tries: 0, since: now(), progress: 0.0, speed: 0, selected_paths: Vec::new(), options, start: String::new(), again: true, password: h.password });
+        }
+        let _ = self.save();
+        let _ = self.rpc.remove_download_result(gid).await;
+        self.share_owned();
+        let _ = self.rpc.save_session().await;
+        self.wake.notify_one();
+        id
+    }
+
     pub(super) async fn find_download(&self, dir: &Path, name: &str) -> Result<Option<String>, String> {
         let wanted = path_key(dir, name);
         Ok(self.everything().await?.iter().find(|d| d["files"][0]["path"].as_str().is_some_and(|p| key_of(p) == wanted)).and_then(|d| d["gid"].as_str().map(str::to_string)))
@@ -227,11 +257,11 @@ impl Links {
 
     pub(super) fn handed(&self, job: &Job, gid: String) {
         let Work::File { source } = &job.work else { return };
-        let note = if matches!(source, Source::TorBox { .. }) { "Through TorBox" } else { "" };
+        let note = if matches!(source, Source::TorBox { .. }) { "Through TorBox" } else if job.again { "Fresh link" } else { "" };
         {
             let mut s = self.store();
             s.jobs.retain(|j| j.id != job.id);
-            s.downloads.insert(gid, Handed { source: source.clone(), note: note.into(), refreshed: false, password: job.password.clone() });
+            s.downloads.insert(gid, Handed { source: source.clone(), note: note.into(), refreshed: job.again, password: job.password.clone() });
         }
         self.share_owned();
     }
@@ -337,9 +367,9 @@ impl Links {
 
     async fn hand_over_one(self: &Arc<Self>, mut job: Job, cancel_rx: watch::Receiver<bool>) {
         let job_id = job.id.clone();
+        let _flight = Flight { links: Arc::clone(self), job_id: job_id.clone() };
         let work = job.work.clone();
         let Work::File { source } = &work else {
-            self.in_flight.lock().unwrap_or_else(|e| e.into_inner()).remove(&job_id);
             return;
         };
         let hooks: Arc<dyn DirectHooks> = Arc::new(JobHooks {
@@ -350,7 +380,6 @@ impl Links {
         let (direct, web) = match self.direct(source, job.password.as_deref(), Some(hooks)).await {
             Ok(d) => d,
             Err((message, retry)) => {
-                self.in_flight.lock().unwrap_or_else(|e| e.into_inner()).remove(&job_id);
                 if *cancel_rx.borrow() {
                     self.edit(&job_id, |j| j.note.clear());
                     return;
@@ -381,7 +410,6 @@ impl Links {
                 j.note = "The site sent a page instead of the file".into();
             });
             let _ = self.save();
-            self.in_flight.lock().unwrap_or_else(|e| e.into_inner()).remove(&job_id);
             return;
         }
         if job.unnamed {
@@ -413,7 +441,6 @@ impl Links {
             }
         });
         if !still {
-            self.in_flight.lock().unwrap_or_else(|e| e.into_inner()).remove(&job_id);
             return;
         }
         if self.save().is_err() {
@@ -422,7 +449,6 @@ impl Links {
                 j.after = now() + 30;
                 j.note = "The service could not write its files".into();
             });
-            self.in_flight.lock().unwrap_or_else(|e| e.into_inner()).remove(&job_id);
             return;
         }
         let mut o = self.engine_options(&job.dir, &job.name, job.plain, &direct, &web, source);
@@ -434,7 +460,12 @@ impl Links {
                 .into_iter()
                 .filter_map(|v| v.as_str().map(str::to_string))
                 .collect();
-            merge_plan_options(&mut o, &job.options, existing_headers, false);
+            if job.again {
+                o.insert("header".into(), json!(existing_headers));
+                o = with_own_options(job.options.clone(), o);
+            } else {
+                merge_plan_options(&mut o, &job.options, existing_headers, false);
+            }
         }
         let outcome = match self.rpc.add_uri(&[direct.url.clone()], &o).await {
             Ok(gid) => {
@@ -458,7 +489,6 @@ impl Links {
         }
         let _ = self.save();
         let _ = self.rpc.save_session().await;
-        self.in_flight.lock().unwrap_or_else(|e| e.into_inner()).remove(&job_id);
     }
 
     /// DL-16: a download whose link stopped working gets one new link and goes on with what it has.
@@ -482,6 +512,12 @@ impl Links {
             // Its one try is used up before it is made: a crash cannot turn into a second one.
             if let Some(h) = self.store().downloads.get_mut(gid) { h.refreshed = true; }
             if self.save().is_err() {
+                continue;
+            }
+            if may_ask(&h.source) {
+                let old_opts = self.rpc.get_option(gid).await.unwrap_or_default();
+                let global_opts = self.rpc.get_global_option().await.unwrap_or_default();
+                self.back_to_waiting(gid, h, dir, name, preserved_download_options(&old_opts, &global_opts)).await;
                 continue;
             }
             let outcome = match self.direct(&h.source, h.password.as_deref(), None).await {
@@ -520,6 +556,10 @@ impl Links {
             let _ = self.save();
         }
     }
+}
+
+fn may_ask(source: &Source) -> bool {
+    matches!(source, Source::Host { host, .. } if host_by_id(host).is_some_and(|h| h.may_ask()))
 }
 
 /// A download's own options with what its source gives now on top. Headers typed for it stay; one the source gives again, and an

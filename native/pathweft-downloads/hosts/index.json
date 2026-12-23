@@ -1,0 +1,25 @@
+{
+ "revision": 1,
+ "files": [
+  {
+   "path": "1fichier.js",
+   "sha256": "1668eca96fee0aee213e0d4f8fedb46f3f544b8ae94cb25064a5a8accdf3d0c2"
+  },
+  {
+   "path": "datanodes.js",
+   "sha256": "4705ef0bc854b7d65ef3ab9be0e2b6114031797206ef1e646861e61b870782d0"
+  },
+  {
+   "path": "filekeeper.js",
+   "sha256": "375ba064f117664fb8154a580af1959dca0e28eb159cc8c36c1021dd5fca76e8"
+  },
+  {
+   "path": "multiup.js",
+   "sha256": "f228ee218b0a49f5822d85f73bd8c20fdf93b73a0dfdd0a95adcbe20fb705aaf"
+  },
+  {
+   "path": "lib/xfs.js",
+   "sha256": "2940b2e93e175cec9adb6c03529e5ecc56df800fb2a5616c1de2fab04ee65af6"
+  }
+ ]
+}
