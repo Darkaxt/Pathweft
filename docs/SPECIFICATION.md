@@ -1,6 +1,10 @@
 # Pathweft specification
 
-Version 1.225 - 2026-12-22. Owner: Darkaxt.
+Version 1.226 - 2026-12-23. Owner: Darkaxt.
+
+### Settings in groups and the full downloader (S239)
+
+Spec 1.226 adds SETTINGS-01 to SETTINGS-04 in [SETTINGS.md](SETTINGS.md) (pages in groups, search, one place per setting; replaces the Services page of SERVICES-01 and SERVICES-05) and DL-18 to DL-29 in [DOWNLOADS.md](DOWNLOADS.md) (every engine option, proxy, sign-ins, details, file choice, queue, schedule, folders by type, unpacking).
 
 ### Keyboard and device lighting (S236)
 
