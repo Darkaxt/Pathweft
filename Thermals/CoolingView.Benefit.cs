@@ -49,7 +49,7 @@ internal sealed partial class CoolingView
     {
         var (dialog, panel) = TestPanel("Cooling benefit");
         TestText(panel, "Start a steady workload yourself and keep it running unchanged. The test needs at least 20 W of CPU plus GPU power.");
-        var workload = new TextBox { MaxLength = 120, Margin = new(0, 0, 0, 8) };
+        var workload = new TextBox { MaxLength = 120, Margin = new(0, 0, 0, 8) }.Styled();
         TestText(panel, "Workload label (optional)"); panel.Children.Add(workload);
         var buttons = new WrapPanel(); panel.Children.Add(buttons);
         var start = TestButton("Start test", buttons); var abort = TestButton("Cancel test", buttons);

@@ -178,7 +178,7 @@ internal sealed partial class CoolingView
     {
         int index = lightBands.Count;
         var from = new TextBox { Text = min.ToString(CultureInfo.InvariantCulture), IsReadOnly = index == 0, MaxLength = 3,
-            Width = 42, Margin = new(0, 0, 6, 4), VerticalContentAlignment = VerticalAlignment.Center };
+            Width = 46, Margin = new(0, 0, 6, 4), VerticalContentAlignment = VerticalAlignment.Center }.Styled(narrow: true);
         var pick = new ComboBox { Width = 160, Margin = new(0, 0, 6, 4) };
         pick.SetResourceReference(StyleProperty, "PreviewClipCombo");
         for (int i = 0; i < BandPresets.Length; i++) pick.Items.Add($"{i + 1} · {BandPresets[i]}");

@@ -10,7 +10,7 @@ using FileExplorer.Thermals;
 
 namespace FileExplorer.Overlay;
 
-/// OSD-01: Settings, Thermals, On-screen display section with live preview beside the options.
+/// OSD-01: Settings, Thermals, On-screen display section: the switch, and while it is on a live preview with the options under it.
 /// Uses the same row layout as SettingsThermals.cs; loads available sensors asynchronously off the UI thread.
 internal sealed class OsdPage
 {
@@ -19,7 +19,8 @@ internal sealed class OsdPage
     {
         CornerRadius = new CornerRadius(6),
         Padding = new Thickness(12),
-        VerticalAlignment = VerticalAlignment.Top,
+        HorizontalAlignment = HorizontalAlignment.Left,
+        Margin = new Thickness(0, 4, 0, 6),
         Background = new SolidColorBrush(Color.FromRgb(0x11, 0x13, 0x18)),
         BorderThickness = new Thickness(1),
         BorderBrush = new SolidColorBrush(Color.FromArgb(60, 255, 255, 255)),
@@ -34,17 +35,23 @@ internal sealed class OsdPage
 
     internal static UIElement Build(HardwareSnapshot initialSnapshot = null) => new OsdPage { snapshot = initialSnapshot }.Create();
 
-    private Grid Create()
+    private StackPanel Create()
     {
-        var root = new Grid { Margin = new Thickness(0, 4, 0, 8) };
-        root.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-        root.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(16) });
-        root.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(240) });
+        // The switch alone while it is off, as the page's other parts; everything else follows it.
+        var root = new StackPanel { Margin = new Thickness(0, 4, 0, 8) };
+        var enable = new CheckBox { Content = "Show on-screen display", IsChecked = cfg.Enabled, Margin = new Thickness(0, 3, 0, 3) };
+        options.Visibility = cfg.Enabled ? Visibility.Visible : Visibility.Collapsed;
+        enable.Click += (_, _) =>
+        {
+            Update(c => c with { Enabled = enable.IsChecked == true }, applyAgent: true);
+            options.Visibility = cfg.Enabled ? Visibility.Visible : Visibility.Collapsed;
+        };
         previewHost.Child = previewStack;
-        Grid.SetColumn(previewHost, 2);
         shortcutNote.SetResourceReference(TextBlock.ForegroundProperty, "TransferWarn");
+        addCombo.SetResourceReference(FrameworkElement.StyleProperty, "PreviewClipCombo");
         AutomationProperties.SetName(addCombo, "Value to add");
 
+        options.Children.Add(previewHost);
         AddChoices();
         AddShortcut();
         AddColoursAndLimits();
@@ -68,18 +75,14 @@ internal sealed class OsdPage
             });
         }
 
+        root.Children.Add(enable);
         root.Children.Add(options);
-        root.Children.Add(previewHost);
         return root;
     }
 
     private void AddChoices()
     {
         // Switches
-        var enable = new CheckBox { Content = "Show on-screen display", IsChecked = cfg.Enabled, Margin = new Thickness(0, 3, 0, 3) };
-        enable.Click += (_, _) => Update(c => c with { Enabled = enable.IsChecked == true }, applyAgent: true);
-        options.Children.Add(enable);
-
         var locked = new CheckBox { Content = "Lock position (clicks pass through)", IsChecked = cfg.Locked, Margin = new Thickness(0, 3, 0, 3) };
         locked.Click += (_, _) => Update(c => c with { Locked = locked.IsChecked == true });
         options.Children.Add(locked);
@@ -113,6 +116,7 @@ internal sealed class OsdPage
             VerticalContentAlignment = VerticalAlignment.Center,
             ToolTip = "Press the shortcut: Ctrl, Alt or Win with a key. Backspace clears it.",
         };
+        shortcutBox.Styled();
         AutomationProperties.SetName(shortcutBox, "Show or hide shortcut");
         shortcutBox.PreviewKeyDown += (_, e) =>
         {
@@ -188,7 +192,7 @@ internal sealed class OsdPage
         previewStack.Children.Clear();
         var c = OsdSettings.Read();
         bool panel = c.Style == "panel";
-        var stack = new StackPanel { Orientation = panel ? Orientation.Vertical : Orientation.Horizontal };
+        Panel stack = panel ? new StackPanel() : new WrapPanel();
         bool fahrenheit = ThermalsSettings.Read().Fahrenheit;
         var demo = snapshot?.Reading is { } real && !ReferenceEquals(real, HardwareReading.Empty)
             ? real
@@ -201,7 +205,7 @@ internal sealed class OsdPage
         var lblBrush = new SolidColorBrush(Color.FromRgb(0x9C, 0xA3, 0xAF));
         byte alpha = (byte)Math.Clamp((int)Math.Round(c.Opacity * 255), 51, 255);
         previewHost.Background = new SolidColorBrush(Color.FromArgb(alpha, 17, 19, 24));
-        foreach (string id in c.Items.Take(panel ? 8 : 4))
+        foreach (string id in c.Items)
         {
             var m = OsdMetrics.ById(id);
             if (m == null) continue;
@@ -314,6 +318,7 @@ internal sealed class OsdPage
         row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(160) });
         row.Children.Add(new TextBlock { Text = label, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, 8, 0) });
         var box = new ComboBox();
+        box.SetResourceReference(FrameworkElement.StyleProperty, "PreviewClipCombo");
         AutomationProperties.SetName(box, label);
         int sel = 0;
         for (int i = 0; i < choices.Length; i++)
