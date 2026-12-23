@@ -84,7 +84,7 @@ public partial class MainWindow
         System.Windows.Controls.TextBox renameField=null;
         await Until(()=>(renameField=RenameField(Left.List))!=null,3000);
         RightPress(renameField);
-        check(!TakenByAnother(System.Windows.Media.VisualTreeHelper.GetChild(renameField,0))&&renaming.Renaming,"BROWSE-18: the file list leaves a right click in the name being typed to the name's own menu");
+        check(!TakenByAnother(renameField)&&renaming.Renaming,"BROWSE-18: the file list leaves a right click in the name being typed to the name's own menu");
         FocusTo(renameField,renameField.ContextMenu);
         check(renaming.Renaming,"BROWSE-18: opening that menu does not end renaming a file");
         FocusTo(renameField,Left.List);
