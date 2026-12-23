@@ -174,7 +174,7 @@ internal static class AutomationImport
             case "SpectrumKeyboardBacklightBrightness": return Part("laptop.keyboard", ("level", Whole(s, "State") is { } b ? "b" + b : null));
             case "SpectrumKeyboardBacklightProfile": return Part("laptop.keyboard", ("level", Whole(s, "State") is { } profile ? "p" + profile : null));
             case "SpectrumKeyboardBacklightImportProfile": return Part("laptop.light_file", ("file", Text(s, "Path")));
-            case "RefreshRate": return Part("display.rate", ("rate", value.ValueKind == JsonValueKind.Object && True(value, "IsDynamic") ? null : Number(In("Frequency"))));
+            case "RefreshRate": return Part("display.rate", ("rate", value.ValueKind == JsonValueKind.Object && True(value, "IsDynamic") ? "dynamic" : Number(In("Frequency"))));
             case "Resolution": return Part("display.resolution", ("resolution", In("Width") is { } w && In("Height") is { } h ? $"{w}x{h}" : null));
             case "DpiScale": return Part("display.scale", ("scale", Number(In("Scale"))));
             case "DisplayBrightness": return Part("display.brightness", ("level", Number(Whole(s, "Brightness"))));
@@ -188,8 +188,10 @@ internal static class AutomationImport
             case "WiFi": return Part("network.wifi", ("state", on));
             case "AirplaneMode": return Part("network.airplane", ("state", on));
             case "Run":
-                return Part("program.run", ("file", Text(s, "ScriptPath")), ("arguments", Text(s, "ScriptArguments") ?? ""), ("hidden", True(s, "RunSilently") ? "1" : "0"), ("wait", True(s, "WaitUntilFinished") ? "1" : "0"));
-            case "Notification": return Part("notice", ("text", Text(s, "Text")));
+                return Part("program.run", ("file", Text(s, "ScriptPath")), ("arguments", Text(s, "ScriptArguments") ?? ""), ("hidden", True(s, "RunSilently") ? "1" : "0"), ("wait", True(s, "WaitUntilFinished") ? "1" : "0"), ("once", True(s, "CheckInstance") ? "1" : "0"));
+            case "Notification": return Part("notice", ("text", Text(s, "Text")?.Replace("$RUN_OUTPUT$", "{output}")));
+            case "AIEngine": return Part("laptop.game_balance", ("state", on));
+            case "Osd": return on == null ? null : Part(on == "on" ? "osd.show" : "osd.hide");
             case "Delay": return Part("wait", ("seconds", Number(In("DelaySeconds"))));
             case "QuickAction": return Part("automation.run", ("automation", Text(s, "PipelineId")));
             default: return null;

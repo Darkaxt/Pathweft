@@ -95,6 +95,7 @@ internal static partial class AutomationsVerification
                 ("laptop.preset", new() { ["preset"] = "p2" }, "laptop.preset p2", new() { ["preset"] = "missing" }),
                 ("laptop.preset_next", new(), "laptop.preset_next p2", null),
                 ("laptop.full_speed", new() { ["state"] = "on" }, "laptop.full_speed on", new() { ["state"] = "turbo" }),
+                ("laptop.game_balance", new() { ["state"] = "on" }, "laptop.game_balance on", new() { ["state"] = "toggle" }),
                 ("laptop.switch.charging", new() { ["value"] = "conservation" }, "laptop.switch.charging conservation", new() { ["value"] = "invalid" }),
                 ("laptop.switch.touchpad_lock", new() { ["value"] = "on" }, "laptop.switch.touchpad_lock on", new() { ["value"] = "invalid" }),
                 ("laptop.keyboard", new() { ["level"] = "b9" }, "laptop.keyboard b9", new() { ["level"] = "b99" }),
@@ -172,6 +173,21 @@ internal static partial class AutomationsVerification
                 new AutomationPart("laptop.switch.graphics", new() { ["value"] = "discrete" }), run, CancellationToken.None).ConfigureAwait(false);
             check(gfxErr == null && notices.Any(n => n == "Graphics mode changes when you restart the PC."),
                 $"Graphics switch succeeded with restart notice (err={gfxErr ?? "null"}, notices={string.Join("; ", notices)}).");
+
+            // MOVE-05: only when it is not running; a notice shows what the program before it wrote.
+            calls.Clear();
+            AutomationPrograms.ProgramRunningForVerification = _ => true;
+            string once = await AutomationSteps.Of("program.run").RunAsync(new AutomationPart("program.run", new() { ["file"] = @"C:\Tools\demo.exe", ["once"] = "1" }), run, CancellationToken.None).ConfigureAwait(false);
+            bool left = calls.Count == 0;
+            await AutomationSteps.Of("program.run").RunAsync(new AutomationPart("program.run", new() { ["file"] = @"C:\Tools\demo.exe" }), run, CancellationToken.None).ConfigureAwait(false);
+            AutomationPrograms.ProgramRunningForVerification = p => p == "demo";
+            check(once == null && left && calls.Count == 1, "MOVE-05 a program that runs already is started again only when that was asked for.");
+            notices.Clear();
+            run.Output = "42 files";
+            string told = await AutomationSteps.Of("notice").RunAsync(new AutomationPart("notice", new() { ["text"] = "Copied: {output}" }), run, CancellationToken.None).ConfigureAwait(false);
+            run.Output = "";
+            string silent = await AutomationSteps.Of("notice").RunAsync(new AutomationPart("notice", new() { ["text"] = "{output}" }), run, CancellationToken.None).ConfigureAwait(false);
+            check(told == null && notices is ["Copied: 42 files"] && silent != null, "MOVE-05 a notice shows what the program before it wrote, and says so when there was nothing.");
 
             // Elevated program.run and error 740 refusals, and program.close with no visible window.
             AutomationPrograms.ElevatedForVerification = true;

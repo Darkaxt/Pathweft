@@ -38,7 +38,11 @@ internal sealed record AutomationStepKind(string Id, string Group, string Name, 
     Func<AutomationPart, AutomationRun, CancellationToken, Task<string>> RunAsync);
 
 /// The run a step belongs to. A step answers null when done, else in one sentence why not.
-internal sealed record AutomationRun(AutomationItem Item, string StartedBy, Action<string> Notice, Func<string, CancellationToken, Task<string>> RunOther);
+internal sealed record AutomationRun(AutomationItem Item, string StartedBy, Action<string> Notice, Func<string, CancellationToken, Task<string>> RunOther)
+{
+    /// What the last awaited program without a window wrote, for a later notice (MOVE-05, the toolkit's $RUN_OUTPUT$).
+    internal string Output { get; set; } = "";
+}
 
 /// Something happened: the kind of event and what it was about (percent, mode, program, network, device).
 internal sealed record AutomationSignal(string Kind, Dictionary<string, string> About = null)

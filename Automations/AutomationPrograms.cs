@@ -20,9 +20,10 @@ internal static class AutomationPrograms
     internal static bool CloseRefusesForVerification;
 #endif
 
-    internal static async Task<string> RunAsync(string path, string arguments, bool hidden, bool wait, CancellationToken cancel)
+    internal static async Task<string> RunAsync(string path, string arguments, bool hidden, bool wait, bool once, AutomationRun run, CancellationToken cancel)
     {
         if (string.IsNullOrWhiteSpace(path)) return "Choose a program to run.";
+        if (run != null) run.Output = "";
 #if DEBUG
         if (AutomationSteps.CallsForVerification != null)
         {
@@ -32,6 +33,7 @@ internal static class AutomationPrograms
             if (!exists) return "The program file was not found.";
             if (RunWin32ErrorForVerification == ErrorElevationRequired)
                 return "This program needs administrator rights, which an automation does not give.";
+            if (once && ProgramRunningForVerification?.Invoke(path) == true) return null;
             AutomationSteps.CallsForVerification.Add($"program.run {path} hidden={(hidden ? "1" : "0")} wait={(wait ? "1" : "0")}");
             return null;
         }
@@ -39,8 +41,15 @@ internal static class AutomationPrograms
         if (FileLocksmith.IsElevated())
             return "Pathweft runs as administrator, and programs started from here would too. Run it from the normal Pathweft.";
         if (!File.Exists(path)) return "The program file was not found.";
+        if (once && FindProcesses(path) is { Count: > 0 } already)
+        {
+            foreach (var p in already) p.Dispose();
+            return null;
+        }
+        bool listen = wait && hidden && run != null;
         var info = new ProcessStartInfo
         {
+            RedirectStandardOutput = listen,
             FileName = path,
             Arguments = arguments ?? "",
             WorkingDirectory = Path.GetDirectoryName(path) ?? "",
@@ -52,7 +61,11 @@ internal static class AutomationPrograms
         {
             using var process = Process.Start(info);
             if (process == null) return "The program did not start.";
-            if (wait) await process.WaitForExitAsync(cancel).ConfigureAwait(false);
+            if (!wait) return null;
+            var written = listen ? ReadAsync(process.StandardOutput, cancel) : null;
+            await EndOf(process, cancel).ConfigureAwait(false);
+            // A program it started can hold its output open: what came by then counts.
+            if (written != null && await Task.WhenAny(written, Task.Delay(2000, cancel)).ConfigureAwait(false) == written) run.Output = await written.ConfigureAwait(false);
             return null;
         }
         catch (OperationCanceledException) { throw; }
@@ -64,6 +77,27 @@ internal static class AutomationPrograms
         {
             return $"The program could not be started: {ex.Message}";
         }
+    }
+
+    // WaitForExitAsync would also wait for the end of a redirected output, which a program left behind can hold open.
+    static async Task EndOf(Process process, CancellationToken cancel)
+    {
+        while (!process.HasExited) await Task.Delay(100, cancel).ConfigureAwait(false);
+    }
+
+    /// Reads to the end, so a talkative program is never held up, and keeps the first part.
+    static async Task<string> ReadAsync(StreamReader from, CancellationToken cancel)
+    {
+        const int Most = 2000;
+        var kept = new System.Text.StringBuilder();
+        var part = new char[4096];
+        try
+        {
+            while (await from.ReadAsync(part, cancel).ConfigureAwait(false) is > 0 and int n)
+                if (kept.Length < Most) kept.Append(part, 0, Math.Min(n, Most - kept.Length));
+        }
+        catch (Exception ex) when (ex is IOException or ObjectDisposedException or InvalidOperationException or OperationCanceledException) { } // the program or the run ended
+        return kept.ToString().TrimEnd();
     }
 
     internal static async Task<string> CloseAsync(string program, CancellationToken cancel)

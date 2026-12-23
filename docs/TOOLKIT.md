@@ -43,6 +43,15 @@ What does not need a Lenovo laptop works on any PC. Everything new is off, or do
 | P07, P11, P13, P18 Balance with games and presets | In Pathweft: Settings, Laptop (MODE-01, MODE-02) |
 | D03, D04, D10 refresh rate and brightness | In Pathweft: Settings, Laptop and Quick controls (MODE-03, MODE-04) |
 | U06 Lenovo's own programs | In Pathweft: Settings, Laptop, Lenovo's programs (MOVE-01) |
+| A03 combined events | In Pathweft: all or any of the events. Not included: groups inside groups; two automations with the same steps do the same |
+| A04 game detection | In Pathweft: Windows' list of games, Game Mode, own lists of programs. Not included: every program on the discrete card counts as a game |
+| T02, E01 | In Pathweft: power mode, preset, graphics mode, full fan speed, Balance with games. ITS mode belongs to P08 |
+| E03 | In Pathweft: the locks and Play a macro. Not included: a step that turns all macros on or off |
+| E04 | In Pathweft: the graphics mode. Not included: closing programs on the card and restarting it from an automation; both ask first (GPU-02). Overclocking: planned, S240 |
+| E10 | In Pathweft: show and hide the on-screen display. Not included: sensor reading on or off (it runs only while something shows it), locking the position |
+| E12 | In Pathweft: Run a program, wait, only when it is not running, `{output}` in a notice. Not included: the toolkit's LLT_ environment values; a script asks `Pathweft.exe --laptop get` |
+| E13 | Not included: the toolkit's own window |
+| M05, U01 to U05 | In Pathweft since 1.1.265 to 1.1.267 (docs/LENOVO.md) |
 | X01, X02 command line | In Pathweft: Settings, Automation, Command line (MOVE-04). HDR, resolution, microphone and speakers go through an automation |
 | X03 settings | In Pathweft: Settings, Laptop, Lenovo Legion Toolkit takes them over; Settings, Data and reset, Settings backup (MOVE-02, MOVE-03) |
 | X04 start-up, tray, window, diagnostics, reset | In Pathweft: Settings, General and Services; the diagnostics ZIP. Minimise-to-tray of the toolkit's own window has no counterpart: Pathweft's helper stays without a window |
@@ -67,7 +76,8 @@ What does not need a Lenovo laptop works on any PC. Everything new is off, or do
 - Ruling: a settings backup leaves out the services' own settings (cooler, laptop presets, lights, network, downloads) and what belongs to this PC (Windows integration, window size, recent folders) - the services keep them under an administrator's folder - a second PC needs those set again.
 - Ruling: macros are a group of their own in a backup, not ticked at first - a recording can hold a typed password - someone who wants them ticks one box.
 - Ruling: an import turns the switches for macros and special keys off, and adds no digit or key that already has a choice - nothing new acts by itself and nothing of the owner's is replaced - he turns one switch on again.
-
+- Ruling: an automation never closes the programs on the graphics card or restarts it - both can lose work or a display, and nobody is there to answer - someone who had that step presses the button.
+- Ruling: a program on the discrete card is no sign of a game - browsers and editors use it too, and asking the card every few seconds costs power - a game Windows does not know goes into the automation's own list.
 - Ruling: the notices and macros are for any PC and off at first - they need no Lenovo part - a Lenovo owner coming from the toolkit has to turn them on.
 - Ruling: Close programs asks each program to close before anything is ended; the toolkit ends them at once - unsaved work is the user's - it takes one more click.
 - Ruling: frames are measured in the service, not in the helper - Windows gives present events to administrators only - without the service the display has no FPS.

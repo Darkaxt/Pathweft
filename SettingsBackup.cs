@@ -94,8 +94,8 @@ internal static class SettingsBackup
     internal static string Apply(string folder, Dictionary<string, string> files)
     {
         Directory.CreateDirectory(folder);
-        string earlier = Path.Combine(folder, "before-restore-" + DateTime.Now.ToString("yyyyMMdd-HHmmss"));
-        for (int n = 2; Directory.Exists(earlier); n++) earlier = earlier.Split('~')[0] + "~" + n;
+        string first = Path.Combine(folder, "before-restore-" + DateTime.Now.ToString("yyyyMMdd-HHmmss")), earlier = first;
+        for (int n = 2; Directory.Exists(earlier); n++) earlier = first + "~" + n;
         Directory.CreateDirectory(earlier);
         // All of them are kept before the first one changes.
         foreach (string name in files.Keys)
@@ -106,8 +106,8 @@ internal static class SettingsBackup
             foreach (var (name, text) in files)
             {
                 string path = Path.Combine(folder, name), partial = path + ".restore";
-                File.WriteAllText(partial, OwnOf(name) is { } own ? Merge(File.Exists(path) ? File.ReadAllLines(path) : [], text, own) : text);
                 written.Add(name);
+                File.WriteAllText(partial, OwnOf(name) is { } own ? Merge(File.Exists(path) ? File.ReadAllLines(path) : [], text, own) : text);
                 File.Move(partial, path, overwrite: true);
             }
         }

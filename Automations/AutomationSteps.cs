@@ -56,6 +56,13 @@ internal static class AutomationSteps
             p => p["state"] == "off" ? "Turn fans at full speed off" : "Turn fans at full speed on",
             false, RunLaptopFullSpeedAsync),
 
+        // MOVE-05 (docs/TOOLKIT.md): MODE-01's switch.
+        new("laptop.game_balance", "Laptop", "Balance with games",
+            [new("state", "State", AutomationInput.Choice, () => OnOff, "on")],
+            () => AutomationDevices.Laptop is { Supported: true, AiSupported: true },
+            p => p["state"] == "off" ? "Turn Balance with games off" : "Turn Balance with games on",
+            false, RunGameBalanceAsync),
+
         new("laptop.keyboard", "Laptop", "Keyboard backlight",
             [new("level", "Setting", AutomationInput.Choice, LaptopKeyboardChoices)],
             () => AutomationDevices.Laptop?.Keyboard != null,
@@ -168,10 +175,11 @@ internal static class AutomationSteps
                 new("arguments", "Arguments", AutomationInput.Text),
                 new("hidden", "Window", AutomationInput.Choice, () => ShownHidden, "0"),
                 new("wait", "Wait until it ends", AutomationInput.Choice, () => NoYes, "0"),
+                new("once", "Only when it is not running", AutomationInput.Choice, () => NoYes, "0"),
             ],
             () => true,
             p => $"Run {Path.GetFileName(p["file"] ?? "")}",
-            true, (p, _, ct) => AutomationPrograms.RunAsync(p["file"], p["arguments"], p["hidden"] == "1", p["wait"] == "1", ct)),
+            true, (p, run, ct) => AutomationPrograms.RunAsync(p["file"], p["arguments"], p["hidden"] == "1", p["wait"] == "1", p["once"] == "1", run, ct)),
 
         new("program.close", "Programs", "Close a program",
             [new("program", "Program", AutomationInput.Program)],
@@ -383,6 +391,19 @@ internal static class AutomationSteps
         return await SendLaptopAsync($"laptop.preset_next {next.Id}", "Custom preset", fields, true, run, ct).ConfigureAwait(false);
     }
 
+    static async Task<string> RunGameBalanceAsync(AutomationPart p, AutomationRun run, CancellationToken ct)
+    {
+        var l = await LaptopAsync(ct).ConfigureAwait(false);
+        if (CheckLaptopReady(l) is { } err) return err;
+        if (!l.AiSupported) return "Balance with games is not supported on this laptop.";
+        if (p["state"] is not ("on" or "off")) return "Choose on or off.";
+        bool on = p["state"] == "on";
+        string failed = await SendLaptopAsync($"laptop.game_balance {p["state"]}", "Balance with games", new { ai_mode = on }, false, run, ct).ConfigureAwait(false);
+        // The helper looks for games while its own copy of the switch is on.
+        if (failed == null) ThermalsSettings.Set(ThermalsSettings.GameBalanceKey, on ? "1" : "0");
+        return failed;
+    }
+
     static async Task<string> RunLaptopFullSpeedAsync(AutomationPart p, AutomationRun run, CancellationToken ct)
     {
         var l = await LaptopAsync(ct).ConfigureAwait(false);
@@ -583,6 +604,8 @@ internal static class AutomationSteps
     {
         string text = p["text"];
         if (string.IsNullOrWhiteSpace(text)) return Task.FromResult("Enter a message for the notice.");
+        text = text.Replace("{output}", run?.Output ?? "", StringComparison.OrdinalIgnoreCase);
+        if (string.IsNullOrWhiteSpace(text)) return Task.FromResult("The program wrote nothing to show.");
 #if DEBUG
         if (CallsForVerification != null) CallsForVerification.Add($"notice {text}");
 #endif
