@@ -382,7 +382,10 @@ impl DownloadOptions {
                 .map(|v| v == "true")
                 .unwrap_or(false),
             utp_listen_port: positive_u16("utp-listen-port"),
-            header: parse_list_option(options, "header").unwrap_or_default(),
+            // Pathweft DL-26: one header per line; a comma belongs to its value ("Accept-Language: en-US,en;q=0.9").
+            header: options.get("header").map_or_else(Vec::new, |value| {
+                value.lines().map(str::trim).filter(|line| !line.is_empty()).map(str::to_string).collect()
+            }),
             user_agent: options.get("user-agent").cloned(),
             referer: options.get("referer").cloned(),
             enable_http_keep_alive: options

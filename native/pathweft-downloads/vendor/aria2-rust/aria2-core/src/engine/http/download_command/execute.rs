@@ -511,7 +511,8 @@ impl DownloadCommand {
                             &self.outbound_network_policy,
                         ))
                         .with_dns_resolver(self.dns_resolver.clone())
-                        .with_origin_sensitive_headers_allowed(origin_sensitive_headers_allowed);
+                        // Pathweft DL-21: starts at the first address again, see below.
+                        .with_origin_sensitive_headers_allowed(true);
                         if let Some(auth_factory) = fallback_auth_factory {
                             sequential_downloader = sequential_downloader.with_shared_auth_options(
                                 auth_factory,
@@ -544,7 +545,9 @@ impl DownloadCommand {
             )
             .with_outbound_network_policy(Arc::clone(&self.outbound_network_policy))
             .with_dns_resolver(self.dns_resolver.clone())
-            .with_origin_sensitive_headers_allowed(origin_sensitive_headers_allowed);
+            // Pathweft DL-21: this one starts at the link's first address again and drops the sign-in itself when it is sent on to
+            // another host. Told by the HEAD request that the link leads elsewhere, it asked the first host without the sign-in.
+            .with_origin_sensitive_headers_allowed(true);
             if let Some(prepared) = prepared_get.take() {
                 sequential_downloader = sequential_downloader.with_prepared_response(prepared);
             }
