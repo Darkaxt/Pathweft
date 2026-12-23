@@ -31,7 +31,7 @@ public partial class SettingsWindow
     }
 #endif
 
-    internal void SelectThermals() => SettingsCategories.SelectedItem = SettingsCategories.Items.Cast<ListBoxItem>().Single(item => ReferenceEquals(item.Tag, ThermalsCard));
+    internal void SelectThermals() => ShowPage(SettingsPage.Thermals);
 
     /// THERM-34: Cooler settings on the Cooling tab: Settings, Thermals, scrolled to Cooler. Audit issue 114: a window that
     /// has just opened shows its cards only after its first frame (Body), so the scroll waits until the heading is shown

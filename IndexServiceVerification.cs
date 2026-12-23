@@ -216,7 +216,7 @@ public partial class MainWindow
             var settings = new SettingsWindow(this);
             try
             {
-                settings.ShowServices();
+                settings.ShowPage(SettingsWindow.SettingsPage.Index);
                 settings.Show();
                 for (int i = 0; i < 100 && !settings.Body.IsVisible; i++) await Task.Delay(50);
                 await settings.RefreshIndex();

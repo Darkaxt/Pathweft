@@ -32,22 +32,25 @@ public partial class SettingsWindow
         ("Don't seed", "none"), ("Until ratio 1.0", "ratio1"), ("For 1 hour", "hour1")
     ];
 
+    StackPanel downloadsPane;
     void BuildDownloadsSettings()
     {
-        if (ServicesDownloadsPane.Children.Count > 0) return;
+        if (downloadsPane != null) return;
+        downloadsPane = new StackPanel();
+        DownloadsHost.Content = downloadsPane;
         downloadsEnableBox = new CheckBox { Content = "Downloads service", Margin = new Thickness(0, 2, 0, 6) };
         AutomationProperties.SetName(downloadsEnableBox, "Enable Downloads service");
         downloadsEnableBox.Click += DownloadsEnable_Click;
-        ServicesDownloadsPane.Children.Add(downloadsEnableBox);
+        downloadsPane.Children.Add(downloadsEnableBox);
 
         downloadsChips = new ItemsControl { Margin = new Thickness(0, 0, 0, 6) };
         downloadsChips.ItemTemplate = TryFindResource("ServiceChipTemplate") as DataTemplate;
         downloadsChips.ItemsPanel = TryFindResource("ServiceChipPanel") as ItemsPanelTemplate;
         AutomationProperties.SetName(downloadsChips, "Downloads service state");
-        ServicesDownloadsPane.Children.Add(downloadsChips);
+        downloadsPane.Children.Add(downloadsChips);
 
         downloadsOptionsPanel = new StackPanel { Visibility = Visibility.Collapsed };
-        ServicesDownloadsPane.Children.Add(downloadsOptionsPanel);
+        downloadsPane.Children.Add(downloadsOptionsPanel);
 
         // Download folder row with Browse button
         var dirRow = new Grid { Margin = new Thickness(0, 2, 0, 4) };

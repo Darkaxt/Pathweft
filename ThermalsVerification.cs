@@ -591,7 +591,7 @@ public partial class MainWindow
                 string config = Path.Combine(data, "config.json");
                 check(await Until(() => File.Exists(config) && SharedText(config).Replace(" ", "").Contains("\"spike_jump\":15")) && ThermalsSettings.Read().SpikeJump == 15,
                     "THERM-11 changing the spike jump saves it and sends it to the service (configure)");
-                settings.ShowServices(); await settings.RefreshServices(); await Settle();
+                settings.ShowPage(SettingsWindow.SettingsPage.Thermals); await settings.RefreshHardwareService(); await Settle();
                 var serviceChips = (settings.HardwareServiceChips.ItemsSource as IEnumerable<SettingsWindow.ServiceChip> ?? []).Select(c => c.Text).ToArray();
                 var serviceTiles = (settings.HardwareServiceTiles.ItemsSource as IEnumerable<SettingsWindow.ServiceTile> ?? []).Select(t => t.Label).ToArray();
                 check(serviceChips.Contains("Running") && serviceChips.Contains("CPU temperature") && serviceChips.Length == 3 && serviceTiles.Contains("Uptime") && serviceTiles.Contains("Samples") && serviceTiles.Contains("History on disk"),

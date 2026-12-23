@@ -507,7 +507,7 @@ public partial class MainWindow
         {
             Settings.ControlD = false; Settings.ControlDDays = 1; Settings.ControlDEndpoint = "";
             // CTRLD-01: Settings > Services.
-            settings.Show(); settings.Body.Visibility = Visibility.Visible; settings.ShowServices(SettingsWindow.ServicesSection.ControlD); await settle();
+            settings.Show(); settings.Body.Visibility = Visibility.Visible; settings.ShowPage(SettingsWindow.SettingsPage.ControlD); await settle();
             // SERVICES-06: the token field and the two choices use the settings' styles, and the token's buttons share its row
             {
                 var tokenAt = settings.ControlDToken.TranslatePoint(new Point(0, settings.ControlDToken.ActualHeight / 2), settings);

@@ -9,11 +9,10 @@ namespace FileExplorer;
 public partial class SettingsWindow
 {
     static bool laptopHere; // the answer of an earlier opening, so the page is listed at once
-    ListBoxItem LaptopItem => SettingsCategories.Items.Cast<ListBoxItem>().Single(item => ReferenceEquals(item.Tag, LaptopCard));
 #if DEBUG
     internal LaptopView LaptopViewForVerification => LaptopHost.Content as LaptopView;
-    internal bool LaptopListedForVerification => LaptopItem.Visibility == Visibility.Visible;
-    internal void SelectLaptopForVerification() => SettingsCategories.SelectedItem = LaptopItem;
+    internal bool LaptopListedForVerification => PageEntry(SettingsPage.Laptop).Visible;
+    internal void SelectLaptopForVerification() => ShowPage(SettingsPage.Laptop);
     internal Task LaptopOfferForVerification { get; private set; }
 #endif
 
@@ -25,12 +24,12 @@ public partial class SettingsWindow
         return page;
     }
 #if DEBUG
-    internal Automations.AutomationsPage AutomationsPageForVerification { get { SettingsCategories.SelectedItem = SettingsCategories.Items.Cast<ListBoxItem>().Single(item => ReferenceEquals(item.Tag, AutomationCard)); return (Automations.AutomationsPage)AutomationPage.Content; } }
+    internal Automations.AutomationsPage AutomationsPageForVerification { get { ShowPage(SettingsPage.Automation); return (Automations.AutomationsPage)AutomationPage.Content; } }
 #endif
 
     Task OfferLaptop()
     {
-        LaptopItem.Visibility = laptopHere ? Visibility.Visible : Visibility.Collapsed;
+        SetPageVisible(SettingsPage.Laptop, laptopHere || CurrentPage == SettingsPage.Laptop);
         // A test copy asks only its own service (LN-11).
         bool testCopy = Settings.Profile != null && string.IsNullOrEmpty(Environment.GetEnvironmentVariable("PATHWEFT_VERIFY_HARDWARE_PIPE"));
         var asked = testCopy ? Task.CompletedTask : AskLaptop();
@@ -47,7 +46,7 @@ public partial class SettingsWindow
             using var cancel = new CancellationTokenSource(TimeSpan.FromSeconds(20));
             if (await LaptopClient.StatusAsync(cancel.Token) is not { } laptop) return; // no hardware service: as it was
             laptopHere = laptop.Supported;
-            LaptopItem.Visibility = laptopHere || ReferenceEquals(SettingsCategories.SelectedItem, LaptopItem) ? Visibility.Visible : Visibility.Collapsed;
+            SetPageVisible(SettingsPage.Laptop, laptopHere || CurrentPage == SettingsPage.Laptop);
         }
         catch (Exception error) when (error is InvalidOperationException or OperationCanceledException) { }
     }
