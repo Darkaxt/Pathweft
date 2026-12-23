@@ -197,25 +197,24 @@ internal sealed partial class WinGetAdapter : IPackageManagerAdapter
     internal static PackageEntry[] WithoutUnknown(PackageEntry[] entries, bool include) =>
         include ? entries : entries.Where(e => !PackageVersionComparer.IsUnknown(e.Version)).ToArray();
 
+    // PC-29: in microsoft/winget-cli (UpdateFlow.cpp / ReportListResult), normal upgrades appear in the first table
+    // with no colon-terminated section notice before the header; explicit-only / pinned upgrades appear in a subsequent
+    // table (or a single table preceded by a localized notice ending in ':' / '：'). Any table that cannot be proven
+    // normal is marked with ExplicitOnlyReason so unattended auto-updates hold it.
     internal static PackageEntry[] ParseUpdates(IEnumerable<string> lines)
     {
         List<PackageEntry> list = [];
-        bool explicitOnlySection = false;
-        var filtered = new List<string>();
-        foreach (string raw in lines)
+        int tableIndex = 0;
+        foreach (var table in WinGetTableLayout.ReadTables(lines))
         {
-            string line = WinGetTableLayout.CleanLine(raw);
-            if (line.Contains("have pins", StringComparison.OrdinalIgnoreCase)
-                || line.Contains("require explicit targeting", StringComparison.OrdinalIgnoreCase))
-            {
-                explicitOnlySection = true;
-                continue;
-            }
-            if (!explicitOnlySection) filtered.Add(line);
-        }
-
-        foreach (var table in WinGetTableLayout.ReadTables(filtered))
-        {
+            string preceding = (table.PrecedingLine ?? "").Trim();
+            bool hasNotice = preceding.EndsWith(':') || preceding.EndsWith('：')
+                || preceding.Contains("have pins", StringComparison.OrdinalIgnoreCase)
+                || preceding.Contains("require explicit targeting", StringComparison.OrdinalIgnoreCase);
+            string heldReason = tableIndex > 0 || hasNotice
+                ? "WinGet requires explicit targeting for this upgrade (held from automatic updates)"
+                : "";
+            tableIndex++;
             var layout = table.Layout;
             if (layout.ColumnCount < 4) continue;
             foreach (string row in table.Rows)
@@ -229,7 +228,7 @@ internal sealed partial class WinGetAdapter : IPackageManagerAdapter
                     : layout.GetCell(row, WinGetTableLayout.AvailableColumn, layout.ColumnCount);
                 string source = layout.HasSourceColumn ? layout.GetCell(row, layout.LastColumn) : "winget";
                 if (id.Length == 0 || newVersion.Length == 0) continue;
-                list.Add(new(PackageManagerId.WinGet, id, name.Length > 0 ? name : id, version, NewVersion: newVersion, Source: source.Length > 0 ? source : "winget", IsTruncatedId: id.EndsWith('…')));
+                list.Add(new(PackageManagerId.WinGet, id, name.Length > 0 ? name : id, version, NewVersion: newVersion, Source: source.Length > 0 ? source : "winget", IsTruncatedId: id.EndsWith('…'), ExplicitOnlyReason: heldReason));
             }
         }
         return [.. list];

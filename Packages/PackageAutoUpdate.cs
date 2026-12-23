@@ -170,6 +170,12 @@ internal static class PackageAutoUpdate
             List<(PackageEntry Entry, PackageOperationOptions Options)> start = [];
             foreach (var entry in updates.Where(u => !heldKeys.Contains(u.Key)))
             {
+                // PC-29: rows from an explicit-only WinGet section (or ambiguous section) are held.
+                if (!string.IsNullOrEmpty(entry.ExplicitOnlyReason))
+                {
+                    results.Add(Of(entry, Held, entry.ExplicitOnlyReason));
+                    continue;
+                }
                 var saved = options.TryGetValue(PackagePolicyStore.OptionKey(entry.Manager, entry.Id), out var o) ? o : new();
                 if (saved.Version.Length > 0) continue; // pinned to a version: the owner's choice
                 // Audit issue 130: a placeholder version ("Unknown", "<", "latest") is not an exact identity either.

@@ -5,7 +5,7 @@ using System.Text.RegularExpressions;
 
 namespace FileExplorer;
 
-internal sealed record WinGetParsedTable(WinGetTableLayout Layout, IReadOnlyList<string> Rows);
+internal sealed record WinGetParsedTable(WinGetTableLayout Layout, IReadOnlyList<string> Rows, string PrecedingLine = "");
 
 internal sealed partial class WinGetTableLayout
 {
@@ -80,6 +80,8 @@ internal sealed partial class WinGetTableLayout
     internal static IEnumerable<WinGetParsedTable> ReadTables(IEnumerable<string> rawLines)
     {
         string previousLine = "";
+        string beforeHeader = "";
+        string tablePreceding = "";
         WinGetTableLayout layout = null;
         List<string> rows = [];
 
@@ -88,13 +90,14 @@ internal sealed partial class WinGetTableLayout
             string line = CleanLine(raw);
             if (IsSeparatorLine(line))
             {
-                if (layout != null) yield return new(layout.MergeContinuationColumns(rows), rows);
+                if (layout != null) yield return new(layout.MergeContinuationColumns(rows), rows, tablePreceding);
                 layout = Parse(previousLine, line);
+                tablePreceding = beforeHeader;
                 rows = [];
             }
             else if (string.IsNullOrWhiteSpace(line))
             {
-                if (layout != null) yield return new(layout.MergeContinuationColumns(rows), rows);
+                if (layout != null) yield return new(layout.MergeContinuationColumns(rows), rows, tablePreceding);
                 layout = null;
                 rows = [];
             }
@@ -102,9 +105,10 @@ internal sealed partial class WinGetTableLayout
             {
                 rows.Add(line);
             }
+            if (!string.IsNullOrWhiteSpace(previousLine)) beforeHeader = previousLine;
             previousLine = line;
         }
-        if (layout != null) yield return new(layout.MergeContinuationColumns(rows), rows);
+        if (layout != null) yield return new(layout.MergeContinuationColumns(rows), rows, tablePreceding);
     }
 
     internal static WinGetTableLayout Parse(string headerLine, string separatorLine)
