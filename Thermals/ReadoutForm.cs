@@ -279,7 +279,7 @@ internal sealed class ReadoutForm : Form
             var metric = line.Fields[c];
             using var brush = new SolidBrush(ValueColor(host.Settings, metric, reading, light) ?? text);
             var rect = new RectangleF(block.ColumnRights[c] - block.ColumnWidths[c] - Px(4f), top, block.ColumnWidths[c] + Px(4f), rowH);
-            g.DrawString(metric.Format(reading, cooler, settings.Fahrenheit), valueFont, brush, rect, RightFormat);
+            g.DrawString(metric.Format(reading, cooler, host.Settings.Fahrenheit), valueFont, brush, rect, RightFormat);
         }
     }
 

@@ -408,7 +408,7 @@ public partial class MainWindow
             var invalid = telemetry.Accept("{\"isEvent\":true,\"type\":\"fan-data-update\",\"data\":{\"currentRpm\":5001}}");
             var gone = telemetry.Accept("{\"isEvent\":true,\"type\":\"device-disconnected\"}");
             check(unknown.State == CoolerState.DifferentModel && bs2 is { State: CoolerState.WaitingForReading, Model: CoolerModel.Bs2Pro } && invalid.State == CoolerState.InvalidReading && gone.State == CoolerState.Disconnected
-                && ThermalsMetrics.All.Last().Format(HardwareReading.Empty, null) == "--%",
+                && ThermalsMetrics.All.Last().Format(HardwareReading.Empty, null, false) == "--%",
                 "THERM-09 another product, a BS2 Pro, an impossible speed and a disconnect are told apart; no reading shows --%");
 
             // THERM-10: the Performance widget, the CPU and GPU subtitles and the Thermals page.

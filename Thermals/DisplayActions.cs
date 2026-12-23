@@ -102,34 +102,29 @@ internal static class DisplayActions
     {
         try
         {
-            if (!Enum.TryParse<Windows.Devices.Display.Core.DisplayManagerOptions>("VirtualRefreshRateAware", out var opt))
-                return 0;
-            using var manager = Windows.Devices.Display.Core.DisplayManager.Create(opt);
-            var stateResult = manager.TryReadCurrentStateForAllTargets();
-            if (stateResult.ErrorCode != Windows.Devices.Display.Core.DisplayManagerResult.Success || stateResult.State == null)
-                return 0;
-            foreach (var view in stateResult.State.Views)
+            // VirtualRefreshRateAware (2) and a path's physical rate came after the Windows SDK Pathweft is built with.
+            using var manager = Windows.Devices.Display.Core.DisplayManager.Create((Windows.Devices.Display.Core.DisplayManagerOptions)2);
+            var result = manager.TryReadCurrentStateForAllTargets();
+            if (result.ErrorCode != Windows.Devices.Display.Core.DisplayManagerResult.Success || result.State == null) return 0;
+            foreach (var target in result.State.Targets)
             {
-                foreach (var path in view.Paths)
-                {
-                    if (path.Target.AdapterRelativeId != targetId) continue;
-                    var phys = path.PhysicalPresentationRate;
-                    if (phys != null)
-                    {
-                        double hz = (double)phys.Value.VerticalSyncRate.Numerator / Math.Max(1, phys.Value.VerticalSyncRate.Denominator);
-                        if (Math.Abs(hz - maxFreq) > 1.0) continue;
-                    }
-                    if (path.Properties.TryGetValue(DynamicRefreshRatePropertyGuid, out var val) &&
-                        val is Windows.Devices.Display.Core.DisplayPresentationRate lowRate)
-                    {
-                        return (double)lowRate.VerticalSyncRate.Numerator / Math.Max(1, lowRate.VerticalSyncRate.Denominator);
-                    }
-                }
+                if (!target.IsConnected || target.AdapterRelativeId != targetId) continue;
+                var id = target.Adapter.Id;
+                if (((long)id.HighPart << 32 | id.LowPart) != adapterLuid) continue;
+                if (result.State.GetPathForTarget(target) is not { } path) continue;
+                if (Low(path.Properties) is > 0 and var now) return now;
+                foreach (var mode in path.FindModes(Windows.Devices.Display.Core.DisplayModeQueryOptions.None))
+                    if (Low(mode.Properties) is > 0 and var low && low < maxFreq) return low;
             }
         }
         catch { }
         return 0;
     }
+
+    /// The lowest rate of Windows' dynamic one, where the driver lists it.
+    static double Low(IReadOnlyDictionary<Guid, object> properties) =>
+        properties.TryGetValue(DynamicRefreshRatePropertyGuid, out var value) && value is Windows.Devices.Display.Core.DisplayPresentationRate rate
+            ? (double)rate.VerticalSyncRate.Numerator / Math.Max(1, rate.VerticalSyncRate.Denominator) : 0;
 
     internal static bool IsDynamicRateActive()
     {

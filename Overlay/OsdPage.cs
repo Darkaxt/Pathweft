@@ -221,7 +221,7 @@ internal sealed class OsdPage
         OsdSettings.Update(fn);
         cfg = OsdSettings.Read();
         RenderPreview();
-        if (applyAgent) _ = Agent.ApplyAsync();
+        if (applyAgent) _ = Agent.ApplyAsync(Environment.ProcessPath);
     }
 
     private void RebuildItems()

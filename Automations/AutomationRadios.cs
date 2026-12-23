@@ -79,7 +79,7 @@ internal static class AutomationRadios
             if (type == null) return null;
             var manager = (IRadioManager)Activator.CreateInstance(type);
             if (manager == null) return null;
-            try { return manager.GetSystemRadioState(out bool enabled, out _, out _) == 0 ? enabled : null; }
+            try { return manager.GetSystemRadioState(out int radios, out _, out _) == 0 ? radios == 0 : null; }
             finally { Marshal.ReleaseComObject(manager); }
         }
         catch (Exception ex) when (ex is COMException or InvalidOperationException or DllNotFoundException or EntryPointNotFoundException) { return null; }
