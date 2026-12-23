@@ -11,12 +11,6 @@ namespace FileExplorer.Automations;
 // FileSystemWatcher reload from another writer, SessionSwitch lock release, recorder opening/injected filtering, and macro.play).
 internal static partial class AutomationsVerification
 {
-    /// Waits for what a check needs, up to 5 s: a fixed pause is too short on a busy PC.
-    static async Task Until(Func<bool> there)
-    {
-        for (int i = 0; i < 250 && !there(); i++) await Task.Delay(20);
-    }
-
     internal static async Task CheckMacrosAsync(Action<bool, string> check)
     {
         var sent = new List<string>();
