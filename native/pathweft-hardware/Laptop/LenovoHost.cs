@@ -58,6 +58,8 @@ internal interface ILenovoHost : IDisposable
     List<Dictionary<string, object>> Rows(string cls, params string[] fields);
     /// One control code of Lenovo's energy driver; throws WmiUnavailableException when the driver is missing.
     uint Energy(uint code, uint input);
+    /// LN-23: one battery block of Lenovo's energy driver (IOCTL 0x83102138, index 0..2); null when no answer.
+    byte[] EnergyBlock(uint code, uint input, int outputSize);
     /// The device with this report length after skipping that many matches, or null.
     ILenovoLights Lights(int length, int skip);
     (PowerLine Line, bool Saver, bool Battery) SystemPower();
@@ -154,6 +156,28 @@ internal sealed class LenovoHost : ILenovoHost
                 throw new InvalidOperationException("Lenovo's energy driver refused the request (error " + error + ")");
             }
             return output;
+        }
+    }
+
+    public byte[] EnergyBlock(uint code, uint input, int outputSize)
+    {
+        lock (sync)
+        {
+            if (energy is not { IsInvalid: false })
+            {
+                energy?.Dispose();
+                energy = Native.CreateFile(@"\\.\EnergyDrv", 3, 3, IntPtr.Zero, 3, 0x80, IntPtr.Zero);
+                if (energy.IsInvalid) throw new WmiUnavailableException("Lenovo's energy driver is not available");
+            }
+            var output = new byte[outputSize];
+            if (!Native.DeviceIoControl(energy, code, ref input, 4, output, outputSize, out int returned, IntPtr.Zero))
+            {
+                int error = Marshal.GetLastPInvokeError();
+                energy.Dispose();
+                energy = null;
+                throw new InvalidOperationException("Lenovo's energy driver refused the request (error " + error + ")");
+            }
+            return returned >= outputSize ? output : null;
         }
     }
 
@@ -292,6 +316,8 @@ internal sealed class LenovoHost : ILenovoHost
         public static extern SafeFileHandle CreateFile(string name, uint access, uint share, IntPtr security, uint creation, uint flags, IntPtr template);
         [DllImport("kernel32.dll", SetLastError = true)]
         public static extern bool DeviceIoControl(SafeFileHandle device, uint code, ref uint input, int inputSize, out uint output, int outputSize, out int returned, IntPtr overlapped);
+        [DllImport("kernel32.dll", SetLastError = true)]
+        public static extern bool DeviceIoControl(SafeFileHandle device, uint code, ref uint input, int inputSize, byte[] output, int outputSize, out int returned, IntPtr overlapped);
         [DllImport("kernel32.dll")] public static extern bool GetSystemPowerStatus(out PowerStatus status);
         [DllImport("powrprof.dll")] public static extern uint PowerSetActiveOverlayScheme(Guid scheme);
         [DllImport("hid.dll")] private static extern void HidD_GetHidGuid(out Guid guid);

@@ -26,6 +26,7 @@ internal sealed partial class LaptopView : ContentControl
     readonly Dictionary<string, ComboBox> windowsChoices = [];
     // Switches and the keyboard backlight, built from what the laptop has
     readonly StackPanel groups = new();
+    readonly LaptopAbout about = new();
     readonly Dictionary<string, FrameworkElement> controls = [];
     readonly StackPanel keyboardPanel = new();
     string builtShape;
@@ -42,6 +43,7 @@ internal sealed partial class LaptopView : ContentControl
     internal Button ModeForVerification(string id) => modeButtons[Array.FindIndex(LaptopClient.Modes, m => m.Id == id)];
     internal string[] ChipsForVerification => chips.Children.OfType<Border>().Select(b => ((TextBlock)b.Child).Text).ToArray();
     internal string ResultForVerification => string.Join("; ", result.Children.OfType<Border>().Select(b => ((TextBlock)b.Child).Text));
+    internal LaptopAbout AboutForVerification => about;
 #endif
 
     internal LaptopView()
@@ -66,6 +68,7 @@ internal sealed partial class LaptopView : ContentControl
         BuildPreset();
         BuildSource();
         page.Children.Add(groups);
+        page.Children.Add(about);
         SetResourceReference(ForegroundProperty, "Palette.E8EEF6");
         timer.Tick += (_, _) => _ = RefreshAsync();
         IsVisibleChanged += (_, _) => { if (IsVisible) { timer.Start(); _ = RefreshAsync(); } else timer.Stop(); };
@@ -293,6 +296,7 @@ internal sealed partial class LaptopView : ContentControl
             return;
         }
         info = now;
+        about.UpdateCapabilities(now);
         filling = true;
         try
         {

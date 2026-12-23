@@ -38,6 +38,8 @@ internal sealed class ThermalsHost : IDisposable
     readonly System.Windows.Forms.Timer poll = new() { Interval = 1000 };
     readonly ContextMenuStrip menu = new() { ShowImageMargin = false, ShowCheckMargin = true };
     readonly RtssPublisher rtss = new();
+    readonly HwinfoPublisher hwinfo = new();
+    double? lastBatteryTempC;
     readonly AccentSettle accentSettle = new();
     long nextAccentAttempt;
     bool accentBusy;
@@ -101,6 +103,7 @@ internal sealed class ThermalsHost : IDisposable
         _ = Task.Run(() => thrm.RunAsync(stop.Token));
         _ = Task.Run(() => stability.Start(TimeSpan.FromDays(7))).ContinueWith(_ => dispatcher.InvokeAsync(OnStabilityLoaded), TaskScheduler.Default);
         Apply();
+        if (!settings.Hwinfo) hwinfo.Clear(); // LN-25: clean up any leftover key after a crash
         Poll();
         if (LaunchesForVerificationOff) _ = QuickControlsWindow.PrepareAsync(this);
     }
@@ -117,13 +120,14 @@ internal sealed class ThermalsHost : IDisposable
         form?.ApplySettings();
         UpdateTray();
         UpdateRtss();
+        UpdateHwinfo();
         poll.Interval = settings.Rtss ? Math.Min(settings.RtssInterval, 1000) : rtss.ReleasePending ? 250 : 1000;
-        poll.Enabled = settings.Readout || settings.Alerts || settings.Rtss || settings.CoolerAccent || rtss.ReleasePending;
+        poll.Enabled = settings.Readout || settings.Alerts || settings.Rtss || settings.Hwinfo || settings.CoolerAccent || rtss.ReleasePending;
         if (!poll.Enabled) Agent.RetireIfUnwanted();
     }
 
     /// TRAY-01: thermals without the readout and without the window's icon still needs one place to click.
-    internal static bool WantsIcon(ThermalsSettings.Values s, bool windowIcon) => !s.Readout && !windowIcon && (s.Alerts || s.Rtss || s.CoolerAccent);
+    internal static bool WantsIcon(ThermalsSettings.Values s, bool windowIcon) => !s.Readout && !windowIcon && (s.Alerts || s.Rtss || s.Hwinfo || s.CoolerAccent);
 
     void ShowTray()
     {
@@ -144,6 +148,8 @@ internal sealed class ThermalsHost : IDisposable
     void UpdateRtss() => rtss.Update(Environment.TickCount64, settings,
         !suspended && Cooler is { State: CoolerState.Connected } c ? c.Rpm : null);
 
+    void UpdateHwinfo() => hwinfo.Update(Environment.TickCount64, settings.Hwinfo && !suspended, Reading.Fans, lastBatteryTempC);
+
     void OnPowerMode(object sender, PowerModeChangedEventArgs e)
     {
         if (e.Mode is not (PowerModes.Suspend or PowerModes.Resume)) return;
@@ -151,7 +157,7 @@ internal sealed class ThermalsHost : IDisposable
         {
             if (disposed) return;
             suspended = e.Mode == PowerModes.Suspend;
-            if (suspended) { accentSettle.Observe(Environment.TickCount64, null); UpdateRtss(); }
+            if (suspended) { accentSettle.Observe(Environment.TickCount64, null); UpdateRtss(); UpdateHwinfo(); }
             else if (poll.Enabled) Poll();
         });
     }
@@ -171,7 +177,7 @@ internal sealed class ThermalsHost : IDisposable
         ObserveCoolerAccent();
         ShowTray(); // the window's icon came or went
         // The icon or Quick controls show the readings with only the cooler accent on, too, so it samples them as well.
-        if (busy || !(settings.Readout || settings.Alerts || settings.Rtss || settings.CoolerAccent)) return;
+        if (busy || !(settings.Readout || settings.Alerts || settings.Rtss || settings.Hwinfo || settings.CoolerAccent)) return;
         busy = true;
         try
         {
@@ -179,6 +185,15 @@ internal sealed class ThermalsHost : IDisposable
             HardwareSnapshot now = null;
             try { now = await HardwareClient.SnapshotAsync(cancel.Token); }
             catch (Exception error) when (error is InvalidOperationException or OperationCanceledException) { }
+            if (!disposed && settings.Hwinfo && !suspended)
+            {
+                try
+                {
+                    var blocks = await Battery.BatteryReader.Shared.ReadLenovoBlocksAsync(cancel.Token);
+                    lastBatteryTempC = blocks.FirstOrDefault(b => b.TemperatureC.HasValue)?.TemperatureC;
+                }
+                catch (Exception error) when (error is IOException or InvalidOperationException or OperationCanceledException or System.Text.Json.JsonException) { lastBatteryTempC = null; }
+            }
             if (!disposed) Accept(now);
             if (!disposed && settings.Alerts && settings.AlertDrives && DateTime.UtcNow - drivesRead >= DrivesEvery) { drivesRead = DateTime.UtcNow; await CheckDrives(); }
         }
@@ -229,6 +244,7 @@ internal sealed class ThermalsHost : IDisposable
     {
         snapshot = now;
         UpdateRtss();
+        UpdateHwinfo();
         var r = Reading;
         var at = DateTime.Now;
         if (settings.Alerts && settings.AlertCpu && cpuAlert.Check(at, r.CpuTemp, settings.AlertCpuTemp, settings.AlertSeconds))
@@ -448,6 +464,7 @@ internal sealed class ThermalsHost : IDisposable
         disposed = true;
         SystemEvents.PowerModeChanged -= OnPowerMode;
         rtss.Dispose();
+        hwinfo.Dispose();
         poll.Stop(); poll.Dispose();
         quickWait?.Unregister(null); quickControls?.Dispose();
         TrayLink.DropNotice();

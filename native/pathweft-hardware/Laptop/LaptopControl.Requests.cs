@@ -1,5 +1,7 @@
 // The laptop's pipe requests (docs/LENOVO.md, the interface): laptop_status, laptop_set and laptop_preset.
+using System.Buffers.Binary;
 using System.Diagnostics;
+using System.Globalization;
 using System.Text.Json;
 
 namespace Pathweft.Hardware.Laptop;
@@ -113,8 +115,38 @@ internal sealed partial class LaptopControl
             preset_state = applied is { } a ? (a.Failed.Length > 0 || a.Unverified.Length > 0 ? "partial" : a.Id == preset?.Id ? "applied" : "other") : mode != "custom" ? "outside_custom" : tools.Length > 0 && config.KeepPreset ? "held" : "not_applied",
             preset_failed = applied?.Failed ?? [],
             preset_unverified = applied?.Unverified ?? [],
+            battery = ReadBatteryBlocks(),
             last_error = lastError,
         });
+    }
+
+    // LN-23: Lenovo's energy driver battery block (IOCTL 0x83102138, input index 0..2).
+    private object[] ReadBatteryBlocks()
+    {
+        var list = new List<object>();
+        for (uint index = 0; index < 3; index++)
+        {
+            byte[] block;
+            try { block = io.EnergyBlock(0x83102138, index, 83); }
+            catch (WmiUnavailableException) { break; }
+            catch (Exception ex) when (LenovoIo.Failed(ex)) { continue; }
+            if (block is not { Length: >= 19 }) continue;
+            ushort rawTemp = BinaryPrimitives.ReadUInt16LittleEndian(block.AsSpan(13, 2));
+            ushort rawMfg = BinaryPrimitives.ReadUInt16LittleEndian(block.AsSpan(15, 2));
+            ushort rawFirst = BinaryPrimitives.ReadUInt16LittleEndian(block.AsSpan(17, 2));
+            if (rawTemp is ushort.MinValue or ushort.MaxValue && rawMfg == 0 && rawFirst == 0) continue;
+            double? tempC = rawTemp is ushort.MinValue or ushort.MaxValue ? null : ((rawTemp - 2731.6) / 10.0) is double t and >= 0 ? Math.Round(t, 1) : null;
+            list.Add(new { temperature_c = tempC, manufactured = DecodeBatteryDate(rawMfg), first_used = DecodeBatteryDate(rawFirst) });
+        }
+        return [.. list];
+    }
+
+    private static string DecodeBatteryDate(ushort s)
+    {
+        if (s < 1) return null;
+        int year = (s >> 9) + 1980, month = (s >> 5) & 15, day = s & 31;
+        if (year is < 2018 or > 2030 || month is < 1 or > 12 || day is < 1 || day > DateTime.DaysInMonth(year, month)) return null;
+        return new DateTime(year, month, day).ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
     }
 
     private object Keep(object fresh)
