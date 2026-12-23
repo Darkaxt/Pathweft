@@ -11,7 +11,8 @@ internal sealed record DownloadStatusDetail(
     long DownloadSpeed, long UploadSpeed, int Connections,
     string ErrorCode, string ErrorMessage, bool IsTorrent,
     string Bitfield, long PieceLength, int NumPieces, int CompletedPieces,
-    string InfoHash, int NumSeeders, bool Seeder, string Comment, string FirstUri);
+    string InfoHash, int NumSeeders, bool Seeder, string Comment, string FirstUri,
+    string[] AnnounceUrls = null);
 
 internal sealed record DownloadFileEntry(
     int Index, string Path, long Length, long CompletedLength, bool Selected, string FirstUri)
@@ -51,8 +52,17 @@ internal sealed partial class DownloadsClient
         int numSeeders = (int)ParseLong(el, "numSeeders");
         bool seeder = string.Equals(Str(el, "seeder"), "true", StringComparison.OrdinalIgnoreCase);
         string comment = "";
+        var trackers = new List<string>();
         if (el.TryGetProperty("bittorrent", out var bt) && bt.ValueKind == JsonValueKind.Object)
+        {
             comment = Str(bt, "comment") ?? "";
+            if (bt.TryGetProperty("announceList", out var al) && al.ValueKind == JsonValueKind.Array)
+                foreach (var tier in al.EnumerateArray())
+                    if (tier.ValueKind == JsonValueKind.Array)
+                        foreach (var tr in tier.EnumerateArray())
+                            if (tr.ValueKind == JsonValueKind.String && !string.IsNullOrWhiteSpace(tr.GetString()))
+                                trackers.Add(tr.GetString());
+        }
         string firstUri = "";
         if (el.TryGetProperty("files", out var fl) && fl.ValueKind == JsonValueKind.Array)
         {
@@ -71,7 +81,7 @@ internal sealed partial class DownloadsClient
             item.DownloadSpeed, item.UploadSpeed, (int)ParseLong(el, "connections"),
             item.ErrorCode, item.ErrorMessage, item.IsTorrent,
             bitfield, pieceLength, numPieces, Math.Max(0, completedPieces),
-            infoHash, numSeeders, seeder, comment, firstUri);
+            infoHash, numSeeders, seeder, comment, firstUri, trackers.ToArray());
     }
 
     internal async Task<DownloadFileEntry[]> GetFilesAsync(string gid, CancellationToken cancel = default)
@@ -175,7 +185,14 @@ internal sealed partial class DownloadsClient
         var r = await CallReadAsync("aria2.getOption", [gid], cancel);
         if (r is not { ValueKind: JsonValueKind.Object } obj) return map;
         foreach (var prop in obj.EnumerateObject())
-            map[prop.Name] = prop.Value.ValueKind == JsonValueKind.String ? prop.Value.GetString() ?? "" : prop.Value.ToString();
+        {
+            if (prop.Value.ValueKind == JsonValueKind.String)
+                map[prop.Name] = prop.Value.GetString() ?? "";
+            else if (prop.Value.ValueKind == JsonValueKind.Array)
+                map[prop.Name] = string.Join("\n", prop.Value.EnumerateArray().Where(e => e.ValueKind == JsonValueKind.String).Select(e => e.GetString()));
+            else
+                map[prop.Name] = prop.Value.ToString();
+        }
         return map;
     }
 
@@ -189,45 +206,75 @@ internal sealed partial class DownloadsClient
         return null;
     }
 
-    // DL-24, DL-26: some options (such as select-file) only apply to a paused download.
-    // Pause an active/waiting download, wait until the engine reports paused, apply the change, then resume it.
-    // A download that was already paused stays paused.
+    // DL-24, DL-26: some options (such as select-file) only apply when not active.
+    // A waiting download takes every option at once; only an active one needs pause, change, resume at position 0.
+    // Resume runs in finally so a refused or uncertain change never leaves it paused.
     internal async Task<bool> ChangeOptionWithRestartAsync(string gid, Dictionary<string, string> options, bool needsRestart, CancellationToken cancel = default)
     {
         if (IsJob(gid)) return false;
+        object wireOptions = BuildWireOptions(options);
         if (!needsRestart)
-            return await ChangeOptionAsync(gid, options, cancel) != null;
+            return await CallWriteAsync("aria2.changeOption", [gid, wireOptions], cancel) != null;
 
         var before = await TellStatusAsync(gid, cancel);
         if (before == null) return false;
-        bool wasRunning = before.Status is "active" or "waiting";
-        if (wasRunning)
+        bool wasActive = before.Status == "active";
+        bool pausedByUs = false;
+        if (wasActive)
         {
             if (await PauseAsync(gid, cancel) == null) return false;
             var deadline = DateTime.UtcNow.AddSeconds(10);
-            bool paused = false;
             while (DateTime.UtcNow < deadline)
             {
                 cancel.ThrowIfCancellationRequested();
                 var cur = await TellStatusAsync(gid, cancel);
-                if (cur?.Status == "paused") { paused = true; break; }
+                if (cur?.Status == "paused") { pausedByUs = true; break; }
                 if (cur == null || cur.Status is "complete" or "error" or "removed") break;
                 await Task.Delay(150, cancel);
             }
-            if (!paused)
+            if (!pausedByUs)
             {
                 LastError = "The download did not pause in time to apply the change.";
                 return false;
             }
         }
 
-        var changed = await ChangeOptionAsync(gid, options, cancel);
-        if (wasRunning)
+        try
         {
-            await UnpauseAsync(gid, cancel);
-            DownloadProgressWatcher.NotifyChanged();
+            return await CallWriteAsync("aria2.changeOption", [gid, wireOptions], cancel) != null;
         }
-        return changed != null;
+        finally
+        {
+            if (pausedByUs)
+            {
+                try
+                {
+                    await UnpauseAsync(gid, CancellationToken.None);
+                    await ChangePositionAsync(gid, 0, "POS_SET", CancellationToken.None);
+                    DownloadProgressWatcher.NotifyChanged();
+                }
+                catch (Exception ex) when (ex is IOException or InvalidOperationException or DownloadUncertainOutcomeException) { }
+            }
+        }
+    }
+
+    // aria2-rpc accepts string arrays for multi-value options such as header.
+    static Dictionary<string, object> BuildWireOptions(Dictionary<string, string> options)
+    {
+        var wire = new Dictionary<string, object>(options.Count, StringComparer.Ordinal);
+        foreach (var (k, v) in options)
+        {
+            if (k == "header" && v != null)
+            {
+                var lines = v.Split(['\r', '\n'], StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+                wire[k] = lines.Length == 0 ? Array.Empty<string>() : lines;
+            }
+            else
+            {
+                wire[k] = v ?? "";
+            }
+        }
+        return wire;
     }
 
     static bool BoolProp(JsonElement obj, string name) =>

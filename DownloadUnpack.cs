@@ -10,13 +10,15 @@ using Microsoft.VisualBasic.FileIO;
 
 namespace FileExplorer;
 
-// DL-29: unpacks finished downloaded archives into a new folder beside the archive.
+// DL-29: unpacks finished downloaded archives into a new folder beside the archive through the Transfers panel.
 internal sealed class DownloadUnpack
 {
     static readonly HashSet<string> UnpackableExtensions = new(StringComparer.OrdinalIgnoreCase)
     {
-        ".zip", ".7z", ".rar", ".tar", ".tgz", ".gz", ".bz2", ".xz", ".lzma", ".zst", ".001"
+        ".zip", ".7z", ".rar", ".tar", ".tgz", ".gz", ".bz2", ".xz", ".lzma", ".zst"
     };
+
+    static readonly string[] SplitArchiveBases = [".7z", ".zip", ".rar", ".tar", ".gz", ".bz2", ".xz", ".zst"];
 
     static readonly Regex PartRarRegex = new(@"^(?<base>.+)\.part(?<num>\d+)\.rar$", RegexOptions.IgnoreCase | RegexOptions.Compiled);
     static readonly Regex OldRarRegex = new(@"^(?<base>.+)\.r(?<num>\d{2,})$", RegexOptions.IgnoreCase | RegexOptions.Compiled);
@@ -39,7 +41,6 @@ internal sealed class DownloadUnpack
     {
         public bool Initialized { get; set; }
         public HashSet<string> Gids { get; set; } = new(StringComparer.Ordinal);
-        public HashSet<string> Paths { get; set; } = new(StringComparer.OrdinalIgnoreCase);
     }
 
     internal DownloadUnpack(DownloadsClient client, MainWindow mainWindow)
@@ -99,12 +100,20 @@ internal sealed class DownloadUnpack
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { }
     }
 
+    internal static bool IsNumericSplitArchive(string path)
+    {
+        var m = NumericSplitRegex.Match(Path.GetFileName(path) ?? "");
+        if (!m.Success) return false;
+        string baseName = m.Groups["base"].Value;
+        return SplitArchiveBases.Any(ext => baseName.EndsWith(ext, StringComparison.OrdinalIgnoreCase));
+    }
+
     internal static bool IsUnpackableArchive(string path)
     {
         if (string.IsNullOrWhiteSpace(path)) return false;
         string ext = Path.GetExtension(path);
         if (UnpackableExtensions.Contains(ext)) return true;
-        if (OldRarRegex.IsMatch(path) || SplitZipRegex.IsMatch(path) || NumericSplitRegex.IsMatch(path)) return true;
+        if (OldRarRegex.IsMatch(path) || SplitZipRegex.IsMatch(path) || IsNumericSplitArchive(path)) return true;
         return false;
     }
 
@@ -113,8 +122,11 @@ internal sealed class DownloadUnpack
         string name = Path.GetFileName(path) ?? "Archive";
         var m = PartRarRegex.Match(name);
         if (m.Success) return m.Groups["base"].Value;
-        m = NumericSplitRegex.Match(name);
-        if (m.Success) name = m.Groups["base"].Value;
+        if (IsNumericSplitArchive(name))
+        {
+            m = NumericSplitRegex.Match(name);
+            name = m.Groups["base"].Value;
+        }
         foreach (string compound in new[] { ".tar.gz", ".tar.xz", ".tar.bz2", ".tar.zst", ".tar.lzma" })
         {
             if (name.EndsWith(compound, StringComparison.OrdinalIgnoreCase))
@@ -138,7 +150,6 @@ internal sealed class DownloadUnpack
         return Path.Combine(parent, $"{baseName} ({Guid.NewGuid().ToString("N")[..6]})");
     }
 
-    // Group key for multi-part archives in the same folder.
     internal static (string SetKey, int PartIndex, bool IsPrimary) ClassifyPart(string fullPath)
     {
         string dir = Path.GetDirectoryName(fullPath) ?? "";
@@ -152,7 +163,7 @@ internal sealed class DownloadUnpack
         m = OldRarRegex.Match(name);
         if (m.Success)
         {
-            int n = int.Parse(m.Groups["num"].Value, CultureInfo.InvariantCulture) + 2; // .rar is 1, .r00 is 2
+            int n = int.Parse(m.Groups["num"].Value, CultureInfo.InvariantCulture) + 2;
             return (Path.Combine(dir, m.Groups["base"].Value + "|oldrar"), n, false);
         }
         if (name.EndsWith(".rar", StringComparison.OrdinalIgnoreCase))
@@ -165,9 +176,9 @@ internal sealed class DownloadUnpack
         }
         if (name.EndsWith(".zip", StringComparison.OrdinalIgnoreCase))
             return (Path.Combine(dir, Path.GetFileNameWithoutExtension(name) + "|splitzip"), 0, true);
-        m = NumericSplitRegex.Match(name);
-        if (m.Success)
+        if (IsNumericSplitArchive(name))
         {
+            m = NumericSplitRegex.Match(name);
             int n = int.Parse(m.Groups["num"].Value, CultureInfo.InvariantCulture);
             return (Path.Combine(dir, m.Groups["base"].Value + "|numsplit"), n, n == 1);
         }
@@ -176,36 +187,43 @@ internal sealed class DownloadUnpack
 
     internal async Task CheckOnceAsync(CancellationToken cancel = default)
     {
-        if (!client.Enabled) return;
-        var settings = client.ReadSettings();
-        if (settings.Unpack is not { Enabled: true }) return;
         if (!await gate.WaitAsync(0, cancel)) return;
         try
         {
+            if (!client.Enabled) return;
+            var settings = client.ReadSettings();
+            var state = ReadState();
+            if (settings.Unpack is not { Enabled: true })
+            {
+                // Reset Initialized when off so downloads finished while off are not unpacked when turned back on.
+                if (state.Initialized) { state.Initialized = false; WriteState(state); }
+                return;
+            }
+
             var list = await client.ListAllPagedAsync(cancel, allowRestart: false);
             if (list == null) return;
-            var state = ReadState();
+
+            var allGids = new HashSet<string>(list.Items.Select(i => i.Gid), StringComparer.Ordinal);
 
             // First time Unpack is enabled: record already-finished downloads without unpacking them.
             if (!state.Initialized)
             {
                 state.Initialized = true;
+                state.Gids.IntersectWith(allGids);
                 foreach (var it in list.Items.Where(i => i.Status == "complete"))
-                {
                     state.Gids.Add(it.Gid);
-                    foreach (string f in it.Files) state.Paths.Add(f);
-                }
                 WriteState(state);
                 return;
             }
 
-            // Build set of unfinished part keys so we wait while any part is still downloading.
+            bool pruned = state.Gids.RemoveWhere(g => !allGids.Contains(g)) > 0;
+
             var unfinishedSets = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
             foreach (var it in list.Items.Where(i => i.Status is "active" or "waiting" or "paused"))
                 foreach (string f in it.Files.Where(IsUnpackableArchive))
                     unfinishedSets.Add(ClassifyPart(f).SetKey);
 
-            // Group all completed archive files by set key.
+            // DownloadItem.Files already contains only selected files for torrents.
             var completedSets = new Dictionary<string, List<(DownloadItem Item, string Path, int Part, bool Primary)>>(StringComparer.OrdinalIgnoreCase);
             foreach (var it in list.Items.Where(i => i.Status == "complete"))
             {
@@ -219,27 +237,19 @@ internal sealed class DownloadUnpack
                 }
             }
 
+            bool stateDirty = pruned;
             foreach (var (setKey, members) in completedSets)
             {
                 if (unfinishedSets.Contains(setKey)) continue;
-                if (members.All(m => state.Gids.Contains(m.Item.Gid) || state.Paths.Contains(m.Path))) continue;
+                if (members.All(m => state.Gids.Contains(m.Item.Gid))) continue;
 
-                // Find primary part and verify continuity for multi-part sets.
                 var primary = members.FirstOrDefault(m => m.Primary);
                 bool missing = primary.Path == null;
                 if (!missing && members.Count > 1)
                 {
                     var parts = members.Select(m => m.Part).Distinct().OrderBy(x => x).ToArray();
-                    if (setKey.EndsWith("|splitzip", StringComparison.Ordinal))
-                    {
-                        // .zip (0) + .z01 (1).. .zNN (N)
-                        int max = parts[^1];
-                        for (int p = 1; p <= max; p++) if (!parts.Contains(p)) { missing = true; break; }
-                    }
-                    else
-                    {
-                        for (int p = 1; p <= parts[^1]; p++) if (!parts.Contains(p)) { missing = true; break; }
-                    }
+                    int max = parts[^1];
+                    for (int p = 1; p <= max; p++) if (!parts.Contains(p)) { missing = true; break; }
                 }
                 if (missing)
                 {
@@ -247,52 +257,72 @@ internal sealed class DownloadUnpack
                     continue;
                 }
 
-                // Unpack!
                 foreach (var m in members) Notes[m.Item.Gid] = "Unpacking";
                 string dest = UniqueFolderBeside(primary.Path);
                 bool isTorrent = members.Any(m => m.Item.IsTorrent);
-                string outcomeNote;
-                bool succeeded = false;
-                try
-                {
-                    await Task.Run(() =>
-                    {
-                        var topNames = Archive.List(primary.Path, "").Select(i => i.Name).ToArray();
-                        Directory.CreateDirectory(dest);
-                        Archive.ExtractTo(primary.Path, topNames, "", dest, Choice.Skip, null, cancel);
-                    }, cancel);
-                    succeeded = true;
-                    outcomeNote = "Unpacked";
-                }
-                catch (ArchivePasswordException)
-                {
-                    outcomeNote = "Needs a password";
-                }
-                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or SharpSevenZip.Exceptions.SharpSevenZipException)
-                {
-                    outcomeNote = ex.Message;
-                }
+                var (succeeded, outcomeNote) = await ExtractArchiveAsync(primary.Path, dest, cancel);
+                if (!succeeded) TryDeleteDir(dest);
 
                 foreach (var m in members)
                 {
                     Notes[m.Item.Gid] = outcomeNote;
                     state.Gids.Add(m.Item.Gid);
-                    state.Paths.Add(m.Path);
                 }
-                WriteState(state);
+                stateDirty = true;
 
-                // Recycle archive parts only after success, when Recycle is on, and never for torrents.
                 if (succeeded && settings.Unpack.Recycle && !isTorrent)
                 {
                     var toRecycle = members.Select(m => m.Path).Distinct(StringComparer.OrdinalIgnoreCase).Where(File.Exists).ToList();
                     if (toRecycle.Count > 0) RecycleParts(toRecycle);
                 }
             }
+
+            if (stateDirty) WriteState(state);
         }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidOperationException or OperationCanceledException) { }
         finally
         {
             gate.Release();
         }
+    }
+
+    async Task<(bool Succeeded, string Note)> ExtractArchiveAsync(string archivePath, string dest, CancellationToken cancel)
+    {
+        try
+        {
+            string[] topNames = await Task.Run(() => Archive.List(archivePath, "").Select(i => i.Name).ToArray(), cancel);
+            Directory.CreateDirectory(dest);
+
+            if (mainWindow != null)
+            {
+                var virtualSources = topNames.Select(n => archivePath + "\\" + n).ToList();
+                var job = await mainWindow.Dispatcher.InvokeAsync(() => mainWindow.Submit(virtualSources, dest, move: false, ask: false, journal: false));
+                if (job != null)
+                {
+                    await job.Completion;
+                    if (job.Phase == Phase.Cancelled) return (false, "Unpacking stopped");
+                    if (job.Successful) return (true, "Unpacked");
+                    string err = job.Errors.FirstOrDefault() ?? "Unpacking failed";
+                    if (err.Contains("password", StringComparison.OrdinalIgnoreCase)) return (false, "Needs a password");
+                    return (false, err);
+                }
+            }
+
+            await Task.Run(() => Archive.ExtractTo(archivePath, topNames, "", dest, Choice.Skip, null, cancel), cancel);
+            return (true, "Unpacked");
+        }
+        catch (OperationCanceledException) { return (false, "Unpacking stopped"); }
+        catch (ArchivePasswordException) { return (false, "Needs a password"); }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or SharpSevenZip.Exceptions.SharpSevenZipException)
+        {
+            return (false, ex.Message);
+        }
+    }
+
+    static void TryDeleteDir(string path)
+    {
+        try { if (Directory.Exists(path)) Directory.Delete(path, recursive: true); }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { }
     }
 
     void RecycleParts(List<string> paths)

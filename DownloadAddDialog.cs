@@ -166,7 +166,8 @@ internal sealed class DownloadAddDialog : Window
         passLbl.VerticalAlignment = VerticalAlignment.Center;
         passLbl.Margin = new Thickness(2, 0, 8, 0);
         passGrid.Children.Add(passLbl);
-        optSignInPassBox = new PasswordBox { VerticalContentAlignment = VerticalAlignment.Center, Padding = new Thickness(8, 5, 8, 5) };
+        optSignInPassBox = new PasswordBox { VerticalContentAlignment = VerticalAlignment.Center };
+        optSignInPassBox.SetResourceReference(StyleProperty, "SettingsSecret");
         AutomationProperties.SetName(optSignInPassBox, "Sign-in password");
         Grid.SetColumn(optSignInPassBox, 1);
         passGrid.Children.Add(optSignInPassBox);
@@ -398,8 +399,8 @@ internal sealed class DownloadAddDialog : Window
     void Count()
     {
         var taken = rows.Where(r => r.Take).ToArray();
-        int distinctLinks = taken.Select(r => r.Link.Id).Distinct().Count();
-        optOutBox.IsEnabled = distinctLinks <= 1;
+        var distinctLinks = taken.Select(r => r.Link).DistinctBy(l => l.Id).ToArray();
+        optOutBox.IsEnabled = distinctLinks.Length == 1 && distinctLinks[0].Kind is not ("torrent" or "magnet" or "metalink");
         addButton.IsEnabled = !adding && (!done && HasInput || taken.Length > 0);
         addButton.Content = adding ? "Checking…" : "Add";
         all.IsChecked = rows.Length > 0 && taken.Length == rows.Count(r => r.Link.State != "offline");
@@ -431,7 +432,11 @@ internal sealed class DownloadAddDialog : Window
         if (distinctLinks == 1 && !string.IsNullOrWhiteSpace(optOutBox.Text))
             opts["out"] = optOutBox.Text.Trim();
         if (!string.IsNullOrWhiteSpace(optConnBox.Text))
-            opts["max-connection-per-server"] = optConnBox.Text.Trim();
+        {
+            string conn = optConnBox.Text.Trim();
+            opts["max-connection-per-server"] = conn;
+            opts["split"] = conn;
+        }
         if (!string.IsNullOrWhiteSpace(optSpeedBox.Text))
         {
             string sp = optSpeedBox.Text.Trim();

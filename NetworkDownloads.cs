@@ -207,7 +207,7 @@ internal sealed partial class PerformancePanel
         var limit = Item("Limit speed…", LimitSelectedDownloadSpeedAsync);
         menu.Items.Add(new Separator());
         var forceStart = Item("Force start", ForceStartSelectedAsync,
-            "Move to the front of the queue; if all slots are full, pauses the last started download so this one starts.");
+            "Starts now. If all places are taken, the last started download waits meanwhile.");
         var moveTop = Item("Move to top", () => MoveSelectedQueueAsync(0, "POS_SET"));
         var moveUp = Item("Move up\tAlt+Up", () => MoveSelectedQueueAsync(-1, "POS_CUR"));
         var moveDown = Item("Move down\tAlt+Down", () => MoveSelectedQueueAsync(1, "POS_CUR"));
@@ -317,6 +317,7 @@ internal sealed partial class PerformancePanel
 
     async Task RefreshDownloadsCardAsync()
     {
+        // #218: views may recover a stale descriptor once (bounded by the client's recovery counter).
         var stat = await DownloadsClientInstance.GetGlobalStatAsync();
         if (stat == null)
         {
@@ -339,7 +340,7 @@ internal sealed partial class PerformancePanel
             if (st?.Schedule is { On: true } s)
                 return string.IsNullOrEmpty(s.Until) ? "Schedule active" : $"Schedule until {s.Until}";
         }
-        catch { }
+        catch (Exception ex) when (ex is IOException or InvalidOperationException) { }
         return null;
     }
 
@@ -349,6 +350,7 @@ internal sealed partial class PerformancePanel
         var result = await DownloadsClientInstance.ListAllPagedAsync();
         if (result == null)
         {
+            // #218, #236: show why the list could not be read, with Start on the banner.
             string why = DownloadsClientInstance.LastError;
             downloadsStoppedText.Text = string.IsNullOrEmpty(why) ? "The downloads service stopped." : "The downloads service is not answering: " + why;
             downloadsStoppedBanner.Visibility = Visibility.Visible;
@@ -368,7 +370,7 @@ internal sealed partial class PerformancePanel
             if (st?.Schedule is { On: true } s)
                 schedBadge = string.IsNullOrEmpty(s.Until) ? "Schedule active" : $"Schedule until {s.Until}";
         }
-        catch { }
+        catch (Exception ex) when (ex is IOException or InvalidOperationException) { }
 
         var items = result.Items;
         var now = DateTimeOffset.UtcNow;
@@ -402,7 +404,10 @@ internal sealed partial class PerformancePanel
         for (int i = downloadsRows.Count - 1; i >= 0; i--)
         {
             if (!incomingGids.Contains(downloadsRows[i].Gid))
+            {
+                downloadSpeedHistory.Remove(downloadsRows[i].Gid);
                 downloadsRows.RemoveAt(i);
+            }
         }
 
         int active = items.Count(i => i.Status == "active");
@@ -504,7 +509,7 @@ internal sealed partial class PerformancePanel
         await RefreshDownloadsAsync();
     }
 
-    // DL-25: Force start puts the download at the front of the queue; if all slots are full, pauses the last started active download.
+    // DL-25: Force start puts the download at the front of the queue; if all slots are full, pauses and immediately resumes the last started active download so it waits at position 1.
     internal async Task ForceStartSelectedAsync()
     {
         var targets = SelectedDownloadRows().Where(r => r.Item.Status is "waiting" or "paused" && !DownloadsClient.IsJob(r.Gid)).ToArray();
@@ -521,26 +526,19 @@ internal sealed partial class PerformancePanel
                 var last = active[^1];
                 active.RemoveAt(active.Count - 1);
                 await DownloadsClientInstance.PauseAsync(last.Gid);
+                await DownloadsClientInstance.UnpauseAsync(last.Gid);
             }
         }
         DownloadProgressWatcher.NotifyChanged();
         await RefreshDownloadsAsync();
     }
 
-    // DL-26: Try again on failed downloads.
+    // DL-26: Try again on failed downloads through pathweft.again (keeps all original options).
     async Task TryAgainSelectedAsync()
     {
         var failed = SelectedDownloadRows().Where(r => r.Item.Status == "error" && !DownloadsClient.IsJob(r.Gid)).ToArray();
         foreach (var row in failed)
-        {
-            var detail = await DownloadsClientInstance.GetStatusDetailAsync(row.Gid);
-            string link = LinkForDownload(detail);
-            if (string.IsNullOrEmpty(link)) { ShowDownloadsMessage($"No link found for {row.Name}."); continue; }
-            var opts = new Dictionary<string, string>();
-            if (!string.IsNullOrEmpty(row.Item.Dir)) opts["dir"] = row.Item.Dir;
-            await DownloadsClientInstance.AddUriAsync(link, opts);
-            await DownloadsClientInstance.RemoveResultAsync(row.Gid);
-        }
+            await DownloadsClientInstance.AgainAsync(row.Gid);
         DownloadProgressWatcher.NotifyChanged();
         await RefreshDownloadsAsync();
     }
@@ -579,8 +577,16 @@ internal sealed partial class PerformancePanel
     static string LinkForDownload(DownloadStatusDetail detail)
     {
         if (detail == null) return null;
+        if (detail.IsTorrent && !string.IsNullOrEmpty(detail.InfoHash))
+        {
+            var sb = new System.Text.StringBuilder("magnet:?xt=urn:btih:").Append(detail.InfoHash);
+            if (!string.IsNullOrEmpty(detail.Name)) sb.Append("&dn=").Append(Uri.EscapeDataString(detail.Name));
+            if (detail.AnnounceUrls != null)
+                foreach (string tr in detail.AnnounceUrls)
+                    sb.Append("&tr=").Append(Uri.EscapeDataString(tr));
+            return sb.ToString();
+        }
         if (!string.IsNullOrEmpty(detail.FirstUri)) return detail.FirstUri;
-        if (!string.IsNullOrEmpty(detail.InfoHash)) return "magnet:?xt=urn:btih:" + detail.InfoHash;
         return null;
     }
 

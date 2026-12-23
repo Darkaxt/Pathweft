@@ -59,6 +59,40 @@ internal sealed class DownloadPiecesBar : FrameworkElement
     }
 }
 
+internal sealed class DownloadPeerRow : INotifyPropertyChanged
+{
+    public string Address { get; init; }
+    string client, progressText, downText, upText, flags;
+    public string Client { get => client; set => Set(ref client, value, nameof(Client)); }
+    public string ProgressText { get => progressText; set => Set(ref progressText, value, nameof(ProgressText)); }
+    public string DownText { get => downText; set => Set(ref downText, value, nameof(DownText)); }
+    public string UpText { get => upText; set => Set(ref upText, value, nameof(UpText)); }
+    public string Flags { get => flags; set => Set(ref flags, value, nameof(Flags)); }
+    public event PropertyChangedEventHandler PropertyChanged;
+    void Set(ref string f, string v, string p) { if (f != v) { f = v; PropertyChanged?.Invoke(this, new(p)); } }
+}
+
+internal sealed class DownloadTrackerRow : INotifyPropertyChanged
+{
+    public string Uri { get; init; }
+    string status, lastAnswer, seedsText, peersText;
+    public string Status { get => status; set => Set(ref status, value, nameof(Status)); }
+    public string LastAnswer { get => lastAnswer; set => Set(ref lastAnswer, value, nameof(LastAnswer)); }
+    public string SeedsText { get => seedsText; set => Set(ref seedsText, value, nameof(SeedsText)); }
+    public string PeersText { get => peersText; set => Set(ref peersText, value, nameof(PeersText)); }
+    public event PropertyChangedEventHandler PropertyChanged;
+    void Set(ref string f, string v, string p) { if (f != v) { f = v; PropertyChanged?.Invoke(this, new(p)); } }
+}
+
+internal sealed class DownloadServerRow : INotifyPropertyChanged
+{
+    public string Address { get; init; }
+    string speedText;
+    public string SpeedText { get => speedText; set => Set(ref speedText, value, nameof(SpeedText)); }
+    public event PropertyChangedEventHandler PropertyChanged;
+    void Set(ref string f, string v, string p) { if (f != v) { f = v; PropertyChanged?.Invoke(this, new(p)); } }
+}
+
 internal sealed partial class PerformancePanel
 {
     enum DetailsTab { Overview, Files, Peers, Trackers, Servers, Options }
@@ -81,18 +115,21 @@ internal sealed partial class PerformancePanel
     readonly UIElement[] detailsTabViews = new UIElement[6];
     readonly Dictionary<string, List<(DateTimeOffset Time, double? Speed)>> downloadSpeedHistory = new(StringComparer.Ordinal);
 
-    // Overview controls
+    // Overview controls and collapsible rows
     readonly TextBlock ovState = new(), ovError = new() { TextWrapping = TextWrapping.Wrap }, ovFolder = new() { TextWrapping = TextWrapping.Wrap };
     readonly TextBlock ovSizes = new(), ovConnections = new(), ovSource = new() { TextWrapping = TextWrapping.Wrap }, ovPiecesLabel = new();
+    Grid ovErrorRow, ovConnectionsRow, ovSourceRow;
     readonly DownloadPiecesBar ovPiecesBar = new() { Height = 8, Margin = new Thickness(0, 4, 0, 8) };
     readonly PerformanceGraph ovSpeedGraph = new() { Window = TimeSpan.FromMinutes(5), Height = 72, Margin = new Thickness(0, 4, 0, 0) };
 
-    // Peers, Trackers, Servers lists
+    // Peers, Trackers, Servers lists (updated in place by key)
     readonly ListView detailsPeersList = new() { BorderThickness = new Thickness(0), Background = Brushes.Transparent };
+    readonly ObservableCollection<DownloadPeerRow> detailsPeerRows = new();
     readonly ListView detailsTrackersList = new() { BorderThickness = new Thickness(0), Background = Brushes.Transparent };
+    readonly ObservableCollection<DownloadTrackerRow> detailsTrackerRows = new();
     readonly ListView detailsServersList = new() { BorderThickness = new Thickness(0), Background = Brushes.Transparent };
+    readonly ObservableCollection<DownloadServerRow> detailsServerRows = new();
 
-    // Files and Options containers (populated in NetworkDownloads.Details.cs / Commit 2)
     readonly Grid detailsFilesRoot = new();
     readonly ScrollViewer detailsOptionsRoot = new() { VerticalScrollBarVisibility = ScrollBarVisibility.Auto };
 
@@ -115,7 +152,6 @@ internal sealed partial class PerformancePanel
         root.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
         root.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
 
-        // Header: NetworkPill tabs + Close button
         var header = new DockPanel { Margin = new Thickness(0, 0, 0, 8) };
         var closeBtn = new Button { Content = "×", Width = 28, Height = 26, Padding = new Thickness(0), ToolTip = "Close details" };
         closeBtn.SetResourceReference(StyleProperty, "Ghost");
@@ -139,7 +175,6 @@ internal sealed partial class PerformancePanel
         header.Children.Add(pill);
         root.Children.Add(header);
 
-        // Tab views
         detailsTabViews[(int)DetailsTab.Overview] = BuildOverviewTab();
         detailsTabViews[(int)DetailsTab.Files] = detailsFilesRoot;
         detailsTabViews[(int)DetailsTab.Peers] = BuildPeersTab();
@@ -163,8 +198,7 @@ internal sealed partial class PerformancePanel
 
         BuildDetailsFilesTab();
         BuildDetailsOptionsTab();
-
-        SelectDetailsTab(DetailsTab.Overview);
+        ApplyActiveDetailsTabVisuals(DetailsTab.Overview);
     }
 
     UIElement BuildOverviewTab()
@@ -172,7 +206,7 @@ internal sealed partial class PerformancePanel
         var scroll = new ScrollViewer { VerticalScrollBarVisibility = ScrollBarVisibility.Auto };
         var stack = new StackPanel();
 
-        void Row(string label, TextBlock value, string brush = null)
+        Grid Row(string label, TextBlock value, string brush = null)
         {
             var g = new Grid { Margin = new Thickness(0, 0, 0, 4) };
             g.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(110) });
@@ -184,14 +218,15 @@ internal sealed partial class PerformancePanel
             Grid.SetColumn(value, 1);
             g.Children.Add(value);
             stack.Children.Add(g);
+            return g;
         }
 
         Row("State", ovState);
-        Row("Error", ovError, "TransferWarn");
+        ovErrorRow = Row("Error", ovError, "TransferWarn");
         Row("Folder", ovFolder);
         Row("Sizes", ovSizes);
-        Row("Connections", ovConnections);
-        Row("Source", ovSource);
+        ovConnectionsRow = Row("Connections", ovConnections);
+        ovSourceRow = Row("Source", ovSource);
         ovPiecesLabel.SetResourceReference(TextBlock.ForegroundProperty, "Muted");
         ovPiecesLabel.Margin = new Thickness(0, 4, 0, 0);
         stack.Children.Add(ovPiecesLabel);
@@ -209,13 +244,14 @@ internal sealed partial class PerformancePanel
     UIElement BuildPeersTab()
     {
         var view = new GridView();
-        view.Columns.Add(new GridViewColumn { Header = "Address", CellTemplate = TextCell("Address"), Width = 160 });
-        view.Columns.Add(new GridViewColumn { Header = "Client", CellTemplate = TextCell("Client"), Width = 140 });
-        view.Columns.Add(new GridViewColumn { Header = "Progress", CellTemplate = TextCell("ProgressText"), Width = 75 });
-        view.Columns.Add(new GridViewColumn { Header = "Download", CellTemplate = ColoredTextCell("DownText", "Accent"), Width = 95 });
-        view.Columns.Add(new GridViewColumn { Header = "Upload", CellTemplate = ColoredTextCell("UpText", "TransferWarn"), Width = 95 });
-        view.Columns.Add(new GridViewColumn { Header = "Flags", CellTemplate = TextCell("Flags"), Width = 70 });
+        view.Columns.Add(new GridViewColumn { Header = "Address", CellTemplate = TextCell(nameof(DownloadPeerRow.Address)), Width = 160 });
+        view.Columns.Add(new GridViewColumn { Header = "Client", CellTemplate = TextCell(nameof(DownloadPeerRow.Client)), Width = 140 });
+        view.Columns.Add(new GridViewColumn { Header = "Progress", CellTemplate = TextCell(nameof(DownloadPeerRow.ProgressText)), Width = 75 });
+        view.Columns.Add(new GridViewColumn { Header = "Download", CellTemplate = ColoredTextCell(nameof(DownloadPeerRow.DownText), "Accent"), Width = 95 });
+        view.Columns.Add(new GridViewColumn { Header = "Upload", CellTemplate = ColoredTextCell(nameof(DownloadPeerRow.UpText), "TransferWarn"), Width = 95 });
+        view.Columns.Add(new GridViewColumn { Header = "Flags", CellTemplate = TextCell(nameof(DownloadPeerRow.Flags)), Width = 70 });
         detailsPeersList.View = view;
+        detailsPeersList.ItemsSource = detailsPeerRows;
         AutomationProperties.SetName(detailsPeersList, "Download peers");
         return detailsPeersList;
     }
@@ -223,12 +259,13 @@ internal sealed partial class PerformancePanel
     UIElement BuildTrackersTab()
     {
         var view = new GridView();
-        view.Columns.Add(new GridViewColumn { Header = "Address", CellTemplate = TextCell("Uri"), Width = 260 });
-        view.Columns.Add(new GridViewColumn { Header = "State", CellTemplate = TextCell("Status"), Width = 90 });
-        view.Columns.Add(new GridViewColumn { Header = "Last answer", CellTemplate = TextCell("LastAnswer"), Width = 120 });
-        view.Columns.Add(new GridViewColumn { Header = "Seeds", CellTemplate = TextCell("SeedsText"), Width = 65 });
-        view.Columns.Add(new GridViewColumn { Header = "Peers", CellTemplate = TextCell("PeersText"), Width = 65 });
+        view.Columns.Add(new GridViewColumn { Header = "Address", CellTemplate = TextCell(nameof(DownloadTrackerRow.Uri)), Width = 260 });
+        view.Columns.Add(new GridViewColumn { Header = "State", CellTemplate = TextCell(nameof(DownloadTrackerRow.Status)), Width = 90 });
+        view.Columns.Add(new GridViewColumn { Header = "Last answer", CellTemplate = TextCell(nameof(DownloadTrackerRow.LastAnswer)), Width = 120 });
+        view.Columns.Add(new GridViewColumn { Header = "Seeds", CellTemplate = TextCell(nameof(DownloadTrackerRow.SeedsText)), Width = 65 });
+        view.Columns.Add(new GridViewColumn { Header = "Peers", CellTemplate = TextCell(nameof(DownloadTrackerRow.PeersText)), Width = 65 });
         detailsTrackersList.View = view;
+        detailsTrackersList.ItemsSource = detailsTrackerRows;
         AutomationProperties.SetName(detailsTrackersList, "Download trackers");
         return detailsTrackersList;
     }
@@ -236,9 +273,10 @@ internal sealed partial class PerformancePanel
     UIElement BuildServersTab()
     {
         var view = new GridView();
-        view.Columns.Add(new GridViewColumn { Header = "Address", CellTemplate = TextCell("Address"), Width = 380 });
-        view.Columns.Add(new GridViewColumn { Header = "Speed", CellTemplate = ColoredTextCell("SpeedText", "Accent"), Width = 100 });
+        view.Columns.Add(new GridViewColumn { Header = "Address", CellTemplate = TextCell(nameof(DownloadServerRow.Address)), Width = 380 });
+        view.Columns.Add(new GridViewColumn { Header = "Speed", CellTemplate = ColoredTextCell(nameof(DownloadServerRow.SpeedText), "Accent"), Width = 100 });
         detailsServersList.View = view;
+        detailsServersList.ItemsSource = detailsServerRows;
         AutomationProperties.SetName(detailsServersList, "Download servers");
         return detailsServersList;
     }
@@ -299,13 +337,10 @@ internal sealed partial class PerformancePanel
         detailsTabButtons[(int)DetailsTab.Options].Visibility = !isJob ? Visibility.Visible : Visibility.Collapsed;
 
         if (detailsTabButtons[(int)activeDetailsTab].Visibility != Visibility.Visible)
-            BuildDetailsFilesTab();
-        BuildDetailsOptionsTab();
-
-        SelectDetailsTab(DetailsTab.Overview);
+            ApplyActiveDetailsTabVisuals(DetailsTab.Overview);
     }
 
-    void SelectDetailsTab(DetailsTab tab)
+    void ApplyActiveDetailsTabVisuals(DetailsTab tab)
     {
         activeDetailsTab = tab;
         for (int i = 0; i < 6; i++)
@@ -314,6 +349,11 @@ internal sealed partial class PerformancePanel
             detailsTabButtons[i].Tag = on ? "on" : null;
             detailsTabViews[i].Visibility = on ? Visibility.Visible : Visibility.Collapsed;
         }
+    }
+
+    void SelectDetailsTab(DetailsTab tab)
+    {
+        ApplyActiveDetailsTabVisuals(tab);
         _ = RefreshDownloadDetailsAsync();
     }
 
@@ -328,6 +368,21 @@ internal sealed partial class PerformancePanel
         if (drop > 0) list.RemoveRange(0, drop);
     }
 
+    static string FriendlyState(string status, bool seeder)
+    {
+        string s = status switch
+        {
+            "active" => "Downloading",
+            "waiting" => "Waiting",
+            "paused" => "Paused",
+            "complete" => "Complete",
+            "error" => "Error",
+            "removed" => "Removed",
+            _ => status ?? ""
+        };
+        return seeder ? s + " (seeding)" : s;
+    }
+
     internal async Task RefreshDownloadDetailsAsync()
     {
         if (!downloadsDetailsOpen || downloadsList.SelectedItem is not DownloadRow row) return;
@@ -340,16 +395,26 @@ internal sealed partial class PerformancePanel
         {
             var detail = await DownloadsClientInstance.GetStatusDetailAsync(gid);
             if (seq != detailsFetchSeq || !string.Equals(detailsSelectedGid, gid, StringComparison.Ordinal) || detail == null) return;
-            ovState.Text = detail.Status + (detail.Seeder ? " (seeding)" : "");
-            ovError.Text = string.IsNullOrEmpty(detail.ErrorMessage) ? "—" : $"{detail.ErrorMessage} (code {detail.ErrorCode})";
+            ovState.Text = FriendlyState(detail.Status, detail.Seeder);
+
+            bool hasError = !string.IsNullOrEmpty(detail.ErrorMessage);
+            ovErrorRow.Visibility = hasError ? Visibility.Visible : Visibility.Collapsed;
+            if (hasError) ovError.Text = string.IsNullOrEmpty(detail.ErrorCode) ? detail.ErrorMessage : $"{detail.ErrorMessage} (code {detail.ErrorCode})";
+
             ovFolder.Text = detail.Dir;
             ovSizes.Text = detail.TotalLength > 0
                 ? $"{MainWindow.Fmt(detail.CompletedLength)} of {MainWindow.Fmt(detail.TotalLength)}" + (detail.UploadLength > 0 ? $" · Uploaded {MainWindow.Fmt(detail.UploadLength)}" : "")
                 : MainWindow.Fmt(detail.CompletedLength);
-            ovConnections.Text = detail.IsTorrent
-                ? $"{detail.Connections} peers ({detail.NumSeeders} seeders)"
-                : detail.Connections.ToString(CultureInfo.InvariantCulture);
-            ovSource.Text = !string.IsNullOrEmpty(detail.FirstUri) ? detail.FirstUri : (!string.IsNullOrEmpty(detail.InfoHash) ? "magnet:?xt=urn:btih:" + detail.InfoHash : "—");
+
+            bool hasConn = detail.Connections > 0 || detail.NumSeeders > 0;
+            ovConnectionsRow.Visibility = hasConn ? Visibility.Visible : Visibility.Collapsed;
+            if (hasConn)
+                ovConnections.Text = detail.IsTorrent ? $"{detail.Connections} peers ({detail.NumSeeders} seeders)" : detail.Connections.ToString(CultureInfo.InvariantCulture);
+
+            string source = LinkForDownload(detail) ?? "";
+            ovSourceRow.Visibility = source.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
+            ovSource.Text = source;
+
             bool hasPieces = detail.NumPieces > 0;
             ovPiecesLabel.Visibility = ovPiecesBar.Visibility = hasPieces ? Visibility.Visible : Visibility.Collapsed;
             if (hasPieces)
@@ -366,38 +431,52 @@ internal sealed partial class PerformancePanel
         {
             var peers = await DownloadsClientInstance.GetPeerDetailsAsync(gid);
             if (seq != detailsFetchSeq || !string.Equals(detailsSelectedGid, gid, StringComparison.Ordinal)) return;
-            detailsPeersList.ItemsSource = peers.Select(p => new
+            var byKey = detailsPeerRows.ToDictionary(r => r.Address, StringComparer.Ordinal);
+            var seen = new HashSet<string>(StringComparer.Ordinal);
+            foreach (var p in peers)
             {
-                Address = $"{p.Ip}:{p.Port}",
-                p.Client,
-                ProgressText = p.ProgressPercent is { } pct ? $"{pct:0.#}%" : (p.Seeder ? "100%" : "—"),
-                DownText = p.DownloadSpeed > 0 ? FmtSpeed(p.DownloadSpeed) : "",
-                UpText = p.UploadSpeed > 0 ? FmtSpeed(p.UploadSpeed) : "",
-                p.Flags
-            }).ToArray();
+                string addr = $"{p.Ip}:{p.Port}";
+                seen.Add(addr);
+                if (!byKey.TryGetValue(addr, out var pr)) { pr = new DownloadPeerRow { Address = addr }; detailsPeerRows.Add(pr); byKey[addr] = pr; }
+                pr.Client = p.Client;
+                pr.ProgressText = p.ProgressPercent is { } pct ? $"{pct:0.#}%" : (p.Seeder ? "100%" : "—");
+                pr.DownText = p.DownloadSpeed > 0 ? FmtSpeed(p.DownloadSpeed) : "";
+                pr.UpText = p.UploadSpeed > 0 ? FmtSpeed(p.UploadSpeed) : "";
+                pr.Flags = p.Flags;
+            }
+            for (int i = detailsPeerRows.Count - 1; i >= 0; i--) if (!seen.Contains(detailsPeerRows[i].Address)) detailsPeerRows.RemoveAt(i);
         }
         else if (tab == DetailsTab.Trackers)
         {
             var trackers = await DownloadsClientInstance.GetTrackersAsync(gid);
             if (seq != detailsFetchSeq || !string.Equals(detailsSelectedGid, gid, StringComparison.Ordinal)) return;
-            detailsTrackersList.ItemsSource = trackers.Select(t => new
+            var byKey = detailsTrackerRows.ToDictionary(r => r.Uri, StringComparer.Ordinal);
+            var seen = new HashSet<string>(StringComparer.Ordinal);
+            foreach (var t in trackers)
             {
-                t.Uri,
-                t.Status,
-                t.LastAnswer,
-                SeedsText = t.Seeders?.ToString(CultureInfo.InvariantCulture) ?? "—",
-                PeersText = t.Leechers?.ToString(CultureInfo.InvariantCulture) ?? "—"
-            }).ToArray();
+                seen.Add(t.Uri);
+                if (!byKey.TryGetValue(t.Uri, out var tr)) { tr = new DownloadTrackerRow { Uri = t.Uri }; detailsTrackerRows.Add(tr); byKey[t.Uri] = tr; }
+                tr.Status = t.Status;
+                tr.LastAnswer = t.LastAnswer;
+                tr.SeedsText = t.Seeders?.ToString(CultureInfo.InvariantCulture) ?? "—";
+                tr.PeersText = t.Leechers?.ToString(CultureInfo.InvariantCulture) ?? "—";
+            }
+            for (int i = detailsTrackerRows.Count - 1; i >= 0; i--) if (!seen.Contains(detailsTrackerRows[i].Uri)) detailsTrackerRows.RemoveAt(i);
         }
         else if (tab == DetailsTab.Servers)
         {
             var servers = await DownloadsClientInstance.GetServersAsync(gid);
             if (seq != detailsFetchSeq || !string.Equals(detailsSelectedGid, gid, StringComparison.Ordinal)) return;
-            detailsServersList.ItemsSource = servers.Select(s => new
+            var byKey = detailsServerRows.ToDictionary(r => r.Address, StringComparer.Ordinal);
+            var seen = new HashSet<string>(StringComparer.Ordinal);
+            foreach (var s in servers)
             {
-                Address = string.IsNullOrEmpty(s.CurrentUri) ? s.Uri : s.CurrentUri,
-                SpeedText = s.DownloadSpeed > 0 ? FmtSpeed(s.DownloadSpeed) : ""
-            }).ToArray();
+                string addr = string.IsNullOrEmpty(s.CurrentUri) ? s.Uri : s.CurrentUri;
+                seen.Add(addr);
+                if (!byKey.TryGetValue(addr, out var sr)) { sr = new DownloadServerRow { Address = addr }; detailsServerRows.Add(sr); byKey[addr] = sr; }
+                sr.SpeedText = s.DownloadSpeed > 0 ? FmtSpeed(s.DownloadSpeed) : "";
+            }
+            for (int i = detailsServerRows.Count - 1; i >= 0; i--) if (!seen.Contains(detailsServerRows[i].Address)) detailsServerRows.RemoveAt(i);
         }
         else if (tab == DetailsTab.Files)
         {
@@ -409,10 +488,9 @@ internal sealed partial class PerformancePanel
         }
     }
 
-    // Files & Options tabs are implemented in NetworkDownloads.DetailsTabs.cs
-
 #if DEBUG
     internal bool DownloadsDetailsVisibleForVerification => downloadsDetailsPane.Visibility == Visibility.Visible;
+    internal int ActiveDetailsTabForVerification => (int)activeDetailsTab;
     internal void SelectDetailsTabForVerification(int index) => SelectDetailsTab((DetailsTab)index);
     internal void CloseDetailsForVerification() { downloadsDetailsOpen = false; UpdateDetailsVisibility(); }
     internal string OverviewStateForVerification => ovState.Text;

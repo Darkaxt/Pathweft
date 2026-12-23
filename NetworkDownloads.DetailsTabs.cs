@@ -102,9 +102,10 @@ internal sealed partial class PerformancePanel
             if (detailsFileRows.Count != files.Length)
             {
                 detailsFileRows.Clear();
+                string baseDir = row?.Item.Dir ?? "";
                 foreach (var f in files)
                 {
-                    string display = !string.IsNullOrEmpty(f.Path) ? Path.GetFileName(f.Path) : $"File {f.Index}";
+                    string display = RelativeTorrentPath(f.Path, baseDir, f.Index);
                     var fr = new DownloadFileRow
                     {
                         Index = f.Index,
@@ -203,8 +204,8 @@ internal sealed partial class PerformancePanel
             host.Children.Add(g);
         }
 
-        AddField(stack, "max-download-limit", "Download limit", tip: "e.g. 0 (unlimited), 500K, 2M");
-        AddField(stack, "max-upload-limit", "Upload limit", tip: "e.g. 0 (unlimited), 200K, 1M");
+        AddField(stack, "max-download-limit", "Download limit (KB/s)", tip: "0 = unlimited");
+        AddField(stack, "max-upload-limit", "Upload limit (KB/s)", tip: "0 = unlimited");
         AddField(stack, "max-connection-per-server", "Connections", tip: "1–16 connections per server");
         AddField(stack, "referer", "Referer");
         AddField(stack, "user-agent", "User agent");
@@ -228,7 +229,8 @@ internal sealed partial class PerformancePanel
         optPieceOrder.SetResourceReference(StyleProperty, "PreviewClipCombo");
         AutomationProperties.SetName(optPieceOrder, "Piece order");
         optPieceOrder.Items.Add(new ComboBoxItem { Content = "As they come", Tag = "default" });
-        optPieceOrder.Items.Add(new ComboBoxItem { Content = "In order (for watching)", Tag = "inorder" });
+        optPieceOrder.Items.Add(new ComboBoxItem { Content = "In order (for watching)", Tag = "sequential" });
+        optPieceOrder.Items.Add(new ComboBoxItem { Content = "Rarest first", Tag = "rarest-first" });
         optPieceOrder.SelectedIndex = 0;
         Grid.SetColumn(optPieceOrder, 1);
         pg.Children.Add(optPieceOrder);
@@ -271,12 +273,41 @@ internal sealed partial class PerformancePanel
         foreach (var (key, box) in optBoxes)
         {
             string val = opts.TryGetValue(key, out string v) ? v : "";
+            if (key is "max-download-limit" or "max-upload-limit")
+                val = BytesLimitToKbpsText(val);
             optLoaded[key] = val;
             box.Text = val;
         }
         string strat = opts.TryGetValue("bt-piece-selection-strategy", out string sv) ? sv : "default";
         optLoaded["bt-piece-selection-strategy"] = strat;
-        optPieceOrder.SelectedIndex = string.Equals(strat, "inorder", StringComparison.OrdinalIgnoreCase) ? 1 : 0;
+        optPieceOrder.SelectedIndex = strat.ToLowerInvariant() switch { "sequential" => 1, "rarest-first" => 2, _ => 0 };
+    }
+
+    static string RelativeTorrentPath(string fullPath, string baseDir, int index)
+    {
+        if (string.IsNullOrEmpty(fullPath)) return $"File {index}";
+        if (!string.IsNullOrEmpty(baseDir))
+        {
+            try
+            {
+                string rel = Path.GetRelativePath(baseDir, fullPath);
+                if (!rel.StartsWith("..", StringComparison.Ordinal)) return rel;
+            }
+            catch (ArgumentException) { }
+        }
+        return Path.GetFileName(fullPath);
+    }
+
+    static string BytesLimitToKbpsText(string raw)
+    {
+        if (string.IsNullOrWhiteSpace(raw) || raw == "0") return "0";
+        if (raw.EndsWith("K", StringComparison.OrdinalIgnoreCase) && long.TryParse(raw[..^1], NumberStyles.Integer, CultureInfo.InvariantCulture, out long k))
+            return k.ToString(CultureInfo.InvariantCulture);
+        if (raw.EndsWith("M", StringComparison.OrdinalIgnoreCase) && long.TryParse(raw[..^1], NumberStyles.Integer, CultureInfo.InvariantCulture, out long m))
+            return (m * 1024).ToString(CultureInfo.InvariantCulture);
+        if (long.TryParse(raw, NumberStyles.Integer, CultureInfo.InvariantCulture, out long bytes))
+            return (bytes / 1024).ToString(CultureInfo.InvariantCulture);
+        return raw;
     }
 
     void ClearOptionErrors()
@@ -300,7 +331,14 @@ internal sealed partial class PerformancePanel
             string val = box.Text.Trim();
             string prev = optLoaded.TryGetValue(key, out string p) ? p : "";
             if (!string.Equals(val, prev, StringComparison.Ordinal))
-                changed[key] = val;
+            {
+                if (key is "max-download-limit" or "max-upload-limit" && int.TryParse(val, NumberStyles.Integer, CultureInfo.InvariantCulture, out int kbps) && kbps >= 0)
+                    changed[key] = kbps == 0 ? "0" : $"{kbps}K";
+                else
+                    changed[key] = val;
+                if (key == "max-connection-per-server")
+                    changed["split"] = val;
+            }
         }
         if (optTorrentSection.Visibility == Visibility.Visible)
         {

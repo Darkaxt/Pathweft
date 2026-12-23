@@ -192,6 +192,10 @@ internal sealed partial class DownloadsClient
         return (r.GetProperty("ok").GetBoolean(), Str(r, "message"));
     }
 
+    // DL-26: re-add a failed download with all its original options and remove the failed entry.
+    internal async Task<string> AgainAsync(string gid, CancellationToken cancel = default) =>
+        Str(await CallLinksAsync("pathweft.again", new { gid }, true, cancel), "gid");
+
     /// The event the service sets when a page sent links: the name of its single-instance mutex, with Grab (win.rs).
     internal string GrabEventName
     {
